@@ -51,6 +51,7 @@
  */
 import { type ZodTypeAny, z } from "zod";
 import {
+  AppRecordSchema,
   ChatMessageSchema,
   type MessageWithAttachments,
   MessageWithAttachmentsSchema,
@@ -219,6 +220,20 @@ export const LogCapabilitiesEntrySchema = z.object({
   capabilities: SessionCapabilitiesSchema,
 });
 
+/**
+ * The session's published-app records (docs/fix/apps-down-on-exit.md D-W): the
+ * FULL list after a change, the last one of a segment wins, and logged again
+ * after a `base` while there is any. NOT critical: it projects nothing — a build
+ * that does not know it skips it and only loses the offline rows. The laptop
+ * keeps it from its own worker only; a pod's is never written.
+ */
+export const LogAppsEntrySchema = z.object({
+  ...envelopeShape(),
+  ...skippable(),
+  type: z.literal("apps"),
+  apps: z.array(AppRecordSchema),
+});
+
 /** The projection here has `count` messages and `projectionDigest` `digest` (F2: derivation drift). Not security: a pod writes it. */
 export const LogCheckpointEntrySchema = z.object({
   ...envelopeShape(),
@@ -267,6 +282,13 @@ export const LogSubagentBackgroundEntrySchema = z.object({
   callId: z.string().min(1).max(SUBAGENT_CALL_ID_MAX_CHARS),
   agentType: z.string().min(1).max(SUBAGENT_AGENT_TYPE_MAX_CHARS),
   description: z.string().max(SUBAGENT_DESCRIPTION_MAX_CHARS),
+  /**
+   * The slug the model named this child (docs/feat/subagent-slug-model.md).
+   * Bounded like `agentId` and STRIPPED on write by its emitter; a reader
+   * validates it with `isSubagentName` and treats a failure as absent, so a bad
+   * value never costs the marker (which stays non-critical).
+   */
+  name: z.string().max(64).optional(),
 });
 
 /** A background sub-agent ended (`report`: its work product, capped by the emitter). */
@@ -569,6 +591,7 @@ export const KnownLogEntrySchema = z.discriminatedUnion("type", [
   LogWorkflowStepEntrySchema,
   LogWorkflowEndEntrySchema,
   LogUnitEndEntrySchema,
+  LogAppsEntrySchema,
 ]);
 export type KnownLogEntry = z.infer<typeof KnownLogEntrySchema>;
 export type LogMessageEntry = z.infer<typeof LogMessageEntrySchema>;
@@ -600,6 +623,8 @@ export const LOG_ENTRY_CRITICAL: Readonly<Record<LogEntryType, boolean>> = {
   workflow_end: false,
   // docs/feat/a2a.md: a carried ended unit; it projects nothing.
   unit_end: false,
+  // docs/fix/apps-down-on-exit.md: the published apps' records; they project nothing.
+  apps: false,
 };
 
 /**

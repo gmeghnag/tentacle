@@ -14,6 +14,7 @@
  *
  * Pure; a tree panel's `data` is null while the request is in flight.
  */
+import type { Notice } from "@tentacle/core";
 import { type CapOp, type CapsPhase, noSwitchNotice } from "./capability-toggles.ts";
 import { type PanelAt, kindOf } from "./panels/registry.ts";
 import type { OpenPanel, TreePanel } from "./panels/types.ts";
@@ -80,7 +81,7 @@ export function panelSwitchOp(panel: OpenPanel, width: number, caps: CapsPhase):
 }
 
 /** What Space on the open panel says when it shows no switch (null: nothing to say). */
-export function panelNoSwitchNotice(panel: OpenPanel, caps: CapsPhase): string | null {
+export function panelNoSwitchNotice(panel: OpenPanel, caps: CapsPhase): Notice | null {
   const kind = kindOf(panel);
   return kind.noSwitchNotice ? kind.noSwitchNotice(caps) : noSwitchNotice(caps);
 }

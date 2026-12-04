@@ -241,7 +241,9 @@ describe("T8d: images OFF still explains itself, and nothing is inserted", () =>
     await delay(30);
     await m.paste(PNG_PATH);
     const frame = m.frame();
-    expect(frame).toContain("images are off");
+    expect(frame).toContain(
+      "tentacle\nm · /tmp/work\n/help for commands\n\n○ Images are off\n  ⎿ this session does not take images\n\n\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
+    );
     expect(frame).not.toContain("[image: a.png]");
     // The path did not become prompt text either (nothing was sent).
     await m.type("");
@@ -306,7 +308,9 @@ describe("T8g: Enter with chips mid-turn refuses, keeps both, and sends nothing"
     await m.paste(PNG_PATH); // a chip can be prepared while it runs
     await m.type("what?"); // refused: a turn runs
     const frame = m.frame();
-    expect(frame).toContain("can't send an attachment");
+    expect(frame).toContain(
+      "tentacle\nm · /tmp/work\n/help for commands\n\n❯ first turn\n\n○ Can't send an attachment while a turn runs\n  ⎿ the message is kept here · stop the turn first\n\n\n\n\n\n\n\n\n\n⠼ Working… 0s · esc/ctrl+c to stop\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n  📎 a.png 29 B\n❯ what?\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
+    );
     expect(frame).toContain("a.png"); // the chip is kept
     for (const r of released.splice(0)) r();
     await delay(120);
@@ -413,7 +417,9 @@ describe("T8i: the daemon refusing the refs withdraws the bubble and restores ev
     expect(wakes).toBe(1); // the refusal never starts a wake turn
     // The prompt came back: the slot-lost notice, and the chip with it.
     const frame = m.frame();
-    expect(frame).toContain("another device started a turn");
+    expect(frame).toContain(
+      "tentacle\nm · /tmp/work\n/help for commands\n\n○ Another device started a turn · your message is back in the input\n\n\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n  📎 a.png 29 B\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
+    );
     expect(frame).toContain("a.png");
     expect(frame).not.toContain("[image: a.png]"); // no bubble: it never ran
     m.unmount();
@@ -490,7 +496,7 @@ describe("T8l: /attach resolves a relative path against the laptop's cwd", () =>
       />,
     );
     await delay(30);
-    app.stdin.write("/attach rel.png");
+    app.stdin.write("/attachment rel.png");
     await delay(20);
     app.stdin.write(ENTER);
     await delay(120);
@@ -514,7 +520,7 @@ describe("T8l: /attach resolves a relative path against the laptop's cwd", () =>
       />,
     );
     await delay(30);
-    app.stdin.write("/attach nope.png");
+    app.stdin.write("/attachment nope.png");
     await delay(20);
     app.stdin.write(ENTER);
     await delay(120);
@@ -524,10 +530,10 @@ describe("T8l: /attach resolves a relative path against the laptop's cwd", () =>
     app.unmount();
   });
 
-  test("`/attach` with no path shows the usage line", async () => {
+  test("`/attachment` with no path shows the usage line", async () => {
     const m = mount(fakeSession({}), { files: {} });
     await delay(30);
-    await m.type("/attach");
+    await m.type("/attachment");
     expect(m.frame()).toContain("Usage");
     m.unmount();
   });
@@ -589,7 +595,7 @@ describe("the chip is removable and Esc aborts an upload", () => {
     await delay(80);
     await m.press(ESC);
     const frame = m.frame();
-    expect(frame).toContain("upload cancelled");
+    expect(frame).toContain("Upload cancelled");
     expect(frame).toContain("a.png");
     m.unmount();
   });

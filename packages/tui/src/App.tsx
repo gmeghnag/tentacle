@@ -2,9 +2,15 @@ import { homedir } from "node:os";
 import {
   type AttachmentRef,
   DISMISSED,
+  type Notice,
   type WakeModel,
+  autoAcceptNotice,
+  info,
   initialWake,
+  needsNewer,
+  noticePlainText,
   wakeStep,
+  warning,
 } from "@tentacle/core";
 import type {
   AppRow,
@@ -14,7 +20,7 @@ import type {
   WorkflowRow,
 } from "@tentacle/protocol";
 import { useApp, useInput, useStdout } from "ink";
-import { type ReactElement, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppView } from "./AppView.tsx";
 import { frameLayout } from "./app-layout.ts";
 import {
@@ -42,6 +48,7 @@ import {
   downToDock,
   reconcile,
 } from "./background-focus.ts";
+import { agentLabel } from "./background-view.ts";
 import {
   BLINK_HALF_MS,
   BLINK_IDLE,
@@ -55,7 +62,6 @@ import { browserDoneKey } from "./browser-view.ts";
 import {
   type CapOp,
   type CapsView,
-  remoteChangeNotices,
   sessionCapsPhase,
   settled,
   switchFailedNotice,
@@ -93,6 +99,7 @@ import {
 } from "./permission-ui.ts";
 import type { ScheduleDockRow } from "./schedule-view.ts";
 import { nextStartup } from "./startup-commands.ts";
+import { projectToolGroups, stampRunning } from "./tool-group-items.ts";
 import { useAttachments } from "./useAttachments.ts";
 import { useBrowserStatus } from "./useBrowserStatus.ts";
 import { useCatalogue } from "./useCatalogue.ts";
@@ -111,7 +118,7 @@ import { type CatalogueView, currentRun } from "./workflow-view.ts";
 
 export type { AutoAcceptFeed, AutoAcceptSharedFeed };
 
-import { meterWindow, serverWindowNotice } from "./context-window-view.ts";
+import { meterWindow } from "./context-window-view.ts";
 import {
   type DaemonQueue,
   type QueuedRows,
@@ -132,10 +139,12 @@ import {
   type SessionEvent,
   appendBackgroundExit,
   appendCommandEcho,
+  appendHostNotice,
   appendNotice,
   backgroundExitNotice,
   initialState,
   pushNoticeItem,
+  pushReply as pushReplyItem,
 } from "./state.ts";
 import type { ContextOpen } from "./status-view.ts";
 
@@ -148,6 +157,7 @@ import type { AppProps, HopTargetView, PairRun, SessionController } from "./app-
 
 export type {
   AppProps,
+  DetachFeed,
   HopFeed,
   HopRun,
   HopTargetView,
@@ -185,7 +195,7 @@ function defaultHome(): string | undefined {
     return undefined;
   }
 }
-/** The laptop process's cwd: what a relative `/attach` path means (P15). */
+/** The laptop process's cwd: what a relative `/attachment` path means (P15). */
 function defaultLocalCwd(): string {
   try {
     return process.cwd();
@@ -262,11 +272,14 @@ export function App({
   pair,
   daemonInPod = false,
   detachOnQuit = false,
+  closeOnQuit,
+  othersOnSession,
   sessions,
   runQuit,
   autoAccept,
   autoAcceptShared,
   hop,
+  detach,
   targetFeed,
   columns: fixedColumns,
   chartGlyphs = "braille",
@@ -279,6 +292,26 @@ export function App({
   desktopControl,
 }: AppProps): ReactElement {
   const { exit } = useApp();
+  // The TYPED `/quit` (`/exit`) of a daemon-hosted session ENDS it
+  // (docs/eval/session-verbs.md D3): `useQuitClear` sets `quitExitRef` when its
+  // decision is to leave, and the two exits the quit path reaches — at once, or
+  // after the turn it stopped has settled (`useTurnDriver`) — go through this
+  // wrapper. Every other exit (a hop's swap, a command's) is untouched, and an
+  // implicit one never reaches here at all.
+  const quitExitRef = useRef(false);
+  // Whether that quit answered `y` to «close it for all»: what `closeOnQuit`
+  // is told, so an unconfirmed close stays `ifLast` (app-types `closeOnQuit`).
+  const quitForAllRef = useRef(false);
+  // The daemon's answer to «how many OTHER clients are on this session?», asked
+  // once by `useQuitClear` before a `/quit`: null until it lands. App's ref, like
+  // the two above (§7: the hook owns no state and no ref of its own).
+  const othersProbeRef = useRef<number | null>(null);
+  const quitExit = useCallback(() => {
+    if (quitExitRef.current) {
+      closeOnQuit?.(quitForAllRef.current);
+    }
+    exit();
+  }, [closeOnQuit, exit]);
   const { stdout } = useStdout();
   // The host platform the key routing reads, resolved ONCE: a console's byte
   // meanings are the host's, and a test supplies them as data
@@ -623,7 +656,7 @@ export function App({
   // `pushNotice` is declared BELOW this hook (it needs `flushNow`, and this
   // block's refs are needed by an effect declared above it): it travels as a ref,
   // the same late binding `routeAttachRef`/`runRef`/`warmErrorRef` already use.
-  const pushNoticeRef = useRef<(text: string, level?: "warn" | "ring") => void>(() => {});
+  const pushNoticeRef = useRef<(notice: Notice) => void>(() => {});
   const dockLayer = useDock({
     sessionRef,
     field,
@@ -632,6 +665,10 @@ export function App({
     jobRefreshMs,
   });
   const { subagents, subagentsRef, setAgents, dockLastRowsRef } = dockLayer;
+  // How a child is painted where only its id arrives (a notice, the permission
+  // prompt's child): its slug, else `agent #N` (docs/feat/subagent-slug-model.md
+  // D9 + owner amendment 4). Stable, so the link's subscriptions keep theirs.
+  const labelOf = useCallback((id: string) => agentLabel(id, subagentsRef.current), [subagentsRef]);
   const { jobRows, jobRowsRef, setJobs, dockLastJobRowsRef } = dockLayer;
   const { scheduleRows, schedulesRef, setSchedules, ownScheduleDeletesRef, deleteSchedule } =
     dockLayer;
@@ -711,6 +748,8 @@ export function App({
   }
   // What the wire said about each background job: what names its rows.
   const jobLedgerRef = useRef(emptyLedger(sessionRef.current));
+  // When each call was first seen running: the group row's `· N done` clock (tool-group D4).
+  const stepSinceRef = useRef<ReadonlyMap<string, number>>(new Map());
   const { label: shownModel, contextWindow } = viewModel(
     { label: startLabel, contextWindow: startWindow },
     switched,
@@ -727,8 +766,6 @@ export function App({
   // The view's window, read when `/context` asks (a ref: no command re-binds on it).
   const contextWindowRef = useRef(contextWindow);
   contextWindowRef.current = contextWindow;
-  // The sessions already told their server window is smaller (once each, Q3).
-  const windowNoticedRef = useRef(new WeakSet<SessionController>());
   const [contextOpen, setContextOpen] = useState<ContextOpen | null>(null);
   // The ctx count on screen, read when a command asks (`/model`'s window warning).
   const contextOpenRef = useRef(contextOpen);
@@ -852,7 +889,7 @@ export function App({
       jobLedgerRef.current = exit.state;
       stateRef.current = appendBackgroundExit(
         stateRef.current,
-        backgroundExitNotice(job.id, exit.label, job.status, job.exitCode, job.agent),
+        backgroundExitNotice(job.id, exit.naming, job.status, job.exitCode, job.agent),
       );
       setScrollOffset(0);
       flushNow();
@@ -885,10 +922,9 @@ export function App({
       }
       // The setter's label is daemon-supplied text: sanitized, never rendered raw.
       const by = autoAcceptShared?.lastBy();
-      const who = by === undefined ? "another device" : oneLine(by);
-      stateRef.current = appendNotice(
+      stateRef.current = pushNoticeItem(
         stateRef.current,
-        `auto-accept turned ${on ? "on" : "off"} from ${who}`,
+        autoAcceptNotice(on, by === undefined ? undefined : oneLine(by)),
       );
       setScrollOffset(0);
       flushNow();
@@ -899,12 +935,9 @@ export function App({
       announceAutoAccept(autoAcceptShared.current());
       offAutoAccept = autoAcceptShared.onChange(announceAutoAccept);
     }
-    const offNotices = notices?.onNotice((text, hint) => {
+    const offNotices = notices?.onNotice((notice) => {
       // `host`: an attach's notice outlives the history that follows it (A6).
-      stateRef.current = appendNotice(stateRef.current, text, {
-        host: true,
-        ...(hint ? { hint } : {}),
-      });
+      stateRef.current = appendHostNotice(stateRef.current, notice);
       setScrollOffset(0);
       flushNow();
     });
@@ -922,12 +955,12 @@ export function App({
     // A client stops once; the last text guards a re-subscribe all the same.
     let last: string | null = null;
     return link.onLinkStatus((status) => {
-      const text = stoppedNotice(status);
-      if (text === null || text === last) {
+      const notice = stoppedNotice(status);
+      if (notice === null || noticePlainText(notice) === last) {
         return;
       }
-      last = text;
-      stateRef.current = appendNotice(stateRef.current, text);
+      last = noticePlainText(notice);
+      stateRef.current = pushNoticeItem(stateRef.current, notice);
       setScrollOffset(0);
       flushNow();
     });
@@ -1002,7 +1035,7 @@ export function App({
     // the appended part only (Review round 1, HIGH 1: passing the WHOLE joined
     // field duplicated everything already typed).
     insert: (text: string) => field.insert(dictationInsertion(field.value, text)),
-    notice: (text: string) => pushNoticeRef.current(text),
+    notice: (n: Notice) => pushNoticeRef.current(n),
     // The world the availability check reads. Passed explicitly so a test pins it
     // instead of inheriting the host's (Review MEDIUM 6: T7 failed over SSH).
     platform: voiceHost?.platform ?? process.platform,
@@ -1080,6 +1113,7 @@ export function App({
     dock,
     dockNow,
     subagents,
+    mainModel: shownModel,
     subagentsRef,
     jobRows,
     jobRowsRef,
@@ -1161,8 +1195,21 @@ export function App({
     jobRowsRef.current,
     subagentsRef.current,
   );
-  const shownItems = projectJobItems(st.items, jobLedgerRef.current.ledger);
-  const blink = blinkState(shownItems, st.running);
+  const jobItems = projectJobItems(st.items, jobLedgerRef.current.ledger);
+  // Consecutive calls collapse into one group row (docs/feat/tool-group.md). The
+  // blink gate keeps the UNGROUPED list: it counts the calls themselves.
+  const groupNow = Date.now();
+  stepSinceRef.current = stampRunning(stepSinceRef.current, jobItems, groupNow);
+  const shownItems = projectToolGroups(jobItems, {
+    running: st.running,
+    // NOT `permission.pendingCallId`: the TUI keeps today's frames, where an ask
+    // inside a run never splits the group (docs/feat/mobile-tool-group-live.md D6).
+    expandedIds,
+    expandAll,
+    now: groupNow,
+    stepSince: stepSinceRef.current,
+  });
+  const blink = blinkState(jobItems, st.running);
   const layout = layoutTranscript(shownItems, {
     expandAll,
     width: columns,
@@ -1202,7 +1249,18 @@ export function App({
   // small chunks (idle-warm.ts) so the first toggle is a hit. Any change to the
   // deps (new items, a turn starting, a resize commit, Ctrl+O) cleans up and
   // reschedules; a resize in flight cancels it (onResize).
-  const idleItems = st.items;
+  // The OTHER Ctrl+O view's projection (groups differ per view); idle, so no clock is read.
+  const idleItems = useMemo(
+    () =>
+      projectToolGroups(jobItems, {
+        running: false,
+        expandedIds,
+        expandAll: !expandAll,
+        now: 0,
+        stepSince: new Map(),
+      }),
+    [jobItems, expandedIds, expandAll],
+  );
   const idleRunning = st.running || permission.pending !== null;
   const idleBusy = loading !== null || warmingRef.current;
   useEffect(() => {
@@ -1253,14 +1311,41 @@ export function App({
   }, [total, viewport, scrollOffset]);
 
   const pushNotice = useCallback(
-    (text: string, level?: "warn" | "ring") => {
-      stateRef.current = pushNoticeItem(stateRef.current, text, level);
+    (notice: Notice) => {
+      stateRef.current = pushNoticeItem(stateRef.current, notice);
       setScrollOffset(0);
       flushNow();
     },
     [flushNow],
   );
   pushNoticeRef.current = pushNotice;
+  // A copy's confirmation lives in the status bar for a moment. It is NOT a
+  // transcript notice: `pushNotice` resets scrollOffset (the viewport jump).
+  const [copiedNote, setCopiedNote] = useState<string | null>(null);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const flashCopied = useCallback((label: string) => {
+    setCopiedNote(label);
+    if (copiedTimerRef.current) {
+      clearTimeout(copiedTimerRef.current);
+    }
+    copiedTimerRef.current = setTimeout(() => {
+      copiedTimerRef.current = null;
+      setCopiedNote(null);
+    }, COPIED_NOTE_MS);
+  }, []);
+  const onCopied = useCallback((chars: number) => flashCopied(copiedLabel(chars)), [flashCopied]);
+  // No unmount effect (the structural tests pin App's effect count): the 2 s timer
+  // only sets state, a no-op after unmount.
+
+  /** A command's multi-line ANSWER: the one path to the model's look. */
+  const pushReply = useCallback(
+    (text: string) => {
+      stateRef.current = pushReplyItem(stateRef.current, text);
+      setScrollOffset(0);
+      flushNow();
+    },
+    [flushNow],
+  );
 
   /**
    * The `› /cmd` echo (docs/feat/remote-access-ra5.md OD2/OD3): a prompt-like row
@@ -1336,20 +1421,13 @@ export function App({
 
   /**
    * The daemon reported the session's switches (a snapshot, an echo, another
-   * device's change, or none: an older daemon). The rows follow it; another
-   * device's change earns a notice (`remoteChangeNotices` decides).
+   * device's change, or none: an older daemon). The rows follow it, silently:
+   * another device's MCP/skill/tool toggle is not news (D12).
    */
-  const onCapsChange = useCallback(
-    (next: CapsView | undefined, by?: string) => {
-      const notices = remoteChangeNotices(capsRef.current, next, by, capsPendingRef.current);
-      capsRef.current = next;
-      setCapsState(next);
-      for (const text of notices) {
-        pushNotice(text);
-      }
-    },
-    [pushNotice],
-  );
+  const onCapsChange = useCallback((next: CapsView | undefined) => {
+    capsRef.current = next;
+    setCapsState(next);
+  }, []);
 
   // Rows changed: the dock keeps its selection BY ID, follows it when the row
   // leaves, and returns to the input when the list empties — `reconcile`'s
@@ -1393,7 +1471,7 @@ export function App({
     const read = session?.jobOutput === undefined ? undefined : session.jobOutput.bind(session);
     if (read === undefined) {
       // An older daemon: one notice, the drawer stays open and its frame intact.
-      pushNotice("_this session cannot show a job's output (older daemon)_");
+      pushNotice(info(needsNewer("a job's output")));
       return;
     }
     let cancelled = false;
@@ -1473,7 +1551,7 @@ export function App({
   /** Put texts a send-now did not deliver back in the input field (after any draft), and say why. */
   fieldSetRef.current = (text) => field.set(text);
   const restoreInput = useCallback(
-    (text: string, why: string) => {
+    (text: string, why: Notice) => {
       if (text !== "") {
         field.update((draft) => withRestored(draft, text));
       }
@@ -1533,7 +1611,7 @@ export function App({
             restoredRef.current,
           );
           setRows(() => step.rows);
-          if (step.notice !== "") {
+          if (step.notice !== null) {
             restoreInput(step.text, step.notice);
           }
         }) ?? null;
@@ -1603,6 +1681,9 @@ export function App({
     deleteSchedule: deleteScheduleInPanel,
     setAppsData,
     unpublishApp,
+    republishApp,
+    stopAppSync,
+    setAppsConfirm,
     setPreviewsData,
     copyPreviewLink,
     stopPreview,
@@ -1701,13 +1782,9 @@ export function App({
     void session?.context?.().then(
       (open) => {
         if (sessionRef.current === session) {
+          // A server window smaller than configured is not announced (D7): the
+          // meter and `/context` carry the figures.
           setContextOpen(open);
-          // The server's window is smaller than configured: say so once per session.
-          const notice = serverWindowNotice(open.window);
-          if (notice !== null && session !== null && !windowNoticedRef.current.has(session)) {
-            windowNoticedRef.current.add(session);
-            pushNoticeRef.current?.(notice, "warn");
-          }
         }
       },
       () => {},
@@ -1786,7 +1863,7 @@ export function App({
       joinCards,
       askContext,
       wakeIfPending,
-      exit,
+      exit: quitExit,
       runRef,
       // The hop's view of this TUI's turns (D9/H5): absent where no `hop` prop is,
       // i.e. exactly the origins where the model is not offered the tool (D8).
@@ -1830,6 +1907,11 @@ export function App({
     workflowsSubRef,
     notifySubRef,
     dockMsgSubRef,
+    // A notice names its child the way the list does (slug, else `agent #N`) —
+    // read from the LIVE rows (`subagentsRef`, the dock's own), never sent back.
+    // `useCallback` with a stable ref, so the link's subscriptions are not reset
+    // on every render.
+    agentLabel: labelOf,
     capsSubRef,
     onCapsChange,
     heldRef,
@@ -1958,9 +2040,14 @@ export function App({
     setQuitConfirm,
     runQuit,
     detachOnQuit,
+    closeOnQuit,
+    othersOnSession,
+    othersProbeRef,
     pushNotice,
     wakeIfPending,
-    exit,
+    quitExitRef,
+    quitForAllRef,
+    exit: quitExit,
     // OD6: a `/clear` drops the pending hop fact with the conversation it belonged
     // to (`hop?.clearPending`, a ref read at call time — no dep cycle).
     clearHopPending: () => hopTurnPort.clearPending?.(),
@@ -1980,7 +2067,15 @@ export function App({
   // (`hopQueued`, `st.running`, `shown.length`) — that is the whole mechanism
   // (D4), and moving it into the hook would make its trigger a callback's
   // identity instead of the render that made the session idle.
-  const { hopRun, hopQueued, hopIfQueuedRef, requestHop, hopOriginRef, noteUserPrompt } = useHop({
+  const {
+    hopRun,
+    hopQueued,
+    hopIfQueuedRef,
+    requestHop,
+    requestDetach,
+    hopOriginRef,
+    noteUserPrompt,
+  } = useHop({
     sessionRef,
     stateRef,
     rowsRef,
@@ -1988,6 +2083,15 @@ export function App({
     switchingRef,
     startHopRef,
     hop,
+    detach,
+    // D1's table reads the place at CALL time: a hop that landed a moment ago
+    // is already the daemon's, and `/detach` must leave, not hop again. Only a
+    // `hop`-mode host (the local worker) has a `targetFeed`; the others are
+    // `leave`/`refuse`, whose rows never read the place.
+    place: () => targetView?.place ?? { kind: "local" },
+    // D3: the quit path's own `exit`, behind no confirmation — a detach ends
+    // nothing (`useQuitClear`'s dialog is for a quit that might).
+    exitDetached: exit,
     permission,
     swapSession,
     pushNotice,
@@ -2029,6 +2133,7 @@ export function App({
       dispatchCommand(
         {
           pushNotice,
+          pushReply,
           echoCommand,
           restoreInput,
           historyRef,
@@ -2055,6 +2160,7 @@ export function App({
           startCompaction,
           requestClear,
           requestHop,
+          requestDetach,
           pairAvailable: pairAvailableRef.current,
           hopBusy: () => hopBusyRef.current,
           requestPair,
@@ -2067,6 +2173,7 @@ export function App({
           toggleAgents,
           attachCommand,
           clipboard,
+          onCopied,
           saveFile,
           cwd,
           shownModel,
@@ -2091,6 +2198,7 @@ export function App({
       sendSwitch,
       attachCommand,
       clipboard,
+      onCopied,
       contextTokens,
       cwd,
       echoCommand,
@@ -2099,7 +2207,9 @@ export function App({
       mcpStatus,
       openPanel,
       pushNotice,
+      pushReply,
       requestClear,
+      requestDetach,
       requestHop,
       requestQuit,
       restoreInput,
@@ -2145,22 +2255,6 @@ export function App({
     (artifact: ArtifactMeta) => openArtifactRef.current(artifact),
     [],
   );
-  // A copy's confirmation lives in the status bar for a moment. It is NOT a
-  // transcript notice: `pushNotice` resets scrollOffset (the viewport jump).
-  const [copiedNote, setCopiedNote] = useState<string | null>(null);
-  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const onCopied = useCallback((chars: number) => {
-    setCopiedNote(copiedLabel(chars));
-    if (copiedTimerRef.current) {
-      clearTimeout(copiedTimerRef.current);
-    }
-    copiedTimerRef.current = setTimeout(() => {
-      copiedTimerRef.current = null;
-      setCopiedNote(null);
-    }, COPIED_NOTE_MS);
-  }, []);
-  // No unmount effect (the structural tests pin App's effect count): the 2 s timer
-  // only sets state, a no-op after unmount.
   // A click on a URL (docs/feat/tui-clickable-links.md): success is silent (a
   // notice would pull the view to the tail), everything else says why inline.
   const openLink = useCallback(
@@ -2172,7 +2266,7 @@ export function App({
       }
       void linkOpener
         ?.open(step.url)
-        .catch((error: unknown) => pushNotice(linkOpenError(step.url, error)));
+        .catch((error: unknown) => pushNotice(warning(linkOpenError(step.url, error))));
     },
     [linkOpener, pushNotice],
   );
@@ -2266,9 +2360,9 @@ export function App({
           ? opener.open(step.plan, bytes)
           : opener
               .save({ name: step.name, wrap: step.wrap }, bytes)
-              .then((path) => pushNotice(`Saved "${artifact.title}" to ${path}`)),
+              .then((path) => pushNotice(info(`Saved "${artifact.title}" to ${path}`))),
       )
-      .catch((error: unknown) => pushNotice(artifactOpenError(artifact, error)));
+      .catch((error: unknown) => pushNotice(warning(artifactOpenError(artifact, error))));
   };
   const artifactOrigin = shownInPod ? "pod" : "local";
   // A `present` header click: the SAME decision as `^X^O` / `/artifacts` Enter.
@@ -2297,7 +2391,7 @@ export function App({
       },
       // `pair`'s one-liners (an error, the outcome, the offline hint) are
       // notices: they reach Ink's state, never `err` (P1).
-      line: (text) => pushNoticeRef.current(oneLine(text)),
+      line: (text) => pushNoticeRef.current(info(oneLine(text))),
       ask: (prompt) =>
         new Promise<boolean>((resolve) => {
           pairAnswerRef.current = resolve;
@@ -2341,10 +2435,10 @@ export function App({
       return;
     }
     void clipboard(shown.payload).then(
-      () => pushNoticeRef.current("_Pairing line copied._"),
-      () => pushNoticeRef.current("_Clipboard unavailable._"),
+      () => flashCopied("Copied · pairing line"),
+      () => pushNoticeRef.current(warning("Couldn't copy", "no clipboard here")),
     );
-  }, [clipboard]);
+  }, [clipboard, flashCopied]);
   // Never leave a window open behind the TUI (failure mode S1): the unmount
   // cancels the run, and the feed's `exit` hook is the net if the process
   // leaves before `done` settles.
@@ -2421,7 +2515,7 @@ export function App({
             insertIntoReply(clean);
           }
         },
-        () => pushNotice("_Clipboard unavailable._"),
+        () => pushNotice(warning("Couldn't paste", "no clipboard here")),
       );
     },
     exit,
@@ -2467,7 +2561,7 @@ export function App({
     openNewestArtifact: () => {
       const newest = newestArtifact(stateRef.current.items);
       if (newest === undefined) {
-        pushNotice(NO_ARTIFACT_IN_TRANSCRIPT);
+        pushNotice(info(NO_ARTIFACT_IN_TRANSCRIPT));
         return;
       }
       runArtifact(newest, artifactStep(newest, artifactOrigin, "open"));
@@ -2517,6 +2611,9 @@ export function App({
     workflowDetail: fetchWorkflowStep,
     workflowRerun: rerunWorkflowStep,
     unpublishApp,
+    republishApp,
+    stopAppSync,
+    setAppsConfirm,
     copyPreviewLink,
     stopPreview,
     switchTo,
@@ -2570,7 +2667,7 @@ export function App({
             routeAttachRef.current(clean);
           }
         },
-        () => pushNotice("_Clipboard unavailable._"),
+        () => pushNotice(warning("Couldn't paste", "no clipboard here")),
       );
     },
     submit: (text) => submit(text),
@@ -2594,7 +2691,12 @@ export function App({
         },
         (error: unknown) => {
           pullingRef.current.delete(id);
-          pushNotice(`_not taken back: ${error instanceof Error ? error.message : String(error)}_`);
+          pushNotice(
+            warning(
+              "Couldn't take it back",
+              error instanceof Error ? error.message : String(error),
+            ),
+          );
         },
       );
     },

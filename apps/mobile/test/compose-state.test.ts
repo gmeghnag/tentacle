@@ -253,7 +253,7 @@ describe("my returned rows come back once (D3, F10)", () => {
   test("the banner names who stopped the turn (this phone or another device)", () => {
     const state = withOwn([["e1", "words"]]);
     const mine = onQueued(state, queue({ returned: [returnedRow("e1")] }), { stoppedHere: true });
-    expect(mine.notice).toContain("Your queued message");
+    expect(mine.notice).toContain("Queued message is back in the input");
     expect(mine.notice).not.toContain("another device");
     const theirs = onQueued(state, queue({ returned: [returnedRow("e1")] }));
     expect(theirs.notice).toContain("another device");

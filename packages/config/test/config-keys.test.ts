@@ -11,7 +11,13 @@ const node = (path: string): KeyNode => {
 
 describe("the schema walker", () => {
   test("tells a section from a leaf, and a record from an array", () => {
-    expect(node("model").kind).toBe("section");
+    // `model` is settable two ways (an alias string, or the old settings
+    // object, docs/feat/model-providers.md D1): a leaf whose type is its
+    // scalar branch, whose object branch's keys stay addressable.
+    expect(node("model").kind).toBe("leaf");
+    // `object` first: `config set model '{"baseURL":…}'` must stay the object it
+    // looks like, and a bare alias must still be the string it looks like.
+    expect(node("model").type).toBe("object|string");
     expect(node("model.provider").kind).toBe("leaf");
     // The MCP server is a preprocess + discriminated union: still a section,
     // whose fields are the union of its branches' fields.
@@ -43,8 +49,14 @@ describe("the schema walker", () => {
 
   test("walks profiles the same way the file's own settings are walked", () => {
     const all = paths(configKeyNodes());
+    // `providers` is top-level only: a profile names an alias, never a server.
     const base = all.filter(
-      (p) => !p.startsWith("profiles.") && p !== "profiles" && p !== "$schema",
+      (p) =>
+        !p.startsWith("profiles.") &&
+        p !== "profiles" &&
+        p !== "$schema" &&
+        p !== "providers" &&
+        !p.startsWith("providers."),
     );
     const profile = all
       .filter((p) => p.startsWith("profiles.*."))

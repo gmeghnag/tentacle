@@ -157,7 +157,7 @@ describe("connect: quit detaches", () => {
     const { app, exits } = await mount([a], { detachOnQuit: true });
     await type(app.stdin, "hang");
     expect(app.lastFrame() ?? "").toContain("Working…");
-    await type(app.stdin, "/exit");
+    await type(app.stdin, "/quit");
     await delay(30);
     expect(exits).toEqual(["unmounted"]);
     expect(a.aborted()).toBe(false);
@@ -171,7 +171,7 @@ describe("connect: quit detaches", () => {
     const a = fake("A", journal);
     const { app, exits } = await mount([a]);
     await type(app.stdin, "hang");
-    await type(app.stdin, "/exit");
+    await type(app.stdin, "/quit");
     expect(exits).toEqual([]);
     expect(a.aborted()).toBe(true);
     app.unmount();
@@ -182,7 +182,9 @@ describe("/sessions", () => {
   test("(d) RED: no directory → it says the runtime cannot list", async () => {
     const { app } = await mount([fake("A", [])]);
     await type(app.stdin, "/sessions");
-    expect(app.lastFrame() ?? "").toContain("Sessions aren't available on this runtime.");
+    expect(app.lastFrame() ?? "").toContain(
+      "tentacle\nm · /tmp/work\n/help for commands\n\n❯ /sessions\n\n○ Sessions isn't available in this session\n\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
+    );
     app.unmount();
   });
 
@@ -247,7 +249,9 @@ describe("/sessions", () => {
     app.stdin.write("\r");
     await delay(60);
     expect(journal).not.toContain("dir.open:B:false");
-    expect(app.lastFrame() ?? "").toContain("This daemon can't switch sessions on one connection");
+    expect(app.lastFrame() ?? "").toContain(
+      "tentacle\nm · /tmp/work\n/help for commands\n\n❯ /sessions\n\n○ Can't switch sessions on one connection\n  ⎿ /detach here, then tentacle attach B\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
+    );
     expect(a.log.filter((x) => x === "watch")).toHaveLength(2); // re-watched
     await type(app.stdin, "still here");
     expect(a.log).toContain("send:still here");
@@ -320,7 +324,9 @@ describe("/sessions", () => {
     await delay(30);
     app.stdin.write("\r");
     await delay(60);
-    expect(app.lastFrame() ?? "").toContain("2 queued messages stay on the daemon");
+    expect(app.lastFrame() ?? "").toContain(
+      "○ 2 queued messages stay on the old session\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
+    );
     app.unmount();
   });
 });
@@ -336,8 +342,10 @@ describe("closed elsewhere → a fresh session", () => {
     a.raise({ kind: "closed", reason: "deleted" });
     await delay(40);
     const frame = app.lastFrame() ?? "";
-    expect(frame).toContain("this session was deleted on another device");
-    expect(frame).toContain("what you type next starts a new session");
+    expect(frame).toContain(
+      "tentacle\nm · /tmp/work\n/help for commands\n\n❯ before\n\n● A replies to before\n\n○ Warning · Deleted on another device · your next message starts a new session\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
+    );
+    expect(frame).toContain("your next message starts a new session");
     expect(frame).toContain("A replies to before"); // the transcript stays as scrollback
     await type(app.stdin, "after");
     expect(fresh.log).toContain("send:after");
@@ -347,14 +355,18 @@ describe("closed elsewhere → a fresh session", () => {
 });
 
 describe("/close and /clear", () => {
-  test("(f) RED: /close ends the session and quits", async () => {
+  test("D3 (f): /close answers one line — nothing closed, no exit", async () => {
+    // docs/eval/session-verbs.md D3: `/close` is gone, `/quit` ends. Mutation:
+    // register `/close` as a second name for quitting again → a.log has "close"
+    // and the TUI unmounts.
     const journal: string[] = [];
     const a = fake("A", journal);
     const { app, exits } = await mount([a], { detachOnQuit: true });
     await type(app.stdin, "/close");
     await delay(30);
-    expect(a.log).toContain("close");
-    expect(exits).toEqual(["unmounted"]);
+    expect(a.log).not.toContain("close");
+    expect(exits).toEqual([]);
+    expect(app.lastFrame() ?? "").toContain("/close is now /quit");
     app.unmount();
   });
 
@@ -449,20 +461,21 @@ describe("an in-flight switch is latched (Review R1)", () => {
     app.unmount();
   });
 
-  test("RED: /close during the switch is refused (nothing closed, no exit); allowed once it settled", async () => {
-    // Mutation: drop the latch check for commands → A.close while it is already detaching.
+  test("D3: /close is inert even mid-switch; /quit ends the session it leaves", async () => {
+    // Mutation: put `/close` back in SWITCH_GUARDED (a command that no longer
+    // acts) → the notice is replaced by the switch refusal.
     const journal: string[] = [];
     const { a, release } = gatedA(journal);
     const b = fake("B", journal);
     const { app, exits } = await startSwitch(new Map([["B", b]]), journal, a);
     await type(app.stdin, "/close");
-    expect(app.lastFrame() ?? "").toContain("A session switch is in progress");
+    expect(app.lastFrame() ?? "").toContain("/close is now /quit");
     expect(a.log).not.toContain("close");
     expect(exits).toEqual([]);
     release();
     await delay(60);
-    await type(app.stdin, "/close");
-    expect(b.log).toContain("close");
+    await type(app.stdin, "/quit");
+    await delay(40);
     expect(exits).toEqual(["unmounted"]);
     app.unmount();
   });
@@ -499,7 +512,9 @@ describe("an in-flight switch is latched (Review R1)", () => {
     const b = fake("B", journal);
     const { app } = await startSwitch(new Map([["B", b]]), journal, a);
     await delay(30);
-    expect(app.lastFrame() ?? "").toContain("This daemon can't switch sessions");
+    expect(app.lastFrame() ?? "").toContain(
+      "tentacle\nm · /tmp/work\n/help for commands\n\n❯ /sessions\n\n○ Can't switch sessions on one connection\n  ⎿ /detach here, then tentacle attach B\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
+    );
     await type(app.stdin, "/sessions");
     app.stdin.write(DOWN);
     await delay(30);
@@ -529,7 +544,7 @@ describe("an in-flight switch is latched (Review R1)", () => {
     app.stdin.write("x");
     await delay(40);
     expect(journal).not.toContain("dir.remove:B");
-    expect(app.lastFrame() ?? "").toContain("This is the session you are in");
+    expect(app.lastFrame() ?? "").toContain("You are in this session");
     app.unmount();
   });
 
@@ -548,20 +563,24 @@ describe("an in-flight switch is latched (Review R1)", () => {
     app.stdin.write("x"); // cursor on A, no longer the session being viewed
     await delay(30);
     expect(app.lastFrame() ?? "").toContain("press x again to delete title A");
-    expect(app.lastFrame() ?? "").not.toContain("This is the session you are in");
+    expect(app.lastFrame() ?? "").not.toContain("You are in this session");
     app.unmount();
   });
 
   test("R2-4: a directory whose open throws clears the latch (notice + fresh session)", async () => {
-    // Mutation: drop the latch release in the throw branch → /close stays refused.
+    // Mutation: drop the latch release in the throw branch → /clear stays refused.
     const journal: string[] = [];
     const a = fake("A", journal);
-    const { app, exits } = await startSwitch(new Map(), journal, a); // no fake for B: open throws
+    const { app } = await startSwitch(new Map(), journal, a); // no fake for B: open throws
     await delay(40);
-    expect(app.lastFrame() ?? "").toContain("could not open the session: no fake for B");
-    await type(app.stdin, "/close");
+    expect(app.lastFrame() ?? "").toContain(
+      "tentacle\nm · /tmp/work\n/help for commands\n\n❯ /sessions\n\n○ Warning · Couldn't open the session\n  ⎿ no fake for B\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
+    );
+    await type(app.stdin, "/clear");
     expect(app.lastFrame() ?? "").not.toContain("A session switch is in progress");
-    expect(exits).toEqual(["unmounted"]);
+    // The latch is clear: `/clear` reaches the FRESH session (A was detached).
+    expect(journal).toContain("N.clear");
+    expect(a.log).not.toContain("clear");
     app.unmount();
   });
 
@@ -572,7 +591,9 @@ describe("an in-flight switch is latched (Review R1)", () => {
     b.ctrl.open = () => Promise.reject(new Error("gone"));
     const { app } = await startSwitch(new Map([["B", b]]), journal, a);
     await delay(40);
-    expect(app.lastFrame() ?? "").toContain("could not open the session: gone");
+    expect(app.lastFrame() ?? "").toContain(
+      "○ Warning · Couldn't open the session\n  ⎿ gone\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
+    );
     await type(app.stdin, "/close");
     expect(app.lastFrame() ?? "").not.toContain("A session switch is in progress");
     app.unmount();
@@ -623,7 +644,7 @@ describe("/sessions current is always the live session (Review R3-1)", () => {
     app.stdin.write("x");
     await delay(40);
     expect(journal).not.toContain("dir.remove:N");
-    expect(app.lastFrame() ?? "").toContain("This is the session you are in");
+    expect(app.lastFrame() ?? "").toContain("You are in this session");
     app.unmount();
   });
 
@@ -829,7 +850,7 @@ describe("short session ids (docs/feat/session-short-id.md)", () => {
     expect(frame).toContain('No session matches "ffff"');
     await type(app.stdin, "/sessions aaaa");
     await delay(30);
-    expect(app.lastFrame() ?? "").toContain("Already in that session.");
+    expect(app.lastFrame() ?? "").toContain("Already in that session");
     expect(a.log).not.toContain("detach");
     expect(journal.some((j) => j.startsWith("dir.open"))).toBe(false);
     app.unmount();

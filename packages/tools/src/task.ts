@@ -17,7 +17,13 @@ import type {
   ToolProgressEvent,
   ToolResult,
 } from "@tentacle/core";
-import { SubagentFailure, foldAgentProgress, subagentFailureResult } from "@tentacle/core";
+import {
+  SubagentFailure,
+  agentRef,
+  foldAgentProgress,
+  subagentFailureResult,
+  unusedNameText,
+} from "@tentacle/core";
 import { z } from "zod";
 
 export interface TaskRunResult {
@@ -218,8 +224,8 @@ function failureError(error: unknown): Error {
 }
 
 /** The result of a call that returned but whose child now runs in the background. */
-function movedText(agentId: string, description: string): string {
-  return `moved to background as ${agentId}: ${description}. Its report will arrive later as a [background] note; you can keep working or end your turn.`;
+function movedText(agentId: string, name: string | undefined, description: string): string {
+  return `moved to background as ${agentRef(agentId, name)}: ${description}. Its report will arrive later as a [background] note; you can keep working or end your turn.`;
 }
 
 /**
@@ -241,7 +247,7 @@ async function runMovable(
   slot: AgentSlot & { readonly ok: true },
   run: TaskRunner,
   runOpts: { description: string; prompt: string; type: string; model?: string },
-  args: { description: string },
+  args: { description: string; name?: string },
   type: string,
   ctx: ToolContext,
   shape: (outcome: TaskRunResult, signal: AbortSignal | undefined) => Promise<TaskRunResult>,
@@ -255,13 +261,20 @@ async function runMovable(
   const live = { toolUses: 0, tokens: 0, tail: [] as string[] };
   // THE authority on which path won, set synchronously inside `move`.
   let agentId: string | undefined;
+  /** The name the ledger gave it (never a key): what the result and the rows read. */
+  let agentName: string | undefined;
   let finished = false;
   const toolCallId = ctx.toolCallId as string;
   let sink = (event: ToolProgressEvent): void => {
     foldAgentProgress(live, event);
     ctx.emitProgress?.(event);
   };
-  const spec: AgentJobSpec = { callId: toolCallId, agentType: type, description: args.description };
+  const spec: AgentJobSpec = {
+    callId: toolCallId,
+    agentType: type,
+    description: args.description,
+    ...(args.name !== undefined ? { requestedName: args.name } : {}),
+  };
   const running = run(runOpts, {
     signal: own.signal,
     onEvent: (event) => sink(event),
@@ -292,14 +305,16 @@ async function runMovable(
     if (finished || own.signal.aborted) {
       return;
     }
-    const id = slot.adopt(spec, own, live, async () => {
+    const adopted = slot.adopt(spec, own, live, async () => {
       const outcome = await settled;
       return shape(outcome, own.signal);
     });
-    if (id === undefined) {
+    if (adopted === undefined) {
       return;
     }
+    const id = adopted.agentId;
     agentId = id;
+    agentName = adopted.name;
     unlink();
     // Its activity goes to its ROW from now on: the turn it belonged to is over.
     sink = (event) => bg.progress(id, event);
@@ -317,7 +332,12 @@ async function runMovable(
   // Idempotent, and a no-op once `adopt` took the slot away.
   slot.release();
   if (agentId !== undefined) {
-    return { content: movedText(agentId, args.description) };
+    return {
+      content: `${movedText(agentId, agentName, args.description)}${unusedNameText(
+        agentName === undefined ? args.name : undefined,
+        agentId,
+      )}`,
+    };
   }
   const result = await running.catch((error: unknown) => {
     // A thrown child surfaces as this call's error — with what it found: the
@@ -394,6 +414,12 @@ export function createTaskTool(
             .describe(
               "Run the sub-agent in the background: this call returns at once with its id (sa-N), you can keep working or end your turn, and its report arrives later as a [background] note that wakes you. Default false.",
             ),
+          name: z
+            .string()
+            .optional()
+            .describe(
+              "A short slug to call it by (lowercase a-z, 0-9 and '-', at most 20, starting with a letter, e.g. \"fix-tests\"): the person sees it and you address it with it (agent_control takes it and the id alike). Omit it and the child is sa-N.",
+            ),
         }
       : {}),
   });
@@ -416,7 +442,11 @@ export function createTaskTool(
       return options.readOnlyType?.(type) ? "read-only" : "writer";
     },
     async execute(input, ctx): Promise<ToolResult> {
-      const args = input as z.infer<typeof baseSchema> & { model?: string; background?: boolean };
+      const args = input as z.infer<typeof baseSchema> & {
+        model?: string;
+        background?: boolean;
+        name?: string;
+      };
       const type = resolveType(args.subagent_type);
       if (args.subagent_type?.startsWith("a2a:") && type !== args.subagent_type) {
         // A remote agent added with `a2a_add_agent` lasts until `/clear` (C11).
@@ -479,7 +509,14 @@ export function createTaskTool(
           };
         }
         const started = bg.start(
-          { callId: ctx.toolCallId, agentType: type, description: args.description },
+          {
+            callId: ctx.toolCallId,
+            agentType: type,
+            description: args.description,
+            // `name` is offered only where `background` is (D9): a foreground
+            // child that never moves has no row to carry a slug.
+            ...(args.name !== undefined ? { requestedName: args.name } : {}),
+          },
           async ({ signal, agentId, inbox }) => {
             let outcome: TaskRunResult;
             try {
@@ -503,7 +540,10 @@ export function createTaskTool(
         );
         return started.ok
           ? {
-              content: `started in background as ${started.agentId}: ${args.description}. Its report will arrive later as a [background] note; you can keep working or end your turn.`,
+              content: `started in background as ${agentRef(started.agentId, started.name)}: ${args.description}. Its report will arrive later as a [background] note; you can keep working or end your turn.${unusedNameText(
+                started.name === undefined ? args.name : undefined,
+                started.agentId,
+              )}`,
             }
           : { content: started.reason, isError: true };
       }

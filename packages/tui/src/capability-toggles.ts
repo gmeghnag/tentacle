@@ -15,7 +15,7 @@
  * Names and the `by` label are daemon strings (a pod may send them): every one
  * shown passes through `oneLine`.
  */
-import { TOOL_GROUPS } from "@tentacle/core";
+import { type Notice, TOOL_GROUPS, info, needsNewer, warning } from "@tentacle/core";
 import { oneLine } from "./commands.ts";
 
 /** The session's switches (structurally `SessionCapabilitiesWire`): disabled names. */
@@ -233,22 +233,23 @@ export function switchOp(kind: CapKind, name: string, state: SwitchState | null)
 }
 
 /** What Space says when the phase shows no switch (null: nothing to say). */
-export function noSwitchNotice(phase: CapsPhase): string | null {
+export function noSwitchNotice(phase: CapsPhase): Notice | null {
   switch (phase.kind) {
     case "not-open":
-      return "_On/off applies to a started session: send a first message, then try again._";
+      return info("On/off applies to a started session", "send a first message, then try again");
     case "unsupported":
-      return "_MCP/skill on/off is not supported by this computer._";
+      return info(needsNewer("MCP and skill on/off"));
     default:
       return null;
   }
 }
 
 /** A set the daemon refused (or a dropped link). */
-export const switchFailedNotice = (op: CapOp, error: unknown): string =>
-  `_Could not turn ${oneLine(op.name)} ${op.enabled ? "on" : "off"}: ${oneLine(
-    error instanceof Error ? error.message : String(error),
-  )}_`;
+export const switchFailedNotice = (op: CapOp, error: unknown): Notice =>
+  warning(
+    `Couldn't turn ${oneLine(op.name)} ${op.enabled ? "on" : "off"}`,
+    oneLine(error instanceof Error ? error.message : String(error)),
+  );
 
 /**
  * The client held this first message back because a switch flipped before it
@@ -265,8 +266,11 @@ export function switchesNotApplied(error: unknown): boolean {
  * fixed in the panels first. Each refusal already had its own line
  * (`switchFailedNotice`), so this one never repeats the reasons.
  */
-export const switchesNotAppliedNotice = (): string =>
-  "_Message not sent: a switch could not be applied (above). The session has started: the panels now show its real switches. Enter sends it as it is._";
+export const switchesNotAppliedNotice = (): Notice =>
+  warning(
+    "Message not sent · a switch could not be applied",
+    "the session has started · the panels now show its real switches · Enter sends it as it is",
+  );
 
 /**
  * The status-line marker while something is off (null when everything is on).
@@ -314,44 +318,6 @@ export function capsDiff(prev: CapsView | undefined, next: CapsView): CapOp[] {
 
 const sameOp = (a: CapOp, b: CapOp): boolean =>
   a.kind === b.kind && a.name === b.name && a.enabled === b.enabled;
-
-/**
- * Which part of a reported change is news (owner Q4): a change another DEVICE
- * made. `by` is set only on a change (a snapshot is never news: an attach
- * adopts a state, nobody pressed anything). A changed item matching one of
- * this TUI's own sets still awaiting its answer (`pending`) is that set's echo
- * and says nothing — the row already flipped in front of the person.
- */
-export function remoteChangeNotices(
-  prev: CapsView | undefined,
-  next: CapsView | undefined,
-  by: string | undefined,
-  pending: readonly CapOp[],
-): string[] {
-  if (next === undefined || by === undefined) {
-    return [];
-  }
-  // A `/tools` group set is ONE op that echoes as one change per member: its
-  // own echo is matched member by member.
-  const own: CapOp[] = pending.flatMap((p) =>
-    p.members === undefined
-      ? [p]
-      : p.members.map((name) => ({ kind: p.kind, name, enabled: p.enabled })),
-  );
-  const notices: string[] = [];
-  for (const op of capsDiff(prev, next)) {
-    const i = own.findIndex((p) => sameOp(p, op));
-    if (i >= 0) {
-      own.splice(i, 1);
-      continue;
-    }
-    const what = op.kind === "mcp" ? "MCP server" : op.kind === "skill" ? "skill" : "tool";
-    notices.push(
-      `${what} ${oneLine(op.name)} turned ${op.enabled ? "on" : "off"} on ${oneLine(by) || "another device"} · applies to the next model call`,
-    );
-  }
-  return notices;
-}
 
 /** `pending` without one entry equal to `op` (its answer arrived). */
 export function settled(pending: readonly CapOp[], op: CapOp): CapOp[] {

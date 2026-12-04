@@ -109,7 +109,17 @@ export function ActivityRow({
           numberOfLines={1}
           style={[typography.caption, { color: palette.sec }]}
         >
-          {row.meta}
+          {/* The caption is dimmed; a child on ANOTHER model has that part in
+              full ink (luminance only: docs/feat/subagent-slug-model.md D1/D2). */}
+          {row.metaParts.map((part, i) => (
+            <Text
+              // biome-ignore lint/suspicious/noArrayIndexKey: the parts are positional
+              key={i}
+              style={part.dim ? null : { color: palette.label }}
+            >
+              {i === 0 ? part.text : ` · ${part.text}`}
+            </Text>
+          ))}
         </Text>
         {notice === undefined ? null : (
           <Text
@@ -125,7 +135,9 @@ export function ActivityRow({
         <Pressable
           testID={`activity-row-stop-${row.id}`}
           accessibilityRole="button"
-          accessibilityLabel={armed ? `Stop ${row.id}` : `Stop ${row.id}, tap again to confirm`}
+          accessibilityLabel={
+            armed ? `Stop ${row.label}` : `Stop ${row.label}, tap again to confirm`
+          }
           onPress={onStop}
           hitSlop={10}
           style={({ pressed }) => [

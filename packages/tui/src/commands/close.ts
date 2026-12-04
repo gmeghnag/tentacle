@@ -1,17 +1,18 @@
 /**
- * `/close` — end this session (every device sees it closed) and quit. The
- * runtime's exit path delivers the close before the socket goes, so the command
- * only asks for both.
+ * `/close` is GONE (docs/eval/session-verbs.md D3): `/quit` ends the session and
+ * leaves, and two names for one act was the problem. The word stays registered
+ * only to ANSWER — one line, nothing closed, nothing quit — so a person typing
+ * it is told, not quietly obeyed.
  */
+import { warning } from "@tentacle/core";
 import type { CommandContext } from "./context.ts";
 
-type Ctx = Pick<CommandContext, "exit" | "sessionRef">;
+type Ctx = Pick<CommandContext, "pushNotice">;
 
 export const command = {
   name: "/close",
-  description: "end this session and quit",
+  description: "no longer exists — /quit ends the session and leaves",
   run: (ctx: Ctx): void => {
-    ctx.sessionRef.current?.close?.();
-    ctx.exit();
+    ctx.pushNotice(warning("/close is now /quit: it ends this session and leaves"));
   },
 };

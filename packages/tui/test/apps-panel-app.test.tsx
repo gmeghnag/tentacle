@@ -32,8 +32,10 @@ const ROW: AppRow = {
   publishedAt: 1,
 };
 
-function mount() {
+function mount(republish = { ok: true } as { ok: boolean; reason?: string }) {
   const stopped: string[] = [];
+  const republished: string[] = [];
+  const unsynced: string[] = [];
   let listener: ((rows: readonly AppRow[]) => void) | null = null;
   const permissions = new PermissionBroker();
   const session = (): SessionController => ({
@@ -50,6 +52,14 @@ function mount() {
     unpublishApp: async (app) => {
       stopped.push(app);
       return { ok: true };
+    },
+    stopAppSync: async (app) => {
+      unsynced.push(app);
+      return { ok: true };
+    },
+    republishApp: async (app) => {
+      republished.push(app);
+      return republish;
     },
   });
   const app = render(
@@ -73,6 +83,8 @@ function mount() {
     frame,
     keys,
     stopped,
+    republished,
+    unsynced,
     permissions,
     report: (rows: readonly AppRow[]) => listener?.(rows),
   };
@@ -96,6 +108,48 @@ describe("/apps in the real App", () => {
     expect(frame()).toContain("app down");
     report([]);
     await until(() => frame().includes("No published apps"), frame);
+    app.unmount();
+  });
+
+  test("an offline app: `r` asks, `n` sends nothing, `r` `y` republishes and says why not", async () => {
+    const { app, frame, keys, republished, stopped, report } = mount({
+      ok: false,
+      reason: "the address is gone",
+    });
+    await until(() => frame().includes("1 app"), frame);
+    report([{ ...ROW, state: "offline" }]);
+    await until(() => frame().includes("1 app offline"), frame);
+    await keys("/apps", "\r");
+    await until(() => frame().includes("offline · Demo page"), frame);
+    await keys("r");
+    await until(() => frame().includes('Republish "Demo page"'), frame);
+    await keys("n");
+    await until(() => !frame().includes('Republish "Demo page"'), frame);
+    expect(republished).toEqual([]);
+    expect(frame()).toContain("Apps (1)");
+    await keys("r", "y");
+    await until(() => republished.length === 1, frame);
+    await until(() => frame().includes("Couldn't republish it"), frame);
+    await until(() => frame().includes("the address is gone"), frame);
+    await keys("s");
+    await until(() => frame().includes('Remove "Demo page"?'), frame);
+    expect(stopped).toEqual([]);
+    await keys("y");
+    await until(() => stopped.length === 1, frame);
+    app.unmount();
+  });
+
+  test("`u` stops syncing a synced app, and the row follows the daemon", async () => {
+    const { app, frame, keys, unsynced, report } = mount();
+    await until(() => frame().includes("1 app"), frame);
+    report([{ ...ROW, sync: true }]);
+    await keys("/apps", "\r");
+    await until(() => frame().includes("up · synced · Demo page"), frame);
+    await keys("u");
+    await until(() => unsynced.length === 1, frame);
+    await until(() => frame().includes("is no longer kept updated"), frame);
+    report([ROW]);
+    await until(() => !frame().includes("synced · Demo page"), frame);
     app.unmount();
   });
 

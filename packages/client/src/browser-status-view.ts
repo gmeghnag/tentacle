@@ -29,7 +29,7 @@ const LINK_WORDS: Readonly<Record<NonNullable<BrowserStatusResult["link"]>["stat
   connected: "◉ connected",
   not_running: "○ Chrome not running",
   extension_missing: "✕ extension missing",
-  not_installed: "✕ not installed — run tentacle browser install",
+  not_installed: "✕ not installed — run tentacle browser setup",
 };
 
 /** The link in words; no read (an error, an older daemon) or no link: `unknown`. */

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { info } from "@tentacle/core";
 import { applyPanel, panelClick, panelView, sessionsPanel } from "../src/panel.ts";
 import {
   SESSIONS_START,
@@ -20,6 +21,8 @@ import {
   switchRefusedNotice,
   switchingRefusal,
 } from "../src/sessions-panel.ts";
+import { words } from "./support/notice-plain.ts";
+import { plain } from "./support/notice-plain.ts";
 
 // The `/sessions` panel's logic (docs/feat/connect-sessions.md). Each rule
 // names the mutation that turns it red (AGENTS §9).
@@ -106,18 +109,24 @@ describe("sessionsByRef / sessionsArg (D7)", () => {
     const many = sessionsByRef(data, "abcd");
     expect(many.kind).toBe("notice");
     const text = many.kind === "notice" ? many.text : "";
-    expect(text).toContain('session "abcd" is ambiguous');
-    expect(text).toContain("abcdef01 · title abcdef01-0000-4000-8000-000000000001 · /w/one");
-    expect(text).toContain("abcdef02 ·");
+    expect(plain(text)).toContain('session "abcd" is ambiguous');
+    expect(plain(text)).toContain("abcdef01 · title abcdef01-0000-4000-8000-000000000001 · /w/one");
+    expect(words(text)).toContain("abcdef02 ·");
     const short = sessionsByRef(data, "abc");
-    expect(short.kind === "notice" && short.text).toContain("at least 4");
+    expect(short.kind === "notice" && short.text.text).toContain("at least 4");
     const none = sessionsByRef(data, "ffff");
-    expect(none.kind === "notice" && none.text).toContain('No session matches "ffff"');
+    expect(none.kind === "notice" && none.text.text).toContain('No session matches "ffff"');
   });
-  test("the refused-switch hint carries the FULL id, --resume and a target placeholder (D5)", () => {
+  test("the refused-switch hint carries the FULL id, and the command that LEAVES (D5)", () => {
     const id = "abcdef01-0000-4000-8000-000000000001";
     const text = switchRefusedNotice(id);
-    expect(text).toContain(`tentacle connect <url|name> --resume ${id}`);
+    // D1: `attach` is the one verb for "get back into a live session", so the
+    // hint no longer needs `--resume` — it detaches here and attaches there.
+    expect(plain(text)).toContain(`tentacle attach ${id}`);
+    expect(plain(text)).not.toContain("--resume");
+    // `/detach` leaves the session RUNNING (`/quit` would end it).
+    expect(words(text)).toContain("Can't switch sessions on one connection");
+    expect(words(text)).not.toContain("/quit here");
   });
 });
 
@@ -354,7 +363,7 @@ describe("sessionsDelete", () => {
     expect(sessionsDelete(armed.state, entry("c"), "a")).toMatchObject({ kind: "arm" });
     expect(sessionsDelete(SESSIONS_START, entry("a"), "a")).toMatchObject({
       kind: "refused",
-      text: "_This is the session you are in — /close it first._",
+      text: info("You are in this session"),
     });
     const panel = {
       ...sessionsPanel(NOW, { sessions: [entry("a"), entry("b")], more: false }),
@@ -400,9 +409,11 @@ describe("a switch in flight (Review R1)", () => {
 
   test("switchingRefusal: prompts and the session-acting commands are refused; reads and /exit are not", () => {
     expect(switchingRefusal(true, { kind: "prompt" })).toBe(SWITCHING_PROMPT_NOTICE);
-    for (const name of ["/clear", "/close", "/retry", "/compact", "/rename", "/sessions"]) {
+    for (const name of ["/clear", "/retry", "/compact", "/rename", "/sessions"]) {
       expect(switchingRefusal(true, { kind: "command", name })).toBe(SWITCHING_NOTICE);
     }
+    // `/close` is not guarded any more: it only answers that it is now `/quit`.
+    expect(switchingRefusal(true, { kind: "command", name: "/close" })).toBeNull();
     for (const name of ["/exit", "/quit", "/help", "/tokens", "/copy"]) {
       expect(switchingRefusal(true, { kind: "command", name })).toBeNull();
     }

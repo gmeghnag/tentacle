@@ -1,4 +1,4 @@
-import type { EndReason, SessionEvent } from "@tentacle/client";
+import type { BackgroundExitNotice, EndReason, SessionEvent } from "@tentacle/client";
 /**
  * The transcript model (docs/feat/mobile-session-view.md 12b): a pure fold from
  * what a session yields into the ROWS a virtualised `FlatList` renders.
@@ -12,10 +12,18 @@ import type { EndReason, SessionEvent } from "@tentacle/client";
  * `SessionEvent`s, its `history` activity, the turn bracket, the link status and
  * the session's end. No React, no client, no I/O.
  */
-import type { AttachmentRef, ChatMessage, ToolDiffDetail } from "@tentacle/core";
-import { describeEmptyTurn, describeRepairs, describeTruncation, toolLabel } from "@tentacle/core";
+import type { AttachmentRef, ChatMessage, Notice, ToolDiffDetail } from "@tentacle/core";
+import {
+  CONNECTION_DROPPED_HEADLINE,
+  cutReplyNotice,
+  emptyTurnNotice,
+  jobEndNotice,
+  toolLabel,
+  truncationNotice,
+  unsupportedText,
+} from "@tentacle/core";
 import type { ArtifactMeta } from "@tentacle/protocol";
-import { compactionRow, historyRows, restartPromptOf } from "./transcript-history.ts";
+import { compactionRow, historyRows, jobEndRow, restartPromptOf } from "./transcript-history.ts";
 import {
   type ImageRef,
   type LocalPhoto,
@@ -104,18 +112,26 @@ export type TranscriptInput =
   | { readonly type: "turn_started"; readonly turnId: string; readonly own: boolean }
   | {
       readonly type: "turn_ended";
+      /**
+       * WHICH turn this end is about. A bracket is one at a time, and a stale
+       * stream's late end must never close a NEWER turn's bracket
+       * (docs/fix/mobile-stale-running.md): the fold clears only its own.
+       */
+      readonly turnId: string;
       readonly outcome: TurnOutcome;
       /** The failure's own words (for `failed`). */
       readonly message?: string;
     }
   | { readonly type: "closed"; readonly reason: EndReason }
+  /** A job or sub-agent ended (the session's `job_end` activity, pod strings gated). */
+  | { readonly type: "job_end"; readonly exit: BackgroundExitNotice }
   | { readonly type: "link"; readonly status: "up" | "down" }
   /**
    * A line THIS phone's own command leaves (docs/feat/mobile-hub-commands.md C2
    * item 12): a compaction's or a clear's outcome, Retry's "photos not re-sent".
-   * Never from the daemon; `warn` draws `▲`, absent draws `◇`.
+   * Never from the daemon; its level is the caller's (docs/fix/notice-typed.md).
    */
-  | { readonly type: "local_notice"; readonly text: string; readonly level?: "warn" };
+  | { readonly type: "local_notice"; readonly notice: Notice };
 
 /** A turn's token figures (the TUI's shape, `state.ts`'s `TokenTotals`). */
 export interface TokenTotals {
@@ -164,25 +180,83 @@ export const initialState: State = {
   seq: 0,
 };
 
-/** The notice for an update type this client does not know (the TUI's wording). */
-export function unsupportedNotice(kind: string): string {
-  return `the daemon uses features newer than this client (\`${kind}\`): update tentacle`;
-}
+/** The notice for an update type this client does not know (the shared sentence). */
+export const UNSUPPORTED_NOTICE = unsupportedText("the app");
 
 /** A turn whose stream ended with no outcome: unknown here, never guessed. */
-export const TURN_INTERRUPTED_NOTICE = "that turn was interrupted before it finished";
+export const TURN_INTERRUPTED_NOTICE = "Stopped before it finished";
 
 /** A turn whose stream vanished (a cut link): what arrived is what is shown. */
-export const TURN_LOST_NOTICE = "that turn's stream was lost — what reached the phone is shown";
+export const TURN_LOST_NOTICE = "Connection lost mid-reply · showing what arrived";
 
-/** How a session that ended elsewhere reads (the screen's banner carries the state). */
-export function closedNotice(reason: EndReason): string {
-  if (reason === "gone") {
-    return "this session ended on the daemon while the link was down";
+/**
+ * A turn that failed on the DAEMON (`turn_end{stopReason:"error"}`): the fault is
+ * NAMED, and the model's own words hang under it as the notice's `detail`
+ * (docs/fix/mobile-turn-error.md). The Mac's wording, word for word; «Warning ·»
+ * carries the level in WORDS, because the owner is colour-blind and a glyph is
+ * not spoken (D6 — the `○` shape for every system line is a later audit task).
+ */
+export const TURN_FAILED_HEADLINE = "The model returned an error";
+
+/** The most of a failed turn's own words the transcript shows (the Mac's cap). */
+export const TURN_ERROR_MAX = 600;
+
+/**
+ * Where to look when a failed turn is a CONFIG failure (`model-error.ts`
+ * `REMOTE_MODEL_HINT`): a phone's session always reaches a daemon on another
+ * host, so the model, its endpoint and its key are THAT host's (AGENTS §7).
+ */
+export const TURN_ERROR_HINT =
+  'the daemon runs its own model: check its config and key with "tentacle config" on that host';
+
+/**
+ * "Something to fix in the daemon host's model config": a key (401/403), a wrong
+ * URL or model (404), a proxy (407), or a connect / DNS / timeout failure — the
+ * Mac's own rule (`packages/tui/src/model-error.ts`), mirrored verbatim and
+ * pinned to it by `test/turn-error.test.ts`'s parity table.
+ */
+const TURN_ERROR_CONFIG =
+  /status\s*(?:401|403|404|407)\b|\bECONN[A-Z]+\b|\bETIMEDOUT\b|\bEPIPE\b|\bENOTFOUND\b|\bEAI_AGAIN\b|\bE(?:HOST|NET)UNREACH\b|\bunreachable\b|could not connect|\bapi[-_ ]?key\b|\bunauthori[sz]ed\b|\bauthentication\b/i;
+
+/**
+ * One display line of untrusted text: control characters and runs of whitespace
+ * become one space, bidi overrides/isolates and zero-width characters are
+ * dropped (the TUI's `oneLine`, `packages/tui/src/commands.ts:56-64`, mirrored:
+ * a phone cannot import the TUI).
+ */
+function oneLineForError(text: string): string {
+  return (
+    text
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: flattening untrusted text is the point
+      .replace(/[\u0000-\u001f\u007f-\u009f\s]+/g, " ")
+      .replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, "")
+      .trim()
+  );
+}
+
+/**
+ * The failed turn's own words, as the phone draws them (its `⎿` line): one
+ * clean line, capped at `TURN_ERROR_MAX` with «…», and — for a config-shaped
+ * failure — the hint that names the RIGHT config. Empty text still reads as a
+ * failure, never as a blank line. The rules are the Mac's
+ * (`modelErrorNotice(error, true)`), deliberately: the two screens say the same
+ * thing about the same failure.
+ */
+export function turnErrorDetail(message: string | undefined): string {
+  const shown = oneLineForError(message ?? "");
+  if (shown === "") {
+    return "turn failed";
   }
-  return reason === "deleted"
-    ? "this session was deleted on another device"
-    : "this session was closed on another device";
+  const capped = shown.length > TURN_ERROR_MAX ? `${shown.slice(0, TURN_ERROR_MAX - 1)}…` : shown;
+  return TURN_ERROR_CONFIG.test(capped) ? `${capped} — ${TURN_ERROR_HINT}` : capped;
+}
+
+/**
+ * The row a session that ended elsewhere leaves, or `null` when the screen's
+ * banner already says it and stays in view (writing rule 8).
+ */
+export function closedNotice(reason: EndReason): string | null {
+  return reason === "deleted" ? "Deleted on another device" : null;
 }
 
 /** A tool row's status after a phase signal: a settled row never moves (the TUI's rule). */
@@ -239,17 +313,23 @@ export function apply(stateIn: State, input: TranscriptInput, now?: number): Sta
       return startTurn(state, input.turnId, input.own);
     case "turn_ended":
       return endTurn(state, input);
-    case "closed":
-      // A session ending elsewhere is news, not a fault (Owner Q3: `◇`).
-      return push({ ...state, closed: input.reason }, (key) => ({
-        kind: "notice",
-        key,
-        text: closedNotice(input.reason),
-      }));
+    case "closed": {
+      // A session ending elsewhere is news, not a fault (Owner Q3: info).
+      const said = closedNotice(input.reason);
+      const closed: State = { ...state, closed: input.reason };
+      return said === null ? closed : push(closed, (key) => ({ kind: "notice", key, text: said }));
+    }
+    case "job_end":
+      return foldJobEnd(state, input.exit);
     case "link":
       return state.link === input.status ? state : { ...state, link: input.status };
     case "local_notice":
-      return pushNotice(state, input.text, input.level);
+      return pushNotice(
+        state,
+        input.notice.text,
+        input.notice.level === "warning" ? "warn" : undefined,
+        input.notice.detail,
+      );
     case "history_reset":
       // A reset REPLACED the history (the branch below appends): the measured
       // fill goes with it, the session's totals stay.
@@ -338,13 +418,22 @@ export function startTurn(state: State, turnId: string, own: boolean): State {
  * turn that throws again cannot stack a second row, and a turn later seen
  * COMPLETING retracts its own loss. The bracket is the only turn this fold can
  * name (`state.turn`, read before it is cleared), so nothing else is guessed.
+ *
+ * The end NAMES its turn (`turnId`): an open bracket another turn owns is left
+ * alone — a stale stream's late `turn_end` used to close the new turn's bracket,
+ * and the screen cleared an indicator for a turn that was still running
+ * (docs/fix/mobile-stale-running.md).
  */
 export function endTurn(
   state: State,
   input: Extract<TranscriptInput, { type: "turn_ended" }>,
 ): State {
-  const turnId = state.turn === null ? null : state.turn.turnId;
-  const base: State = { ...state, turn: null };
+  const open = state.turn;
+  if (open !== null && open.turnId !== input.turnId) {
+    return state; // not this turn's end: the bracket belongs to another
+  }
+  const turnId = open === null ? null : open.turnId;
+  const base: State = { ...settleReask(state, input.outcome === "ended"), turn: null };
   if (input.outcome === "lost") {
     return foldLostNotice(base, turnId);
   }
@@ -354,10 +443,18 @@ export function endTurn(
     // not retract — the turn did not complete for the phone.
     return retractLostNotice(base, turnId);
   }
-  const notice = outcomeNotice(input);
+  // A cut connection already said it: one event, one line (the TUI's `failTurn`).
+  const said = input.outcome === "failed" && noticeSeenThisTurn(base, CONNECTION_DROPPED_HEADLINE);
+  const notice = said ? null : outcomeNotice(input);
   return notice === null
     ? base
-    : push(base, (key) => ({ kind: "notice", key, text: notice.text, ...levelOf(notice) }));
+    : push(base, (key) => ({
+        kind: "notice",
+        key,
+        text: notice.text,
+        ...levelOf(notice),
+        ...(notice.detail === undefined ? {} : { detail: notice.detail }),
+      }));
 }
 
 /** The one LOST notice a turn's loss adds, deduped and never stacked. */
@@ -419,23 +516,22 @@ function isLostNotice(row: Row): row is NoticeRow {
 /**
  * The line an unexplained outcome leaves, with its harness level
  * (docs/feat/mobile-harness-notices.md Owner Q3): a LOST turn stream is something
- * that went wrong (`▲`), an interrupted one is news (`◇`). A `failed` turn went
- * wrong too, so it WARNS as well — the glyph is its warning shape, so its text
- * carries the daemon's words with no `⚠` of its own (Review round 1: a `◇ ⚠ …`
- * line mixed the two signals, and `▲ ⚠ …` would draw the same marker twice).
+ * that went wrong (a warning), an interrupted one is news (info). A `failed`
+ * turn went wrong too, so it WARNS as well — the level carries the word
+ * «Warning» (`noticeHeadline`), so its text has no marker of its own.
+ *
+ * A `failed` turn is the daemon STATING the fault, so its headline names it and
+ * the daemon's words become the notice's `detail`, cleaned once by
+ * `turnErrorDetail` (docs/fix/mobile-turn-error.md).
  */
 function outcomeNotice(
   input: Extract<TranscriptInput, { type: "turn_ended" }>,
-): { readonly text: string; readonly warn?: true } | null {
+): { readonly text: string; readonly warn?: true; readonly detail?: string } | null {
   switch (input.outcome) {
     case "interrupted":
       return { text: TURN_INTERRUPTED_NOTICE };
     case "failed":
-      return {
-        text:
-          input.message !== undefined && input.message !== "" ? input.message : "the turn failed",
-        warn: true,
-      };
+      return { text: TURN_FAILED_HEADLINE, warn: true, detail: turnErrorDetail(input.message) };
     default:
       // ended / cancelled: the transcript says what happened. `lost` is decided
       // by `foldLostNotice` alone (it needs the turn's id, not just its text).
@@ -453,7 +549,10 @@ function applyUnsupported(state: State, kind: string): State {
     return state;
   }
   const next = { ...state, unsupported: [...state.unsupported, kind] };
-  return push(next, (key) => ({ kind: "notice", key, text: unsupportedNotice(kind) }));
+  // Said once per SESSION, whatever the kind.
+  return state.unsupported.length > 0
+    ? next
+    : push(next, (key) => ({ kind: "notice", key, text: UNSUPPORTED_NOTICE }));
 }
 
 /** Append the daemon's history after what is shown (a context reset keeps the old transcript). */
@@ -650,22 +749,27 @@ function applyAgentEvent(state: State, event: StreamEvent, at: At): State {
       // `cut` never does: a cut later in the turn is a separate fact
       // (Review round 3 MEDIUM-1).
       const at = event.reason === "length" ? reaskContinueAt(state) : -1;
-      const text = describeTruncation(event.reason, {
-        answered: hasAnswerText(state),
+      const answered = hasAnswerText(state);
+      const notice = truncationNotice(event.reason, {
+        answered,
         retrying: event.retrying,
         ...(at >= 0 ? { again: true } : {}),
       });
       if (at >= 0) {
-        return mergeContinueNotice(state, at, text);
+        return mergeContinueNotice(state, at, notice);
       }
-      return noticeSeenThisTurn(state, text) ? state : pushNotice(state, text, "warn");
+      if (noticeSeenThisTurn(state, notice.text)) {
+        return state;
+      }
+      const live = event.reason === "length" && event.retrying;
+      return pushTyped(state, notice, live ? (answered ? "answered" : "empty") : undefined);
     }
     case "empty_turn":
-      return pushNotice(state, describeEmptyTurn(), "warn");
+      return pushTyped(state, emptyTurnNotice());
     case "history_repaired":
-      return pushNotice(state, describeRepairs(event));
+      return state; // not shown (D1)
     case "dsml_leak":
-      return pushNotice(state, event.text);
+      return dropLeakedRound(state); // the wrong text goes, nothing is said (D9)
     case "context_note":
       // Only a HOOK's note is shown (the loop's own nudge and background note
       // reach the model, not the person).
@@ -736,22 +840,43 @@ function applyAgentEvent(state: State, event: StreamEvent, at: At): State {
         },
       }));
     default:
-      // Background exits, `turn_end`: the phone has no job dock in this slice
-      // (later tasks decide it) — and neither is a silent drop, since each is
-      // either a counter or (for `turn_end`) the turn bracket's job.
+      // An agent's `background_exit` (the line comes from the `job_end`
+      // activity) and `turn_end` (the turn bracket's job): not a silent drop.
       return state;
   }
+}
+
+/**
+ * A job's or sub-agent's end, live (docs/fix/job-end-parity.md): core's line,
+ * the one a history rebuilds from the note. A replayed frame adds nothing.
+ */
+function foldJobEnd(state: State, exit: BackgroundExitNotice): State {
+  if (state.rows.some((row) => row.kind === "notice" && row.jobId === exit.jobId)) {
+    return state;
+  }
+  const notice = jobEndNotice({
+    id: exit.jobId,
+    command: exit.command,
+    status: exit.status,
+    ...(exit.exitCode === null ? {} : { exitCode: exit.exitCode }),
+    ...(exit.name === undefined ? {} : { name: exit.name }),
+    ...(exit.description === undefined ? {} : { description: exit.description }),
+    ...(exit.agent === undefined ? {} : { stopReason: exit.agent.stopReason }),
+    ...(exit.agent?.error === undefined ? {} : { why: exit.agent.error }),
+  });
+  return push(state, (key) => ({ ...jobEndRow(key, notice), jobId: exit.jobId }));
 }
 
 /** Append a standalone notice (the TUI's `appendNotice`, same wording).
  * `level` is the TUI's own table (`packages/tui/src/state.ts:724`, `:730`): a
  * cut reply and an empty turn WARN, everything else is info. */
-function pushNotice(state: State, text: string, level?: "warn"): State {
+function pushNotice(state: State, text: string, level?: "warn", detail?: string): State {
   return push(state, (key) => ({
     kind: "notice",
     key,
     text,
     ...(level === "warn" ? { level } : {}),
+    ...(detail === undefined ? {} : { detail }),
   }));
 }
 /** Whether this turn's MODEL text reached the screen (a cut reply with none must not claim an answer). */
@@ -778,7 +903,7 @@ function noticeSeenThisTurn(state: State, text: string): boolean {
 function reaskContinueAt(state: State): number {
   const at = state.rows.findLastIndex((row) => row.kind === "notice");
   const row = at < 0 ? undefined : state.rows[at];
-  if (row === undefined || row.kind !== "notice" || !row.text.endsWith("asking it to continue")) {
+  if (row === undefined || row.kind !== "notice" || row.reask === undefined) {
     return -1;
   }
   // `reasoning` is a ROW here and a flag in the TUI, so it is not a round
@@ -790,20 +915,69 @@ function reaskContinueAt(state: State): number {
 }
 
 /**
- * Swap this turn's "asking it to continue" notice for the merged `again`
- * sentence, IN PLACE (the TUI's `mergeContinueNotice`): the block keeps its
- * position above the reply instead of a second line appearing below it — and
- * its KEY (a virtualised list's identity: docs/feat/mobile-harness-notices.md
- * failure modes) and its LEVEL (the merged line is the same warning continued).
+ * Swap this turn's "asking it to continue" line for the merged `again` warning,
+ * IN PLACE (the TUI's `mergeContinueNotice`): the block keeps its position above
+ * the reply, and its KEY (a virtualised list's identity:
+ * docs/feat/mobile-harness-notices.md failure modes).
  */
-function mergeContinueNotice(state: State, at: number, text: string): State {
+function mergeContinueNotice(state: State, at: number, notice: Notice): State {
   const prev = state.rows[at];
   if (prev === undefined || prev.kind !== "notice") {
-    return pushNotice(state, text, "warn");
+    return pushTyped(state, notice);
   }
   const rows = state.rows.slice();
-  rows[at] = { ...prev, text };
+  rows[at] = settledRow(prev, notice);
   return { ...state, rows };
+}
+
+/** A typed `Notice` as a row; `reask` marks the live "asking it to continue" line. */
+function pushTyped(state: State, notice: Notice, reask?: "answered" | "empty"): State {
+  return push(state, (key) => ({
+    kind: "notice",
+    key,
+    text: notice.text,
+    ...(notice.level === "warning" ? { level: "warn" as const } : {}),
+    ...(notice.detail === undefined ? {} : { detail: notice.detail }),
+    ...(reask === undefined ? {} : { reask }),
+  }));
+}
+
+/** `row` saying `notice` instead: same key, no longer live. */
+function settledRow(row: NoticeRow, notice: Notice): NoticeRow {
+  const { reask: _spent, detail: _old, level: _level, ...rest } = row;
+  return {
+    ...rest,
+    text: notice.text,
+    ...(notice.level === "warning" ? { level: "warn" as const } : {}),
+    ...(notice.detail === undefined ? {} : { detail: notice.detail }),
+  };
+}
+
+/** The TUI's `settleReask`: a completed reply removes the live line, any other end warns. */
+export function settleReask(state: State, completed: boolean): State {
+  if (!state.rows.some((row) => row.kind === "notice" && row.reask !== undefined)) {
+    return state;
+  }
+  const rows = state.rows.flatMap((row): readonly Row[] => {
+    if (row.kind !== "notice" || row.reask === undefined) {
+      return [row];
+    }
+    return completed ? [] : [settledRow(row, cutReplyNotice(row.reask === "answered"))];
+  });
+  return { ...state, rows };
+}
+
+/** The TUI's `dropLeakedRound` (D9): the trailing run of model text and thought. */
+export function dropLeakedRound(state: State): State {
+  let end = state.rows.length;
+  while (end > 0) {
+    const kind = state.rows[end - 1]?.kind;
+    if (kind !== "assistant" && kind !== "reasoning") {
+      break;
+    }
+    end -= 1;
+  }
+  return end === state.rows.length ? state : { ...state, rows: state.rows.slice(0, end) };
 }
 
 function pushTool(state: State, make: (key: string) => ToolRow): State {

@@ -106,5 +106,18 @@ describe("the publisher's client against the apps host", () => {
       now: () => host.clock.at,
     });
     expect(await stranger.renew(created.lease.id)).toMatchObject({ ok: false, code: "forbidden" });
+    expect(await stranger.offline(created.lease.id)).toMatchObject({ code: "forbidden" });
+  });
+
+  test("offline, then the same key's update revives the same URL", async () => {
+    const { client, served } = await rig();
+    const created = await client.create(page("five"));
+    if (!created.ok) throw new Error(`${created.code}: ${created.message}`);
+    const { id, url } = created.lease;
+    expect(await client.offline(id)).toEqual({ ok: true });
+    expect(await served(id)).not.toContain("five");
+    expect(await client.renew(id)).toMatchObject({ ok: false, code: "expired" });
+    expect(await client.update(id, page("five"))).toMatchObject({ ok: true, lease: { id, url } });
+    expect(await served(id)).toContain("five");
   });
 });

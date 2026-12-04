@@ -27,6 +27,7 @@ import { ToolRegistry } from "@tentacle/tools";
 import { type ByteCarrier, type CarrierFrame, RpcPeer, carrierFrameOf } from "@tentacle/transport";
 import { noiseInitiator, systemRandom } from "@tentacle/transport/noise";
 import { publicKeyOf } from "@tentacle/transport/noise";
+import { bunPq } from "@tentacle/transport/pq-bun";
 import { sealPush } from "@tentacle/transport/push";
 import { relayIdOf } from "@tentacle/transport/relay-id";
 import { type ApnsClient, createApnsClient } from "../../../apps/relay/src/apns-client.ts";
@@ -204,7 +205,7 @@ function envelope(token: string): PushPayload {
   const sealed = sealPush(
     new TextEncoder().encode(JSON.stringify({ token: token.slice(0, 4) })),
     new Uint8Array(32).fill(9),
-    publicKeyOf(new Uint8Array(32).fill(2)),
+    { publicKey: publicKeyOf(new Uint8Array(32).fill(2)), psk: new Uint8Array(32).fill(5) },
     (length) => new Uint8Array(length).fill(3),
   );
   return {
@@ -559,6 +560,7 @@ describe("a phone that goes away DETACHES its session (the relay path, F17)", ()
     const phone = await dialPhone(link.address);
     cleanups.push(() => phone.ws.close());
     const secure = await noiseInitiator(phone.channel, {
+      kem: bunPq,
       staticKey: key(2),
       remoteStatic: identity.identity.publicKey,
       random: systemRandom,

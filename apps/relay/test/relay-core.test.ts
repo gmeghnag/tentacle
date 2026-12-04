@@ -425,19 +425,105 @@ describe("RelayCore limits — each at its boundary (N ok, N+1 refused)", () => 
     expect(sent(third.effects)).toEqual([{ t: "error", code: "busy", supported: [1] }]);
   });
 
-  test("the per-ip bookkeeping is bounded (a dropped entry starts fresh, never a bypass)", () => {
+  test("the RATE windows are bounded (a dropped window starts fresh, never a bypass)", () => {
     const clock = makeCore({
       limits: { maxTrackedIps: 3, dialsPerMinutePerIp: 1, concurrentPerIp: 99 },
     });
     clock.core.hello({ socket: "d1", ip: "203.0.113.5", v: 1, secret: secret(7) });
     const ID = "fgkrQr2vTa2JTEe75Kl66v";
-    clock.core.dial({ socket: "p1", ip: "198.51.100.1", id: ID });
-    clock.core.dial({ socket: "p2", ip: "198.51.100.2", id: ID });
-    clock.core.dial({ socket: "p3", ip: "198.51.100.3", id: ID });
-    // A fourth ip evicts the oldest entry; the relay keeps its own stream slots
-    // intact (the cap that matters is the id's, and the ip's is re-checked).
-    clock.core.dial({ socket: "p4", ip: "198.51.100.4", id: ID });
-    expect(clock.core.streamCount).toBe(4);
+    const KEY = "198.51.100.1";
+    expect(clock.core.dial({ socket: "p1", ip: KEY, id: ID }).ok).toBe(true);
+    expect(clock.core.dial({ socket: "p2", ip: KEY, id: ID })).toMatchObject({
+      ok: false,
+      reason: "rate",
+    });
+    // A key's own WINDOW is all an eviction loses (a fairness reset, as documented):
+    // past `maxTrackedIps` other keys, this one is charged as if it were new.
+    for (const ip of ["198.51.100.2", "198.51.100.3", "198.51.100.4", "198.51.100.5"]) {
+      clock.core.dial({ socket: `c-${ip}`, ip, id: ID });
+    }
+    expect(clock.core.dial({ socket: "p3", ip: KEY, id: ID }).ok).toBe(true);
+  });
+});
+
+describe("RelayCore — the GAUGES are exact however the rate table churns", () => {
+  const ID = "fgkrQr2vTa2JTEe75Kl66v";
+  const KEY = "198.51.100.1";
+
+  test("a key at concurrentPerIp is still refused after maxTrackedIps churn", () => {
+    // The other half of the old "fairness reset": `open` is a LIVE count, not a
+    // window. Evicting it restarted a saturated key at 0 and admitted the full
+    // limit again while its first sockets were still open (repro: extra = 16).
+    const clock = makeCore({
+      limits: { concurrentPerIp: 4, maxTrackedIps: 4, dialsPerMinutePerIp: 1_000 },
+    });
+    clock.core.hello({ socket: "d1", ip: "203.0.113.5", v: 1, secret: secret(7) });
+    for (let i = 0; i < 4; i++) {
+      expect(clock.core.dial({ socket: `p${i}`, ip: KEY, id: ID }).ok).toBe(true);
+    }
+    expect(clock.core.dial({ socket: "p4", ip: KEY, id: ID })).toMatchObject({
+      ok: false,
+      reason: "concurrency",
+    });
+    for (let i = 0; i < 8; i++) {
+      clock.core.dial({ socket: `c${i}`, ip: `10.0.0.${i}`, id: ID });
+    }
+    expect(clock.core.dial({ socket: "p5", ip: KEY, id: ID })).toMatchObject({
+      ok: false,
+      reason: "concurrency",
+    });
+  });
+
+  test("a key at pendingPerIp is still refused after maxTrackedIps churn", () => {
+    const clock = makeCore({ limits: { pendingPerIp: 3, maxTrackedIps: 4 } });
+    for (let i = 0; i < 3; i++) {
+      expect(clock.core.admitPending({ socket: `s${i}`, ip: KEY }).ok).toBe(true);
+    }
+    expect(clock.core.admitPending({ socket: "s3", ip: KEY }).ok).toBe(false);
+    for (let i = 0; i < 8; i++) {
+      clock.core.admitPending({ socket: `o${i}`, ip: `10.0.1.${i}` });
+    }
+    expect(clock.core.admitPending({ socket: "s4", ip: KEY }).ok).toBe(false);
+  });
+
+  test("a registration slot is exact after churn, and no gauge entry is left behind", () => {
+    const clock = makeCore({ limits: { registeredPerIp: 1, maxTrackedIps: 2 } });
+    expect(clock.core.hello({ socket: "d1", ip: KEY, v: 1, secret: secret(7) }).ok).toBe(true);
+    expect(clock.core.hello({ socket: "d2", ip: KEY, v: 1, secret: secret(8) }).ok).toBe(false);
+    for (let i = 0; i < 6; i++) {
+      clock.core.admitPending({ socket: `o${i}`, ip: `10.0.2.${i}` });
+    }
+    // Still refused: the first registration is LIVE, not a window.
+    expect(clock.core.hello({ socket: "d3", ip: KEY, v: 1, secret: secret(9) }).ok).toBe(false);
+    // It closes: exactly one slot comes back, and the map has no entry left.
+    clock.core.controlClosed("d1");
+    expect(clock.core.hello({ socket: "d4", ip: KEY, v: 1, secret: secret(9) }).ok).toBe(true);
+    expect(clock.core.hello({ socket: "d5", ip: KEY, v: 1, secret: secret(10) }).ok).toBe(false);
+    clock.core.controlClosed("d4");
+    for (let i = 0; i < 6; i++) {
+      clock.core.pendingClosed(`o${i}`);
+    }
+    expect(clock.core.trackedGaugeCount).toBe(0);
+  });
+
+  test("release is exact after churn: exactly `concurrentPerIp` come back", () => {
+    const clock = makeCore({
+      limits: { concurrentPerIp: 2, maxTrackedIps: 2, dialsPerMinutePerIp: 1_000 },
+    });
+    clock.core.hello({ socket: "d1", ip: "203.0.113.5", v: 1, secret: secret(7) });
+    expect(clock.core.dial({ socket: "p1", ip: KEY, id: ID }).ok).toBe(true);
+    expect(clock.core.dial({ socket: "p2", ip: KEY, id: ID }).ok).toBe(true);
+    for (let i = 0; i < 6; i++) {
+      clock.core.dial({ socket: `c${i}`, ip: `10.0.3.${i}`, id: ID });
+    }
+    clock.core.phoneClosed("p1");
+    clock.core.phoneClosed("p2");
+    expect(clock.core.dial({ socket: "p4", ip: KEY, id: ID }).ok).toBe(true);
+    expect(clock.core.dial({ socket: "p5", ip: KEY, id: ID }).ok).toBe(true);
+    expect(clock.core.dial({ socket: "p6", ip: KEY, id: ID })).toMatchObject({
+      ok: false,
+      reason: "concurrency",
+    });
   });
 });
 

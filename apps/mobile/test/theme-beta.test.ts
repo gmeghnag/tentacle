@@ -1,13 +1,13 @@
 /**
- * The Figtree try-out theme (docs/feat/mobile-theme-beta.md): which palette and
- * which font a Beta switch + a colour scheme give, and how a text's own style
+ * The app theme (docs/feat/mobile-theme-beta.md, graduated by
+ * docs/feat/mobile-beta-defaults.md): which palette and which font a colour
+ * scheme gives, and how a text's own style
  * becomes a Figtree face. Pure — `theme-beta.ts` decides, the components consume.
  */
 import { describe, expect, test } from "bun:test";
 import { chartScheme } from "../src/chart-row.ts";
 import { diagramCacheKey } from "../src/diagram-cache.ts";
 import {
-  DEFAULT_THEME_BETA,
   FIGTREE_FACES,
   figtreeFace,
   paletteVariant,
@@ -20,41 +20,24 @@ import {
   darkPalette,
   isDark,
   lightPalette,
-  paletteFor,
   petrolPalette,
 } from "../src/theme.ts";
 
-const OFF = { figtree: false } as const;
-const ON = { figtree: true } as const;
-
-describe("switch OFF = exactly today's look", () => {
-  test("the default is OFF", () => {
-    expect(DEFAULT_THEME_BETA).toEqual(OFF);
-  });
-
-  test("every scheme gets today's palette — the same object, every token equal — and no font", () => {
-    for (const scheme of ["light", "dark", null, undefined] as const) {
-      for (const ready of [false, true]) {
-        const theme = themeFor(scheme, OFF, ready);
-        expect(theme.palette).toBe(paletteFor(scheme));
-        expect({ ...theme.palette }).toEqual({ ...paletteFor(scheme) });
-        expect(theme.font).toBeNull();
-      }
+describe("the app theme (Figtree + petrol, always)", () => {
+  test("dark: the petrol palette; light: the light palette; no scheme: light", () => {
+    for (const ready of [false, true]) {
+      expect(themeFor("dark", ready).palette).toBe(petrolPalette);
+      expect(themeFor("light", ready).palette).toBe(lightPalette);
+      expect(themeFor(null, ready).palette).toBe(lightPalette);
+      expect(themeFor(undefined, ready).palette).toBe(lightPalette);
     }
-  });
-});
-
-describe("switch ON", () => {
-  test("dark: the petrol palette; light: today's light palette", () => {
-    expect(themeFor("dark", ON, true).palette).toBe(petrolPalette);
-    expect(themeFor("light", ON, true).palette).toBe(lightPalette);
-    expect(themeFor(null, ON, true).palette).toBe(lightPalette);
   });
 
   test("the font is Figtree only once the faces are loaded (never an unregistered family)", () => {
-    expect(themeFor("dark", ON, false).font).toBeNull();
-    expect(themeFor("dark", ON, true).font).toBe("figtree");
-    expect(themeFor("light", ON, true).font).toBe("figtree");
+    expect(themeFor("dark", false).font).toBeNull();
+    expect(themeFor("dark", true).font).toBe("figtree");
+    expect(themeFor("light", false).font).toBeNull();
+    expect(themeFor("light", true).font).toBe("figtree");
   });
 
   test("the owner's variant B hexes (Owner decision 2026-11-21)", () => {

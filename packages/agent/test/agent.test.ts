@@ -715,7 +715,7 @@ describe("a child's agent_notify in the parent agent (T1, T5, T7, T8, T9)", () =
   function notifyRig(cap = 2) {
     let n = 0;
     const jobs = new AgentJobs(cap);
-    jobs.bind({ launched: () => `sa-${++n}`, ended: () => {} });
+    jobs.bind({ launched: () => ({ agentId: `sa-${++n}` }), ended: () => {} });
     return jobs;
   }
 

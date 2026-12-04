@@ -29,6 +29,12 @@ export interface JobMeta {
   readonly description?: string;
   /** The launching call's id: the id the transcript shows for that call. */
   readonly callId?: string;
+  /**
+   * The slug the model asked for (`shell{run_in_background, name}`,
+   * docs/feat/job-rows-s3.md): the registry turns it into the job's `name` via
+   * `core`'s `assignName`. Display-only, never a key (`bg-N` stays the key).
+   */
+  readonly requestedName?: string;
 }
 
 export interface BackgroundJob {
@@ -39,12 +45,24 @@ export interface BackgroundJob {
   readonly description?: string;
   /** The launching call's id; absent outside the agent loop (`toolCallId`). */
   readonly callId?: string;
+  /**
+   * The job's slug, minted by the registry from `JobMeta.requestedName`
+   * (docs/feat/job-rows-s3.md D2): a display label, never a key — `id` stays
+   * the handle every method takes. Absent when none was asked for or the ask
+   * could not be honoured.
+   */
+  readonly name?: string;
   readonly startedAt: number;
   readonly status: JobStatus;
   /** Exit code once finished; null while running, or if killed by signal. */
   readonly exitCode: number | null;
   /** Set on a sub-agent's exit event (`id` is its `sa-N`), never on a shell job. */
-  readonly agent?: { readonly stopReason: string; readonly toolUses: number };
+  readonly agent?: {
+    readonly stopReason: string;
+    readonly toolUses: number;
+    /** Why it failed (`stopReason: "error"` only). */
+    readonly error?: string;
+  };
 }
 
 export interface JobOutput {

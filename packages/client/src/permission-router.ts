@@ -27,6 +27,7 @@ import {
   WORKFLOW_APPROVE_TOOL,
 } from "@tentacle/core";
 import {
+  APP_SYNC_OPTION,
   DESKTOP_LEASE_OPTION,
   type PermissionRequestUpdate,
   QUESTION_ANSWER_OPTION,
@@ -56,6 +57,14 @@ export type RouterAction =
       readonly request: PermissionRequest;
       /** The turn it was raised in (`request`'s `turnId`); absent when none. */
       readonly turnId?: string;
+      /**
+       * The call the ask is for — the asking call itself, or a sub-agent's
+       * parent `agent_task` (the update's `toolCallId`, unchanged: it is the
+       * row's own id). Display only, from a daemon that may be a pod: it picks
+       * which row reads `waiting for you`, nothing more
+       * (docs/feat/mobile-tool-group-live.md D5).
+       */
+      readonly toolCallId?: string;
       /**
        * The sub-agent that asked (the update's `agent`); absent: the call
        * itself. Display only, from a daemon that may be a pod: nothing here
@@ -184,6 +193,12 @@ export function toPermissionRequest(update: AskUpdate, hostDesktop = false): Per
     ...(update.tool === A2A_ADD_AGENT_TOOL ? { kind: "agent_add" as const } : {}),
     // Publishing a public web page (session apps D3): same rule.
     ...(update.tool === APP_PUBLISH_TOOL ? { kind: "app_publish" as const } : {}),
+    // ... and, where the daemon OFFERED it, that this ask can also keep the app
+    // updated (docs/fix/apps-down-on-exit.md S4).
+    ...(update.tool === APP_PUBLISH_TOOL &&
+    update.options.some((o) => o.optionId === APP_SYNC_OPTION)
+      ? { appSync: true as const }
+      : {}),
     // Showing a container to the paired devices (container-apps-devices OD2): same rule.
     ...(update.tool === CONTAINER_PREVIEW_TOOL ? { kind: "container_preview" as const } : {}),
     // Putting it on the internet (session-apps-container-ports OD1): same rule.
@@ -382,6 +397,11 @@ export class PermissionRouter {
       if (update.tool === CONTAINER_SHARE_TOOL && response.allowed) {
         optionId = response.choice === "public" ? SHARE_PUBLIC_OPTION : SHARE_LINK_OPTION;
       }
+      // A first publish's «keep updated» is its own option too (refused below
+      // where the ask did not offer it).
+      if (update.tool === APP_PUBLISH_TOOL && response.allowed && response.choice === "sync") {
+        optionId = APP_SYNC_OPTION;
+      }
       // A desktop grant ask's two approvals too (d4b): «Allow 10 min» is the
       // lease's own option, and any other approval is the narrow one. On a hard
       // ask the offer check below refuses it (nothing is sent).
@@ -514,6 +534,7 @@ export class PermissionRouter {
         requestId: entry.update.requestId,
         request: toPermissionRequest(entry.update, this.hostDesktop),
         ...(entry.turnId !== null ? { turnId: entry.turnId } : {}),
+        toolCallId: entry.update.toolCallId,
         ...(entry.update.agent
           ? {
               // Forgeable by a pod: bounded, stripped, display only.

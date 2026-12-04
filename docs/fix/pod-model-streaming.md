@@ -25,7 +25,7 @@ under a second; the delay grows with how much the model thinks and writes.
 real attach stack: `tentacle serve --stdio --model-proxy` in pod `ubi9-sleep`
 (ns `tentacle`, OCP) ↔ `RemoteClient`/`RemoteSession` on the laptop, with the
 configured model (`Qwen3.8-27B-UD-Q6_K_XL`, llama.cpp,
-`http://192.168.1.17:8080/v1`) served through the tunnel. One run records both
+`http://10.0.0.17:8080/v1`) served through the tunnel. One run records both
 the moment the local model emits each event type and the moment the TUI side
 receives it.
 

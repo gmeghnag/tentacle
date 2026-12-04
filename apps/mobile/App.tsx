@@ -78,12 +78,7 @@ import type { ChartSettings } from "./src/chart-settings-store.ts";
 import type { ComposeHandle, PickedPhoto } from "./src/compose-controller.ts";
 import { composeHandleOf, foldingOutboxSession } from "./src/compose-handle.ts";
 import { type ComputerMemory, forgetComputer, withForgottenRecord } from "./src/computer-memory.ts";
-import {
-  type ComputerRecordLike,
-  type ComputerRow,
-  computerRows,
-  probeComputer,
-} from "./src/computer-rows.ts";
+import type { ComputerRecordLike, ComputerRow } from "./src/computer-rows.ts";
 import {
   type ComputerEntry,
   type ComputerSource,
@@ -126,6 +121,7 @@ import type { ActivityButtonMode } from "./src/floating-button.ts";
 import { loadFigtree } from "./src/fonts-expo.ts";
 import { foregroundAction } from "./src/foreground-gate.ts";
 import { playHaptic } from "./src/haptics.ts";
+import { runKemTiming } from "./src/kem-timing-expo.ts";
 import { createLinkDiagnoser } from "./src/link-diagnosis.ts";
 import { createLinkRegistry } from "./src/link-registry.ts";
 import { createLinkStatusWatcher, followLinkUp } from "./src/link-status-watcher.ts";
@@ -135,6 +131,7 @@ import { LOCK_SETTING_STORE } from "./src/lock-settings-expo.ts";
 import { type UnopenedReason, withRecordProjects } from "./src/notification-action.ts";
 import { MemoryAnswers, unopenedNotice } from "./src/notification-dispatch.ts";
 import { createRouteQueue } from "./src/notification-route-queue.ts";
+import { type ObserveDeps, observeOne as observeRecord } from "./src/observe-record.ts";
 import { createDraftStore } from "./src/outbox-drafts.ts";
 import { createOutboxDriver } from "./src/outbox-driver.ts";
 import { createExpoOutboxFs, outboxRoot } from "./src/outbox-fs-expo.ts";
@@ -155,7 +152,14 @@ import { inUseCopies, prunePhotoCopies } from "./src/photo-copies.ts";
 import { PHOTO_SETTINGS } from "./src/photo-settings-expo.ts";
 import type { PhotoSettings } from "./src/photo-settings-store.ts";
 import { photosRoot, pickFromLibrary, takePhoto } from "./src/photo-source.ts";
-import { type SectionInputs, probeRound, withObservation } from "./src/probe-round.ts";
+import { trackLink } from "./src/probe-link.ts";
+import {
+  type SectionInputs,
+  mergeRow,
+  probeRound,
+  probeRows,
+  withObservation,
+} from "./src/probe-round.ts";
 import {
   openCreatedSession,
   projectNewSessionTap,
@@ -188,6 +192,7 @@ import type { PushPermission } from "./src/push-registration.ts";
 import { createPushToggleStore } from "./src/push-toggle-store.ts";
 import type { PushLog } from "./src/push-trace.ts";
 import { queueTrace } from "./src/queue-trace.ts";
+import { reprobeOnUp } from "./src/reprobe-on-up.ts";
 import {
   type ArtifactGalleryRoute,
   type RootStackParams,
@@ -244,8 +249,6 @@ import { SHELL_ROWS } from "./src/shell-rows-expo.ts";
 import type { ShellRowsSettings } from "./src/shell-rows-store.ts";
 import { createSwitcherCover } from "./src/switcher-cover.ts";
 import { type Theme, themeFor } from "./src/theme-beta.ts";
-import { THEME_SETTINGS } from "./src/theme-settings-expo.ts";
-import type { ThemeSettings } from "./src/theme-settings-store.ts";
 import { type Palette, space } from "./src/theme.ts";
 import { useAccessibilityFlags } from "./src/ui/FloatingActivity.tsx";
 import { HeaderIcon } from "./src/ui/HeaderIcon.tsx";
@@ -340,7 +343,7 @@ const PUSH = createPushManager({
     asked: readAskedThisInstall,
     markAsked: markAskedThisInstall,
     explain: explainPushAsk,
-    facts: () => readPushFacts(logPush),
+    facts: (computerKey) => readPushFacts(computerKey, logPush),
   },
   // Every step, so «Export logs» shows where the push path stops.
   log: (level, fields) => logPush(level, fields),
@@ -724,6 +727,8 @@ function infoWiring(
                 onChange: (listener: Parameters<RemoteSession["onApps"]>[0]) =>
                   remote.onApps(listener),
                 stop: (app: string) => remote.unpublishApp(app),
+                republish: (app: string) => remote.republishApp(app),
+                stopSync: (app: string) => remote.stopAppSync(app),
               },
             }),
         // The MCP/skill switches (docs/feat/session-capabilities.md S5) and the
@@ -810,6 +815,9 @@ const LINKS = createLinkRegistry<ComputerLink>({
     if (foregroundAction(AppState.currentState) === "suspend") {
       link.suspend();
     }
+    // Tracked from its first moment, so a link that drops before any probe is
+    // known to be reconnecting (docs/fix/mobile-offline-scope.md).
+    trackLink(link);
     LIVE_LINKS.add(link);
     CLIENTS.set(id, link.client);
     // P9: a link coming UP is the ONE moment a phone registers for push
@@ -887,26 +895,12 @@ function errorText(error: unknown): string {
   return error instanceof Error && error.message !== "" ? error.message : String(error);
 }
 
-/** How many sessions a project row's probe reads (its count says "N+" past this). */
-const PROBE_PAGE = 20;
-
-/** One record's probe, with what its diagnoser says AS IT LANDS. */
-async function observeOne(
+/** One record's probe: its link is waited for while it reconnects (`observe-record.ts`). */
+const OBSERVE_DEPS: ObserveDeps = { links: LINKS, diagnoser: diagnoserFor };
+function observeOne(
   entry: Extract<ComputerEntry, { state: "paired" }>,
 ): Promise<ProjectObservation> {
-  let more = false;
-  const probe = await probeComputer(async () => {
-    const link = await LINKS.get(entry.id);
-    const page = await link.client.sessionList({ limit: PROBE_PAGE });
-    more = page.cursor !== undefined;
-    return [...(page.pinned ?? []), ...page.sessions];
-  });
-  const diagnoser = diagnoserFor(entry.id);
-  return {
-    probe: probe.ok && more ? { ...probe, more: true } : probe,
-    diagnosis: diagnoser.current(),
-    absent: diagnoser.absent(),
-  };
+  return observeRecord(entry, OBSERVE_DEPS);
 }
 
 /** Told of one record's probe as it settles, with the records of ITS read. */
@@ -1018,20 +1012,19 @@ async function foldDiscovery(id: string, link: ComputerLink): Promise<void> {
 }
 
 /** The rows for the source's entries: a `broken` one never dialled (F-K2). */
-async function loadRows(): Promise<readonly ComputerRow[]> {
-  const { entries, observations } = await probeAll();
-  // The wording is decided in `computer-rows.ts`, never here: a ChannelError's
-  // own text names a cause iOS could not tell apart (review round 1 finding 5),
-  // and on `/e2e` the diagnosis is the authenticated truth.
-  return computerRows(
-    entries.map((entry) => ({
-      id: entry.id,
-      name: entry.state === "broken" ? entry.name : entry.computer.name,
-      ...(entry.state === "broken" ? { broken: true } : {}),
-    })),
-    observations.map((observation) => observation.probe),
-    entries.map((entry) => (entry.state === "broken" ? "ok" : diagnoserFor(entry.id).current())),
-  );
+async function loadRows(onRow?: (row: ComputerRow) => void): Promise<readonly ComputerRow[]> {
+  const entries = await SOURCE.list();
+  RECORDS.clear();
+  for (const entry of entries) {
+    if (entry.state === "paired") {
+      RECORDS.set(entry.id, entry.computer);
+    }
+  }
+  // The wording is decided in `computer-rows.ts` (through `probeRows`), never
+  // here: a ChannelError's own text names a cause iOS could not tell apart
+  // (review round 1 finding 5), and on `/e2e` the diagnosis is the authenticated
+  // truth. `onRow` is told of each row as ITS probe lands.
+  return probeRows(entries, observeOne, onRow);
 }
 
 /**
@@ -1337,7 +1330,39 @@ function ComputersRoute({
           setError(undefined);
         }
       };
-      void readSectionInputs(showRecords, showLanded).then(
+      // A link coming UP asks again about that ONE record when its last answer
+      // was a failure: a reconnect slower than the probe's wait must not read
+      // offline until the 15 s look (docs/fix/mobile-offline-scope.md).
+      let stopWatching: (() => void) | undefined;
+      const watchUp = (records: readonly ProjectRecordLike[]): void => {
+        stopWatching?.();
+        stopWatching = reprobeOnUp({
+          ids: records.filter((r) => r.broken !== true).map((r) => r.id),
+          links: LINKS,
+          live: () => live,
+          wants: (id) => {
+            const current = inputsRef.current;
+            const at = current?.records.findIndex((r) => r.id === id) ?? -1;
+            return current?.observations[at]?.probe.ok === false;
+          },
+          reprobe: (id) => {
+            const stored = RECORDS.get(id);
+            if (stored === undefined) {
+              return;
+            }
+            void observeOne({ id, state: "paired", computer: stored }).then((observation) => {
+              const records = inputsRef.current?.records;
+              if (live && records !== undefined) {
+                showLanded(records, id, observation);
+              }
+            });
+          },
+        });
+      };
+      void readSectionInputs((records) => {
+        showRecords(records);
+        watchUp(records);
+      }, showLanded).then(
         (inputs) => {
           if (!live) {
             return;
@@ -1384,6 +1409,7 @@ function ComputersRoute({
       sentOffscreen.current = wasBackgrounded(AppState.currentState);
       return () => {
         live = false;
+        stopWatching?.();
         if (timer !== undefined) {
           clearTimeout(timer);
         }
@@ -1772,7 +1798,12 @@ function SessionDrawerHost({
     let live = true;
     // A failed probe keeps the last rows: the title then says what it last
     // knew (or "Connecting…"); the list below reports its own failure (F2).
-    void loadRows().then(
+    // Each row is painted as ITS probe lands (docs/fix/mobile-offline-scope.md).
+    void loadRows((row) => {
+      if (live) {
+        setRows((known) => mergeRow(known, row));
+      }
+    }).then(
       (built) => {
         if (live) {
           setRows(built);
@@ -2915,51 +2946,31 @@ export default function App(): JSX.Element {
   );
 }
 
-/** The app's theme: `themeFor`'s palette + font, and the Beta switch that picks them. */
-interface AppTheme extends Theme {
-  readonly settings: ThemeSettings;
-  readonly error: string | undefined;
-  readonly select: (next: ThemeSettings) => void;
-}
-
-function useAppTheme(): AppTheme {
-  // The Figtree try-out (docs/feat/mobile-theme-beta.md): Settings → Beta, OFF by
-  // default, remembered per device, applied live. Which palette and font that
-  // means is `themeFor` (pure); the faces load only once the switch is on.
-  const [themeSettings, setThemeSettings] = useState<ThemeSettings>(() => THEME_SETTINGS.current());
-  const [themeError, setThemeError] = useState<string | undefined>(undefined);
+/** The app's theme: `themeFor`'s palette + font (docs/feat/mobile-beta-defaults.md). */
+function useAppTheme(): Theme {
+  // Figtree is THE app font: loaded once at launch. Until the faces register (or if
+  // the load fails) text stays on the system font — `Text` falls back on a null font.
   const [figtreeReady, setFigtreeReady] = useState(false);
   useEffect(() => {
-    const unsubscribe = THEME_SETTINGS.subscribe(setThemeSettings);
-    void THEME_SETTINGS.load();
-    return unsubscribe;
-  }, []);
-  useEffect(() => {
-    if (!themeSettings.figtree || figtreeReady) return;
     let live = true;
     loadFigtree().then(
       () => {
         if (live) setFigtreeReady(true);
       },
-      () => {
-        // The palette still switches; the text stays on the system font.
-        if (live) setThemeError("The Figtree font didn't load");
+      (error: unknown) => {
+        // Once per run, no retry: the next launch tries again.
+        APP_LOG.log("warn", "client-error", { source: "font", ...errorShape(error) });
       },
     );
     return () => {
       live = false;
     };
-  }, [themeSettings.figtree, figtreeReady]);
-  const selectTheme = useCallback((next: ThemeSettings) => {
-    setThemeError(undefined);
-    THEME_SETTINGS.set(next).catch(() => setThemeError("That theme setting didn't save"));
   }, []);
-  const theme = themeFor(useColorScheme(), themeSettings, figtreeReady);
-  return { ...theme, settings: themeSettings, error: themeError, select: selectTheme };
+  return themeFor(useColorScheme(), figtreeReady);
 }
 
 /**
- * The `Compact shell rows` Beta switch (docs/feat/shell-intent-line.md §7): OFF
+ * The `Compact shell rows` Beta switch (docs/feat/shell-intent-line.md §7): ON
  * by default, remembered per device, applied live (a render input of the
  * transcript; nothing is stored per row). `SHELL_ROWS.load` reads once per run.
  */
@@ -2988,7 +2999,7 @@ interface NotificationLanding {
   readonly unopened?: UnopenedReason;
 }
 
-function AppShell({ theme }: { readonly theme: AppTheme }): JSX.Element {
+function AppShell({ theme }: { readonly theme: Theme }): JSX.Element {
   const palette = theme.palette;
   const shellRows = useShellRows();
   const [computers, setComputers] = useState<readonly ComputerEntry[] | null>(null);
@@ -3558,6 +3569,14 @@ function AppShell({ theme }: { readonly theme: AppTheme }): JSX.Element {
     })();
   }, [exporting]);
 
+  // DEV BUILDS ONLY: what ML-KEM-768 costs on this device, one app-log line per
+  // launch (docs/feat/pq-kem-primitive.md).
+  useEffect(() => {
+    if (__DEV__) {
+      runKemTiming(APP_LOG);
+    }
+  }, []);
+
   // The lock's own events also go to the FILE, so "it failed this morning"
   // survives an app kill (Owner Q7): the ring is memory, the file is not. ONE
   // interval drains whatever is new — an entry logged by a dial, a lock or an
@@ -3740,9 +3759,6 @@ function AppShell({ theme }: { readonly theme: AppTheme }): JSX.Element {
                 voice={voiceSettings}
                 {...(voiceError === undefined ? {} : { voiceError })}
                 onVoice={selectVoice}
-                themeBeta={theme.settings}
-                {...(theme.error === undefined ? {} : { themeError: theme.error })}
-                onThemeBeta={theme.select}
                 shellRows={shellRows.settings}
                 {...(shellRows.error === undefined ? {} : { shellRowsError: shellRows.error })}
                 onShellRows={shellRows.select}

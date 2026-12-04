@@ -47,10 +47,13 @@ appId: so.tentacle.app
     visible:
       id: "thinking-footer"
     timeout: 20000
-- assertVisible:
-    id: "tool-mocked-.*-ok"
-- assertVisible:
+# Each round's calls are one group (docs/feat/tool-group.md). While the model
+# thinks, the open group's slot IS the footer (docs/feat/mobile-tool-group-live.md
+# D2): no finished step is left drawn above it, so no step row is on screen.
+- assertNotVisible:
     id: "tool-mocked-.*-error"
+- assertNotVisible:
+    id: "tool-mocked-.*-ok"
 - runFlow:
     file: _shot.yaml
     env:
@@ -65,6 +68,9 @@ appId: so.tentacle.app
     file: _shot.yaml
     env:
       SHOT: "29-tool-rows-collapsed"
+# The run is one closed group row: open it to reach the steps.
+- tapOn:
+    id: "group-group:.*"
 # One step open: the body (the command, the result) on tap.
 - tapOn:
     id: "tool-mocked-.*-ok"

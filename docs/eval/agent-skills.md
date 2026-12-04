@@ -75,9 +75,9 @@ packages/exec/test/background.test.ts:40:        wasKilled = true;
 packages/exec/test/background.test.ts:56:    killed: () => wasKilled,
 
 $ ls ~/.agents/skills ~/.claude/skills
-/Users/gmeghnag/.agents/skills:
+~/.agents/skills:
 hf-cli
-/Users/gmeghnag/.claude/skills:
+~/.claude/skills:
 hf-cli
 synced
 

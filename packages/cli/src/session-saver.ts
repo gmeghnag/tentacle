@@ -8,7 +8,7 @@
  * hung filesystem must not freeze the terminal after the TUI is gone.
  */
 import type { SessionRecord, TitleState } from "@tentacle/agent";
-import type { ChatMessage } from "@tentacle/core";
+import { type ChatMessage, type Notice, info, warning } from "@tentacle/core";
 import type { LogMeta, LogSessionStore, LogWrite } from "@tentacle/daemon";
 import type { ArtifactMeta } from "@tentacle/protocol";
 
@@ -45,19 +45,22 @@ export function nextSaveState(
   previous: SaveState,
   id: string,
   outcome: { readonly ok: true } | { readonly ok: false; readonly error: string },
-): { readonly state: SaveState; readonly notice: string | null } {
+): { readonly state: SaveState; readonly notice: Notice | null } {
   const short = id.slice(0, 8);
   if (outcome.ok) {
     return {
       state: { failing: false },
-      notice: previous.failing ? `Session ${short} saved again.` : null,
+      notice: previous.failing ? info("Session saved again") : null,
     };
   }
   return {
     state: { failing: true, error: outcome.error },
     notice: previous.failing
       ? null
-      : `⚠ Session ${short} not saved — ${outcome.error}. The conversation continues; tentacle retries after the next turn.`,
+      : warning(
+          "Session not saved",
+          `${outcome.error} · the conversation continues · tentacle retries after the next turn`,
+        ),
   };
 }
 
@@ -84,7 +87,7 @@ export class SessionSaver {
 
   constructor(
     private readonly target: SaveTarget,
-    private readonly notify: (text: string) => void,
+    private readonly notify: (notice: Notice) => void,
   ) {}
 
   /**
@@ -169,7 +172,10 @@ export class SessionSaver {
     const file = await this.target.saveAside(id, meta, messages, title);
     try {
       this.notify(
-        `⚠ Session ${id.slice(0, 8)}: the daemon's history diverged from this copy (a restarted daemon was reseeded from another copy) — this copy saved aside in ${file}`,
+        warning(
+          "Two copies of this session differed",
+          `the history diverged (a restart reseeded it) · this copy is kept aside in ${file}`,
+        ),
       );
     } catch {
       // A broken listener must not undo a write that landed.
@@ -260,9 +266,10 @@ export class SessionSaver {
       (error: unknown) => {
         try {
           this.notify(
-            `⚠ Session ${id.slice(0, 8)}'s local copy could not be removed — ${
-              error instanceof Error ? error.message : String(error)
-            }.`,
+            warning(
+              "Couldn't remove the local copy of the session",
+              error instanceof Error ? error.message : String(error),
+            ),
           );
         } catch {
           // A broken listener must not become an unhandled rejection.

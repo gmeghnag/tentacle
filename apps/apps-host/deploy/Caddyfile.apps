@@ -1,9 +1,9 @@
-# Caddy site block for session apps — apps.tentacle.so and *.apps.tentacle.so
+# Caddy site block for session apps — tntcl.dev and *.tntcl.dev
 # (docs/feat/session-apps-host.md; runbook: docs/ops/apps-host-deploy.md)
 #
 # NOT APPLIED by any executor. Include it from the host's main Caddyfile:
 #
-#   import /etc/caddy/apps.tentacle.so.caddy
+#   import /etc/caddy/tntcl.dev.caddy
 #
 # A wildcard certificate is issued through DNS-01 only, so Caddy needs a DNS
 # provider module (runbook §4). Verified on the tentacle.so box 2026-11-26:
@@ -12,7 +12,7 @@
 # The box's container env names the token HETZNER_API_TOKEN; the first attempt
 # without a propagation delay failed («No TXT record found»), hence the delay.
 
-*.apps.tentacle.so, apps.tentacle.so {
+*.tntcl.dev, tntcl.dev {
 	tls {
 		dns hetzner {env.HETZNER_API_TOKEN}
 		propagation_delay 90s

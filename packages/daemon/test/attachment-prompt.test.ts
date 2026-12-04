@@ -68,6 +68,8 @@ interface Harness {
   readonly model: Recorder;
   /** What the factory was given as `AgentContext.attachments`, per build. */
   readonly sources: (AttachmentSource | undefined)[];
+  /** …and as `AgentContext.attachmentFiles` (docs/fix/image-attachment-pod.md). */
+  readonly fileSources: (AttachmentSource | undefined)[];
   readonly frames: { method?: string; params?: Record<string, unknown> }[];
   /** Every `session/update` payload the daemon sent, in order. */
   readonly updates: { type: string; [k: string]: unknown }[];
@@ -76,11 +78,13 @@ interface Harness {
 function harness(policy?: ImagePolicy): Harness {
   const model = new Recorder();
   const sources: (AttachmentSource | undefined)[] = [];
+  const fileSources: (AttachmentSource | undefined)[] = [];
   const host = new SessionHost({
     defaultCwd: "/tmp/attachment-prompt",
     ...(policy ? { images: policy } : {}),
     createAgent: (_cwd, ctx) => {
       sources.push(ctx.attachments);
+      fileSources.push(ctx.attachmentFiles);
       // A settings sync hands the session's broker, jobs and approvals back:
       // reusing them is what makes the swap legal.
       return {
@@ -89,6 +93,7 @@ function harness(policy?: ImagePolicy): Harness {
           tools: new ToolRegistry(),
           env: env as never,
           ...(ctx.attachments ? { attachments: ctx.attachments } : {}),
+          ...(ctx.attachmentFiles ? { attachmentFiles: ctx.attachmentFiles } : {}),
         }),
         permissions: ctx.reuse?.permissions ?? new PermissionBroker(),
         ...(ctx.reuse?.jobs ? { jobs: ctx.reuse.jobs } : {}),
@@ -125,7 +130,7 @@ function harness(policy?: ImagePolicy): Harness {
       throw new Error(`unexpected request ${method}`);
     },
   });
-  return { host, client, channel: c, model, sources, frames, updates };
+  return { host, client, channel: c, model, sources, fileSources, frames, updates };
 }
 
 async function ready(h: Harness, sessionId = "S"): Promise<void> {
@@ -475,6 +480,42 @@ describe("a settings sync keeps the source", () => {
     if (store === undefined) throw new Error("no session store");
     expect(h.sources).toEqual([store, store]);
     expect(h.model.requests.at(-1)?.attachments).toBe(store);
+  });
+});
+
+/**
+ * docs/fix/image-attachment-pod.md: a `--model-proxy` pod does not hold the
+ * model's bytes, but the laptop pushes a copy up, so the agent's SAVE step gets
+ * the session's store under its own field — and the provider path gets nothing
+ * (the model's images are the laptop's).
+ */
+describe("the save step's source, per image policy", () => {
+  test("`client`: attachmentFiles IS this session's store; the provider path has no source", async () => {
+    const h = harness({ source: "client" });
+    await ready(h);
+    const store = h.host.get("S")?.uploads;
+    if (store === undefined) throw new Error("no session store");
+    expect(h.fileSources).toEqual([store]);
+    expect(h.sources).toEqual([undefined]);
+  });
+
+  test("`store`: attachments covers it, and attachmentFiles is absent", async () => {
+    const h = harness(storePolicy());
+    await ready(h);
+    const store = h.host.get("S")?.uploads;
+    if (store === undefined) throw new Error("no session store");
+    expect(h.sources).toEqual([store]);
+    expect(h.fileSources).toEqual([undefined]);
+  });
+
+  test("a settings sync rebuild hands the SAME store back under the same field", async () => {
+    const h = harness({ source: "client" });
+    await ready(h);
+    await h.client.request(Method.UpdateSettings, { sessionId: "S", id: "sync-1", settings: {} });
+    const store = h.host.get("S")?.uploads;
+    if (store === undefined) throw new Error("no session store");
+    expect(h.fileSources).toEqual([store, store]);
+    expect(h.sources).toEqual([undefined, undefined]);
   });
 });
 

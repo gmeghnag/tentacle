@@ -15,6 +15,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Fragment, isValidElement } from "react";
+import "./hooks-shim.ts";
 
 interface Node {
   readonly type: unknown;

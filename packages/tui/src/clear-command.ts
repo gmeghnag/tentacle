@@ -1,3 +1,4 @@
+import { type Notice, info, warning } from "@tentacle/core";
 /**
  * `/clear` (docs/feat/clear-keeps-jobs.md): the pure decision the App executes.
  * `/clear` resets the conversation inside the same session (`session/clear`);
@@ -43,22 +44,24 @@ export function clearCommandStep(input: {
  * nothing to clear (a fresh session, or one already cleared).
  * Mutation: answer unconditionally → an ordinary fresh `/clear` nags.
  */
-export const CLEAR_DID_NOTHING_NOTICE =
-  "_/clear did nothing: the daemon held no chat for this session to reset — your messages are unchanged_";
+export const CLEAR_DID_NOTHING_NOTICE = info(
+  "Nothing to clear",
+  "the messages on screen are unchanged",
+);
 
 export function clearNoopNotice(input: {
   readonly before: number;
   readonly after: number;
   readonly chatShown: boolean;
-}): string | null {
+}): Notice | null {
   return input.before === 0 && input.after === 0 && input.chatShown
     ? CLEAR_DID_NOTHING_NOTICE
     : null;
 }
 
 /** A refused or failed `/clear`: nothing changed, the chat is still this session's. */
-export function clearFailedNotice(message: string): string {
-  return `_/clear failed: ${message} — still in this session_`;
+export function clearFailedNotice(message: string): Notice {
+  return warning("Couldn't clear", message);
 }
 
 /**
@@ -67,14 +70,14 @@ export function clearFailedNotice(message: string): string {
  * then follows the daemon's replay or snapshot, so it does not say "still in
  * this session".
  */
-export function clearErrorNotice(message: string): string {
+export function clearErrorNotice(message: string): Notice {
   return /not retried/i.test(message)
-    ? "_/clear: no answer — the screen follows the daemon when the link is back_"
+    ? warning("Couldn't clear", "no answer · the screen follows it when the link is back")
     : clearFailedNotice(message);
 }
 
 /** Another device cleared the shared conversation. */
-export const CLEARED_ELSEWHERE_NOTICE = "_the conversation was cleared on another device_";
+export const CLEARED_ELSEWHERE_NOTICE = info("Chat cleared on another device");
 
 /**
  * This TUI's own `/clear` succeeded: the conversation is gone, the session (and
@@ -84,4 +87,4 @@ export const CLEARED_ELSEWHERE_NOTICE = "_the conversation was cleared on anothe
  * own count of what the fresh chat holds; it is not shown: the transcript is the
  * record, and a message count beside an empty screen is noise.
  */
-export const CLEARED_NOTICE = "_Conversation cleared — a fresh chat in this session_";
+export const CLEARED_NOTICE = info("Chat cleared");

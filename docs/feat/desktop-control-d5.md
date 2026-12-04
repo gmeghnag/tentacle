@@ -70,7 +70,7 @@ the tab/document — unasked. `cmd+l` = Win+L locks the PC: only "hard", not
 refused. `ctrl+alt+end` is the Windows kill-switch chord: postable.)
 
 **Not verified at plan time:** the Windows PC's toolchain (Rust + MSVC build
-tools). `ssh -i ~/.ssh/win-pc-key giuli@192.168.1.2 …` needed an approval
+tools). `ssh -i ~/.ssh/<key> <user>@<win-pc> …` needed an approval
 this session lacked; see Preconditions P9 and the step-0 command.
 
 ## Implementation
@@ -205,7 +205,7 @@ Red first for every TS test (on the property, not an import error):
 - Gate: `bun run check` green on the Mac (lint baseline clean).
 
 **Step 0 for the executor (blocked for this planner — needs an approval):**
-`ssh -i ~/.ssh/win-pc-key giuli@192.168.1.2 "Get-Command cargo,rustc -ErrorAction SilentlyContinue | Select-Object Source; Test-Path 'C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe'"`
+`ssh -i ~/.ssh/<key> <user>@<win-pc> "Get-Command cargo,rustc -ErrorAction SilentlyContinue | Select-Object Source; Test-Path 'C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe'"`
 — both present → proceed; else STOP (P9).
 
 ### Notes / debt
@@ -238,7 +238,7 @@ Red first for every TS test (on the property, not an import error):
 
    The capability is missing and the chord policy is macOS-only, as the plan states (`hard=false` = no ask for paste/copy/close on Windows). No drift.
 
-2. **Step 0 — P9 FAILS.** ssh works (`BatchMode`, key `~/.ssh/win-pc-key`), but the PC has no Rust and no MSVC Build Tools:
+2. **Step 0 — P9 FAILS.** ssh works (`BatchMode`, key `~/.ssh/<key>`), but the PC has no Rust and no MSVC Build Tools:
 
    ```
    cargo=            (empty — Get-Command cargo: not found)
@@ -255,7 +255,7 @@ Per the plan ("both present → proceed; else STOP (P9)"), execution is **stoppe
 
 No drift from Implementation; the blocker is a precondition, not a plan error. Nothing is user-visible yet, so no `changelog.d/` fragment and no `protocol.d/` note. Unverified: any part of Design (nothing was built).
 
-**Decision needed:** (a) install Rust `x86_64-pc-windows-msvc` + VS Build Tools on `giuli@192.168.1.2` (or point the task at another Windows host), or (b) approve a re-scope — the TS-side OD13 chord policy alone is fully testable here, the native helper becomes CI-only (`windows-latest` builds and tests it; no PC red/green) — or (c) park D5.
+**Decision needed:** (a) install Rust `x86_64-pc-windows-msvc` + VS Build Tools on `<user>@<win-pc>` (or point the task at another Windows host), or (b) approve a re-scope — the TS-side OD13 chord policy alone is fully testable here, the native helper becomes CI-only (`windows-latest` builds and tests it; no PC red/green) — or (c) park D5.
 
 ### Round 2 — resumed (toolchain installed), as built so far
 
@@ -264,7 +264,7 @@ No drift from Implementation; the blocker is a precondition, not a plan error. N
 0. **Load-bearing check re-run — PASSES** (`.tentacle/tmp/desktop-control-d5/repro.ts`): same output
    as round 1 (`ctrl+v/c/w` → `keys hard=false`, `ctrl+left` refused with the macOS reason).
    **P9 now HOLDS**: `cargo 1.100.1`, `rustc 1.100.1`, MSVC Build Tools 17.14 (`vswhere`
-   `-requires VCTools.x86.x64` → `17.14.37906.3`) on `giuli@192.168.1.2`.
+   `-requires VCTools.x86.x64` → `17.14.37906.3`) on `<user>@<win-pc>`.
 
 **Slice 1 — OD13, the OS-aware chord policy (DONE).** `packages/core/src/desktop-keys.ts`:
 `decideDesktopKeys(keys, os: DesktopKeysOs = "darwin")`, the win32 refusal list, the win32 close
@@ -536,7 +536,7 @@ waited for the pipe on the thread that delivers the LL hook calls.
 
 **Decision for the owner (unchanged):** (a) install a Rust toolchain on the PC, (b) re-scope so the TS work (OD13) is done here and the native helper is built only in CI, or (c) park D5.
 
-> **Orchestrator note (01/12 09:20, owner decision):** option (a) — the toolchain is now installed on `giuli@192.168.1.2`: `rustup` 1.29.3 with default `stable-x86_64-pc-windows-msvc` (`rustc 1.100.1`, `cargo 1.100.1`, in `%USERPROFILE%\.cargo\bin`) and Visual Studio Build Tools 2022 17.14 with the VCTools workload; ~9 GB free on C:. The PC's ssh shell is PowerShell 5.1 (use PS syntax, not cmd `&`). P9 now holds: execute the approved Implementation as written, building and testing the native helper on the PC. No Rust on the dev Mac stays true: pure-module `cargo test` runs on the PC.
+> **Orchestrator note (01/12 09:20, owner decision):** option (a) — the toolchain is now installed on `<user>@<win-pc>`: `rustup` 1.29.3 with default `stable-x86_64-pc-windows-msvc` (`rustc 1.100.1`, `cargo 1.100.1`, in `%USERPROFILE%\.cargo\bin`) and Visual Studio Build Tools 2022 17.14 with the VCTools workload; ~9 GB free on C:. The PC's ssh shell is PowerShell 5.1 (use PS syntax, not cmd `&`). P9 now holds: execute the approved Implementation as written, building and testing the native helper on the PC. No Rust on the dev Mac stays true: pure-module `cargo test` runs on the PC.
 
 ## Review
 
@@ -601,7 +601,7 @@ waited for the pipe on the thread that delivers the LL hook calls.
 - Two pending reasons overwrite each other, which is harmless because both stop everything.
 - The TS formatting changes are behaviour-neutral (the tests are green).
 
-> **Orchestrator run on the PC (01/12 10:40, Fix round 2 step 1 — GREEN observed):** `sync.sh`, then `cargo.sh test` → controls 9/9 pass, protocol/state 17/17 pass (26 total, 0 fail; one warning: unused dependency `serde`); `cargo.sh build --release` → Finished `release` in 11.28 s. Steps 2–4 (red with the old `emit`, the three mutations, `stop_all` back in `keyboard_hook`) are NOT run yet: the next reviewer may run them itself — `sh /Users/gmeghnag/tentacle/.tentacle/tmp/desktop-control-d5/sync.sh` and `sh /Users/gmeghnag/tentacle/.tentacle/tmp/desktop-control-d5/cargo.sh test` are allowed for this chain (edit the Rust in this worktree, sync, test, revert, sync again).
+> **Orchestrator run on the PC (01/12 10:40, Fix round 2 step 1 — GREEN observed):** `sync.sh`, then `cargo.sh test` → controls 9/9 pass, protocol/state 17/17 pass (26 total, 0 fail; one warning: unused dependency `serde`); `cargo.sh build --release` → Finished `release` in 11.28 s. Steps 2–4 (red with the old `emit`, the three mutations, `stop_all` back in `keyboard_hook`) are NOT run yet: the next reviewer may run them itself — `sh <repo>/.tentacle/tmp/desktop-control-d5/sync.sh` and `sh <repo>/.tentacle/tmp/desktop-control-d5/cargo.sh test` are allowed for this chain (edit the Rust in this worktree, sync, test, revert, sync again).
 
 ## Review
 

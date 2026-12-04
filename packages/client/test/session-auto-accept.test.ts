@@ -175,17 +175,17 @@ describe("T3: the client's shared auto-accept", () => {
     // the pod client's frame carries the label too.
     const d = daemon(true);
     const shared = await connect(d, true, {
-      hostLabel: () => "gmeghnag-mac",
+      hostLabel: () => "my-mac",
       clientInfo: { name: "tentacle", version: "1.0.0" },
     });
     const pod = await connect(d, undefined, {
-      hostLabel: () => "gmeghnag-mac",
+      hostLabel: () => "my-mac",
       clientInfo: { name: "tentacle", version: "1.0.0" },
     });
     // What each client declared, off its own `initialize` frame.
     expect(
       d.inits.map((params) => (params as { clientInfo?: { host?: string } }).clientInfo?.host),
-    ).toEqual(["gmeghnag-mac", undefined]);
+    ).toEqual(["my-mac", undefined]);
     shared.close();
     pod.close();
   });

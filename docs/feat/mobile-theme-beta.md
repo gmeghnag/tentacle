@@ -1,5 +1,7 @@
 # feat/mobile-theme-beta — a hidden Lato try-out theme (Settings → Beta)
 
+> **Superseded 2026-12-01 by `docs/feat/mobile-beta-defaults.md`:** the switch is removed; Figtree + the petrol dark palette are the app's look, always.
+
 > **Status:** execution
 > **Branch:** `feat/mobile-theme-beta`
 > **Size:** M · **Blast:** cross-module · **Suited:** Opus plan+exec; standard Review + simulator screenshots (no §7 invariant touched: mobile-only, no wire/persisted-session change)
@@ -465,7 +467,7 @@ in `.tentacle/mockups/mobile-theme-variants/index.html` (https://claude.ai/artif
 chose **B · Figtree + abisso petrolio**. Same mechanism, same Beta switch (still OFF by default;
 it becomes the default only after the owner's phone try-out — a later one-line change):
 - **Font:** Lato → **Figtree** (SIL OFL 1.1). Static faces already downloaded to
-  `/Users/gmeghnag/tentacle/.tentacle/tmp/theme-figtree/` (Figtree-Regular/Bold/Italic/BoldItalic.ttf + OFL.txt):
+  `<repo>/.tentacle/tmp/theme-figtree/` (Figtree-Regular/Bold/Italic/BoldItalic.ttf + OFL.txt):
   copy them into `apps/mobile/assets/fonts/`, DELETE the Lato files, replace the licence/NOTICE
   entries, rename `LATO_FACES`/`loadLato`/`latoFace`/`AppFont "lato"`/`beta.lato` and the setting's
   label ("Tema Figtree (prova)") everywhere — keep the stored-setting key migration-free only if

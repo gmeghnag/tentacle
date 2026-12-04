@@ -6,6 +6,7 @@
  * docs/feat/session-hop-ux OD1) lives here too, beside the grammar that parses it,
  * so every other module prints a workload the same way.
  */
+import { info } from "@tentacle/core";
 import { oneLine } from "./commands.ts";
 
 /** The engines a hop can join (the same union as `TargetBadge`'s). */
@@ -61,7 +62,18 @@ export type HopSpec =
        */
       readonly remoteOff?: true;
     }
-  | { readonly target: "daemon"; readonly keep: true }
+  | {
+      readonly target: "daemon";
+      readonly keep: true;
+      /**
+       * `/detach` (docs/feat/tui-detach.md D2): the SAME hop, asked for as
+       * "leave this session working in the background". It survives queuing
+       * (the spec is what is queued, as `remoteOff` does): a daemon we START
+       * comes up local-only (`--no-relay`), there is no "remote control"
+       * wording, and a settled hop EXITS the TUI instead of waking the session.
+       */
+      readonly detach?: true;
+    }
   | { readonly target: "container"; readonly image?: string; readonly keep: boolean }
   | { readonly target: "attach"; readonly workload: HopWorkload; readonly keep: boolean };
 
@@ -181,7 +193,7 @@ export const HOP_ATTACH_USAGE =
 /** `/move <text>` → the hop it names, or the one line to show instead. */
 export function parseHopCommand(raw: string): HopParse {
   // `tokens[0]` is the command itself (`/move`): the slash dispatch hands the
-  // whole line over, exactly as `/settings` and `/attach` read theirs.
+  // whole line over, exactly as `/settings` and `/attachment` read theirs.
   const args = raw
     .trim()
     .split(/\s+/)
@@ -236,8 +248,7 @@ export function parseHopCommand(raw: string): HopParse {
  * leaves no workload behind, and under the unified store there is no stale laptop
  * copy to resume from (D6).
  */
-export const REMOTE_CONTROL_USAGE =
-  "Usage: /remote-control · /remote-control off · /remote-control cancel";
+export const REMOTE_CONTROL_USAGE = "Usage: /remote-control · /remote-control off";
 
 /** `/remote-control <text>` → the hop it names, or the one line to show instead. */
 export function parseRemoteControl(raw: string): HopParse {
@@ -347,6 +358,8 @@ export function hopStep(input: {
   readonly hopping: boolean;
   /** A `/move` already waits for the turn boundary (D4): the last one typed does not silently win. */
   readonly hopQueued: boolean;
+  /** WHAT waits, when the caller holds it: `/remote-control off` may take it back (D8). */
+  readonly hopQueuedSpec?: HopSpec | null;
   readonly running: boolean;
   readonly queued: number;
 }): HopStep {
@@ -365,6 +378,15 @@ export function hopStep(input: {
       if (input.hopping) {
         return { kind: "notice", text: "a move is already running" };
       }
+      // D8: `/remote-control off` while remote control waits takes it back.
+      if (
+        input.parse.spec.target === "local" &&
+        input.parse.spec.remoteOff === true &&
+        input.hopQueuedSpec?.target === "daemon" &&
+        input.hopQueuedSpec.detach !== true
+      ) {
+        return { kind: "cancel" };
+      }
       if (input.hopQueued) {
         return { kind: "notice", text: "a move is already queued" };
       }
@@ -378,8 +400,7 @@ export function hopStep(input: {
 }
 
 /** The one line a queued `/move` gets (it is not forgotten, and not started). */
-export const HOP_QUEUED_NOTICE =
-  "_Move queued: it starts when the turn ends and the queued messages have run._";
+export const HOP_QUEUED_NOTICE = info("Move queued · starts when this turn ends");
 
 /**
  * `<engine>:<name>[/<container>]` → the workload, or the line explaining what was

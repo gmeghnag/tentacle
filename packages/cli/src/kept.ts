@@ -12,6 +12,7 @@
 import { isValidSessionId } from "@tentacle/agent";
 import { tildeForm } from "@tentacle/core";
 import type { Kubeconfig } from "@tentacle/k8s";
+import { padColumns } from "./cli-text.ts";
 import type { EngineKind } from "./engine-host.ts";
 import { untrustedText } from "./untrusted-text.ts";
 import { WORKSPACE_LABELS } from "./workspace-mount.ts";
@@ -393,23 +394,27 @@ export function statusCell(row: KeptRow): string {
   return `${word} · ${row.relay.text}`;
 }
 
-/**
- * `ps`'s columns: every cell but the last padded to its column's widest plus a
- * 3-space gap. The one padding rule of the three tables.
- */
-export function padColumns(lines: readonly (readonly string[])[]): string[] {
-  const widths = (lines[0] ?? []).map((_, i) =>
-    Math.max(...lines.map((line) => (line[i] ?? "").length)),
-  );
-  return lines.map((line) =>
-    line
-      .map((cell, i) => (i === line.length - 1 ? cell : cell.padEnd((widths[i] ?? 0) + 3)))
-      .join("")
-      .trimEnd(),
-  );
-}
+// `ps`'s columns, the one padding rule of the three tables.
+export { padColumns };
 
-const HEADER = ["NAME", "ENGINE", "WHERE", "MOUNT", "AGE", "STATUS"] as const;
+export const WORKLOAD_HEADER = ["NAME", "ENGINE", "WHERE", "MOUNT", "AGE", "STATUS"] as const;
+
+/** One row's cells, under `WORKLOAD_HEADER` (`ps --workloads` and plain `ps`). */
+export function workloadCells(
+  row: KeptRow,
+  nowMs: number,
+  home: string,
+  kube?: Kubeconfig,
+): string[] {
+  return [
+    untrustedText(row.entry.name),
+    row.entry.engine,
+    untrustedText(whereOf(row.entry, kube)),
+    untrustedText(formatMount(row.entry.mount, home)),
+    formatAge(nowMs, row.entry.created),
+    statusCell(row),
+  ];
+}
 
 /** The table (header + one line per row, already sorted by the caller). */
 export function renderTable(
@@ -418,15 +423,8 @@ export function renderTable(
   home: string,
   kube?: Kubeconfig,
 ): string[] {
-  const cells = rows.map((row) => [
-    untrustedText(row.entry.name),
-    row.entry.engine,
-    untrustedText(whereOf(row.entry, kube)),
-    untrustedText(formatMount(row.entry.mount, home)),
-    formatAge(nowMs, row.entry.created),
-    statusCell(row),
-  ]);
-  return padColumns([HEADER, ...cells]);
+  const cells = rows.map((row) => workloadCells(row, nowMs, home, kube));
+  return padColumns([WORKLOAD_HEADER, ...cells]);
 }
 
 /** `ps -v`: one block per workload. */
@@ -544,16 +542,32 @@ export function removedLine(entry: KeptEntry, home: string, kube?: Kubeconfig): 
  */
 export function unreachableNote(engine: EngineKind, where: string, reason: string): string {
   const head = `${engine} ${where}: not reachable — `;
+  const fix = unreachableFix(engine, reason);
+  if (fix !== undefined) {
+    return `${head}${fix.note}`;
+  }
+  return `${head}${truncate(reason.split("\n")[0] ?? "", REASON_MAX)}`;
+}
+
+/**
+ * The known fix for an engine that did not answer: `note` is the words of `ps`'s
+ * stderr line, `how` the imperative of the workload's HOW TO OPEN IT cell (one
+ * source of the two). `undefined`: no fix is known — the reason is all there is.
+ */
+export function unreachableFix(
+  engine: EngineKind,
+  reason: string,
+): { readonly note: string; readonly how: string } | undefined {
   // `dialError`'s ENOENT text (docker's byte-duplex): a missing socket path is noise here.
   if (reason.startsWith("Docker engine socket not found at")) {
     if (engine === "podman") {
-      return `${head}run podman machine start`;
+      return { note: "run podman machine start", how: "podman machine start" };
     }
     if (engine === "docker") {
-      return `${head}is Docker Desktop running?`;
+      return { note: "is Docker Desktop running?", how: "start Docker Desktop" };
     }
   }
-  return `${head}${truncate(reason.split("\n")[0] ?? "", REASON_MAX)}`;
+  return undefined;
 }
 
 /** Longest cause shown in the `ps` note, in characters. */

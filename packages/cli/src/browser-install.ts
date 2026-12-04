@@ -1,5 +1,5 @@
 /**
- * `tentacle browser install|status|uninstall` (docs/feat/browser-inspect.md §1).
+ * `tentacle browser setup|status|remove` (docs/feat/browser-inspect.md §1).
  * Chrome's host manifest `path` takes no arguments (F2), so install writes a
  * 2-line wrapper `<configDir>/browser/host` that runs `<tentacle>
  * __browser-host`, and the manifest at the per-user path F1 names, naming ONLY
@@ -17,6 +17,15 @@ import { isAbsolute, join } from "node:path";
 import { BROWSER_HOST_NAME, BROWSER_HOST_SUBCOMMAND, browserExtensionIds } from "@tentacle/browser";
 import { EXTENSION_ASSETS } from "./browser-extension-assets.ts";
 import { browserDir, probeHub } from "./browser-host.ts";
+import {
+  BROWSER_BY_HAND,
+  type BrowserFacts,
+  type BrowserHostState,
+  browserRow,
+  nextLine,
+  rowExit,
+  runRemove,
+} from "./setup-status-view.ts";
 
 export interface BrowserInstallEnv {
   readonly configDir: string;
@@ -126,8 +135,8 @@ function noBrowserFound(targets: readonly BrowserTarget[]): string {
 }
 
 function noBrowserMessage(targets: readonly BrowserTarget[]): string {
-  if (targets.length === 0) return "tentacle browser install supports macOS and Linux only";
-  return `${noBrowserFound(targets)} — start the browser once, then run \`tentacle browser install\` again (Snap and Flatpak browsers are not supported)`;
+  if (targets.length === 0) return "tentacle browser setup supports macOS and Linux only";
+  return `${noBrowserFound(targets)} — start the browser once, then run \`tentacle browser setup\` again (Snap and Flatpak browsers are not supported)`;
 }
 
 export function extensionDir(configDir: string): string {
@@ -247,15 +256,57 @@ export function uninstallBrowser(env: BrowserInstallEnv): string[] {
 export function nativeHostInstalled(
   env: Pick<BrowserInstallEnv, "configDir" | "home" | "extensionIds" | "platform" | "env">,
 ): boolean {
-  const wrapper = wrapperPath(env.configDir);
-  if (!existsSync(wrapper)) return false;
-  const present = browserTargets(env).filter((t) => t.present);
+  return browserHostState(env) === "installed";
+}
+
+/**
+ * The ONE decision about the native host's files (`nativeHostInstalled`,
+ * `status`, `tentacle status` all read it): no platform support · no browser
+ * that would read it · nothing written · something written but not current
+ * (a wrapper without a manifest, a manifest from an older build, a browser
+ * added after install) · installed and current.
+ */
+export function browserHostState(
+  env: Pick<BrowserInstallEnv, "configDir" | "home" | "extensionIds" | "platform" | "env">,
+): BrowserHostState {
+  const targets = browserTargets(env);
+  if (targets.length === 0) return "unsupported";
+  const present = targets.filter((t) => t.present);
   // No browser would read it (Linux, none installed): not installed, whatever
   // manifest happens to sit on disk (e.g. one an older build wrote for macOS).
-  if (present.length === 0) return false;
+  if (present.length === 0) return "no_browser";
+  const wrapper = wrapperPath(env.configDir);
+  const wrapperExists = existsSync(wrapper);
+  if (!wrapperExists && !present.some((t) => existsSync(t.manifest))) return "absent";
+  if (!wrapperExists) return "stale";
   const want = extensionOrigins(env.extensionIds ?? browserExtensionIds());
   // EVERY present browser: one added after the install shows stale, not «installed».
-  return present.every((t) => manifestCurrent(t.manifest, wrapper, want));
+  return present.every((t) => manifestCurrent(t.manifest, wrapper, want)) ? "installed" : "stale";
+}
+
+/** Every embedded extension file is on disk, byte-equal (an upgrade makes it differ). */
+export function extensionCurrent(
+  env: Pick<BrowserInstallEnv, "configDir" | "extensionAssets">,
+): boolean {
+  const dest = extensionDir(env.configDir);
+  for (const [rel, content] of Object.entries(env.extensionAssets ?? EXTENSION_ASSETS)) {
+    try {
+      const want = typeof content === "string" ? new TextEncoder().encode(content) : content;
+      const got = new Uint8Array(readFileSync(join(dest, rel)));
+      if (got.length !== want.length || got.some((b, i) => b !== want[i])) return false;
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** The facts `browserRow` decides on: the host's files + whether the extension is linked. */
+export async function browserFacts(env: BrowserInstallEnv): Promise<BrowserFacts> {
+  const host = browserHostState(env);
+  const linked =
+    host === "installed" ? await probeHub(env.configDir, env.platform ?? process.platform) : false;
+  return { host, linked };
 }
 
 /** This manifest names THIS wrapper and exactly our origins, in order. */
@@ -297,7 +348,7 @@ export async function statusBrowser(env: BrowserInstallEnv): Promise<string[]> {
       : noBrowser
         ? // Naming an install that would fail only wastes the user's time.
           `native host: not installed — ${noBrowserFound(targets)}`
-        : "native host: not installed (or stale) — run `tentacle browser install`",
+        : "native host: not installed (or stale) — run `tentacle browser setup`",
   );
   const linked = await probeHub(env.configDir, platform);
   const link = linked
@@ -313,14 +364,37 @@ export async function statusBrowser(env: BrowserInstallEnv): Promise<string[]> {
   return lines;
 }
 
+/** What `remove` would delete: every candidate that exists (the old `uninstall` set). */
+export function browserRemovePaths(env: BrowserInstallEnv): string[] {
+  return [
+    // Every candidate, present or not: a leftover browser dir may hold a stale one.
+    ...browserTargets(env).map((t) => t.manifest),
+    wrapperPath(env.configDir),
+    extensionDir(env.configDir),
+  ].filter((p) => existsSync(p));
+}
+
 export async function browserCommand(
   positional: readonly string[],
   env: BrowserInstallEnv,
-  io: { readonly out: (t: string) => void; readonly err: (t: string) => void },
+  io: {
+    readonly out: (t: string) => void;
+    readonly err: (t: string) => void;
+    /** `--yes` as the parser saw it. */
+    readonly yes?: boolean;
+    /** A terminal to confirm `remove` on; none → refuse. */
+    readonly ask?: (question: string) => Promise<string>;
+  },
 ): Promise<number> {
   const sub = positional[0];
-  if (sub === "install") {
+  if (sub === "setup") {
     try {
+      // Idempotent: the host is current AND the extension files match this build.
+      if (browserHostState(env) === "installed" && extensionCurrent(env)) {
+        io.out("browser: already set up\n");
+        for (const l of await statusBrowser(env)) io.out(`${l}\n`);
+        return 0;
+      }
       for (const l of installBrowser(env)) io.out(`${l}\n`);
       return 0;
     } catch (e) {
@@ -331,19 +405,29 @@ export async function browserCommand(
       return 1;
     }
   }
-  if (sub === "uninstall") {
-    const removed = uninstallBrowser(env);
-    io.out(
-      removed.length > 0
-        ? `${removed.map((p) => `removed ${p}`).join("\n")}\n`
-        : "nothing to remove\n",
+  if (sub === "remove") {
+    return runRemove(
+      "browser",
+      { paths: browserRemovePaths(env), byHand: BROWSER_BY_HAND },
+      {
+        out: io.out,
+        err: io.err,
+        remove: (p) => rmSync(p, { force: true, recursive: true }),
+        ...(io.yes === true ? { yes: true } : {}),
+        ...(io.ask === undefined ? {} : { ask: io.ask }),
+      },
     );
-    return 0;
   }
   if (sub === "status") {
     for (const l of await statusBrowser(env)) io.out(`${l}\n`);
-    return 0;
+    const row = browserRow(await browserFacts(env));
+    const next = nextLine(row);
+    if (next !== undefined) io.out(`${next}\n`);
+    return rowExit(row);
   }
-  io.err("usage: tentacle browser install | status | uninstall\n");
+  io.err(`usage: ${BROWSER_USAGE}\n`);
   return 1;
 }
+
+/** The usage line (`flags.ts` `USAGE.browser` is the same string). */
+export const BROWSER_USAGE = "tentacle browser setup [--yes] | status | remove [--yes]";

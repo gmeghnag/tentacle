@@ -17,6 +17,7 @@ import {
 } from "@tentacle/daemon";
 import { PROTOCOL_VERSION } from "@tentacle/protocol";
 import { type CarrierFrame, carrierFrameOf } from "@tentacle/transport";
+import { bunPq } from "@tentacle/transport/pq-bun";
 import { exitingArgv } from "../../../scripts/test/support/child-argv.ts";
 import { startDaemon } from "../src/serve.ts";
 
@@ -206,7 +207,7 @@ describe("the device route is on for a serve daemon", () => {
     expect(added.ok).toBe(true);
     const raw = await new Promise<Parameters<typeof noiseInitiator>[0]>((resolve, reject) => {
       const ws = new WebSocket(`${handle.url}/e2e`, {
-        headers: { Origin: "http://192.168.1.8:4001" },
+        headers: { Origin: "http://203.0.113.8:4001" },
       } as never);
       let onMessage: ((d: CarrierFrame) => void) | undefined;
       ws.binaryType = "arraybuffer";
@@ -233,6 +234,7 @@ describe("the device route is on for a serve daemon", () => {
       ws.addEventListener("error", () => reject(new Error("socket error")));
     });
     const secure = await noiseInitiator(raw, {
+      kem: bunPq,
       staticKey: new Uint8Array(32).fill(2),
       remoteStatic: identity.identity.publicKey,
       random: systemRandom,

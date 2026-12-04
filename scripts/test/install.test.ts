@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
@@ -12,6 +12,7 @@ import {
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { DESKTOP_HELPER_PROTOCOL } from "../../packages/tools/src/desktop-wire.ts";
 import { posixOnly } from "./support/posix-only.ts";
 
 // scripts/install.sh run for real (sh, curl) against a fake release server.
@@ -19,6 +20,13 @@ import { posixOnly } from "./support/posix-only.ts";
 // `update …` logs its arguments, so the hand-off to `tentacle update` is seen.
 
 const SCRIPT = resolve(import.meta.dir, "../install.sh");
+
+// Almost every test here is a whole real `sh install.sh` (curl, checksum, chmod),
+// which under load passes Bun's 5 s per-test default. Nothing is polled because
+// nothing is raced: `await p.exited` is already the condition. A hung script
+// still fails.
+const SHELL_RUN_BUDGET_MS = 30_000;
+setDefaultTimeout(SHELL_RUN_BUDGET_MS);
 
 function hostTarget(): string {
   const os = process.platform === "darwin" ? "darwin" : "linux";
@@ -306,7 +314,7 @@ describe("scripts/install.sh — the desktop helper", () => {
   const onSh = posixOnly("bin");
   const DESKTOP = "tentacle-desktop-darwin";
   const desktopStub = (version: string) =>
-    `#!/bin/sh\n[ "$1" = --version ] && echo "tentacle-desktop ${version} protocol 1"\n`;
+    `#!/bin/sh\n[ "$1" = --version ] && echo "tentacle-desktop ${version} protocol ${DESKTOP_HELPER_PROTOCOL}"\n`;
 
   function fakeUname(os: string, arch: string): string {
     const bin = join(dir, "fakebin-desktop");

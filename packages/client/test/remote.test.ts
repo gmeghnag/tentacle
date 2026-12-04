@@ -235,10 +235,11 @@ describe("an unreachable laptop model, end to end (docs/fix/model-connect-timeou
       id: "off",
       // biome-ignore lint/correctness/useYield: fails before any event, like a dead host
       async *stream(): AsyncIterable<StreamEvent> {
-        throw Object.assign(
-          new Error("model unreachable: 192.168.1.17:8080 did not answer in 15s"),
-          { name: "ModelUnreachableError", code: "ECONNTIMEOUT", phase: "pre-stream" },
-        );
+        throw Object.assign(new Error("model unreachable: 10.0.0.17:8080 did not answer in 15s"), {
+          name: "ModelUnreachableError",
+          code: "ECONNTIMEOUT",
+          phase: "pre-stream",
+        });
       },
     };
     const host = new SessionHost({
@@ -271,12 +272,12 @@ describe("an unreachable laptop model, end to end (docs/fix/model-connect-timeou
       failure = (error as Error).message;
     }
     // The laptop's TUI shows the SAME text as a local run...
-    expect(failure).toBe("model unreachable: 192.168.1.17:8080 did not answer in 15s");
+    expect(failure).toBe("model unreachable: 10.0.0.17:8080 did not answer in 15s");
     // ...while the pod never got the host: no frame the laptop sent names it.
     expect(wire.length).toBeGreaterThan(0);
-    expect(wire.filter((f) => f.includes("192.168.1.17"))).toEqual([]);
+    expect(wire.filter((f) => f.includes("10.0.0.17"))).toEqual([]);
     // The laptop keeps the full error for its own log, with the host.
-    expect(seen.some((e) => (e as Error).message.includes("192.168.1.17:8080"))).toBe(true);
+    expect(seen.some((e) => (e as Error).message.includes("10.0.0.17:8080"))).toBe(true);
     connection.close();
     client.close();
   });
@@ -849,6 +850,29 @@ describe("permission events at the client (router + broker over a fake daemon)",
     return { client, resolves, errors, send, request, resolved };
   }
   const settle = () => new Promise((r) => setTimeout(r, 10));
+
+  test("the ask's toolCallId reaches the requester options (docs/feat/mobile-tool-group-live.md D5)", async () => {
+    // Mutation: drop `toolCallId` from the prompt action (or from the options
+    // built here) → the phone cannot pick the waiting row → red.
+    const seen: (string | undefined)[] = [];
+    const broker = new PermissionBroker((_req, options) => {
+      seen.push(options?.toolCallId);
+      return new Promise(() => {});
+    });
+    const r = await rig(broker);
+    r.send({
+      type: "permission_request",
+      requestId: "r9",
+      toolCallId: "call-9",
+      tool: "shell",
+      title: "Run a shell command",
+      explanation: "cmd-r9",
+      options: OPTIONS,
+    });
+    await settle();
+    expect(seen).toEqual(["call-9"]);
+    r.client.close();
+  });
 
   test("display-only (pod-trust): a permission_resolved never answers and never pre-approves a later request", async () => {
     // Mutation: let the router cache an `allow_always` outcome and answer the
@@ -2017,6 +2041,31 @@ describe("closing sessions (sessions outlive connections)", () => {
     expect(host.get(x)?.attachedCount).toBe(1);
     await other.closeSessions(); // the last one out closes it
     expect(host.size).toBe(0);
+    client.close();
+    other.close();
+  });
+
+  test("closeSession(ifLast) resolves the daemon's own answer: false when it only detached, true when it ended", async () => {
+    // The truth a quitting TUI's exit line needs (docs/feat/session-verbs.md D3,
+    // review round 4 MEDIUM 2): `closeSession` resolved `undefined`, so a caller
+    // could only ASSUME the session was gone — and printed «ended and archived»
+    // for an `ifLast` close the daemon had refused.
+    // Mutation: `closeSession` back to `.then(() => undefined)` → this fails.
+    const host = makeHost(slow(1), noopEnv);
+    const other = await connected(host);
+    const x = await other.openSession(undefined, undefined, "X");
+    const client = await connected(host);
+    await client.openSession(x, undefined, "X");
+    expect(host.get(x)?.attachedCount).toBe(2);
+    // Another client is attached: the daemon detaches this one and closes nothing.
+    expect(await client.closeSession(x, { ifLast: true })).toBe(false);
+    expect(host.get(x)?.attachedCount).toBe(1);
+    // The last one out: this request ENDED the live session.
+    expect(await other.closeSession(x, { ifLast: true })).toBe(true);
+    expect(host.get(x)).toBeUndefined();
+    // Not `ifLast`: always a real close, so an unknown id (already closed above) is
+    // a no-op success that ended nothing.
+    expect(await client.closeSession(x)).toBe(false);
     client.close();
     other.close();
   });

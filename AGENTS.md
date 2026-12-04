@@ -209,7 +209,9 @@ daemon`; pod daemons keep the internal `serve --stdio` word.
   (passed into `session/open`) so `--resume` keeps the file. Persist only the
   conversation — `ChatMessage`s and the log's typed facts about them
   (turn/call markers, title, checkpoints, sub-agent lifecycle markers with a
-  finished sub-agent's report) — never rendering-only events (e.g.
+  finished sub-agent's report, and the published-app records of a WORKER
+  session — the non-critical `apps` entry, which the laptop writes from its own
+  worker runtime only) — never rendering-only events (e.g.
   `steer`). A
   `serve` daemon additionally writes each session it hosts into the SAME
   per-project directory as the laptop, `<configDir>/sessions/<projectKey(cwd)>/`,
@@ -266,7 +268,12 @@ daemon`; pod daemons keep the internal `serve --stdio` word.
   through the single broker. A daemon-side check is UX, never security. Never
   let a pod-originated prompt create a lasting approval for pod-supplied input.
   This is also why pod daemons store nothing durable: a record a pod wrote is
-  pod-supplied history.
+  pod-supplied history. The ONE laptop → pod byte push is an image the user
+  attached in THIS session: the laptop copies it up so the pod can write it as
+  a file in its own workspace (owner 2026-12-02, `docs/fix/image-attachment-pod.md`).
+  The pod can read that file; it can never REQUEST it, or any other blob — no
+  `blob/open` is ever initiated by the pod, and an unknown request gets
+  `MethodNotFound`.
   Rationale and design: `docs/eval/remote-execution-model.md`.
 - **Protocol: one shared truth, versioned honestly.** Schemas in
   `@tentacle/protocol` are the shared truth; wire BOTH ends (request and, if it

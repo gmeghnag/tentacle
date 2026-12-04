@@ -117,7 +117,15 @@ async function projectConfig(baseURL: string, name: string): Promise<TentacleCon
   const cwd = join(dir, name);
   await mkdir(cwd, { recursive: true });
   const base = await loadConfig({ cwd });
-  return { ...base, provider: "openai", baseURL, model: "fake", apiKey: "test-key" };
+  // `bodies.length` is counted: a title call is not a turn (auto-title-default).
+  return {
+    ...base,
+    provider: "openai",
+    baseURL,
+    model: "fake",
+    apiKey: "test-key",
+    autoTitle: false,
+  };
 }
 
 /** A real `RemoteClient` on the daemon's WebSocket (its link reconnects, like `connect`). */

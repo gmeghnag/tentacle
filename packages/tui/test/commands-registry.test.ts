@@ -1,3 +1,4 @@
+import { describe, expect, test } from "bun:test";
 /**
  * docs/feat/app-decomposition.md S2 — the command registry and its dispatcher,
  * as pure modules. `commands/registry.ts` is the ONE list; `SLASH_COMMANDS` is
@@ -10,24 +11,25 @@
  * registry's completeness against what the docs promise, and the dispatcher's
  * own decisions with a fake context (no React).
  */
-import { describe, expect, test } from "bun:test";
+import { type Notice, info } from "@tentacle/core";
 import { SLASH_COMMANDS } from "../src/commands.ts";
 import type { CommandContext, Live } from "../src/commands/context.ts";
 import { dispatchCommand } from "../src/commands/dispatch.ts";
 import { BUILT_INS, BUILT_IN_NAMES, canonicalName, findCommand } from "../src/commands/registry.ts";
 import type { DisplayState } from "../src/state.ts";
 import { appendNotice } from "../src/state.ts";
+import { plain } from "./support/notice-plain.ts";
 
 const live = <T>(value: T): Live<T> => ({ current: value });
 
 interface Recorded {
-  readonly notices: string[];
+  readonly notices: Notice[];
   readonly prompts: readonly { readonly text: string; readonly skill?: string }[];
   readonly reResolved: readonly string[];
   readonly restored: readonly string[];
   readonly quit: readonly boolean[];
   readonly ran: readonly string[];
-  /** Every `› /cmd` echo, in order (docs/feat/remote-access-ra5.md OD3). */
+  /** Every `❯ /cmd` echo, in order (docs/feat/remote-access-ra5.md OD3). */
   readonly echoed: readonly string[];
 }
 
@@ -46,7 +48,7 @@ function fakeCtx(
     skills: readonly { readonly name: string; readonly description: string }[];
   }> = {},
 ): { ctx: CommandContext; rec: Recorded } {
-  const notices: string[] = [];
+  const notices: Notice[] = [];
   const prompts: { text: string; skill?: string }[] = [];
   const reResolved: string[] = [];
   const restored: string[] = [];
@@ -61,7 +63,8 @@ function fakeCtx(
   const histIndexRef = live(0);
   const draftRef = live("");
   const ctx = {
-    pushNotice: (text: string) => notices.push(text),
+    pushNotice: (notice: Notice) => notices.push(notice),
+    pushReply: (text: string) => notices.push(info(text)),
     echoCommand: (raw: string) => void echoed.push(raw),
     restoreInput: (text: string) => restored.push(text),
     historyRef,
@@ -127,7 +130,9 @@ describe("S2 registry: the ONE list, and the vocabulary derived from it", () => 
     // Deliberately literal: this is the list a user reads in /help. A new
     // command is a decision, so it must be added here too. `/artifacts`
     // (docs/feat/model-artifacts.md S6a) is the 19th; `/tools`
-    // (docs/feat/tool-toggles.md D7) follows `/skills`.
+    // (docs/feat/tool-toggles.md D7) follows `/skills`; `/attachment`
+    // (docs/feat/session-verbs.md) is the file one, renamed from `/attach`,
+    // which stays as an answering row.
     expect(BUILT_INS.map((c) => c.name)).toEqual([
       "/help",
       "/clear",
@@ -135,11 +140,14 @@ describe("S2 registry: the ONE list, and the vocabulary derived from it", () => 
       "/rename",
       "/sessions",
       "/close",
+      "/exit",
       "/model",
       "/move",
       "/remote-control",
+      "/detach",
       "/pair",
       "/retry",
+      "/attachment",
       "/attach",
       "/copy",
       "/save",
@@ -156,20 +164,17 @@ describe("S2 registry: the ONE list, and the vocabulary derived from it", () => 
       "/workflow",
       "/agents",
       "/settings",
-      "/exit",
+      "/quit",
     ]);
   });
 
-  test("/quit is an ALIAS of /exit, not a row: one implementation, two spellings", () => {
-    expect(canonicalName("/quit")).toBe("/exit");
+  test("/exit is REMOVED (owner decision 2): not an alias; a row that only answers, like /close", () => {
     expect(canonicalName("/exit")).toBe("/exit");
-    expect(canonicalName("/help")).toBe("/help");
-    expect(findCommand("/quit")?.name).toBe("/exit");
+    expect(canonicalName("/quit")).toBe("/quit");
     expect(findCommand("/exit")?.name).toBe("/exit");
-    // Not a palette row, but owned: a skill may not take either name.
-    expect(BUILT_INS.map((c) => c.name)).not.toContain("/quit");
-    expect(BUILT_IN_NAMES.has("/quit")).toBe(true);
+    expect(findCommand("/quit")?.name).toBe("/quit");
     expect(BUILT_IN_NAMES.has("/exit")).toBe(true);
+    expect(findCommand("/quit")?.description).not.toContain("/exit");
   });
 
   test("findCommand answers for every built-in and for nothing else", () => {
@@ -195,7 +200,7 @@ describe("S2 dispatchCommand: the guards around a command", () => {
     dispatchCommand(ctx, "/nope");
     await Promise.resolve();
     expect(rec.reResolved).toEqual([]);
-    expect(rec.notices).toEqual(["_Unknown command: /nope. Try /help._"]);
+    expect(rec.notices).toEqual([info("Unknown command /nope", "try /help")]);
   });
 
   test("`again` never loops: the second pass above reports it, it never re-asks", async () => {
@@ -205,7 +210,7 @@ describe("S2 dispatchCommand: the guards around a command", () => {
     dispatchCommand(ctx, "/nope", true);
     await Promise.resolve();
     expect(rec.reResolved).toEqual([]);
-    expect(rec.notices).toEqual(["_Unknown command: /nope. Try /help._"]);
+    expect(rec.notices).toEqual([info("Unknown command /nope", "try /help")]);
   });
 
   test("a skill activation is a PROMPT: recalled, then run as that skill", () => {
@@ -225,7 +230,7 @@ describe("S2 dispatchCommand: the guards around a command", () => {
     dispatchCommand(ctx, "/deploy the app");
     expect(rec.prompts).toEqual([]);
     expect(rec.notices).toEqual([
-      "_Can't run /deploy while a turn is running — stop it first (esc)._",
+      info("Can't run /deploy while a turn is running", "stop it first (esc)"),
     ]);
     // Still recalled: the user can retry it with ↑ once the turn is done.
     expect(ctx.historyRef.current).toEqual(["/deploy the app"]);
@@ -237,7 +242,7 @@ describe("S2 dispatchCommand: the guards around a command", () => {
     const c = fakeCtx({ switching: true });
     dispatchCommand(c.ctx, "/clear");
     expect(c.rec.notices).toHaveLength(1);
-    expect(c.rec.notices[0]).toContain("switch");
+    expect(plain(c.rec.notices[0])).toContain("switch");
     expect(c.rec.ran).toEqual([]);
 
     const s = fakeCtx({ switching: true, skills: [{ name: "deploy", description: "d" }] });
@@ -247,11 +252,12 @@ describe("S2 dispatchCommand: the guards around a command", () => {
   });
 
   test("the session-mutating set is refused mid-turn; a read-only command is not", () => {
-    for (const cmd of ["/retry", "/close"]) {
+    // `/close` is not in it any more: it only answers that it is now `/quit`.
+    for (const cmd of ["/retry"]) {
       const { ctx, rec } = fakeCtx({ running: true });
       dispatchCommand(ctx, cmd);
       expect(rec.notices).toEqual([
-        `_Can't run ${cmd} while a turn is running — stop it first (esc)._`,
+        info(`Can't run ${cmd} while a turn is running`, "stop it first (esc)"),
       ]);
       expect(rec.ran).toEqual([]);
     }
@@ -274,10 +280,15 @@ describe("S2 dispatchCommand: the guards around a command", () => {
   test("a built-in with arguments keeps the whole line, and an alias runs the canonical row", () => {
     const { ctx, rec } = fakeCtx({ running: false });
     dispatchCommand(ctx, "/quit");
-    expect(rec.quit).toEqual([false]); // /exit's body, the alias resolved
+    expect(rec.quit).toEqual([false]); // /quit's body, the alias resolved
     const attach = fakeCtx();
-    dispatchCommand(attach.ctx, "/attach /tmp/a.png");
-    expect(attach.rec.ran).toEqual(["attach /attach /tmp/a.png"]);
+    dispatchCommand(attach.ctx, "/attachment /tmp/a.png");
+    expect(attach.rec.ran).toEqual(["attach /attachment /tmp/a.png"]);
+    // `/attach` is only a pointer now: it answers, it attaches nothing.
+    const pointer = fakeCtx();
+    dispatchCommand(pointer.ctx, "/attach /tmp/a.png");
+    expect(pointer.rec.ran).toEqual([]);
+    expect(pointer.rec.notices).toHaveLength(1);
   });
 
   test("an empty line is an unknown command, not a crash", () => {
@@ -285,7 +296,7 @@ describe("S2 dispatchCommand: the guards around a command", () => {
     // reported as an unknown command rather than throwing.
     const { ctx, rec } = fakeCtx();
     dispatchCommand(ctx, "");
-    expect(rec.notices).toEqual(["_Unknown command: . Try /help._"]);
+    expect(rec.notices).toEqual([info("Unknown command ", "try /help")]);
   });
 });
 
@@ -295,13 +306,13 @@ describe("S2 dispatchCommand: the transcript helpers still answer", () => {
     // so a moved notice cannot silently stop being shown.
     const { ctx } = fakeCtx();
     const before = ctx.stateRef.current;
-    ctx.pushNotice("hi");
+    ctx.pushNotice(info("hi"));
     const after = appendNotice(before, "hi");
     expect(after.items.length).toBe(before.items.length + 1);
   });
 });
 
-describe("RA5 (OD3): the `› /cmd` echo — every command, once, before its outcome", () => {
+describe("RA5 (OD3): the `❯ /cmd` echo — every command, once, before its outcome", () => {
   test("a built-in, an unknown word and a refused command each echo their OWN line", () => {
     // Mutation: echo after the guards only → a refused command leaves no `›`.
     expect(fakeCtx().rec.echoed).toEqual([]);
@@ -312,12 +323,12 @@ describe("RA5 (OD3): the `› /cmd` echo — every command, once, before its out
     const unknown = fakeCtx();
     dispatchCommand(unknown.ctx, "/nope --x");
     expect(unknown.rec.echoed).toEqual(["/nope --x"]);
-    expect(unknown.rec.notices.at(-1)).toContain("Unknown command");
+    expect(plain(unknown.rec.notices.at(-1))).toContain("Unknown command");
 
     const refused = fakeCtx({ running: true });
     dispatchCommand(refused.ctx, "/retry");
     expect(refused.rec.echoed).toEqual(["/retry"]);
-    expect(refused.rec.notices.at(-1)).toContain("while a turn is running");
+    expect(plain(refused.rec.notices.at(-1))).toContain("while a turn is running");
   });
 
   test("the re-resolve pass is the SAME typed line: it never echoes again", () => {

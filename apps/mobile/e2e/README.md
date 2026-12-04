@@ -213,6 +213,8 @@ The log's tail is the summary table; the run dir it names holds the evidence.
 | `22-notify-deny.yaml` | Deny needs no authentication, raises no Face ID, and refuses the ask |
 | `22-notify-reply.yaml` | Reply carries the person's words to the MODEL (the mock's prompt list) |
 | `22-notify-forged.yaml` | a push sealed with a NON-pinned key answers NOTHING: the ask stays pending |
+| `52-hscroll-swipe.yaml` | a sideways swipe inside a wide table / code block scrolls it (`<block>-scrolled`) and does not reveal the time (`row-<key>-time-claimed`); on plain text it does |
+| `53-tool-group.yaml` | a run of consecutive tool calls is ONE `group-group:<key>` row (`Ran N tools · X commands · Y errors`, collapsed); a tap expands the steps, a second tap closes them |
 | `34-hub-<item>.yaml` | each hub fan / More item opens what it names (Attach, Activity, Artifacts, Tools, Commands, Sessions, Session info, Scheduled, Dictate, New session) |
 
 11b.2's three flows (`18-camera-denied`, `19-deep-link`, `20-camera-close`) keep
@@ -243,6 +245,16 @@ last, each after `_pair`. Every flow that needs the world changed mid-run calls
 the harness hook server through `runScript` (`03-add-delta.js`,
 `05-stop-serve.js`, `pair-*.js`), using Maestro's built-in `http.get`.
 `MAESTRO_HOOKS` is passed in the flow env.
+
+`11b-turn-ended-away.yaml` sits next to flow 11 and differs in exactly one way:
+the daemon keeps running. Its first step (`phone-proxy`) puts the phone's leg
+behind a small TCP proxy in front of `serve`'s `/e2e`, so the pairing carries the
+PROXY's address; `phone-cut` then drops every pair and refuses new ones (the local
+relay goes down with it — a pairing carries both addresses and the app races
+them) while `serve`, its session and its `GATED` turn live on. `model-release`
+ends that turn while the phone is away, `phone-restore` lets its leg answer again,
+and the flow asserts the screen reads `turn-idle` once the phone comes back by
+itself (docs/fix/mobile-stale-running.md).
 
 `_pair.yaml` is the shared prefix: `/pair/start` opens a window in-process, the
 flow pastes the payload line, the review confirms, `/pair/confirm` returns the

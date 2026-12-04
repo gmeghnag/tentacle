@@ -579,7 +579,7 @@ afterwards (M1/M4b's code was untouched by that edit).
 **Live (Docker Desktop 29.1.3, current context `desktop-linux`, API 1.52):**
 ```
 $ TENTACLE_DOCKER_TESTS=1 bun test packages/docker/test/integration.live.test.ts
-[live] current context: unix:///Users/gmeghnag/.docker/run/docker.sock engine 29.1.3 API 1.52 → /v1.52
+[live] current context: unix://~/.docker/run/docker.sock engine 29.1.3 API 1.52 → /v1.52
 [live] missing binary → exit 127, status: command "no-such-binary-here" could not be started in container "3a37…" (exit 127): OCI runtime exec failed: exec failed: unable to start container process: exec: "no-such-binary-here": executable file not found in $PATH
 [live] default Tmpfs /tmp → exit 0; tmpfs /tmp tmpfs rw,nosuid,nodev,noexec,relatime 0 0 sh: line 0: /tmp/x: Permission denied
  1 pass  0 fail  14 expect() calls

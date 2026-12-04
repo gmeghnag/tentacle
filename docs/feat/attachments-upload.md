@@ -68,7 +68,7 @@ Source:
   in order (one microtask per frame); WS, stdio and port channels are ordered
   byte streams.
 
-Repro (`bun /Users/gmeghnag/tentacle/.tentacle/tmp/attachments-upload/dispatch.ts`,
+Repro (`bun <repo>/.tentacle/tmp/attachments-upload/dispatch.ts`,
 2026-11-12, bun 1.4.3) — two real `RpcPeer`s on `createChannelPair()`; one
 request whose handler awaits 200 ms (a `prompt` stand-in), then 4 `put`
 stand-ins whose handler does a synchronous `if (off === have) have += 1`:
@@ -421,7 +421,7 @@ its `claude-sonnet-4-5` signature was a mis-signature, corrected here after the
 review flagged it — see **Fix round 1** below)
 
 **Load-bearing check, re-run FIRST (before any edit).** `bun
-/Users/gmeghnag/tentacle/.tentacle/tmp/attachments-upload/dispatch.ts` on this
+<repo>/.tentacle/tmp/attachments-upload/dispatch.ts` on this
 branch (bun 1.4.3) — identical to the plan's recorded output:
 
 ```
@@ -658,6 +658,12 @@ Reviewer: claude-opus-5-5, fresh context. Different family from the executor
 #### Owner answers (2026-11-12)
 
 Q1 (a) 100 MiB per session / 256 MiB per daemon, kept until session end, explicit refusal when full. Q2 (a) no bytes in a pod: pod runtimes send refs only; `attachment/put` for worker, `serve`, mobile. Q3 (a) a stalled partial (≥ 10 min) is evicted only when space is needed, no timer. Implementation APPROVED.
+
+**Q2 changed for PHOTOS on 2026-12-02** (owner, `docs/fix/image-attachment-pod.md`);
+Q2 still holds for PDFs and every other blob: a `--model-proxy` pod gets a COPY
+of an image the user attached in that session, pushed by the laptop, so it can
+write the file in its own workspace. It can read that copy; it can never ask for
+one (`blob/open` is laptop-initiated only).
 
 ### Fix round 1
 

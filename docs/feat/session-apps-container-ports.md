@@ -1,5 +1,7 @@
 # feat/session-apps-container-ports — a container's web port at `<id>.apps.tentacle.so`, behind a secret link
 
+> **Changed by `docs/fix/apps-down-on-exit.md` (2026-12-01):** apps live at `https://<id>.tntcl.dev` (this doc's `apps.tentacle.so` is the old interim domain), no first-visit warning page stands before an app, and a page is online only while the process running its session is.
+
 > **Status:** implementation (APPROVED — orchestrator, owner-delegated; see *Orchestrator decisions*). Nothing is deployed before the owner says the 27/11 demo is over.
 > **Branch:** `feat/session-apps-container-ports` (umbrella doc; slices S1–S3 on this branch in order, S4 TUI after, S5 phone on its own branch)
 > **Type:** feat · **Size:** L → split (S1 M · S2 M · S3 M · S4 S · S5 S–M) · **Blast:** load-bearing (what a workload exposes to the internet; a new public surface on the apps host) · **Suited:** Opus plan; Sonnet exec per slice; **mandatory fresh-context Opus security review per slice** (S1 and S3 above all)
@@ -402,7 +404,7 @@ In dependency order:
 
 | Case | Convergence |
 |---|---|
-| Visitor tries a pivot: `GET http://192.168.1.1/`, `//evil/x`, `CONNECT host:22`, `TRACE` | `400` on the serve; nothing dialled. The upstream origin is fixed and re-asserted; redirects are never followed. |
+| Visitor tries a pivot: `GET http://10.0.0.1/`, `//evil/x`, `CONNECT host:22`, `TRACE` | `400` on the serve; nothing dialled. The upstream origin is fixed and re-asserted; redirects are never followed. |
 | The container is itself an open proxy or reaches the LAN | Not preventable by us: the ask says so (OD1). Access needs the secret; a stricter container gate applies (OD2). Q4 covers enforcing an internal-only network. |
 | Container replaced or stopped, and the port is taken by something else | Re-inspect by full id per request → the row is removed and the share ends with a `DELETE`. A raw stored port is never dialled. |
 | Engine unreachable | `502` for that request; the row is kept (S1 transient rule). |

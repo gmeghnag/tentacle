@@ -1137,7 +1137,7 @@ the table above was treated as unverified and re-run from scratch.
    `:3023` outside the steering window; `connection.ts:1054` refuses a client
    `wake-` id; `protocol/src/session.ts:311-315`. **Holds.**
 2. All 15 mutations re-applied by a script
-   (`/Users/gmeghnag/tentacle/.tentacle/tmp/cron-tool/mut-s3.ts`: one exact
+   (`<repo>/.tentacle/tmp/cron-tool/mut-s3.ts`: one exact
    substitution per mutation, refused unless its site matches exactly once;
    the S3 test file is run; the original bytes are written back and compared).
    Every one is **red with exactly the tests listed above** (M1: 10 fail; M3, M5:
@@ -1266,7 +1266,7 @@ offered neither tool; the pod test was already green.
    dropped" notice (D7), the expiry/failure notice (S3 drift 5), and the M6
    quit warning. All are S5's.
 
-**Mutation checks.** Run by `/Users/gmeghnag/tentacle/.tentacle/tmp/cron-tool/mut-s4.ts`.
+**Mutation checks.** Run by `<repo>/.tentacle/tmp/cron-tool/mut-s4.ts`.
 Each mutation is one exact substitution, refused unless its site matches
 exactly once. After each run the original bytes are written back and compared.
 All 16 were `restored=true`.

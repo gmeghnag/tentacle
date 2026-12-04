@@ -1,3 +1,11 @@
+import type { ByteCarrier } from "@tentacle/transport";
+import {
+  type AuthorizeVerdict,
+  E2E_CHANNEL_VERSION,
+  type NoiseError,
+  noiseResponder,
+  systemRandom,
+} from "@tentacle/transport/noise";
 /**
  * The device path, independent of how the frames reach it
  * (docs/feat/mobile-relay.md R3): run the Noise responder on a
@@ -20,14 +28,7 @@
  * pairing window does (F16), and a socket that closed between the confirm and
  * the build leaves no orphan `Connection` (F22).
  */
-import type { ByteCarrier } from "@tentacle/transport";
-import {
-  type AuthorizeVerdict,
-  E2E_CHANNEL_VERSION,
-  type NoiseError,
-  noiseResponder,
-  systemRandom,
-} from "@tentacle/transport/noise";
+import { bunPq } from "@tentacle/transport/pq-bun";
 import { Connection, type ConnectionPrincipal, type HooksTrustPrecheck } from "./connection.ts";
 import type { DeviceAllow, DeviceAuthority, DeviceClose } from "./device-authority.ts";
 import { adoptLegacy, hasLivePairing, touchSeen } from "./device-store.ts";
@@ -186,6 +187,8 @@ export function acceptDevice(channel: ByteCarrier, deps: AcceptDeviceDeps): Devi
   noiseResponder(channel, {
     staticKey: identity,
     random: systemRandom,
+    // The computer's own ML-KEM: Bun's BoringSSL, never noble (O1/O4).
+    kem: bunPq,
     authorize: (remoteStatic) => {
       const verdict = authority.authorize(remoteStatic);
       if (verdict !== false) admitted = verdict;

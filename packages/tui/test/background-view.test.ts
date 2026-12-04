@@ -27,7 +27,7 @@ describe("T49: the status line's count", () => {
 
   test("the ids, in launch order, for the quit confirmation", () => {
     expect(backgroundNames(undefined)).toEqual([]);
-    expect(backgroundNames([row(1), row(2)])).toEqual(["sa-1", "sa-2"]);
+    expect(backgroundNames([row(1), row(2)])).toEqual(["agent #1", "agent #2"]);
   });
 
   test("an unreported list (an older daemon) is no suffix, not zero", () => {

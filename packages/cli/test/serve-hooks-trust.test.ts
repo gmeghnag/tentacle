@@ -24,6 +24,7 @@ import { PROTOCOL_VERSION } from "@tentacle/protocol";
 import type { HooksTrustParams, HooksTrustResult } from "@tentacle/protocol";
 import { type CarrierFrame, RpcPeer, carrierFrameOf } from "@tentacle/transport";
 import { noiseInitiator, publicKeyOf, systemRandom } from "@tentacle/transport/noise";
+import { bunPq } from "@tentacle/transport/pq-bun";
 import { startRelay } from "../../../apps/relay/src/server.ts";
 import { loadConfig } from "../src/config.ts";
 import { fileTrustStore } from "../src/hooks-trust.ts";
@@ -146,6 +147,7 @@ async function phoneOverRelay(address: string, configDir: string, answer: boolea
     },
   };
   const secure = await noiseInitiator(channel, {
+    kem: bunPq,
     staticKey: DEVICE_KEY,
     remoteStatic: identity.identity.publicKey,
     random: systemRandom,

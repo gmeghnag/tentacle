@@ -76,9 +76,13 @@ jobs:
           bun run compile
           mv "dist/tentacle${{ matrix.ext }}" "dist/tentacle-${{ matrix.target }}${{ matrix.ext }}"
 
+      # Checks what the binary PRINTS for --version / --help, not just its exit
+      # code: v0.11.0's Windows exe exited 0 printing nothing and still shipped
+      # (docs/fix/windows-binary-runs.md).
       - name: Smoke test
         if: matrix.smoke
-        run: ./dist/tentacle-${{ matrix.target }}${{ matrix.ext }} --version
+        shell: bash
+        run: bun scripts/smoke-binary.ts ./dist/tentacle-${{ matrix.target }}${{ matrix.ext }}
 
       - uses: actions/upload-artifact@v4
         with:
@@ -154,9 +158,9 @@ jobs:
           codesign --verify --verbose dist/tentacle-desktop-darwin
           out="$(./dist/tentacle-desktop-darwin --version)"
           echo "${out}"
-          # `<cli version> protocol 1`: the installer compares BOTH (decision 2).
+          # `<cli version> protocol 2`: the installer compares BOTH (decision 2).
           case "${out}" in "tentacle-desktop "*) ;; *) echo "::error::unexpected --version: ${out}"; exit 1 ;; esac
-          case "${out}" in *" protocol 1") ;; *) echo "::error::unexpected protocol: ${out}"; exit 1 ;; esac
+          case "${out}" in *" protocol 2") ;; *) echo "::error::unexpected protocol: ${out}"; exit 1 ;; esac
 
       - uses: actions/upload-artifact@v4
         with:

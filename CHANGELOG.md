@@ -8,6 +8,142 @@ those.
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-04
+
+### Added
+
+- **A local model server answers one request at a time.** Requests to a server on this computer or your private network (Ollama, llama.cpp, LM Studio, vLLM) now wait in a line, so a fast local server is no longer flooded by sub-agents. Session titles go last and give way to your messages. Cloud providers are not queued.
+- **One-shot runs (`tentacle -- <prompt>`) and `--plain` now save their session.** The run prints `[session] <id> — resume: tentacle --resume <id>`, and `tentacle logs <id> --usage` shows each request's tokens and model time and each tool's time. The prompt is kept on disk like an interactive session's, and `--continue` can pick the run if it is the newest.
+
+### Changed
+
+- **Sessions get a short model-written title by default.** Turn it off with `"autoTitle": false` under `"model"`.
+- **The desktop indicator is now an icon.** The tentacle mascot sits in a ring that empties with the lease time left (macOS menu bar and Windows tray), instead of the word "tentacle"; the app name and time stay in the menu.
+- **Phone: a turn's tool calls are one live row from the first call.** While the model works, the group shows only what happens now — the running step or «Thinking», replaced in place — with no `· N done` note and no extra row under it. A lone call also closes into `Ran 1 command` / `Ran 1 tool`; opened, the group lists every step and the thoughts between them, in order. A call waiting for your permission gets its own `waiting for you` row. The TUI is unchanged.
+- **A shorter config file: name each server and each model once.** List your servers under `providers`, give each model a short name, and use that name everywhere else: in `model`, in profiles, and for sub-agents. A key can be read from a variable with `"apiKey": "${NAME}"`. Old files still work. `tentacle config migrate` rewrites an old file: it shows the change, asks first, and keeps a backup.
+- **System lines have one look, and failures say «Warning».** Every line tentacle itself writes now carries `○` (the model keeps `●`), on the Mac and the iPhone; a failure reads `○ Warning · <what happened>` with the reason under `⎿`, never cut, including a model error that used to look like a model reply. On the iPhone a long information line shows two lines until tapped.
+- **Calmer system lines for cut replies and other devices.** A reply cut at the output limit says «Reply cut · asking it to continue» while the retry runs and removes the line when the answer completes; a discarded reply's wrong text disappears; history repairs and the smaller-server-window line are no longer printed; auto-accept changed from another device shows on the phone too (MCP, skill and tool toggles no longer do); `/remote-control off` cancels a queued remote control; a copy says «Copied · N chars» in the status bar instead of a line, and a finished container update or auto-accept on at attach is no longer printed. Every other system line now reads as one short capitalised headline with the reason on the `⎿` line below it, and a deliberate delete of a session or schedule row says nothing.
+
+### Fixed
+
+- **CI: the `test` workflow's own failures fixed.** The Windows probe builds its
+  temp fixture under a canonical (`realpathSync.native`) base, so a runner's
+  short-name 8.3 `TEMP` is no longer compared against another spelling of
+  itself; the TUI tests that read a frame after a fixed sleep now wait on the
+  condition instead — Ink's stdin subscription, the mount frame read before
+  `unmount()`, and the run's frames where `CI`'s own `unmount` blanks the last
+  one; and the sub-agent worktree test keeps its fixtures under the OS temp dir
+  instead of a machine-specific `/Users/...` path.
+- **Docker host that is not a socket, on Linux.** A Docker/Podman host path that is a plain file now says "is not a socket" instead of "nothing is listening".
+- **One desktop icon, not one per tentacle process.** The macOS menu bar shows a single tentacle icon, however many tentacle processes run. Only one process can control the desktop at a time, so its Stop stops everything.
+- **One tray icon on Windows too.** The Windows tray shows a single tentacle icon, however many tentacle processes run. Only one process can control the desktop at a time, so its Stop stops everything.
+- **A photo you attach is also a file the model can open.** The image is saved in `.tentacle/attachments/` of the session's folder (with its own `.gitignore`), and the model is told the path, so it can run PIL, ffmpeg or any tool on it instead of searching your disk. Never overwrites a file already there.
+- **An attached photo is also a file in a `--model-proxy` pod.** The laptop copies the image into the pod's workspace, so a `run`/`attach` pod can open it with its own tools, exactly as a self-hosted session does; the model's own bytes still come from the laptop, and the pod can never ask for an image or any other file.
+- **A background job or sub-agent ending reads the same everywhere.** Live and after a resume, in the terminal and on the phone (which showed nothing live before), it is one line: «job #3 failed ⎿ exit code 1 · bun test», or «agent #1 finished · map the repo», instead of the note written for the model.
+- **Mobile: one stopped project no longer makes the others look offline.** The
+  app now waits (up to 3 s) for a reconnecting link before judging its project
+  (also after a long time in the background), asks again when a link comes up,
+  and the sessions drawer paints each project as its own answer lands; a
+  project not asked yet shows a faint dot with "Connecting…" instead of the
+  offline ring.
+- **The phone no longer keeps a finished turn «running» (or a stale title) after a missed turn end or a daemon restart.** On a re-attach, a link-up and ■, the screen asks the daemon for the session's own state and closes a finished turn (and takes the real title) instead of waiting for a live signal it already missed.
+- **The phone shows the real model error.** A failed turn on the phone read «that turn's stream was lost — what reached the phone is shown» for every failure, although the daemon had stated it. It now reads `Warning · The model returned an error` with the daemon's own words on a `⎿` line under it, cleaned and capped like the Mac (control/bidi characters out, one line, a config-shaped failure carrying «check its config and key with "tentacle config" on that host»). A genuinely cut link still says the stream was lost: the client raises a turn the daemon stated as failed as its own `TurnFailedError`, so the two can no longer be confused. Display only — no wire change, and the failure's text never reaches the app log.
+
+### Security
+
+- **Sessions between your devices now use hybrid post-quantum encryption.** The channel between the iPhone or `tentacle connect` and the daemon combines X25519 with ML-KEM-768, so traffic recorded today stays private even if X25519 is broken later. Update the app and tentacle together; no new pairing is needed.
+- **Notifications are now sealed with a post-quantum-protected secret.** The iPhone sends each computer a random secret over the hybrid channel, and every notification is sealed with it as well as with X25519. Update the app and tentacle together, then open the app once while connected to each computer so notifications resume; no new pairing is needed.
+
+## [0.12.0] - 2026-12-02
+
+### Added
+
+- **Background jobs can be named.** A background `shell` launch takes an optional `name` (the same slug grammar as a sub-agent's), and the transcript row, the end notice, the TUI dock and the phone's list then show that name — `nap` — instead of the `bg-N` handle; an unnamed job reads `job #N` and consecutive reads of it fold into one `Read output · nap` row. The id stays the handle `shell_output`/`shell_kill` take.
+
+### Changed
+
+- **Figtree is now the app font, and compact shell rows are on by default.** The mobile app's Beta «Figtree font» switch is gone (Figtree and the petrol dark theme are the look); «Compact shell rows» starts ON and stays switchable in Settings → Beta (a choice you already made is kept).
+- **One verb for getting into a live session: `attach`.** `tentacle attach` now
+  reaches a daemon by `ws(s)://` URL, a folder's daemon (no argument = this
+  folder's), a paired computer, a session id, or a kept workload — collision and
+  ambiguity are refused with the exact command to type, never guessed.
+  `tentacle connect` is retired (`tentacle connect` answers with the one line
+  that says so); its pairing words moved to `tentacle pair '<line>'` and
+  `tentacle pair --forget <name>`. In the TUI, `/quit` is the primary name
+  and ends the session (asking first while the agent is working); `/exit` and
+  `/close` are gone and answer with one line instead; `/attach` is described as the file command it is.
+  A `/quit` whose close the daemon refused (another client is attached) now says
+  the session stays open for it, instead of claiming it ended and archived.
+- **Consecutive tool calls collapse into one row.** A run of two or more calls shows as one line (the current step while it runs, `❯ Ran 7 tools · 2 commands · 1 error` after); click it to open the calls, click again to close, ctrl+o opens every group. The TUI also paints your own messages with the input pointer `❯` instead of `›`.
+
+### Fixed
+
+- **The model is told which browser/desktop tools are on.** When the off-by-default `browser` or `desktop` tools are switched on, the system prompt now names them as built in (not MCP), so weaker models stop looking for MCP config instead of calling them.
+- **A schedule call reads as a sentence in the TUI.** `schedule_create` / `schedule_control` rows now say `daily 07:30 · workflow rassegna-mattina` or `delete sc-3` instead of raw JSON, and the phone shows the same text; other built-in tools (browser, desktop, …) no longer print raw JSON either.
+
+## [0.11.1] - 2026-12-01
+
+### Added
+
+- **The browser group scrolls, and a tab you handed over and then closed stays closed.** `browser_scroll` moves one of the agent's tabs a screen at a time — or to the top/bottom, or to an element's `ref` from `browser_read` — and never asks you first, on your tabs and its own alike. A tab the agent opened is still reopened at its last address when it is closed; a tab **you** handed over and then closed is no longer reopened: the agent is told it stays closed and can list the current tabs with `browser_tabs`. An extension older than this build answers `browser_scroll` with «unknown page op» and is told to run `tentacle browser setup` and reload it.
+- **Sub-agents have names, and every one shows its model.** `agent_task` takes an optional `name` (a short slug such as `fix-tests`); the sub-agent list, the `→ fix-tests` input rule, notices, the quit prompt and the phone's Activity sheet show it, and an unnamed child reads `agent #N` instead of `sa-N` (`agent_control` accepts the name too). Every sub-agent row now shows its model: dimmed when it is the main agent's, in full ink when it differs. Names survive a reload.
+- **`/detach`.** Leave a TUI without ending the session: it hands the session to the folder's daemon (`--no-relay` when it has to start one, then the TUI exits and the exit line says how to come back), waits for the turn boundary and refuses while a background job or a sub-agent runs; on the daemon and on `connect` it detaches like a quit, in a pod it leaves the workload (and its resident daemon) there — an in-flight turn is refused rather than cut, since a pod takes its model from the window that leaves — and a `--rm` run refuses it rather than delete the workload behind your back.
+
+### Changed
+
+- **`tentacle pair` is easier to read.** The QR sits beside the instructions on terminals of 80+ columns, and the "Add it? [y/N]" question is set apart in a box with the code to compare in bold.
+- **`tentacle ps` is one table of what is live, and says how to open it.** Open TUIs, running daemons and kept workloads are rows of one `NAME ENGINE WHERE STATE SESSIONS` table (`tui` and `daemon` are engines; docker and podman show the mounted folder), followed by one `open:` line with the real commands. `-o wide` adds PID, PORT, AGE and HOST, a daemon shows its paired name, one that `ps` cannot read says `hidden (token)`, and `tentacle connect <ps id|folder>` names the command that works.
+
+### Fixed
+
+- **A published app is online only while its process runs.** Quitting the TUI (any way, closing the window included) or stopping `tentacle daemon` now takes its apps offline first, and a restart never publishes them again by itself; the lease behind a killed process is 2 minutes. Offline apps get a one-tap **Republish** at the same address (`/apps` and the phone), the first publish offers **Allow & keep updated**, apps open without the first-visit warning, and they now live at `https://<id>.tntcl.dev` — apps on the old domain go offline at the switch and Republish puts them on the new one.
+- **Swiping a wide code block or table scrolls it.** On the phone, a sideways swipe inside a scrollable block no longer reveals the message's time instead; the time still shows from plain text, or once the block is at its right end.
+- **The Windows binary runs again.** The v0.11.0 `tentacle.exe` printed nothing and exited for every command, so `install.ps1` refused it; every release binary is now checked for its `--version` output before it ships.
+
+## [0.11.0] - 2026-12-01
+
+### Added
+
+- **`tentacle desktop setup | status`, and a read-only desktop helper for macOS.** `tentacle-desktop` (one universal, ad-hoc-signed binary, installed next to `tentacle` by `install.sh`) reports windows, a screenshot and the accessibility tree and never acts on the Mac; `tentacle desktop setup` asks macOS for the two grants it needs (Screen Recording and Accessibility) and opens both Privacy panes, `status` says which one is missing, which protocol the helper speaks, and where it looked. `ok` requires both grants.
+- **Desktop control can act (macOS).** With the `desktop` tools on, tentacle can type, press keys, click, focus, launch and close apps and use the clipboard on your Mac, each asked first; one OK lends ONE window for up to 10 minutes of this turn. A tentacle item in the menu bar shows when it is in control, with Stop and +10 min; ⌃⌥⎋ or any key, click or scroll of yours stops it at once.
+- **Desktop control from the phone.** When tentacle asks to act on a window of your computer, the phone's ask card shows a thumbnail of that window. While tentacle controls a window, the session shows a banner with the time left; open it for that window's live thumbnail, Stop and +10 min — the same controls as the menu-bar item on the computer.
+- **Desktop control on Windows.** tentacle can now see and, after you allow it, act on the windows of your Windows PC — the same asks (Deny · Allow once · Allow … min), the same tray indicator with Stop and +10 min, Ctrl+Alt+End or any key/mouse of yours stops it. Start `tentacle daemon` in your own desktop session (`tentacle desktop setup` prints how); an ssh session has no desktop.
+- **iPhone: built-in tool switches.** The Tools sheet gains a «Built-in» segment (a switch per tool group, with its ~token cost); skills expand to their description; every switch uses the app's accent; sheets and the permission sheet get a centred header band.
+- **`tentacle pair` works with no daemon running.** In a folder where no `tentacle daemon` is live, `pair` now opens its own pairing window over the relay (holding the project's store lock for the window) and writes the same device entry and `relay.json` a daemon would — so any daemon started there later, by hand or `/remote-control`, accepts the phone with no extra step, and the phone lists the project (offline) until one runs. The QR carries the relay address (plus any `--address`); `pair` refuses inside a container or pod.
+- **`/pair` in the TUI, and launch flags for remote control.** `/pair` pairs a phone without leaving the TUI — the QR, the pasteable line (`c` copies it) and the 6-digit code to compare, answered with `y` on this computer only (auto-accept never answers it); `/remote-control` with no phone yet now hints `/pair`. `tentacle` and `tentacle daemon` take `--remote-control` (TUI), `--pair`, `--continue`/`--resume` (now over the laptop's and the daemon's sessions together) and `--path <dir>` (exactly `cd <dir> && tentacle`), and they combine: `tentacle --continue --remote-control --pair`. On `tentacle daemon`, `--continue`/`--resume` make a daemon-owned session live at start, and a laptop-owned one is refused with the TUI command that exposes it.
+- **A hop to the daemon starts it when none runs.** Moving a session to the host daemon no longer refuses because no `tentacle daemon` is running for that folder: one is started detached on loopback (the profile and model this laptop runs) and the hop waits for its record before dialling it; it keeps running after you quit, and its log is `<configDir>/daemon/<projectKey>/daemon.log`. The prompt that asks for the move says so. With `TENTACLE_REMOTE_TOKEN` set the hop refuses instead of starting a daemon weaker than your environment asks for.
+- **`tentacle --resume` reaches sessions handed to the daemon.** A session moved there with `/remote-control` resumes on the daemon (starting it if needed) instead of being refused; the picker lists it as `on the daemon`, and quitting there prints how to come back.
+- **`/remote-control` hands a live local session to your folder's daemon.** In a local `tentacle` session it moves the conversation to the project's `tentacle daemon` (starting one if none runs; typed during a turn, it runs when the turn ends), so a paired phone (`tentacle pair`) or `tentacle connect` can follow and drive it, and the status bar shows `⇄ remote`. `/remote-control off` brings it back, and is refused while another client is attached. Quitting leaves the session on the daemon: `tentacle --resume` reaches it again (the picker marks it `on the daemon`), and `/sessions` in `tentacle connect` lists it.
+- **Docker and Podman from native Windows.** `run --engine docker|podman` reaches Docker Desktop and a Podman machine over their named pipes (`npipe://`, the `default` context, Podman's machine pipes found automatically), and mounts the folder at `/mnt/<drive>/…` behind the same mount gate as macOS and Linux — case-insensitive, so a hidden key file inside the folder is refused, and a network or device path is never mounted.
+- **Native Windows: `.exe` releases, `install.ps1`, and a `tentacle update` that works there.** The release now publishes `tentacle-bun-windows-x64.exe` and `tentacle-bun-windows-arm64.exe` (built natively on `windows-latest`, x64 smoked) plus `install.ps1` in `SHA256SUMS`; `irm https://tentacle.so/install.ps1 | iex` installs into `%USERPROFILE%\.local\bin` without elevation and offers `winget install Git.Git` (and the `PATH` change) instead of touching anything silently. `tentacle update` renames the running `.exe` aside and commits the new one into its name — Windows cannot overwrite a running image — rolls back if the commit fails, sweeps the aside later, and leaves a scoop/winget-owned install alone (printing that manager's upgrade command). Unsigned beta; scoop/winget manifests are generated per release but not published yet.
+- **Windows: local IPC over authenticated named pipes.** On win32 a detached run's control socket and the browser hub are random named pipes that a peer can use only after proving a token kept in your config directory, and stopping a detached run asks it to cancel, save and exit before killing it. macOS and Linux are unchanged; the browser hub is not yet reachable from Chrome on Windows.
+- **The shell tool on native Windows.** Commands run in Git Bash when Git for Windows is installed, else in PowerShell (`pwsh`, then `powershell.exe`), and the tool tells the model which shell it is; search, hooks, `apiKeyCommand`, the A2A harness and the token command need Git Bash and say so (`winget install Git.Git`) instead of failing on a missing `/bin/sh`. A stopped command, or tentacle exiting, kills the command's whole process tree through a Windows job object.
+
+### Changed
+
+- **Smaller image and PDF uploads.** Uploads are about 25 % smaller on the wire (raw bytes instead of base64) on `connect`, the in-process worker and the phone. The phone needs app build 4 with daemon v0.11: a mismatched pair refuses to connect and says to update.
+- **The default system prompt covers editing and working efficiently.** It adds rules for throwaway scripts and targeted file edits, and a "Working efficiently" section. A `PROMPT.md` left unedited since an earlier version gets the new default without the file being rewritten; an edited file or an explicit `systemPromptFile` is used as before.
+- **Desktop control: «Allow once» or «Allow 10 min».** When tentacle asks to act on a window of your computer, «Allow once» now allows only that one action; «Allow 10 min» lends the window for up to ten minutes of this turn, as before. Asks that are never covered by the 10 minutes (paste, copy, close, quit, …) offer only Deny and Allow once — on the phone and in the terminal.
+- **You choose how long desktop control lasts.** When you lend a window, the phone and the PC terminal now let you type the duration (10 minutes by default, up to 4 hours) next to «Allow once»; the phone's banner adds the minutes you type. Every way to end control early still works, and an ask from a pod always gets the 10-minute default.
+- **`tentacle daemon` keeps its sessions beside your local ones.** Daemon sessions are now saved in `~/.config/tentacle/sessions/<project>/`, and a local session and a daemon session never write each other's files. Sessions an older daemon kept in `~/.config/tentacle/daemon/<project>/` are not loaded (the daemon says how many at start; `tentacle logs <id>` still reads them). To keep hosting them, stop the daemon and move their `*.jsonl`, `*.state.json`, `*.aside`, `*.attachments` and `*.artifacts` into the new folder; leave `relay.json` and `deleted-sessions` where they are, so paired phones keep working.
+- **Update `tentacle` and `tentacle daemon` together.** The protocol version moved, so the laptop now refuses at connect, with a version-mismatch error, a `tentacle daemon` started by an older build. Restart the daemon after upgrading. This prepares handing a session between the laptop and the daemon without copying it: one file changes owner.
+- **One CLI shape for the native integrations, and `tentacle status`.** `tentacle desktop|voice|browser` all take `setup [--yes] | status | remove [--yes]` (`setup` is idempotent, `status` ends with the next command, `remove` takes away only what tentacle installed and names the OS permissions to revoke by hand). `browser install`/`uninstall` are now `setup`/`remove` (no alias), and `browser status` now exits 1 when not ready. The new `tentacle status` prints one table (NAME · STATE · NEXT) of what is set up; it exits 1 only when something set up is broken. It replaces the one-shot prompt `tentacle status` — send that word as a prompt with `tentacle -- status`.
+- **`tentacle ps` now shows your sessions, daemons and workloads, and `tentacle daemon stop` cleanly stops this folder's daemon.** Up to three sections, each only when it has rows: SESSIONS (one row per live session on this Mac — a daemon's, a local TUI's, a kept run's — with a short id, title, where, state and who is attached), DAEMONS (folder, pid, port, session count, relay, and `ok` or why it was not listed, such as `not responding` or `needs a token`) and WORKLOADS (the kept pods and containers, checked against their engine). Daemons and engines are asked in parallel, 1.5 s each; one that does not answer is one note, never a block or a failure. `--sessions`, `--daemons` and `--workloads` print a single table (`--engine`/`--all` go with `--workloads`, which no longer has a MODEL column; `-v` still shows the model), `-q` prints session ids and `-v` full ids, folder paths and pid/port. `tentacle daemon stop [--path <dir>]` stops the daemon only after proving the pid is the daemon (a fresh record AND the store lock), asks before cutting a running turn — or one whose state it could not read — (`--yes` to skip), sends exactly ONE SIGTERM so its session writes land, and reports `still stopping` if it is not gone in 15 s; not available on Windows yet.
+
+### Fixed
+
+- **The permission sheet fits narrow iPhones.** A desktop ask's four actions wrap to a second line instead of pushing «Allow 10 min» off screen.
+- **Browser reads are honest.** The Chrome extension lists only visible controls, reads text and controls inside open shadow DOM, and says when a read is cut. Update or reload the extension to get it.
+- **Desktop control finds the right window.** `desktop_windows` now lists only the windows on screen (the focused app's first, with an `app` filter and `all: true`), open and save panels are shown with the app they belong to and follow its never-capture and terminal rules, a vanished window id names that app's current windows (`desktop_focus` switches to the only one, and asks), the model is told to drive apps only through the desktop tools, and `tentacle desktop setup` explains macOS's «private window picker» prompt.
+- **The Tools sheet reloads by itself after the app comes back.** Skills and built-in tools no longer stay on "Couldn't load" after backgrounding the app or losing the connection.
+- **Relay resources are bounded.** The relay now caps the data it buffers per stream, per client and in total, and keeps per-client limits exact however many clients it tracks.
+- **The shell tool runs bash when the host has it.** A model-written command (the `shell` tool, and a workflow `run` step) now runs in bash when the host has it (`/bin/bash`, `/usr/bin/bash` or `/usr/local/bin/bash`), so arrays, `[[ ]]`, `set -o pipefail` and brace expansion stop failing on a Debian host whose `/bin/sh` is dash; a host without bash keeps `/bin/sh`, and the tool's description names the shell that will actually run. Hooks, search and everything else stay byte-identical on `/bin/sh`. Because bash evaluates more than dash did, an "always allow" prefix no longer auto-runs a command containing ANSI-C quoting (`$'…'`), `$[…]`, a non-plain `${…}`, or an evaluating builtin (`[[`, `let`, `declare`, `typeset`, `printf -v`, `test -v`) — those ask again.
+- **Kubernetes from native Windows.** `KUBECONFIG` lists are split on `;` there (a `:` is inside every `C:\…` path), and exec-credential plugins that are `.exe`, `.cmd` or `.bat` are found on `PATH` through `PATHEXT` and run — a `.cmd` shim through `cmd.exe` with its arguments handed over verbatim.
+- **Windows paths.** File reads, hook labels, pairing labels and syntax highlighting now show or use the file name of a Windows path instead of the whole path, parallel tool calls recognise the same file name behind a `\` separator, and `bun run release` finds its package files on Windows.
+- **Sessions are saved on Windows.** Every atomic session-file replace now retries for up to a second when Windows refuses the rename because another process has the file open (a listing, a read, an antivirus scan), instead of failing the save; and a failed read before a rewrite now fails loudly instead of rewriting the log without the history it could not read.
+- **Windows signals and exit nets.** Closing the window, a hang-up or Ctrl+Break now restores the terminal and runs the `--rm` delete-on-exit net (which also works from source runs), and `serve` stops gracefully on Ctrl+Break.
+- **Windows terminal fixes.** Ctrl+Backspace deletes the previous word, and the legacy console shows ASCII markers instead of empty boxes.
+
 ## [0.10.0] - 2026-11-30
 
 ### Added

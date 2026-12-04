@@ -121,8 +121,24 @@ export const BackgroundExitSchema = z.object({
    */
   description: z.string().optional(),
   callId: z.string().optional(),
+  /**
+   * The job's name, the same display-only label its `jobs` row carried
+   * (docs/feat/job-rows-s3.md D4). Every reader validates it with
+   * `isSubagentName` and treats a failure as absent; it is never a key.
+   */
+  name: z.string().optional(),
   /** Present: a sub-agent's exit (`jobId` is its `sa-N` id). It rides this update, not a second one. */
-  agent: z.object({ stopReason: z.string(), toolUses: z.number().int().nonnegative() }).optional(),
+  agent: z
+    .object({
+      stopReason: z.string(),
+      toolUses: z.number().int().nonnegative(),
+      /**
+       * Why it failed, for `stopReason: "error"` (docs/fix/job-end-parity.md).
+       * No `max`: a long value must not reject the frame; the client cuts it.
+       */
+      error: z.string().optional(),
+    })
+    .optional(),
 });
 
 /**

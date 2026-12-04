@@ -11,7 +11,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Agent } from "@tentacle/agent";
@@ -155,6 +155,51 @@ describe("workerAgentFactory", () => {
   });
 });
 
+describe("an attached image is also a file in the session's folder (docs/fix/image-attachment-file.md T8)", () => {
+  test("the worker's host: a real turn writes the file and tells the model", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "worker-host-file-"));
+    const config = await configIn(dir, { provider: "anthropic" });
+    const model = new Recorder();
+    const host = workerSessionHost(config, { version: "test", createProvider: () => model });
+    const seen = await turn(host, model, ref);
+    const file = join(dir, ".tentacle", "attachments", `${ref.id.slice(0, 12)}.png`);
+    expect(new Uint8Array(await Bun.file(file).arrayBuffer())).toEqual(IMAGE);
+    const user = seen.messages.find((m) => m.role === "user");
+    expect(typeof user?.content === "string" ? user.content : "").toContain(
+      `[image saved at .tentacle/attachments/${ref.id.slice(0, 12)}.png]`,
+    );
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  test("the serve daemon: a real turn writes the file in the session's folder", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "serve-file-turn-"));
+    const config = await configIn(dir, { provider: "anthropic" });
+    const model = new Recorder();
+    const server = await startDaemon(config, {
+      host: "127.0.0.1",
+      port: 0,
+      createProvider: () => model,
+    });
+    const channel = await connectWebSocket(`ws://127.0.0.1:${server.port}`);
+    const laptop = new RemoteClient(channel, new PermissionBroker());
+    try {
+      await laptop.initialize();
+      const sessionId = await laptop.openSession(dir, undefined, "S");
+      const imageRef = await laptop.attachImage(sessionId, IMAGE, { mimeType: "image/png" });
+      await laptop.prompt(sessionId, "t1", "what is this?", undefined, undefined, [imageRef]);
+      const deadline = Date.now() + 5000;
+      while (model.requests.length === 0 && Date.now() < deadline) await tick();
+      if (model.requests.length === 0) throw new Error("the provider was never called");
+      const file = join(dir, ".tentacle", "attachments", `${imageRef.id.slice(0, 12)}.png`);
+      expect(new Uint8Array(await Bun.file(file).arrayBuffer())).toEqual(IMAGE);
+    } finally {
+      laptop.close();
+      await server.stop();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("podSessionHost", () => {
   test("a pod without --model-proxy is a `store` daemon (it runs its own model)", async () => {
     const dir = await mkdtemp(join(tmpdir(), "pod-images-store-"));
@@ -187,6 +232,62 @@ describe("podSessionHost", () => {
     const host = podSessionHost(config, undefined, { modelProxy: true });
     expect(host.images).toEqual({ source: "client" });
     await rm(dir, { recursive: true, force: true });
+  });
+});
+
+describe("a --model-proxy pod writes the photo into its workspace", () => {
+  // docs/fix/image-attachment-pod.md B3: a `--model-proxy` pod runs the agent
+  // loop but NOT the model, so it holds no provider-side source. The laptop
+  // pushes a copy of the photo up, and the pod's save step writes it into its
+  // OWN workspace as if it had the bytes — while the model's images stay the
+  // laptop's.
+  test("a --model-proxy pod writes the photo as a file in its workspace", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "pod-proxy-file-"));
+    const config = await configIn(dir, { provider: "anthropic" });
+    const model = new Recorder();
+    const host = podSessionHost(config, undefined, { modelProxy: true });
+    const [daemonCh, clientCh] = createChannelPair();
+    // `servesModel`: this connection IS the pod's model link (the laptop's).
+    new Connection(daemonCh, host, undefined, { servesModel: true });
+    const laptop = new RemoteClient(clientCh, new PermissionBroker(), model, {
+      localImages: { vision: true, maxBytes: 4 * 1024 * 1024 },
+      sha256Bytes: (bytes) => createHash("sha256").update(bytes).digest("hex"),
+    });
+    try {
+      await laptop.initialize();
+      const sessionId = await laptop.openSession(dir);
+      const imageRef = await laptop.attachImage(sessionId, IMAGE, { mimeType: "image/png" });
+      // The pod's own store took the copy (this is what makes the file possible).
+      const store = host.get(sessionId)?.uploads;
+      if (store === undefined) throw new Error("no session store");
+      expect(store.holds(imageRef)).toBe(true);
+
+      await laptop.prompt(sessionId, "t1", "what is this?", undefined, undefined, [imageRef]);
+      const deadline = Date.now() + 5000;
+      const carries = () =>
+        model.requests.find((r) => r.messages.some((m) => (m.attachments?.length ?? 0) > 0));
+      while (carries() === undefined && Date.now() < deadline) await tick();
+      const seen = carries();
+      if (seen === undefined) throw new Error("the laptop's provider was never called");
+
+      // (a) the file exists, in the POD's workspace, with the exact bytes.
+      const placed = await readFile(
+        join(dir, ".tentacle", "attachments", `${imageRef.id.slice(0, 12)}.png`),
+      );
+      expect([...placed]).toEqual([...IMAGE]);
+      // (b) the model's copy of the message names the file it can open.
+      const user = seen.messages.find((m) => m.role === "user");
+      expect(user?.content).toContain(
+        `[image saved at .tentacle/attachments/${imageRef.id.slice(0, 12)}.png]`,
+      );
+      // (c) …while the bytes the MODEL gets are still the laptop's (AGENTS §7).
+      const source = seen.attachments;
+      if (source === undefined) throw new Error("the laptop's request carried no source");
+      expect(await source.read(imageRef)).toEqual(IMAGE);
+    } finally {
+      laptop.close();
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
 

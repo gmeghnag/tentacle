@@ -13,6 +13,7 @@
  * at worst, with names this table holds and only numbers, booleans and enum
  * values: never its text.
  */
+import { type Notice, info } from "@tentacle/core";
 import {
   ExecutionModeSchema,
   type SessionSettings,
@@ -50,7 +51,7 @@ export const CARRIED: { readonly [K in Key]: Row<K> } = {
   },
   autoTitle: {
     class: "P",
-    configKey: "model.autoTitle",
+    configKey: "autoTitle",
     source: "autoTitle",
     read: (c) => c.autoTitle,
     write: (c, v) => ({ ...c, autoTitle: v }),
@@ -461,7 +462,7 @@ export function settingsNotices(
  */
 export function createSettingsNotifier(
   mine: SessionSettings,
-  notify: (text: string, hint?: string) => void,
+  notify: (notice: Notice) => void,
 ): ((notice: { readonly sessionId: string; readonly report: SessionSettingsReport }) => void) & {
   forget(sessionId: string): void;
 } {
@@ -477,7 +478,7 @@ export function createSettingsNotifier(
       const key = `${sessionId}\n${text}`;
       if (!said.has(key)) {
         said.add(key);
-        notify(text, hint);
+        notify(info(text, hint));
       }
     }
   };

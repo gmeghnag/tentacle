@@ -70,6 +70,11 @@ appId: so.tentacle.app
     timeout: 20000
 - runScript:
     file: "08-call-id.js"
+# The lone call closed into its group row (docs/feat/mobile-tool-group-live.md
+# rule 1): a tap opens its step.
+- tapOn:
+    id: "group-group:.*"
+    index: -1
 - assertVisible:
     id: "tool-${output.callId}-denied"
 - runScript:

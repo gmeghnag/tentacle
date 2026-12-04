@@ -2,7 +2,7 @@
  * The e2e gate's remote half (docs/feat/e2e-remote-host.md): the pure decisions,
  * and the remote shell scripts run in a REAL local `sh`. No network, no ssh.
  */
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -50,8 +50,15 @@ afterEach(() => {
   }
 });
 
+// These tests spawn real `sh` and `bun` processes. Under load (a parallel gate
+// next to an iOS e2e run, coverage instrumentation, an endpoint scanner on every
+// spawn) one spawn can take seconds: on 01/12 a 4 s wait failed three merges and
+// a release. Every wait below polls the very condition, so a generous deadline
+// costs nothing when it passes and only bounds a real hang.
+setDefaultTimeout(60_000);
+
 /** Poll a condition, throwing after a timeout (never a fixed sleep). */
-async function until(what: string, condition: () => boolean, ms = 4000): Promise<void> {
+async function until(what: string, condition: () => boolean, ms = 20_000): Promise<void> {
   const end = Date.now() + ms;
   while (!condition()) {
     if (Date.now() > end) {

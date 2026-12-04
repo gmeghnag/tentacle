@@ -494,7 +494,7 @@ gate and `tsc -p apps/mobile` not run (the orchestrator's).
   (34 missing fixtures + the folder-contents test).
 - Needed from the orchestrator/owner: put `PngSuite-2017jul19.tgz`
   (`http://www.schaik.com/pngsuite/PngSuite-2017jul19.tgz`) in
-  `/Users/gmeghnag/tentacle/.tentacle/tmp/image-region-png/`, then steps 1–4
+  `<repo>/.tentacle/tmp/image-region-png/`, then steps 1–4
   above.
 
 ### Fix round 1
@@ -544,7 +544,7 @@ permission approval; not worked around, nothing forged, no test skipped.
 To unblock, the orchestrator/owner runs:
 
 ```sh
-curl -fL -o /Users/gmeghnag/tentacle/.tentacle/tmp/image-region-png/PngSuite-2017jul19.tgz \
+curl -fL -o <repo>/.tentacle/tmp/image-region-png/PngSuite-2017jul19.tgz \
   http://www.schaik.com/pngsuite/PngSuite-2017jul19.tgz
 ```
 
@@ -603,7 +603,7 @@ not run (the script's).
 for the next run or run:
 
 ```sh
-S=/Users/gmeghnag/tentacle/.tentacle/tmp/image-region-png
+S=<repo>/.tentacle/tmp/image-region-png
 shasum -a 256 $S/PngSuite-2017jul19.tgz   # 0294b244…37bfdc8
 mkdir $S/suite && tar -xzf $S/PngSuite-2017jul19.tgz -C $S/suite
 mkdir -p packages/core/test/fixtures/png
@@ -652,7 +652,7 @@ pixels are still pending.
 untested**):
 
 ```sh
-sh /Users/gmeghnag/tentacle/.tentacle/tmp/image-region-png/unblock.sh
+sh <repo>/.tentacle/tmp/image-region-png/unblock.sh
 ```
 
 It checks the archive's sha256, unpacks into a new scratch folder, copies the

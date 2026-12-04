@@ -73,6 +73,9 @@ struct ArmedToken: Equatable {
     var kind: String = "lease"
     /// On the monotonic clock (`ProcessInfo.systemUptime`), never wall time.
     var expiresAt: TimeInterval = 0
+    /// When the latch armed it (same clock): the ring's denominator. Stamped by
+    /// `ActionLatch.arm`, so a re-arm (an extend) starts a fresh span.
+    var armedAt: TimeInterval = 0
 
     var isLease: Bool { kind == "lease" }
 }
@@ -85,11 +88,25 @@ enum ArmOutcome: Equatable {
 
 // MARK: - the latch
 
-/// Which token may act right now — ONE session at a time, whoever asks.
+/// Which token may act right now — ONE session at a time, whoever asks. Across
+/// processes the same rule holds through `IndicatorGroup`'s `armed` lock (a helper
+/// holds it while its latch has a token or an arm is in flight), so the one armed
+/// helper's own icon, menu and stop cover every live token.
 final class ActionLatch: @unchecked Sendable {
     private let lock = NSLock()
     private var tokens: [String: ArmedToken] = [:]
     private let clock: () -> TimeInterval
+    /// Arms between «took `armed`» and «token stored or refused».
+    private var inflight = 0
+    /// Bumped by every stop (`clearAll`) and every removal of a token while an arm
+    /// is in flight: an arm that began before a stop, or before a disarm of ITS
+    /// token, must not store the token afterwards.
+    private var seq = 0
+    private var stopSeq = 0
+    private var disarmSeq: [String: Int] = [:]
+    /// Called (under the latch's lock; it must not block) when the latch becomes
+    /// empty with no arm in flight: the group releases `armed` there.
+    var onIdle: (() -> Void)?
 
     /// `clock` is injectable so the expiry rules are testable without waiting.
     init(clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
@@ -101,13 +118,18 @@ final class ActionLatch: @unchecked Sendable {
 
     /// Arm one token (O13: no live controls, no arm; one session at a time; a
     /// re-arm of a token this session already holds is only a new expiry).
-    func arm(_ candidate: ArmedToken, controls: ControlFacts) -> ArmOutcome {
+    func arm(_ candidate: ArmedToken, controls: ControlFacts, since: Int? = nil) -> ArmOutcome {
         lock.lock()
         defer { lock.unlock() }
+        if let since, stopSeq > since || (disarmSeq[candidate.token] ?? 0) > since {
+            return .refused(code: FailureCode.notArmed, message: "stopped while arming")
+        }
         dropExpiredLocked()
         if let missing = controlsMissingReason(controls) {
             return .refused(code: FailureCode.notArmed, message: missing)
         }
+        var candidate = candidate
+        candidate.armedAt = clock()
         if let existing = tokens[candidate.token] {
             if existing.session != candidate.session {
                 return .refused(code: FailureCode.busy, message: "armed for another session")
@@ -122,11 +144,45 @@ final class ActionLatch: @unchecked Sendable {
         return .armed(updated: false)
     }
 
+    /// An arm starts (before it takes the group's `armed` lock) / ends.
+    @discardableResult
+    func beginArm() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        inflight += 1
+        return seq
+    }
+
+    /// Has a stop landed since `since` (an arm in flight gives up waiting)?
+    func stoppedSince(_ since: Int) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return stopSeq > since
+    }
+
+    func endArm() {
+        lock.lock()
+        defer { lock.unlock() }
+        inflight -= 1
+        if inflight == 0 { disarmSeq.removeAll() }
+        idleCheckLocked()
+    }
+
+    private func idleCheckLocked() {
+        if tokens.isEmpty && inflight == 0 { onIdle?() }
+    }
+
     /// Drop one token (an unknown token is not an error: disarm is idempotent).
     func disarm(_ token: String) -> ArmedToken? {
         lock.lock()
         defer { lock.unlock() }
-        return tokens.removeValue(forKey: token)
+        if inflight > 0 {
+            seq += 1
+            disarmSeq[token] = seq
+        }
+        let removed = tokens.removeValue(forKey: token)
+        if removed != nil { idleCheckLocked() }
+        return removed
     }
 
     /// The token, when it is still alive. An expired one is dropped here and
@@ -137,6 +193,7 @@ final class ActionLatch: @unchecked Sendable {
         guard let held = tokens[token] else { return nil }
         guard held.expiresAt > clock() else {
             tokens.removeValue(forKey: token)
+            idleCheckLocked()
             return nil
         }
         return held
@@ -164,8 +221,11 @@ final class ActionLatch: @unchecked Sendable {
     func clearAll() -> [ArmedToken] {
         lock.lock()
         defer { lock.unlock() }
+        seq += 1
+        stopSeq = seq
         let cleared = tokens.values.sorted { $0.token < $1.token }
         tokens.removeAll()
+        if !cleared.isEmpty { idleCheckLocked() }
         return cleared
     }
 
@@ -180,14 +240,18 @@ final class ActionLatch: @unchecked Sendable {
             .filter { $0.expiresAt <= now }
             .sorted { $0.token < $1.token }
         for token in expired { tokens.removeValue(forKey: token.token) }
+        if !expired.isEmpty { idleCheckLocked() }
         return expired
     }
 
     private func dropExpiredLocked() {
         let now = clock()
+        var dropped = false
         for (token, held) in tokens where held.expiresAt <= now {
             tokens.removeValue(forKey: token)
+            dropped = true
         }
+        if dropped { idleCheckLocked() }
     }
 }
 
@@ -302,6 +366,9 @@ final class DesktopControl: @unchecked Sendable {
     let latch: ActionLatch
     private let emitEvent: (DesktopEvent) -> Void
     private let tapIsLive: (CFMachPort?) -> Bool
+    private let stoppedLock = NSLock()
+    /// When the last stop happened (latch clock): the icon's 10 s strike.
+    private var stoppedAt: TimeInterval?
     private let factsLock = NSLock()
     private var current = ControlFacts(hotkey: false, inputTap: false)
     private var hotKeyRef: EventHotKeyRef?
@@ -310,12 +377,20 @@ final class DesktopControl: @unchecked Sendable {
     private var tapSource: CFRunLoopSource?
     private var sweeper: Timer?
     weak var indicator: StatusIndicator?
+    /// The cross-process rule (one armed helper, one icon). `nil` = no group:
+    /// the pre-group behaviour, used by tests that do not exercise it.
+    let group: IndicatorGroup?
+    /// Shows the icon and says whether it is really there (an arm needs it).
+    /// `nil` = ask the indicator, or nothing to wait for when there is none.
+    private let iconConfirm: (() async -> Bool)?
 
     /// `tapIsLive` is the OS read of the session tap's state (it takes the port
     /// this helper created), injected so the tests can take the tap away without
     /// a TCC grant.
     init(
         latch: ActionLatch,
+        group: IndicatorGroup? = nil,
+        iconConfirm: (() async -> Bool)? = nil,
         emit: @escaping (DesktopEvent) -> Void,
         tapIsLive: @escaping (CFMachPort?) -> Bool = { port in
             guard let port else { return false }
@@ -323,8 +398,13 @@ final class DesktopControl: @unchecked Sendable {
         }
     ) {
         self.latch = latch
+        self.group = group
+        self.iconConfirm = iconConfirm
         self.emitEvent = emit
         self.tapIsLive = tapIsLive
+        if let group {
+            latch.onIdle = { [weak group] in group?.releaseArmed() }
+        }
     }
 
     /// What the probe reports. Thread-safe: the reader thread answers `probe`.
@@ -384,22 +464,69 @@ final class DesktopControl: @unchecked Sendable {
             emitEvent(DesktopEvent(event: DesktopEvent.stopped, token: token.token, reason: reason))
         }
         if !stopped.isEmpty {
+            noteStopped()
             closeMenuOnMain()
             refresh()
         }
     }
 
+    /// The 10 s «stopped» strike starts now (any stop: kill switch, input, menu,
+    /// expiry, controls lost).
+    private func noteStopped() {
+        stoppedLock.lock()
+        stoppedAt = latch.now
+        stoppedLock.unlock()
+    }
+
     /// Repaint the indicator from the latch's live tokens.
     func refresh() {
-        let view = statusView(latch.live(), now: latch.now)
+        let tokens = latch.live()
+        let now = latch.now
+        let view = statusView(tokens, now: now)
+        // A live token ends the strike: a new arm clears it.
+        stoppedLock.lock()
+        if !tokens.isEmpty { stoppedAt = nil }
+        let stamp = stoppedAt
+        stoppedLock.unlock()
         // An op answers from its own detached Task; the item is AppKit's.
-        if Thread.isMainThread {
-            indicator?.render(view)
-        } else {
-            DispatchQueue.main.async { [weak self] in
-                self?.indicator?.render(view)
+        let paint = { [weak self] in
+            // One icon for every tentacle process: show only if the rule says so.
+            if let group = self?.group, !group.evaluate() {
+                self?.indicator?.hide()
+                return
             }
+            self?.indicator?.show()
+            // Read per render: Reduce motion can be toggled live.
+            let frame = iconFrame(
+                tokens,
+                now: now,
+                stoppedAt: stamp,
+                reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            )
+            self?.indicator?.render(view, frame: frame)
         }
+        if Thread.isMainThread {
+            paint()
+        } else {
+            DispatchQueue.main.async(execute: paint)
+        }
+    }
+
+    /// Show the icon and wait (at most 1 s) until it is really on the bar.
+    func confirmIcon() async -> Bool {
+        if let iconConfirm { return await iconConfirm() }
+        guard indicator != nil else { return true }
+        for _ in 0..<20 {
+            let shown = await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
+                DispatchQueue.main.async { [weak self] in
+                    self?.indicator?.show()
+                    done.resume(returning: self?.indicator?.isShown ?? false)
+                }
+            }
+            if shown { return true }
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        return false
     }
 
     /// A marked click in the menu (or a stop) closes it, on main like the item.
@@ -438,8 +565,12 @@ final class DesktopControl: @unchecked Sendable {
 
     // MARK: the periodic backstop
 
-    private func tick() {
+    func tick() {
+        // The `armed` file under me was replaced or deleted: the lock no longer
+        // means anything, so every token ends.
+        if group?.armedReplaced() == true { stopAll(reason: StopReason.controlsLost) }
         let expired = latch.collectExpired()
+        if !expired.isEmpty { noteStopped() }
         for token in expired {
             emitEvent(
                 DesktopEvent(event: DesktopEvent.stopped, token: token.token, reason: StopReason.expired)
@@ -489,6 +620,7 @@ final class DesktopControl: @unchecked Sendable {
             // O13: with the tap gone no token can be trusted, so clear them all
             // BEFORE re-enabling it — a respawned or recovered helper holds nothing.
             let cleared = latch.clearAll()
+            if !cleared.isEmpty { noteStopped() }
             for token in cleared {
                 emitEvent(
                     DesktopEvent(
@@ -561,6 +693,33 @@ final class DesktopControl: @unchecked Sendable {
 /// (`refreshFacts`), never `start()`'s snapshot — a tap the OS revoked, or would
 /// not give back, refuses the arm instead of promising "any input of yours stops
 /// it" with the kill switch dead.
-func armOutcome(_ candidate: ArmedToken, control: DesktopControl) -> ArmOutcome {
-    control.latch.arm(candidate, controls: control.refreshFacts())
+///
+/// With a group the order is: take `armed` (a refusal is `busy`, a lock error
+/// `not_armed`), show the icon and wait for it, then the latch. Any failure
+/// undoes the earlier steps (the latch releases `armed` once it is empty and no
+/// arm is in flight). The wait never holds the latch's lock.
+func armOutcome(_ candidate: ArmedToken, control: DesktopControl) async -> ArmOutcome {
+    guard let group = control.group else {
+        return control.latch.arm(candidate, controls: control.refreshFacts())
+    }
+    let since = control.latch.beginArm()
+    defer { control.latch.endArm() }
+    let facts = control.refreshFacts()
+    if let missing = controlsMissingReason(facts) {
+        return .refused(code: FailureCode.notArmed, message: missing)
+    }
+    do {
+        if try await group.takeArmed(cancelled: { control.latch.stoppedSince(since) }) == .busy {
+            return .refused(
+                code: FailureCode.busy,
+                message: "another tentacle process is controlling the desktop"
+            )
+        }
+    } catch {
+        return .refused(code: FailureCode.notArmed, message: "the desktop lock is unavailable")
+    }
+    guard await control.confirmIcon() else {
+        return .refused(code: FailureCode.notArmed, message: "the indicator could not be shown")
+    }
+    return control.latch.arm(candidate, controls: control.refreshFacts(), since: since)
 }

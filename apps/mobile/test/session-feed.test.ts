@@ -11,7 +11,7 @@ import { DomainErrorCode, RpcError } from "@tentacle/transport";
 import type { QueueTraceEvent } from "../src/queue-trace.ts";
 import { type ForeignTurn, createSessionFeed, turnOutcome } from "../src/session-feed.ts";
 import { SLICE_MS } from "../src/stream-batch.ts";
-import { type State, initialState } from "../src/transcript.ts";
+import { type State, TURN_LOST_NOTICE, initialState } from "../src/transcript.ts";
 
 /** A feed over a mutable state, with a way to await the streams it started. */
 function harness() {
@@ -310,7 +310,7 @@ describe("ingestion budget: arrival order (a later input waits for a stream catc
     const h = budgetHarness();
     await h.drive(
       () => h.feed.activity(foreignTurn("A", gen(turnA))),
-      () => h.feed.activity({ kind: "closed", reason: "closed" }),
+      () => h.feed.activity({ kind: "closed", reason: "deleted" }),
     );
     expect(kinds(h.state())).toEqual(["reasoning", "notice"]);
     expect(textOf(h.state(), "reasoning")).toBe(joined(turnA));
@@ -375,6 +375,25 @@ describe("ingestion budget: arrival order (a later input waits for a stream catc
     );
     expect(h.state().turn?.turnId).toBe("C");
     expect(textOf(h.state(), "assistant").endsWith("B-answer")).toBe(true);
+  });
+
+  test("A1: abandon stops folding a turn, and releases the stream waiting behind it", async () => {
+    // docs/fix/mobile-stale-running.md: the screen stops a stream the daemon says
+    // is over. Its remaining events and its own end put NOTHING, and its gate
+    // slot is freed at once — otherwise every later turn waits behind a stream
+    // that never settles. Mutation: make `abandon` a no-op → red (A's end folds,
+    // and B never starts).
+    const h = budgetHarness();
+    const abandoned: SessionEvent[] = [...deltas(3000), { type: "turn_end", reason: "end_turn" }];
+    await h.drive(
+      () => h.feed.activity(foreignTurn("A", gen(abandoned))),
+      () => h.feed.activity(foreignTurn("B", gen(end))),
+      () => h.feed.abandon("A"),
+    );
+    expect(h.brackets).toEqual(["start A", "start B", "end B"]);
+    // A's held prose was dropped with it: the reply A never finished is not drawn.
+    expect(textOf(h.state(), "reasoning").length).toBeLessThan(joined(abandoned).length);
+    expect(h.state().turn).toBe(null);
   });
 
   test("O7: a successor turn waits for a turn that arrived before it and is waiting", async () => {
@@ -464,6 +483,113 @@ describe("turnOutcome (the whole table)", () => {
   test("a stream that threw → lost (even over a stated end that never arrived)", () => {
     expect(turnOutcome({ ended: false, threw: true })).toBe("lost");
     expect(turnOutcome({ ended: true, reason: "end_turn", threw: true })).toBe("lost");
+  });
+
+  test("a turn the daemon STATED as a model failure → failed, never lost", () => {
+    // docs/fix/mobile-turn-error.md: the client raises that one as a typed
+    // `TurnFailedError`, and the feed's `failed` fact is what says so.
+    expect(turnOutcome({ ended: false, failed: { message: "429" } })).toBe("failed");
+    // Precedence: a real cut still wins over a stated failure.
+    expect(turnOutcome({ ended: false, threw: true, failed: { message: "429" } })).toBe("lost");
+  });
+});
+
+/**
+ * The ONE throw that is not a cut link (docs/fix/mobile-turn-error.md): the
+ * daemon stated the failure on `turn_end{stopReason:"error"}` and the client
+ * raises it as `TurnFailedError`. Every other throw a stream can make keeps the
+ * LOST line — pinned here, because a discriminator that swallowed a real loss
+ * would hide a dropped link behind a fake model error.
+ */
+describe("a stream that threw: which kind of failure it was", () => {
+  /** The client's discriminator, reached through a cast (absent before the fix). */
+  async function turnFailed(): Promise<new (code: number, message: string) => Error> {
+    const live = (await import("@tentacle/client")) as unknown as {
+      readonly TurnFailedError?: new (code: number, message: string) => Error;
+    };
+    expect(typeof live.TurnFailedError).toBe("function");
+    return live.TurnFailedError as new (
+      code: number,
+      message: string,
+    ) => Error;
+  }
+
+  async function* failing(error: unknown): AsyncIterable<SessionEvent> {
+    yield { type: "user_message", text: "ask" };
+    yield { type: "text", delta: "half an ans" };
+    throw error;
+  }
+
+  const shownText = (state: State): string | undefined => {
+    const last = state.rows.at(-1);
+    return last?.kind === "notice" ? last.text : undefined;
+  };
+
+  test("the client's TurnFailedError folds the model's error, and still throws", async () => {
+    const Failed = await turnFailed();
+    const reason = "model request failed with status 429: rate limited";
+    const h = harness();
+    const stream = h.feed.ownTurn("t1", failing(new Failed(0, reason)));
+    // The caller learns the failure's own words (a refusal's text is the awaiter's).
+    await expect(stream).rejects.toThrow(reason);
+    // What arrived before the throw is kept: the prompt and the half answer.
+    expect(h.states().rows.map((r) => r.kind)).toEqual(["user", "assistant", "notice"]);
+    expect(shownText(h.states())).toBe("The model returned an error");
+    const last = h.states().rows.at(-1);
+    expect(last?.kind === "notice" ? last.detail : undefined).toBe(reason);
+    expect(last?.kind === "notice" ? last.level : undefined).toBe("warn");
+    expect(h.states().turn).toBeNull(); // the bracket closed either way
+  });
+
+  test("a plain transport error is still a LOST stream", async () => {
+    const h = harness();
+    await expect(h.feed.ownTurn("t1", failing(new TypeError("link cut")))).rejects.toThrow(
+      "link cut",
+    );
+    expect(shownText(h.states())).toBe(TURN_LOST_NOTICE);
+  });
+
+  test("another RpcError (the daemon lost the session) is still LOST, never a model error", async () => {
+    const h = harness();
+    const lost = new RpcError(
+      DomainErrorCode.UnknownSession,
+      "the daemon lost the session; the turn in flight was not re-run",
+    );
+    await expect(h.feed.ownTurn("t1", failing(lost))).rejects.toThrow("the daemon lost");
+    expect(shownText(h.states())).toBe(TURN_LOST_NOTICE);
+  });
+
+  test("a turn the DAEMON cut (a serve restart) is LOST, not a model error", async () => {
+    // Review round 1, finding 1: the client keeps `DaemonRestarted` a plain
+    // `RpcError` (a restart is no model failure), and the phone must not sniff
+    // the code into a model error either — it is a cut turn.
+    const h = harness();
+    const cut = new RpcError(
+      DomainErrorCode.DaemonRestarted,
+      "interrupted: the daemon restarted during this turn",
+    );
+    await expect(h.feed.ownTurn("t1", failing(cut))).rejects.toThrow("daemon restarted");
+    expect(shownText(h.states())).toBe(TURN_LOST_NOTICE);
+  });
+
+  test("the turn-end trace carries the CLASS, never the message (F16)", async () => {
+    const Failed = await turnFailed();
+    let state: State = initialState;
+    const traces: QueueTraceEvent[] = [];
+    const feed = createSessionFeed({
+      state: () => state,
+      put: (next) => {
+        state = next;
+      },
+      setForeign: () => {},
+      trace: (event) => traces.push(event),
+    });
+    const secret = "model request failed with status 401: Invalid API Key sk-not-a-real-key";
+    await expect(feed.ownTurn("t1", failing(new Failed(0, secret)))).rejects.toThrow("status 401");
+    const end = traces.find((event) => event.kind === "turn-end");
+    expect(end?.kind === "turn-end" ? end.outcome : undefined).toBe("failed");
+    // The log is text-free: the class and the numeric code, never the words.
+    expect(JSON.stringify(end)).not.toContain("sk-not-a-real-key");
   });
 });
 
@@ -817,5 +943,47 @@ describe("the own prompt is drawn at the daemon's ACK (docs/fix/mobile-chat-glit
     accept();
     await settle();
     expect(userTexts(h.states())).toEqual([]);
+  });
+});
+
+// docs/fix/job-end-parity.md: a live end draws ONE line, and a reload the same one.
+describe("job_end: the phone's line", () => {
+  const exit = { jobId: "bg-3", command: "bun test", status: "exited", exitCode: 1 };
+  const notices = (state: State) => state.rows.flatMap((r) => (r.kind === "notice" ? [r] : []));
+  const shown = (row: ReturnType<typeof notices>[number] | undefined) => ({
+    text: row?.text,
+    level: row?.level,
+    detail: row?.detail,
+  });
+  const note: ChatMessage = {
+    role: "user",
+    content:
+      '[background] job bg-3 (`bun test`) exited with exit code 1. Read its output with shell_output({ job_id: "bg-3" }) if relevant.',
+    note: { kind: "background_exit", id: "bg-3" },
+  };
+
+  test("adds one row; the same frame again adds none", async () => {
+    const h = harness();
+    await h.activity({ kind: "job_end", exit });
+    await h.activity({ kind: "job_end", exit });
+    expect(notices(h.states()).map(shown)).toEqual([
+      { text: "job #3 failed", level: "warn", detail: "exit code 1 · bun test" },
+    ]);
+  });
+
+  test("the history rebuilds the live row; a reused id after it still shows", async () => {
+    const h = harness();
+    await h.activity({ kind: "job_end", exit });
+    const live = notices(h.states())[0];
+    await h.activity({ kind: "history", reason: null, messages: [note] });
+    const rows = notices(h.states());
+    expect(rows).toHaveLength(1);
+    expect(shown(rows[0])).toEqual(shown(live));
+    expect(rows[0]?.body).toBeUndefined();
+    await h.activity({ kind: "job_end", exit: { ...exit, exitCode: 0 } });
+    expect(notices(h.states()).map((r) => r.text)).toEqual([
+      "job #3 failed",
+      "job #3 finished · bun test",
+    ]);
   });
 });

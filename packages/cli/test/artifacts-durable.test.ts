@@ -19,7 +19,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Agent, type SessionRecord } from "@tentacle/agent";
 import { ArtifactsUnsupportedError } from "@tentacle/client";
-import type { ExecutionEnvironment, ModelProvider, StreamEvent } from "@tentacle/core";
+import {
+  type ExecutionEnvironment,
+  type ModelProvider,
+  type StreamEvent,
+  noticePlainText,
+} from "@tentacle/core";
 import { PermissionBroker } from "@tentacle/core";
 import { type ArtifactSeed, Connection, LogSessionStore, SessionHost } from "@tentacle/daemon";
 import type { ArtifactMeta } from "@tentacle/protocol";
@@ -27,9 +32,9 @@ import { ToolRegistry, presentTool } from "@tentacle/tools";
 import { createChannelPair } from "@tentacle/transport";
 import { loadConfig } from "../src/config.ts";
 import { artifactsToKeep, laptopArtifactSeed } from "../src/laptop-artifacts.ts";
+import { storeSeedFrom as laptopSeedFrom } from "../src/laptop-artifacts.ts";
 import { LaptopArtifacts, createLocalRuntime, startWorkerRuntime } from "../src/local-runtime.ts";
 import { SessionSaver } from "../src/session-saver.ts";
-import { laptopSeedFrom } from "../src/worker.ts";
 
 const noopEnv: ExecutionEnvironment = {
   id: "noop",
@@ -106,7 +111,7 @@ async function runtimeOn(
   const connection = new Connection(daemonCh, host);
   const store = new LogSessionStore(where);
   const notices: string[] = [];
-  const saver = new SessionSaver(store, (text) => notices.push(text));
+  const saver = new SessionSaver(store, (text) => notices.push(noticePlainText(text)));
   const runtime = await createLocalRuntime({
     channel: clientCh,
     disposeTransport: () => connection.close(),
@@ -116,7 +121,7 @@ async function runtimeOn(
     model: "m",
     resume: opts.resume ?? null,
     ...(opts.uid ? { sessionId: opts.uid } : {}),
-    notify: (text) => notices.push(text),
+    notify: (text) => notices.push(noticePlainText(text)),
     ...(opts.keep ? { keepArtifacts: true as const } : {}),
   });
   return { runtime, store, notices, session: runtime.createSession() };
@@ -462,7 +467,7 @@ describe("LaptopArtifacts — the laptop half alone", () => {
       list: () => Promise.reject(new ArtifactsUnsupportedError(new Error("unknown method"))),
       read: () => Promise.reject(new Error("never read")),
       write: async (m) => void written.push(m.sha256),
-      notice: (t) => notices.push(t),
+      notice: (t) => notices.push(noticePlainText(t)),
       saving: () => true,
     });
     await artifacts.save();
@@ -478,7 +483,7 @@ describe("LaptopArtifacts — the laptop half alone", () => {
       list: () => Promise.resolve({ artifacts: [m] }),
       read: () => Promise.resolve(new Uint8Array(3)),
       write: () => Promise.reject(new Error("no space left on device (ENOSPC)")),
-      notice: (t) => notices.push(t),
+      notice: (t) => notices.push(noticePlainText(t)),
       saving: () => true,
     });
     await artifacts.save();

@@ -9,9 +9,9 @@
  *     showing an activity, what it says, and when to send it.
  *  2. **The content** (`@tentacle/protocol`'s `ActivityContent`, already fitted
  *     to the 1024-byte bucket by the rules — L2's gate).
- *  3. **The seal** (`@tentacle/transport/push`'s `sealActivity`): HPKE Auth,
+ *  3. **The seal** (`@tentacle/transport/push`'s `sealActivity`): HPKE AuthPSK,
  *     sender = this computer's static key, recipient = the DEVICE's push key,
- *     `info` = "tentacle-la/1", `aad` = `kid ‖ slot`. Apple and the relay only
+ *     `info` = "tentacle-la/2", `aad` = `kid ‖ slot`. Apple and the relay only
  *     ever carry a ciphertext (F5), and a state cannot be moved to another
  *     activity (F7).
  *  4. **The sink** (the relay link, injected): a `liveactivity` frame.
@@ -91,7 +91,14 @@ export interface LaRegistrationsSource {
    * needs no second Keychain item — and a device with Live Activities but no
    * banner registration has no key, so it is dropped with a line, not silently.
    */
-  pushKeyOf(deviceId: string): string | undefined;
+  /**
+   * The device's push key AND its secret, base64url, from ONE read of the same
+   * banner record (task 16's `push/<id>.json`) — a state sealed with a key from
+   * one registration and a secret from another could never be opened
+   * (`docs/feat/push-psk.md`). `undefined` = no usable pair, which
+   * `deliverOne` turns into a dropped delivery, never a throw.
+   */
+  pushRecipientOf(deviceId: string): { readonly key: string; readonly psk: string } | undefined;
   /** A `gone` from APNs: compare-and-delete, only while the file still holds that token (F13). */
   forget(deviceId: string, token: string): void;
 }
@@ -358,14 +365,22 @@ export function createLiveActivityNotifier(
     let contentState: ActivityContentState | undefined;
     let attributes: ActivityAttributes | undefined;
     if (event !== "end") {
+      // One read for the key and the secret; no pair (an old v1 banner record, a
+      // device that never registered) is a drop with a line, never a seal in the
+      // retired Auth mode.
+      const recipient = deviceRecipient(command.deviceId);
+      if (recipient === undefined) {
+        audit(`la-dropped key ${id8(command.deviceId)}`);
+        return;
+      }
       let sealed: SealedPush;
       try {
         sealed = sealActivity(
           new TextEncoder().encode(JSON.stringify(content)),
           computer.privateKey,
-          // The DEVICE's push key: the same key task 16's push is sealed to, so
-          // the widget opens both with one Keychain item.
-          devicePushKey(command.deviceId) ?? new Uint8Array(0),
+          // The DEVICE's push key and the SAME secret as a banner: the widget
+          // opens both with one Keychain item.
+          recipient,
           command.slot,
           random,
         );
@@ -497,24 +512,29 @@ export function createLiveActivityNotifier(
   };
 
   /**
-   * The device's push key, base64url. Read through the registrations source so
-   * the notifier never touches the store itself; `undefined` means "no usable
-   * key", which `deliverOne` turns into a dropped delivery rather than a throw.
+   * The device's push key and secret, base64url. Read through the registrations
+   * source so the notifier never touches the store itself; `undefined` means "no
+   * usable pair", which `deliverOne` turns into a dropped delivery, never a throw.
    *
    * The store's record for a device holds BOTH a banner token and the push key
-   * (task 16's `push/<id>.json`), while the LIVE record holds only the start
-   * token — so the key comes from the banner record, which is the same key the
-   * phone already uses. A device with Live Activities but no banner registration
-   * has no key to seal to, and is dropped with a line (never silently).
+   * and secret (task 16's `push/<id>.json`), while the LIVE record holds only the
+   * start token — so both come from the banner record, which is the same key and
+   * secret the phone already opens a notification with. A device with Live
+   * Activities but no banner registration has nothing to seal to, and is dropped
+   * with a line (never silently).
    */
-  const devicePushKey = (deviceId: string): Uint8Array | undefined => {
-    const keyText = options.registrations.pushKeyOf(deviceId);
-    if (keyText === undefined) {
+  const deviceRecipient = (
+    deviceId: string,
+  ): { readonly publicKey: Uint8Array; readonly psk: Uint8Array } | undefined => {
+    const stored = options.registrations.pushRecipientOf(deviceId);
+    if (stored === undefined) {
       return undefined;
     }
     // Decoded here rather than in the sink: this module owns the seal, so it owns
     // what the seal is given.
-    return decodeBase64Url(keyText);
+    const publicKey = decodeBase64Url(stored.key);
+    const psk = decodeBase64Url(stored.psk);
+    return publicKey === undefined || psk === undefined ? undefined : { publicKey, psk };
   };
 
   /** One rules result: audit its notes, defer its commands out of this stack. */

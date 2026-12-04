@@ -17,11 +17,11 @@ import { projectRecordOf } from "./pair.ts";
  * set — so RA3′ maps the dial's 401 to this same text (one words it, twice used).
  */
 export const DAEMON_TOKEN_REFUSAL =
-  "the daemon requires a token — start it on loopback without --token, or use tentacle connect";
+  "the daemon requires a token — start it on loopback without --token, or attach it by URL with tentacle attach ws://…";
 
 /** D8: a `wss` loopback daemon, whose certificate the laptop does not know. */
 export const DAEMON_TLS_REFUSAL =
-  "the daemon serves TLS — remote control dials plain loopback only; use tentacle connect";
+  "the daemon serves TLS — remote control dials plain loopback only; attach it with tentacle attach ws://… (its --ca-cert decides trust)";
 
 export type DaemonPick =
   | { readonly kind: "found"; readonly record: DaemonRecord; readonly url: string }

@@ -232,12 +232,11 @@ describe("a streamed delta wakes only the tail", () => {
     const h = await streaming();
     let changes = 0;
     const before = h.store.get("rows");
-    const down = (slice: typeof before): boolean | undefined => {
-      const key = slice.settled.find((r) => r.kind === "tool")?.key ?? "";
-      const cell = new Map(slice.cells).get(key);
-      return cell?.kind === "step" ? cell.thread.down : undefined;
-    };
-    expect(down(before)).toBe(true);
+    // A lone call is a group of one since mobile-tool-group-live D1/D2: while the
+    // turn still runs, the settled call's group is the tail run, so the slot IS
+    // the footer «Thinking» — and the footer does not join a thread above it.
+    const tailUp = (): boolean | undefined => h.store.get("tail").thinking?.up;
+    expect(tailUp()).toBe(false);
     expect(before.liveKey).toBeNull();
     h.store.subscribe("rows", () => {
       changes += 1;
@@ -246,7 +245,8 @@ describe("a streamed delta wakes only the tail", () => {
       await h.push({ type: "text", delta: `w${i} ` }, 50);
     }
     expect(changes).toBe(1);
-    expect(down(h.store.get("rows"))).toBe(false);
+    // The reply is streaming: there is no Thinking footer to join any more.
+    expect(tailUp()).toBeUndefined();
     expect(h.store.get("rows").liveKey).not.toBeNull();
   });
 });
@@ -375,6 +375,45 @@ describe("every fact wakes exactly its slices", () => {
     const t2 = withRows([user, thought("mmm")], true);
     expect(changedSlices(t, t2)).toEqual(["tail"]);
     expect(deriveSlices(t2).tail.thinking?.thought).toContain("mmm");
+  });
+
+  // docs/feat/mobile-tool-group-live.md D5: the asking sheet's `callId` reaches
+  // the list, so THAT call leaves the live slot for its own waiting row.
+  // Mutation: pass `null` instead of the sheet's `callId` to `list` → red.
+  test("an asking sheet's callId marks its call `waiting` in the rows slice", async () => {
+    const base = await baseState();
+    const user = { kind: "user", key: "u1", text: "hi" } as never;
+    const call = (key: string) =>
+      ({
+        kind: "tool",
+        key,
+        // The call id differs from the row key, as on the phone (transcript.ts).
+        id: `call-${key}`,
+        name: "shell",
+        args: '{"command":"ls"}',
+        status: key === "c1" ? "ok" : "running",
+      }) as never;
+    const state = (sheet: unknown): SessionScreenState => ({
+      ...base,
+      sheet: sheet as never,
+      view: {
+        ...base.view,
+        rows: [user, call("c1"), call("c2")],
+        composer: { ...base.view.composer, running: true },
+      },
+    });
+    const cellOf = (s: SessionScreenState, key: string) =>
+      new Map(deriveSlices(s).rows.cells).get(key);
+    const idle = state({ kind: "idle" });
+    expect(cellOf(idle, "c2")?.kind).toBe("member");
+    const asking = state({ kind: "asking", callId: "call-c2" });
+    const waiting = cellOf(asking, "c2");
+    expect(waiting?.kind === "step" ? waiting.waiting : undefined).toBe(true);
+    // The call before it closes into its own group (`Ran 1 command`).
+    const before = cellOf(asking, "c1");
+    expect(before?.kind === "group" ? before.phase : "none").toBeNull();
+    // A sub-agent's ask (callId null) marks nothing.
+    expect(cellOf(state({ kind: "asking", callId: null }), "c2")?.kind).toBe("member");
   });
 });
 

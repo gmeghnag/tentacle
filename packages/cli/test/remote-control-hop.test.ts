@@ -13,6 +13,7 @@ import {
   type PermissionRequester,
   type PermissionResponse,
   type StreamEvent,
+  noticePlainText,
 } from "@tentacle/core";
 import {
   Connection,
@@ -329,7 +330,7 @@ async function setup(
 ) {
   const store = new LogSessionStore(sessionsDir(), { laptop: true });
   const notices: string[] = [];
-  const saver = new SessionSaver(store, (text) => notices.push(text));
+  const saver = new SessionSaver(store, (text) => notices.push(noticePlainText(text)));
   const permissions = new PermissionBroker();
   if (opts.ask) {
     permissions.setRequester(opts.ask);
@@ -738,7 +739,7 @@ describe("T4(g) local → daemon: nobody can say who owns it", () => {
     const outcome = await rig.facade.hop(DAEMON, uid);
     const notice = outcome.kind === "failed" ? outcome.notice : "";
     expect(notice).toBe(
-      "not moved: the hand-over was never confirmed and neither copy says who owns this session — reopen it with tentacle connect (too many sessions on this daemon (max 1))",
+      "not moved: the hand-over was never confirmed and neither copy says who owns this session — reopen it with tentacle attach (too many sessions on this daemon (max 1))",
     );
     await rig.facade.dispose();
   });
@@ -771,6 +772,24 @@ describe("T4(d) local → daemon: a claimed adopt whose answer is LOST still mov
   });
 });
 
+describe("feat/tui-detach T1: quitting after a daemon hop DETACHES, never closes", () => {
+  test("`/detach`'s spec lands, the facade's dispose releases: the session stays LIVE, not archived", async () => {
+    // The load-bearing assumption of docs/feat/tui-detach.md: the exit after a
+    // detach is the facade's ordinary `dispose`. Mutation: `hop-runtime.ts`'s
+    // dispose calling `current.dispose()` at the daemon place → the `serve`
+    // daemon ARCHIVES the session the person left working.
+    const rig = await setup();
+    const { uid } = await landed(rig);
+    const outcome = await rig.facade.hop({ target: "daemon", keep: true, detach: true }, uid);
+    if (outcome.kind !== "moved") throw new Error(`not moved: ${outcome.notice}`);
+    await rig.facade.dispose();
+    const row = rig.target.host.list({}).sessions.find((s) => s.sessionId === uid);
+    expect(row).toBeDefined();
+    expect(row?.archived).toBe(false);
+    expect(row?.attached).toBe(0);
+  });
+});
+
 describe("T9 rollback never closes (Q1: a daemon target is rolled back by DETACHING)", () => {
   test("the retried adopt fails too: the session stays LIVE on the daemon, never archived", async () => {
     // Mutation: `daemonTarget`'s rollback = `dispose()` → the `serve` daemon
@@ -794,7 +813,7 @@ describe("T9 rollback never closes (Q1: a daemon target is rolled back by DETACH
     const { uid } = await landed(rig);
     const outcome = await rig.facade.hop(DAEMON, uid);
     expect(outcome.kind === "failed" ? outcome.notice : "").toStartWith(
-      "not moved: the daemon holds this session but it could not be opened here — reopen it with tentacle connect (",
+      "not moved: the daemon holds this session but it could not be opened here — reopen it with tentacle attach (",
     );
     // The daemon kept it: live, nobody attached, and NOT archived.
     const row = rig.target.host.list({}).sessions.find((s) => s.sessionId === uid);
@@ -1027,8 +1046,8 @@ describe("T8 teardown: quitting on the daemon DETACHES", () => {
   });
 });
 
-describe("RA5 the daemon place's badge: `⇄ remote`, and no badge back on local", () => {
-  test("the announced view carries `{ remote: true }`; a workload keeps its own badge", async () => {
+describe("RA5 the daemon place's badge: `⇄ daemon`, and no badge back on local", () => {
+  test("the announced view carries `{ daemon: true }`; a workload keeps its own badge", async () => {
     // Mutation: `badgeOf` returning `null` for `place.kind === "daemon"` (RA1's
     // inert badge) → the TUI's status bar never shows the daemon it is on.
     const rig = await setup();
@@ -1039,9 +1058,9 @@ describe("RA5 the daemon place's badge: `⇄ remote`, and no badge back on local
     if (moved.kind !== "moved") throw new Error(`not moved: ${moved.notice}`);
     expect(rig.facade.target()).toMatchObject({
       place: { kind: "daemon" },
-      badge: { remote: true },
+      badge: { daemon: true },
     });
-    expect(seen.at(-1)).toEqual({ remote: true });
+    expect(seen.at(-1)).toEqual({ daemon: true });
     const back = await rig.facade.hop(LOCAL, uid);
     if (back.kind !== "moved") throw new Error(`not moved: ${back.notice}`);
     // `local` has no badge at all (D3), not an empty one.

@@ -5,7 +5,7 @@
  * controller method is one edit in one file — never an edit to the render tree.
  */
 import type { Agent } from "@tentacle/agent";
-import type { AttachmentRef, JobController, PermissionBroker } from "@tentacle/core";
+import type { AttachmentRef, JobController, Notice, PermissionBroker } from "@tentacle/core";
 import type {
   AppRow,
   ArtifactListResult,
@@ -389,6 +389,10 @@ export interface SessionController {
   onApps?(listener: (rows: readonly AppRow[]) => void): (() => void) | undefined;
   /** Take one app offline (`session/app_unpublish`); a refusal is a result with a reason. */
   unpublishApp?(app: string): Promise<{ ok: boolean; reason?: string }>;
+  /** Stop keeping an app updated (`session/app_sync`). */
+  stopAppSync?(app: string): Promise<{ ok: boolean; reason?: string }>;
+  /** Publish an offline app again, same address (`session/app_republish`). */
+  republishApp?(app: string): Promise<{ ok: boolean; reason?: string; row?: AppRow }>;
   /**
    * The session's container previews (docs/feat/session-apps-container-ports.md
    * S4), bounded by the client: the current list at once, then every change.
@@ -536,7 +540,7 @@ export interface SessionDirectory {
  * as a system line even while idle. Returns the unsubscribe function.
  */
 export interface NoticeFeed {
-  onNotice(listener: (text: string, hint?: string) => void): () => void;
+  onNotice(listener: (notice: Notice) => void): () => void;
 }
 
 /** Where the session is, as the badge paints it (`local`: no badge, today's rule). */
@@ -680,6 +684,38 @@ export interface HopFeed {
    */
   clearPending?(): void;
 }
+
+/**
+ * `/detach`'s host-side answer (docs/feat/tui-detach.md D1/D4): the CLI's, never
+ * the App's — it is the only layer that knows the run's `--rm`, whether this TUI
+ * is a `connect`, a pod, or the local worker whose session can be handed to the
+ * project's daemon.
+ *
+ * - `hop`: the local worker. The session goes to the daemon through the same
+ *   hand-over `/remote-control` uses; `onDetached` marks the exit so the CLI can
+ *   print where the session lives (once Ink is gone, AGENTS §7).
+ * - `leave`: `connect`, and a `run`/`attach` without `--rm`. Leaving IS the
+ *   detach: `leave` marks it, and the CLI's teardown releases instead of closing.
+ *   `keepsTurn` is the one thing they do not share: a `connect` leaves a turn
+ *   running on the host, a pod's resident daemon cancels it (its model comes
+ *   through THIS window), so `/detach` must not leave mid-turn there.
+ * - `refuse`: a `run --rm` (its net deletes the workload) — one line, no exit.
+ */
+export type DetachFeed =
+  | { readonly mode: "hop"; readonly onDetached: () => void }
+  | {
+      readonly mode: "leave";
+      readonly leave: () => void;
+      /**
+       * Does a running turn survive this window leaving? Required, so no host can
+       * forget to answer it: `connect` → true (the daemon dials its own model); a
+       * pod (`run`/`attach`, the daemon gets the model through `--model-proxy`)
+       * → false, because the daemon cancels the hosted turn when its last client
+       * goes (`hosted.cancel()`), and the App refuses mid-turn instead of exiting.
+       */
+      readonly keepsTurn: boolean;
+    }
+  | { readonly mode: "refuse"; readonly text: string };
 
 /**
  * `/pair` (docs/feat/remote-access-pair.md S1.2): pair a phone from INSIDE the
@@ -839,10 +875,10 @@ export interface AppProps {
    * the real disk.
    */
   readonly fileProbe?: FileProbe;
-  /** The user's home directory, for `~` expansion in a pasted/`/attach` path. */
+  /** The user's home directory, for `~` expansion in a pasted/`/attachment` path. */
   readonly home?: string;
   /**
-   * The LAPTOP's working directory, which a relative `/attach` path resolves
+   * The LAPTOP's working directory, which a relative `/attachment` path resolves
    * against. Never `cwd`: under `connect` that prop is the daemon's URL (P15),
    * while the bytes are always this machine's.
    */
@@ -877,11 +913,32 @@ export interface AppProps {
    */
   readonly daemonInPod?: boolean;
   /**
-   * Quitting only detaches (`connect`): the daemon keeps the session and any
-   * running turn, so `/exit` leaves at once even mid-turn. Default false (the
-   * worker and pods stop the turn first: their daemon dies with them).
+   * Quitting only detaches: the daemon keeps the session and any running turn,
+   * so `/exit` leaves at once even mid-turn. Default false (the worker and pods
+   * stop the turn first: their daemon dies with them). No runtime sets it now
+   * (docs/feat/session-verbs.md D3: `/quit` ENDS everywhere, `/detach` is the
+   * one that leaves) — kept for the runtimes that still pass it.
    */
   readonly detachOnQuit?: boolean;
+  /**
+   * The TYPED `/quit` of a daemon-hosted session ENDS it before leaving
+   * (docs/feat/session-verbs.md D3, docs/feat/tui-detach.md's owner amendment):
+   * `attach <url|name>`, and a local TUI that did `/remote-control`. `forAll`
+   * is the `y` of «another client is attached — close it for all?»; false is an
+   * unconfirmed close, which stays `session/close{ifLast}` so a session another
+   * device still holds is DETACHED, never ended blind. Absent (a local runtime,
+   * a detached run): the runtime owns that itself. An implicit exit — a window
+   * close, SIGHUP, a crash, a hop's swap — never calls it (AGENTS §7).
+   */
+  readonly closeOnQuit?: (forAll: boolean) => void;
+  /**
+   * How many OTHER clients are on the daemon-hosted session (the phone, a
+   * `connect`), asked ONCE before a `/quit` that would END it — so the person is
+   * told before the session goes (`othersOnSession`, docs/feat/tui-detach.md's
+   * owner amendment). Absent, or a probe that fails, answers 0: the close then
+   * stays `ifLast` (above), which is the fail-closed answer.
+   */
+  readonly othersOnSession?: () => Promise<number>;
   /** The daemon's sessions (`/sessions`). Absent → "isn't available on this runtime". */
   readonly sessions?: SessionDirectory;
   /** A detached run's TUI: `/quit` closes the session for all, `closed` leaves. */
@@ -906,6 +963,14 @@ export interface AppProps {
    * target. Absent → `/move` says it is not available here (D8).
    */
   readonly hop?: HopFeed;
+  /**
+   * `/detach` (docs/feat/tui-detach.md D1/D4): what this host may do with it.
+   * The CLI decides — it alone knows the run's `--rm`, whether this is a
+   * `connect`, a pod or the local worker — and the callback (`leave`, the exit
+   * marker) lives on the feed, so `detachStep` stays pure. Absent (`--plain`, a
+   * one-shot run) → `/detach` says it is not available here.
+   */
+  readonly detach?: DetachFeed;
   /**
    * `/pair` (docs/feat/remote-access-pair.md OD2): this TUI can pair a phone for
    * the project it hosts. Absent (`connect`, `run`/`attach`) → `/pair` says where

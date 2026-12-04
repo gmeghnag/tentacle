@@ -8,7 +8,10 @@ import {
   type JobController,
   type ModelProvider,
   type StreamEvent,
+  SubagentFailure,
   type ToolResult,
+  jobEndNotice,
+  jobEndOfNote,
 } from "@tentacle/core";
 import { ToolRegistry, createTaskTool, shellTool } from "@tentacle/tools";
 import { Agent, type AgentEvent } from "../src/agent.ts";
@@ -67,7 +70,7 @@ function controllableJobs(): JobController & { fireExit(job: BackgroundJob): voi
 function agentJobsRig(cap = 2) {
   let n = 0;
   const jobs = new AgentJobs(cap);
-  jobs.bind({ launched: () => `sa-${++n}`, ended: () => {} });
+  jobs.bind({ launched: () => ({ agentId: `sa-${++n}` }), ended: () => {} });
   return jobs;
 }
 
@@ -154,6 +157,33 @@ describe("the child's requester (T15)", () => {
 });
 
 describe("a sub-agent's exit in the parent agent (T16, T17)", () => {
+  // docs/fix/job-end-parity.md: what a person reads live is what they read after a resume.
+  test.each(["end_turn", "error"])("parity: the note rebuilds the live line (%s)", async (how) => {
+    const jobs = agentJobsRig();
+    const model = new ScriptedProvider([[{ type: "text", delta: "ok" }, { type: "done" }]]);
+    const agent = new Agent({ model, tools: new ToolRegistry(), env, agentJobs: jobs });
+    jobs.start({ callId: "c1", agentType: "general", description: "map repo" }, async () => {
+      if (how === "error") {
+        throw new SubagentFailure("HTTP 500", { toolUses: 2, partialReport: "half" });
+      }
+      return { report: "THE REPORT", toolUses: 3, stopReason: how };
+    });
+    await tick();
+    const messages: ChatMessage[] = [{ role: "user", content: "hi" }];
+    const events = await drain(agent, messages);
+    const exit = events.find((e) => e.type === "background_exit");
+    expect<string | undefined>(exit?.agent?.error).toBe(how === "error" ? "HTTP 500" : undefined);
+    const live = jobEndNotice({
+      id: exit?.jobId ?? "",
+      description: exit?.command ?? "",
+      stopReason: exit?.agent?.stopReason ?? "",
+      ...(exit?.agent?.error !== undefined ? { why: exit.agent.error } : {}),
+    });
+    const note = messages.find((m) => m.note?.kind === "subagent_report");
+    expect(note && jobEndOfNote(note)?.notice).toEqual(live);
+    expect(live.text).toBe(how === "error" ? "agent #1 failed" : "agent #1 finished · map repo");
+  });
+
   test("it counts, and the next turn flushes ONE noted report before the first model round", async () => {
     const jobs = agentJobsRig();
     const model = new ScriptedProvider([[{ type: "text", delta: "ok" }, { type: "done" }]]);
@@ -179,7 +209,11 @@ describe("a sub-agent's exit in the parent agent (T16, T17)", () => {
       agent: { stopReason: "end_turn", toolUses: 3 },
     });
     const note = messages.find((m) => m.note?.kind === "subagent_report");
-    expect(note?.note).toEqual({ kind: "subagent_report", id: "sa-1" });
+    expect(note?.note).toEqual({
+      kind: "subagent_report",
+      id: "sa-1",
+      end: { description: "map repo", stopReason: "end_turn" },
+    });
     expect(note?.content).toBe(
       "[background] sub-agent sa-1 (map repo) finished (end_turn):\nTHE REPORT",
     );

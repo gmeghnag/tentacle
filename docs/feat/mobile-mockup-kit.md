@@ -63,7 +63,7 @@ Pre-public repo. This changes no wire, persistence or §7 invariant.
 ```ts
 import { radius, typography } from "../../../apps/mobile/src/theme.ts";
 const BLINK_HALF_MS = Number((await Bun.file("../../../packages/tui/src/blink.ts").text()).match(/BLINK_HALF_MS = (\d+)/)?.[1]);
-const M = "/Users/gmeghnag/tentacle/.tentacle/mockups";
+const M = "<repo>/.tentacle/mockups";
 const read = (p: string) => Bun.file(`${M}/${p}`).text();
 const radii = new Set(Object.values(radius));
 const sizes = new Set(Object.values(typography).map((t) => t.fontSize));

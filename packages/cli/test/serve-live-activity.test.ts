@@ -29,6 +29,8 @@ const DEVICE = "0123456789abcdef";
 const SLOT = "00112233445566778899aabb";
 const COMPUTER_SK = new Uint8Array(32).fill(7);
 const COMPUTER_PK = publicKeyOf(COMPUTER_SK);
+/** The secret the phone registered for this computer (docs/feat/push-psk.md). */
+const DEVICE_PSK = new Uint8Array(32).fill(4);
 
 describe("relay features", () => {
   test("`liveactivity` is a feature this build knows and announces", () => {
@@ -60,7 +62,10 @@ describe("the notifier's sealed state opens with the device's key (L1+L7)", () =
           enabled: true,
           registeredAt: 1,
         }),
-        pushKeyOf: () => encodeBase64Url(devicePk),
+        pushRecipientOf: () => ({
+          key: encodeBase64Url(devicePk),
+          psk: encodeBase64Url(DEVICE_PSK),
+        }),
         forget: () => {},
       },
       describe: () => ({ title: "fix the live activity", cwd: "/Users/x/tentacle" }),
@@ -95,7 +100,7 @@ describe("the notifier's sealed state opens with the device's key (L1+L7)", () =
         enc: Uint8Array.from(Buffer.from(start.contentState.e, "base64url")),
         ciphertext: Uint8Array.from(Buffer.from(start.contentState.c, "base64url")),
       },
-      deviceSk,
+      { privateKey: deviceSk, psk: DEVICE_PSK },
       COMPUTER_PK,
       SLOT,
     );
@@ -119,7 +124,7 @@ describe("the notifier's sealed state opens with the device's key (L1+L7)", () =
           enc: Uint8Array.from(Buffer.from(start.contentState?.e ?? "", "base64url")),
           ciphertext: Uint8Array.from(Buffer.from(start.contentState?.c ?? "", "base64url")),
         },
-        deviceSk,
+        { privateKey: deviceSk, psk: DEVICE_PSK },
         COMPUTER_PK,
         "ffeeddccbbaa998877665544",
       ),

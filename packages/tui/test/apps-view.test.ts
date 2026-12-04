@@ -1,15 +1,20 @@
+import { describe, expect, test } from "bun:test";
 /**
  * The `/apps` panel's pure half (docs/feat/session-apps-publish.md D10/D12):
  * rows, keys, the status words, the quit warning. A state this build does not
  * know is never shown as up.
  */
-import { describe, expect, test } from "bun:test";
+import { info, warning } from "@tentacle/core";
 import type { AppRow } from "@tentacle/protocol";
 import {
+  appConfirmText,
+  appRepublishNotice,
   appStateOf,
   appStopNotice,
+  appSyncNotice,
   appsKey,
   appsMove,
+  appsPress,
   appsQuitText,
   appsStatusLabel,
   appsView,
@@ -71,9 +76,120 @@ describe("appsView", () => {
     expect(appsKey("s", {})).toBe("stop");
     expect(appsKey("x", {})).toBe("none");
     expect(appsKey("", { escape: true })).toBe("close");
+    expect(appsKey("r", {})).toBe("republish");
+    // While asked, `y` is the only yes: anything else cancels, esc included.
+    expect(appsKey("y", {}, true)).toBe("yes");
+    for (const [input, key] of [
+      ["n", {}],
+      ["r", {}],
+      ["s", {}],
+      ["", { escape: true }],
+      ["", { downArrow: true }],
+    ] as const) {
+      expect(appsKey(input, key, true)).toBe("cancel");
+    }
     expect(appsMove(0, "up", 3)).toBe(2);
     expect(appsMove(2, "down", 3)).toBe(0);
     expect(appsMove(5, "down", 0)).toBe(0);
+  });
+});
+
+describe("an offline app: Republish or Remove, one confirmation each", () => {
+  const off = row(1, { state: "offline", reason: "the session's process stopped" });
+
+  test("the state is a word; the hint offers what the row under the cursor takes", () => {
+    const view = appsView([off, row(2)], 0, 100, 20);
+    expect(view.rows[0]?.text).toContain("offline · Page 1");
+    expect(view.hint).toContain("r republish");
+    expect(view.hint).toContain("s remove");
+    const live = appsView([off, row(2)], 1, 100, 20);
+    expect(live.hint).toContain("s stop");
+    expect(live.hint).not.toContain("republish");
+  });
+
+  test("republish and remove ask first; a live app's stop goes at once", () => {
+    expect(appsPress(off, "republish")).toEqual({
+      kind: "ask",
+      confirm: { app: "app1", action: "republish" },
+    });
+    expect(appsPress(off, "stop")).toEqual({
+      kind: "ask",
+      confirm: { app: "app1", action: "remove" },
+    });
+    expect(appsPress(row(2), "stop")).toEqual({ kind: "unpublish", app: "app2" });
+    expect(appsPress(row(2), "republish")).toMatchObject({ kind: "notice" });
+    expect(appsPress(row(2, { state: "removed" }), "republish")).toMatchObject({
+      kind: "notice",
+    });
+  });
+
+  test("the question names the app and the address; the panel shows it", () => {
+    expect(appConfirmText(off, "republish")).toBe(
+      'Republish "Page 1" at https://app1.apps.example.so/?',
+    );
+    expect(appConfirmText(off, "remove")).toBe(
+      'Remove "Page 1"? Its address stops working for good.',
+    );
+    const view = appsView([off], 0, 100, 20, { app: "app1", action: "republish" });
+    expect(view.rows.at(-1)).toMatchObject({
+      kind: "note",
+      text: expect.stringContaining('Republish "Page 1"'),
+    });
+    expect(view.hint).toBe("y yes · any other key cancels");
+    // A question about a row that left is no question.
+    expect(appsView([row(2)], 0, 100, 20, { app: "app1", action: "remove" }).hint).toContain(
+      "s stop",
+    );
+  });
+
+  test("the republish notice says what happened", () => {
+    expect(appRepublishNotice("a", { ok: true, row: off })).toEqual(info(`Republished ${off.url}`));
+    expect(appRepublishNotice("a", { ok: false, reason: "gone" })).toEqual(
+      warning("Couldn't republish it", "gone"),
+    );
+  });
+
+  test("the status line counts offline apps apart from broken ones", () => {
+    expect(appsStatusLabel([off])).toBe("1 app offline");
+    expect(appsStatusLabel([off, row(2, { state: "offline" })])).toBe("2 apps offline");
+    expect(appsStatusLabel([off, row(2, { state: "down" }), row(3)])).toBe(
+      "app down · 1 app offline",
+    );
+    expect(liveAppCount([off])).toBe(0);
+  });
+});
+
+describe("a synced app", () => {
+  const synced = row(1, { sync: true });
+
+  test("says so, and `u` stops syncing it", () => {
+    const view = appsView([synced, row(2)], 0, 100, 20);
+    expect(view.rows[0]?.text).toContain("up · synced · Page 1");
+    expect(view.hint).toContain("u stop syncing");
+    expect(appsView([synced, row(2)], 1, 100, 20).hint).not.toContain("u stop");
+    expect(appsKey("u", {})).toBe("unsync");
+    expect(appsPress(synced, "unsync")).toEqual({ kind: "unsync", app: "app1" });
+    expect(appsPress(row(2), "unsync")).toMatchObject({ kind: "notice" });
+    expect(appSyncNotice("a", { ok: true })).toEqual(info("a is no longer kept updated"));
+    expect(appSyncNotice("a", { ok: false, reason: "gone" })).toEqual(
+      warning("a is still kept updated", "gone"),
+    );
+  });
+
+  test("the first publish ask offers «keep updated», never first and never by `a`", () => {
+    const options = buildPermissionChoices({
+      kind: "app_publish",
+      tool: "app_publish",
+      level: "ask",
+      title: "Publish?",
+      input: {},
+      appSync: true,
+    });
+    expect(options.map((o) => [o.label, o.response])).toEqual([
+      ["Publish once", { allowed: true, scope: "once" }],
+      ["Allow & keep updated", { allowed: true, scope: "once", choice: "sync" }],
+      ["No", { allowed: false }],
+    ]);
   });
 });
 
@@ -90,8 +206,10 @@ describe("the status line and the stop notice", () => {
   });
 
   test("the stop notice says what happened", () => {
-    expect(appStopNotice("a", { ok: true })).toBe("_Stopped a._");
-    expect(appStopNotice("a", { ok: false, reason: "no app" })).toBe("_a was not stopped: no app_");
+    expect(appStopNotice("a", { ok: true })).toEqual(info("Stopped a"));
+    expect(appStopNotice("a", { ok: false, reason: "no app" })).toEqual(
+      warning("Couldn't stop it", "no app"),
+    );
   });
 });
 
@@ -118,7 +236,7 @@ describe("quitting with live apps", () => {
   test("the warning, alone and beside other losses, stays one row", () => {
     expect(appsQuitText(0)).toBeNull();
     expect(quitConfirmText({ others: 0, agents: 0, names: [], apps: 1 })).toBe(
-      "quitting takes 1 live app offline — quit? (y/N)",
+      "quitting takes 1 live app offline (Republish: /apps) — quit? (y/N)",
     );
     const jobs = quitConfirmText({ others: 0, agents: 0, names: [], jobs: 1, apps: 2 });
     expect(jobs).toContain("1 background shell job");

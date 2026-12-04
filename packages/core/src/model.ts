@@ -185,6 +185,28 @@ export interface MessageNote {
   readonly kind: string;
   /** The job (`sh-N`) or sub-agent (`sa-N`) it is about. */
   readonly id?: string;
+  /** How that job or sub-agent ended: what both frontends draw (job-end.ts). */
+  readonly end?: JobEndFacts;
+}
+
+/**
+ * The facts of one job's or sub-agent's end, as a note stores them
+ * (docs/fix/job-end-parity.md). Display only; the model reads `content`.
+ */
+export interface JobEndFacts {
+  /** A shell job's status (`exited`, `killed`). */
+  readonly status?: string;
+  /** A shell job's exit code; absent when it has none. */
+  readonly exitCode?: number;
+  /** A sub-agent's stop reason. */
+  readonly stopReason?: string;
+  readonly name?: string;
+  readonly description?: string;
+  readonly command?: string;
+  /** Why a sub-agent that ended `error` failed (`failureWhy`). */
+  readonly why?: string;
+  /** A sub-agent a restart found unfinished. */
+  readonly lost?: boolean;
 }
 
 /** The `note.kind` values this build writes. They are constants, never a schema enum. */
@@ -300,6 +322,30 @@ export interface ChatRequest {
    * cannot honour it ignores it — never an error, never a failed turn.
    */
   readonly reasoning?: "off";
+  /**
+   * `"low"`: this request (a session title) gives way to any normal request for
+   * the same local server (model-providers S3-B). Set by the laptop only; not
+   * on the wire, so a pod cannot raise or lower it on its own say.
+   */
+  readonly priority?: "low";
+  /**
+   * Called once when the request gets its turn at a local server's line (right
+   * after the wait, before the first byte). Lets a caller start its clock when
+   * the work starts, not while it waits. Laptop only; never on the wire.
+   */
+  readonly onSlot?: () => void;
+}
+
+/**
+ * A low-priority request was cancelled so a normal one could run, or was aborted
+ * before it got its turn. It is NOT a failure: the caller keeps its wish and asks
+ * again later (`generateTitle`).
+ */
+export class ModelYieldError extends Error {
+  override readonly name = "ModelYieldError";
+  constructor() {
+    super("model request gave way to a normal request");
+  }
 }
 
 /**

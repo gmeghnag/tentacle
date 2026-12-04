@@ -35,6 +35,16 @@ import {
 } from "./packages.ts";
 import { applyProfile } from "./profile.ts";
 import {
+  type LoweredProvider,
+  type LoweredProviders,
+  type ProviderKey,
+  interpolateProviderKeys,
+  isLocalURL,
+  lowerProviders,
+  readModelText,
+  usesOldModelShape,
+} from "./providers.ts";
+import {
   type ApiKeySource,
   type Env,
   type ResolvedConfig,
@@ -146,6 +156,14 @@ export interface LoadConfigOptions {
     readonly report: (name: string, line: string) => void;
     readonly timeoutMs?: number;
   };
+  /**
+   * A start where `/model` works (the local TUI and the daemon,
+   * docs/feat/model-providers.md D3/OD7): every provider's `apiKeyCommand` runs,
+   * even one no turn uses, all at once and before Ink. A failure there marks
+   * that provider "no key" and never stops the start. Off elsewhere (a `run`,
+   * `-p`, `ps`): a provider nobody uses costs no command.
+   */
+  readonly otherProviderKeys?: true;
 }
 
 export interface TentacleConfig {
@@ -156,6 +174,8 @@ export interface TentacleConfig {
   readonly autoTitle: boolean;
   /** The model id that names sessions when `autoTitle`; unset → `model`. */
   readonly titleModel?: string;
+  /** The ALIAS `titleModel` names, when it is one (new shape): the title's own provider. */
+  readonly titleAlias?: string;
   readonly cwd: string;
   readonly maxIterations: number;
   readonly contextWindow: number;
@@ -227,6 +247,16 @@ export interface TentacleConfig {
    * Never loaded from a file: only the laptop's carried settings set it.
    */
   readonly publishedModels?: PublishedModels;
+  /**
+   * Every provider of a new-shape file, including one with no alias
+   * (docs/feat/model-providers.md D3: its key file is hidden from a container
+   * too). Empty for an old-shape file, which keeps the old list.
+   */
+  readonly providers: Readonly<Record<string, LoweredProvider>>;
+  /** The file states models in the old shape (D6: one notice at start). */
+  readonly oldShape?: true;
+  /** The `${VAR}` NAME when the main key came from a provider's `"${NAME}"` (never the value). */
+  readonly apiKeyVariable?: string;
   /** The `models` entry the run started on (`--model <entry>`); never carried to a pod. */
   readonly mainEntry?: string;
   readonly maxInlineOutputChars: number;
@@ -712,23 +742,40 @@ async function resolveModelKeys(
   models: ResolvedConfig["models"],
   main: { readonly apiKey: string | undefined; readonly apiKeyCommand: string | undefined },
   run: CommandRunner | undefined,
-  noTerminal?: {
-    readonly published: ReadonlySet<string>;
-    readonly report: (name: string, line: string) => void;
-    readonly timeoutMs: number;
+  policy?: {
+    /** Only these entries' commands run (a detached relay: the published ones). */
+    readonly published?: ReadonlySet<string>;
+    /** These entries' commands must NOT run (a new-shape provider nobody uses). */
+    readonly skip?: ReadonlySet<string>;
+    /** An entry nobody uses: a failure marks it keyless instead of stopping the load. */
+    readonly tolerate?: (name: string) => boolean;
+    readonly report?: (name: string, line: string) => void;
+    /** The limit on a command that may fail (default `NO_TERMINAL_KEY_TIMEOUT_MS`). */
+    readonly timeoutMs?: number;
   },
 ): Promise<Record<string, ResolvedModel>> {
   const names = Object.keys(models).sort();
   const outputs = new Map<string, string>();
+  /** A command nobody waits for may not stop the start: it just yields no key. */
+  const soft = (name: string): boolean =>
+    policy?.published !== undefined || policy?.tolerate?.(name) === true;
   if (main.apiKeyCommand !== undefined && main.apiKey !== undefined && run !== undefined) {
     outputs.set(main.apiKeyCommand, main.apiKey);
   }
   if (run !== undefined) {
-    const eligible = names.filter((name) => noTerminal?.published.has(name) ?? true);
+    const eligible = names.filter(
+      (name) => (policy?.published?.has(name) ?? true) && !(policy?.skip?.has(name) ?? false),
+    );
     const owner = new Map<string, string>();
     for (const name of eligible) {
       const command = models[name]?.apiKeyCommand;
-      if (command !== undefined && !outputs.has(command) && !owner.has(command)) {
+      if (command === undefined || outputs.has(command)) {
+        continue;
+      }
+      // One run per command. A strict name owns it when it has both kinds, or an
+      // unused alias of the same provider would hide the failure of a used one.
+      const current = owner.get(command);
+      if (current === undefined || (soft(current) && !soft(name))) {
         owner.set(command, name);
       }
     }
@@ -738,11 +785,14 @@ async function resolveModelKeys(
       [...owner].map(async ([command, name]) => {
         let key: string;
         try {
-          key = noTerminal
-            ? (await runBounded(run, command, noTerminal.timeoutMs)).trim()
+          // Only a command that may fail is limited: a strict one can prompt.
+          key = soft(name)
+            ? (
+                await runBounded(run, command, policy?.timeoutMs ?? NO_TERMINAL_KEY_TIMEOUT_MS)
+              ).trim()
             : (await run(command)).trim();
         } catch (error) {
-          if (noTerminal) {
+          if (soft(name)) {
             // Only our own text, never what the command printed: a non-zero exit
             // reports its code alone (its stderr stays out of relay.log).
             failed.set(
@@ -761,7 +811,7 @@ async function resolveModelKeys(
           throw error;
         }
         if (key === "") {
-          if (noTerminal) {
+          if (soft(name)) {
             failed.set(command, "apiKeyCommand produced an empty key");
             return;
           }
@@ -774,7 +824,7 @@ async function resolveModelKeys(
       const command = models[name]?.apiKeyCommand;
       const message = command !== undefined ? failed.get(command) : undefined;
       if (message !== undefined) {
-        noTerminal?.report(name, `models.${name}.${message}`);
+        policy?.report?.(name, `models.${name}.${message}`);
       }
     }
   }
@@ -818,19 +868,30 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Tenta
   }
 
   const parsedFile = await readAndValidateConfigFile(configPath);
+  // `${NAME}` in a provider's `apiKey` (docs/feat/model-providers.md D3): read
+  // from the environment while loading, in memory only. The file is untouched.
+  const interpolated = interpolateProviderKeys(parsedFile, base);
 
   // Fold the selected profile over the base BEFORE anything reads the file
   // config (prompt file, key command, MCP servers downstream).
   const profile = options.profile ?? (base.TENTACLE_PROFILE || undefined);
-  const applied = applyProfile(parsedFile, profile);
+  const applied = applyProfile(interpolated.file, profile);
   if (!applied.ok) {
     throw new ConfigError(`${configPath}: ${applied.reason}`);
   }
-  const fileConfig = applied.config;
+  const newShape = applied.config.providers !== undefined;
+  const picked = pickNewShapeModel(applied.config, options.model, base);
+  // Both shapes become the ONE internal form here (D2), before anything reads
+  // the model part; an old-shape file comes back untouched, so its behaviour
+  // cannot move.
+  const lowered = lowerProviders(picked.file, interpolated.keys);
+  const fileConfig = lowered.fileConfig;
 
   // `--model <entry>` (docs/feat/model-switch.md D6): a `models` name wins over
-  // a model id, where the caller allows entries.
+  // a model id, where the caller allows entries. Old shape only: a new-shape
+  // alias is already the main model (`pickNewShapeModel`).
   const mainEntry =
+    !newShape &&
     options.modelEntry === true &&
     options.model !== undefined &&
     Object.hasOwn(fileConfig.models ?? {}, options.model)
@@ -838,8 +899,9 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Tenta
       : undefined;
   // `--model <id>` is TENTACLE_MODEL's CLI twin: resolved from a COPY, so no
   // child process (nor the caller) ever sees it in its environment.
-  const env =
-    options.model !== undefined && mainEntry === undefined
+  const env = newShape
+    ? picked.env
+    : options.model !== undefined && mainEntry === undefined
       ? { ...base, TENTACLE_MODEL: options.model }
       : base;
 
@@ -891,6 +953,7 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Tenta
 
   const resolved = resolveConfig({
     fileConfig,
+    lowered,
     env,
     defaultCwd: launchCwd,
     promptFromFile,
@@ -898,6 +961,28 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Tenta
     skills,
     agentTaskDescription,
   });
+
+  // Which aliases this run really uses (D3): only their keys are mandatory.
+  const used = usedAliasNames(resolved);
+  // A provider the run uses whose `"${NAME}"` had no value stops the start with
+  // one line naming the VARIABLE (never a value), and a profile when one works.
+  // A relay stops for its MAIN model only (as a failed main command does): a
+  // named entry answers `unavailable` (engine-runtime).
+  const missingKey =
+    options.podDaemon === true
+      ? undefined
+      : missingProviderKeyIssue(
+          resolved,
+          options.modelKeysNoTerminal !== undefined
+            ? new Set(resolved.mainEntry !== undefined ? [resolved.mainEntry] : [])
+            : used,
+          interpolated.file,
+          interpolated.keys,
+          env,
+        );
+  if (missingKey !== undefined) {
+    throw new ConfigError(missingKey);
+  }
 
   let apiKey = resolved.apiKey;
   if (resolved.apiKeySource === "command" && resolved.apiKeyCommand && options.podDaemon !== true) {
@@ -915,17 +1000,33 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Tenta
       throw new ConfigError("apiKeyCommand produced an empty key");
     }
   }
+  const policy =
+    options.modelKeysNoTerminal !== undefined
+      ? {
+          // The laptop answers a pod's title calls too, so the title alias's
+          // command runs here; it is not published to the pod by this.
+          published: new Set([
+            ...publishedModelNames(resolved),
+            ...(resolved.titleAlias !== undefined ? [resolved.titleAlias] : []),
+          ]),
+          report: options.modelKeysNoTerminal.report,
+          timeoutMs: options.modelKeysNoTerminal.timeoutMs ?? NO_TERMINAL_KEY_TIMEOUT_MS,
+        }
+      : options.podDaemon === true || !newShape
+        ? undefined
+        : {
+            // A new-shape file (D3/OD7): the aliases this run USES run their
+            // command as ever (no limit: it may prompt). Where `/model` works,
+            // the others run too, bounded and tolerantly; elsewhere not at all.
+            ...(options.otherProviderKeys === true
+              ? { tolerate: (name: string) => !used.has(name) }
+              : { skip: unusedAliases(resolved, used) }),
+          };
   const models = await resolveModelKeys(
     resolved.models,
     { apiKey, apiKeyCommand: resolved.apiKeyCommand },
     options.podDaemon === true ? undefined : runCommand,
-    options.modelKeysNoTerminal
-      ? {
-          published: new Set(publishedModelNames(resolved)),
-          report: options.modelKeysNoTerminal.report,
-          timeoutMs: options.modelKeysNoTerminal.timeoutMs ?? NO_TERMINAL_KEY_TIMEOUT_MS,
-        }
-      : undefined,
+    policy,
   );
 
   const cwd = resolvePath(expandTilde(resolved.cwd, home));
@@ -942,6 +1043,12 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Tenta
     model: resolved.model,
     autoTitle: resolved.autoTitle,
     ...(resolved.titleModel !== undefined ? { titleModel: resolved.titleModel } : {}),
+    ...(resolved.titleAlias !== undefined ? { titleAlias: resolved.titleAlias } : {}),
+    ...(resolved.mainEntry !== undefined && !picked.dropMainEntry
+      ? { mainEntry: resolved.mainEntry }
+      : {}),
+    providers: resolved.providers,
+    ...(usesOldModelShape(parsedFile) ? { oldShape: true as const } : {}),
     cwd,
     maxIterations: resolved.maxIterations,
     contextWindow: resolved.contextWindow,
@@ -1003,6 +1110,7 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Tenta
     ...(resolved.push !== undefined ? { push: resolved.push } : {}),
     ...(resolved.liveActivity !== undefined ? { liveActivity: resolved.liveActivity } : {}),
     ...(resolved.apiKeyCommand !== undefined ? { apiKeyCommand: resolved.apiKeyCommand } : {}),
+    ...(resolved.apiKeyVariable !== undefined ? { apiKeyVariable: resolved.apiKeyVariable } : {}),
     hooks: contributed.hooks,
     mcpServers: contributed.mcpServers,
     packages: scanned.packages,
@@ -1026,4 +1134,175 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Tenta
     sources: { ...resolved.sources, apiKey: resolved.apiKeySource },
   };
   return mainEntry === undefined ? loaded : withMainEntry(loaded, mainEntry);
+}
+
+/** The variables that describe the main model's connection. */
+export const CONNECTION_VARIABLES = [
+  "TENTACLE_PROVIDER",
+  "TENTACLE_MODEL_BASE_URL",
+  "TENTACLE_MODEL_API_KEY",
+] as const;
+
+/** `TENTACLE_*` settings that change what the chosen alias would be. */
+const MODEL_VARIABLES = [
+  ...CONNECTION_VARIABLES,
+  "TENTACLE_CONTEXT_WINDOW",
+  "TENTACLE_MAX_TOKENS",
+] as const;
+
+/**
+ * `--model <text>` / `TENTACLE_MODEL` on a new-shape file (D2): an alias, then a
+ * provider name (an error until discovery, D5), then a server id on the main
+ * provider. An alias becomes the file's `model`, so its whole connection
+ * follows. `--model <alias>` ignores the `TENTACLE_MODEL_*` connection, as
+ * `--model <entry>` always did: a key stays with its server.
+ * `dropMainEntry`: the run is not quite that alias, so the screen must not say so.
+ */
+function pickNewShapeModel(
+  file: FileConfig,
+  model: string | undefined,
+  base: Env,
+): { readonly file: FileConfig; readonly env: Env; readonly dropMainEntry: boolean } {
+  const set = (names: readonly string[]): boolean => names.some((name) => Boolean(base[name]));
+  const text = model ?? (base.TENTACLE_MODEL || undefined);
+  if (file.providers === undefined) {
+    return { file, env: base, dropMainEntry: false };
+  }
+  if (text === undefined) {
+    return { file, env: base, dropMainEntry: set(MODEL_VARIABLES) };
+  }
+  const read = readModelText(file.providers, text);
+  if (read.kind === "provider") {
+    throw new ConfigError(read.message);
+  }
+  if (read.kind === "id") {
+    return { file, env: { ...base, TENTACLE_MODEL: text }, dropMainEntry: true };
+  }
+  const env: Record<string, string | undefined> = { ...base, TENTACLE_MODEL: read.id };
+  if (model !== undefined) {
+    for (const name of MODEL_VARIABLES) {
+      env[name] = undefined;
+    }
+  }
+  return {
+    file: { ...file, model: read.alias },
+    env,
+    dropMainEntry: model === undefined && set(MODEL_VARIABLES),
+  };
+}
+
+/**
+ * The model aliases this run really uses (docs/feat/model-providers.md D3): the
+ * model it started on, the title model, the sub-agents' models and the ones a
+ * sub-agent may be offered. Only these providers' keys are mandatory.
+ */
+function usedAliasNames(config: {
+  readonly mainEntry?: string | undefined;
+  readonly titleAlias?: string | undefined;
+  readonly subagentModels: Readonly<Record<string, string>>;
+  readonly selectableModels: readonly string[];
+}): Set<string> {
+  const used = new Set<string>(config.selectableModels);
+  if (config.mainEntry !== undefined) {
+    used.add(config.mainEntry);
+  }
+  if (config.titleAlias !== undefined) {
+    used.add(config.titleAlias);
+  }
+  for (const name of Object.values(config.subagentModels)) {
+    used.add(name);
+  }
+  return used;
+}
+
+/** The provider that defines `alias`, as lowering resolved it. */
+function providerOfAlias(
+  providers: Readonly<Record<string, LoweredProvider>>,
+  alias: string,
+): LoweredProvider | undefined {
+  return Object.values(providers).find((provider) => provider.models.includes(alias));
+}
+
+/**
+ * The one line a missing `"${NAME}"` earns (D3), for a provider the run uses:
+ * `anthropic needs ANTHROPIC_API_KEY (or start with --profile local)`. The
+ * second half appears only when such a profile exists. Undefined: every used
+ * provider has a key.
+ */
+function missingProviderKeyIssue(
+  config: ResolvedConfig,
+  used: ReadonlySet<string>,
+  file: FileConfig,
+  keys: Readonly<Record<string, ProviderKey>>,
+  env: Env,
+): string | undefined {
+  for (const alias of [...used].sort()) {
+    const entry = config.models[alias];
+    if (entry === undefined || entry.apiKeySource !== "interpolated") {
+      continue;
+    }
+    if (entry.apiKey !== undefined) {
+      continue;
+    }
+    // The main model may have its key, or its whole server, from the environment.
+    if (config.mainEntry === alias && CONNECTION_VARIABLES.some((name) => Boolean(env[name]))) {
+      continue;
+    }
+    const variable = entry.apiKeyVariable;
+    if (variable === undefined) {
+      continue;
+    }
+    const name = providerOfAlias(config.providers, alias)?.name ?? "this provider";
+    const other = profileWithKey(file, env, keys);
+    return `${name} needs ${variable}${other !== undefined ? ` (or start with --profile ${other})` : ""}`;
+  }
+  return undefined;
+}
+
+/** The first profile whose main model has a key, if any (the suggestion above). */
+function profileWithKey(
+  file: FileConfig,
+  env: Env,
+  keys: Readonly<Record<string, ProviderKey>>,
+): string | undefined {
+  for (const name of Object.keys(file.profiles ?? {}).sort()) {
+    const applied = applyProfile(file, name);
+    if (!applied.ok) {
+      continue;
+    }
+    const lowered = lowerProviders(applied.config, keys);
+    const provider =
+      lowered.mainEntry !== undefined
+        ? providerOfAlias(lowered.providers, lowered.mainEntry)
+        : undefined;
+    if (provider === undefined) {
+      continue;
+    }
+    const fromEnv = env.TENTACLE_MODEL_API_KEY;
+    const hasKey =
+      fromEnv !== undefined && fromEnv !== ""
+        ? true
+        : provider.apiKeySource === "interpolated"
+          ? keys[provider.name]?.value !== undefined
+          : // `none` works for a server that needs no key: a local one.
+            provider.apiKeySource !== "none" || isLocalURL(provider.baseURL);
+    if (hasKey) {
+      return name;
+    }
+  }
+  return undefined;
+}
+
+/** The aliases of a new-shape file that this run does not use (an old-shape file: none). */
+function unusedAliases(config: ResolvedConfig, used: ReadonlySet<string>): Set<string> {
+  const unused = new Set<string>();
+  if (Object.keys(config.providers).length === 0) {
+    return unused;
+  }
+  for (const name of Object.keys(config.models).sort()) {
+    if (!used.has(name)) {
+      unused.add(name);
+    }
+  }
+  return unused;
 }

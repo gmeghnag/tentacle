@@ -16,7 +16,7 @@ import type { DaemonRecord } from "@tentacle/daemon";
  *   actually reaches. IPv6 is deliberately left out: a link-local or
  *   privacy-temporary address in a QR is noise, and a phone that needs IPv6 can
  *   be given `--address`;
- * - a specific address → itself (`--host 192.168.1.8`);
+ * - a specific address → itself (`--host 203.0.113.8`);
  * - `ws`/`wss` follows the daemon's TLS (`tls: true` = `wss`), and every URL
  *   ends in the device route's `/e2e` (9b).
  *

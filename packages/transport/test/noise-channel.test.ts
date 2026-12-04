@@ -10,6 +10,13 @@ import { describe, expect, test } from "bun:test";
 import { chacha20poly1305 } from "@noble/ciphers/chacha.js";
 import { type ByteCarrier, type CarrierFrame, createByteCarrierPair } from "../src/channel.ts";
 import {
+  KEM_MESSAGE_BYTES,
+  KEM_SEED_BYTES,
+  kemDecapsulate,
+  kemEncapsulate,
+  kemKeygen,
+} from "../src/kem.ts";
+import {
   type AuthorizeVerdict,
   E2E_CHANNEL_VERSION,
   type HandshakeTimer,
@@ -23,11 +30,16 @@ import {
 import { withVersion } from "../src/noise-frame.ts";
 import {
   CipherState,
-  IkInitiator,
-  IkResponder,
+  IKHFS_MESSAGE_1_BYTES,
+  IKHFS_MESSAGE_2_BYTES,
+  IkHfsInitiator,
+  IkHfsResponder,
   MAX_NOISE_MESSAGE,
   NoiseError,
 } from "../src/noise.ts";
+import { bunPq } from "../src/pq-bun.ts";
+import { type KemKeyHandle, PqError } from "../src/pq-native.ts";
+import { RefInitiator, RefResponder, refPublicKey } from "./support/ik-reference.ts";
 
 /** A test end may also inject a TEXT frame (a v1 peer, garbage): what a socket can deliver. */
 interface RawEnd extends Omit<ByteCarrier, "send"> {
@@ -35,7 +47,9 @@ interface RawEnd extends Omit<ByteCarrier, "send"> {
 }
 /** The in-memory carrier pair delivers whatever is sent, so a test end can send text too. */
 const pair = (): [RawEnd, RawEnd] => createByteCarrierPair() as unknown as [RawEnd, RawEnd];
-/** A v2 handshake flight: `[2] ‖ message`. */
+/** A v3 handshake flight: `[3] ‖ message`. */
+const v3 = (message: Uint8Array): Uint8Array => withVersion(E2E_CHANNEL_VERSION, message);
+/** A classical v2 flight, exactly as a peer of the previous release builds it. */
 const v2 = (message: Uint8Array): Uint8Array => withVersion(2, message);
 const bytesOf = (frame: CarrierFrame | undefined): Uint8Array => {
   if (!(frame instanceof Uint8Array))
@@ -44,6 +58,25 @@ const bytesOf = (frame: CarrierFrame | undefined): Uint8Array => {
 };
 
 const key = (n: number): Uint8Array => new Uint8Array(32).fill(n);
+/** The KEM inputs of a hand-built handshake: fixed, distinct from every draw. */
+const kemSeed = new Uint8Array(KEM_SEED_BYTES).fill(3);
+const kemMessage = new Uint8Array(KEM_MESSAGE_BYTES).fill(4);
+/** The encapsulation key that seed gives, and the pair it is encapsulated to. */
+const kemPublicKey = kemKeygen(kemSeed).publicKey;
+function encapsulate(ek: Uint8Array = kemPublicKey): { ct: Uint8Array; ss: Uint8Array } {
+  const sent = kemEncapsulate(ek, kemMessage);
+  return { ct: sent.cipherText, ss: sent.sharedSecret };
+}
+
+/** A hand-built IKhfs message 1 for DEVICE → DAEMON (the attacker's first flight). */
+function handshakeMessage1(): Uint8Array {
+  return new IkHfsInitiator({
+    staticKey: DEVICE,
+    ephemeralKey: key(9),
+    remoteStatic: DAEMON_PUB,
+    prologue: PROLOGUE,
+  }).writeMessage1(new Uint8Array(0), kemPublicKey);
+}
 const DAEMON = key(1);
 const DAEMON_PUB = publicKeyOf(DAEMON);
 const DEVICE = key(2);
@@ -191,12 +224,14 @@ async function connected(opts: { daemonMax?: number; seed?: number; bytes?: bool
   const seed = opts.seed ?? 10;
   const [c, d] = await Promise.all([
     noiseInitiator(r.client, {
+      kem: bunPq,
       staticKey: DEVICE,
       remoteStatic: DAEMON_PUB,
       random: rng(seed),
       onViolation: (e) => cViol.push(e),
     }),
     noiseResponder(r.daemon, {
+      kem: bunPq,
       staticKey: DAEMON,
       authorize: (k) => same(k, DEVICE_PUB),
       random: rng(seed + 40),
@@ -242,8 +277,8 @@ describe("handshake", () => {
     expect(cViol).toEqual([]);
     expect(dViol).toEqual([]);
     // T-N2: the e2e channel's own version, bound in the prologue.
-    expect(E2E_CHANNEL_VERSION).toBe(2);
-    expect(new TextDecoder().decode(PROLOGUE)).toBe("tentacle-e2e/2");
+    expect(E2E_CHANNEL_VERSION).toBe(3);
+    expect(new TextDecoder().decode(PROLOGUE)).toBe("tentacle-e2e/3");
   });
 
   test("T-N1: every raw frame is binary, ≤ the Noise maximum; only flights 1–2 carry the version byte", async () => {
@@ -265,11 +300,11 @@ describe("handshake", () => {
     const [msg1, confirm, ...upData] = r.up.map(bytesOf);
     const [msg2, ...downData] = r.down.map(bytesOf);
     if (!msg1 || !confirm || !msg2) throw new Error("missing handshake flights");
-    // Flight 1: [2] ‖ IK message 1 (96 B, empty payload); flight 2: [2] ‖ message 2 (49 B).
-    expect(msg1.length).toBe(97);
-    expect(msg1[0]).toBe(0x02);
-    expect(msg2.length).toBe(50);
-    expect(msg2[0]).toBe(0x02);
+    // Flight 1: [3] ‖ IKhfs message 1 (1296 B, empty payload); flight 2: [3] ‖ message 2 (1153 B).
+    expect(msg1.length).toBe(1297);
+    expect(msg1[0]).toBe(0x03);
+    expect(msg2.length).toBe(1154);
+    expect(msg2[0]).toBe(0x03);
     // The confirm and transport messages are the raw Noise message: tag + type byte, no header.
     expect(confirm.length).toBe(17);
     for (const f of [...upData, ...downData]) {
@@ -320,15 +355,15 @@ describe("handshake", () => {
   });
 });
 
-describe("version skew (E2E v2)", () => {
+describe("version skew (E2E v3)", () => {
   function message1(): Uint8Array {
-    const hs = new IkInitiator({
+    const hs = new IkHfsInitiator({
       staticKey: DEVICE,
       ephemeralKey: key(9),
       remoteStatic: DAEMON_PUB,
       prologue: PROLOGUE,
     });
-    return hs.writeMessage1(new Uint8Array(0));
+    return hs.writeMessage1(new Uint8Array(0), kemPublicKey);
   }
 
   function responderUnderTest() {
@@ -344,6 +379,7 @@ describe("version skew (E2E v2)", () => {
     const timer = fakeTimer();
     const res = track(
       noiseResponder(b, {
+        kem: bunPq,
         staticKey: DAEMON,
         authorize: () => {
           authorized += 1;
@@ -365,13 +401,13 @@ describe("version skew (E2E v2)", () => {
     };
   }
 
-  for (const v of [1, 3]) {
-    test(`T-V1: responder, message 1 with header 0x0${v} → one refusal [2], authorize never runs`, async () => {
+  for (const v of [1, 4]) {
+    test(`T-V1: responder, message 1 with header 0x0${v} → one refusal [3], authorize never runs`, async () => {
       const t = responderUnderTest();
       t.attacker.send(withVersion(v, message1()));
       await ticks();
       expect(t.authorized()).toBe(0);
-      expect(t.replies.map((f) => Array.from(bytesOf(f)))).toEqual([[2]]);
+      expect(t.replies.map((f) => Array.from(bytesOf(f)))).toEqual([[3]]);
       // Reported at once (the audit line); rejected when the initiator closes on reading it.
       expect(t.viol.map((e) => [e.kind, e.remoteVersion])).toEqual([["version-mismatch", v]]);
       expect(t.res.state).toBe("pending");
@@ -386,7 +422,7 @@ describe("version skew (E2E v2)", () => {
 
   test("T-V1: a refusing responder closes on its own timer if the initiator never does", async () => {
     const t = responderUnderTest();
-    t.attacker.send(withVersion(3, message1()));
+    t.attacker.send(withVersion(4, message1()));
     await ticks();
     t.timer.fire();
     await ticks();
@@ -418,19 +454,28 @@ describe("version skew (E2E v2)", () => {
   function initiatorAgainst(answer: CarrierFrame) {
     const [a, daemon] = pair();
     daemon.setOnMessage(() => daemon.send(answer));
-    return track(noiseInitiator(a, { staticKey: DEVICE, remoteStatic: DAEMON_PUB, random: rng() }));
+    return track(
+      noiseInitiator(a, { kem: bunPq, staticKey: DEVICE, remoteStatic: DAEMON_PUB, random: rng() }),
+    );
   }
 
-  test("T-V2: initiator reads a refusal [3] → version-mismatch 3 (this side is older)", async () => {
-    const ini = initiatorAgainst(Uint8Array.of(3));
+  test("T-V2: initiator reads a refusal [4] → version-mismatch 4 (this side is older)", async () => {
+    const ini = initiatorAgainst(Uint8Array.of(4));
     await ticks();
     expect(kindOf(ini)).toBe("version-mismatch");
-    expect((ini.error as NoiseError).remoteVersion).toBe(3);
+    expect((ini.error as NoiseError).remoteVersion).toBe(4);
     expect((ini.error as Error).message).toContain("this side is older");
   });
 
-  test("T-V2: initiator reads a lone [2] → bad-frame", async () => {
+  test("T-V2: initiator reads a lone [2] → version-mismatch 2 (never a downgrade)", async () => {
     const ini = initiatorAgainst(Uint8Array.of(2));
+    await ticks();
+    expect(kindOf(ini)).toBe("version-mismatch");
+    expect((ini.error as NoiseError).remoteVersion).toBe(2);
+  });
+
+  test("T-V2: initiator reads a lone [3] → bad-frame", async () => {
+    const ini = initiatorAgainst(Uint8Array.of(3));
     await ticks();
     expect(kindOf(ini)).toBe("bad-frame");
   });
@@ -444,10 +489,47 @@ describe("version skew (E2E v2)", () => {
   });
 
   test("T-V2: initiator reads a message 2 with header 0x01 → version-mismatch 1", async () => {
-    const ini = initiatorAgainst(withVersion(1, new Uint8Array(49)));
+    const ini = initiatorAgainst(withVersion(1, new Uint8Array(IKHFS_MESSAGE_2_BYTES)));
     await ticks();
     expect(kindOf(ini)).toBe("version-mismatch");
     expect((ini.error as NoiseError).remoteVersion).toBe(1);
+  });
+
+  test("a real v2 initiator → the v3 responder: exactly [3], never a v2 handshake", async () => {
+    const t = responderUnderTest();
+    const old = new RefInitiator({
+      staticKey: DEVICE,
+      ephemeralKey: key(9),
+      remoteStatic: DAEMON_PUB,
+      prologue: new TextEncoder().encode("tentacle-e2e/2"),
+    });
+    t.attacker.send(v2(await old.writeMessage1(new Uint8Array(0))));
+    await ticks();
+    expect(t.replies.map((f) => Array.from(bytesOf(f)))).toEqual([[3]]);
+    expect(t.authorized()).toBe(0);
+    expect(t.viol.map((e) => [e.kind, e.remoteVersion])).toEqual([["version-mismatch", 2]]);
+  });
+
+  test("a v3 initiator given a real v2 message 2 → version-mismatch 2, no channel", async () => {
+    const prologue2 = new TextEncoder().encode("tentacle-e2e/2");
+    const old = new RefInitiator({
+      staticKey: DEVICE,
+      ephemeralKey: key(7),
+      remoteStatic: DAEMON_PUB,
+      prologue: prologue2,
+    });
+    const oldDaemon = new RefResponder({
+      staticKey: DAEMON,
+      ephemeralKey: key(8),
+      prologue: prologue2,
+    });
+    await oldDaemon.readMessage1(await old.writeMessage1(new Uint8Array(0)));
+    const oldMessage2 = await oldDaemon.writeMessage2(Uint8Array.of(0));
+    expect(oldMessage2.length).toBe(49);
+    const ini = initiatorAgainst(v2(oldMessage2));
+    await ticks();
+    expect(kindOf(ini)).toBe("version-mismatch");
+    expect((ini.error as NoiseError).remoteVersion).toBe(2);
   });
 
   test("close: both ends observe onClose once; send after close is a no-op", async () => {
@@ -467,8 +549,15 @@ describe("version skew (E2E v2)", () => {
     const ta = fakeTimer();
     const tb = fakeTimer();
     const [c, d] = await Promise.all([
-      noiseInitiator(a, { staticKey: DEVICE, remoteStatic: DAEMON_PUB, random: rng(), timer: ta }),
+      noiseInitiator(a, {
+        kem: bunPq,
+        staticKey: DEVICE,
+        remoteStatic: DAEMON_PUB,
+        random: rng(),
+        timer: ta,
+      }),
       noiseResponder(b, {
+        kem: bunPq,
         staticKey: DAEMON,
         authorize: async (k) => {
           await tick();
@@ -497,10 +586,11 @@ describe("authorization", () => {
     const [a, b] = pair();
     const dViol: NoiseError[] = [];
     const ini = track(
-      noiseInitiator(a, { staticKey: DEVICE, remoteStatic: DAEMON_PUB, random: rng() }),
+      noiseInitiator(a, { kem: bunPq, staticKey: DEVICE, remoteStatic: DAEMON_PUB, random: rng() }),
     );
     const res = track(
       noiseResponder(b, {
+        kem: bunPq,
         staticKey: DAEMON,
         authorize: () => false,
         random: rng(60),
@@ -526,15 +616,21 @@ describe("authorization", () => {
       closed = true;
     });
     const res = track(
-      noiseResponder(b, { staticKey: DAEMON, authorize: () => false, random: rng(60), timer }),
+      noiseResponder(b, {
+        kem: bunPq,
+        staticKey: DAEMON,
+        authorize: () => false,
+        random: rng(60),
+        timer,
+      }),
     );
-    const hs = new IkInitiator({
+    const hs = new IkHfsInitiator({
       staticKey: DEVICE,
       ephemeralKey: key(9),
       remoteStatic: DAEMON_PUB,
       prologue: PROLOGUE,
     });
-    attacker.send(v2(hs.writeMessage1(new Uint8Array(0))));
+    attacker.send(v3(hs.writeMessage1(new Uint8Array(0), kemPublicKey)));
     await ticks();
     expect(replies.length).toBe(1);
     expect(res.state).toBe("pending");
@@ -550,10 +646,16 @@ describe("authorization", () => {
       const r = relayed();
       const dViol: NoiseError[] = [];
       const ini = track(
-        noiseInitiator(r.client, { staticKey: DEVICE, remoteStatic: DAEMON_PUB, random: rng() }),
+        noiseInitiator(r.client, {
+          kem: bunPq,
+          staticKey: DEVICE,
+          remoteStatic: DAEMON_PUB,
+          random: rng(),
+        }),
       );
       const res = track(
         noiseResponder(r.daemon, {
+          kem: bunPq,
           staticKey: DAEMON,
           authorize:
             how === "throws"
@@ -581,6 +683,7 @@ describe("authorization", () => {
     let allow: (ok: boolean) => void = () => {};
     const res = track(
       noiseResponder(daemonRaw.ch, {
+        kem: bunPq,
         staticKey: DAEMON,
         authorize: () =>
           new Promise<boolean>((resolve) => {
@@ -589,7 +692,14 @@ describe("authorization", () => {
         random: rng(60),
       }),
     );
-    track(noiseInitiator(r.client, { staticKey: DEVICE, remoteStatic: DAEMON_PUB, random: rng() }));
+    track(
+      noiseInitiator(r.client, {
+        kem: bunPq,
+        staticKey: DEVICE,
+        remoteStatic: DAEMON_PUB,
+        random: rng(),
+      }),
+    );
     await ticks();
     r.cut();
     await ticks();
@@ -617,6 +727,7 @@ describe("authorization", () => {
     const dViol: NoiseError[] = [];
     const res = track(
       noiseResponder(b, {
+        kem: bunPq,
         staticKey: DAEMON,
         authorize: (k) => {
           seen.push(k);
@@ -651,6 +762,7 @@ describe("authorization", () => {
     const viol: NoiseError[] = [];
     const res = track(
       noiseResponder(b, {
+        kem: bunPq,
         staticKey: DAEMON,
         authorize: () => true,
         random: rng(81),
@@ -667,18 +779,24 @@ describe("authorization", () => {
     expect(viol.map((e) => e.kind)).toEqual(["handshake-failed"]);
   });
 
-  test("a message 1 with a payload is refused (IK's first payload is replayable)", async () => {
+  test("a message 1 with a payload is refused (its length is fixed)", async () => {
     const [attacker, b] = pair();
     const res = track(
-      noiseResponder(b, { staticKey: DAEMON, authorize: () => true, random: rng(60) }),
+      noiseResponder(b, { kem: bunPq, staticKey: DAEMON, authorize: () => true, random: rng(60) }),
     );
-    const hs = new IkInitiator({
+    const hs = new IkHfsInitiator({
       staticKey: DEVICE,
       ephemeralKey: key(9),
       remoteStatic: DAEMON_PUB,
       prologue: PROLOGUE,
     });
-    attacker.send(v2(hs.writeMessage1(Uint8Array.of(1, 2, 3))));
+    // The handshake refuses to build it...
+    expect(() => hs.writeMessage1(Uint8Array.of(1, 2, 3), kemPublicKey)).toThrow(NoiseError);
+    // ...and three extra bytes on the wire are refused before any DH.
+    const flight = handshakeMessage1();
+    const padded = new Uint8Array(flight.length + 3);
+    padded.set(flight);
+    attacker.send(v3(padded));
     await ticks();
     expect(res.state).toBe("rejected");
     expect(kindOf(res)).toBe("handshake-failed");
@@ -688,18 +806,19 @@ describe("authorization", () => {
     const [attacker, b] = pair();
     const res = track(
       noiseResponder(b, {
+        kem: bunPq,
         staticKey: DAEMON,
         authorize: () => new Promise<boolean>(() => {}),
         random: rng(60),
       }),
     );
-    const hs = new IkInitiator({
+    const hs = new IkHfsInitiator({
       staticKey: DEVICE,
       ephemeralKey: key(9),
       remoteStatic: DAEMON_PUB,
       prologue: PROLOGUE,
     });
-    attacker.send(v2(hs.writeMessage1(new Uint8Array(0))));
+    attacker.send(v3(hs.writeMessage1(new Uint8Array(0), kemPublicKey)));
     await ticks();
     attacker.send(new Uint8Array(40));
     await ticks();
@@ -714,6 +833,7 @@ describe("handshake failures", () => {
     const dViol: NoiseError[] = [];
     const ini = track(
       noiseInitiator(r.client, {
+        kem: bunPq,
         staticKey: DEVICE,
         remoteStatic: publicKeyOf(key(77)),
         random: rng(),
@@ -721,6 +841,7 @@ describe("handshake failures", () => {
     );
     const res = track(
       noiseResponder(r.daemon, {
+        kem: bunPq,
         staticKey: DAEMON,
         authorize: () => true,
         random: rng(60),
@@ -739,23 +860,72 @@ describe("handshake failures", () => {
     const r = relayed();
     r.ctl.down = (t, f) => f(flip(t, 40));
     const ini = track(
-      noiseInitiator(r.client, { staticKey: DEVICE, remoteStatic: DAEMON_PUB, random: rng() }),
+      noiseInitiator(r.client, {
+        kem: bunPq,
+        staticKey: DEVICE,
+        remoteStatic: DAEMON_PUB,
+        random: rng(),
+      }),
     );
-    track(noiseResponder(r.daemon, { staticKey: DAEMON, authorize: () => false, random: rng(60) }));
+    track(
+      noiseResponder(r.daemon, {
+        kem: bunPq,
+        staticKey: DAEMON,
+        authorize: () => false,
+        random: rng(60),
+      }),
+    );
     await ticks();
     expect(kindOf(ini)).toBe("handshake-failed");
   });
 
-  for (const status of [[7], [0, 0], []] as const) {
+  for (const status of [[7], [2]] as const) {
     test(`a message 2 status of [${status.join(",")}] is a violation`, async () => {
       const [a, daemon] = pair();
       daemon.setOnMessage((t) => {
-        const hs = new IkResponder({ staticKey: DAEMON, ephemeralKey: key(9), prologue: PROLOGUE });
+        const hs = new IkHfsResponder({
+          staticKey: DAEMON,
+          ephemeralKey: key(9),
+          prologue: PROLOGUE,
+        });
         hs.readMessage1(bytesOf(t).subarray(1));
-        daemon.send(v2(hs.writeMessage2(Uint8Array.from(status))));
+        daemon.send(v3(hs.writeMessage2(Uint8Array.from(status), encapsulate())));
       });
       const ini = track(
-        noiseInitiator(a, { staticKey: DEVICE, remoteStatic: DAEMON_PUB, random: rng() }),
+        noiseInitiator(a, {
+          kem: bunPq,
+          staticKey: DEVICE,
+          remoteStatic: DAEMON_PUB,
+          random: rng(),
+        }),
+      );
+      await ticks();
+      expect(kindOf(ini)).toBe("handshake-failed");
+    });
+  }
+
+  for (const delta of [-1, 1]) {
+    test(`a message 2 that is ${delta < 0 ? "one byte short" : "one byte long"} is refused`, async () => {
+      const [a, daemon] = pair();
+      daemon.setOnMessage((t) => {
+        const hs = new IkHfsResponder({
+          staticKey: DAEMON,
+          ephemeralKey: key(9),
+          prologue: PROLOGUE,
+        });
+        hs.readMessage1(bytesOf(t).subarray(1));
+        const flight = hs.writeMessage2(Uint8Array.of(0), encapsulate());
+        const out = new Uint8Array(flight.length + delta);
+        out.set(delta < 0 ? flight.subarray(0, flight.length - 1) : flight);
+        daemon.send(v3(out));
+      });
+      const ini = track(
+        noiseInitiator(a, {
+          kem: bunPq,
+          staticKey: DEVICE,
+          remoteStatic: DAEMON_PUB,
+          random: rng(),
+        }),
       );
       await ticks();
       expect(kindOf(ini)).toBe("handshake-failed");
@@ -767,6 +937,7 @@ describe("handshake failures", () => {
     const raw = counted(a);
     const ini = track(
       noiseInitiator(raw.ch, {
+        kem: bunPq,
         staticKey: DEVICE,
         remoteStatic: new Uint8Array(32),
         random: rng(),
@@ -783,15 +954,16 @@ describe("handshake failures", () => {
     const dViol: NoiseError[] = [];
     const res = track(
       noiseResponder(b, {
+        kem: bunPq,
         staticKey: DAEMON,
         authorize: () => true,
         random: rng(60),
         onViolation: (e) => dViol.push(e),
       }),
     );
-    const m = new Uint8Array(32 + 48 + 16); // e = 0 (a low-order point), then junk
+    const m = new Uint8Array(IKHFS_MESSAGE_1_BYTES); // e = 0 (a low-order point), then junk
     m.fill(0xaa, 32);
-    attacker.send(v2(m));
+    attacker.send(v3(m));
     await ticks();
     expect(kindOf(res)).toBe("handshake-failed");
     expect((res.error as Error).message).toContain("DH");
@@ -801,7 +973,7 @@ describe("handshake failures", () => {
     const [a, daemon] = pair();
     daemon.setOnMessage(() => daemon.send('{"jsonrpc":"2.0","id":1,"result":{}}'));
     const ini = track(
-      noiseInitiator(a, { staticKey: DEVICE, remoteStatic: DAEMON_PUB, random: rng() }),
+      noiseInitiator(a, { kem: bunPq, staticKey: DEVICE, remoteStatic: DAEMON_PUB, random: rng() }),
     );
     await ticks();
     expect(kindOf(ini)).toBe("bad-frame");
@@ -811,7 +983,7 @@ describe("handshake failures", () => {
   test("a text frame with another tag is refused by the responder as bad-frame", async () => {
     const [attacker, b] = pair();
     const res = track(
-      noiseResponder(b, { staticKey: DAEMON, authorize: () => true, random: rng(60) }),
+      noiseResponder(b, { kem: bunPq, staticKey: DAEMON, authorize: () => true, random: rng(60) }),
     );
     attacker.send("t2:AAAA");
     await ticks();
@@ -821,7 +993,7 @@ describe("handshake failures", () => {
   test("an oversized handshake frame is refused before decoding", async () => {
     const [attacker, b] = pair();
     const res = track(
-      noiseResponder(b, { staticKey: DAEMON, authorize: () => true, random: rng(60) }),
+      noiseResponder(b, { kem: bunPq, staticKey: DAEMON, authorize: () => true, random: rng(60) }),
     );
     attacker.send(new Uint8Array(MAX_NOISE_MESSAGE + 2).fill(2));
     await ticks();
@@ -840,8 +1012,20 @@ describe("handshake failures", () => {
       const timer = fakeTimer();
       const p = track<SecureChannel>(
         role === "initiator"
-          ? noiseInitiator(a, { staticKey: DEVICE, remoteStatic: DAEMON_PUB, random: rng(), timer })
-          : noiseResponder(a, { staticKey: DAEMON, authorize: () => true, random: rng(), timer }),
+          ? noiseInitiator(a, {
+              kem: bunPq,
+              staticKey: DEVICE,
+              remoteStatic: DAEMON_PUB,
+              random: rng(),
+              timer,
+            })
+          : noiseResponder(a, {
+              kem: bunPq,
+              staticKey: DAEMON,
+              authorize: () => true,
+              random: rng(),
+              timer,
+            }),
       );
       await ticks();
       expect(p.state).toBe("pending");
@@ -855,7 +1039,7 @@ describe("handshake failures", () => {
   test("the caller closing raw during the handshake rejects `closed`", async () => {
     const [a] = pair();
     const ini = track(
-      noiseInitiator(a, { staticKey: DEVICE, remoteStatic: DAEMON_PUB, random: rng() }),
+      noiseInitiator(a, { kem: bunPq, staticKey: DEVICE, remoteStatic: DAEMON_PUB, random: rng() }),
     );
     a.close();
     await ticks();
@@ -868,6 +1052,7 @@ describe("handshake failures", () => {
       const raw = counted(a);
       const ini = track(
         noiseInitiator(raw.ch, {
+          kem: bunPq,
           staticKey: DEVICE,
           remoteStatic: DAEMON_PUB,
           random: random as (n: number) => Uint8Array,
@@ -877,6 +1062,7 @@ describe("handshake failures", () => {
       const rawB = counted(b);
       const res = track(
         noiseResponder(rawB.ch, {
+          kem: bunPq,
           staticKey: DAEMON,
           authorize: () => true,
           random: random as (n: number) => Uint8Array,
@@ -887,6 +1073,68 @@ describe("handshake failures", () => {
       expect(kindOf(res)).toBe("handshake-failed");
       expect(raw.sent()).toBe(0);
       expect(rawB.sent()).toBe(0);
+    }
+  });
+
+  test("each side draws exactly its ephemeral, and one short draw sends nothing", async () => {
+    const expected: [string, number[]][] = [
+      ["initiator", [32]],
+      ["responder", [32]],
+    ];
+    for (const [role, sizes] of expected) {
+      // A good run asks for exactly those lengths, in that order (per side).
+      const asked: number[][] = [[], []];
+      const record =
+        (side: number) =>
+        (n: number): Uint8Array => {
+          asked[side]?.push(n);
+          return new Uint8Array(n).fill(n);
+        };
+      const [a, b] = pair();
+      const [c, d] = await Promise.all([
+        noiseInitiator(a, {
+          kem: bunPq,
+          staticKey: DEVICE,
+          remoteStatic: DAEMON_PUB,
+          random: record(0),
+        }),
+        noiseResponder(b, {
+          kem: bunPq,
+          staticKey: DAEMON,
+          authorize: () => true,
+          random: record(1),
+        }),
+      ]);
+      c.close();
+      d.close();
+      expect(asked[role === "initiator" ? 0 : 1]).toEqual(sizes);
+
+      // A short draw stops that side before its first send.
+      for (const failAt of [0] as const) {
+        const [own] = pair();
+        const raw = counted(own);
+        let calls = 0;
+        const short = (n: number): Uint8Array => {
+          calls += 1;
+          return new Uint8Array(calls - 1 === failAt ? n - 1 : n).fill(7);
+        };
+        const failure = await (role === "initiator"
+          ? noiseInitiator(raw.ch, {
+              kem: bunPq,
+              staticKey: DEVICE,
+              remoteStatic: DAEMON_PUB,
+              random: short,
+            })
+          : noiseResponder(raw.ch, {
+              kem: bunPq,
+              staticKey: DAEMON,
+              authorize: () => true,
+              random: short,
+            })
+        ).catch((e: NoiseError) => e);
+        expect((failure as NoiseError).kind).toBe("handshake-failed");
+        expect(raw.sent()).toBe(0);
+      }
     }
   });
 });
@@ -1000,12 +1248,13 @@ describe("transport violations close, report, deliver nothing", () => {
     const cViol: NoiseError[] = [];
     const [c, d] = await Promise.all([
       noiseInitiator(raw.ch, {
+        kem: bunPq,
         staticKey: DEVICE,
         remoteStatic: DAEMON_PUB,
         random: rng(),
         onViolation: (e) => cViol.push(e),
       }),
-      noiseResponder(b, { staticKey: DAEMON, authorize: () => true, random: rng(60) }),
+      noiseResponder(b, { kem: bunPq, staticKey: DAEMON, authorize: () => true, random: rng(60) }),
     ]);
     const cIn = listen(c);
     listen(d);
@@ -1025,8 +1274,8 @@ describe("delivery before handlers", () => {
   test("frames and a close that arrive before the handlers are queued, then flushed in order", async () => {
     const [a, b] = pair();
     const [c, d] = await Promise.all([
-      noiseInitiator(a, { staticKey: DEVICE, remoteStatic: DAEMON_PUB, random: rng() }),
-      noiseResponder(b, { staticKey: DAEMON, authorize: () => true, random: rng(60) }),
+      noiseInitiator(a, { kem: bunPq, staticKey: DEVICE, remoteStatic: DAEMON_PUB, random: rng() }),
+      noiseResponder(b, { kem: bunPq, staticKey: DAEMON, authorize: () => true, random: rng(60) }),
     ]);
     c.send("1");
     c.send("2");
@@ -1044,8 +1293,8 @@ describe("delivery before handlers", () => {
   test("a local close stops delivery of the queued frames; the close is still delivered once", async () => {
     const [a, b] = pair();
     const [c, d] = await Promise.all([
-      noiseInitiator(a, { staticKey: DEVICE, remoteStatic: DAEMON_PUB, random: rng() }),
-      noiseResponder(b, { staticKey: DAEMON, authorize: () => true, random: rng(60) }),
+      noiseInitiator(a, { kem: bunPq, staticKey: DEVICE, remoteStatic: DAEMON_PUB, random: rng() }),
+      noiseResponder(b, { kem: bunPq, staticKey: DAEMON, authorize: () => true, random: rng(60) }),
     ]);
     c.send("a");
     c.send("b");
@@ -1064,8 +1313,8 @@ describe("delivery before handlers", () => {
   test("a local close inside the handler stops queued frames even when the peer closed first", async () => {
     const [a, b] = pair();
     const [c, d] = await Promise.all([
-      noiseInitiator(a, { staticKey: DEVICE, remoteStatic: DAEMON_PUB, random: rng() }),
-      noiseResponder(b, { staticKey: DAEMON, authorize: () => true, random: rng(60) }),
+      noiseInitiator(a, { kem: bunPq, staticKey: DEVICE, remoteStatic: DAEMON_PUB, random: rng() }),
+      noiseResponder(b, { kem: bunPq, staticKey: DAEMON, authorize: () => true, random: rng(60) }),
     ]);
     c.send("a");
     c.send("b");
@@ -1126,8 +1375,8 @@ describe("bytes over the secured channel (BF3 T3)", () => {
   test("bytes and text held before the handlers flush in arrival order", async () => {
     const [a, b] = pair();
     const [c, d] = await Promise.all([
-      noiseInitiator(a, { staticKey: DEVICE, remoteStatic: DAEMON_PUB, random: rng() }),
-      noiseResponder(b, { staticKey: DAEMON, authorize: () => true, random: rng(60) }),
+      noiseInitiator(a, { kem: bunPq, staticKey: DEVICE, remoteStatic: DAEMON_PUB, random: rng() }),
+      noiseResponder(b, { kem: bunPq, staticKey: DAEMON, authorize: () => true, random: rng(60) }),
     ]);
     const order: string[] = [];
     c.send("first");
@@ -1205,8 +1454,14 @@ describe("authorize's verdict carries the peer's cap (docs/feat/device-pairing.m
     const r = relayed();
     const dViol: NoiseError[] = [];
     const [c, d] = await Promise.all([
-      noiseInitiator(r.client, { staticKey: DEVICE, remoteStatic: DAEMON_PUB, random: rng() }),
+      noiseInitiator(r.client, {
+        kem: bunPq,
+        staticKey: DEVICE,
+        remoteStatic: DAEMON_PUB,
+        random: rng(),
+      }),
       noiseResponder(r.daemon, {
+        kem: bunPq,
         staticKey: DAEMON,
         authorize: () => verdict,
         random: rng(50),
@@ -1247,10 +1502,16 @@ describe("authorize's verdict carries the peer's cap (docs/feat/device-pairing.m
     ] as unknown as AuthorizeVerdict[]) {
       const r = relayed();
       const ini = track(
-        noiseInitiator(r.client, { staticKey: DEVICE, remoteStatic: DAEMON_PUB, random: rng() }),
+        noiseInitiator(r.client, {
+          kem: bunPq,
+          staticKey: DEVICE,
+          remoteStatic: DAEMON_PUB,
+          random: rng(),
+        }),
       );
       const res = track(
         noiseResponder(r.daemon, {
+          kem: bunPq,
           staticKey: DAEMON,
           authorize: () => bad,
           random: rng(51),
@@ -1291,6 +1552,7 @@ describe("a real WebSocket", () => {
             },
           };
           responder = noiseResponder(raw, {
+            kem: bunPq,
             staticKey: DAEMON,
             authorize: (k) => same(k, DEVICE_PUB),
             random: rng(60),
@@ -1324,6 +1586,7 @@ describe("a real WebSocket", () => {
         },
       };
       const c = await noiseInitiator(raw, {
+        kem: bunPq,
         staticKey: DEVICE,
         remoteStatic: DAEMON_PUB,
         random: rng(),
@@ -1347,5 +1610,328 @@ describe("a real WebSocket", () => {
     } finally {
       server.stop(true);
     }
+  });
+});
+
+/**
+ * A KEM backend a test owns: noble underneath (so it interoperates with
+ * anything else here), deterministic on fixed inputs, and able to HOLD an
+ * operation or make it fail — the only way to reach the windows the async seam
+ * opens (docs/feat/pq-native-computer.md, Failure modes).
+ */
+function fakeKem(
+  options: {
+    defer?: "keygen" | "encaps" | "decaps";
+    failsOn?: "keygen" | "encaps" | "decaps";
+  } = {},
+) {
+  const counts = { keygen: 0, encaps: 0, decaps: 0 };
+  let release: (() => void) | undefined;
+  const hold = (op: "keygen" | "encaps" | "decaps"): Promise<void> => {
+    if (options.defer !== op) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      release = resolve;
+    });
+  };
+  /** The opaque handle the seam hands out; the fake needs its seed to decapsulate. */
+  type FakeHandle = KemKeyHandle & { readonly secretKey: Uint8Array };
+  const kem = {
+    backend: "noble" as const,
+    async kemKeygen() {
+      counts.keygen += 1;
+      await hold("keygen");
+      if (options.failsOn === "keygen") throw new Error("native key generation failed");
+      const keys = kemKeygen(new Uint8Array(KEM_SEED_BYTES).fill(0xc1));
+      const dk: FakeHandle = { secretKey: keys.secretKey } as FakeHandle;
+      return { ek: keys.publicKey, dk };
+    },
+    async kemEncaps(ek: Uint8Array) {
+      counts.encaps += 1;
+      await hold("encaps");
+      if (options.failsOn === "encaps") {
+        throw new PqError("ek failed the FIPS 203 encapsulation-key check");
+      }
+      const sent = kemEncapsulate(ek, new Uint8Array(KEM_MESSAGE_BYTES).fill(0xc2));
+      return { ct: sent.cipherText, ss: sent.sharedSecret };
+    },
+    async kemDecaps(dk: KemKeyHandle, ct: Uint8Array) {
+      counts.decaps += 1;
+      await hold("decaps");
+      if (options.failsOn === "decaps") throw new Error("native decapsulation failed");
+      return kemDecapsulate(ct, (dk as FakeHandle).secretKey);
+    },
+  };
+  return {
+    kem,
+    counts,
+    /** Let a held operation finish (and settle the microtasks it wakes). */
+    release: async (): Promise<void> => {
+      const go = release;
+      release = undefined;
+      go?.();
+      await ticks();
+    },
+  };
+}
+
+describe("the injected KEM backend is the one that runs", () => {
+  test("a channel handshake counts keygen + decaps here and encaps there", async () => {
+    const client = fakeKem();
+    const daemon = fakeKem();
+    const [a, b] = pair();
+    const [c, d] = await Promise.all([
+      noiseInitiator(a, {
+        staticKey: DEVICE,
+        remoteStatic: DAEMON_PUB,
+        random: rng(),
+        kem: client.kem,
+      }),
+      noiseResponder(b, {
+        staticKey: DAEMON,
+        authorize: () => true,
+        random: rng(60),
+        kem: daemon.kem,
+      }),
+    ]);
+    // The initiator generates and decapsulates; the responder encapsulates.
+    expect(client.counts).toEqual({ keygen: 1, encaps: 0, decaps: 1 });
+    expect(daemon.counts).toEqual({ keygen: 0, encaps: 1, decaps: 0 });
+    const got: string[] = [];
+    d.setOnMessage((m) => got.push(m));
+    d.setOnBytes(() => {});
+    d.setOnClose(() => {});
+    c.send("both ends use their own backend");
+    await ticks();
+    expect(got).toEqual(["both ends use their own backend"]);
+  });
+
+  test("a frame while keygen is pending → handshake-failed, and message 1 is never sent", async () => {
+    const client = fakeKem({ defer: "keygen" });
+    const [a, b] = pair();
+    const raw = counted(a);
+    const ini = track(
+      noiseInitiator(raw.ch, {
+        staticKey: DEVICE,
+        remoteStatic: DAEMON_PUB,
+        random: rng(),
+        kem: client.kem,
+      }),
+    );
+    await ticks();
+    expect(raw.sent()).toBe(0);
+    // A well-formed version byte and message-2 length: only the pending step refuses it.
+    b.send(v3(new Uint8Array(IKHFS_MESSAGE_2_BYTES).fill(0x11)));
+    await ticks();
+    expect(kindOf(ini)).toBe("handshake-failed");
+    expect((ini.error as NoiseError).message).toContain("unexpected frame");
+    expect(raw.closed()).toBe(true);
+    // The op lands after the failure: it builds nothing and sends nothing.
+    await client.release();
+    expect(raw.sent()).toBe(0);
+  });
+
+  test("a close while keygen is pending → closed, then the resolved key sends nothing", async () => {
+    const client = fakeKem({ defer: "keygen" });
+    const [a, b] = pair();
+    const raw = counted(a);
+    const ini = track(
+      noiseInitiator(raw.ch, {
+        staticKey: DEVICE,
+        remoteStatic: DAEMON_PUB,
+        random: rng(),
+        kem: client.kem,
+      }),
+    );
+    await ticks();
+    b.close();
+    await ticks();
+    expect(kindOf(ini)).toBe("closed");
+    await client.release();
+    expect(raw.sent()).toBe(0);
+  });
+
+  test("a second frame while decaps is pending → handshake-failed, never queued", async () => {
+    const client = fakeKem({ defer: "decaps" });
+    const daemon = fakeKem();
+    const [a, b] = pair();
+    const raw = counted(a);
+    const ini = track(
+      noiseInitiator(raw.ch, {
+        staticKey: DEVICE,
+        remoteStatic: DAEMON_PUB,
+        random: rng(),
+        kem: client.kem,
+      }),
+    );
+    track(
+      noiseResponder(b, {
+        staticKey: DAEMON,
+        authorize: () => true,
+        random: rng(60),
+        kem: daemon.kem,
+      }),
+    );
+    // msg1 out, msg2 back: the initiator is now inside its decapsulation.
+    await ticks(4);
+    expect(raw.sent()).toBe(1);
+    b.send(v3(new Uint8Array(IKHFS_MESSAGE_2_BYTES).fill(0x22)));
+    await ticks();
+    expect(kindOf(ini)).toBe("handshake-failed");
+    // The confirmation is never emitted: the channel did not open.
+    await client.release();
+    expect(raw.sent()).toBe(1);
+  });
+
+  /** A responder held inside its encapsulation, message 1 read and the verdict given. */
+  async function heldInEncaps(verdict: boolean) {
+    const daemon = fakeKem({ defer: "encaps" });
+    const timer = fakeTimer();
+    const [a, b] = pair();
+    const rawB = counted(b);
+    const res = track(
+      noiseResponder(rawB.ch, {
+        staticKey: DAEMON,
+        authorize: () => verdict,
+        random: rng(60),
+        kem: daemon.kem,
+        timer,
+      }),
+    );
+    a.send(v3(handshakeMessage1()));
+    await ticks();
+    expect(daemon.counts.encaps).toBe(1);
+    expect(res.state).toBe("pending");
+    return { daemon, timer, a, rawB, res };
+  }
+
+  for (const verdict of [true, false]) {
+    const answer = verdict ? "allow" : "deny";
+    test(`a close while encaps is pending (${answer}) → closed, then message 2 is never sent`, async () => {
+      const held = await heldInEncaps(verdict);
+      held.a.close();
+      await ticks();
+      expect(kindOf(held.res)).toBe("closed");
+      await held.daemon.release();
+      expect(held.rawB.sent()).toBe(0);
+    });
+
+    test(`a timeout while encaps is pending (${answer}) → timeout, then message 2 is never sent`, async () => {
+      const held = await heldInEncaps(verdict);
+      held.timer.fire();
+      await ticks();
+      expect(kindOf(held.res)).toBe("timeout");
+      await held.daemon.release();
+      expect(held.rawB.sent()).toBe(0);
+    });
+  }
+
+  test("a frame while encaps is pending → handshake-failed, then message 2 is never sent", async () => {
+    const held = await heldInEncaps(true);
+    held.a.send(v3(handshakeMessage1()));
+    await ticks();
+    expect(kindOf(held.res)).toBe("handshake-failed");
+    expect((held.res.error as NoiseError).message).toContain("unexpected frame");
+    await held.daemon.release();
+    expect(held.rawB.sent()).toBe(0);
+  });
+
+  /** An initiator held inside its decapsulation: message 1 sent, message 2 read. */
+  async function heldInDecaps() {
+    const client = fakeKem({ defer: "decaps" });
+    const timer = fakeTimer();
+    const [a, b] = pair();
+    const raw = counted(a);
+    const ini = track(
+      noiseInitiator(raw.ch, {
+        staticKey: DEVICE,
+        remoteStatic: DAEMON_PUB,
+        random: rng(),
+        kem: client.kem,
+        timer,
+      }),
+    );
+    track(
+      noiseResponder(b, {
+        staticKey: DAEMON,
+        authorize: () => true,
+        random: rng(60),
+        kem: fakeKem().kem,
+        timer: fakeTimer(),
+      }),
+    );
+    await ticks();
+    expect(client.counts.decaps).toBe(1);
+    expect(ini.state).toBe("pending");
+    expect(raw.sent()).toBe(1);
+    return { client, timer, b, raw, ini };
+  }
+
+  test("a close while decaps is pending → closed, then the confirm is never sent", async () => {
+    const held = await heldInDecaps();
+    held.b.close();
+    await ticks();
+    expect(kindOf(held.ini)).toBe("closed");
+    await held.client.release();
+    expect(held.raw.sent()).toBe(1);
+  });
+
+  test("a timeout while decaps is pending → timeout, then the confirm is never sent", async () => {
+    const held = await heldInDecaps();
+    held.timer.fire();
+    await ticks();
+    expect(kindOf(held.ini)).toBe("timeout");
+    await held.client.release();
+    expect(held.raw.sent()).toBe(1);
+  });
+
+  test("a keygen rejection before message 1 is loud, sends nothing and is not a violation", async () => {
+    const client = fakeKem({ failsOn: "keygen" });
+    const [a] = pair();
+    const raw = counted(a);
+    const viol: NoiseError[] = [];
+    const ini = track(
+      noiseInitiator(raw.ch, {
+        staticKey: DEVICE,
+        remoteStatic: DAEMON_PUB,
+        random: rng(),
+        kem: client.kem,
+        onViolation: (e) => viol.push(e),
+      }),
+    );
+    await ticks();
+    expect(kindOf(ini)).toBe("handshake-failed");
+    expect((ini.error as NoiseError).message).toContain("ml-kem key generation failed");
+    expect(raw.sent()).toBe(0);
+    // Nothing was sent, so this is our own failure (`report: false`), not the peer's.
+    expect(viol).toEqual([]);
+  });
+
+  test("an encaps rejection after the verdict is reported: authorize first, then fail closed", async () => {
+    const daemon = fakeKem({ failsOn: "encaps" });
+    const [a, b] = pair();
+    const rawB = counted(b);
+    let authorized = 0;
+    const viol: NoiseError[] = [];
+    const res = track(
+      noiseResponder(rawB.ch, {
+        staticKey: DAEMON,
+        authorize: () => {
+          authorized += 1;
+          return true;
+        },
+        random: rng(60),
+        kem: daemon.kem,
+        onViolation: (e) => viol.push(e),
+      }),
+    );
+    // A well-formed message 1 for this device, built here (its own keygen is the test's).
+    a.send(v3(handshakeMessage1()));
+    await ticks();
+    expect(authorized).toBe(1);
+    expect(kindOf(res)).toBe("handshake-failed");
+    // The backend's own message is kept: it names the check, never key material.
+    expect((res.error as NoiseError).message).toContain("FIPS 203 encapsulation-key check");
+    expect(viol.map((e) => e.kind)).toEqual(["handshake-failed"]);
+    expect(rawB.sent()).toBe(0);
   });
 });

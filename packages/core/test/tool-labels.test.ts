@@ -4,7 +4,8 @@ import { toolLabel } from "../src/tool-labels.ts";
 describe("toolLabel", () => {
   test("maps every built-in tool name to its display label", () => {
     expect(toolLabel("shell")).toBe("Bash");
-    expect(toolLabel("shell_output")).toBe("BashOutput");
+    // docs/feat/job-rows-s3.md D6: a read is `Read output` on every surface.
+    expect(toolLabel("shell_output")).toBe("Read output");
     expect(toolLabel("shell_kill")).toBe("BashKill");
     expect(toolLabel("fs_read")).toBe("Read");
     expect(toolLabel("fs_write")).toBe("Write");

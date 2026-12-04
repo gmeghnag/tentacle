@@ -94,7 +94,7 @@ import {
   builtinDefaultOff,
   desktopDefaultOff,
 } from "@tentacle/core";
-import { AppsService } from "@tentacle/daemon";
+import { AppsService, loopbackAppsUrl } from "@tentacle/daemon";
 import { BackgroundJobs, HostExecution, killGroup, trackGroup, untrackGroup } from "@tentacle/exec";
 import { type ConnectMcpResult, connectMcpServers } from "@tentacle/mcp";
 import { HooksTrustParamsSchema } from "@tentacle/protocol";
@@ -130,6 +130,7 @@ import {
   createWorkloadShellTool,
   defaultHeicConverter,
   diagramTool,
+  followingPresent,
   presentTool,
   shellTool,
   subagentExtraTools,
@@ -143,6 +144,7 @@ import {
   createModelProviders,
   createModelSwitch,
   subagentModelResolver,
+  titleProvider,
   tunnelSubagentResolver,
 } from "./model-provider.ts";
 import { workflowApprovals } from "./workflow-approvals.ts";
@@ -729,6 +731,13 @@ export interface BuildAgentOptions {
    */
   readonly attachments?: AttachmentSource;
   /**
+   * Where the SAVE step reads a ref's bytes to write it as a file in the
+   * workspace (docs/fix/image-attachment-pod.md): set by the pod daemon's
+   * `--model-proxy` branch, where the laptop pushed a copy up and no source on
+   * the provider path exists. Never reaches a provider's request.
+   */
+  readonly attachmentFiles?: AttachmentSource;
+  /**
    * The session's artifact store (docs/feat/model-artifacts.md D2/D4): set ⇒
    * the agent is offered `present`, writing into it. Every SESSION-hosting
    * build passes `AgentContext.artifacts` (the worker, `serve`, both pod
@@ -861,8 +870,15 @@ export function appsServiceOf(
   config: TentacleConfig,
   log: (line: string) => void,
 ): AppsService | undefined {
+  // `TENTACLE_APPS_URL`: a loopback apps host, for a local test only.
+  const baseUrl = loopbackAppsUrl(process.env.TENTACLE_APPS_URL);
   return config.apps.enabled
-    ? new AppsService({ configDir: config.configDir, domain: config.apps.domain, log })
+    ? new AppsService({
+        configDir: config.configDir,
+        domain: config.apps.domain,
+        ...(baseUrl === undefined ? {} : { baseUrl }),
+        log,
+      })
     : undefined;
 }
 
@@ -1604,6 +1620,18 @@ export function buildAgent(config: TentacleConfig, options: BuildAgentOptions = 
       }),
     );
     tools.register(createAppUnpublishTool(options.apps));
+    // A new version of a published page keeps its app current (asking on the
+    // same ONE broker).
+    const present = tools.get(presentTool.name);
+    if (present) {
+      tools.replace(
+        presentTool.name,
+        followingPresent(present, {
+          link: options.apps,
+          ask: (req, opts) => permissions.request(req, opts),
+        }),
+      );
+    }
   }
   // Container previews (docs/feat/container-apps-devices.md): only with the
   // host's link — a `serve` with `previews.enabled`. Never a child agent
@@ -1635,6 +1663,8 @@ export function buildAgent(config: TentacleConfig, options: BuildAgentOptions = 
     agentJobs,
     // The session's bytes, where this side holds them (docs/feat/attachments-prompt.md D4).
     ...(options.attachments ? { attachments: options.attachments } : {}),
+    // The save step's source where the provider has none (a `--model-proxy` pod).
+    ...(options.attachmentFiles ? { attachmentFiles: options.attachmentFiles } : {}),
     ...(options.artifacts ? { artifacts: options.artifacts } : {}),
     ...(toolImages !== undefined ? { toolImages } : {}),
     // The per-provider image cost of the loop's own counter (docs/feat/image-view.md D7).
@@ -1697,15 +1727,15 @@ export function buildAgent(config: TentacleConfig, options: BuildAgentOptions = 
   }
   const agent = new Agent(agentConfig);
   // Names the session after its first exchange (docs/feat/session-titles.md),
-  // only with `model.autoTitle` (opt-in; off → no title model, no call):
-  // `model.titleModel` on the same endpoint, else the main model. Over the pod
-  // model tunnel the title tunnel answers — the laptop picks its model.
+  // ON by default (`model.autoTitle`; docs/feat/auto-title-default.md — off →
+  // no title model, no call): `model.titleModel` on the same endpoint, else
+  // the main model. Over the pod model tunnel the title tunnel answers — the
+  // laptop picks its model.
   const titleModel = config.autoTitle
     ? (options.titleModelOverride ??
       options.modelOverride ??
-      (config.titleModel !== undefined
-        ? configuredModelProvider(config, config.titleModel, options.createProvider)
-        : model))
+      titleProvider(config, entryProviders, options.createProvider) ??
+      model)
     : undefined;
   return {
     agent,
@@ -1732,6 +1762,17 @@ export async function connectConfiguredMcp(
   tools: ToolRegistry,
 ): Promise<ConnectMcpResult> {
   const result = await connectMcpServers(config.mcpServers);
+  registerMcpTools(result, tools);
+  return result;
+}
+
+/**
+ * The registering half of `connectConfiguredMcp`: put an already-connected
+ * set of MCP tools into `tools`. A caller that builds its agent AFTER the
+ * connection (the one-shot's in-process session host, which builds per
+ * session) registers on each build.
+ */
+export function registerMcpTools(result: ConnectMcpResult, tools: ToolRegistry): void {
   for (const tool of result.tools) {
     try {
       tools.register(tool);
@@ -1739,5 +1780,4 @@ export async function connectConfiguredMcp(
       // A name clash with a built-in/other server: skip the duplicate.
     }
   }
-  return result;
 }

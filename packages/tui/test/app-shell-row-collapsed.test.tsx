@@ -78,7 +78,7 @@ describe("a described shell call in the App (docs/fix/tui-shell-row-collapsed)",
     expect(frame[head + 1]).toBe(`⎿ $ ${COMMAND}  exit=1`);
     // The output is nowhere in the frame until ctrl+o.
     expect(frame.join("\n")).not.toContain("1 fail");
-    const inputY = frame.findIndex((r) => r.includes("❯"));
+    const inputY = frame.findLastIndex((r) => r.includes("❯"));
     expect(inputY).toBeGreaterThan(head);
 
     // ctrl+o opens the block: the output appears at col 2, the input row does
@@ -91,7 +91,7 @@ describe("a described shell call in the App (docs/fix/tui-shell-row-collapsed)",
     expect(open[openHead]).toBe(`● ${SENTENCE} 3.4s`);
     expect(open[openHead + 1]).toBe(`⎿ $ ${COMMAND}  exit=1`);
     expect(open[openHead + 2]).toBe("  1 fail · 23 pass");
-    expect(open.findIndex((r) => r.includes("❯"))).toBe(inputY);
+    expect(open.findLastIndex((r) => r.includes("❯"))).toBe(inputY);
     app.unmount();
   });
 

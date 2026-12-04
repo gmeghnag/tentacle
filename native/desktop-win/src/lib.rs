@@ -11,6 +11,8 @@
 // `{code, message}` refusal). `windows.rs` is declared as module `win`, because
 // a module named `windows` would shadow the `windows` crate that UIA and WIC
 // come from.
+pub mod group;
+pub mod icon;
 pub mod keys;
 pub mod latch;
 pub mod probe_verdict;
@@ -23,6 +25,8 @@ pub mod actions;
 pub mod controls;
 #[cfg(windows)]
 pub mod fail;
+#[cfg(windows)]
+pub mod group_os;
 #[cfg(windows)]
 pub mod input;
 #[cfg(windows)]

@@ -28,6 +28,7 @@ import {
   type PermissionRequestOptions,
   type PermissionResponse,
   type StreamEvent,
+  noticePlainText,
 } from "@tentacle/core";
 import { Connection, LogSessionStore, SessionHost } from "@tentacle/daemon";
 import type { EngineEndpoint } from "@tentacle/docker";
@@ -378,6 +379,13 @@ function rig(
     failWorker?: boolean;
     /** `network:` in the config the hop is handed (feat/run-network). */
     network?: string;
+    /**
+     * The mount gate's path vocabulary (`hop-targets.ts`'s `platform`). A row whose
+     * cwd is a POSIX literal (`/etc`) pins it: on win32 the gate rightly refuses a
+     * source with no drive letter ("not a path on a local drive letter"), which is
+     * a different property, pinned by `workspace-mount.test.ts`'s own rows.
+     */
+    platform?: string;
   } = {},
 ) {
   const host = fakeHost(log);
@@ -399,8 +407,9 @@ function rig(
     config: config(opts.cwd ?? dir, opts.network === undefined ? {} : { network: opts.network }),
     shared: pair,
     status: (line) => statuses.push(line),
-    notify: (text) => notices.push(text),
+    notify: (text) => notices.push(noticePlainText(text)),
     ...(opts.mount === false ? { mount: false } : {}),
+    ...(opts.platform === undefined ? {} : { platform: opts.platform }),
     ...(opts.failWorker
       ? {
           spawnWorker: (): Worker => {
@@ -552,7 +561,7 @@ describe("H4 the mount gate inside Ink (D6)", () => {
     // Mutation: skip the gate → `requests` is empty and a container is created.
     // A SYSTEM cwd (`/etc`) is the `danger` that makes the gate ask.
     const log: FakeHostLog = { calls: [] };
-    const r = rig(log, { cwd: "/etc" });
+    const r = rig(log, { cwd: "/etc", platform: "linux" });
     r.pair.broker.answer = "no";
     const built = await r.build({ target: "container", keep: true }, "uid-1");
     expect(built.kind).toBe("failed");
@@ -570,7 +579,7 @@ describe("H4 the mount gate inside Ink (D6)", () => {
 
   test("Yes builds it — the SAME broker instance the runtime was given", async () => {
     const log: FakeHostLog = { calls: [] };
-    const r = rig(log, { cwd: "/etc" });
+    const r = rig(log, { cwd: "/etc", platform: "linux" });
     const built = await r.build({ target: "container", keep: true }, "uid-1");
     if (built.kind !== "built") {
       throw new Error(`expected a build, got ${built.notice}`);
@@ -587,7 +596,7 @@ describe("H4 the mount gate inside Ink (D6)", () => {
     // this gate's warning (`hopPromptFacts` → `gate`), so the owner's Yes answered
     // it. Without `gateAnswered` the owner sees the SAME warning twice.
     const log: FakeHostLog = { calls: [] };
-    const r = rig(log, { cwd: "/etc" });
+    const r = rig(log, { cwd: "/etc", platform: "linux" });
     const built = await r.build({ target: "container", keep: true }, "uid-1", {
       gateAnswered: true,
     });
@@ -613,10 +622,12 @@ describe("H5 review round 2, finding 1: the PRODUCTION build carries `gateAnswer
    */
   test("a build made through `hopBuilder` does not re-ask a gate the owner answered", async () => {
     const log: FakeHostLog = { calls: [] };
-    const r = rig(log, { cwd: "/etc" });
+    const r = rig(log, { cwd: "/etc", platform: "linux" });
     // The facade's own `build` signature, over the same deps `rig` uses.
     const build = hopBuilder({
       config: config("/etc"),
+      // The `/etc` danger is a POSIX spelling: pin the mount gate's vocabulary.
+      platform: "linux",
       status: () => {},
       notify: () => {},
       host: (): HopEngineHost => ({
@@ -645,9 +656,11 @@ describe("H5 review round 2, finding 1: the PRODUCTION build carries `gateAnswer
     // `hopBuilder` → this row fails (no request reaches the broker) and the
     // owner never confirms the mount.
     const log: FakeHostLog = { calls: [] };
-    const r = rig(log, { cwd: "/etc" });
+    const r = rig(log, { cwd: "/etc", platform: "linux" });
     const build = hopBuilder({
       config: config("/etc"),
+      // The `/etc` danger is a POSIX spelling: pin the mount gate's vocabulary.
+      platform: "linux",
       status: () => {},
       notify: () => {},
       host: (): HopEngineHost => ({
@@ -1484,6 +1497,82 @@ describe("slice 2: a hop paints ONE live line, never a phase per notice", () => 
   });
 });
 
+describe("feat/tui-detach T3: a detach's daemon start is asked for LOCAL-ONLY", () => {
+  test("a `detach:true` spec passes `relay:false`; a plain `/remote-control` passes `relay:true`", async () => {
+    // Mutation: `relay: true` unconditionally in `daemonTarget` → a `/detach`
+    // starts a daemon reachable from a phone, which the owner did not ask for.
+    const asked: Array<boolean | undefined> = [];
+    const build = createHopTargets({
+      config: config(dir),
+      shared: sharedPair(),
+      status: () => {},
+      notify: () => {},
+      host: () => {
+        throw new Error("no engine in this rig");
+      },
+      daemonRecords: async () => [],
+      ensureDaemon: async (input) => {
+        asked.push(input.relay);
+        return {
+          kind: "started",
+          pick: {
+            kind: "found",
+            record: {
+              pid: 4100,
+              host: "127.0.0.1",
+              port: 4100,
+              tls: false,
+              cwd: dir,
+              startedAt: 1_000,
+            },
+            url: "ws://127.0.0.1:4100",
+          },
+          pid: 4100,
+          logPath: "/cfg/daemon/project/daemon.log",
+        };
+      },
+      dialDaemon: () => async () => {
+        throw new Error("gone");
+      },
+    });
+    await build({ target: "daemon", keep: true, detach: true }, "uid-1");
+    await build({ target: "daemon", keep: true }, "uid-1");
+    expect(asked).toEqual([false, true]);
+  });
+
+  test("an already-running daemon is REUSED as it is: `ensureDaemon` is never called", async () => {
+    // The owner's Decision 3: a daemon already up keeps its own relay choice, so
+    // a detach against it starts nothing and changes nothing.
+    // Mutation: calling `ensureDaemon` even when a record is found → the reuse
+    // rule silently becomes "start a second daemon".
+    let started = 0;
+    const build = createHopTargets({
+      config: config(dir),
+      shared: sharedPair(),
+      status: () => {},
+      notify: () => {},
+      host: () => {
+        throw new Error("no engine in this rig");
+      },
+      daemonRecords: async () => [
+        // THIS process: `pickDaemon` only dials a LIVE daemon (a stale record is
+        // not reused).
+        { pid: process.pid, host: "127.0.0.1", port: 4200, tls: false, cwd: dir, startedAt: 1_000 },
+      ],
+      ensureDaemon: async () => {
+        started += 1;
+        return { kind: "failed", notice: "not moved: no" };
+      },
+      dialDaemon: () => async () => {
+        throw new Error("gone");
+      },
+    });
+    const built = await build({ target: "daemon", keep: true, detach: true }, "uid-1");
+    expect(started).toBe(0);
+    expect(built.kind).toBe("failed");
+  });
+});
+
 describe("H6 the D7(a) seam is wired in production, not only in this rig", () => {
   test("grep-guard: `main` passes `detachedRun` to `hopBuilder`, from the extracted module", async () => {
     // A factory check nobody passes is dead code, and `hopBuilder`'s deps are
@@ -1559,7 +1648,7 @@ describe("RA4 a hop with no daemon for the folder starts one, then dials it", ()
       config: config(dir),
       shared: sharedPair(),
       status: statuses.push.bind(statuses),
-      notify: (text) => notices.push(text),
+      notify: (text) => notices.push(noticePlainText(text)),
       host: () => {
         throw new Error("no engine in this rig");
       },
@@ -1590,7 +1679,7 @@ describe("RA4 a hop with no daemon for the folder starts one, then dials it", ()
       "moving to the daemon — dialling it",
     ]);
     expect(notices).toEqual([
-      "started the daemon (pid 4100, port 4100 · log /cfg/daemon/project/daemon.log) — it keeps running after you quit",
+      "Background service started — pid 4100 · port 4100 · log /cfg/daemon/project/daemon.log · it keeps running after you quit",
     ]);
     // The fake never answers the dial, so the hop is still one honest refusal.
     expect(built.kind).toBe("failed");
@@ -1604,7 +1693,7 @@ describe("RA4 a hop with no daemon for the folder starts one, then dials it", ()
       config: config(dir),
       shared: sharedPair(),
       status: () => {},
-      notify: (text) => notices.push(text),
+      notify: (text) => notices.push(noticePlainText(text)),
       host: () => {
         throw new Error("no engine in this rig");
       },
@@ -1633,7 +1722,11 @@ describe("RA4 a hop with no daemon for the folder starts one, then dials it", ()
     // purpose: TypeScript cannot see the omission (the H6 pattern).
     const main = await Bun.file(`${import.meta.dir}/../src/main.ts`).text();
     expect(main).toContain('import { ensureDaemon } from "./serve-start.ts";');
-    expect(main).toContain("ensureDaemon: (input) => ensureDaemon(input),");
+    // feat/tui-detach D2/D6: the wrapper records the relay a START we asked for
+    // got (`--no-relay` for a detach), which the exit line then reports.
+    expect(main).toContain("ensureDaemon: async (input) => {");
+    expect(main).toContain("const started = await ensureDaemon(input);");
+    expect(main).toContain("daemonRelays = input.relay !== false;");
     // Non-vacuity: the facade the seam is passed to is still built here.
     expect(main).toContain("build: hopBuilder(hopDeps)");
     expect(main).toContain('const hopDeps: Omit<HopTargetDeps, "shared"> = {');

@@ -24,6 +24,7 @@ import { sectionNotes } from "../band-notes.ts";
 import {
   type InfoRow,
   type InfoSection,
+  type RowAppAsk,
   type RowSwitch,
   type SectionId,
   type SessionInfoView,
@@ -58,6 +59,10 @@ export interface SessionInfoSheetProps {
   readonly onCopyApp?: ((url: string) => void) | undefined;
   /** Take a published app offline: the row's app id. */
   readonly onStopApp?: ((app: string) => void) | undefined;
+  /** An offline app's Republish or Remove: the host asks first, then sends. */
+  readonly onAskApp?: ((ask: RowAppAsk) => void) | undefined;
+  /** Stop keeping an app updated: the row's app id. */
+  readonly onStopAppSync?: ((app: string) => void) | undefined;
   /** Pull-to-refresh and a Retry row. */
   readonly onRefresh: () => void;
   readonly onRetry: (section: InfoSection["id"]) => void;
@@ -115,6 +120,8 @@ function SectionBody({
   onDeleteSchedule,
   onCopyApp,
   onStopApp,
+  onAskApp,
+  onStopAppSync,
   onOpenArtifacts,
   onOpenBrowser,
 }: {
@@ -122,6 +129,8 @@ function SectionBody({
   readonly section: InfoSection;
   readonly onCopyApp?: SessionInfoSheetProps["onCopyApp"];
   readonly onStopApp?: SessionInfoSheetProps["onStopApp"];
+  readonly onAskApp?: SessionInfoSheetProps["onAskApp"];
+  readonly onStopAppSync?: SessionInfoSheetProps["onStopAppSync"];
   readonly expanded: string | null;
   readonly onExpand: (id: string | null) => void;
   readonly onRetry: (section: InfoSection["id"]) => void;
@@ -165,6 +174,8 @@ function SectionBody({
           onDeleteSchedule={onDeleteSchedule}
           onCopyApp={onCopyApp}
           onStopApp={onStopApp}
+          onAskApp={onAskApp}
+          onStopAppSync={onStopAppSync}
           onOpenArtifacts={onOpenArtifacts}
           onOpenBrowser={onOpenBrowser}
           expanded={expanded === `${section.id}:${rowIdentity(row)}`}
@@ -196,6 +207,8 @@ function InfoRowView({
   onDeleteSchedule,
   onCopyApp,
   onStopApp,
+  onAskApp,
+  onStopAppSync,
   onOpenArtifacts,
   onOpenBrowser,
 }: {
@@ -203,6 +216,8 @@ function InfoRowView({
   readonly row: InfoRow;
   readonly onCopyApp?: SessionInfoSheetProps["onCopyApp"];
   readonly onStopApp?: SessionInfoSheetProps["onStopApp"];
+  readonly onAskApp?: SessionInfoSheetProps["onAskApp"];
+  readonly onStopAppSync?: SessionInfoSheetProps["onStopAppSync"];
   readonly first: boolean;
   readonly sectionId: InfoSection["id"];
   readonly expanded: boolean;
@@ -245,6 +260,9 @@ function InfoRowView({
   // trailing control is its Delete instead (cron-tool S6): a wake has no on/off.
   const app = row.app;
   const stop = app?.stop;
+  const republish = app?.republish;
+  const removal = app?.remove;
+  const unsync = app?.unsync;
   const trailing =
     app !== undefined ? (
       <View style={styles.switchTrail}>
@@ -257,6 +275,39 @@ function InfoRowView({
         >
           <Text style={[typography.subhead, { color: palette.sec }]}>Copy</Text>
         </Pressable>
+        {unsync === undefined ? null : (
+          <Pressable
+            testID={`session-info-${sectionId}-${rowIdentity(row)}-unsync`}
+            accessibilityRole="button"
+            accessibilityLabel={app.unsyncLabel}
+            onPress={() => onStopAppSync?.(unsync)}
+            style={styles.delete}
+          >
+            <Text style={[typography.subhead, { color: palette.sec }]}>Stop syncing</Text>
+          </Pressable>
+        )}
+        {republish === undefined ? null : (
+          <Pressable
+            testID={`session-info-${sectionId}-${rowIdentity(row)}-republish`}
+            accessibilityRole="button"
+            accessibilityLabel={republish.label}
+            onPress={() => onAskApp?.(republish)}
+            style={styles.delete}
+          >
+            <Text style={[typography.subhead, { color: palette.sec }]}>Republish</Text>
+          </Pressable>
+        )}
+        {removal === undefined ? null : (
+          <Pressable
+            testID={`session-info-${sectionId}-${rowIdentity(row)}-remove`}
+            accessibilityRole="button"
+            accessibilityLabel={removal.label}
+            onPress={() => onAskApp?.(removal)}
+            style={styles.delete}
+          >
+            <Text style={[typography.subhead, { color: palette.red }]}>Remove</Text>
+          </Pressable>
+        )}
         {stop === undefined ? null : (
           <Pressable
             testID={`session-info-${sectionId}-${rowIdentity(row)}-stop`}
@@ -349,12 +400,16 @@ function Section({
   onDeleteSchedule,
   onCopyApp,
   onStopApp,
+  onAskApp,
+  onStopAppSync,
   onOpenArtifacts,
   onOpenBrowser,
   lastRow,
 }: {
   readonly onCopyApp?: SessionInfoSheetProps["onCopyApp"];
   readonly onStopApp?: SessionInfoSheetProps["onStopApp"];
+  readonly onAskApp?: SessionInfoSheetProps["onAskApp"];
+  readonly onStopAppSync?: SessionInfoSheetProps["onStopAppSync"];
   readonly palette: Palette;
   readonly section: InfoSection;
   readonly expanded: string | null;
@@ -399,6 +454,8 @@ function Section({
           onDeleteSchedule={onDeleteSchedule}
           onCopyApp={onCopyApp}
           onStopApp={onStopApp}
+          onAskApp={onAskApp}
+          onStopAppSync={onStopAppSync}
           onOpenArtifacts={onOpenArtifacts}
           onOpenBrowser={onOpenBrowser}
         />
@@ -418,6 +475,8 @@ export function SessionInfoSheet({
   onDeleteSchedule,
   onCopyApp,
   onStopApp,
+  onAskApp,
+  onStopAppSync,
   onRefresh,
   onRetry,
   onOpenArtifacts,
@@ -475,6 +534,8 @@ export function SessionInfoSheet({
             onDeleteSchedule={onDeleteSchedule}
             onCopyApp={onCopyApp}
             onStopApp={onStopApp}
+            onAskApp={onAskApp}
+            onStopAppSync={onStopAppSync}
             onOpenArtifacts={onOpenArtifacts}
             onOpenBrowser={onOpenBrowser}
             {...(section.id === "session" && view.autoAccept === true

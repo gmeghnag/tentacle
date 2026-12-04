@@ -1,6 +1,6 @@
 ---
 name: tentacle
-description: Use when the user asks how to use tentacle - its commands (run, attach, daemon, connect, pair, config), TUI slash commands, settings, resuming or detaching, remote access, or registering it in Claude Code over MCP.
+description: Use when the user asks how to use tentacle - its commands (run, attach, daemon, pair, config), TUI slash commands, settings, resuming or detaching, remote access, or registering it in Claude Code over MCP.
 ---
 # tentacle
 
@@ -21,24 +21,24 @@ the commands below; do not guess flags.
 ## Commands
 
 <!-- generated:cli-commands -->
-- `tentacle connect ws(s)://host:port [--token T|--token-command CMD] [--ca-cert PEM|--insecure-skip-tls-verify] [--resume [id]|--continue] | connect <name> [--resume [id]|--continue] | connect --pair <line|-> | connect --forget <name>`
 - `tentacle daemon [--host H] [--port P] [--token T|--token-command CMD] [--model <id>] [--profile <name>] [--path <dir>] [--pair] [--resume [uid]|--continue] [...] (see tentacle --help)`
 - `tentacle daemon stop [--path <dir>] [-y|--yes]`
 - `tentacle run --image <ref> [--engine kubernetes|docker|podman] [--network <name|none>] [-n|--namespace <ns>] [--context <ctx>] [--insecure-docker-tcp] [--no-mount] [--confirm-mount] [--rm[=true|false]] [--bin-dir <dir>] [--resume [uid]|--continue] [--model <id>] [--profile <name>] [--name <n>] [-d|--detach] [--auto-accept[=true|false]] [--prompt <text|->] ["<prompt>"]`
-- `tentacle attach <name> [--engine kubernetes|docker|podman] [-n|--namespace <ns>] [-c|--container <c>] [--context <ctx>] [--insecure-docker-tcp] [--bin-dir <dir>] [--resume [uid]|--continue] [--model <id>] [--profile <name>]`
-- `tentacle ps [--sessions|--daemons|--workloads] [-q|--quiet] [-v|--verbose] [--engine kubernetes|docker|podman] [-a|--all] (--engine/--all need --workloads)`
+- `tentacle attach [<url|folder|name|id>] [--resume [uid]|--continue] [--token T|--token-command CMD|--ca-cert PEM|--insecure-skip-tls-verify] [--engine kubernetes|docker|podman] [-n|--namespace <ns>] [-c|--container <c>] [--context <ctx>] [--insecure-docker-tcp] [--bin-dir <dir>] [--model <id>] [--profile <name>]`
+- `tentacle ps [--sessions|--daemons|--workloads] [-o|--output wide] [-q|--quiet] [-v|--verbose] [--engine kubernetes|docker|podman] [-a|--all] (--engine/--all need --workloads)`
 - `tentacle rm [--engine kubernetes|docker|podman] [-f|--force] <name>...`
 - `tentacle --plain [--model <id>] [--profile <name>]`
 - `tentacle hooks trust --list | --revoke <folder>`
 - `tentacle package install <path|git-url>[#ref] | list | remove <name> | update [<name>]`
 - `tentacle explain [key] [--all] [--json]`
-- `tentacle config set <key> <value> | <key>=<value> | unset <key> | get <key> | list [--set] | path [--profile <name>] [--json] [--yes]`
+- `tentacle config set <key> <value> | <key>=<value> | unset <key> | get <key> | list [--set] | path | migrate [--profile <name>] [--json] [--yes]`
 - `tentacle update [--check] [--version vX.Y.Z]`
-- `tentacle pair [--project <dir>] [--address ws(s)://host:port/e2e]... [--name <name>]`
+- `tentacle pair ['<tentacle://pair?…>'|-] [--project <dir>] [--address ws(s)://host:port/e2e]... [--name <name>] | pair --forget <name>`
 - `tentacle devices | revoke <name|id-prefix> [--project <dir> | --all-projects] | reset [--yes]`
-- `tentacle voice setup [--yes] | status`
-- `tentacle desktop setup | status`
-- `tentacle browser install | status | uninstall`
+- `tentacle voice setup [--yes] | status | remove [--yes]`
+- `tentacle desktop setup [--yes] | status | remove [--yes]`
+- `tentacle browser setup [--yes] | status | remove [--yes]`
+- `tentacle status`
 - `tentacle logs [<uid>|<run-name>] [--tail N] [--only ask,error,tool] [--json] [--summary] [--usage] [-f|--follow] [--connect ws(s)://host:port [--token T] [--ca-cert FILE|--insecure-skip-tls-verify]]`
 - `tentacle [-i] [--resume [uid]|--continue] [--model <id>] [--profile <name>] [--path <dir>] [--remote-control] [--pair]`
 <!-- /generated:cli-commands -->
@@ -54,13 +54,16 @@ that starts with one as `tentacle -- <prompt>`.
 - `/compact`: summarise the conversation to free up context
 - `/rename`: rename this session (the title every device shows)
 - `/sessions`: list this daemon's sessions and switch (/sessions <id>: switch to it)
-- `/close`: end this session and quit
+- `/close`: no longer exists — /quit ends the session and leaves
+- `/exit`: no longer exists — /quit ends the session and leaves
 - `/model`: show or switch the model (/model <name>, /model default)
 - `/move`: move this session to a container, or back to local
-- `/remote-control`: let your phones follow and drive this session (off · cancel)
+- `/remote-control`: let your phones follow and drive this session (off)
+- `/detach`: leave this session behind, without ending it (cancel)
 - `/pair`: pair a phone with this project (scan the code, compare, y)
 - `/retry`: re-send the last prompt
-- `/attach`: attach an image (or drag its file into the terminal)
+- `/attachment`: attach a file (image, PDF) to your next message
+- `/attach`: no longer exists — /attachment attaches a file to your next message
 - `/copy`: copy the last assistant reply to the clipboard
 - `/save`: save the transcript to a Markdown file
 - `/tokens`: show token usage for the session
@@ -76,23 +79,26 @@ that starts with one as `tentacle -- <prompt>`.
 - `/workflow`: the workflow run in this session — run, stop, resume, re-run a step
 - `/agents`: background sub-agents and jobs: select, open, stop (ctrl+t)
 - `/settings`: the session's settings vs this terminal's (/settings sync to use yours)
-- `/exit`: quit (also /quit)
-- `/quit`: same as `/exit`
+- `/quit`: end this session and quit
 - `/schedules`: same as `/schedule`
 - `/workflows`: same as `/workflow`
 <!-- /generated:slash-commands -->
 
-A skill of the user can also be run as `/<skill-name>`.
+A user skill also runs as `/<skill-name>`.
 
 ## Settings
 
-`tentacle explain` explains a key; `tentacle config list --set` lists what is
-set; `tentacle config set <key> <value>` writes one; `tentacle config path`
-shows the file. `--profile <name>` selects a named profile. The top-level keys:
+`tentacle config list --set` lists what is set; `config set <key> <value>` writes
+one; `config path` shows the file. `--profile <name>` selects a profile. The
+top-level keys:
 
 <!-- generated:config-sections -->
-- `model`: The model endpoint: provider, URL, model id, key and token budget.
+- `model`: The run's model: an alias (`"sonnet"`) or the old settings object.
+- `autoTitle`: Ask a model to name each session after its first exchange.
+- `titleModel`: The alias of the model that writes those titles, e.g. a cheaper one.
+- `imageDetail`: The detail image_view sends a PDF's picture at: auto, low or high.
 - `models`: Named models for sub-agents: each has the keys of `model`; unset keys come from `model`.
+- `providers`: The servers tentacle may use, by name: one URL and one key each, written once.
 - `hooks`: Shell commands run on agent events, with a JSON input on stdin.
 - `systemPromptFile`: The system prompt file: relative to the config dir, or absolute.
 - `systemPromptEnvironment`: State the working directory and platform at the end of the system prompt.
@@ -131,8 +137,6 @@ shows the file. `--profile <name>` selects a named profile. The top-level keys:
 - `$schema`: A JSON-schema pointer for editor completion; accepted and ignored.
 <!-- /generated:config-sections -->
 
-Use `tentacle explain <key>` for the rest.
-
 ## How to
 
 ### Work in a pod or container, leave, come back
@@ -170,17 +174,18 @@ A tool that needs permission waits for the user unless `--auto-accept` is set.
 
 ```sh
 tentacle daemon --host 127.0.0.1 --port 4000     # on the host
-tentacle connect ws://<host>:4000               # from the other machine
+tentacle attach ws://<host>:4000               # from the other machine
 ```
 
-A non-loopback `--host` needs a token (`--token-command <cmd>`). Quitting
-`connect` detaches: the session keeps running on the host.
+A non-loopback `--host` needs a token (`--token-command <cmd>`). A typed `/quit`
+ends the session; closing the window only detaches it, so the session keeps
+running on the host.
 
 ### Reach a daemon with no open port (the mobile relay)
 
 On the host run `tentacle pair`. On the other machine run
-`tentacle connect --pair '<tentacle://pair?...>'` once, answer `y` on the host
-after comparing the code, then `tentacle connect <name>`. A phone pairs with the
+`tentacle pair '<tentacle://pair?...>'` once, answer `y` on the host
+after comparing the code, then `tentacle attach <name>`. A phone pairs with the
 same `tentacle pair` line. `tentacle devices` lists paired devices and
 `tentacle devices revoke <name>` removes one.
 
@@ -198,8 +203,3 @@ claude mcp add --transport http tentacle http://127.0.0.1:4000/mcp --header "Aut
 `tentacle-a2a` skill; for workflows use `tentacle-workflows` (if they are off,
 the user turns one on with `/skills`, or for good with
 `tentacle config set skills.builtin.<name> true`).
-
-### Update
-
-`tentacle update --check` says whether a newer version exists;
-`tentacle update` installs it.

@@ -205,7 +205,7 @@ describe("browserPageView", () => {
     expect(link("extension_missing", true)).toBe(
       "✕ extension missing · managed by your organization",
     );
-    expect(link("not_installed")).toBe("✕ not installed — run tentacle browser install");
+    expect(link("not_installed")).toBe("✕ not installed — run tentacle browser setup");
   });
 
   test("no read (an error, an older daemon): link unknown, tabs unknown, never 'No tabs'", () => {

@@ -109,7 +109,7 @@ here). Scratch = a copy of `apps/mobile` plus a `node_modules` symlink to the
 worktree's, never the repo tree:
 
 ```sh
-S=/Users/gmeghnag/tentacle/.tentacle/tmp/ios-build-pushcore/scratch/apps/mobile
+S=<repo>/.tentacle/tmp/ios-build-pushcore/scratch/apps/mobile
 cd "$S" && ln -sfn <worktree>/apps/mobile/node_modules node_modules
 CI=1 node node_modules/expo/bin/cli prebuild -p ios --no-install --clean
 # RED: current branch, nothing added

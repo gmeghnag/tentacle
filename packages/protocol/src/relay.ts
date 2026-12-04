@@ -76,7 +76,7 @@ export const RELAY_CLOSE_UNREGISTERED = 4404;
  *
  * `maxFrameChars` is 96 Ki — characters for a text frame, BYTES for a binary one
  * (Bun's `maxPayloadLength` counts the payload either way) — above both the raw
- * Noise message of E2E v2 (≤ 65 535 B, +1 version byte in the handshake) and a
+ * Noise message of E2E v3 (≤ 65 535 B, +1 version byte in the handshake) and a
  * legacy v1 `t1:` text frame (≤ ~87.4 Ki chars), so a legitimate frame is never
  * cut (R0(a) proved an 87 KiB frame splices intact; docs/feat/noise-binary-carrier.md).
  *
@@ -101,10 +101,11 @@ export const RELAY_CONTROL_LIMITS = {
   maxFrameChars: 96 * 1024,
   /** The daemon's own inbound guard per leg (see the doc comment above). */
   maxInboundChars: 176 * 1024,
-  /** Phone frames buffered before `accept` (text by characters, binary by bytes), so a Noise message 1 (97 B) never waits. */
+  /** Phone frames buffered before `accept` (text by characters, binary by bytes), so a Noise message 1 (1297 B) never waits. */
   preAcceptBytes: 64 * 1024,
-  /** Per-leg backpressure ceiling, the `serve` policy (`closeOnBackpressureLimit`). */
-  backpressureBytes: 16 * 1024 * 1024,
+  // The per-leg outbound ceiling is NOT here: it is a relay policy
+  // (`RELAY_LIMITS.legBufferBytes`, apps/relay/src/relay-core.ts), accounted by the
+  // relay's own buffer budget. No other peer reads it, so it is not a wire number.
   /** A phone dial is held this long for a registration. */
   phoneHoldMs: RELAY_STREAM_HOLD_MS,
 } as const;
@@ -127,7 +128,7 @@ export function isRelayId(value: string): boolean {
  * `true` iff `value` is a phone's address THROUGH a relay — `<relay>[/prefix]/d/<id>/e2e`
  * (what {@link relayAddress} builds).
  *
- * It exists to be told apart from the DIRECT kind (`ws://192.168.1.8:4000/e2e`),
+ * It exists to be told apart from the DIRECT kind (`ws://203.0.113.8:4000/e2e`),
  * because the two are not worth the same to the phone: a relay address is a
  * fallback by construction (docs/feat/mobile-relay.md Design §5, "direct first,
  * relay last"), so anything ordering addresses — `pair`'s QR, the daemon's

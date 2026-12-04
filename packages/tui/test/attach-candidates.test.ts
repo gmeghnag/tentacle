@@ -175,48 +175,48 @@ describe("attachmentCandidateText — the owner's rule, Q3 (a)", () => {
 
 describe("parseAttachCommand", () => {
   test("decodes quoted and escaped arguments", () => {
-    expect(parseAttachCommand("/attach '/a/My Shot.png'")).toEqual({
+    expect(parseAttachCommand("/attachment '/a/My Shot.png'")).toEqual({
       kind: "attach",
       paths: ["/a/My Shot.png"],
     });
-    expect(parseAttachCommand("/attach /a/My\\ Shot.png")).toEqual({
+    expect(parseAttachCommand("/attachment /a/My\\ Shot.png")).toEqual({
       kind: "attach",
       paths: ["/a/My Shot.png"],
     });
   });
 
   test("a BARE relative name works here (the user said it is a file)", () => {
-    expect(parseAttachCommand("/attach Shot.png")).toEqual({
+    expect(parseAttachCommand("/attachment Shot.png")).toEqual({
       kind: "attach",
       paths: ["Shot.png"],
     });
   });
 
   test("a file:// URL and ~ decode the same way", () => {
-    expect(parseAttachCommand("/attach file:///a/My%20Shot.png")).toEqual({
+    expect(parseAttachCommand("/attachment file:///a/My%20Shot.png")).toEqual({
       kind: "attach",
       paths: ["/a/My Shot.png"],
     });
-    expect(parseAttachCommand("/attach ~/x.png", { home: HOME })).toEqual({
+    expect(parseAttachCommand("/attachment ~/x.png", { home: HOME })).toEqual({
       kind: "attach",
       paths: ["/Users/me/x.png"],
     });
   });
 
   test("several arguments become several paths", () => {
-    expect(parseAttachCommand("/attach /a.png /b.png")).toEqual({
+    expect(parseAttachCommand("/attachment /a.png /b.png")).toEqual({
       kind: "attach",
       paths: ["/a.png", "/b.png"],
     });
   });
 
   test("no argument is not a command (the caller shows usage)", () => {
-    expect(parseAttachCommand("/attach")).toBeNull();
-    expect(parseAttachCommand("/attach   ")).toBeNull();
+    expect(parseAttachCommand("/attachment")).toBeNull();
+    expect(parseAttachCommand("/attachment   ")).toBeNull();
   });
 
   test("another word that merely starts with /attach is not the command", () => {
     expect(parseAttachCommand("/attachments x.png")).toBeNull();
-    expect(parseAttachCommand("please /attach x.png")).toBeNull();
+    expect(parseAttachCommand("please /attachment x.png")).toBeNull();
   });
 });

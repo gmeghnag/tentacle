@@ -6,11 +6,12 @@
  */
 import * as Clipboard from "expo-clipboard";
 import { type JSX, useEffect, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 import { codeBlockView, trailingFade } from "../code-block.ts";
 import { playHaptic } from "../haptics.ts";
 import { scopeColor } from "../syntax-color.ts";
 import { DENSE_FONT_SCALE, MONO, type Palette, radius, typography } from "../theme.ts";
+import { HScrollBlock } from "./HScrollBlock.tsx";
 import { Icon } from "./Icon.tsx";
 import { Text } from "./Text.tsx";
 
@@ -80,11 +81,10 @@ export function CodeBlock({
       {/* Clipped 12 pt inside the block on BOTH sides (owner feedback #3: a
         line ran to the block's very edge), with the native indicator. */}
       <View style={styles.scroller}>
-        <ScrollView
-          horizontal
+        <HScrollBlock
+          testID={testID === undefined ? undefined : `${testID}-scroll`}
           showsHorizontalScrollIndicator
           contentContainerStyle={styles.lines}
-          scrollEventThrottle={32}
           onLayout={(e) => setWidths((w) => ({ ...w, viewport: e.nativeEvent.layout.width }))}
           onContentSizeChange={(content) => setWidths((w) => ({ ...w, content }))}
           onScroll={(e) => {
@@ -109,7 +109,7 @@ export function CodeBlock({
               </Text>
             ))}
           </View>
-        </ScrollView>
+        </HScrollBlock>
         {trailingFade(widths) ? <TrailingFade color={background} /> : null}
       </View>
     </View>

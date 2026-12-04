@@ -7,6 +7,14 @@
  * "nothing to say", never `0 sub-agents` — a claim needs a report.
  */
 
+import { isSubagentName } from "@tentacle/client";
+// ONE `unnamedLabel` for both clients (docs/feat/job-rows-s3.md D6): `bg-N` ⇒
+// `job #N`, `sa-N` ⇒ `agent #N`. Re-exported here so this module's callers keep
+// importing it from where they always did.
+import { unnamedLabel } from "@tentacle/core";
+
+export { unnamedLabel };
+
 /**
  * What this module reads of a row: its id, for the quit confirmation. The TUI
  * does not depend on `@tentacle/protocol` (its wire types are mirrored, as the
@@ -32,6 +40,11 @@ export interface BackgroundAgentRow {
    */
   readonly model?: string;
   /**
+   * The slug the model chose for this child (`SubagentRow.name`,
+   * docs/feat/subagent-slug-model.md). Absent = the child is its `sa-N`.
+   */
+  readonly name?: string;
+  /**
    * How many of the USER's messages this child has read (`SubagentRow.userRead`):
    * compared with a `subagent_message`'s own `n`, so the drawer can say
    * `✓ read` (docs/fix/autoaccept-wake-turns.md, part B). Absent = an older daemon.
@@ -52,9 +65,42 @@ export function backgroundSuffix(count: number): string {
   return count === 1 ? " · 1 sub-agent" : ` · ${count} sub-agents`;
 }
 
-/** The running children's ids, in launch order: what the quit confirmation names. */
+/**
+ * The running children's names, in launch order: what the quit confirmation says
+ * (a label, D9 — `agent #N` for an unnamed child, amendment 4).
+ */
 export function backgroundNames(rows: readonly BackgroundAgentRow[] | undefined): string[] {
-  return (rows ?? []).map((row) => row.id);
+  return (rows ?? []).map((row) => agentLabel(row.id, rows));
+}
+
+/**
+ * The label a person reads and addresses a child by (D9): its NAME when the
+ * daemon sent a valid one and it is UNIQUE among the rows shown, else
+ * `agent #N` (amendment 4).
+ *
+ * The id stays the key everywhere (the wire, the session log, every method);
+ * this is a paint-time label, resolved from the rows in hand — a name is never
+ * sent back to the daemon. A duplicate (a buggy or hostile pod daemon) shows
+ * both `agent #N`s, so two rows can never read alike.
+ */
+export function agentLabel(
+  id: string,
+  rows: readonly BackgroundAgentRow[] | undefined,
+  /** A row NOT in `rows` (a FROZEN drawer's own row, D9) still names itself. */
+  fallback?: BackgroundAgentRow,
+): string {
+  const list = rows ?? [];
+  const inList = list.find((r) => r.id === id);
+  const row = inList ?? (fallback?.id === id ? fallback : undefined);
+  const name = row?.name;
+  // Readers validate (D5): a name outside the grammar is no name at all.
+  if (name === undefined || !isSubagentName(name)) {
+    return unnamedLabel(id);
+  }
+  // The fallback counts itself: a frozen row's slug is unique among the rows
+  // shown unless a LIVE row carries the same one.
+  const sameName = list.filter((r) => r.name === name).length + (inList === undefined ? 1 : 0);
+  return sameName === 1 ? name : unnamedLabel(id);
 }
 
 /**

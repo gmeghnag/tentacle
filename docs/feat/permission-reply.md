@@ -53,7 +53,7 @@ re-checked below, none breaks the shape; three add work:
   The returned-rows path gives the TUI a reusable "text back in the input with
   a notice" (`App.tsx:706-715` `restoreInput`, used at `:735`, `:1420`).
 
-**Repro** (2026-10-26, `/Users/gmeghnag/tentacle/.tentacle/tmp/permission-reply-replan/repro.ts`,
+**Repro** (2026-10-26, `<repo>/.tentacle/tmp/permission-reply-replan/repro.ts`,
 run with `bun repro.ts` from that folder; imports main-ro packages by
 relative path). Shows (1) a plain No already continues the turn — the model
 gets a second round whose `tool` message is the bare denial, no room for the

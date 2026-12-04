@@ -35,8 +35,17 @@
  * through it. The hook assigns it — the same render-time ref write
  * `useSessionLink` does for `swapRef`, and what App itself did inline before.
  */
+import { type Notice, info, warning } from "@tentacle/core";
 import { type MutableRefObject, useCallback, useRef, useState } from "react";
-import type { HopFeed, HopPlaceView, SessionController } from "./app-types.ts";
+import type { DetachFeed, HopFeed, HopPlaceView, SessionController } from "./app-types.ts";
+import {
+  DETACH_CANCELLED_NOTICE,
+  DETACH_QUEUED_NOTICE,
+  type DetachStep,
+  detachModeOf,
+  detachStep,
+  parseDetach,
+} from "./detach-command.ts";
 import {
   HOP_QUEUED_NOTICE,
   type HopNamespace,
@@ -46,7 +55,7 @@ import {
   parseHopCommand,
   parseRemoteControl,
 } from "./hop-command.ts";
-import { hopFailureText, hopMovedNotice, hopPlaceText, noticeText } from "./hop-status.ts";
+import { hopFailureText, hopMovedNotice, hopPlaceText } from "./hop-status.ts";
 import {
   HOP_WAKE_CHAIN_MAX,
   HOP_WAKE_PAUSED_NOTICE,
@@ -113,10 +122,22 @@ export interface HopHost {
   readonly wakeAfterHopRef: MutableRefObject<((outcome: "declined" | "failed") => void) | null>;
   /** The host's feed; ABSENT where a hop is not offered at all (D8). */
   readonly hop: HopFeed | undefined;
+  /**
+   * `/detach`'s host-side answer (docs/feat/tui-detach.md D1/D4): absent where
+   * the command means nothing (`--plain`, a one-shot run).
+   */
+  readonly detach: DetachFeed | undefined;
+  /** The place the session is at NOW, read at call time (a live read: it just moved). */
+  readonly place: () => HopPlaceView;
+  /**
+   * D3: exit the TUI after a detach — Ink's `exit`, the quit path's own, WITHOUT
+   * the quit confirmation (a detach asks nothing: it ends nothing).
+   */
+  readonly exitDetached: () => void;
   readonly permission: PermissionController;
   readonly swapSession: HopSwap;
-  /** `level: "warn"` marks a harness line the person should notice (docs/feat/harness-notices.md S2); `"ring"` is the quiet `○` (RA5 OD5). */
-  readonly pushNotice: (text: string, level?: "warn" | "ring") => void;
+  /** A system line (`○`); a command's multi-line answer goes through `pushReply`. */
+  readonly pushNotice: (notice: Notice) => void;
   readonly flushNow: () => void;
 }
 
@@ -133,6 +154,8 @@ export interface HopLayer {
   readonly hopIfQueuedRef: MutableRefObject<(() => void) | null>;
   /** `/move …`: the grammar, the boundary, then start it or leave it queued. */
   readonly requestHop: (raw: string, kind?: HopCommandKind) => void;
+  /** `/detach …` (docs/feat/tui-detach.md D1): `detachStep`'s table, then its one effect. */
+  readonly requestDetach: (raw: string) => void;
   /**
    * OD6: the next hop starts from a MODEL's proposal (set by `hopTurnPort.approved`
    * just before it calls `startHopRef`). A ref, because `startHop`'s identity must
@@ -153,6 +176,9 @@ export function useHop(host: HopHost): HopLayer {
     switchingRef,
     startHopRef,
     hop,
+    detach,
+    place,
+    exitDetached,
     permission,
     swapSession,
     pushNotice,
@@ -274,7 +300,6 @@ export function useHop(host: HopHost): HopLayer {
                 note === undefined || note.trim() === "" ? { kind: side } : { kind: side, note },
                 hop?.pairedPhones?.(),
               ),
-              "ring",
             );
           }
         }
@@ -286,7 +311,7 @@ export function useHop(host: HopHost): HopLayer {
           // The chain stopped one move short: say so ONCE, then start over — the
           // line still rides the user's next prompt, so nothing is lost.
           wakeChainRef.current = 0;
-          pushNotice(`_${HOP_WAKE_PAUSED_NOTICE}_`);
+          pushNotice(info(HOP_WAKE_PAUSED_NOTICE));
         }
       };
       void run.done.then(
@@ -297,6 +322,18 @@ export function useHop(host: HopHost): HopLayer {
             // are still re-asked: they live daemon-side, and the daemon changed.
             swapSession(outcome.moved, { keepTranscript: true });
             settle();
+            // D3 (docs/feat/tui-detach.md): a DETACH leaves now. No wake (it
+            // would start an unasked turn on the daemon the person just left to
+            // work alone), no `remote control on` line (the exit line, after Ink
+            // unmounts, says where the session lives). The teardown nobody skips:
+            // `facade.dispose()` releases at the daemon place — it never closes.
+            if (spec.target === "daemon" && spec.detach === true) {
+              if (detach?.mode === "hop") {
+                detach.onDetached();
+              }
+              exitDetached();
+              return;
+            }
             // OD4's logged allow-once: the answer came from auto-accept, so the
             // record says no prompt was shown.
             after("moved", outcome.view.place, outcome.note, autoApproved?.autoAccepted === true);
@@ -304,20 +341,22 @@ export function useHop(host: HopHost): HopLayer {
           }
           // A failed hop changes nothing: same session, same badge, same rows.
           settle();
-          pushNotice(`_${noticeText(outcome.failed)}_`);
+          pushNotice(warning(outcome.failed));
           after("failed");
         },
         (error: unknown) => {
           // `HopRun.done` never rejects by contract; a host that does anyway is
           // still one notice, and the latch must not stay up.
           settle();
-          pushNotice(`_${noticeText(hopFailureText(error))}_`);
+          pushNotice(warning(hopFailureText(error)));
           after("failed");
         },
       );
     },
     [
       daemonQueueRef,
+      detach,
+      exitDetached,
       flushNow,
       hop,
       permission,
@@ -348,10 +387,11 @@ export function useHop(host: HopHost): HopLayer {
         available: hop !== undefined,
         hopping: hopRef.current !== null,
         hopQueued: hopQueuedRef.current !== null,
+        hopQueuedSpec: hopQueuedRef.current,
         ...boundary(stateRef, rowsRef, daemonQueueRef),
       });
       if (step.kind === "notice") {
-        pushNotice(`_${remote ? remoteStepText(step.text) : step.text}_`);
+        pushNotice(info(remote ? remoteStepText(step.text) : step.text));
         return;
       }
       if (step.kind === "cancel") {
@@ -359,9 +399,9 @@ export function useHop(host: HopHost): HopLayer {
         setHopQueued(null);
         hop?.cancel?.();
         if (remote) {
-          pushNotice(remoteLine({ kind: "cancelled" }), "ring");
+          pushNotice(remoteLine({ kind: "cancelled" }));
         } else {
-          pushNotice("_Move cancelled._");
+          pushNotice(info("Move cancelled"));
         }
         return;
       }
@@ -369,7 +409,7 @@ export function useHop(host: HopHost): HopLayer {
         hopQueuedRef.current = step.spec;
         setHopQueued(step.spec);
         if (remote) {
-          pushNotice(remoteLine({ kind: "queued" }), "ring");
+          pushNotice(remoteLine({ kind: "queued" }));
         } else {
           pushNotice(HOP_QUEUED_NOTICE);
         }
@@ -379,6 +419,58 @@ export function useHop(host: HopHost): HopLayer {
       startHopRef.current?.(step.spec);
     },
     [daemonQueueRef, hop, pushNotice, rowsRef, startHopRef, stateRef],
+  );
+
+  /**
+   * `/detach …` (docs/feat/tui-detach.md D1/D3/D4): `detachStep` decides (the
+   * place, the host's mode, the turn boundary — `hopStep`'s own rule, reused);
+   * this executor only performs the one arm it returns. `/detach cancel` drops a
+   * queued detach exactly as `/move cancel` does, and a hop in flight is
+   * cancelled by the host's own `cancel`.
+   */
+  const requestDetach = useCallback(
+    (raw: string): void => {
+      const step: DetachStep = detachStep({
+        mode: detachModeOf(detach),
+        parse: parseDetach(raw),
+        place: place(),
+        hopping: hopRef.current !== null,
+        hopQueued: hopQueuedRef.current !== null,
+        ...boundary(stateRef, rowsRef, daemonQueueRef),
+      });
+      switch (step.kind) {
+        case "notice":
+          pushNotice(info(step.text));
+          return;
+        case "leave":
+          // D4: the host marks it (a `connect` has nothing to mark; a pod's
+          // runtime is released instead of closed by the CLI's teardown), then
+          // Ink leaves — no confirmation, nothing ends.
+          if (detach?.mode === "leave") {
+            detach.leave();
+          } else if (detach?.mode === "hop") {
+            detach.onDetached();
+          }
+          exitDetached();
+          return;
+        case "cancel":
+          hopQueuedRef.current = null;
+          setHopQueued(null);
+          hop?.cancel?.();
+          pushNotice(DETACH_CANCELLED_NOTICE);
+          return;
+        case "queue":
+          hopQueuedRef.current = step.spec;
+          setHopQueued(step.spec);
+          pushNotice(DETACH_QUEUED_NOTICE);
+          return;
+        case "hop":
+          hopOriginRef.current = "idle";
+          startHopRef.current?.(step.spec);
+          return;
+      }
+    },
+    [daemonQueueRef, detach, exitDetached, hop, place, pushNotice, rowsRef, startHopRef, stateRef],
   );
 
   /** Run a `/move` that waited for the turn boundary (D4): the first true idle. */
@@ -430,7 +522,15 @@ export function useHop(host: HopHost): HopLayer {
   );
   wakeAfterHopRef.current = wakeSettled;
 
-  return { hopRun, hopQueued, hopIfQueuedRef, requestHop, hopOriginRef, noteUserPrompt };
+  return {
+    hopRun,
+    hopQueued,
+    hopIfQueuedRef,
+    requestHop,
+    requestDetach,
+    hopOriginRef,
+    noteUserPrompt,
+  };
 }
 
 /**

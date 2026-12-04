@@ -169,7 +169,7 @@ describe("Agent.retire / adoptExits", () => {
   test("T6: a pending child's note survives retire/adopt exactly once", async () => {
     let n = 0;
     const agentJobs = new AgentJobs(2);
-    agentJobs.bind({ launched: () => `sa-${++n}`, ended: () => {} });
+    agentJobs.bind({ launched: () => ({ agentId: `sa-${++n}` }), ended: () => {} });
     const gate = Promise.withResolvers<{
       report: string;
       toolUses: number;

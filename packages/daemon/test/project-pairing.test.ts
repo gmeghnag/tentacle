@@ -21,6 +21,7 @@ import {
   createChannelPair,
 } from "@tentacle/transport";
 import { noiseInitiator, publicKeyOf, systemRandom } from "@tentacle/transport/noise";
+import { bunPq } from "@tentacle/transport/pq-bun";
 import { Connection } from "../src/connection.ts";
 import { acceptDevice } from "../src/device-accept.ts";
 import { DeviceAuthority } from "../src/device-authority.ts";
@@ -157,6 +158,7 @@ function acceptOn(a: DeviceAuthority, host: SessionHost = dummyHost) {
 
 async function handshake(phone: ByteCarrier, privateKey: Uint8Array, computer: Uint8Array) {
   const secure = await noiseInitiator(phone, {
+    kem: bunPq,
     staticKey: privateKey,
     remoteStatic: computer,
     random: systemRandom,
@@ -502,8 +504,8 @@ describe("`daemon/discover` to a phone is self-only (§4, Owner Q4)", () => {
   const snapshot: DaemonDiscovery = {
     rev: 3,
     daemons: [
-      { cwd: P.cwd, addresses: ["ws://192.168.1.20:4000/s/A/e2e"], startedAt: 1, self: true },
-      { cwd: Q.cwd, addresses: ["ws://192.168.1.20:4001/s/B/e2e"], startedAt: 2 },
+      { cwd: P.cwd, addresses: ["ws://203.0.113.20:4000/s/A/e2e"], startedAt: 1, self: true },
+      { cwd: Q.cwd, addresses: ["ws://203.0.113.20:4001/s/B/e2e"], startedAt: 2 },
     ],
   };
   const source: DiscoverySource = { current: () => snapshot, subscribe: () => () => {} };

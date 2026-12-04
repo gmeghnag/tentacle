@@ -8,7 +8,7 @@
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { basename, resolve, win32 } from "node:path";
-import { type ChatMessage, pathFold } from "@tentacle/core";
+import { type AppRecord, type ChatMessage, pathFold } from "@tentacle/core";
 import type { SessionCapabilities } from "./capabilities.ts";
 import type { SessionSnapshot } from "./session.ts";
 
@@ -34,6 +34,12 @@ export interface SessionRecord {
    * reload carry them into the session they open. Absent → everything on.
    */
   readonly capabilities?: SessionCapabilities;
+  /**
+   * The published-app records, from the log's last `apps` entry
+   * (docs/fix/apps-down-on-exit.md): a `--resume` gives them back to this
+   * laptop's worker, as offline rows.
+   */
+  readonly apps?: readonly AppRecord[];
 }
 
 /** A chosen title as a record stores it. */

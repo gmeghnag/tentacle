@@ -67,6 +67,20 @@ function envWith(handle: BackgroundHandle): ExecutionEnvironment {
   };
 }
 
+/** A fresh fake handle per spawn: a fake's streams are consumed once. */
+function envEach(fakes: ReturnType<typeof fakeHandle>[]): ExecutionEnvironment {
+  let n = 0;
+  return {
+    ...envWith(fakeHandle().handle),
+    spawnBackground: () => {
+      const fake = fakes[n];
+      n += 1;
+      if (fake === undefined) throw new Error("no fake handle left");
+      return fake.handle;
+    },
+  };
+}
+
 /** Let queued stream/microtasks drain. */
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -101,6 +115,49 @@ describe("BackgroundJobs", () => {
     const done = jobs.read(started.id);
     expect(done?.job.status).toBe("exited");
     expect(done?.job.exitCode).toBe(0);
+  });
+
+  test("job-rows-s3: a requested name is minted with the id, and `-2` for the same ask", () => {
+    const jobs = new BackgroundJobs(envEach([fakeHandle(), fakeHandle()]));
+    const first = jobs.start("sleep 20", undefined, { requestedName: "nap" });
+    const second = jobs.start("sleep 20", undefined, { requestedName: "nap" });
+    expect(first.name).toBe("nap");
+    expect(second.name).toBe("nap-2");
+    // The name rides every snapshot (start, list, read), never the id's place.
+    expect(jobs.list().map((job) => [job.id, job.name])).toEqual([
+      ["bg-1", "nap"],
+      ["bg-2", "nap-2"],
+    ]);
+  });
+
+  test("job-rows-s3: an invalid or id-shaped ask is no name at all", () => {
+    const jobs = new BackgroundJobs(envEach([1, 2, 3, 4, 5].map(() => fakeHandle())));
+    for (const bad of ["Nap", "bg-3", "sa-3", "a".repeat(21)]) {
+      expect(jobs.start("x", undefined, { requestedName: bad }).name).toBeUndefined();
+    }
+    expect(jobs.start("x").name).toBeUndefined();
+  });
+
+  test("job-rows-s3: a name is never reused after its job exits", async () => {
+    const fake = fakeHandle();
+    const jobs = new BackgroundJobs(envEach([fake, fakeHandle()]));
+    const first = jobs.start("sleep 20", undefined, { requestedName: "nap" });
+    fake.finish(0);
+    await tick();
+    expect(jobs.read(first.id)?.job.name).toBe("nap");
+    // Reusing `nap` would relabel an old transcript: the registry keeps it taken.
+    expect(jobs.start("sleep 20", undefined, { requestedName: "nap" }).name).toBe("nap-2");
+  });
+
+  test("job-rows-s3: the exit snapshot carries the name", async () => {
+    const fake = fakeHandle();
+    const jobs = new BackgroundJobs(envWith(fake.handle));
+    const exits: (string | undefined)[] = [];
+    jobs.onExit((job) => exits.push(job.name));
+    jobs.start("build", undefined, { requestedName: "build-2" });
+    fake.finish(0);
+    await tick();
+    expect(exits).toEqual(["build-2"]);
   });
 
   test("fires onExit with the final snapshot", async () => {

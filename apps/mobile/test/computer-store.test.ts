@@ -436,7 +436,7 @@ describe("per-project records (docs/feat/mobile-projects.md §6)", () => {
 });
 
 describe("fix/mobile-connect-latency T3: the persisted winning address (Owner Q1)", () => {
-  const TWO = ["ws://192.168.1.8:4000/e2e", "wss://relay.example/d/x/e2e"];
+  const TWO = ["ws://203.0.113.8:4000/e2e", "wss://relay.example/d/x/e2e"];
 
   test("setLastAddress round-trips through get() and keeps every other field (mutation: drop it from storedComputerOf → red)", async () => {
     const kv = fakeKV();

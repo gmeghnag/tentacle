@@ -11,7 +11,7 @@
 An owner on a `serve` host hit a skew live:
 
 ```
-$ tentacle connect ws://192.168.1.17:4000
+$ tentacle connect ws://10.0.0.17:4000
 protocol version mismatch: client 21 (tentacle 0.3.0), daemon 16 (tentacle 0.3.0) — update the daemon: run "tentacle update" on that host
 ```
 
@@ -37,7 +37,7 @@ Constraint: the protocol is unchanged. This task words a refusal and names a
 build; it must not touch the wire format, a persisted format or an invariant
 (hence `contained`).
 
-**Repro** (`/Users/gmeghnag/tentacle/.tentacle/tmp/version-skew/`, gitignored):
+**Repro** (`<repo>/.tentacle/tmp/version-skew/`, gitignored):
 
 _Recorded in **Execution** below (the script and its output, pasted, per
 AGENTS §6)._

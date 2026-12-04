@@ -1,4 +1,3 @@
-import type { ArtifactMeta } from "@tentacle/protocol";
 /**
  * One transcript row (docs/feat/mobile-session-view.md 12c): a DUMB renderer per
  * row kind (AGENTS §7). Every string is daemon-supplied data — plain `Text`,
@@ -14,6 +13,8 @@ import type { ArtifactMeta } from "@tentacle/protocol";
  * `row-<key>`, `tool-<callId>-<status>`, `tool-<callId>-output`,
  * `tool-<callId>-reply`, `diff-<callId>`, `image-<imageId>`.
  */
+import { NOTICE_CONNECTOR, NOTICE_GLYPH, noticeHeadline } from "@tentacle/core";
+import type { ArtifactMeta } from "@tentacle/protocol";
 import { type JSX, type ReactNode, useState } from "react";
 import { Image, Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
 import {
@@ -39,7 +40,12 @@ import {
   viewerPages,
 } from "../../media-layout.ts";
 import type { CopyVia } from "../../message-copy.ts";
-import { NOTICE_GLYPHS, type NoticeLook } from "../../notice-group.ts";
+import {
+  NOTICE_INFO_LINES,
+  type NoticeLook,
+  noticeClamp,
+  noticeOfRow,
+} from "../../notice-group.ts";
 import { ROW_FALLBACK_TEXT } from "../../row-guard.ts";
 import { type FiredRow, firedRowView } from "../../schedule-view.ts";
 import { DENSE_FONT_SCALE, type Palette, isDark, radius, space, typography } from "../../theme.ts";
@@ -48,12 +54,15 @@ import {
   type StepCell,
   type ThreadPos,
   contextRowView,
+  groupCellView,
+  groupThoughtCellView,
   stepRowView,
   thoughtRowView,
 } from "../../tool-steps.ts";
 import { subAgentLine } from "../../tool-summary.ts";
-import { type ImageRef, type Row, imageRowText } from "../../transcript-rows.ts";
+import { type ImageRef, type Row, type ToolRow, imageRowText } from "../../transcript-rows.ts";
 import { FileBody } from "../../ui/FileBody.tsx";
+import { HScrollPress } from "../../ui/HScrollBlock.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { StepBody, StepNode } from "../../ui/StepNode.tsx";
 import { Text } from "../../ui/Text.tsx";
@@ -110,8 +119,8 @@ export interface RowProps {
   readonly diagramStyle?: DiagramStyle;
   /**
    * A notice row's drawn shape from `noticeLooks` (docs/feat/mobile-harness-notices.md
-   * S1): its glyph and whether it joins the block above. Absent (a test, a row
-   * drawn on its own): it draws as a block of its own WITH its own level's glyph.
+   * S1): whether it joins the block above. Absent (a test, a row drawn on its
+   * own): a block of its own.
    */
   readonly look?: NoticeLook;
   /**
@@ -144,6 +153,9 @@ export interface StepProps {
   readonly reduceMotion: boolean;
   readonly onToggle: () => void;
   readonly onShowAll: () => void;
+  /** The run's group is expanded (docs/feat/tool-group.md); the tap on its row. */
+  readonly groupOpen?: boolean;
+  readonly onToggleGroup?: (groupKey: string) => void;
   /** Beta `Compact shell rows` (docs/feat/shell-intent-line.md §7): absent → off. */
   readonly compactShell?: boolean;
 }
@@ -209,23 +221,32 @@ function CopyPress({
   if (onCopy === undefined) {
     return <>{children}</>;
   }
+  const press = {
+    onLongPress: () => onCopy(row, "press"),
+    // The release is when a person can look: the pill's window starts there.
+    onPressOut: () => onCopyRelease?.(),
+    delayLongPress: LONG_PRESS_MS,
+  };
+  // A Pressable AROUND a sideways block is the JS responder from touch start and
+  // iOS then refuses to scroll it (docs/fix/mobile-hscroll-vs-time-swipe.md,
+  // Step 0): the press is a context, answered by `PressArea` (text) and by each
+  // `HScrollBlock` (inside its scroller), never by an ancestor of one.
   return (
-    <Pressable
-      testID={`row-${row.key}-copy`}
-      onLongPress={() => onCopy(row, "press")}
-      // The release is when a person can look: the pill's window starts there.
-      onPressOut={() => onCopyRelease?.()}
-      delayLongPress={LONG_PRESS_MS}
-      accessibilityActions={[{ name: "copy", label: "Copy message" }]}
-      onAccessibilityAction={(event) => {
-        if (event.nativeEvent.actionName === "copy") {
-          // No touch, so no onPressOut: the pill must count down by itself.
-          onCopy(row, "action");
-        }
-      }}
-    >
-      {children}
-    </Pressable>
+    <HScrollPress.Provider value={press}>
+      <View
+        testID={`row-${row.key}-copy`}
+        accessible
+        accessibilityActions={[{ name: "copy", label: "Copy message" }]}
+        onAccessibilityAction={(event) => {
+          if (event.nativeEvent.actionName === "copy") {
+            // No touch, so no onPressOut: the pill must count down by itself.
+            onCopy(row, "action");
+          }
+        }}
+      >
+        {children}
+      </View>
+    </HScrollPress.Provider>
   );
 }
 
@@ -648,6 +669,33 @@ function ReasoningRowView({ row, palette, step }: RowProps): JSX.Element | null 
   if (cell?.kind === "hidden") {
     return null;
   }
+  // A thought of a group's expanded list (mobile-tool-group-live D4): the batch's
+  // first row draws it while the group is open, nothing while it is collapsed
+  // (the live slot owns the row, and `groupThoughtCellView` is the one decision).
+  if (cell?.kind === "groupThought") {
+    const grouped = groupThoughtCellView(cell, step?.groupOpen ?? false);
+    if (grouped === null) {
+      return null;
+    }
+    return (
+      <StepShell row={reasoning} thread={cell.thread}>
+        <StepNode
+          palette={palette}
+          node="thought"
+          reduceMotion={step?.reduceMotion ?? false}
+          name={{ tool: "Thought" }}
+          subtitle={grouped.subtitle}
+          subtitleItalic
+          trailing=""
+          trailingRed={false}
+          thread={cell.thread}
+          open={false}
+          a11yLabel={grouped.a11yLabel}
+          labelTestID={`thought-${reasoning.key}`}
+        />
+      </StepShell>
+    );
+  }
   const thread = cell?.kind === "thought" ? cell.thread : LONE;
   const view = thoughtRowView(cell?.kind === "thought" ? cell : { ms: reasoning.ms });
   // Collapsed and never expandable (docs/fix/thought-placeholder.md): no toggle,
@@ -746,7 +794,113 @@ function DiagramRowView(props: RowProps): JSX.Element {
  * the sub-agent progress and Activity link always under the line. A presented
  * artifact is its card instead (a block: `isBlockRow`, no thread).
  */
-function ToolRowView({ row, palette, agent, thumbnails, onArtifact, step }: RowProps): JSX.Element {
+function GroupRows(props: RowProps): JSX.Element | null {
+  const raw = props.step?.cell;
+  if (props.step === undefined || (raw?.kind !== "group" && raw?.kind !== "member")) {
+    return null;
+  }
+  // A run of ≥ 2 calls (docs/feat/tool-group.md): this cell draws the group's
+  // row and/or its own step, as `groupCellView` says (a closed member: nothing).
+  const { step } = props;
+  const view = groupCellView(raw, step.groupOpen ?? false);
+  const toggle = (): void => step.onToggleGroup?.(raw.groupKey);
+  return (
+    <>
+      {view.header === null ? null : view.header.kind === "summary" ? (
+        <Pressable
+          testID={`group-${raw.groupKey}`}
+          accessibilityRole="button"
+          accessibilityLabel={`${view.header.text}, ${view.header.expanded ? "expanded" : "collapsed"}`}
+          onPress={toggle}
+          style={styles.groupRow}
+        >
+          <Text
+            maxFontSizeMultiplier={DENSE_FONT_SCALE}
+            style={[typography.footnote, { color: props.palette.sec }]}
+          >
+            {`${view.header.expanded ? "⌄" : "❯"} ${view.header.text}`}
+          </Text>
+        </Pressable>
+      ) : (
+        <GroupLiveRow current={view.header.current} props={props} onToggle={toggle} />
+      )}
+      {view.lead === null ? null : (
+        <StepShell row={props.row} thread={view.lead.thread}>
+          <StepNode
+            palette={props.palette}
+            node="thought"
+            reduceMotion={step.reduceMotion ?? false}
+            name={{ tool: "Thought" }}
+            subtitle={view.lead.view.subtitle}
+            subtitleItalic
+            trailing=""
+            trailingRed={false}
+            thread={view.lead.thread}
+            open={false}
+            a11yLabel={view.lead.view.a11yLabel}
+            labelTestID={`thought-lead-${props.row.key}`}
+          />
+        </StepShell>
+      )}
+      {view.step === null ? null : <ToolRowView {...props} step={{ ...step, cell: view.step }} />}
+    </>
+  );
+}
+
+/**
+ * The live slot's tool phase (docs/feat/mobile-tool-group-live.md D2): today's step
+ * row of the CURRENT call, tap = expand the group. No `· N done` on the phone (D3):
+ * the slot is the ONE row that says what happens now.
+ */
+function GroupLiveRow({
+  current,
+  props,
+  onToggle,
+}: {
+  readonly current: ToolRow;
+  readonly props: RowProps;
+  readonly onToggle: () => void;
+}): JSX.Element {
+  const { palette, step } = props;
+  const view = stepRowView(current, null, false, false, step?.compactShell === true);
+  return (
+    <StepShell row={current} thread={LONE}>
+      <StepNode
+        palette={palette}
+        node={view.dot}
+        reduceMotion={step?.reduceMotion ?? false}
+        name={view.name}
+        note={view.note}
+        subtitle={view.subtitle}
+        subline={view.subline}
+        exitSuffix={view.exitSuffix}
+        shimmer={view.shimmer}
+        trailing={view.trailing}
+        trailingRed={view.trailingRed}
+        {...(view.live && current.at !== undefined ? { liveFrom: current.at } : {})}
+        thread={LONE}
+        open={false}
+        onToggle={onToggle}
+        a11yLabel={view.a11yLabel}
+        labelTestID={`tool-${current.id}-${current.status}`}
+      />
+    </StepShell>
+  );
+}
+
+function ToolRowView({
+  row,
+  palette,
+  agent,
+  thumbnails,
+  onArtifact,
+  onLink,
+  step,
+}: RowProps): JSX.Element | null {
+  // A run of ≥ 2 calls (docs/feat/tool-group.md) draws through its group.
+  if (step?.cell?.kind === "group" || step?.cell?.kind === "member") {
+    return <GroupRows {...{ row, palette, agent, thumbnails, onArtifact, onLink, step }} />;
+  }
   const tool = row as Extract<Row, { kind: "tool" }>;
   const cell = step?.cell;
   const thread = cell?.kind === "step" ? cell.thread : LONE;
@@ -756,6 +910,7 @@ function ToolRowView({ row, palette, agent, thumbnails, onArtifact, step }: RowP
     step?.full ?? false,
     cell?.kind === "step" && cell.thoughtFirst,
     step?.compactShell === true,
+    cell?.kind === "step" && cell.waiting === true,
   );
   const diff = tool.diff === undefined ? null : diffView(tool.diff);
   const progress = subAgentLine(tool.sub);
@@ -818,6 +973,7 @@ function ToolRowView({ row, palette, agent, thumbnails, onArtifact, step }: RowP
         node={view.dot}
         reduceMotion={step?.reduceMotion ?? false}
         name={view.name}
+        note={view.note}
         subtitle={view.subtitle}
         subline={view.subline}
         exitSuffix={view.exitSuffix}
@@ -1043,29 +1199,30 @@ function BandContent({
 }
 
 /**
- * A harness line (docs/feat/mobile-harness-notices.md S1, Owner Q2): left-aligned
- * with a fixed-width glyph column, like the TUI — `◇` grey, `▲` amber (the SHAPE
- * is the signal, the colour only a cue). A row whose look says `joined` drops its
- * top padding so consecutive lines read as ONE block, and a continuation keeps the
- * glyph column EMPTY so its text hangs aligned under the block's head.
+ * A harness line (docs/fix/notice-typed.md): left-aligned behind a fixed-width
+ * `○` column, like the TUI. A warning SAYS «Warning · » (`noticeHeadline`); its
+ * amber glyph is only a cue. A long info line is cut until tapped (`noticeClamp`,
+ * the cell's own open set); a warning and a reason are always shown whole.
  */
-function NoticeRowView({ row, palette, look: given }: RowProps): JSX.Element {
+function NoticeRowView({ row, palette, look, step }: RowProps): JSX.Element {
   const notice = row as Extract<Row, { kind: "notice" }>;
-  // No look (a test, a row drawn on its own): a block of its own, WITH its glyph
-  // — which is what a notice outside any block reads as.
-  const look: NoticeLook = given ?? {
-    glyph: notice.level === "warn" ? NOTICE_GLYPHS.warn : NOTICE_GLYPHS.info,
-    joined: false,
-  };
-  const warn = look.glyph === NOTICE_GLYPHS.warn;
+  const shape = noticeOfRow(notice);
+  const warn = shape.level === "warning";
+  const toggle = noticeClamp(shape, NOTICE_INFO_LINES) ? step : undefined;
+  const headline = (
+    <Text
+      style={[typography.footnote, { color: palette.sec }]}
+      {...(toggle === undefined || toggle.open ? {} : { numberOfLines: NOTICE_INFO_LINES })}
+    >
+      {noticeHeadline(shape)}
+    </Text>
+  );
   return (
     <View
       testID={`row-${notice.key}`}
-      style={[styles.row, look.joined ? styles.joined : undefined]}
+      style={[styles.row, look?.joined === true ? styles.joined : undefined]}
     >
       <View style={styles.harness}>
-        {/* The column is always there (`harnessGlyph` is a fixed width), so a
-            continuation's text hangs under the block's head instead of shifting. */}
         <Text
           style={[
             typography.footnote,
@@ -1073,17 +1230,35 @@ function NoticeRowView({ row, palette, look: given }: RowProps): JSX.Element {
             { color: warn ? palette.orange : palette.sec },
           ]}
         >
-          {look.glyph ?? ""}
+          {NOTICE_GLYPH}
         </Text>
         <View style={styles.harnessBody}>
-          <Text
-            style={[typography.footnote, { color: palette.sec }]}
-            // The glyph is not read reliably (VoiceOver skips it or says "up
-            // pointing triangle"): the level is spoken in words instead.
-            {...(warn ? { accessibilityLabel: `Warning: ${notice.text}` } : {})}
-          >
-            {notice.text}
-          </Text>
+          {toggle === undefined ? (
+            headline
+          ) : (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ expanded: toggle.open }}
+              onPress={toggle.onToggle}
+            >
+              {headline}
+            </Pressable>
+          )}
+          {!notice.detail ? null : (
+            // The reason (a failed turn's own words, docs/fix/mobile-turn-error.md):
+            // ALWAYS shown, on its own line directly under the headline (above a
+            // `body`, e.g. a sub-agent's report), wrapping and never truncated —
+            // it is the answer to «why?».
+            <View style={styles.noticeDetail}>
+              <Text
+                // The flow's handle on «the fault was NAMED» (flow 54): a LOST
+                // turn's notice carries no detail at all (plan P9 — XCUITest sees
+                // no text through React Native, only ids).
+                testID="notice-detail"
+                style={[typography.footnote, { color: palette.sec }]}
+              >{`${NOTICE_CONNECTOR} ${notice.detail}`}</Text>
+            </View>
+          )}
           {notice.body === undefined ? null : (
             <Text style={[typography.footnote, { color: palette.sec }]}>{notice.body}</Text>
           )}
@@ -1204,6 +1379,8 @@ const styles = StyleSheet.create({
   // A step's cell (docs/feat/mobile-tool-rows.md): no vertical padding, so the
   // thread touches its neighbour; 6 pt at each end of a run.
   step: { paddingHorizontal: space.inset },
+  // The group's row (docs/feat/tool-group.md): one dim line, grey like a fact.
+  groupRow: { paddingHorizontal: space.inset, paddingVertical: 8 },
   runStart: { marginTop: 6 },
   runEnd: { marginBottom: 6 },
   // The sub-agent progress line and Activity link, under the step's line.
@@ -1216,6 +1393,9 @@ const styles = StyleSheet.create({
   harness: { flexDirection: "row", gap: 6 },
   harnessGlyph: { width: 12, textAlign: "center" },
   harnessBody: { flex: 1, gap: 2 },
+  // A failed turn's own words, under its headline (`⎿`, the TUI's shape): the
+  // body column is `flex: 1`, so it wraps in the width the headline leaves.
+  noticeDetail: { flexDirection: "row" },
   // A context step's open body (docs/feat/mobile-reset-in-timeline.md): the
   // prompt/summary as markdown, tinted secondary — a step's body is a fact.
   contextBody: { gap: 6, paddingTop: 2, paddingBottom: space.transcript / 2 },

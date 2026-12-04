@@ -1,0 +1,69 @@
+appId: so.tentacle.app
+---
+# 52 (docs/fix/mobile-hscroll-vs-time-swipe.md): a sideways swipe that starts
+# inside a wide table or code block SCROLLS the block; the same swipe on plain
+# text reveals the row's time. `HSCROLL52` makes the mock model (mock-model.ts
+# `HSCROLL_PROMPT`) answer a sentence, a wide table and a long code line. The row
+# springs back on release, so both outcomes are read from inert marks:
+# `row-<key>-time-claimed` (the row took the pan) and `<block>-scrolled`.
+- runFlow: _pair.yaml
+- tapOn:
+    id: "computer-${output.computerId}"
+- assertVisible:
+    id: "sessions-list"
+- scrollUntilVisible:
+    element:
+      id: "session-${HSCROLL_ID}"
+    direction: DOWN
+- tapOn:
+    id: "session-${HSCROLL_ID}"
+- assertVisible:
+    id: "session-view"
+- tapOn:
+    id: "composer-input"
+- inputText: "HSCROLL52"
+- hideKeyboard
+- tapOn:
+    id: "composer-send"
+- extendedWaitUntil:
+    visible:
+      id: "code-2-scroll"
+    timeout: 30000
+- extendedWaitUntil:
+    visible:
+      id: "turn-idle"
+    timeout: 30000
+- assertVisible:
+    id: "table-mdb1"
+# 1. The table owns the pan.
+- swipe:
+    from:
+      id: "table-mdb1"
+    direction: LEFT
+    duration: 600
+- assertNotVisible:
+    id: "row-r5-time-claimed"
+- assertVisible:
+    id: "table-mdb1-scrolled"
+# 2. So does the code block.
+- swipe:
+    from:
+      id: "code-2-scroll"
+    direction: LEFT
+    duration: 600
+- assertNotVisible:
+    id: "row-r5-time-claimed"
+- assertVisible:
+    id: "code-2-scroll-scrolled"
+# 3. Plain text (the user's own row): the row takes it and shows the time.
+- swipe:
+    from:
+      id: "row-r4"
+    direction: LEFT
+    duration: 600
+- assertVisible:
+    id: "row-r4-time-claimed"
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "52-hscroll-swipe"

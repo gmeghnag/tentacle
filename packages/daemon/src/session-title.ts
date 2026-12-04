@@ -23,8 +23,8 @@ export const TITLE_MAX = 80;
 export const TITLE_INPUT_CHARS = 2000;
 /** Failed attempts per incarnation before the session keeps its `auto` title. */
 export const TITLE_MAX_FAILURES = 2;
-/** Output budget: room for a reasoning model's thinking before the title. */
-export const TITLE_MAX_TOKENS = 256;
+/** Output budget: a title needs ~10–30 tokens; reasoning is off, so 64 is room, not thinking. */
+export const TITLE_MAX_TOKENS = 64;
 /** A title request is abandoned after this long (local models are slow). */
 export const TITLE_TIMEOUT_MS = 30_000;
 
@@ -95,6 +95,12 @@ export function titleRequest(input: TitleInput): ChatRequest {
     ],
     tools: [],
     maxTokens: TITLE_MAX_TOKENS,
+    // Never a thinking budget (OD2): a model that ignores the switch spends the
+    // 64 tokens thinking, the reply has no title and the session keeps its
+    // first message — the honest fallback, never an error the user sees.
+    reasoning: "off",
+    // A title gives way to any normal request on a local server (S3-B).
+    priority: "low",
   };
 }
 

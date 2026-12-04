@@ -4,6 +4,7 @@
  * redraw; the per-pass rebuilt cell/look objects compare by content.
  */
 import { describe, expect, test } from "bun:test";
+import type { StepCell, StepNodeCell } from "../src/tool-steps.ts";
 import {
   type CellData,
   type CellEnv,
@@ -13,7 +14,7 @@ import {
   sameLook,
   sameStepCell,
 } from "../src/transcript-cell.ts";
-import type { Row } from "../src/transcript-rows.ts";
+import type { Row, ToolRow } from "../src/transcript-rows.ts";
 import { speakButtonOf } from "../src/voice-view.ts";
 
 const row = { kind: "assistant", key: "a1", text: "hi" };
@@ -24,8 +25,9 @@ function data(over: Partial<CellData> = {}): CellData {
   return {
     row,
     cell: { kind: "step", thought: null, thoughtFirst: false, thread: { up: false, down: true } },
-    look: { glyph: null, joined: false },
+    look: { joined: false },
     open: false,
+    groupOpen: false,
     full: false,
     reduceMotion: false,
     compactShell: false,
@@ -105,7 +107,7 @@ describe("sameCellData", () => {
       },
       { cell: { kind: "thought", ms: 10, thread: { up: false, down: true } } },
       { cell: undefined },
-      { look: { glyph: null, joined: true } },
+      { look: { joined: true } },
       { look: undefined },
       { open: true },
       { full: true },
@@ -135,13 +137,58 @@ describe("sameCellData", () => {
     expect(sameStepCell(a, { kind: "thought", ms: undefined, thread: a.thread })).toBe(false);
   });
 
+  test("a group's phase, a step's waiting flag and a thought's ms all redraw (D2/D4/D5)", () => {
+    const current = {
+      kind: "tool",
+      key: "c1",
+      id: "c1",
+      name: "shell",
+      label: "Bash",
+      args: "{}",
+      status: "running",
+    } as ToolRow;
+    const step: StepNodeCell = {
+      kind: "step",
+      thought: null,
+      thoughtFirst: false,
+      thread: { up: false, down: false },
+    };
+    const group = (phase: "tool" | "thinking" | null): StepCell => ({
+      kind: "group",
+      groupKey: "g",
+      summary: "Ran 2 commands",
+      phase,
+      current,
+      step,
+    });
+    expect(sameStepCell(group("tool"), group("tool"))).toBe(true);
+    // The slot swapped in place: «the call» → «Thinking» is a redraw.
+    expect(sameStepCell(group("tool"), group("thinking"))).toBe(false);
+    expect(sameStepCell(group("tool"), group(null))).toBe(false);
+    // The leading thought drawn under the header (review round 1, finding 3).
+    const lead = (ms: number | undefined, up = false, down = true) => ({
+      ...group("tool"),
+      lead: { ms, thread: { up, down } },
+    });
+    expect(sameStepCell(lead(5), lead(5))).toBe(true);
+    expect(sameStepCell(lead(5), lead(6))).toBe(false);
+    expect(sameStepCell(lead(5), lead(5, true))).toBe(false);
+    expect(sameStepCell(lead(5), lead(5, false, false))).toBe(false);
+    // The waiting row (D5) and a group thought's duration (D4).
+    expect(sameStepCell({ ...step, waiting: true }, { ...step })).toBe(false);
+    expect(sameStepCell({ ...step, waiting: true }, { ...step, waiting: true })).toBe(true);
+    const thought: StepCell = { kind: "groupThought", groupKey: "g", ms: 10, thread: step.thread };
+    expect(sameStepCell(thought, { ...thought, ms: undefined })).toBe(false);
+    expect(sameStepCell(thought, { ...thought })).toBe(true);
+  });
+
   test("a thought cell compares its duration and thread", () => {
     const a = { kind: "thought", ms: 10, thread: { up: true, down: false } } as const;
     expect(sameStepCell(a, { ...a, thread: { up: true, down: false } })).toBe(true);
     expect(sameStepCell(a, { ...a, ms: undefined })).toBe(false);
     expect(sameStepCell({ kind: "hidden" }, { kind: "hidden" })).toBe(true);
     expect(sameStepCell(undefined, undefined)).toBe(true);
-    expect(sameLook(undefined, { glyph: null, joined: false })).toBe(false);
+    expect(sameLook(undefined, { joined: false })).toBe(false);
   });
 });
 
@@ -176,8 +223,8 @@ describe("cellDataOf (docs/feat/mobile-ui-fluidity-s4.md)", () => {
     },
     cells: new Map([["t1", { kind: "context", thread: { up: true, down: false } }]]),
     looks: new Map([
-      ["n", { glyph: null, joined: true }],
-      ["t1", { glyph: null, joined: false }],
+      ["n", { joined: true }],
+      ["t1", { joined: false }],
     ]),
     openSteps: ["t1"],
     fullSteps: [],
@@ -191,6 +238,7 @@ describe("cellDataOf (docs/feat/mobile-ui-fluidity-s4.md)", () => {
       cell: { kind: "context", thread: { up: true, down: false } },
       look: undefined,
       open: true,
+      groupOpen: false,
       full: false,
       reduceMotion: true,
       compactShell: true,
@@ -203,9 +251,46 @@ describe("cellDataOf (docs/feat/mobile-ui-fluidity-s4.md)", () => {
       diagramStyle: e.diagramStyle,
       chartLabels: e.chartLabels,
     });
-    expect(cellDataOf(noticeRow, e, false).look).toEqual({ glyph: null, joined: true });
+    expect(cellDataOf(noticeRow, e, false).look).toEqual({ joined: true });
     expect(cellDataOf(userRow, e, false).child).toBeNull();
     expect(cellDataOf(userRow, e, false).open).toBe(false);
+  });
+
+  test("groupOpen: the group's key in the open set opens its anchor AND its members", () => {
+    const step = {
+      kind: "step",
+      thought: null,
+      thoughtFirst: false,
+      thread: { up: false, down: true },
+    } as const;
+    const cells = new Map<string, StepCell>([
+      [
+        "t1",
+        {
+          kind: "group",
+          groupKey: "group:t1",
+          summary: "Ran 2 commands",
+          phase: null,
+          current: toolRow,
+          step,
+        },
+      ],
+      ["t2", { kind: "member", groupKey: "group:t1", step }],
+      [
+        "r1",
+        { kind: "groupThought", groupKey: "group:t1", ms: 3000, thread: { up: true, down: true } },
+      ],
+    ]);
+    const open = env({ cells, openSteps: ["group:t1"] });
+    expect(cellDataOf(toolRow, open, false).groupOpen).toBe(true);
+    expect(cellDataOf({ ...toolRow, key: "t2" }, open, false).groupOpen).toBe(true);
+    // A group's own thought row follows the same tap (D4).
+    expect(
+      cellDataOf({ kind: "reasoning", key: "r1", text: "hm", version: 1 } as Row, open, false)
+        .groupOpen,
+    ).toBe(true);
+    expect(cellDataOf(toolRow, env({ cells, openSteps: ["t1"] }), false).groupOpen).toBe(false);
+    expect(cellDataOf(userRow, open, false).groupOpen).toBe(false);
   });
 
   const speaking = (rowKey: string): CellEnv["readAloud"] => ({

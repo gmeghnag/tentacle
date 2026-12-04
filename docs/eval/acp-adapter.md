@@ -262,8 +262,8 @@ timestamps, plus argv and launch `cwd`, to `zed-capture.jsonl`.
    "agent_servers": {
      "Tentacle capture": {
        "type": "custom",
-       "command": "/Users/gmeghnag/.bun/bin/bun",
-       "args": ["run", "/Users/gmeghnag/tentacle/.tentacle/tmp/acp-adapter/capture-agent.ts"],
+       "command": "~/.bun/bin/bun",
+       "args": ["run", "<repo>/.tentacle/tmp/acp-adapter/capture-agent.ts"],
        "env": {}
      }
    }

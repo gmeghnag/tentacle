@@ -1,3 +1,4 @@
+import { type Notice, info, warning } from "@tentacle/core";
 import type { BrowserStatusResult, WorkflowRow } from "@tentacle/protocol";
 import type { AppRow, PreviewRow } from "@tentacle/protocol";
 /**
@@ -26,13 +27,13 @@ import type { AppRow, PreviewRow } from "@tentacle/protocol";
  */
 import { useCallback, useRef } from "react";
 import type { SessionController, SessionDirectory } from "./app-types.ts";
-import { appStopNotice } from "./apps-view.ts";
+import { type AppsConfirm, appRepublishNotice, appStopNotice, appSyncNotice } from "./apps-view.ts";
 import { oneLine } from "./commands.ts";
 import { APPS_UNSUPPORTED } from "./commands/apps.ts";
 import { PREVIEWS_UNSUPPORTED } from "./commands/previews.ts";
 import { SCHEDULE_UNSUPPORTED } from "./commands/schedule.ts";
 import { type OpenPanel, applyPanel } from "./panel.ts";
-import { withAppsData } from "./panels/apps.ts";
+import { withAppsConfirm, withAppsData } from "./panels/apps.ts";
 import { withBrowserData } from "./panels/browser.ts";
 import { withPreviewsData } from "./panels/previews.ts";
 import { isScheduleOpen, withSchedulesData, withSchedulesState } from "./panels/schedule.ts";
@@ -81,8 +82,8 @@ export interface PanelsHost {
   readonly switchingRef: { readonly current: boolean };
   /** A panel's width, for `applyPanel` (a render value, as it was inline). */
   readonly columns: number;
-  /** `level: "warn"` marks a harness line the person should notice (docs/feat/harness-notices.md S2). */
-  readonly pushNotice: (text: string, level?: "warn") => void;
+  /** A system line (`○`); a command's multi-line answer goes through `pushReply`. */
+  readonly pushNotice: (notice: Notice) => void;
   /** The live session (the `/schedule` delete goes through its client). */
   readonly sessionRef: { readonly current: SessionController | null };
   /**
@@ -109,7 +110,7 @@ export interface PanelsLayer {
   openPanel(
     initial: OpenPanel,
     load: () => Promise<OpenPanel>,
-    describe: (error: unknown) => string,
+    describe: (error: unknown) => Notice,
   ): void;
   /** Delete a `/sessions` row, then refresh the panel if it is still the same one. */
   sessionsDelete(id: string, startedGen: number): void;
@@ -156,6 +157,9 @@ export interface PanelsLayer {
   stopPreview(row: PreviewRow): void;
   /** Take one app offline; the row leaves on the daemon's own frame. */
   unpublishApp(app: string): void;
+  republishApp(app: string): void;
+  stopAppSync(app: string): void;
+  setAppsConfirm(confirm: AppsConfirm | undefined): void;
   /**
    * Claim the `/artifacts` preview slot: every OPEN and every CLOSE bumps it, so
    * a read that answers later is stale even though the panel never closed (fix
@@ -199,7 +203,7 @@ export function usePanels(host: PanelsHost): PanelsLayer {
    * says why.
    */
   const openPanel = useCallback(
-    (initial: OpenPanel, load: () => Promise<OpenPanel>, describe: (e: unknown) => string) => {
+    (initial: OpenPanel, load: () => Promise<OpenPanel>, describe: (e: unknown) => Notice) => {
       panelGenRef.current += 1;
       const gen = panelGenRef.current;
       setPanel(() => initial);
@@ -286,7 +290,7 @@ export function usePanels(host: PanelsHost): PanelsLayer {
     (runId: string, stepId: string, startedGen: number): void => {
       const session = sessionRef.current;
       if (!session?.workflowStep) {
-        pushNotice(WORKFLOW_DETAIL_UNSUPPORTED);
+        pushNotice(info(WORKFLOW_DETAIL_UNSUPPORTED));
         return;
       }
       const applies = (): boolean =>
@@ -311,7 +315,7 @@ export function usePanels(host: PanelsHost): PanelsLayer {
           // Back to "ask for it", plus why: an empty right column would read as
           // "this step produced nothing".
           setPanel((p) => withWorkflowDetail(p, { runId, stepId, phase: "done" }));
-          pushNotice(`_Could not read ${stepIdText(stepId)}: ${oneLine(String(e))}_`);
+          pushNotice(warning(`Could not read ${stepIdText(stepId)}: ${oneLine(String(e))}`));
         },
       );
     },
@@ -336,7 +340,7 @@ export function usePanels(host: PanelsHost): PanelsLayer {
         },
         (e: unknown) => {
           if (panelGenRef.current !== startedGen || !isWorkflowOpen(panelRef.current)) return;
-          pushNotice(`_${oneLine(String(e))}_`);
+          pushNotice(warning(oneLine(String(e))));
         },
       );
     },
@@ -383,10 +387,12 @@ export function usePanels(host: PanelsHost): PanelsLayer {
             // failure (fix round 1, finding 1). Recorded BEFORE that frame can
             // arrive, as the dock's own delete does.
             ownScheduleDeletesRef.current.add(id);
-            pushNotice(`_Deleted ${id}._`);
+            // D14: the row leaves; a successful delete needs no line.
             return;
           }
-          pushNotice(`_${id} was not deleted: ${result.reason ?? "the daemon no longer has it"}_`);
+          pushNotice(
+            warning("Couldn't delete that schedule", result.reason ?? "it is no longer there"),
+          );
         },
         (e: unknown) => {
           if (!applies()) return;
@@ -459,6 +465,42 @@ export function usePanels(host: PanelsHost): PanelsLayer {
     [sessionRef, pushNotice],
   );
 
+  const setAppsConfirm = useCallback(
+    (confirm: AppsConfirm | undefined) => setPanel((p) => withAppsConfirm(p, confirm)),
+    [setPanel],
+  );
+
+  const republishApp = useCallback(
+    (app: string): void => {
+      const session = sessionRef.current;
+      if (!session?.republishApp) {
+        pushNotice(APPS_UNSUPPORTED);
+        return;
+      }
+      void session.republishApp(app).then(
+        (result) => pushNotice(appRepublishNotice(app, result)),
+        (e: unknown) =>
+          pushNotice(appRepublishNotice(app, { ok: false, reason: (e as Error).message })),
+      );
+    },
+    [sessionRef, pushNotice],
+  );
+
+  const stopAppSync = useCallback(
+    (app: string): void => {
+      const session = sessionRef.current;
+      if (!session?.stopAppSync) {
+        pushNotice(APPS_UNSUPPORTED);
+        return;
+      }
+      void session.stopAppSync(app).then(
+        (result) => pushNotice(appSyncNotice(app, result)),
+        (e: unknown) => pushNotice(appSyncNotice(app, { ok: false, reason: (e as Error).message })),
+      );
+    },
+    [sessionRef, pushNotice],
+  );
+
   const setPreviewsData = useCallback(
     (rows: readonly PreviewRow[] | undefined) => setPanel((p) => withPreviewsData(p, rows)),
     [setPanel],
@@ -511,6 +553,9 @@ export function usePanels(host: PanelsHost): PanelsLayer {
     stopPreview,
     setAppsData,
     unpublishApp,
+    republishApp,
+    stopAppSync,
+    setAppsConfirm,
     setSessionsState,
     setSchedulesState,
     setSchedulesData,

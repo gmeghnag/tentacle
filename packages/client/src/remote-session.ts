@@ -11,7 +11,10 @@
  */
 import type { AttachmentRef, ChatMessage, ScheduledRef } from "@tentacle/core";
 import {
+  type AppRecord,
+  type AppRepublishResult,
   type AppRow,
+  type AppSyncResult,
   type AppUnpublishResult,
   type ArtifactListResult,
   type ArtifactMeta,
@@ -67,7 +70,12 @@ import type { DocumentsInput } from "./document-input.ts";
 import { type ReturnedRow, handBack, restoredByRefusal, stayingRows } from "./hand-back.ts";
 import type { ImageInput } from "./image-input.ts";
 import { turnRecovery } from "./link-machine.ts";
-import { type SessionEvent, stopReasonFromProtocol, updateToEvent } from "./mapping.ts";
+import {
+  type SessionEvent,
+  exitNoticeOf,
+  stopReasonFromProtocol,
+  updateToEvent,
+} from "./mapping.ts";
 import {
   type CapabilityFlip,
   type SwitchFailure,
@@ -83,6 +91,7 @@ import { PREVIEWS_UNTRUSTED_DAEMON } from "./previews.ts";
 import { AsyncQueue } from "./queue.ts";
 import {
   type ArtifactReadOptions,
+  type BackgroundExitNotice,
   DocumentsUnavailableError,
   ImagesUnavailableError,
   type PreviewLinkOutcome,
@@ -105,6 +114,38 @@ import {
 
 /** `/model` on a pod session: its model is the laptop's, never its daemon's (AGENTS §7). */
 const MODEL_SWITCH_UNTRUSTED = "model switching is not available in a container session";
+
+/**
+ * A turn the DAEMON said failed: `turn_end{stopReason:"error", error:{…}}`
+ * (`end()` below is its ONLY producer).
+ *
+ * Its own class because it is the one failure a stream STATES as a fault, and a
+ * consumer has to tell it from every other throw its iterator can make — a cut
+ * link, a session lost or closed elsewhere, a cancelled send-now, all of them
+ * plain `RpcError`s (docs/fix/mobile-turn-error.md). Those keep saying «the
+ * stream was lost»; this one shows the model's own error. `code` and `message`
+ * are the turn's, exactly as the base class carried them, so every existing
+ * `RpcError` consumer (the TUI included) sees no change.
+ */
+export class TurnFailedError extends RpcError {
+  constructor(code: number, message: string) {
+    super(code, message);
+    this.name = "TurnFailedError";
+  }
+}
+
+/**
+ * The turn-end codes the DAEMON minted for a turn IT cut short, so they are NO
+ * model failure and keep the plain `RpcError` (`end()` below): today the cached
+ * end of a turn a `serve` restart interrupted (`RESTART_TURN_END`,
+ * `persisted-session.ts:429`, code `DaemonRestarted`) — its turn was not cut by
+ * the model, and a phone folding it as «the model returned an error» would blame
+ * the wrong thing for a daemon that restarted (review round 1, finding 1).
+ */
+const DAEMON_CUT_CODES: ReadonlySet<number> = new Set([DomainErrorCode.DaemonRestarted]);
+
+/** Job ends kept for a first `watch` subscriber (the newest). */
+const UNWATCHED_JOB_ENDS_MAX = 64;
 
 /** Own turns remembered by `ownsTurn` after they end (the oldest fall off). */
 const MINTED_TURNS_MAX = 256;
@@ -226,6 +267,11 @@ export type SessionActivity =
       readonly times?: readonly number[];
       readonly reason: "compact" | "context_reset" | "clear" | null;
     }
+  /**
+   * A background job or sub-agent ended (not turn-scoped), pod strings gated.
+   * A frontend that already draws exits from the job listeners ignores it.
+   */
+  | { readonly kind: "job_end"; readonly exit: BackgroundExitNotice }
   /** The session ended daemon-side (another device's close / delete, the reaper). */
   | { readonly kind: "closed"; readonly reason: EndReason };
 
@@ -247,6 +293,8 @@ export class RemoteSession implements SessionStreamListener {
    * S3b): seed the open that creates the session daemon-side (a resume, a hop).
    */
   private readonly seedCaps: SessionCapabilitiesWire | undefined;
+  /** The resumed record's published apps: the worker's create brings them back offline. */
+  private readonly seedApps: readonly AppRecord[] | undefined;
   private id: string | null = null;
   /** The in-flight `session/open` of the first `send`, until `id` is known. */
   private opening: Promise<string> | null = null;
@@ -416,8 +464,10 @@ export class RemoteSession implements SessionStreamListener {
     closeIfLast = false,
     daemonWakes = false,
     seedCapabilities?: SessionCapabilitiesWire,
+    seedApps?: readonly AppRecord[],
   ) {
     this.client = client;
+    this.seedApps = seedApps;
     this.seedMessages = seedMessages;
     this.desiredId = desiredId;
     this.seedTitle = seedTitle;
@@ -911,6 +961,7 @@ export class RemoteSession implements SessionStreamListener {
           this,
           this.seedTitle,
           this.seedCaps,
+          this.seedApps,
         )
         .then(
           async (sessionId) => {
@@ -1073,6 +1124,12 @@ export class RemoteSession implements SessionStreamListener {
       this.unwatched = this.unwatched.filter((a) => a.kind !== "history");
     }
     this.unwatched.push(activity);
+    if (activity.kind === "job_end") {
+      const ends = this.unwatched.filter((a) => a.kind === "job_end");
+      if (ends.length > UNWATCHED_JOB_ENDS_MAX) {
+        this.unwatched.splice(this.unwatched.indexOf(ends[0] as SessionActivity), 1);
+      }
+    }
   }
 
   /**
@@ -1747,6 +1804,32 @@ export class RemoteSession implements SessionStreamListener {
       return Promise.resolve({ ok: false, reason: APPS_UNTRUSTED_DAEMON });
     }
     return this.client.unpublishApp(this.id, app);
+  }
+
+  /**
+   * Publish an offline app again at its address (`session/app_republish`,
+   * docs/fix/apps-down-on-exit.md), once the owner confirmed. Refusals are
+   * results, like `unpublishApp`'s.
+   */
+  republishApp(app: string): Promise<AppRepublishResult> {
+    if (!this.id) {
+      return Promise.resolve({ ok: false, reason: "this session is not open yet" });
+    }
+    if (!this.daemonWakes) {
+      return Promise.resolve({ ok: false, reason: APPS_UNTRUSTED_DAEMON });
+    }
+    return this.client.republishApp(this.id, app);
+  }
+
+  /** Stop keeping an app updated (`session/app_sync`); refusals are results. */
+  stopAppSync(app: string): Promise<AppSyncResult> {
+    if (!this.id) {
+      return Promise.resolve({ ok: false, reason: "this session is not open yet" });
+    }
+    if (!this.daemonWakes) {
+      return Promise.resolve({ ok: false, reason: APPS_UNTRUSTED_DAEMON });
+    }
+    return this.client.stopAppSync(this.id, app);
   }
 
   /**
@@ -2850,7 +2933,6 @@ export class RemoteSession implements SessionStreamListener {
       case "permission_request":
       case "permission_resolved":
       case "question_request":
-      case "background_exit":
       case "session_title":
       case "queued":
       case "subagents":
@@ -2861,6 +2943,13 @@ export class RemoteSession implements SessionStreamListener {
       case "desktop_lease":
       case "subagent_notify":
       case "subagent_message":
+        return;
+      // The job-exit listeners own it too, but a frontend that draws the
+      // transcript takes it HERE, in order with histories and turns: a side
+      // listener would fire before a queued history, which then wipes the line
+      // (docs/fix/job-end-parity.md). Same gate as the listeners'.
+      case "background_exit":
+        this.raise({ kind: "job_end", exit: exitNoticeOf(update) });
         return;
       default: {
         // Turn-scoped: always inside its turn's brackets (T-B0), so a null or
@@ -2997,12 +3086,15 @@ export class RemoteSession implements SessionStreamListener {
     }
     turn.ended = true;
     if (outcome.stopReason === "error") {
-      // Same class the old `prompt` rejection had, so the TUI renders it alike.
+      // Same class the old `prompt` rejection had, so the TUI renders it alike —
+      // named, so a consumer can tell the model's failure from a lost link. A turn
+      // the DAEMON cut (a restart) is not one: it keeps the plain `RpcError`.
+      const code = outcome.error?.code ?? JsonRpcErrorCode.InternalError;
+      const message = this.client.laptopText(outcome.error?.message ?? "turn failed");
       turn.queue.fail(
-        new RpcError(
-          outcome.error?.code ?? JsonRpcErrorCode.InternalError,
-          this.client.laptopText(outcome.error?.message ?? "turn failed"),
-        ),
+        DAEMON_CUT_CODES.has(code)
+          ? new RpcError(code, message)
+          : new TurnFailedError(code, message),
       );
     } else {
       turn.queue.push({ type: "turn_end", reason: stopReasonFromProtocol(outcome.stopReason) });

@@ -166,6 +166,30 @@ function readAll(r: Rig): KnownLogEntry[] {
 }
 
 describe("T19: a child outlives its turn; its exit streams, logs, wakes once", () => {
+  // docs/fix/job-end-parity.md: the line a client draws needs the child's name
+  // and, when it threw, why. Mutation: drop `name` from the agent frame → red.
+  test("a failed named child's exit carries its name and why", async () => {
+    const r = rig();
+    const gate = Promise.withResolvers<void>();
+    const named = call("c1", "agent_task", {
+      description: "map repo",
+      prompt: "go",
+      background: true,
+      name: "mapper",
+    });
+    r.parent.steps.push([named, done], [text("started it"), done], [text("read it"), done]);
+    r.child.steps.push({ gate: gate.promise, events: [] });
+    prompt(r, "T1");
+    await settle();
+    gate.reject(new Error("HTTP 500"));
+    await settle(14);
+    const exit = r.frames.map((p) => p.update).find((u) => u.type === "background_exit");
+    expect(exit).toMatchObject({
+      name: "mapper",
+      agent: { stopReason: "error", error: "HTTP 500" },
+    });
+  });
+
   test("turn_end first, then background_exit{agent}, the `end` marker, ONE wake turn that reads the report", async () => {
     const r = rig();
     const gate = Promise.withResolvers<void>();
@@ -205,8 +229,10 @@ describe("T19: a child outlives its turn; its exit streams, logs, wakes once", (
     expect(last?.content).toBe(
       "[background] sub-agent sa-1 (map repo) finished (end_turn):\nTHE REPORT",
     );
-    expect(last?.note).toEqual({ kind: "subagent_report", id: "sa-1" });
+    expect(last?.note).toMatchObject({ kind: "subagent_report", id: "sa-1" });
     expect(r.hosted.unflushedExits).toBe(0);
+    // No error on a child that did not fail (docs/fix/job-end-parity.md).
+    expect(exit?.type === "background_exit" && exit.agent?.error).toBeFalsy();
     expect(r.hosted.agentJobsRunning()).toEqual([]);
     const log = readAll(r).map((e) => e.type);
     expect(log).toContain("subagent_background");

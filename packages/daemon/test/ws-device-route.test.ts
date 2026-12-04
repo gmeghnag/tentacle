@@ -13,6 +13,7 @@ import { PROTOCOL_VERSION } from "@tentacle/protocol";
 import { type ByteCarrier, type CarrierFrame, carrierFrameOf } from "@tentacle/transport";
 import { RpcPeer } from "@tentacle/transport";
 import { NoiseError, noiseInitiator, publicKeyOf, systemRandom } from "@tentacle/transport/noise";
+import { bunPq } from "@tentacle/transport/pq-bun";
 import { DeviceAuthority, PAIRING_MAX_MESSAGE_BYTES } from "../src/device-authority.ts";
 import {
   addDevice,
@@ -42,7 +43,7 @@ afterEach(() => {
 });
 
 const key = (fill: number) => new Uint8Array(32).fill(fill);
-const IOS_ORIGIN = "http://192.168.1.8:4001";
+const IOS_ORIGIN = "http://203.0.113.8:4001";
 
 const dummyHost = new SessionHost({
   defaultCwd: "/tmp",
@@ -135,6 +136,7 @@ async function connect(
 ): Promise<Client> {
   const raw = await dial(url, { Origin: IOS_ORIGIN }, onClose)();
   const secure = await noiseInitiator(raw, {
+    kem: bunPq,
     staticKey: privateKey,
     remoteStatic,
     random: systemRandom,
@@ -323,6 +325,7 @@ describe("a pairing connection is pairing-only (F16)", () => {
     const { url, audit } = serve(configDir);
     const raw = await dial(url)();
     const secure = await noiseInitiator(raw, {
+      kem: bunPq,
       staticKey: key(9),
       remoteStatic: identity.identity.publicKey,
       random: systemRandom,
@@ -404,6 +407,7 @@ describe("revoke over a real socket", () => {
     };
     // A COMPLETE first handshake: it is what legitimately records "seen".
     const secure = await noiseInitiator(tapped, {
+      kem: bunPq,
       staticKey: key(2),
       remoteStatic: identity.identity.publicKey,
       random: systemRandom,
@@ -823,7 +827,7 @@ describe("the attempt cap over a real socket (F6/F16)", () => {
   });
 });
 
-describe("E2E v2 on the route (docs/feat/noise-binary-carrier.md)", () => {
+describe("E2E v3 on the route (docs/feat/e2e-pq-kex.md)", () => {
   test("T-D1: a v1 app's `t1:` text message 1 is closed with an `update the app` audit; no Connection, slot released", async () => {
     const configDir = store();
     const identity = readIdentity(configDir);
@@ -847,12 +851,12 @@ describe("E2E v2 on the route (docs/feat/noise-binary-carrier.md)", () => {
       ws.addEventListener("error", () => resolve(false));
     });
     expect(closed).toBe(true);
-    // A v1 peer cannot read a v2 refusal: nothing is answered.
+    // A v1 peer cannot read a v3 refusal: nothing is answered.
     expect(replies).toEqual([]);
     await until(() => audit.some((l) => l.startsWith("e2e-version-mismatch")));
-    expect(audit).toContain("e2e-version-mismatch remote=1 local=2 (update the app)");
+    expect(audit).toContain("e2e-version-mismatch remote=1 local=3 (update the app)");
     expect(audit.some((l) => l.startsWith("device-open"))).toBe(false);
-    // The slot came back: a real v2 handshake + initialize right after.
+    // The slot came back: a real v3 handshake + initialize right after.
     const client = await connect(url, key(2), identity.identity.publicKey);
     try {
       const result = (await client.init()) as { protocolVersion: number };

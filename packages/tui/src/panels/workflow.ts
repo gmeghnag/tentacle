@@ -1,3 +1,4 @@
+import { info } from "@tentacle/core";
 import type { WorkflowRow } from "@tentacle/protocol";
 /**
  * `/workflow` (docs/feat/workflows-ui.md D3, mockup TUI 2): the run in flight as
@@ -116,7 +117,7 @@ export const workflowKind: PanelKind<WorkflowPanel> = {
     const step = workflowAt(panel);
     if (run === undefined || step === undefined) {
       // Nothing selected to act on: say so rather than send a request with no id.
-      return consumed({ kind: "pushNotice", text: "_No workflow step to act on._" });
+      return consumed({ kind: "pushNotice", text: info("No workflow step to act on") });
     }
     if (action === "detail") {
       return consumed({

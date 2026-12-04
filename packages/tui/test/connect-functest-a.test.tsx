@@ -32,9 +32,9 @@ afterEach(async () => {
   cleanup = null;
 });
 
-/** The drawer's head line (the `─ bg-… ─` rule). */
+/** The drawer's head line (the `─ job #… ─` rule). */
 function drawerHead(frame: string): string {
-  return frame.split("\n").find((line) => line.includes("─ bg-")) ?? "(no drawer head)";
+  return frame.split("\n").find((line) => line.includes("─ job #")) ?? "(no drawer head)";
 }
 
 /** The outcome figure the head ends with (`running · 1s` / `✗ exited (3) · 4s`). */

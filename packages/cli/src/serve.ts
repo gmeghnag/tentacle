@@ -9,7 +9,7 @@ import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { EMPTY_SKILL_LISTING, projectKey } from "@tentacle/agent";
 import type { TentacleConfig } from "@tentacle/config";
-import { DEFAULT_PUSH_GRACE_SECONDS, modelCatalogue } from "@tentacle/config";
+import { DEFAULT_PUSH_GRACE_SECONDS, modelCatalogue, modelLabel } from "@tentacle/config";
 import type {
   AppsLink,
   ArtifactSink,
@@ -37,6 +37,7 @@ import {
   ProxyModelProvider,
   type PushNotifier,
   type PushRegistrationsSource,
+  type PushSkip,
   type ReapPolicy,
   type Reapable,
   type RunningRelayLink,
@@ -82,6 +83,7 @@ import { createDesktopLink, desktopToolsetOf } from "./desktop-link.ts";
 import { DEFAULT_STALE_AFTER_MS, type DiscoveryDriver, startDiscovery } from "./discovery.ts";
 import type { ServeLimits } from "./flags.ts";
 import { daemonDocumentPolicy, daemonImagePolicy } from "./image-policy.ts";
+import { storeSeedFrom } from "./laptop-artifacts.ts";
 import { type McpHub, capStderr, createMcpHub } from "./mcp-hub.ts";
 import type { ProviderFactory } from "./model-provider.ts";
 import { enginePreviewResolver } from "./preview-resolver.ts";
@@ -406,10 +408,32 @@ function buildPush(
   const pushDirOf = devices.configDir;
   let link: RunningRelayLink | undefined;
   let host: SessionHost | undefined;
+  /**
+   * Skipped push records already reported in THIS process (docs/feat/push-psk.md
+   * design 5). Every v1 record on disk becomes "skipped" at the upgrade, and a
+   * skip with no line was invisible (the store promised one, nothing read it) —
+   * so the one moment notifications stop is the one moment nothing said why.
+   * Once per process, not once per push: the answer does not change.
+   */
+  const reportedSkips = new Set<string>();
+  const reportSkips = (skipped: readonly PushSkip[]): void => {
+    for (const skip of skipped) {
+      // The FILE's id, not its path: an audit line never carries a directory.
+      const id8 = (skip.path.split(/[\\/]/).pop() ?? "").slice(0, 8);
+      const where = `${id8} ${skip.reason.split(": ")[0]}`;
+      if (reportedSkips.has(where)) {
+        continue;
+      }
+      reportedSkips.add(where);
+      options.onAudit?.(`push-skipped ${where}`);
+    }
+  };
   /** The registrations (P5's store), filtered by the authority's snapshot at push time. */
   const registrations: PushRegistrationsSource = {
     registered: () => {
-      const usable = readPushRegistrations(pushDirOf).registrations;
+      const store = readPushRegistrations(pushDirOf);
+      reportSkips(store.skipped);
+      const usable = store.registrations;
       // The authority's own snapshot is the push-time check (F14): a revoke that
       // landed but whose file survived is still not pushed to.
       return [...usable.keys()].filter((id) => devices.knows(id));
@@ -545,13 +569,14 @@ function buildLiveActivity(
       const read = readLiveRegistration(storeDir, deviceId);
       return read.ok ? read.registration : undefined;
     },
-    pushKeyOf: (deviceId) => {
-      // The seal's recipient key is task 16's per-device push key: the SAME key
-      // the phone already opens a notification with, so the widget needs no
-      // second Keychain item. No banner registration → no key → the delivery is
-      // dropped with a line (never silently).
+    pushRecipientOf: (deviceId) => {
+      // The seal's recipient pair is task 16's per-device push key AND its
+      // secret: the SAME record the phone already opens a notification with, so
+      // the widget needs no second Keychain item and one read gives both. No
+      // banner registration → no pair → the delivery is dropped with a line
+      // (never silently), and never sealed in the retired Auth mode.
       const read = readPushRegistration(storeDir, deviceId);
-      return read.ok ? read.registration.key : undefined;
+      return read.ok ? { key: read.registration.key, psk: read.registration.psk } : undefined;
     },
     forget: (deviceId, token) => {
       deleteLiveRegistration(storeDir, deviceId, token);
@@ -776,9 +801,9 @@ export async function startDaemon(
         process.off("exit", exitDispose);
         push?.notifier.stop();
         liveActivity?.stop();
-        // A stop ends no session: the app timers stop, nothing is deleted, and
-        // the next start renews what the sidecars kept (session apps D9).
-        sessionHost.stopApps();
+        // A page is online only while a process runs it: every app goes offline
+        // (bounded), before the session writes land (docs/fix/apps-down-on-exit.md).
+        await sessionHost.stopApps();
         // A share lives only as long as this process: unpublish them now.
         await sessionHost.stopShares();
         await persister?.stop();
@@ -907,12 +932,15 @@ async function reloadedHost(
     },
   };
   // Session apps (docs/feat/session-apps-publish.md D1): ONE publisher for the
-  // daemon, built before the reload so a restored session renews at once. Its log
-  // lines are audit lines (ids and codes only).
+  // daemon, built before the reload (a restored session's apps come back offline
+  // and are told so at once). Its log lines are audit lines (ids and codes only).
   const apps = appsServiceOf(config, (line) => options.onAudit?.(line));
   const sessionHost = new SessionHost({
     defaultCwd: config.cwd,
     ...(apps ? { apps } : {}),
+    // A reloaded session's published pages, from this daemon's OWN copy, so the
+    // owner can publish them again (docs/fix/apps-down-on-exit.md).
+    ...(apps ? { artifactSeed: storeSeedFrom(sessionStoreDir(config.configDir, config.cwd)) } : {}),
     // Desktop control's banner, Stop / +10 and thumbnails (docs/feat/
     // desktop-control-d4.md): `serve` alone, over the toolset that holds the leases.
     ...(desktopTools ? { desktop: desktopTools.toolset } : {}),
@@ -965,6 +993,11 @@ async function reloadedHost(
     toolsReady: () => mcpHub.ready(),
     // A remote client gets an opaque turn error; the real one is logged here.
     ...(options.onError ? { onTurnError: options.onError } : {}),
+    // A failed title request is a NOTICE, not an error (OD5): its own line,
+    // never through `onError`, so the daemon log does not read like a breakage.
+    ...(options.onNotice
+      ? { onTitleError: (error: Error) => options.onNotice?.(`title: ${error.message}`) }
+      : {}),
     // ITS host is the user's own machine (AGENTS §7 — the only daemon that
     // persists for that reason), so a client attached to it may see the real
     // text of a failed turn — sanitized and bounded, never a raw upstream body
@@ -984,7 +1017,7 @@ async function reloadedHost(
     // The user's own Chrome (B5b): the switches and `browser/status` exist here.
     ...(browserPort ? { browser: browserPort } : {}),
     identity: { tentacle: APP_VERSION, kind: "serve" },
-    modelInfo: { name: config.model, contextWindow: config.contextWindow },
+    modelInfo: { name: modelLabel(config), contextWindow: config.contextWindow },
     // ITS OWN model, told to a client for DISPLAY only (a `connect` TUI's ctx
     // meter and input rule, docs/fix/connect-model-error-drops-connection.md
     // round 2): this daemon runs its own config's model, so the laptop's window
@@ -1506,6 +1539,12 @@ export function tunnelledAgent(
     /** The session's artifact store: offered `present` (docs/feat/model-artifacts.md D4). */
     readonly artifacts?: ArtifactSink;
     /**
+     * Where the SAVE step reads an image's bytes (docs/fix/image-attachment-pod.md):
+     * the laptop pushed a copy up, so the pod can write it as a file in its own
+     * workspace. Never a provider's byte source — the model stays on the laptop.
+     */
+    readonly attachmentFiles?: AttachmentSource;
+    /**
      * Offer `move_session` (docs/feat/session-hop.md D9). Set by the pod DAEMON
      * only, never by a plain `serve` (which builds through `createServeAgent`):
      * the tool has no daemon-side effect, and the laptop's TUI asks the owner.
@@ -1570,6 +1609,7 @@ export function tunnelledAgent(
     // D9: only a pod daemon sets this (`podSessionHost`); a `serve` never does.
     ...(options.moveSession === true ? { moveSession: true as const } : {}),
     ...(options.artifacts ? { artifacts: options.artifacts } : {}),
+    ...(options.attachmentFiles ? { attachmentFiles: options.attachmentFiles } : {}),
   });
   return { ...wired, ...(report ? { settingsReport: report } : {}), pinnedOver };
 }
@@ -1612,9 +1652,11 @@ export function podSessionHost(
   };
   sweepToolOutput(config);
   // `--model-proxy`: the LAPTOP is the model link, so the pod declares `client`
-  // and holds no bytes (upload Owner Q2). Without it the pod runs its own
-  // model, so it is a normal `store` daemon (docs/feat/attachments-prompt.md
-  // D4, Orchestrator decision 8).
+  // and its provider holds no bytes (upload Owner Q2). The pod still gets a COPY
+  // of each photo the user attaches, to write as a file in its workspace (owner
+  // 2026-12-02) — pushed by the laptop, never pulled. Without `--model-proxy`
+  // the pod runs its own model, so it is a normal `store` daemon
+  // (docs/feat/attachments-prompt.md D4, Orchestrator decision 8).
   const images = daemonImagePolicy(config, {
     modelProxy: options.modelProxy === true,
   });
@@ -1636,7 +1678,12 @@ export function podSessionHost(
     // than it needs, and stays symmetric with `serve`); the real one goes to
     // the daemon's stderr log (piped + routed by the laptop, never inherited).
     ...(log ? { onTurnError: (error: Error) => log(`error: ${error.message}`) } : {}),
-    createAgent: (cwd, { modelLink, settings, reuse, attachments, artifacts, hop }) => {
+    // No `onTitleError` here (OD5): a pod omits a title failure — a background
+    // title that failed is not worth a line per pod session in the laptop's log.
+    createAgent: (
+      cwd,
+      { modelLink, settings, reuse, attachments, attachmentFiles, artifacts, hop },
+    ) => {
       if (!options.modelProxy) {
         // It reports nothing: a settings sync answers `applied: false`.
         return buildAgent(
@@ -1664,6 +1711,8 @@ export function podSessionHost(
         ...(log ? { log } : {}),
         skillScan,
         ...(reuse ? { reuse } : {}),
+        // NOT `attachments`: the model's bytes are the laptop's (design step 3).
+        ...(attachmentFiles ? { attachmentFiles } : {}),
         ...(artifacts ? { artifacts } : {}),
         // The same rule as above: the pod daemon is hop-capable, this SESSION is
         // only if its client can put the proposal to its owner (D8/D9).

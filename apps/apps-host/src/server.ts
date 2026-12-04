@@ -23,15 +23,11 @@ import {
 } from "./operator-files.ts";
 import {
   COMMON_HEADERS,
-  FRAME_PATH,
   REPORT_CONTACT_MAX,
   REPORT_DETAILS_MAX,
   REPORT_REASONS,
   appResponseHeaders,
   createPages,
-  framedAppResponseHeaders,
-  isFrameRequest,
-  visitorView,
 } from "./pages.ts";
 import { readBody } from "./read-body.ts";
 import type { Effect } from "./records.ts";
@@ -369,7 +365,7 @@ export async function startAppsHost(options: AppsHostOptions): Promise<RunningAp
 
   type ApiRoute = Extract<
     ControlRoute,
-    { kind: "create" | "create_live" | "update" | "renew" | "delete" }
+    { kind: "create" | "create_live" | "update" | "renew" | "offline" | "delete" }
   >;
 
   /** Cheap checks before crypto, crypto before any state. */
@@ -488,15 +484,18 @@ export async function startAppsHost(options: AppsHostOptions): Promise<RunningAp
           )
         : renewed;
     }
-    const deleted = core.delete({ key, id: route.id });
-    if (!deleted.ok) {
-      return deleted;
+    const ended =
+      route.kind === "offline"
+        ? core.offline({ key, id: route.id })
+        : core.delete({ key, id: route.id });
+    if (!ended.ok) {
+      return ended;
     }
-    live.tunnels.end(route.id, "deleted");
-    if (!(await apply(deleted.effects))) {
+    live.tunnels.end(route.id, route.kind === "offline" ? "expired" : "deleted");
+    if (!(await apply(ended.effects))) {
       return { error: "internal", message: "the host could not finish; retry" };
     }
-    log(`delete ${route.id}`);
+    log(`${route.kind} ${route.id}`);
     return new Response(null, { status: 204, headers: COMMON_HEADERS });
   };
 
@@ -600,7 +599,7 @@ export async function startAppsHost(options: AppsHostOptions): Promise<RunningAp
   };
 
   const handleApp = async (req: Request, url: RequestUrl, id: string): Promise<Response> => {
-    if (url.pathname !== "/" && url.pathname !== "/robots.txt" && url.pathname !== FRAME_PATH) {
+    if (url.pathname !== "/" && url.pathname !== "/robots.txt") {
       return text("not found", 404);
     }
     if (req.method !== "GET" && req.method !== "HEAD") {
@@ -615,18 +614,6 @@ export async function startAppsHost(options: AppsHostOptions): Promise<RunningAp
       const kind = view.kind === "live" ? "unknown" : view.kind;
       return pageResponse(pages.notice(kind), NOTICE_STATUS[kind]);
     }
-    // The framed copy, behind the warning dialog: only for the wrapper's own
-    // iframe. Top level, another origin or no Fetch Metadata: nothing.
-    const framed = url.pathname === FRAME_PATH;
-    if (framed && !isFrameRequest(req.headers)) {
-      return text("not found", 404, { Vary: appResponseHeaders().Vary ?? "" });
-    }
-    if (!framed && visitorView(req.headers) === "warning") {
-      const warning = pages.warning(id);
-      return new Response(warning.body, {
-        headers: { ...warning.headers, Vary: appResponseHeaders().Vary ?? "" },
-      });
-    }
     if (req.method === "GET") {
       core.countServed(id, view.bytes);
     }
@@ -635,9 +622,7 @@ export async function startAppsHost(options: AppsHostOptions): Promise<RunningAp
       log("store-error content ENOENT");
       return pageResponse(pages.notice("offline"), NOTICE_STATUS.offline);
     }
-    return new Response(content, {
-      headers: framed ? framedAppResponseHeaders() : appResponseHeaders(),
-    });
+    return new Response(content, { headers: appResponseHeaders() });
   };
 
   // ── start ─────────────────────────────────────────────────────────────────

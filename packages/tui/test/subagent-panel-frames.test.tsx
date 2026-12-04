@@ -232,10 +232,10 @@ describe("F-M1 (design B): the status bar NEVER loses `auto-accept` while the do
     // The dock is really open (the target rule + the drawer's head), and Enter's
     // meaning is on that rule — never in the status bar, where it displaced
     // `auto-accept on` (the owner's rule, round 3 M1).
-    expect(f).toContain("→ sa-1");
+    expect(f).toContain("→ agent #1");
     expect(f).toContain("enter sends");
     expect(lastLine(f)).toContain("auto-accept");
-    expect(f).not.toContain("enter sends to sa-1");
+    expect(f).not.toContain("enter sends to agent #1");
     app.unmount();
   });
 });
@@ -275,15 +275,15 @@ async function openDropdown(app: { stdin: { write(s: string): void } }): Promise
 }
 
 describe("F3 (design B): Enter on a dropdown row opens it — typing + Enter messages IT", () => {
-  test("messageSubagent('sa-1', text), and NOT the main agent's prompt", async () => {
+  test("messageSubagent('agent #1', text), and NOT the main agent's prompt", async () => {
     const { app, api, frame } = await mount({ rows: [BACKGROUND_ROW.sa1] });
     await openDropdown(app);
     expect(frame()).toContain("background · 1");
     app.stdin.write(ENTER);
     await delay(40);
-    expect(frame()).toContain("→ sa-1");
+    expect(frame()).toContain("→ agent #1");
     // The drawer: the child's head, `… +k earlier` and its recent steps.
-    expect(frame()).toContain("sa-1 · explore · find callers of parseConfig");
+    expect(frame()).toContain("agent #1 · explore · find callers of parseConfig");
     expect(frame()).toContain("… +11 earlier");
     expect(frame()).toContain("│ fs_read packages/config/src/schema.ts");
     app.stdin.write("skip the tests folder");
@@ -298,16 +298,37 @@ describe("F3 (design B): Enter on a dropdown row opens it — typing + Enter mes
 });
 
 describe("F4: a `subagent_message` shows ONE notice in the transcript (mockup 04)", () => {
-  test("`→ sa-1  <text>  · sa-1 reads it at its next step · the agent is told next turn`", async () => {
+  test("`→ agent #1  <text>  · agent #1 reads it at its next step · the agent is told next turn`", async () => {
     const { app, api, frame } = await mount({ rows: [BACKGROUND_ROW.sa1] });
     api.pushMessage("sa-1", "skip the tests folder");
     await delay(40);
     const f = frame();
-    expect(f).toContain("→ sa-1  skip the tests folder");
-    expect(f).toContain("sa-1 reads it at its next step");
-    expect(f).toContain("the agent is told next turn");
+    expect(f).toContain("→ agent #1  skip the tests folder");
+    expect(f).toContain("agent #1 reads it at its next step");
+    // `agent #1` is wider than `sa-1`: at 100 columns the notice wraps once.
+    expect(f.replace(/\n/g, " ")).toContain("the agent is told next turn");
     // ONE notice: the daemon broadcasts it and this TUI does not echo locally.
     expect(f.match(/skip the tests folder/g) ?? []).toHaveLength(1);
+    app.unmount();
+  });
+});
+
+describe("docs/feat/subagent-slug-model.md: the slug and the model, at frame level", () => {
+  test("a named child paints its slug, an unnamed one `agent #N`; both rows name a model", async () => {
+    const { app, frame } = await mount({
+      rows: [
+        { ...BACKGROUND_ROW.sa1, name: "fix-tests" },
+        { ...BACKGROUND_ROW.sa2, model: "haiku" },
+      ],
+    });
+    await openDropdown(app);
+    const lines = frame().split("\n");
+    const first = lines.find((l) => l.includes("fix-tests")) ?? "";
+    const second = lines.find((l) => l.includes("agent #2")) ?? "";
+    // The first inherits the main model (`qwen3-27b`), the second runs its own.
+    expect(first).toContain("qwen3-27b");
+    expect(second).toContain("haiku");
+    expect(frame()).not.toContain("sa-1");
     app.unmount();
   });
 });
@@ -322,14 +343,14 @@ describe("F5 (design B): nine rows → five shown, in the dropdown (mockup b · 
     // `↑k ↓m` grammar (the `more` variant is the unfocused pill's hint, which
     // this surface replaced).
     expect(f).toContain("↓4 · enter open · ctrl+x stop · esc back");
-    for (const i of [1, 2, 3, 4, 5]) expect(f).toContain(`sa-${i}`);
-    for (const i of [6, 7, 8, 9]) expect(f).not.toContain(`sa-${i}`);
+    for (const i of [1, 2, 3, 4, 5]) expect(f).toContain(`agent #${i} `);
+    for (const i of [6, 7, 8, 9]) expect(f).not.toContain(`agent #${i} `);
     app.unmount();
   });
 });
 
 describe("F6 (design B): the open child ends — Enter is refused, no call", () => {
-  test("the drawer freezes at `✓ finished`, the target stays `→ sa-1`, and nothing is sent", async () => {
+  test("the drawer freezes at `✓ finished`, the target stays `→ agent #1`, and nothing is sent", async () => {
     const { app, api, frame } = await mount({ rows: [BACKGROUND_ROW.sa1] });
     await openDropdown(app);
     app.stdin.write(ENTER);
@@ -347,7 +368,7 @@ describe("F6 (design B): the open child ends — Enter is refused, no call", () 
     // The input KEEPS its target: never a silent re-route to the main agent.
     // Its RULE is the one place that says what Enter does (`round 3 M1`: the
     // status bar keeps `auto-accept`), and it no longer offers `enter sends`.
-    const rule = f.split("\n").find((l) => l.includes("→ sa-1")) ?? "";
+    const rule = f.split("\n").find((l) => l.includes("→ agent #1")) ?? "";
     expect(rule).toContain("esc back");
     expect(rule).not.toContain("enter sends");
     app.stdin.write(ENTER);
@@ -393,13 +414,13 @@ describe("F8 (design B): Esc in `open` does NOT abort the turn — and it walks 
     await openDropdown(app);
     app.stdin.write(ENTER);
     await delay(40);
-    expect(frame()).toContain("→ sa-1");
+    expect(frame()).toContain("→ agent #1");
     const before = api.aborts();
     // The chain, one step per Esc: drawer → dropdown → pill → input.
     app.stdin.write(ESC);
     await delay(50);
     expect(frame()).toContain("background · 1");
-    expect(frame()).not.toContain("→ sa-1");
+    expect(frame()).not.toContain("→ agent #1");
     app.stdin.write(ESC);
     await delay(50);
     expect(frame()).toContain("1 agent ⏎");
@@ -413,7 +434,7 @@ describe("F8 (design B): Esc in `open` does NOT abort the turn — and it walks 
 });
 
 describe("F9 (design B): a permission prompt while `open` owns the keys, and the focus comes back", () => {
-  test("the prompt replaces the input; after the answer `→ sa-1` is still the target", async () => {
+  test("the prompt replaces the input; after the answer `→ agent #1` is still the target", async () => {
     const broker = new PermissionBroker();
     const { session, api } = fake({ rows: [BACKGROUND_ROW.sa1] });
     const app = render(
@@ -430,7 +451,7 @@ describe("F9 (design B): a permission prompt while `open` owns the keys, and the
     app.stdin.write(ENTER);
     await delay(40);
     const f0 = stripAnsi(app.lastFrame() ?? "");
-    expect(f0).toContain("→ sa-1");
+    expect(f0).toContain("→ agent #1");
     // The broker asks for a background child: the prompt owns every key.
     const asked = broker.request(
       { tool: "shell", level: "ask", title: "run bun test", input: {} } as never,
@@ -447,7 +468,7 @@ describe("F9 (design B): a permission prompt while `open` owns the keys, and the
     // The dock's state is untouched underneath: still open on sa-1, and Enter
     // still goes to the CHILD, not the main agent.
     await delay(40);
-    expect(stripAnsi(app.lastFrame() ?? "")).toContain("→ sa-1");
+    expect(stripAnsi(app.lastFrame() ?? "")).toContain("→ agent #1");
     app.stdin.write("still there");
     await delay(30);
     app.stdin.write(ENTER);
@@ -468,7 +489,7 @@ describe("F10: the drafts survive the open/close round trip (Review H1)", () => 
     await delay(40);
     // Opening swaps in the child's (empty) draft — and the main one is KEPT.
     const opened = frame();
-    expect(opened).toContain("→ sa-1");
+    expect(opened).toContain("→ agent #1");
     expect(opened).toContain("Type a task or /command");
     app.stdin.write("CHILDDRAFT");
     await delay(30);
@@ -482,7 +503,7 @@ describe("F10: the drafts survive the open/close round trip (Review H1)", () => 
     await delay(50);
     const closed = frame();
     // Back on the main target, with the main draft the user typed restored.
-    expect(closed).not.toContain("→ sa-1");
+    expect(closed).not.toContain("→ agent #1");
     expect(closed).toContain("MAINDRAFT");
     expect(closed).not.toContain("CHILDDRAFT");
     // Reopening restores the CHILD's draft, not the stale main one.
@@ -490,14 +511,14 @@ describe("F10: the drafts survive the open/close round trip (Review H1)", () => 
     app.stdin.write(ENTER);
     await delay(50);
     const reopened = frame();
-    expect(reopened).toContain("→ sa-1");
+    expect(reopened).toContain("→ agent #1");
     expect(reopened).toContain("CHILDDRAFT");
     app.unmount();
   });
 });
 
 describe("F11: a late refusal never lands in the main input (Review H2)", () => {
-  test("send to sa-1, Esc before the answer: the main field stays empty and prompts nothing", async () => {
+  test("send to agent #1, Esc before the answer: the main field stays empty and prompts nothing", async () => {
     const { app, api, frame } = await mount({
       rows: [BACKGROUND_ROW.sa1],
       refuse: "inbox full",
@@ -507,7 +528,7 @@ describe("F11: a late refusal never lands in the main input (Review H2)", () => 
     await openDropdown(app);
     app.stdin.write(ENTER);
     await delay(40);
-    expect(frame()).toContain("→ sa-1");
+    expect(frame()).toContain("→ agent #1");
     app.stdin.write("for-sa1-only");
     await delay(20);
     app.stdin.write(ENTER); // the RPC is still in flight…
@@ -521,7 +542,9 @@ describe("F11: a late refusal never lands in the main input (Review H2)", () => 
     await delay(250);
     const f = frame();
     // The refusal is REPORTED (never a silent drop), quoting the text…
-    expect(f).toContain("not sent to sa-1");
+    expect(f).toContain(
+      "tentacle\nqwen3-27b · /tmp/work\n/help for commands\n\n○ Warning · Couldn't send it to the sub-agent\n  ⎿ inbox full · kept as a draft: for-sa1-only\n\n\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────── qwen3-27b ─\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                   ⏵⏵ auto-accept off (shift+tab)  · 1 agent ↓",
+    );
     expect(f).toContain("inbox full");
     expect(f).toContain("kept as a draft: for-sa1-only");
     // …but the child's text is NOT in the main input: that row is the placeholder.
@@ -559,7 +582,7 @@ describe("F12: the dock's rows are reserved in the viewport (Review H3)", () => 
       app.stdin.write(ENTER);
       await delay(40);
       const f = frame();
-      expect(f).toContain("→ sa-1");
+      expect(f).toContain("→ agent #1");
       expect(lines(f)).toBeLessThanOrEqual(ROWS);
       app.unmount();
     });
@@ -596,7 +619,7 @@ describe("F13 (design B): a child waiting on the user turns the PILL warning (Re
     expect(stripAnsi(app.lastFrame() ?? "")).toContain("2 agents ↓");
     // The broker asks ON BEHALF OF a background child: the prompt owns the keys
     // and REPLACES the bottom area, so the pill is what must say who asks
-    // (`▲ sa-1 asks`) — visible whether the dropdown is open or not.
+    // (`▲ agent #1 asks`) — visible whether the dropdown is open or not.
     const asked = broker.request(
       { tool: "shell", level: "ask", title: "run bun test", input: {} } as never,
       { agent: { type: "explore", description: "find callers", id: "sa-1" } } as never,
@@ -604,8 +627,8 @@ describe("F13 (design B): a child waiting on the user turns the PILL warning (Re
     await delay(60);
     const f = stripAnsi(app.lastFrame() ?? "");
     expect(f).toContain("run bun test"); // the prompt
-    expect(f).toContain("▲ sa-1 asks"); // the pill, naming the asker
-    expect(f).not.toContain("sa-2 asks");
+    expect(f).toContain("▲ agent #1 asks"); // the pill, naming the asker
+    expect(f).not.toContain("agent #2 asks");
     // The frame still fits: the prompt's rows are the only thing reserved.
     expect(f.split("\n").length).toBeLessThanOrEqual(24);
     app.stdin.write("n");
@@ -669,7 +692,7 @@ describe("F14 (design B): SGR clicks on the pill and on a dropdown row", () => {
     const f = frame();
     expect(f).toContain("background · 2");
     // First row selected (owner: "first row selected").
-    expect(f).toContain("› ● sa-1");
+    expect(f).toContain("› ● agent #1");
     app.unmount();
   });
 
@@ -682,15 +705,15 @@ describe("F14 (design B): SGR clicks on the pill and on a dropdown row", () => {
     const ruleAt = lines.findIndex((l) => l.includes("background · 2"));
     expect(ruleAt).toBeGreaterThan(0);
     const secondRow = lines[ruleAt + 2] ?? "";
-    expect(secondRow).toContain("sa-2");
+    expect(secondRow).toContain("agent #2");
     // A click on that row's cells (the frame's lines are the screen's rows, 1-based).
     app.stdin.write(press(8, ruleAt + 3));
     await delay(60);
     const f = frame();
     // It opened sa-2 (not the row that happened to be first).
-    expect(f).toContain("→ sa-2");
-    expect(f).toContain("sa-2 · migrate config tests to bun:test");
-    expect(f).not.toContain("→ sa-1");
+    expect(f).toContain("→ agent #2");
+    expect(f).toContain("agent #2 · migrate config tests to bun:test");
+    expect(f).not.toContain("→ agent #1");
     app.unmount();
   });
 
@@ -743,14 +766,17 @@ describe("F15 (design B): every state fits 190 and 80 columns at a REAL terminal
    * names the model — `qwen3-27b · /tmp/work` is HISTORY, one transcript line
    * above the dock — so the frame as a whole no longer proves the point. This
    * does: exactly ONE line names the model, and it sits above the dock.
+   * The dropdown's ROWS (`› ● agent #1 … qwen3-27b …`) carry the model by design
+   * (docs/feat/subagent-slug-model.md D1): they are not a rule, so not counted.
    */
   const expectNoModelOnTheDock = (lines: readonly string[]): void => {
-    const modelLines = lines.filter((l) => l.includes("qwen3-27b"));
+    const isDockRow = (l: string): boolean => /^(?:› | {2})\S /.test(l);
+    const modelLines = lines.filter((l) => l.includes("qwen3-27b") && !isDockRow(l));
     expect(modelLines.length).toBe(1);
     const headerLine = modelLines[0] ?? "";
     // The header's own line: `<model> · <cwd>`, not a rule carrying the name.
     expect(headerLine).toContain(" · ");
-    const dockAt = lines.findIndex((l) => l.includes("background · 2") || l.includes("→ sa-1"));
+    const dockAt = lines.findIndex((l) => l.includes("background · 2") || l.includes("→ agent #1"));
     expect(lines.indexOf(headerLine)).toBeLessThan(dockAt);
   };
 
@@ -785,13 +811,11 @@ describe("F15 (design B): every state fits 190 and 80 columns at a REAL terminal
         m.app.stdin.write(ENTER);
         await delay(50);
       });
-      const target = lines.find((l) => l.includes("→ sa-1")) ?? "";
+      const target = lines.find((l) => l.includes("→ agent #1")) ?? "";
       expect(target).toContain("enter sends");
       expectNoModelOnTheDock(lines);
       // The drawer's head names the child and its figures.
-      expect(lines.some((l) => l.includes("sa-1 · explore · find callers of parseConfig"))).toBe(
-        true,
-      );
+      expect(lines.some((l) => l.includes("agent #1 · explore · find callers"))).toBe(true);
     });
   }
 });

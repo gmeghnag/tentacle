@@ -144,3 +144,44 @@ export function attachmentLabel(ref: {
     base.length > LABEL_NAME_MAX_CHARS ? `${base.slice(0, LABEL_NAME_MAX_CHARS)}…` : base;
   return `${name} sha256:${ref.id.slice(0, 12)}`;
 }
+
+const FILE_EXT: Readonly<Record<string, string>> = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/gif": "gif",
+  "image/webp": "webp",
+};
+const FILE_NAME_MAX_CHARS = 64;
+
+/**
+ * The file name an attached image is saved under in the workspace
+ * (docs/fix/image-attachment-file.md): `<first 12 hex of id>-<clean name>.<ext>`.
+ * Never has a separator or `..`, always starts with the hash; `undefined` for a
+ * type that has no image extension (nothing is saved).
+ */
+export function attachmentFileName(ref: {
+  readonly id: string;
+  readonly mimeType: string;
+  readonly name?: string;
+}): string | undefined {
+  const ext = FILE_EXT[ref.mimeType];
+  if (ext === undefined) {
+    return undefined;
+  }
+  const hash = ref.id
+    .toLowerCase()
+    .replace(/[^0-9a-f]/g, "")
+    .slice(0, 12);
+  if (hash === "") {
+    return undefined;
+  }
+  const clean = (ref.name ?? "")
+    .replace(/\.(png|jpe?g|gif|webp)$/i, "")
+    .replace(/[^A-Za-z0-9._-]/g, "-")
+    .replace(/-{2,}/g, "-")
+    .replace(/\.{2,}/g, ".")
+    .replace(/^[-.]+|[-.]+$/g, "")
+    .slice(0, FILE_NAME_MAX_CHARS)
+    .replace(/^[-.]+|[-.]+$/g, "");
+  return clean === "" ? `${hash}.${ext}` : `${hash}-${clean}.${ext}`;
+}

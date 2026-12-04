@@ -12,7 +12,10 @@
  *   5. `session/close`  — end the session for every client (idempotent).
  */
 import { z } from "zod";
+import { APP_ID_RE, APP_URL_RE } from "./apps-host.ts";
+import { ARTIFACT_ID_RE } from "./artifact-id.ts";
 import {
+  ATTACHMENT_ID_RE,
   ATTACHMENT_NAME_RE,
   AttachmentsSchema,
   MAX_ATTACHMENTS_PER_MESSAGE,
@@ -52,6 +55,23 @@ export const MessageNoteSchema = z.object({
     .max(64)
     .regex(/^[a-z][a-z0-9_]*$/),
   id: z.string().min(1).max(64).optional(),
+  /**
+   * How the job or sub-agent ended (docs/fix/job-end-parity.md). FAIL-SOFT on
+   * its own: a bad `end` must not drop `id`, which the sub-agent ledger needs.
+   */
+  end: z
+    .object({
+      status: z.string().max(32).optional(),
+      exitCode: z.number().int().optional(),
+      stopReason: z.string().max(64).optional(),
+      name: z.string().max(64).optional(),
+      description: z.string().max(512).optional(),
+      command: z.string().max(1000).optional(),
+      why: z.string().max(2000).optional(),
+      lost: z.boolean().optional(),
+    })
+    .optional()
+    .catch(undefined),
 });
 export type MessageNote = z.infer<typeof MessageNoteSchema>;
 
@@ -724,6 +744,26 @@ export type QueueState = z.infer<typeof QueueStateSchema>;
 // Lenient by design, like `tool_progress`: a pod's daemon is not trusted (§7), so
 // no member is bounded here — the client cuts the row count and the labels.
 
+/**
+ * The longest sub-agent NAME: the slug the model chose for a child with
+ * `agent_task{name}` (docs/feat/subagent-slug-model.md).
+ */
+export const SUBAGENT_NAME_MAX = 20;
+
+/**
+ * Whether a string may BE a sub-agent's name — or a background shell job's
+ * (docs/feat/job-rows-s3.md D1: one grammar for both) — one grammar for every
+ * reader (the daemon's ledger, `agent_control`, the client, both UIs), so a
+ * label can never mean two things in two places. Lowercase letters, digits and `-`,
+ * starting with a letter, at most {@link SUBAGENT_NAME_MAX}; and never
+ * id-shaped (`sa-3`, `bg-1`, `sc-2`), because a label that reads like an id
+ * would let it impersonate another item's key. No coercion: an invalid name is
+ * simply unused.
+ */
+export function isSubagentName(value: string): boolean {
+  return /^[a-z][a-z0-9-]{0,19}$/.test(value) && !/^(?:sa|bg|sc)-\d+$/.test(value);
+}
+
 /** One running (or just-started) background sub-agent, as the daemon reports it. */
 export const SubagentRowSchema = z.object({
   /** Its `sa-N` id: what `agent_control` takes and a note names. */
@@ -759,6 +799,15 @@ export const SubagentRowSchema = z.object({
    * the drawer then keeps today's `read before its next step`. Display-only.
    */
   userRead: z.number().int().nonnegative().optional(),
+  /**
+   * The slug the model named this child (D6: the daemon's ledger is the
+   * authority). Lenient, like its siblings — a pod's bad name must not cost the
+   * whole `subagents` frame — so every reader validates it with
+   * {@link isSubagentName} and treats a failure as absent. Display-only: the
+   * `id` stays the key everywhere; a client that does not know this field drops
+   * it and shows `sa-N`.
+   */
+  name: z.string().optional(),
 });
 export type SubagentRow = z.infer<typeof SubagentRowSchema>;
 
@@ -1371,6 +1420,14 @@ export const JobRowSchema = z.object({
    * daemon-supplied label like `command` — it authorises nothing.
    */
   callId: z.string().optional(),
+  /**
+   * The slug the model named this job (`shell{run_in_background, name}`,
+   * docs/feat/job-rows-s3.md D3: the daemon's registry is the authority) — the
+   * label a UI shows in place of the `bg-N` handle. Lenient, like
+   * `SubagentRow.name`: every reader validates it with {@link isSubagentName} and
+   * treats a failure as absent. Display-only: `id` stays the key everywhere.
+   */
+  name: z.string().optional(),
 });
 export type JobRow = z.infer<typeof JobRowSchema>;
 
@@ -1588,8 +1645,75 @@ export const AppRowSchema = z.object({
   /** Daemon ms of the last state change (display only). */
   since: z.number().int().nonnegative(),
   publishedAt: z.number().int().nonnegative(),
+  /** The owner chose «keep updated»: a new version republishes itself. */
+  sync: z.boolean().optional(),
 });
 export type AppRow = z.infer<typeof AppRowSchema>;
+
+/**
+ * The «Allow & keep updated» answer of a first publish ask
+ * (docs/fix/apps-down-on-exit.md S4). Its own option id, offered after the
+ * one-shot allow, so a fixed `allow_once` never selects it.
+ */
+export const APP_SYNC_OPTION = "app_sync";
+
+/**
+ * `session/app_sync`: the owner stops keeping a published app updated. It can
+ * only STOP: turning it on is the publish ask's own option. Additive.
+ */
+export const AppSyncParamsSchema = z.object({
+  sessionId: SessionIdSchema,
+  app: z.string().min(1).max(64),
+  sync: z.literal(false),
+});
+export type AppSyncParams = z.infer<typeof AppSyncParamsSchema>;
+
+export const AppSyncResultSchema = z.object({
+  ok: z.boolean(),
+  reason: z.string().optional(),
+});
+export type AppSyncResult = z.infer<typeof AppSyncResultSchema>;
+
+/**
+ * What is kept of one published app (docs/fix/apps-down-on-exit.md): enough to
+ * show it, stop it and publish it again at the same address. The one rule for
+ * every place that keeps it: a `serve`'s sidecar, the session log's `apps`
+ * entry and `session/open{apps}`. Never the key, never the page's bytes.
+ */
+export const AppRecordSchema = z.object({
+  app: z.string().regex(APP_ID_RE),
+  /** `https://<app>.<domain>/`; a reader also checks it names THIS app. */
+  url: z.string().regex(APP_URL_RE),
+  artifactId: z.string().regex(ARTIFACT_ID_RE),
+  version: z.number().int().positive(),
+  /** The published bytes' digest: only these are ever published again. */
+  sha256: z.string().regex(ATTACHMENT_ID_RE),
+  title: z.string(),
+  publishedAt: z.number().int().nonnegative(),
+  /** The owner chose «keep updated»: a new version republishes itself. */
+  sync: z.boolean().optional(),
+});
+export type AppRecord = z.infer<typeof AppRecordSchema>;
+
+/**
+ * `session/app_republish`: the owner publishes an offline app again — the same
+ * bytes, at the same address, one confirmation (raised by the UI) and no new
+ * ask. Never a new app. Additive: `MethodNotFound` from an older daemon.
+ */
+export const AppRepublishParamsSchema = z.object({
+  sessionId: SessionIdSchema,
+  app: z.string().min(1).max(64),
+});
+export type AppRepublishParams = z.infer<typeof AppRepublishParamsSchema>;
+
+export const AppRepublishResultSchema = z.object({
+  ok: z.boolean(),
+  /** The app as it is now, when published. */
+  row: AppRowSchema.optional(),
+  /** Why not, in words for the user. */
+  reason: z.string().optional(),
+});
+export type AppRepublishResult = z.infer<typeof AppRepublishResultSchema>;
 
 /**
  * `session/app_unpublish`: the user takes one of this session's apps offline.
@@ -1610,6 +1734,20 @@ export const AppUnpublishResultSchema = z.object({
   reason: z.string().optional(),
 });
 export type AppUnpublishResult = z.infer<typeof AppUnpublishResultSchema>;
+
+/**
+ * `session/apps_offline`: the publishing process is leaving without closing the
+ * session (a signal at the TUI). Every app of the session goes offline — still
+ * recorded, revivable by the same key — and the session publishes nothing more.
+ * The reply follows the host's answers, at the latest after
+ * `APPS_CLOSE_WAIT_MS`. Additive: `MethodNotFound` from an older daemon means
+ * there is nothing to do.
+ */
+export const AppsOfflineParamsSchema = z.object({ sessionId: SessionIdSchema });
+export type AppsOfflineParams = z.infer<typeof AppsOfflineParamsSchema>;
+
+export const AppsOfflineResultSchema = z.object({});
+export type AppsOfflineResult = z.infer<typeof AppsOfflineResultSchema>;
 
 export const SnapshotResultSchema = z.object({
   /** Chronological slice of the history, ending at the cut (or at the cursor). */
@@ -1905,6 +2043,12 @@ export const OpenParamsSchema = z.object({
    * a `/clear` fork and a hop target carry them. Absent → everything on.
    */
   capabilities: SessionCapabilitiesSchema.optional(),
+  /**
+   * The published-app records of a resumed LAPTOP session, for the session this
+   * open creates (docs/fix/apps-down-on-exit.md): only the in-process worker
+   * takes them, and they come back offline. Every other host ignores them.
+   */
+  apps: z.array(AppRecordSchema).optional(),
   /**
    * Take over `sessionId`, which the LAPTOP handed to this daemon
    * (docs/feat/remote-access-u0c.md): the laptop flipped the session's

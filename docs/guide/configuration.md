@@ -13,8 +13,9 @@ card cannot disagree; the long notes a row cannot hold are on the card.
 | Config key (`config.jsonc`) | Env override | Default | Meaning |
 | --- | --- | --- | --- |
 | `$schema` | — | — | A JSON-schema pointer for editor completion; accepted and ignored. |
-| `apps.domain` | — | "apps.tentacle.so" | The apps host's domain. |
+| `apps.domain` | — | "tntcl.dev" | The apps host's domain. |
 | `apps.enabled` | — | false | Offer the agent `app_publish` / `app_unpublish`. |
+| `autoTitle` | — | true | Ask a model to name each session after its first exchange. |
 | `autoWake` | `TENTACLE_AUTO_WAKE` | true | Start a continuation turn when a background job exits while idle. |
 | `beta.compactShell` | — | false | No effect on the TUI any more: a `shell` row has one shape (the phone still honours it). |
 | `contextAwareness.enabled` | — | true | Whether the model is told how full its context is. |
@@ -39,6 +40,7 @@ card cannot disagree; the long notes a row cannot hold are on the card.
 | `harnesses.*.model` | — | — | The model when an `agent_task` call names none (unset: `opus`). |
 | `harnesses.*.tokenCommand` | — | — | A command printing an `a2a` agent's bearer token (never the token itself). |
 | `hooks` | — | — | Shell commands run on agent events, with a JSON input on stdin. |
+| `imageDetail` | — | — | The detail image_view sends a PDF's picture at: auto, low or high. |
 | `liveActivity.enabled` | — | `true` | Whether a daemon starts a live activity at all. |
 | `liveActivity.startAfterSeconds` | — | `20` | How long a turn must run before a phone that is not watching it gets an activity. |
 | `loadAgentsMd` | `TENTACLE_NO_AGENTS_MD` (inverted) | true | Auto-load a per-repo `AGENTS.md` into the system prompt. |
@@ -52,19 +54,21 @@ card cannot disagree; the long notes a row cannot hold are on the card.
 | `mcpServers.*.readOnlyTools` | — | — | Which of its tools count as reads: `hint` (default: those it marks `readOnlyHint`), `none`, or a list. |
 | `mcpServers.*.type` | — | — | How the server is reached: `stdio` (spawned) or `http` (Streamable HTTP). |
 | `mcpServers.*.url` | — | — | The server's MCP endpoint (an http server). |
+| `model` | — | — | The run's model: an alias (`"sonnet"`) or the old settings object. |
 | `model.apiKey` | `TENTACLE_MODEL_API_KEY` | — | A literal API key — stored in plaintext (prefer `apiKeyCommand`). |
 | `model.apiKeyCommand` | — | — | A shell command whose stdout is the key; never written to disk. |
-| `model.autoTitle` | — | false | Ask a model to name each session after its first exchange. |
+| `model.autoTitle` | — | — | The old-shape spelling of the top-level `autoTitle`; still read. |
 | `model.baseURL` | `TENTACLE_MODEL_BASE_URL` | `http://localhost:8080/v1` (openai) or `https://api.anthropic.com/v1` (anthropic) | The endpoint, including its API version. |
 | `model.contextWindow` | `TENTACLE_CONTEXT_WINDOW` | 128000 | The context window in tokens: the fill meter and the model's context line. |
-| `model.imageDetail` | — | — | The detail image_view sends a PDF's picture at: auto, low or high. |
+| `model.imageDetail` | — | — | The old-shape spelling of the top-level `imageDetail`; still read. |
 | `model.imageTokens` | — | — | Tokens one image costs the context estimate (prune and the meter). |
 | `model.images` | — | — | Whether this model takes images at all (an attached screenshot reaches it). |
+| `model.input` | — | — | What this model takes in: `["text"]`, or `["text", "image"]` for a vision model. |
 | `model.maxImageBytes` | — | — | Raw bytes one image may have on this model's wire (its own limit). |
 | `model.maxTokens` | `TENTACLE_MAX_TOKENS` | omitted for openai (the server decides); `64000` for anthropic | Max output tokens per response (`max_tokens` on the wire). |
 | `model.model` | `TENTACLE_MODEL` | "default" | The model id sent to the endpoint (`--model <id>` beats it, for that command). |
 | `model.provider` | `TENTACLE_PROVIDER` | "openai" | The API flavour: `openai` (chat/completions) or `anthropic` (Messages). |
-| `model.titleModel` | — | — | The model id that writes those titles, e.g. a cheaper one. |
+| `model.titleModel` | — | — | The old-shape spelling of the top-level `titleModel`; still read. |
 | `models.*.apiKey` | — | — | A literal API key for this entry — stored in plaintext (prefer `apiKeyCommand`). |
 | `models.*.apiKeyCommand` | — | — | A shell command whose stdout is this entry's key; run at startup. |
 | `models.*.autoTitle` | — | — | Accepted for the shape of `model`; has no effect inside an entry. |
@@ -72,6 +76,7 @@ card cannot disagree; the long notes a row cannot hold are on the card.
 | `models.*.contextWindow` | — | — | This model's context window in tokens; unset: `model`'s. |
 | `models.*.description` | — | — | When to pick this model — shown to the agent when it is selectable. |
 | `models.*.images` | — | — | Whether this model takes images at all; unset: `model`'s. |
+| `models.*.input` | — | — | What this entry takes in; unset: `model`'s. |
 | `models.*.maxImageBytes` | — | — | Raw bytes one image may have on this model's wire; unset: `model`'s. |
 | `models.*.maxTokens` | — | — | Max output tokens per response; unset: `model`'s. |
 | `models.*.model` | — | — | The model id sent to the endpoint; unset: `model`'s. |
@@ -83,6 +88,24 @@ card cannot disagree; the long notes a row cannot hold are on the card.
 | `packages.*` | — | — | Whether this installed package is enabled. |
 | `previews.enabled` | — | false | Offer the agent `container_preview` on `daemon`. |
 | `previews.links` | — | false | Offer the agent `container_share`: a container port on the internet. |
+| `providers.*.apiKey` | — | — | A literal key, or `${VAR}` read from the environment when the file loads. |
+| `providers.*.apiKeyCommand` | — | — | A shell command whose stdout is this server's key; never written to disk. |
+| `providers.*.baseURL` | — | `http://localhost:8080/v1` (openai) or `https://api.anthropic.com/v1` (anthropic) | This server's endpoint, including its API version. |
+| `providers.*.contextWindow` | — | — | Context window of this server's models, in tokens; a model may override it. |
+| `providers.*.imageTokens` | — | — | Tokens one image costs this server's context estimate (prune and the meter). |
+| `providers.*.images` | — | — | Whether this server's models take images at all; a model may override it. |
+| `providers.*.input` | — | — | What this server's models take in; a model may override it. |
+| `providers.*.maxImageBytes` | — | — | Raw bytes one image may have on this server's wire. |
+| `providers.*.maxTokens` | — | — | Max output tokens per response for this server's models. |
+| `providers.*.models.*.contextWindow` | — | — | This model's context window in tokens; unset: its provider's, then the default. |
+| `providers.*.models.*.description` | — | — | When to pick this model — shown to the agent when it is selectable. |
+| `providers.*.models.*.id` | — | — | The id this server itself uses for the model (`claude-sonnet-5-5`). |
+| `providers.*.models.*.imageTokens` | — | — | Tokens one image costs this model's context estimate. |
+| `providers.*.models.*.images` | — | — | Whether this model takes images at all. |
+| `providers.*.models.*.input` | — | — | What this model takes in; unset: its provider's. |
+| `providers.*.models.*.maxImageBytes` | — | — | Raw bytes one image may have on this model's wire. |
+| `providers.*.models.*.maxTokens` | — | — | Max output tokens per response for this model. |
+| `providers.*.provider` | — | — | The API flavour of this server: `openai` (chat/completions) or `anthropic`. |
 | `push.enabled` | — | `true` | Whether this daemon pushes notifications to its paired phones. |
 | `push.graceSeconds` | — | `30` | How long an unanswered permission request waits before a phone is pushed. |
 | `relay.enabled` | — | `true` | Whether `daemon` dials the mobile relay at all. |
@@ -108,6 +131,7 @@ card cannot disagree; the long notes a row cannot hold are on the card.
 | `subagents.types.*.model` | — | — | The `models` entry this type runs on (beats the type's `agents/*.md` `model`). |
 | `systemPromptEnvironment` | — | true | State the working directory and platform at the end of the system prompt. |
 | `systemPromptFile` | `TENTACLE_SYSTEM_PROMPT` (inline, not a path) | `PROMPT.md` in the config dir | The system prompt file: relative to the config dir, or absolute. |
+| `titleModel` | — | — | The alias of the model that writes those titles, e.g. a cheaper one. |
 | `tools.dedupOutput` | `TENTACLE_DEDUP_OUTPUT` | true | Collapse runs of identical consecutive output lines. |
 | `tools.enabled.*` | — | — | Whether this built-in tool or group is offered to the model. |
 | `tools.execution` | `TENTACLE_TOOL_EXECUTION` | "read-only" | Tool calls in a round: `read-only` (default; reads together, writes and `shell` alone), `sequential`, `parallel`. |
@@ -161,6 +185,9 @@ The tools need the helper `tentacle-desktop` — installed next to `tentacle` by
 grants: **Screen Recording** and **Accessibility**. `tentacle desktop setup` asks
 macOS for them and opens both Privacy panes; `tentacle desktop status` says which
 one is missing, which protocol the helper speaks, and where it looked.
+`tentacle desktop remove` revokes nothing for you: it names the two panes where you
+remove `tentacle-desktop` by hand. `setup` run twice is harmless (the second says
+`already set up`), and `tentacle status` shows this row next to voice and browser.
 
 A grant belongs to `tentacle-desktop` itself, not to the app you start `tentacle`
 from: the helper re-spawns into its own permission identity, so ticking Terminal

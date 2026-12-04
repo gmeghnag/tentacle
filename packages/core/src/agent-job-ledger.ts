@@ -5,7 +5,10 @@ import {
   SUBAGENT_DESCRIPTION_MAX_CHARS,
   SUBAGENT_REPORT_MAX_CHARS,
   SUBAGENT_STOP_REASON_MAX_CHARS,
+  isSubagentName,
 } from "@tentacle/protocol";
+import { assignName } from "./item-name.ts";
+import { boundJobEnd, failureWhy } from "./job-end.ts";
 /**
  * The persistence contract of a background sub-agent
  * (docs/feat/subagent-ledger-log.md) — a pure, React-free, IO-free,
@@ -34,6 +37,13 @@ export interface AgentJob {
   readonly callId: string;
   readonly agentType: string;
   readonly description: string;
+  /**
+   * The slug the model asked for (`agent_task{name}`), once this ledger
+   * ASSIGNED it — the id stays the key, the name is what a person reads and how
+   * they address the child (docs/feat/subagent-slug-model.md). Absent when none
+   * was asked, the ask was invalid, or every candidate was taken.
+   */
+  readonly name?: string;
   readonly state: "running" | "ended";
   readonly stopReason?: string;
   /** Capped by `end` (head + tail + a cut line): a log never holds a value a reader must refuse. */
@@ -61,6 +71,8 @@ export type SubagentEndBody = Extract<KnownLogEntry, { type: "subagent_end" }> e
 export const AGENT_ID_PREFIX = "sa-";
 /** Matches an id anywhere in a text (`started in background as sa-3: …`). */
 const AGENT_ID_IN_TEXT = /\bsa-(\d+)\b/g;
+/** Matches the name half of an `agentRef` (`sa-3 (name: fix-tests)`) in a text. */
+const AGENT_NAME_IN_TEXT = /\(name: ([a-z0-9-]+)\)/g;
 
 /**
  * Cap `text` at `max` chars, keeping the head and the tail and saying how much
@@ -103,6 +115,12 @@ export class AgentJobLedger {
    * (review M1, FM 7 "first wins").
    */
   private readonly closed = new Set<string>();
+  /**
+   * Every name this ledger handed out (or adopted, or saw in a history): never
+   * released, so a finished child's slug is not reused in this session — the
+   * model that reads `sa-3 (name: fix-tests)` back must not meet a second one.
+   */
+  private readonly names = new Set<string>();
   private counter = 0;
 
   /**
@@ -118,6 +136,14 @@ export class AgentJobLedger {
         const digits = match[1];
         if (digits !== undefined) {
           ledger.reserve(digits);
+        }
+      }
+      // A name the model has SEEN (`sa-3 (name: fix-tests)`) is taken: a restarted
+      // session must not hand it out again (docs/feat/subagent-slug-model.md D6).
+      for (const match of text.matchAll(AGENT_NAME_IN_TEXT)) {
+        const name = match[1];
+        if (name !== undefined && isSubagentName(name)) {
+          ledger.names.add(name);
         }
       }
     };
@@ -155,15 +181,19 @@ export class AgentJobLedger {
     readonly callId: string;
     readonly agentType: string;
     readonly description: string;
+    /** The slug the model asked for; see `assignName` for what it becomes. */
+    readonly requestedName?: string;
   }): SubagentBackgroundBody | null {
     if (this.closed.has(job.agentId) || this.jobs.has(job.agentId)) {
       return null;
     }
+    const name = this.assignName(job.requestedName);
     const running: AgentJob = {
       agentId: job.agentId,
       callId: bounded(job.callId, SUBAGENT_CALL_ID_MAX_CHARS),
       agentType: bounded(job.agentType, SUBAGENT_AGENT_TYPE_MAX_CHARS),
       description: capSubagentText(job.description, SUBAGENT_DESCRIPTION_MAX_CHARS),
+      ...(name !== undefined ? { name } : {}),
       state: "running",
     };
     this.jobs.set(running.agentId, running);
@@ -173,7 +203,17 @@ export class AgentJobLedger {
       callId: running.callId,
       agentType: running.agentType,
       description: running.description,
+      ...(running.name !== undefined ? { name: running.name } : {}),
     };
+  }
+
+  /**
+   * The name a new child gets: `core`'s `assignName` (`item-name.ts`), the ONE
+   * rule a background shell job's name follows too (docs/feat/job-rows-s3.md
+   * D2). This ledger's `names` set is the sub-agent namespace.
+   */
+  private assignName(requested: string | undefined): string | undefined {
+    return assignName(requested, this.names);
   }
 
   /**
@@ -269,6 +309,7 @@ export class AgentJobLedger {
           callId: job.callId,
           agentType: job.agentType,
           description: job.description,
+          ...(job.name !== undefined ? { name: job.name } : {}),
         });
       }
       if (job.state === "ended" && job.stopReason !== undefined) {
@@ -297,8 +338,19 @@ export class AgentJobLedger {
   /** Take jobs over from another session; an adopted id stays reserved (`nextId` never reuses it). */
   adopt(jobs: readonly AgentJob[]): void {
     for (const job of jobs) {
+      // D10: an adopted name is kept when it is still free here, else it is
+      // re-suffixed by the same rule as a duplicate ask — deterministic, and two
+      // rows of one session never read alike.
       if (!this.jobs.has(job.agentId)) {
-        this.jobs.set(job.agentId, job);
+        // An adopted name that cannot be kept or re-suffixed is DROPPED (never
+        // carried unchecked): the child is then `sa-N` here.
+        const taken = this.assignName(job.name);
+        const adopted: { -readonly [K in keyof AgentJob]: AgentJob[K] } = { ...job };
+        const nameKey = "name";
+        if (taken === undefined) {
+          delete adopted[nameKey];
+        }
+        this.jobs.set(job.agentId, taken === undefined ? adopted : { ...adopted, name: taken });
       }
       this.reserveNumeric(job.agentId);
     }
@@ -329,9 +381,20 @@ export class AgentJobLedger {
   }
 }
 
-/** `sa-3 (map the repo)` — the parenthesised description, when there is one. */
+/** `sa-3 (name: fix-tests)` — how the model reads a named child back; the id comes first, always. */
+export function agentRef(agentId: string, name?: string): string {
+  return name !== undefined && isSubagentName(name) ? `${agentId} (name: ${name})` : agentId;
+}
+
+/** `sa-3 (map the repo)` — the id (and its name, when it has one), plus the parenthesised description. */
 function subjectOf(job: AgentJob): string {
-  return job.description === "" ? job.agentId : `${job.agentId} (${job.description})`;
+  const ref = agentRef(job.agentId, job.name);
+  return job.description === "" ? ref : `${ref} (${job.description})`;
+}
+
+/** The labels a note's `end` names the child by. */
+function namingOf(job: AgentJob): { name?: string; description: string } {
+  return { ...(job.name !== undefined ? { name: job.name } : {}), description: job.description };
 }
 
 /**
@@ -342,7 +405,11 @@ export function subagentLostNote(job: AgentJob): ChatMessage {
   return {
     role: "user",
     content: `[background] sub-agent ${subjectOf(job)} was lost: the session restarted before it finished. Its partial work may have had side effects; check before redoing it.`,
-    note: { kind: NOTE_KIND.subagentLost, id: job.agentId },
+    note: {
+      kind: NOTE_KIND.subagentLost,
+      id: job.agentId,
+      end: boundJobEnd({ ...namingOf(job), lost: true }),
+    },
   };
 }
 
@@ -366,7 +433,13 @@ export function subagentReportNote(job: AgentJob, headline?: string): ChatMessag
     job.report !== undefined && job.report !== ""
       ? `${head}\n${job.report}`
       : `[background] sub-agent ${subjectOf(job)} ended${stopped} before the session restarted; it left no report.`;
-  return { role: "user", content, note: { kind: NOTE_KIND.subagentReport, id: job.agentId } };
+  const why = failed ? failureWhy(job.report ?? "") : undefined;
+  const end = boundJobEnd({
+    ...namingOf(job),
+    ...(job.stopReason !== undefined ? { stopReason: job.stopReason } : {}),
+    ...(why !== undefined ? { why } : {}),
+  });
+  return { role: "user", content, note: { kind: NOTE_KIND.subagentReport, id: job.agentId, end } };
 }
 
 /**
@@ -391,6 +464,7 @@ export function subagentLoadNotes(
         callId: entry.callId,
         agentType: entry.agentType,
         description: entry.description,
+        ...(entry.name !== undefined ? { requestedName: entry.name } : {}),
       });
     } else if (entry.type === "subagent_end") {
       // A replay is the ONE place an `end` without its `bg` is kept (FM 5): the

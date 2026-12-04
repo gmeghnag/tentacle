@@ -7,11 +7,12 @@ import {
   encodeBase64Url,
 } from "@tentacle/protocol";
 import { relayIdOf } from "@tentacle/transport/relay-id";
-import { RELAY_CLOSE_REFUSED, RELAY_PREAUTH_MS } from "../src/relay-core.ts";
+import { RELAY_CLOSE_REFUSED, RELAY_LIMITS, RELAY_PREAUTH_MS } from "../src/relay-core.ts";
 import {
   type RunningRelay,
   limitsFromFlags,
   logPrefix,
+  nativeBackpressureLimit,
   relayRoute,
   relaySocketOptions,
   startRelay,
@@ -189,11 +190,18 @@ describe("relayRoute — the routing table", () => {
 });
 
 describe("relaySocketOptions / limitsFromFlags", () => {
-  test("the backpressure and keepalive policy is `serve`'s, not Bun's defaults", () => {
+  test("the backpressure and keepalive policy rides on the relay's own budget", () => {
     const options = relaySocketOptions({});
     expect(options.closeOnBackpressureLimit).toBe(true);
     expect(options.sendPings).toBe(true);
-    expect(options.backpressureLimit).toBe(RELAY_CONTROL_LIMITS.backpressureBytes);
+    // Bun's limit is a BACKSTOP, deliberately above the budgeted per-leg cap so the
+    // budget's own `4429` close is the one that fires (never a race with Bun's).
+    expect(options.backpressureLimit).toBe(nativeBackpressureLimit());
+    expect(options.backpressureLimit).toBeGreaterThan(RELAY_LIMITS.legBufferBytes);
+    expect(options.backpressureLimit).toBe(10 * 1024 * 1024);
+    // An injected leg cap moves it, and it always keeps its 1.25× margin.
+    const injected = relaySocketOptions({ limits: { legBufferBytes: 4 * 1024 * 1024 } });
+    expect(injected.backpressureLimit).toBe(5 * 1024 * 1024);
     expect(options.idleTimeout).toBe(60);
     expect(relaySocketOptions({ idleTimeoutSec: 5 }).idleTimeout).toBe(5);
   });
@@ -219,6 +227,7 @@ describe("relaySocketOptions / limitsFromFlags", () => {
         "max-ids": 8,
         "max-ids-per-ip": 9,
         "max-hellos-per-minute": 10,
+        "max-buffer-mib": 12,
       }),
     ).toEqual({
       dialsPerMinutePerIp: 5,
@@ -227,6 +236,8 @@ describe("relaySocketOptions / limitsFromFlags", () => {
       registeredIds: 8,
       registeredPerIp: 9,
       hellosPerMinutePerIp: 10,
+      // The one flag given in MiB; the budget counts bytes.
+      globalBufferBytes: 12 * 1024 * 1024,
     });
     expect(limitsFromFlags({})).toEqual({});
   });

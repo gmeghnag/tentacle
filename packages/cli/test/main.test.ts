@@ -5,9 +5,11 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { type SessionRecord, projectKey } from "@tentacle/agent";
+import { type Notice, noticePlainText } from "@tentacle/core";
 import { LogSessionStore, type LogWrite } from "@tentacle/daemon";
 import { DELETE_CONTAINER_SUBCOMMAND } from "@tentacle/docker";
 import { DELETE_POD_SUBCOMMAND } from "@tentacle/k8s";
+import { APPS_EXIT_WAIT_MS } from "@tentacle/protocol";
 import { type EngineHost, WorkloadNotFoundError } from "../src/engine-host.ts";
 import { provisionWorkload } from "../src/engine-runtime.ts";
 import { main } from "../src/index.ts";
@@ -26,6 +28,7 @@ import {
   writeOwner,
 } from "../src/run-state.ts";
 import type { SessionSaver } from "../src/session-saver.ts";
+import { workspaceTargetFor } from "../src/workspace-mount.ts";
 import { recordWrite, saveFixture } from "./session-fixture.ts";
 import { simulateSilentTerminal } from "./silent-terminal.ts";
 
@@ -169,7 +172,10 @@ describe("cli main (end-to-end)", () => {
     expect(out).toEqual([]);
   });
 
-  test("attach without a pod name prints usage and exits non-zero", async () => {
+  test("attach with no target is this folder's daemon, and says so when none runs", async () => {
+    // docs/feat/session-verbs.md D4: no argument = this folder's daemon, and
+    // `attach` NEVER starts one — so with none running it fails, names the
+    // command that would start it, and prints the usage line.
     const out: string[] = [];
     const err: string[] = [];
     const code = await main(["bun", "cli", "attach"], {
@@ -177,7 +183,8 @@ describe("cli main (end-to-end)", () => {
       err: (t) => err.push(t),
     });
     expect(code).toBe(1);
-    expect(err.join("")).toContain("usage: tentacle attach <name>");
+    expect(err.join("")).toContain("no daemon runs for this folder");
+    expect(err.join("")).toContain("usage: tentacle attach [<url|folder|name|id>]");
     expect(out).toEqual([]);
   });
 
@@ -1071,6 +1078,8 @@ describe("cli main: --engine", () => {
           startFails?: Error;
           /** Session uids the run's saver saves, in order (after the index record). */
           saves?: string[];
+          /** The person types `/detach` at the mount (the feed's `leave`). */
+          detach?: boolean;
         } = {},
       ) => {
         const out: string[] = [];
@@ -1083,6 +1092,9 @@ describe("cli main: --engine", () => {
           earlyLogPath?: string | undefined;
           faulted?: boolean;
           target?: unknown;
+          detach?: unknown;
+          released: number;
+          disposed: number;
           thrown?: string;
           tui: number;
           runtime: number;
@@ -1090,6 +1102,8 @@ describe("cli main: --engine", () => {
         } = {
           tui: 0,
           runtime: 0,
+          released: 0,
+          disposed: 0,
         };
         const calls = { provision: 0 };
         const path = join(dir, "config", "config.jsonc");
@@ -1101,7 +1115,12 @@ describe("cli main: --engine", () => {
           link: { onLinkStatus: () => () => {} },
           mcpStatus: async () => [],
           unflushedExits: () => 0,
-          dispose: async () => {},
+          dispose: async () => {
+            seen.disposed += 1;
+          },
+          release: async () => {
+            seen.released += 1;
+          },
           markFault: () => {
             seen.faulted = true;
           },
@@ -1162,13 +1181,23 @@ describe("cli main: --engine", () => {
           }) as never,
           startTui: (async (
             _session: unknown,
-            options: { initialPrompt?: string; autoAccept?: never; target?: unknown },
+            options: {
+              initialPrompt?: string;
+              autoAccept?: never;
+              target?: unknown;
+              detach?: { mode: string; text?: string; leave?: () => void };
+            },
           ) => {
             order.push("tui");
             seen.tui += 1;
             seen.target = options.target;
             seen.initialPrompt = options.initialPrompt;
             seen.autoAccept = options.autoAccept;
+            seen.detach = options.detach;
+            // A typed `/detach` (the person's `/detach` reaches this feed).
+            if (over.detach === true) {
+              options.detach?.leave?.();
+            }
             if (over.tuiThrows) {
               throw new Error("ink exploded");
             }
@@ -1185,6 +1214,39 @@ describe("cli main: --engine", () => {
         rmSync(join(dir, "config", "sessions"), { recursive: true, force: true });
         return { code, text: out.join(""), seen, calls, order };
       };
+
+      test("feat/tui-detach T6: `/detach` on a kept run RELEASES the session (never `dispose`), and says where it stayed", async () => {
+        // Mutation: teardown as `runtime.dispose()` for every exit → the pod TUI
+        // CLOSES the session `/detach` promised to keep (release 0, disposed 1).
+        await withEnv(unreachable, async () => {
+          const kept = await interactive([...base], { detach: true });
+          // `keepsTurn: false`: this window IS the pod daemon's model link.
+          expect(kept.seen.detach).toEqual({
+            mode: "leave",
+            leave: expect.any(Function),
+            keepsTurn: false,
+          });
+          expect(kept.seen.released).toBe(1);
+          expect(kept.seen.disposed).toBe(0);
+          // After Ink unmounted: the ONE line naming the workload and the way back.
+          expect(kept.text).toContain("detached · docker:box stays · back: tentacle attach box");
+        });
+      });
+
+      test("T6 with `--rm`: `/detach` is REFUSED with one clear line and nothing is released", async () => {
+        // D5: a plain `--rm` run's net deletes unconditionally, so a detach would
+        // delete the workload. Mutation: mode `leave` for every run → a refusal
+        // becomes a delete-at-exit.
+        await withEnv(unreachable, async () => {
+          const removing = await interactive([...base, "--rm"], { detach: true });
+          expect(removing.seen.detach).toEqual({
+            mode: "refuse",
+            text: "started with --rm: /detach would delete the workload — /quit ends it; run without --rm to detach",
+          });
+          expect(removing.seen.released).toBe(0);
+          expect(removing.text).not.toContain("detached ·");
+        });
+      });
 
       test("tui-target-badge: the runtime's badge is handed to the TUI (laptop-side facts)", async () => {
         // Mutation: drop `target` from the `startTui` options in `runEngineTui` → undefined.
@@ -1586,10 +1648,10 @@ describe("cli main: --engine", () => {
             wakeHanded?: unknown;
             model?: string;
             resumeMessages?: unknown;
-            notices?: { onNotice: (listener: (text: string) => void) => unknown };
+            notices?: { onNotice: (listener: (notice: Notice) => void) => unknown };
           },
         ) => {
-          options.notices?.onNotice((text) => seen.notices.push(text));
+          options.notices?.onNotice((text) => seen.notices.push(noticePlainText(text)));
           seen.resumeMessages = options.resumeMessages;
           seen.tuiModel = options.model;
           seen.tuiBroker = options.permissions;
@@ -1854,6 +1916,11 @@ describe("cli main: --engine", () => {
       rmSync(keptIndexDir(join(dir, "config")), { recursive: true, force: true });
     });
 
+    // The hand-over dials the run's control socket. On POSIX that is an AF_UNIX
+    // file path; win32's is a named pipe recorded in `owner.json`, and this
+    // fixture writes none, so `controlPathOf` falls back to a `.sock` path
+    // nothing listens at and the dial answers at once — the 5 s wait below is
+    // `noSocketMs`, the refusal under test, not a hang (measured natively).
     test("a live relay on a terminal goes to the hand-over: no socket within its wait → S2's refusal, the TUI never mounted", async () => {
       // Mutation: refuse `plan.handover` up front (Phase A) → no runtime is built.
       setup(live());
@@ -2715,9 +2782,13 @@ describe("cli main: --engine", () => {
       });
     });
 
+    /** A laptop path as the container spells it: itself on POSIX, `/mnt/<drive>/…` on win32. */
+    const inContainer = (path: string): string =>
+      workspaceTargetFor(path, process.platform) ?? path;
+
     test("a local engine mounts the cwd: source = its realpath, target = the cwd", async () => {
       const r = await seenWith(base);
-      expect(r.workspace?.target).toBe(process.cwd());
+      expect(r.workspace?.target).toBe(inContainer(process.cwd()));
       expect(r.workspace?.source).toBe(realpathSync(process.cwd()));
     });
 
@@ -2861,7 +2932,12 @@ describe("cli main: --engine", () => {
       const real = realpathSync(proj);
       expect(ok.reached).toBe(true);
       expect(ok.workspace?.masks).toEqual([
-        { path: join(real, "k.pem"), file: true, label: ".tentacle/hide", fromFile: true },
+        {
+          path: inContainer(join(real, "k.pem")),
+          file: true,
+          label: ".tentacle/hide",
+          fromFile: true,
+        },
       ]);
       expect(ok.text).toContain('[container] warning: ".tentacle/hide": "../escape" ignored');
 
@@ -2886,8 +2962,8 @@ describe("cli main: --engine", () => {
         // (`process.cwd()` after a chdir is already physical, so target = realpath here.)
         const real = realpathSync(dir);
         expect(r.workspace?.masks).toEqual([
-          { path: join(real, "secret.txt"), file: true, label: secret },
-          { path: join(real, "config"), file: false, label: "tentacle's config" },
+          { path: inContainer(join(real, "secret.txt")), file: true, label: secret },
+          { path: inContainer(join(real, "config")), file: false, label: "tentacle's config" },
         ]);
       } finally {
         if (before === undefined) await rm(path, { force: true });
@@ -2947,8 +3023,10 @@ describe("cli main: --engine", () => {
         await writeFile(join(proj, "Key"), "sk-test");
         const real = realpathSync(proj);
         for (const extra of [[], ["--confirm-mount"]]) {
-          const r = await withConfig({ model: { apiKeyCommand: `cat ${join(real, "Key")}` } }, () =>
-            seenWith([...base, ...extra], { cwd: proj }, keyFromConfig),
+          const r = await withConfig(
+            // `/`: the command runs in a shell, which eats a backslash.
+            { model: { apiKeyCommand: `cat ${join(real, "Key").replaceAll("\\", "/")}` } },
+            () => seenWith([...base, ...extra], { cwd: proj }, keyFromConfig),
           );
           expect(r.reached).toBe(false);
           expect(r.text).toContain(
@@ -3054,6 +3132,33 @@ describe("the local TUI's worker start: a failure is an error line + exit 1, nev
     expect(said).toContain("tentacle update");
     // Never the old degraded mode's wording.
     expect(said).not.toContain("in-process");
+  });
+});
+
+describe("the local TUI's stop signal takes the apps offline (docs/fix/apps-down-on-exit.md)", () => {
+  test("startTui gets `onStopSignal`: the worker is asked, with the shared exit bound", async () => {
+    // Mutation: drop `onStopSignal` from the local TUI's options → never asked.
+    const asked: number[] = [];
+    const off = () => () => {};
+    const runtime = {
+      createSession: () => ({}),
+      jobs: { onStart: off, onExit: off, list: () => [] },
+      link: { onLinkStatus: off },
+      mcpStatus: async () => [],
+      appsOffline: async (maxMs: number) => void asked.push(maxMs),
+      dispose: async () => {},
+    };
+    const code = await main(["bun", "cli", "-i"], {
+      err: () => {},
+      out: (t) => strayStdout.push(t),
+      terminal: { stdin: true, stdout: true },
+      startWorkerRuntime: (async () => runtime) as never,
+      startTui: (async (_agent: unknown, options: { onStopSignal?: () => Promise<void> }) => {
+        await options.onStopSignal?.();
+      }) as never,
+    });
+    expect(code).toBe(0);
+    expect(asked).toEqual([APPS_EXIT_WAIT_MS]);
   });
 });
 

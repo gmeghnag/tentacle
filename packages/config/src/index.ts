@@ -13,6 +13,8 @@ export * from "./config-edit.ts";
 export * from "./config-value.ts";
 export * from "./key-docs.ts";
 export * from "./profile.ts";
+export * from "./providers.ts";
+export * from "./migrate.ts";
 export * from "./models.ts";
 export * from "./resolve.ts";
 export * from "./load.ts";

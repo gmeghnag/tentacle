@@ -1,0 +1,122 @@
+appId: so.tentacle.app
+---
+# 53 (docs/feat/tool-group.md): a run of consecutive tool calls is ONE group row.
+# `TOOLGROUP53` makes the mock model run two rounds of four calls (mock-model.ts
+# `TOOLGROUP_PROMPT`: two shell commands, five reads, one unknown MCP tool that
+# fails): closed, the turn shows `❯ Ran 6 tools · 2 commands · 1 error` and none
+# of the steps; a tap opens them (`⌄`), a second tap closes them again. The
+# group row's testID is `group-group:<first key>`; its accessibility label is
+# the summary + `collapsed` / `expanded`. Shots: closed, expanded (light/dark).
+# mobile-tool-group-live: while round 2 thinks the live slot is the footer alone
+# (no step, no summary, no `· N done`); expanded, the thoughts are steps too; a
+# lone call (`TOOLGROUP53ONE`) closes into `Ran 1 tool`. Shots: slot-thinking, lone.
+- runFlow: _pair.yaml
+- tapOn:
+    id: "computer-${output.computerId}"
+- assertVisible:
+    id: "sessions-list"
+- scrollUntilVisible:
+    element:
+      id: "session-${TOOLGROUP_ID}"
+    direction: DOWN
+- tapOn:
+    id: "session-${TOOLGROUP_ID}"
+- assertVisible:
+    id: "session-view"
+- tapOn:
+    id: "composer-input"
+- inputText: "TOOLGROUP53"
+- hideKeyboard
+- tapOn:
+    id: "composer-send"
+# The two shell calls are ask tools: approve each.
+- extendedWaitUntil:
+    visible:
+      id: "perm-sheet"
+    timeout: 20000
+- tapOn:
+    id: "perm-allow_once"
+# Round 2 thinks slowly (docs/feat/mobile-tool-group-live.md D2): the open group's
+# live slot IS the footer «Thinking» — no finished step and no summary drawn
+# above it, and no `· N done` note anywhere (D3).
+- extendedWaitUntil:
+    visible:
+      id: "thinking-footer"
+    timeout: 20000
+- assertNotVisible:
+    id: "tool-mocked-.*"
+- assertNotVisible:
+    id: "group-group:.*"
+- assertNotVisible:
+    text: ".* done.*"
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "53-tool-group-slot-thinking"
+- extendedWaitUntil:
+    visible:
+      id: "perm-sheet"
+    timeout: 20000
+- tapOn:
+    id: "perm-allow_once"
+- extendedWaitUntil:
+    visible:
+      id: "turn-idle"
+    timeout: 40000
+# Closed: the summary row, and none of the eight steps.
+- assertVisible:
+    id: "group-group:.*"
+    text: "Ran 6 tools · 2 commands · 1 error, collapsed"
+- assertNotVisible:
+    id: "tool-mocked-.*-ok"
+- assertNotVisible:
+    id: "tool-mocked-.*-error"
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "53-tool-group-closed"
+# A tap opens every step under the header.
+- tapOn:
+    id: "group-group:.*"
+- assertVisible:
+    id: "group-group:.*"
+    text: "Ran 6 tools · 2 commands · 1 error, expanded"
+- assertVisible:
+    id: "tool-mocked-.*-ok"
+# The rounds' thoughts are steps of the list too (D4), `Thought · N s`.
+- assertVisible:
+    id: "thought-.*"
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "53-tool-group-expanded"
+# A second tap closes it again.
+- tapOn:
+    id: "group-group:.*"
+- assertVisible:
+    id: "group-group:.*"
+    text: "Ran 6 tools · 2 commands · 1 error, collapsed"
+- assertNotVisible:
+    id: "tool-mocked-.*-ok"
+# A lone call groups too (mobile-tool-group-live rule 1): `❯ Ran 1 tool`.
+- tapOn:
+    id: "composer-input"
+- inputText: "TOOLGROUP53ONE"
+- hideKeyboard
+- tapOn:
+    id: "composer-send"
+- extendedWaitUntil:
+    visible:
+      text: "One read was enough."
+    timeout: 30000
+- extendedWaitUntil:
+    visible:
+      id: "turn-idle"
+    timeout: 20000
+- assertVisible:
+    id: "group-group:.*"
+    text: "Ran 1 tool, collapsed"
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "53-tool-group-lone"

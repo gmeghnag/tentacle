@@ -630,7 +630,7 @@ for-await left: 0; _asyncIterator: 1
 **5. Release binary + CI-style install**:
 ```
 $ bun run compile && ./dist/tentacle --version
-compiled → /Users/gmeghnag/tentacle/dist/tentacle
+compiled → <repo>/dist/tentacle
 tentacle 0.1.0
 $ strings dist/tentacle | grep -oE '…"18\.3\.1"…|…"19\.3\.0"…'
 nalModuleStart(Error());var e="18.3.1",t=Symbol.     (React 18 only; no "19.3.0")
@@ -673,7 +673,7 @@ own red-run lines.
 ```
 bun .tentacle/tmp/mobile-spike/mock-model.ts                     # :4100
 TENTACLE_CONFIG_DIR=…/mobile-spike/config TENTACLE_MODEL_BASE_URL=http://127.0.0.1:4100/v1 \
-  TENTACLE_MODEL=test bun /Users/gmeghnag/tentacle/packages/cli/src/main.ts serve --token spike-token
+  TENTACLE_MODEL=test bun <repo>/packages/cli/src/main.ts serve --token spike-token
 → daemon listening on ws://127.0.0.1:4000
 ```
 - *Control (the TUI still works)*:

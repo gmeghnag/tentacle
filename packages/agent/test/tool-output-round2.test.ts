@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, sep } from "node:path";
-import { expectPosixMode } from "../../../scripts/test/support/posix-only.ts";
+import { expectPosixMode, posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import { createToolOutputStore, resolveToolOutputRoot } from "../src/tool-output.ts";
 
 const dirs: string[] = [];
@@ -85,16 +85,18 @@ describe("F3: only absolute cache bases", () => {
     expect(root).toBe(join(home, ".cache", "tentacle", "tool-output"));
   });
 
+  const relativeHome = (tmp: string) =>
+    resolveToolOutputRoot({ env: {}, home: "", tmp, uid: process.getuid?.() ?? 0 });
+
   test("a relative HOME never makes a relative root: falls to tmp or null", () => {
-    const tmp = temp();
-    const root = resolveToolOutputRoot({
-      env: {},
-      home: "",
-      tmp,
-      uid: process.getuid?.() ?? 0,
-    });
+    const root = relativeHome(temp());
     expect(root === null || isAbsolute(root)).toBe(true);
-    expect(root).toBe(join(tmp, `tentacle-${process.getuid?.() ?? 0}`, "tool-output"));
+  });
+
+  // The tmp fallback is trusted only under a 0700 parent: NTFS cannot say so.
+  posixOnly("mode")("a relative HOME: the root is the tmp fallback", () => {
+    const tmp = temp();
+    expect(relativeHome(tmp)).toBe(join(tmp, `tentacle-${process.getuid?.() ?? 0}`, "tool-output"));
   });
 });
 

@@ -27,7 +27,7 @@ tested — never a demo.
 ## 2. Topology
 
 ```
-Client (CLI/TUI · `connect` · iPhone app)
+Client (CLI/TUI · `attach` · iPhone app)
    │  JSON-RPC 2.0 (ACP-shaped vocabulary) over a DuplexChannel:
    │  in-process port · stdio/exec byte stream · WS · Noise E2E (direct or relay)
    ▼
@@ -46,10 +46,12 @@ The host daemon is the command `tentacle daemon` (it was `tentacle serve`);
 a pod's daemon keeps the internal `serve --stdio` argv. Every byte stream is cut
 into lines by ONE framer with a per-line cap (`transport/src/byte-framer.ts`):
 a pod cannot grow our memory by never sending a newline. Over the network the
-E2E channel (`Noise_IK`, `transport/src/noise-channel.ts`) sends one Noise message
-per **binary** WebSocket frame (`E2E_CHANNEL_VERSION` 2, `transport/src/noise-frame.ts`);
+E2E channel (`Noise_IKhfs`, `transport/src/noise-channel.ts`) sends one Noise message
+per **binary** WebSocket frame (`E2E_CHANNEL_VERSION` 3, `transport/src/noise-frame.ts`);
 a v1 text peer is refused at the handshake, never half-spoken to
-(`docs/feat/noise-binary-carrier.md`, `docs/eval/binary-frames.md`).
+(`docs/feat/noise-binary-carrier.md`, `docs/eval/binary-frames.md`). The channel's
+key exchange is hybrid — X25519 with ML-KEM-768, so a recording stays private if
+either one falls (`docs/feat/e2e-pq-kex.md`).
 
 ## 3. Decision records (ADRs)
 

@@ -705,7 +705,8 @@ describe("childToolLabel", () => {
 
   test("any other tool shows its display label, or its name when it has none", () => {
     expect(childToolLabel("fs_multi_edit", '{"path":"a.ts","edits":[]}')).toBe("MultiEdit");
-    expect(childToolLabel("shell_output", '{"job_id":"j1"}')).toBe("BashOutput");
+    // docs/feat/job-rows-s3.md D6: `shell_output` reads `Read output`.
+    expect(childToolLabel("shell_output", '{"job_id":"j1"}')).toBe("Read output");
     expect(childToolLabel("mcp__x__y", "{}")).toBe("mcp__x__y");
   });
 });

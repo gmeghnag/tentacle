@@ -46,7 +46,7 @@ Docs only. No code before approval.
 | The RPC peer dispatches requests concurrently (`void this.handleRequest`) and `JSON.parse`s every frame. The WS server caps a frame at 8 MiB. | `packages/transport/src/peer.ts:280-290,322`; `packages/daemon/src/ws-server.ts:54` |
 | Model-stream deltas are coalesced (30 ms window, 64 Ki chars/batch). | `packages/client/src/remote-client.ts:658-668` |
 | Both providers stream **reasoning deltas before the answer** (`reasoning` events). So when reasoning is on, the first *speakable* token comes after the thinking stream. | `packages/providers/src/anthropic-provider.ts:252-254`; `openai-provider.ts:261-263` |
-| **Pods get image REFS, never bytes** (`ProxyModelProvider` on the laptop). Owner Q2 (attachments-upload): *"no bytes in a pod"*. | `docs/feat/attachments-prompt.md:30-31,125-135`; `docs/feat/attachments-upload.md:406-411` |
+| **Pods get image REFS in the model's request, never bytes** (`ProxyModelProvider` on the laptop); the one laptop → pod copy is a photo the user attached, as a file in the pod's workspace (owner 2026-12-02, `docs/fix/image-attachment-pod.md`). Owner Q2 (attachments-upload): *"no bytes in a pod"* — still true for the model path and for PDFs. | `docs/feat/attachments-prompt.md:30-31,125-135`; `docs/feat/attachments-upload.md:406-411` |
 | `ModelProvider` = `stream(ChatRequest): AsyncIterable<StreamEvent>`. No audio, no bidirectional session. | `packages/core/src/model.ts:162-175` |
 | The mobile app is a **dev build** (`expo-dev-client` 58.0.14), so native WebRTC/audio modules are not blocked by Expo Go. | `apps/mobile/package.json:16,20` |
 | Phone path: app ↔ (Tailscale / LAN / cloudflared / **relay**) ↔ `serve`, Noise inside, relay sees opaque bytes. | `docs/eval/mobile-app.md:60-82` |

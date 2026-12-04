@@ -24,7 +24,7 @@ async function until(cond: () => boolean, what: string, timeoutMs = 3000): Promi
 const NOTICE = "Server context is 32k (config says 128k) · using 32k";
 
 describe("server window smaller than configured", () => {
-  test("one notice per session, the meter on the effective window", async () => {
+  test("no notice (D7), the meter on the effective window", async () => {
     let asked = 0;
     const session: SessionController = {
       ...inertSession(),
@@ -46,9 +46,9 @@ describe("server window smaller than configured", () => {
     );
     const screen = (): string => stripAnsi(app.lastFrame() ?? "");
     try {
-      await until(() => screen().includes(NOTICE), "the notice");
-      expect(screen()).toContain("(16k/32k)");
-      // Ask again (/compact re-reads the context): no second notice.
+      await until(() => screen().includes("(16k/32k)"), "the meter");
+      expect(screen()).not.toContain(NOTICE);
+      // Ask again (/compact re-reads the context): still none.
       app.stdin.write("/compact");
       await until(() => screen().includes("/compact"), "the typed command");
       // The input settles its popup on its own tick (the target-badge pattern).
@@ -56,7 +56,7 @@ describe("server window smaller than configured", () => {
       app.stdin.write("\r");
       await until(() => asked >= 2, "the second context read");
       await until(() => screen().includes("(16k/32k)"), "the meter after the re-read");
-      expect(screen().split(NOTICE).length - 1).toBe(1);
+      expect(screen()).not.toContain(NOTICE);
     } finally {
       app.unmount();
     }

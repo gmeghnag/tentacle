@@ -995,7 +995,7 @@ input row. F11 checks the input row itself.
 
 **Why.** The owner ran the reviewed build at ~190 columns and rejected the permanent dock under the status bar ("tutto accozzato"): the dock rule rendered with a gap between `background · 2` and the hints, each row's meta sat at the far right edge (~150 columns from its title), `general` repeated on every row, and the hints stacked under `auto-accept on`. Three rounds of mockups followed; the owner chose **B (refined)** and asked that the sub-agent model be shown in this task. P1 (titled rule always visible), P2 (drawer under the footbar) and P8 are superseded by this section; P3, P4, P5, P6, P7 stand.
 
-**Visual truth:** `/Users/gmeghnag/tentacle/.tentacle/tmp/subagent-panel/mockups/v3/b.html` (durable copy in `.tentacle/site/mockup-generator/mockups-subagent-panel/v3/b.html`), every state at 190 and 80 columns, light and dark. Match its glyphs, rules, spacing and hints.
+**Visual truth:** `<repo>/.tentacle/tmp/subagent-panel/mockups/v3/b.html` (durable copy in `.tentacle/site/mockup-generator/mockups-subagent-panel/v3/b.html`), every state at 190 and 80 columns, light and dark. Match its glyphs, rules, spacing and hints.
 
 **Layout, top to bottom:** transcript → `Thinking…` → [dropdown OR open sub-agent drawer, only when opened] → input rule → input → bottom rule → **status bar LAST**.
 

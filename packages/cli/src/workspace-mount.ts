@@ -94,19 +94,30 @@ export function apiKeyFileOf(command: string, platform: string = POSIX): string 
   return home ? `~${rest}` : word;
 }
 
-/**
- * Every key command of a config: `model.apiKeyCommand` and each `models` entry's
- * own (docs/feat/models-map.md), de-duplicated in order. A docker/podman run
- * must hide ALL their key files from the workspace mount, not only the main one:
- * a pod is not trusted and a key never leaves the laptop (AGENTS §7).
- */
-export function keyCommandsOf(config: {
+/** A source of key commands: the main model, each `models` entry, each provider (D3). */
+interface KeyCommandSources {
   readonly apiKeyCommand?: string | undefined;
   readonly models: Readonly<Record<string, { readonly apiKeyCommand?: string | undefined }>>;
-}): string[] {
+  /**
+   * `providers.<name>` (docs/feat/model-providers.md D3): ONE command for the
+   * whole server, no alias required — dropping it would leak a provider's key
+   * file into a container.
+   */
+  readonly providers?: Readonly<Record<string, { readonly apiKeyCommand?: string | undefined }>>;
+}
+
+/**
+ * Every key command of a config: `model.apiKeyCommand`, each `models` entry's
+ * own (docs/feat/models-map.md) and each provider's (D3), de-duplicated in order.
+ * A docker/podman run must hide ALL their key files from the workspace mount, not
+ * only the main one: a pod is not trusted and a key never leaves the laptop
+ * (AGENTS §7).
+ */
+export function keyCommandsOf(config: KeyCommandSources): string[] {
   const all = [
     config.apiKeyCommand,
     ...Object.values(config.models).map((entry) => entry.apiKeyCommand),
+    ...Object.values(config.providers ?? {}).map((provider) => provider.apiKeyCommand),
   ];
   return all.filter(
     (command, i): command is string => command !== undefined && all.indexOf(command) === i,
@@ -117,14 +128,11 @@ const commandsOf = (commands: string | readonly string[] | undefined): readonly 
   commands === undefined ? [] : typeof commands === "string" ? [commands] : commands;
 
 /**
- * Whose key command names no file (`model`, `models.<n>`), so that key file is
- * NOT hidden: the plan's warning says which command to change.
+ * Whose key command names no file (`model`, `models.<n>`, `providers.<name>`), so
+ * that key file is NOT hidden: the plan's warning says which command to change.
  */
 export function keyFileUnknownOwners(
-  config: {
-    readonly apiKeyCommand?: string | undefined;
-    readonly models: Readonly<Record<string, { readonly apiKeyCommand?: string | undefined }>>;
-  },
+  config: KeyCommandSources,
   platform: string = POSIX,
 ): string[] {
   const owners: [string, string | undefined][] = [
@@ -133,6 +141,12 @@ export function keyFileUnknownOwners(
       `models.${name}`,
       entry.apiKeyCommand,
     ]),
+    ...Object.entries(config.providers ?? {}).map(
+      ([name, provider]): [string, string | undefined] => [
+        `providers.${name}`,
+        provider.apiKeyCommand,
+      ],
+    ),
   ];
   return owners
     .filter(([, command]) => command !== undefined && apiKeyFileOf(command, platform) === undefined)
@@ -1060,8 +1074,8 @@ export function mountGate(
   };
 }
 
-/** The y/N answer: default No. */
-export const isYes = (answer: string): boolean => /^(y|yes)$/i.test(answer.trim());
+// The y/N answer (default No).
+export { isYes } from "./cli-text.ts";
 
 export interface EngineFacts {
   readonly rootless: boolean;

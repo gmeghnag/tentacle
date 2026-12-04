@@ -5,7 +5,8 @@
  * components with the same inputs). One list, so the two cannot disagree.
  */
 import { BLINK_HALF_MS } from "../../packages/tui/src/blink.ts";
-import type { DisplayItem } from "../../packages/tui/src/state.ts";
+import type { DisplayItem, ToolItem } from "../../packages/tui/src/state.ts";
+import type { ShownItem, ToolGroupItem } from "../../packages/tui/src/tool-group-items.ts";
 
 /** The TUI grid the kit's rows are rendered at (cells). */
 export const TUI_WIDTH = 60;
@@ -18,12 +19,45 @@ const running: DisplayItem = {
   status: "running",
 };
 
+const groupRead: ToolItem = {
+  kind: "tool",
+  id: "g1",
+  name: "fs_read",
+  args: '{"path":"package.json"}',
+  status: "ok",
+  resultText: "{}",
+};
+const groupShell: ToolItem = {
+  kind: "tool",
+  id: "g2",
+  name: "shell",
+  args: '{"command":"bun test"}',
+  status: "error",
+  resultText: "exit=1\nfail",
+};
+
+function groupOf(o: { open: boolean; expanded?: boolean }): ToolGroupItem {
+  const current: ToolItem = o.open
+    ? { ...groupShell, status: "running", resultText: "" }
+    : groupShell;
+  return {
+    kind: "group",
+    id: "group:g1",
+    members: [groupRead, current],
+    summary: "Ran 1 tool · 1 command · 1 error",
+    open: o.open,
+    current,
+    doneNote: "",
+    expanded: o.expanded === true,
+  };
+}
+
 /**
  * Canonical transcript items, rendered by the TUI's OWN `itemLines` (truecolor
  * SGR) per theme mode: the kit paints these rows (`K.tui.fromAnsi`), it never
  * redraws a row. `toolRunningOff` is the blink's off phase.
  */
-export const TUI_ITEMS: Readonly<Record<string, { item: DisplayItem; blinkPhase?: number }>> = {
+export const TUI_ITEMS: Readonly<Record<string, { item: ShownItem; blinkPhase?: number }>> = {
   user: { item: { kind: "user", text: "Why does the build fail on CI?" } as DisplayItem },
   assistant: {
     item: {
@@ -54,6 +88,11 @@ export const TUI_ITEMS: Readonly<Record<string, { item: DisplayItem; blinkPhase?
       resultText: "error: lockfile is out of date",
     },
   },
+  // A run of calls as ONE row (docs/feat/tool-group.md): open (the current step),
+  // closed (the summary), expanded (the `⌄` header; its calls follow as rows).
+  groupOpen: { item: groupOf({ open: true }) },
+  groupClosed: { item: groupOf({ open: false }) },
+  groupExpanded: { item: groupOf({ open: false, expanded: true }) },
 };
 
 /** The rows `LineInput` draws (`inputRender`), for an empty box and a draft. */

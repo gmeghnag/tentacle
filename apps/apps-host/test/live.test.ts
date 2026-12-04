@@ -103,6 +103,17 @@ describe("live app: create and tunnel admission", () => {
     expect(first.closed()).toBeUndefined();
   });
 
+  test("offline closes a live app's tunnel with the reason", async () => {
+    const { host, id } = await setup();
+    const serve = await connect(host, publisher, id);
+    const answer = await host.signed(publisher, "POST", `/v1/apps/${id}/offline`);
+    expect(answer.status).toBe(204);
+    await until(() => serve.closed() !== undefined);
+    expect(serve.closed()).toEqual({ code: 4003, reason: "expired" });
+    expect(host.server.tunnels.has(id)).toBe(false);
+    expect(host.memory.records.get(id)?.state).toBe("expired");
+  });
+
   test("a static app has no tunnel", async () => {
     const host = await startHost();
     const id = await host.publish(publisher);
@@ -135,7 +146,7 @@ describe("live app: create and tunnel admission", () => {
 });
 
 describe("live app: the visitor path", () => {
-  test("without same-origin Fetch Metadata: the warning, and nothing opened", async () => {
+  test("a top-level visit reaches the app; a cross-site subresource or write does not", async () => {
     const { host, id } = await setup();
     const serve = await connect(host, publisher, id, echoing);
     for (const headers of [
@@ -146,31 +157,28 @@ describe("live app: the visitor path", () => {
         "sec-fetch-dest": "document",
       },
     ] as Record<string, string>[]) {
-      const response = await visit(host, id, '/a/b?q="><script>', headers);
+      const response = await visit(host, id, "/a/b", headers);
       expect(response.status).toBe(200);
-      const body = await response.text();
-      expect(body).toContain("not by tentacle");
-      expect(body).toContain(`https://${DOMAIN}/report?app=${id}`);
-      expect(body).toContain('href="/a/b?q=%22%3E%3Cscript%3E"');
-      expect(body).not.toContain('"><script>');
+      expect(await response.text()).toBe("hello /a/b");
     }
-    const forbidden = await visit(host, id, "/", {
-      "sec-fetch-site": "cross-site",
-      "sec-fetch-mode": "cors",
-    });
-    expect(forbidden.status).toBe(403);
-    const post = await visit(host, id, "/", {}, { method: "POST", body: "x" });
-    expect(post.status).toBe(403);
-    expect(serve.opens()).toHaveLength(0);
-  });
-
-  test("the Continue link never leaves the origin", async () => {
-    const { host, id } = await setup();
-    for (const path of ["//evil.example/x", "/\\evil.example/x"]) {
-      const body = await (await visit(host, id, path, {})).text();
-      expect(body).not.toContain('href="//');
-      expect(body).not.toContain('href="/\\');
+    for (const headers of [
+      { "sec-fetch-site": "cross-site", "sec-fetch-mode": "cors" },
+      { "sec-fetch-site": "same-site", "sec-fetch-mode": "no-cors" },
+    ] as Record<string, string>[]) {
+      expect((await visit(host, id, "/", headers)).status).toBe(403);
     }
+    for (const headers of [
+      {},
+      {
+        "sec-fetch-site": "cross-site",
+        "sec-fetch-mode": "navigate",
+        "sec-fetch-dest": "document",
+      },
+    ] as Record<string, string>[]) {
+      const post = await visit(host, id, "/", headers, { method: "POST", body: "x" });
+      expect(post.status).toBe(403);
+    }
+    expect(serve.opens()).toHaveLength(2);
   });
 
   test("a same-origin request opens a stream with method, target and headers", async () => {

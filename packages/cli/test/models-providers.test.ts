@@ -13,6 +13,7 @@ import { laptopModels } from "../src/engine-runtime.ts";
 import {
   createModelProviders,
   subagentModelResolver,
+  titleProvider,
   tunnelSubagentResolver,
 } from "../src/model-provider.ts";
 
@@ -107,6 +108,18 @@ describe("laptopModels: the allowlist a pod is served from", () => {
     const f = spyFactory();
     const noKey = {
       claude: entry({ apiKeySource: "command", apiKeyCommand: "x", baseURL: "http://c/v1" }),
+      same: config.models.same,
+    };
+    const { namedModels } = laptopModels(laptop({ ...published, models: noKey }), f.create);
+    const before = f.made.length;
+    expect(namedModels?.resolve("claude")).toBe("unavailable");
+    expect(f.made.length).toBe(before);
+  });
+
+  test("a published `${VAR}` entry whose variable is missing is unavailable (D3)", () => {
+    const f = spyFactory();
+    const noKey = {
+      claude: entry({ apiKeySource: "interpolated", apiKeyCommand: "${CLAUDE_KEY}" }),
       same: config.models.same,
     };
     const { namedModels } = laptopModels(laptop({ ...published, models: noKey }), f.create);
@@ -213,6 +226,45 @@ describe("createModelProviders", () => {
     expect(() => createModelProviders(config, spyFactory().create).forEntry("nope")).toThrow(
       'no models entry "nope"',
     );
+  });
+});
+
+describe("a key that was never found (model-providers D3)", () => {
+  const noKey = {
+    ...config,
+    models: {
+      ...config.models,
+      cloud: entry({ apiKeySource: "interpolated", apiKeyVariable: "CLOUD_KEY" }),
+    },
+  };
+
+  test("the entry is never called: the error names the variable, nothing is built", () => {
+    const s = spyFactory();
+    expect(() => createModelProviders(noKey, s.create).forEntry("cloud")).toThrow(
+      "cloud needs CLOUD_KEY",
+    );
+    expect(s.made).toEqual([]);
+  });
+
+  test("a title model without its key: the laptop serves no titles", () => {
+    const s = spyFactory();
+    const laptop = {
+      ...noKey,
+      autoTitle: true,
+      titleAlias: "cloud",
+      subagentModels: {},
+      selectableModels: [],
+    } as unknown as TentacleConfig;
+    expect(laptopModels(laptop, s.create).titleModelProvider).toBeUndefined();
+  });
+
+  test("a title alias uses its OWN server and key", () => {
+    const s = spyFactory();
+    const providers = createModelProviders(config, s.create);
+    titleProvider({ ...config, titleAlias: "claude" }, providers, s.create);
+    expect(s.made.map((m) => [m.baseURL, m.model, m.apiKey])).toEqual([
+      ["https://api.anthropic.com/v1", "sonnet", ENTRY_KEY],
+    ]);
   });
 });
 

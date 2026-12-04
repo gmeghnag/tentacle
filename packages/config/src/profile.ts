@@ -26,8 +26,22 @@ export type ProfileResult =
  */
 export const CONNECTION_KEYS = ["provider", "baseURL", "apiKey", "apiKeyCommand"] as const;
 
-function mergeModel(base: ModelConfig | undefined, over: ModelConfig): ModelConfig {
+function mergeModel(base: FileConfig["model"], over: ModelConfig | string): FileConfig["model"] {
+  // A profile naming an ALIAS replaces the base's model whole (new shape).
+  if (typeof over === "string") {
+    return over;
+  }
+  // A mixed pair is refused by the schema; stay total for a partial fixture.
+  if (typeof base === "string" || base === undefined) {
+    return over;
+  }
   const merged: ModelConfig = { ...base };
+  // `images` and `input` say one thing: the profile's form replaces the base's.
+  if (over.images !== undefined || over.input !== undefined) {
+    for (const key of ["images", "input"] as const) {
+      delete merged[key];
+    }
+  }
   if (CONNECTION_KEYS.some((key) => over[key] !== undefined)) {
     for (const key of CONNECTION_KEYS) {
       delete merged[key];

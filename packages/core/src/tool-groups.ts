@@ -36,6 +36,9 @@ export const TOOL_GROUPS: Readonly<Record<string, readonly string[]>> = {
     // B5: acting (each asks the user itself when the action is consequential).
     "browser_click",
     "browser_type",
+    // docs/feat/browser-act.md OD2: never asks (a scroll touches only the page's
+    // own viewport), and it lives in the classifier like every other action.
+    "browser_scroll",
     "browser_close",
   ],
   // The person's own desktop, READ ONLY (docs/feat/desktop-control.md §3, slice
@@ -82,6 +85,9 @@ export function desktopDefaultOff(enabled: Readonly<Record<string, boolean>>): s
   return (TOOL_GROUPS.desktop ?? []).filter((tool) => !Object.hasOwn(enabled, tool));
 }
 
+/** The groups that start OFF (the one list `isDefaultOffTool` and the prompt hint share). */
+export const DEFAULT_OFF_GROUPS: readonly string[] = ["browser", "desktop"];
+
 /**
  * A tool that is OFF unless the host's config turns it on (the browser and
  * desktop groups).
@@ -90,7 +96,7 @@ export function desktopDefaultOff(enabled: Readonly<Record<string, boolean>>): s
  * (all-on logs nothing), and the safe reading of either is off.
  */
 export function isDefaultOffTool(name: string): boolean {
-  return [...(TOOL_GROUPS.browser ?? []), ...(TOOL_GROUPS.desktop ?? [])].includes(name);
+  return DEFAULT_OFF_GROUPS.some((group) => (TOOL_GROUPS[group] ?? []).includes(name));
 }
 
 /** Built-ins in no group. */

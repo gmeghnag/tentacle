@@ -338,6 +338,30 @@ const FIXTURES: Record<string, Json[]> = {
   // feat/session-apps-publish: the user takes one app offline.
   "methods/session~1app_unpublish/params": [{ sessionId: "s", app: "abcdefghijklmnop" }],
   "methods/session~1app_unpublish/result": [{ ok: true }, { ok: false, reason: "no such app" }],
+  // fix/apps-down-on-exit: the owner stops keeping an app updated.
+  "methods/session~1app_sync/params": [{ sessionId: "s", app: "abcdefghijklmnop", sync: false }],
+  "methods/session~1app_sync/result": [{ ok: true }, { ok: false, reason: "no such app" }],
+  // fix/apps-down-on-exit: one tap publishes an offline app again.
+  "methods/session~1app_republish/params": [{ sessionId: "s", app: "abcdefghijklmnop" }],
+  "methods/session~1app_republish/result": [
+    { ok: false, reason: "the address is gone" },
+    {
+      ok: true,
+      row: {
+        app: "abcdefghijklmnop",
+        url: "https://abcdefghijklmnop.apps.example.so/",
+        artifactId: "page",
+        version: 1,
+        title: "Demo",
+        state: "up",
+        since: 1,
+        publishedAt: 1,
+      },
+    },
+  ],
+  // fix/apps-down-on-exit: the publisher leaves, the session stays.
+  "methods/session~1apps_offline/params": [{ sessionId: "s" }],
+  "methods/session~1apps_offline/result": [{}],
   // feat/agent-workflows slice 10: the user schedules a workflow.
   "methods/session~1schedule_create/params": [
     {
@@ -686,8 +710,13 @@ const FIXTURES: Record<string, Json[]> = {
   // Push registration (docs/feat/mobile-push.md Design 3, P2): the token is a
   // raw APNs token in lowercase hex, the key a 32-byte X25519 public key.
   "methods/device~1push_register/params": [
-    { token: "a".repeat(64), env: "sandbox", key: "k".repeat(43) },
-    { token: "b".repeat(200), env: "production", key: `${"-_".repeat(21)}-` },
+    { token: "a".repeat(64), env: "sandbox", key: "k".repeat(43), psk: `${"k".repeat(42)}A` },
+    {
+      token: "b".repeat(200),
+      env: "production",
+      key: `${"-_".repeat(21)}-`,
+      psk: `${"-_".repeat(21)}A`,
+    },
   ],
   "methods/device~1push_register/result": [
     { graceSeconds: 30, push: "on" },
@@ -777,7 +806,7 @@ const FIXTURES: Record<string, Json[]> = {
       daemons: [
         {
           cwd: "/Users/me/project",
-          addresses: ["ws://192.168.1.5:4000/e2e", "wss://mac.tailnet.ts.net/e2e"],
+          addresses: ["ws://203.0.113.5:4000/e2e", "wss://mac.tailnet.ts.net/e2e"],
           startedAt: 1,
           self: true,
         },
@@ -979,7 +1008,7 @@ const FIXTURES: Record<string, Json[]> = {
       apps: [
         {
           app: "abcdefghijklmnop",
-          url: "https://abcdefghijklmnop.apps.tentacle.so/",
+          url: "https://abcdefghijklmnop.tntcl.dev/",
           artifactId: "demo",
           version: 2,
           title: "Demo",

@@ -1,3 +1,4 @@
+import { describe, expect, test } from "bun:test";
 /**
  * The executor port (docs/feat/app-decomposition.md S3, `keys/execute.ts`): the
  * ONE place a decided effect becomes a call into the App.
@@ -7,7 +8,7 @@
  * here (an `abortTurn` that calls `sendNow`) is invisible to every decision test,
  * because the decision was correct and only its execution was wrong.
  */
-import { describe, expect, test } from "bun:test";
+import { info } from "@tentacle/core";
 import type { KeyEffect } from "../src/keys/effects.ts";
 import { type KeyHost, executeEffect, executeEffects } from "../src/keys/execute.ts";
 
@@ -97,6 +98,7 @@ const TABLE: readonly (readonly [KeyEffect, string])[] = [
   [{ kind: "permissionStop" }, "permissionStop()"],
   [{ kind: "pasteReply" }, "pasteReply()"],
   [{ kind: "exit" }, "exit()"],
+  [{ kind: "quitRequest" }, "requestQuit(false)"],
   // The one a mis-wire turns into a silent send.
   [{ kind: "abortTurn" }, "stopTurn()"],
   [{ kind: "routeAttach", text: "x.png" }, 'routeAttach("x.png")'],
@@ -125,7 +127,7 @@ const TABLE: readonly (readonly [KeyEffect, string])[] = [
   [{ kind: "toggleExpandAll" }, "toggleExpandAll()"],
   [{ kind: "moveCommandSel", step: -1 }, "moveCommandSel(-1)"],
   [{ kind: "runCommand", name: "/help" }, 'runCommand("/help")'],
-  [{ kind: "pushNotice", text: "_x_" }, 'pushNotice("_x_")'],
+  [{ kind: "pushNotice", text: info("x") }, `pushNotice(${JSON.stringify(info("x"))})`],
   // The line-editing tail (S12): every argument reaches the host in order.
   [{ kind: "fieldInsert", text: "ab" }, 'fieldInsert("ab")'],
   [{ kind: "fieldDeleteBack" }, "fieldDeleteBack()"],
@@ -163,13 +165,17 @@ describe("executeEffects", () => {
       host,
     );
     // `quit` closes for all FIRST, then asks — the order the inline handler used.
-    expect(calls).toEqual(["setQuitConfirm(null)", "closeForAll()", "requestQuit(true)"]);
+    // The dialog's own answer travels WITH the confirmation (review round 4 M1):
+    // the hook never re-derives «close for all» from a count of its own.
+    expect(calls).toEqual(["setQuitConfirm(null)", "closeForAll()", "requestQuit(true,true)"]);
   });
 
-  test("a quit that does not close for all still asks", () => {
+  test("a quit that does not close for all still asks, and says it does not", () => {
     const { host, calls } = spyHost();
     executeEffect({ kind: "quit", closeForAll: false }, host);
-    expect(calls).toEqual(["requestQuit(true)"]);
+    // Mutation: `host.requestQuit(true)` (dropping the answer) → the hook would
+    // fall back to its own count and could end another client's session.
+    expect(calls).toEqual(["requestQuit(true,false)"]);
   });
 
   test("no effects means no calls", () => {

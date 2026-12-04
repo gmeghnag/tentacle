@@ -156,7 +156,7 @@ describe("connect: buffered peer-error sink (never a raw write while Ink owns th
     // Nothing is written until the TUI has exited.
     expect(written).toEqual([]);
     sink.flush((line) => written.push(line));
-    expect(written).toEqual(["[connect] error: first\n", "[connect] error: second\n"]);
+    expect(written).toEqual(["[attach] error: first\n", "[attach] error: second\n"]);
     sink.flush((line) => written.push(line));
     expect(written).toHaveLength(2);
   });
@@ -184,7 +184,7 @@ describe("connect: buffered peer-error sink (never a raw write while Ink owns th
       },
     });
     expect(writtenDuringTui).toBe(0);
-    expect(written).toEqual(["[connect] error: invalid params for notification session/update\n"]);
+    expect(written).toEqual(["[attach] error: invalid params for notification session/update\n"]);
   });
 
   // docs/feat/connect-via-relay.md D9: the device path's address refresh hangs
@@ -219,7 +219,7 @@ describe("connect: buffered peer-error sink (never a raw write while Ink owns th
     });
     expect(order).toEqual(["onClient", "startTui", "discovered"]);
     expect(writtenDuringTui).toBe(0);
-    expect(written).toEqual(["[connect] error: refresh failed\n"]);
+    expect(written).toEqual(["[attach] error: refresh failed\n"]);
   });
 
   // Fix round 1, finding 1 (docs/feat/images-off-reason.md): `connect` reaches a
@@ -304,9 +304,11 @@ describe("connect: buffered peer-error sink (never a raw write while Ink owns th
   });
 });
 
-// docs/feat/connect-sessions.md: quitting `connect` DETACHES (the socket closes,
-// no `session/close`); `--resume` / `--continue` attach a daemon session; the
-// exit line says what was left running. Each test names its mutation.
+// docs/feat/connect-sessions.md: an IMPLICIT exit of `connect` DETACHES (the
+// socket closes, no `session/close`) — a typed `/quit` ends the session instead
+// (docs/eval/session-verbs.md D3, pinned above); `--resume` / `--continue`
+// attach a daemon session; the exit line says what was left running. Each test
+// names its mutation.
 describe("connect: quit detaches, resume attaches", () => {
   /** A host whose model waits on `open()` after its first chunk ("x", then "y"). */
   function gatedHost() {
@@ -465,6 +467,71 @@ describe("connect: quit detaches, resume attaches", () => {
     expect(g.host.size).toBe(0);
   });
 
+  test("D3: the TUI's `/quit` ENDS the session — `closeOnQuit` reaches the daemon", async () => {
+    // Mutation: back to `detachOnQuit: true` and no `closeOnQuit` (the pre-fix
+    // wiring, docs/eval/session-verbs.md review round 1 HIGH 2) → host.size 1.
+    // `/quit` means END everywhere, `connect` targets included (D3).
+    const g = gatedHost();
+    const [daemonCh, clientCh] = createChannelPair();
+    new Connection(daemonCh, g.host);
+    await connectTui({ url: "ws://fake" }, () => {}, {
+      dial: () => async () => clientCh,
+      startTui: async (_agent, options) => {
+        await drain(options.createSession?.().send("hi") ?? []);
+        expect(options.detachOnQuit).toBeUndefined();
+        options.closeOnQuit?.(false); // the typed `/quit`
+      },
+    });
+    expect(g.host.size).toBe(0);
+  });
+
+  test("D3: `closeOnQuit` is `ifLast` — another device's session is left running", async () => {
+    // Mutation: `closeSession(id)` without `{ ifLast: true }` → the phone's
+    // session is ended under it (AGENTS §7, one writer class).
+    const g = gatedHost();
+    const [daemonCh, clientCh] = createChannelPair();
+    new Connection(daemonCh, g.host);
+    let phone: RemoteClient | null = null;
+    await connectTui({ url: "ws://fake" }, () => {}, {
+      dial: () => async () => clientCh,
+      startTui: async (_agent, options) => {
+        await drain(options.createSession?.().send("hi") ?? []);
+        const id = g.host.list({}).sessions[0]?.sessionId ?? "";
+        phone = await device(g.host);
+        await phone.newSession(undefined, id, undefined, { attach: {} }).open();
+        options.closeOnQuit?.(false);
+        await new Promise((r) => setTimeout(r, 30));
+      },
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(g.host.size).toBe(1);
+    (phone as RemoteClient | null)?.close();
+  });
+
+  test("D3: a confirmed «close it for all» closes it with NO `ifLast`", async () => {
+    // Mutation: `connect.ts` always `{ ifLast: true }` (review round 2 M3) → the
+    // phone's session keeps it open, so the person's «close it for all» does
+    // nothing and `host.size` stays 1.
+    const g = gatedHost();
+    const [daemonCh, clientCh] = createChannelPair();
+    new Connection(daemonCh, g.host);
+    let phone: RemoteClient | null = null;
+    await connectTui({ url: "ws://fake" }, () => {}, {
+      dial: () => async () => clientCh,
+      startTui: async (_agent, options) => {
+        await drain(options.createSession?.().send("hi") ?? []);
+        const id = g.host.list({}).sessions[0]?.sessionId ?? "";
+        phone = await device(g.host);
+        await phone.newSession(undefined, id, undefined, { attach: {} }).open();
+        options.closeOnQuit?.(true); // «close it for all», confirmed
+        await new Promise((r) => setTimeout(r, 30));
+      },
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(g.host.size).toBe(0);
+    (phone as RemoteClient | null)?.close();
+  });
+
   test("RED: --resume <id> attaches that session (its history reaches the first controller); never a create", async () => {
     // Mutation: build the first session without `attach` → the unknown-id test creates one.
     const g = gatedHost();
@@ -482,7 +549,9 @@ describe("connect: quit detaches, resume attaches", () => {
         expect(first?.sessionId).toBe(id);
         // A later one (a /clear) is a fresh lazy session.
         expect(options.createSession?.().sessionId).not.toBe(id);
-        expect(options.detachOnQuit).toBe(true);
+        expect(options.detachOnQuit).toBeUndefined();
+        // `/quit` ENDS it (D3), `ifLast` daemon-side: the seam is there, not a detach.
+        expect(typeof options.closeOnQuit).toBe("function");
       },
     });
     expect(kinds).toEqual(["history"]);
@@ -591,8 +660,30 @@ describe("connect: quit detaches, resume attaches", () => {
     });
     expect(writtenDuringTui).toBe(0);
     expect(written).toEqual([
-      `[connect] left session ${id.slice(0, 6)} on the daemon — resume: tentacle connect ws://h:1 --resume ${id}\n`,
+      `[attach] left session ${id.slice(0, 6)} on the daemon — resume: tentacle attach ws://h:1 --resume ${id}\n`,
     ]);
+  });
+
+  test("a typed /quit says the session is ARCHIVED and how to reopen it, not «left»", async () => {
+    // Mutation: drop the `quitIds` branch → the line is absent (or says «left»).
+    const g = gatedHost();
+    const [daemonCh, clientCh] = createChannelPair();
+    new Connection(daemonCh, g.host);
+    const written: string[] = [];
+    let id = "";
+    await connectTui({ url: "ws://h:1" }, (l) => written.push(l), {
+      dial: () => async () => clientCh,
+      startTui: async (_agent, options) => {
+        const used = options.createSession?.();
+        await drain(used?.send("hi") ?? []);
+        id = used?.sessionId ?? "";
+        options.closeOnQuit?.(true);
+      },
+    });
+    expect(written.join("")).toContain(
+      `[attach] session ${id.slice(0, 6)} ended and archived — reopen: tentacle attach ws://h:1 --resume ${id} (or /sessions)\n`,
+    );
+    expect(written.join("")).not.toContain("left session");
   });
 
   test("QN2: my rows still queued at the quit are said to stay on the daemon", async () => {

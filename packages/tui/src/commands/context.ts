@@ -16,6 +16,7 @@
  *
  * Nothing here is React, and nothing here is a snapshot of a render.
  */
+import type { Notice } from "@tentacle/core";
 import type { AppRow, BrowserStatusResult, PreviewRow, WorkflowRow } from "@tentacle/protocol";
 import type { AppProps, SessionController } from "../app-types.ts";
 import type { CapOp, CapsView } from "../capability-toggles.ts";
@@ -35,10 +36,12 @@ export interface Live<T> {
 
 export interface CommandContext {
   /** Append a system line (scrolls to the bottom and flushes the frame). */
-  /** `level: "warn"` marks a harness line the person should notice (docs/feat/harness-notices.md S2). */
-  readonly pushNotice: (text: string, level?: "warn") => void;
+  /** A system line (`○`); a command's multi-line answer goes through `pushReply`. */
+  readonly pushNotice: (notice: Notice) => void;
+  /** A command's multi-line ANSWER, drawn like the model's text. */
+  readonly pushReply: (text: string) => void;
   /** Put `text` back in the input after any draft, and say why. */
-  readonly restoreInput: (text: string, why: string) => void;
+  readonly restoreInput: (text: string, why: Notice) => void;
   /** The PROMPT's input line: its history, the recall index, and the draft. */
   readonly historyRef: Live<string[]>;
   readonly histIndexRef: Live<number>;
@@ -107,6 +110,12 @@ export interface CommandContext {
   /** `/move`'s machinery: an App-level driver (it owns the hop's turn-boundary refs). */
   readonly requestHop: (raw: string, kind?: HopCommandKind) => void;
   /**
+   * `/detach`'s machinery (docs/feat/tui-detach.md D1): the same hop, asked for
+   * as "leave this session working"; its table is `detachStep`'s (pure), the
+   * driver is `useHop.ts`'s.
+   */
+  readonly requestDetach: (raw: string) => void;
+  /**
    * `/pair` (docs/feat/remote-access-pair.md S1.2/OD2): a `PairFeed` exists on
    * THIS TUI. Absent on `connect` and on a pod place, where pairing here would
    * pair this machine — the command says where the real one runs instead.
@@ -134,16 +143,18 @@ export interface CommandContext {
   readonly openPanel: (
     initial: OpenPanel,
     load: () => Promise<OpenPanel>,
-    describe: (error: unknown) => string,
+    describe: (error: unknown) => Notice,
   ) => void;
   /** The MCP servers' status, when the runtime reports it. */
   readonly mcpStatus: AppProps["mcpStatus"];
   /** The dock's Ctrl+T toggle (`/agents`: the key and the command cannot disagree). */
   readonly toggleAgents: () => void;
-  /** `/attach <path>`'s body (the attachments own it). */
+  /** `/attachment <path>`'s body (the attachments own it). */
   readonly attachCommand: (raw: string) => void;
   /** Write a text to the clipboard. */
   readonly clipboard: (text: string) => Promise<void>;
+  /** Say a copy of N characters succeeded (the status bar, not the transcript). */
+  readonly onCopied?: (chars: number) => void;
   /** Save a file (the host's or Bun's). */
   readonly saveFile: (path: string, content: string) => Promise<void>;
   /** The project directory `/save` writes under. */

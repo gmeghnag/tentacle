@@ -11,7 +11,7 @@
 ### Report (owner, 2026-11-07)
 
 `tentacle run --profile glm --engine docker --image=registry.access.redhat.com/ubi9/ubi`
-from `/Users/gmeghnag/gitlab/cee`, 2026-11-06 21:24Z, container `tentacle-b6443d3c`
+from `~/gitlab/cee`, 2026-11-06 21:24Z, container `tentacle-b6443d3c`
 (kept, no `--rm`, not `--detach`). ~21:24Z → ~22:56Z, auto-accept on,
 `↑17M ↓275k · ctx 104k/1M`. Then `docker stop` from outside + reboot. Last TUI lines:
 

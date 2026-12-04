@@ -11,6 +11,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Fragment, isValidElement } from "react";
+import "./hooks-shim.ts";
 
 interface Node {
   readonly type: unknown;
@@ -63,6 +64,18 @@ const every = (nodes: readonly Node[], out: Node[] = []): Node[] => {
   }
   return out;
 };
+
+/**
+ * The long-press the wrapper hands DOWN (an `HScrollPress` provider's value):
+ * a Pressable around a sideways block would stop it scrolling.
+ */
+const pressOf = (nodes: readonly Node[]): Record<string, unknown> | undefined =>
+  every(nodes).find(
+    (node) =>
+      typeof node.props.value === "object" &&
+      node.props.value !== null &&
+      "onLongPress" in node.props.value,
+  )?.props.value as Record<string, unknown> | undefined;
 
 /** The nodes carrying `testID`. */
 const byTestId = (nodes: readonly Node[], id: string): readonly Node[] =>
@@ -224,7 +237,7 @@ describe("R1 the long-press wrapper exists on a MESSAGE row and nowhere else", (
     const wrapper = copyWrappers(drawUserBody());
     expect(wrapper).toHaveLength(1);
     expect(wrapper[0]?.props.testID).toBe("row-u1-copy");
-    expect(typeof wrapper[0]?.props.onLongPress).toBe("function");
+    expect(typeof pressOf(drawUserBody())?.onLongPress).toBe("function");
     // VoiceOver cannot long-press: the same copy is an action on the row.
     expect(wrapper[0]?.props.accessibilityActions).toEqual([
       { name: "copy", label: "Copy message" },
@@ -235,7 +248,7 @@ describe("R1 the long-press wrapper exists on a MESSAGE row and nowhere else", (
     const wrapper = copyWrappers(draw(answerRow));
     expect(wrapper).toHaveLength(1);
     expect(wrapper[0]?.props.testID).toBe("row-a1-copy");
-    expect(typeof wrapper[0]?.props.onLongPress).toBe("function");
+    expect(typeof pressOf(draw(answerRow))?.onLongPress).toBe("function");
     expect(wrapper[0]?.props.accessibilityActions).toEqual([
       { name: "copy", label: "Copy message" },
     ]);
@@ -248,8 +261,7 @@ describe("R1 the long-press wrapper exists on a MESSAGE row and nowhere else", (
   test("the wrapper reports the ROW it wraps, as a PRESS", () => {
     const seen: unknown[] = [];
     const nodes = draw(answerRow, (row, via) => seen.push([row, via]));
-    const wrapper = copyWrappers(nodes)[0];
-    (wrapper?.props.onLongPress as (() => void) | undefined)?.();
+    (pressOf(nodes)?.onLongPress as (() => void) | undefined)?.();
     expect(seen).toEqual([[answerRow, "press"]]);
   });
 
@@ -267,21 +279,19 @@ describe("R1 the long-press wrapper exists on a MESSAGE row and nowhere else", (
 
   test("the press END is reported, so the pill counts from the release", () => {
     const ended: number[] = [];
-    const wrapper = copyWrappers(
-      draw(
-        answerRow,
-        () => {},
-        () => ended.push(ended.length + 1),
-      ),
-    )[0];
-    (wrapper?.props.onPressOut as (() => void) | undefined)?.();
+    const nodes = draw(
+      answerRow,
+      () => {},
+      () => ended.push(ended.length + 1),
+    );
+    (pressOf(nodes)?.onPressOut as (() => void) | undefined)?.();
     expect(ended).toHaveLength(1);
   });
 
   test("with no release handler the wrapper still draws, and a release is a no-op", () => {
-    const wrapper = copyWrappers(drawUserBody())[0];
-    expect(typeof wrapper?.props.onPressOut).toBe("function");
-    expect(() => (wrapper?.props.onPressOut as (() => void) | undefined)?.()).not.toThrow();
+    const press = pressOf(drawUserBody());
+    expect(typeof press?.onPressOut).toBe("function");
+    expect(() => (press?.onPressOut as (() => void) | undefined)?.()).not.toThrow();
   });
 });
 

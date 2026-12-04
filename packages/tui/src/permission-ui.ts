@@ -130,10 +130,15 @@ export function permissionCwdLine(cwd: string, columns: number): string {
  * The dialog's row naming the sub-agent that asks (`explore · "find callers"`),
  * truncated to the width. Display only: nothing decides on it.
  */
-export function permissionAgentLine(agent: PermissionAgent, columns: number): string {
+export function permissionAgentLine(
+  agent: PermissionAgent,
+  columns: number,
+  /** The child's LABEL (its slug, else `agent #N`): its id when absent (D9). */
+  label?: string,
+): string {
   const line =
     agent.id !== undefined
-      ? `${agent.id} · ${agent.type} · "${agent.description}" · background`
+      ? `${label ?? agent.id} · ${agent.type} · "${agent.description}" · background`
       : `${agent.type} · "${agent.description}"`;
   return truncateCells(line, Math.max(10, columns - 3));
 }
@@ -355,6 +360,16 @@ export function buildPermissionChoices(
   if (req.kind === "app_publish") {
     return [
       { label: "Publish once", response: { allowed: true, scope: "once" } },
+      // A FIRST publish only (docs/fix/apps-down-on-exit.md S4): never
+      // pre-selected, and no quick key picks it.
+      ...(req.appSync === true
+        ? [
+            {
+              label: "Allow & keep updated",
+              response: { allowed: true, scope: "once", choice: "sync" } as const,
+            },
+          ]
+        : []),
       { label: "No", response: { allowed: false } },
       ...(req.reply
         ? [{ label: "No, let's talk about it", response: { allowed: false }, reply: true as const }]
@@ -479,6 +494,8 @@ export interface PermissionController {
   readonly pending: PermissionRequest | null;
   /** The sub-agent that asks `pending`, or null (the session's own call). */
   readonly pendingAgent: PermissionAgent | null;
+  /** The call the pending ask is for (its own, or the parent `agent_task` of a sub-agent), or null. */
+  readonly pendingCallId: string | null;
   /** The menu options for `pending` (empty when idle). */
   readonly choices: PermissionChoice[];
   /**
@@ -581,6 +598,7 @@ export function usePermissionBroker(
 ): PermissionController {
   const [pending, setPending] = useState<PermissionRequest | null>(null);
   const [pendingAgent, setPendingAgent] = useState<PermissionAgent | null>(null);
+  const [pendingCallId, setPendingCallId] = useState<string | null>(null);
   const [selected, setSelected] = useState(0);
   const [autoApprove, setAutoApprove] = useState(() => feed?.current() ?? false);
   const [mode, setModeState] = useState<ReplyMode>(MENU);
@@ -761,6 +779,7 @@ export function usePermissionBroker(
         setSelected(0);
         setMode(MENU);
         setPendingAgent(options?.agent ?? null);
+        setPendingCallId(options?.toolCallId ?? null);
         setPending(req);
       });
     });
@@ -789,6 +808,7 @@ export function usePermissionBroker(
   return {
     pending,
     pendingAgent: pending ? pendingAgent : null,
+    pendingCallId: pending ? pendingCallId : null,
     choices,
     leaseMinutes: leaseMinutesOf(mode),
     selected,

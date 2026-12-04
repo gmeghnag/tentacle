@@ -5,17 +5,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Agent, type SessionRecord } from "@tentacle/agent";
 import { ChannelError, type RemoteSession } from "@tentacle/client";
-import type {
-  AttachmentRef,
-  BackgroundJob,
-  ChatMessage,
-  ChatRequest,
-  ExecutionEnvironment,
-  JobController,
-  ModelProvider,
-  PermissionRequester,
-  StreamEvent,
-  ToolContext,
+import {
+  type AttachmentRef,
+  type BackgroundJob,
+  type ChatMessage,
+  type ChatRequest,
+  type ExecutionEnvironment,
+  type JobController,
+  type ModelProvider,
+  type PermissionRequester,
+  type StreamEvent,
+  type ToolContext,
+  noticePlainText,
 } from "@tentacle/core";
 import { DISMISSED, PermissionBroker } from "@tentacle/core";
 import {
@@ -36,6 +37,7 @@ import { stripped } from "../../daemon/test/support/model-prompt.ts";
 import { createLocalRuntime, persistingController } from "../src/local-runtime.ts";
 import { SessionSaver } from "../src/session-saver.ts";
 import { recordWrite, saveFixture } from "./session-fixture.ts";
+import { plain } from "./support/notice-plain.ts";
 
 /**
  * Wait for an ASYNC condition; THROWS on a timeout (the shared `until` contract,
@@ -475,18 +477,27 @@ describe("createLocalRuntime (local over RPC)", () => {
     // Open the session + finish its turn, so the daemon has subscribed to jobs.
     await drain(runtime.createSession().send("hi"));
     // Now, with NO turn running (idle), a background job exits on the daemon.
+    // Its launch labels (s1's `description`/`callId`, s3's `name`) must ride
+    // the exit into the client's view: they are what the notice names it by.
     jobs.fire({
       id: "j1",
       command: "sleep 1",
       startedAt: Date.now(),
       status: "exited",
       exitCode: 0,
+      description: "Wait a bit",
+      callId: "call_7",
+      name: "nap",
     });
     await new Promise((r) => setTimeout(r, 20));
 
     expect(received.map((j) => j.id)).toEqual(["j1"]);
     expect(received[0]?.exitCode).toBe(0);
     expect(received[0]?.status).toBe("exited");
+    expect(received[0]?.description).toBe("Wait a bit");
+    expect(received[0]?.callId).toBe("call_7");
+    expect(received[0]?.name).toBe("nap");
+    runtime.dispose();
     runtime.dispose();
   });
 
@@ -562,13 +573,13 @@ describe("createLocalRuntime (local over RPC)", () => {
     };
     await saveFixture(store, record);
     const notices: string[] = [];
-    const saver = new SessionSaver(store, (t) => notices.push(t));
+    const saver = new SessionSaver(store, (t) => notices.push(noticePlainText(t)));
     const runtime = await createLocalRuntime({
       channel,
       disposeTransport: dispose,
       permissions: new PermissionBroker(),
       saver,
-      notify: (t) => notices.push(t),
+      notify: (t) => notices.push(noticePlainText(t)),
       cwd: "/tmp/work",
       model: "qwen3",
       resume: record,
@@ -581,7 +592,7 @@ describe("createLocalRuntime (local over RPC)", () => {
     await runtime.dispose();
     expect(await saver.drain()).toEqual([]);
     expect(notices).toEqual([
-      "⚠ This session was deleted from another device: it was not restored, and its local copy was removed.",
+      "Warning · This session was deleted from another device: it was not restored, and its local copy was removed.",
     ]);
     expect((await store.load("S")).status).toBe("absent");
     expect(host.get("S")).toBeUndefined();
@@ -1120,7 +1131,7 @@ describe("createLocalRuntime (local over RPC)", () => {
     const { channel, dispose } = daemon(model);
     const notices: string[] = [];
     const saver = new SessionSaver(new LogSessionStore(join(dir, "flush-fail")), (t) =>
-      notices.push(t),
+      notices.push(noticePlainText(t)),
     );
     const runtime = await createLocalRuntime({
       channel,
@@ -1140,7 +1151,7 @@ describe("createLocalRuntime (local over RPC)", () => {
     dispose();
     await runtime.dispose();
     expect(notices).toHaveLength(1);
-    expect(notices[0]).toMatch(/not saved — could not read the history back: .*closed/);
+    expect(plain(notices[0])).toMatch(/not saved — could not read the history back: .*closed/);
     const report = await saver.drain();
     expect(report).toHaveLength(1);
     expect(report[0]).toMatch(/^\[session\] not saved: /);
@@ -2337,7 +2348,7 @@ describe("per-round save inside a turn", () => {
     const pod = podLike(rounds);
     const store = new LogSessionStore(join(dir, name));
     const notices: string[] = [];
-    const saver = new SessionSaver(store, (t) => notices.push(t));
+    const saver = new SessionSaver(store, (t) => notices.push(noticePlainText(t)));
     const observed: string[] = [];
     saver.observe((record) => observed.push(record.id));
     const runtime = await createLocalRuntime({
@@ -2550,7 +2561,7 @@ describe("session/log on the laptop (docs/feat/session-log.md)", () => {
     const p = pod(new ScriptedProvider([[{ type: "text", delta: "A-answer" }, { type: "done" }]]));
     const store = new LogSessionStore(join(dir, "fork"));
     const notices: string[] = [];
-    const saver = new SessionSaver(store, (text) => notices.push(text));
+    const saver = new SessionSaver(store, (text) => notices.push(noticePlainText(text)));
     const runtime = await createLocalRuntime({
       channel: p.dial(),
       channelFactory: async () => p.dial(),
@@ -2801,7 +2812,7 @@ describe("durable images on the laptop (docs/feat/attachments-durable.md T7/T8)"
     const logStore = new LogSessionStore(where);
     const notices: string[] = [];
     const saver = new SessionSaver(opts.store ? opts.store(where) : logStore, (t) =>
-      notices.push(t),
+      notices.push(noticePlainText(t)),
     );
     const runtime = await createLocalRuntime({
       channel: daemon.channel,
@@ -2811,7 +2822,7 @@ describe("durable images on the laptop (docs/feat/attachments-durable.md T7/T8)"
       cwd: "/tmp/work",
       model: "m",
       resume: opts.resume ?? null,
-      notify: (t) => notices.push(t),
+      notify: (t) => notices.push(noticePlainText(t)),
       ...(policy === "client"
         ? { modelProvider: model, localImages: { vision: true, maxBytes: 4 << 20 } }
         : {}),
@@ -2886,6 +2897,31 @@ describe("durable images on the laptop (docs/feat/attachments-durable.md T7/T8)"
     await runtime.dispose();
   });
 
+  // docs/fix/image-attachment-pod.md B5: the give-back to a `--model-proxy` pod.
+  // It reads THIS session's laptop-side blob dir, so it can only ever push a
+  // photo the user attached here — an id the pod's history names but this
+  // laptop never kept has no bytes and is skipped.
+  test("B5: a resumed photo is uploaded to the pod; one missing here is not", async () => {
+    const kept = img("give-back-kept");
+    const lost = img("give-back-lost");
+    const { runtime, daemon, logStore } = await runtimeOn("give-client", {
+      policy: "client",
+      resume: recordWith("RG", [kept, lost]),
+    });
+    // `kept` is in this uid's blob dir; `lost` is not (the pod named it, we never had it).
+    await logStore.putBlob("RG", kept.ref.id, kept.bytes);
+    await drain(runtime.createSession().send("again"));
+    // ONE upload, for the id this laptop holds — never a guess at `lost`.
+    expect(daemon.sent.filter((s) => s.method === "blob/open").map((s) => s.id)).toEqual([
+      kept.ref.id,
+    ]);
+    const store = daemon.host.get("RG")?.uploads;
+    if (store === undefined) throw new Error("no session store");
+    expect(store.holds(kept.ref)).toBe(true);
+    expect(store.holds(lost.ref)).toBe(false);
+    await runtime.dispose();
+  });
+
   test("only the ids a provider would inline are restored (6 images → 5)", async () => {
     const six = [1, 2, 3, 4, 5, 6].map((n) => img(`six-${n}`));
     const { runtime, daemon, logStore } = await runtimeOn("six", { resume: recordWith("R6", six) });
@@ -2913,7 +2949,7 @@ describe("durable images on the laptop (docs/feat/attachments-durable.md T7/T8)"
     await drain(session.send("and again"));
     expect(daemon.sent.filter((s) => s.method === "session/prompt")).toHaveLength(2);
     expect(notices).toEqual([
-      "⚠ 1 earlier image(s) of this session are not on this laptop — the model sees them as unavailable",
+      "Warning · 1 earlier image(s) of this session are not on this laptop — the model sees them as unavailable",
     ]);
     const last = model.requests.at(-1);
     expect(await last?.attachments?.read(a.ref)).toBeNull();
@@ -2951,7 +2987,10 @@ describe("durable images on the laptop (docs/feat/attachments-durable.md T7/T8)"
     await runtime.dispose();
   });
 
-  test("--model-proxy pod (laptop mode): restored from disk with ZERO upload frames; the laptop's provider reads the bytes", async () => {
+  // docs/fix/image-attachment-pod.md: a `--model-proxy` pod now gets a COPY of a
+  // photo the user attached (and, on resume, of what this laptop kept) so it can
+  // write the file in its workspace — while the MODEL's bytes stay here.
+  test("--model-proxy pod (laptop mode): the give-back uploads a copy; the laptop's provider reads the bytes", async () => {
     const a = img("pod-a");
     const { runtime, daemon, model, logStore } = await runtimeOn("pod", {
       policy: "client",
@@ -2961,7 +3000,12 @@ describe("durable images on the laptop (docs/feat/attachments-durable.md T7/T8)"
     const session = runtime.createSession();
     expect(session.imageInput().kind).toBe("laptop");
     await drain(session.send("again"));
-    expect(daemon.sent.filter((s) => s.method === "blob/open" || s.method === "chunk")).toEqual([]);
+    // The copy reached the pod (that is what the file is written from)…
+    expect(daemon.sent.filter((s) => s.method === "blob/open").map((s) => s.id)).toEqual([
+      a.ref.id,
+    ]);
+    expect(daemon.host.get("RP")?.uploads.holds(a.ref)).toBe(true);
+    // …and the model's request still names the ref, its bytes read HERE.
     const last = model.requests.at(-1);
     expect(JSON.stringify(last?.messages)).toContain(a.ref.id);
     expect(same(await last?.attachments?.read(a.ref), a.bytes)).toBe(true);
@@ -2988,7 +3032,7 @@ describe("durable images on the laptop (docs/feat/attachments-durable.md T7/T8)"
       b.ref.id,
     );
     expect(notices).toEqual([
-      "⚠ image a.png could not be saved on this laptop — after a restart the model will see it as unavailable (no space left on device (ENOSPC))",
+      "Warning · Couldn't save image a.png — no space left on device (ENOSPC) · after a restart the model will see it as unavailable",
     ]);
     await runtime.dispose();
   });

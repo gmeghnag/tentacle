@@ -9,7 +9,10 @@ import Foundation
 /// from `StatusModel.swift`. D3 O7: the look is text + glyph, never colour alone.
 final class StatusIndicator: NSObject, NSMenuDelegate {
     private let control: DesktopControl
-    private let item: NSStatusItem
+    /// Created by `show()`, removed by `hide()`: only ONE tentacle process draws
+    /// the icon at a time (`IndicatorGroup`). `isVisible` is not used, because
+    /// macOS remembers it across processes of the same name.
+    private var item: NSStatusItem?
     private let menu = NSMenu()
     private var view = StatusView(
         isActive: false,
@@ -23,29 +26,94 @@ final class StatusIndicator: NSObject, NSMenuDelegate {
 
     init(control: DesktopControl) {
         self.control = control
-        item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         super.init()
         menu.delegate = self
-        item.menu = menu
-        if let button = item.button {
-            button.title = "tentacle"
-            // Digits keep the width steady while the timer counts down.
-            button.font = NSFont.monospacedDigitSystemFont(
-                ofSize: NSFont.smallSystemFontSize,
-                weight: .regular
-            )
+    }
+
+    /// The icon is on the bar and its button has a window. MAIN THREAD ONLY.
+    var isShown: Bool { item?.button?.window != nil }
+
+    /// Put the icon on the bar (idempotent). MAIN THREAD ONLY.
+    func show() {
+        guard item == nil else { return }
+        let created = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        // Every process asks for the same place in the bar.
+        created.autosaveName = "tentacle-desktop"
+        created.menu = menu
+        item = created
+        painted = nil
+        if let button = created.button {
+            // Icon only: the app name and the time live in the menu.
+            button.title = ""
+            button.imagePosition = .imageOnly
         }
-        item.isVisible = true
+        paintIcon(.idle)
+        render(view, frame: lastFrame)
+    }
+
+    /// Take the icon off the bar, closing an open menu first. MAIN THREAD ONLY.
+    func hide() {
+        guard let current = item else { return }
+        menu.cancelTracking()
+        NSStatusBar.system.removeStatusItem(current)
+        item = nil
+        painted = nil
+    }
+
+    private var lastFrame: IconFrame = .idle
+
+    /// The last icon painted (frame + bar appearance): an unchanged bar is never redrawn.
+    private var painted: (frame: IconFrame, appearance: IconAppearance)?
+
+    /// The bar the icon sits on: its button's effective appearance (follows the
+    /// wallpaper-driven light/dark bar), polled by the 0.5 s tick.
+    private var barAppearance: IconAppearance {
+        let match = item?.button?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua])
+        return match == .darkAqua ? .dark : .light
     }
 
     /// Paint the view model. MAIN THREAD ONLY (a timer and the tap both call it).
-    func render(_ view: StatusView) {
+    func render(_ view: StatusView, frame: IconFrame) {
         self.view = view
-        item.button?.title = view.title
-        item.button?.toolTip = view.isActive
+        lastFrame = frame
+        paintIcon(frame)
+        item?.button?.toolTip = view.isActive
             ? "tentacle is controlling \(view.windowTitle.isEmpty ? "a window" : view.windowTitle)"
             : "tentacle is not controlling anything"
         rebuildMenu()
+    }
+
+    /// One 20 pt colour image from a 20 px (@1x) and a 40 px (@2x) rep.
+    private func paintIcon(_ frame: IconFrame) {
+        guard let item else { return }
+        let appearance = barAppearance
+        if let painted, painted.frame == frame, painted.appearance == appearance { return }
+        painted = (frame, appearance)
+        let image = NSImage(size: NSSize(width: 20, height: 20))
+        for px in [20, 40] {
+            let rgba = iconRGBA(frame, px: px, appearance: appearance)
+            guard
+                let rep = NSBitmapImageRep(
+                    bitmapDataPlanes: nil,
+                    pixelsWide: px,
+                    pixelsHigh: px,
+                    bitsPerSample: 8,
+                    samplesPerPixel: 4,
+                    hasAlpha: true,
+                    isPlanar: false,
+                    colorSpaceName: .deviceRGB,
+                    bytesPerRow: px * 4,
+                    bitsPerPixel: 32
+                ),
+                let data = rep.bitmapData
+            else { continue }
+            // Alpha is 0 or 255 only, so straight and premultiplied agree.
+            for i in 0..<(px * px * 4) { data[i] = rgba[i] }
+            rep.size = NSSize(width: 20, height: 20)
+            image.addRepresentation(rep)
+        }
+        image.isTemplate = false
+        item.button?.image = image
     }
 
     /// Close the menu without acting — a modelled click in it must not get to

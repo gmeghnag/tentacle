@@ -6,7 +6,7 @@
  *
  * Pure: no React, no I/O.
  */
-import type { SubagentRow } from "@tentacle/protocol";
+import { type SubagentRow, isSubagentName } from "@tentacle/protocol";
 import { progressText } from "./mapping.ts";
 
 /** How many rows a client keeps: a panel can show this many, not a thousand. */
@@ -38,6 +38,11 @@ function boundRow(row: SubagentRow): SubagentRow {
     // A `models` name, bounded like every other label (a pod's daemon is not
     // trusted: AGENTS §7). Absent stays absent (the main agent's own model).
     ...(row.model === undefined ? {} : { model: clean(row.model).slice(0, MODEL_LABEL_MAX) }),
+    // The slug the model chose, kept only when it is GRAMMATICALLY one
+    // (`isSubagentName`): a hostile daemon can then at most print a bounded,
+    // one-line slug — never an escape, never an id-shaped label that would
+    // impersonate another row (docs/feat/subagent-slug-model.md D5).
+    ...(row.name !== undefined && isSubagentName(clean(row.name)) ? { name: clean(row.name) } : {}),
   };
 }
 

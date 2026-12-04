@@ -325,11 +325,21 @@ describe("isBlock: a row drawn as a block (chart, artifact card) ends the thread
   const chart = (key: string): ToolRow => tool(key, "ok", { name: "chart" });
   const isChart = (row: ToolRow): boolean => row.name === "chart";
 
-  test("tool, chart, tool → two single-node runs; the chart is drawn as today", () => {
+  test("tool, chart, tool → two single-node groups; the chart is drawn as today", () => {
     const { cells } = stepLayout([tool("a"), chart("c"), tool("b")], false, isChart);
     expect(cells.has("c")).toBe(false);
-    expect(cells.get("a")).toMatchObject({ thread: { up: false, down: false } });
-    expect(cells.get("b")).toMatchObject({ thread: { up: false, down: false } });
+    // A run of one is a group since mobile-tool-group-live D1: the thread is the
+    // anchor's own step, still alone in its run.
+    expect(cells.get("a")).toMatchObject({
+      kind: "group",
+      groupKey: "group:a",
+      summary: "Ran 1 command",
+      step: { thread: { up: false, down: false } },
+    });
+    expect(cells.get("b")).toMatchObject({
+      kind: "group",
+      step: { thread: { up: false, down: false } },
+    });
   });
 
   test("a thought before a block does not fold into it: it is a Thought node", () => {
@@ -360,8 +370,8 @@ describe("isBlock: a row drawn as a block (chart, artifact card) ends the thread
     expect(isBlockRow(tool("t"))).toBe(false);
   });
 
-  test("no predicate: a chart is a step like any tool (S1 behaviour)", () => {
-    const { cells } = stepLayout([tool("a"), chart("c")], false);
-    expect(cells.get("c")).toMatchObject({ kind: "step" });
+  test("no predicate: a chart is a call like any other, so a group of one", () => {
+    const { cells } = stepLayout([chart("c")], false);
+    expect(cells.get("c")).toMatchObject({ kind: "group", summary: "Ran 1 tool" });
   });
 });

@@ -26,6 +26,7 @@ import {
   publicKeyOf,
   systemRandom,
 } from "@tentacle/transport/noise";
+import { bunPq } from "@tentacle/transport/pq-bun";
 import { ChannelError, type LinkStatus, terminalReason } from "../src/link-machine.ts";
 import { RemoteClient } from "../src/remote-client.ts";
 import { channelErrorFromNoise, secureChannelFactory } from "../src/secure-channel.ts";
@@ -61,7 +62,15 @@ function daemon(model: ModelProvider) {
     },
   });
   const raws: ByteCarrier[] = [];
-  const ctl = { allow: true, wrongKey: 0, dials: 0, authorized: 0, maxInbound: 0 };
+  const ctl = {
+    allow: true,
+    wrongKey: 0,
+    refuse: 0,
+    dials: 0,
+    authorized: 0,
+    maxInbound: 0,
+    flights: [] as Uint8Array[],
+  };
   const dial = async (): Promise<ByteCarrier> => {
     ctl.dials += 1;
     const [d, c] = createByteCarrierPair();
@@ -71,18 +80,28 @@ function daemon(model: ModelProvider) {
       ctl.wrongKey -= 1;
       staticKey = STRANGER; // the client's pinned key is not this daemon's
     }
-    noiseResponder(d, {
-      staticKey,
-      random: systemRandom,
-      authorize: (k) => {
-        ctl.authorized += 1;
-        return ctl.allow && same(k, DEVICE_PUB);
-      },
-    }).then(
-      (secure) => new Connection(secure, host),
-      () => {},
-    );
-    // What the client receives: measure the raw frames (bytes, E2E v2).
+    if (ctl.refuse > 0) {
+      // A daemon of the previous release: it records the flight and refuses the version.
+      ctl.refuse -= 1;
+      d.setOnMessage((frame) => {
+        ctl.flights.push(frame instanceof Uint8Array ? frame : new Uint8Array(0));
+        d.send(Uint8Array.of(2));
+      });
+    } else {
+      noiseResponder(d, {
+        kem: bunPq,
+        staticKey,
+        random: systemRandom,
+        authorize: (k) => {
+          ctl.authorized += 1;
+          return ctl.allow && same(k, DEVICE_PUB);
+        },
+      }).then(
+        (secure) => new Connection(secure, host),
+        () => {},
+      );
+    }
+    // What the client receives: measure the raw frames (bytes, E2E v3).
     return {
       send: (data) => c.send(data),
       close: () => c.close(),
@@ -97,7 +116,7 @@ function daemon(model: ModelProvider) {
   return { host, raws, ctl, dial };
 }
 
-const options = { staticKey: DEVICE, remoteStatic: DAEMON_PUB, random: systemRandom };
+const options = { staticKey: DEVICE, remoteStatic: DAEMON_PUB, random: systemRandom, kem: bunPq };
 
 async function client(model: ModelProvider) {
   const d = daemon(model);
@@ -167,6 +186,24 @@ describe("RemoteClient ↔ Connection over Noise", () => {
     const dials = d.ctl.dials;
     await Bun.sleep(50);
     expect(d.ctl.dials).toBe(dials);
+    c.close();
+  });
+
+  test("an old daemon's [2] is redialled as v3 every time: no fallback to the v2 handshake", async () => {
+    const { d, c, statuses } = await client(new GatedModel([[t("ok"), done]]));
+    const session = c.newSession();
+    d.ctl.refuse = 3;
+    d.raws.at(-1)?.close();
+    await until(() => statuses.at(-1)?.state === "up" && d.ctl.dials >= 5);
+    expect(d.ctl.flights.length).toBe(3);
+    for (const flight of d.ctl.flights) {
+      expect(flight.length).toBe(1297);
+      expect(flight[0]).toBe(3);
+    }
+    const skews = statuses.flatMap((s) => (s.state === "reconnecting" && s.error ? [s.error] : []));
+    expect(skews.length).toBeGreaterThanOrEqual(3);
+    for (const e of skews) expect(e).toContain("version");
+    expect((await turn(session, "after the update")).chars).toBe(2);
     c.close();
   });
 
@@ -268,9 +305,12 @@ describe("the error mapping", () => {
   test("the factory maps a handshake failure and passes a dial failure through untouched", async () => {
     const denied = secureChannelFactory(async () => {
       const [a, b] = createByteCarrierPair();
-      noiseResponder(b, { staticKey: DAEMON, random: systemRandom, authorize: () => false }).catch(
-        () => {},
-      );
+      noiseResponder(b, {
+        kem: bunPq,
+        staticKey: DAEMON,
+        random: systemRandom,
+        authorize: () => false,
+      }).catch(() => {});
       return a;
     }, options);
     const e1 = await denied().then(

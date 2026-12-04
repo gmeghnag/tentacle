@@ -104,7 +104,10 @@ describe("readBinaryVersion (from the end, then a full scan)", () => {
   test("a marker outside the tail is found only by the full-scan fallback", async () => {
     const path = file(concat(filler(100), enc(formatVersionMarker("0.5.0")), filler(10_000)));
     // The tail alone cannot see it...
-    const tail = new Uint8Array(await Bun.file(path).slice(-512).arrayBuffer());
+    // Read as the product does, with a positive offset: on the Linux runner a
+    // `Bun.file().slice(-512)` returned bytes from far before the last 512.
+    const f = Bun.file(path);
+    const tail = new Uint8Array(await f.slice(Math.max(0, f.size - 512)).arrayBuffer());
     expect(findVersionMarker(tail)).toBeUndefined();
     // ...the fallback does.
     expect(await readBinaryVersion(path, { tailBytes: 512, chunkBytes: 256 })).toBe("0.5.0");

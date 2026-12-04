@@ -382,7 +382,9 @@ describe("Ctrl+X Ctrl+S — send the queued messages now", () => {
     const frame = lastFrame() ?? "";
     expect(frame).not.toContain("Tell the agent why");
     expect(count(frame, "zebra words")).toBe(1);
-    expect(frame).toContain("your reply was not sent (the request was withdrawn)");
+    expect(frame).toContain(
+      "Reply not delivered\n  ⎿ the request was withdrawn · it is back in the input",
+    );
     unmount();
   });
 
@@ -403,7 +405,9 @@ describe("Ctrl+X Ctrl+S — send the queued messages now", () => {
     expect(answered.response).toBe(DISMISSED);
     const frame = lastFrame() ?? "";
     expect(count(frame, "zebra words")).toBe(1);
-    expect(frame).toContain("your reply was not sent (the request was withdrawn)");
+    expect(frame).toContain(
+      "Reply not delivered\n  ⎿ the request was withdrawn · it is back in the input",
+    );
     unmount();
   });
 
@@ -424,7 +428,7 @@ describe("Ctrl+X Ctrl+S — send the queued messages now", () => {
     await delay(60);
     expect(log.aborted).toEqual(["go"]);
     expect(log.sends).toEqual(["go", "alpha\n\nbravo"]);
-    expect(lastFrame() ?? "").toContain("this daemon can't send-now atomically");
+    expect(lastFrame() ?? "").toContain("An older tentacle can't send now atomically");
     // A later turn: straight to the fallback, no request, no second notice.
     stdin.write("go2");
     await delay(20);
@@ -446,7 +450,7 @@ describe("Ctrl+X Ctrl+S — send the queued messages now", () => {
     stdin.write("\r");
     await delay(40);
     expect(saved).toHaveLength(1);
-    expect(count(saved[0] ?? "", "can't send-now atomically")).toBe(1);
+    expect(count(saved[0] ?? "", "can't send now atomically")).toBe(1);
     unmount();
   });
 
@@ -464,7 +468,7 @@ describe("Ctrl+X Ctrl+S — send the queued messages now", () => {
     await delay(60);
     expect(log.aborted).toEqual(["go"]);
     expect(log.sends).toEqual(["go", "alpha"]);
-    expect(lastFrame() ?? "").toContain("this daemon can't send-now atomically");
+    expect(lastFrame() ?? "").toContain("An older tentacle can't send now atomically");
     unmount();
   });
 
@@ -491,7 +495,9 @@ describe("Ctrl+X Ctrl+S — send the queued messages now", () => {
     await chord(stdin);
     await delay(60);
     expect(first.log.sends).toEqual(["go", "alpha"]);
-    const beforeSwap = count(frame(), "can't send-now atomically");
+    // Counted by the reason under `⎿`: the frame keeps both notices, but the older
+    // headline may have scrolled off the visible window.
+    const beforeSwap = count(frame(), "stopping the turn, then sending");
     expect(beforeSwap).toBe(1);
     // Another device ended the session: the view swaps to a fresh one (the
     // transcript is kept as scrollback, so the old notice stays on screen).
@@ -508,7 +514,7 @@ describe("Ctrl+X Ctrl+S — send the queued messages now", () => {
     expect(second.log.sends).toEqual(["go2", "charlie"]);
     // The NEW session said it too — proof the latch reset with the swap.
     // Mutation: drop `fallbackNoticedRef.current = false` → this stays at 1.
-    expect(count(frame(), "can't send-now atomically")).toBe(beforeSwap + 1);
+    expect(count(frame(), "stopping the turn, then sending")).toBe(beforeSwap + 1);
     unmount();
   });
 
@@ -668,7 +674,7 @@ describe("Ctrl+X Ctrl+S — send the queued messages now", () => {
     });
     const { stdin, lastFrame, unmount } = await startWithRows(ctrl, ["alpha", "bravo"]);
     await chord(stdin);
-    expect(lastFrame() ?? "").toContain("nothing to send");
+    expect(lastFrame() ?? "").toContain("Nothing to send · the queued messages already went");
     release({ steers: ["alpha"] });
     await delay(80);
     expect(log.sends).toEqual(["go"]);
@@ -693,7 +699,7 @@ describe("Ctrl+X Ctrl+S — send the queued messages now", () => {
     const frame = lastFrame() ?? "";
     expect(frame).not.toContain("Working…");
     expect(frame).not.toMatch(queuedRow("alpha"));
-    expect(frame).toContain("nothing to send");
+    expect(frame).toContain("Nothing to send · the queued messages already went");
     stdin.write("\r");
     await delay(60);
     expect(log.sends).toEqual(["go"]);
@@ -734,7 +740,9 @@ describe("Ctrl+X Ctrl+S — send the queued messages now", () => {
       }),
     );
     const frame = t.lastFrame() ?? "";
-    expect(frame).toContain("send-now failed: a send-now is already waiting");
+    expect(frame).toContain(
+      "tentacle\nm · /tmp/work\n/help for commands\n\n❯ go\n\n● reply to go\n\n○ Warning · Couldn't send now\n  ⎿ a send-now is already waiting · your queued messages are back in the input\n\n\n\n\n❯ alpha\n❯ charlie\n  ctrl+x ctrl+s to send now\n\n⠼ Working… 0s · esc/ctrl+c to stop\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯ bravo\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
+    );
     expect(frame).toMatch(queuedRow("alpha")); // held by the daemon: still queued
     expect(frame).not.toMatch(queuedRow("bravo")); // not held: back in the input
     expect(frame).toMatch(queuedRow("charlie")); // typed after the chord: still the turn's
@@ -838,7 +846,9 @@ describe("D3c — queue while /compact runs (docs/feat/send-now-d.md)", () => {
     c.reject(new Error("model down"));
     await delay(80);
     expect(log.sends).toEqual(["first", "A\n\nB"]);
-    expect(lastFrame() ?? "").toContain("Compact failed: Error: model down");
+    expect(lastFrame() ?? "").toContain(
+      "/help for commands\n\n❯ first\n\n● reply to first\n\n❯ /compact\n\n○ Warning · Couldn't compact\n  ⎿ model down\n\n❯ A\n\n  B\n\n● reply to A\n\n  B\n\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
+    );
     unmount();
   });
 
@@ -871,7 +881,7 @@ describe("D3c — queue while /compact runs (docs/feat/send-now-d.md)", () => {
     expect(log.sendNows[0]?.messages.map((m) => m.text)).toEqual(["A", "B"]);
     expect(log.sends).toEqual(["first"]); // the settle hook did not send them again
     const frame = lastFrame() ?? "";
-    expect(frame).toContain("Compaction cancelled — sending now.");
+    expect(frame).toContain("Compaction cancelled · sending now");
     expect(frame).not.toContain("Compact failed");
     expect(frame).not.toContain("back in the input"); // nor restored: the send-now has them
     expect(frame).toContain("answered now");
@@ -894,7 +904,7 @@ describe("D3c — queue while /compact runs (docs/feat/send-now-d.md)", () => {
     expect(log.sends).toEqual(["first"]);
     const frame = lastFrame() ?? "";
     expect(frame).toContain("answered now");
-    expect(frame).toContain("Compaction cancelled — sending now.");
+    expect(frame).toContain("Compaction cancelled · sending now");
     expect(frame).not.toContain("back in the input");
     unmount();
   });
@@ -958,7 +968,12 @@ describe("D3c — queue while /compact runs (docs/feat/send-now-d.md)", () => {
     });
     const { stdin, lastFrame, unmount } = await compactingWithRows(ctrl, ["A", "B"]);
     await chord(stdin);
-    expect(lastFrame() ?? "").toContain("your queued messages are back in the input");
+    const frame = lastFrame() ?? "";
+    expect(frame.replace(/\s+/g, " ")).toContain(
+      "○ Warning · Couldn't send now ⎿ a send-now is already waiting · your queued messages are back in the input",
+    );
+    expect(frame).toContain("\n❯ A\n");
+    expect(frame).toContain("\n  B\n");
     c.resolve();
     await delay(80);
     expect(log.sends).toEqual(["first"]);
@@ -979,7 +994,8 @@ describe("D3c — queue while /compact runs (docs/feat/send-now-d.md)", () => {
     const { stdin, lastFrame, unmount } = await compactingWithRows(ctrl, ["A", "B"]);
     await chord(stdin);
     const frame = lastFrame() ?? "";
-    expect(frame).toContain("can't cancel a compaction to send now");
+    expect(frame).toContain("○ A compaction is running");
+    expect(frame).toContain("⎿ your queued messages go out when it ends");
     expect(frame).toMatch(queuedRow("A"));
     expect(log.sends).toEqual(["first"]);
     c.resolve();
@@ -1021,9 +1037,11 @@ describe("D3c — queue while /compact runs (docs/feat/send-now-d.md)", () => {
     // (docs/feat/tui-foreign-turns.md C3): its bubble is withdrawn, the text
     // is back in the input, with the "another device" notice.
     const frame = lastFrame() ?? "";
-    expect(frame).toContain("another device started a turn — your message is back in the input");
+    expect(frame).toContain(
+      "tentacle\nm · /tmp/work\n/help for commands\n\n❯ first\n\n● reply to first\n\n❯ /compact\n\n── compacted ───────────────────────────────────────────────────────────────────────────────────────\n\n○ Another device started a turn · your message is back in the input\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯ A\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
+    );
     expect(frame).toContain("❯ A");
-    expect(frame).not.toContain("› A");
+    expect(frame.split(/\n─{4,}/)[0]).not.toContain("❯ A"); // transcript part: not a bubble
     unmount();
   });
 
@@ -1036,7 +1054,7 @@ describe("D3c — queue while /compact runs (docs/feat/send-now-d.md)", () => {
     stdin.write("\r");
     await delay(40);
     expect(c.state.started).toBe(1);
-    expect(lastFrame() ?? "").toContain("A compaction is already running.");
+    expect(lastFrame() ?? "").toContain("A compaction is already running");
     unmount();
   });
 

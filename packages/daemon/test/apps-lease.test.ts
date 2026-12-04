@@ -13,6 +13,7 @@ import {
   type LeaseRow,
   appsBackoffMs,
   leaseStep,
+  offlineRow,
   unconfirmedLease,
 } from "../src/apps-lease.ts";
 
@@ -184,6 +185,26 @@ describe("terminal answers", () => {
       });
     }
   });
+});
+
+test("an offline row never moves on time or a failure, only on a final answer", () => {
+  const row = offlineRow(unconfirmedLease(T), "left", T);
+  expect(row).toMatchObject({ state: "offline", reason: "left" });
+  expect(leaseStep(row, { type: "tick" }, T + DEFAULT_LEASE_MS + 1).row).toEqual(row);
+  for (const code of ["expired", "network", "busy"] as const) {
+    const step = leaseStep(
+      row,
+      { type: "failed", failure: { code }, canRevive: true, random: 0.5 },
+      T + DEFAULT_LEASE_MS + 1,
+    );
+    expect(step).toEqual({ row, action: { type: "stop" } });
+  }
+  const gone = leaseStep(
+    row,
+    { type: "failed", failure: { code: "not_found" }, canRevive: true, random: 0.5 },
+    T,
+  );
+  expect(gone.row).toMatchObject({ state: "removed", gone: true });
 });
 
 test("an unconfirmed row (a restart) is renewing and lapses one default lease later", () => {

@@ -556,8 +556,8 @@ async function adoptFailed(
     const why = errorText(retry, "no answer");
     return notMoved(
       who === "daemon"
-        ? `the daemon holds this session but it could not be opened here — reopen it with tentacle connect (${why})`
-        : `the hand-over was never confirmed and neither copy says who owns this session — reopen it with tentacle connect (${why})`,
+        ? `the daemon holds this session but it could not be opened here — reopen it with tentacle attach (${why})`
+        : `the hand-over was never confirmed and neither copy says who owns this session — reopen it with tentacle attach (${why})`,
     );
   }
 }

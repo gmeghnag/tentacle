@@ -6,6 +6,9 @@
  */
 import type { AppRow, ArtifactMeta } from "@tentacle/protocol";
 
+/** What is kept of a published app (a session's record, a log's `apps` entry). */
+export type { AppRecord } from "@tentacle/protocol";
+
 /** Publishes a presented HTML artifact; asks the owner, every time. */
 export const APP_PUBLISH_TOOL = "app_publish";
 
@@ -49,14 +52,30 @@ export interface AppRefusal {
   readonly reason: string;
 }
 
-/** One session's apps, as its two tools reach them. */
+export interface NewVersion {
+  readonly ok: true;
+  readonly prepared: PreparedPublish;
+  readonly sync: boolean;
+}
+
+/** One session's apps, as its tools reach them. */
 export interface AppsLink {
   /** Check an artifact can be published; asks nobody and uploads nothing. */
   prepare(request: AppPublishRequest): Promise<PreparedPublish | AppRefusal>;
-  /** Upload an APPROVED publish. Runs on the session's life, not the call's. */
+  /**
+   * Upload an APPROVED publish. Runs on the session's life, not the call's.
+   * `sync`: the owner chose «keep updated» for this artifact.
+   */
   publish(
     prepared: PreparedPublish,
+    options?: { readonly sync?: boolean },
   ): Promise<{ readonly ok: true; readonly row: AppRow } | AppRefusal>;
+  /**
+   * A new version of an artifact was presented: what bringing its LIVE app up
+   * to date would publish (`sync`: the owner said to without asking). `null`:
+   * no live app of this session shows it. Asks nobody, uploads nothing.
+   */
+  onNewVersion(meta: ArtifactMeta): Promise<NewVersion | AppRefusal | null>;
   unpublish(app: string): Promise<{ readonly ok: boolean; readonly reason?: string }>;
   list(): readonly AppRow[];
 }

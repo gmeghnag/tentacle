@@ -12,6 +12,7 @@
  * there is (the session a create would build now). Every daemon string passes
  * through `oneLine`: the daemon may be a pod.
  */
+import { type Notice, info, needsNewer } from "@tentacle/core";
 import {
   type CapOp,
   type CapsPhase,
@@ -162,12 +163,12 @@ export function toolsSwitchOp(
 }
 
 /** What Space says when `/tools` shows no switch (null: nothing to say). */
-export function toolsNoSwitchNotice(phase: CapsPhase): string | null {
+export function toolsNoSwitchNotice(phase: CapsPhase): Notice | null {
   switch (toolsPhase(phase).kind) {
     case "not-open":
-      return "_On/off applies to a started session: send a first message, then try again._";
+      return info("On/off applies to a started session", "send a first message, then try again");
     case "unsupported":
-      return "_Tool on/off needs a newer tentacle on this computer._";
+      return info(needsNewer("tool on/off"));
     default:
       return null;
   }

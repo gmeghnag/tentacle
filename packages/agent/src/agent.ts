@@ -56,11 +56,13 @@ import {
   type VoiceTurn,
   allowAll,
   answerOutstandingCalls,
+  boundJobEnd,
   browserSwitchesOf,
   checkAttachmentRefs,
   classifyStop,
   countTokensBounded,
   effectiveWindow,
+  failureWhy,
   isContextFull,
   planContextBudget,
   subagentReportNote,
@@ -132,9 +134,11 @@ import {
   spawnDependencies,
   spawnKindOf,
 } from "./round-plan.ts";
+import { createSavedImages, saveImages, withSavedImageLines } from "./saved-images.ts";
 import type { SessionGrants } from "./session-grants.ts";
 import { EMPTY_SKILL_LISTING, type SkillListing, userRescanListing } from "./session-skills.ts";
 import { ThinkingClock } from "./thinking-clock.ts";
+import { renderToolGroupsHint } from "./tool-groups-hint.ts";
 import type { ToolOutputSink } from "./tool-output.ts";
 
 export type AgentStopReason = "end_turn" | "cancelled" | "max_iterations" | "max_token_budget";
@@ -569,7 +573,11 @@ export type AgentEvent =
       readonly status: string;
       readonly exitCode: number | null;
       /** Set for a sub-agent's exit (`jobId` is its `sa-N`). */
-      readonly agent?: { readonly stopReason: string; readonly toolUses: number };
+      readonly agent?: {
+        readonly stopReason: string;
+        readonly toolUses: number;
+        readonly error?: string;
+      };
     }
   // A user message queued mid-turn ("steering") was injected into the loop.
   // `id`: its enqueue id — set by the daemon (the loop knows only texts).
@@ -716,6 +724,14 @@ export interface AgentConfig {
    * wires one in this task: until a producer exists, every ref is a placeholder.
    */
   readonly attachments?: AttachmentSource;
+  /**
+   * Where the save step reads a ref's bytes to write it as a FILE in the
+   * workspace, where `attachments` cannot (docs/fix/image-attachment-pod.md):
+   * a `--model-proxy` pod does not hold the model's bytes, but the laptop
+   * pushed a copy up. Used ONLY by that save step — never on a provider's
+   * request, never as `toolImages` (the model's images stay on the laptop).
+   */
+  readonly attachmentFiles?: AttachmentSource;
   /**
    * The session's tool-image store (docs/feat/image-view.md D1/D9): handed to
    * every tool call as `ctx.images` (`fs_read` keeps a PDF's pictures in it,
@@ -973,6 +989,14 @@ export class Agent {
    */
   private readonly anchors = new WeakMap<ChatMessage[], ContextAnchor>();
   /**
+   * Attached images saved in the workspace (docs/fix/image-attachment-file.md):
+   * decided once per sent message, for this agent's life, so a path line never
+   * appears or disappears between requests.
+   */
+  private readonly savedImages = createSavedImages();
+  /** The model's copy of each user message that got path lines (stable identity). */
+  private readonly savedCopies = new WeakMap<ChatMessage, ChatMessage>();
+  /**
    * Tokens each conversation has spent so far (keyed by the array a Session — or
    * a sub-agent — keeps for its life, as `anchors` is), against
    * `AgentConfig.maxTokens`. Memory only: a new conversation starts at 0, and a
@@ -1195,9 +1219,18 @@ export class Agent {
     if (first?.role !== "system" || typeof first.content !== "string") {
       return messages;
     }
+    const base = isToolDisabled(SPAWN_TOOL_NAME, caps)
+      ? this.localEnvironmentBlock
+      : this.environmentBlock;
+    // The groups that are on (docs/fix/prompt-tool-groups-hint.md): under the same
+    // switch as the block (`systemPromptEnvironment: false` opts out).
+    const hint =
+      this.config.environment === undefined
+        ? ""
+        : renderToolGroupsHint((name) => this.config.tools.get(name) !== undefined, caps);
     const content = withEnvironment(
       projectSystem(first.content, this.catalogSkills, caps),
-      isToolDisabled(SPAWN_TOOL_NAME, caps) ? this.localEnvironmentBlock : this.environmentBlock,
+      [base, hint].filter((part) => part !== "").join("\n"),
     );
     return content === first.content ? messages : [{ ...first, content }, ...messages.slice(1)];
   }
@@ -1214,7 +1247,11 @@ export class Agent {
     caps: SessionCapabilities,
     turnFrom: number,
   ): readonly ChatMessage[] {
-    const projected = this.projectedHistory(messages, caps);
+    const projected = withSavedImageLines(
+      this.projectedHistory(messages, caps),
+      this.savedImages,
+      this.savedCopies,
+    );
     const images = this.oldImagesOnDemand(caps) ? projectOldImages(projected, turnFrom) : projected;
     const set = this.pruneState.get(messages);
     return set === undefined ? images : applyPrune(images, set);
@@ -1717,6 +1754,15 @@ export class Agent {
         ...(reasoning !== undefined ? { reasoning } : {}),
       };
     };
+    // Attached images become files the model can open — BEFORE the loop, so the
+    // drain → request stretch of each round stays synchronous; a cancel ends the
+    // turn at the loop's first check and the rest is tried next turn. The source
+    // is `attachmentFiles` where the model's bytes are not here (a pod
+    // `--model-proxy`: only the save step may read the laptop's copy).
+    const fileSource = this.config.attachmentFiles ?? this.config.attachments;
+    if (fileSource !== undefined && this.config.env !== undefined) {
+      await saveImages(messages, this.config.env, fileSource, this.savedImages, signal);
+    }
     for (let iteration = 0; iteration - budgetFrom < maxIterations && !overBudget(); iteration++) {
       if (signal?.aborted) {
         this.notifyTurnEnd(sessionId, "cancelled");
@@ -2325,7 +2371,9 @@ export class Agent {
 
   /** The provider measured the request of `messages[0, sent)`: anchor the next estimate there. */
   private anchorContext(messages: ChatMessage[], sent: number, usage: Usage): void {
-    const ref = messages[sent - 1];
+    const stored = messages[sent - 1];
+    // The request carried the model's copy of a message with path lines.
+    const ref = stored === undefined ? undefined : (this.savedCopies.get(stored) ?? stored);
     // 0 = the provider did not report it (`?? 0`): keep estimating.
     if (usage.promptTokens > 0 && ref !== undefined) {
       this.anchors.set(messages, { promptTokens: usage.promptTokens, len: sent, ref });
@@ -3308,13 +3356,18 @@ export class Agent {
     readonly message: ChatMessage;
   } {
     const status = job.stopReason === "cancelled" ? "killed" : "exited";
+    const why = job.stopReason === "error" ? failureWhy(job.report) : undefined;
     const event: AgentEvent = {
       type: "background_exit",
       jobId: job.agentId,
       command: job.description,
       status,
       exitCode: null,
-      agent: { stopReason: job.stopReason, toolUses: job.toolUses },
+      agent: {
+        stopReason: job.stopReason,
+        toolUses: job.toolUses,
+        ...(why !== undefined ? { error: why } : {}),
+      },
     };
     // The record `agent_control status` reads now says its report is in hand.
     this.config.agentJobs?.delivered(job.agentId);
@@ -3399,10 +3452,17 @@ export class Agent {
       const note = `[background] job ${job.id} (\`${job.command}\`) ${job.status}${code}. Read its output with shell_output({ job_id: "${job.id}" }) if relevant.`;
       // `note`: a resume renders it as a notice, not as a row the person typed
       // (docs/feat/subagent-ledger-log.md, M3). The model still sees `content`.
+      const end = boundJobEnd({
+        status: job.status,
+        ...(job.exitCode !== null ? { exitCode: job.exitCode } : {}),
+        ...(job.name !== undefined ? { name: job.name } : {}),
+        ...(job.description !== undefined ? { description: job.description } : {}),
+        command: job.command,
+      });
       messages.push({
         role: "user",
         content: note,
-        note: { kind: NOTE_KIND.backgroundExit, id: job.id },
+        note: { kind: NOTE_KIND.backgroundExit, id: job.id, end },
       });
       events.push({ type: "context_note", text: note, reason: "background_exit" });
     }

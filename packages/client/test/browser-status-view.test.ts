@@ -26,6 +26,7 @@ const BROWSER = [
   "browser_console",
   "browser_click",
   "browser_type",
+  "browser_scroll",
   "browser_close",
 ];
 const switches = { enabled: true, secrets: "masked", actions: "ask" } as const;
@@ -35,9 +36,7 @@ describe("linkLabel", () => {
     expect(linkLabel(status("connected"))).toBe("◉ connected");
     expect(linkLabel(status("not_running"))).toBe("○ Chrome not running");
     expect(linkLabel(status("extension_missing"))).toBe("✕ extension missing");
-    expect(linkLabel(status("not_installed"))).toBe(
-      "✕ not installed — run tentacle browser install",
-    );
+    expect(linkLabel(status("not_installed"))).toBe("✕ not installed — run tentacle browser setup");
   });
 
   test("a managed install says so", () => {

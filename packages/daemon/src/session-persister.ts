@@ -30,7 +30,7 @@ import { randomUUID } from "node:crypto";
 import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { encodeTitle, isValidSessionId } from "@tentacle/agent";
-import type { LogCursor } from "@tentacle/protocol";
+import type { ArtifactMeta, LogCursor } from "@tentacle/protocol";
 import type { AttachmentDisk } from "./attachment-store.ts";
 import {
   type DaemonSidecar,
@@ -93,6 +93,8 @@ export interface DaemonStore {
   ): Promise<void>;
   readBlob?(id: string, blobId: string): Promise<Uint8Array | null>;
   blobIndex?(id: string): Map<string, number>;
+  /** One artifact version made durable beside the log, in the session's queue (absent: none kept). */
+  putArtifact?(id: string, meta: ArtifactMeta, bytes: Uint8Array): Promise<void>;
   /** The blob ids marked as tool pictures (docs/feat/image-view.md; absent: none). */
   toolBlobIds?(id: string): Set<string>;
 }
@@ -647,6 +649,19 @@ export class SessionPersister {
       write: (blobId, bytes, opts) => putBlob(id, blobId, bytes, opts),
       read: (blobId) => readBlob(id, blobId),
     };
+  }
+
+  /**
+   * Keep a published page's exact bytes beside `id`'s log
+   * (docs/fix/apps-down-on-exit.md), so a restarted daemon can publish them
+   * again. Never awaited by the caller; a failed write is reported.
+   */
+  keepArtifact(id: string, meta: ArtifactMeta, bytes: Uint8Array): void {
+    const { store } = this.opts;
+    if (this.stopped || !this.writable(id) || !store.putArtifact) return;
+    void store.putArtifact(id, meta, bytes).catch((error: unknown) => {
+      this.report(error as Error);
+    });
   }
 
   /** Whether `id` may be written; reports once (per id) why not. */

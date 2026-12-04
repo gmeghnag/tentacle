@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { info } from "@tentacle/core";
 import {
   PALETTE_MAX_ROWS,
   SLASH_COMMANDS,
@@ -19,6 +20,7 @@ import {
   transcriptToMarkdown,
 } from "../src/commands.ts";
 import type { DisplayItem } from "../src/state.ts";
+import { plain } from "./support/notice-plain.ts";
 
 const items: DisplayItem[] = [
   { kind: "user", text: "first" },
@@ -165,15 +167,35 @@ describe("D1 quitCommandStep (docs/fix/detach-live.md A1)", () => {
     expect(
       quitCommandStep({ ...base, endsSession: true, others: 2, confirmed: true, running: true }),
     ).toBe("stop-then-exit");
-    expect(quitCommandStep({ ...base, endsSession: true, running: true, foreign: true })).toBe(
+    expect(
+      quitCommandStep({
+        ...base,
+        endsSession: true,
+        running: true,
+        foreign: true,
+        confirmed: true,
+      }),
+    ).toBe("stop-then-exit");
+    expect(quitCommandStep({ ...base, endsSession: true })).toBe("exit");
+    // A turn running on a session this quit ENDS: ask first (owner decision 2); N = stay.
+    expect(quitCommandStep({ ...base, endsSession: true, running: true })).toBe("confirm");
+    expect(quitCommandStep({ ...base, endsSession: true, running: true, confirmed: true })).toBe(
       "stop-then-exit",
     );
-    expect(quitCommandStep({ ...base, endsSession: true })).toBe("exit");
     // Otherwise `quitAction` as today: a foreign turn is left running; `connect` leaves at once.
     expect(quitCommandStep({ ...base, running: true, foreign: true })).toBe("exit");
     expect(quitCommandStep({ ...base, running: true, detaches: true })).toBe("exit");
     expect(quitCommandStep({ ...base, running: true })).toBe("stop-then-exit");
     expect(quitCommandStep(base)).toBe("exit");
+  });
+
+  test("a running turn is asked in its own words; another client attached keeps its own", () => {
+    expect(quitConfirmText({ others: 0, agents: 0, names: [], turn: true })).toBe(
+      "the agent is still working — end it? (/detach leaves it running) (y/N)",
+    );
+    expect(quitConfirmText({ others: 1, agents: 0, names: [], turn: true })).toBe(
+      "1 other terminal attached — close the session for all? (y/N)",
+    );
   });
 
   test("the text, singular and plural; only y/Y confirms, Enter is No", () => {
@@ -193,12 +215,14 @@ describe("D1 quitCommandStep (docs/fix/detach-live.md A1)", () => {
   });
 });
 
-describe("/sessions and /close (docs/feat/connect-sessions.md)", () => {
-  test("both are built-ins; /close waits for an idle turn, /sessions (a read) does not", () => {
+describe("/sessions and /close (docs/feat/connect-sessions.md, session-verbs D3)", () => {
+  test("/sessions is a read; /close is kept only to ANSWER that it is now /quit", () => {
     const names = SLASH_COMMANDS.map((c) => c.name);
     expect(names).toContain("/sessions");
     expect(names).toContain("/close");
-    expect(isSessionMutating("/close")).toBe(true);
+    // It mutates nothing any more, so it is not gated as a session-mutating
+    // command: it must answer mid-turn too.
+    expect(isSessionMutating("/close")).toBe(false);
     expect(isSessionMutating("/sessions")).toBe(false);
   });
 });
@@ -323,11 +347,11 @@ describe("/mcp (docs/feat/mcp-status.md; the panel: mcp-panel.test.ts)", () => {
   });
 
   test("errors: MethodNotFound → unsupported daemon; anything else → its message", () => {
-    expect(mcpStatusError(Object.assign(new Error("unknown method"), { code: -32601 }))).toBe(
-      "_This daemon doesn't support /mcp (it predates it)._",
+    expect(mcpStatusError(Object.assign(new Error("unknown method"), { code: -32601 }))).toEqual(
+      info("Can't use /mcp here", "it needs a newer tentacle"),
     );
-    expect(mcpStatusError(new Error("not connected to the daemon"))).toBe(
-      "_MCP status unavailable: not connected to the daemon_",
+    expect(plain(mcpStatusError(new Error("not connected to the daemon")))).toBe(
+      "Warning · Couldn't use MCP status — not connected to the daemon",
     );
   });
 });

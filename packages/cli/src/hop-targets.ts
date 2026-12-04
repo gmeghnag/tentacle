@@ -19,7 +19,7 @@ import { ChannelError, explainVersionMismatch, webSocketChannelFactory } from "@
  * The rollback a build returns is the ONE undo the orchestrator calls (D1 step
  * 2): dispose what was built, and remove the workload this hop created.
  */
-import type { PermissionBroker } from "@tentacle/core";
+import { type Notice, type PermissionBroker, info, warning } from "@tentacle/core";
 import { type DaemonRecord, processAlive, readDaemonRecords } from "@tentacle/daemon";
 import type { EngineEndpoint } from "@tentacle/docker";
 import type { DuplexChannel } from "@tentacle/transport";
@@ -60,6 +60,13 @@ import { untrustedText } from "./untrusted-text.ts";
 import { mountGate, planWorkspace } from "./workspace-mount.ts";
 
 /** How long a rollback lets a dispose settle before it gives up (D1 step 2). */
+/** A notice carrying a peer's words: both halves made safe for the screen. */
+const untrustedNotice = (n: Notice): Notice => ({
+  level: n.level,
+  text: untrustedText(n.text),
+  ...(n.detail === undefined ? {} : { detail: untrustedText(n.detail) }),
+});
+
 export const HOP_ROLLBACK_TIMEOUT_MS = 3_000;
 
 /**
@@ -108,7 +115,7 @@ export interface HopTargetDeps {
   /** A phase line; never the terminal (§7, P8, D6). */
   readonly status: (line: string) => void;
   /** One notice (a warning, a kept line); never the terminal (D6). */
-  readonly notify: (text: string) => void;
+  readonly notify: (notice: Notice) => void;
   /** The engine host for `engine`, built by the caller (a test injects a fake). */
   readonly host: (engine: EngineKind, where?: HopHostWhere) => HopEngineHost;
   /** The image `/move container` uses when none was named (`run`'s own default). */
@@ -153,6 +160,13 @@ export interface HopTargetDeps {
    */
   readonly ensureDaemon?: (input: {
     readonly config: TentacleConfig;
+    /**
+     * D2 (docs/feat/tui-detach.md): a `/detach` starts the daemon LOCAL-ONLY
+     * (`--no-relay`), `/remote-control` keeps the default. Passed through to
+     * `serve-start.ts`'s `ensureDaemon`; a daemon already running is reused
+     * untouched, so this is the START's choice only.
+     */
+    readonly relay?: boolean;
   }) => Promise<EnsureDaemonResult>;
 }
 
@@ -244,7 +258,7 @@ export function createHopTargets(deps: HopTargetDeps) {
     }
     // RA3′: the daemon target — the SAME host, the file's owner elsewhere.
     if (spec.target === "daemon") {
-      return daemonTarget(deps, sessionId);
+      return daemonTarget(deps, sessionId, spec);
     }
     return containerTarget(deps, spec.image, sessionId, opts);
   };
@@ -260,7 +274,7 @@ async function workerTarget(deps: HopTargetDeps, _sessionId: string): Promise<Ho
       { permissions: shared.permissions, saver: shared.saver, resume: null },
       // The worker's own lines (MCP errors) are the hop's notices: a raw write
       // here would corrupt Ink's frame (AGENTS §7).
-      (line) => deps.notify(untrustedText(line)),
+      (line) => deps.notify(warning(untrustedText(line))),
       // `startWorkerRuntime` THROWS when the worker cannot start (no in-process
       // fallback, AGENTS §7): the catch below is the only failure path, and the
       // session stays where it was.
@@ -297,7 +311,12 @@ async function workerTarget(deps: HopTargetDeps, _sessionId: string): Promise<Ho
  * Its rollback DETACHES, never closes (D3): after an adopt a close would
  * ARCHIVE the person's session.
  */
-async function daemonTarget(deps: HopTargetDeps, _sessionId: string): Promise<HopBuild> {
+async function daemonTarget(
+  deps: HopTargetDeps,
+  _sessionId: string,
+  /** The daemon arm itself: `detach` decides whether a START comes up local-only (D2). */
+  spec: Extract<HopSpec, { target: "daemon" }>,
+): Promise<HopBuild> {
   const { config, shared } = deps;
   deps.status("moving to the daemon — finding it");
   let pick: DaemonPick;
@@ -328,7 +347,9 @@ async function daemonTarget(deps: HopTargetDeps, _sessionId: string): Promise<Ho
     // detail (design 3).
     deps.status("moving to the daemon — starting it");
     // TOTAL by contract: every failure is one `failed` notice, never a throw.
-    const started = await ensure({ config });
+    // D2: a detach's daemon is the background worker of THIS laptop, not a
+    // phone's (`--no-relay`); `/remote-control` keeps the config's choice.
+    const started = await ensure({ config, relay: spec.detach !== true });
     if (started.kind === "failed") {
       return { kind: "failed", notice: started.notice };
     }
@@ -336,7 +357,10 @@ async function daemonTarget(deps: HopTargetDeps, _sessionId: string): Promise<Ho
       // One line (owner Q2). The pid is the RECORD's — the daemon that actually
       // serves, which after a race (FM 3) need not be the child we spawned.
       deps.notify(
-        `started the daemon (pid ${started.pid}, port ${started.pick.record.port} · log ${untrustedText(started.logPath)}) — it keeps running after you quit`,
+        info(
+          "Background service started",
+          `pid ${started.pid} · port ${started.pick.record.port} · log ${untrustedText(started.logPath)} · it keeps running after you quit`,
+        ),
       );
     }
     pick = started.pick;
@@ -384,9 +408,9 @@ async function daemonTarget(deps: HopTargetDeps, _sessionId: string): Promise<Ho
       daemonWakes: true,
       hostDesktop: true,
       modelScope: "daemon",
-      notify: (text) => deps.notify(untrustedText(text)),
+      notify: (notice) => deps.notify(untrustedNotice(notice)),
       onPeerError: (error) =>
-        deps.notify(untrustedText(errorText(error, "the daemon link failed"))),
+        deps.notify(warning(untrustedText(errorText(error, "the daemon link failed")))),
     });
   } catch (error) {
     current.close();
@@ -534,7 +558,7 @@ async function containerTarget(
     return { kind: "failed", notice: `not moved: ${untrustedText(plan.message)}` };
   }
   if (plan.kind === "none" && plan.warning !== undefined) {
-    deps.notify(untrustedText(plan.warning));
+    deps.notify(warning(untrustedText(plan.warning)));
   }
   if (gate.action === "refuse") {
     return { kind: "failed", notice: `not moved: ${untrustedText(gate.message)}` };
@@ -592,14 +616,14 @@ async function containerTarget(
       // Everything the engine says goes to the hop's sinks: no spinner, no raw
       // line while Ink owns the terminal (§7, P8, D6).
       liveLine: hopLiveLine(deps),
-      log: (line) => deps.notify(untrustedText(line)),
+      log: (line) => deps.notify(info(untrustedText(line))),
       // DRIFT from D6's wording ("log/info → the hop status feed"): `info` goes to
       // the NOTICE sink. `quitReport` — the ONE line a faulted run must not lose
       // (M4) — is emitted through `info` at DISPOSE time, when the transient row
       // is already gone; the phases therefore land in the transcript, exactly as
       // a piped `run` prints them, and the status row carries the hop's own
       // phases. Losing that line silently is the worse bug.
-      info: (line) => deps.notify(untrustedText(line)),
+      info: (line) => deps.notify(info(untrustedText(line))),
       notify: deps.notify,
     });
   } catch (error) {
@@ -716,10 +740,10 @@ async function attachTarget(
       // The same declarative as a new container: this client can ask its owner.
       hop: true,
       liveLine: hopLiveLine(deps),
-      log: (line) => deps.notify(untrustedText(line)),
+      log: (line) => deps.notify(info(untrustedText(line))),
       // The same rule as the container: `info` is the NOTICE sink (D6's spirit,
       // see `containerTarget`'s note — `quitReport` rides it at dispose time).
-      info: (line) => deps.notify(untrustedText(line)),
+      info: (line) => deps.notify(info(untrustedText(line))),
       notify: deps.notify,
     });
   } catch (error) {

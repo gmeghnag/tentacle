@@ -1,3 +1,4 @@
+import { info } from "@tentacle/core";
 import { pairRequestStep } from "../pair-view.ts";
 /**
  * `/pair` (docs/feat/remote-access-pair.md S1.5) — pair a phone from inside THIS
@@ -18,7 +19,7 @@ export const command = {
   run: (ctx: Ctx): void => {
     const step = pairRequestStep({ hasFeed: ctx.pairAvailable, hopBusy: ctx.hopBusy() });
     if (step.kind === "line") {
-      ctx.pushNotice(step.text);
+      ctx.pushNotice(info(step.text));
       return;
     }
     ctx.requestPair();

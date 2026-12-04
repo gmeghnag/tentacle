@@ -96,7 +96,7 @@ export function claimsPdfPath(path: string): boolean {
  * and `empty`/`unreadable` are only about an image when the path claims one,
  * because there no bytes are left to tell.
  *
- * `/attach <path>` does not consult this: there the user SAID "a file", so every
+ * `/attachment <path>` does not consult this: there the user SAID "a file", so every
  * failure is a refusal.
  */
 export function refusalMeansText(refusal: AttachRefusal): boolean {

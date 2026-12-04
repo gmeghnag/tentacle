@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { PermissionBroker, type PermissionResponse } from "@tentacle/core";
+import { PermissionBroker, type PermissionResponse, info } from "@tentacle/core";
 import { render } from "ink-testing-library";
 import { App, type NoticeFeed, type RunQuit, type SessionController } from "../src/App.tsx";
 import type { SessionEvent } from "../src/state.ts";
@@ -235,6 +235,11 @@ describe("D2 /quit on a run TUI with others on the session", () => {
     await delay(40);
     await type(app.stdin, "/quit");
     expect(app.lastFrame() ?? "").not.toContain("close the session for all");
+    expect(app.lastFrame() ?? "").toContain(
+      "the agent is still working — end it? (/detach leaves it running) (y/N)",
+    );
+    expect(s.log.cancels).toEqual([]);
+    await type(app.stdin, "y");
     expect(s.log.cancels).toEqual(["F1"]);
     expect(probe.exited()).toBe(false);
     f.push({ type: "turn_end", reason: "cancelled" });
@@ -341,10 +346,11 @@ describe("D3 the session closed by another terminal", () => {
 
 describe("D15 a host notice survives the attach's history (App)", () => {
   /** `NoticeHub`'s contract: buffered before the first subscription. */
-  function hub(pending: string[]): NoticeFeed {
+  function hub(words: string[]): NoticeFeed {
+    const pending = words.map((text) => info(text));
     return {
       onNotice(listener) {
-        for (const text of pending.splice(0)) listener(text);
+        for (const notice of pending.splice(0)) listener(notice);
         return () => {};
       },
     };
@@ -493,7 +499,9 @@ describe("T49/T48: background sub-agents in the TUI (docs/feat/subagent-backgrou
     await delay(30);
     await type(app.stdin, "/quit");
     const frame = app.lastFrame() ?? "";
-    expect(frame).toContain("2 background sub-agents (sa-1, sa-2) will be lost — quit? (y/N)");
+    expect(frame).toContain(
+      "2 background sub-agents (agent #1, agent #2) will be lost — quit? (y/N)",
+    );
     expect(spy.calls).toEqual([]);
     expect(probe.exited()).toBe(false);
     // `n` changes nothing: the session is still open.
@@ -523,7 +531,7 @@ describe("T49/T48: background sub-agents in the TUI (docs/feat/subagent-backgrou
     await delay(30);
     app.stdin.write("\u0003");
     await delay(40);
-    expect(app.lastFrame() ?? "").toContain("1 background sub-agent (sa-7) will be lost");
+    expect(app.lastFrame() ?? "").toContain("1 background sub-agent (agent #7) will be lost");
     expect(probe.exited()).toBe(false);
     // Owner (2026-11-09): Ctrl+C at the dialog is No — it dismisses, as before
     // 6a-2. The loss is irreversible and the dialog exists to catch exactly
@@ -536,7 +544,7 @@ describe("T49/T48: background sub-agents in the TUI (docs/feat/subagent-backgrou
     // trapping the user in a key that only ever dismisses.
     app.stdin.write("\u0003");
     await delay(40);
-    expect(app.lastFrame() ?? "").toContain("1 background sub-agent (sa-7) will be lost");
+    expect(app.lastFrame() ?? "").toContain("1 background sub-agent (agent #7) will be lost");
     expect(probe.exited()).toBe(false);
     app.stdin.write("y");
     await delay(60);
@@ -594,7 +602,7 @@ describe("T49/T48: background sub-agents in the TUI (docs/feat/subagent-backgrou
     await delay(30);
     await type(app.stdin, "/quit");
     expect(app.lastFrame() ?? "").toContain(
-      "1 background sub-agent (sa-1) will be lost — quit? (y/N)",
+      "1 background sub-agent (agent #1) will be lost — quit? (y/N)",
     );
     app.stdin.write("y");
     await delay(60);

@@ -1,0 +1,1 @@
+- **Native ML-KEM on the computer.** The daemon and `tentacle connect` now run the channel's ML-KEM-768 on Bun's built-in BoringSSL instead of `@noble/post-quantum`; the phone keeps noble until the app's native backends ship. Nothing to re-pair.

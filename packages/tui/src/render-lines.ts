@@ -9,11 +9,17 @@
  * Pure and framework-free: no React, no Ink — just strings in, strings out.
  */
 import {
+  NOTICE_CONNECTOR,
+  NOTICE_GLYPH,
+  type NoticeLevel,
   type ShellRowParts,
   type ToolResultDetail,
   type ToolResultSpill,
+  argsLine,
   artifactCard,
+  noticeHeadline,
   readTarget,
+  scheduleSubtitle,
   shellExitCode,
   shellRowParts,
   stripReadHead,
@@ -28,7 +34,8 @@ import { truncateCells } from "./cells.ts";
 import { type ChartGlyphs, chartToolBody } from "./chart-lines.ts";
 import { diagramToolBody } from "./diagram-lines.ts";
 import { formatDurationMs } from "./format.ts";
-import { harnessKey, isHarness, joinsPrevious, showsGlyph } from "./harness-group.ts";
+import { glyphs as hostGlyphs } from "./glyphs.ts";
+import { joinsPrevious } from "./harness-group.ts";
 import { expandTabs } from "./input-view.ts";
 import { type LinkSpan, carriesCodes, linkRows, linkableUrls, underlineRow } from "./links.ts";
 import { renderMarkdown } from "./markdown.ts";
@@ -49,6 +56,7 @@ import {
   titleRoom,
 } from "./shell-row.ts";
 import { type SpillView, spillView } from "./spill-view.ts";
+import type { NoticeItem } from "./state.ts";
 import type { DisplayItem, HeaderItem, ToolItem } from "./state.ts";
 import {
   subAgentEarlierRow,
@@ -60,6 +68,7 @@ import {
 } from "./subagent-view.ts";
 import { dashedRule, theme, themeMode } from "./theme.ts";
 import { EXPAND_HINT, fitSubtitle, isExpanded } from "./tool-expand.ts";
+import type { ShownItem, ToolGroupItem } from "./tool-group-items.ts";
 import { queuedRow } from "./tool-phase-view.ts";
 import { type WordOp, changeRatio, diffWords } from "./word-diff.ts";
 
@@ -120,6 +129,13 @@ const DEFAULT_WIDTH = 80;
 // that marks a tool's output block (Claude-Code style). Both are 2 columns so
 // bodies stay aligned whichever is used.
 const INDENT = "  ";
+/**
+ * Between a job row's label and its dim intent (docs/feat/job-rows-s3.md D10):
+ * two spaces, the mockup's visual gap — the label is the name a person says, the
+ * note explains it.
+ */
+const NOTE_SEP = "  ";
+const NOTE_SEP_WIDTH = stringWidth(NOTE_SEP);
 /** The `present` tool's wire name (`@tentacle/tools`' `present.ts`). */
 const PRESENT_TOOL = "present";
 /** Read at CALL time: a module-load capture would freeze the palette (and the mode). */
@@ -807,8 +823,14 @@ function toolSubtitle(
         str("path") ??
         ""
       );
+    // A schedule call reads as a sentence (docs/fix/tui-schedule-row.md); an
+    // unrecognisable (streaming) call keeps its raw args.
+    case "schedule_create":
+    case "schedule_control":
+      return scheduleSubtitle(tool.name, tool.args) ?? tool.args;
     default:
-      return tool.args;
+      // MCP rows stay raw on purpose; built-ins read as one flattened line.
+      return tool.name.startsWith("mcp__") ? tool.args : argsLine(tool.args);
   }
 }
 
@@ -980,6 +1002,31 @@ function diagramRow(
   return shown;
 }
 
+/** The options a group's CURRENT step is drawn with: collapsed, whatever the transcript's. */
+function collapsedOpts(opts: RenderOptions): RenderOptions {
+  return { ...opts, expandAll: false, expandedIds: [] };
+}
+
+/**
+ * A tool group's rows (docs/feat/tool-group.md D4). Open + collapsed: today's
+ * header (and a shell's `⎿ $ cmd` rows, from the same renderer) of the CURRENT
+ * step, plus the dim `· N done` note. Closed: one dim row, no hint. Expanded:
+ * a `⌄` header — the members follow as their own items. Dim, never red: the
+ * WORD (`1 error`) carries the failure.
+ */
+function groupLines(group: ToolGroupItem, opts: RenderOptions): string[] {
+  const cols = Math.max(1, Math.floor(opts.width ?? DEFAULT_WIDTH));
+  const glyph = group.expanded ? hostGlyphs().expanded : hostGlyphs().pointer;
+  if (group.open && !group.expanded) {
+    const co = collapsedOpts(opts);
+    const rows = toolLines(group.current, co).slice(0, toggleRowsOf(group.current, co));
+    const [first = "", ...rest] = rows;
+    return [group.doneNote === "" ? first : `${first} ${theme.subtle(group.doneNote)}`, ...rest];
+  }
+  const text = group.open ? toolTitle(group.current).label : group.summary;
+  return [theme.subtle(`${glyph} ${fitSubtitle(text, cols - stringWidth(glyph) - 1)}`)];
+}
+
 function toolLines(tool: ToolItem, opts: RenderOptions): string[] {
   const cols = Math.max(1, Math.floor(opts.width ?? DEFAULT_WIDTH));
   // A chart draws ITSELF in the row's place: no bullet, no `● Chart …` header, no
@@ -996,6 +1043,14 @@ function toolLines(tool: ToolItem, opts: RenderOptions): string[] {
   const diagram = diagramRow(tool, cols, opts);
   if (diagram !== undefined) {
     return [...diagram];
+  }
+  // A background job's LAUNCH has its own shape too, and it decides the row
+  // BEFORE the `shell` one (job-rows-s3 D10): the job's name titles the row, the
+  // intent explains it, and the model-facing result (`shell_output({ job_id:
+  // "bg-1" })`) is never drawn — it is instructions to the model that also name
+  // the id.
+  if (tool.job?.kind === "launch") {
+    return jobLaunchLines(tool, tool.job, cols, opts);
   }
   // A `shell` call has ONE shape (docs/fix/tui-shell-row-collapsed, owner
   // variant B) whichever way it is drawn: the command with `exit=N` when N ≠ 0,
@@ -1062,7 +1117,12 @@ function jobReadLines(
   const trailing = `${count}${view.state === "" ? "" : ` · ${view.state}`}`;
   const budget = cols - stringWidth(`${BULLET} ${view.verb} · ${trailing}`) - 1;
   const label = view.label === "" ? "" : ` · ${fitSubtitle(view.label, budget)}`;
-  const header = `${bullet(tool)} ${chalk.bold(view.verb)}${label}${theme.subtle(trailing)}`;
+  // The intent follows the label, dim, in whatever room is left (D10: the
+  // budget fits the label first, then the note).
+  const room = budget - stringWidth(label) - NOTE_SEP_WIDTH;
+  const note =
+    view.note === "" || room <= 0 ? "" : `${NOTE_SEP}${theme.subtle(fitSubtitle(view.note, room))}`;
+  const header = `${bullet(tool)} ${chalk.bold(view.verb)}${label}${note}${theme.subtle(trailing)}`;
   if (opts.expandAll !== true && !isExpanded(opts.expandedIds ?? [], tool.id)) {
     return [header];
   }
@@ -1197,6 +1257,30 @@ function computeToggleRows(tool: ToolItem, cols: number, expanded: boolean): num
     return 1;
   }
   return 1 + dollarRows(shellRow(tool), cols, expanded).length;
+}
+
+/**
+ * `● <label>  <intent>` + the `⎿ $ cmd` block (docs/feat/job-rows-s3.md D10):
+ * the job's NAME titles the row (the intent, else the command, becomes the dim
+ * note), and ctrl+o opens only the command — never the model-facing result,
+ * which names the `bg-N` id and is instructions to the model.
+ */
+function jobLaunchLines(
+  tool: ToolItem,
+  view: Extract<ToolItem["job"], { kind: "launch" }>,
+  cols: number,
+  opts: RenderOptions,
+): string[] {
+  const expanded = opts.expandAll === true || isExpanded(opts.expandedIds ?? [], tool.id);
+  const row = shellRow(tool);
+  const elapsed = tool.durationMs !== undefined ? ` ${formatDurationMs(tool.durationMs)}` : "";
+  const budget = cols - (stringWidth(BULLET) + 1) - stringWidth(elapsed) - 1;
+  const label = fitSubtitle(view.label, budget);
+  const room = budget - stringWidth(label) - NOTE_SEP_WIDTH;
+  const note =
+    view.note === "" || room <= 0 ? "" : `${NOTE_SEP}${theme.subtle(fitSubtitle(view.note, room))}`;
+  const header = `${bullet(tool)} ${chalk.bold(label)}${note}${theme.subtle(elapsed)}`;
+  return [header, ...dollarRows(row, cols, expanded)];
 }
 
 /**
@@ -1351,42 +1435,33 @@ function separatorLines(text: string, width: number, body?: string, expanded = f
 }
 
 /**
- * The harness glyphs: info `◇`, warn `▲`, and the quiet ring `○` of a
- * `/remote-control` outcome (docs/feat/remote-access-ra5.md OD5).
+ * One system line's rows (`NoticeItem`, docs/fix/notice-typed.md): `○` on every
+ * one (the model is `●`); a warning reads `○ Warning · <what>`, the WORD telling
+ * it from an info (the owner is colour-blind; amber on its glyph is only a cue).
+ * The reason hangs under `⎿`, wrapped here so every continuation row starts at
+ * its text column, and is never truncated.
  */
-export const HARNESS_GLYPHS = { info: "◇", warn: "▲", ring: "○" } as const;
-
-/**
- * One harness line's rows (`NoticeItem`, docs/feat/harness-notices.md S2).
- *
- * `glyph` is what `harness-group.showsGlyph` decided for this item: the block's
- * head carries `◇`/`▲` (a warn's glyph painted amber, the extra cue beside the
- * SHAPE that carries the meaning — the owner is colour-blind), and every
- * continuation row hangs two spaces under it. `glyph: false` (a run of the same
- * level) keeps the cells OCCUPIED with two spaces, so nothing re-flows when the
- * glyph appears or disappears: the swap is post-wrap, exactly like the tool
- * bullet's OFF phase (`offPhaseRows`).
- */
-function noticeLines(
-  text: string,
-  expanded: boolean,
-  hint?: string,
-  body?: string,
-  mark: "info" | "warn" | "ring" = "info",
-  glyph = true,
-): string[] {
-  const [first = "", ...rest] = text.split("\n");
-  const head = glyph ? `${headGlyph(mark)} ` : "  ";
-  const lines = [`${head}${theme.harness(first)}`, ...rest.map((l) => `  ${theme.harness(l)}`)];
-  if (hint) {
+function noticeLines(item: NoticeItem, expanded: boolean, width: number): string[] {
+  const level: NoticeLevel = item.level === "warn" ? "warning" : "info";
+  const [first = "", ...rest] = noticeHeadline({ level, text: item.text }).split("\n");
+  const glyph = level === "warning" ? theme.warn(NOTICE_GLYPH) : theme.harness(NOTICE_GLYPH);
+  const lines = [`${glyph} ${theme.harness(first)}`, ...rest.map((l) => `  ${theme.harness(l)}`)];
+  if (item.hint) {
     // The hint ends the last line, grey: a separate field, never cut out of the text.
-    lines[lines.length - 1] += ` ${theme.subtle(hint)}`;
+    lines[lines.length - 1] += ` ${theme.subtle(item.hint)}`;
   }
-  if (body) {
+  if (item.detail) {
+    const lead = `  ${theme.subtle(NOTICE_CONNECTOR)} `;
+    const wrapped = wrapLines(item.detail.split("\n"), Math.max(1, width - DETAIL_INDENT.length));
+    lines.push(
+      ...wrapped.map((row, i) => `${i === 0 ? lead : DETAIL_INDENT}${theme.harness(row)}`),
+    );
+  }
+  if (item.body) {
     // A note's body (a finished sub-agent's report): shown when expanded (Ctrl+O),
     // else only hinted at, so a resume stays compact.
     if (expanded) {
-      lines.push(...body.split("\n").map((l) => `  ${theme.harness(l)}`));
+      lines.push(...item.body.split("\n").map((l) => `  ${theme.harness(l)}`));
     } else {
       lines[lines.length - 1] += ` ${theme.subtle(EXPAND_HINT)}`;
     }
@@ -1394,25 +1469,14 @@ function noticeLines(
   return lines;
 }
 
-/** A harness line's glyph cell: the grey `◇`/`○`, or a warn's amber `▲`. */
-function headGlyph(mark: "info" | "warn" | "ring"): string {
-  const glyph = HARNESS_GLYPHS[mark];
-  return mark === "warn" ? theme.warn(glyph) : theme.harness(glyph);
-}
+/** The cells before a detail's text: two spaces, the connector, one space. */
+const DETAIL_INDENT = "    ";
 
 /** Logical (pre-wrap) lines for a single display item. */
-export function itemLines(item: DisplayItem, opts: RenderOptions): string[] {
-  return itemLinesAt(item, opts, true);
-}
-
-/**
- * `itemLines` with the harness glyph decided by the CALLER: a notice whose
- * neighbour is a harness line of its own level hangs two spaces instead of
- * opening with `◇` (`harness-group.showsGlyph`). The default `true` keeps
- * `itemLines` the item-in-isolation view (a renamed body row, a single notice).
- */
-export function itemLinesAt(item: DisplayItem, opts: RenderOptions, glyph: boolean): string[] {
+export function itemLines(item: ShownItem, opts: RenderOptions): string[] {
   switch (item.kind) {
+    case "group":
+      return groupLines(item, opts);
     case "user": {
       // A fired scheduled wake is a harness-grey timeline row, not a `>` row the
       // person typed (docs/feat/scheduled-fire-row.md) — the same rows live and
@@ -1457,14 +1521,7 @@ export function itemLinesAt(item: DisplayItem, opts: RenderOptions, glyph: boole
             item.body,
             opts.expandAll === true,
           )
-        : noticeLines(
-            item.text,
-            opts.expandAll === true,
-            item.hint,
-            item.body,
-            item.mark === "ring" ? "ring" : item.level === "warn" ? "warn" : "info",
-            glyph,
-          );
+        : noticeLines(item, opts.expandAll === true, Math.floor(opts.width ?? DEFAULT_WIDTH));
     case "command":
       // The `› /cmd` echo (docs/feat/remote-access-ra5.md OD2): a prompt row,
       // painted by the same `userLines`, and scrolled like one.
@@ -1477,13 +1534,13 @@ export function itemLinesAt(item: DisplayItem, opts: RenderOptions, glyph: boole
  * between two harness lines, which group into one block
  * (`harness-group.joinsPrevious`; docs/feat/harness-notices.md S2.5).
  */
-export function transcriptLines(items: readonly DisplayItem[], opts: RenderOptions): string[] {
+export function transcriptLines(items: readonly ShownItem[], opts: RenderOptions): string[] {
   const out: string[] = [];
   // The last item that DREW rows: an item with none is not a neighbour (it is
   // invisible), so grouping looks past it — and this stays one O(n) pass.
-  let prev: DisplayItem | undefined;
+  let prev: ShownItem | undefined;
   for (const item of items) {
-    const lines = itemLinesAt(item, opts, showsGlyph(prev, item));
+    const lines = itemLines(item, opts);
     if (lines.length === 0) {
       continue;
     }
@@ -1603,7 +1660,7 @@ interface RowCacheEntry {
   expanded?: readonly string[];
   command?: readonly string[];
 }
-const rowCache = new WeakMap<DisplayItem, RowCacheEntry>();
+const rowCache = new WeakMap<ShownItem, RowCacheEntry>();
 
 // --- links (docs/feat/tui-clickable-links.md) -------------------------------
 
@@ -1614,8 +1671,9 @@ const rowCache = new WeakMap<DisplayItem, RowCacheEntry>();
  */
 const linkCache = new WeakMap<readonly string[], readonly LinkSpan[]>();
 const NO_LINKS: readonly LinkSpan[] = [];
+const NO_URLS: ReadonlySet<string> = new Set();
 
-/** A derived array of equal cell geometry (blink, hang) has its source's links. */
+/** A derived array of equal cell geometry (blink) has its source's links. */
 function inheritLinks(from: readonly string[], to: readonly string[]): void {
   const links = linkCache.get(from);
   if (links) {
@@ -1684,36 +1742,8 @@ function offPhaseRows(rows: readonly string[]): readonly string[] {
   return swapped;
 }
 
-/**
- * The HANG variant of a harness line's wrapped rows: the head glyph cell (the
- * glyph plus its one space) becomes two spaces, so a run of same-level lines
- * reads as one block under a single `◇`. Memoised on the row array — which is
- * itself cached per item + width + slot — exactly like `offPhaseCache`, so
- * `itemRows`' cache key stays item identity while the glyph follows its
- * NEIGHBOUR (docs/feat/harness-notices.md S2.5, the failure mode "cache
- * staleness": the flag is computed per layout from `prev`, never stored on the
- * item).
- */
-const hangCache = new WeakMap<readonly string[], readonly string[]>();
-
-/** The same rows with the head glyph cell concealed (two spaces, same width). */
-function hangRows(rows: readonly string[], mark: "info" | "warn" | "ring"): readonly string[] {
-  const hit = hangCache.get(rows);
-  if (hit) {
-    return hit;
-  }
-  const [first = "", ...rest] = rows;
-  // The glyph is single-width and so is the cell it sits in (AGENTS §6: `◇` and
-  // `▲` measure 1), so this cannot re-flow a row: only the first cell's bytes
-  // change, and the swap is made after the wrap.
-  const swapped = [first.replace(`${headGlyph(mark)} `, "  "), ...rest];
-  inheritLinks(rows, swapped);
-  hangCache.set(rows, swapped);
-  return swapped;
-}
-
 /** This item's final wrapped rows, memoised on its identity + layout options. */
-function itemRows(item: DisplayItem, opts: RenderOptions): readonly string[] {
+function itemRows(item: ShownItem, opts: RenderOptions): readonly string[] {
   const width = Math.max(1, Math.floor(opts.width ?? DEFAULT_WIDTH));
   const expand = opts.expandAll;
   const threshold = opts.collapseThreshold ?? DEFAULT_THRESHOLD;
@@ -1750,7 +1780,7 @@ function itemRows(item: DisplayItem, opts: RenderOptions): readonly string[] {
     rowCache.set(item, entry);
   }
   const lines = itemLines(item, opts);
-  const allowed = linkableUrls(item, lines);
+  const allowed = item.kind === "group" ? NO_URLS : linkableUrls(item, lines);
   const rows = wrapLinkedLines(
     lines,
     width,
@@ -1769,11 +1799,16 @@ function itemRows(item: DisplayItem, opts: RenderOptions): readonly string[] {
  * as the very same array (the cache-hit identity the tests pin).
  */
 function withPhase(
-  item: DisplayItem,
+  item: ShownItem,
   rows: readonly string[],
   opts: RenderOptions,
 ): readonly string[] {
-  if (item.kind !== "tool" || item.status !== "running") {
+  // A group blinks while it shows a running CURRENT step (open, collapsed).
+  const blinks =
+    item.kind === "tool"
+      ? item.status === "running"
+      : item.kind === "group" && item.open && !item.expanded && item.current.status === "running";
+  if (!blinks) {
     return rows;
   }
   return blinkOn(opts.blinkPhase ?? 0) ? rows : offPhaseRows(rows);
@@ -1823,7 +1858,7 @@ export interface TranscriptLayout {
 }
 
 export function layoutTranscript(
-  items: readonly DisplayItem[],
+  items: readonly ShownItem[],
   opts: RenderOptions,
 ): TranscriptLayout {
   const laid: LaidItem[] = [];
@@ -1831,10 +1866,9 @@ export function layoutTranscript(
   // The last item that DREW rows — the same neighbour rule `transcriptLines`
   // uses (`harness-group.ts`), because the two must agree row for row (a parity
   // test pins it): the scroll/selection maths reads THIS layout.
-  let prev: DisplayItem | undefined;
+  let prev: ShownItem | undefined;
   for (const item of items) {
-    const own = itemRows(item, opts);
-    const rows = showsGlyph(prev, item) || !isHarness(item) ? own : hangRows(own, harnessKey(item));
+    const rows = itemRows(item, opts);
     if (rows.length === 0) {
       continue;
     }
@@ -1845,9 +1879,14 @@ export function layoutTranscript(
     laid.push({
       rows,
       start: cursor,
-      id: item.kind === "tool" ? item.id : "",
+      id: item.kind === "tool" || item.kind === "group" ? item.id : "",
       gap,
-      toggleRows: item.kind === "tool" ? toggleRowsOf(item, opts) : 1,
+      toggleRows:
+        item.kind === "tool"
+          ? toggleRowsOf(item, opts)
+          : item.kind === "group" && item.open && !item.expanded
+            ? toggleRowsOf(item.current, collapsedOpts(opts))
+            : 1,
       links: linkCache.get(rows) ?? NO_LINKS,
     });
     cursor += rows.length;
@@ -1893,7 +1932,7 @@ export function sliceLaid(laid: readonly LaidItem[], start: number, end: number)
  * re-wrap never blocks a frame; once warm, the committing render is all hits.
  */
 export function warmRowsChunk(
-  items: readonly DisplayItem[],
+  items: readonly ShownItem[],
   opts: RenderOptions,
   from: number,
   budgetMs: number,

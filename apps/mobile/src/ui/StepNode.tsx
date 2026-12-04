@@ -406,6 +406,11 @@ export interface StepNodeProps {
   readonly reduceMotion: boolean;
   readonly name: ToolNameParts;
   readonly nameItalic?: boolean;
+  /**
+   * Dim text AFTER the name, one line, cut to the room left (a job row's intent,
+   * docs/feat/job-rows-s3.md D11). Absent or `""`: nothing to say.
+   */
+  readonly note?: string;
   readonly subtitle: string;
   /** Sans italic (a thought's first line) instead of mono (a command). */
   readonly subtitleItalic?: boolean;
@@ -448,6 +453,7 @@ export function StepNode({
   reduceMotion,
   name,
   nameItalic,
+  note,
   subtitle,
   subtitleItalic,
   subline,
@@ -532,7 +538,9 @@ export function StepNode({
                 style={[
                   typography.step,
                   styles.name,
-                  subtitle === "" ? styles.nameWide : undefined,
+                  subtitle === "" && (note === undefined || note === "")
+                    ? styles.nameWide
+                    : undefined,
                   // `sec`, not `label` (docs/fix/mobile-transcript-type.md owner
                   // decision 3): a step row steps back behind the prose by size and
                   // lightness, never by hue alone (the owner is colour-blind).
@@ -544,6 +552,18 @@ export function StepNode({
                   <Text style={[styles.server, { color: palette.sec }]}>{`${name.server} · `}</Text>
                 )}
                 {name.tool}
+              </Text>
+            )}
+            {note === undefined || note === "" ? null : (
+              // The job row's intent, after the name, `sec` like everything on
+              // this line (docs/feat/job-rows-s3.md D11).
+              <Text
+                testID={labelTestID === undefined ? undefined : `${labelTestID}-note`}
+                numberOfLines={1}
+                maxFontSizeMultiplier={DENSE_FONT_SCALE}
+                style={[typography.step, styles.note, { color: palette.sec }]}
+              >
+                {note}
               </Text>
             )}
             <Text
@@ -832,6 +852,8 @@ const styles = StyleSheet.create({
   name: { flexShrink: 0, maxWidth: "45%" },
   // No subtitle beside it (a sentence): the name may take the whole line.
   nameWide: { flexShrink: 1, maxWidth: "100%" },
+  // The job row's intent: whatever room the name and the trailing leave.
+  note: { flexShrink: 1 },
   server: { fontWeight: "400" },
   italic: { fontStyle: "italic" },
   subtitle: { flex: 1 },

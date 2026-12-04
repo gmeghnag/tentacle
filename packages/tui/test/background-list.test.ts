@@ -42,6 +42,7 @@ const view = (opts: Partial<Parameters<typeof backgroundListView>[0]> = {}) =>
     focus: { kind: "input" },
     width: 100,
     now: 72_000,
+    mainModel: "main-model",
     ...opts,
   });
 
@@ -55,7 +56,7 @@ describe("T-L1: the width tiers, cells-cut, one line per row", () => {
     expect(first).toBeDefined();
     const line = rowText(first ?? { segments: [] });
     expect(line).toContain("●");
-    expect(line).toContain("sa-1");
+    expect(line).toContain("agent #1");
     expect(line).toContain("explore");
     expect(line).toContain("19 tools · 12k · 1m 12s");
     // The selection grammar: a `›` marker, the rest of the dock's rows unmarked.
@@ -131,7 +132,7 @@ describe("T-L1b: the compact column grammar (owner's UI revision)", () => {
     // before its meta), so both figures start in the same cell.
     expect(a.indexOf("19 tools")).toBe(b.indexOf("19 tools"));
     // …and that cell is nowhere near 190 (the old dock put it at ~150-186).
-    expect(a.indexOf("19 tools")).toBeLessThan(60);
+    expect(a.indexOf("19 tools")).toBeLessThan(70);
   });
   test("the type column exists only when SOME row is not `general`", () => {
     const allGeneral = view({
@@ -181,8 +182,8 @@ describe("T-L1b: the compact column grammar (owner's UI revision)", () => {
     const elided = line.slice(at);
     const shown = elided.slice(0, elided.indexOf("…") + 1);
     expect(cellWidth(shown)).toBe(TITLE_MAX_COLS);
-    // 3 cells, then the meta (the mockups' grammar: never padded to the edge).
-    expect(line).toContain(`${shown}   19 tools`);
+    // 3 cells, then the model cell (D3: every agent row has one), then the meta.
+    expect(line).toContain(`${shown}   main-model   19 tools`);
   });
 });
 
@@ -313,6 +314,23 @@ describe("T-L3: the asking row, and the header hints per focus", () => {
     expect(rowText(v.rows[1] ?? { segments: [] })).toContain("npm run watch");
   });
 
+  test("a job's row paints its NAME, else `job #N`, and keeps the id as its key (D10)", () => {
+    const v = view({
+      rows: [row(1)],
+      jobs: [
+        { id: "bg-2", command: "sleep 20", name: "nap", startedAt: 0 },
+        { id: "bg-3", command: "npm run watch", startedAt: 0 },
+      ],
+      width: 100,
+    });
+    expect(v.rows.map((r) => r.id)).toEqual(["sa-1", "bg-2", "bg-3"]);
+    const texts = v.rows.map((r) => rowText(r));
+    expect(texts[1]).toContain("◆ nap ");
+    expect(texts[2]).toContain("◆ job #3 ");
+    expect(texts[1]).not.toContain("bg-2");
+    expect(texts[2]).not.toContain("bg-3");
+  });
+
   test("the hints, per focus and width", () => {
     const idle = view({ rows: [row(1)], width: 100 });
     expect(idle.label).toBe("background");
@@ -333,7 +351,7 @@ describe("T-L3: the asking row, and the header hints per focus", () => {
     });
     expect(armed.hint).toBe("ctrl+x stop · any other key cancels");
     expect(armed.rows[0]?.armed).toBe(true);
-    expect(armed.rows[0]?.meta).toBe("stop sa-1? ctrl+x");
+    expect(armed.rows[0]?.meta).toBe("stop agent #1? ctrl+x");
     // TYPING with the dropdown pinned (docs/fix/dock-list-type-through.md): the
     // rule offers only the two keys that still concern the dock — never `enter
     // open`, which now sends. The row stays SELECTED (↓ comes back to it) but the
@@ -371,7 +389,7 @@ describe("T-L4: the drawer", () => {
       width: 100,
       now: 72_000,
     });
-    expect(d.head.map((s) => s.text).join("")).toContain("sa-1");
+    expect(d.head.map((s) => s.text).join("")).toContain("agent #1");
     expect(d.head.map((s) => s.text).join("")).toContain("explore");
     expect(d.head.map((s) => s.text).join("")).toContain("find callers of parseConfig");
     expect(d.meta).toBe("running · 19 tools · 12k · 1m 12s");
@@ -433,9 +451,12 @@ describe("T-L4: the drawer", () => {
   });
 
   test("the head carries the child's MODEL only when it differs (the mockup's grammar)", () => {
-    // `─ sa-2 · Bruno: … · qwen3-8 ─── running · … ─`; a child on the main model
-    // shows no model at all (the owner: "only when it differs"), and the generic
-    // `general` type is left out of the head too (the old `· general ·` is gone).
+    // The head paints the child's LABEL (its slug, else `agent #N`): never the
+    // internal `sa-N` (owner amendment 4).
+    // `─ agent #2 · Bruno: … · qwen3-8 ─── running · … ─`; a child on the main model
+    // shows no model in the HEAD at all (the owner: "only when it differs"; the
+    // dropdown's rows carry it, D1), and the generic `general` type is left out of
+    // the head too (the old `· general ·` is gone).
     const differs = drawerView({
       row: row(2, { agentType: "general", description: "Bruno: turni pari", model: "qwen3-8" }),
       sent: [],
@@ -444,7 +465,7 @@ describe("T-L4: the drawer", () => {
       now: 72_000,
     });
     const head = differs.head.map((s) => s.text).join("");
-    expect(head).toContain("sa-2 · Bruno: turni pari · qwen3-8 ");
+    expect(head).toContain("agent #2 · Bruno: turni pari · qwen3-8 ");
     expect(head).not.toContain("general");
     const same = drawerView({
       row: row(1, { agentType: "general", description: "Ada: turni dispari" }),
@@ -453,7 +474,7 @@ describe("T-L4: the drawer", () => {
       width: 100,
       now: 72_000,
     });
-    expect(same.head.map((s) => s.text).join("")).toContain("sa-1 · Ada: turni dispari ");
+    expect(same.head.map((s) => s.text).join("")).toContain("agent #1 · Ada: turni dispari ");
     // A real type still tells the children apart.
     const explore = drawerView({
       row: row(1, { agentType: "explore", description: "find callers" }),
@@ -462,7 +483,7 @@ describe("T-L4: the drawer", () => {
       width: 100,
       now: 72_000,
     });
-    expect(explore.head.map((s) => s.text).join("")).toContain("sa-1 · explore · find callers");
+    expect(explore.head.map((s) => s.text).join("")).toContain("agent #1 · explore · find callers");
     // Still exactly one row of `width` cells, the model included.
     for (const d of [differs, same, explore]) {
       expect(cellWidth(d.head.map((s) => s.text).join(""))).toBe(100);
@@ -527,15 +548,15 @@ describe("T-L5: the dock's height, counted into the viewport (Review H3)", () =>
 });
 
 describe("the input title and the list's visibility", () => {
-  test("`inputTitle`: none while the dock is on the input, `→ sa-N · <type|finished>` when open", () => {
+  test("`inputTitle`: none while the dock is on the input, `→ <label> · <type|finished>` when open", () => {
     expect(inputTitle({ kind: "input" })).toBeNull();
     expect(inputTitle({ kind: "list", selected: "sa-1", armed: false, typing: false })).toBeNull();
     expect(
       inputTitle({ kind: "open", id: "sa-1", ended: null, frozen: null }, { sub: "explore" }),
-    ).toEqual({ target: "→ sa-1", sub: "explore" });
+    ).toEqual({ target: "→ agent #1", sub: "explore" });
     expect(
       inputTitle({ kind: "open", id: "sa-1", ended: { kind: "finished" }, frozen: null }),
-    ).toEqual({ target: "→ sa-1", sub: "finished" });
+    ).toEqual({ target: "→ agent #1", sub: "finished" });
   });
 
   test("`listVisible`: one row is enough; no rows and no jobs is nothing", () => {
@@ -556,7 +577,7 @@ describe("the input title and the list's visibility", () => {
 describe("a shell job's drawer (docs/feat/shell-jobs-panel.md)", () => {
   const job = { id: "bg-3", command: "watch: grep -c '### Turno' conversazione.md", startedAt: 0 };
 
-  test("the head: the wire's id, the cut command, the live clock", () => {
+  test("the head: the job's label, the cut command, the live clock", () => {
     const v = jobDrawerView({
       row: job,
       output: ["one"],
@@ -565,8 +586,8 @@ describe("a shell job's drawer (docs/feat/shell-jobs-panel.md)", () => {
       now: 250_000,
     });
     const head = rowText({ segments: v.head });
-    // Owner Q5 (b): `bg-3`, never an `sh-3` alias.
-    expect(head.startsWith("─ bg-3 · ")).toBe(true);
+    // Owner Q5 (b), amended by job-rows-s3 D10: `job #3`, never the wire's `bg-3`.
+    expect(head.startsWith("─ job #3 · ")).toBe(true);
     expect(head).toContain("watch: grep -c");
     expect(head).toContain("running · 4m 10s");
     expect(v.meta).toBe("running · 4m 10s");
@@ -577,7 +598,8 @@ describe("a shell job's drawer (docs/feat/shell-jobs-panel.md)", () => {
   test("at 80 columns it still fits the terminal", () => {
     const v = jobDrawerView({ row: job, output: [], outcome: null, width: 80, now: 0 });
     expect(cellWidth(rowText({ segments: v.head }))).toBe(80);
-    expect(rowText({ segments: v.head })).toContain("bg-3");
+    expect(rowText({ segments: v.head })).toContain("job #3");
+    expect(rowText({ segments: v.head })).not.toContain("bg-3");
   });
 
   test("the outcome replaces the clock, with the total run time (owner B)", () => {
@@ -715,7 +737,7 @@ describe("a shell job's drawer (docs/feat/shell-jobs-panel.md)", () => {
     ).toBeNull();
     // A child's is unchanged.
     expect(inputTitle({ kind: "open", id: "sa-1", ended: null, frozen: null })?.target).toBe(
-      "→ sa-1",
+      "→ agent #1",
     );
   });
 

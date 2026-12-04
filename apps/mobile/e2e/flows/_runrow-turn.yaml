@@ -51,6 +51,9 @@ appId: so.tentacle.app
     visible:
       id: "turn-idle"
     timeout: 40000
+# The two shell calls are one closed group (docs/feat/tool-group.md): open it.
+- tapOn:
+    id: "group-group:.*"
 # The tap detail: the command and the output — never the folded thought.
 - tapOn:
     id: "tool-mocked-.*-ok"
@@ -83,7 +86,7 @@ appId: so.tentacle.app
       id: "tool-mocked-.*-output"
     timeout: 5000
 - assertVisible:
-    text: ".*exit 125.*"
+    text: ".*exit code 125.*"
 - runFlow:
     file: _shot.yaml
     env:

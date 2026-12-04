@@ -89,11 +89,14 @@ describe("S0 command smoke: every built-in command answers", () => {
       "/rename",
       "/sessions",
       "/close",
+      "/exit",
       "/model",
       "/move",
       "/remote-control",
+      "/detach",
       "/pair",
       "/retry",
+      "/attachment",
       "/attach",
       "/copy",
       "/save",
@@ -110,7 +113,7 @@ describe("S0 command smoke: every built-in command answers", () => {
       "/workflow",
       "/agents",
       "/settings",
-      "/exit",
+      "/quit",
     ]);
   });
 
@@ -121,6 +124,21 @@ describe("S0 command smoke: every built-in command answers", () => {
     // it can show, and `/browser` is the newest built-in (the first ones scroll out).
     expect(t.frame()).toContain("/browser");
     expect(t.frame()).toContain("/tokens");
+    t.app.unmount();
+  });
+
+  test("/detach answers its own line, and its usage", async () => {
+    // The MODE comes from the CLI's feed (`DetachFeed`), which this harness does
+    // not pass: `/detach` must still be reachable and answer its one line rather
+    // than be ignored.
+    const t = await mount(fake());
+    await t.line("/detach");
+    expect(t.frame()).toContain(
+      "tentacle\nm · /tmp/work\n/help for commands\n\n❯ /detach\n\n○ Detaching isn't available in this session\n\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
+    );
+    // The grammar too: a line it cannot read is the usage (D1), never a no-op.
+    await t.line("/detach nope");
+    expect(t.frame()).toContain("Usage: /detach · /detach cancel");
     t.app.unmount();
   });
 
@@ -151,7 +169,7 @@ describe("S0 command smoke: every built-in command answers", () => {
   test("/agents with nothing running says so; with a child it focuses the dock", async () => {
     const a = await mount(fake());
     await a.line("/agents");
-    expect(a.frame()).toContain("Nothing is running in the background.");
+    expect(a.frame()).toContain("Nothing is running in the background");
     a.app.unmount();
     const b = await mount(fake({ agents: [BACKGROUND_ROW.sa1] }));
     await b.line("/agents");
@@ -170,18 +188,20 @@ describe("S0 command smoke: every built-in command answers", () => {
       },
     });
     await t.line("/copy");
-    expect(t.frame()).toContain("No assistant reply to copy.");
+    expect(t.frame()).toContain("No assistant reply to copy yet");
     expect(copied).toEqual([]);
     await t.line("hello");
     await t.line("/copy");
     expect(copied).toEqual(["reply to hello"]);
-    expect(t.frame()).toContain("Copied last reply to the clipboard.");
+    // D14: success is the status bar's line, never a transcript notice.
+    expect(t.frame()).toContain("Copied · 14 chars");
+    expect(t.frame()).not.toContain("Copied last reply");
     t.app.unmount();
 
     const u = await mount(fake(), { clipboard: () => Promise.reject(new Error("no")) });
     await u.line("hello");
     await u.line("/copy");
-    expect(u.frame()).toContain("Clipboard unavailable.");
+    expect(u.frame()).toContain("Couldn't copy");
     u.app.unmount();
   });
 
@@ -189,7 +209,7 @@ describe("S0 command smoke: every built-in command answers", () => {
     const f = fake();
     const t = await mount(f);
     await t.line("/retry");
-    expect(t.frame()).toContain("Nothing to retry yet.");
+    expect(t.frame()).toContain("Nothing to retry yet");
     await t.line("hello");
     await t.line("/retry");
     expect(f.prompts).toEqual(["hello", "hello"]);
@@ -214,15 +234,19 @@ describe("S0 command smoke: every built-in command answers", () => {
   test("the runtime-dependent commands say when they are unavailable", async () => {
     const t = await mount(fake());
     await t.line("/sessions");
-    expect(t.frame()).toContain("Sessions aren't available on this runtime.");
+    expect(t.frame()).toContain(
+      "tentacle\nm · /tmp/work\n/help for commands\n\n❯ /sessions\n\n○ Sessions isn't available in this session\n\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
+    );
     await t.line("/compact");
-    expect(t.frame()).toContain("Compaction isn't available for this session.");
+    expect(t.frame()).toContain(
+      "tentacle\nm · /tmp/work\n/help for commands\n\n❯ /sessions\n\n○ Sessions isn't available in this session\n\n❯ /compact\n\n○ Compaction isn't available in this session\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
+    );
     await t.line("/rename x");
-    expect(t.frame()).toContain("Renaming isn't available on this runtime.");
+    expect(t.frame()).toContain("Renaming this session isn't available in this session");
     await t.line("/mcp");
-    expect(t.frame()).toContain("MCP status isn't available on this runtime.");
+    expect(t.frame()).toContain("MCP status isn't available in this session");
     await t.line("/tools");
-    expect(t.frame()).toContain("The tool list isn't available on this runtime.");
+    expect(t.frame()).toContain("The tool list isn't available in this session");
     t.app.unmount();
   });
 
@@ -258,11 +282,12 @@ describe("S0 command smoke: every built-in command answers", () => {
     s.app.unmount();
   });
 
-  test("/close ends the session", async () => {
+  test("/close no longer ends anything: it answers with one line (session-verbs D3)", async () => {
     const f = fake();
     const t = await mount(f);
     await t.line("/close");
-    expect(f.closes()).toBe(1);
+    expect(f.closes()).toBe(0);
+    expect(t.frame()).toContain("/close is now /quit");
     t.app.unmount();
   });
 
@@ -276,7 +301,9 @@ describe("S0 command smoke: every built-in command answers", () => {
   test("an unknown command points at /help", async () => {
     const t = await mount(fake());
     await t.line("/nope");
-    expect(t.frame()).toContain("Unknown command: /nope. Try /help.");
+    expect(t.frame()).toContain(
+      "tentacle\nm · /tmp/work\n/help for commands\n\n❯ /nope\n\n○ Unknown command /nope\n  ⎿ try /help\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
+    );
     t.app.unmount();
   });
 
@@ -335,18 +362,27 @@ describe("S0 command smoke: every built-in command answers", () => {
     t.app.unmount();
   });
 
-  test("/attach with no path shows its usage line; it is not a prompt", async () => {
+  test("/attachment with no path shows its usage line; it is not a prompt", async () => {
     const f = fake();
     const t = await mount(f);
-    await t.line("/attach");
-    expect(t.frame()).toContain("Usage: /attach <path>");
+    await t.line("/attachment");
+    expect(t.frame()).toContain("Usage: /attachment <path>");
+    expect(f.prompts).toEqual([]);
+    t.app.unmount();
+  });
+
+  test("/attach answers that it is now /attachment, and attaches nothing", async () => {
+    const f = fake();
+    const t = await mount(f);
+    await t.line("/attach /tmp/a.png");
+    expect(t.frame()).toContain("/attach is now /attachment");
     expect(f.prompts).toEqual([]);
     t.app.unmount();
   });
 
   test("/exit (the alias of /quit) asks first with a background child", async () => {
     const t = await mount(fake({ agents: [BACKGROUND_ROW.sa1] }));
-    await t.line("/exit");
+    await t.line("/quit");
     expect(t.frame()).toContain("(y/N)");
     t.app.unmount();
   });
@@ -365,7 +401,7 @@ describe("S0 command smoke: every built-in command answers", () => {
         },
       },
     });
-    await t.line("/exit");
+    await t.line("/quit");
     await delay(60);
     expect(log).toEqual(["unmounted"]);
     expect(f.closes()).toBe(0);
@@ -386,11 +422,9 @@ const MID_TURN_REFUSED = SLASH_COMMANDS.map((c) => c.name).filter(isSessionMutat
 const EXEMPT_MID_TURN = ["/clear"];
 
 describe("S0 command smoke: the session-mutating commands are refused mid-turn", () => {
-  test("the derived mid-turn set is exactly these two (a new member is a decision, not a silent gap)", () => {
-    expect(MID_TURN_REFUSED.filter((c) => !EXEMPT_MID_TURN.includes(c))).toEqual([
-      "/close",
-      "/retry",
-    ]);
+  test("the derived mid-turn set is exactly these (a new member is a decision, not a silent gap)", () => {
+    // `/close` left the set when it stopped closing anything (session-verbs D3).
+    expect(MID_TURN_REFUSED.filter((c) => !EXEMPT_MID_TURN.includes(c))).toEqual(["/retry"]);
     expect(MID_TURN_REFUSED).toContain("/clear");
   });
 
@@ -401,7 +435,7 @@ describe("S0 command smoke: the session-mutating commands are refused mid-turn",
       await t.line("hang");
       await t.line(cmd);
       expect(t.frame()).toContain(
-        `Can't run ${cmd} while a turn is running — stop it first (esc).`,
+        `Can't run ${cmd} while a turn is running\n  ⎿ stop it first (esc)`,
       );
       expect(f.prompts).toEqual(["hang"]);
       expect(f.closes()).toBe(0);
@@ -439,7 +473,7 @@ describe("S0 command smoke: the session-mutating commands are refused mid-turn",
     const t = await mount(f);
     await t.line("hang");
     await t.line("/compact");
-    expect(t.frame()).toContain("Can't compact while a turn is running.");
+    expect(t.frame()).toContain("Can't compact while a turn is running");
     expect(compacted).toEqual([]);
     t.app.unmount();
   });
@@ -471,7 +505,7 @@ describe("S0 command smoke: /clear is refused while the session is held", () => 
     await t.line("hello");
     await t.line("/compact");
     await t.line("/clear");
-    expect(t.frame()).toContain("Can't clear while a compaction is running.");
+    expect(t.frame()).toContain("Can't clear while a compaction is running");
     expect(cleared).toEqual([]);
     t.app.unmount();
   });
@@ -493,7 +527,7 @@ describe("S0 command smoke: /clear is refused while the session is held", () => 
     await t.line("/clear");
     expect(cleared).toEqual(["clear"]);
     await t.line("/clear");
-    expect(t.frame()).toContain("A /clear is already running.");
+    expect(t.frame()).toContain("A /clear is already running");
     expect(cleared).toEqual(["clear"]);
     t.app.unmount();
   });

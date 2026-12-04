@@ -165,7 +165,7 @@ describe("foreign turns in the TUI", () => {
     f.push({ type: "user_message", text: "theirs" }, { type: "text", delta: "streamed by them" });
     await delay(60);
     const frame = app.lastFrame() ?? "";
-    expect(frame).toContain("› theirs");
+    expect(frame).toContain("❯ theirs");
     expect(frame).toContain("streamed by them");
     expect(frame).toContain("Working…");
     f.push({ type: "turn_end", reason: "end_turn" });
@@ -276,12 +276,12 @@ describe("foreign turns in the TUI", () => {
     await type(app.stdin, "mine-lost");
     await delay(60);
     const frame = app.lastFrame() ?? "";
-    expect(frame).not.toContain("› mine-lost");
+    expect(frame.split(/\n─{4,}/)[0]).not.toContain("❯ mine-lost"); // transcript part: not a bubble
     expect(frame).toContain("❯ mine-lost");
-    expect(frame).toContain("another device started a turn");
-    expect(frame).toContain("› theirs");
+    expect(frame).toContain("Another device started a turn");
+    expect(frame).toContain("❯ theirs");
     expect(frame).toContain("their answer");
-    expect(frame.indexOf("another device started a turn")).toBeLessThan(frame.indexOf("› theirs"));
+    expect(frame.indexOf("Another device started a turn")).toBeLessThan(frame.indexOf("❯ theirs"));
     f.push({ type: "turn_end", reason: "end_turn" });
     f.end();
     app.unmount();
@@ -297,7 +297,7 @@ describe("foreign turns in the TUI", () => {
     s.raise(f.activity);
     f.push({ type: "user_message", text: "theirs" });
     await delay(40);
-    await type(app.stdin, "/exit");
+    await type(app.stdin, "/quit");
     await delay(40);
     expect(s.log.cancels).toEqual([]);
     expect(log).toEqual(["unmounted"]);
@@ -374,10 +374,14 @@ describe("foreign turns in the TUI", () => {
     const app = await mount(s.ctrl);
     s.raise({ kind: "closed", reason: "closed" });
     await delay(30);
-    expect(app.lastFrame() ?? "").toContain("this session was closed on another device");
+    expect(app.lastFrame() ?? "").toContain(
+      "tentacle\nm · /tmp/work\n/help for commands\n\n○ Warning · Closed on another device · your next message starts a new session\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
+    );
     s.raise({ kind: "closed", reason: "deleted" });
     await delay(30);
-    expect(app.lastFrame() ?? "").toContain("this session was deleted on another device");
+    expect(app.lastFrame() ?? "").toContain(
+      "tentacle\nm · /tmp/work\n/help for commands\n\n○ Warning · Closed on another device · your next message starts a new session\n○ Warning · Deleted on another device · your next message starts a new session\n\n\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
+    );
     app.unmount();
   });
 
@@ -399,7 +403,7 @@ describe("foreign turns in the TUI", () => {
     settle(rpcError(-32010, "compaction cancelled"));
     await delay(60);
     const frame = app.lastFrame() ?? "";
-    expect(frame).toContain("› their now");
+    expect(frame).toContain("❯ their now");
     expect(frame).toContain("❯ row A");
     expect(s.log.sends).toEqual([]); // the rows were never sent by themselves
     app.unmount();
@@ -433,7 +437,7 @@ describe("foreign turns in the TUI", () => {
     });
     await delay(30);
     let frame = app.lastFrame() ?? "";
-    expect(frame).toContain("› hello");
+    expect(frame).toContain("❯ hello");
     expect(rules(frame)).toBe(1);
     expect(frame).not.toContain("compacted on another device");
     await type(app.stdin, "/compact");
@@ -447,7 +451,7 @@ describe("foreign turns in the TUI", () => {
     // Ours, then theirs: exactly one each — a leaked own-compaction count would
     // swallow theirs (the notice this test was written for), not add one.
     expect(rules(frame)).toBe(2);
-    expect(frame).toContain("› hello");
+    expect(frame).toContain("❯ hello");
     s.raise({
       kind: "history",
       messages: [{ role: "user", content: "the daemon's" }],
@@ -455,8 +459,8 @@ describe("foreign turns in the TUI", () => {
     });
     await delay(30);
     frame = app.lastFrame() ?? "";
-    expect(frame).toContain("› the daemon's");
-    expect(frame).not.toContain("› hello");
+    expect(frame).toContain("❯ the daemon's");
+    expect(frame.split(/\n─{4,}/)[0]).not.toContain("❯ hello");
     expect(rules(frame)).toBe(0);
     app.unmount();
   });
@@ -465,7 +469,9 @@ describe("foreign turns in the TUI", () => {
     const s = sharedSession({ open: () => Promise.reject(new Error("session is archived")) });
     const app = await mount(s.ctrl);
     expect(s.log.order).toEqual(["watch", "open"]);
-    expect(app.lastFrame() ?? "").toContain("could not open the session: session is archived");
+    expect(app.lastFrame() ?? "").toContain(
+      "tentacle\nm · /tmp/work\n/help for commands\n\n○ Warning · Couldn't open the session\n  ⎿ session is archived\n\n\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
+    );
     app.unmount();
   });
 });
@@ -526,7 +532,7 @@ describe("a context reset in the TUI", () => {
     expect(
       inOrder(
         frame,
-        "› theirs",
+        "❯ theirs",
         "before the reset",
         "── ↻ context reset by the model ──",
         "restart prompt",
@@ -549,7 +555,7 @@ describe("a context reset in the TUI", () => {
     expect(
       inOrder(
         frame,
-        "› hello",
+        "❯ hello",
         "reply to hello",
         "↻ context reset by the model",
         "continue with step 3",

@@ -61,7 +61,10 @@ func serve(unisolated: Bool, arguments: [String]) -> Never {
     }
     // A killed wrapper must not leave a child holding a screen-capture grant.
     exitWhenParentDies()
-    let control = DesktopControl(latch: ActionLatch()) { event in
+    let control = DesktopControl(
+        latch: ActionLatch(),
+        group: IndicatorGroup(locks: FlockLocks())
+    ) { event in
         writer.write(event)
     }
     let indicator = StatusIndicator(control: control)
@@ -320,7 +323,7 @@ func armResult(
         kind: kind,
         expiresAt: control.latch.now + Double(expiresInMs) / 1000
     )
-    switch armOutcome(candidate, control: control) {
+    switch await armOutcome(candidate, control: control) {
     case let .refused(code, message):
         throw HelperError(code: code, message: message)
     case .armed:

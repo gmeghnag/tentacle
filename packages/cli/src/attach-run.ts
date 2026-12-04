@@ -17,7 +17,7 @@
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { SessionRecord } from "@tentacle/agent";
-import { PermissionBroker } from "@tentacle/core";
+import { PermissionBroker, info, warning } from "@tentacle/core";
 import type { RunQuit } from "@tentacle/tui";
 import type { AttachPlan, QuitPlan } from "./attach-plan.ts";
 import { quitPlan } from "./attach-plan.ts";
@@ -271,8 +271,13 @@ export interface Joined {
   readonly permissions: PermissionBroker;
   /** The live session was opened; false: the seeded path (`--resume`-like). */
   readonly attached: boolean;
-  /** The quit, after Ink unmounted. `inkRan` false: `startTui` threw, nothing ends. */
-  finish(inkRan: boolean): Promise<void>;
+  /** The quit, after Ink unmounted. `inkRan` false: `startTui` threw, nothing ends.
+   * `detached` (docs/feat/tui-detach.md D4): the person asked to LEAVE — the run
+   * goes on, so this is branch 1 (disarm, release, leave) plus the record's
+   * `idle`. Never a delete: an `--rm` run refuses `/detach` before this. */
+  finish(inkRan: boolean, detached?: boolean): Promise<void>;
+  /** The run's `--rm` (the plan's): what `/detach` may not do (D5). */
+  readonly rm: boolean;
   /** The TUI's `runQuit`: what its `/quit` chose, what happened (docs/fix/detach-live.md A2). */
   readonly runQuit: RunQuit;
   /** The TUI's `createSession`: the runtime's, its presence moved to each new session (`/clear`). */
@@ -446,7 +451,10 @@ export async function joinRun(deps: JoinDeps): Promise<JoinResult> {
   if (!attached && seeded.resume === null) {
     // The seeded path (the runtime was built with the run's uid and record).
     sessions.notices.notify(
-      `The ${noun} no longer has session ${untrustedText(plan.sessionId)}, and this laptop has no copy of it: it starts empty.`,
+      warning(
+        `That session is gone from the ${noun}`,
+        `this laptop has no copy of ${untrustedText(plan.sessionId)} · it starts empty`,
+      ),
     );
   }
   // 9. The run's record: what it IS. Any TUI that finds no TUI record writes one.
@@ -480,7 +488,7 @@ export async function joinRun(deps: JoinDeps): Promise<JoinResult> {
   };
   if ((deps.owner.kind !== "tui" || deps.owner.state !== "attached") && !writeRecord("attached")) {
     sessions.notices.notify(
-      "⚠ The run's state file could not be written; `tentacle ps` may show it wrong.",
+      warning("Couldn't write the run's state file", "tentacle ps may show it wrong"),
     );
   }
   const others = (): number => attachers(dir, deps.procOf).filter((a) => a.pid !== pid).length;
@@ -497,7 +505,7 @@ export async function joinRun(deps: JoinDeps): Promise<JoinResult> {
       );
   if (plan.rm) {
     sessions.notices.notify(
-      `Quitting removes the ${noun} if no other session is in use, a running turn stops.`,
+      info(`Quitting deletes this ${noun} unless another session uses it`, "a running turn stops"),
     );
   }
   // The session's auto-accept, shared by its TUIs, laptop-side (B3): its file
@@ -507,11 +515,9 @@ export async function joinRun(deps: JoinDeps): Promise<JoinResult> {
     dir,
     sessionId: plan.sessionId,
     fallback: deps.owner.autoAccept,
-    onWriteError: (text) => sessions.notices.notify(text),
+    onWriteError: (notice) => sessions.notices.notify(notice),
   });
-  if (autoAccept.current()) {
-    sessions.notices.notify("auto-accept on", "(Shift+Tab to turn it off)");
-  }
+  // Auto-accept on at attach is not announced (D15): the footer shows it.
   // What the TUI's `/quit` chose and what happened to its session (A2): read
   // by `finish`; neither changes once it began.
   let finishing = false;
@@ -568,14 +574,19 @@ export async function joinRun(deps: JoinDeps): Promise<JoinResult> {
     }
   };
 
-  const finish = async (inkRan: boolean): Promise<void> => {
+  const finish = async (inkRan: boolean, detached = false): Promise<void> => {
     finishing = true;
     autoAccept.stop();
-    if (!inkRan) {
-      // 1. The user quit nothing: the session stays, nothing ends.
+    if (!inkRan || detached) {
+      // 1. The user quit nothing (or asked to DETACH): the session stays, nothing
+      // ends. A detach leaves this terminal only, so the record is read after its
+      // presence went (`lastOut`) — the last one out writes `idle`.
       disarm();
       await runtime.release();
       leave();
+      if (detached) {
+        lastOut();
+      }
       return;
     }
     if (closedElsewhere && !closeForAll) {
@@ -756,6 +767,7 @@ export async function joinRun(deps: JoinDeps): Promise<JoinResult> {
     createSession,
     autoAccept,
     wakePending,
+    rm: plan.rm,
   };
 }
 

@@ -48,6 +48,7 @@ import {
 } from "@tentacle/protocol";
 import { type ByteCarrier, type CarrierFrame, RpcPeer, carrierFrameOf } from "@tentacle/transport";
 import { noiseInitiator, systemRandom } from "@tentacle/transport/noise";
+import { bunPq } from "@tentacle/transport/pq-bun";
 import { relayIdOf } from "@tentacle/transport/relay-id";
 import { startRelay } from "../../../apps/relay/src/server.ts";
 import type { InterfaceEntry } from "../src/pair-addresses.ts";
@@ -59,7 +60,7 @@ import { daemonStoreDir } from "../src/serve.ts";
 const PROJECT_DIR = "/elsewhere/offline";
 const PROJECT_KEY = projectKey(PROJECT_DIR);
 const LAN: readonly InterfaceEntry[] = [
-  { address: "192.168.1.8", family: "IPv4", internal: false },
+  { address: "203.0.113.8", family: "IPv4", internal: false },
 ];
 const key32 = (fill: number): Uint8Array => new Uint8Array(32).fill(fill);
 
@@ -531,6 +532,7 @@ async function pairOverRelay(qr: string, deviceKey: Uint8Array): Promise<unknown
   const raw = await dialRelay(decodeURIComponent(address));
   try {
     const secure = await noiseInitiator(raw.channel, {
+      kem: bunPq,
       staticKey: deviceKey,
       remoteStatic,
       random: systemRandom,

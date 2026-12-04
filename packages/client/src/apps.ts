@@ -10,6 +10,9 @@
 import type { AppRow } from "@tentacle/protocol";
 import { sanitizeScheduleText as sanitize } from "./schedules.ts";
 
+/** What a leaving TUI waits for its apps to go offline (the protocol's bound). */
+export { APPS_EXIT_WAIT_MS } from "@tentacle/protocol";
+
 /** How many rows a client keeps (the host allows 5 live per computer). */
 export const MAX_APP_ROWS = 32;
 const LABEL_MAX = 200;
@@ -18,14 +21,21 @@ const ID_MAX = 64;
 
 /** Shown when the daemon cannot stop an app: it predates the method. */
 export const APPS_OLD_DAEMON = "this daemon cannot stop an app (older version)";
+export const APPS_OLD_DAEMON_REPUBLISH = "this daemon cannot publish an app again (older version)";
+export const APPS_OLD_DAEMON_SYNC = "this daemon cannot stop syncing an app (older version)";
 /** A client that must not act on an app at all (a pod, `run`/`attach`). */
 export const APPS_UNTRUSTED_DAEMON = "this client does not trust its daemon to publish apps";
 
-export type AppViewState = "up" | "renewing" | "down" | "removed" | "unknown";
+/** `offline`: its process left it; the owner can publish it again (or remove it). */
+export type AppViewState = "up" | "renewing" | "down" | "offline" | "removed" | "unknown";
 
 /** The wire's free string, narrowed: a newer daemon's word is `unknown`, never `up`. */
 export function appStateOf(state: string): AppViewState {
-  return state === "up" || state === "renewing" || state === "down" || state === "removed"
+  return state === "up" ||
+    state === "renewing" ||
+    state === "down" ||
+    state === "offline" ||
+    state === "removed"
     ? state
     : "unknown";
 }

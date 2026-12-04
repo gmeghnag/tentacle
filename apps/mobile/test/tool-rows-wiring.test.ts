@@ -22,12 +22,21 @@ const fnBody = (src: string, name: string): string => {
 describe("SessionScreen: one layout, the open state, the footer", () => {
   const src = read("screens", "SessionScreen.tsx");
 
-  test("the layout is memoised on the rows and the running flag", () => {
+  test("the layout is memoised on the rows, the running flag and the asked call", () => {
     // In the store (mobile-ui-fluidity-s4 decision 2): once per publish, behind
     // a one-entry memo on (rows, running). The shell computes none.
     const store = read("session-store.ts");
-    expect(store).toContain("const layout = stepLayout(rows, running, isBlockRow);");
-    expect(store).toContain("last.rows !== rows || last.running !== running");
+    // The job projection runs FIRST (job-rows-s3 D11): the layout is built from
+    // the PROJECTED rows — still once per publish, still one memo.
+    expect(store).toContain("const projected = projectJobRows(rows, ledger);");
+    // The call an ask is up for (docs/feat/mobile-tool-group-live.md D5) leaves
+    // the slot, so it is part of the memo key too.
+    expect(store).toContain(
+      "const layout = stepLayout(projected, running, isBlockRow, askedCallId ?? undefined);",
+    );
+    expect(store).toContain("last.rows !== rows ||");
+    expect(store).toContain("last.running !== running ||");
+    expect(store).toContain("last.askedCallId !== askedCallId");
     expect(src).toMatch(/useMemo\(\(\) => new Map\(rowsSlice\.cells\), \[rowsSlice\.cells\]\)/);
   });
 

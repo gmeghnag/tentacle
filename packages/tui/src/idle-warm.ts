@@ -13,7 +13,7 @@
  */
 import { type RenderOptions, warmRowsChunk } from "./render-lines.ts";
 import { CHUNK_BUDGET_MS, type ChunkTimers, runChunked } from "./run-chunked.ts";
-import type { DisplayItem } from "./state.ts";
+import type { ShownItem } from "./tool-group-items.ts";
 
 /**
  * Quiet time before a warm starts. Every transcript change (a stream flush, a
@@ -27,7 +27,8 @@ export const IDLE_WARM_DELAY_MS = 400;
 export const IDLE_WARM_CHUNK_MS = CHUNK_BUDGET_MS;
 
 export interface IdleWarmState {
-  readonly items: readonly DisplayItem[];
+  /** The items of the OTHER view (`opts` flipped): tool groups project per view. */
+  readonly items: readonly ShownItem[];
   /** The layout options currently shown (the warm fills the opposite view). */
   readonly opts: RenderOptions;
   /** A turn is streaming / running (also covers a permission prompt). */
@@ -42,7 +43,11 @@ export interface IdleWarmState {
  * differently (only `tool` items collapse, so without one the views are equal).
  */
 export function otherViewOpts(state: IdleWarmState): RenderOptions | null {
-  if (state.running || state.busy || !state.items.some((item) => item.kind === "tool")) {
+  if (
+    state.running ||
+    state.busy ||
+    !state.items.some((item) => item.kind === "tool" || item.kind === "group")
+  ) {
     return null;
   }
   return { ...state.opts, expandAll: !state.opts.expandAll };

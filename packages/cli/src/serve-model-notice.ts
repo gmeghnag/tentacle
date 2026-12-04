@@ -18,6 +18,8 @@ export interface ServeModelFacts {
   readonly model: string;
   readonly apiKey?: string;
   readonly apiKeyCommand?: string;
+  /** A new-shape file's providers: any one is a choice, not an oversight. */
+  readonly providers?: Readonly<Record<string, unknown>>;
 }
 
 /**
@@ -31,6 +33,9 @@ export interface ServeModelFacts {
  * at the fix "if turns fail" — it never claims every turn will fail.
  */
 export function serveModelNotice(config: ServeModelFacts): string | null {
+  if (Object.keys(config.providers ?? {}).length > 0) {
+    return null;
+  }
   if (config.apiKey !== undefined || config.apiKeyCommand !== undefined) {
     return null;
   }

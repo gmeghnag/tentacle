@@ -9,7 +9,7 @@
  * are the daemon's labels; the id is a daemon's claim, AGENTS §7), so each is
  * `oneLine`d and cut in CELLS before it is painted — never left to Ink to wrap.
  */
-import { type ScheduledRef, firedWakeLine, firedWakeOf } from "@tentacle/core";
+import { type Notice, type ScheduledRef, firedWakeLine, firedWakeOf, info } from "@tentacle/core";
 import { cellWidth, truncateCells } from "./cells.ts";
 import { oneLine, paletteWindow } from "./commands.ts";
 import { formatDuration } from "./format.ts";
@@ -244,7 +244,7 @@ export function schedulesMove(
 export type ScheduleDeleteStep =
   | { readonly kind: "arm"; readonly state: SchedulesState }
   | { readonly kind: "delete"; readonly id: string; readonly state: SchedulesState }
-  | { readonly kind: "refused"; readonly text: string; readonly state: SchedulesState };
+  | { readonly kind: "refused"; readonly text: Notice; readonly state: SchedulesState };
 
 /**
  * The first `x` arms the row, the second deletes it (`/sessions`'s grammar), and
@@ -260,7 +260,7 @@ export function scheduleDeleteStep(
   if (row === undefined) {
     return {
       kind: "refused",
-      text: "No scheduled wake on that row.",
+      text: info("No scheduled wake on that row"),
       state: { ...state, armed: null },
     };
   }

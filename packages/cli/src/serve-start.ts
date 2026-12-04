@@ -23,7 +23,7 @@ import { spawn } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { type DaemonRecord, processAlive, readDaemonRecords } from "@tentacle/daemon";
-import type { TentacleConfig } from "./config.ts";
+import { type TentacleConfig, modelLabel } from "./config.ts";
 import { DEFAULT_STALE_AFTER_MS } from "./discovery.ts";
 import { selfCommand } from "./pod-resident.ts";
 import { type DaemonPick, pickDaemon } from "./serve-pick.ts";
@@ -174,13 +174,48 @@ function logTailOf(path: string): string[] {
   }
 }
 
+/** What the started daemon gets as `--model`. `?? {}`: a partial test config. */
+function daemonModel(
+  config: TentacleConfig,
+  env: Readonly<Record<string, string | undefined>>,
+): string | undefined {
+  if (Object.keys(config.providers ?? {}).length === 0) {
+    return config.model;
+  }
+  // `TENTACLE_MODEL=<alias>` with a limit variable: the label is the server id
+  // (the run is not quite the alias). `--model <id>` would go to the main
+  // provider, and `--model <alias>` clears the limit variables, so the daemon
+  // gets no flag and reads the same environment (review round 2, D4).
+  const fromEnv = env.TENTACLE_MODEL;
+  if (
+    config.mainEntry === undefined &&
+    fromEnv !== undefined &&
+    fromEnv !== "" &&
+    Object.hasOwn(config.models ?? {}, fromEnv) &&
+    config.models[fromEnv]?.model === config.model
+  ) {
+    return undefined;
+  }
+  return modelLabel(config);
+}
+
 /**
  * The daemon this hop starts, or one honest refusal. TOTAL: every failure is a
  * `failed` notice (never a throw), because it is called from a build that must
  * leave the session where it was.
  */
 export async function ensureDaemon(
-  input: { readonly config: TentacleConfig },
+  input: {
+    readonly config: TentacleConfig;
+    /**
+     * Whether the daemon we START dials the relay (docs/feat/tui-detach.md D2):
+     * `/detach` starts a LOCAL-ONLY one (`--no-relay`), `/remote-control` keeps
+     * the default. A daemon already running is never touched — its own choice
+     * stands (the owner's Decision 3), which is why this is the start's argv
+     * only.
+     */
+    readonly relay?: boolean;
+  },
   deps: EnsureDaemonDeps = {},
 ): Promise<EnsureDaemonResult> {
   const { config } = input;
@@ -231,7 +266,15 @@ export async function ensureDaemon(
         "--port",
         "0",
         ...(config.profile !== undefined ? ["--profile", config.profile] : []),
-        ...(config.model !== "" ? ["--model", config.model] : []),
+        // A new-shape file: the alias, since a bare server id would be sent to the
+        // main provider, which may be another server (docs/feat/model-providers.md
+        // D4). An old one: the id, because `daemon --model <entry>` is refused.
+        ...(daemonModel(config, env) !== undefined && config.model !== ""
+          ? ["--model", daemonModel(config, env) ?? ""]
+          : []),
+        // D2: a detach's daemon is for THIS laptop's background work, not for a
+        // phone: `--no-relay` wins over the config (`serve-relay.ts`).
+        ...(input.relay === false ? ["--no-relay"] : []),
       ],
       cwd: config.cwd,
       // The record must land where THIS laptop reads it.

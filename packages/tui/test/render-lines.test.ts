@@ -22,7 +22,7 @@ import {
   wrapLines,
 } from "../src/render-lines.ts";
 import type { DisplayItem, ToolItem } from "../src/state.ts";
-import { theme } from "../src/theme.ts";
+import { setThemeMode, theme, themeMode, tokens } from "../src/theme.ts";
 import { FIXTURES } from "./chart-fixtures.ts";
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping ANSI SGR codes
@@ -31,11 +31,19 @@ const strip = (s: string): string => s.replace(/\x1b\[[0-9;]*m/g, "");
 // The harness has no TTY, so chalk is off; the conceal bytes of the OFF phase
 // are the property under test (same seam as `read-highlight.test.ts`).
 const level = chalk.level;
+// The SGR bytes below are the DARK palette's: pin the mode, so an ambient
+// light-terminal signal (`COLORFGBG`, the probe) cannot rewrite them. Note dark
+// itself paints a truecolor grey (`gray` is SGR 90, so the header's rows carry
+// `38;2;140;140;140` at level 3): a bare `38;2;` is therefore not the property
+// either way — the sprite rows are asserted on the palette's own tones.
+const initialMode = themeMode();
 beforeAll(() => {
   chalk.level = 3;
+  setThemeMode("dark");
 });
 afterAll(() => {
   chalk.level = level;
+  setThemeMode(initialMode);
 });
 
 const opts = { expandAll: false };
@@ -43,7 +51,7 @@ const opts = { expandAll: false };
 describe("itemLines", () => {
   test("renders a user prompt with a prefix", () => {
     const lines = itemLines({ kind: "user", text: "do a thing" }, opts).map(strip);
-    expect(lines[0]?.trimEnd()).toBe("› do a thing"); // the rest is the full-width pad
+    expect(lines[0]?.trimEnd()).toBe("❯ do a thing"); // the rest is the full-width pad
   });
 
   test("renders assistant markdown", () => {
@@ -803,7 +811,7 @@ describe("transcriptLines", () => {
       ],
       opts,
     ).map(strip);
-    expect(lines[0]?.trimEnd()).toBe("› hi");
+    expect(lines[0]?.trimEnd()).toBe("❯ hi");
     expect(lines[1]).toBe("");
     expect(lines[2]).toContain("yo");
   });
@@ -1297,9 +1305,9 @@ describe("toolTitle labels", () => {
     });
   });
 
-  test("shell_output / shell_kill show their label + job id", () => {
+  test("shell_output / shell_kill show their label + job id (D6: `Read output`)", () => {
     expect(toolTitle(tool("shell_output", '{"job_id":"j1"}'))).toEqual({
-      label: "BashOutput",
+      label: "Read output",
       subtitle: "j1",
     });
     expect(toolTitle(tool("shell_kill", '{"job_id":"j2"}'))).toEqual({
@@ -1349,6 +1357,27 @@ describe("toolTitle labels", () => {
     });
     expect(toolTitle(tool("image_view", '{"ref":"a1b2c3d4e5f6","detail":"low"}')).subtitle).toBe(
       "a1b2c3d4e5f6",
+    );
+  });
+
+  // docs/fix/tui-schedule-row.md: a schedule call reads as a sentence, never JSON.
+  test("schedule_create / schedule_control read as a sentence", () => {
+    expect(
+      toolTitle(tool("schedule_create", '{"workflow":"rassegna-mattina","daily":"07:30"}')),
+    ).toEqual({ label: "Schedule", subtitle: "daily 07:30 · workflow rassegna-mattina" });
+    expect(toolTitle(tool("schedule_control", '{"action":"delete","id":"sc-3"}')).subtitle).toBe(
+      "delete sc-3",
+    );
+    // Unparseable (streaming) args: the raw text, never an empty row.
+    expect(toolTitle(tool("schedule_create", '{"workflow":"x"')).subtitle).toBe('{"workflow":"x"');
+  });
+
+  test("built-in tools without a case read flattened; MCP stays raw", () => {
+    expect(toolTitle(tool("browser_open", '{"url":"https://a.b/c"}')).subtitle).toBe(
+      "https://a.b/c",
+    );
+    expect(toolTitle(tool("mcp__x__y", '{"url":"https://a.b/c"}')).subtitle).toBe(
+      '{"url":"https://a.b/c"}',
     );
   });
 
@@ -2064,7 +2093,7 @@ describe("user prompt image rows", () => {
       { kind: "user", text: "what is this?", images: ["[image: a.png]"] },
       opts,
     ).map((r) => strip(r).trimEnd());
-    expect(rows).toEqual(["› what is this?", "[image: a.png]"]);
+    expect(rows).toEqual(["❯ what is this?", "[image: a.png]"]);
     expect(rows.filter((r) => r.includes("[image: a.png]"))).toHaveLength(1);
   });
 
@@ -2086,7 +2115,7 @@ describe("user prompt image rows", () => {
 
   test("a prompt with no images renders exactly as before", () => {
     expect(itemLines({ kind: "user", text: "hi" }, opts).map((r) => strip(r).trimEnd())).toEqual([
-      "› hi",
+      "❯ hi",
     ]);
   });
 
@@ -2303,8 +2332,18 @@ describe("the startup header (docs/feat/tui-mascot.md D4)", () => {
     expect(strip(lines[0] ?? "")).toBe("tentacle 0.7.1");
     expect(strip(lines[1] ?? "")).toBe("deepseek-v4 · ~/tentacle");
     expect(strip(lines[2] ?? "")).toBe("/help for commands");
-    // No sprite colour either: not one truecolor SGR sequence in the header.
-    expect(lines.join("\n")).not.toContain("38;2;");
+    // No sprite colour either: not one of the SPRITE's own SGR sequences — every
+    // tone of every mascot palette, foreground and background (the text rows are
+    // deliberately grey, so a bare `38;2;` is not the property).
+    const spriteTones = new Set(
+      Object.values(tokens.dark.mascot.tones).flatMap((tone) =>
+        Object.values(tone).flatMap((hex) => {
+          const rgb = [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16)).join(";");
+          return [`38;2;${rgb}`, `48;2;${rgb}`];
+        }),
+      ),
+    );
+    for (const sgr of spriteTones) expect(lines.join("\n")).not.toContain(sgr);
   });
 
   test("narrow: three text rows, no sprite glyph", () => {
@@ -2414,13 +2453,12 @@ describe("links in the layout", () => {
     expect(off?.links).toEqual(on?.links ?? []);
   });
 
-  test("a hung harness line has the same links", () => {
+  test("a harness line under another has the same links", () => {
     const note = (text: string): DisplayItem => ({ kind: "notice", text });
     const first = note("first");
     const second = note(`also ${url}`);
     const alone = layoutTranscript([second], { expandAll: false, width: 80 }).laid[0];
     const hung = layoutTranscript([first, second], { expandAll: false, width: 80 }).laid[1];
-    expect(hung?.rows[0]).not.toBe(alone?.rows[0]);
     expect(alone?.links.length).toBeGreaterThan(0);
     expect(hung?.links).toEqual(alone?.links ?? []);
   });
@@ -2561,5 +2599,44 @@ describe("links in the layout", () => {
     expect(strip(header(false))).toContain("Q3 dashboard");
     expect(underlined(header(false))).toBe(false);
     expect(strip(header(true))).toBe(strip(header(false)));
+  });
+});
+
+/**
+ * docs/feat/job-rows-s3.md D10: a read's header is ONE row at every width. The
+ * label's budget must count the ` · ` the header prepends before it, or a cut
+ * label pushes the row two cells past the terminal and it wraps.
+ */
+describe("a job read's header fits the width", () => {
+  const readItem = (over: Partial<Extract<ToolItem["job"], { kind: "read" }>> = {}): ToolItem => ({
+    kind: "tool",
+    id: "t",
+    name: "shell_output",
+    args: '{"job_id":"bg-9"}',
+    status: "ok",
+    job: {
+      kind: "read",
+      verb: "Read output",
+      label: "map-auth-service-x12",
+      note: "",
+      state: "exited (code 137)",
+      count: 12,
+      bodies: [],
+      ...over,
+    },
+  });
+
+  test("the header stays on one row, whatever the label's length", () => {
+    for (const width of [40, 50, 55, 80]) {
+      const lines = itemLines(readItem(), { expandAll: false, width }).map(strip);
+      expect(lines.length).toBe(1);
+      for (const line of lines) expect(stringWidth(line)).toBeLessThanOrEqual(width);
+    }
+  });
+
+  test("the label is still drawn when there is room for it", () => {
+    const lines = itemLines(readItem(), { expandAll: false, width: 80 }).map(strip);
+    expect(lines[0]).toContain("map-auth-service-x12");
+    expect(lines[0]).toContain("×12 · exited (code 137)");
   });
 });

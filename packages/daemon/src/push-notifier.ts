@@ -11,7 +11,7 @@ import { scheduleOutcomeNeedsHuman } from "@tentacle/core";
  *  2. **The message** (`@tentacle/protocol`'s `PushMessage` + `fitPushMessage`):
  *     what a phone shows once it has opened the seal, clipped to what one
  *     sealed push can carry.
- *  3. **The seal** (`@tentacle/transport/push`): HPKE Auth mode, sender = this
+ *  3. **The seal** (`@tentacle/transport/push`): HPKE AuthPSK, sender = this
  *     computer's static key, recipient = the DEVICE's push key. Apple and the
  *     relay only ever carry a ciphertext (F5/F6).
  *  4. **The sink** (P8's relay link): the transport, injected.
@@ -50,6 +50,7 @@ import {
   type PushRules,
   createPushRules,
 } from "./push-rules.ts";
+import { pushRecipientOf } from "./push-store.ts";
 import type { PushRegistration } from "./push-store.ts";
 
 /** One delivery for one device: what the sink needs to reach Apple through the relay. */
@@ -388,11 +389,13 @@ export function createPushNotifier(options: PushNotifierOptions): PushNotifier {
     computer: { readonly privateKey: Uint8Array; readonly name: string },
     plaintext: Uint8Array,
   ): Promise<void> => {
+    // ONE read for the key AND the secret: a key and a PSK from two different
+    // registrations would seal a push the phone cannot open (docs/feat/push-psk.md).
     const registration = options.registrations.read(deviceId);
     if (registration === undefined) {
       return;
     }
-    const recipient = decodeBase64Url(registration.key);
+    const recipient = pushRecipientOf(registration);
     if (recipient === undefined) {
       audit(`push-dropped key ${id8(deviceId)}`);
       return;

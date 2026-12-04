@@ -662,7 +662,7 @@ Nothing here touched `~/.config/tentacle`.
 
 ```
 $ tentacle config path
-/Users/gmeghnag/tentacle/.tentacle/worktrees/config-set/.tentacle/tmp/config-set/cfg/config.jsonc
+<repo>/.tentacle/worktrees/config-set/.tentacle/tmp/config-set/cfg/config.jsonc
 exit=0
 
 $ tentacle config set subagents.maxParallel 3

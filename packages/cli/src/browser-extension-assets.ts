@@ -1,7 +1,7 @@
 import manifest from "../../../apps/browser-extension/manifest.json" with { type: "text" };
 /**
  * The unpacked extension, EMBEDDED in this build (docs/feat/browser-inspect.md
- * B5 addition 3): `tentacle browser install` writes these files to
+ * B5 addition 3): `tentacle browser setup` writes these files to
  * `<configDir>/browser/extension`, so it works from the compiled binary
  * (`~/bin/tentacle`), where `apps/browser-extension` does not exist next to it.
  * `with { type: "text" }` makes the bundler inline each file's content; the

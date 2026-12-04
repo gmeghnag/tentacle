@@ -503,7 +503,7 @@ by `the file is pure ASCII` in `install-ps1.test.ts` (RED on the previous file,
 GREEN after). `install.sh` keeps its glyphs: it is never parsed by PS 5.1.
 
 **Native dry run on the PC (the Review's MEDIUM 2), now DONE.**
-`ssh giuli@192.168.1.2`, native Win11 AMD64, PowerShell 5.1.26100, Bun 1.4.5. A
+`ssh <user>@<win-pc>`, native Win11 AMD64, PowerShell 5.1.26100, Bun 1.4.5. A
 fake release served from a Bun static server on `127.0.0.1:18765`, a real
 `bun build --compile --target=bun-windows-x64` stand-in exe for the asset, each
 phase in its OWN fresh `powershell -NoProfile -File` process:

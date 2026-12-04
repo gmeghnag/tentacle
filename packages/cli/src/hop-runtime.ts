@@ -95,10 +95,17 @@ export interface HopRuntime {
   ): Promise<HopOutcome>;
   /** Dispose the current runtime: after the TUI has unmounted. */
   dispose(): Promise<void>;
+  /**
+   * This process is leaving: the apps of its in-process worker(s) go offline,
+   * whatever the place is now (docs/fix/apps-down-on-exit.md). Never rejects.
+   */
+  appsOffline(maxMs: number): Promise<void>;
 }
 
 export function createHopRuntime(deps: HopRuntimeDeps): HopRuntime {
   let current = deps.initial;
+  /** Every runtime with a worker of this process (only those have `appsOffline`). */
+  const publishers = new Set<LocalRuntime>([deps.initial]);
   let view = deps.startup;
   const listeners = new Set<(view: HopTargetView) => void>();
   /**
@@ -215,6 +222,7 @@ export function createHopRuntime(deps: HopRuntimeDeps): HopRuntime {
             // The facade moves FIRST: a listener swapped after the runtime would
             // paint a status from a runtime nobody is on any more.
             current = built.runtime;
+            publishers.add(built.runtime);
             relink();
             rejobs();
             announce({
@@ -254,6 +262,9 @@ export function createHopRuntime(deps: HopRuntimeDeps): HopRuntime {
       }
       await current.dispose();
     },
+    appsOffline: async (maxMs) => {
+      await Promise.allSettled([...publishers].map((r) => r.appsOffline?.(maxMs)));
+    },
   };
 }
 
@@ -270,11 +281,11 @@ export function placeView(place: HopPlace, daemonInPod: boolean): HopTargetView 
 
 /** The badge a place paints (D3: `local` has none, as today). */
 function badgeOf(place: HopPlace): TargetBadge | null {
-  // RA5: the daemon's own badge is `⇄ remote` — the PLACE is the whole fact, so
+  // RA5: the daemon's own badge is `⇄ daemon` — the PLACE is the whole fact, so
   // the badge carries no field for it. A WORKLOAD still names its engine and
   // name; `local` has none, as today.
   if (place.kind === "daemon") {
-    return { remote: true };
+    return { daemon: true };
   }
   return place.kind !== "workload"
     ? null

@@ -27,7 +27,14 @@ import { existsSync, realpathSync } from "node:fs";
 import type { SessionRecord } from "@tentacle/agent";
 import { ModelNameRefusedError, type NamedModels } from "@tentacle/client";
 import { type TentacleConfig, publishedModelNames } from "@tentacle/config";
-import type { ModelProvider, PermissionBroker } from "@tentacle/core";
+import {
+  type ModelProvider,
+  type Notice,
+  type PermissionBroker,
+  info as infoNotice,
+  noticePlainText,
+  warning,
+} from "@tentacle/core";
 import { createModelProvider, imageLimits } from "@tentacle/providers";
 import type { DuplexChannel } from "@tentacle/transport";
 import type { WorkloadBadge } from "@tentacle/tui";
@@ -59,6 +66,8 @@ import {
   type ProviderFactory,
   configuredModelProvider,
   createModelProviders,
+  entryLacksKey,
+  titleProvider,
 } from "./model-provider.ts";
 import {
   POD_BINARY_TARGETS,
@@ -143,8 +152,9 @@ export function laptopModels(
                 return undefined;
               }
               const entry = config.models[name];
-              // A relay whose key command failed: never a request with no key.
-              if (entry?.apiKeySource === "command" && entry.apiKey === undefined) {
+              // A relay whose key command failed, or whose `${VAR}` is missing:
+              // never a request with no key (docs/feat/model-providers.md D3).
+              if (entry !== undefined && entryLacksKey(entry)) {
                 return "unavailable";
               }
               return providers.forEntry(name);
@@ -154,10 +164,12 @@ export function laptopModels(
   if (!config.autoTitle) {
     return { modelProvider, localImages, ...named };
   }
-  const titleModelProvider =
-    config.titleModel !== undefined
-      ? configuredModelProvider(config, config.titleModel, create)
-      : modelProvider;
+  const titleEntry = config.titleAlias !== undefined ? config.models[config.titleAlias] : undefined;
+  if (titleEntry !== undefined && entryLacksKey(titleEntry)) {
+    // A relay without the title model's key: no titles, never a keyless call.
+    return { modelProvider, localImages, ...named };
+  }
+  const titleModelProvider = titleProvider(config, providers, create) ?? modelProvider;
   return { modelProvider, titleModelProvider, localImages, ...named };
 }
 
@@ -324,7 +336,7 @@ export interface EngineRuntimeDeps {
    */
   readonly daemonLogPath?: (name: string) => string | undefined;
   /** In-TUI notices (the session's `NoticeHub`), e.g. a reconnect that lost the last turn. */
-  readonly notify?: (text: string, hint?: string) => void;
+  readonly notify?: (notice: Notice) => void;
   /**
    * This runtime's client can put a `move_session` proposal to its owner (D8/D9):
    * a HOP target's own runtime is the one such pod client, so a session created
@@ -969,7 +981,7 @@ export interface EngineAttachRuntimeDeps {
    */
   readonly daemonLogPath?: (name: string) => string | undefined;
   /** In-TUI notices (the session's `NoticeHub`), e.g. a reconnect that lost the last turn. */
-  readonly notify?: (text: string, hint?: string) => void;
+  readonly notify?: (notice: Notice) => void;
   /** `createLocalRuntime`'s: false in the relay, no one to ask. */
   readonly interactive?: boolean;
   /** `createLocalRuntime`'s: the first session's uid. */
@@ -1052,7 +1064,7 @@ export async function attachEngineRuntime(
     process.platform,
   );
   if (moved) {
-    deps.notify?.(moved);
+    deps.notify?.(warning(moved));
     if (!status) {
       deps.log(`[${host.noun}] ${moved}\n`);
     }
@@ -1276,7 +1288,7 @@ export async function attachEngineRuntime(
         });
         deps.notify?.(line);
         if (!status) {
-          deps.log(`${line}\n`);
+          deps.log(`${noticePlainText(line)}\n`);
         }
       }
       const line =
@@ -1290,8 +1302,12 @@ export async function attachEngineRuntime(
               ...(found !== binPath ? { installedAt: binPath } : {}),
             })
           : undefined;
+      // A done replace is log-only (D15): nothing for the person to do. Two
+      // binaries that now differ (`installedAt`) stay named: that is news.
       if (line !== undefined) {
-        deps.notify?.(line);
+        if (found !== binPath) {
+          deps.notify?.(infoNotice(line));
+        }
         if (!status) {
           deps.log(`${line}\n`);
         }
@@ -1307,7 +1323,7 @@ export async function attachEngineRuntime(
     if (skew !== undefined) {
       deps.notify?.(skew);
       if (!status) {
-        deps.log(`${skew}\n`);
+        deps.log(`${noticePlainText(skew)}\n`);
       }
     }
     status?.finish();

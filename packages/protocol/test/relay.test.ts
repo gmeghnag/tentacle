@@ -89,7 +89,7 @@ describe("isRelayUrl", () => {
 
   test("refuses ws to anything that is not loopback — the secret never crosses a network in clear", () => {
     expect(isRelayUrl("ws://relay.example")).toBe(false);
-    expect(isRelayUrl("ws://192.168.1.5:4100")).toBe(false);
+    expect(isRelayUrl("ws://203.0.113.5:4100")).toBe(false);
     expect(isRelayUrl("ws://relay.tentacle.so")).toBe(false);
     // A loopback-LOOKING name is not loopback.
     expect(isRelayUrl("ws://127.0.0.1.evil.example")).toBe(false);
@@ -166,7 +166,7 @@ describe("isRelayDeviceAddress", () => {
     // The whole point: `isPairingAddress` accepts both (the app dials both), so
     // only this predicate can order them "direct first, relay last".
     for (const direct of [
-      "ws://192.168.1.8:4000/e2e",
+      "ws://203.0.113.8:4000/e2e",
       "wss://mac.tailnet.ts.net/e2e",
       "ws://[fd00::1]:4000/e2e",
     ]) {
@@ -379,7 +379,9 @@ describe("RELAY_CONTROL_LIMITS", () => {
     expect(RELAY_CONTROL_LIMITS.phoneHoldMs).toBe(RELAY_STREAM_HOLD_MS);
     expect(RELAY_STREAM_HOLD_MS).toBe(5_000);
     expect(RELAY_CONTROL_LIMITS.preAcceptBytes).toBe(64 * 1024);
-    expect(RELAY_CONTROL_LIMITS.backpressureBytes).toBe(16 * 1024 * 1024);
+    // The per-leg outbound ceiling is the RELAY's policy, not a number both ends
+    // share (`RELAY_LIMITS.legBufferBytes`): nothing else reads it.
+    expect("backpressureBytes" in RELAY_CONTROL_LIMITS).toBe(false);
     // A 128-bit stream token is 22 base64url chars, and it dies 10 s after minting.
     expect(RELAY_STREAM_TEXT_LENGTH).toBe(22);
     expect(RELAY_STREAM_EXPIRY_MS).toBe(10_000);
@@ -589,8 +591,12 @@ describe("push frames", () => {
         ok,
       });
       expect(
-        DevicePushRegisterParamsSchema.safeParse({ token, env: "sandbox", key: "k".repeat(43) })
-          .success,
+        DevicePushRegisterParamsSchema.safeParse({
+          token,
+          env: "sandbox",
+          key: "k".repeat(43),
+          psk: `${"k".repeat(42)}A`,
+        }).success,
       ).toBe(ok);
     }
   });

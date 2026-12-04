@@ -132,7 +132,9 @@ describe("/tools in the App (docs/feat/tool-toggles.md D7)", () => {
     await delay(30);
     frame = lastFrame() ?? "";
     expect(d.sets).toEqual([]);
-    expect(frame).toContain("Tool on/off needs a newer tentacle on this computer.");
+    expect(frame).toContain(
+      "tentacle\nqwen3 · /tmp/work\n/help for commands\n\n❯ /tools\n\n○ Tool on/off needs a newer tentacle on that computer\n\n\n\n\n\n\n\n\n\n\n╭─ Tools · ~1952 tokens · 0 off · on/off needs a newer tentacle on this computer ──────────────────\n❯   fs_read  ~264\n  ▸ visuals  ~1648  2 tools\n    skill    ~40  always on\n ↑↓ select · enter expand · esc close\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
+    );
     unmount();
   });
 

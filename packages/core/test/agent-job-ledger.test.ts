@@ -333,7 +333,11 @@ describe("subagentLoadNotes — THE load derivation (laptop load + serve reload)
     expect(notes).toHaveLength(1);
     const lost = notes[0];
     expect(lost?.role).toBe("user");
-    expect(lost?.note).toEqual({ kind: NOTE_KIND.subagentLost, id: "sa-1" });
+    expect(lost?.note).toEqual({
+      kind: NOTE_KIND.subagentLost,
+      id: "sa-1",
+      end: { description: "map the repo", lost: true },
+    });
     expect(lost?.content).toContain("sa-1 (map the repo) was lost");
     expect(lost?.content).toContain("restarted before it finished");
   });
@@ -342,7 +346,11 @@ describe("subagentLoadNotes — THE load derivation (laptop load + serve reload)
     // Mutation: return the lost note for an ended child → the report is lost → red.
     const notes = subagentLoadNotes([bg("sa-1"), endEntry("sa-1", { report: "THE REPORT" })], []);
     expect(notes).toHaveLength(1);
-    expect(notes[0]?.note).toEqual({ kind: NOTE_KIND.subagentReport, id: "sa-1" });
+    expect(notes[0]?.note).toEqual({
+      kind: NOTE_KIND.subagentReport,
+      id: "sa-1",
+      end: { description: "map the repo", stopReason: "end_turn" },
+    });
     expect(notes[0]?.content).toContain("finished (end_turn) before the session restarted:");
     expect(notes[0]?.content).toContain("THE REPORT");
   });
@@ -444,6 +452,205 @@ describe("subagentLoadNotes — THE load derivation (laptop load + serve reload)
     expect(subagentLostNote(job("sa-2")).note).toEqual({
       kind: NOTE_KIND.subagentLost,
       id: "sa-2",
+      end: { description: "map the repo", lost: true },
     });
+  });
+});
+
+// docs/feat/subagent-slug-model.md D6/D7/D10 — the NAME the model asked for.
+// The id stays the key; a name is a label the ledger alone assigns, so the
+// model's ask can never invent one, collide, or impersonate another row's id.
+describe("the sub-agent NAME (agent_task{name})", () => {
+  test("a valid, free name is assigned and carried on the marker body", () => {
+    // Mutation: drop `name` from `background`'s return → red.
+    const ledger = new AgentJobLedger();
+    const body = ledger.background({
+      agentId: "sa-1",
+      callId: "c1",
+      agentType: "explore",
+      description: "map the repo",
+      requestedName: "fix-tests",
+    });
+    expect(body?.name).toBe("fix-tests");
+    expect(envelope(body ?? {}, "subagent_background", 1)).toEqual({ ok: true });
+  });
+
+  test("no ask, and an invalid ask, assign nothing — never a throw", () => {
+    const ledger = new AgentJobLedger();
+    const unnamed = ledger.background({
+      agentId: "sa-1",
+      callId: "c1",
+      agentType: "explore",
+      description: "map the repo",
+    });
+    expect(unnamed !== null && "name" in unnamed).toBe(false);
+    const invalid = ledger.background({
+      agentId: "sa-2",
+      callId: "c2",
+      agentType: "explore",
+      description: "map the repo",
+      requestedName: "Fix_Tests",
+    });
+    expect(invalid !== null && "name" in invalid).toBe(false);
+  });
+
+  test("an id-shaped ask is refused: a label never impersonates an id", () => {
+    const ledger = new AgentJobLedger();
+    const body = ledger.background({
+      agentId: "sa-1",
+      callId: "c1",
+      agentType: "explore",
+      description: "map the repo",
+      requestedName: "sa-2",
+    });
+    expect(body !== null && "name" in body).toBe(false);
+  });
+
+  test("a duplicate is suffixed -2, -3 …", () => {
+    const ledger = new AgentJobLedger();
+    const ask = (agentId: string): string | undefined =>
+      ledger.background({
+        agentId,
+        callId: "c",
+        agentType: "explore",
+        description: "d",
+        requestedName: "fix-tests",
+      })?.name;
+    expect([ask("sa-1"), ask("sa-2"), ask("sa-3")]).toEqual([
+      "fix-tests",
+      "fix-tests-2",
+      "fix-tests-3",
+    ]);
+  });
+
+  test("a 20-char base is cut so the suffixed name still fits", () => {
+    const ledger = new AgentJobLedger();
+    const base = "a".repeat(20);
+    const first = ledger.background({
+      agentId: "sa-1",
+      callId: "c",
+      agentType: "explore",
+      description: "d",
+      requestedName: base,
+    })?.name;
+    const second = ledger.background({
+      agentId: "sa-2",
+      callId: "c",
+      agentType: "explore",
+      description: "d",
+      requestedName: base,
+    })?.name;
+    expect(first).toBe(base);
+    expect(second).toBe(`${"a".repeat(17)}-2`);
+    expect(second?.length).toBeLessThanOrEqual(20);
+  });
+
+  test("a base whose every suffix is id-shaped gets no name at all", () => {
+    // Mutation: drop the `isSubagentName` check on the CANDIDATE → `sa-2` is
+    // handed out as a name, and a label impersonates an id → red.
+    const ledger = new AgentJobLedger();
+    const ask = (agentId: string): string | undefined =>
+      ledger.background({
+        agentId,
+        callId: "c",
+        agentType: "explore",
+        description: "d",
+        requestedName: "sa",
+      })?.name;
+    expect(ask("sa-1")).toBe("sa");
+    expect(ask("sa-2")).toBeUndefined();
+  });
+
+  test("a name is never reused, not even after its child's note closed it", () => {
+    const ledger = new AgentJobLedger();
+    ledger.background({
+      agentId: "sa-1",
+      callId: "c",
+      agentType: "explore",
+      description: "d",
+      requestedName: "fix-tests",
+    });
+    ledger.end("sa-1", "end_turn");
+    ledger.noteSeen({ kind: NOTE_KIND.subagentReport, id: "sa-1" });
+    const again = ledger.background({
+      agentId: "sa-2",
+      callId: "c",
+      agentType: "explore",
+      description: "d",
+      requestedName: "fix-tests",
+    });
+    expect(again?.name).toBe("fix-tests-2");
+  });
+
+  test("segmentFacts re-emits the name: a new segment still shows the slug", () => {
+    const ledger = new AgentJobLedger();
+    ledger.background({
+      agentId: "sa-1",
+      callId: "c",
+      agentType: "explore",
+      description: "d",
+      requestedName: "fix-tests",
+    });
+    const facts = ledger.segmentFacts();
+    expect(facts[0]).toMatchObject({ agentId: "sa-1", name: "fix-tests" });
+    expect(envelope(facts[0] ?? {}, "subagent_background", 1)).toEqual({ ok: true });
+  });
+
+  test("adopt keeps a free name and re-suffixes a taken one", () => {
+    const ledger = new AgentJobLedger();
+    ledger.background({
+      agentId: "sa-1",
+      callId: "c",
+      agentType: "explore",
+      description: "d",
+      requestedName: "fix-tests",
+    });
+    ledger.adopt([job("sa-9", { name: "fix-tests" }), job("sa-8", { name: "other" })]);
+    const load = ledger.segmentFacts().map((fact) => "name" in fact && fact.name);
+    expect(load).toContain("fix-tests-2");
+    expect(load).toContain("other");
+  });
+
+  test("fromHistory reserves a name the model has already seen", () => {
+    // Mutation: drop the `(name: …)` scan → a restarted session hands out the
+    // same slug a second time and two rows read alike → red.
+    const history = [note("started in background as sa-3 (name: fix-tests): d", "plain")];
+    const ledger = AgentJobLedger.fromHistory(history);
+    const body = ledger.background({
+      agentId: "sa-4",
+      callId: "c",
+      agentType: "explore",
+      description: "d",
+      requestedName: "fix-tests",
+    });
+    expect(body?.name).toBe("fix-tests-2");
+  });
+});
+
+describe("subagentLoadNotes names a child (D7)", () => {
+  test("the note text carries `sa-3 (name: fix-tests)`", () => {
+    const notes = subagentLoadNotes(
+      [bg("sa-3", { name: "fix-tests" }), endEntry("sa-3", { report: "done" })],
+      [],
+    );
+    expect(notes.map((n) => n.content)).toEqual([
+      expect.stringContaining("sa-3 (name: fix-tests)"),
+    ]);
+  });
+
+  test("a marker with no name yields the same note as before (byte-identical)", () => {
+    const notes = subagentLoadNotes([bg("sa-3"), endEntry("sa-3", { report: "done" })], []);
+    expect(notes.map((n) => n.content)).toEqual([
+      expect.stringContaining("sub-agent sa-3 (map the repo) finished"),
+    ]);
+  });
+
+  test("a hostile name in a marker is dropped by the replay", () => {
+    const notes = subagentLoadNotes(
+      [bg("sa-3", { name: "Evil\u001b[31m" }), endEntry("sa-3", { report: "done" })],
+      [],
+    );
+    expect(notes[0]?.content).not.toContain("Evil");
+    expect(notes[0]?.content).toContain("sa-3 (map the repo)");
   });
 });

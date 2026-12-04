@@ -229,13 +229,29 @@ describe("the prebuilt path (docs/feat/e2e-remote-host.md)", () => {
   });
 });
 
+/** The harness config's `model` OBJECT (the string alias shorthand is not used). */
+function harnessModel() {
+  const parsed = FileConfigSchema.safeParse(JSON.parse(harnessConfigText()));
+  expect(parsed.success).toBe(true);
+  const model = parsed.success ? parsed.data.model : undefined;
+  if (typeof model !== "object" || model === null) {
+    throw new Error("harnessConfigText must set the object form of `model`");
+  }
+  return model;
+}
+
 describe("harnessConfigText (the serve's config.jsonc)", () => {
   test("images are ON: the mock model is OpenAI-shaped, whose default is no vision", () => {
     // Without it the daemon refuses every photo (`images_off`) and flow 18's
     // chips end `refused` (slice 6 walk, iOS 26).
-    const parsed = FileConfigSchema.safeParse(JSON.parse(harnessConfigText()));
-    expect(parsed.success).toBe(true);
-    expect(parsed.success ? parsed.data.model?.images : undefined).toBe(true);
+    expect(harnessModel().images).toBe(true);
+  });
+
+  test("titles are OFF: the mock model answers a script, and flows read the title", () => {
+    // The default is ON (docs/feat/auto-title-default.md OD6): a harness that did
+    // not pin it would spend a model call per session on the mock, and a flow that
+    // reads the title would read the mock's answer to the title prompt.
+    expect(harnessModel().autoTitle).toBe(false);
   });
 
   test("main writes it into the serve's config dir BEFORE serve starts", () => {

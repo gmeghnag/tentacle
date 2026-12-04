@@ -40,6 +40,7 @@ import {
   parsePairingPayload,
 } from "@tentacle/protocol";
 import { type ByteCarrier, RpcError } from "@tentacle/transport";
+import { nobleKem } from "@tentacle/transport/kem";
 import { type Random, generateStaticKeypair } from "@tentacle/transport/noise";
 import { type ComputerStore, type PairedComputer, projectRecordId } from "./computer-store.ts";
 
@@ -604,6 +605,9 @@ export async function runPairing(options: RunPairingOptions): Promise<PairingOut
       perProject: true,
       dial,
       random,
+      // The phone's ML-KEM stays noble until the app's native backends ship
+      // (Hermes has no WebCrypto; docs/feat/pq-native-computer.md D1).
+      kem: nobleKem(random),
       // Report the code and return: the human compares it with the computer's
       // terminal and answers THERE (the phone's job is to show it).
       onCompare: (sas) => {

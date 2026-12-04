@@ -1,28 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { hopMovedNotice, hopPlaceText, hopShownCwd, noticeText } from "../src/hop-status.ts";
-import { renderMarkdown } from "../src/markdown.ts";
+import { hopMovedNotice, hopPlaceText, hopShownCwd } from "../src/hop-status.ts";
+import { words } from "./support/notice-plain.ts";
 
 // docs/fix/session-hop-live.md D2: the hop's lines are markdown (`_…_`), and
 // their text may be an engine's — it must render literally.
-
-describe("noticeText", () => {
-  test("is the identity on plain text", () => {
-    expect(noticeText("not moved: the engine did not answer")).toBe(
-      "not moved: the engine did not answer",
-    );
-  });
-
-  test("escapes every markdown metacharacter", () => {
-    expect(noticeText("a_b*c`d[e]f\\g")).toBe("a\\_b\\*c\\`d\\[e\\]f\\\\g");
-  });
-
-  test("an escaped line inside `_…_` renders its text literally", () => {
-    const raw = "not moved: Docker API GET /_ping failed: *boom* [x]";
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: SGR stripping
-    const shown = renderMarkdown(`_${noticeText(raw)}_`).replace(/\x1b\[[0-9;]*m/g, "");
-    expect(shown).toContain(raw);
-  });
-});
 
 describe("hopPlaceText (RA1)", () => {
   test("the daemon prints the user-facing word, and the others are unchanged", () => {
@@ -48,27 +29,27 @@ describe("hopMovedNotice", () => {
   test("no note: the moved line, and the mode it is in (OD5: it survives)", () => {
     // docs/feat/session-hop-ux OD5/OD6: the notice states the mode (it is NOT
     // turned off any more) and whether the session continues by itself.
-    expect(hopMovedNotice("docker:box", false)).toBe(
-      "_Moved to docker:box — send a message to continue (auto-accept off)._",
+    expect(words(hopMovedNotice("docker:box", false))).toBe(
+      "Moved to docker:box · send a message to continue (auto-accept off)",
     );
-    expect(hopMovedNotice("docker:box", true)).toBe(
-      "_Moved to docker:box — send a message to continue (auto-accept on)._",
+    expect(words(hopMovedNotice("docker:box", true))).toBe(
+      "Moved to docker:box · send a message to continue (auto-accept on)",
     );
   });
 
   test("a note rides the same line, escaped", () => {
-    expect(hopMovedNotice("docker:box", true, "the old session did not close")).toBe(
-      "_Moved to docker:box — the old session did not close — send a message to continue (auto-accept on)._",
+    expect(words(hopMovedNotice("docker:box", true, "the old session did not close"))).toBe(
+      "Moved to docker:box · the old session did not close · send a message to continue (auto-accept on)",
     );
-    expect(hopMovedNotice("local", false, "kept: tentacle rm my_box")).toContain("my\\_box");
+    expect(words(hopMovedNotice("local", false, "kept: tentacle rm my_box"))).toContain("my_box");
   });
 
   test("a wake says `continuing`, and an auto-accepted move says so (OD4/OD6)", () => {
-    expect(hopMovedNotice("docker:box", true, undefined, true)).toBe(
-      "_Moved to docker:box — continuing (auto-accept on)._",
+    expect(words(hopMovedNotice("docker:box", true, undefined, true))).toBe(
+      "Moved to docker:box · continuing (auto-accept on)",
     );
-    expect(hopMovedNotice("docker:box", false, undefined, false, true)).toBe(
-      "_Moved to docker:box (auto-accepted) — send a message to continue (auto-accept off)._",
+    expect(words(hopMovedNotice("docker:box", false, undefined, false, true))).toBe(
+      "Moved to docker:box (auto-accepted) · send a message to continue (auto-accept off)",
     );
   });
 });

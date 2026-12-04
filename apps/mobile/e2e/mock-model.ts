@@ -11,6 +11,8 @@
  *   wire for flow 08/09/10 to answer from the phone or the laptop;
  * - `SLOW …` streams a few seconds and then ENDS (the running indicator is
  *   observable, and `turn-idle` follows);
+ * - `MODELFAIL <status>` (flow 54) answers that HTTP status instead of streaming:
+ *   the turn fails ON THE MODEL, and the phone must say so in the model's words;
  * - `SHOWCASE …` answers with `SHOWCASE_MD` (the screenshot flow's markdown);
  * - `AGENTS27` / `SHELLJOB27` (flow 27) launch two background children and a
  *   background shell job; a child (`CHILDSTEPS n`) takes n slow `fs_read` steps;
@@ -223,6 +225,15 @@ export function editTarget(prompt: string): string | null {
 export const AGENTS_PROMPT = "AGENTS27";
 export const SHELLJOB_PROMPT = "SHELLJOB27";
 /**
+ * Flow 27, the job ROWS step (docs/feat/job-rows-s3.md D11/D12): `JOBREADS27`
+ * starts a NAMED background shell (`sleep 5`, `description: "Wait a bit"`,
+ * `name: "nap"`), then reads its output TWICE in one round — the two calls the
+ * phone must fold into one `Read output · nap` row (`×2`). Five seconds: the
+ * flow's own last assertion needs the job ENDED (the pill goes at zero), and a
+ * `sleep 20` would outlive that wait.
+ */
+export const JOBREADS_PROMPT = "JOBREADS27";
+/**
  * Flow 30 (T8.1): `present` the escape fixture as artifact id `escape`, so the
  * card is addressable as `artifact-card-escape`. The bytes are a WORKSPACE file
  * (`present`'s `path`), which the harness writes with `__PROBE__` substituted for
@@ -251,6 +262,14 @@ export const CHART_SPEC = {
  * round 3 thinks SLOWLY (the live `Thinking…` footer) and answers.
  */
 export const TOOLROWS_PROMPT = "TOOLROWS29";
+/**
+ * Flow 53 (docs/feat/tool-group.md): two rounds of four calls (a command, three
+ * reads; a command, two reads, an unknown MCP tool that errors) and an answer:
+ * ONE group row, `Ran 6 tools · 2 commands · 1 error`.
+ */
+export const TOOLGROUP_PROMPT = "TOOLGROUP53";
+/** Flow 53's lone call (docs/feat/mobile-tool-group-live.md rule 1): `Ran 1 tool`. */
+export const TOOLGROUP_ONE_PROMPT = "TOOLGROUP53ONE";
 /** Round 3's thinking spacing (ms): long enough for a flow to shoot the footer. */
 export const TOOLROWS_THINK_MS = 2500;
 /**
@@ -274,6 +293,24 @@ export const RUNROW_FAIL_SENTENCE = "Controllo il container del resolver";
  * (a retried flow must still write a NEW file: `new file`).
  */
 export const FILEVIEW_PROMPT = "FILEVIEW41";
+/**
+ * Flow 52's answer (docs/fix/mobile-hscroll-vs-time-swipe.md): a plain
+ * sentence, a table much wider than a phone and a fenced block with one very
+ * long line — short enough for all three to be on screen at once.
+ */
+export const HSCROLL_PROMPT = "HSCROLL52";
+export const HSCROLL_ANSWER = [
+  "Swipe the table, then the code block.",
+  "",
+  "| Resolver | Region | Median latency | Worst latency | Queries sent | Queries lost | Last checked |",
+  "|---|---|---|---|---|---|---|",
+  "| primary-resolver | europe-south | 12 milliseconds | 48 milliseconds | 50 queries | 0 queries | this morning |",
+  "| backup-resolver | europe-north | 19 milliseconds | 77 milliseconds | 50 queries | 1 query | this morning |",
+  "",
+  "```sh",
+  "dig @resolver.example.internal service.cluster.example.internal +short +time=2 +tries=1 +noall +answer +stats",
+  "```",
+].join("\n");
 /** A child's prompt: `CHILDSTEPS <n>` — it calls `fs_read` n times, one per round, then reports. */
 export const CHILD_MARK = "CHILDSTEPS";
 /** The spacing of a child's rounds (ms): slow enough for a flow to see its steps advance. */
@@ -284,6 +321,36 @@ export const SHORT_CHILD_STEPS = 3;
 /** One of the flow's prompts, matched on a LINE (the daemon adds its own `[context: …]` line). */
 export function promptLine(prompt: string, word: string): boolean {
   return prompt.split("\n").some((line) => line.trim() === word);
+}
+
+/**
+ * A prompt whose model call must FAIL, with that HTTP status: `MODELFAIL <status>`
+ * (flow 54, docs/fix/mobile-turn-error.md). The provider turns the answer into a
+ * model error, the daemon states it on `turn_end{stopReason:"error"}` and the
+ * phone must show ITS words — not «that turn's stream was lost».
+ */
+const MODEL_FAIL = /^MODELFAIL (\d{3})$/;
+
+/** The body the failing answer carries (it is what the phone's detail shows). */
+export const MODEL_FAIL_MESSAGE = "the mock model was asked to fail";
+
+/**
+ * How long a failing answer takes. A real provider answers a 401 at once and the
+ * retry policy spends ~1 s on a 429, so a flow would never CATCH the turn
+ * running — and a step that waits for `turn-running` would fail on a turn that
+ * did happen. Three seconds is what makes both turns observable.
+ */
+const MODEL_FAIL_DELAY_MS = 3_000;
+
+/** The status a `MODELFAIL <status>` prompt asks for, or null for any other prompt. */
+export function modelFailStatus(prompt: string): number | null {
+  for (const line of prompt.split("\n")) {
+    const match = MODEL_FAIL.exec(line.trim());
+    if (match?.[1] !== undefined) {
+      return Number(match[1]);
+    }
+  }
+  return null;
 }
 
 /**
@@ -384,9 +451,24 @@ export function startMockModel(options: MockModelOptions = {}): MockModel {
     port: 0,
     hostname: "127.0.0.1",
     idleTimeout: 0,
-    fetch(req) {
+    async fetch(req) {
       if (req.method === "GET") {
         return Response.json({ ok: true });
+      }
+      // Flow 54: a prompt that asks the model to FAIL. The answer is an HTTP
+      // error, so the stream below never runs — recorded here instead, because
+      // `/model-prompts` is the flow's daemon-side truth that the turn really
+      // reached the model.
+      const probe = (await req
+        .clone()
+        .json()
+        .catch(() => ({}))) as unknown;
+      const asked = lastUserText(probe);
+      const failStatus = modelFailStatus(asked);
+      if (failStatus !== null) {
+        prompts.push(asked);
+        await Bun.sleep(MODEL_FAIL_DELAY_MS);
+        return Response.json({ error: { message: MODEL_FAIL_MESSAGE } }, { status: failStatus });
       }
       return new Response(
         stream(req, {
@@ -540,6 +622,71 @@ function stream(
         controller.close();
         return;
       }
+      // Flow 53, the lone call (docs/feat/mobile-tool-group-live.md rule 1): one read, one answer.
+      if (promptLine(prompt, TOOLGROUP_ONE_PROMPT)) {
+        if (toolResultsThisTurn(body) === 0) {
+          for (const chunk of toolCallFrames(0, mint(), "fs_read", {
+            path: "notes.txt",
+            limit: 3,
+          })) {
+            send(chunk);
+          }
+          send(frame({}, "tool_calls"));
+        } else {
+          send(frame({ content: "One read was enough." }));
+          send(frame({}, "stop"));
+        }
+        send(DONE_FRAME);
+        controller.close();
+        return;
+      }
+      // Flow 53: eight consecutive calls (6 tools, 2 commands, 1 error), one answer.
+      // Each round thinks first (the expanded list's `Thought` rows); round 2 thinks
+      // SLOWLY, so the flow sees the live slot be the footer alone (mobile-tool-group-live D2).
+      if (promptLine(prompt, TOOLGROUP_PROMPT)) {
+        const done = toolResultsThisTurn(body);
+        if (done === 0 || done === 4) {
+          if (done === 0) {
+            send(frame({ reasoning_content: "Make the notes file, then read it in pieces." }));
+          } else {
+            for (const part of [
+              "Count the lines, ",
+              "read two more pieces, ",
+              "then size the browser.",
+            ]) {
+              send(frame({ reasoning_content: part }));
+              await Bun.sleep(ctx.thinkMs);
+            }
+          }
+          const calls: [string, object][] = [
+            ["shell", { command: done === 0 ? "seq 1 40 > notes.txt" : "wc -l notes.txt" }],
+            ["fs_read", { path: "notes.txt", offset: 1, limit: 5 }],
+            ["fs_read", { path: "notes.txt", offset: 6, limit: 5 }],
+            done === 0
+              ? ["fs_read", { path: "notes.txt", offset: 11, limit: 5 }]
+              : ["mcp__demo__browser_resize", { width: 430, height: 932 }],
+          ];
+          const chunks = calls.flatMap(([name, args], i) => toolCallFrames(i, mint(), name, args));
+          for (const chunk of chunks) {
+            send(chunk);
+          }
+          send(frame({}, "tool_calls"));
+        } else {
+          send(frame({ content: "All eight calls ran." }));
+          send(frame({}, "stop"));
+        }
+        send(DONE_FRAME);
+        controller.close();
+        return;
+      }
+      // Flow 52: a wide table and a long code line, in one answer.
+      if (promptLine(prompt, HSCROLL_PROMPT)) {
+        send(frame({ content: HSCROLL_ANSWER }));
+        send(frame({}, "stop"));
+        send(DONE_FRAME);
+        controller.close();
+        return;
+      }
       // Flow 41: one html page written, read, edited, multi-edited.
       if (promptLine(prompt, FILEVIEW_PROMPT)) {
         const done = toolResultsThisTurn(body);
@@ -649,6 +796,44 @@ function stream(
         send(DONE_FRAME);
         controller.close();
         return;
+      }
+      if (promptLine(prompt, JOBREADS_PROMPT)) {
+        // Round 1: the NAMED background launch. Round 2 (the launch is the last
+        // tool result): TWO reads of that same job, in one round, so the phone
+        // folds them. Round 3 on: prose, from the rules below.
+        const ran = toolResultsThisTurn(body);
+        if (ran === 0) {
+          for (const chunk of toolCallFrames(0, mint(), "shell", {
+            command: "sleep 5",
+            run_in_background: true,
+            description: "Wait a bit",
+            name: "nap",
+          })) {
+            send(chunk);
+          }
+          send(frame({}, "tool_calls"));
+          send(DONE_FRAME);
+          controller.close();
+          return;
+        }
+        if (ran === 1) {
+          // The id comes from the launch RESULT of THIS turn — the LAST one in
+          // the body, since the conversation's earlier turns may have launched a
+          // job too (`bg-N` restarts at 1 in a new process). The mock never
+          // mints it.
+          const id =
+            [...JSON.stringify(body).matchAll(/started background job (bg-\d+)/g)].at(-1)?.[1] ??
+            "bg-1";
+          for (const index of [0, 1]) {
+            for (const chunk of toolCallFrames(index, mint(), "shell_output", { job_id: id })) {
+              send(chunk);
+            }
+          }
+          send(frame({}, "tool_calls"));
+          send(DONE_FRAME);
+          controller.close();
+          return;
+        }
       }
       if (!followUp && promptLine(prompt, CHART_PROMPT)) {
         for (const chunk of toolCallFrames(0, mint(), "chart", CHART_SPEC)) {

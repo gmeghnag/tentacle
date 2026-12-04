@@ -70,7 +70,12 @@ const hostWith = (storeDir: string, audit?: string[]): SessionHost =>
   });
 
 const DEVICE = "0123456789abcdef";
-const PARAMS = { token: "a".repeat(64), env: "sandbox" as const, key: "A".repeat(43) };
+const PARAMS = {
+  token: "a".repeat(64),
+  env: "sandbox" as const,
+  key: "A".repeat(43),
+  psk: "A".repeat(43),
+};
 
 describe("a registration reaches the daemon's own log (Fix C)", () => {
   test("`push-registered <id8> <env>` says WHAT was registered, and for which APNs", () => {

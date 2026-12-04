@@ -79,6 +79,9 @@ Usage: tentacle-relay [options]
   --max-pushes-per-minute <n>   Pushes per registered daemon per minute (default ${RELAY_LIMITS.pushesPerMinutePerId})
   --max-pushes-per-token-per-minute <n>
                                 Pushes to one device token per minute (default ${RELAY_LIMITS.pushesPerMinutePerToken})
+  --max-buffer-mib <n>          Bytes queued outbound across every stream, in MiB
+                                (default ${RELAY_LIMITS.globalBufferBytes / 1024 / 1024}). Past it the
+                                largest-buffering stream's legs are closed
   --apns-key-file <path>        The APNs auth key (.p8). All four --apns-* values are
                                 required to carry push; without them the relay's ready
                                 frame announces no "push" and no daemon sends one
@@ -94,7 +97,7 @@ Environment: TENTACLE_RELAY_HOST, TENTACLE_RELAY_PORT,
 TENTACLE_RELAY_TRUST_PROXY (1/true/0/false), TENTACLE_RELAY_STATUS_PORT,
 TENTACLE_RELAY_MAX_DIALS_PER_MINUTE / _MAX_STREAMS_PER_IP / _MAX_STREAMS_PER_ID /
 _MAX_IDS / _MAX_IDS_PER_IP / _MAX_HELLOS_PER_MINUTE / _MAX_PUSHES_PER_MINUTE /
-_MAX_PUSHES_PER_TOKEN_PER_MINUTE, and TENTACLE_RELAY_APNS_KEY_FILE /
+_MAX_PUSHES_PER_TOKEN_PER_MINUTE / _MAX_BUFFER_MIB, and TENTACLE_RELAY_APNS_KEY_FILE /
 TENTACLE_RELAY_APNS_KEY_ID / TENTACLE_RELAY_APNS_TEAM_ID /
 TENTACLE_RELAY_APNS_TOPIC. A flag wins over the environment.
 
@@ -112,6 +115,7 @@ const LIMIT_ENV: Record<RelayLimitFlag, string> = {
   "max-hellos-per-minute": "TENTACLE_RELAY_MAX_HELLOS_PER_MINUTE",
   "max-pushes-per-minute": "TENTACLE_RELAY_MAX_PUSHES_PER_MINUTE",
   "max-pushes-per-token-per-minute": "TENTACLE_RELAY_MAX_PUSHES_PER_TOKEN_PER_MINUTE",
+  "max-buffer-mib": "TENTACLE_RELAY_MAX_BUFFER_MIB",
 };
 
 /** A positive integer, or `undefined` — the only shape any of these numbers may take. */

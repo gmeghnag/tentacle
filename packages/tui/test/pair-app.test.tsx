@@ -36,7 +36,7 @@ async function type(stdin: { write(d: string): void }, text: string, wait = 60) 
   await delay(wait);
 }
 
-const PAYLOAD = "tentacle-pair://v1?h=192.168.1.5&p=4000&c=ABCDEFGHIJ&k=deadbeef";
+const PAYLOAD = "tentacle-pair://v1?h=203.0.113.5&p=4000&c=ABCDEFGHIJ&k=deadbeef";
 /** A QR-shaped block (4 rows): `pairLines` only measures and paints it. */
 const QR = [
   "█▀▀▀▀▀█ ▄▀ █▀▀▀▀▀█",
@@ -131,7 +131,7 @@ describe("S1 `/pair`: a modal window over the same path a typed command takes", 
     await delay(40);
     await type(r.app.stdin, "/pair", 60);
     const frame = strip(r.app.lastFrame());
-    expect(frame).toContain("› /pair");
+    expect(frame).toContain("❯ /pair");
     expect(frame).toContain(PAYLOAD);
     expect(frame).toContain("▀▀▀▀▀▀▀");
     expect(frame).toContain("project work (/tmp/work)");

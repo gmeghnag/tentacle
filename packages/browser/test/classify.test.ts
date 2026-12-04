@@ -135,6 +135,22 @@ describe("classifyAction", () => {
     });
     expect(click.reasons).toContain("navigates to a new domain (evil.test)");
   });
+  // docs/feat/browser-act.md OD2: scrolling touches only the page's own
+  // viewport, so it never asks — not even as the first action on a handed-over
+  // tab, and in any mode (the tool's gate is a no-op). Mutation: return
+  // `ask: reasons.length > 0` for scroll (or let it fall through) → red.
+  test("scroll never asks, on an own or a handed-over tab", () => {
+    expect(classifyAction({ ...base, kind: "scroll" })).toEqual({
+      ask: false,
+      hard: false,
+      reasons: [],
+    });
+    expect(classifyAction({ ...base, kind: "scroll", firstOnHandedOver: true })).toEqual({
+      ask: false,
+      hard: false,
+      reasons: [],
+    });
+  });
   test("handed-over first action asks", () => {
     const v = classifyAction({
       ...base,

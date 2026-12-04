@@ -11,10 +11,14 @@
  */
 import {
   MIN_SESSION_REF,
+  type Notice,
   ambiguousSessionText,
+  info,
   matchSessionRef,
+  needsNewer,
   shortSessionId,
   shortSessionIds,
+  warning,
 } from "@tentacle/core";
 import { oneLine, paletteWindow } from "./commands.ts";
 import { glyphs } from "./glyphs.ts";
@@ -87,34 +91,38 @@ export type SessionsKeyAction = "up" | "down" | "choose" | "delete" | "close" | 
 export type SessionsChoice =
   | { readonly kind: "stay" }
   | { readonly kind: "switch"; readonly id: string; readonly reopen: boolean }
-  | { readonly kind: "refused"; readonly text: string };
+  | { readonly kind: "refused"; readonly text: Notice };
 
 export type SessionsDelete =
   | { readonly kind: "arm"; readonly state: SessionsState }
   | { readonly kind: "delete"; readonly id: string; readonly state: SessionsState }
-  | { readonly kind: "refused"; readonly text: string; readonly state: SessionsState };
+  | { readonly kind: "refused"; readonly text: Notice; readonly state: SessionsState };
 
 const HINT = "↑↓ select · enter switch · x delete · esc close";
 
-export const SWITCH_BUSY_NOTICE =
-  "_Can't switch while a turn is running — stop it (esc), or wait._";
+export const SWITCH_BUSY_NOTICE = info(
+  "Can't switch while a turn is running",
+  "stop it (esc), or wait",
+);
 
-export const SWITCHING_NOTICE = "_A session switch is in progress — wait until it finishes._";
+export const SWITCHING_NOTICE = info("A session switch is in progress · wait until it finishes");
 
-export const SWITCHING_PROMPT_NOTICE =
-  "_A session switch is in progress — your message is back in the input; send it once the switch finishes._";
+export const SWITCHING_PROMPT_NOTICE = info(
+  "A session switch is in progress",
+  "your message is back in the input · send it once the switch finishes",
+);
 
 /**
  * Commands refused while a `/sessions` switch is in flight (Review R1): each
- * would act on the old session, which is already detaching (`/close` and
- * `/clear` would only detach it, `/retry` / `/compact` / `/rename` hit a
- * session this view is leaving; `/sessions` would mark the detaching session
- * as current). `/exit` (quitting only detaches) and the read-only commands
- * stay allowed.
+ * would act on the old session, which is already detaching (`/clear` would only
+ * detach it, `/retry` / `/compact` / `/rename` hit a session this view is
+ * leaving; `/sessions` would mark the detaching session as current). `/quit`
+ * (ending the session this view is leaving, never the one it moves to) and the
+ * read-only commands stay allowed. `/close` is gone (docs/eval/session-verbs.md
+ * D3) and answers a notice wherever it is typed, so it needs no guard.
  */
 const SWITCH_GUARDED = new Set([
   "/clear",
-  "/close",
   "/retry",
   "/compact",
   "/rename",
@@ -129,7 +137,7 @@ const SWITCH_GUARDED = new Set([
 export function switchingRefusal(
   switching: boolean,
   input: { readonly kind: "prompt" } | { readonly kind: "command"; readonly name: string },
-): string | null {
+): Notice | null {
   if (!switching) {
     return null;
   }
@@ -322,7 +330,7 @@ export function sessionsArg(raw: string): string {
 /** What a `/sessions <ref>` names: one entry, or the notice to show instead. */
 export type SessionsByRef =
   | { readonly kind: "one"; readonly entry: SessionsEntry }
-  | { readonly kind: "notice"; readonly text: string };
+  | { readonly kind: "notice"; readonly text: Notice };
 
 /**
  * `/sessions <ref>` over EVERY listed session (docs/feat/session-short-id.md
@@ -339,22 +347,24 @@ export function sessionsByRef(view: SessionsView, ref: string): SessionsByRef {
     case "many":
       return {
         kind: "notice",
-        text: ambiguousSessionText(
-          shown,
-          match.items.map((e) => ({
-            id: oneLine(e.id),
-            name: oneLine(e.title),
-            folder: oneLine(e.cwd ?? ""),
-          })),
+        text: info(
+          ambiguousSessionText(
+            shown,
+            match.items.map((e) => ({
+              id: oneLine(e.id),
+              name: oneLine(e.title),
+              folder: oneLine(e.cwd ?? ""),
+            })),
+          ),
         ),
       };
     case "short":
       return {
         kind: "notice",
-        text: `_Give at least ${MIN_SESSION_REF} characters of the session id._`,
+        text: info(`Give at least ${MIN_SESSION_REF} characters of the session id`),
       };
     case "none":
-      return { kind: "notice", text: `_No session matches "${shown}" on this daemon._` };
+      return { kind: "notice", text: info(`No session matches "${shown}"`) };
   }
 }
 
@@ -367,7 +377,7 @@ export function sessionsDelete(
   if (entry.id === currentId) {
     return {
       kind: "refused",
-      text: "_This is the session you are in — /close it first._",
+      text: info("You are in this session", "/quit it first"),
       state: { ...state, armed: null },
     };
   }
@@ -381,39 +391,56 @@ export function sessionsDelete(
 const Code = { MethodNotFound: -32601, SessionArchived: -32014 } as const;
 
 /** Why `/sessions` could not list (decided by CODE, never text). */
-export function sessionsListError(error: unknown): string {
+export function sessionsListError(error: unknown): Notice {
   if (errorCode(error) === Code.MethodNotFound) {
-    return "_This daemon is too old to list sessions._";
+    return info(needsNewer("listing sessions"));
   }
-  return `_Couldn't list sessions: ${oneLine(error instanceof Error ? error.message : String(error))}_`;
+  return warning(
+    "Couldn't list sessions",
+    oneLine(error instanceof Error ? error.message : String(error)),
+  );
 }
 
 /** A `/sessions` delete that failed. */
-export function deleteFailedNotice(error: unknown): string {
-  return `_Couldn't delete the session: ${oneLine(error instanceof Error ? error.message : String(error))}_`;
+export function deleteFailedNotice(error: unknown): Notice {
+  return warning(
+    "Couldn't delete the session",
+    oneLine(error instanceof Error ? error.message : String(error)),
+  );
 }
 
 /** A switch the daemon cannot do (its detach failed: an older daemon answers `MethodNotFound`). */
-export function switchRefusedNotice(id: string): string {
+export function switchRefusedNotice(id: string): Notice {
   // D5: a command a person copies carries the FULL id (a command never carries
-  // a prefix), and `connect` needs its target: say the placeholder, not a guess.
-  return `_This daemon can't switch sessions on one connection — /exit, then \`tentacle connect <url|name> --resume ${oneLine(id)}\` (the target you started with)._`;
+  // a prefix). `/detach` (docs/feat/tui-detach.md) is the command that LEAVES
+  // the session running, and `tentacle attach <id>` (docs/feat/session-verbs.md
+  // D1: one verb for "get into a live session") comes back to it — `/quit`
+  // would END it, which is the opposite of what this hint is for.
+  return info(
+    "Can't switch sessions on one connection",
+    `/detach here, then tentacle attach ${oneLine(id)}`,
+  );
 }
 
 /** Why the session the view switched to could not be opened (a fresh one takes its place). */
-export function openFailedNotice(error: unknown): string {
+export function openFailedNotice(error: unknown): Notice {
   if (errorCode(error) === Code.SessionArchived) {
-    return "_could not open the session: it was ended meanwhile — /sessions to reopen it_";
+    return warning("Couldn't open the session", "it was ended meanwhile · /sessions to reopen it");
   }
-  return `_could not open the session: ${oneLine(error instanceof Error ? error.message : String(error))}_`;
+  return warning(
+    "Couldn't open the session",
+    oneLine(error instanceof Error ? error.message : String(error)),
+  );
 }
 
 /** QN2: my queued rows that stay on the daemon when this view leaves a session (0 → no notice). */
-export function stayingNotice(count: number): string | null {
+export function stayingNotice(count: number): Notice | null {
   if (count <= 0) {
     return null;
   }
-  return `_${count} queued ${count === 1 ? "message stays" : "messages stay"} on the daemon_`;
+  return info(
+    `${count} queued ${count === 1 ? "message stays" : "messages stay"} on the old session`,
+  );
 }
 
 function errorCode(error: unknown): number | undefined {

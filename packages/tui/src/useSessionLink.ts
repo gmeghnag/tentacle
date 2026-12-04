@@ -1,4 +1,4 @@
-import { type WakeModel, wakeStep } from "@tentacle/core";
+import { type Notice, type WakeModel, info, wakeStep } from "@tentacle/core";
 /**
  * The SESSION LINK (docs/feat/app-decomposition.md S9b): how this TUI follows a
  * session — the activity feed it streams into the transcript (`onActivity`), the
@@ -124,6 +124,12 @@ export interface SessionLinkHost {
   readonly workflowsSubRef: MutableRefObject<(() => void) | null>;
   readonly notifySubRef: MutableRefObject<(() => void) | null>;
   readonly dockMsgSubRef: MutableRefObject<(() => void) | null>;
+  /**
+   * How a child is painted in a notice: its slug, else `agent #N` (`agentLabel`,
+   * docs/feat/subagent-slug-model.md D9). A callback, because the rows are the
+   * DOCK's (`subagentsRef`) and a notice is built here, in the link's handlers.
+   */
+  readonly agentLabel: (id: string) => string;
   /** The session's MCP/skill switches (docs/feat/session-capabilities.md S4). */
   readonly capsSubRef: MutableRefObject<(() => void) | null>;
   /** The switches the daemon reported (`App`'s: it renders them). */
@@ -165,11 +171,11 @@ export interface SessionLinkHost {
    */
   readonly joinCards: (state: DisplayState) => DisplayState;
   readonly forgetArtifacts: () => void;
-  /** `level: "warn"` marks a harness line the person should notice (docs/feat/harness-notices.md S2). */
-  readonly pushNotice: (text: string, level?: "warn") => void;
+  /** A system line (`○`); a command's multi-line answer goes through `pushReply`. */
+  readonly pushNotice: (notice: Notice) => void;
   /** A compaction's grey rule (S3); `pushNotice` cannot draw one. */
   readonly pushSeparator: (text: string) => void;
-  readonly restoreInput: (text: string, why: string) => void;
+  readonly restoreInput: (text: string, why: Notice) => void;
   readonly setCompacting: (on: boolean) => void;
 
   // --- the session's own views (a follow resets each for the new one)
@@ -253,6 +259,7 @@ export function useSessionLink(host: SessionLinkHost): SessionLinkLayer {
     workflowsSubRef,
     notifySubRef,
     dockMsgSubRef,
+    agentLabel,
     capsSubRef,
     onCapsChange,
     heldRef,
@@ -324,6 +331,9 @@ export function useSessionLink(host: SessionLinkHost): SessionLinkLayer {
       const inFlight =
         streamCtrlRef.current !== null || sendNowRef.current !== null || warmingRef.current;
       const step = nextStep({ inFlight, activity });
+      if (step === "ignore" || activity.kind === "job_end") {
+        return;
+      }
       if (step === "hold") {
         heldRef.current.push(activity);
         return;
@@ -519,7 +529,10 @@ export function useSessionLink(host: SessionLinkHost): SessionLinkLayer {
       // asks for one and this laptop allows two-way — the same wake an exit arms.
       notifySubRef.current =
         session?.onSubagentNotify?.((n) => {
-          stateRef.current = appendNotice(stateRef.current, subagentNotifyNotice(n));
+          stateRef.current = appendNotice(
+            stateRef.current,
+            subagentNotifyNotice(n, agentLabel(n.agentId)),
+          );
           setScrollOffset(0);
           flushNow();
           if (n.wake && subagentsTwoWay) {
@@ -531,7 +544,10 @@ export function useSessionLink(host: SessionLinkHost): SessionLinkLayer {
       // other one agree — and the drawer keeps its last three as `you → sa-N`.
       dockMsgSubRef.current =
         session?.onSubagentMessage?.((m) => {
-          stateRef.current = appendNotice(stateRef.current, userToSubagentNotice(m));
+          stateRef.current = appendNotice(
+            stateRef.current,
+            userToSubagentNotice(m, agentLabel(m.agentId)),
+          );
           setScrollOffset(0);
           flushNow();
           setDock((prev) => noteSent(prev, m.agentId, m.text, m.n));
@@ -558,6 +574,7 @@ export function useSessionLink(host: SessionLinkHost): SessionLinkLayer {
     },
     [
       activitySubRef,
+      agentLabel,
       agentsSubRef,
       armWake,
       askContext,
@@ -647,7 +664,10 @@ export function useSessionLink(host: SessionLinkHost): SessionLinkLayer {
       // new one: back to the input field, visibly (never sent by itself).
       setCompacting(false);
       if (rowsRef.current.length > 0) {
-        restoreInput(takeAll(rowsRef.current).text, "_your queued messages are back in the input_");
+        restoreInput(
+          takeAll(rowsRef.current).text,
+          info("Your queued messages are back in the input"),
+        );
         setRows(() => []);
       }
       // Whatever the new view holds NOW is joined against the new session's list

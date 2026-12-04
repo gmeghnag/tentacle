@@ -370,7 +370,7 @@ Content changes:
 | `caddy reload` with a syntax error takes every site on the host down | D3 runs `caddy validate` inside the container before `reload`. |
 | The restart and reload drop every relayed session | The 5 min `stream_close_delay` staggers it; phones resync (F1/F2) and daemons re-register with jitter (F3). Schedule it: Owner Q4. |
 | A replaced daemon double-decrements `registered` | Core test: A → A′ (replace) → A′ closes → B from the same IP is admitted at `registeredPerIp: 1`, and so is the reverse order. |
-| IpState eviction resets counters | A fairness reset that needs > 4096 IPs (I3 debt). It never crashes, and `releaseIp` on a missing entry does nothing (`relay-core.ts:679-684`). |
+| IpState eviction resets counters | **Fixed by `fix/relay-resource-bounds`:** eviction now covers rate windows only; the live gauges are exact however many IPs churn (`relay-core.ts`). `releaseIp` on a missing entry still does nothing. |
 
 ### Tests
 

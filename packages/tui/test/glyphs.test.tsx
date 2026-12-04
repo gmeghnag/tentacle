@@ -46,10 +46,10 @@ describe("the set a host gets", () => {
   test("the two sets differ in every field, and are one cell apart for nothing", () => {
     expect(ASCII_GLYPHS.autoAccept).toBe(">>");
     expect(ASCII_GLYPHS.pointer).toBe(">");
-    expect(ASCII_GLYPHS.remote).toBe("<>");
+    expect(ASCII_GLYPHS.daemon).toBe("<>");
     expect(UNICODE_GLYPHS.autoAccept).toBe("\u23f5\u23f5");
     expect(UNICODE_GLYPHS.pointer).toBe("\u276f");
-    expect(UNICODE_GLYPHS.remote).toBe("\u21c4");
+    expect(UNICODE_GLYPHS.daemon).toBe("\u21c4");
   });
 
   test("glyphs() reads the override, and `null` restores the process's", () => {

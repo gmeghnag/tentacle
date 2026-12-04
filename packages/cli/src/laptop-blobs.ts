@@ -4,7 +4,7 @@
  * words the user sees when that, or keeping one, fails. Free of the runtime:
  * `local-runtime.ts` binds the reads and the attach.
  */
-import type { AttachmentRef } from "@tentacle/core";
+import { type AttachmentRef, type Notice, warning } from "@tentacle/core";
 
 /**
  * One session's disk behind its images (docs/feat/attachments-durable.md
@@ -19,7 +19,7 @@ export interface DurableImages {
   /** Keeps one image this laptop attached, BEFORE the ref is returned. */
   readonly keep: (ref: AttachmentRef, bytes: Uint8Array, label: string) => Promise<void>;
   /** The run's notice channel (owner Q6: at most one per event). */
-  readonly notify: (text: string) => void;
+  readonly notify: (notice: Notice) => void;
 }
 
 /** How a restore went: images re-sent, not on this laptop, or failing to re-send. */
@@ -69,7 +69,7 @@ export async function restoreImages(
 }
 
 /** At most ONE notice for a restore (owner Q6, its wording); a full success is silent. */
-export function restoreNotice(report: RestoreReport): string | null {
+export function restoreNotice(report: RestoreReport): Notice | null {
   const parts: string[] = [];
   if (report.missing > 0) {
     parts.push(
@@ -81,12 +81,15 @@ export function restoreNotice(report: RestoreReport): string | null {
       `${report.failed} earlier image(s) could not be re-sent: ${report.firstError ?? "unknown error"}`,
     );
   }
-  return parts.length === 0 ? null : `⚠ ${parts.join("; ")}`;
+  return parts.length === 0 ? null : warning(parts.join("; "));
 }
 
 /** The notice for an image this laptop could not keep (owner Q6). */
-export function keepFailedNotice(label: string, why: string): string {
-  return `⚠ image ${label} could not be saved on this laptop — after a restart the model will see it as unavailable (${why})`;
+export function keepFailedNotice(label: string, why: string): Notice {
+  return warning(
+    `Couldn't save image ${label}`,
+    `${why} · after a restart the model will see it as unavailable`,
+  );
 }
 
 /** Bytes already kept for one session (the per-session cap's used side). */
@@ -107,7 +110,7 @@ export class LaptopKeeper {
   private readonly used: () => number;
   private readonly maxBytes: number;
   private readonly timeoutMs: number;
-  private readonly notice: (text: string) => void;
+  private readonly notice: (notice: Notice) => void;
   /** The ONE notice this session shows (owner Q6: per event, not per image). */
   private warned = false;
 
@@ -119,7 +122,7 @@ export class LaptopKeeper {
     readonly maxBytes: number;
     /** A write slower than this is given up on (the attach never waits on a disk). */
     readonly timeoutMs: number;
-    readonly notice: (text: string) => void;
+    readonly notice: (notice: Notice) => void;
   }) {
     this.write = opts.write;
     this.used = opts.used;
@@ -145,10 +148,10 @@ export class LaptopKeeper {
     }
   }
 
-  private warn(text: string): void {
+  private warn(notice: Notice): void {
     if (this.warned) return;
     this.warned = true;
-    this.notice(text);
+    this.notice(notice);
   }
 
   private bounded(writing: Promise<void>): Promise<void> {

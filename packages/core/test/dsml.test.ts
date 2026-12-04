@@ -18,7 +18,7 @@ const INCIDENT = [
   "Base64 works reliably. Appending the rest.</｜DSML｜ parameter>",
   '<｜DSML｜ parameter name="fs_write">',
   '<｜DSML｜ parameter name="content" string="true">CiAgdGVzdCgiYW4gZW1w</｜DSML｜ parameter>',
-  '<｜DSML｜ parameter name="path" string="true">/Users/gmeghnag/tentacle/.tentacle/worktrees/history-validity/packages/providers/test/p4.txt</｜DSML｜ parameter>',
+  '<｜DSML｜ parameter name="path" string="true">/Users/dev-user/tentacle/.tentacle/worktrees/history-validity/packages/providers/test/p4.txt</｜DSML｜ parameter>',
   "</｜DSML｜ invoke>",
   "</｜DSML｜ calls>",
 ].join("\n");

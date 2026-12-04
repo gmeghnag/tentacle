@@ -5,15 +5,16 @@
  * wording, so it is a table here — `useHop` executes, this file decides.
  *
  * The lines carry no glyph: they are harness notices and the `○` ring is painted
- * from `NoticeItem.mark` (`state.ts`/`render-lines.ts`), the same way a `◇` is.
+ * from `render-lines.ts`, like every system line.
  * `NO_PHONE_YET` names `/pair` (RA5b): the command exists on the worker TUI, so
  * the hint points at a command that really runs (docs/feat/remote-access-pair.md).
  */
+import { type Notice, info } from "@tentacle/core";
 import { oneLine } from "./commands.ts";
 import type { HopSpec } from "./hop-command.ts";
 
-/** The two commands that ride the hop's machine; only their words differ. */
-export type HopCommandKind = "move" | "remote-control";
+/** The three commands that ride the hop's machine; only their words differ. */
+export type HopCommandKind = "move" | "remote-control" | "detach";
 
 /** The one word RA5b changed to name the command that pairs a phone (OD1). */
 export const NO_PHONE_YET = "(no phone yet: /pair)";
@@ -21,7 +22,11 @@ export const NO_PHONE_YET = "(no phone yet: /pair)";
 /** Which side a settled spec put the session on, or `null` for a plain `/move`. */
 export function remoteSide(spec: HopSpec): "on" | "off" | null {
   if (spec.target === "daemon") {
-    return "on";
+    // D2 (docs/feat/tui-detach.md): a `/detach` puts the session on the daemon
+    // too, but it is NOT a remote-control change — it leaves, and the exit line
+    // (not a notice) says where the session lives. `null` keeps both the
+    // `remote control on` line and the `/pair` hint away from it.
+    return spec.detach === true ? null : "on";
   }
   return spec.target === "local" && spec.remoteOff === true ? "off" : null;
 }
@@ -42,7 +47,11 @@ export type RemoteLine =
  * your phone"; `0` says no phone yet; absent/`null` (the registry is unreadable)
  * says neither, because the TUI cannot know (OD7).
  */
-export function remoteLine(line: RemoteLine, phones?: number | null): string {
+export function remoteLine(line: RemoteLine, phones?: number | null): Notice {
+  return info(remoteText(line, phones));
+}
+
+function remoteText(line: RemoteLine, phones?: number | null): string {
   switch (line.kind) {
     case "on": {
       const where =
@@ -56,7 +65,7 @@ export function remoteLine(line: RemoteLine, phones?: number | null): string {
     case "off":
       return `remote control off · local again${noteSuffix(line.note)}`;
     case "queued":
-      return "remote control queued · runs when this turn ends (/remote-control cancel)";
+      return "remote control queued · runs when this turn ends (/remote-control off to cancel)";
     case "cancelled":
       return "remote control cancelled · nothing changed";
   }

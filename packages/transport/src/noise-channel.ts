@@ -1,14 +1,16 @@
 /**
  * An end-to-end encrypted `DuplexChannel`: a decorator that runs
- * `Noise_IK_25519_ChaChaPoly_SHA256` over another channel and resolves only
- * once the handshake is confirmed, so whatever is built on it (`RpcPeer`,
- * `Connection`, `RemoteClient`) never sees a byte before authentication and
- * needs no change (docs/feat/e2e-channel.md). Reached only through the subpath
+ * `Noise_IKhfs_25519+MLKEM768_ChaChaPoly_SHA256` over another channel and
+ * resolves only once the handshake is confirmed, so whatever is built on it
+ * (`RpcPeer`, `Connection`, `RemoteClient`) never sees a byte before
+ * authentication and needs no change (docs/feat/e2e-channel.md,
+ * docs/feat/e2e-pq-kex.md). Reached only through the subpath
  * `@tentacle/transport/noise`, so existing importers load no crypto.
  *
- * Three flights: → IK message 1 with an EMPTY payload (replayable, so it
- * carries nothing); ← message 2 carrying one authenticated status byte (allow
- * or deny, decided by `authorize(remoteStatic)`); → a confirm, the first
+ * Three flights: → IKhfs message 1 with an EMPTY payload (replayable, so it
+ * carries nothing) plus the initiator's ML-KEM encapsulation key; ← message 2
+ * carrying one authenticated status byte (allow or deny, decided by
+ * `authorize(remoteStatic)`) and the ML-KEM ciphertext; → a confirm, the first
  * transport message. The responder resolves only on the confirm: a replayed
  * message 1 gets an answer but never a channel.
  *
@@ -32,7 +34,14 @@ import {
   readVersioned,
   withVersion,
 } from "./noise-frame.ts";
-import { type CipherState, IkInitiator, IkResponder, NoiseError, publicKeyOf } from "./noise.ts";
+import {
+  type CipherState,
+  IkHfsInitiator,
+  IkHfsResponder,
+  NoiseError,
+  publicKeyOf,
+} from "./noise.ts";
+import { type KemKeyHandle, type PqKem, kemFailureMessage } from "./pq-native.ts";
 
 export { NoiseError, type NoiseErrorKind, publicKeyOf } from "./noise.ts";
 /** The pairing compare code rides the same subpath: a client that pairs loads this crypto once. */
@@ -43,8 +52,8 @@ export {
   pairingSas,
 } from "./pairing-sas.ts";
 
-/** This channel's own version, bound in the prologue (not `PROTOCOL_VERSION`: a skew stays a clean `VersionMismatch`). */
-export const E2E_CHANNEL_VERSION = 2;
+/** This channel's own version, bound in the prologue (not `PROTOCOL_VERSION`: a skew stays a clean `VersionMismatch`). v3: `IKhfs`, hybrid X25519 + ML-KEM-768. */
+export const E2E_CHANNEL_VERSION = 3;
 export const PROLOGUE: Uint8Array = new TextEncoder().encode(`tentacle-e2e/${E2E_CHANNEL_VERSION}`);
 
 /** Below the client's 15 s dial deadline, so the error stays specific. */
@@ -78,6 +87,13 @@ export interface NoiseChannelOptions {
   /** This side's X25519 private key (32 bytes). */
   readonly staticKey: Uint8Array;
   readonly random: Random;
+  /**
+   * The ML-KEM backend. REQUIRED, like `random`: the transport has no silent
+   * fallback, because "which implementation guards the channel" is a security
+   * property and a default would hide it (docs/feat/pq-native-computer.md O2).
+   * The computer passes `bunPq`, the phone `nobleKem(random)`.
+   */
+  readonly kem: PqKem;
   readonly handshakeTimeoutMs?: number;
   /** Cap on one reassembled frame, and on frames queued before the handlers exist. */
   readonly maxMessageBytes?: number;
@@ -482,38 +498,93 @@ export function noiseInitiator(
   options: InitiatorOptions,
 ): Promise<SecureChannel> {
   const max = options.maxMessageBytes ?? INITIATOR_MAX_MESSAGE_BYTES;
-  return handshake(raw, options, "initiator", ({ fail, open, setStep }) => {
-    const hs = new IkInitiator({
+  return handshake(raw, options, "initiator", ({ fail, open, phase, setStep }) => {
+    const hs = new IkHfsInitiator({
       staticKey: options.staticKey,
       ephemeralKey: draw(options.random, 32),
       remoteStatic: options.remoteStatic,
       prologue: PROLOGUE,
     });
-    const message1 = hs.writeMessage1(EMPTY);
-    setStep((frame) => {
-      // The version byte (or a lone refusal byte) is read before any crypto.
-      const status = hs.readMessage2(readVersioned(frame, E2E_CHANNEL_VERSION));
-      if (status.length === 1 && status[0] === STATUS_DENY) {
-        // Authenticated: only the responder's static key could have said it.
-        fail(new NoiseError("denied", "the daemon refused this device"), false);
+    let decapsulationKey: KemKeyHandle | null = null;
+    /** Which KEM operation is in flight: a frame meanwhile fails closed, never queues. */
+    let busy: "keygen" | "decaps" | null = null;
+    const pending = (): never => {
+      throw new NoiseError("handshake-failed", "unexpected frame during the handshake");
+    };
+
+    /** Message 2 read, ciphertext decapsulated: the rest of the transcript, then the confirm. */
+    const decapsulate = async (key: KemKeyHandle, ct: Uint8Array): Promise<void> => {
+      let sharedSecret: Uint8Array;
+      try {
+        sharedSecret = await options.kem.kemDecaps(key, ct);
+      } catch (error) {
+        fail(new NoiseError("handshake-failed", kemFailureMessage(error, "decapsulation")), true);
         return;
       }
-      if (status.length !== 1 || status[0] !== STATUS_ALLOW) {
-        throw new NoiseError("handshake-failed", "unknown handshake status");
+      // Closed or timed out while the KEM ran: build nothing, send nothing.
+      if (phase() !== "await-msg2") return;
+      busy = null;
+      try {
+        const status = hs.finishMessage2(sharedSecret);
+        if (status.length === 1 && status[0] === STATUS_DENY) {
+          // Authenticated: only the responder's static key could have said it.
+          fail(new NoiseError("denied", "the daemon refused this device"), false);
+          return;
+        }
+        if (status.length !== 1 || status[0] !== STATUS_ALLOW) {
+          throw new NoiseError("handshake-failed", "unknown handshake status");
+        }
+        const t = hs.split();
+        const secured = new Secured(
+          raw,
+          t.send,
+          t.recv,
+          options.remoteStatic,
+          max,
+          options.onViolation,
+        );
+        open(secured);
+        secured.emit(Uint8Array.of(TYPE_CONFIRM));
+      } catch (error) {
+        fail(asNoise(error), true);
       }
-      const t = hs.split();
-      const secured = new Secured(
-        raw,
-        t.send,
-        t.recv,
-        options.remoteStatic,
-        max,
-        options.onViolation,
-      );
-      open(secured);
-      secured.emit(Uint8Array.of(TYPE_CONFIRM));
-    });
-    raw.send(withVersion(E2E_CHANNEL_VERSION, message1));
+    };
+
+    // The keypair is async (Bun's native ML-KEM has no sync op): until message 1
+    // exists, a frame is a protocol violation, not a no-op (the window `:391` left).
+    busy = "keygen";
+    setStep(pending);
+    const start = async (): Promise<void> => {
+      let pair: { ek: Uint8Array; dk: KemKeyHandle };
+      try {
+        pair = await options.kem.kemKeygen();
+      } catch (error) {
+        fail(new NoiseError("handshake-failed", kemFailureMessage(error, "key generation")), false);
+        return;
+      }
+      if (phase() !== "await-msg2") return; // closed or timed out while generating
+      let message1: Uint8Array;
+      try {
+        message1 = hs.writeMessage1(EMPTY, pair.ek);
+      } catch (error) {
+        fail(asNoise(error), false);
+        return;
+      }
+      decapsulationKey = pair.dk;
+      busy = null;
+      setStep((frame) => {
+        if (busy) pending();
+        // The version byte (or a lone refusal byte) is read before any crypto.
+        const ct = hs.readMessage2(readVersioned(frame, E2E_CHANNEL_VERSION));
+        const key = decapsulationKey;
+        decapsulationKey = null; // dropped on use, as the sync handshake did
+        if (!key) throw new NoiseError("handshake-failed", "message 1 not written yet");
+        busy = "decaps";
+        void decapsulate(key, ct);
+      });
+      raw.send(withVersion(E2E_CHANNEL_VERSION, message1));
+    };
+    void start();
   });
 }
 
@@ -525,7 +596,7 @@ export function noiseResponder(
   const max = options.maxMessageBytes ?? RESPONDER_MAX_MESSAGE_BYTES;
   return handshake(raw, options, "responder", (ctx) => {
     const { fail, open, phase, setPhase, setStep } = ctx;
-    const hs = new IkResponder({
+    const hs = new IkHfsResponder({
       staticKey: options.staticKey,
       ephemeralKey: draw(options.random, 32),
       prologue: PROLOGUE,
@@ -550,9 +621,8 @@ export function noiseResponder(
           }
           throw error;
         }
-        if (hs.readMessage1(message1).length !== 0) {
-          throw new NoiseError("handshake-failed", "message 1 must carry no payload");
-        }
+        // Its exact length is checked by the handshake: no payload to inspect.
+        hs.readMessage1(message1);
         const remoteStatic = hs.remoteStatic;
         setPhase("authorizing");
         let verdict: AuthorizeVerdict | Promise<AuthorizeVerdict>;
@@ -566,18 +636,42 @@ export function noiseResponder(
           return;
         }
         Promise.resolve(verdict).then(
-          (ok) => {
+          async (ok) => {
             if (phase() !== "authorizing") return; // closed or failed meanwhile: build nothing
-            const decided = readVerdict(ok, max);
+            let decided: ReturnType<typeof readVerdict>;
+            try {
+              decided = readVerdict(ok, max);
+            } catch (error) {
+              fail(
+                new NoiseError("handshake-failed", `authorize failed: ${asNoise(error).message}`),
+                true,
+              );
+              return;
+            }
+            // Authorize FIRST, encapsulate second — the order the sync handshake had
+            // (the encapsulation used to run inside `writeMessage2`, after the verdict).
+            let sent: { readonly ct: Uint8Array; readonly ss: Uint8Array };
+            try {
+              sent = await options.kem.kemEncaps(hs.encapsulationKey);
+            } catch (error) {
+              // A frame meanwhile already threw on its own: report this one only if we own the phase.
+              if (phase() !== "authorizing") return;
+              fail(
+                new NoiseError("handshake-failed", kemFailureMessage(error, "encapsulation")),
+                true,
+              );
+              return;
+            }
+            if (phase() !== "authorizing") return; // closed or timed out while encapsulating
             try {
               if (!decided.allowed) {
-                const message2 = hs.writeMessage2(Uint8Array.of(STATUS_DENY));
+                const message2 = hs.writeMessage2(Uint8Array.of(STATUS_DENY), sent);
                 // Not closed here: the initiator closes on reading it (no send-then-close loss); the timer covers one that never does.
                 setPhase("denied");
                 raw.send(withVersion(E2E_CHANNEL_VERSION, message2));
                 return;
               }
-              const message2 = hs.writeMessage2(Uint8Array.of(STATUS_ALLOW));
+              const message2 = hs.writeMessage2(Uint8Array.of(STATUS_ALLOW), sent);
               const t = hs.split();
               // The verdict's cap, when it gave one (P1): an admitted stranger is
               // bounded far below a paired device's default.

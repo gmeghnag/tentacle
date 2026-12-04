@@ -16,11 +16,22 @@ function deps(over: Partial<Parameters<typeof voiceCommand>[1]> = {}) {
   const out: string[] = [];
   const err: string[] = [];
   const runs: { path: string; args: readonly string[] }[] = [];
+  const captures: { path: string; args: readonly string[] }[] = [];
+  const removed: string[] = [];
   return {
     out,
     err,
     runs,
+    captures,
+    removed,
     base: {
+      capture: async (path: string, args: readonly string[]) => {
+        captures.push({ path, args });
+        return { code: 0, stdout: "engine: apple\nmicrophone: granted\nmodels dir: /m\n" };
+      },
+      removePath: (p: string) => {
+        removed.push(p);
+      },
       configDir: "/Users/me/.config/tentacle",
       execPath: "/Users/me/bin/tentacle",
       config: { ...VOICE_DEFAULTS, helperPath: "/Users/me/bin/tentacle-voice" },
@@ -55,9 +66,10 @@ describe("T10: the verbs reach the helper", () => {
   test("`status` runs the helper's status mode with the configured engine", async () => {
     const d = deps();
     await voiceCommand(["status"], d.base);
-    expect(d.runs[0]?.args[0]).toBe("status");
-    expect(d.runs[0]?.args).toContain("--engine");
-    expect(d.runs[0]?.args).toContain("apple");
+    expect(d.runs).toEqual([]); // captured, not inherited
+    expect(d.captures[0]?.args[0]).toBe("status");
+    expect(d.captures[0]?.args).toContain("--engine");
+    expect(d.captures[0]?.args).toContain("apple");
   });
 
   test("a configured modelsDir travels to both verbs", async () => {
@@ -70,9 +82,17 @@ describe("T10: the verbs reach the helper", () => {
     expect(d.runs[0]?.args).toContain("/m");
   });
 
-  test("the helper's own exit code is the command's", async () => {
+  test("`setup`: the helper's own exit code is the command's", async () => {
     const d = deps({ runHelper: async () => 7 });
-    expect(await voiceCommand(["status"], d.base)).toBe(7);
+    expect(await voiceCommand(["setup"], d.base)).toBe(7);
+  });
+
+  test("`setup` then reports one captured status row", async () => {
+    const d = deps();
+    const on = { ...d.base, config: { ...VOICE_DEFAULTS, enabled: true, helperPath: "/h" } };
+    expect(await voiceCommand(["setup"], on)).toBe(0);
+    expect(d.captures).toHaveLength(1);
+    expect(d.out.join("")).toContain("voice: ready");
   });
 });
 
@@ -131,9 +151,10 @@ describe("feat/voice-off-by-default: `status` reports the switch, and how to fli
         ...d.base,
         config: { ...VOICE_DEFAULTS, helperPath: "/h" },
       }),
-    ).toBe(0);
+    ).toBe(1); // off is not ready: `<x> status` exits 0 only when ready
     const printed = d.out.join("");
     expect(printed).toContain("disabled");
+    expect(printed).toContain("next: tentacle config set voice.enabled true");
     expect(printed).toContain('"enabled": true');
   });
 
@@ -144,8 +165,35 @@ describe("feat/voice-off-by-default: `status` reports the switch, and how to fli
       config: { ...VOICE_DEFAULTS, enabled: true, helperPath: "/h" },
     });
     expect(d.out.join("")).toContain("enabled");
-    expect(d.runs).toHaveLength(1);
-    expect(d.runs[0]?.args[0]).toBe("status");
+    expect(d.captures).toHaveLength(1);
+    expect(d.captures[0]?.args[0]).toBe("status");
+    // The helper's own stdout is re-printed verbatim.
+    expect(d.out.join("")).toContain("microphone: granted");
+  });
+
+  test("denied microphone: the helper's lines, then `next:`, exit 1", async () => {
+    const d = deps({
+      capture: async () => ({ code: 0, stdout: "microphone: DENIED (System Settings)\n" }),
+    });
+    const code = await voiceCommand(["status"], {
+      ...d.base,
+      config: { ...VOICE_DEFAULTS, enabled: true, helperPath: "/h" },
+    });
+    expect(code).toBe(1);
+    expect(d.out.join("")).toContain("microphone: DENIED");
+    expect(d.out.join("")).toContain("next: System Settings");
+  });
+
+  test("timeout or garbage → broken, exit 1", async () => {
+    for (const capture of [async () => null, async () => ({ code: 0, stdout: "???\n" })]) {
+      const d = deps({ capture });
+      const code = await voiceCommand(["status"], {
+        ...d.base,
+        config: { ...VOICE_DEFAULTS, enabled: true, helperPath: "/h" },
+      });
+      expect(code).toBe(1);
+      expect(d.out.join("")).toContain("broken: voice helper status unreadable");
+    }
   });
 
   test("`setup` prints no voice-status line (it is not a status command)", async () => {

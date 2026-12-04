@@ -7,9 +7,10 @@
  * selection (Copy, Look Up, Share) stays untouched; "show all" is the footer's.
  */
 import { type JSX, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 import { trailingFade } from "../code-block.ts";
 import { MONO, type Palette, typography } from "../theme.ts";
+import { HScrollBlock } from "./HScrollBlock.tsx";
 import { Text } from "./Text.tsx";
 
 export interface OutputBlockProps {
@@ -34,11 +35,9 @@ export function OutputBlock({
   return (
     <View>
       <View>
-        <ScrollView
-          horizontal
+        <HScrollBlock
           testID={testID}
           showsHorizontalScrollIndicator={false}
-          scrollEventThrottle={32}
           onLayout={(e) => setWidths((w) => ({ ...w, viewport: e.nativeEvent.layout.width }))}
           onContentSizeChange={(content) => setWidths((w) => ({ ...w, content }))}
           onScroll={(e) => {
@@ -49,7 +48,7 @@ export function OutputBlock({
           <Text selectable style={[styles.code, { color: palette.sec }]}>
             {text}
           </Text>
-        </ScrollView>
+        </HScrollBlock>
         {trailingFade(widths) ? (
           <View pointerEvents="none" style={styles.fade}>
             {Array.from({ length: FADE_STEPS }, (_, at) => (

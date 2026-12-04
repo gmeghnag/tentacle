@@ -5,7 +5,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import type { AttachmentRef } from "@tentacle/core";
+import { type AttachmentRef, info, warning } from "@tentacle/core";
 import {
   type AttachDraft,
   type AttachMode,
@@ -29,6 +29,7 @@ import {
   withChips,
 } from "../src/attach-draft.ts";
 import type { AttachedImage } from "../src/attach-files.ts";
+import { plain } from "./support/notice-plain.ts";
 
 const UPLOAD: AttachMode = { kind: "upload", maxBytes: 4 * 1024 * 1024 };
 const OFF: AttachMode = { kind: "off", reason: "this daemon does not take images" };
@@ -79,7 +80,7 @@ describe("routeDecision", () => {
     expect(r.insert).toBeUndefined();
     expect(r.draft.chips).toEqual([a]);
     expect(r.notices).toHaveLength(1);
-    expect(r.notices[0]).toContain("HEIC");
+    expect(plain(r.notices[0])).toContain("HEIC");
   });
 
   test("a refused decision shows every refusal and inserts nothing", () => {
@@ -90,7 +91,7 @@ describe("routeDecision", () => {
       "/attach /nope.png",
     );
     expect(r.insert).toBeUndefined();
-    expect(r.notices).toEqual(["cannot attach /nope.png: no such file"]);
+    expect(plain(r.notices)).toEqual(["cannot attach /nope.png: no such file"]);
     expect(r.draft).toBe(EMPTY_DRAFT);
   });
 
@@ -104,7 +105,7 @@ describe("routeDecision", () => {
     );
     expect(r.insert).toBeUndefined();
     expect(r.draft.chips).toEqual([]);
-    expect(r.notices).toEqual(["_images are off: this daemon does not take images_"]);
+    expect(r.notices).toEqual([info("Images are off", "this daemon does not take images")]);
   });
 
   test("images OFF still explains a refused file", () => {
@@ -114,8 +115,8 @@ describe("routeDecision", () => {
       OFF,
     );
     expect(r.notices).toHaveLength(2);
-    expect(r.notices[0]).toContain("images are off");
-    expect(r.notices[1]).toContain("huge.png");
+    expect(plain(r.notices[0])).toContain("Images are off");
+    expect(plain(r.notices[1])).toContain("huge.png");
   });
 
   test("a second paste appends to the chips it already holds", () => {
@@ -205,7 +206,10 @@ describe("submitPlan", () => {
       running: true,
     });
     expect(plan.kind).toBe("refuse");
-    if (plan.kind === "refuse") expect(plan.notice).toContain("can't send an attachment");
+    if (plan.kind === "refuse")
+      expect(plain(plan.notice)).toContain(
+        "Can't send an attachment while a turn runs — the message is kept here · stop the turn first",
+      );
   });
 
   test("chips during a /compact, or with a child open: refuse too", () => {
@@ -222,7 +226,7 @@ describe("submitPlan", () => {
       mode: OFF,
     });
     expect(plan).toMatchObject({ kind: "refuse" });
-    if (plan.kind === "refuse") expect(plan.notice).toContain("does not take images");
+    if (plan.kind === "refuse") expect(plain(plan.notice)).toContain("does not take images");
   });
 
   test("chips beat the only-paths rule: chips exist, so it sends (never a re-convert)", () => {
@@ -340,18 +344,18 @@ describe("imageRowText", () => {
 describe("attachErrorText", () => {
   test("images unavailable carries its reason", () => {
     const e = Object.assign(new Error("no vision here"), { name: "ImagesUnavailableError" });
-    expect(attachErrorText(e)).toBe("_no vision here_");
+    expect(attachErrorText(e)).toEqual(info("no vision here"));
   });
 
   test("an over-cap upload keeps the size sentence", () => {
-    expect(attachErrorText(new RangeError("image a.png is 20 MB, over the 15 MB limit"))).toBe(
-      "_image a.png is 20 MB, over the 15 MB limit_",
+    expect(attachErrorText(new RangeError("image a.png is 20 MB, over the 15 MB limit"))).toEqual(
+      info("image a.png is 20 MB, over the 15 MB limit"),
     );
   });
 
   test("an aborted upload says so", () => {
     const e = Object.assign(new Error("the upload was aborted"), { name: "UploadAbortedError" });
-    expect(attachErrorText(e)).toBe("_upload cancelled_");
+    expect(attachErrorText(e)).toEqual(info("Upload cancelled"));
   });
 
   test("`not_uploaded` (a serve restart) tells the user to press Enter again", () => {
@@ -359,7 +363,7 @@ describe("attachErrorText", () => {
       code: -32016,
       data: { reason: "not_uploaded" },
     });
-    expect(attachErrorText(e)).toContain("Enter");
+    expect(plain(attachErrorText(e))).toContain("Enter");
   });
 
   test("`images_off` from the daemon says nothing was sent", () => {
@@ -367,7 +371,7 @@ describe("attachErrorText", () => {
       code: -32016,
       data: { reason: "images_off" },
     });
-    expect(attachErrorText(e)).toContain("images are off");
+    expect(plain(attachErrorText(e))).toContain("Images are off");
   });
 
   test("an `invalid_ref` refusal shows the daemon's own words", () => {
@@ -375,18 +379,18 @@ describe("attachErrorText", () => {
       code: -32016,
       data: { reason: "invalid_ref" },
     });
-    expect(attachErrorText(e)).toBe("_the daemon refused the image: bad ref_");
+    expect(attachErrorText(e)).toEqual(warning("Couldn't attach the image", "bad ref"));
   });
 
   test("a non-Error is still a sentence", () => {
-    expect(attachErrorText("boom")).toContain("boom");
-    expect(attachErrorText(undefined)).toContain("could not be attached");
+    expect(plain(attachErrorText("boom"))).toContain("boom");
+    expect(plain(attachErrorText(undefined))).toContain("Warning · Couldn't attach the image");
   });
 
   test("matching is by code/name, never by message text: an unrelated error keeps its message", () => {
     // A message that merely mentions the words must not be read as a refusal.
-    expect(attachErrorText(new Error("not_uploaded but something else"))).toBe(
-      "_not_uploaded but something else_",
+    expect(attachErrorText(new Error("not_uploaded but something else"))).toEqual(
+      info("not_uploaded but something else"),
     );
   });
 });

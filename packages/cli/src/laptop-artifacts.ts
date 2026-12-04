@@ -11,7 +11,32 @@
  * `serve` daemon's own copy is the truth). `local-runtime.ts` is the one place
  * that decides, so this file stays testable without a daemon.
  */
+import { LogSessionStore, type SessionHostOptions } from "@tentacle/daemon";
 import type { ArtifactListResult, ArtifactMeta } from "@tentacle/protocol";
+
+/**
+ * A daemon's seed over the session store dir `dir`: it lists the artifacts kept
+ * beside a session's log and reads their blobs on demand. Two hosts use it, each
+ * over its OWN trusted copy: the worker (what this laptop's main thread kept,
+ * D11 — read only, the main thread owns that dir, §7) and a `serve` (the pages
+ * it published, docs/fix/apps-down-on-exit.md). Only a version the manifest
+ * names is ever read.
+ *
+ * `LogSessionStore` here is a plain reader (it never writes: every write op is
+ * unused), which is why the daemon's own store type can be used for it.
+ */
+export function storeSeedFrom(dir: string): SessionHostOptions["artifactSeed"] {
+  const store = new LogSessionStore(dir);
+  return (id) =>
+    laptopArtifactSeed(
+      {
+        artifacts: (uid) => store.artifactManifest(uid),
+        readArtifact: (uid, sha256, offset, length) =>
+          store.readArtifactBlob(uid, sha256, offset, length),
+      },
+      id,
+    );
+}
 
 /**
  * The versions of `list` this laptop does not hold yet, oldest first: what a

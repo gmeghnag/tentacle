@@ -7,6 +7,7 @@
  */
 import { z } from "zod";
 import { modelRefIssues } from "./models.ts";
+import { modelShapeIssues } from "./providers.ts";
 import { builtinSkillIssues } from "./skills.ts";
 import { toolEnabledIssues } from "./tool-groups.ts";
 
@@ -29,6 +30,21 @@ export const PUSH_GRACE_MAX_SECONDS = 3_600;
 /** The default grace a `serve` applies when neither the file nor a flag sets one. */
 export const DEFAULT_PUSH_GRACE_SECONDS = 30;
 
+/**
+ * What a model takes in (docs/feat/model-providers.md D1, owner P7):
+ * `input: ["text", "image"]` replaces `images`. `text` is mandatory (a model
+ * that takes no text cannot answer); `images` and `input` on one level are
+ * refused (a level must say it one way — `modelShapeIssues`).
+ */
+const InputSchema = z
+  .array(z.enum(["text", "image"]))
+  .refine((list) => list.includes("text"), {
+    message: 'input: must contain "text" (a model that takes no text cannot answer)',
+  })
+  .refine((list) => new Set(list).size === list.length, {
+    message: "input: a kind appears twice",
+  });
+
 export const ModelConfigSchema = z
   .object({
     /**
@@ -42,8 +58,10 @@ export const ModelConfigSchema = z
     model: z.string().min(1).optional(),
     /**
      * Ask a model for each session's title after its first exchange. Default
-     * false: the title is the first user message (and `/rename`). On a pod
-     * (`run`/`attach`) the LAPTOP's value decides.
+     * true (docs/feat/auto-title-default.md): one small call per session,
+     * aborted the moment a turn starts. `false`: the title is the first user
+     * message (and `/rename`). On a pod (`run`/`attach`) the LAPTOP's value
+     * decides — and a pod with no carried settings never turns it on.
      */
     autoTitle: z.boolean().optional(),
     /**
@@ -79,6 +97,8 @@ export const ModelConfigSchema = z
      * anthropic refuse image prompts. The one truth is `imageLimits()`.
      */
     images: z.boolean().optional(),
+    /** What this model takes in (D1); `images` is the older form of the same fact. */
+    input: InputSchema.optional(),
     /**
      * The detail `image_view` sends a picture at (docs/feat/image-view.md D6):
      * `auto` (default) lets the model choose per call; `low`/`high` force it.
@@ -160,6 +180,23 @@ export function networkValueProblem(value: string): string | null {
  * `JSON.parse` keeps it as an own key the record then drops. Refused by name.
  */
 function refuseProtoName(value: unknown, ctx: z.RefinementCtx): unknown {
+  return refuseProto(
+    value,
+    ctx,
+    'a model cannot be named "__proto__" (a reserved name): choose another',
+  );
+}
+
+/** The same rule for a provider name: a reserved name, its own message. */
+function refuseProtoProvider(value: unknown, ctx: z.RefinementCtx): unknown {
+  return refuseProto(
+    value,
+    ctx,
+    'a provider cannot be named "__proto__" (a reserved name): choose another',
+  );
+}
+
+function refuseProto(value: unknown, ctx: z.RefinementCtx, message: string): unknown {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return value;
   }
@@ -169,7 +206,7 @@ function refuseProtoName(value: unknown, ctx: z.RefinementCtx): unknown {
   }
   ctx.addIssue({
     code: z.ZodIssueCode.custom,
-    message: 'a model cannot be named "__proto__" (a reserved name): choose another',
+    message,
   });
   return {};
 }
@@ -308,9 +345,79 @@ export type MountConfig = {
   readonly hideExtra?: readonly string[];
 };
 
+/**
+ * A model inside a provider (docs/feat/model-providers.md D1): its server id,
+ * a description and the shared limits — never a connection key (the provider
+ * holds those, once: that is the point of the shape).
+ */
+export const ProviderModelSchema = z
+  .object({
+    /** The id the server itself uses (`claude-sonnet-5-5`, `qwen3:8b`). */
+    id: z.string().min(1),
+    description: z.string().min(1).max(300).optional(),
+    contextWindow: z.number().int().positive().optional(),
+    maxTokens: z.number().int().positive().optional(),
+    maxImageBytes: z.number().int().positive().optional(),
+    imageTokens: z.number().int().positive().optional(),
+    images: z.boolean().optional(),
+    input: InputSchema.optional(),
+  })
+  .strict();
+
+export type ProviderModelConfig = z.infer<typeof ProviderModelSchema>;
+
+/**
+ * One server and its key (D1): `provider`/`baseURL`/`apiKey`/`apiKeyCommand`
+ * plus the shared limits its models inherit, and the models it defines under
+ * short aliases. `apiKey` + `apiKeyCommand` on one provider is refused
+ * (`modelShapeIssues`), as are `input` + `images` on one level.
+ */
+export const ProviderConfigSchema = z
+  .object({
+    provider: z.enum(["openai", "anthropic"]).optional(),
+    baseURL: z.string().url().optional(),
+    /**
+     * Literal key, or `"${NAME}"` to read it from the environment at load
+     * (never written back, never logged). A missing variable means "no key".
+     */
+    apiKey: z.string().min(1).optional(),
+    apiKeyCommand: z.string().min(1).optional(),
+    models: z
+      .preprocess(
+        refuseProtoName,
+        z.record(z.string().regex(MODEL_NAME, MODEL_NAME_MESSAGE), ProviderModelSchema),
+      )
+      .optional(),
+    contextWindow: z.number().int().positive().optional(),
+    maxTokens: z.number().int().positive().optional(),
+    maxImageBytes: z.number().int().positive().optional(),
+    imageTokens: z.number().int().positive().optional(),
+    images: z.boolean().optional(),
+    input: InputSchema.optional(),
+  })
+  .strict();
+
+export type ProviderConfig = z.infer<typeof ProviderConfigSchema>;
+
 /** The settings a config file — and each of its profiles — can hold. */
 const settingsShape = {
-  model: ModelConfigSchema.optional(),
+  /**
+   * The run's model: an ALIAS of a provider's model (new shape,
+   * docs/feat/model-providers.md D1/D2), or the old shape's settings object.
+   * The two never mix in one file (`modelShapeIssues`), and `lowerProviders`
+   * turns either into the internal form `resolveConfig` reads.
+   */
+  model: z.union([z.string().min(1), ModelConfigSchema]).optional(),
+  /**
+   * Ask a model to name each session (docs/feat/auto-title-default.md). A
+   * top-level setting since the new shape (D1: it is not about ONE model); the
+   * old shape's `model.autoTitle` is still read and wins for an old-shape file.
+   */
+  autoTitle: z.boolean().optional(),
+  /** The alias (new shape) or the model id on the main endpoint (old shape). */
+  titleModel: z.string().min(1).optional(),
+  /** The detail `image_view` sends a picture at (docs/feat/image-view.md D6). */
+  imageDetail: z.enum(["auto", "low", "high"]).optional(),
   /** Named models for sub-agents (docs/feat/models-map.md); unset keys come from `model`. */
   models: z
     .preprocess(
@@ -612,7 +719,7 @@ const settingsShape = {
     .object({
       /** Default: disabled. */
       enabled: z.boolean().optional(),
-      /** The apps domain, a bare hostname; default `apps.tentacle.so`. */
+      /** The apps domain, a bare hostname; default `tntcl.dev`. */
       domain: z
         .string()
         .max(200)
@@ -901,6 +1008,20 @@ export const FileConfigSchema = z
     /** JSON-schema pointer; accepted and ignored so editors can offer hints. */
     $schema: z.string().optional(),
     ...settingsShape,
+    /**
+     * One server and its key, by name (docs/feat/model-providers.md D1): the
+     * new shape. TOP-LEVEL ONLY — a profile names a model, never a server or
+     * key (OD4), so `providers` is not in `ProfileSchema`.
+     */
+    providers: z
+      .preprocess(
+        refuseProtoProvider,
+        z.record(
+          z.string().regex(MODEL_NAME, `${MODEL_NAME_MESSAGE} (a provider name)`),
+          ProviderConfigSchema,
+        ),
+      )
+      .optional(),
     /** Named profiles, keyed by name; at most one is applied per launch. */
     profiles: z.record(ProfileSchema).optional(),
   })
@@ -909,6 +1030,12 @@ export const FileConfigSchema = z
   // profile's merged view (docs/feat/models-map.md A2). Here, so `loadConfig`
   // and `config set`'s whole-file validation both refuse it.
   .superRefine((file, ctx) => {
+    // The model/provider shape's own rules (docs/feat/model-providers.md D1): a
+    // mixed file, a duplicate alias, a name clash, a reserved name, an unknown
+    // alias, `input` beside `images`, two key forms on one provider.
+    for (const message of modelShapeIssues(file)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message });
+    }
     for (const message of modelRefIssues(file)) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message });
     }

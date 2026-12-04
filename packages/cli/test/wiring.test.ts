@@ -136,7 +136,11 @@ describe("background sub-agents wiring (docs/feat/subagent-background.md, T38)",
     // The daemon binds the host in a real session (`HostedSession`); here we do
     // it, so `start` mints an `sa-N` as usual.
     let n = 0;
-    reused.bind({ launched: () => `sa-${++n}`, ended: () => {}, now: () => Date.now() });
+    reused.bind({
+      launched: () => ({ agentId: `sa-${++n}` }),
+      ended: () => {},
+      now: () => Date.now(),
+    });
     const tool = wired.tools.get("agent_control");
     if (tool === undefined) throw new Error("agent_control is not wired");
     const gate = Promise.withResolvers<{ report: string; toolUses: number; stopReason: string }>();
@@ -810,16 +814,16 @@ describe("session titles: which model names a session (docs/feat/session-titles.
     expect(titleModelOf(buildAgent(on()))?.id).toBe(`${config.provider}:${config.model}`);
   });
 
-  test("model.autoTitle off (the default): NO title model at all, whatever else is set", () => {
-    expect(config.autoTitle).toBe(false);
+  test("model.autoTitle false: NO title model at all, whatever else is set", () => {
+    // Pinned OFF explicitly: the default is ON now (docs/feat/auto-title-default.md).
+    const off: TentacleConfig = { ...config, autoTitle: false };
+    expect(off.autoTitle).toBe(false);
     const tunnel: ModelProvider = { id: "tunnel", stream: () => (async function* () {})() };
-    expect(titleModelOf(buildAgent(config))).toBeUndefined();
-    expect(titleModelOf(buildAgent({ ...config, titleModel: "small" }))).toBeUndefined();
-    expect(titleModelOf(buildAgent(config, { modelOverride: tunnel }))).toBeUndefined();
+    expect(titleModelOf(buildAgent(off))).toBeUndefined();
+    expect(titleModelOf(buildAgent({ ...off, titleModel: "small" }))).toBeUndefined();
+    expect(titleModelOf(buildAgent(off, { modelOverride: tunnel }))).toBeUndefined();
     expect(
-      titleModelOf(
-        buildAgent(config, { modelOverride: tunnel, titleModelOverride: tunnel } as never),
-      ),
+      titleModelOf(buildAgent(off, { modelOverride: tunnel, titleModelOverride: tunnel } as never)),
     ).toBeUndefined();
   });
 

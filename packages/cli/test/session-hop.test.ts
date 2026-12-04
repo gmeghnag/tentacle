@@ -15,6 +15,7 @@ import {
   type PermissionRequest,
   type PermissionResponse,
   type StreamEvent,
+  noticePlainText,
 } from "@tentacle/core";
 import { Connection, LogSessionStore, SessionHost } from "@tentacle/daemon";
 import { ToolRegistry, shellTool } from "@tentacle/tools";
@@ -249,7 +250,7 @@ const CONTAINER: HopSpec = { target: "container", keep: true };
 /** Everything both runtimes of one hop share: ONE broker, ONE saver (D2/P2). */
 function sharedOn(store: LogSessionStore) {
   const notices: string[] = [];
-  const saver = new SessionSaver(store, (text) => notices.push(text));
+  const saver = new SessionSaver(store, (text) => notices.push(noticePlainText(text)));
   return { permissions: new PermissionBroker(), saver, notices };
 }
 
@@ -450,7 +451,7 @@ describe("D1: a failure at steps 2, 3 or 4 leaves the old runtime live (never se
         write: () => Promise.reject(new Error("ENOSPC")),
         remove: () => Promise.resolve(),
       },
-      (text) => notices.push(text),
+      (text) => notices.push(noticePlainText(text)),
     );
     const shared = { permissions: new PermissionBroker(), saver, notices };
     const a = await runtimeOn(rig(new Reply("reply-A")), shared, null);
@@ -749,7 +750,7 @@ describe("D1 step 3/4(b): cleanFor(id) — one uid's failure decides only its ow
     // blocks every hop in the process (review M1).
     const store = storeIn(dir);
     const notices: string[] = [];
-    const saver = new SessionSaver(store, (text) => notices.push(text));
+    const saver = new SessionSaver(store, (text) => notices.push(noticePlainText(text)));
     const shared = { permissions: new PermissionBroker(), saver, notices };
     const a = await runtimeOn(rig(new Reply("reply-A")), shared, null);
     const ctl = a.createSession();
@@ -1104,6 +1105,54 @@ describe("review-rollback rig: a rollback after the target's first save loses no
 // --- the facade (D2) ------------------------------------------------------
 
 describe("D2: the facade delegates to the CURRENT runtime and never re-mounts the TUI", () => {
+  test("appsOffline reaches the worker runtime whatever the place is now", async () => {
+    // Mutation: forwarding to `current` only → after the hop the worker (still
+    // possibly alive while its dispose runs) is never told.
+    const store = storeIn(dir);
+    const shared = sharedOn(store);
+    const base = await runtimeOn(rig(new Reply("reply-A")), shared, null);
+    const asked: number[] = [];
+    const worker: LocalRuntime = {
+      ...base,
+      appsOffline: async (maxMs) => void asked.push(maxMs),
+    };
+    const ctl = worker.createSession();
+    await drain(ctl.send("first"));
+    await ctl.flushed();
+    await shared.saver.drain();
+    await store.drain();
+    const uid = ctl.sessionId;
+    if (!uid) throw new Error("no uid");
+    const targetDaemon = rig(new Reply("reply-B"));
+    const hop = createHopRuntime({
+      initial: worker,
+      startup: { place: { kind: "local" }, daemonInPod: false },
+      shared,
+      build: async (_spec, handed, id): Promise<HopBuild> => {
+        const loaded = await store.load(id);
+        const record = loaded.status === "ok" ? loaded.record : null;
+        return {
+          kind: "built",
+          built: {
+            runtime: await runtimeOn(targetDaemon, handed, record, id),
+            place: { kind: "workload", engine: "docker", name: "box" },
+            folder: "not shared",
+            daemonInPod: true,
+            preexisting: false,
+            rollback: async () => {},
+          },
+        };
+      },
+      load: (id) => store.load(id),
+    });
+    await hop.appsOffline(100);
+    expect((await hop.hop(CONTAINER, uid)).kind).toBe("moved");
+    expect(hop.current()).not.toBe(worker);
+    await hop.appsOffline(200);
+    expect(asked).toEqual([100, 200]);
+    await hop.dispose();
+  });
+
   test("createSession/jobs/link/mcpStatus follow the swap; a failed hop does not move the badge", async () => {
     const store = storeIn(dir);
     const shared = sharedOn(store);
@@ -1357,7 +1406,7 @@ async function blockedStore() {
   await mkdir(root, { recursive: true });
   const store = new LogSessionStore(root);
   const notices: string[] = [];
-  const saver = new SessionSaver(store, (text) => notices.push(text));
+  const saver = new SessionSaver(store, (text) => notices.push(noticePlainText(text)));
   const shared = { permissions: new PermissionBroker(), saver, notices };
   const a = await runtimeOn(rig(new Reply("reply-A")), shared, null);
   const ctl = a.createSession();

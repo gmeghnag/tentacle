@@ -31,6 +31,8 @@ export const PROJECT_PATHS = {
   hide: `${TENTACLE_DIR}/hide`,
   /** The library fallback's spilled tool output: `<cwd>/.tentacle/tool-output/…`. */
   toolOutput: `${TENTACLE_DIR}/tool-output`,
+  /** The user's attached photos, saved for the model to open: `<cwd>/.tentacle/attachments/<file>`. */
+  attachments: `${TENTACLE_DIR}/attachments`,
 } as const;
 
 /** A workflow name — the file stem, lowercase words joined by `-`. */

@@ -10,9 +10,10 @@
  * or a *decision* another pure module still applies (`applyPanel`), never the
  * state that decided them.
  */
-import type { PermissionResponse } from "@tentacle/core";
+import type { Notice, PermissionResponse } from "@tentacle/core";
 import type { ArtifactMeta, PreviewRow } from "@tentacle/protocol";
 import type { ApprovalScroll } from "../approval-scroll.ts";
+import type { AppsConfirm } from "../apps-view.ts";
 import type { ArtifactIntent } from "../artifact-open.ts";
 import type { DockState } from "../background-focus.ts";
 import type { ChordState } from "../chord.ts";
@@ -57,6 +58,8 @@ export type KeyEffect =
   | { readonly kind: "pasteReply" }
   /** Leave the TUI (Ink unmounts). */
   | { readonly kind: "exit" }
+  /** Ctrl+C's leaving press: the SAME path as a typed `/quit` (ends the session, same questions). */
+  | { readonly kind: "quitRequest" }
   /** Abort the running turn, marking it stopped here (`stoppedHereRef`). */
   | { readonly kind: "abortTurn" }
   /** Route text through `routeAttach` (prose → insert, image paths → chips). */
@@ -130,6 +133,12 @@ export type KeyEffect =
   | { readonly kind: "deleteSchedule"; readonly id: string }
   /** `s` in `/apps`: take one app offline (`session/app_unpublish`). */
   | { readonly kind: "unpublishApp"; readonly app: string }
+  /** `y` in `/apps`: publish an offline app again (`session/app_republish`). */
+  | { readonly kind: "republishApp"; readonly app: string }
+  /** `u` in `/apps`: stop keeping an app updated (`session/app_sync`). */
+  | { readonly kind: "stopAppSync"; readonly app: string }
+  /** The `/apps` question: asked (`confirm`), or answered / dropped (absent). */
+  | { readonly kind: "setAppsConfirm"; readonly confirm?: AppsConfirm }
   /** `c` in `/previews`: copy a shared one's link (`session/preview_link`). */
   | { readonly kind: "copyPreviewLink"; readonly row: PreviewRow }
   /** `s` in `/previews`: take one down (`session/preview_stop`). */
@@ -146,7 +155,7 @@ export type KeyEffect =
   | { readonly kind: "moveCommandSel"; readonly step: -1 | 1 }
   /** Run the highlighted palette command by NAME (the App resolves it). */
   | { readonly kind: "runCommand"; readonly name: string }
-  | { readonly kind: "pushNotice"; readonly text: string }
+  | { readonly kind: "pushNotice"; readonly text: Notice }
   // --- the line-editing tail (S12, `line-layer.ts`): what a chunk every layer
   // above passed does to the input line. Each is one call on the line editor
   // or one App setter; the decision (which one, with what) is already taken.

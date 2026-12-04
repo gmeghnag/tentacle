@@ -9,6 +9,7 @@
  */
 import stringWidth from "string-width";
 import wrapAnsi from "wrap-ansi";
+import { glyphs } from "./glyphs.ts";
 import { type MessageStyle, theme } from "./theme.ts";
 
 export type MessageTone = "sent" | "queued";
@@ -20,7 +21,7 @@ const PREFIX_W = 2;
 const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 // Queued and sent share one marker: only the text colour tells them apart.
-const marker = (): string => theme.accent.bold("› ");
+const marker = (): string => theme.accent.bold(`${glyphs().pointer} `);
 
 function dress(
   prefix: string,
@@ -35,7 +36,7 @@ function dress(
   return bg(prefix + body + pad);
 }
 
-/** A message as wrapped, full-width rows: `› ` on the first, two spaces after. */
+/** A message as wrapped, full-width rows: `❯ ` on the first, two spaces after. */
 export function messageRows(
   text: string,
   width: number,

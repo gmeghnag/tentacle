@@ -1,5 +1,5 @@
 /**
- * S2 (feat/harness-notices): harness lines render as ONE grey block — `◇`/`▲`
+ * S2 (feat/harness-notices): harness lines render as ONE grey block — `○`/`▲`
  * at the head, a two-space hang for the rest, no blank rows between — and the
  * two layout paths agree row for row.
  *
@@ -47,34 +47,34 @@ beforeAll(async () => {
 });
 
 describe("noticeLines: one grey voice, a glyph by kind", () => {
-  test("an info line: `◇` and its text in the harness grey, no `●`", () => {
+  test("an info line: `○` and its text in the harness grey, no `●`", () => {
     // Mutation: leave noticeLines on theme.notice/`BULLET` → no GREY, and CYAN+
     // `●` here (today's rendering).
-    expect(probe.single).toEqual([`${GREY}◇${CLOSE} ${GREY}a job finished${CLOSE}`]);
+    expect(probe.single).toEqual([`${GREY}○${CLOSE} ${GREY}a job finished${CLOSE}`]);
     expect(probe.single.join("")).not.toContain("●");
     expect(probe.single.join("")).not.toContain(CYAN);
   });
 
-  test("a warn line: `▲` painted amber, its text still the harness grey", () => {
+  test("a warn line: the WORD «Warning», its `○` painted amber, the text still grey", () => {
     expect(probe.levels).toEqual([
-      `${AMBER}▲${CLOSE} ${GREY}it went wrong${CLOSE}`,
-      `${GREY}◇${CLOSE} ${GREY}and then fine${CLOSE}`,
+      `${AMBER}○${CLOSE} ${GREY}Warning · it went wrong${CLOSE}`,
+      `${GREY}○${CLOSE} ${GREY}and then fine${CLOSE}`,
     ]);
   });
 
   test("a multi-line notice hangs under the glyph, two spaces, still grey", () => {
-    expect(probe.two).toEqual([`${GREY}◇${CLOSE} ${GREY}a${CLOSE}`, `  ${GREY}b${CLOSE}`]);
+    expect(probe.two).toEqual([`${GREY}○${CLOSE} ${GREY}a${CLOSE}`, `  ${GREY}b${CLOSE}`]);
   });
 
   test("the hint stays `subtle`, beside the grey text", () => {
     // Mutation: paint the hint with the harness grey → no SUBTLE here.
-    expect(probe.hint).toEqual([`${GREY}◇${CLOSE} ${GREY}text${CLOSE} ${SUBTLE}(/clear)${CLOSE}`]);
+    expect(probe.hint).toEqual([`${GREY}○${CLOSE} ${GREY}text${CLOSE} ${SUBTLE}(/clear)${CLOSE}`]);
   });
 
   test("the separator keeps its own subtle rule, with no glyph", () => {
     const [line] = probe.separator;
     expect(line?.startsWith(SUBTLE)).toBe(true);
-    expect(line).not.toContain("◇");
+    expect(line).not.toContain("○");
     expect(line).not.toContain("▲");
   });
 });
@@ -95,7 +95,7 @@ describe("grouping: consecutive harness lines are one block", () => {
   test("three harness lines: no blank row between, one glyph, then hangs", () => {
     // Mutation: keep `transcriptLines`' unconditional blank row → 5 rows here.
     const rows = plain(transcriptLines([info("one"), info("two"), info("three")], opts));
-    expect(rows).toEqual(["◇ one", "  two", "  three"]);
+    expect(rows).toEqual(["○ one", "○ two", "○ three"]);
   });
 
   test("a level change re-opens the glyph; the blank row comes back only around non-harness items", () => {
@@ -105,7 +105,7 @@ describe("grouping: consecutive harness lines are one block", () => {
         opts,
       ),
     );
-    expect(rows).toEqual(["● the answer", "", "◇ one", "  two", "▲ bad", "◇ three"]);
+    expect(rows).toEqual(["● the answer", "", "○ one", "○ two", "○ Warning · bad", "○ three"]);
   });
 
   test("a separator is its own item: blank rows around it, and the block restarts", () => {
@@ -118,14 +118,14 @@ describe("grouping: consecutive harness lines are one block", () => {
     expect(rows[1]).toBe("");
     expect(rows[2]?.startsWith("──")).toBe(true);
     expect(rows[3]).toBe("");
-    expect(rows[4]).toBe("◇ b");
+    expect(rows[4]).toBe("○ b");
   });
 
   test("two user messages keep their blank row (grouping is harness-only)", () => {
     const rows = plain(transcriptLines([user("a"), user("b")], opts));
     expect(rows.length).toBe(3);
     expect(rows[1]).toBe("");
-    expect(rows[0]?.startsWith("›")).toBe(true);
+    expect(rows[0]?.startsWith("❯")).toBe(true);
   });
 
   test("PARITY: layoutTranscript lays out exactly what transcriptLines makes", () => {

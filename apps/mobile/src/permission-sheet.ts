@@ -61,6 +61,8 @@ export type SheetOptionId =
   | "reply"
   /** A `container_share` made PUBLIC; its secret link is `allow_once`. */
   | "share_public"
+  /** A first publish that also keeps the app updated; the one-shot is `allow_once`. */
+  | "app_sync"
   /**
    * A desktop action's 10-minute lease of ONE window, this turn
    * (docs/feat/desktop-control-d4b.md): offered only when the ask says it can
@@ -113,6 +115,14 @@ export type SheetState =
        * otherwise. Display/pairing only.
        */
       readonly agentId: string | null;
+      /**
+       * The call the ask is for (docs/feat/mobile-tool-group-live.md D5): the
+       * asking call's own id when the call asked for ITSELF, else null (a
+       * sub-agent's ask points at its `agent_task`, which has its own row).
+       * Display only — it picks the row that reads «waiting for you»; the sheet
+       * is what decides.
+       */
+      readonly callId: string | null;
       /**
        * Who asked, from the structured fields only (`askOrigin`: workflow beats
        * agent; nothing parsed out of text). Display only — it feeds no decision.
@@ -325,6 +335,9 @@ export function sheetOptions(req: PermissionRequest): readonly SheetOption[] {
   if (req.kind === "app_publish") {
     return [
       { optionId: "allow_once", label: "Publish once", kind: "allow" },
+      ...(req.appSync === true
+        ? ([{ optionId: "app_sync", label: "Allow & keep updated", kind: "allow" }] as const)
+        : []),
       { optionId: "reject_once", label: "No", kind: "deny" },
       ...(req.reply !== undefined
         ? ([{ optionId: "reply", label: "No, let's talk about it", kind: "reply" }] as const)
@@ -444,6 +457,8 @@ export function responseFor(
       return { allowed: true, scope: "session" };
     case "share_public":
       return { allowed: true, scope: "once", choice: "public" };
+    case "app_sync":
+      return { allowed: true, scope: "once", choice: "sync" };
     case "desktop_lease":
       return {
         allowed: true,
@@ -554,6 +569,7 @@ export function createPermissionSheet(deps: PermissionSheetDeps): PermissionShee
             }
           : null,
       agentId: entry.options?.agent?.id ?? null,
+      callId: entry.options?.agent === undefined ? (entry.options?.toolCallId ?? null) : null,
       origin: askOrigin({
         ...(entry.options?.agent === undefined ? {} : { agent: entry.options.agent }),
         ...(entry.options?.workflow === undefined ? {} : { workflow: entry.options.workflow }),

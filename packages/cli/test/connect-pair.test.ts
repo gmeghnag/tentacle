@@ -112,7 +112,7 @@ describe("pairLaptop", () => {
     });
     expect(readRecord(s.configDir, "my-app")).toEqual({ ok: true, record });
     expect(s.written.join("")).toContain(
-      "paired as 'my-app' — connect with: tentacle connect my-app",
+      "paired as 'my-app' — attach with: tentacle attach my-app",
     );
     // The key sent to the host is the key stored.
     const stored = await s.keys.file.get(record.id);

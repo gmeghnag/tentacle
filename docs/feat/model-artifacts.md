@@ -1776,7 +1776,7 @@ does not touch, stash or commit another slice's files). To check: re-run
 **Load-bearing check, re-run first** (unchanged script):
 
 ```
-$ bun /Users/gmeghnag/tentacle/.tentacle/tmp/model-artifacts/read-roundtrip.ts
+$ bun <repo>/.tentacle/tmp/model-artifacts/read-roundtrip.ts
 chunks=12 sha-equal=true
 order=enqueue,chunk0,chunk1,…,chunk11
 enqueue-before-last=true maxRpcFrame=349591 maxRawNoiseFrame=87383
@@ -2125,7 +2125,7 @@ on this tree and on HEAD's `packages/tui/src`.
 run from the worktree root):
 
 ```
-$ bun /Users/gmeghnag/tentacle/.tentacle/tmp/model-artifacts/read-roundtrip.ts
+$ bun <repo>/.tentacle/tmp/model-artifacts/read-roundtrip.ts
 chunks=12 sha-equal=true
 order=enqueue,chunk0,chunk1,…,chunk11
 enqueue-before-last=true maxRpcFrame=349591 maxRawNoiseFrame=87383

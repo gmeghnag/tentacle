@@ -18,16 +18,19 @@ import type {
   ToolResultSpill,
 } from "@tentacle/core";
 import {
+  CONNECTION_DROPPED_HEADLINE,
   type JobRowView,
-  describeEmptyTurn,
-  describeRepairs,
-  describeTruncation,
-  exitStateText,
-  jobLabel,
+  type Notice,
+  cutReplyNotice,
+  emptyTurnNotice,
+  jobEndNotice,
+  jobNaming,
+  truncationNotice,
+  unsupportedText,
+  warning,
 } from "@tentacle/core";
 import { imageRowText } from "./attach-draft.ts";
 import { oneLine } from "./commands.ts";
-import { stripInlineMarkdown } from "./harness-text.ts";
 import { HOP_WAKE_ROW } from "./hop-wake.ts";
 import type { PaletteName } from "./mascot.ts";
 import { type ArtifactCardMap, messagesToItems } from "./resume.ts";
@@ -80,13 +83,22 @@ export interface AssistantItem {
 export interface NoticeItem {
   readonly kind: "notice";
   readonly text: string;
+  /** The reason under `⎿` (`Notice.detail`): its own field, never parsed from `text`. */
+  readonly detail?: string;
   /**
    * `warn` for something that went WRONG and the person should see (a reply cut
    * at its output limit, an empty turn, a failed compaction); absent means info.
-   * It picks the glyph (`▲` vs `◇`, docs/feat/harness-notices.md S2) — the
-   * owner is colour-blind, so the SHAPE is the signal and amber only a cue.
+   * It adds the WORD «Warning» to the line (docs/fix/notice-typed.md) — the
+   * owner is colour-blind, so the word is the signal and amber only a cue.
    */
   readonly level?: "warn";
+  /**
+   * A re-ask is running for this cut reply (docs/feat/notices-wording.md D13):
+   * display bookkeeping, settled at the turn's end (`settleReask`). It says
+   * whether any of the reply had reached the screen, for the wording the line
+   * takes when the turn ends any other way than completed.
+   */
+  readonly reask?: "answered" | "empty";
   /** A grey aside after the text (`(/settings sync to use this terminal's values, or /clear)`): its own field, never parsed from `text`. */
   readonly hint?: string;
   /** Identifies a background-job notice so the live + event paths dedupe. */
@@ -106,14 +118,6 @@ export interface NoticeItem {
   readonly body?: string;
   /** Which `ChatMessage.note.kind` this notice came from (display only). */
   readonly noteKind?: string;
-  /**
-   * The `○` ring (docs/feat/remote-access-ra5.md OD5): a NOTICE MARK, not a
-   * level — `/remote-control`'s outcomes are the machine's own statements, said
-   * quietly behind the grey ring of «Thought». It picks the head glyph the way
-   * `level` does, and it is its own grouping key, so a ring line opens its own
-   * block instead of hanging under a `◇`.
-   */
-  readonly mark?: "ring";
 }
 
 /** Live progress of a sub-agent spawned by an `agent_task` tool call. */
@@ -250,39 +254,42 @@ function append(items: readonly DisplayItem[], item: DisplayItem): DisplayItem[]
 }
 
 /**
- * Build the display notice for a finished background job. It is named by
- * `label` (core's `jobLabel`: the intent, else the command), never by `jobId`,
- * which only dedupes the two feeds (docs/feat/job-rows-s2.md D8).
+ * Build the display notice for a finished background job. It is named by core's
+ * `jobNaming` (D10): its name when valid, else `job #N`/`agent #N` — never by
+ * `jobId`, which only dedupes the two feeds — and its note is the intent, else
+ * the command (docs/feat/job-rows-s3.md D10).
  */
 export function backgroundExitNotice(
   jobId: string,
-  label: string,
+  naming: { readonly label: string; readonly note: string },
   status: string,
   exitCode: number | null,
   /** Set for a sub-agent's exit: `jobId` is its `sa-N`. */
-  agent?: { readonly stopReason: string; readonly toolUses: number },
+  agent?: { readonly stopReason: string; readonly error?: string },
 ): NoticeItem {
-  const named = (kind: string, rest: string) => [kind, label, rest].filter(Boolean).join(" · ");
-  if (agent) {
-    // A child that THREW `failed`, and never "report sent": at queue time the
-    // note only reaches the model at its next step, and a failure's "report" is
-    // the error plus whatever partial output it had (owner Q2, root cause D).
-    const failed = agent.stopReason === "error";
-    const how = failed
-      ? "failed"
-      : agent.stopReason === "end_turn"
-        ? "finished"
-        : `ended (${agent.stopReason})`;
-    const gets = failed
-      ? "the agent gets its error and partial output at its next step"
-      : "the agent gets its report at its next step";
-    return {
-      kind: "notice",
-      jobId,
-      text: `${named("sub-agent", `${how} · ${agent.toolUses} tool uses`)} — ${gets}`,
-    };
-  }
-  return { kind: "notice", jobId, text: named("background job", exitStateText(status, exitCode)) };
+  // The words are core's (`jobEndNotice`), the same a resume rebuilds from the
+  // note (docs/fix/job-end-parity.md). `label` is a valid name or the unnamed
+  // label, which the function derives from the id itself.
+  const n = jobEndNotice({
+    id: jobId,
+    name: naming.label,
+    description: naming.note,
+    status,
+    ...(exitCode !== null ? { exitCode } : {}),
+    ...(agent ? { stopReason: agent.stopReason } : {}),
+    ...(agent?.error !== undefined ? { why: agent.error } : {}),
+  });
+  return { ...noticeItemOf(n), jobId };
+}
+
+/** A caller's typed {@link Notice} as a transcript item: the ONE level mapping. */
+export function noticeItemOf(n: Notice): NoticeItem {
+  return {
+    kind: "notice",
+    text: n.text,
+    ...(n.level === "warning" ? { level: "warn" as const } : {}),
+    ...(n.detail ? { detail: n.detail } : {}),
+  };
 }
 
 /** Append a standalone system notice (e.g. a failed session save). */
@@ -293,8 +300,7 @@ export function appendNotice(
     readonly host?: true;
     readonly hint?: string;
     readonly level?: "warn";
-    /** The `○` ring mark (docs/feat/remote-access-ra5.md OD5): a quiet machine line. */
-    readonly mark?: "ring";
+    readonly detail?: string;
     /**
      * Drawn as a full-width grey rule instead of a harness line: the context
      * reset's separator and a compaction's (docs/feat/harness-notices.md S3).
@@ -310,7 +316,7 @@ export function appendNotice(
     ...(opts.hint ? { hint: opts.hint } : {}),
     ...(opts.host ? { host: true as const } : {}),
     ...(opts.level ? { level: opts.level } : {}),
-    ...(opts.mark ? { mark: opts.mark } : {}),
+    ...(opts.detail ? { detail: opts.detail } : {}),
     ...(opts.separator ? { separator: true as const } : {}),
     ...(opts.body === undefined || opts.body === "" ? {} : { body: opts.body }),
   };
@@ -333,9 +339,6 @@ function turnNotices(state: DisplayState): readonly NoticeItem[] {
 function noticeSeenThisTurn(state: DisplayState, text: string): boolean {
   return turnNotices(state).some((item) => item.text === text);
 }
-
-/** The shared `warn` option for `appendNotice`'s spread. */
-const WARN = { level: "warn" } as const;
 
 /**
  * The index of THIS turn's "asked it to continue" notice when the cut being
@@ -360,7 +363,7 @@ function reaskContinueAt(state: DisplayState): number {
   if (notice === undefined || notice.kind !== "notice") {
     return -1;
   }
-  if (!notice.text.endsWith("asking it to continue")) {
+  if (notice.reask === undefined) {
     return -1;
   }
   const after = state.items.slice(at + 1);
@@ -369,14 +372,53 @@ function reaskContinueAt(state: DisplayState): number {
 }
 
 /**
- * Swap the turn's "asked it to continue" notice for the merged `again` sentence,
+ * Swap the turn's "asking it to continue" line for the merged `again` warning,
  * IN PLACE: the block keeps its position in the transcript (above the reply that
  * follows the cut) instead of a second line appearing below it.
  */
-function mergeContinueNotice(state: DisplayState, at: number, text: string): DisplayState {
-  const prev = state.items[at] as NoticeItem;
-  const merged: NoticeItem = { ...prev, text };
+function mergeContinueNotice(state: DisplayState, at: number, notice: Notice): DisplayState {
+  const { reask: _spent, detail: _old, level: _level, ...prev } = state.items[at] as NoticeItem;
+  const merged: NoticeItem = { ...prev, ...noticeItemOf(notice) };
   return { ...state, items: [...state.items.slice(0, at), merged, ...state.items.slice(at + 1)] };
+}
+
+/**
+ * The turn is over: a live "asking it to continue" line is REMOVED when the
+ * reply completed, and otherwise becomes the cut warning, in place (D13). It
+ * never outlives its turn: it would claim a continuation that is not coming.
+ */
+export function settleReask(state: DisplayState, completed: boolean): DisplayState {
+  if (!state.items.some((item) => item.kind === "notice" && item.reask !== undefined)) {
+    return state;
+  }
+  const items = state.items.flatMap((item): readonly DisplayItem[] => {
+    if (item.kind !== "notice" || item.reask === undefined) {
+      return [item];
+    }
+    if (completed) {
+      return [];
+    }
+    const { reask, ...rest } = item;
+    return [{ ...rest, ...noticeItemOf(cutReplyNotice(reask === "answered")) }];
+  });
+  return { ...state, items };
+}
+
+/**
+ * The transcript without the round the model's leaked tool call streamed (D9):
+ * the trailing run of model text. An earlier round ends in a tool call, so a
+ * tool row always separates its text from this one.
+ */
+export function dropLeakedRound(state: DisplayState): DisplayState {
+  let end = state.items.length;
+  while (end > 0) {
+    const item = state.items[end - 1];
+    if (item === undefined || item.kind !== "assistant" || item.notice === true) {
+      break;
+    }
+    end -= 1;
+  }
+  return end === state.items.length ? state : { ...state, items: state.items.slice(0, end) };
 }
 
 /**
@@ -458,11 +500,19 @@ function updateTool(
   return { ...state, items };
 }
 
+/** A failed turn's headline; its reason is the detail. */
+const TURN_FAILED_HEADLINE = "The model returned an error";
+
 /** End a turn abnormally (e.g. a model/network error), surfacing a message. */
-export function failTurn(state: DisplayState, message: string, _now: number): DisplayState {
+export function failTurn(stateIn: DisplayState, message: string, _now: number): DisplayState {
+  const state = settleReask(stateIn, false);
+  // A cut connection already said it: one event, one line (audit §1 MERGE).
+  const said = noticeSeenThisTurn(state, CONNECTION_DROPPED_HEADLINE);
   return {
     ...state,
-    items: append(state.items, { kind: "assistant", text: `⚠ ${message}` }),
+    items: said
+      ? state.items
+      : append(state.items, noticeItemOf(warning(TURN_FAILED_HEADLINE, message))),
     running: false,
     reasoning: false,
     reasoningStartedAt: null,
@@ -545,7 +595,7 @@ export function withdrawUserTurn(state: DisplayState, item: DisplayItem | undefi
  */
 export function endWithoutOutcome(state: DisplayState): DisplayState {
   return {
-    ...state,
+    ...settleReask(state, false),
     running: false,
     reasoning: false,
     reasoningStartedAt: null,
@@ -553,54 +603,19 @@ export function endWithoutOutcome(state: DisplayState): DisplayState {
   };
 }
 
-/**
- * Whether a `pushNotice` text is a HARNESS line, and its text without the
- * italics marks: ONE line wholly wrapped in `_…_` (the convention 40+ call sites
- * use: `pushNotice("_Can't compact while a turn is running._")`).
- *
- * Everything else stays a command reply — the multi-line markdown of `/help`,
- * `/model`, `/mcp`, `/tokens` keeps the model's styling (owner Q5) — and so does
- * a bare text with no italics, or a half-wrapped one. The rule is deliberately
- * syntactic and narrow: a misclassified reply would repaint a whole panel as a
- * grey aside.
- *
- * `null` = not a harness line. An empty `__` is not one either: there is nothing
- * to say, and an empty notice would draw a glyph with no text.
- */
-export function harnessNoticeOf(text: string): string | null {
-  if (text.includes("\n") || text.length < 3) {
-    return null;
-  }
-  if (!text.startsWith("_") || !text.endsWith("_")) {
-    return null;
-  }
-  const inner = text.slice(1, -1);
-  // `__` (empty) and `___` (a bare mark left by an odd caller) say nothing; a
-  // lone `_` pair around real text is the shape we want.
-  if (inner === "" || inner.startsWith("_") || inner.endsWith("_")) {
-    return null;
-  }
-  // The source is markdown (the module this text used to be drawn by): a
-  // harness line is PLAIN, so the inline markers and escapes go
-  // (`harness-text.ts` — the `/attach` usage's backticks, the hop's `\_`).
-  return stripInlineMarkdown(inner);
+/** Append a system line (tentacle speaking): always a notice, never the model's look. */
+export function pushNoticeItem(state: DisplayState, notice: Notice): DisplayState {
+  return { ...state, items: append(state.items, noticeItemOf(notice)) };
 }
 
-/** Append a command's reply (see `AssistantItem.notice`). */
-export function pushNoticeItem(
-  state: DisplayState,
-  text: string,
-  level?: "warn" | "ring",
-): DisplayState {
-  if (level === "ring") {
-    // A ring line is the machine's own words, drawn literally (never `_…_`, so
-    // no markdown stripping): `○ remote control on · live on your phone`.
-    return appendNotice(state, text, { mark: "ring" });
-  }
-  const harness = harnessNoticeOf(text);
-  if (harness !== null) {
-    return appendNotice(state, harness, level === "warn" ? { level: "warn" } : {});
-  }
+/** A host-feed notice: typed, and marked to outlive the history that follows it. */
+export function appendHostNotice(state: DisplayState, notice: Notice): DisplayState {
+  const item: NoticeItem = { ...noticeItemOf(notice), host: true };
+  return { ...state, items: append(state.items, item) };
+}
+
+/** Append a command's multi-line ANSWER (`/help`, `/mcp`, …; see `AssistantItem.notice`). */
+export function pushReply(state: DisplayState, text: string): DisplayState {
   return { ...state, items: append(state.items, { kind: "assistant", text, notice: true }) };
 }
 
@@ -769,7 +784,7 @@ export function applyEvent(state: DisplayState, event: AgentEvent, now: number):
         state,
         backgroundExitNotice(
           event.jobId,
-          jobLabel({ command: event.command }),
+          jobNaming({ command: event.command }, event.jobId),
           event.status,
           event.exitCode,
           event.agent,
@@ -789,10 +804,10 @@ export function applyEvent(state: DisplayState, event: AgentEvent, now: number):
       return event.reason === "hook" ? appendNotice(state, event.text) : state;
 
     // The reply was refused as a leaked DSML tool call and the model re-asked:
-    // shown, so the user knows why their answer was dropped
-    // (docs/fix/deepseek-dsml-leak.md).
+    // the wrong text is REMOVED and nothing is said (D9). The event keeps its
+    // text for the logs and the model (docs/fix/deepseek-dsml-leak.md).
     case "dsml_leak":
-      return appendNotice(state, event.text);
+      return dropLeakedRound(state);
 
     // A reply cut at the model's output limit, or a stream cut outright: shown,
     // because a partial answer presented as complete is the bug being fixed
@@ -813,26 +828,33 @@ export function applyEvent(state: DisplayState, event: AgentEvent, now: number):
       // MEDIUM-1). A `cut` reason is a different fact too (the stream died, no
       // re-ask follows), so it never merges either.
       const at = event.reason === "length" ? reaskContinueAt(state) : -1;
-      const text = describeTruncation(event.reason, {
-        answered: turnHasAnswerText(state),
+      const answered = turnHasAnswerText(state);
+      const notice = truncationNotice(event.reason, {
+        answered,
         retrying: event.retrying,
         ...(at >= 0 ? { again: true } : {}),
       });
       if (at >= 0) {
-        return mergeContinueNotice(state, at, text);
+        return mergeContinueNotice(state, at, notice);
       }
-      return noticeSeenThisTurn(state, text) ? state : appendNotice(state, text, WARN);
+      if (noticeSeenThisTurn(state, notice.text)) {
+        return state;
+      }
+      const item = noticeItemOf(notice);
+      const live = event.reason === "length" && event.retrying;
+      const reask = answered ? ("answered" as const) : ("empty" as const);
+      return { ...state, items: append(state.items, live ? { ...item, reask } : item) };
     }
 
     // The turn is ending with nothing produced: SAY so, never leave the screen
     // as it was (the reported "looks hung").
     case "empty_turn":
-      return appendNotice(state, describeEmptyTurn(), WARN);
+      return pushNoticeItem(state, emptyTurnNotice());
 
-    // The model was sent a repaired copy of the history (once per session;
-    // docs/feat/history-validity-invariant.md). The saved session is unchanged.
+    // The model was sent a repaired copy of the history: not shown (D1). The
+    // event stays for the logs and `tentacle -p`.
     case "history_repaired":
-      return appendNotice(state, describeRepairs(event));
+      return state;
 
     // A daemon-side bookkeeping marker: nothing to render.
     case "history_commit":
@@ -845,7 +867,7 @@ export function applyEvent(state: DisplayState, event: AgentEvent, now: number):
 
     case "turn_end":
       return {
-        ...state,
+        ...settleReask(state, event.reason === "end_turn"),
         running: false,
         reasoning: false,
         reasoningStartedAt: null,
@@ -880,10 +902,8 @@ export type SessionEvent =
   /** A newer daemon's update type this client does not know (once per type per session). */
   | { readonly type: "unsupported"; readonly kind: string };
 
-/** The notice for an update type this client does not know. */
-export function unsupportedNotice(kind: string): string {
-  return `the daemon uses features newer than this client (\`${kind}\`): update tentacle`;
-}
+/** The notice for an update type this client does not know: said once per session. */
+export const UNSUPPORTED_NOTICE = unsupportedText("tentacle");
 
 /**
  * Forget the MEASURED context fill after the history this TUI measured was
@@ -975,7 +995,8 @@ export function applySessionEvent(
     };
   }
   if (event.type === "unsupported") {
-    return appendNotice(state, unsupportedNotice(event.kind));
+    const said = state.items.some((i) => i.kind === "notice" && i.text === UNSUPPORTED_NOTICE);
+    return said ? state : appendNotice(state, UNSUPPORTED_NOTICE);
   }
   return applyEvent(state, event, now);
 }
