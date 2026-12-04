@@ -1,0 +1,284 @@
+# feat/live-lv1b — media sidecar (pion) for the leased-window stream
+
+> **Status:** implementation (APPROVED, orchestrator-delegated 2026-12-04)
+> **Branch:** `feat/live-lv1b`
+> Type: feat · **Size:** M · **Blast:** cross-module (new Go binary, helper internals, build script) · **Suited:** Opus executes; mandatory fresh-context Review, preferably another model family, red-teaming «no media after the lease ends»
+> **Changelog:** none — owner rule: EXPERIMENTAL, flag off, no fragment until the owner has tested a dev build. Nothing in this slice is user-visible.
+
+## Context
+
+*— claude-sonnet-5-5, 2026-12-04*
+
+Sub-slice LV1b of `docs/feat/live-lv1.md` (slice table `:139`, design `:200`).
+LV1a (merged, 748b265b) captures and encodes the leased window but hands the
+access units to a `sink` closure with no peer. LV1b builds the peer: a pion (Go)
+sidecar that sends them as WebRTC, and the helper code that spawns, feeds and
+reaps it. Binding inputs: stack (b) and pion v4 from E9
+(`docs/eval/desktop-live-video.md:1277`, «What LV1 must build» `:1466`, pinned
+module table `:1554-1569`); premise A (stream only while the leased window is
+visible); parent decisions OD6, OD7, OD11, OD14 (`docs/feat/live-lv1.md:283-291`).
+
+**Not in this slice:** helper ops, TS wire, RPC, config flag, daemon, client
+(LV1c); phone (LV1d); TURN/STUN (LV4). After LV1b nothing in production
+constructs a sidecar or a `StreamPipeline`.
+
+**Repro** (capability missing, 2026-12-04, this branch = `main`):
+
+```
+$ ls native
+desktop-mac  desktop-win  voice-mac            # no media-sidecar
+$ grep -rn "StreamPipeline(" native/desktop-mac
+native/desktop-mac/Tests/TentacleDesktopTests/StreamLifecycleTests.swift:116: …   # tests only
+$ grep -rn posix_spawn native/desktop-mac/Sources   # only Disclaim.swift: no sidecar spawn
+```
+
+## Implementation
+
+*— claude-sonnet-5-5, 2026-12-04*
+
+**APPROVED** (owner delegated the details; no choice below weakens an AGENTS §7
+trust rule).
+
+### Load-bearing assumption
+
+**The sidecar can only send what the helper writes to it, so ending the writes
+and the process ends the stream: the lease stays enforced in the helper.**
+The pipeline asks `stillLeased` before every step and submit
+(`native/desktop-mac/Sources/TentacleDesktop/Stream.swift:357,413`), drops an
+access unit still in flight after a stop (`:433-435`), and reaches the outside
+only through `sink` (`:143,443`). The sidecar gets encoded bytes over one
+inherited descriptor; it never captures. E9 recorded the same property
+(`docs/eval/desktop-live-video.md`, decision-rule table after `:1277`).
+
+What this does NOT give by itself: bytes already queued (helper write queue,
+pion pacer) at lease end. The design below discards the first and kills the
+process holding the second.
+
+### Preconditions
+
+- Access unit: Annex-B, SPS/PPS before each IDR, keyframe flag, pts
+  (`Stream.swift:27-33,774-788`); pts has a 1 ms timescale (`:421`).
+- Keyframe request entry point exists and is thread-safe
+  (`Stream.swift:292-308`).
+- `VideoEncoder.setBitrate` exists (`:675-679`), but `StreamPipeline.targetBitrate`
+  is a `let` (`:140`) and there is no pipeline-level setter: LV1b adds it.
+- `stop()` is idempotent and callable from any thread (`:274-288`), but nothing
+  tells an owner that the pipeline stopped itself (lease end, dead capture):
+  LV1b adds that callback.
+- The helper's **stdin/stdout are the protocol wire**
+  (`main.swift:89-90`; `Protocol.swift:220`). A child must inherit neither.
+- `SIGPIPE` is ignored only in the disclaim wrapper, after it spawned the
+  serving child (`Disclaim.swift:79,88`). In the serving process a write to a
+  dead socket would kill the helper unless the socket opts out.
+- The helper exits when its parent dies (`Disclaim.swift:102`, `main.swift:63`),
+  which closes its end of the socket.
+- Build: `desktop-build.ts` skips non-macOS (`:31`), copies to `dist/` (`:74`),
+  ad-hoc signs with an identifier (`:83`); `dist/` is ignored (`.gitignore:5`).
+  CI runs the same script with `--universal` (`.github/workflows/build.yml:136-149`)
+  on a macOS runner image that may carry `go`.
+- Gate: `bun run check` runs neither Swift nor Go (`package.json:31-34` are
+  separate scripts).
+- Toolchain: Go 1.23 at `/usr/local/go/bin/go`; E9 built pion webrtc v4.1.6,
+  interceptor v0.1.41 with 1.23.12; `@latest` needs Go ≥ 1.24 and silently
+  fetched another toolchain (eval, «Disclosure» after `:1563`).
+
+**Not verified by the planner** (Go and web fetch were not permitted in the
+planning session): any pion API beyond what E9's sender used
+(`.tentacle/tmp/live-e9/gob/main.go`: `gcc.NewSendSideBWE`,
+`cc.NewInterceptor`, `ConfigureTWCCHeaderExtensionSender`,
+`RegisterDefaultInterceptors`, `RegisterHeaderExtension`, a
+`BindLocalStream` playout-delay interceptor, `TrackLocalStaticSample`).
+**FlexFEC in the pinned versions is unverified** → step 0.
+
+### Design
+
+**Step 0 — FlexFEC spike (before any other code).** With the pinned modules,
+read the module cache and write a loopback test: pion offerer registering
+`video/flexfec-03`, our answerer. Keep FlexFEC only if all hold: no version
+bump, no Go ≥ 1.24, only public pion APIs, FEC packets observed at the receiver
+when offered, and none (and a working stream) when not offered. Otherwise ship
+**NACK only**, `answer.fec=false`, and record the reason in Execution (OD14).
+No hand-written FEC.
+
+**A. Go module `native/media-sidecar/`** (`go 1.23`, no `toolchain` line, module
+versions = E9's `go.mod`/`go.sum`, h1 sums match the eval table; every `go`
+call with `GOTOOLCHAIN=local GOFLAGS=-mod=readonly`).
+
+- `framing.go` (pure): `[u8 type][u32 BE length][payload]`. `AU=1`:
+  `[u64 BE pts µs][u8 flags, bit0 = keyframe][Annex-B]`. `CTRL=2`: JSON
+  `{"t":…}`. Payload ≤ 4 MiB (CTRL ≤ 64 KiB), checked **before** allocating;
+  unknown type, short AU or bad JSON = violation → exit non-zero. Unknown `t`
+  or member = ignored.
+- CTRL, helper → sidecar: `offer{sdp}` (once), `stop{}`. Sidecar → helper:
+  `hello{v:1}` (first frame), `answer{sdp,fec,playoutDelay}`, `keyframe{}`,
+  `bitrate{bps}`, `state{state:"connected"|"failed"|"closed",reason?}`.
+  `reason` is a fixed token (`bad-offer`, `no-h264`, `ice`, `internal`), never
+  error text.
+- `session.go`: the phone offers, the sidecar **answers**, non-trickle (answer
+  sent after gathering completes, bounded 2 s). H.264 Constrained Baseline
+  `packetization-mode=1;profile-level-id=42e01f`, `sendonly`; RTCP feedback and
+  interceptors as E9 (b2): NACK, RTCP reports, TWCC + GCC with its default
+  pacer (initial 6, min 1, max 6 Mbit/s), plus `playout-delay` min 0 / max 0 on
+  every packet **when the offer negotiates the extension** (reported in
+  `answer.playoutDelay`). Offer > 16 KiB, unparsable, or with no H.264 video →
+  `state failed`, exit.
+- ICE: `ICEServers` empty, mDNS disabled, UDP4 only (as E9). Loopback
+  candidates only through a test-only constructor option, not a flag or env.
+- Keyframe: PLI or FIR → `keyframe`; **also one on reaching `connected`** (a
+  start IDR encoded before DTLS was up is lost). Coalescing stays in the
+  helper's `KeyframePolicy`.
+- Bitrate (pure `bitrate.go`): sample GCC every 100 ms, clamp to [1, 6]
+  Mbit/s, send only on a change ≥ 5 % from the last sent.
+- Sample duration = pts delta to the previous AU (as E9), clamped to
+  [1 ms, 1 s]; the first is 33 ms.
+- Lifetime (`main.go`): fd 3 only; no flags, env, files or listeners besides
+  ICE UDP. EOF or error on fd 3, `stop`, or PeerConnection `failed`/`closed`
+  → close the peer (bounded 200 ms, no pacer drain) and exit. The fd-3 read
+  loop never waits on pion, so EOF is always seen. Nothing is logged: no SDP,
+  candidate or address reaches stdio.
+
+**B. Helper `Sidecar.swift`** (new).
+
+- Pure part: frame codec (same golden bytes as Go,
+  `native/media-sidecar/testdata/frames.hex`), CTRL decode, and
+  `SidecarBacklog`: pending AUs ≤ 2 MiB; overflow → drop all pending AUs, drop
+  non-keyframes until the next keyframe, ask the pipeline for one. CTRL is
+  never dropped. A single AU or inbound frame over its cap = violation.
+- Spawn: `socketpair(AF_UNIX, SOCK_STREAM)`, both ends `FD_CLOEXEC`,
+  `SO_NOSIGPIPE` on the helper's end; `posix_spawn` with
+  `POSIX_SPAWN_CLOEXEC_DEFAULT`, `/dev/null` on fd 0/1/2, child end `dup2`ed to
+  fd 3 (if it already is 3, move it up first). Path = `tentacle-media-sidecar`
+  beside the helper's own executable; **no PATH or env lookup**. Tests inject
+  executable + arguments.
+- Writes on their own queue: a stalled sidecar never blocks the pipeline queue
+  (where `stillLeased` runs). No write progress for 2 s → violation. No `hello`
+  within 3 s, or `v ≠ 1` → violation.
+- Reap: ONE waiter thread calls `waitpid`; `kill` only under the same lock and
+  only while not yet reaped (no pid reuse).
+- `stop()` (idempotent, any thread, never blocks): discard the backlog, queue no
+  more AUs, best-effort non-blocking `stop`, `shutdown` the socket, `SIGKILL`
+  after 500 ms if still alive.
+- `onEnd(reason)` fires exactly once: `stopped` (we asked) or `failed`
+  (violation, EOF, unexpected exit, `state failed/closed`, spawn failure).
+- `SidecarBridge`: binds a `Sidecar` to a small `LiveEncoder` protocol
+  (`requestKeyframe`, `setTargetBitrate`, `stop`) that `StreamPipeline`
+  conforms to: AU → `send`; `keyframe`/`bitrate` → pipeline; sidecar end →
+  pipeline stop; pipeline stop → sidecar stop. LV1c only constructs it and
+  should start capture on `state connected`.
+
+**C. `Stream.swift` additions.** `setTargetBitrate(bps)`: on `queue`, clamp,
+store, apply `setBitrate(bitrate(for:))` to every live encoder; the IDR budget
+follows (it reads `targetBitrate`). `onStop` closure called once, by whichever
+`stop()` wins `markStopped()` (including a stop before `start()`).
+
+**D. Build.** `scripts/desktop-sidecar.ts` (pure plan + runner):
+`sidecarBuildPlan({ci, goPath, universal})` → `build` | `skip(reason)`. Skip
+when `CI` is set (OD11: release unchanged, even though the runner may have go)
+or no `go` on PATH. A skip prints why and removes a stale
+`dist/tentacle-media-sidecar`. Build: `CGO_ENABLED=0`, `-trimpath` (no build
+paths in the binary), `-ldflags=-s -w`, `GOTOOLCHAIN=local`; `--universal` =
+arm64 + amd64 + `lipo`; sign like the helper, identifier
+`dev.tentacle.desktop.media`. A failed build fails `desktop:build` loudly.
+`package.json`: `media:test` = `go -C native/media-sidecar test ./...`.
+`build.yml`, release assets and `install.sh` unchanged.
+
+#### Orchestrator decisions
+
+*— claude-sonnet-5-5, 2026-12-04 (owner delegated; recommended option taken)*
+
+| # | Decision | Why |
+|---|---|---|
+| D1 | FlexFEC by spike with a hard rule; fallback NACK only | pinned versions beat features; API unverified |
+| D2 | Sidecar skipped under `CI` | parent says CI unchanged, but «build when go exists» alone would run it there. Executor reports this to be folded into the parent at LV1c |
+| D3 | Child gets `/dev/null` on 0/1/2; diagnostics only as fixed tokens over CTRL | protects the helper wire; no addresses in logs |
+| D4 | Lease end = discard + shutdown + SIGKILL after 500 ms; no graceful drain | no queued pixels leave after the lease |
+| D5 | Sibling path only, no override | the helper holds the Screen Recording grant; it must not spawn an arbitrary binary |
+| D6 | `hello{v:1}` version check, no helper protocol bump | stale sidecar fails cleanly |
+| D7 | UDP4 host candidates only; IPv6 deferred | E9-measured shape; LV4 revisits ICE |
+| D8 | Bridge lives here, wired by LV1c | testable now with a fake encoder |
+
+### Files
+
+In order:
+1. `native/media-sidecar/{go.mod,go.sum,framing.go,bitrate.go,session.go,playout.go,main.go,*_test.go,testdata/frames.hex}` (new; `flexfec.go` only if step 0 passes)
+2. `native/desktop-mac/Sources/TentacleDesktop/Sidecar.swift` (new)
+3. `native/desktop-mac/Sources/TentacleDesktop/Stream.swift` (`setTargetBitrate`, `onStop`, `LiveEncoder`)
+4. `native/desktop-mac/Tests/TentacleDesktopTests/SidecarTests.swift` (new), `StreamLifecycleTests.swift` (extend)
+5. `scripts/desktop-sidecar.ts` (new), `scripts/desktop-build.ts`, `package.json`, `scripts/test/desktop-sidecar.test.ts` (new)
+6. this doc (Execution)
+
+No protocol, daemon, client, tools, config or mobile file. No `protocol.d/` note.
+
+### Failure modes
+
+| Case | Convergence |
+|---|---|
+| Lease ends / Stop | `stillLeased` false → pipeline stops → `onStop` → sidecar `stop`, backlog discarded, kill ≤ 500 ms |
+| Window hidden | no AUs; sidecar and ICE stay up; resume IDR on return. No idle timeout in the sidecar |
+| Sidecar crashes / exits | EOF (no SIGPIPE) → `onEnd(failed)` → pipeline stop; reaped |
+| Sidecar stalls | backlog bounded; 2 s without progress → kill, `failed` |
+| Sidecar ignores `stop` and EOF | SIGKILL, reaped |
+| Helper crashes or is killed | socket closes → sidecar exits on EOF; needs no other holder of the helper end (CLOEXEC) |
+| Missing binary / spawn error | `failed` at start; no pipeline left running |
+| Oversize / garbage frame, either direction | that side ends the stream; no allocation from the claimed length |
+| Bad offer, no H.264 | `state failed{reason}`, exit |
+| ICE never connects | pion `failed` → exit → `failed`. The 5 s phone timeout is LV1d |
+| `playout-delay` / TWCC not offered | stream still works; without TWCC the target stays at 6 Mbit/s |
+| Backlog overflow | whole GOP tail dropped, keyframe requested; never an orphan P-frame |
+| `stop()` before or during spawn | recorded; the spawned child is killed, nothing adopted |
+| No `go`, or `CI` | skip with a message, stale binary removed; LV1c's `probe` will not claim `stream` |
+
+### Tests
+
+Red before green, on the assertion (stub returning the wrong value first; a
+missing symbol does not count). No fixed sleeps as sync; wait on the condition
+with a timeout that fails.
+
+- Go `framing_test`: golden bytes round trip; split reads; 4 MiB accepted,
+  4 MiB + 1 rejected without allocating; unknown type; short AU.
+- Go `session_test`, over a real `syscall.Socketpair` with a fake front and an
+  in-process pion receiver (loopback): `hello` first; answer; `connected` →
+  `keyframe`; injected PLI and FIR → `keyframe`; AU bytes arrive as H.264 with
+  SPS/PPS; `playout-delay` bytes 0,0,0 on **every** received packet when
+  offered, `playoutDelay=false` and still streaming when not; NACK negotiated;
+  FlexFEC per step 0, both directions; bad offer / no H.264 → `failed`;
+  answer carries host candidates only, none `.local`.
+- Go `bitrate_test`: clamp, 5 % threshold. A GCC target change reaches the front
+  as `bitrate` (injected estimator).
+- Go `main_test`: the built binary with the socket as `ExtraFiles[0]` exits on
+  EOF, on `stop`, and on EOF while negotiating.
+- Swift `SidecarTests`, fixtures via `/bin/sh -c` on fd 3: golden bytes; backlog
+  overflow rule; child sees no leaked descriptor and writes nothing to the
+  parent's stdout; exited child → one `onEnd(failed)`, process survives (no
+  SIGPIPE); oversize inbound → killed; stalled reader → killed while the
+  caller's `send` returned at once; `trap`-ing child → SIGKILL, `waitpid` reports
+  `ECHILD`; after `stop()` no AU reaches the child; missing path → `failed`.
+  Bridge with a fake encoder: keyframe, bitrate, end → encoder stop, encoder
+  stop → sidecar stop.
+- `StreamLifecycleTests`: `onStop` exactly once under two stops and for a stop
+  before `start()`; `setTargetBitrate` changes the target used by the policy.
+- `desktop-sidecar.test.ts`: `CI` → skip; no go → skip and stale file removed;
+  universal → two arches + lipo; env carries `GOTOOLCHAIN=local`; args carry
+  `-trimpath`.
+- Mutations to run and revert: drop `SO_NOSIGPIPE`; drop
+  `POSIX_SPAWN_CLOEXEC_DEFAULT`; don't discard the backlog in `stop`; drop the
+  playout interceptor.
+- Gate: `bun run media:test`, `bun run desktop:test`, `bun run desktop:build`
+  (check sidecar size, signature, `--universal` once), `bun run check`.
+  No tracked file may carry a real address, host or user name
+  (`scripts/test/no-personal-details.test.ts`).
+
+### Notes / unverified until later slices
+
+- A real phone receiver: WKWebView playing this sender, its mDNS-only offer
+  connecting by peer-reflexive candidates, 1440 px H.264 under a level-3.1
+  `profile-level-id`, and whether it offers `playout-delay` / FlexFEC (LV1d spike).
+- macOS Local Network permission for the sidecar's UDP, expected to attribute to
+  the helper (LV1c, on the dev build).
+- Below 6 Mbit/s the QP floor only learns from over-budget IDRs;
+  `KeyframeBudgetTests` measures 6 Mbit/s only (revisit in LV1c with real GCC).
+- RTP timestamps lag one frame after a hidden gap (E9's duration rule).
+
+## Execution
+
+## Review
