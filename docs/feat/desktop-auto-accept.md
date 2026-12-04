@@ -569,3 +569,40 @@ also classifies, deny-by-default: Windows shells/hosts by name/`.exe` stem/full 
 Over-matching only asks more. Tests: `desktop-wire.test.ts` (4 new) and `desktop-actions.test.ts` T12c
 (launch asks every time). **Mutations, each red then restored:** names dropped → 2 fail; id-prefixes +
 script regex dropped → 2 fail; program extraction off → 1 fail.
+
+### Round 4
+
+*— claude-opus-5-5, 2026-12-04* (merge `bc961d3e` + fix `3dc0d309`; same reviewer session as rounds 1–3)
+
+**Verdict: PASS.**
+
+- **Merge dropped nothing.** The branch diff before the merge (`4d72a4cc..629e0370`) and after it
+  (`6bb1f734..bc961d3e`) cover the same 33 files with the same +2298/−114. A diff of the two diffs shows only
+  index hashes, hunk offsets, re-indented context and main's new neighbours. The two conflict sites
+  (`git show --cc`): `cli/src/main.ts` keeps all of main's
+  `owningSignals`/`modelLabel`/`onStopSignal`/`detach`/`closeOnQuit`/`othersOnSession` and the branch's
+  `desktopControl: true`. `daemon/src/hosted-session.ts` keeps main's `reportTitleError` and the branch's
+  `desktopAuto`/`desktopAutoEpoch`. The `ownerTurns`/epoch hunks are intact. The one value that changed:
+  main's `1000 → 10_000` in `e2e-remote.test.ts` is now the branch's `WAIT_MS` (30_000), which keeps the longer timeout.
+- **Windows = the macOS shape.** `isTerminalApp` (`packages/tools/src/desktop-wire.ts:700-815`) now also
+  matches Windows shells and terminals by name, `.exe`, full path, quoted path, command line, Store id and
+  `%ComSpec%`, plus `.bat/.cmd/.ps1/.vbs/.lnk` targets. Probe: `cmd.exe`,
+  `"C:\…\cmd.exe" /k`, `cmd /c dir`, `…\SysWOW64\…\powershell.exe`, `pwsh`, `wt.exe`,
+  `Microsoft.WindowsTerminal_…!App`, `wsl.exe`, `bash.exe`, `x.bat`, `run.ps1` → T. `notepad.exe`, `Excel`,
+  `EXCEL.EXE`, `TextEdit` → not flagged. It is a **denylist**, like the macOS one, **not deny-by-default**. Over-matching
+  only asks more.
+- **LOW (not blocking): interpreters and 8.3 names are not classified** (`python.exe`, `node.exe`,
+  `rundll32.exe`, `msiexec.exe`, `POWERS~1.EXE`). This is not a new capability: under auto-accept the shell tool
+  is auto-approved on that same host (`autoApproves`, `core/src/permission.ts:490-514` excludes only
+  `desktop_action` among these), so `launch python.exe -c …` does nothing the shell could not already do. What this
+  class must protect (typing into a terminal or IDE window that answers tentacle's prompts) is rule 5b, on windows,
+  and that is unchanged. The robust form, if wanted later: under auto, never lend a `launch` that has `args`.
+- **Mutation:** program extraction off + the `cmd`/`powershell` names dropped ⇒ 3 red (desktop-wire ×2,
+  T12c). Reverted, `git status` clean.
+- **§7:** no broker code touched (the single-broker regression test passes in the gate). A pod gets no desktop toolset
+  (`wiring.ts` builds it only from `options.desktop`). An external caller's turn is never lent (`Connection.external` →
+  no `own`; T5/T10/T11). Auto-accept is still never an answer to a raised desktop ask (`autoApproves` unchanged).
+- **Gate:** `bun run check` → typecheck ✓, lint ✓, **24631 pass / 16 skip / 0 fail** (1690 files, 92.5 s). I did not check the 16
+  skips one by one. The five opt-in groups (AGENTS §6) hold several tests each, and this diff adds no skip.
+- **Executor:** fixed exactly what was asked, with red mutations recorded in its own notes; it chose the denylist over
+  the arg-based rule (acceptable, see LOW).
