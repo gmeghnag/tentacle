@@ -18,6 +18,7 @@
  * receives.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { realpathSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,6 +28,7 @@ import type { EngineHost, EngineKind } from "../src/engine-host.ts";
 import type { HopPlace } from "../src/hop-plan.ts";
 import { hopPromptDetail } from "../src/hop-proposal.ts";
 import { type HopEngineHost, hopPromptFacts } from "../src/hop-targets.ts";
+import { workspaceTargetFor } from "../src/workspace-mount.ts";
 
 let dir: string;
 
@@ -67,11 +69,17 @@ function config(cwd: string, over: Partial<TentacleConfig> = {}): TentacleConfig
 function deps(
   conf: TentacleConfig,
   endpoint: EngineEndpoint | undefined,
-  opts: { mount?: boolean } = {},
-): { config: TentacleConfig; host: (engine: EngineKind) => HopEngineHost; mount?: boolean } {
+  opts: { mount?: boolean; platform?: string } = {},
+): {
+  config: TentacleConfig;
+  host: (engine: EngineKind) => HopEngineHost;
+  mount?: boolean;
+  platform?: string;
+} {
   return {
     config: conf,
     ...(opts.mount === false ? { mount: false } : {}),
+    ...(opts.platform === undefined ? {} : { platform: opts.platform }),
     host: (): HopEngineHost => ({
       host: {} as EngineHost,
       ...(endpoint === undefined ? {} : { endpoint }),
@@ -81,6 +89,14 @@ function deps(
 }
 
 const LOCAL: HopPlace = { kind: "local" };
+
+/**
+ * The container path `cwd` mounts at — the spelling the prompt shows. POSIX: the
+ * logical cwd itself; win32: `/mnt/<drive>/…` (OD5/W8), which is why a row cannot
+ * compare with the host path literally there.
+ */
+const mountTarget = (cwd: string): string =>
+  workspaceTargetFor(realpathSync.native(cwd), process.platform) ?? cwd;
 const CONTAINER = { target: "container", keep: true } as const;
 
 describe("H5 review 3: the prompt's mount is the mount the BUILD would use", () => {
@@ -100,13 +116,13 @@ describe("H5 review 3: the prompt's mount is the mount the BUILD would use", () 
     expect(text).not.toContain("read-write");
   });
 
-  test("a local unix endpoint DOES show the real host path, read-write", () => {
+  test("a local unix endpoint DOES show the real mount, read-write", () => {
     // Non-vacuity: the same seam still says the mount when there really is one.
     const conf = config(dir);
     const facts = hopPromptFacts({ ...deps(conf, UNIX) }, CONTAINER, LOCAL);
     const text = hopPromptDetail(CONTAINER, facts);
     expect(text).toContain("read-write");
-    expect(text).toContain(dir);
+    expect(text).toContain(mountTarget(dir));
   });
 
   test("the engine the prompt names is the one the build would use (podman)", () => {
@@ -124,7 +140,9 @@ describe("H5 review 2: the mount gate's `ask` MERGES into the proposal's ONE pro
     // (`session-hop-targets.test.ts`'s rig). The proposal's prompt must carry it,
     // or the owner approves blind and is asked twice.
     const conf = config("/etc");
-    const facts = hopPromptFacts({ ...deps(conf, UNIX) }, CONTAINER, LOCAL);
+    // The `/etc` danger is a POSIX spelling: pin the mount gate's vocabulary
+    // (on win32 the gate rightly refuses a source with no drive letter).
+    const facts = hopPromptFacts({ ...deps(conf, UNIX, { platform: "linux" }) }, CONTAINER, LOCAL);
     // Mutation: `gate` never set → absent, and the build raises a second prompt.
     expect(facts.gate).toBeDefined();
     expect(facts.gate ?? "").toContain("/etc");

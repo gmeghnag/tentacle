@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import {
   type FlowMeta,
   type FlowResult,
@@ -349,7 +350,8 @@ describe("runAttempt: a timeout kills the whole attempt tree (review round 1 F3)
     }
   });
 
-  test("nothing of the attempt outlives the timeout", async () => {
+  // The fixture itself is `sleep` + `pgrep`/`pkill`: no such tools on Windows.
+  posixOnly("bin")("nothing of the attempt outlives the timeout", async () => {
     const dir = await mkdtemp(join(tmpdir(), "e2e-attempt-"));
     const m = `9${Math.floor(Math.random() * 900000 + 100000)}`;
     markers.push(m);
@@ -403,28 +405,33 @@ describe("Ctrl+C reaps the attempt's tree (review round 2 R1)", () => {
       .split("\n")
       .filter(Boolean);
 
-  test("nothing of the attempt outlives the harness", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "e2e-sigint-"));
-    const m = `9${Math.floor(Math.random() * 900000 + 100000)}`;
-    const script = join(dir, "harness.ts");
-    const runTs = join(import.meta.dir, "..", "e2e", "run.ts");
-    await Bun.write(
-      script,
-      `import { runAttempt } from ${JSON.stringify(runTs)};\nawait runAttempt(["sh", "-c", "sleep ${m} & sleep ${m}"], {\n  cwd: ${JSON.stringify(dir)}, env: {},\n  stdoutPath: ${JSON.stringify(join(dir, "out.log"))},\n  stderrPath: ${JSON.stringify(join(dir, "err.log"))},\n  timeoutMs: 120000,\n});\n`,
-    );
-    const child = Bun.spawn(["bun", script], { stdout: "ignore", stderr: "ignore" });
-    // Long enough for the attempt to lead its group and start both sleeps.
-    await Bun.sleep(1500);
-    child.kill("SIGINT");
-    await child.exited;
-    await Bun.sleep(500);
-    const left = alive(m);
-    if (left.length > 0) {
-      Bun.spawnSync(["pkill", "-9", "-f", `sleep ${m}`]);
-    }
-    expect({ survived: left }).toEqual({ survived: [] });
-    await rm(dir, { recursive: true, force: true });
-  }, 30_000);
+  // `sleep` + `pgrep`/`pkill` again: the harness's SIGINT reap is the property.
+  posixOnly("bin")(
+    "nothing of the attempt outlives the harness",
+    async () => {
+      const dir = await mkdtemp(join(tmpdir(), "e2e-sigint-"));
+      const m = `9${Math.floor(Math.random() * 900000 + 100000)}`;
+      const script = join(dir, "harness.ts");
+      const runTs = join(import.meta.dir, "..", "e2e", "run.ts");
+      await Bun.write(
+        script,
+        `import { runAttempt } from ${JSON.stringify(runTs)};\nawait runAttempt(["sh", "-c", "sleep ${m} & sleep ${m}"], {\n  cwd: ${JSON.stringify(dir)}, env: {},\n  stdoutPath: ${JSON.stringify(join(dir, "out.log"))},\n  stderrPath: ${JSON.stringify(join(dir, "err.log"))},\n  timeoutMs: 120000,\n});\n`,
+      );
+      const child = Bun.spawn(["bun", script], { stdout: "ignore", stderr: "ignore" });
+      // Long enough for the attempt to lead its group and start both sleeps.
+      await Bun.sleep(1500);
+      child.kill("SIGINT");
+      await child.exited;
+      await Bun.sleep(500);
+      const left = alive(m);
+      if (left.length > 0) {
+        Bun.spawnSync(["pkill", "-9", "-f", `sleep ${m}`]);
+      }
+      expect({ survived: left }).toEqual({ survived: [] });
+      await rm(dir, { recursive: true, force: true });
+    },
+    30_000,
+  );
 
   test("the reap handler lives only while an attempt runs (`--hold` keeps its own Ctrl+C)", async () => {
     // `E2E_HOLD` waits on SIGINT AFTER the flows, then writes the summary: a

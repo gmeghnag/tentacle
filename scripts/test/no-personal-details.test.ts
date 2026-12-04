@@ -129,15 +129,30 @@ function describeFinding(path: string, x: Finding): string {
 const denylist = loadDenylist(denylistPath(), readOrMissing);
 
 describe("no personal details in the repo", () => {
-  test("the file list is real (not empty)", () => {
-    expect(repoFiles().length).toBeGreaterThanOrEqual(1000);
-  });
+  // A whole-repo scan: `git ls-files` (untracked files included) plus every
+  // file's first 8 KB read. ~1 s on a Mac and 1.4 s on native Windows on a clean
+  // tree, but 40 s there with a large untracked file present (both measured,
+  // fix/windows-test-triage-2 round 6) — so the two scan rows carry their own
+  // bound instead of bun's 5 s.
+  const SCAN_MS = 120_000;
 
-  test("no home-LAN or tailnet address, except the allowlisted range checks", () => {
-    const { problems, stale } = addressReport(repoFiles(), ALLOWED);
-    expect(problems).toEqual([]);
-    expect(stale).toEqual([]);
-  });
+  test(
+    "the file list is real (not empty)",
+    () => {
+      expect(repoFiles().length).toBeGreaterThanOrEqual(1000);
+    },
+    SCAN_MS,
+  );
+
+  test(
+    "no home-LAN or tailnet address, except the allowlisted range checks",
+    () => {
+      const { problems, stale } = addressReport(repoFiles(), ALLOWED);
+      expect(problems).toEqual([]);
+      expect(stale).toEqual([]);
+    },
+    SCAN_MS,
+  );
 
   test("the private denylist, when present, is readable and not empty", () => {
     expect(denylist.state === "fail" ? denylist.reason : "").toBe("");

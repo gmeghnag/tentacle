@@ -163,6 +163,9 @@ function entries(counts: Readonly<Record<string, number>>): readonly [string, nu
  */
 const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
   bin: [
+    // +2 (fix/windows-test-triage-2): the two attempt-reap rows spawn `sleep`
+    // and find it with `pgrep`/`pkill` — no such tools on native Windows.
+    ["apps/mobile/test/e2e-gate.test.ts", 2],
     ["apps/mobile/test/e2e-remote.test.ts", 13],
     ["packages/agent/test/harness-process.test.ts", 1],
     ["packages/cli/test/kept-cmd.test.ts", 6],
@@ -192,11 +195,19 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
   ],
   mode: [
     ["apps/apps-host/test/server.test.ts", 1],
+    // +1 each (fix/windows-test-triage-2, three files): the tool-output tmp
+    // fallback is trusted only under a 0700 parent, which NTFS cannot express.
+    ["packages/agent/test/tool-output-round2.test.ts", 1],
+    ["packages/agent/test/tool-output.test.ts", 1],
     ["packages/cli/test/attach-plain-resume.test.ts", 1],
     ["packages/cli/test/config-run.test.ts", 1],
+    // +2 (fix/windows-test-triage-2): the control socket's fallback dir is
+    // guarded by 0700 + uid ownership; NTFS has neither (W6's ACL check owns it).
+    ["packages/cli/test/control-socket.test.ts", 2],
     ["packages/cli/test/kept-cmd.test.ts", 3],
     ["packages/cli/test/relay.test.ts", 2],
     ["packages/cli/test/session-hop.test.ts", 2],
+    ["packages/cli/test/tool-output-wiring.test.ts", 1],
     ["packages/cli/test/tui-presence.test.ts", 1],
     // +2 (feat/windows-containers): the two `chmod 000` rows of `.tentacle/hide`
     // were W8's native fails once the gate accepted `C:\…`; NTFS denies nothing.
@@ -206,6 +217,13 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
     ["packages/exec/test/confinement.test.ts", 9],
   ],
   os: [
+    // +1 (fix/windows-test-triage-2): win32 cannot `stat` a bound socket file
+    // (EACCES), so "a stale socket vs a live hub" is a POSIX property; the pipe's
+    // own second-start row still runs.
+    ["packages/cli/test/browser-host.test.ts", 1],
+    // +1 (fix/windows-test-triage-2): `daemon stop` is the SIGTERM path, which
+    // win32 refuses (`daemon-stop.ts`); daemon-stop.test.ts pins the refusal.
+    ["packages/cli/test/ps-dispatch.test.ts", 1],
     // The two real-process `serve --resident` cases: the pod resident is Linux-only.
     ["packages/cli/test/serve-resident.test.ts", 2],
     // The three delivery cases (SIGTERM/SIGHUP/SIGINT) are one inline marker in a
@@ -217,6 +235,8 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
     // Who exits on SIGTERM/SIGHUP once a shell command ran (the net that does so
     // is POSIX-only): two cases per signal, one held and one not.
     ["packages/cli/test/signal-owner.test.ts", 4],
+    // +1 (fix/windows-test-triage-2): the `sudo` uid:gid hand-back; no sudo on win32.
+    ["packages/cli/test/update.test.ts", 1],
     ["packages/cli/test/voice-tui-config.test.ts", 1],
     // The main-thread forwarding check: win32 never forwards (D8).
     ["packages/cli/test/worker-exit-net.test.ts", 1],
@@ -242,16 +262,23 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
 const PINNED_MODE_ASSERTS: readonly [string, number][] = [
   ["packages/agent/test/tool-output-round2.test.ts", 1],
   ["packages/agent/test/tool-output.test.ts", 4],
+  // +1 (fix/windows-test-triage-2): the browser wrapper's executable bit; the
+  // rest of that row (the script's text) still runs on Windows.
+  ["packages/cli/test/browser-install.test.ts", 1],
   ["packages/cli/test/config-main.test.ts", 1],
   ["packages/cli/test/config-migrate.test.ts", 1],
   ["packages/cli/test/config-run.test.ts", 3],
   ["packages/cli/test/connect-keys.test.ts", 2],
   ["packages/cli/test/connect-store.test.ts", 4],
+  // The control socket's 0600 row: the rest of it (the frames, the peer close)
+  // still runs on Windows; only the mode assertion is skipped there.
+  ["packages/cli/test/control-socket.test.ts", 1],
   ["packages/cli/test/hooks-trust.test.ts", 1],
   ["packages/cli/test/pod-binary-download.test.ts", 1],
   ["packages/cli/test/pod-stderr-log.test.ts", 2],
   ["packages/cli/test/relay-secret.test.ts", 1],
-  ["packages/cli/test/run-state.test.ts", 4],
+  // +2: the presence rows asserted `mode & 0o777` by hand (class D, windows-test-triage-2).
+  ["packages/cli/test/run-state.test.ts", 6],
   ["packages/cli/test/shared-auto-accept.test.ts", 2],
   ["packages/cli/test/tui-presence.test.ts", 2],
   ["packages/daemon/test/apps-key.test.ts", 2],

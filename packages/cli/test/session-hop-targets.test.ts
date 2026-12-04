@@ -379,6 +379,13 @@ function rig(
     failWorker?: boolean;
     /** `network:` in the config the hop is handed (feat/run-network). */
     network?: string;
+    /**
+     * The mount gate's path vocabulary (`hop-targets.ts`'s `platform`). A row whose
+     * cwd is a POSIX literal (`/etc`) pins it: on win32 the gate rightly refuses a
+     * source with no drive letter ("not a path on a local drive letter"), which is
+     * a different property, pinned by `workspace-mount.test.ts`'s own rows.
+     */
+    platform?: string;
   } = {},
 ) {
   const host = fakeHost(log);
@@ -402,6 +409,7 @@ function rig(
     status: (line) => statuses.push(line),
     notify: (text) => notices.push(noticePlainText(text)),
     ...(opts.mount === false ? { mount: false } : {}),
+    ...(opts.platform === undefined ? {} : { platform: opts.platform }),
     ...(opts.failWorker
       ? {
           spawnWorker: (): Worker => {
@@ -553,7 +561,7 @@ describe("H4 the mount gate inside Ink (D6)", () => {
     // Mutation: skip the gate → `requests` is empty and a container is created.
     // A SYSTEM cwd (`/etc`) is the `danger` that makes the gate ask.
     const log: FakeHostLog = { calls: [] };
-    const r = rig(log, { cwd: "/etc" });
+    const r = rig(log, { cwd: "/etc", platform: "linux" });
     r.pair.broker.answer = "no";
     const built = await r.build({ target: "container", keep: true }, "uid-1");
     expect(built.kind).toBe("failed");
@@ -571,7 +579,7 @@ describe("H4 the mount gate inside Ink (D6)", () => {
 
   test("Yes builds it — the SAME broker instance the runtime was given", async () => {
     const log: FakeHostLog = { calls: [] };
-    const r = rig(log, { cwd: "/etc" });
+    const r = rig(log, { cwd: "/etc", platform: "linux" });
     const built = await r.build({ target: "container", keep: true }, "uid-1");
     if (built.kind !== "built") {
       throw new Error(`expected a build, got ${built.notice}`);
@@ -588,7 +596,7 @@ describe("H4 the mount gate inside Ink (D6)", () => {
     // this gate's warning (`hopPromptFacts` → `gate`), so the owner's Yes answered
     // it. Without `gateAnswered` the owner sees the SAME warning twice.
     const log: FakeHostLog = { calls: [] };
-    const r = rig(log, { cwd: "/etc" });
+    const r = rig(log, { cwd: "/etc", platform: "linux" });
     const built = await r.build({ target: "container", keep: true }, "uid-1", {
       gateAnswered: true,
     });
@@ -614,10 +622,12 @@ describe("H5 review round 2, finding 1: the PRODUCTION build carries `gateAnswer
    */
   test("a build made through `hopBuilder` does not re-ask a gate the owner answered", async () => {
     const log: FakeHostLog = { calls: [] };
-    const r = rig(log, { cwd: "/etc" });
+    const r = rig(log, { cwd: "/etc", platform: "linux" });
     // The facade's own `build` signature, over the same deps `rig` uses.
     const build = hopBuilder({
       config: config("/etc"),
+      // The `/etc` danger is a POSIX spelling: pin the mount gate's vocabulary.
+      platform: "linux",
       status: () => {},
       notify: () => {},
       host: (): HopEngineHost => ({
@@ -646,9 +656,11 @@ describe("H5 review round 2, finding 1: the PRODUCTION build carries `gateAnswer
     // `hopBuilder` → this row fails (no request reaches the broker) and the
     // owner never confirms the mount.
     const log: FakeHostLog = { calls: [] };
-    const r = rig(log, { cwd: "/etc" });
+    const r = rig(log, { cwd: "/etc", platform: "linux" });
     const build = hopBuilder({
       config: config("/etc"),
+      // The `/etc` danger is a POSIX spelling: pin the mount gate's vocabulary.
+      platform: "linux",
       status: () => {},
       notify: () => {},
       host: (): HopEngineHost => ({

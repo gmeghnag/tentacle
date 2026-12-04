@@ -19,7 +19,11 @@ const SOURCES = [
   "packages/core/src",
   "apps/mobile/src",
 ].flatMap((dir) =>
-  [...new Bun.Glob("**/*.{ts,tsx}").scanSync(join(root, dir))].map((f) => `${dir}/${f}`),
+  // `scanSync` answers `\` on win32: the allowlist below is keyed by the
+  // repo-relative forward-slash path, so normalise here (never in the source).
+  [...new Bun.Glob("**/*.{ts,tsx}").scanSync(join(root, dir))].map(
+    (f) => `${dir}/${f.replaceAll("\\", "/")}`,
+  ),
 );
 
 /** The words of the machinery: the person reads what HAPPENED, not our parts. */

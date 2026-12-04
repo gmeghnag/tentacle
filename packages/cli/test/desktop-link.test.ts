@@ -74,14 +74,15 @@ describe("where the helper is found, and the cost of not finding it", () => {
   });
 
   test("the candidate order is the voice helper's rule: sibling first, then the config dir", async () => {
-    const { desktopHelperCandidates } = await import("../src/desktop-link.ts");
+    const { desktopHelperBinaryName, desktopHelperCandidates } = await import(
+      "../src/desktop-link.ts"
+    );
+    // Host paths: the source builds them with `resolve` (drive + `\` on win32),
+    // and the name carries this host's suffix (`.exe` there).
+    const name = desktopHelperBinaryName(process.platform);
     expect(
       desktopHelperCandidates({ execPath: "/opt/bin/tentacle", configDir: "/home/u/.tentacle" }),
-    ).toEqual([
-      // Host paths: the source builds them with `resolve` (drive + `\` on win32).
-      resolve("/opt/bin/tentacle-desktop"),
-      resolve("/home/u/.tentacle/desktop/bin/tentacle-desktop"),
-    ]);
+    ).toEqual([resolve("/opt/bin", name), resolve("/home/u/.tentacle/desktop/bin", name)]);
   });
 });
 
