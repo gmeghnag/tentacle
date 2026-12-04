@@ -419,6 +419,51 @@ packages/protocol apps/mobile/app.json native/desktop-helper` is empty.
   e2e assertion differs on main (the log line is the only new observable), and a second iOS
   build of `main` was not spent.
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-05*
+
+**MEDIUM (G0-CK not shown) — FIXED.** A gate assertion now proves the backend on every
+run. It is in the harness, like flow 90's perf check, because the harness knows the
+simulator's iOS major.
+- `apps/mobile/e2e/kem-backend.ts` (new, pure): `KEM_FLOW = "01-shell"`, `expectedKemLine(major)`
+  (iOS ≥ 26 → `backend=cryptokit reason=ios26`, else `backend=noble reason=ios<26`),
+  `checkKemBackend`. It passes only if the log has at least one selection line and EVERY one
+  equals the expected line.
+- `apps/mobile/e2e/run.ts`: after `01-shell`, `kemCheck` relaunches the app once, polls the
+  log for up to 8 s (no fixed sleep as a sync point), writes `kem.txt` and turns a pass into
+  a fail through `kemOutcome`.
+- `apps/mobile/test/kem-backend-e2e.test.ts` (7 tests) builds its fixtures with the app's real
+  `createAppLog` + `entriesToText`.
+
+**Red → green (iOS 26 sim `0B43D716`, the same cached build `1ca86ab…`):**
+- Red, before the relaunch (run `1796427270801`):
+  `KEM FAIL — expected "info link-status pq=kem backend=cryptokit reason=ios26"; found: (no selection line in the log)`
+  · `GATE FAIL — 0 passed, 1 failed, 0 known-bug, 0 quarantined (of 1; 57 s)`.
+- Diagnosis, by experiment: a plain `simctl terminate` + `launch` of the same installed app
+  wrote `2026-12-04T23:38:43.292Z info link-status pq=kem backend=cryptokit reason=ios26`,
+  the new process's first entry. The selection therefore works. The line is lost only on
+  the flow's own launch. Maestro's debug log shows that launch runs on a just-cleared
+  container: `Clearing app state` at 00:36:59.285, `Launching app` at 00:37:01.086. That
+  file starts at the first `lock` entry (23:37:02.011Z), so the pre-mount entry is missing.
+  The drain predates this branch (review: "record it, it does not block"). Per the
+  two-strike rule I stopped there and did not find the exact cause. It is recorded in
+  Notes/debt.
+- Green (run `1796427615936`): `KEM OK — … found: info link-status pq=kem backend=cryptokit reason=ios26`
+  · `GATE PASS — 1 passed, 0 failed, 0 known-bug, 0 quarantined (of 1; 49 s)`.
+
+**Mutations (each red, reverted):**
+
+| Mutation | Result |
+|---|---|
+| `every` → `some` | "one launch of several fell back → fail" fails |
+| drop `found.length > 0` | "no selection line at all is no evidence → fail" fails |
+| `expectedKemLine` always CryptoKit | "iOS 18: … CryptoKit there → fail" fails |
+
+**Checks:** `kem-backend-e2e` + `perf-budget` + `e2e-flows` 113 pass / 0 fail;
+`tsc -p apps/mobile` clean; Biome is clean on the 3 changed files. No app source changed,
+so the cached build key is unchanged.
+
 ## Review
 
 *— (empty; mandatory fresh-context Opus review — red-team the selector, the handle table
@@ -486,3 +531,10 @@ claiming G0-CK passed.
   with no caller in P2; P5 stores it in the Keychain record and may move signing fully
   native.
 - Apple corecrypto constant-time claims: unverified (eval :115).
+- **Log drain loses the first launch's pre-mount entries on a fresh container** (this
+  predates this branch). On Maestro's `launchApp clearState` launch, the module-scope
+  `link-status pq=kem` line is never written to `tentacle-log.txt`. A relaunch over an
+  existing file keeps it (Fix round 1 evidence). The cause has not been found: the
+  `App.tsx` drain does a read-modify-write per entry in a fire-and-forget loop. The gate's
+  `kemCheck` relaunches the app to work around it. A `fix` task should pin this with an
+  `app-log-fs` test, then drop the relaunch.

@@ -1,0 +1,67 @@
+/**
+ * docs/feat/pq-ios-cryptokit.md Review round 1: the e2e gate's check that the
+ * simulator's launch chose the backend its iOS major requires, over the app's
+ * REAL log line format (`createAppLog` + `entriesToText`, as `App.tsx` writes it).
+ */
+import { describe, expect, test } from "bun:test";
+import { KEM_FLOW, checkKemBackend, kemOutcome, kemReportText } from "../e2e/kem-backend.ts";
+import { createAppLog, entriesToText } from "../src/app-log.ts";
+
+/** The log as the app writes it: one selection line per launch, then other noise. */
+function logOf(selections: readonly { backend: string; reason: string }[]): string {
+  const log = createAppLog({ now: () => Date.parse("2026-12-05T10:00:00.000Z"), capacity: 50 });
+  for (const selection of selections) {
+    log.log("info", "link-status", { pq: "kem", ...selection });
+    log.log("info", "app-state", { state: "active" });
+  }
+  return entriesToText(log.entries());
+}
+
+describe("kem backend e2e check", () => {
+  test("is checked after the flow that pairs", () => {
+    expect(KEM_FLOW).toBe("01-shell");
+  });
+
+  test("iOS 26: every launch chose CryptoKit → ok", () => {
+    const log = logOf([
+      { backend: "cryptokit", reason: "ios26" },
+      { backend: "cryptokit", reason: "ios26" },
+    ]);
+    const report = checkKemBackend(log, 26);
+    expect(report.ok).toBe(true);
+    expect(report.found.length).toBe(2);
+    expect(kemOutcome("pass", report)).toBe("pass");
+  });
+
+  test("iOS 26: the module did not reach JS (noble fallback) → fail", () => {
+    const report = checkKemBackend(logOf([{ backend: "noble", reason: "module-unavailable" }]), 26);
+    expect(report.ok).toBe(false);
+    expect(kemOutcome("pass", report)).toBe("fail");
+    expect(kemReportText(report)).toContain("backend=noble reason=module-unavailable");
+  });
+
+  test("iOS 26: one launch of several fell back → fail", () => {
+    const log = logOf([
+      { backend: "cryptokit", reason: "ios26" },
+      { backend: "noble", reason: "module-absent" },
+    ]);
+    expect(checkKemBackend(log, 26).ok).toBe(false);
+  });
+
+  test("no selection line at all is no evidence → fail", () => {
+    const report = checkKemBackend(logOf([]), 26);
+    expect(report.ok).toBe(false);
+    expect(kemReportText(report)).toContain("no selection line");
+    expect(checkKemBackend("", 18).ok).toBe(false);
+  });
+
+  test("iOS 18: noble for ios<26 → ok; CryptoKit there → fail", () => {
+    expect(checkKemBackend(logOf([{ backend: "noble", reason: "ios<26" }]), 18).ok).toBe(true);
+    expect(checkKemBackend(logOf([{ backend: "cryptokit", reason: "ios26" }]), 18).ok).toBe(false);
+  });
+
+  test("a flow that already failed stays failed", () => {
+    const report = checkKemBackend(logOf([{ backend: "cryptokit", reason: "ios26" }]), 26);
+    expect(kemOutcome("fail", report)).toBe("fail");
+  });
+});
