@@ -356,3 +356,58 @@ assertions/timeouts; `desktop-sidecar.test.ts` 0 pass / 7 fail, then 7 / 0.
 `media:test`, the sidecar's size/signature and `--universal`: not run.
 
 ## Review
+
+*— claude-opus-5-5, 2026-12-04*
+
+**REQUEST-CHANGES.** The Swift half and the build planner hold up; the Go
+sidecar is incomplete and its own suite is red. Paths below are under
+`native/media-sidecar/`.
+
+1. **HIGH: playout-delay is never applied, and the answer says it is.**
+   `session.go:305` builds the registry without `newPlayoutDelayFactory`
+   (`playout.go:74`); `session.go:288` reports `playoutDelay:true` from the
+   offer. A phone that offers it gets unstamped packets. `bun run media:test`
+   FAILS: `session_test.go:421: packet 0 carries no header extension`. Adding
+   the one `registry.Add` turns the Go suite green (temporary, reverted).
+2. **HIGH: no GCC, TWCC sender extension or pacer.** `session.go:315,418`:
+   `targetBitrate()` is a constant, so `bitrate` is never sent. On a LAN link
+   below 6 Mbit/s the encoder never backs off: loss, PLI, more IDRs. The
+   comment cites a measurement «see Execution»; Execution says «not re-checked».
+   `bitrate_test` uses a fake estimator, so it passes without any real one.
+3. **MEDIUM: the sidecar cannot end itself on peer `failed`/`closed`.**
+   `session.go:391`: `front.Close()` does not interrupt the blocked read of a
+   blocking descriptor (`session.go:102`). Probe: closing the sidecar end while
+   `run` was reading left `run` running after 15 s. Only the helper's reaction
+   to `state` ends the process; if that frame is not delivered or acted on, it
+   stays. No test covers it.
+4. **MEDIUM: the fd-3 read loop waits on pion** (`session.go:126,263`, and
+   `WriteSample` at `:163`). Helper EOF or `stop` during gathering is unseen for
+   up to 2 s; AUs sent then back up towards the helper's 2 s write stall.
+   `s.sampler` (`:279`, read at `:386` from a pion-callback goroutine) is also
+   unsynchronised.
+5. **MEDIUM: planned work missing.** Step 0 FlexFEC spike not done, no reason
+   recorded (`session.go:287` points at one; OD14). `main_test.go` absent: the
+   built binary's exit on EOF, `stop`, EOF while negotiating is unpinned. The
+   real sidecar build, size, signature and `--universal` were never run.
+
+**Gate.** `bun run check`: 24638 pass, 16 skip, 0 fail (typecheck, lint clean).
+`bun run desktop:test`: 158, 1 skip, 0 failures. `bun run media:test`: **FAIL**
+(finding 1).
+
+**Mutations (reverted, tree clean before this section).** Not stopping the
+encoder on sidecar end: `testKeyframeBitrateAndSidecarEndReachTheEncoder` red.
+Keeping the backlog in `finish`:
+`testStopDiscardsTheBacklogAndNoAccessUnitReachesTheChildAfterwards` red.
+
+**Attacks on «no media after the lease ends» (by reading).** `stop()` calls
+`onStop` synchronously (`Stream.swift:296`) → `finish` discards and shuts down
+under the lock the writer uses: holds. Stop during spawn: child killed, not
+adopted: holds. Bind after end: encoder stopped: holds. Bytes already in the
+kernel buffer: documented residual, bounded by the 500 ms kill. Privacy: no
+owner detail found in the added lines; `no-personal-details` passes.
+
+**Not verified:** Go race detector, a real sidecar build, a real phone.
+Premise table and Repro-on-`main` not re-run.
+
+**Executor.** Swift slice careful and honestly reported. Go slice committed with
+a red test and code comments claiming results that Execution disowns.
