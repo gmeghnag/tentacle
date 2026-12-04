@@ -176,3 +176,96 @@ Red before green (§9): write the model tests first against the not-yet-existing
 - Gate: 59 pass, 0 fail across the three touched mobile test files. Lint is clean and typecheck is clean. The tree is restored.
 
 Verdict: PASS (the spike is an open item for the owner's dev-build test).
+
+## Spike result (05/12)
+
+*— claude-opus-5-5, 2026-12-05*
+
+**Verdict: WKWebView OK on the simulator. The `.local` risk does not block: ICE connects through a peer-reflexive candidate. No sidecar change and no `react-native-webrtc` fallback are needed.** The LAN hop itself was not exercised (see Rig, point 3), so the real-iPhone check below stays mandatory.
+
+**Rig.** Everything lives in scratch `<repo root>/.tentacle/tmp/live-lv1d/`, which is gitignored and does not survive.
+1. **Page.** `gen-page.ts` writes `page.html` = `liveReceiverHtml()` imported from `apps/mobile/src/desktop-live-page.ts`. It is byte-for-byte the merged page, CSP included.
+2. **Host.** A plain **WKWebView in a throwaway Swift app**. It does not use react-native-webview but mirrors what react-native-webview does for `DesktopLiveView.tsx`. The app is `app/main.swift`, built with `xcrun -sdk iphonesimulator swiftc` and installed with `simctl` on sim `0B43D716` (iPhone 17 Pro Max, iOS 26.5). It mirrors:
+   - `loadHTMLString(html, baseURL: about:blank)`
+   - `allowsInlineMediaPlayback`
+   - `mediaTypesRequiringUserActionForPlayback = []`
+   - `window.ReactNativeWebView.postMessage` → a `WKScriptMessageHandler`
+   - the answer injected as `window.__live.answer(<JSON literal>)`, the same as `answerScript`
+
+   The app forwards the page's messages over HTTP on 127.0.0.1 and polls `pc.getStats()` once per second.
+3. **Sender.** `driver/main.go` (`go run`) plays the helper on fd 3. It uses the `[u8 type][u32 BE len][payload]` framing and bridges offer/answer to the sidecar. It feeds AUs at 30 fps from `state connected` onward and answers each `keyframe` with the next IDR. The sidecar is the real `native/media-sidecar` built with `/usr/local/go/bin/go build`.
+   - **Drift:** the production binary could not be reached over the LAN from this session.
+   - **The block:** a control program (`udpctl/main.go`) cannot even receive its OWN UDP datagram sent to the Mac's LAN IP. It works on 127.0.0.1, and the result is the same with the tool sandbox on or off:
+     ```
+     127.0.0.1 listen 127.0.0.1:53820: received 4 bytes from 127.0.0.1:49191 err=<nil>
+     <mac-lan-ip> listen <mac-lan-ip>:64723: received 0 bytes from <nil> err=read udp4 <mac-lan-ip>:64723: i/o timeout
+     ```
+     This is a macOS-level block on this session's processes. It is most likely Local Network privacy on the parent app. It is not WebKit.
+   - **Workaround:** runs 4–6 use the same sources rebuilt in scratch (`sidecar-loopback/`). The only change is `main.go` `config{}` → `config{loopback: true}`, the existing test seam (`session.go:505-507`). It adds a 127.0.0.1 host candidate. `SetICEMulticastDNSMode(Disabled)` and UDP4-only are unchanged.
+
+**Results.**
+
+| Run | Sidecar | Source | Offer candidates | ICE | First frame | Playback |
+|---|---|---|---|---|---|---|
+| 1–3 | production (LAN only) | frames.hex | ONE `….local` host | `checking` → **`failed` at 15 s**; pion saw **zero** inbound STUN, even from a Mac-side probe (env block above) | — | — |
+| 4 | loopback seam | frames.hex | ONE `….local` host | **connected 8 ms after the answer**, prflx | **never**: 0 decoded, all dropped, a PLI every ~65 ms | none |
+| 6 | loopback seam | VideoToolbox stream (below) | ONE `….local` host | **connected 10 ms after the offer**, prflx | **62 ms after `connected`**, 0.94 s after app launch | continuous, see stats |
+
+**Logs, pasted and trimmed.** The run files are `run4-loopback-hex.log` and `run6-loopback-vt.log`.
+
+The offer from WKWebView, the same in every run. Host addresses are hidden behind mDNS, and gathering completes in about 0.67 s, inside the 2 s bound:
+```
+offer a=candidate:23685783 1 udp 2113937151 <uuid>.local 53632 typ host generation 0 network-cost 999
+offer a=extmap:5 http://www.webrtc.org/experiments/rtp-hdrext/playout-delay
+offer a=rtpmap:96/98/100/103 H264/90000      (H.264 only: setCodecPreferences works)
+answer a=rtpmap:98 H264/90000  · fec=false playoutDelay=true
+```
+How ICE connects even though pion drops the `.local` candidate (run 4, `PION_LOG_TRACE=ice`):
+```
+ice WARNING: Remote mDNS candidate added, but mDNS is disabled: (<uuid>.local)
+ice DEBUG:   Started agent: isControlling? false
+ice TRACE:   Inbound STUN (Request) from 127.0.0.1:64345 to udp4 host 127.0.0.1:54177, useCandidate: true
+ice DEBUG:   Adding a new peer-reflexive candidate: 127.0.0.1:64345
+ice TRACE:   Set selected candidate pair: host 127.0.0.1:54177 <-> prflx 127.0.0.1:64345 … nominated: true
+ice INFO:    Setting new connection state: Connected
+[1.252s] page → {"t":"ice","state":"connected"}     (answer injected at 1.244s)
+```
+The phone is the offerer, so it is the ICE-controlling side. It sends checks to the Mac's plain host candidate in the answer. Pion is controlled, learns the phone's address from that check as prflx, and nominates it. Not being able to resolve the phone's `.local` name therefore does not matter. **Decision tree step 1 (`MulticastDNSModeQueryOnly`) is not needed. Leave `session.go:504` as merged** (OD6 holds).
+
+Run 4: frames.hex never decodes:
+```
+stats {"ice":"connected","pair":"prflx … <-> host …","decoded":0,"dropped":186,"pli":93,"codec":"video/H264","bytes":4464}
+```
+`frames.hex` is the framing golden file. Its IDR slice is 8 bytes and its access units are not a real picture. It proves the wire format, not a decodable stream. Run 6 rules out WebKit as the cause.
+
+Run 6 source: the sim app's `--encode` mode, a VideoToolbox H.264 stream with the helper's settings (`native/desktop-mac/Sources/TentacleDesktop/Stream.swift:672-679`):
+- RealTime, no reordering, ConstrainedBaseline_AutoLevel
+- 1.5 Mbit/s, 30 fps, IDR only at start
+- 640×360, a moving bar, 300 AUs = 100 717 B, looped by the driver
+
+```
+[1.534s] page → offer · [1.544s] page → {"t":"ice","state":"connected"} · [1.546s] CTRL state connected · feeding
+[1.608s] page → {"t":"size","w":640,"h":360}
+stats {"ct":0.13, "w":640,"h":360,"ready":4,"decoded":5,  "dropped":0,"freezes":0,"pli":0,"nack":0,"codec":"video/H264"}
+stats {"ct":10.13,…,"decoded":305,"dropped":0,"freezes":0,"pli":0,"nack":0,"rtt":0.002}
+stats {"ct":20.13,…,"decoded":605,"dropped":0,"freezes":0,"pli":0,"nack":0}
+stats {"ct":76.13,…,"decoded":2285,"dropped":0,"freezes":0,"pli":0,"nack":0,"bytes":699371}   (77 s, 7 source loops)
+```
+That is 30 decoded frames per second, steady, with zero drops, freezes and PLIs. The stream loops back to its start IDR every 10 s with no glitch. Screenshots (scratch):
+- `shot-run6-vt-playing-a.png` and `shot-run6-vt-playing-b.png`: the bar has moved and the checkerboard phase has flipped between the two.
+- `shot-run1-hex-failed.png`: dark box, ICE failed.
+- `shot-run4-loopback-hex-connected-nodecode.png`: connected, no picture.
+
+**What a real iPhone dev build must still check** (this rig could not):
+1. **The LAN hop**, phone → Mac host candidate over Wi-Fi. Measure answer → `connected` and → first frame against the 5 s ICE bound.
+2. **macOS Local Network permission for the helper/sidecar.** The block this session hit applies to any process without the grant on recent macOS. If the helper app (and the sidecar it spawns) lacks it, ICE fails silently exactly like runs 1–3: «No direct path». Verify that the prompt appears and that a denial is surfaced, not silent.
+3. **The iOS Local Network prompt** (`NSLocalNetworkUsageDescription`, `app.json:20`): the first-run prompt, and what a denial shows.
+4. **The real helper stream.** ScreenCaptureKit frames at full resolution, IDRs of 133–865 KB, and the half-res → full-res ramp. That ramp is a resolution change mid-stream, which re-posts `size`. The level is AutoLevel against the sidecar's `profile-level-id=42e01f` (3.1). Hardware decode of large IDRs is also on this list.
+5. **react-native-webview itself, not a plain WKWebView.** Same props, but check `about:blank` + `originWhitelist={[]}` + the CSP with no `connect-src` on device.
+6. **Minutes-long playback, background/foreground, and a Wi-Fi blip** (the OD-D7 5 s grace). Also a network with client isolation (guest Wi-Fi), which is expected to fail as «No direct path».
+
+**If item 1 or 4 fails on the iPhone**, the fallback is still the planned one: `react-native-webrtc` with an Expo config plugin and the same pure model.
+- **Size:** M.
+- **Blast:** cross-module (a new native dependency, a dev-build/prebuild change, and a new `DesktopLiveView` variant; `desktop-lease-view.ts` untouched).
+
+Nothing seen here calls for it.
