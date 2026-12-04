@@ -327,3 +327,24 @@ Red before green (AGENTS §9); record each red run and each mutation in Executio
 ## Review
 
 *— (empty; mandatory fresh-context Opus review — load-bearing)*
+
+### Review round 1 — REQUEST-CHANGES
+
+*— claude-opus-5-5, 2026-12-04* (same model as the planner, fresh context: shared blind spots possible; executor was deepseek)
+
+**Verdict: REQUEST-CHANGES.** The seam itself is sound (wire unchanged: `noise-ikhfs-v3.json` untouched, pinned transcript green; no `protocol.d/`); the branch is not done.
+
+Findings:
+1. **HIGH — gate red.** `packages/transport/test/pq-noble-guard.test.ts:76` fails at HEAD: it pins the phone's `@tentacle/transport/kem` importers to `kem-timing-expo.ts` only, but this branch adds `apps/mobile/src/connection.ts:381` and `pairing-flow.ts:610`. `bun run test`: 24585 pass · 16 skip · **1 fail**. Fix the expected list.
+2. **HIGH — Step 1 STOP gate has no evidence.** Design §1 requires the BoringSSL pin (`41bf9b59…`) re-confirmed and constant-time `file:line` excerpts of ML-KEM decaps / ML-DSA pasted in Execution BEFORE code. Execution is empty; nothing shows the gate ran.
+3. **MEDIUM — O6 not delivered.** No `changelog.d/pq-native-computer.security.md` (the dir does not exist on the branch), and `README.md:88` still says ML-KEM comes from noble on every end — false for the computer after this branch.
+4. **MEDIUM — planned failure mode untested (mutation survives).** Removing the responder's post-encaps phase re-check (`noise-channel.ts:665`) leaves `noise-channel.test.ts` 75/75 green: no test for close/timeout while `kemEncaps` (or `kemDecaps`) is pending, which the Tests section requires ("close during pending op → rejects `closed`, then resolving sends nothing").
+5. **MEDIUM — O5 provenance incomplete.** `test/vectors/README.md` documents neither `mldsa65-acvp.json` (source commit only in-file, no SHA-256 of the fetched ACVP files) nor `pq-crosscheck-v1.json`.
+
+Mutations: skip `mixKey(ss)` in `finishMessage2` → 39 fail (good). Drop the initiator `busy` guard (`noise-channel.ts:593`) → survives, but benign: `IkHfsInitiator.advance` already refuses a second message 2 (defence in depth, not a finding). Drop the responder re-check → survives (finding 4). Tree byte-identical after each (`git status` empty).
+
+Attacks tried: wire drift (none: v3 vectors unchanged, transcript test green); runtime missing `kem` (TypeError caught inside the async try → `handshake-failed`, nothing sent — holds); frame during pending keygen/decaps (fails closed — holds); unhandled rejections (all awaits wrapped — holds); privacy grep of the diff (only `127.0.0.1:1` test addresses — clean).
+
+Gate: lint clean, typecheck clean; touched files 543 pass / 1 fail (finding 1). Mobile e2e simulator gate not run (verdict already RC; run it on the fix round since `apps/mobile/src` changed).
+
+Executor behaviour: core code careful and faithful to the plan; it skipped the mandatory Step 1 record, the Execution section and O5/O6, and committed a red gate after a commit titled "script gate failures".
