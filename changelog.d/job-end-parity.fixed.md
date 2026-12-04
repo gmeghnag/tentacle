@@ -1,1 +1,0 @@
-- **A background job or sub-agent ending reads the same everywhere.** Live and after a resume, in the terminal and on the phone (which showed nothing live before), it is one line: «job #3 failed ⎿ exit code 1 · bun test», or «agent #1 finished · map the repo», instead of the note written for the model.

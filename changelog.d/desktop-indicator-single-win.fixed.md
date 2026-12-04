@@ -1,1 +1,0 @@
-- **One tray icon on Windows too.** The Windows tray shows a single tentacle icon, however many tentacle processes run. Only one process can control the desktop at a time, so its Stop stops everything.

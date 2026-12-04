@@ -1,1 +1,0 @@
-- **One-shot runs (`tentacle -- <prompt>`) and `--plain` now save their session.** The run prints `[session] <id> — resume: tentacle --resume <id>`, and `tentacle logs <id> --usage` shows each request's tokens and model time and each tool's time. The prompt is kept on disk like an interactive session's, and `--continue` can pick the run if it is the newest.

@@ -1,1 +1,0 @@
-- **The phone no longer keeps a finished turn «running» (or a stale title) after a missed turn end or a daemon restart.** On a re-attach, a link-up and ■, the screen asks the daemon for the session's own state and closes a finished turn (and takes the real title) instead of waiting for a live signal it already missed.

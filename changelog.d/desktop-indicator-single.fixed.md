@@ -1,1 +1,0 @@
-- **One desktop icon, not one per tentacle process.** The macOS menu bar shows a single tentacle icon, however many tentacle processes run. Only one process can control the desktop at a time, so its Stop stops everything.

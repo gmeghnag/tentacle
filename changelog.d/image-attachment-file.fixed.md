@@ -1,1 +1,0 @@
-- **A photo you attach is also a file the model can open.** The image is saved in `.tentacle/attachments/` of the session's folder (with its own `.gitignore`), and the model is told the path, so it can run PIL, ffmpeg or any tool on it instead of searching your disk. Never overwrites a file already there.

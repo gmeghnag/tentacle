@@ -1,1 +1,0 @@
-- **Notifications are now sealed with a post-quantum-protected secret.** The iPhone sends each computer a random secret over the hybrid channel, and every notification is sealed with it as well as with X25519. Update the app and tentacle together, then open the app once while connected to each computer so notifications resume; no new pairing is needed.
