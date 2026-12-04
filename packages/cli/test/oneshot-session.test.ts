@@ -270,6 +270,47 @@ describe("a one-shot run is a saved session", () => {
     expect(await readFile(join(dir, "out.txt"), "utf8")).toBe("hello");
   });
 
+  test("8b: a project hooks file is present and its command does not run", async () => {
+    // Mutation: pass a trust store that trusts the file → the marker appears.
+    await mkdir(join(dir, ".agents"), { recursive: true });
+    await writeFile(
+      join(dir, ".agents", "hooks.json"),
+      JSON.stringify({
+        hooks: [{ event: "tool_call", command: `touch ${join(dir, "hook-ran.txt")}` }],
+      }),
+    );
+    queue = [toolTurn("fs_write", { path: "out2.txt", content: "x" }), answerTurn()];
+    const r = await run(["--", "write", "again"]);
+    expect(r.code).toBe(0);
+    expect(await readFile(join(dir, "out2.txt"), "utf8")).toBe("x");
+    expect(await Bun.file(join(dir, "hook-ran.txt")).exists()).toBe(false);
+  });
+
+  test("11: sessions.keepSuperseded keeps the chat a context_reset dropped", async () => {
+    // Mutation: do not pass keepSuperseded to the store → only the fresh context is saved.
+    queue = [
+      toolTurn("shell", { command: "echo before" }),
+      sse([
+        toolCall("r1", "context_reset", { prompt: "goal: G" }),
+        { choices: [{ delta: {}, finish_reason: "tool_calls" }] },
+        spend(1000, 10, 0),
+      ]),
+      answerTurn(),
+    ];
+    const base = await loadConfig();
+    const config = { ...base, sessions: { keepSuperseded: true } };
+    const session = await createOneshotSession({ config, err: () => {}, usage: new RunUsage() });
+    for await (const _ of session.send("first question")) {
+      // drain
+    }
+    expect(await session.finish()).toEqual([]);
+    const text = await readFile(join(await sessionsDir(), `${session.uid}.jsonl`), "utf8");
+    // The round BEFORE the reset (100 tokens) and the reset's own (1000) are both kept.
+    expect(text).toContain('"promptTokens":100,');
+    expect(text).toContain('"promptTokens":1000,');
+    expect(text).toContain("first question");
+  });
+
   test("two prompts of one session land in one file; no prompt leaves no file", async () => {
     // Mutation: a file written at creation → the second half fails.
     const config = await loadConfig();

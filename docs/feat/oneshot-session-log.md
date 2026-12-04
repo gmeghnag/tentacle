@@ -209,6 +209,16 @@ Write each test first and show it red. Then break the code as noted and check th
 
 **Gate.** Not run (the script runs it). Narrow files: `oneshot-session`, `usage-report-time`, `usage-report`, `run-usage`, `repl`, `output-streams`, `logs-cmd`, `wiring` — 133 pass, 0 fail; `biome check` on the changed files clean; `tsc` shows no error in the touched files (pre-existing unrelated errors elsewhere in the worktree: missing mobile modules, `RequestInfo`).
 
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-12-04*
+
+- **Finding 1 (HIGH) FIXED.** `packages/cli/src/oneshot-session.ts:99`: the store gets `keepSuperseded: config.sessions?.keepSuperseded === true`, as in `tui-sessions.ts` and `relay.ts`. Test 11: a tool round (100 tokens), then `context_reset` (1000), with the setting on; the file must hold both `usage` entries. Red on the unfixed code (the 1000-token round was missing). My first draft put the reset in round 1, which saves nothing earlier, so I reshaped it.
+- **Finding 2 (MEDIUM) FIXED.** Test 8b writes a real `.agents/hooks.json` (a `touch` marker) and asserts the marker does not exist after the run. Test 8 is unchanged.
+- **Mutations** (reverted): `keepSuperseded: false` → test 11 red. A broker answering `{allowed, scope:"once"}` plus `interactive: true` → test 8b red (the hook ran). `interactive: true` alone left 8b green (a bare allow does not trust).
+- Test 10 timed out once in the first red run and passed in every later run (12/12); not reproduced.
+- Narrow: `oneshot-session.test.ts` 12 pass, 0 fail; biome clean on both files. The gate is the script's.
+
 ## Review
 
 ### Owner constraint (2026-12-04, added by the orchestrator after planning — binding for Execution and Review)

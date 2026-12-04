@@ -96,7 +96,9 @@ export async function createOneshotSession(options: OneshotOptions): Promise<One
   });
   new Connection(hostEnd, host, () => {}, { exposeInternalErrors: true });
 
-  const store = laptopSessionStore(sessionStoreDir(config.configDir, config.cwd));
+  const store = laptopSessionStore(sessionStoreDir(config.configDir, config.cwd), {
+    keepSuperseded: config.sessions?.keepSuperseded === true,
+  });
   // The saver sees every write the store takes: the `usage` entries are read
   // from them (by entry id), and the write goes on unchanged.
   const target = Object.create(store) as typeof store;
