@@ -388,3 +388,9 @@ Attacks tried: gate re-run (found the 94 failures); lint and typecheck (clean). 
 Executor: honest about the red gate (DeepSeek, Fix round 4).
 
 *— claude-opus-5-5, 2026-12-04*
+
+### Round 2
+
+Verdict: PASS (for the round-1 findings). Typecheck and lint are clean; `bun run test` gives 24410 pass / 16 skip / 0 fail (round 1: 94 fail). The HIGH finding is closed. The latest commit changes one line, in `voice-session.test.ts:296`: the assertion now joins the notice texts and still requires "speaks 9". It failed before the source reword and passes now, so it pins the detail. No mutation was run on that line. The MEDIUM items (e2e flows, mockup kit, doc pointers, mutation (f)) are still open and the simulator gate was not run; the test run logs "mockup-kit calibrate: Chrome not found" and "no e2e run" lines.
+
+*— claude-opus-5-5, 2026-12-04*
