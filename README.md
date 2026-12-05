@@ -70,26 +70,31 @@ In a local session, `/remote-control` lets a paired phone or `tentacle attach` f
 
 ## Security
 
-From v0.13.0, everything that travels between your devices is protected by a hybrid
-post-quantum key exchange, so traffic someone records today stays private even if
-the elliptic-curve cryptography it relies on is broken later ("harvest now, decrypt later").
+Everything that travels between your devices is protected by hybrid post-quantum
+cryptography: X25519 + ML-KEM-768 for the keys that encrypt a session (since v0.13.0) and,
+from v0.14.0, X25519 + ML-DSA-65 for the keys that prove which device is talking. Traffic
+someone records today stays private even if the elliptic-curve cryptography it relies on is
+broken later ("harvest now, decrypt later"), and a future quantum computer could not pass
+itself off as one of your paired devices either.
 
 - **End to end, phone or laptop ↔ daemon.** Sessions run over the Noise protocol (`IKhfs`) with X25519 + ML-KEM-768 combined. The relay forwards only ciphertext: it cannot read or change a session. It still sees which devices connect, when, and how much they send.
-- **Hybrid, not either-or.** The session keys stay secret as long as X25519 *or* ML-KEM-768 holds.
+- **Hybrid, not either-or.** The session keys stay secret as long as X25519 *or* ML-KEM-768 holds, and a device is accepted only when both its X25519 and its ML-DSA-65 proof verify.
 - **Notifications too.** Pushes and Live Activities are sealed for the phone (HPKE AuthPSK) with a secret the phone sent over that hybrid channel. Apple's push service and the relay deliver them but cannot read them.
 - **The hosted relay's TLS** also negotiates the hybrid `X25519MLKEM768` group with clients that offer it. That hop carries only routing data.
+- **Published apps are signed twice.** Publishing, renewing and deleting a session app is signed with Ed25519 *and* ML-DSA-65; the apps host requires both.
 - **Your identity stays on your laptop.** The model API key, account tokens, permission decisions and session history never go to a container or pod. A pod is not trusted: every effect it asks for on your laptop is checked and approved on your laptop.
 - **Pairing is explicit.** Each side is pinned to the other's key, and a new phone or laptop must be confirmed on the computer.
 
-**What is not post-quantum yet:** authentication (device identity keys, the signature on
-published session apps). Forging those would need a quantum computer at the moment of the
-attack, not a recording made today, so it is less urgent; hybrid post-quantum
-authentication is being designed now, and will ask you to pair your devices again once.
-On the computer (the daemon and `tentacle connect`) ML-KEM-768 comes from Bun's built-in
-BoringSSL. The phone still uses `@noble/post-quantum`, pinned to an exact version; it has
-not been independently audited, and the app will move to the platform's own native crypto
-where it exists. Our tests check both against the NIST vectors and against each other.
-Update the app and tentacle together; no new pairing is needed for v0.13.0.
+**Native, reviewed crypto.** On the computer (the daemon and `tentacle connect`) ML-KEM and
+ML-DSA come from Bun's built-in BoringSSL; on iPhone from Apple's CryptoKit on iOS 26 and
+later, and from aws-lc compiled into the app on iOS 18–25. The Android app, not released yet,
+still uses `@noble/post-quantum` (pinned to an exact version, not independently audited) until
+its native backend lands. Our tests check every backend against the NIST vectors and against
+each other.
+
+**Upgrading to v0.14.0:** update the app and tentacle together, then pair each device again
+once: the old pairings carry no post-quantum identity, and both sides say so instead of
+failing silently.
 
 Threat model and how to report a vulnerability: [SECURITY.md](SECURITY.md).
 
