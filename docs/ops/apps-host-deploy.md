@@ -1,4 +1,4 @@
-# Apps host deploy runbook (`tntcl.dev`)
+# Apps host deploy runbook (`apps.tntcl.dev`)
 
 **Deploy is the owner's step, never an executor's.** Nothing here was applied by
 the task that wrote it (`docs/feat/session-apps-host.md`). The box is
@@ -11,10 +11,12 @@ the Caddy container, with its own user, unit and limits.
 
 All of these are owner items; none is optional:
 
-1. The DNS host of `tntcl.dev` and an **API token** for it, scoped as narrowly
+1. The DNS host of the zone `tntcl.dev` and an **API token** for it, scoped as narrowly
    as the provider allows (the wildcard certificate is issued by DNS-01 only).
-2. `A` records `tntcl.dev` and `*.tntcl.dev` → `<host>`
-   (`dig +short tntcl.dev`, `dig +short x.tntcl.dev`).
+2. `A` records `apps.tntcl.dev` and `*.apps.tntcl.dev` → `<host>`
+   (`dig +short apps.tntcl.dev`, `dig +short x.apps.tntcl.dev`). Both records are
+   needed: a `*.tntcl.dev` wildcard does not cover `x.apps.tntcl.dev` once
+   `apps.tntcl.dev` exists as a name.
 3. A mailbox that is read: the `--abuse-email` of the unit.
 4. A terms page and a privacy page on `tentacle.so`: the `--terms-url` of the
    unit. The privacy text says reports keep the sender's address for up to 30
@@ -61,7 +63,7 @@ systemd-analyze verify /etc/systemd/system/apps-host.service
 systemctl daemon-reload
 systemctl enable --now apps-host
 journalctl -u apps-host -n 20 --no-pager    # "apps-host start http://127.0.0.1:4200 …"
-curl -sS -H 'Host: tntcl.dev' http://127.0.0.1:4200/healthz    # {"ok":true,"v":2}
+curl -sS -H 'Host: apps.tntcl.dev' http://127.0.0.1:4200/healthz    # {"ok":true,"v":2}
 curl -sS http://127.0.0.1:4201/__status     # counters + 24 h per-minute history
 ```
 
@@ -97,8 +99,8 @@ quiet window, and keep the old image for rollback.
 
    ```sh
    cp /etc/caddy/Caddyfile /root/Caddyfile.bak-$(date +%Y%m%d-%H%M%S)
-   install -o root -g root -m 0644 Caddyfile.apps /etc/caddy/tntcl.dev.caddy
-   # add to /etc/caddy/Caddyfile:  import /etc/caddy/tntcl.dev.caddy
+   install -o root -g root -m 0644 Caddyfile.apps /etc/caddy/apps.tntcl.dev.caddy
+   # add to /etc/caddy/Caddyfile:  import /etc/caddy/apps.tntcl.dev.caddy
    ```
 
 3. Validate the WHOLE Caddyfile with the new image before touching the running
@@ -120,7 +122,7 @@ quiet window, and keep the old image for rollback.
    every other site on the host still answers.
 
 Fallback when the DNS host has no API: delegate
-`_acme-challenge.tntcl.dev` by `CNAME` to an acme-dns instance and use
+`_acme-challenge.apps.tntcl.dev` by `CNAME` to an acme-dns instance and use
 `github.com/caddy-dns/acmedns` as the module.
 
 ## 5. Smoke test
@@ -128,9 +130,9 @@ Fallback when the DNS host has no API: delegate
 From a machine outside the host:
 
 ```sh
-curl -sSI https://tntcl.dev/healthz        # 200, HSTS, no Server, no Set-Cookie
-curl -sS  https://tntcl.dev/healthz        # {"ok":true,"v":2}
-curl -sS  https://tntcl.dev/robots.txt     # Disallow: /
+curl -sSI https://apps.tntcl.dev/healthz        # 200, HSTS, no Server, no Set-Cookie
+curl -sS  https://apps.tntcl.dev/healthz        # {"ok":true,"v":2}
+curl -sS  https://apps.tntcl.dev/robots.txt     # Disallow: /
 ```
 
 A signed publish with a throwaway key. Save as
@@ -146,7 +148,7 @@ import {
 } from "../../../packages/protocol/src/index.ts";
 import { bunPq } from "../../../packages/transport/src/pq-bun.ts";
 
-const domain = process.env.DOMAIN ?? "tntcl.dev";
+const domain = process.env.DOMAIN ?? "apps.tntcl.dev";
 const base = process.env.BASE ?? `https://${domain}`;
 const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
 const { privateKey, publicKey } = pair as CryptoKeyPair;
@@ -195,7 +197,7 @@ Expect `201` and a `url`. The app goes offline 2 minutes later (nobody renews it
    (no warning page).
 2. Reload, and open it in a private window → the app.
 3. A `fetch()` from the app's console fails (CSP `connect-src 'none'`).
-4. `https://tntcl.dev/report` → the form → "Report received"; the line is in
+4. `https://apps.tntcl.dev/report` → the form → "Report received"; the line is in
    `/var/lib/tentacle-apps/reports/<day>.jsonl`.
 5. Kill switch on and off, and one takedown line (§6), on the smoke app.
 
@@ -285,7 +287,7 @@ cp /opt/tentacle-apps-host/tentacle-apps-host /opt/tentacle-apps-host/tentacle-a
 install -o root -g root -m 0755 tentacle-apps-host /opt/tentacle-apps-host/tentacle-apps-host
 restorecon -Rv /opt/tentacle-apps-host
 systemctl restart apps-host
-curl -sS https://tntcl.dev/healthz
+curl -sS https://apps.tntcl.dev/healthz
 ```
 
 ### Live apps (container links): the one-time Caddy change
@@ -296,11 +298,11 @@ Live apps need their own cookies, so the site block no longer strips
 
 1. Upgrade the binary FIRST (the steps above): it sets no cookie on static and
    control responses, and drops a `Domain` cookie from a live app.
-2. Install the new `deploy/Caddyfile.apps` as `/etc/caddy/tntcl.dev.caddy`,
+2. Install the new `deploy/Caddyfile.apps` as `/etc/caddy/apps.tntcl.dev.caddy`,
    then `caddy validate` and `caddy reload`.
-3. `curl -sSI https://tntcl.dev/healthz` and one static app: no
-   `Set-Cookie`. Check that nothing on `tentacle.so` relies on cookies (a live
-   app's script can still set one for `.tentacle.so` until the separate domain).
+3. `curl -sSI https://apps.tntcl.dev/healthz` and one static app: no
+   `Set-Cookie`. Apps are on a separate domain, so nothing on `tentacle.so` is
+   exposed to an app's cookies.
 4. TLS ends at this Caddy: visitor traffic to a live app, and a secret link, pass
    through this box in clear. Nothing logs them.
 
@@ -329,18 +331,20 @@ publishers learn the new one from their next lease answer. Signatures made for
 the old domain stop verifying (the domain is signed), so publishers must be
 pointed at the new one.
 
-**The move to `tntcl.dev`** (docs/fix/apps-down-on-exit.md S5). **Keep the data
-directory** (`/var/lib/tentacle-apps`): ids survive it, so an owner's
-«Republish» brings the same id back on the new domain. Deploy the new host
-binary before the new clients (`POST /v1/apps/<id>/offline`). Apps published on
-the old domain go offline within one lease of the switch; their publishers' next
-«Republish» rewrites the address.
+**The move to `apps.tntcl.dev`** from production's `apps.tentacle.so`
+(docs/fix/apps-domain-tntcl.md). **Keep the data directory**
+(`/var/lib/tentacle-apps`): ids survive it, so an owner's «Republish» brings the
+same id back on the new domain. Remove the old site file
+(`/etc/caddy/sites/apps.tentacle.so.caddy`) when installing the new one, and
+deploy the host before the clients. Apps published on the old domain go offline
+at once; their publishers' next «Republish» rewrites the address.
 
 ## 11. Known limitations
 
-- Interim domain: an app is same-site with `tentacle.so`. An abusive app can get
-  `tentacle.so` listed by Safe Browsing, and its script can set a cookie for
-  `.tentacle.so`. Both end with the separate domain.
+- Apps are no longer same-site with `tentacle.so`; they are same-site with each
+  other and with `apps.tntcl.dev`. An abusive app can get `apps.tntcl.dev` listed
+  by Safe Browsing, and its script can set a cookie for `.apps.tntcl.dev`. A
+  Public Suffix List entry, if ever submitted, would be `apps.tntcl.dev`.
 - The CSP cannot stop an app from navigating away (`location = …`, a meta
   refresh). The lease, the report form and the takedown are the controls: no
   warning page stands before an app.
@@ -363,7 +367,7 @@ section is for the computer that runs `tentacle daemon` or the TUI, after §5 pa
 a profile):
 
 ```jsonc
-"apps": { "enabled": true, "domain": "tntcl.dev" }
+"apps": { "enabled": true, "domain": "apps.tntcl.dev" }
 ```
 
 Restart `tentacle daemon` after changing it. With `enabled` off (the default) the agent is

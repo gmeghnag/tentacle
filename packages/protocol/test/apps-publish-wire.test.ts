@@ -7,7 +7,7 @@ import * as P from "../src/index.ts";
 
 const ROW = {
   app: "abcdefghijklmnop",
-  url: "https://abcdefghijklmnop.tntcl.dev/",
+  url: "https://abcdefghijklmnop.apps.tntcl.dev/",
   artifactId: "demo",
   version: 1,
   title: "Demo",

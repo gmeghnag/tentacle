@@ -1025,7 +1025,7 @@ const FIXTURES: Record<string, Json[]> = {
       apps: [
         {
           app: "abcdefghijklmnop",
-          url: "https://abcdefghijklmnop.tntcl.dev/",
+          url: "https://abcdefghijklmnop.apps.tntcl.dev/",
           artifactId: "demo",
           version: 2,
           title: "Demo",
