@@ -86,7 +86,7 @@ function ensureSource(): string {
     const fresh = mkdtempSync(join(CACHE, "dl-"));
     const part = join(fresh, "archive.tar.gz");
     run(["curl", "-fsSL", "--retry", "3", "-o", part, AWSLC_PIN.url]);
-    const refusal = archiveRefusal(sha256(readFileSync(part)));
+    const refusal = archiveRefusal(sha256(new Uint8Array(readFileSync(part))));
     if (refusal !== null) {
       rmSync(fresh, { recursive: true, force: true });
       fail(refusal);
@@ -94,7 +94,7 @@ function ensureSource(): string {
     renameSync(part, archive);
     rmSync(fresh, { recursive: true, force: true });
   }
-  const refusal = archiveRefusal(sha256(readFileSync(archive)));
+  const refusal = archiveRefusal(sha256(new Uint8Array(readFileSync(archive))));
   if (refusal !== null) fail(refusal);
   const src = join(CACHE, `src-${AWSLC_PIN.sha256.slice(0, 12)}`);
   if (!existsSync(join(src, AWSLC_PIN.dir, "CMakeLists.txt"))) {
