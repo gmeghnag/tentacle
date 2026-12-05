@@ -111,16 +111,30 @@ describe("liveIce", () => {
     expect((await off.set.liveIce("s1", third.id)).ok).toBe(true);
   });
 
-  test("one mint per lease within 120 s; a new mint after", async () => {
+  test("one mint per lease while the grant has ≥ 60 s left; a new mint after", async () => {
     const h = harness();
     const lease = await h.open();
     await h.set.liveIce("s1", lease.id);
-    h.clock.t += 119_000;
+    h.clock.t += 539_000; // 600 s TTL - 539 s = 61 s left: reused
     await h.set.liveIce("s1", lease.id);
     expect(h.mints()).toBe(1);
-    h.clock.t += 2_000;
+    h.clock.t += 2_000; // 59 s left: too short for the sidecar, so a new mint
     await h.set.liveIce("s1", lease.id);
     expect(h.mints()).toBe(2);
+  });
+
+  test("a collapse (liveStop) keeps the grant: expand/collapse on one lease mints once", async () => {
+    const h = harness();
+    const lease = await h.open();
+    for (let i = 0; i < 5; i += 1) {
+      await h.set.liveIce("s1", lease.id);
+      expect((await h.set.liveStart("s1", lease.id, "v=0", "A")).ok).toBe(true);
+      expect(h.set.liveStop("s1", lease.id, "A")).toBe(true);
+      h.clock.t += 30_000;
+    }
+    expect(h.mints()).toBe(1);
+    // Every expand's sidecar request carried the one grant.
+    expect(h.starts().every((s) => Array.isArray(s.ice))).toBe(true);
   });
 });
 

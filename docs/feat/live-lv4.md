@@ -145,8 +145,11 @@ built before the relay link, `serve.ts:733` vs `:1384`). `packages/tools/src/des
 `liveIce(sessionId, leaseId)`: flag off → `disabled`; no live lease → `gone`; no `turn` hook or a
 refusal → `{ok:true, servers:[], turn:<reason>}`; a grant → remembered per session for that lease and
 returned as `servers`. `liveStart` passes `ice` (the remembered grant, **UDP-only URLs**, if it has
-≥ 60 s left) to `stream_start`. A grant is reused for a second `liveIce` on the same lease within
-120 s (one mint per expand, not per retry).
+≥ 60 s left) to `stream_start`. A grant is reused by every later `liveIce` on the same lease while it
+has ≥ 60 s left, and a collapse (`liveStop`) keeps it (fix round 1): one mint per lease per ~9 min of
+viewing, not per expand. Budget arithmetic, stated: 50 GB / 3.375 GB ⇒ **14 mints per id per UTC
+day**; the phone asks on every expand (home LAN too), so this reuse is what keeps home use from
+spending the off-LAN allowance.
 
 **Wire (session).** New device-only method `session/desktop_live_ice {sessionId, leaseId}` →
 `{ok, servers?: [{urls: string[], username?, credential?}], turn?: "on"|"off"|"budget"|"throttled"|"unavailable", reason?}`.
@@ -265,7 +268,8 @@ Red first on `main` (each assertion on the property, not an import error), then 
    teardown settles pending.
 5. `packages/tools/test/desktop-live.test.ts` — `liveIce` returns the grant's servers; flag off →
    `disabled`; no hook → `servers: []`; `liveStart` sends `stream_start.ice` with **UDP URLs only**
-   (no `turns:`), omits `ice` when no grant or < 60 s left; one mint per lease within 120 s.
+   (no `turns:`), omits `ice` when no grant or < 60 s left; one mint per lease while ≥ 60 s left,
+   kept across `liveStop` (fix round 1).
    `packages/daemon/test/desktop-live-rpc.test.ts` — `desktop_live_ice` refused for a non-device
    connection.
 6. `native/media-sidecar/session_test.go` — `iceServersFrom` filter table (tcp/turns dropped, > 4
@@ -320,7 +324,8 @@ that exact shape.
    `requireDesktopDevice`.
 
 4. Tools — `createDesktopToolset({turn})`, `liveIce` (grant memo per session+lease, reuse 120 s,
-   cleared on lease change / `liveStop` / helper exit), `stream_start.ice` only with a grant having
+   cleared on lease change / `liveStop` / helper exit — superseded by fix round 1: reuse while ≥ 60 s
+   left, kept across `liveStop`), `stream_start.ice` only with a grant having
    ≥ 60 s left, UDP-only via pure `sidecarIceUrls`. Test `packages/tools/test/desktop-live-ice.test.ts`.
 6. Client — `RemoteClient.desktopLiveIce` / `RemoteSession.desktopLiveIce` (MethodNotFound → the
    existing `DESKTOP_OLD_DAEMON` refusal).
@@ -385,6 +390,42 @@ Swift `IceTests` 2/2. Red-on-main: every new test asserts an LV4 property absent
 - tools: sidecar URLs unfiltered (`[...grant.urls]`) → `stream_start carries UDP URLs only` FAIL (1/9).
 - mobile: `mount: mounted` (before ICE ready) → `fetching ⇒ not mounted…` and `a stale attempt's
   answer…` FAIL (2/10).
+
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-05*
+
+**Finding 1 (MEDIUM, budget: 14 expands/day) — FIXED (tools side).** `packages/tools/src/desktop.ts`:
+`liveStop` no longer drops the TURN grant; `liveIce` reuses the lease's grant while it has
+≥ `DESKTOP_ICE_MIN_LEFT_MS` (60 s) of validity left — the same `usable()` predicate `sidecarIceOf`
+uses — replacing the 120 s window (`DESKTOP_ICE_REUSE_MS` removed; no other reference). The grant is
+still dropped on lease change/end (`watch`) and helper exit. Net: one mint covers every
+expand/collapse of a lease for ~9 min of the 600 s TTL. Why this stays inside the reservation: the
+reservation is per CREDENTIAL (`(ttl + maxAllocateLifetime) × maxBps × userQuota`), and reuse never
+extends a credential's life or its concurrent allocations beyond what coturn enforces.
+
+Budget default NOT changed: 50 GB / 3.375 GB = 14 mints per id per UTC day is now stated in the
+Design; the deployed number lives in the infra repo's `env.turn.sh` (outside this repo), so raising it
+is an infra decision, not this branch's.
+
+Residual (unverified, live only): a re-expand reuses the username, so the phone's + the Mac's new
+allocations count against coturn's `user-quota` (3) together with any allocation from the previous
+expand that was not released on close. libwebrtc and pion both send a lifetime-0 Refresh on close, so
+this should not bite; verify off-LAN by expanding/collapsing 3× quickly and watching for `486
+Allocation Quota Reached` in coturn's log.
+
+Red (before the fix), `bun test packages/tools/test/desktop-live-ice.test.ts`:
+```
+(fail) liveIce > one mint per lease while the grant has ≥ 60 s left; a new mint after   Expected: 1 Received: 2
+(fail) liveIce > a collapse (liveStop) keeps the grant: expand/collapse on one lease mints once   Expected: 1 Received: 5
+ 8 pass  2 fail
+```
+Green: `desktop-live-ice` + `desktop-live` + `daemon/desktop-live-rpc` 31 pass / 0 fail; biome clean
+on both touched files.
+
+Mutations (each FAILED, reverted):
+- `ices.delete(sessionId)` restored in `liveStop` → `a collapse (liveStop) keeps the grant…` FAIL (1/10).
+- reuse predicate back to `now() - held.at < 120_000` → both new tests FAIL (2/10).
 
 ## Review
 

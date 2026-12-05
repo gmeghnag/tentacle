@@ -306,9 +306,11 @@ export type DesktopLiveIce =
   | { readonly ok: true; readonly servers: DesktopIceServer[]; readonly turn: DesktopLiveTurn }
   | { readonly ok: false; readonly reason: DesktopLiveStartReason };
 
-/** A grant is reused for a second ask on the same lease within this window (one mint per expand). */
-export const DESKTOP_ICE_REUSE_MS = 120_000;
-/** A grant with less validity than this left is not handed to the sidecar. */
+/**
+ * A grant with less validity than this left is neither handed to the sidecar nor
+ * reused: until then every expand of the same lease reuses it (one relay mint,
+ * one daily-budget reservation, for many expand/collapse cycles).
+ */
 export const DESKTOP_ICE_MIN_LEFT_MS = 60_000;
 
 const ICE_SCHEME_RE = /^(stun|turn|turns):[^\s]+$/;
@@ -707,8 +709,11 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
 
   /**
    * The TURN grant remembered per session for ONE lease (docs/feat/live-lv4.md):
-   * reused by a second `liveIce` within {@link DESKTOP_ICE_REUSE_MS} and handed to
-   * the sidecar by `liveStart`. Cleared with the lease, the stream and the helper.
+   * reused by every later `liveIce` of that lease while it has
+   * {@link DESKTOP_ICE_MIN_LEFT_MS} left, and handed to the sidecar by
+   * `liveStart`. A collapse (`liveStop`) KEEPS it — each relay mint reserves a
+   * worst case against the id's daily budget, so a mint per expand would spend
+   * the day on a few collapses at home. Cleared with the lease and the helper.
    */
   interface IceGrant {
     readonly leaseId: string;
@@ -728,7 +733,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       { urls: [...grant.urls], username: grant.username, credential: grant.credential },
     ];
     const held = ices.get(sessionId);
-    if (held !== undefined && held.leaseId === leaseId && now() - held.at < DESKTOP_ICE_REUSE_MS) {
+    if (held !== undefined && held.leaseId === leaseId && usable(held)) {
       return { ok: true, servers: serversOf(held), turn: "on" };
     }
     const asked = options.turn?.();
@@ -754,11 +759,16 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     return { ok: true, servers: serversOf(grant), turn: "on" };
   }
 
+  /** A grant still worth handing out: ≥ {@link DESKTOP_ICE_MIN_LEFT_MS} of validity left. */
+  function usable(grant: IceGrant): boolean {
+    return grant.at + grant.ttlMs - now() >= DESKTOP_ICE_MIN_LEFT_MS;
+  }
+
   /** The sidecar's servers for `stream_start`: the remembered grant, UDP only, if it has ≥ 60 s left. */
   function sidecarIceOf(sessionId: string, leaseId: string): DesktopIceServer[] | undefined {
     const grant = ices.get(sessionId);
     if (grant === undefined || grant.leaseId !== leaseId) return undefined;
-    if (grant.at + grant.ttlMs - now() < DESKTOP_ICE_MIN_LEFT_MS) return undefined;
+    if (!usable(grant)) return undefined;
     const urls = sidecarIceUrls(grant.urls);
     if (urls.length === 0) return undefined;
     return [{ urls, username: grant.username, credential: grant.credential }];
@@ -810,7 +820,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     const entry = streams.get(sessionId);
     if (entry === undefined || entry.leaseId !== leaseId || entry.owner !== owner) return false;
     streams.delete(sessionId);
-    ices.delete(sessionId);
+    // The TURN grant stays: the next expand of this lease reuses it (see `ices`).
     sendStreamStop(entry.token);
     options.changed?.(sessionId);
     return true;
