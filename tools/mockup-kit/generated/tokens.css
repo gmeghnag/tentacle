@@ -409,6 +409,9 @@
   --m-step-note-flex-shrink: 1;
   --m-step-server-font-weight: 400;
   --m-step-subtitle-flex: 1;
+  --m-step-subtitle-slot-flex: 1;
+  --m-step-subtitle-cut-flex-shrink: 1;
+  --m-step-subtitle-tail-flex-shrink: 0;
   --m-step-thought-line-font-weight: 400;
   --m-step-body-border-top-width: 0.3333px;
   --m-step-body-padding-top: 8px;

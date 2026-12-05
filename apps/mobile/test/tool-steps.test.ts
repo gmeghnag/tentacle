@@ -522,6 +522,22 @@ describe("stepA11yLabel: one VoiceOver element per step", () => {
     );
   });
 
+  test("a ranged read: basename, the served lines beside it, one a11y part", () => {
+    const row = tool("r", "ok", {
+      name: "fs_read",
+      label: "Read",
+      args: '{"path":"src/routes/auth.ts","offset":40}',
+      output: "[src/routes/auth.ts lines 40-120 of 310]\nx",
+    });
+    const view = stepRowView(row, null, false);
+    expect(view.subtitle).toBe("auth.ts");
+    expect(view.subtitleTail).toBe(" · lines 40–120 of 310");
+    expect(stepA11yLabel(row, false)).toBe("Read, auth.ts · lines 40–120 of 310, succeeded");
+    expect(view.a11yLabel).toContain("auth.ts · lines 40–120 of 310");
+    // A row with no range carries no tail at all.
+    expect(stepRowView(tool("s"), null, false)).not.toHaveProperty("subtitleTail");
+  });
+
   test("each status has a word; nothing unknown is invented", () => {
     const words = {
       ok: "succeeded",

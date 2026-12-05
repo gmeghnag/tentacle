@@ -6,12 +6,12 @@
     "apps/mobile/src/screens/PermissionSheet.tsx": "c4b687e04cbaa43c8054eb6135521a534377cd20",
     "apps/mobile/src/screens/SessionsDrawer.tsx": "32084b81ebf112ae65e1d2c347ed4feeb04e0296",
     "apps/mobile/src/screens/transcript/Markdown.tsx": "5a07398e06cce03b885dd37204b5b1cb32c42a97",
-    "apps/mobile/src/screens/transcript/TranscriptRow.tsx": "9f6e0f5cc67926b9f796e2dc937e083d3d4551ef",
+    "apps/mobile/src/screens/transcript/TranscriptRow.tsx": "677bbb7703fa1ddb12d7c80cc6c78d7988ac4c54",
     "apps/mobile/src/step-rail.ts": "83bd11f3b10e19be6edd27a835ef90252f69f46e",
     "apps/mobile/src/theme-beta.ts": "c92c3760cdb40afa20e49dcd25bbb1f9ee4ac0c3",
     "apps/mobile/src/theme.ts": "61272af6520f7f5a3e01d1844fd434fe95ef4df8",
     "apps/mobile/src/thinking-motion.ts": "27506f08c10c3a33f2c94d49b67d1b4c26d8cc81",
-    "apps/mobile/src/tool-steps.ts": "945c4f81a40983e657b6c9eba2a6f3a1f5b0497b",
+    "apps/mobile/src/tool-steps.ts": "77b3f1fc012bc6853fa1f8181bda3183adae2ceb",
     "apps/mobile/src/ui/AskCard.tsx": "641133a0115a58705837544a82cfc529b3cf2abb",
     "apps/mobile/src/ui/AskSlim.tsx": "c0e6dcafb1866037f5afc597564affc6d628171a",
     "apps/mobile/src/ui/BandSection.tsx": "7b65870db2faa7a51663560d2641476973ed7b2a",
@@ -24,7 +24,7 @@
     "apps/mobile/src/ui/Row.tsx": "898227d9fc18fac3a5fc4747749671c4e7066287",
     "apps/mobile/src/ui/ScreenHeader.tsx": "7b42b610beaf4124fe240a609a39c4480b3f203e",
     "apps/mobile/src/ui/Sheet.tsx": "cb822b435987a34cf830622390d25f7e09ccfbc5",
-    "apps/mobile/src/ui/StepNode.tsx": "9a09b2e32ce40ebf798e45060a5ec3edef2cc869",
+    "apps/mobile/src/ui/StepNode.tsx": "a85c35c0b9ac48d147c14fbed1fd97ef65fc981c",
     "packages/tui/src/blink.ts": "29c9f101f7942a0942e48c977a13e3759820c8e3",
     "packages/tui/src/components/Thinking.tsx": "c9f80123d32ad706b7c96d858b822d9336d15d2d",
     "packages/tui/src/shimmer.ts": "96515bf4852e36f0cf9ca27a3f665d00e37f076c",
@@ -805,6 +805,17 @@
         },
         "subtitle": {
           "flex": 1
+        },
+        "subtitleSlot": {
+          "flex": 1,
+          "flexDirection": "row",
+          "alignItems": "center"
+        },
+        "subtitleCut": {
+          "flexShrink": 1
+        },
+        "subtitleTail": {
+          "flexShrink": 0
         },
         "thoughtLine": {
           "fontStyle": "italic",

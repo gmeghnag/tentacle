@@ -40,6 +40,7 @@ export * from "./tool-labels.ts";
 export * from "./tool-subtitles.ts";
 export * from "./shell-intent.ts";
 export * from "./job-reads.ts";
+export * from "./read-range.ts";
 export * from "./tool-run-groups.ts";
 export * from "./chart/index.ts";
 export * from "./diagram/index.ts";
