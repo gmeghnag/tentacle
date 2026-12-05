@@ -331,3 +331,30 @@ the pre-zod cost of a large string-heavy frame.
 survives, so an oversized RESPONSE leaves its pending request hanging until timeout — pre-existing,
 not changed here. Relay / apps-host get no guard (bounded, see table); revisit if their frame caps
 grow or in the zod 4 eval.
+
+### Review round 1 — APPROVE
+
+*— claude-opus-5-5, 2026-12-05* (fresh context; same model family as the plan author, a
+different family from the executor)
+
+**Verdict: APPROVE.** No HIGH/MEDIUM findings.
+
+- **Gate (touched scope):** `bun test packages/transport/test/{peer,json-shape}.test.ts` → 49
+  pass / 0 fail; `bun run lint` clean; `bun run typecheck` clean. Full `bun run test` not re-run
+  by this reviewer.
+- **Mutations (each reverted, tree byte-identical, 49/49 green after):** drop `this.close()`
+  in the guard → 6 peer tests fail; drop the in-string backslash skip → the escape test fails.
+  Test 1's truncated (invalid) frame pins scan-before-`JSON.parse` (a post-parse check
+  would give `ParseError`).
+- **Attacks tried:** (1) bypass via a text the scanner reads differently from `JSON.parse`:
+  none — for any text `JSON.parse` accepts, the scanner's string model (`"` opens/closes, `\`
+  skips one unit) is exact, and invalid text is rejected by `JSON.parse` anyway; (2) §7 "don't
+  serialize the peer": the guard is synchronous, no await/lock; (3) legit traffic over 1M
+  values: the only numeric arrays in the schemas are `times` (one per message) and a ≤16 list;
+  members count once (key + value ≈ 2 allocations each, still bounded); (4) the over-cap
+  response, notification and in-flight handler paths each converge via `close()` (tests
+  cover them); (5) privacy: no host, user, IP or key path in the diff.
+- **Low (not blocking):** the count is values, not keys: `{"a":1}` counts 2 while the parse
+  allocates a key too, so the real allocation bound is ≈ 2× the cap. That fits the stated budget.
+- **Executor behaviour:** the diff matches the plan exactly (files, options, error text,
+  close-on-violation); no extra scope.
