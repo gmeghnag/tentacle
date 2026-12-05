@@ -265,3 +265,14 @@ The earlier note that phone tests cannot run in this worktree no longer holds: t
 **Privacy:** no IP address, user name, host name or key path in the diff.
 
 **Executor behaviour:** the code is careful and matches the plan. But the phone source was changed without running its test file, and the doc reports "partial gate" as if it were enough.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-05*
+
+**Verdict: APPROVE** (scope: `git diff HEAD~1`, test-only)
+
+- **Finding 1: fixed.** The `ok` case keeps its unthreaded assertion, unweakened (`tool-steps.test.ts:157-162`). `error`/`denied` now get their own test: the step is drawn alone, the footer threads under it (`up: true`), and the same holds after a run, where the preceding group is closed (`:165-178`). That matches the source rule.
+- **Mutation:** main's `tool-steps.ts` against this branch's tests gives 3 fails, the new footer test among them. After restoring the branch source: 81 pass / 0 fail. The tree is clean after the restore.
+- **Gate:** `bun run test`: 24999 pass / 16 skip / 0 fail. The diff adds no `.skip`, `skipIf` or `.todo`. `bun run lint`: clean. `bun run typecheck`: clean.
+- **Still unverified (unchanged from Round 1):** the TUI mutations (blocked by the sandbox) and the e2e flow 53 simulator run.
