@@ -278,6 +278,29 @@ change.
 **Unverified:** `StepNode`'s tail layout on a device. Open a ranged read with a
 long basename on the simulator: the name is cut, `· lines …` stays.
 
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-12-05*
+
+Review finding 1 (HIGH, mockup-kit drift): **FIXED**. Ran `bun run mockup-kit`
+and no hand edit: `tokens.css` gains the three `--m-step-subtitle-*` variables;
+`kit-data.json` gains the three styles and the new source hashes of
+`TranscriptRow.tsx`, `tool-steps.ts` and `StepNode.tsx`. No production code
+changed.
+
+`bun test scripts/test/mockup-kit.test.ts`:
+
+```
+red (before):   tokens.css:412 … ≠ source «--m-step-subtitle-slot-flex: 1;»   41 pass, 1 fail
+green (after):  42 pass, 0 fail
+mutation (--m-step-subtitle-tail-flex-shrink line removed):
+                tokens.css:414 … ≠ source «--m-step-subtitle-tail-flex-shrink: 0;»   41 pass, 1 fail
+regenerated:    42 pass, 0 fail
+```
+
+Biome clean on the two generated files. The simulator gate was not rerun (no app
+source changed). The full gate is left to the orchestrator.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-05*
