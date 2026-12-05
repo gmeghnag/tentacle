@@ -1,0 +1,316 @@
+# feat/pq-identity — Hybrid X25519 + ML-DSA-65 authentication (E2E v4, QR v3, SAS v2)
+
+> **Status:** implementation — **APPROVED** (owner delegated the details; no choice below weakens an AGENTS §7 trust rule)
+> **Branch:** `feat/pq-identity`
+> **Type:** feat · **Size:** L (executed in two stages, P5a then P5b, on this ONE branch, merged together) · **Blast:** load-bearing · **Suited:** strong model executes; mandatory fresh-context review red-teaming §7 (identity with the user, single broker, pod not trusted)
+> **Changelog:** `changelog.d/pq-identity.security.md` — "Devices and computers now authenticate with hybrid X25519 + ML-DSA-65; every device must be paired again." (eval `docs/eval/pq-auth.md:419`)
+
+Slice **P5** of `docs/eval/pq-auth.md` (design B, `:213-239`; P5 design `:358-400`; key storage
+`:323-337`; context strings `:339-345`; failure modes `:448-474`; tests `:492-497`; P5 row `:419`).
+P1–P3 and P6 are merged (`docs/feat/pq-native-computer.md`, `pq-ios-cryptokit.md`,
+`pq-ios-awslc.md`, `apps-pq-publisher.md`).
+
+## Context
+
+*— claude-opus-5-5, 2026-12-05*
+
+**Why.** Owner 2026-12-04: «voglio comunque essere preparato e non mi importa di dover riabbinare
+i devices» (eval `:20`). The channel's KEY EXCHANGE is already hybrid (E2E v3,
+`packages/transport/src/noise.ts:23`), so recorded traffic stays private. Its AUTHENTICATION is
+still X25519 static DH only (`noise.ts:281-291`: message 1's payload is empty; `:29-30`: message 2
+carries one status byte). A live CRQC could impersonate either end, and the push PSK travelled
+over a channel with classical authentication (eval `:65-69`). P5 makes every device↔computer
+handshake require BOTH an X25519 static secret AND an ML-DSA-65 signature. Every device re-pairs
+once (D4, eval `:46`).
+
+**Owner decisions for this slice.**
+- 05/12 «andiamo con p6, p4 e p5»; 05/12 «possiamo fare p5 prima di p4?» → **yes**, under the
+  eval's Order clause (`:422-426`): Android is not a shipping target, so **P5 ships before P4**.
+- **Drift from the eval, recorded:** Android builds have no native signer (P4 not built), so
+  they **refuse pairing and connect explicitly** ("Pairing isn't supported on Android yet"),
+  never silently and never with a v3 fallback. `@noble/post-quantum` stays only where it is
+  imported today (`packages/transport/src/kem.ts`, `apps/mobile/src/pq-select.ts:17`,
+  `apps/mobile/src/kem-timing-expo.ts`; guard `packages/transport/test/pq-noble-guard.test.ts`);
+  its removal stays at P4's end, unchanged.
+- **ML-DSA ctx rule (P3 O1, `docs/feat/pq-ios-awslc.md:207-210`):** FIPS 204 `ctx` on every
+  backend — `"tentacle-e2e/4 initiator"` / `"tentacle-e2e/4 responder"`. aws-lc supports it
+  (`pq-ios-awslc.md:365`).
+
+**Constraints.** Pre-public, no compat shims (§7 protocol). No classical fallback anywhere. Every
+device must re-pair and both the CLI and the app must SAY so — never a silent failure.
+
+**Repro** (capability missing; `.tentacle/tmp/pq-identity/repro.ts`, run 2026-12-05 on this
+branch = `main` at `654e42cf`):
+
+```ts
+import { E2E_CHANNEL_VERSION } from "../../worktrees/pq-identity/packages/transport/src/noise-channel.ts";
+import { IKHFS_MESSAGE_1_BYTES, IKHFS_MESSAGE_2_BYTES } from "../../worktrees/pq-identity/packages/transport/src/noise.ts";
+import { PAIRING_PAYLOAD_VERSION } from "../../worktrees/pq-identity/packages/protocol/src/pairing.ts";
+import { PAIRING_SAS_PREFIX } from "../../worktrees/pq-identity/packages/transport/src/pairing-sas.ts";
+import { DEVICE_STORE_VERSION, REGISTRY_VERSION } from "../../worktrees/pq-identity/packages/daemon/src/device-store.ts";
+console.log({ E2E_CHANNEL_VERSION, IKHFS_MESSAGE_1_BYTES, IKHFS_MESSAGE_2_BYTES,
+  PAIRING_PAYLOAD_VERSION, PAIRING_SAS_PREFIX, REGISTRY_VERSION, DEVICE_STORE_VERSION });
+```
+```
+{ E2E_CHANNEL_VERSION: 3, IKHFS_MESSAGE_1_BYTES: 1296, IKHFS_MESSAGE_2_BYTES: 1153,
+  PAIRING_PAYLOAD_VERSION: 2, PAIRING_SAS_PREFIX: "tentacle-pair-sas/1",
+  REGISTRY_VERSION: 2, DEVICE_STORE_VERSION: 1 }
+```
+After this task: `4, 6557, 6414, 3, "tentacle-pair-sas/2", 3`, and the computer has an ML-DSA seed.
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-05*
+
+### Load-bearing assumption
+
+**The handshake hash `h` can be exposed at the two points where each side's signature must be
+made and checked, and both handshake ends are the ONLY places a device channel is built — so
+signing `h` inside the encrypted payloads authenticates every channel (pairing, phone, `connect`)
+with no second code path.**
+
+- `noise.ts` is pure and sync, every key injected (`noise.ts:1-12`); the payload of message 1 is
+  `encryptAndHash(payload)` right after `ss` (`:288-291`), and message 2's after `ekem1`, `ss`
+  (the KEM secret) and `se` (`:426-429`). The symmetric state's `h` is readable
+  (`handshakeHash`, `:196`). So "h right before the payload's EncryptAndHash" exists on both
+  sides; it only needs a split step (begin → h, finish(payload)), exactly as P1 split the KEM
+  (`:294-327`).
+- The only builders: `noiseInitiator` (`noise-channel.ts:496`, reached through
+  `secureChannelFactory`, `packages/client/src/secure-channel.ts:47-58`) and `noiseResponder`
+  (`noise-channel.ts:592`, called only by `packages/daemon/src/device-accept.ts:187`). Pairing
+  (`packages/client/src/pairing.ts:196-201`), the phone (`apps/mobile/src/connection.ts:385-387`)
+  and `connect` (`packages/cli/src/connect-device.ts:147-154`, `:464`) all go through
+  `secureChannelFactory` / `pairDevice`.
+- The async signing/verifying fits the existing async steps: the initiator already awaits
+  `kemKeygen` before writing message 1 (`noise-channel.ts:557-585`) and `kemDecaps` before
+  finishing message 2 (`:516-551`); the responder awaits `authorize` then `kemEncaps` before
+  writing message 2 (`:638-687`).
+
+### Preconditions
+
+- **Version byte before any crypto.** `readVersioned(frame, E2E_CHANNEL_VERSION)`
+  (`noise-channel.ts:578,609`); the responder answers a binary flight of another version with its
+  own version byte and refuses (`:610-621`); `NoiseError.remoteVersion` reaches the app
+  (`secure-channel.ts:40`), which maps it to "update the app / update the computer"
+  (`apps/mobile/src/link-diagnosis.ts:155-157`). The prologue binds the version
+  (`noise-channel.ts:55-57`). So v3↔v4 is a clean `version-mismatch`, no fallback.
+- **Exact message lengths before any DH** (`noise.ts:36-40`, `:297-302`, `:378-383`).
+- **`authorize` is side-effect free** (`device-authority.ts:7-13`, `:188-194`); success effects
+  (adoption, `seen/`, `PairHandler`) run on the resolve (`device-accept.ts:198-264`).
+- **The registered key comes from the channel, never from params** (`device-store.ts:1200-1205`,
+  `pairing-handler.ts:63-64,156,188`; `device/pair` params carry no key,
+  `packages/protocol/src/device.ts:37-47`).
+- **SAS grinding resistance = commit order** (`pairing-sas.ts:8-18`): adding fingerprints to the
+  input keeps it.
+- **The QR is not a wire schema** (`packages/protocol/src/pairing.ts:19-23`); the E2E channel has
+  its own version, not `PROTOCOL_VERSION` (`noise-channel.ts:55`).
+- **Stores refuse unknown versions and never write them** (`device-store.ts:13-16`, `:308-309`,
+  `:486-487`); a readable-older pattern exists (`READABLE_REGISTRY_VERSIONS`, `:75`); the phone
+  store refuses an unknown `v` and never repairs it (`apps/mobile/src/computer-store.ts:144-154`,
+  `:164`, `:223`); the `connect` record likewise (`packages/cli/src/connect-store.ts:39,52,143`).
+- **Identity creation race** = tmp + exclusive `link`, loser reads the winner (`device-store.ts:336-388`);
+  a daemon never invents an identity (`:286-288`).
+- **The registry lock does NOT wait** (`device-store.ts:563-569`) — so a daemon must not need it
+  to start (decision O3).
+- **The phone generates a fresh X25519 key per pairing** (`apps/mobile/src/pairing-flow.ts:547-552`);
+  the computer id is `deviceIdOf(computer X25519)` (`device-store.ts:130`, `device.ts:22-27`) —
+  unchanged by P5 (O3), so a re-pair overwrites the SAME phone record.
+- **Phone signing surface exists, unused on the wire** (P2/P3): `PhoneSigner.generate(preferSecureEnclave)`
+  / `sign(key, msg, ctx)` / `verify` (`apps/mobile/src/pq-cryptokit.ts:75-95`, `:210-253`),
+  `keyStore: "secure-enclave" | "software"` (`:68`), backends `cryptokit | aws-lc` (`:32`); the
+  native module exports `sigGenerate/sigSign/sigVerify` (`modules/tentacle-pq/ios/TentaclePqModule.swift:131-168`).
+  Computer: `PqSign` seed-based `sigKeygen/sigPublicKey/sigSign/sigVerify`
+  (`packages/transport/src/pq-native.ts:61-72`), sizes `:23-28`.
+- **Size limits along the path fit 6558 B:** Noise 65 535 (`noise.ts:28`, `noise-frame.ts:150`),
+  relay frame 96 KiB and pre-accept 64 KiB (`packages/protocol/src/relay.ts:101-105`),
+  `/e2e` frames 8 MiB (`device-accept.ts:41`).
+- **§7 trust rules this leans on.** Identity with the user: the computer's ML-DSA seed sits next to
+  its X25519 key on the computer; the laptop `connect` key in the laptop's Keychain/0600 file
+  (`packages/cli/src/connect-keys.ts:1-14,164-185`); the phone's in its Keychain record
+  (`AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY`, `computer-store.ts:13,200`). No key moves to a pod; no
+  pod→laptop capability is added; `PermissionBroker` is not touched. Device channels exist only on
+  the host daemon (`acceptDevice` callers: `ws-server.ts`, `relay-link.ts`, `pairing-responder.ts`).
+
+### Design
+
+#### Orchestrator decisions
+
+- **O1 — Wire (design B, eval `:358-374`).** `E2E_CHANNEL_VERSION = 4`, prologue
+  `"tentacle-e2e/4"`, `PROTOCOL_NAME` unchanged (signatures are payload, not Noise tokens).
+  Message 1 payload = `pkD (1952) ‖ Sign(skD, h1, "tentacle-e2e/4 initiator") (3309)`; message 2
+  payload = `status (1) ‖ pkC ‖ Sign(skC, h2, "tentacle-e2e/4 responder")`. `h1`/`h2` = the
+  transcript hash right before the payload's EncryptAndHash. Lengths fixed: **6557 / 6414**
+  (+1 version byte on the wire). One length per message.
+- **O2 — Order of checks, both ends.** Fingerprint FIRST (`fp(pk) = SHA-256("tentacle-pq-id/1" ‖ pk)`
+  against the stored/pinned 32 B), THEN the signature; the key always from the payload.
+  - Initiator: on ANY status (allow or deny), `fp(pkC) == remotePqId` and the signature must
+    verify, else `handshake-failed` — a forged deny is never shown as "denied".
+  - Responder: `readMessage1` → `fp(pkD)` (a hash, no verify) → `authorize({ remoteStatic,
+    remotePqId })` → on allow ONLY, verify the signature (bad → `handshake-failed`, no message 2,
+    nothing registered); on deny, no verify (nothing to protect), message 2 is a SIGNED deny. CPU
+    cost of a stranger stays behind `handshake-limit.ts` and `authorize` (eval `:457`).
+- **O3 — The computer's ML-DSA seed lives in a NEW file `identity-pq.json`** (its own `v: 1`,
+  0600, created with the same tmp + exclusive-`link` pattern as `identity.json`,
+  `device-store.ts:336-388`), not in an in-place `identity.json` v2 upgrade (the eval's wording,
+  `:327`). **Drift, recorded:** an in-place upgrade needs the registry lock, which does not wait
+  (`:563-569`), so a daemon starting while `pair` holds it would fail; the exclusive-create
+  pattern is race-free with no lock, leaves the X25519 key and the computer id unchanged, and two
+  creators converge on one seed. `readIdentity` returns the X25519 key + the seed and refuses
+  (fail closed, every device denied, one log line naming `tentacle pair`) if `identity-pq.json`
+  is absent or unreadable; only `tentacle pair` (and `devices reset`, which replaces BOTH files)
+  creates it — a daemon never invents it (`:286-288` rule). The authority's change detection also
+  stats `identity-pq.json`. `pk` is derived with `bunPq.sigPublicKey(seed)` once per loaded seed
+  (memoized promise), never stored, so no stored-pk/seed mismatch class exists.
+- **O4 — QR v3 uses `q=` for the computer fingerprint, not `p=`.** **Drift, recorded:** `p=` is
+  already the project label (`pairing.ts:156-160,184,225`). `tentacle://pair?v=3&k=…&q=<43-ch
+  b64url fp(pkC)>&n=&c=&a=…[&p=…]`, `PAIRING_PAYLOAD_VERSION = 3`, `q` required; `v=2` refused
+  with the existing `version` reason (`pairing.ts:179,199`; app copy `pairing-flow.ts:154`). QR
+  size is measured by a test (the eval measured +46 chars → 59×59 at ECC L, `:200-205`).
+- **O5 — SAS v2** = `uint32(SHA-256("tentacle-pair-sas/2" ‖ Cx ‖ fp(pkC) ‖ Dx ‖ fp(pkD))[0..4]) mod 10^6`,
+  `pairingSas(computerPub, computerPqId, devicePub, devicePqId)`. Each end uses only what its own
+  handshake authenticated (`SecureChannel.remoteStatic` / new `remotePqId`; the phone: the QR's
+  `q` it pinned and its own key).
+- **O6 — Registry v3:** `PairedDevice.pqId` (32 B, b64url 43 ch), required in a v3 entry;
+  `READABLE_REGISTRY_VERSIONS = {1, 2, 3}`, writes v3. A v1/v2 entry is read with no `pqId` =
+  **"re-pair needed"**: `authorize` denies it with one audit line `device-needs-repair <id8>`;
+  an entry whose `pqId` ≠ the handshake's is denied (`device-pq-mismatch <id8>`). The pairing
+  claim file gains `pqId`. On a successful `pair`, entries WITHOUT `pqId` of the same project and
+  the same name are dropped in the same locked write (audited): they are already denied, so a
+  spoofed name can only remove a dead entry. Legacy adoption (`device-authority.ts:207-217`) is
+  left as is; it can only match entries that carry a `pqId`.
+- **O7 — Laptop `connect`:** the stored key blob becomes `X25519 (32) ‖ ML-DSA seed (32)` = 64 B
+  (`connect-keys.ts:80` length check); `RECORD_VERSION = 2` with `computerPqId`. A v1 record is
+  listed and refused before any dial with "'<name>' must be paired again (post-quantum sign-in):
+  run `tentacle pair` on it, then `tentacle pair '<line>'` here" — never dialled as v3.
+- **O8 — Phone.** One pure selector `selectPhoneSigner` beside `selectPhoneKem`
+  (`pq-select.ts:57-80`): iOS ≥ 26 with CryptoKit → `cryptokit` with `preferSecureEnclave: true`;
+  the Debug override → `aws-lc`; iOS < 26 → `aws-lc`; **Android → `unsupported-android`**;
+  module absent/unavailable or bad version → `update-app`. Pairing and connect consult it FIRST
+  and refuse with copy, before any dial. Phone record `STORE_VERSION = 2` adds `computerPqId`
+  and `pqKey: { keyRef, keyStore, sigBackend: "cryptokit-se" | "cryptokit" | "aws-lc" }`; v1 is
+  READ (new readable-older set) as state **`repair`**: a per-computer "Re-pair" banner whose
+  action opens the scanner; the dial is refused locally. A signing key is bound to its
+  `sigBackend` for life (eval `:305-309`); `keyStore: "software"` shown in the computer's
+  diagnostics. The old record is replaced only after the new pairing succeeds (same computer id,
+  O3). The KEM selection is unchanged (its noble branches remain only for Android/broken builds,
+  which never reach a handshake now).
+- **O9 — No `protocol.d/` note** unless the regenerated `protocol.json` changes. Evidence: the QR
+  is not exported (`pairing.ts:19-23`), `device/pair` carries no key (`device.ts:37-47`), the
+  E2E byte is its own version (`noise-channel.ts:55`). A needless `PROTOCOL_VERSION` bump would
+  make every kept pod/container on an older image mismatch at `initialize` for no wire change.
+  **Drift from the brief's scope list (which named a note), recorded;** the eval itself made the
+  note conditional (`:385-387`). The executor proves it: `bun run check`'s
+  `protocol/test/json-schema.test.ts` shows no drift; if it does, write
+  `protocol.d/pq-identity.md` instead.
+- **O10 — Split, one branch.** P5a (transport + daemon + client + cli + docs) then P5b (app),
+  each its own executor stage with `bun run check` between; **merged together in one merge
+  window**, because P5a alone would leave every phone unable to connect (eval `:428`, "every
+  merge is shippable"). One branch, one doc (AGENTS §10 "one task, one branch").
+
+#### Transport (`noise.ts`, `noise-channel.ts`, new `pq-identity.ts`)
+
+- `noise.ts`: initiator `beginMessage1(ek) → h1`, `finishMessage1(payload) → message1`;
+  `finishMessage2(ss) → { payload, h2 }`. Responder `readMessage1(msg) → { payload, h1 }`;
+  `beginMessage2({ ct, ss }) → h2`, `finishMessage2(payload) → message2`. Exact payload lengths
+  checked (`need`). Still pure and sync.
+- `pq-identity.ts` (pure): `PQ_ID_PREFIX`, `pqIdOf(pk)`, `CTX_INITIATOR`, `CTX_RESPONDER`,
+  `encode/parseInitiatorPayload`, `encode/parseResponderPayload`.
+- `NoiseChannelOptions` gains `identity: { publicKey; sign(message, context) }` and
+  `verify(pk, message, signature, context)` — both REQUIRED, no default (the `kem` rule,
+  `noise-channel.ts:90-96`). `InitiatorOptions` gains `remotePqId`; `authorize` takes
+  `{ remoteStatic, remotePqId }`; `SecureChannel` gains `remotePqId`. A signer/verifier throw or
+  `false` → `handshake-failed` with a message that names the step, never key material; every
+  async step re-checks `phase()` as the KEM steps do (`:525,565,640,658,665`).
+
+#### Daemon, client, CLI
+
+- `device-store.ts`: `identity-pq.json` (O3), registry v3 + `pqId` (O6), claim `pqId`.
+- `device-authority.ts`: `authorize({ remoteStatic, remotePqId })` (O6); snapshot includes the seed.
+- `device-accept.ts`: passes `identity` (seed + memoized pk via `bunPq`) and `verify: bunPq.sigVerify`;
+  `PairHandler` gets `remotePqId`.
+- `pairing-handler.ts`: claim + `addDevice` record `pqId`; SAS v2.
+- `client/pairing.ts`: options gain `identity` + `verify`; SAS v2 from `payload.q` and its own pk.
+- `cli/pair.ts`: creates `identity-pq.json` if absent, prints QR v3; drop stale same-name entries (O6);
+  `devices-cmd.ts`: "re-pair needed" column; `connect-device.ts`/`connect-keys.ts`/`connect-store.ts`: O7.
+- Docs: `ARCHITECTURE.md:49-53`, `SECURITY.md:53` (authentication now hybrid; every device re-pairs),
+  `relay.ts:104` comment "1297 B" → "6558 B".
+
+#### App (P5b)
+
+`pq-select.ts` (`selectPhoneSigner`), `computer-store.ts` (v2 + readable v1 → `repair`),
+`pairing-flow.ts` (generate the signing key BEFORE the exchange, store it in the new record only
+on success; refuse Android/update-app with copy), `connection.ts` (signer from the record's
+`sigBackend`; `repair` → no dial), `computer-rows.ts` + `pair-copy.ts` (banner, copy),
+`App.tsx` (`PHONE_SIGNER` once per process, next to `PHONE_KEM`, `App.tsx:415`). No Swift change
+(the module surface exists).
+
+### Files
+
+Dependency order. P5a: `packages/transport/src/{pq-identity.ts (new), noise.ts, noise-channel.ts,
+pairing-sas.ts, index.ts}` · `packages/protocol/src/{pairing.ts, relay.ts (comment)}` ·
+`packages/daemon/src/{device-store.ts, device-authority.ts, device-accept.ts, pairing-handler.ts}` ·
+`packages/client/src/{pairing.ts, secure-channel.ts}` · `packages/cli/src/{pair.ts, devices-cmd.ts,
+connect-device.ts, connect-keys.ts, connect-store.ts}` · `ARCHITECTURE.md`, `SECURITY.md` ·
+`changelog.d/pq-identity.security.md` · tests beside each (the pinned v3 transcript fixture
+becomes a v4 one). P5b: `apps/mobile/src/{pq-select.ts, computer-store.ts, pairing-flow.ts,
+connection.ts, computer-rows.ts, pair-copy.ts}`, `apps/mobile/App.tsx` + their tests.
+(`protocol.d/pq-identity.md` only under O9's condition.)
+
+### Failure modes
+
+| Failure | Convergence |
+|---|---|
+| v3 ↔ v4 peer, either way | Clean `version-mismatch` before crypto; app says which side to update (`link-diagnosis.ts:155-157`); CLI says "update tentacle on …/here". No v3 retry (test: 3 redials). |
+| Payload pk ≠ pinned/stored fingerprint | `handshake-failed`; the signature is never verified; nothing registered or delivered. |
+| Bad/absent signature, wrong `h`, other role's ctx | `handshake-failed`, allow AND deny (a forged deny is never "denied"). |
+| Truncated/extended message | Exact length before any DH. |
+| Signer/verifier throws or hangs | `handshake-failed` / the existing handshake timer; `phase()` re-checked after every await, nothing sent after close. |
+| Registry v1/v2 entry dials | Denied, one audit line, `tentacle devices` shows "re-pair needed". Fail closed. |
+| `identity-pq.json` missing on a running daemon | Every device denied, one log line "run `tentacle pair`"; `pair` creates it; the authority's stat sees it on the next handshake. |
+| Two `pair`s create the seed at once | Exclusive `link`: one seed. |
+| `identity-pq.json` / registry unknown version | Refused, never written; everyone denied (existing rule). |
+| Old build reads the new store | Registry v3 → refused → denies all (fail closed, as v2 did to v1, `device-store.ts:70-71`). |
+| Old QR (v=2) in a new app / new QR in an old app | "This code is from a different tentacle version" (`pairing-flow.ts:154`). |
+| Phone record v1 | State `repair`, banner, no dial. Never silent. |
+| `connect` record v1 | Refused before dial with the re-pair sentence (O7). |
+| Android | "Pairing isn't supported on Android yet" at scan and at connect; no dial. |
+| Module absent (Expo Go, broken build) | "Update the app" before any dial; no classical or noble-signing fallback. |
+| SE unavailable / SE keygen throws | Software CryptoKit key, `keyStore: "software"`, visible in diagnostics. |
+| SE key unusable (restore, new phone) | `ThisDeviceOnly`: sign fails → `repair` state with the re-pair banner. |
+| iPhone 25 → 26 | Existing key keeps signing on aws-lc (`sigBackend`); new pairings use CryptoKit/SE. |
+| Pairing cancelled / fails after key generation | New signing key discarded; old record (if any) untouched. |
+| Push after re-pair | New device id → re-registers over v4; old seals show the placeholder. |
+
+### Tests
+
+Red before green (§9); mutations recorded in Execution.
+- **transport**: v4 pinned transcript with an injected deterministic signer (fixture replaces
+  `noise-ikhfs-v3.json`); real `bunPq` round trip; tampered pk, wrong fingerprint, wrong `h`,
+  other role's ctx, unsigned/forged deny, ±1 byte → `handshake-failed`; v3↔v4 both ways, no
+  fallback; lengths 6557/6414; signer throw/hang; close during sign → nothing sent. Mutations:
+  verify against the stored key without the fingerprint check; drop the ctx; accept an unsigned
+  deny; responder verifies BEFORE `authorize` (a counter on `verify` must stay 0 for a denied stranger).
+- **pairing-sas**: v2 vectors pinned on both ends (the app imports the same function).
+- **protocol**: QR v3 parse/format round trip, `q` required, `v=2` refused, `p` still the project
+  label; QR module count at ECC L recorded.
+- **daemon**: registry v2 entry → deny + audit + listed "re-pair needed"; `pqId` mismatch → deny;
+  `identity-pq.json` race (two creators, one seed); missing seed → deny all; claim carries `pqId`;
+  same-name stale entries dropped on pair (other project's kept).
+- **cli**: `connect` v1 record → refusal text, no dial (fake carrier counts 0); 64-B key blob round trip.
+- **app (P5b)**: `selectPhoneSigner` table (26+/SE, override, <26, Android, absent, bad version);
+  store v1 → `repair`; pairing on Android/absent refused before dial; replace-on-success only;
+  25→26 keeps `aws-lc`; SE-loss → `repair`.
+- **Simulator gate (owner brief):** pairing + reconnect on the iOS 26 simulator, Release
+  (`backend=cryptokit`, `scripts/e2e-gate.sh`), and on the same simulator with the Debug
+  `TENTACLE_PQ_BACKEND=aws-lc` override (no iOS 18 runtime is installed, `pq-ios-awslc.md:386`;
+  do not install one without asking). Record `keyStore` seen on the simulator. The owner does the
+  live re-pair.
+- Full gate before done: `bun run check` (typecheck, lint, test).
+
+## Execution
+
+*— (empty: not started)*
+
+## Review
+
+*— (empty: mandatory fresh-context review, red-team §7: identity with the user, single broker, pod not trusted)*
