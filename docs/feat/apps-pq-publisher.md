@@ -449,4 +449,38 @@ did not have). Covered by the startup self-test at deploy step 3 (`is-active` fa
 
 ## Review
 
-*— (fresh-context reviewer)*
+*— claude-opus-5-5, 2026-12-05* (fresh context; same model as the planner, different from the
+DeepSeek executor)
+
+**Verdict: APPROVE-WITH-NITS** — no HIGH/MEDIUM finding.
+
+**Gate.** Touched files (19 files): 349 pass, 0 fail. `bun run lint` clean; `bun run typecheck`
+clean (incl. `tsc -p apps/apps-host`). Full `bun run test`: 24 886 pass, 16 skip, 1 fail —
+`packages/cli/test/oneshot-session.test.ts` "10: an MCP tool is in the first request" timed
+out (10 054 ms) under parallel load; alone 12/12 pass; that file is not in this diff (flake).
+Mobile e2e not run: nothing under `apps/mobile` changed.
+
+**Mutations (each red, then reverted; `git status` clean afterwards):** skip ML-DSA verify → 4
+fail; ML-DSA ctx dropped → publisher-compat fails; skip Ed25519 → 3 fail; owner key = Ed25519
+only → 6 fail; renewal claim = raw `Tentacle-Key` in `server.ts` → 1 fail, in `live-server.ts`
+→ 1 fail; v2 create with `writeFileSync` instead of `link` → racing-creators test fails;
+O9 reason dropped → 1 fail. **Survives:** `pqSelfTest` `good && !wrongContext` →
+`good || !wrongContext` (no test drives a broken verifier through it).
+
+**Attacks tried.** (1) Mixed keys / swapped halves / one half valid → refused at fixed offsets,
+owner key covers both halves (tests + mutation). (2) Oversize or short header values →
+`binary()` checks exact string length before decoding (`signed-request.ts:65-72`). (3) Malformed
+ML-DSA key → `sigVerify` is a predicate (`pq-bun.ts:185-195`), so no throw and no 500. (4) An
+upgraded daemon with only v1 keys renewing old rows → `missing` → transient retry until the
+lease lapses, then `forbidden` (FINAL) once v2 exists: as planned. (5) Takedowns and limits key
+on the stored `ownerKey` string; old records still match old Ed25519 takedown lines. (6) Privacy
+scan of added lines: only RFC 5737 or loopback addresses. Nothing found.
+
+**Nits.** N1: the self-test's own logic isn't covered by a test (surviving mutation above).
+N2: `apps/apps-host/tsconfig.json` adds the `DOM` lib to a server-only project, so `window` and
+`document` would typecheck there. **Unverified:** ML-DSA in a `bun build --compile` binary. The
+compile probe needed an approval I didn't have; deploy step 3's self-test plus `is-active`
+covers it.
+
+**Executor.** Followed the plan's files and order. Tests are non-vacuous on every planned
+mutation. The report was honest about the unverified compile step.
