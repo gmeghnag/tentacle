@@ -113,7 +113,25 @@ Core: `headerLine` table in `read-range.test.ts`.
 
 ## Execution
 
-*— (executor)*
+*— claude-sonnet-5-5, 2026-12-05*
+
+**Load-bearing check:** held — `servedReadRange` validates `lines[hooked ? 1 : 0]` of `output` (or `spill.head`); no code changed that contract.
+
+**Repro / red:** new tests run against the unchanged TUI first: 5 of the row tests failed on the property (e.g. `⎿ [src/routes/auth.ts lines 40-120 of 310]` then `""` for header-only; hook case showed the header line after the note).
+
+**As built (dependency order):**
+1. `packages/core/src/read-range.ts` — result gains `headerLine: number | null` (0, 1 after a hook note, `null` when spilled).
+2. `packages/tui/src/read-highlight.ts` — `readBodyText(tool)` = `cleanReadText` minus line `headerLine`; `RANGE_HEADER` and the header branch of `highlightRead` removed (limit counts code lines only).
+3. `packages/tui/src/render-lines.ts` — `readLines` and the plain path use `readBodyText`; an empty body returns `[]` (header-only → row header alone, no bare `⎿`).
+4. Tests: `core/test/read-range.test.ts` (`headerLine` 0 / 1 hooked / null spilled), `tui/test/read-range-row.test.ts` (collapsed, +N exact = 15, expanded, whole-read verbatim, hook note kept, header-only), `tui/test/read-highlight.test.ts` (new `highlightRead` contract + `readBodyText`).
+5. Mobile: no change; `apps/mobile/test/file-body.test.ts:124-133` already pins the header being stripped from the body.
+6. `changelog.d/tui-read-range-preview.fixed.md` (the brief asked for one; the plan said none).
+
+**Drift:** none in code. Spilled case is covered by the core table (`null`) only: the TUI spill path (`spillBody`) never goes through `readBodyText`.
+
+**Mutations:** `headerLine` always `null` → 11 fail (row tests + core table). `headerLine` ignoring the hook (always 0) → 2 fail (core hook table + TUI hook test). Reverted.
+
+**Tests:** `bun test` on the three touched files + `read-range.test.ts`: all pass with `FORCE_COLOR=3`. Without it, 3 colour-level assertions in `read-highlight.test.ts` (`\x1b[38;2` truecolor) fail in this shell; they assert colour depth only and are unrelated to the header. Biome on changed files: clean. Not run (orchestrator's gate): full suite, typecheck.
 
 ## Review
 

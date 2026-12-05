@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import chalk from "chalk";
 import * as clih from "cli-highlight";
 import * as rh from "../src/read-highlight.ts";
-import { highlightRead, languageForPath, pathOfArgs } from "../src/read-highlight.ts";
+import { highlightRead, languageForPath, pathOfArgs, readBodyText } from "../src/read-highlight.ts";
 import { carryColor, itemLines, wrapLines } from "../src/render-lines.ts";
 import type { ToolItem } from "../src/state.ts";
 import { theme } from "../src/theme.ts";
@@ -78,11 +78,24 @@ describe("highlightRead", () => {
     expect(highlightRead(GO, "main.go", "dark")).not.toEqual(highlightRead(GO, "main.go", "light"));
   });
 
-  test("a ranged-read header stays plain grey, code after it is coloured", () => {
+  test("highlightRead has no header handling: a header-looking first line is just text", () => {
     const header = "[main.go lines 1-4 of 9]";
-    const lines = highlightRead(`${header}\n${GO}`, "main.go:1:4");
-    expect(lines?.[0]).toBe(theme.subtle(header));
-    expect(lines?.slice(1).join("\n")).toContain("\x1b[");
+    const lines = highlightRead(`${header}\n${GO}`, "main.go");
+    expect(lines?.map(strip)[0]).toBe(header);
+    expect(lines?.length).toBe(1 + GO.split("\n").length);
+  });
+
+  test("readBodyText drops the served header only", () => {
+    const tool = (args: object, resultText: string) => ({
+      name: "fs_read",
+      args: JSON.stringify(args),
+      status: "ok",
+      resultText,
+    });
+    const header = "[main.go lines 1-4 of 9]";
+    expect(readBodyText(tool({ path: "main.go", offset: 1 }, `${header}\r\nx\ny`))).toBe("x\ny");
+    expect(readBodyText(tool({ path: "main.go" }, `${header}\nx`))).toBe(`${header}\nx`);
+    expect(readBodyText(tool({ path: "main.go", offset: 1 }, `${header}\nx`))).toBe("x");
   });
 
   test("limit colours only the head; the tail is plain grey", () => {

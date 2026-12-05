@@ -8,6 +8,7 @@
  * read stays plain grey, and wrapping stays exact because the row wrapper
  * measures visible width (SGR excluded).
  */
+import { servedReadRange } from "@tentacle/core";
 import chalk from "chalk";
 import { highlight } from "cli-highlight";
 import { colorStyler, theme, themeMode, tokens } from "./theme.ts";
@@ -99,8 +100,6 @@ export function languageForPath(path: string): string | undefined {
   return dot > 0 ? EXT_LANG[base.slice(dot + 1)] : undefined;
 }
 
-const RANGE_HEADER = /^\[.+ lines \d+-\d+ of \d+\]$/;
-
 type Styler = (s: string) => string;
 
 const rgb = (color: string): Styler => colorStyler(color);
@@ -181,10 +180,31 @@ export function cleanReadText(text: string): string {
 }
 
 /**
+ * A read result as the BODY shows it: `cleanReadText`, minus the ranged-read
+ * header line the row's own header already states (`servedReadRange` finds it,
+ * so there is no second parser). A whole-file read is returned as is.
+ */
+export function readBodyText(tool: {
+  name: string;
+  args: string;
+  status: string;
+  resultText?: string;
+}): string {
+  const text = cleanReadText(tool.resultText ?? "");
+  const range = servedReadRange({ ...tool, output: text });
+  if (range === null || range.headerLine === null) {
+    return text;
+  }
+  const lines = text.split("\n");
+  lines.splice(range.headerLine, 1);
+  return lines.join("\n");
+}
+
+/**
  * Style a read result's lines: the first `limit` code lines (all when
  * omitted) coloured by the file's language, any lines beyond it plain grey —
  * a collapsed preview never pays for the hidden tail. A ranged read's header
- * line is grey. `undefined` = unknown language (or a highlighter failure):
+ * is dropped upstream (`readBodyText`). `undefined` = unknown language (or a highlighter failure):
  * the caller renders plain as before.
  */
 export function highlightRead(
@@ -201,9 +221,8 @@ export function highlightRead(
   if (lines.length > READ_HIGHLIGHT_CAP.lines) {
     return undefined;
   }
-  const header = lines[0] !== undefined && RANGE_HEADER.test(lines[0]) ? 1 : 0;
-  const end = limit === undefined ? lines.length : Math.min(lines.length, header + limit);
-  const code = lines.slice(header, end).join("\n");
+  const end = limit === undefined ? lines.length : Math.min(lines.length, limit);
+  const code = lines.slice(0, end).join("\n");
   let coloured: string[];
   try {
     const out = highlight(code, { language, ignoreIllegals: true, theme: themeFor(mode) });
@@ -215,9 +234,5 @@ export function highlightRead(
   } catch {
     return undefined;
   }
-  return [
-    ...lines.slice(0, header).map((l) => theme.subtle(l)),
-    ...coloured,
-    ...lines.slice(end).map((l) => theme.subtle(l)),
-  ];
+  return [...coloured, ...lines.slice(end).map((l) => theme.subtle(l))];
 }

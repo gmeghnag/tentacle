@@ -43,7 +43,7 @@ import { renderMarkdown } from "./markdown.ts";
 import { GUTTER, type MascotCell, headerView } from "./mascot.ts";
 import { messageRows } from "./message-row.ts";
 import { DENIED_LABEL, denialReplyLines } from "./permission-reply.ts";
-import { cleanReadText, highlightRead, pathOfArgs } from "./read-highlight.ts";
+import { highlightRead, pathOfArgs, readBodyText } from "./read-highlight.ts";
 import { firedRowLines, isFiredWake } from "./schedule-view.ts";
 import {
   DOLLAR_HANG,
@@ -607,10 +607,14 @@ function readLines(tool: ToolItem, limit: number | undefined): readonly string[]
     return slots.get(limit);
   }
   const path = pathOfArgs(tool.args);
+  const body = path === undefined || tool.resultText === undefined ? undefined : readBodyText(tool);
+  // A ranged read with nothing after its header: no body rows at all.
   const lines =
-    path === undefined || tool.resultText === undefined
+    path === undefined || body === undefined
       ? undefined
-      : highlightRead(cleanReadText(tool.resultText), path, themeMode(), limit);
+      : body === ""
+        ? []
+        : highlightRead(body, path, themeMode(), limit);
   slots.set(limit, lines);
   return lines;
 }
@@ -697,7 +701,11 @@ function plainToolBody(tool: ToolItem, width: number, inPod: boolean, fit: BodyF
       // keeps its header alone (never a bare `⎿`).
       return shown === "" ? [] : shown.split("\n").map((line) => color(line));
     }
-    const text = tool.name === "fs_read" ? cleanReadText(tool.resultText) : tool.resultText;
+    const text = tool.name === "fs_read" ? readBodyText(tool) : tool.resultText;
+    // A ranged read with nothing after its header: the row keeps its header alone.
+    if (text === "") {
+      return [];
+    }
     return text
       .replace(/\n+$/, "")
       .split("\n")
