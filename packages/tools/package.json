@@ -12,7 +12,7 @@
     "@tentacle/browser": "workspace:*",
     "@tentacle/core": "workspace:*",
     "@tentacle/exec": "workspace:*",
-    "diff": "5.2.0",
+    "diff": "5.2.2",
     "linkedom": "0.18.15",
     "mermaid": "11.17.2",
     "pdfjs-dist": "6.5.438",

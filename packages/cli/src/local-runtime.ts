@@ -1939,7 +1939,7 @@ export function workerStartFailureText(error: unknown, logPath: string): string 
   return [
     `[error] the local agent could not start (worker ${phase}: ${untrustedText(reason)})`,
     "  tentacle runs its agent in a worker thread and has no fallback.",
-    "  Check: Bun >= 1.4.3 (`bun --version`), or reinstall the binary (`tentacle update`).",
+    "  Check: Bun >= 1.4.5 (`bun --version`), or reinstall the binary (`tentacle update`).",
     `  Details: ${logPath}`,
   ].join("\n");
 }

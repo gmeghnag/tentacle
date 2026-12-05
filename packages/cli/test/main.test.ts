@@ -3128,7 +3128,7 @@ describe("the local TUI's worker start: a failure is an error line + exit 1, nev
     // What failed, and what to do about it (the worker's own message kept).
     expect(said).toContain("handshake");
     expect(said).toContain("worker handshake timed out after 8000ms");
-    expect(said).toContain("Bun >= 1.4.3");
+    expect(said).toContain("Bun >= 1.4.5");
     expect(said).toContain("tentacle update");
     // Never the old degraded mode's wording.
     expect(said).not.toContain("in-process");

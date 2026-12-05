@@ -96,8 +96,9 @@ style suggestions.
   `--filter '!@tentacle/mobile'`; `apps/relay`, the mobile relay service —
   a plain Bun process, no React, and it has its own `tsc -p apps/relay`; and
   `apps/apps-host`, the session-apps host — likewise a plain Bun process with
-  its own `tsc -p apps/apps-host`), TypeScript strict, Biome. **Bun ≥ 1.4.3 required**
-  (`engines.bun`; the compiled-binary worker path needs it — see the TODO entry).
+  its own `tsc -p apps/apps-host`), TypeScript strict, Biome. **Bun ≥ 1.4.5 required**
+  (`engines.bun`; 1.4.5 is the security floor, the compiled-binary worker path is the
+  historical reason for a floor — see the TODO entry).
   - `bun run test` — full suite, PARALLEL (`bun test --parallel`, one worker
     per core, each file in a fresh global and module registry, ~1 min here),
     slowest files first from the committed `scripts/test-timings.json`

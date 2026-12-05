@@ -23,7 +23,7 @@ async function nativePrivateKey(seed: Uint8Array): Promise<unknown> {
   try {
     return await subtle.importKey("raw-seed", seed, ALGORITHM, true, ["decapsulateBits"]);
   } catch (cause) {
-    // A missing algorithm is a broken environment (Bun >= 1.4.3), never a skip.
+    // A missing algorithm is a broken environment (Bun >= 1.4.5), never a skip.
     throw new Error("NativeMlKemUnavailable: crypto.subtle cannot import ML-KEM-768", { cause });
   }
 }
