@@ -196,16 +196,14 @@ export function toolMeta(row: Pick<ToolRow, "status" | "durationMs" | "diff" | "
  * The Agent card's progress line (docs/fix/mobile-chat-glitches.md item 10,
  * Owner Q2 — the TUI's head, tokens left out on the phone):
  * running `<last activity> · <N> tool uses`, done `Done · <N> tool uses`,
- * moved `Moved to background · sa-N`. `null`: no sub-agent on this row.
+ * moved `Moved to background` (no id). `null`: no sub-agent on this row.
  */
 export function subAgentLine(sub: SubProgress | undefined): string | null {
   if (sub === undefined) {
     return null;
   }
   if (sub.done && sub.stopReason === "background") {
-    return sub.movedTo === undefined
-      ? "Moved to background"
-      : `Moved to background · ${sub.movedTo}`;
+    return "Moved to background";
   }
   const uses = `${sub.toolUses} tool ${sub.toolUses === 1 ? "use" : "uses"}`;
   if (sub.done) {

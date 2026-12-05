@@ -1,0 +1,1 @@
+- **No sub-agent ids on background rows.** A background `agent_task` row (TUI and phone) now shows the agent's name and task instead of the model-facing result with its `sa-N` id.

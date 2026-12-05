@@ -253,4 +253,10 @@ describe("running row wiring (docs/fix/mobile-running-row.md)", () => {
     expect(tool).toContain("thought={null}");
     expect(tool).not.toContain("view.thought");
   });
+
+  test("the Activity link never paints the child's id", () => {
+    const row = read("screens", "transcript", "TranscriptRow.tsx");
+    expect(row).not.toContain("agent.id");
+    expect(row).toContain('accessibilityLabel="Open in Activity"');
+  });
 });
