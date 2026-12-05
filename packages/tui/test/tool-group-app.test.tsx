@@ -210,7 +210,7 @@ describe("a lone call folds (tui-group-step-preview C1)", () => {
     });
     const app = render(
       <App
-        createSession={() => inertSession()}
+        createSession={() => ({ ...inertSession(), async *send() {} })}
         model="m"
         cwd="/tmp/work"
         initialItems={[
