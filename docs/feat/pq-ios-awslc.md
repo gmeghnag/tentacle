@@ -613,6 +613,25 @@ found #1 and #2.
 **Executor behaviour:** solid native work with honest drift notes (podspec, dk-check). However,
 it reported "check clean" from narrowed runs, which hid #1 and #2 (§4).
 
+### Round 2
+
+*— claude-opus-5-5, 2026-12-05* (fresh context, same reviewer; fix commit `787948a5` by DeepSeek)
+
+**Verdict: PASS.** All three findings from round 1 are fixed. Each fix is pinned by a
+test or by lint, and each was shown red by mutation (all reverted; `git status` clean).
+
+| Finding | Fix | Mutation → result |
+|---|---|---|
+| #1 F-H4 guard | flag renamed to `EXPO_PUBLIC_PQ_PROBE` (`App.tsx:428`, plan :201/:346) | restore the old name → RED (`pairing-guards` F-H4) |
+| #2 lint via symlink | `biome.json` ignores `PushCoreTests/Vendor` | drop the line → RED (`awslc.stamp.json format`) |
+| #3 stale build | stamp gains `build` = hash of `BUILD_SCRIPTS` | `needsRebuild` ignores `build` → RED (new stamp test) |
+
+**Regressions:** the old stamp, which has no `build` field, made `bun run test:swift` rebuild all
+3 slices on its own: `built TentacleAwsLc.xcframework … 3 slices`, then `Executed 60 tests, with
+0 failures`. Lint stays clean with the new stamp present. **Gate:** `bun run typecheck` clean;
+`bun run lint` clean (3200 files); `bun run test` `24796 pass, 16 skip, 0 fail`.
+No new findings.
+
 ## Appendix — history
 
 - `a7643bfd` (claude-sonnet-5-5): a first draft, "STOPPED at step 1 — not verified", made without
