@@ -58,14 +58,57 @@ describe("a ranged Read row", () => {
     expect(out[1]).toContain(`src/routes/auth.ts ${RANGE}`);
   });
 
-  test("the body is what it was", () => {
-    // The same result under args that ask for no range: today's body.
+  test("the body is the code only: the header is in the row, not repeated", () => {
     const plain = read({ args: '{"path":"src/routes/auth.ts"}' });
     for (const expandAll of [false, true]) {
-      const body = lines(read(), 80, expandAll).slice(expandAll ? 2 : 1);
-      expect(body).toEqual(lines(plain, 80, expandAll).slice(expandAll ? 2 : 1));
-      expect(body.length).toBeGreaterThan(0);
+      const at = expandAll ? 2 : 1;
+      const body = lines(read(), 80, expandAll).slice(at);
+      expect(body.join("\n")).not.toContain("lines 40-120 of 310]");
+      expect(body[0]).toContain("l40");
+      // A whole read (same text, no range asked) keeps its first line verbatim.
+      expect(lines(plain, 80, expandAll).slice(at)[0]).toContain(HEADER);
+      expect(body.length).toBe(lines(plain, 80, expandAll).slice(at).length - 1);
     }
+  });
+
+  test("the +N more lines count is code lines, not the header", () => {
+    const code = Array.from({ length: 20 }, (_, i) => `l${i}`);
+    const item = read({ resultText: `${HEADER}\n${code.join("\n")}` });
+    const out = itemLines(item, {
+      expandAll: false,
+      width: 80,
+      collapseThreshold: 10,
+      previewLines: 5,
+    }).map((l) => strip(l).trimEnd());
+    expect(out.some((l) => l.includes("+15 more lines"))).toBe(true);
+    expect(out.some((l) => l.includes("lines 40-120 of 310]"))).toBe(false);
+  });
+
+  test("expanded: every code line, no header", () => {
+    const code = Array.from({ length: 20 }, (_, i) => `l${i}`);
+    const out = lines(read({ resultText: `${HEADER}\n${code.join("\n")}` }), 80, true).slice(2);
+    expect(out.length).toBe(20);
+    expect(out[0]).toContain("l0");
+  });
+
+  test("a whole read whose first line looks like a header shows it verbatim", () => {
+    const item = read({
+      args: '{"path":"src/routes/auth.ts"}',
+      resultText: "[x lines 1-2 of 3]\nb",
+    });
+    expect(lines(item)[1]).toContain("[x lines 1-2 of 3]");
+  });
+
+  test("a hook note stays, the header goes", () => {
+    const note = '[hook] input modified by hook h; ran with: {"path":"src/routes/auth.ts"}';
+    const out = lines(read({ resultText: `${note}\n${HEADER}\n${BODY}` })).join("\n");
+    expect(out).toContain("[hook] input modified by hook h");
+    expect(out).not.toContain("lines 40-120 of 310]");
+    expect(out).toContain("l40");
+  });
+
+  test("a header-only result keeps the row header alone, no bare ⎿", () => {
+    expect(lines(read({ resultText: HEADER }))).toEqual([`● Read src/routes/auth.ts ${RANGE}`]);
   });
 
   test("a whole-file read and an error keep today's header", () => {

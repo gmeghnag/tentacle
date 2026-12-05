@@ -156,6 +156,7 @@ describe("built-in tools", () => {
       expect(servedReadRange({ name: "fs_read", status: "ok", args, output: content })).toEqual({
         path: "big.txt",
         label: "lines 2–5 of 5",
+        headerLine: 0,
       });
     }
   });

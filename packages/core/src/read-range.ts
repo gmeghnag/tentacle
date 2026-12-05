@@ -16,7 +16,7 @@ export function servedReadRange(row: {
   status: string;
   output?: string;
   spill?: { head: string };
-}): { path: string; label: string } | null {
+}): { path: string; label: string; headerLine: number | null } | null {
   if (row.name !== "fs_read" || row.status !== "ok") {
     return null;
   }
@@ -52,7 +52,12 @@ export function servedReadRange(row: {
     }
     const match = /^(\d+)-(\d+) of (\d+)\]$/.exec(header.slice(prefix.length));
     if (match && Number(match[2]) >= Number(match[1])) {
-      return { path, label: `lines ${match[1]}–${match[2]} of ${match[3]}` };
+      return {
+        path,
+        label: `lines ${match[1]}–${match[2]} of ${match[3]}`,
+        // Which line of `output` is the header: none when it sits in `spill.head`.
+        headerLine: row.spill ? null : hooked ? 1 : 0,
+      };
     }
   }
   return null;

@@ -1,0 +1,1 @@
+- **A ranged Read row no longer repeats its own header.** The preview opened with `[path lines A-B of N]` right under a row header that already said `lines A–B of N`, and the «+N more lines» count included that line; the body now starts at the first code line.

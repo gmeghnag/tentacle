@@ -20,9 +20,16 @@ function row(
 const served = (path: string, a: number, b: number, n: number) =>
   `[${path} lines ${a}-${b} of ${n}]\nbody`;
 
-const expected = (path: string, a: number, b: number, n: number) => ({
+const expected = (
+  path: string,
+  a: number,
+  b: number,
+  n: number,
+  headerLine: number | null = 0,
+) => ({
   path,
   label: `lines ${a}–${b} of ${n}`,
+  headerLine,
 });
 
 describe("servedReadRange", () => {
@@ -87,8 +94,9 @@ describe("servedReadRange", () => {
   test("a spilled read takes the range from spill.head, not the banner", () => {
     const spill = { head: served(PATH, 1, 900, 2000) };
     const banner = "[large fs_read output: full output saved to x]\npreview";
+    // The header is not in `output` (the banner): nothing to strip there.
     expect(servedReadRange(row({ path: PATH, offset: 1 }, banner, { spill }))).toEqual(
-      expected(PATH, 1, 900, 2000),
+      expected(PATH, 1, 900, 2000, null),
     );
   });
 
@@ -111,12 +119,15 @@ describe("servedReadRange", () => {
   test("a hook that rewrote the input: the served range when the path matches", () => {
     const note = '[hook] input modified by hook h; ran with: {"path":"x"}\n';
     const out = note + served(PATH, 10, 20, 30);
-    const want = expected(PATH, 10, 20, 30);
+    // The note is line 0, so the header is line 1.
+    const want = expected(PATH, 10, 20, 30, 1);
     // The stored args are the model's own: they may not ask for a range.
     expect(servedReadRange(row({ path: PATH }, out))).toEqual(want);
     expect(servedReadRange(row({ path: `${PATH}:1:5` }, out))).toEqual(want);
-    // A spilled one: the note is the head's first line.
-    expect(servedReadRange(row({ path: PATH }, "banner", { spill: { head: out } }))).toEqual(want);
+    // A spilled one: the note is the head's first line; the header is not in `output`.
+    expect(servedReadRange(row({ path: PATH }, "banner", { spill: { head: out } }))).toEqual(
+      expected(PATH, 10, 20, 30, null),
+    );
   });
 
   test("a hook that redirected to another file: none", () => {
