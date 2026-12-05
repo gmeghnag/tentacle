@@ -279,3 +279,40 @@ change.
 long basename on the simulator: the name is cut, `· lines …` stays.
 
 ## Review
+
+*— claude-opus-5-5, 2026-12-05*
+
+**Verdict: REQUEST-CHANGES** — the behaviour holds; the test gate is red.
+
+1. **HIGH** — `tools/mockup-kit/generated/tokens.css:412` was not regenerated
+   after the new styles (`apps/mobile/src/ui/StepNode.tsx:884-886`).
+   `bun run test` fails `scripts/test/mockup-kit.test.ts:351` («drift …
+   --m-step-subtitle-slot-flex»), so `bun run check` is red and the branch
+   cannot merge. Fix: `bun run mockup-kit`, commit the output, rerun the gate.
+
+**Gate:** typecheck and lint clean; `bun run test` 24914 pass, 16 skip, 1 fail
+(finding 1). The five touched test files: 202 pass.
+
+**Premises** (all TRUE): header written by the range path of `fs_read`; spill
+keeps the original head in `spill.head`; a hook rewrite prepends one line
+(`clipText` adds no newline); a PDF refuses line ranges; `fitSubtitle` cuts the
+tail; the phone rows carry `output`/`spill`. The Repro on `main` was not rerun.
+
+**Mutations** (temporary, reverted; `git status` clean before this section):
+spill ignored, args gate dropped, expanded suffix dropped, a11y tail dropped,
+hook line not skipped, `B >= A` dropped, suffix never reserved. Each made a test
+fail.
+
+**Attacks tried:** other `toolTitle` callers (label or queued only: no effect);
+look-alike header in a whole read (rejected); long hook args (still one line);
+privacy scan of added lines (nothing). No §7 invariant is touched.
+
+**Simulator** (iOS 26, `--only 29-tool-rows`): `29-tool-rows PASS 106 s` ·
+`GATE PASS — 1 passed, 0 failed, 0 known-bug, 0 quarantined`. The open-group
+shot shows `Read notes.txt · lines 1–20 of 41` on one row. The flow asserts
+nothing about the tail (visual evidence only, no red run). Still unverified: a
+basename long enough to be cut.
+
+**Executor:** tight to the plan; left the full gate unrun, which hid finding 1.
+The exec commit says `deepseek` but Execution is signed `claude-sonnet-5-5`:
+check the signature.
