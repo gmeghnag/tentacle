@@ -8,6 +8,7 @@
  *   TARGET=bun-linux-arm64 bun apps/apps-host/deploy/build.ts
  */
 import { resolve } from "node:path";
+import { bunFloorViolation } from "../../../scripts/bun-floor.ts";
 
 /** The installed binary's name; the unit and the runbook use it verbatim. */
 export const APPS_HOST_BINARY_NAME = "tentacle-apps-host";
@@ -43,6 +44,14 @@ export function appsHostBuildTarget(
 
 if (import.meta.main) {
   const root = resolve(import.meta.dir, "..", "..", "..");
+  const manifest = (await Bun.file(resolve(root, "package.json")).json()) as {
+    engines: { bun: string };
+  };
+  const tooOld = bunFloorViolation(Bun.version, manifest.engines.bun);
+  if (tooOld !== undefined) {
+    console.error(`${APPS_HOST_BINARY_NAME}: ${tooOld}`);
+    process.exit(1);
+  }
   const chosen = appsHostBuildTarget(process.env);
   if (!chosen.ok) {
     console.error(`${APPS_HOST_BINARY_NAME}: ${chosen.error}`);
