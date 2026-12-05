@@ -73,7 +73,7 @@ describe("returned rows → the input field (never re-sent)", () => {
     s.give(back);
     await delay(40);
     expect(lastFrame() ?? "").toContain(
-      "tentacle\nm · /tmp/work\n/help for commands\n\n❯ go\n\n● Bash\n\n○ Turn stopped on another device · 2 queued messages are back in the input\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯ fix x\n\n  and y\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
+      "tentacle\nm · /tmp/work\n/help for commands\n\n❯ go\n\n❯ Ran 1 command\n\n○ Turn stopped on another device · 2 queued messages are back in the input\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯ fix x\n\n  and y\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
     );
     // Nothing went out by itself.
     expect(s.sent).toEqual(["go"]);
@@ -100,7 +100,7 @@ describe("returned rows → the input field (never re-sent)", () => {
     await delay(40);
     const frame = lastFrame() ?? "";
     expect(frame).toContain(
-      "tentacle\nm · /tmp/work\n/help for commands\n\n❯ go\n\n● Bash\n\n○ 2 queued messages are back in the input\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯ fix x\n\n  and y\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
+      "tentacle\nm · /tmp/work\n/help for commands\n\n❯ go\n\n❯ Ran 1 command\n\n○ 2 queued messages are back in the input\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯ fix x\n\n  and y\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
     );
     expect(frame).not.toContain("another device");
     expect(s.sent).toEqual(["go"]);

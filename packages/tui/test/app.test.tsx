@@ -2195,6 +2195,13 @@ describe("a spilled tool result in the App (the --resume path)", () => {
   test("the note, never the banner; ctrl+o adds `saved to <path>`", async () => {
     const { stdin, lastFrame, unmount } = mount();
     await delay(30);
+    // The lone call is folded (tui-group-step-preview C1): a click opens the group, the call stays collapsed.
+    const groupRow = (lastFrame() ?? "")
+      .split("\n")
+      .findIndex((r) => r.startsWith("❯ Ran 1 command"));
+    expect(groupRow).toBeGreaterThanOrEqual(0);
+    stdin.write(`\u001B[<0;3;${groupRow + 1}M\u001B[<0;3;${groupRow + 1}m`);
+    await delay(60);
     const collapsed = lastFrame() ?? "";
     expect(collapsed).toContain("40.8k chars · too large, the model reads it in parts");
     expect(collapsed).toContain("head-1");
@@ -3085,9 +3092,13 @@ describe("a running tool call's bullet blinks (docs/feat/tui-tool-blink.md)", ()
       // The call ends: the bullet is the ok one again, at whatever phase.
       clock.advanceTimersByTime(6000);
       await settle();
+      // The finished lone call folds into `❯ Ran 1 command` (tui-group-step-preview
+      // C1): ctrl+o shows the call's own row again.
+      app.stdin.write("\u000F");
+      await settle();
       // Asserted on the SGR-stripped row: the test forces truecolour, so `●`
       // carries an SGR code and a raw `toMatch` would never match.
-      expect(stripAnsi(rowNow())).toMatch(/^● Bash cp a b 5\.0s/);
+      expect(stripAnsi(rowNow())).toMatch(/^● Bash 5\.0s/);
       expect(concealed(rowNow())).toBe(false); // a settled row is never hidden
       app.unmount();
     } finally {
@@ -3191,12 +3202,19 @@ describe("a running tool call's bullet blinks (docs/feat/tui-tool-blink.md)", ()
       await settle();
       app.stdin.write("\r");
       await settle();
+      // Each call is now its own run (text between them): ctrl+o keeps both rows
+      // on screen, which is what this test is about (tui-group-step-preview C1).
+      app.stdin.write("\u000F");
+      await settle();
       // Let the mid-cycle join happen.
       clock.advanceTimersByTime(750);
       await settle();
       const phases: string[] = [];
       for (let i = 0; i < 6; i++) {
-        const rows = toolRows(app.lastFrame() ?? "").filter((l) => l.includes("Bash"));
+        // (the open group's own `⌄ Bash` header is not a call row)
+        const rows = toolRows(app.lastFrame() ?? "").filter((l) =>
+          stripAnsi(l).startsWith("● Bash"),
+        );
         expect(rows).toHaveLength(2);
         const glyphs = rows.map((r) => (concealed(r) ? "off" : "on"));
         // Same phase for both rows: one clock, not one per row.
@@ -3247,8 +3265,11 @@ describe("a running tool call's bullet blinks (docs/feat/tui-tool-blink.md)", ()
       await settle();
       app.stdin.write("\r");
       await settle();
+      // ctrl+o: the lone call would fold into `❯ Ran 1 command` (tui-group-step-preview C1).
+      app.stdin.write("\u000F");
+      await settle();
       const rowNow = (): string =>
-        toolRows(app.lastFrame() ?? "").find((l) => l.includes("Bash")) ?? "";
+        toolRows(app.lastFrame() ?? "").find((l) => stripAnsi(l).startsWith("● Bash")) ?? "";
       /** The row as the user SEES it: SGR stripped (the glyph is always there now). */
       const shown = (): string => stripAnsi(rowNow());
       // The call is alive, ON: the bullet is visible, and the timer exists.
@@ -3336,8 +3357,12 @@ describe("a running tool call's bullet blinks (docs/feat/tui-tool-blink.md)", ()
       await settle();
       app.stdin.write("\r");
       await settle();
+      // Each call is its own run (text between them): ctrl+o keeps both call rows on
+      // screen (tui-group-step-preview C1); the open group's `⌄ Bash` header is not one.
+      app.stdin.write("\u000F");
+      await settle();
       const rows = (): string[] =>
-        (app.lastFrame() ?? "").split("\n").filter((l) => l.includes("Bash"));
+        (app.lastFrame() ?? "").split("\n").filter((l) => stripAnsi(l).startsWith("● Bash"));
       // The first call is in its OFF half (500–999 ms)...
       clock.advanceTimersByTime(BLINK_HALF_MS);
       await settle();
@@ -3395,7 +3420,8 @@ describe("a running tool call's bullet blinks (docs/feat/tui-tool-blink.md)", ()
           }),
         };
         // A row BELOW the tool: it is what moves when the header re-wraps.
-        yield { type: "text" as const, delta: "AFTER-TOOL marker line." };
+        // (a text row here would end the run and fold the lone call — tui-group-step-preview C1;
+        // the live `Working…` status row is the row below instead)
         await delay(5000);
         yield {
           type: "tool_result" as const,
@@ -3428,8 +3454,7 @@ describe("a running tool call's bullet blinks (docs/feat/tui-tool-blink.md)", ()
       const rawFrame = (): string[] => (app.lastFrame() ?? "").split("\n");
       const bashRow = (rows: string[]): number =>
         rows.findIndex((r) => r.includes("Bash") && r.includes("for i in"));
-      const replyRow = (rows: string[]): number =>
-        rows.findIndex((r) => r.includes("AFTER-TOOL marker"));
+      const replyRow = (rows: string[]): number => rows.findIndex((r) => r.includes("Working"));
       const views: { phase: string; rows: number; bash: number; reply: number; width: number }[] =
         [];
       for (let i = 0; i < 4; i++) {
@@ -3513,8 +3538,10 @@ describe("a running tool call's bullet blinks (docs/feat/tui-tool-blink.md)", ()
       clock.advanceTimersByTime(1000);
       await settle();
       expect(clock.getTimerCount()).toBe(0); // G: a leaked interval pads this to 1
+      app.stdin.write("\u000F"); // the finished lone call is folded (C1): ctrl+o shows its row
+      await settle();
       const row = toolRows(app.lastFrame() ?? "").find((l) => l.includes("Bash")) ?? "";
-      expect(row).toMatch(/^● Bash cp a b 0\.3s/);
+      expect(row).toMatch(/^● Bash 0\.3s/);
       for (let i = 0; i < 3; i++) {
         clock.advanceTimersByTime(BLINK_HALF_MS);
         await settle();
@@ -3552,7 +3579,9 @@ describe("a running tool call's bullet blinks (docs/feat/tui-tool-blink.md)", ()
       // It ends well inside the first half-period: solid ok bullet, no blink.
       clock.advanceTimersByTime(100);
       await settle();
-      expect(rowNow()).toMatch(/^● Bash cp a b 0\.2s/);
+      app.stdin.write("\u000F"); // the finished lone call is folded (C1): ctrl+o shows its row
+      await settle();
+      expect(rowNow()).toMatch(/^● Bash 0\.2s/);
       app.unmount();
     } finally {
       clock.useRealTimers();
@@ -3658,6 +3687,18 @@ describe("clicking a tool call expands its command (docs/feat/tui-tool-expand.md
     },
   });
   const rowsOf = (frame: string): string[] => frame.split("\n").map(stripAnsi);
+  /**
+   * A lone call folds into `❯ Ran 1 command` (tui-group-step-preview C1): click
+   * every closed group row open so these tests reach the call rows they are about.
+   */
+  async function unfold(app: ReturnType<typeof render>): Promise<void> {
+    for (let guard = 0; guard < 20; guard++) {
+      const y = rowsOf(app.lastFrame() ?? "").findIndex((r) => r.startsWith("❯ Ran "));
+      if (y < 0) return;
+      app.stdin.write(`\u001B[<0;3;${y + 1}M\u001B[<0;3;${y + 1}m`);
+      await delay(80);
+    }
+  }
   const headerRowOf = (frame: string, tail = ""): number =>
     rowsOf(frame).findIndex((r) => r.includes("Bash") && r.includes(tail)) + 1;
   /**
@@ -3684,6 +3725,7 @@ describe("clicking a tool call expands its command (docs/feat/tui-tool-expand.md
     app.stdin.write("\r");
     await delay(200);
     const frame = (): string => app.lastFrame() ?? "";
+    await unfold(app);
     return { app, frame, y: headerRowOf(frame()) };
   }
 
@@ -3736,6 +3778,7 @@ describe("clicking a tool call expands its command (docs/feat/tui-tool-expand.md
     app.stdin.write("\r");
     await delay(200);
     const frame = (): string => app.lastFrame() ?? "";
+    await unfold(app);
     // Only the SECOND call's command is expanded.
     const y = headerRowOf(frame(), "cmdB");
     expect(y).toBeGreaterThan(0);
@@ -3785,6 +3828,7 @@ describe("clicking a tool call expands its command (docs/feat/tui-tool-expand.md
     app.stdin.write("\r");
     await delay(200);
     const frame = (): string => app.lastFrame() ?? "";
+    await unfold(app);
     const y = headerRowOf(frame());
     app.stdin.write(press(3, y));
     await delay(20);
@@ -3841,6 +3885,7 @@ describe("clicking a tool call expands its command (docs/feat/tui-tool-expand.md
     app.stdin.write("\r");
     await delay(200);
     const frame = (): string => app.lastFrame() ?? "";
+    await unfold(app);
     // The tail: the calls are at the BOTTOM of the screenshot.
     const tailRow = headerRowOf(frame(), "cmdA");
     expect(tailRow).toBeGreaterThan(0);
@@ -3876,6 +3921,7 @@ describe("clicking a tool call expands its command (docs/feat/tui-tool-expand.md
     app.stdin.write("\r");
     await delay(300);
     const frame = (): string => app.lastFrame() ?? "";
+    await unfold(app);
     // Where the bottom area starts: the first rule row (`───`) is the viewport's
     // last transcript row + 1 — everything from it down is NOT transcript.
     const ruleRow = (): number => rowsOf(frame()).findIndex((r) => /^─+$/.test(r)) + 1;
@@ -4060,6 +4106,12 @@ describe("clicking a tool call expands its command (docs/feat/tui-tool-expand.md
       app.stdin.write(press(3, y));
       app.stdin.write(release(3, y));
       await settle();
+      // The lone running call is an open group (tui-group-step-preview C1): the
+      // first click opens the group, a second one on the call's own row expands it.
+      const y2 = rows().findIndex((r) => r.startsWith("● Bash")) + 1;
+      app.stdin.write(press(3, y2));
+      app.stdin.write(release(3, y2));
+      await settle();
       const expanded = rows();
       expect(cont(expanded.join("\n")).length).toBeGreaterThan(1);
       /** The same rows WITH their SGR codes: the OFF phase lives in them. */
@@ -4067,7 +4119,7 @@ describe("clicking a tool call expands its command (docs/feat/tui-tool-expand.md
       const views: { phase: string; count: number; conts: string[] }[] = [];
       for (let i = 0; i < 4; i++) {
         const r = rows();
-        const head = r.findIndex((row) => row.includes("Bash"));
+        const head = r.findIndex((row) => row.startsWith("● Bash"));
         views.push({
           phase: concealed(rawRows()[head] ?? "") ? "off" : "on",
           count: r.length,

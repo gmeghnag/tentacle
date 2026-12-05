@@ -40,13 +40,17 @@ const nine: DisplayItem[] = [
   { kind: "user", text: "go" },
   ...Array.from({ length: 7 }, (_, i) => tool(`t${i}`, "fs_read", { path: `f${i}` }, "ok", "x")),
   tool("s1", "shell", { command: "ls" }, "ok", "exit=0\n"),
-  tool("s2", "shell", { command: "bun test" }, "error", "exit=1\nfail"),
+  tool("s2", "shell", { command: "bun test" }, "ok", "exit=0"),
   text("done"),
 ];
 
 describe("projectToolGroups", () => {
   test("nothing groups → the very same array", () => {
-    const items: DisplayItem[] = [{ kind: "user", text: "go" }, tool("a", "grep", {}), text("x")];
+    const items: DisplayItem[] = [
+      { kind: "user", text: "go" },
+      tool("a", "agent_task", {}),
+      text("x"),
+    ];
     expect(projectToolGroups(items, base)).toBe(items);
     expect(projectToolGroups([], base)).toEqual([]);
   });
@@ -54,7 +58,7 @@ describe("projectToolGroups", () => {
     const out = projectToolGroups(nine, base);
     expect(out.map((i) => i.kind)).toEqual(["user", "group", "assistant"]);
     const g = out[1];
-    expect(g?.kind === "group" ? g.summary : "").toBe("Ran 7 tools · 2 commands · 1 error");
+    expect(g?.kind === "group" ? g.summary : "").toBe("Ran 7 tools · 2 commands");
     expect(g?.kind === "group" ? g.id : "").toBe("group:t0");
   });
   test("expanded (id or expandAll): header followed by its calls", () => {
@@ -89,7 +93,11 @@ describe("projectToolGroups", () => {
       tool("d", "chart", {}),
       tool("e", "grep", {}),
     ];
-    expect(projectToolGroups(items, base)).toBe(items);
+    // each lone grep is its own group now; the agent_task and the chart stay tools
+    const out = projectToolGroups(items, base);
+    expect(out.map((i) => i.kind)).toEqual(["group", "tool", "group", "tool", "group"]);
+    expect(out[1]).toBe(items[1] as ShownItem);
+    expect(out[3]).toBe(items[3] as ShownItem);
   });
   test("identity: unchanged → same objects; doneNote flips → a new object", () => {
     const items: DisplayItem[] = [
@@ -109,6 +117,72 @@ describe("projectToolGroups", () => {
   });
 });
 
+describe("step preview (docs/feat/tui-group-step-preview.md)", () => {
+  const g = (out: readonly ShownItem[], i = 0) => {
+    const x = out[i];
+    return x?.kind === "group" ? x : undefined;
+  };
+  test("1. a lone call then text is ONE collapsed group", () => {
+    const cases: [ToolItem, string][] = [
+      [tool("a", "fs_read", { path: "f" }, "ok", "x"), "Ran 1 tool"],
+      [tool("a", "shell", { command: "ls" }, "ok", "exit=0"), "Ran 1 command"],
+      [tool("a", "fs_edit", { path: "f" }, "ok", "x"), "Ran 1 tool"],
+    ];
+    for (const [t, summary] of cases) {
+      const out = projectToolGroups([t, text("done")], base);
+      expect(out.map((i) => i.kind)).toEqual(["group", "assistant"]);
+      expect(g(out)?.summary).toBe(summary);
+      expect(g(out)?.expanded).toBe(false);
+    }
+  });
+  test("2. a lone tail call: open while running, closed on replay", () => {
+    const a = tool("a", "fs_read", { path: "f" }, "ok", "x");
+    const live = g(projectToolGroups([a], { ...base, running: true }));
+    expect(live?.open).toBe(true);
+    expect(live?.current).toBe(a);
+    expect(g(projectToolGroups([a], base))?.open).toBe(false);
+  });
+  test("3. a failed call is never a member", () => {
+    const c1 = tool("c1", "grep", {});
+    const c2 = tool("c2", "fs_read", { path: "n" }, "error", "ENOENT");
+    const c3 = tool("c3", "grep", {});
+    const out = projectToolGroups([c1, c2, c3, text("x")], base);
+    expect(out.map((i) => i.kind)).toEqual(["group", "tool", "group", "assistant"]);
+    expect(out[1]).toBe(c2);
+    expect(projectToolGroups([c2, text("x")], base).map((i) => i.kind)).toEqual([
+      "tool",
+      "assistant",
+    ]);
+    expect(projectToolGroups([c2, c1, c3], base).map((i) => i.kind)).toEqual(["tool", "group"]);
+  });
+  test("4. askedCallId on the running c2 of an open run", () => {
+    const items: DisplayItem[] = [
+      tool("c1", "grep", {}),
+      tool("c2", "shell", { command: "rm x" }, "running"),
+    ];
+    const asked = projectToolGroups(items, { ...base, running: true, askedCallId: "c2" });
+    expect(asked.map((i) => i.kind)).toEqual(["group", "tool"]);
+    const after = projectToolGroups(items, { ...base, running: true });
+    expect(after.map((i) => i.kind)).toEqual(["group"]);
+    expect(g(after)?.open).toBe(true);
+  });
+  test("5. showBody: open+settled true; next running false; closed false; identity", () => {
+    const a = tool("a", "fs_read", { path: "a" }, "ok", "x");
+    const b = tool("b", "fs_read", { path: "b" }, "ok", "x");
+    const settled = projectToolGroups([a, b], { ...base, running: true });
+    expect(g(settled)?.showBody).toBe(true);
+    expect(projectToolGroups([a, b], { ...base, running: true })[0]).toBe(settled[0] as ShownItem);
+    const b2 = tool("b", "fs_read", { path: "b" }, "running");
+    expect(g(projectToolGroups([a, b2], { ...base, running: true }))?.showBody).toBe(false);
+    expect(g(projectToolGroups([a, b, text("x")], base))?.showBody).toBe(false);
+  });
+  test("6. expandAll: a lone call is a header followed by the call", () => {
+    const a = tool("a", "fs_read", { path: "f" }, "ok", "x");
+    const out = projectToolGroups([a, text("x")], { ...base, expandAll: true });
+    expect(out.map((i) => i.kind)).toEqual(["group", "tool", "assistant"]);
+  });
+});
+
 describe("stampRunning", () => {
   test("stamps a call first seen running, keeps it, drops it when settled", () => {
     const run = tool("a", "shell", {}, "running");
@@ -125,7 +199,7 @@ describe("group rows", () => {
     { kind: "user", text: "fix the feed" },
     tool("c1", "fs_read", { path: "feeds.json" }, "ok", "{}"),
     tool("c2", "grep", { pattern: "rss" }, "ok", "x"),
-    tool("c3", "shell", { command: "bun test", description: "Run the tests" }, "error", "exit=1"),
+    tool("c3", "shell", { command: "bun test", description: "Run the tests" }, "ok", "exit=0"),
     tool("c4", "shell", { command: "sleep 9", description: "Fetch every feed once" }, "running"),
   ];
   test("open: the current step's own header + `⎿ $ cmd` rows, no hint", () => {
@@ -140,23 +214,22 @@ describe("group rows", () => {
     const own = transcriptLines([running[4] as DisplayItem], { expandAll: false, width: 80 });
     expect(transcriptLines(out.slice(1), { expandAll: false, width: 80 })).toEqual(own);
   });
-  test("closed: `❯ Ran …`, dim, no ctrl+o hint, no ✗", () => {
+  test("closed: `❯ Ran …`, dim, no ctrl+o hint", () => {
     const closed = [...running.slice(0, 4), tool("c4", "shell", { command: "x" }), text("ok")];
     const out = projectToolGroups(closed, { ...base });
     const lines = transcriptLines(out, { expandAll: false, width: 80 });
-    expect(plain(out)[2]).toBe("❯ Ran 2 tools · 2 commands · 1 error");
+    expect(plain(out)[2]).toBe("❯ Ran 2 tools · 2 commands");
     expect(plain(out).join("\n")).not.toContain("ctrl+o");
-    expect(plain(out).join("\n")).not.toContain("✗");
-    expect(lines[2]).toBe(theme.subtle("❯ Ran 2 tools · 2 commands · 1 error")); // dim, nothing else
+    expect(lines[2]).toBe(theme.subtle("❯ Ran 2 tools · 2 commands")); // dim, nothing else
   });
   test("expanded header uses ⌄ (ASCII v, > for the closed one)", () => {
     const items = running.slice(0, 4);
     const exp = projectToolGroups(items, { ...base, expandedIds: ["group:c1"] });
-    expect(plain(exp)[2]).toBe("⌄ Ran 2 tools · 1 command · 1 error");
+    expect(plain(exp)[2]).toBe("⌄ Ran 2 tools · 1 command");
     setGlyphHost({ platform: "win32", env: {} });
     try {
-      expect(plain(exp)[2]).toBe("v Ran 2 tools · 1 command · 1 error");
-      expect(plain(projectToolGroups(items, base))[2]).toBe("> Ran 2 tools · 1 command · 1 error");
+      expect(plain(exp)[2]).toBe("v Ran 2 tools · 1 command");
+      expect(plain(projectToolGroups(items, base))[2]).toBe("> Ran 2 tools · 1 command");
     } finally {
       setGlyphHost(null);
     }

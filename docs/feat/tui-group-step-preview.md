@@ -182,7 +182,50 @@ Gate: `bun run check` green (lint baseline clean).
 
 ## Execution
 
-*— (executor), (date)*
+*— claude-sonnet-5-5, 2026-12-05*
+
+**Load-bearing check re-run:** `ident.ts` → `new object on settle: true running -> ok`. Holds. Baseline before edits: `bun test packages/tui` 3594 pass / 0 fail.
+
+**As built (dependency order):**
+
+1. `packages/tui/src/tool-group-items.ts`: `inputOf` solo on `status === "error"`; `{ minRun: 1 }`; `showBody` on `ToolGroupItem` (`build`: `g.open && current` not running/queued) and in `sameGroup`; doc comments "≥ 1".
+2. `packages/tui/src/render-lines.ts`: `groupLines` draws the full `toolLines(current)` when `showBody`, else the old `slice(0, toggleRowsOf)`; `itemRows` cache validity also checks threshold/preview for `group`.
+3. `packages/tui/src/App.tsx`: `askedCallId: permission.pendingCallId ?? undefined` at the shown projection, and in the idle-warm projection (plus its `useMemo` dep).
+4. `apps/mobile/src/tool-steps.ts`: `groupInputOf` solo on `error`/`denied`.
+5. `changelog.d/tui-group-step-preview.changed.md`.
+
+**Tests, red first.** New tests in `tool-group-items.test.ts` (1–6) were red on the assertion (6 fail, 12 pass). `group-step-preview.test.ts` (7, 8) was red too. App tests 9–11 are in `tool-group-app.test.tsx`; the old D6 test is inverted into test 10.
+
+**Drift:**
+
+- Tests 7–8 live in the new `packages/tui/test/group-step-preview.test.ts`, not `render-lines.test.ts`, which is 2.6k lines.
+- Test 8 uses `layoutTranscript`, which goes through the row cache. `transcriptLines` does not, so the first version was vacuous (mutation M5 survived); fixed.
+- **Fallout fixed** (each is the C1/B/exception consequence; no assertion weakened):
+  - `tool-group-items.test.ts`: the old fixtures' failing call (`nine`'s `s2`, `running`'s `c3`) became `ok`, because `· N error` can no longer appear in the TUI. The "nothing groups" and "never members" tests now use `agent_task`/`chart` as the solo calls.
+  - `returned.test.tsx`: `● Bash` became `❯ Ran 1 command`.
+  - `job-rows.test.tsx`: `openGroups` now waits 60 ms after each click, and 2 tests call it.
+  - `app-mouse-layer.test.tsx`: the click targets the group row.
+  - `app.test.tsx`:
+    - The blink tests press ctrl+o to see the folded call, and match `● Bash …` rows rather than `⌄ Bash` headers.
+    - The 79-column test's `AFTER-TOOL` text row (it would fold the lone call) became the live `Working…` row.
+    - The spilled-result test clicks the group open first.
+    - The click-to-expand describe got an `unfold()` helper. The running-call test needs two clicks: the group, then the call.
+- Phone `tool-steps.test.ts`: the failed-step summary tests are updated and test 12 is added, plus the `"· 1 error"` summary in the first group test removed. **UNVERIFIED:** `apps/mobile` tests cannot run in this worktree (`Cannot find module 'highlight.js/lib/core'`, mobile deps are not installed). Verify with `bun test apps/mobile/test/tool-steps.test.ts` on a checkout with mobile deps.
+- Mobile e2e flow 53 and `mock-model.ts` comments updated to the new shape (`Ran 5 tools · 2 commands` + the failed step visible). **NOT RUN (UNVERIFIED).** Also possibly affected, not edited: flows 29 (`29-tool-rows`) and `_runrow-turn` (an error step previously inside a group). Run with `scripts/e2e-gate.sh <sim> --only 53-tool-group` (and 29).
+- **B has no phone counterpart**, as planned: a phone step has no inline body, and the open group's slot is the live call, else the «Thinking» footer (mobile-tool-group-live D2).
+
+**Observed, left as is:** a call still RUNNING when text arrives after it (synthetic in tests; parallel streams only) sits in a closed `Ran 1 command` group, because the run is closed by the text. Pre-existing core rule for runs ≥ 2.
+
+**Mutations** (each reverted; source diff restored from backups):
+
+- M1 error⇒solo off → red: test 3 + resumed-session test.
+- M2 `minRun: 1` removed → 9 fail (tests 1, 2, 3, 4, 6, 9, 10, 11, "never members").
+- M3 `showBody: false` → red: tests 5, 7, 8.
+- M4 `askedCallId` not fed → red: test 10.
+- M5 group dropped from the cache validity check → red: test 8.
+- Phone solo mutation: not runnable (deps).
+
+**Gate (partial, by instruction):** `bun test packages/tui` 3605 pass / 0 fail; `bunx biome check` on changed files clean. Full `bun run check` is left to the orchestrator's script.
 
 ## Review
 

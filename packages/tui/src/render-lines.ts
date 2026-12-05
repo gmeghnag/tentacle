@@ -1026,7 +1026,8 @@ function collapsedOpts(opts: RenderOptions): RenderOptions {
 /**
  * A tool group's rows (docs/feat/tool-group.md D4). Open + collapsed: today's
  * header (and a shell's `⎿ $ cmd` rows, from the same renderer) of the CURRENT
- * step, plus the dim `· N done` note. Closed: one dim row, no hint. Expanded:
+ * step, plus the dim `· N done` note; once that step has settled (`showBody`)
+ * its whole collapsed body too, like a lone call (docs/feat/tui-group-step-preview.md). Closed: one dim row, no hint. Expanded:
  * a `⌄` header — the members follow as their own items. Dim, never red: the
  * WORD (`1 error`) carries the failure.
  */
@@ -1035,7 +1036,9 @@ function groupLines(group: ToolGroupItem, opts: RenderOptions): string[] {
   const glyph = group.expanded ? hostGlyphs().expanded : hostGlyphs().pointer;
   if (group.open && !group.expanded) {
     const co = collapsedOpts(opts);
-    const rows = toolLines(group.current, co).slice(0, toggleRowsOf(group.current, co));
+    // `showBody` (pure projection): the settled step draws as a lone call would.
+    const all = toolLines(group.current, co);
+    const rows = group.showBody ? all : all.slice(0, toggleRowsOf(group.current, co));
     const [first = "", ...rest] = rows;
     return [group.doneNote === "" ? first : `${first} ${theme.subtle(group.doneNote)}`, ...rest];
   }
@@ -1821,7 +1824,8 @@ function itemRows(item: ShownItem, opts: RenderOptions): readonly string[] {
   if (
     entry &&
     entry.width === width &&
-    (!expandMatters || (entry.threshold === threshold && entry.preview === preview))
+    (!(expandMatters || item.kind === "group") ||
+      (entry.threshold === threshold && entry.preview === preview))
   ) {
     const hit = entry[slot];
     if (hit) {

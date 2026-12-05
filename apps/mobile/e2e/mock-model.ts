@@ -265,7 +265,7 @@ export const TOOLROWS_PROMPT = "TOOLROWS29";
 /**
  * Flow 53 (docs/feat/tool-group.md): two rounds of four calls (a command, three
  * reads; a command, two reads, an unknown MCP tool that errors) and an answer:
- * ONE group row, `Ran 6 tools · 2 commands · 1 error`.
+ * ONE group row `Ran 5 tools · 2 commands` plus the failed call drawn alone.
  */
 export const TOOLGROUP_PROMPT = "TOOLGROUP53";
 /** Flow 53's lone call (docs/feat/mobile-tool-group-live.md rule 1): `Ran 1 tool`. */
