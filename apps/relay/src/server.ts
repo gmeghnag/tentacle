@@ -53,6 +53,7 @@ import {
 import { RELAY_COUNTERS, counterOfLogLine } from "./relay-counters.ts";
 import { startStatusListener } from "./status-listener.ts";
 import { createMinuteStats } from "./status.ts";
+import { type TurnConfig, mintTurnGrant, turnReservationBytes } from "./turn-credentials.ts";
 
 /** The relay's default bind: loopback, because Caddy terminates TLS in front of it (R7). */
 export const DEFAULT_RELAY_HOST = "127.0.0.1";
@@ -107,6 +108,12 @@ export interface RelayServerOptions {
    * a port that cannot be bound is one `status-off` line, never a failed start.
    */
   readonly statusPort?: number;
+  /**
+   * TURN credential minting (docs/feat/live-lv4.md), present only when the relay
+   * started with a TURN host and a readable secret. Absent = no `"turn"` feature
+   * and a `turn` frame is answered `unavailable` (never a close).
+   */
+  readonly turn?: TurnConfig | undefined;
 }
 
 export interface RunningRelay {
@@ -304,7 +311,16 @@ export function startRelay(options: RelayServerOptions = {}): RunningRelay {
     ...(options.limits ? { limits: options.limits } : {}),
     // `"push"` / `"liveactivity"` are announced only when the delivery path
     // exists: a daemon sends such a frame only to a relay that said so (C1).
-    features: options.features ?? (options.apns === undefined ? [] : ["push", "liveactivity"]),
+    // `"turn"` likewise only when a TURN host and secret were configured.
+    features: [
+      ...(options.features ?? (options.apns === undefined ? [] : ["push", "liveactivity"])).filter(
+        (feature) => feature !== "turn",
+      ),
+      ...(options.turn === undefined ? [] : (["turn"] as const)),
+    ],
+    ...(options.turn === undefined
+      ? {}
+      : { turnReservationBytes: turnReservationBytes(options.turn) }),
   });
 
   // The operator's numbers in ONE place: the core charges dials, ids and sockets,
@@ -681,6 +697,10 @@ export function startRelay(options: RelayServerOptions = {}): RunningRelay {
       onLiveActivity(ws, parsed);
       return;
     }
+    if (parsed.t === "turn") {
+      onTurn(ws, parsed.n);
+      return;
+    }
     if (parsed.t !== "hello") {
       // `accept` belongs on `/v1/accept` (which carries no other frame): a frame
       // on the wrong socket is a client bug, and closing names it.
@@ -714,6 +734,39 @@ export function startRelay(options: RelayServerOptions = {}): RunningRelay {
    * CONCURRENTLY: one slow APNs request must not delay the next, and several are
    * in flight at once by design (`n` correlates them).
    */
+  /**
+   * A daemon's `turn` (docs/feat/live-lv4.md): the core decides whether this id
+   * may mint now (registered, rate, daily byte budget); this mints with the
+   * secret it alone holds and answers `turn-result` with the same `n`. The line
+   * carries an id prefix only — never the username, credential or secret.
+   */
+  function onTurn(ws: RelaySocket, n: number): void {
+    const key = ws.data.key;
+    const decision = core.turn({ socket: key, n });
+    if (!decision.ok) {
+      log(`turn-refused ${logPrefix(key)} ${decision.status} ${decision.reason}`);
+      apply(decision.effects);
+      return;
+    }
+    const turn = options.turn;
+    if (turn === undefined) {
+      // Unreachable (the core refuses without the feature), kept honest.
+      apply([core.turnResult(key, { n, status: "unavailable" })]);
+      return;
+    }
+    const grant = mintTurnGrant(turn, decision.id, (options.now ?? Date.now)());
+    log(`turn-minted ${logPrefix(decision.id)}`);
+    send(key, {
+      t: "turn-result",
+      n,
+      status: "ok",
+      username: grant.username,
+      credential: grant.credential,
+      ttl: grant.ttl,
+      urls: [...grant.urls],
+    });
+  }
+
   function onPush(ws: RelaySocket, frame: RelayPushFrame): void {
     const key = ws.data.key;
     let payloadBytes: number;
@@ -944,6 +997,8 @@ export const RELAY_LIMIT_FLAGS = [
   "max-pushes-per-minute",
   "max-pushes-per-token-per-minute",
   "max-buffer-mib",
+  "max-turn-mints-per-minute",
+  "max-turn-gb-per-day",
 ] as const;
 
 export type RelayLimitFlag = (typeof RELAY_LIMIT_FLAGS)[number];
@@ -981,6 +1036,13 @@ export function limitsFromFlags(
     // The one flag in MiB, because it is the only one an operator reasons about in
     // megabytes: the total the relay may have queued across every leg.
     limits.globalBufferBytes = flags["max-buffer-mib"] * 1024 * 1024;
+  }
+  if (flags["max-turn-mints-per-minute"] !== undefined) {
+    limits.turnMintsPerMinutePerId = flags["max-turn-mints-per-minute"];
+  }
+  if (flags["max-turn-gb-per-day"] !== undefined) {
+    // In GB (10^9), as the infra repo's `env.turn.sh` states the budget.
+    limits.turnBytesPerDayPerId = flags["max-turn-gb-per-day"] * 1_000_000_000;
   }
   return limits;
 }

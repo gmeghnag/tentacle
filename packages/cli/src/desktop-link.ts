@@ -32,6 +32,7 @@ import {
   type DesktopProbeResult,
   DesktopProbeResult as DesktopProbeResultSchema,
   type DesktopToolset,
+  type DesktopToolsetOptions,
   createDesktopToolset,
   encodeDesktopRequest,
   isReadOnlyDesktopOp,
@@ -92,6 +93,8 @@ export function desktopToolsetOf(
      * `stream` fact, decided by the host. Absent → off.
      */
     readonly liveVideo?: boolean;
+    /** The relay's TURN mint (docs/feat/live-lv4.md), late-bound by `serve`. Absent → no servers. */
+    readonly turn?: DesktopToolsetOptions["turn"];
   },
 ): DesktopToolset {
   const now = (): number => Date.now();
@@ -131,6 +134,7 @@ export function desktopToolsetOf(
     now,
     liveVideo: input.liveVideo === true,
     changed: fanOut,
+    ...(input.turn === undefined ? {} : { turn: input.turn }),
   });
   link.onEvent((event) => toolset.onHelperEvent(event));
   link.onExit(() => toolset.helperExited());

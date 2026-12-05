@@ -22,6 +22,7 @@ import {
   type CompactResult,
   type DesktopLeaseExtendResult,
   type DesktopLeaseStopResult,
+  type DesktopLiveIceResult,
   type DesktopLiveStartResult,
   type DesktopLiveStopResult,
   type DesktopThumbnailParams,
@@ -1276,6 +1277,11 @@ export class RemoteSession implements SessionStreamListener {
     offer: string,
   ): Promise<DesktopLiveStartResult | { ok: false; reason: string }> {
     return this.desktopCall((id) => this.client.desktopLiveStart(id, leaseId, offer));
+  }
+
+  /** The live view's ICE servers (docs/feat/live-lv4.md), asked before the offer. */
+  desktopLiveIce(leaseId: string): Promise<DesktopLiveIceResult | { ok: false; reason: string }> {
+    return this.desktopCall((id) => this.client.desktopLiveIce(id, leaseId));
   }
 
   desktopLiveStop(leaseId: string): Promise<DesktopLiveStopResult | { ok: false; reason: string }> {

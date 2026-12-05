@@ -175,3 +175,54 @@ export type DesktopLiveStopParams = z.infer<typeof DesktopLiveStopParamsSchema>;
 
 export const DesktopLiveStopResultSchema = z.object({ ok: z.boolean() });
 export type DesktopLiveStopResult = z.infer<typeof DesktopLiveStopResultSchema>;
+
+/**
+ * One ICE server for the live view (docs/feat/live-lv4.md): the URLs our relay
+ * returned with its short-lived TURN credential. Only `stun:`/`turn:`/`turns:`
+ * URLs, at most 4, bounded strings — never a default, never a third party.
+ */
+export const DESKTOP_ICE_URL_MAX = 512;
+export const DesktopIceServerSchema = z.object({
+  urls: z
+    .array(
+      z
+        .string()
+        .min(1)
+        .max(DESKTOP_ICE_URL_MAX)
+        .regex(/^(stun|turn|turns):[^\s]+$/),
+    )
+    .min(1)
+    .max(4),
+  username: z.string().min(1).max(DESKTOP_ICE_URL_MAX).optional(),
+  credential: z.string().min(1).max(DESKTOP_ICE_URL_MAX).optional(),
+});
+export type DesktopIceServer = z.infer<typeof DesktopIceServerSchema>;
+
+/**
+ * `session/desktop_live_ice` (docs/feat/live-lv4.md): device only, asked
+ * BEFORE the offer (the phone is the offerer and gathers with these servers).
+ * An older daemon answers `MethodNotFound`; the phone then uses no servers.
+ */
+export const DesktopLiveIceParamsSchema = z.object({
+  sessionId: z.string().min(1),
+  leaseId: z.string().min(1).max(128),
+});
+export type DesktopLiveIceParams = z.infer<typeof DesktopLiveIceParamsSchema>;
+
+/** Why a live view got no relay servers (or `on` when it did). */
+export const DESKTOP_LIVE_TURN_STATES = [
+  "on",
+  "off",
+  "budget",
+  "throttled",
+  "unavailable",
+] as const;
+export type DesktopLiveTurnState = (typeof DESKTOP_LIVE_TURN_STATES)[number];
+
+export const DesktopLiveIceResultSchema = z.object({
+  ok: z.boolean(),
+  servers: z.array(DesktopIceServerSchema).max(4).optional(),
+  turn: z.enum(DESKTOP_LIVE_TURN_STATES).optional(),
+  reason: z.enum(DESKTOP_LIVE_START_REASONS).optional(),
+});
+export type DesktopLiveIceResult = z.infer<typeof DesktopLiveIceResultSchema>;

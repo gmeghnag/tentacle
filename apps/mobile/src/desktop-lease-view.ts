@@ -15,6 +15,7 @@ import {
   type DesktopLiveStartResult,
   type DesktopThumbnailResult,
 } from "@tentacle/protocol";
+import type { LiveIceServer } from "./desktop-live-page.ts";
 import { sanitizeDisplay } from "./display-text.ts";
 
 /** How often the live thumbnail is pulled while someone looks. */
@@ -22,6 +23,47 @@ export const DESKTOP_POLL_MS = 3_000;
 const TICK_MS = 1_000;
 /** From the Mac's answer to ICE `connected`, and the grace for a `disconnected` blip (OD-D7). */
 export const LIVE_ICE_MS = 5_000;
+/** The same bound WITH our relay's servers (docs/feat/live-lv4.md): a relayed pair takes longer. */
+export const LIVE_ICE_TURN_MS = 8_000;
+/** How long the ICE-server ask may take before the attempt goes on host-only (LV1). */
+export const LIVE_ICE_FETCH_MS = 3_000;
+
+const ICE_URL_RE = /^(stun|turn|turns):[^\s]+$/;
+
+/**
+ * The ICE servers in a `desktop_live_ice` answer, validated (docs/feat/live-lv4.md):
+ * only `stun:`/`turn:`/`turns:` URLs, ≤ 4 per server, ≤ 4 servers, bounded
+ * strings. Anything else — an error, `ok:false`, a garbled list — is `[]`, i.e.
+ * LV1's host-only page. Never a default server.
+ */
+export function iceServersOf(result: unknown): LiveIceServer[] {
+  if (typeof result !== "object" || result === null) return [];
+  const r = result as { ok?: unknown; servers?: unknown };
+  if (r.ok !== true || !Array.isArray(r.servers)) return [];
+  const out: LiveIceServer[] = [];
+  for (const raw of r.servers.slice(0, 4)) {
+    if (typeof raw !== "object" || raw === null) continue;
+    const s = raw as { urls?: unknown; username?: unknown; credential?: unknown };
+    const urls = Array.isArray(s.urls)
+      ? s.urls
+          .filter(
+            (url): url is string =>
+              typeof url === "string" && url.length <= 512 && ICE_URL_RE.test(url),
+          )
+          .slice(0, 4)
+      : [];
+    if (urls.length === 0) continue;
+    const text = (v: unknown) => (typeof v === "string" && v.length <= 512 ? v : undefined);
+    const username = text(s.username);
+    const credential = text(s.credential);
+    out.push({
+      urls,
+      ...(username === undefined ? {} : { username }),
+      ...(credential === undefined ? {} : { credential }),
+    });
+  }
+  return out;
+}
 /** How long "control already ended" stays after the lease is gone. */
 export const DESKTOP_ENDED_NOTE_MS = 5_000;
 
@@ -43,6 +85,8 @@ export interface DesktopBannerSession {
     offer: string,
   ): Promise<DesktopLiveStartResult | { ok: false; reason: string }>;
   desktopLiveStop(leaseId: string): Promise<{ ok: boolean; reason?: string }>;
+  /** The live view's ICE servers (docs/feat/live-lv4.md), asked BEFORE the page mounts. */
+  desktopLiveIce?(leaseId: string): Promise<unknown>;
 }
 
 /** One line under the picture: a glyph AND words, never colour alone. */
@@ -63,6 +107,8 @@ export interface DesktopLiveView {
   readonly answer: { readonly attempt: number; readonly sdp: string } | null;
   /** The video's size as the page reported it. */
   readonly size: { readonly w: number; readonly h: number } | null;
+  /** Our relay's ICE servers for this attempt (`[]` = host only); fixed once `mount`. */
+  readonly iceServers: readonly LiveIceServer[];
 }
 
 /** What the page (or the WebView around it) reports to the banner. */
@@ -238,6 +284,12 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
   let failStatus: DesktopLiveStatus | null = null;
   let iceTimer: { cancel(): void } | null = null;
   let graceTimer: { cancel(): void } | null = null;
+  /** LV4: the ICE-server ask precedes the mount (the page gathers with them). */
+  let iceState: "fetching" | "ready" = "ready";
+  let iceServers: LiveIceServer[] = [];
+  /** The relay's word on TURN for this attempt (`budget` is shown, never silent). */
+  let iceTurn: string | undefined;
+  let iceFetchTimer: { cancel(): void } | null = null;
 
   const wantsLive = (): boolean =>
     !disposed &&
@@ -270,7 +322,44 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
       // Best effort: the Mac's per-frame lease check ends the stream anyway.
     }
   }
+  /** «No direct path», saying so when our relay refused for its byte budget. */
+  const noPath = (): DesktopLiveStatus =>
+    iceTurn === "budget" ? { glyph: "⚠", text: "No direct path · relay limit reached" } : NO_PATH;
+  /** Ask for this attempt's ICE servers; error, refusal or the 3 s bound ⇒ `[]` (LV1). */
+  function fetchIce(attempt: number): void {
+    const from = attemptSession;
+    iceServers = [];
+    iceTurn = undefined;
+    if (from === null || from.desktopLiveIce === undefined) {
+      iceState = "ready";
+      return;
+    }
+    iceState = "fetching";
+    const settle = (result: unknown): void => {
+      if (!isCurrent(attempt) || iceState !== "fetching") return;
+      iceFetchTimer?.cancel();
+      iceFetchTimer = null;
+      iceServers = iceServersOf(result);
+      const turn = (result as { turn?: unknown } | null)?.turn;
+      iceTurn = typeof turn === "string" ? turn : undefined;
+      iceState = "ready";
+      deps.onChange();
+    };
+    iceFetchTimer = schedule(() => {
+      iceFetchTimer = null;
+      settle(null);
+    }, LIVE_ICE_FETCH_MS);
+    let asked: Promise<unknown>;
+    try {
+      asked = from.desktopLiveIce(attemptLease);
+    } catch {
+      asked = Promise.resolve(null);
+    }
+    asked.then(settle, () => settle(null));
+  }
   function cancelLiveTimers(): void {
+    iceFetchTimer?.cancel();
+    iceFetchTimer = null;
     iceTimer?.cancel();
     iceTimer = null;
     graceTimer?.cancel();
@@ -287,6 +376,8 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
     liveAnswer = null;
     liveSize = null;
     failStatus = null;
+    iceState = "ready";
+    iceServers = [];
   }
   function failLive(status: DesktopLiveStatus | null): void {
     if (liveMode !== "starting" && liveMode !== "connected") return;
@@ -310,6 +401,7 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
       attemptSession = session;
       startState = "none";
       liveMode = "starting";
+      fetchIce(attemptNo);
     }
   }
   function reasonStatus(reason: string | undefined): DesktopLiveStatus | null {
@@ -333,11 +425,13 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
     const mounted = liveMode === "starting" || liveMode === "connected";
     return {
       mode: mounted ? "live" : "thumbnail",
-      mount: mounted,
+      // The page mounts only once its ICE servers are known (it gathers at once).
+      mount: mounted && iceState === "ready",
       attempt: attemptNo,
       status: liveStatus(),
       answer: mounted ? liveAnswer : null,
       size: mounted ? liveSize : null,
+      iceServers: mounted && iceState === "ready" ? iceServers : [],
     };
   }
   const isCurrent = (attempt: number): boolean =>
@@ -370,10 +464,13 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
         if (result.ok && typeof result.answer === "string" && result.answer.length > 0) {
           startState = "done";
           liveAnswer = { attempt, sdp: result.answer };
-          iceTimer = schedule(() => {
-            iceTimer = null;
-            if (isCurrent(attempt) && liveMode === "starting") failLive(NO_PATH);
-          }, LIVE_ICE_MS);
+          iceTimer = schedule(
+            () => {
+              iceTimer = null;
+              if (isCurrent(attempt) && liveMode === "starting") failLive(noPath());
+            },
+            iceServers.length > 0 ? LIVE_ICE_TURN_MS : LIVE_ICE_MS,
+          );
           deps.onChange();
           return;
         }
@@ -424,7 +521,7 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
         }, LIVE_ICE_MS);
       }
     } else if (state === "failed" || state === "closed") {
-      failLive(liveMode === "connected" ? LOST : NO_PATH);
+      failLive(liveMode === "connected" ? LOST : noPath());
     }
   }
   /** The clock runs for the countdown, or while a closing note is up. */

@@ -26,7 +26,10 @@ export function DesktopLiveView({
   actions,
 }: DesktopLiveViewProps): JSX.Element {
   const web = useRef<WebView<object> | null>(null);
-  const html = useMemo(() => liveReceiverHtml(), []);
+  // LV4: the page gathers with our relay's servers; the banner keeps the SAME
+  // array for an attempt (mounted only once known), so the page loads once per attempt.
+  const iceServers = view.iceServers;
+  const html = useMemo(() => liveReceiverHtml(iceServers), [iceServers]);
   const applied = useRef(-1);
   const attempt = view.attempt;
   const answer = view.answer;

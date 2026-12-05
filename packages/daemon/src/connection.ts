@@ -130,6 +130,7 @@ import {
 import type {
   DesktopLeaseExtendParams,
   DesktopLeaseStopParams,
+  DesktopLiveIceParams,
   DesktopLiveStartParams,
   DesktopLiveStopParams,
   DesktopThumbnailParams,
@@ -705,6 +706,13 @@ export class Connection {
         this.requireDesktopDevice("watch the computer live");
         this.liveStreams.set(`${sessionId}\0${leaseId}`, { hosted, leaseId });
         return hosted.desktopLiveStart(leaseId, offer, this.liveOwner);
+      }
+      case Method.DesktopLiveIce: {
+        const { sessionId, leaseId } = params as DesktopLiveIceParams;
+        const hosted = this.lookup(sessionId);
+        // A paired device only: a TURN credential goes to nobody else (OD4-2).
+        this.requireDesktopDevice("watch the computer live");
+        return hosted.desktopLiveIce(leaseId);
       }
       case Method.DesktopLiveStop: {
         const { sessionId, leaseId } = params as DesktopLiveStopParams;

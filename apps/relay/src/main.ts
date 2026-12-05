@@ -15,6 +15,7 @@
  * (AGENTS §7: argv is visible in `ps`).
  */
 import { readFileSync } from "node:fs";
+import { RELAY_TURN_TTL_MAX_SECONDS, RELAY_TURN_TTL_MIN_SECONDS } from "@tentacle/protocol";
 import { createApnsClient } from "./apns-client.ts";
 import {
   type ApnsKeyConfig,
@@ -32,6 +33,7 @@ import {
   startRelay,
 } from "./server.ts";
 import { parseStatusPort } from "./status.ts";
+import { TURN_TTL_SECONDS, type TurnConfig } from "./turn-credentials.ts";
 
 /** The loopback status listener's port in the deployed binary (never proxied). */
 export const DEFAULT_RELAY_STATUS_PORT = 4101;
@@ -54,6 +56,8 @@ export interface RelayArgs {
   };
   /** The loopback status listener's port; `undefined` = `off`. */
   readonly statusPort: number | undefined;
+  /** The raw TURN values (docs/feat/live-lv4.md); `turnSetupOf` validates them. */
+  readonly turn: RelayTurnArgs;
   readonly help: boolean;
 }
 
@@ -88,6 +92,16 @@ Usage: tentacle-relay [options]
   --apns-key-id <id>            The .p8 key's 10-character id (Apple's console)
   --apns-team-id <id>           The Apple team id
   --apns-topic <bundle-id>      The app's bundle id push goes to (never daemon-supplied)
+  --turn-host <name>            The public TURN name. With a readable --turn-secret-file
+                                the relay mints short-lived TURN credentials for
+                                registered ids and announces "turn"; else "turn off"
+  --turn-secret-file <path>     coturn's static-auth-secret (>= 32 chars), never logged
+  --turn-ttl <s>, --turn-max-allocate-lifetime <s>, --turn-max-bps <B/s>,
+  --turn-user-quota <n>         coturn's numbers, for the per-mint byte reservation
+                                (defaults 600, 300, 1250000, 3)
+  --max-turn-mints-per-minute <n>
+                                TURN mints per registered daemon per minute (default ${RELAY_LIMITS.turnMintsPerMinutePerId})
+  --max-turn-gb-per-day <n>     TURN bytes reserved per daemon per UTC day, GB (default ${RELAY_LIMITS.turnBytesPerDayPerId / 1e9})
   --status-port <port|off>      GET /__status (aggregate counters, no ids) on
                                 127.0.0.1 only, whatever --host says (default
                                 ${DEFAULT_RELAY_STATUS_PORT}). Never proxy it. Must differ from --port
@@ -99,7 +113,9 @@ TENTACLE_RELAY_MAX_DIALS_PER_MINUTE / _MAX_STREAMS_PER_IP / _MAX_STREAMS_PER_ID 
 _MAX_IDS / _MAX_IDS_PER_IP / _MAX_HELLOS_PER_MINUTE / _MAX_PUSHES_PER_MINUTE /
 _MAX_PUSHES_PER_TOKEN_PER_MINUTE / _MAX_BUFFER_MIB, and TENTACLE_RELAY_APNS_KEY_FILE /
 TENTACLE_RELAY_APNS_KEY_ID / TENTACLE_RELAY_APNS_TEAM_ID /
-TENTACLE_RELAY_APNS_TOPIC. A flag wins over the environment.
+TENTACLE_RELAY_APNS_TOPIC, TENTACLE_RELAY_TURN_HOST / _TURN_SECRET_FILE /
+_TURN_TTL / _TURN_MAX_ALLOCATE_LIFETIME / _TURN_MAX_BPS / _TURN_USER_QUOTA,
+_MAX_TURN_MINTS_PER_MINUTE / _MAX_TURN_GB_PER_DAY. A flag wins over the environment.
 
 The relay carries ciphertext and authorises nobody: it cannot read a session,
 impersonate a computer or make a daemon record false state. What it can always do
@@ -116,7 +132,29 @@ const LIMIT_ENV: Record<RelayLimitFlag, string> = {
   "max-pushes-per-minute": "TENTACLE_RELAY_MAX_PUSHES_PER_MINUTE",
   "max-pushes-per-token-per-minute": "TENTACLE_RELAY_MAX_PUSHES_PER_TOKEN_PER_MINUTE",
   "max-buffer-mib": "TENTACLE_RELAY_MAX_BUFFER_MIB",
+  "max-turn-mints-per-minute": "TENTACLE_RELAY_MAX_TURN_MINTS_PER_MINUTE",
+  "max-turn-gb-per-day": "TENTACLE_RELAY_MAX_TURN_GB_PER_DAY",
 };
+
+/**
+ * The TURN values (docs/feat/live-lv4.md): flag ↔ environment, one table. Raw
+ * strings: `turnSetupOf` validates them LENIENTLY (a bad value is `turn off`
+ * with one line, never a refused start — the relay's phones must not depend on
+ * TURN being configured, as they do not on APNs).
+ */
+const TURN_VALUES = [
+  ["host", "--turn-host", "TENTACLE_RELAY_TURN_HOST"],
+  ["secretFile", "--turn-secret-file", "TENTACLE_RELAY_TURN_SECRET_FILE"],
+  ["ttl", "--turn-ttl", "TENTACLE_RELAY_TURN_TTL"],
+  [
+    "maxAllocateLifetime",
+    "--turn-max-allocate-lifetime",
+    "TENTACLE_RELAY_TURN_MAX_ALLOCATE_LIFETIME",
+  ],
+  ["maxBps", "--turn-max-bps", "TENTACLE_RELAY_TURN_MAX_BPS"],
+  ["userQuota", "--turn-user-quota", "TENTACLE_RELAY_TURN_USER_QUOTA"],
+] as const;
+export type RelayTurnArgs = Partial<Record<(typeof TURN_VALUES)[number][0], string>>;
 
 /** A positive integer, or `undefined` — the only shape any of these numbers may take. */
 function positiveInt(value: string): number | undefined {
@@ -198,6 +236,15 @@ export function parseRelayArgs(
     const raw = env[variable];
     if (raw !== undefined) {
       apns[name] = raw;
+    }
+  }
+
+  const turn: { -readonly [K in keyof RelayTurnArgs]: string } = {};
+  for (const [name, , variable] of TURN_VALUES) {
+    const raw = env[variable];
+    // Blank = unset (a systemd `${VAR}` of an unknown variable is ""), as for APNs.
+    if (raw !== undefined && raw.trim().length > 0) {
+      turn[name] = raw.trim();
     }
   }
 
@@ -309,6 +356,18 @@ export function parseRelayArgs(
       i = taken.next;
       continue;
     }
+    const turnValue = TURN_VALUES.find(([, flag]) => arg === flag);
+    if (turnValue !== undefined) {
+      const taken = take(i, arg);
+      if (typeof taken === "string") {
+        return { ok: false, error: taken };
+      }
+      if (taken.value.trim().length > 0) {
+        turn[turnValue[0]] = taken.value.trim();
+      }
+      i = taken.next;
+      continue;
+    }
     return { ok: false, error: `unknown argument: ${arg}` };
   }
 
@@ -317,7 +376,83 @@ export function parseRelayArgs(
     return { ok: false, error: "--status-port must differ from --port" };
   }
 
-  return { ok: true, args: { host, port, limits, trustProxy, apns, statusPort, help } };
+  return { ok: true, args: { host, port, limits, trustProxy, apns, statusPort, turn, help } };
+}
+
+/** A public DNS name (or address) for the TURN URLs: no scheme, port, path or space. */
+const TURN_HOST_RE = /^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$/;
+/** The shortest secret accepted: coturn's REST secret is generated as 32+ random chars. */
+export const TURN_SECRET_MIN_CHARS = 32;
+
+/**
+ * The TURN config from the raw values, or `undefined` with ONE `turn off: <why>`
+ * line (docs/feat/live-lv4.md). Never throws, never refuses the start: a relay
+ * without TURN is LV1's host-only live view, not an outage. The secret is read
+ * once and never logged; the `turn on` line names the host only.
+ */
+export function turnSetupOf(
+  input: RelayTurnArgs,
+  log: (line: string) => void,
+  readFile: (path: string) => string = (path) => readFileSync(path, "utf8"),
+): TurnConfig | undefined {
+  if (input.host === undefined) {
+    log("turn off: no --turn-host");
+    return undefined;
+  }
+  if (!TURN_HOST_RE.test(input.host)) {
+    log("turn off: --turn-host is not a host name");
+    return undefined;
+  }
+  if (input.secretFile === undefined) {
+    log("turn off: no --turn-secret-file");
+    return undefined;
+  }
+  let secret: string;
+  try {
+    secret = readFile(input.secretFile).trim();
+  } catch {
+    log("turn off: the turn secret file is unreadable");
+    return undefined;
+  }
+  if (secret.length < TURN_SECRET_MIN_CHARS || /\s/.test(secret)) {
+    log(`turn off: the turn secret must be at least ${TURN_SECRET_MIN_CHARS} non-space chars`);
+    return undefined;
+  }
+  const numbers = {
+    ttl: input.ttl ?? String(TURN_TTL_SECONDS),
+    maxAllocateLifetime: input.maxAllocateLifetime ?? "300",
+    maxBps: input.maxBps ?? "1250000",
+    userQuota: input.userQuota ?? "3",
+  };
+  const parsed: Record<keyof typeof numbers, number> = {
+    ttl: 0,
+    maxAllocateLifetime: 0,
+    maxBps: 0,
+    userQuota: 0,
+  };
+  for (const name of Object.keys(numbers) as (keyof typeof numbers)[]) {
+    const value = positiveInt(numbers[name]);
+    if (value === undefined) {
+      log(`turn off: --turn-${name} must be a positive integer`);
+      return undefined;
+    }
+    parsed[name] = value;
+  }
+  if (parsed.ttl < RELAY_TURN_TTL_MIN_SECONDS || parsed.ttl > RELAY_TURN_TTL_MAX_SECONDS) {
+    log(
+      `turn off: --turn-ttl must be ${RELAY_TURN_TTL_MIN_SECONDS}..${RELAY_TURN_TTL_MAX_SECONDS}`,
+    );
+    return undefined;
+  }
+  log(`turn on: host ${input.host} ttl ${parsed.ttl}s`);
+  return {
+    host: input.host,
+    secret,
+    ttlSeconds: parsed.ttl,
+    maxAllocateLifetimeSeconds: parsed.maxAllocateLifetime,
+    maxBps: parsed.maxBps,
+    userQuota: parsed.userQuota,
+  };
 }
 
 /** The `--help` text (exported so the test pins it without capturing stdout). */
@@ -401,7 +536,10 @@ if (import.meta.main) {
   // The key is read once, here, and never again: a rotation is a restart
   // (runbook, P10). An unreadable key means "no push", not "no relay".
   const apns = await apnsSetupOf(parsed.args.apns, log);
+  // Likewise read once: a secret rotation is a restart. No TURN = no "turn" feature.
+  const turn = turnSetupOf(parsed.args.turn, log);
   const server = startRelay({
+    ...(turn === undefined ? {} : { turn }),
     host: parsed.args.host,
     port: parsed.args.port,
     trustProxy: parsed.args.trustProxy,

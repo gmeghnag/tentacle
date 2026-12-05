@@ -56,6 +56,7 @@ import {
   type DesktopLeaseExtendResult,
   type DesktopLeaseState,
   type DesktopLeaseStopResult,
+  type DesktopLiveIceResult,
   type DesktopLiveStartResult,
   type DesktopLiveStopResult,
   type DesktopThumbnailParams,
@@ -1952,6 +1953,17 @@ export class RemoteClient {
     offer: string,
   ): Promise<DesktopLiveStartResult | { ok: false; reason: string }> {
     return this.desktopRequest(sessionId, Method.DesktopLiveStart, { sessionId, leaseId, offer });
+  }
+
+  /**
+   * `session/desktop_live_ice` (docs/feat/live-lv4.md): the live view's ICE
+   * servers, asked before the offer. An older daemon → the `DESKTOP_OLD_DAEMON` refusal.
+   */
+  desktopLiveIce(
+    sessionId: string,
+    leaseId: string,
+  ): Promise<DesktopLiveIceResult | { ok: false; reason: string }> {
+    return this.desktopRequest(sessionId, Method.DesktopLiveIce, { sessionId, leaseId });
   }
 
   /** `session/desktop_live_stop`: stops this connection's stream on the lease. */

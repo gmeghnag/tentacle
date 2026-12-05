@@ -1471,6 +1471,34 @@
       "properties": {},
       "type": "object"
     },
+    "DesktopIceServer": {
+      "additionalProperties": true,
+      "properties": {
+        "credential": {
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string"
+        },
+        "urls": {
+          "items": {
+            "maxLength": 512,
+            "minLength": 1,
+            "pattern": "^(stun|turn|turns):[^\\s]+$",
+            "type": "string"
+          },
+          "maxItems": 4,
+          "minItems": 1,
+          "type": "array"
+        },
+        "username": {
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": ["urls"],
+      "type": "object"
+    },
     "DesktopLeaseExtendParams": {
       "additionalProperties": true,
       "properties": {
@@ -1620,6 +1648,47 @@
         }
       },
       "required": ["app", "expiresInMs", "extensions", "holder", "leaseId", "title", "windowId"],
+      "type": "object"
+    },
+    "DesktopLiveIceParams": {
+      "additionalProperties": true,
+      "properties": {
+        "leaseId": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": ["leaseId", "sessionId"],
+      "type": "object"
+    },
+    "DesktopLiveIceResult": {
+      "additionalProperties": true,
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "reason": {
+          "enum": ["disabled", "gone", "unsupported", "busy", "failed"],
+          "type": "string"
+        },
+        "servers": {
+          "items": {
+            "$ref": "#/$defs/DesktopIceServer"
+          },
+          "maxItems": 4,
+          "type": "array"
+        },
+        "turn": {
+          "enum": ["on", "off", "budget", "throttled", "unavailable"],
+          "type": "string"
+        }
+      },
+      "required": ["ok"],
       "type": "object"
     },
     "DesktopLiveStartParams": {
@@ -5524,7 +5593,9 @@
           "push": "#/$defs/RelayPushFrame",
           "push-result": "#/$defs/RelayPushResultFrame",
           "ready": "#/$defs/RelayControlFrameReady",
-          "replaced": "#/$defs/RelayControlFrameReplaced"
+          "replaced": "#/$defs/RelayControlFrameReplaced",
+          "turn": "#/$defs/RelayControlFrameTurn",
+          "turn-result": "#/$defs/RelayControlFrameTurnResult"
         },
         "propertyName": "t"
       },
@@ -5561,6 +5632,12 @@
         },
         {
           "$ref": "#/$defs/RelayLiveActivityFrame"
+        },
+        {
+          "$ref": "#/$defs/RelayControlFrameTurn"
+        },
+        {
+          "$ref": "#/$defs/RelayControlFrameTurnResult"
         }
       ]
     },
@@ -5704,6 +5781,63 @@
       "required": ["t"],
       "type": "object"
     },
+    "RelayControlFrameTurn": {
+      "additionalProperties": true,
+      "properties": {
+        "n": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "t": {
+          "const": "turn",
+          "type": "string"
+        }
+      },
+      "required": ["n", "t"],
+      "type": "object"
+    },
+    "RelayControlFrameTurnResult": {
+      "additionalProperties": true,
+      "properties": {
+        "credential": {
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string"
+        },
+        "n": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "status": {
+          "maxLength": 32,
+          "minLength": 1,
+          "type": "string"
+        },
+        "t": {
+          "const": "turn-result",
+          "type": "string"
+        },
+        "ttl": {
+          "type": "integer"
+        },
+        "urls": {
+          "items": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 8,
+          "type": "array"
+        },
+        "username": {
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": ["n", "status", "t"],
+      "type": "object"
+    },
     "RelayDaemonFrame": {
       "discriminator": {
         "mapping": {
@@ -5711,7 +5845,8 @@
           "hello": "#/$defs/RelayControlFrameHello",
           "liveactivity": "#/$defs/RelayLiveActivityFrame",
           "ping": "#/$defs/RelayControlFramePing",
-          "push": "#/$defs/RelayPushFrame"
+          "push": "#/$defs/RelayPushFrame",
+          "turn": "#/$defs/RelayControlFrameTurn"
         },
         "propertyName": "t"
       },
@@ -5730,6 +5865,9 @@
         },
         {
           "$ref": "#/$defs/RelayLiveActivityFrame"
+        },
+        {
+          "$ref": "#/$defs/RelayControlFrameTurn"
         }
       ]
     },
@@ -5877,7 +6015,8 @@
           "pong": "#/$defs/RelayControlFramePong",
           "push-result": "#/$defs/RelayPushResultFrame",
           "ready": "#/$defs/RelayControlFrameReady",
-          "replaced": "#/$defs/RelayControlFrameReplaced"
+          "replaced": "#/$defs/RelayControlFrameReplaced",
+          "turn-result": "#/$defs/RelayControlFrameTurnResult"
         },
         "propertyName": "t"
       },
@@ -5899,6 +6038,9 @@
         },
         {
           "$ref": "#/$defs/RelayPushResultFrame"
+        },
+        {
+          "$ref": "#/$defs/RelayControlFrameTurnResult"
         }
       ]
     },
@@ -9706,6 +9848,14 @@
         "$ref": "#/$defs/DesktopLeaseStopResult"
       }
     },
+    "session/desktop_live_ice": {
+      "params": {
+        "$ref": "#/$defs/DesktopLiveIceParams"
+      },
+      "result": {
+        "$ref": "#/$defs/DesktopLiveIceResult"
+      }
+    },
     "session/desktop_live_start": {
       "params": {
         "$ref": "#/$defs/DesktopLiveStartParams"
@@ -10104,5 +10254,5 @@
     }
   },
   "title": "tentacle wire protocol",
-  "x-protocol-version": 35
+  "x-protocol-version": 36
 }

@@ -14,6 +14,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strings"
+
+	"github.com/pion/webrtc/v4"
 )
 
 const (
@@ -130,6 +133,50 @@ func encodeAU(au accessUnit) []byte {
 type ctrlIn struct {
 	T   string `json:"t"`
 	SDP string `json:"sdp"`
+	// Ice is our relay's TURN grant, present only when there is one
+	// (docs/feat/live-lv4.md); absent = LV1's host-only peer.
+	Ice []iceIn `json:"ice"`
+}
+
+// iceIn is one ICE server as the helper forwards it.
+type iceIn struct {
+	URLs       []string `json:"urls"`
+	Username   string   `json:"username"`
+	Credential string   `json:"credential"`
+}
+
+// maxIceServers bounds both the servers and the URLs per server.
+const maxIceServers = 4
+
+// iceServersFrom keeps what the Mac's sidecar may use (OD4-6): `stun:` and
+// `turn:` URLs without `transport=tcp` (UDP only: the Mac is at home, and the
+// peer is UDP4-only), at most 4 URLs per server and 4 servers. Never a default.
+func iceServersFrom(in []iceIn) []webrtc.ICEServer {
+	var out []webrtc.ICEServer
+	for _, server := range in {
+		if len(out) == maxIceServers {
+			break
+		}
+		var urls []string
+		for _, url := range server.URLs {
+			if len(urls) == maxIceServers {
+				break
+			}
+			lower := strings.ToLower(url)
+			if !strings.HasPrefix(lower, "stun:") && !strings.HasPrefix(lower, "turn:") {
+				continue
+			}
+			if strings.Contains(lower, "transport=tcp") || strings.ContainsAny(url, " \t\r\n") {
+				continue
+			}
+			urls = append(urls, url)
+		}
+		if len(urls) == 0 {
+			continue
+		}
+		out = append(out, webrtc.ICEServer{URLs: urls, Username: server.Username, Credential: server.Credential})
+	}
+	return out
 }
 
 func parseCtrl(payload []byte) (ctrlIn, error) {

@@ -112,6 +112,16 @@ export const RELAY_LIMITS = {
    * approval, a downgraded one still lands and the next state supersedes it.
    */
   laPriority10PerHourPerToken: 20,
+  /** TURN credentials minted per minute, per registered relay id (docs/feat/live-lv4.md). */
+  turnMintsPerMinutePerId: 6,
+  /**
+   * TURN bytes one id may RESERVE per UTC day: each mint reserves the worst case
+   * its credential can move (`turnReservationBytes`), which coturn's `user-quota`,
+   * `max-bps` and `max-allocate-lifetime` make a ceiling, not a guess (OD4-4).
+   */
+  turnBytesPerDayPerId: 50_000_000_000,
+  /** Per-id TURN windows remembered (bounded, as the push ids are). */
+  maxTrackedTurnIds: 4_096,
 } as const;
 
 export type RelayLimits = { -readonly [K in keyof typeof RELAY_LIMITS]: number };
@@ -157,7 +167,36 @@ export interface RelayCoreOptions {
    * never send `push` to a relay that cannot deliver it.
    */
   readonly features?: readonly RelayFeature[];
+  /**
+   * The bytes ONE TURN mint reserves against its id's daily budget
+   * (`turnReservationBytes`, docs/feat/live-lv4.md). Only read when `"turn"`
+   * is in `features`; `0` reserves nothing.
+   */
+  readonly turnReservationBytes?: number;
 }
+
+/**
+ * What a daemon's `turn` frame is allowed to become. `ok` hands the mint to
+ * `server.ts` (which holds the secret); a refusal is a `turn-result` frame.
+ */
+export type TurnDecision =
+  | { readonly ok: true; readonly socket: string; readonly n: number; readonly id: string }
+  | {
+      readonly ok: false;
+      readonly status: "rejected" | "unavailable" | "throttled" | "budget";
+      readonly reason: string;
+      readonly effects: readonly RelayEffect[];
+    };
+
+/** One id's TURN windows: mints this minute, bytes reserved this UTC day. */
+interface TurnWindow {
+  readonly minute: Window;
+  /** The UTC day number (`floor(ms / day)`) `bytes` belongs to. */
+  day: number;
+  bytes: number;
+}
+
+const DAY_MS = 86_400_000;
 
 /** What `hello` concluded, plus the frames/ closes it requires. */
 export interface HelloDecision {
@@ -416,6 +455,9 @@ export class RelayCore {
    * resumes its minute instead of laundering it.
    */
   private readonly pushes = new Map<string, PushWindow>();
+  /** Per-id TURN windows, keyed by id (a reconnect must not launder them, as for push). */
+  private readonly turns = new Map<string, TurnWindow>();
+  private readonly turnReservation: number;
 
   constructor(options: RelayCoreOptions = {}) {
     this.now = options.now ?? (() => Date.now());
@@ -423,6 +465,7 @@ export class RelayCore {
       options.mintToken ?? (() => encodeBase64Url(crypto.getRandomValues(new Uint8Array(16))));
     this.limits = { ...RELAY_LIMITS, ...options.limits };
     this.features = options.features ?? [];
+    this.turnReservation = options.turnReservationBytes ?? 0;
   }
 
   /** Daemons registered right now. */
@@ -855,6 +898,65 @@ export class RelayCore {
     };
   }
 
+  /**
+   * A daemon's `turn` frame: may this id get a TURN credential now
+   * (docs/feat/live-lv4.md)? Keyed by the SELF-CERTIFYING id exactly as `push`
+   * is: only a registered socket may mint, and the relay authenticates nobody.
+   *
+   * Two windows: a per-minute mint rate, and a per-UTC-day BYTE budget charged
+   * with a worst-case reservation per mint (OD4-4). A refusal is a
+   * `turn-result`, never a close — except before `hello`, which is the same
+   * named close any pre-registration misuse gets (as `push`).
+   */
+  turn(input: { socket: string; n: number }): TurnDecision {
+    const at = this.now();
+    const id = this.idOfControl(input.socket);
+    const refuse = (
+      status: "rejected" | "unavailable" | "throttled" | "budget",
+      reason: string,
+      close = false,
+    ): TurnDecision => {
+      const result = this.turnResult(input.socket, { n: input.n, status });
+      return {
+        ok: false,
+        status,
+        reason,
+        effects: close ? [result, { kind: "close", target: input.socket, code: 1008 }] : [result],
+      };
+    };
+    if (id === undefined) {
+      return refuse("rejected", "unregistered", true);
+    }
+    if (!this.features.includes("turn")) {
+      // A correct daemon checks `features` first; a status keeps the link up.
+      return refuse("unavailable", "no-turn");
+    }
+    const window = this.turnWindow(id, at);
+    if (usedInWindow(window.minute, at) >= this.limits.turnMintsPerMinutePerId) {
+      return refuse("throttled", "capped");
+    }
+    const day = Math.floor(at / DAY_MS);
+    if (window.day !== day) {
+      window.day = day;
+      window.bytes = 0;
+    }
+    if (window.bytes + this.turnReservation > this.limits.turnBytesPerDayPerId) {
+      return refuse("budget", "day-bytes");
+    }
+    chargeWindow(window.minute, at);
+    window.bytes += this.turnReservation;
+    return { ok: true, socket: input.socket, n: input.n, id };
+  }
+
+  /** A refusal's `turn-result` frame (a grant's is built by `server.ts`, which holds the secret). */
+  turnResult(socket: string, input: { n: number; status: string }): RelayEffect {
+    return {
+      kind: "send",
+      target: socket,
+      frame: { t: "turn-result", n: input.n, status: input.status },
+    };
+  }
+
   /** The `push-result` frame for one request (`n` echoes the daemon's counter). */
   pushResult(
     socket: string,
@@ -1117,6 +1219,28 @@ export class RelayCore {
    * because the relay-wide per-token window still bounds what one device can be
    * sprayed with (and `registeredIds` already caps how many ids exist).
    */
+  private turnWindow(id: string, at: number): TurnWindow {
+    const existing = this.turns.get(id);
+    if (existing !== undefined) {
+      return existing;
+    }
+    const window: TurnWindow = {
+      minute: { count: 0, since: at },
+      day: Math.floor(at / DAY_MS),
+      bytes: 0,
+    };
+    this.turns.set(id, window);
+    if (this.turns.size > this.limits.maxTrackedTurnIds) {
+      // The oldest id starts fresh: a fairness reset, never a bypass of coturn's
+      // own per-credential ceilings (`user-quota`, `max-bps`).
+      const oldest = this.turns.keys().next();
+      if (!oldest.done) {
+        this.turns.delete(oldest.value);
+      }
+    }
+    return window;
+  }
+
   private pushWindow(id: string, at: number): PushWindow {
     const existing = this.pushes.get(id);
     if (existing !== undefined) {

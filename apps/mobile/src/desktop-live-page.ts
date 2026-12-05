@@ -10,6 +10,33 @@ import { DESKTOP_LIVE_SDP_MAX } from "@tentacle/protocol";
 
 /** How long the page waits for ICE gathering before it offers what it has. */
 export const LIVE_GATHER_MS = 2_000;
+/**
+ * The gather bound WITH our relay's servers (docs/feat/live-lv4.md): a srflx /
+ * relay candidate needs a round trip to the TURN host, so it is longer.
+ */
+export const LIVE_GATHER_TURN_MS = 4_000;
+
+/** One ICE server the page may use: only ever the ones our relay returned. */
+export interface LiveIceServer {
+  readonly urls: readonly string[];
+  readonly username?: string;
+  readonly credential?: string;
+}
+
+/**
+ * The page's config as an inline script: a JSON literal with `<`, `>`, `&` and
+ * the JS line separators escaped, so nothing in a credential can close the
+ * `<script>` or break out of the literal.
+ */
+export function liveConfigScript(iceServers: readonly LiveIceServer[]): string {
+  const json = JSON.stringify({ iceServers })
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/&/g, "\\u0026")
+    .replace(new RegExp(String.fromCharCode(0x2028), "g"), "\\u2028")
+    .replace(new RegExp(String.fromCharCode(0x2029), "g"), "\\u2029");
+  return `window.__liveConfig=${json};`;
+}
 
 export const LIVE_CSP =
   "default-src 'none'; script-src 'unsafe-inline'; media-src blob: mediastream:; style-src 'unsafe-inline'";
@@ -108,7 +135,12 @@ window.__live = {
 };
 try {
   var video = document.getElementById("v");
-  pc = new RTCPeerConnection({ iceServers: [] });
+  var cfg = window.__liveConfig;
+  var servers = cfg && Array.isArray(cfg.iceServers) ? cfg.iceServers : [];
+  // Only our relay's servers, never a default: none ⇒ LV1's host-only config.
+  pc = new RTCPeerConnection(
+    servers.length > 0 ? { iceServers: servers, iceTransportPolicy: "all" } : { iceServers: [] }
+  );
   var transceiver = pc.addTransceiver("video", { direction: "recvonly" });
   var codecs = RTCRtpReceiver.getCapabilities("video").codecs;
   var h264 = codecs.filter(function (c) { return /^video\\/h264$/i.test(c.mimeType); });
@@ -134,17 +166,17 @@ try {
       if (pc.iceGatheringState === "complete") offer();
     };
     pc.createOffer().then(function (o) { return pc.setLocalDescription(o); }).then(function () {
-      setTimeout(offer, ${LIVE_GATHER_MS});
+      setTimeout(offer, servers.length > 0 ? ${LIVE_GATHER_TURN_MS} : ${LIVE_GATHER_MS});
     }).catch(function () { fail("offer"); });
   }
 } catch (e) { fail("page"); }
 `;
 
 /** The inline receiver page (CSP, a muted autoplaying inline `<video>`, no other content). */
-export function liveReceiverHtml(): string {
+export function liveReceiverHtml(iceServers: readonly LiveIceServer[] = []): string {
   return `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="${LIVE_CSP}">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>html,body{margin:0;height:100%;background:#1c1c1e;overflow:hidden}video{width:100%;height:100%;object-fit:contain}</style>
-</head><body><video id="v" muted playsinline autoplay></video><script>${LIVE_PAGE_SCRIPT}</script></body></html>`;
+</head><body><video id="v" muted playsinline autoplay></video><script>${liveConfigScript(iceServers)}${LIVE_PAGE_SCRIPT}</script></body></html>`;
 }

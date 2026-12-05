@@ -148,4 +148,10 @@
 // than open each other's traffic as a placeholder. The APNs envelope is NOT part of
 // the break: its `v` stays 1 and its shape is unchanged, because the relay parses
 // that schema and closes a control socket on a frame it cannot parse.
-export const PROTOCOL_VERSION = 35 as const;
+// 36: live-lv4: new device-only method `session/desktop_live_ice` (the live view's ICE
+// servers, asked before the offer) and the relay control frames `turn` /
+// `turn-result` (feature `"turn"` in `ready.features`). Additive — an older daemon
+// answers `MethodNotFound`, and the relay frames are feature-gated — but recorded
+// per the task rule «any wire change → protocol.d note» (docs/feat/live-lv4.md
+// OD4-9).
+export const PROTOCOL_VERSION = 36 as const;
