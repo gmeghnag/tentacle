@@ -388,4 +388,21 @@ Swift `IceTests` 2/2. Red-on-main: every new test asserts an LV4 property absent
 
 ## Review
 
-*— (reviewer), (date)*
+*— claude-opus-5-5, 2026-12-05* (fresh context; SAME model as plan/review author, different from the DeepSeek executor — shared blind spots with the plan possible)
+
+**Verdict: REQUEST-CHANGES** (1 MEDIUM, no HIGH).
+
+**Gate:** `bun run test` 24809 pass / 16 skip / 0 fail (no skip added by the diff: grep of the diff for `skip|only` empty); `bun run lint` clean (3204 files); `bun run typecheck` clean. Touched files: 226 pass / 0 fail (14 files). Swift `IceTests` 2/2 pass. Go `ice_test.go` NOT run (the `go` command was not permitted in this session) — verify with `go -C native/media-sidecar test ./...`. Mobile e2e gate not run (the flag is OFF, no flow mounts the live page).
+
+**Findings**
+
+1. **MEDIUM — the daily budget allows 14 expands per Mac, home use included, and the 120 s reuse is effectively dead.**
+   `apps/relay/src/relay-core.ts:943-946` charges `(600+300)×1.25 MB/s×3 = 3.375 GB` per mint against 50 GB ⇒ the 15th mint of a UTC day is `budget` (probe `.tentacle/tmp/live-lv4/review-budget.ts`: `granted before refusal: 14`, `mint #15 refused: budget`). The phone asks on EVERY expand, on the home LAN too (`apps/mobile/src/desktop-lease-view.ts:404`), and `liveStop` drops the memo (`packages/tools/src/desktop.ts:813`) — collapse always sends a stop once the start was `done` (`desktop-lease-view.ts:371-373`) — so `DESKTOP_ICE_REUSE_MS` only helps an attempt that never started. Scenario: the owner expands/collapses ~15× at home in the morning (TURN carries nothing), then goes off-LAN ⇒ «No direct path · relay limit reached» until UTC midnight — the one live check fails for a bookkeeping reason. The plan never states the 14/day consequence. Fix (executor's choice, state it in the doc): keep the grant across `liveStop` for the same lease within the reuse/TTL window, and/or a default budget/reservation sized for realistic use (e.g. budget ≥ N expands/day stated explicitly), mirrored in `env.turn.sh`.
+
+**Premises checked (TRUE):** relay mint keyed by the registered control socket (`relay-core.ts` `idOfControl` → `rejected`+close); `requireDesktopDevice` gates `desktop_live_ice` (`connection.ts:714`); relay link and desktop toolset exist only in `startDaemon` (`serve.ts:733,1393`, pod/worker → `gone` via `hosted-session.ts:4980`); secret read once, only the HMAC leaves (`main.ts` `turnSetupOf`, `server.ts` `onTurn` logs an id prefix only); no ICE URL literal outside the relay's runtime list.
+
+**Mutations (each test FAILED, reverted, `git status` clean):** drop the registered check in `RelayCore.turn` → relay-core «never said hello» fails; drop `requireDesktopDevice` → desktop-live-rpc «token socket is refused» fails; drop the scheme filter in `turnOutcomeOf` → relay-link-turn «malformed URLs dropped» fails; drop both `<`/`>` escapes in `liveConfigScript` → page «`</script>` escaped» fails (dropping `<` alone does not, correctly: `</script>` cannot close the tag).
+
+**Attacks tried:** (a) `turn` on an accept leg / before hello → close 1008, no mint (holds). (b) credential leak to logs: no request/frame logging in `desktop-link.ts` or the Swift helper; relay logs `turn-minted <prefix>` only (holds). (c) unconfigured relay with `features:["turn"]` passed in → filtered out unless `turn` config (`server.ts:315-319`) (holds). (d) hostile relay URLs → filtered at daemon, tools, Swift bounds, Go filter, phone (holds). (e) privacy grep of the diff for IPs/user/host/key paths: only `127.0.0.1` in tests (holds). (f) budget arithmetic → finding 1.
+
+**Executor behaviour:** the diff matches the plan file-for-file; tests are red-first per Execution and non-vacuous on the four properties I mutated; no scope creep.
