@@ -1,14 +1,15 @@
 /**
  * Which ML-KEM backend the phone gives the E2E channel (docs/feat/pq-ios-cryptokit.md
- * O1/O2). Pure and React/Expo-free: `App.tsx` calls it ONCE per process with
- * `Platform.OS` / `Platform.Version` and the optional native module, and logs the
- * answer (`backend=… reason=…`).
+ * O1/O2, docs/feat/pq-ios-awslc.md). Pure and React/Expo-free: `App.tsx` calls it
+ * ONCE per process with `Platform.OS` / `Platform.Version` and the optional native
+ * module, and logs the answer (`backend=… reason=…`).
  *
- * CryptoKit only when BOTH agree: the OS says iOS ≥ 26 AND the module says
- * `cryptoKit === true` (its own `#available` check). Every other case is noble —
- * the current FIPS 203 backend, byte-identical on the wire — so a packaging bug
- * (module missing, inconsistent build) degrades to the working path, never to an
- * outage and never below ML-KEM (O2). P3 replaces the `<26` branch with aws-lc.
+ * In order: off iOS → noble; a version that does not parse → noble; no module →
+ * noble (`module-absent`: aws-lc is statically linked, so that is a broken build,
+ * and the e2e gate turns it red — O9); the Debug-only override → aws-lc; iOS ≥ 26
+ * with CryptoKit → CryptoKit; else aws-lc; else noble (`module-unavailable`).
+ * noble is FIPS 203 and byte-identical on the wire, so every fallback stays
+ * post-quantum; P4 removes it.
  *
  * This and the dev timing probe are the phone's only importers of the noble
  * adapter (`pq-noble-guard.test.ts`).
@@ -16,7 +17,7 @@
 import { nobleKem } from "@tentacle/transport/kem";
 import type { Random } from "@tentacle/transport/noise";
 import type { PqKem } from "@tentacle/transport/pq-native";
-import { type NativePq, cryptoKitKem } from "./pq-cryptokit.ts";
+import { type NativePq, awsLcKem, cryptoKitKem } from "./pq-cryptokit.ts";
 
 /** CryptoKit's ML-KEM / ML-DSA exist from iOS 26. */
 export const CRYPTOKIT_MIN_IOS = 26;
@@ -24,6 +25,8 @@ export const CRYPTOKIT_MIN_IOS = 26;
 export type PhoneKemReason =
   | "ios26"
   | "ios<26"
+  | "override"
+  | "cryptokit-unavailable"
   | "not-ios"
   | "module-absent"
   | "module-unavailable"
@@ -52,16 +55,24 @@ export function osMajor(version: string): number | undefined {
 }
 
 export function selectPhoneKem(input: PhoneKemInput): PhoneKemSelection {
-  const noble = (reason: PhoneKemReason): PhoneKemSelection => {
-    const kem = nobleKem(input.random);
-    return { kem, backend: kem.backend, reason };
-  };
+  const pick = (kem: PqKem, reason: PhoneKemReason): PhoneKemSelection => ({
+    kem,
+    backend: kem.backend,
+    reason,
+  });
+  const noble = (reason: PhoneKemReason) => pick(nobleKem(input.random), reason);
   if (input.os !== "ios") return noble("not-ios");
   const major = osMajor(input.osVersion);
   if (major === undefined) return noble("bad-version");
-  if (major < CRYPTOKIT_MIN_IOS) return noble("ios<26");
-  if (input.native === null || input.native === undefined) return noble("module-absent");
-  if (input.native.cryptoKit !== true) return noble("module-unavailable");
-  const kem = cryptoKitKem(input.native);
-  return { kem, backend: kem.backend, reason: "ios26" };
+  const native = input.native;
+  if (native === null || native === undefined) return noble("module-absent");
+  const awsLc = native.awsLc === true;
+  if (awsLc && native.backendOverride === "aws-lc") return pick(awsLcKem(native), "override");
+  if (major >= CRYPTOKIT_MIN_IOS && native.cryptoKit === true) {
+    return pick(cryptoKitKem(native), "ios26");
+  }
+  if (awsLc) {
+    return pick(awsLcKem(native), major < CRYPTOKIT_MIN_IOS ? "ios<26" : "cryptokit-unavailable");
+  }
+  return noble("module-unavailable");
 }

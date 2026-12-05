@@ -229,3 +229,16 @@ To regenerate: run `PqCoreTests/testCryptoKitCrossCheckFixture` with
 PqCoreTests/testCryptoKitCrossCheckFixture`), then `bunx biome check --write` the
 file. The random `ct`, `ss` and `sig` change; the seeds, `ek`, `pk`, `msg` and
 `ctx` must not.
+
+## aws-lc reads the same files (iOS 18–25)
+
+The iPhone's aws-lc backend (`AwsLcCore.swift`, docs/feat/pq-ios-awslc.md) runs
+the SAME ACVP tables and BOTH cross-check fixtures in
+`apps/mobile/native-tests/PushCoreTests/Tests/PushCoreTests/AwsLcCoreTests.swift`,
+through the loops it shares with CryptoKit (`PqVectorRunner.swift`), so the two
+backends cannot drift. aws-lc also imports the 2400-byte `dk`, so it runs what
+Bun and CryptoKit cannot: the 25 keyGen `dk` values and the 10 NIST
+`decapsulation` rows. The 10 `decapsulationKeyCheck` rows are NOT refused by
+aws-lc's stable raw import at the pin (FIPS 203 §7.3 is not exposed there); the
+test pins that, and production never imports a `dk`. Its seed route (64-byte
+`d ‖ z`) uses aws-lc's experimental deterministic keygen, in tests only.

@@ -35,7 +35,8 @@
     "desktop:test:win": "cargo test --manifest-path native/desktop-win/Cargo.toml",
     "release": "bun run scripts/release.ts",
     "windows:manifests": "bun run scripts/windows-manifests.ts",
-    "test:swift": "cd apps/mobile/native-tests/PushCoreTests && swift test"
+    "awslc:ios": "bun run scripts/awslc-ios.ts",
+    "test:swift": "bun run scripts/awslc-ios.ts && cd apps/mobile/native-tests/PushCoreTests && swift test"
   },
   "dependencies": {
     "react-devtools-core": "file:./stubs/react-devtools-core"

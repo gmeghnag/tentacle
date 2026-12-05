@@ -431,6 +431,109 @@ EVP_PKEY_decapsulate(dc, ss, &ss_len, ct, 1088);
 EVP_PKEY_encapsulate(ec, ct, &ct_len, ss, &ss_len);
 ```
 
+### Executor — as built
+
+*— claude-opus-5-5, 2026-12-05 (executor)*
+
+**Load-bearing check re-run, then the unverified seam (Files, STOP rule): both hold.**
+`bun run awslc:ios` built all three prefixed slices from the pinned archive (hash verified)
+with the shim merged in; the post-build `nm` checks passed (0 globals outside
+`_TENTACLE_AWSLC_` / `_tpq_`, both asm entry points defined) and the xcframework holds
+`ios-arm64`, `ios-arm64-simulator`, `macos-arm64` (4.1 MB each). SwiftPM accepted the
+static-library xcframework through the symlinked `binaryTarget` path
+(`native-tests/PushCoreTests/Vendor -> ../../modules/tentacle-pq/ios/vendor`) with its
+macOS slice: `swift build` → `Build complete!`. The fallback `.target` + `unsafeFlags` was
+not needed. The FIPS 203/204 byte-for-byte match is proven by `AwsLcCoreTests` (below).
+
+**Repro (capability missing, base `94274d25`):** `pq-select.test.ts` with the new table, run
+before the selector change: `13 fail` — e.g. `ios "18.3.1" + module both → aws-lc (ios<26)`
+got `noble`; `kem-backend-e2e.test.ts`: `iOS 18: aws-lc for ios<26 → ok` red on its assertion.
+
+Done, in dependency order:
+1. `packages/transport/src/pq-native.ts:50`: `"aws-lc"` in the backend union.
+2. `scripts/awslc-ios-core.ts` (pin, hash refusal, stamp, `nm` filter, notices rule) +
+   `scripts/awslc-ios.ts` (driver) + `scripts/test/awslc-ios.test.ts` (14 tests). New
+   `package.json` script `awslc:ios`; `test:swift` = `bun run scripts/awslc-ios.ts && cd … && swift test`.
+3. `.gitignore`: `apps/mobile/modules/tentacle-pq/ios/vendor/`.
+4. `modules/tentacle-pq/awslc/tpq_awslc.{c,h}`: stable EVP only, except
+   `tpq_mlkem768_from_seed` (experimental deterministic keygen, tests only, O4);
+   `ERR_clear_error()` on every exit; output lengths re-checked.
+5. `ios/PqCore/AwsLcCore.swift` (new), `PqChecks` in `PqCore.swift` (length, context and the
+   §7.2 `ek` check, used by both backends), `TentaclePqModule.swift` (constants `awsLc`,
+   `backendOverride`; leading `backend` on all six functions; `unknown backend` literal),
+   `TentaclePq.podspec`, `ios/THIRD-PARTY-NOTICES.txt` (header + LICENSE verbatim, 20 338 B,
+   written by `bun run awslc:ios --write-notices`; the build refuses on drift).
+6. `Package.swift`: `.binaryTarget(TentacleAwsLc)`, `PqCore` depends on it. Tests:
+   `PqVectorRunner.swift` (the shared loops + `PqBackend` per backend), `PqCoreTests.swift`
+   rewritten onto it, `AwsLcCoreTests.swift` (23 tests).
+7. `apps/mobile/src/pq-cryptokit.ts` → `nativeKem` / `nativeSigner(native, backend)`, with
+   one-line `cryptoKitKem` / `awsLcKem` / `cryptoKitSigner` / `awsLcSigner`. A handle carries
+   its backend; another backend's handle is `unknown decapsulation key` with no native call.
+   `pq-select.ts` per Design (new reasons `override`, `cryptokit-unavailable`).
+   `kem-timing.ts` `measurePq` + `pqTimingFields`; `kem-timing-expo.ts` `runPqProbe`;
+   `App.tsx` calls it only under `process.env.EXPO_PUBLIC_TENTACLE_PQ_PROBE === "1"`.
+8. `e2e/kem-backend.ts`: major < 26 expects `backend=aws-lc reason=ios<26`.
+9. `packages/transport/test/vectors/README.md`: the aws-lc section.
+10. `changelog.d/pq-ios-awslc.security.md`.
+
+**Drift from Implementation (and why):**
+- **Podspec: no `exclude_files`.** The first e2e build failed with
+  `Pods/TentaclePq: Unable to resolve module dependency: 'TentacleAwsLc'`: CocoaPods applies
+  `exclude_files = 'vendor/**'` to `vendored_frameworks` too (the generated Pods project had
+  only a file reference, no xcframework phase). Fixed by narrowing
+  `source_files = ['*.{h,m,swift}', 'PqCore/**/*.{h,m,swift}']`, which keeps the vendored
+  headers out the same way. Second build: green.
+- **NIST `decapsulationKeyCheck` rows: not exposed by aws-lc.** The stable raw `dk` import
+  accepts all 10 rows, the 5 `testPassed: false` ones too (measured). The plan said "where
+  the API exposes them"; it does not. `testKemDecapsulationKeyCheckIsNotExposedByTheStableImport`
+  pins the measured behaviour (so a future aws-lc that adds the check is noticed).
+  Production never imports a `dk`. The 25 keyGen `dk` values and the 10 decaps rows DO run.
+- **`e2e/preflight.ts` unchanged.** The aws-lc ensure step runs through `bun run test:swift`,
+  which `run.ts:536-548` already runs before any build (the parent only; shards skip it).
+  Only that comment and its failure message changed.
+- **Shared runner covers more than the vector loops** (table, one-shot, eviction, lengths,
+  concurrency, ML-DSA refusals) — the same API, so the same tests; no drift possible.
+- The build script runs as `bun run awslc:ios` (the podspec's message says
+  `bun scripts/awslc-ios.ts`, equivalent).
+
+**Tests (all green here):**
+- `swift test` (whole package): `Executed 60 tests, with 0 failures` — AwsLcCoreTests 23,
+  PqCoreTests 16, PushCoreTests 18, ClockCoreTests 3.
+- `bun test` on the touched/covering files (pq-select, pq-cryptokit, kem-timing,
+  kem-backend-e2e, awslc-ios, pairing-e2e, pq-noble-guard, app-config, noise-ikhfs,
+  pq-crosscheck, no-personal-details): `171 pass, 0 fail`. `tsc -p apps/mobile`: clean.
+  `biome check` on the 17 changed TS/JSON files: clean.
+- Red before green: selector and e2e line red on their assertions (Repro above). The
+  adapter's, `measurePq`'s and the build core's new tests were red on the missing exports
+  (new API), then each was mutation-checked (below).
+
+**Mutations (each reverted, suite re-run green):**
+
+| Mutation | Result |
+|---|---|
+| Shim drops the ctx (`set1_signature_context_string(…, 0)` in sign + verify) | RED: 10 failures (sigVer rows, both fixtures' ctx checks, sign-with-ctx, live CryptoKit ↔ aws-lc) |
+| Shim decaps returns the head of `ct` | RED: 19 failures (NIST decaps rows, Bun + CryptoKit fixtures, round trip, eviction, concurrency, live) |
+| Shim skips `ERR_clear_error` (all 10 sites) | no red, as expected (hygiene only) |
+| Selector: drop the override branch | RED: 2 (`override` rows) |
+| Adapter: drop the handle's backend check | RED: 2 (`another backend's handle is refused`, both backends) |
+| `App.tsx`: probe guard → `if (true)` | RED: 1 (O8 wiring test) |
+| Build core: skip the asm-symbol check | RED: 1 (`a missing assembly entry point is flagged`) |
+
+**Validation:**
+- iOS 26.5 simulator, Release, `scripts/e2e-gate.sh <udid> --only 01-shell`:
+  `KEM OK — expected "info link-status pq=kem backend=cryptokit reason=ios26"`,
+  `GATE PASS — 1 passed, 0 failed`. The built `.app` contains `THIRD-PARTY-NOTICES.txt`;
+  Release-iphonesimulator `.app` size 44 276 KB after.
+- e2e red-before-green does not apply: iOS 26 behaviour is unchanged by design, and the
+  `ios<26` path has no simulator here (no iOS 18.x runtime; not installed, per the plan).
+- **Not run (unverified):** (a) the Debug build with `SIMCTL_CHILD_TENTACLE_PQ_BACKEND=aws-lc`
+  (pairing + reconnect, line `backend=aws-lc reason=override`) — the gate script builds
+  Release only; verify with `expo run:ios` Debug + that env, then export the log. (b) Release
+  IPA size before (`main`) vs after — this executor may not check out `main`; measure both on
+  one machine. (c) the Release build log check that `backendOverride` is compiled out — it
+  is `#if DEBUG` in `AwsLcSupport.backendOverride`; check with `strings` on a Release binary
+  for `TENTACLE_PQ_BACKEND` (expected absent). (d) G0-AWS on the owner's iPhone (below).
+
 ## Review
 
 *— (empty)*

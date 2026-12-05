@@ -538,10 +538,12 @@ async function main(): Promise<number> {
   // the TypeScript side is pinned by (docs/feat/mobile-notifications.md N5,
   // decision 20). Run here, before any build: it takes seconds and it is the only
   // gate that exercises the extension's crypto (`swift test`, macOS only). A
-  // parallel run's CHILDREN skip it: the parent already ran it once.
+  // parallel run's CHILDREN skip it: the parent already ran it once. It also
+  // builds aws-lc for the phone first (`scripts/awslc-ios.ts`, a no-op when the
+  // stamp matches): the pod refuses to install without it (docs/feat/pq-ios-awslc.md).
   const swiftCode = args.shardOf === undefined ? await runSwiftTests() : 0;
   if (swiftCode !== 0) {
-    console.error("e2e:mobile: `bun run test:swift` failed (the NSE's PushCore suite)");
+    console.error("e2e:mobile: `bun run test:swift` failed (aws-lc build, PushCore/PqCore suites)");
     return 2;
   }
 

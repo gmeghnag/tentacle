@@ -47,7 +47,7 @@ export type KemKeyHandle = { readonly [KEM_KEY_HANDLE]: true };
 /** ML-KEM-768, FIPS 203. */
 export interface PqKem {
   /** Which implementation answered — for a log line, never for a decision. */
-  readonly backend: "bun-boringssl" | "noble" | "cryptokit";
+  readonly backend: "bun-boringssl" | "noble" | "cryptokit" | "aws-lc";
   /** A fresh ephemeral keypair, from the backend's own randomness. */
   kemKeygen(): Promise<{ readonly ek: Uint8Array; readonly dk: KemKeyHandle }>;
   kemEncaps(ek: Uint8Array): Promise<{ readonly ct: Uint8Array; readonly ss: Uint8Array }>;

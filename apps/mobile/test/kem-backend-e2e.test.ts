@@ -55,9 +55,17 @@ describe("kem backend e2e check", () => {
     expect(checkKemBackend("", 18).ok).toBe(false);
   });
 
-  test("iOS 18: noble for ios<26 → ok; CryptoKit there → fail", () => {
-    expect(checkKemBackend(logOf([{ backend: "noble", reason: "ios<26" }]), 18).ok).toBe(true);
+  test("iOS 18: aws-lc for ios<26 → ok; noble or CryptoKit there → fail (pq-ios-awslc)", () => {
+    expect(checkKemBackend(logOf([{ backend: "aws-lc", reason: "ios<26" }]), 18).ok).toBe(true);
+    expect(checkKemBackend(logOf([{ backend: "noble", reason: "ios<26" }]), 18).ok).toBe(false);
+    expect(checkKemBackend(logOf([{ backend: "noble", reason: "module-absent" }]), 18).ok).toBe(
+      false,
+    );
     expect(checkKemBackend(logOf([{ backend: "cryptokit", reason: "ios26" }]), 18).ok).toBe(false);
+  });
+
+  test("iOS 26: the Debug override line is not the Release gate's line → fail", () => {
+    expect(checkKemBackend(logOf([{ backend: "aws-lc", reason: "override" }]), 26).ok).toBe(false);
   });
 
   test("a flow that already failed stays failed", () => {
