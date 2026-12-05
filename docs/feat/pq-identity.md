@@ -565,3 +565,30 @@ the override and read the app log export.
 - (e) §7: no pod→laptop capability is added and `PermissionBroker` is not touched. The ML-DSA seed stays on the computer (`device-accept.ts`, `sign` closes over the seed). Holds.
 
 **Executor behaviour:** honest about being partial (an explicit "Not done" list), but the later commits did not update Execution, and the branch was handed to review with typecheck and tests red.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-05 (fresh context; reviewed `25dbcab9` round-1 fix + `969dad6c`)*
+
+**Verdict: APPROVE.** Every round-1 finding is closed.
+
+- **R1-1 (typecheck): closed.** `bun run typecheck` is green: all four `tsc` runs pass, `apps/mobile` included.
+- **R1-2 (P5b / mobile tests): closed.** `bun run test` = **24954 pass / 0 fail / 16 skip**. The skip count matches round 1, and the diff adds no new `.skip`/`skipIf`/`.todo`. P5b is present: `pq-select.ts` (`selectPhoneSigner`, `phoneSignerLookup`), `computer-store.ts` v2 (+ v1 → repair), `pairing-flow.ts`, `connection.ts` (`pqIdentityOf`), the rows and the copy.
+- **R1-3 (docs): closed.** `ARCHITECTURE.md` and `SECURITY.md` now state hybrid authentication and that every device re-pairs. The O9 proof is recorded: `protocol.json` is unchanged, so no `protocol.d/` note is needed.
+- **R1-4 (Execution): closed.** Round-1 fixes are recorded as-built.
+- **`969dad6c`:** `posix-only.test.ts` pins one more 0600 assert in `device-store.test.ts` (4 → 5) for `identity-pq.json`. Consistent with the new test; no regression.
+- **Lint:** clean (3213 files).
+
+**Mutations** (each restored from a scratch copy; `git status` clean afterwards):
+- M-A: `pairing-flow.ts:581` lets `unsupported-android` through → red ("Android / no module is refused BEFORE any dial").
+- M-B: `connection.ts:492` drops the `lost()` check → red ("signing key the phone can no longer use → RepairNeeded").
+
+**Attacks:**
+- (a) `pqIdentityOf` refuses a record that needs repair, or has a bad-length fingerprint/pk, before any dial. Holds.
+- (b) The stored record is written only after `pairDevice` succeeds (`store.add(..., pqKey)` after the exchange). Holds.
+- (c) The signer is chosen per stored `sigBackend`, so an aws-lc key keeps aws-lc after iOS 26. Holds.
+- (d) Privacy: the diff adds no IP, host or path. `"Gabriel's iPhone"` (`apps/mobile/test/computer-store.test.ts:162`) and `"Gabriel's Mac"` (`test/fixtures/push-render-v1.json`) are PRE-EXISTING on `main`; the branch only edits that line. Not a finding for this task; flagged to the orchestrator as a separate cleanup.
+
+**Not run:** the iOS simulator e2e gate (one build at a time on this Mac). The owner's live re-pair stays the acceptance check for the Secure Enclave path.
+
+**Executor behaviour:** addressed every finding with targeted tests that carry mutation notes, and updated Execution this time.
