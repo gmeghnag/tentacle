@@ -227,6 +227,21 @@ Gate: `bun run check` green (lint baseline clean).
 
 **Gate (partial, by instruction):** `bun test packages/tui` 3605 pass / 0 fail; `bunx biome check` on changed files clean. Full `bun run check` is left to the orchestrator's script.
 
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-12-05*
+
+**Finding 1 (MEDIUM, phone test red): FIXED.** Footer shape after a failed or denied step: it **threads under it** (`up: true`, the step `down: true`). The failed step is a plain solo step, not a group's slot, so the generic `tailJoins` rule applies (`tool-steps.ts:401`). No production change. In `apps/mobile/test/tool-steps.test.ts` the old loop now keeps only `ok`, with the same assertions, and a new test pins `error`/`denied`, both lone and after a run.
+
+- Red (before): `(fail) … on: the last row is a finished tool — the footer IS the slot, unthreaded` — `"up": false` expected, `true` received; `79 pass 1 fail`.
+- Green: `81 pass 0 fail`. `bunx biome check` on the file: clean.
+- M1 (drop `error`/`denied` from `solo`): `78 pass 3 fail`, including `on: the last row failed or was denied — …`. Reverted.
+- M2 (`tailJoins = false`): `79 pass 2 fail`, including the same new test. Reverted; `tool-steps.ts` has no diff.
+
+The earlier note that phone tests cannot run in this worktree no longer holds: they run now.
+
+**Flow 53 on the simulator** (edited in the exec, never run until now): `53-tool-group  PASS  105  1` / `GATE PASS — 1 passed, 0 failed, 0 known-bug, 0 quarantined (of 1; 105 s)`. This run only verifies the flow; it was not run on the base commit. Flow 29 and `_runrow-turn` were not run.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-05* (fresh context; same model as the planner, a different model from the executor)

@@ -155,12 +155,25 @@ describe("the live tail: the 'Thinking…' footer (Owner Q2)", () => {
   });
 
   test("on: the last row is a finished tool — the footer IS the slot, unthreaded", () => {
-    for (const status of ["ok", "error", "denied"] as const) {
-      const { tail, cells } = stepLayout([user("u"), tool("t1", status)], true);
-      // Two live rows is the bug this task fixes (mobile-tool-group-live D2): the
-      // open group draws nothing while it thinks, so the footer joins no thread.
-      expect(tail).toEqual({ thought: "", up: false });
-      expect(cells.get("t1")).toMatchObject({ thread: UP_DOWN(false, false) });
+    const { tail, cells } = stepLayout([user("u"), tool("t1", "ok")], true);
+    // Two live rows is the bug this task fixes (mobile-tool-group-live D2): the
+    // open group draws nothing while it thinks, so the footer joins no thread.
+    expect(tail).toEqual({ thought: "", up: false });
+    expect(cells.get("t1")).toMatchObject({ thread: UP_DOWN(false, false) });
+  });
+
+  test("on: the last row failed or was denied — drawn alone, the footer threads under it", () => {
+    for (const status of ["error", "denied"] as const) {
+      // Not a group (tui-group-step-preview): there is no slot for the footer to
+      // be, so it follows the step like any other node, alone or after a run.
+      const lone = stepLayout([user("u"), tool("t1", status)], true);
+      expect(lone.cells.get("t1")).toMatchObject({ kind: "step", thread: UP_DOWN(false, true) });
+      expect(lone.tail).toEqual({ thought: "", up: true });
+      // `groupedLayout`: the local `stepLayout` unwraps group cells.
+      const after = groupedLayout([user("u"), tool("t1"), tool("t2", status)], true);
+      expect(after.cells.get("t1")).toMatchObject({ kind: "group", phase: null });
+      expect(after.cells.get("t2")).toMatchObject({ kind: "step", thread: { down: true } });
+      expect(after.tail).toEqual({ thought: "", up: true });
     }
   });
 
