@@ -49,7 +49,9 @@ import {
   writeDaemonRecord,
   writePairingDecision,
 } from "@tentacle/daemon";
+import { encodeBase64Url } from "@tentacle/protocol";
 import { pairingSas } from "@tentacle/transport/noise";
+import { PQ_CLAIM, computerPqIdOf } from "../../daemon/test/support/pq.ts";
 import type { InterfaceEntry } from "../src/pair-addresses.ts";
 import {
   PAIR_POLL_MS,
@@ -330,7 +332,9 @@ describe("the payload", () => {
     recordServing(configDir);
     const run = await runPair({ configDir, ttlMs: 0 });
     expect(run.addresses).toEqual(["ws://203.0.113.8:4000/e2e"]);
-    expect(run.payload).toStartWith("tentacle://pair?v=2&k=");
+    expect(run.payload).toStartWith("tentacle://pair?v=3&k=");
+    // `q=` pins the fingerprint of the ML-DSA key this computer signs with.
+    expect(run.payload).toContain(`&q=${encodeBase64Url(await computerPqIdOf(configDir))}&`);
     // No --name: the identity is created with this machine's hostname.
     expect(run.payload).toContain(`n=${encodeURIComponent(hostname())}`);
     expect(payloadCode(run.payload)).toMatch(/^[0-9A-Z]{10}$/);
@@ -379,7 +383,14 @@ describe("the human's answer", () => {
     recordServing(configDir);
     const deviceKey = key32(21);
     const identity = loadOrCreateIdentity(configDir, { name: "gabriel-laptop" });
-    const expected = identity.ok ? pairingSas(identity.identity.publicKey, deviceKey) : "?";
+    const expected = identity.ok
+      ? pairingSas(
+          identity.identity.publicKey,
+          PQ_CLAIM.computerPqId,
+          deviceKey,
+          PQ_CLAIM.devicePqId,
+        )
+      : "?";
     const prompts: string[] = [];
     const out: string[] = [];
     const code = await pairCommand({
@@ -398,6 +409,7 @@ describe("the human's answer", () => {
         const sid = findPairing(configDir, { project: PROJECT_KEY, code: pairingCode })?.sid;
         if (sid === undefined) return;
         claimPairing(configDir, {
+          ...PQ_CLAIM,
           project: PROJECT_KEY,
           sid,
           deviceKey,
@@ -426,6 +438,7 @@ describe("the human's answer", () => {
         })?.sid;
         if (sid === undefined) throw new Error("no window to claim");
         const claimed = claimPairing(configDir, {
+          ...PQ_CLAIM,
           project: PROJECT_KEY,
           sid,
           deviceKey,
@@ -463,6 +476,7 @@ describe("the human's answer", () => {
         })?.sid;
         if (sid === undefined) throw new Error("no window to claim");
         claimPairing(configDir, {
+          ...PQ_CLAIM,
           project: PROJECT_KEY,
           sid,
           deviceKey: key32(9),
@@ -488,7 +502,13 @@ describe("the human's answer", () => {
           code: payloadCode(payload),
         })?.sid;
         if (sid === undefined) throw new Error("no window to claim");
-        claimPairing(configDir, { project: PROJECT_KEY, sid, deviceKey: key32(3), name: "phone" });
+        claimPairing(configDir, {
+          ...PQ_CLAIM,
+          project: PROJECT_KEY,
+          sid,
+          deviceKey: key32(3),
+          name: "phone",
+        });
       },
     });
     expect(run.code).toBe(1);
@@ -513,6 +533,7 @@ describe("the window's files", () => {
           })?.sid;
           if (sid === undefined) throw new Error("no window to claim");
           claimPairing(configDir, {
+            ...PQ_CLAIM,
             project: PROJECT_KEY,
             sid,
             deviceKey: key32(4),
@@ -573,7 +594,13 @@ describe("a 'yes' that cannot be recorded", () => {
           code: payloadCode(payload),
         })?.sid;
         if (sid === undefined) throw new Error("no window to claim");
-        claimPairing(configDir, { project: PROJECT_KEY, sid, deviceKey: key32(8), name: "phone" });
+        claimPairing(configDir, {
+          ...PQ_CLAIM,
+          project: PROJECT_KEY,
+          sid,
+          deviceKey: key32(8),
+          name: "phone",
+        });
       },
     });
     expect(run.code).toBe(1);
@@ -691,7 +718,13 @@ describe("a 'y' that arrives after the window closed (review round 1, finding 2)
           code: payloadCode(payload),
         })?.sid;
         if (sid === undefined) throw new Error("no window to claim");
-        claimPairing(configDir, { project: PROJECT_KEY, sid, deviceKey: key32(9), name: "late" });
+        claimPairing(configDir, {
+          ...PQ_CLAIM,
+          project: PROJECT_KEY,
+          sid,
+          deviceKey: key32(9),
+          name: "late",
+        });
       },
     });
     expect(run.code).toBe(1);
@@ -734,7 +767,13 @@ describe("a 'y' that arrives after the window closed (review round 1, finding 2)
           code: payloadCode(payload),
         })?.sid;
         if (sid === undefined) throw new Error("no window to claim");
-        claimPairing(configDir, { project: PROJECT_KEY, sid, deviceKey: key32(17), name: "late" });
+        claimPairing(configDir, {
+          ...PQ_CLAIM,
+          project: PROJECT_KEY,
+          sid,
+          deviceKey: key32(17),
+          name: "late",
+        });
       },
     });
     expect(run.code).toBe(1);
@@ -769,6 +808,7 @@ describe("a 'y' that arrives after the window closed (review round 1, finding 2)
           })?.sid;
           if (sid === undefined) return;
           claimed = claimPairing(configDir, {
+            ...PQ_CLAIM,
             project: PROJECT_KEY,
             sid,
             deviceKey: key32(6),
@@ -822,7 +862,13 @@ describe("the write ORDER (F3; review round 1, finding 3)", () => {
         })?.sid;
         if (sid === undefined) throw new Error("no window to claim");
         claimSid = sid;
-        claimPairing(configDir, { project: PROJECT_KEY, sid, deviceKey, name: "iPhone" });
+        claimPairing(configDir, {
+          ...PQ_CLAIM,
+          project: PROJECT_KEY,
+          sid,
+          deviceKey,
+          name: "iPhone",
+        });
       },
     });
     expect(run.code).toBe(0);
@@ -924,6 +970,7 @@ describe("the seams a host drives (docs/feat/remote-access-pair.md S1.1)", () =>
         })?.sid;
         if (sid === undefined) return;
         claimPairing(configDir, {
+          ...PQ_CLAIM,
           project: PROJECT_KEY,
           sid,
           deviceKey: key32(9),

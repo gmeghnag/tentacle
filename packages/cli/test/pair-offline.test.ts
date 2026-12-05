@@ -51,6 +51,7 @@ import { noiseInitiator, systemRandom } from "@tentacle/transport/noise";
 import { bunPq } from "@tentacle/transport/pq-bun";
 import { relayIdOf } from "@tentacle/transport/relay-id";
 import { startRelay } from "../../../apps/relay/src/server.ts";
+import { PQ_CLAIM, TEST_PQ } from "../../daemon/test/support/pq.ts";
 import type { InterfaceEntry } from "../src/pair-addresses.ts";
 import { PAIR_POLL_MS, WORKLOAD_REFUSAL, pairCommand } from "../src/pair.ts";
 import { readRelaySecret } from "../src/relay-secret.ts";
@@ -174,6 +175,7 @@ const claimFromPayload = (
   const session = findPairing(configDir, { code, project: PROJECT_KEY });
   if (session === undefined) throw new Error("no window to claim");
   const claimed = claimPairing(configDir, {
+    ...PQ_CLAIM,
     sid: session.sid,
     project: PROJECT_KEY,
     deviceKey,
@@ -245,7 +247,7 @@ describe("the offline happy path", () => {
       project: { key: PROJECT_KEY, cwd: resolve(PROJECT_DIR) },
     });
     try {
-      const verdict = authority.authorize(deviceKey);
+      const verdict = authority.authorize(deviceKey, PQ_CLAIM.devicePqId);
       expect(verdict === false ? false : verdict.kind).toBe("device");
       expect(verdict !== false && verdict.kind === "device" ? verdict.id : "").toBe(
         deviceIdOf(deviceKey),
@@ -523,15 +525,21 @@ async function dialRelay(url: string): Promise<{ channel: ByteCarrier; close(): 
 async function pairOverRelay(qr: string, deviceKey: Uint8Array): Promise<unknown> {
   const address = /[?&]a=([^&]*)/.exec(qr)?.[1];
   const key = /[?&]k=([^&]*)/.exec(qr)?.[1];
+  const pq = /[?&]q=([^&]*)/.exec(qr)?.[1];
   const code = /[?&]c=([A-Z0-9]{10})/.exec(qr)?.[1];
-  if (address === undefined || key === undefined || code === undefined) {
-    throw new Error("the QR is missing its address, key or code");
+  if (address === undefined || key === undefined || pq === undefined || code === undefined) {
+    throw new Error("the QR is missing its address, key, fingerprint or code");
   }
   const remoteStatic = decodeBase64Url(key);
-  if (remoteStatic === undefined) throw new Error("the QR's key does not decode");
+  const remotePqId = decodeBase64Url(pq);
+  if (remoteStatic === undefined || remotePqId === undefined) {
+    throw new Error("the QR's key or fingerprint does not decode");
+  }
   const raw = await dialRelay(decodeURIComponent(address));
   try {
     const secure = await noiseInitiator(raw.channel, {
+      ...TEST_PQ,
+      remotePqId,
       kem: bunPq,
       staticKey: deviceKey,
       remoteStatic,

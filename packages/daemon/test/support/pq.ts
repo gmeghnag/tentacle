@@ -10,6 +10,16 @@ import { type DeviceIdentity, readIdentity } from "../../src/device-store.ts";
 
 export { TEST_PQ, TEST_PQ_ID };
 
+/**
+ * The fingerprints a test spreads into `claimPairing` when it plays the daemon
+ * without a channel: the device's is `TEST_PQ_ID` (what it registers with); the
+ * computer's only feeds the claim's SAS.
+ */
+export const PQ_CLAIM = {
+  devicePqId: TEST_PQ_ID,
+  computerPqId: new Uint8Array(32).fill(0x70),
+} as const;
+
 /** The computer's ML-DSA-65 fingerprint for `configDir` (its identity must exist). */
 export async function computerPqIdOf(configDir: string): Promise<Uint8Array> {
   const identity = readIdentity(configDir);

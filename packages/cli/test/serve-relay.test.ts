@@ -44,6 +44,7 @@ import { publicKeyOf, systemRandom } from "@tentacle/transport/noise";
 import { bunPq } from "@tentacle/transport/pq-bun";
 import { relayIdOf } from "@tentacle/transport/relay-id";
 import { startRelay } from "../../../apps/relay/src/server.ts";
+import { TEST_PQ, TEST_PQ_ID, computerPqIdOf } from "../../daemon/test/support/pq.ts";
 import { relaySecretPath } from "../src/relay-secret.ts";
 import { relayChoice, relaySectionOf } from "../src/serve-relay.ts";
 import { type ServeOptions, daemonStoreDir, startDaemon } from "../src/serve.ts";
@@ -216,6 +217,7 @@ const projectOf = (where: Rig) => ({ key: projectKey(where.cwd), cwd: where.cwd 
 function pairPhone(where: Rig): void {
   const added = addDevice(where.configDir, {
     publicKey: publicKeyOf(new Uint8Array(32).fill(2)),
+    pqId: TEST_PQ_ID,
     name: "iPhone",
     now: 2_000,
     project: projectOf(where),
@@ -393,6 +395,7 @@ describe("serve: the relay is off when it is not wanted", () => {
     const relay = localRelay();
     const added = addDevice(where.configDir, {
       publicKey: publicKeyOf(new Uint8Array(32).fill(3)),
+      pqId: TEST_PQ_ID,
       name: "iPhone",
       project: { key: projectKey("/u/assistant"), cwd: "/u/assistant" },
     });
@@ -527,6 +530,7 @@ describe("serve: pairing from off the LAN reaches the relay (docs/fix/relay-pair
       if (claim === undefined) throw new Error("no claim");
       const added = addDevice(where.configDir, {
         publicKey: claim.publicKey,
+        pqId: claim.pqId,
         name: claim.name,
         now: Date.now(),
         project: projectOf(where),
@@ -537,13 +541,16 @@ describe("serve: pairing from off the LAN reaches the relay (docs/fix/relay-pair
     const result = await pairDevice({
       perProject: true,
       payload: {
-        v: 1,
+        v: 3,
         key: identity.identity.publicKey,
+        pqId: await computerPqIdOf(where.configDir),
         computer: identity.identity.name,
         code,
         addresses: [dead, dead2, relayAddress],
       },
       deviceKey,
+      identity: TEST_PQ.identity,
+      verify: TEST_PQ.verify,
       name: "iPhone",
       dial,
       random: systemRandom,

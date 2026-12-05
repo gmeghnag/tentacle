@@ -35,6 +35,7 @@ import { openPush } from "@tentacle/transport/push";
 import { type ApnsClient, createApnsClient } from "../../../apps/relay/src/apns-client.ts";
 import type { ApnsJwtSource } from "../../../apps/relay/src/apns.ts";
 import { startRelay } from "../../../apps/relay/src/server.ts";
+import { TEST_PQ_ID, devicePq } from "../../daemon/test/support/pq.ts";
 import { type ServeOptions, startDaemon } from "../src/serve.ts";
 import { sessionStoreDir } from "../src/session-dirs.ts";
 
@@ -181,6 +182,7 @@ async function serve(
 function pairPhone(configDir: string): string {
   const added = addDevice(configDir, {
     publicKey: publicKeyOf(DEVICE_KEY),
+    pqId: TEST_PQ_ID,
     name: "iPhone",
     now: 2_000,
   });
@@ -217,6 +219,7 @@ async function phone(url: string, configDir: string) {
     },
   };
   const secure = await noiseInitiator(channel, {
+    ...(await devicePq(identity.identity)),
     kem: bunPq,
     staticKey: DEVICE_KEY,
     remoteStatic: identity.identity.publicKey,
@@ -571,6 +574,7 @@ async function phoneDirect(url: string, configDir: string) {
     },
   };
   const secure = await noiseInitiator(channel, {
+    ...(await devicePq(identity.identity)),
     kem: bunPq,
     staticKey: DEVICE_KEY,
     remoteStatic: identity.identity.publicKey,

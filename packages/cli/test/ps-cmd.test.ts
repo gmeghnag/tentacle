@@ -562,6 +562,7 @@ describe("`ps` gathers the tty and the paired names (T7)", () => {
         id: "ab".repeat(16),
         computer: "workstation",
         computerKey: Buffer.alloc(32, 7).toString("base64url"),
+        computerPqId: Buffer.alloc(32, 8).toString("base64url"),
         deviceId: "0123456789abcdef",
         addresses: ["wss://relay.example/d/SERVE1/e2e"],
         keyStore: "file",
