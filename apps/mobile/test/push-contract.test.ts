@@ -40,6 +40,7 @@ function pairWith(identity: Identity, project: boolean) {
     {
       v: 1,
       key: identity.publicKey,
+      pqId: new Uint8Array(32).fill(9),
       computer: identity.name,
       code: "CODE",
       addresses: ["127.0.0.1:1"],

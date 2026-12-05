@@ -117,12 +117,12 @@ describe("an e2e version skew names the side to update (docs/feat/noise-binary-c
   const skew = (remote: number) =>
     new ChannelError("rejected", "secure channel: version mismatch", undefined, remote);
 
-  test("T-M1: remote 4 → update-app; remote 1 → update-computer; the reset streak is untouched", () => {
+  test("T-M1: remote 5 → update-app; remote 1 → update-computer; the reset streak is untouched", () => {
     const diagnoser = createLinkDiagnoser();
     expect(diagnoser.observe({ opened: true, error: unreachable() })).toBe("unreachable");
     expect(diagnoser.observe({ opened: true, error: unreachable() })).toBe("unreachable");
     // Skews in between say nothing about our key: they neither count nor reset the streak.
-    expect(diagnoser.observe({ opened: true, error: skew(4) })).toBe("update-app");
+    expect(diagnoser.observe({ opened: true, error: skew(5) })).toBe("update-app");
     expect(diagnoser.observe({ opened: true, error: skew(1) })).toBe("update-computer");
     expect(diagnoser.current()).toBe("update-computer");
     expect(diagnoser.observe({ opened: true, error: unreachable() })).toBe("maybe-reset");
@@ -131,7 +131,7 @@ describe("an e2e version skew names the side to update (docs/feat/noise-binary-c
   test("T-M1: skews do not COUNT toward the streak (a forged byte cannot hasten maybe-reset)", () => {
     const diagnoser = createLinkDiagnoser();
     expect(diagnoser.observe({ opened: true, error: unreachable() })).toBe("unreachable");
-    expect(diagnoser.observe({ opened: true, error: skew(4) })).toBe("update-app");
+    expect(diagnoser.observe({ opened: true, error: skew(5) })).toBe("update-app");
     expect(diagnoser.observe({ opened: true, error: skew(1) })).toBe("update-computer");
     // One real failure after one before it: 2 — still below the reset threshold.
     expect(diagnoser.observe({ opened: true, error: unreachable() })).toBe("unreachable");

@@ -462,6 +462,87 @@ DeviceIdentity | seed)`, `computerPqIdOf`).
 3. `ARCHITECTURE.md:49-53`, `SECURITY.md:53` (authentication hybrid; every device re-pairs).
 4. P5b (app), then the O9 proof (`protocol.json` drift → `protocol.d/` note only if it changed).
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-05 (fixes Review round 1: H1, H2, M3, M4)*
+
+**As-built of the earlier stages (M4).** `2aef2e6f` = P5a source (transport/protocol/daemon/client/cli)
++ the daemon tests listed above; `36a4922a` = the cli + client test migrations of "Not done" item 1
+(`blob-carriers`, `connect-*`, `devices-*`, `pair*`, `ps-*`, `serve-*`, client `pairing`). Item 1 is
+done. Item 2 was NOT done: added here (below). Items 3–4 are done here.
+
+**Red (base `4c96235f`):** `tsc -p apps/mobile` fails (`connection.ts:383`, `pairing-flow.ts:602`, 13
+test files); `bun test apps/mobile` = 6535 pass / 55 fail (pairing-flow, e2e-pairing, pairing-e2e,
+connection, link-diagnosis T-M1, deep-link, …): the app cannot pair with or dial a v4 daemon.
+
+**P5b, as built (H1/H2):**
+- `apps/mobile/src/pq-select.ts`: `selectPhoneSigner` (Android → `unsupported-android`; not iOS / bad
+  version / no module / neither backend → `update-app`; override → aws-lc; iOS ≥ 26 + CryptoKit →
+  `cryptokit`, `preferSecureEnclave: true`; else aws-lc), `sigBackendOf`, `nativeBackendOf`,
+  `phoneSignerLookup` (a stored key's OWN binding: aws-lc stays aws-lc on iOS 26), `SIGNER_REFUSAL_MESSAGES`.
+- `computer-store.ts`: `STORE_VERSION = 2`, `READABLE_STORE_VERSIONS = {1, 2}`; `computerPqId` +
+  `pqKey { pk, keyRef, keyStore, sigBackend }`; a record missing/malformed either → new entry state
+  `repair` (listed, never dialled); `add(computer, deviceKey, pqKey)` requires both and refuses a
+  malformed key before any write; `RepairNeeded` error. `computers.ts` passes the new `add` through.
+- `connection.ts`: `OpenComputerDeps.signers` (required); `pqIdentityOf` refuses BEFORE any socket
+  (`RepairNeeded` for a v1 record, `ComputerRecordError` with the signer copy for Android / no module /
+  a missing backend) and builds `remotePqId` / `identity` / `verify` from the record; a sign that
+  throws during the dial (SE key after a restore) → `RepairNeeded` instead of the race's error.
+- `pairing-flow.ts`: `RunPairingOptions.signer` (required); refusal → `unsupported-android` / `no-signer`
+  before any dial; a fresh key generated BEFORE the exchange, stored only by the success path's
+  `store.add`; `recordFor` writes `computerPqId` (the QR's `q`); `retireLegacy` also retires a `repair` record.
+- Rows: `probe-round.ts` never observes a non-`paired` entry; `computer-rows.ts` / `project-rows.ts` /
+  `computer-status.ts` gain state `repair` (word "Pair again", `pair-again` + Remove, no Try again; never
+  counted as an answered sibling; a `RepairNeeded` probe error wins over the diagnosis); copy in `pair-copy.ts`.
+- `App.tsx`: `PHONE_SIGNER` / `PHONE_SIGNERS` once per process beside `PHONE_KEM` (log line
+  `link-status pq=sig backend=… reason=…`), wired into `openComputer` and `runPairing`; a `repair` entry
+  is re-pairable (`existing`) and shown in the push list.
+- Tests: new support `apps/mobile/test/support/phone-pq.ts` (a `PhoneSigner` over `bunPq`); every test
+  above migrated (payload `pqId`, `signer`/`signers`, store `pqKey`, version pins E2E 4→5 / QR 3→4 in
+  `link-diagnosis` / `pairing-flow` / `deep-link`). New: store v1 → `repair`, malformed → `repair`,
+  v3 → `broken`, v2 round trip, re-pair replaces v1; signer table + refusals + binding lookup; pairing
+  refused before dial (dials 0, nothing stored), keygen before dial, keygen throw → `no-signer`; connect
+  v1 → `RepairNeeded` (WebSocket constructed 0 times), Android/no-module → refused (0), binding lookup,
+  SE-loss → `RepairNeeded` against a real daemon, wrong pinned fingerprint → rejected; rows `repair`.
+
+**Item 2 (M4):** `device-store.test.ts`: six processes race `loadOrCreateIdentity` → one ML-DSA seed,
+0600; O6 drop test (only this project's same-name no-`pqId` entry dropped; another project's, another
+name's and a v3 entry kept). `packages/cli/test/pair-qr-size.test.ts`: QR v3 (LAN + relay + `p=`) at
+ECC L = **59×59** (measured, pinned).
+
+**Docs (M3):** `ARCHITECTURE.md` §2 (E2E 4, hybrid authentication, re-pair), `SECURITY.md` (hybrid
+authentication, re-pair). **O9 proof:** `protocol/test/json-schema.test.ts` + `version.test.ts` 25/0,
+`git diff main -- packages/protocol/schema/protocol.json` empty → no `protocol.d/` note.
+
+**Mutations (each restored from a scratch copy, `cmp` verified):**
+- M7 store lists every readable item `paired` → 2 fail (v1 → repair, malformed → repair).
+- M8 `pqIdentityOf` skips the re-pair check → 1 fail (v1 record).
+- M9 `runPairing` skips the signer refusal → 1 fail (Android/no module before dial).
+- M10 `probeRound` observes every non-broken entry → 1 fail (repair never dialled).
+- M11 `openComputer` ignores `lost()` → 1 fail (SE-loss → RepairNeeded).
+- M12 `selectPhoneSigner` without the Android line → 3 fail.
+- M13 O6 drop without the project check → 1 fail.
+- M14 seed created with a plain atomic write instead of the exclusive link → the race test stays
+  GREEN: six processes do not hit the check-then-create window. That test is a convergence smoke
+  test, NOT proven non-vacuous (the X25519 file has the same shape and the same limit).
+
+**Drift:** (a) `pqKey` also stores `pk` (the native module has no pk-from-keyRef call); (b) the
+"Re-pair banner" is the row state `repair` with the existing `pair-again` action (opens the scanner),
+not a separate banner component; (c) SE-loss → `repair` is detected per dial (a failed sign), not
+persisted in the record; (d) the CryptoKit e2e test pairs with the `bunPq` test signer (the fake
+native module has no ML-DSA), so ML-DSA over the real bridge is covered only by the simulator gate.
+
+**Gate (narrow):** `tsc -p apps/mobile` clean; `bun test apps/mobile` 6625 pass / 0 fail; daemon
+`device-store` 51/0; cli `pair-qr-size` 1/0; protocol schema/version 25/0; biome on every changed file clean.
+
+**Simulator (iOS 26, Release):** `scripts/e2e-gate.sh <sim> --only 11-disconnect-mid-turn` (real
+`tentacle pair` → the app pairs over E2E v4 → daemon drop → reconnect) →
+`GATE PASS — 1 passed, 0 failed, 0 known-bug, 0 quarantined (of 1; 64 s)`. Red side: at base the app
+does not typecheck against a v4 daemon (`pairDevice`/`secureChannelFactory` without `identity`/`verify`),
+so no e2e run was made there. **Not done:** the `TENTACLE_PQ_BACKEND=aws-lc` Debug run, and the
+`keyStore` the simulator chose (the gate's saved logs have no `pq=sig` line). To check: run the gate with
+the override and read the app log export.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-05 (fresh context; same model as the planner, a different model, deepseek, executed)*

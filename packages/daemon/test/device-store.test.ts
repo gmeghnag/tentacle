@@ -144,6 +144,32 @@ describe("identity", () => {
     expectPosixMode(statSync(identityFile(configDir)).mode, 0o600);
   });
 
+  test("pq-identity O3: concurrent creators converge on ONE ML-DSA seed too (identity-pq.json, exclusive link)", async () => {
+    const configDir = scratch();
+    const script = `
+      import { loadOrCreateIdentity } from ${JSON.stringify(join(import.meta.dir, "../src/device-store.ts"))};
+      const r = loadOrCreateIdentity(${JSON.stringify(configDir)}, { name: "race" });
+      if (!r.ok) throw new Error(r.reason);
+      console.log(JSON.stringify([...r.identity.pqSeed]));
+    `;
+    const runs = Array.from({ length: 6 }, () =>
+      Bun.spawn(["bun", "-e", script], { stdout: "pipe", stderr: "pipe" }),
+    );
+    const outputs = await Promise.all(
+      runs.map(async (run) => ({
+        text: await new Response(run.stdout).text(),
+        code: await run.exited,
+      })),
+    );
+    const seeds = outputs.filter((o) => o.code === 0).map((o) => o.text.trim());
+    expect(seeds.length).toBe(6);
+    expect(new Set(seeds).size).toBe(1);
+    const read = readIdentity(configDir);
+    if (!read.ok) throw new Error(read.reason);
+    expect(JSON.stringify([...read.identity.pqSeed])).toBe(seeds[0] ?? "");
+    expectPosixMode(statSync(join(deviceDir(configDir), "identity-pq.json")).mode, 0o600);
+  });
+
   test("an unknown version is refused and the file is untouched", () => {
     // Mutation: accept any `v` → the identity loads and a daemon trusts a
     // record whose meaning it does not know.
@@ -955,6 +981,46 @@ describe("daemon records: the report names what it could not read (ps)", () => {
     expect(report.records).toEqual(
       readDaemonRecords(configDir, { alive: () => true, freshWithinMs: 30_000 }),
     );
+  });
+});
+
+describe("pq-identity O6: a re-pair drops the same project's dead same-name entries", () => {
+  test("only no-pqId entries of THIS project and THIS name are dropped; another project's and a v3 entry stay (mutation: drop the project check → red)", () => {
+    const configDir = scratch();
+    const other = { key: "proj-other0000000", cwd: "/u/other" };
+    const legacy = (fill: number, name: string, project = TEST_PROJECT) => ({
+      id: deviceIdOf(key(fill)),
+      name,
+      publicKey: key(fill),
+      pairedAt: 1,
+      project,
+    });
+    const written = writeRegistry(configDir, {
+      devices: [
+        legacy(3, "iPhone"),
+        legacy(4, "iPhone", other),
+        legacy(5, "iPad"),
+        { ...legacy(6, "iPhone (2)"), pqId: pq(6) },
+      ],
+    });
+    if (!written.ok) throw new Error(written.reason);
+    const added = addDevice(configDir, {
+      publicKey: key(7),
+      pqId: pq(7),
+      name: "iPhone",
+      now: 2,
+      project: TEST_PROJECT,
+    });
+    if (!added.ok) throw new Error(added.reason);
+    expect(added.dropped.map((d) => d.id)).toEqual([deviceIdOf(key(3))]);
+    const read = readRegistry(configDir);
+    const ids = read.ok ? read.registry.devices.map((d) => d.id) : [];
+    expect(ids).toEqual([
+      deviceIdOf(key(4)),
+      deviceIdOf(key(5)),
+      deviceIdOf(key(6)),
+      deviceIdOf(key(7)),
+    ]);
   });
 });
 

@@ -24,6 +24,7 @@ import {
   rewritePushDirectory,
 } from "../src/push-directory-expo.ts";
 import { ensurePushPsk } from "../src/push-psk.ts";
+import { TEST_COMPUTER_PQ_ID, TEST_PQ_KEY } from "./support/phone-pq.ts";
 
 const NOW = 1_800_000_000_000;
 const computerSk = new Uint8Array(32).fill(7);
@@ -162,10 +163,18 @@ describe("the directory's peers joined with the stored records", () => {
       const project = { cwd, label: cwd };
       await store.add(
         {
-          ...{ id, computerId: "c1", project, name: "mac", computerKey },
+          ...{
+            id,
+            computerId: "c1",
+            project,
+            name: "mac",
+            computerKey,
+            computerPqId: TEST_COMPUTER_PQ_ID,
+          },
           ...{ addresses: [], deviceName: "phone", pairedAt: NOW },
         },
         "device-key",
+        TEST_PQ_KEY,
       );
     }
     const directory = directoryStore(keychain, 1);

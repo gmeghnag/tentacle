@@ -153,7 +153,7 @@ import { PHOTO_SETTINGS } from "./src/photo-settings-expo.ts";
 import type { PhotoSettings } from "./src/photo-settings-store.ts";
 import { photosRoot, pickFromLibrary, takePhoto } from "./src/photo-source.ts";
 import { TENTACLE_PQ } from "./src/pq-native-expo.ts";
-import { selectPhoneKem } from "./src/pq-select.ts";
+import { phoneSignerLookup, selectPhoneKem, selectPhoneSigner } from "./src/pq-select.ts";
 import { trackLink } from "./src/probe-link.ts";
 import {
   type SectionInputs,
@@ -422,6 +422,24 @@ APP_LOG.log("info", "link-status", {
   pq: "kem",
   backend: PHONE_KEM.backend,
   reason: PHONE_KEM.reason,
+});
+/**
+ * The phone's ML-DSA-65 signer, chosen ONCE per process beside `PHONE_KEM`
+ * (docs/feat/pq-identity.md O8): a new pairing's key uses `PHONE_SIGNER`; a dial
+ * signs with the RECORD's own binding through `PHONE_SIGNERS`. Android and a
+ * build without the module refuse before any dial (no fallback).
+ */
+const PHONE_SIGNER_INPUT = {
+  os: Platform.OS,
+  osVersion: String(Platform.Version),
+  native: TENTACLE_PQ,
+};
+const PHONE_SIGNER = selectPhoneSigner(PHONE_SIGNER_INPUT);
+const PHONE_SIGNERS = phoneSignerLookup(PHONE_SIGNER_INPUT);
+APP_LOG.log("info", "link-status", {
+  pq: "sig",
+  backend: PHONE_SIGNER.ok ? PHONE_SIGNER.backend : "none",
+  reason: PHONE_SIGNER.reason,
 });
 // G0-AWS (docs/feat/pq-ios-awslc.md O8): Expo inlines the EXPO_PUBLIC_ variable
 // at bundle time, so a normal Release bundle has this call compiled out.
@@ -832,6 +850,7 @@ const LINKS = createLinkRegistry<ComputerLink>({
       WebSocket: WebSocket as never,
       random: phoneRandom,
       kem: PHONE_KEM.kem,
+      signers: PHONE_SIGNERS,
       diagnosis: diagnoserFor(id),
       log: APP_LOG,
       onAnswered: (address) => KEYCHAIN_STORE.setLastAddress(id, address),
@@ -978,6 +997,8 @@ function recordsOf(entries: readonly ComputerEntry[]): readonly ProjectRecordLik
             ? {}
             : { computerId: entry.computer.computerId }),
           ...(entry.computer.project === undefined ? {} : { project: entry.computer.project }),
+          // Paired before post-quantum sign-in (pq-identity O8): a "Re-pair" row, never dialled.
+          ...(entry.state === "repair" ? { repair: true } : {}),
         },
   );
 }
@@ -1162,6 +1183,7 @@ function PairRoute({
       dial: phoneDial,
       random: phoneRandom,
       kem: PHONE_KEM.kem,
+      signer: PHONE_SIGNER,
       dispatch,
       signal: controller.signal,
     }).then((outcome) => {
@@ -1248,7 +1270,7 @@ async function findExisting(
       // Per project (docs/feat/mobile-projects.md §6): a code for project P is a
       // re-pair only of P's record — another project of the same Mac is a NEW one.
       if (
-        entry.state === "paired" &&
+        entry.state !== "broken" &&
         entry.computer.computerKey === computerKey &&
         (project === undefined || entry.computer.project?.label === project)
       ) {
@@ -3634,7 +3656,7 @@ function AppShell({ theme }: { readonly theme: Theme }): JSX.Element {
   const pairedComputers = useMemo(
     () =>
       (computers ?? []).map((entry) =>
-        entry.state === "paired"
+        entry.state !== "broken"
           ? { id: entry.id, name: entry.computer.name }
           : { id: entry.id, name: entry.name },
       ),

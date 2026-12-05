@@ -18,6 +18,12 @@ import { createLinkDiagnoser } from "../src/link-diagnosis.ts";
 import { observeOne } from "../src/observe-record.ts";
 import { trackLink } from "../src/probe-link.ts";
 import type { RNWebSocketCtor } from "../src/rn-websocket.ts";
+import {
+  TEST_PHONE_PQ_ID,
+  TEST_PQ_KEY,
+  TEST_SIGNERS,
+  computerPqIdFor,
+} from "./support/phone-pq.ts";
 
 // Loaded by a computed path: the mobile project's tsc must not follow the CLI.
 const PACKAGES = "../../../packages/";
@@ -114,6 +120,7 @@ describe("one stopped project among three, app back from the background", () => 
       cleanups.push(() => handle.stop().catch(() => {}));
       const added = addDevice(configDir, {
         publicKey: publicKeyOf(keyOf(n)),
+        pqId: TEST_PHONE_PQ_ID,
         name: "iPhone",
         now: 2000,
         project: { key: projectKey(cwd), cwd },
@@ -123,11 +130,12 @@ describe("one stopped project among three, app back from the background", () => 
       }
     }
     const identity = readIdentity(configDir) as unknown as {
-      identity?: { publicKey: string | Uint8Array };
+      identity?: { publicKey: string | Uint8Array; pqSeed: Uint8Array };
       publicKey?: string | Uint8Array;
     };
     const pub = identity.identity?.publicKey ?? identity.publicKey ?? "";
     const computerKey = typeof pub === "string" ? pub : encodeBase64Url(pub);
+    const computerPqId = await computerPqIdFor(identity.identity?.pqSeed ?? new Uint8Array(32));
     await until(() => relay.core.registeredCount >= 3);
     for (const n of names) {
       const address = daemons.get(n)?.relay?.address;
@@ -141,6 +149,8 @@ describe("one stopped project among three, app back from the background", () => 
         project: { label: n, cwd: join(root, n) },
         computerKey,
         deviceKey: encodeBase64Url(keyOf(n)),
+        computerPqId,
+        pqKey: TEST_PQ_KEY,
         deviceName: "Mac",
         pairedAt: 1,
         addresses: [address],
@@ -154,6 +164,7 @@ describe("one stopped project among three, app back from the background", () => 
         WebSocket: PhoneWebSocket,
         random: systemRandom,
         kem: nobleKem(systemRandom),
+        signers: TEST_SIGNERS,
         diagnosis: diagnosers.get(id) ?? createLinkDiagnoser(),
       });
       trackLink(link);

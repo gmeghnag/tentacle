@@ -30,15 +30,18 @@ import {
   reduce,
   runPairing,
 } from "../src/pairing-flow.ts";
+import { TEST_SIGNER_SELECTION, fakePhoneSigner, signerSelection } from "./support/phone-pq.ts";
 
 const CODE = "K7M2QX9AB3";
 const KEY = new Uint8Array(32).fill(7);
+const PQ_ID = new Uint8Array(32).fill(9);
 const ADDRESS = "ws://127.0.0.1:4001/e2e";
 
 const payloadText = (over: { v?: number; address?: string } = {}): string => {
   const line = formatPairingPayload({
     v: PAIRING_PAYLOAD_VERSION,
     key: KEY,
+    pqId: PQ_ID,
     computer: "MacBook",
     code: CODE,
     addresses: [over.address ?? ADDRESS],
@@ -65,7 +68,7 @@ function watchStore(fail = false): {
   return {
     added,
     store: {
-      async add(computer: PairedComputer, key: string) {
+      async add(computer: PairedComputer, key: string, _pqKey: unknown) {
         if (fail) {
           throw new Error("keychain write failed");
         }
@@ -106,7 +109,14 @@ describe("the pairing reducer", () => {
     // The runner was never entered: nothing to dial with, no store, no dispatch.
     const watch = watchStore();
     const ran = await runPairing({
-      payload: { v: 1, key: KEY, computer: "MacBook", code: CODE, addresses: [ADDRESS] },
+      payload: {
+        v: 1,
+        key: KEY,
+        pqId: PQ_ID,
+        computer: "MacBook",
+        code: CODE,
+        addresses: [ADDRESS],
+      },
       deviceName: "iPhone",
       store: watch.store,
       dial: () => {
@@ -115,6 +125,7 @@ describe("the pairing reducer", () => {
       },
       random: (n) => new Uint8Array(n),
       kem: nobleKem((n) => new Uint8Array(n)),
+      signer: TEST_SIGNER_SELECTION,
       dispatch: () => {},
     });
     // (The runner itself is only reachable from `confirm`; this asserts the
@@ -124,9 +135,15 @@ describe("the pairing reducer", () => {
   });
 
   test("a payload from another version is payload-version, not invalid-payload", () => {
-    const state = reduce(reduce(initialState(), { type: "text", text: payloadText({ v: 3 }) }), {
-      type: "submit",
-    });
+    const state = reduce(
+      reduce(initialState(), {
+        type: "text",
+        text: payloadText({ v: PAIRING_PAYLOAD_VERSION + 1 }),
+      }),
+      {
+        type: "submit",
+      },
+    );
     expect(state.name).toBe("intake");
     expect(state.name === "intake" ? state.failure?.reason : undefined).toBe("payload-version");
     expect(state.name === "intake" ? state.failure?.retry : undefined).toBe("no");
@@ -262,17 +279,128 @@ describe("runPairing", () => {
     const watch = watchStore();
     const dispatched: string[] = [];
     const outcome = await runPairing({
-      payload: { v: 1, key: KEY, computer: "MacBook", code: CODE, addresses: [ADDRESS] },
+      payload: {
+        v: 1,
+        key: KEY,
+        pqId: PQ_ID,
+        computer: "MacBook",
+        code: CODE,
+        addresses: [ADDRESS],
+      },
       deviceName: "iPhone",
       store: watch.store,
       dial: () => noDial,
       random: (n) => new Uint8Array(n).fill(3),
       kem: nobleKem((n) => new Uint8Array(n).fill(3)),
+      signer: TEST_SIGNER_SELECTION,
       dispatch: (action) => dispatched.push(action.type),
     });
     expect(outcome.ok).toBe(false);
     expect(watch.added).toEqual([]);
     expect(dispatched).toEqual(["failed"]);
+  });
+
+  test("pq-identity O8: Android / no module is refused BEFORE any dial, no key generated (mutation: drop the check → red)", async () => {
+    for (const [reason, shown] of [
+      ["unsupported-android", "unsupported-android"],
+      ["update-app", "no-signer"],
+    ] as const) {
+      const watch = watchStore();
+      const failures: string[] = [];
+      let dials = 0;
+      const outcome = await runPairing({
+        payload: {
+          v: 3,
+          key: KEY,
+          pqId: PQ_ID,
+          computer: "MacBook",
+          code: CODE,
+          addresses: [ADDRESS],
+        },
+        deviceName: "iPhone",
+        store: watch.store,
+        dial: () => {
+          dials += 1;
+          return noDial;
+        },
+        random: (n) => new Uint8Array(n).fill(3),
+        kem: nobleKem((n) => new Uint8Array(n).fill(3)),
+        signer: { ok: false, reason },
+        dispatch: (action) => {
+          if (action.type === "failed") failures.push(action.failure.reason as string);
+        },
+      });
+      expect(outcome.ok).toBe(false);
+      expect(dials).toBe(0);
+      expect(watch.added).toEqual([]);
+      expect(failures).toEqual([shown]);
+      expect(failureFor(shown).message).toContain(
+        reason === "unsupported-android" ? "Android" : "Update the app",
+      );
+    }
+  });
+
+  test("pq-identity O8: a fresh signing key per pairing, generated BEFORE the dial; a failed pairing stores nothing", async () => {
+    const signer = fakePhoneSigner();
+    const order: string[] = [];
+    const watch = watchStore();
+    const outcome = await runPairing({
+      payload: {
+        v: 3,
+        key: KEY,
+        pqId: PQ_ID,
+        computer: "MacBook",
+        code: CODE,
+        addresses: [ADDRESS],
+      },
+      deviceName: "iPhone",
+      store: watch.store,
+      dial: () => {
+        order.push(`dial after ${signer.calls.generate} keygen`);
+        return noDial;
+      },
+      random: (n) => new Uint8Array(n).fill(3),
+      kem: nobleKem((n) => new Uint8Array(n).fill(3)),
+      signer: signerSelection(signer),
+      dispatch: () => {},
+    });
+    expect(outcome.ok).toBe(false);
+    expect(order[0]).toBe("dial after 1 keygen");
+    // The key generated for the failed attempt is dropped with it.
+    expect(watch.added).toEqual([]);
+  });
+
+  test("pq-identity O8: a signer whose keygen throws fails `no-signer`, nothing dialled", async () => {
+    const signer = {
+      ...fakePhoneSigner(),
+      generate: async () => Promise.reject(new Error("boom")),
+    };
+    let dials = 0;
+    const failures: string[] = [];
+    await runPairing({
+      payload: {
+        v: 3,
+        key: KEY,
+        pqId: PQ_ID,
+        computer: "MacBook",
+        code: CODE,
+        addresses: [ADDRESS],
+      },
+      deviceName: "iPhone",
+      store: watchStore().store,
+      dial: () => {
+        dials += 1;
+        return noDial;
+      },
+      random: (n) => new Uint8Array(n).fill(3),
+      kem: nobleKem((n) => new Uint8Array(n).fill(3)),
+      signer: signerSelection(signer),
+      dispatch: (action) => {
+        if (action.type === "failed") failures.push(action.failure.reason as string);
+      },
+    });
+    expect(dials).toBe(0);
+    expect(failures).toEqual(["no-signer"]);
   });
 
   test("Cancel closes the channel in flight, so pairDevice rejects (mutation: cancel only flips UI → red)", async () => {
@@ -307,13 +435,21 @@ describe("runPairing", () => {
     const controller = new AbortController();
     const dispatched: string[] = [];
     const outcome = await runPairing({
-      payload: { v: 1, key: KEY, computer: "MacBook", code: CODE, addresses: [ADDRESS] },
+      payload: {
+        v: 1,
+        key: KEY,
+        pqId: PQ_ID,
+        computer: "MacBook",
+        code: CODE,
+        addresses: [ADDRESS],
+      },
       deviceName: "iPhone",
       store: watchStore().store,
       // A live channel; the abort lands while the handshake waits on it.
       dial: () => async () => channel,
       random: (n) => new Uint8Array(n).fill(3),
       kem: nobleKem((n) => new Uint8Array(n).fill(3)),
+      signer: TEST_SIGNER_SELECTION,
       dispatch: (action) => dispatched.push(action.type),
       signal: controller.signal,
     });
@@ -374,6 +510,7 @@ describe("runPairing: Cancel closes every channel the race opened", () => {
         payload: {
           v: 1,
           key: KEY,
+          pqId: PQ_ID,
           computer: "MacBook",
           code: CODE,
           addresses: [ADDRESS, "ws://127.0.0.1:4002/e2e"],
@@ -383,6 +520,7 @@ describe("runPairing: Cancel closes every channel the race opened", () => {
         dial,
         random: (n) => new Uint8Array(n).fill(3),
         kem: nobleKem((n) => new Uint8Array(n).fill(3)),
+        signer: TEST_SIGNER_SELECTION,
         dispatch: (action) => dispatched.push(action.type),
         signal: controller.signal,
       }),
@@ -415,12 +553,20 @@ describe("runPairing: Cancel closes every channel the race opened", () => {
     const controller = new AbortController();
     controller.abort();
     await runPairing({
-      payload: { v: 1, key: KEY, computer: "MacBook", code: CODE, addresses: [ADDRESS] },
+      payload: {
+        v: 1,
+        key: KEY,
+        pqId: PQ_ID,
+        computer: "MacBook",
+        code: CODE,
+        addresses: [ADDRESS],
+      },
       deviceName: "iPhone",
       store: watchStore().store,
       dial: () => async () => channel,
       random: (n) => new Uint8Array(n).fill(3),
       kem: nobleKem((n) => new Uint8Array(n).fill(3)),
+      signer: TEST_SIGNER_SELECTION,
       dispatch: () => {},
       signal: controller.signal,
     });
@@ -436,17 +582,25 @@ describe("the pairing-success hook (docs/feat/mobile-push.md P9, decision 10)", 
     const watch = watchStore();
     const order: string[] = [];
     const outcome = await runPairing({
-      payload: { v: 1, key: KEY, computer: "MacBook", code: CODE, addresses: [ADDRESS] },
+      payload: {
+        v: 1,
+        key: KEY,
+        pqId: PQ_ID,
+        computer: "MacBook",
+        code: CODE,
+        addresses: [ADDRESS],
+      },
       deviceName: "iPhone",
       store: {
-        async add(computer, key) {
+        async add(computer, key, pqKey) {
           order.push(`store:${computer.id}`);
-          return watch.store.add(computer, key);
+          return watch.store.add(computer, key, pqKey);
         },
       },
       dial: () => noDial,
       random: (n) => new Uint8Array(n).fill(3),
       kem: nobleKem((n) => new Uint8Array(n).fill(3)),
+      signer: TEST_SIGNER_SELECTION,
       dispatch: (action) => order.push(action.type),
       onPaired: (computerId) => order.push(`paired:${computerId}`),
     });

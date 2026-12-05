@@ -30,7 +30,7 @@ export interface ComputerSource {
   /** One computer WITH its device key — the dial path, and nothing else. */
   get(id: string): Promise<StoredComputer | undefined>;
   /** Add or replace a computer (a re-pair keeps the id: Owner Q7). */
-  add(computer: PairedComputer, deviceKey: string): Promise<void>;
+  add: ComputerStore["add"];
   /** Forget it on THIS phone (Owner Q5: local only; the computer keeps its entry). */
   remove(id: string): Promise<void>;
   /** Name a legacy record's project (docs/feat/mobile-projects.md §3, after a dial). */
@@ -44,7 +44,7 @@ export function computerSource(store: ComputerStore): ComputerSource {
   return {
     list: () => store.list(),
     get: (id) => store.get(id),
-    add: (computer, deviceKey) => store.add(computer, deviceKey),
+    add: (computer, deviceKey, pqKey) => store.add(computer, deviceKey, pqKey),
     remove: (id) => store.remove(id),
     setProject: (id, project) => store.setProject(id, project),
     setAddresses: (id, addresses) => store.setAddresses(id, addresses),

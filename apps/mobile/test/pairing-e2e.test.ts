@@ -65,6 +65,12 @@ import { cryptoKitKem } from "../src/pq-cryptokit.ts";
 import type { RNWebSocketCtor } from "../src/rn-websocket.ts";
 import { rnWebSocketCtor } from "../src/rn-websocket.ts";
 import { fakeNativePq } from "./fake-native-pq.ts";
+import {
+  TEST_COMPUTER_PQ_ID,
+  TEST_PQ_KEY,
+  TEST_SIGNERS,
+  TEST_SIGNER_SELECTION,
+} from "./support/phone-pq.ts";
 
 /**
  * The serve's project (docs/feat/mobile-projects.md §2): the key `pair` derives
@@ -333,6 +339,7 @@ async function pairThroughFlow(options: {
     dial: phoneDial,
     random: systemRandom,
     kem: options.kem ?? nobleKem(systemRandom),
+    signer: TEST_SIGNER_SELECTION,
     signal: options.signal,
     dispatch: (action) => {
       state = reduce(state, action);
@@ -423,6 +430,7 @@ describe("pairing over /e2e, as the phone does it", () => {
       WebSocket: PhoneWebSocket,
       random: systemRandom,
       kem: nobleKem(systemRandom),
+      signers: TEST_SIGNERS,
     });
     const page = await link.client.sessionList({ limit: 5 });
     // The phone sees the LAPTOP's session: a paired device has a token client's
@@ -468,6 +476,7 @@ describe("pairing over /e2e, as the phone does it", () => {
       WebSocket: PhoneWebSocket,
       random: systemRandom,
       kem: cryptoKitKem(native),
+      signers: TEST_SIGNERS,
     });
     expect(Array.isArray((await link.client.sessionList({ limit: 5 })).sessions)).toBe(true);
     expect(link.diagnosis.current()).toBe("ok");
@@ -532,6 +541,7 @@ describe("pairing over /e2e, as the phone does it", () => {
       dial: phoneDial,
       random: systemRandom,
       kem: nobleKem(systemRandom),
+      signer: TEST_SIGNER_SELECTION,
       dispatch: (action) => {
         actions.push(action.type);
         current = reduce(current, action);
@@ -562,6 +572,7 @@ describe("pairing over /e2e, as the phone does it", () => {
     const legacy = {
       name: "Old",
       computerKey: "k",
+      computerPqId: TEST_COMPUTER_PQ_ID,
       addresses: [url],
       deviceName: "MacBook",
       pairedAt: 1,
@@ -571,8 +582,9 @@ describe("pairing over /e2e, as the phone does it", () => {
     await store.add(
       { id: computerId, ...legacy, project: { ...TEST_PROJECT, label: "proj" } },
       "a",
+      TEST_PQ_KEY,
     );
-    await store.add({ id: "other-computer", ...legacy }, "b");
+    await store.add({ id: "other-computer", ...legacy }, "b", TEST_PQ_KEY);
     const pairing = await startPair({ dir, address: url });
     const { ok } = await pairThroughFlow({ state: reviewed(pairing.text), store });
     expect(ok).toBe(true);
@@ -601,12 +613,14 @@ describe("pairing over /e2e, as the phone does it", () => {
         id: computerId,
         name: "Old",
         computerKey: "k",
+        computerPqId: TEST_COMPUTER_PQ_ID,
         addresses: [url],
         deviceName: "MacBook",
         pairedAt: 1,
         project: { key: projectKey(otherCwd), cwd: otherCwd, label: "q" },
       },
       "a",
+      TEST_PQ_KEY,
     );
     const pairing = await startPair({ dir, address: url });
     const { ok } = await pairThroughFlow({ state: reviewed(pairing.text), store });
@@ -740,6 +754,7 @@ describe("pairing over /e2e, as the phone does it", () => {
       WebSocket: PhoneWebSocket,
       random: systemRandom,
       kem: nobleKem(systemRandom),
+      signers: TEST_SIGNERS,
     });
     const statuses: string[] = [];
     link.onStatus((status) => statuses.push(status.state));
@@ -810,6 +825,7 @@ describe("pairing over /e2e, as the phone does it", () => {
         WebSocket: PhoneWebSocket,
         random: systemRandom,
         kem: nobleKem(systemRandom),
+        signers: TEST_SIGNERS,
         diagnosis,
       }).catch((error: unknown) => error);
       expect(caught).toBeInstanceOf(ChannelError);
@@ -869,6 +885,7 @@ describe("pairing over /e2e, as the phone does it", () => {
           WebSocket: PhoneWebSocket,
           random: systemRandom,
           kem: nobleKem(systemRandom),
+          signers: TEST_SIGNERS,
           diagnosis: diagnoserFor(key),
         });
         return {

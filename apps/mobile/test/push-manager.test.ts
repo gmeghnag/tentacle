@@ -24,6 +24,7 @@ import { assemblePushFacts, pushPskItem } from "../src/push-psk.ts";
 import * as registration from "../src/push-registration.ts";
 import type { PushFacts, PushPermission } from "../src/push-registration.ts";
 import type { PushToggleStore } from "../src/push-toggle-store.ts";
+import { TEST_COMPUTER_PQ_ID, TEST_PQ_KEY } from "./support/phone-pq.ts";
 
 const TOKEN = "a".repeat(64);
 const KEY = "k".repeat(43);
@@ -1020,8 +1021,10 @@ describe("R2-1: the debt survives the REAL Keychain store, end to end", () => {
         addresses: ["ws://127.0.0.1:4000/e2e"],
         deviceName: "iPhone",
         pairedAt: 1,
+        computerPqId: TEST_COMPUTER_PQ_ID,
       },
       "d".repeat(43),
+      TEST_PQ_KEY,
     );
     return made;
   };
