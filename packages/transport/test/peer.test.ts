@@ -10,6 +10,182 @@ const INIT_RESULT = {
   agentCapabilities: { tools: true, permissions: true },
 };
 
+/** Poll the asserted condition; throw on timeout (never a fixed sleep). */
+async function until(condition: () => boolean, ms = 2000): Promise<void> {
+  const deadline = Date.now() + ms;
+  while (!condition()) {
+    if (Date.now() > deadline) {
+      throw new Error("condition not met in time");
+    }
+    await new Promise((r) => setTimeout(r, 1));
+  }
+}
+
+/**
+ * A guarded peer driven by raw frames. `sent` records what the peer SENDS: the
+ * in-memory pair drops a frame still in flight when its sender closes (a real
+ * stream has already written it).
+ */
+function rawPeer(opts: ConstructorParameters<typeof RpcPeer>[1] = {}) {
+  const [ca, raw] = createChannelPair();
+  const sent: string[] = [];
+  const errors: string[] = [];
+  const seen = { requests: 0, notifications: 0, closed: 0 };
+  const channel: DuplexChannel = {
+    ...ca,
+    send: (data) => {
+      sent.push(data);
+      ca.send(data);
+    },
+  };
+  const peer = new RpcPeer(channel, {
+    onRequest: async () => {
+      seen.requests++;
+      return INIT_RESULT;
+    },
+    onNotification: () => {
+      seen.notifications++;
+    },
+    onError: (e) => errors.push(e.message),
+    onClose: () => {
+      seen.closed++;
+    },
+    ...opts,
+  });
+  const reply = async () => {
+    await until(() => sent.length > 0);
+    return JSON.parse(sent[0] ?? "{}");
+  };
+  return { peer, raw, sent, errors, seen, reply };
+}
+
+const zeros = (n: number) => `[${"0,".repeat(n - 1)}0]`;
+const modelStream = (messages: string) =>
+  `{"jsonrpc":"2.0","id":1,"method":"model/stream","params":{"sessionId":"s","request":{"messages":${messages}}}}`;
+/** The documented count rule, for texts with no brackets/commas inside strings. */
+const countedValues = (text: string) => 1 + (text.match(/[[{,]/g)?.length ?? 0);
+const initFrame = (pad: string) =>
+  `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"streaming":true},"pad":${pad}}}`;
+const TOO_COMPLEX = {
+  jsonrpc: "2.0",
+  id: null,
+  error: { code: JsonRpcErrorCode.InvalidRequest, message: "frame too complex" },
+};
+
+describe("RpcPeer inbound shape caps", () => {
+  test("an over-cap request is refused before parsing, and the peer closes", async () => {
+    const t = rawPeer({ maxInboundValues: 1000 });
+    // Truncated tail: invalid JSON, so only a PRE-parse check can name the cap.
+    t.raw.send(modelStream(zeros(1001)).slice(0, -2));
+    expect(await t.reply()).toEqual(TOO_COMPLEX);
+    expect(t.sent).toHaveLength(1);
+    expect(t.seen.requests).toBe(0);
+    expect(t.errors).toHaveLength(1);
+    expect(t.errors[0]).toMatch(/^inbound frame over the 1000 values cap \(at unit \d+\)/);
+    expect(t.peer.isClosed).toBe(true);
+    expect(t.seen.closed).toBe(1);
+  });
+
+  test("the cap is on by default (no options)", async () => {
+    const t = rawPeer();
+    t.raw.send(modelStream(zeros(1_000_001)));
+    expect(await t.reply()).toEqual(TOO_COMPLEX);
+    expect(t.peer.isClosed).toBe(true);
+    expect(t.seen.requests).toBe(0);
+  });
+
+  test("boundary: exactly the value cap is dispatched, one more is refused", async () => {
+    const base = countedValues(initFrame(zeros(1)));
+    const atCap = initFrame(zeros(1000 - base + 1));
+    const overCap = initFrame(zeros(1000 - base + 2));
+    expect(countedValues(atCap)).toBe(1000);
+    expect(countedValues(overCap)).toBe(1001);
+
+    const ok = rawPeer({ maxInboundValues: 1000 });
+    ok.raw.send(atCap);
+    expect(await ok.reply()).toMatchObject({ id: 1, result: INIT_RESULT });
+    expect(ok.seen.requests).toBe(1);
+    expect(ok.peer.isClosed).toBe(false);
+
+    const over = rawPeer({ maxInboundValues: 1000 });
+    over.raw.send(overCap);
+    expect(await over.reply()).toEqual(TOO_COMPLEX);
+    expect(over.seen.requests).toBe(0);
+  });
+
+  test("an over-cap response rejects the pending request (no hang)", async () => {
+    const t = rawPeer({ maxInboundValues: 1000 });
+    let failure: string | undefined;
+    t.peer.request("session/list", {}).then(
+      () => {
+        failure = "resolved";
+      },
+      (error: Error) => {
+        failure = error.message;
+      },
+    );
+    t.raw.send(`{"jsonrpc":"2.0","id":"1","result":{"pad":${zeros(1001)}}}`);
+    await until(() => failure !== undefined);
+    expect(failure).toBe("connection closed");
+    expect(t.peer.isClosed).toBe(true);
+  });
+
+  test("depth: nesting at the cap passes, one deeper is refused", async () => {
+    // Root object + params = 2 levels; `pad` adds the rest.
+    const nested = (k: number) => `${"[".repeat(k)}${"]".repeat(k)}`;
+    const ok = rawPeer({ maxInboundDepth: 8 });
+    ok.raw.send(initFrame(nested(6)));
+    expect(await ok.reply()).toMatchObject({ id: 1, result: INIT_RESULT });
+    expect(ok.peer.isClosed).toBe(false);
+
+    const over = rawPeer({ maxInboundDepth: 8 });
+    over.raw.send(initFrame(nested(7)));
+    expect(await over.reply()).toEqual(TOO_COMPLEX);
+    expect(over.errors[0]).toMatch(/^inbound frame over the 8 depth cap/);
+    expect(over.peer.isClosed).toBe(true);
+    expect(over.seen.requests).toBe(0);
+  });
+
+  test("an over-cap notification is never dispatched and closes the link", async () => {
+    const t = rawPeer({ maxInboundValues: 1000 });
+    t.raw.send(
+      `{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"s","pad":${zeros(1001)}}}`,
+    );
+    await until(() => t.peer.isClosed);
+    expect(t.seen.notifications).toBe(0);
+    expect(t.seen.closed).toBe(1);
+  });
+
+  test("an over-cap frame aborts the inbound handlers in flight", async () => {
+    let signal: AbortSignal | undefined;
+    const t = rawPeer({
+      maxInboundValues: 1000,
+      onRequest: (_method, _params, context) => {
+        signal = context?.signal;
+        return new Promise(() => {});
+      },
+    });
+    t.raw.send(initFrame("[]"));
+    await until(() => signal !== undefined);
+    expect(signal?.aborted).toBe(false);
+    t.raw.send(modelStream(zeros(1001)));
+    await until(() => signal?.aborted === true);
+    expect(t.peer.isClosed).toBe(true);
+  });
+
+  test("empty, blank and unterminated-escape frames stay a ParseError, link open", async () => {
+    for (const text of ["", "   ", '{"a":"\\']) {
+      const t = rawPeer({ maxInboundValues: 1000 });
+      t.raw.send(text);
+      expect(await t.reply()).toMatchObject({
+        id: null,
+        error: { code: JsonRpcErrorCode.ParseError },
+      });
+      expect(t.peer.isClosed).toBe(false);
+    }
+  });
+});
+
 describe("RpcPeer", () => {
   test("correlates a request with its validated response", async () => {
     const [ca, cb] = createChannelPair();
