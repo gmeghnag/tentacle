@@ -89,7 +89,7 @@ guard must run on the frame text, before `JSON.parse`.
 | relay `parseFrame` (`apps/relay/src/server.ts:978-987`) | 96 KiB text (`protocol/src/relay.ts:101`, Bun `maxPayloadLength` `server.ts:202`), every collection `.max(≤16)` (`relay.ts:214,270,465`) | **no change**: ≤ ~48 k values per frame → ≤ ~26 MiB / ~5 ms (12× the measured ratio), and a malformed frame closes the socket (`server.ts:977` doc, `:666,889` paths), so each attempt costs the attacker a reconnect |
 | apps-host tunnel JSON (`protocol/src/apps-tunnel.ts:119-128`) | payload ≤ 32 KiB checked BEFORE parse (`apps-tunnel.ts:191,206` with `maxPayload` `:131-148`) | **no change**: ≤ ~16 k values → ≤ ~9 MiB |
 | MCP server responses (`mcp/src/http-transport.ts:137-145`, `mcp/src/transport.ts:72-80`) | — | **not this CVE**: `JSON.parse` only, no zod over responses (zod in `mcp/` is only `tool-adapter.ts:77`, the tool-input record) |
-| A2A | — | n/a: no A2A code (`rg -i a2a packages/*/src` → none) |
+| A2A / MCP server HTTP routes (`daemon/src/a2a/http.ts`, `daemon/src/mcp/http.ts`) — *row corrected at execution; it said no A2A code exists* | authenticated caller, body ≤ 1 MiB before `JSON.parse` (`daemon/src/external/route.ts:36`, `readBoundedBody`) | **no change**: ≤ ~524 k values per body |
 
 ## Implementation
 
@@ -270,7 +270,58 @@ the before/after in Execution (expected: reply `"frame too complex"`, ms and RSS
 
 ## Execution
 
-*— <model-id>, <YYYY-MM-DD>*
+*— claude-sonnet-5-5, 2026-12-05*
+
+**Load-bearing check: holds.** `peer.ts` as cited: the constructor hands each frame to
+`receive`, which is synchronous up to `JSON.parse` and the envelope parse;
+`handleRequest`/`handleNotification` run `safeParse` before their first `await`;
+`handleResponse` is synchronous.
+
+**Repro before** (`amp.ts 1000000`): `ms 206, peakHeapGrowthMiB 203, rssGrowthMiB 530`,
+reply `-32602 invalid params for model/stream`.
+
+**As built** (plan order): `transport/src/json-shape.ts` (new), one export in `index.ts`,
+two options + the guard in `peer.ts`, `test/json-shape.test.ts` (new), cases in
+`test/peer.test.ts`, `changelog.d/zod-untrusted-caps.security.md`. No schema or protocol
+change. `depth` in an `ok` verdict is the deepest nesting seen (the plan left it open).
+
+**Drift:**
+- `createChannelPair` **drops** a frame still in flight when its sender closes, so the
+  planned "one reply" cannot be observed at the raw end. The tests record what the guarded
+  peer *sends*. No production change: the pod transport (`streamChannel`) writes the reply
+  before `close()`. For the same reason the original `amp.ts` would wait forever after the
+  fix; `amp-after.ts` (same dir) records the laptop's `send` instead.
+- The Context table's A2A row was wrong (A2A exists, behind a 1 MiB body cap); row
+  corrected, decision unchanged (no change needed).
+- `createChannelPair` also carries production in-process links (`cli/src/oneshot-session.ts:73`,
+  `daemon/src/external/session-driver.ts:49`); they get the default cap too (decision 2).
+  Over the cap there, the peer closes and pending requests reject, but the null-id reply
+  is dropped.
+- Added beyond the Tests list, for the listed failure modes: over-cap notification,
+  in-flight handler aborted, empty/blank/lone-`\` frames, and pure cap-boundary and
+  unterminated-string cases.
+
+**Red** (old `peer.ts`): 33 pass, 7 fail, all on assertions or the polled condition —
+tests 1, 2, 3, 5 (`toEqual` on the reply), test 4 (`Expected: "connection closed"
+Received: "invalid result for session/list"`), notification and in-flight abort
+(`condition not met in time`). The ParseError case passes on both (no-regression guard).
+`json-shape.test.ts` is new code, so it has no red run.
+
+**Green:** `peer.test.ts` + `json-shape.test.ts` 49 pass, 0 fail; `packages/transport/test/`
+378 pass, 0 fail; `biome check packages/transport` clean.
+
+**Mutations** (each reverted):
+- delete `this.close()` → 34 pass, 6 fail (tests 1, 2, 4, depth, notification, abort);
+- `JSON.parse` before the scan → 39 pass, 1 fail (test 1, reply `-32700`).
+
+**After** (`amp-after.ts 1000000`): `ms 5, peakHeapGrowthMiB 0, rssGrowthMiB 4, closed true`,
+reply `-32600 frame too complex`.
+
+**Throughput** (`bench.ts`, 20.7 MiB conversation frame, best of 7): scan 18.6 ms
+(1118 MiB/s) vs `JSON.parse` 17.9 ms (1159 MiB/s) — same order; the scan roughly doubles
+the pre-zod cost of a large string-heavy frame.
+
+**Not run here:** `bun run check` (the orchestrator's script runs the gate).
 
 ## Review
 

@@ -24,6 +24,7 @@ import {
 } from "@tentacle/protocol";
 import type { DuplexChannel } from "./channel.ts";
 import { RpcError } from "./errors.ts";
+import { MAX_INBOUND_JSON_DEPTH, MAX_INBOUND_JSON_VALUES, scanJsonShape } from "./json-shape.ts";
 
 /** Context handed to an inbound request handler (additive: existing
  *  `(method, params)` handlers are unaffected). */
@@ -70,6 +71,14 @@ export interface RpcPeerOptions {
    * (an auth-gated DoS surface on the daemon). Unset means no cap.
    */
   readonly maxFrameBytes?: number;
+  /**
+   * A pod is not trusted; on by default. An inbound frame with more values than
+   * this (counted on the text, before `JSON.parse`) is refused and the peer is
+   * closed. Default `MAX_INBOUND_JSON_VALUES`.
+   */
+  readonly maxInboundValues?: number;
+  /** As `maxInboundValues`, for nesting. Default `MAX_INBOUND_JSON_DEPTH`. */
+  readonly maxInboundDepth?: number;
   /** Non-fatal errors (bad frames, handler throws) are reported here. */
   readonly onError?: (error: Error) => void;
   /**
@@ -285,6 +294,22 @@ export class RpcPeer {
       this.reportError(
         new Error(`inbound frame of ${data.length} units over the ${max} cap: dropped`),
       );
+      return;
+    }
+    const shape = scanJsonShape(data, {
+      maxValues: this.opts.maxInboundValues ?? MAX_INBOUND_JSON_VALUES,
+      maxDepth: this.opts.maxInboundDepth ?? MAX_INBOUND_JSON_DEPTH,
+    });
+    if (!shape.ok) {
+      // Never parsed, so its id is unknown: close rather than leave a request
+      // whose answer this was pending forever.
+      this.sendErrorResponse(null, JsonRpcErrorCode.InvalidRequest, "frame too complex");
+      this.reportError(
+        new Error(
+          `inbound frame over the ${shape.limit} ${shape.reason} cap (at unit ${shape.offset}): connection closed`,
+        ),
+      );
+      this.close();
       return;
     }
     let raw: unknown;
