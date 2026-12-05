@@ -282,7 +282,8 @@ const PINNED_MODE_ASSERTS: readonly [string, number][] = [
   ["packages/cli/test/shared-auto-accept.test.ts", 2],
   ["packages/cli/test/tui-presence.test.ts", 2],
   ["packages/daemon/test/apps-key.test.ts", 2],
-  ["packages/daemon/test/device-store.test.ts", 4],
+  // +1: the PQ identity file (identity-pq.json) is 0600 too (pq-identity).
+  ["packages/daemon/test/device-store.test.ts", 5],
   ["packages/daemon/test/live-store.test.ts", 1],
   ["packages/daemon/test/push-store.test.ts", 1],
 ];
