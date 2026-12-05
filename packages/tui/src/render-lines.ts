@@ -20,6 +20,7 @@ import {
   noticeHeadline,
   readTarget,
   scheduleSubtitle,
+  servedReadRange,
   shellExitCode,
   shellRowParts,
   stripReadHead,
@@ -729,7 +730,7 @@ function bullet(tool: ToolItem): string {
 }
 
 /** A friendly action label + primary target for a tool call. */
-export function toolTitle(tool: ToolItem): { label: string; subtitle: string } {
+export function toolTitle(tool: ToolItem): { label: string; subtitle: string; suffix?: string } {
   let args: Record<string, unknown> = {};
   try {
     const parsed: unknown = JSON.parse(tool.args);
@@ -742,7 +743,14 @@ export function toolTitle(tool: ToolItem): { label: string; subtitle: string } {
   const str = (key: string): string | undefined =>
     typeof args[key] === "string" ? (args[key] as string) : undefined;
 
-  return { label: toolLabel(tool.name), subtitle: toolSubtitle(tool, args, str) };
+  const label = toolLabel(tool.name);
+  // A ranged read names the file and lines the tool SERVED; the range is its own
+  // part, so a narrow header cuts the path, never it (docs/feat/tui-read-range.md).
+  const range = servedReadRange({ ...tool, output: tool.resultText });
+  if (range) {
+    return { label, subtitle: range.path, suffix: ` · ${range.label}` };
+  }
+  return { label, subtitle: toolSubtitle(tool, args, str) };
 }
 
 /** The primary target shown after a tool's label. */
@@ -1078,7 +1086,7 @@ function toolLines(tool: ToolItem, opts: RenderOptions): string[] {
     return [queuedToolRow(tool, cols)];
   }
   const elapsed = tool.durationMs !== undefined ? ` ${formatDurationMs(tool.durationMs)}` : "";
-  const { label, subtitle } = toolTitle(tool);
+  const { label, subtitle, suffix = "" } = toolTitle(tool);
   // Collapsed: the subtitle is cut to whatever the header has ROOM for on one
   // row at this terminal width (bullet + label + elapsed accounted for), not to
   // a fixed 72. Expanded (this call clicked, or Ctrl+O): the header drops the
@@ -1086,7 +1094,14 @@ function toolLines(tool: ToolItem, opts: RenderOptions): string[] {
   const head = `${bullet(tool)} ${chalk.bold(label)}`;
   const expanded = opts.expandAll === true || isExpanded(opts.expandedIds ?? [], tool.id);
   const budget = cols - (stringWidth(BULLET) + 1 + stringWidth(label)) - stringWidth(elapsed) - 1;
-  const fitted = expanded || subtitle === "" ? "" : fitSubtitle(subtitle, budget);
+  // A suffix keeps its columns while the target has two left, else both are cut.
+  const room = budget - stringWidth(suffix);
+  const fitted =
+    expanded || subtitle === ""
+      ? ""
+      : suffix !== "" && room >= 2
+        ? `${fitSubtitle(subtitle, room)}${suffix}`
+        : fitSubtitle(`${subtitle}${suffix}`, budget);
   // A presented artifact's title is a control (a click on the header opens it),
   // so it is underlined — exactly when there is a card to open
   // (docs/feat/tui-clickable-links.md).
@@ -1101,7 +1116,7 @@ function toolLines(tool: ToolItem, opts: RenderOptions): string[] {
     // One shape for every expanded tool row (owner 2026-11-24), like a shell
     // row's `⎿ $ cmd`: the whole target (path, pattern, description…) opens the
     // `⎿` block, wrapped at the width; the body hangs under it at the indent.
-    const target = targetRows(subtitle, cols);
+    const target = targetRows(`${subtitle}${suffix}`, cols);
     return [header, ...target, ...toolBodyLines(tool, cols, opts).map((l) => INDENT + l)];
   }
   return [header, ...toolBodyRows(tool, cols, opts)];

@@ -8,7 +8,7 @@
  * bundle never imports `@tentacle/tui` (plan P8); the rule is mirrored here and
  * pinned to the TUI's by `test/tool-summary.test.ts`'s parity cases.
  */
-import { argsLine, scheduleSubtitle } from "@tentacle/core";
+import { argsLine, scheduleSubtitle, servedReadRange } from "@tentacle/core";
 import { stripAnsi } from "./ansi.ts";
 import { formatClock } from "./clock.ts";
 import type { SubProgress, ToolRow } from "./transcript-rows.ts";
@@ -331,12 +331,30 @@ function readRange(args: Record<string, unknown>, path: string): { path: string;
   return { path: file, range: limit === undefined ? `${start}–` : `${start}–${start + limit - 1}` };
 }
 
+/** What a row knows of its call's outcome, as far as its one line needs it. */
+interface RowResult {
+  readonly status: string;
+  readonly output?: string;
+  readonly spill?: { readonly head: string };
+}
+
 /**
- * The ONE line on a step: a file tool's basename (+ ` · A–B`, + ` · N edits`,
- * Owner Q4), the TUI subtitle for the other summarised tools (the row cuts it
- * with `…`), and `mcpRowArgs` for MCP and any unknown tool.
+ * What stands beside `rowSubtitle` and is never cut: the lines a ranged read
+ * SERVED, with its leading ` · `; `""` for every other row
+ * (docs/feat/tui-read-range.md).
  */
-export function rowSubtitle(name: string, raw: string): string {
+export function rowSubtitleTail(row: RowResult & { name: string; args: string }): string {
+  const range = servedReadRange(row);
+  return range === null ? "" : ` · ${range.label}`;
+}
+
+/**
+ * The ONE line on a step: a file tool's basename (+ ` · N edits`, Owner Q4; a
+ * read not yet settled + its asked ` · A–B`), the TUI subtitle for the other
+ * summarised tools (the row cuts it with `…`), and `mcpRowArgs` for MCP and any
+ * unknown tool. A settled read's served range is `rowSubtitleTail`.
+ */
+export function rowSubtitle(name: string, raw: string, result?: RowResult): string {
   if (!SUMMARISED.has(name)) {
     return stripAnsi(mcpRowArgs(raw));
   }
@@ -345,6 +363,11 @@ export function rowSubtitle(name: string, raw: string): string {
   switch (name) {
     case "fs_read": {
       const read = readRange(args, path);
+      // Settled: the args' range may not be what was served, so it is not said.
+      if (result !== undefined && result.status !== "running" && result.status !== "queued") {
+        const served = servedReadRange({ ...result, name, args: raw });
+        return stripAnsi(basename(served?.path ?? read.path));
+      }
       const file = basename(read.path);
       return stripAnsi(read.range === "" ? file : `${file} · ${read.range}`);
     }

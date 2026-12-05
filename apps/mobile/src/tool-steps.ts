@@ -27,6 +27,7 @@ import {
   liveElapsed,
   outputView,
   rowSubtitle,
+  rowSubtitleTail,
   spokenDuration,
   toolMeta,
   toolName,
@@ -675,12 +676,15 @@ const STATUS_WORD: Readonly<Record<ToolStatus, string>> = {
  * thought first`. Parts the row does not know are left out, never invented.
  */
 export function stepA11yLabel(
-  row: Pick<ToolRow, "name" | "label" | "args" | "status" | "durationMs" | "diff">,
+  row: Pick<
+    ToolRow,
+    "name" | "label" | "args" | "status" | "durationMs" | "diff" | "output" | "spill"
+  >,
   thought: boolean,
 ): string {
   const name = toolName(row.name, row.label);
   const parts = [name.server === undefined ? name.tool : `${name.server} ${name.tool}`];
-  const subtitle = rowSubtitle(row.name, row.args);
+  const subtitle = `${rowSubtitle(row.name, row.args, row)}${rowSubtitleTail(row)}`;
   if (subtitle !== "") {
     parts.push(subtitle);
   }
@@ -733,6 +737,11 @@ export interface StepRowView {
   readonly note: string;
   /** The one mono line after the name. */
   readonly subtitle: string;
+  /**
+   * Beside the subtitle and never cut: the lines a ranged read served
+   * (docs/feat/tui-read-range.md). Absent: nothing to say.
+   */
+  readonly subtitleTail?: string;
   /**
    * A described `shell` call's `$ <first command line>`, drawn as a second
    * line UNDER the name (docs/feat/shell-intent-line.md §6); null: none (no
@@ -831,7 +840,8 @@ export function stepRowView(
   // multi-line command (only its first line fits the line) is never dropped: the
   // body is then the only place it reads in full.
   const command = bodyCommand(row.name, row.args);
-  const subtitle = shell === null ? rowSubtitle(row.name, row.args) : "";
+  const subtitle = shell === null ? rowSubtitle(row.name, row.args, row) : "";
+  const tail = rowSubtitleTail(row);
   const lineShows = shell !== null && sublineShown ? firstLine(shell.command) : subtitle;
   const oneLine = command.length === 1 ? command[0] : null;
   const bodyCommandLines = oneLine !== null && oneLine === lineShows ? [] : command;
@@ -859,6 +869,7 @@ export function stepRowView(
     name: shell === null ? toolName(row.name, row.label) : { tool: shell.sentence },
     note: "",
     subtitle,
+    ...(tail === "" ? {} : { subtitleTail: tail }),
     subline: sublineShown ? `$ ${firstLine(shell.command)}` : null,
     shimmer: !waiting && shell !== null && dot === "running",
     dot: waiting ? "queued" : dot,

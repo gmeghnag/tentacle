@@ -975,6 +975,7 @@ function ToolRowView({
         name={view.name}
         note={view.note}
         subtitle={view.subtitle}
+        subtitleTail={view.subtitleTail}
         subline={view.subline}
         exitSuffix={view.exitSuffix}
         shimmer={view.shimmer}

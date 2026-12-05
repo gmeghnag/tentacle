@@ -143,6 +143,8 @@ The numbers come only from the result, never from the args.
 **Mac** (`render-lines.ts`): `toolTitle` also returns `suffix`
 (`" · lines …"` or `""`); with a served range, `subtitle` is the served path.
 
+- (As built: `suffix` is absent, not `""`, when there is no range, so the
+  existing `toEqual` tests of `toolTitle` hold.)
 - Collapsed: `room = budget - stringWidth(suffix)`. If `room >= 2`, draw
   `fitSubtitle(subtitle, room) + suffix`; else `fitSubtitle(subtitle + suffix,
   budget)`. The header stays one row.
@@ -230,5 +232,50 @@ during planning), run `bun install` first.
   simulator with a long basename, or leave it listed as unverified.
 
 ## Execution
+
+*— claude-sonnet-5-5, 2026-12-05*
+
+Load-bearing check: the Repro on the base commit printed the headers
+`lines 40-120 of 310` and `lines 300-310 of 310`, while the TUI showed the bare
+args path. After the change it prints:
+
+```
+tui  : src/routes/auth.ts · lines 40–120 of 310
+tui  : src/routes/auth.ts · lines 300–310 of 310
+```
+
+As built, in order:
+
+1. `bun install` in the worktree (`apps/mobile` had no `node_modules`).
+2. `packages/core/src/read-range.ts` + export. Red with a `null` stub: 7 of 14
+   core tests failed (the other 7 expect `null`; see the mutations).
+3. `render-lines.ts`. Red: 4 of 7 tests in the new
+   `packages/tui/test/read-range-row.test.ts`. The contract test is in
+   `builtins.test.ts`.
+4. Phone. Red with a stub `rowSubtitleTail`: 3 tests failed (the running/queued
+   one passes on both, it pins today's output). Then `tool-summary.ts`,
+   `tool-steps.ts`, `StepNode.tsx`, `TranscriptRow.tsx`. Group members draw
+   through the same settled-row call, so one pass-through covers them.
+5. Changelog fragment.
+
+Drift: `toolTitle`'s `suffix` is optional (see Design). Without a tail,
+`StepNode`'s tree is unchanged. `output-sticky.ts` needs nothing: it skips file
+bodies.
+
+Mutations (each reverted):
+
+| Mutation | Failed |
+|---|---|
+| args gate dropped | the look-alike whole-file test (core and TUI) |
+| `B >= A` dropped | empty slice |
+| suffix never reserved | narrow row keeps the range |
+| header format changed in the parser | the `builtins` contract test |
+
+Narrow run: 418 pass, 0 fail (12 files). `tsc -p apps/mobile` clean; Biome clean
+on the changed files. The full gate is left to the orchestrator. No protocol
+change.
+
+**Unverified:** `StepNode`'s tail layout on a device. Open a ranged read with a
+long basename on the simulator: the name is cut, `· lines …` stays.
 
 ## Review

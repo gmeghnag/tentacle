@@ -22,6 +22,7 @@ import {
   mcpRowArgs,
   outputView,
   rowSubtitle,
+  rowSubtitleTail,
   spokenDuration,
   subAgentLine,
   toolMeta,
@@ -323,6 +324,39 @@ describe("rowSubtitle: the ONE line on a step", () => {
   test("a ranged read by a `:start:end` suffix", () => {
     expect(rowSubtitle("fs_read", '{"path":"src/a.ts:10:20"}')).toBe("a.ts · 10–20");
     expect(rowSubtitle("fs_read", '{"path":"src/a.ts:10"}')).toBe("a.ts · 10–");
+  });
+
+  test("a settled read says the served lines, not the asked ones", () => {
+    const args = '{"path":"src/a.ts:300:400"}';
+    const row = {
+      name: "fs_read",
+      args,
+      status: "ok" as const,
+      output: "[src/a.ts lines 300-310 of 310]\nx",
+    };
+    expect(rowSubtitle("fs_read", args, row)).toBe("a.ts");
+    expect(rowSubtitleTail(row)).toBe(" · lines 300–310 of 310");
+    // Spilled: the head carries the header, the output the banner.
+    const spilled = { ...row, output: "[large fs_read output]", spill: { head: row.output } };
+    expect(rowSubtitleTail(spilled)).toBe(" · lines 300–310 of 310");
+  });
+
+  test("ok without a served header, error and denied: the basename alone", () => {
+    const args = '{"path":"src/a.ts","offset":40}';
+    for (const status of ["ok", "error", "denied"] as const) {
+      const row = { name: "fs_read", args, status, output: "no such file" };
+      expect(rowSubtitle("fs_read", args, row)).toBe("a.ts");
+      expect(rowSubtitleTail(row)).toBe("");
+    }
+  });
+
+  test("running and queued keep the asked range", () => {
+    const args = '{"path":"src/a.ts","offset":40,"limit":81}';
+    for (const status of ["running", "queued"] as const) {
+      const row = { name: "fs_read", args, status };
+      expect(rowSubtitle("fs_read", args, row)).toBe("a.ts · 40–120");
+      expect(rowSubtitleTail(row)).toBe("");
+    }
   });
 
   test("multi-edit keeps its count", () => {

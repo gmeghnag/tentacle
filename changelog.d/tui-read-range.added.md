@@ -1,0 +1,1 @@
+- **A partial read says which lines it read.** The Read row shows, for example, «lines 40–120 of 310», in the terminal and on the phone.

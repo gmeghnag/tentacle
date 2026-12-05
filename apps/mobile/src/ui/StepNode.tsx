@@ -412,6 +412,8 @@ export interface StepNodeProps {
    */
   readonly note?: string;
   readonly subtitle: string;
+  /** Beside the subtitle, never cut (the lines a ranged read served). */
+  readonly subtitleTail?: string | undefined;
   /** Sans italic (a thought's first line) instead of mono (a command). */
   readonly subtitleItalic?: boolean;
   /** A second mono line under the name line (a described shell step's `$ cmd`). */
@@ -455,6 +457,7 @@ export function StepNode({
   nameItalic,
   note,
   subtitle,
+  subtitleTail,
   subtitleItalic,
   subline,
   exitSuffix,
@@ -566,19 +569,40 @@ export function StepNode({
                 {note}
               </Text>
             )}
-            <Text
-              numberOfLines={1}
-              maxFontSizeMultiplier={DENSE_FONT_SCALE}
-              style={[
-                subtitleItalic === true
-                  ? [typography.step, styles.thoughtLine]
-                  : typography.stepMono,
-                styles.subtitle,
-                { color: palette.sec },
-              ]}
-            >
-              {subtitle}
-            </Text>
+            {subtitleTail === undefined ? (
+              <Text
+                numberOfLines={1}
+                maxFontSizeMultiplier={DENSE_FONT_SCALE}
+                style={[
+                  subtitleItalic === true
+                    ? [typography.step, styles.thoughtLine]
+                    : typography.stepMono,
+                  styles.subtitle,
+                  { color: palette.sec },
+                ]}
+              >
+                {subtitle}
+              </Text>
+            ) : (
+              // The subtitle shrinks, the tail never: a long basename is cut,
+              // the lines a read served stay (docs/feat/tui-read-range.md).
+              <View style={styles.subtitleSlot}>
+                <Text
+                  numberOfLines={1}
+                  maxFontSizeMultiplier={DENSE_FONT_SCALE}
+                  style={[typography.stepMono, styles.subtitleCut, { color: palette.sec }]}
+                >
+                  {subtitle}
+                </Text>
+                <Text
+                  numberOfLines={1}
+                  maxFontSizeMultiplier={DENSE_FONT_SCALE}
+                  style={[typography.stepMono, styles.subtitleTail, { color: palette.sec }]}
+                >
+                  {subtitleTail}
+                </Text>
+              </View>
+            )}
             {liveFrom !== undefined ? (
               <ClockText
                 since={liveFrom}
@@ -857,6 +881,9 @@ const styles = StyleSheet.create({
   server: { fontWeight: "400" },
   italic: { fontStyle: "italic" },
   subtitle: { flex: 1 },
+  subtitleSlot: { flex: 1, flexDirection: "row", alignItems: "center" },
+  subtitleCut: { flexShrink: 1 },
+  subtitleTail: { flexShrink: 0 },
   thoughtLine: { fontStyle: "italic", fontWeight: "400" },
   body: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 8, paddingBottom: 10, gap: 8 },
   thought: { flexDirection: "row", gap: 6 },

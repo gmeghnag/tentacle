@@ -9,7 +9,7 @@ import type {
   JobOutput,
   ToolContext,
 } from "@tentacle/core";
-import { assignName, toolLabel } from "@tentacle/core";
+import { assignName, servedReadRange, toolLabel } from "@tentacle/core";
 import { BackgroundJobs, HostExecution } from "@tentacle/exec";
 import { hostShell } from "@tentacle/exec/shell";
 import {
@@ -146,6 +146,18 @@ describe("built-in tools", () => {
     const env = fakeEnv({ "big.txt": "l1\nl2\nl3" });
     const result = await fsReadTool.execute({ path: "big.txt:2" }, ctx(env));
     expect(result.content).toBe("[big.txt lines 2-3 of 3]\nl2\nl3");
+  });
+
+  test("the range header fs_read writes is the one servedReadRange reads", async () => {
+    const env = fakeEnv({ "big.txt": "l1\nl2\nl3\nl4\nl5" });
+    for (const input of [{ path: "big.txt", offset: 2, limit: 9 }, { path: "big.txt:2:9" }]) {
+      const { content } = await fsReadTool.execute(input, ctx(env));
+      const args = JSON.stringify(input);
+      expect(servedReadRange({ name: "fs_read", status: "ok", args, output: content })).toEqual({
+        path: "big.txt",
+        label: "lines 2–5 of 5",
+      });
+    }
   });
 
   test("fs_write writes through the environment", async () => {
