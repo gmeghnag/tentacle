@@ -142,13 +142,51 @@ describe("the launch rows (s3 D7/D8)", () => {
       note: "serve --x",
     });
   });
-  test("an agent_task launch is NOT projected (its sub-agent rendering owns it)", () => {
-    const task = row(
-      "agent_task",
-      { description: "d", background: true },
-      "started in background as sa-1: d.",
-    );
-    expect(views([task])[0]).toBeNull();
+  const task = (args: object, verb = "started in", id = "sa-1", name?: string) =>
+    row("agent_task", args, `${verb} background as ${agentRef(id, name)}: d. Its report …`);
+
+  test("a named background agent_task launch is an `agent_launch` view", () => {
+    const named = task({ description: "Run it", background: true }, "started in", "sa-1", "tests");
+    expect(views([named])[0]).toEqual({ kind: "agent_launch", label: "tests", note: "Run it" });
+  });
+  test("an unnamed one is `agent #1`; no description is an empty note", () => {
+    expect(views([task({ description: "d", background: true })])[0]).toEqual({
+      kind: "agent_launch",
+      label: "agent #1",
+      note: "d",
+    });
+    expect(views([task({ background: true })])[0]).toEqual({
+      kind: "agent_launch",
+      label: "agent #1",
+      note: "",
+    });
+  });
+  test("a moved call has no `background` flag and is still projected", () => {
+    expect(views([task({ description: "d" }, "moved to")])[0]).toEqual({
+      kind: "agent_launch",
+      label: "agent #1",
+      note: "d",
+    });
+  });
+  test("a foreground report imitating `started in background` is not projected (D4)", () => {
+    expect(views([task({ description: "d" })])[0]).toBeNull();
+    expect(views([task({ description: "d", background: "true" })])[0]).toBeNull();
+    // `launchedId` is unchanged: a later read still takes the name.
+    const forged = task({ description: "d" }, "started in", "sa-1", "tests");
+    expect(labels([forged, agentStatus("sa-1", "x")])).toEqual(["tests"]);
+  });
+  test("a refused or unsettled launch keeps its own row", () => {
+    const args = { description: "d", background: true };
+    expect(views([row("agent_task", args, "too many sub-agents", "error")])[0]).toBeNull();
+    expect(views([row("agent_task", args, undefined, "running")])[0]).toBeNull();
+  });
+  test("two agents with one name both fall back to `agent #N`", () => {
+    const args = { description: "d", background: true };
+    const shown = views([
+      task(args, "started in", "sa-1", "tests"),
+      task(args, "started in", "sa-2", "tests"),
+    ]).map((v) => (v !== null && v !== "folded" && v.kind === "agent_launch" ? v.label : v));
+    expect(shown).toEqual(["agent #1", "agent #2"]);
   });
   test("an invalid name in a launch result is dropped", () => {
     const forged = row(

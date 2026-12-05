@@ -100,10 +100,10 @@ export interface RowProps {
   readonly onSpeak?: (row: { readonly key: string; readonly text: string }) => void;
   /**
    * An `agent_task` card's child in the Activity sheet (`activity.ts`
-   * `agentCardTarget`, docs/feat/mobile-chrome.md S8): its id and the tap.
-   * Absent: a plain tool row.
+   * `agentCardTarget`, docs/feat/mobile-chrome.md S8): the tap. Its id is never
+   * painted. Absent: a plain tool row.
    */
-  readonly agent?: { readonly id: string; readonly onOpen: () => void };
+  readonly agent?: { readonly onOpen: () => void };
   /**
    * A `present` row's card was tapped (docs/feat/model-artifacts.md D9): its
    * version's meta, which the screen routes to the gallery/viewer. Absent: the
@@ -937,7 +937,7 @@ function ToolRowView({
           <Pressable
             testID={`tool-${tool.id}-activity`}
             accessibilityRole="button"
-            accessibilityLabel={`Open ${agent.id} in Activity`}
+            accessibilityLabel="Open in Activity"
             hitSlop={6}
             onPress={agent.onOpen}
           >
@@ -945,7 +945,7 @@ function ToolRowView({
               maxFontSizeMultiplier={DENSE_FONT_SCALE}
               style={[typography.footnote, { color: palette.accent }]}
             >
-              {`${agent.id} · Activity ›`}
+              Activity ›
             </Text>
           </Pressable>
         )}

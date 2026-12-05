@@ -812,6 +812,9 @@ export function stepRowView(
   if (row.job?.kind === "launch") {
     return launchJobStepView(row, row.job);
   }
+  if (row.job?.kind === "agent_launch") {
+    return agentLaunchStepView(row, row.job);
+  }
   const meta = toolMeta(row);
   const dot = DOT[meta.tone];
   // A `shell` call the model described: the sentence is the name, the command
@@ -985,6 +988,33 @@ function launchJobStepView(
     a11yLabel: [view.label, view.note, ...(command.length === 0 ? [] : ["command"])]
       .filter((part) => part !== "")
       .join(", "),
+  };
+}
+
+/**
+ * A background AGENT's launch (docs/fix/tui-bg-agent-row-id.md): `Agent ·
+ * <label>` and the task as its note. No body: the result names `sa-N`.
+ */
+function agentLaunchStepView(
+  row: ToolRow,
+  view: Extract<JobRowView, { kind: "agent_launch" }>,
+): StepRowView {
+  const meta = toolMeta(row);
+  return {
+    name: { server: "Agent", tool: view.label },
+    note: view.note,
+    subtitle: "",
+    subline: null,
+    shimmer: false,
+    dot: DOT[meta.tone],
+    trailing: meta.trailing,
+    trailingRed: false,
+    exitSuffix: null,
+    live: false,
+    command: [],
+    output: null,
+    tappable: false,
+    a11yLabel: ["Agent", view.label, view.note].filter((part) => part !== "").join(", "),
   };
 }
 

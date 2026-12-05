@@ -1052,6 +1052,11 @@ function toolLines(tool: ToolItem, opts: RenderOptions): string[] {
   if (tool.job?.kind === "launch") {
     return jobLaunchLines(tool, tool.job, cols, opts);
   }
+  // A background AGENT's launch likewise (docs/fix/tui-bg-agent-row-id.md D1):
+  // its result names `sa-N`. A row that carries the child's tree keeps it.
+  if (tool.job?.kind === "agent_launch" && tool.sub === undefined) {
+    return agentLaunchLines(tool, tool.job, cols, opts);
+  }
   // A `shell` call has ONE shape (docs/fix/tui-shell-row-collapsed, owner
   // variant B) whichever way it is drawn: the command with `exit=N` when N ≠ 0,
   // and its OUTPUT only under ctrl+o. With the model's sentence it is
@@ -1281,6 +1286,30 @@ function jobLaunchLines(
     view.note === "" || room <= 0 ? "" : `${NOTE_SEP}${theme.subtle(fitSubtitle(view.note, room))}`;
   const header = `${bullet(tool)} ${chalk.bold(label)}${note}${theme.subtle(elapsed)}`;
   return [header, ...dollarRows(row, cols, expanded)];
+}
+
+/**
+ * `● Agent · <label>  <intent> <elapsed>` (docs/fix/tui-bg-agent-row-id.md D1),
+ * one row and no body; expanded, the whole intent moves under it (D2). The
+ * result is never drawn.
+ */
+function agentLaunchLines(
+  tool: ToolItem,
+  view: Extract<ToolItem["job"], { kind: "agent_launch" }>,
+  cols: number,
+  opts: RenderOptions,
+): string[] {
+  const expanded = opts.expandAll === true || isExpanded(opts.expandedIds ?? [], tool.id);
+  const elapsed = tool.durationMs !== undefined ? ` ${formatDurationMs(tool.durationMs)}` : "";
+  const budget = cols - stringWidth(`${BULLET} Agent · `) - stringWidth(elapsed) - 1;
+  const label = fitSubtitle(view.label, budget);
+  const room = budget - stringWidth(label) - NOTE_SEP_WIDTH;
+  const note =
+    expanded || view.note === "" || room <= 0
+      ? ""
+      : `${NOTE_SEP}${theme.subtle(fitSubtitle(view.note, room))}`;
+  const header = `${bullet(tool)} ${chalk.bold("Agent")} · ${label}${note}${theme.subtle(elapsed)}`;
+  return expanded && view.note !== "" ? [header, ...targetRows(view.note, cols)] : [header];
 }
 
 /**

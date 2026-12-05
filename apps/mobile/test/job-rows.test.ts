@@ -93,6 +93,29 @@ describe("projectJobRows", () => {
     expect(strings(fold)).not.toContain("sa-");
   });
 
+  test("a background agent launch: name + task, no output, no id", () => {
+    const row = tool("c1", {
+      name: "agent_task",
+      label: "Agent",
+      args: JSON.stringify({ description: "Run the test suite", background: true, name: "tests" }),
+      output:
+        "started in background as sa-1 (name: tests): Run the test suite. Its report will arrive later as a [background] note; you can keep working or end your turn.",
+      durationMs: 1200,
+    });
+    const projected = projectJobRows([row], new Map())[0] as ToolRow;
+    const view = stepRowView(projected, null, false);
+    expect(view.name).toEqual({ server: "Agent", tool: "tests" });
+    expect(view.note).toBe("Run the test suite");
+    expect(view.subtitle).toBe("");
+    expect(view.subline).toBeNull();
+    expect(view.command).toEqual([]);
+    expect(view.output).toBeNull();
+    expect(view.tappable).toBe(false);
+    expect(view.trailing).not.toBe("");
+    expect(view.a11yLabel).toBe("Agent, tests, Run the test suite");
+    expect(strings(view)).not.toContain("sa-1");
+  });
+
   test("an unnamed job reads `job #N`", () => {
     const projected = projectJobRows(
       [launch("bg-1"), read("c2", "bg-1", "running", "a")],

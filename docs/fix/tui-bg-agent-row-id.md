@@ -204,4 +204,57 @@ is an assertion and not an import error.
 
 ## Execution
 
+*— claude-sonnet-5-5, 2026-12-05*
+
+**Load-bearing check** (before any edit): `launchedId` covers both verbs and both
+clients project through `jobReadViews`;
+`bun test packages/core/test/job-reads.test.ts packages/tools/test/job-reads-contract.test.ts`
+→ 36 pass, 0 fail.
+
+**Red** (tests only, production untouched; after `bun install --frozen-lockfile`),
+the five planned test files: 135 pass, 11 fail, each on an assertion or a frame
+wait. The TUI frames showed the bug:
+
+```
+● Agent Run the test suite
+⎿ started in background as sa-1 (name: tests): Run the test suite. Its report will arrive later as a
+```
+
+(`moved to` identical apart from the verb.) The sub-agent tree test is a guard:
+its first version waited for the wrong closing-row text and omitted `agentType`;
+corrected, it passes on the old code, and the mutation below proves it.
+
+**As built**, in order:
+
+1. `packages/core/src/job-reads.ts`: view kind `agent_launch`; `shellLaunches` →
+   `launchRows` (both kinds, one `labeller` / `resolveNote`, ledger entry only of
+   the launch's kind); `drawsAgentLaunch` is D4.
+2. `packages/tui/src/render-lines.ts`: `agentLaunchLines`, taken only without
+   `tool.sub` (D1, D2; an empty note draws no `⎿` row).
+3. `apps/mobile/src/tool-steps.ts`: `agentLaunchStepView`.
+4. `apps/mobile/src/tool-summary.ts`: D6.
+5. `TranscriptRow.tsx` / `TranscriptCell.tsx`: D5, `id` dropped from the `agent`
+   prop (Biome reflowed the `TranscriptCell` spread).
+6. `changelog.d/tui-bg-agent-row-id.fixed.md`.
+
+No drift from the Design. Tests beyond the plan: narrow terminal (28 cols, one
+row), refused / running call, duplicate names, empty description, and a forged
+launch still naming a later read. No schema or protocol change.
+
+**Mutations** (each reverted):
+
+- drop `tool.sub === undefined` → `a live moved row with a sub-agent still draws
+  its tree` fails (15 pass, 1 fail);
+- drop D4 (project every agent launch) → `a foreground report imitating
+  `started in background` is not projected (D4)` fails (35 pass, 1 fail).
+
+**Green:** the five files plus `job-reads-contract`, `tool-steps`,
+`tool-step-view` and `subagent-view`: 300 pass, 0 fail. `bunx biome check` on the
+11 changed TS files: clean. `bunx tsc -p apps/mobile --noEmit`: no output.
+
+**Not run:** the full gate (the orchestrator's script) and the simulator gate: no
+flow under `apps/mobile/e2e` matches the changed link text, its a11y label or the
+moved line, so the phone's drawn link is verified by source pin and typecheck
+only. To verify: open a session with a background `agent_task` on the phone.
+
 ## Review

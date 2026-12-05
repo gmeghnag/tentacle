@@ -262,13 +262,13 @@ describe("the Agent card's progress line (docs/fix/mobile-chat-glitches.md item 
     expect(subAgentLine(base)).toBe("0 tool uses");
   });
 
-  test("done: `Done · <N> tool uses`; moved: `Moved to background · sa-N`", () => {
+  test("done: `Done · <N> tool uses`; moved: `Moved to background`, no id", () => {
     expect(subAgentLine({ ...base, toolUses: 2, done: true, stopReason: "end_turn" })).toBe(
       "Done · 2 tool uses",
     );
     expect(
       subAgentLine({ ...base, toolUses: 1, done: true, stopReason: "background", movedTo: "sa-3" }),
-    ).toBe("Moved to background · sa-3");
+    ).toBe("Moved to background");
   });
 
   test("no sub-agent → no line", () => {
