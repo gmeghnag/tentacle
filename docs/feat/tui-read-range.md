@@ -339,3 +339,16 @@ basename long enough to be cut.
 **Executor:** tight to the plan; left the full gate unrun, which hid finding 1.
 The exec commit says `deepseek` but Execution is signed `claude-sonnet-5-5`:
 check the signature.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-05*
+
+**Verdict: PASS.** Finding 1 is fixed. `4898e4c1` changes only the two
+generated mockup-kit files and this doc.
+
+- Mutation (the `--m-step-subtitle-cut-flex-shrink` line removed): the drift
+  test fails, 41 pass, 1 fail. Reverted; tree clean before this section.
+- `bun run typecheck` and `bun run lint` clean; `bun run test` 24915 pass,
+  16 skip, 0 fail (the drift test checks the regenerated files against source).
+- Simulator not rerun: no app source changed since the round 1 run.
