@@ -229,4 +229,24 @@ Gate: `bun run check` green (lint baseline clean).
 
 ## Review
 
-*— (reviewer), (date)*
+*— claude-opus-5-5, 2026-12-05* (fresh context; same model as the planner, a different model from the executor)
+
+**Verdict: REQUEST-CHANGES**
+
+1. **MEDIUM. The gate is red: an existing phone test now fails.** `apps/mobile/test/tool-steps.test.ts:162` ("on: the last row is a finished tool — the footer IS the slot, unthreaded") loops over `ok`/`error`/`denied` and expects `tail.up === false`. With `error`/`denied` ⇒ solo (`apps/mobile/src/tool-steps.ts:470-471`), a lone failed last call is a plain step instead of an open group, so the «Thinking» footer threads under it: `up: true`. Proven: with main's `tool-steps.ts` and this branch's tests, that test passes (and the 2 new tests fail, which is the red); with this branch it fails. The executor ran only `bun test packages/tui`. Fix: decide the footer shape after a failed step (threaded under the solo step seems consistent with mobile-tool-group-live D2) and update the test for `error`/`denied`. Do NOT weaken the `ok` case.
+
+**Gate (this review):** touched files `bun test` (8 files): 250 pass / 1 fail (the finding above). `bun run lint`: clean. `bun run typecheck`: clean. Full `bun run check` not re-run: already red on the touched files.
+
+**Attacks tried:**
+- Stale cached group row on settle: `sameGroup` compares `showBody` and `current` by identity (`tool-group-items.ts:81-82`), and the `itemRows` validity check covers groups (`render-lines.ts:1827`). Holds.
+- §7 trust (`askedCallId` from `pendingCallId`): display-only. It picks a row and feeds no broker or allowlist. Holds.
+- Warm projection skew: `askedCallId` is passed, and `pendingCallId` is in the deps (`App.tsx:1259,1265`). Holds.
+- `doneNote` while `showBody`: nothing is live, so it is `""`. Holds.
+
+**Mutation:** phone: main's source makes the new phone tests fail (shown). TUI mutations (showBody, error ⇒ solo, minRun, askedCallId) were NOT run here: the permission sandbox blocked them. The executor's Execution reports them; that report is unverified by this review.
+
+**Mobile e2e:** flow 53 was edited, but the simulator gate was not run in this review. Unverified.
+
+**Privacy:** no IP address, user name, host name or key path in the diff.
+
+**Executor behaviour:** the code is careful and matches the plan. But the phone source was changed without running its test file, and the doc reports "partial gate" as if it were enough.
