@@ -28,19 +28,29 @@ import {
 } from "@tentacle/protocol";
 import type { ByteCarrier, DuplexChannel } from "@tentacle/transport";
 import {
+  type PqIdentity,
   type Random,
   formatPairingSas,
   generateStaticKeypair,
   systemRandom,
 } from "@tentacle/transport/noise";
 import { bunPq } from "@tentacle/transport/pq-bun";
-import { type KeyStores, dropKey, loadKey, storeKey } from "./connect-keys.ts";
+import { MLDSA_SEED_BYTES } from "@tentacle/transport/pq-native";
+import {
+  type KeyStores,
+  dropKey,
+  joinConnectKey,
+  loadKey,
+  splitConnectKey,
+  storeKey,
+} from "./connect-keys.ts";
 import {
   type ComputerRecord,
   createRecord,
   forgetRecord,
   listRecordNames,
   readRecord,
+  repairSentence,
   writeRecord,
 } from "./connect-store.ts";
 import { type ConnectDeps, type ConnectOptions, connectTui } from "./connect.ts";
@@ -131,6 +141,11 @@ export function deviceDial(
 ): () => Promise<DuplexChannel> {
   const carrier: Carrier = deps.carrier ?? ((address) => webSocketCarrierFactory(address));
   const remoteStatic = decodeBase64Url(record.computerKey) ?? new Uint8Array(0);
+  // The computer's ML-DSA-65 fingerprint the record pinned at pairing (O7).
+  const remotePqId = decodeBase64Url(record.computerPqId) ?? new Uint8Array(0);
+  // The stored blob is X25519 ‖ ML-DSA seed; the public key is derived once.
+  const { staticKey, pqSeed } = splitConnectKey(deviceKey);
+  let identity: Promise<PqIdentity> | undefined;
   // A remembered DIRECT address starts the race. A remembered relay one does
   // not: the relay answers from anywhere, so starting there would keep a laptop
   // that is back on the LAN on the relay for good.
@@ -139,6 +154,11 @@ export function deviceDial(
     last === undefined || isRelayAddress(last) ? -1 : record.addresses.indexOf(last);
   const memory: DialMemory = { lastGood: remembered < 0 ? undefined : remembered };
   return async () => {
+    identity ??= laptopIdentity(pqSeed);
+    const pq = await identity.catch((error: unknown) => {
+      identity = undefined;
+      throw error;
+    });
     const channel = await firstAnswering<ByteCarrier, DuplexChannel>(
       record.addresses,
       {
@@ -146,11 +166,14 @@ export function deviceDial(
         abandon: (raw) => raw.close(),
         confirm: (raw) =>
           secureChannelFactory(async () => raw, {
-            staticKey: deviceKey,
+            staticKey,
             remoteStatic,
+            remotePqId,
             random: deps.random ?? systemRandom,
-            // This laptop's ML-KEM: Bun's BoringSSL (docs/feat/pq-native-computer.md).
+            // This laptop's ML-KEM and ML-DSA: Bun's BoringSSL (docs/feat/pq-native-computer.md).
             kem: bunPq,
+            identity: pq,
+            verify: bunPq.sigVerify,
           })(),
       },
       memory,
@@ -164,6 +187,12 @@ export function deviceDial(
     }
     return channel;
   };
+}
+
+/** This laptop's ML-DSA-65 identity from its seed (the seed stays in this process). */
+async function laptopIdentity(seed: Uint8Array): Promise<PqIdentity> {
+  const publicKey = await bunPq.sigPublicKey(seed);
+  return { publicKey, sign: (message, context) => bunPq.sigSign(seed, message, context) };
 }
 
 /** A pre-TUI dial failure as one line that says what to do (F6-F8, F10). */
@@ -344,6 +373,10 @@ export async function connectComputer(
 ): Promise<void> {
   const read = readRecord(deps.configDir, name);
   if (!read.ok) {
+    if (read.kind === "repair") {
+      // A pre-v4 record (O7): refused HERE, before any key read or dial.
+      throw new Error(repairSentence(read.record.name));
+    }
     if (read.kind !== "missing") {
       throw new Error(`${read.path}: ${read.reason} — left untouched`);
     }
@@ -447,9 +480,12 @@ export async function pairLaptop(
   }
   const { payload } = parsed;
   const random = deps.random ?? systemRandom;
-  const key = generateStaticKeypair(random).privateKey;
+  const staticKey = generateStaticKeypair(random).privateKey;
+  // This laptop's ML-DSA-65 seed for THIS pairing, stored with the X25519 key (O7).
+  const pqSeed = random(MLDSA_SEED_BYTES);
+  const identity = await laptopIdentity(pqSeed);
   const id = Buffer.from(random(16)).toString("hex");
-  const keyStore = await storeKey(deps.keys, id, key, deps.write);
+  const keyStore = await storeKey(deps.keys, id, joinConnectKey(staticKey, pqSeed), deps.write);
   // Best effort: an orphan key is harmless, the first failure is the one to report.
   const discard = (): Promise<void> => dropKey(deps.keys, keyStore, id).catch(() => {});
 
@@ -457,7 +493,9 @@ export async function pairLaptop(
   try {
     paired = await (deps.pair ?? pairDevice)({
       payload,
-      deviceKey: key,
+      deviceKey: staticKey,
+      identity,
+      verify: bunPq.sigVerify,
       name: deviceName(deps.hostname),
       dial: deps.dial ?? ((address) => webSocketCarrierFactory(address)),
       random,
@@ -490,6 +528,7 @@ export async function pairLaptop(
         id,
         computer: paired.computer.name,
         computerKey: encodeBase64Url(payload.key),
+        computerPqId: encodeBase64Url(payload.pqId),
         deviceId: paired.deviceId,
         ...(paired.project === undefined
           ? {}

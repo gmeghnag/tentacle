@@ -33,6 +33,7 @@ import {
   touchSeen,
   writeDaemonRecord,
 } from "@tentacle/daemon";
+import { PQ_CLAIM } from "../../daemon/test/support/pq.ts";
 import { main } from "../src/index.ts";
 
 const NO_TERMINAL = { stdin: false, stdout: false };
@@ -87,6 +88,7 @@ async function pairWithPhone(
       });
       if (session === undefined) return;
       const claimed = claimPairing(configDir, {
+        ...PQ_CLAIM,
         project: projectKey("/elsewhere"),
         sid: session.sid,
         deviceKey,

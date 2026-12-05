@@ -19,6 +19,7 @@ import { PROTOCOL_VERSION } from "@tentacle/protocol";
 import { type CarrierFrame, carrierFrameOf } from "@tentacle/transport";
 import { bunPq } from "@tentacle/transport/pq-bun";
 import { exitingArgv } from "../../../scripts/test/support/child-argv.ts";
+import { TEST_PQ_ID, devicePq } from "../../daemon/test/support/pq.ts";
 import { startDaemon } from "../src/serve.ts";
 
 const dirs: string[] = [];
@@ -203,7 +204,12 @@ describe("the device route is on for a serve daemon", () => {
     const identity = readIdentity(configDir);
     if (!identity.ok) throw new Error(identity.reason);
     const published = publicKeyOf(new Uint8Array(32).fill(2));
-    const added = addDevice(configDir, { publicKey: published, name: "iPhone", now: 2_000 });
+    const added = addDevice(configDir, {
+      publicKey: published,
+      pqId: TEST_PQ_ID,
+      name: "iPhone",
+      now: 2_000,
+    });
     expect(added.ok).toBe(true);
     const raw = await new Promise<Parameters<typeof noiseInitiator>[0]>((resolve, reject) => {
       const ws = new WebSocket(`${handle.url}/e2e`, {
@@ -234,6 +240,7 @@ describe("the device route is on for a serve daemon", () => {
       ws.addEventListener("error", () => reject(new Error("socket error")));
     });
     const secure = await noiseInitiator(raw, {
+      ...(await devicePq(configDir)),
       kem: bunPq,
       staticKey: new Uint8Array(32).fill(2),
       remoteStatic: identity.identity.publicKey,

@@ -101,7 +101,7 @@ export const RELAY_CONTROL_LIMITS = {
   maxFrameChars: 96 * 1024,
   /** The daemon's own inbound guard per leg (see the doc comment above). */
   maxInboundChars: 176 * 1024,
-  /** Phone frames buffered before `accept` (text by characters, binary by bytes), so a Noise message 1 (1297 B) never waits. */
+  /** Phone frames buffered before `accept` (text by characters, binary by bytes), so a Noise message 1 (6558 B) never waits. */
   preAcceptBytes: 64 * 1024,
   // The per-leg outbound ceiling is NOT here: it is a relay policy
   // (`RELAY_LIMITS.legBufferBytes`, apps/relay/src/relay-core.ts), accounted by the

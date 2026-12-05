@@ -24,11 +24,13 @@
  */
 import { statSync } from "node:fs";
 import { join } from "node:path";
+import { samePqId } from "@tentacle/transport/noise";
 import {
   ADOPTED_DIR,
   type DeviceIdentity,
   type DeviceProjectRef,
   type LiveClock,
+  PQ_IDENTITY_FILENAME,
   deviceIdOf,
   hasLivePairing,
   readAdoptions,
@@ -113,6 +115,11 @@ interface Snapshot {
    */
   readonly devices: ReadonlySet<string>;
   /**
+   * Each listed entry's ML-DSA-65 fingerprint (registry v3, O6), by id, for
+   * `devices` AND `adoptable`; `undefined` = a v1/v2 entry, "re-pair needed".
+   */
+  readonly pqIds: ReadonlyMap<string, Uint8Array | undefined>;
+  /**
    * Legacy entries NO project has adopted yet: admitted as `device` with
    * `adopt: true` (the route binds them on the resolve). Counted by
    * `wantsReachability` (every serve dials the relay until one adopts it —
@@ -134,6 +141,7 @@ function idOf(identity: DeviceIdentity | undefined): string | undefined {
 
 const EMPTY: Snapshot = {
   devices: new Set(),
+  pqIds: new Map(),
   adoptable: new Set(),
   identity: undefined,
   identityId: undefined,
@@ -157,6 +165,8 @@ export class DeviceAuthority {
   private snapshot: Snapshot = EMPTY;
   /** A read failure is worth ONE line per fault, not one per handshake (F14). */
   private readonly reported = new Set<"registry" | "identity">();
+  /** One audit line per refused entry and reason (a replayed message 1 must not flood the log). */
+  private readonly deniedReported = new Set<string>();
 
   constructor(options: DeviceAuthorityOptions) {
     this.store = options.configDir;
@@ -186,12 +196,16 @@ export class DeviceAuthority {
   }
 
   /**
-   * The Noise responder's verdict for `remoteStatic`. Side-effect free: it
-   * reads the store, decides, and writes nothing (P2) — no `seen/`, no sweep,
-   * no audit of a SUCCESS (the route does that on the resolve, where a
-   * handshake really completed).
+   * The Noise responder's verdict for `remoteStatic` and `remotePqId` (the
+   * fingerprint of the ML-DSA-65 key message 1 carried, E2E v4). Side-effect
+   * free: it reads the store, decides, and writes nothing (P2) — no `seen/`, no
+   * sweep, no audit of a SUCCESS (the route does that on the resolve, where a
+   * handshake really completed). A known key is admitted only with the
+   * fingerprint its entry pinned (O6): an entry with none (v1/v2) is denied as
+   * `device-needs-repair`, a different one as `device-pq-mismatch` — one
+   * operator line each.
    */
-  authorize(remoteStatic: Uint8Array): DeviceVerdict {
+  authorize(remoteStatic: Uint8Array, remotePqId: Uint8Array): DeviceVerdict {
     if (this.stopped) {
       return false;
     }
@@ -201,6 +215,24 @@ export class DeviceAuthority {
       return false;
     }
     const id = deviceIdOf(remoteStatic);
+    if (snapshot.devices.has(id) || snapshot.adoptable.has(id)) {
+      const pinned = snapshot.pqIds.get(id);
+      const refusal =
+        pinned === undefined
+          ? "device-needs-repair"
+          : samePqId(pinned, remotePqId)
+            ? undefined
+            : "device-pq-mismatch";
+      if (refusal !== undefined) {
+        // Never a device: at most what a stranger may do (pair, while a window
+        // of this project is open — the human's SAS then decides).
+        if (this.hasWindow()) {
+          return { kind: "pairing", allow: true, maxMessageBytes: PAIRING_MAX_MESSAGE_BYTES };
+        }
+        this.auditDenyOnce(refusal, id);
+        return false;
+      }
+    }
     if (snapshot.devices.has(id)) {
       return { kind: "device", id, allow: true, maxMessageBytes: DEVICE_MAX_MESSAGE_BYTES };
     }
@@ -335,11 +367,14 @@ export class DeviceAuthority {
     }
     this.stamp = stamp;
     const registry = readRegistry(this.store);
-    const identity = this.identityOf();
-    if (identity === undefined) {
+    const identity = readIdentity(this.store);
+    // No identity (or no `identity-pq.json`, O3) = every device denied.
+    const identityValue = identity.ok ? identity.identity : undefined;
+    if (!identity.ok) {
       // Its own line, once: a fresh computer (nothing to do — `serve` creates
-      // it) reads differently from a damaged file the human must fix (F26).
-      this.reportOnce("identity", join(this.store, "devices"), "no usable identity");
+      // it) reads differently from a damaged file the human must fix (F26). A
+      // missing `identity-pq.json` names `tentacle pair` (O3).
+      this.reportOnce("identity", identity.path, identity.reason);
     }
     if (!registry.ok) {
       this.reportOnce("registry", registry.path, registry.reason);
@@ -347,9 +382,10 @@ export class DeviceAuthority {
       // human fixes it or runs `devices reset` (F14).
       return {
         devices: new Set(),
+        pqIds: new Map(),
         adoptable: new Set(),
-        identity,
-        identityId: idOf(identity),
+        identity: identityValue,
+        identityId: idOf(identityValue),
         broken: true,
       };
     }
@@ -360,7 +396,9 @@ export class DeviceAuthority {
     const adoptions = readAdoptions(this.store);
     const devices = new Set<string>();
     const adoptable = new Set<string>();
+    const pqIds = new Map<string, Uint8Array | undefined>();
     for (const device of registry.registry.devices) {
+      pqIds.set(device.id, device.pqId);
       if (device.project !== undefined) {
         if (device.project.key === mine) devices.add(device.id);
         continue;
@@ -374,16 +412,21 @@ export class DeviceAuthority {
     }
     return {
       devices,
+      pqIds,
       adoptable,
-      identity,
-      identityId: idOf(identity),
+      identity: identityValue,
+      identityId: idOf(identityValue),
       broken: false,
     };
   }
 
-  private identityOf(): DeviceIdentity | undefined {
-    const identity = readIdentity(this.store);
-    return identity.ok ? identity.identity : undefined;
+  private auditDenyOnce(what: "device-needs-repair" | "device-pq-mismatch", id: string): void {
+    const key = `${what} ${id}`;
+    if (this.deniedReported.has(key)) {
+      return;
+    }
+    this.deniedReported.add(key);
+    this.onAudit?.(`${what} ${id.slice(0, 8)}`);
   }
 
   /** A change stamp for the two files that decide access (cheap: two stats). */
@@ -396,7 +439,7 @@ export class DeviceAuthority {
     const parts: string[] = [];
     // The adoption DIRECTORY too (§3): its mtime moves when a record is created
     // or removed, so an adoption by another serve is seen on the next handshake.
-    for (const name of ["registry.json", "identity.json", ADOPTED_DIR]) {
+    for (const name of ["registry.json", "identity.json", PQ_IDENTITY_FILENAME, ADOPTED_DIR]) {
       try {
         const s = statSync(join(this.store, "devices", name));
         parts.push(`${s.mtimeMs}:${s.size}`);

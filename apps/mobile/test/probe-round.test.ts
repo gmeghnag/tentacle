@@ -192,3 +192,21 @@ describe("probeRows (the drawer's round, row by row)", () => {
     expect(rows[0]?.id).toBe("x");
   });
 });
+
+describe("pq-identity O8: a `repair` entry is never dialled", () => {
+  test("probeRound / probeRows never observe it, and its row is the Re-pair banner (mutation: observe non-broken → red)", async () => {
+    const entry = paired("old");
+    const repair: ComputerEntry =
+      entry.state === "paired" ? { id: "old", state: "repair", computer: entry.computer } : entry;
+    let observed = 0;
+    const observe = async () => {
+      observed += 1;
+      return answered;
+    };
+    await probeRound([repair], observe);
+    const rows = await probeRows([repair], observe);
+    expect(observed).toBe(0);
+    expect(rows[0]?.state).toBe("repair");
+    expect(rows[0]?.action).toBe("pair-again");
+  });
+});

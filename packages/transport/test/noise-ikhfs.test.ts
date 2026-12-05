@@ -23,10 +23,13 @@ import {
   IKHFS_MESSAGE_2_BYTES,
   IkHfsInitiator,
   IkHfsResponder,
+  MESSAGE_1_PAYLOAD_BYTES,
+  MESSAGE_2_PAYLOAD_BYTES,
   NoiseError,
   PROTOCOL_NAME,
   STATUS_PAYLOAD_BYTES,
 } from "../src/noise.ts";
+import { MLDSA_PUBLIC_KEY_BYTES, MLDSA_SIGNATURE_BYTES } from "../src/pq-native.ts";
 import {
   REF_NAME_IKHFS,
   RefInitiator,
@@ -35,10 +38,24 @@ import {
   bunKem,
   refPublicKey,
 } from "./support/ik-reference.ts";
-import pinned from "./vectors/noise-ikhfs-v3.json";
+import pinned from "./vectors/noise-ikhfs-v4.json";
 
-const PROLOGUE = new TextEncoder().encode("tentacle-e2e/3");
+const PROLOGUE = new TextEncoder().encode("tentacle-e2e/4");
 const EMPTY = new Uint8Array(0);
+/**
+ * The injected deterministic "signer" (E2E v4): the payload is opaque to
+ * `noise.ts`, so a fixed public key and a signature that is a pure function of
+ * the transcript hash pin `h1`/`h2` into the recorded messages.
+ */
+const sigOver = (h: Uint8Array, tag: number): Uint8Array =>
+  Uint8Array.from({ length: MLDSA_SIGNATURE_BYTES }, (_, i) => (h[i % h.length] ?? 0) ^ tag);
+const payload1 = (h1: Uint8Array): Uint8Array =>
+  Uint8Array.from([...fill(MLDSA_PUBLIC_KEY_BYTES, 0x41), ...sigOver(h1, 0x11)]);
+const payload2 = (statusByte: number, h2: Uint8Array): Uint8Array =>
+  Uint8Array.from([statusByte, ...fill(MLDSA_PUBLIC_KEY_BYTES, 0x42), ...sigOver(h2, 0x22)]);
+/** Fixed payloads for the reference implementation (it does not expose `h`). */
+const refP1 = (): Uint8Array => fill(MESSAGE_1_PAYLOAD_BYTES, 0x61);
+const refP2 = (): Uint8Array => Uint8Array.from([0, ...fill(MESSAGE_2_PAYLOAD_BYTES - 1, 0x62)]);
 const hex = (b: Uint8Array): string => Buffer.from(b).toString("hex");
 const bytes = (h: string): Uint8Array => Uint8Array.from(Buffer.from(h, "hex"));
 /** Fixed, distinct inputs; the same ones the Context's prototype used. */
@@ -83,19 +100,32 @@ function run(parts: ReturnType<typeof ours>): {
   b: ReturnType<IkHfsResponder["split"]>;
 } {
   const { initiator, responder, keys, message } = parts;
-  const m1 = initiator.writeMessage1(EMPTY, keys.publicKey);
-  responder.readMessage1(m1);
+  const m1 = message1(initiator, keys.publicKey);
+  const read = responder.readMessage1(m1);
+  // Both ends see the same `h1`, and the payload signed over it arrives intact.
+  expect(hex(read.payload)).toBe(hex(payload1(read.h1)));
   // The responder's `kemEncaps` input is what message 1 carried.
   expect(hex(responder.encapsulationKey)).toBe(hex(keys.publicKey));
   const sent = kemEncapsulate(responder.encapsulationKey, message);
-  const m2 = responder.writeMessage2(ALLOW, { ct: sent.cipherText, ss: sent.sharedSecret });
+  const m2 = write2(responder, 0, { ct: sent.cipherText, ss: sent.sharedSecret });
   // The initiator's `kemDecaps` input is what message 2 carried, and its secret
   // is the one the responder mixed in: the seam's contract, both sides.
   const ct = initiator.readMessage2(m2);
   const shared = kemDecapsulate(ct, keys.secretKey);
   expect(hex(shared)).toBe(hex(sent.sharedSecret));
-  expect(initiator.finishMessage2(shared)).toEqual(ALLOW);
+  const done = initiator.finishMessage2(shared);
+  expect(hex(done.payload)).toBe(hex(payload2(0, done.h2)));
   return { m1, m2, a: initiator.split(), b: responder.split() };
+}
+
+/** Message 2 with the deterministic signed payload over this responder's `h2`. */
+function write2(
+  responder: IkHfsResponder,
+  statusByte: number,
+  pair: { ct: Uint8Array; ss: Uint8Array },
+): Uint8Array {
+  const h2 = responder.beginMessage2(pair);
+  return responder.finishMessage2(payload2(statusByte, h2));
 }
 
 /** The pinned keypair: the seed's encapsulation key and its decapsulation key. */
@@ -103,7 +133,8 @@ const PINNED_KEYS = kemKeygen(SEED);
 
 /** Our message 1, carrying the pinned encapsulation key unless a test injects another. */
 function message1(initiator: IkHfsInitiator, ek: Uint8Array = PINNED_KEYS.publicKey): Uint8Array {
-  return initiator.writeMessage1(EMPTY, ek);
+  const h1 = initiator.beginMessage1(ek);
+  return initiator.finishMessage1(payload1(h1));
 }
 
 /** The ciphertext/secret pair for a responder that already read message 1. */
@@ -117,16 +148,17 @@ function pairFor(
 
 /** Our message 2: allow, encapsulated to the key message 1 carried. */
 function allow(responder: IkHfsResponder, message: Uint8Array = MESSAGE): Uint8Array {
-  return responder.writeMessage2(ALLOW, pairFor(responder, message));
+  return write2(responder, 0, pairFor(responder, message));
 }
 
-/** Message 2 in, its ciphertext decapsulated, the rest of the transcript. */
+/** Message 2 in, its ciphertext decapsulated, the rest of the transcript: its status byte. */
 function accept(
   initiator: IkHfsInitiator,
   flight: Uint8Array,
   secretKey: Uint8Array = PINNED_KEYS.secretKey,
 ): Uint8Array {
-  return initiator.finishMessage2(kemDecapsulate(initiator.readMessage2(flight), secretKey));
+  const done = initiator.finishMessage2(kemDecapsulate(initiator.readMessage2(flight), secretKey));
+  return done.payload.subarray(0, STATUS_PAYLOAD_BYTES);
 }
 
 const kindOf = (fn: () => unknown): string | undefined => {
@@ -171,10 +203,10 @@ describe("the hybrid protocol", () => {
   test("name, and the exact on-the-wire message sizes", () => {
     expect(PROTOCOL_NAME).toBe("Noise_IKhfs_25519+MLKEM768_ChaChaPoly_SHA256");
     expect(PROTOCOL_NAME).toBe(REF_NAME_IKHFS);
-    // e ‖ ek ‖ s ‖ tag, then e ‖ ct ‖ status ‖ tag — the plan's table (1296/1153, 1297/1154 on the wire).
-    expect(IKHFS_MESSAGE_1_BYTES).toBe(1_296);
-    expect(IKHFS_MESSAGE_2_BYTES).toBe(1_153);
-    expect(IKHFS_MESSAGE_1_BYTES - 1).toBe(1_295);
+    // e ‖ ek ‖ s ‖ (pk ‖ sig) ‖ tag, then e ‖ ct ‖ (status ‖ pk ‖ sig) ‖ tag (6558/6415 on the wire).
+    expect(IKHFS_MESSAGE_1_BYTES).toBe(6_557);
+    expect(IKHFS_MESSAGE_2_BYTES).toBe(6_414);
+    expect(IKHFS_MESSAGE_1_BYTES - 1).toBe(6_556);
   });
 
   test("our two roles agree, and each message is exactly its size", () => {
@@ -196,11 +228,11 @@ describe("the hybrid protocol", () => {
       kemOps: bunKem,
     });
     const { responder } = ours();
-    const m1 = await ref.writeMessage1(EMPTY);
+    const m1 = await ref.writeMessage1(refP1());
     expect(m1.length).toBe(IKHFS_MESSAGE_1_BYTES);
     responder.readMessage1(m1);
     const m2 = allow(responder);
-    expect(await ref.readMessage2(m2)).toEqual(ALLOW);
+    expect((await ref.readMessage2(m2)).subarray(0, 1)).toEqual(ALLOW);
     const b = responder.split();
     const a = ref.split();
     expect(hex(a.handshakeHash)).toBe(hex(b.handshakeHash));
@@ -218,7 +250,7 @@ describe("the hybrid protocol", () => {
     const m1 = message1(initiator);
     await ref.readMessage1(m1);
     expect(hex(ref.remoteStatic)).toBe(hex(refPublicKey(SI)));
-    const m2 = await ref.writeMessage2(ALLOW);
+    const m2 = await ref.writeMessage2(refP2());
     expect(m2.length).toBe(IKHFS_MESSAGE_2_BYTES);
     expect(accept(initiator, m2)).toEqual(ALLOW);
     const a = initiator.split();
@@ -228,10 +260,10 @@ describe("the hybrid protocol", () => {
   });
 });
 
-describe("the pinned transcript (vectors/noise-ikhfs-v3.json)", () => {
+describe("the pinned transcript (vectors/noise-ikhfs-v4.json)", () => {
   test("fixed inputs give the recorded messages, hash and transport messages", () => {
     expect(pinned.protocol_name).toBe(PROTOCOL_NAME);
-    expect(pinned.prologue).toBe("tentacle-e2e/3");
+    expect(pinned.prologue).toBe("tentacle-e2e/4");
     // The inputs are the ones the test uses, so the vector cannot drift.
     expect(pinned.init_static).toBe(hex(SI));
     expect(pinned.init_ephemeral).toBe(hex(EI));
@@ -267,7 +299,7 @@ describe("no fallback", () => {
   test("a v2 reference responder refuses our message 1 (other name, other prologue)", async () => {
     const { initiator, responder } = ours();
     const m1 = message1(initiator);
-    expect(await responder.readMessage1(m1)).toEqual(EMPTY);
+    expect(responder.readMessage1(m1).payload.length).toBe(MESSAGE_1_PAYLOAD_BYTES);
     const old = new RefResponder({
       staticKey: SR,
       ephemeralKey: ER,
@@ -344,21 +376,35 @@ describe("exact lengths, checked before any DH", () => {
     });
   }
 
-  test("a message 1 with a payload is refused when written (its size is fixed)", () => {
-    const { initiator } = ours();
-    expect(
-      kindOf(() => initiator.writeMessage1(Uint8Array.of(1, 2, 3), PINNED_KEYS.publicKey)),
-    ).toBe("handshake-failed");
-  });
+  for (const delta of [-1, 1]) {
+    test(`a message 1 payload ${delta} byte off its fixed size is refused when written`, () => {
+      const { initiator } = ours();
+      initiator.beginMessage1(PINNED_KEYS.publicKey);
+      const error = thrown(() =>
+        initiator.finishMessage1(new Uint8Array(MESSAGE_1_PAYLOAD_BYTES + delta)),
+      );
+      expect(error.message).toContain(`${MESSAGE_1_PAYLOAD_BYTES} bytes`);
+    });
 
-  test("a status that is not one byte is refused when written", () => {
+    test(`a message 2 payload ${delta} byte off its fixed size is refused when written`, () => {
+      const { initiator, responder } = ours();
+      responder.readMessage1(message1(initiator));
+      responder.beginMessage2(pairFor(responder));
+      const error = thrown(() =>
+        responder.finishMessage2(new Uint8Array(MESSAGE_2_PAYLOAD_BYTES + delta)),
+      );
+      expect(error.message).toContain(`${MESSAGE_2_PAYLOAD_BYTES} bytes`);
+    });
+  }
+
+  test("the payload cannot be written before the transcript hash it is signed over", () => {
     const { initiator, responder } = ours();
-    responder.readMessage1(message1(initiator));
-    const pair = pairFor(responder);
-    expect(kindOf(() => responder.writeMessage2(Uint8Array.of(0, 0), pair))).toBe(
+    expect(kindOf(() => initiator.finishMessage1(payload1(new Uint8Array(32))))).toBe(
       "handshake-failed",
     );
-    expect(kindOf(() => responder.writeMessage2(EMPTY, pair))).toBe("handshake-failed");
+    expect(kindOf(() => responder.finishMessage2(payload2(0, new Uint8Array(32))))).toBe(
+      "handshake-failed",
+    );
   });
 
   test("injected KEM values are length-checked before any mixKey", () => {
@@ -382,7 +428,7 @@ describe("exact lengths, checked before any DH", () => {
         ct: field === "ct" ? value : valid.ct,
         ss: field === "ss" ? value : valid.ss,
       };
-      const error = thrown(() => case_.responder.writeMessage2(ALLOW, broken));
+      const error = thrown(() => case_.responder.beginMessage2(broken));
       expect(error.kind).toBe("handshake-failed");
       expect(error.message).toContain("ML-KEM");
     }
@@ -457,7 +503,7 @@ describe("bad keys under a valid tag (built with the reference)", () => {
       kemOps: bunKem,
     });
     const { responder } = ours();
-    const m1 = await ref.writeMessage1(EMPTY);
+    const m1 = await ref.writeMessage1(refP1());
     // The tag is valid, so message 1 reads (and the initiator is authenticated)…
     responder.readMessage1(m1);
     // …and the encapsulation key check is the backend's, which never guesses:
@@ -483,7 +529,7 @@ describe("bad keys under a valid tag (built with the reference)", () => {
     });
     const { initiator } = ours();
     await ref.readMessage1(message1(initiator));
-    const m2 = await ref.writeMessage2(ALLOW);
+    const m2 = await ref.writeMessage2(refP2());
     // The ciphertext decrypts (its tag is the responder's own), but the secret it
     // decapsulates to is not the responder's: the status tag is what refuses.
     const ct = initiator.readMessage2(m2);

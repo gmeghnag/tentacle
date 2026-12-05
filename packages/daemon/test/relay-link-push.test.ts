@@ -43,6 +43,7 @@ import {
   startRelayLink,
 } from "../src/relay-link.ts";
 import { SessionHost } from "../src/session-host.ts";
+import { TEST_PQ_ID, devicePq } from "./support/pq.ts";
 
 /** This serve's project (docs/feat/mobile-projects.md §2). */
 const TEST_PROJECT = { key: "proj-0123456789ab", cwd: "/u/proj" };
@@ -80,6 +81,7 @@ function store(): string {
 
 function pairPhone(configDir: string): void {
   const added = addDevice(configDir, {
+    pqId: TEST_PQ_ID,
     project: TEST_PROJECT,
     publicKey: publicKeyOf(key(2)),
     name: "iPhone",
@@ -560,6 +562,7 @@ describe("a phone that goes away DETACHES its session (the relay path, F17)", ()
     const phone = await dialPhone(link.address);
     cleanups.push(() => phone.ws.close());
     const secure = await noiseInitiator(phone.channel, {
+      ...(await devicePq(identity.identity)),
       kem: bunPq,
       staticKey: key(2),
       remoteStatic: identity.identity.publicKey,

@@ -16,7 +16,9 @@
  * all that is left of it here.
  */
 import type { SessionListEntry } from "@tentacle/protocol";
+import { RepairNeeded } from "./computer-store.ts";
 import { type LinkDiagnosis, protocolSkewOf, skewState } from "./link-diagnosis.ts";
+import { REPAIR_STATUS } from "./pair-copy.ts";
 import { describeError, projectLabel } from "./session-list.ts";
 
 /**
@@ -29,6 +31,8 @@ export type ComputerRowState =
   | "revoked"
   | "maybe-reset"
   | "broken"
+  // Paired before post-quantum sign-in, or its signing key is unusable here (pq-identity O8).
+  | "repair"
   // An e2e version skew (docs/feat/noise-binary-carrier.md): no row action, the fix is an update.
   | "update-app"
   | "update-computer";
@@ -56,6 +60,20 @@ export interface ComputerRecordLike {
   readonly name: string;
   /** `true` when the Keychain item could not be read (F-K2): the app cannot dial it at all. */
   readonly broken?: boolean;
+  /** `true` for a record that must be paired again before any dial (pq-identity O8). */
+  readonly repair?: boolean;
+}
+
+/** The "Re-pair" banner row: never dialled; its action opens the scanner. */
+export function repairRow(record: ComputerRecordLike): ComputerRow {
+  return {
+    id: record.id,
+    name: record.name,
+    project: record.name,
+    status: REPAIR_STATUS,
+    state: "repair",
+    action: "pair-again",
+  };
 }
 
 /** The row for a computer whose stored item is unreadable: pair again, or remove it here. */
@@ -84,6 +102,9 @@ export function computerRow(
 ): ComputerRow {
   if (record.broken === true) {
     return brokenRow(record);
+  }
+  if (record.repair === true || (!probe.ok && probe.error instanceof RepairNeeded)) {
+    return repairRow(record);
   }
   if (!probe.ok) {
     const described = describeError(probe.error, {

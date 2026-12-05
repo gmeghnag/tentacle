@@ -2,7 +2,7 @@
  * The pairing payload `tentacle pair` prints as a QR code and as pasteable
  * text (docs/feat/device-pairing.md, Design "Pairing payload"):
  *
- *   tentacle://pair?v=2&k=<b64url computer key>&n=<computer name>&c=<code>&a=<url>[&a=<url>…]
+ *   tentacle://pair?v=3&k=<b64url computer key>&q=<b64url ML-DSA fingerprint>&n=<computer name>&c=<code>&a=<url>[&a=<url>…]
  *
  * It is a LINK, never a credential (mobile decision 2): the `c` code is
  * one-time and only half of what pairing needs (the host still confirms), and
@@ -31,9 +31,11 @@ import { line } from "./text-line.ts";
  * that shape is unchanged by the e2e channel's own version — which has moved on
  * (v3, docs/feat/e2e-pq-kex.md) without touching this. A skewed app therefore
  * discovers the skew at the dial ("update the app, or tentacle on the computer"),
- * not at the scan.
+ * not at the scan. 3 since E2E v4 (docs/feat/pq-identity.md O4): the QR pins the
+ * computer's ML-DSA-65 fingerprint in `q=` (`p=` is the project label), so a
+ * v2 QR can no longer pair and is refused at the scan.
  */
-export const PAIRING_PAYLOAD_VERSION = 2;
+export const PAIRING_PAYLOAD_VERSION = 3;
 /** `tentacle://pair?…` */
 export const PAIRING_PAYLOAD_PREFIX = "tentacle://pair?";
 /** A pairing code: 10 Crockford base32 characters = 50 bits. */
@@ -147,6 +149,8 @@ export interface PairingPayload {
   readonly v: number;
   /** The computer's static public key. */
   readonly key: Uint8Array;
+  /** The computer's ML-DSA-65 fingerprint (`q=`, 32 bytes, `pqIdOf` in `@tentacle/transport`). */
+  readonly pqId: Uint8Array;
   /** The computer's display name (control-character free, ≤ 64 chars). */
   readonly computer: string;
   /** The one-time code, canonical (upper case). */
@@ -178,6 +182,7 @@ export type PairingPayloadResult =
 const ParamsSchema = z.object({
   v: z.literal(String(PAIRING_PAYLOAD_VERSION)),
   k: z.string().regex(KEY_RE),
+  q: z.string().regex(KEY_RE),
   n: line(PAIRING_COMPUTER_NAME_MAX),
   c: z.string().regex(CODE_RE),
   a: z.array(z.string().max(ADDRESS_MAX)).min(1).max(MAX_PAIRING_ADDRESSES),
@@ -197,7 +202,8 @@ export function isPairingName(value: string): boolean {
 /** The refusal a zod field's failure means (the first issue's path). */
 function reasonOf(field: string): PairingRefusal {
   if (field === "v") return "version";
-  if (field === "k") return "key";
+  // A bad fingerprint is a bad key: the same "this code is damaged" sentence.
+  if (field === "k" || field === "q") return "key";
   // A bad project label is a bad display name (no new refusal an older app's
   // copy would not know).
   if (field === "n" || field === "p") return "name";
@@ -219,6 +225,7 @@ export function parsePairingPayload(text: string): PairingPayloadResult {
   const raw = {
     v: params.get("v") ?? "",
     k: params.get("k") ?? "",
+    q: params.get("q") ?? "",
     n: params.get("n") ?? "",
     c: (params.get("c") ?? "").toUpperCase(),
     a: params.getAll("a"),
@@ -238,7 +245,8 @@ export function parsePairingPayload(text: string): PairingPayloadResult {
   // bytes: a decoded key cannot be any other size, and `decodeBase64Url`
   // enforces canonicality (so a padded or trailing-bit form is refused too).
   const key = decodeBase64Url(parsed.data.k);
-  if (key === undefined) {
+  const pqId = decodeBase64Url(parsed.data.q);
+  if (key === undefined || pqId === undefined) {
     return { ok: false, reason: "key" };
   }
   if (!parsed.data.a.every(isPairingAddress)) {
@@ -253,6 +261,7 @@ export function parsePairingPayload(text: string): PairingPayloadResult {
     payload: {
       v: PAIRING_PAYLOAD_VERSION,
       key,
+      pqId,
       computer: parsed.data.n,
       code: parsed.data.c,
       addresses,
@@ -278,6 +287,9 @@ export function formatPairingPayload(payload: PairingPayload): string {
   if (payload.key.length !== PAIRING_KEY_BYTES) {
     throw new Error("pairing payload: the key must be 32 bytes");
   }
+  if (payload.pqId.length !== PAIRING_KEY_BYTES) {
+    throw new Error("pairing payload: the fingerprint must be 32 bytes");
+  }
   const addresses = [...new Set(payload.addresses)];
   if (addresses.length === 0 || addresses.length > MAX_PAIRING_ADDRESSES) {
     throw new Error("pairing payload: 1 to 8 addresses");
@@ -285,6 +297,7 @@ export function formatPairingPayload(payload: PairingPayload): string {
   const parts = [
     `v=${PAIRING_PAYLOAD_VERSION}`,
     `k=${encodeBase64Url(payload.key)}`,
+    `q=${encodeBase64Url(payload.pqId)}`,
     `n=${encodeURIComponent(payload.computer)}`,
     `c=${code}`,
   ];

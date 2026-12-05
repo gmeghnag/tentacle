@@ -47,11 +47,16 @@ a pod's daemon keeps the internal `serve --stdio` argv. Every byte stream is cut
 into lines by ONE framer with a per-line cap (`transport/src/byte-framer.ts`):
 a pod cannot grow our memory by never sending a newline. Over the network the
 E2E channel (`Noise_IKhfs`, `transport/src/noise-channel.ts`) sends one Noise message
-per **binary** WebSocket frame (`E2E_CHANNEL_VERSION` 3, `transport/src/noise-frame.ts`);
-a v1 text peer is refused at the handshake, never half-spoken to
+per **binary** WebSocket frame (`E2E_CHANNEL_VERSION` 4, `transport/src/noise-frame.ts`);
+an older peer is refused at the handshake, never half-spoken to
 (`docs/feat/noise-binary-carrier.md`, `docs/eval/binary-frames.md`). The channel's
 key exchange is hybrid — X25519 with ML-KEM-768, so a recording stays private if
-either one falls (`docs/feat/e2e-pq-kex.md`).
+either one falls (`docs/feat/e2e-pq-kex.md`). Its authentication is hybrid too:
+each end also signs the handshake transcript with ML-DSA-65, and the other end
+checks that key against the fingerprint it pinned at pairing (the QR's `q=`, the
+registry's `pqId`) before it verifies the signature
+(`transport/src/pq-identity.ts`, `docs/feat/pq-identity.md`). Devices paired
+before v4 must pair again.
 
 ## 3. Decision records (ADRs)
 

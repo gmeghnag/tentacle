@@ -38,6 +38,8 @@ process.on("exit", () => {
 });
 
 const key = (fill: number) => new Uint8Array(32).fill(fill);
+/** A device's ML-DSA-65 fingerprint in these tests, tied to its key (registry v3). */
+const pq = (fill: number) => new Uint8Array(32).fill(fill ^ 0x80);
 const CODE = "K7M2QX9AB3";
 
 /** A config dir with an identity and a hand-made clock. */
@@ -56,6 +58,7 @@ function pair(configDir: string, fill: number, name = "iPhone") {
   const added = addDevice(configDir, {
     project: TEST_PROJECT,
     publicKey: key(fill),
+    pqId: pq(fill),
     name,
     now: 5_000,
   });
@@ -113,7 +116,7 @@ describe("authorize: a paired device", () => {
       timers: fakeTime().timer,
     });
     try {
-      const verdict = authority.authorize(key(2));
+      const verdict = authority.authorize(key(2), pq(2));
       expect(verdict).toEqual({
         kind: "device",
         id: device.id,
@@ -134,7 +137,7 @@ describe("authorize: a paired device", () => {
       timers: fakeTime().timer,
     });
     try {
-      expect(authority.authorize(key(9))).toBe(false);
+      expect(authority.authorize(key(9), pq(9))).toBe(false);
     } finally {
       authority.stop();
     }
@@ -148,7 +151,7 @@ describe("authorize: a paired device", () => {
       timers: fakeTime().timer,
     });
     try {
-      expect(authority.authorize(key(2))).toBe(false);
+      expect(authority.authorize(key(2), pq(2))).toBe(false);
     } finally {
       authority.stop();
     }
@@ -173,7 +176,7 @@ describe("authorize: a pairing window (F16, P1)", () => {
       now: time.now,
     });
     try {
-      const verdict = authority.authorize(key(9));
+      const verdict = authority.authorize(key(9), pq(9));
       // Smaller than the 32 MiB device cap BY FAR: an admitted stranger's
       // reassembly is what P1 is about.
       expect(verdict).toEqual({
@@ -205,9 +208,9 @@ describe("authorize: a pairing window (F16, P1)", () => {
       now: time.now,
     });
     try {
-      expect(authority.authorize(key(9))).not.toBe(false);
+      expect(authority.authorize(key(9), pq(9))).not.toBe(false);
       time.advance(1_001);
-      expect(authority.authorize(key(9))).toBe(false);
+      expect(authority.authorize(key(9), pq(9))).toBe(false);
     } finally {
       authority.stop();
     }
@@ -233,7 +236,7 @@ describe("authorize: a pairing window (F16, P1)", () => {
       alive: () => false,
     });
     try {
-      expect(authority.authorize(key(9))).toBe(false);
+      expect(authority.authorize(key(9), pq(9))).toBe(false);
     } finally {
       authority.stop();
     }
@@ -256,7 +259,7 @@ describe("a revoke closes the live socket", () => {
     const revoked = socket();
     const other = socket();
     try {
-      expect(authority.authorize(key(2))).toEqual(
+      expect(authority.authorize(key(2), pq(2))).toEqual(
         expect.objectContaining({ kind: "device", id: device.id }),
       );
       authority.register(device.id, revoked);
@@ -273,7 +276,7 @@ describe("a revoke closes the live socket", () => {
       expect(other.closed).toBe(0);
       expect(authority.liveCount()).toBe(1);
       // F7: the client's redial is denied at once — a deny is terminal.
-      expect(authority.authorize(key(2))).toBe(false);
+      expect(authority.authorize(key(2), pq(2))).toBe(false);
     } finally {
       authority.stop();
     }
@@ -292,10 +295,10 @@ describe("a revoke closes the live socket", () => {
       now: time.now,
     });
     try {
-      expect(authority.authorize(key(2))).not.toBe(false);
+      expect(authority.authorize(key(2), pq(2))).not.toBe(false);
       removeDevices(configDir, [device.id]);
       // No tick between the revoke and this call.
-      expect(authority.authorize(key(2))).toBe(false);
+      expect(authority.authorize(key(2), pq(2))).toBe(false);
     } finally {
       authority.stop();
     }
@@ -315,8 +318,8 @@ describe("a revoke closes the live socket", () => {
     const sa = socket();
     const sb = socket();
     try {
-      authority.authorize(key(2));
-      authority.authorize(key(3));
+      authority.authorize(key(2), pq(2));
+      authority.authorize(key(3), pq(3));
       authority.register(a.id, sa);
       authority.register(b.id, sb);
       const before = authority.staticKey();
@@ -341,8 +344,8 @@ describe("a revoke closes the live socket", () => {
       expect(writeRegistry(configDir, { devices: [] })).toEqual(
         expect.objectContaining({ ok: true }),
       );
-      expect(authority.authorize(key(2))).toBe(false);
-      expect(authority.authorize(key(3))).toBe(false);
+      expect(authority.authorize(key(2), pq(2))).toBe(false);
+      expect(authority.authorize(key(3), pq(3))).toBe(false);
     } finally {
       authority.stop();
     }
@@ -385,11 +388,11 @@ describe("an unreadable store fails CLOSED (F14)", () => {
       now: time.now,
     });
     try {
-      expect(authority.authorize(key(2))).not.toBe(false);
+      expect(authority.authorize(key(2), pq(2))).not.toBe(false);
       const path = join(deviceDir(configDir), "registry.json");
       writeFileSync(path, "{ not json");
-      expect(authority.authorize(key(2))).toBe(false);
-      expect(authority.authorize(key(9))).toBe(false);
+      expect(authority.authorize(key(2), pq(2))).toBe(false);
+      expect(authority.authorize(key(9), pq(9))).toBe(false);
       expect(device.id).toHaveLength(16);
     } finally {
       authority.stop();
@@ -411,7 +414,7 @@ describe("an unreadable store fails CLOSED (F14)", () => {
       timers: fakeTime().timer,
     });
     try {
-      expect(authority.authorize(key(2))).toBe(false);
+      expect(authority.authorize(key(2), pq(2))).toBe(false);
     } finally {
       authority.stop();
     }
@@ -427,7 +430,7 @@ describe("an unreadable store fails CLOSED (F14)", () => {
       onAudit: (line) => lines.push(line),
     });
     try {
-      expect(authority.authorize(key(2))).toBe(false);
+      expect(authority.authorize(key(2), pq(2))).toBe(false);
       // No identity means no static key for the responder either.
       expect(authority.staticKey()).toBeUndefined();
       // One line, not one per authorize.
@@ -556,11 +559,12 @@ describe("the authority's own report", () => {
       // A broken store DENIES, and the CLI-side writers refuse to touch it
       // (9a: never write over an unreadable registry) — so nothing repairs it
       // behind the human's back.
-      expect(authority.authorize(key(2))).toBe(false);
+      expect(authority.authorize(key(2), pq(2))).toBe(false);
       expect(
         addDevice(configDir, {
           project: TEST_PROJECT,
           publicKey: key(2),
+          pqId: pq(2),
           name: "iPhone",
           now: 6_000,
         }),
@@ -569,7 +573,126 @@ describe("the authority's own report", () => {
       // denial — the snapshot is refreshed by the stat, not by a restart).
       expect(readFileSync(path, "utf8")).toBe("{ broken");
       writeFileSync(path, original);
-      expect(authority.authorize(key(2))).not.toBe(false);
+      expect(authority.authorize(key(2), pq(2))).not.toBe(false);
+    } finally {
+      authority.stop();
+    }
+  });
+});
+
+describe("registry v3: the device's ML-DSA fingerprint (docs/feat/pq-identity.md O6)", () => {
+  /** A v2 registry entry, written as an older build did: no `pqId`. */
+  function writeV2(configDir: string, fill: number): void {
+    mkdirSync(deviceDir(configDir), { recursive: true, mode: 0o700 });
+    writeFileSync(
+      join(deviceDir(configDir), "registry.json"),
+      JSON.stringify({
+        v: 2,
+        devices: [
+          {
+            id: deviceIdOf(key(fill)),
+            name: "iPhone",
+            publicKey: Buffer.from(key(fill)).toString("base64url"),
+            pairedAt: 5_000,
+            project: TEST_PROJECT,
+          },
+        ],
+      }),
+    );
+  }
+
+  test("a v2 entry (no fingerprint) is DENIED as re-pair needed, one audit line", () => {
+    const { configDir } = store();
+    writeV2(configDir, 2);
+    const lines: string[] = [];
+    const authority = new DeviceAuthority({
+      project: TEST_PROJECT,
+      configDir,
+      timers: fakeTime().timer,
+      onAudit: (line) => lines.push(line),
+    });
+    try {
+      expect(authority.authorize(key(2), pq(2))).toBe(false);
+      expect(authority.authorize(key(2), pq(2))).toBe(false);
+      const id8 = deviceIdOf(key(2)).slice(0, 8);
+      expect(lines.filter((l) => l.startsWith("device-needs-repair"))).toEqual([
+        `device-needs-repair ${id8}`,
+      ]);
+    } finally {
+      authority.stop();
+    }
+  });
+
+  test("a v3 entry whose fingerprint differs from the handshake's is DENIED (pq mismatch)", () => {
+    const { configDir } = store();
+    pair(configDir, 2);
+    const lines: string[] = [];
+    const authority = new DeviceAuthority({
+      project: TEST_PROJECT,
+      configDir,
+      timers: fakeTime().timer,
+      onAudit: (line) => lines.push(line),
+    });
+    try {
+      expect(authority.authorize(key(2), pq(3))).toBe(false);
+      expect(lines).toContain(`device-pq-mismatch ${deviceIdOf(key(2)).slice(0, 8)}`);
+      // The right fingerprint still opens it: the deny is about the key, not the entry.
+      expect(authority.authorize(key(2), pq(2))).not.toBe(false);
+    } finally {
+      authority.stop();
+    }
+  });
+
+  test("a re-pair-needed key is at most a PAIRING connection while a window is open", () => {
+    const { configDir } = store();
+    writeV2(configDir, 2);
+    const time = fakeTime();
+    const opened = openPairing(configDir, {
+      project: TEST_PROJECT,
+      code: CODE,
+      now: time.now(),
+      pid: process.pid,
+    });
+    if (!opened.ok) throw new Error(opened.reason);
+    const authority = new DeviceAuthority({
+      project: TEST_PROJECT,
+      configDir,
+      timers: time.timer,
+      now: time.now,
+    });
+    try {
+      expect(authority.authorize(key(2), pq(2))).toEqual({
+        kind: "pairing",
+        allow: true,
+        maxMessageBytes: PAIRING_MAX_MESSAGE_BYTES,
+      });
+    } finally {
+      authority.stop();
+    }
+  });
+
+  test("no identity-pq.json: every device denied, one line naming `tentacle pair`, usable once it exists", () => {
+    const { configDir } = store();
+    pair(configDir, 2);
+    const pqPath = join(deviceDir(configDir), "identity-pq.json");
+    const saved = readFileSync(pqPath, "utf8");
+    rmSync(pqPath);
+    const lines: string[] = [];
+    const authority = new DeviceAuthority({
+      project: TEST_PROJECT,
+      configDir,
+      timers: fakeTime().timer,
+      onAudit: (line) => lines.push(line),
+    });
+    try {
+      expect(authority.authorize(key(2), pq(2))).toBe(false);
+      expect(authority.authorize(key(2), pq(2))).toBe(false);
+      const identityLines = lines.filter((l) => l.includes("identity-pq.json"));
+      expect(identityLines.length).toBe(1);
+      expect(identityLines[0]).toContain("tentacle pair");
+      // `pair` creates it: the authority's stat sees it on the next handshake.
+      writeFileSync(pqPath, saved, { mode: 0o600 });
+      expect(authority.authorize(key(2), pq(2))).not.toBe(false);
     } finally {
       authority.stop();
     }

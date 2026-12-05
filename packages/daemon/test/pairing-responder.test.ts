@@ -41,6 +41,7 @@ import {
   startPairingResponder,
 } from "../src/pairing-responder.ts";
 import { bunRelayDialer } from "../src/relay-link.ts";
+import { TEST_PQ_ID, devicePq } from "./support/pq.ts";
 
 const PROJECT = { key: "proj-pair-offline", cwd: "/u/pair-offline" };
 const CODE = "K7M2QX9AB3";
@@ -144,6 +145,7 @@ interface Phone {
 async function connectPhone(url: string, deviceKey: Uint8Array): Promise<Phone> {
   const raw = await dialPhone(url);
   const secure = await noiseInitiator(raw.channel, {
+    ...(await devicePq(key(1))),
     kem: bunPq,
     staticKey: deviceKey,
     remoteStatic: publicKeyOf(key(1)),
@@ -178,6 +180,7 @@ async function answerAsHuman(configDir: string): Promise<void> {
   const claim = readClaim(configDir, session.sid);
   if (claim === undefined) throw new Error("no claim after the wait");
   const added = addDevice(configDir, {
+    pqId: TEST_PQ_ID,
     publicKey: claim.publicKey,
     name: claim.name,
     project: PROJECT,
@@ -222,6 +225,7 @@ describe("the pairing-only responder", () => {
     // project's store lock, would be serving a live device.
     const { configDir, responder, audit } = harness();
     const added = addDevice(configDir, {
+      pqId: TEST_PQ_ID,
       publicKey: publicKeyOf(key(3)),
       name: "already paired",
       project: PROJECT,
@@ -235,6 +239,7 @@ describe("the pairing-only responder", () => {
     // close that follows it, before a `Connection` is built — so the initiator
     // may resolve and then lose the socket.
     await noiseInitiator(phone.channel, {
+      ...(await devicePq(key(1))),
       kem: bunPq,
       staticKey: key(3),
       remoteStatic: publicKeyOf(key(1)),

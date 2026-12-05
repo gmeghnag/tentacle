@@ -32,6 +32,7 @@ import { nobleKem } from "@tentacle/transport/kem";
 import { generateStaticKeypair, systemRandom } from "@tentacle/transport/noise";
 import { createPairingHooks as createHooks, sasOfPrompt } from "../e2e/pairing.ts";
 import { projectRecordId } from "../src/computer-store.ts";
+import { TEST_PHONE_PQ_ID, TEST_SIGNER } from "./support/phone-pq.ts";
 
 /**
  * The serve's project (docs/feat/mobile-projects.md §2): the key is what `pair`
@@ -113,6 +114,7 @@ async function claim(
     throw new Error(`the harness printed an unparseable payload: ${parsed.reason}`);
   }
   const key = generateStaticKeypair(systemRandom);
+  const signingKey = await TEST_SIGNER.generate(false);
   let sas = "";
   const dial = (address: string) => async (): Promise<ByteCarrier> => {
     const { webSocketCarrierFactory } = await import("@tentacle/client");
@@ -129,6 +131,13 @@ async function claim(
     random: systemRandom,
     // The phone's ML-KEM: noble, the app's backend until P2–P4.
     kem: nobleKem(systemRandom),
+    // E2E v4 (pq-identity O8): the phone's ML-DSA-65 key, as the app's signer makes one.
+    identity: {
+      publicKey: signingKey.pk,
+      sign: (message, context) => TEST_SIGNER.sign(signingKey, message, context),
+    },
+    verify: (pk, message, signature, context) =>
+      TEST_SIGNER.verify(pk, message, signature, context),
     onCompare: (code) => {
       sas = code;
     },
@@ -245,6 +254,7 @@ describe("the pairing hooks", () => {
       const added = addDevice(configDir, {
         project: TEST_PROJECT,
         publicKey: new Uint8Array(32).fill(7),
+        pqId: TEST_PHONE_PQ_ID,
         name: "iPhone",
         now: 2_000,
       });

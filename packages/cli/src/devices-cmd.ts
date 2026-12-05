@@ -170,7 +170,9 @@ export function groupDevices(
   return { groups, idle };
 }
 
-const HEADER = ["NAME", "ID", "PAIRED", "LAST SEEN", "PUSH", "LIVE"] as const;
+const HEADER = ["NAME", "ID", "PAIRED", "LAST SEEN", "PUSH", "LIVE", "STATUS"] as const;
+/** An entry with no ML-DSA fingerprint (registry v1/v2): denied until it pairs again (O6). */
+export const REPAIR_NEEDED = "re-pair needed";
 
 /** `2m`, `3h`, `5d`, and `—` for a device no daemon has ever seen. */
 export function formatSeen(nowMs: number, seenMs: number | undefined): string {
@@ -231,6 +233,8 @@ export function renderDevices(
     // The switch is part of the answer: a record with `enabled: false` sends
     // nothing, so reading it `on` would misdescribe the phone's behaviour.
     live.get(device.id)?.enabled === true ? "on" : "off",
+    // Empty for a usable entry (the row ends at LIVE, trimmed).
+    device.pqId === undefined ? REPAIR_NEEDED : "",
   ]);
   const all = [[...HEADER], ...cells];
   const widths = HEADER.map((_, i) => Math.max(...all.map((row) => (row[i] ?? "").length)));

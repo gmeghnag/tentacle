@@ -32,7 +32,8 @@ export function probeRound(
 ): Promise<readonly ProjectObservation[]> {
   return Promise.all(
     entries.map(async (entry) => {
-      const observation = entry.state === "broken" ? BROKEN : await observe(entry);
+      // A `broken` or `repair` record is never dialled (F-K2; pq-identity O8).
+      const observation = entry.state === "paired" ? await observe(entry) : BROKEN;
       onLanded?.(entry.id, observation);
       return observation;
     }),
@@ -67,6 +68,7 @@ function rowOf(entry: ComputerEntry, observation: ProjectObservation): ComputerR
     id: entry.id,
     name: entry.state === "broken" ? entry.name : entry.computer.name,
     ...(entry.state === "broken" ? { broken: true } : {}),
+    ...(entry.state === "repair" ? { repair: true } : {}),
   };
   const [row] = computerRows([record], [observation.probe], [observation.diagnosis]);
   return row as ComputerRow;

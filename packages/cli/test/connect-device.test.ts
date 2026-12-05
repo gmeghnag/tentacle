@@ -19,13 +19,16 @@ import { type DaemonDiscovery, encodeBase64Url } from "@tentacle/protocol";
 import type { ByteCarrier } from "@tentacle/transport";
 import { generateStaticKeypair, systemRandom } from "@tentacle/transport/noise";
 import { startRelay } from "../../../apps/relay/src/server.ts";
+import { until } from "../../client/test/support/fakes.ts";
+import { computerPqIdOf } from "../../daemon/test/support/pq.ts";
+import { TEST_PQ_ID, TEST_PQ_SEED } from "../../transport/test/support/pq-test-identity.ts";
 import {
   deviceConnectError,
   deviceDial,
   foldDiscovery,
   pairLaptop,
 } from "../src/connect-device.ts";
-import { defaultKeyStores, loadKey } from "../src/connect-keys.ts";
+import { defaultKeyStores, joinConnectKey, loadKey } from "../src/connect-keys.ts";
 import { type ComputerRecord, readRecord } from "../src/connect-store.ts";
 import { connectTui } from "../src/connect.ts";
 import { main } from "../src/main.ts";
@@ -43,14 +46,17 @@ function tempDir(): string {
 }
 
 const KEYS = generateStaticKeypair(systemRandom);
+/** The laptop's stored blob: X25519 ‖ ML-DSA seed (registered as `TEST_PQ_ID`). */
+const DEVICE_KEY = joinConnectKey(KEYS.privateKey, TEST_PQ_SEED);
 
 function record(over: Partial<ComputerRecord> = {}): ComputerRecord {
   return {
-    v: 1,
+    v: 2,
     name: "app",
     id: "ab".repeat(16),
     computer: "workstation",
     computerKey: encodeBase64Url(new Uint8Array(32).fill(7)),
+    computerPqId: encodeBase64Url(new Uint8Array(32).fill(8)),
     deviceId: "0123456789abcdef",
     project: { cwd: "/srv/app", label: "app" },
     addresses: ["ws://127.0.0.1:1/e2e"],
@@ -70,6 +76,7 @@ async function serve(relayUrl?: string) {
   });
   const added = addDevice(config.configDir, {
     publicKey: KEYS.publicKey,
+    pqId: TEST_PQ_ID,
     name: "laptop",
     now: 2_000,
   });
@@ -82,7 +89,12 @@ async function serve(relayUrl?: string) {
   cleanups.push(() => handle.stop());
   const identity = readIdentity(config.configDir);
   if (!identity.ok) throw new Error(identity.reason);
-  return { dir, handle, computerKey: encodeBase64Url(identity.identity.publicKey) };
+  return {
+    dir,
+    handle,
+    computerKey: encodeBase64Url(identity.identity.publicKey),
+    computerPqId: encodeBase64Url(await computerPqIdOf(config.configDir)),
+  };
 }
 
 /** Run `connectTui` over the device dial; the fake TUI lists sessions and discovers. */
@@ -106,28 +118,28 @@ async function drive(target: ComputerRecord, key: Uint8Array) {
 
 describe("deviceDial against a real serve (the load-bearing property)", () => {
   test("connectTui runs over /e2e as a DEVICE: it sees only its own daemon", async () => {
-    const { handle, computerKey } = await serve();
-    const target = record({ computerKey, addresses: [`${handle.url}/e2e`] });
-    const { seen } = await drive(target, KEYS.privateKey);
+    const { handle, computerKey, computerPqId } = await serve();
+    const target = record({ computerKey, computerPqId, addresses: [`${handle.url}/e2e`] });
+    const { seen } = await drive(target, DEVICE_KEY);
     expect(seen.listed).toBe(0);
     expect(seen.discovery?.daemons).toHaveLength(1);
     expect(seen.discovery?.daemons[0]?.self).toBe(true);
   }, 20_000);
 
   test("a key that is not registered is refused as unauthorized", async () => {
-    const { handle, computerKey } = await serve();
-    const target = record({ computerKey, addresses: [`${handle.url}/e2e`] });
-    const wrong = generateStaticKeypair(systemRandom).privateKey;
+    const { handle, computerKey, computerPqId } = await serve();
+    const target = record({ computerKey, computerPqId, addresses: [`${handle.url}/e2e`] });
+    const wrong = joinConnectKey(generateStaticKeypair(systemRandom).privateKey, TEST_PQ_SEED);
     const error = await drive(target, wrong).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ChannelError);
     expect((error as ChannelError).kind).toBe("unauthorized");
   }, 20_000);
 
   test("a wrong pinned computer key fails the handshake (F8)", async () => {
-    const { handle } = await serve();
+    const { handle, computerPqId } = await serve();
     const pinned = encodeBase64Url(generateStaticKeypair(systemRandom).publicKey);
-    const target = record({ computerKey: pinned, addresses: [`${handle.url}/e2e`] });
-    const error = await drive(target, KEYS.privateKey).catch((e: unknown) => e);
+    const target = record({ computerKey: pinned, computerPqId, addresses: [`${handle.url}/e2e`] });
+    const error = await drive(target, DEVICE_KEY).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ChannelError);
     expect((error as ChannelError).kind).not.toBe("unauthorized");
     expect(deviceConnectError(error, target).message).toContain("computer key changed?");
@@ -136,14 +148,15 @@ describe("deviceDial against a real serve (the load-bearing property)", () => {
   test("the relay's /d/<id>/e2e is just one more address", async () => {
     const relay = startRelay({ host: "127.0.0.1", port: 0, sweepMs: 10, onLog: () => {} });
     cleanups.push(() => relay.stop());
-    const { handle, computerKey } = await serve(relay.url);
+    const { handle, computerKey, computerPqId } = await serve(relay.url);
     const address = handle.relay?.address;
     expect(address).toContain("/d/");
     const target = record({
       computerKey,
+      computerPqId,
       addresses: ["ws://127.0.0.1:1/e2e", address ?? ""],
     });
-    const { seen } = await drive(target, KEYS.privateKey);
+    const { seen } = await drive(target, DEVICE_KEY);
     expect(seen.listed).toBe(0);
     expect(seen.discovery?.daemons[0]?.self).toBe(true);
   }, 20_000);
@@ -248,7 +261,7 @@ describe("dial order (P7)", () => {
   test("a live direct address wins before the relay is opened", async () => {
     const fake = carriers(() => "open");
     const { timer } = manualTimer();
-    const dial = deviceDial(record({ addresses: [DIRECT, RELAY] }), KEYS.privateKey, {
+    const dial = deviceDial(record({ addresses: [DIRECT, RELAY] }), DEVICE_KEY, {
       carrier: fake.carrier,
       race: { timer },
     });
@@ -261,7 +274,7 @@ describe("dial order (P7)", () => {
   test("a dead direct address falls back to the relay", async () => {
     const fake = carriers((a) => (a === DIRECT ? "dead" : "open"));
     const { timer } = manualTimer();
-    const dial = deviceDial(record({ addresses: [DIRECT, RELAY] }), KEYS.privateKey, {
+    const dial = deviceDial(record({ addresses: [DIRECT, RELAY] }), DEVICE_KEY, {
       carrier: fake.carrier,
       race: { timer },
     });
@@ -273,11 +286,13 @@ describe("dial order (P7)", () => {
   test("a hanging direct address holds the relay back only for the stagger", async () => {
     const fake = carriers((a) => (a === DIRECT ? "hang" : "open"));
     const { timer, pending } = manualTimer();
-    const dial = deviceDial(record({ addresses: [DIRECT, RELAY] }), KEYS.privateKey, {
+    const dial = deviceDial(record({ addresses: [DIRECT, RELAY] }), DEVICE_KEY, {
       carrier: fake.carrier,
       race: { timer, openDeadlineMs: undefined },
     });
     const result = dial().catch(() => {});
+    // The laptop's ML-DSA key is derived (async) before the race opens anything.
+    await until(() => fake.opened.length > 0 && pending.length > 0);
     expect(fake.opened).toEqual([DIRECT]);
     pending.shift()?.();
     await result;
@@ -288,7 +303,7 @@ describe("dial order (P7)", () => {
     const fake = carriers(() => "open");
     const { timer } = manualTimer();
     const target = record({ addresses: [DIRECT, OTHER, RELAY], lastAddress: OTHER });
-    await deviceDial(target, KEYS.privateKey, { carrier: fake.carrier, race: { timer } })().catch(
+    await deviceDial(target, DEVICE_KEY, { carrier: fake.carrier, race: { timer } })().catch(
       () => {},
     );
     expect(fake.opened[0]).toBe(OTHER);
@@ -298,18 +313,19 @@ describe("dial order (P7)", () => {
     const fake = carriers(() => "open");
     const { timer } = manualTimer();
     const target = record({ addresses: [DIRECT, RELAY], lastAddress: RELAY });
-    await deviceDial(target, KEYS.privateKey, { carrier: fake.carrier, race: { timer } })().catch(
+    await deviceDial(target, DEVICE_KEY, { carrier: fake.carrier, race: { timer } })().catch(
       () => {},
     );
     expect(fake.opened[0]).toBe(DIRECT);
   });
 
   test("a refused key stops the race: no second address is tried", async () => {
-    const { handle, computerKey } = await serve();
+    const { handle, computerKey, computerPqId } = await serve();
     const opened: string[] = [];
     const { timer } = manualTimer();
-    const target = record({ computerKey, addresses: [`${handle.url}/e2e`, RELAY] });
-    const dial = deviceDial(target, generateStaticKeypair(systemRandom).privateKey, {
+    const target = record({ computerKey, computerPqId, addresses: [`${handle.url}/e2e`, RELAY] });
+    const stranger = generateStaticKeypair(systemRandom).privateKey;
+    const dial = deviceDial(target, joinConnectKey(stranger, TEST_PQ_SEED), {
       carrier: (address) => {
         opened.push(address);
         return address === RELAY
@@ -324,10 +340,10 @@ describe("dial order (P7)", () => {
   }, 20_000);
 
   test("the winning address is reported", async () => {
-    const { handle, computerKey } = await serve();
+    const { handle, computerKey, computerPqId } = await serve();
     const won: string[] = [];
-    const target = record({ computerKey, addresses: [`${handle.url}/e2e`] });
-    const channel = await deviceDial(target, KEYS.privateKey, {
+    const target = record({ computerKey, computerPqId, addresses: [`${handle.url}/e2e`] });
+    const channel = await deviceDial(target, DEVICE_KEY, {
       onAnswered: (address) => won.push(address),
     })();
     channel.close();

@@ -17,7 +17,16 @@
 import { nobleKem } from "@tentacle/transport/kem";
 import type { Random } from "@tentacle/transport/noise";
 import type { PqKem } from "@tentacle/transport/pq-native";
-import { type NativePq, awsLcKem, cryptoKitKem } from "./pq-cryptokit.ts";
+import {
+  type NativeBackend,
+  type NativePq,
+  type PhoneKeyStore,
+  type PhoneSigner,
+  awsLcKem,
+  awsLcSigner,
+  cryptoKitKem,
+  cryptoKitSigner,
+} from "./pq-cryptokit.ts";
 
 /** CryptoKit's ML-KEM / ML-DSA exist from iOS 26. */
 export const CRYPTOKIT_MIN_IOS = 26;
@@ -76,3 +85,104 @@ export function selectPhoneKem(input: PhoneKemInput): PhoneKemSelection {
   }
   return noble("module-unavailable");
 }
+
+/**
+ * The backend a phone signing key is bound to FOR LIFE (docs/feat/pq-identity.md
+ * O8, eval `docs/eval/pq-auth.md` :305-309): `cryptokit-se` = a Secure Enclave
+ * CryptoKit key, `cryptokit` = a software CryptoKit key, `aws-lc` = an aws-lc key.
+ * Stored in the computer's record beside its `keyRef`.
+ */
+export type SigBackend = "cryptokit-se" | "cryptokit" | "aws-lc";
+
+export type PhoneSignerRefusal = "unsupported-android" | "update-app";
+
+export type PhoneSignerSelection =
+  | {
+      readonly ok: true;
+      readonly backend: NativeBackend;
+      readonly signer: PhoneSigner;
+      /** Ask CryptoKit for a Secure Enclave key (it falls back to software on its own). */
+      readonly preferSecureEnclave: boolean;
+      readonly reason: "ios26" | "ios<26" | "override" | "cryptokit-unavailable";
+    }
+  | { readonly ok: false; readonly reason: PhoneSignerRefusal };
+
+export type PhoneSignerInput = Omit<PhoneKemInput, "random">;
+
+/**
+ * Which ML-DSA-65 backend generates a NEW signing key (pairing). There is no
+ * noble/classical fallback: Android → `unsupported-android`; anything that is
+ * not an iOS with the native module → `update-app`. Pairing and connect consult
+ * this BEFORE any dial.
+ */
+export function selectPhoneSigner(input: PhoneSignerInput): PhoneSignerSelection {
+  if (input.os === "android") return { ok: false, reason: "unsupported-android" };
+  const major = input.os === "ios" ? osMajor(input.osVersion) : undefined;
+  const native = input.native;
+  if (major === undefined || native === null || native === undefined) {
+    return { ok: false, reason: "update-app" };
+  }
+  const pick = (
+    backend: NativeBackend,
+    reason: Extract<PhoneSignerSelection, { ok: true }>["reason"],
+  ): PhoneSignerSelection => ({
+    ok: true,
+    backend,
+    signer: backend === "cryptokit" ? cryptoKitSigner(native) : awsLcSigner(native),
+    preferSecureEnclave: backend === "cryptokit",
+    reason,
+  });
+  const awsLc = native.awsLc === true;
+  if (awsLc && native.backendOverride === "aws-lc") return pick("aws-lc", "override");
+  if (major >= CRYPTOKIT_MIN_IOS && native.cryptoKit === true) return pick("cryptokit", "ios26");
+  if (awsLc) return pick("aws-lc", major < CRYPTOKIT_MIN_IOS ? "ios<26" : "cryptokit-unavailable");
+  return { ok: false, reason: "update-app" };
+}
+
+/** The life-long binding a freshly generated key gets. */
+export function sigBackendOf(backend: NativeBackend, keyStore: PhoneKeyStore): SigBackend {
+  if (backend === "aws-lc") return "aws-lc";
+  return keyStore === "secure-enclave" ? "cryptokit-se" : "cryptokit";
+}
+
+/** The native backend a stored key's binding signs with. */
+export function nativeBackendOf(sigBackend: SigBackend): NativeBackend {
+  return sigBackend === "aws-lc" ? "aws-lc" : "cryptokit";
+}
+
+export type PhoneSignerLookup = (
+  sigBackend: SigBackend,
+) =>
+  | { readonly ok: true; readonly signer: PhoneSigner }
+  | { readonly ok: false; readonly reason: PhoneSignerRefusal };
+
+/**
+ * The signer for an EXISTING key (connect): the key's own binding, never the
+ * process's current pick, so an iPhone updated 25 → 26 keeps signing its aws-lc
+ * key on aws-lc. Android and a phone without the module refuse first, exactly
+ * as `selectPhoneSigner` does; a binding whose backend this phone lacks is
+ * `update-app`.
+ */
+export function phoneSignerLookup(input: PhoneSignerInput): PhoneSignerLookup {
+  const selection = selectPhoneSigner(input);
+  return (sigBackend) => {
+    const native = input.native;
+    if (!selection.ok || native === null) {
+      return { ok: false, reason: selection.ok ? "update-app" : selection.reason };
+    }
+    if (nativeBackendOf(sigBackend) === "aws-lc") {
+      return native.awsLc === true
+        ? { ok: true, signer: awsLcSigner(native) }
+        : { ok: false, reason: "update-app" };
+    }
+    return native.cryptoKit === true
+      ? { ok: true, signer: cryptoKitSigner(native) }
+      : { ok: false, reason: "update-app" };
+  };
+}
+
+/** The copy of a signer refusal (pairing and connect say the same thing). */
+export const SIGNER_REFUSAL_MESSAGES: Record<PhoneSignerRefusal, string> = {
+  "unsupported-android": "Pairing isn’t supported on Android yet",
+  "update-app": "Update the app — this build can’t sign in to tentacle (post-quantum)",
+};

@@ -6,6 +6,7 @@
  * no "direct/relay": the row does not know them).
  */
 import type { ComputerRow } from "./computer-rows.ts";
+import { REPAIR_WORD } from "./pair-copy.ts";
 
 /** The header dot: green, a grey ring, orange (needs the person), or neutral `wait` (not asked yet). */
 export type ComputerTone = "online" | "offline" | "attention" | "wait";
@@ -33,6 +34,7 @@ const SHORT: Record<ComputerRow["state"], string> = {
   revoked: "Access revoked",
   "maybe-reset": "Needs pairing again",
   broken: "Saved key damaged",
+  repair: REPAIR_WORD,
   "update-app": "Update the app",
   "update-computer": "Update tentacle",
 };

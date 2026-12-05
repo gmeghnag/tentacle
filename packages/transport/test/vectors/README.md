@@ -33,14 +33,18 @@ a `tentacle` block, re-derive it with the reference; the test compares bytes
 (against the reference itself, and against the RFC for the reference), so a
 copying error fails rather than passes.
 
-# `noise-ikhfs-v3.json`
+# `noise-ikhfs-v4.json`
 
 Drives `../noise-ikhfs.test.ts` (docs/feat/e2e-pq-kex.md, Tests 3). One handshake
 of the E2E channel's own protocol,
-`Noise_IKhfs_25519+MLKEM768_ChaChaPoly_SHA256` with prologue `tentacle-e2e/3`,
+`Noise_IKhfs_25519+MLKEM768_ChaChaPoly_SHA256` with prologue `tentacle-e2e/4`,
 from fixed inputs: both static keys, both ephemerals, the initiator's 64-byte
 ML-KEM seed and the responder's 32-byte ML-KEM message. It records both
 handshake messages, the handshake hash and two transport messages each way.
+E2E v4 (docs/feat/pq-identity.md): each payload is a fixed ML-DSA public key
+and a deterministic stand-in signature, a pure function of `h1`/`h2`, so the
+hash each signature covers is pinned too (`noise.ts` treats the payload as
+opaque bytes; real signatures are tested in `../pq-identity.test.ts`).
 
 **It is self-generated** — from `packages/transport/src/noise.ts`, with fixed
 inputs. It therefore proves nothing by itself: it exists to catch a CHANGE in

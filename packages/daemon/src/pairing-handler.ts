@@ -60,8 +60,18 @@ export interface PairHandlerOptions {
   readonly project: DeviceProjectRef;
   /** The computer's identity — the result's `computer`, and the SAS's own key. */
   readonly identity: DeviceIdentity;
+  /**
+   * The computer's ML-DSA-65 fingerprint, derived from the seed THIS
+   * connection's handshake signed with (the SAS's own half, O5).
+   */
+  readonly computerPqId: Uint8Array;
   /** This connection's authenticated peer key (`SecureChannel.remoteStatic`). */
   readonly remoteStatic: Uint8Array;
+  /**
+   * This connection's authenticated ML-DSA-65 fingerprint
+   * (`SecureChannel.remotePqId`): what the claim and the registry record (O6).
+   */
+  readonly remotePqId: Uint8Array;
   /** Injectable clock: every expiry is judged against it only (F24). */
   readonly now?: () => number;
   /** Injectable pid liveness (a window whose `pair` died is not usable, F2). */
@@ -226,6 +236,8 @@ export class PairHandler {
       const claim = claimPairing(this.options.configDir, {
         sid: session.sid,
         deviceKey: remoteKey,
+        devicePqId: this.options.remotePqId,
+        computerPqId: this.options.computerPqId,
         name: params.name,
         project: this.options.project.key,
         now,

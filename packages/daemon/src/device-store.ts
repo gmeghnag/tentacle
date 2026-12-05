@@ -70,9 +70,20 @@ export const DEVICE_STORE_VERSION = 1;
  * connects to, §3). This build reads v1 (every entry legacy) and v2, and writes
  * v2; an older build refuses v2 — it then denies every device (fail closed, F9).
  */
-export const REGISTRY_VERSION = 2;
-/** The registry versions this build reads (v1 = all entries legacy). */
-const READABLE_REGISTRY_VERSIONS: ReadonlySet<unknown> = new Set([1, REGISTRY_VERSION]);
+export const REGISTRY_VERSION = 3;
+/**
+ * The registry versions this build reads (v1 = all entries legacy). v3
+ * (docs/feat/pq-identity.md O6) adds `pqId`, the device's ML-DSA-65
+ * fingerprint, REQUIRED in a v3 entry; a v1/v2 entry is read with no `pqId` =
+ * "re-pair needed" (denied by the authority, listed by `tentacle devices`).
+ */
+const READABLE_REGISTRY_VERSIONS: ReadonlySet<unknown> = new Set([1, 2, REGISTRY_VERSION]);
+/**
+ * `identity-pq.json`'s own version (docs/feat/pq-identity.md O3): the computer's
+ * ML-DSA-65 seed, in its own file beside `identity.json` so creating it needs
+ * no lock and never touches the X25519 key or the computer id.
+ */
+export const PQ_IDENTITY_VERSION = 1;
 /**
  * A pairing window's version. v2 carries the `project` it was opened for: only
  * that project's `serve` admits a stranger on it. A v1 window (an older `pair`)
@@ -89,6 +100,8 @@ export const ADOPTED_DIR = "adopted";
 /** `<configDir>/devices` */
 export const DEVICE_DIR = "devices";
 export const IDENTITY_FILENAME = "identity.json";
+/** The computer's ML-DSA-65 seed (O3). */
+export const PQ_IDENTITY_FILENAME = "identity-pq.json";
 export const REGISTRY_FILENAME = "registry.json";
 /** The registry's write lock, held only while the CLI edits the list. */
 export const REGISTRY_LOCK_FILENAME = "registry.lock";
@@ -156,6 +169,11 @@ const failure = (path: string, reason: string): DeviceStoreFailure => ({ ok: fal
 export interface DeviceIdentity {
   readonly publicKey: Uint8Array;
   readonly privateKey: Uint8Array;
+  /**
+   * The ML-DSA-65 seed (FIPS 204 xi, 32 B) from `identity-pq.json` (O3). The
+   * public key is DERIVED from it (`sigPublicKey`), never stored.
+   */
+  readonly pqSeed: Uint8Array;
   readonly name: string;
   readonly createdAt: number;
 }
@@ -180,6 +198,12 @@ export interface PairedDevice {
   readonly name: string;
   readonly publicKey: Uint8Array;
   readonly pairedAt: number;
+  /**
+   * The device's ML-DSA-65 fingerprint (registry v3, O6). Absent = an entry
+   * read from a v1/v2 file: "re-pair needed", denied until the device pairs
+   * again.
+   */
+  readonly pqId?: Uint8Array;
   /**
    * The ONE project this key opens (registry v2). Absent = a LEGACY entry (read
    * from a v1 file, or kept so by a v2 rewrite): it opens the project that
@@ -220,6 +244,11 @@ function readKey(value: unknown): Uint8Array | undefined {
   return bytes !== undefined && bytes.length === KEY_BYTES ? bytes : undefined;
 }
 
+/** Two public byte strings equal (fingerprints, keys: no timing secret). */
+function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((v, i) => v === b[i]);
+}
+
 /** `<dir>` at 0700 (or tightened if it already existed loose). Never recursive beyond one level. */
 function ensureDir(dir: string): void {
   try {
@@ -234,6 +263,7 @@ function tightenModes(configDir: string): void {
   try {
     chmodSync(deviceDir(configDir), 0o700);
     chmodSync(join(deviceDir(configDir), IDENTITY_FILENAME), 0o600);
+    chmodSync(join(deviceDir(configDir), PQ_IDENTITY_FILENAME), 0o600);
   } catch {
     // Not ours to fix here (a read-only config dir, a foreign owner).
   }
@@ -319,11 +349,86 @@ export function readIdentity(configDir: string): IdentityResult {
   if (!isStamp(value.createdAt)) {
     return failure(path, "createdAt is not a timestamp");
   }
+  const pq = readPqSeed(configDir);
+  if (!pq.ok) {
+    return pq;
+  }
   return {
     ok: true,
     path,
-    identity: { publicKey, privateKey, name: value.name, createdAt: value.createdAt },
+    identity: {
+      publicKey,
+      privateKey,
+      pqSeed: pq.seed,
+      name: value.name,
+      createdAt: value.createdAt,
+    },
   };
+}
+
+/**
+ * Read `identity-pq.json` (O3). Absent = `missing` (only a creator acts on it:
+ * `loadOrCreateIdentity`, `replaceIdentity`); unreadable or an unknown version
+ * = refused, never rewritten — every device is then denied (fail closed).
+ */
+function readPqSeed(
+  configDir: string,
+): { readonly ok: true; readonly seed: Uint8Array } | DeviceStoreFailure {
+  const path = join(deviceDir(configDir), PQ_IDENTITY_FILENAME);
+  const read = readJson(path);
+  if (read.kind === "unreadable") {
+    return read.failure;
+  }
+  if (read.kind === "absent") {
+    return {
+      ok: false,
+      missing: true,
+      path,
+      reason: "no post-quantum identity on this computer — run `tentacle pair`",
+    };
+  }
+  const value = read.value;
+  if (!isObject(value)) {
+    return failure(path, "not an object");
+  }
+  if (value.v !== PQ_IDENTITY_VERSION) {
+    return failure(path, `unknown version ${String(value.v)}`);
+  }
+  const seed = readKey(value.seed);
+  if (seed === undefined) {
+    return failure(path, "seed is not 32-byte base64url");
+  }
+  return { ok: true, seed };
+}
+
+/** The record of a fresh `identity-pq.json`: 32 random bytes are an ML-DSA-65 seed. */
+function pqSeedRecord(random: Random, createdAt: number): string {
+  return JSON.stringify({
+    v: PQ_IDENTITY_VERSION,
+    seed: encodeBase64Url(random(KEY_BYTES)),
+    createdAt,
+  });
+}
+
+/**
+ * Create `path` with `content` ONLY if it does not exist: tmp + exclusive
+ * `link`, so two creators converge on the first one's file (F12). `EEXIST` is
+ * success — the winner's file is the truth; the caller reads it back.
+ */
+let createCounter = 0;
+function createExclusive(dir: string, path: string, content: string, stamp: number): void {
+  createCounter += 1;
+  const tmp = join(dir, `.create.${process.pid}.${stamp.toString(36)}.${createCounter}.tmp`);
+  try {
+    writeFileSync(tmp, content, { mode: 0o600 });
+    linkSync(tmp, path);
+  } catch (error) {
+    if ((error as { code?: unknown }).code !== "EEXIST") {
+      throw error;
+    }
+  } finally {
+    rmSync(tmp, { force: true });
+  }
 }
 
 export interface IdentityOptions {
@@ -360,27 +465,33 @@ export function loadOrCreateIdentity(configDir: string, options: IdentityOptions
     return failure(dir, (error as Error).message);
   }
   const random = options.random ?? systemRandom;
-  const keypair = generateStaticKeypair(random);
   const createdAt = options.now ?? Date.now();
-  const record = {
-    v: DEVICE_STORE_VERSION,
-    publicKey: encodeBase64Url(keypair.publicKey),
-    privateKey: encodeBase64Url(keypair.privateKey),
-    name: options.name,
-    createdAt,
-  };
-  const tmp = join(dir, `.identity.${process.pid}.${createdAt.toString(36)}.tmp`);
+  // Each file is created only if absent (an existing one is never touched:
+  // EEXIST = someone else created it first, theirs is the identity, F12). An
+  // upgraded computer has `identity.json` and lacks only the seed (O3): the
+  // X25519 key and the computer id stay as they are.
+  const pqPath = join(dir, PQ_IDENTITY_FILENAME);
   try {
-    writeFileSync(tmp, JSON.stringify(record), { mode: 0o600 });
-    linkSync(tmp, path);
-  } catch (error) {
-    if ((error as { code?: unknown }).code !== "EEXIST") {
-      rmSync(tmp, { force: true });
-      return failure(path, (error as Error).message);
+    if (readJson(path).kind === "absent") {
+      const keypair = generateStaticKeypair(random);
+      const record = {
+        v: DEVICE_STORE_VERSION,
+        publicKey: encodeBase64Url(keypair.publicKey),
+        privateKey: encodeBase64Url(keypair.privateKey),
+        name: options.name,
+        createdAt,
+      };
+      createExclusive(dir, path, JSON.stringify(record), createdAt);
     }
-    // Someone else created it first: theirs is the identity (F12).
-  } finally {
-    rmSync(tmp, { force: true });
+  } catch (error) {
+    return failure(path, (error as Error).message);
+  }
+  try {
+    if (readJson(pqPath).kind === "absent") {
+      createExclusive(dir, pqPath, pqSeedRecord(random, createdAt), createdAt);
+    }
+  } catch (error) {
+    return failure(pqPath, (error as Error).message);
   }
   // A store written by an older, looser build (or by a umask quirk): tighten it.
   tightenModes(configDir);
@@ -393,7 +504,9 @@ export function replaceIdentity(configDir: string, options: IdentityOptions): Id
   const path = join(dir, IDENTITY_FILENAME);
   try {
     ensureDir(dir);
-    const keypair = generateStaticKeypair(options.random ?? systemRandom);
+    const random = options.random ?? systemRandom;
+    const createdAt = options.now ?? Date.now();
+    const keypair = generateStaticKeypair(random);
     writeAtomic(
       path,
       JSON.stringify({
@@ -401,9 +514,11 @@ export function replaceIdentity(configDir: string, options: IdentityOptions): Id
         publicKey: encodeBase64Url(keypair.publicKey),
         privateKey: encodeBase64Url(keypair.privateKey),
         name: options.name,
-        createdAt: options.now ?? Date.now(),
+        createdAt,
       }),
     );
+    // BOTH halves of the identity are replaced (O3): a reset ML-DSA key too.
+    writeAtomic(join(dir, PQ_IDENTITY_FILENAME), pqSeedRecord(random, createdAt));
   } catch (error) {
     return failure(path, (error as Error).message);
   }
@@ -434,7 +549,22 @@ function readDevice(value: unknown): PairedDevice | undefined {
   if (!isStamp(value.pairedAt)) {
     return undefined;
   }
-  const base = { id: value.id, name: value.name, publicKey, pairedAt: value.pairedAt };
+  let pqId: Uint8Array | undefined;
+  if (value.pqId !== undefined) {
+    // A malformed fingerprint is a malformed ENTRY: reading it as "absent"
+    // would only deny, but a file this build cannot read is refused whole.
+    pqId = readKey(value.pqId);
+    if (pqId === undefined) {
+      return undefined;
+    }
+  }
+  const base = {
+    id: value.id,
+    name: value.name,
+    publicKey,
+    pairedAt: value.pairedAt,
+    ...(pqId !== undefined ? { pqId } : {}),
+  };
   if (value.project === undefined) {
     return base;
   }
@@ -492,8 +622,15 @@ export function readRegistry(configDir: string): RegistryResult {
   const devices: PairedDevice[] = [];
   for (const [index, entry] of value.devices.entries()) {
     const device = readDevice(entry);
-    // A v1 file never had projects: a `project` there is not ours to trust.
-    if (device === undefined || (value.v === 1 && device.project !== undefined)) {
+    // A v1 file never had projects, a v1/v2 file never had fingerprints: a
+    // member there is not ours to trust. A v3 entry WITHOUT `pqId` is a v1/v2
+    // entry carried across a rewrite (the CLI never writes a new one so): it
+    // stays "re-pair needed", exactly as it was read.
+    if (
+      device === undefined ||
+      (value.v === 1 && device.project !== undefined) ||
+      (value.v !== REGISTRY_VERSION && device.pqId !== undefined)
+    ) {
       return failure(path, `device ${index} is malformed`);
     }
     devices.push(device);
@@ -510,6 +647,8 @@ function serializeRegistry(registry: DeviceRegistry): string {
       name: d.name,
       publicKey: encodeBase64Url(d.publicKey),
       pairedAt: d.pairedAt,
+      // An entry with no fingerprint stays "re-pair needed" across a rewrite.
+      ...(d.pqId !== undefined ? { pqId: encodeBase64Url(d.pqId) } : {}),
       // A legacy entry STAYS legacy across a rewrite (no member at all).
       ...(d.project !== undefined ? { project: { key: d.project.key, cwd: d.project.cwd } } : {}),
     })),
@@ -673,7 +812,17 @@ export function dedupeName(
 }
 
 export type AddDeviceResult =
-  | { readonly ok: true; readonly device: PairedDevice; readonly registry: DeviceRegistry }
+  | {
+      readonly ok: true;
+      readonly device: PairedDevice;
+      readonly registry: DeviceRegistry;
+      /**
+       * Entries of the same project and the same name WITHOUT a fingerprint,
+       * dropped in the same locked write (O6): they were already denied ("re-pair
+       * needed"), so a spoofed name can only remove a dead entry. The caller audits them.
+       */
+      readonly dropped: readonly PairedDevice[];
+    }
   | DeviceStoreFailure;
 
 /**
@@ -689,6 +838,8 @@ export function addDevice(
   configDir: string,
   device: {
     readonly publicKey: Uint8Array;
+    /** The device's ML-DSA-65 fingerprint, from the channel (never from params). */
+    readonly pqId: Uint8Array;
     readonly name: string;
     readonly now?: number;
     readonly project?: DeviceProjectRef;
@@ -699,6 +850,12 @@ export function addDevice(
   }
   if (device.publicKey.length !== KEY_BYTES) {
     return failure(join(deviceDir(configDir), REGISTRY_FILENAME), "the device key is not 32 bytes");
+  }
+  if (device.pqId.length !== KEY_BYTES) {
+    return failure(
+      join(deviceDir(configDir), REGISTRY_FILENAME),
+      "the device fingerprint is not 32 bytes",
+    );
   }
   if (!isPairingName(device.name)) {
     return failure(
@@ -725,21 +882,41 @@ export function addDevice(
       if (existing.project?.key !== device.project?.key) {
         return failure(path, `this device key is already paired (${id}) for another project`);
       }
-      return { ok: true, device: existing, registry: current.registry };
+      if (existing.pqId !== undefined && bytesEqual(existing.pqId, device.pqId)) {
+        return { ok: true, device: existing, registry: current.registry, dropped: [] };
+      }
+      // The same X25519 key paired again with a new (or a first) ML-DSA key:
+      // the human just confirmed a SAS that covers the new fingerprint, so the
+      // entry takes it — never two entries for one key.
+      const updated: PairedDevice = { ...existing, pqId: Uint8Array.from(device.pqId) };
+      const registry: DeviceRegistry = {
+        devices: current.registry.devices.map((d) => (d.id === id ? updated : d)),
+      };
+      ensureDir(dir);
+      writeAtomic(path, serializeRegistry(registry));
+      return { ok: true, device: updated, registry, dropped: [] };
     }
+    // O6: a same-project, same-name entry with no fingerprint is a dead one
+    // (denied as "re-pair needed"); the phone re-pairing replaces it.
+    const dropped = current.registry.devices.filter(
+      (d) =>
+        d.pqId === undefined && d.name === device.name && d.project?.key === device.project?.key,
+    );
+    const kept = current.registry.devices.filter((d) => !dropped.includes(d));
     const entry: PairedDevice = {
       id,
-      name: dedupeName(current.registry, device.name, device.project),
+      name: dedupeName({ devices: kept }, device.name, device.project),
       publicKey: device.publicKey,
+      pqId: Uint8Array.from(device.pqId),
       pairedAt: device.now ?? Date.now(),
       ...(device.project !== undefined
         ? { project: { key: device.project.key, cwd: device.project.cwd } }
         : {}),
     };
-    const registry: DeviceRegistry = { devices: [...current.registry.devices, entry] };
+    const registry: DeviceRegistry = { devices: [...kept, entry] };
     ensureDir(dir);
     writeAtomic(path, serializeRegistry(registry));
-    return { ok: true, device: entry, registry };
+    return { ok: true, device: entry, registry, dropped };
   } catch (error) {
     return failure(path, (error as Error).message);
   } finally {
@@ -992,6 +1169,8 @@ export interface PairingSession {
 /** What a phone claimed for a window (written exclusively: one claim per window). */
 export interface PairingClaim {
   readonly publicKey: Uint8Array;
+  /** The device's ML-DSA-65 fingerprint, from the channel (O6). */
+  readonly pqId: Uint8Array;
   readonly name: string;
   /** The compare code both screens show. */
   readonly sas: string;
@@ -1208,6 +1387,13 @@ export function claimPairing(
   options: {
     readonly sid: string;
     readonly deviceKey: Uint8Array;
+    /** The device's ML-DSA-65 fingerprint, the channel's `remotePqId`. */
+    readonly devicePqId: Uint8Array;
+    /**
+     * THIS computer's fingerprint, `pqIdOf(sigPublicKey(identity.pqSeed))` — the
+     * caller derives it (async) from the very seed its channel signed with.
+     */
+    readonly computerPqId: Uint8Array;
     readonly name: string;
     /** The claimer's project key: a window of another project is `gone` (F12). */
     readonly project: string;
@@ -1216,6 +1402,8 @@ export function claimPairing(
   if (
     !SID_RE.test(options.sid) ||
     options.deviceKey.length !== KEY_BYTES ||
+    options.devicePqId.length !== KEY_BYTES ||
+    options.computerPqId.length !== KEY_BYTES ||
     !isPairingName(options.name)
   ) {
     return { ok: false, reason: "gone" };
@@ -1237,15 +1425,25 @@ export function claimPairing(
   }
   const claim: PairingClaim = {
     publicKey: options.deviceKey,
+    pqId: options.devicePqId,
     name: options.name,
-    sas: pairingSas(identity.identity.publicKey, options.deviceKey),
+    sas: pairingSas(
+      identity.identity.publicKey,
+      options.computerPqId,
+      options.deviceKey,
+      options.devicePqId,
+    ),
     at: now,
   };
   try {
     mkdirSync(pairingDirOf(configDir), { recursive: true, mode: 0o700 });
     writeFileSync(
       claimPath(configDir, options.sid),
-      JSON.stringify({ ...claim, publicKey: encodeBase64Url(claim.publicKey) }),
+      JSON.stringify({
+        ...claim,
+        publicKey: encodeBase64Url(claim.publicKey),
+        pqId: encodeBase64Url(claim.pqId),
+      }),
       { flag: "wx", mode: 0o600 },
     );
   } catch (error) {
@@ -1267,14 +1465,20 @@ export function readClaim(configDir: string, sid: string): PairingClaim | undefi
     return undefined;
   }
   const publicKey = readKey(read.value.publicKey);
+  const pqId = readKey(read.value.pqId);
   const { name, sas, at } = read.value;
-  if (publicKey === undefined || typeof name !== "string" || !isPairingName(name)) {
+  if (
+    publicKey === undefined ||
+    pqId === undefined ||
+    typeof name !== "string" ||
+    !isPairingName(name)
+  ) {
     return undefined;
   }
   if (typeof sas !== "string" || !/^\d{6}$/.test(sas) || !isStamp(at)) {
     return undefined;
   }
-  return { publicKey, name, sas, at };
+  return { publicKey, pqId, name, sas, at };
 }
 
 /** The human's answer, written by `pair` after the registry (F3 ordering). */

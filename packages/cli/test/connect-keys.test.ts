@@ -32,7 +32,8 @@ function tempDir(): string {
 }
 
 const ID = "ab".repeat(16);
-const KEY = new Uint8Array(32).map((_, i) => i + 1);
+/** A stored connect key: X25519 (32 B) ‖ ML-DSA-65 seed (32 B). */
+const KEY = new Uint8Array(64).map((_, i) => i + 1);
 const SECRET = encodeBase64Url(KEY);
 
 interface Call {
@@ -71,11 +72,12 @@ function fakeSecurity(over: { broken?: boolean; locked?: boolean } = {}) {
 
 function record(keyStore: "keychain" | "file"): ComputerRecord {
   return {
-    v: 1,
+    v: 2,
     name: "app",
     id: ID,
     computer: "workstation",
     computerKey: encodeBase64Url(new Uint8Array(32).fill(7)),
+    computerPqId: encodeBase64Url(new Uint8Array(32).fill(8)),
     deviceId: "0123456789abcdef",
     addresses: ["ws://127.0.0.1:1/e2e"],
     keyStore,

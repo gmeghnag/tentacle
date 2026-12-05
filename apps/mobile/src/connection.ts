@@ -38,14 +38,16 @@ import {
   isRelayDeviceAddress,
 } from "@tentacle/protocol";
 import type { ByteCarrier, DuplexChannel } from "@tentacle/transport";
-import type { Random } from "@tentacle/transport/noise";
-import type { PqKem } from "@tentacle/transport/pq-native";
+import type { PqIdentity, PqVerify, Random } from "@tentacle/transport/noise";
+import { MLDSA_PUBLIC_KEY_BYTES, type PqKem } from "@tentacle/transport/pq-native";
 import { type AppLog, type AppLogField, createAppLog, errorShape } from "./app-log.ts";
+import { RepairNeeded, needsRepair } from "./computer-store.ts";
 import type { StoredComputer } from "./computers.ts";
 import { createForegroundGate } from "./foreground-gate.ts";
 import { sha256Hex } from "./hash.ts";
 import { phoneHooksTrust } from "./hooks-trust.ts";
 import { type LinkDiagnoser, createLinkDiagnoser } from "./link-diagnosis.ts";
+import { type PhoneSignerLookup, SIGNER_REFUSAL_MESSAGES } from "./pq-select.ts";
 import type { RNWebSocketCtor } from "./rn-websocket.ts";
 import { rnWebSocketCtor } from "./rn-websocket.ts";
 
@@ -92,6 +94,13 @@ export interface OpenComputerDeps {
    * process — CryptoKit on iOS 26+, noble elsewhere (docs/feat/pq-ios-cryptokit.md).
    */
   readonly kem: PqKem;
+  /**
+   * The ML-DSA-65 signer for the record's OWN key binding (`pqKey.sigBackend`,
+   * docs/feat/pq-identity.md O8), REQUIRED: `phoneSignerLookup` once per process.
+   * A refusal (Android, no module, a backend this phone lacks) stops the dial
+   * before any socket opens.
+   */
+  readonly signers: PhoneSignerLookup;
   /**
    * The diagnosis to feed, when the caller keeps ONE per computer: a dial that
    * fails THREE times across mounts (a computer reset, F-L3) can only be called
@@ -283,6 +292,63 @@ function pinnedKey(computer: StoredComputer): Uint8Array {
   return key;
 }
 
+function lostKey(computer: StoredComputer): RepairNeeded {
+  return new RepairNeeded(
+    `This phone can no longer use its sign-in key for '${computer.name}' — pair it again`,
+  );
+}
+
+/**
+ * The record's post-quantum identity (docs/feat/pq-identity.md O8), or a LOCAL
+ * refusal before any socket: a v1 record → `RepairNeeded`; Android / no module /
+ * a backend this phone lacks → `ComputerRecordError` with the signer copy. The
+ * signer is the record's own binding (`sigBackend`), never the process's pick.
+ * `lost()` says whether a signing attempt failed (an unusable SE key).
+ */
+export function pqIdentityOf(
+  computer: StoredComputer,
+  signers: PhoneSignerLookup,
+): {
+  readonly remotePqId: Uint8Array;
+  readonly identity: PqIdentity;
+  readonly verify: PqVerify;
+  readonly lost: () => boolean;
+} {
+  const pqKey = computer.pqKey;
+  if (needsRepair(computer) || pqKey === undefined || computer.computerPqId === undefined) {
+    throw new RepairNeeded(
+      `'${computer.name}' must be paired again (post-quantum sign-in) — run \`tentacle pair\` on it and scan the code`,
+    );
+  }
+  const remotePqId = decodeBase64Url(computer.computerPqId);
+  const publicKey = decodeBase64Url(pqKey.pk);
+  if (remotePqId?.length !== 32 || publicKey?.length !== MLDSA_PUBLIC_KEY_BYTES) {
+    throw new RepairNeeded(`'${computer.name}' has an unreadable sign-in key — pair it again`);
+  }
+  const found = signers(pqKey.sigBackend);
+  if (!found.ok) {
+    throw new ComputerRecordError(SIGNER_REFUSAL_MESSAGES[found.reason]);
+  }
+  const { signer } = found;
+  let lost = false;
+  return {
+    remotePqId,
+    identity: {
+      publicKey,
+      sign: async (message, context) => {
+        try {
+          return await signer.sign(pqKey, message, context);
+        } catch (error) {
+          lost = true;
+          throw error;
+        }
+      },
+    },
+    verify: (pk, message, signature, context) => signer.verify(pk, message, signature, context),
+    lost: () => lost,
+  };
+}
+
 /**
  * Dial a computer over `/e2e`, perform `initialize`, and hand back the client.
  *
@@ -306,6 +372,7 @@ export async function openComputer(
   if (computer.addresses.length === 0) {
     throw new ComputerRecordError(`'${computer.name}' has no address — pair again`);
   }
+  const pq = pqIdentityOf(computer, deps.signers);
   /** The last close code per dialled URL, and the address each opened channel came from (§6 `absent`). */
   const closeCodes = new Map<string, number>();
   const addressOf = new WeakMap<ByteCarrier, string>();
@@ -385,6 +452,9 @@ export async function openComputer(
           remoteStatic,
           random: deps.random,
           kem: deps.kem,
+          remotePqId: pq.remotePqId,
+          identity: pq.identity,
+          verify: pq.verify,
         })();
         phase("dial-confirm", { ok: true });
         return secure;
@@ -410,10 +480,18 @@ export async function openComputer(
     // Bounded per round, as the CLI's dial is (`connect-device.ts`): a socket
     // that never opens must not wait for iOS's TCP timeout (~63 s). The first
     // dial is awaited before any client exists, so no link deadline covers it.
-    const channel = await firstAnswering(computer.addresses, steps, memory, {
-      openDeadlineMs: PAIRING_OPEN_DEADLINE_MS,
-      ...deps.race,
-    });
+    let channel: DuplexChannel;
+    try {
+      channel = await firstAnswering(computer.addresses, steps, memory, {
+        openDeadlineMs: PAIRING_OPEN_DEADLINE_MS,
+        ...deps.race,
+      });
+    } catch (error) {
+      // The phone could not sign with its own key (SE key after a restore):
+      // a local fact, so the row says "Re-pair", not "unreachable".
+      if (pq.lost()) throw lostKey(computer);
+      throw error;
+    }
     diagnosis.ok();
     const winner = memory.lastGood === undefined ? undefined : computer.addresses[memory.lastGood];
     if (winner !== undefined && winner !== answered) {

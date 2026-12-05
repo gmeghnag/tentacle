@@ -23,10 +23,12 @@ import {
 } from "../src/index.ts";
 
 const KEY = new Uint8Array(32).fill(7);
+const PQ_ID = new Uint8Array(32).map((_, i) => i * 7 + 1);
 const ADDRESS = "ws://203.0.113.8:4001/e2e";
 const payload = (over: Partial<Parameters<typeof formatPairingPayload>[0]> = {}) => ({
   v: PAIRING_PAYLOAD_VERSION,
   key: KEY,
+  pqId: PQ_ID,
   computer: "gabriel-mac",
   code: "K7M2QX9AB3",
   addresses: [ADDRESS],
@@ -69,13 +71,14 @@ describe("base64url", () => {
 describe("payload round trip", () => {
   test("keeps the key, the name, the code and the addresses", () => {
     const text = formatPairingPayload(payload());
-    expect(text.startsWith("tentacle://pair?v=2&")).toBe(true);
-    // T-P1: 2 since E2E v2 (docs/feat/noise-binary-carrier.md).
-    expect(PAIRING_PAYLOAD_VERSION).toBe(2);
+    expect(text.startsWith("tentacle://pair?v=3&")).toBe(true);
+    // 3 since E2E v4 (docs/feat/pq-identity.md O4).
+    expect(PAIRING_PAYLOAD_VERSION).toBe(3);
     const result = parse(text);
     if (!result.ok) throw new Error(`refused: ${result.reason}`);
     expect(result.payload.v).toBe(PAIRING_PAYLOAD_VERSION);
     expect([...result.payload.key]).toEqual([...KEY]);
+    expect([...result.payload.pqId]).toEqual([...PQ_ID]);
     expect(result.payload.computer).toBe("gabriel-mac");
     expect(result.payload.code).toBe("K7M2QX9AB3");
     expect(result.payload.addresses).toEqual([ADDRESS]);
@@ -133,9 +136,10 @@ describe("refusals carry a reason", () => {
   });
 
   test("an unknown or missing version", () => {
-    // A v1 QR (from a tentacle on E2E v1) and a future v3 are both refused, never guessed at.
+    // A v2 QR (E2E v3, no fingerprint) and a future v4 are both refused, never guessed at.
     expect(parse(withParam("v", "1"))).toEqual({ ok: false, reason: "version" });
-    expect(parse(withParam("v", "3"))).toEqual({ ok: false, reason: "version" });
+    expect(parse(withParam("v", "2"))).toEqual({ ok: false, reason: "version" });
+    expect(parse(withParam("v", "4"))).toEqual({ ok: false, reason: "version" });
     expect(parse(withParam("v", ""))).toEqual({ ok: false, reason: "version" });
   });
 
@@ -145,6 +149,22 @@ describe("refusals carry a reason", () => {
       reason: "key",
     });
     expect(parse(withParam("k", "not a key!"))).toEqual({ ok: false, reason: "key" });
+  });
+
+  test("the fingerprint `q` is required, 32 bytes, canonical base64url (O4)", () => {
+    const url = new URL(base());
+    url.searchParams.delete("q");
+    expect(parse(url.toString())).toEqual({ ok: false, reason: "key" });
+    expect(parse(withParam("q", encodeBase64Url(new Uint8Array(16))))).toEqual({
+      ok: false,
+      reason: "key",
+    });
+    expect(parse(withParam("q", "not a key!"))).toEqual({ ok: false, reason: "key" });
+    // `p` is still the project label, never the fingerprint.
+    const result = parse(`${base()}&p=lab`);
+    if (!result.ok) throw new Error(`refused: ${result.reason}`);
+    expect(result.payload.project).toBe("lab");
+    expect([...result.payload.pqId]).toEqual([...PQ_ID]);
   });
 
   test("a name that is empty or carries a control character", () => {
@@ -191,6 +211,7 @@ function formatPairingPayloadRaw(p: ReturnType<typeof payload>, addresses: strin
   const parts = [
     `v=${PAIRING_PAYLOAD_VERSION}`,
     `k=${encodeBase64Url(p.key)}`,
+    `q=${encodeBase64Url(p.pqId)}`,
     `n=${encodeURIComponent(p.computer)}`,
     `c=${p.code}`,
     ...addresses.map((a) => `a=${encodeURIComponent(a)}`),

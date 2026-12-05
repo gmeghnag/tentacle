@@ -16,6 +16,7 @@
 import { readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { PAIRING_KEY_BYTES, decodeBase64Url, encodeBase64Url } from "@tentacle/protocol";
+import { MLDSA_SEED_BYTES } from "@tentacle/transport/pq-native";
 import {
   CONNECT_DIR,
   type ComputerRecord,
@@ -24,6 +25,36 @@ import {
   createPrivateFile,
   privateDir,
 } from "./connect-store.ts";
+
+/**
+ * The stored secret (docs/feat/pq-identity.md O7): this laptop's X25519 static
+ * key (32 B) ‖ its ML-DSA-65 seed (32 B). One blob, one Keychain item, one file.
+ */
+export const CONNECT_KEY_BYTES = PAIRING_KEY_BYTES + MLDSA_SEED_BYTES;
+
+/** The two halves of a stored blob (a wrong length is a caller bug: `decodeKey` checked it). */
+export function splitConnectKey(blob: Uint8Array): {
+  readonly staticKey: Uint8Array;
+  readonly pqSeed: Uint8Array;
+} {
+  if (blob.length !== CONNECT_KEY_BYTES) {
+    throw new Error(`a connect key is ${CONNECT_KEY_BYTES} bytes`);
+  }
+  return {
+    staticKey: blob.slice(0, PAIRING_KEY_BYTES),
+    pqSeed: blob.slice(PAIRING_KEY_BYTES),
+  };
+}
+
+export function joinConnectKey(staticKey: Uint8Array, pqSeed: Uint8Array): Uint8Array {
+  if (staticKey.length !== PAIRING_KEY_BYTES || pqSeed.length !== MLDSA_SEED_BYTES) {
+    throw new Error("a connect key is an X25519 key and an ML-DSA-65 seed, 32 bytes each");
+  }
+  const blob = new Uint8Array(CONNECT_KEY_BYTES);
+  blob.set(staticKey, 0);
+  blob.set(pqSeed, PAIRING_KEY_BYTES);
+  return blob;
+}
 
 export const KEYCHAIN_SERVICE = "tentacle.connect";
 export const SECURITY_BIN = "/usr/bin/security";
@@ -77,7 +108,8 @@ function checkId(id: string): void {
 
 function decodeKey(encoded: string): Uint8Array | undefined {
   const key = decodeBase64Url(encoded.trim());
-  return key?.length === PAIRING_KEY_BYTES ? key : undefined;
+  // A 32-byte key is a pre-v4 (classical) one: unusable, as if absent.
+  return key?.length === CONNECT_KEY_BYTES ? key : undefined;
 }
 
 export function keychainKeyStore(run: CommandRun): KeyStore {
@@ -182,7 +214,10 @@ export async function storeKey(
 }
 
 /** The record's key, from the store the record NAMES: never a silent fallback (F2). */
-export async function loadKey(stores: KeyStores, record: ComputerRecord): Promise<Uint8Array> {
+export async function loadKey(
+  stores: KeyStores,
+  record: Pick<ComputerRecord, "id" | "name" | "keyStore" | "deviceId">,
+): Promise<Uint8Array> {
   const key = await stores[record.keyStore]?.get(record.id);
   if (key === undefined) {
     throw new Error(

@@ -42,6 +42,7 @@ import {
   writePushRegistration,
 } from "@tentacle/daemon";
 import { expectPosixMode } from "../../../scripts/test/support/posix-only.ts";
+import { TEST_PQ_ID, devicePq } from "./support/pq.ts";
 
 const dirs: string[] = [];
 const newDir = (): string => {
@@ -86,7 +87,12 @@ const register = (
 /** A paired device (so `removeDevices` has an entry to revoke). */
 const pair = (configDir: string, fill: number): string => {
   loadOrCreateIdentity(configDir, { name: "gabriel-laptop" });
-  const added = addDevice(configDir, { publicKey: key(fill), name: `phone-${fill}`, now: 1 });
+  const added = addDevice(configDir, {
+    publicKey: key(fill),
+    pqId: TEST_PQ_ID,
+    name: `phone-${fill}`,
+    now: 1,
+  });
   if (!added.ok) throw new Error(added.reason);
   return deviceIdOf(key(fill));
 };

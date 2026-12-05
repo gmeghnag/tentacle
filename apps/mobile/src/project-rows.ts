@@ -17,6 +17,7 @@
  */
 import type { SessionListEntry } from "@tentacle/protocol";
 import type { ComputerProbe } from "./computer-rows.ts";
+import { RepairNeeded } from "./computer-store.ts";
 import {
   type LinkDiagnosis,
   type ProtocolSkew,
@@ -24,6 +25,7 @@ import {
   protocolSkewOf,
   skewState,
 } from "./link-diagnosis.ts";
+import { REPAIR_WORD } from "./pair-copy.ts";
 import { projectLabel } from "./session-list.ts";
 
 export type ProjectState =
@@ -36,6 +38,8 @@ export type ProjectState =
   | "revoked"
   | "maybe-reset"
   | "broken"
+  // Paired before post-quantum sign-in, or its signing key is unusable (pq-identity O8).
+  | "repair"
   // An e2e version skew (docs/feat/noise-binary-carrier.md): the fix is an update, not a pairing.
   | "update-app"
   | "update-computer";
@@ -51,6 +55,7 @@ export const PROJECT_WORDS: Record<ProjectState, string> = {
   revoked: "Access removed",
   "maybe-reset": "Needs pairing again",
   broken: "Saved key damaged",
+  repair: REPAIR_WORD,
   "update-app": "Update the app",
   "update-computer": "Update tentacle",
 };
@@ -63,6 +68,8 @@ export interface ProjectRecordLike {
   readonly computerId?: string;
   readonly project?: { readonly label: string; readonly cwd: string };
   readonly broken?: boolean;
+  /** Must be paired again before any dial (pq-identity O8): never dialled. */
+  readonly repair?: boolean;
 }
 
 /** One record's observed facts, parallel to the records. */
@@ -159,7 +166,12 @@ export function reprobeDelay(
   return waits.length === 0 ? undefined : Math.min(...waits);
 }
 
-const NEEDS_PAIRING: ReadonlySet<ProjectState> = new Set(["revoked", "maybe-reset", "broken"]);
+const NEEDS_PAIRING: ReadonlySet<ProjectState> = new Set([
+  "revoked",
+  "maybe-reset",
+  "broken",
+  "repair",
+]);
 
 /**
  * States whose section band is «Needs attention»: the ones above, plus the two
@@ -191,6 +203,10 @@ function labelOf(record: ProjectRecordLike, probe: ComputerProbe): string {
 }
 
 function failedState(observation: ProjectObservation, siblingAnswered: boolean): ProjectState {
+  // A LOCAL refusal (v1 record, an unusable signing key) wins: nothing was dialled for it.
+  if (!observation.probe.ok && observation.probe.error instanceof RepairNeeded) {
+    return "repair";
+  }
   const d = observation.diagnosis;
   if (d === "revoked" || d === "maybe-reset" || d === "update-app" || d === "update-computer") {
     return d;
@@ -232,6 +248,8 @@ function detailOf(state: ProjectState, record: ProjectRecordLike, probe: Compute
     case "maybe-reset":
     case "broken":
       return "pair again or remove";
+    case "repair":
+      return "tentacle now signs in post-quantum — pair again";
     case "update-app":
       return `it runs a newer tentacle than this app${skewNoteOf(probe)}`;
     case "update-computer":
@@ -284,7 +302,10 @@ export function projectSections(
       (index) => observations[index] !== undefined && !inFlight.has(records[index]?.id ?? ""),
     );
     const answered = group.indices.filter(
-      (index, i) => records[index]?.broken !== true && observed[i]?.probe.ok === true,
+      (index, i) =>
+        records[index]?.broken !== true &&
+        records[index]?.repair !== true &&
+        observed[i]?.probe.ok === true,
     ).length;
     const rows = group.indices.map((index, i): ProjectRow => {
       const record = records[index] as ProjectRecordLike;
@@ -293,6 +314,8 @@ export function projectSections(
       let state: ProjectState;
       if (record.broken === true) {
         state = "broken";
+      } else if (record.repair === true) {
+        state = "repair";
       } else if (probed[i] !== true) {
         // No probe result yet: not a verdict about the computer (see the file
         // header). A tap on it waits for the probe instead of being dropped.
@@ -456,7 +479,9 @@ export function wasBackgrounded(state: string | null | undefined): boolean {
  */
 export function projectMenuActions(row: ProjectRow): readonly ProjectMenuAction[] {
   return [
-    ...(row.ok ? [] : [{ kind: "retry" as const, label: "Try again", destructive: false }]),
+    ...(row.ok || row.state === "repair"
+      ? []
+      : [{ kind: "retry" as const, label: "Try again", destructive: false }]),
     { kind: "pair-again", label: "Pair again", destructive: false },
     { kind: "remove", label: `Remove “${row.label}” from this iPhone`, destructive: true },
   ];

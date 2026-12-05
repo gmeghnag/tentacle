@@ -46,6 +46,7 @@ import {
 import { PairHandler } from "../src/pairing-handler.ts";
 import { type DiscoverySource, SessionHost } from "../src/session-host.ts";
 import { deviceRouteOf, startWsServer } from "../src/ws-server.ts";
+import { TEST_PQ_ID, devicePq } from "./support/pq.ts";
 
 const P = { key: "tentacle-aaaaaaaaaaaa", cwd: "/u/tentacle" };
 const Q = { key: "assistant-bbbbbbbbbbbb", cwd: "/u/assistant" };
@@ -59,6 +60,9 @@ afterEach(() => {
 });
 
 const key = (fill: number) => new Uint8Array(32).fill(fill);
+/** A device's ML-DSA-65 fingerprint in these tests, tied to its key (registry v3). */
+// Every device here that dials signs with `TEST_PQ` (registered as `TEST_PQ_ID`).
+const pq = (_fill: number) => TEST_PQ_ID;
 const devicesDir = (configDir: string) => join(configDir, DEVICE_DIR);
 
 function store(): string {
@@ -88,8 +92,12 @@ function authority(
   return a;
 }
 
-/** A registry exactly as a pre-project build wrote it (v1, no `project`). */
-function writeV1Registry(configDir: string, publicKeys: Uint8Array[]): void {
+/**
+ * A registry of LEGACY entries (no `project`) this build can still adopt: v3,
+ * so each carries its fingerprint (docs/feat/pq-identity.md O6). A v1/v2 entry
+ * has none and is "re-pair needed" (`writeRegistryAt`).
+ */
+function writeLegacyRegistry(configDir: string, publicKeys: Uint8Array[], version = 3): void {
   mkdirSync(devicesDir(configDir), { recursive: true });
   const { encodeBase64Url } = require("@tentacle/protocol") as {
     encodeBase64Url: (b: Uint8Array) => string;
@@ -97,12 +105,13 @@ function writeV1Registry(configDir: string, publicKeys: Uint8Array[]): void {
   writeFileSync(
     join(devicesDir(configDir), REGISTRY_FILENAME),
     JSON.stringify({
-      v: 1,
+      v: version,
       devices: publicKeys.map((pk, i) => ({
         id: deviceIdOf(pk),
         name: `iPhone ${i}`,
         publicKey: encodeBase64Url(pk),
         pairedAt: 1,
+        ...(version === 3 ? { pqId: encodeBase64Url(TEST_PQ_ID) } : {}),
       })),
     }),
   );
@@ -156,11 +165,12 @@ function acceptOn(a: DeviceAuthority, host: SessionHost = dummyHost) {
   return { phone, audit, built: () => built, closedByDaemon: () => closed };
 }
 
-async function handshake(phone: ByteCarrier, privateKey: Uint8Array, computer: Uint8Array) {
+async function handshake(phone: ByteCarrier, privateKey: Uint8Array, configDir: string) {
   const secure = await noiseInitiator(phone, {
     kem: bunPq,
+    ...(await devicePq(configDir)),
     staticKey: privateKey,
-    remoteStatic: computer,
+    remoteStatic: computerKey(configDir),
     random: systemRandom,
   });
   const peer = new RpcPeer(secure, {
@@ -190,9 +200,14 @@ describe("the verdict is per project (the repro's (1)+(2), inverted)", () => {
   test("a key paired to P is a device on P's serve and DENIED on Q's", () => {
     // Mutation: skip the project comparison in the snapshot â†’ Q says `device`.
     const configDir = store();
-    addDevice(configDir, { publicKey: publicKeyOf(key(2)), name: "iPhone", project: P });
-    const onP = authority(configDir, P).authorize(publicKeyOf(key(2)));
-    const onQ = authority(configDir, Q).authorize(publicKeyOf(key(2)));
+    addDevice(configDir, {
+      publicKey: publicKeyOf(key(2)),
+      pqId: pq(2),
+      name: "iPhone",
+      project: P,
+    });
+    const onP = authority(configDir, P).authorize(publicKeyOf(key(2)), pq(2));
+    const onQ = authority(configDir, Q).authorize(publicKeyOf(key(2)), pq(2));
     expect(onP !== false && onP.kind).toBe("device");
     expect(onQ).toBe(false);
   });
@@ -201,8 +216,8 @@ describe("the verdict is per project (the repro's (1)+(2), inverted)", () => {
     // Mutation: an unfiltered `hasLivePairing` â†’ Q says `pairing`.
     const configDir = store();
     openPairing(configDir, { code: CODE, project: P });
-    const onP = authority(configDir, P).authorize(publicKeyOf(key(9)));
-    const onQ = authority(configDir, Q).authorize(publicKeyOf(key(9)));
+    const onP = authority(configDir, P).authorize(publicKeyOf(key(9)), pq(9));
+    const onQ = authority(configDir, Q).authorize(publicKeyOf(key(9)), pq(9));
     expect(onP !== false && onP.kind).toBe("pairing");
     expect(onQ).toBe(false);
     expect(hasLivePairing(configDir, { project: Q.key })).toBeUndefined();
@@ -212,7 +227,12 @@ describe("the verdict is per project (the repro's (1)+(2), inverted)", () => {
   test("`wantsReachability`: only a device or a window OF THIS PROJECT dials the relay", () => {
     // Mutations: count every registry entry; count unadopted legacy entries.
     const configDir = store();
-    addDevice(configDir, { publicKey: publicKeyOf(key(2)), name: "iPhone", project: P });
+    addDevice(configDir, {
+      publicKey: publicKeyOf(key(2)),
+      pqId: pq(2),
+      name: "iPhone",
+      project: P,
+    });
     const p = authority(configDir, P);
     const q = authority(configDir, Q);
     expect(p.wantsReachability()).toBe(true);
@@ -225,7 +245,7 @@ describe("the verdict is per project (the repro's (1)+(2), inverted)", () => {
     // Mutation: count only `devices` -> the first expectation is false, and a
     // phone that only reaches its computer through the relay is never adopted.
     const configDir = store();
-    writeV1Registry(configDir, [publicKeyOf(key(2))]);
+    writeLegacyRegistry(configDir, [publicKeyOf(key(2))]);
     const p = authority(configDir, P);
     const q = authority(configDir, Q);
     expect(p.wantsReachability()).toBe(true);
@@ -241,6 +261,7 @@ describe("the verdict is per project (the repro's (1)+(2), inverted)", () => {
     const configDir = store();
     const added = addDevice(configDir, {
       publicKey: publicKeyOf(key(2)),
+      pqId: pq(2),
       name: "iPhone",
       project: P,
     });
@@ -254,11 +275,11 @@ describe("legacy adoption: today's phone keeps working on the project it uses (Â
   test("a v1 registry reads as all-legacy, and `authorize` writes NOTHING (P1)", () => {
     // Mutation: adopt inside `authorize` â†’ the `adopted/` dir exists after it.
     const configDir = store();
-    writeV1Registry(configDir, [publicKeyOf(key(2))]);
+    writeLegacyRegistry(configDir, [publicKeyOf(key(2))]);
     const read = readRegistry(configDir);
     expect(read.ok && read.registry.devices[0]?.project).toBeUndefined();
-    const onP = authority(configDir, P).authorize(publicKeyOf(key(2)));
-    const onQ = authority(configDir, Q).authorize(publicKeyOf(key(2)));
+    const onP = authority(configDir, P).authorize(publicKeyOf(key(2)), pq(2));
+    const onQ = authority(configDir, Q).authorize(publicKeyOf(key(2)), pq(2));
     expect(onP !== false && onP.kind === "device" && onP.adopt).toBe(true);
     expect(onQ !== false && onQ.kind === "device" && onQ.adopt).toBe(true);
     expect(existsSync(join(devicesDir(configDir), ADOPTED_DIR))).toBe(false);
@@ -266,18 +287,18 @@ describe("legacy adoption: today's phone keeps working on the project it uses (Â
 
   test("the first handshake on P adopts the key; Q then denies it; no re-pairing on P", async () => {
     const configDir = store();
-    writeV1Registry(configDir, [publicKeyOf(key(2))]);
+    writeLegacyRegistry(configDir, [publicKeyOf(key(2))]);
     const id = deviceIdOf(publicKeyOf(key(2)));
     const p = authority(configDir, P);
     const h = acceptOn(p);
-    const peer = await handshake(h.phone, key(2), computerKey(configDir));
+    const peer = await handshake(h.phone, key(2), configDir);
     await initialize(peer); // a working device connection, zero steps
     expect(h.built()).toBe(1);
     const adoption = readAdoption(configDir, id);
     expect(adoption.kind === "bound" && adoption.project.key).toBe(P.key);
     expect(h.audit).toContain(`legacy-device-adopted ${id.slice(0, 8)} ${P.key}`);
-    expect(authority(configDir, Q).authorize(publicKeyOf(key(2)))).toBe(false);
-    const again = p.authorize(publicKeyOf(key(2)));
+    expect(authority(configDir, Q).authorize(publicKeyOf(key(2)), pq(2))).toBe(false);
+    const again = p.authorize(publicKeyOf(key(2)), pq(2));
     expect(again !== false && again.kind === "device" && again.adopt).toBeUndefined();
     expect(p.wantsReachability()).toBe(true);
   });
@@ -285,14 +306,13 @@ describe("legacy adoption: today's phone keeps working on the project it uses (Â
   test("the same legacy key resolving on P and Q at once: ONE adoption, the loser closed before any frame (F11)", async () => {
     // Mutation: a plain overwrite instead of the exclusive create â†’ both build.
     const configDir = store();
-    writeV1Registry(configDir, [publicKeyOf(key(2))]);
+    writeLegacyRegistry(configDir, [publicKeyOf(key(2))]);
     const id = deviceIdOf(publicKeyOf(key(2)));
     const onP = acceptOn(authority(configDir, P));
     const onQ = acceptOn(authority(configDir, Q));
-    const computer = computerKey(configDir);
     await Promise.all([
-      handshake(onP.phone, key(2), computer),
-      handshake(onQ.phone, key(2), computer),
+      handshake(onP.phone, key(2), configDir),
+      handshake(onQ.phone, key(2), configDir),
     ]);
     await until(
       () => onP.built() + onQ.built() === 1 && (onP.closedByDaemon() || onQ.closedByDaemon()),
@@ -309,22 +329,22 @@ describe("legacy adoption: today's phone keeps working on the project it uses (Â
 
   test("an unreadable adoption record denies everywhere and is never rewritten (F16)", () => {
     const configDir = store();
-    writeV1Registry(configDir, [publicKeyOf(key(2))]);
+    writeLegacyRegistry(configDir, [publicKeyOf(key(2))]);
     const id = deviceIdOf(publicKeyOf(key(2)));
     mkdirSync(join(devicesDir(configDir), ADOPTED_DIR), { recursive: true });
     const path = join(devicesDir(configDir), ADOPTED_DIR, `${id}.json`);
     writeFileSync(path, "{garbage");
-    expect(authority(configDir, P).authorize(publicKeyOf(key(2)))).toBe(false);
-    expect(authority(configDir, Q).authorize(publicKeyOf(key(2)))).toBe(false);
+    expect(authority(configDir, P).authorize(publicKeyOf(key(2)), pq(2))).toBe(false);
+    expect(authority(configDir, Q).authorize(publicKeyOf(key(2)), pq(2))).toBe(false);
     expect(readFileSync(path, "utf8")).toBe("{garbage");
   });
 
   test("`revoke` removes the adoption with the device", async () => {
     const configDir = store();
-    writeV1Registry(configDir, [publicKeyOf(key(2))]);
+    writeLegacyRegistry(configDir, [publicKeyOf(key(2))]);
     const id = deviceIdOf(publicKeyOf(key(2)));
     const h = acceptOn(authority(configDir, P));
-    await handshake(h.phone, key(2), computerKey(configDir));
+    await handshake(h.phone, key(2), configDir);
     await until(() => readAdoption(configDir, id).kind === "bound");
     expect(removeDevices(configDir, [id]).ok).toBe(true);
     expect(readAdoption(configDir, id).kind).toBe("none");
@@ -334,12 +354,17 @@ describe("legacy adoption: today's phone keeps working on the project it uses (Â
 describe("registry v2 on disk (P3)", () => {
   test("round-trips `project`; a legacy entry stays legacy across a v2 rewrite", () => {
     const configDir = store();
-    writeV1Registry(configDir, [publicKeyOf(key(2))]);
+    writeLegacyRegistry(configDir, [publicKeyOf(key(2))]);
     expect(
-      addDevice(configDir, { publicKey: publicKeyOf(key(3)), name: "iPhone", project: P }).ok,
+      addDevice(configDir, {
+        publicKey: publicKeyOf(key(3)),
+        pqId: pq(3),
+        name: "iPhone",
+        project: P,
+      }).ok,
     ).toBe(true);
     const raw = JSON.parse(readFileSync(join(devicesDir(configDir), REGISTRY_FILENAME), "utf8"));
-    expect(raw.v).toBe(2);
+    expect(raw.v).toBe(3);
     // An older build reads with `DEVICE_STORE_VERSION` (1) and refuses `v: 2`:
     // it then denies every device â€” fail closed (F9).
     expect(raw.v).not.toBe(DEVICE_STORE_VERSION);
@@ -351,7 +376,7 @@ describe("registry v2 on disk (P3)", () => {
 
   test("a v1 file carrying a `project` is malformed (refused, not trusted)", () => {
     const configDir = store();
-    writeV1Registry(configDir, [publicKeyOf(key(2))]);
+    writeLegacyRegistry(configDir, [publicKeyOf(key(2))], 1);
     const path = join(devicesDir(configDir), REGISTRY_FILENAME);
     const raw = JSON.parse(readFileSync(path, "utf8"));
     raw.devices[0].project = P;
@@ -359,23 +384,71 @@ describe("registry v2 on disk (P3)", () => {
     expect(readRegistry(configDir).ok).toBe(false);
   });
 
+  test("a v1/v2 file carrying a `pqId` is malformed; a v1/v2 entry reads as re-pair needed (O6)", () => {
+    for (const version of [1, 2]) {
+      const configDir = store();
+      writeLegacyRegistry(configDir, [publicKeyOf(key(2))], version);
+      const read = readRegistry(configDir);
+      expect(read.ok && read.registry.devices[0]?.pqId).toBeUndefined();
+      // Denied on every serve, and nothing is adopted for it (fail closed).
+      expect(authority(configDir, P).authorize(publicKeyOf(key(2)), pq(2))).toBe(false);
+      expect(authority(configDir, Q).authorize(publicKeyOf(key(2)), pq(2))).toBe(false);
+      expect(existsSync(join(devicesDir(configDir), ADOPTED_DIR))).toBe(false);
+      const path = join(devicesDir(configDir), REGISTRY_FILENAME);
+      const raw = JSON.parse(readFileSync(path, "utf8"));
+      raw.devices[0].pqId = Buffer.from(TEST_PQ_ID).toString("base64url");
+      writeFileSync(path, JSON.stringify(raw));
+      expect(readRegistry(configDir).ok).toBe(false);
+    }
+  });
+
   test("one entry = one key = one serve: the same key for another project is refused", () => {
     const configDir = store();
-    addDevice(configDir, { publicKey: publicKeyOf(key(2)), name: "iPhone", project: P });
+    addDevice(configDir, {
+      publicKey: publicKeyOf(key(2)),
+      pqId: pq(2),
+      name: "iPhone",
+      project: P,
+    });
     expect(
-      addDevice(configDir, { publicKey: publicKeyOf(key(2)), name: "iPhone", project: Q }).ok,
+      addDevice(configDir, {
+        publicKey: publicKeyOf(key(2)),
+        pqId: pq(2),
+        name: "iPhone",
+        project: Q,
+      }).ok,
     ).toBe(false);
     // The same project again is idempotent.
     expect(
-      addDevice(configDir, { publicKey: publicKeyOf(key(2)), name: "iPhone", project: P }).ok,
+      addDevice(configDir, {
+        publicKey: publicKeyOf(key(2)),
+        pqId: pq(2),
+        name: "iPhone",
+        project: P,
+      }).ok,
     ).toBe(true);
   });
 
   test("names dedupe WITHIN a project: the same phone is 'iPhone' in every project", () => {
     const configDir = store();
-    const a = addDevice(configDir, { publicKey: publicKeyOf(key(2)), name: "iPhone", project: P });
-    const b = addDevice(configDir, { publicKey: publicKeyOf(key(3)), name: "iPhone", project: Q });
-    const c = addDevice(configDir, { publicKey: publicKeyOf(key(4)), name: "iPhone", project: P });
+    const a = addDevice(configDir, {
+      publicKey: publicKeyOf(key(2)),
+      pqId: pq(2),
+      name: "iPhone",
+      project: P,
+    });
+    const b = addDevice(configDir, {
+      publicKey: publicKeyOf(key(3)),
+      pqId: pq(3),
+      name: "iPhone",
+      project: Q,
+    });
+    const c = addDevice(configDir, {
+      publicKey: publicKeyOf(key(4)),
+      pqId: pq(4),
+      name: "iPhone",
+      project: P,
+    });
     expect([a, b, c].map((r) => (r.ok ? r.device.name : r.reason))).toEqual([
       "iPhone",
       "iPhone",
@@ -393,6 +466,8 @@ describe("a window is spent only by its own project (F12)", () => {
     const claim = claimPairing(configDir, {
       sid: opened.session.sid,
       deviceKey: publicKeyOf(key(9)),
+      devicePqId: pq(9),
+      computerPqId: pq(0x70),
       name: "iPhone",
       project: Q.key,
     });
@@ -410,6 +485,8 @@ describe("a window is spent only by its own project (F12)", () => {
       project: Q,
       identity: identity.identity,
       remoteStatic: publicKeyOf(key(9)),
+      computerPqId: pq(0x70),
+      remotePqId: pq(9),
     });
     const outcome = await handler.pair({ code: CODE, name: "iPhone", perProject: true });
     expect(outcome.ok ? "paired" : outcome.reason).toBe("invalid_code");
@@ -428,6 +505,8 @@ describe("a window is spent only by its own project (F12)", () => {
       project: P,
       identity: identity.identity,
       remoteStatic: publicKeyOf(key(9)),
+      computerPqId: pq(0x70),
+      remotePqId: pq(9),
     });
     const outcome = await handler.pair({ code: CODE, name: "iPhone" });
     expect(outcome.ok ? "paired" : outcome.reason).toBe("update_app");
@@ -451,7 +530,12 @@ describe("the device route names its serve (Â§5, Owner Q5)", () => {
 
   test("over a real socket: `/s/<other>/e2e` is a 404 before upgrade; `/s/<mine>/e2e` and `/e2e` handshake", async () => {
     const configDir = store();
-    addDevice(configDir, { publicKey: publicKeyOf(key(2)), name: "iPhone", project: P });
+    addDevice(configDir, {
+      publicKey: publicKeyOf(key(2)),
+      pqId: pq(2),
+      name: "iPhone",
+      project: P,
+    });
     const audit: string[] = [];
     const server = startWsServer({
       host: "127.0.0.1",
@@ -492,7 +576,7 @@ describe("the device route names its serve (Â§5, Owner Q5)", () => {
           }),
         );
       });
-      const peer = await handshake(raw, key(2), computerKey(configDir));
+      const peer = await handshake(raw, key(2), configDir);
       const init = (await initialize(peer)) as { protocolVersion: number };
       expect(init.protocolVersion).toBeGreaterThanOrEqual(24);
       peer.close();
@@ -553,11 +637,13 @@ describe("a revoke in P closes P's sockets only (F13)", () => {
     const configDir = store();
     const onP = addDevice(configDir, {
       publicKey: publicKeyOf(key(2)),
+      pqId: pq(2),
       name: "iPhone",
       project: P,
     });
     const onQ = addDevice(configDir, {
       publicKey: publicKeyOf(key(3)),
+      pqId: pq(3),
       name: "iPhone",
       project: Q,
     });

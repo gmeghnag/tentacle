@@ -36,7 +36,14 @@ import {
 import { z } from "zod";
 
 export const CONNECT_DIR = "connect";
-export const RECORD_VERSION = 1;
+/**
+ * 2 since E2E v4 (docs/feat/pq-identity.md O7): the record pins the computer's
+ * ML-DSA-65 fingerprint (`computerPqId`) and its key blob carries this laptop's
+ * ML-DSA seed. A v1 record is READ only to say "pair again" — never dialled.
+ */
+export const RECORD_VERSION = 2;
+/** The pre-v4 record: listed and forgettable, refused before any dial. */
+export const LEGACY_RECORD_VERSION = 1;
 /** A record name: what `connect <name>` takes, and the record's file name. */
 export const RECORD_NAME_MAX = 64;
 const NAME_RE = /^[a-z0-9_][a-z0-9._-]{0,63}$/;
@@ -48,8 +55,8 @@ export type KeyStoreKind = "keychain" | "file";
 const text = z.string().refine(isPairingName);
 const address = z.string().refine(isPairingAddress);
 
-const RecordSchema = z.object({
-  v: z.literal(RECORD_VERSION),
+const LegacyRecordSchema = z.object({
+  v: z.literal(LEGACY_RECORD_VERSION),
   name: z.string().regex(NAME_RE),
   id: z.string().regex(RECORD_ID_RE),
   /** The host's display name. */
@@ -68,11 +75,30 @@ const RecordSchema = z.object({
   lastAddress: address.optional(),
   keyStore: z.enum(["keychain", "file"]),
 });
+
+const RecordSchema = LegacyRecordSchema.extend({
+  v: z.literal(RECORD_VERSION),
+  /** The computer's ML-DSA-65 fingerprint, base64url: pinned by the handshake (O7). */
+  computerPqId: z.string().refine((k) => decodeBase64Url(k)?.length === PAIRING_KEY_BYTES),
+});
 export type ComputerRecord = z.infer<typeof RecordSchema>;
+/** A v1 record: what `--forget` and the "pair again" sentence need. */
+export type LegacyComputerRecord = z.infer<typeof LegacyRecordSchema>;
+
+/** The sentence a v1 record gets, before any dial (O7). */
+export function repairSentence(name: string): string {
+  return `'${name}' must be paired again (post-quantum sign-in): run \`tentacle pair\` on it, then \`tentacle pair '<line>'\` here`;
+}
 
 export type RecordRead =
   | { readonly ok: true; readonly record: ComputerRecord }
   | { readonly ok: false; readonly kind: "missing" }
+  | {
+      readonly ok: false;
+      readonly kind: "repair";
+      readonly path: string;
+      readonly record: LegacyComputerRecord;
+    }
   | {
       readonly ok: false;
       readonly kind: "invalid";
@@ -132,7 +158,10 @@ export function slugName(label: string): string {
 export function parseRecord(
   content: string,
   name: string,
-): { readonly record: ComputerRecord } | { readonly reason: string } {
+):
+  | { readonly record: ComputerRecord }
+  | { readonly legacy: LegacyComputerRecord }
+  | { readonly reason: string } {
   let raw: unknown;
   try {
     raw = JSON.parse(content);
@@ -140,6 +169,16 @@ export function parseRecord(
     return { reason: "not JSON" };
   }
   const v = (raw as { v?: unknown } | null)?.v;
+  if (v === LEGACY_RECORD_VERSION) {
+    const legacy = LegacyRecordSchema.safeParse(raw);
+    if (!legacy.success) {
+      return { reason: `invalid field ${legacy.error.issues[0]?.path.join(".") || "(root)"}` };
+    }
+    if (legacy.data.name !== name) {
+      return { reason: "the name inside does not match the file name" };
+    }
+    return { legacy: legacy.data };
+  }
   if (v !== RECORD_VERSION) {
     return { reason: `unknown record version ${JSON.stringify(v ?? null)}` };
   }
@@ -169,9 +208,13 @@ export function readRecord(configDir: string, name: string): RecordRead {
       : { ok: false, kind: "invalid", path, reason: `unreadable (${String(code)})` };
   }
   const parsed = parseRecord(content, name);
-  return "record" in parsed
-    ? { ok: true, record: parsed.record }
-    : { ok: false, kind: "invalid", path, reason: parsed.reason };
+  if ("record" in parsed) {
+    return { ok: true, record: parsed.record };
+  }
+  if ("legacy" in parsed) {
+    return { ok: false, kind: "repair", path, record: parsed.legacy };
+  }
+  return { ok: false, kind: "invalid", path, reason: parsed.reason };
 }
 
 export function listRecordNames(configDir: string): string[] {
@@ -231,7 +274,9 @@ export function writeRecord(configDir: string, record: ComputerRecord): void {
     throw new Error(
       current.kind === "missing"
         ? `the record '${record.name}' no longer exists`
-        : `${current.path}: ${current.reason} — left untouched`,
+        : current.kind === "repair"
+          ? `the record '${record.name}' was replaced by another pairing`
+          : `${current.path}: ${current.reason} — left untouched`,
     );
   }
   if (current.record.id !== record.id) {
@@ -248,12 +293,22 @@ export function writeRecord(configDir: string, record: ComputerRecord): void {
   }
 }
 
-/** Delete a record file (never one this build cannot read). `undefined` = no such record. */
-export function removeRecord(configDir: string, name: string): ComputerRecord | undefined {
+/**
+ * Delete a record file (never one this build cannot read; a v1 record is one it
+ * reads, so `--forget` works on it). `undefined` = no such record.
+ */
+export function removeRecord(
+  configDir: string,
+  name: string,
+): ComputerRecord | LegacyComputerRecord | undefined {
   const current = readRecord(configDir, name);
   if (!current.ok) {
     if (current.kind === "missing") {
       return undefined;
+    }
+    if (current.kind === "repair") {
+      unlinkSync(recordPath(configDir, name));
+      return current.record;
     }
     throw new Error(`${current.path}: ${current.reason} — left untouched`);
   }
@@ -268,8 +323,8 @@ export function removeRecord(configDir: string, name: string): ComputerRecord | 
 export async function forgetRecord(
   configDir: string,
   name: string,
-  removeKey: (record: ComputerRecord) => Promise<void>,
-): Promise<ComputerRecord | undefined> {
+  removeKey: (record: ComputerRecord | LegacyComputerRecord) => Promise<void>,
+): Promise<ComputerRecord | LegacyComputerRecord | undefined> {
   const record = removeRecord(configDir, name);
   if (record !== undefined) {
     await removeKey(record);
