@@ -3,9 +3,11 @@
  * `docs/ops/apps-host-deploy.md`). Argument parsing is pure; an invalid value
  * is a refusal to start.
  */
+import { APPS_API_VERSION } from "@tentacle/protocol";
 import { parseStatusPort } from "@tentacle/relay/status";
 import { APPS_LIMITS, APPS_LIMIT_NAMES, type AppsLimits, limitEnv, limitFlag } from "./limits.ts";
 import { DEFAULT_APPS_HOST, DEFAULT_APPS_PORT, fileReader, startAppsHost } from "./server.ts";
+import { pqSelfTest } from "./signed-request.ts";
 import { createFsStore } from "./store.ts";
 
 export const DEFAULT_DATA_DIR = "/var/lib/tentacle-apps";
@@ -219,6 +221,23 @@ export function parseAppsHostArgs(
   };
 }
 
+/**
+ * Refuse to start when ML-DSA-65 does not work in this binary: a host with a
+ * broken verifier would refuse every publisher, so `systemctl is-active` must
+ * fail instead (docs/feat/apps-pq-publisher.md O6).
+ */
+export async function requirePqSelfTest(
+  selfTest: () => Promise<boolean> = pqSelfTest,
+  fail: (line: string) => never = (line) => {
+    process.stderr.write(line);
+    process.exit(1);
+  },
+): Promise<void> {
+  if (!(await selfTest())) {
+    fail("tentacle-apps-host: the ML-DSA-65 self-test failed; refusing to start\n");
+  }
+}
+
 if (import.meta.main) {
   const parsed = parseAppsHostArgs(Bun.argv.slice(2), process.env);
   if (!parsed.ok) {
@@ -233,6 +252,7 @@ if (import.meta.main) {
   const log = (line: string): void => {
     process.stdout.write(`apps-host ${line}\n`);
   };
+  await requirePqSelfTest();
   const server = await startAppsHost({
     host: args.host,
     port: args.port,
@@ -246,7 +266,9 @@ if (import.meta.main) {
     onLog: log,
     ...(args.statusPort === undefined ? {} : { statusPort: args.statusPort }),
   });
-  log(`start http://${args.host}:${server.port} domain ${args.domain} (apps API v1)`);
+  log(
+    `start http://${args.host}:${server.port} domain ${args.domain} (apps API v${APPS_API_VERSION})`,
+  );
   if (server.statusPort !== undefined) {
     log(`status on http://127.0.0.1:${server.statusPort}/__status`);
   }

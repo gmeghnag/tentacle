@@ -61,7 +61,7 @@ systemd-analyze verify /etc/systemd/system/apps-host.service
 systemctl daemon-reload
 systemctl enable --now apps-host
 journalctl -u apps-host -n 20 --no-pager    # "apps-host start http://127.0.0.1:4200 …"
-curl -sS -H 'Host: tntcl.dev' http://127.0.0.1:4200/healthz    # {"ok":true,"v":1}
+curl -sS -H 'Host: tntcl.dev' http://127.0.0.1:4200/healthz    # {"ok":true,"v":2}
 curl -sS http://127.0.0.1:4201/__status     # counters + 24 h per-minute history
 ```
 
@@ -129,7 +129,7 @@ From a machine outside the host:
 
 ```sh
 curl -sSI https://tntcl.dev/healthz        # 200, HSTS, no Server, no Set-Cookie
-curl -sS  https://tntcl.dev/healthz        # {"ok":true,"v":1}
+curl -sS  https://tntcl.dev/healthz        # {"ok":true,"v":2}
 curl -sS  https://tntcl.dev/robots.txt     # Disallow: /
 ```
 
@@ -140,15 +140,18 @@ A signed publish with a throwaway key. Save as
 ```ts
 import {
   APPS_HEADERS,
+  APPS_PQ_CONTEXT,
   appsSigningPayload,
   encodeBase64Url,
 } from "../../../packages/protocol/src/index.ts";
+import { bunPq } from "../../../packages/transport/src/pq-bun.ts";
 
 const domain = process.env.DOMAIN ?? "tntcl.dev";
 const base = process.env.BASE ?? `https://${domain}`;
 const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
 const { privateKey, publicKey } = pair as CryptoKeyPair;
 const raw = (await crypto.subtle.exportKey("raw", publicKey)) as ArrayBuffer;
+const pq = await bunPq.sigKeygen();
 const body = new TextEncoder().encode("<!doctype html><title>smoke</title><h1>smoke app</h1>");
 const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", body));
 const date = String(Date.now());
@@ -161,20 +164,23 @@ const payload = appsSigningPayload({
   nonce,
   bodySha256Hex: Buffer.from(digest).toString("hex"),
 });
-const signature = await crypto.subtle.sign(
-  "Ed25519",
-  privateKey,
-  new TextEncoder().encode(payload),
-);
+const signed = new TextEncoder().encode(payload);
+// The composite: Ed25519 (64 bytes) ‖ ML-DSA-65 with the apps context (3309 bytes).
+const ed = new Uint8Array(await crypto.subtle.sign("Ed25519", privateKey, signed));
+const ml = await bunPq.sigSign(pq.seed, signed, new TextEncoder().encode(APPS_PQ_CONTEXT));
+const signature = new Uint8Array(ed.length + ml.length);
+signature.set(ed);
+signature.set(ml, ed.length);
 const response = await fetch(`${base}/v1/apps`, {
   method: "POST",
   headers: {
     host: domain,
     "content-type": "text/html; charset=utf-8",
     [APPS_HEADERS.key]: encodeBase64Url(new Uint8Array(raw)),
+    [APPS_HEADERS.keyPq]: encodeBase64Url(pq.pk),
     [APPS_HEADERS.date]: date,
     [APPS_HEADERS.nonce]: nonce,
-    [APPS_HEADERS.signature]: encodeBase64Url(new Uint8Array(signature)),
+    [APPS_HEADERS.signature]: encodeBase64Url(signature),
   },
   body,
 });
@@ -364,10 +370,14 @@ Restart `tentacle daemon` after changing it. With `enabled` off (the default) th
 not offered `app_publish` / `app_unpublish`. Pod daemons (`run`, `attach`) are
 never offered them.
 
-**The key.** `<configDir>/apps/publisher.json` (Ed25519, JWK; file 0600, dir
-0700), created at the first approved publish and shared by every session of this
-computer. The host accepts renew, update and delete only from it. An unreadable
-or damaged file is refused with its path and never replaced.
+**The key.** `<configDir>/apps/publisher-v2.json` (an Ed25519 JWK and an
+ML-DSA-65 seed; file 0600, dir 0700), created at the first approved publish and
+shared by every session of this computer. Every request carries both signatures
+and the host requires both. The host accepts renew, update and delete only from
+it. An unreadable or damaged file is refused with its path and never replaced.
+The pre-post-quantum `publisher.json` (Ed25519 only) is left as it is and no
+longer used: apps published with it serve until their lease lapses and cannot be
+renewed — publish them again (new address).
 
 **Rotation.** Stop every live app (`/apps`, `s`), stop `tentacle daemon`, remove the key
 file, start again: the next approved publish makes a new key. Removing it with

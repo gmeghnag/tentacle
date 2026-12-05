@@ -1,0 +1,1 @@
+- **Post-quantum apps publishing.** Publishing, renewing and deleting apps is now signed with Ed25519 AND ML-DSA-65 (both must verify), with a new publisher key in `apps/publisher-v2.json`. Pages published before this update stay online until their lease lapses; publish them again to keep them (new address).

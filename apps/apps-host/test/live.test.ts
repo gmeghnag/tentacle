@@ -92,6 +92,23 @@ describe("live app: create and tunnel admission", () => {
     expect(host.server.tunnels.has(id)).toBe(false);
   });
 
+  test("a full address map: the live app's owner still dials its tunnel; a stranger does not", async () => {
+    // The pre-crypto claim is the OWNER key the headers name (both halves), not
+    // the raw Ed25519 header: only then does the owner keep its renewal priority.
+    const host = await startHost({ trustProxy: true, limits: { maxTrackedIps: 2 } });
+    const id = await liveApp(host, publisher);
+    await host.call("/v1/apps", { method: "POST", headers: { "x-forwarded-for": "198.51.100.2" } });
+    const from = { "x-forwarded-for": "198.51.100.3" };
+    const stranger = dial(host, id, {
+      ...(await tunnelHeaders(host, await createPublisher(), id)),
+      ...from,
+    });
+    await until(() => stranger.closed() !== undefined);
+    expect(stranger.opened()).toBe(false);
+    const owner = dial(host, id, { ...(await tunnelHeaders(host, publisher, id)), ...from });
+    await until(() => owner.opened() && host.server.tunnels.has(id));
+  });
+
   test("a replayed upgrade is refused", async () => {
     const { host, id } = await setup();
     const headers = await tunnelHeaders(host, publisher, id, freshNonce());

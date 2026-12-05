@@ -6,7 +6,6 @@
  * never a path, a query or a header.
  */
 import {
-  APPS_HEADERS,
   APPS_TUNNEL_CLOSE,
   APPS_TUNNEL_MAX_FRAME_BYTES,
   type AppsErrorCode,
@@ -19,7 +18,12 @@ import { type LiveStream, type VisitorSocket, closeReason } from "./live-stream.
 import { LiveTunnels, type Tunnel } from "./live-tunnels.ts";
 import { type Pages, liveRequestHeaders, liveResponseHeaders, liveVisitorGate } from "./pages.ts";
 import { NOTICE_STATUS, type Refused, pageResponse, text } from "./respond.ts";
-import { type NonceGuard, checkSignedHeaders, verifySignedBody } from "./signed-request.ts";
+import {
+  type NonceGuard,
+  checkSignedHeaders,
+  claimKeyOf,
+  verifySignedBody,
+} from "./signed-request.ts";
 
 export type SocketData =
   | {
@@ -95,7 +99,7 @@ export function createLive(options: LiveOptions) {
     ip: string,
     server: LiveUpgrader,
   ): Promise<Response | Refused | undefined> => {
-    const claim = { key: req.headers.get(APPS_HEADERS.key) ?? "", id };
+    const claim = { key: claimKeyOf(req.headers), id };
     const early = core.admitApi(limiterKeyOf(ip), claim);
     if (!early.ok) return early;
     if (url.search !== "" || req.url.includes("?")) {

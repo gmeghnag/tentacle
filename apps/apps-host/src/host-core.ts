@@ -738,7 +738,10 @@ export class HostCore {
       return refuse("not_found", "no such app");
     }
     if (record.ownerKey !== key) {
-      return refuse("forbidden", "this app belongs to another key");
+      return refuse(
+        "forbidden",
+        "this app belongs to another publisher key (apps published before tentacle's post-quantum publisher key cannot be renewed: publish again)",
+      );
     }
     const reason = this.takedownReason(record);
     return reason === undefined ? record : takenDown(reason);
