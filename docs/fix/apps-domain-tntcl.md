@@ -248,3 +248,20 @@ Order: DNS → host → verify → clients.
 - Mutations (drift guard): unit `--domain x.example` → guard FAILS; Caddy site line `*.tntcl.dev, apps…` → guard FAILS; both reverted, green.
 - Done-check leftovers (`tntcl.dev` without `apps.`): `CHANGELOG.md`, the four banner lines (history), `docs/fix/apps-down-on-exit.md`, this doc, the `app-id` test's negative cases, and runbook line 14 («zone `tntcl.dev`» — the DNS zone, intentional).
 - Drift: none. Full gate (`bun run check`) not run by me, per the brief.
+
+## Review
+
+*— claude-opus-5-5, 2026-12-05* (fresh context; the planner was the same model, but the executor was Sonnet)
+
+**Verdict: APPROVE-WITH-NITS** (no HIGH/MEDIUM).
+
+- **Gate (touched scope):** `bun test` on apps-config, readme-config-table, `apps/apps-host/test` and `packages/protocol/test` → 940 pass / 0 fail. `bun run lint` is clean (3207 files) and `bun run typecheck` is clean. The full `bun run check` was not run; the orchestrator runs it at merge.
+- **Premises:** all TRUE. `resolve.ts:871` reads the default through `pick`. `app-id.ts:38-52` uses a suffix match and allows only one label. `apps-client.ts:180` requires the lease url to match exactly. `apps-records.ts:20` checks only the `https://<app>.` prefix. In `apps-host/src`, `domain` is only passed through and joined into strings; nothing derives an apex or registrable domain from it.
+- **Mutation:** I set `DEFAULT_APPS_DOMAIN` back to `"tntcl.dev"` and changed the Caddy site line to `*.tntcl.dev, apps.tntcl.dev {`. Four tests failed: the default test, the drift guard, the deploy Caddy test and the generated config table. I reverted both edits and `git status` is clean.
+- **Attacks tried:**
+  1. Old domain left in code. `rg apps.tentacle.so` and the done-check `rg` find nothing outside the history the plan keeps.
+  2. Host code that assumes the domain is the apex. None found.
+  3. A personal IP, user, host name or key path in the diff. Only `127.0.0.1` appears.
+  4. A `tntcl.dev` hard-coded in the mobile app. None found.
+- **Nit:** in `docs/ops/apps-host-deploy.md` §11, `apps.tntcl.dev` is not on the Public Suffix List. So an app's script can set a cookie for `.tntcl.dev`, not only `.apps.tntcl.dev`, and Safe Browsing could list the whole `tntcl.dev`. Nothing is served at the bare `tntcl.dev` (D3), so the risk is small; the wording should say this.
+- **Executor:** followed the plan exactly, showed the tests failing before the fix, and ran a real mutation on the drift guard. The report is accurate.
