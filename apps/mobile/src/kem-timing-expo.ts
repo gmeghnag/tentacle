@@ -36,7 +36,7 @@ export function runKemTiming(log: AppLog): void {
 /**
  * G0-AWS (docs/feat/pq-ios-awslc.md O8): keygen + decaps + sign + verify on the
  * phone's SELECTED native backend. `App.tsx` calls it only under the bundle-time
- * `EXPO_PUBLIC_TENTACLE_PQ_PROBE === "1"`, so a shipping Release bundle has no
+ * `EXPO_PUBLIC_PQ_PROBE === "1"`, so a shipping Release bundle has no
  * call. The native code is the shipping build's.
  */
 export function runPqProbe(

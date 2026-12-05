@@ -198,7 +198,7 @@ script fails if the tracked copy differs from the archive's `LICENSE`.
 #### Release-build probe for G0-AWS (O8)
 
 `measurePq` is a pure async generalization of `kem-timing.ts`: keygen + decaps + sign + verify on
-any `PqKem` + `PhoneSigner`. It runs from `App.tsx` only when `process.env.EXPO_PUBLIC_TENTACLE_PQ_PROBE === "1"`,
+any `PqKem` + `PhoneSigner`. It runs from `App.tsx` only when `process.env.EXPO_PUBLIC_PQ_PROBE === "1"`,
 which Expo inlines at bundle time, so a normal Release build has it compiled out. The owner makes
 one Release build with the variable set. Native code is the same as in the shipping build.
 
@@ -343,7 +343,7 @@ its assertion, not on an import error. Mutations are recorded in Execution.
 2. Export the app log. The selection line reads exactly
    `info link-status pq=kem backend=aws-lc reason=ios<26`, on every launch.
 3. Pair a computer. Reconnect after an app relaunch, and after Wi-Fi off/on.
-4. A second Release build with `EXPO_PUBLIC_TENTACLE_PQ_PROBE=1`: the log's `timing` line
+4. A second Release build with `EXPO_PUBLIC_PQ_PROBE=1`: the log's `timing` line
    (keygen + decaps + sign + verify on aws-lc) has p95 ≤ 100 ms total. Paste it into this doc.
 5. Note the IPA size of that Release build next to the executor's before/after.
 6. Settings shows no regressions, and the app bundle contains `THIRD-PARTY-NOTICES.txt` (check in
@@ -471,7 +471,7 @@ Done, in dependency order:
    its backend; another backend's handle is `unknown decapsulation key` with no native call.
    `pq-select.ts` per Design (new reasons `override`, `cryptokit-unavailable`).
    `kem-timing.ts` `measurePq` + `pqTimingFields`; `kem-timing-expo.ts` `runPqProbe`;
-   `App.tsx` calls it only under `process.env.EXPO_PUBLIC_TENTACLE_PQ_PROBE === "1"`.
+   `App.tsx` calls it only under `process.env.EXPO_PUBLIC_PQ_PROBE === "1"`.
 8. `e2e/kem-backend.ts`: major < 26 expects `backend=aws-lc reason=ios<26`.
 9. `packages/transport/test/vectors/README.md`: the aws-lc section.
 10. `changelog.d/pq-ios-awslc.security.md`.
@@ -533,6 +533,38 @@ Done, in dependency order:
   one machine. (c) the Release build log check that `backendOverride` is compiled out — it
   is `#if DEBUG` in `AwsLcSupport.backendOverride`; check with `strings` on a Release binary
   for `TENTACLE_PQ_BACKEND` (expected absent). (d) G0-AWS on the owner's iPhone (below).
+
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-05*
+
+1. **HIGH #1, FIXED: the F-H4 guard.** Renamed the probe flag `EXPO_PUBLIC_TENTACLE_PQ_PROBE` →
+   `EXPO_PUBLIC_PQ_PROBE` in `apps/mobile/App.tsx:428`, the `kem-timing-expo.ts` doc comment,
+   the `kem-timing.test.ts` regex and the plan (O8, G0-AWS step 4). The guard is unchanged, so no
+   whitelist was added. Drift from the plan: the flag name only. RED before the fix:
+   `pairing-guards.test.ts` `(fail) … no shipped source reads an EXPO_PUBLIC_TENTACLE_* variable`
+   (`App.tsx`, `kem-timing-expo.ts`). After the fix: both files give `28 pass, 0 fail`. The
+   mutation for this fix is the guard's own: reinstating the old name is the red run above.
+2. **HIGH #2, FIXED: lint through the `Vendor` symlink.** Added
+   `apps/mobile/native-tests/PushCoreTests/Vendor` to the `biome.json` `files.ignore`. RED with
+   aws-lc built: `bunx biome check apps/mobile/native-tests` →
+   `…/ios/vendor/awslc.stamp.json format … Found 1 error`. GREEN after:
+   `Checked 1 file … No fixes applied`. There is no unit test: this is config, and the lint gate
+   is the check (the mutation is removing the line, which gives the red above).
+3. **MEDIUM #3, FIXED: stale build.** `Stamp` gained `build`. `BUILD_SCRIPTS` (the core, which
+   holds `SLICES`/`CMAKE_COMMON`, and the driver) is hashed by the driver's `buildHash()` into
+   `stampFor(shim, build)`. `needsRebuild` now compares `build` too, and a stamp from before
+   this field (including the one on disk now) rebuilds once. Tests:
+   `scripts/test/awslc-ios.test.ts`, 2 new, `16 pass`. Mutations (each reverted, then
+   `16 pass`): (A) drop `|| parsed.build !== wanted.build` →
+   `(fail) … a changed build script, or a stamp from before \`build\` existed, rebuilds`;
+   (B) the driver passes `""` instead of `buildHash()` →
+   `(fail) … \`build\` hashes the files that hold SLICES/CMAKE_COMMON and the driver`.
+- Lint on the changed files is clean. The full gate is left to the orchestrator script. No
+  e2e run: the probe path is the only runtime code touched, and it is off in the gate build.
+- **Not run (unverified):** a real `bun scripts/awslc-ios.ts` pass. The first run should rebuild
+  (the old stamp has no `build`), and a second should print `is up to date`. The next
+  `test:swift`/e2e run exercises it.
 
 ## Review
 

@@ -9,6 +9,7 @@ import { join } from "node:path";
 import {
   ASM_SYMBOLS,
   AWSLC_PIN,
+  BUILD_SCRIPTS,
   SLICES,
   archiveRefusal,
   needsRebuild,
@@ -45,10 +46,29 @@ describe("the archive pin (O3)", () => {
 });
 
 describe("the stamp (idempotent build)", () => {
-  const wanted = stampFor("shimhash");
+  const wanted = stampFor("shimhash", "buildhash");
 
   test("a matching stamp skips the build", () => {
     expect(needsRebuild(JSON.stringify(wanted), wanted)).toBe(false);
+  });
+
+  test("a changed build script, or a stamp from before `build` existed, rebuilds", () => {
+    expect(needsRebuild(JSON.stringify({ ...wanted, build: "other" }), wanted)).toBe(true);
+    expect(needsRebuild(JSON.stringify({ pin: wanted.pin, shim: wanted.shim }), wanted)).toBe(true);
+  });
+
+  test("`build` hashes the files that hold SLICES/CMAKE_COMMON and the driver", () => {
+    const root = join(import.meta.dir, "..", "..");
+    expect([...BUILD_SCRIPTS].sort()).toEqual([
+      "scripts/awslc-ios-core.ts",
+      "scripts/awslc-ios.ts",
+    ]);
+    const core = readFileSync(join(root, "scripts/awslc-ios-core.ts"), "utf8");
+    expect(core).toContain("export const SLICES");
+    expect(core).toContain("export const CMAKE_COMMON");
+    const driver = readFileSync(join(root, "scripts/awslc-ios.ts"), "utf8");
+    expect(driver).toContain("stampFor(shimHash(), buildHash())");
+    expect(driver).toMatch(/BUILD_SCRIPTS\.map\(\(path\) => readFileSync\(join\(ROOT, path\)/);
   });
 
   test("no stamp, a garbled one, a changed pin or a changed shim rebuilds", () => {

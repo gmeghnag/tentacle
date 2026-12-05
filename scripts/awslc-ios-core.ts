@@ -94,19 +94,26 @@ export function archiveRefusal(actualSha256: string): string | null {
 export interface Stamp {
   pin: string;
   shim: string;
+  /** The build scripts' hash: a change to `SLICES`/`CMAKE_COMMON`/the driver rebuilds. */
+  build: string;
 }
+
+/** The files that decide HOW aws-lc is built (repo-relative); all of them feed `build`. */
+export const BUILD_SCRIPTS = ["scripts/awslc-ios-core.ts", "scripts/awslc-ios.ts"] as const;
 
 /** The stamp written next to the xcframework: what it was built from. */
-export function stampFor(shimSha256: string): Stamp {
-  return { pin: AWSLC_PIN.sha256, shim: shimSha256 };
+export function stampFor(shimSha256: string, buildSha256: string): Stamp {
+  return { pin: AWSLC_PIN.sha256, shim: shimSha256, build: buildSha256 };
 }
 
-/** Rebuild unless a stamp exists AND matches exactly (pin and shim). */
+/** Rebuild unless a stamp exists AND matches exactly (pin, shim and build scripts). */
 export function needsRebuild(existing: string | null, wanted: Stamp): boolean {
   if (existing === null) return true;
   try {
     const parsed = JSON.parse(existing) as Partial<Stamp>;
-    return parsed.pin !== wanted.pin || parsed.shim !== wanted.shim;
+    return (
+      parsed.pin !== wanted.pin || parsed.shim !== wanted.shim || parsed.build !== wanted.build
+    );
   } catch {
     return true;
   }

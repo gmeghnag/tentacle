@@ -26,6 +26,7 @@ import { join, resolve } from "node:path";
 import {
   AWSLC_PIN,
   AWSLC_PREFIX,
+  BUILD_SCRIPTS,
   CMAKE_COMMON,
   LIBRARY,
   MODULE,
@@ -76,6 +77,11 @@ function shimHash(): string {
   const c = readFileSync(join(SHIM_DIR, "tpq_awslc.c"), "utf8");
   const h = readFileSync(join(SHIM_DIR, "tpq_awslc.h"), "utf8");
   return sha256(`${c}\0${h}`);
+}
+
+/** The build scripts themselves (`BUILD_SCRIPTS`): a flag/slice/driver change rebuilds. */
+function buildHash(): string {
+  return sha256(BUILD_SCRIPTS.map((path) => readFileSync(join(ROOT, path), "utf8")).join("\0"));
 }
 
 /** Download (into a fresh dir), verify against the pin, unpack. Returns the source dir. */
@@ -175,7 +181,7 @@ function buildSlice(slice: Slice, src: string, out: string): string {
 
 function main(): void {
   const writeNotices = process.argv.includes("--write-notices");
-  const wanted = stampFor(shimHash());
+  const wanted = stampFor(shimHash(), buildHash());
   const existing = existsSync(STAMP) ? readFileSync(STAMP, "utf8") : null;
   const licenseCopy = join(VENDOR, "LICENSE.aws-lc");
   if (

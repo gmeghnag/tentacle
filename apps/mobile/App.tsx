@@ -425,7 +425,7 @@ APP_LOG.log("info", "link-status", {
 });
 // G0-AWS (docs/feat/pq-ios-awslc.md O8): Expo inlines the EXPO_PUBLIC_ variable
 // at bundle time, so a normal Release bundle has this call compiled out.
-if (process.env.EXPO_PUBLIC_TENTACLE_PQ_PROBE === "1") {
+if (process.env.EXPO_PUBLIC_PQ_PROBE === "1") {
   runPqProbe(APP_LOG, PHONE_KEM, TENTACLE_PQ);
 }
 
