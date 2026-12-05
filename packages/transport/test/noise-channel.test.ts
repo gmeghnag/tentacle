@@ -135,6 +135,17 @@ const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 1));
 async function ticks(n = 5): Promise<void> {
   for (let i = 0; i < n; i++) await tick();
 }
+/** Poll `pred`; THROWS on timeout (AGENTS §9: a fixed tick count is not a sync point). */
+async function until(pred: () => boolean, ms = 5000): Promise<void> {
+  const start = Date.now();
+  while (!pred()) {
+    if (Date.now() - start > ms) throw new Error(`until: timed out waiting for ${String(pred)}`);
+    await tick();
+  }
+}
+/** Wait until every tracked handshake has an outcome (resolved or rejected). */
+const settle = (...ts: { state: string }[]): Promise<void> =>
+  until(() => ts.every((t) => t.state !== "pending"));
 
 function fakeTimer(): HandshakeTimer & { fire(): void; readonly size: number } {
   const pending = new Map<number, () => void>();
@@ -449,14 +460,14 @@ describe("version skew (E2E v4)", () => {
     test(`T-V1: responder, message 1 with header 0x0${v} → one refusal [4], authorize never runs`, async () => {
       const t = responderUnderTest();
       t.attacker.send(withVersion(v, message1()));
-      await ticks();
+      await until(() => t.replies.length >= 1);
       expect(t.authorized()).toBe(0);
       expect(t.replies.map((f) => Array.from(bytesOf(f)))).toEqual([[4]]);
       // Reported at once (the audit line); rejected when the initiator closes on reading it.
       expect(t.viol.map((e) => [e.kind, e.remoteVersion])).toEqual([["version-mismatch", v]]);
       expect(t.res.state).toBe("pending");
       t.attacker.close();
-      await ticks();
+      await settle(t.res);
       expect(t.res.state).toBe("rejected");
       expect(kindOf(t.res)).toBe("version-mismatch");
       expect((t.res.error as NoiseError).remoteVersion).toBe(v);
@@ -467,9 +478,9 @@ describe("version skew (E2E v4)", () => {
   test("T-V1: a refusing responder closes on its own timer if the initiator never does", async () => {
     const t = responderUnderTest();
     t.attacker.send(withVersion(5, message1()));
-    await ticks();
+    await until(() => t.replies.length >= 1);
     t.timer.fire();
-    await ticks();
+    await settle(t.res);
     expect(kindOf(t.res)).toBe("version-mismatch");
     expect(t.attackerClosed()).toBe(true);
     expect(t.viol.map((e) => e.kind)).toEqual(["version-mismatch"]);
@@ -478,7 +489,7 @@ describe("version skew (E2E v4)", () => {
   test("T-V1: a v1 `t1:` text message 1 → version-mismatch 1, nothing sent, closed", async () => {
     const t = responderUnderTest();
     t.attacker.send("t1:AAAA");
-    await ticks();
+    await settle(t.res);
     expect(t.replies).toEqual([]);
     expect(t.authorized()).toBe(0);
     expect(kindOf(t.res)).toBe("version-mismatch");
@@ -490,7 +501,7 @@ describe("version skew (E2E v4)", () => {
   test("T-V1: a plaintext JSON text frame → bad-frame, nothing sent", async () => {
     const t = responderUnderTest();
     t.attacker.send('{"jsonrpc":"2.0","id":1,"method":"initialize"}');
-    await ticks();
+    await settle(t.res);
     expect(t.replies).toEqual([]);
     expect(kindOf(t.res)).toBe("bad-frame");
   });
@@ -511,7 +522,7 @@ describe("version skew (E2E v4)", () => {
 
   test("T-V2: initiator reads a refusal [5] → version-mismatch 5 (this side is older)", async () => {
     const ini = initiatorAgainst(Uint8Array.of(5));
-    await ticks();
+    await settle(ini);
     expect(kindOf(ini)).toBe("version-mismatch");
     expect((ini.error as NoiseError).remoteVersion).toBe(5);
     expect((ini.error as Error).message).toContain("this side is older");
@@ -519,7 +530,7 @@ describe("version skew (E2E v4)", () => {
 
   test("T-V2: initiator reads a lone [2] → version-mismatch 2 (never a downgrade)", async () => {
     const ini = initiatorAgainst(Uint8Array.of(2));
-    await ticks();
+    await settle(ini);
     expect(kindOf(ini)).toBe("version-mismatch");
     expect((ini.error as NoiseError).remoteVersion).toBe(2);
   });
@@ -541,7 +552,7 @@ describe("version skew (E2E v4)", () => {
           random: rng(),
         }),
       );
-      await ticks();
+      await settle(ini);
       expect(kindOf(ini)).toBe("version-mismatch");
       expect((ini.error as NoiseError).remoteVersion).toBe(3);
       // Every flight it ever sent is a v4 message 1: no v3 fallback on redial.
@@ -551,13 +562,13 @@ describe("version skew (E2E v4)", () => {
 
   test("T-V2: initiator reads a lone [4] → bad-frame", async () => {
     const ini = initiatorAgainst(Uint8Array.of(4));
-    await ticks();
+    await settle(ini);
     expect(kindOf(ini)).toBe("bad-frame");
   });
 
   test("T-V2: initiator reads a `t1:` text answer → version-mismatch 1 (the other side is older)", async () => {
     const ini = initiatorAgainst("t1:AAAA");
-    await ticks();
+    await settle(ini);
     expect(kindOf(ini)).toBe("version-mismatch");
     expect((ini.error as NoiseError).remoteVersion).toBe(1);
     expect((ini.error as Error).message).toContain("other side is older");
@@ -565,7 +576,7 @@ describe("version skew (E2E v4)", () => {
 
   test("T-V2: initiator reads a message 2 with header 0x01 → version-mismatch 1", async () => {
     const ini = initiatorAgainst(withVersion(1, new Uint8Array(IKHFS_MESSAGE_2_BYTES)));
-    await ticks();
+    await settle(ini);
     expect(kindOf(ini)).toBe("version-mismatch");
     expect((ini.error as NoiseError).remoteVersion).toBe(1);
   });
@@ -579,7 +590,7 @@ describe("version skew (E2E v4)", () => {
       prologue: new TextEncoder().encode("tentacle-e2e/2"),
     });
     t.attacker.send(v2(await old.writeMessage1(new Uint8Array(0))));
-    await ticks();
+    await until(() => t.replies.length >= 1);
     expect(t.replies.map((f) => Array.from(bytesOf(f)))).toEqual([[4]]);
     expect(t.authorized()).toBe(0);
     expect(t.viol.map((e) => [e.kind, e.remoteVersion])).toEqual([["version-mismatch", 2]]);
@@ -602,7 +613,7 @@ describe("version skew (E2E v4)", () => {
     const oldMessage2 = await oldDaemon.writeMessage2(Uint8Array.of(0));
     expect(oldMessage2.length).toBe(49);
     const ini = initiatorAgainst(v2(oldMessage2));
-    await ticks();
+    await settle(ini);
     expect(kindOf(ini)).toBe("version-mismatch");
     expect((ini.error as NoiseError).remoteVersion).toBe(2);
   });
@@ -681,7 +692,7 @@ describe("authorization", () => {
         onViolation: (e) => dViol.push(e),
       }),
     );
-    await ticks();
+    await settle(ini, res);
     expect(ini.state).toBe("rejected");
     expect(kindOf(ini)).toBe("denied");
     // The initiator closed on reading it; the responder never built a channel.
@@ -716,11 +727,11 @@ describe("authorization", () => {
       prologue: PROLOGUE,
     });
     attacker.send(v3(fakeMessage1(hs)));
-    await ticks();
+    await until(() => replies.length >= 1);
     expect(replies.length).toBe(1);
     expect(res.state).toBe("pending");
     timer.fire();
-    await ticks();
+    await settle(res);
     expect(res.state).toBe("rejected");
     expect(kindOf(res)).toBe("denied");
     expect(closed).toBe(true);
@@ -754,7 +765,7 @@ describe("authorization", () => {
           onViolation: (e) => dViol.push(e),
         }),
       );
-      await ticks();
+      await settle(ini, res);
       expect(r.down).toEqual([]);
       expect(res.state).toBe("rejected");
       expect(kindOf(res)).toBe("handshake-failed");
@@ -829,14 +840,14 @@ describe("authorization", () => {
       }),
     );
     attacker.send(captured);
-    await ticks();
+    await until(() => replies.length >= 1);
     // It passes authorize and gets an answer: the responder cannot tell a replay.
     expect(seen.length).toBe(1);
     expect(replies.length).toBe(1);
     // ...but without the confirm nothing is built.
     expect(res.state).toBe("pending");
     timer.fire();
-    await ticks();
+    await settle(res);
     expect(res.state).toBe("rejected");
     expect(kindOf(res)).toBe("timeout");
     expect(dViol.map((e) => e.kind)).toEqual(["timeout"]);
@@ -860,10 +871,12 @@ describe("authorization", () => {
         onViolation: (e) => viol.push(e),
       }),
     );
+    const replies: CarrierFrame[] = [];
+    attacker.setOnMessage((t) => replies.push(t));
     attacker.send(captured);
-    await ticks();
+    await until(() => replies.length >= 1);
     attacker.send(otherConfirm); // the old connection's confirm: other keys
-    await ticks();
+    await settle(res);
     expect(res.state).toBe("rejected");
     // A well-formed frame that fails to decrypt is a failed handshake, not a malformed frame.
     expect(kindOf(res)).toBe("handshake-failed");
@@ -895,19 +908,23 @@ describe("authorization", () => {
     const padded = new Uint8Array(flight.length + 3);
     padded.set(flight);
     attacker.send(v3(padded));
-    await ticks();
+    await settle(res);
     expect(res.state).toBe("rejected");
     expect(kindOf(res)).toBe("handshake-failed");
   });
 
   test("a frame during authorize is a violation", async () => {
     const [attacker, b] = pair();
+    let asked = false;
     const res = track(
       noiseResponder(b, {
         kem: bunPq,
         ...TEST_PQ,
         staticKey: DAEMON,
-        authorize: () => new Promise<boolean>(() => {}),
+        authorize: () => {
+          asked = true;
+          return new Promise<boolean>(() => {});
+        },
         random: rng(60),
       }),
     );
@@ -918,9 +935,9 @@ describe("authorization", () => {
       prologue: PROLOGUE,
     });
     attacker.send(v3(fakeMessage1(hs)));
-    await ticks();
+    await until(() => asked);
     attacker.send(new Uint8Array(40));
-    await ticks();
+    await settle(res);
     expect(res.state).toBe("rejected");
     expect(kindOf(res)).toBe("handshake-failed");
   });
@@ -949,7 +966,7 @@ describe("handshake failures", () => {
         onViolation: (e) => dViol.push(e),
       }),
     );
-    await ticks();
+    await settle(ini, res);
     expect(kindOf(res)).toBe("handshake-failed");
     expect(dViol.length).toBe(1);
     expect(kindOf(ini)).toBe("closed");
@@ -978,7 +995,7 @@ describe("handshake failures", () => {
         random: rng(60),
       }),
     );
-    await ticks();
+    await settle(ini);
     expect(kindOf(ini)).toBe("handshake-failed");
   });
 
@@ -1004,7 +1021,7 @@ describe("handshake failures", () => {
           random: rng(),
         }),
       );
-      await ticks();
+      await settle(ini);
       expect(kindOf(ini)).toBe("handshake-failed");
     });
   }
@@ -1033,7 +1050,7 @@ describe("handshake failures", () => {
           random: rng(),
         }),
       );
-      await ticks();
+      await settle(ini);
       expect(kindOf(ini)).toBe("handshake-failed");
     });
   }
@@ -1050,7 +1067,7 @@ describe("handshake failures", () => {
         random: rng(),
       }),
     );
-    await ticks();
+    await settle(ini);
     expect(kindOf(ini)).toBe("handshake-failed");
     expect(raw.sent()).toBe(0);
     expect(raw.closed()).toBe(true);
@@ -1072,7 +1089,7 @@ describe("handshake failures", () => {
     const m = new Uint8Array(IKHFS_MESSAGE_1_BYTES); // e = 0 (a low-order point), then junk
     m.fill(0xaa, 32);
     attacker.send(v3(m));
-    await ticks();
+    await settle(res);
     expect(kindOf(res)).toBe("handshake-failed");
     expect((res.error as Error).message).toContain("DH");
   });
@@ -1089,7 +1106,7 @@ describe("handshake failures", () => {
         random: rng(),
       }),
     );
-    await ticks();
+    await settle(ini);
     expect(kindOf(ini)).toBe("bad-frame");
     expect((ini.error as Error).message).toContain("text frame");
   });
@@ -1106,7 +1123,7 @@ describe("handshake failures", () => {
       }),
     );
     attacker.send("t2:AAAA");
-    await ticks();
+    await settle(res);
     expect(kindOf(res)).toBe("bad-frame");
   });
 
@@ -1122,7 +1139,7 @@ describe("handshake failures", () => {
       }),
     );
     attacker.send(new Uint8Array(MAX_NOISE_MESSAGE + 2).fill(2));
-    await ticks();
+    await settle(res);
     expect(kindOf(res)).toBe("bad-frame");
     expect((res.error as Error).message).toContain("too long");
   });
@@ -1158,7 +1175,7 @@ describe("handshake failures", () => {
       await ticks();
       expect(p.state).toBe("pending");
       timer.fire();
-      await ticks();
+      await settle(p);
       expect(kindOf(p)).toBe("timeout");
       expect(otherClosed).toBe(true);
     }
@@ -1176,7 +1193,7 @@ describe("handshake failures", () => {
       }),
     );
     a.close();
-    await ticks();
+    await settle(ini);
     expect(kindOf(ini)).toBe("closed");
   });
 
@@ -1204,7 +1221,7 @@ describe("handshake failures", () => {
           random: random as (n: number) => Uint8Array,
         }),
       );
-      await ticks();
+      await settle(ini, res);
       expect(kindOf(ini)).toBe("handshake-failed");
       expect(kindOf(res)).toBe("handshake-failed");
       expect(raw.sent()).toBe(0);
