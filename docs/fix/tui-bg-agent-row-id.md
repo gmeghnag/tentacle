@@ -258,3 +258,51 @@ moved line, so the phone's drawn link is verified by source pin and typecheck
 only. To verify: open a session with a background `agent_task` on the phone.
 
 ## Review
+
+*— claude-sonnet-5-5, 2026-12-05* (fresh context. The brief asked for the
+signature `claude-opus-5-5`; this session's model is `claude-sonnet-5-5`. Same
+model as the plan and Execution signatures, so blind spots may be shared. The
+commit subjects say `exec (deepseek)`, which the Execution signature does not.)
+
+**Verdict: PASS** — no HIGH or MEDIUM finding.
+
+**Gate (scoped):** the five touched test files plus `job-reads-contract`,
+`tool-steps`, `tool-step-view`, `subagent-view`: 300 pass, 0 fail. `bun run
+lint`: clean (3197 files). `bun run typecheck`: no errors. Full `bun run test`
+not run.
+
+**Mutations** (by edit, each reverted; tree clean before this section):
+- no `moved to` arm in D4 → core and TUI `moved to` tests fail;
+- no `tool.sub === undefined` → the sub-agent tree test fails (15 pass, 1 fail);
+- D4 dropped → the forged-launch test fails (35 pass, 1 fail);
+- phone `agent_launch` branch disabled → the phone row test fails.
+
+**Simulator gate: not green, another gate on the same simulator.**
+
+```
+27-activity  FAIL    219      1
+GATE FAIL — 0 passed, 1 failed, 0 known-bug, 0 quarantined (of 1; 219 s)
+```
+
+The sub-agent half passed, including `long child,.*` and `short child,.*` with
+background rows in the transcript. At 09:48:17 the simulator log shows
+`installcoordinationd` terminating the app "for uninstallation", during the
+shell job's `Stop job` tap; `activity-job-ended` then failed on the home screen.
+A gate from another worktree was building and running on the same UDID. Not
+retried. No flow asserts the new row, link or moved line, and no base run was
+made: the phone drawing is unverified on a device.
+
+**Premises:** `launchedId` covers both verbs TRUE; both clients project through
+`jobReadViews` TRUE; `task.ts` launch and moved texts TRUE; `agentCardTarget`
+keyed on `callId` TRUE. Repro on `main` not re-run (red shown by mutation).
+
+**Attacks, nothing at HIGH/MEDIUM:**
+- live background child: its events go to `bg.progress`, not the turn, so the
+  TUI row has no `sub` and takes the new view;
+- TUI tool groups: `agent_task` is in `SOLO_NAMES`, and the one-row toggle holds;
+- new `labeller` members and the ledger kind filter: same rules as shell;
+- refused, running or queued calls: no view;
+- §7: render only; `resultText` / `output` and the model text are unchanged;
+- privacy scan of the diff: clean.
+
+**Executor:** matches the plan and states what it did not run.
