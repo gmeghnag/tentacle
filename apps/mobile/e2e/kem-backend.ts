@@ -15,7 +15,7 @@ export const KEM_FLOW = "01-shell";
 export function expectedKemLine(major: IosMajor): string {
   return major >= 26
     ? "info link-status pq=kem backend=cryptokit reason=ios26"
-    : "info link-status pq=kem backend=noble reason=ios<26";
+    : "info link-status pq=kem backend=aws-lc reason=ios<26";
 }
 
 export interface KemReport {

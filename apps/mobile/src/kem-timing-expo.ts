@@ -6,7 +6,9 @@
 import { kemDecapsulate, kemEncapsulate, kemKeygen } from "@tentacle/transport/kem";
 import { getRandomBytes } from "expo-crypto";
 import { type AppLog, errorShape } from "./app-log.ts";
-import { kemTimingFields, measureKem } from "./kem-timing.ts";
+import { kemTimingFields, measureKem, measurePq, pqTimingFields } from "./kem-timing.ts";
+import { type NativePq, nativeSigner } from "./pq-cryptokit.ts";
+import type { PhoneKemSelection } from "./pq-select.ts";
 
 /** Long enough for the first screens to be up: the measurement blocks the JS thread. */
 const START_DELAY_MS = 3000;
@@ -28,5 +30,38 @@ export function runKemTiming(log: AppLog): void {
       const shape = errorShape(error);
       log.log("error", "timing", { probe: "kem-timing", error: shape.error });
     }
+  }, START_DELAY_MS);
+}
+
+/**
+ * G0-AWS (docs/feat/pq-ios-awslc.md O8): keygen + decaps + sign + verify on the
+ * phone's SELECTED native backend. `App.tsx` calls it only under the bundle-time
+ * `EXPO_PUBLIC_PQ_PROBE === "1"`, so a shipping Release bundle has no
+ * call. The native code is the shipping build's.
+ */
+export function runPqProbe(
+  log: AppLog,
+  selection: PhoneKemSelection,
+  native: NativePq | null,
+): void {
+  setTimeout(() => {
+    const backend = selection.backend;
+    if (native === null || (backend !== "aws-lc" && backend !== "cryptokit")) {
+      log.log("error", "timing", { probe: "pq-timing", backend, error: "not-native" });
+      return;
+    }
+    measurePq({
+      runs: 50,
+      warmup: 5,
+      now: () => performance.now(),
+      kem: selection.kem,
+      signer: nativeSigner(native, backend),
+    }).then(
+      (result) => log.log("info", "timing", pqTimingFields(backend, result)),
+      (error: unknown) => {
+        const shape = errorShape(error);
+        log.log("error", "timing", { probe: "pq-timing", backend, error: shape.error });
+      },
+    );
   }, START_DELAY_MS);
 }

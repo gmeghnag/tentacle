@@ -121,7 +121,7 @@ import type { ActivityButtonMode } from "./src/floating-button.ts";
 import { loadFigtree } from "./src/fonts-expo.ts";
 import { foregroundAction } from "./src/foreground-gate.ts";
 import { playHaptic } from "./src/haptics.ts";
-import { runKemTiming } from "./src/kem-timing-expo.ts";
+import { runKemTiming, runPqProbe } from "./src/kem-timing-expo.ts";
 import { createLinkDiagnoser } from "./src/link-diagnosis.ts";
 import { createLinkRegistry } from "./src/link-registry.ts";
 import { createLinkStatusWatcher, followLinkUp } from "./src/link-status-watcher.ts";
@@ -407,7 +407,8 @@ AppState.addEventListener("change", (state) => PERF.appState(state));
 
 /**
  * The phone's ML-KEM backend, chosen ONCE per process (docs/feat/pq-ios-cryptokit.md
- * O1/O2): CryptoKit on iOS 26+ with the `TentaclePq` module, noble otherwise.
+ * O1/O2, docs/feat/pq-ios-awslc.md): CryptoKit on iOS 26+, aws-lc (compiled into
+ * the app) below, noble only off iOS or with a broken module.
  * Every dial and every pairing uses this same object; the choice is one log line
  * (`link-status pq=kem backend=… reason=…`) so an export and the e2e run show it.
  */
@@ -422,6 +423,11 @@ APP_LOG.log("info", "link-status", {
   backend: PHONE_KEM.backend,
   reason: PHONE_KEM.reason,
 });
+// G0-AWS (docs/feat/pq-ios-awslc.md O8): Expo inlines the EXPO_PUBLIC_ variable
+// at bundle time, so a normal Release bundle has this call compiled out.
+if (process.env.EXPO_PUBLIC_PQ_PROBE === "1") {
+  runPqProbe(APP_LOG, PHONE_KEM, TENTACLE_PQ);
+}
 
 /**
  * The app-switcher cover (D4, Owner Q2/Q3): the stock native blur Step 0 proved

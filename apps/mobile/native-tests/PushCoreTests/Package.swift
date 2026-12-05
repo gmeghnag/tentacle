@@ -28,8 +28,12 @@ let package = Package(
         // Foundation + CryptoKit only, compiled from `modules/tentacle-pq/ios/PqCore`
         // and run against the NIST ACVP tables and the cross-check fixtures in
         // `packages/transport/test/vectors/`. Its APIs need macOS 26: the suite
-        // FAILS on an older host, never a vacuous green.
-        .target(name: "PqCore"),
+        // FAILS on an older host, never a vacuous green. Its aws-lc backend
+        // (docs/feat/pq-ios-awslc.md) links the macOS slice of the SAME
+        // xcframework the app ships, through the `Vendor` symlink to the
+        // module's gitignored `ios/vendor/`; `bun run test:swift` builds it first.
+        .binaryTarget(name: "TentacleAwsLc", path: "Vendor/TentacleAwsLc.xcframework"),
+        .target(name: "PqCore", dependencies: ["TentacleAwsLc"]),
         .testTarget(
             name: "PushCoreTests",
             dependencies: ["PushCore", "LACore", "ClockCore", "PqCore"],

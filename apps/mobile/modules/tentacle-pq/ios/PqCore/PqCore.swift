@@ -22,6 +22,35 @@ public struct PqFailure: Error, Equatable, CustomStringConvertible {
     public var description: String { message }
 }
 
+/// The checks BOTH backends apply (CryptoKit here, aws-lc in `AwsLcCore.swift`),
+/// written once. Not `@available`-gated: aws-lc is the iOS 18 path.
+enum PqChecks {
+    static func check(_ field: String, _ value: Data, _ length: Int) throws {
+        guard value.count == length else { throw PqFailure("\(field) must be \(length) bytes") }
+    }
+
+    static func checkContext(_ context: Data, max: Int) throws {
+        guard context.count <= max else {
+            throw PqFailure("context must be at most \(max) bytes")
+        }
+    }
+
+    /// FIPS 203 §7.2 modulus check: the 3 × 384-byte polynomial part of `ek`
+    /// (before the 32-byte ρ) decodes to 12-bit coefficients, each < q = 3329.
+    static func encapsulationKeyIsReduced(_ ek: Data) -> Bool {
+        let bytes = [UInt8](ek.prefix(3 * 384))
+        var index = 0
+        while index + 2 < bytes.count {
+            let b0 = UInt16(bytes[index])
+            let b1 = UInt16(bytes[index + 1])
+            let b2 = UInt16(bytes[index + 2])
+            if (b0 | (b1 & 0x0F) << 8) >= 3329 || (b1 >> 4 | b2 << 4) >= 3329 { return false }
+            index += 3
+        }
+        return true
+    }
+}
+
 public enum PqSupport {
     /// True where CryptoKit has ML-KEM / ML-DSA (iOS 26, macOS 26 for the tests).
     public static var cryptoKit: Bool {
@@ -78,13 +107,11 @@ public final class PqCore {
     }
 
     private static func check(_ field: String, _ value: Data, _ length: Int) throws {
-        guard value.count == length else { throw PqFailure("\(field) must be \(length) bytes") }
+        try PqChecks.check(field, value, length)
     }
 
     private static func checkContext(_ context: Data) throws {
-        guard context.count <= contextMaxBytes else {
-            throw PqFailure("context must be at most \(contextMaxBytes) bytes")
-        }
+        try PqChecks.checkContext(context, max: contextMaxBytes)
     }
 
     // MARK: - ML-KEM-768 (FIPS 203)
@@ -124,7 +151,7 @@ public final class PqCore {
         // CryptoKit accepts such a key at import and refuses only inside
         // `encapsulate()` (measured on the 5 ACVP rows, macOS 27): the check is
         // ours, so the refusal is named and does not depend on where CK throws.
-        guard encapsulationKeyIsReduced(ek) else {
+        guard PqChecks.encapsulationKeyIsReduced(ek) else {
             throw PqFailure("ek failed the FIPS 203 encapsulation-key check")
         }
         let key: MLKEM768.PublicKey
@@ -136,21 +163,6 @@ public final class PqCore {
         let sent: KEM.EncapsulationResult
         do { sent = try key.encapsulate() } catch { throw PqFailure("encapsulation failed") }
         return (sent.encapsulated, sent.sharedSecret.withUnsafeBytes { Data($0) })
-    }
-
-    /// FIPS 203 §7.2 modulus check: the 3 × 384-byte polynomial part of `ek`
-    /// (before the 32-byte ρ) decodes to 12-bit coefficients, each < q = 3329.
-    static func encapsulationKeyIsReduced(_ ek: Data) -> Bool {
-        let bytes = [UInt8](ek.prefix(3 * 384))
-        var index = 0
-        while index + 2 < bytes.count {
-            let b0 = UInt16(bytes[index])
-            let b1 = UInt16(bytes[index + 1])
-            let b2 = UInt16(bytes[index + 2])
-            if (b0 | (b1 & 0x0F) << 8) >= 3329 || (b1 >> 4 | b2 << 4) >= 3329 { return false }
-            index += 3
-        }
-        return true
     }
 
     /// The ACVP keyGen route (tests only): seed → `ek`.
