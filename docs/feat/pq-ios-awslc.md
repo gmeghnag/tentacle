@@ -536,7 +536,50 @@ Done, in dependency order:
 
 ## Review
 
-*— (empty)*
+*— claude-opus-5-5, 2026-12-05* (fresh context; same model family as the plan author;
+executor was DeepSeek)
+
+**Verdict: REQUEST-CHANGES** — the native/crypto work holds; the gate is red on two counts.
+
+1. **HIGH — `bun run test` red.** `apps/mobile/App.tsx:428` reads
+   `process.env.EXPO_PUBLIC_TENTACLE_PQ_PROBE`. The existing F-H4 guard
+   (`apps/mobile/test/pairing-guards.test.ts:34-39`) forbids ANY `EXPO_PUBLIC_TENTACLE*` in
+   shipped sources: `(fail) … no shipped source reads an EXPO_PUBLIC_TENTACLE_* variable`. Plan
+   O8 contradicts that test (§8: fix the plan). Fix: rename the flag outside the `TENTACLE`
+   namespace, or narrow the guard with the owner's OK. Do not silently whitelist it.
+2. **HIGH — `bun run lint` red once aws-lc is built** (so always after `test:swift` /
+   `e2e:mobile`). Biome follows the tracked symlink `native-tests/PushCoreTests/Vendor →
+   …/ios/vendor` and lints `awslc.stamp.json` through it, a path that is not gitignored:
+   `Formatter would have printed … Found 1 error.` The executor ran Biome on the changed files
+   only, not on the full tree. Fix: add the `Vendor` path to the Biome ignore list (or write the
+   stamp in Biome's format). The ignore list is the better fix: the symlink exposes the whole
+   vendor tree.
+3. **MEDIUM — stale-build gap.** The stamp (`scripts/awslc-ios-core.ts` `stampFor`) covers
+   only the archive hash and the shim. A change to `SLICES`/`CMAKE_COMMON` (deployment target,
+   asm, flags) or to the driver keeps the old xcframework and skips the post-build `nm`
+   checks. The result is a vacuous green on the new config. Fix: hash both script files into the
+   stamp.
+
+**Gate:** `bun run typecheck` clean. `bun run lint` 1 error (#2). `bun run test`
+`24792 pass, 16 skip, 2 fail` (first run); re-run: 1 fail (#1). The second failure did not
+recur. `bun run test:swift`: `Executed 60 tests, with 0 failures`. Touched TS files: `146 pass`.
+e2e `scripts/e2e-gate.sh 0B43D716… --only 01-shell`: `KEM OK … backend=cryptokit reason=ios26`,
+`GATE PASS — 1 passed, 0 failed`. An e2e red on main does not apply: iOS 26 is unchanged, and no
+iOS 18 runtime is installed.
+
+**Mutations (reverted, `git status` clean):** aws-lc skips `PqChecks.encapsulationKeyIsReduced`
+→ RED, 5 (`testKemEncapsulationKeyCheckRows`). Selector override without the `awsLc` gate →
+RED, 1.
+
+**Attacks tried:** (a) Expo `AsyncFunction` concurrency vs the `lazy var awsLcCore`: the
+default queue is serial (`expo-modules-core …/AsyncFunctionDefinition.swift:20`), so this
+holds. (b) A cross-backend handle: refused in TS (`handleId`) and by separate native tables,
+which holds. (c) The Release override: `#if DEBUG` plus the exact-value reader test, which holds.
+(d) Privacy scan of the diff (IPs, user/host names, key paths): clean. (e) The full-gate run
+found #1 and #2.
+
+**Executor behaviour:** solid native work with honest drift notes (podspec, dk-check). However,
+it reported "check clean" from narrowed runs, which hid #1 and #2 (§4).
 
 ## Appendix — history
 
