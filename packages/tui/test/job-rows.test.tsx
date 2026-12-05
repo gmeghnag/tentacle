@@ -348,7 +348,7 @@ describe("the App's job rows", () => {
 
   test("a narrow terminal keeps one row: the label first, the note cut", () => {
     const [item] = projectJobItems(history(agentLaunch("started in")), new Map());
-    const lines = item === undefined ? [] : itemLines(item, { width: 28 });
+    const lines = item === undefined ? [] : itemLines(item, { width: 28, expandAll: false });
     // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping SGR is the point
     const plain = lines.map((l) => l.replace(/\u001b\[[0-9;]*m/g, ""));
     expect(plain).toHaveLength(1);
