@@ -464,4 +464,23 @@ DeviceIdentity | seed)`, `computerPqIdOf`).
 
 ## Review
 
-*— (empty: mandatory fresh-context review, red-team §7: identity with the user, single broker, pod not trusted)*
+*— claude-opus-5-5, 2026-12-05 (fresh context; same model as the planner, a different model, deepseek, executed)*
+
+**Verdict: REQUEST-CHANGES** — P5a looks sound, but the branch is not done: P5b was never executed, so the gate is red.
+
+1. **HIGH: `bun run typecheck` fails** (the root `tsc` passes; `tsc -p apps/mobile` fails): `apps/mobile/src/connection.ts:383` (no `remotePqId`/`identity`/`verify`), `apps/mobile/src/pairing-flow.ts:602` (no `identity`/`verify`), plus test fixtures that lack `pqId`. Failure: `bun run check` short-circuits, and an app built from this tree cannot pair or connect to a v4 daemon.
+2. **HIGH: `bun run test` = 24861 pass / 55 fail / 16 skip.** All 55 failures are in `apps/mobile` (`bun test apps/mobile`: 6535 pass, 55 fail; for example pairing-flow, e2e-pairing, connection, link-diagnosis T-M1). The tests are pinned to E2E v3 and QR v2. O10 says P5a and P5b merge together; P5b (`apps/mobile/src/{pq-select,computer-store,pairing-flow,connection,computer-rows,pair-copy}.ts`, `App.tsx`) is absent from `git diff main...HEAD`.
+3. **MEDIUM: planned docs are missing.** `ARCHITECTURE.md:49-53` and `SECURITY.md:53` are untouched (Files list, Execution "Not done" item 3). The O9 proof (`protocol.json` drift) is not recorded.
+4. **MEDIUM: Execution is stale.** It ends at the "Not done" list; the two deepseek commits (`2aef2e6f`, `36a4922a`) are not recorded as-built, and items 1–2 of that list (remaining cli tests, the `identity-pq.json` race test, the QR module count) are not confirmed.
+
+**Gate:** lint clean (3211 files). Typecheck red (item 1). Tests red (item 2). Touched non-mobile tests (transport, client, protocol, daemon device-*/project-pairing, cli connect-device/pair): 2276 pass, 0 fail.
+**Mutation:** in `noise-channel.ts:621`, the initiator's fingerprint check forced to pass → 1 fail ("the responder's key is not the pinned one"). Restored from a scratch backup; `git diff` is empty.
+
+**Attacks tried:**
+- (a) Forged deny: the initiator checks the fingerprint and verifies the signature before branching on status (`noise-channel.ts:617-641`). Holds.
+- (b) Responder verifies a denied stranger: `verifyStep` runs only when `decided.allowed`, and the signature is checked after `authorize`. Holds.
+- (c) A known X25519 key with a v1/v2 entry or a mismatched `pqId` (`device-authority.ts:218-235`): denied with one audit line. While a pairing window is open it is admitted only as `pairing` (SAS-gated, same as a stranger). Holds.
+- (d) Privacy scan of the diff (IPs, user/host names, home paths): clean.
+- (e) §7: no pod→laptop capability is added and `PermissionBroker` is not touched. The ML-DSA seed stays on the computer (`device-accept.ts`, `sign` closes over the seed). Holds.
+
+**Executor behaviour:** honest about being partial (an explicit "Not done" list), but the later commits did not update Execution, and the branch was handed to review with typecheck and tests red.
