@@ -155,12 +155,25 @@ describe("the live tail: the 'Thinking…' footer (Owner Q2)", () => {
   });
 
   test("on: the last row is a finished tool — the footer IS the slot, unthreaded", () => {
-    for (const status of ["ok", "error", "denied"] as const) {
-      const { tail, cells } = stepLayout([user("u"), tool("t1", status)], true);
-      // Two live rows is the bug this task fixes (mobile-tool-group-live D2): the
-      // open group draws nothing while it thinks, so the footer joins no thread.
-      expect(tail).toEqual({ thought: "", up: false });
-      expect(cells.get("t1")).toMatchObject({ thread: UP_DOWN(false, false) });
+    const { tail, cells } = stepLayout([user("u"), tool("t1", "ok")], true);
+    // Two live rows is the bug this task fixes (mobile-tool-group-live D2): the
+    // open group draws nothing while it thinks, so the footer joins no thread.
+    expect(tail).toEqual({ thought: "", up: false });
+    expect(cells.get("t1")).toMatchObject({ thread: UP_DOWN(false, false) });
+  });
+
+  test("on: the last row failed or was denied — drawn alone, the footer threads under it", () => {
+    for (const status of ["error", "denied"] as const) {
+      // Not a group (tui-group-step-preview): there is no slot for the footer to
+      // be, so it follows the step like any other node, alone or after a run.
+      const lone = stepLayout([user("u"), tool("t1", status)], true);
+      expect(lone.cells.get("t1")).toMatchObject({ kind: "step", thread: UP_DOWN(false, true) });
+      expect(lone.tail).toEqual({ thought: "", up: true });
+      // `groupedLayout`: the local `stepLayout` unwraps group cells.
+      const after = groupedLayout([user("u"), tool("t1"), tool("t2", status)], true);
+      expect(after.cells.get("t1")).toMatchObject({ kind: "group", phase: null });
+      expect(after.cells.get("t2")).toMatchObject({ kind: "step", thread: { down: true } });
+      expect(after.tail).toEqual({ thought: "", up: true });
     }
   });
 
@@ -508,9 +521,10 @@ describe("the waiting row: a call asking for permission (D5)", () => {
 });
 
 describe("errors are said in words (owner rule 6)", () => {
-  test("a failed step closes into a summary that names it", () => {
+  test("a failed step is never folded: it is its own step, outside the summary", () => {
     const { cells } = groupedLayout([tool("a"), tool("b", "error"), text("t")], false);
-    expect(cells.get("a")).toMatchObject({ kind: "group", summary: "Ran 2 commands · 1 error" });
+    expect(cells.get("a")).toMatchObject({ kind: "group", summary: "Ran 1 command" });
+    expect(cells.get("b")).toMatchObject({ kind: "step" });
   });
 });
 
@@ -686,14 +700,36 @@ describe("tool groups: a run of calls is one group row (docs/feat/tool-group.md)
     groupedLayout(rows, running).cells.get(key);
 
   test("the first call anchors the group, the others are members; keys never move", () => {
-    const rows = [user("u"), tool("a"), tool("b"), tool("c", "error")];
+    const rows = [user("u"), tool("a"), tool("b"), tool("c")];
     const { cells } = groupedLayout(rows, false);
     const a = cells.get("a");
     expect(a?.kind === "group" && a.groupKey).toBe("group:a");
-    expect(a?.kind === "group" && a.summary).toBe("Ran 3 commands · 1 error");
+    expect(a?.kind === "group" && a.summary).toBe("Ran 3 commands");
     expect(cells.get("b")).toMatchObject({ kind: "member", groupKey: "group:a" });
     expect(cells.get("c")).toMatchObject({ kind: "member", groupKey: "group:a" });
     expect(cells.has("u")).toBe(false);
+  });
+
+  // docs/feat/tui-group-step-preview.md: a failed or denied call is never a member.
+  test("a failed and a denied call inside a run draw as their own step; the rest group around them", () => {
+    const rows = [
+      tool("a"),
+      tool("b", "error"),
+      tool("c"),
+      tool("d", "denied"),
+      tool("e"),
+      text("t"),
+    ];
+    const { cells } = groupedLayout(rows, false);
+    expect(cells.get("a")).toMatchObject({
+      kind: "group",
+      groupKey: "group:a",
+      summary: "Ran 1 command",
+    });
+    expect(cells.get("b")).toMatchObject({ kind: "step" });
+    expect(cells.get("c")).toMatchObject({ kind: "group", groupKey: "group:c" });
+    expect(cells.get("d")).toMatchObject({ kind: "step" });
+    expect(cells.get("e")).toMatchObject({ kind: "group", groupKey: "group:e" });
   });
 
   // Reproduced on main (docs/feat/mobile-tool-group-live.md, repro A): a lone call

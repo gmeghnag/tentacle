@@ -1,0 +1,1 @@
+- **Tool groups.** A lone tool call now folds into «Ran 1 tool» once the model moves on; a running group shows the step that just finished (a Read's preview) until the next one starts; a failed call or one waiting for your permission is never folded (a failure inside a group used to be hidden).

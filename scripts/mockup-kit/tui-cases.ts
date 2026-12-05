@@ -49,6 +49,7 @@ function groupOf(o: { open: boolean; expanded?: boolean }): ToolGroupItem {
     current,
     doneNote: "",
     expanded: o.expanded === true,
+    showBody: false, // open ⇒ the step is running; closed ⇒ no step
   };
 }
 

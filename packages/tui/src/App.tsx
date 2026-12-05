@@ -1202,8 +1202,10 @@ export function App({
   stepSinceRef.current = stampRunning(stepSinceRef.current, jobItems, groupNow);
   const shownItems = projectToolGroups(jobItems, {
     running: st.running,
-    // NOT `permission.pendingCallId`: the TUI keeps today's frames, where an ask
-    // inside a run never splits the group (docs/feat/mobile-tool-group-live.md D6).
+    // The call a pending ask is about is drawn alone, never folded into the run
+    // (docs/feat/tool-group.md D3, docs/feat/tui-group-step-preview.md). Display
+    // only: it picks a row, never feeds a permission decision.
+    askedCallId: permission.pendingCallId ?? undefined,
     expandedIds,
     expandAll,
     now: groupNow,
@@ -1254,12 +1256,13 @@ export function App({
     () =>
       projectToolGroups(jobItems, {
         running: false,
+        askedCallId: permission.pendingCallId ?? undefined,
         expandedIds,
         expandAll: !expandAll,
         now: 0,
         stepSince: new Map(),
       }),
-    [jobItems, expandedIds, expandAll],
+    [jobItems, expandedIds, expandAll, permission.pendingCallId],
   );
   const idleRunning = st.running || permission.pending !== null;
   const idleBusy = loading !== null || warmingRef.current;

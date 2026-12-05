@@ -125,6 +125,8 @@ function mount(items: DisplayItem[], rows: readonly object[] = [], agents: reado
       app.stdin.write(`\u001B[<0;3;${y + 1}M`);
       app.stdin.write(`\u001B[<0;3;${y + 1}m`);
       await until(() => !frame().split("\n")[y]?.startsWith("❯ Ran "), frame);
+      // let the click's re-layout settle before the next row's y is read
+      await new Promise((r) => setTimeout(r, 60));
     }
   };
   return {
@@ -287,6 +289,7 @@ describe("the App's job rows", () => {
 
   test("an unnamed launch reads `job #N`: never the wire's id", async () => {
     const t = mount(history(launch("bg-1", undefined, "sleep 20", "Wait a bit")));
+    await t.openGroups();
     await t.shows("● job #1  Wait a bit");
     // The command stays, on its `$` row (the shape every shell row keeps).
     await t.shows("⎿ $ sleep 20");
@@ -359,6 +362,7 @@ describe("the App's job rows", () => {
 
   test("Ctrl+O on a launch opens the command, never the model-facing result", async () => {
     const t = mount(history(launch("bg-1", "nap", "sleep 20", "Wait a bit")));
+    await t.openGroups();
     await t.shows("● nap  Wait a bit");
     const stdin = t.app.stdin as unknown as { listenerCount(event: string): number };
     await until(() => stdin.listenerCount("readable") > 0, t.frame);

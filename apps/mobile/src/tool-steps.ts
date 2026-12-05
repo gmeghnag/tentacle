@@ -462,7 +462,13 @@ function groupInputOf(
     id: row.key,
     name: row.name,
     status: row.status,
-    solo: isBlock(row) || row.name === "agent_task" || row.id === askedCallId,
+    // A failed or denied call is never folded (tui-group-step-preview): drawn alone.
+    solo:
+      isBlock(row) ||
+      row.name === "agent_task" ||
+      row.id === askedCallId ||
+      row.status === "error" ||
+      row.status === "denied",
   };
 }
 
