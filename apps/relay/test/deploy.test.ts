@@ -735,3 +735,21 @@ describe("P10 relay.service — push is a DROP-IN, so the base unit always boots
     expect(text).toMatch(/LoadCredential/);
   });
 });
+
+describe("relay.service.d/turn.conf (docs/feat/live-lv4.md)", () => {
+  const lines = (): string[] =>
+    unitLines(read(join(DEPLOY_DIR, "relay.service.d", "turn.conf"))).map((line) => line.trim());
+
+  test("secret as a credential, its path through %d, numbers from turn.env", () => {
+    const active = lines();
+    expect(active).toContain("LoadCredential=turn-secret:/etc/tentacle-relay/turn-secret");
+    expect(active).toContain("Environment=TENTACLE_RELAY_TURN_SECRET_FILE=%d/turn-secret");
+    expect(active).toContain("EnvironmentFile=-/etc/tentacle-relay/turn.env");
+  });
+
+  test("no ExecStart= (composes with apns.conf) and no secret value in the file", () => {
+    const active = lines();
+    expect(active.some((line) => line.startsWith("ExecStart"))).toBe(false);
+    expect(active.some((line) => /static-auth-secret|SECRET=[^%]/.test(line))).toBe(false);
+  });
+});

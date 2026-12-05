@@ -55,6 +55,14 @@ func sidecarAUFrame(ptsMicros: UInt64, keyframe: Bool, data: Data) throws -> Dat
     return try sidecarFrame(.au, payload)
 }
 
+/// The ctrl `offer` message (docs/feat/live-lv4.md): `ice` only when non-empty,
+/// so a stream without TURN sends exactly LV1's `{"sdp","t"}`.
+func offerCtrlMessage(offer: String, ice: [IceServer]) -> [String: Any] {
+    var message: [String: Any] = ["t": "offer", "sdp": offer]
+    if !ice.isEmpty { message["ice"] = ice.map(\.frameValue) }
+    return message
+}
+
 func sidecarCtrlFrame(_ message: [String: Any]) throws -> Data {
     let json = try JSONSerialization.data(
         withJSONObject: message, options: [.sortedKeys, .withoutEscapingSlashes]
@@ -323,14 +331,15 @@ final class Sidecar: @unchecked Sendable {
     var pendingBytes: Int { locked { backlog.bytes } }
 
     /// Spawn and hand over the offer. Once; ignored after a `stop()`.
-    func start(offer: String) {
+    func start(offer: String, ice: [IceServer] = []) {
         let first = locked { () -> Bool in
             guard !started, end == nil else { return false }
             started = true
             return true
         }
         guard first else { return }
-        guard let frame = try? sidecarCtrlFrame(["t": "offer", "sdp": offer]),
+        // `ice` only when non-empty: without TURN the frame is LV1's, byte for byte.
+        guard let frame = try? sidecarCtrlFrame(offerCtrlMessage(offer: offer, ice: ice)),
             let process = spawnSidecar(executable: executable, arguments: arguments)
         else { return finish(.failed) }
         afterSpawn(process.pid)
@@ -644,6 +653,7 @@ final class SidecarBridge: @unchecked Sendable {
     }
 
     func start(offer: String) { sidecar?.start(offer: offer) }
+    func start(offer: String, ice: [IceServer]) { sidecar?.start(offer: offer, ice: ice) }
 
     func send(_ unit: StreamAccessUnit) { sidecar?.send(unit) }
 

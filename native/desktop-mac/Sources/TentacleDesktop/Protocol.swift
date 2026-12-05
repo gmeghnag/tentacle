@@ -55,6 +55,58 @@ func streamOffer(_ request: HelperRequest) throws -> String {
     return offer
 }
 
+/// One ICE server a `stream_start` forwards to the sidecar (docs/feat/live-lv4.md).
+struct IceServer: Equatable {
+    let urls: [String]
+    let username: String?
+    let credential: String?
+
+    /// The ctrl frame's JSON value.
+    var frameValue: [String: Any] {
+        var value: [String: Any] = ["urls": urls]
+        if let username { value["username"] = username }
+        if let credential { value["credential"] = credential }
+        return value
+    }
+}
+
+/// At most this many servers, and URLs per server; strings at most `STREAM_ICE_STRING_MAX` bytes.
+let STREAM_ICE_MAX = 4
+let STREAM_ICE_STRING_MAX = 512
+
+/// The `ice` member as decoded: absent → nil; anything not an array of
+/// `{urls: [String], username?, credential?}` → one server with no URLs (refused).
+func iceServers(_ raw: Any?) -> [IceServer]? {
+    guard let raw else { return nil }
+    let invalid = [IceServer(urls: [], username: nil, credential: nil)]
+    guard let list = raw as? [Any] else { return invalid }
+    var out: [IceServer] = []
+    for entry in list {
+        guard let object = entry as? [String: Any], let urls = object["urls"] as? [String] else {
+            return invalid
+        }
+        out.append(IceServer(
+            urls: urls,
+            username: object["username"] as? String,
+            credential: object["credential"] as? String
+        ))
+    }
+    return out
+}
+
+/// A `stream_start`'s ICE servers, bounded, or `bad_request`. Absent = `[]`.
+func streamIce(_ request: HelperRequest) throws -> [IceServer] {
+    guard let ice = request.ice else { return [] }
+    let bad = HelperError(code: FailureCode.badRequest, message: "stream_start ice is malformed")
+    guard ice.count <= STREAM_ICE_MAX else { throw bad }
+    for server in ice {
+        guard !server.urls.isEmpty, server.urls.count <= STREAM_ICE_MAX else { throw bad }
+        let strings = server.urls + [server.username, server.credential].compactMap { $0 }
+        guard strings.allSatisfy({ $0.utf8.count <= STREAM_ICE_STRING_MAX }) else { throw bad }
+    }
+    return ice
+}
+
 /// One decoded request line. Unknown members are dropped, a missing one is `nil`.
 struct HelperRequest: Equatable {
     let id: Int
@@ -80,6 +132,9 @@ struct HelperRequest: Equatable {
     var text: String?
     /// LV1c: a `stream_start`'s SDP offer.
     var offer: String?
+    /// LV4: our relay's TURN grant for the sidecar (absent = host only). A
+    /// malformed member decodes to a server with no URLs, refused by `streamIce`.
+    var ice: [IceServer]?
 
     var known: HelperOp? { HelperOp(rawValue: op) }
 }
@@ -120,7 +175,8 @@ func decodeRequest(_ line: String) -> DecodedLine {
             input: inputPayload(object["input"] as? [String: Any]),
             args: object["args"] as? [String],
             text: object["text"] as? String,
-            offer: object["offer"] as? String
+            offer: object["offer"] as? String,
+            ice: iceServers(object["ice"])
         )
     )
 }

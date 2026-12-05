@@ -722,6 +722,8 @@ export async function startDaemon(
     execPath: process.execPath,
   });
   const desktopOffer = await desktopLink.ready();
+  /** Filled once the relay link exists (below); the desktop toolset reads it per call. */
+  const relayLinkRef: { current: RunningRelayLink | undefined } = { current: undefined };
   const desktopTools = desktopOffer.offered
     ? {
         toolset: desktopToolsetOf(desktopLink, config.desktop.neverCapture, {
@@ -731,6 +733,9 @@ export async function startDaemon(
           // EXPERIMENTAL live video (docs/feat/live-lv1c.md): the flag AND a
           // helper that can stream. `serve` alone: a pod/worker has no port.
           liveVideo: config.desktop.liveVideo === true && desktopOffer.stream === true,
+          // LV4 (docs/feat/live-lv4.md): our relay's TURN mint, LATE-BOUND — the
+          // relay link is built further down, and only by `serve` (no pod path).
+          turn: () => relayLinkRef.current?.turn(),
         }),
         offered: true as const,
       }
@@ -791,7 +796,7 @@ export async function startDaemon(
       browserPort,
       desktopTools,
     );
-    return listen(
+    const handle = await listen(
       sessionHost,
       options,
       ttl,
@@ -827,6 +832,10 @@ export async function startDaemon(
       // relay is on (docs/feat/mobile-projects.md §5): it names the direct route.
       dir,
     );
+    // The desktop toolset's TURN mint goes through this daemon's relay link
+    // (docs/feat/live-lv4.md); until it exists (or with the relay off) → no servers.
+    relayLinkRef.current = handle.relay;
+    return handle;
   } catch (error) {
     mcpHub.dispose();
     browserLink.dispose();

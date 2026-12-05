@@ -862,6 +862,16 @@ const FIXTURES: Record<string, Json[]> = {
   ],
   "methods/session~1desktop_live_stop/params": [{ sessionId: "s", leaseId: "l" }],
   "methods/session~1desktop_live_stop/result": [{ ok: true }],
+  "methods/session~1desktop_live_ice/params": [{ sessionId: "s", leaseId: "l" }],
+  "methods/session~1desktop_live_ice/result": [
+    {
+      ok: true,
+      servers: [{ urls: ["stun:relay.example:3478"], username: "1:a", credential: "c" }],
+      turn: "on",
+    },
+    { ok: true, servers: [], turn: "budget" },
+    { ok: false, reason: "gone" },
+  ],
   "notifications/preview~1data/params": [{ tunnelId: "t-1", data: "aGk=" }],
   "notifications/preview~1ack/params": [{ tunnelId: "t-1", bytes: 2 }],
   "notifications/preview~1close/params": [{ tunnelId: "t-1" }, { tunnelId: "t-1", reason: "end" }],

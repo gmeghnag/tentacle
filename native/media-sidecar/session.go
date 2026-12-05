@@ -86,6 +86,8 @@ type session struct {
 	// offerOnce makes the contract "one offer per stream" hold even though the
 	// answer now runs on its own goroutine.
 	offerOnce atomic.Bool
+	// iceServers are our relay's UDP servers for this stream (docs/feat/live-lv4.md); nil = host only.
+	iceServers []webrtc.ICEServer
 
 	// errMu keeps the first error a helper goroutine hit. The read loop has no
 	// idea it happened — it is unblocked by teardown — so it asks here before it
@@ -195,7 +197,7 @@ func (s *session) run() error {
 			// An unknown "t" is ignored, not a violation.
 			switch msg.T {
 			case "offer":
-				s.beginPeer(msg.SDP)
+				s.beginPeer(msg.SDP, iceServersFrom(msg.Ice))
 			case "stop":
 				return s.failure()
 			}
@@ -329,11 +331,13 @@ func answerHasH264(sdpText string) bool {
 // beginPeer answers the offer on its own goroutine, so the read loop keeps
 // reading while pion sets the peer up: gathering is bounded by
 // answerGatherTimeout, and an EOF from the helper must not wait that long.
-func (s *session) beginPeer(sdpText string) {
+func (s *session) beginPeer(sdpText string, servers []webrtc.ICEServer) {
 	if !s.offerOnce.CompareAndSwap(false, true) {
 		// The contract is one offer per stream; a second one is ignored.
 		return
 	}
+	// Written once, before the goroutine that reads it (the CAS above admits one offer).
+	s.iceServers = servers
 	go func() {
 		if err := s.startPeer(sdpText); err != nil {
 			s.abort(err)
@@ -510,7 +514,8 @@ func (s *session) newPeerConnection() (*webrtc.PeerConnection, error) {
 		webrtc.WithInterceptorRegistry(registry),
 		webrtc.WithSettingEngine(se),
 	)
-	pc, err := api.NewPeerConnection(webrtc.Configuration{})
+	// Only our relay's UDP servers (docs/feat/live-lv4.md), or none: never a default.
+	pc, err := api.NewPeerConnection(webrtc.Configuration{ICEServers: s.iceServers})
 	if err != nil {
 		return nil, err
 	}

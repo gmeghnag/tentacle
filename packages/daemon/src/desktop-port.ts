@@ -7,6 +7,7 @@ import type { PersonOrigin } from "@tentacle/core";
 import type {
   DesktopLeaseExtendResult,
   DesktopLeaseState,
+  DesktopLiveIceResult,
   DesktopLiveStartResult,
   DesktopThumbnailResult,
 } from "@tentacle/protocol";
@@ -44,4 +45,9 @@ export interface DesktopPort {
   ): Promise<DesktopLiveStartResult>;
   /** Stops the stream only while `owner` still owns it. `false`: nothing stopped. */
   liveStop(sessionId: string, leaseId: string, owner: string): boolean;
+  /**
+   * The live view's ICE servers for a lease (docs/feat/live-lv4.md), asked
+   * before the offer. Optional: a port without it gives the phone no servers.
+   */
+  liveIce?(sessionId: string, leaseId: string): Promise<DesktopLiveIceResult>;
 }

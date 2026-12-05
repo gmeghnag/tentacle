@@ -19,11 +19,18 @@ import Foundation
 protocol LiveStreamHandle: AnyObject {
     /// Hand the offer to the sidecar (`bridge.start(offer:)`).
     func start(offer: String)
+    /// LV4: the same, with our relay's ICE servers (empty = LV1's frame).
+    func start(offer: String, ice: [IceServer])
     /// Start capture (`pipeline.start()`); `false` = it is not running (a stop
     /// landed first).
     func startCapture() async throws -> Bool
     /// Idempotent: stops the pipeline, whose `onStop` stops the sidecar.
     func stop()
+}
+
+extension LiveStreamHandle {
+    /// A handle without TURN support (a test fake) forwards the offer alone.
+    func start(offer: String, ice: [IceServer]) { start(offer: offer) }
 }
 
 /// What a handle reports, each at most in this order; `onEnd` / `onEncoderStop`
@@ -104,7 +111,9 @@ final class LiveStreams: @unchecked Sendable {
 
     /// Start a stream of the token's window and return the sidecar's SDP answer.
     /// `preflight` is the desktop-usable check (`requireUsableDesktop`).
-    func start(token: String, offer: String, preflight: () throws -> Void = {}) async throws -> String {
+    func start(
+        token: String, offer: String, ice: [IceServer] = [], preflight: () throws -> Void = {}
+    ) async throws -> String {
         let startSeq = nextSeq()
         // 1–2: a live LEASE token with a window; a `once` token is refused.
         guard let armed = latch.lookup(token), armed.isLease,
@@ -157,7 +166,7 @@ final class LiveStreams: @unchecked Sendable {
         onChange?()
 
         // 8: the answer, bounded; a timeout or an end first is `failed`.
-        handle.start(offer: offer)
+        handle.start(offer: offer, ice: ice)
         let timeout = answerTimeout
         DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { answer.resolve(.timeout) }
         let outcome = await answer.wait()
@@ -433,6 +442,7 @@ final class SidecarLiveStream: LiveStreamHandle {
     }
 
     func start(offer: String) { bridge.start(offer: offer) }
+    func start(offer: String, ice: [IceServer]) { bridge.start(offer: offer, ice: ice) }
 
     func startCapture() async throws -> Bool {
         try await pipeline.start()

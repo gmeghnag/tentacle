@@ -56,7 +56,47 @@ class SpyPort implements DesktopPort {
     this.owner = undefined;
     return true;
   }
+  readonly ices: unknown[][] = [];
+  async liveIce(sessionId: string, leaseId: string) {
+    this.ices.push([sessionId, leaseId]);
+    return {
+      ok: true,
+      servers: [{ urls: ["stun:h:3478"], username: "u", credential: "c" }],
+      turn: "on" as const,
+    };
+  }
 }
+
+describe("desktop_live_ice (live-lv4)", () => {
+  test("a token socket is refused; nothing reaches the port (no credential leaves)", async () => {
+    const port = new SpyPort();
+    const r = rig(port);
+    const token = await r.connect({ kind: "token" });
+    await expect(token.request(Method.DesktopLiveIce, { leaseId: "L1" })).rejects.toMatchObject({
+      code: DomainErrorCode.Unauthorized,
+    });
+    expect(port.ices).toEqual([]);
+  });
+
+  test("a device gets the port's servers for its lease", async () => {
+    const port = new SpyPort();
+    const phone = await rig(port).connect();
+    expect(await phone.request<unknown>(Method.DesktopLiveIce, { leaseId: "L1" })).toEqual({
+      ok: true,
+      servers: [{ urls: ["stun:h:3478"], username: "u", credential: "c" }],
+      turn: "on",
+    });
+    expect(port.ices).toEqual([["S", "L1"]]);
+  });
+
+  test("no desktop port (a pod or worker) → gone", async () => {
+    const phone = await rig(undefined).connect();
+    expect(await phone.request<unknown>(Method.DesktopLiveIce, { leaseId: "L1" })).toEqual({
+      ok: false,
+      reason: "gone",
+    });
+  });
+});
 
 const connections: Connection[] = [];
 afterEach(() => {

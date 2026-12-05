@@ -128,6 +128,10 @@ export interface RelayLinkOptions {
   readonly pushHoldMs?: number;
   /** How long one push waits for its `push-result` (a lost answer must not leak a pending entry). */
   readonly pushTimeoutMs?: number;
+  /** How long a TURN request waits for a reconnecting link (default 2 s; a test shortens it). */
+  readonly turnHoldMs?: number;
+  /** How long one TURN request waits for its `turn-result` (default 5 s). */
+  readonly turnTimeoutMs?: number;
   /**
    * This link exists only to PAIR (docs/feat/pair-offline.md OD1): every accept
    * leg is `pairingOnly`, so a device that already holds a registry entry is
@@ -206,6 +210,16 @@ export interface RunningRelayLink {
   liveActivityStatus(): "relay-no-la" | "on";
   /** Register the callback run on every `ready` that carries `"liveactivity"` (F3's resend). */
   bindLiveActivityReady(callback: () => void): void;
+  /**
+   * Ask the relay for one short-lived TURN credential (docs/feat/live-lv4.md),
+   * with push's contract: no frame unless the relay announced `"turn"`
+   * (`relay-no-turn`), held briefly while the link reconnects, a lost answer
+   * times out to `unavailable`, never rejects. The grant is validated (schemes,
+   * bounds) before it is returned.
+   */
+  turn(): Promise<RelayTurnOutcome>;
+  /** Whether a registered relay carries TURN right now. */
+  turnStatus(): "relay-no-turn" | "on";
   /** Stop: control and every accept leg closed, timers cleared. Idempotent. */
   stop(): void;
 }
@@ -237,6 +251,76 @@ export interface RelayLiveActivityDelivery {
 
 /** What a push resolved to: the relay's own status vocabulary (P2's `PUSH_DELIVERY_STATUSES`). */
 export type RelayPushStatus = "sent" | "gone" | "rejected" | "throttled" | "unavailable";
+
+/** One validated TURN grant from our relay (docs/feat/live-lv4.md). */
+export interface RelayTurnGrant {
+  readonly username: string;
+  readonly credential: string;
+  /** Seconds the credential is valid from the moment it was received. */
+  readonly ttl: number;
+  /** Only `stun:`/`turn:`/`turns:` URLs, 1..4. */
+  readonly urls: readonly string[];
+}
+
+/** Why a TURN request got no grant. */
+export type RelayTurnRefusal =
+  | "relay-no-turn"
+  | "unavailable"
+  | "throttled"
+  | "budget"
+  | "rejected";
+
+export type RelayTurnOutcome =
+  | { readonly ok: true; readonly grant: RelayTurnGrant }
+  | { readonly ok: false; readonly reason: RelayTurnRefusal };
+
+/** How long a TURN request waits for a reconnecting link (short: the phone bounds its ask at 3 s). */
+export const DEFAULT_TURN_HOLD_MS = 2_000;
+/** How long one TURN request waits for its `turn-result`. */
+export const DEFAULT_TURN_TIMEOUT_MS = 5_000;
+
+const ICE_URL_RE = /^(stun|turn|turns):[^\s]+$/;
+const TURN_STRING_MAX = 512;
+
+/**
+ * A `turn-result` → an outcome. The relay is not trusted: a refusal status this
+ * build does not know is `unavailable`; a grant missing a field, with a TTL out
+ * of 60..3600 or with no usable URL is `unavailable`; a URL of another scheme or
+ * over the bound is DROPPED (never substituted), and at most 4 are kept.
+ */
+export function turnOutcomeOf(frame: {
+  readonly status: string;
+  readonly username?: string | undefined;
+  readonly credential?: string | undefined;
+  readonly ttl?: number | undefined;
+  readonly urls?: readonly string[] | undefined;
+}): RelayTurnOutcome {
+  if (frame.status !== "ok") {
+    const known: readonly RelayTurnRefusal[] = ["throttled", "budget", "rejected", "unavailable"];
+    const reason = known.find((word) => word === frame.status) ?? "unavailable";
+    return { ok: false, reason };
+  }
+  const { username, credential, ttl } = frame;
+  if (
+    username === undefined ||
+    credential === undefined ||
+    ttl === undefined ||
+    !Number.isInteger(ttl) ||
+    ttl < 60 ||
+    ttl > 3_600 ||
+    username.length > TURN_STRING_MAX ||
+    credential.length > TURN_STRING_MAX
+  ) {
+    return { ok: false, reason: "unavailable" };
+  }
+  const urls = (frame.urls ?? [])
+    .filter((url) => url.length <= TURN_STRING_MAX && ICE_URL_RE.test(url))
+    .slice(0, 4);
+  if (urls.length === 0) {
+    return { ok: false, reason: "unavailable" };
+  }
+  return { ok: true, grant: { username, credential, ttl, urls } };
+}
 
 /**
  * Start the link. It dials only while `authority.wantsReachability()` says
@@ -308,6 +392,63 @@ export function startRelayLink(options: RelayLinkOptions): RunningRelayLink {
   let laNoFeatureNoticed = false;
   /** Called once per `ready` that carried `"liveactivity"`: the notifier resends its live states (F3). */
   let onLaReady: (() => void) | undefined;
+  /**
+   * TURN (docs/feat/live-lv4.md): requests awaiting their `turn-result`, keyed by
+   * the SAME per-socket counter as pushes (so an `n` is never ambiguous), and
+   * requests held for a reconnecting link.
+   */
+  const pendingTurns = new Map<
+    number,
+    { resolve: (outcome: RelayTurnOutcome) => void; handle: unknown }
+  >();
+  const heldTurns: { resolve: (outcome: RelayTurnOutcome) => void; handle: unknown }[] = [];
+
+  /** Send one `turn` frame now (the caller checked `features`). */
+  const sendTurn = (resolve: (outcome: RelayTurnOutcome) => void): void => {
+    const host = readyControl;
+    if (host === undefined || control !== host) {
+      resolve({ ok: false, reason: "unavailable" });
+      return;
+    }
+    const n = ++pushSeq;
+    const handle = timers.setTimeout(() => {
+      if (pendingTurns.delete(n)) {
+        resolve({ ok: false, reason: "unavailable" });
+      }
+    }, options.turnTimeoutMs ?? DEFAULT_TURN_TIMEOUT_MS);
+    pendingTurns.set(n, { resolve, handle });
+    try {
+      host.socket.send(JSON.stringify({ t: "turn", n }));
+    } catch (error) {
+      if (pendingTurns.delete(n)) {
+        timers.clearTimeout(handle);
+        resolve({ ok: false, reason: "unavailable" });
+      }
+      options.onError?.(error instanceof Error ? error : new Error(String(error)));
+    }
+  };
+
+  /** Settle every TURN request waiting on the control socket (a teardown). */
+  const dropPendingTurns = (): void => {
+    for (const [, entry] of pendingTurns) {
+      timers.clearTimeout(entry.handle);
+      entry.resolve({ ok: false, reason: "unavailable" });
+    }
+    pendingTurns.clear();
+  };
+
+  /** The link is ready again: send held TURN requests, or refuse them if this relay has no TURN. */
+  const flushHeldTurns = (): void => {
+    const capable = readyControl !== undefined && features.includes("turn");
+    for (const entry of heldTurns.splice(0)) {
+      timers.clearTimeout(entry.handle);
+      if (capable) {
+        sendTurn(entry.resolve);
+        continue;
+      }
+      entry.resolve({ ok: false, reason: "relay-no-turn" });
+    }
+  };
 
   /** A bad URL cannot fix itself: refuse loudly once and never dial (R5a validates too). */
   if (!isRelayUrl(base)) {
@@ -463,6 +604,7 @@ export function startRelayLink(options: RelayLinkOptions): RunningRelayLink {
     // A socket that is gone has seen neither these counters nor these frames:
     // settle them now, so no caller waits on an answer nothing can send.
     dropPendingPushes();
+    dropPendingTurns();
     readyControl = undefined;
     features = [];
     endLiveness();
@@ -618,6 +760,7 @@ export function startRelayLink(options: RelayLinkOptions): RunningRelayLink {
         startLiveness(host);
         // A push decided during the reconnect lands now (F2's short hold).
         flushHeldPushes();
+        flushHeldTurns();
         return;
       }
       if (frame.t === "error") {
@@ -650,6 +793,18 @@ export function startRelayLink(options: RelayLinkOptions): RunningRelayLink {
         // A status this build does not know (a newer relay) is `unavailable`,
         // never a close: the daemon does not answer the relay's QUESTION here.
         entry.resolve(isPushDeliveryStatus(frame.status) ? frame.status : "unavailable");
+        return;
+      }
+      if (frame.t === "turn-result") {
+        // The relay's answer to one `turn` (n-correlated). An unknown `n` is a
+        // stray, ignored; a bad VALUE is one refused mint, never a close.
+        const entry = pendingTurns.get(frame.n);
+        if (entry === undefined) {
+          return;
+        }
+        pendingTurns.delete(frame.n);
+        timers.clearTimeout(entry.handle);
+        entry.resolve(turnOutcomeOf(frame));
         return;
       }
       if (frame.t === "open") {
@@ -889,6 +1044,35 @@ export function startRelayLink(options: RelayLinkOptions): RunningRelayLink {
     bindLiveActivityReady(callback) {
       onLaReady = callback;
     },
+    turn() {
+      return new Promise<RelayTurnOutcome>((resolve) => {
+        if (stopped) {
+          resolve({ ok: false, reason: "unavailable" });
+          return;
+        }
+        if (readyControl !== undefined) {
+          if (features.includes("turn")) {
+            sendTurn(resolve);
+            return;
+          }
+          // Registered and not TURN-capable: known now, and no frame (C1).
+          resolve({ ok: false, reason: "relay-no-turn" });
+          return;
+        }
+        const entry = {
+          resolve,
+          handle: timers.setTimeout(() => {
+            const at = heldTurns.indexOf(entry);
+            if (at >= 0) heldTurns.splice(at, 1);
+            resolve({ ok: false, reason: "unavailable" });
+          }, options.turnHoldMs ?? DEFAULT_TURN_HOLD_MS),
+        };
+        heldTurns.push(entry);
+      });
+    },
+    turnStatus() {
+      return readyControl !== undefined && features.includes("turn") ? "on" : "relay-no-turn";
+    },
     liveActivityStatus() {
       // `relay-off` is the CALLER's word (it knows whether the relay is enabled);
       // this link only says whether a registered relay announced the feature.
@@ -920,6 +1104,10 @@ export function startRelayLink(options: RelayLinkOptions): RunningRelayLink {
       for (const entry of heldPushes.splice(0)) {
         timers.clearTimeout(entry.handle);
         entry.resolve("unavailable");
+      }
+      for (const entry of heldTurns.splice(0)) {
+        timers.clearTimeout(entry.handle);
+        entry.resolve({ ok: false, reason: "unavailable" });
       }
       endLiveness();
     },

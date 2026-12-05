@@ -223,6 +223,7 @@ export type DesktopHandle = Partial<
     | "desktopThumbnail"
     | "desktopLiveStart"
     | "desktopLiveStop"
+    | "desktopLiveIce"
   >
 >;
 

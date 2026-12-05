@@ -191,8 +191,10 @@ func perform(
     case .streamStart:
         // LV1c: the window is the TOKEN's (a lease); the request carries none.
         let offer = try streamOffer(request)
+        // LV4: our relay's UDP servers for the sidecar, bounded (absent = host only).
+        let ice = try streamIce(request)
         let token = try actingToken(request, control: control).token
-        let answer = try await control.streams.start(token: token, offer: offer) {
+        let answer = try await control.streams.start(token: token, offer: offer, ice: ice) {
             _ = try requireUsableDesktop(unisolated: unisolated)
         }
         return ["answer": answer]

@@ -296,7 +296,95 @@ refused, T8 relay logged `turn on`, T9 no SELinux denials.
 
 ## Execution
 
-*— (executor), (date)*
+*— claude-opus-5-5, 2026-12-05*
+
+**Load-bearing check (re-run, holds):** `RelayCore.push` refuses an unregistered socket via
+`idOfControl` (`apps/relay/src/relay-core.ts`, push decision) and the daemon's `push()` refuses
+without a frame when `ready.features` lacks the name, holds while connecting, times out to
+`unavailable` (`packages/daemon/src/relay-link.ts` `push`/`sendFrameOf`/`holdPush`). `turn` reuses
+that exact shape.
+
+**As built (in order):**
+1. Protocol — `relay.ts`: `"turn"` feature, `turn`/`turn-result` frames in the three unions,
+   `RELAY_TURN_*` bounds. `desktop.ts`: `DesktopIceServerSchema`, `DesktopLiveIce{Params,Result}Schema`,
+   `DESKTOP_LIVE_TURN_STATES`. `methods.ts`: `DesktopLiveIce`. `protocol.d/live-lv4.md`.
+   `schema/protocol.json` regenerated (`bun run schema:export`). Test `protocol/test/desktop-live-ice.test.ts`
+   + json-schema fixtures.
+2. Relay — `turn-credentials.ts` (pure, `node:crypto` HMAC-SHA1), `RelayCore.turn()` + limits
+   (`turnMintsPerMinutePerId` 6, `turnBytesPerDayPerId` 50e9, `maxTrackedTurnIds` 4096),
+   `server.ts` `turn` option / feature / `onTurn` (+ limit flags `--max-turn-mints-per-minute`,
+   `--max-turn-gb-per-day`), `main.ts` `--turn-*` / `TENTACLE_RELAY_TURN_*` + lenient `turnSetupOf`,
+   counters `turnMinted`/`turnRefused`, `deploy/relay.service.d/turn.conf` (no `ExecStart=`).
+3. Daemon — `RelayLink.turn()`/`turnStatus()` + pure `turnOutcomeOf`; hold 2 s, timeout 5 s;
+   `DesktopPort.liveIce?` (optional), `HostedSession.desktopLiveIce`, `Connection` case gated by
+   `requireDesktopDevice`.
+
+4. Tools — `createDesktopToolset({turn})`, `liveIce` (grant memo per session+lease, reuse 120 s,
+   cleared on lease change / `liveStop` / helper exit), `stream_start.ice` only with a grant having
+   ≥ 60 s left, UDP-only via pure `sidecarIceUrls`. Test `packages/tools/test/desktop-live-ice.test.ts`.
+6. Client — `RemoteClient.desktopLiveIce` / `RemoteSession.desktopLiveIce` (MethodNotFound → the
+   existing `DESKTOP_OLD_DAEMON` refusal).
+7. CLI — `desktopToolsetOf(..., {turn})` passthrough (`desktop-link.ts`, not listed in Files: the
+   conduit between serve and the toolset) and a `relayLinkRef` in `startDaemon`, set from the
+   `listen` handle's existing `relay` field (the link is built inside `listen`, a different scope
+   than the toolset — so the plan's "closure over `relayLink`" is a ref filled after `listen`).
+
+5. Helper + sidecar — Swift: `IceServer`, `HelperRequest.ice` + `iceServers(_:)` decode,
+   `streamIce` bounds (≤ 4 servers/URLs, strings ≤ 512 B, malformed → `bad_request`),
+   `LiveStreams.start(token:offer:ice:)`, `LiveStreamHandle.start(offer:ice:)` (protocol extension
+   default forwards to `start(offer:)`, so test fakes are untouched), `Sidecar.start(offer:ice:)` via
+   pure `offerCtrlMessage` (`ice` only when non-empty). Test `Tests/…/IceTests.swift` (2 pass;
+   full `swift test` 179 pass, 1 pre-existing skip). Go: `ctrlIn.Ice`, pure `iceServersFrom`
+   (UDP-only, ≤ 4), `session.iceServers` written once after the one-offer CAS,
+   `Configuration{ICEServers: s.iceServers}`. Test `native/media-sidecar/ice_test.go`.
+8. Mobile — `desktop-live-page.ts`: `liveConfigScript` (JSON with `< > &` U+2028/9 escaped) set
+   before `LIVE_PAGE_SCRIPT`, which reads `window.__liveConfig` (so the script stays one constant),
+   `LIVE_GATHER_TURN_MS` 4 s with servers; `desktop-lease-view.ts`: `fetchIce` on entering
+   `starting` (bound `LIVE_ICE_FETCH_MS` 3 s), `mount` only when ready, `iceServers` on the view,
+   `LIVE_ICE_TURN_MS` 8 s with servers, `noPath()` → «No direct path · relay limit reached» on
+   `budget`, pure `iceServersOf`; `DesktopLiveView.tsx` memo keyed by the attempt's `iceServers`
+   array; `session-screen-controller.ts` picks `desktopLiveIce`. Tests
+   `apps/mobile/test/desktop-live-ice.test.ts`, `desktop-live-page.test.ts` (+ the repo-wide guard,
+   test 8). `DesktopBannerSession.desktopLiveIce` is optional (an older client → host-only at once).
+
+**Not done:** slice 9 (infra scripts in `.tentacle/tmp/live-lv4/infra-out/`) was not drafted in this
+run — the orchestrator's server step still needs them (`env.turn.sh`, Caddyfile l4 wrapper,
+`02/03/06/10` scripts, README + rollback).
+
+**Unverified here (sandbox refused the commands):** `go test ./...` in `native/media-sidecar`
+(the new `ice_test.go` + the existing loopback suite) and the `openssl` re-check of the HMAC
+vector. Run: `go -C native/media-sidecar test ./...`. Mobile tests were run with
+`bun test --tsconfig-override=tsconfig.json` (this worktree has no `node_modules`; the mobile
+tsconfig maps only `@tentacle/protocol`); `tsc -p apps/mobile` was not run (gate).
+
+**Changelog:** none, per OD4-10 (owner: flag OFF, owner tests first) — this deliberately overrides
+the executor template's "write one fragment"; the orchestrator may add one if it disagrees.
+
+**Tests run (narrow, all green):** protocol + relay (all `apps/relay/test`) + daemon
+(`relay-link-turn`, `desktop-live-rpc`, `relay-link-push`) + tools (`desktop-live-ice`,
+`desktop-live`) + cli `serve-live-activity`: 455 pass / 0 fail; mobile (4 files): 73 pass / 0 fail;
+Swift `IceTests` 2/2. Red-on-main: every new test asserts an LV4 property absent on `main`
+(method/feature/`ice`/servers), verified by the mutations below rather than a separate run on main.
+
+**Drift:**
+- Unregistered `turn` → `rejected` **and a 1008 close**, exactly as an unregistered `push`
+  (consistency with the relay's pre-registration rule); every other refusal is a result, no close.
+- HMAC test vector: `openssl` was not runnable in this sandbox (approval refused). The vector was
+  computed out of band with `node:crypto` in `.tentacle/tmp/live-lv4/vec.ts` (output
+  `jNkgJQijszeu/Ebpbd/ed8EDZ/g=` for key `test-turn-secret-0123456789abcdef`, text
+  `1700000600:abcdefghijklmnopqrstuv`), and the HMAC itself is pinned with RFC 2202 case 2
+  (`effcdf6a…7c79`, verified against the RFC's published hex). Orchestrator may re-confirm with
+  `openssl dgst -sha1 -hmac … -binary | base64`.
+- `DesktopPort.liveIce` is optional (existing port fakes stay valid; a port without it → no servers).
+- The daemon's TURN hold is its own 2 s (push's is 60 s — far beyond the phone's 3 s ICE bound).
+
+**Mutations (each failed its test, then reverted):**
+- relay-core: unregistered check disabled → `a socket that never said hello…` FAIL (1 fail / 45).
+- relay-link: `features` gate bypassed in `turn()` → `no frame to a relay without turn` FAIL (1/7).
+- connection: `requireDesktopDevice` removed from `DesktopLiveIce` → `a token socket is refused` FAIL (1/9).
+- tools: sidecar URLs unfiltered (`[...grant.urls]`) → `stream_start carries UDP URLs only` FAIL (1/9).
+- mobile: `mount: mounted` (before ICE ready) → `fetching ⇒ not mounted…` and `a stale attempt's
+  answer…` FAIL (2/10).
 
 ## Review
 

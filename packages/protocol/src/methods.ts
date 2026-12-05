@@ -28,6 +28,8 @@ import {
   DesktopLeaseExtendResultSchema,
   DesktopLeaseStopParamsSchema,
   DesktopLeaseStopResultSchema,
+  DesktopLiveIceParamsSchema,
+  DesktopLiveIceResultSchema,
   DesktopLiveStartParamsSchema,
   DesktopLiveStartResultSchema,
   DesktopLiveStopParamsSchema,
@@ -395,6 +397,11 @@ export const Method = {
   DesktopLiveStart: "session/desktop_live_start",
   DesktopLiveStop: "session/desktop_live_stop",
   /**
+   * The live view's ICE servers (docs/feat/live-lv4.md): DEVICE ONLY, asked
+   * before the offer. An older daemon answers `MethodNotFound`.
+   */
+  DesktopLiveIce: "session/desktop_live_ice",
+  /**
    * An owner reads the link of a shared preview, secret included
    * (docs/feat/session-apps-container-ports.md). An older daemon answers
    * `MethodNotFound`.
@@ -595,6 +602,10 @@ export const RequestSchemas: Readonly<Record<MethodName, RequestSchema>> = {
   [Method.DesktopLiveStop]: {
     params: DesktopLiveStopParamsSchema,
     result: DesktopLiveStopResultSchema,
+  },
+  [Method.DesktopLiveIce]: {
+    params: DesktopLiveIceParamsSchema,
+    result: DesktopLiveIceResultSchema,
   },
   [Method.PreviewLink]: { params: PreviewLinkParamsSchema, result: PreviewLinkResultSchema },
 };

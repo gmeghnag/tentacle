@@ -166,8 +166,11 @@ export function isRelaySecret(value: string): boolean {
   return SECRET_RE.test(value);
 }
 
-/** The features this build knows; `push` is task 16's, `liveactivity` task 18's (both owner-approved amendments). */
-export const RELAY_FEATURES = ["push", "liveactivity"] as const;
+/**
+ * The features this build knows; `push` is task 16's, `liveactivity` task 18's
+ * (both owner-approved amendments), `turn` live-lv4's (relay-minted TURN credentials).
+ */
+export const RELAY_FEATURES = ["push", "liveactivity", "turn"] as const;
 export type RelayFeature = (typeof RELAY_FEATURES)[number];
 
 /** `true` iff `value` is a feature name this build knows. */
@@ -430,6 +433,40 @@ export type RelayPushResultFrame = z.infer<typeof pushResultFrame>;
 export const RelayPushResultFrameSchema = pushResultFrame;
 
 /**
+ * daemon → relay: mint one short-lived TURN credential for this registered id
+ * (docs/feat/live-lv4.md). `n` correlates the `turn-result`, as a push's does.
+ * Only to a relay that announced `"turn"` in `ready.features` (C1: an older
+ * relay closes the control socket on an unknown frame).
+ */
+const turnFrame = z.object({
+  t: z.literal("turn"),
+  n: z.number().int().nonnegative(),
+});
+export type RelayTurnFrame = z.infer<typeof turnFrame>;
+
+/** The bounds of a `turn-result`'s grant (the daemon re-checks the URL schemes). */
+export const RELAY_TURN_TTL_MIN_SECONDS = 60;
+export const RELAY_TURN_TTL_MAX_SECONDS = 3_600;
+export const RELAY_TURN_STRING_MAX = 512;
+
+/**
+ * relay → daemon: the answer to one `turn`. `status` is a bounded FREE string
+ * (`ok`, `rejected`, `unavailable`, `throttled`, `budget`), for `push-result`'s
+ * reason: an unknown word must be one refused mint, never a malformed frame
+ * that closes the control socket. The grant fields are present only on `ok`.
+ */
+const turnResultFrame = z.object({
+  t: z.literal("turn-result"),
+  n: z.number().int().nonnegative(),
+  status: z.string().min(1).max(32),
+  username: z.string().min(1).max(RELAY_TURN_STRING_MAX).optional(),
+  credential: z.string().min(1).max(RELAY_TURN_STRING_MAX).optional(),
+  ttl: z.number().int().optional(),
+  urls: z.array(z.string().min(1).max(RELAY_TURN_STRING_MAX)).max(8).optional(),
+});
+export type RelayTurnResultFrame = z.infer<typeof turnResultFrame>;
+
+/**
  * A daemon's frames, on `/v1/daemon` and `/v1/accept`. Validated on both ends:
  * a malformed frame is a close, never a guess (F19).
  */
@@ -439,6 +476,7 @@ export const RelayDaemonFrameSchema = z.discriminatedUnion("t", [
   pingFrame,
   pushFrame,
   liveActivityFrame,
+  turnFrame,
 ]);
 export type RelayDaemonFrame = z.infer<typeof RelayDaemonFrameSchema>;
 
@@ -450,6 +488,7 @@ export const RelayToDaemonFrameSchema = z.discriminatedUnion("t", [
   replacedFrame,
   pongFrame,
   pushResultFrame,
+  turnResultFrame,
 ]);
 export type RelayToDaemonFrame = z.infer<typeof RelayToDaemonFrameSchema>;
 
@@ -466,6 +505,8 @@ export const RelayControlFrameSchema = z.discriminatedUnion("t", [
   pushFrame,
   pushResultFrame,
   liveActivityFrame,
+  turnFrame,
+  turnResultFrame,
 ]);
 export type RelayControlFrame = z.infer<typeof RelayControlFrameSchema>;
 

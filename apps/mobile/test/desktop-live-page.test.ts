@@ -3,15 +3,41 @@
  * page posts, and the page's script run against a fake RTCPeerConnection.
  */
 import { describe, expect, test } from "bun:test";
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { DESKTOP_LIVE_SDP_MAX } from "@tentacle/protocol";
 import {
   LIVE_CSP,
   LIVE_GATHER_MS,
+  LIVE_GATHER_TURN_MS,
   LIVE_PAGE_SCRIPT,
   answerScript,
+  liveConfigScript,
   liveReceiverHtml,
   parseLiveMessage,
 } from "../src/desktop-live-page.ts";
+
+describe("no hard-coded ICE server anywhere (docs/feat/live-lv4.md test 8)", () => {
+  // Only our relay's runtime list is ever used: no `stun:`/`turn:` literal with a host.
+  const ROOT = join(import.meta.dir, "..", "..", "..");
+  const files = (dir: string): string[] =>
+    readdirSync(dir).flatMap((name) => {
+      const path = join(dir, name);
+      if (name === "node_modules" || name.endsWith("_test.go") || name === "test") return [];
+      return statSync(path).isDirectory() ? files(path) : /\.(ts|tsx|go)$/.test(name) ? [path] : [];
+    });
+
+  test("apps/mobile/src, packages/tools/src, native/media-sidecar carry no ICE URL literal", () => {
+    const hits: string[] = [];
+    for (const dir of ["apps/mobile/src", "packages/tools/src", "native/media-sidecar"]) {
+      for (const file of files(join(ROOT, dir))) {
+        const text = readFileSync(file, "utf8");
+        if (/["'`](stun|turns?):[A-Za-z0-9[]/.test(text)) hits.push(file);
+      }
+    }
+    expect(hits).toEqual([]);
+  });
+});
 
 describe("parseLiveMessage", () => {
   test("accepts the four shapes", () => {
@@ -85,6 +111,7 @@ describe("the page", () => {
       transceiver: null as { init: unknown; prefs: unknown } | null,
       remote: [] as unknown[],
       pc: null as FakePc | null,
+      config: undefined as unknown,
     };
     class FakePc {
       iceConnectionState = "new";
@@ -93,8 +120,9 @@ describe("the page", () => {
       onicegatheringstatechange: (() => void) | null = null;
       oniceconnectionstatechange: (() => void) | null = null;
       ontrack: unknown = null;
-      constructor() {
+      constructor(config?: unknown) {
         state.pc = this;
+        state.config = config;
       }
       addTransceiver(_kind: string, init: unknown) {
         const t = {
@@ -142,6 +170,47 @@ describe("the page", () => {
   }
 
   const CODECS = [{ mimeType: "video/VP8" }, { mimeType: "video/H264" }, { mimeType: "video/VP9" }];
+
+  // LV4 (docs/feat/live-lv4.md): the PC uses exactly our relay's servers, never a default.
+  const SERVERS = [
+    {
+      urls: ["stun:t.example.test:3478", "turns:t.example.test:443?transport=tcp"],
+      username: "u",
+      credential: "c",
+    },
+  ];
+  const configured = (servers: unknown[]) => {
+    const r = rig(CODECS);
+    // The config script the HTML embeds, evaluated against the same window.
+    new Function("window", liveConfigScript(servers as never))(r.window);
+    r.run();
+    return r;
+  };
+
+  test("no servers ⇒ iceServers: [] (LV1) and the 2 s gather bound", async () => {
+    const r = rig(CODECS);
+    r.run();
+    await Promise.resolve();
+    expect(r.state.config).toEqual({ iceServers: [] });
+    await new Promise((x) => setTimeout(x, 0));
+    expect(r.timers.some((t) => t.ms === LIVE_GATHER_MS)).toBe(true);
+  });
+
+  test("with servers ⇒ the PC config holds exactly them, and the 4 s gather bound", async () => {
+    const r = configured(SERVERS);
+    await new Promise((x) => setTimeout(x, 0));
+    expect(r.state.config).toEqual({ iceServers: SERVERS, iceTransportPolicy: "all" });
+    expect(r.timers.some((t) => t.ms === LIVE_GATHER_TURN_MS)).toBe(true);
+    expect(r.timers.some((t) => t.ms === LIVE_GATHER_MS)).toBe(false);
+  });
+
+  test("a `</script>` inside a credential is escaped and still round-trips", () => {
+    const evil = [{ urls: ["turn:h"], username: "u", credential: "</script><script>x()</script>" }];
+    const html = liveReceiverHtml(evil);
+    expect(html.match(/<\/script>/g)?.length).toBe(1);
+    const r = configured(evil);
+    expect(r.state.config).toEqual({ iceServers: evil, iceTransportPolicy: "all" });
+  });
 
   test("receive-only, H.264 only (VP8/VP9 removed)", async () => {
     // Mutation: drop the H.264 filter → red.

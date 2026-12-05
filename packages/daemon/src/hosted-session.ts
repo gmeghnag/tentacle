@@ -212,6 +212,7 @@ import {
 import type {
   DesktopLeaseExtendResult,
   DesktopLeaseStopResult,
+  DesktopLiveIceResult,
   DesktopLiveStartResult,
   DesktopLiveStopResult,
   DesktopThumbnailParams,
@@ -4967,6 +4968,18 @@ export class HostedSession implements TitleGateMember {
   /** Stops the stream only while `owner` (a connection) still owns it. */
   desktopLiveStop(leaseId: string, owner: string): DesktopLiveStopResult {
     return { ok: this.desktop?.liveStop(this.id, leaseId, owner) ?? false };
+  }
+
+  /**
+   * The live view's ICE servers (docs/feat/live-lv4.md). No port (a pod or
+   * worker daemon) → `gone`, as `desktopLiveStart`; a port without TURN → none.
+   */
+  async desktopLiveIce(leaseId: string): Promise<DesktopLiveIceResult> {
+    const desktop = this.desktop;
+    if (desktop === undefined) {
+      return { ok: false, reason: "gone" };
+    }
+    return (await desktop.liveIce?.(this.id, leaseId)) ?? { ok: true, servers: [], turn: "off" };
   }
 
   /** The live lease's window, or a PENDING ask's frozen picture (O6). */

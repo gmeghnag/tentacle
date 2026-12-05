@@ -233,6 +233,11 @@ export interface DesktopToolsetOptions {
   readonly changed?: (sessionId: string) => void;
   /** How long a `stream_start` may take (tests shorten it). */
   readonly liveStartTimeoutMs?: number;
+  /**
+   * Ask the relay for a TURN credential (docs/feat/live-lv4.md): `serve`'s
+   * late-bound `relayLink?.turn()`. Absent or `undefined` → no servers (LV1).
+   */
+  readonly turn?: () => Promise<DesktopTurnOutcome> | undefined;
 }
 
 /** How long a banner/ask capture may take before it is given up on. */
@@ -273,6 +278,58 @@ export type DesktopLiveStartReason = "disabled" | "gone" | "unsupported" | "busy
 export type DesktopLiveStart =
   | { readonly ok: true; readonly answer: string }
   | { readonly ok: false; readonly reason: DesktopLiveStartReason };
+
+/**
+ * A TURN grant as the host's relay link returns it (docs/feat/live-lv4.md),
+ * already validated there (schemes, bounds). Typed here so tools never imports
+ * the daemon.
+ */
+export type DesktopTurnOutcome =
+  | {
+      readonly ok: true;
+      readonly grant: {
+        readonly username: string;
+        readonly credential: string;
+        readonly ttl: number;
+        readonly urls: readonly string[];
+      };
+    }
+  | { readonly ok: false; readonly reason: string };
+
+export type DesktopLiveTurn = "on" | "off" | "budget" | "throttled" | "unavailable";
+export interface DesktopIceServer {
+  urls: string[];
+  username?: string;
+  credential?: string;
+}
+export type DesktopLiveIce =
+  | { readonly ok: true; readonly servers: DesktopIceServer[]; readonly turn: DesktopLiveTurn }
+  | { readonly ok: false; readonly reason: DesktopLiveStartReason };
+
+/** A grant is reused for a second ask on the same lease within this window (one mint per expand). */
+export const DESKTOP_ICE_REUSE_MS = 120_000;
+/** A grant with less validity than this left is not handed to the sidecar. */
+export const DESKTOP_ICE_MIN_LEFT_MS = 60_000;
+
+const ICE_SCHEME_RE = /^(stun|turn|turns):[^\s]+$/;
+
+/**
+ * The URLs the Mac's sidecar may use (OD4-6): UDP only — `stun:` and `turn:`
+ * without `transport=tcp`; never `turns:`. At most 4.
+ */
+export function sidecarIceUrls(urls: readonly string[]): string[] {
+  return urls
+    .filter((url) => ICE_SCHEME_RE.test(url))
+    .filter((url) => !url.startsWith("turns:") && !/transport=tcp/i.test(url))
+    .slice(0, 4);
+}
+
+/** A relay refusal → the phone's `turn` word (never silent: `budget` is shown). */
+function liveTurnOf(reason: string): DesktopLiveTurn {
+  if (reason === "budget" || reason === "throttled") return reason;
+  if (reason === "relay-no-turn") return "off";
+  return "unavailable";
+}
 
 export interface DesktopBannerState {
   readonly lease?: DesktopBannerLease;
@@ -329,6 +386,8 @@ export interface DesktopToolset {
   ): Promise<DesktopLiveStart>;
   /** Stops the stream only while `owner` still owns it. `false`: nothing stopped. */
   liveStop(sessionId: string, leaseId: string, owner: string): boolean;
+  /** The live view's ICE servers for the live lease (docs/feat/live-lv4.md), before the offer. */
+  liveIce(sessionId: string, leaseId: string): Promise<DesktopLiveIce>;
   /** Lease changes, for the banner. Returns the unsubscribe. */
   watch(listener: (sessionId: string) => void): () => void;
   /** The read-only tools, and (with `actions`) the seven that act. */
@@ -646,6 +705,65 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     return "failed";
   };
 
+  /**
+   * The TURN grant remembered per session for ONE lease (docs/feat/live-lv4.md):
+   * reused by a second `liveIce` within {@link DESKTOP_ICE_REUSE_MS} and handed to
+   * the sidecar by `liveStart`. Cleared with the lease, the stream and the helper.
+   */
+  interface IceGrant {
+    readonly leaseId: string;
+    readonly at: number;
+    readonly username: string;
+    readonly credential: string;
+    readonly ttlMs: number;
+    readonly urls: readonly string[];
+  }
+  const ices = new Map<string, IceGrant>();
+
+  async function liveIce(sessionId: string, leaseId: string): Promise<DesktopLiveIce> {
+    if (options.liveVideo !== true) return { ok: false, reason: "disabled" };
+    const record = liveRecord(sessionId);
+    if (record === undefined || record.id !== leaseId) return { ok: false, reason: "gone" };
+    const serversOf = (grant: IceGrant): DesktopIceServer[] => [
+      { urls: [...grant.urls], username: grant.username, credential: grant.credential },
+    ];
+    const held = ices.get(sessionId);
+    if (held !== undefined && held.leaseId === leaseId && now() - held.at < DESKTOP_ICE_REUSE_MS) {
+      return { ok: true, servers: serversOf(held), turn: "on" };
+    }
+    const asked = options.turn?.();
+    if (asked === undefined) return { ok: true, servers: [], turn: "off" };
+    let outcome: DesktopTurnOutcome;
+    try {
+      outcome = await asked;
+    } catch {
+      outcome = { ok: false, reason: "unavailable" };
+    }
+    if (!outcome.ok) return { ok: true, servers: [], turn: liveTurnOf(outcome.reason) };
+    // The lease may have ended while the relay answered: never remember it then.
+    if (liveRecord(sessionId)?.id !== leaseId) return { ok: false, reason: "gone" };
+    const grant: IceGrant = {
+      leaseId,
+      at: now(),
+      username: outcome.grant.username,
+      credential: outcome.grant.credential,
+      ttlMs: outcome.grant.ttl * 1000,
+      urls: outcome.grant.urls.filter((url) => ICE_SCHEME_RE.test(url)).slice(0, 4),
+    };
+    ices.set(sessionId, grant);
+    return { ok: true, servers: serversOf(grant), turn: "on" };
+  }
+
+  /** The sidecar's servers for `stream_start`: the remembered grant, UDP only, if it has ≥ 60 s left. */
+  function sidecarIceOf(sessionId: string, leaseId: string): DesktopIceServer[] | undefined {
+    const grant = ices.get(sessionId);
+    if (grant === undefined || grant.leaseId !== leaseId) return undefined;
+    if (grant.at + grant.ttlMs - now() < DESKTOP_ICE_MIN_LEFT_MS) return undefined;
+    const urls = sidecarIceUrls(grant.urls);
+    if (urls.length === 0) return undefined;
+    return [{ urls, username: grant.username, credential: grant.credential }];
+  }
+
   async function liveStart(
     sessionId: string,
     leaseId: string,
@@ -655,6 +773,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     if (options.liveVideo !== true) return { ok: false, reason: "disabled" };
     const record = liveRecord(sessionId);
     if (record === undefined || record.id !== leaseId) return { ok: false, reason: "gone" };
+    const ice = sidecarIceOf(sessionId, leaseId);
     const entry: LiveEntry = { leaseId, token: record.token, owner };
     streams.set(sessionId, entry);
     const forget = (): void => {
@@ -665,7 +784,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       // The window is the TOKEN's on the helper: the request names none.
       result = await backend.call(
         "stream_start",
-        { token: record.token, offer },
+        // `ice` only when there is a grant: without TURN the request is LV1's.
+        { token: record.token, offer, ...(ice === undefined ? {} : { ice }) },
         AbortSignal.timeout(options.liveStartTimeoutMs ?? DESKTOP_LIVE_START_TIMEOUT_MS),
       );
     } catch (error) {
@@ -690,6 +810,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     const entry = streams.get(sessionId);
     if (entry === undefined || entry.leaseId !== leaseId || entry.owner !== owner) return false;
     streams.delete(sessionId);
+    ices.delete(sessionId);
     sendStreamStop(entry.token);
     options.changed?.(sessionId);
     return true;
@@ -711,6 +832,11 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
 
   // A stream dies with its lease (the helper's own latch stops it too).
   options.watch?.((sessionId) => {
+    // A remembered TURN grant belongs to ONE lease: a new or ended lease drops it.
+    const grant = ices.get(sessionId);
+    if (grant !== undefined && grant.leaseId !== liveRecord(sessionId)?.id) {
+      ices.delete(sessionId);
+    }
     const entry = streams.get(sessionId);
     if (entry !== undefined && entry.leaseId !== liveRecord(sessionId)?.id) {
       streams.delete(sessionId);
@@ -1745,6 +1871,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     thumbnail,
     liveStart,
     liveStop,
+    liveIce,
     watch(listener) {
       return options.watch?.(listener) ?? (() => {});
     },
@@ -1762,6 +1889,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     helperExited() {
       memory.clear();
       streams.clear();
+      ices.clear();
       options.leases?.helperExited();
     },
   };
