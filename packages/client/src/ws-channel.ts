@@ -174,6 +174,7 @@ export interface ConnectOptions {
 type OpenableSocket = WebSocketLike & {
   addEventListener(type: "open", cb: () => void): void;
   addEventListener(type: "close", cb: (event: { code?: number }) => void): void;
+  addEventListener(type: "error", cb: (event: unknown) => void): void;
 };
 
 /** The socket constructor (Bun's / the browser's), injectable for tests. */
@@ -228,16 +229,56 @@ export function connectWebSocket(
 }
 
 /**
- * Classify an upgrade that closed before `open`. On Bun every non-101 answer
- * (401, a proxy's 502, …) is close 1002 and an unreachable host 1006
+ * Classify an upgrade that closed before `open`, its code normalised by
+ * `upgradeFailureOf`: every non-101 answer
+ * (401, a proxy's 502, …) is 1002 and an unreachable host 1006
  * (docs/feat/client-reattach-frontends.md, Experiment Q8), so a 1002 is told
  * apart by `probeStatus`: the HTTP status of a plain GET to the same URL (the
  * daemon answers 401 to a bad token, 426 to a good one), `null` when the probe
  * failed — never terminal on a guess. A 1015 is a failed TLS handshake.
  */
+/** A pre-open failure in canonical form (see `upgradeFailureOf`). */
+export interface UpgradeFailure {
+  /** 1002 = the upgrade was refused, 1015 = the TLS handshake failed, else as closed. */
+  readonly code: number;
+  /** The refusing HTTP status when the socket said it; `null` = unknown (probe it). */
+  readonly status: number | null;
+  /** Why the TLS handshake failed, when the socket said it. */
+  readonly tlsDetail?: string;
+}
+
+/**
+ * Normalise what Bun reports for an upgrade that failed before `open`
+ * (docs/library-bugs.md, Bun 1.4.5 WebSocket upgrade failure). Bun 1.4.3
+ * closes a refused upgrade 1002 and a failed TLS handshake 1015. Bun 1.4.5
+ * closes every pre-open failure 1006 with an empty reason; only the `error`
+ * event's message says why (`… failed: Expected 101 status code: 401`,
+ * `… failed: TLS handshake failed: self signed certificate`). Both map to the
+ * same codes here, so the classification and the CLI's close-1015 hint hold
+ * on either runtime.
+ */
+export function upgradeFailureOf(
+  closeCode: number,
+  errorMessage: string | undefined,
+): UpgradeFailure {
+  const message = errorMessage ?? "";
+  const refused = /Expected 101 status code(?::\s*(\d{3})\b)?/.exec(message);
+  if (refused !== null || closeCode === 1002) {
+    const status = refused?.[1] === undefined ? null : Number(refused[1]);
+    return { code: 1002, status };
+  }
+  const tls = /TLS handshake failed(?::\s*(.+))?/.exec(message);
+  if (tls !== null || closeCode === 1015) {
+    const detail = tls?.[1]?.trim();
+    return detail ? { code: 1015, status: null, tlsDetail: detail } : { code: 1015, status: null };
+  }
+  return { code: closeCode, status: null };
+}
+
 export function classifyUpgradeFailure(
   closeCode: number,
   probeStatus: number | null,
+  tlsDetail?: string,
 ): ChannelError {
   if (closeCode === 1002) {
     if (probeStatus === 401) {
@@ -256,9 +297,10 @@ export function classifyUpgradeFailure(
     // untrusted cert (self-signed / private CA / wrong CA), or a daemon that
     // does not serve TLS at all (docs/feat/client-tls-trust.md). Still
     // transient: a redial may meet a rotated cert.
+    const why = tlsDetail === undefined ? "" : `: ${tlsDetail}`;
     return new ChannelError(
       "unreachable",
-      "TLS handshake failed (close 1015): the daemon's certificate is not trusted, or it does not serve TLS",
+      `TLS handshake failed${why} (close 1015): the daemon's certificate is not trusted, or it does not serve TLS`,
       closeCode,
     );
   }
@@ -339,16 +381,30 @@ function dialWith<T>(
         opened = true;
         resolve(wrap(ws));
       });
+      // Bun 1.4.5 says why an upgrade failed only in the `error` event that
+      // precedes the close (see `upgradeFailureOf`).
+      let errorMessage: string | undefined;
+      ws.addEventListener("error", (event) => {
+        const message = (event as { message?: unknown } | null)?.message;
+        if (typeof message === "string") {
+          errorMessage = message;
+        }
+      });
       ws.addEventListener("close", (event) => {
         if (opened) {
           return; // the channel's own close path
         }
-        const code = typeof event.code === "number" ? event.code : 1006;
-        if (code !== 1002) {
-          reject(classifyUpgradeFailure(code, null));
+        const closed = typeof event.code === "number" ? event.code : 1006;
+        const failure = upgradeFailureOf(closed, errorMessage);
+        if (failure.code !== 1002) {
+          reject(classifyUpgradeFailure(failure.code, null, failure.tlsDetail));
           return;
         }
-        void probe().then((status) => reject(classifyUpgradeFailure(code, status)));
+        if (failure.status !== null) {
+          reject(classifyUpgradeFailure(1002, failure.status));
+          return;
+        }
+        void probe().then((status) => reject(classifyUpgradeFailure(1002, status)));
       });
     });
 }
