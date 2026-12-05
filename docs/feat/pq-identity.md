@@ -309,7 +309,77 @@ Red before green (§9); mutations recorded in Execution.
 
 ## Execution
 
-*— (empty: not started)*
+*— claude-opus-5-5, 2026-12-05 (stage 1 of P5a: transport slice only — PARTIAL)*
+
+**Repro** re-run on this branch before any edit: identical to Context (`E2E_CHANNEL_VERSION: 3`,
+`1296`/`1153`, QR v2, `tentacle-pair-sas/1`, registry v2, store v1) — capability missing.
+**Load-bearing check** re-run (`rg 'noiseInitiator\(|noiseResponder\('` over `packages/*/src`,
+`apps/*/src`): the only production builders are `noise-channel.ts:noiseInitiator`/`noiseResponder`,
+called only from `client/src/secure-channel.ts:52` and `daemon/src/device-accept.ts:187` — holds.
+
+**Done (transport, P5a slice 1).**
+- `packages/transport/src/pq-identity.ts` (new, pure): `PQ_ID_PREFIX`, `PQ_ID_BYTES`, `pqIdOf`,
+  `samePqId`, `CTX_INITIATOR`/`CTX_RESPONDER` (+ `_BYTES`), `encode/parseInitiatorPayload`,
+  `encode/parseResponderPayload` (exact lengths, `handshake-failed`).
+- `noise.ts`: `MESSAGE_1_PAYLOAD_BYTES` 5261 / `MESSAGE_2_PAYLOAD_BYTES` 5262; message lengths
+  6557 / 6414. Initiator `beginMessage1(ek) → h1`, `finishMessage1(payload)`,
+  `finishMessage2(ss) → { payload, h2 }`; responder `readMessage1 → { payload, h1 }`,
+  `beginMessage2({ct, ss}) → h2`, `finishMessage2(payload)`. Still pure and sync.
+- `noise-channel.ts`: `E2E_CHANNEL_VERSION = 4`; `NoiseChannelOptions.identity: PqIdentity` and
+  `verify: PqVerify` REQUIRED; `InitiatorOptions.remotePqId`; `SecureChannel.remotePqId`;
+  re-exports the fingerprint API on the `./noise` subpath. Initiator: sign `h1` after keygen
+  (phase re-checked); on message 2, fingerprint FIRST, then verify, on allow AND deny, then
+  status. Responder: parse → `pqIdOf` → `authorize(remoteStatic, remotePqId)` → verify ONLY on
+  allow (bad → `handshake-failed`, no message 2) → encaps → sign `h2` (allow and deny both signed).
+  Signer throw/non-bytes and verifier throw/`false` → `handshake-failed` with a step name, never
+  key material.
+- `pairing-sas.ts`: v2, `pairingSas(computerPub, computerPqId, devicePub, devicePqId)`, prefix
+  `tentacle-pair-sas/2`.
+- Tests: new `test/pq-identity.test.ts` (16: real `bunPq` round trip with distinct keys,
+  wrong pin with verify count 0, other role's ctx, wrong `h`, forged deny, genuine deny,
+  bad initiator signature → no message 2, someone else's key, denied stranger verify count 0,
+  verifier throw, signer throw (no key material in message, nothing sent), close during sign,
+  hanging signer → timeout, lengths 6557/6414); `noise-channel.test.ts` adapted (shared
+  `test/support/pq-test-identity.ts` `TEST_PQ` spread into both roles; hand-built flights now
+  signed; status tests now encapsulate to the initiator's real key, so they fail on the STATUS,
+  not on a decrypt — they were partly vacuous before) + a v3-peer test (3 redials, every flight
+  a v4 message 1, `version-mismatch 3`); `noise-ikhfs.test.ts` + fixture
+  `vectors/noise-ikhfs-v4.json` (replaces `-v3.json`; deterministic payloads = fixed pk ‖ a pure
+  function of `h1`/`h2`, generator in `.tentacle/tmp/pq-identity/gen-v4.ts`, README updated);
+  `pairing-sas.test.ts` v2 vectors computed independently with `node:crypto`
+  (`907498`, `992532`, `867011`, `566027`, `639748`).
+- `changelog.d/pq-identity.security.md` written.
+
+**Evidence.** `bun test packages/transport` → 361 pass, 0 fail (from the repo root;
+`pq-noble-guard` is cwd-sensitive). `bunx biome check` on the package clean.
+`tsc -p packages/transport`: no error in touched files (the `pq-bun.ts` `BufferSource` errors are
+that per-package config's missing DOM lib, untouched file, not mine).
+
+**Mutations (`test/pq-identity.test.ts`, each restored from a backup copy):**
+- M1 skip the fingerprint check (verify against the payload key only) → 1 fail ("not the pinned one").
+- M2 initiator verifies with the initiator ctx (ctx dropped/confused) → 4 fail (incl. "other role's ctx").
+- M3 accept a deny before fingerprint/verify → 1 fail ("forged deny").
+- M4 responder verifies a denied stranger (verify not gated on `authorize`) → 1 fail (verify count 0).
+
+**Drift, recorded.**
+- `authorize(remoteStatic, remotePqId)` is POSITIONAL, not the plan's `{ remoteStatic, remotePqId }`
+  object: same information, and every existing `authorize: (k) => …` / `() => true` (≈100 test
+  sites, `device-accept.ts`) keeps type-checking; only callers that need the fingerprint read arg 2.
+- Red-before-green for the new transport tests is by construction (the APIs did not exist on the
+  base commit, the Repro shows it); the property tests were proven non-vacuous by M1–M4 instead.
+
+**Not done — the next executor stage continues here (gate WILL fail until then):** every other
+package still calls the v3 API, so `bun run typecheck` fails in `client`, `daemon`, `cli`,
+`apps/mobile` and their tests. Remaining P5a, in this order: `protocol/src/pairing.ts` (QR v3 `q=`,
+O4) + `relay.ts` comment → `daemon/src/{device-store.ts (identity-pq.json O3, registry v3 O6,
+claim pqId), device-authority.ts (arg 2 `remotePqId`; repair/mismatch audit), device-accept.ts
+(identity from the seed + memoized `bunPq.sigPublicKey`, `verify: bunPq.sigVerify`,
+`PairHandler` gets `remotePqId`), pairing-handler.ts (SAS v2)}` → `client/src/{pairing.ts,
+secure-channel.ts}` → `cli/src/{pair.ts, devices-cmd.ts, connect-*.ts}` (O7) → `ARCHITECTURE.md`,
+`SECURITY.md` → their tests (test sites that build a channel by hand: spread
+`TEST_PQ` from `packages/transport/test/support/pq-test-identity.ts`; ones dialling a real
+`acceptDevice` must pin the computer's `pqIdOf(sigPublicKey(seed))`). Then P5b (app). Then the
+O9 proof (`protocol.json` drift → `protocol.d/` note only if it changed).
 
 ## Review
 

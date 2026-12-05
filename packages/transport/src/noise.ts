@@ -18,6 +18,8 @@ import {
   KEM_CIPHERTEXT_BYTES,
   KEM_PUBLIC_KEY_BYTES,
   KEM_SHARED_SECRET_BYTES,
+  MLDSA_PUBLIC_KEY_BYTES,
+  MLDSA_SIGNATURE_BYTES,
 } from "./pq-native.ts";
 
 export const PROTOCOL_NAME = "Noise_IKhfs_25519+MLKEM768_ChaChaPoly_SHA256";
@@ -26,18 +28,26 @@ export const HASHLEN = 32;
 export const TAGLEN = 16;
 /** The largest Noise message (spec §3). */
 export const MAX_NOISE_MESSAGE = 65_535;
-/** Message 2's authenticated payload: one status byte (allow or deny). */
+/** One status byte (allow or deny), the first byte of message 2's payload. */
 export const STATUS_PAYLOAD_BYTES = 1;
 /**
- * Message 1's exact length: e ‖ EncryptAndHash(ek) ‖ EncryptAndHash(s) ‖ an
- * EncryptAndHash of the EMPTY payload. Fixed, so it is checked exactly (a
- * shorter or longer message is refused before any DH).
+ * Message 1's payload (E2E v4, docs/feat/pq-identity.md O1): the initiator's
+ * ML-DSA-65 public key ‖ its signature over the transcript hash `h1`.
+ */
+export const MESSAGE_1_PAYLOAD_BYTES = MLDSA_PUBLIC_KEY_BYTES + MLDSA_SIGNATURE_BYTES;
+/** Message 2's payload: status ‖ the responder's ML-DSA-65 public key ‖ its signature over `h2`. */
+export const MESSAGE_2_PAYLOAD_BYTES =
+  STATUS_PAYLOAD_BYTES + MLDSA_PUBLIC_KEY_BYTES + MLDSA_SIGNATURE_BYTES;
+/**
+ * Message 1's exact length: e ‖ EncryptAndHash(ek) ‖ EncryptAndHash(s) ‖
+ * EncryptAndHash(payload). Fixed, so it is checked exactly (a shorter or longer
+ * message is refused before any DH).
  */
 export const IKHFS_MESSAGE_1_BYTES =
-  DHLEN + (KEM_PUBLIC_KEY_BYTES + TAGLEN) + (DHLEN + TAGLEN) + TAGLEN;
-/** Message 2's exact length: e ‖ EncryptAndHash(ct) ‖ EncryptAndHash(status). */
+  DHLEN + (KEM_PUBLIC_KEY_BYTES + TAGLEN) + (DHLEN + TAGLEN) + (MESSAGE_1_PAYLOAD_BYTES + TAGLEN);
+/** Message 2's exact length: e ‖ EncryptAndHash(ct) ‖ EncryptAndHash(payload). */
 export const IKHFS_MESSAGE_2_BYTES =
-  DHLEN + (KEM_CIPHERTEXT_BYTES + TAGLEN) + (STATUS_PAYLOAD_BYTES + TAGLEN);
+  DHLEN + (KEM_CIPHERTEXT_BYTES + TAGLEN) + (MESSAGE_2_PAYLOAD_BYTES + TAGLEN);
 
 /**
  * Why a secure channel failed. `denied` is authenticated (only the holder of
@@ -265,6 +275,7 @@ export class IkHfsInitiator {
   private readonly rs: Uint8Array;
   private re: Uint8Array | null = null;
   private status: Uint8Array | null = null;
+  private head1: Uint8Array | null = null;
   private step = 0;
 
   constructor(options: IkRoleOptions & { readonly remoteStatic: Uint8Array }) {
@@ -278,9 +289,12 @@ export class IkHfsInitiator {
     this.ss.mixHash(this.rs);
   }
 
-  writeMessage1(payload: Uint8Array, encapsulationKey: Uint8Array): Uint8Array {
+  /**
+   * Message 1 up to its payload: returns `h1`, the transcript hash the
+   * initiator's signature covers (the caller signs it, then `finishMessage1`).
+   */
+  beginMessage1(encapsulationKey: Uint8Array): Uint8Array {
     this.advance(0);
-    need(payload, 0, "message 1's payload");
     need(encapsulationKey, KEM_PUBLIC_KEY_BYTES, "the ML-KEM encapsulation key");
     this.ss.mixHash(this.ePub);
     this.ss.mixKey(dh(this.e, this.rs));
@@ -288,12 +302,23 @@ export class IkHfsInitiator {
     const e1 = this.ss.encryptAndHash(encapsulationKey);
     const s = this.ss.encryptAndHash(this.sPub);
     this.ss.mixKey(dh(this.s, this.rs));
-    return concat(this.ePub, e1, s, this.ss.encryptAndHash(payload));
+    this.head1 = concat(this.ePub, e1, s);
+    return Uint8Array.from(this.ss.handshakeHash);
+  }
+
+  /** The signed payload (pk ‖ signature), encrypted: the whole message 1. */
+  finishMessage1(payload: Uint8Array): Uint8Array {
+    this.advance(1);
+    need(payload, MESSAGE_1_PAYLOAD_BYTES, "message 1's payload");
+    const head = this.head1;
+    if (!head) throw new NoiseError("handshake-failed", "message 1 not begun");
+    this.head1 = null;
+    return concat(head, this.ss.encryptAndHash(payload));
   }
 
   /** Message 2 up to the KEM ciphertext: what it returns is the caller's `kemDecaps` input. */
   readMessage2(message: Uint8Array): Uint8Array {
-    this.advance(1);
+    this.advance(2);
     if (message.length !== IKHFS_MESSAGE_2_BYTES) {
       throw new NoiseError(
         "handshake-failed",
@@ -312,9 +337,16 @@ export class IkHfsInitiator {
     return ct;
   }
 
-  /** The decapsulated secret, then the rest of the transcript: message 2's payload. */
-  finishMessage2(sharedSecret: Uint8Array): Uint8Array {
-    this.advance(2);
+  /**
+   * The decapsulated secret, then the rest of the transcript: message 2's
+   * payload, and `h2` — the transcript hash right before it, which the
+   * responder's signature covers (the caller verifies it).
+   */
+  finishMessage2(sharedSecret: Uint8Array): {
+    readonly payload: Uint8Array;
+    readonly h2: Uint8Array;
+  } {
+    this.advance(3);
     need(sharedSecret, KEM_SHARED_SECRET_BYTES, "the ML-KEM shared secret");
     const re = this.re;
     const status = this.status;
@@ -323,11 +355,12 @@ export class IkHfsInitiator {
     this.status = null;
     this.ss.mixKey(sharedSecret);
     this.ss.mixKey(dh(this.s, re));
-    return this.ss.decryptAndHash(status);
+    const h2 = Uint8Array.from(this.ss.handshakeHash);
+    return { payload: this.ss.decryptAndHash(status), h2 };
   }
 
   split(): Transport {
-    this.advance(3);
+    this.advance(4);
     const [c1, c2] = this.ss.split();
     return { send: c1, recv: c2, handshakeHash: this.ss.handshakeHash };
   }
@@ -350,6 +383,7 @@ export class IkHfsResponder {
   private rs: Uint8Array | null = null;
   private re: Uint8Array | null = null;
   private ek: Uint8Array | null = null;
+  private head2: Uint8Array | null = null;
   private step = 0;
 
   constructor(options: IkRoleOptions) {
@@ -373,7 +407,7 @@ export class IkHfsResponder {
     return this.ek;
   }
 
-  readMessage1(message: Uint8Array): Uint8Array {
+  readMessage1(message: Uint8Array): { readonly payload: Uint8Array; readonly h1: Uint8Array } {
     this.advance(0);
     if (message.length !== IKHFS_MESSAGE_1_BYTES) {
       throw new NoiseError(
@@ -395,21 +429,24 @@ export class IkHfsResponder {
       ),
     );
     this.ss.mixKey(dh(this.s, rs));
+    const h1 = Uint8Array.from(this.ss.handshakeHash);
     const payload = this.ss.decryptAndHash(
       message.subarray(DHLEN + KEM_PUBLIC_KEY_BYTES + TAGLEN + DHLEN + TAGLEN),
     );
     this.re = Uint8Array.from(re);
     this.rs = rs;
     this.ek = Uint8Array.from(ek);
-    return payload;
+    // `h1`: the transcript hash right before the payload — what the
+    // initiator's signature (inside `payload`) covers.
+    return { payload, h1 };
   }
 
-  writeMessage2(
-    payload: Uint8Array,
-    encapsulated: { readonly ct: Uint8Array; readonly ss: Uint8Array },
-  ): Uint8Array {
+  /**
+   * Message 2 up to its payload: returns `h2`, the transcript hash the
+   * responder's signature covers (the caller signs it, then `finishMessage2`).
+   */
+  beginMessage2(encapsulated: { readonly ct: Uint8Array; readonly ss: Uint8Array }): Uint8Array {
     this.advance(1);
-    need(payload, STATUS_PAYLOAD_BYTES, "message 2's payload");
     need(encapsulated.ct, KEM_CIPHERTEXT_BYTES, "the ML-KEM ciphertext");
     need(encapsulated.ss, KEM_SHARED_SECRET_BYTES, "the ML-KEM shared secret");
     const re = this.re;
@@ -426,11 +463,22 @@ export class IkHfsResponder {
     const ekem1 = this.ss.encryptAndHash(encapsulated.ct);
     this.ss.mixKey(encapsulated.ss);
     this.ss.mixKey(dh(this.e, rs));
-    return concat(this.ePub, ekem1, this.ss.encryptAndHash(payload));
+    this.head2 = concat(this.ePub, ekem1);
+    return Uint8Array.from(this.ss.handshakeHash);
+  }
+
+  /** The signed payload (status ‖ pk ‖ signature), encrypted: the whole message 2. */
+  finishMessage2(payload: Uint8Array): Uint8Array {
+    this.advance(2);
+    need(payload, MESSAGE_2_PAYLOAD_BYTES, "message 2's payload");
+    const head = this.head2;
+    if (!head) throw new NoiseError("handshake-failed", "message 2 not begun");
+    this.head2 = null;
+    return concat(head, this.ss.encryptAndHash(payload));
   }
 
   split(): Transport {
-    this.advance(2);
+    this.advance(3);
     const [c1, c2] = this.ss.split();
     return { send: c2, recv: c1, handshakeHash: this.ss.handshakeHash };
   }
