@@ -4,13 +4,14 @@
  * is not an RPC peer, so like the relay's control wire (`relay.ts`) it carries
  * its OWN version, never `PROTOCOL_VERSION`.
  *
- * Every API request is signed with the publisher's Ed25519 key. No crypto here:
- * the caller hashes the body and signs the payload `appsSigningPayload` builds.
+ * Every API request is signed with the publisher's Ed25519 AND ML-DSA-65 keys
+ * (both must verify). No crypto here: the caller hashes the body and signs the
+ * payload `appsSigningPayload` builds.
  */
 import { z } from "zod";
 
 /** The API's own version; it is the first line of every signed payload. */
-export const APPS_API_VERSION = 1 as const;
+export const APPS_API_VERSION = 2 as const;
 
 /**
  * The largest page either end takes by default: the host's `maxAppBytes` and the
@@ -40,22 +41,52 @@ export function isAppId(value: string): boolean {
   return APP_ID_RE.test(value);
 }
 
-/** The four request headers a signed call carries. */
+/** The five request headers a signed call carries. */
 export const APPS_HEADERS = {
   /** base64url of the 32-byte Ed25519 public key (43 chars). */
   key: "Tentacle-Key",
+  /** base64url of the 1952-byte ML-DSA-65 public key (2603 chars). */
+  keyPq: "Tentacle-Key-PQ",
   /** Unix time in milliseconds, decimal. */
   date: "Tentacle-Date",
   /** base64url of 16 random bytes (22 chars). */
   nonce: "Tentacle-Nonce",
-  /** base64url of the 64-byte signature (86 chars). */
+  /**
+   * base64url of the composite signature, Ed25519 (64) ‖ ML-DSA-65 (3309)
+   * (4498 chars). Both halves must verify.
+   */
   signature: "Tentacle-Signature",
 } as const;
 
 /** Byte lengths of the binary header values. */
 export const APPS_KEY_BYTES = 32;
+export const APPS_PQ_KEY_BYTES = 1952;
 export const APPS_NONCE_BYTES = 16;
-export const APPS_SIGNATURE_BYTES = 64;
+export const APPS_ED25519_SIGNATURE_BYTES = 64;
+export const APPS_PQ_SIGNATURE_BYTES = 3309;
+/** The signature header's decoded length: Ed25519 ‖ ML-DSA-65. */
+export const APPS_SIGNATURE_BYTES = APPS_ED25519_SIGNATURE_BYTES + APPS_PQ_SIGNATURE_BYTES;
+/** The FIPS 204 context string of the ML-DSA half (UTF-8). */
+export const APPS_PQ_CONTEXT = "tentacle-apps/2";
+/** The domain label of the owner key's hash. */
+export const APPS_OWNER_KEY_LABEL = "tentacle-apps-key/2";
+
+/**
+ * What the owner key hashes: UTF-8(label) ‖ Ed25519 key ‖ ML-DSA-65 key. The
+ * owner key is base64url(SHA-256(this)), 43 chars — both ends hash it (sync, so
+ * the host has it before any await). Throws on a wrong key length.
+ */
+export function appsOwnerKeyMaterial(edKey: Uint8Array, pqKey: Uint8Array): Uint8Array {
+  if (edKey.length !== APPS_KEY_BYTES || pqKey.length !== APPS_PQ_KEY_BYTES) {
+    throw new Error("an apps owner key needs a 32-byte Ed25519 and a 1952-byte ML-DSA-65 key");
+  }
+  const label = new TextEncoder().encode(APPS_OWNER_KEY_LABEL);
+  const out = new Uint8Array(label.length + edKey.length + pqKey.length);
+  out.set(label);
+  out.set(edKey, label.length);
+  out.set(pqKey, label.length + edKey.length);
+  return out;
+}
 
 /**
  * The exact string a publisher signs (as UTF-8 bytes). The domain is in it so a

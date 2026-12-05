@@ -380,7 +380,72 @@ Gate: `bun run check` (typecheck incl. `tsc -p apps/apps-host`, lint clean, full
 
 ## Execution
 
-*— (executor)*
+*— claude-opus-5-5, 2026-12-05*
+
+**Load-bearing check re-run first** (`bun .tentacle/tmp/apps-pq-publisher/headers.ts`, Bun
+1.4.3): `header block ≈ 7431 B`, `composite request → 200`, `X-Pad 15 KiB → 200`,
+`15.9 KiB → 431` — identical to the Repro. Holds; proceeded.
+
+**As built, in plan order** (red shown on the assertion before each green; new exports
+landed as stubs first):
+
+1. **Protocol** `packages/protocol/src/apps-host.ts` — `APPS_API_VERSION = 2`,
+   `APPS_HEADERS.keyPq`, the size/context/label constants, `appsOwnerKeyMaterial`
+   (length-checked). Red: 4 fail (`Expected: 2 / Received: 1`, payload line, sizes `0`,
+   material `0`) → 9/9.
+2. `apps/apps-host/package.json` + `bun.lock` (one line: the workspace link).
+3. **Host** `signed-request.ts` — O5 refusal when `Tentacle-Key-PQ` is absent; exact-length
+   `binary()` for key 43 / key-PQ 2603 / signature 4498 / nonce 22; `SignedHeaders` =
+   `{ key: ownerKey, edKey, pqKey, edSignature, pqSignature, date, dateMs, nonce }`;
+   `verifies` = Ed25519 then `bunPq.sigVerify(…, ctx)`; `claimKeyOf`; `pqSelfTest`.
+   Red: 14 fail → 20/20. Wiring: `server.ts:381` and `live-server.ts:102` claim via
+   `claimKeyOf`; `host-core.ts:741` O8 message; `records.ts` doc; `main.ts` —
+   `requirePqSelfTest(selfTest = pqSelfTest, fail = stderr + exit 1)` awaited before
+   `startAppsHost`. Red: overload "full address map" (claim key), server O8 test, main
+   self-test → green.
+4. **Daemon** `apps-key.ts` — `publisher-v2.json` `{v:2, ed25519:{JWK}, mldsa65:{seed}}` via
+   the same tmp + `link`; ML-DSA pk derived from the seed; `AppsKey` gains `pqPublicKey`,
+   `ownerKey`; `sign` = Ed25519 ‖ ML-DSA(ctx). v1-only → `{ok:false, missing:true}` with
+   O9's reason (so the create path still makes v2). Red: 11 fail → 12/12.
+   `apps-client.ts:235` adds `Tentacle-Key-PQ`. Red: 1 fail (header `undefined`) → green.
+5. **Tests** as listed (1–13); `publisher-compat` asserts the stored `ownerKey ===
+   key.ownerKey`.
+6. `docs/ops/apps-host-deploy.md` — `/healthz` `v:2`, composite smoke script, the key paragraph.
+7. `changelog.d/apps-pq-publisher.security.md` — the bullet as planned.
+
+**Drift from Implementation (and why):**
+- `apps/apps-host/tsconfig.json` (not in Files): `"lib": ["ES2023", "DOM", "DOM.Iterable"]`.
+  `tsc -p apps/apps-host` failed on `pq-bun.ts`'s `CryptoKeyPair` / `BufferSource` (the root
+  project gets them through React's types); `DOM` alone broke `Object.fromEntries(Headers)`
+  in `share-tunnel.test.ts`, hence `DOM.Iterable`. `packages/transport` left untouched.
+- **Extra test** `live.test.ts` "a full address map: the live app's owner still dials its
+  tunnel": the plan's mutation 5 on `live-server.ts` (raw `Tentacle-Key` claim) survived
+  every existing test — a gap; this test is red under it.
+- The test publisher's `key` is the **owner key** (what the host logs, limits and takes down
+  by), plus `edKey` / `pqKey`; `createPublisher({ed|pq})` builds the mixed-key cases.
+- `main.ts`'s start log prints `apps API v${APPS_API_VERSION}` (was a literal `v1`).
+- O5 applied literally: ANY request without `Tentacle-Key-PQ` (an unsigned one too) gets the
+  "update tentacle" `bad_request`.
+
+**Mutations** (each red, then reverted; `git diff` checked for leftovers):
+
+| Mutation | Red |
+|---|---|
+| skip ML-DSA verify (`return true`) | 4 fail — each-half-alone (unit + server), other key, context |
+| skip Ed25519 verify | 3 fail — each-half-alone (unit + server), other key |
+| `ownerKey` = Ed25519 key only | 5 fail — pinned vector, mixed-key `forbidden`, names-the-key, … |
+| verify with empty ctx | 9 fail — incl. context-bound and v1-payload |
+| server claim = raw `Tentacle-Key` | 1 fail — overload "full address map" |
+| live claim = raw `Tentacle-Key` | 1 fail — new live test (owner never opens) |
+| v2 created by `writeFileSync` over the path | 1 fail — four racing creators |
+
+**Narrow gate:** 28 files (protocol apps-host + json-schema, all `apps/apps-host/test`, daemon
+apps-*/session-apps/share tests, posix-only, changelog) → **489 pass, 0 fail**;
+`tsc -p apps/apps-host` clean; `biome check` on the 20 changed files clean. Full
+`bun run check` left to the orchestrator's gate.
+
+**Unverified:** ML-DSA inside a `bun build --compile` binary (a probe needed an approval I
+did not have). Covered by the startup self-test at deploy step 3 (`is-active` fails).
 
 ## Review
 

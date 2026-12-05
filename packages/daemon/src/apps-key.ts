@@ -1,17 +1,41 @@
 /**
- * The apps publisher key (docs/feat/session-apps-publish.md D2): ONE Ed25519 key
- * per config dir, `<configDir>/apps/publisher.json` (a JWK, file 0600 in a 0700
- * dir), created at the first approved publish and shared by every session of this
+ * The apps publisher key (docs/feat/session-apps-publish.md D2,
+ * docs/feat/apps-pq-publisher.md O3): ONE Ed25519 + ML-DSA-65 key pair per
+ * config dir, `<configDir>/apps/publisher-v2.json` (file 0600 in a 0700 dir),
+ * created at the first approved publish and shared by every session of this
  * host. The host accepts renew / update / delete only from the key that created
- * an app, so an unreadable file is refused and NEVER replaced.
+ * an app, so an unreadable file is refused and NEVER replaced. The v1
+ * `publisher.json` (Ed25519 only) is never read for signing, rewritten or
+ * deleted: an older build still reads it.
  */
-import { chmodSync, linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+  chmodSync,
+  existsSync,
+  linkSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
-import { APPS_KEY_BYTES, decodeBase64Url, encodeBase64Url } from "@tentacle/protocol";
+import {
+  APPS_KEY_BYTES,
+  APPS_PQ_CONTEXT,
+  appsOwnerKeyMaterial,
+  decodeBase64Url,
+  encodeBase64Url,
+} from "@tentacle/protocol";
+import { MLDSA_SEED_BYTES, bunPq } from "@tentacle/transport/pq-bun";
 
 export interface AppsKey {
-  /** base64url of the 32-byte public key (`Tentacle-Key`). */
+  /** base64url of the 32-byte Ed25519 public key (`Tentacle-Key`). */
   readonly publicKey: string;
+  /** base64url of the 1952-byte ML-DSA-65 public key (`Tentacle-Key-PQ`). */
+  readonly pqPublicKey: string;
+  /** The owner key the host derives from both (43 chars): what owns our apps. */
+  readonly ownerKey: string;
+  /** The composite signature: Ed25519 (64) ‖ ML-DSA-65 with the apps context (3309). */
   sign(bytes: Uint8Array): Promise<Uint8Array>;
 }
 
@@ -21,7 +45,10 @@ export type AppsKeyResult =
   | { readonly ok: false; readonly missing?: true; readonly reason: string };
 
 const keyDir = (configDir: string): string => join(configDir, "apps");
-const keyPath = (configDir: string): string => join(keyDir(configDir), "publisher.json");
+const keyPath = (configDir: string): string => join(keyDir(configDir), "publisher-v2.json");
+const v1Path = (configDir: string): string => join(keyDir(configDir), "publisher.json");
+
+const PQ_CONTEXT = new TextEncoder().encode(APPS_PQ_CONTEXT);
 
 const unusable = (path: string, why: string): AppsKeyResult => ({
   ok: false,
@@ -46,21 +73,31 @@ export async function readAppsKey(configDir: string): Promise<AppsKeyResult> {
     text = readFileSync(path, "utf8");
   } catch (error) {
     if ((error as { code?: unknown }).code === "ENOENT") {
-      return { ok: false, missing: true, reason: `there is no publisher key at ${path}` };
+      const reason = existsSync(v1Path(configDir))
+        ? "the publisher key predates post-quantum signing; apps published with it cannot be renewed — publish again"
+        : `there is no publisher key at ${path}`;
+      return { ok: false, missing: true, reason };
     }
     return unusable(path, (error as Error).message);
   }
   try {
-    const jwk = JSON.parse(text) as Record<string, unknown> | null;
+    const record = JSON.parse(text) as Record<string, unknown> | null;
+    if (record?.v !== 2) {
+      return unusable(path, "not a version 2 publisher key");
+    }
+    const jwk = record.ed25519 as Record<string, unknown> | null | undefined;
+    const pq = record.mldsa65 as Record<string, unknown> | null | undefined;
     const x = jwk?.x;
+    const seed = typeof pq?.seed === "string" ? decodeBase64Url(pq.seed) : undefined;
     if (
       jwk?.kty !== "OKP" ||
       jwk.crv !== "Ed25519" ||
       typeof jwk.d !== "string" ||
       typeof x !== "string" ||
-      decodeBase64Url(x)?.length !== APPS_KEY_BYTES
+      decodeBase64Url(x)?.length !== APPS_KEY_BYTES ||
+      seed?.length !== MLDSA_SEED_BYTES
     ) {
-      return unusable(path, "not an Ed25519 private key");
+      return unusable(path, "not an Ed25519 + ML-DSA-65 private key");
     }
     const imported = await crypto.subtle.importKey(
       "jwk",
@@ -69,12 +106,30 @@ export async function readAppsKey(configDir: string): Promise<AppsKeyResult> {
       false,
       ["sign"],
     );
+    // One source of truth: the ML-DSA public key is derived from the seed.
+    const pqPublic = await bunPq.sigPublicKey(seed);
+    const ownerKey = encodeBase64Url(
+      new Uint8Array(
+        createHash("sha256")
+          .update(appsOwnerKeyMaterial(decodeBase64Url(x) ?? new Uint8Array(), pqPublic))
+          .digest(),
+      ),
+    );
     tightenModes(configDir);
     return {
       ok: true,
       key: {
         publicKey: x,
-        sign: async (bytes) => new Uint8Array(await crypto.subtle.sign("Ed25519", imported, bytes)),
+        pqPublicKey: encodeBase64Url(pqPublic),
+        ownerKey,
+        sign: async (bytes) => {
+          const ed = new Uint8Array(await crypto.subtle.sign("Ed25519", imported, bytes));
+          const ml = await bunPq.sigSign(seed, bytes, PQ_CONTEXT);
+          const out = new Uint8Array(ed.length + ml.length);
+          out.set(ed);
+          out.set(ml, ed.length);
+          return out;
+        },
       },
     };
   } catch {
@@ -99,7 +154,13 @@ export async function loadOrCreateAppsKey(configDir: string): Promise<AppsKeyRes
     privateKey: CryptoKey;
   };
   const jwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
-  const record = { kty: jwk.kty, crv: jwk.crv, d: jwk.d, x: jwk.x };
+  // A FRESH ML-DSA seed, never derived from the Ed25519 secret (hybrid).
+  const { seed } = await bunPq.sigKeygen();
+  const record = {
+    v: 2,
+    ed25519: { kty: jwk.kty, crv: jwk.crv, d: jwk.d, x: jwk.x },
+    mldsa65: { seed: encodeBase64Url(seed) },
+  };
   const tmp = join(
     dir,
     `.publisher.${encodeBase64Url(crypto.getRandomValues(new Uint8Array(9)))}.tmp`,

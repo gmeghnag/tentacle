@@ -5,7 +5,7 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { APPS_API_VERSION, APPS_HEADERS, APPS_TUNNEL_PING_MS, isAppId } from "@tentacle/protocol";
+import { APPS_API_VERSION, APPS_TUNNEL_PING_MS, isAppId } from "@tentacle/protocol";
 import { clientIpOf, limiterKeyOf } from "@tentacle/relay/client-ip";
 import { createLogLimiter } from "@tentacle/relay/log-limit";
 import { createMinuteStats } from "@tentacle/relay/status";
@@ -37,6 +37,7 @@ import {
   NonceGuard,
   type SignedHeaders,
   checkSignedHeaders,
+  claimKeyOf,
   sha256Hex,
   verifySignedBody,
 } from "./signed-request.ts";
@@ -377,9 +378,7 @@ export async function startAppsHost(options: AppsHostOptions): Promise<RunningAp
   ): Promise<Response | Refused> => {
     const publishing = route.kind === "create" || route.kind === "update";
     const renewal =
-      route.kind === "renew"
-        ? { key: req.headers.get(APPS_HEADERS.key) ?? "", id: route.id }
-        : undefined;
+      route.kind === "renew" ? { key: claimKeyOf(req.headers), id: route.id } : undefined;
     const early =
       (publishing || route.kind === "create_live" ? core.refusalIfKilled() : undefined) ??
       refusalOf(core.admitApi(limiterKeyOf(ip), renewal));

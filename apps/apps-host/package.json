@@ -10,6 +10,7 @@
   "dependencies": {
     "@tentacle/protocol": "workspace:*",
     "@tentacle/relay": "workspace:*",
+    "@tentacle/transport": "workspace:*",
     "uqr": "0.1.3"
   }
 }

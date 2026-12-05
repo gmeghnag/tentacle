@@ -13,7 +13,12 @@ export interface AppRecord {
   readonly id: string;
   /** Absent: `static`. */
   readonly kind?: AppKind;
-  /** The publisher's public key (base64url): the owner. */
+  /**
+   * The owner: base64url(SHA-256("tentacle-apps-key/2" ‖ Ed25519 key ‖ ML-DSA-65
+   * key)), 43 chars (apps API v2). A record written before v2 holds the bare
+   * Ed25519 key, which no v2 owner key can equal (that would take a SHA-256
+   * preimage): such an app serves until its lease lapses.
+   */
   readonly ownerKey: string;
   readonly state: AppState;
   /** Hex SHA-256 of the content; its first 16 characters name the content file. */
