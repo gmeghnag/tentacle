@@ -447,3 +447,18 @@ Mutations (each FAILED, reverted):
 **Attacks tried:** (a) `turn` on an accept leg / before hello → close 1008, no mint (holds). (b) credential leak to logs: no request/frame logging in `desktop-link.ts` or the Swift helper; relay logs `turn-minted <prefix>` only (holds). (c) unconfigured relay with `features:["turn"]` passed in → filtered out unless `turn` config (`server.ts:315-319`) (holds). (d) hostile relay URLs → filtered at daemon, tools, Swift bounds, Go filter, phone (holds). (e) privacy grep of the diff for IPs/user/host/key paths: only `127.0.0.1` in tests (holds). (f) budget arithmetic → finding 1.
 
 **Executor behaviour:** the diff matches the plan file-for-file; tests are red-first per Execution and non-vacuous on the four properties I mutated; no scope creep.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-05* (fresh context; same model as round 1)
+
+**Verdict: PASS** (APPROVE-WITH-NITS). Diff reviewed: `git diff HEAD~1` (36c3562e).
+
+**Finding 1 (MEDIUM, budget) — FIXED.** `packages/tools/src/desktop.ts:823` `liveStop` keeps the grant; `liveIce` reuses it via the shared `usable()` predicate (≥ 60 s left, `:763`). The grant is still dropped on a lease change (`watch`) and on helper exit. `DESKTOP_ICE_REUSE_MS` has no remaining reference. The 14 mints/day figure is now stated in the Design.
+Mutations (each FAILED, reverted, `git status` clean): `ices.delete(sessionId)` restored in `liveStop` → «a collapse (liveStop) keeps the grant…» fails; reuse without `usable(held)` → «one mint per lease while the grant has ≥ 60 s left» fails.
+
+**Checks:** `bun test packages/tools/test/` + `daemon/desktop-live-rpc` + mobile `desktop-lease-view`/`desktop-live-ice` → 1034 pass / 0 fail; `bun run lint` clean (3204 files); `bun run typecheck` clean.
+
+**Nits (LOW, not blocking; for the owner's live check):**
+- Reusing a username means a re-expand's allocations share coturn's `user-quota` 3 with any allocation the previous expand did not release. One expand already uses up to 3 (phone UDP + phone TLS-443, plus the Mac's UDP). So a lingering allocation would give `486` and «No direct path» off-LAN. The executor documented this honestly as residual. Include «expand/collapse/expand off-LAN» in the owner's live check.
+- A re-expand late in the grant's life (≥ 60 s left) gets a relayed stream that ends about 1–6 min later («Connection lost»). This stays inside OD4-5 («ends ≤ ~15 min after its mint»), and ICE restart is already debt.
