@@ -144,7 +144,7 @@ export const DEFAULT_NEVER_CAPTURE: readonly string[] = [
  */
 export const DEFAULT_APPS_ENABLED = false;
 /** `apps.domain`: the apps host's domain; an app is `https://<id>.<domain>/`. */
-export const DEFAULT_APPS_DOMAIN = "tntcl.dev";
+export const DEFAULT_APPS_DOMAIN = "apps.tntcl.dev";
 /**
  * `schedules.*`: the host's limits on the agent's scheduled wakes
  * (docs/feat/cron-tool.md D3, owner Q6). The same values as `@tentacle/core`'s

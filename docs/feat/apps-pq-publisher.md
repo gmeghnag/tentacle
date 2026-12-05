@@ -65,14 +65,14 @@ import { bunPq } from "../../../packages/transport/src/pq-bun.ts";
 
 const b64u = (b: Uint8Array) => Buffer.from(b).toString("base64url");
 const { pk, seed } = await bunPq.sigKeygen();
-const msg = new TextEncoder().encode("tentacle-apps/2\nPOST\ntntcl.dev\n/v1/apps\n1\nn\nh");
+const msg = new TextEncoder().encode("tentacle-apps/2\nPOST\napps.tntcl.dev\n/v1/apps\n1\nn\nh");
 const ml = await bunPq.sigSign(seed, msg, new TextEncoder().encode("tentacle-apps/2"));
 const ed = new Uint8Array(64);
 const sig = new Uint8Array(ed.length + ml.length);
 sig.set(ed);
 sig.set(ml, ed.length);
 const composite: Record<string, string> = {
-  host: "tntcl.dev",
+  host: "apps.tntcl.dev",
   "content-type": "text/html; charset=utf-8",
   "Tentacle-Key": b64u(new Uint8Array(32)),
   "Tentacle-Key-PQ": b64u(pk),
@@ -82,7 +82,7 @@ const composite: Record<string, string> = {
   // what reverse_proxy adds upstream
   "X-Forwarded-For": "203.0.113.200",
   "X-Forwarded-Proto": "https",
-  "X-Forwarded-Host": "tntcl.dev",
+  "X-Forwarded-Host": "apps.tntcl.dev",
   Via: "1.1 Caddy",
 };
 const size = (h: Record<string, string>) =>
@@ -265,7 +265,7 @@ closed at runtime by a startup self-test (Design §6) that makes `systemctl is-a
 No server is touched by the executor or the planner. After merge, gate green on `main`:
 
 1. **Pre-deploy probe (read-only, from the laptop — STOP if not 200):**
-   `bun -e 'const r=await fetch("https://tntcl.dev/healthz",{headers:{"x-pad":"a".repeat(9000)}});console.log(r.status, await r.text())'`
+   `bun -e 'const r=await fetch("https://apps.tntcl.dev/healthz",{headers:{"x-pad":"a".repeat(9000)}});console.log(r.status, await r.text())'`
    → `200 {"ok":true,"v":1}`. This is the production Caddy + Bun path with a header larger
    than the composite one (closes the Caddy residual of Step 1). A 431/400/connection reset →
    do not deploy; reopen the plan (signed body envelope, eval `:472`).
@@ -276,7 +276,7 @@ No server is touched by the executor or the planner. After merge, gate green on 
    builds `bun-linux-x64`, installs, `systemctl restart apps-host`, checks `is-active` (the
    startup self-test makes a broken ML-DSA fail here) and reloads Caddy
    (`04-apps-host.sh:5,7-9,14-15`; `Caddyfile.apps` is unchanged by this task).
-4. **Verify the host:** `curl -sS https://tntcl.dev/healthz` → `{"ok":true,"v":2}`. Optional: a
+4. **Verify the host:** `curl -sS https://apps.tntcl.dev/healthz` → `{"ok":true,"v":2}`. Optional: a
    publish from a not-yet-upgraded tentacle shows "…update tentacle on this computer".
 5. **Then the daemons:** install the new tentacle build (`~/bin/tentacle`), and restart the
    owner's `serve` daemon(s) (ask the owner first — standing rule). One real publish from an

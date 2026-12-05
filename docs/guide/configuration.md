@@ -13,7 +13,7 @@ card cannot disagree; the long notes a row cannot hold are on the card.
 | Config key (`config.jsonc`) | Env override | Default | Meaning |
 | --- | --- | --- | --- |
 | `$schema` | — | — | A JSON-schema pointer for editor completion; accepted and ignored. |
-| `apps.domain` | — | "tntcl.dev" | The apps host's domain. |
+| `apps.domain` | — | "apps.tntcl.dev" | The apps host's domain. |
 | `apps.enabled` | — | false | Offer the agent `app_publish` / `app_unpublish`. |
 | `autoTitle` | — | true | Ask a model to name each session after its first exchange. |
 | `autoWake` | `TENTACLE_AUTO_WAKE` | true | Start a continuation turn when a background job exits while idle. |
