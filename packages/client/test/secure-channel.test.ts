@@ -27,6 +27,7 @@ import {
   systemRandom,
 } from "@tentacle/transport/noise";
 import { bunPq } from "@tentacle/transport/pq-bun";
+import { TEST_PQ } from "../../transport/test/support/pq-test-identity.ts";
 import { ChannelError, type LinkStatus, terminalReason } from "../src/link-machine.ts";
 import { RemoteClient } from "../src/remote-client.ts";
 import { channelErrorFromNoise, secureChannelFactory } from "../src/secure-channel.ts";
@@ -89,6 +90,7 @@ function daemon(model: ModelProvider) {
       });
     } else {
       noiseResponder(d, {
+        ...TEST_PQ,
         kem: bunPq,
         staticKey,
         random: systemRandom,
@@ -116,7 +118,13 @@ function daemon(model: ModelProvider) {
   return { host, raws, ctl, dial };
 }
 
-const options = { staticKey: DEVICE, remoteStatic: DAEMON_PUB, random: systemRandom, kem: bunPq };
+const options = {
+  ...TEST_PQ,
+  staticKey: DEVICE,
+  remoteStatic: DAEMON_PUB,
+  random: systemRandom,
+  kem: bunPq,
+};
 
 async function client(model: ModelProvider) {
   const d = daemon(model);
@@ -189,7 +197,7 @@ describe("RemoteClient ↔ Connection over Noise", () => {
     c.close();
   });
 
-  test("an old daemon's [2] is redialled as v3 every time: no fallback to the v2 handshake", async () => {
+  test("an old daemon's [2] is redialled as v4 every time: no fallback to the v2 handshake", async () => {
     const { d, c, statuses } = await client(new GatedModel([[t("ok"), done]]));
     const session = c.newSession();
     d.ctl.refuse = 3;
@@ -197,8 +205,8 @@ describe("RemoteClient ↔ Connection over Noise", () => {
     await until(() => statuses.at(-1)?.state === "up" && d.ctl.dials >= 5);
     expect(d.ctl.flights.length).toBe(3);
     for (const flight of d.ctl.flights) {
-      expect(flight.length).toBe(1297);
-      expect(flight[0]).toBe(3);
+      expect(flight.length).toBe(6558);
+      expect(flight[0]).toBe(4);
     }
     const skews = statuses.flatMap((s) => (s.state === "reconnecting" && s.error ? [s.error] : []));
     expect(skews.length).toBeGreaterThanOrEqual(3);
@@ -306,6 +314,7 @@ describe("the error mapping", () => {
     const denied = secureChannelFactory(async () => {
       const [a, b] = createByteCarrierPair();
       noiseResponder(b, {
+        ...TEST_PQ,
         kem: bunPq,
         staticKey: DAEMON,
         random: systemRandom,

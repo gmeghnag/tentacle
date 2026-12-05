@@ -32,7 +32,14 @@ import {
   type PairingRefusedReason,
 } from "@tentacle/protocol";
 import { type ByteCarrier, RpcError, RpcPeer } from "@tentacle/transport";
-import { type Random, pairingSas, publicKeyOf } from "@tentacle/transport/noise";
+import {
+  type PqIdentity,
+  type PqVerify,
+  type Random,
+  pairingSas,
+  pqIdOf,
+  publicKeyOf,
+} from "@tentacle/transport/noise";
 import type { PqKem } from "@tentacle/transport/pq-native";
 import { type FirstAnsweringOptions, firstAnswering, isTerminalDialError } from "./address-dial.ts";
 import { channelErrorFromNoise, secureChannelFactory } from "./secure-channel.ts";
@@ -65,6 +72,14 @@ export interface PairDeviceOptions {
    * (docs/feat/pq-native-computer.md O2).
    */
   readonly kem: PqKem;
+  /**
+   * This device's ML-DSA-65 identity (E2E v4, docs/feat/pq-identity.md): its
+   * public key and a signer — the phone's Keychain/Secure Enclave key, the
+   * laptop's seed. Required, no default, like `kem`.
+   */
+  readonly identity: PqIdentity;
+  /** ML-DSA-65 verification of the computer's signature (the same backend family). */
+  readonly verify: PqVerify;
   /** The name the human is asked to confirm on the computer. */
   readonly name: string;
   /**
@@ -196,8 +211,12 @@ async function pairOn(channel: ByteCarrier, options: PairDeviceOptions): Promise
   const factory = secureChannelFactory(async () => channel, {
     staticKey: options.deviceKey,
     remoteStatic: options.payload.key,
+    // The QR's `q=`: the computer's ML-DSA key must hash to it (O2).
+    remotePqId: options.payload.pqId,
     random: options.random,
     kem: options.kem,
+    identity: options.identity,
+    verify: options.verify,
   });
   // A dial failure is already the transport's own `ChannelError`, and
   // `secureChannelFactory` maps a failed handshake itself (`denied` →
@@ -236,7 +255,14 @@ async function pairOn(channel: ByteCarrier, options: PairDeviceOptions): Promise
     if (options.onCompare) {
       // The SAS both screens must agree on: the payload's computer key and OUR
       // key (the one this handshake authenticated as).
-      const sas = pairingSas(options.payload.key, publicKeyOf(options.deviceKey));
+      // SAS v2 (O5): what this end's handshake authenticated — the QR's pinned
+      // key and fingerprint, and its own two keys.
+      const sas = pairingSas(
+        options.payload.key,
+        options.payload.pqId,
+        publicKeyOf(options.deviceKey),
+        pqIdOf(options.identity.publicKey),
+      );
       await options.onCompare(sas, {
         protocolVersion: init.protocolVersion,
         ...(options.payload.project !== undefined ? { project: options.payload.project } : {}),

@@ -78,6 +78,8 @@ function scratch(): string {
 }
 
 const key = (fill: number) => new Uint8Array(32).fill(fill);
+/** A device's ML-DSA-65 fingerprint in these tests, tied to its key (registry v3). */
+const pq = (fill: number) => new Uint8Array(32).fill(fill ^ 0x80);
 const identityFile = (configDir: string) => join(deviceDir(configDir), "identity.json");
 const registryFile = (configDir: string) => join(deviceDir(configDir), "registry.json");
 
@@ -214,7 +216,12 @@ describe("registry", () => {
 
   test("round-trips an entry, deriving its id from its key", () => {
     const configDir = scratch();
-    const added = addDevice(configDir, { publicKey: key(2), name: "iPhone", now: 42 });
+    const added = addDevice(configDir, {
+      publicKey: key(2),
+      pqId: pq(2),
+      name: "iPhone",
+      now: 42,
+    });
     if (!added.ok) throw new Error(added.reason);
     expect(added.device.id).toBe(deviceIdOf(key(2)));
     expect(added.device.id).toHaveLength(DEVICE_ID_HEX);
@@ -230,9 +237,14 @@ describe("registry", () => {
 
   test("re-adding the same key is idempotent; a new key under a name is suffixed", () => {
     const configDir = scratch();
-    addDevice(configDir, { publicKey: key(2), name: "iPhone", now: 1 });
-    addDevice(configDir, { publicKey: key(2), name: "iPhone", now: 2 });
-    const second = addDevice(configDir, { publicKey: key(3), name: "iPhone", now: 3 });
+    addDevice(configDir, { publicKey: key(2), pqId: pq(2), name: "iPhone", now: 1 });
+    addDevice(configDir, { publicKey: key(2), pqId: pq(2), name: "iPhone", now: 2 });
+    const second = addDevice(configDir, {
+      publicKey: key(3),
+      pqId: pq(3),
+      name: "iPhone",
+      now: 3,
+    });
     if (!second.ok) throw new Error(second.reason);
     const read = readRegistry(configDir);
     if (!read.ok) throw new Error(read.reason);
@@ -246,7 +258,7 @@ describe("registry", () => {
     // Mutation: treat a parse error as an empty registry → one bad byte
     // silently disconnects every phone, and the next write erases them.
     const configDir = scratch();
-    addDevice(configDir, { publicKey: key(2), name: "iPhone", now: 1 });
+    addDevice(configDir, { publicKey: key(2), pqId: pq(2), name: "iPhone", now: 1 });
     const garbled = '{"v":1,"devices":[{"id":"nope"';
     writeFileSync(registryFile(configDir), garbled);
     const read = readRegistry(configDir);
@@ -254,14 +266,14 @@ describe("registry", () => {
     if (!read.ok) expect(read.path).toBe(registryFile(configDir));
     expect(readFileSync(registryFile(configDir), "utf8")).toBe(garbled);
     // A write must not clobber it either.
-    expect(addDevice(configDir, { publicKey: key(3), name: "Pixel" }).ok).toBe(false);
+    expect(addDevice(configDir, { publicKey: key(3), pqId: pq(3), name: "Pixel" }).ok).toBe(false);
     expect(writeRegistry(configDir, { devices: [] }).ok).toBe(false);
     expect(readFileSync(registryFile(configDir), "utf8")).toBe(garbled);
   });
 
   test("an entry whose id does not match its key is refused (never 'repaired')", () => {
     const configDir = scratch();
-    addDevice(configDir, { publicKey: key(2), name: "iPhone", now: 1 });
+    addDevice(configDir, { publicKey: key(2), pqId: pq(2), name: "iPhone", now: 1 });
     const value = JSON.parse(readFileSync(registryFile(configDir), "utf8"));
     const forged = JSON.stringify({
       ...value,
@@ -275,7 +287,7 @@ describe("registry", () => {
   test("an unknown version is refused", () => {
     const configDir = scratch();
     mkdirSync(deviceDir(configDir), { recursive: true, mode: 0o700 });
-    const future = JSON.stringify({ v: 3, devices: [] });
+    const future = JSON.stringify({ v: 4, devices: [] });
     writeFileSync(registryFile(configDir), future);
     const read = readRegistry(configDir);
     expect(read.ok).toBe(false);
@@ -294,13 +306,18 @@ describe("registry", () => {
     expect(readFileSync(taken.path, "utf8")).toBe(String(process.pid));
     taken.release();
     // And an add still works afterwards (the lock is not left behind).
-    expect(addDevice(configDir, { publicKey: key(2), name: "iPhone" }).ok).toBe(true);
+    expect(addDevice(configDir, { publicKey: key(2), pqId: pq(2), name: "iPhone" }).ok).toBe(true);
     expect(readFileSync(registryFile(configDir), "utf8")).toContain("iPhone");
   });
 
   test("removing a device drops its entry AND its last-seen mark", () => {
     const configDir = scratch();
-    const added = addDevice(configDir, { publicKey: key(2), name: "iPhone", now: 1 });
+    const added = addDevice(configDir, {
+      publicKey: key(2),
+      pqId: pq(2),
+      name: "iPhone",
+      now: 1,
+    });
     if (!added.ok) throw new Error(added.reason);
     touchSeen(configDir, added.device.id, 5_000);
     expect(readSeen(configDir).get(added.device.id)).toBe(5_000);
@@ -315,7 +332,7 @@ describe("registry", () => {
 
   test("removing an unknown id is a no-op success", () => {
     const configDir = scratch();
-    addDevice(configDir, { publicKey: key(2), name: "iPhone", now: 1 });
+    addDevice(configDir, { publicKey: key(2), pqId: pq(2), name: "iPhone", now: 1 });
     const removed = removeDevices(configDir, ["0".repeat(DEVICE_ID_HEX)]);
     expect(removed.ok).toBe(true);
     if (removed.ok) expect(removed.removed).toEqual([]);
@@ -411,6 +428,8 @@ describe("pairing windows", () => {
       project: TEST_PROJECT.key,
       sid: session.sid,
       deviceKey: key(2),
+      devicePqId: pq(2),
+      computerPqId: pq(0x70),
       name: "iPhone",
       now: 1_100,
     });
@@ -421,6 +440,8 @@ describe("pairing windows", () => {
       project: TEST_PROJECT.key,
       sid: session.sid,
       deviceKey: key(3),
+      devicePqId: pq(3),
+      computerPqId: pq(0x70),
       name: "Pixel",
       now: 1_200,
     });
@@ -441,6 +462,8 @@ describe("pairing windows", () => {
         project: TEST_PROJECT.key,
         sid: expired.sid,
         deviceKey: key(2),
+        devicePqId: pq(2),
+        computerPqId: pq(0x70),
         name: "iPhone",
         now: later,
       }),
@@ -451,6 +474,8 @@ describe("pairing windows", () => {
         project: TEST_PROJECT.key,
         sid: dead.sid,
         deviceKey: key(2),
+        devicePqId: pq(2),
+        computerPqId: pq(0x70),
         name: "iPhone",
         now: later + 1,
         alive: () => false,
@@ -477,6 +502,8 @@ describe("pairing windows", () => {
       project: TEST_PROJECT.key,
       sid: session.sid,
       deviceKey: key(2),
+      devicePqId: pq(2),
+      computerPqId: pq(0x70),
       name: "iPhone",
     });
     writePairingDecision(configDir, session.sid, true);

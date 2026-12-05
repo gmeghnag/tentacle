@@ -23,6 +23,7 @@ import {
   turnOutcomeOf,
 } from "../src/relay-link.ts";
 import { SessionHost } from "../src/session-host.ts";
+import { TEST_PQ_ID, devicePq } from "./support/pq.ts";
 
 const TEST_PROJECT = { key: "proj-0123456789ab", cwd: "/u/proj" };
 const key = (fill: number) => new Uint8Array(32).fill(fill);
@@ -61,6 +62,7 @@ function harness() {
   });
   if (!created.ok) throw new Error(created.reason);
   const added = addDevice(configDir, {
+    pqId: TEST_PQ_ID,
     project: TEST_PROJECT,
     publicKey: publicKeyOf(key(2)),
     name: "iPhone",

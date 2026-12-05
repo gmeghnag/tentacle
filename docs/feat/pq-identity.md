@@ -381,6 +381,87 @@ secure-channel.ts}` → `cli/src/{pair.ts, devices-cmd.ts, connect-*.ts}` (O7) �
 `acceptDevice` must pin the computer's `pqIdOf(sigPublicKey(seed))`). Then P5b (app). Then the
 O9 proof (`protocol.json` drift → `protocol.d/` note only if it changed).
 
+*— claude-opus-5-5, 2026-12-05 (stage 2 of P5a: protocol + daemon + client + cli sources — PARTIAL)*
+
+**Load-bearing check** re-run (`rg 'noiseInitiator\(|noiseResponder\('` over `packages/*/src`,
+`apps/*/src`): still only `client/src/secure-channel.ts:52` and `daemon/src/device-accept.ts:187` — holds.
+
+**Done (sources).**
+- `protocol/src/pairing.ts`: QR v3 (`PAIRING_PAYLOAD_VERSION = 3`), `q=` required (canonical
+  43-ch b64url, bad/absent → reason `key`), `PairingPayload.pqId`; `p=` unchanged. `relay.ts`
+  comment → 6558 B.
+- `daemon/src/device-store.ts`: `identity-pq.json` (`PQ_IDENTITY_VERSION = 1`, `{v, seed, createdAt}`,
+  0600, tmp + exclusive `link`, unknown `v`/unreadable refused); `DeviceIdentity.pqSeed`;
+  `readIdentity` fails (`missing`, reason names `tentacle pair`) without it; `replaceIdentity`
+  rewrites BOTH files. Registry v3 (`REGISTRY_VERSION = 3`, readable {1,2,3}), `PairedDevice.pqId?`
+  (a `pqId` in a v1/v2 file = malformed). `addDevice` takes `pqId`, drops same-project same-name
+  entries without one (returned as `dropped`), and updates the `pqId` of an existing same-key entry.
+  Claim carries `pqId`; `claimPairing` takes `devicePqId` + `computerPqId`; SAS v2.
+- `device-authority.ts`: `authorize(remoteStatic, remotePqId)`; a known/adoptable id whose entry has
+  no `pqId` → `device-needs-repair <id8>`, a different one → `device-pq-mismatch <id8>` (one line per
+  id), denied — or a `pairing` verdict if a window of this project is open (so the same phone can
+  re-pair). Identity failure audit now names the file and reason; `identity-pq.json` is in the stat stamp.
+- `device-accept.ts`: `computerPq(seed)` (exported; memoized per seed, failures not memoized)
+  derives pk + `pqIdOf`; the responder gets `identity` (sign with the seed) and
+  `verify: bunPq.sigVerify`; `PairHandler` gets `computerPqId` + `remotePqId`. Frames arriving
+  while the key is derived are HELD by `holdFrames` (≤ 4 frames, close replayed).
+- `pairing-handler.ts`: options `computerPqId`, `remotePqId` → claim.
+- `client/src/pairing.ts`: options `identity` + `verify`; `remotePqId: payload.pqId`; SAS v2.
+  (`secure-channel.ts`: no change needed — `InitiatorOptions` already carries the fields.)
+- `cli`: `connect-keys.ts` blob = X25519 ‖ ML-DSA seed (64 B, `CONNECT_KEY_BYTES`,
+  `split/joinConnectKey`; a 32-B blob reads as absent); `connect-store.ts` `RECORD_VERSION = 2`
+  (+ `computerPqId`), v1 read as `kind: "repair"` (forgettable), `repairSentence`;
+  `connect-device.ts` refuses a v1 record before any key read/dial, derives the laptop pk once
+  per dial factory, pins `computerPqId`; `pairLaptop` draws a fresh seed per pairing.
+  `pair.ts` prints `q=` from `computerPq(seed)`, registers `claim.pqId`, prints one line per
+  dropped stale entry. `devices-cmd.ts` gains a `STATUS` column (`re-pair needed`, empty otherwise).
+
+**Drift, recorded.**
+- **O3 premise contradicted the code:** `serve` ALREADY creates the identity
+  (`cli/src/serve.ts:869` `loadOrCreateIdentity`), so "a daemon never invents it" was not true for
+  `identity.json`. Following the plan literally (only `pair` creates the seed) would make an
+  upgraded non-loopback `serve` without a token refuse to START (`serve.ts:870-875`). Fixed here:
+  `loadOrCreateIdentity` creates EACH missing file with the exclusive-link pattern (an existing one
+  is never touched), so `serve` and `pair` converge on one seed; a RUNNING daemon still reads
+  without creating (authority → `readIdentity`) and denies everyone until the file exists.
+- **O6 "pqId required in a v3 entry" cannot hold:** any rewrite (revoke, a new pairing) of an
+  upgraded registry re-serializes its v1/v2 entries as v3. A v3 entry without `pqId` is therefore
+  read as "re-pair needed", exactly as it was read before the rewrite; the CLI never writes a new one so.
+- **`acceptDevice` must stay synchronous** (a `ByteCarrier` has one handler and no buffer, so a late
+  `setOnMessage` loses message 1), but the pk derivation is async: hence `holdFrames`. Not in the plan.
+- Legacy adoption (no-project entries) now only ever matches v3 entries with a `pqId` — in
+  production every legacy entry is v1/v2 and denied as re-pair needed (plan O6 says as much). The
+  adoption tests now seed a v3 no-project entry.
+
+**Tests migrated / added (all green, run per file):** protocol `pairing-payload` (23: `q` required,
+`v=2` refused, `p` still the label); daemon `device-authority` (22, +4: v2 entry denied + one audit
+line, pq mismatch denied, re-pair key = pairing during a window, missing `identity-pq.json` → deny all
++ one line naming `tentacle pair`, recovers when the file appears), `device-store`, `project-pairing`
+(+1: v1/v2 entry → re-pair needed on every serve, `pqId` in a v1/v2 file malformed), `pairing-handler`
+(claim carries the channel's `pqId`, SAS v2 vector), `device-accept`, `ws-device-route`,
+`relay-link`, `pairing-responder`, `ws-device-slot-once`, `relay-link-turn`, `live-store`,
+`push-store`, `relay-link-push`, `artifact-connection`; client `secure-channel` (16; flights now
+6558 B, version byte 4). New support `daemon/test/support/pq.ts` (`devicePq(configDir |
+DeviceIdentity | seed)`, `computerPqIdOf`).
+
+**Mutations (each restored from a backup copy, `cmp` verified):**
+- M5 `device-authority.ts` accept any fingerprint (`samePqId(...)` → `true`) → 1 fail ("pq mismatch").
+- M6 treat a no-`pqId` entry as valid (`pinned === undefined` → `false`) → 2 fail (re-pair deny, window).
+
+**Not done — next executor stage continues here (gate WILL fail until then):**
+1. Tests still on the old API (run each, fix as above): `client/test/pairing.test.ts` (pairDevice needs
+   `identity`/`verify` from `TEST_PQ`; payloads need `pqId` = the daemon's `computerPqIdOf`);
+   cli tests `connect-pair`, `connect-store` (v2 records + `computerPqId`; add: v1 → `repair`,
+   forgettable), `connect-keys` (64-B blob round trip), `connect-device` (64-B keys; add: v1 record →
+   `repairSentence`, fake carrier dials 0), `connect-device-main` (key file 64 B), `pair`,
+   `pair-offline`, `pair-dispatch`, `pair-e2e`, `serve-devices`, `serve-relay`, `serve-push`,
+   `serve-hooks-trust`, `devices-cmd` (STATUS header), `devices-projects`, `ps-table`, `ps-cmd`,
+   `blob-carriers`; then `rg -l 'noiseInitiator\(|addDevice\(|pairDevice\(' packages/*/test` for any left.
+2. Add the plan's remaining tests: `identity-pq.json` race (two creators → one seed), stale same-name
+   drop on pair (other project kept), QR module count at ECC L (uqr) recorded.
+3. `ARCHITECTURE.md:49-53`, `SECURITY.md:53` (authentication hybrid; every device re-pairs).
+4. P5b (app), then the O9 proof (`protocol.json` drift → `protocol.d/` note only if it changed).
+
 ## Review
 
 *— (empty: mandatory fresh-context review, red-team §7: identity with the user, single broker, pod not trusted)*

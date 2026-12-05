@@ -1,9 +1,10 @@
-import type { ByteCarrier } from "@tentacle/transport";
+import type { ByteCarrier, CarrierFrame } from "@tentacle/transport";
 import {
   type AuthorizeVerdict,
   E2E_CHANNEL_VERSION,
   type NoiseError,
   noiseResponder,
+  pqIdOf,
   systemRandom,
 } from "@tentacle/transport/noise";
 /**
@@ -184,146 +185,238 @@ export function acceptDevice(channel: ByteCarrier, deps: AcceptDeviceDeps): Devi
     // is idempotent and drops every attachment, which is what `detach` needs.
     built?.connection.close();
   };
-  noiseResponder(channel, {
-    staticKey: identity,
-    random: systemRandom,
-    // The computer's own ML-KEM: Bun's BoringSSL, never noble (O1/O4).
-    kem: bunPq,
-    authorize: (remoteStatic) => {
-      const verdict = authority.authorize(remoteStatic);
-      if (verdict !== false) admitted = verdict;
-      return verdict as AuthorizeVerdict;
-    },
-    onViolation: (error) => deps.onAudit?.(violationAudit(error)),
-  }).then(
-    (secure) => {
-      settle();
-      const verdict = admitted;
-      if (verdict === undefined) {
-        // Resolved with no allow recorded: only a bug here could do that.
-        channel.close();
-        return;
-      }
-      // A pairing-only responder (docs/feat/pair-offline.md OD1) hosts no
-      // sessions at all: a phone whose key the registry ALREADY holds — an
-      // ordinary paired device, or one paired in an earlier window — is closed
-      // here, before a `Connection` exists, so not one frame of its reaches the
-      // session host. Mutation: drop this branch and `pair` (holding the store
-      // lock, off the daemon's own path) answers a live device.
-      if (verdict.kind === "device" && deps.pairingOnly === true) {
-        deps.onAudit?.(`device-refused-pairing-only ${verdict.id.slice(0, 8)}`);
-        channel.close();
-        return;
-      }
-      // A LEGACY key no project held when `authorize` ran (docs/feat/
-      // mobile-projects.md §3): bind it to THIS project now that a handshake
-      // really completed (P1: never in `authorize`). One winner computer-wide
-      // (exclusive create); a loser — or a store that cannot record it — is
-      // closed HERE, before a `Connection` exists, so not one frame of it is
-      // ever dispatched. Its later dials are denied by `authorize` (the
-      // snapshot now sees the record).
-      if (verdict.kind === "device" && verdict.adopt === true) {
-        const adopted = adoptLegacy(authority.configDir, verdict.id, authority.project);
-        if (!adopted.ok) {
-          deps.onAudit?.(
-            adopted.reason === "elsewhere"
-              ? `legacy-device-bound-elsewhere ${verdict.id.slice(0, 8)} ${adopted.project?.key ?? "unreadable"}`
-              : `legacy-device-adopt-failed ${verdict.id.slice(0, 8)}`,
-          );
-          channel.close();
-          return;
-        }
-        if (adopted.created) {
-          deps.onAudit?.(
-            `legacy-device-adopted ${verdict.id.slice(0, 8)} ${authority.project.key}`,
-          );
-        }
-      }
-      let principal: ConnectionPrincipal;
-      if (verdict.kind === "device") {
-        principal = { kind: "device", id: verdict.id };
-      } else {
-        // The handler is per CONNECTION: its attempt cap (5 wrong codes)
-        // belongs to the socket, and the key it registers is the one THIS
-        // handshake authenticated (F18: `device/pair`'s params carry no key at
-        // all).
-        const pair = new PairHandler({
-          configDir: authority.configDir,
-          // The window, the claim and the result are THIS serve's project's
-          // (docs/feat/mobile-projects.md §2/§4).
-          project: authority.project,
-          identity: computer,
-          remoteStatic: secure.remoteStatic,
-          ...(deps.onAudit ? { onAudit: deps.onAudit } : {}),
-          close: () => channel.close(),
-        });
-        principal = { kind: "pairing", pair };
-        // Handed out BEFORE any `device/pair` can arrive (`Connection` is built
-        // below), so a teardown that owns this leg can wait for the answer
-        // (docs/feat/pair-offline.md Review round 1).
-        deps.onPairingHandler?.(pair);
-      }
-      // Built on the RESOLVED secure channel, exactly as the plain route builds
-      // it on the raw socket: `Connection` is unchanged and never learns there
-      // was a handshake (§7 one session path).
-      const connection = new Connection(secure, deps.sessionHost, deps.onError, {
-        maxFrameBytes: deps.maxFrameBytes ?? DEFAULT_MAX_FRAME_BYTES,
-        principal,
-        ...(deps.hooksTrustPrecheck ? { hooksTrustPrecheck: deps.hooksTrustPrecheck } : {}),
-      });
-      // ONE handle for this connection: the authority holds it for a revoke,
-      // and every teardown path unregisters this same object, so a revoke's
-      // later `unregister` can never touch a different connection.
-      const handle: DeviceClose = {
-        close: () => {
-          connection.close();
-          channel.close();
+  // The computer's ML-DSA-65 public key is DERIVED from its seed (async, memoized
+  // per seed — docs/feat/pq-identity.md O3), so frames that arrive meanwhile are
+  // held, never dropped: a carrier has ONE handler and no buffer of its own.
+  const held = holdFrames(channel);
+  const seed = computer.pqSeed;
+  computerPq(seed).then(
+    (pq) => {
+      noiseResponder(held, {
+        staticKey: identity,
+        random: systemRandom,
+        // The computer's own ML-KEM: Bun's BoringSSL, never noble (O1/O4).
+        kem: bunPq,
+        // Its own ML-DSA-65 (E2E v4): the seed never leaves this process.
+        identity: {
+          publicKey: pq.publicKey,
+          sign: (message, context) => bunPq.sigSign(seed, message, context),
         },
-      };
-      built = {
-        connection,
-        handle,
-        ...(verdict.kind === "device" ? { id: verdict.id } : {}),
-      };
-      deps.onConnection?.(connection);
-      if (verdict.kind === "device") {
-        authority.register(verdict.id, handle);
-        touchSeen(authority.configDir, verdict.id);
-        deps.onAudit?.(`device-open ${verdict.id.slice(0, 8)}`);
-      } else {
-        // A pairing connection lives only as long as a pairing window does
-        // (F16): the check is a poll, so an expiry that `pair` failed to clean
-        // up still closes it, and `pair`'s exit handler (which removes the
-        // window) closes it within a check. `hasLivePairing` is the
-        // side-effect-free read (9a Review N3), never `findPairing`.
-        stopWatcher = watchPairingWindow(
-          authority.configDir,
-          authority.project.key,
-          deps,
-          handle,
-          // A connection answering a claim it holds is never closed by the
-          // watcher (F3): see `watchPairingWindow`.
-          () => (principal.kind === "pairing" ? principal.pair.holdingClaim : false),
-        );
-        deps.onAudit?.("pairing-open");
-      }
-      // The channel closed between the confirm and this point (F22): the
-      // channel's close already fired and will never call back, so the
-      // connection must be closed here or it would stay attached forever.
-      if (deps.isClosed()) {
-        handle.close();
-        teardown();
-        return;
-      }
-    },
-    (error: { kind?: string }) => {
-      settle();
-      deps.onAudit?.(
-        error.kind === "denied" ? "device-denied" : `e2e-violation ${String(error.kind)}`,
+        verify: bunPq.sigVerify,
+        authorize: (remoteStatic, remotePqId) => {
+          const verdict = authority.authorize(remoteStatic, remotePqId);
+          if (verdict !== false) admitted = verdict;
+          return verdict as AuthorizeVerdict;
+        },
+        onViolation: (error) => deps.onAudit?.(violationAudit(error)),
+      }).then(
+        (secure) => {
+          settle();
+          const verdict = admitted;
+          if (verdict === undefined) {
+            // Resolved with no allow recorded: only a bug here could do that.
+            channel.close();
+            return;
+          }
+          // A pairing-only responder (docs/feat/pair-offline.md OD1) hosts no
+          // sessions at all: a phone whose key the registry ALREADY holds — an
+          // ordinary paired device, or one paired in an earlier window — is closed
+          // here, before a `Connection` exists, so not one frame of its reaches the
+          // session host. Mutation: drop this branch and `pair` (holding the store
+          // lock, off the daemon's own path) answers a live device.
+          if (verdict.kind === "device" && deps.pairingOnly === true) {
+            deps.onAudit?.(`device-refused-pairing-only ${verdict.id.slice(0, 8)}`);
+            channel.close();
+            return;
+          }
+          // A LEGACY key no project held when `authorize` ran (docs/feat/
+          // mobile-projects.md §3): bind it to THIS project now that a handshake
+          // really completed (P1: never in `authorize`). One winner computer-wide
+          // (exclusive create); a loser — or a store that cannot record it — is
+          // closed HERE, before a `Connection` exists, so not one frame of it is
+          // ever dispatched. Its later dials are denied by `authorize` (the
+          // snapshot now sees the record).
+          if (verdict.kind === "device" && verdict.adopt === true) {
+            const adopted = adoptLegacy(authority.configDir, verdict.id, authority.project);
+            if (!adopted.ok) {
+              deps.onAudit?.(
+                adopted.reason === "elsewhere"
+                  ? `legacy-device-bound-elsewhere ${verdict.id.slice(0, 8)} ${adopted.project?.key ?? "unreadable"}`
+                  : `legacy-device-adopt-failed ${verdict.id.slice(0, 8)}`,
+              );
+              channel.close();
+              return;
+            }
+            if (adopted.created) {
+              deps.onAudit?.(
+                `legacy-device-adopted ${verdict.id.slice(0, 8)} ${authority.project.key}`,
+              );
+            }
+          }
+          let principal: ConnectionPrincipal;
+          if (verdict.kind === "device") {
+            principal = { kind: "device", id: verdict.id };
+          } else {
+            // The handler is per CONNECTION: its attempt cap (5 wrong codes)
+            // belongs to the socket, and the key it registers is the one THIS
+            // handshake authenticated (F18: `device/pair`'s params carry no key at
+            // all).
+            const pair = new PairHandler({
+              configDir: authority.configDir,
+              // The window, the claim and the result are THIS serve's project's
+              // (docs/feat/mobile-projects.md §2/§4).
+              project: authority.project,
+              identity: computer,
+              computerPqId: pq.pqId,
+              remoteStatic: secure.remoteStatic,
+              remotePqId: secure.remotePqId,
+              ...(deps.onAudit ? { onAudit: deps.onAudit } : {}),
+              close: () => channel.close(),
+            });
+            principal = { kind: "pairing", pair };
+            // Handed out BEFORE any `device/pair` can arrive (`Connection` is built
+            // below), so a teardown that owns this leg can wait for the answer
+            // (docs/feat/pair-offline.md Review round 1).
+            deps.onPairingHandler?.(pair);
+          }
+          // Built on the RESOLVED secure channel, exactly as the plain route builds
+          // it on the raw socket: `Connection` is unchanged and never learns there
+          // was a handshake (§7 one session path).
+          const connection = new Connection(secure, deps.sessionHost, deps.onError, {
+            maxFrameBytes: deps.maxFrameBytes ?? DEFAULT_MAX_FRAME_BYTES,
+            principal,
+            ...(deps.hooksTrustPrecheck ? { hooksTrustPrecheck: deps.hooksTrustPrecheck } : {}),
+          });
+          // ONE handle for this connection: the authority holds it for a revoke,
+          // and every teardown path unregisters this same object, so a revoke's
+          // later `unregister` can never touch a different connection.
+          const handle: DeviceClose = {
+            close: () => {
+              connection.close();
+              channel.close();
+            },
+          };
+          built = {
+            connection,
+            handle,
+            ...(verdict.kind === "device" ? { id: verdict.id } : {}),
+          };
+          deps.onConnection?.(connection);
+          if (verdict.kind === "device") {
+            authority.register(verdict.id, handle);
+            touchSeen(authority.configDir, verdict.id);
+            deps.onAudit?.(`device-open ${verdict.id.slice(0, 8)}`);
+          } else {
+            // A pairing connection lives only as long as a pairing window does
+            // (F16): the check is a poll, so an expiry that `pair` failed to clean
+            // up still closes it, and `pair`'s exit handler (which removes the
+            // window) closes it within a check. `hasLivePairing` is the
+            // side-effect-free read (9a Review N3), never `findPairing`.
+            stopWatcher = watchPairingWindow(
+              authority.configDir,
+              authority.project.key,
+              deps,
+              handle,
+              // A connection answering a claim it holds is never closed by the
+              // watcher (F3): see `watchPairingWindow`.
+              () => (principal.kind === "pairing" ? principal.pair.holdingClaim : false),
+            );
+            deps.onAudit?.("pairing-open");
+          }
+          // The channel closed between the confirm and this point (F22): the
+          // channel's close already fired and will never call back, so the
+          // connection must be closed here or it would stay attached forever.
+          if (deps.isClosed()) {
+            handle.close();
+            teardown();
+            return;
+          }
+        },
+        (error: { kind?: string }) => {
+          settle();
+          deps.onAudit?.(
+            error.kind === "denied" ? "device-denied" : `e2e-violation ${String(error.kind)}`,
+          );
+        },
       );
+    },
+    () => {
+      // The key could not be derived from the seed (never expected: the seed
+      // was validated on read). Nothing can be authenticated: as no identity.
+      deps.onAudit?.("e2e-no-identity");
+      settle();
+      channel.close();
     },
   );
   return { release: teardown };
+}
+
+/** At most this many frames are held while the key is derived (a peer sends ONE message 1). */
+const HELD_FRAMES_MAX = 4;
+
+/**
+ * A view of `channel` whose frames are queued until a handler is registered,
+ * and whose close is replayed to a late close handler — so the handshake can
+ * start a few milliseconds after the carrier opened without losing message 1.
+ */
+function holdFrames(channel: ByteCarrier): ByteCarrier {
+  const queue: CarrierFrame[] = [];
+  let onMessage: ((frame: CarrierFrame) => void) | undefined;
+  let onClose: (() => void) | undefined;
+  let closed = false;
+  channel.setOnMessage((frame) => {
+    if (onMessage !== undefined) {
+      onMessage(frame);
+    } else if (queue.length < HELD_FRAMES_MAX) {
+      queue.push(frame);
+    } else {
+      channel.close();
+    }
+  });
+  channel.setOnClose(() => {
+    closed = true;
+    onClose?.();
+  });
+  return {
+    send: (data) => channel.send(data),
+    close: () => channel.close(),
+    setOnMessage(handler) {
+      onMessage = handler;
+      for (let frame = queue.shift(); frame !== undefined; frame = queue.shift()) {
+        handler(frame);
+      }
+    },
+    setOnClose(handler) {
+      onClose = handler;
+      if (closed) handler();
+    },
+  };
+}
+
+/** The ONE derived key, memoized per seed (a reset brings a new seed, hence a new entry). */
+let derived: { readonly seed: string; readonly pq: Promise<ComputerPq> } | undefined;
+
+interface ComputerPq {
+  readonly publicKey: Uint8Array;
+  /** `pqIdOf(publicKey)`: what the QR's `q=` and the SAS carry. */
+  readonly pqId: Uint8Array;
+}
+
+/** The computer's ML-DSA-65 public key and fingerprint, derived once per seed (never stored). */
+export function computerPq(seed: Uint8Array): Promise<ComputerPq> {
+  const key = Array.from(seed, (b) => b.toString(16).padStart(2, "0")).join("");
+  if (derived?.seed !== key) {
+    const pq = bunPq.sigPublicKey(seed).then((publicKey) => ({
+      publicKey,
+      pqId: pqIdOf(publicKey),
+    }));
+    derived = { seed: key, pq };
+    // A failed derivation is not memoized: the next dial tries again.
+    pq.catch(() => {
+      if (derived?.pq === pq) derived = undefined;
+    });
+  }
+  return derived.pq;
 }
 
 /**

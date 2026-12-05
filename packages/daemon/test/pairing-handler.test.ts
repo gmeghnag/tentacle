@@ -38,6 +38,8 @@ afterEach(() => {
 const CODE = "K7M2QX9AB3";
 const OTHER_CODE = "ABCDEFGH23";
 const key = (fill: number) => new Uint8Array(32).fill(fill);
+/** A device's ML-DSA-65 fingerprint in these tests, tied to its key (registry v3). */
+const pq = (fill: number) => new Uint8Array(32).fill(fill ^ 0x80);
 
 function store(): { configDir: string; identity: DeviceIdentity } {
   const configDir = mkdtempSync(join(tmpdir(), "pairing-handler-"));
@@ -78,7 +80,10 @@ function handler(
     project: TEST_PROJECT,
     configDir,
     identity,
+    // The computer's fingerprint and the channel's: fixed per key in these tests.
+    computerPqId: pq(0x70),
     remoteStatic,
+    remotePqId: pq(remoteStatic[0] ?? 0),
     pollMs: 5,
     ...over,
   });
@@ -96,6 +101,7 @@ function accept(configDir: string, sid: string, deviceKey: Uint8Array, name: str
   const added = addDevice(configDir, {
     project: TEST_PROJECT,
     publicKey: deviceKey,
+    pqId: pq(deviceKey[0] ?? 0),
     name,
     now: 3_000,
   });
@@ -142,11 +148,14 @@ describe("the key is the CHANNEL's, never a parameter (F18)", () => {
     const claim = readClaim(configDir, sid);
     if (claim === undefined) throw new Error("the claim must exist");
     expect(claim.publicKey).toEqual(channelKey);
+    // The channel's fingerprint too (O6): what `pair` registers.
+    expect(claim.pqId).toEqual(pq(7));
     expect(claim.name).toBe("iPhone di Gabriel");
-    // 6 digits, and it is the SAS over (computer key, DEVICE key) in that order.
+    // 6 digits, and it is the SAS v2 over (computer key, its fingerprint, DEVICE
+    // key, its fingerprint) in that order (O5).
     expect(claim.sas).toMatch(/^\d{6}$/);
     const { pairingSas } = await import("@tentacle/transport/noise");
-    expect(claim.sas).toBe(pairingSas(identity.publicKey, channelKey));
+    expect(claim.sas).toBe(pairingSas(identity.publicKey, pq(0x70), channelKey, pq(7)));
   });
 });
 
@@ -179,6 +188,7 @@ describe("the happy path", () => {
     const added = addDevice(configDir, {
       project: TEST_PROJECT,
       publicKey: channelKey,
+      pqId: pq(7),
       name: "iPhone",
       now: 3_000,
     });
@@ -484,6 +494,8 @@ describe("the window's own store is not mutated by a refusal", () => {
         project: TEST_PROJECT.key,
         sid,
         deviceKey: key(8),
+        devicePqId: pq(8),
+        computerPqId: pq(0x70),
         name: "x",
         now: Date.now(),
       }),
