@@ -597,7 +597,7 @@ const shellInput = z.object({
     .string()
     .optional()
     .describe(
-      "Short sentence saying WHAT this command does and why, in the language the user writes in.",
+      "Short sentence (≤ 8 words) saying WHAT this command does and why, in the language the user writes in. Shown to the user above the command.",
     ),
   cwd: z.string().optional().describe("Working directory (default: the environment's)."),
   timeout: z
