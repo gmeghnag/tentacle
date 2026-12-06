@@ -363,3 +363,72 @@ Changelog fragment: `changelog.d/windows-native-fails.fixed.md`. No protocol cha
    desktop-actions-e2e `not_armed`, `main` hideExtra, `pair` late-'y'), then S7 (fresh clone with
    `core.symlinks=true`, final full SERIAL run, per-file outcome list, the native count after), and delete the
    PC clone's `node_modules` at the end.
+
+### Review round 1 — fresh-context adversarial (diff `main...1b70e7b0`)
+
+*— claude-opus-5-5, 2026-12-07* (same model family as the plan author; a different model from the executor)
+
+**Verdict: REQUEST-CHANGES.** The code that is there is right; two things block the merge.
+
+**Findings**
+1. **MEDIUM: the S1 fix in the six callers has no test that runs on the Mac.** If
+   `device-store.ts:349` (`readJson`'s predicate) and `live-store.ts:177` were made always-true, the
+   daemon and serve suites would still pass: `bun test packages/daemon/test/ serve-devices serve-relay
+   serve-persistence pair-offline` gave 2392 pass / 0 fail with that change. So the part this whole
+   change depends on («a record its store refuses keeps its bytes») is checked only by the manual
+   Windows PC rows 6–15. Without them, a caller that drops or loosens its predicate would put the
+   on-disk bug back silently. Fix: one row per store (identity, pq seed, live, push, relay secret,
+   apps key, connect key) using the existing fake-win32 secret deps (the `windows-secrets*.test.ts`
+   pattern). Each row writes a refused plain record (garbled / `v` too new) and checks the bytes are
+   unchanged and no tmp file was left. Show each row failing with the predicate forced to `true`.
+2. **MEDIUM: the branch does not yet meet the plan's «Done when» or the orchestrator's 2026-12-07
+   decisions.** The approved read-highlight fix (`read-highlight.ts` theme cache keyed by
+   `chalk.level`, red test first) is missing. S6 rows 40–45 have no confirmed cause. S7 (the
+   fresh `core.symlinks=true` clone, the final serial run on the PC and the native count after) has
+   not run. The PC clone (`%USERPROFILE%\tentacle-w3`) is still an older base plus copied working
+   files, with untracked probes (`ws-bp-probe.test.ts`), not a clone of this branch.
+3. LOW: in `packages-cmd.ts` `retypeDirectoryLinks`, the comment says a link that cannot be re-typed
+   «stays as `cp` made it». That is false when `rm` succeeds and `symlink` throws: the link is
+   gone, the `catch` swallows the error, and the package installs without it. Create the new link
+   first (under a temp name, then rename), or rethrow.
+4. NIT: `apps-key.ts` `looksLikeAppsKey` copies `readAppsKey`'s field checks. If the two drift apart,
+   a record could be sealed that the reader refuses. `readAppsKey` could call the predicate instead.
+
+**Gate (Mac, this branch):** `bun run test` 25161 pass / 24 skip / 0 fail (1726 files).
+`bun run lint`: clean. `bun run typecheck`: clean. Touched files: 378 pass / 0 fail.
+
+**Mutations (each reverted; `git status` clean after each)**
+- `secret-file.ts` `!accepted` guard disabled: 2 fail.
+- `win-proc.ts` «denied ⇒ alive» changed to «gone»: 1 fail.
+- `attach-candidates.ts` drive/UNC branch disabled: 1 fail.
+- Caller predicates forced to `true`: **0 fail** (finding 1).
+
+**Windows test PC (independent run):**
+- `win-proc.test.ts` 7/7, including the real kernel32 row (this process is alive with a stable
+  start; a gone pid reads gone).
+- `secret-file.test.ts` 10/10.
+- `confinement.test.ts` could not load over ssh (EUNKNOWN on the workspace `node_modules` links, the
+  known ssh limit). S3 rests on the executor's PC mutation (38/0 → 37/1).
+
+**Attacks tried**
+- **S1 predicates against store acceptance:** `validIdentity` / `validPqSeed` match `readIdentity` /
+  `readPqSeed` field for field. `parseRegistration` is the live and push acceptance, `parseSecret`
+  the relay secret's, `decodeKey` the connect key's. A throwing predicate (`JSON.parse`) counts as
+  refused. All six `readSecretFile` callers pass one (the type requires it). Holds.
+- **S2, unknown start or denied access:** `holderAlive` (`pod-resident.ts:198`) treats an unknown
+  start as alive. `pidReused` (`device-store.ts:2024`) keeps the record when the start is unknown or
+  `created ≤ record.startedAt + tolerance`, and the real creation time always comes before the
+  record's `startedAt`. So the new path never causes a sweep, a steal or a delete. Holds.
+- **S3 over-allow:** roots and targets both resolve through `canonicalRealpath` (`realTarget`
+  existing prefix + tail; `:1021` recheck). If `.native` fails, the old JS form is used. A
+  case-mismatched tail under a writable dir that does not exist yet is refused, not allowed. Holds.
+- **Tokenizer:** a POSIX token that starts with an escaped backslash (`\\x`) is now read as UNC.
+  That is acceptable: drag forms never produce it.
+- **Privacy:** no owner IP, user name, host name or key path in the diff.
+
+**Not run:** the mobile simulator gate. No app code or simulator flow changed; only the bun unit test
+`apps/mobile/test/e2e-desktop.test.ts` changed, and it passes.
+
+**How the executor behaved:** honest. It wrote down the plan's wrong read-highlight cause and the
+`ws-server` STOP instead of forcing either. Its numbers match what I re-ran. It stopped part-way
+(it gave the context budget as the reason), and it ran no mutation on the S1 caller predicates.
