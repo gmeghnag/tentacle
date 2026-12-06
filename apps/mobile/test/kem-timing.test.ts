@@ -160,7 +160,7 @@ describe("wiring (App.tsx cannot be parsed by Bun)", () => {
   test("the G0-AWS probe runs only under the bundle-time EXPO_PUBLIC_ flag (O8)", () => {
     expect(app.split("runPqProbe(").length).toBe(2);
     expect(app).toMatch(
-      /if \(process\.env\.EXPO_PUBLIC_PQ_PROBE === "1"\) \{\s*runPqProbe\(APP_LOG, PHONE_KEM, TENTACLE_PQ\);\s*\}/,
+      /if \(process\.env\.EXPO_PUBLIC_PQ_PROBE === "1"\) \{\s*runPqProbe\(APP_LOG, PHONE_KEM_SELECTION, TENTACLE_PQ\);\s*\}/,
     );
   });
 });
