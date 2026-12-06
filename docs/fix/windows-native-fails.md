@@ -443,3 +443,39 @@ Changelog fragment: `changelog.d/windows-native-fails.fixed.md`. No protocol cha
 **How the executor behaved:** honest. It wrote down the plan's wrong read-highlight cause and the
 `ws-server` STOP instead of forcing either. Its numbers match what I re-ran. It stopped part-way
 (it gave the context budget as the reason), and it ran no mutation on the S1 caller predicates.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-07* (diff `HEAD~1` = `4c35003b`)
+
+**Verdict: REQUEST-CHANGES.** The code findings are fixed, but round 1's finding 2 is still open:
+S6 rows 40–45 and S7 are not done.
+
+- **Finding 1, FIXED and verified.** I forced all seven caller predicates to `true` at once
+  (device-store `readJson`, live, push, apps-key, relay-secret, connect-keys). All 7 new rows fail:
+  identity, pq seed, live, push, publisher key (`windows-secrets-refused.test.ts`), plus
+  `relay-secret.test.ts` and `connect-keys.test.ts`. Each row reads one store only, so each red
+  pins its own caller. After restoring, the tree was byte-identical.
+- **Finding 2, read-highlight part FIXED and verified.** I put the cache key back to `${mode}`:
+  «a colour-level change is never served stylers built for the old level» fails; restored, it
+  passes. `render-lines` still passes.
+- **Finding 2, still OPEN.** S6 rows 40–45 (the desktop dead-child timeouts, `not_armed`, `main`
+  hideExtra, `pair` late-'y') have no confirmed cause. S7 has not run: no fresh `core.symlinks=true`
+  clone, no final serial run on the Windows test PC, no native count after, and the PC clone's
+  `node_modules` is still there. The executor has stopped here twice, so the orchestrator should
+  decide: either have someone finish S6/S7 on the PC, or split them into their own task and amend
+  this doc's «Done when».
+- **Finding 3, FIXED (by reading the code; no test can fail the swap off win32).** The typed link
+  is built under `<link>.retype` first. If that fails, the link `cp` made is untouched. If `rm` or
+  `rename` fails, the temp link is removed and the untyped link is re-created. An existing
+  `<name>.retype` entry makes the first `symlink` fail with EEXIST, so the link stays as `cp` made it.
+  Nothing is lost.
+- **Finding 4 (NIT), skipped.** The executor's reason holds.
+- **Gate (Mac):**
+  - `bun run lint` clean; `bun run typecheck` clean.
+  - Touched files: 251 pass / 0 fail.
+  - Full `bun run test`: 7 fail + 1 error, all 5 s / 20 s / 60 s timeouts in files this round does
+    not touch (`attach-run`, `wiring`, `pod-install-dir`, `ssh-dialer`, `kube-auth`,
+    `host-execution`). Load average was 8–10 from other work on the Mac and the run took 252 s
+    against 112 s in round 1. Re-run alone: 180 pass / 0 fail. My reading: a load flake, not a
+    regression.
