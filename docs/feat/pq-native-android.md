@@ -900,3 +900,33 @@ Mutation: the fixture's encaps-row `ss` check was disabled → `fixed-kem.test.t
 Privacy scan of the diff: clean.
 
 *— claude-opus-5-5, 2026-12-06* (same model family as the orchestrator; a fresh context)
+
+### Round 3 (resumed)
+
+**Verdict: REQUEST-CHANGES.** HEAD is still `12e741b0`, the Round 3 doc commit. No code has changed since Round 3, so both of its findings are still open. This round settles what the push-ask fix should be.
+
+1. **HIGH (still open) — `bun run test` is red: 25064 pass · 16 skip · 1 fail** (`apps/mobile/test/e2e-push-ask-flows.test.ts:51`, `missing = ["android-pq.yaml"]`).
+   - **What actually happens: under Maestro, the Android app shows no notification prompt after pairing.**
+     - The merged release manifest declares `POST_NOTIFICATIONS`.
+     - Maestro's `launchApp` grants every manifest runtime permission on Android: `maestro.log` shows `setPermissionInternal` at launch.
+     - `dumpsys package` on the emulator after the run: `POST_NOTIFICATIONS: granted=true`.
+     - So the permission is never `undetermined`, `shouldAskNotificationPermission` (`push-registration.ts:255`) is false, and the app's explainer never opens.
+     - In the last run, both optional taps (`android-pq.yaml:44-49`) logged `WARNED`, meaning skipped.
+   - **Fix:**
+     - (a) Exempt `android-pq.yaml` in the guard, next to `DECLINES`, with this reason: "Maestro's Android `launchApp` grants `POST_NOTIFICATIONS`, so the explainer is never shown".
+     - (b) Replace the two `optional: true` taps with `- assertNotVisible: "Get notified when a computer needs you"`. As written, they pass whether or not a prompt appears, so a change in behaviour would go unnoticed. The guard's own `_push-allow` test rejects that pattern.
+     - Do not add `_push-allow`: it would wait 30 s for an alert that never comes, and fail.
+     - A real Android 13+ user (permission not pre-granted) does see the explainer. This flow does not cover that path.
+2. **MEDIUM (still open) — `androidKemCheck` can still flake** (`apps/mobile/e2e/run.ts:1421-1428`).
+   - It already polls every 250 ms, but its timeout is the shared `KEM_WAIT_MS = 8000` (`run.ts:1530`).
+   - `relaunch` (`android-device.ts:128`) returns as soon as `monkey` has fired, so a cold emulator start (JS bundle load and the log write) has to fit in 8 s. The executor saw it miss 1 time in 3.
+   - **Fix:** give Android its own, longer timeout (e.g. 30 s), or poll until the relaunch's own launch line appears. Then run `bun run test:android` once on the final tree, as one command, and get `G0-AND PASS`.
+
+Gate (this tree): `bun run lint` clean (3229 files); `bun run typecheck` clean; `bun run test` 25064 pass · 16 skip · 1 fail (finding 1); the push-ask guard file on its own: 2 pass · 1 fail. I did not run `test:android` or the iOS e2e gate, because nothing changed since the last runs. Mutation: none in this round (no new code since Round 3).
+
+Attacks tried:
+- Could an unconditional `_push-allow` work on Android? No: the permission is `granted=true` before the app starts (above).
+- Is the poll still a single read? No, it polls; only the timeout is too short.
+- Privacy scan of the diff's added lines (IPs, user and host names, key or JDK paths): clean.
+
+*— claude-opus-5-5, 2026-12-06* (same model family as the orchestrator; a fresh context)
