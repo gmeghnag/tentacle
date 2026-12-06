@@ -24,7 +24,12 @@ import {
 } from "@tentacle/protocol";
 import type { DuplexChannel } from "./channel.ts";
 import { RpcError } from "./errors.ts";
-import { MAX_INBOUND_JSON_DEPTH, MAX_INBOUND_JSON_VALUES, scanJsonShape } from "./json-shape.ts";
+import {
+  MAX_INBOUND_JSON_DEPTH,
+  MAX_INBOUND_JSON_VALUES,
+  scanFrameEnvelope,
+  scanJsonShape,
+} from "./json-shape.ts";
 
 /** Context handed to an inbound request handler (additive: existing
  *  `(method, params)` handlers are unaffected). */
@@ -289,8 +294,36 @@ export class RpcPeer {
   private receive(data: string): void {
     const max = this.opts.maxFrameBytes;
     if (max !== undefined && data.length > max) {
-      // Don't echo the id (we won't parse the frame): reply with a null-id error.
-      this.sendErrorResponse(null, JsonRpcErrorCode.InvalidRequest, "frame too large");
+      // Never parsed. Read only the top-level id / method key off the text
+      // (docs/fix/oversized-frame-pending.md) so the frame settles what it answers.
+      const env = scanFrameEnvelope(data);
+      const key = env.id !== null ? String(env.id) : undefined;
+      const pending = key !== undefined ? this.pending.get(key) : undefined;
+      if (key !== undefined && pending && !env.hasMethod) {
+        // An oversized RESPONSE: reject the request it answers now, send
+        // nothing back (a response is never answered).
+        this.settlePending(key, pending, () =>
+          pending.reject(
+            new RpcError(
+              JsonRpcErrorCode.InternalError,
+              `response too large for ${pending.method}`,
+            ),
+          ),
+        );
+        this.reportError(
+          new Error(
+            `inbound response of ${data.length} units over the ${max} cap: request ${key} rejected`,
+          ),
+        );
+        return;
+      }
+      // An oversized REQUEST with a readable id is answered under that id;
+      // otherwise the id is unknown: a null-id error.
+      this.sendErrorResponse(
+        env.hasMethod ? env.id : null,
+        JsonRpcErrorCode.InvalidRequest,
+        "frame too large",
+      );
       this.reportError(
         new Error(`inbound frame of ${data.length} units over the ${max} cap: dropped`),
       );
