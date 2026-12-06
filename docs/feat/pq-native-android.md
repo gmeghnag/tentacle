@@ -945,3 +945,17 @@ Attacks tried:
 - Privacy scan of the diff's added lines (IPs, user and host names, key or JDK paths): clean.
 
 *— claude-opus-5-5, 2026-12-06* (same model family as the orchestrator; a fresh context)
+
+### Orchestrator decision — serialized app-log appends (2026-12-06 23:55)
+
+*— orchestrator (claude-opus-5-5), owner-delegated detail*
+
+**APPROVED** in scope: the executor's hypothesis (Fix round 1, resumed) that `createAppLogFile.append`
+(`app-log-fs.ts`) is an unserialized read-modify-write, so overlapping drains in `App.tsx` lose lines,
+is a production bug on BOTH platforms, not only a test flake. Fix it here: serialize appends through one
+promise chain (order kept, a failed append does not wedge the chain, no line dropped). Red first: a unit
+test with overlapping appends that LOSES a line on the current code, green after. Then `bun run
+test:android` **5 times in a row as one command each** — all `G0-AND PASS` — plus `bun run check`.
+If the 5 runs still show the missing-selection-line flake, STOP and report the evidence (do not widen
+timeouts further). Changelog: add one clause to the existing fragment only if user-visible (a log that
+lost lines is — say «app logs no longer drop lines»).
