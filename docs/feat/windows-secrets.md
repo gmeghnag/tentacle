@@ -476,3 +476,18 @@ Mutation (all reverted, `git status` clean): dropping the migration read-back (`
 Attacks tried: (a) secret-file tmps (`*.seal`) picked up by the dir listers. Holds: push/live accept only `<id>.json`, the status row only `.json`/`.key`. (b) Envelope on non-win32 / unknown version. Refused, untouched; holds. (c) Owner details in repo files. None found. (d) Junk base64 decoding. Strict re-encode check; holds. (e) An ACE granting WRITE_DAC/WRITE_OWNER (not in `BROAD_RIGHTS`, `private-path.ts:24`) to Everyone is judged private. Plan-consistent, but a gap; low.
 
 Executor: implemented D1–D7 faithfully on macOS with good fakes and red/green tests. It skipped the native tests and two D5 obligations without recording that drift under Execution.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-06*
+
+**Verdict: APPROVE.** I re-checked all four round-1 findings by mutating the code; each mutation was reverted and `git status` was clean afterwards.
+
+1. Native tests: `win-dpapi.test.ts` and `win-acl.test.ts` exist (`skipIf(!win32)`) and their assertions are meaningful. On macOS they skip. **I could not run them on the Windows test PC**, so the 6/6 native pass in "Fix round 1" is the executor's word, not mine. The W6 `tool-output` red/green on Windows is still PARTIAL; it is for the orchestrator's native run.
+2. D5 notices: with `reportSecretNotice(write.notice)` removed from `device-store` `writeSecretTmp`, `windows-secrets-notices` fails 1/6. Fixed.
+3. Replacer read-back: with the `replaceIdentity` compare forced off, `windows-secrets-replace` fails 2/2. With `holdsRecord` forced true, `windows-secrets-push-race` fails 2/2. Fixed. As the doc says, a migrator that renames after the read-back is still not caught (narrow window, no lock).
+4. Literal `apiKey`: breaking the `main.ts` argument fails the source pin in `literal-api-key.test.ts`. Fixed.
+
+Regressions: the 10 round-2 test files give 102 pass, 7 skip (the native ones), 0 fail. `packages/daemon/test` plus `serve`/`status-cmd` give 2321 pass, 1 skip, 0 fail. `bun run lint` and `bun run typecheck` are clean. No owner details in the diff.
+
+Low (not blocking): the notice sink in `secret-file.ts` is one global per process. If two `startDaemon`s run in one process (tests), one daemon's `stop` clears the other's sink.
