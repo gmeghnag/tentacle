@@ -349,6 +349,72 @@ Round-trip `true`, both refusals return 0 without a crash (`err=13` =
 `ERROR_INVALID_DATA`), empty input protects. **The load-bearing assumption
 holds: Execution may start** (no fallback to PowerShell `ProtectedData`).
 
+### Slices 1–5 — as built (macOS, fakes)
+
+*— claude-sonnet-5-5, 2026-12-06*
+
+Load-bearing assumption: Step 0's probe (above) was accepted as proof; I did
+**not** re-run it, because every `ssh`/`scp`/`git bundle` beyond a one-line
+`echo` needed an approval I could not get (see "Not done").
+
+Built, in dependency order (narrow test files all green; counts in the report):
+
+1. **exec** — `secret-seal.ts` (D2 seal/open, D4 `migrateToSealed`, injected
+   `MigrateFs`), `secret-file.ts` (node:fs side: `readSecretFile`,
+   `sealForWrite`, `verifyWritten`), `win-dpapi.ts` (D7, lazy FFI),
+   `private-path.ts` (D6 pure verdict **and the ACL/SID parser**), `win-acl.ts`
+   (D6 FFI), exports in `index.ts`.
+2. **tool-output** — `privateTmpParent` takes the ACL verdict on win32
+   (`tool-output.ts`); `ResolveRootOptions` gains `platform` /
+   `isPrivateOnWindows` seams; on win32 the uid is `undefined` (as on a real host).
+3. **connect keys** — `fileKeyStore(configDir, secrets)` seals/opens/migrates;
+   `KeyStore.put` takes an optional `notice`, `storeKey` passes it (the D5 line);
+   `defaultKeyStores(…, secrets?)`.
+4. **relay** (`relay-secret.ts`, + `serve.ts` emits the notice), **apps key**,
+   **push**, **live**, **identity + pq seed** (`device-store.ts`: only the two
+   identity files take `secrets`; the registry and the other `readJson` /
+   `writeAtomic` callers are untouched).
+5. **status row** — `secrets-status.ts` (pure `secretsRow`, `secretsFacts`),
+   registered in `main.ts`. D1 pin: `packages/exec/test/secret-inventory.test.ts`.
+   Changelog fragment `changelog.d/windows-secrets.security.md`.
+
+**Drift from Implementation (and why):**
+- D6: no `GetAce` / `ConvertSidToStringSidW`. `win-acl.ts` copies the ACL
+  bytes (header size) and the **pure** `parseAcl` / `sidToString` parse them, so
+  the whole verdict is tested on macOS from byte fixtures.
+- D5 notice: connect keys and the relay emit the one-line notice (`[attach] …`,
+  `onNotice`); apps key, push, live and identity fall back to plain **silently
+  at the call site** — `tentacle status` (`secrets` row) is their only report
+  (those modules have no notice channel; adding one is a larger change).
+- D5 `literal apiKey` fact exists in `secretsFacts` but is **not wired** from
+  config (the resolved `config.apiKey` may come from env, a false claim).
+- The relay's `serve.ts` is the only caller change outside the listed files.
+- Existing tests that read the raw file now pass a non-win32 `SecretDeps`
+  (`PLAIN_HOST`) so they pin the POSIX bytes and keep passing on a Windows host.
+
+**Red/green honesty:** the new tests were written with/after the code, not run
+red against the old code, except the Context Repro (plaintext key on win32, old
+code). Non-vacuity is shown by mutation instead:
+
+| Mutation (reverted after) | Result |
+|---|---|
+| `migrateToSealed`: drop the tmp read-back | 3 tests fail (order, mismatch, unprotect-throws) |
+| `tool-output.ts`: win32 branch `return windows(dir)` → `return true` | "ACL granting a broad group refuses the dir" fails |
+| `live-store.ts` `writeAtomic`: write `text` instead of the envelope | "live: sealed on write …" fails |
+
+Not mutated (declare, do not hide): the daemon identity/push/apps wiring beyond
+live-store (same pattern, each has a sealed-on-disk assertion).
+
+**Not done (blocked, needs a human):** the native Windows step — clone from a
+`git bundle` on the Windows test PC, the real-DPAPI / real-ACL tests
+(`win-dpapi.test.ts`, `win-acl.test.ts` with `skipIf(!win32)`), and the 3 W6
+native fails green. `git bundle create` (any form) and `python3` were refused
+by the permission layer; `ssh … echo ok` worked. The native test files are
+therefore **not written yet**. Existing tests that read raw secret files
+(`push-store`, `live-store`, `device-store` suites) are not yet audited on a
+Windows host: a plain-file read there now migrates the file, so a test asserting
+"bytes unchanged after read" would fail natively.
+
 ## Review
 
 *(empty)*

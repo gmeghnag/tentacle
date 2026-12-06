@@ -8,3 +8,8 @@ export * from "./host-execution.ts";
 export * from "./background.ts";
 export * from "./process-group.ts";
 export * from "./shell.ts";
+export * from "./secret-seal.ts";
+export * from "./secret-file.ts";
+export * from "./private-path.ts";
+export * from "./win-dpapi.ts";
+export * from "./win-acl.ts";

@@ -27,8 +27,15 @@
  * (`SEEN_DIR`, `PAIRING_DIR`), so `removeDevices` can use it without importing
  * this module — the dependency runs one way only (this → `device-store`).
  */
-import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import {
+  type SecretDeps,
+  defaultSecretDeps,
+  readSecretFile,
+  sealForWrite,
+  verifyWritten,
+} from "@tentacle/exec";
 import {
   DevicePushRegisterParamsSchema,
   PUSH_PSK_BYTES,
@@ -109,10 +116,15 @@ function ensureDir(dir: string): void {
 }
 
 /** Sibling temp file, then `rename` (atomic replace): a reader never sees half a record. */
-function writeAtomic(path: string, content: string): void {
+function writeAtomic(path: string, text: string, secrets: SecretDeps): void {
   const tmp = `${path}.${process.pid}.${Date.now().toString(36)}.tmp`;
   try {
-    writeFileSync(tmp, content, { mode: 0o600 });
+    // Sealed by DPAPI on Windows (docs/feat/windows-secrets.md), verified before it replaces.
+    const write = sealForWrite(path, text, secrets);
+    writeFileSync(tmp, write.content, { mode: 0o600 });
+    if (!verifyWritten(tmp, text, write, secrets)) {
+      throw new Error("the record did not read back identical");
+    }
     renameSync(tmp, path);
   } catch (error) {
     rmSync(tmp, { force: true });
@@ -184,20 +196,24 @@ export function pushRecipientOf(
  * file this build cannot read — the first is ordinary, the second is one audit
  * line and no push.
  */
-export function readPushRegistration(configDir: string, deviceId: string): PushRegistrationResult {
+export function readPushRegistration(
+  configDir: string,
+  deviceId: string,
+  secrets: SecretDeps = defaultSecretDeps(),
+): PushRegistrationResult {
   if (!ID_RE.test(deviceId)) {
     return { ok: false, path: pushPathOf(configDir, deviceId), reason: "not a device id" };
   }
   const path = pushPathOf(configDir, deviceId);
-  let text: string;
-  try {
-    text = readFileSync(path, "utf8");
-  } catch (error) {
-    if ((error as { code?: unknown }).code === "ENOENT") {
-      return { ok: false, path, reason: "not registered", missing: true };
-    }
-    return { ok: false, path, reason: `unreadable: ${(error as Error).message}` };
+  // A sealed record DPAPI cannot open is `unreadable` (skipped, never rewritten).
+  const read = readSecretFile(path, secrets);
+  if (read.kind === "missing") {
+    return { ok: false, path, reason: "not registered", missing: true };
   }
+  if (read.kind === "unreadable") {
+    return { ok: false, path, reason: `unreadable: ${read.why}` };
+  }
+  const text = read.text;
   let value: unknown;
   try {
     value = JSON.parse(text);
@@ -218,7 +234,10 @@ export function readPushRegistration(configDir: string, deviceId: string): PushR
  * PUSH time (it is a handful of small files, and a push is rare): the authority
  * snapshot decides WHO may be pushed to, this decides WHERE.
  */
-export function readPushRegistrations(configDir: string): {
+export function readPushRegistrations(
+  configDir: string,
+  secrets: SecretDeps = defaultSecretDeps(),
+): {
   readonly registrations: ReadonlyMap<string, PushRegistration>;
   readonly skipped: readonly PushSkip[];
 } {
@@ -238,7 +257,7 @@ export function readPushRegistrations(configDir: string): {
       // A temp file mid-write, or something a human dropped in: not a record.
       continue;
     }
-    const read = readPushRegistration(configDir, deviceId);
+    const read = readPushRegistration(configDir, deviceId, secrets);
     if (read.ok) {
       registrations.set(deviceId, read.registration);
       continue;
@@ -267,6 +286,7 @@ export function writePushRegistration(
     readonly psk: string;
     readonly registeredAt: number;
   },
+  secrets: SecretDeps = defaultSecretDeps(),
 ): PushStoreResult {
   if (!ID_RE.test(input.deviceId)) {
     return { ok: false, path: pushPathOf(configDir, input.deviceId), reason: "not a device id" };
@@ -295,7 +315,7 @@ export function writePushRegistration(
   };
   try {
     ensureDir(pushDir(configDir));
-    writeAtomic(path, JSON.stringify(record));
+    writeAtomic(path, JSON.stringify(record), secrets);
     return { ok: true, path };
   } catch (error) {
     return { ok: false, path, reason: `cannot write: ${(error as Error).message}` };
@@ -318,11 +338,12 @@ export function deletePushRegistration(
   configDir: string,
   deviceId: string,
   expectedToken: string,
+  secrets: SecretDeps = defaultSecretDeps(),
 ): PushDeleteOutcome {
   if (!ID_RE.test(deviceId)) {
     return "absent";
   }
-  const read = readPushRegistration(configDir, deviceId);
+  const read = readPushRegistration(configDir, deviceId, secrets);
   if (!read.ok) {
     return read.missing === true ? "absent" : "unreadable";
   }

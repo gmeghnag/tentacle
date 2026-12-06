@@ -25,8 +25,15 @@
  * anyway (Design 3), so persisting them would buy nothing and put a per-activity
  * credential on disk for no reason.
  */
-import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import {
+  type SecretDeps,
+  defaultSecretDeps,
+  readSecretFile,
+  sealForWrite,
+  verifyWritten,
+} from "@tentacle/exec";
 import {
   type LiveActivityStatus,
   type PushEnvironment,
@@ -98,10 +105,15 @@ function ensureDir(dir: string): void {
 }
 
 /** Sibling temp file, then `rename` (atomic replace): a reader never sees half a record. */
-function writeAtomic(path: string, content: string): void {
+function writeAtomic(path: string, text: string, secrets: SecretDeps): void {
   const tmp = `${path}.${process.pid}.${Date.now().toString(36)}.tmp`;
   try {
-    writeFileSync(tmp, content, { mode: 0o600 });
+    // Sealed by DPAPI on Windows (docs/feat/windows-secrets.md), verified before it replaces.
+    const write = sealForWrite(path, text, secrets);
+    writeFileSync(tmp, write.content, { mode: 0o600 });
+    if (!verifyWritten(tmp, text, write, secrets)) {
+      throw new Error("the record did not read back identical");
+    }
     renameSync(tmp, path);
   } catch (error) {
     rmSync(tmp, { force: true });
@@ -146,20 +158,24 @@ function parseRegistration(deviceId: string, value: unknown): LiveRegistration |
  * ever registered) from a file this build cannot read — the first is ordinary,
  * the second is one audit line and no activity.
  */
-export function readLiveRegistration(configDir: string, deviceId: string): LiveRegistrationResult {
+export function readLiveRegistration(
+  configDir: string,
+  deviceId: string,
+  secrets: SecretDeps = defaultSecretDeps(),
+): LiveRegistrationResult {
   if (!ID_RE.test(deviceId)) {
     return { ok: false, path: livePathOf(configDir, deviceId), reason: "not a device id" };
   }
   const path = livePathOf(configDir, deviceId);
-  let text: string;
-  try {
-    text = readFileSync(path, "utf8");
-  } catch (error) {
-    if ((error as { code?: unknown }).code === "ENOENT") {
-      return { ok: false, path, reason: "not registered", missing: true };
-    }
-    return { ok: false, path, reason: `unreadable: ${(error as Error).message}` };
+  // A sealed record DPAPI cannot open is `unreadable` (skipped, never rewritten).
+  const read = readSecretFile(path, secrets);
+  if (read.kind === "missing") {
+    return { ok: false, path, reason: "not registered", missing: true };
   }
+  if (read.kind === "unreadable") {
+    return { ok: false, path, reason: `unreadable: ${read.why}` };
+  }
+  const text = read.text;
   let value: unknown;
   try {
     value = JSON.parse(text);
@@ -180,7 +196,10 @@ export function readLiveRegistration(configDir: string, deviceId: string): LiveR
  * START time (a handful of small files, and a start is rare): the authority
  * snapshot decides WHO a device is, this decides WHERE to start an activity.
  */
-export function readLiveRegistrations(configDir: string): {
+export function readLiveRegistrations(
+  configDir: string,
+  secrets: SecretDeps = defaultSecretDeps(),
+): {
   readonly registrations: ReadonlyMap<string, LiveRegistration>;
   readonly skipped: readonly LiveSkip[];
 } {
@@ -200,7 +219,7 @@ export function readLiveRegistrations(configDir: string): {
       // A temp file mid-write, or something a human dropped in: not a record.
       continue;
     }
-    const read = readLiveRegistration(configDir, deviceId);
+    const read = readLiveRegistration(configDir, deviceId, secrets);
     if (read.ok) {
       registrations.set(deviceId, read.registration);
       continue;
@@ -228,6 +247,7 @@ export function writeLiveRegistration(
     readonly registeredAt: number;
     readonly enabled?: boolean;
   },
+  secrets: SecretDeps = defaultSecretDeps(),
 ): LiveStoreResult {
   if (!ID_RE.test(input.deviceId)) {
     return { ok: false, path: livePathOf(configDir, input.deviceId), reason: "not a device id" };
@@ -250,7 +270,7 @@ export function writeLiveRegistration(
   };
   try {
     ensureDir(liveDir(configDir));
-    writeAtomic(path, JSON.stringify(record));
+    writeAtomic(path, JSON.stringify(record), secrets);
     return { ok: true, path };
   } catch (error) {
     return { ok: false, path, reason: `cannot write: ${(error as Error).message}` };
@@ -273,11 +293,12 @@ export function deleteLiveRegistration(
   configDir: string,
   deviceId: string,
   expectedToken: string,
+  secrets: SecretDeps = defaultSecretDeps(),
 ): LiveDeleteOutcome {
   if (!ID_RE.test(deviceId)) {
     return "absent";
   }
-  const read = readLiveRegistration(configDir, deviceId);
+  const read = readLiveRegistration(configDir, deviceId, secrets);
   if (!read.ok) {
     return read.missing === true ? "absent" : "unreadable";
   }

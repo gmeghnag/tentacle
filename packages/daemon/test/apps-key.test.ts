@@ -19,6 +19,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { type Dpapi, DpapiError, type SecretDeps } from "@tentacle/exec";
 import {
   APPS_PQ_CONTEXT,
   APPS_SIGNATURE_BYTES,
@@ -28,7 +29,28 @@ import {
 } from "@tentacle/protocol";
 import { bunPq } from "@tentacle/transport/pq-bun";
 import { expectPosixMode, posixOnly } from "../../../scripts/test/support/posix-only.ts";
-import { loadOrCreateAppsKey, readAppsKey } from "../src/apps-key.ts";
+import {
+  loadOrCreateAppsKey as loadOrCreateAppsKeyWith,
+  readAppsKey as readAppsKeyWith,
+} from "../src/apps-key.ts";
+
+const xor: Dpapi = {
+  protect: (b) => b.map((x) => x ^ 0x5a),
+  unprotect: (b) => b.map((x) => x ^ 0x5a),
+};
+const down: Dpapi = {
+  protect: () => {
+    throw new DpapiError("protect", 5);
+  },
+  unprotect: () => {
+    throw new DpapiError("unprotect", 13);
+  },
+};
+const PLAIN_HOST: SecretDeps = { platform: "linux", dpapi: xor };
+const WIN_HOST: SecretDeps = { platform: "win32", dpapi: xor };
+/** The plain-host entry points: these tests pin the bytes of the non-Windows file. */
+const readAppsKey = (dir: string) => readAppsKeyWith(dir, PLAIN_HOST);
+const loadOrCreateAppsKey = (dir: string) => loadOrCreateAppsKeyWith(dir, PLAIN_HOST);
 
 const dirs: string[] = [];
 const fresh = (): string => {
@@ -169,4 +191,50 @@ describe("the publisher key", () => {
       expect(readFileSync(path, "utf8")).toBe(text);
     });
   }
+});
+
+describe("publisher-v2.json on win32 (docs/feat/windows-secrets.md)", () => {
+  test("created sealed: no private key text on disk; reads back and signs as the same key", async () => {
+    const dir = fresh();
+    const made = await loadOrCreateAppsKeyWith(dir, WIN_HOST);
+    expect(made.ok).toBe(true);
+    const onDisk = readFileSync(join(dir, "apps", V2), "utf8");
+    expect(onDisk.startsWith("tentacle-dpapi:1:")).toBe(true);
+    expect(onDisk).not.toContain('"d"');
+    const again = await readAppsKeyWith(dir, WIN_HOST);
+    expect(again.ok && made.ok && again.key.ownerKey).toBe(made.ok ? made.key.ownerKey : "");
+  });
+
+  test("a legacy plain v2 file is sealed on read; the key is the same", async () => {
+    const dir = fresh();
+    const plain = await loadOrCreateAppsKeyWith(dir, PLAIN_HOST);
+    const path = join(dir, "apps", V2);
+    const before = readFileSync(path, "utf8");
+    const read = await readAppsKeyWith(dir, WIN_HOST);
+    expect(read.ok && plain.ok && read.key.ownerKey).toBe(plain.ok ? plain.key.ownerKey : "");
+    expect(readFileSync(path, "utf8")).not.toBe(before);
+    expect(readFileSync(path, "utf8").startsWith("tentacle-dpapi:1:")).toBe(true);
+  });
+
+  test("a sealed file DPAPI cannot open is unusable (never missing), byte-for-byte untouched", async () => {
+    const dir = fresh();
+    await loadOrCreateAppsKeyWith(dir, WIN_HOST);
+    const path = join(dir, "apps", V2);
+    const before = readFileSync(path, "utf8");
+    const broken: SecretDeps = { platform: "win32", dpapi: down };
+    for (const load of [readAppsKeyWith, loadOrCreateAppsKeyWith]) {
+      const r = await load(dir, broken);
+      expect(r.ok).toBe(false);
+      expect(!r.ok && r.missing).toBeUndefined();
+      expect(!r.ok && r.reason).toContain("not replaced");
+    }
+    expect(readFileSync(path, "utf8")).toBe(before);
+  });
+
+  test("DPAPI down at create: a plain file, still a working key", async () => {
+    const dir = fresh();
+    const made = await loadOrCreateAppsKeyWith(dir, { platform: "win32", dpapi: down });
+    expect(made.ok).toBe(true);
+    expect(readFileSync(join(dir, "apps", V2), "utf8")).toContain('"d"');
+  });
 });

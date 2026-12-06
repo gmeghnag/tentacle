@@ -23,13 +23,14 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { type Dpapi, DpapiError, type SecretDeps } from "@tentacle/exec";
 import { RELAY_SECRET_BYTES, decodeBase64Url, encodeBase64Url } from "@tentacle/protocol";
 import { relayIdOf } from "@tentacle/transport/relay-id";
 import { expectPosixMode } from "../../../scripts/test/support/posix-only.ts";
 import {
   RELAY_SECRET_FILE,
   RELAY_SECRET_MODE,
-  readRelaySecret,
+  readRelaySecret as readRelaySecretWith,
   relaySecretPath,
 } from "../src/relay-secret.ts";
 
@@ -37,6 +38,29 @@ const dirs: string[] = [];
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
+
+const xor: Dpapi = {
+  protect: (b) => b.map((x) => x ^ 0x5a),
+  unprotect: (b) => b.map((x) => x ^ 0x5a),
+};
+const down: Dpapi = {
+  protect: () => {
+    throw new DpapiError("protect", 5);
+  },
+  unprotect: () => {
+    throw new DpapiError("unprotect", 13);
+  },
+};
+const PLAIN_HOST: SecretDeps = { platform: "linux", dpapi: xor };
+const WIN_HOST: SecretDeps = { platform: "win32", dpapi: xor };
+
+/** The plain-host reader: these tests pin the bytes of the non-Windows file. */
+function readRelaySecret(
+  storeDir: string,
+  options: Parameters<typeof readRelaySecretWith>[1] = {},
+): ReturnType<typeof readRelaySecretWith> {
+  return readRelaySecretWith(storeDir, { secrets: PLAIN_HOST, ...options });
+}
 
 function store(): string {
   const dir = mkdtempSync(join(tmpdir(), "relay-secret-"));
@@ -193,5 +217,60 @@ describe("relay.json: a bad file is refused, never repaired", () => {
     if (!read.ok) return;
     const text = JSON.parse(readFileSync(read.path, "utf8")).secret as string;
     expect(decodeBase64Url(text)?.length).toBe(RELAY_SECRET_BYTES);
+  });
+});
+
+describe("relay.json on win32 (docs/feat/windows-secrets.md)", () => {
+  const FIXED = (n: number): Uint8Array => new Uint8Array(n).fill(7);
+
+  test("created sealed: the secret is not on disk as text, and it reads back as the same id", () => {
+    const dir = store();
+    const made = readRelaySecretWith(dir, { secrets: WIN_HOST, random: FIXED });
+    expect(made.ok && made.created).toBe(true);
+    const onDisk = readFileSync(relaySecretPath(dir), "utf8");
+    expect(onDisk.startsWith("tentacle-dpapi:1:")).toBe(true);
+    expect(onDisk).not.toContain(encodeBase64Url(FIXED(RELAY_SECRET_BYTES)));
+    const again = readRelaySecretWith(dir, { secrets: WIN_HOST });
+    expect(again.ok && again.created).toBe(false);
+    expect(again.ok && again.secret).toEqual(FIXED(RELAY_SECRET_BYTES));
+  });
+
+  test("a legacy plain relay.json is sealed on read, same secret", () => {
+    const dir = store();
+    writeFileSync(relaySecretPath(dir), body(FIXED(RELAY_SECRET_BYTES)));
+    const read = readRelaySecretWith(dir, { secrets: WIN_HOST });
+    expect(read.ok && read.secret).toEqual(FIXED(RELAY_SECRET_BYTES));
+    expect(readFileSync(relaySecretPath(dir), "utf8").startsWith("tentacle-dpapi:1:")).toBe(true);
+  });
+
+  test("DPAPI failing at create: plain file + a notice, still usable", () => {
+    const dir = store();
+    const read = readRelaySecretWith(dir, {
+      secrets: { platform: "win32", dpapi: down },
+      random: FIXED,
+    });
+    expect(read.ok && read.notice).toContain("DPAPI unavailable");
+    expect(readFileSync(relaySecretPath(dir), "utf8")).toContain(
+      encodeBase64Url(FIXED(RELAY_SECRET_BYTES)),
+    );
+  });
+
+  test("a sealed file DPAPI cannot open is unreadable, untouched, and no new id is minted", () => {
+    const dir = store();
+    readRelaySecretWith(dir, { secrets: WIN_HOST, random: FIXED });
+    const before = readFileSync(relaySecretPath(dir), "utf8");
+    const read = readRelaySecretWith(dir, { secrets: { platform: "win32", dpapi: down } });
+    expect(read.ok ? "ok" : read.reason).toBe("unreadable");
+    expect(!read.ok && read.detail).toContain("not replaced");
+    expect(readFileSync(relaySecretPath(dir), "utf8")).toBe(before);
+  });
+
+  test("a sealed file read on a non-Windows host is refused, untouched", () => {
+    const dir = store();
+    readRelaySecretWith(dir, { secrets: WIN_HOST, random: FIXED });
+    const before = readFileSync(relaySecretPath(dir), "utf8");
+    const read = readRelaySecretWith(dir, { secrets: PLAIN_HOST });
+    expect(read.ok ? "ok" : read.reason).toBe("unreadable");
+    expect(readFileSync(relaySecretPath(dir), "utf8")).toBe(before);
   });
 });

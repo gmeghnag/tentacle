@@ -22,8 +22,15 @@
  *
  * File I/O in one place, so `serve.ts` only decides what a refusal MEANS.
  */
-import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, writeSync } from "node:fs";
+import { closeSync, fsyncSync, mkdirSync, openSync, unlinkSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
+import {
+  type SecretDeps,
+  defaultSecretDeps,
+  readSecretFile,
+  sealForWrite,
+  verifyWritten,
+} from "@tentacle/exec";
 import { RELAY_SECRET_BYTES, decodeBase64Url, encodeBase64Url } from "@tentacle/protocol";
 
 /** The file's name inside the daemon's store directory. */
@@ -57,6 +64,8 @@ export type RelaySecretResult =
       readonly path: string;
       /** `true` when this call created the file (a fresh id). */
       readonly created: boolean;
+      /** One line when Windows sealing failed and the file is plain (docs/feat/windows-secrets.md D5). */
+      readonly notice?: string;
     }
   | {
       readonly ok: false;
@@ -74,10 +83,15 @@ export type RelaySecretResult =
  */
 export function readRelaySecret(
   storeDir: string,
-  options: { readonly random?: (bytes: number) => Uint8Array } = {},
+  options: {
+    readonly random?: (bytes: number) => Uint8Array;
+    /** DPAPI seam (docs/feat/windows-secrets.md); default: this host's. */
+    readonly secrets?: SecretDeps;
+  } = {},
 ): RelaySecretResult {
   const path = relaySecretPath(storeDir);
-  const read = tryRead(path);
+  const secrets = options.secrets ?? defaultSecretDeps();
+  const read = tryRead(path, secrets);
   if (read.kind === "unreadable") {
     return {
       ok: false,
@@ -87,13 +101,13 @@ export function readRelaySecret(
     };
   }
   return read.kind === "present"
-    ? parseSecret(path, read.text)
-    : createSecret(path, options.random);
+    ? parseSecret(path, read.text, read.notice)
+    : createSecret(path, secrets, options.random);
 }
 
 type ReadAttempt =
   | { readonly kind: "missing" }
-  | { readonly kind: "present"; readonly text: string }
+  | { readonly kind: "present"; readonly text: string; readonly notice?: string }
   | { readonly kind: "unreadable"; readonly why: string };
 
 /**
@@ -101,19 +115,20 @@ type ReadAttempt =
  * Any OTHER failure is `unreadable`, never "missing": a permission problem must
  * not silently mint a new id.
  */
-function tryRead(path: string): ReadAttempt {
-  try {
-    return { kind: "present", text: readFileSync(path, "utf8") };
-  } catch (error) {
-    if ((error as { code?: unknown }).code === "ENOENT") {
-      return { kind: "missing" };
-    }
-    return { kind: "unreadable", why: error instanceof Error ? error.message : String(error) };
+function tryRead(path: string, secrets: SecretDeps): ReadAttempt {
+  // A sealed file DPAPI cannot open is `unreadable` (refused, untouched); a plain
+  // one on Windows is sealed here (docs/feat/windows-secrets.md D4).
+  const read = readSecretFile(path, secrets);
+  if (read.kind === "present") {
+    return read.notice === undefined
+      ? { kind: "present", text: read.text }
+      : { kind: "present", text: read.text, notice: read.notice };
   }
+  return read;
 }
 
 /** The file's contents, validated: an unknown `v` or a bad secret is a REFUSAL, not a repair. */
-function parseSecret(path: string, text: string): RelaySecretResult {
+function parseSecret(path: string, text: string, notice?: string): RelaySecretResult {
   const untouched = (reason: RelaySecretFailure, detail: string): RelaySecretResult => ({
     ok: false,
     path,
@@ -148,7 +163,9 @@ function parseSecret(path: string, text: string): RelaySecretResult {
   if (secret === undefined || secret.length !== RELAY_SECRET_BYTES) {
     return untouched("corrupt", `${path} does not hold a ${RELAY_SECRET_BYTES}-byte secret`);
   }
-  return { ok: true, secret, path, created: false };
+  return notice === undefined
+    ? { ok: true, secret, path, created: false }
+    : { ok: true, secret, path, created: false, notice };
 }
 
 /**
@@ -156,7 +173,11 @@ function parseSecret(path: string, text: string): RelaySecretResult {
  * store lock already prevents) cannot each mint a different id, and the secret is
  * never world-readable even for an instant.
  */
-function createSecret(path: string, random?: (bytes: number) => Uint8Array): RelaySecretResult {
+function createSecret(
+  path: string,
+  secrets: SecretDeps,
+  random?: (bytes: number) => Uint8Array,
+): RelaySecretResult {
   try {
     mkdirSync(dirname(path), { recursive: true });
   } catch {
@@ -168,7 +189,9 @@ function createSecret(path: string, random?: (bytes: number) => Uint8Array): Rel
   if (secret.length !== RELAY_SECRET_BYTES) {
     throw new Error(`relay secret: expected ${RELAY_SECRET_BYTES} bytes, got ${secret.length}`);
   }
-  const body = `${JSON.stringify({ v: RELAY_SECRET_VERSION, secret: encodeBase64Url(secret) }, null, 2)}\n`;
+  const text = `${JSON.stringify({ v: RELAY_SECRET_VERSION, secret: encodeBase64Url(secret) }, null, 2)}\n`;
+  const write = sealForWrite(path, text, secrets);
+  const body = write.content;
   let fd: number;
   try {
     fd = openSync(path, "wx", RELAY_SECRET_MODE);
@@ -176,9 +199,9 @@ function createSecret(path: string, random?: (bytes: number) => Uint8Array): Rel
     if ((error as { code?: unknown }).code === "EEXIST") {
       // Created between the read and this open: the other writer's secret wins
       // (one id per store, whichever won the race), so re-read instead of ours.
-      const raced = tryRead(path);
+      const raced = tryRead(path, secrets);
       if (raced.kind === "present") {
-        return parseSecret(path, raced.text);
+        return parseSecret(path, raced.text, raced.notice);
       }
     }
     return {
@@ -203,5 +226,20 @@ function createSecret(path: string, random?: (bytes: number) => Uint8Array): Rel
     };
   }
   closeSync(fd);
-  return { ok: true, secret, path, created: true };
+  if (!verifyWritten(path, text, write, secrets)) {
+    try {
+      unlinkSync(path);
+    } catch {
+      // already gone
+    }
+    return {
+      ok: false,
+      path,
+      reason: "write-failed",
+      detail: `cannot create ${path}: it did not read back identical`,
+    };
+  }
+  return write.notice === undefined
+    ? { ok: true, secret, path, created: true }
+    : { ok: true, secret, path, created: true, notice: write.notice };
 }

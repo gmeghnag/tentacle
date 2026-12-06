@@ -13,8 +13,15 @@
  * `/usr/bin/security`, so same-user malware reads it as it reads a `0600` file.
  * The key is encrypted at rest and stays out of backups of `<configDir>`.
  */
-import { readFileSync, unlinkSync } from "node:fs";
+import { unlinkSync } from "node:fs";
 import { join } from "node:path";
+import {
+  type SecretDeps,
+  defaultSecretDeps,
+  readSecretFile,
+  sealForWrite,
+  verifyWritten,
+} from "@tentacle/exec";
 import { PAIRING_KEY_BYTES, decodeBase64Url, encodeBase64Url } from "@tentacle/protocol";
 import { MLDSA_SEED_BYTES } from "@tentacle/transport/pq-native";
 import {
@@ -86,7 +93,8 @@ export const spawnRun: CommandRun = async (cmd, args, stdin) => {
 };
 
 export interface KeyStore {
-  put(id: string, key: Uint8Array): Promise<void>;
+  /** `notice` receives a one-line warning (the file store's plain fallback on Windows). */
+  put(id: string, key: Uint8Array, notice?: (line: string) => void): Promise<void>;
   /** `undefined` when there is no readable key under `id`. */
   get(id: string): Promise<Uint8Array | undefined>;
   /** A missing key is fine; a key that could not be removed throws. */
@@ -147,24 +155,43 @@ export function keychainKeyStore(run: CommandRun): KeyStore {
   };
 }
 
-export function fileKeyStore(configDir: string): KeyStore {
+/**
+ * The file store. On win32 the file holds a DPAPI envelope (the key never
+ * touches the disk as plaintext, docs/feat/windows-secrets.md D3) and a legacy
+ * plain file is sealed on `get`; `secrets` is injectable so tests run every
+ * branch off Windows. A sealed file that cannot be opened is "no key" (the
+ * record's load error follows) and is never replaced.
+ */
+export function fileKeyStore(
+  configDir: string,
+  secrets: SecretDeps = defaultSecretDeps(),
+): KeyStore {
   const path = (id: string): string => {
     checkId(id);
     return join(configDir, CONNECT_DIR, "keys", `${id}.key`);
   };
   return {
-    put: async (id, key) => {
+    put: async (id, key, notice) => {
       const file = path(id);
       privateDir(configDir, "keys");
-      createPrivateFile(file, `${encodeBase64Url(key)}\n`);
+      const text = `${encodeBase64Url(key)}\n`;
+      const write = sealForWrite(file, text, secrets);
+      createPrivateFile(file, write.content);
+      if (!verifyWritten(file, text, write, secrets)) {
+        try {
+          unlinkSync(file);
+        } catch {
+          // already gone
+        }
+        throw new Error("the key file did not read back identical");
+      }
+      if (write.notice !== undefined) {
+        notice?.(`[attach] ${write.notice}\n`);
+      }
     },
     get: async (id) => {
-      const file = path(id);
-      try {
-        return decodeKey(readFileSync(file, "utf8"));
-      } catch {
-        return undefined;
-      }
+      const read = readSecretFile(path(id), secrets);
+      return read.kind === "present" ? decodeKey(read.text) : undefined;
     },
     remove: async (id) => {
       try {
@@ -182,10 +209,14 @@ export function defaultKeyStores(
   configDir: string,
   platform: string = process.platform,
   run: CommandRun = spawnRun,
+  secrets?: SecretDeps,
 ): KeyStores {
   return {
     ...(platform === "darwin" ? { keychain: keychainKeyStore(run) } : {}),
-    file: fileKeyStore(configDir),
+    file: fileKeyStore(
+      configDir,
+      secrets ?? { ...defaultSecretDeps(), platform: platform as NodeJS.Platform },
+    ),
   };
 }
 
@@ -209,7 +240,7 @@ export async function storeKey(
       );
     }
   }
-  await stores.file.put(id, key);
+  await stores.file.put(id, key, notice);
   return "file";
 }
 

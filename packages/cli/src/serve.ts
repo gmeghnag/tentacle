@@ -1330,6 +1330,9 @@ function listen(
   // give a secret turns the relay OFF with a notice and leaves the file alone
   // (AGENTS §7 on-disk rule) — the daemon itself keeps serving.
   const relayLinkUrl = relaySecret?.ok === true ? relay?.url : undefined;
+  if (relaySecret?.ok === true && relaySecret.notice !== undefined) {
+    options.onNotice?.(relaySecret.notice);
+  }
   if (relaySecret !== undefined && !relaySecret.ok) {
     options.onNotice?.(
       relay !== undefined
