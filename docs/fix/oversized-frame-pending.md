@@ -250,6 +250,14 @@ check` before done.
 - **Mutations** (both reverted, files re-checked clean): (1) peer branch `if (false && key…)` skipping the pending lookup → `an oversized response rejects the request…` FAILED (5003 ms); (2) scanner accepting keys at depth ≤ 2 and commas at any depth → `only depth-1 keys count` FAILED. After revert: `bun test` json-shape + peer: 61 pass, 0 fail; `biome check packages/transport/{src,test}` clean.
 - **Not run** (per owner budget): full suite / whole-repo typecheck / lint — left to the gate script.
 
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-12-06*
+
+- **Review finding 1 (MEDIUM) FIXED**: two tests in `packages/transport/test/peer.test.ts` (before the `$/cancelRequest` block): an oversized REQUEST whose id equals our own pending request is answered under that id and our request stays pending (settles only by its timeout); an oversized RESPONSE for an id no longer pending gets a `null`-id reply.
+- **Mutations** (each reverted, `git status` shows only the test file): (a) dropping `!env.hasMethod` from the pending-match condition → the collision test FAILED; (b) replying with `env.id` regardless of `hasMethod` → the no-longer-pending test FAILED. Restored: peer.test.ts 45 pass, 0 fail; `biome check` on the file clean.
+- Not run (owner budget): full gate.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-06* (fresh context; same model as the planner, other family than the executor)

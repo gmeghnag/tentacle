@@ -457,6 +457,45 @@ describe("RpcPeer", () => {
     peer.close();
   });
 
+  test("an oversized REQUEST whose id collides with our pending request leaves it pending", async () => {
+    const [ca, cb] = createChannelPair();
+    const peer = new RpcPeer(ca, { maxFrameBytes: 300, requestTimeoutMs: 400 });
+    const back: string[] = [];
+    cb.setOnMessage((d) => back.push(d));
+    const pending = peer.request("x/slow").then(
+      () => "resolved",
+      (e: unknown) => (e as Error).message,
+    );
+    await until(() => back.length === 1);
+    const pendingId = JSON.parse(back[0] ?? "{}").id;
+    cb.send(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: pendingId,
+        method: "x/req",
+        params: { b: "b".repeat(500) },
+      }),
+    );
+    await until(() => back.length === 2);
+    expect(JSON.parse(back[1] ?? "{}").id).toBe(pendingId); // answered as a request
+    // our own request is untouched: only its timeout settles it
+    expect(await pending).toBe("request x/slow timed out");
+    peer.close();
+  });
+
+  test("an oversized response for an id no longer pending gets a null-id reply", async () => {
+    const [ca, cb] = createChannelPair();
+    const peer = new RpcPeer(ca, { maxFrameBytes: 300 });
+    const back: string[] = [];
+    cb.setOnMessage((d) => back.push(d));
+    cb.send(JSON.stringify({ jsonrpc: "2.0", id: 5, result: { blob: "a".repeat(500) } }));
+    await until(() => back.length === 1);
+    const f = JSON.parse(back[0] ?? "{}");
+    expect(f.id).toBeNull();
+    expect(f.error.message).toBe("frame too large");
+    peer.close();
+  });
+
   // --- $/cancelRequest + $/progress (generic peer primitives) -------------
 
   test("request({signal}): abort sends $/cancelRequest with the outbound id and rejects locally with the cancelled marker", async () => {
