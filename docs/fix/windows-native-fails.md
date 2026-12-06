@@ -1,0 +1,326 @@
+# fix/windows-native-fails — the native-Windows suite fails, per file, fixed or honestly gated
+
+> **Status:** implementation (APPROVED)
+> **Branch:** `fix/windows-native-fails`
+> Type: fix · Size: L · Blast: load-bearing · Suited: Opus executes S1–S3 (persistence / process liveness / confinement); Sonnet may execute S4–S7; mandatory fresh-context Opus Review
+> **Changelog:** `changelog.d/windows-native-fails.fixed.md` (written by the executor: one bullet — on Windows, unreadable secret records are left untouched, a pasted `C:\…` path becomes an attachment, `package install` keeps directory links, detached runs see their other terminals, built-in skills survive two starts at once, a writable dir is accepted in any case spelling)
+
+## Context
+
+*— claude-opus-5-5, 2026-12-06*
+
+The owner (2026-12-05): «Anche i 22 test che falliscono lavoriamoci per fixare». The 22 were the
+native-Windows fails left after `fix/windows-test-triage-2` (its Review, «the same families», never
+listed per file), counted on the earlier Windows test PC, which is no longer available. Since then
+`feat/windows-secrets` (DPAPI) merged. This task recounts on the current Windows test PC, lists every
+fail per file (the red baseline), gives each a one-sentence root cause, and plans: a real Windows
+product bug → fixed with a red test shown failing first; a truly OS-only row → skipped with its TRUE
+`posixOnly` reason (never to make a number green); an environment row → named as such.
+
+### The baseline (STEP 1) — current Windows test PC, branch at `479514e1` (= `main`)
+
+Full SERIAL suite, `bun test`, no arguments, one detached run (scheduled task), PC idle, full
+`bun install --frozen-lockfile` (mobile included — the first attempt with `--filter '!@tentacle/mobile'`
+was discarded: `apps/mobile` imports fail without it, which is not what the 22 were counted on):
+
+| | earlier PC (triage-2 round 7) | **current PC, this branch** |
+|---|---|---|
+| pass | 24396 | **24965** |
+| skip | 158 | **159** |
+| fail | 22 | **50** |
+| errors («between tests») | 3 | **3** (desktop-link ×2, desktop-actions-e2e ×1 — the same three) |
+| tests / files | 24576 / 1684 | **25174 / 1725** (main grew since 04/12) |
+| wall | 1021.83 s | **1199.67 s** |
+
+**Why 22 → 50 — every family that appears or disappears:**
+- **+19 — NEW: the DPAPI family** (`feat/windows-secrets`, merged after the 22 were counted; files
+  `device-store` 2, `live-store` 3, `push-store` 3, `serve-devices` 4, `serve-relay` 4,
+  `serve-persistence` 2, `pair-offline` 1). Two shapes: 10 rows are a PRODUCT bug (a plain record this
+  build cannot use is sealed on read, so «left byte-for-byte» fails); 9 rows are test-side (the test
+  reads a now-sealed file as JSON, or compares the bytes of a usable plain file the daemon legitimately
+  migrated).
+- **+3 — NEW: `pq-noble-guard`** (test added since 04/12): `Bun.Glob.scanSync` answers `\` on win32.
+- **+2 — NEW: `app-config`, `clock-wiring`**: environment — this clone has `core.symlinks=false`
+  (Git for Windows default), so the repo's git symlinks (mode `120000`, e.g.
+  `apps/mobile/native-tests/PushCoreTests/Sources/ClockCore`) are checked out as plain files. The
+  earlier PC's clone had symlinks on.
+- **+2 — `read-highlight`**: green alone (29/0), red only inside the serial run → a colour-level leak
+  from an earlier file in the shared process (test isolation, not product).
+- **+3 — load rows green alone** on the idle PC: `diagram-wiring` 3/0, `engine-docker` 43/0,
+  `pdf-worker-entry` 4/0 (the same three triage-2 round 5 measured as load flakes).
+- **+1 — `pair`** «late 'y'»: red alone too (33/1); a 50 ms window (timing, see S6).
+- **+1 — `desktop-actions-e2e`** row 1 («helper did not answer» at 1.5 s, green alone): the probe
+  timeout of the test harness under load.
+- **−3 — `tls-trust` 2, `ws-factory` 1 are GREEN here.** Not investigated (green needs no work); the
+  likely reason is the Bun 1.4.5 upgrade-failure normalisation that reads the `error` event's message
+  (`packages/client/src/ws-channel.ts:250-276`), merged with `fix/deps-cve-0512` after the 22 were counted.
+- **W6's 3 tool-output fails are gone — confirmed**: `tool-output`, `tool-output-round2`,
+  `tool-output-wiring` are not in the list.
+- **The other 19 are the old families, unchanged**: `run-state` 3, `engine-keep` 1, `discovery` 1,
+  `packages-cmd` 1, `skills-builtin` 1, `attach-connect` 1, `confinement` 1, `pod-binary-build` 2,
+  `byte-duplex` 1, `heic-convert` 1, `e2e-desktop` 1, `ws-server` 1, `desktop-link` 2,
+  `desktop-actions-e2e` 1 (`not_armed`), `main` 1. Arithmetic: 22 − 3 + 19 + 3 + 2 + 2 + 3 + 1 + 1 = 50.
+
+**The 50 rows** (failure line = the assertion that fired; temp paths shown as `<tmp>`):
+
+| # | file | test | failure line → observed | root cause (one sentence) | class → slice |
+|---|---|---|---|---|---|
+| 1–3 | `packages/cli/test/run-state.test.ts` | H12 presence; D10 presence by session; `laptopProc` reads this process | `:274` presence not swept / `:290` one attacher missing / `:412` `first?.start` undefined | `laptopProc` has no win32 source: it reads `/proc`, else spawns `ps`, so every pid reads «gone» (`run-state.ts:398-404`, `:390-396`) | **product → S2** |
+| 4 | `packages/cli/test/engine-keep.test.ts` | H16 armSharedExitNet, a real child as «the other TUI» | 5 s timeout | same as 1–3: the other TUI's liveness comes from `laptopProc` | **product → S2** |
+| 5 | `packages/cli/test/discovery.test.ts` | F3 reused pid's record deleted, not on the waking poll | `:697` record still exists | likely the same: the sweep proves a stranger by its start time, which win32 cannot read — S2 verifies first | **product (likely) → S2** |
+| 6–15 | `packages/daemon/test/device-store.test.ts` (garbled), `live-store.test.ts` (unknown v; malformed), `push-store.test.ts` ×3, `packages/cli/test/serve-devices.test.ts` (F26 ×2), `serve-relay.test.ts` (unknown v), `pair-offline.test.ts` (unknown v) | «… refused / skipped and left byte-for-byte» | e.g. device-store `:202`: `- "{not json"` / `+ "tentacle-dpapi:1:AQAAANCM…"` | `readSecretFile` migrates EVERY plain win32 file to a sealed one before the store has validated it (`packages/exec/src/secret-file.ts:92-107`), so a garbled or newer-version record is rewritten — the on-disk rule «an unknown one is refused and the files are left untouched» (AGENTS §7) breaks | **product → S1** |
+| 16–24 | `serve-devices.test.ts` ×2 (first start; second start), `serve-relay.test.ts` ×3, `device-store.test.ts` (unknown version — builds the fixture from the raw file), `live-store.test.ts` (own version), `serve-persistence.test.ts` T1, T7 | read the record | `JSON Parse error: Unexpected identifier "tentacle"`; T1/T7 `:861`/`:1093` `- {"v":1,…}` / `+ "tentacle-dpapi:1:…"` | the TEST reads a DPAPI-sealed file as JSON, or byte-compares a usable plain `relay.json` the daemon correctly migrated | **test-side → S1** |
+| 25 | `packages/cli/test/packages-cmd.test.ts` | N2 internal relative symlink survives a path install | `:431` exit 1 (`not a valid package: skills/alias points outside the package`) | `install` stages with `fs.cp({ verbatimSymlinks: true })` (`packages-cmd.ts:197-203`), which re-creates a directory link type-less (a FILE reparse point) on NTFS; its `realpath` is then EPERM and `escapingSymlink` reads that as escaping (`config/src/packages.ts:145-151`) — measured in triage-2 round 5 | **product → S4** |
+| 26 | `packages/config/test/skills-builtin.test.ts` | T4 concurrent discoveries | `:114` diagnostic `EPERM … rename '….SKILL.md.<uuid>.tmp' -> '…SKILL.md'` | two writers of the same content-addressed file: NTFS refuses a rename onto a file the other process holds open, and `writeIfDifferent` treats it as fatal (`config/src/skills-scan.ts:118-135`) | **product → S4** |
+| 27 | `packages/tui/test/attach-connect.e2e.test.tsx` | T9 pasted PNG path under `connect` | `:86` no `[image: shot.png]`; the frame shows `C:\…\shot.png` as text | outside quotes `tokenizePaths` treats `\` as an escape (`tui/src/attach-candidates.ts:74-83`), so an unquoted `C:\Users\…` loses its separators before the drive-letter rule (`:172`) can see it | **product → S4** |
+| 28 | `packages/exec/test/confinement.test.ts` | a case variant is allowed only where the filesystem says it IS the writable dir | `:177` `WorkspaceWriteError … <tmp>\SCRATCH\case.txt` | NTFS says `SCRATCH` exists (case-insensitive), but confinement canonicalises with the JS `realpathSync` (`exec/src/host-execution.ts:166-173`), which keeps the caller's case, so the same directory is refused (over-refusal; not 8.3 — the temp path here has no short name) | **product (security path) → S3** |
+| 29–30 | `packages/cli/test/pod-binary-build.test.ts` | version marker in a real compiled binary ×2 | `:360`/`:372` `ENOENT … tentacle.exe.exe` | `binaryOutfile` appends `.exe` unconditionally (`scripts/binary-outfile.ts:14-17`), but Bun only appends it to a name without one, so the helper names a file that was never written | **tooling bug → S4** |
+| 31 | `packages/docker/test/byte-duplex.test.ts` | a path that is not a socket → says so | `:346` got the POSIX wording `nothing is listening on … — the engine is not running` | the test dials without `platform`, so it gets the POSIX wording; production passes `process.platform` (`cli/src/engine-select.ts:280`, `preview-resolver.ts:38`) and the win32 wording says «(or it is not a socket)» (`docker/src/byte-duplex.ts:140-145`) | **test-side → S5** |
+| 32–34 | `packages/transport/test/pq-noble-guard.test.ts` | the scan is not vacuous; only `kem.ts` imports noble; the phone imports the subpath | `:55`, `:60`, `:79` | `Bun.Glob.scanSync` answers `\` on win32 (`:19-25`), so the forward-slash expectations never match | **test-side → S5** |
+| 35–36 | `packages/tui/test/read-highlight.test.ts` | wrapped rows carry their colour; spilled `fs_read` head/tail coloured | `:201`, `:329` 16-colour SGR (`\x1b[35m`) instead of truecolor | green alone: an earlier file in the serial process lowers the shared colour level and this file does not pin its own | **test-side → S5** |
+| 37 | `packages/tools/test/heic-convert.test.ts` | no output, a symlinked output and an oversized one are never believed | `:222` the symlink case returns the bytes (+2614 lines) | `O_NOFOLLOW` does not exist on win32 (`tools/src/heic-convert.ts:180`), and the converter never runs off darwin (`:235-237`): the symlink case pins a POSIX/macOS kernel property | **OS-only → S5 (`posixOnly("os")`, symlink case only)** |
+| 38 | `apps/mobile/test/e2e-desktop.test.ts` | flow 51's harness: the installed helper probes ok | `:36` `offered: false, reason: "no helper installed"` | the fixture installs a `#!/bin/sh` wrapper named `tentacle-desktop` (`apps/mobile/e2e/desktop-fixture.ts:20-21,39-43`); win32 looks for `tentacle-desktop.exe` (`cli/src/desktop-link.ts:49-54`); flow 51 runs on the Mac simulator only | **OS-only → S5 (`posixOnly("bin")`)** |
+| 39 | `packages/daemon/test/ws-server.test.ts` | backpressure: the frozen socket is closed and detached | the SECOND wait (`:243`) times out (measured with a labelled copy) | the frozen socket is never closed within the turn's fixed volume: the win32 loopback absorbs more than the test sends, so Bun's queue never passes the 256 KiB limit (`:174`) — UNCONFIRMED whether Bun on win32 ever reports backpressure (that would be a product bug) | **measure → S6** |
+| 40–43 | `packages/cli/test/desktop-link.test.ts` ×2 (+2 errors), `desktop-actions-e2e.test.ts` ×2 (+1 error) | a dead child fails what waited, never hangs; `input` never retried after a crash; `not_armed` refusal; (row 1 of actions = probe timeout, see above) | 5 s timeouts, then a pending call rejects `the desktop link is closed` | a pending call is not failed when the helper child dies on win32: either the fixture's `exitAfterFlush` never exits there (`cli/test/fixtures/fake-desktop-helper.ts:302-329`) or `desktop-link` misses the exit — UNCONFIRMED | **measure → S6** |
+| 44 | `packages/cli/test/main.test.ts` | the config dir and a `mount.hideExtra` FILE inside the cwd are masked | `:2964` `r.workspace` undefined; a labelled copy printed `reached=false`, empty text | the run is refused before the workspace plan, silently — cause UNCONFIRMED (the case/Unicode refusal at `cli/src/workspace-mount.ts:978-986` is the first suspect) | **measure → S6** |
+| 45 | `packages/cli/test/pair.test.ts` | the CLOCK alone refuses a late 'y' | `:781` `decisions` `[]` (the run ended in 58 ms, before the 250 ms late answer) | likely the 50 ms window (`:749`) expires before the first poll finds the claim on win32 (15.6 ms timer ticks + slower fs), so the pair ends «no claim» and never asks — UNCONFIRMED | **measure → S6** |
+| 46–47 | `apps/mobile/test/app-config.test.ts`, `clock-wiring.test.ts` | PushCore sources are links; `Sources/ClockCore` is a link | `:272`, `:66` `isSymbolicLink()` false | environment: `core.symlinks=false` in the clone (above) | **env → S7, no code** |
+| 48–50 | `packages/cli/test/diagram-wiring.test.ts`, `engine-docker.test.ts`, `pdf-worker-entry.test.ts` | real mermaid parse; Docker engine run; PDF worker entry | 10 s / 5 s timeouts | load: each is green alone on the idle PC (3/0, 43/0, 4/0) | **load → S7, re-run alone** |
+
+Product 1–15 + 25–28 = **19**; tooling 29–30 = 2; test-side 16–24 + 31–36 = 15; OS-only 37–38 = 2;
+measure-first 39–45 = 7 (+ the 3 errors); environment 46–47 = 2; load 48–50 = 3. Sum 50.
+
+**Repro** (2026-12-06; scripts in `.tentacle/tmp/windows-native-fails/`, gitignored — pasted here):
+- The clone: `%USERPROFILE%\tentacle-w3`, from an older bundle of this branch plus `git diff --binary
+  448a60ca HEAD` applied with `git apply --index` (creating a new bundle needed an approval this session
+  lacked); `git write-tree` on the PC = `git rev-parse HEAD^{tree}` here = `b19fc9bf`.
+- The run (`w3-suite.cmd`, launched by `schtasks /create /sc once` + `schtasks /run`, so an ssh drop
+  cannot kill it; **an ssh session cannot even run most files**: it gets `Cannot read directory
+  …\node_modules\@tentacle\protocol: EUNKNOWN` through the workspace symlinks — per-file runs must go
+  through a scheduled task too):
+  ```bat
+  set PATH=%USERPROFILE%\.bun\bin;%PATH%
+  cd /d %USERPROFILE%\tentacle-w3
+  if not exist %USERPROFILE%\w3-full-install.ok bun install --frozen-lockfile > %USERPROFILE%\w3-install.log 2>&1 && echo ok > %USERPROFILE%\w3-full-install.ok
+  bun test >> %USERPROFILE%\w3-%1.log 2>&1
+  echo DONE > %USERPROFILE%\w3-%1.done
+  ```
+  Output tail: ` 24965 pass / 159 skip / 50 fail / 3 errors … Ran 25174 tests across 1725 files. [1199.67s]`
+- The per-file list: a 20-line Bun script that walks the log (`<file>:` headers, `(fail)` rows, the
+  error block before each) — bun prints the fail list a second time under the LAST file
+  (`voice-lang.test.ts`); only the first occurrence counts.
+- Per-file (scheduled task, idle PC): `diagram-wiring 3/0, engine-docker 43/0, pdf-worker-entry 4/0,
+  read-highlight 29/0, pair 33/1, desktop-link 17/3 (row «probe's os reaches the offer» 1.5 s instead of
+  the suite's actions row), desktop-actions-e2e 6/1, e2e-desktop 1/1, engine-keep 18/1, ws-server 12/1,
+  skills-builtin 13/1, discovery 26/1, main 133/1, pq-noble-guard 2/3`.
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-06*
+
+### Load-bearing assumption
+
+**A plain secret record that its store rejects must never be rewritten** — and today it is, on win32
+only: `readSecretFile` calls `migrateToSealed` for every plain file that `openSecret` accepts
+(`packages/exec/src/secret-file.ts:92-107`), and `openSecret` accepts ANY non-envelope text
+(`secret-seal.ts:81-84`); the store parses and version-checks only afterwards (e.g.
+`daemon/src/live-store.ts:173-193`, whose own comment at `:190-191` says «The bytes are LEFT ALONE»).
+Proven on the PC: row 7's file went from `{not json` to `tentacle-dpapi:1:AQAAANCM…`. S1 stands on
+moving the seal AFTER the store's own acceptance; nothing else in the plan depends on S1.
+
+### Preconditions
+
+- Six callers of `readSecretFile`, no other path seals on read: `cli/src/connect-keys.ts:193`,
+  `cli/src/relay-secret.ts:121`, `daemon/src/apps-key.ts:76`, `daemon/src/device-store.ts:321` (inside
+  the generic `readJson`, `:317-347`, used by identity at `:364`, `:421`, `:527`, `:542`),
+  `daemon/src/live-store.ts:173`, `daemon/src/push-store.ts:211`.
+- The DPAPI seam is injectable (`SecretDeps`, `secret-seal.ts:29-32`), and `exec/test/secret-file.test.ts`
+  already drives win32 branches on any host with a fake (`win()`, `:38-90`) → S1's unit red shows on the Mac.
+- `laptopProc` is the single process-identity source of the laptop side (`run-state.ts:402`), used by
+  the run lock holder (`kept-cmd.ts:250`, `relay.ts:176`, `logs-cmd.ts:907`), TUI presence
+  (`tui-presence.ts:182`, `kept-cmd.ts:253`) and `ps` (`ps-cmd.ts:247`) — all §7 detached-run
+  lifecycle decisions (who is alive, whether the last TUI may delete a `--rm` workload).
+- A lazy `kernel32.dll` binding with `OpenProcess` already exists (`exec/src/win-job.ts:46-90`).
+- Confinement resolves every path through ONE default resolver (`host-execution.ts:377`
+  `config?.realpath ?? safeRealpath`) plus one direct `realpathSync(parent)` (`:1001`); the allow check
+  is `within(root, target)` over realpaths (`:1025-1027`).
+- `posixOnly` reasons are exactly `bin|mode|os` (`scripts/test/support/posix-only.ts:24-31`) and every
+  skip is pinned per file (`scripts/test/posix-only.test.ts:164-259`; heic-convert `os` 1 at `:253-254`).
+
+### Design
+
+Slices in dependency order; each slice is one commit, red shown before green.
+
+**S1 — seal only a record its store accepts (rows 6–24).** `readSecretFile(path, deps, usable, fs?)`
+gains a REQUIRED `usable: (text: string) => boolean`; the migration runs only when `usable(text)` is
+true (a throwing predicate counts as false). Each of the six callers passes its own existing
+acceptance (JSON parse + version/field validation — the same function that decides «unsupported»);
+`device-store`'s `readJson` takes the predicate from its caller. Off win32 nothing changes (no
+migration exists there). Test-side rows 16–24: a test helper `recordText(path)` = `openSecret(readFileSync(path,"utf8"), <real deps>)`
+used wherever a test reads a record the product may have sealed; T1/T7 compare the opened text, not
+the bytes (the migration of a USABLE plain file is the intended behaviour, D4 of
+`docs/feat/windows-secrets.md`).
+
+**S2 — process identity on win32 (rows 1–5).** A `win32` branch for `laptopProc`: a small
+`exec/src/win-proc.ts` on the same lazy kernel32 binding as `win-job.ts` — `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)`,
+`GetExitCodeProcess` (`STILL_ACTIVE` = 259 → alive), `GetProcessTimes` creation FILETIME → epoch ms
+(the `start` string, stable between reads), `CloseHandle`. Pure decoding in a testable function; the
+FFI call injectable. First step of S2: confirm row 5 (discovery F3) reads its stranger proof from the
+same start time; if not, write down its own cause and fix it in S2 only if it is the same seam.
+
+**S3 — canonical realpath on win32 (row 28).** `safeRealpath` and the `:1001` re-check use ONE helper:
+`realpathSync.native` on win32 (the filesystem's own name for the opened object: case, 8.3 short names,
+junctions), the JS `realpathSync` elsewhere; a `native` error falls back to the JS form (over-refusal,
+never over-allowing).
+
+**S4 — small product fixes.**
+- `packages-cmd` (row 25): after the `cp` staging, on win32 re-create each staged symlink whose SOURCE
+  link resolves to a directory with type `"dir"` (target text unchanged, never followed outside); the
+  N2 fixture creates its link with `"dir"` (on POSIX the type is ignored).
+- `skills-scan` (row 26): when `rename(temp, file)` throws, re-read `file`; equal to `text` → success
+  (the other writer won with the same content-addressed bytes), else rethrow.
+- `attach-candidates` (row 27): outside quotes, a token that starts with a drive prefix (`^[A-Za-z]:\\`)
+  or `\\` (UNC) keeps its backslashes literally up to the next whitespace; pure, platform-independent.
+- `binary-outfile` (rows 29–30): `.exe` is appended only when `base` does not already end in `.exe`
+  (case-insensitive) — Bun's own rule; new rows in `scripts/test/binary-outfile.test.ts`.
+
+**S5 — test-side and OS-only rows.** `byte-duplex` row passes `platform: process.platform` (the
+production shape) and keeps asserting «is not a socket»; `pq-noble-guard` normalises `\` → `/`;
+`read-highlight` pins its colour level (set + restore, the `render-lines` pattern); `heic-convert`
+splits the symlink case into its own test marked `posixOnly("os")` (the other two cases keep running
+on win32; pin `heic-convert` os 1 → 2 with the reason «`O_NOFOLLOW`: no such flag on win32, and the
+converter is darwin-only»); `e2e-desktop`'s «installed helper» row → `posixOnly("bin")` (its fixture
+is a `#!/bin/sh` wrapper; new pin row with that reason).
+
+**S6 — measure first, then fix or gate (rows 39–45).** One deciding experiment each, on the PC, before
+any edit:
+- `ws-server`: make the turn's output continue until the frozen socket is closed (bounded: 64 MiB or
+  15 s). Closed within the bound → the test change IS the fix (the property holds on every OS). Bound
+  hit with Bun reporting backpressure → `posixOnly("os")` with the measured absorption as the reason.
+  Bound hit with NO backpressure reported → a product bug (a frozen phone grows daemon memory without
+  limit on win32): **STOP and report to the orchestrator**, do not gate.
+- desktop dead-child rows: after `crash-after-1`'s answer, is the child pid alive 1 s later? Alive →
+  the fixture's exit path is the bug (test-side); dead → `desktop-link` misses the exit on win32
+  (product: fail the pending call on `exited`). The probe-timeout rows: the harness's `probeTimeoutMs`
+  (1500, `desktop-link.test.ts:44`) is raised for rows that do not test the timeout itself.
+- `main` hideExtra: print `r.text` and `r.err` to a file; fix what it names (product if the mount plan
+  wrongly refuses a plain spelling; test-side if the fixture's path spelling is the trigger).
+- `pair` late 'y': print `run.err`; if it says the window expired with no claim, make the window
+  deterministic (a larger `ttlMs` with `lateAnswerMs` past it, or an injected clock if `pairCommand`
+  has one), keeping «the CLOCK alone refuses».
+
+**S7 — environment and load rows.** No code. The final clone is made with `git clone -c core.symlinks=true`
+(rows 46–47 must go green); rows 48–50 are re-run alone if red in the final full run.
+
+#### Orchestrator decisions
+
+The owner delegated the details; each is the recommended option. **None weakens an AGENTS §7 trust
+rule**: S1 restores the on-disk rule, S2 makes liveness answer truthfully where it answered «dead» for
+everyone, S3 widens confinement only to what the filesystem says is the same directory.
+
+1. **S1 shape: a required `usable` predicate** (alternative: return a deferred `seal()` the caller
+   must remember to call). Required ⇒ the compiler finds all six callers; forgetting is impossible.
+2. **S2 mechanism: kernel32 via `bun:ffi`** on the existing lazy binding (alternatives: spawn
+   PowerShell `Get-Process` — hundreds of ms per call on a poll path; `tasklist` — no start time).
+3. **S3: `realpathSync.native` on win32 only**, JS fallback on its error (POSIX untouched).
+4. **`ws-server`: prove it on every OS first**; a skip only with a measured reason; a missing
+   backpressure signal is escalated, never gated (S6).
+5. **`heic-convert`: split the case, skip only the symlink case** (not the whole test).
+6. **Rows 46–47 are environment**, not changed (the tests pin repository structure; a checkout without
+   symlinks genuinely lacks them).
+7. **One branch, slices as commits** (Size L). The orchestrator may split S2 into its own fix if the
+   Review finds this branch too large; nothing in S1/S3–S7 depends on it.
+
+### Files
+
+Dependency order:
+- `packages/exec/src/secret-file.ts`, `packages/exec/test/secret-file.test.ts` (S1)
+- `packages/exec/src/win-proc.ts` (new), its test; `packages/exec/src/host-execution.ts` (S2, S3)
+- `packages/config/src/skills-scan.ts`, `packages/config/test/skills-builtin.test.ts` (S4)
+- `packages/daemon/src/device-store.ts`, `live-store.ts`, `push-store.ts`, `apps-key.ts` (S1 callers)
+- `packages/docker/test/byte-duplex.test.ts`, `packages/transport/test/pq-noble-guard.test.ts`,
+  `packages/tools/test/heic-convert.test.ts` (S5)
+- `packages/cli/src/run-state.ts`, `relay-secret.ts`, `connect-keys.ts`, `packages-cmd.ts` (S1, S2, S4)
+- `packages/cli/test/`: `run-state`, `engine-keep`, `discovery` (S2); `serve-devices`, `serve-relay`,
+  `serve-persistence`, `pair-offline`, `packages-cmd` (S1, S4); `desktop-link`, `desktop-actions-e2e`,
+  `main`, `pair` and `packages/daemon/test/ws-server.test.ts` only as S6's measurement decides
+- `packages/daemon/test/`: `device-store`, `live-store`, `push-store` (S1)
+- `packages/tui/src/attach-candidates.ts` + its unit test (S4); `packages/tui/test/read-highlight.test.ts` (S5)
+- `scripts/binary-outfile.ts`, `scripts/test/binary-outfile.test.ts` (S4); `apps/mobile/test/e2e-desktop.test.ts`,
+  `scripts/test/posix-only.test.ts` pins (S5)
+- `changelog.d/windows-native-fails.fixed.md`; this doc
+
+### Failure modes
+
+**S1 (persistence, §7 on-disk records):**
+- Garbled / newer-version / bad-field plain record → `usable` false → no migration → bytes untouched,
+  the store refuses or skips as today (the 10 rows).
+- `usable` throws → treated as false → untouched.
+- Usable plain record → sealed exactly as today (`migrateToSealed`'s write-tmp / read-back / re-read /
+  rename, `secret-seal.ts:154-212`); a concurrent writer → «theirs wins», unchanged.
+- A sealed file of unknown envelope version or another user's DPAPI → `unreadable`, untouched
+  (`secret-seal.ts:88-112`), unchanged.
+- Version skew: an older build meeting a newer plain record no longer seals it, so the newer build
+  later reads its own bytes back.
+- Off win32: identical behaviour (no migration anywhere).
+
+**S2 (liveness, §7 detached-run lifecycle):**
+- `OpenProcess` fails with access denied (another user's or an elevated process) → the pid EXISTS:
+  report alive with an unknown start, never «gone». The executor checks how each caller reads an
+  unknown `start` and pins the conservative direction: never sweep, steal or delete on «unknown».
+- No such pid (invalid parameter) → `undefined` (gone).
+- Exited but a handle still held somewhere (`GetExitCodeProcess` ≠ 259) → gone.
+- Pid reuse → a different creation time → a stranger (the property rows 1–3 pin).
+- `dlopen` fails → fall back to `process.kill(pid, 0)` liveness with an unknown start (conservative),
+  one notice; never throw into a caller.
+- Today's win32 state, for the record: every pid reads «gone», so a live relay's run lock and a live
+  TUI's presence look stale — with `--rm` the last-TUI net can believe it is alone.
+
+**S3 (confinement, security):**
+- Case variant of an existing writable dir → the native name → allowed (row 28).
+- A per-directory case-sensitive NTFS folder → the variant does not exist → refused (the test's other branch).
+- 8.3 short spelling, junction, `subst` drive → resolved by the filesystem itself → allowed only if the
+  object IS the writable dir.
+- `realpathSync.native` error (some network or RAM-disk drivers) → JS realpath → the old behaviour
+  (may over-refuse; never over-allows).
+- Roots and targets go through the SAME helper (both at construction and at `:1001`), or a root in one
+  spelling and a target in the other would refuse every write — pinned by a row that writes through a
+  case variant AND re-checks the parent.
+
+**S4:** a staged link whose source target is outside → still created verbatim and still refused by
+`loadPackage` (escape rule unchanged); a source link that is dangling → type `"file"` (as today), and
+`loadPackage` refuses it as today. Rename race with DIFFERENT content (impossible for a content-
+addressed dir, but if it happens) → rethrow → today's diagnostic. Tokenizer: a POSIX name starting
+`C:\` is read literally (acceptable; the drag forms never produce it); quoted forms unchanged.
+
+**S6 `ws-server`:** see its decision — a missing backpressure signal is a transport bug and STOPS the slice.
+
+### Tests
+
+Red before green on the property's assertion, never on an import error (§9). Where the logic is
+pure, the red is on the Mac too.
+
+| slice | red where | property pinned |
+|---|---|---|
+| S1 | Mac (fake win32 deps in `secret-file.test.ts`: «a plain file `usable` rejects is not sealed», «a throwing `usable` seals nothing», «a usable plain file is sealed») + PC rows 6–15 | the record a store refuses keeps its bytes |
+| S1 test-side | PC rows 16–24 | the tests read the record's text through the seam |
+| S2 | PC rows 1–5 + a unit test of the FILETIME decoding and the alive/gone/denied mapping with an injected FFI fake (any host) | a live pid reads alive with a stable start; a reused pid reads a different start; denied ≠ gone |
+| S3 | PC row 28 + a mutation (force the JS realpath → red) | a case variant is the writable dir exactly where the filesystem says so |
+| S4 | PC rows 25, 26; Mac + PC for the tokenizer row (`C:\Users\me\shot.png` → one path token) and the `binaryOutfile` rows | as named in S4 |
+| S5 | PC rows 31–38; mutation for `read-highlight` (lower the colour level before the test → red with the pin removed, green with it) | as named in S5; `posix-only` pins updated in the same commit |
+| S6 | each experiment's output pasted in Execution before its edit | per S6 |
+
+**Done when:** every row of the table has an outcome (fixed / test-side fixed / `posixOnly` with its
+reason / environment / load re-run alone / STOPPED with a reason), the final full SERIAL run on the
+Windows test PC (fresh clone with `core.symlinks=true`, detached) gives the native count after, every
+remaining red is explained, the Mac `bun run check` is green, and the clone's `node_modules` is
+deleted. Per-file iteration on the PC goes through a scheduled task (ssh sessions hit `EUNKNOWN` on the
+workspace symlinks).
+
+## Execution
+
+*(empty — the executor fills it)*
+
+## Review
+
+*(empty — mandatory fresh-context Opus review: S1/S2/S3 red-team per the failure modes above)*
