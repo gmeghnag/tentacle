@@ -68,7 +68,6 @@ export type PairingFailureReason =
   /** The code named one project (`p=`) and the daemon that answered is another (F17). */
   | "project-mismatch"
   /** No ML-DSA signer on this phone (docs/feat/pq-identity.md O8): refused before any dial. */
-  | "unsupported-android"
   | "no-signer"
   | PairingRefusedReason;
 
@@ -190,10 +189,6 @@ const MESSAGES: Record<
     message:
       "This code is for another project — run `tentacle pair` in the project's folder and scan again. Nothing was saved",
     retry: "edit",
-  },
-  "unsupported-android": {
-    message: SIGNER_REFUSAL_MESSAGES["unsupported-android"],
-    retry: "no",
   },
   "no-signer": { message: SIGNER_REFUSAL_MESSAGES["update-app"], retry: "no" },
   invalid_code: { message: PAIRING_REFUSED_MESSAGES.invalid_code, retry: "edit" },
@@ -575,16 +570,12 @@ export async function runPairing(options: RunPairingOptions): Promise<PairingOut
   // A fresh key per pairing: removing a computer destroys exactly its key, and
   // two computers cannot correlate this phone by it (Owner Q2).
   const keypair = generateStaticKeypair(random);
-  // O8: no signer on this phone → refused HERE, before any dial (Android, a
-  // build without the module). There is no classical or noble fallback.
+  // O8: no signer on this phone → refused HERE, before any dial (a build
+  // without the module, an Android ABI without aws-lc). There is no classical
+  // or software fallback.
   const selection = options.signer;
   if (!selection.ok) {
-    dispatch({
-      type: "failed",
-      failure: failureFor(
-        selection.reason === "unsupported-android" ? "unsupported-android" : "no-signer",
-      ),
-    });
+    dispatch({ type: "failed", failure: failureFor("no-signer") });
     return { ok: false };
   }
   // A fresh signing key per pairing, generated BEFORE the exchange (its public

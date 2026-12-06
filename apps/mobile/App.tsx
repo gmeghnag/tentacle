@@ -153,7 +153,12 @@ import { PHOTO_SETTINGS } from "./src/photo-settings-expo.ts";
 import type { PhotoSettings } from "./src/photo-settings-store.ts";
 import { photosRoot, pickFromLibrary, takePhoto } from "./src/photo-source.ts";
 import { TENTACLE_PQ } from "./src/pq-native-expo.ts";
-import { phoneSignerLookup, selectPhoneKem, selectPhoneSigner } from "./src/pq-select.ts";
+import {
+  phoneSignerLookup,
+  selectPhoneKem,
+  selectPhoneSigner,
+  unavailableKem,
+} from "./src/pq-select.ts";
 import { trackLink } from "./src/probe-link.ts";
 import {
   type SectionInputs,
@@ -407,27 +412,29 @@ AppState.addEventListener("change", (state) => PERF.appState(state));
 
 /**
  * The phone's ML-KEM backend, chosen ONCE per process (docs/feat/pq-ios-cryptokit.md
- * O1/O2, docs/feat/pq-ios-awslc.md): CryptoKit on iOS 26+, aws-lc (compiled into
- * the app) below, noble only off iOS or with a broken module.
+ * O1/O2, docs/feat/pq-ios-awslc.md, docs/feat/pq-native-android.md): CryptoKit on
+ * iOS 26+, aws-lc (compiled into the app) below and on Android. A refused
+ * selection (`update-app`, a broken build) wires `unavailableKem()`, whose every
+ * call rejects — the signer refuses first, before any dial; there is no fallback.
  * Every dial and every pairing uses this same object; the choice is one log line
  * (`link-status pq=kem backend=… reason=…`) so an export and the e2e run show it.
  */
-const PHONE_KEM = selectPhoneKem({
+const PHONE_KEM_SELECTION = selectPhoneKem({
   os: Platform.OS,
   osVersion: String(Platform.Version),
   native: TENTACLE_PQ,
-  random: phoneRandom,
 });
+const PHONE_KEM = { kem: PHONE_KEM_SELECTION.ok ? PHONE_KEM_SELECTION.kem : unavailableKem() };
 APP_LOG.log("info", "link-status", {
   pq: "kem",
-  backend: PHONE_KEM.backend,
-  reason: PHONE_KEM.reason,
+  backend: PHONE_KEM_SELECTION.ok ? PHONE_KEM_SELECTION.backend : "none",
+  reason: PHONE_KEM_SELECTION.reason,
 });
 /**
  * The phone's ML-DSA-65 signer, chosen ONCE per process beside `PHONE_KEM`
  * (docs/feat/pq-identity.md O8): a new pairing's key uses `PHONE_SIGNER`; a dial
- * signs with the RECORD's own binding through `PHONE_SIGNERS`. Android and a
- * build without the module refuse before any dial (no fallback).
+ * signs with the RECORD's own binding through `PHONE_SIGNERS`. A build without
+ * the module refuses before any dial (no fallback).
  */
 const PHONE_SIGNER_INPUT = {
   os: Platform.OS,
@@ -444,7 +451,7 @@ APP_LOG.log("info", "link-status", {
 // G0-AWS (docs/feat/pq-ios-awslc.md O8): Expo inlines the EXPO_PUBLIC_ variable
 // at bundle time, so a normal Release bundle has this call compiled out.
 if (process.env.EXPO_PUBLIC_PQ_PROBE === "1") {
-  runPqProbe(APP_LOG, PHONE_KEM, TENTACLE_PQ);
+  runPqProbe(APP_LOG, PHONE_KEM_SELECTION, TENTACLE_PQ);
 }
 
 /**

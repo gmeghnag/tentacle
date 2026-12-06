@@ -12,6 +12,7 @@ import { describe, expect, test } from "bun:test";
 import { ml_dsa65 } from "@noble/post-quantum/ml-dsa.js";
 import { kemDecapsulate, kemKeygen } from "../src/kem.ts";
 import { bunPq } from "../src/pq-bun.ts";
+import android from "./vectors/pq-crosscheck-awslc-android-v1.json";
 import cryptokit from "./vectors/pq-crosscheck-cryptokit-v1.json";
 import crosscheck from "./vectors/pq-crosscheck-v1.json";
 
@@ -126,5 +127,38 @@ describe("CryptoKit's fixture reads back on Bun and on noble", () => {
     expect(await bunPq.sigVerify(pk, msg, sig, empty)).toBe(false);
     expect(ml_dsa65.verify(sig, msg, pk, { context })).toBe(true);
     expect(ml_dsa65.verify(sig, msg, pk, { context: empty })).toBe(false);
+  });
+});
+
+/**
+ * Android (docs/feat/pq-native-android.md Tests 4): aws-lc on the emulator
+ * (`AwsLcVectorsTest`, the SAME pin and shim as iOS 18–25) encapsulated to Bun's
+ * `kem[0].ek` and signed Bun's msg/ctx with Bun's ML-DSA seed; Bun must read both.
+ */
+describe("the Android aws-lc fixture reads back on Bun", () => {
+  const anKem = android.kem[0];
+  const bunKem = crosscheck.kem[0];
+
+  test("it is the emulator's own output for Bun's key, not a copy", () => {
+    if (!anKem || !bunKem) throw new Error("missing kem rows");
+    expect(anKem.seed).toBe(bunKem.seed);
+    expect(anKem.ek).toBe(bunKem.ek ?? "Bun's kem[0] has no ek");
+    expect(anKem.ct).not.toBe(bunKem.ct);
+    expect(android.mldsa.seed).toBe(crosscheck.mldsa.seed);
+    expect(android.mldsa.pk).toBe(crosscheck.mldsa.pk);
+    expect(android.mldsa.sig).not.toBe(crosscheck.mldsa.sig);
+  });
+
+  test("Bun decapsulates aws-lc's ciphertext to its secret", async () => {
+    if (!anKem) throw new Error("missing kem row");
+    expect(hex(await bunDecapsulate(bytes(anKem.seed), bytes(anKem.ct)))).toBe(anKem.ss);
+  });
+
+  test("Bun verifies aws-lc's ML-DSA signature with its context, and not without", async () => {
+    const row = android.mldsa;
+    const [pk, msg, sig] = [bytes(row.pk), bytes(row.msg), bytes(row.sig)];
+    const context = new TextEncoder().encode(row.ctx);
+    expect(await bunPq.sigVerify(pk, msg, sig, context)).toBe(true);
+    expect(await bunPq.sigVerify(pk, msg, sig, new Uint8Array(0))).toBe(false);
   });
 });

@@ -45,6 +45,10 @@ export function runPqProbe(
   native: NativePq | null,
 ): void {
   setTimeout(() => {
+    if (!selection.ok) {
+      log.log("error", "timing", { probe: "pq-timing", backend: "none", error: "not-native" });
+      return;
+    }
     const backend = selection.backend;
     if (native === null || (backend !== "aws-lc" && backend !== "cryptokit")) {
       log.log("error", "timing", { probe: "pq-timing", backend, error: "not-native" });

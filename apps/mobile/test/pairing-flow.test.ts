@@ -16,6 +16,7 @@ import {
 import { RpcError } from "@tentacle/transport";
 import type { ByteCarrier } from "@tentacle/transport";
 import { nobleKem } from "@tentacle/transport/kem";
+import { PqError } from "@tentacle/transport/pq-native";
 import type { ComputerStore, PairedComputer } from "../src/computer-store.ts";
 import {
   CANCELLED_MESSAGE,
@@ -30,6 +31,7 @@ import {
   reduce,
   runPairing,
 } from "../src/pairing-flow.ts";
+import { SIGNER_REFUSAL_MESSAGES, selectPhoneSigner, unavailableKem } from "../src/pq-select.ts";
 import { TEST_SIGNER_SELECTION, fakePhoneSigner, signerSelection } from "./support/phone-pq.ts";
 
 const CODE = "K7M2QX9AB3";
@@ -300,11 +302,13 @@ describe("runPairing", () => {
     expect(dispatched).toEqual(["failed"]);
   });
 
-  test("pq-identity O8: Android / no module is refused BEFORE any dial, no key generated (mutation: drop the check → red)", async () => {
-    for (const [reason, shown] of [
-      ["unsupported-android", "unsupported-android"],
-      ["update-app", "no-signer"],
-    ] as const) {
+  test("pq-identity O8: no module (iOS or Android) is refused BEFORE any dial, no key generated (mutation: drop the check → red)", async () => {
+    for (const os of ["ios", "android"] as const) {
+      const selection = selectPhoneSigner({
+        os,
+        osVersion: os === "ios" ? "18.3.1" : "36",
+        native: null,
+      });
       const watch = watchStore();
       const failures: string[] = [];
       let dials = 0;
@@ -324,8 +328,8 @@ describe("runPairing", () => {
           return noDial;
         },
         random: (n) => new Uint8Array(n).fill(3),
-        kem: nobleKem((n) => new Uint8Array(n).fill(3)),
-        signer: { ok: false, reason },
+        kem: unavailableKem(),
+        signer: selection,
         dispatch: (action) => {
           if (action.type === "failed") failures.push(action.failure.reason as string);
         },
@@ -333,11 +337,22 @@ describe("runPairing", () => {
       expect(outcome.ok).toBe(false);
       expect(dials).toBe(0);
       expect(watch.added).toEqual([]);
-      expect(failures).toEqual([shown]);
-      expect(failureFor(shown).message).toContain(
-        reason === "unsupported-android" ? "Android" : "Update the app",
-      );
+      expect(failures).toEqual(["no-signer"]);
+      expect(failureFor("no-signer").message).toContain("Update the app");
     }
+  });
+
+  test("a refused KEM is never a silent fallback: every unavailableKem call rejects with the update-app copy", async () => {
+    // Defence in depth (docs/feat/pq-native-android.md Design 3): if a path ever let
+    // a refused KEM selection through with a working signer, the handshake fails
+    // on this rejection — it never reaches a software KEM.
+    const kem = unavailableKem();
+    expect(kem.backend).toBe("none");
+    await expect(kem.kemKeygen()).rejects.toThrow(SIGNER_REFUSAL_MESSAGES["update-app"]);
+    await expect(kem.kemEncaps(new Uint8Array(1184))).rejects.toThrow("Update the app");
+    await expect(
+      kem.kemDecaps({} as Parameters<typeof kem.kemDecaps>[0], new Uint8Array(1088)),
+    ).rejects.toBeInstanceOf(PqError);
   });
 
   test("pq-identity O8: a fresh signing key per pairing, generated BEFORE the dial; a failed pairing stores nothing", async () => {

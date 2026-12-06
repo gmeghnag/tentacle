@@ -1,10 +1,11 @@
 /**
  * `selectPhoneKem` (docs/feat/pq-ios-cryptokit.md O1, docs/feat/pq-ios-awslc.md
- * Tests 3): CryptoKit when the OS says iOS ≥ 26 AND the module says
- * `cryptoKit === true`; aws-lc (compiled into the app) otherwise on iOS; the
- * Debug-only `backendOverride` forces aws-lc; noble only off iOS, on a bad
- * version, or when the module is missing/unusable — with the reason the startup
- * log line carries. The asserted `kem.backend` is the object the channel is
+ * Tests 3, docs/feat/pq-native-android.md Tests 1): CryptoKit when the OS says
+ * iOS ≥ 26 AND the module says `cryptoKit === true`; aws-lc (compiled into the
+ * app) otherwise on iOS and always on Android; the Debug-only `backendOverride`
+ * forces aws-lc on iOS. There is no noble any more: a bad version, a missing or
+ * unusable module, or another OS refuses with `update-app` — exactly when the
+ * signer refuses. The asserted `kem.backend` is the object the channel is
  * given, not only a label.
  */
 import { describe, expect, test } from "bun:test";
@@ -42,25 +43,65 @@ describe("selectPhoneKem", () => {
     ["ios", "26.0", overrideNoAwsLc, "override, awsLc false", "cryptokit", "ios26"],
     ["ios", "26.0", badOverride, "bad override", "cryptokit", "ios26"],
     ["ios", "18.3.1", badOverride, "bad override", "aws-lc", "ios<26"],
-    ["ios", "18.3.1", cryptoKitOnly, "cryptokit-only", "noble", "module-unavailable"],
-    ["ios", "26.0", neither, "neither", "noble", "module-unavailable"],
-    ["android", "36", both, "both", "noble", "not-ios"],
-    ["android", "26", null, "absent", "noble", "not-ios"],
-    ["ios", "26.0", null, "absent", "noble", "module-absent"],
-    ["ios", "18.3.1", null, "absent", "noble", "module-absent"],
-    ["ios", "abc", both, "both", "noble", "bad-version"],
-    ["ios", "", both, "both", "noble", "bad-version"],
-    ["ios", "26.0beta", both, "both", "noble", "bad-version"],
+    ["android", "36", awsOnly, "android (aws-lc only)", "aws-lc", "android"],
+    ["android", "24", awsOnly, "android (aws-lc only)", "aws-lc", "android"],
+    ["android", "36", both, "both", "aws-lc", "android"],
+    ["android", "36", override, "override", "aws-lc", "android"],
   ] as const;
 
   for (const [os, osVersion, native, label, backend, reason] of rows) {
     test(`${os} "${osVersion}" + module ${label} → ${backend} (${reason})`, () => {
-      const selected = selectPhoneKem({ os, osVersion, native, random: systemRandom });
+      const selected = selectPhoneKem({ os, osVersion, native });
+      expect(selected.ok).toBe(true);
+      if (!selected.ok) return;
       expect(selected.kem.backend).toBe(backend);
       expect(selected.backend).toBe(backend);
       expect(selected.reason).toBe(reason);
     });
   }
+
+  // Every former noble row now refuses (mutation: fall back to a software KEM → red).
+  const refused = [
+    ["ios", "18.3.1", cryptoKitOnly, "cryptokit-only"],
+    ["ios", "26.0", neither, "neither"],
+    ["ios", "26.0", null, "absent"],
+    ["ios", "18.3.1", null, "absent"],
+    ["ios", "abc", both, "both"],
+    ["ios", "", both, "both"],
+    ["ios", "26.0beta", both, "both"],
+    ["android", "36", null, "absent"],
+    ["android", "36", cryptoKitOnly, "no aws-lc (an ABI without the .so)"],
+    ["web", "1", both, "both"],
+  ] as const;
+  for (const [os, osVersion, native, label] of refused) {
+    test(`${os} "${osVersion}" + module ${label} → refused: update-app`, () => {
+      expect(selectPhoneKem({ os, osVersion, native })).toEqual({
+        ok: false,
+        reason: "update-app",
+      });
+    });
+  }
+
+  test("KEM refused ⇔ signer refused, for every row of both tables", () => {
+    const inputs = [
+      ...rows.map(([os, osVersion, native]) => ({ os, osVersion, native })),
+      ...refused.map(([os, osVersion, native]) => ({ os, osVersion, native })),
+    ];
+    for (const input of inputs) {
+      const kem = selectPhoneKem(input);
+      const signer = selectPhoneSigner(input);
+      expect([input.os, input.osVersion, kem.ok]).toEqual([input.os, input.osVersion, signer.ok]);
+    }
+  });
+
+  test("the Android aws-lc KEM really is the native module's, asked by name", async () => {
+    const native = fakeNativePq(systemRandom, { cryptoKit: false });
+    const selected = selectPhoneKem({ os: "android", osVersion: "36", native });
+    if (!selected.ok) throw new Error("refused");
+    await selected.kem.kemKeygen();
+    expect(native.calls).toEqual(["kemKeygen"]);
+    expect(native.backends).toEqual(["aws-lc"]);
+  });
 
   for (const [osVersion, backend] of [
     ["26.0", "cryptokit"],
@@ -68,18 +109,18 @@ describe("selectPhoneKem", () => {
   ] as const) {
     test(`the selected ${backend} backend really is the native module's, asked by name`, async () => {
       const native = fakeNativePq(systemRandom);
-      const selected = selectPhoneKem({ os: "ios", osVersion, native, random: systemRandom });
+      const selected = selectPhoneKem({ os: "ios", osVersion, native });
+      if (!selected.ok) throw new Error("refused");
       await selected.kem.kemKeygen();
       expect(native.calls).toEqual(["kemKeygen"]);
       expect(native.backends).toEqual([backend]);
     });
   }
 
-  test("noble never touches the native module, even when it is present", async () => {
+  test("a refused selection never touches the native module", () => {
     const native = fakeNativePq(systemRandom, { cryptoKit: false, awsLc: false });
-    const selected = selectPhoneKem({ os: "ios", osVersion: "18.0", native, random: systemRandom });
-    await selected.kem.kemKeygen();
-    expect(selected.backend).toBe("noble");
+    const selected = selectPhoneKem({ os: "ios", osVersion: "18.0", native });
+    expect(selected.ok).toBe(false);
     expect(native.calls).toEqual([]);
   });
 });
@@ -92,6 +133,8 @@ describe("selectPhoneSigner (pq-identity O8): no noble, no classical fallback", 
     ["ios", "18.3.1", awsOnly, "aws-lc", "ios<26", false],
     ["ios", "26.0", awsOnly, "aws-lc", "cryptokit-unavailable", false],
     ["ios", "26.0", override, "aws-lc", "override", false],
+    ["android", "36", awsOnly, "aws-lc", "android", false],
+    ["android", "36", both, "aws-lc", "android", false],
   ] as const;
   for (const [os, version, native, backend, reason, se] of rows) {
     test(`${os} ${version} → ${backend} (${reason}), Secure Enclave preferred: ${se}`, async () => {
@@ -111,8 +154,8 @@ describe("selectPhoneSigner (pq-identity O8): no noble, no classical fallback", 
   }
 
   const refusals = [
-    ["android", "14", both, "unsupported-android"],
-    ["android", "14", null, "unsupported-android"],
+    ["android", "14", null, "update-app"],
+    ["android", "14", cryptoKitOnly, "update-app"],
     ["ios", "26.0", null, "update-app"],
     ["ios", "26.x", both, "update-app"],
     ["web", "1", both, "update-app"],
@@ -135,14 +178,27 @@ describe("selectPhoneSigner (pq-identity O8): no noble, no classical fallback", 
     expect(nativeBackendOf("cryptokit")).toBe("cryptokit");
   });
 
-  test("a binding this phone lacks, or Android, refuses (never another backend)", () => {
+  test("a binding this phone lacks refuses (never another backend)", () => {
     expect(
       phoneSignerLookup({ os: "ios", osVersion: "26.0", native: awsOnly })("cryptokit-se"),
     ).toEqual({ ok: false, reason: "update-app" });
-    expect(phoneSignerLookup({ os: "android", osVersion: "14", native: both })("aws-lc")).toEqual({
+    expect(
+      phoneSignerLookup({ os: "android", osVersion: "36", native: awsOnly })("cryptokit"),
+    ).toEqual({ ok: false, reason: "update-app" });
+    expect(phoneSignerLookup({ os: "android", osVersion: "36", native: null })("aws-lc")).toEqual({
       ok: false,
-      reason: "unsupported-android",
+      reason: "update-app",
     });
+  });
+
+  test("Android: a stored aws-lc key signs on the module's aws-lc", async () => {
+    const native = fakeNativePq(systemRandom, { cryptoKit: false });
+    const found = phoneSignerLookup({ os: "android", osVersion: "36", native })("aws-lc");
+    if (!found.ok) throw new Error(`refused: ${found.reason}`);
+    const key = await found.signer.generate(false);
+    native.backends.length = 0;
+    await found.signer.sign(key, new Uint8Array([1]), new Uint8Array([2]));
+    expect(native.backends).toEqual(["aws-lc"]);
   });
 
   test("sigBackendOf binds a CryptoKit SE key, a software CryptoKit key and an aws-lc key apart", () => {

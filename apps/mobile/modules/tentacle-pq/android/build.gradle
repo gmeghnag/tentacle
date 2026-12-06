@@ -1,0 +1,76 @@
+// The tentacle-pq Expo module on Android (docs/feat/pq-native-android.md):
+// libtentaclepq.so = the shared aws-lc shim + JNI, over the prefixed aws-lc
+// that `bun scripts/awslc-android.ts` vendors (never committed).
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.tentaclepq'
+version = '0.1.0'
+
+def tpqAbis = ["arm64-v8a", "x86_64"]
+
+// No APK is ever built without aws-lc: fail the configure, naming the command.
+tpqAbis.each { abi ->
+  if (!file("vendor/${abi}/libcrypto.a").exists()) {
+    throw new GradleException("aws-lc for Android missing (${abi}) — run: bun scripts/awslc-android.ts")
+  }
+}
+
+// A9: the ONE tracked notices file, copied into the assets at build time.
+def tpqNotices = layout.buildDirectory.dir("generated/tpq-notices")
+def copyNotices = tasks.register("copyNotices", Copy) {
+  from("../ios/THIRD-PARTY-NOTICES.txt")
+  rename { "tentacle-pq-THIRD-PARTY-NOTICES.txt" }
+  into(tpqNotices)
+}
+preBuild.dependsOn(copyNotices)
+
+android {
+  namespace "expo.modules.tentaclepq"
+  defaultConfig {
+    versionCode 1
+    versionName '0.1.0'
+    testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+    ndk {
+      abiFilters(*tpqAbis)
+    }
+    externalNativeBuild {
+      cmake {
+        arguments "-DANDROID_STL=none"
+      }
+    }
+  }
+  buildTypes {
+    debug {
+      // O4 parity: the known-seed route exists only in debug builds (instrumented tests).
+      externalNativeBuild {
+        cmake {
+          arguments "-DTPQ_TEST_JNI=ON"
+        }
+      }
+    }
+  }
+  externalNativeBuild {
+    cmake {
+      path "CMakeLists.txt"
+      version "3.22.1"
+    }
+  }
+  sourceSets {
+    main {
+      assets.srcDirs += tpqNotices
+    }
+    androidTest {
+      // The SAME vectors as Bun and `swift test`, read in place (no copy).
+      assets.srcDirs += "../../../../../packages/transport/test/vectors"
+    }
+  }
+}
+
+dependencies {
+  androidTestImplementation "androidx.test:runner:1.6.2"
+  androidTestImplementation "androidx.test.ext:junit:1.2.1"
+  androidTestImplementation "junit:junit:4.13.2"
+}

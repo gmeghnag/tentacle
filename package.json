@@ -36,7 +36,8 @@
     "release": "bun run scripts/release.ts",
     "windows:manifests": "bun run scripts/windows-manifests.ts",
     "awslc:ios": "bun run scripts/awslc-ios.ts",
-    "test:swift": "bun run scripts/awslc-ios.ts && cd apps/mobile/native-tests/PushCoreTests && swift test"
+    "test:swift": "bun run scripts/awslc-ios.ts && cd apps/mobile/native-tests/PushCoreTests && swift test",
+    "awslc:android": "bun run scripts/awslc-android.ts"
   },
   "dependencies": {
     "react-devtools-core": "file:./stubs/react-devtools-core"

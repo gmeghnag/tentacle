@@ -50,7 +50,7 @@ import {
 import { sha256Hex } from "../src/hash.ts";
 import { MAYBE_RESET_STREAK, createLinkDiagnoser } from "../src/link-diagnosis.ts";
 import { followLinkUp } from "../src/link-status-watcher.ts";
-import type { SigBackend } from "../src/pq-select.ts";
+import { type SigBackend, phoneSignerLookup, unavailableKem } from "../src/pq-select.ts";
 import type { RNWebSocketCtor } from "../src/rn-websocket.ts";
 import { rnWebSocketCtor } from "../src/rn-websocket.ts";
 import {
@@ -1270,19 +1270,18 @@ describe("pq-identity O8: the dial signs with the record's own key, or never sta
     expect(seen.dials).toBe(0);
   });
 
-  test("Android / no module refuses with the signer copy and dials NOTHING", async () => {
-    for (const reason of ["unsupported-android", "update-app"] as const) {
+  test("no module (iOS or Android) refuses with the signer copy and dials NOTHING", async () => {
+    for (const os of ["ios", "android"] as const) {
+      const input = { os, osVersion: os === "ios" ? "18.3.1" : "36", native: null };
       const { seen, Ws } = counting();
       const opened = openComputer(record(), {
         WebSocket: Ws,
         random: systemRandomBytes,
-        kem: nobleKem(systemRandomBytes),
-        signers: () => ({ ok: false, reason }),
+        kem: unavailableKem(),
+        signers: phoneSignerLookup(input),
       });
       await expect(opened).rejects.toBeInstanceOf(ComputerRecordError);
-      await expect(opened).rejects.toThrow(
-        reason === "unsupported-android" ? "Android" : "Update the app",
-      );
+      await expect(opened).rejects.toThrow("Update the app");
       expect(seen.dials).toBe(0);
     }
   });

@@ -62,6 +62,12 @@ import { createLinkDiagnoser, diagnosisMessage } from "../src/link-diagnosis.ts"
 import { createLinkRegistry } from "../src/link-registry.ts";
 import { type PairingState, pairingView, reduce, runPairing } from "../src/pairing-flow.ts";
 import { cryptoKitKem } from "../src/pq-cryptokit.ts";
+import {
+  type PhoneSignerSelection,
+  phoneSignerLookup,
+  selectPhoneKem,
+  selectPhoneSigner,
+} from "../src/pq-select.ts";
 import type { RNWebSocketCtor } from "../src/rn-websocket.ts";
 import { rnWebSocketCtor } from "../src/rn-websocket.ts";
 import { fakeNativePq } from "./fake-native-pq.ts";
@@ -325,6 +331,8 @@ async function pairThroughFlow(options: {
   readonly onPaired?: (computerId: string) => void;
   /** The phone's ML-KEM backend (default: noble, the iOS < 26 path). */
   readonly kem?: PqKem;
+  /** The phone's signer selection (default: the test signer). */
+  readonly signer?: PhoneSignerSelection;
 }): Promise<{ readonly ok: boolean; readonly state: PairingState }> {
   if (options.state.name !== "review") {
     throw new Error(`not at review: ${options.state.name}`);
@@ -339,7 +347,7 @@ async function pairThroughFlow(options: {
     dial: phoneDial,
     random: systemRandom,
     kem: options.kem ?? nobleKem(systemRandom),
-    signer: TEST_SIGNER_SELECTION,
+    signer: options.signer ?? TEST_SIGNER_SELECTION,
     signal: options.signal,
     dispatch: (action) => {
       state = reduce(state, action);
@@ -481,6 +489,54 @@ describe("pairing over /e2e, as the phone does it", () => {
     expect(Array.isArray((await link.client.sessionList({ limit: 5 })).sessions)).toBe(true);
     expect(link.diagnosis.current()).toBe("ok");
     expect(native.calls).toEqual(["kemKeygen", "kemDecaps", "kemKeygen", "kemDecaps"]);
+    expect(native.liveKeys()).toBe(0);
+    await link.close();
+  }, 30_000);
+
+  test("Android: the aws-lc module pairs over v4 and reconnects, signing from the stored seed (docs/feat/pq-native-android.md)", async () => {
+    // The Android path end to end, minus the Kotlin: the REAL selectors on
+    // `os: "android"` over a fake module with the bridge's exact shape (aws-lc
+    // only), against the daemon's BoringSSL. Every native call is aws-lc's.
+    const native = fakeNativePq(systemRandom, { cryptoKit: false });
+    const input = { os: "android", osVersion: "36", native };
+    const kemSelection = selectPhoneKem(input);
+    const signer = selectPhoneSigner(input);
+    if (!kemSelection.ok || !signer.ok) throw new Error("android refused");
+    expect([kemSelection.reason, signer.reason, signer.backend]).toEqual([
+      "android",
+      "android",
+      "aws-lc",
+    ]);
+    const dir = computerConfigDir();
+    const { url } = serve(dir);
+    const pairing = await startPair({ dir, address: url });
+    const memory = memoryKV();
+    const store = createComputerStore({ kv: memory.kv, keychainAccessible: 1 });
+    const { ok } = await pairThroughFlow({
+      state: reviewed(pairing.text),
+      store,
+      kem: kemSelection.kem,
+      signer,
+    });
+    expect(ok).toBe(true);
+    expect(await pairing.done).toBe(0);
+
+    const identity = readIdentity(dir);
+    if (!identity.ok) throw new Error(identity.reason);
+    const computer = await store.get(recordIdOf(identity.identity.publicKey));
+    if (computer === undefined) throw new Error("stored computer missing");
+    expect(computer.pqKey?.sigBackend).toBe("aws-lc");
+    native.calls.length = 0;
+    const link = await openComputer(computer, {
+      WebSocket: PhoneWebSocket,
+      random: systemRandom,
+      kem: kemSelection.kem,
+      signers: phoneSignerLookup(input),
+    });
+    expect(Array.isArray((await link.client.sessionList({ limit: 5 })).sessions)).toBe(true);
+    expect(link.diagnosis.current()).toBe("ok");
+    expect(native.calls).toContain("sigSign");
+    expect(new Set(native.backends)).toEqual(new Set(["aws-lc"]));
     expect(native.liveKeys()).toBe(0);
     await link.close();
   }, 30_000);

@@ -412,7 +412,126 @@ Red before green (AGENTS §9). Mutations are recorded in Execution.
 
 ## Execution
 
-*— (empty)*
+*— claude-opus-5-5, 2026-12-06*
+
+**Repro re-run** (this branch, before any edit): identical to Context — `signer {"ok":false,"reason":"unsupported-android"}`, `kem noble not-ios`.
+
+**Step 0 — Android dev host (the second Mac, arm64), user space.** Installed: Android cmdline-tools 13114758
+(`latest`), platform-tools, emulator, `platforms;android-36` + `android-37.0`, `build-tools;37.0.0` + `36.0.0`,
+`ndk;27.1.12297006`, `cmake;3.22.1`, `system-images;android-36;google_apis_ps16k;arm64-v8a` (a **16 KB-page**
+image, `getconf PAGE_SIZE` = 16384), AVD on a Pixel 7 profile; Homebrew `ninja`, `go`. Already there: JDK 17, Homebrew
+cmake, Bun 1.4.5. The branch is rsynced to a scratch directory there (no git, never committed from).
+
+**Plan drift (precondition):** the generated `android/build.gradle` declares **no** `ndkVersion`/`minSdk`. Expo's
+root-project plugin takes them from react-native's `gradle/libs.versions.toml` (the `expoLibs` catalog,
+`expo-modules-autolinking` `ExpoAutolinkingSettingsExtension.kt:99-133`, `ExpoRootProjectPlugin.kt:202-208`), with
+`android.minSdkVersion` in `gradle.properties` as the only override. `awslc-android-core.ts` `appToolchain` reads
+exactly that. Today: NDK `27.1.12297006`, minSdk 24, targetSdk 36, compileSdk 37 (react-native 0.88.0).
+
+**Step 1 — STOP gate: PASSED.**
+
+- (a) `bun scripts/awslc-android.ts` on the host: both ABIs built from the pin in 1 min 24 s, every global
+  `TENTACLE_AWSLC_*`, `…mlkem_ntt_aarch64_asm` / `…mldsa_ntt_aarch64_asm` defined on arm64-v8a:
+  `awslc-android: built arm64-v8a + x86_64 (aws-lc v5.15.0, NDK 27.1.12297006)`.
+- (b) a 30-line C probe (scratch `probe.c` + generated `probe_data.h`: ACVP keyGen tcId 26 and Bun's
+  `pq-crosscheck-v1.json` ML-DSA row), compiled with the NDK clang against the SAME `tpq_awslc.c` and the vendored
+  prefixed `libcrypto.a`, run by `adb shell` on the arm64 emulator:
+  ```
+  mlkem keyGen acvp row: MATCH
+  mldsa verify bun sig with ctx: 1
+  mldsa verify bun sig empty ctx: 0 (want 0)
+  PROBE PASS
+  ```
+  The first run segfaulted (rc 139) before printing: the executable was linked with the default 4 KB
+  `max-page-size` on a 16 KB-page kernel. With `-Wl,-z,max-page-size=16384` (what A5 prescribes for the `.so`) it
+  passes. That is direct evidence the APK's 16 KB-alignment check is load-bearing, not cosmetic.
+- (c) `expo-secure-store` 58.0.3 on Android: values live in SharedPreferences `"SecureStore"`
+  (`SecureStoreModule.kt:361-362,375`), each AES-256-GCM-encrypted under an `AndroidKeyStore` key
+  (`AESEncryptor.kt:58-62,143`, `SecureStoreModule.kt:376`), which is non-exportable. The config plugin (applied: it is
+  in `app.json` `plugins`, default `configureAndroidBackup = true`, `plugin/src/withSecureStore.ts:32`) sets
+  `fullBackupContent` / `dataExtractionRules` that **exclude** the `SecureStore` prefs from cloud backup AND
+  device transfer (`res/xml/secure_store_data_extraction_rules.xml:5-12`, `secure_store_backup_rules.xml:4-7`); the
+  generated manifest carries both attributes. So the seed is not backed up, and a copy would be ciphertext under a key
+  that never leaves the device. A6 holds; no owner question.
+
+**Files 1 — build (DONE).** `scripts/awslc-android-core.ts` (pure: `appToolchain`, `ndkRefusal`, `androidCmakeArgs`,
+`elfSymbolList`/`elfSymbolProblems`, `missingPrerequisites`, and the APK checks `loadAlignProblems`, `exportProblems`,
+`fromSeedProblems`), `scripts/awslc-android.ts` (driver), `scripts/test/awslc-android.test.ts` (21 pass), root
+script `awslc:android`, `.gitignore` (`android/vendor/`, `build/`, `.cxx/`). Drift:
+- the pin, `archiveRefusal`, `stampFor`/`needsRebuild` and `noticesRefusal` are imported from `awslc-ios-core.ts`; the
+  ~25-line download/unpack (`ensureSource`) is re-written in the Android driver against the SAME cache dir and the SAME
+  refusal, because the iOS driver runs `main()` on import and moving it would change the iOS stamp (an iOS rebuild) for
+  no behaviour change. The smaller diff (plan: executor's call);
+- ELF names carry no leading `_`, so the Mach-O `prefixSymbolList` would drop every symbol: `elfSymbolList` is the ELF twin;
+- the stamp's `build` hash also covers the NDK version and minSdk.
+
+**Files 2 — native module (DONE, emulator-verified).** `modules/tentacle-pq/android/`: `build.gradle`,
+`CMakeLists.txt`, `AndroidManifest.xml`, `src/main/cpp/{tpq_jni.c,tpq_jni_test.c,tpq_exports.map}`,
+`src/main/java/expo/modules/tentaclepq/{TentaclePqModule,AwsLcCore,PqChecks}.kt`,
+`src/androidTest/java/expo/modules/tentaclepq/{AwsLcVectorsTest,AwsLcTestNative}.kt`; `expo-module.config.json`
+gains android. `./gradlew :tentacle-pq:connectedDebugAndroidTest` on the arm64 16 KB emulator:
+`Finished 13 tests on tpq36(AVD) - 16` · `BUILD SUCCESSFUL` (25 ML-KEM keyGen ek+dk rows, 10 decaps rows, 10 ek-check
+rows, Bun + CryptoKit fixtures incl. implicit rejection, round trip / one-shot / eviction at 33 / lengths, 25 ML-DSA keyGen,
+15 sigVer, both fixtures' signatures with ctx and refused with empty / flipped / 256-B ctx, sign-with-ctx + seed storage,
+refusals, and the fixture writer). Drift:
+- the version script exports `Java_*` only: the NDK links with `--no-undefined-version`, and there is no `JNI_OnLoad`
+  (the first build failed on exactly that);
+- `Constant("awsLc")` is `AwsLcNative.loaded`, not a literal `true`: the app also packages armeabi-v7a/x86, where no
+  `.so` is built (A3), so such a device answers `awsLc: false` → `update-app` before any dial, instead of
+  "native call failed" mid-pairing;
+- `kemDk` / `kemFromDk` are test-only JNI too (only `tpq_jni_test.c`), so the Release `.so` binds the production calls only;
+- the fixture is pulled with `-Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true` + `adb exec-out run-as
+  expo.modules.tentaclepq.test cat files/pq-crosscheck-awslc-android-v1.json` (connectedAndroidTest otherwise uninstalls
+  the test APK and its files), then normalized to 2-space JSON.
+
+Mutations (Tests 3, each run = 13 tests executed on the emulator; scratch `mutate-itest.sh`):
+```
+M1 JNI drops the ctx (length 0) in sigVerify        rc=1  (red)
+M2 decaps returns the ciphertext head               rc=1  (red)
+M3 PqChecks.encapsulationKeyIsReduced always true   rc=1  (red)
+restored                                            rc=0  Finished 13 tests
+```
+
+**Files 3 (partial) — transport.** `pq-native.ts`: `PqKem["backend"]` gains `"none"` (the refusing stand-in). `"noble"`
+stays until Files 6 deletes `kem.ts`, so each step typechecks. `vectors/pq-crosscheck-awslc-android-v1.json` (from the
+emulator). Not done: `mlkem768-fixed-v1.json`, `test/support/fixed-kem.ts`, README provenance (Files 6 prerequisites).
+
+**Files 4 — JS selection (DONE except `pq-native-expo.ts` comment).** `pq-select.ts`: `selectPhoneKem` returns the
+union; Android + `awsLc` → `aws-lc/android`; every former noble row → `update-app`; `selectPhoneSigner` Android +
+`awsLc` → `aws-lc/android` (`preferSecureEnclave: false`); `unsupported-android` removed (type, copy); `unavailableKem()`
+added; `PhoneKemInput` loses its now-unused `random`. `pairing-flow.ts`: the `unsupported-android` failure kind is gone.
+`App.tsx`: `PHONE_KEM_SELECTION`, a refused KEM wired as `unavailableKem()`, log `backend=none reason=update-app`.
+`kem-timing-expo.ts`: `runPqProbe` takes the union (`runKemTiming`, noble, stays until Files 6).
+
+Tests 1/2 — RED on the old selector (before the code change): `13 pass · 39 fail` in `pq-select.test.ts`, every new row
+failing on its assertion (no `ok`, `unsupported-android`, `noble`). GREEN after: `pq-select` 52 pass; with
+`pairing-flow` + `connection`: 113 pass / 0 fail; `tsc -p apps/mobile` clean. New: the KEM ⇔ signer equivalence table;
+Android pairs over v4 AND reconnects from the stored aws-lc record against the REAL daemon through the real selectors
+(`pairing-e2e.test.ts`, fake module, every native call `aws-lc`, `sigSign` on the reconnect); Android/iOS without the module
+refused with 0 dials (`pairing-flow`, `connection`). Mutations:
+```
+Ma a refused iOS KEM selection let through (→ aws-lc)   4 fail (incl. "KEM refused ⇔ signer refused")
+Mc unavailableKem resolves instead of rejecting         1 fail (the unavailableKem test)
+restored                                                77 pass / 0 fail
+```
+
+**Tests 4 (DONE).** `pq-crosscheck.test.ts` gains "the Android aws-lc fixture reads back on Bun" (own output for Bun's
+key; Bun decapsulates its `ct`; verifies its signature with ctx, refuses empty ctx): 10 pass. Mutation: one hex digit of
+the fixture's `sig` flipped → `9 pass · 1 fail`; restored → 10 pass.
+
+**NOT DONE (this run ran out of context; next executor continues here, in this order):**
+1. `pq-native-expo.ts` comment (Files 4).
+2. Files 5: the Android device layer in `apps/mobile/e2e/run.ts`, `kem-backend.ts` android + sig lines, flow
+   `android-pq.yaml`, `scripts/android-pq-gate.ts` + `-core.ts` + test (the APK checks already exist and are tested in
+   `awslc-android-core.ts`), then re-add the root script `test:android` (removed for now so no script points at a
+   missing file). Then the gate run on the host: Release APK checks (16 KB LOAD align, `Java_*`-only exports, no
+   `from_seed`), the A14 size delta, the e2e v4 pairing + relaunch reconnect, and the e2e red on `main`.
+3. Files 6 (noble removal) with the fixed-KEM fixture generated by noble FIRST; the repo-wide guard red→green.
+4. Changelog: the fragment currently omits the noble clause (not yet true); append it with Files 6.
+5. `bun run test:swift` (the shim is unchanged, so expected green) and the full gate.
+
+Host state for the next run: SDK/NDK/emulator installed (Step 0), AVD `tpq36`, the branch rsynced to a scratch
+directory with `vendor/` built and `android/` prebuilt; the gate ran nothing else there.
 
 ## Review
 

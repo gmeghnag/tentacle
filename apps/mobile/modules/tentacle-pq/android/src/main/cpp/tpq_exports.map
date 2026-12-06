@@ -1,0 +1,9 @@
+/* A5: the .so exports only the JNI entry points (`Java_*`; there is no
+   JNI_OnLoad, and the NDK links with --no-undefined-version); aws-lc and the
+   shim stay hidden. */
+{
+  global:
+    Java_*;
+  local:
+    *;
+};

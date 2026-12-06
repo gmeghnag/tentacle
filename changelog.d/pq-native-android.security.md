@@ -1,0 +1,1 @@
+- **Native post-quantum on Android.** Android now pairs and connects over E2E v4 with ML-KEM-768 and ML-DSA-65 on aws-lc compiled into the app (the same pinned build as iOS 18–25). Android devices pair once.
