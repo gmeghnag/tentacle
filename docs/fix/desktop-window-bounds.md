@@ -252,4 +252,28 @@ then `bun run check`.
 
 ## Review
 
-*— <model-id>, <YYYY-MM-DD>*
+*— claude-opus-5-5, 2026-12-06* (fresh context; same model as the plan's author,
+not the executor (deepseek); shared blind spots with the plan are possible)
+
+**Verdict: APPROVE.** No HIGH/MEDIUM findings.
+
+- **Gate:** `bun run desktop:test` 184 run / 1 skipped / 0 failures;
+  `bun test` contract + posix-only 18 pass / 11 skip (opt-in real-helper) / 0 fail;
+  `bun run test` 25147 pass / 24 skip / 0 fail; lint clean; typecheck clean.
+- **Mutation:** both row mappers pointed back at `rectFromBounds` → 9 assertion
+  failures across 3 of 5 `WindowRowsTests` (fact, frame, own-pid frame); reverted,
+  `git status` clean.
+- **Premises:** `windowFacts`/`windowFrames` are the only CG-row readers (holds:
+  the diff routes both through the new pure mappers); `rectFromBounds` stays the
+  wire parser (unchanged); filters (layer 0, own pid, every layer in the hit test)
+  are preserved byte-for-byte.
+- **Attacks tried:** (1) filter drift in the extraction — none; (2) partial / wire-shaped
+  bounds accepted by `CGRect(dictionaryRepresentation:)` — pinned nil by
+  `testCGBoundsParserIsNotTheWireParser`; (3) privacy grep of the diff (paths,
+  IPs, host names) — none; (4) `covered`/`moved` becoming live — designed behaviour;
+  the SCK-vs-CG coordinate-space claim is proven only by the opt-in real-helper
+  contract test (not run here: no `TENTACLE_DESKTOP_HELPER`).
+- **Low (merge note):** `scripts/test/posix-only.test.ts:307-310` is out of scope
+  and duplicates main's `c363f77f` in the same hunk with different comments — at
+  merge take main's side.
+- **Executor:** kept to the plan's files; the posix-only hunk is the only drift.
