@@ -959,3 +959,35 @@ test:android` **5 times in a row as one command each** — all `G0-AND PASS` —
 If the 5 runs still show the missing-selection-line flake, STOP and report the evidence (do not widen
 timeouts further). Changelog: add one clause to the existing fragment only if user-visible (a log that
 lost lines is — say «app logs no longer drop lines»).
+
+### Round 2
+
+This round covers the resumed series and reviews `f59e911b..HEAD`. The code is in `fe35297b`; `HEAD` (`88596191`) changes the doc only.
+
+**Verdict: REQUEST-CHANGES.** The HIGH is resolved. The MEDIUM's code change is in, but `G0-AND` is still not reliably green. The orchestrator has approved a root-cause fix for it, and that fix has not been made yet.
+
+1. **HIGH — RESOLVED.** `e2e-push-ask-flows.test.ts:13-14,43-45` exempts `android-pq.yaml` and records the true reason. A new test (`:58-60`) requires the flow to contain `assertNotVisible: "<PUSH_ASK_TITLE>"`, and `android-pq.yaml:48-50` now has that assertion; the two `optional: true` taps are gone.
+   - Mutation 1: I swapped the assertion back to an optional `Continue` tap → the new test fails (3 pass / 1 fail).
+   - Mutation 2: I dropped the exemption → the `_push-allow` guard fails (3 pass / 1 fail).
+   - Both were reverted, and `git status` is clean.
+2. **MEDIUM — still open: `bun run test:android` (`G0-AND`) still flakes.**
+   - `run.ts:1423,1532` now gives Android its own `ANDROID_KEM_WAIT_MS = 30_000`, and the check still polls (no fixed sleep). The timeout constant has no unit test to mutate.
+   - The executor's own runs: 1 FAIL, then 1 PASS. On the failing run the selection line never appeared, even after 30 s, so the timeout was not the cause.
+   - Their hypothesis holds up when I read the code. `app-log-fs.ts:95-112` `append` reads the file, then writes it back whole, and nothing makes one append wait for another. Two appends that overlap can drop a line.
+   - This bug predates the branch (the file is not in `main...HEAD`), and it affects both platforms.
+   - It is open until the approved serialized-append fix lands, with a test that loses a line on the current code, and `test:android` passes 5 times in a row.
+
+Regressions on the diff: none found. The `assertNotVisible` runs after `computers-list` appears. If the explainer ever showed up later than that, it would block the next `tapOn` and fail the flow, so the change cannot fail silently.
+
+Gate:
+- `bun run lint`: clean (3229 files).
+- `bun run typecheck`: clean.
+- Touched tests (`e2e-push-ask-flows`, `e2e-android`, `e2e-flows`): 89 pass / 0 fail.
+- `bun run test`, first run: 25065 pass · 16 skip · 1 fail. The failure was `packages/cli/test/oneshot-session.test.ts` "10: an MCP tool is in the first request", a 10 s timeout under parallel load. The branch does not touch `packages/cli`, and the file passes on its own (12 pass).
+- `bun run test`, re-run: 25066 pass · 16 skip · 0 fail.
+
+I did not run `test:android` this round: the flake is known, and the fix for it is still to come.
+
+Privacy scan of the round's diff: clean.
+
+*— claude-opus-5-5, 2026-12-07* (same model family as the orchestrator; a fresh context)
