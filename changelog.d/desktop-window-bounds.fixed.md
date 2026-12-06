@@ -1,0 +1,1 @@
+- **macOS desktop control acts on windows again.** Every acting op (`focus`, `input`, `close`, launch-then-act) said `no_such_window` for a window `windows` listed, because the helper read CoreGraphics window bounds with the wrong key names; live video also fell back to the thumbnail. The bounds are now parsed with CoreGraphics' own keys.
