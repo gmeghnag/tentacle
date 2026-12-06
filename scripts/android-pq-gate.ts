@@ -74,7 +74,7 @@ function apkProblems(apk: string): string[] {
     if (sizes[abi] === undefined) continue;
     const so = join(SCRATCH, `${abi}-${PQ_LIBRARY}`);
     const bytes = Bun.spawnSync(["unzip", "-p", apk, `lib/${abi}/${PQ_LIBRARY}`]).stdout;
-    writeFileSync(so, bytes);
+    writeFileSync(so, new Uint8Array(bytes));
     const label = `${abi}/${PQ_LIBRARY}`;
     problems.push(...loadAlignProblems(label, capture([join(bin, "llvm-readelf"), "-lW", so]).out));
     problems.push(
