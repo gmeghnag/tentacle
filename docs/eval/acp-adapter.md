@@ -2,359 +2,581 @@
 
 > **Status:** eval (Context + Review; Implementation/Execution empty until promoted)
 > **Branch:** none — an `eval` is committed directly to `main` (AGENTS §10)
-> **Type:** eval · **Size:** M (v1, upper end) · **Blast:** load-bearing (the permission path and the single broker, stdout-is-the-channel, a new runtime dependency) · **Suited:** strong model executes; mandatory fresh-context Review.
+> **Type:** eval · **Size:** v1 = M, split v1a M + v1b S · **Blast:** load-bearing (the single broker and the permission path, stdout-is-the-channel, a new runtime dependency) · **Suited:** a strong model executes; fresh-context Review is mandatory.
 
 ## Context
 
-*— claude-opus-5-5, 2026-10-30 (refresh)*
+*— claude-opus-5-5, 2026-12-05*
 
-Every `file:line` below was re-read at commit `a4ddda0` (protocol 14). ACP facts
-come from the schema shipped in `@agentclientprotocol/sdk@2.1.0`
-(`schema/v1/schema.json`, ACP v1), not from memory. The public web was not
-reachable from this session (WebSearch/WebFetch not granted), and nothing here
-was run against a real Zed: see *Review — refresh*.
-
-**The question being decided:** should tentacle speak the Agent Client
-Protocol (ACP) so editors like Zed can drive it as an external agent, and if
-yes, *how*: change the internal wire to ACP, or add an ACP adapter in front of
-the existing runtime? What does it cost, and where can it break?
+**The question being decided:** should tentacle speak the Agent Client Protocol
+(ACP) so editors like Zed can drive it as an external agent? If yes, *how*:
+change the internal wire to ACP, or put an ACP adapter in front of the existing
+runtime? What does it cost, and where can it break? The owner asked this
+refresh to: verify what was claimed, decide whether the design must be
+reshaped, and say how to close the eval.
 
 ### Why
 
-Zed launches an external agent as a subprocess and talks JSON-RPC 2.0 over
-stdio, newline-delimited. Today the only way to use tentacle with Zed is the TUI
-in Zed's integrated terminal: no agent panel, no follow-along, no native
-permission prompts, no diff review.
+Zed launches an external agent as a subprocess and speaks JSON-RPC 2.0 over
+stdio, one JSON object per line. Today the only way to use tentacle in Zed is
+the TUI in Zed's terminal. That gives no agent panel, no follow-along, no
+native permission prompts and no diff review.
 
-### What changed since 2026-10-19
+### Refresh 2026-12-05
 
-| 19/10 claim | Today | Effect |
-|---|---|---|
-| Risk 2: `toolCallId` lost on the client | **Still lost, later in the path.** The wire carries it (`protocol/src/permission.ts:57`, set at `daemon/src/hosted-session.ts:509-512`). `core/src/permission.ts:79` is the daemon-side gate → requester field. The client drops it: `toPermissionRequest` (`client/src/permission-router.ts:62-71`), the `prompt` action (`:218-233`) and the broker call (`client/src/remote-client.ts:1869-1874`) pass only `signal`, `turnId`, `agent` | Not solved. Small fix, and it needs `sessionId` too (risk 2) |
-| Wire schemas are `.strict()`, ACP fields rejected | False since v10: strip schemas | Pointing Zed at `serve --stdio` now fails on the version check (`daemon/src/connection.ts:321`: ACP `1` vs `14`) |
-| `session/new {cwd?, messages?, sessionId?}` | Replaced by `session/open` (`protocol/src/session.ts:425`) | Sessions belong to the daemon |
-| `session/request_permission` is reshaped 1:1 | Permissions are session events: `permission_request` + `session/resolve_permission`, first answer wins, no timeout (`protocol/src/permission.ts:54,87`; ADR-004, `ARCHITECTURE.md:70-74`) | The adapter is a broker requester; it never sees the wire |
-| §7 "additive; version stays 1" as a reason against Option A | Pre-public: breaking is allowed with a bump | Option A's rejection needs a different reason |
-| `@agentclientprotocol/sdk`: `AgentSideConnection` | **Removed** in SDK 2.x (0 hits in `dist/v1`): `agent()` + `onRequest(methods…)` + `connect(stream)` | Spike A uses the new API. Pin exact |
-| SDK cost unknown | Peer `zod ^3.25.76 \|\| ^4`, imports `zod/v4`. The repo pins `3.23.8` in 9 packages | **New blocker for the naive install** (Spike A) |
-| Worker stderr "must be routed, not inherited onto stdout" | The worker is a thread (`cli/src/local-runtime.ts:438`), not a child process | Replaced by the real stdout list (risk 3) |
-| First-run scaffold can pollute stdout | File writes only (`config/src/load.ts:417-425`) | Struck |
-| Diffs need new wire fields | A unified patch and path already ride `tool_call_update` (`daemon/src/mapping.ts:182-188`) | v2 is adapter-only for after-the-fact diffs (risk 5) |
-| Images are "an additive `ContentBlock[]` overload" | The daemon refuses non-text (`daemon/src/mapping.ts:128`); `ChatMessage.content` is a string (`protocol/src/session.ts:34`) | Blocked on `docs/eval/attachments.md`, not an adapter task |
+Basis: `main` at `448a60ca` (protocol **36**; the previous refresh was
+`a4ddda0`, protocol 14). ACP facts come from the schema shipped in
+`@agentclientprotocol/sdk@2.12.1` (`schema/v1/schema.json`, 203 definitions,
+`PROTOCOL_VERSION = 1`) and from the public ACP and Zed docs, fetched today.
+Zed installed on the test Mac: **1.24.4**. Spikes ran in
+`<repo>/.tentacle/tmp/acp-adapter/` (gitignored; the essentials are pasted
+below).
 
-### Evidence: tentacle is ACP-*shaped*, not ACP-*compatible*
+What changed, in one list:
 
-ADR-004 (`ARCHITECTURE.md:65-74`) modelled the semantics on ACP, with one
-deliberate departure: a permission is session state. There is no `acp`
-subcommand: `tentacle acp` today is a **one-shot prompt with the word "acp"**
-(`cli/src/flags.ts:522-546`).
+1. **The adapter now has two proven places to run, both through
+   `createLocalRuntime`.**
+   - *In-process*: the one-shot path already drives a full session with no
+     worker and no Ink (`cli/src/oneshot-session.ts:70-121`).
+   - *The project's `serve` daemon*: `/remote-control`'s hop builds exactly
+     that client (`cli/src/hop-targets.ts:314-414`: shared broker,
+     `persist: false`, `pickDaemon({cwd})`).
+   - Spike A ran **both** with the SDK and a fake model. The design question
+     is no longer "can it", only "which place first" (D3).
+2. **ACP grew into most of what we have.** Stable v1 (SDK default entrypoint,
+   `dist/v1/stable/methods.d.ts`) now includes:
+   - `session/list`, `session/resume` (no replay), `session/close`,
+     `session/delete`, `logout`, `session/set_config_option`;
+   - `$/cancel_request`, `elicitation/*`;
+   - the updates `subagent_update`, `notice`, `usage_update`,
+     `session_info_update`, `plan_update`/`plan_removed`;
+   - a tool-call content `{type:"session"}` that points at a sub-agent session;
+   - client capabilities `subagents`, `plan`, `session.notices`,
+     `auth.terminal`.
 
-| ACP v1 (SDK 2.1.0 schema) | tentacle today | Gap for the adapter |
-|---|---|---|
-| `initialize {protocolVersion, clientCapabilities?, clientInfo?}` → `{protocolVersion, agentCapabilities?, authMethods?, agentInfo?}` | Same names, different content (`session.ts:53-103,152`); version 14 | The adapter answers itself |
-| `session/new {cwd, mcpServers}` (both required) → `{sessionId}` | `session/open`; a client `cwd` is **not honoured** (`daemon/src/session-host.ts:5-7,771`) | Risk 8 |
-| `session/prompt {sessionId, prompt: ContentBlock[]}` → `{stopReason}` **at turn end** | Acks at once; the end is `turn_end` (`session.ts:168,218`) | `RemoteSession.send` already hides this: the generator ends with the turn (`client/src/remote-session.ts:1206-1224`) |
-| stopReason `end_turn \| max_tokens \| max_turn_requests \| refusal \| cancelled` | `… max_iterations \| error` (`session.ts:182`) | `error` is a rejected generator → JSON-RPC error. `max_tokens` is unreachable: the client folds it to `end_turn` (`client/src/mapping.ts:71-82`). Harmless |
-| `session/update {sessionId, update:{sessionUpdate}}`; `tool_call {toolCallId, title, kind?, status?, content?, locations?, rawInput?}` | `type` discriminant (`updates.ts:213`), `tool_call` is `title,status,rawInput` (`updates.ts:40`). The adapter consumes `SessionEvent`s (`client/src/mapping.ts:29`), not wire updates | `kind`/`locations` derived from tool name + arguments |
-| `plan` (entries need `priority`) | `PlanSchema` exists; the daemon never emits it (`eventToUpdate`, `daemon/src/mapping.ts:209`) | Dropped from v1 |
-| `session/request_permission {sessionId, toolCall, options}` → `{outcome: cancelled \| selected}` | Broker requester with no `sessionId`, no `toolCallId`, no options | Risk 2 |
-| `session/cancel` | Same, optional `turnId` (`session.ts:226`) | `AbortSignal` on `send` (`remote-session.ts:745-749`) |
-| `available_commands_update`, `session_info_update`, `usage_update`, `notice`, `compaction_update` | Skills (`session/skills`), `session_title`, `agent_usage`, notices, `history_replaced` | **New helpers.** All stable in ACP v1. `/name` maps to `send(…, {skill})` (`remote-session.ts:517`) |
-| `session/load`, `session/list`, `session/resume`, `session/close`, `session/delete` (capabilities) | `session/list`, `session/open{since,reopen}`, `session/snapshot`, `session/close`, `session/delete` (`session.ts:425,466,508,667`) | **New helpers** for v2 (see phasing) |
-| `$/cancel_request` (SDK `cancellationSignal`) | Router `abort` (`permission-router.ts:116-118`) | Withdraws an open dialog, if Zed honours it |
+   The daemon-backed v1b (list/resume/close) is therefore a near 1:1 mapping.
+3. **Risk 2 is half solved.** `toolCallId` now reaches the broker: it is
+   display-only, from `permission-call-attribution`
+   (`core/src/permission.ts:328-335`; passed at
+   `client/src/remote-client.ts:5722`). `sessionId` still does not.
+4. **The silent auto-approve fallback is gone.** There is no in-process
+   fallback any more (`cli/src/main.ts:2236,3090`): `startWorkerRuntime`
+   throws `WorkerStartError` (`cli/src/local-runtime.ts:1917,2020,2090`).
+   `createLocalRuntime` takes `interactive` (`:1357-1361`), so D2's code
+   already exists.
+5. **Images are no longer blocked.** `session/prompt` takes `image` and
+   `attachment` blocks (`protocol/src/content.ts:99-105`, protocol 23), and
+   the daemon maps an attachment to a ref (`daemon/src/mapping.ts:200-212`).
+   An ACP image needs a blob upload, then a ref: an adapter task (v2c).
+6. **New ordering bug, found by Spike A.** The ACP permission request can
+   reach the client **before** its `tool_call`. The loop yields `tool_start`
+   before it authorizes (`agent/src/agent.ts:2690` vs `:2702`). The adapter's
+   event pump and the broker's requester race, and both orders were observed
+   across the two runs. The adapter must order its outbound frames (failure
+   mode F1).
+7. **The SDK churns but did not break.** Thirteen releases since 2.1.0
+   (2.12.1 on 2026-12-03); the schema moved 1.27→1.35 in five weeks, with no
+   breaking change after 2.0.0. The peer dependency is still
+   `zod ^3.25.76 || ^4`, plus a new **optional** peer,
+   `@modelcontextprotocol/server` (only for the experimental MCP-over-ACP
+   entrypoints).
+8. **zod.** Today's binary bundles **only** zod 3.23.8:
+   `@modelcontextprotocol/client` is a cli **devDependency**
+   (`cli/package.json:31-33`). So the SDK adds a second copy (4.6.7, already in
+   `bun.lock`). The dep-audit (`.tentacle/tmp/dep-audit/REPORT.md` §A1) puts
+   the zod 3→4 move in its own L eval and fixes GHSA-mrhx-c7xc-m3w5 with a
+   pre-zod length guard on zod 3. D1 below accounts for this.
+9. **Startup cost to watch.** In the spike, importing the stack took
+   2.3–2.6 s, from source and compiled alike. The real v0.13.0 binary does
+   `--version` in 174 ms warm. The cause was not isolated (two measurements,
+   stopped per §0). The mitigation is cheap: answer `initialize` before
+   loading the stack (F7).
 
-### Option A: make the internal wire ACP (rejected)
+### Claims of the 2026-10-30 eval, re-verified on `main` today
 
-Breaking is allowed now, so the reason changed. ACP has no answer for
-`model/stream`, snapshots, multi-client attach or `seq` replay. And ACP's
-permission is a request bound to one connection, which is exactly what
-permission events replaced to survive detach and restart (ADR-004). Adopting ACP
-would undo that design, or leave ACP plus extensions after a full migration.
+Status: **held** (true at the same place) · **moved** (true, new citation) ·
+**false** (no longer true) · **changed** (partly true; see note).
 
-### Option B: an ACP adapter as a new frontend (recommended)
-
-`tentacle acp` is a **frontend**, a peer of the TUI. It is an ACP agent on
-stdin/stdout on one side and an ordinary `RemoteClient` on the other, through
-`createLocalRuntime` (`cli/src/local-runtime.ts:293`). No daemon or protocol
-change, so no `PROTOCOL_VERSION` bump.
-
-```
-Zed ──ACP/stdio──▶ tentacle acp ── acp-map (pure) ──▶ RemoteClient ──RPC──▶ worker daemon (agent loop, tools)
-                      ▲                                    │
-                      └──── single PermissionBroker ◀──────┘
-```
-
-- **One session path.** Agent loop and tools stay daemon-side; `SessionController.send`
-  is reused, not copied.
-- **Logic in pure modules.** Translation lives in one React-free, table-driven
-  `acp-map.ts`; the `cli` file only wires.
-- **Persistence on main.** `persistingController` (`local-runtime.ts:136`) saves
-  after each turn into the same JSON store.
-- **Dispatch before config.** `acp` branches next to `connect`/`update`
-  (`cli/src/main.ts:331,374`), before `loadConfig` (`:402`), because `cwd` is only
-  known at `session/new` (risk 8), and a config error must become a JSON-RPC
-  error, not stdout text and exit 1 (`:408`).
-
-**Editor-facing side.** Recommendation: the official SDK, pinned exact, stable
-entrypoint only, on the two-zod layout (decision D1). Spike A proved it works in a
-Bun-compiled binary. In-house remains viable: ACP v1 stable is small, `RpcPeer`
-plus `streamChannel` (`transport/src/stream-channel.ts:28`) already frame it, and
-it avoids zod entirely; but we would own schema drift across ~180 definitions.
-
-### Spike A — the SDK in a compiled binary: PASS, with a zod condition
-
-Bun 1.4.3, macOS, `@agentclientprotocol/sdk@2.1.0` (exact), in
-`.tentacle/tmp/acp-adapter/`. A raw-JSON driver (no SDK on its side) drove each
-**compiled binary** over stdio, with an unknown capability field, a cancel with
-no turn, and an unknown method.
-
-| Layout | Build | Handshake | Binary |
+| # | 2026-10-30 claim | Status | Today |
 |---|---|---|---|
-| empty baseline | ok | — | 70 862 450 B |
-| SDK + zod 4.6.7 (`spike/`) | ok, 108 modules | **ok** | 71 143 154 B (+0.27 MiB) |
-| SDK + **zod 3.23.8, the repo's pin** (`spike-zod323/`) | **FAIL**: `Could not resolve: "zod/v4"` | — | — |
-| SDK + zod 3.25.76, the SDK's minimum (`spike-zod323/`) | ok, 77 modules | **ok** | 71 060 594 B |
-| Workspace: `proto` on zod 3.23.8, `cli` on SDK + zod 4.6.7, both used (`spike-ws/`) | ok, 110 modules | **ok** | not measured |
+| 1 | The wire carries `toolCallId` (`protocol/src/permission.ts:57`) | moved | `:85`; `permission_request` `:83`; `resolve_permission` `:144` |
+| 2 | Set at `daemon/src/hosted-session.ts:509-512`; `"pending"` when absent (`:512`) | moved | `:1774` (`toAskUpdate(…, toolCallId ?? "pending", …)`), `:1959` |
+| 3 | The client drops `toolCallId` before the broker (`permission-router.ts:62-71,218-233`, `remote-client.ts:1869-1874`) | **false** | Passed through: `remote-client.ts:5717-5730`; field `core/src/permission.ts:335`. `sessionId` is still absent from `PermissionRequestOptions` (`:296-365`) |
+| 4 | `core/src/permission.ts:79` is the gate → requester field | moved | `PermissionRequestOptions` `:296` |
+| 5 | Pointing Zed at `serve --stdio` fails the version check (`daemon/src/connection.ts:321`) | moved | `:1089-1104` (ACP `1` vs `36`) |
+| 6 | `session/new` replaced by `session/open` (`protocol/src/session.ts:425`) | moved | `OpenParamsSchema` `:2007`; method name `methods.ts:185` |
+| 7 | Permission = session events, first answer wins, no timeout (`permission.ts:54,87`; ADR-004 `ARCHITECTURE.md:70-74`) | moved | `permission.ts:7-8,83,144`; ADR-004 `ARCHITECTURE.md:85-92` |
+| 8 | Wire schemas are strip, not strict | held | §7 forward-compat rule; unchanged |
+| 9 | SDK 2.x removed `AgentSideConnection` | held | Changelog: 2.0.0 is the only breaking release; API `agent()`/`onRequest`/`connect(stream)` (`dist/v1/stable/bindings.d.ts:524-610`) |
+| 10 | SDK peer `zod ^3.25.76 \|\| ^4`, imports `zod/v4`; repo pins 3.23.8 in 9 packages | changed | Peer unchanged, plus optional `@modelcontextprotocol/server`. The pin is now in **11** workspaces (dep-audit `bun audit`) |
+| 11 | The worker is a thread (`cli/src/local-runtime.ts:438`) | moved | `new Worker(…)` `:2006`; `startWorkerRuntime` `:1966` |
+| 12 | First-run scaffold writes files only (`config/src/load.ts:417-425`) | moved | `scaffold` option `load.ts:123,853`. The adapter passes `scaffold: false` (the spike did) |
+| 13 | A unified patch + path ride `tool_call_update` (`daemon/src/mapping.ts:182-188`) | moved | `toolResultContent` `:268-284` (`resource`, `text/x-diff`) |
+| 14 | The daemon refuses non-text (`mapping.ts:128`); `ChatMessage.content` is a string (`session.ts:34`) | **false** | Image and attachment blocks accepted (`content.ts:99-105`, `mapping.ts:200-212`); `content` string `session.ts:120` plus `attachments` `:236` |
+| 15 | `tentacle acp` is a one-shot prompt with the word "acp" (`cli/src/flags.ts:522-546`) | moved | Still true: `SUBCOMMANDS` (`flags.ts:791`) has no `acp` |
+| 16 | `initialize` shapes (`session.ts:53-103,152`) | moved | `:380-385`, `:434-460`; version 36 |
+| 17 | `session/prompt` acks at once, the end is `turn_end` (`session.ts:168,218`) | moved | `PromptResultSchema` `:561`, `TurnEndSchema` `:542` |
+| 18 | `RemoteSession.send` hides the ack (`remote-session.ts:1206-1224`) | moved | `send` `:2251-2275` |
+| 19 | stopReason `… max_iterations \| error` (`session.ts:182`) | changed | `:524-531`, plus **`max_token_budget`** |
+| 20 | The client folds `max_tokens` → `end_turn` (`client/src/mapping.ts:71-82`) | moved | `stopReasonFromProtocol` `:109-121` |
+| 21 | `type` discriminant (`updates.ts:213`); `tool_call` (`:40`) | moved | union `:559`; `tool_call` `:55` |
+| 22 | The adapter consumes `SessionEvent` (`client/src/mapping.ts:29`) | moved | `:39-75` (`AgentEvent` `agent/src/agent.ts:499`) |
+| 23 | `PlanSchema` exists, never emitted (`eventToUpdate`, `daemon/src/mapping.ts:209`) | held/moved | `updates.ts:92`; `eventToUpdate` `:304`; still no `plan` in the daemon mapping |
+| 24 | `session/cancel` with optional `turnId` (`session.ts:226`); `AbortSignal` (`remote-session.ts:745-749`) | moved | `:569-578`; `remote-session.ts:2140-2145` |
+| 25 | `/name` → `send(…, {skill})` (`remote-session.ts:517`) | moved | `PromptParams.skill` `session.ts:518`; `send` opts `remote-session.ts:2255` |
+| 26 | list/open/snapshot/close/delete (`session.ts:425,466,508,667`) | moved | `methods.ts:185-217`; schemas `:2007` (open), `:678` (snapshot), `:2298` (close), `:2340` (delete), `:2657` (list) |
+| 27 | Router `abort` (`permission-router.ts:116-118`) | moved | `:101`, `:286` |
+| 28 | `createLocalRuntime` (`local-runtime.ts:293`) | moved | `:1373` |
+| 29 | `persistingController` (`local-runtime.ts:136`) | moved | `:613` |
+| 30 | Dispatch next to `connect`/`update` (`main.ts:331,374`), before `loadConfig` (`:402`); config error to stdout (`:408`) | changed | `main.ts` restructured: `connect` is an `ARGS` command (`flags.ts:111`); `loadConfig` `main.ts:1383`. Output split by docs/fix/cli-output-streams.md: `io.out` is data only (`main.ts:862`), pinned by the stray-stdout check (`cli/test/main.test.ts:79-83`) |
+| 31 | `streamChannel` (`transport/src/stream-channel.ts:28`) | moved | `:44` |
+| 32 | `holdUntilSet` (`core/src/permission.ts:124-127`) | moved | `:388-397,412-414` |
+| 33 | The daemon-side broker is always replaced (`hosted-session.ts:425`) | moved | `setRequester` `:1575` |
+| 34 | Silent approve via worker fallback (`local-runtime.ts:418-422`, `wiring.ts:461` `allowAll`) | **false** | No fallback (`main.ts:2236,3090`); `WorkerStartError`; `allowAll` absent from `wiring.ts` |
+| 35 | Separate daemon-side spy test (`engine-runtime.test.ts:214`) | moved | `SpyBroker` `:254` |
+| 36 | `permissionOptions` (`daemon/src/permission-map.ts:20`) | moved | `:30` |
+| 37 | One prompt at a time (`permission-router.ts:8`) | held | `:8`, `:48` |
+| 38 | Outcome `cancelled` → `DISMISSED` sends nothing (`permission-router.ts:131`) | moved | Router rule `:15`; `DISMISSED` `core/src/permission.ts:379` |
+| 39 | No timeout (`protocol/src/permission.ts:8`) | held | `:7-8` |
+| 40 | The prompt's `input` is `{}` on the client (`permission-router.ts:68`) | moved | `:226` (question `:180`) |
+| 41 | stdout writers on the `acp` path (`main.ts:282,324,408,953`; MCP failures `local-runtime.ts:458`) | changed | Superseded by the stdout/stderr split (row 30). The daemon place builds no MCP or agent in the adapter |
+| 42 | Hooks log to a file (`worker.ts:114`) | moved | The worker has no hook log. In-process: `buildAgent`'s `log`/`notice` → the caller's stderr (`oneshot-session.ts:81-88`) |
+| 43 | Shell children get `stdin: "ignore"` (`exec/src/host-execution.ts:162`) | moved | `:472` (bytes or `"ignore"`) |
+| 44 | `apiKeyCommand` is piped (`config/src/load.ts:382`) | moved | `defaultRunner` `:620-630` |
+| 45 | `RemoteClient.prompt` takes a string (`remote-client.ts:804-814`) | moved | `:3776`. Not used: the adapter drives `SessionController.send` |
+| 46 | The peer dispatches concurrently (`transport/src/peer.ts:322`) | held | `:325` |
+| 47 | A prompt during a turn → `TurnInProgress` (`hosted-session.ts:999`) | moved | `:4566` |
+| 48 | Hooks trust `kind: "hooks_trust"` (`hooks-trust.ts:49-63,185-195`); `interactive: true` hard-coded (`local-runtime.ts:300`) | changed | `:187`; `interactive` is now a dep, default true (`local-runtime.ts:1357-1361,1380`) |
+| 49 | The seed is one-shot (`local-runtime.ts:329-333`) | **false** | `attachTo`/open take a record per call (`:130-150`) |
+| 50 | MCP connects once per worker (`worker.ts:75`) | moved | `worker.ts:11-15`. In-process, MCP is read per agent build (`oneshot-session.ts:80-91`) |
+| 51 | Pod setup confirmations need a TTY (`main.ts:758`) | moved | `isTTY` seam `main.ts:733` (not re-proved) |
+| 52 | `dispose` closes sessions (`local-runtime.ts:376-383`); `FLUSH_ON_EXIT_TIMEOUT_MS` 3 s | moved | `dispose` `:1676`; constant `:333` |
+| 53 | `untrustedText` | moved | `cli/src/untrusted-text.ts:12` |
 
-Output for the zod 4.6.7 binary (the other two differ only in ids, timing and this spike's stderr line):
+Score: 53 claims. **4 false** (3, 14, 34, 49), and each one makes the adapter
+cheaper. **6 changed**. **43 held or moved**, the moves mostly from file
+growth (`remote-client.ts` is now 5 792 lines).
+
+### ACP and Zed today, against what the adapter needs
+
+| ACP v1 (SDK 2.12.1, stable) | tentacle | Adapter consequence |
+|---|---|---|
+| `initialize`: agent caps `loadSession`, `promptCapabilities{image,audio,embeddedContext}`, `mcpCapabilities{http,sse}`, `sessionCapabilities{list,resume,close,delete,…}`, `auth{logout}` | — | The adapter answers itself, **before** loading the stack (F7) |
+| `session/new {cwd, mcpServers, additionalDirectories?, systemPrompt?}` → `{sessionId, modes?, configOptions?}` | Daemon place: `pickDaemon({cwd})` (`serve-pick.ts:66`); the daemon ignores a client `cwd` (`session-host.ts:5-7`) | A `cwd` that is not the daemon's project is a loud error (F10) |
+| `session/prompt` → `{stopReason: end_turn\|max_tokens\|max_turn_requests\|refusal\|cancelled}` | `send` generator; ours adds `max_iterations`, `max_token_budget`, `error` | `max_iterations`→`max_turn_requests`; `max_token_budget`→`max_tokens`; `error` → JSON-RPC error |
+| `session/request_permission {sessionId, toolCall: ToolCallUpdate, options[{optionId,name,kind: allow_once\|allow_always\|reject_once\|reject_always}]}` → `cancelled \| selected` | Broker requester; `toolCallId` present, `sessionId` absent | Add `sessionId` (F2). The ask carries the full `ToolCallUpdate` (F1). "Always" = scope `session`, remembered daemon-side (the agent owns it, as ACP says) |
+| `ToolCall {toolCallId,title,name?,kind,status,content[content\|diff\|terminal\|session],locations,rawInput,rawOutput}` | `tool_start`/`tool_phase`/`tool_result`; diff as `text/x-diff` | `kind`/`locations` derived from name + args (pure). Diff rebuilt from hunks (v2b). `terminal` not used: shells run where the code is |
+| `subagent_update` + content `{type:"session"}`, client cap `subagents` | `agent_task` + `subagent_*` events, background `sa-N` | v1: one `tool_call` per `agent_task`, child labels as updates. v2d: ACP sub-agent sessions if the client declares `subagents` |
+| `notice {severity,title,description?}`, **only if** the client declared `session.notices` | job exits, wake turns, context notices | `notice` when declared, else an agent message (the spec's fallback). Never dropped silently (F12) |
+| `available_commands_update`, `session_info_update`, `usage_update{used,size}` | `session/skills`, `session_title`, `agent_usage` | v1 |
+| `session/list`, `session/resume` (MUST NOT replay), `session/close`, `session/load` (MUST replay) | `session/list`, `attachTo`, close/detach, snapshot | v1b: list/resume/close. `load` (replay from snapshot) is v2e |
+| `mcpServers` (stdio MUST be supported; http/sse by capability) | Daemon: its own MCP. In-process: per-build MCP (`oneshot-session.ts:80-91`) | **Known spec gap in the daemon place**: say so in the session, never silently. Honoured in the in-process place (v2a) |
+| `authMethods`: `agent` (via `authenticate`) or `terminal` (the client runs the agent binary in a terminal) | Config + key commands | v1: `[]`. Later: a `terminal` method that runs first-run setup |
+| `$/cancel_request` (answer with a valid result or `-32800`) | Router `abort` when answered elsewhere | Withdraw Zed's dialog when the phone or TUI answered (F4) |
+| `session/set_mode`, `session/set_config_option` | Auto-accept, model switch | v2 (modes = auto-accept; config option = model) |
+| `fs/*`, `terminal/*` | Host filesystem and shells | Unchanged (risk 6): out of scope |
+
+Zed (docs, fetched today): the settings key is `"agent_servers"` →
+`{ "<Name>": { "type": "custom", "command", "args", "env" } }`; every example
+carries `"type": "custom"`. ACP logs are under `dev: open acp logs`, and
+`zed: acp registry` lists agents. The docs do **not** say whether Zed runs one
+process per thread or per project, nor whether it uses list/resume, sub-agents,
+notices, or caches "always allow". Spike B answers those.
+
+### Option A: make the internal wire ACP (rejected, unchanged)
+
+ACP moved toward us (list/resume, sub-agents, notices), but its core stays
+single-connection. A permission is a request bound to the one client that
+received it. There is still no `model/stream` (the pod reverse tunnel, §7),
+no multi-client attach and no `seq` replay. Adopting it would undo ADR-004's
+"a permission is session state", or leave ACP plus our extensions after a
+full migration.
+
+### Option B (updated): an ACP frontend over `SessionController`
 
 ```
--> {"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":true,"writeTextFile":true},"terminal":true,"zedFuture":1},"clientInfo":{"name":"spike-driver","version":"0"}}}
-<- {"jsonrpc":"2.0","id":0,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":false},"authMethods":[]}}
--> {"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"…/main-docs","mcpServers":[]}}
-<- {"jsonrpc":"2.0","id":1,"result":{"sessionId":"3b2d72c5-…"}}
--> {"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":"3b2d72c5-…","prompt":[{"type":"text","text":"hello from the driver"}]}}
-<- {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"3b2d72c5-…","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"echo: hello from the driver"}}}}
-<- {"jsonrpc":"2.0","id":2,"result":{"stopReason":"end_turn"}}
--> {"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"3b2d72c5-…"}}
--> {"jsonrpc":"2.0","id":3,"method":"session/nope","params":{}}
-<- {"jsonrpc":"2.0","id":3,"error":{"code":-32601,"message":"\"Method not found\": session/nope","data":{"method":"session/nope"}}}
-{"ok":true,"exit":0,"initMs":784,"stderr":"[spike-agent] up, bun 1.4.3"}
+Zed ──ACP/stdio──▶ tentacle acp ─ acp-map (pure) ─▶ SessionController ─▶ RemoteClient ──RPC──▶ place
+                     │  ordered outbound queue                                         ├─ v1: the project's `serve` daemon (WS, persist:false)
+                     └─ ONE PermissionBroker(holdUntilSet) ◀── requester = ACP request_permission
+                                                                                       └─ v2a: in-process SessionHost (oneshot shape, laptop persists)
 ```
 
-`initMs` was 769–821 on a binary's first launch and 50 on the one repeated run.
+- **One session path (§7).** The adapter is one more `createLocalRuntime`
+  consumer, like the TUI, the one-shot and the hop. No agent loop and no
+  `send` logic are copied.
+- **Logic in pure modules (§7).** `acp-map.ts` is React-free and
+  table-tested. It covers updates, `kind`/`locations`, stop reasons, prompt
+  flattening, permission options and outcomes, and the notice-or-message
+  rule. `acp.ts` only wires: the SDK, stdin/stdout, the session map, the
+  queue.
+- **Single broker (§7).** Exactly one `PermissionBroker(undefined,
+  {holdUntilSet: true})` per process, given to every runtime it creates. Its
+  requester routes by `options.sessionId` to that ACP session. A missing
+  requester hangs; it never approves.
+- **Persistence (§7).** In the daemon place the adapter writes **nothing**:
+  the daemon owns the session file, as with the hop (`persist: false`,
+  `hop-targets.ts:401-402`). Closing Zed **detaches**; it never closes or
+  archives (`hop-targets.ts:311-312`). In-process (v2a) is the one-shot's
+  laptop log, `<uid>.jsonl`, under the lock.
+- **stdout is the channel.** `acp` is dispatched before anything can print.
+  Diagnostics go to stderr only. `initialize` is answered by a light entry,
+  and the stack is imported at the first `session/new` (F7).
 
-Limits: the spike is not the real `tentacle` binary (no worker thread, no Ink, no
-`scripts/build.ts`), and `cli`'s zod-free source is taken from a grep (0
-`from "zod"` in `packages/cli`). The workspace layout is a simulation of ours.
+**The load-bearing assumption.** An ACP frontend can be a
+`SessionController` consumer built by `createLocalRuntime`, with exactly one
+held broker whose requester is ACP `session/request_permission`, in either
+place, with **no daemon, protocol or agent-loop change** (so no
+`PROTOCOL_VERSION` note). Proof:
 
-### The risks (where it can break)
+- In-process: Spike A below, a compiled binary, a full permission round-trip.
+  Precedent: `oneshot-session.ts:70-121`.
+- Daemon: Spike A, daemon variant, from source against a throwaway
+  `tentacle daemon --no-relay`. Precedent: `hop-targets.ts:392-414`.
+- Not yet proven: the daemon variant **inside the compiled binary**. That is
+  Implementation step 1, through `scripts/build.ts`.
 
-1. **Single-broker invariant (§7, load-bearing).** The requester goes on the one
-   broker given to `createLocalRuntime`. Built with `holdUntilSet`
-   (`core/src/permission.ts:124-127`), a wiring mistake now **hangs** instead of
-   auto-approving; the daemon-side broker is always replaced
-   (`daemon/src/hosted-session.ts:425`). The silent-approve hazard moved to the
-   **worker fallback**: `startWorkerRuntime` returns null on failure
-   (`local-runtime.ts:418-422`), and the in-process path uses a default `allowAll`
-   broker (`cli/src/wiring.ts:461`). `acp` must fail loudly and never fall back.
-   It still needs the separate-daemon-side-spy test (`cli/test/engine-runtime.test.ts:214`).
-2. **The requester lacks what ACP requires.** `sessionId` and `toolCall.toolCallId`
-   are required by ACP, and neither reaches the broker. Fix: carry both from
-   `RouterAction` into `PermissionRequestOptions` (about 6 lines in `client`, a
-   comment in `core`, no wire change). Also:
-   - The options are dropped too: the adapter offers the fixed set and maps the
-     answer through `PermissionResponse`. `permissionOptions` lives in the daemon
-     (`daemon/src/permission-map.ts:20`); reuse it, don't copy the labels.
-   - `toolCallId` is the literal `"pending"` when absent (`hosted-session.ts:512`),
-     and for a sub-agent it is the **parent** `agent_task` call. Zed's handling of
-     both is unverified (Spike B: `orphan`, `parent`).
-   - The router shows one prompt at a time across sessions
-     (`permission-router.ts:8`): a second Zed thread's ask waits for the first.
-   - ACP outcome `cancelled` → return `DISMISSED`, which sends nothing
-     (`permission-router.ts:131`). A request has no timeout (`protocol/src/permission.ts:8`),
-     so if Zed answers `cancelled` without `session/cancel`, the adapter must also
-     abort the turn, or it stays suspended forever.
-   - The prompt's `input` is `{}` on the client (`permission-router.ts:68`): the ACP
-     prompt relies on the announced `tool_call` for arguments.
-3. **stdout is the protocol channel.** What really writes there on the `acp` path:
-   `main.ts:282` (bad `--profile`), `:324` (bad flags), `:408` (config error), and
-   `startWorkerRuntime`'s `log`, which the TUI passes as `write` (`:953`) and which
-   carries MCP failures (`local-runtime.ts:458`). Dispatching before config removes
-   `:408`; the others need `writeErr`. Clean, verified: no `console.log` outside
-   the schema exporter, hooks log to a file (`worker.ts:114`), shell children get
-   `stdin: "ignore"` (`exec/src/host-execution.ts:162`), so they cannot eat frames
-   from the ACP stdin. `apiKeyCommand` is piped (`config/src/load.ts:382`).
-4. **Prompt content.** `RemoteClient.prompt` takes a string (`remote-client.ts:804-814`).
-   v1 flattens text, embedded `resource` and `resource_link` (as a path reference).
-   Advertise `promptCapabilities {image: false, audio: false, embeddedContext: true}`;
-   a block that cannot be flattened is an error, never dropped, matching
-   `assertTextOnly`'s rule.
-5. **Diffs.** After the run, a unified patch + path is available. ACP wants
-   `{path (absolute), oldText?, newText}`, so the adapter must rebuild the two
-   sides from the patch's hunks (partial text; Zed's rendering of that is
-   unverified, `diff`). Before the run, at the permission prompt, nothing exists:
-   showing the diff *in the prompt* would need the tool to compute it first, a
-   daemon change. v1 ships without diffs.
-6. **Unsaved editor buffers.** Unchanged: tools use the host filesystem, not ACP
-   `fs/*`. Routing through `fs/*` is a daemon→client effect
-   (`docs/eval/remote-execution-model.md`), out of scope.
-7. **Concurrency.** Our peer dispatches concurrently (`transport/src/peer.ts:322`).
-   The adapter adds no lock. A prompt during a turn is refused by the daemon
-   (`TurnInProgress`, `hosted-session.ts:999`). Whether Zed sends one (cancel-then-prompt,
-   or queueing) is unverified (`slow`). Steering is not offered in v1.
-8. **`cwd` (new, the most likely silent bug).** `loadConfig` uses `process.cwd()`
-   and the host ignores any client `cwd`. If Zed launches the agent elsewhere than
-   `session/new.cwd`, tentacle works **in the wrong folder without saying so**.
-   v1: load config and start the worker lazily at the first `session/new`, from its
-   `cwd`; a later session with another `cwd` is a loud JSON-RPC error (decision D3).
-   `initialize` must answer before that.
-9. **Project hooks (new).** `hooks/trust` goes through the broker with
-   `kind: "hooks_trust"`, no session and no tool call, and needs "never" semantics
-   (`cli/src/hooks-trust.ts:49-63,185-195`). `interactive: true` is hard-coded for
-   the TUI (`local-runtime.ts:300`). v1: make it a dep and pass `false`, so a repo's
-   hooks run in Zed only if already trusted in the TUI (decision D2).
-10. **Dependency churn (new).** The API the 19/10 eval named no longer exists.
-    Pin exact, import the stable entrypoint only, keep the SDK behind one file.
+### Spike A (re-run 2026-12-05): PASS, both places
 
-### Proposed phasing (re-assessed)
+Setup: Bun 1.4.3, macOS arm64, `@agentclientprotocol/sdk@2.12.1` + `zod@4.6.7`
+(exact) in `spike/node_modules`. The workspace packages resolve zod 3.23.8
+(checked with `Bun.resolveSync`). `spike/acp-real.ts` is the SDK agent with the
+oneshot-shaped session factory, and `ACP_PLACE=daemon` switches it to the
+hop's daemon dial. `driver.ts` is a raw-JSON ACP client with no SDK, plus a
+fake OpenAI-compatible SSE model (the `cli/test/main.test.ts:46-71` fixtures:
+`fs_write out.txt`, then text). `build-spike.ts` compiles with **the same
+options as the real binary** (`buildBinary`: yoga-wasm embed, version
+`define`s, minify; `pod-binary-build.ts:102-171`) and re-signs.
+
+The core of the wiring, which Implementation reuses (the spike, condensed):
+
+```ts
+const broker = new PermissionBroker(undefined, { holdUntilSet: true });
+broker.setRequester(async (req, options) => {
+  const r = await conn.client.request("session/request_permission", {
+    sessionId: current, // ← v1 needs options.sessionId (F2)
+    toolCall: { toolCallId: options?.toolCallId ?? "pending", title: req.title },
+    options: [/* allow_once, allow_always (scope session), reject_once */],
+  }, { signal: options?.signal });
+  if (r.outcome.outcome !== "selected") return { allowed: false, dismissed: true };
+  return r.outcome.optionId === "deny" ? { allowed: false }
+    : { allowed: true, scope: r.outcome.optionId === "session" ? "session" : "once" };
+});
+// session/new, in-process: loadConfig({cwd: params.cwd, scaffold:false}); SessionHost + Connection
+// over createChannelPair; createLocalRuntime({permissions: broker, interactive:false, …}).createSession()
+// session/new, daemon: pickDaemon({records, cwd}) → webSocketChannelFactory(url) →
+// createLocalRuntime({persist:false, daemonKind:"serve", permissions: broker, …}).createSession()
+```
+
+Results (paths shortened to `<repo>`, ids cut):
+
+```
+# compiled binary, in-process place
+-> initialize {protocolVersion:1, clientCapabilities:{…, zedFuture:1}}
+<- result {protocolVersion:1, agentCapabilities:{loadSession:false, promptCapabilities:{embeddedContext:true}}, authMethods:[]}
+-> session/new {cwd:"<repo>/.tentacle/tmp/acp-adapter/ws-bin", mcpServers:[]}
+<- result {sessionId:"ef4c…"}
+-> session/prompt {prompt:[{type:"text", text:"write out.txt"}]}
+<- session/request_permission {toolCall:{toolCallId:"call_write", title:"Write a file"}, options:[…]}   ← BEFORE the tool_call
+-> result {outcome:{outcome:"selected", optionId:"once"}}
+<- session/update tool_call {toolCallId:"call_write", title:"fs_write", kind:"edit", status:"pending", rawInput:{path:"out.txt",…}}
+<- session/update tool_call_update {status:"completed", content:[… "wrote 16 bytes to out.txt (+1 -0)"]}
+<- session/update agent_message_chunk "Done. File written."
+<- result {stopReason:"end_turn"}
+-> session/nope  <- error -32601
+{"ok":true,"exit":0,"nonJson":0,"modelCalls":2,"outTxt":"hello from agent",
+ "stderr":["up, bun 1.4.3, imports evaluated at 2600 ms…","session … cwd=<ws-bin> (launch cwd $TMPDIR)","stdin closed, sessions disposed, exit 0"]}
+
+# from source, daemon place (throwaway `tentacle daemon --no-relay`, temp config dir)
+<- session/update tool_call {toolCallId:"call_write", …}                     ← this time BEFORE the ask
+<- session/request_permission {toolCall:{toolCallId:"call_write", …}}
+… tool_call_update completed, agent_message_chunk, result {stopReason:"end_turn"}
+{"ok":true,"exit":0,"nonJson":0,"modelCalls":3,"outTxt":"hello from agent",
+ "stderr":["… imports evaluated at 2324 ms …","daemon session … via ws://127.0.0.1:<port>", "… exit 0"]}
+daemon log: listening → connection-open → connection-close
+```
+
+What Spike A shows:
+
+- The SDK (zod 4) and the stack (zod 3) coexist in one compiled binary.
+- The launch `cwd` ($TMPDIR) differs from `session/new.cwd`, and the session
+  ran in `session/new.cwd`: risk 8 is handled by loading the config per
+  `session/new`.
+- No non-JSON line ever reached stdout.
+- EOF disposes cleanly. In the daemon place, the daemon sees a detach, not a
+  close.
+- The ask-before-announce order is a **race** (F1): both orders appeared.
+- The first compiled build, with a plain `bun build --compile`, died with
+  `Cannot find module './yoga.wasm'`. The stack pulls Ink in through `cli`
+  imports, so `tentacle acp` must be built by `scripts/build.ts`. It is: it
+  lives in `main.ts`.
+
+Limits:
+- The daemon place was not run compiled.
+- `modelCalls: 3` in the daemon place is the daemon's own auto-title call
+  (its config). It was not investigated further.
+- The 2.3–2.6 s import time is unexplained (row 9 of the refresh).
+
+### Failure modes (v1, daemon place unless noted), and how each converges
+
+- **F1 — permission before `tool_call`.** The pump and the requester race. An
+  orphan ask may render without context, or not at all; that is Spike B
+  `orphan`. Fix:
+  - one ordered outbound queue;
+  - the requester first waits until the pump has emitted the `tool_call` for
+    `options.toolCallId`, or the turn's stream has ended;
+  - the ask then carries the full `ToolCallUpdate` (`title`, `kind`,
+    `rawInput`) from that announce, so it is self-contained either way
+    (Spike B `inline`).
+
+  Test: a deterministic reorder through a fake.
+- **F2 — two Zed threads.** Without `sessionId` in `PermissionRequestOptions`
+  an ask can be routed to the wrong thread. Fix: carry `sessionId` from
+  `RouterAction` into the options (`remote-client.ts:5718` plus the field in
+  `core/src/permission.ts:296`, display-only like `toolCallId`). Test: two
+  sessions, each ask on its own thread.
+- **F3 — `cancelled` outcome without `session/cancel`.** `DISMISSED` sends
+  nothing, and the daemon has no timeout, so the turn would stay suspended
+  forever. Fix: on a `cancelled` outcome the adapter cancels that turn
+  (`session/cancel{turnId}`). Test: the turn ends `cancelled`.
+- **F4 — answered elsewhere** (phone, TUI, another Zed). The router aborts the
+  prompt's signal, the SDK sends `$/cancel_request`, and Zed should close the
+  dialog (Spike B `withdraw`). If Zed ignores it, its later answer finds the
+  request settled: harmless, nothing is sent.
+- **F5 — a second broker.** A wiring mistake hangs (`holdUntilSet`); it never
+  approves. Test: a daemon-side `SpyBroker` (`engine-runtime.test.ts:254`
+  pattern), mutation-checked.
+- **F6 — stdout pollution.** A stray write corrupts the frame stream. Fix:
+  dispatch `acp` before any output and keep `io.out` unused. Test: "stdout
+  carries only valid ACP frames" across startup, bad flags, a bad config, no
+  daemon, a refused daemon and a version skew (`main.test.ts:79-83` pattern).
+- **F7 — slow `initialize`.** 2.3–2.6 s in the spike. Fix: a light `acp`
+  entry answers `initialize`, then dynamic-imports the stack at the first
+  `session/new`. Test: the compiled binary answers `initialize` in under
+  300 ms.
+- **F8 — no daemon, a refused daemon, version skew or a token refusal.** Each
+  is a JSON-RPC error on `session/new`, worded as the hop words it
+  (`hop-targets.ts:335-345,378-385`, `explainVersionMismatch`). Never stdout
+  text, never a hang. Whether a missing daemon is started is D3.
+- **F9 — the daemon link drops mid-turn.** The redial is the same
+  `channelFactory` as the hop's. The turn keeps running daemon-side, so the
+  session survives. If the redial fails, the pending `session/prompt` gets a
+  JSON-RPC error, and v1b can resume the session later.
+- **F10 — `cwd` mismatch.** `session/new.cwd` is not the daemon's project (the
+  daemon ignores a client `cwd`). Loud error, never a session in the wrong
+  folder.
+- **F11 — a prompt during a turn.** `TurnInProgress` (`hosted-session.ts:4566`)
+  → JSON-RPC error. Whether Zed queues or cancels first is Spike B `slow`.
+  Steering is v2.
+- **F12 — updates outside a prompt.** Wake turns, background exits, and turns
+  another device started on the same daemon session. ACP has no unsolicited
+  turn. Rule: a `notice` if the client declared `session.notices`, else an
+  `agent_message_chunk`. Spike B `background` shows whether Zed renders it.
+  Never dropped silently.
+- **F13 — Zed quits or EOF.** Dispose **detaches**, never closes (daemon
+  place). In-process (v2a): flush for at most `FLUSH_ON_EXIT_TIMEOUT_MS`.
+- **F14 — content we cannot take** (audio, images in v1). `InvalidParams`,
+  never dropped; advertise `image: false` until v2c.
+- **F15 — "Allow always".** It maps to scope `session`, kept daemon-side.
+  Whether Zed also caches it on its own side is Spike B `match` ×3.
+- **F16 — editor `mcpServers` in the daemon place.** They cannot be attached
+  (the daemon owns MCP). Tell the user once per session (F12 rule); honour
+  them in v2a. This is a known ACP spec deviation ("stdio MUST be
+  supported"), documented.
+- **F17 — `hooks_trust` asks.** Declined with a visible message: run the TUI
+  once to trust (D2).
+- **F18 — SDK churn.** Pin exact, import the stable entrypoint only, and keep
+  the SDK behind `acp.ts`. A Renovate-style bump is a reviewed change.
+
+### Proposed phasing and v1 size
 
 | Phase | Scope | Size · Blast |
 |---|---|---|
-| **v1** | `tentacle acp` on the local worker. Pure `acp-map` (initialize, new, prompt with flattening, `SessionEvent` → updates incl. `kind`/`locations`, `tool_progress` as title updates, `session_info_update`, `available_commands_update`, stop reasons, permission reshape); lazy start from `cwd`; no fallback; stderr-only diagnostics; `sessionId`/`toolCallId` plumbing; `interactive` dep | **M (upper) · load-bearing** |
-| v2a | `session/list` + `session/load` from the laptop store (replay `ChatMessage`s as updates). Needs `createSession` to take a record per call: today `seed` is one-shot (`local-runtime.ts:329-333`) | S–M · cross-module |
-| v2b | After-the-fact diffs from the patch | S · contained |
-| v2c | `mcpServers` from the editor. Harder than 19/10 assumed: MCP connects once per worker at bootstrap (`cli/src/worker.ts:75`), but ACP gives servers per session | M · cross-module |
-| v2d | `tentacle acp --connect ws://…` to a `serve` daemon. **The best new fit:** sessions outlive Zed, `session/list` → ACP list, `session/open{since}` + snapshot → load/resume, permissions answerable from another device (`$/cancel_request` withdraws the dialog). `connect.ts` has its own runtime, not `createLocalRuntime`, so the adapter must target `SessionController`, not `LocalRuntime` | M · load-bearing |
-| v3 | `tentacle acp` over a pod. **Was S; now M.** `attach` benefits from detach S1 (the resident daemon survives Zed closing), but the setup is written for a terminal: confirmations need a TTY (`main.ts:758`), and pod text shown in Zed must pass `untrustedText` (§7 "a pod is not trusted") | M · load-bearing |
-| blocked | Images: depends on `docs/eval/attachments.md` | — |
+| **v1a** | `tentacle acp` on the project daemon. `acp-map.ts` (pure) + `acp.ts`; `initialize` before the import; new/prompt/cancel; updates (`text`, `thought`, `tool_call`/`_update` with `kind`/`locations`, `agent_task` as a tool call, commands from skills, title, usage); permission reshape; the F1 queue; `sessionId` in the broker options (F2); F3/F4; the daemon dial **extracted** from `daemonTarget` into one shared function (the hop and `acp` both use it); `acp` in `ARGS`/`SUBCOMMANDS`; SDK 2.12.1 exact in `packages/cli` | **M · load-bearing** |
+| **v1b** | `sessionCapabilities{list,resume,close}`: `session/list` → `RemoteClient.sessionList` (`remote-client.ts:1478`); `resume` → `attachTo` (no replay, as ACP requires); `close` → detach. This **is** "remote-control sessions in Zed": a session started in the TUI or on the phone opens in Zed | **S · cross-module** |
+| v2a | In-process place (`tentacle acp --local`, no background service): the one-shot factory generalised. Laptop persistence. Editor `mcpServers` honoured per session | M · load-bearing |
+| v2b | Diffs: rebuild `oldText`/`newText` from the hunks of `text/x-diff` | S · contained |
+| v2c | Images: ACP `image` → blob upload → `attachment` ref (protocol 23 path) | S–M · cross-module |
+| v2d | Sub-agents as ACP sessions (`subagent_update`, content `session`) when the client declares `subagents` | S · contained |
+| v2e | `session/load` (replay from snapshot); modes = auto-accept; config option = model | M · cross-module |
+| v3 | Pod place (`run`/`attach`): `untrustedText` on every pod string, TTY-free setup | M · load-bearing |
+| later | `--connect <paired computer>` over the relay (PQ E2E channel): a channel factory swap | S–M · load-bearing |
 
-v1 estimate: 600–800 lines plus tests (19/10 said 400–600). `packages/cli` holds
-most of it, with a few lines in `client`, `core` and `flags.ts`, plus
-`package.json` and `bun.lock`. Still nothing in the agent loop, the daemon or
-`@tentacle/protocol`. An estimate, not a measurement.
+**v1 = v1a (M) + v1b (S): M overall, split into two branches so neither is
+L.** Estimate: `acp-map.ts` about 350 lines, `acp.ts` about 300, the daemon-dial
+extraction about 60 moved, `client`/`core` about 5, plus about 600 lines of
+tests. Nothing changes in the agent loop, the daemon or `@tentacle/protocol`.
+That is an estimate from code reading plus the spike, not a measurement.
 
-Note the adapter must be written against `SessionController`, so v2d stays cheap.
-`dispose` closes sessions (`local-runtime.ts:376-383`): on the worker, closing Zed
-ends the run, as quitting the TUI does. A save in progress gets up to 3 s
-(`FLUSH_ON_EXIT_TIMEOUT_MS`).
+Windows: the stdio path is the same. `Bun.stdin.stream()` framing on Windows
+has not been run. Run the compiled-binary handshake test on the Windows test
+PC before shipping v1a.
 
-### Tests v1 would need (sketch, for Implementation when promoted)
+### Tests v1 needs (for Implementation)
 
-- Table tests per direction, against fixtures from the Spike B capture, including
-  unknown ACP fields.
-- End-to-end over a fake stdio pair: initialize → new → prompt streaming → tool
-  call → permission round-trip → `end_turn`; cancel mid-turn → `cancelled`;
-  `cancelled` outcome with no `session/cancel` → the turn ends; a turn error →
-  JSON-RPC error.
-- Permission: two sessions, each ask carries its own `sessionId` and announced
-  `toolCallId`; a sub-agent ask; an absent id.
-- Single-broker regression with a separate daemon-side spy, mutation-checked.
-- Worker start failure → loud error and **no** in-process fallback (mutation-checked).
-- `cwd`: the session runs in `session/new.cwd`, not `process.cwd()`; a second `cwd`
-  is refused.
-- "stdout carries only valid ACP frames" across startup, bad flags, a bad config
-  and an MCP failure.
-- The compiled binary handshakes (the real `scripts/build.ts` output, not the spike).
+- Table tests for `acp-map`, both directions, with fixtures from the Spike B
+  capture, unknown ACP fields included.
+- End-to-end over a fake stdio pair and a fake daemon (`SessionHost` + scripted
+  agent): initialize → new → prompt streaming → tool call → permission → 
+  `end_turn`. Plus: cancel → `cancelled`; a `cancelled` outcome → the turn
+  ends (F3); a turn error → a JSON-RPC error.
+- F1 reorder, F2 two sessions, F4 answered elsewhere → `$/cancel_request`.
+- F5 single broker with a separate daemon-side spy, mutation-checked.
+- F6 stdout-only-frames; F7 `initialize` latency on the real
+  `scripts/build.ts` output; F8/F10 refusals as JSON-RPC errors.
+- v1b: list/resume/close against the fake daemon; resume never replays.
 
-### To run with the owner (Spike B — real Zed exchange)
+### Spike B — the real Zed exchange (prepared, not run)
 
-Prepared, **not run**: no Zed config was edited and Zed was not launched. The agent
-was smoke-tested without Zed (`smoke-capture.ts`: all scenarios end as expected,
-frames recorded; `withdraw` was added afterwards and only parse-checked).
+No Zed setting was edited and Zed was not launched. Files are in
+`<repo>/.tentacle/tmp/acp-adapter/`:
 
-Files, under `.tentacle/tmp/acp-adapter/` (gitignored, so paste what matters here):
-`capture-agent.ts`, a dependency-free ACP agent that logs every frame with
-timestamps, plus argv and launch `cwd`, to `zed-capture.jsonl`.
+- `capture-agent.ts`: dependency-free; logs every frame with timestamps, argv
+  and the launch `cwd` to `zed-capture.jsonl`.
+- `zed-settings-snippet.jsonc`, `OWNER-STEPS.md`.
+- `spike/smoke-capture.ts`: the smoke test without Zed.
 
-1. Paste into Zed's `settings.json` (also in `zed-settings-snippet.jsonc`):
-   ```jsonc
-   "agent_servers": {
-     "Tentacle capture": {
-       "type": "custom",
-       "command": "~/.bun/bin/bun",
-       "args": ["run", "<repo>/.tentacle/tmp/acp-adapter/capture-agent.ts"],
-       "env": {}
-     }
-   }
-   ```
-   `"type": "custom"` is from memory of Zed's docs (web unavailable here). If Zed
-   rejects it, remove that line. `command` is absolute because Zed's `PATH` may not
-   include `~/.bun/bin`.
-2. Open a project that is **not** the tentacle repo. In the agent panel start a
-   thread with "Tentacle capture".
-3. Send these prompts, one at a time, and note what you see:
+It advertises `loadSession`, `image`, `embeddedContext`, `mcp.http` and
+`sessionCapabilities{list,resume,close}`, so the log shows which ones Zed
+actually uses. Smoke test without Zed: **all 20 scenarios end as scripted,
+and every agent→client frame validates against the SDK 2.12.1 zod schemas**
+(`invalid: []`). The smoke log was deleted, so the owner starts from an empty
+file.
 
-   | Prompt | Question it answers (UI, not in the log) |
-   |---|---|
-   | `hello` | Does a chunk render? |
-   | `@`-mention a file + any text | Is it `resource` or `resource_link`? (in the log) |
-   | `match` (Allow once, then again with Allow always) | Is the prompt attached to the tool call? Does Zed auto-answer the second time? |
-   | `orphan` | Prompt for an unannounced id: shown, error, or lost? |
-   | `parent` | Does the permission title overwrite the tool call's? |
-   | `trust` | Does a synthetic call read acceptably? |
-   | `withdraw` | Does the dialog close after 5 s? |
-   | `diff` | How is the diff rendered? (`capture.txt` need not exist) |
-   | `slow`, press stop | Are `session/cancel` and the end clean? |
-   | `slow`, then send another prompt | Cancel-then-prompt, queued, or a concurrent prompt? |
-   | `fail` | How is a turn error shown? |
-   | type `/` | Is `capture-check` listed? |
+Settings snippet (paste inside Zed's `settings.json`, remove afterwards):
 
-4. Open a second thread, then a second window on another project, and send `hello`
-   in each. Does Zed reuse one process? (`launch` lines and `cwd` vs `session/new.cwd`, risk 8.)
-5. Close the thread, then restart Zed. Note what is sent (`eof`, anything else).
-6. Remove the snippet. Hand back `zed-capture.jsonl` with your notes, and the Zed
-   version. It holds whatever you typed and @-mentioned: use a throwaway project.
+```jsonc
+"agent_servers": {
+  "Tentacle capture": {
+    "type": "custom",
+    "command": "<absolute path to bun>",
+    "args": ["run", "<repo>/.tentacle/tmp/acp-adapter/capture-agent.ts"],
+    "env": {}
+  }
+}
+```
+
+Owner steps (in `OWNER-STEPS.md`):
+
+1. Zed → `zed: open settings`, paste `zed-settings-snippet.jsonc` (this folder), save.
+2. Open a throwaway project (NOT tentacle). Agent panel → new thread → "Tentacle capture".
+3. Send, one per message: hello · match (Allow once, then match again with Allow always, then match a third time) · orphan · inline · parent · subagent · trust · withdraw (wait 10 s).
+4. Then: diff · plan · usage · title · notice · fail · refuse · maxturn · fswrite · background (wait 5 s).
+5. `@`-mention a file + "hello"; paste an image + "hello"; type `/` and look for capture-check.
+6. Send `slow`, press Stop; send `slow` again and type a new prompt while it streams.
+7. Open a 2nd thread, then a 2nd Zed window on another project; `hello` in each. Look for a thread list / history (resume).
+8. `dev: open acp logs` → note anything red. Close the threads, quit Zed.
+9. Remove the snippet. Note per step what you SAW (rendered? prompt? error?) + Zed version (1.24.4 here).
+10. Hand back `zed-capture.jsonl` (this folder) + your notes. It holds what you typed: use a throwaway project.
+
+What each scenario decides:
+
+| Scenario | Decides |
+|---|---|
+| `orphan` / `inline` | F1: is an ask for an unannounced id shown, and does a self-contained `ToolCallUpdate` render? |
+| `match` ×3 | F15: is the ask bound to the call? Does Zed cache "always" on its own side? |
+| `parent` / `subagent` | Sub-agent asks; whether Zed renders `subagent_update` and content `session` (v2d) |
+| `withdraw` | F4: does `$/cancel_request` close the dialog? |
+| `notice` / `background` | F12: does Zed declare `session.notices`? Does a chunk after `end_turn` render? |
+| `slow` + Stop / + a new prompt | F11: cancel-then-prompt, a queue, or a concurrent prompt? |
+| `diff` / `plan` / `usage` / `title` | Rendering of the v1 and v2 updates |
+| `fswrite`, `@`-mention, image | Client capabilities and prompt block shapes (`resource` vs `resource_link`) |
+| 2 threads / 2 windows | One process per thread, per window, or per Zed? Launch `cwd` vs `session/new.cwd` (F10, D3) |
+| history / resume | Does Zed call `session/list`/`resume`/`load` (v1b vs v2e)? |
 
 ## Implementation
 
-*(empty until promoted to `feat/acp-adapter`)*
+*(empty until promoted to `feat/acp-adapter-v1a`)*
 
 ## Execution
 
 *(empty until promoted)*
 
-## Review — refresh
+## Review — refresh 2026-12-05
 
-*— claude-opus-5-5, 2026-10-30 (refresh)*
+*— claude-opus-5-5, 2026-12-05*
 
-Fresh-context *style* only: the same agent wrote the refresh, so it is not an
-independent Review. A real fresh-context Review stays mandatory before promotion
-(§10, load-bearing).
+Not independent: the same agent wrote the refresh. A real fresh-context Review
+stays mandatory before promotion (§10, load-bearing).
 
-**Verdict (proposed, owner decides): go-after-Spike-B.** Reject Option A. Option B
-v1 is promoted once the capture is back and D1–D4 are decided, and no other code
-task is open (§10). No-go if Spike B shows that Zed cannot tie permissions to tool
-calls or needs an ACP feature outside the stable v1 surface.
+**Verdict (proposed, owner decides): go-after-Spike-B.** Reject Option A.
+Promote Option B v1a (M) once the capture is back and D1–D5 are decided, as
+the next free code-task slot (§10). v1b (S) follows on its own branch. It is a
+**no-go** only if Spike B shows that Zed loses or mis-renders asks for
+announced calls (`match`) and also ignores self-contained ones (`inline`); in
+that case permissions cannot be made reliable without Zed changes.
 
-**What holds:** the shape of Option B survived a heavy refactor, and protocol 14
-helps it (a broker requester, session events hidden behind `SessionController`).
-The SDK runs in a compiled binary. No daemon or wire change is needed for v1.
+**What holds:**
+- Option B's shape. It got cheaper: a precedent for each place
+  (`oneshot-session.ts`, `daemonTarget`); `toolCallId` and `interactive`
+  already plumbed; no fallback to guard; images possible.
+- No daemon, wire or agent-loop change for v1.
+- The SDK in a binary built the real way.
 
-**What did not hold:** risk 2 is not solved (the premise of this refresh was wrong
-end to end); the naive SDK install fails the build; v3 is not S; images are not an
-adapter task; `session/new.cwd` was missed entirely in the first pass and is the
-likeliest silent failure.
+**What did not hold:**
+- 4 of 53 claims are false and 6 are partly wrong (table).
+- "In-house ACP is viable": the schema now moves about every week (203
+  definitions).
+- D1(b) no longer fixes anything (the GHSA has no 3.x fix).
+- The 2026-10-30 Spike A missed the ask/announce race and the yoga-wasm build
+  requirement.
+
+**How the work behaved (self-report):**
+- The spikes found the race and the build trap that reading had missed.
+- One wrong lead was caught and fixed: "the binary already ships zod 4" was
+  disproved by `cli/package.json:31-33` before it reached a decision.
+- Two throwaway daemons were orphaned by a driver crash and stopped by a
+  targeted script; none is left running.
 
 **Still unverified, and how:**
-- All Zed behaviour: the Spike B table, plus the `agent_servers` format.
-- That zod 4 beside 3.23.8 works in *our* workspace: `bun add` in the branch, then
-  `bun run check` and the real compile. Only simulated so far.
-- The SDK in the real binary with the worker thread and Ink: first Implementation
-  step, a `tentacle acp` handshake from the compiled output.
-- Whether the 2.1.0 schema matches what the owner's Zed speaks: the capture.
-- Whether SDK releases keep churning: the changelog was not reachable. Pin exact.
-- The v1 size: an estimate from reading, not a prototype.
+- All Zed behaviour: the Spike B table.
+- The daemon place inside the compiled binary: Implementation step 1.
+- The cause of the 2.3–2.6 s import time: measure `tentacle acp` `initialize`
+  on the real build (F7 test).
+- SDK + zod 4 inside *our* workspace (`bun add` in `packages/cli`, then
+  `bun run check` and the compile). So far only proven in a side folder that
+  imports the workspace sources.
+- Windows stdio: the handshake test on the Windows test PC.
+- The v1 size: an estimate.
 
 ### Owner decisions
 
-- **D1 — how to take the SDK.** (a) SDK + zod 4 in `packages/cli` only, two zods in
-  the binary (+~0.3 MiB; 9 packages untouched). (b) Bump all 9 packages to zod
-  3.25.76: one copy, but it touches the protocol schemas and their exporter for a
-  feature that does not need it. (c) In-house ACP on `RpcPeer`: no dependency, we
-  own the drift. **Recommendation: (a)**; fall back to (c) if the workspace check
-  fails.
-- **D2 — project hooks in Zed.** (a) Non-interactive: run only if already trusted
-  in the TUI, and say so. (b) Ask in Zed through a synthetic tool call: complete,
-  but it needs "never" semantics and a session to attach to. **Recommendation: (a)**
-  for v1. Safe by default and a few lines.
-- **D3 — several projects per process.** (a) The first `session/new` fixes `cwd`;
-  another is a loud error. (b) One worker per `cwd`. **Recommendation: (a)**, then
-  revisit with the capture: if Zed starts one process per project, (a) is enough for
-  good.
-- **D4 — order.** (a) After the detach series, as the next code task. (b) Before it,
-  interrupting. (c) Park it. **Recommendation: (a)**: §10 allows one code task, and
-  v2d and v3 get better as detach lands. Spike B can run any time, as it touches no code.
-- **D5 — v2d (`--connect`) priority.** It is the feature that makes Zed more than a
-  panel (runs that outlive the editor). **Recommendation:** decide after v1 ships,
-  but keep v1 on `SessionController` so nothing has to be redone.
+- **D1 — how to take the SDK.**
+  - (a) SDK 2.12.1 exact in `packages/cli`, with zod 4.6.7. That is the
+    patched version, already in `bun.lock`. It makes a second zod copy in the
+    binary (+~0.3 MiB measured 2026-10-30); the 11 workspaces stay untouched.
+  - (b) Bump the workspaces to 3.25.76: struck. It does not fix
+    GHSA-mrhx-c7xc-m3w5 (dep-audit §A1).
+  - (c) In-house on `RpcPeer`: we would own a schema that changes almost
+    every week.
+
+  **Recommendation: (a).** The dep-audit keeps zod 3 plus a pre-zod guard and
+  puts zod 4 in its own L eval. If that eval lands, the two copies collapse to
+  one with no adapter change. The SDK parses only what the local editor sends,
+  and it does so with the patched zod.
+- **D2 — project hooks asked in Zed.**
+  - (a) Decline with a visible message (trust once in the TUI).
+  - (b) Ask through a synthetic tool call.
+
+  **Recommendation: (a).** The `interactive: false` path already exists
+  (`local-runtime.ts:1357-1361`). Revisit with Spike B `trust`.
+- **D3 (reshaped) — which place v1 drives.**
+  - (a) The project's `serve` daemon, **started local-only** (`--no-relay`)
+    if none runs. The person configuring `tentacle acp` in Zed is the
+    consent; Zed is told in the first session.
+  - (b) The daemon, but refuse with "start one: tentacle daemon" if none
+    runs.
+  - (c) In-process first (zero setup, laptop persistence, editor MCP
+    honoured).
+
+  **Recommendation: (a).** It is the smallest adapter: it writes nothing,
+  builds no agent and wires no MCP or hooks, and every §7 persistence rule is
+  the daemon's, unchanged. Sessions outlive Zed and are visible on the phone
+  and in the TUI. v1b (list/resume/close) becomes almost free. (c) follows as
+  v2a for people without a background service.
+- **D4 — order.** The detach series has landed. **Recommendation:** run
+  Spike B now (it touches no code). Promote v1a as the next code task when
+  the slot frees, with an Opus executor and a fresh-context Opus review
+  (load-bearing). v1b goes right after it.
+- **D5 (reshaped) — remote-control sessions in Zed (v1b) in the first
+  release?** **Recommendation: yes.** It is S, it is the feature that makes
+  Zed more than a panel, and it needs only stable ACP methods.

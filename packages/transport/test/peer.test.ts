@@ -10,6 +10,182 @@ const INIT_RESULT = {
   agentCapabilities: { tools: true, permissions: true },
 };
 
+/** Poll the asserted condition; throw on timeout (never a fixed sleep). */
+async function until(condition: () => boolean, ms = 2000): Promise<void> {
+  const deadline = Date.now() + ms;
+  while (!condition()) {
+    if (Date.now() > deadline) {
+      throw new Error("condition not met in time");
+    }
+    await new Promise((r) => setTimeout(r, 1));
+  }
+}
+
+/**
+ * A guarded peer driven by raw frames. `sent` records what the peer SENDS: the
+ * in-memory pair drops a frame still in flight when its sender closes (a real
+ * stream has already written it).
+ */
+function rawPeer(opts: ConstructorParameters<typeof RpcPeer>[1] = {}) {
+  const [ca, raw] = createChannelPair();
+  const sent: string[] = [];
+  const errors: string[] = [];
+  const seen = { requests: 0, notifications: 0, closed: 0 };
+  const channel: DuplexChannel = {
+    ...ca,
+    send: (data) => {
+      sent.push(data);
+      ca.send(data);
+    },
+  };
+  const peer = new RpcPeer(channel, {
+    onRequest: async () => {
+      seen.requests++;
+      return INIT_RESULT;
+    },
+    onNotification: () => {
+      seen.notifications++;
+    },
+    onError: (e) => errors.push(e.message),
+    onClose: () => {
+      seen.closed++;
+    },
+    ...opts,
+  });
+  const reply = async () => {
+    await until(() => sent.length > 0);
+    return JSON.parse(sent[0] ?? "{}");
+  };
+  return { peer, raw, sent, errors, seen, reply };
+}
+
+const zeros = (n: number) => `[${"0,".repeat(n - 1)}0]`;
+const modelStream = (messages: string) =>
+  `{"jsonrpc":"2.0","id":1,"method":"model/stream","params":{"sessionId":"s","request":{"messages":${messages}}}}`;
+/** The documented count rule, for texts with no brackets/commas inside strings. */
+const countedValues = (text: string) => 1 + (text.match(/[[{,]/g)?.length ?? 0);
+const initFrame = (pad: string) =>
+  `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"streaming":true},"pad":${pad}}}`;
+const TOO_COMPLEX = {
+  jsonrpc: "2.0",
+  id: null,
+  error: { code: JsonRpcErrorCode.InvalidRequest, message: "frame too complex" },
+};
+
+describe("RpcPeer inbound shape caps", () => {
+  test("an over-cap request is refused before parsing, and the peer closes", async () => {
+    const t = rawPeer({ maxInboundValues: 1000 });
+    // Truncated tail: invalid JSON, so only a PRE-parse check can name the cap.
+    t.raw.send(modelStream(zeros(1001)).slice(0, -2));
+    expect(await t.reply()).toEqual(TOO_COMPLEX);
+    expect(t.sent).toHaveLength(1);
+    expect(t.seen.requests).toBe(0);
+    expect(t.errors).toHaveLength(1);
+    expect(t.errors[0]).toMatch(/^inbound frame over the 1000 values cap \(at unit \d+\)/);
+    expect(t.peer.isClosed).toBe(true);
+    expect(t.seen.closed).toBe(1);
+  });
+
+  test("the cap is on by default (no options)", async () => {
+    const t = rawPeer();
+    t.raw.send(modelStream(zeros(1_000_001)));
+    expect(await t.reply()).toEqual(TOO_COMPLEX);
+    expect(t.peer.isClosed).toBe(true);
+    expect(t.seen.requests).toBe(0);
+  });
+
+  test("boundary: exactly the value cap is dispatched, one more is refused", async () => {
+    const base = countedValues(initFrame(zeros(1)));
+    const atCap = initFrame(zeros(1000 - base + 1));
+    const overCap = initFrame(zeros(1000 - base + 2));
+    expect(countedValues(atCap)).toBe(1000);
+    expect(countedValues(overCap)).toBe(1001);
+
+    const ok = rawPeer({ maxInboundValues: 1000 });
+    ok.raw.send(atCap);
+    expect(await ok.reply()).toMatchObject({ id: 1, result: INIT_RESULT });
+    expect(ok.seen.requests).toBe(1);
+    expect(ok.peer.isClosed).toBe(false);
+
+    const over = rawPeer({ maxInboundValues: 1000 });
+    over.raw.send(overCap);
+    expect(await over.reply()).toEqual(TOO_COMPLEX);
+    expect(over.seen.requests).toBe(0);
+  });
+
+  test("an over-cap response rejects the pending request (no hang)", async () => {
+    const t = rawPeer({ maxInboundValues: 1000 });
+    let failure: string | undefined;
+    t.peer.request("session/list", {}).then(
+      () => {
+        failure = "resolved";
+      },
+      (error: Error) => {
+        failure = error.message;
+      },
+    );
+    t.raw.send(`{"jsonrpc":"2.0","id":"1","result":{"pad":${zeros(1001)}}}`);
+    await until(() => failure !== undefined);
+    expect(failure).toBe("connection closed");
+    expect(t.peer.isClosed).toBe(true);
+  });
+
+  test("depth: nesting at the cap passes, one deeper is refused", async () => {
+    // Root object + params = 2 levels; `pad` adds the rest.
+    const nested = (k: number) => `${"[".repeat(k)}${"]".repeat(k)}`;
+    const ok = rawPeer({ maxInboundDepth: 8 });
+    ok.raw.send(initFrame(nested(6)));
+    expect(await ok.reply()).toMatchObject({ id: 1, result: INIT_RESULT });
+    expect(ok.peer.isClosed).toBe(false);
+
+    const over = rawPeer({ maxInboundDepth: 8 });
+    over.raw.send(initFrame(nested(7)));
+    expect(await over.reply()).toEqual(TOO_COMPLEX);
+    expect(over.errors[0]).toMatch(/^inbound frame over the 8 depth cap/);
+    expect(over.peer.isClosed).toBe(true);
+    expect(over.seen.requests).toBe(0);
+  });
+
+  test("an over-cap notification is never dispatched and closes the link", async () => {
+    const t = rawPeer({ maxInboundValues: 1000 });
+    t.raw.send(
+      `{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"s","pad":${zeros(1001)}}}`,
+    );
+    await until(() => t.peer.isClosed);
+    expect(t.seen.notifications).toBe(0);
+    expect(t.seen.closed).toBe(1);
+  });
+
+  test("an over-cap frame aborts the inbound handlers in flight", async () => {
+    let signal: AbortSignal | undefined;
+    const t = rawPeer({
+      maxInboundValues: 1000,
+      onRequest: (_method, _params, context) => {
+        signal = context?.signal;
+        return new Promise(() => {});
+      },
+    });
+    t.raw.send(initFrame("[]"));
+    await until(() => signal !== undefined);
+    expect(signal?.aborted).toBe(false);
+    t.raw.send(modelStream(zeros(1001)));
+    await until(() => signal?.aborted === true);
+    expect(t.peer.isClosed).toBe(true);
+  });
+
+  test("empty, blank and unterminated-escape frames stay a ParseError, link open", async () => {
+    for (const text of ["", "   ", '{"a":"\\']) {
+      const t = rawPeer({ maxInboundValues: 1000 });
+      t.raw.send(text);
+      expect(await t.reply()).toMatchObject({
+        id: null,
+        error: { code: JsonRpcErrorCode.ParseError },
+      });
+      expect(t.peer.isClosed).toBe(false);
+    }
+  });
+});
+
 describe("RpcPeer", () => {
   test("correlates a request with its validated response", async () => {
     const [ca, cb] = createChannelPair();
@@ -187,6 +363,137 @@ describe("RpcPeer", () => {
     expect(err.error.message).toBe("frame too large");
     // Reported locally too: never a silent drop.
     expect(errors).toEqual(["inbound frame of 500 units over the 100 cap: dropped"]);
+  });
+
+  test("an oversized response rejects the request it answers at once; the connection stays open", async () => {
+    const [ca, cb] = createChannelPair();
+    const errors: string[] = [];
+    const peer = new RpcPeer(ca, {
+      maxFrameBytes: 200,
+      requestTimeoutMs: 5_000,
+      onError: (e) => errors.push(e.message),
+    });
+    const back: string[] = [];
+    cb.setOnMessage((d) => {
+      back.push(d);
+      const req = JSON.parse(d);
+      if (req.method === "x/big") {
+        cb.send(JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { blob: "a".repeat(500) } }));
+      } else if (req.method === "x/ok") {
+        cb.send(JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { ok: true } }));
+      }
+    });
+    const t0 = Date.now();
+    const err = await peer.request("x/big").then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(Date.now() - t0).toBeLessThan(1000);
+    expect(err).toBeInstanceOf(RpcError);
+    expect((err as RpcError).code).toBe(JsonRpcErrorCode.InternalError);
+    expect((err as RpcError).message).toContain("response too large");
+    expect(back).toHaveLength(1); // nothing sent back for a response
+    expect(errors).toHaveLength(1); // never a silent drop
+    await expect(peer.request("x/ok")).resolves.toEqual({ ok: true });
+    peer.close();
+  });
+
+  test("an oversized request is answered with ITS id and never dispatched", async () => {
+    const [ca, cb] = createChannelPair();
+    let handlerCalls = 0;
+    new RpcPeer(ca, {
+      maxFrameBytes: 200,
+      onRequest: async () => {
+        handlerCalls++;
+        return {};
+      },
+    });
+    const back: string[] = [];
+    cb.setOnMessage((d) => back.push(d));
+    for (const id of [42, "r-7"]) {
+      cb.send(
+        JSON.stringify({ jsonrpc: "2.0", id, method: "x/req", params: { b: "b".repeat(500) } }),
+      );
+    }
+    await until(() => back.length === 2);
+    const frames = back.map((d) => JSON.parse(d));
+    expect(frames.map((f) => f.id)).toEqual([42, "r-7"]);
+    for (const f of frames) {
+      expect(f.error.code).toBe(JsonRpcErrorCode.InvalidRequest);
+      expect(f.error.message).toBe("frame too large");
+    }
+    expect(handlerCalls).toBe(0);
+  });
+
+  test("an oversized frame with an unreadable id keeps the null-id reply and rejects nothing", async () => {
+    const [ca, cb] = createChannelPair();
+    const peer = new RpcPeer(ca, { maxFrameBytes: 300, requestTimeoutMs: 400 });
+    const back: string[] = [];
+    cb.setOnMessage((d) => back.push(d));
+    const pending = peer.request("x/slow").then(
+      () => "resolved",
+      (e: unknown) => (e as Error).message,
+    );
+    await until(() => back.length === 1);
+    const pendingId = JSON.parse(back[0] ?? "{}").id;
+    const pad = "p".repeat(500);
+    const unreadable = [
+      `{"jsonrpc":"2.0","\\u0069d":${pendingId},"result":"${pad}"}`,
+      `{"jsonrpc":"2.0","id":"${"i".repeat(200)}","result":"${pad}"}`,
+      `{"jsonrpc":"2.0","id":1.5,"result":"${pad}"}`,
+      `{"jsonrpc":"2.0","id":${pendingId},"result":"${pad}`,
+    ];
+    for (const frame of unreadable) {
+      cb.send(frame);
+    }
+    await until(() => back.length === 1 + unreadable.length);
+    for (const d of back.slice(1)) {
+      const f = JSON.parse(d);
+      expect(f.id).toBeNull();
+      expect(f.error.message).toBe("frame too large");
+    }
+    // still pending: only its own timeout settles it
+    expect(await pending).toBe("request x/slow timed out");
+    peer.close();
+  });
+
+  test("an oversized REQUEST whose id collides with our pending request leaves it pending", async () => {
+    const [ca, cb] = createChannelPair();
+    const peer = new RpcPeer(ca, { maxFrameBytes: 300, requestTimeoutMs: 400 });
+    const back: string[] = [];
+    cb.setOnMessage((d) => back.push(d));
+    const pending = peer.request("x/slow").then(
+      () => "resolved",
+      (e: unknown) => (e as Error).message,
+    );
+    await until(() => back.length === 1);
+    const pendingId = JSON.parse(back[0] ?? "{}").id;
+    cb.send(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: pendingId,
+        method: "x/req",
+        params: { b: "b".repeat(500) },
+      }),
+    );
+    await until(() => back.length === 2);
+    expect(JSON.parse(back[1] ?? "{}").id).toBe(pendingId); // answered as a request
+    // our own request is untouched: only its timeout settles it
+    expect(await pending).toBe("request x/slow timed out");
+    peer.close();
+  });
+
+  test("an oversized response for an id no longer pending gets a null-id reply", async () => {
+    const [ca, cb] = createChannelPair();
+    const peer = new RpcPeer(ca, { maxFrameBytes: 300 });
+    const back: string[] = [];
+    cb.setOnMessage((d) => back.push(d));
+    cb.send(JSON.stringify({ jsonrpc: "2.0", id: 5, result: { blob: "a".repeat(500) } }));
+    await until(() => back.length === 1);
+    const f = JSON.parse(back[0] ?? "{}");
+    expect(f.id).toBeNull();
+    expect(f.error.message).toBe("frame too large");
+    peer.close();
   });
 
   // --- $/cancelRequest + $/progress (generic peer primitives) -------------

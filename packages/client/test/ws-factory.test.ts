@@ -12,7 +12,11 @@ import { ToolRegistry } from "@tentacle/tools";
 import { ChannelError, type LinkStatus } from "../src/link-machine.ts";
 import type { SessionEvent } from "../src/mapping.ts";
 import { RemoteClient } from "../src/remote-client.ts";
-import { classifyUpgradeFailure, webSocketChannelFactory } from "../src/ws-channel.ts";
+import {
+  classifyUpgradeFailure,
+  upgradeFailureOf,
+  webSocketChannelFactory,
+} from "../src/ws-channel.ts";
 import { GatedModel, done, t, until } from "./support/fakes.ts";
 
 async function dialError(dial: () => Promise<unknown>): Promise<ChannelError> {
@@ -42,6 +46,143 @@ describe("classifyUpgradeFailure (pure)", () => {
     expect(error.message).toContain("TLS handshake failed");
     expect(error.closeCode).toBe(1015);
     expect(classifyUpgradeFailure(1006, null).closeCode).toBe(1006);
+  });
+});
+
+describe("upgradeFailureOf (pure): both Bun event shapes map to one canonical failure", () => {
+  // Measured (docs/library-bugs.md, Bun 1.4.5 WebSocket upgrade failure): Bun
+  // 1.4.3 closes a refused upgrade 1002 and a TLS failure 1015; Bun 1.4.5
+  // closes every pre-open failure 1006 with an empty reason, and only the
+  // `error` event's message says why.
+  test("Bun 1.4.5: 1006 + `Expected 101 status code: <n>` is a refused upgrade with that status", () => {
+    const url = "WebSocket connection to 'ws://127.0.0.1:5/' failed: ";
+    expect(upgradeFailureOf(1006, `${url}Expected 101 status code: 401`)).toEqual({
+      code: 1002,
+      status: 401,
+    });
+    expect(upgradeFailureOf(1006, `${url}Expected 101 status code: 502`)).toEqual({
+      code: 1002,
+      status: 502,
+    });
+  });
+
+  test("Bun 1.4.5: 1006 + `TLS handshake failed: <why>` is a TLS failure that keeps the why", () => {
+    expect(
+      upgradeFailureOf(
+        1006,
+        "WebSocket connection to 'wss://localhost:5/' failed: TLS handshake failed: self signed certificate",
+      ),
+    ).toEqual({ code: 1015, status: null, tlsDetail: "self signed certificate" });
+  });
+
+  test("Bun 1.4.3: the codes already say it; the status is unknown (probe it)", () => {
+    expect(upgradeFailureOf(1002, "… failed: Expected 101 status code")).toEqual({
+      code: 1002,
+      status: null,
+    });
+    expect(upgradeFailureOf(1015, "… failed: TLS handshake failed")).toEqual({
+      code: 1015,
+      status: null,
+    });
+  });
+
+  test("a connect failure, or no message at all, stays what the close said", () => {
+    expect(upgradeFailureOf(1006, "… failed: Failed to connect")).toEqual({
+      code: 1006,
+      status: null,
+    });
+    expect(upgradeFailureOf(1006, undefined)).toEqual({ code: 1006, status: null });
+    expect(upgradeFailureOf(1001, "")).toEqual({ code: 1001, status: null });
+  });
+
+  test("the TLS detail reaches the error text, which keeps its actionable prefix", () => {
+    const error = classifyUpgradeFailure(1015, null, "self signed certificate");
+    expect(error.message).toContain("TLS handshake failed: self signed certificate");
+    expect(error.closeCode).toBe(1015);
+  });
+});
+
+/** A socket that fails before `open` the way a given Bun reports it. */
+function failingSocket(error: string, close: { code: number; reason: string }) {
+  return class {
+    private readonly listeners = new Map<string, ((event: unknown) => void)[]>();
+    constructor() {
+      queueMicrotask(() => {
+        this.emit("error", { type: "error", message: error });
+        this.emit("close", close);
+      });
+    }
+    addEventListener(type: string, cb: (event: unknown) => void): void {
+      this.listeners.set(type, [...(this.listeners.get(type) ?? []), cb]);
+    }
+    private emit(type: string, event: unknown): void {
+      for (const cb of this.listeners.get(type) ?? []) cb(event);
+    }
+    send(): void {}
+    close(): void {}
+  };
+}
+
+describe("webSocketChannelFactory classifies either Bun's pre-open failure", () => {
+  const probes: string[] = [];
+  const fetch401 = async (url: string) => {
+    probes.push(url);
+    return { status: 401 };
+  };
+
+  test("1.4.5 shape: a 401 upgrade is unauthorized from the error text, with no probe", async () => {
+    probes.length = 0;
+    const WebSocket = failingSocket("… failed: Expected 101 status code: 401", {
+      code: 1006,
+      reason: "",
+    });
+    const error = await dialError(
+      webSocketChannelFactory("ws://h:1", { token: "bad" }, { WebSocket, fetch: fetch401 }),
+    );
+    expect(error.kind).toBe("unauthorized");
+    expect(error.closeCode).toBe(1002);
+    expect(probes).toEqual([]);
+  });
+
+  test("1.4.5 shape: a 502 upgrade is rejected (retryable), never unreachable", async () => {
+    const WebSocket = failingSocket("… failed: Expected 101 status code: 502", {
+      code: 1006,
+      reason: "",
+    });
+    const error = await dialError(webSocketChannelFactory("ws://h:1", {}, { WebSocket }));
+    expect(error.kind).toBe("rejected");
+    expect(error.message).toContain("HTTP 502");
+  });
+
+  test("1.4.5 shape: a TLS failure keeps close 1015 (the CLI's --ca-cert hint) and the why", async () => {
+    const WebSocket = failingSocket("… failed: TLS handshake failed: self signed certificate", {
+      code: 1006,
+      reason: "",
+    });
+    const error = await dialError(webSocketChannelFactory("wss://h:1", {}, { WebSocket }));
+    expect(error.kind).toBe("unreachable");
+    expect(error.closeCode).toBe(1015);
+    expect(error.message).toContain("TLS handshake failed: self signed certificate");
+  });
+
+  test("1.4.3 shape: close 1002 still asks the probe, whose 401 is unauthorized", async () => {
+    probes.length = 0;
+    const WebSocket = failingSocket("… failed: Expected 101 status code", {
+      code: 1002,
+      reason: "Expected 101 status code",
+    });
+    const error = await dialError(
+      webSocketChannelFactory("ws://h:1", { token: "bad" }, { WebSocket, fetch: fetch401 }),
+    );
+    expect(error.kind).toBe("unauthorized");
+    expect(probes).toHaveLength(1);
+  });
+
+  test("a connect failure stays unreachable on 1006", async () => {
+    const WebSocket = failingSocket("… failed: Failed to connect", { code: 1006, reason: "" });
+    const error = await dialError(webSocketChannelFactory("ws://h:1", {}, { WebSocket }));
+    expect(error.kind).toBe("unreachable");
+    expect(error.closeCode).toBe(1006);
   });
 });
 

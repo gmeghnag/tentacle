@@ -23,7 +23,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  BUN_VERSION: "1.4.3" # keep in sync with package.json `engines.bun` and build.yml
+  BUN_VERSION: "1.4.5" # keep in sync with package.json `engines.bun` and build.yml
 
 jobs:
   linux:

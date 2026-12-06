@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { workerStartFailureText } from "../../packages/cli/src/local-runtime.ts";
 import { laptopAsset } from "../../packages/cli/src/update-plan.ts";
+import { bunFloorViolation } from "../bun-floor.ts";
 
 // The CI gate is a file, so it is testable (docs/feat/windows-ci.md): these
 // assertions are what keeps `.github/workflows/test.yml` running the gate
@@ -42,7 +44,7 @@ interface Workflow {
 }
 
 /**
- * `Bun.YAML` exists on the required runtime (Bun >= 1.4.3, `engines.bun`) but
+ * `Bun.YAML` exists on the required runtime (Bun >= 1.4.5, `engines.bun`) but
  * not in the pinned `@types/bun` types, hence the narrow typed view (the same
  * cast as packages/config/src/skills.ts).
  */
@@ -190,6 +192,20 @@ describe("the file stays honest", () => {
     expect(minimum).toMatch(/^\d+\.\d+\.\d+$/);
     expect(workflow.env?.BUN_VERSION).toBe(minimum);
     expect(parseYamlFile(BUILD_WORKFLOW).env?.BUN_VERSION).toBe(minimum);
+  });
+
+  // docs/fix/deps-cve-0512.md: the runtime is compiled into every binary, so a
+  // lower floor ships its vulnerabilities. Reads files only: never the running Bun.
+  test("engines.bun is at or above the 1.4.5 security floor", () => {
+    const pkg = JSON.parse(readFileSync(PACKAGE_JSON, "utf8")) as { engines: { bun: string } };
+    const minimum = pkg.engines.bun.replace(/^>=/, "");
+    expect(bunFloorViolation(minimum, ">=1.4.5")).toBeUndefined();
+  });
+
+  test("the worker-start hint names engines.bun", () => {
+    const pkg = JSON.parse(readFileSync(PACKAGE_JSON, "utf8")) as { engines: { bun: string } };
+    const minimum = pkg.engines.bun.replace(/^>=/, "");
+    expect(workerStartFailureText(new Error("x"), "log")).toContain(`Bun >= ${minimum} `);
   });
 
   test("no opt-in live-test variable, no continue-on-error, no pull_request_target, no secrets", () => {
