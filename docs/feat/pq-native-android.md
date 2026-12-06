@@ -1011,3 +1011,16 @@ I did not run `test:android` this round: the flake is known, and the fix for it 
 Privacy scan of the round's diff: clean.
 
 *— claude-opus-5-5, 2026-12-07* (same model family as the orchestrator; a fresh context)
+
+### Orchestrator decision — the readLive hypothesis (2026-12-07 00:35)
+
+*— orchestrator (claude-opus-5-5), owner-delegated detail*
+
+**APPROVED, in this order.** (1) Prove it first: a TEMPORARY instrumentation on the second Mac's scratch tree only
+(never committed) that logs, per `append`, the byte length `readLive` returned and whether it threw; one
+`bun run test:android`. (2) If a read error turned into `""` (or a rotation) is what wipes the module-load lines,
+fix it in the product: a read error must never become an empty file — prefer a true append (no read-modify-write)
+if the expo FileSystem API on both platforms supports it; otherwise skip that append and report it, never
+rewrite from one line. Red first with a fake whose read throws once (the old code loses the earlier lines).
+(3) Then `bun run test:android` 5 times, each as one command, all `G0-AND PASS`, and `bun run check`. If (1)
+does NOT confirm the hypothesis, STOP with the measurement — no more timeout or retry changes.
