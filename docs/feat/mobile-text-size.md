@@ -152,7 +152,15 @@ under `.tentacle/mockups/text-size/qa/` and listed here with one line each.
 
 ## Execution
 
-*— (executor)*
+*— claude-sonnet-5-5, 2026-12-07*
+
+- **Load-bearing check re-run: holds.** `footnote` has 51 users; `monoInline` has one (`AskCard.tsx:94`); the transcript's inline code was hard-coded in `Markdown.tsx:305-306`. `size.touch` = 44, so the branch is 10.5 at scale 1.0.
+- **Red:** the pins were updated first (`transcript-type.test.ts`, new "variant B" block; `step-rail.test.ts`, 10.5 and the 4-scale property). 5 failed, and the "nothing else moved" guard was green.
+- **Green:** `theme.ts` (transcript 17/24, bubble 17/23, monoCode 13.5/20, monoInline 15/21, step 15/21, new `groupRow` 14/19, step comment); `Markdown.tsx:305-306` read `typography.monoInline.fontSize` (chip line height 19); `TranscriptRow.tsx:819` uses `typography.groupRow`; `step-rail.ts` comment 10.5 pt. `transcript-type`, `step-rail` and `step-rail-render` tests: 24 pass, 0 fail. Biome is clean on the 6 changed files. Changelog fragment `changelog.d/mobile-text-size.changed.md`.
+- **Failure-mode greps:** no `getItemLayout`, height cache or fixed height tied to these tokens (`rg` over `src`). The remaining `lineHeight: 19/20/23` literals are unrelated tokens or the `thoughtText` literal, which is unchanged.
+- **Mutations:** `groupRow` reverted to 13/18, then `monoCode` reverted to 12.5. The "tokens moved up one point" test failed (11 pass, 1 fail) on both. Both restored.
+- **Not done:** the e2e gate and the simulator QA (screenshots, xSmall and 1.4 cap, headings vs the 17 pt body). `scripts/e2e-gate.sh` fails in this worktree with `Cannot find module '@tentacle/client'` from `apps/mobile/e2e/run.ts`, because there is no `bun install` here. I did not install (disk, one iOS build at a time). Needs the orchestrator or owner. The whole-repo typecheck, lint and suite are also left to the orchestrator's gate.
+- **Drift:** none.
 
 ## Review
 

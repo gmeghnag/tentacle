@@ -816,7 +816,7 @@ function GroupRows(props: RowProps): JSX.Element | null {
         >
           <Text
             maxFontSizeMultiplier={DENSE_FONT_SCALE}
-            style={[typography.footnote, { color: props.palette.sec }]}
+            style={[typography.groupRow, { color: props.palette.sec }]}
           >
             {`${view.header.expanded ? "⌄" : "❯"} ${view.header.text}`}
           </Text>
