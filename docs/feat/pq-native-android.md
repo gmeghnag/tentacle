@@ -647,3 +647,13 @@ Attacks tried:
 How the executor behaved: it was honest about the partial state (an explicit NOT DONE list), and the code follows the iOS twin closely. It ran out of context before the gate.
 
 *— claude-opus-5-5, 2026-12-06* (same model family as the plan author; a fresh context)
+
+### Owner answers
+
+*— orchestrator (claude-opus-5-5), 2026-12-06, relaying the owner*
+
+- **Cleartext on Android — YES** (owner 2026-12-06 «Sì, attiviamolo»): add
+  `expo-build-properties` `android.usesCleartextTraffic: true` to `app.json` (Android's twin of iOS
+  `NSAllowsLocalNetworking`; the traffic inside the socket stays E2E v4). The owner was told it is
+  app-wide on Android, not LAN-only as on iOS. Then the full `bun run test:android` (G0-AND) as the
+  merge gate, then Files 6 (noble removal), as listed under «Still NOT DONE».
