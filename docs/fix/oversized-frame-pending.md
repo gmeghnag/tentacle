@@ -241,7 +241,14 @@ check` before done.
 
 ## Execution
 
-*— <model-id>, <YYYY-MM-DD>*
+*— claude-sonnet-5-5, 2026-12-06*
+
+- **Load-bearing check holds**: `request()` keys `pending` by `String(this.nextId++)`, responses look up `String(id)`, `settlePending` clears abort/timer and deletes before settling (`peer.ts` as cited).
+- **Repro**: the Context repro was not re-run separately; the new peer tests reproduce it and were RED on unmodified `peer.ts` (response test: `toBeLessThan(1000)` failed at 5002 ms; request test: ids were `null`).
+- **Built** (as planned, no drift): `scanFrameEnvelope` + `MAX_SCANNED_ID_LENGTH` + `FrameEnvelope` in `json-shape.ts`; the `maxFrameBytes` branch of `RpcPeer.receive()` in `peer.ts` (pending-match response → `settlePending` reject `response too large for <method>`, nothing sent back, `onError` kept; request with readable id → `frame too large` under its id; everything else → unchanged null-id reply). Tests: `scanFrameEnvelope` suite in `json-shape.test.ts` (incl. hostile 1e6 nesting / 5e6 id / 5e6 backslashes, <1 s); three oversized-frame tests in `peer.test.ts`; the old `frame too large` test is untouched and green. Fragment `changelog.d/oversized-frame-pending.fixed.md`. No wire change, no `protocol.d` note.
+- **Small implementation choices**: the id string/number reads use a shared `endOfString` helper; a numeric token longer than 17 units is rejected before slicing (no allocation on hostile digit runs); `-0` is unreadable.
+- **Mutations** (both reverted, files re-checked clean): (1) peer branch `if (false && key…)` skipping the pending lookup → `an oversized response rejects the request…` FAILED (5003 ms); (2) scanner accepting keys at depth ≤ 2 and commas at any depth → `only depth-1 keys count` FAILED. After revert: `bun test` json-shape + peer: 61 pass, 0 fail; `biome check packages/transport/{src,test}` clean.
+- **Not run** (per owner budget): full suite / whole-repo typecheck / lint — left to the gate script.
 
 ## Review
 

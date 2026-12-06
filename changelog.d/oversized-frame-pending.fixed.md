@@ -1,0 +1,1 @@
+- **A reply too large to accept now fails its request at once.** An over-size response used to leave its request waiting until its timeout, and an over-size request got an error its sender could not match; the request now fails immediately with "response too large", and an over-size request is answered under its own id. The connection stays open.

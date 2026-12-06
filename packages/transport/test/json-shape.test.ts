@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 import {
   MAX_INBOUND_JSON_DEPTH,
   MAX_INBOUND_JSON_VALUES,
+  MAX_SCANNED_ID_LENGTH,
+  scanFrameEnvelope,
   scanJsonShape,
 } from "../src/json-shape.ts";
 
@@ -84,5 +86,80 @@ describe("scanJsonShape", () => {
       values: 9,
       depth: 2,
     });
+  });
+});
+
+describe("scanFrameEnvelope", () => {
+  const env = (text: string) => scanFrameEnvelope(text);
+  const none = { id: null, hasMethod: false };
+
+  test("reads a number or string id and the method key", () => {
+    expect(env('{"jsonrpc":"2.0","id":42,"result":{}}')).toEqual({ id: 42, hasMethod: false });
+    expect(env('{"id":"r-7","method":"x/y","params":{}}')).toEqual({ id: "r-7", hasMethod: true });
+    expect(env('  {\n"id" :\t-5 }\n ')).toEqual({ id: -5, hasMethod: false });
+  });
+
+  test("the last duplicate id wins; an unreadable last one means null", () => {
+    expect(env('{"id":1,"id":2}')).toEqual({ id: 2, hasMethod: false });
+    expect(env('{"id":1,"id":1.5}')).toEqual(none);
+    expect(env('{"id":"a","id":null}')).toEqual(none);
+  });
+
+  test("only depth-1 keys count: nested id/method are ignored", () => {
+    expect(env('{"params":{"id":9,"method":"m"},"id":3}')).toEqual({ id: 3, hasMethod: false });
+    expect(env('{"params":[{"id":9}]}')).toEqual(none);
+  });
+
+  test("strings holding braces, quotes, and key-like text do not confuse it", () => {
+    expect(env('{"method":"say \\"id\\":7 }{","id":8}')).toEqual({ id: 8, hasMethod: true });
+    expect(env('{"a":"{\\"id\\":1}","id":2}')).toEqual({ id: 2, hasMethod: false });
+    expect(env('{"a":"id","b":1}')).toEqual(none);
+  });
+
+  test("an escaped key spelling is unknown", () => {
+    expect(env('{"\\u0069d":5}')).toEqual(none);
+    expect(env('{"\\u006dethod":"x","id":1}')).toEqual({ id: 1, hasMethod: false });
+  });
+
+  test("id string cap: 128 readable, 129 null, escaped null", () => {
+    expect(MAX_SCANNED_ID_LENGTH).toBe(128);
+    expect(env(`{"id":"${"a".repeat(128)}"}`).id).toBe("a".repeat(128));
+    expect(env(`{"id":"${"a".repeat(129)}"}`).id).toBeNull();
+    expect(env('{"id":"a\\nb"}').id).toBeNull();
+  });
+
+  test("only canonical safe integers are numeric ids", () => {
+    for (const bad of ["01", "1.5", "1e3", "-0", "9007199254740993", "1x", "-", "null", "true"]) {
+      expect(env(`{"id":${bad}}`).id).toBeNull();
+    }
+    expect(env('{"id":9007199254740991}').id).toBe(9007199254740991);
+    expect(env('{"id":0}').id).toBe(0);
+  });
+
+  test("a frame it cannot delimit yields no id", () => {
+    expect(env("[1,2]")).toEqual(none);
+    expect(env("x".repeat(50))).toEqual(none);
+    expect(env("")).toEqual(none);
+    expect(env('{"id":1} x')).toEqual(none);
+    expect(env('{"id":1}}')).toEqual(none);
+    expect(env('{"id":1,"a":"unterminated')).toEqual(none);
+    expect(env('{"id":1,"a":[1,2}')).toEqual(none);
+    expect(env('{"id":1,"a":{')).toEqual(none);
+    expect(env('{"id":"abc')).toEqual(none);
+  });
+
+  test("hostile input: bounded time, no throw", () => {
+    const cases = [
+      `{"a":${"[".repeat(1_000_000)}`,
+      `{"id":"${"a".repeat(5_000_000)}"}`,
+      `{"id":"${"\\\\".repeat(2_500_000)}"}`,
+      `{"id":${"9".repeat(5_000_000)}}`,
+      `{"a":"${"\\".repeat(5_000_000)}`,
+    ];
+    for (const text of cases) {
+      const t0 = performance.now();
+      expect(env(text).id).toBeNull();
+      expect(performance.now() - t0).toBeLessThan(1000);
+    }
   });
 });
