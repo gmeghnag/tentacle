@@ -5,7 +5,7 @@
  * `LocalFree`, and hand the bytes to the pure `parseAcl`. Lazy and win32-only
  * like `win-job.ts`; NEVER throws — a failure is `{kind:"error"}`.
  */
-import { dlopen, ptr, read, toArrayBuffer } from "bun:ffi";
+import { type Pointer, dlopen, ptr, read, toArrayBuffer } from "bun:ffi";
 import { lstatSync } from "node:fs";
 import { type AclFacts, type PrivateVerdict, judgePrivate, parseAcl } from "./private-path.ts";
 
@@ -68,9 +68,9 @@ export function readAcl(path: string): AclFacts {
     if (status !== 0) {
       return { kind: "error", why: `GetNamedSecurityInfoW returned ${status}` };
     }
-    const sd = read.ptr(ptr(sdOut), 0);
+    const sd = read.ptr(ptr(sdOut), 0) as Pointer;
     try {
-      const dacl = read.ptr(ptr(daclOut), 0);
+      const dacl = read.ptr(ptr(daclOut), 0) as Pointer;
       if (!dacl) {
         return { kind: "null-dacl" };
       }

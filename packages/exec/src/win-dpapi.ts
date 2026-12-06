@@ -8,7 +8,7 @@
  * `DATA_BLOB` = u32 `cbData`, 4 bytes padding, pointer `pbData` at offset 8
  * (x64/arm64) — proven on the Windows test PC by the Step 0 probe.
  */
-import { dlopen, ptr, read, toArrayBuffer } from "bun:ffi";
+import { type Pointer, dlopen, ptr, read, toArrayBuffer } from "bun:ffi";
 import { type Dpapi, DpapiError, type SecretDeps } from "./secret-seal.ts";
 
 const UI_FORBIDDEN = 0x1;
@@ -93,7 +93,7 @@ function call(op: "CryptProtectData" | "CryptUnprotectData", data: Uint8Array): 
     );
   }
   const len = read.u32(ptr(out), 0);
-  const p = read.ptr(ptr(out), POINTER_OFFSET);
+  const p = read.ptr(ptr(out), POINTER_OFFSET) as Pointer;
   try {
     return new Uint8Array(toArrayBuffer(p, 0, len)).slice();
   } finally {
