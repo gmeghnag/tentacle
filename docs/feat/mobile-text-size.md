@@ -165,3 +165,10 @@ under `.tentacle/mockups/text-size/qa/` and listed here with one line each.
 ## Review
 
 *— (reviewer)*
+
+### Orchestrator note (2026-12-07 00:45)
+
+Dependencies are now installed in this worktree (`bun install`, mobile included), so `scripts/e2e-gate.sh`
+and the simulator QA can run here: the review round runs them (narrow sim 0FA4B51F + the Pro Max, light and
+dark screenshots of a long answer with a list, inline code, a code block and a tool group) and pastes the
+GATE table.
