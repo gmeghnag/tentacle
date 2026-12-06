@@ -872,3 +872,31 @@ Mutations (each reverted; `git status` clean afterwards):
 Privacy scan of the new diff: clean.
 
 *— claude-opus-5-5, 2026-12-06* (same model family as the executor's orchestrator; a fresh context)
+
+### Round 3
+
+**Verdict: REQUEST-CHANGES.** One finding: the parallel test gate is red. I reviewed `21d7bf99..HEAD`. `HEAD~1` alone is a 9-line `pq-bun-acvp` test edit; the round's fixes are mostly in `27b227a6`.
+
+Round-2 findings:
+1. **HIGH 1 — RESOLVED.**
+   - (a) `app.json:39-41` sets `android.usesCleartextTraffic`;
+   - (b) one `bun run test:android` → `G0-AND PASS` on the committed tree before the removal;
+   - (c) Files 6 is done: `kem.ts` and its tests are deleted, the `./kem` export and the dependency are gone, and `bun.lock` loses only `@noble/post-quantum`. `git grep noble/post-quantum -- ':!*.md'` finds nothing. The fixed-KEM fixture self-verifies at load, and its provenance and SHA-256 are in `vectors/README.md`.
+2. **MEDIUM 2 — RESOLVED.** The changelog text is now true, and it states that cleartext is allowed app-wide.
+
+New findings:
+1. **HIGH — `bun run test` is red: 25064 pass · 16 skip · 1 fail.** The failing test is `apps/mobile/test/e2e-push-ask-flows.test.ts:51`: "every clean-install pairing flow runs _push-allow right after pair-answer" gets `missing = ["android-pq.yaml"]`. The flow (`apps/mobile/e2e/flows/android-pq.yaml`, added in `e37aca98`) is a clean-install pairing flow, and its step after `pair-answer.js` is not `- runFlow: _push-allow.yaml`; it answers the prompt optionally (Fix round 1: the emulator grants it without showing it). Reproduced in parallel, serially, and with the file on its own (2 pass / 1 fail). Fix: give that test an explicit, reasoned exemption for the Android flow (as it has for `DECLINES`), or make the flow follow the rule. My Round 2 missed this because I ran only the touched files, not the full suite.
+2. **MEDIUM — the post-removal `G0-AND` is not green as one command.** On the final tree, `test:android` failed at its last step with `KEM FAIL — (no selection line in the log)` and passed when that step was re-run alone. The executor counts 1 flake in 3 runs, in `androidKemCheck`'s 8 s log poll after `relaunch` (`run.ts`, shared `KEM_WAIT_MS`). A flaky merge gate will block or mislead whoever merges. Widen the Android poll (or wait for the launch line) and re-run `test:android` once on the final tree.
+
+Regressions on the diff: none in the PQ path. The new `pq-bun-acvp` implicit-rejection row checks Bun against FIPS 203's `J(z ‖ c)` via SHAKE256, which is independent of any KEM implementation. The encapsulation row is now Bun round-tripping its own output, but the cross-check fixtures cover Bun against CryptoKit and aws-lc.
+
+Gate:
+- `bun run lint`: clean;
+- `bun run typecheck`: clean;
+- `bun run test`: 1 fail (above).
+
+Mutation: the fixture's encaps-row `ss` check was disabled → `fixed-kem.test.ts` 4 pass / 1 fail. Reverted; `git status` clean.
+
+Privacy scan of the diff: clean.
+
+*— claude-opus-5-5, 2026-12-06* (same model family as the orchestrator; a fresh context)
