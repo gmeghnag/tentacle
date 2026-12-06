@@ -657,3 +657,33 @@ How the executor behaved: it was honest about the partial state (an explicit NOT
   `NSAllowsLocalNetworking`; the traffic inside the socket stays E2E v4). The owner was told it is
   app-wide on Android, not LAN-only as on iOS. Then the full `bun run test:android` (G0-AND) as the
   merge gate, then Files 6 (noble removal), as listed under «Still NOT DONE».
+
+### Round 2
+
+**Verdict: REQUEST-CHANGES.** I reviewed `7f4de333..HEAD`. `HEAD~1` alone is the docs-only owner answer; the fixes are in `e37aca98` and `0def0ef1`.
+
+Round-1 findings:
+1. **HIGH 1 — still OPEN, now narrower.**
+   - Done: `test:android` (`package.json:41`), the gate driver and its core, the Android device layer in `run.ts`, the `android-pq` flow, the APK checks (16 KB LOAD align, JNI-only exports, no `from_seed`, every ABI present), the A14 size delta (+3.62 MiB), and the Android red-on-`main` / green-on-branch pair. These ran step by step on the host.
+   - Open: the owner-approved cleartext flag is NOT in `apps/mobile/app.json:33` (`expo-build-properties` has no `android.usesCleartextTraffic`). So the COMMITTED tree builds an Android APK that cannot reach any computer: the executor's own blocker 1, where `pair-confirm` reports "never claimed". The green e2e came from a scratch manifest edit only.
+   - Also open: `G0-AND PASS` as one command, Files 6 (noble removal, fixed-KEM fixture, guard red→green) and `test:swift`.
+2. **MEDIUM 2 — OPEN.** `changelog.d/pq-native-android.security.md:1` is unchanged. Its "Android now pairs and connects" is false for the committed tree until item 1's cleartext flag lands.
+3. **MEDIUM 3 — RESOLVED.** One refusal was forced on e2e (module absent → the "Update the app" copy, nothing dialled), as recorded in Fix round 1.
+
+Regressions on the new diff: none found.
+- `checkKemBackend` still fails a refused launch (its `backend=none` line matches the prefix and is not expected).
+- The gate fails loudly on a tool error: an error line from `llvm-nm` counts as an extra export, a run with no LOAD segment is a problem, and `from_seed` is also scanned in the raw `.so` bytes.
+- The iOS path of `run.ts` changes only behind `android` conditionals. The executor's `--only 01-shell` iOS run passed; I did not re-run it.
+
+Gate:
+- touched tests: 7 files, 203 pass / 0 fail;
+- `bun run lint`: clean;
+- `bun run typecheck`: clean.
+
+Mutations (each reverted; `git status` clean afterwards):
+- In `checkKemBackend`, "every found line expected" was replaced with `found.length > 0` → `kem-backend-e2e` 8 pass / 2 fail;
+- `missingLibraryProblems` was made never to fire → `android-pq-gate.test.ts` 4 pass / 1 fail.
+
+Privacy scan of the new diff: clean.
+
+*— claude-opus-5-5, 2026-12-06* (same model family as the executor's orchestrator; a fresh context)
