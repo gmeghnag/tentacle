@@ -1,0 +1,419 @@
+# feat/pq-native-android — Android on aws-lc (ML-KEM + ML-DSA), v4 pairing on Android, `@noble/post-quantum` removed
+
+> **Status:** implementation — **APPROVED** (owner delegated the details; no choice below weakens an AGENTS §7 trust rule)
+> **Branch:** `feat/pq-native-android`
+> **Type:** feat · **Size:** L · **Blast:** cross-module · **Suited:** strong model executes; mandatory fresh-context review (L)
+> **Changelog:** `changelog.d/pq-native-android.security.md`
+
+## Context
+
+*— claude-opus-5-5, 2026-12-06*
+
+P4 of `docs/eval/pq-auth.md` (row `:418`, gate G0-AND `:445-446`, test `:491`). D1
+(`:34-39`): no `@noble/post-quantum` unless strictly necessary. D3 (`:42-45`): Android uses
+the **same** aws-lc build as iOS 18–25, with the same vectors and cross-check.
+
+P5 (`feat/pq-identity`, merged `2d7d098d`) went first, under the eval's Order clause (`:422-426`).
+So today Android **refuses** E2E v4 pairing and connect:
+`selectPhoneSigner` returns `unsupported-android` (`apps/mobile/src/pq-select.ts:119`), with the copy
+"Pairing isn't supported on Android yet" (`:186`), and the pairing flow maps it
+(`apps/mobile/src/pairing-flow.ts:71,194-195,584-586`). Android's KEM is still noble
+(`pq-select.ts:73`). This slice therefore also:
+
+1. gives Android the native ML-DSA-65 signer (the same aws-lc, FIPS 204 `ctx`
+   `"tentacle-e2e/4 initiator"` / `"…responder"`, as decided in P3 O1, `docs/feat/pq-ios-awslc.md:207-210`);
+2. **removes** the Android refusal. An emulator pairing plus a reconnect on v4 are part of the gate;
+3. last, deletes `@noble/post-quantum` from every `package.json` and from `bun.lock`, and adds a
+   guard test.
+
+Android is not a shipping target yet (`TODO.md` eval/android-parity: no `android/` project is
+committed; `.gitignore:39` ignores `apps/mobile/android/`). Expo CNG generates it with
+`expo prebuild`. This slice makes the PQ path work on Android. It does not do Android parity.
+
+**Repro (feature missing), 2026-12-06, on `main` `aa0f1c8d`.** Script
+`.tentacle/tmp/pq-native-android/repro.ts`:
+
+```ts
+import { selectPhoneKem, selectPhoneSigner } from "../../worktrees/pq-native-android/apps/mobile/src/pq-select.ts";
+const fake = { cryptoKit: false, awsLc: true, backendOverride: null } as never;
+const random = (n: number) => new Uint8Array(n);
+console.log("signer", JSON.stringify(selectPhoneSigner({ os: "android", osVersion: "35", native: fake })));
+const kem = selectPhoneKem({ os: "android", osVersion: "35", native: fake, random });
+console.log("kem", kem.backend, kem.reason);
+```
+
+```
+$ bun .tentacle/tmp/pq-native-android/repro.ts
+signer {"ok":false,"reason":"unsupported-android"}
+kem noble not-ios
+$ git grep -c "@noble/post-quantum" -- '*.json' '*.lock' '*.ts'
+apps/mobile/src/kem-timing-expo.ts:1
+bun.lock:2
+packages/transport/package.json:1
+packages/transport/src/kem.ts:2
+packages/transport/test/pq-crosscheck.test.ts:1
+packages/transport/test/pq-noble-guard.test.ts:3
+```
+
+So the refusal holds even when an aws-lc module is present, the KEM is noble, and noble sits in 6 tracked
+files. The Android dev host (the second Mac, Apple silicon, `uname -m` = `arm64`) was probed
+on 2026-12-06. It has JDK 17 and cmake. It has **no** Android SDK, NDK or emulator, and no `ninja` or `go`.
+Step 0 installs them there.
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-06*
+
+### Load-bearing assumption
+
+**The SAME pinned aws-lc (v5.15.0, the hash in `scripts/awslc-ios-core.ts:9-17`) and the SAME C
+shim (`apps/mobile/modules/tentacle-pq/awslc/tpq_awslc.c`) build with the Android NDK for
+`arm64-v8a`, and on the Android emulator they give FIPS 203/204-correct results: the
+ACVP rows and the Bun and CryptoKit cross-check fixtures.** The evidence on hand:
+
+- the shim is plain C over the stable EVP API. Its only includes are `tpq_awslc.h` and
+  `openssl/{err,evp,experimental/kem_deterministic_api,nid}.h` (`tpq_awslc.c:4-9`). It has no
+  Apple header and no `__APPLE__` branch;
+- aws-lc documents the NDK build (`BUILDING.md`, quoted in the eval at `:183-187`: the
+  `android.toolchain.cmake` toolchain, `arm64-v8a` needs API ≥ 21);
+- the shim's API (`tpq_awslc.h:25-48`) is byte buffers and lengths only, so a JNI binding is
+  mechanical.
+
+It is **not proven on Android yet.** **Step 1 below is a STOP gate.** It builds the prefixed
+`arm64-v8a` library and runs a 30-line native probe on the emulator: ML-KEM keyGen from a seed
+= ACVP row 1, ML-DSA verifies Bun's `pq-crosscheck-v1.json` signature with its ctx and refuses it
+with an empty ctx. If either fails, or the NDK build of the pin fails, STOP and report. Do not patch
+aws-lc and do not re-pin silently.
+
+### Preconditions
+
+- **Pin and build helpers to reuse, not copy.** `AWSLC_PIN`, `AWSLC_PREFIX`, `archiveRefusal`,
+  `prefixSymbolList`, `noticesRefusal` and the stamp logic are in `scripts/awslc-ios-core.ts:9-177`.
+  The iOS driver is `scripts/awslc-ios.ts` (236 lines). Root scripts: `awslc:ios` and `test:swift`
+  (`package.json:38-39`).
+- **Module surface to mirror.** `TentaclePqModule.swift:85-168`: constants `cryptoKit`,
+  `awsLc` and `backendOverride`. Async `kemKeygen` / `kemEncaps` / `kemDecaps` / `sigGenerate` /
+  `sigSign` / `sigVerify`, each taking a leading `backend`. Refusals are `"tentacle-pq: <reason>"`
+  (`:21-26`). The JS adapter's contract is `NativePq` (`apps/mobile/src/pq-cryptokit.ts:41-74`), and
+  it forwards only a matched `tentacle-pq: <reason>` line (`NATIVE_REASON`, same file). The
+  FIPS 203 §7.2 `ek` modulus check is `PqChecks.encapsulationKeyIsReduced`
+  (`ios/PqCore/PqCore.swift:27-47`).
+- **Module config is Apple-only today:** `expo-module.config.json` has `"platforms": ["apple"]`.
+  `pq-native-expo.ts` uses `requireOptionalNativeModule("TentaclePq")`, so Android gets `null` now.
+- **Selection.** KEM is chosen in `pq-select.ts:65-86` (noble for `not-ios`, `bad-version`,
+  `module-absent` and `module-unavailable`). The signer is chosen in `:118-140`, and `phoneSignerLookup`
+  is at `:165-182`. `SigBackend = "cryptokit-se" | "cryptokit" | "aws-lc"` (`:95`). App wiring is
+  `App.tsx:415-447`, and `PHONE_KEM.kem` is used at `App.tsx:852,1185`.
+- **Key storage.** The phone record is written through `expo-secure-store`
+  (`apps/mobile/src/computer-store.ts:430-440`; `keychainAccessible` is an iOS option). An aws-lc
+  key is stored as the 32-B seed (P3 O2, `pq-ios-awslc.md:211-213`). Android-side SecureStore
+  backup behaviour is **unverified** (the eval says P4 reads it, `pq-auth.md:332`). That is Step 1(c).
+- **Who imports noble** (verified 2026-12-06 with `rg`):
+  - production: `packages/transport/src/kem.ts:9` (`nobleKem`, export `./kem`, `packages/transport/package.json:9,20`);
+  - the phone: `pq-select.ts:17`, `kem-timing-expo.ts:6`;
+  - tests: `packages/transport/test/{kem,kem-acvp,kem-bun-crosscheck,noise-channel,noise-ikhfs,pq-bun-acvp,pq-crosscheck}.test.ts`
+    and `apps/mobile/test/{connection,e2e-pairing,link-absent-relay,offline-scope-relay,pairing-e2e,pairing-flow,pq-cryptokit}.test.ts`,
+    plus `apps/mobile/test/fake-native-pq.ts:13`;
+  - comments only: `packages/client/src/pairing.ts:70`, `noise-channel.ts:161`, `pq-bun.ts:6`, `pq-native.ts:7`.
+
+  The existing guard is `packages/transport/test/pq-noble-guard.test.ts:59-80`.
+- **Bun covers everything noble did in tests except fixed-message encapsulation.**
+  ML-KEM keygen from a seed is `importKey("raw-seed")` + `getPublicKey`, and decaps works on that key
+  (`packages/transport/test/pq-bun-acvp.test.ts:35,70-71`). `bunPq` gives random KEM and ML-DSA
+  (`packages/transport/src/pq-bun.ts:100-196`). Only `encapsulate(ek, m)` with a FIXED `m` has no
+  Bun route (`noise-ikhfs.test.ts:109,145`, `noise-channel.test.ts:75,1872`, `pq-bun-acvp.test.ts:97`).
+- **e2e harness.** `apps/mobile/e2e/run.ts` runs a real `serve`, a mock model and a real `tentacle pair`,
+  then drives Maestro flows that pair over `/e2e` (`:1-15`). It is iOS-simulator-specific (`simctl`, `:227-233`).
+  The flows are Maestro YAML (`apps/mobile/e2e/flows/_pair.yaml`).
+
+### Design
+
+#### 1. Build: `scripts/awslc-android.ts` (+ pure `scripts/awslc-android-core.ts`)
+
+- It **imports** `AWSLC_PIN`, `AWSLC_PREFIX`, `archiveRefusal`, `prefixSymbolList` and `noticesRefusal`
+  from `awslc-ios-core.ts`, and re-declares none of them. It uses the same download and hash-refusal path into
+  `.tentacle/cache/aws-lc/`. If the shared helpers are worth it, move them to a neutral
+  `scripts/awslc-core.ts` that iOS re-exports. Executor's call: pick the smaller diff.
+- **ABIs: `arm64-v8a` and `x86_64`** (A3). For each ABI:
+  - `cmake -GNinja -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake -DANDROID_ABI=<abi>
+    -DANDROID_PLATFORM=android-<minSdk> -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DBUILD_TOOL=OFF
+    -DBUILD_LIBSSL=OFF`;
+  - build unprefixed, take the `nm` list, then rebuild with `-DBORINGSSL_PREFIX=TENTACLE_AWSLC`;
+  - output: `libcrypto.a` plus the generated `symbol_prefix_include/` into
+    `apps/mobile/modules/tentacle-pq/android/vendor/<abi>/`, which gets a new `.gitignore` line. **No binary is committed.**
+- `$NDK` is the NDK version the prebuilt app declares (`ndkVersion` in the generated
+  `apps/mobile/android/build.gradle`). `minSdk` comes from the same file. The script reads both and refuses a
+  mismatched `$ANDROID_NDK_HOME` with both versions. That gives one NDK for the app and for aws-lc (A4).
+- Post-build checks fail the script:
+  - every global symbol in `libcrypto.a` is `TENTACLE_AWSLC_*`;
+  - on arm64-v8a, `TENTACLE_AWSLC_mlkem_ntt_aarch64_asm` and `…mldsa_ntt_aarch64_asm` are defined
+    (`ASM_SYMBOLS`, `awslc-ios-core.ts:28`);
+  - the stamp (pin hash + shim hash + build-script hashes) is the same rule as iOS.
+- Exit 2 names any missing prerequisite (NDK, ninja, go, cmake, perl) and how to install it, as `e2e/run.ts`
+  does. It never skips silently.
+
+#### 2. Native: `modules/tentacle-pq/android/`
+
+- `CMakeLists.txt` builds `libtentaclepq.so` from:
+  - the **same** `../awslc/tpq_awslc.c`, with `-DBORINGSSL_PREFIX=TENTACLE_AWSLC` and the vendor include dir (one shim, two bindings: A2);
+  - `src/main/cpp/tpq_jni.c`, the JNI glue (`jbyteArray` ↔ buffers, lengths checked before any call);
+  - the vendored `libcrypto.a`.
+
+  Link flags: `-fvisibility=hidden`, `-Wl,--gc-sections`, `-Wl,-z,max-page-size=16384` (16 KB pages), and a
+  version script that exports only `JNI_OnLoad` / `Java_*` (A5).
+- `build.gradle` (Expo module):
+  - `externalNativeBuild.cmake`, with `abiFilters "arm64-v8a", "x86_64"`;
+  - a guard that fails the configure with `aws-lc for Android missing — run: bun scripts/awslc-android.ts`
+    when `vendor/<abi>/libcrypto.a` is absent, so no APK is ever built without it;
+  - a `copyNotices` task that puts the ONE tracked `ios/THIRD-PARTY-NOTICES.txt` into generated assets.
+    That is no second tracked copy (A9).
+- `TentaclePqModule.kt` (Expo Modules Kotlin DSL) mirrors the Swift bridge:
+  - `Constant("cryptoKit") { false }`, `Constant("awsLc") { true }`, `Constant("backendOverride") { null }`;
+  - the six `AsyncFunction`s with the leading `backend`: `"aws-lc"` is served, `"cryptokit"` → `cryptokit unavailable`,
+    anything else → `unknown backend`;
+  - `sigGenerate` ignores `preferSecureEnclave` and answers `keyStore: "software"`, `keyRef` = the 32-B seed (base64);
+  - `sigSign` refuses any `keyStore` but `"software"`;
+  - refusals are a `CodedException` whose message is `tentacle-pq: <fixed literal>`.
+- `AwsLcCore.kt`, the Kotlin twin of `AwsLcCore.swift`, under the same rules:
+  - a one-shot, 32-entry, `synchronized` handle table (the native `tpq_kem_key*` as a `Long`, freed on take or evict);
+  - lengths checked first; ctx ≤ 255; verify never throws;
+  - `PqChecks.encapsulationKeyIsReduced` ported from `PqCore.swift:40-47`, pinned by the same rejection row.
+- **The test-only seed route stays out of Release (O4 parity).**
+  - `tpq_mlkem768_from_seed` (the experimental API) is reached only through `src/androidTest` + a
+    `tpq_jni_test.c` compiled when CMake gets `-DTPQ_TEST_JNI=ON`, which only the `debug` build type passes;
+  - the Release `.so` must not export or contain a `from_seed` JNI entry. A script check on the built APK enforces this (Tests 3).
+- `expo-module.config.json` becomes `"platforms": ["apple", "android"]` with
+  `"android": { "modules": ["expo.modules.tentaclepq.TentaclePqModule"] }`.
+
+#### 3. JS: selection without noble
+
+- `selectPhoneKem` returns a union: `{ ok: true, kem, backend, reason }` | `{ ok: false, reason: "update-app" }`.
+  In order:
+  1. `os === "android"` with `native?.awsLc === true` → aws-lc, `reason: "android"`;
+  2. iOS → the existing rows, except that every former noble branch now refuses
+     (`bad-version`, `module-absent`, `module-unavailable`). `not-ios` refuses for any OS that is neither iOS nor Android.
+- `selectPhoneSigner`: the Android line becomes android + `awsLc` → `pick("aws-lc", "android")`, and android
+  without the module → `update-app`.
+  - `PhoneSignerRefusal` loses `"unsupported-android"`. Its copy (`pq-select.ts:186`), the `pairing-flow.ts`
+    failure kind (`:71,194-195,584-586`) and the tests asserting it go too;
+  - pre-public, so no compat (AGENTS §7 protocol rule). That is UI copy, not wire.
+- `phoneSignerLookup` is unchanged in shape. On Android, an `aws-lc` binding resolves to `awsLcSigner(native)`.
+- **KEM refusal ⇔ signer refusal** for every input. A table test pins this. `App.tsx` wires a refused
+  KEM as `unavailableKem()`, a `PqKem` whose every call rejects with `PqError(SIGNER_REFUSAL_MESSAGES["update-app"])`.
+  The refusal path is still the signer's, before any dial (`pairing-flow.ts:578-590`, `connection.ts:303`).
+  `unavailableKem` is defence in depth, never a silent fallback. The log line prints `backend=none reason=update-app`.
+- `PqKem["backend"]` drops `"noble"` (`packages/transport/src/pq-native.ts`). That is a type, not wire.
+
+#### 4. Noble removal (last step, after G0-AND passes)
+
+- Delete `packages/transport/src/kem.ts`, the `./kem` export and the `@noble/post-quantum` dependency
+  (`packages/transport/package.json:9,20`). Run `bun install` to regenerate `bun.lock`. The lock diff must drop only
+  `@noble/post-quantum` (its deps `@noble/{ciphers,curves,hashes}` stay: other code uses them, `pq-auth.md:571-572`).
+- `kem-timing-expo.ts`: drop `runKemTiming` (the noble timing probe). `runPqProbe` (native) stays.
+  Update the import pin in `apps/mobile/test/kem-timing.test.ts:151`.
+- **Deterministic KEM in tests (A10).** The fixture `packages/transport/test/vectors/mlkem768-fixed-v1.json` is
+  generated ONCE, **before** kem.ts is deleted, by a scratch script that uses noble. The script and its output go into
+  Execution, and the README gets provenance and a SHA-256.
+  - It holds every `(seed → ek)` and `(ek, m → ct, ss)` the tests use.
+  - `test/support/fixed-kem.ts` serves them and **self-verifies at load**: for each seeded entry, Bun derives
+    `ek` from the seed (`importKey("raw-seed")` + `getPublicKey`) and decapsulates the recorded `ct` to the recorded `ss`.
+    Any mismatch throws, and an input not in the fixture throws `not in mlkem768-fixed-v1`.
+  - Decapsulation, including the tampered-`ct` implicit rejection (`noise-ikhfs.test.ts:536`), runs on Bun natively.
+- Tests that only test noble itself (`kem.test.ts`, `kem-acvp.test.ts`, `kem-bun-crosscheck.test.ts`) are deleted with
+  `kem.ts`. Their FIPS 203 properties are covered by `pq-bun-acvp.test.ts`, Swift `test:swift` and the new Android
+  instrumented suite. `pq-bun-acvp.test.ts:97` checks Bun's encapsulation by decapsulating with the ACVP row's `dk`
+  instead of comparing with noble.
+- `pq-crosscheck.test.ts`: noble's `ml_dsa65` is replaced as the independent verifier. Bun verifies the CryptoKit
+  fixture and the **new** `pq-crosscheck-awslc-android-v1.json`, exported from the emulator run in the same shape as
+  `pq-crosscheck-cryptokit-v1.json`.
+- Mobile tests: `nobleKem(random)` → `bunPq`, which needs only a working KEM. `fake-native-pq.ts` backs its KEM with
+  `bunPq` handles. A test that needs determinism uses `fixed-kem.ts`.
+- **Guard (A12).** `pq-noble-guard.test.ts` becomes repo-wide. Over `git ls-files`, it fails on any `noble/post-quantum`
+  string in a tracked file except `*.md` (history docs and changelog fragments may name it). Separately it fails if
+  `bun.lock` names the package, or if any `package.json` lists it.
+- Comments that name `nobleKem` are updated (`pairing.ts:70`, `noise-channel.ts:161`, `pq-bun.ts:6`, `pq-native.ts:7`,
+  `pq-select.ts:1-15`, `App.tsx:409-414`). `README.md:91` says the phone is native everywhere.
+
+#### 5. Gate G0-AND: `bun run test:android` (on the Android dev host)
+
+`scripts/android-pq-gate.ts`, a thin driver; pure decisions go in a `-core.ts` with unit tests. It runs, in order:
+
+1. `awslc-android.ts`;
+2. `expo prebuild --platform android --no-install` (into the gitignored `android/`);
+3. boot or verify an **arm64-v8a** emulator (an Apple-silicon host runs arm64 images; x86_64 is
+   verified by ELF and symbol checks only, A3);
+4. `./gradlew :tentacle-pq:connectedDebugAndroidTest`: the instrumented vector + cross-check suite (Tests 3),
+   which writes the aws-lc Android cross-check fixture, pulled with `adb`;
+5. `./gradlew assembleRelease` + APK checks: the `.so` per ABI is 16 KB-aligned (`readelf -lW`, every LOAD align
+   `0x4000`); its dynamic exports are only `JNI_OnLoad` / `Java_*`; no `from_seed`; the size report (A14);
+6. the **v4 pairing + reconnect** on the emulator (A13):
+   - `bun run e2e:mobile --platform android --flows android-pq`;
+   - `run.ts` gains an `android` platform that reuses its `serve` / mock model / `tentacle pair` setup and swaps only the
+     device layer: `adb install` of the Release APK, `adb reverse tcp:<port> tcp:<port>` so `127.0.0.1` reaches `serve`,
+     Maestro on the emulator;
+   - the new flow `android-pq.yaml` runs `_pair` (a v4 pairing, SAS asserted on both ends), asserts the session list, then
+     `stopApp` / `launchApp` and asserts the session list again (a reconnect from the stored v4 record, signing from the
+     stored seed);
+   - the app log must then show, at every launch, `pq=kem backend=aws-lc reason=android` and
+     `pq=sig backend=aws-lc reason=android` (`kem-backend.ts` pattern, extended).
+
+   If `run.ts` cannot take an `android` device layer in about 200 lines without copying its setup, STOP and report
+   (AGENTS §7: no parallel harness).
+
+If the generated Android app fails to build or start for reasons outside this slice (an iOS-only module, push), the
+executor may exclude that module from Android autolinking (`expo.autolinking.android.exclude`) **only** if it has no PQ
+role, and records it in Execution. Otherwise STOP and report: Android parity is `eval/android-parity`, not this slice.
+
+#### Orchestrator decisions (delegated; none weakens a §7 rule)
+
+- **A1 — Same pin.** aws-lc v5.15.0, the same archive hash, imported from `awslc-ios-core.ts`. No second pin.
+- **A2 — One C shim.** `tpq_awslc.c` is shared verbatim by iOS and Android. Android adds only `tpq_jni.c` (and the
+  debug-only `tpq_jni_test.c`). A shim change rebuilds both, through the stamps.
+- **A3 — ABIs `arm64-v8a` + `x86_64`** (the eval's pair). On the Apple-silicon dev host the emulator runs
+  `arm64-v8a`, which is also the device ABI. `x86_64` is built and checked statically. Running it needs an x86 host,
+  and that is a recorded follow-up.
+- **A4 — One NDK:** the app's own `ndkVersion`. `ANDROID_PLATFORM` = the app's `minSdk`.
+- **A5 — Prefixed + hidden + version script.** Prefixing as on iOS (parity, no clash with any BoringSSL in another
+  `.so`). Hidden visibility plus a JNI-only export list, so the `.so` exposes nothing else.
+- **A6 — Signing key = 32-B seed in the existing record** (`sigBackend: "aws-lc"`, `keyStore: "software"`), stored
+  through `expo-secure-store` like iOS 18–25 (P3 O2). There is no hardware-backed ML-DSA on Android. The seed is wrapped
+  by SecureStore's Keystore-backed encryption. This is the same trust level the eval assigns to aws-lc on iOS 18–25
+  (`pq-auth.md:237`), so it does not weaken it. If Step 1(c) finds that the seed is backed up in a form readable off the
+  device, STOP and ask the owner.
+- **A7 — No backend override on Android.** There is only one backend. `backendOverride` is always `null`.
+- **A8 — Remove `unsupported-android` outright** (type, copy, failure kind, tests). Pre-public, no shim.
+- **A9 — Licence:** the one tracked `THIRD-PARTY-NOTICES.txt`, copied into the APK assets at build time.
+- **A10 — Deterministic test KEM = a recorded, self-verifying fixture** (Design 4), not a test-only ML-KEM
+  re-implementation. noble produces it once, before it is removed. Bun re-checks it on every run.
+- **A11 — noble's ACVP/self tests are deleted with noble.** The properties live on in the three native harnesses and in
+  Bun's ACVP test.
+- **A12 — Guard = repo-wide tracked-file scan + lockfile + every `package.json`**, `*.md` excluded.
+- **A13 — The pairing + reconnect gate goes through the existing e2e harness**, with an `android` device layer and one
+  new flow. A reconnect = app relaunch + session list.
+- **A14 — APK delta.**
+  - Release APK `assembleRelease` with the module vs the same tree with `expo-module.config.json` set back to
+    `["apple"]` (scratch only);
+  - report per ABI the `lib/<abi>/libtentaclepq.so` size (`unzip -lv`) and the total APK size delta, in Execution;
+  - no budget is set (the eval assumes no number, `:196`).
+- **A15 — "CI on the emulator" = the mandatory local gate `bun run test:android`** on the dev host, as P3 O6 did for
+  `test:swift`. A GitHub emulator job is a recorded follow-up (an Android SDK, an NDK and a ~3-min aws-lc build per run).
+- **A16 — Order:** native + JS selection + gate first. Noble removal last, in its own commit, after G0-AND is green and
+  the Android fixture is committed.
+- **A17 — Changelog:** `changelog.d/pq-native-android.security.md`, text below.
+
+### Files
+
+In dependency order:
+
+1. `scripts/awslc-android-core.ts` (pure) + `scripts/awslc-android.ts` (driver); `scripts/test/awslc-android.test.ts`;
+   optionally `scripts/awslc-core.ts` (shared helpers moved, iOS re-exports); root `package.json` scripts
+   `awslc:android` and `test:android`; `.gitignore` adds `apps/mobile/modules/tentacle-pq/android/vendor/`.
+2. `apps/mobile/modules/tentacle-pq/android/`:
+   - `build.gradle`, `CMakeLists.txt`, `src/main/AndroidManifest.xml`;
+   - `src/main/cpp/tpq_jni.c`, `src/main/cpp/tpq_jni_test.c`, `src/main/cpp/tpq_exports.map`;
+   - `src/main/java/expo/modules/tentaclepq/{TentaclePqModule,AwsLcCore,PqChecks}.kt`;
+   - `src/androidTest/java/expo/modules/tentaclepq/AwsLcVectorsTest.kt` (assets from `packages/transport/test/vectors`
+     via `sourceSets.androidTest.assets.srcDirs`, no copy);
+   - `expo-module.config.json`; `modules/tentacle-pq/README.md` (Android section).
+3. `packages/transport/src/pq-native.ts` (backend type), `packages/transport/test/vectors/pq-crosscheck-awslc-android-v1.json`
+   (from the emulator) and `mlkem768-fixed-v1.json` + `README.md` provenance; `packages/transport/test/support/fixed-kem.ts`.
+4. `apps/mobile/src/pq-select.ts`, `pq-native-expo.ts` (comment), `pairing-flow.ts`, `App.tsx`, `kem-timing-expo.ts`.
+5. `apps/mobile/e2e/run.ts` (android device layer), `apps/mobile/e2e/kem-backend.ts` (android lines + sig line),
+   `apps/mobile/e2e/flows/android-pq.yaml`, `scripts/android-pq-gate.ts` (+ `-core.ts` and test).
+6. Noble removal (last): delete `packages/transport/src/kem.ts`, `test/{kem,kem-acvp,kem-bun-crosscheck}.test.ts`;
+   edit `packages/transport/package.json`, `bun.lock` (by `bun install`), the transport and mobile tests listed in
+   Preconditions, `apps/mobile/test/fake-native-pq.ts`, `pq-noble-guard.test.ts` (repo-wide), and the comments plus
+   `README.md:91`.
+7. `changelog.d/pq-native-android.security.md`:
+   `- **Native post-quantum on Android; noble removed.** Android now pairs and connects over E2E v4 with ML-KEM-768 and ML-DSA-65 on aws-lc compiled into the app (the same pinned build as iOS 18–25); \`@noble/post-quantum\` is gone from every platform. Android devices pair once.`
+
+No `protocol.d/` note: the wire is unchanged (FIPS 203/204 outputs do not depend on the backend; v4 is P5's).
+
+### Failure modes
+
+| Failure | What happens / how it converges |
+|---|---|
+| Pinned aws-lc fails to build with the app's NDK | Step 1 STOP. Report the NDK and the error. Never patch aws-lc, never re-pin silently. |
+| Archive hash mismatch | The shared `archiveRefusal` path: exit non-zero with both hashes and the commit. Nothing built, old cache kept. |
+| NDK on the host ≠ the app's `ndkVersion` | The script refuses with both versions. No mixed-NDK artefacts. |
+| `vendor/<abi>/libcrypto.a` missing at Gradle configure | The guard fails the build with the `bun scripts/awslc-android.ts` command. No APK without aws-lc. |
+| Stale vendor after a shim/pin change | The stamp differs, so it rebuilds (same rule as iOS). |
+| Symbol clash with another BoringSSL `.so` | Prefixed + hidden + version script. The APK check fails on any export other than `JNI_OnLoad` / `Java_*`. |
+| `.so` not 16 KB-aligned | The APK check fails (`readelf` LOAD align). |
+| Test-only seed route reaches Release | The APK check fails on any `from_seed` symbol in the Release `.so`. |
+| Native refusal text format differs on Android (Expo Kotlin exception wording) | The adapter forwards only a `tentacle-pq: <reason>` line, so the worst case is the generic `aws-lc <step> failed`, never key material. The instrumented and e2e runs force one refusal (bad backend name) and assert the literal reaches JS. |
+| Handle table overflow / reuse | 32-entry one-shot table, oldest evicted and freed, unknown handle → `unknown decapsulation key` (instrumented test). |
+| Bad `ek` (unreduced coefficient) | `PqChecks` refuses before encaps (rejection row, both platforms). |
+| Android without the module (a broken build) | KEM and signer both `update-app`, refused before any dial. No noble, no classical. |
+| Android record from the refusal era | None can exist: pairing was refused before any write (`pairing-flow.ts:578-590`). |
+| SecureStore seed unreadable (reinstall, restore, Keystore key lost) | The record cannot sign → `RepairNeeded`, the existing P5 path. Never silent. |
+| SecureStore backup readable off-device | Step 1(c). If true: STOP, owner question (A6). |
+| Fixture KEM entry missing / wrong | `fixed-kem.ts` throws at load (self-check) or on lookup. A test never silently gets a random KEM. |
+| A noble import sneaks back (source, test, lockfile, package.json) | The repo-wide guard goes red. |
+| Generated Android app fails for non-PQ reasons | Exclude a non-PQ module from Android autolinking and record it, else STOP (scope). |
+| Emulator unavailable / host off | `test:android` exits 2 naming the prerequisite. The gate is not passed, so do not merge. |
+
+### Tests
+
+Red before green (AGENTS §9). Mutations are recorded in Execution.
+
+1. **Selector (`apps/mobile/test/pq-select.test.ts`), RED first on today's code.**
+   - android + aws-lc module → KEM `aws-lc/android`, signer ok `aws-lc/android`;
+   - android without the module → both `update-app`;
+   - iOS rows unchanged except the former noble rows → `update-app`;
+   - **for every row, KEM refused ⇔ signer refused**;
+   - `phoneSignerLookup("aws-lc")` on Android → `awsLcSigner`.
+   - Today's code answers `unsupported-android` / noble, so the new rows are red.
+2. **Pairing/connect (`pairing-flow.test.ts`, `connection.test.ts`).** The Android-refusal cases are replaced: android +
+   fake aws-lc module pairs and connects (v4, fake-native-pq). Android without the module is refused before any dial (0
+   sockets). Mutation: let a refused KEM selection through with a working signer → the `unavailableKem` assertion goes red.
+3. **Instrumented, on the emulator (`AwsLcVectorsTest.kt`):**
+   - 25 ML-KEM keyGen rows (debug seed route), 10 NIST decaps rows (2400-B `dk`), 25 ML-DSA keyGen + 15 sigVer rows
+     with ctx;
+   - `pq-crosscheck-v1.json` (Bun) and `pq-crosscheck-cryptokit-v1.json`: derive, decapsulate (including implicit
+     rejection), verify with ctx; refuse an empty or flipped ctx and a 256-B ctx;
+   - bad `ek` refused, unknown or used handle refused, table eviction;
+   - writes `pq-crosscheck-awslc-android-v1.json`.
+
+   Mutations (each must go red, then revert): JNI drops the ctx (length 0); decaps returns the ciphertext head;
+   `PqChecks` always true.
+4. **Transport (`pq-crosscheck.test.ts`).** Bun verifies the Android fixture's signature with ctx and refuses it with an
+   empty ctx, and decapsulates its `ct`. Mutation: flip one byte of the fixture's `sig` → red.
+5. **Build scripts (`scripts/test/awslc-android.test.ts`, gate core test).** NDK-version refusal, stamp decision,
+   export-list filter (`JNI_OnLoad` / `Java_*` only), LOAD-align parse, `from_seed` detector, prerequisite → exit 2.
+6. **Fixture KEM (`packages/transport/test/fixed-kem.test.ts`).** It loads and self-verifies. A corrupted `ss` in a copy
+   → throws. An unknown seed → throws. `noise-ikhfs.test.ts`'s pinned v4 transcript stays byte-identical on the fixture
+   KEM (the existing pin is the red/green: a wrong fixture breaks it).
+7. **Guard (`pq-noble-guard.test.ts`).** Red BEFORE removal (it finds the 6 files of the Repro), green after. Mutation:
+   re-add `"@noble/post-quantum"` to one `package.json` → red.
+8. **e2e (`bun run test:android`).** `android-pq` flow: v4 pairing (SAS both ends) + relaunch reconnect + both log lines.
+   Before the change: the flow fails at pairing with "Pairing isn't supported on Android yet" (recorded as the red).
+9. **Full gate:** `bun run check` (typecheck, lint, tests) and `bun run test:swift` (the shared shim and the iOS harness
+   still green), plus `bun run test:android` on the dev host.
+
+#### Execution steps (for the executor)
+
+- **Step 0 — dev host setup (user space, the Android dev host only; never this Mac).**
+  - Android cmdline-tools into a user directory; `sdkmanager` for platform-tools, the emulator, an `arm64-v8a` system
+    image of the app's `targetSdk`, the platform, and the NDK at the app's `ndkVersion` (read it after a first
+    `expo prebuild` there);
+  - `brew install ninja go` (user Homebrew);
+  - Maestro (as the iOS harness uses);
+  - a scratch checkout of this branch on the host (by the orchestrator's notes). Never commit there.
+  - Record the installed versions in Execution, with no host names, users, addresses or paths.
+- **Step 1 — STOP gate:**
+  - (a) the prefixed `arm64-v8a` build of the pin with the app's NDK;
+  - (b) the native probe on the emulator (Load-bearing assumption);
+  - (c) read how `expo-secure-store` 58.0.3 stores values on Android (Keystore key, backup rules) and record it with
+    file:line from its sources.
+
+  STOP if (a)/(b) fail, or (c) shows an off-device-readable backup.
+- Then Files 1→5, the gate, then 6 (noble removal), then the full gate.
+
+## Execution
+
+*— (empty)*
+
+## Review
+
+*— (empty)*
