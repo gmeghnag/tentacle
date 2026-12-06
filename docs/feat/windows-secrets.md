@@ -328,7 +328,26 @@ ones (§9).
 
 ## Execution
 
-*(empty — Step 0 output goes first)*
+### Step 0 — DPAPI probe on the Windows test PC
+
+*— orchestrator (claude-opus-5-5), 2026-12-06*
+
+`.tentacle/tmp/windows-secrets/dpapi-probe.ts` run with Bun on the Windows test PC
+(a different machine from the one named in the plan's first draft: the owner's
+Surface, Windows 11, x64; same probe, unchanged):
+
+```
+protect true len=262
+unprotect true true
+wrong-entropy false err=13
+corrupt false err=13
+empty-protect true len=230
+bun 1.4.5 win32 x64
+```
+
+Round-trip `true`, both refusals return 0 without a crash (`err=13` =
+`ERROR_INVALID_DATA`), empty input protects. **The load-bearing assumption
+holds: Execution may start** (no fallback to PowerShell `ProtectedData`).
 
 ## Review
 
