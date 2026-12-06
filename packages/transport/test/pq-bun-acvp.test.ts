@@ -107,9 +107,12 @@ describe("ACVP ML-KEM-768 through Bun's BoringSSL", () => {
     const seed = seedOf(row);
     const { key } = await bunSeedKey(seed);
     // FIPS 203 returns J(z ‖ c), not an error: the AEAD tag is what detects it.
-    const expected = createHash("shake256", { outputLength: 32 })
-      .update(Buffer.concat([bytes(row.z), bytes(foreign.c)]))
-      .digest();
+    const expected = new Uint8Array(
+      createHash("shake256", { outputLength: 32 })
+        .update(bytes(row.z))
+        .update(bytes(foreign.c))
+        .digest(),
+    );
     const ss = new Uint8Array(await subtle.decapsulateBits(KEM, key, bytes(foreign.c)));
     expect(hex(ss)).toBe(hex(expected));
     expect(hex(ss)).not.toBe(foreign.k);
