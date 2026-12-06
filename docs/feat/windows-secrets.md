@@ -417,4 +417,20 @@ Windows host: a plain-file read there now migrates the file, so a test asserting
 
 ## Review
 
-*(empty)*
+*— claude-opus-5-5, 2026-12-06* (fresh context; same model family as the planner — shared blind spots possible)
+
+**Verdict: REQUEST-CHANGES.**
+
+Gate (macOS): the 10 touched test files 141 pass / 0 fail; `bun run lint` clean; `bun run typecheck` clean. Full `bun run check` not run. **Not run on the Windows test PC:** copying the branch there (git bundle / git archive) was not approved in this session, so nothing in this branch has been executed natively.
+
+Findings:
+1. **MEDIUM — planned native tests missing.** `packages/exec/test/win-dpapi.test.ts` and `win-acl.test.ts` (Tests, "Native") are not in the diff. `win-acl.ts:44-85` (the `GetNamedSecurityInfoW` call, the out-pointer reads, the ACL size at offset 2) was never probed in Step 0 and has no test that runs on win32. `tool-output.ts:140-143` calls it by default on Windows. If the layout is wrong, every tmp root gets refused without a sound, or every ACL gets accepted.
+2. **MEDIUM — the D5 notice is dropped by the daemon stores.** `device-store.ts:606-616` (`writeSecretTmp`), `push-store.ts:119-128`, the `writeAtomic` in `live-store.ts` and `apps-key.ts:551` all throw away `write.notice`. `readJson`, `readAppsKey` and the push/live readers throw away the migration-failure `notice` from `readSecretFile`. When DPAPI fails, the identity, publisher key and push tokens become plain files with no line printed. Only `tentacle status` shows it. D5 says "one line through its existing notice path".
+3. **MEDIUM — a failure-mode row is not implemented.** The table says "replacers verify their write by read-back and retry once / report". `replaceIdentity` (`device-store.ts:771-791`) only checks its own tmp, then returns `readIdentity` without comparing the result to what it wrote. If a migrator runs its rename (D4 step 4) after its step-3 re-read, it puts back the OLD key. `devices reset` then reports success with the revoked key. The window is narrow (first plain read after the upgrade, two processes), but the doc says this case is surfaced, and it is not. Push re-registration has the same gap.
+4. **MEDIUM — the literal `apiKey` fact is dead in production.** `main.ts:1477` calls `secretsFacts(config.configDir, { profile })` without `literalApiKey`, so the D5/D1 "the status row says so" never fires. Only the unit test reaches it.
+
+Mutation (all reverted, `git status` clean): dropping the migration read-back (`secret-seal.ts`) → 3 tests fail. Ignoring the win32 verdict in `privateTmpParent` → 2 tests fail. The tests are not vacuous.
+
+Attacks tried: (a) secret-file tmps (`*.seal`) picked up by the dir listers. Holds: push/live accept only `<id>.json`, the status row only `.json`/`.key`. (b) Envelope on non-win32 / unknown version. Refused, untouched; holds. (c) Owner details in repo files. None found. (d) Junk base64 decoding. Strict re-encode check; holds. (e) An ACE granting WRITE_DAC/WRITE_OWNER (not in `BROAD_RIGHTS`, `private-path.ts:24`) to Everyone is judged private. Plan-consistent, but a gap; low.
+
+Executor: implemented D1–D7 faithfully on macOS with good fakes and red/green tests. It skipped the native tests and two D5 obligations without recording that drift under Execution.
