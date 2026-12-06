@@ -184,3 +184,54 @@ describe("the export handoff (F17, F18)", () => {
     expect(fake.exports[0]?.text).toContain("info ws-open address=127.0.0.1:8787");
   });
 });
+
+describe("overlapping appends (no lost update)", () => {
+  /** A fake whose read and write each yield, as a real file system does. */
+  function slowFiles() {
+    let live = "";
+    const files: LogFiles = {
+      readLive: async () => {
+        const seen = live;
+        await Bun.sleep(1);
+        return seen;
+      },
+      writeLive: async (text) => {
+        await Bun.sleep(1);
+        live = text;
+      },
+      rotateToPrevious: async () => {
+        live = "";
+      },
+      cachesDir: () => "file:///caches",
+      writeExport: async (name) => `file:///caches/${name}`,
+      remove: async () => {},
+      share: async () => {},
+    };
+    return { files, text: () => live };
+  }
+
+  test("every line of overlapping appends lands, in call order", async () => {
+    const fake = slowFiles();
+    const log = createAppLogFile(fake.files);
+    await Promise.all([0, 1, 2, 3, 4].map((i) => log.append(entry(i))));
+    const lines = fake.text().split("\n").slice(1).filter(Boolean);
+    expect(lines.map((line) => /\bi=(\d+)/.exec(line)?.[1])).toEqual(["0", "1", "2", "3", "4"]);
+  });
+
+  test("a failed append does not wedge the chain", async () => {
+    const fake = slowFiles();
+    let fail = true;
+    const read = fake.files.readLive;
+    fake.files.readLive = async () => {
+      if (fail) {
+        fail = false;
+        throw new Error("disk");
+      }
+      return read();
+    };
+    const log = createAppLogFile(fake.files);
+    await Promise.all([log.append(entry(0)), log.append(entry(1))]);
+    const lines = fake.text().split("\n").slice(1).filter(Boolean);
+    expect(lines.map((line) => /\bi=(\d+)/.exec(line)?.[1])).toEqual(["1"]);
+  });
+});

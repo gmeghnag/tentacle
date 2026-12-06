@@ -820,6 +820,26 @@ package name (the guard scans every tracked JSON file). That gives the committed
   the drain in `App.tsx` fires appends from overlapping intervals, so a lost update drops lines. Cheapest test: serialize appends
   through one promise chain and run the gate ≥5 times. That is a production change, so it needs approval.
 
+### Fix round 2 (resumed, serialized app-log appends)
+
+*— claude-sonnet-5-5, 2026-12-07*
+
+- **Push-ask guard (HIGH) and `androidKemCheck` timeout (MEDIUM): already in the tree** from Fix round 1 (resumed) — the guard
+  exempts `android-pq.yaml` (Maestro's Android `launchApp` grants `POST_NOTIFICATIONS`, so the explainer never shows) and the flow
+  asserts `assertNotVisible`; `androidKemCheck` polls up to `ANDROID_KEM_WAIT_MS = 30_000`. Guard file: 4 pass.
+- **Serialized appends (orchestrator-approved).** `createAppLogFile.append` (`app-log-fs.ts`) now chains every append on one tail
+  promise (`appendNow` never rejects, so a failure cannot wedge the chain). Red first: `app-log-fs.test.ts` "every line of
+  overlapping appends lands, in call order" with a fake whose read and write yield: on the old code only line `4` survived
+  (`-"0" -"1" -"2" -"3"`), green after (`31 pass` with `app-log.test.ts`). The second test pins that a failed append does not
+  wedge the chain. Mutation = the old code (the red run above).
+- **`bun run test:android` on the second Mac: NOT green, 0 of 2.** Both runs: the flow passes, `kem.txt` reports
+  `no selection line in the log`. The app log after run 2 holds only the last process's lines from `dial-confirm` on
+  (`timing`, `push step=…`), none of the module-load `link-status pq=kem/sig` lines and none from before the dial. So the missing
+  lines are not (only) the lost update: with appends serialized the flake persisted, and by the orchestrator's stop rule I did not
+  widen timeouts or run the 5-run series. Open hypothesis for the next step: the file is rewritten from one line when `readLive`
+  (`app-log-fs-expo.ts`, which turns every read error into `""`) fails once, or `rotateToPrevious` fires; cheapest test: log
+  the byte length `append` sees on each call on the device.
+
 ## Review
 
 **Verdict: REQUEST-CHANGES.** The code on the branch is sound. The task is not done: the plan's merge gate (G0-AND) has not run.
