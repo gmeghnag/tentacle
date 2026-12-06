@@ -32,8 +32,8 @@ import {
 } from "@tentacle/daemon";
 import { encodeBase64Url as encode } from "@tentacle/protocol";
 import { ToolRegistry } from "@tentacle/tools";
-import { nobleKem } from "@tentacle/transport/kem";
 import { publicKeyOf } from "@tentacle/transport/noise";
+import { bunPq } from "@tentacle/transport/pq-bun";
 import { createAppLog } from "../src/app-log.ts";
 import type { SecureKV } from "../src/computer-store.ts";
 import { createComputerStore } from "../src/computer-store.ts";
@@ -213,7 +213,7 @@ const open = (d: Daemon, log?: ReturnType<typeof createAppLog>): ReturnType<type
   openComputer(d.computer, {
     WebSocket: RNShapedWebSocket,
     random: systemRandomBytes,
-    kem: nobleKem(systemRandomBytes),
+    kem: bunPq,
     signers: TEST_SIGNERS,
     ...(log === undefined ? {} : { log }),
   });
@@ -309,7 +309,7 @@ describe("openComputer over /e2e", () => {
       const link = await openComputer(d.computer, {
         WebSocket: RNShapedWebSocket,
         random: systemRandomBytes,
-        kem: nobleKem(systemRandomBytes),
+        kem: bunPq,
         signers: TEST_SIGNERS,
         diagnosis,
       });
@@ -337,7 +337,7 @@ describe("openComputer over /e2e", () => {
       const caught = await openComputer(stranger, {
         WebSocket: RNShapedWebSocket,
         random: systemRandomBytes,
-        kem: nobleKem(systemRandomBytes),
+        kem: bunPq,
         signers: TEST_SIGNERS,
       }).catch((error: unknown) => error);
       expect(caught).toBeInstanceOf(Error);
@@ -352,7 +352,7 @@ describe("openComputer over /e2e", () => {
       const caught = await openComputer(broken, {
         WebSocket: RNShapedWebSocket,
         random: systemRandomBytes,
-        kem: nobleKem(systemRandomBytes),
+        kem: bunPq,
         signers: TEST_SIGNERS,
       }).catch((error: unknown) => error);
       expect((caught as Error).name).toBe("ComputerRecordError");
@@ -553,7 +553,7 @@ describe("openComputer over /e2e", () => {
       const outcome = await openComputer(computer, {
         WebSocket: RNShapedWebSocket,
         random: systemRandomBytes,
-        kem: nobleKem(systemRandomBytes),
+        kem: bunPq,
         signers: TEST_SIGNERS,
         diagnosis,
       }).then(
@@ -635,7 +635,7 @@ describe("openComputer over /e2e", () => {
         {
           WebSocket: RNShapedWebSocket,
           random: systemRandomBytes,
-          kem: nobleKem(systemRandomBytes),
+          kem: bunPq,
           signers: TEST_SIGNERS,
           diagnosis,
         },
@@ -695,7 +695,7 @@ describe("openComputer over /e2e", () => {
         const caught = await openComputer(stranger, {
           WebSocket: RNShapedWebSocket,
           random: systemRandomBytes,
-          kem: nobleKem(systemRandomBytes),
+          kem: bunPq,
           signers: TEST_SIGNERS,
           diagnosis,
         }).catch((error: unknown) => error);
@@ -752,7 +752,7 @@ describe("openComputer over /e2e", () => {
       const link = await openComputer(stored, {
         WebSocket: RNShapedWebSocket,
         random: systemRandomBytes,
-        kem: nobleKem(systemRandomBytes),
+        kem: bunPq,
         signers: TEST_SIGNERS,
       });
       try {
@@ -988,7 +988,7 @@ describe("fix/mobile-connect-latency: the persisted winner, the phase timings, r
         {
           WebSocket: RNShapedWebSocket,
           random: systemRandomBytes,
-          kem: nobleKem(systemRandomBytes),
+          kem: bunPq,
           signers: TEST_SIGNERS,
           log,
           onAnswered: (address) => {
@@ -1018,7 +1018,7 @@ describe("fix/mobile-connect-latency: the persisted winner, the phase timings, r
         {
           WebSocket: RNShapedWebSocket,
           random: systemRandomBytes,
-          kem: nobleKem(systemRandomBytes),
+          kem: bunPq,
           signers: TEST_SIGNERS,
           log,
           onAnswered: (address) => {
@@ -1053,7 +1053,7 @@ describe("fix/mobile-connect-latency: the persisted winner, the phase timings, r
           {
             WebSocket: RNShapedWebSocket,
             random: systemRandomBytes,
-            kem: nobleKem(systemRandomBytes),
+            kem: bunPq,
             signers: TEST_SIGNERS,
             onAnswered,
           },
@@ -1174,7 +1174,7 @@ describe("fix/mobile-probe-dead-project: the phone's open is bounded", () => {
       openComputer(computer, {
         WebSocket: RNShapedWebSocket,
         random: systemRandomBytes,
-        kem: nobleKem(systemRandomBytes),
+        kem: bunPq,
         signers: TEST_SIGNERS,
         diagnosis,
         race: { staggerMs: 10, openDeadlineMs: 300 },
@@ -1220,7 +1220,7 @@ describe("fix/mobile-probe-dead-project: the phone's open is bounded", () => {
           {
             WebSocket: RNShapedWebSocket,
             random: systemRandomBytes,
-            kem: nobleKem(systemRandomBytes),
+            kem: bunPq,
             signers: TEST_SIGNERS,
             race: { timer },
           },
@@ -1263,7 +1263,7 @@ describe("pq-identity O8: the dial signs with the record's own key, or never sta
       openComputer(v1, {
         WebSocket: Ws,
         random: systemRandomBytes,
-        kem: nobleKem(systemRandomBytes),
+        kem: bunPq,
         signers: TEST_SIGNERS,
       }),
     ).rejects.toBeInstanceOf(RepairNeeded);
@@ -1308,7 +1308,7 @@ describe("pq-identity O8: the dial signs with the record's own key, or never sta
         openComputer(d.computer, {
           WebSocket: RNShapedWebSocket,
           random: systemRandomBytes,
-          kem: nobleKem(systemRandomBytes),
+          kem: bunPq,
           signers: signerLookup(signer),
           race: { openDeadlineMs: 2_000 },
         }),
@@ -1328,7 +1328,7 @@ describe("pq-identity O8: the dial signs with the record's own key, or never sta
           {
             WebSocket: RNShapedWebSocket,
             random: systemRandomBytes,
-            kem: nobleKem(systemRandomBytes),
+            kem: bunPq,
             signers: TEST_SIGNERS,
             race: { openDeadlineMs: 2_000 },
           },

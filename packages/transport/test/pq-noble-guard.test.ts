@@ -1,84 +1,101 @@
 /**
- * The guard on the seam (docs/feat/pq-native-computer.md, decision O4): the
- * computer must not reach `@noble/post-quantum` at all — not directly, not
- * through the reference module — and the phone must not reach the Bun-only
- * backend. `@noble/post-quantum` has no independent audit and no constant-time
- * claim (docs/eval/pq-auth.md D1), so "which backend does the daemon run" is a
- * security property, and this pins it in the source tree rather than trusting a
- * bundle inspection that only one build path runs.
+ * The guard that keeps the JavaScript post-quantum library out of the repo
+ * (docs/feat/pq-native-android.md Design 4, A12). Every end is native now: the
+ * computer runs Bun's BoringSSL, the phone CryptoKit or aws-lc compiled into
+ * the app. That library has no independent audit and no constant-time claim
+ * (docs/eval/pq-auth.md D1), so "no end can reach it" is a security property,
+ * pinned here over every TRACKED file rather than trusted to one build's bundle.
  *
- * `kem.ts` stays the ONLY noble-PQ module — the phone's adapter
- * (`nobleKem(random)`) — and is reached only through the `./kem` subpath.
+ * Markdown is exempt: history docs and changelog fragments may name it. The
+ * guard also keeps the phone off the Bun-only backend.
  */
 import { describe, expect, test } from "bun:test";
-import { relative, resolve } from "node:path";
+import { resolve } from "node:path";
 
 const ROOT = resolve(import.meta.dir, "../../..");
+/** Built from parts, so this file does not match itself. */
+const PACKAGE = ["@noble", "post-quantum"].join("/");
+const NAME = Buffer.from(PACKAGE.slice(1));
 
-/** Every source file of one package, relative to the repo root. */
-function sources(...globs: string[]): string[] {
-  const out: string[] = [];
-  for (const glob of globs) {
-    for (const file of new Bun.Glob(glob).scanSync({ cwd: ROOT })) out.push(file);
-  }
-  return out.sort();
+function tracked(): string[] {
+  const listing = Bun.spawnSync(["git", "ls-files", "-z"], { cwd: ROOT, stdout: "pipe" });
+  if (listing.exitCode !== 0) throw new Error("git ls-files failed");
+  return listing.stdout.toString().split("\0").filter(Boolean).sort();
 }
 
-const COMPUTER = sources(
-  "packages/*/src/**/*.ts",
-  "packages/*/src/**/*.tsx",
-  "apps/relay/src/**/*.ts",
-  "apps/apps-host/src/**/*.ts",
-);
-const PHONE = sources("apps/mobile/src/**/*.ts", "apps/mobile/src/**/*.tsx");
-
-/** A file's text, or "" for a path that no longer exists. */
-async function text(file: string): Promise<string> {
+/** A tracked file's bytes, or null when the working tree no longer has it. */
+async function bytesOf(file: string): Promise<Buffer | null> {
   const handle = Bun.file(resolve(ROOT, file));
-  return (await handle.exists()) ? await handle.text() : "";
+  return (await handle.exists()) ? Buffer.from(await handle.arrayBuffer()) : null;
 }
 
-/** The files (relative to the root) whose text matches `pattern`. */
-async function matching(files: readonly string[], pattern: RegExp): Promise<string[]> {
+/** The tracked non-Markdown files whose bytes name the package. */
+async function namingFiles(files: readonly string[]): Promise<string[]> {
   const hits: string[] = [];
   for (const file of files) {
-    if (pattern.test(await text(file))) hits.push(relative(".", resolve(ROOT, file)));
+    if (file.endsWith(".md")) continue;
+    const bytes = await bytesOf(file);
+    if (bytes?.includes(NAME)) hits.push(file);
   }
-  return hits.sort();
+  return hits;
 }
 
-describe("noble is off the computer path", () => {
-  test("the scan itself is not vacuous: it sees the transport and the phone", async () => {
-    // A walk that found nothing would pass every assertion below for free.
-    expect(COMPUTER.length).toBeGreaterThan(50);
-    expect(PHONE.length).toBeGreaterThan(50);
-    expect(COMPUTER).toContain("packages/transport/src/noise-channel.ts");
-    expect(PHONE).toContain("apps/mobile/src/connection.ts");
+const FILES = tracked();
+
+describe("the JavaScript post-quantum library is gone from every end", () => {
+  test("the scan itself is not vacuous: it sees sources, tests, manifests and the lockfile", () => {
+    // A listing that found nothing would pass every assertion below for free.
+    expect(FILES.length).toBeGreaterThan(500);
+    for (const file of [
+      "packages/transport/src/noise-channel.ts",
+      "apps/mobile/src/connection.ts",
+      "packages/transport/package.json",
+      "bun.lock",
+    ]) {
+      expect(FILES).toContain(file);
+    }
   });
 
-  test("only kem.ts imports @noble/post-quantum in the computer's sources", async () => {
-    expect(await matching(COMPUTER, /@noble\/post-quantum/)).toEqual([
-      "packages/transport/src/kem.ts",
-    ]);
+  test("no tracked file outside Markdown names it", async () => {
+    expect(await namingFiles(FILES)).toEqual([]);
   });
 
-  test("no computer source imports the reference module (./kem.ts or the ./kem subpath)", async () => {
-    expect(await matching(COMPUTER, /from "\.\/kem\.ts"|@tentacle\/transport\/kem/)).toEqual([]);
+  test("the lockfile does not resolve it, and no package.json lists it", async () => {
+    expect((await Bun.file(resolve(ROOT, "bun.lock")).text()).includes(PACKAGE)).toBe(false);
+    for (const manifest of FILES.filter((f) => f.endsWith("package.json"))) {
+      const json = JSON.parse(await Bun.file(resolve(ROOT, manifest)).text()) as Record<
+        string,
+        Record<string, string> | undefined
+      >;
+      for (const field of [
+        "dependencies",
+        "devDependencies",
+        "peerDependencies",
+        "optionalDependencies",
+      ]) {
+        expect({ manifest, field, has: PACKAGE in (json[field] ?? {}) }).toEqual({
+          manifest,
+          field,
+          has: false,
+        });
+      }
+    }
+  });
+
+  test("the detector finds the package name where it is written", async () => {
+    // Non-vacuity of `namingFiles`: this very file spells it only in parts.
+    const self = "packages/transport/test/pq-noble-guard.test.ts";
+    expect(await namingFiles([self])).toEqual([]);
+    expect(Buffer.from(`import "${PACKAGE}/ml-kem.js"`).includes(NAME)).toBe(true);
   });
 
   test("no phone source imports the Bun-only backend", async () => {
-    expect(await matching(PHONE, /pq-bun/)).toEqual([]);
-  });
-
-  test("the phone still imports the noble adapter through the subpath", async () => {
-    // The listed gap (D1): the phone keeps noble below iOS 26 until P3–P4.
-    // Pinned so the guard above cannot be satisfied by deleting the phone's
-    // adapter instead. Two importers: the ONE selector that picks CryptoKit or
-    // noble per process (docs/feat/pq-ios-cryptokit.md O1) and the dev-only
-    // timing probe — connect and pairing only receive the chosen `kem`.
-    expect(await matching(PHONE, /@tentacle\/transport\/kem/)).toEqual([
-      "apps/mobile/src/kem-timing-expo.ts",
-      "apps/mobile/src/pq-select.ts",
-    ]);
+    const phone = FILES.filter((f) => /^apps\/mobile\/src\/.*\.tsx?$/.test(f));
+    expect(phone.length).toBeGreaterThan(50);
+    const hits: string[] = [];
+    for (const file of phone) {
+      if ((await bytesOf(file))?.includes("pq-bun")) hits.push(file);
+    }
+    expect(hits).toEqual([]);
   });
 });

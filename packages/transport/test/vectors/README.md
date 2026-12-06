@@ -246,3 +246,25 @@ Bun and CryptoKit cannot: the 25 keyGen `dk` values and the 10 NIST
 aws-lc's stable raw import at the pin (FIPS 203 §7.3 is not exposed there); the
 test pins that, and production never imports a `dk`. Its seed route (64-byte
 `d ‖ z`) uses aws-lc's experimental deterministic keygen, in tests only.
+
+# `mlkem768-fixed-v1.json`
+
+Serves `../support/fixed-kem.ts` (docs/feat/pq-native-android.md Design 4, A10): the
+deterministic ML-KEM-768 that `../noise-ikhfs.test.ts`'s byte-exact transcript needs,
+since no production backend takes the encapsulation randomness `m` from the caller.
+It holds every `(seed → ek)`, `(ek, m → ct, ss)` and `(seed, ct → ss)` that test uses:
+2 seeds (`07…`, `2A…`), 3 encapsulations, 3 decapsulations.
+
+Provenance: generated ONCE on 2026-12-06 with `@noble/post-quantum` 0.7.1 (`ml_kem768`),
+just before that library was removed from the repo. A scratch recorder wrapped the
+library's `keygen` / `encapsulate` / `decapsulate` in place of `fixed-kem.ts`, ran
+`noise-ikhfs.test.ts`, and kept every call; decapsulations of a random Bun ciphertext
+were dropped (those two tests decapsulate on Bun instead). Recorder and generator are in
+the task doc's Execution (Fix round 2).
+
+It is not trusted for that: `fixed-kem.ts` re-checks every row against Bun's native
+ML-KEM-768 (BoringSSL) at load, and throws on a mismatch or an input it does not hold.
+SHA-256 of the committed file:
+`ebfc40f82e4e0511587fa483c6d85f6a7c2e70c9d25142170aa926d688d93a0b`.
+Never regenerate it: there is no longer a library in the repo to regenerate it with, and
+the pinned transcript (`noise-ikhfs-v4.json`) depends on its bytes.

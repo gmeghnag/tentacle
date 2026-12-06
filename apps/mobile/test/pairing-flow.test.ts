@@ -15,7 +15,7 @@ import {
 } from "@tentacle/protocol";
 import { RpcError } from "@tentacle/transport";
 import type { ByteCarrier } from "@tentacle/transport";
-import { nobleKem } from "@tentacle/transport/kem";
+import { bunPq } from "@tentacle/transport/pq-bun";
 import { PqError } from "@tentacle/transport/pq-native";
 import type { ComputerStore, PairedComputer } from "../src/computer-store.ts";
 import {
@@ -126,7 +126,7 @@ describe("the pairing reducer", () => {
         return noDial;
       },
       random: (n) => new Uint8Array(n),
-      kem: nobleKem((n) => new Uint8Array(n)),
+      kem: bunPq,
       signer: TEST_SIGNER_SELECTION,
       dispatch: () => {},
     });
@@ -293,7 +293,7 @@ describe("runPairing", () => {
       store: watch.store,
       dial: () => noDial,
       random: (n) => new Uint8Array(n).fill(3),
-      kem: nobleKem((n) => new Uint8Array(n).fill(3)),
+      kem: bunPq,
       signer: TEST_SIGNER_SELECTION,
       dispatch: (action) => dispatched.push(action.type),
     });
@@ -375,7 +375,7 @@ describe("runPairing", () => {
         return noDial;
       },
       random: (n) => new Uint8Array(n).fill(3),
-      kem: nobleKem((n) => new Uint8Array(n).fill(3)),
+      kem: bunPq,
       signer: signerSelection(signer),
       dispatch: () => {},
     });
@@ -408,7 +408,7 @@ describe("runPairing", () => {
         return noDial;
       },
       random: (n) => new Uint8Array(n).fill(3),
-      kem: nobleKem((n) => new Uint8Array(n).fill(3)),
+      kem: bunPq,
       signer: signerSelection(signer),
       dispatch: (action) => {
         if (action.type === "failed") failures.push(action.failure.reason as string);
@@ -463,7 +463,7 @@ describe("runPairing", () => {
       // A live channel; the abort lands while the handshake waits on it.
       dial: () => async () => channel,
       random: (n) => new Uint8Array(n).fill(3),
-      kem: nobleKem((n) => new Uint8Array(n).fill(3)),
+      kem: bunPq,
       signer: TEST_SIGNER_SELECTION,
       dispatch: (action) => dispatched.push(action.type),
       signal: controller.signal,
@@ -534,7 +534,7 @@ describe("runPairing: Cancel closes every channel the race opened", () => {
         store: watchStore().store,
         dial,
         random: (n) => new Uint8Array(n).fill(3),
-        kem: nobleKem((n) => new Uint8Array(n).fill(3)),
+        kem: bunPq,
         signer: TEST_SIGNER_SELECTION,
         dispatch: (action) => dispatched.push(action.type),
         signal: controller.signal,
@@ -580,7 +580,7 @@ describe("runPairing: Cancel closes every channel the race opened", () => {
       store: watchStore().store,
       dial: () => async () => channel,
       random: (n) => new Uint8Array(n).fill(3),
-      kem: nobleKem((n) => new Uint8Array(n).fill(3)),
+      kem: bunPq,
       signer: TEST_SIGNER_SELECTION,
       dispatch: () => {},
       signal: controller.signal,
@@ -614,7 +614,7 @@ describe("the pairing-success hook (docs/feat/mobile-push.md P9, decision 10)", 
       },
       dial: () => noDial,
       random: (n) => new Uint8Array(n).fill(3),
-      kem: nobleKem((n) => new Uint8Array(n).fill(3)),
+      kem: bunPq,
       signer: TEST_SIGNER_SELECTION,
       dispatch: (action) => order.push(action.type),
       onPaired: (computerId) => order.push(`paired:${computerId}`),

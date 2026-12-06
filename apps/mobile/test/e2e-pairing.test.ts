@@ -28,8 +28,8 @@ import {
   writeDaemonRecord,
 } from "@tentacle/daemon";
 import type { ByteCarrier } from "@tentacle/transport";
-import { nobleKem } from "@tentacle/transport/kem";
 import { generateStaticKeypair, systemRandom } from "@tentacle/transport/noise";
+import { bunPq } from "@tentacle/transport/pq-bun";
 import { createPairingHooks as createHooks, sasOfPrompt } from "../e2e/pairing.ts";
 import { projectRecordId } from "../src/computer-store.ts";
 import { TEST_PHONE_PQ_ID, TEST_SIGNER } from "./support/phone-pq.ts";
@@ -130,7 +130,7 @@ async function claim(
     dial,
     random: systemRandom,
     // The phone's ML-KEM: noble, the app's backend until P2–P4.
-    kem: nobleKem(systemRandom),
+    kem: bunPq,
     // E2E v4 (pq-identity O8): the phone's ML-DSA-65 key, as the app's signer makes one.
     identity: {
       publicKey: signingKey.pk,

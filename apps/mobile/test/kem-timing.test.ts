@@ -146,15 +146,9 @@ describe("the report", () => {
 describe("wiring (App.tsx cannot be parsed by Bun)", () => {
   const app = readFileSync(join(import.meta.dir, "..", "App.tsx"), "utf8");
 
-  test("the harness is imported statically, so Metro's graph holds ML-KEM", () => {
-    expect(app).toMatch(
-      /^import \{ runKemTiming, runPqProbe \} from "\.\/src\/kem-timing-expo\.ts";$/m,
-    );
-  });
-
-  test("its one call site is inside `if (__DEV__)` (mutation: drop the guard → red)", () => {
-    expect(app.split("runKemTiming(").length).toBe(2);
-    expect(app).toMatch(/if \(__DEV__\) \{\s*runKemTiming\(APP_LOG\);\s*\}/);
+  test("the probe is imported statically, and the noble timing probe is gone", () => {
+    expect(app).toMatch(/^import \{ runPqProbe \} from "\.\/src\/kem-timing-expo\.ts";$/m);
+    expect(app).not.toContain("runKemTiming");
   });
 
   test("the G0-AWS probe runs only under the bundle-time EXPO_PUBLIC_ flag (O8)", () => {

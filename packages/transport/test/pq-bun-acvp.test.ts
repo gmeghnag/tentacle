@@ -1,18 +1,20 @@
 /**
  * `pq-bun.ts` (Bun WebCrypto, BoringSSL) against what it must equal: the NIST
- * ACVP tables (each FIPS 203/204 answer, published) and the independent
- * reference (`kem.ts`, noble) on the same inputs. Nothing here compares an
- * implementation only with itself.
+ * ACVP tables (each FIPS 203/204 answer, published) and, for implicit
+ * rejection, FIPS 203's own formula `J(z ‖ c)` computed here with SHAKE256.
+ * The phone's backends read Bun's outputs in their own suites
+ * (`pq-crosscheck.test.ts`).
  *
  * WebCrypto keygens ML-KEM from randomness (O1), so the ACVP keyGen rows — which
  * publish `d ‖ z` and the `ek` it must give — are driven through the seed the
  * NIST vectors name, imported here for the test only; `bunPq` itself never
  * handles a seed for ML-KEM. That is also the second leg of the load-bearing
  * assumption of docs/feat/pq-native-computer.md: Bun derives the SAME `ek` from
- * the seed and the SAME `ss` from the ciphertext noble made.
+ * the seed. (Bun refuses an ACVP 2400-byte `dk` without its seed, so the
+ * decapsulation rows run on the phone's backends, not here.)
  */
 import { describe, expect, test } from "bun:test";
-import { kemDecapsulate, kemEncapsulate, kemKeygen } from "../src/kem.ts";
+import { createHash } from "node:crypto";
 import {
   KEM_CIPHERTEXT_BYTES,
   KEM_PUBLIC_KEY_BYTES,
@@ -79,7 +81,7 @@ describe("ACVP ML-KEM-768 through Bun's BoringSSL", () => {
     expect(kemVectors.decapsulation.length).toBe(10);
   });
 
-  test("keyGen: d ‖ z gives the published ek, and noble agrees byte for byte", async () => {
+  test("keyGen: d ‖ z gives the published ek", async () => {
     for (const row of kemVectors.keyGen) {
       const seed = seedOf(row);
       const { ek } = await bunSeedKey(seed);
@@ -88,27 +90,26 @@ describe("ACVP ML-KEM-768 through Bun's BoringSSL", () => {
     }
   });
 
-  test("decapsulation of a reference ciphertext returns the reference secret", async () => {
+  test("an encapsulation to a published ek decapsulates, with d ‖ z, to the same secret", async () => {
     const row = kemVectors.keyGen[0];
-    const message = kemVectors.encapsulation[0];
-    if (!row || !message) throw new Error("no vector");
-    const seed = seedOf(row);
-    const { key } = await bunSeedKey(seed);
-    const reference = kemEncapsulate(bytes(row.ek), bytes(message.m));
-    const ss = new Uint8Array(await subtle.decapsulateBits(KEM, key, reference.cipherText));
+    if (!row) throw new Error("no vector");
+    const { key } = await bunSeedKey(seedOf(row));
+    const sent = await bunPq.kemEncaps(bytes(row.ek));
+    const ss = new Uint8Array(await subtle.decapsulateBits(KEM, key, sent.ct));
     expect(ss.length).toBe(KEM_SHARED_SECRET_BYTES);
-    expect(hex(ss)).toBe(hex(reference.sharedSecret));
+    expect(hex(ss)).toBe(hex(sent.ss));
   });
 
-  test("decapsulation of ANOTHER key's ciphertext agrees with the reference (implicit rejection)", async () => {
+  test("decapsulation of ANOTHER key's ciphertext is FIPS 203's J(z ‖ c) (implicit rejection)", async () => {
     const row = kemVectors.keyGen[1];
     const foreign = kemVectors.encapsulation[1];
     if (!row || !foreign) throw new Error("no vector");
     const seed = seedOf(row);
     const { key } = await bunSeedKey(seed);
     // FIPS 203 returns J(z ‖ c), not an error: the AEAD tag is what detects it.
-    const { secretKey } = kemKeygen(seed);
-    const expected = kemDecapsulate(bytes(foreign.c), secretKey);
+    const expected = createHash("shake256", { outputLength: 32 })
+      .update(Buffer.concat([bytes(row.z), bytes(foreign.c)]))
+      .digest();
     const ss = new Uint8Array(await subtle.decapsulateBits(KEM, key, bytes(foreign.c)));
     expect(hex(ss)).toBe(hex(expected));
     expect(hex(ss)).not.toBe(foreign.k);

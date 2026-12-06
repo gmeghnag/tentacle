@@ -91,7 +91,7 @@ export interface OpenComputerDeps {
   /**
    * The ML-KEM backend for the handshake, REQUIRED like `random` (the channel has
    * no default): the app passes the ONE backend `selectPhoneKem` chose for this
-   * process — CryptoKit on iOS 26+, noble elsewhere (docs/feat/pq-ios-cryptokit.md).
+   * process — CryptoKit on iOS 26+, aws-lc elsewhere (docs/feat/pq-native-android.md).
    */
   readonly kem: PqKem;
   /**

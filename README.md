@@ -87,10 +87,9 @@ itself off as one of your paired devices either.
 
 **Native, reviewed crypto.** On the computer (the daemon and `tentacle connect`) ML-KEM and
 ML-DSA come from Bun's built-in BoringSSL; on iPhone from Apple's CryptoKit on iOS 26 and
-later, and from aws-lc compiled into the app on iOS 18–25. The Android app, not released yet,
-still uses `@noble/post-quantum` (pinned to an exact version, not independently audited) until
-its native backend lands. Our tests check every backend against the NIST vectors and against
-each other.
+later, and from aws-lc compiled into the app on iOS 18–25 and on Android (not released yet).
+The phone is native everywhere: there is no JavaScript post-quantum fallback. Our tests check
+every backend against the NIST vectors and against each other.
 
 **Upgrading to v0.14.0:** update the app and tentacle together, then pair each device again
 once: the old pairings carry no post-quantum identity, and both sides say so instead of

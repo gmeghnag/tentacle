@@ -41,8 +41,8 @@ import {
 import type { PairingPayload } from "@tentacle/protocol";
 import { parsePairingPayload } from "@tentacle/protocol";
 import { ToolRegistry } from "@tentacle/tools";
-import { nobleKem } from "@tentacle/transport/kem";
 import { systemRandom } from "@tentacle/transport/noise";
+import { bunPq } from "@tentacle/transport/pq-bun";
 import type { PqKem } from "@tentacle/transport/pq-native";
 import {
   type DeviceCommands,
@@ -346,7 +346,7 @@ async function pairThroughFlow(options: {
     store: options.store,
     dial: phoneDial,
     random: systemRandom,
-    kem: options.kem ?? nobleKem(systemRandom),
+    kem: options.kem ?? bunPq,
     signer: options.signer ?? TEST_SIGNER_SELECTION,
     signal: options.signal,
     dispatch: (action) => {
@@ -437,7 +437,7 @@ describe("pairing over /e2e, as the phone does it", () => {
     const link = await openComputer(computer, {
       WebSocket: PhoneWebSocket,
       random: systemRandom,
-      kem: nobleKem(systemRandom),
+      kem: bunPq,
       signers: TEST_SIGNERS,
     });
     const page = await link.client.sessionList({ limit: 5 });
@@ -596,7 +596,7 @@ describe("pairing over /e2e, as the phone does it", () => {
       },
       dial: phoneDial,
       random: systemRandom,
-      kem: nobleKem(systemRandom),
+      kem: bunPq,
       signer: TEST_SIGNER_SELECTION,
       dispatch: (action) => {
         actions.push(action.type);
@@ -809,7 +809,7 @@ describe("pairing over /e2e, as the phone does it", () => {
     const link = await openComputer(computer, {
       WebSocket: PhoneWebSocket,
       random: systemRandom,
-      kem: nobleKem(systemRandom),
+      kem: bunPq,
       signers: TEST_SIGNERS,
     });
     const statuses: string[] = [];
@@ -880,7 +880,7 @@ describe("pairing over /e2e, as the phone does it", () => {
       const caught = await openComputer(computer, {
         WebSocket: PhoneWebSocket,
         random: systemRandom,
-        kem: nobleKem(systemRandom),
+        kem: bunPq,
         signers: TEST_SIGNERS,
         diagnosis,
       }).catch((error: unknown) => error);
@@ -940,7 +940,7 @@ describe("pairing over /e2e, as the phone does it", () => {
         const link = await openComputer(record, {
           WebSocket: PhoneWebSocket,
           random: systemRandom,
-          kem: nobleKem(systemRandom),
+          kem: bunPq,
           signers: TEST_SIGNERS,
           diagnosis: diagnoserFor(key),
         });

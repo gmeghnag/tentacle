@@ -10,13 +10,6 @@ import { describe, expect, test } from "bun:test";
 import { chacha20poly1305 } from "@noble/ciphers/chacha.js";
 import { type ByteCarrier, type CarrierFrame, createByteCarrierPair } from "../src/channel.ts";
 import {
-  KEM_MESSAGE_BYTES,
-  KEM_SEED_BYTES,
-  kemDecapsulate,
-  kemEncapsulate,
-  kemKeygen,
-} from "../src/kem.ts";
-import {
   type AuthorizeVerdict,
   E2E_CHANNEL_VERSION,
   type HandshakeTimer,
@@ -45,7 +38,9 @@ import {
   encodeInitiatorPayload,
   encodeResponderPayload,
 } from "../src/pq-identity.ts";
+import { KEM_SEED_BYTES } from "../src/pq-native.ts";
 import { type KemKeyHandle, PqError } from "../src/pq-native.ts";
+import { bunKem } from "./support/ik-reference.ts";
 import { RefInitiator, RefResponder, refPublicKey } from "./support/ik-reference.ts";
 import { TEST_PQ } from "./support/pq-test-identity.ts";
 
@@ -68,11 +63,12 @@ const bytesOf = (frame: CarrierFrame | undefined): Uint8Array => {
 const key = (n: number): Uint8Array => new Uint8Array(32).fill(n);
 /** The KEM inputs of a hand-built handshake: fixed, distinct from every draw. */
 const kemSeed = new Uint8Array(KEM_SEED_BYTES).fill(3);
-const kemMessage = new Uint8Array(KEM_MESSAGE_BYTES).fill(4);
-/** The encapsulation key that seed gives, and the pair it is encapsulated to. */
-const kemPublicKey = kemKeygen(kemSeed).publicKey;
-function encapsulate(ek: Uint8Array = kemPublicKey): { ct: Uint8Array; ss: Uint8Array } {
-  const sent = kemEncapsulate(ek, kemMessage);
+/** The encapsulation key that seed gives (Bun's native ML-KEM), and a pair encapsulated to a key. */
+const kemPublicKey = (await bunKem.keygen(kemSeed)).publicKey;
+async function encapsulate(
+  ek: Uint8Array = kemPublicKey,
+): Promise<{ ct: Uint8Array; ss: Uint8Array }> {
+  const sent = await bunKem.encapsulate(ek);
   return { ct: sent.cipherText, ss: sent.sharedSecret };
 }
 
@@ -1010,7 +1006,9 @@ describe("handshake failures", () => {
         });
         hs.readMessage1(bytesOf(t).subarray(1));
         // Correctly signed by the pinned key: only the status is wrong.
-        daemon.send(v3(await signedMessage2(hs, status[0], encapsulate(hs.encapsulationKey))));
+        daemon.send(
+          v3(await signedMessage2(hs, status[0], await encapsulate(hs.encapsulationKey))),
+        );
       });
       const ini = track(
         noiseInitiator(a, {
@@ -1036,7 +1034,7 @@ describe("handshake failures", () => {
           prologue: PROLOGUE,
         });
         hs.readMessage1(bytesOf(t).subarray(1));
-        const flight = await signedMessage2(hs, 0, encapsulate(hs.encapsulationKey));
+        const flight = await signedMessage2(hs, 0, await encapsulate(hs.encapsulationKey));
         const out = new Uint8Array(flight.length + delta);
         out.set(delta < 0 ? flight.subarray(0, flight.length - 1) : flight);
         daemon.send(v3(out));
@@ -1852,14 +1850,14 @@ function fakeKem(
     });
   };
   /** The opaque handle the seam hands out; the fake needs its seed to decapsulate. */
-  type FakeHandle = KemKeyHandle & { readonly secretKey: Uint8Array };
+  type FakeHandle = KemKeyHandle & { readonly secretKey: unknown };
   const kem = {
-    backend: "noble" as const,
+    backend: "bun-boringssl" as const,
     async kemKeygen() {
       counts.keygen += 1;
       await hold("keygen");
       if (options.failsOn === "keygen") throw new Error("native key generation failed");
-      const keys = kemKeygen(new Uint8Array(KEM_SEED_BYTES).fill(0xc1));
+      const keys = await bunKem.keygen(new Uint8Array(KEM_SEED_BYTES).fill(0xc1));
       const dk: FakeHandle = { secretKey: keys.secretKey } as FakeHandle;
       return { ek: keys.publicKey, dk };
     },
@@ -1869,14 +1867,14 @@ function fakeKem(
       if (options.failsOn === "encaps") {
         throw new PqError("ek failed the FIPS 203 encapsulation-key check");
       }
-      const sent = kemEncapsulate(ek, new Uint8Array(KEM_MESSAGE_BYTES).fill(0xc2));
+      const sent = await bunKem.encapsulate(ek);
       return { ct: sent.cipherText, ss: sent.sharedSecret };
     },
     async kemDecaps(dk: KemKeyHandle, ct: Uint8Array) {
       counts.decaps += 1;
       await hold("decaps");
       if (options.failsOn === "decaps") throw new Error("native decapsulation failed");
-      return kemDecapsulate(ct, (dk as FakeHandle).secretKey);
+      return bunKem.decapsulate(ct, (dk as FakeHandle).secretKey);
     },
   };
   return {

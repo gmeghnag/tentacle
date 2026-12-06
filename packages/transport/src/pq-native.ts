@@ -1,18 +1,18 @@
 /**
  * The post-quantum seam: the ML-KEM-768 and ML-DSA-65 types and sizes every end
- * shares, and nothing else (docs/feat/pq-native-computer.md). No implementation
- * and no noble module: this module is safe to reach from any end,
- * including Hermes. A backend is passed in, never defaulted — `pq-bun.ts` (the
- * computer's BoringSSL), the iPhone's CryptoKit (iOS 26+, `apps/mobile/src/pq-cryptokit.ts`,
- * docs/feat/pq-ios-cryptokit.md) and `kem.ts`'s `nobleKem` (the phone elsewhere, until P3–P4).
+ * shares, and nothing else (docs/feat/pq-native-computer.md). No implementation:
+ * this module is safe to reach from any end, including Hermes. A backend is
+ * passed in, never defaulted — `pq-bun.ts` (the computer's BoringSSL), the
+ * iPhone's CryptoKit (iOS 26+) and aws-lc compiled into the app (iOS 18–25 and
+ * Android), both through `apps/mobile/src/pq-cryptokit.ts`
+ * (docs/feat/pq-ios-cryptokit.md, docs/feat/pq-native-android.md).
  *
- * Every operation is async: WebCrypto is, and a seam that is async at both ends
- * keeps one shape (the sync noble path is wrapped, not branched to).
+ * Every operation is async: WebCrypto and the native bridges are.
  */
 
-/** d ‖ z (FIPS 203 key generation): the seed noble derives a keypair from. */
+/** d ‖ z (FIPS 203 key generation): the seed a keypair is derived from. */
 export const KEM_SEED_BYTES = 64;
-/** m, noble's encapsulation randomness. Bun draws its own inside `kemEncaps`. */
+/** m, FIPS 203's encapsulation randomness. Every backend draws its own inside `kemEncaps`. */
 export const KEM_MESSAGE_BYTES = 32;
 export const KEM_PUBLIC_KEY_BYTES = 1184;
 export const KEM_SECRET_KEY_BYTES = 2400;
@@ -40,7 +40,8 @@ declare const KEM_KEY_HANDLE: unique symbol;
 /**
  * A decapsulation key, OPAQUE on purpose: nothing here may serialize it, hash it
  * or look inside. The native backend keeps it as a non-extractable `CryptoKey`,
- * so the secret never becomes JS bytes; the noble adapter wraps its seed.
+ * so the secret never becomes JS bytes; the phone's native backends keep it in a
+ * native handle table.
  */
 export type KemKeyHandle = { readonly [KEM_KEY_HANDLE]: true };
 
@@ -50,7 +51,7 @@ export interface PqKem {
    * Which implementation answered — for a log line, never for a decision.
    * `none` = the phone's refusing stand-in (`unavailableKem`, every call rejects).
    */
-  readonly backend: "bun-boringssl" | "noble" | "cryptokit" | "aws-lc" | "none";
+  readonly backend: "bun-boringssl" | "cryptokit" | "aws-lc" | "none";
   /** A fresh ephemeral keypair, from the backend's own randomness. */
   kemKeygen(): Promise<{ readonly ek: Uint8Array; readonly dk: KemKeyHandle }>;
   kemEncaps(ek: Uint8Array): Promise<{ readonly ct: Uint8Array; readonly ss: Uint8Array }>;
