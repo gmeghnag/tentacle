@@ -128,7 +128,16 @@ async function writeIfDifferent(file: string, text: string): Promise<void> {
   const temp = join(dirname(file), `.${basename(file)}.${crypto.randomUUID()}.tmp`);
   try {
     await writeFile(temp, text, "utf8");
-    await rename(temp, file);
+    try {
+      await rename(temp, file);
+    } catch (error) {
+      // Two starts writing the same content-addressed file: NTFS refuses a rename
+      // onto a file the other process holds open. If `file` now holds exactly our
+      // text, the other writer won with the same bytes — success; else it is real.
+      if ((await readFile(file, "utf8").catch(() => undefined)) !== text) {
+        throw error;
+      }
+    }
   } finally {
     await rm(temp, { force: true });
   }

@@ -206,12 +206,20 @@ describe("the child", () => {
     expect(calls).toHaveLength(1);
   });
 
-  test("no output, a symlinked output and an oversized one are never believed", async () => {
+  // `O_NOFOLLOW` has no win32 flag and the converter never runs off darwin, so the
+  // symlink case pins a POSIX/macOS kernel property: its own test, the rest still runs on win32.
+  posixOnly("os")("a symlinked output is never believed", async () => {
     const elsewhere = join(root, "elsewhere.jpg");
     await writeFile(elsewhere, baseline);
+    const { spawn } = fakeSpawn({ convert: (out) => symlinkSync(elsewhere, out) });
+    expect(await converterWith(spawn)(heic, LIMITS)).toEqual({
+      refused: "the HEIC could not be decoded (no output)",
+    });
+  });
+
+  test("no output and an oversized one are never believed", async () => {
     const cases: [Script["convert"], string][] = [
       [() => {}, "the HEIC could not be decoded (no output)"],
-      [(out) => symlinkSync(elsewhere, out), "the HEIC could not be decoded (no output)"],
       [
         (out) => writeFileSync(out, new Uint8Array(MAX_IMAGE_BYTES + 1)),
         imageOverCapReason(MAX_IMAGE_BYTES + 1, MAX_IMAGE_BYTES),

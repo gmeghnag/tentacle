@@ -13,6 +13,7 @@ import {
 } from "@tentacle/protocol";
 import { exitingArgv } from "../../../scripts/test/support/child-argv.ts";
 import { decodeFiles, filesOf } from "../../daemon/test/support/daemon-store-spy.ts";
+import { recordText } from "../../daemon/test/support/record-text.ts";
 import { type TentacleConfig, loadConfig } from "../src/config.ts";
 import { daemonStoreDir, startDaemon } from "../src/serve.ts";
 import { laptopSessionStore, sessionStoreDir } from "../src/session-dirs.ts";
@@ -858,10 +859,10 @@ describe("serve persistence (end to end, real disk)", () => {
     expect(own).not.toContain("s-dirs.jsonl");
     expect(own).not.toContain("s-dirs.state.json");
     // The phone's address survives a restart where it always lived (same id).
-    expect(await readFile(join(daemonStoreDir(config), "relay.json"), "utf8")).toBe(relay);
+    expect(recordText(join(daemonStoreDir(config), "relay.json"))).toBe(relay);
     const again = await serve();
     await again.stop();
-    expect(await readFile(join(daemonStoreDir(config), "relay.json"), "utf8")).toBe(relay);
+    expect(recordText(join(daemonStoreDir(config), "relay.json"))).toBe(relay);
     expect(await readdir(storeDir())).not.toContain("relay.json");
   });
 
@@ -1090,12 +1091,12 @@ describe("the store an old `tentacle serve` wrote (docs/feat/serve-to-daemon.md 
         expect.arrayContaining(["relay.json", "golden-live.jsonl"]),
       );
       expect(await readdir(sessions).catch(() => [])).not.toContain("golden-live.jsonl");
-      expect(await readFile(join(store, "relay.json"), "utf8")).toBe(relay);
+      expect(recordText(join(store, "relay.json"))).toBe(relay);
 
       // 2. The runbook's move, then the same sessions are the daemon's again: same
       // uids, the archived one stays archived, the relay file is still in place.
       await runbookMove(store, sessions);
-      expect(await readFile(join(store, "relay.json"), "utf8")).toBe(relay);
+      expect(recordText(join(store, "relay.json"))).toBe(relay);
       const after: string[] = [];
       const moved = await startDaemon(config, {
         host: "127.0.0.1",

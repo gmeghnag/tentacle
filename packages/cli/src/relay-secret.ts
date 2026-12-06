@@ -118,7 +118,8 @@ type ReadAttempt =
 function tryRead(path: string, secrets: SecretDeps): ReadAttempt {
   // A sealed file DPAPI cannot open is `unreadable` (refused, untouched); a plain
   // one on Windows is sealed here (docs/feat/windows-secrets.md D4).
-  const read = readSecretFile(path, secrets);
+  // Sealed only when `parseSecret` accepts it: a refused record keeps its bytes.
+  const read = readSecretFile(path, secrets, (t) => parseSecret(path, t).ok);
   if (read.kind === "present") {
     return read.notice === undefined
       ? { kind: "present", text: read.text }

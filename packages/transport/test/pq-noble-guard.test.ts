@@ -19,7 +19,8 @@ const ROOT = resolve(import.meta.dir, "../../..");
 function sources(...globs: string[]): string[] {
   const out: string[] = [];
   for (const glob of globs) {
-    for (const file of new Bun.Glob(glob).scanSync({ cwd: ROOT })) out.push(file);
+    for (const file of new Bun.Glob(glob).scanSync({ cwd: ROOT }))
+      out.push(file.replaceAll("\\", "/"));
   }
   return out.sort();
 }
@@ -42,7 +43,8 @@ async function text(file: string): Promise<string> {
 async function matching(files: readonly string[], pattern: RegExp): Promise<string[]> {
   const hits: string[] = [];
   for (const file of files) {
-    if (pattern.test(await text(file))) hits.push(relative(".", resolve(ROOT, file)));
+    if (pattern.test(await text(file)))
+      hits.push(relative(".", resolve(ROOT, file)).replaceAll("\\", "/"));
   }
   return hits.sort();
 }

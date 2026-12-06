@@ -342,7 +342,18 @@ describe("socketDialer: dial errors are actionable", () => {
   test("a path that is not a socket → says so", async () => {
     const path = join(dir, "plain-file");
     writeFileSync(path, "");
-    const err = await dialErr({ kind: "unix", path, local: true, source: "DOCKER_HOST" });
+    // Production passes `process.platform` (cli/src/engine-select.ts): on win32 the
+    // wording says «(or it is not a socket)», on POSIX it is told apart by the error code.
+    const err = await socketDialer(
+      { kind: "unix", path, local: true, source: "DOCKER_HOST" },
+      { platform: process.platform },
+    )().then(
+      (d) => {
+        d.close();
+        return undefined;
+      },
+      (e: Error) => e,
+    );
     expect(err?.message).toContain("is not a socket");
   });
 

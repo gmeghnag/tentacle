@@ -8,6 +8,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createDesktopLink } from "../../../packages/cli/src/desktop-link.ts";
+import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import { desktopOps, setDesktopHelper } from "../e2e/desktop-fixture.ts";
 import { hookFor, queryOf } from "../e2e/hooks.ts";
 import { FLOWS } from "../e2e/run.ts";
@@ -23,33 +24,38 @@ describe("flow 51's harness", () => {
     expect(queryOf(new URL("http://h/desktop-helper?state=on"))).toEqual({ state: "on" });
   });
 
-  test("the installed helper probes ok, captures the run's picture and is removable", async () => {
-    // A space in the path: the wrapper script quotes it.
-    const runDir = mkdtempSync(join(tmpdir(), "flow 51 "));
-    const configDir = join(runDir, "config");
-    const paths = { repo: REPO, runDir, configDir };
-    const link = () => createDesktopLink({ configDir, execPath: join(runDir, "bun") });
-    try {
-      setDesktopHelper(paths, true);
-      const live = link();
+  // The fixture installs a `#!/bin/sh` wrapper named `tentacle-desktop`; win32 looks for
+  // `tentacle-desktop.exe`, and flow 51 runs on the Mac simulator only.
+  posixOnly("bin")(
+    "the installed helper probes ok, captures the run's picture and is removable",
+    async () => {
+      // A space in the path: the wrapper script quotes it.
+      const runDir = mkdtempSync(join(tmpdir(), "flow 51 "));
+      const configDir = join(runDir, "config");
+      const paths = { repo: REPO, runDir, configDir };
+      const link = () => createDesktopLink({ configDir, execPath: join(runDir, "bun") });
       try {
-        expect(await live.ready()).toMatchObject({ offered: true, actions: true });
-        expect(await live.call("shot", { window: "w-notes", maxEdge: 320 })).toMatchObject({
-          app: "Notes",
-          width: 320,
-          height: 200,
-        });
-        await live.call("arm", { token: "t1", session: "s1" });
-        expect(desktopOps(runDir)).toEqual(["arm t1 s1"]);
+        setDesktopHelper(paths, true);
+        const live = link();
+        try {
+          expect(await live.ready()).toMatchObject({ offered: true, actions: true });
+          expect(await live.call("shot", { window: "w-notes", maxEdge: 320 })).toMatchObject({
+            app: "Notes",
+            width: 320,
+            height: 200,
+          });
+          await live.call("arm", { token: "t1", session: "s1" });
+          expect(desktopOps(runDir)).toEqual(["arm t1 s1"]);
+        } finally {
+          live.dispose();
+        }
+        setDesktopHelper(paths, false);
+        const gone = link();
+        expect(await gone.ready()).toEqual({ offered: false, reason: "no helper installed" });
+        gone.dispose();
       } finally {
-        live.dispose();
+        rmSync(runDir, { recursive: true, force: true });
       }
-      setDesktopHelper(paths, false);
-      const gone = link();
-      expect(await gone.ready()).toEqual({ offered: false, reason: "no helper installed" });
-      gone.dispose();
-    } finally {
-      rmSync(runDir, { recursive: true, force: true });
-    }
-  });
+    },
+  );
 });

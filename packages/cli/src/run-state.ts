@@ -26,6 +26,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import { winProc } from "@tentacle/exec";
 import { keptDir, keptFileName } from "./kept-index.ts";
 import type { KeptEntry } from "./kept.ts";
 import { type ProcOf, type ProcStat, holderAlive, procStat } from "./pod-resident.ts";
@@ -400,6 +401,10 @@ function psLine(pid: number): string {
  * (macOS has no `/proc`). `undefined` when it is gone.
  */
 export function laptopProc(pid: number): ProcStat | undefined {
+  if (process.platform === "win32") {
+    // No /proc and no `ps`: kernel32 (exec/win-proc.ts); denied = alive, start unknown.
+    return winProc(pid);
+  }
   return procStat(pid) ?? parsePsStat(psLine(pid));
 }
 

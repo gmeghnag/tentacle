@@ -45,6 +45,7 @@ import { bunPq } from "@tentacle/transport/pq-bun";
 import { relayIdOf } from "@tentacle/transport/relay-id";
 import { startRelay } from "../../../apps/relay/src/server.ts";
 import { TEST_PQ, TEST_PQ_ID, computerPqIdOf } from "../../daemon/test/support/pq.ts";
+import { recordText } from "../../daemon/test/support/record-text.ts";
 import { relaySecretPath } from "../src/relay-secret.ts";
 import { relayChoice, relaySectionOf } from "../src/serve-relay.ts";
 import { type ServeOptions, daemonStoreDir, startDaemon } from "../src/serve.ts";
@@ -288,22 +289,22 @@ describe("serve: the relay identity is created once and reused", () => {
     const first = await serve(where, { relay: { flagUrl: relay.url } });
     const path = relaySecretPath(first.store);
     expect(existsSync(path)).toBe(true);
-    expect(JSON.parse(readFileSync(path, "utf8")).v).toBe(1);
-    const before = readFileSync(path, "utf8");
+    expect(JSON.parse(recordText(path)).v).toBe(1);
+    const before = recordText(path);
     const id = first.handle.relay?.id ?? "";
     expect(id).not.toBe("");
     await handles.pop()?.stop();
 
     const second = await serve(where, { relay: { flagUrl: relay.url } });
     expect(second.handle.relay?.id).toBe(id);
-    expect(readFileSync(path, "utf8")).toBe(before);
+    expect(recordText(path)).toBe(before);
   });
 
   test("the id is relayIdOf(the file's secret), and the address is built from it", async () => {
     const where = rig();
     const relay = localRelay();
     const started = await serve(where, { relay: { flagUrl: relay.url } });
-    const file = JSON.parse(readFileSync(relaySecretPath(started.store), "utf8"));
+    const file = JSON.parse(recordText(relaySecretPath(started.store)));
     const id = relayIdOf(new Uint8Array(Buffer.from(file.secret, "base64url")));
     expect(started.handle.relay?.id).toBe(id);
     expect(started.handle.relay?.address).toBe(`${relay.url}/d/${id}/e2e`);
@@ -371,7 +372,7 @@ describe("serve: the relay is off when it is not wanted", () => {
     expect(started.handle.relay).toBeUndefined();
     expect(recordOf(where.configDir)?.addresses ?? []).toEqual([]);
     expect(relay.registeredCount()).toBe(0);
-    const file = JSON.parse(readFileSync(relaySecretPath(started.store), "utf8"));
+    const file = JSON.parse(recordText(relaySecretPath(started.store)));
     const id = relayIdOf(new Uint8Array(Buffer.from(file.secret, "base64url")));
     expect(recordOf(where.configDir)?.serveId).toBe(id);
   });

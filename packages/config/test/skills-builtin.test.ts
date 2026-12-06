@@ -95,6 +95,19 @@ describe("T4: materialization", () => {
     expect(await Promise.all(files.map((f) => readFile(f, "utf8")))).toEqual(originals);
   });
 
+  test("a rename that fails with the file NOT holding our text is still a diagnostic (no silent success)", async () => {
+    // A directory where a skill file belongs: rename(temp, dir) throws, and the
+    // read-back of `file` is not our text — the other-writer-won shortcut must not apply.
+    const [first] = await locations();
+    if (first === undefined) {
+      throw new Error("expected a file");
+    }
+    await rm(first);
+    await mkdir(first);
+    const { diagnostics } = await discover();
+    expect(diagnostics.join("\n")).toContain("built-in skills unavailable");
+  });
+
   test("an unchanged disk writes nothing", async () => {
     const files = await locations();
     expect(files.length).toBeGreaterThanOrEqual(4);

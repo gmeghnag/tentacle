@@ -165,6 +165,8 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
   bin: [
     // +2 (fix/windows-test-triage-2): the two attempt-reap rows spawn `sleep`
     // and find it with `pgrep`/`pkill` — no such tools on native Windows.
+    // Flow 51's fixture helper is a `#!/bin/sh` wrapper (win32 wants `.exe`).
+    ["apps/mobile/test/e2e-desktop.test.ts", 1],
     ["apps/mobile/test/e2e-gate.test.ts", 2],
     ["apps/mobile/test/e2e-remote.test.ts", 13],
     ["packages/agent/test/harness-process.test.ts", 1],
@@ -251,7 +253,8 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
     // the rest of the file runs natively since docs/feat/windows-shell.md.
     ["packages/exec/test/process-tree.test.ts", 2],
     // `sips` under `sandbox-exec`: macOS only.
-    ["packages/tools/test/heic-convert.test.ts", 1],
+    // +1 (fix/windows-native-fails): `O_NOFOLLOW` has no win32 flag and the converter is darwin-only.
+    ["packages/tools/test/heic-convert.test.ts", 2],
     // SIGHUP delivery to a real process (docs/feat/windows-signals.md T5), and a
     // real pty closing under the TUI (docs/fix/apps-down-on-exit.md).
     ["packages/tui/test/terminal-exit-net.test.ts", 2],

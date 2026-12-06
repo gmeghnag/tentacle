@@ -19,6 +19,7 @@ import {
   type PackagesCmdDeps,
   packagesCommand,
   parsePackageSource,
+  retypeDirectoryLinks,
 } from "../src/packages-cmd.ts";
 
 function tree(): string {
@@ -427,8 +428,21 @@ describe("re-review nits", () => {
   test("N2: an internal relative symlink survives a path install", async () => {
     const h = harness();
     const src = source(tree(), "demo");
-    symlinkSync("review", join(src, "skills", "alias"));
+    symlinkSync("review", join(src, "skills", "alias"), "dir"); // the type is ignored off win32
     expect(await packagesCommand(["install", src], h.deps)).toBe(0);
     expect(readlinkSync(join(h.packagesDir, "demo", "skills", "alias"))).toBe("review");
+  });
+
+  test("retypeDirectoryLinks keeps the target text, leaves a dangling link and plain files alone", async () => {
+    const src = source(tree(), "demo");
+    const staged = join(mkdtempSync(join(tmpdir(), "retype-")), "pkg");
+    cpSync(src, staged, { recursive: true, verbatimSymlinks: true });
+    symlinkSync("review", join(src, "skills", "alias"), "dir");
+    symlinkSync("gone", join(src, "skills", "dangling"));
+    cpSync(src, staged, { recursive: true, verbatimSymlinks: true });
+    await retypeDirectoryLinks(src, staged);
+    expect(readlinkSync(join(staged, "skills", "alias"))).toBe("review");
+    expect(readlinkSync(join(staged, "skills", "dangling"))).toBe("gone");
+    expect(existsSync(join(staged, "skills", "review"))).toBe(true);
   });
 });
