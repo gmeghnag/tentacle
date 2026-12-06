@@ -252,4 +252,16 @@ check` before done.
 
 ## Review
 
-*— <model-id>, <YYYY-MM-DD>*
+*— claude-opus-5-5, 2026-12-06* (fresh context; same model as the planner, other family than the executor)
+
+**Verdict: REQUEST-CHANGES** (one MEDIUM, test-only).
+
+1. **MEDIUM: nothing tests whether an oversized frame is a request or a response** (`packages/transport/src/peer.ts:302`, `:322`). Two mutations survive both test files (61/61 green): (a) dropping `!env.hasMethod` from the pending-match condition, and (b) replying with `env.id` whatever `hasMethod` says. Each peer numbers its ids from 1 (`peer.ts:139`), so ids collide across the two directions all the time. Under (a), an oversized *request* from the other side with id 5 rejects OUR unrelated pending request 5. Under (b), a late oversized *response* (its request already timed out) gets an id'd error back, which rejects the other side's unrelated pending request with that id. The code is correct today, but these are exactly the guards the load-bearing change depends on. Add a peer test where the side receiving the oversized request has its own pending request with the same id (it must stay pending). Add a second where an oversized response arrives for an id that is no longer pending (the reply must have `id: null`).
+
+**Gate:** touched files 61 pass / 0 fail; `bun run lint` clean; `bun run typecheck` clean. Full `bun run test`: 25044 pass, 16 skip, 1 fail, `packages/agent/test/status-line-request.test.ts` ("provider returning undefined"). That file is not in this diff and passes alone (10/10), so it looks like a parallel-run flake not caused by this change. Not proven on `main`.
+
+**Premises:** `peer.ts:139,173` (`String(nextId++)`), the `settlePending` cleanup, and the size check running first in `receive()`: TRUE.
+
+**Attacks tried:** id key nested at depth 2 or inside strings (held: tests pin it); hostile linear-time input (held: <1 s, no recursion); a truncated or trailing-garbage frame mis-targeting a request (held: null id); escaped `method` with a colliding id rejects a pending request (hostile only, and the peer can already do this with a small error frame: LOW); the two mutations above (survived → finding 1). Restored after each mutation (`git status` clean).
+
+**Executor:** followed the plan without drift. Its mutation evidence is honest, but it never tested the request/response split.
