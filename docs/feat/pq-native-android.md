@@ -1024,3 +1024,39 @@ if the expo FileSystem API on both platforms supports it; otherwise skip that ap
 rewrite from one line. Red first with a fake whose read throws once (the old code loses the earlier lines).
 (3) Then `bun run test:android` 5 times, each as one command, all `G0-AND PASS`, and `bun run check`. If (1)
 does NOT confirm the hypothesis, STOP with the measurement — no more timeout or retry changes.
+
+### Round 3
+
+This round reviews `07cdc91d..HEAD`. The code is in `51dbf826`; `HEAD` (`224d9c4d`) changes the doc only.
+
+**Verdict: REQUEST-CHANGES.** The serialized-append fix is correct, and its tests are not vacuous. `G0-AND` still passes 0 runs out of 2, and the next step the orchestrator approved (measure `readLive` on the device, then fix it) has not been done.
+
+1. **Serialized appends — HOLDS.**
+   - `app-log-fs.ts:94-124` chains every append on one `tail` promise. `appendNow` catches its own errors, so the chain cannot get stuck.
+   - Mutation 1: `append` calls `appendNow` directly again → "every line of overlapping appends lands, in call order" fails (13 pass / 1 fail).
+   - Mutation 2: `appendNow` rethrows → "a failed append does not wedge the chain" fails, and so does the existing "a file system that THROWS never breaks the caller" (12 pass / 2 fail).
+   - Both were reverted, and `git status` is clean.
+   - Regressions: none. Call order is kept. An `await append()` (`App.tsx:3644`) now also waits for appends already queued before it, which only matters for timing. Each finished link of the chain is released, so memory does not grow.
+2. **MEDIUM — still open: the Android gate (`G0-AND`) passes 0 runs out of 2.** Each failure: `no selection line in the log`. The executor stopped, as the stop rule required; that was correct.
+   - From the code, the `readLive` hypothesis is a real way to lose data:
+     - `app-log-fs-expo.ts:32-38` turns any read error into `""`.
+     - `appendNow` then runs `writeLive(afterAppend("", line))` (`app-log-fs.ts:115`), which replaces the whole live file with one line. Every earlier line is gone.
+     - That matches the symptom: only the lines from `dial-confirm` onward survive.
+   - Serializing the appends does not cover this case.
+   - The fix the orchestrator approved is still open: an `expo-file-system` `append` write, the option `app-log-fs-expo.ts:41-46` itself mentions, or else skipping the append. It needs a red test with a fake whose read throws once, then 5 green `test:android` runs.
+   - One other possibility to measure at the same time: a second rotation in one run. That is unlikely, because the bound is 256 KiB (`app-log-fs.ts:21`).
+
+Gate:
+- `bun run lint`: clean (3229 files).
+- `bun run typecheck`: clean.
+- Touched tests: `app-log-fs` + `app-log` 31 pass / 0 fail.
+- `bun run test`, two runs: 14 fail, then 17 fail, out of about 25070 tests. The machine had a load average of about 10 from other agents.
+  - Almost every failure was a 2–60 s process, spawn or ssh timeout in `cli`, `daemon`, `exec`, `docker` or the TUI. The branch's code touches none of those packages.
+  - The first run also had two fast failures (7 ms and 25 ms) in `packages/transport/test/noise-channel.test.ts`. This branch changed that file: its fake KEM is now async (`bunKem`).
+  - The file passes alone, and `--rerun-each 30` gave 2520 pass / 0 fail. Not reproduced. Re-run `bun run check` on a quiet machine before the merge, and watch that file.
+
+I did not run `test:android` this round: the measurement it depends on (step 1) has not been done yet.
+
+Privacy scan of the round's diff: clean.
+
+*— claude-opus-5-5, 2026-12-07* (same model family as the orchestrator; a fresh context)
