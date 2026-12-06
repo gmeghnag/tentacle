@@ -341,6 +341,17 @@ Load-bearing check re-run: holds (`secret-file.ts` migrated every plain win32 fi
 
 Changelog fragment: `changelog.d/windows-native-fails.fixed.md`. No protocol change. Mac checks: biome clean on every touched path; `tsc` shows only the missing-`apps/mobile`-deps / lib-type errors that exist without my files (none in files I touched after the `win-proc.test.ts` fix); the narrow Mac test files for every slice pass.
 
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-12-07*
+
+- **Review 1 (MEDIUM, caller predicates untested) FIXED.** New `packages/daemon/test/windows-secrets-refused.test.ts` (identity, pq seed, live, push, publisher key: a plain record with `v: 999` read with fake-win32 deps keeps its bytes and leaves no extra file) plus one row each in `packages/cli/test/relay-secret.test.ts` and `connect-keys.test.ts`. **Mutations** (predicate forced to `true`, each reverted): `validIdentity` → identity row red; `validPqSeed` → pq row red; live-store → live row red; push-store → push row red; apps-key → publisher-key row red; `relay-secret` → relay row red; `connect-keys` → key row red. Restored: all green (5/5 daemon, 40/40 cli rows).
+- **Review 2 (MEDIUM), read-highlight part FIXED** (orchestrator decision 1): `read-highlight.ts` `themeFor` cache keyed `mode:chalk.level`; new test «a colour-level change is never served stylers built for the old level» was RED on the old key (the level-3 call got the cached stylers), green now (30/30).
+- **Review 2, S6 rows 40–45 and S7 NOT DONE** (no confirmed cause for the desktop dead-child timeouts; no fresh `core.symlinks=true` clone, no final serial PC run, the PC clone's `node_modules` not deleted). Row 39 stays failing by decision 2 (separate task `fix/windows-ws-backpressure`).
+- **Review 3 (LOW) FIXED:** `retypeDirectoryLinks` builds the typed link under `<link>.retype` first; if the swap fails it removes the temp and re-creates the untyped link. No failure-injection test (the swap failure cannot be provoked off win32); the happy path is the existing packages-cmd rows (27/0).
+- **Review 4 (NIT) skipped:** `looksLikeAppsKey` and `readAppsKey` keep their duplicated field checks (the reader needs the narrowed fields; merging is a larger edit).
+- Biome clean on every touched file.
+
 ## Review
 
 *(empty — mandatory fresh-context Opus review: S1/S2/S3 red-team per the failure modes above)*

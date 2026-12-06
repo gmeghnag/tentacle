@@ -156,13 +156,15 @@ export function highlightTheme(mode: SyntaxMode): Record<string, Styler> {
   };
 }
 
-const themes = new Map<SyntaxMode, Record<string, Styler>>();
+// Keyed by mode AND chalk level: the stylers capture the level when built.
+const themes = new Map<string, Record<string, Styler>>();
 
 function themeFor(mode: SyntaxMode): Record<string, Styler> {
-  let t = themes.get(mode);
+  const key = `${mode}:${chalk.level}`;
+  let t = themes.get(key);
   if (!t) {
     t = highlightTheme(mode);
-    themes.set(mode, t);
+    themes.set(key, t);
   }
   return t;
 }
