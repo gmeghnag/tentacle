@@ -535,4 +535,28 @@ directory with `vendor/` built and `android/` prebuilt; the gate ran nothing els
 
 ## Review
 
-*— (empty)*
+**Verdict: REQUEST-CHANGES.** The code on the branch is sound. The task is not done: the plan's merge gate (G0-AND) has not run.
+
+Findings:
+1. **HIGH — the merge gate is missing.** No `test:android`, no Android e2e (v4 pairing + relaunch reconnect), no Release-APK checks (16 KB LOAD align, `Java_*`-only exports, no `from_seed`), no A14 size delta, no noble removal (Files 6), no fixed-KEM fixture, no repo-wide guard. The plan says "the gate is not passed, so do not merge" (Failure modes, last row; A16). Execution's own NOT DONE list (items 1–5) confirms this. `package.json:40` has only `awslc:android`.
+2. **MEDIUM — the changelog claims more than was shown.** `changelog.d/pq-native-android.security.md:1` says "Android now pairs and connects over E2E v4". Nothing has proven that end to end: the JS paths run only against fakes, and the native code ran only in the Step 1 probe and the instrumented suite.
+3. **MEDIUM (behaviour change not yet covered by e2e)** — `apps/mobile/src/pq-select.ts:65-81`: on iOS, `bad-version`, `module-absent` and `module-unavailable` used to fall back to noble and now refuse with `update-app`. This is intended (Design 3), but no e2e flow forces a refusal. The plan's "force one refusal on e2e" was not done.
+
+Gate (this review):
+- touched tests: 7 files, 174 pass / 0 fail;
+- `bun run lint`: clean;
+- `bun run typecheck`: clean;
+- `scripts/e2e-gate.sh <sim>` (full): 30 ✓ and 2 ✗ (`08b-permission-deny`, `08c-permission-reply`). Pairing succeeded in both failing flows, and the failure came later in the permission UI. The run was killed by the reviewer's 1 h background limit before it printed its GATE table. Not checked: whether 08b/08c also fail on `main` (flake or pre-existing); verify with `--only 08b-permission-deny` on `main`.
+
+Mutation: in `pq-select.ts:70`, Android was made to pick aws-lc without `awsLc` → `pq-select.test.ts` 50 pass / 2 fail. Reverted, and `git status` is clean.
+
+Attacks tried:
+- JNI length and ctx checks: every buffer's length is checked before any shim call, ctx is ≤ 255 on both sign and verify, and `nonnull()` in the shim covers an empty msg/ctx. Holds.
+- Seed route in Release: `tpq_jni_test.c` is compiled only with `-DTPQ_TEST_JNI=ON` (debug `buildTypes`). Holds statically; not verified on a built APK.
+- A device on an unsupported ABI: `loadLibrary` fails → `awsLc: false` → KEM and signer both refuse with `update-app` before any dial. Holds.
+- KEM refused ⇔ signer refused: holds for every input. `unavailableKem` only rejects.
+- Privacy scan of the diff (IPs, users, hosts, key paths): clean.
+
+How the executor behaved: it was honest about the partial state (an explicit NOT DONE list), and the code follows the iOS twin closely. It ran out of context before the gate.
+
+*— claude-opus-5-5, 2026-12-06* (same model family as the plan author; a fresh context)
