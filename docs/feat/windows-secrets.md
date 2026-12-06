@@ -491,3 +491,15 @@ Executor: implemented D1–D7 faithfully on macOS with good fakes and red/green 
 Regressions: the 10 round-2 test files give 102 pass, 7 skip (the native ones), 0 fail. `packages/daemon/test` plus `serve`/`status-cmd` give 2321 pass, 1 skip, 0 fail. `bun run lint` and `bun run typecheck` are clean. No owner details in the diff.
 
 Low (not blocking): the notice sink in `secret-file.ts` is one global per process. If two `startDaemon`s run in one process (tests), one daemon's `stop` clears the other's sink.
+
+### Post-merge — native run on the Windows test PC
+
+*— orchestrator (claude-opus-5-5), 2026-12-06*
+
+The main gate went red after the merge on ONE guard: `scripts/test/posix-only.test.ts`
+(«no test writes a win32 skip of its own») did not list the two new native files.
+Fixed forward on main (c363f77f: both pinned, with the reason), full gate then
+25146 pass / 0 fail. Main at c363f77f on the Windows test PC (Windows 11 x64,
+Bun 1.4.5): `win-dpapi`, `win-acl`, `secret-seal`, `tool-output` (+ round 2/3),
+`tool-output-wiring`, `connect-keys`, `relay-secret`, `secrets-status` →
+**106 pass, 3 skip, 0 fail** (the skips are the POSIX-only cases of those files).

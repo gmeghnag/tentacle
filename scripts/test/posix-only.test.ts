@@ -304,8 +304,10 @@ const PINNED_GATES: readonly [string, number][] = [
   // spelling, `realpathSync.native`) that a POSIX host cannot produce; nothing is skipped.
   ["packages/cli/test/workspace-io.test.ts", 1],
   ["packages/daemon/test/session-log-store-held.test.ts", 1],
-  // feat/windows-secrets: real-IO win32-only suites (DACL, DPAPI) a POSIX host cannot
-  // produce; they ADD coverage on Windows, nothing is skipped there.
+  // feat/windows-secrets: NATIVE win32 tests (real DPAPI through crypt32, a real DACL)
+  // that a POSIX host cannot run; the logic they exercise is covered on every host
+  // by the fakes in secret-seal.test.ts (DPAPI); the DACL has no POSIX twin — nothing
+  // POSIX is skipped. Run on the Windows test PC before each Windows release.
   ["packages/exec/test/win-acl.test.ts", 1],
   ["packages/exec/test/win-dpapi.test.ts", 1],
   // feat/windows-k8s T4: twin real-spawn tests — the win32 branch writes a .cmd and the
