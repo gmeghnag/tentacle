@@ -805,6 +805,21 @@ package name (the guard scans every tracked JSON file). That gives the committed
    cannot hold is decapsulated on Bun directly (2 tests).
 3. `noise-channel.test.ts` needed no fixture: nothing in it is byte-pinned to a KEM output.
 
+### Fix round 1 (Review Round 3, resumed)
+
+*— claude-sonnet-5-5, 2026-12-06*
+
+- **Push-ask guard (HIGH).** True behaviour per Review Round 3: Maestro's Android `launchApp` grants `POST_NOTIFICATIONS`, so
+  the explainer never shows. `e2e-push-ask-flows.test.ts` exempts `android-pq.yaml` (`ANDROID_GRANTED`, with that reason) and a new test
+  pins `- assertNotVisible: "<PUSH_ASK_TITLE>"` in the flow; the two `optional: true` taps in `android-pq.yaml` were replaced by that
+  assertion. Mutation: dropping the exemption turns the guard red (1 fail), restored → 4 pass.
+- **androidKemCheck (MEDIUM).** Own `ANDROID_KEM_WAIT_MS = 30_000` (it already polled).
+- **Still flaky (not fixed, outside the approved Implementation).** `test:android` on the second Mac: 1 FAIL (no selection line in
+  the log at all, even after 30 s) then 1 PASS (`G0-AND PASS`). The launch's log file lacked the module-load `pq=kem/sig` lines
+  while later lines were present. Hypothesis: `createAppLogFile.append` (`app-log-fs.ts`) is read-modify-write and unserialized;
+  the drain in `App.tsx` fires appends from overlapping intervals, so a lost update drops lines. Cheapest test: serialize appends
+  through one promise chain and run the gate ≥5 times. That is a production change, so it needs approval.
+
 ## Review
 
 **Verdict: REQUEST-CHANGES.** The code on the branch is sound. The task is not done: the plan's merge gate (G0-AND) has not run.

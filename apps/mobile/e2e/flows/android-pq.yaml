@@ -39,20 +39,15 @@ appId: so.tentacle.app
     timeout: 30000
 - runScript:
     file: "pair-answer.js"
-# The in-app notification prompt and Android 13+'s own dialog, when shown (the
-# emulator run grants the permission without either; the app logs it).
-- tapOn:
-    text: "Continue"
-    optional: true
-- tapOn:
-    text: "Allow"
-    optional: true
 - extendedWaitUntil:
     visible:
       id: "computers-list"
     timeout: 30000
 - assertVisible:
     id: "computer-${output.computerId}"
+# Maestro's Android launchApp grants POST_NOTIFICATIONS, so the app's push
+# explainer must NOT show (a change in that would be noticed here).
+- assertNotVisible: "Get notified when a computer needs you"
 # The first dial: the session list comes from the daemon over the v4 link.
 - tapOn:
     id: "computer-${output.computerId}"

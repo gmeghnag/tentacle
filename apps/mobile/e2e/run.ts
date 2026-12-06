@@ -1420,7 +1420,7 @@ export function androidFlows(flag: string | undefined): readonly string[] {
  */
 async function androidKemCheck(serial: string, outDir: string): Promise<KemReport> {
   await relaunch(serial);
-  const deadline = Date.now() + KEM_WAIT_MS;
+  const deadline = Date.now() + ANDROID_KEM_WAIT_MS;
   let report = checkKemBackend(await androidLogText(serial), "android");
   while (!report.ok && Date.now() < deadline) {
     await Bun.sleep(250);
@@ -1528,6 +1528,8 @@ async function perfCheck(udid: string, outDir: string): Promise<PerfReport> {
 
 /** How long the KEM check waits for the app's drain to land a selection line. */
 const KEM_WAIT_MS = 8000;
+/** A cold emulator start (bundle load, then the log write) needs longer than a warm simulator. */
+const ANDROID_KEM_WAIT_MS = 30_000;
 
 /**
  * The KEM backend check after the pairing flow. The app is RELAUNCHED once first:
