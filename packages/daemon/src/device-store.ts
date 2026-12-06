@@ -44,6 +44,7 @@ import {
   type SecretDeps,
   defaultSecretDeps,
   readSecretFile,
+  reportSecretNotice,
   sealForWrite,
   verifyWritten,
 } from "@tentacle/exec";
@@ -299,6 +300,7 @@ function writeSecretTmp(tmp: string, path: string, content: string, secrets?: Se
     return;
   }
   const write = sealForWrite(path, content, secrets);
+  reportSecretNotice(write.notice);
   writeFileSync(tmp, write.content, { mode: 0o600 });
   if (!verifyWritten(tmp, content, write, secrets)) {
     throw new Error("the identity file did not read back identical");
@@ -323,6 +325,7 @@ function readJson(path: string, secrets?: SecretDeps): JsonRead {
     if (read.kind === "unreadable") {
       return { kind: "unreadable", failure: failure(path, `unreadable: ${read.why}`) };
     }
+    reportSecretNotice(read.notice);
     text = read.text;
   } else {
     try {
@@ -557,23 +560,48 @@ export function replaceIdentity(configDir: string, options: IdentityOptions): Id
     const random = options.random ?? systemRandom;
     const createdAt = options.now ?? Date.now();
     const keypair = generateStaticKeypair(random);
-    writeAtomic(
-      path,
-      JSON.stringify({
-        v: DEVICE_STORE_VERSION,
-        publicKey: encodeBase64Url(keypair.publicKey),
-        privateKey: encodeBase64Url(keypair.privateKey),
-        name: options.name,
-        createdAt,
-      }),
-      secrets,
-    );
+    const identityRecord = JSON.stringify({
+      v: DEVICE_STORE_VERSION,
+      publicKey: encodeBase64Url(keypair.publicKey),
+      privateKey: encodeBase64Url(keypair.privateKey),
+      name: options.name,
+      createdAt,
+    });
+    const pqRecord = pqSeedRecord(random, createdAt);
+    const pqSeed =
+      decodeBase64Url((JSON.parse(pqRecord) as { seed: string }).seed) ?? new Uint8Array(0);
     // BOTH halves of the identity are replaced (O3): a reset ML-DSA key too.
-    writeAtomic(join(dir, PQ_IDENTITY_FILENAME), pqSeedRecord(random, createdAt), secrets);
+    const writeBoth = (): void => {
+      writeAtomic(path, identityRecord, secrets);
+      writeAtomic(join(dir, PQ_IDENTITY_FILENAME), pqRecord, secrets);
+    };
+    // A first plain read on win32 migrates the OLD file and renames it over ours
+    // (windows-secrets D4 step 4): the replace is verified by reading it back, once
+    // more if it lost, and reported when it still did not hold (D3).
+    const holds = (): IdentityResult => {
+      const read = readIdentity(configDir, secrets);
+      return read.ok &&
+        !(
+          sameBytes(read.identity.publicKey, keypair.publicKey) &&
+          sameBytes(read.identity.pqSeed, pqSeed)
+        )
+        ? failure(path, "the new identity was overwritten by a concurrent migration — run it again")
+        : read;
+    };
+    writeBoth();
+    const first = holds();
+    if (first.ok) {
+      return first;
+    }
+    writeBoth();
+    return holds();
   } catch (error) {
     return failure(path, (error as Error).message);
   }
-  return readIdentity(configDir, secrets);
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((byte, i) => byte === b[i]);
 }
 
 // ---------------------------------------------------------------------------

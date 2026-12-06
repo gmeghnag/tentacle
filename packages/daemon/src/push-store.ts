@@ -33,6 +33,7 @@ import {
   type SecretDeps,
   defaultSecretDeps,
   readSecretFile,
+  reportSecretNotice,
   sealForWrite,
   verifyWritten,
 } from "@tentacle/exec";
@@ -121,6 +122,7 @@ function writeAtomic(path: string, text: string, secrets: SecretDeps): void {
   try {
     // Sealed by DPAPI on Windows (docs/feat/windows-secrets.md), verified before it replaces.
     const write = sealForWrite(path, text, secrets);
+    reportSecretNotice(write.notice);
     writeFileSync(tmp, write.content, { mode: 0o600 });
     if (!verifyWritten(tmp, text, write, secrets)) {
       throw new Error("the record did not read back identical");
@@ -213,6 +215,7 @@ export function readPushRegistration(
   if (read.kind === "unreadable") {
     return { ok: false, path, reason: `unreadable: ${read.why}` };
   }
+  reportSecretNotice(read.notice);
   const text = read.text;
   let value: unknown;
   try {
@@ -315,11 +318,40 @@ export function writePushRegistration(
   };
   try {
     ensureDir(pushDir(configDir));
-    writeAtomic(path, JSON.stringify(record), secrets);
-    return { ok: true, path };
+    const text = JSON.stringify(record);
+    // A first plain read on win32 migrates the OLD record and renames it over ours
+    // (windows-secrets D4 step 4): read back, write once more if it lost, report if
+    // it lost again — a re-registration is never silently undone (D3).
+    for (let attempt = 0; attempt < 2; attempt++) {
+      writeAtomic(path, text, secrets);
+      if (secrets.platform !== "win32" || holdsRecord(configDir, input.deviceId, record, secrets)) {
+        return { ok: true, path };
+      }
+    }
+    return {
+      ok: false,
+      path,
+      reason: "the new record was overwritten by a concurrent migration — register again",
+    };
   } catch (error) {
     return { ok: false, path, reason: `cannot write: ${(error as Error).message}` };
   }
+}
+
+/** The record on disk is the one just written (same token, key and secret). */
+function holdsRecord(
+  configDir: string,
+  deviceId: string,
+  written: { readonly token: string; readonly key: string; readonly psk: string },
+  secrets: SecretDeps,
+): boolean {
+  const read = readPushRegistration(configDir, deviceId, secrets);
+  return (
+    read.ok &&
+    read.registration.token === written.token &&
+    read.registration.key === written.key &&
+    read.registration.psk === written.psk
+  );
 }
 
 /** What a compare-and-delete did. Only `deleted` means the file is gone. */

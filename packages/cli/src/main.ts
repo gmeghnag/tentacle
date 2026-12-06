@@ -188,6 +188,7 @@ import {
   placeText,
 } from "./kept.ts";
 import { launchPlan, resolveDaemonSession } from "./launch-flags.ts";
+import { hasLiteralApiKey } from "./literal-api-key.ts";
 import { type LocalRuntime, startWorkerRuntime, workerStartFailureText } from "./local-runtime.ts";
 import { LOG_TAIL_DEFAULT, parseOnly } from "./log-events.ts";
 import { logsCommand } from "./logs-cmd.ts";
@@ -1474,7 +1475,13 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         { name: "browser", run: async () => browserRow(await browserFacts(browserEnv)) },
         {
           name: "secrets",
-          run: async () => secretsRow(secretsFacts(config.configDir, { profile: homedir() })),
+          run: async () =>
+            secretsRow(
+              secretsFacts(config.configDir, {
+                profile: homedir(),
+                literalApiKey: hasLiteralApiKey(config.configPath),
+              }),
+            ),
         },
       ],
       { out },

@@ -31,6 +31,7 @@ import {
   type SecretDeps,
   defaultSecretDeps,
   readSecretFile,
+  reportSecretNotice,
   sealForWrite,
   verifyWritten,
 } from "@tentacle/exec";
@@ -110,6 +111,7 @@ function writeAtomic(path: string, text: string, secrets: SecretDeps): void {
   try {
     // Sealed by DPAPI on Windows (docs/feat/windows-secrets.md), verified before it replaces.
     const write = sealForWrite(path, text, secrets);
+    reportSecretNotice(write.notice);
     writeFileSync(tmp, write.content, { mode: 0o600 });
     if (!verifyWritten(tmp, text, write, secrets)) {
       throw new Error("the record did not read back identical");
@@ -175,6 +177,7 @@ export function readLiveRegistration(
   if (read.kind === "unreadable") {
     return { ok: false, path, reason: `unreadable: ${read.why}` };
   }
+  reportSecretNotice(read.notice);
   const text = read.text;
   let value: unknown;
   try {

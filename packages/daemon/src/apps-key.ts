@@ -15,6 +15,7 @@ import {
   type SecretDeps,
   defaultSecretDeps,
   readSecretFile,
+  reportSecretNotice,
   sealForWrite,
   verifyWritten,
 } from "@tentacle/exec";
@@ -82,6 +83,7 @@ export async function readAppsKey(
   if (read.kind === "unreadable") {
     return unusable(path, read.why);
   }
+  reportSecretNotice(read.notice);
   const text = read.text;
   try {
     const record = JSON.parse(text) as Record<string, unknown> | null;
@@ -175,6 +177,7 @@ export async function loadOrCreateAppsKey(
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     const text = JSON.stringify(record);
     const write = sealForWrite(path, text, secrets);
+    reportSecretNotice(write.notice);
     writeFileSync(tmp, write.content, { mode: 0o600 });
     if (!verifyWritten(tmp, text, write, secrets)) {
       return { ok: false, reason: `cannot create ${path}: it did not read back identical` };

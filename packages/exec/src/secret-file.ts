@@ -32,6 +32,30 @@ export const nodeMigrateFs: MigrateFs = {
   ageMs: (path) => Date.now() - statSync(path).mtimeMs,
 };
 
+/**
+ * Where a secret store's one-line notice goes when it has no caller to return
+ * it to (the daemon's stores, docs/feat/windows-secrets.md D5): the daemon
+ * registers its own notice path at start; with none registered a notice is
+ * dropped. Each distinct line is delivered once per process, so a record read
+ * on every poll does not repeat itself.
+ */
+let noticeSink: ((line: string) => void) | undefined;
+const delivered = new Set<string>();
+
+export function setSecretNoticeSink(sink: ((line: string) => void) | undefined): void {
+  noticeSink = sink;
+  delivered.clear();
+}
+
+/** Hand `line` (if any) to the registered sink, once per distinct line. */
+export function reportSecretNotice(line: string | undefined): void {
+  if (line === undefined || noticeSink === undefined || delivered.has(line)) {
+    return;
+  }
+  delivered.add(line);
+  noticeSink(line);
+}
+
 export type SecretRead =
   | { readonly kind: "missing" }
   | {
