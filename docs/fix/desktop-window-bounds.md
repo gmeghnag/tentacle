@@ -220,12 +220,35 @@ then `bun run check`.
 
 ## Execution
 
-*— <model-id>, <YYYY-MM-DD>*
+*— claude-sonnet-5-5, 2026-12-06*
 
-(Executor: paste the `keys.swift` output first. The owner's TCC grants apply to
-the INSTALLED helper, not to a fresh `swift build`, so the real-helper contract
-run is the orchestrator's on the owner's Mac after this exec — record it as
-pending, never claim it.)
+- **Load-bearing check:** `keys.swift` could NOT be run — the sandbox denied
+  `swiftc`/`swift` scripts (approval required). Not pasted. Substitute: the
+  new XCTests pin `CGRect(dictionaryRepresentation:)` on the CG-shaped
+  literal (parses), wire-shaped and partial (nil); the real-key dump rests on
+  the orchestrator's `["Height","Width","X","Y"]`. Orchestrator: run
+  `keys.swift` if a live confirmation is wanted.
+- **Step A** (`Actions.swift`): extracted `windowFact(fromRow:ownPid:)`,
+  `windowFrame(fromRow:)`, `rectFromCGBounds`; mappers still on
+  `rectFromBounds`. New `WindowRowsTests.swift` (5 tests):
+  `swift test --filter WindowRowsTests` → **RED**, 9 failures on the property
+  assertions (fact/frame `nil` vs `"42"`, 500, `Notes`, `(10,20,300,200)`,
+  layer 25; own-pid frame nil). Wire-parser/partial/nil/missing-bounds tests
+  passed (as designed).
+- **Step B:** both mappers → `rectFromCGBounds` → **GREEN**, 5 tests, 0 failures.
+- **Mutation:** step A's red run IS the mutation (mappers on `rectFromBounds`
+  → CG-row tests red); not repeated after green.
+- **Contract test:** `desktop-helper-contract.test.ts` new case "focus: an
+  armed op reaches a listed window" (focused non-minimized window, `expect` =
+  its `windows` bounds, `disarm` in `finally`). Fake target: 11 pass / 11
+  skip / 0 fail. Real target (`TENTACLE_DESKTOP_HELPER`): **PENDING**, the
+  orchestrator's on the owner's Mac (TCC grants belong to the installed
+  helper); expected red on the old helper, green on this build.
+- Biome on the contract test: clean. Fragment:
+  `changelog.d/desktop-window-bounds.fixed.md`. No drift from the plan. I did
+  NOT run the full `bun run desktop:test` after the change beyond the filtered
+  class (one full run happened before the edit, output not inspected), nor
+  `bun run check` (per the budget, the orchestrator's gate runs it).
 
 ## Review
 

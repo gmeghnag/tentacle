@@ -33,24 +33,45 @@ func windowFacts() -> [WindowFact] {
     guard let raw = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]]
     else { return [] }
     let own = getpid()
-    return raw.compactMap { row -> WindowFact? in
-        guard
-            let number = (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
-            let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
-            pid != own,
-            let bounds = row[kCGWindowBounds as String] as? [String: Any],
-            let layer = (row[kCGWindowLayer as String] as? NSNumber)?.intValue,
-            layer == 0,
-            let frame = rectFromBounds(bounds)
-        else { return nil }
-        return WindowFact(
-            id: String(number),
-            pid: pid_t(pid),
-            app: row[kCGWindowOwnerName as String] as? String ?? "",
-            title: row[kCGWindowName as String] as? String ?? "",
-            frame: frame
-        )
-    }
+    return raw.compactMap { windowFact(fromRow: $0, ownPid: own) }
+}
+
+/// Parses a `CGRect` from CoreGraphics' own bounds dictionary (keys `X`, `Y`,
+/// `Width`, `Height` — what `kCGWindowBounds` holds). NOT the wire parser:
+/// `rectFromBounds` reads the request's `x/y/w/h`; the two must not be merged.
+func rectFromCGBounds(_ object: [String: Any]?) -> CGRect? {
+    guard let object else { return nil }
+    return CGRect(dictionaryRepresentation: object as CFDictionary)
+}
+
+/// One `CGWindowListCopyWindowInfo` row as an acting-op window: layer 0, not
+/// the helper's own (`ownPid`), with a parseable frame; host left unset.
+func windowFact(fromRow row: [String: Any], ownPid: pid_t) -> WindowFact? {
+    guard
+        let number = (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
+        let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+        pid != ownPid,
+        let layer = (row[kCGWindowLayer as String] as? NSNumber)?.intValue,
+        layer == 0,
+        let frame = rectFromCGBounds(row[kCGWindowBounds as String] as? [String: Any])
+    else { return nil }
+    return WindowFact(
+        id: String(number),
+        pid: pid_t(pid),
+        app: row[kCGWindowOwnerName as String] as? String ?? "",
+        title: row[kCGWindowName as String] as? String ?? "",
+        frame: frame
+    )
+}
+
+/// One row as a hit-test frame: every layer, the helper's own windows included.
+func windowFrame(fromRow row: [String: Any]) -> WindowFrame? {
+    guard
+        let number = (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
+        let layer = (row[kCGWindowLayer as String] as? NSNumber)?.intValue,
+        let frame = rectFromCGBounds(row[kCGWindowBounds as String] as? [String: Any])
+    else { return nil }
+    return WindowFrame(id: String(number), frame: frame, layer: layer)
 }
 
 /// The one window an op names, with its host (asked for that process only).
@@ -92,15 +113,7 @@ func windowFrames() -> [WindowFrame] {
     let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
     guard let raw = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]]
     else { return [] }
-    return raw.compactMap { row -> WindowFrame? in
-        guard
-            let number = (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
-            let layer = (row[kCGWindowLayer as String] as? NSNumber)?.intValue,
-            let bounds = row[kCGWindowBounds as String] as? [String: Any],
-            let frame = rectFromBounds(bounds)
-        else { return nil }
-        return WindowFrame(id: String(number), frame: frame, layer: layer)
-    }
+    return raw.compactMap(windowFrame(fromRow:))
 }
 
 /// Is the app's focused field a password field? (The second refusal; Secure
