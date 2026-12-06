@@ -344,3 +344,22 @@ Changelog fragment: `changelog.d/windows-native-fails.fixed.md`. No protocol cha
 ## Review
 
 *(empty — mandatory fresh-context Opus review: S1/S2/S3 red-team per the failure modes above)*
+
+### Orchestrator decisions — the executor's two questions (2026-12-07 00:10)
+
+*— orchestrator (claude-opus-5-5), owner-delegated details*
+
+1. **read-highlight (rows 35–36): APPROVED, the one-line production fix.** Key the theme cache in
+   `read-highlight.ts:159-166` by `chalk.level` as well as the mode (a colour-level change must never keep
+   the stylers of the old level — that is a real bug, not only a test artefact). Red first: a test that
+   highlights at level 1 then level 3 and expects 256/true-colour output the second time (red on the
+   current code), green after. No exported reset hook.
+2. **ws-server backpressure on win32 (row 39): STOPPED here, by design.** The measurement (a frozen client
+   is not closed after `backpressureLimit` on win32) is a load-bearing transport bug (§7: a frozen phone grows
+   the daemon's memory). It is OUT of this branch: do not gate, skip or loosen the test. Leave row 39 failing
+   with this decision cited in the per-file list; the orchestrator proposes a separate task to the owner
+   (`fix/windows-ws-backpressure`), with the PC evidence above as its Context.
+3. **Then continue:** S6 rows 40–45 (desktop dead-child timeouts — find the confirmed cause before any edit;
+   desktop-actions-e2e `not_armed`, `main` hideExtra, `pair` late-'y'), then S7 (fresh clone with
+   `core.symlinks=true`, final full SERIAL run, per-file outcome list, the native count after), and delete the
+   PC clone's `node_modules` at the end.
