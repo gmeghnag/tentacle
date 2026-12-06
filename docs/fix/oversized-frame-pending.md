@@ -273,3 +273,9 @@ check` before done.
 **Attacks tried:** id key nested at depth 2 or inside strings (held: tests pin it); hostile linear-time input (held: <1 s, no recursion); a truncated or trailing-garbage frame mis-targeting a request (held: null id); escaped `method` with a colliding id rejects a pending request (hostile only, and the peer can already do this with a small error frame: LOW); the two mutations above (survived → finding 1). Restored after each mutation (`git status` clean).
 
 **Executor:** followed the plan without drift. Its mutation evidence is honest, but it never tested the request/response split.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-06*
+
+**Verdict: APPROVE.** Finding 1 is fixed (test-only diff, `peer.test.ts:460-497`). Both mutations that survived round 1 now fail one test each: (a) dropping `!env.hasMethod` from the pending-match condition fails "an oversized REQUEST whose id collides…"; (b) replying with `env.id` whatever `hasMethod` says fails "an oversized response for an id no longer pending…". Both reverted; `git status` clean apart from this doc. Gate: transport peer + json-shape 63 pass / 0 fail; `bun run lint` clean; `bun run typecheck` clean. No regressions: the round-2 diff touches no source.
