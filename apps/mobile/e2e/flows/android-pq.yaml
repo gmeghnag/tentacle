@@ -1,0 +1,79 @@
+appId: so.tentacle.app
+---
+# android-pq (docs/feat/pq-native-android.md, gate G0-AND): the Android run of
+# `bun run test:android` (`run.ts --platform android`), never part of the iOS
+# list (`FLOWS`). It pairs the emulator over E2E v4 (ML-KEM-768 + ML-DSA-65 on
+# aws-lc), opens the computer's session list (the first dial, signed with the
+# new key), then RELAUNCHES the app and opens the list again: a reconnect from
+# the stored v4 record, signing from the stored seed. After the flow the harness
+# holds every launch's log to `pq=kem` AND `pq=sig` `backend=aws-lc
+# reason=android` (`kem-backend.ts`).
+#
+# `_pair` is iOS-shaped (`clearKeychain`, the Face ID `_unlock`); on Android
+# `clearState` wipes SecureStore with the app's data, and an emulator with no
+# screen lock runs the app unlocked (`app-lock.ts`, capability `none`), so the
+# same steps run here without those two.
+- runScript:
+    file: "pair-start.js"
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible:
+      id: "pair-paste-input"
+    timeout: 60000
+- tapOn:
+    id: "pair-paste-input"
+- inputText: ${output.payload}
+- tapOn:
+    id: "pair-paste-submit"
+- assertVisible:
+    id: "pair-review"
+- tapOn:
+    id: "pair-confirm"
+- runScript:
+    file: "pair-confirm.js"
+# Both ends show ONE compare code: the phone drew the terminal's.
+- extendedWaitUntil:
+    visible:
+      id: "pair-sas-${output.sas}"
+    timeout: 30000
+- runScript:
+    file: "pair-answer.js"
+# The in-app notification prompt and Android 13+'s own dialog, when shown (the
+# emulator run grants the permission without either; the app logs it).
+- tapOn:
+    text: "Continue"
+    optional: true
+- tapOn:
+    text: "Allow"
+    optional: true
+- extendedWaitUntil:
+    visible:
+      id: "computers-list"
+    timeout: 30000
+- assertVisible:
+    id: "computer-${output.computerId}"
+# The first dial: the session list comes from the daemon over the v4 link.
+- tapOn:
+    id: "computer-${output.computerId}"
+- extendedWaitUntil:
+    visible:
+      id: "session-${ALPHA_ID}"
+    timeout: 30000
+- assertVisible:
+    id: "sessions-list"
+# The reconnect: a new process, the stored record and its seed only.
+- stopApp
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: "computer-${output.computerId}"
+    timeout: 60000
+- tapOn:
+    id: "computer-${output.computerId}"
+- extendedWaitUntil:
+    visible:
+      id: "session-${ALPHA_ID}"
+    timeout: 30000
+- assertVisible:
+    id: "sessions-list"

@@ -533,6 +533,93 @@ the fixture's `sig` flipped → `9 pass · 1 fail`; restored → 10 pass.
 Host state for the next run: SDK/NDK/emulator installed (Step 0), AVD `tpq36`, the branch rsynced to a scratch
 directory with `vendor/` built and `android/` prebuilt; the gate ran nothing else there.
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-06*
+
+Against Review round 1 (HIGH 1, MEDIUM 2, MEDIUM 3).
+
+**Done (Files 4 rest + Files 5):**
+- `pq-native-expo.ts:7-9`: the comment no longer says Android gets noble.
+- `e2e/kem-backend.ts`: a `PqTarget` (`IosMajor | "android"`). On Android, every launch must log BOTH
+  `pq=kem backend=aws-lc reason=android` and `pq=sig backend=aws-lc reason=android`, and no other selection line.
+  iOS behaviour is unchanged.
+- `e2e/android-device.ts` (new, the device layer only): `pickSerial`, a clean `adb install`, `adb root` (a Release APK
+  is not debuggable, so `run-as` is refused; a `google_apis` image allows root), `adb reverse` of the `serve` and relay
+  ports, and the app log read from `files/`.
+- `e2e/run.ts` (+162 lines, no copy of the setup): `--platform android [--apk] [--udid <serial>]`. It skips the
+  simulator, CocoaPods and Swift steps, then reuses `serve`, the mock model, the relay, `tentacle pair`, the seed, the
+  hooks and `spawnFlow`. One attempt per flow, then `androidKemCheck` (relaunch, then poll the log).
+- `e2e/flows/android-pq.yaml` (new; not in the iOS `FLOWS`): a v4 pairing with the SAS asserted on both ends, the
+  session list (the first dial), then `stopApp` / `launchApp` and the session list again (the reconnect). `_pair` is
+  not reused: its `clearKeychain` and Face ID `_unlock` are iOS-only, and an emulator with no screen lock runs the app
+  unlocked (`app-lock.ts:256-261`). The notification prompt is optional: the emulator grants the permission without
+  showing it.
+- `scripts/android-pq-gate.ts` + `-core.ts` + `scripts/test/android-pq-gate.test.ts` (5 pass); root `test:android`.
+  The steps, in order: aws-lc, prebuild, the instrumented suite, `assembleRelease`, then the APK checks (16 KB LOAD
+  align, JNI-only exports, no `from_seed`, every ABI's `.so` present, size line), then the e2e.
+- Tests: `e2e-android.test.ts` (new, 4); `kem-backend-e2e.test.ts` +2. Two existing guards were adjusted:
+  `e2e-flows.test.ts`, because the flow files are `FLOWS` + the Android flow, and `e2e-preflight.test.ts`, because its
+  regex now reads the `android ?` selector. 54 + 111 pass.
+
+**Mutation:** in `checkKemBackend`, Android checks only the KEM prefix → `kem-backend-e2e` 9 pass · 1 fail (the
+"KEM AND signer" row). Restored → 10 pass.
+
+**e2e on the emulator (the Android dev host, arm64 16 KB AVD), BLOCKER found:**
+1. The branch's Release APK fails `android-pq` at `pair-confirm.js`: `the phone never claimed the pairing code`. The
+   phone shows "Can't reach the computer at its addresses". Cause: the merged manifest has no
+   `usesCleartextTraffic` (`aapt2 dump xmltree`: only `targetSdkVersion=36`), and Android ≥ 9 then refuses every
+   cleartext socket, including `ws://127.0.0.1` through `adb reverse`. The phone dials computers over `ws://` (Noise
+   on top). iOS allows this with `NSAllowsLocalNetworking` (`app.json:21-23`); Android has no equivalent in
+   `app.json`. So **no Release Android build can reach a computer over the LAN**. This is outside the approved
+   Implementation, so it is not changed here (see the owner question below).
+2. Scratch experiment, on the host only and never in the repo: the same tree with `android:usesCleartextTraffic="true"`
+   added to the generated (gitignored) manifest, `assembleRelease`, then the same harness:
+   ```
+   KEM OK — expected "…pq=kem backend=aws-lc reason=android + …pq=sig backend=aws-lc reason=android"; found: info link-status pq=kem backend=aws-lc reason=android | info link-status pq=sig backend=aws-lc reason=android
+   ✓ android-pq (Android) pass
+   GATE PASS — 1 passed, 0 failed, 0 known-bug, 0 quarantined (of 1; 78 s)
+   ```
+   So the PQ path holds end to end on Android: the v4 pairing with SAS on both ends, the first dial, the reconnect
+   after a relaunch from the stored seed, and both selection lines on aws-lc.
+
+**Owner question (blocks G0-AND):** add `"android": { "usesCleartextTraffic": true }` to the `expo-build-properties`
+plugin in `app.json`? This is the Android counterpart of iOS `NSAllowsLocalNetworking`: the traffic is Noise/E2E v4
+inside the socket. Android cannot scope cleartext to the LAN, because `network_security_config` takes domains and IP
+literals but no ranges. So the flag is app-wide.
+
+**Red on `main` (e77dae33).** The red APK is `main`'s app files (`App.tsx`, `pq-select.ts`, `pairing-flow.ts`,
+`kem-timing-expo.ts`, `pq-native-expo.ts`, transport `pq-native.ts`, the Apple-only `expo-module.config.json`) in the
+same scratch tree with the same cleartext manifest. This branch's harness ran against it:
+```
+KEM FAIL — expected "…aws-lc reason=android + …"; found: info link-status pq=kem backend=noble reason=not-ios
+FAILED runScriptCommand Error: pair-confirm failed: 500 {"ok":false,"error":"the phone never claimed the pairing code …"}
+GATE FAIL — 0 passed, 1 failed (of 1; 127 s)
+```
+Green on the branch: the `GATE PASS` above.
+
+**MEDIUM 3: one refusal forced on e2e.** The branch built with `expo-module.config.json` set back to `["apple"]` (so
+the module is absent: the same selector row as iOS `module-absent`). Result: `pair-confirm failed … never claimed`, and
+the phone shows "Update the app — this build can't sign in to tentacle (post-quantum)". So the refusal reaches the user,
+and nothing is dialled. `GATE FAIL` (expected).
+
+**A14 (Release APKs, same tree; the module APK has the scratch cleartext flag, +24 B against the plain one):**
+`lib/arm64-v8a/libtentaclepq.so` 1,809,160 B, `lib/x86_64/libtentaclepq.so` 1,954,904 B (both stored);
+APK 115,832,790 B with the module against 112,041,117 B without it, so **+3,791,673 B (+3.62 MiB)**.
+
+**iOS path of the changed harness:** `scripts/e2e-gate.sh <sim> --only 01-shell` gave
+`KEM OK — … backend=cryptokit reason=ios26` · `GATE PASS — 1 passed, 0 failed (of 1; 54 s)`.
+
+The scratch manifest on the host was restored afterwards (0 `usesCleartextTraffic`).
+
+**Still NOT DONE (next round, in this order):**
+1. The owner's cleartext answer. If yes: `app.json` `expo-build-properties.android.usesCleartextTraffic`, then a full
+   `bun run test:android` on the host. `G0-AND PASS` is the merge gate (not yet run as one command; every step of it
+   ran separately above).
+2. Files 6 (noble removal): first the fixed-KEM fixture generated by noble, then the repo-wide guard red→green. Then
+   the changelog's noble clause.
+3. `bun run test:swift` and the full gate.
+
 ## Review
 
 **Verdict: REQUEST-CHANGES.** The code on the branch is sound. The task is not done: the plan's merge gate (G0-AND) has not run.

@@ -27,10 +27,20 @@ import { $, type BunFile, type Subprocess } from "bun";
 import { createApnsClient } from "../../relay/src/apns-client.ts";
 import type { ApnsJwtSource } from "../../relay/src/apns.ts";
 import { PTRACE } from "../src/perf-trace.ts";
+import {
+  adbDevices,
+  androidLogText,
+  defaultApkPath,
+  forceStop,
+  pickSerial,
+  prepareAndroid,
+  relaunch,
+} from "./android-device.ts";
 import { desktopOps, setDesktopHelper } from "./desktop-fixture.ts";
 import { type ProbeListener, escapeFixture, startProbeListener } from "./escape-probes.ts";
 import {
   type AttemptStatus,
+  type DeviceChoice,
   type FlowMeta,
   type FlowResult,
   deviceChoice,
@@ -43,6 +53,7 @@ import {
 } from "./gate.ts";
 import { startHooks } from "./hooks.ts";
 import {
+  ANDROID_PQ_FLOW,
   KEM_FLOW,
   type KemReport,
   checkKemBackend,
@@ -106,6 +117,8 @@ export function parseArgs(argv: readonly string[]): {
   readonly noAppCache?: true;
   readonly prebuilt?: true;
   readonly preflightOnly?: true;
+  readonly platform?: "android";
+  readonly apk?: string;
 } {
   // `--shard-of <parentRunDir>`: this process is ONE shard of a parallel run
   // (docs/feat/e2e-parallel-gate.md D5). It never builds (`--app` is required,
@@ -129,6 +142,32 @@ export function parseArgs(argv: readonly string[]): {
       throw new Error("--app needs a value (a simulator .app path)");
     }
     app = value;
+  }
+  // `--platform android [--apk <path>]` (docs/feat/pq-native-android.md A13): the
+  // SAME setup, with the Android device layer (`android-device.ts`) and its flow.
+  const platformAt = argv.indexOf("--platform");
+  let platform: "android" | undefined;
+  if (platformAt !== -1) {
+    const value = argv[platformAt + 1];
+    if (value !== "android" && value !== "ios") {
+      throw new Error("--platform needs a value (ios or android)");
+    }
+    platform = value === "android" ? "android" : undefined;
+  }
+  const apkAt = argv.indexOf("--apk");
+  let apk: string | undefined;
+  if (apkAt !== -1) {
+    const value = argv[apkAt + 1];
+    if (value === undefined || value.startsWith("--")) {
+      throw new Error("--apk needs a value (a Release .apk path)");
+    }
+    apk = value;
+  }
+  if (apk !== undefined && platform === undefined) {
+    throw new Error("--apk needs --platform android");
+  }
+  if (platform === "android" && (argv.includes("--ios") || argv.includes("--shard-of"))) {
+    throw new Error("--platform android takes no --ios / --shard-of (one emulator)");
   }
   // `--flow-timeout <s>`: one attempt of one flow is killed after this long.
   const timeoutAt = argv.indexOf("--flow-timeout");
@@ -172,6 +211,8 @@ export function parseArgs(argv: readonly string[]): {
     // (docs/feat/e2e-remote-host.md: the remote host's preflight).
     ...(argv.includes("--prebuilt") ? { prebuilt: true as const } : {}),
     ...(argv.includes("--preflight-only") ? { preflightOnly: true as const } : {}),
+    ...(platform === undefined ? {} : { platform }),
+    ...(apk === undefined ? {} : { apk }),
   };
   if (withFlows.prebuilt && app === undefined && !withFlows.preflightOnly) {
     throw new Error("--prebuilt needs --app (there is no build on this path)");
@@ -472,7 +513,8 @@ async function preflightOnly(
 async function main(): Promise<number> {
   const args = parseArgs(process.argv.slice(2));
   // Checked before any build, so a typo fails in a second, not after one.
-  const runFlows = selectedFlows(args.flows);
+  const android = args.platform === "android";
+  const runFlows = android ? androidFlows(args.flows) : selectedFlows(args.flows);
   // The gate's tags (docs/feat/mobile-e2e-gate.md), read from each flow's own
   // header; a tag without its reason is refused before anything runs.
   const metas = flowMetas(runFlows);
@@ -481,16 +523,47 @@ async function main(): Promise<number> {
     console.error(metaErrors.join("\n"));
     return 2;
   }
-  const udids = parseUdids(args.udid ?? process.env.E2E_SIM_UDID ?? "");
+  // Android: `--udid` is an optional adb serial (`pickSerial` picks the only one).
+  const udids = android
+    ? args.udid === undefined
+      ? []
+      : [args.udid]
+    : parseUdids(args.udid ?? process.env.E2E_SIM_UDID ?? "");
   const udid = udids.length === 1 ? udids[0] : undefined;
   if (args.preflightOnly === true) {
     return preflightOnly(udids, args.only, args.prebuilt === true);
+  }
+  // docs/feat/pq-native-android.md A13: ONE emulator, the Release APK, its own
+  // flow — and no iOS step (no simulator, no CocoaPods, no Swift suite).
+  let androidSerial = "";
+  const apk = args.apk ?? defaultApkPath(REPO);
+  if (android) {
+    const picked = pickSerial(await adbDevices(), udid);
+    if ("error" in picked) {
+      console.error(picked.error);
+      return 2;
+    }
+    androidSerial = picked.serial;
+    const problems = [
+      ...(existsSync(apk)
+        ? []
+        : [
+            `e2e:mobile: no Release APK at ${apk} (cd apps/mobile/android && ./gradlew assembleRelease)`,
+          ]),
+      ...((await versionOf("maestro", "--version", maestroEnv())) === undefined
+        ? ["e2e:mobile: maestro is missing (curl -Ls https://get.maestro.mobile.dev | bash)"]
+        : []),
+    ];
+    if (problems.length > 0) {
+      console.error(problems.join("\n"));
+      return 2;
+    }
   }
   // A second Mac's simulators (docs/feat/e2e-remote-host.md). A bad setting is
   // a prerequisite failure, never a silent local-only run.
   let remote: RemoteConfig | undefined;
   try {
-    remote = parseRemote(process.argv.slice(2), process.env, homedir());
+    remote = android ? undefined : parseRemote(process.argv.slice(2), process.env, homedir());
   } catch (error) {
     console.error(`e2e:mobile: ${error instanceof Error ? error.message : String(error)}`);
     return 2;
@@ -514,21 +587,25 @@ async function main(): Promise<number> {
       ...(args.app === undefined ? {} : { app: args.app }),
     });
   }
-  const devicesJson = await simctlDevices();
+  const devicesJson = android ? "" : await simctlDevices();
   // A UDID names ONE simulator, so it names the major too: the gate runs that
   // simulator only (the other required runtime need not be installed), and
   // never falls back to another device — a run must not drive one it was not
   // given (parallel agents each own one). `--ios N --udid X` is checked the same
   // way: X must BE an iOS N device (docs/feat/mobile-e2e-gate.md, review F2).
-  const choice = deviceChoice(devicesJson, udid, args.only);
+  const choice: DeviceChoice = android
+    ? { kind: "majors", only: undefined }
+    : deviceChoice(devicesJson, udid, args.only);
   if (choice.kind === "unknown") {
     console.error(choice.message);
     return 2;
   }
   const only: IosMajor | undefined = choice.kind === "device" ? choice.major : choice.only;
-  const missing = await missingPrerequisites(only === undefined ? [] : [only], {
-    prebuilt: args.prebuilt === true,
-  });
+  const missing = android
+    ? []
+    : await missingPrerequisites(only === undefined ? [] : [only], {
+        prebuilt: args.prebuilt === true,
+      });
   if (missing.length > 0) {
     console.error(missingText(missing));
     return 2;
@@ -541,7 +618,7 @@ async function main(): Promise<number> {
   // parallel run's CHILDREN skip it: the parent already ran it once. It also
   // builds aws-lc for the phone first (`scripts/awslc-ios.ts`, a no-op when the
   // stamp matches): the pod refuses to install without it (docs/feat/pq-ios-awslc.md).
-  const swiftCode = args.shardOf === undefined ? await runSwiftTests() : 0;
+  const swiftCode = args.shardOf === undefined && !android ? await runSwiftTests() : 0;
   if (swiftCode !== 0) {
     console.error("e2e:mobile: `bun run test:swift` failed (aws-lc build, PushCore/PqCore suites)");
     return 2;
@@ -1094,12 +1171,66 @@ async function main(): Promise<number> {
     await hooks.ready;
 
     // Every flow, on each simulator this run covers.
-    const majors: readonly IosMajor[] = only === undefined ? REQUIRED_IOS_MAJORS : [only];
+    const majors: readonly IosMajor[] = android
+      ? []
+      : only === undefined
+        ? REQUIRED_IOS_MAJORS
+        : [only];
     const flows = `${REPO}/apps/mobile/e2e/flows`;
     const flowTimeoutMs =
       (args.flowTimeoutS ?? Number(process.env.E2E_FLOW_TIMEOUT_S ?? DEFAULT_FLOW_TIMEOUT_S)) *
       1000;
     const allResults: FlowResult[] = [];
+    // The Android device layer (`android-device.ts`): the same flows runner, one
+    // attempt, then the app's own log held to aws-lc for KEM AND signer.
+    if (android) {
+      const prepared = await prepareAndroid({
+        serial: androidSerial,
+        apk,
+        ports: [daemonPort, relay.port],
+      });
+      if (prepared !== undefined) {
+        console.error(`e2e:mobile: ${prepared}`);
+        return 2;
+      }
+      currentDevice.udid = androidSerial;
+      console.log(`\n=== Android (${androidSerial}) ===`);
+    }
+    for (const flow of android ? runFlows : []) {
+      await pairing.stop();
+      await forceStop(androidSerial);
+      const outDir = join(runDir, "android", flow);
+      await mkdir(outDir, { recursive: true });
+      const started = Date.now();
+      let outcome: AttemptStatus;
+      try {
+        outcome = await spawnFlow(
+          `${flows}/${flow}.yaml`,
+          androidSerial,
+          outDir,
+          runDir,
+          seeded,
+          hooks.address,
+          () => composeSessionOf(endpoint),
+          flowTimeoutMs,
+        );
+        outcome = kemOutcome(outcome, await androidKemCheck(androidSerial, outDir));
+      } catch (error) {
+        const text = error instanceof Error ? error.message : String(error);
+        await writeFile(join(outDir, "setup-error.txt"), `${text}\n`);
+        outcome = "fail";
+      }
+      const line = `${outcome === "pass" ? "✓" : "✗"} ${flow} (Android) ${outcome}`;
+      (outcome === "pass" ? console.log : console.error)(line);
+      allResults.push({
+        name: flow,
+        status: finalStatus([outcome]),
+        seconds: (Date.now() - started) / 1000,
+        attempts: 1,
+        tags: (metas.get(flow) ?? parseFlowMeta(flow, "")).tags,
+        outDir,
+      });
+    }
     for (const major of majors) {
       // `--udid` / `E2E_SIM_UDID` pins the simulator (parallel agents each own one).
       const device = udid ?? firstDevice(devicesJson, major);
@@ -1272,6 +1403,33 @@ async function main(): Promise<number> {
     // Flow 11b's leg proxy is one too.
     phoneProxy?.stop();
   }
+}
+
+/** `--platform android` runs its own flow only (it is not in the iOS `FLOWS`). */
+export function androidFlows(flag: string | undefined): readonly string[] {
+  if (flag !== undefined && flag.trim() !== ANDROID_PQ_FLOW) {
+    throw new Error(`--platform android runs only ${ANDROID_PQ_FLOW} (got --only ${flag})`);
+  }
+  return [ANDROID_PQ_FLOW];
+}
+
+/**
+ * Android's backend check after its flow: relaunch once (as `kemCheck` does),
+ * then POLL the log until both selection lines landed or `KEM_WAIT_MS` passes,
+ * and hold every line to aws-lc (`kem-backend.ts`), kept as `kem.txt`.
+ */
+async function androidKemCheck(serial: string, outDir: string): Promise<KemReport> {
+  await relaunch(serial);
+  const deadline = Date.now() + KEM_WAIT_MS;
+  let report = checkKemBackend(await androidLogText(serial), "android");
+  while (!report.ok && Date.now() < deadline) {
+    await Bun.sleep(250);
+    report = checkKemBackend(await androidLogText(serial), "android");
+  }
+  const text = kemReportText(report);
+  await writeFile(join(outDir, "kem.txt"), `${text}\n`);
+  (report.ok ? console.log : console.error)(`  ${text}`);
+  return report;
 }
 
 /**
