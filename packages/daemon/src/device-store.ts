@@ -41,6 +41,14 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import {
+  type SecretDeps,
+  defaultSecretDeps,
+  readSecretFile,
+  reportSecretNotice,
+  sealForWrite,
+  verifyWritten,
+} from "@tentacle/exec";
+import {
   MAX_PAIRING_ADDRESSES,
   decodeBase64Url,
   encodeBase64Url,
@@ -270,14 +278,32 @@ function tightenModes(configDir: string): void {
 }
 
 /** Write `bytes` at `path` through a sibling temp file, then `rename` over it (atomic replace). */
-function writeAtomic(path: string, content: string): void {
+function writeAtomic(path: string, content: string, secrets?: SecretDeps): void {
   const tmp = `${path}.${process.pid}.${Date.now().toString(36)}.tmp`;
   try {
-    writeFileSync(tmp, content, { mode: 0o600 });
+    writeSecretTmp(tmp, path, content, secrets);
     renameSync(tmp, path);
   } catch (error) {
     rmSync(tmp, { force: true });
     throw error;
+  }
+}
+
+/**
+ * Write `content` to the temp file `tmp`. With `secrets` (the identity files)
+ * the bytes are a DPAPI envelope on Windows, read back before the caller moves
+ * them into place (docs/feat/windows-secrets.md D3); without, they are as is.
+ */
+function writeSecretTmp(tmp: string, path: string, content: string, secrets?: SecretDeps): void {
+  if (secrets === undefined) {
+    writeFileSync(tmp, content, { mode: 0o600 });
+    return;
+  }
+  const write = sealForWrite(path, content, secrets);
+  reportSecretNotice(write.notice);
+  writeFileSync(tmp, write.content, { mode: 0o600 });
+  if (!verifyWritten(tmp, content, write, secrets)) {
+    throw new Error("the identity file did not read back identical");
   }
 }
 
@@ -288,18 +314,31 @@ type JsonRead =
   | { readonly kind: "value"; readonly value: unknown };
 
 /** Read + parse a JSON file. Absent is NOT an error; unreadable or malformed is. */
-function readJson(path: string): JsonRead {
+function readJson(path: string, secrets?: SecretDeps): JsonRead {
   let text: string;
-  try {
-    text = readFileSync(path, "utf8");
-  } catch (error) {
-    if ((error as { code?: unknown }).code === "ENOENT") {
+  if (secrets !== undefined) {
+    // A sealed file DPAPI cannot open is `unreadable`: refused, never replaced.
+    const read = readSecretFile(path, secrets);
+    if (read.kind === "missing") {
       return { kind: "absent" };
     }
-    return {
-      kind: "unreadable",
-      failure: failure(path, `unreadable: ${(error as Error).message}`),
-    };
+    if (read.kind === "unreadable") {
+      return { kind: "unreadable", failure: failure(path, `unreadable: ${read.why}`) };
+    }
+    reportSecretNotice(read.notice);
+    text = read.text;
+  } else {
+    try {
+      text = readFileSync(path, "utf8");
+    } catch (error) {
+      if ((error as { code?: unknown }).code === "ENOENT") {
+        return { kind: "absent" };
+      }
+      return {
+        kind: "unreadable",
+        failure: failure(path, `unreadable: ${(error as Error).message}`),
+      };
+    }
   }
   try {
     return { kind: "value", value: JSON.parse(text) as unknown };
@@ -317,9 +356,12 @@ function readJson(path: string): JsonRead {
  * caller decides whether to create one: a daemon must not invent a key behind a
  * `pair` that is waiting with a different one in its QR).
  */
-export function readIdentity(configDir: string): IdentityResult {
+export function readIdentity(
+  configDir: string,
+  secrets: SecretDeps = defaultSecretDeps(),
+): IdentityResult {
   const path = join(deviceDir(configDir), IDENTITY_FILENAME);
-  const read = readJson(path);
+  const read = readJson(path, secrets);
   if (read.kind === "unreadable") {
     return read.failure;
   }
@@ -349,7 +391,7 @@ export function readIdentity(configDir: string): IdentityResult {
   if (!isStamp(value.createdAt)) {
     return failure(path, "createdAt is not a timestamp");
   }
-  const pq = readPqSeed(configDir);
+  const pq = readPqSeed(configDir, secrets);
   if (!pq.ok) {
     return pq;
   }
@@ -373,9 +415,10 @@ export function readIdentity(configDir: string): IdentityResult {
  */
 function readPqSeed(
   configDir: string,
+  secrets: SecretDeps,
 ): { readonly ok: true; readonly seed: Uint8Array } | DeviceStoreFailure {
   const path = join(deviceDir(configDir), PQ_IDENTITY_FILENAME);
-  const read = readJson(path);
+  const read = readJson(path, secrets);
   if (read.kind === "unreadable") {
     return read.failure;
   }
@@ -416,11 +459,17 @@ function pqSeedRecord(random: Random, createdAt: number): string {
  * success — the winner's file is the truth; the caller reads it back.
  */
 let createCounter = 0;
-function createExclusive(dir: string, path: string, content: string, stamp: number): void {
+function createExclusive(
+  dir: string,
+  path: string,
+  content: string,
+  stamp: number,
+  secrets?: SecretDeps,
+): void {
   createCounter += 1;
   const tmp = join(dir, `.create.${process.pid}.${stamp.toString(36)}.${createCounter}.tmp`);
   try {
-    writeFileSync(tmp, content, { mode: 0o600 });
+    writeSecretTmp(tmp, path, content, secrets);
     linkSync(tmp, path);
   } catch (error) {
     if ((error as { code?: unknown }).code !== "EEXIST") {
@@ -436,6 +485,8 @@ export interface IdentityOptions {
   readonly name: string;
   readonly now?: number;
   readonly random?: Random;
+  /** DPAPI seam (docs/feat/windows-secrets.md); default: this host's. */
+  readonly secrets?: SecretDeps;
 }
 
 /**
@@ -444,7 +495,8 @@ export interface IdentityOptions {
  * place and the loser reads the winner's (`EEXIST`), never overwriting it.
  */
 export function loadOrCreateIdentity(configDir: string, options: IdentityOptions): IdentityResult {
-  const existing = readIdentity(configDir);
+  const secrets = options.secrets ?? defaultSecretDeps();
+  const existing = readIdentity(configDir, secrets);
   if (existing.ok) {
     // A store written by a looser umask stays 0600 (the design's "files 0600"):
     // the key is a private key, and the mode is the only thing protecting it.
@@ -472,7 +524,7 @@ export function loadOrCreateIdentity(configDir: string, options: IdentityOptions
   // X25519 key and the computer id stay as they are.
   const pqPath = join(dir, PQ_IDENTITY_FILENAME);
   try {
-    if (readJson(path).kind === "absent") {
+    if (readJson(path, secrets).kind === "absent") {
       const keypair = generateStaticKeypair(random);
       const record = {
         v: DEVICE_STORE_VERSION,
@@ -481,48 +533,75 @@ export function loadOrCreateIdentity(configDir: string, options: IdentityOptions
         name: options.name,
         createdAt,
       };
-      createExclusive(dir, path, JSON.stringify(record), createdAt);
+      createExclusive(dir, path, JSON.stringify(record), createdAt, secrets);
     }
   } catch (error) {
     return failure(path, (error as Error).message);
   }
   try {
-    if (readJson(pqPath).kind === "absent") {
-      createExclusive(dir, pqPath, pqSeedRecord(random, createdAt), createdAt);
+    if (readJson(pqPath, secrets).kind === "absent") {
+      createExclusive(dir, pqPath, pqSeedRecord(random, createdAt), createdAt, secrets);
     }
   } catch (error) {
     return failure(pqPath, (error as Error).message);
   }
   // A store written by an older, looser build (or by a umask quirk): tighten it.
   tightenModes(configDir);
-  return readIdentity(configDir);
+  return readIdentity(configDir, secrets);
 }
 
 /** Replace `identity.json` (only `devices reset`: a new key means every phone must pair again). */
 export function replaceIdentity(configDir: string, options: IdentityOptions): IdentityResult {
   const dir = deviceDir(configDir);
   const path = join(dir, IDENTITY_FILENAME);
+  const secrets = options.secrets ?? defaultSecretDeps();
   try {
     ensureDir(dir);
     const random = options.random ?? systemRandom;
     const createdAt = options.now ?? Date.now();
     const keypair = generateStaticKeypair(random);
-    writeAtomic(
-      path,
-      JSON.stringify({
-        v: DEVICE_STORE_VERSION,
-        publicKey: encodeBase64Url(keypair.publicKey),
-        privateKey: encodeBase64Url(keypair.privateKey),
-        name: options.name,
-        createdAt,
-      }),
-    );
+    const identityRecord = JSON.stringify({
+      v: DEVICE_STORE_VERSION,
+      publicKey: encodeBase64Url(keypair.publicKey),
+      privateKey: encodeBase64Url(keypair.privateKey),
+      name: options.name,
+      createdAt,
+    });
+    const pqRecord = pqSeedRecord(random, createdAt);
+    const pqSeed =
+      decodeBase64Url((JSON.parse(pqRecord) as { seed: string }).seed) ?? new Uint8Array(0);
     // BOTH halves of the identity are replaced (O3): a reset ML-DSA key too.
-    writeAtomic(join(dir, PQ_IDENTITY_FILENAME), pqSeedRecord(random, createdAt));
+    const writeBoth = (): void => {
+      writeAtomic(path, identityRecord, secrets);
+      writeAtomic(join(dir, PQ_IDENTITY_FILENAME), pqRecord, secrets);
+    };
+    // A first plain read on win32 migrates the OLD file and renames it over ours
+    // (windows-secrets D4 step 4): the replace is verified by reading it back, once
+    // more if it lost, and reported when it still did not hold (D3).
+    const holds = (): IdentityResult => {
+      const read = readIdentity(configDir, secrets);
+      return read.ok &&
+        !(
+          sameBytes(read.identity.publicKey, keypair.publicKey) &&
+          sameBytes(read.identity.pqSeed, pqSeed)
+        )
+        ? failure(path, "the new identity was overwritten by a concurrent migration — run it again")
+        : read;
+    };
+    writeBoth();
+    const first = holds();
+    if (first.ok) {
+      return first;
+    }
+    writeBoth();
+    return holds();
   } catch (error) {
     return failure(path, (error as Error).message);
   }
-  return readIdentity(configDir);
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((byte, i) => byte === b[i]);
 }
 
 // ---------------------------------------------------------------------------

@@ -71,6 +71,7 @@ import {
   sweepIntervalFor,
   writeDaemonRecord,
 } from "@tentacle/daemon";
+import { setSecretNoticeSink } from "@tentacle/exec";
 import type { ModelPurpose, SessionSettings, SessionSettingsReport } from "@tentacle/protocol";
 import { relayAddress } from "@tentacle/protocol";
 import type { BrowserToolset } from "@tentacle/tools";
@@ -666,6 +667,10 @@ export async function startDaemon(
   config: TentacleConfig,
   options: ServeOptions,
 ): Promise<ServeHandle> {
+  // A secret store that falls back to a plain file (DPAPI down) says so through
+  // the daemon's notice path (docs/feat/windows-secrets.md D5); before the first
+  // store is touched, cleared in `stop`.
+  setSecretNoticeSink(options.onNotice);
   // The daemon-only state: the store lock (one daemon per project), the
   // tombstones and the relay identity (docs/feat/remote-access-u0b.md D1).
   const dir = daemonStoreDir(config);
@@ -816,6 +821,7 @@ export async function startDaemon(
         await sessionHost.stopShares();
         await persister?.stop();
         devices?.stop();
+        setSecretNoticeSink(undefined);
         lock.release();
       },
       devices,
@@ -1330,6 +1336,9 @@ function listen(
   // give a secret turns the relay OFF with a notice and leaves the file alone
   // (AGENTS §7 on-disk rule) — the daemon itself keeps serving.
   const relayLinkUrl = relaySecret?.ok === true ? relay?.url : undefined;
+  if (relaySecret?.ok === true && relaySecret.notice !== undefined) {
+    options.onNotice?.(relaySecret.notice);
+  }
   if (relaySecret !== undefined && !relaySecret.ok) {
     options.onNotice?.(
       relay !== undefined

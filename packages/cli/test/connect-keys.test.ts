@@ -5,6 +5,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { type Dpapi, DpapiError, type SecretDeps } from "@tentacle/exec";
 import { encodeBase64Url } from "@tentacle/protocol";
 import { expectPosixMode } from "../../../scripts/test/support/posix-only.ts";
 import {
@@ -132,10 +133,78 @@ describe("keychain key store (D2)", () => {
   });
 });
 
+const xorDpapi: Dpapi = {
+  protect: (b) => b.map((x) => x ^ 0x5a),
+  unprotect: (b) => b.map((x) => x ^ 0x5a),
+};
+const downDpapi: Dpapi = {
+  protect: () => {
+    throw new DpapiError("protect", 5);
+  },
+  unprotect: () => {
+    throw new DpapiError("unprotect", 13);
+  },
+};
+const PLAIN_HOST: SecretDeps = { platform: "linux", dpapi: xorDpapi };
+const WIN_HOST: SecretDeps = { platform: "win32", dpapi: xorDpapi };
+const keyPath = (configDir: string): string => join(configDir, "connect", "keys", `${ID}.key`);
+
+describe("file key store on win32 (docs/feat/windows-secrets.md)", () => {
+  test("put writes a DPAPI envelope, never the key; get reads it back", async () => {
+    const configDir = tempDir();
+    const stores = defaultKeyStores(configDir, "win32", spawnRun, WIN_HOST);
+    expect(Object.keys(stores)).toEqual(["file"]);
+    await stores.file.put(ID, KEY);
+    const onDisk = readFileSync(keyPath(configDir), "utf8");
+    expect(onDisk.startsWith("tentacle-dpapi:1:")).toBe(true);
+    expect(onDisk).not.toContain(SECRET);
+    expect(await stores.file.get(ID)).toEqual(KEY);
+  });
+
+  test("a legacy plain key file is sealed on get and the record's key still loads", async () => {
+    const configDir = tempDir();
+    await fileKeyStore(configDir, PLAIN_HOST).put(ID, KEY);
+    expect(readFileSync(keyPath(configDir), "utf8").trim()).toBe(SECRET);
+    const store = fileKeyStore(configDir, WIN_HOST);
+    expect(await store.get(ID)).toEqual(KEY);
+    const onDisk = readFileSync(keyPath(configDir), "utf8");
+    expect(onDisk).not.toContain(SECRET);
+    expect(await store.get(ID)).toEqual(KEY);
+  });
+
+  test("DPAPI failing at put: plain file + exactly one notice line", async () => {
+    const configDir = tempDir();
+    const lines: string[] = [];
+    const store = fileKeyStore(configDir, { platform: "win32", dpapi: downDpapi });
+    const kind = await storeKey({ file: store }, ID, KEY, (l) => lines.push(l));
+    expect(kind).toBe("file");
+    expect(readFileSync(keyPath(configDir), "utf8").trim()).toBe(SECRET);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("DPAPI unavailable");
+  });
+
+  test("a sealed key DPAPI cannot open reads as no key and the file is untouched", async () => {
+    const configDir = tempDir();
+    await fileKeyStore(configDir, WIN_HOST).put(ID, KEY);
+    const before = readFileSync(keyPath(configDir), "utf8");
+    const store = fileKeyStore(configDir, { platform: "win32", dpapi: downDpapi });
+    expect(await store.get(ID)).toBeUndefined();
+    expect(readFileSync(keyPath(configDir), "utf8")).toBe(before);
+  });
+
+  test("a sealed key copied to macOS/Linux reads as no key, not overwritten", async () => {
+    const configDir = tempDir();
+    await fileKeyStore(configDir, WIN_HOST).put(ID, KEY);
+    const before = readFileSync(keyPath(configDir), "utf8");
+    expect(await fileKeyStore(configDir, PLAIN_HOST).get(ID)).toBeUndefined();
+    expect(readFileSync(keyPath(configDir), "utf8")).toBe(before);
+  });
+});
+
 describe("file key store", () => {
   test("writes 0600 in a 0700 dir and reads back", async () => {
     const configDir = tempDir();
-    const store = fileKeyStore(configDir);
+    const store = fileKeyStore(configDir, PLAIN_HOST);
     await store.put(ID, KEY);
     const path = join(configDir, "connect", "keys", `${ID}.key`);
     expectPosixMode(statSync(path).mode, 0o600);
@@ -149,7 +218,7 @@ describe("file key store", () => {
 
   test("a missing or damaged file reads as no key", async () => {
     const configDir = tempDir();
-    const store = fileKeyStore(configDir);
+    const store = fileKeyStore(configDir, PLAIN_HOST);
     expect(await store.get(ID)).toBeUndefined();
     await store.put(ID, KEY);
     writeFileSync(join(configDir, "connect", "keys", `${ID}.key`), "short");
@@ -157,7 +226,7 @@ describe("file key store", () => {
   });
 
   test("an id that is not hex never names a path", async () => {
-    await expect(fileKeyStore(tempDir()).put("../../x", KEY)).rejects.toThrow(/id/);
+    await expect(fileKeyStore(tempDir(), PLAIN_HOST).put("../../x", KEY)).rejects.toThrow(/id/);
   });
 });
 

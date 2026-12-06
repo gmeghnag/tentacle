@@ -9,16 +9,16 @@
  * deleted: an older build still reads it.
  */
 import { createHash } from "node:crypto";
-import {
-  chmodSync,
-  existsSync,
-  linkSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import {
+  type SecretDeps,
+  defaultSecretDeps,
+  readSecretFile,
+  reportSecretNotice,
+  sealForWrite,
+  verifyWritten,
+} from "@tentacle/exec";
 import {
   APPS_KEY_BYTES,
   APPS_PQ_CONTEXT,
@@ -66,20 +66,25 @@ function tightenModes(configDir: string): void {
 }
 
 /** The key as it is on disk; never creates one. */
-export async function readAppsKey(configDir: string): Promise<AppsKeyResult> {
+export async function readAppsKey(
+  configDir: string,
+  secrets: SecretDeps = defaultSecretDeps(),
+): Promise<AppsKeyResult> {
   const path = keyPath(configDir);
-  let text: string;
-  try {
-    text = readFileSync(path, "utf8");
-  } catch (error) {
-    if ((error as { code?: unknown }).code === "ENOENT") {
-      const reason = existsSync(v1Path(configDir))
-        ? "the publisher key predates post-quantum signing; apps published with it cannot be renewed — publish again"
-        : `there is no publisher key at ${path}`;
-      return { ok: false, missing: true, reason };
-    }
-    return unusable(path, (error as Error).message);
+  // On Windows the file is a DPAPI envelope (docs/feat/windows-secrets.md); a
+  // legacy plain one is sealed here. One that cannot be opened is refused, never replaced.
+  const read = readSecretFile(path, secrets);
+  if (read.kind === "missing") {
+    const reason = existsSync(v1Path(configDir))
+      ? "the publisher key predates post-quantum signing; apps published with it cannot be renewed — publish again"
+      : `there is no publisher key at ${path}`;
+    return { ok: false, missing: true, reason };
   }
+  if (read.kind === "unreadable") {
+    return unusable(path, read.why);
+  }
+  reportSecretNotice(read.notice);
+  const text = read.text;
   try {
     const record = JSON.parse(text) as Record<string, unknown> | null;
     if (record?.v !== 2) {
@@ -143,8 +148,11 @@ export async function readAppsKey(configDir: string): Promise<AppsKeyResult> {
  * writes a temp file, `link` puts the first in place and the loser reads the
  * winner's (`EEXIST`), never overwriting it.
  */
-export async function loadOrCreateAppsKey(configDir: string): Promise<AppsKeyResult> {
-  const existing = await readAppsKey(configDir);
+export async function loadOrCreateAppsKey(
+  configDir: string,
+  secrets: SecretDeps = defaultSecretDeps(),
+): Promise<AppsKeyResult> {
+  const existing = await readAppsKey(configDir, secrets);
   if (existing.ok || existing.missing !== true) {
     return existing;
   }
@@ -167,7 +175,13 @@ export async function loadOrCreateAppsKey(configDir: string): Promise<AppsKeyRes
   );
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-    writeFileSync(tmp, JSON.stringify(record), { mode: 0o600 });
+    const text = JSON.stringify(record);
+    const write = sealForWrite(path, text, secrets);
+    reportSecretNotice(write.notice);
+    writeFileSync(tmp, write.content, { mode: 0o600 });
+    if (!verifyWritten(tmp, text, write, secrets)) {
+      return { ok: false, reason: `cannot create ${path}: it did not read back identical` };
+    }
     linkSync(tmp, path);
   } catch (error) {
     if ((error as { code?: unknown }).code !== "EEXIST") {
@@ -177,5 +191,5 @@ export async function loadOrCreateAppsKey(configDir: string): Promise<AppsKeyRes
   } finally {
     rmSync(tmp, { force: true });
   }
-  return readAppsKey(configDir);
+  return readAppsKey(configDir, secrets);
 }

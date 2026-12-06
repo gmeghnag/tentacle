@@ -188,6 +188,7 @@ import {
   placeText,
 } from "./kept.ts";
 import { launchPlan, resolveDaemonSession } from "./launch-flags.ts";
+import { hasLiteralApiKey } from "./literal-api-key.ts";
 import { type LocalRuntime, startWorkerRuntime, workerStartFailureText } from "./local-runtime.ts";
 import { LOG_TAIL_DEFAULT, parseOnly } from "./log-events.ts";
 import { logsCommand } from "./logs-cmd.ts";
@@ -221,6 +222,7 @@ import {
 } from "./run-state.ts";
 import { localAutoAccept, styleInfo } from "./run-ui.ts";
 import { RunUsage } from "./run-usage.ts";
+import { secretsFacts, secretsRow } from "./secrets-status.ts";
 import { sweepAsides } from "./self-replace.ts";
 import { type ServeA2AOptions, describeA2A, parseA2AAsks } from "./serve-a2a.ts";
 import {
@@ -1471,6 +1473,16 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         { name: "desktop", run: async () => desktopRow((await desktopFacts(desktopDeps)).facts) },
         { name: "voice", run: async () => voiceRow((await voiceFacts(voiceDeps)).facts) },
         { name: "browser", run: async () => browserRow(await browserFacts(browserEnv)) },
+        {
+          name: "secrets",
+          run: async () =>
+            secretsRow(
+              secretsFacts(config.configDir, {
+                profile: homedir(),
+                literalApiKey: hasLiteralApiKey(config.configPath),
+              }),
+            ),
+        },
       ],
       { out },
     );

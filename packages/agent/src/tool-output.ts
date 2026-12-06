@@ -26,6 +26,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { isRootPath, isStrictlyInside, isWithinDir } from "@tentacle/core";
+import { judgePathPrivate } from "@tentacle/exec";
 import { projectKey } from "./session-store.ts";
 
 /** What an `Agent` needs to spill a result. Resolves to the saved path, or `null`. */
@@ -73,6 +74,10 @@ export interface ResolveRootOptions {
   readonly home?: string;
   readonly uid?: number;
   readonly tmp?: string;
+  /** Test seam: the platform whose private-dir rule applies (default: this host's). */
+  readonly platform?: NodeJS.Platform;
+  /** Test seam: the win32 ACL verdict for a dir (default: the real DACL check). */
+  readonly isPrivateOnWindows?: (dir: string) => boolean;
 }
 
 function probe(dir: string): boolean {
@@ -87,8 +92,16 @@ function probe(dir: string): boolean {
   }
 }
 
-/** `tmp/tentacle-<uid>`: a real dir (no symlink), ours, mode 0700 — else unusable. */
-function privateTmpParent(dir: string, uid: number | undefined): boolean {
+/**
+ * `tmp/tentacle-<uid>`: a real dir (no symlink), ours, mode 0700 — else unusable.
+ * On win32 the mode bits mean nothing: the dir is private iff its DACL grants no
+ * broad group access and it lies in the profile (docs/feat/windows-secrets.md D6).
+ */
+function privateTmpParent(
+  dir: string,
+  uid: number | undefined,
+  windows?: (dir: string) => boolean,
+): boolean {
   try {
     try {
       mkdirSync(dir, { mode: 0o700 });
@@ -104,6 +117,9 @@ function privateTmpParent(dir: string, uid: number | undefined): boolean {
     if (uid !== undefined && st.uid !== uid) {
       return false;
     }
+    if (windows !== undefined) {
+      return windows(dir);
+    }
     if ((st.mode & 0o777) !== 0o700) {
       return false;
     }
@@ -118,9 +134,14 @@ function privateTmpParent(dir: string, uid: number | undefined): boolean {
  * private real dir of ours.
  */
 export function resolveToolOutputTmpRoot(options: ResolveRootOptions = {}): string | null {
-  const uid = options.uid ?? process.getuid?.();
+  const onWindows = (options.platform ?? process.platform) === "win32";
+  const uid = options.uid ?? (onWindows ? undefined : process.getuid?.());
   const parent = join(options.tmp ?? tmpdir(), `tentacle-${uid ?? 0}`);
-  if (privateTmpParent(parent, uid)) {
+  const windows = onWindows
+    ? (options.isPrivateOnWindows ??
+      ((d: string) => judgePathPrivate(d, options.home ?? homedir()).private))
+    : undefined;
+  if (privateTmpParent(parent, uid, windows)) {
     const second = join(parent, "tool-output");
     if (probe(second)) {
       return second;
