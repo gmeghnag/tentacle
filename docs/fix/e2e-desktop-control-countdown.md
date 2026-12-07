@@ -104,4 +104,13 @@ Implementation): not bisected, and the fix does not depend on it.
 
 ## Review
 
-(empty — filled by the reviewer)
+**Verdict: APPROVE.** No HIGH/MEDIUM findings.
+
+- Green here: `scripts/e2e-gate.sh <sim> --only 51-desktop-control` → `GATE PASS — 1 passed, 0 failed (140 s)`, run 1796683128939, 1 try.
+- Red: not re-run on main by this reviewer (one iOS build at a time). The Context cites the red run 1796677782505 (two failures at the `1[0-9]:[0-5][0-9] left` assertion). Mutation (revert to `_shot`) is therefore only evidenced by that run.
+- `bun run lint` clean, `bun run typecheck` clean. No code or protocol touched; no §7 invariant applies.
+- Privacy: no host name, user name or key path in the diff or doc.
+- Attacks: (1) `_shot-live` ends in light like `_shot`, so no appearance leak into later steps. Held. (2) The `desktop-banner` wait gates on state the caller already asserted. Held. (3) Neighbouring flows don't use `_shot-live`, and `_shot.yaml` is untouched. Held.
+- Executor behaved within scope; the smallest diff.
+
+*— claude-opus-5-5, 2026-12-07*
