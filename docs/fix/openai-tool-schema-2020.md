@@ -160,4 +160,32 @@ Drift: none. The optional real-registry (`fs_read`) test was not written. Full g
 
 ## Review
 
-*— <model-id>, <YYYY-MM-DD>*
+*— claude-opus-5-5, 2026-12-07*
+
+**Verdict: APPROVE.** No HIGH/MEDIUM findings. The reviewer is from a different
+model family than the executor (deepseek) and ran in a fresh context.
+
+- **Gate:** `bun test packages/providers`: 300 pass, 0 fail. `bun run lint`: clean.
+  `bun run typecheck`: clean. `bun run test`: 25240 pass, 24 skip, 0 fail. The
+  first full run had 1 fail outside `providers` that did not come back in two
+  re-runs. The diff touches only `providers`.
+- **Premises:** `toWireTool` is the only builder of OpenAI wire tools and only
+  `buildPayload` calls it (`openai-provider.ts:736`). Both the stream path and
+  the token-count path go through `buildPayload` (`:402`, `:455`): TRUE.
+  `toDraft2020` copies each node (`json-schema-2020.ts:51`): TRUE. No other
+  `type: "function"` tool builder exists in `packages/*/src`: TRUE.
+- **Mutation:** with `parameters: tool.parameters` in `toWireTool`, 4 of the 6
+  new tests fail (exclusiveMinimum, nullable, tuple, nested). The 2 tests that
+  guard against regressions still pass, as the plan says they should. The
+  mutation was reverted and the tree is clean.
+- **Attacks tried:**
+  1. Another wire path that skips the normalisation: none found.
+  2. Mutation of the shared tool definition: the function copies on write, and
+     a test pins it.
+  3. A property *named* `nullable` or `items` under `properties`: it is handled
+     as a map key, not as a keyword.
+  4. §7 "model stays on the laptop": the proxy forwards the schema unchanged and
+     the laptop's provider normalises it, so nothing changes.
+  5. Privacy scan of the diff: clean.
+- **Executor:** followed the plan file by file and added one extra test for a
+  nested schema. It skipped the optional `fs_read` registry test.
