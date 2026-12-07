@@ -486,3 +486,16 @@ All three mutations were reverted; `git status` is clean.
 
 **LOW (not blocking).** A re-anchor puts the level jump itself into the successive differences. In `rev/hrv2.ts`, a flat 800 ms series that steps to 1000 ms reports RMSSD 32 ms where the true value is 0. The size is one jump over N beats, and the answer already says «indicative».
 
+
+### Round post-sync (2026-12-07)
+
+**Verdict: PASS**
+
+Scope: only the conflict resolutions of merge `1b10ecd9` (`git show --remerge-diff`).
+
+- `packages/config/src/providers.ts`: both hunks (`LoweredProvider`, `lowerProviders`) keep both sides verbatim. That is `sensorsWarning` (this branch, conditional spread) and `limits: limitsOf(provider)` (model-providers-s2). Nothing was dropped and no line was rewritten.
+- `packages/protocol/schema/protocol.json` (generated): the merge's delta against main (`cf681aab`) is byte-identical to this branch's delta against the merge-base (`75806b38`), 19 added lines. So main's additions (e.g. `ModelSelection`) are kept, and so is this branch's.
+- No test file conflicted, so neither side lost a test or an assertion.
+- `bun test packages/config/test packages/protocol/test`: 1373 pass, 0 fail (124 files). That includes `json-schema.test.ts` (no drift).
+
+— claude-opus-5-5, 2026-12-07
