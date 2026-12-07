@@ -452,3 +452,26 @@ Every HIGH/MEDIUM of Review round 1, each red before green and mutation-checked.
 **Mobile e2e: not run.** The phone diff is one `pushNotice` case, and no flow can reach it yet: no phone sends `sensor/push` before S5.
 
 **Executor.** The diff is clean and small, and the plan was followed closely. But the last commit is titled «script gate failures», and the full gate is still red.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-07* (same reviewer context as round 1; fix commit `7737bb17`, `git diff HEAD~1`)
+
+**Verdict: PASS.** **Gate:** `bun run lint` clean; `bun run typecheck` clean; `bun run test` gives **25508 pass · 24 skip · 0 fail**, the same skip count as round 1, with no worker crash.
+
+| R1 finding | Fix | Verified |
+|---|---|---|
+| 1 HIGH, gate red | config docs row; `Privacy:` capitalised (TUI and phone); `SENSOR_*_TOOL_NAME` exports | the 4 fails are gone (full suite above) |
+| 2 MEDIUM, by-name override | `sensorsNoticeFor` falls back to `TentacleConfig.namedProvider`; `providerOf` matches by name | Re-ran the real `loadConfig` probe `rev/by-name.ts`: `home`+`true` → `home`, `anthropic`+`false` → `undefined`, alias → `undefined`. Mutation (drop `?? namedProvider`): T9 by-name test red. |
+| 3 MEDIUM, HRV first-beat anchor | a pending beat re-anchors when two beats agree on a new level; a lone first beat is the artefact | `rev/hrv.ts`: ectopic first beat → RMSSD 19 ms, 60 beats. Mutation (drop the first-beat pop): «premature FIRST beat» red. |
+| 4 MEDIUM, `serve` call site untested | new `packages/cli/test/sensors-serve-wiring.test.ts` (real `startDaemon` + `session/tools`) | Mutation (drop `sensors` at `serve.ts:1014`): the new test is red. |
+
+All three mutations were reverted; `git status` is clean.
+
+**Regressions tried:**
+- `providerOf` checks aliases first, so an alias that matches a provider name still resolves to the alias's provider.
+- The new test binds the daemon on `port: 0` and never rebinds it (§9 holds).
+- Bigeminy (600/1400 alternating): 50 % artefacts and 20 beats kept, which is honest.
+
+**LOW (not blocking).** A re-anchor puts the level jump itself into the successive differences. In `rev/hrv2.ts`, a flat 800 ms series that steps to 1000 ms reports RMSSD 32 ms where the true value is 0. The size is one jump over N beats, and the answer already says «indicative».
+
