@@ -317,4 +317,49 @@ with only the 5 opt-in skips).
 
 ## Execution
 
+*— claude-sonnet-5-5, 2026-12-07*
+
+**Load-bearing check re-run:** probe output identical to the table above (all nine
+shapes surface as top-level `unrecognized_keys`); repro on the base reproduced
+both refusals. After the change the repro prints `loaded` for `beta.futureToggle`
+and `desktop.liveVidoe: unknown key — did you mean liveVideo?` for the typo.
+
+**As built:** `config-keys.ts` (`objectKeysAt`, `typoOf`), new `unknown-keys.ts`
+(`parseConfigTolerant`, `ignoredKeysOf`, `ignoredKeyNotices`,
+`SECURITY_CONFIG_SECTIONS`, exported from `index.ts`), `load.ts`
+(`readAndValidateConfigFile` returns `{config, ignored}`; `TentacleConfig.ignoredConfigKeys`),
+`config-edit.ts` (`validateFileConfig(value, alreadyIgnored?)`), `migrate.ts`,
+cli `config-notices.ts` / `config-run.ts` (`config list` `[notice]` lines) /
+`explain.ts` (hint), `schema.ts` header, changelog fragment (`.changed.md`).
+
+**Drift (all small, from the code):**
+- D2a typo rule: `rm`/`tm` is distance 1, so "else ≤ 1" contradicted the plan's own
+  example. As built: shorter key ≥ 5 chars ⇒ ≤ 2; 3–4 ⇒ ≤ 1; shorter ⇒ case-only.
+- D7: the before-document's ignored paths are computed INSIDE `planConfigEdit` /
+  `planConfigEdits` (they hold the parsed before-value), not passed from
+  `config-run.ts`; `config-run.ts` is unchanged for edits.
+- `planMigration` calls `validateFileConfig(value, [])`: a file with an ignored key
+  is not migrated (keeps `migrate.test.ts` "broken file is refused" true).
+- The strip copy is a prototype-preserving deep clone, not `structuredClone`: the
+  JSONC parser assigns `"__proto__"` and `schema.ts` refuses it by name; a JSON
+  round-trip / `structuredClone` erased that (`models-load.test.ts` went red).
+- The `cwd` hint now lives in the issue message (`unknown-keys.ts`), no longer
+  appended by the loader.
+- Failed tolerant parses also carry `ignored`, so an edit that fixes one error in a
+  file that already has newer keys is not refused.
+
+**Tests:** new `packages/config/test/unknown-keys.test.ts` (17); additions in
+`cli/test/config-run.test.ts`, `explain.test.ts`, `config-migrate.test.ts`;
+`skills-builtin.test.ts` asserts the suggestion. Narrow runs: 718 pass, 0 fail
+(`cli` config-run/explain/config-migrate + all `packages/config/test`).
+
+**Mutations (new file, 17 tests):** `typoOf` always `undefined` ⇒ 3 red (typo
+suggestion ×2, `typoOf` boundaries); classifier never strips (`judge` always keeps)
+⇒ 7 red (load of a newer key, subtree, security, array path, mixed-error, both D7
+tests) — equivalent to the base behaviour. Both reverted. Red-on-base evidence
+for the load property is the repro's «Both refused».
+
+**Not run (gate's job):** whole-repo typecheck, full suite, whole-repo lint (biome
+on `packages` + `changelog.d` is clean).
+
 ## Review

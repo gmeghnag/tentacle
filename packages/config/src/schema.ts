@@ -3,7 +3,10 @@
  *
  * The schema is `.strict()` everywhere so that a typo'd key (e.g. `modle`)
  * is a loud validation error rather than a silently-ignored setting — the
- * behaviour an enterprise config system should have.
+ * behaviour an enterprise config system should have. The loader reads that
+ * strictness as typo detection: an unknown key that is NOT a typo of a sibling
+ * is ignored and reported (`unknown-keys.ts`), so a file written for a newer
+ * build still starts.
  */
 import { configPathForms, isHomeOrAbsoluteConfigPath } from "@tentacle/core";
 import { z } from "zod";

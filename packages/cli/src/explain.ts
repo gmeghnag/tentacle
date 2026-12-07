@@ -420,6 +420,10 @@ export function renderExplainJson(result: ExplainResult): string {
   return `${JSON.stringify(result, null, 2)}\n`;
 }
 
+/** An unknown key with no close match may be one a newer tentacle added. */
+const NEWER_KEY_HINT =
+  "not known to this version — a config file that has it is ignored at start (tentacle config list shows which)";
+
 /**
  * The error line `main` prints on STDERR, suggestions (or the caller's
  * `promptHint`) included.
@@ -437,7 +441,9 @@ export function explainErrorText(
     opts.hint !== undefined
       ? `\n${opts.hint}`
       : result.suggestions.length === 0
-        ? "\nrun `tentacle explain` for the top-level keys"
+        ? `\nrun \`tentacle explain\` for the top-level keys${
+            result.error.startsWith("unknown config key") ? `\n${NEWER_KEY_HINT}` : ""
+          }`
         : `\ndid you mean ${result.suggestions.join(", ")}?`;
   return `[error] ${result.error}${hint}\n`;
 }
