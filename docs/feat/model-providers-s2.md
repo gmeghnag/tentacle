@@ -441,8 +441,9 @@ unreachable` (`packages/providers/src/list-models.ts:16-38,141`, 2 s / 1 MiB / 5
 ids / 256 chars / `redirect:"manual"`, Ollama `/api/ps` pick) matches the plan's
 cite; `mainProvider`/`mainProviderModels`/`namedProvider`/`mainProviderAnswer`
 still at `config/src/load.ts:317,319,325,329`; `LoweredProvider.hasKey` still at
-`config/src/providers.ts:84` (not `:96` as the plan says — the field moved by
-generated lines only, same interface).
+`config/src/providers.ts:96`, and it is OPTIONAL (`hasKey?: boolean`; `:84` is
+`AliasKey.hasKey: boolean`, unrelated). Round 1's "correction" to `:84` was wrong;
+corrected in fix round 2 — the plan's cite was right.
 
 Merge feasibility, measured (`git merge-tree <base> main abe4ca65`, no working-tree
 change): **no conflict markers** — `s3b` merges into current `main` cleanly
@@ -501,3 +502,45 @@ is doc-only again ("Fix round 1" note); no code, so no mutation is possible.
 
 Gate: `bun run lint` clean (3255 files), `bun run typecheck` clean. Privacy scan
 of the new lines: clean.
+
+### Fix round 2
+
+*— rits/deepseek-ai/DeepSeek-V4.1-Flash-1017 (harness alias `deepseek`), 2026-12-07*
+
+**No code: P0 is still unmet; the one actionable finding was LOW and is fixed.**
+Re-verified at HEAD `b81129f9`, `main` `ac9f15c2` (main moved since round 1):
+
+```
+$ git merge-base --is-ancestor feat/model-providers-s3b HEAD && echo MERGED || echo NOTmerged
+NOTmerged
+$ git merge-base --is-ancestor feat/model-providers-s3b main && echo merged || echo NOTmerged
+NOTmerged
+$ ls packages/providers/src/list-models.ts
+No such file or directory
+$ git merge-tree <base> main abe4ca65 | grep -c '^<<<<<<<'
+0            # still merges into the CURRENT main with no conflict markers
+```
+
+**LOW (round 2, #2) — wrong cite correction: FIXED (doc-only).** Re-matched
+against `feat/model-providers-s3b` `abe4ca65`: `AliasKey.hasKey: boolean` at
+`config/src/providers.ts:84` (interface `:82`), `LoweredProvider` at `:88` with
+`readonly hasKey?: boolean` at `:96` — so the plan's `l.96` was right, and the
+field is optional. The false sentence in the "Fix round 1" note is corrected
+above. Red-before-green for a doc fix = the wrong text on disk (shown by
+`git show HEAD:docs/feat/model-providers-s2.md` before this edit) vs the corrected
+text now; no mutation applies, and no code or test changed, so there is nothing to
+make fail/pass and no test to run. Mitigation for the optional field, for the
+executor that resumes: treat `hasKey === false` as "no key", `undefined` as
+"unknown, do not claim one" (the plan's own wording, l.87-89, already says this).
+
+Not started: any partial slice. Every file in *Files* either extends S3b's
+`list-models.ts` / config `providerKeys` or consumes them (step 1's
+`session/models` shape carries the per-id facts parsed from S3b's parsers), so a slice now would be a second, conflicting
+half-plan — and the plan forbids a second `list-models.ts` (S3-A).
+
+**Decision needed (orchestrator):** drop the measure above into the merge step —
+`s3b` (`abe4ca65`) merges into `main` (`ac9f15c2`) with no conflict markers —
+then `bun run protocol:bump` + full `bun run check`, merge `main` into this
+branch, re-dispatch Execution. No test, mutation or gate was run here: nothing
+executable changed. Privacy scan of the new lines: clean (no IP, host, user or
+key path).
