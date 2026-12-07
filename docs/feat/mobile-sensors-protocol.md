@@ -268,3 +268,18 @@ affected files serially and in parallel: 95/101 pass, 0 fail; `biome check` on
 the five changed files: clean. No production code touched.
 
 ## Review
+
+*— claude-opus-5-5, 2026-12-07* (fresh context; the SAME model that wrote the plan, so shared blind spots on the plan can survive; a different model from the executor, deepseek)
+
+**Verdict: REQUEST-CHANGES**
+
+1. **MEDIUM: a split `dt` batch gets the wrong sample times.** `packages/core/src/sensors/outbox.ts:100-103,109`: `chunkOf` sets a later chunk's `t0 = input.t0 + dt[start]` but keeps the ORIGINAL offsets (`dt.slice(start, …)`), so `sampleTimes` adds `dt[start]` twice. Repro (`.tentacle/tmp/mobile-sensors-protocol/r.ts`): RR append, 12 290 samples, `dt[i] = 10·i`, `t0 = 1 000 000` → chunk 2 `t0 = 1122880`, first sample time `1245760`, expected `1122880` (+122.9 s shift). `validateBatch` says `ok`, so the corrupt times would go out without any error. Fix: rebase the slice (`d - dt[start]`), and add an outbox test for a `dt` split (there is no `dt` case in `outbox.test.ts` today).
+2. **MEDIUM: an empty append clears the gap marker, so the gap is lost without a trace (F3).** `outbox.ts:155,173`: `needsGap` deletes `pendingGap[key]` even when `split` returns `[]` (empty `v`), so no batch carries `gapBefore`. Repro: expire → `pendingGap {hr:true}` → `append(v: [])` → `append(v: [61])` → `pendingGap {}`, `gapBefore undefined`. Fix: clear the flag only when `added.length > 0`, plus a test.
+
+Not a finding (plan drift, note it in Execution): F-poison says "all values out of bounds → `ok:false`", but `validateBatch` returns `ok:true, dropped:n`. That matches "counted, never fixed", but the plan and the code should agree.
+
+**Gate (touched files):** 273 pass / 0 fail across 12 files; `bun run lint` clean; `bun run typecheck` clean. Full `bun run test` not re-run by this reviewer.
+**Mutations (all reverted, `git status` clean):** removing the F-reinstall raise turns `outbox.test.ts` red; the stub's code changed to `NotInitialized` turns both `sensor-stub.test.ts` tests red.
+**Premises checked:** P2 (fixtures and drift gate are green with regenerated `protocol.json`), O2 (the stub sits before `default`), P3 (all objects use strip, none `.strict()`): TRUE.
+**Attacks tried:** splitting `dt` (found 1); a gap followed by an empty append (found 2); byte overflow of a split chunk from the `seq`/`gapBefore` placeholder (needs values of about 40 chars or more each, not realistic: no finding); non-device principal on the stub (gets `MethodNotFound`, no new path accepts data: holds); privacy scan of the diff (no IP, user name, host or key path).
+**Executor:** stayed within the plan's scope apart from the justified gate repair in CLI tests; the core helpers lack coverage for the `dt` path.
