@@ -24,6 +24,10 @@ export interface MainModel {
   readonly model: string;
   readonly contextWindow: number;
   readonly maxTokens?: number;
+  /** `model.temperature`, inherited like `maxTokens` when the entry sets none. */
+  readonly temperature?: number;
+  readonly topP?: number;
+  readonly reasoningEffort?: "off" | "low" | "medium" | "high";
   /** `model.maxImageBytes`, inherited like `maxTokens` when the entry sets none. */
   readonly maxImageBytes?: number;
   /** `model.images`, inherited like `maxTokens` when the entry sets none. */
@@ -41,6 +45,10 @@ export interface ResolvedModel {
   readonly modelInherited?: true;
   readonly contextWindow: number;
   readonly maxTokens?: number;
+  /** Sampling values: this entry's own, or the main model's in the old shape. */
+  readonly temperature?: number;
+  readonly topP?: number;
+  readonly reasoningEffort?: "off" | "low" | "medium" | "high";
   /** `model.maxImageBytes`: raw bytes one image may have on this model's wire. */
   readonly maxImageBytes?: number;
   /** `model.images` (or `input`): whether this model takes images (`imageLimits` reads it). */
@@ -84,6 +92,11 @@ export function resolveModelEntry(
 ): ResolvedModel {
   const ownsConnection = CONNECTION_KEYS.some((key) => entry[key] !== undefined);
   const maxTokens = inheritLimits ? (entry.maxTokens ?? main.maxTokens) : entry.maxTokens;
+  const temperature = inheritLimits ? (entry.temperature ?? main.temperature) : entry.temperature;
+  const topP = inheritLimits ? (entry.topP ?? main.topP) : entry.topP;
+  const reasoningEffort = inheritLimits
+    ? (entry.reasoningEffort ?? main.reasoningEffort)
+    : entry.reasoningEffort;
   const maxImageBytes = inheritLimits
     ? (entry.maxImageBytes ?? main.maxImageBytes)
     : entry.maxImageBytes;
@@ -97,6 +110,9 @@ export function resolveModelEntry(
     ...(entry.model === undefined ? { modelInherited: true as const } : {}),
     contextWindow: entry.contextWindow ?? main.contextWindow,
     ...(maxTokens !== undefined ? { maxTokens } : {}),
+    ...(temperature !== undefined ? { temperature } : {}),
+    ...(topP !== undefined ? { topP } : {}),
+    ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
     ...(maxImageBytes !== undefined ? { maxImageBytes } : {}),
     ...(images !== undefined ? { images } : {}),
     ...(entry.description !== undefined ? { description: entry.description } : {}),

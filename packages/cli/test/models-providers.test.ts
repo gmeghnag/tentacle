@@ -340,3 +340,47 @@ describe("subagentModelResolver", () => {
     expect(switchedResolve(type({ name: "explore" }), undefined)?.modelId).toBe("small");
   });
 });
+
+describe("S5a sampling defaults reach the factory", () => {
+  test("forEntry passes the entry's temperature/topP/reasoningEffort", () => {
+    const f = spyFactory();
+    const withSampling = {
+      ...config,
+      models: {
+        ...config.models,
+        same: entry({
+          model: "small",
+          apiKey: MAIN_KEY,
+          contextWindow: 32000,
+          temperature: 0.2,
+          topP: 0.9,
+          reasoningEffort: "low",
+        }),
+      },
+    };
+    createModelProviders(withSampling, f.create).forEntry("same");
+    const made = strip(f.made[0] ?? {});
+    expect(made.temperature).toBe(0.2);
+    expect(made.topP).toBe(0.9);
+    expect(made.reasoningEffort).toBe("low");
+  });
+
+  test("forId passes the main model's values, and an unset one stays absent", () => {
+    const f = spyFactory();
+    createModelProviders(
+      { ...config, temperature: 0.3, topP: 0.8, reasoningEffort: "high" },
+      f.create,
+    ).forId("gpt-x");
+    const made = strip(f.made[0] ?? {});
+    expect(made.temperature).toBe(0.3);
+    expect(made.topP).toBe(0.8);
+    expect(made.reasoningEffort).toBe("high");
+
+    const bare = spyFactory();
+    createModelProviders(config, bare.create).forId("gpt-y");
+    const plain = strip(bare.made[0] ?? {});
+    expect("temperature" in plain).toBe(false);
+    expect("topP" in plain).toBe(false);
+    expect("reasoningEffort" in plain).toBe(false);
+  });
+});

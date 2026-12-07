@@ -94,6 +94,9 @@ export function createModelProviders(
     | "baseURL"
     | "apiKey"
     | "maxTokens"
+    | "temperature"
+    | "topP"
+    | "reasoningEffort"
     | "maxImageBytes"
     | "images"
     | "configDir"
@@ -164,6 +167,9 @@ export function createModelProviders(
         model: entry.model,
         ...(entry.apiKey ? { apiKey: entry.apiKey } : {}),
         ...(entry.maxTokens !== undefined ? { maxTokens: entry.maxTokens } : {}),
+        ...(entry.temperature !== undefined ? { temperature: entry.temperature } : {}),
+        ...(entry.topP !== undefined ? { topP: entry.topP } : {}),
+        ...(entry.reasoningEffort !== undefined ? { reasoningEffort: entry.reasoningEffort } : {}),
         ...(entry.maxImageBytes !== undefined ? { maxImageBytes: entry.maxImageBytes } : {}),
         ...(entry.images !== undefined ? { images: entry.images } : {}),
         onRetry,
@@ -182,6 +188,11 @@ export function createModelProviders(
         model: modelId,
         ...(config.apiKey ? { apiKey: config.apiKey } : {}),
         ...(config.maxTokens !== undefined ? { maxTokens: config.maxTokens } : {}),
+        ...(config.temperature !== undefined ? { temperature: config.temperature } : {}),
+        ...(config.topP !== undefined ? { topP: config.topP } : {}),
+        ...(config.reasoningEffort !== undefined
+          ? { reasoningEffort: config.reasoningEffort }
+          : {}),
         ...(config.maxImageBytes !== undefined ? { maxImageBytes: config.maxImageBytes } : {}),
         ...(config.images !== undefined ? { images: config.images } : {}),
         onRetry,
@@ -462,6 +473,9 @@ export function configuredModelProvider(
     | "model"
     | "apiKey"
     | "maxTokens"
+    | "temperature"
+    | "topP"
+    | "reasoningEffort"
     | "maxImageBytes"
     | "images"
     | "configDir"
@@ -481,6 +495,9 @@ export function configuredModelProvider(
     model,
     ...(config.apiKey ? { apiKey: config.apiKey } : {}),
     ...(config.maxTokens !== undefined ? { maxTokens: config.maxTokens } : {}),
+    ...(config.temperature !== undefined ? { temperature: config.temperature } : {}),
+    ...(config.topP !== undefined ? { topP: config.topP } : {}),
+    ...(config.reasoningEffort !== undefined ? { reasoningEffort: config.reasoningEffort } : {}),
     ...(config.maxImageBytes !== undefined ? { maxImageBytes: config.maxImageBytes } : {}),
     ...(config.images !== undefined ? { images: config.images } : {}),
     onRetry: (info) => logModelRetry(config.configDir, info),

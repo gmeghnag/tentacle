@@ -360,7 +360,78 @@ S5c
 
 ## Execution
 
-*(empty — S5a not started)*
+*— glm-5.3, 2026-12-07*
+
+**Slice: S5a only** (config keys + provider wire) on `feat/model-session-params`;
+S5b/S5c were not started.
+
+**Load-bearing check re-run (before any edit):** the `LiveModelSwitch` exists and
+is the single per-session seam — `createModelSwitch` at
+`packages/cli/src/model-provider.ts:211`, `stream` = the target's provider,
+`contextWindow: () => target.contextWindow` at `:253`, one switch per hosted
+session (`daemon/src/session-host.ts`). Assumption **holds** (line numbers
+shifted by earlier merges; the shape is unchanged). The Context Repro also holds
+on the base commit: `rg -c "temperature|topP|reasoningEffort"
+packages/config/src/schema.ts` → 0, `rg -c top_p packages/providers/src` → 0.
+
+**As built (dependency order):**
+
+1. `core/src/model.ts`: `ReasoningEffort` type; `ChatRequest.topP`,
+   `reasoningEffort` (the voice turn's `reasoning: "off"` still wins).
+2. `config/src/schema.ts`: the three optional keys on `ModelConfigSchema` and
+   `ProviderModelSchema` (`temperature` 0–2, `topP` 0–1, `reasoningEffort`
+   enum); `providers.ts` `lowerAlias` carries them from the model entry only.
+3. `config/src/{models.ts,resolve.ts,load.ts}`: they reach `ResolvedModel`
+   (`models.*` inherits the main value in the old shape, like `maxTokens`;
+   a new-shape alias inherits nothing) and `ResolvedConfig`/`TentacleConfig`.
+   **Drift from the plan's file list** (not named, but required: without them
+   the schema key never reaches `providers.forEntry`/`forId`).
+4. `config/src/key-docs.ts`: nine entries (main, old-shape entry, provider
+   model alias); `bun run docs:config` regenerated
+   `docs/guide/configuration.md` (T4 gate).
+5. `providers/src/select-provider.ts`: `CreateModelProviderOptions` gains the
+   three; both provider configs take them as DEFAULTS (`req.X ?? default`).
+6. `providers/src/openai-provider.ts`: `temperature`, `top_p`,
+   `reasoning_effort` (`off` = the existing two switches). A 400 with
+   `top_p`/`reasoning_effort` present costs ONE retry without them, latched only
+   when it succeeds (F9's rule); the voice-switch retry and the echo retry keep
+   their order.
+7. `providers/src/anthropic-provider.ts`: `temperature`, `top_p` and
+   `output_config: {effort}` (`off` = request no reasoning, i.e. nothing; today
+   the provider never requested thinking). A 400 costs one retry without
+   `top_p`/`output_config`, latched when it succeeds. `countTokens` strips the
+   generation-only fields (`top_p`, `output_config`) like it already stripped
+   `temperature`.
+8. `cli/src/model-provider.ts`: `forEntry`, `forId` and `configuredModelProvider`
+   pass the values into the factory.
+9. `changelog.d/model-session-params.added.md`.
+
+**Anthropic effort field — the plan's one unverified point.** The `claude-api`
+skill named in D2 is not available in this executor's environment; the field
+was taken as the CURRENT Messages API's `output_config.effort`
+(`low|medium|high`), and the 400-retry path is the backstop if that is wrong.
+Verify against the live API once with a real key; a wrong field name costs one
+retry per provider instance, never a failed turn.
+
+**Tests (red before green).** New: `packages/config/test/model-sampling.test.ts`
+(parse boundaries/refusals, alias carry, old-shape inheritance),
+`packages/providers/test/model-sampling.test.ts` (defaults, request wins,
+absent, `off`, 400 retries for both providers), plus two cases in
+`packages/cli/test/models-providers.test.ts` (factory gets the values).
+Mutations, each run and reverted (all showed the named test red):
+- drop `?? defaults.temperature` → 2 red (defaults, retry-keeps-temperature).
+- invent `?? 0.5` for `topP` → "unset sends nothing" red.
+- `if (false)` for the retry guard → both 400 tests red.
+- remove `lowerAlias`'s three spreads → "provider alias carries its values" red.
+- `payload.output_config = undefined` → both Anthropic effort tests red.
+- the resolved-carry step was itself red before it was fixed (`cfg.temperature`
+  was `undefined` because `load.ts` rebuilds `TentacleConfig` explicitly; the
+  final test was red on that assertion, then green).
+
+**Gate.** Not run here (the orchestrator runs `bun run check`). Ran narrow:
+`bun test packages/config/test` 691 pass / 0 fail; `bun test
+packages/providers/test` 329 pass / 0 fail; the four cli/model test files + core
+1697 pass / 0 fail; `biome check` on all 14 changed TS files clean.
 
 ## Review
 

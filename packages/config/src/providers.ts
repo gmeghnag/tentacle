@@ -433,6 +433,11 @@ function lowerAlias(provider: ProviderConfig, model: ProviderModelConfig): Model
     ...(limits.maxTokens !== undefined ? { maxTokens: limits.maxTokens } : {}),
     ...(limits.maxImageBytes !== undefined ? { maxImageBytes: limits.maxImageBytes } : {}),
     ...(limits.images !== undefined ? { images: limits.images } : {}),
+    // Sampling values are the MODEL's only (owner Q3): never inherited from the
+    // provider, exactly like its window and cap.
+    ...(model.temperature !== undefined ? { temperature: model.temperature } : {}),
+    ...(model.topP !== undefined ? { topP: model.topP } : {}),
+    ...(model.reasoningEffort !== undefined ? { reasoningEffort: model.reasoningEffort } : {}),
     ...(model.description !== undefined ? { description: model.description } : {}),
     ...(provider.apiKey !== undefined ? { apiKey: provider.apiKey } : {}),
     ...(provider.apiKeyCommand !== undefined ? { apiKeyCommand: provider.apiKeyCommand } : {}),

@@ -197,6 +197,12 @@ export interface ResolvedConfig {
   readonly schedules: SchedulesConfig;
   /** Max output tokens per response; unset → the provider's own default. */
   readonly maxTokens?: number;
+  /** `model.temperature`: sampling temperature, 0–2; unset sends nothing. */
+  readonly temperature?: number;
+  /** `model.topP`: nucleus sampling, 0–1; unset sends nothing. */
+  readonly topP?: number;
+  /** `model.reasoningEffort`: how hard a reasoning model thinks; unset sends nothing. */
+  readonly reasoningEffort?: "off" | "low" | "medium" | "high";
   /**
    * `model.maxImageBytes`: raw bytes one image may have on this model's wire
    * (docs/feat/attachments-core.md, review H1). Unset → the provider's default.
@@ -728,6 +734,11 @@ export function resolveConfig(ctx: ResolveContext): ResolvedConfig {
   // the fallback and it differs by provider (review H1). Read straight off the
   // file, so it needs no `sources` entry (and no env var to trace).
   const maxImageBytes = model.maxImageBytes;
+  // The sampling values are the model entry's own (model-providers S5a); no
+  // env form and no default — unset sends nothing.
+  const temperature = model.temperature;
+  const topP = model.topP;
+  const reasoningEffort = model.reasoningEffort;
   // File-only, like `maxImageBytes`: whether this model takes images at all.
   // The effective value (with the provider's default) is `imageLimits()`.
   const images =
@@ -976,6 +987,9 @@ export function resolveConfig(ctx: ResolveContext): ResolvedConfig {
     model: modelId.value,
     contextWindow: contextWindow.value,
     ...(maxTokens.value !== undefined ? { maxTokens: maxTokens.value } : {}),
+    ...(temperature !== undefined ? { temperature } : {}),
+    ...(topP !== undefined ? { topP } : {}),
+    ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
     ...(maxImageBytes !== undefined ? { maxImageBytes } : {}),
     ...(images !== undefined ? { images } : {}),
     ...(apiKey !== undefined ? { apiKey } : {}),
@@ -1046,6 +1060,9 @@ export function resolveConfig(ctx: ResolveContext): ResolvedConfig {
       promptMaxChars: schedulesPromptMaxChars.value,
     },
     ...(maxTokens.value !== undefined ? { maxTokens: maxTokens.value } : {}),
+    ...(temperature !== undefined ? { temperature } : {}),
+    ...(topP !== undefined ? { topP } : {}),
+    ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
     ...(maxImageBytes !== undefined ? { maxImageBytes } : {}),
     ...(images !== undefined ? { images } : {}),
     ...(imageDetail !== undefined ? { imageDetail } : {}),
