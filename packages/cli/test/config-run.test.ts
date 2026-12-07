@@ -711,3 +711,27 @@ describe("LOW-8: an lstat error other than ENOENT is reported as itself", () => 
     expect(out).toContain("set autoWake");
   });
 });
+
+describe("config list: keys this version ignores", () => {
+  test("a newer key is reported as a [notice] on stderr, the file untouched", async () => {
+    const original = '{\n  "beta": { "futureToggle": true },\n  "desktop": { "futureSec": 1 }\n}\n';
+    mkdirSync(configDir, { recursive: true });
+    writeFileSync(configPath, original);
+    const got = await run({ kind: "list", setOnly: false });
+    expect(got.code).toBe(0);
+    expect(got.err).toContain(
+      "[notice] ○ Ignored config keys this version does not know: beta.futureToggle",
+    );
+    expect(got.err).toContain("[notice] ⚠ Ignored SECURITY config keys");
+    expect(got.err).toContain("desktop.futureSec");
+    expect(readFileSync(configPath, "utf8")).toBe(original);
+  });
+
+  test("no unknown key, no notice", async () => {
+    mkdirSync(configDir, { recursive: true });
+    writeFileSync(configPath, '{\n  "maxIterations": 8\n}\n');
+    const got = await run({ kind: "list", setOnly: false });
+    expect(got.code).toBe(0);
+    expect(got.err).not.toContain("[notice]");
+  });
+});

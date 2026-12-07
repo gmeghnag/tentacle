@@ -79,6 +79,11 @@ export function applyTestEnvGuard(
   for (const key of Object.keys(env)) {
     if (key.startsWith("TENTACLE_") && !keep.has(key)) delete env[key];
   }
+  // A first start with no config file asks 127.0.0.1 for a model server: port 1
+  // never answers (AGENTS §9), so no test reaches a real server on this machine;
+  // and the model on a first run does not depend on the developer's own keys.
+  env.TENTACLE_HOME_PORTS = "1";
+  for (const key of ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]) delete env[key];
   env.KUBECONFIG = `${NONEXISTENT}/kubeconfig`;
   if (!liveDocker) {
     for (const key of DOCKER_CLIENT_ENV) delete env[key];

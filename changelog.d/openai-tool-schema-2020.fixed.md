@@ -1,0 +1,1 @@
+- **Tools work with grammar-constrained OpenAI-compatible servers.** Tool schemas are now sent in JSON Schema 2020-12 form on the OpenAI-compatible wire too, so servers that compile them into a grammar (such as Basalt or vLLM) no longer reject every turn with «exclusiveMinimum must be a number».

@@ -36,6 +36,7 @@ import type {
   PermissionResponse,
 } from "@tentacle/core";
 import {
+  DESKTOP_SESSION_ALLOW_NAME,
   DISMISSED,
   LEASE_DEFAULT_MINUTES,
   autoApproves,
@@ -372,7 +373,14 @@ export function sheetOptions(req: PermissionRequest): readonly SheetOption[] {
   // row's option (`permission-map.ts`), so a lock screen never lends a lease.
   if (req.kind === "desktop_action") {
     return [
-      { optionId: "allow_once", label: "Allow once", kind: "allow" },
+      {
+        optionId: "allow_once",
+        // Under auto-accept this first contact IS the app's session grant
+        // (amend. 1): the label says so, the id and the answer do not change
+        // (docs/fix/desktop-app-grant-repeat.md D2).
+        label: req.desktopSession === true ? DESKTOP_SESSION_ALLOW_NAME : "Allow once",
+        kind: "allow",
+      },
       ...(req.desktopLease === true
         ? ([{ optionId: "desktop_lease", label: "Allow 10 min", kind: "allow" }] as const)
         : []),

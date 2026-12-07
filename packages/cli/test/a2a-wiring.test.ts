@@ -34,7 +34,7 @@ beforeAll(async () => {
   process.env.TENTACLE_CONFIG_DIR = join(dir, "config"); // never the user's config
   // Skills off: these heads carry no catalog (the built-in skills would add one).
   const env = { ...process.env, TENTACLE_NO_SKILLS: "1" };
-  base = { ...(await loadConfig({ cwd: dir, env })), subagentsEnabled: true };
+  base = { ...(await loadConfig({ cwd: dir, env, model: "default" })), subagentsEnabled: true };
 });
 
 afterAll(async () => {

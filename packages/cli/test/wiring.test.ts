@@ -38,7 +38,7 @@ beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), "harness-wiring-"));
   for (const key of ["TENTACLE_CONFIG_DIR"]) saved[key] = process.env[key];
   process.env.TENTACLE_CONFIG_DIR = join(dir, "config"); // never the user's config
-  config = await loadConfig({ cwd: dir });
+  config = await loadConfig({ cwd: dir, model: "default" });
 });
 
 afterAll(async () => {
@@ -576,6 +576,35 @@ describe("hooks wiring (docs/feat/hooks-core.md)", () => {
     await new Promise((r) => setTimeout(r, 200));
     expect(notes).toEqual(["[hook turn_start] from hook"]);
     expect(await Bun.file(mr).exists()).toBe(false);
+  });
+
+  test("model_request hooks get the id the provider learnt, not the config's start id (S3-A A5)", async () => {
+    const seen = join(dir, "model-request-input.json");
+    const scripted = new ScriptedModel([[{ type: "text", delta: "ok" }, { type: "done" }]]);
+    const learnt: string | undefined = "llama3";
+    const model = Object.assign(scripted, { knownId: () => learnt });
+    const { agent } = buildAgent(
+      {
+        ...config,
+        model: "start-id",
+        hooks: [{ event: "model_request", command: `cat > '${seen}'` }],
+      },
+      { createProvider: () => model },
+    );
+    for await (const _event of agent.run("s", [{ role: "user", content: "go" }])) {
+      // drain
+    }
+    // `cat >` creates the file before it fills it: wait for the whole JSON.
+    let input: { model?: string } | undefined;
+    for (let i = 0; i < 200 && input === undefined; i++) {
+      try {
+        input = JSON.parse(await readFile(seen, "utf8"));
+      } catch {
+        await new Promise((r) => setTimeout(r, 50));
+      }
+    }
+    // Mutation: `modelId: config.model` → "start-id", never the learnt one.
+    expect(input?.model).toBe("llama3");
   });
 });
 

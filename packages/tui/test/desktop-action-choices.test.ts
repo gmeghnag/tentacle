@@ -117,6 +117,19 @@ describe("buildPermissionChoices for desktop_action", () => {
     expect(choices.some((c) => c.response.choice !== undefined)).toBe(false);
   });
 
+  // docs/fix/desktop-app-grant-repeat.md D2: when the approval IS the session's
+  // grant, the first option says so — the same narrow answer, a true label.
+  // Mutation: label every desktop ask so → the hard-ask and plain rows above
+  // are red.
+  test("a session-grant ask names the narrow answer «Allow for this session»", () => {
+    const req = { ...desktopAsk(true), desktopSession: true as const };
+    const choices = buildPermissionChoices(req);
+    expect(choices.map((c) => c.label)).toEqual(["Allow for this session", "Allow 10 min", "Deny"]);
+    // Display only: the answer and the offered option id stay the narrow one.
+    expect(choices[0]?.response).toEqual({ allowed: true, scope: "once" });
+    expect(buildPermissionChoices(desktopAsk(true))[0]?.label).toBe("Allow once");
+  });
+
   test("the reply row comes last, after Deny", () => {
     const choices = buildPermissionChoices(desktopAsk(true, true));
     expect(choices.map((c) => c.label)).toEqual([

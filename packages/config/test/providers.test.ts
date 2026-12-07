@@ -244,7 +244,7 @@ describe("the shape's rules name the exact keys", () => {
     ).toContain('"default" is a reserved name');
   });
 
-  test("an unknown alias names what exists; a provider as model names its aliases", () => {
+  test("an unknown alias names what exists; a provider as the main model is allowed", () => {
     expect(
       issues({
         providers: {
@@ -262,7 +262,7 @@ describe("the shape's rules name the exact keys", () => {
         },
         model: "home",
       }),
-    ).toContain('"home" is a provider: name one of its aliases (it defines none)');
+    ).toEqual([]);
   });
 
   test("titleModel and the sub-agent names are checked against the aliases", () => {
@@ -563,10 +563,13 @@ describe("how a model is chosen from the command line and the environment", () =
     expect(cfg.mainEntry).toBe("qwen");
   });
 
-  test("a provider name is an error; any other text is an id on the main server", async () => {
-    await expect(loadWith({}, { model: "home" })).rejects.toThrow(
-      '"home" is a provider: name one of its aliases (qwen)',
-    );
+  test("a provider name is the provider's own model; any other text is an id on the main server", async () => {
+    const named = await loadWith({}, { model: "home" });
+    expect([named.model, named.baseURL, named.mainProvider]).toEqual([
+      "",
+      "http://127.0.0.1:11434/v1",
+      "home",
+    ]);
     const cfg = await loadWith({ ANTHROPIC_API_KEY: "k" }, { model: "claude-x" });
     expect([cfg.model, cfg.baseURL]).toEqual(["claude-x", "https://api.anthropic.com/v1"]);
     expect(cfg.mainEntry).toBeUndefined();

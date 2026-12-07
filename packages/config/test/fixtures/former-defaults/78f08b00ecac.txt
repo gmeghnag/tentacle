@@ -1,0 +1,76 @@
+{
+  // tentacle configuration.
+  //
+  // Precedence (highest wins):  environment variables  >  the selected profile  >  this file  >  built-in defaults.
+  // Uncomment a setting to override the default shown in the comment.
+
+  "model": {
+    // Provider kind: "openai" (default, any /v1/chat/completions endpoint) or
+    // "anthropic" (native Messages API, /v1/messages).
+    // "provider": "openai",
+
+    // Base URL including the API version. Default depends on the provider:
+    // http://localhost:8080/v1 (openai) or https://api.anthropic.com/v1 (anthropic).
+    // "baseURL": "http://localhost:8080/v1",
+
+    // Model id sent to the endpoint.
+    // "model": "default",
+
+    // API key. Prefer "apiKeyCommand" below so the secret is NOT stored here in plaintext.
+    // "apiKey": "sk-...",
+
+    // Shell command whose stdout is the API key (trimmed). Runs at startup.
+    // "apiKeyCommand": "cat ~/.cache/llama-api-key",
+
+    // Context-window size (tokens) used for the TUI context-fill meter.
+    // "contextWindow": 128000,
+
+    // Max output tokens per model response. Unset: omitted for openai, 64000
+    // for anthropic (the API requires it). Lower it for a model with a smaller cap.
+    // "maxTokens": 64000
+  },
+
+  // System prompt file, relative to this directory (or an absolute path).
+  // "systemPromptFile": "PROMPT.md",
+
+  // Max model/tool iterations per turn.
+  // "maxIterations": 16, // -1 = unlimited
+
+  // Sub-agents: the `agent_task` tool that delegates work to an isolated child agent.
+  // "subagents": { "enabled": true, "maxIterations": 50 }, // maxIterations: -1 = unlimited
+
+  // Auto-wake: when a background job exits while idle, automatically start a
+  // turn so the agent reacts to it (reads output, continues). On by default;
+  // set false to require a manual prompt instead.
+  // "autoWake": true,
+
+  // MCP servers to connect to (keyed by name). Each is spawned over stdio and
+  // its tools become available to the agent as `mcp__<name>__<tool>`.
+  // "mcpServers": {
+  //   "filesystem": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "."] }
+  // },
+
+  // Tool-output handling.
+  //  - maxInlineOutputChars: a result longer than this is spilled to a file under
+  //    .tentacle/tool-output/ and the model is told to read it selectively (0 = off).
+  //  - redactSecrets: mask keys/tokens/credentials in tool output (on by default).
+  //  - summarizeLargeOutput: replace large output with an LLM summary instead of a
+  //    preview (full output still spilled to a file). Costs a model call; off by default.
+  //  - dedupOutput: collapse runs of identical consecutive lines (log spam). On by default.
+  //  - tabulateJson: render a JSON array-of-objects result as a compact table. Off by default.
+  // "tools": { "maxInlineOutputChars": 16000, "redactSecrets": true, "summarizeLargeOutput": false, "dedupOutput": true, "tabulateJson": false },
+
+  // Named profiles, applied with `tentacle --profile <name>` (or TENTACLE_PROFILE).
+  // A profile holds the same settings as this file and is merged over them:
+  //  - "model" merges per key, but provider/baseURL/apiKey/apiKeyCommand move as
+  //    one unit: set any of them and the others are NOT inherited (a key is never
+  //    sent to an endpoint it was not configured for);
+  //  - "subagents"/"tools" merge per key; other settings replace;
+  //  - "mcpServers" merge by name: a server is replaced whole, null removes it.
+  // "profiles": {
+  //   "anthropic": {
+  //     "model": { "provider": "anthropic", "model": "claude-opus-5-5", "apiKeyCommand": "cat ~/.cache/anthropic-key" },
+  //     "mcpServers": { "filesystem": null }
+  //   }
+  // }
+}

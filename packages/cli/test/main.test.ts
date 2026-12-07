@@ -680,10 +680,10 @@ describe("cli main: --engine", () => {
       expect(r.text).toContain("unknown option --keep");
     });
 
-    test("an old `keep:` config key is refused loudly, nothing started", async () => {
+    test("an old `keep:` config key is an unknown key: ignored (forward-compat), run proceeds", async () => {
       const r = await resumeHintFor(base, { keep: false });
-      expect(r.reached).toBe(false);
-      expect(r.text).toContain("keep");
+      expect(r.reached).toBe(true);
+      expect(r.deps?.labels).toEqual({ "tentacle.kept": "true" });
     });
 
     test("the hint repeats --insecure-docker-tcp so the re-attach is accepted", async () => {
@@ -1586,7 +1586,7 @@ describe("cli main: --engine", () => {
         wakeHanded?: unknown;
         tuiOptionKeys?: string[];
         confirmed?: boolean;
-        config?: { model?: string; baseURL?: string; cwd?: string };
+        config?: { model?: string; baseURL?: string; cwd?: string; contextWindow?: number };
         tuiModel?: string;
         resumeMessages?: unknown;
         resume?: { id: string; messages: unknown[] } | null;
@@ -1613,7 +1613,7 @@ describe("cli main: --engine", () => {
         residentUse: async () => null,
       };
       const fakeAttach = (async (
-        config: { model?: string; baseURL?: string; cwd?: string },
+        config: { model?: string; baseURL?: string; cwd?: string; contextWindow?: number },
         deps: {
           permissions: unknown;
           sessionId?: string;
@@ -1861,6 +1861,142 @@ describe("cli main: --engine", () => {
           ]);
         });
       } finally {
+        if (before === undefined) await rm(path, { force: true });
+        else await writeFile(path, before);
+        rmSync(keptIndexDir(config), { recursive: true, force: true });
+      }
+    });
+
+    test("S3-A A2: an attach from the run's own folder asks the provider's server again (the folder reload passes resolveModel)", async () => {
+      // Mutation: drop `resolveModel` from the `moveTo` reload → its model stays
+      // empty (`home (…) does not answer`, exit 1) instead of the server's id.
+      const server = Bun.serve({
+        port: 0,
+        fetch: () => Response.json({ data: [{ id: "served-id" }] }),
+      });
+      const config = join(dir, "config");
+      const path = join(config, "config.jsonc");
+      await mkdir(config, { recursive: true });
+      const before = (await Bun.file(path).exists()) ? await readFile(path, "utf8") : undefined;
+      await writeFile(
+        path,
+        JSON.stringify({
+          providers: { home: { baseURL: `http://127.0.0.1:${server.port}/v1` } },
+          model: "home",
+          profiles: { p: { model: "home" } },
+        }),
+      );
+      try {
+        setup(`${2 ** 30} 1`);
+        const folder = join(dir, "run-folder");
+        await mkdir(folder, { recursive: true });
+        ownerIn(folder);
+        const env = {
+          ...unreachable,
+          TENTACLE_MODEL: undefined,
+          TENTACLE_PROFILE: undefined,
+          TENTACLE_PROVIDER: undefined,
+          TENTACLE_MODEL_BASE_URL: undefined,
+        };
+        await withEnv(env, async () => {
+          // An explicit --profile: the run's recorded id does not replace the model.
+          const r = await attached(["attach", "box", "--profile", "p"]);
+          expect(r.text).not.toContain("does not answer");
+          expect(r.text).toBe("");
+          expect(r.code).toBe(0);
+          expect(r.seen.config?.cwd).toBe(folder);
+          expect(r.seen.config?.model).not.toBe("");
+        });
+      } finally {
+        server.stop(true);
+        if (before === undefined) await rm(path, { force: true });
+        else await writeFile(path, before);
+        rmSync(keptIndexDir(config), { recursive: true, force: true });
+      }
+    });
+
+    test("S3-A round 2: the profile reload of an attach asks the server again (the recorded id is an alias: its window)", async () => {
+      // Mutation: drop `resolveModel` from the `useRunModel` reload → the window
+      // is the default 128000, not the alias's 9000.
+      const server = Bun.serve({
+        port: 0,
+        fetch: () => Response.json({ data: [{ id: "served-id" }] }),
+      });
+      const config = join(dir, "config");
+      const path = join(config, "config.jsonc");
+      await mkdir(config, { recursive: true });
+      const before = (await Bun.file(path).exists()) ? await readFile(path, "utf8") : undefined;
+      await writeFile(
+        path,
+        JSON.stringify({
+          providers: {
+            home: {
+              baseURL: `http://127.0.0.1:${server.port}/v1`,
+              models: { small: { id: "served-id", contextWindow: 9000 } },
+            },
+          },
+          model: "home",
+          profiles: { p: { model: "home" } },
+        }),
+      );
+      try {
+        setup(`${2 ** 30} 1`);
+        recordKept(keptIndexDir(config), { ...entry, model: "small", profile: "p" });
+        const env = {
+          ...unreachable,
+          TENTACLE_MODEL: undefined,
+          TENTACLE_PROFILE: undefined,
+          TENTACLE_PROVIDER: undefined,
+          TENTACLE_MODEL_BASE_URL: undefined,
+        };
+        await withEnv(env, async () => {
+          const r = await attached(["attach", "box"]);
+          expect(r.text).toBe("");
+          expect(r.code).toBe(0);
+          expect(r.seen.config?.contextWindow).toBe(9000);
+        });
+      } finally {
+        server.stop(true);
+        if (before === undefined) await rm(path, { force: true });
+        else await writeFile(path, before);
+        rmSync(keptIndexDir(config), { recursive: true, force: true });
+      }
+    });
+
+    test("S3-A: an attach that still has no model id (its server is down) stops with one line, never an empty model", async () => {
+      // Mutation: `knowsModel` answers true at once → the TUI would start with
+      // `model: ""` (exit 0, no line).
+      const server = { port: 1, stop: (_force?: boolean): void => {} };
+      const config = join(dir, "config");
+      const path = join(config, "config.jsonc");
+      await mkdir(config, { recursive: true });
+      const before = (await Bun.file(path).exists()) ? await readFile(path, "utf8") : undefined;
+      await writeFile(
+        path,
+        JSON.stringify({
+          providers: { home: { baseURL: `http://127.0.0.1:${server.port}/v1` } },
+          model: "home",
+          profiles: { p: { model: "home" } },
+        }),
+      );
+      try {
+        const env = {
+          ...unreachable,
+          TENTACLE_MODEL: undefined,
+          TENTACLE_PROFILE: undefined,
+          TENTACLE_PROVIDER: undefined,
+          TENTACLE_MODEL_BASE_URL: undefined,
+        };
+        await withEnv(env, async () => {
+          setup(`${2 ** 30} 1`);
+          recordKept(keptIndexDir(config), { ...entry, profile: "p" });
+          const r = await attached(["attach", "box", "--profile", "p"]);
+          expect(r.code).toBe(1);
+          expect(r.text).toContain("does not answer");
+          expect(r.seen.config).toBeUndefined();
+        });
+      } finally {
+        server.stop(true);
         if (before === undefined) await rm(path, { force: true });
         else await writeFile(path, before);
         rmSync(keptIndexDir(config), { recursive: true, force: true });

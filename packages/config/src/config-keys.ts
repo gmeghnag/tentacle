@@ -357,6 +357,98 @@ function pathDistance(canonical: readonly string[], concrete: readonly string[])
   return cost;
 }
 
+/**
+ * The keys of the object at a concrete `path` of `FileConfigSchema` (a number
+ * segment indexes an array; a record's free segment is any string), or
+ * `undefined` when the walker cannot resolve it — the caller then fails closed.
+ * A union / discriminated union answers the merged keys of its object branches.
+ */
+export function objectKeysAt(path: readonly (string | number)[]): readonly string[] | undefined {
+  let level: ZodLike[] = [FileConfigSchema as unknown as ZodLike];
+  for (const segment of path) {
+    const next: ZodLike[] = [];
+    for (const candidate of level) {
+      next.push(...childrenOf(candidate, segment));
+    }
+    if (next.length === 0) {
+      return undefined;
+    }
+    level = next;
+  }
+  const keys = new Set<string>();
+  let found = false;
+  for (const candidate of level) {
+    for (const object of objectBranches(candidate)) {
+      found = true;
+      for (const key of Object.keys(shapeOf(object) ?? {})) {
+        keys.add(key);
+      }
+    }
+  }
+  return found ? [...keys] : undefined;
+}
+
+/** A union's branches (a `ZodEnum` also has `.options`: strings, not schemas). */
+const unionOptions = (node: ZodLike): readonly ZodLike[] | undefined =>
+  typeName(node) === "ZodUnion" || typeName(node) === "ZodDiscriminatedUnion"
+    ? optionsOf(node)
+    : undefined;
+
+/** The object schemas a node can be (unions flattened, wrappers peeled). */
+function objectBranches(t: ZodLike, depth = 0): ZodLike[] {
+  const node = unwrap(t);
+  const options = unionOptions(node);
+  if (options !== undefined && depth < 8) {
+    return options.flatMap((option) => objectBranches(option, depth + 1));
+  }
+  return shapeOf(node) !== undefined ? [node] : [];
+}
+
+/** What `segment` selects inside one node (every union branch is tried). */
+function childrenOf(t: ZodLike, segment: string | number, depth = 0): ZodLike[] {
+  const node = unwrap(t);
+  const options = unionOptions(node);
+  if (options !== undefined && depth < 8) {
+    return options.flatMap((option) => childrenOf(option, segment, depth + 1));
+  }
+  const shape = shapeOf(node);
+  if (shape !== undefined) {
+    const child = typeof segment === "string" ? shape[segment] : undefined;
+    return child !== undefined ? [child] : [];
+  }
+  const value = valueSchemaOf(node);
+  if (value !== undefined) {
+    return typeof segment === "string" ? [value] : [];
+  }
+  const element = elementOf(node);
+  if (element !== undefined) {
+    return typeof segment === "number" ? [element] : [];
+  }
+  return [];
+}
+
+/**
+ * The sibling an unknown `key` most likely misspells, or `undefined` when it
+ * looks like a different (newer) key: case-only difference, or edit distance
+ * ≤ 2 when the shorter of the two is ≥ 5 characters, ≤ 1 when it is 3–4, none shorter (so `rm`/`tm` is
+ * not a typo, `modle`/`liveVidoe` are).
+ */
+export function typoOf(key: string, siblings: readonly string[]): string | undefined {
+  let best: { sibling: string; distance: number } | undefined;
+  for (const sibling of siblings) {
+    if (sibling === key) {
+      continue;
+    }
+    const distance = sibling.toLowerCase() === key.toLowerCase() ? 0 : editDistance(key, sibling);
+    const shortest = Math.min(key.length, sibling.length);
+    const limit = shortest >= 5 ? 2 : shortest >= 3 ? 1 : 0;
+    if (distance <= limit && (best === undefined || distance < best.distance)) {
+      best = { sibling, distance };
+    }
+  }
+  return best?.sibling;
+}
+
 /** What one whole extra/missing path segment costs, in {@link pathDistance}. */
 const SEGMENT_COST = 2;
 /** How close a typo must be to be suggested at all. */
@@ -394,6 +486,8 @@ export function nearestKeys(input: string, paths: readonly string[], max = 3): r
  */
 export const NON_KEY_ENV: readonly string[] = [
   "TENTACLE_CONFIG_DIR",
+  // The ports a first start asks for a model server (not documented; tests set it).
+  "TENTACLE_HOME_PORTS",
   "TENTACLE_PACKAGE_DIR",
   "TENTACLE_PROFILE",
   "TENTACLE_PROJECT_DIR",

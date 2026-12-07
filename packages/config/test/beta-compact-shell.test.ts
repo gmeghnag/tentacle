@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { DEFAULT_CONFIG_JSONC } from "../src/defaults.ts";
 import { KEY_DOCS } from "../src/key-docs.ts";
+import { keyDoc } from "../src/key-docs.ts";
 import { applyProfile } from "../src/profile.ts";
 import { resolveConfig } from "../src/resolve.ts";
 import { FileConfigSchema } from "../src/schema.ts";
@@ -47,6 +47,6 @@ describe("beta.compactShell", () => {
     expect(KEY_DOCS.beta?.carried).toBe("no");
     expect(KEY_DOCS["beta.compactShell"]?.carried).toBe("no");
     expect(KEY_DOCS["beta.compactShell"]?.default?.()).toBe(false);
-    expect(DEFAULT_CONFIG_JSONC).toContain('"beta": { "compactShell": false }');
+    expect(keyDoc("beta.compactShell")).toBeDefined();
   });
 });

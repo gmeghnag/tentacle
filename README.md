@@ -102,6 +102,7 @@ Threat model and how to report a vulnerability: [SECURITY.md](SECURITY.md).
 | Topic | Where |
 | --- | --- |
 | Install and first run | [INSTALL.md](INSTALL.md) |
+| Model servers (local and cloud), ports, keys: `tentacle config docs providers` | [docs/guide/configuration.md](docs/guide/configuration.md) |
 | Ways to run: local, Docker, Podman, Kubernetes, kept workloads, logs | [docs/guide/running.md](docs/guide/running.md) |
 | Remote: `daemon` / `attach` | [docs/guide/remote.md](docs/guide/remote.md) |
 | MCP: servers in tentacle, tentacle as an MCP server | [docs/guide/mcp.md](docs/guide/mcp.md) |

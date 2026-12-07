@@ -12,8 +12,10 @@ import { DESKTOP_ACTION_TOOL, type PermissionRequest } from "@tentacle/core";
 import { type AskCtx, askCard } from "../src/ask-card.ts";
 import { createPermissionSheet, responseFor, sheetOptions } from "../src/permission-sheet.ts";
 
-/** A desktop ask: a grant one (`lease`) or a hard one. */
-const desktopAsk = (lease: boolean, reply = false): PermissionRequest => ({
+/** A desktop ask: a grant one (`lease`) or a hard one; `session` is the
+ * `desktopSession` bit (fix/desktop-app-grant-repeat D2) — auto-accept's first
+ * contact, whose approval is the app's session grant. */
+const desktopAsk = (lease: boolean, reply = false, session = false): PermissionRequest => ({
   kind: "desktop_action",
   tool: DESKTOP_ACTION_TOOL,
   level: "ask",
@@ -21,6 +23,7 @@ const desktopAsk = (lease: boolean, reply = false): PermissionRequest => ({
   detail: "Type into “Notes — scratch”",
   input: {},
   ...(lease ? { desktopLease: true as const } : {}),
+  ...(session ? { desktopSession: true as const } : {}),
   ...(reply ? { reply: { maxChars: 2000 } } : {}),
 });
 
@@ -57,6 +60,20 @@ describe("sheetOptions for desktop_action", () => {
       "allow_once",
       "reject_once",
     ]);
+  });
+
+  // docs/fix/desktop-app-grant-repeat.md D2: an approval that IS the session's
+  // grant says so on the phone too — same optionId, so the daemon's mapping and
+  // the Live Activity's Approve are unchanged.
+  // Mutation: rename every desktop ask's first row → the hard-ask labels here
+  // are red.
+  test("a session-grant ask names the narrow answer «Allow for this session»", () => {
+    const options = sheetOptions(desktopAsk(true, false, true));
+    expect(options.map((o) => o.optionId)).toEqual(["allow_once", "desktop_lease", "reject_once"]);
+    expect(options[0]?.label).toBe("Allow for this session");
+    expect(options[0]?.kind).toBe("allow");
+    // Without the bit the wording is unchanged.
+    expect(sheetOptions(desktopAsk(true))[0]?.label).toBe("Allow once");
   });
 
   test("the reply row comes last", () => {

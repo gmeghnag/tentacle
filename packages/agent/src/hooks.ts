@@ -381,8 +381,12 @@ export interface HookRunnerOptions {
   readonly log?: (line: string) => void;
   /** Set for a sub-agent's runner (H2). */
   readonly agent?: HookAgentInfo;
-  /** The configured model id, reported to `model_request` hooks. */
-  readonly modelId?: string;
+  /**
+   * The configured model id, reported to `model_request` hooks. A function is
+   * read at each event: a main model learns its id after the start, and a hook
+   * sees `null` until it does (never an empty string).
+   */
+  readonly modelId?: string | (() => string | undefined);
   /**
    * Run `model_request` hooks — only when this process calls the provider
    * itself. In a pod the request is built in the untrusted pod (D2): false.
@@ -712,7 +716,8 @@ export class HookRunner {
     const payload = {
       ...this.base("model_request", i.sessionId),
       iteration: i.iteration,
-      model: this.opts.modelId ?? null,
+      model:
+        (typeof this.opts.modelId === "function" ? this.opts.modelId() : this.opts.modelId) ?? null,
       message_count: i.messages.length,
       tool_names: i.toolNames,
       new_messages: delta.map((m) => ({ role: m.role, content: m.content })),

@@ -433,6 +433,52 @@ describe("desktopAskRequest", () => {
     expect(req.suggestion).toBeUndefined();
   });
 
+  // docs/fix/desktop-app-grant-repeat.md D2: an ask whose approval IS the
+  // session's grant says so, so a surface can name its first option for what
+  // it does. Mutation: set it on every ask → the other two rows are red.
+  test("a grant ask says its approval covers the session; hard and non-auto asks do not", () => {
+    const act = action("type", { window: notes });
+    const grant = decideDesktopAction(null, act, ctx({ auto: true }));
+    if (grant.verdict !== "ask") {
+      throw new Error("expected an ask");
+    }
+    expect(grant.remember).toBe("app");
+    expect(desktopAskRequest(grant, act).desktopSession).toBe(true);
+    // The once-per-session disclosure is a session grant too (amend. 2).
+    const disclosure = decideDesktopAction(
+      null,
+      action("display_capture"),
+      ctx({ auto: true, grants: { apps: ["notes"] } }),
+    );
+    if (disclosure.verdict !== "ask") {
+      throw new Error("expected an ask");
+    }
+    expect(disclosure.remember).toBe("display");
+    expect(desktopAskRequest(disclosure, action("display_capture")).desktopSession).toBe(true);
+    // The same ask with auto OFF: no grant is remembered, so the approval is
+    // only this action.
+    const plain = decideDesktopAction(null, act, ctx());
+    if (plain.verdict !== "ask") {
+      throw new Error("expected an ask");
+    }
+    expect(plain.remember).toBeUndefined();
+    expect(desktopAskRequest(plain, act).desktopSession).toBeUndefined();
+    // A hard every-time ask (a password field) remembers nothing either.
+    const hard = decideDesktopAction(
+      null,
+      action("type", { window: notes, passwordField: true }),
+      ctx({ auto: true }),
+    );
+    if (hard.verdict !== "ask") {
+      throw new Error("expected an ask");
+    }
+    expect(hard.remember).toBeUndefined();
+    expect(
+      desktopAskRequest(hard, action("type", { window: notes, passwordField: true }))
+        .desktopSession,
+    ).toBeUndefined();
+  });
+
   // Mutation: drop "asked every time" from a hard ask → the person thinks their
   // approval covered the rest of the turn → red.
   test("a hard ask says it is asked every time, and why", () => {

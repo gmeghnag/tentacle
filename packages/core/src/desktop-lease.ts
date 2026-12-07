@@ -583,6 +583,10 @@ export function desktopAskRequest(
     // Only a grant ask may open the lease; a surface shows the second approval
     // (and the daemon offers its option) exactly when this is set.
     ...(decision.grants ? { desktopLease: true as const } : {}),
+    // An approval that REMEMBERS something is the session's grant, and its
+    // surface must say so: «Allow once» would hide the scope
+    // (docs/fix/desktop-app-grant-repeat.md D2). Display only.
+    ...(decision.remember !== undefined ? { desktopSession: true as const } : {}),
     detail: detail.length > 0 ? detail.join(" · ") : undefined,
     input: action,
   };

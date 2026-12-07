@@ -9,6 +9,23 @@ gets it, scope, example), `--all` every leaf, `--json` for scripts. The table
 below is generated from that registry (`bun run docs:config`), so a row and a
 card cannot disagree; the long notes a row cannot hold are on the card.
 
+`tentacle config docs [key]` prints the same cards, and `tentacle config docs
+providers` adds one page on model servers: the local ports a first start asks
+(Ollama 11434, llama.cpp 8080, LM Studio 1234, vLLM 8000, SGLang 30000), keys, a
+provider name as a model (`"model": "home"`), and the one-request-at-a-time
+queue of a local server. Neither reads your config file, so both work when it is
+broken.
+
+**First start.** With no `config.jsonc`, a model command writes a short one (a
+single comment line, then `providers`, `model` and a `local` profile). It asks
+`127.0.0.1` on those ports for `/v1/models` (no key, 300 ms each) and points
+`home` at the first answer, else at 11434. The main model is `sonnet` when
+`ANTHROPIC_API_KEY` is set, else `home`. Commands that call no model (`ps`,
+`rm`, `status`) write no `config.jsonc`. An existing file is never replaced,
+even through a link; a name that exists but cannot be read stops the start.
+`tentacle config migrate` offers the new file to an untouched old first-run
+file, and keeps a model server already answering on 8080.
+
 <!-- config-keys:start -->
 | Config key (`config.jsonc`) | Env override | Default | Meaning |
 | --- | --- | --- | --- |
