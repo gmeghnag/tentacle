@@ -193,3 +193,11 @@ Attacks tried: path containing `%` or `"` (refused before any write, holds); par
 
 - **Review #2 (MEDIUM, non-ASCII path) FIXED.** `reg.exe` piped output is OEM codepage. `systemRegistry` now decodes `latin1` (lossless, 1 char per byte); new pure `regValueMatches` (`browser-install-win.ts`) compares exact for ASCII (case-insensitive) and collapses each run of non-ASCII or `?` to one `?` on both sides; `registryCurrent` uses it. Test `regValueMatches` in `browser-install-win.test.ts`: RED on the assertion with an exact-compare stub (7 pass / 1 fail), green after. Mutation (compare exact `||` empty skeleton) → 1 fail, reverted (8 pass). 52 pass / 0 fail across the 4 browser-install files; biome clean on the 3 touched files.
 - **Review #1 (HIGH, native proof) NOT FIXED — blocked.** `git bundle create` (into the task scratch dir) is again refused for approval in this session, so no clone reached the Windows test PC. Needs a session allowed to bundle, or the owner to run Native proof steps 1–4. The fix above is uncommitted, so the bundle must be made after the commit.
+
+### Round 2
+
+- **#2 (non-ASCII path) FIXED.** `regValueMatches` + latin1 decode verified. Mutation: dropping the non-ASCII/`?` collapse → 1 fail (7 pass); reverted, tree clean. Residual (low): differing non-ASCII-only path segments compare equal — acceptable for a status check.
+- **#1 (HIGH, native proof) STILL OPEN.** No evidence that Chrome launches `host.cmd` from the HKCU key; the executor was blocked on `git bundle` too. Needs the owner (or a session allowed to bundle) to run Native proof steps 1–4.
+- HEAD commit only raises serve-signal-record test timeouts (no regression). Gate: 22 pass / 0 fail on win, windows, serve-signal-record; lint and typecheck clean.
+
+*— claude-opus-5-5, 2026-12-07*
