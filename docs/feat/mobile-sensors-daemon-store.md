@@ -271,3 +271,22 @@ All tests are deterministic and use injected `now` and small limits. Each test f
 - M4 `onDevicesRemoved` call replaced by a no-op → T8 "revoke with no socket" and "reset" FAIL (2 fail). Restored.
 
 **Evidence:** `bun test` on sensor-store + sensor-connection + sensor-stub + device-authority → 49 pass / 0 fail; `serve-devices.test.ts` 9 pass.
+
+## Review
+
+*— claude-opus-5-5, 2026-12-07* (fresh context; the planner's model, not the executor's, which was deepseek)
+
+**Verdict: REQUEST-CHANGES** (one MEDIUM finding)
+
+**Gate:** `bun run test` 25 433 pass / 24 skip / 0 fail (the diff adds no skip); `bun run lint` clean; `bun run typecheck` clean. The touched files: 49 pass.
+
+**Findings**
+1. **MEDIUM — D6 misses a revoke when anything refreshes the snapshot before the poll** (`packages/daemon/src/device-authority.ts:496,507-510`). `previousDevices` is the last *snapshot*, and the poll is not the only thing that refreshes it. `authorize` (`:221`), `wantsReachability` (`:285`, polled by the relay link) and `knows` (`:307`, called on every push send in `serve.ts:441,569`) all call `refreshIfChanged()`. Suppose a phone is revoked, and before the next tick another phone connects, the relay checks reachability or a push goes out. The snapshot already lacks the id, so `previousDevices ∖ devices` is empty and `forgetDevice` never runs. The revoked phone's heart data then stays readable until the daemon restarts, which defeats D6. Sockets still close, because that loop diffs `this.live`, not the snapshot. **Repro:** in T8 "a revoke with NO live socket", add `authority.knows(a.id)` after `removeDevices` → it FAILS (`calls` is `[]`). The probe was reverted and the tree is byte-identical. **Fix direction:** diff against what the *subscriber* holds, not against the previous snapshot. For example, take the removed set inside `refreshIfChanged`, or have `serve` forget every store device not in `devices ∪ adoptable` on each tick. Add that probe as a regression test.
+
+**Mutation (non-vacuity):** adding `await new Promise(() => {})` before `host.sensorPush` in `connection.ts` makes T7 time out (T1-device and T2 time out too: 3 fail). Reverted. M1–M4 in the executor's notes are consistent with the tests as read.
+
+**Premises:** P1–P4 and P8 hold as cited. P8's "today it has no callback" is true, but the plan missed the other `refreshIfChanged` callers, so finding 1 is a planner miss too.
+
+**Attacks tried:** (a) a token or pairing principal on `sensor/*`: refused (T1). (b) A pod, worker or oneshot host: no `sensors` → `MethodNotFound`. Only `reloadedHost` receives the store. (c) Serialization of the peer: no await, proven by mutation. (d) Revoke detection: **broken** (finding 1). (e) Privacy scan of the diff for IPs, user, host and key paths: nothing found. (f) A phone-time forward jump (a bogus `t0`) age-evicts the key's older batches. That is self-harm by a paired phone, it stays within F12's accepted risk, and it is not flagged.
+
+**Executor behaviour:** the code is careful and the tests are real. One doc nit: the as-built notes sit under a `## Review` heading signed `claude-sonnet-5-5`, while `## Execution` is empty, so the record mislabels who did what.
