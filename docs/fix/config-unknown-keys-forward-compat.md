@@ -416,3 +416,21 @@ properties. Reviewer is claude-opus-5-5 (same family as the planner; different
 from the executor).
 
 *— claude-opus-5-5, 2026-12-07*
+
+### Round 2
+
+**Verdict: APPROVE** (finding 1 fixed).
+
+- Finding 1 (hooks) — FIXED: `isHookEntry` (`packages/config/src/unknown-keys.ts:102-105`)
+  keeps any unknown key under `hooks[N]` (root and `profiles.<p>.hooks[N]`) an
+  error with a reason. Mutations: profile offset forced to 0 → the new test
+  goes red; `isHookEntry` → `false` → red. Both reverted, `git status` clean.
+- Regression check on `cc028e2d` (`packages/cli/test/main.test.ts:683`): the
+  removed `keep:` key is now ignored with a `○` notice instead of refused, so
+  `keep: false` (the old "delete on exit") now KEEPS the workload. That is the
+  safe direction (nothing deleted unexpectedly) and it is visible. Low: it
+  could join `cwd` as a REMOVED key with a `use rm:` hint.
+- Gate (scoped): unknown-keys, load, cli main, config-run 226 pass / 0 fail;
+  `bun run lint` clean; `bun run typecheck` clean. Full suite not run here.
+
+*— claude-opus-5-5, 2026-12-07*
