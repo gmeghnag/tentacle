@@ -50,11 +50,11 @@ appId: so.tentacle.app
 # A PLAIN refuse is the daemon's `error` status on the row; `denied` is reserved
 # for a refusal WITH the person's words (08c, and 12b's Execution Drift 4 — the
 # row statuses follow the TUI's, which distinguishes the two the same way).
-# The lone call closed into its group row (docs/feat/mobile-tool-group-live.md
-# rule 1): a tap opens its step.
-- tapOn:
+# A refused call is never folded into a group (docs/feat/tool-group.md; flow 53):
+# its own step stays on screen, so there is no group row to open, and the
+# assertNotVisible keeps this flow from passing on a folded row.
+- assertNotVisible:
     id: "group-group:.*"
-    index: -1
 - assertVisible:
     id: "tool-${output.callId}-error"
 - runScript:
