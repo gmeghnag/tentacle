@@ -329,3 +329,23 @@ extraction + flow 55 as a regression guard, reword the changelog so it does not
 claim a fix, and the bug stays open (owner retries on the device).
 
 *— claude-opus-5-5, 2026-12-07*
+
+### Round 4
+
+**Verdict: REQUEST-CHANGES**
+
+One comment-only fix. Everything else holds.
+
+1. MEDIUM — `apps/mobile/test/hub-arc-wiring.test.ts:2-5` still states the refuted hypothesis as fact («A native loop started by the hub while the arc was not mounted left a later-mounted arc still until the screen was reopened»). Fix round 4's main run shows the opposite, and the sentence implies this structure fixes the stall, against the owner decision. Reword it as `FloatingActivity.tsx`'s `HubArc` comment does: structure pin, hypothesis not reproduced, bug open.
+2. LOW — `apps/mobile/e2e/flows/55-hub-arc-spins.yaml:155` («no idle wait between the two turns») and `55-laptop-restart.js:2` («at once»): the script waits for the daemon's `turn-settled`, and nothing asserts that the phone saw `turnRunning` go false. Dropping the instant case is reasonable (a prompt sent before settle was dropped, so no second turn ran) and Execution records it. The `arc-bg2` claim is only «next turn right after the daemon settled».
+3. LOW — flow 55 has never been red on a really still arc on the simulator (the mutation used identical shots). By inspection of a round-4 `arc-bg2-1.png`, the crop holds only the hub and static background, so a still arc should give 0 px; not proven by a run.
+4. NIT — the arc is now stopped when the hub unmounts and restarts from 0 on remount; before, the loop kept running in the hub. This is intended by the plan and not otherwise observable.
+
+Checked and holding:
+- Outcome: no changelog fragment in the diff; `FloatingActivity.tsx`'s comment and Fix round 4 say the bug stays open pending an on-device repro; `TODO.md:34` is still unchecked (keep it so at merge). The Design section's «no longer stalls» text is the superseded plan.
+- `HubArc` vs the old effect: same loop (duration, linear, native driver); `turnRunning` false now unmounts and runs `loop.stop()`; Reduce Motion stops the loop through the cleanup and sets 0, and restarts it when turned off; unmount cleanup is present.
+- `arc-check.ts`: unreadable pairs fail; the crop is documented as iPhone 17 Pro only. Background → active: the app's views gone, then no lock screen on return.
+
+Gate: `bun test apps/mobile/test/hub- apps/mobile/test/e2e` 735 pass / 0 fail (42 files); `bunx tsc -p apps/mobile` clean; `bunx biome check` on the 8 changed code files clean. Not run: full `bun run check`, simulator, mutations. Same model family as the executor: shared blind spots possible.
+
+*— claude-sonnet-5-5, 2026-12-07*
