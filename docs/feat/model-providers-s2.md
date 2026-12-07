@@ -566,6 +566,24 @@ hand-edited.
 
 **Executor:** its drifts are honest and documented, and its mutation table is real. It declared "done" without running the full gate, and the typecheck was skipped "by budget".
 
+### Round 2
+
+*— claude-opus-5-5, 2026-12-07* (reviewed commits `a3179370` and `dc18409d`)
+
+**Verdict: REQUEST-CHANGES.**
+
+- **Gate:** `bun run check` passes. 25430 pass, 0 fail, 24 skip; typecheck and lint clean.
+- **Finding 1 (HIGH, gate red): FIXED.** All five tests pass again. The glyph now comes from `glyphs().pointer`, and `SKILL.md` is regenerated.
+- **Finding 2 (MEDIUM, start id on two servers): mostly fixed.** `startTarget` is added to the wire, the daemon sends it, and the client marks only that row.
+  - Mutations, each red then reverted:
+    - client `isStart` back to `firstById` and ignoring `startTarget` → `client/test/model-catalogue.test.ts` 2 fail.
+    - daemon never sends `startTarget` → `daemon/test/session-host-models.test.ts` 2 fail.
+  - The tree was clean after both reverts.
+- **Finding 2b (MEDIUM, new, left over from finding 2).** `packages/daemon/src/model-groups.ts:148-157` (`startTargetOf`). The start's named provider may not list the id on this answer (`unreachable`, a timeout, or `asking`). The code then falls through to "exactly one group lists it" and names ANOTHER server. Repro (`.tentacle/tmp/model-providers-s2/start-target.ts`): start `{model: "qwen3:8b", provider: "home"}`, home `unreachable`, work lists `qwen3:8b` → `{"provider":"work","id":"qwen3:8b"}`. The picker then marks work's row as current, and choosing it sends `null`, so the session silently stays on home. This is the round 1 bug again, in a narrower case.
+  - Fix: when `start.provider` is set and its group does not list the id, return `undefined`.
+  - Test: named provider unreachable plus another server listing the id → no `startTarget`.
+- **Finding 3 (MEDIUM, phone half): still open.** No `apps/mobile` file has changed. The orchestrator must decide whether to build it here or split it into its own task (and amend Implementation/Files/Tests). The simulator gate was not run because no mobile code changed.
+
 ## Appendix — history
 
 Earlier rounds on the first version of this plan (2026-12-07), kept short; the
