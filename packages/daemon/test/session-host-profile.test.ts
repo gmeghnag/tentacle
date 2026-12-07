@@ -223,8 +223,8 @@ describe("session/profiles + set_profile (docs/feat/model-providers-s4.md D3)", 
     expect(h.prepared).toEqual(["cheap"]);
     expect(h.built).toHaveLength(2);
     expect(h.built[1]?.context.profile).toEqual({ name: "cheap" });
-    expect(h.built[1]?.permissions).toBe(h.built[0]?.permissions);
-    expect(h.built[1]?.grants).toBe(h.built[0]?.grants);
+    expect<PermissionBroker | undefined>(h.built[1]?.permissions).toBe(h.built[0]?.permissions);
+    expect<SessionGrants | undefined>(h.built[1]?.grants).toBe(h.built[0]?.grants);
     expect(result).toEqual({
       active: "cheap",
       model: "cheap-start",

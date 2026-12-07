@@ -27,7 +27,7 @@ const RESULT: ProfilesResult = {
   ],
 };
 
-const AT = { width: 100, maxBody: 10 };
+const AT = { width: 100, maxBody: 10, current: null };
 const snap = (char: string, key: object, running = false) =>
   ({ char, key, running: () => running, compacting: () => false }) as unknown as KeySnapshot;
 

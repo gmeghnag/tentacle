@@ -24,6 +24,7 @@ import type {
   ToolImageStore,
 } from "@tentacle/core";
 import {
+  type AgentReuse,
   type BrowserHostPort,
   Connection,
   SessionHost,

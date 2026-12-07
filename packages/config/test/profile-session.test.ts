@@ -76,7 +76,7 @@ describe("sessionOverlay", () => {
     expect(next.mcpServers).toBe(start.mcpServers);
     expect(next.packages).toBe(start.packages);
     expect(next.writableDirs).toBe(start.writableDirs);
-    expect(next.relay).toBe(start.relay);
+    expect<TentacleConfig["relay"]>(next.relay).toBe(start.relay);
   });
 
   test("an optional session field the profile does not set is DROPPED, not inherited", () => {
