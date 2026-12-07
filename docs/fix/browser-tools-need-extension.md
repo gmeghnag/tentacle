@@ -364,3 +364,19 @@ is the pure `tools-view.ts` projection; `ToolsSheet.tsx` untouched).
 **Not run:** the mobile simulator e2e gate. `ToolsSheet.tsx` is unchanged and the projection is pinned by unit tests; whether the empty-subtitle band renders correctly is still unchecked.
 
 **Executor:** followed the plan. Its drift is documented, and its mutation table is honest.
+
+## Review
+
+*— claude-opus-5-5, 2026-12-07* (round 2, fresh context, adversarial)
+
+**Verdict: REQUEST-CHANGES** — two MEDIUM, no HIGH.
+
+**Gate.** Touched files 105 pass / 0 fail (8 files incl. mobile `tools-view`); `bun run lint` clean; `bun run typecheck` clean (4 projects). Full suite and mobile simulator e2e not run (`ToolsSheet.tsx` unchanged).
+
+**M1 — desktop reason is wrong on Linux.** `packages/cli/src/desktop-link.ts:79-88` maps `"no helper installed"` to `helper not installed — run tentacle desktop setup`. On Linux the probe returns exactly that reason (`desktop-link.ts:516`), so every Linux worker/`serve` `/tools` (TUI and phone) shows that line. But `tentacle desktop setup` on Linux refuses (`desktop-cmd.ts:280-286`, "desktop control is a macOS and Windows feature"), so the instruction leads nowhere. Fix: when the platform is not darwin/win32, either send no desktop entry or send `not supported on this system yet`, the same words as browser `unsupported`. Add a test with an injected platform.
+
+**M2 — TUI wiring is untested (survives mutation).** In `packages/tui/src/commands/tools.ts:21` I changed `toolsPanel(result.tools, result.unavailable)` → `toolsPanel(result.tools)`. `bun test packages/tui/test` still gave 3609 pass / 0 fail (reverted). T8 covers only the pure `toolsGroups`, so dropping the field on the real `/tools` path is not caught. Fix: a test that drives `/tools` with a session whose `tools()` returns `unavailable` and asserts the row shows.
+
+**Mutations caught (reverted, tree clean):** `browserAvailable` projected from the port alone → 2 fails in `daemon/test/browser-unavailable.test.ts`.
+
+**Holds:** the pod host (`serve.ts:1709`) gets no list or port; the client and `local-runtime.ts:998` pass `unavailable` through untouched; the no-session `/tools` and the per-session `tools()` share `unavailableGroupsFor`; the capability op guard and projection follow the registry; no new privacy leak (the only path is the fixture `/Users/someone/…`).
