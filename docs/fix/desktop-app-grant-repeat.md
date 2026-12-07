@@ -364,3 +364,38 @@ Full gate (typecheck, lint, whole suite) left to the orchestrator, as instructed
 `changelog.d/desktop-app-grant-repeat.fixed.md`.
 
 ## Review
+
+*— claude-opus-5-5, 2026-12-07* (fresh context; same model family as the plan author, not the executor)
+
+**Verdict: APPROVE.** No HIGH/MEDIUM findings.
+
+**Gate.** `bun run typecheck` clean; `bun run lint` clean (3258 files, 0 issues); `bun run test`:
+first run `25267 pass / 24 skip / 1 fail` (an unidentified flake: the fail line was not captured),
+two reruns `25268 pass / 24 skip / 0 fail`. The 6 touched test files: `167 pass / 0 fail`, the
+phone `permission-sheet-desktop.test.ts` included (it DOES run in this worktree, contrary to Execution).
+
+**Premises.** TRUE: grants reach the decision only under `auto` (`desktop.ts:539`); `gate`
+remembers only `askable.remember` (`desktop.ts:979-981`); `close`/one-shot stop → `revoke` +
+`dropApp` (`desktop-leases.ts:412-415`, `:457-461`); `turnFinished` clears the revocation
+(`:430-432`); `noteEpoch` voids grants on any switch move (`:228-239`). The design doc already
+states per-app scope (`docs/feat/desktop-auto-accept.md:429`: «a person's stop on that app → the
+next action asks again»), so D1 aligns the code with it; the old wipe ran only when a SECOND
+decision came in the revoked turn (inconsistent anyway).
+
+**Mutations (each reverted, `cmp` byte-identical to a scratch backup, tree clean).**
+`if (!lendable)` → `if (!auto)`: T3c + T3d red (49/2). Revocation ignored (`auto = lendable`):
+T3, T3c, T3d red (48/3) — so «a revoked-turn approval remembers nothing» stays pinned by T3.
+
+**Attacks tried.** (1) Global hotkey/menu/controls-lost stop: drops each armed token's app, keeps
+other grants — matches design `:429`; holds. (2) Revoked-turn approval re-granting the stopped app:
+no `remember` without `auto` (pinned by T3 under mutation); holds. (3) Forged option name from a
+pod: client sets only a display bit; answer stays `allow_once`; holds. (4) Phone surfaces:
+`ask-card.ts` takes labels from `sheetOptions`; the phone builds `req` via `RemoteClient`; holds.
+(5) Privacy scan of the diff (IPs, user/host names, key paths): none.
+
+**Not verified.** Mobile e2e not run (the phone change is one label in a pure function, unit-pinned).
+The Live Activity widget shows the daemon's option name; the longer «Allow for this session» may
+truncate there — check on a device.
+
+**Executor.** Followed the plan; both drifts (constant in core, T3c shape) are reasoned and correct.
+One false claim: the phone test was said to be unrunnable, but it runs.
