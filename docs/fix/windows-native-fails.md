@@ -293,6 +293,21 @@ Dependency order:
 addressed dir, but if it happens) → rethrow → today's diagnostic. Tokenizer: a POSIX name starting
 `C:\` is read literally (acceptable; the drag forms never produce it); quoted forms unchanged.
 
+**Desktop link, `DESKTOP_DRAIN_GRACE_MS` (250 ms):** after the child's exit, a reply still in the pipe
+wins only if it is read within the grace; under heavy load a reply the helper really sent can come back
+as «the desktop helper stopped» (a READ-ONLY op is then respawned and retried once; an ACTING op is
+never retried — it surfaces the failure, never a double action). The weaker rule is deliberate: without
+the grace a stdout that never ends (win32) held the exit's failure hostage for the call's deadline.
+
+**Row 44, absolute config paths (`isAbsoluteConfigPath`, core `platform/paths.ts`):** on win32 `mount.hide`,
+`mount.hideExtra` and `tools.writableDirs` accept `X:\`, `X:/`, `/…` and UNC `\\server\share`; refused
+everywhere: drive-relative `C:x`, `\x`, device paths `\\?\…` / `\\.\…`, a UNC with no share. POSIX is
+unchanged (a `C:\…` string stays refused). Config is per host and NEVER carried (`key-docs` `carried: "no"`
+for all three). `writableDirs` stays a security boundary: roots are canonicalised like targets
+(`realTarget` → `canonicalRealpath`), `within` is a path-boundary test (`root + sep`), a drive or share
+root is dropped; a UNC root keeps its own spelling (fails CLOSED: its drive-path alias is refused).
+Env `TENTACLE_WRITABLE_DIRS` stays `:`-separated, so a `C:\…` entry goes in the file (documented).
+
 **S6 `ws-server`:** see its decision — a missing backpressure signal is a transport bug and STOPS the slice.
 
 ### Tests
@@ -364,6 +379,39 @@ A fresh `core.symlinks=true` clone on the Windows test PC (`git clone -c core.sy
 - **Row 43 `desktop-actions-e2e` `not_armed` — NOT fixed, cause UNCONFIRMED.** Measured: in `bun run` the same call (`link.call("input", {token:"tok-unknown",…})` after `ready()`, mode `ok`) rejects in 1 ms with `kill switch unavailable`; in `bun test` on the PC the call never gets its reply (a 5 s timeout; the reply only fails when bun kills the dangling child at the end: `the desktop helper stopped`). It reproduces with the link alone (no toolset), alone and first in the file; it is not the drain (the child has not exited). Not found: why `bun test` and `bun run` differ for the same link. Two experiments of the same category done; next would be a native-stack look at Bun's win32 pipe reads under `bun test`.
 - **Row 39 `ws-server`**: unchanged, out of this branch by decision 2 (`fix/windows-ws-backpressure`).
 - **S7 DONE — final full SERIAL run** (`bun test`, no args, scheduled task, fresh `core.symlinks=true` clone, this branch's tree + the round-2 edits): **25031 pass / 161 skip / 6 fail / 1 error**, 25198 tests, 1727 files, 1170.42 s (baseline: 24965 / 159 / **50** / 3). The 6 fails: row 39 `ws-server` (decision 2), row 43 `not_armed` (+ the 1 error, its late dispose), row 44 `main` hideExtra, and three that were green in the baseline and are **load rows**, each green alone (4 files together: 54 pass / 0 fail, 73.75 s): `mobile-thinking-images-artifacts` «does not promise the above-the-bubble layout» (9.7 s), `pdf-worker-entry` (5 s), `serve-log-store` S11 «200 kills». Rows 46–47 (`app-config`, `clock-wiring`) and 48–50 pass (the clone's links are real). Desktop-link: 22/0 in the serial run's file list (no fail). The PC clones' `node_modules` (both) are deleted.
+
+### Fix round 1 (resume 2026-12-07, Review Rounds 3–4)
+
+*— claude-sonnet-5-5, 2026-12-07*
+
+Transfer note: archives/bundles could not be written from the Mac sandbox, so the PC clone (older tree) got
+only the files below by `scp`; all PC runs are narrow.
+
+- **Row 44 — FIXED.** `isAbsoluteConfigPath` / `isHomeOrAbsoluteConfigPath` / `configPathForms`
+  (`packages/core/src/platform/paths.ts`), used by `HidePathSchema` and `WritableDirSchema`
+  (`packages/config/src/schema.ts`); the error names the host's forms; key-docs + generated config guide say so.
+  - Red: helper rows against a stub of the old behaviour on the Mac: 3 fail (`platform-paths.test.ts`); on the
+    PC against the old schema: `mount.test.ts` 2 fail («a drive path and a UNC path: accepted on win32 only»,
+    «…message names the host's forms»). Green: Mac `packages/config` + helper 625/0; PC core+config+exec
+    confinement 74/0 and the real row (`main.test.ts` «workspace mount wiring», incl. «the config dir and a
+    `mount.hideExtra` FILE…») 20/0.
+  - `writableDirs` red-team (`confinement.test.ts`, runs on both hosts): trailing separator, forward slashes,
+    upper/lower case (win32), `X-evil` sibling, drive/share root dropped, UNC by its own spelling — no code
+    change was needed in `exec` (already canonical + boundary-safe); the tests pin it.
+  - Mutations (reverted by hand, `git status` clean after): (1) drive regex → `false`: helper rows 2 fail;
+    (2) `within` without `+ sep`: «a prefix sibling…» and the new spelling row fail (2 fail).
+  - Finding: a UNC root is NOT mapped back to its drive path (fails closed); the test pins that.
+- **Row 43 `desktop-actions-e2e` `not_armed` — STOP, split out (no confirmed cause).** PC evidence, each a
+  different category from the two earlier ones, all with the SAME fixture and `bun test` 1.4.5: (a) a bare
+  `Bun.spawn` child answering a stdin line, read with `getReader()`: GOT under `bun test`; (b) the REAL
+  `fake-desktop-helper.ts` driven with raw JSON lines (direct, after a probe, stderr to a file fd, like the
+  link): the `not_armed` refusal comes back in all three, under `bun run` and `bun test`; (c) the real row with
+  `--config=<empty bunfig>` (env-guard preload off): still 5 s «not_armed» fail. So the stall is neither the pipe,
+  the fixture, the stderr fd, nor the preload; what is left is `desktop-link.ts` itself under `bun test` on
+  win32, which needs a native-stack look (outside this branch's budget). Suggested follow-up task:
+  `fix/windows-desktop-link-test-stall`. The row stays in the 6-fail baseline of S7.
+- **LOW — `DESKTOP_DRAIN_GRACE_MS`:** one paragraph added to Failure modes.
+- Changelog fragment extended. Not run (by instruction): full suite / whole-repo typecheck and lint.
 
 ## Review
 

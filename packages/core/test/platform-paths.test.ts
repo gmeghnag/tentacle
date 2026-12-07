@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import path from "node:path";
 import {
+  configPathForms,
   expandHomeTilde,
+  isAbsoluteConfigPath,
+  isHomeOrAbsoluteConfigPath,
   isRootPath,
   isStrictlyInside,
   isWithinDir,
@@ -159,5 +162,55 @@ describe("expandHomeTilde — a config value's `~`, joined in the platform's fla
     expect(expandHomeTilde("~/cfg", WINHOME, "win32")).toBe(`${WINHOME}\\cfg`);
     expect(expandHomeTilde("rel\\x", WINHOME, "win32")).toBe("rel\\x");
     expect(expandHomeTilde("C:\\abs", WINHOME, "win32")).toBe("C:\\abs");
+  });
+});
+
+// Row 44 (docs/fix/windows-native-fails.md): a Windows user could not name ANY
+// absolute `mount.hide` / `mount.hideExtra` / `tools.writableDirs` path.
+describe("isAbsoluteConfigPath / isHomeOrAbsoluteConfigPath / configPathForms", () => {
+  const WIN_OK = ["C:\\x", "c:/x", "D:\\", "C:/", "\\\\server\\share", "\\\\srv\\sh\\dir", "/x"];
+  const WIN_NO = [
+    "C:x", // drive-relative
+    "C:",
+    "x\\y",
+    "relative",
+    "\\x", // rooted on the current drive but not a drive path: kept refused
+    "\\\\?\\C:\\x", // device paths
+    "\\\\.\\pipe\\p",
+    "\\\\server", // no share
+    "\\\\\\share",
+    "",
+  ];
+  test("win32 accepts drive, UNC and `/…` roots; refuses drive-relative, device and bare names", () => {
+    for (const p of WIN_OK) {
+      expect(isAbsoluteConfigPath(p, "win32")).toBe(true);
+    }
+    for (const p of WIN_NO) {
+      expect(isAbsoluteConfigPath(p, "win32")).toBe(false);
+    }
+  });
+
+  test("POSIX is unchanged: only `/…`; a `C:\\` string stays refused (config is per host)", () => {
+    for (const platform of ["darwin", "linux"]) {
+      expect(isAbsoluteConfigPath("/x", platform)).toBe(true);
+      for (const p of ["C:\\x", "c:/x", "\\\\server\\share", "x", "~/x", ""]) {
+        expect(isAbsoluteConfigPath(p, platform)).toBe(false);
+      }
+    }
+  });
+
+  test("the `~` forms: `~/` everywhere, `~\\` on win32 only", () => {
+    expect(isHomeOrAbsoluteConfigPath("~/x", "linux")).toBe(true);
+    expect(isHomeOrAbsoluteConfigPath("~\\x", "linux")).toBe(false);
+    expect(isHomeOrAbsoluteConfigPath("~/x", "win32")).toBe(true);
+    expect(isHomeOrAbsoluteConfigPath("~\\x", "win32")).toBe(true);
+    expect(isHomeOrAbsoluteConfigPath("~x", "win32")).toBe(false);
+    expect(isHomeOrAbsoluteConfigPath("C:\\x", "win32")).toBe(true);
+  });
+
+  test("the message names the forms of the host's platform", () => {
+    expect(configPathForms("linux")).toBe('"~/" or "/"');
+    expect(configPathForms("win32")).toContain("X:\\");
+    expect(configPathForms("win32")).toContain("\\\\server\\share");
   });
 });
