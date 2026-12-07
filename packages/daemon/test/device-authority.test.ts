@@ -642,6 +642,80 @@ describe("onDevicesRemoved (T8)", () => {
     }
   });
 
+  // The poll is not the only reader: any of these may see the change first.
+  const readers: [string, (authority: DeviceAuthority) => void][] = [
+    ["knows", (x) => x.knows(deviceIdOf(key(3)))],
+    ["wantsReachability", (x) => x.wantsReachability()],
+    ["authorize", (x) => x.authorize(key(3), pq(3))],
+  ];
+  for (const [name, read] of readers) {
+    test(`a revoke \`${name}\` reads before the tick is still reported once`, () => {
+      const calls: string[][] = [];
+      const { configDir, a, time, authority } = rig((ids) => calls.push([...ids]));
+      try {
+        expect(removeDevices(configDir, [a.id]).ok).toBe(true);
+        read(authority);
+        time.tick();
+        time.tick();
+        expect(calls).toEqual([[a.id]]);
+      } finally {
+        authority.stop();
+      }
+    });
+  }
+
+  test("a reset read before the tick still reports every id, even ones still listed", () => {
+    const calls: string[][] = [];
+    const { configDir, a, b, time, authority } = rig((ids) => calls.push([...ids]));
+    try {
+      const replaced = replaceIdentity(configDir, {
+        name: "reset-mac",
+        now: 20_000,
+        random: () => key(7),
+      });
+      expect(replaced.ok).toBe(true);
+      authority.knows(a.id);
+      time.tick();
+      time.tick();
+      expect(calls).toHaveLength(1);
+      expect([...(calls[0] ?? [])].sort()).toEqual([a.id, b.id].sort());
+    } finally {
+      authority.stop();
+    }
+  });
+
+  test("a device paired AND revoked between two ticks is reported", () => {
+    const calls: string[][] = [];
+    const { configDir, time, authority } = rig((ids) => calls.push([...ids]));
+    try {
+      const late = pair(configDir, 4, "iPad");
+      expect(authority.authorize(key(4), pq(4))).not.toBe(false);
+      expect(removeDevices(configDir, [late.id]).ok).toBe(true);
+      authority.knows(late.id);
+      time.tick();
+      expect(calls).toEqual([[late.id]]);
+    } finally {
+      authority.stop();
+    }
+  });
+
+  test("a revoke made while the registry was broken is reported once it reads again", () => {
+    const calls: string[][] = [];
+    const { configDir, a, time, authority } = rig((ids) => calls.push([...ids]));
+    const path = join(deviceDir(configDir), "registry.json");
+    try {
+      const original = readFileSync(path, "utf8");
+      writeFileSync(path, "{ broken");
+      time.tick();
+      writeFileSync(path, original);
+      expect(removeDevices(configDir, [a.id]).ok).toBe(true);
+      time.tick();
+      expect(calls).toEqual([[a.id]]);
+    } finally {
+      authority.stop();
+    }
+  });
+
   test("a throwing callback does not stop the sockets from closing", () => {
     const { configDir, a, time, authority } = rig(() => {
       throw new Error("subscriber bug");

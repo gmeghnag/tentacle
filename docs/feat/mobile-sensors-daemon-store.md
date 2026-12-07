@@ -243,8 +243,6 @@ All tests are deterministic and use injected `now` and small limits. Each test f
 
 ## Execution
 
-## Review
-
 *— claude-sonnet-5-5, 2026-12-07*
 
 **Load-bearing check re-run:** holds. `peer.ts:383` dispatches with `void this.handleRequest(...)`; in `Connection.onRequest` the only awaits before the `switch` are `initialize`/`device/pair`; the new cases are plain synchronous host calls. Proven again by T7 (below).
@@ -271,6 +269,22 @@ All tests are deterministic and use injected `now` and small limits. Each test f
 - M4 `onDevicesRemoved` call replaced by a no-op → T8 "revoke with no socket" and "reset" FAIL (2 fail). Restored.
 
 **Evidence:** `bun test` on sensor-store + sensor-connection + sensor-stub + device-authority → 49 pass / 0 fail; `serve-devices.test.ts` 9 pass.
+
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-12-07*
+
+**Finding 1 (MEDIUM, D6 misses a revoke) — fixed.** Root cause: `poll()` diffed against the last snapshot, which `authorize`/`knows`/`wantsReachability` also replace. Now `DeviceAuthority.adopt()` (every snapshot replacement, constructor included) moves ids from `held` (listed since their last removal) to `removed`; `poll()` only reports and clears `removed`. A reset moves all; a broken store moves and forgets nothing. The socket-closing loop is unchanged.
+
+**Drift from §6:** the diff is no longer `previousDevices ∖ devices` in `poll()`; adoptable ids are tracked too (a legacy socket can push before the snapshot lists it under `devices`). Also covers: paired and revoked between two ticks; revoked while the registry was unreadable.
+
+**Red first** (old code): the 6 new T8 tests failed on `calls` (26 pass / 6 fail).
+
+**Mutations** (each reverted): no `reset ||` → both reset tests fail (30/2); no `next.broken ||` → "broken reports nothing" and "revoked while broken" fail (30/2); `held` filled only at construction → "paired AND revoked between two ticks" fails (31/1).
+
+**Evidence:** device-authority + sensor-store + sensor-connection + sensor-stub + serve-devices → 64 pass / 0 fail; Biome clean on both touched files. Typecheck and full gate: the orchestrator's script.
+
+**Left as is (not changed):** the socket loop's `reset` is still computed in `poll()`, so a reset another reader sees first closes only sockets whose id left the registry (predates this task). The doc nit is fixed by dropping the stray `## Review` heading over the as-built notes.
 
 ## Review
 
