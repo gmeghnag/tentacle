@@ -147,6 +147,26 @@ describe("startTargetOf (review round 1)", () => {
     });
   });
 
+  test("a named provider that lists nothing is never replaced by another server", () => {
+    // Review round 2, finding 2b: home is the start's provider but its server
+    // did not answer, and work happens to list the same id. Naming work would
+    // mark its row `current`, so picking it would send `null` and leave the
+    // session on home (the round 1 bug in a narrower case).
+    const silent = modelGroups({
+      start: { model: "qwen3:8b", provider: "home" },
+      entries: [],
+      providers: [
+        { provider: "home", local: true, aliases: [] },
+        { provider: "work", local: true, aliases: [] },
+      ],
+      discovered: [
+        { provider: "home", local: true, state: "unreachable", ids: [] },
+        { provider: "work", local: true, state: "ok", ids: ["qwen3:8b"] },
+      ],
+    });
+    expect(startTargetOf({ model: "qwen3:8b", provider: "home" }, silent)).toBeUndefined();
+  });
+
   test("two servers and no named provider: no guess — nothing is marked", () => {
     expect(startTargetOf({ model: "qwen3:8b" }, dupGroups)).toBeUndefined();
   });

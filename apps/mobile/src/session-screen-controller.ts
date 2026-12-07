@@ -13,7 +13,7 @@
  * - **Nothing is lost.** A send the daemon refused before the ack puts its text
  *   back (F13); a link that drops keeps the rows and the draft (F8, F12).
  */
-import type { RemoteSession, SessionEvent } from "@tentacle/client";
+import type { ModelPick, RemoteSession, SessionEvent } from "@tentacle/client";
 import {
   type Notice,
   type PermissionBroker,
@@ -27,10 +27,12 @@ import type {
   DocumentContent,
   JobOutputResult,
   JobRow,
+  ModelsResult,
   ScheduleRow,
   SessionContextResult,
   SessionListResult,
   SessionSkillsResult,
+  SetModelResult,
   SubagentRow,
   WorkflowCatalogueResult,
 } from "@tentacle/protocol";
@@ -83,6 +85,13 @@ import {
   createDesktopBanner,
   pictureOf,
 } from "./desktop-lease-view.ts";
+import {
+  type ModelSheetState,
+  type ModelSheetView,
+  modelErrorText,
+  modelSheetView,
+  pickAt,
+} from "./model-picker.ts";
 import type { OutboxDriver } from "./outbox-driver.ts";
 import { untilAccepted } from "./outbox-session.ts";
 import type { OutboxStore } from "./outbox-store.ts";
@@ -270,6 +279,13 @@ export interface SendableHandle extends SessionHandle, ActivityHandle, WakeHandl
   /** Clear it (`RemoteSession.clear`); the daemon keeps the dropped chat archived. Absent → no row. */
   clear?(): Promise<{ readonly before: number; readonly after: number }>;
   /**
+   * The models this session can switch to (`RemoteSession.models`,
+   * docs/feat/model-providers-s2.md D6). Absent (with `setModel`) → no Model row (P6).
+   */
+  models?(options?: { readonly wait?: boolean }): Promise<ModelsResult>;
+  /** Switch it (`session/set_model`): an alias, `null` = the start, or a listed pair. */
+  setModel?(name: ModelPick): Promise<SetModelResult>;
+  /**
    * The artifacts presented in this session (`RemoteSession.listArtifacts`,
    * docs/feat/model-artifacts.md D9): what puts a card under a resumed
    * transcript's `present` row and fills the gallery. Absent on a fake handle —
@@ -337,6 +353,8 @@ export interface SessionScreenState {
   readonly riskStrip: readonly string[] | null;
   /** Whether the rename field is open (Owner decision 5: tap the title). */
   readonly renaming: RenameState | null;
+  /** The Model sheet (docs/feat/model-providers-s2.md D6): its view, `null` while closed. */
+  readonly modelSheet: ModelSheetView | null;
   /**
    * How many presses SENT the field: a Send, Return, queued steer or Send later
    * that cleared a non-empty field (never Stop, a blank Return, or a second tap
@@ -610,6 +628,14 @@ export interface SessionScreenController {
   submitRename(): Promise<void>;
   /** Dismiss it without saving. */
   cancelRename(): void;
+  /** Commands → Model (D6): the sheet opens and asks the daemon for its models. */
+  openModels(): Promise<void>;
+  /** The Model sheet's filter field. */
+  filterModels(text: string): void;
+  /** A tap on the sheet's row `index`: sends its pick; the sheet closes once it lands. */
+  chooseModel(index: number): Promise<void>;
+  /** Dismiss the Model sheet. */
+  closeModels(): void;
   /** The person opened a Finished child's report: it is no longer "new" (S8). */
   openReport(agentId: string): void;
   /** A child's detail opened (S9): a fresh message field, no notice. */
@@ -805,6 +831,20 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
   let wakeWatch: (() => void) | undefined;
   /** The rename field (Owner decision 5): `null` while it is closed. */
   let renaming: RenameState | null = null;
+  /** The Model sheet (D6): `null` while closed. */
+  let models: ModelSheetState | null = null;
+  /** Bumped per open/close: a read that answers for an older open is dropped. */
+  let modelsOpen = 0;
+  /**
+   * The switch this phone landed (D6: the header follows it), while the daemon's
+   * handshake still reports the model it replaced (`from`). A newer handshake
+   * fact (another device's switch, a reopen) wins over it.
+   */
+  let switched: {
+    readonly from: string | undefined;
+    readonly model: string;
+    readonly window: number;
+  } | null = null;
   /**
    * Session info (docs/feat/mobile-session-info.md). Built over the ONE client
    * stack (`deps.info` hands back the port the app wired), and it reads the
@@ -1170,12 +1210,31 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
 
   /** The daemon's model as the header shows it (`undefined`: report nothing). */
   function modelOf(): string | undefined {
-    return infoPort?.daemon()?.model;
+    const daemonModel = infoPort?.daemon()?.model;
+    return switchedNow(daemonModel)?.model ?? daemonModel;
   }
 
   /** The context window the bar divides by (`undefined`: no bar, F6). */
   function windowOf(): number | undefined {
-    return infoPort?.daemon()?.contextWindow;
+    const daemonWindow = infoPort?.daemon()?.contextWindow;
+    return switchedNow(infoPort?.daemon()?.model)?.window ?? daemonWindow;
+  }
+
+  /** This phone's landed switch, while the handshake still reports what it replaced. */
+  function switchedNow(daemonModel: string | undefined): typeof switched {
+    return switched !== null && switched.from === daemonModel ? switched : null;
+  }
+
+  /** The Model sheet's view, from its state and the session's live facts. */
+  function modelView(): ModelSheetView | null {
+    return models === null
+      ? null
+      : modelSheetView({
+          state: models,
+          link: transcript.link,
+          turnRunning: transcript.turn !== null || compaction !== null || clearing,
+          ended: transcript.closed !== null,
+        });
   }
 
   /** The daemon's count at open: the bar's figure until a turn measures one. */
@@ -1364,6 +1423,8 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
       autoAccept: info?.autoAcceptOn() ?? false,
       canCompact: typeof handle?.compact === "function",
       canClear: typeof handle?.clear === "function",
+      canModel: typeof handle?.models === "function" && typeof handle?.setModel === "function",
+      ...(modelOf() === undefined ? {} : { modelLabel: modelOf() }),
     });
   }
 
@@ -1393,6 +1454,7 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
         status.phase === "open" ? infoPort?.session()?.capabilities?.current() : undefined,
       ),
       renaming,
+      modelSheet: modelView(),
       sends,
       activity,
       schedules,
@@ -2468,6 +2530,80 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
     },
     cancelRename() {
       renaming = null;
+      emit();
+    },
+    async openModels() {
+      const session = handle;
+      if (session === null || session.models === undefined) {
+        return;
+      }
+      modelsOpen += 1;
+      const open = modelsOpen;
+      models = { result: null, filter: "", choosing: false, error: null };
+      emit();
+      // The cached answer first (a provider not asked yet reads `asking`), then
+      // the one that waited for discovery (S2-OD2) — the sheet fills, then settles.
+      for (const wait of [false, true]) {
+        try {
+          const result = await session.models({ wait });
+          if (models === null || open !== modelsOpen) {
+            return;
+          }
+          models = { ...models, result, error: null };
+        } catch (error) {
+          if (models === null || open !== modelsOpen) {
+            return;
+          }
+          models = { ...models, error: modelErrorText(error, "read") };
+          emit();
+          return;
+        }
+        emit();
+      }
+    },
+    filterModels(text) {
+      if (models === null) {
+        return;
+      }
+      models = { ...models, filter: text };
+      emit();
+    },
+    async chooseModel(index) {
+      const view = modelView();
+      const session = handle;
+      const current = models;
+      if (view === null || current === null || session === null || session.setModel === undefined) {
+        return;
+      }
+      const pick = pickAt(view, index);
+      if (pick === undefined) {
+        // Refused (a turn runs, the link is down, the session ended) or a pick
+        // is already in flight: the tap does nothing — there is no queue (D6).
+        return;
+      }
+      const open = modelsOpen;
+      const from = infoPort?.daemon()?.model;
+      models = { ...current, choosing: true, error: null };
+      emit();
+      try {
+        const landed = await session.setModel(pick);
+        switched = { from, model: landed.model, window: landed.contextWindow };
+        if (open === modelsOpen) {
+          models = null;
+          modelsOpen += 1;
+        }
+      } catch (error) {
+        // A daemon refusal (a turn started on another device, an unknown pair):
+        // one inline line, the sheet stays open on the same rows.
+        if (models !== null && open === modelsOpen) {
+          models = { ...models, choosing: false, error: modelErrorText(error, "switch") };
+        }
+      }
+      emit();
+    },
+    closeModels() {
+      models = null;
+      modelsOpen += 1;
       emit();
     },
     onLink(href) {

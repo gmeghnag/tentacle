@@ -2396,6 +2396,9 @@ export const FLOWS: readonly string[] = [
   // docs/fix/mobile-turn-error.md: a turn that fails ON THE MODEL shows the
   // model's own error, not «the stream was lost» — the mock's `MODELFAIL` turn.
   "54-turn-error",
+  // docs/feat/model-providers-s2.md D6: the phone's model picker — the Commands
+  // row opens the sheet, the sheet marks the row in use and a tap switches.
+  "55-model-picker",
   // docs/feat/mobile-hub.md H3: the floating button as the hub (sticky fan,
   // Attach, Stop on a HOLD turn, a tapped empty Activity saying "Nothing
   // running") — on a session of its own.
@@ -2571,6 +2574,7 @@ const COMPOSE_SESSION_VARS: Readonly<Record<string, string>> = {
   "34-hub-scheduled": "HUBITEM_ID",
   "34-hub-dictate": "HUBITEM_ID",
   "34-hub-new": "HUBITEM_ID",
+  "55-model-picker": "HUBITEM_ID",
   "40-mascot-shots": "HUBITEM_ID",
   "41-file-view-shots": "FILEVIEW_ID",
   // docs/feat/mobile-native-sheets.md S6: the native sheets' shots + the lock drain,

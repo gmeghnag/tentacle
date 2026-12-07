@@ -1,0 +1,63 @@
+appId: so.tentacle.app
+---
+# 55-model-picker (docs/feat/model-providers-s2.md D6): the phone's half of the
+# model picker. The Commands sheet carries a «Model» row; it opens the Model
+# sheet, which lists the daemon's `session/models` answer (the harness config is
+# old-shape, so ONE `models` group holding the start model, S2-OD4) and marks
+# the row in use. A tap on a row switches (or, on the start row, re-selects the
+# start) and closes the sheet.
+#
+# Its own session (`HUBITEM_ID`), like every hub flow: the picker reads this
+# session's answer, never another flow's.
+- runFlow: _pair.yaml
+- tapOn:
+    id: "computer-${output.computerId}"
+- assertVisible:
+    id: "sessions-list"
+- scrollUntilVisible:
+    element:
+      id: "session-${HUBITEM_ID}"
+    direction: DOWN
+- tapOn:
+    id: "session-${HUBITEM_ID}"
+- assertVisible:
+    id: "session-view"
+- extendedWaitUntil:
+    visible:
+      id: "floating-activity"
+    timeout: 30000
+- runFlow:
+    file: _hub-fan.yaml
+    env:
+      ITEM: "commands"
+- tapOn:
+    id: "hub-item-commands"
+- extendedWaitUntil:
+    visible:
+      id: "commands-sheet"
+    timeout: 5000
+# The row: «Model», with the current model as its value (D6). RED before the
+# feature: no such row existed (the failing run is in the task doc).
+- assertVisible:
+    id: "command-model"
+- tapOn:
+    id: "command-model"
+# The sheet lists the daemon's answer; its first row is the start model (the
+# harness config is old-shape). It must be marked as the one in use.
+- extendedWaitUntil:
+    visible:
+      id: "model-sheet"
+    timeout: 5000
+- extendedWaitUntil:
+    visible:
+      id: "model-row-0"
+    timeout: 10000
+- assertVisible:
+    id: "model-in-use-0"
+# Choosing a row sends its pick and the sheet closes (a landed switch).
+- tapOn:
+    id: "model-row-0"
+- extendedWaitUntil:
+    notVisible:
+      id: "model-sheet"
+    timeout: 10000

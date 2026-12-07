@@ -146,12 +146,13 @@ export function startTargetOf(
     return undefined;
   }
   const listing = groups.filter((group) => group.models.some((row) => row.id === start.model));
-  const named =
-    start.provider === undefined
-      ? undefined
-      : listing.find((group) => group.provider === start.provider);
-  if (named !== undefined) {
-    return { provider: named.provider, id: start.model };
+  if (start.provider !== undefined) {
+    // The config names the start's provider. If that server did not list the id
+    // on this answer (`unreachable`, a timeout, `asking`), the start row is not
+    // on screen: naming another server that happens to list the same id would
+    // mark the wrong row and send `null` (review round 2, finding 2b).
+    const named = listing.find((group) => group.provider === start.provider);
+    return named === undefined ? undefined : { provider: named.provider, id: start.model };
   }
   const only = listing.length === 1 ? listing[0] : undefined;
   return only === undefined ? undefined : { provider: only.provider, id: start.model };

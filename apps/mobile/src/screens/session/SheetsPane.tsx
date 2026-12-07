@@ -25,6 +25,7 @@ import { useSlice } from "../../use-slice.ts";
 import { ActivitySheet } from "../ActivitySheet.tsx";
 import { BrowserPage } from "../BrowserPage.tsx";
 import { CommandsSheet } from "../CommandsSheet.tsx";
+import { ModelSheet } from "../ModelSheet.tsx";
 import { PermissionSheetView } from "../PermissionSheet.tsx";
 import { RenameSheet } from "../RenameSheet.tsx";
 import { SelectTextSheet } from "../SelectTextSheet.tsx";
@@ -135,6 +136,7 @@ export const SheetsPane = memo(function SheetsPane(props: SheetsPaneProps): JSX.
         onCancelClear={() => controller.cancelClear()}
         onClear={() => void controller.clear()}
         onRename={() => actions.current.renameFromCommands()}
+        onModel={() => actions.current.modelFromCommands()}
         onRetry={() => controller.retryLast()}
         onAutoAccept={(on) => void controller.setAutoAccept(on)}
         onClose={() => actions.current.closeCommands()}
@@ -324,6 +326,13 @@ export const SheetsPane = memo(function SheetsPane(props: SheetsPaneProps): JSX.
         onChange={(text) => controller.setRenameText(text)}
         onSave={() => void controller.submitRename()}
         onCancel={() => controller.cancelRename()}
+      />
+      <ModelSheet
+        palette={palette}
+        view={yields ? null : slice.modelSheet}
+        onFilter={(text) => controller.filterModels(text)}
+        onChoose={(index) => void controller.chooseModel(index)}
+        onClose={() => controller.closeModels()}
       />
     </>
   );

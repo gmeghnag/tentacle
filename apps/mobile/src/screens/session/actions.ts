@@ -44,6 +44,8 @@ export interface PaneActions {
   readonly hubDrop: (position: ActivitySettings["position"]) => void;
   // Sheets.
   readonly renameFromCommands: () => void;
+  /** Commands → Model (docs/feat/model-providers-s2.md D6): Rename's `afterDismiss` path. */
+  readonly modelFromCommands: () => void;
   readonly closeCommands: () => void;
   readonly closeInfo: () => void;
   readonly closeTools: () => void;

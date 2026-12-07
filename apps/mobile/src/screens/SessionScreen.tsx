@@ -1348,6 +1348,7 @@ export function SessionScreen({
       menuOpen ||
       hubMenu !== null ||
       renaming !== null ||
+      sheetsSlice.modelSheet !== null ||
       decision !== null ||
       sheetsSlice.sheet.kind !== "idle",
     fits: band !== null && fits(band),
@@ -1441,6 +1442,12 @@ export function SessionScreen({
   const renameFromCommands = () => {
     setCommandsOpen(false);
     setAfterDismiss((queue) => queueAfterDismiss(queue, "rename"));
+  };
+  // Commands → Model (docs/feat/model-providers-s2.md D6): the Model sheet is an
+  // RN `Modal` too, so the same queue — it opens once the Commands route is gone.
+  const modelFromCommands = () => {
+    setCommandsOpen(false);
+    setAfterDismiss((queue) => queueAfterDismiss(queue, "model"));
   };
   /**
    * Session info's Artifacts row: the gallery needs the whole frame, so the route
@@ -1693,6 +1700,8 @@ export function SessionScreen({
   const runIntent = (intent: AfterDismissIntent) => {
     if (intent === "rename") {
       controller.beginRename();
+    } else if (intent === "model") {
+      void controller.openModels();
     } else if (onOpenArtifacts !== undefined) {
       onOpenArtifacts("session-info");
     }
@@ -1946,6 +1955,7 @@ export function SessionScreen({
       ACTIVITY_SETTINGS.set({ ...ACTIVITY_SETTINGS.current(), position }).catch(() => undefined);
     },
     renameFromCommands,
+    modelFromCommands,
     closeCommands,
     closeInfo: closeInfoSheetOnly,
     closeTools,
