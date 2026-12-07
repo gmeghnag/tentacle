@@ -25,13 +25,14 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-async function load(file: unknown) {
+async function load(file: unknown, options: { model?: string; modelEntry?: true } = {}) {
   await writeFile(join(configDir, CONFIG_FILENAME), JSON.stringify(file), "utf8");
   return loadConfig({
     env: { HOME: dir, TENTACLE_NO_SKILLS: "1" },
     configDir,
     cwd: dir,
     scaffold: false,
+    ...options,
   });
 }
 
@@ -119,5 +120,46 @@ describe("the values reach the resolved model", () => {
     expect(cfg.models.plain?.temperature).toBeUndefined();
     expect(cfg.models.plain?.topP).toBeUndefined();
     expect(cfg.models.plain?.reasoningEffort).toBeUndefined();
+  });
+});
+
+describe("the START model takes its entry's sampling values (withMainEntry)", () => {
+  test("a new-shape alias start resolves the alias's values as the main ones", async () => {
+    const cfg = await load({
+      providers: {
+        home: {
+          baseURL: "http://127.0.0.1:11434/v1",
+          models: {
+            qwen: { id: "qwen3:8b", temperature: 0.3, topP: 0.9, reasoningEffort: "off" },
+          },
+        },
+      },
+      model: "qwen",
+    });
+    expect(cfg.mainEntry).toBe("qwen");
+    expect(cfg.temperature).toBe(0.3);
+    expect(cfg.topP).toBe(0.9);
+    expect(cfg.reasoningEffort).toBe("off");
+  });
+
+  test("an old-shape entry start keeps the entry's own values, not the main model's", async () => {
+    const cfg = await load(
+      {
+        model: {
+          baseURL: "http://file/v1",
+          model: "m",
+          temperature: 0.3,
+          topP: 0.9,
+          reasoningEffort: "low",
+        },
+        models: { own: { model: "x", temperature: 0.1 } },
+      },
+      { model: "own", modelEntry: true },
+    );
+    expect(cfg.mainEntry).toBe("own");
+    expect(cfg.temperature).toBe(0.1);
+    // Unset on the entry, so it inherits the main value (like `maxTokens`).
+    expect(cfg.topP).toBe(0.9);
+    expect(cfg.reasoningEffort).toBe("low");
   });
 });

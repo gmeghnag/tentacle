@@ -570,6 +570,11 @@ export function lowerProviders(
               ? { contextWindow: mainModel.contextWindow }
               : {}),
             ...(mainModel.maxTokens !== undefined ? { maxTokens: mainModel.maxTokens } : {}),
+            ...(mainModel.temperature !== undefined ? { temperature: mainModel.temperature } : {}),
+            ...(mainModel.topP !== undefined ? { topP: mainModel.topP } : {}),
+            ...(mainModel.reasoningEffort !== undefined
+              ? { reasoningEffort: mainModel.reasoningEffort }
+              : {}),
             ...(mainModel.maxImageBytes !== undefined
               ? { maxImageBytes: mainModel.maxImageBytes }
               : {}),

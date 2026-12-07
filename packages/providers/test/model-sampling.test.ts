@@ -26,15 +26,22 @@ const ANTHROPIC_SSE = [
   "",
 ].join("\n");
 
-/** Records every body; `status(body)` decides the answer (default 200). */
-function endpoint(sse: string, status: (body: Body) => number = () => 200) {
+/**
+ * Records every body; `status(body)` decides the answer (default 200) and
+ * `detail(body)` the 400 body, so a test can say WHICH field the error names.
+ */
+function endpoint(
+  sse: string,
+  status: (body: Body) => number = () => 200,
+  detail: (body: Body) => string = () => "bad request",
+) {
   const bodies: Body[] = [];
   const fetchImpl = (async (_url: unknown, init?: { body?: unknown }) => {
     const body = JSON.parse(String(init?.body)) as Body;
     bodies.push(body);
     const code = status(body);
     if (code !== 200) {
-      return new Response("bad request", { status: code });
+      return new Response(detail(body), { status: code });
     }
     return new Response(sse, { headers: { "content-type": "text/event-stream" } });
   }) as unknown as typeof fetch;
@@ -126,7 +133,11 @@ describe("S5a the OpenAI-compatible wire carries the configured defaults", () =>
   });
 
   test("a 400 on top_p costs ONE retry without it, and it is remembered", async () => {
-    const fake = endpoint(OPENAI_SSE, (body) => (body.top_p !== undefined ? 400 : 200));
+    const fake = endpoint(
+      OPENAI_SSE,
+      (body) => (body.top_p !== undefined ? 400 : 200),
+      () => '{"error":{"message":"top_p is not supported"}}',
+    );
     const provider = new OpenAIProvider({
       baseURL: "http://x/v1",
       model: "m",
@@ -141,6 +152,52 @@ describe("S5a the OpenAI-compatible wire carries the configured defaults", () =>
     await drain(provider);
     expect(fake.bodies).toHaveLength(3);
     expect(fake.bodies[2]?.top_p).toBeUndefined();
+  });
+
+  test("a 400 naming top_p drops ONLY top_p, and only that is remembered", async () => {
+    const fake = endpoint(
+      OPENAI_SSE,
+      (body) => (body.top_p !== undefined ? 400 : 200),
+      () => '{"error":{"message":"top_p is not supported"}}',
+    );
+    const provider = new OpenAIProvider({
+      baseURL: "http://x/v1",
+      model: "m",
+      topP: 0.9,
+      reasoningEffort: "medium",
+      fetch: fake.fetchImpl,
+    });
+    await drain(provider);
+    expect(fake.bodies).toHaveLength(2);
+    expect(fake.bodies[1]?.top_p).toBeUndefined();
+    // Not named: the configured effort must survive.
+    expect(fake.bodies[1]?.reasoning_effort).toBe("medium");
+    await drain(provider);
+    expect(fake.bodies).toHaveLength(3);
+    expect(fake.bodies[2]?.top_p).toBeUndefined();
+    expect(fake.bodies[2]?.reasoning_effort).toBe("medium");
+  });
+
+  test("an UNNAMED 400 retries without both but latches neither", async () => {
+    const fake = endpoint(OPENAI_SSE, (body) =>
+      body.top_p !== undefined || body.reasoning_effort !== undefined ? 400 : 200,
+    );
+    const provider = new OpenAIProvider({
+      baseURL: "http://x/v1",
+      model: "m",
+      topP: 0.9,
+      reasoningEffort: "medium",
+      fetch: fake.fetchImpl,
+    });
+    await drain(provider);
+    expect(fake.bodies).toHaveLength(2);
+    expect(fake.bodies[1]?.top_p).toBeUndefined();
+    expect(fake.bodies[1]?.reasoning_effort).toBeUndefined();
+    // No permanent drop: the next turn tries the configured values again.
+    await drain(provider);
+    expect(fake.bodies).toHaveLength(4);
+    expect(fake.bodies[2]?.top_p).toBe(0.9);
+    expect(fake.bodies[2]?.reasoning_effort).toBe("medium");
   });
 
   test("a 400 on reasoning_effort retries once without it, keeping temperature", async () => {
@@ -218,8 +275,12 @@ describe("S5a the Anthropic wire carries the configured defaults", () => {
     expect("output_config" in (fake.bodies[0] ?? {})).toBe(false);
   });
 
-  test("a 400 on output_config costs ONE retry without it, and it is remembered", async () => {
-    const fake = endpoint(ANTHROPIC_SSE, (body) => (body.output_config ? 400 : 200));
+  test("a 400 naming output_config drops ONLY it, and only that is remembered", async () => {
+    const fake = endpoint(
+      ANTHROPIC_SSE,
+      (body) => (body.output_config !== undefined ? 400 : 200),
+      () => '{"type":"error","error":{"message":"output_config: extra inputs are not permitted"}}',
+    );
     const provider = new AnthropicProvider({
       baseURL: "http://x/v1",
       model: "m",
@@ -232,10 +293,35 @@ describe("S5a the Anthropic wire carries the configured defaults", () => {
     await drain(provider);
     expect(fake.bodies).toHaveLength(2);
     expect("output_config" in (fake.bodies[1] ?? {})).toBe(false);
-    expect(fake.bodies[1]?.top_p).toBeUndefined();
+    expect(fake.bodies[1]?.top_p).toBe(0.8);
     expect(fake.bodies[1]?.temperature).toBe(0.2);
-    // Remembered: the next turn skips both without a rejection.
+    // Remembered: the next turn skips only the named field.
     await drain(provider);
     expect(fake.bodies).toHaveLength(3);
+    expect("output_config" in (fake.bodies[2] ?? {})).toBe(false);
+    expect(fake.bodies[2]?.top_p).toBe(0.8);
+  });
+
+  test("an UNNAMED 400 retries without both but latches neither", async () => {
+    const fake = endpoint(ANTHROPIC_SSE, (body) =>
+      body.top_p !== undefined || body.output_config !== undefined ? 400 : 200,
+    );
+    const provider = new AnthropicProvider({
+      baseURL: "http://x/v1",
+      model: "m",
+      apiKey: "k",
+      topP: 0.8,
+      reasoningEffort: "low",
+      fetch: fake.fetchImpl,
+    });
+    await drain(provider);
+    expect(fake.bodies).toHaveLength(2);
+    expect(fake.bodies[1]?.top_p).toBeUndefined();
+    expect("output_config" in (fake.bodies[1] ?? {})).toBe(false);
+    // No permanent drop: the next turn tries the configured values again.
+    await drain(provider);
+    expect(fake.bodies).toHaveLength(4);
+    expect(fake.bodies[2]?.top_p).toBe(0.8);
+    expect(fake.bodies[2]?.output_config).toEqual({ effort: "low" });
   });
 });

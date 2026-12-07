@@ -42,6 +42,13 @@ import {
 } from "./images.ts";
 import { toDraft2020 } from "./json-schema-2020.ts";
 import {
+  DROP_ALL_SAMPLING,
+  NO_NAMED_SAMPLING,
+  NO_SAMPLING_DROP,
+  type NamedSamplingFields,
+  type SamplingDrop,
+} from "./sampling-fields.ts";
+import {
   asRecord,
   positiveInt,
   propsFacts,
@@ -242,10 +249,12 @@ export class OpenAIProvider implements ModelProvider {
    */
   private reasoningEchoRefused = false;
   /**
-   * This endpoint 400ed a request carrying `top_p`/`reasoning_effort` and
-   * accepted the same request without them (S5a): never send them again.
+   * Which of `top_p`/`reasoning_effort` this endpoint 400ed a request for and
+   * then accepted without (S5a): never send THAT field again. A 400 that named
+   * neither costs one retry without both and latches nothing, so a cause we did
+   * not identify never drops a configured value for the provider's lifetime.
    */
-  private samplingRefused = false;
+  private samplingRefused: SamplingDrop = NO_SAMPLING_DROP;
 
   /** The memoised server-window probe: every outcome, once per instance (D3). */
   private serverWindow: Promise<ServerWindowProbe> | undefined;
@@ -404,7 +413,7 @@ export class OpenAIProvider implements ModelProvider {
       false,
       this.reasoningEchoRefused ? undefined : this.id,
       undefined,
-      true,
+      DROP_ALL_SAMPLING,
     );
     const templated = await post("/apply-template", {
       messages: payload.messages,
@@ -446,8 +455,8 @@ export class OpenAIProvider implements ModelProvider {
     images: ImageBuildOptions,
     reasoningOff: boolean,
     echo: boolean,
-    /** Omit `top_p`/`reasoning_effort`: this server refused them once (S5a). */
-    dropSampling: boolean,
+    /** Omit the sampling fields this server refused once (S5a). */
+    dropSampling: SamplingDrop,
   ): Promise<Response> {
     const init: RequestInit = {
       method: "POST",
@@ -492,20 +501,37 @@ export class OpenAIProvider implements ModelProvider {
       request.messages.some((m, i) => i >= floor && ownOpenAIReasoning(m, this.id) !== undefined);
     let res = await this.post(headers, request, images, wantOff, echoing, this.samplingRefused);
     // S5a: `top_p`/`reasoning_effort` a server may not know — one retry without
-    // them (and without the voice switches, F9's retry), latched only when the
-    // retry succeeds, so a 400 for another cause teaches nothing.
-    const willSample = !this.samplingRefused && hasSamplingFields(request, this.config);
+    // them (and without the voice switches, F9's retry). Only a field the 400
+    // body NAMES is latched when the retry succeeds; an unnamed 400 drops both
+    // for the retry but is not remembered (the review's silent-drop fix).
+    const sendsTopP = (request.topP ?? this.config.topP) !== undefined;
+    const sendsEffort = (request.reasoningEffort ?? this.config.reasoningEffort) !== undefined;
+    const willSample =
+      (!this.samplingRefused.topP && sendsTopP) || (!this.samplingRefused.effort && sendsEffort);
     let dropSampling = this.samplingRefused;
     if (res.status === 400 && (wantOff || willSample)) {
-      await discardBody(res);
+      const named = willSample ? namesSamplingFields(await safeText(res)) : NO_NAMED_SAMPLING;
+      if (!willSample) {
+        await discardBody(res);
+      }
       const wasOff = wantOff;
-      dropSampling = true;
+      dropSampling = {
+        topP:
+          this.samplingRefused.topP ||
+          (sendsTopP && !this.samplingRefused.topP && (named.topP || !named.any)),
+        effort:
+          this.samplingRefused.effort ||
+          (sendsEffort && !this.samplingRefused.effort && (named.effort || !named.any)),
+      };
       res = await this.post(headers, request, images, false, echoing, dropSampling);
       if (wasOff) {
         this.reasoningSwitchesRefused = res.ok;
       }
-      if (willSample) {
-        this.samplingRefused = res.ok;
+      if (willSample && res.ok) {
+        this.samplingRefused = {
+          topP: this.samplingRefused.topP || (sendsTopP && named.topP),
+          effort: this.samplingRefused.effort || (sendsEffort && named.effort),
+        };
       }
     }
     if (echoing && res.status === 400) {
@@ -727,15 +753,11 @@ export function echoFloor(messages: readonly ChatMessage[], tools?: ChatRequest[
   return 0;
 }
 
-/** Whether this request's body will carry `top_p`/`reasoning_effort` (S5a). */
-function hasSamplingFields(
-  req: ChatRequest,
-  config: Pick<OpenAIProviderConfig, "topP" | "reasoningEffort">,
-): boolean {
-  return (
-    (req.topP ?? config.topP) !== undefined ||
-    (req.reasoningEffort ?? config.reasoningEffort) !== undefined
-  );
+/** Which of `top_p`/`reasoning_effort` a 400 body names (S5a). */
+function namesSamplingFields(body: string): NamedSamplingFields {
+  const topP = /\btop_p\b/.test(body);
+  const effort = /\breasoning_effort\b/.test(body);
+  return { topP, effort, any: topP || effort };
 }
 
 function buildPayload(
@@ -748,8 +770,8 @@ function buildPayload(
   echoSource?: string,
   /** The model entry's configured sampling defaults (model-providers S5a). */
   defaults: Pick<OpenAIProviderConfig, "temperature" | "topP" | "reasoningEffort"> = {},
-  /** Omit `top_p`/`reasoning_effort`: the server refused them once (S5a). */
-  dropSampling = false,
+  /** Omit the sampling fields the server refused once (S5a). */
+  dropSampling: SamplingDrop = NO_SAMPLING_DROP,
 ): Record<string, unknown> {
   const payload: Record<string, unknown> = {
     model,
@@ -771,7 +793,7 @@ function buildPayload(
   if (reasoningOff) {
     payload.reasoning_effort = "none";
     payload.chat_template_kwargs = { enable_thinking: false };
-  } else if (!dropSampling) {
+  } else if (!dropSampling.effort) {
     const effort = req.reasoningEffort ?? defaults.reasoningEffort;
     if (effort === "off") {
       payload.reasoning_effort = "none";
@@ -781,7 +803,7 @@ function buildPayload(
     }
   }
   const topP = req.topP ?? defaults.topP;
-  if (topP !== undefined && !dropSampling) {
+  if (topP !== undefined && !dropSampling.topP) {
     payload.top_p = topP;
   }
   const maxTokens = req.maxTokens ?? defaultMaxTokens;

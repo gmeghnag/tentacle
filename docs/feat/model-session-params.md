@@ -433,6 +433,41 @@ Mutations, each run and reverted (all showed the named test red):
 packages/providers/test` 329 pass / 0 fail; the four cli/model test files + core
 1697 pass / 0 fail; `biome check` on all 14 changed TS files clean.
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-07*
+
+Both Review findings fixed, each with a red test on the buggy code and a
+mutation that turns the new test red.
+
+- **HIGH: the start model ignored its entry's sampling keys — TWO sites, not
+  one.** (a) A new-shape alias start never goes through `withMainEntry`: it is
+  mapped in `providers.ts` (`mainModel` → `file.model`), and that copy omitted
+  the three keys — added. (b) The old-shape `--model <entry>` path does use
+  `withMainEntry`, which kept the main values in `rest` and re-added only
+  `maxTokens`/`maxImageBytes`/`images` — now strips and re-adds `temperature`/
+  `topP`/`reasoningEffort` too (`models.ts`, `MainModelFields` gained the
+  three). Red: the two new config tests failed (`undefined`, and `0.3` instead
+  of the entry's `0.1`) plus the new `configuredModelProvider` test; green after.
+  Mutation: delete the three re-adds in `withMainEntry` → 2 red; delete the
+  three in `providers.ts` → the alias-start test red.
+- **MEDIUM: any 400 latched "both newer fields refused" for the provider's
+  lifetime.** Replaced the boolean with `SamplingDrop {topP, effort}`
+  (`providers/src/sampling-fields.ts`): a 400 body that NAMES a field
+  (`top_p` / `reasoning_effort`; `top_p` / `output_config`|`effort`) drops only
+  that field and latches only that field when the retry succeeds; an UNNAMED
+  400 drops both for the retry but latches neither, so the next turn tries the
+  configured values again (one extra retry in that pathological case, never a
+  silent permanent drop). The old "remembered" test now sends a body naming the
+  field; two new tests per provider cover named-only and unnamed-no-latch. Red
+  before green (4 failures); mutations: latch both unconditionally in either
+  provider → 2 red each; drop both regardless of the name → 1 red each.
+
+Tests: `bun test packages/config/test packages/providers/test
+packages/cli/test/models-providers.test.ts packages/tools/test/anthropic-schemas.test.ts`
+1050 pass / 0 fail. `biome check` clean on the 8 changed TS files. Gate left to
+the orchestrator.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-07*

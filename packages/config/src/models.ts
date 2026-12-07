@@ -260,6 +260,10 @@ interface MainModelFields {
   readonly apiKey?: string;
   readonly contextWindow: number;
   readonly maxTokens?: number;
+  /** The main model's sampling values: an ENTRY's replace them (`withMainEntry`). */
+  readonly temperature?: number;
+  readonly topP?: number;
+  readonly reasoningEffort?: "off" | "low" | "medium" | "high";
   readonly maxImageBytes?: number;
   readonly images?: boolean;
   readonly titleModel?: string;
@@ -273,9 +277,11 @@ interface MainModelFields {
 
 /**
  * The run's main model becomes entry `name` (`--model <entry>`,
- * docs/feat/model-switch.md): its connection, ids and limits replace the main
- * ones. The key is the ENTRY's — with none the main key is removed, never sent
- * to another endpoint — and an entry with its own connection drops
+ * docs/feat/model-switch.md): its connection, ids, limits and sampling values
+ * replace the main ones (a value the entry does not carry is dropped, never
+ * sent from the main model to another endpoint). The key is the ENTRY's — with
+ * none the main key is removed, never sent to another endpoint — and an entry
+ * with its own connection drops
  * `titleModel` (an id on the old endpoint). `models` is untouched.
  */
 export function withMainEntry<C extends MainModelFields>(config: C, name: string): C {
@@ -288,6 +294,9 @@ export function withMainEntry<C extends MainModelFields>(config: C, name: string
     maxTokens: _maxTokens,
     maxImageBytes: _maxImageBytes,
     images: _images,
+    temperature: _temperature,
+    topP: _topP,
+    reasoningEffort: _reasoningEffort,
     titleModel,
     ...rest
   } = config;
@@ -299,6 +308,9 @@ export function withMainEntry<C extends MainModelFields>(config: C, name: string
     contextWindow: entry.contextWindow,
     ...(entry.apiKey !== undefined ? { apiKey: entry.apiKey } : {}),
     ...(entry.maxTokens !== undefined ? { maxTokens: entry.maxTokens } : {}),
+    ...(entry.temperature !== undefined ? { temperature: entry.temperature } : {}),
+    ...(entry.topP !== undefined ? { topP: entry.topP } : {}),
+    ...(entry.reasoningEffort !== undefined ? { reasoningEffort: entry.reasoningEffort } : {}),
     ...(entry.maxImageBytes !== undefined ? { maxImageBytes: entry.maxImageBytes } : {}),
     ...(entry.images !== undefined ? { images: entry.images } : {}),
     ...(titleModel !== undefined && entry.apiKeySource === "inherited" ? { titleModel } : {}),

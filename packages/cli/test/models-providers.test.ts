@@ -5,12 +5,14 @@
  */
 import { describe, expect, test } from "bun:test";
 import type { AgentType } from "@tentacle/agent";
+import { withMainEntry } from "@tentacle/config";
 import type { ResolvedModel } from "@tentacle/config";
 import type { ModelProvider } from "@tentacle/core";
 import type { CreateModelProviderOptions } from "@tentacle/providers";
 import type { TentacleConfig } from "../src/config.ts";
 import { laptopModels } from "../src/engine-runtime.ts";
 import {
+  configuredModelProvider,
   createModelProviders,
   subagentModelResolver,
   titleProvider,
@@ -349,6 +351,33 @@ describe("subagentModelResolver", () => {
 });
 
 describe("S5a sampling defaults reach the factory", () => {
+  test("configuredModelProvider: an alias start carries the alias's values", () => {
+    const started = withMainEntry(
+      {
+        ...config,
+        contextWindow: 128000,
+        models: {
+          ...config.models,
+          qwen: entry({
+            model: "m-qwen",
+            baseURL: "http://home:11434/v1",
+            temperature: 0.3,
+            topP: 0.9,
+            reasoningEffort: "off",
+          }),
+        },
+      },
+      "qwen",
+    );
+    const f = spyFactory();
+    configuredModelProvider(started, started.model, f.create);
+    const made = madeOnce(f);
+    expect(made.model).toBe("m-qwen");
+    expect(made.temperature).toBe(0.3);
+    expect(made.topP).toBe(0.9);
+    expect(made.reasoningEffort).toBe("off");
+  });
+
   test("forEntry passes the entry's temperature/topP/reasoningEffort", () => {
     const f = spyFactory();
     const withSampling = {
