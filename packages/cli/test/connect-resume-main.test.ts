@@ -84,7 +84,7 @@ afterAll(async () => {
   await daemon.stop();
   const previous = saved.TENTACLE_CONFIG_DIR;
   if (previous === undefined) {
-    // NOT `process.env.X = undefined`: that stores the STRING "undefined", which
+    // NOT an assignment of `undefined`: Bun stores the STRING "undefined", which
     // then becomes a real config directory (it created one at the repo root
     // during this round). A computed key is the biome-clean way to unset it.
     const key = "TENTACLE_CONFIG_DIR";

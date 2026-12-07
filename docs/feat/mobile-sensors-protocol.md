@@ -249,4 +249,22 @@ red-before-green is itself the mutation (drop it → `-32005`).
   configs; grep for `sensor.ts` / `sensors/` / `sensor-stub` in their output: no hits.
 - Not run here (per the executor brief): the full `bun run check`.
 
+### Gate repair (fix pass)
+
+*— deepseek, 2026-12-07*
+
+The orchestrator's post-exec gate failed 15 CLI tests, all with
+`"home" is a provider name, and TENTACLE_PROVIDER changes its server: set
+TENTACLE_MODEL too`. Root cause: `packages/cli/test/config-main.test.ts`
+restored `TENTACLE_PROVIDER` with `= undefined`, which Bun stores as the STRING
+`"undefined"` (truthy). The serial runner shares one `process.env`, so every
+later file's first-run config (`model: "home"`) was refused. Reproduced by
+running `config-main.test.ts` then `tui-version-option.test.ts` in one process
+(the second threw that exact error); fixed by delete-or-restore, and the same
+`= undefined` shape was removed from `main.test.ts` / `ps-dispatch.test.ts`
+(`TENTACLE_MODEL_API_KEY`). `scripts/test/env-guard.test.ts` now scans test
+sources for that shape (red on the old lines, green after). Re-ran the five
+affected files serially and in parallel: 95/101 pass, 0 fail; `biome check` on
+the five changed files: clean. No production code touched.
+
 ## Review

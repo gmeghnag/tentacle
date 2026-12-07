@@ -348,13 +348,17 @@ describe("the command surface (owner Q7)", () => {
     const limit = await run(["get", "model.maxImageBytes"]);
     expect(limit.code).toBe(0);
     expect(limit.out.trim()).toBe("model.maxImageBytes = 5242880  # default (openai-compatible)");
-    // An env var is an origin too, and the value follows it.
+    // An env var is an origin too, and the value follows it. Restore by DELETE:
+    // `= undefined` would store the STRING "undefined" (a truthy provider that
+    // refuses the next file's first-run config in the same test process).
+    const savedProvider = process.env.TENTACLE_PROVIDER;
     process.env.TENTACLE_PROVIDER = "anthropic";
     try {
       const anthropic = await run(["get", "model.images"]);
       expect(anthropic.out.trim()).toBe("model.images = true  # default (anthropic)");
     } finally {
-      process.env.TENTACLE_PROVIDER = undefined;
+      if (savedProvider === undefined) Reflect.deleteProperty(process.env, "TENTACLE_PROVIDER");
+      else process.env.TENTACLE_PROVIDER = savedProvider;
     }
   });
 
