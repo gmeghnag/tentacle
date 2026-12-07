@@ -176,6 +176,53 @@ describe("current mark and pick", () => {
     expect(pickFor(anthropic, sonnet, RESULT)).toBe("sonnet");
     expect(pickFor(home, fourteen, RESULT)).toEqual({ provider: "home", id: "qwen3:14b" });
   });
+
+  // Review round 1: two servers listing the start id used to mark BOTH rows as
+  // current, and both sent `null` — choosing work silently stayed on home.
+  const DUP: ModelsResult = {
+    start: { model: "qwen3:8b", contextWindow: 32768, provider: "home" },
+    entries: [],
+    active: null,
+    startTarget: { provider: "home", id: "qwen3:8b" },
+    groups: [
+      {
+        provider: "home",
+        local: true,
+        state: "ok",
+        models: [{ id: "qwen3:8b" }, { id: "llama3" }],
+      },
+      { provider: "work", local: true, state: "ok", models: [{ id: "qwen3:8b" }] },
+    ],
+  };
+
+  test("two servers list the start id: only startTarget's row is current and picks null", () => {
+    const home = group(DUP, "home");
+    const work = group(DUP, "work");
+    expect(home.models.map((row) => isCurrent(home, row, DUP))).toEqual([true, false]);
+    expect(work.models.map((row) => isCurrent(work, row, DUP))).toEqual([false]);
+    const [homeStart] = home.models;
+    const [workStart] = work.models;
+    if (homeStart === undefined || workStart === undefined) {
+      throw new Error("rows");
+    }
+    expect(pickFor(home, homeStart, DUP)).toBeNull();
+    expect(pickFor(work, workStart, DUP)).toEqual({ provider: "work", id: "qwen3:8b" });
+  });
+
+  test("no startTarget across two groups: nothing marked, every row sends its pair", () => {
+    const { startTarget: _target, ...bare } = DUP;
+    const home = group(bare, "home");
+    const work = group(bare, "work");
+    expect(
+      catalogueGroups(bare).flatMap((g) => g.models.map((r) => isCurrent(g, r, bare))),
+    ).toEqual([false, false, false]);
+    const [workStart] = work.models;
+    if (workStart === undefined) {
+      throw new Error("rows");
+    }
+    expect(pickFor(work, workStart, bare)).toEqual({ provider: "work", id: "qwen3:8b" });
+    expect(home.models.some((row) => pickFor(home, row, bare) === null)).toBe(false);
+  });
 });
 
 describe("resolveTyped (S2-OD9)", () => {

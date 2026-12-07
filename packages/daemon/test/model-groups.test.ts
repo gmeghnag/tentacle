@@ -5,7 +5,7 @@
  * the migrate hint and no discovery.
  */
 import { describe, expect, test } from "bun:test";
-import { MIGRATE_HINT, modelGroups } from "../src/model-groups.ts";
+import { MIGRATE_HINT, modelGroups, startTargetOf } from "../src/model-groups.ts";
 
 const HEAH = {
   start: { model: "qwen3:8b", entry: "qwen" },
@@ -115,5 +115,51 @@ describe("modelGroups", () => {
     });
     expect(groups[0]?.state).toBe("unreachable");
     expect(groups[0]?.models.map((row) => row.alias)).toEqual(["qwen"]);
+  });
+});
+
+describe("startTargetOf (review round 1)", () => {
+  const dupGroups = modelGroups({
+    start: { model: "qwen3:8b" },
+    entries: [],
+    providers: [
+      {
+        provider: "home",
+        local: true,
+        aliases: [{ alias: "h", id: "qwen3:8b", contextWindow: 1 }],
+      },
+      { provider: "work", local: true, aliases: [] },
+    ],
+    discovered: [
+      { provider: "home", local: true, state: "ok", ids: ["qwen3:8b", "llama3"] },
+      { provider: "work", local: true, state: "ok", ids: ["qwen3:8b"] },
+    ],
+  });
+
+  test("the named provider wins when two servers list the start id", () => {
+    expect(startTargetOf({ model: "qwen3:8b", provider: "work" }, dupGroups)).toEqual({
+      provider: "work",
+      id: "qwen3:8b",
+    });
+    expect(startTargetOf({ model: "qwen3:8b", provider: "home" }, dupGroups)).toEqual({
+      provider: "home",
+      id: "qwen3:8b",
+    });
+  });
+
+  test("two servers and no named provider: no guess — nothing is marked", () => {
+    expect(startTargetOf({ model: "qwen3:8b" }, dupGroups)).toBeUndefined();
+  });
+
+  test("one listing is the start row even without a named provider", () => {
+    expect(startTargetOf({ model: "llama3" }, dupGroups)).toEqual({
+      provider: "home",
+      id: "llama3",
+    });
+  });
+
+  test("an alias start needs no target (its alias row is unique)", () => {
+    expect(startTargetOf({ model: "qwen3:8b", entry: "h" }, dupGroups)).toBeUndefined();
+    expect(startTargetOf({ model: "absent" }, dupGroups)).toBeUndefined();
   });
 });

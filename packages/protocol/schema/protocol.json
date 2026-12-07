@@ -4463,6 +4463,19 @@
           },
           "required": ["contextWindow", "model"],
           "type": "object"
+        },
+        "startTarget": {
+          "additionalProperties": true,
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "provider": {
+              "type": "string"
+            }
+          },
+          "required": ["id", "provider"],
+          "type": "object"
         }
       },
       "required": ["active", "entries", "start"],

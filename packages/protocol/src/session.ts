@@ -2204,6 +2204,15 @@ export const ModelsResultSchema = z.object({
       }),
     )
     .optional(),
+  /**
+   * The start model's `{provider, id}` when it is not an alias
+   * (`docs/feat/model-providers-s2.md` review round 1): the ONE row `/model
+   * default` is, so two servers listing the same id cannot both be marked (and
+   * both pick `null`). Absent when the start is an alias, or when the daemon
+   * cannot name its provider; the client then marks a row only in a one-group
+   * answer.
+   */
+  startTarget: z.object({ provider: z.string(), id: z.string() }).optional(),
   /** The discovered pick in use (`{provider, id}`); absent for an alias or the start. */
   activeTarget: z.object({ provider: z.string(), id: z.string() }).optional(),
 });

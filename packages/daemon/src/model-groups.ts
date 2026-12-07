@@ -59,7 +59,11 @@ export function modelGroups(input: {
   readonly providers?: readonly CatalogueProvider[] | undefined;
   /** The run's own endpoint is local (the old-shape group's word). */
   readonly local?: boolean | undefined;
-  readonly start: { readonly model: string; readonly entry?: string | undefined };
+  readonly start: {
+    readonly model: string;
+    readonly entry?: string | undefined;
+    readonly provider?: string | undefined;
+  };
   readonly entries: readonly { readonly name: string; readonly model: string }[];
   readonly discovered: readonly DiscoveryRow[];
 }): ModelGroup[] {
@@ -120,4 +124,35 @@ export function modelGroups(input: {
       models: rows,
     };
   });
+}
+
+/**
+ * The start model's `{provider, id}` — the ONE row `/model default` is
+ * (`docs/feat/model-providers-s2.md` review round 1). An alias start needs no
+ * target (its unique alias row picks `null`); an entry-less start is named by
+ * its provider when the config knows it, else only when exactly one group
+ * lists the id. Two servers listing it, no named provider: nothing is marked,
+ * and either row sends its own pair — never a silent `null` on the wrong server.
+ */
+export function startTargetOf(
+  start: {
+    readonly model: string;
+    readonly entry?: string | undefined;
+    readonly provider?: string | undefined;
+  },
+  groups: readonly ModelGroup[],
+): { readonly provider: string; readonly id: string } | undefined {
+  if (start.entry !== undefined) {
+    return undefined;
+  }
+  const listing = groups.filter((group) => group.models.some((row) => row.id === start.model));
+  const named =
+    start.provider === undefined
+      ? undefined
+      : listing.find((group) => group.provider === start.provider);
+  if (named !== undefined) {
+    return { provider: named.provider, id: start.model };
+  }
+  const only = listing.length === 1 ? listing[0] : undefined;
+  return only === undefined ? undefined : { provider: only.provider, id: start.model };
 }

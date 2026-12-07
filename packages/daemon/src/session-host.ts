@@ -89,7 +89,12 @@ import {
   type WorkflowWaitTiming,
   workflowCatalogueResult,
 } from "./hosted-session.ts";
-import { type CatalogueProvider, type DiscoveryRow, modelGroups } from "./model-groups.ts";
+import {
+  type CatalogueProvider,
+  type DiscoveryRow,
+  modelGroups,
+  startTargetOf,
+} from "./model-groups.ts";
 
 export type { BrowserHostPort } from "./hosted-session.ts";
 import type { DesktopPort } from "./desktop-port.ts";
@@ -2191,21 +2196,23 @@ export class SessionHost {
     }
     const active = modelSwitch?.current() ?? null;
     const target = modelSwitch?.currentTarget?.();
+    const groups =
+      discovery === undefined
+        ? undefined
+        : modelGroups({
+            ...(catalogue.providers !== undefined ? { providers: catalogue.providers } : {}),
+            ...(catalogue.local !== undefined ? { local: catalogue.local } : {}),
+            start: catalogue.start,
+            entries: catalogue.entries,
+            discovered: discovery.snapshot(),
+          });
+    const startTarget = groups === undefined ? undefined : startTargetOf(catalogue.start, groups);
     return {
       start: catalogue.start,
       entries: [...catalogue.entries],
       active,
-      ...(discovery === undefined
-        ? {}
-        : {
-            groups: modelGroups({
-              ...(catalogue.providers !== undefined ? { providers: catalogue.providers } : {}),
-              ...(catalogue.local !== undefined ? { local: catalogue.local } : {}),
-              start: catalogue.start,
-              entries: catalogue.entries,
-              discovered: discovery.snapshot(),
-            }),
-          }),
+      ...(groups !== undefined ? { groups } : {}),
+      ...(startTarget !== undefined ? { startTarget } : {}),
       ...(target !== undefined ? { activeTarget: target } : {}),
     };
   }

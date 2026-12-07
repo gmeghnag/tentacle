@@ -20,6 +20,7 @@ import {
 import { type Notice, warning } from "@tentacle/core";
 import type { ModelsResult } from "@tentacle/protocol";
 import { formatTokens } from "./format.ts";
+import { glyphs } from "./glyphs.ts";
 import type { PanelView, PanelViewRow } from "./tree-panel.ts";
 
 export interface ModelPickerState {
@@ -140,7 +141,7 @@ export function modelPickerView(
     const selected = line.index === state.cursor;
     return {
       kind: "child",
-      text: cut(`${selected ? "❯" : " "} ${modelRowText(line.item, data)}`, width),
+      text: cut(`${selected ? glyphs().pointer : " "} ${modelRowText(line.item, data)}`, width),
       selected,
     };
   });

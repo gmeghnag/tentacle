@@ -120,14 +120,24 @@ export function collapse(
   });
 }
 
-/** The row is the run's start model (`/model default`). */
+/**
+ * The row is the run's start model (`/model default`). The daemon names it
+ * (`startTarget`) so two servers listing one id cannot both be marked (review
+ * round 1); an answer without one marks the start only when ONE group is shown
+ * (an older daemon, or an old-shape file) — never a guess across servers.
+ */
 function isStart(group: CatalogueGroup, row: CatalogueRow, result: ModelsResult): boolean {
   const entry = result.start.entry;
   if (entry !== undefined) {
     return row.alias === entry;
   }
-  // A start with no entry (a provider name or a plain id): its first row by id.
-  return firstById(group, result.start.model) === row;
+  const target = result.startTarget;
+  if (target !== undefined) {
+    return target.provider === group.provider && target.id === row.id;
+  }
+  // A start with no entry and no target (a provider name or a plain id): its
+  // first row by id, only where there is no second group to confuse it with.
+  return catalogueGroups(result).length === 1 && firstById(group, result.start.model) === row;
 }
 
 function firstById(group: CatalogueGroup, id: string): CatalogueRow | undefined {

@@ -6,6 +6,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { Agent } from "@tentacle/agent";
+import type { ModelCatalogue } from "@tentacle/config";
 import {
   type ChatRequest,
   type ExecutionEnvironment,
@@ -44,7 +45,14 @@ const CATALOGUE = {
 
 const FACTS = { "qwen3:14b": { contextWindow: 40000, images: false } };
 
-function rig(options: { gateRefresh?: boolean; discovery?: boolean } = {}) {
+function rig(
+  options: {
+    gateRefresh?: boolean;
+    discovery?: boolean;
+    catalogue?: ModelCatalogue;
+    discovered?: DiscoveryRow[];
+  } = {},
+) {
   const requests: string[] = [];
   let release: () => void = () => {};
   let gate: Promise<void> | undefined;
@@ -63,28 +71,29 @@ function rig(options: { gateRefresh?: boolean; discovery?: boolean } = {}) {
   const picks: string[] = [];
   /** What the daemon's own last answer said; `asking` until released. */
   let said: "asking" | "ok" = "asking";
-  const snapshot = (): DiscoveryRow[] => [
-    {
-      provider: "home",
-      local: true,
-      state: said,
-      ids: said === "ok" ? ["qwen3:8b", "qwen3:14b"] : [],
-      facts: FACTS,
-    },
-    {
-      provider: "anthropic",
-      local: false,
-      state: "no-key",
-      keyVariable: "ANTHROPIC_API_KEY",
-      ids: [],
-    },
-  ];
+  const snapshot = (): DiscoveryRow[] =>
+    options.discovered ?? [
+      {
+        provider: "home",
+        local: true,
+        state: said,
+        ids: said === "ok" ? ["qwen3:8b", "qwen3:14b"] : [],
+        facts: FACTS,
+      },
+      {
+        provider: "anthropic",
+        local: false,
+        state: "no-key",
+        keyVariable: "ANTHROPIC_API_KEY",
+        ids: [],
+      },
+    ];
   const held = Promise.withResolvers<void>();
   const discoveryGate = options.gateRefresh ? held.promise : Promise.resolve();
   let refreshes = 0;
   const host = new SessionHost({
     defaultCwd: "/tmp/session-host-models",
-    models: () => CATALOGUE,
+    models: () => options.catalogue ?? CATALOGUE,
     ...(options.discovery === false
       ? {}
       : {
@@ -344,6 +353,42 @@ describe("session/models with discovery", () => {
       { alias: "qwen", id: "qwen3:8b", contextWindow: 32768 },
       { id: "qwen3:14b", contextWindow: 40000, images: false },
     ]);
+  });
+
+  test("the start model's {provider,id} names the ONE row /model default is", async () => {
+    const r = rig();
+    await r.open();
+    const listed = (await r.request("session/models", { sessionId: "S" })) as {
+      startTarget?: { provider: string; id: string };
+    };
+    expect(listed.startTarget).toEqual({ provider: "home", id: "qwen3:8b" });
+  });
+
+  test("a provider-named start is marked on THAT server, not on one that also lists the id", async () => {
+    const catalogue: ModelCatalogue = {
+      start: { model: "qwen3:8b", contextWindow: 32768, provider: "work" },
+      entries: [],
+      providers: [
+        {
+          provider: "home",
+          local: true,
+          aliases: [{ alias: "h", id: "qwen3:8b", contextWindow: 1 }],
+        },
+        { provider: "work", local: true, aliases: [] },
+      ],
+    };
+    const r = rig({
+      catalogue,
+      discovered: [
+        { provider: "home", local: true, state: "ok", ids: ["qwen3:8b"] },
+        { provider: "work", local: true, state: "ok", ids: ["qwen3:8b"] },
+      ],
+    });
+    await r.open();
+    const listed = (await r.request("session/models", { sessionId: "S" })) as {
+      startTarget?: { provider: string; id: string };
+    };
+    expect(listed.startTarget).toEqual({ provider: "work", id: "qwen3:8b" });
   });
 
   test("a host with no discovery keeps today's answer: no groups", async () => {

@@ -200,6 +200,12 @@ export interface ModelCatalogue {
     readonly model: string;
     readonly contextWindow: number;
     readonly entry?: string;
+    /**
+     * The provider the main model NAMED (`namedProvider`, S3-A), when there is
+     * one: the picker's `startTarget` (docs/feat/model-providers-s2.md review
+     * round 1), so only that provider's row is the start.
+     */
+    readonly provider?: string;
   };
   readonly entries: readonly {
     readonly name: string;
@@ -242,6 +248,8 @@ interface MainModelFields {
   readonly images?: boolean;
   readonly titleModel?: string;
   readonly mainEntry?: string;
+  /** The provider the main model NAMED (`"model": "home"`): the start row's group. */
+  readonly namedProvider?: string;
   readonly models: Readonly<Record<string, ResolvedModel>>;
   /** A new-shape file's providers, for the picker's groups (absent for the old shape). */
   readonly providers?: Readonly<Record<string, LoweredProvider>>;
@@ -289,6 +297,7 @@ export function modelCatalogue(config: MainModelFields): ModelCatalogue {
       model: config.model !== "" ? config.model : addressLabel(config.baseURL),
       contextWindow: config.contextWindow,
       ...(config.mainEntry !== undefined ? { entry: config.mainEntry } : {}),
+      ...(config.namedProvider !== undefined ? { provider: config.namedProvider } : {}),
     },
     // `?? {}`: a partial config (a test fixture) has no `models`.
     entries: Object.entries(config.models ?? {})

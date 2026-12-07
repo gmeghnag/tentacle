@@ -56,7 +56,7 @@ that starts with one as `tentacle -- <prompt>`.
 - `/sessions`: list this daemon's sessions and switch (/sessions <id>: switch to it)
 - `/close`: no longer exists — /quit ends the session and leaves
 - `/exit`: no longer exists — /quit ends the session and leaves
-- `/model`: show or switch the model (/model <name>, /model default)
+- `/model`: pick or switch the model (/model, /model <name|id>, /model default)
 - `/move`: move this session to a container, or back to local
 - `/remote-control`: let your phones follow and drive this session (off)
 - `/detach`: leave this session behind, without ending it (cancel)
