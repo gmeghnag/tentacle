@@ -414,6 +414,45 @@ then be reconciled against the merged code (re-read the three cited S3b sites,
 `list-models.ts`'s actual signature) before Execution resumes. No files were
 modified beyond this note; no changelog fragment is written for a blocked task.
 
+### Fix round 1
+
+*— claude-code 2.1.332 agent (exact model id not exposed by this harness), 2026-12-07*
+
+**No code: the review's single finding (P0 unmet) still holds, and closing it is the
+orchestrator's merge step (§10), not a branch edit. Re-verified at HEAD 47a5bbc9:**
+
+```
+$ git log --oneline -1 main
+13e27e1d docs(todo): model-providers S5 — per-session parameter overrides
+$ git merge-base --is-ancestor feat/model-providers-s3b HEAD && echo merged || echo NOTmerged
+NOTmerged
+$ ls packages/providers/src/list-models.ts
+No such file or directory
+$ git grep -n "mainProvider\|namedProvider" main -- packages/config/src   # only providers.ts:503 (unrelated local)
+$ git grep -n "providerKeys" main -- packages/config/src                  # no hits
+$ git ls-tree -r main --name-only -- packages | rg "discover|list-model|server-fact"
+packages/cli/src/discovery.ts        # sibling-daemon discovery (docs/feat/sibling-discovery.md), unrelated
+```
+
+Checked the reconciliation the Implementation's P0 asks for, read-only against
+`s3b` HEAD `abe4ca65`, so the plan does **not** need amending when it lands:
+`listModels({kind,baseURL,apiKey?,fetch?,signal?}) → ModelList = ok{ids,id?} |
+unreachable` (`packages/providers/src/list-models.ts:16-38,141`, 2 s / 1 MiB / 500
+ids / 256 chars / `redirect:"manual"`, Ollama `/api/ps` pick) matches the plan's
+cite; `mainProvider`/`mainProviderModels`/`namedProvider`/`mainProviderAnswer`
+still at `config/src/load.ts:317,319,325,329`; `LoweredProvider.hasKey` still at
+`config/src/providers.ts:84` (not `:96` as the plan says — the field moved by
+generated lines only, same interface).
+
+Merge feasibility, measured (`git merge-tree <base> main abe4ca65`, no working-tree
+change): **no conflict markers** — `s3b` merges into current `main` cleanly
+(content-level; 75 files, +5548/−399).
+
+**Decision needed (orchestrator):** run the merge step for `s3b` into `main`
+(`bun run protocol:bump` + full `bun run check`), then merge `main` into this
+branch and re-dispatch Execution. No test, mutation or gate was run: nothing
+changed, so there is nothing to make red-then-green.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-07* (fresh context; same family as the planner — shared blind spots possible)
