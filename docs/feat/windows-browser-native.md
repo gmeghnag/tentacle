@@ -207,3 +207,10 @@ Attacks tried: path containing `%` or `"` (refused before any write, holds); par
 - HEAD commit only raises serve-signal-record test timeouts (no regression). Gate: 22 pass / 0 fail on win, windows, serve-signal-record; lint and typecheck clean.
 
 *— claude-opus-5-5, 2026-12-07*
+
+### Round 3
+
+- HEAD commit is docs-only (no code change), so no mutation applies; lint and typecheck clean.
+- **Native proof (HIGH) STILL OPEN.** Executor was blocked on `git bundle` and `git archive`. Chrome launching `host.cmd` from the HKCU key remains unverified. Owner must allow bundling or run Native proof steps 1–4.
+
+*— claude-opus-5-5, 2026-12-07*
