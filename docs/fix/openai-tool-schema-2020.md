@@ -147,7 +147,16 @@ the `fs_read` definition from the tools registry goes out with
 
 ## Execution
 
-*— <model-id>, <YYYY-MM-DD>*
+*— claude-sonnet-5-5, 2026-12-07*
+
+Load-bearing check re-run: `toWireTool` is the only tools site, called from `buildPayload` (`openai-provider.ts:735`) — holds.
+
+1. Wrote `packages/providers/test/openai-tool-schema.test.ts` (6 tests, injected `fetch`). **RED on unfixed code:** 4 fail on the assertions (boolean bound, nullable, tuple items, nested bound), 2 pass (already-2020 unchanged, non-mutation — regression guards, as planned).
+2. `openai-provider.ts`: import `toDraft2020`; `toWireTool` sends `toDraft2020(tool.parameters)`. Header comment of `json-schema-2020.ts` updated. GREEN: 6/6, plus `openai-provider.test.ts` + `json-schema-2020.test.ts` (21 pass, 0 fail).
+3. Mutation (revert `toWireTool` to raw `tool.parameters`): 4 fail / 2 pass; restored, 6 pass.
+4. Changelog fragment `changelog.d/openai-tool-schema-2020.fixed.md`.
+
+Drift: none. The optional real-registry (`fs_read`) test was not written. Full gate not run (orchestrator's script).
 
 ## Review
 
