@@ -157,4 +157,96 @@ Gate before "done": `bun run check` (typecheck → lint → test), lint baseline
 
 ## Execution
 
+*— claude-code (Claude, Anthropic), 2026-12-07*
+
+**Load-bearing check (re-run first).** Holds, with one line-number correction: the
+peer refuses an unknown method BEFORE dispatch at `packages/transport/src/peer.ts:394-395`
+(plan cites `:418-420`, which is the `RpcError` re-code path); `isMethodName` is
+`value in RequestSchemas` at `packages/protocol/src/methods.ts:648-650`; the
+version pin is `toBe(36)` (`packages/protocol/test/version.test.ts:34`) and is
+untouched. So adding `Method` members + `RequestSchemas` rows is additive and an
+old peer answers `MethodNotFound`.
+
+**Repro (capability missing).** `grep -rn "sensor/" packages/protocol/src
+packages/core/src` → nothing; `ls packages/core/src/sensors` → no such directory.
+Green after: see slices.
+
+### S1 — wire (`packages/protocol`)
+1. `src/sensor.ts` (new): caps (`SENSOR_PUSH_MAX_BYTES` 512 KiB,
+   `SENSOR_PUSH_MAX_BATCHES` 256, `SENSOR_PUSH_MAX_SOURCES` 8,
+   `SENSOR_BATCH_MAX_VALUES` 12 288, `SENSOR_INFO_MAX_CHANNELS` 16,
+   `SENSOR_MAX_SEQ` = `Number.MAX_SAFE_INTEGER`), `SENSOR_KNOWN_CHANNELS`, and
+   the schemas `SensorId` / `ChannelKind` / `SensorInfo` / `SensorBatch` /
+   `SensorAck` / `SensorPushParams` / `SensorPushResult` / `SensorStateParams` /
+   `SensorStateResult` (`{ acks: SensorAck[] }`).
+2. `src/methods.ts`: `Method.SensorPush = "sensor/push"`,
+   `Method.SensorState = "sensor/state"` + their `RequestSchemas` rows, placed
+   after the device live-activity rows. `src/index.ts` re-exports `sensor.ts`.
+3. `test/sensor.test.ts` (11 tests) written first (red: `SENSOR_MAX_SEQ` not
+   exported); `test/json-schema.test.ts` gained the 4 fixtures;
+   `bun run schema:export` regenerated `schema/protocol.json` (+220 lines).
+
+### S2 — daemon stub (`packages/daemon`)
+`src/connection.ts:879-885`: `case Method.SensorPush: case Method.SensorState:`
+→ `RpcError(JsonRpcErrorCode.MethodNotFound, "sensor data is not served by this
+build")`, before `default`. `test/sensor-stub.test.ts` (2 tests) written first:
+red as `-32005` (`DomainErrorCode.NotInitialized`) from `default`, green on the
+stub. Device principal, minimal `SessionHost` (the `daemon-discover.test.ts`
+rig); both `sensor/push` and `sensor/state` assert the CODE.
+
+### S3 — pure core (`packages/core/src/sensors/`)
+`sample.ts` (`CHANNEL_BOUNDS`, `inBounds`, `validateBatch`, `sampleTimes`),
+`outbox.ts`, `registry.ts`, `clock.ts`, `index.ts` (+ `export *` in
+`packages/core/src/index.ts`). Four test files written first (34 tests total) and
+shown red on the missing module.
+
+### Drift from Implementation (and why)
+- Core modules live in `packages/core/src/sensors/` (the `voice/` sub-folder
+  pattern, P6) rather than flat in `src/`.
+- `OutboxEntry` is `{ batch: SensorBatch; addedAt: number }`, not a bare
+  `SensorBatch`: age-based expiry needs a daemon-side timestamp, while `t0` is
+  the phone's wall clock (F7). `nextPush` therefore emits wire batches directly.
+- `append` also splits an input batch at `SENSOR_BATCH_MAX_VALUES`/the byte
+  budget (not only the byte budget): such a batch is already `InvalidParams` on
+  the wire, so it must be split before it can ever be sent. Each chunk gets its
+  own seq and a `t0` shifted to its first sample (`dt[start]`, or
+  `round(start·1000/hz)`).
+- Every registry event carries `sensor` (a per-id reducer needs its key);
+  `paired` keeps `info` so S6 can render a name; `pairFail` returns to
+  `unpaired` with `lastError` (not dropped); `pairStart` after `forget` creates a
+  NEW entry, as the umbrella's "a re-pair starts a new entry" requires.
+- `resync` is the same function as `ack` (one high-water operation, both names
+  exported per plan).
+- `SensorAck.seq` and `t0`/`sentAt` are capped at `MAX_SAFE_INTEGER` (an
+  unbounded JSON integer is not representable in Swift/Kotlin codegen).
+- **Changelog: none** — the approved Implementation says so and AGENTS §10
+  ("internal/dev/test-only work adds no fragment"); S1 ships no user-visible
+  behaviour, the umbrella writes `changelog.d/mobile-sensors.added.md` in S6.
+  **protocol.d: none** — two new methods, no new/changed update kind.
+
+### Mutation checks (each restored afterwards; all red, all statements as printed)
+| Mutation | Test file | Result |
+| --- | --- | --- |
+| drop the `nextSeq` raise in `ack`/`resync` (F-reinstall) | outbox | 10 pass, **1 fail** |
+| `expire` does not set `pendingGap` (F3) | outbox | 10 pass, **1 fail** |
+| `append` never splits (`totalSamples - start`) | outbox | 10 pass, **1 fail** |
+| clock ring keeps every offset | clock | 4 pass, **1 fail** |
+| `forget` stores `unpaired` instead of `forgotten` | registry | 6 pass, **2 fail** |
+| `hr.min` 20 → 19 | sample | 9 pass, **1 fail** |
+| `SensorPushParamsSchema.strict()` (strip → reject) | protocol/sensor | 10 pass, **1 fail** |
+
+Restored sanity: `bun test packages/core/test/sensors
+packages/protocol/test/sensor.test.ts` → 45 pass, 0 fail. The daemon stub's
+red-before-green is itself the mutation (drop it → `-32005`).
+
+### Narrow gate run by this executor (the orchestrator runs the full one)
+- `packages/protocol/test/{sensor,json-schema,methods,version}.test.ts` → 46 pass, 0 fail.
+- `packages/core/test/sensors/` → 34 pass, 0 fail.
+- `packages/daemon/test/sensor-stub.test.ts` → 2 pass, 0 fail.
+- `bunx biome check` on the 17 changed/new files → clean.
+- `tsc -p packages/core --noEmit` → clean. `tsc -p packages/{protocol,daemon}` (targeted,
+  not the repo gate) emit only pre-existing unrelated errors from their narrower
+  configs; grep for `sensor.ts` / `sensors/` / `sensor-stub` in their output: no hits.
+- Not run here (per the executor brief): the full `bun run check`.
+
 ## Review

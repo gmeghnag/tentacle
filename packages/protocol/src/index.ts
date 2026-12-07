@@ -20,6 +20,7 @@ export * from "./blob.ts";
 export * from "./artifact.ts";
 export * from "./pairing.ts";
 export * from "./device.ts";
+export * from "./sensor.ts";
 export * from "./push.ts";
 export * from "./live-activity.ts";
 export * from "./session.ts";
