@@ -187,6 +187,13 @@ const strip = (o: CreateModelProviderOptions) => {
   return rest;
 };
 
+/** The single provider a spy factory was asked for, without its retry hook. */
+function madeOnce(f: ReturnType<typeof spyFactory>) {
+  const options = f.made[0];
+  if (!options) throw new Error("the factory was not called");
+  return strip(options);
+}
+
 describe("createModelProviders", () => {
   test("an entry's provider gets the entry's endpoint and key, never the main key", () => {
     const s = spyFactory();
@@ -359,7 +366,7 @@ describe("S5a sampling defaults reach the factory", () => {
       },
     };
     createModelProviders(withSampling, f.create).forEntry("same");
-    const made = strip(f.made[0] ?? {});
+    const made = madeOnce(f);
     expect(made.temperature).toBe(0.2);
     expect(made.topP).toBe(0.9);
     expect(made.reasoningEffort).toBe("low");
@@ -371,14 +378,14 @@ describe("S5a sampling defaults reach the factory", () => {
       { ...config, temperature: 0.3, topP: 0.8, reasoningEffort: "high" },
       f.create,
     ).forId("gpt-x");
-    const made = strip(f.made[0] ?? {});
+    const made = madeOnce(f);
     expect(made.temperature).toBe(0.3);
     expect(made.topP).toBe(0.8);
     expect(made.reasoningEffort).toBe("high");
 
     const bare = spyFactory();
     createModelProviders(config, bare.create).forId("gpt-y");
-    const plain = strip(bare.made[0] ?? {});
+    const plain = madeOnce(bare);
     expect("temperature" in plain).toBe(false);
     expect("topP" in plain).toBe(false);
     expect("reasoningEffort" in plain).toBe(false);
