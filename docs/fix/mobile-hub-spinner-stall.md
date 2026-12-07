@@ -171,6 +171,36 @@ the same QA). The plan forbids sharing a simulator and allows one iOS build at
 a time, so the repro was not run; the hypothesis is still unverified.
 Next: re-launch this task once the QA run has released the simulators.
 
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-12-07*
+
+Done (Branch A structure, review items 1–2):
+- `FloatingActivity.tsx`: `HubArc` extracted; it owns `spin` and starts the
+  native loop from its own `useEffect([reduceMotion, spin])` on mount, stops on
+  unmount; the hub's `spin` effect is deleted and renders
+  `<HubArc arc palette reduceMotion />` while `turnRunning`.
+- `test/hub-arc-wiring.test.ts` (new, 4 tests). RED on the old component
+  (`git show HEAD:` copy swapped in): `0 pass / 4 fail`; green now. Mutations:
+  `turnRunning` added to HubArc's deps → "starts on mount" fails; a `spin` +
+  `Animated.loop` put back in the hub body → "no spin value or loop left in the
+  hub body" fails (both reverted).
+- `hub-opacity-wiring.test.ts`: three lookups now find `hub-arc` in the whole
+  source (the arc is no longer inline in the hub's JSX); the sibling pin now
+  asserts `<HubArc` in the shell.
+- `changelog.d/mobile-hub-spinner-stall.fixed.md`.
+- `bun test test/hub-arc-wiring.test.ts test/hub-opacity-wiring.test.ts
+  test/hub-native-driver-wiring.test.ts` → 37 pass, 0 fail; `tsc -p apps/mobile`
+  clean; biome clean on the three files.
+
+NOT done: the repro gate and the e2e flow (Design step 1 + Tests "E2E"). The
+simulator 0B43D716 is still held by the TestFlight-QA agent (its process and
+sim.lock are alive) and 0FA4B51F by another e2e run; running
+`scripts/e2e-gate.sh` there would do a clean install over the QA's app. So the
+hypothesis stays unverified and no red/green rotation evidence exists; the
+structure change is the plan's "correct and harmless" one (Branch B note).
+Next: run the repro + a flow (`NN-hub-arc-spins`) once a simulator is free.
+
 ## Review
 
 **REQUEST-CHANGES.** `git diff main...HEAD` is docs only (the plan + a STOPPED Execution note): no `FloatingActivity.tsx` change, no flow, no wiring test, no changelog fragment. The repro gate (Design step 1) never ran, so the hypothesis is unverified and there is no red/green e2e to judge. Nothing to mutate or gate; lint/typecheck/tests not applicable to a docs-only diff.
