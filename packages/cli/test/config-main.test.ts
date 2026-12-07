@@ -349,12 +349,21 @@ describe("the command surface (owner Q7)", () => {
     expect(limit.code).toBe(0);
     expect(limit.out.trim()).toBe("model.maxImageBytes = 5242880  # default (openai-compatible)");
     // An env var is an origin too, and the value follows it.
+    const previousProvider = process.env.TENTACLE_PROVIDER;
     process.env.TENTACLE_PROVIDER = "anthropic";
     try {
       const anthropic = await run(["get", "model.images"]);
       expect(anthropic.out.trim()).toBe("model.images = true  # default (anthropic)");
     } finally {
-      process.env.TENTACLE_PROVIDER = undefined;
+      if (previousProvider === undefined) {
+        // NOT `process.env.X = undefined`: that stores the STRING "undefined", which
+        // leaks into later files of the same worker as a real TENTACLE_PROVIDER.
+        // A computed key is the biome-clean way to unset it.
+        const key = "TENTACLE_PROVIDER";
+        delete (process.env as Record<string, string | undefined>)[key];
+      } else {
+        process.env.TENTACLE_PROVIDER = previousProvider;
+      }
     }
   });
 

@@ -398,6 +398,34 @@ in `commands/tools.ts:21` → red. No production change was needed there.
 timeouts — that file passes 24/24 alone and is untouched here). `bunx biome
 check` on the six changed files: clean.
 
+### Fix round 2 — gate (test-env leak, not product)
+
+*— deepseek, 2026-12-07*
+
+**Gate red, reproduced.** The whole gate failure list (`args`, `tui-version-option`,
+`voice-tui-config`, `logs-watch`, …) showed one line: `main exited 1: [config
+error] "home" is a provider name, and TENTACLE_PROVIDER changes its server`.
+Each file passed alone. Two files in ONE process reproduced it:
+`bun test packages/cli/test/config-main.test.ts packages/cli/test/args.test.ts`
+→ `args` fails with that exact config error. Root cause, test-only:
+`config-main.test.ts:357` restored with `process.env.TENTACLE_PROVIDER =
+undefined`, which stores the STRING `"undefined"` (Bun), so the next file in
+that worker sees a truthy `TENTACLE_PROVIDER` and every provider-name main
+refuses. The branch's new test file changed the worker scheduling and exposed
+a pre-existing leak.
+
+**Fix (test only).** Capture the previous value, and unset with a computed
+`delete` (same biome-clean pattern as `connect-resume-main.test.ts:87`).
+No production file touched.
+
+**Red before green.** The two-file command above: red before, 77 pass / 0 fail
+after; `config-main` + `logs-watch` 64 pass; six affected files together: 102
+pass / 0 fail; `bunx biome check packages/cli/test/config-main.test.ts` clean.
+
+Still leaking (pre-existing, not in this failure set, left alone):
+`process.env.TENTACLE_MODEL_API_KEY = undefined` at `main.test.ts:119` and
+`ps-dispatch.test.ts:32`.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-07* (fresh context; same model family as the plan's author, a different one from the executor)
