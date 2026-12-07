@@ -360,4 +360,58 @@ Red first for every new behaviour (§9); mutation check named per test.
 
 ## Execution
 
+*— claude (model id not exposed by the harness), 2026-12-07*
+
+**STOP — precondition P0 is not met; no code written.**
+
+Re-ran the plan's load-bearing check first: it HOLDS on this HEAD. `setModel`
+is synchronous from the idle check to the select (`daemon/src/session-host.ts:2156-2172`),
+`Connection` calls it with no await (`daemon/src/connection.ts:527-528`), and
+`ModelSwitch.select` is synchronous — so a cache-read-only object pick inside
+`setModel` is still a single step.
+
+P0 fails, and it is declared **blocking, before any code**:
+
+```
+$ git branch --show-current
+feat/model-providers-s2
+$ git log --oneline -1
+ce945f31 docs(model-providers-s2): plan (claude-opus-5-5)     # parent d983fd2d
+$ git log --oneline main -1
+6994b8a4 Merge branch 'fix/openai-tool-schema-2020'          # branch has NOT taken main
+$ git merge-base --is-ancestor feat/model-providers-s3b HEAD && echo merged || echo NOT merged
+NOT merged
+$ git ls-tree -r --name-only feat/model-providers-s3b -- packages/providers/src | grep list-models
+packages/providers/src/list-models.ts                        # exists only on s3b
+$ ls packages/providers/src/list-models.ts
+ls: packages/providers/src/list-models.ts: No such file or directory
+$ rg -n "mainProviderModels|namedProvider|providerKeys" packages/config/src/load.ts
+(no hits; S3b's `load.ts` diff is +294 lines)
+$ rg -n "ModelList" packages/providers/src
+(no hits)
+```
+
+`git diff --stat HEAD...feat/model-providers-s3b` = 75 files, +5548/−399, including
+`providers/src/list-models.ts` (new, 163 lines) and the `config` `mainProvider*` /
+`LoweredProvider.hasKey` work this slice extends. Steps D1 and D3 are unimplementable
+without them, and the plan forbids writing a second `list-models.ts` (S3-A).
+
+Repro re-run anyway (`.tentacle/tmp/model-providers-s2/repro.ts`, unchanged):
+
+```
+groups kept: false
+set_model {provider,id} accepted: false
+/model (no arg): {"list":true}
+```
+
+Matches the plan's stated baseline, so the task itself is not stale — only its base.
+
+**Decision needed (orchestrator):** merge `feat/model-providers-s3b` into `main`
+(run its merge step: `bun run protocol:bump` + full `bun run check`), then bring
+`main` into `feat/model-providers-s2`; then re-dispatch S2. Per §8 the plan must
+then be reconciled against the merged code (re-read the three cited S3b sites,
+`config/src/load.ts` `providerKeys` and `LoweredProvider.hasKey`, plus
+`list-models.ts`'s actual signature) before Execution resumes. No files were
+modified beyond this note; no changelog fragment is written for a blocked task.
+
 ## Review
