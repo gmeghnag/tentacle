@@ -2292,7 +2292,7 @@ function SessionRoute({
       locked={locked}
       artifactsSeenKey={sessionKey(computerId, sessionId)}
       onRowError={(fields) => APP_LOG.log("error", "client-error", fields)}
-      compactShell={shellRows.settings.compactShell}
+      showCommands={shellRows.settings.showCommands}
       onOpenWorkflows={onOpenWorkflows}
       workflowsRuns={workflowRuns.state}
     />
@@ -3027,7 +3027,7 @@ function useAppTheme(): Theme {
 }
 
 /**
- * The `Compact shell rows` Beta switch (docs/feat/shell-intent-line.md §7): ON
+ * The `Show commands` switch (docs/feat/mobile-tool-group-header.md D5): ON
  * by default, remembered per device, applied live (a render input of the
  * transcript; nothing is stored per row). `SHELL_ROWS.load` reads once per run.
  */

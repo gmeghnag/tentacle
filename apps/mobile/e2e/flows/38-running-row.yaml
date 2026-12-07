@@ -1,12 +1,13 @@
 appId: so.tentacle.app
 ---
-# 38 (docs/fix/mobile-running-row.md): the live running row of a described
-# `shell` call — the WHOLE sentence (ellipsized at the row's width, no clipped
-# glyph), the running node a blinking dot (not a turning ring) — the live
-# `Thinking` footer, and the tap detail WITHOUT the folded reasoning. Twice:
-# the defaults (Figtree + petrol, compactShell ON — docs/feat/mobile-beta-defaults.md),
-# then with compactShell switched OFF. Each shot light + dark (`_shot`). Its own
-# session (`RUNROW_ID`).
+# 38 (docs/fix/mobile-running-row.md, docs/feat/mobile-tool-group-header.md):
+# the live running row of a described `shell` call — the WHOLE sentence
+# (ellipsized at the row's width, no clipped glyph), the running node a blinking
+# dot (not a turning ring) — under a `❯ Ran 1 command` header that exists from
+# the first call, the live `Thinking` footer, and the tap detail WITHOUT the
+# folded reasoning. Twice: the defaults (Figtree + petrol, Show commands ON —
+# docs/feat/mobile-beta-defaults.md), then with Show commands switched OFF.
+# Each shot light + dark (`_shot`). Its own session (`RUNROW_ID`).
 - runFlow: _pair.yaml
 - tapOn:
     id: "computer-${output.computerId}"
@@ -24,7 +25,7 @@ appId: so.tentacle.app
     file: _runrow-turn.yaml
     env:
       PHASE: "38-default"
-# --- compactShell switched OFF -----------------------------------------------
+# --- Show commands switched OFF ---------------------------------------------
 - launchApp
 - runFlow: _unlock.yaml
 - assertVisible:
@@ -33,18 +34,18 @@ appId: so.tentacle.app
     id: "open-settings"
 - scrollUntilVisible:
     element:
-      id: "beta-compact-shell"
+      id: "settings-show-commands"
     direction: DOWN
 - assertNotVisible:
     id: "beta-theme-figtree"
-# The default is ON (the first phase ran compact); turn it OFF.
+# The default is ON (the first phase ran with commands): turn it OFF.
 - assertVisible:
-    id: "beta-compact-shell"
+    id: "settings-show-commands"
     checked: true
 - tapOn:
-    id: "beta-compact-shell"
+    id: "settings-show-commands"
 - assertVisible:
-    id: "beta-compact-shell"
+    id: "settings-show-commands"
     checked: false
 - scrollUntilVisible:
     element:
@@ -65,4 +66,4 @@ appId: so.tentacle.app
 - runFlow:
     file: _runrow-turn.yaml
     env:
-      PHASE: "38-compact-off"
+      PHASE: "38-commands-off"

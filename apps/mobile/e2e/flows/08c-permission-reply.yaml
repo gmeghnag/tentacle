@@ -70,10 +70,15 @@ appId: so.tentacle.app
     timeout: 20000
 - runScript:
     file: "08-call-id.js"
-# A refused call is never folded into a group (docs/feat/tool-group.md; flow 53):
-# its own step stays on screen, so there is no group row to open, and the
-# assertNotVisible keeps this flow from passing on a folded row.
+# A refused call is folded into the group and counted as an error
+# (docs/feat/mobile-tool-group-header.md decision 1): the row is a closed
+# `Ran 1 command · 1 error` until it is tapped, then the step is reachable.
+- assertVisible:
+    id: "group-group:.*"
+    text: "Ran 1 tool · 1 error, collapsed"
 - assertNotVisible:
+    id: "tool-${output.callId}-denied"
+- tapOn:
     id: "group-group:.*"
 - assertVisible:
     id: "tool-${output.callId}-denied"

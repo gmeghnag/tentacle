@@ -2385,7 +2385,8 @@ export const FLOWS: readonly string[] = [
   "28-floating-activity",
   // docs/feat/mobile-tool-rows.md S3: tool calls as a thread of steps (running,
   // collapsed, open, error) — the mock model's `TOOLROWS29` turn, on a session
-  // of its own.
+  // of its own. The group header is there from the first call
+  // (docs/feat/mobile-tool-group-header.md) and a failed call is counted inside.
   "29-tool-rows",
   // docs/feat/model-artifacts.md T8.1: the HTML artifact's escape suite — the
   // hostile fixture in the isolated WebView, every probe counted by a real
@@ -2403,7 +2404,8 @@ export const FLOWS: readonly string[] = [
   // on a session of its own.
   "52-hscroll-swipe",
   // docs/feat/tool-group.md: a run of consecutive calls is one group row (closed,
-  // expanded, closed) — the mock model's `TOOLGROUP53` turn, on a session of its own.
+  // expanded, closed) whose header appears with the first call — the mock
+  // model's `TOOLGROUP53` turn, on a session of its own.
   "53-tool-group",
   // docs/fix/mobile-turn-error.md: a turn that fails ON THE MODEL shows the
   // model's own error, not «the stream was lost» — the mock's `MODELFAIL` turn.
@@ -2473,9 +2475,9 @@ export const FLOWS: readonly string[] = [
   // PDF page, an image, markdown lines, an HTML page), light and dark.
   "36-preview-cards",
   // docs/fix/mobile-running-row.md: the live running row (a described shell's
-  // sentence, the blinking node, the Thinking footer) and its tap detail, with
-  // the defaults (Figtree + petrol, compactShell ON) and compactShell switched
-  // off — on a session of its own.
+  // sentence, the blinking node, the Thinking footer) under its group header,
+  // with the defaults (Figtree + petrol, Show commands ON) and Show commands
+  // switched off — on a session of its own.
   "38-running-row",
   // docs/feat/mobile-ui-fluidity-s0.md: the perf gate — a long session, a fast
   // reasoning stream and 4 hub opens; the app's `ptrace` lines are the verdict.

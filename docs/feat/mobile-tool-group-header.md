@@ -274,7 +274,61 @@ spacing against the mockup.
 
 ## Execution
 
-*— (executor)*
+*— claude-sonnet-5-5, 2026-12-07*
+
+**Load-bearing check re-run** (after `bun install --frozen-lockfile`; worktree had
+no deps): the Repro printed exactly the plan's three lines, A `[["a","group","live"]]`,
+B `[["a","group",null]] tail: true`, C `[["a","step"],["b","group","live"]]`.
+
+**As built, in order**
+
+- **D1** `tool-steps.ts:468` — `solo` keeps blocks, `agent_task` and the asked
+  call; the error/denied clauses are gone.
+- **D2** `tool-steps.ts:641-678` — `GroupCellView` is
+  `{ header: {text, expanded} | null, live: ToolRow | null, step, lead }`; the
+  anchor always has a header, `live` only while collapsed and `phase === "tool"`.
+- **D3** `TranscriptRow.tsx` `GroupRows` — draws the header, then `live` through
+  `GroupLiveRow`, then `lead`/`step`.
+- **D4** `stepRowView` passes `compact || waiting` to `shellRowParts`.
+- **D5** `compactShell` → `showCommands` through the store (`showCommands =
+  !compactShell` on read, inverse on write, default `true`), `App.tsx`,
+  `SettingsScreen` (new «Shell commands» section before Beta, title «Show
+  commands», testID `settings-show-commands`), `SessionScreen` (default `true`;
+  `compact = !showCommands` for `openOutputSteps`), `CellData`/`CellEnv`/
+  `sameCellData`, `StepProps` (`showCommands !== false` = ON).
+- **D6** `step-rail.ts` `nodeY(fontScale, subline)` (NODE_Y one-line, intent-row
+  middle with a `$` line, capped scale); `branchGeometry.top = nodeY(…, true)`
+  so the branch height is 19.5 pt at scale 1; `StepNode` applies `y` to the up
+  thread, down thread and node box.
+- **e2e** flows `08b`, `08c`, `27`, `29`, `36`, `38` + `_runrow-turn`, `53`,
+  `e2e/run.ts` comments, `README.md` row 53.
+- `changelog.d/mobile-tool-group-header.changed.md` written.
+
+**Drift:** none from the Implementation. Two small extra edits: the stale
+`groupCells` comment (`tool-steps.ts:518`) and the store/App doc comments
+(`shell-rows-store.ts:5,11`, `App.tsx:3030`) that still named the old switch.
+`08b`/`08c` assert `Ran 1 tool · 1 error` (the ask tool is `fs_write`, not a
+shell row — checked against `mock-model.ts`).
+
+**Mutations (all red, then restored)**
+
+- error/denied back in `solo` → 4 tool-steps tests fail.
+- `header: null` for `"thinking"` → the phase/slot tests fail.
+- `nodeY` returns `NODE_Y` always → 3 step-rail tests fail.
+- store inverse dropped (`showCommands: r.compactShell`) → 2 store tests fail.
+
+**e2e (red before green)** — simulator `0B43D716…`, `--only` the seven flows.
+
+- Green (this branch): `GATE PASS — 7 passed, 0 failed, 0 known-bug, 0
+  quarantined (of 7; 951 s)` (08b, 08c, 27, 29, 36, 38, 53).
+- Red (the same tree with D1/D2 mutated back to the base behaviour, since a
+  checkout to the base commit is not allowed here): `53-tool-group FAIL`,
+  `GATE FAIL — 0 passed, 1 failed … (of 1; 91 s)`.
+
+**Unverified:** the visual dot/spacing check against the mockup — the shots were
+produced (`53-tool-group-*`, `38-commands-off-*`, `36-default-settings-shell-*`)
+but this agent has no image viewer; the owner can look at them. Everything else
+was covered by unit tests + the simulator gate.
 
 ## Review
 
