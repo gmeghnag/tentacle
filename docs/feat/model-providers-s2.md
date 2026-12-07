@@ -463,7 +463,40 @@ list). `biome check --write` on the touched paths: clean. Typecheck NOT run here
 
 ## Review
 
-*Not started for this plan revision.*
+*— claude-opus-5-5, 2026-12-07* (fresh context; same model family as the planner, different from the executor, DeepSeek)
+
+**Verdict: REQUEST-CHANGES.**
+
+**Findings**
+
+1. **HIGH: the gate is red.** `bun run test`: 25446 tests, **5 fail, 1 error**, 24 skip. Every failure comes from this diff. These test files were not touched:
+   - `packages/config/test/model-main-entry.test.ts` "modelCatalogue … never a URL or a key": the new `local` field.
+   - `packages/tui/test/glyphs.test.tsx`: a `❯` literal at `packages/tui/src/model-picker.ts:143`. It must come from `glyphs.ts`.
+   - `packages/tui/test/notice-typed.test.ts` "/model list are replies": `/model` now opens a panel. Its ctx has no `openPanel`, so there is also an unhandled `TypeError` at `commands/model.ts:70`.
+   - `packages/tui/test/app-panels-structure.test.tsx` S7: the registry now has 11 kinds, the test expects 10.
+   - `packages/cli/test/builtin-skills.test.ts` T8: `tentacle/SKILL.md` is stale (the `/model` description changed). Fix: run `bun run skills:gen`.
+
+   `bun run typecheck` and `bun run lint` are clean. Execution ran only the touched files.
+2. **MEDIUM: the picker marks and picks the wrong server when two servers list the start id.** `packages/client/src/model-catalogue.ts:128-137` (`isStart` → `firstById`) and `:156-166` (`pickFor`). `isStart` runs per group. When the start has no alias (an S3-A provider-name start, or a plain id), every group that lists `start.model` gets a row marked `current`, and that row's pick is `null`. Repro (`.tentacle/tmp/model-providers-s2/dup-start.ts`), start `qwen3:8b`, groups home `[qwen3:8b, llama3]` and work `[qwen3:8b]`:
+   `home qwen3:8b current= true pick= null` · `work qwen3:8b current= true pick= null`.
+   If the user chooses work's row, the client sends `null` and the session stays on home. The switch notice still reports success, so this is a silent wrong state. The cause is that `ModelsResult.start` carries no provider. Fix: have the daemon send the start's `{provider,id}` (e.g. `startTarget`), mark only that row, and add a test.
+3. **MEDIUM: the phone half of the approved plan is missing.** D6, Files step 8 and the e2e flow were not built: the diff has no `apps/mobile` file (Execution §8 "NOT STARTED"). The changelog only describes the TUI, so it is consistent. Still, the task as planned is not done. Either build it, or split it into its own task and amend Implementation/Files/Tests. This is a decision for the orchestrator. No mobile code changed, so the simulator gate was not run.
+
+**Mutation:** I removed `discovery.has` from `SessionHost.setModel`. `daemon/test/session-host-models.test.ts` went red (2 fail: "pair the daemon did NOT list", "provider never discovered"). I reverted it, and `git status` is clean.
+
+**Attacks tried that found nothing:**
+- **Key per provider.** `forDiscovered` and `keyFor` use only `providerKeys[name]`. A keyless cloud provider is never called. No key is sent to `/api/ps`, `/props` or `/api/show`. `redirect: "manual"`.
+- **Sync `set_model`.** There is no await between `assertIdle`, `has` and `select`. No lock was added in `connection.ts`.
+- **Pod.** The pod has no `modelDiscovery`, `RemoteSession` still refuses locally, and `buildAgent` has no switch under `modelOverride`.
+- **Profile.** `resolveProviderKeys` reads the file with the profile applied (`picked.file`). It runs only under `otherProviderKeys`, never for a pod or the relay.
+- **Wire.** All new fields are optional and strip. The object `name` is refused by an older daemon, and the client maps that refusal to "update it".
+- **Privacy.** No owner IP, user name, host or key path in the diff. `10.0.0.5` is a generic test address.
+
+**Lesser notes (not blocking):**
+- llama.cpp `/props` `n_ctx` is applied to every id on that server (`list-models.ts:245`).
+- `/model <word>` now waits for discovery (up to about 2 s) before it switches.
+
+**Executor:** its drifts are honest and documented, and its mutation table is real. It declared "done" without running the full gate, and the typecheck was skipped "by budget".
 
 ## Appendix — history
 
