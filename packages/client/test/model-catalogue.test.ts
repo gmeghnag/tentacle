@@ -180,7 +180,7 @@ describe("current mark and pick", () => {
   // Review round 1: two servers listing the start id used to mark BOTH rows as
   // current, and both sent `null` — choosing work silently stayed on home.
   const DUP: ModelsResult = {
-    start: { model: "qwen3:8b", contextWindow: 32768, provider: "home" },
+    start: { model: "qwen3:8b", contextWindow: 32768 },
     entries: [],
     active: null,
     startTarget: { provider: "home", id: "qwen3:8b" },
