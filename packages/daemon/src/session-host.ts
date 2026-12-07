@@ -60,6 +60,7 @@ import {
   type SessionTtlParams,
   type SessionTtlResult,
   type SetModelResult,
+  type ToolGroupUnavailable,
   type UpdateSettingsResult,
   type WorkflowCatalogueResult,
   type WorkflowListResult,
@@ -92,7 +93,12 @@ import {
 export type { BrowserHostPort } from "./hosted-session.ts";
 import type { DesktopPort } from "./desktop-port.ts";
 import { forgetLiveRegistration, writeLiveRegistration } from "./live-store.ts";
-import { fromWireCapabilities, toSessionSkills, toSessionTools } from "./mapping.ts";
+import {
+  fromWireCapabilities,
+  toSessionSkills,
+  toSessionTools,
+  unavailableGroupsFor,
+} from "./mapping.ts";
 import {
   type ArchivedUnitsRead,
   type ClearForkCapture,
@@ -450,6 +456,15 @@ export interface SessionHostOptions extends TurnErrorPolicy {
    * op is `InvalidParams`, and `browser/status` answers `available: false`.
    */
   readonly browser?: BrowserHostPort;
+  /**
+   * The switch groups this HOST cannot offer at all, with why in words
+   * (docs/fix/browser-tools-need-extension.md): the browser where it is not set
+   * up, the desktop where no helper answered. Read LIVE at every
+   * `session/tools` (a setup run while the daemon runs shows at once), and on
+   * `session/tools` filtered to the groups the built agent did NOT register.
+   * A host with no such gap (a pod) passes nothing.
+   */
+  readonly unavailableGroups?: () => readonly ToolGroupUnavailable[];
   /**
    * `serve` only: this computer's live sibling daemons and their addresses
    * (`daemon/discover`, docs/feat/sibling-discovery.md). Absent (a pod daemon,
@@ -810,7 +825,15 @@ export class SessionHost {
       artifacts,
     });
     try {
-      return toSessionTools(agent.builtinTools());
+      const entries = agent.builtinTools();
+      return toSessionTools(
+        entries,
+        unavailableGroupsFor(
+          entries,
+          this.opts.unavailableGroups?.() ?? [],
+          this.opts.browser !== undefined,
+        ),
+      );
     } finally {
       artifacts.dispose();
       jobs?.dispose();
@@ -2095,6 +2118,7 @@ export class SessionHost {
     if (this.opts.browser !== undefined) {
       hosted.attachBrowser(this.opts.browser);
     }
+    hosted.unavailableGroups = this.opts.unavailableGroups;
     hosted.grants = grants;
     hosted.workloadShells = workloadShells;
     if (workflows) {

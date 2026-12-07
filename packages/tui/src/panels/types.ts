@@ -5,6 +5,7 @@ import type {
   PreviewRow,
   WorkflowRow,
 } from "@tentacle/protocol";
+import type { ToolGroupUnavailable } from "@tentacle/protocol";
 import type { AppsConfirm } from "../apps-view.ts";
 import type { ArtifactsData } from "../artifacts-panel.ts";
 /**
@@ -38,6 +39,8 @@ export type TreePanel =
   | {
       readonly kind: "tools";
       readonly data: readonly ToolEntryView[] | null;
+      /** Groups the host cannot offer, with why (docs/fix/browser-tools-need-extension.md). */
+      readonly unavailable?: readonly ToolGroupUnavailable[];
       readonly tree: TreeState;
     };
 
@@ -190,9 +193,13 @@ export const skillsPanel = (data: SkillsListView | null = null): TreePanel => ({
 });
 
 /** The `/tools` panel (docs/feat/tool-toggles.md D7), loading or showing `data`. */
-export const toolsPanel = (data: readonly ToolEntryView[] | null = null): TreePanel => ({
+export const toolsPanel = (
+  data: readonly ToolEntryView[] | null = null,
+  unavailable?: readonly ToolGroupUnavailable[],
+): TreePanel => ({
   kind: "tools",
   data,
+  ...(unavailable === undefined || unavailable.length === 0 ? {} : { unavailable }),
   tree: TREE_START,
 });
 

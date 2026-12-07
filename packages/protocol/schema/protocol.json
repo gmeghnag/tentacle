@@ -6991,6 +6991,13 @@
           },
           "maxItems": 128,
           "type": "array"
+        },
+        "unavailable": {
+          "items": {
+            "$ref": "#/$defs/ToolGroupUnavailable"
+          },
+          "maxItems": 8,
+          "type": "array"
         }
       },
       "required": ["tools"],
@@ -7779,6 +7786,25 @@
       "required": ["status", "toolCallId", "type"],
       "type": "object",
       "x-event-class": "display"
+    },
+    "ToolGroupUnavailable": {
+      "additionalProperties": true,
+      "properties": {
+        "group": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$",
+          "type": "string"
+        },
+        "reason": {
+          "maxLength": 160,
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$",
+          "type": "string"
+        }
+      },
+      "required": ["group", "reason"],
+      "type": "object"
     },
     "ToolListEntry": {
       "additionalProperties": true,

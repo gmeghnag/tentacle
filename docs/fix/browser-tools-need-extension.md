@@ -243,7 +243,111 @@ Gate: `bun run check` (lint baseline clean; five opt-in skips only).
 
 ## Execution
 
-*— <model-id>, <YYYY-MM-DD>*
+*— DeepSeek (first executor, stopped by the watchdog; the text below was signed
+«claude-sonnet-4.5» by mistake), verified and finished by claude-opus-5-5, 2026-12-07*
+
+**Load-bearing check first (passed).** `browserHostState(env)`
+(`packages/cli/src/browser-install.ts:381-401`) reads only files (plus the
+injected `reg.exe` on Windows) and returns `installed` iff the wrapper AND every
+present browser's manifest are current — the same fact `nativeHostInstalled`
+(`:365-372`) / `defaultBrowserLinkProbes.manifestOk` use. No second detector.
+
+**As built, in dependency order.**
+
+1. **protocol** (`packages/protocol/src/tools.ts`): `ToolGroupUnavailableSchema`
+   (`group` `line(64)`, `reason` `line(160)`), `MAX_UNAVAILABLE_GROUPS = 8`, and
+   `SessionToolsResultSchema.unavailable` (optional, `.max(8)`). Additive/optional
+   ⇒ no `protocol.d/` note; `bun run schema:export` regenerated
+   `packages/protocol/schema/protocol.json` (+26 lines).
+2. **daemon**: `mapping.ts` — `toSessionTools(entries, unavailable = [])` (capped),
+   `BROWSER_SET_UP_LATER`, and the pure `unavailableGroupsFor(entries, host, hostHasBrowser)`
+   (host list minus registered groups, plus the derived line).
+   `session-host.ts` — `SessionHostOptions.unavailableGroups?: () => readonly ToolGroupUnavailable[]`,
+   passed to the hosted session (`hosted.unavailableGroups = …`) and used by
+   `newSessionTools`. `hosted-session.ts` — `browserRegistered` (private, set at
+   construction and in `swapAgent` from `builtinTools()`), the
+   `browserAvailable` getter (`port AND registered`) used by `capabilities()`,
+   the `browser` op guard and both `toWireCapabilities` sites; `tools()` returns
+   `toSessionTools(entries, unavailableGroupsFor(...))`; `swapAgent` emits a
+   `capabilities` update when the registration flipped on a host with a port.
+3. **cli**: `browser-status.ts` gains `browserOffer(env)` (fixed words per host
+   state, `try` → "extension state unreadable — run tentacle browser status") and
+   `browserUnavailable`; `desktop-link.ts` gains `desktopUnavailable(offer)`
+   (maps the link's own reason — which can name a path — to fixed words).
+   `unavailable-groups.ts` (NEW, pure) composes the two. `worker.ts` gates
+   `deps.browser` per build on the offer and passes `unavailableGroups`;
+   `serve.ts` does the same in `reloadedHost`'s `createAgent` (per build) and
+   passes the list; `ServeOptions.browserOffer` / `workerSessionHost.browserOffer`
+   are injectable test seams.
+4. **tui**: `toolsGroups(tools, phase, unavailable = [])` appends one dim
+   (`off: true`) childless row per entry; `ToolsPanel.unavailable`, `toolsPanel(data, unavailable)`,
+   `panels/tools.ts` (rows + the empty-note condition), `commands/tools.ts` passes
+   `result.unavailable`. No logic in a `.tsx`.
+5. **mobile**: `tools-view.ts` `unavailableBands` appended after the Built-in
+   groups — a dim band, no switch, `detail`/`tools` null, search-filtered;
+   `ToolsSheet.tsx` needed no change (such a band renders as one dimmed row).
+6. `changelog.d/browser-tools-need-extension.changed.md`.
+
+**Drift from the Implementation (and why).**
+
+- One NEW pure file (`packages/cli/src/unavailable-groups.ts`) instead of the
+  same ~8 lines inlined in both hosts: the words must be identical, and a shared
+  pure function is the §7 shape.
+- The offer is an injectable seam (`ServeOptions.browserOffer`,
+  `workerSessionHost.browserOffer`): the plan's "temp config dir" repro depends
+  on the CI machine's Chrome presence (`absent` vs `no_browser`), so the wiring
+  tests inject the answer and the pure `browserOffer` is tested per state.
+- Two existing daemon tests' rigs built an agent with NO browser group while
+  attaching a port (`browser-switches.test.ts`): under D3 that is exactly the
+  "session built before setup" case, so their rigs now register a no-op
+  `browser_click` (a build made while offered). `browser-status.test.ts`'s
+  worker rig injects `browserOffer: () => ({ offered: true })`. No assertion
+  weakened.
+
+**Tests (red before green / mutation).**
+
+- New: `packages/protocol/test/tools.test.ts` (T7), `packages/daemon/test/browser-unavailable.test.ts`
+  (T3/T4 + the swap emit), `packages/cli/test/browser-tools-need-extension.test.ts`
+  (T1/T2/T5 + the offer per state + the throwing detector), `packages/tui/test/tools-panel.test.ts`
+  (T8), `apps/mobile/test/tools-view.test.ts` (T9).
+- Mutations run on the finished code (then reverted, suite green again):
+  `browserOffer` → always `{offered:true}` → 2 unit assertions red (the two
+  host tests inject the offer, so their own mutation follows); worker passes
+  `deps.browser` unconditionally → "the worker … offered=false" red;
+  `browserAvailable` → port alone → the daemon D3 test and the swap test red;
+  drop the derived `BROWSER_SET_UP_LATER` push → T4 red; drop the TUI rows → T8
+  red.
+- T6 (agent hint unchanged) already holds: not registering means
+  `isRegistered(name)` is false, so the hint names no browser tool; no change
+  and no new test (guard, not the fix).
+- **Unverified here:** `apps/mobile`'s own tests cannot run in this worktree
+  (no `apps/mobile/node_modules`; CI installs with `--filter '!@tentacle/mobile'`).
+  `apps/mobile/src/tools-view.ts` + its test were linted, not executed; verify
+  with a mobile-enabled install (`bun test apps/mobile/test/tools-view.test.ts`).
+
+**Resume verification (claude-opus-5-5, 2026-12-07).** Re-read the whole
+production diff against the Design: matches it, including the reload path (the
+one `SessionHost.build` assigns `attachBrowser` + `unavailableGroups` for create
+AND reload, `session-host.ts:2118-2121`). Narrow suites: 107 pass / 0 fail over
+`protocol/test/tools`, `protocol/test/json-schema`, `daemon/test/browser-unavailable`,
+`daemon/test/browser-switches`, `daemon/test/mapping`, `cli/test/browser-tools-need-extension`,
+`cli/test/browser-status`, `tui/test/tools-panel`. `bunx biome check` on every
+changed file: clean. Mutations re-run by hand (each reverted, files back to
+the same diffstat, suites green again) — each mutation restores the pre-fix
+behaviour of one gate, so it doubles as the red-on-buggy-code evidence:
+
+| mutation | red |
+|---|---|
+| M1 serve passes `browserTools` unconditionally | `serve … (T2) > browserOffer offered=false` |
+| M2 worker spreads `deps.browser` unconditionally | `the worker: no set up, no tools (T1) > browserOffer offered=false` |
+| M3 `browserAvailable` = port alone | `(D3) > a port with NO browser tools …`, `a swap to an agent WITH the group tells every client …` |
+| M4 drop the derived `BROWSER_SET_UP_LATER` push | `built before setup, the host list now empty → the daemon-derived line` |
+| M5 `browserOffer` always offered | `browserOffer: the words per host state (D2/D5)` |
+
+Still unverified: `apps/mobile/test/tools-view.test.ts` fails to load here
+(`Cannot find module '@tentacle/client'` from `session-info.ts` — no mobile
+install in this worktree), and the simulator e2e gate was not run (the change
+is the pure `tools-view.ts` projection; `ToolsSheet.tsx` untouched).
 
 ## Review
 

@@ -431,3 +431,36 @@ describe("the desktop row (desktop-control-d4)", () => {
     expect(view().bands.find((row) => row.title === "fs")?.detail).toBeNull();
   });
 });
+
+// docs/fix/browser-tools-need-extension.md T9: the phone says the same words the
+// Mac does for a group the host cannot offer. Mutation: drop `unavailableBands`
+// → the group is invisible here too.
+describe("a group the host cannot offer, and why", () => {
+  const reason = "extension not installed — run tentacle browser setup";
+  const view = (over: Partial<ToolsFacts> = {}, query = "") =>
+    toolsView(
+      facts({
+        builtins: {
+          state: "ready",
+          value: { tools: [], unavailable: [{ group: "browser", reason }] },
+        },
+        ...over,
+      }),
+      ui({ segment: "tool", query }),
+    );
+
+  test("one dim band after the groups, the same words, no switch and nothing to expand", () => {
+    const bands = view().bands;
+    expect(bands.at(-1)?.title).toBe(`browser: ${reason}`);
+    expect(bands.at(-1)?.dim).toBe(true);
+    expect(bands.at(-1)?.switch).toBeUndefined();
+    expect(bands.at(-1)?.detail).toBeNull();
+    expect(bands.at(-1)?.tools).toBeNull();
+  });
+
+  test("no such field (an older daemon) → no band; a search filters it like any row", () => {
+    expect(toolsView(facts(), ui({ segment: "tool" })).bands).toHaveLength(0);
+    expect(view({}, "zzz").bands).toHaveLength(0);
+    expect(view({}, "browser").bands).toHaveLength(1);
+  });
+});
