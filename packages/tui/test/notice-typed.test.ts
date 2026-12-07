@@ -121,9 +121,11 @@ describe("answers to a question keep the model's look (never a ○ line)", () =>
   const spy = () => {
     const replies: string[] = [];
     const notices: Notice[] = [];
+    const panels: unknown[] = [];
     const ctx = {
       pushReply: (text: string) => void replies.push(text),
       pushNotice: (n: Notice) => void notices.push(n),
+      openPanel: (initial: unknown) => void panels.push(initial),
       skills: () => [],
       skillsSync: { settle: () => Promise.resolve() },
       stateRef: { current: initialState },
@@ -143,10 +145,10 @@ describe("answers to a question keep the model's look (never a ○ line)", () =>
       shownModel: "m",
       modelSwitched: () => {},
     };
-    return { replies, notices, ctx };
+    return { replies, notices, panels, ctx };
   };
 
-  test("/help, /tokens, /context and the /model list are replies", async () => {
+  test("/help, /tokens and /context are replies; /model opens the picker", async () => {
     const named = (name: string) => {
       const found = BUILT_INS.find((c) => c.name === name);
       if (!found) {
@@ -158,13 +160,15 @@ describe("answers to a question keep the model's look (never a ○ line)", () =>
     const tokens = named("/tokens");
     const context = named("/context");
     const model = named("/model");
-    const { replies, notices, ctx } = spy();
+    const { replies, notices, panels, ctx } = spy();
     help.run(ctx as never, "/help");
     tokens.run(ctx as never, "/tokens");
     context.run({ ...ctx, sessionRef: { current: null } } as never, "/context");
     model.run(ctx as never, "/model");
     await new Promise((r) => setImmediate(r));
-    expect(replies).toHaveLength(4);
+    expect(replies).toHaveLength(3);
+    // S2: `/model` is a panel now (D5), not a text answer.
+    expect(panels).toHaveLength(1);
     expect(notices).toEqual([]);
   });
 });

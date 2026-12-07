@@ -43,6 +43,7 @@ import { createDesktopLink, desktopToolsetOf } from "./desktop-link.ts";
 import { daemonDocumentPolicy, daemonImagePolicy } from "./image-policy.ts";
 import { storeSeedFrom } from "./laptop-artifacts.ts";
 import { createMcpHub } from "./mcp-hub.ts";
+import { modelDiscoveryFor } from "./model-discovery.ts";
 import type { ProviderFactory } from "./model-provider.ts";
 import {
   type A2ACardCache,
@@ -216,6 +217,8 @@ export function workerSessionHost(
     newSessionSkills: () => skillScan.newSession(),
     // `/model` (docs/feat/model-switch.md): this host runs its own config's model.
     models: () => modelCatalogue(config),
+    // The picker's groups (docs/feat/model-providers-s2.md D3): this host asks its own servers.
+    modelDiscovery: modelDiscoveryFor(config),
     ...(deps.mcpStatus ? { mcpStatus: deps.mcpStatus } : {}),
     // A fresh session's context count lacks the MCP tools until they connect:
     // shown as an estimate (`~`) till then (docs/feat/tui-target-badge.md).

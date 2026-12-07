@@ -520,10 +520,14 @@ export class Connection {
         const { sessionId, id, settings } = params as UpdateSettingsParams;
         return this.host.updateSettings(this.lookup(sessionId), id, settings);
       }
-      // `/model` (docs/feat/model-switch.md). Both synchronous, no lock (AGENTS §7).
+      // `/model` (docs/feat/model-switch.md). Both hold no lock (AGENTS §7):
+      // `models` may await discovery (S2-OD2), `set_model` never awaits.
       case Method.Models: {
-        const { sessionId } = params as ModelsParams;
-        return this.host.models(sessionId === undefined ? undefined : this.lookup(sessionId));
+        const { sessionId, wait } = params as ModelsParams;
+        return this.host.models(
+          sessionId === undefined ? undefined : this.lookup(sessionId),
+          wait === true,
+        );
       }
       case Method.SetModel: {
         const { sessionId, name } = params as SetModelParams;

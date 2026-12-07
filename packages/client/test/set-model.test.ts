@@ -145,4 +145,46 @@ describe("an older daemon", () => {
     // Open now: the same words with a session id.
     expect(await message(session.models())).toBe(wanted);
   });
+
+  test("an object pick refused by its schema says to update it (S2-OD3)", async () => {
+    const { client } = await connect({
+      ...HANDLERS,
+      [Method.SetModel]: () => {
+        throw new RpcError(
+          JsonRpcErrorCode.InvalidParams,
+          "name: Expected string, received object",
+        );
+      },
+    });
+    const session = client.newSession();
+    expect(await message(session.setModel({ provider: "home", id: "qwen3:14b" }))).toBe(
+      "this computer's tentacle predates picking a server model — update it",
+    );
+    // A string name keeps the daemon's own words.
+    expect(await message(session.setModel("haiku"))).toBe("name: Expected string, received object");
+  });
+});
+
+describe("a daemon with discovery (S2)", () => {
+  test("wait goes on the wire only when asked", async () => {
+    const { client, sent } = await connect();
+    const session = client.newSession();
+    await session.models({ wait: true });
+    await session.models();
+    expect(sent).toEqual([
+      { method: Method.Models, params: { wait: true } },
+      { method: Method.Models, params: {} },
+    ]);
+  });
+
+  test("this daemon's refusal of an unlisted pair keeps its words", async () => {
+    const words = '"x" is not a model "home" listed — ask /model again';
+    const { client } = await connect({
+      ...HANDLERS,
+      [Method.SetModel]: () => {
+        throw new RpcError(JsonRpcErrorCode.InvalidParams, words);
+      },
+    });
+    expect(await message(client.newSession().setModel({ provider: "home", id: "x" }))).toBe(words);
+  });
 });

@@ -62,6 +62,7 @@ import {
   type SessionToolsResult,
   type SessionTtlParams,
   type SessionTtlResult,
+  type SetModelParams,
   type SetModelResult,
   type UpdateSettingsResult,
   type WorkflowCatalogueResult,
@@ -91,6 +92,12 @@ import {
   type WorkflowWaitTiming,
   workflowCatalogueResult,
 } from "./hosted-session.ts";
+import {
+  type CatalogueProvider,
+  type DiscoveryRow,
+  modelGroups,
+  startTargetOf,
+} from "./model-groups.ts";
 
 export type { BrowserHostPort } from "./hosted-session.ts";
 import type { DesktopPort } from "./desktop-port.ts";
@@ -270,16 +277,43 @@ export interface ModelSwitch {
   /** The selected entry; null = the run's start model. */
   current(): string | null;
   /**
-   * From the next model request. SYNCHRONOUS; throws on an unknown name, with
-   * the selection unchanged.
+   * From the next model request. SYNCHRONOUS; throws on an unknown name or a
+   * discovered pick the provider cannot serve, with the selection unchanged.
    */
-  select(name: string | null): { readonly model: string; readonly contextWindow: number };
+  select(pick: string | null | { readonly provider: string; readonly id: string }): {
+    readonly model: string;
+    readonly contextWindow: number;
+  };
+  /**
+   * The discovered pick in use, when `current()` is a server id rather than an
+   * alias (docs/feat/model-providers-s2.md D3). Absent: aliases only.
+   */
+  currentTarget?(): { readonly provider: string; readonly id: string } | undefined;
 }
 
 /** What this daemon's own config lets `/model` list: names, ids and windows only. */
 export interface ModelsCatalogue {
   readonly start: ModelsResult["start"];
   readonly entries: readonly ModelsResult["entries"][number][];
+  /** The run's own endpoint is local: the old-shape group's word. */
+  readonly local?: boolean;
+  /** Per provider, its aliases: the picker's groups (S2-D3). Absent = an old-shape file. */
+  readonly providers?: readonly CatalogueProvider[];
+}
+
+/**
+ * What `session/models` asks of the daemon's own discovery
+ * (docs/feat/model-providers-s2.md D1/D3, `cli/src/model-discovery.ts`):
+ * asynchronous in `refresh`, a plain map read everywhere else, so `setModel`
+ * stays one synchronous step.
+ */
+export interface ModelDiscovery {
+  /** The last known answer per provider, in config order (`asking` before the first). */
+  snapshot(): readonly DiscoveryRow[];
+  /** Ask every provider; single-flight, bounded, never rejects. */
+  refresh(): Promise<void>;
+  /** Whether `id` was in that provider's LAST ok answer. Sync. */
+  has(provider: string, id: string): boolean;
 }
 
 export type AgentFactory = (
@@ -498,6 +532,12 @@ export interface SessionHostOptions extends TurnErrorPolicy {
    * `serve` only, from their own config. Absent → no switching (a pod daemon).
    */
   readonly models?: () => ModelsCatalogue;
+  /**
+   * Asking the config's servers which models they serve
+   * (docs/feat/model-providers-s2.md D3): the worker and `serve` only. Absent
+   * → no `groups` (a pod daemon never asks) and no discovered pick.
+   */
+  readonly modelDiscovery?: ModelDiscovery;
   /**
    * Whether every tool this daemon will offer is already listed (the worker's
    * MCP servers finished connecting). `false`: a count of a fresh conversation
@@ -2172,17 +2212,46 @@ export class SessionHost {
    * `session/models` (docs/feat/model-switch.md): this daemon's catalogue and
    * `hosted`'s selection (no session → `active` null). Refused with no
    * catalogue, or for a session whose agent has no switch.
+   *
+   * With discovery (docs/feat/model-providers-s2.md S2-OD2) the answer also
+   * carries `groups`: `wait` awaits the servers (bounded), otherwise it answers
+   * from the cache at once and refreshes behind. Both are safe here: this
+   * handler holds no lock (AGENTS §7).
    */
-  models(hosted?: HostedSession): ModelsResult {
+  async models(hosted?: HostedSession, wait = false): Promise<ModelsResult> {
     const catalogue = this.opts.models?.();
     const modelSwitch = hosted ? this.switches.get(hosted) : undefined;
     if (catalogue === undefined || (hosted !== undefined && modelSwitch === undefined)) {
       throw switchingUnavailable();
     }
+    const discovery = this.opts.modelDiscovery;
+    if (discovery !== undefined) {
+      if (wait) {
+        await discovery.refresh();
+      } else {
+        void discovery.refresh();
+      }
+    }
+    const active = modelSwitch?.current() ?? null;
+    const target = modelSwitch?.currentTarget?.();
+    const groups =
+      discovery === undefined
+        ? undefined
+        : modelGroups({
+            ...(catalogue.providers !== undefined ? { providers: catalogue.providers } : {}),
+            ...(catalogue.local !== undefined ? { local: catalogue.local } : {}),
+            start: catalogue.start,
+            entries: catalogue.entries,
+            discovered: discovery.snapshot(),
+          });
+    const startTarget = groups === undefined ? undefined : startTargetOf(catalogue.start, groups);
     return {
       start: catalogue.start,
       entries: [...catalogue.entries],
-      active: modelSwitch?.current() ?? null,
+      active,
+      ...(groups !== undefined ? { groups } : {}),
+      ...(startTarget !== undefined ? { startTarget } : {}),
+      ...(target !== undefined ? { activeTarget: target } : {}),
     };
   }
 
@@ -2191,13 +2260,31 @@ export class SessionHost {
    * idle check to the select: no turn or compaction can take the slot in
    * between. A refusal or a throw leaves the selection as it was.
    */
-  setModel(hosted: HostedSession, name: string | null): SetModelResult {
+  setModel(hosted: HostedSession, name: SetModelParams["name"]): SetModelResult {
     const catalogue = this.opts.models?.();
     const modelSwitch = this.switches.get(hosted);
     if (catalogue === undefined || modelSwitch === undefined) {
       throw switchingUnavailable();
     }
     hosted.assertIdle();
+    if (typeof name !== "string" && name !== null) {
+      // A discovered pick: only an id this daemon's own last answer listed, so a
+      // client can never make it call a server (or an id) it did not list itself.
+      const discovery = this.opts.modelDiscovery;
+      if (discovery === undefined || !discovery.has(name.provider, name.id)) {
+        throw new RpcError(
+          JsonRpcErrorCode.InvalidParams,
+          `${JSON.stringify(name.id)} is not a model ${JSON.stringify(name.provider)} listed — ask /model again`,
+        );
+      }
+      const { model, contextWindow } = modelSwitch.select({ provider: name.provider, id: name.id });
+      return {
+        active: modelSwitch.current(),
+        model,
+        contextWindow,
+        activeTarget: { provider: name.provider, id: name.id },
+      };
+    }
     if (name !== null && !catalogue.entries.some((entry) => entry.name === name)) {
       const known = catalogue.entries.map((entry) => entry.name).join(", ");
       throw new RpcError(

@@ -137,6 +137,7 @@ import {
 } from "@tentacle/tools";
 import { logDaemonError } from "./daemon-log.ts";
 import { createHooksTrustResolver, fileTrustStore } from "./hooks-trust.ts";
+import { modelDiscoveryFor } from "./model-discovery.ts";
 import {
   type LiveModelSwitch,
   type ProviderFactory,
@@ -991,7 +992,9 @@ export function buildAgent(config: TentacleConfig, options: BuildAgentOptions = 
   // its model is the laptop's (AGENTS §7).
   const modelSwitch =
     options.modelOverride === undefined
-      ? createModelSwitch(config, startModel, entryProviders)
+      ? createModelSwitch(config, startModel, entryProviders, (provider, id) =>
+          modelDiscoveryFor(config).fact(provider, id),
+        )
       : undefined;
   const model = modelSwitch?.provider ?? startModel;
   // Read at each use: the selected model's window.

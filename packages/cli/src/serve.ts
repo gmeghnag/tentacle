@@ -87,6 +87,7 @@ import type { ServeLimits } from "./flags.ts";
 import { daemonDocumentPolicy, daemonImagePolicy } from "./image-policy.ts";
 import { storeSeedFrom } from "./laptop-artifacts.ts";
 import { type McpHub, capStderr, createMcpHub } from "./mcp-hub.ts";
+import { modelDiscoveryFor } from "./model-discovery.ts";
 import type { ProviderFactory } from "./model-provider.ts";
 import { enginePreviewResolver } from "./preview-resolver.ts";
 import { readRelaySecret } from "./relay-secret.ts";
@@ -1014,6 +1015,8 @@ async function reloadedHost(
     // `/model` from a `connect` TUI (docs/feat/model-switch.md): this daemon
     // runs its own config's model. `podSessionHost` passes none.
     models: () => modelCatalogue(config),
+    // The picker's groups (docs/feat/model-providers-s2.md D3): this daemon asks its own servers.
+    modelDiscovery: modelDiscoveryFor(config),
     // `/mcp` (`mcp/status`): the connection set is daemon-wide, so this is the
     // right answer for every session on it (docs/feat/serve-mcp.md S2).
     mcpStatus: () => mcpHub.status(),

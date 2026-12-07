@@ -60,6 +60,7 @@ export const SLICE_FACTS = {
   info: ["hub", "sheets"],
   riskStrip: ["composer"],
   renaming: ["header", "sheets"],
+  modelSheet: ["header", "sheets"],
   sends: ["rows", "composer"],
   activity: ["hub", "sheets"],
   schedules: ["hub", "sheets"],

@@ -253,11 +253,16 @@ describe("the hosts offer the switch", () => {
       clientCapabilities: { streaming: true },
     });
     await client.request("session/open", { sessionId: "S", create: true });
-    expect(await client.request("session/models", { sessionId: "S" })).toEqual({
+    const listed = (await client.request("session/models", { sessionId: "S" })) as {
+      groups?: { provider: string }[];
+    };
+    expect(listed).toMatchObject({
       start: { model: "main-id", contextWindow: 111_000 },
       entries: [{ name: "haiku", model: "haiku-id", contextWindow: 22_000 }],
       active: null,
     });
+    // S2: the worker passes its discovery, so the picker's groups come too.
+    expect(listed.groups?.map((group) => group.provider)).toEqual(["anthropic", "openai", "home"]);
     await client.request("session/set_model", { sessionId: "S", name: "haiku" });
     await client.request("session/prompt", {
       sessionId: "S",

@@ -30,6 +30,11 @@ export * from "./permission-map.ts";
 export * from "./hosted-session.ts";
 export * from "./sensor-store.ts";
 export * from "./session-host.ts";
+export {
+  type CatalogueProvider as ModelCatalogueProvider,
+  type DiscoveryRow,
+  modelGroups,
+} from "./model-groups.ts";
 export * from "./session-reaper.ts";
 export * from "./persisted-session.ts";
 export * from "./session-persister.ts";

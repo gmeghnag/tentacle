@@ -56,7 +56,11 @@ function rig(options: { catalogue?: boolean; switchable?: boolean } = {}) {
       const target = () => (selected === null ? start : haiku);
       const modelSwitch: ModelSwitch = {
         current: () => selected,
-        select: (name) => {
+        select: (pick) => {
+          if (pick !== null && typeof pick !== "string") {
+            throw new Error("this catalogue knows no discovered picks");
+          }
+          const name = pick;
           if (name !== null && name !== "haiku") {
             throw new Error(`no models entry ${JSON.stringify(name)}`);
           }
