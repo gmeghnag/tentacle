@@ -591,3 +591,28 @@ It was not run on main (that would mean a second iOS build), so e2e red is not s
 **Executor:** followed the plan's seams, extracted the rebuild instead of copying it,
 and logged drift. The miss is a cross-module closure that the plan's precondition
 list did not name.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-07*
+
+**Verdict: PASS** (M1 fixed; one LOW, not blocking).
+
+- **M1 fixed.** `WorkflowDriver.rebind` (`packages/agent/src/workflow-driver.ts:686`)
+  swaps `context` and `runnerFor`. `buildAgent` calls it on a reused driver
+  (`packages/cli/src/wiring.ts:1396`). When the rebuild turns sub-agents off it rebinds
+  to a runner that refuses loudly (`:1513-1530`). `commands` is left alone, which is
+  correct: it closes over hooks, the cwd and the shell registry, all process-level
+  (S4-OD3).
+- **Mutations (each reverted; `git status` clean):** without the `rebind` on the reuse
+  branch, "the next step runs on the new model" fails. Without the sub-agents-off
+  rebind, "refuses an agent step, never the old runner" fails.
+- **Gate:** typecheck clean. Lint clean (3326 files). `workflow-wiring`,
+  `session-host-profile` and `profile-switch` tests: 30 pass, 0 fail.
+- **LOW L1:** the rebind runs inside the factory, before the daemon decides to swap.
+  A rebuild that is then discarded (`setProfile` when `selectCurrent` throws or there
+  is no switch; `updateSettings` with no `settingsReport`) leaves the driver bound to
+  the discarded build. The worker/serve `updateSettings` path is effectively
+  pod-only (`carried`, `local-runtime.ts:1196`), and the `setProfile` throw is an
+  edge case, so this is not blocking. Fix direction later: rebind from `swapAgent`, or
+  restore the old deps in `retireBuilt`.
