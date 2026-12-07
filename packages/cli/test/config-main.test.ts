@@ -354,7 +354,10 @@ describe("the command surface (owner Q7)", () => {
       const anthropic = await run(["get", "model.images"]);
       expect(anthropic.out.trim()).toBe("model.images = true  # default (anthropic)");
     } finally {
-      process.env.TENTACLE_PROVIDER = undefined;
+      // Delete, never assign `undefined`: that stores the STRING "undefined",
+      // which is truthy and leaks into every later file in this worker.
+      const key = "TENTACLE_PROVIDER";
+      delete (process.env as Record<string, string | undefined>)[key];
     }
   });
 
