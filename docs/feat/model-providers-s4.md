@@ -645,3 +645,17 @@ list did not name.
   pod-only (`carried`, `local-runtime.ts:1196`), and the `setProfile` throw is an
   edge case, so this is not blocking. Fix direction later: rebind from `swapAgent`, or
   restore the old deps in `retireBuilt`.
+
+### Round post-sync (2026-12-07)
+
+**Verdict: PASS**
+
+Checked the merge `090b8d45` with `git show --remerge-diff`, looking only at the conflict resolutions:
+
+- `daemon/src/hosted-session.ts` `swapAgent`: both sides are kept. From the branch: the `fromBuild` caps, `capsChanged`, `log.capabilities` and the now-optional `session_settings`. From main: the `browserRegistered` recompute and its `browserFlipped` emit. The two emits become one `capabilities` update when either condition holds. It is computed from `this.caps` (already assigned) and from main's `browserAvailable`, which replaces the branch's `browserPort !== undefined`, as main intended (D3). The settings-sync caller (`session-host.ts:2397`) still always passes `settingsReport`, so main's emit-every-time behaviour holds there.
+- `session-host.ts` and `tui/app-types.ts`: the imports are the union of both sides.
+- The gate fixes are additions or string-case edits only: the two capitalised notice headlines appear in both the source and the tests, the exact-list guards gained `/profile`, `profiles` and `setProfile`, and SKILL.md was shortened. No test or assertion from either side was dropped.
+
+`bun test packages/daemon/test packages/tui/test/{app-profile,app-commands}.test.tsx packages/tui/test/profile-picker.test.ts packages/cli/test/subagent-panel-controller.test.ts packages/config packages/protocol`: 3842 pass, 1 skip, 0 fail.
+
+*— claude-opus-5-5, 2026-12-07*
