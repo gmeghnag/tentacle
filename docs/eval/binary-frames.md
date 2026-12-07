@@ -4,7 +4,7 @@
 > **Branch:** none — an `eval` is committed directly to `main` (AGENTS §10). Each slice below opens its own `feat/`/`fix/` branch when promoted.
 > **Type:** eval · **Size:** — (umbrella; slices sized in §Slices) · **Blast:** load-bearing (transport seam, protocol, relay) · **Suited:** Opus (plan); per-slice in §Slices
 > **Changelog:** none (an eval ships no code; each slice names its own fragment)
-> **Answers:** `TODO.md` `eval/binary-frames`. Sizes and **revises** the `B1`/`B2` rows of `docs/eval/realtime-media.md:511-512` (see §C7). Consistent with `docs/eval/attachments-audio-video.md` §8 and `docs/eval/mobile-polar.md` (see §C7).
+> **Answers:** `TODO.md` `eval/binary-frames`. Sizes and **revises** the `B1`/`B2` rows of `docs/eval/realtime-media.md:511-512` (see §C7). Consistent with `docs/eval/attachments-audio-video.md` §8 and `docs/feat/mobile-sensors.md` (see §C7).
 
 ## Context
 
