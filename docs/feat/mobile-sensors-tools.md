@@ -395,3 +395,34 @@ Per-package `tsc -p` is clean for the changed files. The other errors it prints 
 | M8 | drop the «not available now» refusal | T4 refusal test |
 
 ## Review
+
+*— claude-opus-5-5, 2026-12-07* (fresh context, but the SAME model as the planner: shared blind spots possible)
+
+**Verdict: REQUEST-CHANGES.**
+
+**Gate.** `bun run lint` clean; `bun run typecheck` clean; 17 touched test files: 337 pass, 0 fail. The full `bun run test` gives **25499 pass · 24 skip · 4 fail**. All 4 fails are caused by this branch:
+
+1. **HIGH — the gate is red.**
+   - `packages/config/test/readme-config-table.test.ts` (×2): `providers.*.sensorsWarning` has no row in `docs/guide/configuration.md`. Fix: `bun run docs:config`.
+   - `packages/tui/test/notice-wording.test.ts:101`: the headline `privacy: …` (`packages/tui/src/state.ts:815`) starts with a lowercase letter.
+   - `packages/agent/test/tool-names-parity.test.ts:21`: `sensor_read`/`sensor_status` are in `BUILTIN_TOOL_NAMES`, but no export follows the `*_TOOL_NAME` convention (`packages/tools/src/sensors.ts:41-42` exports `SENSOR_*_TOOL`).
+2. **MEDIUM — the `sensorsWarning` override is ignored when the main model is a provider used by its own name** (`model: "<provider>"`, the S3-A shape). Location: `packages/config/src/sensors-privacy.ts:412-419`.
+   - Cause: that shape has no `mainEntry`, so the rule falls through to the host fallback.
+   - Real `loadConfig` probe (`.tentacle/tmp/mobile-sensors-tools/rev/by-name.ts`): `home` (local, `sensorsWarning: true`) → `undefined`, so the notice the user asked for is never shown. `anthropic` (`sensorsWarning: false`) → `"anthropic"`. The same provider reached through its alias `s` → `undefined`, which is correct.
+   - T9's «by its own name» case passes the provider name as `entry`, which production never does. That case is therefore vacuous.
+3. **MEDIUM — HRV anchors on the first beat** (`packages/core/src/sensors/fold.ts:277-287`). The filter compares each beat with the previous ACCEPTED beat. So one premature beat at the window start (600 ms, then 60 beats around 1000 ms) makes every later beat an «artefact», and the answer is «Not enough beats». The clean series, and the same ectopic beat in mid-series, both give RMSSD 19 ms (probe `rev/hrv.ts`). A real step change > 20 % locks out the rest of the window the same way.
+4. **MEDIUM — the only production wiring is untested.** Mutation: drop `sensors` from `reloadedHost`'s `createServeAgent` call (`packages/cli/src/serve.ts:1014`). All of `packages/cli/test` still passes (3874 pass, 0 fail). T6 calls `createServeAgent` directly, so `serve` could lose the tools silently.
+
+**Mutations.** I re-ran two: the default-off merge removed → T6 red (it holds); the `serve` call-site drop → survives (finding 4). Both were reverted, and `git status` is clean.
+
+**Attacks that found nothing.**
+- Pod/worker/oneshot: `createServeAgent` has one call site (`serve.ts:1005`).
+- Child: deny by name at `subagent.ts:570`. The `readOnlyType` probe only classifies, it exposes nothing.
+- Revoke mid-turn: the `hiddenCallRefusal` offered-check runs before the gate.
+- Notice: emitted only for projected (enabled + offered) tools; it is a `display` kind, wired on both ends, and nothing is persisted.
+- Phone-time sign: `offsetMs` = daemon − phone, so `now − offset` is correct.
+- Privacy scan of the diff (no IPs, user names, hosts or key paths): clean.
+
+**Mobile e2e: not run.** The phone diff is one `pushNotice` case, and no flow can reach it yet: no phone sends `sensor/push` before S5.
+
+**Executor.** The diff is clean and small, and the plan was followed closely. But the last commit is titled «script gate failures», and the full gate is still red.
