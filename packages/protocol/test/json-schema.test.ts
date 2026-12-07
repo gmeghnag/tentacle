@@ -1020,6 +1020,7 @@ const FIXTURES: Record<string, Json[]> = {
     update({ type: "agent_usage", promptTokens: 1, completionTokens: 2 }),
     update({ type: "background_exit", jobId: "j", command: "c", status: "exited", exitCode: null }),
     update({ type: "steer", text: "x" }),
+    update({ type: "privacy_notice", text: "Sensors can carry health data" }),
     update({ type: "turn_start", turnId: "t", prompt: "go" }),
     update({
       type: "turn_start",

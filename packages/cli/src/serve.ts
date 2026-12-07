@@ -16,6 +16,7 @@ import type {
   AttachmentSource,
   PreviewsLink,
   ScheduleLink,
+  SensorReader,
   ToolImageStore,
 } from "@tentacle/core";
 import {
@@ -308,6 +309,8 @@ export function createServeAgent(
   a2aCards?: A2ACards,
   /** The daemon's read-only desktop toolset (desktop-control D1), when the helper probed `ok`. */
   desktop?: DesktopToolsetOption,
+  /** The daemon's in-memory sensor window (docs/feat/mobile-sensors-tools.md D1). */
+  sensors?: SensorReader,
 ): WiredAgent {
   const wired = buildAgent(
     { ...config, cwd: ctx.cwd },
@@ -350,6 +353,9 @@ export function createServeAgent(
       // The user's own desktop (desktop-control D1), only when a helper is
       // installed AND its probe said `ok`. `tunnelledAgent` (a pod) never passes it.
       ...(desktop !== undefined ? { desktop } : {}),
+      // The paired phone's sensors (docs/feat/mobile-sensors-tools.md D1): only
+      // `serve` holds the window. A pod daemon never passes it.
+      ...(sensors !== undefined ? { sensors } : {}),
       // D3 (docs/feat/desktop-auto-accept.md): auto-accept's desktop lend, read
       // per action from the session. A pod daemon reports none → never lent.
       ...(ctx.desktopAuto ? { desktopAuto: ctx.desktopAuto } : {}),
@@ -1005,6 +1011,7 @@ async function reloadedHost(
         browserTools,
         a2aCards.cards(),
         desktopTools,
+        sensors,
       );
       // The NEXT build sees a card that changed (C5 «between sessions», one build late).
       void a2aCards.refresh();

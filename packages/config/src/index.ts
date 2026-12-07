@@ -28,3 +28,4 @@ export * from "./skills-scan.ts";
 export * from "./hooks-scan.ts";
 export * from "./packages.ts";
 export * from "./tool-groups.ts";
+export * from "./sensors-privacy.ts";

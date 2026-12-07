@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { desktopDefaultOff, isDefaultOffTool } from "@tentacle/core";
+import { desktopDefaultOff, isDefaultOffTool, sensorsDefaultOff } from "@tentacle/core";
 import {
   BUILTIN_TOOL_NAMES,
   TOOL_GROUPS,
@@ -170,5 +170,18 @@ describe("desktop group (D1 + D3)", () => {
     expect(isDefaultOffTool("desktop_type")).toBe(true);
     expect(isDefaultOffTool("browser_shot")).toBe(true);
     expect(isDefaultOffTool("fs_read")).toBe(false);
+  });
+
+  // docs/feat/mobile-sensors-tools.md T5: a reload whose record has sensors ON
+  // still comes back OFF, exactly like the browser and desktop groups.
+  test("the sensors group is default-off, and its tools are default-off", () => {
+    expect(DESKTOP_TOOLS.length).toBeGreaterThan(0);
+    expect(expandToolName("sensors")).toEqual(["sensor_status", "sensor_read"]);
+    expect(groupOfTool("sensor_read")).toBe("sensors");
+    expect(sensorsDefaultOff({})).toEqual(["sensor_status", "sensor_read"]);
+    expect(sensorsDefaultOff({ sensors: true })).toEqual([]);
+    expect(sensorsDefaultOff({ sensor_read: true })).toEqual(["sensor_status"]);
+    expect(isDefaultOffTool("sensor_read")).toBe(true);
+    expect(isDefaultOffTool("sensor_status")).toBe(true);
   });
 });

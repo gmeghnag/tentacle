@@ -770,6 +770,9 @@ function applyAgentEvent(state: State, event: StreamEvent, at: At): State {
       return state; // not shown (D1)
     case "dsml_leak":
       return dropLeakedRound(state); // the wrong text goes, nothing is said (D9)
+    case "privacy_notice":
+      // The same system line as the TUI (docs/feat/mobile-sensors-tools.md D5).
+      return pushNotice(state, `privacy: ${event.text}`);
     case "context_note":
       // Only a HOOK's note is shown (the loop's own nudge and background note
       // reach the model, not the person).

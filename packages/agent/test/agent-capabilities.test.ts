@@ -157,6 +157,8 @@ function harness(o: {
   capabilities?: SessionCapabilities;
   extra?: Partial<AgentConfig>;
   reset?: boolean;
+  /** Extra tools this test registers (sensors, notices). */
+  tools?: readonly Tool[];
 }): Harness {
   const echoed: string[] = [];
   const reads: string[] = [];
@@ -167,6 +169,9 @@ function harness(o: {
   }
   if (o.reset) {
     tools.register(createContextResetTool());
+  }
+  for (const tool of o.tools ?? []) {
+    tools.register(tool);
   }
   const model = new ScriptedProvider(o.script);
   const agent = new Agent({
@@ -606,5 +611,134 @@ describe("built-in tool switches (disabledTools)", () => {
     expect(JSON.stringify(answered?.content)).toContain("search is turned off for this session");
     // The child holds no setter: the parent's state is what it was.
     expect(state.disabledTools).toEqual(["search"]);
+  });
+});
+
+/** A sensor-like read tool: offered per call, with an optional privacy notice. */
+const SENSOR_READ = "sensor_read";
+function sensorTool(o: {
+  offered: () => boolean;
+  notice?: () => string | undefined;
+  ran?: string[];
+}): Tool {
+  return {
+    name: SENSOR_READ,
+    description: "read the phone's sensors",
+    inputSchema: z.object({}),
+    permission: "none",
+    offered: o.offered,
+    ...(o.notice ? { offerNotice: o.notice } : {}),
+    async execute() {
+      o.ran?.push("ran");
+      return { content: "ok" };
+    },
+  };
+}
+
+describe("a tool offered per round (D2, F3/F7)", () => {
+  test("not offered: absent from the request, never runs, refused 'not available now'", async () => {
+    const ran: string[] = [];
+    const h = harness({
+      tools: [sensorTool({ offered: () => false, ran })],
+      script: [calls(call("c1", SENSOR_READ)), [{ type: "text", delta: "ok" }]],
+    });
+    const events = await collect(h.session.send("go"));
+    expect(toolNames(h.model.requests[0])).not.toContain(SENSOR_READ);
+    expect(resultOf(events, "c1")).toBe(`${SENSOR_READ} is not available now`);
+    expect(ran).toEqual([]);
+  });
+
+  test("a source seen between turns shows the tool in the NEXT request; revoked hides it again", async () => {
+    // Mutation: read `offered()` once at build time (or drop the filter from
+    // projectedTools) → the first request carries it, or the third still does.
+    let seen = false;
+    const h = harness({
+      tools: [sensorTool({ offered: () => seen })],
+      script: [
+        [{ type: "text", delta: "one" }],
+        [{ type: "text", delta: "two" }],
+        [{ type: "text", delta: "three" }],
+      ],
+    });
+    await collect(h.session.send("go"));
+    expect(toolNames(h.model.requests[0])).not.toContain(SENSOR_READ);
+    seen = true;
+    await collect(h.session.send("go"));
+    expect(toolNames(h.model.requests[1])).toContain(SENSOR_READ);
+    seen = false;
+    await collect(h.session.send("go"));
+    expect(toolNames(h.model.requests[2])).not.toContain(SENSOR_READ);
+  });
+
+  test("the groups hint names the sensors tools only while they are offered", async () => {
+    // Mutation: drop `isOffered` from the hint's lambda → round 1 names them.
+    let seen = false;
+    const h = harness({
+      tools: [sensorTool({ offered: () => seen })],
+      extra: { environment: { cwd: "/work", platform: "linux" } },
+      script: [[{ type: "text", delta: "one" }], [{ type: "text", delta: "two" }]],
+    });
+    const system = (i: number): string => {
+      const m = h.model.requests[i]?.messages.find((x) => x.role === "system");
+      return typeof m?.content === "string" ? m.content : "";
+    };
+    await collect(h.session.send("go"));
+    expect(system(0)).not.toContain("Sensors tools are on");
+    seen = true;
+    await collect(h.session.send("go"));
+    expect(system(1)).toContain("Sensors tools are on (built in, not MCP): sensor_read");
+  });
+
+  test("offered but disabled (default off): absent, and a call is 'turned off'", async () => {
+    const h = harness({
+      capabilities: off({ disabledTools: [SENSOR_READ] }),
+      tools: [sensorTool({ offered: () => true })],
+      script: [calls(call("c1", SENSOR_READ)), [{ type: "text", delta: "ok" }]],
+    });
+    const events = await collect(h.session.send("go"));
+    expect(toolNames(h.model.requests[0])).not.toContain(SENSOR_READ);
+    expect(resultOf(events, "c1")).toBe(`${SENSOR_READ} is turned off for this session`);
+  });
+});
+
+describe("the privacy notice is shown once per agent per text (D5, F8/F10)", () => {
+  const notices = (events: readonly AgentEvent[]): string[] =>
+    events.filter((e) => e.type === "privacy_notice").map((e) => e.text);
+
+  test("two rounds and two turns share ONE notice; a changed text raises one more", async () => {
+    // Mutation: drop the `shownPrivacyNotices` set → one privacy_notice per round.
+    let text = "Sensors carry health data";
+    let seen = true;
+    const h = harness({
+      tools: [sensorTool({ offered: () => seen, notice: () => text })],
+      script: [
+        calls(call("c1", SENSOR_READ)),
+        [{ type: "text", delta: "one" }],
+        [{ type: "text", delta: "two" }],
+      ],
+    });
+    const first = await collect(h.session.send("go"));
+    const second = await collect(h.session.send("go"));
+    expect(notices(first)).toEqual(["Sensors carry health data"]);
+    expect(notices(second)).toEqual([]);
+    // A model switch to another warned host: its own wording, one more.
+    text = "This provider may train on health data";
+    const third = await collect(h.session.send("go"));
+    expect(notices(third)).toEqual(["This provider may train on health data"]);
+    // Not offered now: no notice either (privacy follows the tools).
+    seen = false;
+    text = "a third wording";
+    const fourth = await collect(h.session.send("go"));
+    expect(notices(fourth)).toEqual([]);
+  });
+
+  test("a disabled tool yields no notice", async () => {
+    const h = harness({
+      capabilities: off({ disabledTools: [SENSOR_READ] }),
+      tools: [sensorTool({ offered: () => true, notice: () => "notice" })],
+      script: [[{ type: "text", delta: "ok" }]],
+    });
+    const events = await collect(h.session.send("go"));
+    expect(notices(events)).toEqual([]);
   });
 });

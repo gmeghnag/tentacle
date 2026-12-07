@@ -48,6 +48,7 @@ import {
   PRESENT_TOOL_NAME,
   SCHEDULE_CONTROL_TOOL_NAME,
   SCHEDULE_CREATE_TOOL_NAME,
+  SENSOR_TOOL_NAMES,
   ToolRegistry,
   WORKFLOW_TOOL_NAME,
   createAgentNotifyTool,
@@ -563,6 +564,10 @@ export function createSubagentRunner(deps: SubagentDeps): {
         // watch, and a child has no image store for a shot
         // (docs/feat/desktop-control-d1.md F).
         DESKTOP_TOOL_NAMES.includes(tool.name) ||
+        // The paired phone's sensors are the SESSION's, and the readings are
+        // the owner's health data: a child never reads them
+        // (docs/feat/mobile-sensors-tools.md F2).
+        SENSOR_TOOL_NAMES.includes(tool.name) ||
         tool.name === AGENT_CONTROL_TOOL_NAME ||
         tool.name === AGENT_KILL_TOOL_NAME ||
         tool.name === AGENT_MESSAGE_TOOL_NAME ||

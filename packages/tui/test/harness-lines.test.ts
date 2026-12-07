@@ -31,6 +31,18 @@ describe("a system line is typed by its caller", () => {
   });
 });
 
+describe("the sensors privacy notice is one system line (D5)", () => {
+  test("neutral info, with the written 'privacy:' prefix", () => {
+    const s = fold(startTurn(initialState, "q", 1), [
+      { type: "privacy_notice", text: "Sensors carry health data" },
+    ]);
+    expect(s.items.at(-1)).toEqual({
+      kind: "notice",
+      text: "privacy: Sensors carry health data",
+    });
+  });
+});
+
 describe("the truncated pair collapses into ONE line (S2.6)", () => {
   test("re-ask then cut again: one notice, the merged wording, in place", () => {
     // Mutation: always append (today's behaviour) → two notices, and the first

@@ -349,6 +349,9 @@ export function eventToUpdate(event: AgentEvent): SessionUpdate | null {
     // older client skips it as `unsupported`, docs/fix/deepseek-dsml-leak.md).
     case "dsml_leak":
       return { type: "dsml_leak", text: event.text };
+    case "privacy_notice":
+      // Display only (docs/feat/mobile-sensors-tools.md D5): nothing waits on it.
+      return { type: "privacy_notice", text: event.text };
     // A reply was cut (and the loop re-asks once within `length`) / a turn ended
     // with nothing at all: notices only (docs/fix/truncated-reply-silent.md).
     // `retrying` rides along: only the loop knows whether a re-ask is left.

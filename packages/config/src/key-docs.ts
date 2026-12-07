@@ -670,6 +670,16 @@ const FILE_KEYS: Readonly<Record<string, KeyDoc>> = {
     details: "Unset: the provider default (anthropic true, an OpenAI-compatible endpoint false).",
     example: "true",
   },
+  "providers.*.sensorsWarning": {
+    summary: "Show the health-data notice when this provider's model is offered the sensors tools.",
+    kind: "leaf",
+    type: "boolean",
+    scope: "user",
+    carried: "no",
+    details:
+      "Default: on for providers named `anthropic` or `openai`, off for every other (a local server, a home `serve`, a cloud endpoint under another name). `true` warns this provider, `false` silences it. Shown once per session and per text; only a notice: the tools themselves are `tools.enabled.sensors`.",
+    example: "false",
+  },
   "providers.*.input": {
     summary: "What this server's models take in; a model may override it.",
     kind: "leaf",
@@ -2100,7 +2110,7 @@ const FILE_KEYS: Readonly<Record<string, KeyDoc>> = {
     scope: "both",
     carried: "no",
     details:
-      "Groups: `subagents` (agent_task, agent_control, agent_notify, …), `shell` (shell, shell_output, shell_kill), `schedule` (schedule_create, schedule_control), `visuals` (chart, diagram, present), `context_reset`, `move_session`, `workload_shell`; or a single tool name (`fs_multi_edit`, `search`, …). A single tool's entry beats its group's. `skill` is always on (switch single skills with `/skills`). `true` only un-hides: it never turns on a feature that is off (`subagents.enabled`, `contextReset.enabled`, `sessionHop.tool`, `workloadShell.tool`). An unknown name is an error. A profile's map merges per key over the base's. Seeds every session created under this config (in a pod, unioned with the pod's own: off wins); `/tools` switches them for the session.",
+      "Groups: `subagents` (agent_task, agent_control, agent_notify, …), `shell` (shell, shell_output, shell_kill), `schedule` (schedule_create, schedule_control), `visuals` (chart, diagram, present), `context_reset`, `move_session`, `workload_shell`, `sensors` (sensor_status, sensor_read: the paired phone's health data, off by default, `serve` only); or a single tool name (`fs_multi_edit`, `search`, …). A single tool's entry beats its group's. `skill` is always on (switch single skills with `/skills`). `true` only un-hides: it never turns on a feature that is off (`subagents.enabled`, `contextReset.enabled`, `sessionHop.tool`, `workloadShell.tool`). An unknown name is an error. A profile's map merges per key over the base's. Seeds every session created under this config (in a pod, unioned with the pod's own: off wins); `/tools` switches them for the session.",
     example: '{ "visuals": false, "subagents": false }',
   },
   "tools.enabled.*": {

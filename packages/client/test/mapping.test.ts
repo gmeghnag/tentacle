@@ -259,6 +259,15 @@ describe("classifyUpdate (event classes: unknown display is 'unsupported', fail 
         .success,
     ).toBe(false);
   });
+
+  test("the sensors privacy notice is a KNOWN display kind here, mapped to its own event", () => {
+    const update: SessionUpdate = { type: "privacy_notice", text: "Sensors carry health data" };
+    expect(classifyUpdate(frame(update))).toEqual({ kind: "update", update });
+    expect(updateToEvent(update, new Map())).toEqual({
+      type: "privacy_notice",
+      text: "Sensors carry health data",
+    });
+  });
 });
 
 describe("hook resource blocks (H1)", () => {

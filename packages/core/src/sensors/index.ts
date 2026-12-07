@@ -8,3 +8,5 @@ export * from "./clock.ts";
 export * from "./outbox.ts";
 export * from "./registry.ts";
 export * from "./sample.ts";
+export * from "./reader.ts";
+export * from "./fold.ts";

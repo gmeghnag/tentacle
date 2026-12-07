@@ -314,4 +314,84 @@ Every test is written first and shown **red** on today's code, on its assertion 
 
 ## Execution
 
+*— deepseek (first pass, stopped by the watchdog at 205 tool calls), then claude-opus-5-5, 2026-12-07*
+
+**Repro.** Red: `bun .tentacle/tmp/mobile-sensors-tools/repro.ts` (resolves `main`'s packages) still prints `sensors group: absent` · `default-off groups: browser,desktop` · `providers.*.sensorsWarning: refused`. Green: the same three lines imported from this worktree (`repro-worktree.ts`) print `[ "sensor_status", "sensor_read" ]` · `browser,desktop,sensors` · `accepted`.
+
+**Load-bearing check (T4).** `agent-capabilities.test.ts` «a source seen between turns shows the tool in the NEXT request; revoked hides it again»: green. With the filter removed from `projectedTools` it goes red (M1 below).
+
+**As built, in plan order.** The files are the ones in *Files*. DeepSeek wrote most of them. Opus kept what matched the Design and corrected the rest (see *Drift*).
+
+- **protocol:** `PrivacyNoticeSchema`, the union member, `UPDATE_CLASS.privacy_notice = "display"` (`updates.ts`). `protocol.json` regenerated with `bun run schema:export`. No `protocol.d/` note.
+- **core:**
+  - `Tool.offered?` and `Tool.offerNotice?` (`tool.ts`);
+  - `TOOL_GROUPS.sensors`, `sensorsDefaultOff`, and `DEFAULT_OFF_GROUPS` with `sensors` added (`tool-groups.ts`);
+  - `sensors/reader.ts` (the view types plus `SensorReader`) and `sensors/fold.ts`.
+- **config:**
+  - `sensorsWarning` on `ProviderConfigSchema` and `LoweredProvider`;
+  - `sensors-privacy.ts` (`sensorsNoticeFor` → a provider name or `undefined`);
+  - `KEY_DOCS` for `providers.*.sensorsWarning` and the `tools.enabled` groups line.
+- **tools:** `sensors.ts`, which holds `createSensorTools(reader, now, offerNotice?)`, `SENSOR_TOOL_NAMES`, `sensorsNoticeText(provider)` (the plan's wording), `NO_SENSOR_DATA` and `ECG_NOT_YET`.
+- **agent:**
+  - `isOffered`, used in `projectedTools`, the hint lambda and `hiddenCallRefusal` («`<name>` is not available now»);
+  - the once-per-text `privacy_notice` yield (`shownPrivacyNotices`);
+  - `SENSOR_TOOL_NAMES` in the child deny (`subagent.ts`).
+- **daemon:** `hasSources()`, `SourceView.offsetMs`, `implements SensorReader`, and the view types re-exported under their S2 names (`sensor-store.ts`). Event → update in `mapping.ts`.
+- **client:** update → event (`mapping.ts`).
+- **cli:**
+  - `BuildAgentOptions.sensors`;
+  - registration under `options.sensors !== undefined`;
+  - the default-off merge;
+  - `offerNotice = sensorsNoticeText(sensorsNoticeFor(config, modelSwitch?.current() ?? null))` (`wiring.ts`).
+  - `createServeAgent(…, sensors?: SensorReader)`, and `reloadedHost` passes its store (`serve.ts`).
+- **tui / mobile:** the `privacy: <text>` info notice (`state.ts`) and `pushNotice` (`transcript.ts`).
+
+**Drift from Implementation (and why).**
+
+1. **The Q8 rule was host-based in DeepSeek's pass** (`anthropic.com`/`openai.com` by `baseURL` for every provider). That contradicts D6. Opus rewrote `sensors-privacy.ts` to the plan:
+   - the provider NAME decides (an alias in `P.models`, or a provider with no aliases used by its own name);
+   - `sensorsWarning` overrides it;
+   - the exact hosts `api.anthropic.com` and `api.openai.com` are the fallback only when no provider is known.
+   The `KEY_DOCS`, schema and `LoweredProvider` comments were corrected to match. M5 pins it.
+2. **The tool texts were brought to Design §5:**
+   - the no-source text;
+   - the `ecg` placeholder;
+   - the rr line «indicative, not a medical measurement»;
+   - the coverage line as line 2 of every answer (line 1 names the source, F6/F15);
+   - «No data since HH:MM:SS UTC (phone time).» as a normal result;
+   - «older data dropped: memory cap»;
+   - `SKEW_REPORT_MS` instead of a literal.
+   `channel` is now required, as in the plan (DeepSeek had defaulted it to `hr`).
+3. **`WindowSamples.gapBefore: boolean` became `gapAt: number[]`.** DeepSeek's flag counted only a `gapBefore` on the window's first batch. The plan says «a hole > 5 s, or a `gapBefore`, is a gap», so a flagged batch anywhere in the window now lists a non-empty gap. The leading-gap start was also fixed: it began 1 s before the sample and now begins at the window's start. Both are covered in the fold tests.
+4. **HR contact is read from the whole held window** (`−∞..to`), so a contact state set before the window applies to the window's first samples.
+5. **`PrivacyNoticeSchema.text` is `z.string()`, not `line(400)`.** `updates.ts` has no `line` helper, and the sibling display kinds (`dsml_leak`) are unbounded. A bound would turn a long provider name into a `malformed` frame.
+6. **The T2 tests use a fake `SensorReader` in `packages/tools`**, because tools has no runtime dependency on the daemon or protocol. The real-store path is one end-to-end test in `packages/daemon/test/sensor-store.test.ts`: push with a 60 s phone-clock offset, then `sensor_read` and `sensor_status`, then `forgetDevice` → `offered()` false (F7, F14). The T1 file is `packages/core/test/sensors-fold.test.ts` (flat, like its neighbours).
+7. **`createServeAgent`'s trailing parameter is typed `SensorReader`**, not `SensorStore`, so a fake can be passed in T6.
+8. **`packages/agent/test/tool-groups-hint.test.ts` was updated** for the third default-off group. That is the expected consequence of D1: its «all registered» lambda now also yields a `Sensors tools are on` line.
+9. **Not covered by tests:**
+   - `apps/mobile/test/transcript.test.ts` (the new case included) cannot run in this worktree, because `apps/mobile/node_modules` is absent and `@tentacle/core` does not resolve. The gate or a mobile-installed checkout verifies it.
+   - No e2e simulator run: no flow can produce a `privacy_notice` before S5 (no phone pushes).
+10. **No changelog fragment**, per this doc's header: S6 writes `changelog.d/mobile-sensors.added.md` for the umbrella.
+
+**Tests.** 15 touched files, 258 pass, 0 fail:
+
+```
+bun test packages/core/test/sensors-fold.test.ts packages/tools/test/sensors.test.ts packages/daemon/test/sensor-store.test.ts packages/agent/test/agent-capabilities.test.ts packages/agent/test/tool-groups-hint.test.ts packages/config/test/tool-groups.test.ts packages/config/test/sensors-privacy.test.ts packages/config/test/key-docs.test.ts packages/cli/test/sensors-tools-wiring.test.ts packages/agent/test/subagent-sensors.test.ts packages/protocol/test/updates.test.ts packages/protocol/test/json-schema.test.ts packages/client/test/mapping.test.ts packages/daemon/test/mapping.test.ts packages/tui/test/harness-lines.test.ts
+```
+
+Per-package `tsc -p` is clean for the changed files. The other errors it prints are in unrelated files, from the stale per-package configs. `biome check` of the 38 changed files: clean after `--write`.
+
+**Mutations.** Each was applied with `sed`, run, then restored from a copy. All went red:
+
+| # | Mutation | Red test |
+|---|---|---|
+| M1 | drop `.filter(isOffered)` in `projectedTools` | T4: 3 fails (absent / next round / notice) |
+| M2 | drop `!shownPrivacyNotices.has(text)` | T8 «ONE notice» |
+| M3 | drop `SENSOR_TOOL_NAMES` from the child deny | T7 |
+| M4 | register without `options.sensors !== undefined` | T6 «worker … neither tool» |
+| M5 | rule by host instead of provider name | T9: 4 fails |
+| M6 | ignore `offsetMs` in `sensor_read` | the daemon real-store phone-time test |
+| M7 | drop `isOffered` from the hint lambda | T4 hint test |
+| M8 | drop the «not available now» refusal | T4 refusal test |
+
 ## Review

@@ -4943,6 +4943,21 @@
       "type": "object",
       "x-event-class": "display"
     },
+    "PrivacyNotice": {
+      "additionalProperties": true,
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "type": {
+          "const": "privacy_notice",
+          "type": "string"
+        }
+      },
+      "required": ["text", "type"],
+      "type": "object",
+      "x-event-class": "display"
+    },
     "ProgressParams": {
       "additionalProperties": true,
       "properties": {
@@ -7264,6 +7279,7 @@
           "permission_resolved": "#/$defs/PermissionResolvedUpdate",
           "plan": "#/$defs/Plan",
           "previews": "#/$defs/PreviewsUpdate",
+          "privacy_notice": "#/$defs/PrivacyNotice",
           "question_request": "#/$defs/QuestionRequestUpdate",
           "queued": "#/$defs/QueuedUpdate",
           "schedules": "#/$defs/SchedulesUpdate",
@@ -7321,6 +7337,9 @@
         },
         {
           "$ref": "#/$defs/EmptyTurn"
+        },
+        {
+          "$ref": "#/$defs/PrivacyNotice"
         },
         {
           "$ref": "#/$defs/HistoryRepaired"
