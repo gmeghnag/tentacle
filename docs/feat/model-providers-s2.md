@@ -415,3 +415,30 @@ then be reconciled against the merged code (re-read the three cited S3b sites,
 modified beyond this note; no changelog fragment is written for a blocked task.
 
 ## Review
+
+*— claude-opus-5-5, 2026-12-07* (fresh context; same family as the planner — shared blind spots possible)
+
+**Verdict: REQUEST-CHANGES (blocked — nothing to review yet; do NOT merge as done).**
+
+`git diff main...HEAD` is this doc only (plan + Execution STOP note); no code,
+tests or changelog fragment. The executor's stop is correct:
+
+1. **P0 unmet (verified).** `git branch -a --contains feat/model-providers-s3b`
+   lists only `feat/model-providers-s3b` — it is in neither `main` nor this
+   branch; `packages/providers/src/list-models.ts` is absent here. D1/D3 cannot
+   be built without it. Next step is the orchestrator's: merge S3b (protocol:bump
+   + full check), merge `main` into this branch, reconcile the plan against the
+   merged S3b code, then re-dispatch Execution.
+
+Premises checked: `daemon/src/session-host.ts:2156-2172` (`setModel` synchronous
+from `assertIdle` to `select`) TRUE; `daemon/src/connection.ts:527-528` (called
+with no await) TRUE.
+
+Attacks tried: (a) code slipped in under a doc-only commit — none (`--stat` is the
+doc only); (b) privacy scan of the doc (paths, IPs, user/host names, key files) —
+clean; (c) gate on the unchanged code — `bun run lint` clean (3255 files),
+`bun run typecheck` clean. Full test suite and mutation not run: no code or test
+changed, so there is nothing to mutate.
+
+Executor behaviour: good — honoured the blocking precondition before writing code,
+with evidence; it only failed to name its model id.
