@@ -281,7 +281,7 @@ describe("remote-control live check (opt-in: set TENTACLE_SLOW_TESTS=1)", () => 
         { dial: webSocketChannelFactory, startTui },
       );
       expect(connected).toBe(true);
-      expect(written).toContain("left session");
+      expect(written).toContain(`tentacle attach ${url} --resume ${uid}\n`);
 
       // 4. Quit the first TUI: it DETACHES, the session is not archived.
       await f1.dispose();
