@@ -5,6 +5,7 @@
  * client's selection maps back to a gate decision. Pure and table-driven.
  */
 import {
+  DESKTOP_SESSION_ALLOW_NAME,
   type PermissionRequest,
   type PermissionRequestOptions,
   type PermissionResponse,
@@ -53,7 +54,15 @@ export function permissionOptions(req: PermissionRequest): PermissionOption[] {
   // «Allow 10 min»: it is the default a client without the minutes field sends.
   if (req.kind === "desktop_action") {
     return [
-      { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
+      {
+        optionId: "allow_once",
+        // The FIRST contact under auto-accept is also the app's session grant
+        // (amend. 1), so the narrow answer says what it covers
+        // (docs/fix/desktop-app-grant-repeat.md D2). The id stays `allow_once`:
+        // the answer, and the Live Activity's Approve, are unchanged.
+        name: req.desktopSession === true ? DESKTOP_SESSION_ALLOW_NAME : "Allow once",
+        kind: "allow_once",
+      },
       ...(req.desktopLease === true
         ? [
             {
