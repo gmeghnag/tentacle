@@ -481,3 +481,23 @@ changed, so there is nothing to mutate.
 
 Executor behaviour: good — honoured the blocking precondition before writing code,
 with evidence; it only failed to name its model id.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-07*
+
+**Verdict: REQUEST-CHANGES (still blocked on P0 — orchestrator).** `git diff HEAD~1`
+is doc-only again ("Fix round 1" note); no code, so no mutation is possible.
+
+1. **P0 still unmet (verified).** `git branch -a --contains feat/model-providers-s3b`
+   → only `feat/model-providers-s3b`. Unchanged from round 1; fixing it is the
+   orchestrator's merge step, as the note says.
+2. **LOW — wrong "correction" of a plan cite.** The note says
+   `LoweredProvider.hasKey` is at `config/src/providers.ts:84` "not `:96`". On
+   s3b, `:84` is `AliasKey.hasKey: boolean` (interface at `:82`); `LoweredProvider`
+   (`:88`) has `hasKey?: boolean` at `:96`. So the plan's cite was right, and the field
+   is OPTIONAL. Reconciling the plan after the merge must use `:96` and treat
+   `undefined` correctly.
+
+Gate: `bun run lint` clean (3255 files), `bun run typecheck` clean. Privacy scan
+of the new lines: clean.
