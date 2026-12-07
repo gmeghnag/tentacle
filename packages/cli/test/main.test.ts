@@ -680,10 +680,10 @@ describe("cli main: --engine", () => {
       expect(r.text).toContain("unknown option --keep");
     });
 
-    test("an old `keep:` config key is refused loudly, nothing started", async () => {
+    test("an old `keep:` config key is an unknown key: ignored (forward-compat), run proceeds", async () => {
       const r = await resumeHintFor(base, { keep: false });
-      expect(r.reached).toBe(false);
-      expect(r.text).toContain("keep");
+      expect(r.reached).toBe(true);
+      expect(r.deps?.labels).toEqual({ "tentacle.kept": "true" });
     });
 
     test("the hint repeats --insecure-docker-tcp so the re-attach is accepted", async () => {
