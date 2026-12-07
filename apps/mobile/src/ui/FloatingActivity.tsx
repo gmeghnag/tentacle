@@ -621,9 +621,8 @@ export function FloatingActivity(props: FloatingActivityProps): JSX.Element | nu
 /**
  * The running-turn arc: one turn per 1.2 s; still under Reduce Motion. It OWNS its
  * `spin` value and starts the native loop from its own mount effect, so the loop
- * always belongs to the view that is on screen (a loop started by the hub while
- * this view was not mounted could leave a later-mounted arc still:
- * docs/fix/mobile-hub-spinner-stall.md).
+ * always belongs to the view that is on screen. This is structure, not a proven
+ * fix: the reported stall is still open (docs/fix/mobile-hub-spinner-stall.md).
  */
 function HubArc({
   arc,

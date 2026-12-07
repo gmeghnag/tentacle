@@ -3,7 +3,7 @@
 > **Status:** implementation (APPROVED, with the repro as the first gate — see Design)
 > **Branch:** `fix/mobile-hub-spinner-stall`
 > **Size:** S · **Blast:** contained · **Suited:** Sonnet executes (app-only, one component + one flow), standard in-context Review, simulator QA
-> **Changelog:** `changelog.d/mobile-hub-spinner-stall.fixed.md`
+> **Changelog:** none (not reproduced, no user-visible change — Fix round 4); **the bug stays open**
 
 ## Context
 
@@ -241,6 +241,56 @@ guard for the visible/hidden cases. Open: the owner decides whether to accept
 the structure change as is, or to try the plan's next cheapest test (AppState
 background → active, then two consecutive turns) added to flow 55. The
 report was on a real device (build 10); a simulator run may not show it.
+
+### Fix round 4
+
+*— claude-sonnet-5-5, 2026-12-07*
+
+The owner's one light repro (round 3, option B).
+
+Flow 55 now has a third case (pairs `arc-bg1`, `arc-bg2`, `arc-bgrun`): Home →
+8 s → `launchApp {stopApp: false}`; a laptop turn; cancel and start the next one
+(`55-laptop-restart.js`); Home → 8 s → back while that second turn runs.
+Background proof: `floating-activity` not visible plus the home-screen shot
+(`bg-home-idle`); same instance: no lock screen on return (a cold start locks)
+and the session screen is still open. The crop box is now documented in the flow
+header as valid for the iPhone 17 Pro simulator only (1206x2622 px).
+
+Command (both runs):
+`bun run e2e:mobile --udid 0FA4B51F-A0E3-421B-BE66-CE29EF45213D --only 55-hub-arc-spins`
+
+Drift: the first main run FAILED in the harness, not on the arc: `laptop-cancel`
+returns before the turn ends and the prompt sent at once was dropped (no fourth
+prompt on screen, no stop button). The restart step now waits for the daemon's
+`turn-settled` (200 ms poll) between the two, so "immediately" means that.
+
+RED attempt, main's `FloatingActivity.tsx` swapped in (then restored),
+`GATE PASS — 1 passed, 0 failed`:
+
+```
+arc arc-ctl: ok (1782 px differ)
+arc arc-hid: ok (1868 px differ)
+arc arc-bg1: ok (1919 px differ)
+arc arc-bg2: ok (1935 px differ)
+arc arc-bgrun: ok (1917 px differ)
+```
+
+GREEN, the branch's `HubArc`, `GATE PASS — 1 passed, 0 failed`:
+
+```
+arc arc-ctl: ok (1885 px differ)
+arc arc-hid: ok (1803 px differ)
+arc arc-bg1: ok (1777 px differ)
+arc arc-bg2: ok (1935 px differ)
+arc arc-bgrun: ok (1686 px differ)
+```
+
+**Verdict: NOT reproduced.** There is no red: main's arc turns in all five cases.
+No AppState / `turnRunning` restart was added (3b: no further guesses). The
+changelog fragment is deleted, so nothing claims a fix; the `HubArc` extraction
+(its comment reworded likewise) and flow 55 stay as structure + regression
+guard. **The bug stays open**, pending an on-device repro (the report was an
+iPhone on build 10 against a host daemon).
 
 ## Review
 

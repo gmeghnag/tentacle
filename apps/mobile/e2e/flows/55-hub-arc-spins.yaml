@@ -7,6 +7,15 @@ appId: so.tentacle.app
 # start) over the right-edge strip where the hub sits, and fails the flow when a
 # pair is identical (`arc.txt` in the flow's output dir). Rotation is invisible
 # to Maestro's own assertions.
+#
+# Third case (the app left and came back): with the hub visible the app goes to the
+# background and returns (same process: a cold start would show the lock), then two
+# laptop turns run back to back (`arc-bg1-*`, `arc-bg2-*`), and the app leaves and
+# returns once more while the second one runs (`arc-bgrun-*`).
+#
+# `arc-check.ts`'s crop box is a share of the screenshot, measured on the iPhone 17
+# Pro simulator (402x874 pt, 1206x2622 px) with the hub in its default spot: it is
+# valid for that device only.
 - runFlow: _pair.yaml
 - extendedWaitUntil:
     visible:
@@ -97,6 +106,103 @@ appId: so.tentacle.app
     timeout: 500
     optional: true
 - takeScreenshot: arc-hid-2
+- runScript:
+    file: "55-laptop-cancel.js"
+- extendedWaitUntil:
+    visible:
+      id: "turn-idle"
+    timeout: 30000
+# --- Background and back (idle), then two turns back to back -------------------
+- pressKey: Home
+# Proof it really left: the app's views are gone (the shot shows the home screen).
+- extendedWaitUntil:
+    notVisible:
+      id: "floating-activity"
+    timeout: 10000
+- takeScreenshot: bg-home-idle
+- extendedWaitUntil:
+    visible:
+      id: "never-there"
+    timeout: 8000
+    optional: true
+# The SAME instance: no stop, no clearState, and no lock on the way back.
+- launchApp:
+    stopApp: false
+- extendedWaitUntil:
+    visible:
+      id: "floating-activity"
+    timeout: 30000
+- assertNotVisible:
+    id: "lock-screen"
+- runScript:
+    file: "55-laptop-think.js"
+- extendedWaitUntil:
+    visible:
+      id: "hub-arc"
+    timeout: 30000
+- extendedWaitUntil:
+    visible:
+      id: "never-there"
+    timeout: 1500
+    optional: true
+- takeScreenshot: arc-bg1-1
+- extendedWaitUntil:
+    visible:
+      id: "never-there"
+    timeout: 500
+    optional: true
+- takeScreenshot: arc-bg1-2
+# Cancel and start again in one step: no idle wait between the two turns.
+- runScript:
+    file: "55-laptop-restart.js"
+- extendedWaitUntil:
+    visible:
+      id: "never-there"
+    timeout: 1500
+    optional: true
+- extendedWaitUntil:
+    visible:
+      id: "hub-arc"
+    timeout: 30000
+- takeScreenshot: arc-bg2-1
+- extendedWaitUntil:
+    visible:
+      id: "never-there"
+    timeout: 500
+    optional: true
+- takeScreenshot: arc-bg2-2
+# --- Background and back while that turn runs ---------------------------------
+- pressKey: Home
+- extendedWaitUntil:
+    notVisible:
+      id: "floating-activity"
+    timeout: 10000
+- takeScreenshot: bg-home-running
+- extendedWaitUntil:
+    visible:
+      id: "never-there"
+    timeout: 8000
+    optional: true
+- launchApp:
+    stopApp: false
+- extendedWaitUntil:
+    visible:
+      id: "hub-arc"
+    timeout: 30000
+- assertNotVisible:
+    id: "lock-screen"
+- extendedWaitUntil:
+    visible:
+      id: "never-there"
+    timeout: 1500
+    optional: true
+- takeScreenshot: arc-bgrun-1
+- extendedWaitUntil:
+    visible:
+      id: "never-there"
+    timeout: 500
+    optional: true
+- takeScreenshot: arc-bgrun-2
 - runScript:
     file: "55-laptop-cancel.js"
 - extendedWaitUntil:

@@ -36,7 +36,7 @@ import {
   prepareAndroid,
   relaunch,
 } from "./android-device.ts";
-import { ARC_FLOW, arcDiffs, arcPassed, arcReportText } from "./arc-check.ts";
+import { ARC_FLOW, ARC_PAIRS, arcDiffs, arcPassed, arcReportText } from "./arc-check.ts";
 import { desktopOps, setDesktopHelper } from "./desktop-fixture.ts";
 import { type ProbeListener, escapeFixture, startProbeListener } from "./escape-probes.ts";
 import {
@@ -1347,7 +1347,7 @@ async function main(): Promise<number> {
             // docs/fix/mobile-hub-spinner-stall.md: the arc must turn between
             // two shots, also when the turn started with the hub hidden.
             if (flow === ARC_FLOW && outcome === "pass") {
-              const pairs = await arcDiffs(outDir, ["arc-ctl", "arc-hid"]);
+              const pairs = await arcDiffs(outDir, ARC_PAIRS);
               const text = arcReportText(pairs);
               await writeFile(join(outDir, "arc.txt"), `${text}\n`);
               console.log(text);

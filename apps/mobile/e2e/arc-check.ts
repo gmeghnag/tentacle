@@ -9,6 +9,8 @@ import { join } from "node:path";
 import { $ } from "bun";
 
 export const ARC_FLOW = "55-hub-arc-spins";
+/** The screenshot pairs the flow takes, one per case. */
+export const ARC_PAIRS = ["arc-ctl", "arc-hid", "arc-bg1", "arc-bg2", "arc-bgrun"] as const;
 /** The strip's left edge, as a share of the screenshot's width (the hub sits at the right edge). */
 export const ARC_STRIP_FROM = 0.84;
 /** The box's vertical span (share of the height): the hub's default spot above the composer, clear of the header spinner and the turn clock. */

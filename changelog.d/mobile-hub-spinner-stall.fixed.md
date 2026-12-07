@@ -1,1 +1,0 @@
-- **The hub's spinner no longer stalls.** The ring around the floating hub button now always turns while a turn runs, even when the turn started while the button was hidden; before, it could stay still until the session was reopened.
