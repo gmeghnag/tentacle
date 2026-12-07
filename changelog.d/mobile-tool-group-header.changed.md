@@ -1,0 +1,1 @@
+- **Phone tool groups.** «❯ Ran …» now appears with the first call and counts up while only the running step shows under it; failed calls are counted inside; «Show commands» (Settings, on by default) replaces «Compact shell rows».

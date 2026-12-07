@@ -2,9 +2,9 @@ appId: so.tentacle.app
 ---
 # 36 (docs/feat/mobile-theme-beta.md, graduated by docs/feat/mobile-beta-defaults.md):
 # Figtree + petrol is the DEFAULT look — no switch, no taps. The owner's evidence
-# set, each screen in light AND dark (`_shot`): Settings → Beta (no Figtree row,
-# compact shell rows ON), Computers, a chat with markdown + tool rows, the
-# Artifacts gallery. Its own session (`THEMEBETA_ID`).
+# set, each screen in light AND dark (`_shot`): Settings (no Figtree row, Show
+# commands ON), Computers, a chat with markdown + tool rows, the Artifacts
+# gallery. Its own session (`THEMEBETA_ID`).
 - runFlow: _pair.yaml
 - assertVisible:
     id: "computers-list"
@@ -12,17 +12,17 @@ appId: so.tentacle.app
     id: "open-settings"
 - scrollUntilVisible:
     element:
-      id: "beta-compact-shell"
+      id: "settings-show-commands"
     direction: DOWN
 - assertNotVisible:
     id: "beta-theme-figtree"
 - assertVisible:
-    id: "beta-compact-shell"
+    id: "settings-show-commands"
     checked: true
 - runFlow:
     file: _shot.yaml
     env:
-      SHOT: "36-default-settings-beta"
+      SHOT: "36-default-settings-shell"
 - scrollUntilVisible:
     element:
       id: "settings-back"

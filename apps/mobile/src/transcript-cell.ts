@@ -35,7 +35,7 @@ export interface CellEnv {
   readonly diagramStyle: DiagramStyle;
   readonly chartLabels: LabelMode;
   readonly reduceMotion: boolean;
-  readonly compactShell: boolean;
+  readonly showCommands: boolean;
   /** Whether the speaker is wired at all (there is a voice controller). */
   readonly voice: boolean;
   readonly readAloud: ReadAloudState | undefined;
@@ -82,7 +82,7 @@ export function cellDataOf(
     groupOpen: groupOpenOf(env, row.key),
     full: isOpen(env.fullSteps, row.key),
     reduceMotion: env.reduceMotion,
-    compactShell: env.compactShell,
+    showCommands: env.showCommands,
     // `speakButtonOf` asks the rows only which one streams: the live row alone
     // stands for them (it IS the last one), and a list cell never streams.
     speak: speakButtonOf(
@@ -120,8 +120,8 @@ export interface CellData<RowT = unknown, PaletteT = unknown, ThumbsT = unknown>
   readonly groupOpen: boolean;
   readonly full: boolean;
   readonly reduceMotion: boolean;
-  /** Beta `Compact shell rows` (docs/feat/shell-intent-line.md §7). */
-  readonly compactShell: boolean;
+  /** `Show commands` (docs/feat/mobile-tool-group-header.md D5): name inverted, bytes kept. */
+  readonly showCommands: boolean;
   readonly speak: "offered" | "speaking" | undefined;
   /** The sub-agent the card opens, or null. */
   readonly child: string | null;
@@ -212,7 +212,7 @@ export function sameCellData(a: CellData, b: CellData): boolean {
     a.groupOpen === b.groupOpen &&
     a.full === b.full &&
     a.reduceMotion === b.reduceMotion &&
-    a.compactShell === b.compactShell &&
+    a.showCommands === b.showCommands &&
     a.speak === b.speak &&
     a.child === b.child &&
     a.voice === b.voice &&

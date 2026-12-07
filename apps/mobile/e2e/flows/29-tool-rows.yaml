@@ -47,11 +47,14 @@ appId: so.tentacle.app
     visible:
       id: "thinking-footer"
     timeout: 20000
-# Each round's calls are one group (docs/feat/tool-group.md). While the model
-# thinks, the open group's slot IS the footer (docs/feat/mobile-tool-group-live.md
-# D2): finished ok steps are folded away, but a failed step is never folded
-# (docs/feat/tool-group.md; flow 53), so the error steps stay on screen.
+# Each round's calls are one group (docs/feat/tool-group.md). With the new
+# header (docs/feat/mobile-tool-group-header.md) the open group's `❯ Ran …` row
+# is on screen from the first call; while the model thinks, only the step in
+# progress sits under it (here none — the footer IS the slot), and a failed call
+# is folded and counted, so no step is drawn until the group is opened.
 - assertVisible:
+    id: "group-group:.*"
+- assertNotVisible:
     id: "tool-mocked-.*-error"
 - assertNotVisible:
     id: "tool-mocked-.*-ok"
@@ -69,9 +72,11 @@ appId: so.tentacle.app
     file: _shot.yaml
     env:
       SHOT: "29-tool-rows-collapsed"
-# The run is one closed group row: open it to reach the steps.
+# The run is one closed group row: open it to reach the steps (the error is IN it).
 - tapOn:
     id: "group-group:.*"
+- assertVisible:
+    id: "tool-mocked-.*-error"
 # One step open: the body (the command, the result) on tap.
 - tapOn:
     id: "tool-mocked-.*-ok"
