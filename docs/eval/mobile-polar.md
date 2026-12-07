@@ -371,6 +371,10 @@ None of this can run in CI, and the docs say so.
 10. **Build order relative to `feat/voice-conversation`:** *Recommendation: S0 now; S1–S3 after `feat/tool-toggles` merges; S4–S5 after voice-conversation P2b lands* (the shared gate and `UIBackgroundModes` key). The coach use case needs both anyway.
 11. **Threshold wake-up (S8): build it in this umbrella or park it?** *Recommendation: park it until the coach has been used on real runs.* It starts turns, which is load-bearing, and a voice coach that asks "how am I doing" may make it unnecessary.
 
+### Owner answers
+
+- **Q8 (2026-12-07):** the config changed since this eval (feat/model-providers: `providers.<name>{baseURL|provider, …}`). The privacy warning shows **by default only for models served by the `anthropic` and `openai` providers** (the cloud ones); every other provider (local servers, a home `serve`) gets no warning by default. Not decided by `local: true` or by a loopback `baseUrl`. (Overridable per provider in config — the plan sets the exact key.)
+
 ## Execution
 
 ## Review
