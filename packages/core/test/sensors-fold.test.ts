@@ -169,6 +169,34 @@ describe("hrvSummary (T1/F16)", () => {
     expect(s?.artefactPct).toBeCloseTo(100 / 11);
   });
 
+  test("a premature FIRST beat does not poison the whole window (fix round 1)", () => {
+    const rr = [{ t: 0, v: 600 }, ...Array.from({ length: 60 }, () => ({ t: 0, v: 1_000 }))];
+    const s = hrvSummary(rr, 0, 60_000);
+    // The lone first beat is the artefact: the rest agrees on a new level.
+    expect(s?.beats).toBe(60);
+    expect(s?.rmssdMs).toBe(0);
+  });
+
+  test("a real step change over 20 % re-anchors instead of locking out the rest", () => {
+    const rr = [
+      ...Array.from({ length: 20 }, () => ({ t: 0, v: 800 })),
+      ...Array.from({ length: 20 }, () => ({ t: 0, v: 1_000 })),
+    ];
+    const s = hrvSummary(rr, 0, 40_000);
+    expect(s?.beats).toBe(40);
+  });
+
+  test("one ectopic beat in the middle is one artefact, not a lockout", () => {
+    const rr = [
+      ...Array.from({ length: 10 }, () => ({ t: 0, v: 800 })),
+      { t: 0, v: 1_000 },
+      ...Array.from({ length: 10 }, () => ({ t: 0, v: 800 })),
+    ];
+    const s = hrvSummary(rr, 0, 21_000);
+    expect(s?.beats).toBe(20);
+    expect(s?.artefactPct).toBeCloseTo((1 / 21) * 100);
+  });
+
   test("fewer than 10 accepted beats says so instead of inventing a metric", () => {
     const rr = Array.from({ length: HRV_MIN_BEATS - 1 }, () => ({ t: 0, v: 800 }));
     expect(hrvSummary(rr, 0, 1_000)).toBeUndefined();

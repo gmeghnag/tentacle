@@ -38,7 +38,7 @@ describe("the sensors privacy notice is one system line (D5)", () => {
     ]);
     expect(s.items.at(-1)).toEqual({
       kind: "notice",
-      text: "privacy: Sensors carry health data",
+      text: "Privacy: Sensors carry health data",
     });
   });
 });

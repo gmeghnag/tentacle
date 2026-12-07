@@ -812,7 +812,7 @@ export function applyEvent(state: DisplayState, event: AgentEvent, now: number):
     case "privacy_notice":
       // A system line in the owner's wording (docs/feat/mobile-sensors-tools.md
       // D5): neutral grey, and the word says WHAT it is even in monochrome.
-      return pushNoticeItem(state, info(`privacy: ${event.text}`));
+      return pushNoticeItem(state, info(`Privacy: ${event.text}`));
 
     // A reply cut at the model's output limit, or a stream cut outright: shown,
     // because a partial answer presented as complete is the bug being fixed

@@ -16,8 +16,8 @@ type SensorBatch = SensorStoredBatch["batch"];
 import {
   ECG_NOT_YET,
   NO_SENSOR_DATA,
-  SENSOR_READ_TOOL,
-  SENSOR_STATUS_TOOL,
+  SENSOR_READ_TOOL_NAME,
+  SENSOR_STATUS_TOOL_NAME,
   SENSOR_TOOL_NAMES,
   createSensorTools,
   sensorsNoticeText,
@@ -133,7 +133,7 @@ describe("sensor_status (T3/F14)", () => {
       ],
       batches,
     );
-    const text = await run(tool(reader, SENSOR_STATUS_TOOL), {});
+    const text = await run(tool(reader, SENSOR_STATUS_TOOL_NAME), {});
     expect(text).toContain("H10 · polar · phone ce-one");
     expect(text).toContain("phone clock off by 2 s");
     expect(text).toContain("hr · 12 s ago · 2 s held");
@@ -145,7 +145,7 @@ describe("sensor_status (T3/F14)", () => {
   });
 
   test("no source is an explicit line, not an empty answer", async () => {
-    expect(await run(tool(readerOf([], []), SENSOR_STATUS_TOOL), {})).toBe(NO_SENSOR_DATA);
+    expect(await run(tool(readerOf([], []), SENSOR_STATUS_TOOL_NAME), {})).toBe(NO_SENSOR_DATA);
     expect(NO_SENSOR_DATA).toContain("Settings → Sensors");
   });
 });
@@ -168,7 +168,7 @@ describe("sensor_read (T1/T2)", () => {
 
   test("heart rate: avg/min/max, zones from maxHr, coverage, dropped values", async () => {
     const reader = readerOf([hrSource], hrBatches);
-    const text = await run(tool(reader, SENSOR_READ_TOOL), { channel: "hr" });
+    const text = await run(tool(reader, SENSOR_READ_TOOL_NAME), { channel: "hr" });
     expect(text).toContain("H10 (phone ce-one) · hr · last 5 min");
     expect(text).toContain("avg 135 bpm · min 120 · max 150");
     expect(text).toContain("coverage 4 of 300 s");
@@ -183,7 +183,7 @@ describe("sensor_read (T1/T2)", () => {
       [source({}, [channelView("hr", NOW - 26_000)])],
       [batch(S, "hr", NOW - 30_000, [100, 100])],
     );
-    expect(await run(tool(reader, SENSOR_READ_TOOL), { channel: "hr" })).toContain(
+    expect(await run(tool(reader, SENSOR_READ_TOOL_NAME), { channel: "hr" })).toContain(
       "zones: set your max HR in the app",
     );
   });
@@ -193,7 +193,7 @@ describe("sensor_read (T1/T2)", () => {
       [hrSource],
       [batch(S, "hr", NOW - 3_000, [60, 70, 180]), batch(S, "contact", NOW - 3_000, [1, 1, 0])],
     );
-    const text = await run(tool(reader, SENSOR_READ_TOOL), { channel: "hr" });
+    const text = await run(tool(reader, SENSOR_READ_TOOL_NAME), { channel: "hr" });
     expect(text).toContain("avg 65 bpm");
     expect(text).toContain("1 s no skin contact");
   });
@@ -210,9 +210,11 @@ describe("sensor_read (T1/T2)", () => {
       [old, hrSource],
       [...hrBatches, batch("garmin:1", "hr", NOW - 60_000, [99])],
     );
-    expect(await run(tool(reader, SENSOR_READ_TOOL), { channel: "hr" })).toContain("H10 (phone");
+    expect(await run(tool(reader, SENSOR_READ_TOOL_NAME), { channel: "hr" })).toContain(
+      "H10 (phone",
+    );
     expect(
-      await run(tool(reader, SENSOR_READ_TOOL), { channel: "hr", sensor: "garmin:1" }),
+      await run(tool(reader, SENSOR_READ_TOOL_NAME), { channel: "hr", sensor: "garmin:1" }),
     ).toContain("Strap (phone");
   });
 
@@ -221,7 +223,7 @@ describe("sensor_read (T1/T2)", () => {
       [source({}, [channelView("rr", NOW - 2_000)])],
       [batch(S, "rr", NOW - 3_000, [800, 810])],
     );
-    expect(await run(tool(short, SENSOR_READ_TOOL), { channel: "rr" })).toContain(
+    expect(await run(tool(short, SENSOR_READ_TOOL_NAME), { channel: "rr" })).toContain(
       "Not enough beats",
     );
     const beats = Array.from({ length: 10 }, () => 800);
@@ -229,7 +231,7 @@ describe("sensor_read (T1/T2)", () => {
       [source({}, [channelView("rr", NOW - 2_000)])],
       [batch(S, "rr", NOW - 10_000, beats)],
     );
-    const text = await run(tool(long, SENSOR_READ_TOOL), { channel: "rr" });
+    const text = await run(tool(long, SENSOR_READ_TOOL_NAME), { channel: "rr" });
     expect(text).toContain("HRV: RMSSD 0 ms · SDNN 0 ms");
     expect(text).toContain("beats 10");
   });
@@ -239,7 +241,7 @@ describe("sensor_read (T1/T2)", () => {
       [source({}, [channelView("acc", NOW - 1_000)])],
       [batch(S, "acc", NOW - 3_000, [1_000, 1_200, 900])],
     );
-    expect(await run(tool(reader, SENSOR_READ_TOOL), { channel: "acc" })).toContain(
+    expect(await run(tool(reader, SENSOR_READ_TOOL_NAME), { channel: "acc" })).toContain(
       "mean 100 mG from 1 g",
     );
   });
@@ -249,7 +251,7 @@ describe("sensor_read (T1/T2)", () => {
       [source({}, [channelView("spo2", NOW - 1_000)])],
       [batch(S, "spo2", NOW - 2_000, [97, 99])],
     );
-    const text = await run(tool(reader, SENSOR_READ_TOOL), { channel: "spo2" });
+    const text = await run(tool(reader, SENSOR_READ_TOOL_NAME), { channel: "spo2" });
     expect(text).toContain("(unknown channel)");
     expect(text).toContain("n 2 · min 97 · max 99");
   });
@@ -260,7 +262,10 @@ describe("sensor_read (T1/T2)", () => {
       [source({}, [channelView("hr", NOW - 3_600_000)])],
       [batch(S, "hr", NOW - 3_600_000, [120])],
     );
-    const result = await tool(reader, SENSOR_READ_TOOL).execute({ channel: "hr" }, {} as never);
+    const result = await tool(reader, SENSOR_READ_TOOL_NAME).execute(
+      { channel: "hr" },
+      {} as never,
+    );
     expect(result.isError).toBeUndefined();
     expect(result.content).toContain("coverage 0 of 300 s");
     expect(result.content).toContain("No data since 23:16:40 UTC (phone time).");
@@ -268,7 +273,7 @@ describe("sensor_read (T1/T2)", () => {
 
   test("a window holding only out-of-range values says so and counts them (F12/F16)", async () => {
     const reader = readerOf([hrSource], [batch(S, "hr", NOW - 3_000, [300, 5])]);
-    const text = await run(tool(reader, SENSOR_READ_TOOL), { channel: "hr" });
+    const text = await run(tool(reader, SENSOR_READ_TOOL_NAME), { channel: "hr" });
     expect(text).toContain("No valid hr samples in the last 5 min.");
     expect(text).toContain("2 out-of-range values dropped");
     expect(text).not.toContain("NaN");
@@ -292,7 +297,7 @@ describe("sensor_read (T1/T2)", () => {
       ],
     );
     for (const channel of ["hr", "rr", "acc", "spo2"]) {
-      const lines = (await run(tool(reader, SENSOR_READ_TOOL), { channel })).split("\n");
+      const lines = (await run(tool(reader, SENSOR_READ_TOOL_NAME), { channel })).split("\n");
       expect(lines[1]).toStartWith("coverage ");
     }
   });
@@ -309,14 +314,16 @@ describe("sensor_read (T1/T2)", () => {
         ),
       ],
     );
-    expect(await run(tool(reader, SENSOR_READ_TOOL), { channel: "ecg" })).toContain(ECG_NOT_YET);
-    expect(await run(tool(reader, SENSOR_READ_TOOL), { channel: "rr" })).toContain(
+    expect(await run(tool(reader, SENSOR_READ_TOOL_NAME), { channel: "ecg" })).toContain(
+      ECG_NOT_YET,
+    );
+    expect(await run(tool(reader, SENSOR_READ_TOOL_NAME), { channel: "rr" })).toContain(
       "indicative, not a medical measurement",
     );
   });
 
   test("the channel is required; minutes is 1–720 (an invalid argument is the only error)", () => {
-    const schema = tool(readerOf([], []), SENSOR_READ_TOOL).inputSchema;
+    const schema = tool(readerOf([], []), SENSOR_READ_TOOL_NAME).inputSchema;
     expect(schema.safeParse({}).success).toBe(false);
     expect(schema.safeParse({ channel: "hr", minutes: 0 }).success).toBe(false);
     expect(schema.safeParse({ channel: "hr", minutes: 721 }).success).toBe(false);
@@ -337,7 +344,7 @@ describe("sensor_read (T1/T2)", () => {
       );
     }
     const reader = readerOf([hrSource], batches);
-    const text = await run(tool(reader, SENSOR_READ_TOOL), { channel: "hr", minutes: 720 });
+    const text = await run(tool(reader, SENSOR_READ_TOOL_NAME), { channel: "hr", minutes: 720 });
     expect(text.split("\n").length).toBeLessThanOrEqual(6);
     expect(text.length).toBeLessThan(600);
     expect(text).toContain("coverage 43200 of 43200 s");
@@ -345,8 +352,8 @@ describe("sensor_read (T1/T2)", () => {
 
   test("an unknown sensor id is named, never a crash", async () => {
     const reader = readerOf([hrSource], hrBatches);
-    expect(await run(tool(reader, SENSOR_READ_TOOL), { channel: "hr", sensor: "nope:1" })).toBe(
-      "No sensor source nope:1 is known.",
-    );
+    expect(
+      await run(tool(reader, SENSOR_READ_TOOL_NAME), { channel: "hr", sensor: "nope:1" }),
+    ).toBe("No sensor source nope:1 is known.");
   });
 });

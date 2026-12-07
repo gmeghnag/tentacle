@@ -21,7 +21,14 @@ import {
 } from "@tentacle/core";
 import { z } from "zod";
 
-export const SENSOR_TOOL_NAMES: readonly string[] = ["sensor_status", "sensor_read"];
+export const SENSOR_STATUS_TOOL_NAME = "sensor_status";
+export const SENSOR_READ_TOOL_NAME = "sensor_read";
+
+/** The `sensors` group's tools (docs/feat/mobile-sensors-tools.md D1). */
+export const SENSOR_TOOL_NAMES: readonly string[] = [
+  SENSOR_STATUS_TOOL_NAME,
+  SENSOR_READ_TOOL_NAME,
+];
 
 /**
  * The privacy notice (owner Q8, docs/feat/mobile-sensors-tools.md §8): fixed
@@ -37,9 +44,6 @@ export const NO_SENSOR_DATA =
 
 /** ECG is a raw waveform: S7 reads it on request; this build only says so. */
 export const ECG_NOT_YET = "ECG is read on request (not in this version).";
-
-export const SENSOR_STATUS_TOOL = "sensor_status";
-export const SENSOR_READ_TOOL = "sensor_read";
 
 const MAX_MINUTES = 12 * 60;
 
@@ -297,7 +301,7 @@ export function createSensorTools(
   const notice = offerNotice === undefined ? {} : { offerNotice };
   return [
     {
-      name: SENSOR_STATUS_TOOL,
+      name: SENSOR_STATUS_TOOL_NAME,
       description:
         "List the paired phone's sensor sources: per channel the last sample's age, the span held, skin contact and battery, plus dropped/rejected counts. Read-only.",
       inputSchema: StatusInput,
@@ -309,7 +313,7 @@ export function createSensorTools(
       },
     },
     {
-      name: SENSOR_READ_TOOL,
+      name: SENSOR_READ_TOOL_NAME,
       description:
         "Summarise one sensor channel (hr, rr, acc, ecg, contact, battery, …) over the last minutes: heart-rate avg/min/max with zones and coverage, HRV (RMSSD/SDNN), movement, or a generic n/min/max/avg/last. Read-only.",
       inputSchema: ReadInput,

@@ -394,6 +394,32 @@ Per-package `tsc -p` is clean for the changed files. The other errors it prints 
 | M7 | drop `isOffered` from the hint lambda | T4 hint test |
 | M8 | drop the «not available now» refusal | T4 refusal test |
 
+### Fix round 1
+
+*— claude-code (Claude Code 2.1.332; the runtime does not expose a model id), 2026-12-07*
+
+Every HIGH/MEDIUM of Review round 1, each red before green and mutation-checked.
+
+1. **HIGH — the gate is red.** Three separate fixes; the three tests below were red on the pre-fix tree (the review's own failing run).
+   - `docs/guide/configuration.md`: `bun run docs:config` generated the `providers.*.sensorsWarning` row (`packages/config/test/readme-config-table.test.ts` green).
+   - The TUI notice headline is `Privacy: …` (`packages/tui/src/state.ts:815`), and the phone's `pushNotice` matches (`apps/mobile/src/transcript.ts:775`); both tests updated. `notice-wording.test.ts` green.
+   - `packages/tools/src/sensors.ts:24-28` exports `SENSOR_STATUS_TOOL_NAME` / `SENSOR_READ_TOOL_NAME` (the `*_TOOL_NAME` convention) and builds `SENSOR_TOOL_NAMES` from them; `tool-names-parity.test.ts` green.
+2. **MEDIUM — the by-name main shape ignored `sensorsWarning`.** Root cause: `loadConfig` reports `model: "home"` as `namedProvider` with **no** `mainEntry`, and `sensorsNoticeFor` fell straight to the endpoint host. Fix (`packages/config/src/sensors-privacy.ts:56-66`): the start model is `entry ?? mainEntry ?? namedProvider`, and `providerOf` matches a provider by its own name whatever aliases it defines. Probe from this worktree (`.tentacle/tmp/mobile-sensors-tools/fix1-probe.ts`, a real `loadConfig`): before `home → undefined`, `anthropic → "anthropic"`; after `home → "home"` (override `true`), `anthropic → undefined` (override `false`). T9's vacuous case is replaced by one that passes `entry: null` + `namedProvider`, as production does.
+3. **MEDIUM — HRV anchored on the first beat.** Fix (`packages/core/src/sensors/fold.ts:270-297`): a beat that disagrees with the anchor is held `pending`; when the NEXT beat agrees with it, the reference has moved — re-anchor on both, and a lone first beat the whole window disagrees with is itself the artefact. One ectopic beat mid-series is still one artefact, and a trailing odd beat still is one. Three new tests: a premature first beat (60 accepted, RMSSD 0, was `undefined`), a step change of 20 bars (40 accepted, was 20), and the mid-series ectopic (unchanged).
+4. **MEDIUM — the production wiring was untested.** New `packages/cli/test/sensors-serve-wiring.test.ts`: a real `startDaemon` on loopback, a real client, `session/tools` with no session (the throwaway agent the daemon's `createAgent` builds) lists both sensor tools, group `sensors`, `disabled: true`.
+
+**Mutations** (each applied, run, restored from a copy in `.tentacle/tmp/mobile-sensors-tools/`):
+
+| # | Mutation | Red |
+|---|---|---|
+| F1 | remove `sensors` from `serve.ts`'s `createServeAgent` call (the finding's own mutation) | the new serve-wiring test |
+| F2 | drop the lone-first-beat re-anchor (`accepted.length === 1` branch) | «a premature FIRST beat …» |
+| F3 | drop `namedProvider` **and** restore `models.length === 0` in `providerOf` | the new T9 by-name case (both halves) |
+
+**Tests.** 10 touched files: 138 pass, 0 fail. `packages/config/test` as a whole (48 files) + the two cli sensor files: 673 pass, 0 fail. `biome check` of the changed files: clean. The full gate is the orchestrator's.
+
+**Mobile e2e: not run.** The phone diff is one capitalised notice line, and no flow produces a `privacy_notice` before S5 (no phone sends `sensor/push`).
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-07* (fresh context, but the SAME model as the planner: shared blind spots possible)

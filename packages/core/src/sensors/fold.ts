@@ -274,17 +274,42 @@ export function hrvSummary(
   void toMs;
   const accepted: number[] = [];
   let artefacts = dropped;
+  // A beat that disagreed with the anchor but may be the first of a new LEVEL
+  // (fix round 1: anchoring on the window's first beat alone lets one premature
+  // beat, or a real step change, mark every later beat an artefact).
+  let pending: number | undefined;
+  const sameLevel = (a: number, b: number): boolean => Math.abs(a - b) <= b * HRV_ARTEFACT_FRACTION;
   for (const sample of rr) {
     const previous = accepted[accepted.length - 1];
-    if (
-      previous !== undefined &&
-      Math.abs(sample.v - previous) > previous * HRV_ARTEFACT_FRACTION
-    ) {
-      artefacts++;
+    if (previous === undefined) {
+      accepted.push(sample.v);
       continue;
     }
-    accepted.push(sample.v);
+    if (sameLevel(sample.v, previous)) {
+      if (pending !== undefined) {
+        // The lone disagreeing beat was noise.
+        artefacts++;
+        pending = undefined;
+      }
+      accepted.push(sample.v);
+      continue;
+    }
+    if (pending !== undefined && sameLevel(sample.v, pending)) {
+      // Two beats agree with each other on a new level: the reference moved.
+      // Re-anchor on them; a lone FIRST beat the rest disagrees with is itself
+      // the artefact (a premature beat at the window's start).
+      if (accepted.length === 1) {
+        accepted.pop();
+        artefacts++;
+      }
+      accepted.push(pending, sample.v);
+      pending = undefined;
+      continue;
+    }
+    if (pending !== undefined) artefacts++;
+    pending = sample.v;
   }
+  if (pending !== undefined) artefacts++;
   const attempted = rr.length + dropped;
   if (accepted.length < HRV_MIN_BEATS) return undefined;
   const differences: number[] = [];

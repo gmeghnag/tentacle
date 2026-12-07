@@ -32,7 +32,7 @@ function providerOf(
   const all = Object.values(providers);
   return (
     all.find((provider) => provider.models.includes(entry)) ??
-    all.find((provider) => provider.name === entry && provider.models.length === 0)
+    all.find((provider) => provider.name === entry)
   );
 }
 
@@ -46,13 +46,17 @@ function hostOf(baseURL: string): string | undefined {
 
 /**
  * The provider name to warn about, or `undefined` when this model gets no
- * notice. `entry` is the model entry in use (`null`: the run's `mainEntry`).
+ * notice. `entry` is the model entry in use (`null`: the run's start model:
+ * its alias `mainEntry`, else the provider it NAMED by its own name
+ * (`namedProvider`, `model: "home"` — there is no alias in that shape).
  */
 export function sensorsNoticeFor(
-  config: Pick<ResolvedConfig, "baseURL" | "providers" | "mainEntry">,
+  config: Pick<ResolvedConfig, "baseURL" | "providers" | "mainEntry"> & {
+    readonly namedProvider?: string | undefined;
+  },
   entry: string | null,
 ): string | undefined {
-  const name = entry ?? config.mainEntry;
+  const name = entry ?? config.mainEntry ?? config.namedProvider;
   const provider = name === undefined ? undefined : providerOf(config.providers, name);
   if (provider !== undefined) {
     const warned = provider.sensorsWarning ?? WARNED_PROVIDERS.includes(provider.name);

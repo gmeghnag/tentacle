@@ -674,7 +674,7 @@ test("the sensors privacy notice is one info row, the TUI's wording (D5)", () =>
   expect(noticed.rows).toHaveLength(1);
   expect(noticed.rows[0]?.kind).toBe("notice");
   if (noticed.rows[0]?.kind === "notice") {
-    expect(noticed.rows[0].text).toBe("privacy: Sensors carry health data");
+    expect(noticed.rows[0].text).toBe("Privacy: Sensors carry health data");
   }
   expect(levelOfRow(noticed.rows[0])).toBeUndefined();
 });

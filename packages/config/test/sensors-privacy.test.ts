@@ -22,10 +22,12 @@ const config = (over: {
   providers?: LoweredProvider[];
   mainEntry?: string;
   baseURL?: string;
+  namedProvider?: string;
 }) => ({
   baseURL: over.baseURL ?? "http://localhost:8080/v1",
   providers: Object.fromEntries((over.providers ?? []).map((p) => [p.name, p])),
   ...(over.mainEntry === undefined ? {} : { mainEntry: over.mainEntry }),
+  ...(over.namedProvider === undefined ? {} : { namedProvider: over.namedProvider }),
 });
 
 describe("sensorsNoticeFor (T9/F8/F9)", () => {
@@ -62,9 +64,30 @@ describe("sensorsNoticeFor (T9/F8/F9)", () => {
   test("a provider used by its own name (no aliases) matches by name", () => {
     const cfg = config({ providers: [provider("openai", { models: [] })] });
     expect(sensorsNoticeFor(cfg, "openai")).toBe("openai");
-    // A provider WITH aliases is reached through them, not by its name.
-    const aliased = config({ providers: [provider("home")] });
-    expect(sensorsNoticeFor(aliased, "home")).toBeUndefined();
+  });
+
+  test('the by-name main shape (`model: "home"`) keeps its override (production: entry null)', () => {
+    // `loadConfig` reports this shape as `namedProvider` with no `mainEntry`
+    // (fix round 1, finding 2): production passes `entry` null, never the name.
+    const cfg = config({
+      providers: [
+        provider("home", { models: [], sensorsWarning: true }),
+        provider("anthropic", { models: [], sensorsWarning: false }),
+      ],
+      namedProvider: "home",
+    });
+    expect(sensorsNoticeFor(cfg, null)).toBe("home");
+    const off = config({
+      providers: [provider("anthropic", { models: [], sensorsWarning: false })],
+      namedProvider: "anthropic",
+    });
+    expect(sensorsNoticeFor(off, null)).toBeUndefined();
+    // A provider with its own aliases, named as the main model, matches too.
+    const aliased = config({
+      providers: [provider("home", { sensorsWarning: true })],
+      namedProvider: "home",
+    });
+    expect(sensorsNoticeFor(aliased, null)).toBe("home");
   });
 
   test("an old-shape file or a raw id falls back to the cloud endpoint host", () => {
