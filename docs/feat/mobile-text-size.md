@@ -172,3 +172,14 @@ Dependencies are now installed in this worktree (`bun install`, mobile included)
 and the simulator QA can run here: the review round runs them (narrow sim 0FA4B51F + the Pro Max, light and
 dark screenshots of a long answer with a list, inline code, a code block and a tool group) and pastes the
 GATE table.
+
+## Review
+
+**Verdict: REQUEST-CHANGES** (e2e red unresolved; code itself clean)
+
+*— claude-opus-5-5, 2026-12-07* (same family as the planner; a fresh context only)
+
+1. **MEDIUM — e2e 08b-permission-deny and 08c-permission-reply FAIL on this branch.** Partial full gate (killed at the 30 min cap after flow 10): 08b and 08c ✗, the others run ✓. `--only 08b-permission-deny` rerun: `GATE FAIL — 0 passed, 1 failed`, `Element not found: Id matching regex: group-group:.*`. The screenshot shows the lone Write call as an open step row (red dot, "Write denied.txt"), not a collapsed group row. The diff does not touch group logic (only `typography.groupRow` on the header Text), so it is probably pre-existing or a timing flake, but there is NO baseline on `main`, so red-before-green is not shown. Needed: run 08b/08c on `main`; if they are green there, this is a regression.
+2. **LOW — heading depth 4 is 17 pt, equal to the new 17 pt body** (`Markdown.tsx:25`). Plan decision 3 says to tell the owner, not bump it.
+
+Gate: `bun test` transcript-type + step-rail 17 pass / 0 fail; `bun run lint` clean; `bun run typecheck` clean. Full `bun run check` not run. Mutation: `groupRow` 14→13 makes `transcript-type.test.ts` fail (11 pass / 1 fail); reverted, tree clean (`git status` empty). Premises: `TranscriptRow.tsx` group row and `Markdown.tsx:305` inline run both match the plan. No fixed-height literals found for the touched tokens. No privacy leaks in the diff. Simulator light/dark screenshots were not captured.
