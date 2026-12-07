@@ -1,0 +1,416 @@
+# feat/model-providers-s4 — The Profile tab of the Model | Profile picker (TUI + phone)
+
+> **Status:** implementation (APPROVED: the owner delegated the details; no choice below weakens an AGENTS §7 trust rule)
+> **Type:** feat · **Branch:** `feat/model-providers-s4`
+> **Size:** L · **Blast:** load-bearing (new protocol methods, the live agent swap, session tool/skill switches, provider keys) · **Suited:** strong model executes; mandatory fresh-context Opus review that attacks the swap, the key rule and the pod refusal
+> **Changelog:** `changelog.d/model-providers-s4.added.md`
+
+## Context
+
+*— claude-opus-5-5, 2026-12-07*
+
+Slice S4 of `docs/feat/model-providers.md` («Slice S4 — `/profile` picker», D12, OD13).
+S1, S2 and S3 are merged; S2 built the ONE picker with the Profile half left out
+(S2-OD1: control hidden, Tab reserved, `tui/src/panels/model.ts:57-59`). S5
+(per-session parameters) comes after this slice.
+
+Owner decisions that bind this slice (brief `extras/model-providers.txt`; later
+answers win):
+
+- **P9** `/profile` opens a picker of the config's profiles (current marked);
+  choosing one switches THIS session from the next turn (model, tools, skills,
+  sub-agents…); `/profile <name>` switches directly; one grey line
+  `○ profile local · model qwen3:8b`. Phone parity.
+- **P10** profile list = variant B of `.tentacle/mockups/model-pickers/`: a profile
+  whose settings need a restart says so IN THE ROW, before choosing. Model and
+  profile are per session; new sessions start from the config.
+- **P10b** one picker with a «Model | Profile» control on both: TUI = one panel,
+  Tab switches, `/model` opens it on Model, `/profile` on Profile; phone = one
+  sheet with the segmented control on top.
+- **P10c** phone list style = variant 3 «Albero» of `model-pickers-2`; state never
+  by colour alone (✓, words); a switch is refused mid-turn and offline (no
+  queueing), UI empty-action standard.
+- **P12-Q4** the Profile tab opens no detail (parameters are S5, Model tab only).
+
+Mockup frames this slice must match (read from the inline HTML, 2026-12-07):
+
+```
+╭─ Model ─ Profile ──────────…        (active tab in reverse + bold; model-pickers-2/terminale)
+  ✓ default       model sonnet          current
+❯   local         model qwen            restart to apply: mcpServers, hooks
+    cheap         model haiku
+○ profile local · model qwen
+○ Warning · restart to apply: mcpServers, hooks
+  ⎿ profile local sets them; they belong to the process, not the session.
+    The rest (model, tools, skills, prompt) applies from the next message.
+○ Warning · profiles can't be switched in a container session
+  ⎿ The pod's model and settings are chosen on this laptop at start: tentacle run --profile <name>.
+○ Warning · /profile needs the new config format
+  ⎿ tentacle config migrate
+```
+
+Phone (`profile-b`, `profRow`): `K.row` title = profile name, subtitle
+`model <m> · restart to apply: …`, ✓ on the active one; sheet title «Profile»,
+subtitle «for this session»; the segmented control is ToolsSheet's own
+(`apps/mobile/src/screens/ToolsSheet.tsx:136-153`, styles `:266`).
+
+**Repro** (2026-12-07, `.tentacle/tmp/model-providers-s4/repro.ts`, run from that
+folder with `bun repro.ts`):
+
+```ts
+import { Method } from "../../worktrees/model-providers-s4/packages/protocol/src/index.ts";
+import { BUILT_IN_NAMES } from "../../worktrees/model-providers-s4/packages/tui/src/commands/registry.ts";
+const methods = Object.values(Method) as string[];
+console.log("session/profiles:", methods.includes("session/profiles"));
+console.log("session/set_profile:", methods.includes("session/set_profile"));
+console.log("/profile command:", BUILT_IN_NAMES.has("profile"));
+```
+
+```
+session/profiles: false
+session/set_profile: false
+/profile command: false
+```
+
+(The executor re-runs it with its own relative path to the worktree's packages.)
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-07*
+
+**APPROVED.**
+
+### Load-bearing assumption
+
+**A profile switch can be applied as ONE synchronous step on the daemon — idle
+check, agent rebuild on the session's own broker/jobs/approvals, swap — through
+the rebuild path `session/update_settings` already uses, provided every async
+part (resolving the profile's config from the start-time copy) is done BEFORE
+that step.**
+
+- `SessionHost.updateSettings` is synchronous from `hosted.assertIdle()` to
+  `hosted.swapAgent(...)` (`daemon/src/session-host.ts:2309-2386`): it builds with
+  `this.opts.createAgent(cwd, { …, reuse })`, refuses a factory that did not reuse
+  the broker/jobs/agentJobs/shells/workflows (`:2340-2372`), swaps, and replaces
+  the session's `ModelSwitch` with the new agent's (`:2379-2384`).
+- `AgentFactory` returns its build synchronously (`session-host.ts:319-322`, not a
+  Promise). `swapAgent` is synchronous (`daemon/src/hosted-session.ts:4340-4366`).
+  `assertIdle` throws `TurnInProgress`/`CompactInProgress` (`hosted-session.ts:4562-4568`).
+- The connection dispatches without a lock (`daemon/src/connection.ts:517-535`).
+- The factories close over ONE `config` (`cli/src/worker.ts:244-257`,
+  `cli/src/serve.ts:999-1013`), so the per-session config must reach them through
+  the `AgentContext` (`session-host.ts:153-248`), as an opaque key looked up
+  synchronously in a cache the async prepare filled.
+
+### Preconditions
+
+- **Profiles are applied by one pure function**: `applyProfile(file, name)`
+  (`config/src/profile.ts:68-140`); `loadConfig` applies it before anything reads
+  the model part (`config/src/load.ts:1070-1076`). A profile cannot hold
+  `providers` (`config/src/schema.ts:1024-1037`, OD4), so every profile sees the
+  same providers and keys; only which alias is the main model, and the other
+  settings, differ.
+- **Keys were all loaded at start where `/model` works.** `loadConfig` memoises
+  each key command per load (`load.ts:1029-1039`, runner injectable via
+  `options.runCommand`, `:1028`); under `otherProviderKeys` every alias's command
+  runs (unused ones tolerated, `:1233-1235`) and every provider's
+  (`providerKeys`, `:1243-1252`). `otherProviderKeys` is set for the TUI modes and
+  the host daemon only (`cli/src/main.ts:1447-1455`). `${VAR}` keys are read from
+  the environment by `interpolateProviderKeys` (`config/src/providers.ts:369-396`).
+- **The file is read once, in `loadConfig`** (`readAndValidateConfigFile`,
+  `load.ts:1062-1065`); `TentacleConfig` keeps no copy of it today
+  (`load.ts:221-445`). The worker gets the config structured-cloned
+  (`cli/src/local-runtime.ts:2014-2018`), so the start copy must be plain data.
+- **No whole-config serialisation** to a pod: `rg "JSON.stringify\(config\b|structuredClone\(config"`
+  over `packages/*/src` → 0 hits (2026-12-07); the `...config` spreads
+  (`cli/src/serve.ts:314,1728`, `hop-targets.ts:522`, `carried-settings.ts:312`)
+  are in-memory copies. A new in-memory field on `TentacleConfig` does not travel.
+- **Pod never switches.** `RemoteSession.models/setModel` throw locally unless
+  `daemonWakes` (`client/src/remote-session.ts:1605-1628`, text `:120`);
+  `podSessionHost` passes no `models` (`cli/src/serve.ts:1674`, the only `models:`
+  is `:1017`). The phone talks only to `serve` (`apps/mobile/src/connection.ts:78`).
+- **Session tool/skill switches survive a rebuild**: `swapAgent` re-applies
+  `this.caps` to the new agent (`hosted-session.ts:4350`); caps are the session's
+  record, logged and emitted by `setCapability` (`:4490-4532`); a created session
+  seeds them from the built agent (`:1488-1493`). So, untouched, a profile's
+  `tools.enabled` / `skills.builtin` would be masked by the old switches (S4-OD4).
+- **A reused sub-agent runtime takes the new cap**: `agentJobs.setCap(config.subagentMaxParallel)`
+  on every build (`cli/src/wiring.ts:1037-1040`).
+- **`swapAgent` requires a `settingsReport`** and emits `session_settings`
+  (`hosted-session.ts:4343,4361`); the worker/serve factories return none (only
+  the pod factory does, `cli/src/serve.ts:1593,1652`), which is why their
+  `updateSettings` answers `applied: false` (`session-host.ts:2365-2367`).
+- **S2 seams**: TUI picker panel `tui/src/panels/model.ts` (Tab consumed as a no-op,
+  `:57-59`), pure rows `tui/src/model-picker.ts` (title `:101-105`), effects
+  `keys/effects.ts:126-128`, executed `keys/execute.ts:260-265`; `/model` command
+  `commands/model.ts`, registry `commands/registry.ts:61`. Phone: `ModelSheet.tsx`
+  (title `:108-109`), controller `openModels/filterModels/chooseModel`
+  (`session-screen-controller.ts:632-636`, `:2535`), Commands row «Model»
+  (`session-commands.ts:8,154-156`), e2e `apps/mobile/e2e/flows/55-model-picker.yaml`.
+- **Protocol**: `Method.Models`/`SetModel` (`protocol/src/methods.ts:209-211`,
+  registry `:478-479`). New methods are free (AGENTS §7 forward-compat): an older
+  daemon answers `MethodNotFound`.
+
+### Design
+
+#### Orchestrator decisions
+
+The owner delegated the details. Each line is the recommended option.
+
+- **S4-OD1 `name: null` = the base file (no profile), shown as `default`.** The
+  parent D12 said "null = the profile the run started with"; that leaves the base
+  file unreachable from a run started with `--profile work`, and the chosen mockup
+  lists a `default` row. Label rule (pure): `default`, or `no profile` when the
+  config defines a profile literally named `default`. `/profile default` means
+  that profile if it exists, else the base.
+- **S4-OD2 Prepare = `loadConfig` over the start-time copy, not a second
+  resolver.** `loadConfig` gains `startCopy` (below): it skips the file read, the
+  scaffold and the home probe, and its runner answers ONLY from the start's
+  successful key answers (an unknown command is a rejection, never a spawn). So
+  "the copy read at start" and "no key command runs" are both by construction.
+- **S4-OD3 An explicit allowlist of SESSION settings, typed exhaustively.**
+  Session = `model`, `autoTitle`, `titleModel`, `subagents`, `tools.enabled`,
+  `loadSkills`, `skills`, `systemPromptFile`, `loadAgentsMd`,
+  `systemPromptEnvironment`, `maxIterations`, `contextAwareness`, `contextReset`,
+  `contextPrune` (D12's list). EVERYTHING ELSE is process-level (hooks, mcpServers,
+  packages, `tools.writableDirs` and the other `tools.*`, relay, push, voice, apps,
+  previews, desktop, mount, engine, network, rm, detach, tui, beta, sessions,
+  harnesses, imageDetail, …). A `satisfies Record<keyof ProfileConfig, …>` table
+  (and one for `tools`) makes a new schema key a compile error until classified.
+  The prepared config = the start `TentacleConfig` with ONLY the session fields
+  taken from the profile's load; every other field is the start's, by reference.
+- **S4-OD4 The profile's tool and skill switches replace the session's; MCP and
+  browser switches stay.** Choosing a profile is choosing its tools (P9); keeping
+  the old switches would make `tools.enabled` dead. On a profile swap the
+  session's caps become `{ …this.caps, disabledTools, disabledSkills }` from the
+  new build, logged and emitted exactly as `setCapability` does (existing entry
+  and update kind; nothing new on disk). Every tool still asks through the one
+  broker; approvals already given in this session are kept (D12).
+- **S4-OD5 `restart` = the process-level keys whose effective value DIFFERS**
+  between the run's start profile and the row's profile (deep-equal on
+  `applyProfile` output, dotted names, e.g. `tools.writableDirs`). The start row
+  shows none. Shown in the row (variant B) and in the warning after the switch.
+- **S4-OD6 Not saved with the session, like `/model`.** A resumed or reloaded
+  session runs the start profile; its tool/skill switches are the session's
+  logged caps, as today. (S5 adds per-session persistence for parameters only.)
+- **S4-OD7 Two-phase list, as S2-OD2.** `session/profiles {wait?}`: a profile whose
+  model is a provider name (`local: { model: "home" }`) shows the server's id from
+  the discovery snapshot (P6, never the word `home`), `asking…` until known.
+- **S4-OD8 Phone entry: the existing «Model» row only.** The sheet gains the
+  segmented control on top; no new Commands row (owner minimalism, P10b "one
+  sheet"). The control remembers nothing across openings: it opens on Model.
+- **S4-OD9 Rows = mockup B only**: name, `model <alias|id>`, `restart to apply: …`,
+  `current` + ✓. No "what it changes" column (P10's variant B supersedes P9's line).
+- **S4-OD10 TUI: one panel, two tabs.** The `model` panel gains `tab:
+  "model" | "profile"`, each tab with its own state (cursor; the Model filter).
+  Tab toggles. On the Profile tab letters are consumed as no-ops (never the
+  composer's); no filter (a short list).
+- **S4-OD11 Choosing the active profile is a no-op** (closes, nothing sent);
+  `set_profile` to the active one answers without a rebuild.
+- **S4-OD12 Other attached clients** learn the tool/skill change through the
+  existing `capabilities` update; the profile/model label is not broadcast (same
+  known debt as `/model`, S2 Notes).
+
+#### D1 — Protocol (`protocol/src/session.ts`, `methods.ts`)
+
+```ts
+ProfilesParams    = { sessionId?: string; wait?: boolean }       // no id: the host's list (pre-open)
+ProfilesResult    = {
+  start: string | null;            // the profile the run started with (null = base)
+  active: string | null;           // this session's
+  migrate?: true;                  // old-shape file: switching refused, say `tentacle config migrate`
+  profiles: {                      // .max(64); the base row first
+    name: string | null;           // 1..64
+    label: string;                 // `default` / `no profile` / the name
+    model?: string;                // alias, or the server id (P6); absent while unknown
+    modelState?: "asking" | "unreachable";   // why `model` is absent
+    restart: string[];             // .max(32), each 1..64
+  }[];
+}
+SetProfileParams  = { sessionId: string; name: string(1..64) | null }
+SetProfileResult  = { active: string | null; model: string; contextWindow: number; restart: string[] }
+```
+
+Two new methods, strip schemas, all bounded: additive ⇒ **no `protocol.d/` note**;
+`bun run protocol:bump` at merge refreshes `protocol.json`. No new update kind.
+
+#### D2 — Config (`config/src`)
+
+- New pure `profile-session.ts`: the S4-OD3 classification tables,
+  `sessionOverlay(start, loaded): TentacleConfig`, `restartKeys(file, startName,
+  name): string[]` (S4-OD5), `profileLabel(name, file)` (S4-OD1), `profileRows(file,
+  start)`.
+- `load.ts`: under the SAME condition as `providerKeys` (`:1246-1250`: new shape,
+  `otherProviderKeys`, not a pod, not a relay) the result carries in-memory
+  `profileSource = { file: <parsed, validated, pre-interpolation>, variables:
+  <the start values of the provider `${VAR}`s only>, keyAnswers: <command → output,
+  successful ones only>, launchCwd }`. Plain data (structured-clone safe). New
+  option `startCopy: profileSource`: use its `file` instead of reading, its
+  `variables` over `env` for interpolation, a runner over `keyAnswers` only,
+  `scaffold: false`, no `probeHome`; `TENTACLE_MODEL`/`TENTACLE_PROFILE` are
+  dropped from that env (the chosen profile decides). `resolveModel` stays (a
+  provider-name model is asked, ≤ 2 s, with only its own key).
+
+#### D3 — Daemon (`session-host.ts`, `hosted-session.ts`, `connection.ts`)
+
+- `AgentContext.profile?: { readonly name: string | null }` — absent = the start
+  config. Opaque to the daemon.
+- `SessionHostOptions.profiles?: { list(wait): Promise<ProfilesListing>;
+  prepare(name: string | null): Promise<void> }` and `models?: (profile?) =>
+  ModelsCatalogue` (the start row follows the session's profile). Only the worker
+  and `serve` pass `profiles`; a pod host passes none → `switchingUnavailable()`.
+- `profiles(hosted?, wait)` async: listing + `active` from a per-session
+  `WeakMap<HostedSession, {name}>` (absent = start).
+- `setProfile(hosted, name)` async in two halves: `await profiles.prepare(name)`
+  (any throw → `InvalidParams` with its message, nothing changed); then ONE
+  synchronous stretch: `assertIdle()` → the shared rebuild → swap → caps rebuild
+  (S4-OD4) → `switches.set` → map set/delete. The rebuild body of
+  `updateSettings` (`:2316-2372`) is EXTRACTED into one private method both call
+  (never copied); `updateSettings` now passes the session's `profile` too, so a
+  settings sync cannot silently revert the profile.
+- `swapAgent`: `settingsReport` becomes optional — absent keeps the session's and
+  emits no `session_settings`; new option `caps: "keep" | "fromBuild"`.
+- `connection.ts`: `Method.Profiles`, `Method.SetProfile`, no lock.
+
+#### D4 — Client (`client/src`)
+
+- `remote-client.ts`: `profiles(sessionId?, {wait})`, `setProfile(sessionId,
+  name)`; `MethodNotFound` → "this computer's tentacle predates profiles — update it".
+- `remote-session.ts`: `profiles()`/`setProfile()` under the SAME `daemonWakes`
+  gate as `models()` (`:1605-1628`): a pod session throws locally with
+  `profiles can't be switched in a container session` and sends nothing;
+  `setProfile` opens first (`ensureOpen`), like `setModel`.
+
+#### D5 — CLI (`cli/src`)
+
+- New `profile-switch.ts`: `createProfileSwitch(startConfig, deps)` →
+  `{ list(wait), prepare(name), configFor(profile?) }`: `prepare` = `loadConfig({
+  startCopy, profile: name ?? undefined, otherProviderKeys: true, resolveModel })`
+  then `sessionOverlay(start, loaded)`, cached per name (single-flight); `null`
+  with a start profile prepares the base; the start itself is `startConfig` by
+  reference. Old shape → `list` answers `migrate`, `prepare` throws the migrate line.
+- `worker.ts`, `serve.ts`: pass `profiles`, build with
+  `configFor(ctx.profile)`, `models: (p) => modelCatalogue(configFor(p))`.
+
+#### D6 — TUI
+
+- New pure `tui/src/profile-picker.ts`: rows exactly as frame PB, cursor, Enter →
+  pick / no-op on current, busy refusal (reuse `modelPickerBusy`), the notices
+  (switched, restart warning, pod, migrate, no profiles: base row + grey
+  `no profiles in config.jsonc — tentacle config docs`), and the tab title
+  model `{ tabs: ["Model", "Profile"], active }`.
+- `PanelView` gains optional `tabs`; `ListPanel` draws them (active reverse+bold,
+  per frame). `panels/model.ts`: `tab` state, Tab toggles, dispatch per tab.
+- Effects `setPickerTab`, `setProfile`; `execute.ts` host call mirrors `setModel`
+  (label + window from the result; the switched notice; the restart warning).
+- New `commands/profile.ts`: no argument → open the panel on Profile; `<name>` →
+  direct (unknown → error listing names); pod → notice; old shape → notice.
+  `/model` opens on Model. Registry line.
+
+#### D7 — Phone
+
+- New pure `apps/mobile/src/profile-picker.ts`: rows (title, subtitle
+  `model … · restart to apply: …`, ✓ in use), refusal reasons (turn / offline /
+  ended, as the model sheet), migrate and empty states (dimmed + inline label).
+- `ModelSheet.tsx`: ToolsSheet's segmented control on top; the Profile segment
+  renders the rows; title/subtitle follow the segment («Profile», «for this
+  session»). Controller `openProfiles()`, `chooseProfile(name)`; `SessionHandle`
+  += optional `profiles`/`setProfile` (absent → no Profile segment). After a
+  landed switch the header label follows the result.
+
+### Files
+
+Dependency order.
+
+1. `packages/protocol/src/session.ts`, `methods.ts` (D1).
+2. `packages/config/src/profile-session.ts` (new), `load.ts`, `index.ts` (D2).
+3. `packages/daemon/src/session-host.ts`, `hosted-session.ts`, `connection.ts` (D3).
+4. `packages/client/src/remote-client.ts`, `remote-session.ts`, `index.ts` (D4).
+5. `packages/cli/src/profile-switch.ts` (new), `worker.ts`, `serve.ts` (D5).
+6. `packages/tui/src/profile-picker.ts` (new), `tree-panel.ts` (`tabs`),
+   `components/ListPanel.tsx`, `panels/model.ts`, `panels/types.ts`,
+   `keys/effects.ts`, `keys/execute.ts` + its host, `commands/profile.ts` (new),
+   `commands/model.ts`, `commands/registry.ts` (D6).
+7. `apps/mobile/src/profile-picker.ts` (new), `screens/ModelSheet.tsx`,
+   `session-screen-controller.ts`, `session-controller.ts`;
+   `apps/mobile/e2e/flows/55-model-picker.yaml` + its fixture (D7).
+8. `docs/guide/configuration.md` (profiles: what a live switch applies, what needs a
+   restart); `changelog.d/model-providers-s4.added.md`.
+
+### Failure modes
+
+| What goes wrong | What happens |
+| --- | --- |
+| `/profile` or a tap during a turn/compaction | Client refuses first (TUI notice, phone dimmed); a race → `TurnInProgress` at the sync step, old profile kept |
+| A turn starts while prepare awaits | `assertIdle` in the sync step refuses; nothing swapped |
+| Prepare fails (key of the profile's alias failed at start, unknown alias, server down for a provider-name model) | `InvalidParams` naming the cause; old agent, switch, caps untouched |
+| Profile's alias key command never ran / failed at start | runner rejects (never spawns) → refused: "restart to use it" |
+| Config file edited mid-session (by an agent or the user) | Ignored: prepare reads the start copy |
+| `${VAR}` changed in the environment mid-session | Ignored: start values only |
+| Profile sets hooks / MCP / writable dirs / relay… | Not applied; named in the row and the warning (`restart to apply: …`) |
+| Factory did not reuse broker/jobs | Same refusal as `updateSettings` (`InternalError`), old agent kept |
+| Settings sync after a profile switch | Rebuilds on the session's profile (ctx carries it) |
+| Two `set_profile` at once | Both prepare; each sync step checks idle; last swap wins; no lock (§7) |
+| Pod session (`run`/`attach`) | Refused locally, nothing sent; a pod host has no `profiles` anyway |
+| Old-shape config | List says migrate; `set_profile` refused with the migrate line |
+| No profiles defined | Base row only + the grey docs line; nothing to choose |
+| A profile named `default` | Base row labelled `no profile` |
+| New client, older daemon | `MethodNotFound` → "update it"; Profile tab shows that line |
+| Older client, new daemon | Never calls the methods; unchanged |
+| Phone offline / session ended | Rows dimmed with the reason; nothing sent (no queue) |
+| Daemon restart / resume | Start profile (not saved, like `/model`); caps as logged |
+
+### Tests
+
+Red first for every new behaviour (§9); each names its mutation.
+
+- `config/test/profile-session.test.ts` (pure): overlay takes only session fields and
+  keeps every other field by reference (`hooks`, `mcpServers`, `packages`,
+  `writableDirs`, relay/push/voice) — mutation: overlay `hooks` → red; restart
+  diff (sets-but-equal → none; nested `tools.writableDirs` vs `tools.enabled`);
+  start row none; label `default`/`no profile`.
+- `config/test/load-start-copy.test.ts`: the file changed on disk after start →
+  prepared profile is the start one (mutation: read the file → red); a runner spy
+  sees ZERO spawns during prepare (mutation: real runner → red); an alias whose
+  command failed at start → refused, named; `TENTACLE_MODEL` does not beat the
+  profile's model; a pod/relay load carries no `profileSource`.
+- `daemon/test/session-host-profile.test.ts`: swap reuses the SAME broker, jobs,
+  agentJobs, grants (identity); turn running → refused, agent unchanged; turn
+  started during a deferred prepare → refused at the sync step; prepare throws →
+  nothing changed; caps: tools/skills from the build, MCP + browser kept,
+  `capabilities` emitted and logged once; `models()` start row follows the
+  profile; `updateSettings` after a switch keeps it (mutation: drop `profile` from
+  its ctx → red); a new session starts on the start profile; no `profiles` option
+  → unavailable; set to the active one → no rebuild.
+- `client/test`: pod session `profiles`/`setProfile` throw and send ZERO frames
+  (spy peer; mutation: remove the gate → red); `MethodNotFound` → update line.
+- `protocol/test`: shapes, bounds, strip.
+- `cli/test/profile-switch.test.ts` (worker host, injected provider): after
+  `set_profile local` the NEXT request carries the profile's model id; a profile
+  with `hooks` keeps the start hooks and reports `hooks` in `restart`.
+- `tui/test/profile-picker.test.ts` (pure rows = frame PB; tabs; Tab both ways
+  keeps each tab's state; `/profile <name>`, unknown, `default`; busy, pod,
+  migrate notices) + one ink frame in the `app.test.tsx` pattern: `/profile` opens
+  on Profile, Tab → Model, Enter switches, letters never reach the composer.
+- `apps/mobile/test/profile-picker.test.ts` (pure) + controller cases (refusals).
+- Phone e2e: extend `55-model-picker.yaml`: Profile segment → tap a profile →
+  sheet closes, header label changes. **Simulator rule:** start only when
+  `pgrep -fl 'maestro|xcodebuild|e2e'` is empty.
+
+### Notes / debt
+
+- Profile not persisted (S4-OD6); a later task may persist it with S5's entry.
+- Other clients do not see the profile/model label change (S4-OD12, as `/model`).
+- A provider-name profile model asks its server at prepare (≤ 2 s); with the
+  server down the switch is refused, not deferred.
+- Trust check (§7): set_profile picks among profiles the owner wrote in the
+  daemon's start-time config; it runs no key command, applies no hook, MCP server
+  or writable folder, and a pod can neither list nor switch. No owner question.
+
+## Execution
+
+*— (executor), (date)*
+
+## Review
+
+*— (reviewer), (date)*
