@@ -244,3 +244,30 @@ All tests are deterministic and use injected `now` and small limits. Each test f
 ## Execution
 
 ## Review
+
+*— claude-sonnet-5-5, 2026-12-07*
+
+**Load-bearing check re-run:** holds. `peer.ts:383` dispatches with `void this.handleRequest(...)`; in `Connection.onRequest` the only awaits before the `switch` are `initialize`/`device/pair`; the new cases are plain synchronous host calls. Proven again by T7 (below).
+
+**As built, in order**
+1. `packages/daemon/src/sensor-store.ts` (new) — `SensorStore` (push/state/forgetDevice/sources/batches/totalValues), `DEFAULT_SENSOR_LIMITS`, views. Per plan §1–§2; reuses core `validateBatch`, `wireBytes`, `observe`/`skewMs`, `sampleTimes`.
+2. `session-host.ts` — `opts.sensors?`, `sensorPush`, `sensorState` (no store → `MethodNotFound`).
+3. `connection.ts` — the stub replaced by two gated cases (`Unauthorized` unless `principal.kind === "device"`; id from the principal).
+4. `device-authority.ts` — `onDevicesRemoved?`, called from `poll()` once with a non-empty list inside try/catch, before the socket loop.
+5. `daemon/src/index.ts` exports the store; `cli/src/serve.ts` builds ONE `SensorStore` in `startDaemon` before `deviceAuthority(...)`, passes it to `reloadedHost` (trailing param, spread only when set) and as `onDevicesRemoved`.
+6. Tests: `sensor-store.test.ts` (16), `sensor-connection.test.ts` (5: T1×3, T2, T7), `device-authority.test.ts` (+4, T8); `sensor-stub.test.ts` header retitled (D8).
+
+**Drift from Implementation**
+- `onDevicesRemoved` reports `previousDevices ∖ (devices ∪ adoptable)`, not `∖ devices`: it mirrors the socket loop's "still listed" rule so a device mid-adoption is not wiped.
+- Red-before-green: `SensorStore` and `onDevicesRemoved` did not exist, so the store file was written with its tests (module-missing red is the plan's accepted form for that pure file); the connection tests were run RED on the stub (`Expected: -32001, Received: -32601`, 3 fail / 2 pass) before the handlers were written. T8 red is shown by the mutation below.
+- No `serve` host-options seam exists, so the wiring is covered by T2 + P4 (pod/worker/oneshot/responder pass no `sensors`) and `serve-devices.test.ts` still passes (9). One line, no new harness.
+- Changelog: none (plan: nothing user-visible until S6). No `protocol.d` note (no protocol file touched).
+- Not run by me (owner budget): whole-repo `tsc`, full lint, full suite — the orchestrator's gate. Biome run on every touched file: clean.
+
+**Mutations (results)**
+- M1 principal check relaxed on `sensor/push` → T1 "token principal refused" FAILS (4 pass / 1 fail). Restored.
+- M2 `await new Promise(() => {})` in `SessionHost.sensorPush` → T7 times out (also T1-device, T2): 3 fail. Restored.
+- M3 `trimDevice` call removed → "device budget evicts…" and the property test FAIL (2 fail). Restored.
+- M4 `onDevicesRemoved` call replaced by a no-op → T8 "revoke with no socket" and "reset" FAIL (2 fail). Restored.
+
+**Evidence:** `bun test` on sensor-store + sensor-connection + sensor-stub + device-authority → 49 pass / 0 fail; `serve-devices.test.ts` 9 pass.

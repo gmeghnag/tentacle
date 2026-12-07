@@ -580,6 +580,85 @@ describe("the authority's own report", () => {
   });
 });
 
+// docs/feat/mobile-sensors-daemon-store.md — T8 / D6: a device that leaves the
+// registry is reported to `onDevicesRemoved`, whether or not it has a socket.
+// Mutation: never call the callback in `poll` → the first three tests are red.
+describe("onDevicesRemoved (T8)", () => {
+  const rig = (onDevicesRemoved: (ids: readonly string[]) => void) => {
+    const { configDir } = store();
+    const a = pair(configDir, 2);
+    const b = pair(configDir, 3, "Pixel");
+    const time = fakeTime();
+    const authority = new DeviceAuthority({
+      project: TEST_PROJECT,
+      configDir,
+      timers: time.timer,
+      now: time.now,
+      onDevicesRemoved,
+    });
+    return { configDir, a, b, time, authority };
+  };
+
+  test("a revoke with NO live socket reports the id once", () => {
+    const calls: string[][] = [];
+    const { configDir, a, time, authority } = rig((ids) => calls.push([...ids]));
+    try {
+      expect(removeDevices(configDir, [a.id]).ok).toBe(true);
+      time.tick();
+      time.tick();
+      expect(calls).toEqual([[a.id]]);
+    } finally {
+      authority.stop();
+    }
+  });
+
+  test("`devices reset` reports every previous id", () => {
+    const calls: string[][] = [];
+    const { configDir, a, b, time, authority } = rig((ids) => calls.push([...ids]));
+    try {
+      const replaced = replaceIdentity(configDir, {
+        name: "reset-mac",
+        now: 20_000,
+        random: () => key(7),
+      });
+      expect(replaced.ok).toBe(true);
+      time.tick();
+      expect(calls).toHaveLength(1);
+      expect([...(calls[0] ?? [])].sort()).toEqual([a.id, b.id].sort());
+    } finally {
+      authority.stop();
+    }
+  });
+
+  test("a broken registry reports nothing", () => {
+    const calls: string[][] = [];
+    const { configDir, time, authority } = rig((ids) => calls.push([...ids]));
+    try {
+      writeFileSync(join(deviceDir(configDir), "registry.json"), "{ broken");
+      time.tick();
+      expect(calls).toEqual([]);
+    } finally {
+      authority.stop();
+    }
+  });
+
+  test("a throwing callback does not stop the sockets from closing", () => {
+    const { configDir, a, time, authority } = rig(() => {
+      throw new Error("subscriber bug");
+    });
+    const revoked = socket();
+    try {
+      authority.authorize(key(2), pq(2));
+      authority.register(a.id, revoked);
+      expect(removeDevices(configDir, [a.id]).ok).toBe(true);
+      time.tick();
+      expect(revoked.closed).toBe(1);
+    } finally {
+      authority.stop();
+    }
+  });
+});
+
 describe("registry v3: the device's ML-DSA fingerprint (docs/feat/pq-identity.md O6)", () => {
   /** A v2 registry entry, written as an older build did: no `pqId`. */
   function writeV2(configDir: string, fill: number): void {

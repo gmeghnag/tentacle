@@ -1,13 +1,12 @@
 /**
- * The S1 stub for `sensor/*` (docs/feat/mobile-sensors-protocol.md, decision
- * O2): a `serve` built from S1 KNOWS the two method names, so its peer parses
- * the params and calls the connection handler — which must answer
- * `MethodNotFound` (-32601), exactly like a pre-S1 daemon's peer does.
+ * A daemon WITHOUT a sensor store answers `sensor/*` with `MethodNotFound`
+ * (-32601), exactly like a pre-S1 daemon's peer does — a pod daemon, the worker
+ * and oneshot build their host without `sensors` (docs/feat/mobile-sensors-daemon-store.md
+ * P3/P4, D8; umbrella F11). The rig below builds such a host.
  *
- * Mutation: drop the stub → the `default` branch answers `NotInitialized`
- * (`DomainErrorCode.NotInitialized`, -32005), so asserting the CODE (not merely
- * "it throws") is what makes this red. S2 replaces the stub with the gated
- * handler; this file then becomes S2's to replace.
+ * Mutation: a connection that falls through to its `default` branch answers
+ * `NotInitialized` (-32005), so asserting the CODE (not merely "it throws") is
+ * what makes this red.
  */
 import { describe, expect, test } from "bun:test";
 import { JsonRpcErrorCode, Method, PROTOCOL_VERSION } from "@tentacle/protocol";

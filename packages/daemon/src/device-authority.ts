@@ -105,6 +105,13 @@ export interface DeviceAuthorityOptions {
   readonly alive?: (pid: number) => boolean;
   /** Operator lines: `device-revoked <id8> closed=<n>`, `device-store-unreadable …`. */
   readonly onAudit?: (line: string) => void;
+  /**
+   * Called from the poll with the ids that left the registry (a revoke, or every
+   * previous id on `devices reset`), independent of live sockets — `serve` drops
+   * their sensor data here (docs/feat/mobile-sensors-daemon-store.md D6). Never
+   * called for a broken store.
+   */
+  readonly onDevicesRemoved?: (ids: readonly string[]) => void;
 }
 
 interface Snapshot {
@@ -157,6 +164,7 @@ export class DeviceAuthority {
   /** `hasLivePairing`'s injected half: pid liveness (the clock is read per call). */
   private readonly clock: Omit<LiveClock, "now">;
   private readonly onAudit: ((line: string) => void) | undefined;
+  private readonly onDevicesRemoved: ((ids: readonly string[]) => void) | undefined;
   private readonly pollHandle: unknown;
   /** Every live connection, by device id (a device may hold several). */
   private readonly live = new Map<string, Set<DeviceClose>>();
@@ -175,6 +183,7 @@ export class DeviceAuthority {
     this.now = options.now ?? Date.now;
     this.clock = options.alive ? { alive: options.alive } : {};
     this.onAudit = options.onAudit;
+    this.onDevicesRemoved = options.onDevicesRemoved;
     // Read once at construction: the static key must exist before any handshake,
     // and a broken store is reported before the first client rather than after.
     const initial = this.read();
@@ -484,6 +493,7 @@ export class DeviceAuthority {
       return;
     }
     const previousIdentity = this.snapshot.identityId;
+    const previousDevices = this.snapshot.devices;
     this.refreshIfChanged();
     const { devices, adoptable, broken, identityId } = this.snapshot;
     // `devices reset`: the computer's key changed, so every phone's pinned key
@@ -491,6 +501,21 @@ export class DeviceAuthority {
     // (F11), whatever the registry still lists (this does not depend on the
     // CLI emptying it first).
     const reset = identityId !== previousIdentity;
+    // A removed device's data must not outlive its pairing (S2 D6) — whether or
+    // not it has a live socket. A broken store reports nothing (F14: deny, not
+    // kill); the same "still listed" rule as the socket loop below.
+    if (reset || !broken) {
+      const removed = [...previousDevices].filter(
+        (id) => reset || !(devices.has(id) || adoptable.has(id)),
+      );
+      if (removed.length > 0) {
+        try {
+          this.onDevicesRemoved?.(removed);
+        } catch {
+          // A throwing subscriber must never stop the sockets from closing.
+        }
+      }
+    }
     let closed = 0;
     for (const [id, set] of [...this.live]) {
       // A broken store keeps today's connections (F14 says deny, not kill):

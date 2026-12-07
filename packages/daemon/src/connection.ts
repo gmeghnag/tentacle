@@ -91,6 +91,9 @@ import {
   type ScheduleCreateParams,
   type ScheduleDeleteParams,
   type SendNowParams,
+  type SensorPushParams,
+  type SensorPushResult,
+  type SensorStateResult,
   type SessionContextParams,
   type SessionContextResult,
   type SessionListParams,
@@ -871,17 +874,32 @@ export class Connection {
           params as DeviceLiveActivityEndedParams,
         ) satisfies DeviceLiveActivityEndedResult;
       }
-      // Live sensor data (docs/feat/mobile-sensors.md Design §3): S1 defines the
-      // wire only. S2 replaces this stub with the device-principal handler; until
-      // then a phone between S1 and S2 gets the SAME answer a pre-S1 `serve`
-      // gives (its peer's `MethodNotFound`), so there is one "this computer can't
-      // take sensor data" (umbrella F11) rather than a misleading NotInitialized.
-      case Method.SensorPush:
-      case Method.SensorState:
-        throw new RpcError(
-          JsonRpcErrorCode.MethodNotFound,
-          "sensor data is not served by this build",
-        );
+      // Live sensor data (docs/feat/mobile-sensors-daemon-store.md §3). Device
+      // principal only, checked HERE on the daemon's side; the device id is the
+      // principal's, never a parameter. Both are synchronous host calls (no
+      // `await`), so a push is atomic and never queued behind a turn. A host
+      // built without a store answers `MethodNotFound` (pod daemon, worker).
+      case Method.SensorPush: {
+        if (this.principal.kind !== "device") {
+          throw new RpcError(
+            DomainErrorCode.Unauthorized,
+            "only a paired device may push sensor data",
+          );
+        }
+        return this.host.sensorPush(
+          this.principal.id,
+          params as SensorPushParams,
+        ) satisfies SensorPushResult;
+      }
+      case Method.SensorState: {
+        if (this.principal.kind !== "device") {
+          throw new RpcError(
+            DomainErrorCode.Unauthorized,
+            "only a paired device may read its sensor state",
+          );
+        }
+        return this.host.sensorState(this.principal.id) satisfies SensorStateResult;
+      }
       default:
         throw new RpcError(DomainErrorCode.NotInitialized, `unexpected method: ${method}`);
     }
