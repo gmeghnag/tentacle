@@ -1,1 +1,0 @@
-- **`tentacle browser setup` works on Windows.** It registers the native-messaging host for Google Chrome and Chromium under `HKCU\Software\…\NativeMessagingHosts` (a `host.cmd` wrapper plus one manifest in the config dir), `status` checks the key, and `remove` deletes only the keys and files it created.

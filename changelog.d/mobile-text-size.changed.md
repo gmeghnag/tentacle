@@ -1,1 +1,0 @@
-- **Bigger text in the app.** The transcript, your messages, inline code, code blocks and steps are about one point larger, closer to the iOS reading size.

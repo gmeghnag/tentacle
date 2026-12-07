@@ -1,1 +1,0 @@
-- **Native ML-KEM on every iPhone.** ML-KEM on iPhone now runs on native, reviewed code (CryptoKit on iOS 26+, aws-lc below): iOS 18–25 no longer uses `@noble/post-quantum`, through aws-lc compiled into the app. Same wire, nothing to re-pair.

@@ -1,1 +1,0 @@
-- **A pod can no longer exhaust the laptop's memory with one oversized JSON frame.** Inbound JSON-RPC frames are bounded in values and nesting before they are parsed; an over-limit frame closes the connection with an error.

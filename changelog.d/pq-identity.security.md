@@ -1,1 +1,0 @@
-- **Post-quantum sign-in for devices and computers.** Devices and computers now authenticate with hybrid X25519 + ML-DSA-65 (secure channel v4, compare code v2); every device must be paired again.

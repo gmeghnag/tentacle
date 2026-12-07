@@ -8,6 +8,42 @@ those.
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-07
+
+### Added
+
+- **Per-server MCP startup timeout.** `mcpServers.<name>.startupTimeoutMs` sets the time budget (ms) for each startup step of a server (default 10000), so slow servers such as `npx`-installed ones can connect on a cold cache.
+- **A partial read says which lines it read.** The Read row shows, for example, «lines 40–120 of 310», in the terminal and on the phone.
+- **`tentacle browser setup` works on Windows.** It registers the native-messaging host for Google Chrome and Chromium under `HKCU\Software\…\NativeMessagingHosts` (a `host.cmd` wrapper plus one manifest in the config dir), `status` checks the key, and `remove` deletes only the keys and files it created.
+
+### Changed
+
+- **Session apps now live at `https://<id>.apps.tntcl.dev`.** The default `apps.domain` is `apps.tntcl.dev`; apps published at the old address go offline at the switch and Republish brings them back at the new one.
+- **Auto-accept now covers the session's own desktop.** With a session's auto-accept on, the desktop tools act without asking for that session's own turns — one ask per app per session first ("Let tentacle control <App> for this session?"), then any window of it, with the control indicator, its timer and the person's stop unchanged. Whole-screen capture and clipboard reads ask once per session; a password field and a terminal/IDE (launching one included) still ask every time; a pod's, a wake's and an external caller's (A2A/MCP) turns ask exactly as before, and auto-accept off is today's behaviour. The TUI and phone wording now say it includes desktop control.
+- **Bigger text in the app.** The transcript, your messages, inline code, code blocks and steps are about one point larger, closer to the iOS reading size.
+- **Tool groups.** A lone tool call now folds into «Ran 1 tool» once the model moves on; a running group shows the step that just finished (a Read's preview) until the next one starts; a failed call or one waiting for your permission is never folded (a failure inside a group used to be hidden).
+
+### Fixed
+
+- **macOS desktop control acts on windows again.** Every acting op (`focus`, `input`, `close`, launch-then-act) said `no_such_window` for a window `windows` listed, because the helper read CoreGraphics window bounds with the wrong key names; live video also fell back to the thumbnail. The bounds are now parsed with CoreGraphics' own keys.
+- **A reply too large to accept now fails its request at once.** An over-size response used to leave its request waiting until its timeout, and an over-size request got an error its sender could not match; the request now fails immediately with "response too large", and an over-size request is answered under its own id. The connection stays open.
+- **No sub-agent ids on background rows.** A background `agent_task` row (TUI and phone) now shows the agent's name and task instead of the model-facing result with its `sa-N` id.
+- **A ranged Read row no longer repeats its own header.** The preview opened with `[path lines A-B of N]` right under a row header that already said `lines A–B of N`, and the «+N more lines» count included that line; the body now starts at the first code line.
+- **Windows: fewer native failures.** A secret record this build cannot use (garbled, a newer version, a bad field) is no longer rewritten as a DPAPI envelope — it is left untouched; detached runs, TUI presence and the daemon record sweep now see live processes and their start times (they read every process as gone); a pasted `C:\…` path becomes an attachment; `package install` keeps directory links; built-in skills survive two starts at once; a writable directory is accepted in any case spelling; `mount.hide`, `mount.hideExtra` and `tools.writableDirs` accept `C:\…`, `C:/…` and UNC paths on Windows; a desktop helper that dies no longer leaves a call waiting for its deadline.
+- **A slow or frozen phone/client is disconnected on Windows instead of silently missing updates.** Bun on Windows ignores `closeOnBackpressureLimit` and drops frames while keeping the socket open; the daemon now closes a WebSocket (code 1013) at the first dropped frame, so the client re-attaches and resyncs.
+
+### Security
+
+- **Post-quantum apps publishing.** Publishing, renewing and deleting apps is now signed with Ed25519 AND ML-DSA-65 (both must verify), with a new publisher key in `apps/publisher-v2.json`. Pages published before this update stay online until their lease lapses; publish them again to keep them (new address).
+- **Bun 1.4.5 required.** Building from source now needs Bun ≥ 1.4.5 (security fixes in the bundled runtime), and the build scripts refuse an older Bun; some bundled libraries are updated too.
+- **Post-quantum sign-in for devices and computers.** Devices and computers now authenticate with hybrid X25519 + ML-DSA-65 (secure channel v4, compare code v2); every device must be paired again.
+- **Native ML-KEM on every iPhone.** ML-KEM on iPhone now runs on native, reviewed code (CryptoKit on iOS 26+, aws-lc below): iOS 18–25 no longer uses `@noble/post-quantum`, through aws-lc compiled into the app. Same wire, nothing to re-pair.
+- **Native ML-KEM on iOS 26.** On iOS 26 and later the iPhone app now runs the channel's ML-KEM-768 on Apple's CryptoKit instead of `@noble/post-quantum`, with the decapsulation key kept native; iOS 18–25 and Android keep noble for now. Same wire, nothing to re-pair.
+- **Native post-quantum on Android; noble removed.** Android now pairs and connects over E2E v4 with ML-KEM-768 and ML-DSA-65 on aws-lc compiled into the app (the same pinned build as iOS 18–25); `@noble/post-quantum` is gone from every platform. Android devices pair once. The Android app allows cleartext sockets (app-wide; Android cannot scope this to the LAN) so it can reach your computers over `ws://`; the traffic inside stays end-to-end encrypted.
+- **Native ML-KEM on the computer.** The daemon and `tentacle connect` now run the channel's ML-KEM-768 on Bun's built-in BoringSSL instead of `@noble/post-quantum`; the phone keeps noble until the app's native backends ship. Nothing to re-pair.
+- **Secrets on Windows are sealed with DPAPI.** Connect keys, the computer identity, the relay id, the apps publisher key and push/Live Activity tokens are encrypted at rest and bound to your Windows user (a plain file from an older build is sealed on first read; if DPAPI is unavailable the file stays plain and `tentacle status` says so). A sealed file is not readable by an older build, and on another user or machine it is refused, never replaced. Large tool outputs now spill to a private per-user temp folder on Windows instead of being lost.
+- **A pod can no longer exhaust the laptop's memory with one oversized JSON frame.** Inbound JSON-RPC frames are bounded in values and nesting before they are parsed; an over-limit frame closes the connection with an error.
+
 ## [0.13.0] - 2026-12-04
 
 ### Added

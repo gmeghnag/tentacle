@@ -1,1 +1,0 @@
-- **Session apps now live at `https://<id>.apps.tntcl.dev`.** The default `apps.domain` is `apps.tntcl.dev`; apps published at the old address go offline at the switch and Republish brings them back at the new one.

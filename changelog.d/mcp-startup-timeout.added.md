@@ -1,1 +1,0 @@
-- **Per-server MCP startup timeout.** `mcpServers.<name>.startupTimeoutMs` sets the time budget (ms) for each startup step of a server (default 10000), so slow servers such as `npx`-installed ones can connect on a cold cache.
