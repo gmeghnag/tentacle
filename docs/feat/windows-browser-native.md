@@ -157,7 +157,21 @@ All HKCU writes are only the keys this feature creates, removed at the end.
 
 ## Execution
 
-*— (executor)*
+*— claude-sonnet-5-5, 2026-12-07*
+
+**Load-bearing check (Chrome launches a `.cmd` from the registry key): NOT yet run.** The native proof needs a clone on the Windows test PC (`tentacle-w12` did not exist) and `git bundle create` was refused for approval in this session. Repo-side facts re-verified (`originAllowed` + `main.ts` argv path). Native proof steps 1–4 are the remaining work.
+
+As built, in order (red → green):
+1. `packages/cli/test/browser-install-win.test.ts` (pure) written first → RED (`Cannot find module`), then `packages/cli/src/browser-install-win.ts` → 6 pass.
+2. `packages/cli/test/browser-install-windows.test.ts` (fake `reg.exe`, 10 rows: install, both browsers, no browser, `%` path, reg add failure + converge, idempotent, state ×4, remove, failing delete, foreign key untouched) → RED on behaviour (9 fail, 1 pass: no `registry` seam / `host.cmd`), then `browser-install.ts` wiring → green.
+3. `browser-install.ts`: `Registry` seam (default `reg.exe` from `%SystemRoot%\System32`, `execFileSync`, args array), win32 branch of `browserTargets` (one shared manifest in `<configDir>/browser/`, Chrome + Chromium, presence = user-data dir), `wrapperPath(configDir, platform)` → `host.cmd`, `installBrowser` (script built before any write; `reg add` per present browser), `registryCurrent` in `browserHostState`, `browserRemovePaths`/`uninstallBrowser`/`removeBrowserEntry` (keys listed as `HKCU\…` pseudo-paths, only if `reg query` finds them), `browserCommand remove` turns a refused `reg delete` into exit 1.
+4. Existing tests changed: `browser-install.test.ts` and `browser-setup.test.ts` use `freebsd` as the unsupported platform; message is now «supports macOS, Linux and Windows only».
+
+**Drift:** the win32 install rows are in a NEW file `browser-install-windows.test.ts`, not appended to `browser-install.test.ts` (a shell append was blocked by the sandbox; behaviour covered is the same). `main.ts` untouched, as planned.
+
+**Mutations (each reverted, files diffed byte-equal to backups):** drop `/ve` from `regAddArgs` → 6 fail; Chromium vendor `Chromium`→`Chromiumx` → 2 fail; `removeBrowserEntry` no longer calls `reg delete` → 2 fail. After revert: 50 pass / 0 fail across the 4 browser-install test files; biome clean on touched files; no tsc errors in `browser-install*`.
+
+Changelog: `changelog.d/windows-browser-native.added.md`. Protocol and TODO.md untouched.
 
 ## Review
 
