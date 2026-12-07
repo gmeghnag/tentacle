@@ -744,6 +744,63 @@ const FIXTURES: Record<string, Json[]> = {
     { slot: "00112233445566778899aabb", reason: "dismissed" },
   ],
   "methods/device~1live_activity_ended/result": [{}],
+  // Live sensor data (docs/feat/mobile-sensors-protocol.md, slice S1): a flat
+  // sample array with `dim`, an open channel kind, and the ack/high-water shape.
+  "methods/sensor~1push/params": [
+    {
+      sentAt: 1_763_000_000_000,
+      sources: [
+        {
+          sensor: "polar:H10-123456",
+          driver: "polar-h10",
+          name: "Polar H10",
+          model: "H10",
+          channels: ["hr", "ecg", "acc"],
+          maxHr: 190,
+        },
+      ],
+      batches: [
+        {
+          sensor: "polar:H10-123456",
+          channel: "hr",
+          seq: 0,
+          t0: 1_763_000_000_000,
+          hz: 1,
+          v: [72],
+        },
+        {
+          sensor: "polar:H10-123456",
+          channel: "acc",
+          seq: 3,
+          t0: 1_763_000_000_000,
+          dt: [0, 5, 10],
+          dim: 3,
+          v: [1, -2, 3, 4, 5, 6, 7, 8, 9],
+          gapBefore: true,
+        },
+      ],
+    },
+    { sentAt: 0, sources: [], batches: [] },
+  ],
+  "methods/sensor~1push/result": [
+    {
+      acks: [{ sensor: "polar:H10-123456", channel: "hr", seq: 0 }],
+      rejected: [
+        {
+          sensor: "polar:H10-123456",
+          channel: "acc",
+          seq: 3,
+          reason: "dt length 3 does not match v length / dim",
+        },
+      ],
+    },
+    { acks: [], rejected: [] },
+  ],
+  "methods/sensor~1state/params": [{}],
+  "methods/sensor~1state/result": [
+    { acks: [{ sensor: "polar:H10-123456", channel: "hr", seq: 12 }] },
+    { acks: [] },
+  ],
   "methods/daemon~1session_ttl/params": [{}, { idleTtlMs: 3600000 }, { idleTtlMs: "never" }],
   "methods/daemon~1session_ttl/result": [
     { idleTtlMs: "never", persisted: false },

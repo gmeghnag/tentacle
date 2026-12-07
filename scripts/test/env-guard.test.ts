@@ -6,6 +6,7 @@ import { describe, expect, test } from "bun:test";
  * resolvable (a drive path is not `/`-absolute), so the guard would fail every
  * CLI test at resolve time instead of at the dial.
  */
+import { readFile } from "node:fs/promises";
 import { resolveEngineEndpoint } from "../../packages/docker/src/engine-endpoint.ts";
 import { NONEXISTENT, applyTestEnvGuard, guardedEngineUrl } from "../test-env-guard.ts";
 
@@ -68,5 +69,32 @@ describe("the guard's CI mode", () => {
     expect(Object.keys(guarded).filter((key) => key === "CI" || key.startsWith("CI_"))).toEqual([]);
     expect(guarded.CONTINUOUS_INTEGRATION).toBeUndefined();
     expect(guarded.GITHUB_ACTIONS).toBe("true");
+  });
+});
+
+// Bun stores an assignment of `undefined` to an env name as the STRING
+// "undefined": a truthy value that outlives the test that set it and reaches
+// every later file in the same test process (the serial runner shares one
+// `process.env`). A `TENTACLE_PROVIDER` left that way made `loadConfig` refuse
+// the next file's first-run config (`"home" is a provider name…`).
+describe("no test restores an env variable with `= undefined`", () => {
+  test("no test source assigns `undefined` to `process.env.<NAME>`", async () => {
+    const pattern = /process\.env\.[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*undefined\b/;
+    const roots: readonly [string, string][] = [
+      ["packages", "*/test/**/*.test.{ts,tsx}"],
+      ["apps", "*/test/**/*.test.{ts,tsx}"],
+      ["scripts", "test/**/*.test.{ts,tsx}"],
+    ];
+    const offenders: string[] = [];
+    for (const [root, files] of roots) {
+      const glob = new Bun.Glob(files);
+      for await (const path of glob.scan({ cwd: root })) {
+        const source = await readFile(`${root}/${path}`, "utf8");
+        for (const [index, line] of source.split("\n").entries()) {
+          if (pattern.test(line)) offenders.push(`${root}/${path}:${index + 1}`);
+        }
+      }
+    }
+    expect(offenders).toEqual([]);
   });
 });
