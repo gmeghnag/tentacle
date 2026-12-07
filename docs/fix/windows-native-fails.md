@@ -614,3 +614,27 @@ branch is still not done, because of two rows below.
 - **Gate (Mac):** `bun run lint` is clean and `bun run typecheck` is clean. desktop-link, desktop-actions-e2e and
   `packages/config` pass 633/0. I did not re-run the PC or the e2e gate, because no code changed. The PC clone has
   no `node_modules`. The privacy grep of the diff found no IP, user name, host name or key path.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-07* (executor commits `6c085df9` + `babadfba`, which answer Round 4)
+
+**Verdict: PASS.**
+- **Row 44 — FIXED, verified on the Mac.** `isAbsoluteConfigPath` / `isHomeOrAbsoluteConfigPath` (`core/src/platform/paths.ts:154-168`)
+  give one accepted set for each platform, and POSIX is unchanged. `~\` on win32 is expanded by `expandHomeTilde`
+  (`paths.ts:132`), so a `~\x` hide is never left as a literal relative path. Three mutations, each reverted
+  (`git status` clean after):
+  - The device-path guard dropped from the UNC regex: the win32 row fails.
+  - The `~\` form dropped: the `~` row fails.
+  - The schema hard-coded to `"win32"`: `mount.test.ts` fails on the Mac.
+  - The red rows on the PC (`mount.test.ts`, 2 fail on the old schema) and the `writableDirs` red-team on the PC
+    (case, separator, `-evil` sibling, UNC fails closed, drive/share root dropped) are the executor's report. I
+    did not re-run them on the PC. The `posix-only` pin for `confinement.test.ts` (2) passes.
+- **Row 43 — explicit STOP and split**, with evidence from three new categories on the PC (pipe, fixture with raw
+  lines, preload off). That is acceptable under the «Done when» rule.
+- **`DESKTOP_DRAIN_GRACE_MS`:** the failure-mode line is there, and it states the retry rule (read-only ops retried
+  once, acting ops never retried).
+- **LOW:** neither `fix/windows-desktop-link-test-stall` nor `fix/windows-ws-backpressure` is in `TODO.md` yet
+  (an orchestrator step, carve-out). The doc has two `## Review` headings.
+- **Gate (Mac):** core platform-paths, `packages/config`, exec confinement, posix-only and cli main: 817 pass /
+  0 fail. `bun run lint` is clean and `bun run typecheck` is clean.
