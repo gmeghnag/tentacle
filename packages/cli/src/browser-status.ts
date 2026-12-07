@@ -12,13 +12,13 @@ import type { BrowserStatusResult, ToolGroupUnavailable } from "@tentacle/protoc
 import type { BrowserToolset } from "@tentacle/tools";
 import { probeHub } from "./browser-host.ts";
 import {
-  type BrowserHostState,
   type BrowserInstallEnv,
   browserHostState,
   chromeManaged,
   nativeHostInstalled,
 } from "./browser-install.ts";
 import type { BrowserLink } from "./browser-link.ts";
+import type { BrowserHostState } from "./setup-status-view.ts";
 
 /**
  * Is the browser group offered on THIS host, and if not, why in the user's
