@@ -475,12 +475,14 @@ describe("a rebuilt agent re-wires the session's driver (fix round 1, M1)", () =
       { ...startCfg, subagentsEnabled: true },
       { workflows: true, permissions: broker, createProvider: f.create },
     );
+    const firstDriver = first.workflows;
+    if (!firstDriver) throw new Error("expected the first build to wire a workflow driver");
     const second = buildAgent(
       { ...switchTo.configFor({ name: "local" }), subagentsEnabled: true },
       {
         workflows: true,
         permissions: broker,
-        workflowDriver: first.workflows,
+        workflowDriver: firstDriver,
         createProvider: f.create,
       },
     );
@@ -540,10 +542,12 @@ describe("a rebuilt agent re-wires the session's driver (fix round 1, M1)", () =
       { ...startCfg, subagentsEnabled: true },
       { workflows: true, permissions: broker, createProvider: f.create },
     );
+    const firstDriver = first.workflows;
+    if (!firstDriver) throw new Error("expected the first build to wire a workflow driver");
     const second = buildAgent(off, {
       workflows: true,
       permissions: broker,
-      workflowDriver: first.workflows,
+      workflowDriver: firstDriver,
       createProvider: f.create,
     });
     expect(offers(second)).toBe(true);
