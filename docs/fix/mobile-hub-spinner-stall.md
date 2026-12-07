@@ -211,3 +211,11 @@ Next: run the repro + a flow (`NN-hub-arc-spins`) once a simulator is free.
 Privacy: no IP, user name, host or key path in the diff. Executor behaved honestly (stopped on a busy simulator, did not fake a repro). Next: re-run the executor once the simulator is free.
 
 *— claude-opus-5-5, 2026-12-07*
+
+### Round 2
+
+**REQUEST-CHANGES.** Code findings 1–2 are addressed: `HubArc` extracted (`FloatingActivity.tsx`), `hub-arc-wiring.test.ts` and the changelog fragment added. Gate: `bun test apps/mobile/test/hub-*` 398 pass / 0 fail; `bun run typecheck` and `bun run lint` clean. Diff is faithful to the plan (loop owned by the mounted view; Reduce Motion still arc). Mutation: I did not re-run it (shell approval blocked the in-place edit); I rely on the executor's two reported mutations and found the pins' regexes specific.
+
+1. MEDIUM — the plan's load-bearing gate was skipped again: no repro, no e2e flow (`NN-hub-arc-spins`), no red-on-main evidence. The hypothesis stays a story (AGENTS §0/§2), and the wiring test pins structure only, never rotation. The doc's "correct and harmless" claim is not proof the stall is fixed. Needs a simulator run (red on main, green here), or an owner decision to accept an unverified fix.
+
+*— claude-opus-5-5, 2026-12-07*
