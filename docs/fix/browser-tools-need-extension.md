@@ -351,4 +351,16 @@ is the pure `tools-view.ts` projection; `ToolsSheet.tsx` untouched).
 
 ## Review
 
-*— <model-id>, <YYYY-MM-DD>*
+*— claude-opus-5-5, 2026-12-07* (fresh context; same model family as the plan's author, a different one from the executor)
+
+**Verdict: APPROVE** — no HIGH/MEDIUM finding on `git diff main...HEAD`.
+
+**Gate.** Touched files: 81 pass / 0 fail (7 files: cli browser-status + need-extension, daemon browser-switches + browser-unavailable, protocol tools + json-schema, tui tools-panel); `apps/mobile/test/tools-view.test.ts` 24 pass (it loads here now). `bun run lint` clean; `bun run typecheck` clean (all four projects). Full `bun run test` in this worktree: 25320 pass / 49 fail / 24 skip. All 49 fails are blob/attachment upload tests (`packages/client/test/upload.test.ts` and siblings, daemon `internal error`). The diff touches none of that path, and the same file passes against the main checkout (25/25). This looks like worktree package resolution (no `node_modules/@tentacle` in the worktree), not this branch. **Unverified:** the full gate on the merged tree. The orchestrator's merge `bun run check` decides it.
+
+**Mutations (all caught, then reverted; `git status` clean):** removed the swapAgent capabilities emit → `a swap to an agent WITH the group tells every client` fails; forwarded the desktop reason raw → `a desktop reason that carries a path is NOT forwarded` fails; dropped the phone's unavailable bands → 2 tools-view tests fail; stopped filtering registered groups in `unavailableGroupsFor` → `a group ON but registered: nothing is reported missing` fails. The executor's M1–M5 cover the offer gate on both hosts.
+
+**Attacks tried:** (1) Every agent build passes through the gate: there is one `new HostedSession` (`session-host.ts:2067`), and `browserRegistered` is set in its constructor (`hosted-session.ts:1472`). There is one `replaceAgent` caller (`swapAgent`), so reload, create and settings rebuild are all covered. Holds. (2) A false «set up after this session started» line: `browserTools` and `browserPort` are always built together (`serve.ts:733/761`, `worker.ts:463/465`), and registration is unconditional once a toolset is passed (`wiring.ts:1568`). Holds. (3) TUI Space on an unavailable row: the index runs past `toolsItems`, so `toolsSwitchOp` returns null and there is no stray op. Holds. (4) Pod trust: a pod passes no list and no port, and its text goes through `line()` plus `oneLine`/`sanitizeDisplay` for display only. Holds. (5) Privacy scan of the diff: the only path is the fixture `/Users/someone/...`. Clean. (6) Protocol: the new field is optional on a strip schema, `protocol.json` is regenerated, and no bump is needed. Holds.
+
+**Not run:** the mobile simulator e2e gate. `ToolsSheet.tsx` is unchanged and the projection is pinned by unit tests; whether the empty-subtitle band renders correctly is still unchecked.
+
+**Executor:** followed the plan. Its drift is documented, and its mutation table is honest.
