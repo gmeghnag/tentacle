@@ -781,6 +781,20 @@ schema unchanged. `bun run check`: typecheck and lint clean; 25547 pass, 24 skip
 - **Gate:** `bun test apps/mobile/test`: 6685 pass, 0 fail. `bun run typecheck`: clean. `bun run lint`: clean.
 - **Not blocking (the executor already notes it):** after a landed pick, the Commands list shows for the ~300 ms dismiss animation.
 
+### Round post-sync (2026-12-07)
+
+**Verdict: PASS**
+
+*— claude-opus-5-5, 2026-12-07* (fresh context; reviewed the two merges `9550bfd1` and `36c06778`)
+
+- **Method:** `git show --remerge-diff` on each merge. I also diffed each side against the merge base `427de905`.
+- **`36c06778`:** no conflicts. The remerge diff touches only this doc (the Sync section).
+- **`cli/test/{config-main,main,ps-dispatch}.test.ts`:** the branch's ONLY change to these files since the base was the `= undefined` → delete env-leak fix (`git diff 427de905 7d5c9ca9`). Main fixed the same leak. In `config-main` it goes further: it saves `TENTACLE_PROVIDER` (`:354`) and restores it (`:360-361`).
+  - Main's form keeps the branch's intent: the variable is deleted, never set to the string `"undefined"`.
+  - `git diff 091f4412 9550bfd1` on the three files is empty. Main dropped no test or assertion of its own, and the branch had none to drop.
+- **`protocol/schema/protocol.json`:** regenerated, not hand-merged. `json-schema.test.ts` (the no-drift check) passes on the merged tree.
+- **Gate (narrow):** `bun test` on the three CLI files plus `protocol/test/{json-schema,version}.test.ts`: 221 pass, 0 fail. I did not re-run the full gate or the simulator e2e. The Sync section reports the full gate green; the e2e was not re-run.
+
 
 Earlier rounds on the first version of this plan (2026-12-07), kept short; the
 full text is in this file's git history.
