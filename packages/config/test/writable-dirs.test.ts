@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DEFAULT_CONFIG_JSONC } from "../src/defaults.ts";
+import { keyDoc } from "../src/key-docs.ts";
 import { loadConfig } from "../src/load.ts";
 import { applyProfile } from "../src/profile.ts";
 import { type ResolveContext, resolveConfig } from "../src/resolve.ts";
@@ -104,7 +104,7 @@ describe("tools.writableDirs", () => {
   });
 
   test("the config template documents the key", () => {
-    expect(DEFAULT_CONFIG_JSONC).toContain('"writableDirs"');
-    expect(DEFAULT_CONFIG_JSONC).toContain("TENTACLE_WRITABLE_DIRS");
+    expect(keyDoc("tools.writableDirs")).toBeDefined();
+    expect(JSON.stringify(keyDoc("tools.writableDirs"))).toContain("TENTACLE_WRITABLE_DIRS");
   });
 });

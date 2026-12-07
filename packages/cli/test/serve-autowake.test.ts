@@ -89,7 +89,7 @@ describe("serve: the daemon wakes a detached session on a job exit (its own auto
       },
     });
     config = {
-      ...(await loadConfig({ cwd: dir })),
+      ...(await loadConfig({ cwd: dir, model: "default" })),
       provider: "openai",
       baseURL: `http://127.0.0.1:${server.port}/v1`,
       model: "fake",
@@ -320,7 +320,7 @@ describe("T3: connect's TUI auto-accepts the session's own wake turn", () => {
       },
     });
     config = {
-      ...(await loadConfig({ cwd: dir })),
+      ...(await loadConfig({ cwd: dir, model: "default" })),
       provider: "openai",
       baseURL: `http://127.0.0.1:${server.port}/v1`,
       model: "fake",

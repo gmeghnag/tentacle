@@ -1,0 +1,228 @@
+{
+  // tentacle configuration.
+  //
+  // Precedence (highest wins):  environment variables  >  the selected profile  >  this file  >  built-in defaults.
+  // Uncomment a setting to override the default shown in the comment.
+
+  "model": {
+    // Provider kind: "openai" (default, any /v1/chat/completions endpoint) or
+    // "anthropic" (native Messages API, /v1/messages).
+    // "provider": "openai",
+
+    // Base URL including the API version. Default depends on the provider:
+    // http://localhost:8080/v1 (openai) or https://api.anthropic.com/v1 (anthropic).
+    // "baseURL": "http://localhost:8080/v1",
+
+    // Model id sent to the endpoint.
+    // "model": "default",
+
+    // Ask a model to name each session after its first exchange. Off: the title
+    // is the first message you typed (rename it with /rename). On a pod
+    // (run/attach) this laptop's setting decides.
+    // "autoTitle": false,
+
+    // Model id (same endpoint) that writes those titles when "autoTitle" is on,
+    // e.g. a cheaper one. Unset: the model above.
+    // "titleModel": "a-small-model",
+
+    // API key. Prefer "apiKeyCommand" below so the secret is NOT stored here in plaintext.
+    // "apiKey": "sk-...",
+
+    // Shell command whose stdout is the API key (trimmed). Runs at startup.
+    // "apiKeyCommand": "cat ~/.cache/llama-api-key",
+
+    // Context-window size (tokens) used for the TUI context-fill meter and the
+    // model's context line ("contextAwareness" below).
+    // "contextWindow": 128000,
+
+    // Max output tokens per model response. Unset: omitted for openai, 64000
+    // for anthropic (the API requires it). Lower it for a model with a smaller cap.
+    // "maxTokens": 64000
+  },
+
+  // System prompt file, relative to this directory (or an absolute path).
+  // "systemPromptFile": "PROMPT.md",
+
+  // Max model/tool iterations per turn.
+  // "maxIterations": 16, // -1 = unlimited
+
+  // Sub-agents: the `agent_task` tool that delegates work to an isolated child agent.
+  // "subagents": { "enabled": true, "maxIterations": 50, "maxTokens": 2000000, "execution": "parallel", "maxParallel": 4 }, // maxIterations / maxTokens: -1 = unlimited
+  // maxTokens bounds a child's whole-life spend (prompt + completion tokens summed over its model calls) and forces its final report when reached; the check runs at a round boundary, so it can overshoot by one round plus that report.
+  // execution: "parallel", "read-only" (only sub-agents that cannot write overlap) or "sequential". maxParallel: at most that many at once — set it to what your model server can run in parallel.
+  // "agentTaskDescription" or "agentTaskDescriptionFile": replace the tool's description, at most 4096 bytes.
+
+  // Context awareness: tell the model how full its context is — a short line
+  // ("[context: 82k / 128k tokens (64%)]") appended to the message that crosses
+  // each new step of "stepPercent" (default 1%), never to the system prompt.
+  // Counted from the provider's reported usage, an estimate when it reports none;
+  // the window is model.contextWindow.
+  // "contextAwareness": { "enabled": true, "stepPercent": 1 },
+
+  // Context reset: the model may renew its own context (the `context_reset` tool,
+  // asked like any tool): the history is replaced by the system prompt (re-read
+  // from disk) and a restart prompt the model writes. "maxPerMessage" caps the
+  // resets per user message (-1 = unlimited).
+  // "contextReset": { "enabled": true, "maxPerMessage": -1 },
+
+  // Smart compaction: once the request reaches "pruneAtPercent" of the window, the
+  // model's copy drops what later rounds superseded (old file reads, write/edit
+  // payloads, long shell output, spill previews, duplicates), each replaced by a
+  // short stub saying how to get it back — in one batch, only if it saves
+  // "minGainPercent". Conversation text and the last "keepRecentRounds" rounds are
+  // never touched; the stored history and the session log are never changed.
+  // "contextPrune": { "enabled": false, "pruneAtPercent": 60, "minGainPercent": 15, "keepRecentRounds": 6, "pruneOutputChars": 2000 },
+
+  // Auto-wake: when a background job exits while idle, automatically start a
+  // turn so the agent reacts to it (reads output, continues). On by default;
+  // set false to require a manual prompt instead.
+  // "autoWake": true,
+
+  // Session hop: may the agent PROPOSE moving this session to another target
+  // (another container, or back to this machine) with the `move_session` tool?
+  // It only proposes: you are asked, in this terminal, when the turn ends.
+  // "sessionHop": { "tool": false },
+
+  // Workload shell: may the agent open a stateful `sh` on ANOTHER workload
+  // (a pod or container) with `workload_shell`? It dials with YOUR kubeconfig /
+  // docker endpoint, so it is off unless you turn it on.
+  // "workloadShell": { "tool": false },
+
+  // Session apps: may the agent publish a page it showed you as a PUBLIC web
+  // page (`app_publish`, asked every time), up while the session is open? Read by
+  // THIS host (the local worker, `serve`); never carried to a pod.
+  // "apps": { "enabled": false, "domain": "apps.tentacle.so" },
+
+  // Scheduled wakes: limits on the agent's `schedule_create` (it asks you
+  // first). Read by THIS host (the local worker, `serve`); never carried to a pod.
+  // "schedules": { "maxJobs": 10, "minIntervalMinutes": 1, "expiryDays": 7, "maxAheadDays": 7, "promptMaxChars": 2000 },
+
+  // Default engine of `tentacle run` / `tentacle attach`: "kubernetes" (a pod),
+  // "docker" or "podman" (a container). --engine and TENTACLE_ENGINE win.
+  // "engine": "kubernetes",
+
+  // The network `tentacle run` puts its container on: a docker/podman network
+  // name, or "none" for an air-gapped run (the agent's own git/HTTP tools then
+  // fail — that is the point). --network and TENTACLE_NETWORK win; unset leaves
+  // the engine's default. Refused with --engine kubernetes (a pod's network is
+  // the cluster's), and it is a `run` flag only: attach never creates.
+  // "network": "none",
+
+  // Whether `tentacle run` removes its pod/container when the run ends. Default
+  // false: it is kept and the re-attach command printed; true removes it.
+  // --rm[=true|false] wins, then a profile.
+  // "rm": false,
+
+  // `tentacle run --detach`: on macOS, hold a sleep assertion (caffeinate) while a
+  // turn runs, so the Mac does not idle-sleep under it. Closing the lid still sleeps it.
+  // "detach": { "keepAwake": true },
+
+  // The TUI's palette: "auto" (default) reads the terminal's background before the
+  // first frame and picks a light or dark palette; "dark"/"light" force one and skip
+  // that query (useful on a slow link, or when the guess is wrong).
+  // "tui": { "theme": "auto" },
+  // A chart's plot glyphs: "braille" (default) or "blocks" for a font without the
+  // braille patterns (a terminal cannot report a missing glyph, so it is a setting).
+  // "tui": { "chartGlyphs": "braille" },
+
+  // Beta: with the model's sentence on a shell row, show the "$ command" row only on
+  // failure (the command stays in the permission ask and in the expanded row; a
+  // sentence that lies is then caught only by expanding). Default false.
+  // "beta": { "compactShell": false },
+
+  // Session files (one log per conversation under <configDir>/sessions/): keep the
+  // history a compaction or a context reset replaced in the file too (resume still
+  // shows the current context). Default false: superseded history is not kept.
+  // "sessions": { "keepSuperseded": false },
+
+  // The mobile relay (docs/feat/mobile-relay.md): a `serve` with paired devices
+  // dials OUT to it, so a phone reaches this computer from anywhere with no open
+  // port (the relay carries Noise ciphertext only). "enabled": false, or
+  // `serve --no-relay`, turns it off; `serve --relay <url>` names another
+  // instance. "url" must be wss:// — or ws:// to a loopback host (dev/tests),
+  // because the daemon's relay secret travels on that socket.
+  // "relay": { "enabled": true, "url": "wss://relay.tentacle.so" },
+
+  // Push notifications (docs/feat/mobile-push.md): a `serve` pushes to its paired
+  // phones when a permission request has waited `graceSeconds` unanswered (0 = at
+  // once, max 3600) or a turn ends while nobody is watching. Apple and the relay
+  // carry only an opaque, sealed blob. "enabled": false turns it off; it needs
+  // the relay, so `--no-relay` means no push either. `serve --push-grace <s>`
+  // overrides graceSeconds.
+  // "push": { "enabled": true, "graceSeconds": 30 },
+
+  // `tentacle run --engine docker|podman` mounts the current folder into the
+  // container; these paths (dirs or files, "~/…" or absolute) are hidden when
+  // inside it. "hide" REPLACES the default list (~/.ssh, ~/.aws, ~/.kube,
+  // ~/.config/gcloud, ~/.docker/config.json, ~/.netrc), "hideExtra" ADDS to it.
+  // tentacle's config dir and the apiKeyCommand key file are always hidden.
+  // "mount": { "hideExtra": ["~/.pgpass"] },
+
+  // Hooks: shell commands run on agent events, with a JSON input on stdin
+  // (contract: docs/feat/hooks-core.md). "tool_call" can allow / ask / deny /
+  // rewrite a call (exit 2 = deny, stderr = reason); "tool_result" can replace
+  // a result. "matcher" is a tool name ("shell"), "a|b" names, or a regex
+  // ("mcp__.*"). "onFailure": "ignore" (default) | "block". "turn_start" can
+  // add context or stop the turn; "turn_end" can continue it (max 3 times);
+  // "model_request" is a notification (docs/feat/hooks-turn.md). A profile's
+  // "hooks" replaces this list.
+  // "hooks": [
+  //   { "event": "tool_call", "matcher": "shell", "command": "~/.config/tentacle/hooks/no-rm.sh" }
+  // ],
+
+  // MCP servers to connect to (keyed by name). A "command" server is spawned
+  // over stdio; a "type": "http" server is reached over Streamable HTTP at its
+  // "url" ("headers" are sent only to that url — e.g. a bearer token). Their
+  // tools become available to the agent as `mcp__<name>__<tool>`.
+  // "mcpServers": {
+  //   "filesystem": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "."] },
+  //   "remote": { "type": "http", "url": "https://mcp.example.com/mcp", "headers": { "Authorization": "Bearer <token>" } }
+  // },
+
+  // Tool-output handling.
+  //  - maxInlineOutputChars: a result longer than this is spilled to a file in your
+  //    cache folder ($XDG_CACHE_HOME or ~/.cache, then tentacle/tool-output/; the system
+  //    temp folder if that is not writable) and the model is told to read it selectively (0 = off).
+  //  - outputRetentionDays: spilled files older than this are removed when the daemon
+  //    starts (env TENTACLE_TOOL_OUTPUT_RETENTION_DAYS; 0 or negative = keep forever).
+  //    They are also deleted with their session.
+  //  - redactSecrets: mask keys/tokens/credentials in tool output. Off by default.
+  //  - summarizeLargeOutput: replace large output with an LLM summary instead of a
+  //    preview (full output still spilled to a file). Costs a model call; off by default.
+  //  - dedupOutput: collapse runs of identical consecutive lines (log spam). On by default.
+  //  - tabulateJson: render a JSON array-of-objects result as a compact table. Off by default.
+  //  - execution: how a round's tool calls may overlap — "sequential", "read-only"
+  //    (default: reads such as fs_read and read-only MCP tools together; writes and
+  //    shell one at a time) or "parallel" (any calls on different files/resources).
+  //    Env: TENTACLE_TOOL_EXECUTION. maxParallel: at most this many at once
+  //    (env TENTACLE_TOOL_MAX_PARALLEL; 1 = sequential).
+  //  - writableDirs: where fs_write/fs_edit may write besides this project (absolute
+  //    or "~/…"). Default: the system temp dir ($TMPDIR) and /tmp. A list REPLACES
+  //    that default; [] = this project only. "/" is ignored. Env
+  //    TENTACLE_WRITABLE_DIRS (":"-separated, empty = []). Not carried to a pod
+  //    (run/attach): there the pod's own temp dirs apply. The shell is not confined.
+  //    e.g. "tools": { "writableDirs": ["/tmp", "~/scratch"] }
+  //  - enabled: switch built-in tools off by group or by name — groups: subagents,
+  //    shell, schedule, visuals (chart, diagram, present), context_reset,
+  //    move_session, workload_shell. A single tool's entry beats its group's.
+  //    "skill" is always on; true never turns on a feature that is off.
+  //    e.g. "tools": { "enabled": { "visuals": false, "fs_multi_edit": false } }
+  // "tools": { "maxInlineOutputChars": 16000, "outputRetentionDays": 30, "redactSecrets": false, "summarizeLargeOutput": false, "dedupOutput": true, "tabulateJson": false, "execution": "read-only", "maxParallel": 8 },
+
+  // Named profiles, applied with `--profile <name>` on the command that starts the
+  // session (`tentacle --profile <name>`, `tentacle run … --profile <name>`,
+  // `tentacle attach <name> --profile <name>`) or with TENTACLE_PROFILE.
+  // `--model <id>` picks just a model id on the active profile's endpoint.
+  // A profile holds the same settings as this file and is merged over them:
+  //  - "model" merges per key, but provider/baseURL/apiKey/apiKeyCommand move as
+  //    one unit: set any of them and the others are NOT inherited (a key is never
+  //    sent to an endpoint it was not configured for);
+  //  - "subagents"/"tools"/"contextAwareness"/"contextReset"/"contextPrune" merge per key; other settings replace;
+  //  - "mcpServers" merge by name: a server is replaced whole, null removes it.
+  // "profiles": {
+  //   "anthropic": {
+  //     "model": { "provider": "anthropic", "model": "claude-opus-5-5", "apiKeyCommand": "cat ~/.cache/anthropic-key" },
+  //     "mcpServers": { "filesystem": null }
+  //   }
+  // }
+}

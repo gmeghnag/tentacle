@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DEFAULT_CONFIG_JSONC } from "../src/defaults.ts";
+import { keyDoc } from "../src/key-docs.ts";
 import { readFileConfig } from "../src/load.ts";
 import { applyProfile } from "../src/profile.ts";
 import { resolveConfig } from "../src/resolve.ts";
@@ -75,6 +75,6 @@ describe("tui.chartGlyphs", () => {
       await rm(dir, { recursive: true, force: true });
     }
     // The commented scaffold names it, so `tentacle config` teaches the key.
-    expect(DEFAULT_CONFIG_JSONC).toContain('"tui": { "chartGlyphs": "braille" }');
+    expect(keyDoc("tui.chartGlyphs")).toBeDefined();
   });
 });

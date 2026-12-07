@@ -169,7 +169,7 @@ const FILE_KEYS: Readonly<Record<string, KeyDoc>> = {
     carried: "no",
     example: '"sonnet"',
     details:
-      "New shape (docs/feat/model-providers.md D1): the alias of a model its `providers` entry defines — the endpoint and the key are written once, there. The old shape (an object with provider/baseURL/model/apiKey/…) is still read, and a file uses one shape or the other, never both: `tentacle config migrate` rewrites an old file and keeps a backup. In a profile, `model` REPLACES the base one (an alias names one model whole).",
+      "New shape (docs/feat/model-providers.md D1): the alias of a model its `providers` entry defines — the endpoint and the key are written once, there. The old shape (an object with provider/baseURL/model/apiKey/…) is still read, and a file uses one shape or the other, never both: `tentacle config migrate` rewrites an old file and keeps a backup. In a profile, `model` REPLACES the base one (an alias names one model whole). A PROVIDER name works here too (`model: home`): the server is asked which model to use when tentacle starts (`tentacle config docs providers`).",
   },
   "model.provider": {
     summary: "The API flavour: `openai` (chat/completions) or `anthropic` (Messages).",
@@ -535,7 +535,7 @@ const FILE_KEYS: Readonly<Record<string, KeyDoc>> = {
     scope: "user",
     carried: "no",
     details:
-      "Top-level only: a profile names an alias, never a server (the key — and where it may be sent — belongs to the file, once). `providers.<name>` holds the connection, the key and the models this server offers under short aliases; `model` and `titleModel` then name an alias. On `run`/`attach` the LAPTOP's providers decide: a pod never receives a URL, a key or a server id.",
+      "Top-level only: a profile names an alias, never a server (the key — and where it may be sent — belongs to the file, once). `providers.<name>` holds the connection, the key and the models this server offers under short aliases; `model` and `titleModel` then name an alias. On `run`/`attach` the LAPTOP's providers decide: a pod never receives a URL, a key or a server id. Local servers, ports, keys and the one-request-at-a-time queue: `tentacle config docs providers`.",
   },
   "providers.*": {
     summary: "One server and its key, and the models it offers under short aliases.",

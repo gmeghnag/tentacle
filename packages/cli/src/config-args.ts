@@ -34,7 +34,9 @@ export type ConfigOp =
   | { readonly kind: "list"; readonly setOnly: boolean }
   | { readonly kind: "path" }
   /** The old model format → the new one (docs/feat/model-providers.md D7). */
-  | { readonly kind: "migrate" };
+  | { readonly kind: "migrate" }
+  /** `docs [key|providers]`: what `explain` prints; `providers` adds the page first (S3-D). */
+  | { readonly kind: "docs"; readonly key?: string };
 
 export type ConfigArgs =
   | {
@@ -49,7 +51,7 @@ export type ConfigArgs =
   | { readonly ok: false; readonly error: string };
 
 const FORMS =
-  "usage: tentacle config set <key> <value> | <key>=<value> | unset <key> | get <key> | list [--set] | path | migrate [--yes]";
+  "usage: tentacle config set <key> <value> | <key>=<value> | unset <key> | get <key> | list [--set] | path | migrate [--yes] | docs [key|providers]";
 
 const fail = (error: string): ConfigArgs => ({ ok: false, error });
 
@@ -128,6 +130,16 @@ export function parseConfigArgs(
 
   if (first === undefined) {
     return fail(`no command: ${FORMS}`);
+  }
+
+  if (first === "docs") {
+    if (words.length > 2) {
+      return fail(`unexpected argument ${JSON.stringify(words[2])}; ${FORMS}`);
+    }
+    if (profile !== undefined || yes) {
+      return fail(`docs only prints: it takes no ${yes ? "--yes" : "--profile"}; ${FORMS}`);
+    }
+    return out({ kind: "docs", ...(words[1] !== undefined ? { key: words[1] } : {}) });
   }
 
   if (first === "migrate") {

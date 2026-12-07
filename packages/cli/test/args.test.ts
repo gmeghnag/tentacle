@@ -333,6 +333,7 @@ describe("tentacle run/attach (end to end, fake API server)", () => {
       TENTACLE_K8S_TOKEN: "t",
       TENTACLE_POD_BIN: "/bin/sh",
       TENTACLE_MODEL_BASE_URL: `http://127.0.0.1:${model.port}/v1`,
+      TENTACLE_MODEL: "default",
       TENTACLE_NO_AGENTS_MD: "1",
     };
   });

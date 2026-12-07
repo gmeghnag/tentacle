@@ -47,6 +47,7 @@ import { holdSignalExit } from "@tentacle/exec";
 import { DELETE_POD_SUBCOMMAND, deletePodFromEnv, readKubeconfig } from "@tentacle/k8s";
 import { McpStatusTracker, connectMcpServers } from "@tentacle/mcp";
 import { APPS_EXIT_WAIT_MS } from "@tentacle/protocol";
+import { listModels } from "@tentacle/providers";
 import type { DuplexChannel } from "@tentacle/transport";
 import {
   type AutoAcceptFeed,
@@ -70,16 +71,19 @@ import {
 } from "./attach-route.ts";
 import { type Joined, joinRun } from "./attach-run.ts";
 import { parseConfigArgs } from "./config-args.ts";
-import { configNotices } from "./config-notices.ts";
+import { asLogLine, asNotice, configNotices } from "./config-notices.ts";
 import { runConfig } from "./config-run.ts";
 import {
   CONFIG_FILENAME,
+  PROVIDERS_PAGE,
   type TentacleConfig,
   configDirFromEnv,
   loadConfig,
   longToolNameWarnings,
   modelLabel,
   networkValueProblem,
+  parseHomePorts,
+  probeHomePorts,
   topLevelKeys,
   unknownTypeModelWarnings,
   withRunModel,
@@ -192,6 +196,7 @@ import { hasLiteralApiKey } from "./literal-api-key.ts";
 import { type LocalRuntime, startWorkerRuntime, workerStartFailureText } from "./local-runtime.ts";
 import { LOG_TAIL_DEFAULT, parseOnly } from "./log-events.ts";
 import { logsCommand } from "./logs-cmd.ts";
+import { unknownModelLine } from "./model-provider.ts";
 import { createOneshotSession } from "./oneshot-session.ts";
 import { packagesCommand, spawnGit } from "./packages-cmd.ts";
 import { createPairFeed } from "./pair-feed.ts";
@@ -528,6 +533,9 @@ Usage:
   tentacle config migrate [--yes]
                            rewrite an old-format config.jsonc with "providers" and
                            model aliases: shows the change, asks, keeps a backup
+  tentacle config docs [key|providers] [--json]
+                           what explain prints; "providers" adds the page on model
+                           servers, ports, keys and the queue. Reads no config file
   tentacle package install <path|git-url>[#ref] | list | remove <name> | update [<name>]
                            manage packages (skills, agent types, MCP servers,
                            hooks) in <configDir>/packages; installing trusts
@@ -831,7 +839,13 @@ function promptWords(args: readonly string[]): readonly string[] {
  */
 function configPromptHint(positional: readonly string[], args: readonly string[]): string {
   const first = positional[0];
-  if (first === undefined || first === "set" || first === "get" || first === "unset") {
+  if (
+    first === undefined ||
+    first === "set" ||
+    first === "get" ||
+    first === "unset" ||
+    first === "docs"
+  ) {
     return "";
   }
   if (first.includes(".") || first.includes("=")) {
@@ -1253,6 +1267,31 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       );
       return 1;
     }
+    // `config docs [key|providers]` (S3-D): what `explain` prints, so — like it —
+    // it never reads the config file and works with a broken one.
+    if (parsedConfig.op.kind === "docs") {
+      const key = parsedConfig.op.key;
+      const answer = explain(key, {});
+      if (!answer.ok) {
+        err(explainErrorText(answer, { hint: undefined }));
+        return 1;
+      }
+      const json = parsedConfig.json;
+      if (key === "providers") {
+        out(
+          json
+            ? `${JSON.stringify({ ...(JSON.parse(renderExplainJson(answer)) as object), page: PROVIDERS_PAGE }, null, 2)}\n`
+            : `${PROVIDERS_PAGE}\n${renderExplainText(answer, { width: io.columns ?? process.stdout.columns })}`,
+        );
+        return 0;
+      }
+      out(
+        json
+          ? renderExplainJson(answer)
+          : renderExplainText(answer, { width: io.columns ?? process.stdout.columns }),
+      );
+      return 0;
+    }
     const result = await runConfig({
       op: parsedConfig.op,
       configPath: join(configDirFromEnv(), CONFIG_FILENAME),
@@ -1388,7 +1427,17 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       cwd: process.cwd(),
       scaffold: !isStdioDaemon,
       ...(mode === "daemon" && isPodDaemonLoad(parsed.bools) ? { podDaemon: true } : {}),
-      ...(usesModel ? {} : { podDaemon: true }),
+      // A first start with no config file asks the ports a model server uses
+      // (`TENTACLE_HOME_PORTS` is a test seam: the guard sets it to a closed port).
+      ...(usesModel
+        ? {
+            resolveModel: listModels,
+            probeHome: async () => {
+              const ports = parseHomePorts(process.env.TENTACLE_HOME_PORTS);
+              return (await probeHomePorts(ports))[0] ?? ports[0];
+            },
+          }
+        : { podDaemon: true }),
       ...(profileFlag !== undefined ? { profile: profileFlag } : {}),
       ...(modelFlag !== undefined ? { model: modelFlag } : {}),
       // A local session may start on a `models` entry (docs/feat/model-switch.md D6).
@@ -1417,14 +1466,23 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   if (
     askedModel !== undefined &&
     (mode === "run" || mode === "attach" || (mode === "daemon" && !newShape)) &&
-    Object.hasOwn(config.models, askedModel)
+    (Object.hasOwn(config.models, askedModel) ||
+      (newShape && Object.hasOwn(config.providers, askedModel)))
   ) {
     err(
       newShape
-        ? `[error] ${modelFlag === undefined ? "TENTACLE_MODEL=" : "--model "}${askedModel} is a model alias, and ${mode} cannot record one: put it in a profile and pass --profile\n`
+        ? `[error] ${modelFlag === undefined ? "TENTACLE_MODEL=" : "--model "}${askedModel} is a ${Object.hasOwn(config.models, askedModel) ? "model alias" : "provider name"}, and ${mode} cannot record one: put it in a profile and pass --profile\n`
         : `[error] --model ${askedModel} is a models entry: entries work for the local TUI only for now — pass a model id or --profile\n`,
     );
     return 2;
+  }
+
+  // A main model that names a provider whose server did not say which model to
+  // use: a start nobody watches fails with one line; the screens start and warn
+  // (docs/feat/model-providers-s3b.md S3-A).
+  if ((mode === "prompt" || mode === "run") && config.mainProvider !== undefined) {
+    err(`[error] ${unknownModelLine(config)}\n`);
+    return 1;
   }
 
   // `tentacle package …` (docs/feat/packages.md): no TUI, plain output.
@@ -1891,7 +1949,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       }
       // `serve`'s own config decides its titles; no Ink here, so its log line.
       for (const notice of configNotices(config)) {
-        err(`[daemon] ${notice}\n`);
+        err(`[daemon] ${asLogLine(notice)}\n`);
       }
       // A daemon whose own model is unset fails every turn (docs/fix/connect-model-error-drops-connection.md, (d)).
       const modelNotice = serveModelNotice(config);
@@ -2099,7 +2157,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       pick ? (choices) => pick(choices, { theme: config.tui?.theme ?? "auto" }) : undefined,
       // This laptop's config decides titles in every TUI runtime (worker, pod
       // `run`/`attach`): a `titleModel` that does nothing is said once, in the TUI.
-      configNotices(config).map((text) => infoNotice(text)),
+      configNotices(config).map(asNotice),
       { hosted },
     );
   // `run` and `attach` both end in the same local TUI over the pod runtime. The
@@ -2664,8 +2722,16 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         profile: profileFlag !== undefined || Boolean(process.env.TENTACLE_PROFILE),
         model: modelFlag !== undefined || Boolean(process.env.TENTACLE_MODEL),
       });
+      // The run's recorded id replaces an unknown one; with none, one line (S3-A).
+      const knowsModel = (): boolean => {
+        if (config.mainProvider === undefined) {
+          return true;
+        }
+        err(`[error] ${unknownModelLine(config)}\n`);
+        return false;
+      };
       if (plan.kind === "as-is") {
-        return true;
+        return knowsModel();
       }
       try {
         const loaded =
@@ -2674,10 +2740,11 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
             : await loadConfig({
                 cwd: config.cwd,
                 scaffold: false,
+                resolveModel: listModels,
                 ...(plan.profile !== undefined ? { profile: plan.profile } : {}),
               });
         config = withRunModel(loaded, plan.model);
-        return true;
+        return knowsModel();
       } catch (error) {
         err(
           `[config error] ${untrustedText(name)} was started with profile ${untrustedText(plan.profile ?? "(none)")}: ${error instanceof Error ? error.message : String(error)} — pass --profile to choose one\n`,
@@ -2704,6 +2771,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         config = await loadConfig({
           cwd: folder,
           scaffold: false,
+          resolveModel: listModels,
           ...(config.profile !== undefined ? { profile: config.profile } : {}),
           ...(modelFlag !== undefined ? { model: modelFlag } : {}),
         });
@@ -2818,7 +2886,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
             { wanted: true, uid: plan.sessionId, live: true },
             err,
             undefined,
-            configNotices(config).map((text) => infoNotice(text)),
+            configNotices(config).map(asNotice),
           ),
         readRecord: () =>
           readSessionRecord(

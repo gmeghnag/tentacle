@@ -132,10 +132,11 @@ describe("--model <entry>", () => {
     expect(id.started.map((o) => [o.model, o.modelLabel])).toEqual([["other-id", "other-id"]]);
   });
 
-  test("new shape: a provider name is a clear error", async () => {
+  test("new shape: a provider name is that provider's own model (the server says which)", async () => {
+    // The server is down here: the screen starts and shows its address (S3-A).
     const result = await cli(["--model", "cloud"], NEW_FILE);
-    expect(result.code).toBe(1);
-    expect(result.err).toContain('"cloud" is a provider: name one of its aliases (haiku)');
+    expect(result.code).toBe(0);
+    expect(result.started.map((o) => [o.model, o.modelLabel])).toEqual([["", "127.0.0.1:2"]]);
   });
 
   for (const args of [

@@ -1,6 +1,6 @@
 /** `tools.outputRetentionDays` (docs/fix/tool-output-location.md). */
 import { describe, expect, test } from "bun:test";
-import { DEFAULT_CONFIG_JSONC } from "../src/defaults.ts";
+import { keyDoc } from "../src/key-docs.ts";
 import { type ResolveContext, resolveConfig } from "../src/resolve.ts";
 import { FileConfigSchema } from "../src/schema.ts";
 
@@ -46,7 +46,9 @@ describe("tools.outputRetentionDays", () => {
   });
 
   test("the scaffolded template names the option", () => {
-    expect(DEFAULT_CONFIG_JSONC).toContain('"outputRetentionDays": 30');
-    expect(DEFAULT_CONFIG_JSONC).not.toContain(".tentacle/tool-output");
+    expect(keyDoc("tools.outputRetentionDays")).toBeDefined();
+    expect(JSON.stringify(keyDoc("tools.outputRetentionDays"))).not.toContain(
+      ".tentacle/tool-output",
+    );
   });
 });

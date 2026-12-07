@@ -15,6 +15,8 @@ import {
   validateFileConfig,
 } from "./config-edit.ts";
 import { DEFAULT_ANTHROPIC_BASE_URL } from "./defaults.ts";
+import { isFormerDefaultConfig } from "./formers.ts";
+import { HOME_PORTS, OLD_BUILT_IN_URL, firstRunConfig } from "./home-probe.ts";
 import { CONNECTION_VARIABLES } from "./load.ts";
 import { applyProfile } from "./profile.ts";
 import {
@@ -60,7 +62,61 @@ export type MigrationPlan =
        * reached them, and in the new shape it reaches only the main model.
        */
       readonly keyless: readonly string[];
+      /**
+       * An untouched first-run file moves the model server: `this changes the
+       * model server from <old> to <new>`. Absent when only the spelling of the
+       * same local address changed.
+       */
+      readonly serverChange?: string;
     };
+
+/** What the port check found, for an untouched first-run file (S3-C C4/C5). */
+export interface FormerAnswer {
+  /** The ports a model server answers on, in the check's order. */
+  readonly ports: readonly number[];
+}
+
+/**
+ * An untouched first-run file gets the new short one. A model server already
+ * answering on 8080 (the old built-in address) wins even over a cloud key: a
+ * quiet move of a local user to a paid cloud is not acceptable. Else the
+ * first-run rules decide. Skipped (`nothing`) when a `TENTACLE_MODEL*` or
+ * `TENTACLE_PROVIDER` variable is set: the file would change which server runs.
+ */
+function planFormer(text: string, env: Env, answer: FormerAnswer | undefined): MigrationPlan {
+  const pinned = Object.entries(env).some(
+    ([name, value]) =>
+      (name.startsWith("TENTACLE_MODEL") || name === "TENTACLE_PROVIDER") &&
+      value !== undefined &&
+      value !== "",
+  );
+  if (pinned) {
+    return { kind: "nothing" };
+  }
+  const ports = answer?.ports ?? [];
+  const keepLocal = ports.includes(8080);
+  const port = keepLocal ? 8080 : (ports[0] ?? HOME_PORTS[0] ?? 11434);
+  const cloud = !keepLocal && Boolean(env.ANTHROPIC_API_KEY);
+  const next = firstRunConfig({ port, anthropicKey: cloud });
+  const before = parseConfigText(text);
+  const after = parseConfigText(next);
+  if (!before.ok || !after.ok) {
+    return { kind: "nothing" };
+  }
+  const target = cloud ? "https://api.anthropic.com/v1" : `http://127.0.0.1:${port}/v1`;
+  return {
+    kind: "plan",
+    text: next,
+    before: before.value,
+    after: after.value,
+    renamed: [],
+    hasComments: true,
+    keyless: [],
+    ...(target === "http://127.0.0.1:8080/v1"
+      ? {}
+      : { serverChange: `this changes the model server from ${OLD_BUILT_IN_URL} to ${target}` }),
+  };
+}
 
 /** Where a key comes from, as the file says it. Compared, never printed. */
 type KeySetting = readonly ["none" | "file" | "command" | "variable", string];
@@ -648,7 +704,10 @@ function environmentRefusal(
  * The whole migration, planned and checked. Writes nothing. `env` only feeds the
  * check: its values never reach the new file.
  */
-export function planMigration(text: string, env: Env = {}): MigrationPlan {
+export function planMigration(text: string, env: Env = {}, former?: FormerAnswer): MigrationPlan {
+  if (isFormerDefaultConfig(text)) {
+    return planFormer(text, env, former);
+  }
   const parsed = parseConfigText(text);
   if (!parsed.ok) {
     return { kind: "refused", error: parsed.error, details: parsed.details ?? [] };
