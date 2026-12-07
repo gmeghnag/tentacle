@@ -362,25 +362,27 @@ export const typography = {
   lockTitle: { fontSize: 28, lineHeight: 34, fontWeight: "700" },
   headline: { fontSize: 17, lineHeight: 22, fontWeight: "600" },
   body: { fontSize: 17, lineHeight: 22 },
-  transcript: { fontSize: 16, lineHeight: 23 },
-  bubble: { fontSize: 16, lineHeight: 22 },
+  transcript: { fontSize: 17, lineHeight: 24 },
+  bubble: { fontSize: 17, lineHeight: 23 },
   callout: { fontSize: 16, lineHeight: 21 },
   subhead: { fontSize: 15, lineHeight: 20 },
   subheadStrong: { fontSize: 15, lineHeight: 20, fontWeight: "600" },
   footnote: { fontSize: 13, lineHeight: 18 },
+  /** The tool-group row in the transcript: not `footnote`, which ~50 other surfaces share. */
+  groupRow: { fontSize: 14, lineHeight: 19 },
   caption: { fontSize: 12, lineHeight: 16 },
   section: { fontSize: 13, lineHeight: 18, letterSpacing: -0.08 },
   mono: { fontSize: 13, lineHeight: 18, fontFamily: MONO },
-  monoCode: { fontSize: 12.5, lineHeight: 19, fontFamily: MONO },
+  monoCode: { fontSize: 13.5, lineHeight: 20, fontFamily: MONO },
   monoDiff: { fontSize: 12, lineHeight: 21, fontFamily: MONO },
-  monoInline: { fontSize: 14, lineHeight: 20, fontFamily: MONO },
+  monoInline: { fontSize: 15, lineHeight: 21, fontFamily: MONO },
   /**
    * A step's name and its one mono line (docs/feat/mobile-tool-rows.md, mockup C).
    * 400 by owner decision 2026-11-22 (docs/fix/mobile-transcript-type.md): a step row
    * steps back behind the prose by size and lightness, never by hue. Its lineHeight
-   * stays 20 — the rail's branch geometry measures it (`step-rail.ts`).
+   * stays 21 — the rail's branch geometry measures it (`step-rail.ts`).
    */
-  step: { fontSize: 14, lineHeight: 20, fontWeight: "400" },
+  step: { fontSize: 15, lineHeight: 21, fontWeight: "400" },
   /**
    * A step's trailing duration: one size down from its name (owner decision 3).
    * 400 spelled out, like `step`: the quietest thing on the line is regular, not

@@ -54,4 +54,17 @@ describe("the rail's branch to the `$` line (decision 3)", () => {
     expect(g.top + g.height).toBeCloseTo((size.touch - title - mono) / 2 + title + mono / 2, 5);
     expect(g.height).toBeGreaterThan(BRANCH_TURN);
   });
+
+  test("the branch is 10.5 pt at the default type and stays inside the row at every scale", () => {
+    expect(branchGeometry(1).height).toBeCloseTo(10.5, 5);
+    for (const scale of [0.82, 1, 1.4, 3]) {
+      const g = branchGeometry(scale);
+      expect(g.height).toBeGreaterThan(BRANCH_TURN);
+      const s = Math.min(scale, DENSE_FONT_SCALE);
+      const title = typography.step.lineHeight * s;
+      const mono = typography.stepMono.lineHeight * s;
+      const mid = Math.max(0, (size.touch - title - mono) / 2) + title + mono / 2;
+      expect(g.top + g.height).toBeCloseTo(mid, 5);
+    }
+  });
 });
