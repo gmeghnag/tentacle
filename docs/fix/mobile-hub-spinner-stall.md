@@ -1,0 +1,168 @@
+# fix/mobile-hub-spinner-stall — The hub's running-turn arc stays still
+
+> **Status:** implementation (APPROVED, with the repro as the first gate — see Design)
+> **Branch:** `fix/mobile-hub-spinner-stall`
+> **Size:** S · **Blast:** contained · **Suited:** Sonnet executes (app-only, one component + one flow), standard in-context Review, simulator QA
+> **Changelog:** `changelog.d/mobile-hub-spinner-stall.fixed.md`
+
+## Context
+
+*— claude-sonnet-5-5, 2026-12-07*
+
+Owner report 2026-12-07 (iPhone, build 10, a session on a host daemon): during
+a running turn the floating hub's arc (the thin ring around the hub button
+that spins while a turn runs) sometimes does not move for the whole turn;
+reopening the session makes it spin. Reduce Motion is not the cause (it spins
+after reopening). The header spinner state during the stall is unknown.
+
+Characterisation (AGENTS §1): trigger = a turn runs while the session screen is
+open (not every time); magnitude = total (no rotation at all, not slow);
+collateral = none reported, and a remount of the session screen cures it. A
+cure by remount points at per-mount state (the `Animated.Value` / the native
+node's connection to its view), not at the turn or the protocol.
+
+What the code does today (read to generate the hypothesis, not as proof):
+- `apps/mobile/src/ui/FloatingActivity.tsx:466-483` — `spin` is one
+  `Animated.Value` owned by the hub; an effect keyed on `turnRunning` /
+  `reduceMotion` starts a native-driven `Animated.loop` on it
+  (`useNativeDriver: true`, linear, `FLOATING_ARC_TURN_MS`).
+- `FloatingActivity.tsx:507-509` — the component returns `null` while
+  `at === null || !rendered || bounds === null`; the hub's `Animated.View`
+  (and with it the arc) is therefore NOT mounted then, but the hooks above
+  still run (they sit before the early return).
+- `FloatingActivity.tsx:635-652` — the arc view exists only `turnRunning ? …`,
+  and reads `spin.interpolate(…)`. So the loop's start (effect, on the
+  `turnRunning` flip) and the arc view's mount (render, after the early
+  return) are two separate events that are only ordered "usually".
+- `rendered` is set true by an effect (`:222-229`) and `shown` comes from the
+  hub state through `HubPane.tsx:46-48` (`turnRunning` there is
+  `slice.view.composer.running`).
+
+**Hypothesis (one, falsifiable):** the loop starts while the arc view is not
+mounted (hub hidden / fading in / `bounds` not yet known when the turn starts),
+and a native-driven loop started on a value with no attached view does not
+drive the view that attaches later; it stays still until the component
+remounts. Unverified: RN may well connect a late view to a running native
+node, in which case the cause is elsewhere (see Design, branch B).
+
+**Repro:** NOT yet run. The iOS simulators were all in use by another QA run
+at planning time (`pgrep` showed `apps/mobile/e2e/run.ts`, maestro and
+xcodebuild on one simulator; the two-strike/ordering rule forbids sharing).
+The executor produces it first — Design step 1 — and pastes the script and
+output here.
+
+## Implementation
+
+*— claude-sonnet-5-5, 2026-12-07*
+
+**APPROVED** (owner delegated the details; no §7 trust rule is touched — this
+is app rendering only: no protocol, persistence, pod or broker change).
+
+### Load-bearing assumption
+
+"On a still arc the native loop is running but drives a node that no mounted
+view uses (or the view never re-attached to it)." Cited ground:
+`FloatingActivity.tsx:467-483` (loop started from the hub's effect, outside the
+arc) vs `:507` (early `null`) vs `:635` (arc mounted only later). It is a story
+until Design step 1 shows it: two frames of the arc region identical during a
+running turn that began while the hub was hidden, and different after the fix.
+
+### Preconditions
+
+- No RN test renderer in `apps/mobile` (`ls test`: source-wiring tests such as
+  `hub-opacity-wiring.test.ts:107-164`, which already match `testID="hub-arc"`
+  in the component's text), so a unit test can pin STRUCTURE, never rotation.
+  Rotation is provable only on the simulator → the e2e flow.
+- Maestro cannot read a transform or sub-second timing (flow 28's header says
+  the same). The property is therefore measured by comparing two screenshots
+  (`takeScreenshot`, used by `flows/_shot.yaml`) of the arc's region.
+- The mock model's `SLOW …` prompt streams ~900 ms chunks and then ends
+  (`e2e/mock-model.ts:12,104`), long enough for two screenshots 0.5 s apart.
+
+### Design
+
+1. **Repro first (EXECUTOR GATE).** Wait until no `apps/mobile/e2e/run.ts`,
+   maestro or xcodebuild process runs (`pgrep`), use the 402 pt simulator
+   `0FA4B51F`. Flow: floating hub on (flow 28's setup), open a session, send a
+   `SLOW` prompt so the turn starts, with the hub hidden when it starts (the
+   hub's `shown` is false — find the exact way to hide it from the hub state
+   the flow can reach, e.g. the composer keyboard / sheet that sets it; name
+   it in the Repro), let it appear, then `takeScreenshot` twice ~0.5 s apart
+   and compare the arc crop (a small `bun` PNG diff helper under `e2e/`, the
+   same pattern the perf-budget/shot helpers use; result = count of differing
+   pixels). Expected on main: identical (0 diff). Also run a control where the
+   hub is visible when the turn starts: expected rotating (diff > 0). Paste
+   both outputs under Context → Repro.
+2. **Branch A — the repro confirms the hypothesis** (still arc only when the
+   turn began with the hub unmounted): fix by making the loop belong to the
+   mounted arc. Extract `HubArc` (same file, no new logic module: there is no
+   decision, only presentation) which owns `spin` and starts the loop from its
+   OWN `useEffect([reduceMotion])` on mount and stops it on unmount; the hub
+   renders `<HubArc />` where `{turnRunning ? <Animated.View testID="hub-arc">…`
+   is now. The parent effect and its `spin` ref are deleted. Mount ⇒ loop
+   starts on that very view's value; unmount ⇒ stops; remount mid-turn ⇒
+   restarts. Reduce Motion keeps today's behaviour (still arc: `setValue(0)`,
+   no loop).
+3. **Branch B — the repro does NOT reproduce, or the arc still stalls with
+   the hub mounted at turn start** (loop dies by itself: app backgrounded and
+   returned, a `setValue(0)`/`stopAnimation` racing a quick end→start of two
+   turns, native driver restarted by a screen transition). Then STOP and report
+   (AGENTS §0): do not stack a second guess. Add the one next cheapest test
+   (AppState background→active, then two consecutive turns) to the same flow;
+   the fix then is to restart the loop on `AppState` "active" and on every
+   false→true of `turnRunning` from inside `HubArc` (same structure as A).
+   The plan's structure change is still correct and harmless in this branch.
+4. Changelog fragment `changelog.d/mobile-hub-spinner-stall.fixed.md`:
+   `- **The hub's spinner no longer stalls.** The ring around the floating hub
+   button now always turns while a turn runs, even when the turn started while
+   the button was hidden; before, it could stay still until the session was
+   reopened.`
+
+### Files
+
+- `apps/mobile/src/ui/FloatingActivity.tsx` — `HubArc` extracted, parent
+  `spin` effect removed (`:466-483`, `:635-…`).
+- `apps/mobile/e2e/flows/NN-hub-arc-spins.yaml` (new; next free number) — the
+  hidden-at-turn-start + control scenarios; `apps/mobile/e2e/` PNG-diff helper
+  and its registration in `run.ts`/the flow list (follow how an existing
+  flow-with-helper is registered).
+- `apps/mobile/test/hub-arc-wiring.test.ts` (new) — structure pin (below).
+- `changelog.d/mobile-hub-spinner-stall.fixed.md`.
+
+### Failure modes
+
+- Turn ends while hub hidden / fan open: `HubArc` unmounts with the arc, loop
+  stopped, no stray native loop (today the effect's cleanup does this too).
+- Two turns back to back: `turnRunning` stays true or flips quickly → the arc
+  mounts/unmounts with it, each mount starts a fresh loop from 0.
+- Reduce Motion toggled mid-turn: `HubArc`'s effect depends on it → still arc,
+  setValue(0), no loop; back off → loop restarts.
+- Hub unmounts (`rendered` false) mid-turn and re-mounts: the arc remounts and
+  restarts — this IS the case the fix targets.
+- A screenshot diff flake (anti-aliasing, a streaming text change in the
+  region): compare only the arc's ring crop (the button sits over the
+  composer/transcript, so keep the thresholds on pixel count, and assert
+  `> 0` for the control, `== 0` for the stall).
+
+### Tests
+
+- **E2E (red on main, green with the fix):** the new flow's assertion "arc crop
+  differs between two frames 0.5 s apart during a `SLOW` turn that started with
+  the hub hidden", plus the visible-at-start control (green on both). Show the
+  red output from main before the edit; after the fix, the same run green.
+- **Wiring test `hub-arc-wiring.test.ts` (red on main):** `FloatingActivity.tsx`
+  has no `Animated.loop` outside the `HubArc` component, and `HubArc` contains
+  both the `spin` value and the loop start. Non-vacuity by mutation: move the
+  loop back into the hub body → the test fails. It pins the structure only;
+  rotation is the e2e's job (stated, not hidden).
+- Gate: `bun test apps/mobile/test/hub-*`, `tsc -p apps/mobile`, lint on the
+  changed files, and the changed flow plus 28-floating-activity (affected-only,
+  per the task brief).
+
+## Execution
+
+*— (executor to sign, date)*
+
+## Review
+
+*— (reviewer to sign, date)*
