@@ -46,6 +46,11 @@ export const APP_LOG_FILES: LogFiles = {
     // dependency set does not have. Recorded in Execution as an open item.
     liveFile().write(text);
   },
+  async appendLive(text: string): Promise<void> {
+    // `FileWriteOptions.append` (expo-file-system File.types.d.ts): the native
+    // write opens the file at its end — no read-modify-write.
+    liveFile().write(text, { append: true });
+  },
   async rotateToPrevious(): Promise<void> {
     const live = liveFile();
     const previous = new File(Paths.document, LOG_PREVIOUS_NAME);

@@ -3,7 +3,7 @@
  * WebCrypto, backed by BoringSSL (docs/feat/pq-native-computer.md, slice P1 of
  * docs/eval/pq-auth.md). Reached only through the subpath
  * `@tentacle/transport/pq-bun`, which needs `crypto.subtle`: never the phone
- * (Hermes has none; it passes `nobleKem(random)` from `kem.ts` instead).
+ * (Hermes has none; the phone passes its native backend instead, `pq-native.ts`).
  *
  * Three rules this file keeps: the ML-KEM decapsulation key never becomes JS
  * bytes (it stays a non-extractable `CryptoKey`, handed around as an opaque

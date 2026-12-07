@@ -36,6 +36,9 @@
             "deploymentTarget": "18.0",
             "usePrecompiledModules": false,
             "buildReactNativeFromSource": true
+          },
+          "android": {
+            "usesCleartextTraffic": true
           }
         }
       ],

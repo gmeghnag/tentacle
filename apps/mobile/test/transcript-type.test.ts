@@ -27,21 +27,21 @@ describe("prose weight follows the ground (owner decision 2)", () => {
     expect(proseFontWeight(lightPalette)).toBe("400");
   });
 
-  test("the style keeps the prose's own size and line height (16/23, owner decision 4)", () => {
+  test("the style keeps the prose's own size and line height (17/24, owner 2026-12-07 variant B)", () => {
     for (const palette of [darkPalette, petrolPalette, lightPalette]) {
       const style = proseStyle(palette);
-      expect(style.fontSize).toBe(16);
-      expect(style.lineHeight).toBe(23);
+      expect(style.fontSize).toBe(17);
+      expect(style.lineHeight).toBe(24);
       expect(style.fontWeight).toBe(proseFontWeight(palette));
     }
-    expect(typography.transcript).toEqual({ fontSize: 16, lineHeight: 23 });
+    expect(typography.transcript).toEqual({ fontSize: 17, lineHeight: 24 });
   });
 });
 
 describe("a step row steps back by size and lightness (owner decision 3)", () => {
-  test("the title token is 14 pt, regular, and keeps its 20 pt line (the rail measures it)", () => {
-    expect(typography.step.fontSize).toBe(14);
-    expect(typography.step.lineHeight).toBe(20);
+  test("the title token is 15 pt, regular, with a 21 pt line (the rail measures it)", () => {
+    expect(typography.step.fontSize).toBe(15);
+    expect(typography.step.lineHeight).toBe(21);
     expect(typography.step.fontWeight).toBe("400");
   });
 
@@ -107,5 +107,29 @@ describe("bold inside prose still steps up (owner decision 2)", () => {
     expect(source).not.toContain("styles.paragraph,\n              styles.bold");
     // The bullet a list item hangs off is prose too (same size, same weight).
     expect(source).toContain("style={[ctx.prose, styles.bullet, { color: ctx.palette.sec }]}");
+  });
+});
+
+describe("text size, variant B (owner 2026-12-07)", () => {
+  test("the transcript tokens moved up one point", () => {
+    expect(typography.bubble).toEqual({ fontSize: 17, lineHeight: 23 });
+    expect(typography.monoInline).toMatchObject({ fontSize: 15, lineHeight: 21 });
+    expect(typography.monoCode).toMatchObject({ fontSize: 13.5, lineHeight: 20 });
+    expect(typography.groupRow).toEqual({ fontSize: 14, lineHeight: 19 });
+  });
+
+  test("nothing else moved: footnote, caption, header, body", () => {
+    expect(typography.footnote).toEqual({ fontSize: 13, lineHeight: 18 });
+    expect(typography.caption).toEqual({ fontSize: 12, lineHeight: 16 });
+    expect(typography.headline.fontSize).toBe(17);
+    expect(typography.body.fontSize).toBe(17);
+  });
+
+  test("sources read the tokens, not literals", () => {
+    const md = read("screens", "transcript", "Markdown.tsx");
+    expect(md).toMatch(/chipText:[^\n]*fontSize: typography\.monoInline\.fontSize/);
+    expect(md).toMatch(/inlineRun:[^\n]*fontSize: typography\.monoInline\.fontSize/);
+    const row = read("screens", "transcript", "TranscriptRow.tsx");
+    expect(row).toMatch(/typography\.groupRow,\s*\{ color: props\.palette\.sec/);
   });
 });

@@ -4,15 +4,15 @@
  * the `cryptoKit` / `awsLc` / `backendOverride` constants, a leading `backend`
  * argument on every function, base64 strings, an opaque handle table per
  * backend, one-shot decapsulation, `tentacle-pq: <reason>` rejections — backed
- * by noble (ML-KEM) and Bun's WebCrypto (ML-DSA), so the adapter and a real
+ * by Bun's WebCrypto (`bunPq`, ML-KEM and ML-DSA), so the adapter and a real
  * handshake can run in Bun. Its base64 is `Buffer`'s, independent of the
  * adapter's own codec. Every call is recorded with its backend, so a test can
  * prove a refusal happened BEFORE the native side was reached, and which
  * backend the adapter asked for.
  */
-import { kemDecapsulate, kemEncapsulate, kemKeygen } from "@tentacle/transport/kem";
 import type { Random } from "@tentacle/transport/noise";
 import { bunPq } from "@tentacle/transport/pq-bun";
+import type { KemKeyHandle } from "@tentacle/transport/pq-native";
 import type { NativePq } from "../src/pq-cryptokit.ts";
 
 const b64 = (bytes: Uint8Array): string => Buffer.from(bytes).toString("base64");
@@ -44,14 +44,15 @@ export interface FakeNativePqOptions {
   backendOverride?: string | null;
 }
 
-export function fakeNativePq(random: Random, options: FakeNativePqOptions = {}): FakeNativePq {
+/** `_random` is kept for the callers' shape; Bun's KEM draws its own randomness. */
+export function fakeNativePq(_random: Random, options: FakeNativePqOptions = {}): FakeNativePq {
   const calls: string[] = [];
   const backends: unknown[] = [];
-  const tables = new Map<unknown, Map<string, Uint8Array>>();
+  const tables = new Map<unknown, Map<string, KemKeyHandle>>();
   const failures = new Map<string, Error>();
   const answers = new Map<string, unknown>();
   let next = 0;
-  const table = (backend: unknown): Map<string, Uint8Array> => {
+  const table = (backend: unknown): Map<string, KemKeyHandle> => {
     let found = tables.get(backend);
     if (found === undefined) {
       found = new Map();
@@ -93,17 +94,17 @@ export function fakeNativePq(random: Random, options: FakeNativePqOptions = {}):
     async kemKeygen(backend) {
       const forced = enter("kemKeygen", backend);
       if (forced !== undefined) return forced.answer as { ek: string; handle: string };
-      const keys = kemKeygen(random(64));
+      const keys = await bunPq.kemKeygen();
       next += 1;
       const handle = `h${next}`;
-      table(backend).set(handle, keys.secretKey);
-      return { ek: b64(keys.publicKey), handle };
+      table(backend).set(handle, keys.dk);
+      return { ek: b64(keys.ek), handle };
     },
     async kemEncaps(backend, ek) {
       const forced = enter("kemEncaps", backend);
       if (forced !== undefined) return forced.answer as { ct: string; ss: string };
-      const sent = kemEncapsulate(raw(ek), random(32));
-      return { ct: b64(sent.cipherText), ss: b64(sent.sharedSecret) };
+      const sent = await bunPq.kemEncaps(raw(ek));
+      return { ct: b64(sent.ct), ss: b64(sent.ss) };
     },
     async kemDecaps(backend, handle, ct) {
       const forced = enter("kemDecaps", backend);
@@ -113,7 +114,7 @@ export function fakeNativePq(random: Random, options: FakeNativePqOptions = {}):
         throw expoRejection("kemDecaps", "unknown decapsulation key");
       }
       table(backend).delete(handle);
-      return b64(kemDecapsulate(raw(ct), secretKey));
+      return b64(await bunPq.kemDecaps(secretKey, raw(ct)));
     },
     async sigGenerate(backend) {
       const forced = enter("sigGenerate", backend);

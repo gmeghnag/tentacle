@@ -20,7 +20,7 @@ export const GUTTER = 10;
 /** The node sits on the first line's centre; the line is one touch target tall. */
 export const NODE_Y = size.touch / 2;
 /**
- * The turn's radius. Smaller than the shortest branch (10 pt, at the default
+ * The turn's radius. Smaller than the shortest branch (10.5 pt, at the default
  * type), so the curve always has room; it does not need to grow with the type.
  */
 export const BRANCH_TURN = 6;

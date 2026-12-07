@@ -5,11 +5,11 @@
     "apps/mobile/src/screens/ComputersScreen.tsx": "ac1fe5dee031bc713182ae3cee279af4ebed1daf",
     "apps/mobile/src/screens/PermissionSheet.tsx": "c4b687e04cbaa43c8054eb6135521a534377cd20",
     "apps/mobile/src/screens/SessionsDrawer.tsx": "32084b81ebf112ae65e1d2c347ed4feeb04e0296",
-    "apps/mobile/src/screens/transcript/Markdown.tsx": "5a07398e06cce03b885dd37204b5b1cb32c42a97",
-    "apps/mobile/src/screens/transcript/TranscriptRow.tsx": "677bbb7703fa1ddb12d7c80cc6c78d7988ac4c54",
-    "apps/mobile/src/step-rail.ts": "83bd11f3b10e19be6edd27a835ef90252f69f46e",
+    "apps/mobile/src/screens/transcript/Markdown.tsx": "b936958e2c1ee5ddc734f5949a2c3891862ccc93",
+    "apps/mobile/src/screens/transcript/TranscriptRow.tsx": "91523055d672c2f324a42cb1c9673b9df400a5f6",
+    "apps/mobile/src/step-rail.ts": "269f3de4efa5f224d15097831569c1ce18e9e316",
     "apps/mobile/src/theme-beta.ts": "c92c3760cdb40afa20e49dcd25bbb1f9ee4ac0c3",
-    "apps/mobile/src/theme.ts": "61272af6520f7f5a3e01d1844fd434fe95ef4df8",
+    "apps/mobile/src/theme.ts": "086c89be7a3fc9c8a148fe9964fac668ecaf2802",
     "apps/mobile/src/thinking-motion.ts": "27506f08c10c3a33f2c94d49b67d1b4c26d8cc81",
     "apps/mobile/src/tool-steps.ts": "1823c8ac3aafed4cc81312ed6b43a2bb7ad0d652",
     "apps/mobile/src/ui/AskCard.tsx": "641133a0115a58705837544a82cfc529b3cf2abb",
@@ -120,12 +120,12 @@
       "lineHeight": 22
     },
     "transcript": {
-      "fontSize": 16,
-      "lineHeight": 23
+      "fontSize": 17,
+      "lineHeight": 24
     },
     "bubble": {
-      "fontSize": 16,
-      "lineHeight": 22
+      "fontSize": 17,
+      "lineHeight": 23
     },
     "callout": {
       "fontSize": 16,
@@ -144,6 +144,10 @@
       "fontSize": 13,
       "lineHeight": 18
     },
+    "groupRow": {
+      "fontSize": 14,
+      "lineHeight": 19
+    },
     "caption": {
       "fontSize": 12,
       "lineHeight": 16
@@ -159,8 +163,8 @@
       "fontFamily": "ui-monospace"
     },
     "monoCode": {
-      "fontSize": 12.5,
-      "lineHeight": 19,
+      "fontSize": 13.5,
+      "lineHeight": 20,
       "fontFamily": "ui-monospace"
     },
     "monoDiff": {
@@ -169,13 +173,13 @@
       "fontFamily": "ui-monospace"
     },
     "monoInline": {
-      "fontSize": 14,
-      "lineHeight": 20,
+      "fontSize": 15,
+      "lineHeight": 21,
       "fontFamily": "ui-monospace"
     },
     "step": {
-      "fontSize": 14,
-      "lineHeight": 20,
+      "fontSize": 15,
+      "lineHeight": 21,
       "fontWeight": "400"
     },
     "stepMeta": {
@@ -1635,8 +1639,8 @@
       "file": "apps/mobile/src/screens/transcript/Markdown.tsx",
       "styles": {
         "paragraph": {
-          "fontSize": 16,
-          "lineHeight": 23
+          "fontSize": 17,
+          "lineHeight": 24
         },
         "bold": {
           "fontWeight": "700"
@@ -1659,19 +1663,19 @@
         },
         "chipText": {
           "fontFamily": "ui-monospace",
-          "fontSize": 14,
-          "lineHeight": 18
+          "fontSize": 15,
+          "lineHeight": 19
         },
         "inlineRun": {
           "fontFamily": "ui-monospace",
-          "fontSize": 14
+          "fontSize": 15
         },
         "blocks": {
           "gap": 10
         },
         "code": {
-          "fontSize": 12.5,
-          "lineHeight": 19,
+          "fontSize": 13.5,
+          "lineHeight": 20,
           "fontFamily": "ui-monospace"
         },
         "rule": {

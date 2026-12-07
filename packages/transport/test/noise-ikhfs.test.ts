@@ -7,17 +7,6 @@
  */
 import { describe, expect, test } from "bun:test";
 import {
-  KEM_CIPHERTEXT_BYTES,
-  KEM_MESSAGE_BYTES,
-  KEM_PUBLIC_KEY_BYTES,
-  KEM_SEED_BYTES,
-  KEM_SHARED_SECRET_BYTES,
-  KemError,
-  kemDecapsulate,
-  kemEncapsulate,
-  kemKeygen,
-} from "../src/kem.ts";
-import {
   DHLEN,
   IKHFS_MESSAGE_1_BYTES,
   IKHFS_MESSAGE_2_BYTES,
@@ -30,6 +19,17 @@ import {
   STATUS_PAYLOAD_BYTES,
 } from "../src/noise.ts";
 import { MLDSA_PUBLIC_KEY_BYTES, MLDSA_SIGNATURE_BYTES } from "../src/pq-native.ts";
+import {
+  KEM_CIPHERTEXT_BYTES,
+  KEM_MESSAGE_BYTES,
+  KEM_PUBLIC_KEY_BYTES,
+  KEM_SEED_BYTES,
+  KEM_SHARED_SECRET_BYTES,
+  KemError,
+  kemDecapsulate,
+  kemEncapsulate,
+  kemKeygen,
+} from "./support/fixed-kem.ts";
 import {
   REF_NAME_IKHFS,
   RefInitiator,
@@ -161,6 +161,13 @@ function accept(
   return done.payload.subarray(0, STATUS_PAYLOAD_BYTES);
 }
 
+/** `accept` for a ciphertext no fixture can hold (a random Bun encapsulation): Bun decapsulates. */
+async function acceptNative(initiator: IkHfsInitiator, flight: Uint8Array): Promise<Uint8Array> {
+  const { secretKey } = await bunKem.keygen(SEED);
+  const shared = await bunKem.decapsulate(initiator.readMessage2(flight), secretKey);
+  return initiator.finishMessage2(shared).payload.subarray(0, STATUS_PAYLOAD_BYTES);
+}
+
 const kindOf = (fn: () => unknown): string | undefined => {
   try {
     fn();
@@ -252,7 +259,7 @@ describe("the hybrid protocol", () => {
     expect(hex(ref.remoteStatic)).toBe(hex(refPublicKey(SI)));
     const m2 = await ref.writeMessage2(refP2());
     expect(m2.length).toBe(IKHFS_MESSAGE_2_BYTES);
-    expect(accept(initiator, m2)).toEqual(ALLOW);
+    expect(await acceptNative(initiator, m2)).toEqual(ALLOW);
     const a = initiator.split();
     const b = ref.split();
     expect(hex(a.handshakeHash)).toBe(hex(b.handshakeHash));
@@ -533,7 +540,7 @@ describe("bad keys under a valid tag (built with the reference)", () => {
     // The ciphertext decrypts (its tag is the responder's own), but the secret it
     // decapsulates to is not the responder's: the status tag is what refuses.
     const ct = initiator.readMessage2(m2);
-    const wrong = kemDecapsulate(ct, PINNED_KEYS.secretKey);
+    const wrong = await bunKem.decapsulate(ct, (await bunKem.keygen(SEED)).secretKey);
     expect(kindOf(() => initiator.finishMessage2(wrong))).toBe("handshake-failed");
   });
 });

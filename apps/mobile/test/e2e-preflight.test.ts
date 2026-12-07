@@ -191,7 +191,10 @@ describe("parseArgs (--only)", () => {
 
   test("main loops over the SELECTED flow names (a shadowing string iterated its chars)", () => {
     const run = readFileSync(join(import.meta.dir, "..", "e2e", "run.ts"), "utf8");
-    const named = /const (\w+) = selectedFlows\(args\.flows\);/.exec(run)?.[1];
+    const named =
+      /const (\w+) = (?:android \? androidFlows\(args\.flows\) : )?selectedFlows\(args\.flows\);/.exec(
+        run,
+      )?.[1];
     expect(named).toBeDefined();
     expect(run).toContain(`for (const flow of ${named})`);
     // Exactly one binding of that name in the file: no inner scope shadows it.
