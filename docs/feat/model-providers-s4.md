@@ -505,4 +505,47 @@ second answer of `/model` is the cached one. This is an S2 bug; the new
 
 ## Review
 
-*— (reviewer), (date)*
+*— claude-opus-5-5, 2026-12-07* (fresh context; same model as the planner, different from the executor)
+
+**Verdict: REQUEST-CHANGES** (one MEDIUM).
+
+**M1 — after a switch, workflow steps still run on the START profile's runner.**
+`buildAgent` now takes a reused `workflowDriver` (`packages/cli/src/wiring.ts:1179`),
+so a rebuild skips the block that creates the driver (`:1385`). The kept driver's
+`runnerFor` and `context` were set up by the FIRST build (`:1387-1408`). They use that
+build's `runnerDeps` (`:1255-1276`: `model`, `tools`, `maxIterations`, hooks, …)
+and its `config.models`. The swap's reuse check (`session-host.ts` `discardIfForeign`)
+requires the driver to be reused. Scenario: the worker starts on `work` (model A),
+then `/profile local` (model B) succeeds, then the agent runs a workflow. Each step's
+sub-agent calls model A with the old tool registry. It also ignores a later `/model`,
+because the retired agent's switch is the one in the closure. This is new in this diff:
+the worker/serve factories ignored `reuse` before, so no worker rebuild was ever
+swapped. No test covers it. Fix direction: let the driver take its runner deps and
+context through a setter or getter that the swap refreshes. Otherwise refuse
+`set_profile` while a workflow is registered or running, and say so.
+
+**Gate:** `bun run typecheck` clean. `bun run lint` clean (3326 files). The 11 touched
+test files pass: 99 pass, 0 fail. Full `bun run test` was not re-run (not asked).
+Phone e2e on this branch: `55-model-picker PASS · GATE PASS — 1 passed, 0 failed`.
+It was not run on main (that would mean a second iOS build), so e2e red is not shown.
+
+**Mutations (each reverted; `git status` clean):**
+- In `updateSettings`, drop `profile` from the build ctx → `session-host-profile.test.ts`
+  fails ("update_settings keeps a chosen one").
+- Remove the pod gate in `RemoteSession.setProfile` → `client/test/profiles.test.ts`
+  fails ("rejects locally and sends nothing").
+
+**Attacks tried:**
+1. Pod refusal: holds. The client gate is on `daemonWakes`, and `podSessionHost` passes
+   no `profiles`.
+2. `profileSource` (key answers) reaching a pod: it is only read by `profile-switch.ts`,
+   and the `...config` spreads stay in memory. Holds.
+3. One sync stretch: from `assertIdle` to `swapAgent` there is no await. `list(false)`
+   is awaited before the stretch starts. Holds.
+4. A settings sync reverting the profile: pinned (mutation above).
+5. Workflow driver reuse: **M1**.
+6. Privacy grep of the diff (IPs, user/host names, key paths): nothing found.
+
+**Executor:** followed the plan's seams, extracted the rebuild instead of copying it,
+and logged drift. The miss is a cross-module closure that the plan's precondition
+list did not name.
