@@ -98,16 +98,21 @@ function chunkOf(
 ): Omit<SensorBatch, "seq"> {
   const dim = input.dim ?? 1;
   const v = input.v.slice(startSample * dim, (startSample + samples) * dim);
+  // A later chunk's `t0` is its first sample's time, so its offsets must be
+  // rebased too — otherwise `sampleTimes` counts `dt[start]` twice.
+  const dtBase = input.dt?.[startSample] ?? 0;
   const t0 =
     input.dt !== undefined
-      ? input.t0 + (input.dt[startSample] ?? 0)
+      ? input.t0 + dtBase
       : input.t0 + Math.round((startSample * 1000) / (input.hz ?? 1));
   const chunk: Omit<SensorBatch, "seq"> = {
     sensor: input.sensor,
     channel: input.channel,
     t0,
     ...(input.hz !== undefined ? { hz: input.hz } : {}),
-    ...(input.dt !== undefined ? { dt: input.dt.slice(startSample, startSample + samples) } : {}),
+    ...(input.dt !== undefined
+      ? { dt: input.dt.slice(startSample, startSample + samples).map((d) => d - dtBase) }
+      : {}),
     ...(input.dim !== undefined ? { dim: input.dim } : {}),
     v,
   };
@@ -167,7 +172,9 @@ export function append(
   }
   nextSeq[key] = seq;
   const pendingGap = { ...state.pendingGap };
-  if (needsGap) delete pendingGap[key];
+  // Only a queued batch can CARRY the gap: an empty append queues nothing, so
+  // the marker must stay (F3 — the gap is never lost without a trace).
+  if (needsGap && added.length > 0) delete pendingGap[key];
   return {
     state: {
       nextSeq,

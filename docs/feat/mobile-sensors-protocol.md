@@ -267,6 +267,42 @@ sources for that shape (red on the old lines, green after). Re-ran the five
 affected files serially and in parallel: 95/101 pass, 0 fail; `biome check` on
 the five changed files: clean. No production code touched.
 
+### Fix round 1
+
+*— claude-sonnet-4-5, 2026-12-07*
+
+Review findings 1 and 2, both in `packages/core/src/sensors/outbox.ts`.
+
+1. **Split `dt` batch (MEDIUM, FIXED).** `chunkOf` rebased a later chunk's `t0`
+   to its first sample's time but kept the original offsets, so `sampleTimes`
+   added `dt[start]` twice. The slice is now rebased by the same base
+   (`dt.slice(start, start + samples).map((d) => d - dtBase)`; `dtBase =
+   input.dt?.[startSample] ?? 0`). Regression test: `nextPush > a split dt batch
+   keeps every sample's absolute time` — 12 290 samples, `dt[i] = 10·i`,
+   `t0 = 1 000 000`; red on the old code with the last samples at
+   `1245760, 1245770` instead of `1122880, 1122890`, green after (and every
+   chunk passes `validateBatch`).
+2. **Empty append cleared the gap (MEDIUM, FIXED, F3).** `append` deleted
+   `pendingGap[key]` whenever `needsGap` was set, even when `split` queued
+   nothing (`v: []`), losing the gap untraced. It now clears the marker only
+   when `added.length > 0`. Regression test: `expire > an empty append does not
+   clear the pending gap marker` — red on the old code (`gapBefore` undefined on
+   the next real batch), green after.
+
+**Mutations (each source change applied alone, test run, file restored from a
+scratch copy; `git status` shows only the intended edits):**
+- drop the `- dtBase` rebase → 12 pass, **1 fail** (`a split dt batch keeps
+  every sample's absolute time`).
+- `if (needsGap) delete pendingGap[key]` unconditionally → 12 pass, **1 fail**
+  (`an empty append does not clear the pending gap marker`).
+- Restored: `packages/core/test/sensors/` 36 pass / 0 fail; `biome check` on the
+  two changed files: clean.
+
+**Plan drift noted (no code change):** F-poison in the plan says "all values out
+of bounds → `ok:false`", but `validateBatch` returns `ok:true, dropped:n` (the
+batch is still stored with the count) — the code matches umbrella §2 "counted,
+never fixed"; the plan's wording is the stale side and no behaviour changed.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-07* (fresh context; the SAME model that wrote the plan, so shared blind spots on the plan can survive; a different model from the executor, deepseek)

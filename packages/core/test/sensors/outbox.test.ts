@@ -19,6 +19,8 @@ import {
   nextPush,
   outboxKey,
   resync,
+  sampleTimes,
+  validateBatch,
 } from "../../src/sensors/index.ts";
 
 const HOUR = 3_600_000;
@@ -133,6 +135,18 @@ describe("expire (F3 offline)", () => {
     expect(dropped).toEqual([{ key: outboxKey("polar:H10", "hr"), fromT: 1_000, toT: 1_000 }]);
   });
 
+  test("an empty append does not clear the pending gap marker", () => {
+    // Mutation: clear `pendingGap` even when `split` added nothing → the gap
+    // vanishes and the next real batch carries no `gapBefore` (F3).
+    let state = append(emptyOutbox(), input({ t0: 1_000 }), 0).state;
+    state = expire(state, 25 * HOUR).state;
+    expect(state.pendingGap[outboxKey("polar:H10", "hr")]).toBe(true);
+    const empty = append(state, input({ v: [] }), 25 * HOUR);
+    expect(empty.seqs).toEqual([]);
+    const next = append(empty.state, input({ t0: 2_000 }), 25 * HOUR);
+    expect(next.state.entries.at(-1)?.batch.gapBefore).toBe(true);
+  });
+
   test("nothing to drop → same entries, no span", () => {
     let state = emptyOutbox();
     state = append(state, input(), 0).state;
@@ -174,5 +188,23 @@ describe("nextPush", () => {
       1_000 + 2 * SENSOR_BATCH_MAX_VALUES * 1000,
     ]);
     expect(nextPush(state).batches.length).toBeGreaterThan(0);
+  });
+
+  test("a split dt batch keeps every sample's absolute time", () => {
+    // Mutation: rebase `t0` but keep the original offsets → a later chunk's
+    // first sample is `dt[start]` too late (the offset is counted twice).
+    const samples = SENSOR_BATCH_MAX_VALUES + 2;
+    const dt = Array.from({ length: samples }, (_, i) => 10 * i);
+    const v = Array.from({ length: samples }, () => 72);
+    const t0 = 1_000_000;
+    const { state, seqs } = append(
+      emptyOutbox(),
+      { sensor: "polar:H10", channel: "hr", t0, dt, v },
+      0,
+    );
+    expect(seqs.length).toBeGreaterThan(1);
+    for (const entry of state.entries) expect(validateBatch(entry.batch).ok).toBe(true);
+    const times = state.entries.flatMap((entry) => sampleTimes(entry.batch));
+    expect(times).toEqual(dt.map((d) => t0 + d));
   });
 });
