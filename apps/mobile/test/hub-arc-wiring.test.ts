@@ -1,9 +1,10 @@
 /**
  * docs/fix/mobile-hub-spinner-stall.md — the running-turn arc's loop belongs to the
- * arc view itself. A native loop started by the hub while the arc was not mounted
- * left a later-mounted arc still until the screen was reopened. This pins the
- * STRUCTURE (the loop lives in `HubArc`, mount-scoped); that the arc really turns
- * is the simulator flow's job (Bun cannot run React Native).
+ * arc view itself. This pins that STRUCTURE (the loop lives in `HubArc`,
+ * mount-scoped). It is NOT a fix: the suspected cause (a loop started while the
+ * arc was not mounted) did not reproduce on the simulator, and the reported stall
+ * stays open pending an on-device repro. That the arc really turns is the
+ * simulator flow 55's job (Bun cannot run React Native).
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
