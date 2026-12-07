@@ -292,3 +292,23 @@ message, so the classifying GET probe runs only when no status was given
 code: k8s exec (`exec-raw.ts`) treats any pre-open close as a refusal and
 re-asks over HTTP; the relay link reads only 1009, on an already-open socket
 (not re-measured on 1.4.5).
+
+## Bun / win32 — `closeOnBackpressureLimit` is ignored (frames dropped, socket kept)
+
+Bun 1.4.5, `Bun.serve` websocket with `backpressureLimit: 256 KiB`,
+`closeOnBackpressureLimit: true`, 20 KB text frames sent one per tick to a
+PAUSED raw `node:net` client (no tentacle code, 3300 frames):
+
+| | first `-1` | first `0` (drop) | max buffered | closed? | client read |
+|---|---|---|---|---|---|
+| macOS | chunk 40 | chunk 54 | 273 096 | yes, code 1006 at chunk 55 | 80 182 |
+| win32 | chunk 11 | chunk 25 | 280 056 | never (3275 frames dropped) | 20 170 |
+
+On win32 Bun reports backpressure (`-1`, then `0`) and caps its own queue
+(memory is bounded), but never closes the socket: every frame past the limit is
+dropped silently while the client stays attached (a gap; on the device route a
+dropped Noise frame breaks the channel). `ws.close(1013)` / `ws.terminate()` on
+the first `send() === 0` converge on both platforms (handler fires within 5 ms).
+
+Our workaround: `WsEnd` (`packages/daemon/src/ws-server.ts`) closes with 1013 on
+the first `send() === 0` and sends nothing after it.

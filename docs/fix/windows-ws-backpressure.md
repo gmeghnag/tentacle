@@ -252,7 +252,29 @@ The red evidence is required before any `src` edit (AGENTS §9):
 
 ## Execution
 
-*— (executor), (date)*
+*— claude-sonnet-5-5, 2026-12-07*
+
+- **Load-bearing check re-run (macOS, `bp2.ts 3300 close`):** holds. First `send() === 0` at chunk 54,
+  `close(1013)` converged (`closed.code 1013, ms 0`).
+- **Red** (`ws-server.test.ts`, new `describe` «WsEnd closes a socket whose frame Bun dropped»; with
+  only the `BACKPRESSURE_CLOSE_CODE` constant added, so the red is on the property, not on an import
+  error): 3 fail — frame suppression, `close` called with `(1013, "backpressure")`, deferral.
+  The `-1` and «already closed» tests are green on both (they pin what must not change).
+- **Green:** `ws-server.ts` — `WsEnd.dropped`, private `sent()`, widened `close(code?, reason?)`,
+  exported `BACKPRESSURE_CLOSE_CODE = 1013`, two comments updated. `bun test
+  packages/daemon/test/ws-server.test.ts`: 18 pass / 1 skip (opt-in) / 0 fail. The existing fake
+  at «sendBytes runs the one sender check» now returns `data.length`.
+- **Mutations:** (M1) `result !== 0` → `result < 0`: 3 fail (the new «dropped frame» and «sendBytes»
+  tests, plus the existing frozen-socket integration test). (M2) drop the `!this.dropped` guard in
+  `send`/`sendBytes`: 2 fail (frame-after-gap assertions). Both reverted; 18 pass again.
+- `docs/library-bugs.md` entry and `changelog.d/windows-ws-backpressure.fixed.md` written.
+  Biome clean on the two touched files; no tsc error in `ws-server*` (per-package tsc has unrelated
+  `BufferSource` noise).
+- **NOT DONE — Windows test PC before/after of `ws-server.test.ts:137`:** `git bundle create` was
+  refused ("requires approval") in this session, and the branch has no commit (I may not commit), so no
+  clone could be built there. Needs the orchestrator/owner: sync the working tree to the PC's
+  `tentacle-wsbp` clone and run the file through a scheduled task (RED on the parent commit,
+  GREEN with this diff).
 
 ## Review
 
