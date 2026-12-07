@@ -14,6 +14,7 @@ export * from "./anthropic-provider.ts";
 export * from "./images.ts";
 export * from "./local-gate.ts";
 export * from "./list-models.ts";
+export * from "./server-facts.ts";
 export * from "./retry.ts";
 export * from "./connect-timeout.ts";
 export * from "./select-provider.ts";

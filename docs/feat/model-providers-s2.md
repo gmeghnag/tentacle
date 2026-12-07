@@ -387,7 +387,76 @@ Red first for every new behaviour (§9); mutation check named per test.
 
 ## Execution
 
-*Not started for this plan revision (2026-12-07, on `main` with S3b merged).*
+*— claude-opus-5-5, 2026-12-07* (continues a DeepSeek run stopped by the watchdog; its slices 1–4 kept after review)
+
+**Load-bearing check (re-run): HOLDS.** `SessionHost.setModel` is still a plain
+synchronous method (idle check → `discovery.has` → `select`, no `await`);
+`connection.ts` `Method.SetModel` calls it with no await. A test pins it
+(`session-host-models.test.ts` "setModel is never an async function").
+
+**Repro** (Context) matched before the work: `groups kept: false`,
+`set_model {provider,id}: Expected string, received object`.
+
+Slices, in order:
+
+1. **Protocol — DONE** (DeepSeek, kept): `wait`, `groups` (+ `hint`, an addition to
+   D2 for the old-shape line), `activeTarget`, `ModelSelectionSchema`; `protocol.json`
+   regenerated; `json-schema.ts` allows the one scalar union.
+2. **Providers — DONE** (DeepSeek, kept): `server-facts.ts`, facts in `listModels`,
+   `/api/show` ≤ 20 ids, 4 at a time. The fixtures under `providers/test/fixtures/`
+   were NOT verified by me as recorded from real servers (unverified: diff them
+   against a live Ollama/llama.cpp answer).
+3. **Config — DONE**: `providerKeys`, `LoweredProvider.limits`, catalogue
+   `providers`. **Fix (mine):** an old-shape file lowers to `providers: {}`, not
+   absent, so `modelCatalogue` emitted an empty provider list and the old-shape
+   `models` group (S2-OD4) never appeared — `models.ts` now treats `{}` as absent.
+4. **Daemon — DONE** (DeepSeek, kept): async `models(hosted, wait)`, object pick
+   checked by `discovery.has` inside the sync `setModel`; pure `model-groups.ts`.
+   `index.ts` now exports `modelGroups`/`DiscoveryRow`.
+5. **Client — DONE**: `models(id, {wait})` (sends `wait` only when asked),
+   `setModel(ModelPick)`; an older daemon's schema `InvalidParams` on an object pick →
+   "this computer's tentacle predates picking a server model — update it" (this
+   daemon's own refusal names `/model` and keeps its words). New pure
+   `model-catalogue.ts` (+ `displayLine`, shared by TUI/phone).
+6. **CLI — DONE**: `model-discovery.ts` (`createModelDiscovery`, `modelDiscoveryFor`),
+   `ModelProviders.forDiscovered`, `ModelSwitch.select({provider,id})` +
+   `currentTarget`; worker and `serve` pass `discovery`; notice ends `— /model to change`.
+   **Drift:** the plan's `discovery.target(provider,id)` became `fact(provider,id)`
+   read by the switch (the provider is built by `forDiscovered`, as D3 says). One
+   discovery per load is keyed by the `providers` object, because `serve` builds
+   each agent from `{ ...config, cwd }` (a WeakMap on the config would miss).
+7. **TUI — DONE**: `model-picker.ts` (pure), `panels/model.ts`, registry line,
+   `ModelPanel`, effects `setModelPanel`/`setModel`, App host wiring (2 entries),
+   `commands/model.ts` (picker, S2-OD9, exported `switchModel`); `modelListLines`
+   removed, its cases replaced by `model-picker.test.ts`. **Drift:** `usePanels`
+   `openPanel` merges a model panel's second load (`withLoaded`) so the cursor
+   and filter typed while servers answer are kept.
+8. **Phone — NOT STARTED** (context budget). Remaining exactly as D6/Files 8:
+   `apps/mobile/src/model-picker.ts`, `session-commands.ts` row «Model»,
+   controller methods, `screens/ModelSheet.tsx`, `CommandsSheet`/`SheetsPane`
+   wiring, e2e flow `<next>-model-picker.yaml`. Build on
+   `@tentacle/client` `model-catalogue.ts` (already shared).
+9. **Changelog — DONE**: `changelog.d/model-providers-s2.added.md`.
+
+**Mutations** (each applied, run, reverted; all RED):
+
+| Mutation | Test | Result |
+| --- | --- | --- |
+| skip `discovery.has` in `setModel` | daemon `session-host-models.test.ts` | 2 fail (unlisted pair, unknown provider) |
+| main/first key sent to every provider (discovery + `forDiscovered`) | `cli/test/model-discovery.test.ts` | 3 fail |
+| catalogue from the base file (`applyProfile(…, undefined)`) | `cli/test/models-profile-picker.test.ts` | 2 fail |
+| old-shape `providers: {}` treated as present | same | 1 fail |
+| no old-daemon pick mapping | `client/test/set-model.test.ts` | 1 fail |
+| ambiguity check removed (`rest.length > 99`) | `client/test/model-catalogue.test.ts` | 1 fail |
+| Tab not consumed by the panel | `tui/test/model-picker.test.ts` | 1 fail (the ink frame test could NOT see it: Tab into the composer shows nothing, so the pin is the pure panel test) |
+
+**Tests run (touched files only):** protocol/providers/config/daemon new tests 77
+pass; client 26; cli `model-discovery`, `models-profile-picker`, `model-switch*`,
+`models-*`, `serve-model-notice`, `no-model-notice` pass; tui `model-picker`,
+`app-model-switch`, `app-commands`, `app-frames`, `panels-registry`, `keys-layers`,
+`commands*` 151 pass (after updating the palette snapshot and the registry's kind
+list). `biome check --write` on the touched paths: clean. Typecheck NOT run here
+(owner budget: the gate script runs it).
 
 ## Review
 

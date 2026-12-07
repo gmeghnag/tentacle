@@ -60,7 +60,7 @@ export function providerChoseNotice(
   ) {
     return undefined;
   }
-  return `○ ${name} has ${count} models · using ${model}`;
+  return `○ ${name} has ${count} models · using ${model} — /model to change`;
 }
 
 export function configNotices(

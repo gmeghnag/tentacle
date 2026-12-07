@@ -2140,11 +2140,19 @@ export type UpdateSettingsResult = z.infer<typeof UpdateSettingsResultSchema>;
 // older daemon answers `MethodNotFound`. Names, model ids and windows only —
 // never a URL or a key. The selection is the live session's (not persisted).
 // Refused while a turn (`TurnInProgress`) or a compaction runs; idempotent by
-// value. Additive.
+// value. Additive: `wait`, `groups` and `activeTarget` are optional, and a
+// discovered pick is refused by an older daemon and checked against the
+// daemon's own last answer by this one.
 
 export const ModelsParamsSchema = z.object({
   /** Absent: the daemon's catalogue alone (`active` null). */
   sessionId: SessionIdSchema.optional(),
+  /**
+   * Await discovery (`docs/feat/model-providers-s2.md` S2-OD2). Absent: answer at
+   * once from the daemon's cache (a provider with no fresh answer is `asking`)
+   * and start discovery; `true`: await it, bounded. An older daemon strips it.
+   */
+  wait: z.boolean().optional(),
 });
 export type ModelsParams = z.infer<typeof ModelsParamsSchema>;
 
@@ -2162,15 +2170,64 @@ export const ModelsResultSchema = z.object({
       contextWindow: z.number().int().nonnegative(),
     }),
   ),
-  /** The session's selected entry; null = the start model. */
+  /** The session's selected entry (or a discovered id); null = the start model. */
   active: z.string().nullable(),
+  /**
+   * The models each provider offers, discovered from its server
+   * (`docs/feat/model-providers-s2.md` D2). Absent from an older daemon: the
+   * client falls back to `start` + `entries` (one `models` group).
+   */
+  groups: z
+    .array(
+      z.object({
+        provider: z.string(),
+        /** The server is on this machine or its private network (never a host/URL). */
+        local: z.boolean(),
+        state: z.enum(["ok", "asking", "no-key", "unreachable"]),
+        /** The `${VAR}` NAME only, when the key came from the environment. */
+        keyVariable: z.string().optional(),
+        /**
+         * One muted line under the group head, never a model or a host (an
+         * old-shape config: `tentacle config migrate`).
+         */
+        hint: z.string().max(200).optional(),
+        models: z.array(
+          z.object({
+            /** The config alias this row is, when it is one. */
+            alias: z.string().optional(),
+            id: z.string(),
+            description: z.string().optional(),
+            images: z.boolean().optional(),
+            contextWindow: z.number().int().nonnegative().optional(),
+          }),
+        ),
+      }),
+    )
+    .optional(),
+  /** The discovered pick in use (`{provider, id}`); absent for an alias or the start. */
+  activeTarget: z.object({ provider: z.string(), id: z.string() }).optional(),
 });
 export type ModelsResult = z.infer<typeof ModelsResultSchema>;
 
+/**
+ * What `session/set_model`'s `name` accepts (`docs/feat/model-providers-s2.md`
+ * S2-OD3): an entry name, or a `{provider, id}` pair the daemon itself listed.
+ * A separate optional field was rejected — an older daemon would strip it and
+ * silently switch to the start model instead of refusing it.
+ */
+export const ModelSelectionSchema = z.union([
+  z.string().min(1).max(64),
+  z.object({ provider: z.string().min(1).max(64), id: z.string().min(1).max(256) }),
+]);
+
 export const SetModelParamsSchema = z.object({
   sessionId: SessionIdSchema,
-  /** A `models` entry name; null = the run's start model. */
-  name: z.string().min(1).max(64).nullable(),
+  /**
+   * A `models` entry name, null = the run's start model, or a discovered
+   * `{provider, id}` pair (`docs/feat/model-providers-s2.md` S2-OD3). An older
+   * daemon refuses the object with `InvalidParams` (the client says "update it").
+   */
+  name: ModelSelectionSchema.nullable(),
 });
 export type SetModelParams = z.infer<typeof SetModelParamsSchema>;
 
@@ -2179,6 +2236,8 @@ export const SetModelResultSchema = z.object({
   /** The model id the next request goes to, and its window. */
   model: z.string(),
   contextWindow: z.number().int().nonnegative(),
+  /** The discovered pick in use, when the switch was one. */
+  activeTarget: z.object({ provider: z.string(), id: z.string() }).optional(),
 });
 export type SetModelResult = z.infer<typeof SetModelResultSchema>;
 

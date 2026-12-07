@@ -107,6 +107,11 @@ export const UNTAGGED_ALLOWED: readonly string[] = [
   // The only shape that codegen decodes without throwing AND a strict validator
   // accepts for every valid frame (docs/feat/session-wire-classes.md).
   "#/$defs/SessionUpdateOrUnknown",
+  // `session/set_model`'s `name` (docs/feat/model-providers-s2.md S2-OD3): an
+  // entry name OR `{provider, id}`, told apart by the JSON type of one value.
+  // A scalar branch, so it decodes as "a string, else an object" — never a
+  // collapsed struct; a separate field was rejected (an older daemon strips it).
+  "#/$defs/ModelSelection",
 ];
 
 /** Members any other plain `z.union` may have (e.g. `RequestIdSchema`: string | int). */

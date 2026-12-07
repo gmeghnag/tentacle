@@ -40,6 +40,14 @@ import {
   userParts,
 } from "./images.ts";
 import { toDraft2020 } from "./json-schema-2020.ts";
+import {
+  asRecord,
+  positiveInt,
+  propsFacts,
+  psRow,
+  psRows,
+  windowFromModelsRow,
+} from "./server-facts.ts";
 import { parseSSE } from "./sse.ts";
 import { ToolCallAssembler, type WireToolCallDelta } from "./tool-call-stream.ts";
 
@@ -60,10 +68,6 @@ interface ServerWindowProbe {
 }
 
 const PROBE_MISS: ServerWindowProbe = { window: undefined, retry: false };
-
-function positiveInt(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : undefined;
-}
 
 export interface OpenAIProviderConfig {
   /** Base URL including the API version, e.g. `http://host:8080/v1`. */
@@ -317,13 +321,7 @@ export class OpenAIProvider implements ModelProvider {
       }
     };
     const root = this.config.baseURL.replace(/\/v1\/?$/, "");
-    const props = await get(`${root}/props`);
-    const settings = props?.default_generation_settings;
-    const nested =
-      typeof settings === "object" && settings !== null
-        ? positiveInt((settings as Record<string, unknown>).n_ctx)
-        : undefined;
-    const fromProps = nested ?? positiveInt(props?.n_ctx);
+    const fromProps = propsFacts(await get(`${root}/props`)).window;
     if (fromProps !== undefined) {
       return { window: fromProps, retry: false };
     }
@@ -331,48 +329,32 @@ export class OpenAIProvider implements ModelProvider {
     const data = models?.data;
     if (Array.isArray(data)) {
       for (const entry of data) {
-        if (typeof entry === "object" && entry !== null) {
-          const row = entry as Record<string, unknown>;
-          if (row.id === this.config.model) {
-            // vLLM/llama.cpp `max_model_len` first, else Strata's `meta.n_ctx`
-            // (its own bench reads it so); `meta.n_ctx_train` is the TRAINED
-            // size, never the window (OD5).
-            const meta = row.meta;
-            const nCtx =
-              typeof meta === "object" && meta !== null
-                ? positiveInt((meta as Record<string, unknown>).n_ctx)
-                : undefined;
-            const window = positiveInt(row.max_model_len) ?? nCtx;
-            if (window !== undefined) {
-              return { window, retry: false };
-            }
+        if (asRecord(entry)?.id === this.config.model) {
+          // vLLM/llama.cpp `max_model_len` first, else Strata's `meta.n_ctx`
+          // (its own bench reads it so); `meta.n_ctx_train` is the TRAINED
+          // size, never the window (OD5). One parser, shared with the picker.
+          const window = windowFromModelsRow(entry);
+          if (window !== undefined) {
+            return { window, retry: false };
           }
         }
       }
     }
     // Ollama: the runtime window lives in `/api/ps`, and only while the model
     // is loaded. A miss with a `models` array is RETRYABLE — a request loads it.
-    const ps = await get(`${root}/api/ps`);
-    const loaded = ps?.models;
-    if (!Array.isArray(loaded)) {
+    const loaded = psRows(await get(`${root}/api/ps`));
+    if (loaded === undefined) {
       return PROBE_MISS;
     }
     const names = new Set([this.config.model]);
     if (!this.config.model.includes(":")) {
       names.add(`${this.config.model}:latest`);
     }
-    for (const entry of loaded) {
-      if (typeof entry !== "object" || entry === null) {
-        continue;
-      }
-      const row = entry as Record<string, unknown>;
-      const name = typeof row.name === "string" ? row.name : row.model;
-      if (typeof name === "string" && names.has(name)) {
-        const window = positiveInt(row.context_length);
-        return { window, retry: false };
-      }
+    const row = psRow(loaded, names);
+    if (row === undefined) {
+      return { window: undefined, retry: true };
     }
-    return { window: undefined, retry: true };
+    return { window: positiveInt(row.context_length), retry: false };
   }
 
   /**

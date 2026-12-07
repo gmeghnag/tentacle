@@ -1,0 +1,18 @@
+{
+  "default_generation_settings": {
+    "id": 0,
+    "n_ctx": 4096,
+    "n_predict": -1,
+    "seed": 4294967295,
+    "temperature": 0.8,
+    "top_k": 40,
+    "top_p": 0.95,
+    "prompt_tokens": 0,
+    "n_decoded": 0
+  },
+  "total_slots": 1,
+  "model_path": "/models/qwen2.5-vl-7b-instruct-q4_k_m.gguf",
+  "modalities": { "vision": true, "audio": false },
+  "n_ctx": 4096,
+  "chat_template": "{% for message in messages %}{{ message['content'] }}{% endfor %}"
+}

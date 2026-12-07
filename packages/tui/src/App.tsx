@@ -70,6 +70,7 @@ import { idleChord } from "./chord.ts";
 import { copyToClipboard, readClipboard } from "./clipboard.ts";
 import { type QuitConfirmFacts, oneLine, paletteStep } from "./commands.ts";
 import { dispatchCommand } from "./commands/dispatch.ts";
+import { switchModel } from "./commands/model.ts";
 import { useDockClock, useLineEditor, useLinkIndicator, usePaintScheduler } from "./hooks.ts";
 import type { HopNamespace, HopSpec } from "./hop-command.ts";
 import { hopShownCwd, hopStatusRow } from "./hop-status.ts";
@@ -88,6 +89,7 @@ import { pickPalette } from "./mascot.ts";
 import { type SwitchedModel, screenContextTokens, viewModel } from "./model-switch.ts";
 import type { PairState, PairWindowView } from "./pair-view.ts";
 import { type OpenPanel, panelClick, panelNoSwitchNotice, panelSwitchOp } from "./panel.ts";
+import { withModelState } from "./panels/model.ts";
 import { pasteTarget, sanitizePasted } from "./paste.ts";
 import { insertReply, orphanNotice } from "./permission-reply.ts";
 import {
@@ -2620,6 +2622,21 @@ export function App({
     copyPreviewLink,
     stopPreview,
     switchTo,
+    // `/model` picker (docs/feat/model-providers-s2.md D5): its own state, and
+    // Enter's switch — the same path as `/model <name>`; the panel closes on landing.
+    setModelPanel: (state) => setPanel((open) => withModelState(open, state)),
+    setModel: (pick) =>
+      switchModel(
+        {
+          pushNotice,
+          sessionRef,
+          shownModel,
+          modelSwitched: setSwitched,
+          contextTokens,
+        },
+        pick,
+        closePanel,
+      ),
     sessionsDelete,
     // A wake's delete is the DOCK's when it comes from the dropdown, and the
     // PANEL's when it comes from `/schedule` (the generation gate: a reply that

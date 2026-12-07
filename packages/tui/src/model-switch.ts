@@ -3,13 +3,13 @@
  * notices, and the label/window the screen shows after a switch. Pure.
  */
 import { type Notice, info, warning } from "@tentacle/core";
-import type { ModelsResult, SetModelResult } from "@tentacle/protocol";
+import type { SetModelResult } from "@tentacle/protocol";
 import { oneLine } from "./commands.ts";
 import { formatTokens } from "./format.ts";
 import { type ContextOpen, contextShown, statusTokens } from "./status-view.ts";
 
 export const MODEL_USAGE = info(
-  "Usage: /model lists the models · /model <name> switches · /model default returns to the start model",
+  "Usage: /model opens the picker · /model <name|id> switches · /model default returns to the start model",
   "an entry named default is not selectable",
 );
 
@@ -48,22 +48,6 @@ export function parseModelArg(
     return { usage: MODEL_USAGE };
   }
   return { name: first === DEFAULT_NAME ? null : first };
-}
-
-/** The list, one row each; the active one is marked in TEXT, never by colour alone. */
-export function modelListLines(result: ModelsResult): string[] {
-  const row = (name: string, model: string, window: number, active: boolean): string =>
-    `- \`${oneLine(name)}\` — ${oneLine(model)} (${formatTokens(window)})${active ? " ← active" : ""}`;
-  const entries = result.entries.filter((entry) => entry.name !== DEFAULT_NAME);
-  return [
-    "**Models** — `/model <name>` switches this session",
-    "",
-    row(DEFAULT_NAME, result.start.model, result.start.contextWindow, result.active === null),
-    ...entries.map((e) => row(e.name, e.model, e.contextWindow, e.name === result.active)),
-    ...(entries.length === 0
-      ? ["", "_No other models: add `models.<name>` entries to config.jsonc._"]
-      : []),
-  ];
 }
 
 /**
