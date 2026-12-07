@@ -1093,3 +1093,21 @@ I did not run the five `test:android` runs or `bun run check`, because the rule 
 Privacy scan of `git diff main...HEAD` for addresses, users, hosts and key paths: clean.
 
 *— claude-opus-5-5, 2026-12-07*
+
+### Orchestrator decision — stale reads: a true append (2026-12-07 01:35)
+
+*— orchestrator (claude-opus-5-5), owner-delegated detail*
+
+**APPROVED: remove the read-before-write.** The measurement shows reads that are stale or empty right after a
+write (7 of ~40), never a throw — so the fix is the TRUE append, not a guard on a throwing read:
+- `append` writes with the file system's own append mode (the option `app-log-fs-expo.ts:41-46` names);
+  confirm it exists and appends atomically on BOTH iOS and Android (cite the expo-file-system API you use);
+- rotation decided from a size kept in memory, seeded once from `File.size` (or the stat call) at open and
+  advanced by each written byte length — never from a read of the content;
+- reading the log (for the viewer, share, tests) stays a read, but nothing ever writes back what it read;
+- red first: a fake whose `readLive` returns STALE content once — the old code loses lines, the new code
+  cannot (it never reads to write); keep the serialized-chain tests green;
+- then `bun run test:android` 5 times, each as one command, all `G0-AND PASS`; the iOS shell flow once
+  (`scripts/e2e-gate.sh <sim> --only 01-shell`); `bun run check` on a quiet machine (watch
+  `packages/transport/test/noise-channel.test.ts`).
+If expo-file-system has no reliable append on one platform, STOP and report which, with the API evidence.
