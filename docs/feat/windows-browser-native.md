@@ -186,3 +186,10 @@ Mutation: `registryCurrent` missing key → true makes 2 tests fail; reverted, t
 Attacks tried: path containing `%` or `"` (refused before any write, holds); partial reg failure (converges); remove with absent key (nothing listed, holds); localized `(Default)` label (parser takes the `REG_SZ` tail, holds); non-ASCII path (finding 2).
 
 *— claude-opus-5-5, 2026-12-07*
+
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-12-07*
+
+- **Review #2 (MEDIUM, non-ASCII path) FIXED.** `reg.exe` piped output is OEM codepage. `systemRegistry` now decodes `latin1` (lossless, 1 char per byte); new pure `regValueMatches` (`browser-install-win.ts`) compares exact for ASCII (case-insensitive) and collapses each run of non-ASCII or `?` to one `?` on both sides; `registryCurrent` uses it. Test `regValueMatches` in `browser-install-win.test.ts`: RED on the assertion with an exact-compare stub (7 pass / 1 fail), green after. Mutation (compare exact `||` empty skeleton) → 1 fail, reverted (8 pass). 52 pass / 0 fail across the 4 browser-install files; biome clean on the 3 touched files.
+- **Review #1 (HIGH, native proof) NOT FIXED — blocked.** `git bundle create` (into the task scratch dir) is again refused for approval in this session, so no clone reached the Windows test PC. Needs a session allowed to bundle, or the owner to run Native proof steps 1–4. The fix above is uncommitted, so the bundle must be made after the commit.

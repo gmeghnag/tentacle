@@ -25,6 +25,7 @@ import {
   regAddArgs,
   regDeleteArgs,
   regQueryArgs,
+  regValueMatches,
   registryKey,
   winLocalAppData,
 } from "./browser-install-win.ts";
@@ -74,7 +75,9 @@ function systemRegistry(env: Readonly<Record<string, string | undefined>>): Regi
     run(args) {
       try {
         const stdout = execFileSync(file, [...args], {
-          encoding: "utf8",
+          // OEM codepage, not utf8: latin1 keeps one char per byte (lossless);
+          // `regValueMatches` compares codepage-insensitively.
+          encoding: "latin1",
           stdio: ["ignore", "pipe", "pipe"],
           windowsHide: true,
         });
@@ -409,7 +412,8 @@ function registryCurrent(
   if (t.registryKey === undefined) return true;
   const r = registryOf(env).run(regQueryArgs(t.registryKey));
   if (r.code !== 0) return false;
-  return parseRegQueryDefault(r.stdout)?.toLowerCase() === t.manifest.toLowerCase();
+  const got = parseRegQueryDefault(r.stdout);
+  return got !== null && regValueMatches(got, t.manifest);
 }
 
 /** Every embedded extension file is on disk, byte-equal (an upgrade makes it differ). */

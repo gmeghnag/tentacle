@@ -43,6 +43,17 @@ export function parseRegQueryDefault(stdout: string): string | null {
   return null;
 }
 
+/**
+ * Does the value `reg query` printed name `want`? Piped `reg.exe` output is in
+ * the OEM codepage, so a non-ASCII character comes back as 1+ other characters
+ * (or `?`). Each run of non-ASCII / `?` collapses to one `?` on both sides; ASCII
+ * stays exact (case-insensitive: Windows paths).
+ */
+export function regValueMatches(got: string, want: string): boolean {
+  const skeleton = (s: string): string => s.toLowerCase().replace(/[\u0080-￿]+|\?+/g, "?");
+  return skeleton(got) === skeleton(want);
+}
+
 /** A value that cannot sit inside a quoted cmd.exe word without changing meaning. */
 function checkCmdSafe(s: string): string {
   if (/["%\r\n]/.test(s)) {

@@ -6,6 +6,7 @@ import {
   regAddArgs,
   regDeleteArgs,
   regQueryArgs,
+  regValueMatches,
   registryKey,
   winLocalAppData,
 } from "../src/browser-install-win.ts";
@@ -73,5 +74,19 @@ describe("browser-install-win (pure)", () => {
     for (const v of ["rel/local", "", undefined]) {
       expect(winLocalAppData("/h", { LOCALAPPDATA: v })).toMatch(/h.AppData.Local$/);
     }
+  });
+});
+
+describe("regValueMatches (reg.exe prints the OEM codepage)", () => {
+  test("exact ASCII, case-insensitive", () => {
+    expect(regValueMatches("C:\\A\\m.json", "c:\\a\\M.json")).toBe(true);
+    expect(regValueMatches("C:\\A\\m.json", "C:\\B\\m.json")).toBe(false);
+  });
+  test("a non-ASCII path mangled by the codepage still matches; a different path does not", () => {
+    const want = "C:\\Users\\Müller\\tentacle\\m.json";
+    expect(regValueMatches("C:\\Users\\M\u00fcller\\tentacle\\m.json", want)).toBe(true);
+    expect(regValueMatches("C:\\Users\\M\ufffd\ufffdller\\tentacle\\m.json", want)).toBe(true);
+    expect(regValueMatches("C:\\Users\\M?ller\\tentacle\\m.json", want)).toBe(true);
+    expect(regValueMatches("C:\\Users\\M\u00c3\u00bcller\\other\\m.json", want)).toBe(false);
   });
 });
