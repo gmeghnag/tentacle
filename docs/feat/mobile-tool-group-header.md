@@ -333,3 +333,15 @@ was covered by unit tests + the simulator gate.
 ## Review
 
 *— (reviewer)*
+
+**Verdict: APPROVE-WITH-NITS**
+
+- Gate parts re-run: `bun test apps/mobile` 6668 pass / 0 fail; `bun run lint` clean; `bun run typecheck` clean.
+- Mutation: error back in `solo` → `tool-steps.test.ts` 4 fail (80 pass); reverted, tree clean.
+- Privacy grep over the diff: no owner IP, user name, host or key path.
+- Attacks tried: memoised cell after a switch flip (`showCommands` is in `sameCellData` and the `cellEnv` deps: holds); absent prop reads ON (`=== false`: holds); stored bytes inverted once (store tests: holds).
+- Nit (low): Settings footnote and row subtitle carry the same sentence (`SettingsScreen.tsx` Shell commands section).
+- Not re-run: the simulator gate (Execution reports 7/7 green, red on 53 with D1/D2 mutated); visual dot/spacing unverified by the executor.
+- Same model family as the executor (claude-sonnet-5-5 → claude-opus-5-5, fresh context).
+
+*— claude-opus-5-5, 2026-12-07*
