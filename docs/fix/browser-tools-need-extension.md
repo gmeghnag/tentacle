@@ -457,3 +457,14 @@ Still leaking (pre-existing, not in this failure set, left alone):
 **Mutations caught (reverted, tree clean):** `browserAvailable` projected from the port alone → 2 fails in `daemon/test/browser-unavailable.test.ts`.
 
 **Holds:** the pod host (`serve.ts:1709`) gets no list or port; the client and `local-runtime.ts:998` pass `unavailable` through untouched; the no-session `/tools` and the per-session `tools()` share `unavailableGroupsFor`; the capability op guard and projection follow the registry; no new privacy leak (the only path is the fixture `/Users/someone/…`).
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-07* (fix diff `e5442011..HEAD`)
+
+**Verdict: PASS.** Both findings are fixed. No regression found.
+
+- **M1 fixed.** `desktopUnavailable` now takes `platform` (`desktop-link.ts:79-88`). Outside darwin/win32 it reports `not supported on this system yet`. Mutation (guard disabled) → `an OS with no helper: not supported…` fails. Reverted.
+- **M2 fixed.** The new App-level test in `tui/test/tools-panel-app.test.tsx` drives `/tools` with `unavailable`. Mutation (dropped `result.unavailable` in `commands/tools.ts:21`) → that test fails. Reverted.
+- **Regression checked.** `browserRegistered` is now read in `attachBrowser` and gated on the port in `swapAgent`. `attachBrowser` is the only place a port is set (`session-host.ts:2119`). Mutation (`attachBrowser` sets `false`) → 11 fails across `browser-unavailable` and `browser-switches`. Reverted. The `config-main.test.ts` env restore is correct (it deletes the variable instead of storing the string "undefined").
+- **Gate.** Touched files: 159 pass / 0 fail (10 files). `bun run lint` clean. `bun run typecheck` clean. Tree clean after every mutation. Full suite and mobile e2e not run.
