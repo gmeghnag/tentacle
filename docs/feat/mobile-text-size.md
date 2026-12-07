@@ -162,6 +162,17 @@ under `.tentacle/mockups/text-size/qa/` and listed here with one line each.
 - **Not done:** the e2e gate and the simulator QA (screenshots, xSmall and 1.4 cap, headings vs the 17 pt body). `scripts/e2e-gate.sh` fails in this worktree with `Cannot find module '@tentacle/client'` from `apps/mobile/e2e/run.ts`, because there is no `bun install` here. I did not install (disk, one iOS build at a time). Needs the orchestrator or owner. The whole-repo typecheck, lint and suite are also left to the orchestrator's gate.
 - **Drift:** none.
 
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-12-07*
+
+- **Finding 1 (08b/08c e2e red): pre-existing, not a regression.** Baseline = the four changed sources (`theme.ts`, `step-rail.ts`, `Markdown.tsx`, `TranscriptRow.tsx`) put back to `e09156a2^` in this worktree, the same gate command, then restored to HEAD (`git status` empty).
+  - Baseline `--only 08b-permission-deny`: `GATE FAIL — 0 passed, 1 failed`, `Element not found: Id matching regex: group-group:.*`.
+  - Baseline `--only 08c-permission-reply`: `GATE FAIL — 0 passed, 1 failed`, same error.
+  - Same flows, same error as on the branch, so the typography change does not cause it. The flows expect a collapsed `group-group:*` row for a lone call; the app shows an open step row. Needs its own fix task for the two flows; not done here (outside the approved Implementation).
+- **Finding 2 (LOW, heading depth 4 = 17 pt = body):** no code change, per plan decision 3. For the owner to decide.
+- No production code changed in this round.
+
 ## Review
 
 *— (reviewer)*
