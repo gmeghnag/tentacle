@@ -1902,6 +1902,16 @@ const FILE_KEYS: Readonly<Record<string, KeyDoc>> = {
       '`"hint"` (default) trusts the server\'s own `readOnlyHint`; `"none"` treats every tool of this server as a write; or give an array of the server\'s bare tool names that are reads, e.g. `["read_file", "list_dir"]`.',
     example: '"none"',
   },
+  "mcpServers.*.startupTimeoutMs": {
+    summary: "Time budget in ms for each startup step of this server (default 10000).",
+    kind: "leaf",
+    type: "integer",
+    scope: "both",
+    carried: "no",
+    details:
+      "Applies to each startup step (`initialize`, then `tools/list`), not to the total. Raise it for a slow server, e.g. an `npx`-installed one on a cold cache. Other servers connect in parallel and are not delayed.",
+    example: "30000",
+  },
   "mcpServers.*.url": {
     summary: "The server's MCP endpoint (an http server).",
     kind: "leaf",

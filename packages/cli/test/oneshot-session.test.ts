@@ -356,7 +356,14 @@ describe("a one-shot run is a saved session", () => {
     await writeFile(
       join(dir, "config", "config.jsonc"),
       JSON.stringify({
-        mcpServers: { echo: { type: "stdio", command: process.execPath, args: [server] } },
+        mcpServers: {
+          echo: {
+            type: "stdio",
+            command: process.execPath,
+            args: [server],
+            startupTimeoutMs: 30_000,
+          },
+        },
       }),
     );
     const config = await loadConfig();

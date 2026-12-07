@@ -53,6 +53,7 @@ card cannot disagree; the long notes a row cannot hold are on the card.
 | `mcpServers.*.env.*` | — | — | One variable of the server's environment. |
 | `mcpServers.*.headers.*` | — | — | One header sent with the server's requests. |
 | `mcpServers.*.readOnlyTools` | — | — | Which of its tools count as reads: `hint` (default: those it marks `readOnlyHint`), `none`, or a list. |
+| `mcpServers.*.startupTimeoutMs` | — | — | Time budget in ms for each startup step of this server (default 10000). |
 | `mcpServers.*.type` | — | — | How the server is reached: `stdio` (spawned) or `http` (Streamable HTTP). |
 | `mcpServers.*.url` | — | — | The server's MCP endpoint (an http server). |
 | `model` | — | — | The run's model: an alias (`"sonnet"`) or the old settings object. |
