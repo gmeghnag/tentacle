@@ -39,6 +39,7 @@ import {
   toolResultText,
   userParts,
 } from "./images.ts";
+import { toDraft2020 } from "./json-schema-2020.ts";
 import { parseSSE } from "./sse.ts";
 import { ToolCallAssembler, type WireToolCallDelta } from "./tool-call-stream.ts";
 
@@ -870,7 +871,11 @@ function toWireMessage(
 function toWireTool(tool: ToolDefinition): Record<string, unknown> {
   return {
     type: "function",
-    function: { name: tool.name, description: tool.description, parameters: tool.parameters },
+    function: {
+      name: tool.name,
+      description: tool.description,
+      parameters: toDraft2020(tool.parameters),
+    },
   };
 }
 
