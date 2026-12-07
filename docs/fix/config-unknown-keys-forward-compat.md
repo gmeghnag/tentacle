@@ -363,3 +363,43 @@ for the load property is the repro's «Both refused».
 on `packages` + `changelog.d` is clean).
 
 ## Review
+
+**Verdict: REQUEST-CHANGES**
+
+1. **MEDIUM — config `hooks[i]` entries are tolerant, against D8's own rationale**
+   (`packages/config/src/unknown-keys.ts:194-203`, `SECURITY_CONFIG_SECTIONS` `:31-44`).
+   D8 keeps project hook files strict because "ignoring an unknown field of a hook
+   (e.g. a newer narrowing matcher) would run it more broadly than written". The
+   same hook in `config.jsonc` is now stripped: repro
+   `.tentacle/tmp/config-unknown-keys-forward-compat/hook.ts`,
+   `parseConfigTolerant({hooks:[{event:"tool_call",matcher:"fs_write",command:"echo hi",onlyPaths:["src/**"]}]})`
+   → `ok:true`, hook kept WITHOUT `onlyPaths`, only a `⚠` notice. An executable
+   shell command runs on events the user narrowed it away from. Fix: an unknown
+   key under `hooks[N]` (root or profile) stays an error (or the whole hook is
+   dropped and reported), with a test.
+
+**Gate (scoped, per brief):** touched files 163 pass / 0 fail; `bun run lint`
+clean; `bun run typecheck` clean. Full `bun run test` not run here.
+
+**Mutations (all reverted, tree byte-identical, `git status` clean):** `typoOf`
+never matching → typo tests + `skills-builtin` red; never stripping → load /
+subtree / security / array / `config list` tests red; D7 `added` forced empty →
+"an edit that ADDS an ignored key is refused" red. Non-vacuous.
+
+**Premises checked:** `load.ts` single parse site (TRUE, only
+`unknown-keys.ts:181,211` call `FileConfigSchema.safeParse`); `cwd` hint kept
+(TRUE, `judge`); `migrate` refuses files with ignored keys (`migrate.ts:658`, TRUE by `[]`).
+
+**Attacks tried:** preprocess'd `providers` path mismatch → `strip` false →
+error (fails closed, OK); `__proto__` evidence kept by `cloneKeepingPrototypes`
+(OK); D7 array index shift (inserting a hook before one with an ignored key
+re-indexes it and refuses the edit — spurious refusal, low, fails closed);
+top-level unknown future security block (e.g. `permissions`) gets the plain `○`
+notice, not `⚠` (low, by D4's first-segment rule); privacy scan of the diff —
+no IP, user/host name or key path.
+
+**Executor:** followed the plan's shape and file list; tests pin the stated
+properties. Reviewer is claude-opus-5-5 (same family as the planner; different
+from the executor).
+
+*— claude-opus-5-5, 2026-12-07*
