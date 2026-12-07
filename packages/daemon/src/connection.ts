@@ -875,6 +875,17 @@ export class Connection {
           params as DeviceLiveActivityEndedParams,
         ) satisfies DeviceLiveActivityEndedResult;
       }
+      // Live sensor data (docs/feat/mobile-sensors.md Design §3): S1 defines the
+      // wire only. S2 replaces this stub with the device-principal handler; until
+      // then a phone between S1 and S2 gets the SAME answer a pre-S1 `serve`
+      // gives (its peer's `MethodNotFound`), so there is one "this computer can't
+      // take sensor data" (umbrella F11) rather than a misleading NotInitialized.
+      case Method.SensorPush:
+      case Method.SensorState:
+        throw new RpcError(
+          JsonRpcErrorCode.MethodNotFound,
+          "sensor data is not served by this build",
+        );
       default:
         throw new RpcError(DomainErrorCode.NotInitialized, `unexpected method: ${method}`);
     }

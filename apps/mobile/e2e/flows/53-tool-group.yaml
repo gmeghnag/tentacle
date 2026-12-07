@@ -1,15 +1,18 @@
 appId: so.tentacle.app
 ---
-# 53 (docs/feat/tool-group.md): a run of consecutive tool calls is ONE group row.
-# `TOOLGROUP53` makes the mock model run two rounds of four calls (mock-model.ts
-# `TOOLGROUP_PROMPT`: two shell commands, five reads, one unknown MCP tool that
-# fails): closed, the turn shows `❯ Ran 5 tools · 2 commands`, none of the
-# folded steps, and the failed call as a step of its own; a tap opens them (`⌄`), a second tap closes them again. The
+# 53 (docs/feat/tool-group.md, docs/feat/mobile-tool-group-header.md): a run of
+# consecutive tool calls is ONE group row, whose `❯ Ran …` header appears with
+# the first call and counts live. `TOOLGROUP53` makes the mock model run two
+# rounds of four calls (mock-model.ts `TOOLGROUP_PROMPT`: two shell commands,
+# five reads, one unknown MCP tool that fails): closed, the turn shows
+# `❯ Ran 6 tools · 2 commands · 1 error` and none of the folded steps, the failed
+# one included; a tap opens them (`⌄`), a second tap closes them again. The
 # group row's testID is `group-group:<first key>`; its accessibility label is
 # the summary + `collapsed` / `expanded`. Shots: closed, expanded (light/dark).
-# mobile-tool-group-live: while round 2 thinks the live slot is the footer alone
-# (no step, no summary, no `· N done`); expanded, the thoughts are steps too; a
-# lone call (`TOOLGROUP53ONE`) closes into `Ran 1 tool`. Shots: slot-thinking, lone.
+# mobile-tool-group-header: while round 2 thinks the header is already there and
+# only the step in progress sits under it (here none: the footer is the slot);
+# expanded, the thoughts are steps too; a lone call (`TOOLGROUP53ONE`) closes
+# into `Ran 1 tool`. Shots: slot-thinking, lone.
 - runFlow: _pair.yaml
 - tapOn:
     id: "computer-${output.computerId}"
@@ -36,17 +39,18 @@ appId: so.tentacle.app
     timeout: 20000
 - tapOn:
     id: "perm-allow_once"
-# Round 2 thinks slowly (docs/feat/mobile-tool-group-live.md D2): the open group's
-# live slot IS the footer «Thinking» — no finished step and no summary drawn
-# above it, and no `· N done` note anywhere (D3).
+# Round 2 thinks slowly (docs/feat/mobile-tool-group-header.md): the header is
+# there from the first call and counts live, and under it only the step in
+# progress — here none, so the live slot IS the footer «Thinking». No finished
+# step is drawn, and a failed call is folded (counted inside).
 - extendedWaitUntil:
     visible:
       id: "thinking-footer"
     timeout: 20000
+- assertVisible:
+    id: "group-group:.*"
 - assertNotVisible:
     id: "tool-mocked-.*"
-- assertNotVisible:
-    id: "group-group:.*"
 - assertNotVisible:
     text: ".* done.*"
 - runFlow:
@@ -66,11 +70,11 @@ appId: so.tentacle.app
 # Closed: the summary row, and none of the eight steps.
 - assertVisible:
     id: "group-group:.*"
-    text: "Ran 5 tools · 2 commands, collapsed"
+    text: "Ran 6 tools · 2 commands · 1 error, collapsed"
 - assertNotVisible:
     id: "tool-mocked-.*-ok"
-# The failed call is never folded (tui-group-step-preview): its own step stays.
-- assertVisible:
+# The failed call is counted inside the group, not drawn outside it.
+- assertNotVisible:
     id: "tool-mocked-.*-error"
 - runFlow:
     file: _shot.yaml
@@ -81,9 +85,11 @@ appId: so.tentacle.app
     id: "group-group:.*"
 - assertVisible:
     id: "group-group:.*"
-    text: "Ran 5 tools · 2 commands, expanded"
+    text: "Ran 6 tools · 2 commands · 1 error, expanded"
 - assertVisible:
     id: "tool-mocked-.*-ok"
+- assertVisible:
+    id: "tool-mocked-.*-error"
 # The rounds' thoughts are steps of the list too (D4), `Thought · N s`.
 - assertVisible:
     id: "thought-.*"
@@ -96,7 +102,7 @@ appId: so.tentacle.app
     id: "group-group:.*"
 - assertVisible:
     id: "group-group:.*"
-    text: "Ran 5 tools · 2 commands, collapsed"
+    text: "Ran 6 tools · 2 commands · 1 error, collapsed"
 - assertNotVisible:
     id: "tool-mocked-.*-ok"
 # A lone call groups too (mobile-tool-group-live rule 1): `❯ Ran 1 tool`.

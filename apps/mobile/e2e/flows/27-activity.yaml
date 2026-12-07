@@ -169,11 +169,12 @@ appId: so.tentacle.app
     timeout: 20000
 - tapOn:
     id: "perm-allow_once"
-# The two calls are one closed group row (tool-group, «Ran 1 tool · 1 command»):
-# wait for the turn to end, then open it to reach the merged read step.
+# The two calls are one group row (tool-group, «Ran 1 tool · 1 command»). The
+# header exists from the first call (mobile-tool-group-header), so wait for the
+# summary TEXT — not for the id, which appears before the calls settle.
 - extendedWaitUntil:
     visible:
-      id: "group-group:.*"
+      text: "Ran 1 tool · 1 command.*"
     timeout: 30000
 - extendedWaitUntil:
     visible:

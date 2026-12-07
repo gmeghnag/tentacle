@@ -37,7 +37,7 @@ import { dropPlan, fadePlan, glowPlan, levelPlan } from "../hub-button-motion.ts
 import { type FanLayout, type Point, fanMotion } from "../hub-fan.ts";
 import { FLASH_MS, type Flash } from "../hub-flash.ts";
 import type { GestureEffect, GestureState, HubMenu } from "../hub-gesture.ts";
-import { hubOpacity } from "../hub-opacity.ts";
+import { type HubArc as HubArcLook, hubOpacity } from "../hub-opacity.ts";
 import { type ScrollDim, hubPresence } from "../hub-scroll-dim.ts";
 import {
   type HubWorld,
@@ -462,26 +462,6 @@ export function FloatingActivity(props: FloatingActivityProps): JSX.Element | nu
     [driver],
   );
 
-  // The running-turn arc: one turn per 1.2 s; still under Reduce Motion.
-  const spin = useRef(new Animated.Value(0)).current;
-  useEffect(() => {
-    if (!turnRunning || reduceMotion) {
-      spin.stopAnimation();
-      spin.setValue(0);
-      return;
-    }
-    const loop = Animated.loop(
-      Animated.timing(spin, {
-        toValue: 1,
-        duration: FLOATING_ARC_TURN_MS,
-        easing: Easing.linear,
-        useNativeDriver: true,
-      }),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [turnRunning, reduceMotion, spin]);
-
   // The one-shot glow of news arriving (mobile-hub-badges Design 5, owner Q1 C):
   // a sibling of the body like the running arc, so it follows the outer fade. It
   // plays on a CHANGE of `pulse`; the first render (pulse 0) is the baseline and
@@ -632,38 +612,71 @@ export function FloatingActivity(props: FloatingActivityProps): JSX.Element | nu
         {/* The arc is the body's SIBLING: it follows the outer fade only, so it
             stays solid at any setting. Below 75 % it thickens and gains a
             page-coloured halo, which is why it has to be outside the body. */}
-        {turnRunning ? (
-          <Animated.View
-            testID="hub-arc"
-            pointerEvents="none"
-            style={[
-              styles.arcBox,
-              {
-                transform: [
-                  {
-                    rotate: spin.interpolate({
-                      inputRange: [0, 1],
-                      outputRange: ["0deg", "360deg"],
-                    }),
-                  },
-                ],
-              },
-            ]}
-          >
-            {arc.halo ? (
-              <View
-                testID="hub-arc-halo"
-                pointerEvents="none"
-                style={[styles.arc, { borderTopColor: palette.page, borderWidth: arc.width + 3 }]}
-              />
-            ) : null}
-            <View
-              style={[styles.arc, { borderTopColor: palette.accent, borderWidth: arc.width }]}
-            />
-          </Animated.View>
-        ) : null}
+        {turnRunning ? <HubArc arc={arc} palette={palette} reduceMotion={reduceMotion} /> : null}
       </Animated.View>
     </>
+  );
+}
+
+/**
+ * The running-turn arc: one turn per 1.2 s; still under Reduce Motion. It OWNS its
+ * `spin` value and starts the native loop from its own mount effect, so the loop
+ * always belongs to the view that is on screen. This is structure, not a proven
+ * fix: the reported stall is still open (docs/fix/mobile-hub-spinner-stall.md).
+ */
+function HubArc({
+  arc,
+  palette,
+  reduceMotion,
+}: {
+  readonly arc: HubArcLook;
+  readonly palette: Palette;
+  readonly reduceMotion: boolean;
+}): JSX.Element {
+  const spin = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (reduceMotion) {
+      spin.setValue(0);
+      return;
+    }
+    const loop = Animated.loop(
+      Animated.timing(spin, {
+        toValue: 1,
+        duration: FLOATING_ARC_TURN_MS,
+        easing: Easing.linear,
+        useNativeDriver: true,
+      }),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [reduceMotion, spin]);
+  return (
+    <Animated.View
+      testID="hub-arc"
+      pointerEvents="none"
+      style={[
+        styles.arcBox,
+        {
+          transform: [
+            {
+              rotate: spin.interpolate({
+                inputRange: [0, 1],
+                outputRange: ["0deg", "360deg"],
+              }),
+            },
+          ],
+        },
+      ]}
+    >
+      {arc.halo ? (
+        <View
+          testID="hub-arc-halo"
+          pointerEvents="none"
+          style={[styles.arc, { borderTopColor: palette.page, borderWidth: arc.width + 3 }]}
+        />
+      ) : null}
+      <View style={[styles.arc, { borderTopColor: palette.accent, borderWidth: arc.width }]} />
+    </Animated.View>
   );
 }
 

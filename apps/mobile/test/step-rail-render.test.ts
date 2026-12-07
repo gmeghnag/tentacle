@@ -69,6 +69,14 @@ describe("the rail branches to a step's `$` line (owner decision 3)", () => {
     expect(src).toContain("height: branch.height");
     expect(src).toContain("const branch = branchGeometry(fontScale);");
   });
+
+  test("the node and the thread sit on the intent row when there is a `$` line (D6)", () => {
+    const src = source();
+    expect(src).toContain("const y = nodeY(fontScale, subline != null);");
+    expect(src).toMatch(/styles\.up, \{ height: y, backgroundColor: palette\.sep \}/);
+    expect(src).toMatch(/styles\.down, \{ top: y, backgroundColor: palette\.sep \}/);
+    expect(src).toMatch(/styles\.nodeBox, \{ top: y - 7 \}/);
+  });
 });
 
 describe("the reasoning node: Thinking is the running dot, Thought a dim ring (decision 4)", () => {

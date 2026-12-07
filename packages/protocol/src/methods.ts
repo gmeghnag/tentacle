@@ -78,6 +78,12 @@ import {
 } from "./push.ts";
 import { AnswerQuestionParamsSchema, AnswerQuestionResultSchema } from "./question.ts";
 import {
+  SensorPushParamsSchema,
+  SensorPushResultSchema,
+  SensorStateParamsSchema,
+  SensorStateResultSchema,
+} from "./sensor.ts";
+import {
   LogParamsSchema,
   LogResultSchema,
   WorkflowStepParamsSchema,
@@ -356,6 +362,19 @@ export const Method = {
   /** Withdraw that registration (the app's Notifications toggle off). */
   DevicePushUnregister: "device/push_unregister",
   /**
+   * A paired device ships a batch (or more) of live sensor samples
+   * (docs/feat/mobile-sensors.md Design §3). Device principal only; an older
+   * daemon answers `MethodNotFound`, which the app shows as "update tentacle on
+   * <computer>". An empty push is a keep-alive and asks for acks back.
+   */
+  SensorPush: "sensor/push",
+  /**
+   * What the daemon holds for this device: one high-water seq per
+   * `(sensor, channel)`. `[]` means it holds nothing (memory-only window), so
+   * the phone resends everything. Device principal only.
+   */
+  SensorState: "sensor/state",
+  /**
    * A paired device registers where to START Live Activities: its APNs
    * push-to-start token, its environment and whether the person wants them
    * (docs/feat/mobile-live-activity.md Design 4). Device principal only; the
@@ -578,6 +597,8 @@ export const RequestSchemas: Readonly<Record<MethodName, RequestSchema>> = {
     params: DeviceLiveActivityEndedParamsSchema,
     result: DeviceLiveActivityEndedResultSchema,
   },
+  [Method.SensorPush]: { params: SensorPushParamsSchema, result: SensorPushResultSchema },
+  [Method.SensorState]: { params: SensorStateParamsSchema, result: SensorStateResultSchema },
   [Method.PreviewConnect]: {
     params: PreviewConnectParamsSchema,
     result: PreviewConnectResultSchema,

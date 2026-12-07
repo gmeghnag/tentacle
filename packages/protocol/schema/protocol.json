@@ -1142,6 +1142,10 @@
       "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$",
       "type": "string"
     },
+    "ChannelKind": {
+      "pattern": "^[a-z][a-z0-9_]{0,23}$",
+      "type": "string"
+    },
     "ChatMessage": {
       "additionalProperties": true,
       "properties": {
@@ -6599,6 +6603,206 @@
       "required": ["kind", "turnId"],
       "type": "object"
     },
+    "SensorAck": {
+      "additionalProperties": true,
+      "properties": {
+        "channel": {
+          "$ref": "#/$defs/ChannelKind"
+        },
+        "sensor": {
+          "$ref": "#/$defs/SensorId"
+        },
+        "seq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": ["channel", "sensor", "seq"],
+      "type": "object"
+    },
+    "SensorBatch": {
+      "additionalProperties": true,
+      "properties": {
+        "channel": {
+          "$ref": "#/$defs/ChannelKind"
+        },
+        "dim": {
+          "maximum": 3,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "dt": {
+          "items": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 12288,
+          "type": "array"
+        },
+        "gapBefore": {
+          "const": true,
+          "type": "boolean"
+        },
+        "hz": {
+          "exclusiveMinimum": 0,
+          "maximum": 1000,
+          "type": "number"
+        },
+        "sensor": {
+          "$ref": "#/$defs/SensorId"
+        },
+        "seq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "t0": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "v": {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 12288,
+          "type": "array"
+        }
+      },
+      "required": ["channel", "sensor", "seq", "t0", "v"],
+      "type": "object"
+    },
+    "SensorId": {
+      "pattern": "^[a-z][a-z0-9-]{0,15}:[\\x21-\\x7e]{1,80}$",
+      "type": "string"
+    },
+    "SensorInfo": {
+      "additionalProperties": true,
+      "properties": {
+        "channels": {
+          "items": {
+            "$ref": "#/$defs/ChannelKind"
+          },
+          "maxItems": 16,
+          "type": "array"
+        },
+        "driver": {
+          "pattern": "^[a-z][a-z0-9-]{0,15}$",
+          "type": "string"
+        },
+        "maxHr": {
+          "maximum": 250,
+          "minimum": 100,
+          "type": "integer"
+        },
+        "model": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$",
+          "type": "string"
+        },
+        "sensor": {
+          "$ref": "#/$defs/SensorId"
+        }
+      },
+      "required": ["channels", "driver", "name", "sensor"],
+      "type": "object"
+    },
+    "SensorPushParams": {
+      "additionalProperties": true,
+      "properties": {
+        "batches": {
+          "items": {
+            "$ref": "#/$defs/SensorBatch"
+          },
+          "maxItems": 256,
+          "type": "array"
+        },
+        "sentAt": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sources": {
+          "items": {
+            "$ref": "#/$defs/SensorInfo"
+          },
+          "maxItems": 8,
+          "type": "array"
+        }
+      },
+      "required": ["batches", "sentAt", "sources"],
+      "type": "object"
+    },
+    "SensorPushResult": {
+      "additionalProperties": true,
+      "properties": {
+        "acks": {
+          "items": {
+            "$ref": "#/$defs/SensorAck"
+          },
+          "type": "array"
+        },
+        "rejected": {
+          "items": {
+            "$ref": "#/$defs/SensorRejected"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["acks", "rejected"],
+      "type": "object"
+    },
+    "SensorRejected": {
+      "additionalProperties": true,
+      "properties": {
+        "channel": {
+          "$ref": "#/$defs/ChannelKind"
+        },
+        "reason": {
+          "maxLength": 200,
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$",
+          "type": "string"
+        },
+        "sensor": {
+          "$ref": "#/$defs/SensorId"
+        },
+        "seq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": ["channel", "reason", "sensor", "seq"],
+      "type": "object"
+    },
+    "SensorStateParams": {
+      "additionalProperties": true,
+      "properties": {},
+      "type": "object"
+    },
+    "SensorStateResult": {
+      "additionalProperties": true,
+      "properties": {
+        "acks": {
+          "items": {
+            "$ref": "#/$defs/SensorAck"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["acks"],
+      "type": "object"
+    },
     "SessionCapabilities": {
       "additionalProperties": true,
       "properties": {
@@ -9861,6 +10065,22 @@
       },
       "result": {
         "$ref": "#/$defs/ModelStreamChunkedResult"
+      }
+    },
+    "sensor/push": {
+      "params": {
+        "$ref": "#/$defs/SensorPushParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SensorPushResult"
+      }
+    },
+    "sensor/state": {
+      "params": {
+        "$ref": "#/$defs/SensorStateParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SensorStateResult"
       }
     },
     "session/agent_kill": {

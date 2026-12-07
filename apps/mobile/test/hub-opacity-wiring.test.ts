@@ -107,11 +107,12 @@ describe("the arc is outside the opacity layer (RN multiplies a parent's opacity
     expect(body.full).not.toContain("hub-arc");
     expect(body.full).not.toContain("hub-arc-halo");
     expect(body.full).toContain("hub-glyph");
-    expect(shell).toContain("hub-arc");
+    expect(shell).toContain("<HubArc");
+    expect(BODY).toContain('testID="hub-arc"');
   });
 
   test("the arc's opacity is never set: it follows the outer fade only", () => {
-    expect(element(shell, 'testID="hub-arc"').full).not.toContain("opacity");
+    expect(element(BODY, 'testID="hub-arc"').full).not.toContain("opacity");
   });
 
   test("the shadow is on a layer that PAINTS and does NOT clip (iOS clips a layer's shadow)", () => {
@@ -161,7 +162,7 @@ describe("the arc is outside the opacity layer (RN multiplies a parent's opacity
   });
 
   test("the arc's width and halo come from `hubOpacity`, never from a literal in the view", () => {
-    const arc = element(shell, 'testID="hub-arc"').full;
+    const arc = element(BODY, 'testID="hub-arc"').full;
     expect(arc).toContain("borderWidth: arc.width");
     expect(arc).toContain("borderWidth: arc.width + 3");
     expect(arc).toContain("arc.halo");

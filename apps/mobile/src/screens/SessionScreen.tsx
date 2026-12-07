@@ -262,10 +262,11 @@ export interface SessionScreenProps {
    */
   readonly onRowError?: (fields: Readonly<Record<string, AppLogField>>) => void;
   /**
-   * Beta `Compact shell rows` (docs/feat/shell-intent-line.md §7): a described
-   * `shell` step shows its `$ cmd` line only on failure. Absent → off.
+   * `Show commands` (docs/feat/mobile-tool-group-header.md D5): a described
+   * `shell` step also shows its `$ cmd` line while it runs and in the opened
+   * list; failed and denied steps always do. Absent → ON.
    */
-  readonly compactShell?: boolean;
+  readonly showCommands?: boolean;
   /**
    * This session's identity, for the native sheets (docs/feat/mobile-native-sheets.md
    * D1/D2): the `Sheet` route's params, and the key `SHEET_HOSTS` publishes under.
@@ -313,7 +314,7 @@ export function SessionScreen({
   onNewSession,
   artifactsSeenKey,
   onRowError,
-  compactShell = true,
+  showCommands = true,
   computerId,
   sessionId,
   locked = false,
@@ -975,8 +976,8 @@ export function SessionScreen({
   // offset and draws the overlay. State changes only when the row's key / line /
   // push changes, never per frame; `follow.ts` is untouched (read-only tap-in).
   const outputSteps = useMemo(
-    () => openOutputSteps(settled, openSteps, fullSteps, cells, compactShell),
-    [settled, openSteps, fullSteps, cells, compactShell],
+    () => openOutputSteps(settled, openSteps, fullSteps, cells, !showCommands),
+    [settled, openSteps, fullSteps, cells, showCommands],
   );
   const cellRects = useRef(new Map<string, CellRect>());
   const MeasuredCell = useMemo(() => measuredCell(cellRects.current), []);
@@ -1275,7 +1276,7 @@ export function SessionScreen({
       diagramStyle,
       chartLabels: chartSettings.labels,
       reduceMotion: a11yFlags.reduceMotion,
-      compactShell,
+      showCommands,
       voice: voice !== null,
       readAloud: voiceState?.readAloud,
       speakShown: voiceSettings.readAloudButton,
@@ -1292,7 +1293,7 @@ export function SessionScreen({
       diagramStyle,
       chartSettings.labels,
       a11yFlags.reduceMotion,
-      compactShell,
+      showCommands,
       voice,
       voiceState?.readAloud,
       voiceSettings.readAloudButton,

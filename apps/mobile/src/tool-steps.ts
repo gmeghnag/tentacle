@@ -462,13 +462,10 @@ function groupInputOf(
     id: row.key,
     name: row.name,
     status: row.status,
-    // A failed or denied call is never folded (tui-group-step-preview): drawn alone.
-    solo:
-      isBlock(row) ||
-      row.name === "agent_task" ||
-      row.id === askedCallId ||
-      row.status === "error" ||
-      row.status === "denied",
+    // Blocks, a sub-agent launch and the asked call stay solo; a failed or
+    // denied call joins the group on the phone and is counted as an error
+    // (mobile-tool-group-header decision 1).
+    solo: isBlock(row) || row.name === "agent_task" || row.id === askedCallId,
   };
 }
 
@@ -556,10 +553,10 @@ function groupCells(
       continue;
     }
     const groupKey = `group:${first}`;
-    // The slot is ONE row: the current call's own step while one runs, else the
-    // footer «Thinking» (D2). Two live rows is the bug this task fixes.
-    // A CLOSED run (a solo row ended it: a sub-agent launch, an ask) whose call
-    // has not settled is still live: it draws its own step, never `Ran …`.
+    // Under the header (mobile-tool-group-header D2) only the step in progress is
+    // drawn: the current call's own step while one runs, else nothing (the footer
+    // «Thinking» is the slot). Two live rows is the bug that task fixes.
+    // A run whose call has not settled is still live (`"tool"`); a closed one is not.
     const stillLive =
       !running || (g.members[0] ?? 0) < turnStart
         ? undefined
@@ -616,10 +613,13 @@ function groupCells(
 
 /** What one cell of a run draws (the cell only maps it; `open` = the group's tap state). */
 export interface GroupCellView {
-  readonly header:
-    | { readonly kind: "summary"; readonly text: string; readonly expanded: boolean }
-    | { readonly kind: "live"; readonly current: ToolRow }
-    | null;
+  /**
+   * `❯ Ran …` from the first call, in EVERY phase (mobile-tool-group-header D2):
+   * null only for a member, which draws no header.
+   */
+  readonly header: { readonly text: string; readonly expanded: boolean } | null;
+  /** The step in progress, under the header while collapsed (`phase: "tool"`); else null. */
+  readonly live: ToolRow | null;
   /** The row's own step (today's), or null: nothing. */
   readonly step: StepNodeCell | null;
   /** The thought before the first call, drawn under the header while expanded; else null. */
@@ -630,31 +630,30 @@ export interface GroupCellView {
 }
 
 /**
- * The phone's group row (docs/feat/mobile-tool-group-live.md D2). Collapsed it is
- * ONE live slot: `"tool"` draws the current call's step, `"thinking"` draws
- * nothing (the footer IS the slot, so a «Thinking» row never stacks under a
- * finished call), `null` draws the grey `Ran …` summary. Tapped, the summary
- * header stays and the expanded list (D4) follows.
+ * The phone's group row (docs/feat/mobile-tool-group-header.md D2). The header
+ * is there from the first call and counts live. Collapsed, ONLY the step in
+ * progress sits under it: `live` while a call runs; nothing in `"thinking"`
+ * (the footer IS the slot, so a «Thinking» row never stacks under a finished
+ * call) and nothing once the run is closed. Tapped, the header turns `⌄` and
+ * the expanded list (D4) follows, the running step its own member row.
  */
 export function groupCellView(
   cell: Extract<StepCell, { kind: "group" | "member" }>,
   open: boolean,
 ): GroupCellView {
-  const step = open ? cell.step : null;
   if (cell.kind === "member") {
-    return { header: null, step, lead: null };
-  }
-  if (!open && cell.phase === "tool") {
-    return { header: { kind: "live", current: cell.current }, step, lead: null };
-  }
-  if (!open && cell.phase === "thinking") {
-    return { header: null, step, lead: null };
+    return { header: null, live: null, step: open ? cell.step : null, lead: null };
   }
   const lead =
     open && cell.lead !== undefined
       ? { view: thoughtRowView(cell.lead), thread: cell.lead.thread }
       : null;
-  return { header: { kind: "summary", text: cell.summary, expanded: open }, step, lead };
+  return {
+    header: { text: cell.summary, expanded: open },
+    live: !open && cell.phase === "tool" ? cell.current : null,
+    step: open ? cell.step : null,
+    lead,
+  };
 }
 
 /**
@@ -835,7 +834,8 @@ export function stepRowView(
   // A `shell` call the model described: the sentence is the name, the command
   // a `$` line under it, the failure WRITTEN at that line's end. No sentence
   // ⇒ `null` ⇒ the view below, unchanged.
-  const shell = row.name === "shell" ? shellRowParts(row.args, row.status, compact) : null;
+  const shell =
+    row.name === "shell" ? shellRowParts(row.args, row.status, compact || waiting) : null;
   const sublineShown = shell?.commandRow === true;
   // The exit code lives on the `$` line (decision 2): only when that line is
   // drawn, and only when the result states a code (never invented).

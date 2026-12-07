@@ -80,8 +80,8 @@ describe("App hands Settings the stored record and its writer", () => {
   });
 });
 
-/** docs/feat/mobile-beta-defaults.md: Figtree graduated (no switch); compact shell rows ON. */
-describe("Beta defaults: Figtree is the app font, compact shell rows stay a switch", () => {
+/** docs/feat/mobile-beta-defaults.md: Figtree graduated (no switch); docs/feat/mobile-tool-group-header.md D5: «Show commands» replaces Beta's compact switch. */
+describe("Beta defaults: Figtree is the app font, Show commands is its own section", () => {
   test("the Figtree switch, its props and its store are gone", () => {
     expect(settings).not.toContain("beta-theme-figtree");
     expect(settings).not.toContain("Figtree font");
@@ -110,9 +110,16 @@ describe("Beta defaults: Figtree is the app font, compact shell rows stay a swit
     expect(settings).not.toContain("theme-error");
   });
 
-  test("compact shell rows stay a switch on the stored value", () => {
-    expect(settings).toContain('testID="beta-compact-shell"');
-    expect(settings).toContain("value={shellRows.compactShell}");
+  test("Show commands is its own section, before Beta, on the pure value", () => {
+    expect(settings).toContain('testID="settings-show-commands"');
+    expect(settings).toContain("value={shellRows.showCommands}");
+    expect(settings).toContain("onValueChange={(showCommands) => onShellRows({ showCommands })}");
+    const shell = settings.indexOf('title="Shell commands"');
+    expect(shell).toBeGreaterThan(-1);
+    expect(shell).toBeLessThan(settings.indexOf('title="Beta"'));
+    expect(settings).not.toContain("beta-compact-shell");
+    expect(settings).not.toContain("Compact shell rows");
     expect(app).toContain("onShellRows={shellRows.select}");
+    expect(app).toContain("showCommands={shellRows.settings.showCommands}");
   });
 });

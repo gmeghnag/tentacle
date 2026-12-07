@@ -5,7 +5,7 @@
  * its own turn radius and read as a tick instead of a curve.
  */
 import { describe, expect, test } from "bun:test";
-import { BRANCH_TURN, branchGeometry } from "../src/step-rail.ts";
+import { BRANCH_TURN, NODE_Y, branchGeometry, nodeY } from "../src/step-rail.ts";
 import { DENSE_FONT_SCALE, size, typography } from "../src/theme.ts";
 
 describe("the rail's branch to the `$` line (decision 3)", () => {
@@ -16,6 +16,26 @@ describe("the rail's branch to the `$` line (decision 3)", () => {
       // wedge — the 3 pt tick the review found.
       expect(g.height).toBeGreaterThan(BRANCH_TURN);
       expect(g.top).toBeGreaterThan(0);
+      // It starts ON the intent row's centre (docs/feat/mobile-tool-group-header.md D6).
+      const s = Math.min(scale, DENSE_FONT_SCALE);
+      const title = typography.step.lineHeight * s;
+      const mono = typography.stepMono.lineHeight * s;
+      expect(g.top).toBeCloseTo(Math.max(0, (size.touch - title - mono) / 2) + title / 2, 5);
+    }
+  });
+
+  test("nodeY: a one-line step keeps NODE_Y; a `$` step puts the node on the intent row's centre", () => {
+    for (const scale of [0.82, 1, 1.4, DENSE_FONT_SCALE, 3]) {
+      expect(nodeY(scale, false)).toBe(NODE_Y);
+      const s = Math.min(scale, DENSE_FONT_SCALE);
+      const title = typography.step.lineHeight * s;
+      const mono = typography.stepMono.lineHeight * s;
+      expect(nodeY(scale, true)).toBeCloseTo(
+        Math.max(0, (size.touch - title - mono) / 2) + title / 2,
+        5,
+      );
+      // The cap: past `DENSE_FONT_SCALE` the texts stop growing, so the node does.
+      expect(nodeY(3, true)).toBe(nodeY(DENSE_FONT_SCALE, true));
     }
   });
 
@@ -55,8 +75,8 @@ describe("the rail's branch to the `$` line (decision 3)", () => {
     expect(g.height).toBeGreaterThan(BRANCH_TURN);
   });
 
-  test("the branch is 10.5 pt at the default type and stays inside the row at every scale", () => {
-    expect(branchGeometry(1).height).toBeCloseTo(10.5, 5);
+  test("the branch is 19.5 pt at the default type and stays inside the row at every scale", () => {
+    expect(branchGeometry(1).height).toBeCloseTo(19.5, 5);
     for (const scale of [0.82, 1, 1.4, 3]) {
       const g = branchGeometry(scale);
       expect(g.height).toBeGreaterThan(BRANCH_TURN);

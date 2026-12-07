@@ -63,6 +63,7 @@ export * from "./image-region.ts";
 export * from "./jpeg-decode.ts";
 export * from "./heic.ts";
 export * from "./voice/index.ts";
+export * from "./sensors/index.ts";
 export * from "./tool-groups.ts";
 export * from "./builtin-skills.ts";
 export * from "./project-paths.ts";
