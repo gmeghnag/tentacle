@@ -14,20 +14,21 @@ type ToolsPanel = Extract<TreePanel, { readonly kind: "tools" }>;
 const NO_CAPS: CapsPhase = { kind: "unsupported" };
 
 /** The rows the cursor walks: the switches change no row count. */
-const groups = (panel: ToolsPanel) => (panel.data ? toolsGroups(panel.data, NO_CAPS) : null);
+const groups = (panel: ToolsPanel) =>
+  panel.data ? toolsGroups(panel.data, NO_CAPS, panel.unavailable) : null;
 
 /** Rows, or the honest placeholder while the request is in flight / empty. */
 function view(panel: ToolsPanel, at: PanelAt): PanelView {
   if (!panel.data) {
     return noteView("Tools · loading…", "Asking the daemon…", at.width);
   }
-  if (panel.data.length === 0) {
+  if (panel.data.length === 0 && (panel.unavailable ?? []).length === 0) {
     return noteView("Tools", "No built-in tools in this session.", at.width);
   }
   const caps = at.caps ?? NO_CAPS;
   return treeView(
     toolsTitle(panel.data, caps),
-    toolsGroups(panel.data, caps),
+    toolsGroups(panel.data, caps, panel.unavailable),
     panel.tree,
     at.width,
     at.maxBody,

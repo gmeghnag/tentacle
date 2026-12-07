@@ -15,6 +15,9 @@ import { line } from "./text-line.ts";
 /** At most this many tools in one `session/tools` result. */
 export const MAX_TOOL_LIST = 128;
 
+/** At most this many unavailable groups in one `session/tools` result. */
+export const MAX_UNAVAILABLE_GROUPS = 8;
+
 export const ToolListEntrySchema = z.object({
   name: line(128),
   /** The switch group it belongs to (`subagents`, `shell`, `visuals`, …); none = switched alone. */
@@ -40,7 +43,24 @@ export const SessionToolsParamsSchema = z.object({
 });
 export type SessionToolsParams = z.infer<typeof SessionToolsParamsSchema>;
 
+/**
+ * A switch group this host does NOT register at all, and why in words
+ * (docs/fix/browser-tools-need-extension.md): display only, never a decision.
+ * `group` is a `TOOL_GROUPS` name, `reason` one fixed grey line.
+ */
+export const ToolGroupUnavailableSchema = z.object({
+  group: line(64),
+  reason: line(160),
+});
+export type ToolGroupUnavailable = z.infer<typeof ToolGroupUnavailableSchema>;
+
 export const SessionToolsResultSchema = z.object({
   tools: z.array(ToolListEntrySchema).max(MAX_TOOL_LIST),
+  /**
+   * Groups the host has no tools for here, with why: so an absent group is
+   * explained instead of invisible. Additive and optional — an older client
+   * drops it, an older daemon omits it.
+   */
+  unavailable: z.array(ToolGroupUnavailableSchema).max(MAX_UNAVAILABLE_GROUPS).optional(),
 });
 export type SessionToolsResult = z.infer<typeof SessionToolsResultSchema>;

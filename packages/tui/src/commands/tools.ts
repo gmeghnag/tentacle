@@ -18,7 +18,7 @@ export const command = {
     const list = session.tools.bind(session);
     ctx.openPanel(
       toolsPanel(),
-      () => list().then((result) => toolsPanel(result.tools)),
+      () => list().then((result) => toolsPanel(result.tools, result.unavailable)),
       toolsListError,
     );
   },

@@ -16,6 +16,7 @@ import { closeSync, existsSync, mkdirSync, openSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { redactText } from "@tentacle/agent";
 import type { DesktopKeysOs } from "@tentacle/core";
+import type { ToolGroupUnavailable } from "@tentacle/protocol";
 import {
   DESKTOP_ABORTED_MESSAGE,
   DESKTOP_ACTION_TIMEOUT_MS,
@@ -68,6 +69,31 @@ export const DESKTOP_SHOT_TIMEOUT_MS = 10_000;
  */
 export function desktopKeysOsOf(os: DesktopProbeResult["os"]): DesktopKeysOs {
   return os === "darwin" ? "darwin" : "win32";
+}
+
+/**
+ * The desktop's `session/tools.unavailable` entry, in FIXED words
+ * (docs/fix/browser-tools-need-extension.md D5): the link's own reason can carry
+ * a helper PATH, so it is mapped here, never forwarded.
+ */
+export function desktopUnavailable(
+  offer: DesktopOffer,
+  platform: string = process.platform,
+): ToolGroupUnavailable | undefined {
+  // No helper ships for this OS and `tentacle desktop setup` refuses there: the
+  // browser's own `unsupported` words, never a dead instruction.
+  if (platform !== "darwin" && platform !== "win32") {
+    return { group: "desktop", reason: "not supported on this system yet" };
+  }
+
+  if (offer.offered) return undefined;
+  return {
+    group: "desktop",
+    reason:
+      offer.reason === "no helper installed"
+        ? "helper not installed — run tentacle desktop setup"
+        : "helper not available — run tentacle desktop status",
+  };
 }
 
 /**

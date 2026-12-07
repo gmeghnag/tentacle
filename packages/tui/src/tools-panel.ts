@@ -13,6 +13,7 @@
  * through `oneLine`: the daemon may be a pod.
  */
 import { type Notice, info, needsNewer } from "@tentacle/core";
+import type { ToolGroupUnavailable } from "@tentacle/protocol";
 import {
   type CapOp,
   type CapsPhase,
@@ -89,8 +90,17 @@ function itemSwitch(phase: CapsPhase, item: ToolsItem) {
 const lead = (sw: ReturnType<typeof toolSwitch>): string =>
   sw === null ? "" : `${switchGlyph(sw)} `;
 
-/** `phase`: the session's switches (the panel applies `toolsPhase` itself). */
-export function toolsGroups(tools: readonly ToolEntryView[], phase: CapsPhase): TreeGroup[] {
+/**
+ * `phase`: the session's switches (the panel applies `toolsPhase` itself).
+ * `unavailable`: groups this host cannot offer at all, with why — one grey row
+ * each, after the groups (docs/fix/browser-tools-need-extension.md): an absent
+ * group is explained, never invisible. It carries no switch.
+ */
+export function toolsGroups(
+  tools: readonly ToolEntryView[],
+  phase: CapsPhase,
+  unavailable: readonly ToolGroupUnavailable[] = [],
+): TreeGroup[] {
   const items = toolsItems(tools);
   const width = Math.min(
     NAME_COLUMN_MAX,
@@ -99,7 +109,7 @@ export function toolsGroups(tools: readonly ToolEntryView[], phase: CapsPhase): 
       0,
     ),
   );
-  return items.map((item) => {
+  const groups = items.map((item) => {
     if (item.kind === "tool") {
       const t = item.tool;
       const note = t.locked === true ? "  always on" : "";
@@ -120,6 +130,14 @@ export function toolsGroups(tools: readonly ToolEntryView[], phase: CapsPhase): 
       ...(item.members.every((m) => toolOff(phase, m)) ? { off: true } : {}),
     };
   });
+  return [
+    ...groups,
+    ...unavailable.map((u) => ({
+      head: `${oneLine(u.group)}: ${oneLine(u.reason)}`,
+      children: [],
+      off: true,
+    })),
+  ];
 }
 
 /** The title: the cost of what the model is offered now, how many are off, what a switch does. */

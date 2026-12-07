@@ -19,6 +19,7 @@ import type {
   PreviewRow,
   SetModelParams,
   SetModelResult,
+  ToolGroupUnavailable,
   WorkflowApproveResult,
   WorkflowCatalogueResult,
   WorkflowDeleteResult,
@@ -237,10 +238,14 @@ export interface SessionController {
   skills?(): Promise<SessionSkillsView>;
   /**
    * The session's registered built-in tools (`session/tools`,
-   * docs/feat/tool-toggles.md D6): group, `~tokens`, switch, `locked`. Absent
-   * (a bare test session) → `/tools` says the list isn't available.
+   * docs/feat/tool-toggles.md D6): group, `~tokens`, switch, `locked`, plus the
+   * groups this host cannot offer at all and why (`unavailable`, display only).
+   * Absent (a bare test session) → `/tools` says the list isn't available.
    */
-  tools?(): Promise<{ readonly tools: readonly ToolEntryView[] }>;
+  tools?(): Promise<{
+    readonly tools: readonly ToolEntryView[];
+    readonly unavailable?: readonly ToolGroupUnavailable[];
+  }>;
   /**
    * The session's MCP/skill switches as the daemon last reported them
    * (docs/feat/session-capabilities.md S4): undefined until an open says it

@@ -75,11 +75,16 @@ import {
 import { setSecretNoticeSink } from "@tentacle/exec";
 import type { ModelPurpose, SessionSettings, SessionSettingsReport } from "@tentacle/protocol";
 import { relayAddress } from "@tentacle/protocol";
-import type { BrowserToolset } from "@tentacle/tools";
+import type { BrowserToolset, DesktopOffer } from "@tentacle/tools";
 import { type NodeReadableLike, type NodeWritableLike, streamChannel } from "@tentacle/transport";
 import { relayIdOf } from "@tentacle/transport/relay-id";
 import { browserToolsetOf, createBrowserLink } from "./browser-link.ts";
-import { createBrowserHostPort, defaultBrowserLinkProbes } from "./browser-status.ts";
+import {
+  type BrowserOffer,
+  browserOffer,
+  createBrowserHostPort,
+  defaultBrowserLinkProbes,
+} from "./browser-status.ts";
 import { applyCarried } from "./carried-settings.ts";
 import { createDesktopLink, desktopToolsetOf } from "./desktop-link.ts";
 import { DEFAULT_STALE_AFTER_MS, type DiscoveryDriver, startDiscovery } from "./discovery.ts";
@@ -96,6 +101,7 @@ import { serveHooksTrustPrecheck } from "./serve-hooks-trust.ts";
 import { type ServeMcpOptions, buildMcp } from "./serve-mcp-server.ts";
 import { type RelayOptions, relayChoice } from "./serve-relay.ts";
 import { sessionStoreDir } from "./session-dirs.ts";
+import { unavailableGroupsOf } from "./unavailable-groups.ts";
 import { APP_VERSION } from "./version.ts";
 import {
   type A2ACards,
@@ -212,6 +218,12 @@ export interface ServeOptions extends ServeLimits {
    * laptop-owned or unreadable id is untouched: the reload's own rules apply.
    */
   readonly reopen?: string;
+  /**
+   * Is the browser group offered on this host? Defaults to the real detector
+   * (`browserHostState`, probed at every agent build). A test injects its
+   * answer, so a platform's Chrome presence cannot make it green or red.
+   */
+  readonly browserOffer?: () => BrowserOffer;
 }
 
 /** A running `serve`: `stop` waits for every session write, then releases the store. */
@@ -805,6 +817,7 @@ export async function startDaemon(
       browserTools,
       browserPort,
       desktopTools,
+      desktopOffer,
       sensors,
     );
     const handle = await listen(
@@ -929,9 +942,17 @@ async function reloadedHost(
   browserPort?: BrowserHostPort,
   /** The daemon's read-only desktop toolset (desktop-control D1), when the probe said `ok`. */
   desktopTools?: DesktopToolsetOption,
+  /** The desktop link's start-time verdict: the `unavailable` reason's source (fixed words). */
+  desktopOffer?: DesktopOffer,
   /** The daemon's in-memory sensor window (docs/feat/mobile-sensors-daemon-store.md). */
   sensors?: SensorStore,
 ): Promise<SessionHost> {
+  // Live, per agent build (owner decision 1 of docs/fix/browser-tools-need-extension.md):
+  // a `tentacle browser setup` / `remove` while this daemon runs takes effect at
+  // the next NEW session, with no restart.
+  const offerNow =
+    options.browserOffer ??
+    (() => browserOffer({ configDir: config.configDir, home: homedir(), env: process.env }));
   // One skill scan for every session and for a session not created yet
   // (docs/feat/skills-hot-reload.md).
   const skillScan = createSkillScan(config); // The lock is held: this is THE daemon of the store. Silent, not awaited.
@@ -995,6 +1016,8 @@ async function reloadedHost(
     maxSessions: options.maxSessions ?? DEFAULT_MAX_SESSIONS,
     maxDetachedSessions: options.maxDetachedSessions ?? DEFAULT_MAX_DETACHED_SESSIONS,
     ...(options.onAudit ? { onAudit: options.onAudit } : {}),
+    // Why a group is missing (`session/tools.unavailable`), read live.
+    unavailableGroups: () => unavailableGroupsOf(offerNow(), desktopOffer),
     // Each session gets its own agent, confined to the daemon's cwd.
     createAgent: (cwd, ctx) => {
       const wired = createServeAgent(
@@ -1003,7 +1026,9 @@ async function reloadedHost(
         skillScan,
         { ...ctx, cwd },
         mcpHub,
-        browserTools,
+        // Only where the native host is set up: the ten `browser_*` definitions
+        // are a per-request token cost the model can only fail with otherwise.
+        browserTools !== undefined && offerNow().offered ? browserTools : undefined,
         a2aCards.cards(),
         desktopTools,
       );

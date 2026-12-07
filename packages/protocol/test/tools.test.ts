@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   MAX_TOOL_LIST,
+  MAX_UNAVAILABLE_GROUPS,
   Method,
   RequestSchemas,
   SessionCapabilitiesSchema,
@@ -96,5 +97,48 @@ describe("session/tools", () => {
       tools: [{ name: "a\u001b[2Jb", tokens: 1 }],
     });
     expect(parsed.success ? parsed.data.tools[0]?.name : "refused").not.toContain("\u001b");
+  });
+
+  // docs/fix/browser-tools-need-extension.md T7: the additive, display-only field.
+  // Mutation: drop `.max`/`line()` from `ToolGroupUnavailableSchema` → red.
+  test("unavailable: optional, bounded, control-free; absent stays absent", () => {
+    const empty = SessionToolsResultSchema.parse({ tools: [] });
+    expect(empty.unavailable).toBeUndefined();
+    expect(
+      SessionToolsResultSchema.parse({
+        tools: [],
+        unavailable: [{ group: "browser", reason: "extension not installed" }],
+      }).unavailable,
+    ).toEqual([{ group: "browser", reason: "extension not installed" }]);
+    const entry = { group: "browser", reason: "why" };
+    expect(
+      SessionToolsResultSchema.safeParse({ tools: [], unavailable: [{ ...entry, group: "" }] })
+        .success,
+    ).toBe(false);
+    expect(
+      SessionToolsResultSchema.safeParse({
+        tools: [],
+        unavailable: [{ ...entry, group: "g".repeat(65) }],
+      }).success,
+    ).toBe(false);
+    expect(
+      SessionToolsResultSchema.safeParse({
+        tools: [],
+        unavailable: [{ ...entry, reason: "r".repeat(161) }],
+      }).success,
+    ).toBe(false);
+    // A control character never reaches the UI.
+    expect(
+      SessionToolsResultSchema.safeParse({
+        tools: [],
+        unavailable: [{ ...entry, reason: "a\u001b[2Jb" }],
+      }).success,
+    ).toBe(false);
+    expect(
+      SessionToolsResultSchema.safeParse({
+        tools: [],
+        unavailable: Array.from({ length: MAX_UNAVAILABLE_GROUPS + 1 }, () => entry),
+      }).success,
+    ).toBe(false);
   });
 });
