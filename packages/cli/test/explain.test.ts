@@ -20,12 +20,14 @@ const lines = (key: string | undefined, opts: { all?: boolean } = {}): string[] 
 describe("explain with no key: the top level only", () => {
   test("one line per top-level key, sections marked with their sub-key count", () => {
     const out = lines(undefined);
-    // 14 since the providers shape (`model.input`, the alias/object `model`).
-    expect(out.some((line) => /^\s*model\b.*\(14 sub-keys\)/.test(line))).toBe(true);
+    // 17 since model-session-params (`temperature`, `topP`, `reasoningEffort`)
+    // on top of the providers shape (`model.input`, the alias/object `model`).
+    expect(out.some((line) => /^\s*model\b.*\(17 sub-keys\)/.test(line))).toBe(true);
     // 10 since subagent-token-budget (`subagents.maxTokens`).
     expect(out.some((line) => /^\s*subagents\b.*\(10 sub-keys\)/.test(line))).toBe(true);
-    // 13 since the providers shape (`models.*.input`).
-    expect(out.some((line) => /^\s*models\b.*\(13 sub-keys\)/.test(line))).toBe(true);
+    // 16 since model-session-params (`models.*.temperature|topP|reasoningEffort`)
+    // on top of the providers shape (`models.*.input`).
+    expect(out.some((line) => /^\s*models\b.*\(16 sub-keys\)/.test(line))).toBe(true);
     // A leaf at the top level has no count and no children of its own.
     expect(out.some((line) => /^\s*maxIterations\b/.test(line))).toBe(true);
     expect(out.some((line) => /^\s*maxIterations\b.*sub-keys/.test(line))).toBe(false);
@@ -60,10 +62,10 @@ describe("explain with no key: the top level only", () => {
     if (!result.ok) throw new Error("expected ok");
     const model = result.entries.find((e) => e.path === "model");
     // `model` is a leaf since the new shape (an alias) that keeps the old
-    // settings object's keys: still a section to read, 14 children.
+    // settings object's keys: still a section to read, 17 children.
     expect(model?.kind).toBe("leaf");
-    expect(model?.subKeys).toBe(14);
-    expect(text(undefined)).toContain("(14 sub-keys)");
+    expect(model?.subKeys).toBe(17);
+    expect(text(undefined)).toContain("(17 sub-keys)");
   });
 
   test("it is a list, not a wall of prose: one line per key on a wide terminal", () => {
@@ -300,7 +302,7 @@ describe("--json", () => {
     const parsed = JSON.parse(renderExplainJson(result)) as {
       entries: { path: string; subKeys?: number }[];
     };
-    expect(parsed.entries.find((e) => e.path === "model")?.subKeys).toBe(14);
+    expect(parsed.entries.find((e) => e.path === "model")?.subKeys).toBe(17);
   });
 
   test("an error serialises as the error, with its suggestions", () => {

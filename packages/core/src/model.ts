@@ -305,10 +305,24 @@ export type StreamEvent =
  */
 export type VoiceReasoning = "off" | "keep";
 
+/** The reasoning levels a model's config or a request may ask for (model-providers S5a). */
+export type ReasoningEffort = "off" | "low" | "medium" | "high";
+
 export interface ChatRequest {
   readonly messages: readonly ChatMessage[];
   readonly tools?: readonly ToolDefinition[];
   readonly temperature?: number;
+  /**
+   * Nucleus sampling (`top_p` on the wire, model-providers S5a). The request's
+   * value wins over the model's configured default; neither set sends nothing.
+   */
+  readonly topP?: number;
+  /**
+   * How hard a reasoning model thinks (model-providers S5a). `"off"` sends the
+   * provider's do-not-reason switches; `reasoning: "off"` (a voice turn) still
+   * wins over any level here.
+   */
+  readonly reasoningEffort?: ReasoningEffort;
   readonly maxTokens?: number;
   readonly signal?: AbortSignal;
   /**

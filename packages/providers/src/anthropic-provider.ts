@@ -4,6 +4,7 @@ import type {
   ChatRequest,
   ModelProvider,
   ModelStopReason,
+  ReasoningEffort,
   ReasoningRecord,
   StreamEvent,
   ToolCall,
@@ -52,6 +53,11 @@ import {
   inBandErrorFromText,
   parseRetryAfter,
 } from "./openai-provider.ts";
+import {
+  NO_SAMPLING_DROP,
+  type NamedSamplingFields,
+  type SamplingDrop,
+} from "./sampling-fields.ts";
 import { parseSSE } from "./sse.ts";
 
 /** Default Messages API version header (overridable for gateways). */
@@ -77,6 +83,16 @@ export interface AnthropicProviderConfig {
   readonly apiKey?: string;
   /** `max_tokens` when the request sets none. Defaults to `ANTHROPIC_DEFAULT_MAX_TOKENS`. */
   readonly maxTokens?: number;
+  /** `temperature` when the request sets none; unset → omitted (the API's default). */
+  readonly temperature?: number;
+  /** `top_p` when the request sets none; unset → omitted. */
+  readonly topP?: number;
+  /**
+   * `output_config.effort` when the request sets none (model-providers S5a).
+   * `"off"` asks for no reasoning: this provider asks for none anyway, so it
+   * sends nothing.
+   */
+  readonly reasoningEffort?: ReasoningEffort;
   /** `anthropic-version` header. Defaults to `ANTHROPIC_DEFAULT_VERSION`. */
   readonly anthropicVersion?: string;
   /** Overrides the derived `id`. */
@@ -124,6 +140,13 @@ export class AnthropicProvider implements ModelProvider {
   readonly id: string;
   private readonly config: AnthropicProviderConfig;
   private readonly doFetch: typeof fetch;
+  /**
+   * Which of `top_p`/`output_config` this endpoint 400ed a request for and
+   * accepted without (S5a): never send THAT field again. A 400 that named
+   * neither costs one retry without both and latches nothing, so a cause we did
+   * not identify never drops a configured value for the provider's lifetime.
+   */
+  private samplingRefused: SamplingDrop = NO_SAMPLING_DROP;
 
   constructor(config: AnthropicProviderConfig) {
     this.config = config;
@@ -155,6 +178,8 @@ export class AnthropicProvider implements ModelProvider {
       max_tokens: _m,
       stream: _s,
       temperature: _t,
+      top_p: _p,
+      output_config: _o,
       ...body
     } = buildPayload(this.config.model, request, this.config.maxTokens, options, this.id);
     const init: RequestInit = { method: "POST", headers, body: JSON.stringify(body) };
@@ -194,20 +219,61 @@ export class AnthropicProvider implements ModelProvider {
       headers["x-api-key"] = this.config.apiKey;
     }
 
-    const payload = buildPayload(
-      this.config.model,
-      request,
-      this.config.maxTokens,
-      await this.imageOptions(request),
-      this.id,
-    );
+    const images = await this.imageOptions(request);
+    const build = (dropSampling: SamplingDrop) =>
+      buildPayload(
+        this.config.model,
+        request,
+        this.config.maxTokens,
+        images,
+        this.id,
+        this.config,
+        dropSampling,
+      );
+    const payload = build(this.samplingRefused);
     applyCacheControl(payload);
-    const init: RequestInit = { method: "POST", headers, body: JSON.stringify(payload) };
-    if (request.signal) {
-      init.signal = request.signal;
-    }
+    const post = (): Promise<Response> => {
+      const init: RequestInit = { method: "POST", headers, body: JSON.stringify(payload) };
+      if (request.signal) {
+        init.signal = request.signal;
+      }
+      return this.doFetch(`${this.config.baseURL}/messages`, init);
+    };
 
-    const res = await this.doFetch(`${this.config.baseURL}/messages`, init);
+    let res = await post();
+    // S5a: this endpoint may not know `top_p`/`output_config` — one retry
+    // without them, never a failed turn. Only a field the 400 body NAMES is
+    // latched when the retry succeeds; an unnamed 400 drops both for the retry
+    // but is not remembered (the review's silent-drop fix).
+    const sendsTopP = (request.topP ?? this.config.topP) !== undefined;
+    const effort = request.reasoningEffort ?? this.config.reasoningEffort;
+    const sendsEffort = effort !== undefined && effort !== "off";
+    const willSample =
+      (!this.samplingRefused.topP && sendsTopP) || (!this.samplingRefused.effort && sendsEffort);
+    if (res.status === 400 && willSample) {
+      const named = namesSamplingFields(await safeText(res));
+      const drop: SamplingDrop = {
+        topP:
+          this.samplingRefused.topP ||
+          (sendsTopP && !this.samplingRefused.topP && (named.topP || !named.any)),
+        effort:
+          this.samplingRefused.effort ||
+          (sendsEffort && !this.samplingRefused.effort && (named.effort || !named.any)),
+      };
+      const plain = build(drop);
+      applyCacheControl(plain);
+      const init: RequestInit = { method: "POST", headers, body: JSON.stringify(plain) };
+      if (request.signal) {
+        init.signal = request.signal;
+      }
+      res = await this.doFetch(`${this.config.baseURL}/messages`, init);
+      if (res.ok) {
+        this.samplingRefused = {
+          topP: this.samplingRefused.topP || (sendsTopP && named.topP),
+          effort: this.samplingRefused.effort || (sendsEffort && named.effort),
+        };
+      }
+    }
     if (!res.ok || !res.body) {
       const body = await safeText(res);
       throw new ModelRequestError(
@@ -554,6 +620,10 @@ export function buildPayload(
   options: ImageBuildOptions = NO_IMAGES,
   /** The provider's `id`: only reasoning it produced is sent back (D5). None ⇒ none sent. */
   echoSource?: string,
+  /** The model entry's configured sampling defaults (model-providers S5a). */
+  defaults: Pick<AnthropicProviderConfig, "temperature" | "topP" | "reasoningEffort"> = {},
+  /** Omit the sampling fields the server refused once (S5a). */
+  dropSampling: SamplingDrop = NO_SAMPLING_DROP,
 ): Record<string, unknown> {
   const systems: string[] = [];
   const messages: Record<string, unknown>[] = [];
@@ -651,8 +721,18 @@ export function buildPayload(
   if (req.tools && req.tools.length > 0) {
     payload.tools = req.tools.map(toWireTool);
   }
-  if (req.temperature !== undefined) {
-    payload.temperature = req.temperature;
+  const temperature = req.temperature ?? defaults.temperature;
+  if (temperature !== undefined) {
+    payload.temperature = temperature;
+  }
+  const topP = req.topP ?? defaults.topP;
+  if (topP !== undefined && !dropSampling.topP) {
+    payload.top_p = topP;
+  }
+  // `off` asks for no reasoning, which this provider never requests anyway.
+  const effort = req.reasoningEffort ?? defaults.reasoningEffort;
+  if (effort !== undefined && effort !== "off" && !dropSampling.effort) {
+    payload.output_config = { effort };
   }
   return payload;
 }
@@ -671,6 +751,13 @@ function ownReasoningBlocks(
     return [];
   }
   return record.body.format === "anthropic" ? record.body.blocks : [];
+}
+
+/** Which of `top_p`/`output_config` a 400 body names (S5a). */
+function namesSamplingFields(body: string): NamedSamplingFields {
+  const topP = /\btop_p\b/.test(body);
+  const effort = /\boutput_config\b|\beffort\b/.test(body);
+  return { topP, effort, any: topP || effort };
 }
 
 function payloadMaxTokens(req: ChatRequest, defaultMaxTokens?: number): number {

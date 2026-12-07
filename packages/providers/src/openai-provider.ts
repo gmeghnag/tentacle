@@ -15,6 +15,7 @@ import type {
   ChatRequest,
   ModelProvider,
   ModelStopReason,
+  ReasoningEffort,
   ReasoningRecord,
   StreamEvent,
   ToolDefinition,
@@ -40,6 +41,13 @@ import {
   userParts,
 } from "./images.ts";
 import { toDraft2020 } from "./json-schema-2020.ts";
+import {
+  DROP_ALL_SAMPLING,
+  NO_NAMED_SAMPLING,
+  NO_SAMPLING_DROP,
+  type NamedSamplingFields,
+  type SamplingDrop,
+} from "./sampling-fields.ts";
 import {
   asRecord,
   positiveInt,
@@ -77,6 +85,15 @@ export interface OpenAIProviderConfig {
   readonly apiKey?: string;
   /** `max_tokens` when the request sets none; unset → omitted (server default). */
   readonly maxTokens?: number;
+  /** `temperature` when the request sets none; unset → omitted (server default). */
+  readonly temperature?: number;
+  /** `top_p` when the request sets none; unset → omitted (server default). */
+  readonly topP?: number;
+  /**
+   * `reasoning_effort` when the request sets none (model-providers S5a);
+   * `"off"` sends the two do-not-reason switches instead.
+   */
+  readonly reasoningEffort?: ReasoningEffort;
   /** Overrides the derived `id`. */
   readonly id?: string;
   /** Injectable fetch, for tests. Defaults to the global `fetch`. */
@@ -231,6 +248,13 @@ export class OpenAIProvider implements ModelProvider {
    * named the field; any other 400 falls back for that request alone.
    */
   private reasoningEchoRefused = false;
+  /**
+   * Which of `top_p`/`reasoning_effort` this endpoint 400ed a request for and
+   * then accepted without (S5a): never send THAT field again. A 400 that named
+   * neither costs one retry without both and latches nothing, so a cause we did
+   * not identify never drops a configured value for the provider's lifetime.
+   */
+  private samplingRefused: SamplingDrop = NO_SAMPLING_DROP;
 
   /** The memoised server-window probe: every outcome, once per instance (D3). */
   private serverWindow: Promise<ServerWindowProbe> | undefined;
@@ -388,6 +412,8 @@ export class OpenAIProvider implements ModelProvider {
       await this.imageOptions(request),
       false,
       this.reasoningEchoRefused ? undefined : this.id,
+      undefined,
+      DROP_ALL_SAMPLING,
     );
     const templated = await post("/apply-template", {
       messages: payload.messages,
@@ -429,6 +455,8 @@ export class OpenAIProvider implements ModelProvider {
     images: ImageBuildOptions,
     reasoningOff: boolean,
     echo: boolean,
+    /** Omit the sampling fields this server refused once (S5a). */
+    dropSampling: SamplingDrop,
   ): Promise<Response> {
     const init: RequestInit = {
       method: "POST",
@@ -441,6 +469,8 @@ export class OpenAIProvider implements ModelProvider {
           images,
           reasoningOff,
           echo ? this.id : undefined,
+          this.config,
+          dropSampling,
         ),
       ),
     };
@@ -469,16 +499,40 @@ export class OpenAIProvider implements ModelProvider {
     const echoing =
       !this.reasoningEchoRefused &&
       request.messages.some((m, i) => i >= floor && ownOpenAIReasoning(m, this.id) !== undefined);
-    let res = await this.post(headers, request, images, wantOff, echoing);
-    if (wantOff && res.status === 400) {
-      // F9: one retry WITHOUT them — never a failed turn. Remembered only if
-      // the retry SUCCEEDS: a 400 for another cause (context over the limit,
-      // a refused tool schema, an oversized image) fails both bodies and says
-      // nothing about the switches, so latching there would silently reason
-      // on every later voice turn of a long-lived daemon.
-      await discardBody(res);
-      res = await this.post(headers, request, images, false, echoing);
-      this.reasoningSwitchesRefused = res.ok;
+    let res = await this.post(headers, request, images, wantOff, echoing, this.samplingRefused);
+    // S5a: `top_p`/`reasoning_effort` a server may not know — one retry without
+    // them (and without the voice switches, F9's retry). Only a field the 400
+    // body NAMES is latched when the retry succeeds; an unnamed 400 drops both
+    // for the retry but is not remembered (the review's silent-drop fix).
+    const sendsTopP = (request.topP ?? this.config.topP) !== undefined;
+    const sendsEffort = (request.reasoningEffort ?? this.config.reasoningEffort) !== undefined;
+    const willSample =
+      (!this.samplingRefused.topP && sendsTopP) || (!this.samplingRefused.effort && sendsEffort);
+    let dropSampling = this.samplingRefused;
+    if (res.status === 400 && (wantOff || willSample)) {
+      const named = willSample ? namesSamplingFields(await safeText(res)) : NO_NAMED_SAMPLING;
+      if (!willSample) {
+        await discardBody(res);
+      }
+      const wasOff = wantOff;
+      dropSampling = {
+        topP:
+          this.samplingRefused.topP ||
+          (sendsTopP && !this.samplingRefused.topP && (named.topP || !named.any)),
+        effort:
+          this.samplingRefused.effort ||
+          (sendsEffort && !this.samplingRefused.effort && (named.effort || !named.any)),
+      };
+      res = await this.post(headers, request, images, false, echoing, dropSampling);
+      if (wasOff) {
+        this.reasoningSwitchesRefused = res.ok;
+      }
+      if (willSample && res.ok) {
+        this.samplingRefused = {
+          topP: this.samplingRefused.topP || (sendsTopP && named.topP),
+          effort: this.samplingRefused.effort || (sendsEffort && named.effort),
+        };
+      }
     }
     if (echoing && res.status === 400) {
       // D9: one retry WITHOUT the echoed reasoning, never a failed turn.
@@ -488,13 +542,13 @@ export class OpenAIProvider implements ModelProvider {
       // for the rest of a long-lived daemon.
       const named = namesEchoField(await safeText(res));
       const off = wantOff && !this.reasoningSwitchesRefused;
-      res = await this.post(headers, request, images, off, false);
+      res = await this.post(headers, request, images, off, false, dropSampling);
       if (off && res.status === 400) {
         // Both single drops 400ed (switches kept, then echo kept): one last
         // try with neither. Only the switches differ from the request just
         // refused, so its success is F9's evidence and latches them.
         await discardBody(res);
-        res = await this.post(headers, request, images, false, false);
+        res = await this.post(headers, request, images, false, false, dropSampling);
         this.reasoningSwitchesRefused = res.ok;
       }
       this.reasoningEchoRefused = res.ok && named;
@@ -699,6 +753,13 @@ export function echoFloor(messages: readonly ChatMessage[], tools?: ChatRequest[
   return 0;
 }
 
+/** Which of `top_p`/`reasoning_effort` a 400 body names (S5a). */
+function namesSamplingFields(body: string): NamedSamplingFields {
+  const topP = /\btop_p\b/.test(body);
+  const effort = /\breasoning_effort\b/.test(body);
+  return { topP, effort, any: topP || effort };
+}
+
 function buildPayload(
   model: string,
   req: ChatRequest,
@@ -707,6 +768,10 @@ function buildPayload(
   reasoningOff = false,
   /** This provider's id when the history's own reasoning is echoed (D3), else unset. */
   echoSource?: string,
+  /** The model entry's configured sampling defaults (model-providers S5a). */
+  defaults: Pick<OpenAIProviderConfig, "temperature" | "topP" | "reasoningEffort"> = {},
+  /** Omit the sampling fields the server refused once (S5a). */
+  dropSampling: SamplingDrop = NO_SAMPLING_DROP,
 ): Record<string, unknown> {
   const payload: Record<string, unknown> = {
     model,
@@ -717,15 +782,29 @@ function buildPayload(
   if (req.tools && req.tools.length > 0) {
     payload.tools = req.tools.map(toWireTool);
   }
-  if (req.temperature !== undefined) {
-    payload.temperature = req.temperature;
+  const temperature = req.temperature ?? defaults.temperature;
+  if (temperature !== undefined) {
+    payload.temperature = temperature;
   }
   // A voice turn asking for no reasoning (docs/feat/voice-conversation.md §4):
   // the two portable switches an OpenAI-compatible server understands. A server
   // that knows neither answers 400 and `stream` retries without them once (F9).
+  // The configured/requested effort maps to the same field; `off` is the pair.
   if (reasoningOff) {
     payload.reasoning_effort = "none";
     payload.chat_template_kwargs = { enable_thinking: false };
+  } else if (!dropSampling.effort) {
+    const effort = req.reasoningEffort ?? defaults.reasoningEffort;
+    if (effort === "off") {
+      payload.reasoning_effort = "none";
+      payload.chat_template_kwargs = { enable_thinking: false };
+    } else if (effort !== undefined) {
+      payload.reasoning_effort = effort;
+    }
+  }
+  const topP = req.topP ?? defaults.topP;
+  if (topP !== undefined && !dropSampling.topP) {
+    payload.top_p = topP;
   }
   const maxTokens = req.maxTokens ?? defaultMaxTokens;
   if (maxTokens !== undefined) {

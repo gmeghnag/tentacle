@@ -90,6 +90,19 @@ export const ModelConfigSchema = z
     /** Max output tokens per model response (`max_tokens` on the wire). */
     maxTokens: z.number().int().positive().optional(),
     /**
+     * Sampling temperature (`temperature` on the wire), 0–2 (model-providers
+     * S5a). Unset sends nothing: the server's own default applies.
+     */
+    temperature: z.number().min(0).max(2).optional(),
+    /** Nucleus sampling (`top_p` on the wire), 0–1. Unset sends nothing. */
+    topP: z.number().min(0).max(1).optional(),
+    /**
+     * How hard a reasoning model thinks (`reasoning_effort` on an
+     * OpenAI-compatible wire, `output_config.effort` on Anthropic). `off`
+     * does not reason; unset sends nothing.
+     */
+    reasoningEffort: z.enum(["off", "low", "medium", "high"]).optional(),
+    /**
      * Raw bytes one image may have on THIS model's wire (docs/feat/attachments-core.md,
      * review H1). Unset: the provider's documented default.
      */
@@ -365,6 +378,12 @@ export const ProviderModelSchema = z
     description: z.string().min(1).max(300).optional(),
     contextWindow: z.number().int().positive().optional(),
     maxTokens: z.number().int().positive().optional(),
+    /** Sampling temperature, 0–2; unset sends nothing (model-providers S5a). */
+    temperature: z.number().min(0).max(2).optional(),
+    /** Nucleus sampling (`top_p`), 0–1; unset sends nothing. */
+    topP: z.number().min(0).max(1).optional(),
+    /** Reasoning effort (`off` does not reason); unset sends nothing. */
+    reasoningEffort: z.enum(["off", "low", "medium", "high"]).optional(),
     maxImageBytes: z.number().int().positive().optional(),
     imageTokens: z.number().int().positive().optional(),
     images: z.boolean().optional(),

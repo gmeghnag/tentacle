@@ -278,6 +278,12 @@ export interface TentacleConfig {
   /** This host's limits on the agent's scheduled wakes (docs/feat/cron-tool.md D3). */
   readonly schedules: ResolvedConfig["schedules"];
   readonly maxTokens?: number;
+  /** `model.temperature`: sampling temperature, 0–2. Unset sends nothing. */
+  readonly temperature?: number;
+  /** `model.topP`: nucleus sampling, 0–1. Unset sends nothing. */
+  readonly topP?: number;
+  /** `model.reasoningEffort`: how hard a reasoning model thinks. Unset sends nothing. */
+  readonly reasoningEffort?: "off" | "low" | "medium" | "high";
   /**
    * `model.maxImageBytes`: raw bytes one image may have on this model's wire
    * (docs/feat/attachments-core.md, review H1). Unset → the provider's default.
@@ -1390,6 +1396,11 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Tenta
     apps: resolved.apps,
     schedules: resolved.schedules,
     ...(resolved.maxTokens !== undefined ? { maxTokens: resolved.maxTokens } : {}),
+    ...(resolved.temperature !== undefined ? { temperature: resolved.temperature } : {}),
+    ...(resolved.topP !== undefined ? { topP: resolved.topP } : {}),
+    ...(resolved.reasoningEffort !== undefined
+      ? { reasoningEffort: resolved.reasoningEffort }
+      : {}),
     ...(resolved.maxImageBytes !== undefined ? { maxImageBytes: resolved.maxImageBytes } : {}),
     ...(resolved.images !== undefined ? { images: resolved.images } : {}),
     ...(resolved.imageDetail !== undefined ? { imageDetail: resolved.imageDetail } : {}),

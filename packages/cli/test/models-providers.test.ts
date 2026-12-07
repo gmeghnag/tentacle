@@ -5,12 +5,14 @@
  */
 import { describe, expect, test } from "bun:test";
 import type { AgentType } from "@tentacle/agent";
+import { withMainEntry } from "@tentacle/config";
 import type { ResolvedModel } from "@tentacle/config";
 import type { ModelProvider } from "@tentacle/core";
 import type { CreateModelProviderOptions } from "@tentacle/providers";
 import type { TentacleConfig } from "../src/config.ts";
 import { laptopModels } from "../src/engine-runtime.ts";
 import {
+  configuredModelProvider,
   createModelProviders,
   subagentModelResolver,
   titleProvider,
@@ -187,6 +189,13 @@ const strip = (o: CreateModelProviderOptions) => {
   return rest;
 };
 
+/** The single provider a spy factory was asked for, without its retry hook. */
+function madeOnce(f: ReturnType<typeof spyFactory>) {
+  const options = f.made[0];
+  if (!options) throw new Error("the factory was not called");
+  return strip(options);
+}
+
 describe("createModelProviders", () => {
   test("an entry's provider gets the entry's endpoint and key, never the main key", () => {
     const s = spyFactory();
@@ -338,5 +347,76 @@ describe("subagentModelResolver", () => {
     expect(before(type({ name: "explore" }), undefined)?.name).toBe("same");
     expect(switchedResolve(type({ name: "explore" }), undefined)?.name).toBe("same");
     expect(switchedResolve(type({ name: "explore" }), undefined)?.modelId).toBe("small");
+  });
+});
+
+describe("S5a sampling defaults reach the factory", () => {
+  test("configuredModelProvider: an alias start carries the alias's values", () => {
+    const started = withMainEntry(
+      {
+        ...config,
+        contextWindow: 128000,
+        models: {
+          ...config.models,
+          qwen: entry({
+            model: "m-qwen",
+            baseURL: "http://home:11434/v1",
+            temperature: 0.3,
+            topP: 0.9,
+            reasoningEffort: "off",
+          }),
+        },
+      },
+      "qwen",
+    );
+    const f = spyFactory();
+    configuredModelProvider(started, started.model, f.create);
+    const made = madeOnce(f);
+    expect(made.model).toBe("m-qwen");
+    expect(made.temperature).toBe(0.3);
+    expect(made.topP).toBe(0.9);
+    expect(made.reasoningEffort).toBe("off");
+  });
+
+  test("forEntry passes the entry's temperature/topP/reasoningEffort", () => {
+    const f = spyFactory();
+    const withSampling = {
+      ...config,
+      models: {
+        ...config.models,
+        same: entry({
+          model: "small",
+          apiKey: MAIN_KEY,
+          contextWindow: 32000,
+          temperature: 0.2,
+          topP: 0.9,
+          reasoningEffort: "low",
+        }),
+      },
+    };
+    createModelProviders(withSampling, f.create).forEntry("same");
+    const made = madeOnce(f);
+    expect(made.temperature).toBe(0.2);
+    expect(made.topP).toBe(0.9);
+    expect(made.reasoningEffort).toBe("low");
+  });
+
+  test("forId passes the main model's values, and an unset one stays absent", () => {
+    const f = spyFactory();
+    createModelProviders(
+      { ...config, temperature: 0.3, topP: 0.8, reasoningEffort: "high" },
+      f.create,
+    ).forId("gpt-x");
+    const made = madeOnce(f);
+    expect(made.temperature).toBe(0.3);
+    expect(made.topP).toBe(0.8);
+    expect(made.reasoningEffort).toBe("high");
+
+    const bare = spyFactory();
+    createModelProviders(config, bare.create).forId("gpt-y");
+    const plain = madeOnce(bare);
+    expect("temperature" in plain).toBe(false);
+    expect("topP" in plain).toBe(false);
+    expect("reasoningEffort" in plain).toBe(false);
   });
 });

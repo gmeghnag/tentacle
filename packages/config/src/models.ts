@@ -24,6 +24,10 @@ export interface MainModel {
   readonly model: string;
   readonly contextWindow: number;
   readonly maxTokens?: number;
+  /** `model.temperature`, inherited like `maxTokens` when the entry sets none. */
+  readonly temperature?: number;
+  readonly topP?: number;
+  readonly reasoningEffort?: "off" | "low" | "medium" | "high";
   /** `model.maxImageBytes`, inherited like `maxTokens` when the entry sets none. */
   readonly maxImageBytes?: number;
   /** `model.images`, inherited like `maxTokens` when the entry sets none. */
@@ -41,6 +45,10 @@ export interface ResolvedModel {
   readonly modelInherited?: true;
   readonly contextWindow: number;
   readonly maxTokens?: number;
+  /** Sampling values: this entry's own, or the main model's in the old shape. */
+  readonly temperature?: number;
+  readonly topP?: number;
+  readonly reasoningEffort?: "off" | "low" | "medium" | "high";
   /** `model.maxImageBytes`: raw bytes one image may have on this model's wire. */
   readonly maxImageBytes?: number;
   /** `model.images` (or `input`): whether this model takes images (`imageLimits` reads it). */
@@ -84,6 +92,11 @@ export function resolveModelEntry(
 ): ResolvedModel {
   const ownsConnection = CONNECTION_KEYS.some((key) => entry[key] !== undefined);
   const maxTokens = inheritLimits ? (entry.maxTokens ?? main.maxTokens) : entry.maxTokens;
+  const temperature = inheritLimits ? (entry.temperature ?? main.temperature) : entry.temperature;
+  const topP = inheritLimits ? (entry.topP ?? main.topP) : entry.topP;
+  const reasoningEffort = inheritLimits
+    ? (entry.reasoningEffort ?? main.reasoningEffort)
+    : entry.reasoningEffort;
   const maxImageBytes = inheritLimits
     ? (entry.maxImageBytes ?? main.maxImageBytes)
     : entry.maxImageBytes;
@@ -97,6 +110,9 @@ export function resolveModelEntry(
     ...(entry.model === undefined ? { modelInherited: true as const } : {}),
     contextWindow: entry.contextWindow ?? main.contextWindow,
     ...(maxTokens !== undefined ? { maxTokens } : {}),
+    ...(temperature !== undefined ? { temperature } : {}),
+    ...(topP !== undefined ? { topP } : {}),
+    ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
     ...(maxImageBytes !== undefined ? { maxImageBytes } : {}),
     ...(images !== undefined ? { images } : {}),
     ...(entry.description !== undefined ? { description: entry.description } : {}),
@@ -244,6 +260,10 @@ interface MainModelFields {
   readonly apiKey?: string;
   readonly contextWindow: number;
   readonly maxTokens?: number;
+  /** The main model's sampling values: an ENTRY's replace them (`withMainEntry`). */
+  readonly temperature?: number;
+  readonly topP?: number;
+  readonly reasoningEffort?: "off" | "low" | "medium" | "high";
   readonly maxImageBytes?: number;
   readonly images?: boolean;
   readonly titleModel?: string;
@@ -257,9 +277,11 @@ interface MainModelFields {
 
 /**
  * The run's main model becomes entry `name` (`--model <entry>`,
- * docs/feat/model-switch.md): its connection, ids and limits replace the main
- * ones. The key is the ENTRY's — with none the main key is removed, never sent
- * to another endpoint — and an entry with its own connection drops
+ * docs/feat/model-switch.md): its connection, ids, limits and sampling values
+ * replace the main ones (a value the entry does not carry is dropped, never
+ * sent from the main model to another endpoint). The key is the ENTRY's — with
+ * none the main key is removed, never sent to another endpoint — and an entry
+ * with its own connection drops
  * `titleModel` (an id on the old endpoint). `models` is untouched.
  */
 export function withMainEntry<C extends MainModelFields>(config: C, name: string): C {
@@ -272,6 +294,9 @@ export function withMainEntry<C extends MainModelFields>(config: C, name: string
     maxTokens: _maxTokens,
     maxImageBytes: _maxImageBytes,
     images: _images,
+    temperature: _temperature,
+    topP: _topP,
+    reasoningEffort: _reasoningEffort,
     titleModel,
     ...rest
   } = config;
@@ -283,6 +308,9 @@ export function withMainEntry<C extends MainModelFields>(config: C, name: string
     contextWindow: entry.contextWindow,
     ...(entry.apiKey !== undefined ? { apiKey: entry.apiKey } : {}),
     ...(entry.maxTokens !== undefined ? { maxTokens: entry.maxTokens } : {}),
+    ...(entry.temperature !== undefined ? { temperature: entry.temperature } : {}),
+    ...(entry.topP !== undefined ? { topP: entry.topP } : {}),
+    ...(entry.reasoningEffort !== undefined ? { reasoningEffort: entry.reasoningEffort } : {}),
     ...(entry.maxImageBytes !== undefined ? { maxImageBytes: entry.maxImageBytes } : {}),
     ...(entry.images !== undefined ? { images: entry.images } : {}),
     ...(titleModel !== undefined && entry.apiKeySource === "inherited" ? { titleModel } : {}),

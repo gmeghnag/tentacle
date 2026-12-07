@@ -87,7 +87,10 @@ file, and keeps a model server already answering on 8080.
 | `model.maxTokens` | `TENTACLE_MAX_TOKENS` | omitted for openai (the server decides); `64000` for anthropic | Max output tokens per response (`max_tokens` on the wire). |
 | `model.model` | `TENTACLE_MODEL` | "default" | The model id sent to the endpoint (`--model <id>` beats it, for that command). |
 | `model.provider` | `TENTACLE_PROVIDER` | "openai" | The API flavour: `openai` (chat/completions) or `anthropic` (Messages). |
+| `model.reasoningEffort` | — | — | How hard a reasoning model thinks; unset sends nothing. |
+| `model.temperature` | — | — | Sampling temperature on the wire, 0–2; unset sends nothing. |
 | `model.titleModel` | — | — | The old-shape spelling of the top-level `titleModel`; still read. |
+| `model.topP` | — | — | Nucleus sampling (`top_p`) on the wire, 0–1; unset sends nothing. |
 | `models.*.apiKey` | — | — | A literal API key for this entry — stored in plaintext (prefer `apiKeyCommand`). |
 | `models.*.apiKeyCommand` | — | — | A shell command whose stdout is this entry's key; run at startup. |
 | `models.*.autoTitle` | — | — | Accepted for the shape of `model`; has no effect inside an entry. |
@@ -100,7 +103,10 @@ file, and keeps a model server already answering on 8080.
 | `models.*.maxTokens` | — | — | Max output tokens per response; unset: `model`'s. |
 | `models.*.model` | — | — | The model id sent to the endpoint; unset: `model`'s. |
 | `models.*.provider` | — | — | The API flavour; setting it (or any connection key) inherits no endpoint or key from `model`. |
+| `models.*.reasoningEffort` | — | — | Reasoning effort for this model; unset: `model`'s. |
+| `models.*.temperature` | — | — | Sampling temperature for this model; unset: `model`'s. |
 | `models.*.titleModel` | — | — | Accepted for the shape of `model`; has no effect inside an entry. |
+| `models.*.topP` | — | — | Nucleus sampling (`top_p`) for this model; unset: `model`'s. |
 | `mount.hide` | — | — | The paths to hide — this list REPLACES the default one. |
 | `mount.hideExtra` | — | — | Extra paths to hide, ADDED to the default list. |
 | `network` | `TENTACLE_NETWORK` | — | Network of `run`'s container: a name, or `none` for air-gapped runs; `--network` wins. |
@@ -124,6 +130,9 @@ file, and keeps a model server already answering on 8080.
 | `providers.*.models.*.input` | — | — | What this model takes in; unset: its provider's. |
 | `providers.*.models.*.maxImageBytes` | — | — | Raw bytes one image may have on this model's wire. |
 | `providers.*.models.*.maxTokens` | — | — | Max output tokens per response for this model. |
+| `providers.*.models.*.reasoningEffort` | — | — | Reasoning effort for this model; unset sends nothing. |
+| `providers.*.models.*.temperature` | — | — | Sampling temperature for this model, 0–2; unset sends nothing. |
+| `providers.*.models.*.topP` | — | — | Nucleus sampling (`top_p`) for this model, 0–1; unset sends nothing. |
 | `providers.*.provider` | — | — | The API flavour of this server: `openai` (chat/completions) or `anthropic`. |
 | `providers.*.sensorsWarning` | — | — | Show the health-data notice when this provider's model is offered the sensors tools. |
 | `push.enabled` | — | `true` | Whether this daemon pushes notifications to its paired phones. |

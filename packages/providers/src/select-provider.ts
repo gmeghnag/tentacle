@@ -28,6 +28,12 @@ export interface CreateModelProviderOptions {
   readonly apiKey?: string;
   /** Max output tokens when the request sets none (`model.maxTokens`). */
   readonly maxTokens?: number;
+  /** Sampling temperature when the request sets none (`model.temperature`). */
+  readonly temperature?: number;
+  /** Nucleus sampling when the request sets none (`model.topP`). */
+  readonly topP?: number;
+  /** Reasoning effort when the request sets none (`model.reasoningEffort`). */
+  readonly reasoningEffort?: "off" | "low" | "medium" | "high";
   /** Injectable fetch, for tests. */
   readonly fetch?: typeof fetch;
   /** Told about each retried connection drop (the caller logs it). */
@@ -73,6 +79,9 @@ export function createModelProvider(options: CreateModelProviderOptions): Retryi
     model: options.model,
     ...(options.apiKey !== undefined ? { apiKey: options.apiKey } : {}),
     ...(options.maxTokens !== undefined ? { maxTokens: options.maxTokens } : {}),
+    ...(options.temperature !== undefined ? { temperature: options.temperature } : {}),
+    ...(options.topP !== undefined ? { topP: options.topP } : {}),
+    ...(options.reasoningEffort !== undefined ? { reasoningEffort: options.reasoningEffort } : {}),
     ...(options.images !== undefined ? { images: options.images } : {}),
     ...(options.maxImageBytes !== undefined ? { maxImageBytes: options.maxImageBytes } : {}),
     fetch: timed,
