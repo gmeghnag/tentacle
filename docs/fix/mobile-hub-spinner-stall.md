@@ -260,3 +260,9 @@ Privacy: no IP, user name, host or key path in the diff. Executor behaved honest
 1. MEDIUM — the plan's load-bearing gate was skipped again: no repro, no e2e flow (`NN-hub-arc-spins`), no red-on-main evidence. The hypothesis stays a story (AGENTS §0/§2), and the wiring test pins structure only, never rotation. The doc's "correct and harmless" claim is not proof the stall is fixed. Needs a simulator run (red on main, green here), or an owner decision to accept an unverified fix.
 
 *— claude-opus-5-5, 2026-12-07*
+
+### Round 3
+
+**REQUEST-CHANGES (owner decision needed).** Gate: `bun test apps/mobile/test/hub-* apps/mobile/test/e2e*` 735 pass / 0 fail; typecheck and lint clean. Flow 55 and `arc-check.ts` are sound (crop + pixel count, non-vacuity shown by the executor). But the executor's own red run on main shows the arc turns when the turn starts with the hub hidden (1810 px differ), so the plan's load-bearing assumption is refuted and Branch B says STOP. The diff ships a fix whose bug is not reproduced, with no evidence it changes behaviour (a red test passing on both old and new code, AGENTS §4/§9). Also: `arc-check.ts`/flow rely on a hard-coded crop box (`ARC_BOX_*`) at 0.82-0.91 of the height, so on another device size the box may miss the hub and fail, or pass on header noise. Did not re-run the simulator myself. Options: owner accepts the harmless extraction + regression flow as-is (rename the changelog to not claim a fix), or authorises the AppState/back-to-back-turn repro.
+
+*— claude-opus-5-5, 2026-12-07*
