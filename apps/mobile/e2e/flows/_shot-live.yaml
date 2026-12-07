@@ -1,0 +1,24 @@
+appId: so.tentacle.app
+---
+# `_shot-live` (fix/e2e-desktop-control-countdown): `_shot`'s twin for a screen
+# that never comes to rest. While a `HOLD` turn runs, the running indicator
+# animates forever, so each `waitForAnimationToEnd` in `_shot` burns its whole
+# ~15 s budget — three per shot, ≈45 s. Flow 51 takes two such shots inside the
+# harness's 120 s `HOLD` (`run.ts`, `holdMs: 120_000`), so the turn was over
+# before its +10 min assertion could see the banner. Same appearance walk (light,
+# dark, back to light), but it gates on the state the next shot needs — the
+# desktop lease banner, already asserted by the caller — instead of on rest.
+- extendedWaitUntil:
+    visible:
+      id: "desktop-banner"
+    timeout: 5000
+- takeScreenshot: ${SHOT}-light
+- runScript:
+    file: "appearance.js"
+    env:
+      NAME: "dark"
+- takeScreenshot: ${SHOT}-dark
+- runScript:
+    file: "appearance.js"
+    env:
+      NAME: "light"

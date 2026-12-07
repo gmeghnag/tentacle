@@ -52,7 +52,55 @@ Verdict: **not an app regression** — no user-visible bug, the flow is too slow
 
 ## Execution
 
-(empty — filled by the executor)
+**Load-bearing check, re-run (RED).** `scripts/e2e-gate.sh <udid> --only
+51-desktop-control` on the branch before any edit (run `1796681732208`):
+`GATE FAIL — 0 passed, 1 failed (of 1; 227 s)`, `51-desktop-control FAIL`,
+«Assertion is false: "[\s\S]*Controlling Notes[\s\S]* 1[0-9]:[0-5][0-9] left
+[\s\S]*" is visible». Its `commands.json` confirms the budget, not a regression:
+the six `waitForAnimationToEnd` steps inside the banner phase took 15.05–15.40 s
+each (3 per shot, ≈92 s), the HOLD turn started at the second-ask `runScript`,
+and the +10 assertion began **122.3 s** later — past the 120 s hold. (The fresh
+worktree needed `bun install --frozen-lockfile` first: no workspace links
+existed, so `run.ts` could not import `@tentacle/client`.)
+
+**As built** (no drift from the Implementation).
+1. `apps/mobile/e2e/flows/_shot-live.yaml` (new, 24 lines): light → dark →
+   light like `_shot.yaml` but with NO `waitForAnimationToEnd`; it gates once on
+   `extendedWaitUntil visible id: desktop-banner` (5 s), a state the caller has
+   already asserted. Header comment names why (a running turn never settles, and
+   flow 51's two shots must fit the 120 s HOLD).
+2. `apps/mobile/e2e/flows/51-desktop-control.yaml:147` and `:161`: the two banner
+   shots (`51-banner-compact`, `51-banner-expanded`) call `_shot-live.yaml`; a
+   comment above the first names the HOLD budget (`run.ts`, `holdMs: 120_000`).
+   Every countdown assertion, the ask/tap steps and `_shot.yaml` itself are
+   untouched.
+3. `apps/mobile/e2e/README.md:171-173`: three lines after the `HOLD` note — a
+   shot taken while a HOLD turn runs uses `_shot-live.yaml`, because the running
+   screen never rests and `_shot`'s waits burn their full timeout.
+
+**Green (same command).** Run `1796682374562`: `GATE PASS — 1 passed, 0 failed
+(of 1; 141 s)`, `51-desktop-control PASS`. Its `commands.json`, banner phase:
+turn start → +10 assertion **39.0 s** (was 122.3 s); the shot steps are 0.08–0.20 s
+each (was 15 s); the only long steps left are the two `tapOn`s Maestro settles
+(13.7 / 13.8 s), inherent to a tap on the live screen. All four banner shots
+exist (`-light`/`-dark` for compact and expanded), so failure mode (c) holds:
+the walk still ends light and both appearances are captured.
+
+**Failure modes.** (a) A shot may catch a transition — accepted (screenshots are
+not asserted; the preceding `desktop-banner` / `desktop-banner-thumb` waits gate
+the state). (b) Budget now 39 s against 120 s, a 3× margin. (c) checked above.
+
+**Non-vacuity.** The RED run is the same tree with both banner shots on
+`_shot.yaml` — i.e. the revert — and it fails on the named assertion; the only
+delta between it and the green run is the two `runFlow` file names plus the new
+helper. No unit test applies to a Maestro flow (Implementation says so).
+
+**Changelog:** none — test-only (the doc's metadata, AGENTS §10).
+
+**Unverified.** Which merge made the live screen stop settling (optional per the
+Implementation): not bisected, and the fix does not depend on it.
+
+*— claude-sonnet-5-5, 2026-12-07*
 
 ## Review
 

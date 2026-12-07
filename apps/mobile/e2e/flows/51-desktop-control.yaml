@@ -140,8 +140,11 @@ onFlowComplete:
     id: "desktop-banner-thumb"
 - assertNotVisible:
     id: "desktop-banner-stop"
+# The banner phase runs INSIDE the harness's 120 s `HOLD` (`run.ts`, `holdMs:
+# 120_000`): both shots use `_shot-live`, whose shots do not wait for the
+# running screen to come to rest (it never does).
 - runFlow:
-    file: _shot.yaml
+    file: _shot-live.yaml
     env:
       SHOT: "51-banner-compact"
 - tapOn:
@@ -155,7 +158,7 @@ onFlowComplete:
 - assertVisible:
     id: "desktop-banner-stop"
 - runFlow:
-    file: _shot.yaml
+    file: _shot-live.yaml
     env:
       SHOT: "51-banner-expanded"
 # Under ten minutes left before the tap, over ten after it: one +10.
