@@ -1060,3 +1060,36 @@ I did not run `test:android` this round: the measurement it depends on (step 1) 
 Privacy scan of the round's diff: clean.
 
 *— claude-opus-5-5, 2026-12-07* (same model family as the orchestrator; a fresh context)
+
+### Round 3 (resumed) — the readLive measurement (step 1)
+
+**Verdict: REQUEST-CHANGES — STOP at step 1: the hypothesis as approved is NOT confirmed.**
+No product code was edited.
+
+The probe was temporary and lived only in the scratch tree on the second Mac (never committed).
+- It logged each `readLive` (whether the file exists, the length it returned, whether it threw), each `append` (the length it got, whether the text was readable, the line), each `writeLive` length and each rotation.
+- The output went to `console.log`, and was read back with `adb logcat`.
+- One `bun run test:android` → **`G0-AND PASS`** (exit 0), 123 probe lines.
+
+Result:
+- **`readLive` threw 0 times. There were 0 rotations.** So "a read error turned into `""`" is not what loses the lines.
+- **What does lose them: a read right after a write returns stale or empty content.** It does not throw. Each line below is from the logcat:
+  - First launch, on an empty container: `writeLive len=95` → the next read says `exists=false` → `writeLive len=95`. The `pq=kem` line is replaced by `pq=sig`, and that one by `lock`. **Both selection lines are lost.**
+  - `writeLive len=608` → next `readLive exists=true len=0` → `writeLive len=101`. Everything before `dial-open` is wiped, which is the symptom from rounds 1–2.
+  - Shorter content than was just written: `writeLive len=362` → next read `len=295`. `writeLive len=802` → `len=735`. `writeLive len=1376` → `len=1306`. Each time, one line is lost.
+  - In the second launch, a read of `len=0` led to `writeLive len=76`. The read after that returned `len=1244`, so the 76-byte write was itself overwritten.
+- Count: 7 reads out of about 40 were stale or empty in this one run.
+- The gate passed only because, this time, the wipes in the relaunch missed the two selection lines.
+
+Conclusion: the cause is in the same family as the hypothesis. A read-modify-write in `appendNow` (`app-log-fs.ts:98-115`) depends on a read that is not consistent with the write before it (`app-log-fs-expo.ts:32-47`). But the cause is not a thrown read. So the fix the orchestrator conditioned on that, "a read whose error becomes `""` must never empty the file" (a fake whose read throws once), would **not** fix what was measured.
+
+**The orchestrator must decide (STOP rule):**
+- A true append with no read-before-write would fix both mechanisms: the `append` write option that `app-log-fs-expo.ts:41-46` names, with rotation decided from a size kept in memory or from `File.size`.
+- A fix that only guards against a throwing read would not.
+- The red test would then be a fake whose `readLive` returns stale content once. The old code loses lines with that fake.
+
+Gate (local): `app-log-fs` + `app-log` 31 pass / 0 fail. `bun run lint`: clean (3229 files). `bun run typecheck`: clean.
+I did not run the five `test:android` runs or `bun run check`, because the rule says STOP at step 1. The diff since Round 3 changes docs only.
+Privacy scan of `git diff main...HEAD` for addresses, users, hosts and key paths: clean.
+
+*— claude-opus-5-5, 2026-12-07*
