@@ -311,6 +311,9 @@ const PINNED_GATES: readonly [string, number][] = [
   // that a POSIX host cannot run; the logic they exercise is covered on every host
   // by the fakes in secret-seal.test.ts (DPAPI); the DACL has no POSIX twin — nothing
   // POSIX is skipped. Run on the Windows test PC before each Windows release.
+  // fix/windows-native-fails: two win32-ONLY ADDITIONS (case-variant spellings; a UNC
+  // writable dir) — a POSIX host runs the rest of each test; nothing is skipped on win32.
+  ["packages/exec/test/confinement.test.ts", 2],
   ["packages/exec/test/win-acl.test.ts", 1],
   ["packages/exec/test/win-dpapi.test.ts", 1],
   // feat/windows-k8s T4: twin real-spawn tests — the win32 branch writes a .cmd and the
