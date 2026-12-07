@@ -173,6 +173,12 @@ As built, in order (red → green):
 
 Changelog: `changelog.d/windows-browser-native.added.md`. Protocol and TODO.md untouched.
 
+### Fix round 2
+
+*— claude-sonnet-5-5, 2026-12-07*
+
+- **Native proof (HIGH) NOT FIXED — blocked.** `git bundle create` and, as a different route, `git archive` into the task scratch dir were both refused for approval, so no source reached the Windows test PC (nothing was run there, no registry key touched). The MEDIUM (non-ASCII path) was already fixed in round 1 and needs no change. Needs the owner to allow `git bundle`/`git archive` for this session, or to run Native proof steps 1–4 by hand.
+
 ## Review
 
 **Verdict: REQUEST-CHANGES** — the load-bearing assumption (Chrome launches a `.cmd` from the registry key) is still unproven natively.
