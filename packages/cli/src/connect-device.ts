@@ -364,6 +364,7 @@ export async function connectComputer(
     readonly write: (line: string) => void;
     readonly startTui: ConnectDeps["startTui"];
     readonly pick?: ConnectDeps["pick"];
+    readonly colour?: ConnectDeps["colour"];
     /**
      * `ps`'s answer for a name that is no paired computer (a session id, a
      * folder): the command that works, or `undefined` for nothing.
@@ -402,6 +403,7 @@ export async function connectComputer(
         startTui: deps.startTui,
         onClient: keeper.onClient,
         ...(deps.pick === undefined ? {} : { pick: deps.pick }),
+        ...(deps.colour === undefined ? {} : { colour: deps.colour }),
       },
     );
   } catch (error) {

@@ -141,7 +141,7 @@ async function logEntries(file: string): Promise<LogLine[]> {
 }
 
 function uidOf(err: string): string {
-  const m = /\[session\] ([0-9a-f-]{36}) — resume: tentacle --resume /.exec(err);
+  const m = /^tentacle --resume ([0-9a-f-]{36})$/m.exec(err);
   return m?.[1] ?? "";
 }
 

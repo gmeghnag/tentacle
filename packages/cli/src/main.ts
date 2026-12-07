@@ -1094,6 +1094,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
           // -- reading `config` here was a use before its `let`, a ReferenceError
           // at the first multi-session `--resume`).
           ...(pick ? { pick } : {}),
+          colour,
         },
       );
       return 0;
@@ -1116,6 +1117,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         configDir,
         keys: (io.connectKeys ?? defaultKeyStores)(configDir),
         write: err,
+        colour,
         startTui,
         ...(pick ? { pick } : {}),
         explainMissing: (arg) =>
@@ -3023,7 +3025,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     } finally {
       const notSaved = await plain.finish();
       if (plain.opened) {
-        process.stderr.write(`[session] ${plain.uid} — resume: tentacle --resume ${plain.uid}\n`);
+        process.stderr.write(`${dimIf(`tentacle --resume ${plain.uid}`, colour)}\n`);
       }
       for (const line of notSaved) {
         process.stderr.write(line);
@@ -3057,16 +3059,11 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     // that reuses a running daemon is governed by this project's relay rule
     // (owner Q3), so the config's answer is that daemon's.
     let daemonRelays = relayChoice({ config: config.relay }).kind === "on";
-    // `/detach` asked for the exit: the `[remote] …stays on the daemon` line is
-    // replaced by the richer one.
+    // `/detach` asked for the exit: the bare way-back command is replaced by the
+    // richer line.
     let detachedHere = false;
-    // `/quit` ENDED the session this TUI sat on (docs/feat/session-verbs.md D3):
-    // then it stays nowhere, so neither exit line may promise a `--resume`.
-    let quitEndedSession = false;
-    // The uid a typed `/quit` asked to END, and the close's answer: `ifLast` may
-    // be REFUSED (another client is attached), so the exit line reads the daemon's
-    // own `closed` — never the fact that a close was asked for (review round 4
-    // MEDIUM 2).
+    // The uid a typed `/quit` asked to END (docs/feat/session-verbs.md D3), and
+    // the close in flight, awaited before the transport goes.
     let quitEndedId: string | null = null;
     let quitClosing: Promise<boolean> | null = null;
     const hopDeps: Omit<HopTargetDeps, "shared"> = {
@@ -3382,21 +3379,18 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       teardown: async () => {
         presence.remove();
         offTarget();
-        // The close was asked for before Ink unmounted; its ANSWER is what the
-        // exit line reports. Bounded, so a wedged daemon cannot hold the exit.
+        // The close was asked for before Ink unmounted: let it be answered before
+        // the transport goes. Bounded, so a wedged daemon cannot hold the exit.
         if (quitClosing !== null) {
-          quitEndedSession = await settledQuitClose(quitClosing);
+          await settledQuitClose(quitClosing);
         }
         await facade.dispose();
       },
       write: err,
     });
-    // `/quit` ENDED it: archived on the daemon, reopened by id (D3, owner decision
-    // 2) — or the close was refused because the phone is still on it, and the
-    // session stays theirs. What it did, never what was asked.
-    const quitLine = quitExitLine(
-      quitEndedId === null ? null : { id: quitEndedId, closed: quitEndedSession },
-    );
+    // After a `/quit`: the command that reopens it (archived) or returns to it
+    // (close refused, another client is on it) is the same.
+    const quitLine = quitExitLine(quitEndedId, colour);
     if (quitLine !== null) {
       err(quitLine);
     }
@@ -3433,9 +3427,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
           })}\n`,
         );
       } else {
-        err(
-          `[remote] session ${staying} stays on the daemon — resume: tentacle --resume ${staying}\n`,
-        );
+        err(`${dimIf(`tentacle --resume ${staying}`, colour)}\n`);
       }
     }
     return 0;
@@ -3469,7 +3461,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     err(`${new AnswerSplit(false).error(error)}${runUsage.line(Date.now() - startedAt)}\n`);
     return 1;
   }
-  err(`[session] ${oneshot.uid} — resume: tentacle --resume ${oneshot.uid}\n`);
+  err(`${dimIf(`tentacle --resume ${oneshot.uid}`, colour)}\n`);
   const mcp = await connectMcpServers(config.mcpServers);
   connected.mcp = mcp;
   for (const [name, message] of Object.entries(mcp.errors)) {

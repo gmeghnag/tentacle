@@ -133,4 +133,33 @@ Gate: the affected files, then full `bun run check` before merge.
 
 ## Execution
 
+*— claude-sonnet-5-5, 2026-12-07*
+
+- **Load-bearing check: holds.** `err` and `colour` come from `process.stderr`
+  (injected `err` is not a terminal); both `connect` paths pass `err` as `write`.
+- **Red first:** the new tests on the old code gave 61 pass, 9 fail, all on
+  assertions of the exit text. This is also the repro of the old wording.
+- **As built:** `quit-exit.ts`, `connect.ts`, `connect-device.ts`, `main.ts`, the
+  five test files and `changelog.d/exit-resume-line.changed.md`, per the Design.
+  No schema change. No drift.
+- **Green:** 103 pass, 0 fail (`quit-exit-line`, `connect`, `oneshot-session`,
+  `resume-hosted`, `connect-hint`, `connect-device-main`, `connect-device`);
+  changelog tests 21 pass; `biome check` on the nine changed TS files clean.
+- **Mutations** (each applied, run, restored):
+
+```
+quit line never dimmed: 3 pass, 1 fail
+connect ignores colour: 43 pass, 2 fail
+connect always dims: 42 pass, 3 fail
+archived loop dropped: 43 pass, 2 fail
+queued line not dimmed: 44 pass, 1 fail
+one-shot always dims: 10 pass, 2 fail
+hosted line reverted: 8 pass, 1 fail   (text guard)
+```
+
+- **Not covered by a test:** `colour` forwarding from `main` and
+  `connectComputer`, and the line after the interactive plain run (`main.ts`,
+  `plain.uid`): typecheck and review only. `remote-control.live.test.ts` is
+  opt-in and was not run. Full `bun run check` is left to the gate script.
+
 ## Review

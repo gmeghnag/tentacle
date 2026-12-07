@@ -46,6 +46,7 @@ import {
 import { createHooksTrustResolver } from "./hooks-trust.ts";
 import { remoteJobsView } from "./local-runtime.ts";
 import { routingAutoAccept } from "./session-auto-accept.ts";
+import { dimIf } from "./streams.ts";
 import { APP_RELEASE_VERSION, CLIENT_INFO } from "./version.ts";
 
 /**
@@ -254,6 +255,8 @@ export interface ConnectDeps {
    * Ink owns the terminal, is written after it exits (AGENTS §7).
    */
   readonly onClient?: (client: RemoteClient, report: (error: Error) => void) => void;
+  /** Whether `write`'s terminal takes colour: dims the exit lines. Absent → plain. */
+  readonly colour?: boolean;
 }
 
 export async function connectTui(
@@ -481,20 +484,18 @@ export async function connectTui(
     }));
     client.close();
     sink.flush(write);
-    // After Ink unmounted (AGENTS §7): what was left running, and how to come back.
+    // After Ink unmounted (AGENTS §7): how to come back, as the bare command.
+    const colour = deps.colour === true;
+    const wayBack = (id: string): string =>
+      `${dimIf(`tentacle attach ${oneLine(options.url)} --resume ${oneLine(id)}`, colour)}\n`;
     for (const id of archived) {
-      write(
-        `[attach] session ${shortId(id)} ended and archived — reopen: tentacle attach ${oneLine(options.url)} --resume ${oneLine(id)} (or /sessions)\n`,
-      );
+      write(wayBack(id));
     }
     for (const { id, staying } of left) {
-      write(
-        `[attach] left session ${shortId(id)} on the daemon — resume: tentacle attach ${oneLine(options.url)} --resume ${oneLine(id)}\n`,
-      );
+      write(wayBack(id));
       if (staying > 0) {
-        write(
-          `[attach] ${staying} queued ${staying === 1 ? "message stays" : "messages stay"} on the daemon in session ${shortId(id)}\n`,
-        );
+        const queued = `[attach] ${staying} queued ${staying === 1 ? "message stays" : "messages stay"} on the daemon in session ${shortId(id)}`;
+        write(`${dimIf(queued, colour)}\n`);
       }
     }
   }
