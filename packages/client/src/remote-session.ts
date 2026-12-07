@@ -35,6 +35,7 @@ import {
   type ModelsResult,
   type PreviewRow,
   type PreviewStopResult,
+  type ProfilesResult,
   type QueueState,
   type ScheduleDeleteResult,
   type ScheduleRow,
@@ -48,6 +49,7 @@ import {
   type SessionToolsResult,
   type SessionUpdate,
   type SetModelResult,
+  type SetProfileResult,
   type SubagentRow,
   type TurnEnd,
   type UpdateSettingsResult,
@@ -118,6 +120,7 @@ import {
 
 /** `/model` on a pod session: its model is the laptop's, never its daemon's (AGENTS §7). */
 const MODEL_SWITCH_UNTRUSTED = "model switching is not available in a container session";
+const PROFILES_UNTRUSTED = "profiles can't be switched in a container session";
 
 /**
  * A turn the DAEMON said failed: `turn_end{stopReason:"error", error:{…}}`
@@ -1625,6 +1628,37 @@ export class RemoteSession implements SessionStreamListener {
       throw new Error("this session is not open yet");
     }
     return this.client.setModel(sessionId, name);
+  }
+
+  /**
+   * `/profile`'s list (docs/feat/model-providers-s4.md D4). Only a daemon that
+   * owns its config is asked (`daemonWakes`, as `models`): a pod session
+   * rejects locally and sends nothing (AGENTS §7). Before the first message
+   * there is no id: the host's list, nothing opened.
+   */
+  async profiles(options: { readonly wait?: boolean } = {}): Promise<ProfilesResult> {
+    if (!this.daemonWakes) {
+      throw new Error(PROFILES_UNTRUSTED);
+    }
+    return this.client.profiles(this.id ?? undefined, options);
+  }
+
+  /**
+   * `/profile <name>` (null: the base file), under the same trust rule. Before
+   * the first message it OPENS the session first (`ensureOpen`, the ONE path).
+   */
+  async setProfile(name: string | null): Promise<SetProfileResult> {
+    if (!this.daemonWakes) {
+      throw new Error(PROFILES_UNTRUSTED);
+    }
+    if (this.id === null) {
+      await this.ensureOpen();
+    }
+    const sessionId = this.id;
+    if (sessionId === null) {
+      throw new Error("this session is not open yet");
+    }
+    return this.client.setProfile(sessionId, name);
   }
 
   /**

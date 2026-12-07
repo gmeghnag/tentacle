@@ -194,6 +194,32 @@ error naming the right form).
 Key precedence: `TENTACLE_MODEL_API_KEY` › file `apiKey` › file `apiKeyCommand`.
 `TENTACLE_CONFIG_DIR` (or `XDG_CONFIG_HOME`) moves the config directory.
 
+## Switching profile in a session
+
+`/profile` (in the TUI; on the phone, the Profile segment of the Model sheet)
+lists the config's profiles — `default` is the file without a profile, or
+`no profile` when you defined one literally named `default` — and switches THIS
+session, from the next message. `/profile <name>` switches directly. New
+sessions still start from the config, and a resumed session runs the profile
+the run started with.
+
+A switch applies the session's own settings: `model`, `autoTitle`,
+`titleModel`, `subagents`, `tools.enabled`, `loadSkills`, `skills`,
+`systemPromptFile`, `loadAgentsMd`, `systemPromptEnvironment`, `maxIterations`,
+`contextAwareness`, `contextReset` and `contextPrune`. The profile's tool and
+skill switches replace the session's (MCP and browser switches stay); approvals
+already given in the session are kept. Everything else belongs to the process —
+`hooks`, `mcpServers`, `packages`, `tools.writableDirs` and the other `tools.*`,
+relay, push, voice and the rest — and is NOT applied: the row says
+`restart to apply: …` for each such setting the profile changes, before you
+choose it.
+
+The switch uses the config as it was read at start: an edit to the file, or a
+changed `${VAR}`, needs a restart. No key command runs: a profile whose key
+command failed (or never ran) at start is refused. A container session
+(`run`/`attach`) cannot switch — start it with `tentacle run --profile <name>`.
+An old-shape config needs `tentacle config migrate` first.
+
 ## Desktop control (macOS)
 
 `desktop.neverCapture` is the only desktop key, and it is this host's: the apps

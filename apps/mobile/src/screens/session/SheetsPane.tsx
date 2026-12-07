@@ -151,6 +151,8 @@ export const SheetsPane = memo(function SheetsPane(props: SheetsPaneProps): JSX.
           view={slice.modelSheet}
           onFilter={(text) => controller.filterModels(text)}
           onChoose={(key) => actions.current.chooseModel(key)}
+          onTab={(tab) => void controller.modelTab(tab)}
+          onChooseProfile={(key) => actions.current.chooseProfile(key)}
           onClose={() => actions.current.closeModelSheet()}
         />
       ),

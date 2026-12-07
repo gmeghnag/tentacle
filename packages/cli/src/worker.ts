@@ -24,6 +24,7 @@ import type {
   ToolImageStore,
 } from "@tentacle/core";
 import {
+  type AgentReuse,
   type BrowserHostPort,
   Connection,
   SessionHost,
@@ -33,6 +34,7 @@ import { setGroupForwarder } from "@tentacle/exec";
 import type { McpServerStatus } from "@tentacle/mcp";
 import { type DuplexChannel, type MessageEndpoint, messagePortChannel } from "@tentacle/transport";
 import { logDaemonError } from "./daemon-log.ts";
+import { createProfileSwitch } from "./profile-switch.ts";
 import "./pdf-worker-url.ts";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
@@ -96,6 +98,11 @@ export function workerAgentFactory(
      * D4/amend. 1), read beside `desktopAuto`: grants cannot outlive a switch-off.
      */
     readonly desktopAutoEpoch?: () => number;
+    /**
+     * A live session's own broker/jobs/approvals: a rebuild must reuse them
+     * (docs/feat/session-settings-apply.md; one broker, AGENTS §7).
+     */
+    readonly reuse?: AgentReuse;
   },
   options: {
     readonly skillScan?: SkillScan;
@@ -113,6 +120,11 @@ export function workerAgentFactory(
     // Hook failures go to the daemon error log, never the terminal Ink owns.
     {
       log: (line) => logDaemonError(config.configDir, line),
+      ...(ctx.reuse ? { permissions: ctx.reuse.permissions } : {}),
+      ...(ctx.reuse?.jobs ? { jobs: ctx.reuse.jobs } : {}),
+      ...(ctx.reuse?.agentJobs ? { agentJobs: ctx.reuse.agentJobs } : {}),
+      ...(ctx.reuse?.grants ? { grants: ctx.reuse.grants } : {}),
+      ...(ctx.reuse?.workflows ? { workflowDriver: ctx.reuse.workflows } : {}),
       ...(options.skillScan ? { skillScan: options.skillScan } : {}),
       // A test's recorder, so a turn's request can be inspected (T10).
       ...(options.createProvider ? { createProvider: options.createProvider } : {}),
@@ -135,7 +147,10 @@ export function workerAgentFactory(
       // `workload_shell` (docs/feat/workload-shell.md D3): the worker IS the
       // user's own host, so it holds the kubeconfig / docker endpoint the tool
       // dials. A pod daemon never passes this.
-      workloadShell: { backend: new LaptopWorkloadShellBackend() },
+      workloadShell: {
+        backend: new LaptopWorkloadShellBackend(),
+        ...(ctx.reuse?.workloadShells ? { reuse: ctx.reuse.workloadShells } : {}),
+      },
       // Workflows (docs/feat/agent-workflows.md D3): the laptop runs them; a run
       // lives as long as this worker (a TUI quit cuts it, closed at next load).
       workflows: true,
@@ -211,6 +226,9 @@ export function workerSessionHost(
   // image's bytes (docs/feat/attachments-prompt.md D4). `undefined` = off.
   const images = daemonImagePolicy(config);
   const apps = appsServiceOf(config, (line) => logDaemonError(config.configDir, line));
+  // `/profile` (docs/feat/model-providers-s4.md D5): the start config by
+  // reference; a prepared profile overlay for a switched session.
+  const profiles = createProfileSwitch(config, { discovery: modelDiscoveryFor(config) });
   return new SessionHost({
     defaultCwd: config.cwd,
     onSessionDeleted: (id) => void toolOutputStore().removeSession(id),
@@ -233,7 +251,9 @@ export function workerSessionHost(
     identity: { tentacle: deps.version, kind: "worker" },
     newSessionSkills: () => skillScan.newSession(),
     // `/model` (docs/feat/model-switch.md): this host runs its own config's model.
-    models: () => modelCatalogue(config),
+    models: (profile) => modelCatalogue(profiles.configFor(profile)),
+    // `/profile` (docs/feat/model-providers-s4.md): the config's profiles.
+    profiles,
     // The picker's groups (docs/feat/model-providers-s2.md D3): this host asks its own servers.
     modelDiscovery: modelDiscoveryFor(config),
     ...(deps.mcpStatus ? { mcpStatus: deps.mcpStatus } : {}),
@@ -262,7 +282,7 @@ export function workerSessionHost(
     // a setup run while this daemon runs shows at the next new session.
     unavailableGroups: () => unavailableGroupsOf(offerNow(), deps.desktopOffer),
     createAgent: (_cwd, ctx) => {
-      const wired = workerAgentFactory(config, ctx, {
+      const wired = workerAgentFactory(profiles.configFor(ctx.profile), ctx, {
         skillScan,
         ...(deps.createProvider ? { createProvider: deps.createProvider } : {}),
         // The browser group is offered only where its native host is set up

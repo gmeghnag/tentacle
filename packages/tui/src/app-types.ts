@@ -17,8 +17,10 @@ import type {
   JobRow,
   ModelsResult,
   PreviewRow,
+  ProfilesResult,
   SetModelParams,
   SetModelResult,
+  SetProfileResult,
   ToolGroupUnavailable,
   WorkflowApproveResult,
   WorkflowCatalogueResult,
@@ -313,6 +315,14 @@ export interface SessionController {
    * model the daemon itself listed, docs/feat/model-providers-s2.md), between turns.
    */
   setModel?(name: SetModelParams["name"]): Promise<SetModelResult>;
+  /**
+   * `/profile` (docs/feat/model-providers-s4.md D4): the config's profiles and
+   * this session's. Rejects where switching is refused (a container session,
+   * an older daemon). Optional, with `setProfile`; absent → no Profile tab.
+   */
+  profiles?(options?: { readonly wait?: boolean }): Promise<ProfilesResult>;
+  /** Switch the session's profile (null: the base file), between turns. */
+  setProfile?(name: string | null): Promise<SetProfileResult>;
   /**
    * Subscribe to MY queued rows coming back from the daemon (a turn left them
    * undrained, docs/feat/queued-broadcast.md): each row once, with my own

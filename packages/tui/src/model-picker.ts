@@ -104,6 +104,13 @@ export function modelPickerTitle(filter: string): string {
     : `Model · filter: ${displayLine(filter)}▏ — this session only`;
 }
 
+/** The title after the «Model ─ Profile» tabs: the tab already says `Model` (S4 D6). */
+export function modelTabTitle(filter: string): string {
+  return filter === ""
+    ? "this session only"
+    : `filter: ${displayLine(filter)}▏ — this session only`;
+}
+
 export function modelPickerView(
   data: ModelsResult | null,
   state: ModelPickerState,

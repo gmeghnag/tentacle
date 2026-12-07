@@ -156,6 +156,16 @@ export type ModelResolver = (server: {
 export interface LoadConfigOptions {
   readonly env?: Env;
   /**
+   * Re-load a PROFILE from the start-time copy instead of the file on disk
+   * (docs/feat/model-providers-s4.md S4-OD2): the parsed file as read at start,
+   * the provider `${VAR}` values the start saw, and only the key answers that
+   * SUCCEEDED then. Nothing is read (no scaffold, no home probe) and no key
+   * command ever runs: an unknown command is a rejection, never a spawn.
+   * `TENTACLE_MODEL`/`TENTACLE_PROFILE` are dropped from `env` (the chosen
+   * profile decides). The provider's server may still be asked (`resolveModel`).
+   */
+  readonly startCopy?: ProfileSource;
+  /**
    * The port check of a first run (S3-C): which port a model server answers on,
    * else undefined. Only a model command with NO config file calls it, and only
    * when the caller passed it (the CLI does; a test injects its own). Absent: no
@@ -216,6 +226,24 @@ export interface LoadConfigOptions {
    * (a pod daemon, a relay, `ps`): nothing is asked and the id stays empty.
    */
   readonly resolveModel?: ModelResolver;
+}
+
+/**
+ * The start-time copy a live profile switch is prepared from
+ * (docs/feat/model-providers-s4.md D2): plain data, structured-clone safe, in
+ * memory only. Carried by a config where `/model` works (the worker, `serve`),
+ * so a prepared profile reads neither the file nor the environment again and
+ * runs no key command.
+ */
+export interface ProfileSource {
+  /** The config file parsed and validated at start, BEFORE `${{VAR}}` interpolation. */
+  readonly file: FileConfig;
+  /** The `${VAR}` → value pairs the start resolved, for every provider variable. */
+  readonly variables: Readonly<Record<string, string>>;
+  /** `apiKeyCommand` → output, for the commands that SUCCEEDED at start only. */
+  readonly keyAnswers: Readonly<Record<string, string>>;
+  /** The launch directory the start resolved AGENTS.md and skills against. */
+  readonly launchCwd: string;
 }
 
 export interface TentacleConfig {
@@ -441,7 +469,30 @@ export interface TentacleConfig {
   readonly projectDir: string;
   /** The profile applied from the config file (`--profile` / `TENTACLE_PROFILE`), if any. */
   readonly profile?: string;
+  /**
+   * The start-time copy a profile is prepared from (S4-OD2), where `/profile`
+   * works (the worker, `serve`). Absent everywhere else; never carried.
+   */
+  readonly profileSource?: ProfileSource;
   readonly sources: ResolvedConfig["sources"] & { readonly apiKey: ApiKeySource };
+}
+
+/**
+ * The provider `${VAR}` values the start resolved (S4-OD2): the NAME → value
+ * pairs a prepared profile interpolates from, so a changed environment is
+ * ignored. A variable that had no value is absent (the prepared load sees it
+ * missing again, exactly as the start did).
+ */
+function startVariables(
+  keys: Readonly<Record<string, { readonly variable: string; readonly value?: string }>>,
+): Record<string, string> {
+  const variables: Record<string, string> = {};
+  for (const key of Object.values(keys)) {
+    if (key.value !== undefined) {
+      variables[key.variable] = key.value;
+    }
+  }
+  return variables;
 }
 
 function expandTilde(p: string, home: string): string {
@@ -1021,19 +1072,45 @@ async function resolveProviderKeys(
 }
 
 export async function loadConfig(options: LoadConfigOptions = {}): Promise<TentacleConfig> {
-  const base = options.env ?? process.env;
+  const rawBase = options.env ?? process.env;
+  // A prepared profile (S4-OD2): the start's provider `${VAR}` values win, and
+  // the chosen profile — not the start's flags — decides the model and profile.
+  const base = options.startCopy
+    ? {
+        ...rawBase,
+        ...options.startCopy.variables,
+        TENTACLE_MODEL: undefined,
+        TENTACLE_PROFILE: undefined,
+      }
+    : rawBase;
   const home = base.HOME ?? homedir();
-  const launchCwd = options.cwd ?? process.cwd();
+  const launchCwd = options.startCopy?.launchCwd ?? options.cwd ?? process.cwd();
   const scaffold = options.scaffold ?? true;
-  const rawRunCommand = options.runCommand ?? defaultRunner;
   // One run per command: the key the model question used is the key the run uses.
+  // A START COPY answers from what succeeded at start and never spawns (S4-OD2).
   const answers = new Map<string, Promise<string>>();
+  const keyAnswers: Record<string, string> = {};
+  const rawRunCommand: CommandRunner =
+    options.startCopy === undefined
+      ? (options.runCommand ?? defaultRunner)
+      : async (command) => {
+          const answer = options.startCopy?.keyAnswers[command];
+          if (answer === undefined) {
+            throw new ConfigError(
+              "this profile's key command did not succeed at start — restart to use it",
+            );
+          }
+          return answer;
+        };
   const runCommand: CommandRunner = (command, signal) => {
     const known = answers.get(command);
     if (known !== undefined) {
       return known;
     }
-    const started = rawRunCommand(command, signal);
+    const started = rawRunCommand(command, signal).then((answer) => {
+      keyAnswers[command] = answer;
+      return answer;
+    });
     answers.set(command, started);
     return started;
   };
@@ -1042,7 +1119,7 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Tenta
   const configPath = join(configDir, CONFIG_FILENAME);
   const defaultPromptPath = join(configDir, PROMPT_FILENAME);
 
-  if (scaffold) {
+  if (scaffold && options.startCopy === undefined) {
     await mkdir(configDir, { recursive: true });
     // A command that never calls a model (`ps`, `rm`, ...) writes no config
     // file: the port check would never run (S3-C OD4). PROMPT.md stays as today.
@@ -1059,10 +1136,12 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Tenta
     }
   }
 
-  const { config: parsedFile, ignored: ignoredConfigKeys } = await readAndValidateConfigFile(
-    configPath,
-    options.podDaemon === true,
-  );
+  // The file on disk is read ONCE (S4-OD2): a prepared profile uses the start
+  // copy, so an edit mid-session can never move what `/profile` applies.
+  const { config: parsedFile, ignored: ignoredConfigKeys } =
+    options.startCopy !== undefined
+      ? { config: options.startCopy.file, ignored: [] as readonly IgnoredConfigKey[] }
+      : await readAndValidateConfigFile(configPath, options.podDaemon === true);
   // `${NAME}` in a provider's `apiKey` (docs/feat/model-providers.md D3): read
   // from the environment while loading, in memory only. The file is untouched.
   const interpolated = interpolateProviderKeys(parsedFile, base);
@@ -1250,6 +1329,21 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Tenta
     options.modelKeysNoTerminal === undefined
       ? await resolveProviderKeys(picked.file, runCommand)
       : undefined;
+  // The start-time copy a live profile switch prepares from (S4-OD2): where
+  // `/model` works, and never on the prepared load itself (it IS the copy).
+  const profileSource: ProfileSource | undefined =
+    options.startCopy === undefined &&
+    options.otherProviderKeys === true &&
+    newShape &&
+    options.podDaemon !== true &&
+    options.modelKeysNoTerminal === undefined
+      ? {
+          file: parsedFile,
+          variables: startVariables(interpolated.keys),
+          keyAnswers: { ...keyAnswers },
+          launchCwd,
+        }
+      : undefined;
 
   const cwd = resolvePath(expandTilde(resolved.cwd, home));
   const contributed = mergePackageContributions(
@@ -1280,6 +1374,7 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Tenta
       : {}),
     providers: resolved.providers,
     ...(providerKeys !== undefined ? { providerKeys } : {}),
+    ...(profileSource !== undefined ? { profileSource } : {}),
     ...(usesOldModelShape(parsedFile) ? { oldShape: true as const } : {}),
     ...(ignoredConfigKeys.length > 0 ? { ignoredConfigKeys } : {}),
     cwd,

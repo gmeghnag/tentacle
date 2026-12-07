@@ -670,8 +670,22 @@ export class WorkflowDriver {
   private disposed = false;
   private readonly clock: WorkflowClock;
 
-  constructor(private readonly deps: WorkflowDriverDeps) {
+  constructor(private deps: WorkflowDriverDeps) {
     this.clock = deps.clock ?? systemClock;
+  }
+
+  /**
+   * Refresh the PER-BUILD deps of a live driver (review round 1, M1). The
+   * session's driver is reused across a rebuild (a settings sync, a profile
+   * switch: `AgentReuse.workflows`), but `context`, `runnerFor` and `commands`
+   * close over the build that first made it — its model, tool registry, hooks
+   * and cwd. The rebuilding factory calls this with its own, so a step after
+   * `/profile` runs on the model and tools the session now has. The rest
+   * (`load`, `save`, `approvals`, …) name the session's project and store and
+   * never change with a build; a key left out keeps the one it had.
+   */
+  rebind(deps: Partial<Pick<WorkflowDriverDeps, "context" | "runnerFor" | "commands">>): void {
+    this.deps = { ...this.deps, ...deps };
   }
 
   bind(host: WorkflowHost): void {

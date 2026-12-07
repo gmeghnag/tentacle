@@ -10,14 +10,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { WorkflowRow } from "@tentacle/agent";
 import {
+  type ChatRequest,
   type ModelProvider,
   PROJECT_PATHS,
   PermissionBroker,
   type PermissionRequest,
+  type StreamEvent,
 } from "@tentacle/core";
 import { hostShell } from "@tentacle/exec/shell";
 import { NOTICES, WORKFLOW_TOOL_NAME, type WorkloadShellBackend } from "@tentacle/tools";
 import { type TentacleConfig, loadConfig } from "../src/config.ts";
+import { createProfileSwitch } from "../src/profile-switch.ts";
 import { buildAgent, workerSessionBuild, workflowContainerOutcome } from "../src/wiring.ts";
 
 let dir: string;
@@ -386,5 +389,188 @@ describe("run steps in a container (Slice 5)", () => {
     expect(asks.filter((a) => a.kind !== "workflow_approve")).toEqual([]);
     expect(step?.state).toBe("error");
     expect(step?.reason).toContain("no workload seam");
+  });
+});
+
+/**
+ * Review round 1, M1: a rebuild (a settings sync, a `/profile` switch) REUSES
+ * the session's workflow driver, but the driver's `context`/`runnerFor`/
+ * `commands` closed over the FIRST build's model, tools, hooks and cwd. A step
+ * after `/profile local` ran on the start profile's model, and the `workflow`
+ * tool was not registered on the rebuilt agent at all. Mutation: drop the
+ * `rebind` in `wiring.ts` → the step asks `fast-id` and `offers(second)` is false.
+ */
+describe("a rebuilt agent re-wires the session's driver (fix round 1, M1)", () => {
+  const FILE = {
+    model: "fast",
+    providers: {
+      home: {
+        provider: "openai",
+        baseURL: "http://main/v1",
+        apiKey: "sk-main", // #notsecret
+        models: { fast: { id: "fast-id", contextWindow: 111_000 } },
+      },
+      cheap: {
+        provider: "openai",
+        baseURL: "http://cheap/v1",
+        apiKey: "sk-cheap", // #notsecret
+        models: { small: { id: "cheap-id", contextWindow: 22_000 } },
+      },
+    },
+    profiles: { local: { model: "small" }, bare: { subagents: { enabled: false } } },
+  };
+  const YAML =
+    "schemaVersion: 1\nname: rebuild\nversion: 1\nsteps:\n  - id: plan\n    agent: { prompt_text: plan it }\n";
+
+  /** One model per id; round 1 submits the step's verdict, then the child stops. */
+  class Fake implements ModelProvider {
+    readonly requests: ChatRequest[] = [];
+    constructor(readonly id: string) {}
+    async *stream(request: ChatRequest): AsyncIterable<StreamEvent> {
+      this.requests.push(request);
+      if (this.requests.length === 1) {
+        yield {
+          type: "tool_call",
+          toolCall: {
+            id: "v1",
+            name: "step_verdict",
+            arguments: JSON.stringify({ verdict: "pass", reason: "ok" }),
+          },
+        };
+      } else {
+        yield { type: "text", delta: "done" };
+      }
+      yield { type: "done" };
+    }
+  }
+  function fakes() {
+    const byId = new Map<string, Fake>();
+    const of = (model: string): Fake => {
+      const found = byId.get(model);
+      if (found) return found;
+      const fake = new Fake(model);
+      byId.set(model, fake);
+      return fake;
+    };
+    return { of, create: (options: { model: string }): ModelProvider => of(options.model) };
+  }
+
+  test("the next step runs on the new model, and the tool is offered", async () => {
+    const configDir = join(dir, "config-rebuild");
+    await mkdir(configDir, { recursive: true });
+    await writeFile(join(configDir, "config.jsonc"), JSON.stringify(FILE));
+    const startCfg = await loadConfig({
+      cwd: dir,
+      otherProviderKeys: true,
+      env: { ...process.env, TENTACLE_CONFIG_DIR: configDir },
+    });
+    const switchTo = createProfileSwitch(startCfg);
+    await switchTo.prepare("local");
+    await mkdir(join(dir, PROJECT_PATHS.workflows), { recursive: true });
+    await writeFile(join(dir, PROJECT_PATHS.workflows, "rebuild.yaml"), YAML);
+
+    const f = fakes();
+    const broker = new PermissionBroker(async () => ({ allowed: true }));
+    const first = buildAgent(
+      { ...startCfg, subagentsEnabled: true },
+      { workflows: true, permissions: broker, createProvider: f.create },
+    );
+    const firstDriver = first.workflows;
+    if (!firstDriver) throw new Error("expected the first build to wire a workflow driver");
+    const second = buildAgent(
+      { ...switchTo.configFor({ name: "local" }), subagentsEnabled: true },
+      {
+        workflows: true,
+        permissions: broker,
+        workflowDriver: firstDriver,
+        createProvider: f.create,
+      },
+    );
+    // ONE driver across the rebuild (the host's reuse check demands it).
+    expect(second.workflows).toBe(first.workflows);
+
+    let rows: readonly WorkflowRow[] = [];
+    const done = new Promise<void>((resolve) => {
+      second.workflows?.bind({
+        logStart: () => {},
+        logStep: () => {},
+        logEnd: () => {},
+        attribute: () => {},
+        release: () => {},
+        publish: (r) => {
+          rows = r;
+        },
+        ended: () => resolve(),
+      });
+    });
+    const started = await second.workflows?.start({ name: "rebuild", by: "user" });
+    expect(started?.ok).toBe(true);
+    await done;
+    expect(rows[0]?.steps[0]?.state).toBe("ok");
+    // The step's child asked the NEW build's model, never the start profile's.
+    expect(f.of("cheap-id").requests.length).toBeGreaterThan(0);
+    expect(f.of("fast-id").requests).toHaveLength(0);
+    // And the rebuilt agent still offers the workflow tool.
+    expect(offers(second)).toBe(true);
+  });
+
+  test("a rebuild that turns sub-agents off refuses an agent step, never the old runner", async () => {
+    // A profile may drop sub-agents. The reused driver has no runner of THIS
+    // build; keeping the previous one would run it on a model/tool set the
+    // profile dropped (M1). Mutations: no rebind here → `fast-id` is asked.
+    const configDir = join(dir, "config-rebuild");
+    await mkdir(configDir, { recursive: true });
+    await writeFile(join(configDir, "config.jsonc"), JSON.stringify(FILE));
+    const startCfg = await loadConfig({
+      cwd: dir,
+      otherProviderKeys: true,
+      env: { ...process.env, TENTACLE_CONFIG_DIR: configDir },
+    });
+    const switchTo = createProfileSwitch(startCfg);
+    await switchTo.prepare("bare");
+    const off = switchTo.configFor({ name: "bare" });
+    expect(off.subagentsEnabled).toBe(false);
+    await mkdir(join(dir, PROJECT_PATHS.workflows), { recursive: true });
+    await writeFile(
+      join(dir, PROJECT_PATHS.workflows, "rebuildoff.yaml"),
+      YAML.replace("rebuild", "rebuildoff"),
+    );
+
+    const f = fakes();
+    const broker = new PermissionBroker(async () => ({ allowed: true }));
+    const first = buildAgent(
+      { ...startCfg, subagentsEnabled: true },
+      { workflows: true, permissions: broker, createProvider: f.create },
+    );
+    const firstDriver = first.workflows;
+    if (!firstDriver) throw new Error("expected the first build to wire a workflow driver");
+    const second = buildAgent(off, {
+      workflows: true,
+      permissions: broker,
+      workflowDriver: firstDriver,
+      createProvider: f.create,
+    });
+    expect(offers(second)).toBe(true);
+
+    let rows: readonly WorkflowRow[] = [];
+    const done = new Promise<void>((resolve) => {
+      second.workflows?.bind({
+        logStart: () => {},
+        logStep: () => {},
+        logEnd: () => {},
+        attribute: () => {},
+        release: () => {},
+        publish: (r) => {
+          rows = r;
+        },
+        ended: () => resolve(),
+      });
+    });
+    const started = await second.workflows?.start({ name: "rebuildoff", by: "user" });
+    expect(started?.ok).toBe(true);
+    await done;
+    expect(rows[0]?.steps[0]?.state).toBe("error");
+    expect(rows[0]?.steps[0]?.reason).toContain("sub-agents are off");
+    expect(f.of("fast-id").requests).toHaveLength(0);
   });
 });

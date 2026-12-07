@@ -71,6 +71,7 @@ import { copyToClipboard, readClipboard } from "./clipboard.ts";
 import { type QuitConfirmFacts, oneLine, paletteStep } from "./commands.ts";
 import { dispatchCommand } from "./commands/dispatch.ts";
 import { switchModel } from "./commands/model.ts";
+import { switchProfile } from "./commands/profile.ts";
 import { useDockClock, useLineEditor, useLinkIndicator, usePaintScheduler } from "./hooks.ts";
 import type { HopNamespace, HopSpec } from "./hop-command.ts";
 import { hopShownCwd, hopStatusRow } from "./hop-status.ts";
@@ -89,7 +90,7 @@ import { pickPalette } from "./mascot.ts";
 import { type SwitchedModel, screenContextTokens, viewModel } from "./model-switch.ts";
 import type { PairState, PairWindowView } from "./pair-view.ts";
 import { type OpenPanel, panelClick, panelNoSwitchNotice, panelSwitchOp } from "./panel.ts";
-import { withModelState } from "./panels/model.ts";
+import { withModelState, withPickerTab } from "./panels/model.ts";
 import { pasteTarget, sanitizePasted } from "./paste.ts";
 import { insertReply, orphanNotice } from "./permission-reply.ts";
 import {
@@ -2635,6 +2636,16 @@ export function App({
           contextTokens,
         },
         pick,
+        closePanel,
+      ),
+    // `/profile` (docs/feat/model-providers-s4.md D6): the same panel's Tab, and
+    // the Profile tab's Enter — the same path as `/profile <name>`.
+    setPickerTab: (tab) => setPanel((open) => withPickerTab(open, tab)),
+    setProfile: (name, label) =>
+      switchProfile(
+        { pushNotice, sessionRef, modelSwitched: setSwitched },
+        name,
+        label,
         closePanel,
       ),
     sessionsDelete,

@@ -5,7 +5,14 @@
 import { type ModelPick, resolveTyped } from "@tentacle/client";
 import { info, warning } from "@tentacle/core";
 import { modelSwitchFailedNotice, parseModelArg, switchedNotice } from "../model-switch.ts";
-import { modelPanel } from "../panel.ts";
+import { type OpenPanel, modelPanel } from "../panel.ts";
+import {
+  PROFILE_TAB_START,
+  type PickerTab,
+  type ProfileTabState,
+  profileTabError,
+  profileTabLoaded,
+} from "../profile-picker.ts";
 import type { CommandContext } from "./context.ts";
 
 type Ctx = Pick<
@@ -48,6 +55,43 @@ export function switchModel(ctx: SwitchCtx, pick: ModelPick, landed?: () => void
   );
 }
 
+type PickerSession = NonNullable<CommandContext["sessionRef"]["current"]>;
+
+/** The Profile tab's state from one `session/profiles` call; never rejects. */
+function profileTabLoad(
+  session: PickerSession,
+  wait: boolean,
+): Promise<ProfileTabState | undefined> {
+  if (session.profiles === undefined) {
+    return Promise.resolve(undefined);
+  }
+  return session.profiles(wait ? { wait: true } : {}).then(profileTabLoaded, (error: unknown) => ({
+    ...PROFILE_TAB_START,
+    error: profileTabError(error),
+  }));
+}
+
+/**
+ * The picker's second answer (S2-OD2), both tabs: the servers' lists and the
+ * profiles with their models filled. Opened on Model, a failed model list
+ * closes the picker as before; opened on Profile, the Model tab only stays
+ * on `asking…` (the profile list is what was asked for).
+ */
+export function modelPickerLoad(session: PickerSession, tab: PickerTab): Promise<OpenPanel> {
+  const models =
+    session.models === undefined
+      ? Promise.resolve(null)
+      : session.models({ wait: true }).catch((error: unknown) => {
+          if (tab === "model") {
+            throw error;
+          }
+          return null;
+        });
+  return Promise.all([models, profileTabLoad(session, true)]).then(([data, profiles]) =>
+    modelPanel(data, tab, profiles),
+  );
+}
+
 export const command = {
   name: "/model",
   description: "pick or switch the model (/model, /model <name|id>, /model default)",
@@ -65,11 +109,12 @@ export const command = {
     }
     if ("list" in parsed) {
       // S2-OD2: the cached answer opens the picker at once, the servers' fill it.
+      // A session with profiles gets the «Model | Profile» control (S4 D6).
       void models().then(
         (first) =>
           ctx.openPanel(
-            modelPanel(first),
-            () => models({ wait: true }).then((filled) => modelPanel(filled)),
+            modelPanel(first, "model", session.profiles ? PROFILE_TAB_START : undefined),
+            () => modelPickerLoad(session, "model"),
             (error: unknown) => modelSwitchFailedNotice(error, "list"),
           ),
         (error: unknown) => ctx.pushNotice(modelSwitchFailedNotice(error, "list")),

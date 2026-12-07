@@ -181,6 +181,26 @@ const FIXTURES: Record<string, Json[]> = {
     { active: "haiku", model: "m", contextWindow: 1000 },
     { active: null, model: "m", contextWindow: 1000 },
   ],
+  "methods/session~1profiles/params": [{}, { sessionId: "s", wait: true }],
+  "methods/session~1profiles/result": [
+    { start: null, active: null, migrate: true, profiles: [] },
+    {
+      start: "work",
+      active: null,
+      profiles: [
+        { name: null, label: "default", model: "sonnet", restart: ["hooks"] },
+        { name: "work", label: "work", modelState: "asking", restart: [] },
+      ],
+    },
+  ],
+  "methods/session~1set_profile/params": [
+    { sessionId: "s", name: "work" },
+    { sessionId: "s", name: null },
+  ],
+  "methods/session~1set_profile/result": [
+    { active: "work", model: "m", contextWindow: 1000, restart: ["tools.writableDirs"] },
+    { active: null, model: "m", contextWindow: 1000, restart: [] },
+  ],
   "methods/browser~1status/params": [{ sessionId: "s" }],
   "methods/browser~1status/result": [
     { available: false, tabs: [] },
@@ -1335,8 +1355,15 @@ describe("wire hygiene — optional fields are omitted, never null", () => {
       // docs/feat/model-switch.md: null = "the run's start model", a choice the
       // caller states — an omitted `name` must be refused, never read as a reset.
       "#/$defs/ModelsResult/properties/active",
+      // docs/feat/model-providers-s4.md D1: null = the BASE file (no profile),
+      // a row and a choice the caller states (S4-OD1), never an omission.
+      "#/$defs/ProfilesResult/properties/active/anyOf/1",
+      "#/$defs/ProfilesResult/properties/profiles/items/properties/name/anyOf/1",
+      "#/$defs/ProfilesResult/properties/start/anyOf/1",
       "#/$defs/SetModelParams/properties/name/anyOf/1",
       "#/$defs/SetModelResult/properties/active",
+      "#/$defs/SetProfileParams/properties/name/anyOf/1",
+      "#/$defs/SetProfileResult/properties/active/anyOf/1",
       // docs/fix/workflows-ux.md D1: both are REQUIRED (an older daemon must fail
       // at `initialize`, not render a graph with no edges), and "no edge" is a
       // fact a client must be told — absent would be indistinguishable from a

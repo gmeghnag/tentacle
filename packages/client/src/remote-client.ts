@@ -95,6 +95,7 @@ import {
   type PreviewLinkResult,
   type PreviewRow,
   type PreviewStopResult,
+  type ProfilesResult,
   type PromptContentBlock,
   type PromptResult,
   type QueueState,
@@ -119,6 +120,7 @@ import {
   type SetCapabilityResult,
   type SetModelParams,
   type SetModelResult,
+  type SetProfileResult,
   type Sha256,
   type SnapshotResult,
   type SubagentRow,
@@ -870,6 +872,16 @@ function modelsOldDaemon(error: unknown): never {
     throw new RpcError(
       JsonRpcErrorCode.MethodNotFound,
       "this daemon's tentacle predates /model switching — update it",
+    );
+  }
+  throw error;
+}
+
+function profilesOldDaemon(error: unknown): never {
+  if (isMethodNotFound(error)) {
+    throw new RpcError(
+      JsonRpcErrorCode.MethodNotFound,
+      "this computer's tentacle predates profiles — update it",
     );
   }
   throw error;
@@ -1833,6 +1845,35 @@ export class RemoteClient {
     return this.sessionCall(sessionId, Method.SetModel, { sessionId, name }, "once").then(
       (result) => result as SetModelResult,
       (error: unknown) => modelsOldDaemon(oldDaemonPick(name, error)),
+    );
+  }
+
+  /**
+   * `session/profiles` (docs/feat/model-providers-s4.md D4): the config's
+   * profiles, the run's start one and `sessionId`'s. No id (nothing opened
+   * yet) → the host's list. An older daemon's `MethodNotFound` says to update
+   * it. The caller must hold the trust bit.
+   */
+  profiles(sessionId?: string, options: { readonly wait?: boolean } = {}): Promise<ProfilesResult> {
+    if (sessionId === undefined && !this.up && this.channelFactory) {
+      return Promise.reject(new Error("not connected to the daemon"));
+    }
+    const wait = options.wait === true ? { wait: true } : {};
+    const call =
+      sessionId === undefined
+        ? this.call(this.peer, Method.Profiles, wait)
+        : this.sessionCall(sessionId, Method.Profiles, { sessionId, ...wait }, "once");
+    return call.then((result) => result as ProfilesResult, profilesOldDaemon);
+  }
+
+  /**
+   * `session/set_profile`: switch the session's profile from the next turn. Not
+   * re-sent after a drop (idempotent by value: the user runs it again).
+   */
+  setProfile(sessionId: string, name: string | null): Promise<SetProfileResult> {
+    return this.sessionCall(sessionId, Method.SetProfile, { sessionId, name }, "once").then(
+      (result) => result as SetProfileResult,
+      profilesOldDaemon,
     );
   }
 

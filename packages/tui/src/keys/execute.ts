@@ -23,6 +23,7 @@ import type { ModelPickerState } from "../model-picker.ts";
 import type { OpenPanel } from "../panel.ts";
 import { applyPanel } from "../panel.ts";
 import type { ReplyMode } from "../permission-reply.ts";
+import type { PickerTab } from "../profile-picker.ts";
 import type { SchedulesState } from "../schedule-view.ts";
 import type { SessionsState, SessionsView } from "../sessions-panel.ts";
 import {
@@ -102,6 +103,10 @@ export interface KeyHost {
   setModelPanel(state: ModelPickerState): void;
   /** `/model`'s Enter: `session/set_model`; the panel closes when it lands. */
   setModel(pick: ModelPick): void;
+  /** Tab in the «Model | Profile» picker (docs/feat/model-providers-s4.md D6). */
+  setPickerTab(tab: PickerTab): void;
+  /** The Profile tab's Enter: `session/set_profile`; the panel closes when it lands. */
+  setProfile(name: string | null, label: string): void;
   sessionsDelete(id: string, startedGen: number): void;
   killJob(id: string): void;
   killChild(id: string): void;
@@ -262,6 +267,12 @@ export function executeEffect(effect: KeyEffect, host: KeyHost): void {
       return;
     case "setModel":
       host.setModel(effect.pick);
+      return;
+    case "setPickerTab":
+      host.setPickerTab(effect.tab);
+      return;
+    case "setProfile":
+      host.setProfile(effect.name, effect.label);
       return;
     case "sessionsDelete":
       host.sessionsDelete(effect.id, effect.startedGen);

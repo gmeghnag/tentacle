@@ -14,6 +14,7 @@
 import type { JSX } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import type { ModelSheetItem, ModelSheetView } from "../model-picker.ts";
+import type { ProfileSheetView } from "../profile-picker.ts";
 import { DENSE_FONT_SCALE, type Palette, radius, space, typography } from "../theme.ts";
 import { Sheet } from "../ui/Sheet.tsx";
 import { Text, TextInput } from "../ui/Text.tsx";
@@ -25,6 +26,142 @@ export interface ModelSheetProps {
   /** The tapped row's KEY (never its position: `model-picker.ts`'s `pickForKey`). */
   readonly onChoose: (key: string) => void;
   readonly onClose: () => void;
+  /** The «Model | Profile» control (docs/feat/model-providers-s4.md D7). */
+  readonly onTab?: (tab: "model" | "profile") => void;
+  /** The Profile segment's tapped row KEY (`profile-picker.ts`'s `profileForKey`). */
+  readonly onChooseProfile?: (key: string) => void;
+}
+
+const SEGMENTS = [
+  { id: "model", label: "Model" },
+  { id: "profile", label: "Profile" },
+] as const;
+
+/** ToolsSheet's segmented control, drawn the same way (P10b: one sheet). */
+function Segments({
+  palette,
+  tab,
+  onTab,
+}: {
+  readonly palette: Palette;
+  readonly tab: "model" | "profile";
+  readonly onTab: (tab: "model" | "profile") => void;
+}): JSX.Element {
+  return (
+    <View style={[styles.segments, { backgroundColor: palette.fill }]}>
+      {SEGMENTS.map((segment) => {
+        const on = segment.id === tab;
+        return (
+          <Pressable
+            key={segment.id}
+            testID={`model-segment-${segment.id}`}
+            accessibilityRole="button"
+            accessibilityState={{ selected: on }}
+            accessibilityLabel={segment.label}
+            onPress={() => onTab(segment.id)}
+            style={[styles.segment, on ? { backgroundColor: palette.card } : null]}
+          >
+            <Text
+              maxFontSizeMultiplier={DENSE_FONT_SCALE}
+              style={[
+                typography.subhead,
+                on ? styles.segmentOn : null,
+                { color: on ? palette.label : palette.sec },
+              ]}
+            >
+              {segment.label}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+/** The Profile segment's body: rows (✓ in use, words — never colour alone), or why not. */
+function ProfileBody({
+  palette,
+  view,
+  onChoose,
+}: {
+  readonly palette: Palette;
+  readonly view: ProfileSheetView;
+  readonly onChoose: (key: string) => void;
+}): JSX.Element {
+  return (
+    <>
+      {view.refusal === null ? null : (
+        <Text
+          testID="profile-refusal"
+          style={[typography.footnote, styles.line, { color: palette.sec }]}
+        >
+          {view.refusal}
+        </Text>
+      )}
+      {view.error === null ? null : (
+        <Text
+          testID="profile-error"
+          style={[typography.footnote, styles.line, { color: palette.orange }]}
+        >
+          {view.error}
+        </Text>
+      )}
+      {view.asking ? (
+        <Text
+          testID="profile-asking"
+          style={[typography.footnote, styles.line, { color: palette.sec }]}
+        >
+          Asking…
+        </Text>
+      ) : (
+        <View testID="profile-rows">
+          {view.rows.map((row, index) => (
+            <Pressable
+              key={row.key}
+              testID={`profile-row-${index}`}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: !view.enabled, selected: row.inUse }}
+              disabled={!view.enabled}
+              onPress={() => onChoose(row.key)}
+              style={({ pressed }) => [
+                styles.row,
+                styles.tall,
+                {
+                  backgroundColor: pressed ? palette.fill : "transparent",
+                  opacity: view.enabled ? 1 : 0.4,
+                },
+              ]}
+            >
+              <View style={styles.rowText}>
+                <Text style={[typography.body, { color: palette.label }]} numberOfLines={1}>
+                  {row.title}
+                </Text>
+                <Text style={[typography.footnote, { color: palette.sec }]} numberOfLines={2}>
+                  {row.subtitle}
+                </Text>
+              </View>
+              {row.inUse ? (
+                <Text
+                  testID={`profile-in-use-${index}`}
+                  style={[typography.footnote, { color: palette.green }]}
+                >
+                  ✓ in use
+                </Text>
+              ) : null}
+            </Pressable>
+          ))}
+          {view.empty === null ? null : (
+            <Text
+              testID="profile-empty"
+              style={[typography.footnote, styles.line, { color: palette.sec }]}
+            >
+              {view.empty}
+            </Text>
+          )}
+        </View>
+      )}
+    </>
+  );
 }
 
 function Item({
@@ -101,12 +238,16 @@ export function ModelSheet({
   onFilter,
   onChoose,
   onClose,
+  onTab,
+  onChooseProfile,
 }: ModelSheetProps): JSX.Element {
+  const profiles = view.profiles;
+  const onProfile = profiles !== undefined && view.tab === "profile";
   return (
     <Sheet
       palette={palette}
-      title="Model"
-      subtitle="What answers this session"
+      title={onProfile ? "Profile" : "Model"}
+      subtitle={onProfile ? "for this session" : "What answers this session"}
       testID="model-sheet"
       insetBottom={false}
       scroll
@@ -115,6 +256,32 @@ export function ModelSheet({
       closeTestID="model-sheet-close"
       scrollTestID="model-scroll"
     >
+      {profiles === undefined || onTab === undefined ? null : (
+        <Segments palette={palette} tab={view.tab ?? "model"} onTab={onTab} />
+      )}
+      {onProfile ? (
+        <ProfileBody palette={palette} view={profiles} onChoose={(key) => onChooseProfile?.(key)} />
+      ) : (
+        <ModelBody palette={palette} view={view} onFilter={onFilter} onChoose={onChoose} />
+      )}
+    </Sheet>
+  );
+}
+
+/** The Model segment's body (S2 D6), as before. */
+function ModelBody({
+  palette,
+  view,
+  onFilter,
+  onChoose,
+}: {
+  readonly palette: Palette;
+  readonly view: ModelSheetView;
+  readonly onFilter: (text: string) => void;
+  readonly onChoose: (key: string) => void;
+}): JSX.Element {
+  return (
+    <>
       <TextInput
         testID="model-filter"
         accessibilityLabel="Filter models"
@@ -160,11 +327,28 @@ export function ModelSheet({
           ))}
         </View>
       )}
-    </Sheet>
+    </>
   );
 }
 
 const styles = StyleSheet.create({
+  segments: {
+    flexDirection: "row",
+    marginHorizontal: space.inset,
+    marginTop: space.inset,
+    marginBottom: 8,
+    padding: 3,
+    borderRadius: radius.tile,
+    gap: 3,
+  },
+  segment: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    minHeight: 32,
+    borderRadius: radius.tile - 3,
+  },
+  segmentOn: { fontWeight: "600" },
   field: { marginHorizontal: space.inset, borderRadius: radius.tile, padding: 10 },
   line: { paddingHorizontal: space.inset },
   head: { paddingHorizontal: space.inset, paddingTop: 12, paddingBottom: 4 },

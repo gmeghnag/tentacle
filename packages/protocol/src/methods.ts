@@ -127,6 +127,8 @@ import {
   OpenResultSchema,
   PinParamsSchema,
   PinResultSchema,
+  ProfilesParamsSchema,
+  ProfilesResultSchema,
   PromptParamsSchema,
   PromptResultSchema,
   ReclaimParamsSchema,
@@ -150,6 +152,8 @@ import {
   SetCapabilityResultSchema,
   SetModelParamsSchema,
   SetModelResultSchema,
+  SetProfileParamsSchema,
+  SetProfileResultSchema,
   SnapshotParamsSchema,
   SnapshotResultSchema,
   SubagentMessageParamsSchema,
@@ -209,6 +213,10 @@ export const Method = {
   Models: "session/models",
   /** Switch a live session's main model, between turns (docs/feat/model-switch.md). */
   SetModel: "session/set_model",
+  /** The config's profiles `/profile` picks among (docs/feat/model-providers-s4.md). */
+  Profiles: "session/profiles",
+  /** Switch THIS live session to a profile, between turns (docs/feat/model-providers-s4.md). */
+  SetProfile: "session/set_profile",
   /** The session's auto-accept, on or off, for every client (docs/feat/session-auto-accept.md). */
   SetAutoAccept: "session/set_auto_accept",
   /** Turn one MCP server or skill on/off for the model in this session (docs/feat/session-capabilities.md). */
@@ -477,6 +485,8 @@ export const RequestSchemas: Readonly<Record<MethodName, RequestSchema>> = {
   },
   [Method.Models]: { params: ModelsParamsSchema, result: ModelsResultSchema },
   [Method.SetModel]: { params: SetModelParamsSchema, result: SetModelResultSchema },
+  [Method.Profiles]: { params: ProfilesParamsSchema, result: ProfilesResultSchema },
+  [Method.SetProfile]: { params: SetProfileParamsSchema, result: SetProfileResultSchema },
   [Method.SetAutoAccept]: {
     params: SetAutoAcceptParamsSchema,
     result: SetAutoAcceptResultSchema,

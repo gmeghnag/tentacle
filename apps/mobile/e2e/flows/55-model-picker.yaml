@@ -61,3 +61,38 @@ appId: so.tentacle.app
     notVisible:
       id: "model-sheet"
     timeout: 10000
+# The «Model | Profile» control (docs/feat/model-providers-s4.md D7): the sheet
+# opens on Model; the Profile segment asks the daemon for its profiles. The
+# harness config is old-shape, so the segment says to migrate and offers no row
+# to tap (a switch is covered by the controller tests; a new-shape fixture is
+# the task doc's noted debt).
+- runFlow:
+    file: _hub-fan.yaml
+    env:
+      ITEM: "commands"
+- tapOn:
+    id: "hub-item-commands"
+- extendedWaitUntil:
+    visible:
+      id: "commands-sheet"
+    timeout: 5000
+- tapOn:
+    id: "command-model"
+- extendedWaitUntil:
+    visible:
+      id: "model-segment-profile"
+    timeout: 5000
+- tapOn:
+    id: "model-segment-profile"
+- extendedWaitUntil:
+    visible:
+      id: "profile-empty"
+    timeout: 10000
+- assertVisible:
+    text: ".*tentacle config migrate.*"
+- tapOn:
+    id: "model-sheet-close"
+- extendedWaitUntil:
+    notVisible:
+      id: "model-sheet"
+    timeout: 10000
