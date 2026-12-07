@@ -544,3 +544,22 @@ then `bun run protocol:bump` + full `bun run check`, merge `main` into this
 branch, re-dispatch Execution. No test, mutation or gate was run here: nothing
 executable changed. Privacy scan of the new lines: clean (no IP, host, user or
 key path).
+
+### Round 3
+
+*— claude-opus-5-5, 2026-12-07*
+
+**Verdict: REQUEST-CHANGES (still blocked on P0 — orchestrator).** `git diff HEAD~1`
+is doc-only; no mutation is possible.
+
+1. **Round-2 LOW (hasKey cite): FIXED.** l.443-446 now say `:96`, optional, `:84` =
+   `AliasKey`; matches s3b (`git grep hasKey feat/model-providers-s3b`).
+2. **P0 still unmet (verified):** `git branch -a --contains feat/model-providers-s3b`
+   → only s3b itself.
+3. **NIT — unsupported claim.** "Fix round 2" says the plan's l.87-89 already
+   defines `hasKey === undefined` as "unknown, do not claim one"; l.87-89 only cite
+   the field's location. When the plan is reconciled after the merge, write that
+   rule into Design.
+
+Gate: `bun run lint` clean (3255 files), `bun run typecheck` clean. Privacy: the
+`rits/…` signature already appears throughout `main`, so nothing new.
