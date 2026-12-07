@@ -1111,3 +1111,15 @@ write (7 of ~40), never a throw — so the fix is the TRUE append, not a guard o
   (`scripts/e2e-gate.sh <sim> --only 01-shell`); `bun run check` on a quiet machine (watch
   `packages/transport/test/noise-channel.test.ts`).
 If expo-file-system has no reliable append on one platform, STOP and report which, with the API evidence.
+
+### Fix round (resumed) — true append (2026-12-07)
+
+*— claude-sonnet-5-5, 2026-12-07*
+
+Done per the orchestrator decision "stale reads: a true append":
+- `app-log-fs.ts`: `LogFiles.appendLive`; `createAppLogFile` keeps the live file's length in memory, seeded by ONE read at the first append (F19 rotate-away kept), advanced by each written length. Rotation is decided from that size; a fresh file is `writeLive(header+line)`, every other append is `appendLive(line\n)`. Nothing is ever written back from a read. The serialized chain is unchanged.
+- `app-log-fs-expo.ts`: `appendLive` = `File.write(text, { append: true })` (`FileWriteOptions.append`, expo-file-system@58.0.10 `File.types.d.ts:44`; one JS API for iOS and Android).
+- Tests (`app-log-fs.test.ts`): red first on the old code — "a read that goes stale or empty after a write never costs a line" and "after the first append the file is never read again" failed; green now (34 pass / 0 fail with `app-log.test.ts`); biome clean on the 3 files; `tsc -p apps/mobile` clean.
+
+NOT DONE (needs the second Mac / a quiet machine): 5× `bun run test:android`, `scripts/e2e-gate.sh <sim> --only 01-shell`, `bun run check`.
+Unverified on device: that the native `append: true` is atomic on both OSes (documented API only).

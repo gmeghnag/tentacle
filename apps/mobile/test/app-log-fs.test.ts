@@ -31,6 +31,9 @@ function fakeFiles(initial = "") {
       live = text;
       writes.push(text);
     },
+    appendLive: async (text) => {
+      live += text;
+    },
     rotateToPrevious: async () => {
       previous = live;
       live = "";
@@ -119,6 +122,7 @@ describe("rotation at the bound (Owner Q7)", () => {
         throw new Error("disk gone");
       },
       writeLive: async () => {},
+      appendLive: async () => {},
       rotateToPrevious: async () => {},
       cachesDir: () => "",
       writeExport: async () => "",
@@ -199,6 +203,10 @@ describe("overlapping appends (no lost update)", () => {
         await Bun.sleep(1);
         live = text;
       },
+      appendLive: async (text) => {
+        await Bun.sleep(1);
+        live += text;
+      },
       rotateToPrevious: async () => {
         live = "";
       },
@@ -216,6 +224,78 @@ describe("overlapping appends (no lost update)", () => {
     await Promise.all([0, 1, 2, 3, 4].map((i) => log.append(entry(i))));
     const lines = fake.text().split("\n").slice(1).filter(Boolean);
     expect(lines.map((line) => /\bi=(\d+)/.exec(line)?.[1])).toEqual(["0", "1", "2", "3", "4"]);
+  });
+
+  test("a read that goes stale or empty after a write never costs a line", async () => {
+    // The device measurement: a read right after a write returned empty
+    // content. Nothing may be written back from a read.
+    let live = "";
+    let reads = 0;
+    const files: LogFiles = {
+      readLive: async () => {
+        reads += 1;
+        return reads === 3 ? "" : live;
+      },
+      writeLive: async (text) => {
+        live = text;
+      },
+      appendLive: async (text) => {
+        live += text;
+      },
+      rotateToPrevious: async () => {
+        live = "";
+      },
+      cachesDir: () => "file:///caches",
+      writeExport: async (name) => `file:///caches/${name}`,
+      remove: async () => {},
+      share: async () => {},
+    };
+    const log = createAppLogFile(files);
+    for (let i = 0; i < 6; i++) {
+      await log.append(entry(i));
+    }
+    const lines = live.split("\n").slice(1).filter(Boolean);
+    expect(lines.map((line) => /\bi=(\d+)/.exec(line)?.[1])).toEqual([
+      "0",
+      "1",
+      "2",
+      "3",
+      "4",
+      "5",
+    ]);
+  });
+
+  test("after the first append the file is never read again", async () => {
+    const fake = fakeFiles();
+    let reads = 0;
+    const read = fake.files.readLive;
+    fake.files.readLive = async () => {
+      reads += 1;
+      return read();
+    };
+    const log = createAppLogFile(fake.files);
+    for (let i = 0; i < 5; i++) {
+      await log.append(entry(i));
+    }
+    expect(reads).toBeLessThanOrEqual(1);
+    expect(fake.live.split("\n").filter(Boolean)).toHaveLength(6);
+  });
+
+  test("rotation follows the in-memory size, across many appends", async () => {
+    const fake = fakeFiles();
+    const log = createAppLogFile(fake.files);
+    const big: AppLogEntry = {
+      t: 1,
+      level: "info",
+      kind: "timing",
+      fields: { pad: "x".repeat(60_000) },
+    };
+    for (let i = 0; i < 6; i++) {
+      await log.append(big);
+    }
+    expect(fake.previous).toBeDefined();
+    expect(fake.live.startsWith(`${logHeader()}\n`)).toBe(true);
+    expect(fake.live.length).toBeLessThanOrEqual(LOG_FILE_MAX_BYTES);
   });
 
   test("a failed append does not wedge the chain", async () => {
