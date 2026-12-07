@@ -266,3 +266,16 @@ Privacy: no IP, user name, host or key path in the diff. Executor behaved honest
 **REQUEST-CHANGES (owner decision needed).** Gate: `bun test apps/mobile/test/hub-* apps/mobile/test/e2e*` 735 pass / 0 fail; typecheck and lint clean. Flow 55 and `arc-check.ts` are sound (crop + pixel count, non-vacuity shown by the executor). But the executor's own red run on main shows the arc turns when the turn starts with the hub hidden (1810 px differ), so the plan's load-bearing assumption is refuted and Branch B says STOP. The diff ships a fix whose bug is not reproduced, with no evidence it changes behaviour (a red test passing on both old and new code, AGENTS §4/§9). Also: `arc-check.ts`/flow rely on a hard-coded crop box (`ARC_BOX_*`) at 0.82-0.91 of the height, so on another device size the box may miss the hub and fail, or pass on header noise. Did not re-run the simulator myself. Options: owner accepts the harmless extraction + regression flow as-is (rename the changelog to not claim a fix), or authorises the AppState/back-to-back-turn repro.
 
 *— claude-opus-5-5, 2026-12-07*
+
+### Owner decision (round 3)
+
+Owner 2026-12-07 ~13:40: **option B, light** — authorise ONE more repro, the
+plan's Branch B next cheapest test (AppState background → active, then two
+back-to-back turns) added to flow 55, run first on main's `FloatingActivity.tsx`.
+If it reproduces → fix the real cause (restart the loop on AppState "active" and
+on every false→true of `turnRunning`, from inside `HubArc`) with red→green. If it
+does NOT reproduce on the simulator → no further guesses: ship the `HubArc`
+extraction + flow 55 as a regression guard, reword the changelog so it does not
+claim a fix, and the bug stays open (owner retries on the device).
+
+*— claude-opus-5-5, 2026-12-07*
