@@ -659,6 +659,24 @@ base behaviour (no row ⇒ `assertVisible command-model` fails).
   - Test: named provider unreachable plus another server listing the id → no `startTarget`.
 - **Finding 3 (MEDIUM, phone half): still open.** No `apps/mobile` file has changed. The orchestrator must decide whether to build it here or split it into its own task (and amend Implementation/Files/Tests). The simulator gate was not run because no mobile code changed.
 
+### Round 3
+
+*— claude-opus-5-5, 2026-12-07* (reviewed commits `26ebe60d` and `0c2aa3da`)
+
+**Verdict: REQUEST-CHANGES.**
+
+- **Gate:** `bun run check` passes. 25453 pass, 0 fail, 24 skip; typecheck and lint clean.
+- **Finding 2b (start's named provider is silent): FIXED.**
+  - Mutation: restoring the fall-through in `startTargetOf` → `daemon/test/model-groups.test.ts` 1 fail ("a named provider that lists nothing is never replaced…"). Reverted; the tree is clean.
+- **Finding 3 (phone half): built, but it FAILS on the simulator. HIGH.**
+  - Command: `scripts/e2e-gate.sh 0B43D716-… --only 55-model-picker` →
+    `55-model-picker  FAIL  68  1` · `GATE FAIL — 0 passed, 1 failed … (of 1; 68 s)`, run `1796659388729`.
+  - Step that fails: `Assertion is false: id: model-sheet is visible`. The earlier steps `assertVisible command-model` and the tap on it COMPLETED, so the cached app does contain this branch's code.
+  - Screenshot `step-048-assertCondition-model-sheet.png`: the Commands sheet has closed, no Model sheet is shown, and the floating hub button is gone. The hub hides on `sheetsSlice.modelSheet !== null` (`SessionScreen.tsx:1351`), so the controller's sheet state is open while the RN `Modal` (`ModelSheet.tsx:101`, queued through `afterDismiss` "model") is not presented.
+  - The user is left with no picker and no hub button. Unit tests cannot see this; only the flow does.
+  - The flow's red run (base) is still missing too. Write it down once the green run exists.
+- **LOW (not blocking):** a tap is resolved by its row INDEX against the view at tap time (`session-screen-controller.ts` `chooseModel` → `pickAt`). The waited answer (`wait: true`) adds ids to the first group and shifts every later row. A tap that lands between that emit and the re-render picks a different row. Keying the tap by `row.key` closes this.
+
 ## Appendix — history
 
 Earlier rounds on the first version of this plan (2026-12-07), kept short; the
