@@ -161,7 +161,18 @@ packages/config/test/tool-execution.test.ts packages/config/test/key-docs.test.t
 
 ## Execution
 
-*— <model-id>, <YYYY-MM-DD>*
+*— claude-sonnet-5-5, 2026-12-07*
+
+Load-bearing check re-run: `timeout` is read once at `connect.ts:111` (was 107) and used only for `initialize`/`tools/list`; holds. As built, in order:
+
+1. `types.ts`: `startupTimeoutMs?` on `McpServerSpecBase`. Tests added; RED on the assertions (connect: `Received: ... timed out after 400ms`; config: accepted-case `Expected: true, Received: false`).
+2. `connect.ts:111`: `spec.startupTimeoutMs ?? options.timeoutMs ?? DEFAULT`; comment at `:52-54`; `DEFAULT_CONNECT_TIMEOUT_MS` unchanged.
+3. `schema.ts`: field on both strict schemas; `key-docs.ts`: `mcpServers.*.startupTimeoutMs`; `bun run docs:config` regenerated `configuration.md`; `docs/guide/mcp.md` row.
+4. `oneshot-session.test.ts` test «10»: `startupTimeoutMs: 30_000`. Changelog fragment `changelog.d/mcp-startup-timeout.added.md`.
+
+Tests (connect, tool-execution, key-docs, readme-config-table, oneshot-session): 72 pass, 0 fail. Biome on touched files clean.
+
+**Mutation:** reverting the `connect.ts` line to `options.timeoutMs ?? DEFAULT` → connect test fails (8 pass / 1 fail); restored → 9 pass. No `protocol.json` change (no protocol schema touched). No drift. Whole-repo tsc here reports only pre-existing env errors (missing `@noble/hashes`, `BufferSource`, mobile deps); none in `packages/mcp|config|cli`. Full gate left to the orchestrator script.
 
 ## Review
 

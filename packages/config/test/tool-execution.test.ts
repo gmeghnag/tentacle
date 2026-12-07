@@ -66,3 +66,34 @@ describe("mcpServers.<name>.readOnlyTools", () => {
     ).toBe(false);
   });
 });
+
+describe("mcpServers.<name>.startupTimeoutMs", () => {
+  test("a positive integer is accepted on stdio, http and an inferred server", () => {
+    const servers = [
+      { command: "srv", startupTimeoutMs: 30000 },
+      { type: "http", url: "https://x.example/mcp", startupTimeoutMs: 30000 },
+      { url: "https://x.example/mcp", startupTimeoutMs: 30000 },
+    ];
+    for (const s of servers) {
+      const parsed = FileConfigSchema.safeParse({ mcpServers: { s } });
+      expect(parsed.success).toBe(true);
+      if (parsed.success) {
+        expect(parsed.data.mcpServers?.s).toMatchObject({ startupTimeoutMs: 30000 });
+      }
+    }
+  });
+
+  test("0, negative, fractional and string values are rejected", () => {
+    for (const startupTimeoutMs of [0, -1, 1.5, "30000"]) {
+      expect(
+        FileConfigSchema.safeParse({ mcpServers: { s: { command: "srv", startupTimeoutMs } } })
+          .success,
+      ).toBe(false);
+      expect(
+        FileConfigSchema.safeParse({
+          mcpServers: { s: { type: "http", url: "https://x.example/mcp", startupTimeoutMs } },
+        }).success,
+      ).toBe(false);
+    }
+  });
+});

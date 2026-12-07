@@ -85,6 +85,19 @@ describe("connectMcpServers", () => {
     result.dispose();
   });
 
+  test("a per-server startupTimeoutMs wins over the caller-wide timeoutMs, per server", async () => {
+    const result = await connectMcpServers(
+      {
+        slow: { command: "y", startupTimeoutMs: 30 },
+        other: { command: "z" },
+      },
+      { timeoutMs: 400, createTransport: () => silentTransport() },
+    );
+    expect(result.errors.slow).toContain("timed out after 30ms");
+    expect(result.errors.other).toContain("timed out after 400ms");
+    result.dispose();
+  });
+
   test("no servers → empty result", async () => {
     const result = await connectMcpServers({});
     expect(result.tools).toEqual([]);

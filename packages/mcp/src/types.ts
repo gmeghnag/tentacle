@@ -11,6 +11,11 @@
 interface McpServerSpecBase {
   /** Which tools may run as reads (`McpReadOnlyTools`). Absent → `"hint"`. */
   readonly readOnlyTools?: McpReadOnlyTools;
+  /**
+   * Time budget in ms for each startup step of this server (`initialize`, then
+   * `tools/list`). Absent → the caller's `timeoutMs`, else 10 000.
+   */
+  readonly startupTimeoutMs?: number;
 }
 
 /** A configured stdio MCP server (spawned as a subprocess). */

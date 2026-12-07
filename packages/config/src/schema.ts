@@ -235,6 +235,8 @@ const McpStdioServerSchema = z
     /** Working directory for the server process. */
     cwd: z.string().min(1).optional(),
     readOnlyTools: McpReadOnlyToolsSchema.optional(),
+    /** Time budget (ms) for each startup step of this server. */
+    startupTimeoutMs: z.number().int().positive().optional(),
   })
   .strict();
 
@@ -247,6 +249,8 @@ const McpHttpServerSchema = z
     /** Extra request headers (e.g. `Authorization`); sent only to `url`. */
     headers: z.record(z.string()).optional(),
     readOnlyTools: McpReadOnlyToolsSchema.optional(),
+    /** Time budget (ms) for each startup step of this server. */
+    startupTimeoutMs: z.number().int().positive().optional(),
   })
   .strict();
 

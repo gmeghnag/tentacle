@@ -36,6 +36,7 @@ over Streamable HTTP (`http`):
 | `.command`, `.args`, `.cwd`, `.env.*` | How a `stdio` server is spawned. |
 | `.url`, `.headers.*` | The endpoint and headers of an `http` server. |
 | `.readOnlyTools` | Which of its tools are reads: `hint` (default: those the server marks `readOnlyHint`), `none`, or a list of tool names. |
+| `.startupTimeoutMs` | Time budget in ms for each startup step of the server (`initialize`, then `tools/list`). Default `10000`; raise it for a slow server. |
 
 How it behaves:
 

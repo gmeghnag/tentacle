@@ -49,7 +49,10 @@ export interface ConnectMcpResult {
   dispose(): void;
 }
 
-/** Default time budget for a server's handshake + tool listing. */
+/**
+ * Default time budget for each startup step of a server (handshake, tool
+ * listing); a server's `startupTimeoutMs` overrides it.
+ */
 const DEFAULT_CONNECT_TIMEOUT_MS = 10_000;
 
 function withTimeout<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
@@ -105,7 +108,7 @@ export async function connectServer(
   spec: McpServerSpec,
   options: ConnectOptions = {},
 ): Promise<McpConnection> {
-  const timeout = options.timeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
+  const timeout = spec.startupTimeoutMs ?? options.timeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
   const toError = (error: unknown): Error =>
     error instanceof Error ? error : new Error(String(error));
   /** Spawn/reach the server and negotiate; on failure the half-open client is closed. */
