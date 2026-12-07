@@ -1,6 +1,6 @@
 # eval/mobile-polar — Live Polar H10 (and any BLE sensor) data from the iPhone to a tentacle
 
-> **Status:** context (Implementation proposed, awaiting the owner's answers to *Owner questions*)
+> **Status:** APPROVED by the owner 2026-12-07 (promoted from `docs/eval/mobile-polar.md`; answers below). Umbrella: one branch per slice, descriptive slugs (`mobile-sensors-spike`, `-protocol`, `-daemon-store`, `-tools`, …).
 > **Branch:** none. An `eval` is committed directly to `main` (AGENTS §10). Approval = `git mv` to `docs/feat/mobile-sensors.md` + one branch per slice, in the slice order below.
 > **Size:** L as an umbrella, split into **nine slices, each S or M** (table in *Design § Slices*). No slice is XL. · **Blast:** load-bearing as a whole: a new protocol surface (`sensor/*`), a new iOS background mode, health data at rest and on the wire. Per-slice blast is in the table. · **Suited:** Opus eval. Execution per slice, by blast. Any `load-bearing` slice gets an Opus plan and a **mandatory fresh-context Review**.
 > **Changelog:** none for the eval. After promotion: `changelog.d/mobile-sensors.added.md`, written by the slice that makes it user-visible (S6).
@@ -374,6 +374,7 @@ None of this can run in CI, and the docs say so.
 ### Owner answers
 
 - **Q8 (2026-12-07):** the config changed since this eval (feat/model-providers: `providers.<name>{baseURL|provider, …}`). The privacy warning shows **by default only for models served by the `anthropic` and `openai` providers** (the cloud ones); every other provider (local servers, a home `serve`) gets no warning by default. Not decided by `local: true` or by a loopback `baseUrl`. (Overridable per provider in config — the plan sets the exact key.)
+- **Q1–Q7, Q9–Q11 (2026-12-07): as recommended** — S0 spike first; data to ONE `serve` chosen in phone Settings; daemon window memory-only (HR/RR 12 h, ACC 30 min raw, last 5 ECG); no location in v1; tool results persist like any tool output; `sensors` group off by default, effective only once a source was seen; HR zones from a phone-set max HR; no Mac BLE in v1; order S0 now, S1–S3 now (tool-toggles merged fb644eb4), S4–S5 after voice-conversation P2b; S8 parked.
 
 ## Execution
 
