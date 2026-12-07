@@ -492,3 +492,21 @@ S6 rows 40–45 and S7 are not done.
     `host-execution`). Load average was 8–10 from other work on the Mac and the run took 252 s
     against 112 s in round 1. Re-run alone: 180 pass / 0 fail. My reading: a load flake, not a
     regression.
+
+### Orchestrator decision — Windows absolute paths in config (row 44) (2026-12-07 01:50)
+
+*— orchestrator (claude-opus-5-5), owner-delegated detail*
+
+**IN this branch** — it is exactly this task's mandate («a real Windows product bug → fix it with a red test»): a
+Windows user cannot configure ANY absolute `mount.hide` / `mount.hideExtra` / `tools.writableDirs` path today.
+Conditions:
+- platform-aware, in ONE pure helper reused by both schemas: on win32 accept `X:\`, `X:/` and UNC `\\server\share`
+  roots (and keep `~` / `~/`); on POSIX the accepted set is UNCHANGED (a `C:\…` string stays refused there —
+  config is per host, never carried to a pod: check `key-docs` `carried` for these keys and say so);
+- follow the value through: the mount plan (`hide`/`hideExtra`) and the writable-dirs confinement must handle the
+  win32 path (case, separators, 8.3 via the S3 `canonicalRealpath`) — `tools.writableDirs` is a security boundary:
+  a Windows path must never widen what is writable beyond the named directory (red-team it: `C:\x` vs
+  `C:\x-evil`, `c:\X` vs `C:\x`, trailing separators, a UNC path);
+- red first on the PC (row 44 + new unit rows for the helper on both platforms), mutation shown, POSIX tests
+  unchanged and green;
+- the error message names the accepted forms for the host's platform.
