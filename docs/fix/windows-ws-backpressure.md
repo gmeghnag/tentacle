@@ -278,4 +278,39 @@ The red evidence is required before any `src` edit (AGENTS §9):
 
 ## Review
 
-*— (reviewer), (date)*
+*— claude-opus-5-5, 2026-12-07* (fresh context; same model as the planner, different from the executor)
+
+**Verdict: APPROVE-WITH-NITS.** Scope: `8ff033fc..HEAD`. The local `main` ref is stale, so
+`main...HEAD` also shows the already-merged windows-native-fails and windows-browser-native work.
+That was not re-reviewed.
+
+1. **MEDIUM: plan Tests 4 was never run.** That is the win32 RED→GREEN run of `ws-server.test.ts:137`.
+   `git bundle` needs an approval this session could not get either, and the PC has no
+   `tentacle-wsbp` clone. Mitigation: the mechanism was re-proven on the Windows test PC (below).
+   Action: the orchestrator runs the file there at merge.
+
+- **Gate:** `bun test packages/daemon/test/ws-server.test.ts` gives 18 pass / 1 skip (the opt-in
+  keepalive) / 0 fail. Lint is clean (3255 files). Typecheck is clean (all 4 projects). The full
+  suite was not run.
+- **Mutations** (all reverted; `git status` is clean afterwards):
+  - Close on `-1` instead of `0`: 4 tests fail.
+  - Remove the `!dropped` guard in `send`: «nothing follows the gap» fails.
+  - Make the close synchronous instead of `queueMicrotask`: «deferred» fails.
+- **Premises:**
+  - Every outbound frame goes through `WsEnd.send`/`sendBytes`: TRUE. The only `ws.send` calls are
+    at `ws-server.ts:287` and `:294`.
+  - Detach happens only in the Bun `close` handler: TRUE (`:519-528`).
+  - `fireClose` is idempotent: TRUE.
+- **Attacks tried:**
+  - (a) win32 end-to-end. A Bun-only script copies `WsEnd`'s drop→close logic and runs against a
+    paused raw client, with a 256 KiB limit and 20 KB frames.
+    - win32, Bun 1.4.5: first `0` at send 26, close handler code 1013 after 1 ms, 0 frames sent
+      after the gap.
+    - darwin: first `0` at send 55, 1013 after 0 ms, 0 frames after the gap.
+  - (b) A send on an already-closed end: no close is scheduled (pinned by a test).
+  - (c) Device route: the carrier shares the same `WsEnd`, and detach goes through
+    `ws.data.release` in the close handler. Nothing found.
+  - (d) A redundant `close` when Bun has already closed it on macOS: harmless, converged in (a).
+  - (e) Privacy: no host, IP, user name or key path appears in the diff.
+- **§7:** the change does not serialize the RPC peer, and it changes no protocol or persistence.
+- **Executor:** honest. It flagged the missing Windows run instead of claiming it.
