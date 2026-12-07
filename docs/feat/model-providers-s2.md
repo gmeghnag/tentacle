@@ -677,7 +677,18 @@ base behaviour (no row ⇒ `assertVisible command-model` fails).
   - The flow's red run (base) is still missing too. Write it down once the green run exists.
 - **LOW (not blocking):** a tap is resolved by its row INDEX against the view at tap time (`session-screen-controller.ts` `chooseModel` → `pickAt`). The waited answer (`wait: true`) adds ids to the first group and shifts every later row. A tap that lands between that emit and the re-render picks a different row. Keying the tap by `row.key` closes this.
 
-## Appendix — history
+### Round 4
+
+*— claude-opus-5-5, 2026-12-07* (fresh context; reviewed HEAD `4a50c081`)
+
+**Verdict: REQUEST-CHANGES.**
+
+- **No code changed since round 3.** `git diff 0c2aa3da HEAD` touches only this doc. So round 3's HIGH is still open: on the simulator, Commands → Model leaves no Model sheet and no hub button (`ModelSheet.tsx:101`, queued through `SessionScreen.tsx:1449-1452` → `:1704`). The last run is `1796659388729`: `GATE FAIL — 0 passed, 1 failed (of 1; 68 s)`. I did not re-run it, because the code is byte-identical and the simulator is shared with another review.
+  - For the fixer: the wiring matches Rename's exactly. The store fact (`session-store.ts:63`), `yields`, the `afterDismiss` intent and the Modal props are all the same. So the cause is in the presentation path, not in the slice. Compare `controller.openModels()` (async, it emits before or after its `models()` await) with the synchronous `beginRename()`, and capture a frame.
+- **Gate (narrow):** 10 touched test files: 115 pass, 0 fail. `bun run lint`: clean. `bun run typecheck`: clean (all 4 projects).
+- **Privacy:** no owner IP, user name, host or key path in `git diff main...HEAD`.
+- **Still missing:** the e2e red run on base, and a green run here.
+
 
 Earlier rounds on the first version of this plan (2026-12-07), kept short; the
 full text is in this file's git history.
