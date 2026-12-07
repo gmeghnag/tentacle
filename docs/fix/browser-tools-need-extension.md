@@ -486,3 +486,16 @@ Gate: `bun run check` green — typecheck and lint clean; 25570 pass, 24 skip,
 - **M2 fixed.** The new App-level test in `tui/test/tools-panel-app.test.tsx` drives `/tools` with `unavailable`. Mutation (dropped `result.unavailable` in `commands/tools.ts:21`) → that test fails. Reverted.
 - **Regression checked.** `browserRegistered` is now read in `attachBrowser` and gated on the port in `swapAgent`. `attachBrowser` is the only place a port is set (`session-host.ts:2119`). Mutation (`attachBrowser` sets `false`) → 11 fails across `browser-unavailable` and `browser-switches`. Reverted. The `config-main.test.ts` env restore is correct (it deletes the variable instead of storing the string "undefined").
 - **Gate.** Touched files: 159 pass / 0 fail (10 files). `bun run lint` clean. `bun run typecheck` clean. Tree clean after every mutation. Full suite and mobile e2e not run.
+
+### Round post-sync (2026-12-07)
+
+**Verdict: PASS**
+
+Checked the merge `d268eaa3` with `git show --remerge-diff`. Each of the three conflicts keeps both sides.
+
+- **`cli/src/serve.ts`.** Both parameters are kept, in the same order at the call site (`:820-821`) and in the `reloadedHost` signature (`:946-948`): `desktopOffer` (this task), then `sensors` (main). Both are still used: `desktopOffer` at `:1020` (`unavailableGroups`), `sensors` at `:1131`.
+- **`cli/test/config-main.test.ts`.** Both sides made the same fix: restore by delete, never by `= undefined`. Main's `Reflect.deleteProperty` form was taken. It is the same behaviour, and no assertion was dropped: both `expect`s around the env block are unchanged.
+- **`protocol/schema/protocol.json`.** Regenerated. Compared with main, the only difference is this branch's own `tools.ts` addition (26 lines). `json-schema.test.ts` passes, so the file has not drifted from the schemas.
+- **Run.** `config-main`, `browser-tools-need-extension`, protocol `json-schema`/`tools`/`version`, daemon `sensor-connection`/`browser-unavailable` and `serve-devices` all pass: 110 pass, 0 fail (8 files). I did not run `typecheck` myself because it needed an approval I did not have. The executor's full `bun run check` after the sync was green.
+
+*— claude-opus-5-5, 2026-12-07*
