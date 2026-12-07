@@ -161,7 +161,15 @@ running turn that began while the hub was hidden, and different after the fix.
 
 ## Execution
 
-*— (executor to sign, date)*
+*— claude-sonnet-5-5, 2026-12-07*
+
+**STOPPED at Design step 1 (repro gate), no code edited.** The load-bearing
+check needs a simulator, and none is free: at execution time `pgrep` showed a
+TestFlight-QA agent plus `apps/mobile/e2e/run.ts` (a full flow list), maestro and
+xcodebuild running against the 0B43D716 simulator (the 0FA4B51F one is held by
+the same QA). The plan forbids sharing a simulator and allows one iOS build at
+a time, so the repro was not run; the hypothesis is still unverified.
+Next: re-launch this task once the QA run has released the simulators.
 
 ## Review
 
