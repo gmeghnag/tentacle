@@ -194,3 +194,12 @@ GATE table.
 2. **LOW — heading depth 4 is 17 pt, equal to the new 17 pt body** (`Markdown.tsx:25`). Plan decision 3 says to tell the owner, not bump it.
 
 Gate: `bun test` transcript-type + step-rail 17 pass / 0 fail; `bun run lint` clean; `bun run typecheck` clean. Full `bun run check` not run. Mutation: `groupRow` 14→13 makes `transcript-type.test.ts` fail (11 pass / 1 fail); reverted, tree clean (`git status` empty). Premises: `TranscriptRow.tsx` group row and `Markdown.tsx:305` inline run both match the plan. No fixed-height literals found for the touched tokens. No privacy leaks in the diff. Simulator light/dark screenshots were not captured.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-07*
+
+**Verdict: PASS.** `git diff HEAD~1` is docs-only (no code), so there is nothing to mutate and no regression surface. Lint and typecheck clean.
+- Finding 1 (08b/08c red): the executor's baseline (the four sources at `e09156a2^`) fails with the same `group-group:.*` error as my run on the branch, and the diff never touched group logic. Accepted as pre-existing; the two flows need their own fix task (not this branch).
+- Finding 2 (H4 = body = 17 pt): left for the owner, per plan decision 3.
+- Not verified by me: simulator QA screenshots (xSmall, 1.4 cap, light/dark) and a green full gate. They remain open.
