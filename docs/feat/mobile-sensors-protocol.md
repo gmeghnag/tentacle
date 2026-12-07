@@ -319,3 +319,13 @@ Not a finding (plan drift, note it in Execution): F-poison says "all values out 
 **Premises checked:** P2 (fixtures and drift gate are green with regenerated `protocol.json`), O2 (the stub sits before `default`), P3 (all objects use strip, none `.strict()`): TRUE.
 **Attacks tried:** splitting `dt` (found 1); a gap followed by an empty append (found 2); byte overflow of a split chunk from the `seq`/`gapBefore` placeholder (needs values of about 40 chars or more each, not realistic: no finding); non-device principal on the stub (gets `MethodNotFound`, no new path accepts data: holds); privacy scan of the diff (no IP, user name, host or key path).
 **Executor:** stayed within the plan's scope apart from the justified gate repair in CLI tests; the core helpers lack coverage for the `dt` path.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-07*
+
+**Verdict: APPROVE.** Diff `165ae949` (`git diff HEAD~1`).
+
+- **Finding 1 (split `dt` times) is fixed.** `outbox.ts:101-115` subtracts `dt[start]` from the offsets. Mutation `d - dtBase` → `d - 0`: the test "a split dt batch keeps every sample's absolute time" fails; restored, it passes. The round-1 repro now gives first sample `1122880`, which is the expected time.
+- **Finding 2 (empty append loses the gap) is fixed.** `outbox.ts:177` clears the flag only when `added.length > 0`. Mutation back to `if (needsGap)`: the test "an empty append does not clear the pending gap marker" fails; restored, it passes. The repro now gives `next gapBefore true`.
+- **Regressions:** the byte-split loop calls `chunkOf` with the rebased offsets. Rebasing only lowers each `dt` value, so its size check stays safe. The sensor test files give 49 pass / 0 fail, `bun run lint` and `bun run typecheck` are clean, and `git status` is clean after the mutations.
