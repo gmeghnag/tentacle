@@ -168,6 +168,9 @@ The log's tail is the summary table; the run dir it names holds the evidence.
    `config/` (`TENTACLE_CONFIG_DIR`), `project/` (the `daemon` cwd), logs.
 3. **Mock model** — an OpenAI-style SSE endpoint on an ephemeral port; a prompt
    containing `HOLD` streams slowly, so a session stays visibly `running`.
+   A shot taken while such a turn runs uses `_shot-live.yaml`, not `_shot.yaml`:
+   the running screen never comes to rest, so `_shot`'s
+   `waitForAnimationToEnd` steps burn their full timeout each (≈45 s a shot).
 4. **Real `daemon`** from source, on `127.0.0.1` and a private config dir.
 5. **Phone route** — the app dials `daemon`'s own `/e2e` route (task 9), which
    admits a paired device key and tolerates iOS's `Origin`. There is **no proxy**
