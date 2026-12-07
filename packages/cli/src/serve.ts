@@ -41,6 +41,7 @@ import {
   type ReapPolicy,
   type Reapable,
   type RunningRelayLink,
+  SensorStore,
   SessionHost,
   type SessionHostOptions,
   SessionPersister,
@@ -680,7 +681,10 @@ export async function startDaemon(
   // The computer's identity comes FIRST: without one no device can be
   // authenticated, and a non-loopback bind with the device route on must never
   // start by accident on a store a human has to fix (F26, docs/feat/device-pairing.md).
-  const devices = deviceAuthority(config, options);
+  // ONE sensor window per daemon, memory only (owner Q3); a revoked phone's
+  // data is dropped by the authority's poll (S2 D6). Pods never get one.
+  const sensors = new SensorStore();
+  const devices = deviceAuthority(config, options, sensors);
   // The mobile relay's decision BEFORE any lock or file: an unusable URL refuses
   // to start (with the reason), never a silent "off" — and nothing is written or
   // dialled for a daemon that will not run (docs/feat/mobile-relay.md R5a).
@@ -801,6 +805,7 @@ export async function startDaemon(
       browserTools,
       browserPort,
       desktopTools,
+      sensors,
     );
     const handle = await listen(
       sessionHost,
@@ -868,6 +873,7 @@ export async function startDaemon(
 function deviceAuthority(
   config: TentacleConfig,
   options: ServeOptions,
+  sensors: SensorStore,
 ): DeviceAuthority | undefined {
   if (options.devices === false) {
     return undefined;
@@ -896,6 +902,9 @@ function deviceAuthority(
     // `pair` run in this folder admits a stranger here.
     project: { key: projectKey(config.cwd), cwd: config.cwd },
     ...(options.onAudit ? { onAudit: options.onAudit } : {}),
+    onDevicesRemoved: (ids) => {
+      for (const id of ids) sensors.forgetDevice(id);
+    },
   });
 }
 
@@ -920,6 +929,8 @@ async function reloadedHost(
   browserPort?: BrowserHostPort,
   /** The daemon's read-only desktop toolset (desktop-control D1), when the probe said `ok`. */
   desktopTools?: DesktopToolsetOption,
+  /** The daemon's in-memory sensor window (docs/feat/mobile-sensors-daemon-store.md). */
+  sensors?: SensorStore,
 ): Promise<SessionHost> {
   // One skill scan for every session and for a session not created yet
   // (docs/feat/skills-hot-reload.md).
@@ -1090,6 +1101,9 @@ async function reloadedHost(
             observer,
           },
         }),
+    // Sensor window (docs/feat/mobile-sensors-daemon-store.md): `serve` only,
+    // like push — a pod daemon, the worker and oneshot never pass it (P4).
+    ...(sensors === undefined ? {} : { sensors }),
   });
   const notice = options.onNotice ?? (() => {});
   let restored = 0;

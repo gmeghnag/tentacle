@@ -656,6 +656,26 @@ flow asserts. And a landed pick clears the picker's state in the same tick as th
 pop, so the Commands list is drawn for the dismiss animation (~300 ms); the flow
 passes, but it is a polish item (keep the last picker view until the route is gone).
 
+### Sync with main 2026-12-07
+
+*— claude-sonnet-5-5, 2026-12-07*
+
+Two merges (`git merge`, no rebase). The first was found already started in this
+worktree, resolved but uncommitted, against `main` at `091f4412`; its resolutions
+were checked and committed as `9550bfd1`. `main` had moved on, so `75806b38` was
+merged next, with no conflicts.
+
+| Conflict (first merge) | Resolution |
+| --- | --- |
+| `cli/test/config-main.test.ts` | both sides fixed the `= undefined` env leak; kept main's, which also restores a previous value |
+| `cli/test/main.test.ts` | same fix on both sides; kept main's |
+| `cli/test/ps-dispatch.test.ts` | same fix on both sides; kept main's |
+| `protocol/schema/protocol.json` | generated, not hand-merged |
+
+`bun run protocol:bump` on the final tree: no notes, `PROTOCOL_VERSION` stays 36,
+schema unchanged. `bun run check`: typecheck and lint clean; 25547 pass, 24 skip,
+0 fail. The simulator e2e gate was not re-run.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-07* (fresh context; same model family as the planner, different from the executor, DeepSeek)

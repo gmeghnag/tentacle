@@ -49,6 +49,9 @@ import {
   type OpenParams,
   type PushRegisterStatus,
   type ReleaseResult,
+  type SensorPushParams,
+  type SensorPushResult,
+  type SensorStateResult,
   type SessionContextResult,
   type SessionListParams,
   type SessionListResult,
@@ -111,6 +114,7 @@ import {
 } from "./persisted-session.ts";
 import type { DocumentPolicy } from "./prompt-documents.ts";
 import { forgetPushRegistration, writePushRegistration } from "./push-store.ts";
+import type { SensorStore } from "./sensor-store.ts";
 import type { AppsService } from "./session-apps.ts";
 import { type SessionSummary, toSessionList } from "./session-list.ts";
 import { daemonMarker, laptopOwned } from "./session-owner.ts";
@@ -444,6 +448,14 @@ export interface SessionHostOptions extends TurnErrorPolicy {
    * ONE hook, two subscribers.
    */
   readonly liveActivity?: LiveActivityOptions;
+  /**
+   * `serve` only (docs/feat/mobile-sensors-daemon-store.md, slice S2): the
+   * in-memory sensor window a paired phone's `sensor/push` writes. Absent on a
+   * pod daemon, the worker, oneshot and the pairing responder — a pod never
+   * sees sensor data (AGENTS §7 "a pod is not trusted"), and a call there gets
+   * the same `MethodNotFound` a pre-S1 daemon gives.
+   */
+  readonly sensors?: SensorStore;
   /**
    * `serve` only: every session writes itself here, `close` (and the reaper,
    * the detached cap) keeps it ARCHIVED, `delete` removes its file, `restore`
@@ -1017,6 +1029,32 @@ export class SessionHost {
     // Never a token, never a key (the id8 prefix is the device id).
     this.opts.onAudit?.(`push-registered ${deviceId.slice(0, 8)} ${params.env}`);
     return { graceSeconds: push.graceSeconds, push: push.status() };
+  }
+
+  /**
+   * `sensor/push` (device principal, checked in `Connection`). Synchronous on
+   * purpose: no `await` between dispatch and the end of the store update, so a
+   * push is atomic and never queued behind a running turn (AGENTS §7 "don't
+   * serialize the RPC peer").
+   */
+  sensorPush(deviceId: string, params: SensorPushParams): SensorPushResult {
+    return this.sensorStore().push(deviceId, params, this.now());
+  }
+
+  /** `sensor/state`: the high-water of every key this device holds here. */
+  sensorState(deviceId: string): SensorStateResult {
+    return this.sensorStore().state(deviceId);
+  }
+
+  private sensorStore(): SensorStore {
+    const store = this.opts.sensors;
+    if (!store) {
+      throw new RpcError(
+        JsonRpcErrorCode.MethodNotFound,
+        "sensor data is not available on this daemon",
+      );
+    }
+    return store;
   }
 
   /**
