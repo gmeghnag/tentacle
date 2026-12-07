@@ -201,6 +201,47 @@ hypothesis stays unverified and no red/green rotation evidence exists; the
 structure change is the plan's "correct and harmless" one (Branch B note).
 Next: run the repro + a flow (`NN-hub-arc-spins`) once a simulator is free.
 
+### Fix round 2
+
+*— claude-sonnet-5-5, 2026-12-07*
+
+Review item 1 (MEDIUM, repro/e2e skipped): the repro now ran on a free simulator.
+
+Built: flow `55-hub-arc-spins` (`apps/mobile/e2e/flows/55-hub-arc-spins.yaml`,
+`55-laptop-think.js`, `55-laptop-cancel.js`), registered in `run.ts` (flow list,
+`ARC_ID` session var, post-flow check) with a pure-ish checker
+`apps/mobile/e2e/arc-check.ts`. Scenario: control = a held laptop turn
+(`THINKHOLD`) starts with the hub visible; stall case = the Tools sheet is opened
+from the fan (the hub is hidden under it and unmounts), the laptop starts the turn
+under the sheet, the sheet is closed, the hub fades in. Each case takes two
+screenshots 0.5 s apart; `arc-check.ts` crops the hub's box (bottom right,
+clear of the header spinner and the turn clock, which also change) with `sips`
+and counts differing pixels; a pair with 0 differing pixels fails the flow.
+(A first crop of the whole right strip also caught the header spinner and the
+clock: it was narrowed to the hub's box and re-measured on the same shots.)
+
+Evidence:
+- RED attempt on main's `FloatingActivity.tsx` (the file swapped in, then
+  restored): `55-hub-arc-spins` ran to the end; measured on its screenshots:
+  `arc arc-ctl: ok (1814 px differ)`, `arc arc-hid: ok (1810 px differ)`. So on
+  main the arc DOES turn when the turn starts with the hub hidden: **the
+  hypothesis is NOT reproduced** (this trigger only: sheet-hidden hub, laptop
+  turn, iOS 26 simulator).
+- With the fix: `GATE PASS — 1 passed, 0 failed` (`arc-ctl: ok (1818 px
+  differ)`, `arc-hid: ok (1687 px differ)`).
+- Checker non-vacuity (mutation): identical shots for both pairs →
+  `arc-ctl: FAIL (0 px differ…)`, `arc-hid: FAIL (0 px differ…)`.
+- `bun test e2e-flows e2e-shard hub-arc-wiring` → 147 pass, 0 fail; biome clean
+  on `run.ts`, `arc-check.ts`.
+
+Verdict per Design Branch B: **STOP**, no second guess stacked. Hub-hidden-at-start
+is not the stall's cause; the `HubArc` extraction stays as the harmless structure
+change, and the fixed behaviour is unproven. The flow stays as a regression
+guard for the visible/hidden cases. Open: the owner decides whether to accept
+the structure change as is, or to try the plan's next cheapest test (AppState
+background → active, then two consecutive turns) added to flow 55. The
+report was on a real device (build 10); a simulator run may not show it.
+
 ## Review
 
 **REQUEST-CHANGES.** `git diff main...HEAD` is docs only (the plan + a STOPPED Execution note): no `FloatingActivity.tsx` change, no flow, no wiring test, no changelog fragment. The repro gate (Design step 1) never ran, so the hypothesis is unverified and there is no red/green e2e to judge. Nothing to mutate or gate; lint/typecheck/tests not applicable to a docs-only diff.

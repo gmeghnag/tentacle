@@ -36,6 +36,7 @@ import {
   prepareAndroid,
   relaunch,
 } from "./android-device.ts";
+import { ARC_FLOW, arcDiffs, arcPassed, arcReportText } from "./arc-check.ts";
 import { desktopOps, setDesktopHelper } from "./desktop-fixture.ts";
 import { type ProbeListener, escapeFixture, startProbeListener } from "./escape-probes.ts";
 import {
@@ -1343,6 +1344,17 @@ async function main(): Promise<number> {
               const report = await perfCheck(device, outDir);
               outcome = perfOutcome(outcome, report);
             }
+            // docs/fix/mobile-hub-spinner-stall.md: the arc must turn between
+            // two shots, also when the turn started with the hub hidden.
+            if (flow === ARC_FLOW && outcome === "pass") {
+              const pairs = await arcDiffs(outDir, ["arc-ctl", "arc-hid"]);
+              const text = arcReportText(pairs);
+              await writeFile(join(outDir, "arc.txt"), `${text}\n`);
+              console.log(text);
+              if (!arcPassed(pairs)) {
+                outcome = "fail";
+              }
+            }
             // docs/feat/pq-ios-cryptokit.md: the pairing flow is green with noble
             // too, so the app's own log must name the backend this iOS requires.
             if (flow === KEM_FLOW) {
@@ -2468,6 +2480,9 @@ export const FLOWS: readonly string[] = [
   // docs/feat/mobile-ui-fluidity-s0.md: the perf gate — a long session, a fast
   // reasoning stream and 4 hub opens; the app's `ptrace` lines are the verdict.
   "90-perf-stream",
+  // docs/fix/mobile-hub-spinner-stall.md: the hub's arc turns, also when the turn
+  // started with the hub hidden: a screenshot pair per case, diffed by `arc-check.ts`.
+  "55-hub-arc-spins",
   // docs/feat/mobile-projects.md: two projects of one computer (a second `serve`
   // on the same config dir) — stop, re-probe, revoke one, the other stays.
   "37-projects",
@@ -2586,6 +2601,7 @@ const COMPOSE_SESSION_VARS: Readonly<Record<string, string>> = {
   "36-preview-cards": "PREVIEW_ID",
   "38-running-row": "RUNROW_ID",
   "90-perf-stream": "PERF_ID",
+  "55-hub-arc-spins": "ARC_ID",
   // docs/fix/mobile-transcript-type.md: the transcript's type, dark + light.
   "41-transcript-type-shots": "TRANSCRIPT_ID",
   // docs/feat/workflow-editor.md slice 7c: the editor's create → save → Run flow.

@@ -1,0 +1,105 @@
+appId: so.tentacle.app
+---
+# 55 (docs/fix/mobile-hub-spinner-stall.md): the hub's arc turns while a turn runs,
+# also when the turn STARTED while the hub was hidden (a sheet over it). Maestro
+# only DRIVES: after the flow `run.ts` diffs the two screenshot pairs
+# (`arc-ctl-1/2`: hub visible at turn start; `arc-hid-1/2`: hub hidden at turn
+# start) over the right-edge strip where the hub sits, and fails the flow when a
+# pair is identical (`arc.txt` in the flow's output dir). Rotation is invisible
+# to Maestro's own assertions.
+- runFlow: _pair.yaml
+- extendedWaitUntil:
+    visible:
+      id: "computers-list"
+    timeout: 30000
+- tapOn:
+    id: "computer-${output.computerId}"
+- assertVisible:
+    id: "sessions-list"
+- scrollUntilVisible:
+    element:
+      id: "session-${ARC_ID}"
+    direction: DOWN
+- tapOn:
+    id: "session-${ARC_ID}"
+- extendedWaitUntil:
+    visible:
+      id: "floating-activity"
+    timeout: 30000
+# --- Control: the hub is visible when the turn starts -------------------------
+- runScript:
+    file: "55-laptop-think.js"
+- extendedWaitUntil:
+    visible:
+      id: "hub-arc"
+    timeout: 30000
+- extendedWaitUntil:
+    visible:
+      id: "never-there"
+    timeout: 1500
+    optional: true
+- takeScreenshot: arc-ctl-1
+- extendedWaitUntil:
+    visible:
+      id: "never-there"
+    timeout: 500
+    optional: true
+- takeScreenshot: arc-ctl-2
+- runScript:
+    file: "55-laptop-cancel.js"
+- extendedWaitUntil:
+    visible:
+      id: "turn-idle"
+    timeout: 30000
+# --- The turn starts while a sheet hides the hub ------------------------------
+- runFlow:
+    file: _hub-fan.yaml
+    env:
+      ITEM: "tools"
+- tapOn:
+    id: "hub-item-tools"
+- extendedWaitUntil:
+    visible:
+      id: "tools-sheet"
+    timeout: 10000
+# The hub fades out and unmounts under the sheet; only then the turn starts.
+- extendedWaitUntil:
+    visible:
+      id: "never-there"
+    timeout: 2500
+    optional: true
+- runScript:
+    file: "55-laptop-think.js"
+- extendedWaitUntil:
+    visible:
+      id: "never-there"
+    timeout: 2500
+    optional: true
+- tapOn:
+    id: "tools-close"
+- extendedWaitUntil:
+    notVisible:
+      id: "tools-sheet"
+    timeout: 10000
+- extendedWaitUntil:
+    visible:
+      id: "hub-arc"
+    timeout: 30000
+- extendedWaitUntil:
+    visible:
+      id: "never-there"
+    timeout: 1500
+    optional: true
+- takeScreenshot: arc-hid-1
+- extendedWaitUntil:
+    visible:
+      id: "never-there"
+    timeout: 500
+    optional: true
+- takeScreenshot: arc-hid-2
+- runScript:
+    file: "55-laptop-cancel.js"
+- extendedWaitUntil:
+    visible:
+      id: "turn-idle"
+    timeout: 30000
