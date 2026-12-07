@@ -10,6 +10,8 @@ import { PUSH_ASK_CONTINUE, PUSH_ASK_LATER, PUSH_ASK_TITLE } from "../src/push-r
 const FLOWS = `${import.meta.dir}/../e2e/flows`;
 /** Answers «Not now» itself, on purpose. */
 const DECLINES = "49-push-ask-undetermined.yaml";
+/** Never shows the explainer: Maestro's Android `launchApp` grants POST_NOTIFICATIONS, so it stays granted. */
+const ANDROID_GRANTED = "android-pq.yaml";
 
 const read = (name: string) =>
   Bun.file(`${FLOWS}/${name}`)
@@ -38,7 +40,9 @@ const cleanPairing = flows.filter(({ source }) => {
 
 describe("e2e flows answer the push explainer", () => {
   test("every clean-install pairing flow runs _push-allow right after pair-answer", () => {
-    const checked = cleanPairing.filter(({ name }) => name !== DECLINES);
+    const checked = cleanPairing.filter(
+      ({ name }) => name !== DECLINES && name !== ANDROID_GRANTED,
+    );
     // The scan itself must see the flows, or the next assertion is vacuous.
     expect(checked.map(({ name }) => name)).toContain("_pair.yaml");
     const missing = checked
@@ -49,6 +53,10 @@ describe("e2e flows answer the push explainer", () => {
       })
       .map(({ name }) => name);
     expect(missing).toEqual([]);
+  });
+
+  test("the Android flow asserts the explainer never shows", async () => {
+    expect(code(await read(ANDROID_GRANTED))).toContain(`- assertNotVisible: "${PUSH_ASK_TITLE}"`);
   });
 
   test("the declining flow answers the explainer itself", async () => {

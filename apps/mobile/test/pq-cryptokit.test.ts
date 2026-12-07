@@ -7,8 +7,8 @@
  * this adapter against a real daemon) is in `pairing-e2e.test.ts`.
  */
 import { describe, expect, test } from "bun:test";
-import { nobleKem } from "@tentacle/transport/kem";
 import { systemRandom } from "@tentacle/transport/noise";
+import { bunPq } from "@tentacle/transport/pq-bun";
 import { type KemKeyHandle, PqError } from "@tentacle/transport/pq-native";
 import {
   type NativeBackend,
@@ -94,15 +94,15 @@ for (const [backend, makeKem, makeSigner] of BACKENDS) {
       expect(native.backends).toEqual(Array(6).fill(backend));
     });
 
-    test("interoperates with noble in both directions", async () => {
+    test("interoperates with Bun's ML-KEM in both directions", async () => {
       const kem = makeKem(fakeNativePq(systemRandom));
-      const noble = nobleKem(systemRandom);
+      const other = bunPq;
       const mine = await kem.kemKeygen();
-      const toMine = await noble.kemEncaps(mine.ek);
+      const toMine = await other.kemEncaps(mine.ek);
       expect(await kem.kemDecaps(mine.dk, toMine.ct)).toEqual(toMine.ss);
-      const theirs = await noble.kemKeygen();
+      const theirs = await other.kemKeygen();
       const toTheirs = await kem.kemEncaps(theirs.ek);
-      expect(await noble.kemDecaps(theirs.dk, toTheirs.ct)).toEqual(toTheirs.ss);
+      expect(await other.kemDecaps(theirs.dk, toTheirs.ct)).toEqual(toTheirs.ss);
     });
 
     test("the handle is opaque: no bytes, only short strings", async () => {
@@ -137,7 +137,7 @@ for (const [backend, makeKem, makeSigner] of BACKENDS) {
       const kem = makeKem(native);
       const other: NativeBackend = backend === "aws-lc" ? "cryptokit" : "aws-lc";
       const sibling = (await nativeKem(fakeNativePq(systemRandom), other).kemKeygen()).dk;
-      const foreign = (await nobleKem(systemRandom).kemKeygen()).dk;
+      const foreign = (await bunPq.kemKeygen()).dk;
       for (const dk of [sibling, foreign, {} as KemKeyHandle, null as unknown as KemKeyHandle]) {
         const error = await refusal(kem.kemDecaps(dk, new Uint8Array(1088)));
         expect(error.message).toBe("unknown decapsulation key");

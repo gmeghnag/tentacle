@@ -6,7 +6,6 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./kem": "./src/kem.ts",
     "./pq-native": "./src/pq-native.ts",
     "./pq-bun": "./src/pq-bun.ts",
     "./noise": "./src/noise-channel.ts",
@@ -17,7 +16,6 @@
     "@noble/ciphers": "2.4.0",
     "@noble/curves": "2.4.0",
     "@noble/hashes": "2.4.0",
-    "@noble/post-quantum": "0.7.1",
     "@tentacle/protocol": "workspace:*"
   },
   "devDependencies": {

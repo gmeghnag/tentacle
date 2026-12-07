@@ -158,7 +158,7 @@ export interface NoiseChannelOptions {
    * The ML-KEM backend. REQUIRED, like `random`: the transport has no silent
    * fallback, because "which implementation guards the channel" is a security
    * property and a default would hide it (docs/feat/pq-native-computer.md O2).
-   * The computer passes `bunPq`, the phone `nobleKem(random)`.
+   * The computer passes `bunPq`, the phone its native backend (CryptoKit or aws-lc).
    */
   readonly kem: PqKem;
   /**

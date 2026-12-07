@@ -67,7 +67,7 @@ export interface PairDeviceOptions {
   readonly deviceKey: Uint8Array;
   /**
    * The ML-KEM backend this end runs (`PqKem`). Required, no default: the phone
-   * passes `nobleKem(random)` (Hermes has no WebCrypto) and the laptop `bunPq`
+   * passes its native backend (CryptoKit or aws-lc; Hermes has no WebCrypto) and the laptop `bunPq`
    * (Bun's BoringSSL) — `@tentacle/client` itself imports neither
    * (docs/feat/pq-native-computer.md O2).
    */

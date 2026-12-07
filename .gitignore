@@ -41,6 +41,10 @@ apps/mobile/.expo/
 # aws-lc for the phone, built by `bun scripts/awslc-ios.ts` — never committed
 # (docs/feat/pq-ios-awslc.md)
 apps/mobile/modules/tentacle-pq/ios/vendor/
+# … and its Android twin, `bun scripts/awslc-android.ts` (docs/feat/pq-native-android.md)
+apps/mobile/modules/tentacle-pq/android/vendor/
+apps/mobile/modules/tentacle-pq/android/build/
+apps/mobile/modules/tentacle-pq/android/.cxx/
 # `expo prebuild` writes this when the widget target has none; main never tracked it
 # (docs/feat/mobile-chrome.md S1 note + S6 Review finding 1).
 apps/mobile/targets/live-activity/Info.plist
