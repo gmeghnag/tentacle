@@ -76,7 +76,16 @@ export function desktopKeysOsOf(os: DesktopProbeResult["os"]): DesktopKeysOs {
  * (docs/fix/browser-tools-need-extension.md D5): the link's own reason can carry
  * a helper PATH, so it is mapped here, never forwarded.
  */
-export function desktopUnavailable(offer: DesktopOffer): ToolGroupUnavailable | undefined {
+export function desktopUnavailable(
+  offer: DesktopOffer,
+  platform: string = process.platform,
+): ToolGroupUnavailable | undefined {
+  // No helper ships for this OS and `tentacle desktop setup` refuses there: the
+  // browser's own `unsupported` words, never a dead instruction.
+  if (platform !== "darwin" && platform !== "win32") {
+    return { group: "desktop", reason: "not supported on this system yet" };
+  }
+
   if (offer.offered) return undefined;
   return {
     group: "desktop",

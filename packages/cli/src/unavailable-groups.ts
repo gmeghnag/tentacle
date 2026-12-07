@@ -16,11 +16,12 @@ import { desktopUnavailable } from "./desktop-link.ts";
 export function unavailableGroupsOf(
   browser: BrowserOffer,
   desktop: DesktopOffer | undefined,
+  platform: string = process.platform,
 ): ToolGroupUnavailable[] {
   const out: ToolGroupUnavailable[] = [];
   const b = browserUnavailable(browser);
   if (b !== undefined) out.push(b);
-  const d = desktop === undefined ? undefined : desktopUnavailable(desktop);
+  const d = desktop === undefined ? undefined : desktopUnavailable(desktop, platform);
   if (d !== undefined) out.push(d);
   return out;
 }

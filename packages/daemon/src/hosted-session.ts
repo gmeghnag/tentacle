@@ -1469,7 +1469,10 @@ export class HostedSession implements TitleGateMember {
       }
     }
     this.session = session;
-    this.browserRegistered = agentHasGroup(session.currentAgent(), BROWSER_TOOL_GROUP);
+    // `browserRegistered` waits for a port (`attachBrowser`): at construction the
+    // host may have no browser at all (a pod, a plain daemon), and a session
+    // that can never reach the browser must not have to build its agent's tool
+    // registry just to answer a question nothing reads.
     this.permissions = permissions;
     this.jobs = jobs;
     // Seeded from the reloaded history: an id the model has already seen (a
@@ -4379,7 +4382,9 @@ export class HostedSession implements TitleGateMember {
     // A fresh agent starts with everything on: the session's switches carry over.
     next.setCapabilities(this.caps);
     const wasRegistered = this.browserRegistered;
-    this.browserRegistered = agentHasGroup(next, BROWSER_TOOL_GROUP);
+    // No port, no browser: the answer is false without touching the registry.
+    this.browserRegistered =
+      this.browserPort !== undefined && agentHasGroup(next, BROWSER_TOOL_GROUP);
     const previous = this.session.replaceAgent(next);
     // The system head was replaced IN PLACE behind the cut (same length): the
     // one change no cut follows — derived here, or the log would miss it.
@@ -4475,6 +4480,9 @@ export class HostedSession implements TitleGateMember {
    */
   attachBrowser(port: BrowserHostPort): void {
     this.browserPort = port;
+    // The port is the one moment the host knows this session can reach the
+    // browser, so the registry is read HERE (D3) rather than at construction.
+    this.browserRegistered = agentHasGroup(this.session.currentAgent(), BROWSER_TOOL_GROUP);
     if (this.title.source !== "auto") {
       port.retitle(this.id, this.title.text);
     }

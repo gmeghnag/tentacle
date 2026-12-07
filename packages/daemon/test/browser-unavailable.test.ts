@@ -131,6 +131,24 @@ describe("why a group is missing (`session/tools.unavailable`)", () => {
     expect(hosted.tools().unavailable).toEqual([{ group: "browser", reason }]);
   });
 
+  test("a host with no browser never reads the agent's tool registry", () => {
+    // Mutation: derive `browserRegistered` in the constructor (or on every
+    // swap) → this agent (`tools: {}` — a session rig with no registry) throws
+    // and `session/open` fails with `internal error`.
+    const host = new SessionHost({
+      defaultCwd: CWD,
+      createAgent: () => ({
+        agent: new Agent({ model: new Quiet(), tools: {} as never, env }),
+        permissions: new PermissionBroker(),
+      }),
+    });
+    const { hosted } = host.open({ create: true }, { send: () => {} });
+    expect(hosted.capabilities().browser).toBeUndefined();
+    const next = new Agent({ model: new Quiet(), tools: {} as never, env });
+    hosted.swapAgent(next, { settingsReport: { carried: {}, overridden: {} }, id: "S" });
+    expect(hosted.capabilities().browser).toBeUndefined();
+  });
+
   test("a pod-style host (no port, no list) reports no `unavailable` at all", () => {
     // Mutation: add the derived line without a port → a pod invents a reason.
     const { hosted } = rig({ browserTools: false, port: false });

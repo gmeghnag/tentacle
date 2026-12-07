@@ -1,3 +1,4 @@
+import { describe, expect, test } from "bun:test";
 /**
  * `/tools` in the live App (docs/feat/tool-toggles.md D7): the panel lists the
  * daemon's built-ins with `~N`, Space on a group sends ONE
@@ -5,7 +6,7 @@
  * echo, an older daemon (no `disabledTools`) shows no switch, and before the
  * first message the phase is `not-open` exactly like `/mcp`.
  */
-import { describe, expect, test } from "bun:test";
+import type { ToolGroupUnavailable } from "@tentacle/protocol";
 import { render } from "ink-testing-library";
 import { App } from "../src/App.tsx";
 import type { SessionController } from "../src/app-types.ts";
@@ -23,7 +24,13 @@ const TOOLS: ToolEntryView[] = [
   { name: "skill", tokens: 40, locked: true },
 ];
 
-function toolsSession(opts: { opened?: boolean; caps?: CapsView | undefined } = {}) {
+function toolsSession(
+  opts: {
+    opened?: boolean;
+    caps?: CapsView | undefined;
+    unavailable?: readonly ToolGroupUnavailable[];
+  } = {},
+) {
   let state: CapsView | undefined =
     "caps" in opts ? opts.caps : { disabledMcp: [], disabledSkills: [], disabledTools: [] };
   const listeners = new Set<(caps: CapsView | undefined, by?: string) => void>();
@@ -47,7 +54,10 @@ function toolsSession(opts: { opened?: boolean; caps?: CapsView | undefined } = 
       return new Promise(() => {}); // the answer never matters: rows follow the echo
     },
     opened: () => opts.opened ?? true,
-    tools: async () => ({ tools: TOOLS }),
+    tools: async () => ({
+      tools: TOOLS,
+      ...(opts.unavailable === undefined ? {} : { unavailable: opts.unavailable }),
+    }),
   };
   return { session, sets, echo };
 }
@@ -118,6 +128,21 @@ describe("/tools in the App (docs/feat/tool-toggles.md D7)", () => {
     stdin.write(" ");
     await delay(30);
     expect(d.sets).toEqual([]);
+    unmount();
+  });
+
+  test("a group the host cannot offer is a row with its reason, from the daemon", async () => {
+    // Mutation: drop `result.unavailable` in commands/tools.ts → the row vanishes
+    // (only the pure projection test would still pass).
+    const d = toolsSession({
+      unavailable: [
+        { group: "browser", reason: "extension not installed — run tentacle browser setup" },
+      ],
+    });
+    const { lastFrame, unmount } = await openTools(d.session);
+    expect(lastFrame() ?? "").toContain(
+      "browser: extension not installed — run tentacle browser setup",
+    );
     unmount();
   });
 

@@ -349,6 +349,55 @@ Still unverified: `apps/mobile/test/tools-view.test.ts` fails to load here
 install in this worktree), and the simulator e2e gate was not run (the change
 is the pure `tools-view.ts` projection; `ToolsSheet.tsx` untouched).
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-07*
+
+**Gate red, reproduced.** `bun test packages/client/test/{upload,document-attach,attach-image}.test.ts`
+→ 9 pass / 43 fail, every failure an `RpcError` «internal error» from
+`session/open`. Exposing the peer's internals on one test connection named the
+throw: `TypeError: this.config.tools.definitions is not a function` at
+`Agent.builtinTools` (`packages/agent/src/agent.ts:1179`), through
+`agentHasGroup` in the `HostedSession` constructor
+(`hosted-session.ts:1472`). Root cause: the branch derived `browserRegistered`
+at construction, but `SessionHost.build` calls `attachBrowser` only AFTER
+(`session-host.ts:2117`) and only when the host has a browser — so every
+session, including a pod/plain-daemon host that can never reach the browser,
+had to build its agent's tool registry. The client rigs use a minimal agent
+(`tools: {}`) precisely because they never run a tool; the eager read turned
+that into a failed `session/open`. The rigs are not wrong about what those
+tests need — the derivation was in the wrong place.
+
+**Fix (product).** `browserRegistered` stays false until `attachBrowser` runs,
+and that call derives it from the current agent's registry (the one point the
+host knows it has a browser); `swapAgent` derives it only when a port is
+attached. `browserAvailable` is still `port && registered`, so D3, the swap
+emit and the derived `BROWSER_SET_UP_LATER` line are unchanged.
+
+**Red before green.** New test `daemon/test/browser-unavailable.test.ts` >
+"a host with no browser never reads the agent's tool registry" (opens and
+swaps a session whose agent carries `tools: {}`). Red on the buggy code — the
+same TypeError at construction — green after. Mutations (each reverted):
+restore the constructor derivation → that test red; make `swapAgent` derive
+unconditionally → its swap half red; drop the `attachBrowser` derivation →
+"a port WITH the group" red. The three client files: 52 pass / 0 fail.
+
+**Round-2 M1 (desktop words on Linux).** `desktopUnavailable(offer, platform)`
+returns `not supported on this system yet` (the browser's `unsupported` words)
+off darwin/win32, never `run tentacle desktop setup`, which refuses there;
+`unavailableGroupsOf` threads an injectable platform. New Linux test covers
+both entry points; mutation: remove the platform guard → red.
+
+**Round-2 M2 (TUI wiring untested).** New App-level test in
+`tui/test/tools-panel-app.test.tsx` drives `/tools` with `tools()` returning
+`unavailable` and asserts the row renders. Mutation: `toolsPanel(result.tools)`
+in `commands/tools.ts:21` → red. No production change was needed there.
+
+**Gate.** Full `bun run test` in this worktree: 25372 pass / 24 skip / 0 fail
+(an earlier run under a load average of ~9 had 3 `docker/test/ssh-dialer`
+timeouts — that file passes 24/24 alone and is untouched here). `bunx biome
+check` on the six changed files: clean.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-07* (fresh context; same model family as the plan's author, a different one from the executor)

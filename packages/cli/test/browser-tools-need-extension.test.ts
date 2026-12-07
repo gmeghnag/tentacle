@@ -107,7 +107,9 @@ describe("browserOffer: the words per host state (D2/D5)", () => {
 describe("unavailableGroupsOf: fixed words, never a path (T5)", () => {
   const off: BrowserOffer = { offered: false, reason: NOT_SET_UP };
   test("both groups missing", () => {
-    expect(unavailableGroupsOf(off, { offered: false, reason: "no helper installed" })).toEqual([
+    expect(
+      unavailableGroupsOf(off, { offered: false, reason: "no helper installed" }, "darwin"),
+    ).toEqual([
       { group: "browser", reason: NOT_SET_UP },
       { group: "desktop", reason: "helper not installed — run tentacle desktop setup" },
     ]);
@@ -124,6 +126,22 @@ describe("unavailableGroupsOf: fixed words, never a path (T5)", () => {
       reason: "helper not available — run tentacle desktop status",
     });
     expect(JSON.stringify(entry)).not.toContain("/Users/");
+  });
+
+  test("an OS with no helper: `not supported`, never a dead setup instruction", () => {
+    // Mutation: map `no helper installed` on every platform → Linux shows
+    // `run tentacle desktop setup`, which refuses on Linux.
+    expect(desktopUnavailable({ offered: false, reason: "no helper installed" }, "linux")).toEqual({
+      group: "desktop",
+      reason: "not supported on this system yet",
+    });
+    expect(
+      unavailableGroupsOf(
+        { offered: true },
+        { offered: false, reason: "no helper installed" },
+        "linux",
+      ),
+    ).toEqual([{ group: "desktop", reason: "not supported on this system yet" }]);
   });
 
   test("nothing missing: an empty list", () => {
