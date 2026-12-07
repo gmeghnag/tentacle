@@ -208,7 +208,12 @@ export function readPushRegistration(
   }
   const path = pushPathOf(configDir, deviceId);
   // A sealed record DPAPI cannot open is `unreadable` (skipped, never rewritten).
-  const read = readSecretFile(path, secrets);
+  // Sealed only when the registration below accepts it (a refused record keeps its bytes).
+  const read = readSecretFile(
+    path,
+    secrets,
+    (t) => parseRegistration(deviceId, JSON.parse(t) as unknown) !== undefined,
+  );
   if (read.kind === "missing") {
     return { ok: false, path, reason: "not registered", missing: true };
   }

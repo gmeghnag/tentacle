@@ -274,3 +274,14 @@ describe("relay.json on win32 (docs/feat/windows-secrets.md)", () => {
     expect(readFileSync(relaySecretPath(dir), "utf8")).toBe(before);
   });
 });
+
+describe("a refused plain record keeps its bytes on win32", () => {
+  test("a relay.json with an unknown v is neither sealed nor rewritten", () => {
+    const dir = store();
+    const text = body(new Uint8Array(RELAY_SECRET_BYTES).fill(7), 99);
+    writeFileSync(relaySecretPath(dir), text);
+    const read = readRelaySecretWith(dir, { secrets: WIN_HOST });
+    expect(read.ok).toBe(false);
+    expect(readFileSync(relaySecretPath(dir), "utf8")).toBe(text);
+  });
+});

@@ -70,6 +70,21 @@ describe("highlightRead", () => {
     expect(lines?.map(strip).join("\n")).toBe(GO);
   });
 
+  test("a colour-level change is never served stylers built for the old level", () => {
+    const before = chalk.level;
+    try {
+      chalk.level = 1;
+      const low = highlightRead(GO, "main.go", "dark")?.join("\n");
+      chalk.level = 3;
+      const high = highlightRead(GO, "main.go", "dark")?.join("\n");
+      expect(low).toBeDefined();
+      expect(high).not.toEqual(low);
+      expect(high).toContain("38;2;");
+    } finally {
+      chalk.level = before;
+    }
+  });
+
   test("an unknown extension is left to the plain path", () => {
     expect(highlightRead(GO, "main.unknown")).toBeUndefined();
   });

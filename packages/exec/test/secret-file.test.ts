@@ -19,6 +19,7 @@ const broken: Dpapi = {
 };
 const win = (dpapi: Dpapi = xor): SecretDeps => ({ platform: "win32", dpapi });
 const mac: SecretDeps = { platform: "darwin", dpapi: xor };
+const ok = (): boolean => true;
 
 const dirs: string[] = [];
 function dir(): string {
@@ -35,26 +36,51 @@ afterEach(() => {
 describe("readSecretFile", () => {
   test("missing is missing; a directory in the way is unreadable, not missing", () => {
     const d = dir();
-    expect(readSecretFile(join(d, "nope"), win())).toEqual({ kind: "missing" });
-    expect(readSecretFile(d, win()).kind).toBe("unreadable");
+    expect(readSecretFile(join(d, "nope"), win(), ok)).toEqual({ kind: "missing" });
+    expect(readSecretFile(d, win(), ok).kind).toBe("unreadable");
   });
 
   test("win32: a legacy plain file is migrated on read and the text is unchanged", () => {
     const d = dir();
     const p = join(d, "relay.json");
     writeFileSync(p, '{"v":1}');
-    const r = readSecretFile(p, win());
+    const r = readSecretFile(p, win(), ok);
     expect(r).toEqual({ kind: "present", text: '{"v":1}', sealed: true });
     expect(isSealed(readFileSync(p, "utf8"))).toBe(true);
     expect(readdirSync(d)).toEqual(["relay.json"]);
-    expect(readSecretFile(p, win())).toEqual({ kind: "present", text: '{"v":1}', sealed: true });
+    expect(readSecretFile(p, win(), ok)).toEqual({
+      kind: "present",
+      text: '{"v":1}',
+      sealed: true,
+    });
+  });
+
+  test("win32: a plain file the store's `usable` rejects is read, never sealed", () => {
+    const d = dir();
+    const p = join(d, "relay.json");
+    writeFileSync(p, "{not json");
+    const r = readSecretFile(p, win(), (t) => t.startsWith('{"'));
+    expect(r).toEqual({ kind: "present", text: "{not json", sealed: false });
+    expect(readFileSync(p, "utf8")).toBe("{not json");
+    expect(readdirSync(d)).toEqual(["relay.json"]);
+  });
+
+  test("win32: a throwing `usable` seals nothing", () => {
+    const d = dir();
+    const p = join(d, "relay.json");
+    writeFileSync(p, '{"v":1}');
+    const r = readSecretFile(p, win(), () => {
+      throw new Error("boom");
+    });
+    expect(r).toEqual({ kind: "present", text: '{"v":1}', sealed: false });
+    expect(readFileSync(p, "utf8")).toBe('{"v":1}');
   });
 
   test("win32, DPAPI down: the plain file is read, left as is, with a notice", () => {
     const d = dir();
     const p = join(d, "relay.json");
     writeFileSync(p, '{"v":1}');
-    const r = readSecretFile(p, win(broken));
+    const r = readSecretFile(p, win(broken), ok);
     expect(r.kind === "present" && r.text).toBe('{"v":1}');
     expect(r.kind === "present" && r.notice).toContain("plain file");
     expect(readFileSync(p, "utf8")).toBe('{"v":1}');
@@ -65,7 +91,7 @@ describe("readSecretFile", () => {
     const p = join(d, "relay.json");
     const sealed = sealForWrite(p, "secret", win()).content;
     writeFileSync(p, sealed);
-    const r = readSecretFile(p, win(broken));
+    const r = readSecretFile(p, win(broken), ok);
     expect(r.kind).toBe("unreadable");
     expect(r.kind === "unreadable" && r.why).toContain("not replaced");
     expect(readFileSync(p, "utf8")).toBe(sealed);
@@ -75,7 +101,7 @@ describe("readSecretFile", () => {
     const d = dir();
     const p = join(d, "relay.json");
     writeFileSync(p, '{"v":1}');
-    expect(readSecretFile(p, mac)).toEqual({ kind: "present", text: '{"v":1}', sealed: false });
+    expect(readSecretFile(p, mac, ok)).toEqual({ kind: "present", text: '{"v":1}', sealed: false });
     expect(readFileSync(p, "utf8")).toBe('{"v":1}');
   });
 
@@ -87,7 +113,7 @@ describe("readSecretFile", () => {
     const p = join(d, "relay.json");
     writeFileSync(p, "x");
     chmodSync(p, 0o000);
-    expect(readSecretFile(p, win()).kind).toBe("unreadable");
+    expect(readSecretFile(p, win(), ok).kind).toBe("unreadable");
   });
 });
 

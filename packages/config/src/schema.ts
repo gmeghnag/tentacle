@@ -5,6 +5,7 @@
  * is a loud validation error rather than a silently-ignored setting — the
  * behaviour an enterprise config system should have.
  */
+import { configPathForms, isHomeOrAbsoluteConfigPath } from "@tentacle/core";
 import { z } from "zod";
 import { modelRefIssues } from "./models.ts";
 import { modelShapeIssues } from "./providers.ts";
@@ -332,16 +333,16 @@ export type HookSpecConfig = z.infer<typeof HookSpecSchema>;
 const HidePathSchema = z
   .string()
   .min(1)
-  .refine((path) => path.startsWith("~/") || path.startsWith("/"), {
-    message: 'a hide path must start with "~/" or "/"',
+  .refine((path) => isHomeOrAbsoluteConfigPath(path, process.platform), {
+    message: `a hide path must start with ${configPathForms(process.platform)}`,
   });
 
 /** A `tools.writableDirs` entry: `~`, `~/…` or an absolute path (a relative one has no anchor). */
 const WritableDirSchema = z
   .string()
   .min(1)
-  .refine((path) => path === "~" || path.startsWith("~/") || path.startsWith("/"), {
-    message: 'a writable dir must be "~", start with "~/" or be absolute',
+  .refine((path) => path === "~" || isHomeOrAbsoluteConfigPath(path, process.platform), {
+    message: `a writable dir must be "~" or start with ${configPathForms(process.platform)}`,
   });
 
 export type MountConfig = {

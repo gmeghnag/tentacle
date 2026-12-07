@@ -34,6 +34,7 @@ import {
   readLiveRegistrations,
   writeLiveRegistration,
 } from "../src/live-store.ts";
+import { recordText } from "./support/record-text.ts";
 
 let configDir: string;
 const DEVICE = "0123456789abcdef";
@@ -75,7 +76,7 @@ describe("the record on disk", () => {
   test("the file carries its own version, apart from PROTOCOL_VERSION", () => {
     const written = writeLiveRegistration(configDir, registration());
     expect(written.ok).toBe(true);
-    const onDisk = JSON.parse(readFileSync(written.path, "utf8")) as { v: number };
+    const onDisk = JSON.parse(recordText(written.path)) as { v: number };
     expect(onDisk.v).toBe(LIVE_RECORD_VERSION);
   });
 

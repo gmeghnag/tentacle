@@ -220,6 +220,76 @@ describe("a helper that dies", () => {
     expect(await link.ready()).toEqual({ offered: true, actions: true, os: "darwin" });
     await expect(link.call("windows", {})).rejects.toThrow(/stopped|did not answer/);
   });
+
+  // A FileSink reports a dead pipe as a REJECTED PROMISE from `write`/`flush`
+  // (`EPIPE` on win32), not as a throw: unhandled, that aborts the process or
+  // the running test. Mutation: drop `swallow` in `send` → the rejection is
+  // unhandled → this list is not empty → red.
+  test("a write to a dead pipe that rejects later is never an unhandled rejection", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const dead: Parameters<typeof createDesktopLink>[0]["spawn"] = () => {
+        let exit: (code: number) => void = () => {};
+        return {
+          stdin: {
+            write: () => Promise.reject(new Error("EPIPE: broken pipe, write")),
+            flush: () => Promise.reject(new Error("EPIPE: broken pipe, flush")),
+          },
+          stdout: new ReadableStream<Uint8Array>(),
+          exited: new Promise<number>((resolveExit) => {
+            exit = resolveExit;
+          }),
+          kill: () => exit(1),
+        };
+      };
+      const link = linkFor("ok", { spawn: dead, probeTimeoutMs: 100, drainGraceMs: 10 });
+      expect((await link.ready()).offered).toBe(false);
+      await new Promise((resolveWait) => setTimeout(resolveWait, 50));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
+
+  // A child that died while a request was written to it can leave its stdout
+  // stream open for good on win32 (measured on the Windows test PC: `exited`
+  // fires, the stream never ends). Mutation: wait for the drain without a
+  // grace → the pending call hangs to its deadline → this race times out → red.
+  test("a stdout that never ends does not hold the exit's failure hostage", async () => {
+    const hung: Parameters<typeof createDesktopLink>[0]["spawn"] = (cmd, spawnOptions) => {
+      const real = Bun.spawn([...cmd], spawnOptions);
+      const forwarded = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          const reader = real.stdout.getReader();
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break; // the real end is swallowed: the stream stays open
+            controller.enqueue(value);
+          }
+        },
+      });
+      return {
+        stdin: real.stdin,
+        stdout: forwarded,
+        exited: real.exited,
+        kill: (signal) => real.kill(signal),
+      };
+    };
+    const link = linkFor("crash-after-1", { spawn: hung, drainGraceMs: 50 });
+    expect(await link.ready()).toEqual({ offered: true, actions: true, os: "darwin" });
+    const outcome = await Promise.race([
+      link.call("windows", {}).then(
+        () => "resolved",
+        (error: unknown) => (error instanceof Error ? error.message : String(error)),
+      ),
+      new Promise<string>((resolveWait) => setTimeout(() => resolveWait("hung"), 3000)),
+    ]);
+    expect(outcome).toMatch(/stopped|did not answer/);
+  });
 });
 
 describe("the helper's own news and its death (d3b)", () => {

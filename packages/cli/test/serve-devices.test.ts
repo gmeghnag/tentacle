@@ -20,6 +20,7 @@ import { type CarrierFrame, carrierFrameOf } from "@tentacle/transport";
 import { bunPq } from "@tentacle/transport/pq-bun";
 import { exitingArgv } from "../../../scripts/test/support/child-argv.ts";
 import { TEST_PQ_ID, devicePq } from "../../daemon/test/support/pq.ts";
+import { recordText } from "../../daemon/test/support/record-text.ts";
 import { startDaemon } from "../src/serve.ts";
 
 const dirs: string[] = [];
@@ -54,7 +55,7 @@ describe("serve creates the computer's identity", () => {
     const { configDir } = await serve();
     const path = join(configDir, DEVICE_DIR, "identity.json");
     expect(existsSync(path)).toBe(true);
-    const record = JSON.parse(readFileSync(path, "utf8"));
+    const record = JSON.parse(recordText(path));
     expect(record.v).toBe(1);
     expect(typeof record.name).toBe("string");
     expect(record.name.length).toBeGreaterThan(0);
@@ -62,7 +63,7 @@ describe("serve creates the computer's identity", () => {
 
   test("a second start reuses the SAME key (a phone's pin must keep working)", async () => {
     const { dir, configDir } = await serve();
-    const first = JSON.parse(readFileSync(join(configDir, DEVICE_DIR, "identity.json"), "utf8"));
+    const first = JSON.parse(recordText(join(configDir, DEVICE_DIR, "identity.json")));
     await handles.pop()?.stop();
     const config = await loadConfig({
       configDir,
@@ -72,7 +73,7 @@ describe("serve creates the computer's identity", () => {
     });
     const again = await startDaemon(config, { host: "127.0.0.1", port: 0 });
     handles.push(again);
-    const second = JSON.parse(readFileSync(join(configDir, DEVICE_DIR, "identity.json"), "utf8"));
+    const second = JSON.parse(recordText(join(configDir, DEVICE_DIR, "identity.json")));
     expect(second.publicKey).toBe(first.publicKey);
   });
 

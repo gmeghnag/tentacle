@@ -70,3 +70,28 @@ describe("mount.hide / mount.hideExtra", () => {
     expect(DEFAULT_CONFIG_JSONC).toContain('"hideExtra"');
   });
 });
+
+// Row 44: the schema reads the HOST's platform (config is per host, never carried).
+describe("mount.hide / writableDirs absolute paths follow the host platform", () => {
+  const win = process.platform === "win32";
+  test("a drive path and a UNC path: accepted on win32 only", () => {
+    for (const p of ["C:\\Users\\x\\secret", "D:/data", "\\\\server\\share\\d"]) {
+      expect(FileConfigSchema.safeParse({ mount: { hide: [p], hideExtra: [p] } }).success).toBe(
+        win,
+      );
+      expect(FileConfigSchema.safeParse({ tools: { writableDirs: [p] } }).success).toBe(win);
+    }
+  });
+
+  test("what stays refused everywhere, and the message names the host's forms", () => {
+    for (const p of ["C:x", "relative\\x", "\\\\?\\C:\\x"]) {
+      expect(FileConfigSchema.safeParse({ mount: { hide: [p] } }).success).toBe(false);
+      expect(FileConfigSchema.safeParse({ tools: { writableDirs: [p] } }).success).toBe(false);
+    }
+    const bad = FileConfigSchema.safeParse({ mount: { hide: ["relative"] } });
+    expect(bad.success).toBe(false);
+    const text = JSON.stringify(bad.error?.issues);
+    expect(text.includes("X:")).toBe(win);
+    expect(text.includes("X:") || text.includes('or \\"/\\"')).toBe(true);
+  });
+});
