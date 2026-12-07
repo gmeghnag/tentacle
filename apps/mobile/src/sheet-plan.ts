@@ -711,12 +711,11 @@ export function openingDetent(
  * `Modal` and a Modal may not open while a native sheet is up (F6b wedges the
  * navigator for every later presentation).
  */
-export type AfterDismissIntent = "rename" | "model" | "artifacts";
+export type AfterDismissIntent = "rename" | "artifacts";
 
-/** Which sheet each intent has to leave (`renameFromCommands`, Commands → Model, info → Artifacts). */
+/** Which sheet each intent has to leave (`renameFromCommands`, info → Artifacts). */
 export const INTENT_SHEET: Record<AfterDismissIntent, UserSheet> = {
   rename: "commands",
-  model: "commands",
   artifacts: "info",
 };
 

@@ -90,7 +90,7 @@ import {
   type ModelSheetView,
   modelErrorText,
   modelSheetView,
-  pickAt,
+  pickForKey,
 } from "./model-picker.ts";
 import type { OutboxDriver } from "./outbox-driver.ts";
 import { untilAccepted } from "./outbox-session.ts";
@@ -632,8 +632,8 @@ export interface SessionScreenController {
   openModels(): Promise<void>;
   /** The Model sheet's filter field. */
   filterModels(text: string): void;
-  /** A tap on the sheet's row `index`: sends its pick; the sheet closes once it lands. */
-  chooseModel(index: number): Promise<void>;
+  /** A tap on the sheet's row `key`: sends that row's pick; the sheet closes once it lands. */
+  chooseModel(key: string): Promise<void>;
   /** Dismiss the Model sheet. */
   closeModels(): void;
   /** The person opened a Finished child's report: it is no longer "new" (S8). */
@@ -2568,14 +2568,14 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
       models = { ...models, filter: text };
       emit();
     },
-    async chooseModel(index) {
+    async chooseModel(key) {
       const view = modelView();
       const session = handle;
       const current = models;
       if (view === null || current === null || session === null || session.setModel === undefined) {
         return;
       }
-      const pick = pickAt(view, index);
+      const pick = pickForKey(view, key);
       if (pick === undefined) {
         // Refused (a turn runs, the link is down, the session ended) or a pick
         // is already in flight: the tap does nothing — there is no queue (D6).

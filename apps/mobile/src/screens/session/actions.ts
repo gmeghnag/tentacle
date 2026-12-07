@@ -44,8 +44,16 @@ export interface PaneActions {
   readonly hubDrop: (position: ActivitySettings["position"]) => void;
   // Sheets.
   readonly renameFromCommands: () => void;
-  /** Commands → Model (docs/feat/model-providers-s2.md D6): Rename's `afterDismiss` path. */
+  /**
+   * Commands → Model (docs/feat/model-providers-s2.md D6): the Commands sheet's
+   * OWN content becomes the picker (the route stays up — a second presentation
+   * behind its dismissal is dropped, F6b).
+   */
   readonly modelFromCommands: () => void;
+  /** A picker row's KEY: sends its pick; the sheet closes only once it lands. */
+  readonly chooseModel: (key: string) => void;
+  /** The picker's own close: it closes the sheet it was hosted in, too. */
+  readonly closeModelSheet: () => void;
   readonly closeCommands: () => void;
   readonly closeInfo: () => void;
   readonly closeTools: () => void;

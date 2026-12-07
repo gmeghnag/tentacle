@@ -30,6 +30,7 @@ const SHEETS = code(read("src", "screens", "session", "SheetsPane.tsx"));
 const HEADER = code(read("src", "screens", "session", "HeaderPane.tsx"));
 const UI_SHEET = read("src", "ui", "Sheet.tsx");
 const TOOLS = code(read("src", "screens", "ToolsSheet.tsx"));
+const MODEL = code(read("src", "screens", "ModelSheet.tsx"));
 const INFO = code(read("src", "screens", "SessionInfoSheet.tsx"));
 
 /** A source's slice from `from` to the first `to` after it. */
@@ -174,6 +175,25 @@ describe("S3 — the reconciler is the pure module's, and the screen only dispat
     expect(rename.slice(0, rename.indexOf("};"))).not.toContain("beginRename");
   });
 
+  test("Commands → Model swaps the sheet's CONTENT, never a second presentation", () => {
+    // The picker IS the Commands route's own content while it is open...
+    expect(SHEETS).toContain("slice.modelSheet === null ? (");
+    expect(SHEETS).toContain("<ModelSheet");
+    // ...so the route stays up: queued behind its dismissal, the presentation is
+    // dropped by iOS and the person is left with no picker (F6b, round 3).
+    expect(SCREEN).not.toContain('queueAfterDismiss(queue, "model")');
+    const open = sliceOf(SCREEN, "const modelFromCommands", "};");
+    expect(open).toContain("openModels");
+    expect(open).not.toContain("setCommandsOpen(false)");
+    // Drawn by the native route, never an RN `Modal`.
+    expect(MODEL).not.toContain("<Modal");
+  });
+
+  test("a swipe on the Commands host takes the picker's state with it", () => {
+    const gone = sliceOf(SCREEN, 'if (gone.includes("commands"))', 'if (gone.includes("outbox"))');
+    expect(gone).toContain("controller.closeModels()");
+  });
+
   test("App.tsx opens a sheet at its remembered detent and records stable changes", () => {
     const shell = code(APP);
     expect(shell).toContain("sheetDetentContext(");
@@ -205,9 +225,9 @@ describe("S3 — the reconciler is the pure module's, and the screen only dispat
 
   test("a native swipe is read back as that kind's OWN close handler", () => {
     expect(SCREEN).toContain("dismissedNatively(lastActual.current, actual, plannedPop.current)");
-    expect(SCREEN).toContain(
-      '      setCommandsOpen(false);\n    }\n    if (gone.includes("outbox"))',
-    );
+    expect(
+      sliceOf(SCREEN, 'if (gone.includes("commands"))', 'if (gone.includes("outbox"))'),
+    ).toContain("setCommandsOpen(false)");
     expect(SCREEN).toContain("setDeciding(null)");
   });
 

@@ -10,7 +10,7 @@ import {
   type ModelSheetState,
   modelErrorText,
   modelSheetView,
-  pickAt,
+  pickForKey,
 } from "../src/model-picker.ts";
 import { NOT_CONNECTED, SESSION_ENDED, WAITS_FOR_TURN } from "../src/session-commands.ts";
 
@@ -81,14 +81,42 @@ describe("modelSheetView", () => {
 
   test("a tap sends the row's own pick: the start alias as null, a discovered id as its pair", () => {
     const view = modelSheetView(input());
-    const at = (title: string): number => {
+    const at = (title: string): string => {
       const row = view.items.find((item) => item.kind === "row" && item.title === title);
-      return row?.kind === "row" ? row.index : -1;
+      return row?.kind === "row" ? row.key : "";
     };
-    expect(pickAt(view, at("fast"))).toBeNull();
-    expect(pickAt(view, at("llama3"))).toEqual({ provider: "home", id: "llama3" });
-    expect(pickAt(view, at("big"))).toBe("big");
-    expect(pickAt(view, 99)).toBeUndefined();
+    expect(pickForKey(view, at("fast"))).toBeNull();
+    expect(pickForKey(view, at("llama3"))).toEqual({ provider: "home", id: "llama3" });
+    expect(pickForKey(view, at("big"))).toBe("big");
+    expect(pickForKey(view, "row:nowhere::x")).toBeUndefined();
+  });
+
+  test("a tap is resolved by the row's KEY: a late answer that shifts rows sends the row tapped", () => {
+    // The cached answer: one group, so `big` (openai) sits at index 9.
+    const before = modelSheetView(input());
+    const big = before.items.find((item) => item.kind === "row" && item.title === "big");
+    const key = big?.kind === "row" ? big.key : "";
+    const indexThen = big?.kind === "row" ? big.index : -1;
+    // The waited answer inserts a group ABOVE it (S2-OD2): every later row moves.
+    const later: ModelsResult = {
+      ...result,
+      groups: [
+        {
+          provider: "aaa-cloud",
+          local: false,
+          state: "ok",
+          models: [{ id: "new-model" }, { id: "other-model" }],
+        },
+        ...(result.groups ?? []),
+      ],
+    };
+    const after = modelSheetView(input({ state: { ...idle, result: later } }));
+    const moved = after.items.find((item) => item.kind === "row" && item.title === "big");
+    // The premise: the index the render knew no longer names that row.
+    expect(moved?.kind === "row" ? moved.index : -1).toBe(indexThen + 2);
+    expect(after.picks[indexThen]).not.toBe("big");
+    // The tap still sends the model under the finger.
+    expect(pickForKey(after, key)).toBe("big");
   });
 
   test("the filter keeps every match, uncollapsed", () => {
@@ -115,14 +143,14 @@ describe("modelSheetView", () => {
       const view = modelSheetView(input(over));
       expect(view.refusal).toBe(words);
       expect(view.enabled).toBe(false);
-      expect(pickAt(view, 1)).toBeUndefined();
+      expect(pickForKey(view, "row:home::llama3")).toBeUndefined();
     }
   });
 
   test("a pick in flight: no second tap (no queue)", () => {
     const view = modelSheetView(input({ state: { ...idle, choosing: true } }));
     expect(view.refusal).toBeNull();
-    expect(pickAt(view, 1)).toBeUndefined();
+    expect(pickForKey(view, "row:home::llama3")).toBeUndefined();
   });
 
   test("an older daemon (no groups): one `models` group, the start row in use and sends null", () => {
@@ -133,7 +161,8 @@ describe("modelSheetView", () => {
       ["fast", true],
       ["big", false],
     ]);
-    expect(pickAt(view, 0)).toBeNull();
+    const start = rows[0];
+    expect(pickForKey(view, start?.kind === "row" ? start.key : "")).toBeNull();
   });
 });
 

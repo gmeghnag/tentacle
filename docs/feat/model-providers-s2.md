@@ -604,6 +604,58 @@ sleep-polling), so neither the red run nor the green run exists yet. To verify:
 the same flow with the Model row removed (`canModel` forced false), which is the
 base behaviour (no row ⇒ `assertVisible command-model` fails).
 
+### Fix round 1 (round 3's HIGH + LOW)
+
+*— claude-opus-5-5, 2026-12-07*
+
+**HIGH — Commands → Model left no sheet and no hub: FIXED. Root cause:** the
+picker was a second presentation. `afterDismiss` fires the moment the route leaves
+the navigation STATE, which is when the pop is dispatched, not when UIKit's
+dismiss animation ends; iOS drops a `presentViewController` requested during that
+animation, and RN's `Modal` keeps `visible: true` for ever (F6b).
+
+**Fix (as built, drift from D6's Modal):** the picker is the Commands sheet's OWN
+content — no second presentation, no timing dependency.
+- `sheets/session/SheetsPane.tsx`: the `commands` route publishes
+  `slice.modelSheet === null ? <CommandsSheet…> : <ModelSheet…>` (the route stays up).
+- `screens/ModelSheet.tsx`: rewritten as `Sheet native scroll` content (no
+  `Modal`, no `visible`), the Tools sheet's shape; same testIDs (`model-sheet`,
+  `model-row-N`, `model-in-use-N`, `model-filter`).
+- `SessionScreen.tsx`: `modelFromCommands` only calls `openModels()` (never
+  closes the route, never queues an intent); `chooseModel(key)` closes the host
+  once the pick landed; `closeModelSheet` closes both; a native swipe on the
+  commands route also calls `controller.closeModels()`.
+- `sheet-plan.ts`: `AfterDismissIntent` loses `model` (nothing queues it now).
+
+**LOW — a tap resolved by row index: FIXED.** `model-picker.ts`'s `pickAt` →
+`pickForKey(view, key)`; the row `key` is `row:<provider>:<alias|id>` and is
+stable across answers. `ModelSheet` sends `item.key`; the controller's
+`chooseModel(key)` and the pane/action plumbing follow.
+
+**Red before green (e2e).**
+- RED on base (`0c2aa3da`, run `1796659388729`):
+  `55-model-picker FAIL 68 s` → `GATE FAIL — 0 passed, 1 failed (of 1; 68 s)`,
+  Maestro: `Assertion is false: id: model-sheet is visible`.
+- GREEN here (run `1796662133209`): `55-model-picker PASS 139 s` →
+  `GATE PASS — 1 passed, 0 failed, 0 known-bug, 0 quarantined (of 1; 139 s)`.
+
+**Mutations (applied → RED on the assertion, reverted → GREEN):**
+
+| Mutation | Test | Result |
+| --- | --- | --- |
+| `pickForKey` ignores the key (takes the first row) | `model-picker` + `session-screen-model` | 6 fail (both shifted-row tests, the id pair, in-flight) |
+| `modelFromCommands` closes the route + queues `"model"` again | `native-sheets-wiring` | 1 fail ("swaps the sheet's CONTENT") |
+| a swipe on the commands route does not call `controller.closeModels()` | same | 1 fail ("takes the picker's state with it") |
+
+**Tests run (touched files):** mobile 10 files, 381 pass, 0 fail; `tsc -p
+apps/mobile --noEmit` clean; `biome check` on the 10 changed files clean.
+
+**Unverified:** the picker's detent inside the Commands host (it keeps the
+commands sheet's M; the spike never asked for L) — a visual check, not a step the
+flow asserts. And a landed pick clears the picker's state in the same tick as the
+pop, so the Commands list is drawn for the dismiss animation (~300 ms); the flow
+passes, but it is a polish item (keep the last picker view until the route is gone).
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-07* (fresh context; same model family as the planner, different from the executor, DeepSeek)

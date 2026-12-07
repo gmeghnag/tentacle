@@ -186,12 +186,18 @@ export function modelSheetView(input: ModelSheetInput): ModelSheetView {
   };
 }
 
-/** The pick a tap on row `index` sends, or `undefined` when the tap does nothing. */
-export function pickAt(view: ModelSheetView, index: number): ModelPick | undefined {
-  if (!view.enabled || index < 0 || index >= view.picks.length) {
+/**
+ * The pick a tap on the row `key` sends, or `undefined` when the tap does
+ * nothing. The ROW'S KEY, never its position: the waited answer (`wait: true`)
+ * adds rows to a group between the render and the tap and shifts every later
+ * row, so an index would send a different model than the one under the finger.
+ */
+export function pickForKey(view: ModelSheetView, key: string): ModelPick | undefined {
+  if (!view.enabled) {
     return undefined;
   }
-  return view.picks[index];
+  const row = view.items.find((item) => item.kind === "row" && item.key === key);
+  return row === undefined || row.kind !== "row" ? undefined : view.picks[row.index];
 }
 
 /** What a failed read or switch says (one line; never a stack). */

@@ -116,6 +116,14 @@ const rowIndex = (screen: Awaited<ReturnType<typeof harness>>["screen"], title: 
   return row?.kind === "row" ? row.index : -1;
 };
 
+/** The row's KEY — what a tap carries (never its position: a late answer shifts it). */
+const rowKey = (screen: Awaited<ReturnType<typeof harness>>["screen"], title: string): string => {
+  const row = screen
+    .state()
+    .modelSheet?.items.find((item) => item.kind === "row" && item.title === title);
+  return row?.kind === "row" ? row.key : "";
+};
+
 describe("the Model row and sheet", () => {
   test("the row carries the model in use; absent on a handle without `models` (P6)", async () => {
     const { screen } = await harness();
@@ -139,7 +147,7 @@ describe("the Model row and sheet", () => {
   test("a tap sends that row's pick; the switch lands, the sheet closes, the header follows", async () => {
     const { screen, picks } = await harness();
     await screen.openModels();
-    await screen.chooseModel(rowIndex(screen, "fast"));
+    await screen.chooseModel(rowKey(screen, "fast"));
     expect(picks).toEqual(["fast"]);
     expect(screen.state().modelSheet).toBeNull();
     expect(screen.state().view.headerModel).toBe("claude-haiku-4-5");
@@ -151,8 +159,44 @@ describe("the Model row and sheet", () => {
   test("a discovered id sends its {provider, id} pair", async () => {
     const { screen, picks } = await harness();
     await screen.openModels();
-    await screen.chooseModel(rowIndex(screen, "qwen3:8b"));
+    await screen.chooseModel(rowKey(screen, "qwen3:8b"));
     expect(picks).toEqual([{ provider: "home", id: "qwen3:8b" }]);
+  });
+
+  test("a tap is resolved by the row's KEY: a waited answer that shifts rows sends the row tapped", async () => {
+    const answers: ((value: ModelsResult) => void)[] = [];
+    const { screen, picks } = await harness({
+      models: () =>
+        new Promise<ModelsResult>((resolve) => {
+          answers.push(resolve);
+        }),
+    });
+    const opening = screen.openModels();
+    // The cached answer: `fast` sits at index 1 (after `main`, the start alias).
+    answers[0]?.(ANSWER);
+    await settle();
+    const key = rowKey(screen, "fast");
+    const then = rowIndex(screen, "fast");
+    expect(then).toBe(1);
+    // The waited answer inserts a group ABOVE it (S2-OD2): every later row moves.
+    answers[1]?.({
+      ...ANSWER,
+      groups: [
+        {
+          provider: "aaa-cloud",
+          local: false,
+          state: "ok",
+          models: [{ id: "new-model" }],
+        },
+        ...(ANSWER.groups ?? []),
+      ],
+    });
+    await settle();
+    expect(rowIndex(screen, "fast")).toBe(then + 1);
+    await screen.chooseModel(key);
+    expect(picks).toEqual(["fast"]);
+    expect(screen.state().modelSheet).toBeNull();
+    await opening;
   });
 
   test("a daemon refusal stays inline: the sheet stays, the header does not move", async () => {
@@ -160,7 +204,7 @@ describe("the Model row and sheet", () => {
       setModel: () => Promise.reject(new Error("a turn is running")),
     });
     await screen.openModels();
-    await screen.chooseModel(rowIndex(screen, "fast"));
+    await screen.chooseModel(rowKey(screen, "fast"));
     const view = screen.state().modelSheet;
     expect(view?.error).toBe("The switch was refused: a turn is running");
     expect(view?.enabled).toBe(true);
@@ -176,8 +220,8 @@ describe("the Model row and sheet", () => {
         }),
     });
     await screen.openModels();
-    const first = screen.chooseModel(rowIndex(screen, "fast"));
-    await screen.chooseModel(rowIndex(screen, "qwen3:8b"));
+    const first = screen.chooseModel(rowKey(screen, "fast"));
+    await screen.chooseModel(rowKey(screen, "qwen3:8b"));
     expect(picks).toEqual(["fast"]);
     land({ active: "fast", model: "claude-haiku-4-5", contextWindow: 100_000 });
     await first;

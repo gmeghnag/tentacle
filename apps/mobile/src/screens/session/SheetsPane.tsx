@@ -127,20 +127,33 @@ export const SheetsPane = memo(function SheetsPane(props: SheetsPaneProps): JSX.
     const host = SHEET_HOSTS.host(owner.computerId, owner.sessionId);
     host.publish(
       "commands",
-      <CommandsSheet
-        palette={palette}
-        rows={slice.commands}
-        onCompact={() => void controller.compact()}
-        onStopCompact={() => controller.cancelCompaction()}
-        onArmClear={() => controller.armClear()}
-        onCancelClear={() => controller.cancelClear()}
-        onClear={() => void controller.clear()}
-        onRename={() => actions.current.renameFromCommands()}
-        onModel={() => actions.current.modelFromCommands()}
-        onRetry={() => controller.retryLast()}
-        onAutoAccept={(on) => void controller.setAutoAccept(on)}
-        onClose={() => actions.current.closeCommands()}
-      />,
+      // Commands → Model swaps THIS sheet's content (D6): a second presentation
+      // (an RN `Modal` behind the route's dismissal) is dropped by iOS and the
+      // person is left with no picker (F6b, Review round 3). The route stays up.
+      slice.modelSheet === null ? (
+        <CommandsSheet
+          palette={palette}
+          rows={slice.commands}
+          onCompact={() => void controller.compact()}
+          onStopCompact={() => controller.cancelCompaction()}
+          onArmClear={() => controller.armClear()}
+          onCancelClear={() => controller.cancelClear()}
+          onClear={() => void controller.clear()}
+          onRename={() => actions.current.renameFromCommands()}
+          onModel={() => actions.current.modelFromCommands()}
+          onRetry={() => controller.retryLast()}
+          onAutoAccept={(on) => void controller.setAutoAccept(on)}
+          onClose={() => actions.current.closeCommands()}
+        />
+      ) : (
+        <ModelSheet
+          palette={palette}
+          view={slice.modelSheet}
+          onFilter={(text) => controller.filterModels(text)}
+          onChoose={(key) => actions.current.chooseModel(key)}
+          onClose={() => actions.current.closeModelSheet()}
+        />
+      ),
     );
     host.publish(
       "outbox",
@@ -326,13 +339,6 @@ export const SheetsPane = memo(function SheetsPane(props: SheetsPaneProps): JSX.
         onChange={(text) => controller.setRenameText(text)}
         onSave={() => void controller.submitRename()}
         onCancel={() => controller.cancelRename()}
-      />
-      <ModelSheet
-        palette={palette}
-        view={yields ? null : slice.modelSheet}
-        onFilter={(text) => controller.filterModels(text)}
-        onChoose={(index) => void controller.chooseModel(index)}
-        onClose={() => controller.closeModels()}
       />
     </>
   );
