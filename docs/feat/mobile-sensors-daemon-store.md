@@ -304,3 +304,20 @@ All tests are deterministic and use injected `now` and small limits. Each test f
 **Attacks tried:** (a) a token or pairing principal on `sensor/*`: refused (T1). (b) A pod, worker or oneshot host: no `sensors` → `MethodNotFound`. Only `reloadedHost` receives the store. (c) Serialization of the peer: no await, proven by mutation. (d) Revoke detection: **broken** (finding 1). (e) Privacy scan of the diff for IPs, user, host and key paths: nothing found. (f) A phone-time forward jump (a bogus `t0`) age-evicts the key's older batches. That is self-harm by a paired phone, it stays within F12's accepted risk, and it is not flagged.
 
 **Executor behaviour:** the code is careful and the tests are real. One doc nit: the as-built notes sit under a `## Review` heading signed `claude-sonnet-5-5`, while `## Execution` is empty, so the record mislabels who did what.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-07*
+
+**Verdict: APPROVE.**
+
+- **Finding 1 is fixed.** `DeviceAuthority.adopt()` (`device-authority.ts:381-393`) now records who left at every snapshot replacement, so it no longer matters which reader sees the change first. The poll only reports and clears the result.
+- **Mutation A:** only the poll adopts, and other readers set the snapshot directly. The three reader tests, the reset-read-first test and the paired-and-revoked test FAIL (5/10). Reverted.
+- **Mutation B:** drop `next.broken ||`. "A broken registry reports nothing" and "revoked while broken" FAIL (2/10). Reverted. `git status` is clean after both.
+- **Regressions:**
+  - A broken registry keeps `identityId` (`read()` returns `idOf(identityValue)`), so a broken read is never treated as a reset.
+  - `held` is bounded by the registry.
+  - The socket loop is unchanged.
+  - The doc nit is fixed: the stray `## Review` heading is gone.
+- **Pre-existing, not new:** an unreadable identity file reads as a reset, which closes every socket and drops all sensor data. That matches the socket loop's existing semantics. The executor noted that the socket loop's `reset` is still computed in `poll()`. That gap predates this task.
+- **Gate:** the touched tests (device-authority, sensor-store, sensor-connection, sensor-stub, serve-devices) give 64 pass / 0 fail. `bun run lint` and `bun run typecheck` are clean. I did not re-run the full suite this round (round 1: 25 433 pass / 0 fail). This diff touches only `device-authority.ts` and its test.
