@@ -173,4 +173,11 @@ Next: re-launch this task once the QA run has released the simulators.
 
 ## Review
 
-*— (reviewer to sign, date)*
+**REQUEST-CHANGES.** `git diff main...HEAD` is docs only (the plan + a STOPPED Execution note): no `FloatingActivity.tsx` change, no flow, no wiring test, no changelog fragment. The repro gate (Design step 1) never ran, so the hypothesis is unverified and there is no red/green e2e to judge. Nothing to mutate or gate; lint/typecheck/tests not applicable to a docs-only diff.
+
+1. `apps/mobile/src/ui/FloatingActivity.tsx` (`:467-483`, `:635`): the planned `HubArc` extraction is not implemented.
+2. No `hub-arc-wiring.test.ts` / e2e flow / `changelog.d/mobile-hub-spinner-stall.fixed.md`.
+
+Privacy: no IP, user name, host or key path in the diff. Executor behaved honestly (stopped on a busy simulator, did not fake a repro). Next: re-run the executor once the simulator is free.
+
+*— claude-opus-5-5, 2026-12-07*
