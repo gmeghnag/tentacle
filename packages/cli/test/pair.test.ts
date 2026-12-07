@@ -745,10 +745,12 @@ describe("a 'y' that arrives after the window closed (review round 1, finding 2)
     const run = await runPair({
       configDir,
       // The window is real (the first poll finds the claim) and the human
-      // answers well after it closes.
-      ttlMs: 50,
+      // answers well after it closes. The window must outlast the setup before
+      // the first poll (on win32 a 50 ms window had expired by then: the pair
+      // ended «expired without being used» and never asked).
+      ttlMs: 300,
       answer: "y",
-      lateAnswerMs: 250,
+      lateAnswerMs: 450,
       // A timer that never fires: only the clock check can stop this pair.
       timer: () => ({ elapsed: new Promise<void>(() => {}), cancel: () => {} }),
       writes: {

@@ -63,6 +63,7 @@ import {
   writePairingDecision,
   writeRegistry,
 } from "../src/device-store.ts";
+import { recordText } from "./support/record-text.ts";
 
 /** The project every window here is opened for (docs/feat/mobile-projects.md §1). */
 const TEST_PROJECT = { key: "proj-0123456789ab", cwd: "/u/proj" };
@@ -176,7 +177,7 @@ describe("identity", () => {
     const configDir = scratch();
     createIdentity(configDir);
     const future = JSON.stringify({
-      ...JSON.parse(readFileSync(identityFile(configDir), "utf8")),
+      ...JSON.parse(recordText(identityFile(configDir))),
       v: 99,
     });
     writeFileSync(identityFile(configDir), future);

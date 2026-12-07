@@ -59,6 +59,20 @@ describe("tokenizePaths", () => {
     expect(tokenizePaths('"a \\"b\\".png"')).toEqual({ tokens: ['a "b".png'], wellFormed: true });
   });
 
+  test("an UNQUOTED Windows path keeps its backslashes (drive and UNC), one token each", () => {
+    expect(tokenizePaths("C:\\Users\\me\\shot.png")).toEqual({
+      tokens: ["C:\\Users\\me\\shot.png"],
+      wellFormed: true,
+    });
+    expect(tokenizePaths("\\\\srv\\share\\a.png D:\\b\\c.jpg")).toEqual({
+      tokens: ["\\\\srv\\share\\a.png", "D:\\b\\c.jpg"],
+      wellFormed: true,
+    });
+    // Only at the START of a token: a mid-token `\` is still an escape.
+    expect(tokenizePaths("/a/b\\ c.png")).toEqual({ tokens: ["/a/b c.png"], wellFormed: true });
+    expect(tokenizePaths("x\\C:\\y")).toEqual({ tokens: ["xC:y"], wellFormed: true });
+  });
+
   test("after a closing quote, trailing characters keep one token", () => {
     expect(tokenizePaths("'/a/x'.png")).toEqual({ tokens: ["/a/x.png"], wellFormed: true });
   });

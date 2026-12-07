@@ -7,7 +7,18 @@
  * at any step leaves nothing half-installed. `git` runs argv-form, no shell.
  */
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { cp, mkdir, mkdtemp, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import {
+  cp,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readlink,
+  rename,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { basename, join, resolve as resolvePath } from "node:path";
 import {
   PACKAGE_NAME_RE,
@@ -161,6 +172,52 @@ async function isDirectory(p: string): Promise<boolean> {
   }
 }
 
+/**
+ * win32 only. `cp({ verbatimSymlinks })` re-creates a link with the target text
+ * unchanged but with NO type, which NTFS stores as a FILE link even when the
+ * source link points at a directory; its `realpath` is then EPERM and the escape
+ * check reads that as escaping. Re-create each staged link whose SOURCE link
+ * resolves to a directory with type `"dir"` (target text unchanged, never
+ * followed). Best effort per link: the typed link is built under a temp name
+ * before the swap, so one that cannot be re-typed is never lost — it stays as
+ * `cp` made it (and `loadPackage` judges it as before).
+ */
+export async function retypeDirectoryLinks(
+  sourceRoot: string,
+  stagedRoot: string,
+  rel = "",
+): Promise<void> {
+  for (const entry of await readdir(join(stagedRoot, rel), { withFileTypes: true })) {
+    const path = rel === "" ? entry.name : join(rel, entry.name);
+    if (entry.isSymbolicLink()) {
+      try {
+        if ((await stat(join(sourceRoot, path))).isDirectory()) {
+          const target = await readlink(join(stagedRoot, path));
+          // The typed link is made under a temp name FIRST: if that fails the
+          // link `cp` made is untouched. Only then is the old one swapped out.
+          const link = join(stagedRoot, path);
+          const fresh = `${link}.retype`;
+          await symlink(target, fresh, "dir");
+          try {
+            await rm(link, { force: true });
+            await rename(fresh, link);
+          } catch (error) {
+            await rm(fresh, { force: true }).catch(() => undefined);
+            // The old link may be gone: put the untyped one back rather than lose it.
+            await symlink(target, link).catch(() => undefined);
+            throw error;
+          }
+        }
+      } catch {
+        // Dangling or unreadable: stays as `cp` made it (or, if the swap itself
+        // failed, as an untyped link again).
+      }
+    } else if (entry.isDirectory()) {
+      await retypeDirectoryLinks(sourceRoot, stagedRoot, path);
+    }
+  }
+}
+
 /** A staging dir older than this is from an interrupted install, not a running one. */
 const STALE_STAGING_MS = 60 * 60 * 1000;
 
@@ -201,6 +258,9 @@ async function install(arg: string, deps: PackagesCmdDeps): Promise<number> {
         verbatimSymlinks: true,
         filter: (p) => basename(p) !== ".git",
       });
+      if (process.platform === "win32") {
+        await retypeDirectoryLinks(source.path, staged);
+      }
     } else {
       const ref = source.ref !== undefined ? ["--branch", source.ref] : [];
       const cloned = await deps.git(["clone", "--depth", "1", ...ref, "--", source.url, staged]);

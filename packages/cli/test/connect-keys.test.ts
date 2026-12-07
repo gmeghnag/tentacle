@@ -20,7 +20,7 @@ import {
   spawnRun,
   storeKey,
 } from "../src/connect-keys.ts";
-import type { ComputerRecord } from "../src/connect-store.ts";
+import { CONNECT_DIR, type ComputerRecord } from "../src/connect-store.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -299,5 +299,16 @@ describe("which store", () => {
     await storeKey(stores, ID, KEY, () => {});
     await dropKey(stores, "keychain", ID);
     expect(security.items.size).toBe(0);
+  });
+});
+
+describe("a refused plain key file keeps its bytes on win32", () => {
+  test("text that is not a key is neither sealed nor replaced", async () => {
+    const configDir = tempDir();
+    await fileKeyStore(configDir, PLAIN_HOST).put(ID, KEY);
+    const file = join(configDir, CONNECT_DIR, "keys", `${ID}.key`);
+    writeFileSync(file, "not a key\n");
+    expect(await fileKeyStore(configDir, WIN_HOST).get(ID)).toBeUndefined();
+    expect(readFileSync(file, "utf8")).toBe("not a key\n");
   });
 });

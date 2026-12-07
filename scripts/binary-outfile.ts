@@ -13,5 +13,6 @@
  */
 export function binaryOutfile(base: string, target?: string, platform?: string): string {
   const windows = target ? target.includes("windows") : platform === "win32";
-  return windows ? `${base}.exe` : base;
+  // Bun's own rule: `.exe` is appended only to a name that does not already end in it.
+  return windows && !/\.exe$/i.test(base) ? `${base}.exe` : base;
 }

@@ -47,6 +47,7 @@ import {
   reportSecretNotice,
   sealForWrite,
   verifyWritten,
+  winProc,
 } from "@tentacle/exec";
 import {
   MAX_PAIRING_ADDRESSES,
@@ -313,12 +314,40 @@ type JsonRead =
   | { readonly kind: "unreadable"; readonly failure: DeviceStoreFailure }
   | { readonly kind: "value"; readonly value: unknown };
 
+/** A secret record: the DPAPI seam and the store's own acceptance of the parsed value. */
+interface SealedJson {
+  readonly secrets: SecretDeps;
+  readonly valid: (value: unknown) => boolean;
+}
+
+/** `identity.json` as `readIdentity` accepts it. */
+function validIdentity(value: unknown): boolean {
+  return (
+    isObject(value) &&
+    value.v === DEVICE_STORE_VERSION &&
+    readKey(value.publicKey) !== undefined &&
+    readKey(value.privateKey) !== undefined &&
+    typeof value.name === "string" &&
+    isPairingName(value.name) &&
+    isStamp(value.createdAt)
+  );
+}
+
+/** `identity-pq.json` as `readPqSeed` accepts it. */
+function validPqSeed(value: unknown): boolean {
+  return isObject(value) && value.v === PQ_IDENTITY_VERSION && readKey(value.seed) !== undefined;
+}
+
 /** Read + parse a JSON file. Absent is NOT an error; unreadable or malformed is. */
-function readJson(path: string, secrets?: SecretDeps): JsonRead {
+function readJson(path: string, sealed?: SealedJson): JsonRead {
   let text: string;
-  if (secrets !== undefined) {
+  if (sealed !== undefined) {
     // A sealed file DPAPI cannot open is `unreadable`: refused, never replaced.
-    const read = readSecretFile(path, secrets);
+    // A plain one is sealed only when `valid` accepts its value (AGENTS §7: a
+    // record this build refuses keeps its bytes).
+    const read = readSecretFile(path, sealed.secrets, (t) =>
+      sealed.valid(JSON.parse(t) as unknown),
+    );
     if (read.kind === "missing") {
       return { kind: "absent" };
     }
@@ -361,7 +390,7 @@ export function readIdentity(
   secrets: SecretDeps = defaultSecretDeps(),
 ): IdentityResult {
   const path = join(deviceDir(configDir), IDENTITY_FILENAME);
-  const read = readJson(path, secrets);
+  const read = readJson(path, { secrets, valid: validIdentity });
   if (read.kind === "unreadable") {
     return read.failure;
   }
@@ -418,7 +447,7 @@ function readPqSeed(
   secrets: SecretDeps,
 ): { readonly ok: true; readonly seed: Uint8Array } | DeviceStoreFailure {
   const path = join(deviceDir(configDir), PQ_IDENTITY_FILENAME);
-  const read = readJson(path, secrets);
+  const read = readJson(path, { secrets, valid: validPqSeed });
   if (read.kind === "unreadable") {
     return read.failure;
   }
@@ -524,7 +553,7 @@ export function loadOrCreateIdentity(configDir: string, options: IdentityOptions
   // X25519 key and the computer id stay as they are.
   const pqPath = join(dir, PQ_IDENTITY_FILENAME);
   try {
-    if (readJson(path, secrets).kind === "absent") {
+    if (readJson(path, { secrets, valid: validIdentity }).kind === "absent") {
       const keypair = generateStaticKeypair(random);
       const record = {
         v: DEVICE_STORE_VERSION,
@@ -539,7 +568,7 @@ export function loadOrCreateIdentity(configDir: string, options: IdentityOptions
     return failure(path, (error as Error).message);
   }
   try {
-    if (readJson(pqPath, secrets).kind === "absent") {
+    if (readJson(pqPath, { secrets, valid: validPqSeed }).kind === "absent") {
       createExclusive(dir, pqPath, pqSeedRecord(random, createdAt), createdAt, secrets);
     }
   } catch (error) {
@@ -758,6 +787,11 @@ export function parseEtime(text: string): number | undefined {
  * hour off under a different timezone (docs/fix/daemon-records-stale.md).
  */
 export function processStartedAt(pid: number, now: number = Date.now()): number | undefined {
+  if (process.platform === "win32") {
+    // No `ps` on win32: the process's creation time from kernel32 (exec/win-proc.ts).
+    const start = Number(winProc(pid)?.start);
+    return Number.isFinite(start) ? start : undefined;
+  }
   try {
     const result = Bun.spawnSync(["ps", "-o", "etime=", "-p", String(pid)], {
       env: { ...process.env, LC_ALL: "C" },

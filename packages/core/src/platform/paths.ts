@@ -142,3 +142,34 @@ export function pathBaseName(path: string, platform: string): string {
   const parts = isWin(platform) ? path.replace(/^[A-Za-z]:/, "").split(/[\\/]/) : path.split("/");
   return parts.filter((part) => part !== "").at(-1) ?? "";
 }
+
+/**
+ * Is `p` an anchored config path of `platform`'s flavour (`mount.hide`,
+ * `mount.hideExtra`, `tools.writableDirs`; a relative one has no anchor)?
+ * POSIX: starts with `/` (unchanged — a `C:\…` string stays refused, config is
+ * per host and never carried to a pod). win32: `/…` too (kept), a drive path
+ * `X:\…` / `X:/…`, or a UNC `\\server\share…`; NOT drive-relative `C:x`, a
+ * `\x` rooted on the current drive, nor a device path (`\\?\…`, `\\.\…`).
+ */
+export function isAbsoluteConfigPath(p: string, platform: string): boolean {
+  if (!isWin(platform)) {
+    return p.startsWith("/");
+  }
+  return p.startsWith("/") || /^[A-Za-z]:[\\/]/.test(p) || /^\\\\[^\\/?.][^\\/]*\\[^\\/]+/.test(p);
+}
+
+/** `isAbsoluteConfigPath` or a `~/…` form (`~\…` too on win32); `~` alone is the caller's. */
+export function isHomeOrAbsoluteConfigPath(p: string, platform: string): boolean {
+  return (
+    p.startsWith("~/") ||
+    (isWin(platform) && p.startsWith("~\\")) ||
+    isAbsoluteConfigPath(p, platform)
+  );
+}
+
+/** What a config path may look like on `platform`, for an error message. */
+export function configPathForms(platform: string): string {
+  return isWin(platform)
+    ? '"~/", "~\\", "/", "X:\\", "X:/" or a UNC "\\\\server\\share"'
+    : '"~/" or "/"';
+}

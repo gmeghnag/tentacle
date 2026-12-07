@@ -163,10 +163,30 @@ function mib(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1).replace(/\.0$/, "")} MiB`;
 }
 
+/**
+ * The canonical path of `p` as the FILESYSTEM names it. On win32 the JS
+ * `realpathSync` keeps the caller's case (and 8.3 spelling) while the volume is
+ * case-insensitive, so a case variant of the writable dir would be refused as
+ * "outside"; `realpathSync.native` asks the OS (case, short names, junctions).
+ * A `native` failure (some network / RAM-disk drivers) falls back to the JS form:
+ * that may over-refuse, never over-allow. Roots and targets MUST go through this
+ * one function, or a root in one spelling and a target in another refuse every write.
+ */
+export function canonicalRealpath(p: string): string {
+  if (process.platform === "win32") {
+    try {
+      return realpathSync.native(p);
+    } catch {
+      // The JS form below: same answer as before this helper existed.
+    }
+  }
+  return realpathSync(p);
+}
+
 /** Realpath `p` if it exists, else return it unchanged (normalized by caller). */
 function safeRealpath(p: string): string {
   try {
-    return realpathSync(p);
+    return canonicalRealpath(p);
   } catch {
     return p;
   }
@@ -998,7 +1018,7 @@ export class HostExecution implements ExecutionEnvironment {
     if (phase === "recheck") {
       let real: string;
       try {
-        real = realpathSync(parent);
+        real = canonicalRealpath(parent);
       } catch {
         throw moved(`${parent} is gone`);
       }

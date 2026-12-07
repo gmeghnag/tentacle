@@ -77,7 +77,7 @@ describe("browserHostState", () => {
     env: { XDG_CONFIG_HOME: join(root, "xdg") },
   });
   test("each state", () => {
-    expect(browserHostState({ ...env, platform: "win32" })).toBe("unsupported");
+    expect(browserHostState({ ...env, platform: "freebsd" })).toBe("unsupported");
     expect(browserHostState(linux())).toBe("no_browser");
     expect(browserHostState(env)).toBe("absent");
     installBrowser(env);

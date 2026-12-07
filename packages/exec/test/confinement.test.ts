@@ -101,6 +101,57 @@ describe("writable dirs (docs/feat/write-tmpdir.md)", () => {
     expect(existsSync(`${extra}-evil/x.txt`)).toBe(false);
   });
 
+  // Row 44 red-team: the spelling of the root never widens what is writable.
+  test("a trailing separator, forward slashes or a case variant name the SAME dir, never a wider one", async () => {
+    await mkdir(`${extra}-evil`, { recursive: true });
+    const spellings = [`${extra}${sep}`, extra.replaceAll("\\", "/")];
+    if (process.platform === "win32") {
+      spellings.push(extra.toUpperCase(), extra.toLowerCase());
+    }
+    for (const spelling of spellings) {
+      const e = new HostExecution({ cwd: root, writableDirs: [spelling] });
+      expect(e.droppedWritableDirs).toEqual([]);
+      await e.writeFile(join(extra, "ok.txt"), "ok");
+      await expect(e.writeFile(`${extra}-evil${sep}x.txt`, "x")).rejects.toThrow(
+        WorkspaceWriteError,
+      );
+      await expect(e.writeFile(join(base, "sibling.txt"), "x")).rejects.toThrow(
+        WorkspaceWriteError,
+      );
+    }
+    expect(existsSync(`${extra}-evil${sep}x.txt`)).toBe(false);
+    expect(existsSync(join(base, "sibling.txt"))).toBe(false);
+  });
+
+  // A UNC root is kept in UNC form (not mapped back to its drive path): it fails
+  // CLOSED — its own spelling is writable, the drive spelling is not, nothing wider.
+  test("a UNC writable dir confines by its own spelling (win32)", async () => {
+    if (process.platform !== "win32") {
+      return;
+    }
+    const unc = `\\\\localhost\\${extra[0]}$${extra.slice(2)}`;
+    if (!existsSync(unc)) {
+      return; // this account may not open the loopback admin share
+    }
+    await mkdir(`${extra}-evil`, { recursive: true });
+    const e = new HostExecution({ cwd: root, writableDirs: [unc] });
+    expect(e.droppedWritableDirs).toEqual([]);
+    await e.writeFile(join(unc, "ok.txt"), "ok");
+    expect(readFileSync(join(extra, "ok.txt"), "utf8")).toBe("ok");
+    await expect(e.writeFile(`${unc}-evil\\x.txt`, "x")).rejects.toThrow(WorkspaceWriteError);
+    await expect(e.writeFile(join(unc, "..", "sibling.txt"), "x")).rejects.toThrow(
+      WorkspaceWriteError,
+    );
+    expect(existsSync(join(base, "sibling.txt"))).toBe(false);
+    expect(existsSync(`${extra}-evil\\x.txt`)).toBe(false);
+  });
+
+  test("a drive root or a share root is dropped, never writable", () => {
+    const roots = process.platform === "win32" ? ["C:\\", "c:/", "\\\\localhost\\c$"] : ["/"];
+    const e = new HostExecution({ cwd: root, writableDirs: roots });
+    expect(e.droppedWritableDirs.length).toBe(roots.length);
+  });
+
   test("a symlink inside a writable dir pointing outside every root is refused", async () => {
     await symlink(outside, join(extra, "out"));
     await symlink(join(outside, "planted.txt"), join(extra, "dangling"));

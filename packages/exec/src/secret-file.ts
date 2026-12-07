@@ -73,11 +73,15 @@ export type SecretRead =
  * Read a secret file: `missing` only for ENOENT (a permission problem is
  * `unreadable`, never "mint a new one"); a sealed file that cannot be opened is
  * `unreadable` (refused, untouched). A PLAIN file on win32 is migrated to a
- * sealed one (best effort: the text is returned either way).
+ * sealed one (best effort: the text is returned either way) — but ONLY when
+ * `usable(text)` says the store accepts it: a record the store refuses (garbled,
+ * a newer version, a bad field) keeps its bytes (AGENTS §7 on-disk rule). A
+ * throwing `usable` counts as false.
  */
 export function readSecretFile(
   path: string,
   deps: SecretDeps,
+  usable: (text: string) => boolean,
   fs: MigrateFs = nodeMigrateFs,
 ): SecretRead {
   let raw: string;
@@ -95,6 +99,15 @@ export function readSecretFile(
   }
   if (opened.sealed || deps.platform !== "win32") {
     return { kind: "present", text: opened.text, sealed: opened.sealed };
+  }
+  let accepted = false;
+  try {
+    accepted = usable(opened.text);
+  } catch {
+    accepted = false;
+  }
+  if (!accepted) {
+    return { kind: "present", text: opened.text, sealed: false };
   }
   const migrated = migrateToSealed(path, opened.text, deps, fs);
   return migrated.migrated

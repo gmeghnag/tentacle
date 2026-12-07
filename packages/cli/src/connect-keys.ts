@@ -190,7 +190,7 @@ export function fileKeyStore(
       }
     },
     get: async (id) => {
-      const read = readSecretFile(path(id), secrets);
+      const read = readSecretFile(path(id), secrets, (t) => decodeKey(t) !== undefined);
       return read.kind === "present" ? decodeKey(read.text) : undefined;
     },
     remove: async (id) => {
