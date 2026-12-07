@@ -549,3 +549,20 @@ branch is still not done, because of two rows below.
   - Full `bun run test`: 25170 pass / 24 skip / 1 fail. The fail is
     `oneshot-session.test.ts` «10: an MCP tool is in the first request», a 10 s timeout under load
     in a file this change does not touch; alone it gives 12/0.
+
+## Review
+
+### Round 4
+
+*— claude-opus-5-5, 2026-12-07* (diff `main...2b6bcabb`; no executor commit since Round 3, working tree clean)
+
+**Verdict: REQUEST-CHANGES.** The code is the same as in Round 3, so none of the three Round-3 items is done:
+- **MEDIUM, row 44:** the orchestrator's 01:50 decision is not implemented. `config/src/schema.ts:328-341` still
+  refuses every non-`/` absolute path, so on win32 a `C:\…` or a UNC path in `mount.hide`, `mount.hideExtra` or
+  `tools.writableDirs` fails at config load. Still missing: the helper, the red row on the PC, the writableDirs
+  red-team and the error message for each platform.
+- **MEDIUM, row 43 `desktop-actions-e2e` `not_armed`:** no confirmed cause, no fix, no STOP or split with PC evidence.
+- **LOW, carried over:** the `DESKTOP_DRAIN_GRACE_MS` line is still missing from `### Failure modes`.
+- **Gate (Mac):** `bun run lint` is clean and `bun run typecheck` is clean. desktop-link, desktop-actions-e2e and
+  `packages/config` pass 633/0. I did not re-run the PC or the e2e gate, because no code changed. The PC clone has
+  no `node_modules`. The privacy grep of the diff found no IP, user name, host name or key path.
