@@ -741,6 +741,26 @@ passes, but it is a polish item (keep the last picker view until the route is go
 - **Privacy:** no owner IP, user name, host or key path in `git diff main...HEAD`.
 - **Still missing:** the e2e red run on base, and a green run here.
 
+### Round 2
+
+*— claude-opus-5-5, 2026-12-07* (this follows Round 4, despite the name: it re-reviews fix commit `2e636461`, `git diff HEAD~1`)
+
+**Verdict: PASS.**
+
+- **HIGH (Model sheet never presents): FIXED.** The picker is now the Commands route's own content (`SheetsPane.tsx:130-156`), so nothing is presented a second time and nothing depends on timing.
+  - e2e red, base `0c2aa3da` (run `1796659388729`): `GATE FAIL — 0 passed, 1 failed (of 1; 68 s)`.
+  - e2e green, here (run `1796662133209`, `summary.txt` read): `GATE PASS — 1 passed, 0 failed, 0 known-bug, 0 quarantined (of 1; 139 s)`.
+  - Mutation: I deleted the swipe path's `controller.closeModels()` (`SessionScreen.tsx:1688`) → `native-sheets-wiring.test.ts` 1 fail. Reverted.
+- **LOW (a tap resolved by row index): FIXED.** `pickForKey` (`model-picker.ts:195`) resolves a tap by the row's key, `row:<provider>:<alias>:<id>`.
+  - The key is unique: an aliased row and an alias-less row with the same id carry different alias parts.
+  - Mutation: making `pickForKey` ignore the key → `model-picker` + `session-screen-model` 6 fail. Reverted; `git status` is clean.
+- **Regressions:**
+  - A refused or failed pick keeps the picker open: `chooseModel` closes the route only when `modelSheet === null`.
+  - Done closes both the picker and its sheet, and so does a native swipe.
+  - Nothing still queues `AfterDismissIntent` `"model"`.
+- **Gate:** `bun test apps/mobile/test`: 6685 pass, 0 fail. `bun run typecheck`: clean. `bun run lint`: clean.
+- **Not blocking (the executor already notes it):** after a landed pick, the Commands list shows for the ~300 ms dismiss animation.
+
 
 Earlier rounds on the first version of this plan (2026-12-07), kept short; the
 full text is in this file's git history.
