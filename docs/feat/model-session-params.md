@@ -435,4 +435,12 @@ packages/providers/test` 329 pass / 0 fail; the four cli/model test files + core
 
 ## Review
 
-*(empty)*
+*— claude-opus-5-5, 2026-12-07*
+
+**Verdict: REQUEST-CHANGES** (S5a, fresh context, `git diff main...HEAD`).
+
+Gate: touched + package tests `bun test packages/providers/test packages/config/test packages/cli/test/models-providers.test.ts` 1043 pass / 0 fail; `bun run lint` clean; `bun run typecheck` clean. Mutation: `req.topP ?? defaults.topP` → `req.topP` in both providers → `providers/test/model-sampling.test.ts` 3 fail (reverted). Privacy: no owner IP/host/user/key path in the diff. No §7 invariant touched (no protocol, persistence, or pod-wire change; pod calls get the laptop's config defaults via `ProxyModelProvider`, as planned).
+
+- **HIGH — the start model ignores its alias's sampling keys.** `withMainEntry` (`packages/config/src/models.ts:281-307`) replaces `maxTokens`/`maxImageBytes`/`images` with the entry's but never `temperature`/`topP`/`reasoningEffort`; the start model is built from those top-level fields (`packages/cli/src/wiring.ts:1015`, `engine-runtime.ts:142` → `configuredModelProvider`, `model-provider.ts:495-497`). Repro (`.tentacle/tmp/model-session-params/repro.ts`, `providers.home.models.qwen {temperature:0.3, topP:0.9, reasoningEffort:"off"}`, `"model":"qwen"`): `cfg.models.qwen` = `0.3 0.9 off`, `cfg.temperature/topP/reasoningEffort` = `undefined undefined undefined`. So with the new shape the session's first model sends nothing until a `/model qwen` round-trip. Opposite case: old shape + `--model <entry>` keeps the MAIN model's values (not stripped in `rest`), sending them to the entry's endpoint even if the entry sets other values. Tests miss it: they check `cfg.models.*` and `forEntry`, never the start provider. Fix: strip and re-add the three keys in `withMainEntry` like `maxTokens`; add a test on `configuredModelProvider(cfg, cfg.model)` for an alias start.
+- **MEDIUM — any 400 permanently drops both newer fields.** `anthropic-provider.ts:502-516` and `openai-provider.ts:650-664` retry on ANY 400 when `top_p`/effort is present (the plan said only "a 400 naming the field") and latch `samplingRefused` for the provider's lifetime when the retry succeeds. Example 1: Anthropic models that refuse `temperature` + `top_p` together → the retry drops `top_p` AND `output_config.effort`, and the effort is silently gone for the rest of the daemon. Example 2: `reasoningEffort:"off"` on an endpoint that rejects `chat_template_kwargs` → `top_p` is also lost for good. No notice is shown, which is a silent drop of configured values. Fix: drop only the field the error names (as D9 does with `namesEchoField`), or don't latch an unnamed 400.
+
