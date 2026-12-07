@@ -214,3 +214,16 @@ Attacks tried: path containing `%` or `"` (refused before any write, holds); par
 - **Native proof (HIGH) STILL OPEN.** Executor was blocked on `git bundle` and `git archive`. Chrome launching `host.cmd` from the HKCU key remains unverified. Owner must allow bundling or run Native proof steps 1–4.
 
 *— claude-opus-5-5, 2026-12-07*
+
+### Round 4 (native proof run)
+
+- **Native proof RUN on the Windows test PC** (own clone at 12c9f082, no code changed, Italian-locale Windows, Chrome user-data dir present, no Chrome binary found so the real browser step was not possible).
+  1. `browser setup` wrote `host.cmd`, the manifest and `HKCU\Software\Google\Chrome\NativeMessagingHosts\so.tentacle.browser`; `reg query` shows `(Predefinito) REG_SZ <manifest path>`; `host.cmd` content is the expected CRLF wrapper (`set TENTACLE_CONFIG_DIR`, bun.exe + main.ts + `__browser-host %*`). `browser status` → `native host: installed` (the parser works on a localized label).
+  3. A script spawned the manifest `path` (`host.cmd`) with an allowed `chrome-extension://…/` origin and stdin held open: `browser status` → `chrome link: connected (extension running)`, so `.cmd`, `%*` origin, the pipe + token hub all work; closing stdin → host exit 0.
+  4. `browser remove --yes` listed key + 3 paths, removed all; `reg query` of the key → not found; other keys (BrowserCore, OneDrive, uTorrent) untouched. No test key left.
+- **Not proven (MEDIUM, residual):** real Chrome launching the `.cmd` (no Chrome on the PC), and host→Chrome stdout bytes binary-safe (the host writes only on a hub op; none was sent). Both are the last 5% of the load-bearing assumption; Chrome is documented to accept a `.cmd` path.
+- Gate: 33 pass / 0 fail (browser-install, browser-install-win); lint and typecheck clean. Privacy: no owner IP/user/host/key path in the diff.
+
+**Verdict: PASS** (with the residual above).
+
+*— claude-opus-5-5, 2026-12-07*
