@@ -59,6 +59,10 @@ export const TOOL_GROUPS: Readonly<Record<string, readonly string[]>> = {
     "desktop_close",
     "desktop_clipboard",
   ],
+  // The paired phone's sensors (docs/feat/mobile-sensors-tools.md D1): OFF per
+  // session unless `tools.enabled.sensors` says otherwise (`sensorsDefaultOff`).
+  // Only `serve` registers them, and only once a source was seen.
+  sensors: ["sensor_status", "sensor_read"],
 };
 
 /**
@@ -85,8 +89,20 @@ export function desktopDefaultOff(enabled: Readonly<Record<string, boolean>>): s
   return (TOOL_GROUPS.desktop ?? []).filter((tool) => !Object.hasOwn(enabled, tool));
 }
 
+/**
+ * The sensor tools a session starts with switched OFF: the same shape as
+ * `browserDefaultOff` — the group key turns every member on, a single tool only
+ * itself.
+ */
+export function sensorsDefaultOff(enabled: Readonly<Record<string, boolean>>): string[] {
+  if (Object.hasOwn(enabled, "sensors")) {
+    return [];
+  }
+  return (TOOL_GROUPS.sensors ?? []).filter((tool) => !Object.hasOwn(enabled, tool));
+}
+
 /** The groups that start OFF (the one list `isDefaultOffTool` and the prompt hint share). */
-export const DEFAULT_OFF_GROUPS: readonly string[] = ["browser", "desktop"];
+export const DEFAULT_OFF_GROUPS: readonly string[] = ["browser", "desktop", "sensors"];
 
 /**
  * A tool that is OFF unless the host's config turns it on (the browser and

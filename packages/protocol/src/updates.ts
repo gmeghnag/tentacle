@@ -221,6 +221,17 @@ export const EmptyTurnSchema = z.object({
 });
 
 /**
+ * Sensors may carry health data, and a hosted provider's terms may allow it to
+ * use that data (docs/feat/mobile-sensors-tools.md D5). A SYSTEM notice, once
+ * per agent per text; display class, so an older client shows `unsupported`
+ * once and nothing hangs (AGENTS §7: a display kind is free to add).
+ */
+export const PrivacyNoticeSchema = z.object({
+  type: z.literal("privacy_notice"),
+  text: z.string(),
+});
+
+/**
  * The model was sent a repaired copy of the session's history (invalid tool
  * arguments replaced by a marker, unanswered calls answered, stray tool
  * results left out; docs/feat/history-validity-invariant.md). The STORED
@@ -569,6 +580,7 @@ export const SessionUpdateSchema = z.discriminatedUnion("type", [
   DsmlLeakUpdateSchema,
   TruncatedReplySchema,
   EmptyTurnSchema,
+  PrivacyNoticeSchema,
   HistoryRepairedSchema,
   ToolProgressSchema,
   ToolCallPhaseSchema,
@@ -629,6 +641,8 @@ export const UPDATE_CLASS: Readonly<Record<SessionUpdate["type"], UpdateClass>> 
   // A cut reply / an empty turn: notices only, nothing waits on them.
   truncated_reply: "display",
   empty_turn: "display",
+  // A privacy notice: a line on screen; nothing waits on it.
+  privacy_notice: "display",
   // A notice; nothing waits on it (the repair is in the model's copy only).
   history_repaired: "display",
   // A label/meter on a running tool: skipping it hangs nothing (the result rides tool_call_update).

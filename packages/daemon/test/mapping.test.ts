@@ -254,6 +254,14 @@ describe("eventToUpdate: the DSML re-ask notice (docs/fix/deepseek-dsml-leak.md)
   });
 });
 
+describe("eventToUpdate: the privacy notice (docs/feat/mobile-sensors-tools.md D5)", () => {
+  test("a display kind, so an older client skips it and nothing hangs", () => {
+    const update = eventToUpdate({ type: "privacy_notice", text: "Sensors carry health data" });
+    expect(update).toEqual({ type: "privacy_notice", text: "Sensors carry health data" });
+    expect(UPDATE_CLASS.privacy_notice).toBe("display");
+  });
+});
+
 describe("toUpdateParams (the session/update frame)", () => {
   const samples: SessionUpdate[] = [
     { type: "agent_message_chunk", content: { type: "text", text: "a" } },
@@ -357,6 +365,8 @@ describe("toUpdateParams (the session/update frame)", () => {
     // docs/feat/container-apps-devices.md: the session's container previews.
     { type: "previews", previews: [] },
     { type: "desktop_lease" },
+    // docs/feat/mobile-sensors-tools.md D5: the privacy notice.
+    { type: "privacy_notice", text: "Sensors carry health data" },
   ];
 
   test("covers every known type (keeps the samples honest)", () => {

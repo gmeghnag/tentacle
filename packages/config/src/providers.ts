@@ -98,6 +98,8 @@ export interface LoweredProvider {
   readonly apiKeyVariable?: string;
   /** The command whose stdout is the key: its file is hidden from a container. */
   readonly apiKeyCommand?: string;
+  /** This provider's sensors-notice override (unset: on only for `anthropic`/`openai`). */
+  readonly sensorsWarning?: boolean;
   /**
    * The limits this provider sets for every model it defines, `input` folded
    * into `images` (docs/feat/model-providers-s2.md D3): a discovered pick of
@@ -528,6 +530,7 @@ export function lowerProviders(
           : provider.apiKey !== undefined || provider.apiKeyCommand !== undefined,
       ...(key !== undefined ? { apiKeyVariable: key.variable } : {}),
       ...(provider.apiKeyCommand !== undefined ? { apiKeyCommand: provider.apiKeyCommand } : {}),
+      ...(provider.sensorsWarning !== undefined ? { sensorsWarning: provider.sensorsWarning } : {}),
       limits: limitsOf(provider),
     };
     for (const [alias, model] of Object.entries(provider.models ?? {})) {

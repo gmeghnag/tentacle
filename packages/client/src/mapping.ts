@@ -394,6 +394,9 @@ export function updateToEvent(
     case "dsml_leak":
       // Its own kind, so an older client skips it (docs/fix/deepseek-dsml-leak.md).
       return { type: "dsml_leak", text: update.text };
+    case "privacy_notice":
+      // Display only (docs/feat/mobile-sensors-tools.md D5): nothing waits on it.
+      return { type: "privacy_notice", text: update.text };
     case "truncated_reply":
       // A cut reply / an empty turn: notices only (docs/fix/truncated-reply-silent.md).
       // `retrying` is the LOOP's fact, never re-derived from the reason here (that

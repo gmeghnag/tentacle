@@ -402,6 +402,12 @@ export const ProviderConfigSchema = z
     imageTokens: z.number().int().positive().optional(),
     images: z.boolean().optional(),
     input: InputSchema.optional(),
+    /**
+     * Override the sensors privacy notice for THIS provider
+     * (docs/feat/mobile-sensors-tools.md D5): unset warns only the providers
+     * named `anthropic` and `openai` (owner Q8).
+     */
+    sensorsWarning: z.boolean().optional(),
   })
   .strict();
 

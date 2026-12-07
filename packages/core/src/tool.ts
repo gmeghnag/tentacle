@@ -261,6 +261,20 @@ export interface Tool<Input = unknown> {
   readonly mcpServer?: string;
   readonly permission: PermissionLevel;
   /**
+   * Whether the tool is OFFERED right now (docs/feat/mobile-sensors-tools.md
+   * D2). Absent means always. Read every round from the host's live state, so a
+   * source appearing (or a phone being revoked) changes the next request with
+   * no agent rebuild; `/tools` still lists and switches the tool.
+   */
+  readonly offered?: () => boolean;
+  /**
+   * A privacy notice to show ONCE per agent before this tool is first sent to
+   * a warned provider (docs/feat/mobile-sensors-tools.md D5). Read per round;
+   * the wording follows the current model, so a `/model` switch can raise a new
+   * one. Absent means no notice.
+   */
+  readonly offerNotice?: () => string | undefined;
+  /**
    * What a call touches, for the round executor (docs/feat/parallel-tools.md):
    * calls whose keys do not conflict may run at the same time. Absent =
    * `"exclusive"` (conflicts with everything: always runs alone).
