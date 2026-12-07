@@ -98,8 +98,20 @@ const isProfileEntry = (path: readonly (string | number)[]): boolean =>
 
 type Verdict = { readonly keep: true; readonly message: string } | { readonly keep: false };
 
+/** Inside one hook entry (`hooks[N]…`, root or profile): a shell command that must run as written. */
+const isHookEntry = (path: readonly (string | number)[]): boolean => {
+  const at = isProfileEntry(path.slice(0, 2)) ? 2 : 0;
+  return path[at] === "hooks" && typeof path[at + 1] === "number";
+};
+
 function judge(path: readonly (string | number)[], key: string): Verdict {
   const at = dottedPath([...path, key]);
+  if (isHookEntry(path)) {
+    return {
+      keep: true,
+      message: `${at}: unknown hook field — a hook runs a shell command, and ignoring a field (e.g. a newer narrowing matcher) would run it more broadly than written`,
+    };
+  }
   const siblings = objectKeysAt(path);
   if (siblings === undefined) {
     return { keep: true, message: `Unrecognized key(s) in object: '${key}'` };

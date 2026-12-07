@@ -71,14 +71,15 @@ describe("an unknown key a newer tentacle wrote", () => {
     expect(notice).toContain("NOT applied");
   });
 
-  test("an array element's key keeps its index in the path, the element is kept", () => {
-    const parsed = parseConfigTolerant({
-      hooks: [{ event: "tool_call", command: "echo", futureH: 1 }],
-    });
-    expect(parsed.ok).toBe(true);
-    expect(parsed.ignored).toEqual([{ path: "hooks[0].futureH", security: true }]);
-    if (parsed.ok) {
-      expect(parsed.config.hooks?.length).toBe(1);
+  test("an unknown field of a hook stays an error (root and profile), never stripped", () => {
+    const hook = { event: "tool_call", command: "echo", onlyPaths: ["src/**"] };
+    for (const raw of [{ hooks: [hook] }, { profiles: { p: { hooks: [hook] } } }]) {
+      const parsed = parseConfigTolerant(raw);
+      expect(parsed.ok).toBe(false);
+      expect(parsed.ignored).toEqual([]);
+      if (!parsed.ok) {
+        expect(parsed.issues.some((i) => i.message.includes("onlyPaths"))).toBe(true);
+      }
     }
   });
 

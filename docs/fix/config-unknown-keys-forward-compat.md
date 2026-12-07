@@ -362,6 +362,19 @@ for the load property is the repro's «Both refused».
 **Not run (gate's job):** whole-repo typecheck, full suite, whole-repo lint (biome
 on `packages` + `changelog.d` is clean).
 
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-12-07*
+
+Review #1 (MEDIUM, `hooks[N]` tolerant): FIXED. `judge` (`unknown-keys.ts`) keeps
+any unknown key inside `hooks[N]` (root or `profiles.<p>.hooks[N]`) as an error
+(`isHookEntry`), with a message naming why. The old test that pinned
+`hooks[0].futureH` as ignored (no other object array exists in the schema) was
+replaced by "an unknown field of a hook stays an error (root and profile)".
+Mutation: `isHookEntry` branch disabled ⇒ that test red (16 pass / 1 fail);
+reverted. Narrow run: config tests + cli config-run/explain 706 pass, 0 fail;
+biome clean on the 2 files.
+
 ## Review
 
 **Verdict: REQUEST-CHANGES**
