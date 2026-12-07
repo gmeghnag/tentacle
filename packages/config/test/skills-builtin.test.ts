@@ -199,7 +199,7 @@ describe("T6: skills.builtin", () => {
 
   test("an unknown key under skills is refused", async () => {
     await expect(load({ skills: { builtins: {} } })).rejects.toBeInstanceOf(ConfigError);
-    await expect(load({ skills: { builtins: {} } })).rejects.toThrow("builtins");
+    await expect(load({ skills: { builtins: {} } })).rejects.toThrow("did you mean builtin?");
   });
 
   test("a profile's map merges per key over the base's", async () => {

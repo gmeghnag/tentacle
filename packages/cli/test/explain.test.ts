@@ -473,3 +473,11 @@ describe("the formatter never reads the user's config file", () => {
     }
   });
 });
+
+describe("explain an unknown key", () => {
+  test("a key no close match names says it may belong to a newer version", () => {
+    const result = explain("futuristic.widget");
+    expect(result.ok).toBe(false);
+    expect(explainErrorText(result)).toContain("not known to this version");
+  });
+});
