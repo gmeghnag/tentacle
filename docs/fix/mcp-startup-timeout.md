@@ -176,4 +176,21 @@ Tests (connect, tool-execution, key-docs, readme-config-table, oneshot-session):
 
 ## Review
 
-*— <model-id>, <YYYY-MM-DD>*
+*— claude-opus-5-5, 2026-12-07* (fresh context; the same model family wrote the plan, so blind spots it shares with the plan may have survived both)
+
+**Verdict: APPROVE.** No HIGH or MEDIUM findings.
+
+- **Gate (touched files):** connect, tool-execution, key-docs, readme-config-table and oneshot-session: 72 pass, 0 fail. `bun run lint` is clean (3248 files). `bun run typecheck` (all 4 tsc projects): 0 errors. I did not run the full parallel `bun run test`; that is left to the orchestrator's merge gate.
+- **Mutation:** I reverted `connect.ts:111` to `options.timeoutMs ?? DEFAULT`, and the connect test failed (1 fail). After restoring the line, `git status` was clean.
+- **Premises:** all TRUE.
+  - `timeout` is read once and used only for `initialize` and `tools/list`.
+  - The spec is passed through unchanged. `main.ts:3473`, `wiring.ts:1764` and `worker.ts:432` (`createMcpHub`) all pass `config.mcpServers` straight in, and the supervisor reuses the same spec when it respawns a server.
+  - Both strict schemas carry the new field.
+  - `DEFAULT_CONNECT_TIMEOUT_MS` is unchanged.
+- **Attacks tried:**
+  1. A field-copying normaliser that could drop the key: none found. `readOnlyTools` is read only from `spec`.
+  2. A protocol or pod path for `mcpServers`: none, because `mcpServers` is never sent over the wire.
+  3. Rejection of invalid values: `0`, `-1`, `1.5` and `"30000"` are rejected on stdio and http (pinned by tests).
+  4. A huge value: one above 2^31−1 ms overflows the JS timer (unverified here; standard JS timer behaviour). The step would then time out at once with a misleading message. This is LOW: the only realistic exposure is a deliberate value of more than 24 days.
+- **Privacy:** no IP address, user, host name or key path appears in the diff.
+- **Executor:** followed the plan with no drift and recorded an honest mutation.
