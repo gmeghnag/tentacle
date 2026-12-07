@@ -510,3 +510,42 @@ Conditions:
 - red first on the PC (row 44 + new unit rows for the helper on both platforms), mutation shown, POSIX tests
   unchanged and green;
 - the error message names the accepted forms for the host's platform.
+
+### Round 3
+
+*— claude-opus-5-5, 2026-12-07* (executor fix `7716bdc3`; `HEAD` `0d54eb2b` is only the orchestrator's row-44 note)
+
+**Verdict: REQUEST-CHANGES.** What `7716bdc3` changes is correct and its tests are non-vacuous. The
+branch is still not done, because of two rows below.
+
+- **Rows 40–42, `desktop-link` dead child: FIXED, verified.** Two mutations, each reverted with
+  `git status` clean afterwards:
+  - **`swallow` turned into a no-op:** «a write to a dead pipe that rejects later is never an
+    unhandled rejection» fails on the EPIPE rejections; the rest of the file passes (21/1).
+  - **The grace made unable to win the race:** «a stdout that never ends does not hold the exit's
+    failure hostage» fails with `hung` at 3 s (21/1).
+- **Old reader after the grace:** a reader left behind by a dead child cannot settle a new call.
+  Ids are link-wide and only ever increase (`nextId`, `desktop-link.ts:270`), and the old ids were
+  already failed and removed.
+- **Row 45, `pair` late 'y': FIXED (timing in the test only).** The timer still never fires, so
+  only the clock can refuse; the property is unchanged. `pair.test.ts` passes.
+- **S7: DONE.** The executor reports a fresh `core.symlinks=true` clone and a serial run there:
+  25031 pass / 6 fail (baseline 50 fail). I did not re-run it on the PC.
+- **Still open:**
+  1. **MEDIUM, row 44:** the orchestrator's 01:50 decision says to fix it in this branch
+     (platform-aware absolute-path helper for `HidePathSchema` / `WritableDirSchema`,
+     `config/src/schema.ts:332,339`, red-teamed for `writableDirs`). It is not implemented yet.
+  2. **MEDIUM, row 43, `desktop-actions-e2e` `not_armed`:** the cause is still unconfirmed, and the
+     plan's «Done when» needs an outcome for every row. Either a confirmed cause and fix, or an
+     explicit STOP or split with the PC evidence.
+- **LOW, `DESKTOP_DRAIN_GRACE_MS` = 250 ms:** this weakens the old «a reply already in the pipe WINS
+  over the exit» rule from always to «within 250 ms». It is acceptable: at exit at most a pipe
+  buffer is left to read. But under heavy load a reply that was really sent could come back as
+  «stopped». Worth one line in the plan's failure modes.
+- **Gate (Mac):**
+  - `bun run lint` clean; `bun run typecheck` clean.
+  - desktop-link, desktop-actions-e2e, pair, desktop-cmd, desktop-helper-contract, e2e-desktop:
+    98 pass / 11 skip (the opt-in real-helper contract) / 0 fail.
+  - Full `bun run test`: 25170 pass / 24 skip / 1 fail. The fail is
+    `oneshot-session.test.ts` «10: an MCP tool is in the first request», a 10 s timeout under load
+    in a file this change does not touch; alone it gives 12/0.
