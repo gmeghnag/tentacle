@@ -91,6 +91,9 @@ import {
   type ScheduleCreateParams,
   type ScheduleDeleteParams,
   type SendNowParams,
+  type SensorPushParams,
+  type SensorPushResult,
+  type SensorStateResult,
   type SessionContextParams,
   type SessionContextResult,
   type SessionListParams,
@@ -517,10 +520,14 @@ export class Connection {
         const { sessionId, id, settings } = params as UpdateSettingsParams;
         return this.host.updateSettings(this.lookup(sessionId), id, settings);
       }
-      // `/model` (docs/feat/model-switch.md). Both synchronous, no lock (AGENTS §7).
+      // `/model` (docs/feat/model-switch.md). Both hold no lock (AGENTS §7):
+      // `models` may await discovery (S2-OD2), `set_model` never awaits.
       case Method.Models: {
-        const { sessionId } = params as ModelsParams;
-        return this.host.models(sessionId === undefined ? undefined : this.lookup(sessionId));
+        const { sessionId, wait } = params as ModelsParams;
+        return this.host.models(
+          sessionId === undefined ? undefined : this.lookup(sessionId),
+          wait === true,
+        );
       }
       case Method.SetModel: {
         const { sessionId, name } = params as SetModelParams;
@@ -870,6 +877,32 @@ export class Connection {
           this.principal.id,
           params as DeviceLiveActivityEndedParams,
         ) satisfies DeviceLiveActivityEndedResult;
+      }
+      // Live sensor data (docs/feat/mobile-sensors-daemon-store.md §3). Device
+      // principal only, checked HERE on the daemon's side; the device id is the
+      // principal's, never a parameter. Both are synchronous host calls (no
+      // `await`), so a push is atomic and never queued behind a turn. A host
+      // built without a store answers `MethodNotFound` (pod daemon, worker).
+      case Method.SensorPush: {
+        if (this.principal.kind !== "device") {
+          throw new RpcError(
+            DomainErrorCode.Unauthorized,
+            "only a paired device may push sensor data",
+          );
+        }
+        return this.host.sensorPush(
+          this.principal.id,
+          params as SensorPushParams,
+        ) satisfies SensorPushResult;
+      }
+      case Method.SensorState: {
+        if (this.principal.kind !== "device") {
+          throw new RpcError(
+            DomainErrorCode.Unauthorized,
+            "only a paired device may read its sensor state",
+          );
+        }
+        return this.host.sensorState(this.principal.id) satisfies SensorStateResult;
       }
       default:
         throw new RpcError(DomainErrorCode.NotInitialized, `unexpected method: ${method}`);

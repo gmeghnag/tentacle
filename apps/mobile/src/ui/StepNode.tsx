@@ -32,7 +32,7 @@ import {
   runningDotLook,
   thoughtLook,
 } from "../step-blink.ts";
-import { BRANCH_REACH, BRANCH_TURN, GUTTER, NODE_Y, branchGeometry } from "../step-rail.ts";
+import { BRANCH_REACH, BRANCH_TURN, GUTTER, NODE_Y, branchGeometry, nodeY } from "../step-rail.ts";
 import { DENSE_FONT_SCALE, MONO, type Palette, size, space, typography } from "../theme.ts";
 import {
   DOT_ORDER,
@@ -478,6 +478,9 @@ export function StepNode({
   const tappable = onToggle !== undefined;
   const { fontScale } = useWindowDimensions();
   const branch = branchGeometry(fontScale);
+  // A step with a `$` line puts its node on the INTENT row's centre, and the
+  // branch leaves from there (docs/feat/mobile-tool-group-header.md D6).
+  const y = nodeY(fontScale, subline != null);
   return (
     <View style={styles.node}>
       <View
@@ -486,8 +489,12 @@ export function StepNode({
         accessibilityElementsHidden
         importantForAccessibility="no-hide-descendants"
       >
-        {thread.up ? <View style={[styles.up, { backgroundColor: palette.sep }]} /> : null}
-        {thread.down ? <View style={[styles.down, { backgroundColor: palette.sep }]} /> : null}
+        {thread.up ? (
+          <View style={[styles.up, { height: y, backgroundColor: palette.sep }]} />
+        ) : null}
+        {thread.down ? (
+          <View style={[styles.down, { top: y, backgroundColor: palette.sep }]} />
+        ) : null}
         {subline == null ? null : (
           // The rail grows a branch to the `$` line (owner decision 3): the line
           // stays continuous, and the sub-line is visibly THIS step's. Its height
@@ -502,7 +509,7 @@ export function StepNode({
             ]}
           />
         )}
-        <View style={styles.nodeBox}>
+        <View style={[styles.nodeBox, { top: y - 7 }]}>
           <Node kind={node} palette={palette} reduceMotion={reduceMotion} />
         </View>
       </View>

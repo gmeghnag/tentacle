@@ -105,6 +105,13 @@ export interface DeviceAuthorityOptions {
   readonly alive?: (pid: number) => boolean;
   /** Operator lines: `device-revoked <id8> closed=<n>`, `device-store-unreadable …`. */
   readonly onAudit?: (line: string) => void;
+  /**
+   * Called from the poll with the ids that left the registry (a revoke, or every
+   * previous id on `devices reset`), independent of live sockets — `serve` drops
+   * their sensor data here (docs/feat/mobile-sensors-daemon-store.md D6). Never
+   * called for a broken store.
+   */
+  readonly onDevicesRemoved?: (ids: readonly string[]) => void;
 }
 
 interface Snapshot {
@@ -157,12 +164,17 @@ export class DeviceAuthority {
   /** `hasLivePairing`'s injected half: pid liveness (the clock is read per call). */
   private readonly clock: Omit<LiveClock, "now">;
   private readonly onAudit: ((line: string) => void) | undefined;
+  private readonly onDevicesRemoved: ((ids: readonly string[]) => void) | undefined;
   private readonly pollHandle: unknown;
   /** Every live connection, by device id (a device may hold several). */
   private readonly live = new Map<string, Set<DeviceClose>>();
   private stopped = false;
   /** What the last successful read said — the poll's "did anything change" base. */
   private snapshot: Snapshot = EMPTY;
+  /** Ids listed since their last removal: what `onDevicesRemoved` may hold data for. */
+  private readonly held = new Set<string>();
+  /** Ids that left, waiting for the next poll to report them. */
+  private readonly removed = new Set<string>();
   /** A read failure is worth ONE line per fault, not one per handshake (F14). */
   private readonly reported = new Set<"registry" | "identity">();
   /** One audit line per refused entry and reason (a replayed message 1 must not flood the log). */
@@ -175,11 +187,12 @@ export class DeviceAuthority {
     this.now = options.now ?? Date.now;
     this.clock = options.alive ? { alive: options.alive } : {};
     this.onAudit = options.onAudit;
+    this.onDevicesRemoved = options.onDevicesRemoved;
     // Read once at construction: the static key must exist before any handshake,
     // and a broken store is reported before the first client rather than after.
     const initial = this.read();
     if (initial !== undefined) {
-      this.snapshot = initial;
+      this.adopt(initial);
     }
     const period = options.pollIntervalMs ?? DEVICE_POLL_INTERVAL_MS;
     this.pollHandle = this.timer.setInterval(() => this.poll(), period);
@@ -356,7 +369,27 @@ export class DeviceAuthority {
     if (next === undefined) {
       return; // unchanged
     }
+    this.adopt(next);
+  }
+
+  /**
+   * Replace the snapshot and note who left. Done HERE, not in the poll: any
+   * reader (`authorize`, `knows`, `wantsReachability`) may be the first to see
+   * a change, and the poll would then find nothing to diff (S2 D6). A reset
+   * drops everyone; a broken store drops nobody (F14) and forgets nobody.
+   */
+  private adopt(next: Snapshot): void {
+    const reset = next.identityId !== this.snapshot.identityId;
     this.snapshot = next;
+    for (const id of this.held) {
+      if (reset || !(next.broken || next.devices.has(id) || next.adoptable.has(id))) {
+        this.held.delete(id);
+        this.removed.add(id);
+      }
+    }
+    for (const id of [...next.devices, ...next.adoptable]) {
+      this.held.add(id);
+    }
   }
 
   /** The current store, or `undefined` when nothing changed since the last read. */
@@ -491,6 +524,17 @@ export class DeviceAuthority {
     // (F11), whatever the registry still lists (this does not depend on the
     // CLI emptying it first).
     const reset = identityId !== previousIdentity;
+    // A removed device's data must not outlive its pairing (S2 D6) — whether or
+    // not it has a live socket, and whoever read the change first (`adopt`).
+    if (this.removed.size > 0) {
+      const gone = [...this.removed];
+      this.removed.clear();
+      try {
+        this.onDevicesRemoved?.(gone);
+      } catch {
+        // A throwing subscriber must never stop the sockets from closing.
+      }
+    }
     let closed = 0;
     for (const [id, set] of [...this.live]) {
       // A broken store keeps today's connections (F14 says deny, not kill):

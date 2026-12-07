@@ -78,7 +78,7 @@ export interface SettingsScreenProps {
   readonly voiceError?: string;
   readonly onVoice?: (next: VoiceSettings) => void;
   /**
-   * Beta → "Compact shell rows" (docs/feat/shell-intent-line.md §7): a described
+   * Shell commands → "Show commands" (docs/feat/mobile-tool-group-header.md D5): a described
    * shell step shows its `$ cmd` line only on failure. ON by default; absent = no row.
    */
   readonly shellRows?: ShellRowsSettings;
@@ -596,6 +596,41 @@ export function SettingsScreen({
               )}
             </View>
           )}
+          {shellRows === undefined || onShellRows === undefined ? null : (
+            <View style={styles.section}>
+              <BandSection
+                palette={palette}
+                title="Shell commands"
+                footnote="Shell steps also show their $ command, while they run and in the opened list."
+              >
+                <Row
+                  palette={palette}
+                  first
+                  minHeight={size.rowSetting}
+                  title="Show commands"
+                  subtitle="Shell steps also show their $ command, while they run and in the opened list."
+                  trailing={
+                    <Toggle
+                      palette={palette}
+                      testID="settings-show-commands"
+                      accessibilityLabel="Show commands"
+                      value={shellRows.showCommands}
+                      onValueChange={(showCommands) => onShellRows({ showCommands })}
+                    />
+                  }
+                />
+              </BandSection>
+              {shellRowsError === undefined ? null : (
+                <Banner
+                  palette={palette}
+                  tone="error"
+                  icon="exclamationmark.triangle"
+                  testID="shell-rows-error"
+                  body={shellRowsError}
+                />
+              )}
+            </View>
+          )}
           {voice === undefined || onVoice === undefined ? null : (
             <View style={styles.section}>
               {/* docs/feat/mobile-voice-hidden.md: the voice features live under
@@ -635,32 +670,8 @@ export function SettingsScreen({
                     />
                   }
                 />
-                {shellRows === undefined || onShellRows === undefined ? null : (
-                  <Row
-                    palette={palette}
-                    minHeight={size.rowSetting}
-                    title="Compact shell rows"
-                    trailing={
-                      <Toggle
-                        palette={palette}
-                        testID="beta-compact-shell"
-                        accessibilityLabel="Compact shell rows"
-                        value={shellRows.compactShell}
-                        onValueChange={(compactShell) => onShellRows({ compactShell })}
-                      />
-                    }
-                  />
-                )}
               </BandSection>
-              {shellRowsError === undefined ? null : (
-                <Banner
-                  palette={palette}
-                  tone="error"
-                  icon="exclamationmark.triangle"
-                  testID="shell-rows-error"
-                  body={shellRowsError}
-                />
-              )}
+
               {rows.autoRead ? (
                 <BandSection palette={palette} title="Read aloud">
                   <Row

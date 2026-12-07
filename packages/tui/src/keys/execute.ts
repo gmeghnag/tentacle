@@ -1,3 +1,4 @@
+import type { ModelPick } from "@tentacle/client";
 /**
  * The key router's EXECUTOR (docs/feat/app-decomposition.md S3): the one place a
  * routing decision becomes a call into the App. `keys/route.ts` decides; this
@@ -18,6 +19,7 @@ import type { ArtifactIntent } from "../artifact-open.ts";
 import type { DockState } from "../background-focus.ts";
 import type { ChordState } from "../chord.ts";
 import type { QuitConfirmFacts } from "../commands.ts";
+import type { ModelPickerState } from "../model-picker.ts";
 import type { OpenPanel } from "../panel.ts";
 import { applyPanel } from "../panel.ts";
 import type { ReplyMode } from "../permission-reply.ts";
@@ -96,6 +98,10 @@ export interface KeyHost {
   /** `/pair`: `c` copies the paste line. */
   pairCopy(): void;
   switchTo(id: string, reopen: boolean): void;
+  /** Write the `/model` picker's cursor/filter (only while that panel is open). */
+  setModelPanel(state: ModelPickerState): void;
+  /** `/model`'s Enter: `session/set_model`; the panel closes when it lands. */
+  setModel(pick: ModelPick): void;
   sessionsDelete(id: string, startedGen: number): void;
   killJob(id: string): void;
   killChild(id: string): void;
@@ -250,6 +256,12 @@ export function executeEffect(effect: KeyEffect, host: KeyHost): void {
       return;
     case "switchTo":
       host.switchTo(effect.id, effect.reopen);
+      return;
+    case "setModelPanel":
+      host.setModelPanel(effect.state);
+      return;
+    case "setModel":
+      host.setModel(effect.pick);
       return;
     case "sessionsDelete":
       host.sessionsDelete(effect.id, effect.startedGen);

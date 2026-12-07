@@ -2,6 +2,7 @@ import type {
   AppRow,
   ArtifactMeta,
   BrowserStatusResult,
+  ModelsResult,
   PreviewRow,
   WorkflowRow,
 } from "@tentacle/protocol";
@@ -19,6 +20,7 @@ import type { ArtifactsData } from "../artifacts-panel.ts";
  * `panel.ts` re-exports every name below, so no importer changed.
  */
 import type { McpServerView } from "../mcp-panel.ts";
+import { MODEL_PICKER_START, type ModelPickerState, modelPickerOpenAt } from "../model-picker.ts";
 import { SCHEDULES_START, type ScheduleDockRow, type SchedulesState } from "../schedule-view.ts";
 import type { SessionsState, SessionsView } from "../sessions-panel.ts";
 import { SESSIONS_START } from "../sessions-panel.ts";
@@ -130,7 +132,8 @@ export type OpenPanel =
   | AppsPanel
   | PreviewsPanel
   | WorkflowPanel
-  | BrowserPanel;
+  | BrowserPanel
+  | ModelPanel;
 
 /** `/apps` (docs/feat/session-apps-publish.md D10): the session's published pages, a flat list. */
 export interface AppsPanel {
@@ -230,4 +233,21 @@ export const artifactsPanel = (
   data: view === null ? null : { ...view },
   tree: TREE_START,
   now,
+});
+
+/**
+ * `/model` (docs/feat/model-providers-s2.md D5): the daemon's groups as one
+ * list, a cursor over the model rows and a type-to-filter.
+ */
+export interface ModelPanel {
+  readonly kind: "model";
+  /** The last `session/models` answer; null while the first one is out. */
+  readonly data: ModelsResult | null;
+  readonly state: ModelPickerState;
+}
+
+export const modelPanel = (data: ModelsResult | null = null): ModelPanel => ({
+  kind: "model",
+  data,
+  state: data === null ? MODEL_PICKER_START : modelPickerOpenAt(data),
 });

@@ -29,7 +29,7 @@ beforeAll(() => {
   // A fresh config dir: no daemon record, no terminal, no kept run — so the
   // listing is the header only and nothing dials anything.
   process.env.TENTACLE_CONFIG_DIR = join(dir, "config");
-  process.env.TENTACLE_MODEL_API_KEY = undefined;
+  Reflect.deleteProperty(process.env, "TENTACLE_MODEL_API_KEY");
 });
 
 afterAll(() => {

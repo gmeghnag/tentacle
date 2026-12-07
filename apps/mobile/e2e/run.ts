@@ -36,6 +36,7 @@ import {
   prepareAndroid,
   relaunch,
 } from "./android-device.ts";
+import { ARC_FLOW, ARC_PAIRS, arcDiffs, arcPassed, arcReportText } from "./arc-check.ts";
 import { desktopOps, setDesktopHelper } from "./desktop-fixture.ts";
 import { type ProbeListener, escapeFixture, startProbeListener } from "./escape-probes.ts";
 import {
@@ -1343,6 +1344,17 @@ async function main(): Promise<number> {
               const report = await perfCheck(device, outDir);
               outcome = perfOutcome(outcome, report);
             }
+            // docs/fix/mobile-hub-spinner-stall.md: the arc must turn between
+            // two shots, also when the turn started with the hub hidden.
+            if (flow === ARC_FLOW && outcome === "pass") {
+              const pairs = await arcDiffs(outDir, ARC_PAIRS);
+              const text = arcReportText(pairs);
+              await writeFile(join(outDir, "arc.txt"), `${text}\n`);
+              console.log(text);
+              if (!arcPassed(pairs)) {
+                outcome = "fail";
+              }
+            }
             // docs/feat/pq-ios-cryptokit.md: the pairing flow is green with noble
             // too, so the app's own log must name the backend this iOS requires.
             if (flow === KEM_FLOW) {
@@ -2373,7 +2385,8 @@ export const FLOWS: readonly string[] = [
   "28-floating-activity",
   // docs/feat/mobile-tool-rows.md S3: tool calls as a thread of steps (running,
   // collapsed, open, error) — the mock model's `TOOLROWS29` turn, on a session
-  // of its own.
+  // of its own. The group header is there from the first call
+  // (docs/feat/mobile-tool-group-header.md) and a failed call is counted inside.
   "29-tool-rows",
   // docs/feat/model-artifacts.md T8.1: the HTML artifact's escape suite — the
   // hostile fixture in the isolated WebView, every probe counted by a real
@@ -2391,11 +2404,15 @@ export const FLOWS: readonly string[] = [
   // on a session of its own.
   "52-hscroll-swipe",
   // docs/feat/tool-group.md: a run of consecutive calls is one group row (closed,
-  // expanded, closed) — the mock model's `TOOLGROUP53` turn, on a session of its own.
+  // expanded, closed) whose header appears with the first call — the mock
+  // model's `TOOLGROUP53` turn, on a session of its own.
   "53-tool-group",
   // docs/fix/mobile-turn-error.md: a turn that fails ON THE MODEL shows the
   // model's own error, not «the stream was lost» — the mock's `MODELFAIL` turn.
   "54-turn-error",
+  // docs/feat/model-providers-s2.md D6: the phone's model picker — the Commands
+  // row opens the sheet, the sheet marks the row in use and a tap switches.
+  "55-model-picker",
   // docs/feat/mobile-hub.md H3: the floating button as the hub (sticky fan,
   // Attach, Stop on a HOLD turn, a tapped empty Activity saying "Nothing
   // running") — on a session of its own.
@@ -2461,13 +2478,16 @@ export const FLOWS: readonly string[] = [
   // PDF page, an image, markdown lines, an HTML page), light and dark.
   "36-preview-cards",
   // docs/fix/mobile-running-row.md: the live running row (a described shell's
-  // sentence, the blinking node, the Thinking footer) and its tap detail, with
-  // the defaults (Figtree + petrol, compactShell ON) and compactShell switched
-  // off — on a session of its own.
+  // sentence, the blinking node, the Thinking footer) under its group header,
+  // with the defaults (Figtree + petrol, Show commands ON) and Show commands
+  // switched off — on a session of its own.
   "38-running-row",
   // docs/feat/mobile-ui-fluidity-s0.md: the perf gate — a long session, a fast
   // reasoning stream and 4 hub opens; the app's `ptrace` lines are the verdict.
   "90-perf-stream",
+  // docs/fix/mobile-hub-spinner-stall.md: the hub's arc turns, also when the turn
+  // started with the hub hidden: a screenshot pair per case, diffed by `arc-check.ts`.
+  "55-hub-arc-spins",
   // docs/feat/mobile-projects.md: two projects of one computer (a second `serve`
   // on the same config dir) — stop, re-probe, revoke one, the other stays.
   "37-projects",
@@ -2571,6 +2591,7 @@ const COMPOSE_SESSION_VARS: Readonly<Record<string, string>> = {
   "34-hub-scheduled": "HUBITEM_ID",
   "34-hub-dictate": "HUBITEM_ID",
   "34-hub-new": "HUBITEM_ID",
+  "55-model-picker": "HUBITEM_ID",
   "40-mascot-shots": "HUBITEM_ID",
   "41-file-view-shots": "FILEVIEW_ID",
   // docs/feat/mobile-native-sheets.md S6: the native sheets' shots + the lock drain,
@@ -2586,6 +2607,7 @@ const COMPOSE_SESSION_VARS: Readonly<Record<string, string>> = {
   "36-preview-cards": "PREVIEW_ID",
   "38-running-row": "RUNROW_ID",
   "90-perf-stream": "PERF_ID",
+  "55-hub-arc-spins": "ARC_ID",
   // docs/fix/mobile-transcript-type.md: the transcript's type, dark + light.
   "41-transcript-type-shots": "TRANSCRIPT_ID",
   // docs/feat/workflow-editor.md slice 7c: the editor's create → save → Run flow.

@@ -262,10 +262,11 @@ export interface SessionScreenProps {
    */
   readonly onRowError?: (fields: Readonly<Record<string, AppLogField>>) => void;
   /**
-   * Beta `Compact shell rows` (docs/feat/shell-intent-line.md §7): a described
-   * `shell` step shows its `$ cmd` line only on failure. Absent → off.
+   * `Show commands` (docs/feat/mobile-tool-group-header.md D5): a described
+   * `shell` step also shows its `$ cmd` line while it runs and in the opened
+   * list; failed and denied steps always do. Absent → ON.
    */
-  readonly compactShell?: boolean;
+  readonly showCommands?: boolean;
   /**
    * This session's identity, for the native sheets (docs/feat/mobile-native-sheets.md
    * D1/D2): the `Sheet` route's params, and the key `SHEET_HOSTS` publishes under.
@@ -313,7 +314,7 @@ export function SessionScreen({
   onNewSession,
   artifactsSeenKey,
   onRowError,
-  compactShell = true,
+  showCommands = true,
   computerId,
   sessionId,
   locked = false,
@@ -975,8 +976,8 @@ export function SessionScreen({
   // offset and draws the overlay. State changes only when the row's key / line /
   // push changes, never per frame; `follow.ts` is untouched (read-only tap-in).
   const outputSteps = useMemo(
-    () => openOutputSteps(settled, openSteps, fullSteps, cells, compactShell),
-    [settled, openSteps, fullSteps, cells, compactShell],
+    () => openOutputSteps(settled, openSteps, fullSteps, cells, !showCommands),
+    [settled, openSteps, fullSteps, cells, showCommands],
   );
   const cellRects = useRef(new Map<string, CellRect>());
   const MeasuredCell = useMemo(() => measuredCell(cellRects.current), []);
@@ -1275,7 +1276,7 @@ export function SessionScreen({
       diagramStyle,
       chartLabels: chartSettings.labels,
       reduceMotion: a11yFlags.reduceMotion,
-      compactShell,
+      showCommands,
       voice: voice !== null,
       readAloud: voiceState?.readAloud,
       speakShown: voiceSettings.readAloudButton,
@@ -1292,7 +1293,7 @@ export function SessionScreen({
       diagramStyle,
       chartSettings.labels,
       a11yFlags.reduceMotion,
-      compactShell,
+      showCommands,
       voice,
       voiceState?.readAloud,
       voiceSettings.readAloudButton,
@@ -1348,6 +1349,7 @@ export function SessionScreen({
       menuOpen ||
       hubMenu !== null ||
       renaming !== null ||
+      sheetsSlice.modelSheet !== null ||
       decision !== null ||
       sheetsSlice.sheet.kind !== "idle",
     fits: band !== null && fits(band),
@@ -1441,6 +1443,28 @@ export function SessionScreen({
   const renameFromCommands = () => {
     setCommandsOpen(false);
     setAfterDismiss((queue) => queueAfterDismiss(queue, "rename"));
+  };
+  // Commands → Model (docs/feat/model-providers-s2.md D6): the picker is drawn
+  // INSIDE this Commands sheet (`SheetsPane` swaps its content), so the route
+  // stays up. Presenting a second sheet while this one dismisses is dropped by
+  // iOS — the sheet left and no picker appeared (F6b, Review round 3).
+  const modelFromCommands = () => {
+    void controller.openModels();
+  };
+  // A tapped row, by its KEY: the waited answer may have shifted every row since
+  // the tap's render, so an index would send someone else's model (LOW, round 3).
+  const chooseModel = (key: string) => {
+    void controller.chooseModel(key).then(() => {
+      // Landed → the picker's state is gone; the sheet that hosted it goes too.
+      if (store.get("sheets").modelSheet === null) {
+        setCommandsOpen(false);
+      }
+    });
+  };
+  // The picker's Done/Escape: close it and the sheet it was drawn in.
+  const closeModelSheet = () => {
+    controller.closeModels();
+    setCommandsOpen(false);
   };
   /**
    * Session info's Artifacts row: the gallery needs the whole frame, so the route
@@ -1660,6 +1684,9 @@ export function SessionScreen({
     if (gone.includes("commands")) {
       // `closeCommands`'s body, through the stable setter (an effect dependency).
       setCommandsOpen(false);
+      // A swipe while the picker was the host's content: the picker goes with
+      // its sheet, or its state would hide the hub with no sheet on screen.
+      controller.closeModels();
     }
     if (gone.includes("outbox")) {
       setDeciding(null);
@@ -1685,7 +1712,7 @@ export function SessionScreen({
         sheet.dismiss();
       }
     }
-  }, [actual, closeToolsSheetOnly, closeInfoSheetOnly, sheet]);
+  }, [actual, closeToolsSheetOnly, closeInfoSheetOnly, sheet, controller.closeModels]);
   // The intents that need the sheet gone first (Commands → Rename is the only
   // one S3 owns; Rename is still an RN `Modal`, so F6b): they run once the route
   // has left the navigation state.
@@ -1946,6 +1973,9 @@ export function SessionScreen({
       ACTIVITY_SETTINGS.set({ ...ACTIVITY_SETTINGS.current(), position }).catch(() => undefined);
     },
     renameFromCommands,
+    modelFromCommands,
+    chooseModel,
+    closeModelSheet,
     closeCommands,
     closeInfo: closeInfoSheetOnly,
     closeTools,

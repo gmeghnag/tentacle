@@ -17,8 +17,8 @@ const RESULT = {
   active: null,
 };
 
-function fakeSession(setModel: (name: string | null) => Promise<unknown>) {
-  const asked: (string | null)[] = [];
+function fakeSession(setModel: (name: unknown) => Promise<unknown>) {
+  const asked: unknown[] = [];
   const session = {
     sessionId: "s1",
     async *send() {},
@@ -33,7 +33,7 @@ function fakeSession(setModel: (name: string | null) => Promise<unknown>) {
     },
     documentsInput: () => ({ kind: "off", reason: "unused" }),
     models: async () => RESULT,
-    setModel: (name: string | null) => {
+    setModel: (name: unknown) => {
       asked.push(name);
       return setModel(name);
     },
@@ -74,11 +74,63 @@ function mount(session: SessionController) {
 }
 
 describe("/model", () => {
-  test("lists the models, the active one marked", async () => {
-    const t = mount(fakeSession(async () => RESULT).session);
+  test("opens the picker; Tab stays in it; Enter on a server's model switches and closes", async () => {
+    const fake = fakeSession(async () => ({
+      active: "big",
+      model: "big",
+      contextWindow: 64_000,
+      activeTarget: { provider: "home", id: "big" },
+    }));
+    const waits: unknown[] = [];
+    const withGroups = {
+      ...fake.session,
+      models: async (options?: { wait?: boolean }) => {
+        waits.push(options?.wait === true);
+        return {
+          ...RESULT,
+          groups: [
+            {
+              provider: "home",
+              local: true,
+              state: options?.wait === true ? "ok" : "asking",
+              models: options?.wait === true ? [{ id: "big", contextWindow: 64_000 }] : [],
+            },
+          ],
+        };
+      },
+    } as unknown as SessionController;
+    const t = mount(withGroups);
     await t.line("/model");
-    await t.until(() => t.frame().includes("haiku-model"));
-    expect(t.frame()).toContain("start-model (111k) ← active");
+    await t.until(() => t.frame().includes("Model — this session only"));
+    // The second, waited answer fills the open panel (S2-OD2).
+    await t.until(() => t.frame().includes("big"));
+    expect(waits).toEqual([false, true]);
+    expect(t.frame()).toContain("↑↓ select · enter use · type to filter · esc close");
+    // Tab is reserved: the composer gets nothing, the panel stays open.
+    t.stdin.write("\t");
+    await tick();
+    expect(t.frame()).toContain("Model — this session only");
+    t.stdin.write("\r");
+    await t.until(() => t.frame().includes("(for this session)"));
+    expect(fake.asked).toEqual([{ provider: "home", id: "big" }]);
+    await t.until(() => !t.frame().includes("Model — this session only"));
+    expect(t.chrome()).toContain("64k");
+    t.unmount();
+  });
+
+  test("/model <id> one server lists switches by its pair", async () => {
+    const fake = fakeSession(async () => ({ active: "big", model: "big", contextWindow: 64_000 }));
+    const listing = {
+      ...fake.session,
+      models: async () => ({
+        ...RESULT,
+        groups: [{ provider: "home", local: true, state: "ok", models: [{ id: "big" }] }],
+      }),
+    } as unknown as SessionController;
+    const t = mount(listing);
+    await t.line("/model big");
+    await t.until(() => t.frame().includes("(for this session)"));
+    expect(fake.asked).toEqual([{ provider: "home", id: "big" }]);
     t.unmount();
   });
 

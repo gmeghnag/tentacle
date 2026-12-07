@@ -110,13 +110,14 @@ describe("S4 · each screen's sections are E2 bands", () => {
 describe("S4 · Settings · one band per section, the note under it", () => {
   const settings = src("SettingsScreen");
 
-  test("the eleven sections are bands, each with its own small label", () => {
+  test("the twelve sections are bands, each with its own small label", () => {
     // S10 adds "Activity button" (docs/feat/mobile-chrome.md Design 6);
     // fix/mobile-media-live item 5 adds "Photos" (the send-at-original-size switch);
     // `feat/mobile-chart-labels` D7 adds "Charts"; fix/mobile-qa-1117 adds
-    // "Diagrams" (outline | filled).
+    // "Diagrams" (outline | filled); feat/mobile-tool-group-header D5 adds
+    // "Shell commands" (the Show commands switch, out of Beta).
     const bands = tags(settings, "BandSection");
-    expect(bands.length).toBe(11);
+    expect(bands.length).toBe(12);
     for (const label of [
       "App lock",
       "Notifications",
@@ -124,6 +125,7 @@ describe("S4 · Settings · one band per section, the note under it", () => {
       "Charts",
       "Photos",
       "Diagrams",
+      "Shell commands",
       "Beta",
       "Read aloud",
       "Language",

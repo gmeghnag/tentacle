@@ -116,7 +116,7 @@ beforeAll(async () => {
   process.env.TENTACLE_CONFIG_DIR = join(dir, "config");
   process.env.TENTACLE_MODEL_BASE_URL = `http://localhost:${server.port}/v1`;
   process.env.TENTACLE_MODEL = "test";
-  process.env.TENTACLE_MODEL_API_KEY = undefined;
+  Reflect.deleteProperty(process.env, "TENTACLE_MODEL_API_KEY");
 });
 
 afterAll(async () => {

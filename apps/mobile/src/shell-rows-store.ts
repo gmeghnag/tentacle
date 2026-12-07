@@ -1,11 +1,15 @@
 /**
- * The `Compact shell rows` Beta switch, remembered on this device
- * (docs/feat/shell-intent-line.md §7): a versioned record `{v:1, compactShell}`
- * behind the `SecureKV` port, so this module has no native import
- * (`shell-rows-expo.ts` is the wiring). Its OWN record (`tentacle.shell-rows`):
- * a build that ships one Beta switch must not have to read another's.
- * ON by default (docs/feat/mobile-beta-defaults.md); a stored record is always
- * an explicit pick and wins.
+ * The `Show commands` switch, remembered on this device
+ * (docs/feat/shell-intent-line.md §7; renamed by
+ * docs/feat/mobile-tool-group-header.md D5): a versioned record
+ * `{v:1, compactShell}` behind the `SecureKV` port, so this module has no native
+ * import (`shell-rows-expo.ts` is the wiring). Its OWN record
+ * (`tentacle.shell-rows`): a build that ships one switch must not have to read
+ * another's. ON (`showCommands`) by default (docs/feat/mobile-beta-defaults.md);
+ * a stored record is always an explicit pick and wins.
+ *
+ * The STORED bytes keep `compactShell` (an earlier pick keeps its meaning, no
+ * migration); the in-memory name is inverted once, here.
  *
  * - an unreadable, missing or unknown-version record reads the default (ON);
  * - an unknown `v` (or bytes that are not the record) is left untouched: a write
@@ -18,10 +22,10 @@ export const SHELL_ROWS_KEY = "tentacle.shell-rows";
 export const SHELL_ROWS_VERSION = 1;
 
 export interface ShellRowsSettings {
-  readonly compactShell: boolean;
+  readonly showCommands: boolean;
 }
 
-export const DEFAULT_SHELL_ROWS: ShellRowsSettings = { compactShell: true };
+export const DEFAULT_SHELL_ROWS: ShellRowsSettings = { showCommands: true };
 
 export interface ShellRowsRead {
   readonly settings: ShellRowsSettings;
@@ -50,7 +54,7 @@ function parse(raw: string | null): ShellRowsRead {
   if (r.v !== SHELL_ROWS_VERSION || typeof r.compactShell !== "boolean") {
     return unreadable;
   }
-  return { settings: { compactShell: r.compactShell }, writable: true };
+  return { settings: { showCommands: !r.compactShell }, writable: true };
 }
 
 export interface ShellRowsStore {
@@ -82,7 +86,7 @@ export function createShellRowsStore(deps: {
       if (preserved) throw new ShellRowsPreserved();
       await deps.kv.set(
         SHELL_ROWS_KEY,
-        JSON.stringify({ v: SHELL_ROWS_VERSION, compactShell: settings.compactShell }),
+        JSON.stringify({ v: SHELL_ROWS_VERSION, compactShell: !settings.showCommands }),
         { keychainAccessible: deps.keychainAccessible },
       );
     },

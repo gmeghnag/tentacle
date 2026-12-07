@@ -517,3 +517,63 @@ Proof scripts: `review4.ts` and `mutate2.ts` in `.tentacle/tmp/model-providers-s
 `bun run lint` are clean. The full `bun run check` was not run.
 
 Proof: `review4.ts` (case D) and `mutate3.ts` in `.tentacle/tmp/model-providers-s3b/`.
+
+### Round 4 (post-merge, 2026-12-07)
+
+*— claude-opus-5-5, 2026-12-07*
+
+**Verdict: PASS** (0 findings at MEDIUM or above). Scope: Fix round 4 (`abe4ca65`) and
+the sync merge `95fd2106` only. Reviewed on `main` at `093caf18`.
+
+**1. Fix round 4: the Round 3 MEDIUM is fixed.**
+
+- `load.ts:1039` keeps the provider name from before the server answers
+  (`namedByProvider`). `load.ts:1212-1215` sets `namedProvider` and `namedByFlag` from
+  that name, not from `lowered.mainProvider`, which is only an alias after an alias
+  answer.
+- `serve-start.ts:198-199`: with `namedProvider` set, the daemon gets `--model <name>`
+  only when `namedByFlag` is set. Otherwise it gets no flag. So in the alias case the
+  daemon reads the same file and environment and keeps the key. The server id `s1` is
+  never passed, as Round 3 asked.
+- The new test (`daemon-same-server.test.ts:105-118`) covers `"model": "home"` and
+  `TENTACLE_MODEL=home`, both with an alias answer.
+- **Mutation:** I put back the old `lowered.mainProvider` source at
+  `load.ts:1212-1213`. The test went red: `1 fail`, with `Expected "… s1 key=sekret …"`
+  and `Received "… s1 key=- …"`. I restored the file; `git status` was clean.
+- **Regressions:** the other 3 daemon cases still pass. For an answer that is not an
+  alias, `namedByProvider` is the same value `lowered.mainProvider` had, so nothing
+  changes there.
+- INFO (no change needed): after an alias answer, `namedProvider` is now set, so
+  `providerChoseNotice` (`config-notices.ts:50`) can now print `○ home has N models ·
+  using s1`. That line is true.
+
+**2. Sync merge `95fd2106`: every conflict keeps both sides.**
+
+- `config/src/load.ts:105-137`: S3's read-error rule is kept (an ENOENT with no entry
+  gives `{}`; `lenient` for a pod daemon gives `{}`; otherwise "exists but cannot be
+  read"). Main's `parseConfigTolerant` is kept too, and the function returns
+  `{config, ignored}`. `loadConfig` passes `podDaemon` (`load.ts:1011-1014`), and
+  `readFileConfig` stays strict on both sides (`:91`). S3's hint "`cwd` was removed"
+  was not lost: main moved it to `unknown-keys.ts:81`, and the tests at
+  `unknown-keys.test.ts:123-124` and `load.test.ts:158` pass.
+- `cli/src/config-notices.ts`: the S3 lines (no-model, provider-chose) and main's
+  `ignoredKeyNotices` are both in the list.
+  - `noModelNotice` is now a typed `warning(...)`. This follows main's rule against a
+    baked `Warning ·` string.
+  - `asNotice` and `asLogLine` cover all 3 callers (`main.ts:1951`, `:2160`, `:2889`).
+  - The daemon log still prints `Warning · No model is reachable — …`
+    (`no-model-notice.test.ts`).
+- `cli/src/main.ts` keeps both imports. `session-hop-targets.test.ts` keeps both rig
+  options (`asking`, `platform`).
+- `wiring.test.ts:597-607` now polls until the JSON parses and fails if it never does
+  (`input?.model` is undefined). No fixed sleep is used as a sync point (§9).
+- `config-migrate.test.ts:254`: `String(notices[1])` would show a Notice object as
+  `[object Object]`, so the assertion still holds.
+
+**Nit (outside this scope, not fixed):** the doc has two `## Review` headings (lines
+338 and 359).
+
+**Gate:**
+- The 6 named test targets: 774 pass, 0 fail (50 files).
+- `bun run typecheck`: clean. `bun run lint`: 3270 files, no fixes.
+- The full `bun run check` was not run in this round.

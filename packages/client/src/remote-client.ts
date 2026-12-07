@@ -117,6 +117,7 @@ import {
   type SessionUpdateParams,
   type SetAutoAcceptResult,
   type SetCapabilityResult,
+  type SetModelParams,
   type SetModelResult,
   type Sha256,
   type SnapshotResult,
@@ -836,6 +837,31 @@ function bunSha256Bytes(): ((bytes: Uint8Array) => string) | undefined {
 /** An older daemon's answer to a method it does not have (AGENTS §7: additive methods). */
 function isMethodNotFound(error: unknown): boolean {
   return error instanceof RpcError && error.code === JsonRpcErrorCode.MethodNotFound;
+}
+
+/** What `session/set_model` takes: an entry name, null (the start model), or a discovered pair. */
+export type ModelPick = SetModelParams["name"];
+
+/** An older daemon refused a discovered `{provider, id}` pick (S2-OD3). */
+export const MODEL_PICK_OLD_DAEMON =
+  "this computer's tentacle predates picking a server model — update it";
+
+/**
+ * An older daemon validates `name` as a string, so an object pick is ITS
+ * `InvalidParams` (the transport's schema text) — say "update it". This
+ * daemon's own refusal of an unlisted pair names `/model` and is kept.
+ */
+function oldDaemonPick(name: ModelPick, error: unknown): unknown {
+  if (
+    name !== null &&
+    typeof name === "object" &&
+    error instanceof RpcError &&
+    error.code === JsonRpcErrorCode.InvalidParams &&
+    !error.message.includes("/model")
+  ) {
+    return new RpcError(JsonRpcErrorCode.InvalidParams, MODEL_PICK_OLD_DAEMON);
+  }
+  return error;
 }
 
 /** `session/models` / `session/set_model` on a daemon that has neither: say what to do. */
@@ -1785,14 +1811,17 @@ export class RemoteClient {
    * An older daemon's `MethodNotFound` says to update it. The caller must hold
    * the trust bit.
    */
-  models(sessionId?: string): Promise<ModelsResult> {
+  models(sessionId?: string, options: { readonly wait?: boolean } = {}): Promise<ModelsResult> {
     if (sessionId === undefined && !this.up && this.channelFactory) {
       return Promise.reject(new Error("not connected to the daemon"));
     }
+    // `wait` (docs/feat/model-providers-s2.md S2-OD2): sent only when asked, so
+    // an older daemon sees today's params.
+    const wait = options.wait === true ? { wait: true } : {};
     const call =
       sessionId === undefined
-        ? this.call(this.peer, Method.Models, {})
-        : this.sessionCall(sessionId, Method.Models, { sessionId }, "once");
+        ? this.call(this.peer, Method.Models, wait)
+        : this.sessionCall(sessionId, Method.Models, { sessionId, ...wait }, "once");
     return call.then((result) => result as ModelsResult, modelsOldDaemon);
   }
 
@@ -1800,10 +1829,10 @@ export class RemoteClient {
    * `session/set_model`: switch the session's main model, between turns. Not
    * re-sent after a drop (idempotent by value: the user runs it again).
    */
-  setModel(sessionId: string, name: string | null): Promise<SetModelResult> {
+  setModel(sessionId: string, name: ModelPick): Promise<SetModelResult> {
     return this.sessionCall(sessionId, Method.SetModel, { sessionId, name }, "once").then(
       (result) => result as SetModelResult,
-      modelsOldDaemon,
+      (error: unknown) => modelsOldDaemon(oldDaemonPick(name, error)),
     );
   }
 

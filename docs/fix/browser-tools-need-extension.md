@@ -426,6 +426,24 @@ Still leaking (pre-existing, not in this failure set, left alone):
 `process.env.TENTACLE_MODEL_API_KEY = undefined` at `main.test.ts:119` and
 `ps-dispatch.test.ts:32`.
 
+### Sync with main 2026-12-07
+
+*— claude-sonnet-5-5, 2026-12-07*
+
+`git merge main` (main at `a61a365b`), three conflicts:
+
+- `packages/cli/src/serve.ts` (`reloadedHost` call and signature): both sides
+  appended a trailing parameter. Both kept: `desktopOffer` (this task), then
+  `sensors` (mobile-sensors-daemon-store).
+- `packages/cli/test/config-main.test.ts`: both sides fixed the same
+  `TENTACLE_PROVIDER` restore leak. Took main's shorter `Reflect.deleteProperty`
+  form and its comment.
+- `packages/protocol/schema/protocol.json`: generated. Took main's, then
+  `bun run protocol:bump` (no notes, `PROTOCOL_VERSION` stays 36).
+
+Gate: `bun run check` green — typecheck and lint clean; 25570 pass, 24 skip,
+0 fail (25594 tests, 1762 files).
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-07* (fresh context; same model family as the plan's author, a different one from the executor)

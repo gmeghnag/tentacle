@@ -162,18 +162,21 @@ describe("the live tail: the 'Thinking…' footer (Owner Q2)", () => {
     expect(cells.get("t1")).toMatchObject({ thread: UP_DOWN(false, false) });
   });
 
-  test("on: the last row failed or was denied — drawn alone, the footer threads under it", () => {
+  test("on: the last row failed or was denied — it is IN the group, the footer under the header", () => {
     for (const status of ["error", "denied"] as const) {
-      // Not a group (tui-group-step-preview): there is no slot for the footer to
-      // be, so it follows the step like any other node, alone or after a run.
-      const lone = stepLayout([user("u"), tool("t1", status)], true);
-      expect(lone.cells.get("t1")).toMatchObject({ kind: "step", thread: UP_DOWN(false, true) });
-      expect(lone.tail).toEqual({ thought: "", up: true });
-      // `groupedLayout`: the local `stepLayout` unwraps group cells.
+      // mobile-tool-group-header D1/decision 1: failures join the group, so the
+      // header is already there and the footer «Thinking» is the only node under it.
+      const lone = groupedLayout([user("u"), tool("t1", status)], true);
+      expect(lone.cells.get("t1")).toMatchObject({
+        kind: "group",
+        phase: "thinking",
+        summary: "Ran 1 command · 1 error",
+      });
+      expect(lone.tail).toEqual({ thought: "", up: false });
       const after = groupedLayout([user("u"), tool("t1"), tool("t2", status)], true);
-      expect(after.cells.get("t1")).toMatchObject({ kind: "group", phase: null });
-      expect(after.cells.get("t2")).toMatchObject({ kind: "step", thread: { down: true } });
-      expect(after.tail).toEqual({ thought: "", up: true });
+      expect(after.cells.get("t1")).toMatchObject({ kind: "group", phase: "thinking" });
+      expect(after.cells.get("t2")).toMatchObject({ kind: "member" });
+      expect(after.tail).toEqual({ thought: "", up: false });
     }
   });
 
@@ -505,6 +508,15 @@ describe("the waiting row: a call asking for permission (D5)", () => {
     );
     expect(view).toMatchObject({ dot: "queued", trailing: "waiting for you", live: false });
     expect(view.a11yLabel).toContain("waiting for you");
+    // Decision 2: the command is in the ask sheet, so the waiting row has no `$`
+    // line even with the switch ON (D4 passes `compact || waiting`).
+    expect(view.subline).toBeNull();
+  });
+
+  test("an asked FIRST call has no group yet: a waiting step, never `Ran` with zero", () => {
+    const { cells } = groupedLayout([user("u"), call("c1", "running")], true, undefined, "call-c1");
+    expect(cells.get("c1")).toMatchObject({ kind: "step", waiting: true });
+    expect([...cells.values()].some((c) => c.kind === "group")).toBe(false);
   });
 
   test("cleared, the run re-forms as ONE open group with the call as current", () => {
@@ -521,10 +533,13 @@ describe("the waiting row: a call asking for permission (D5)", () => {
 });
 
 describe("errors are said in words (owner rule 6)", () => {
-  test("a failed step is never folded: it is its own step, outside the summary", () => {
+  test("a failed step is counted INSIDE the group (mobile-tool-group-header D1)", () => {
     const { cells } = groupedLayout([tool("a"), tool("b", "error"), text("t")], false);
-    expect(cells.get("a")).toMatchObject({ kind: "group", summary: "Ran 1 command" });
-    expect(cells.get("b")).toMatchObject({ kind: "step" });
+    expect(cells.get("a")).toMatchObject({
+      kind: "group",
+      summary: "Ran 2 commands · 1 error",
+    });
+    expect(cells.get("b")).toMatchObject({ kind: "member" });
   });
 });
 
@@ -710,8 +725,23 @@ describe("tool groups: a run of calls is one group row (docs/feat/tool-group.md)
     expect(cells.has("u")).toBe(false);
   });
 
-  // docs/feat/tui-group-step-preview.md: a failed or denied call is never a member.
-  test("a failed and a denied call inside a run draw as their own step; the rest group around them", () => {
+  // mobile-tool-group-header decision 1: failures join the phone's group and
+  // are counted (the TUI keeps them outside; its own adapter is unchanged).
+  test("a failed and a running call are ONE group and the running one is `live`", () => {
+    for (const status of ["error", "denied"] as const) {
+      const { cells } = groupedLayout([tool("a"), tool("b", status), tool("c", "running")], true);
+      const anchor = cells.get("a");
+      if (anchor?.kind !== "group") {
+        throw new Error("expected a group");
+      }
+      expect(anchor.summary).toBe("Ran 3 commands · 1 error");
+      const view = groupCellView(anchor, false);
+      expect(view.header).toEqual({ text: "Ran 3 commands · 1 error", expanded: false });
+      expect(view.live).toEqual(expect.objectContaining({ key: "c" }));
+    }
+  });
+
+  test("failed and denied calls are ONE group with the rest, counted as errors", () => {
     const rows = [
       tool("a"),
       tool("b", "error"),
@@ -724,12 +754,11 @@ describe("tool groups: a run of calls is one group row (docs/feat/tool-group.md)
     expect(cells.get("a")).toMatchObject({
       kind: "group",
       groupKey: "group:a",
-      summary: "Ran 1 command",
+      summary: "Ran 5 commands · 2 errors",
     });
-    expect(cells.get("b")).toMatchObject({ kind: "step" });
-    expect(cells.get("c")).toMatchObject({ kind: "group", groupKey: "group:c" });
-    expect(cells.get("d")).toMatchObject({ kind: "step" });
-    expect(cells.get("e")).toMatchObject({ kind: "group", groupKey: "group:e" });
+    for (const key of ["b", "c", "d", "e"]) {
+      expect(cells.get(key)).toMatchObject({ kind: "member", groupKey: "group:a" });
+    }
   });
 
   // Reproduced on main (docs/feat/mobile-tool-group-live.md, repro A): a lone call
@@ -755,7 +784,7 @@ describe("tool groups: a run of calls is one group row (docs/feat/tool-group.md)
     }
     expect(groupCellView(anchor, false).lead).toBeNull();
     const open = groupCellView(anchor, true);
-    expect(open.header).toMatchObject({ kind: "summary", expanded: true });
+    expect(open.header).toMatchObject({ expanded: true });
     expect(open.lead).toMatchObject({ thread: UP_DOWN(false, true) });
   });
 
@@ -811,7 +840,8 @@ describe("tool groups: a run of calls is one group row (docs/feat/tool-group.md)
     if (anchor?.kind !== "group") {
       throw new Error("expected a group");
     }
-    expect(groupCellView(anchor, false).header).toBeNull();
+    expect(groupCellView(anchor, false).header).toMatchObject({ expanded: false });
+    expect(groupCellView(anchor, false).live).toBeNull();
     expect(tail).toEqual({ thought: "thinking r2", up: false });
   });
 
@@ -822,30 +852,70 @@ describe("tool groups: a run of calls is one group row (docs/feat/tool-group.md)
       throw new Error("expected a group");
     }
     expect(groupCellView(cell, false).header).toEqual({
-      kind: "live",
-      current: expect.objectContaining({ key: "b" }),
+      text: "Ran 2 commands",
+      expanded: false,
     });
+    expect(groupCellView(cell, false).live).toEqual(expect.objectContaining({ key: "b" }));
   });
 
-  test("groupCellView: closed → only the group row; open → header + every step", () => {
+  test("groupCellView: closed → header only; open → header + every step", () => {
     const rows = [tool("a"), tool("b")];
     const first = cellOf(rows, false, "a");
     const second = cellOf(rows, false, "b");
     if (first?.kind !== "group" || second?.kind !== "member") {
       throw new Error("expected a group and a member");
     }
-    expect(groupCellView(first, false)).toMatchObject({
-      header: { kind: "summary", text: "Ran 2 commands", expanded: false },
+    expect(groupCellView(first, false)).toEqual({
+      header: { text: "Ran 2 commands", expanded: false },
+      live: null,
       step: null,
+      lead: null,
     });
-    expect(groupCellView(second, false)).toEqual({ header: null, step: null, lead: null });
-    expect(groupCellView(first, true).header).toMatchObject({ kind: "summary", expanded: true });
+    expect(groupCellView(second, false)).toEqual({
+      header: null,
+      live: null,
+      step: null,
+      lead: null,
+    });
+    expect(groupCellView(first, true).header).toEqual({ text: "Ran 2 commands", expanded: true });
     expect(groupCellView(first, true).step).toBe(first.step);
     expect(groupCellView(second, true)).toEqual({
       header: null,
+      live: null,
       step: second.step,
       lead: null,
     });
+  });
+
+  test("the header is there in every phase; `live` only while a call runs", () => {
+    // mobile-tool-group-header D2: from the first call, the header never hides.
+    const running = cellOf([tool("a", "running")], true, "a");
+    const thinking = cellOf([user("u"), tool("a"), think("r")], true, "a");
+    const closed = cellOf([tool("a")], false, "a");
+    for (const cell of [running, thinking, closed]) {
+      if (cell?.kind !== "group") {
+        throw new Error("expected a group");
+      }
+      expect(groupCellView(cell, false).header).not.toBeNull();
+    }
+    if (running?.kind !== "group" || thinking?.kind !== "group" || closed?.kind !== "group") {
+      throw new Error("expected groups");
+    }
+    // A lone running call: `Ran 1 command` and the step itself under it.
+    expect(groupCellView(running, false).header).toEqual({
+      text: "Ran 1 command",
+      expanded: false,
+    });
+    expect(groupCellView(running, false).live).toEqual(expect.objectContaining({ key: "a" }));
+    // A finished call followed by a running one: `live` is the running one only.
+    const pair = cellOf([tool("a"), tool("b", "running")], true, "a");
+    if (pair?.kind !== "group") {
+      throw new Error("expected a group");
+    }
+    expect(groupCellView(pair, false).live).toEqual(expect.objectContaining({ key: "b" }));
+    // Thinking / closed: nothing from the cell under the header.
+    expect(groupCellView(thinking, false)).toMatchObject({ live: null, step: null });
+    expect(groupCellView(closed, false)).toMatchObject({ live: null, step: null });
   });
 
   test("a running group draws the CURRENT call until tapped open", () => {
@@ -853,7 +923,12 @@ describe("tool groups: a run of calls is one group row (docs/feat/tool-group.md)
     if (first?.kind !== "group") {
       throw new Error("expected a group");
     }
-    expect(groupCellView(first, false).header).toMatchObject({ kind: "live" });
-    expect(groupCellView(first, true).header).toMatchObject({ kind: "summary" });
+    expect(groupCellView(first, false).header).toEqual({
+      text: "Ran 2 commands",
+      expanded: false,
+    });
+    expect(groupCellView(first, false).live).toEqual(expect.objectContaining({ key: "b" }));
+    expect(groupCellView(first, true).header).toEqual({ text: "Ran 2 commands", expanded: true });
+    expect(groupCellView(first, true).live).toBeNull();
   });
 });

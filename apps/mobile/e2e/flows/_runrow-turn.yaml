@@ -17,7 +17,15 @@ appId: so.tentacle.app
 - waitForAnimationToEnd
 - tapOn:
     id: "perm-allow_once"
-# The described shell runs ~20 s (both appearances shot while it runs): the live row (sentence + running node).
+# The described shell runs ~20 s (both appearances shot while it runs): the group
+# header is already there and the live step sits under it (sentence + running node).
+- extendedWaitUntil:
+    visible:
+      id: "group-group:.*"
+    timeout: 20000
+- assertVisible:
+    id: "group-group:.*"
+    text: "Ran 1 command, collapsed"
 - extendedWaitUntil:
     visible:
       id: "tool-mocked-.*-running"
@@ -52,8 +60,16 @@ appId: so.tentacle.app
       id: "turn-idle"
     timeout: 40000
 # The two shell calls are one closed group (docs/feat/tool-group.md): open it.
+# The failed call is folded and counted (mobile-tool-group-header), so it is
+# reachable only after the tap.
 - tapOn:
     id: "group-group:.*"
+- scrollUntilVisible:
+    element:
+      id: "tool-mocked-.*-error"
+    direction: DOWN
+- assertVisible:
+    id: "tool-mocked-.*-error"
 # The tap detail: the command and the output — never the folded thought.
 - tapOn:
     id: "tool-mocked-.*-ok"

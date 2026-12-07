@@ -1,6 +1,6 @@
 # eval/mobile-polar — Live Polar H10 (and any BLE sensor) data from the iPhone to a tentacle
 
-> **Status:** context (Implementation proposed, awaiting the owner's answers to *Owner questions*)
+> **Status:** APPROVED by the owner 2026-12-07 (promoted from `docs/eval/mobile-polar.md`; answers below). Umbrella: one branch per slice, descriptive slugs (`mobile-sensors-spike`, `-protocol`, `-daemon-store`, `-tools`, …).
 > **Branch:** none. An `eval` is committed directly to `main` (AGENTS §10). Approval = `git mv` to `docs/feat/mobile-sensors.md` + one branch per slice, in the slice order below.
 > **Size:** L as an umbrella, split into **nine slices, each S or M** (table in *Design § Slices*). No slice is XL. · **Blast:** load-bearing as a whole: a new protocol surface (`sensor/*`), a new iOS background mode, health data at rest and on the wire. Per-slice blast is in the table. · **Suited:** Opus eval. Execution per slice, by blast. Any `load-bearing` slice gets an Opus plan and a **mandatory fresh-context Review**.
 > **Changelog:** none for the eval. After promotion: `changelog.d/mobile-sensors.added.md`, written by the slice that makes it user-visible (S6).
@@ -370,6 +370,12 @@ None of this can run in CI, and the docs say so.
 9. **Mac BLE in v1?** *Recommendation: no.* Mac parity is "the TUI reads and shows what the phone sends". A Mac `HrsDriver` edge is a later task.
 10. **Build order relative to `feat/voice-conversation`:** *Recommendation: S0 now; S1–S3 after `feat/tool-toggles` merges; S4–S5 after voice-conversation P2b lands* (the shared gate and `UIBackgroundModes` key). The coach use case needs both anyway.
 11. **Threshold wake-up (S8): build it in this umbrella or park it?** *Recommendation: park it until the coach has been used on real runs.* It starts turns, which is load-bearing, and a voice coach that asks "how am I doing" may make it unnecessary.
+
+### Owner answers
+
+- **Q8 (2026-12-07):** the config changed since this eval (feat/model-providers: `providers.<name>{baseURL|provider, …}`). The privacy warning shows **by default only for models served by the `anthropic` and `openai` providers** (the cloud ones); every other provider (local servers, a home `serve`) gets no warning by default. Not decided by `local: true` or by a loopback `baseUrl`. (Overridable per provider in config — the plan sets the exact key.)
+- **Order, revised by the owner 2026-12-07:** S4–S5 NO LONGER wait for voice-conversation P2b — they start as soon as the S0 spike passes. Whichever of S4/S5 and P2b lands second adapts the shared `UIBackgroundModes` line and the foreground gate (`holdWhile(active)` beside `hold(ms)`). S0 stays the gate: if it fails (e.g. location needed to survive the background), S4–S5 are re-planned first.
+- **Q1–Q7, Q9–Q11 (2026-12-07): as recommended** — S0 spike first; data to ONE `serve` chosen in phone Settings; daemon window memory-only (HR/RR 12 h, ACC 30 min raw, last 5 ECG); no location in v1; tool results persist like any tool output; `sensors` group off by default, effective only once a source was seen; HR zones from a phone-set max HR; no Mac BLE in v1; order S0 now, S1–S3 now (tool-toggles merged fb644eb4), S4–S5 after voice-conversation P2b; S8 parked.
 
 ## Execution
 

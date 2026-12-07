@@ -103,6 +103,8 @@ describe("modelCatalogue", () => {
   test("names, ids and windows, sorted; never a URL or a key", async () => {
     const catalogue = modelCatalogue(await load());
     expect(catalogue).toEqual({
+      // S2-OD5: the location WORD, never a host or a URL.
+      local: false,
       start: { model: "main-model", contextWindow: 100_000 },
       entries: [
         { name: "haiku", model: "haiku-id", contextWindow: 20_000 },

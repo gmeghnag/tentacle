@@ -5,7 +5,7 @@
  * controller only acts on them.
  */
 
-export type CommandId = "compact" | "clear" | "rename" | "retry" | "autoAccept";
+export type CommandId = "compact" | "clear" | "model" | "rename" | "retry" | "autoAccept";
 
 export type CommandState =
   | { readonly kind: "ready" }
@@ -57,10 +57,20 @@ export interface CommandsInput {
   /** The handle can compact / clear (an older or fake handle may not: the row is absent, P6). */
   readonly canCompact: boolean;
   readonly canClear: boolean;
+  /**
+   * The handle can list and switch models (docs/feat/model-providers-s2.md D6);
+   * absent → no Model row (P6).
+   */
+  readonly canModel?: boolean;
+  /** The model the header shows (the row's value), when known. */
+  readonly modelLabel?: string;
 }
 
 /** Why a turn-bound command (Compact, Clear, Retry) cannot run now, or null. */
-function turnBound(input: CommandsInput, self: "compact" | "clear" | "retry"): string | null {
+function turnBound(
+  input: CommandsInput,
+  self: "compact" | "clear" | "model" | "retry",
+): string | null {
   if (input.ended) {
     return SESSION_ENDED;
   }
@@ -138,6 +148,18 @@ export function commandRows(input: CommandsInput): readonly CommandRow[] {
       label: "Clear",
       explain: "Start an empty chat; the current one is kept as an archived session",
       state: clearState(input),
+    });
+  }
+  if (input.canModel === true) {
+    const why = turnBound(input, "model");
+    rows.push({
+      id: "model",
+      label: "Model",
+      explain:
+        input.modelLabel !== undefined && input.modelLabel !== ""
+          ? `In use: ${input.modelLabel}`
+          : "Choose the model this session uses",
+      state: why === null ? { kind: "ready" } : { kind: "dimmed", reason: why },
     });
   }
   rows.push(

@@ -32,6 +32,9 @@ describe("createModelSwitch forwards the window members", () => {
     const sw = createModelSwitch(config, fake("main", 32_768, 130_048), {
       forEntry: () => other,
       forId: () => other,
+      forDiscovered: () => {
+        throw new Error("unused");
+      },
     });
     expect(sw.provider.maxOutputTokens).toBe(32_768);
     expect(await sw.provider.serverContextWindow?.()).toBe(130_048);
@@ -52,7 +55,13 @@ describe("createModelSwitch forwards the window members", () => {
       "model" | "contextWindow" | "models" | "baseURL" | "mainEntry"
     >;
     const bare = fake("main", undefined, undefined);
-    const sw = createModelSwitch(config, bare, { forEntry: () => bare, forId: () => bare });
+    const sw = createModelSwitch(config, bare, {
+      forEntry: () => bare,
+      forId: () => bare,
+      forDiscovered: () => {
+        throw new Error("unused");
+      },
+    });
     expect(sw.provider.maxOutputTokens).toBeUndefined();
     expect(await sw.provider.serverContextWindow?.()).toBeUndefined();
   });

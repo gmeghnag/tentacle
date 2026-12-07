@@ -35,6 +35,7 @@ import { SCHEDULE_UNSUPPORTED } from "./commands/schedule.ts";
 import { type OpenPanel, applyPanel } from "./panel.ts";
 import { withAppsConfirm, withAppsData } from "./panels/apps.ts";
 import { withBrowserData } from "./panels/browser.ts";
+import { withLoaded } from "./panels/model.ts";
 import { withPreviewsData } from "./panels/previews.ts";
 import { isScheduleOpen, withSchedulesData, withSchedulesState } from "./panels/schedule.ts";
 import {
@@ -210,7 +211,7 @@ export function usePanels(host: PanelsHost): PanelsLayer {
       void load().then(
         (loaded) => {
           if (panelGenRef.current === gen) {
-            setPanel(() => loaded);
+            setPanel((open) => withLoaded(open, loaded));
           }
         },
         (e) => {

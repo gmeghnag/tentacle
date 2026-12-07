@@ -156,8 +156,8 @@ export interface StepProps {
   /** The run's group is expanded (docs/feat/tool-group.md); the tap on its row. */
   readonly groupOpen?: boolean;
   readonly onToggleGroup?: (groupKey: string) => void;
-  /** Beta `Compact shell rows` (docs/feat/shell-intent-line.md §7): absent → off. */
-  readonly compactShell?: boolean;
+  /** `Show commands` (docs/feat/mobile-tool-group-header.md D5): absent → ON. */
+  readonly showCommands?: boolean;
 }
 
 /** A step with no neighbour on its thread: just the node. */
@@ -806,7 +806,7 @@ function GroupRows(props: RowProps): JSX.Element | null {
   const toggle = (): void => step.onToggleGroup?.(raw.groupKey);
   return (
     <>
-      {view.header === null ? null : view.header.kind === "summary" ? (
+      {view.header === null ? null : (
         <Pressable
           testID={`group-${raw.groupKey}`}
           accessibilityRole="button"
@@ -821,8 +821,9 @@ function GroupRows(props: RowProps): JSX.Element | null {
             {`${view.header.expanded ? "⌄" : "❯"} ${view.header.text}`}
           </Text>
         </Pressable>
-      ) : (
-        <GroupLiveRow current={view.header.current} props={props} onToggle={toggle} />
+      )}
+      {view.live === null ? null : (
+        <GroupLiveRow current={view.live} props={props} onToggle={toggle} />
       )}
       {view.lead === null ? null : (
         <StepShell row={props.row} thread={view.lead.thread}>
@@ -862,7 +863,7 @@ function GroupLiveRow({
   readonly onToggle: () => void;
 }): JSX.Element {
   const { palette, step } = props;
-  const view = stepRowView(current, null, false, false, step?.compactShell === true);
+  const view = stepRowView(current, null, false, false, step?.showCommands === false);
   return (
     <StepShell row={current} thread={LONE}>
       <StepNode
@@ -909,7 +910,7 @@ function ToolRowView({
     cell?.kind === "step" ? cell.thought : null,
     step?.full ?? false,
     cell?.kind === "step" && cell.thoughtFirst,
-    step?.compactShell === true,
+    step?.showCommands === false,
     cell?.kind === "step" && cell.waiting === true,
   );
   const diff = tool.diff === undefined ? null : diffView(tool.diff);
