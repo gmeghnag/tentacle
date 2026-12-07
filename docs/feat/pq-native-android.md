@@ -1123,3 +1123,34 @@ Done per the orchestrator decision "stale reads: a true append":
 
 NOT DONE (needs the second Mac / a quiet machine): 5× `bun run test:android`, `scripts/e2e-gate.sh <sim> --only 01-shell`, `bun run check`.
 Unverified on device: that the native `append: true` is atomic on both OSes (documented API only).
+
+### Round 2
+
+This round reviews `71ab41b4`: the true-append fix.
+
+**Verdict: PASS for this diff.** The finding from the earlier round, that a stale read in the read-modify-write lost lines, is fixed.
+
+- **Fix — HOLDS.**
+  - `app-log-fs.ts` now reads the live file once, at the first append, to learn its size. After that it keeps the size in memory and never reads the file again.
+  - Each later line is written with a true append (`appendLive`). Only a new file or a file just rotated is written whole: the header plus one line.
+  - The `append` option exists in the installed `expo-file-system` (`build/File.types.d.ts:44`).
+  - `createAppLogFile` has a single instance (`App.tsx:408`), so the size in memory has only one writer.
+- **Mutations** (each reverted from a backup copy; `git status` is clean afterwards):
+  - M1, append again through `writeLive(afterAppend(readLive(), line))`: 2 tests fail, "a read that goes stale or empty…" and "…never read again" (15 pass / 2 fail).
+  - M2, the size is no longer advanced after an append: "rotation follows the in-memory size" fails (16 pass / 1 fail).
+  - M3, the header-plus-line write is skipped after a rotation: 7 tests fail.
+- **On the device** (the second Mac, the branch rsynced to the scratch tree, no instrumentation): one `bun run test:android` → **`G0-AND PASS`**, exit 0.
+  - Afterwards the live log starts `tentacle-log v1`, then the first launch's `pq=kem … backend=aws-lc` line. So the earliest lines now survive.
+- **Gate:**
+  - `app-log-fs` + `app-log`: 34 pass / 0 fail.
+  - `bun run lint`: clean (3229 files).
+  - `bun run typecheck`: clean.
+- **LOW, not blocking:**
+  - `rotateToPrevious` (`app-log-fs-expo.ts:58`) still copies `live.text()`. A stale read there could drop the newest lines from the predecessor file. That happens only at the 256 KiB rotation, and never in the live file.
+  - If the one read at launch came back stale and empty while the file has content, the first write replaces the previous run's file. Nothing has been written earlier in that process, so this is unlikely.
+- **Still open before merge (the orchestrator's acceptance, not run in this round):**
+  - 4 more `test:android` runs, for 5 in total.
+  - The iOS `--only 01-shell` gate.
+  - `bun run check` on a quiet machine; watch `noise-channel.test.ts`.
+
+*— claude-opus-5-5, 2026-12-07*
