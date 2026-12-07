@@ -305,6 +305,14 @@ export interface TentacleConfig {
    * too). Empty for an old-shape file, which keeps the old list.
    */
   readonly providers: Readonly<Record<string, LoweredProvider>>;
+  /**
+   * Every provider's key, in memory, for asking each server its models
+   * (docs/feat/model-providers-s2.md D1): the file/`${VAR}` value, and where
+   * `/model` works its `apiKeyCommand` output too. Absent otherwise (a pod, a
+   * relay, `-p`): those never ask a server. Never written anywhere — nothing
+   * serialises the whole config, and a pod gets published model names only.
+   */
+  readonly providerKeys?: Readonly<Record<string, string>>;
   /** The file states models in the old shape (D6: one notice at start). */
   readonly oldShape?: true;
   /**
@@ -969,6 +977,49 @@ async function resolveModelKeys(
   return out;
 }
 
+/**
+ * EVERY provider's key, in memory, for asking each of their servers its models
+ * (docs/feat/model-providers-s2.md D1): the file/`${VAR}` value, else the
+ * `apiKeyCommand` output — alias-less providers included, because discovery
+ * asks every provider whether or not an alias is the main model. One run per
+ * (shared) command, bounded by the same 10 s, and a failure is simply "no key":
+ * the start never stops over a provider nobody may pick.
+ */
+async function resolveProviderKeys(
+  file: FileConfig,
+  run: CommandRunner,
+): Promise<Record<string, string> | undefined> {
+  const keys: Record<string, string> = {};
+  /** command → the providers whose key it is (one run serves them all). */
+  const commands = new Map<string, string[]>();
+  for (const [name, provider] of Object.entries(file.providers ?? {})) {
+    if (provider.apiKey !== undefined) {
+      keys[name] = provider.apiKey;
+      continue;
+    }
+    if (provider.apiKeyCommand !== undefined) {
+      commands.set(provider.apiKeyCommand, [...(commands.get(provider.apiKeyCommand) ?? []), name]);
+    }
+  }
+  await Promise.all(
+    [...commands].map(async ([command, names]) => {
+      let value: string;
+      try {
+        value = (await runBounded(run, command, NO_TERMINAL_KEY_TIMEOUT_MS)).trim();
+      } catch {
+        return;
+      }
+      if (value === "") {
+        return;
+      }
+      for (const name of names) {
+        keys[name] = value;
+      }
+    }),
+  );
+  return Object.keys(keys).length > 0 ? keys : undefined;
+}
+
 export async function loadConfig(options: LoadConfigOptions = {}): Promise<TentacleConfig> {
   const base = options.env ?? process.env;
   const home = base.HOME ?? homedir();
@@ -1189,6 +1240,16 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Tenta
     options.podDaemon === true ? undefined : runCommand,
     policy,
   );
+  // Every provider's key, for the picker's discovery (S2-D1): only where
+  // `/model` works, so a `run`/`-p`/pod costs nothing. The commands already
+  // memoised above are reused, never re-run.
+  const providerKeys =
+    options.otherProviderKeys === true &&
+    newShape &&
+    options.podDaemon !== true &&
+    options.modelKeysNoTerminal === undefined
+      ? await resolveProviderKeys(picked.file, runCommand)
+      : undefined;
 
   const cwd = resolvePath(expandTilde(resolved.cwd, home));
   const contributed = mergePackageContributions(
@@ -1218,6 +1279,7 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Tenta
       ? { mainProviderAnswer: asked.answer }
       : {}),
     providers: resolved.providers,
+    ...(providerKeys !== undefined ? { providerKeys } : {}),
     ...(usesOldModelShape(parsedFile) ? { oldShape: true as const } : {}),
     ...(ignoredConfigKeys.length > 0 ? { ignoredConfigKeys } : {}),
     cwd,

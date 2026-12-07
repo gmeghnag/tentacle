@@ -37,10 +37,10 @@ const base: CommandsInput = {
   canClear: true,
 };
 
-function states(input: Partial<CommandsInput>): Record<CommandId, CommandState> {
+function states(input: Partial<CommandsInput>): Partial<Record<CommandId, CommandState>> {
   return Object.fromEntries(
     commandRows({ ...base, ...input }).map((row) => [row.id, row.state]),
-  ) as Record<CommandId, CommandState>;
+  ) as Partial<Record<CommandId, CommandState>>;
 }
 
 const dim = (reason: string): CommandState => ({ kind: "dimmed", reason });
@@ -180,5 +180,35 @@ describe("clearConfirm", () => {
   test("a turn start or a link drop disarms it", () => {
     expect(clearConfirm(true, "turn_started")).toEqual({ armed: false, run: false });
     expect(clearConfirm(true, "link_down")).toEqual({ armed: false, run: false });
+  });
+});
+
+describe("the Model row (docs/feat/model-providers-s2.md D6)", () => {
+  const withModel: Partial<CommandsInput> = { canModel: true, modelLabel: "qwen3:8b" };
+
+  test("absent without `models` on the handle (P6)", () => {
+    expect(commandRows(base).some((row) => row.id === "model")).toBe(false);
+  });
+
+  test("present after Clear, the model in use as its value, ready when idle", () => {
+    const rows = commandRows({ ...base, ...withModel });
+    expect(rows.map((row) => row.id)).toEqual([
+      "compact",
+      "clear",
+      "model",
+      "rename",
+      "retry",
+      "autoAccept",
+    ]);
+    const model = rows.find((row) => row.id === "model");
+    expect(model?.explain).toBe("In use: qwen3:8b");
+    expect(model?.state).toEqual(ready);
+  });
+
+  test("dimmed mid-turn, offline and once ended — the turn-bound words", () => {
+    expect(states({ ...withModel, turnRunning: true }).model).toEqual(dim(WAITS_FOR_TURN));
+    expect(states({ ...withModel, link: "down" }).model).toEqual(dim(NOT_CONNECTED));
+    expect(states({ ...withModel, ended: true }).model).toEqual(dim(SESSION_ENDED));
+    expect(states({ ...withModel, compacting: true }).model).toEqual(dim(COMPACTING));
   });
 });

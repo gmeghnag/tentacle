@@ -7,9 +7,11 @@
  */
 import type { AgentType, SubagentModel } from "@tentacle/agent";
 import {
+  DEFAULT_CONTEXT_WINDOW,
   type PublishedModels,
   type TentacleConfig,
   addressLabel,
+  isLocalURL,
   pickSubagentModel,
 } from "@tentacle/config";
 import type { ModelProvider } from "@tentacle/core";
@@ -17,6 +19,7 @@ import type { ModelSwitch } from "@tentacle/daemon";
 import {
   type CreateModelProviderOptions,
   type ListModelsOptions,
+  type ModelFact,
   type ModelList,
   createModelProvider,
   listModels,
@@ -32,6 +35,16 @@ export interface ModelProviders {
   forEntry(name: string): ModelProvider;
   /** An `agents/*.md` model id that is no `models` name: the MAIN endpoint and key. */
   forId(modelId: string): ModelProvider;
+  /**
+   * An id a provider's server listed (docs/feat/model-providers-s2.md D3): THAT
+   * provider's endpoint, its OWN key and its provider-level limits; the server's
+   * facts win. Throws when the provider needs a key it lacks (never called keyless).
+   */
+  forDiscovered(
+    provider: string,
+    id: string,
+    fact?: ModelFact,
+  ): { readonly provider: ModelProvider; readonly contextWindow: number };
 }
 
 /**
@@ -85,14 +98,54 @@ export function createModelProviders(
     | "images"
     | "configDir"
     | "models"
-  >,
+  > &
+    Partial<Pick<TentacleConfig, "providers" | "providerKeys">>,
   create: ProviderFactory = createModelProvider,
 ): ModelProviders {
   const onRetry = (info: Parameters<typeof logModelRetry>[1]) =>
     logModelRetry(config.configDir, info);
   const entries = new Map<string, ModelProvider>();
   const ids = new Map<string, ModelProvider>();
+  const discovered = new Map<string, ModelProvider>();
   return {
+    forDiscovered(name, id, fact) {
+      const lowered =
+        config.providers !== undefined && Object.hasOwn(config.providers, name)
+          ? config.providers[name]
+          : undefined;
+      if (lowered === undefined) {
+        throw new Error(`no provider ${JSON.stringify(name)}`);
+      }
+      const keys = config.providerKeys ?? {};
+      const key = Object.hasOwn(keys, name) ? keys[name] : undefined;
+      // Its OWN key only. Keyed and keyless, or a cloud server with no key: never called.
+      if (!key && (lowered.apiKeySource !== "none" || !isLocalURL(lowered.baseURL))) {
+        throw new Error(
+          lowered.apiKeyVariable !== undefined
+            ? `${name} needs ${lowered.apiKeyVariable}`
+            : `${name} has no key`,
+        );
+      }
+      const limits = lowered.limits ?? {};
+      const images = fact?.images ?? limits.images;
+      const contextWindow = fact?.contextWindow ?? limits.contextWindow ?? DEFAULT_CONTEXT_WINDOW;
+      const cacheKey = JSON.stringify([name, id]);
+      let made = discovered.get(cacheKey);
+      if (made === undefined) {
+        made = create({
+          provider: lowered.provider,
+          baseURL: lowered.baseURL,
+          model: id,
+          ...(key ? { apiKey: key } : {}),
+          ...(limits.maxTokens !== undefined ? { maxTokens: limits.maxTokens } : {}),
+          ...(limits.maxImageBytes !== undefined ? { maxImageBytes: limits.maxImageBytes } : {}),
+          ...(images !== undefined ? { images } : {}),
+          onRetry,
+        });
+        discovered.set(cacheKey, made);
+      }
+      return { provider: made, contextWindow };
+    },
     forEntry(name) {
       const cached = entries.get(name);
       if (cached) {
@@ -159,9 +212,13 @@ export function createModelSwitch(
   config: Pick<TentacleConfig, "model" | "contextWindow" | "models" | "mainEntry" | "baseURL">,
   base: ModelProvider,
   providers: ModelProviders,
+  /** What the daemon's discovery last heard about a listed id (S2-D3). */
+  facts?: (provider: string, id: string) => ModelFact | undefined,
 ): LiveModelSwitch {
   interface Target {
     readonly name: string | null;
+    /** A discovered pick: its provider and id (`name` is then the id). */
+    readonly pair?: { readonly provider: string; readonly id: string };
     readonly provider: ModelProvider;
     readonly model: string | undefined;
     readonly contextWindow: number;
@@ -196,9 +253,24 @@ export function createModelSwitch(
     contextWindow: () => target.contextWindow,
     modelId: () => target.model,
     current: () => target.name,
+    currentTarget: () => target.pair,
     select(name) {
       if (name === null) {
         target = start;
+      } else if (typeof name !== "string") {
+        // Throws before `target` moves (no provider, or no key for it).
+        const made = providers.forDiscovered(
+          name.provider,
+          name.id,
+          facts?.(name.provider, name.id),
+        );
+        target = {
+          name: name.id,
+          pair: { provider: name.provider, id: name.id },
+          provider: made.provider,
+          model: name.id,
+          contextWindow: made.contextWindow,
+        };
       } else {
         // Both can throw: before `target` moves.
         const provider = providers.forEntry(name);

@@ -10,6 +10,7 @@
  * or a *decision* another pure module still applies (`applyPanel`), never the
  * state that decided them.
  */
+import type { ModelPick } from "@tentacle/client";
 import type { Notice, PermissionResponse } from "@tentacle/core";
 import type { ArtifactMeta, PreviewRow } from "@tentacle/protocol";
 import type { ApprovalScroll } from "../approval-scroll.ts";
@@ -18,6 +19,7 @@ import type { ArtifactIntent } from "../artifact-open.ts";
 import type { DockState } from "../background-focus.ts";
 import type { ChordState } from "../chord.ts";
 import type { QuitConfirmFacts } from "../commands.ts";
+import type { ModelPickerState } from "../model-picker.ts";
 import type { ReplyMode } from "../permission-reply.ts";
 import type { SchedulesState } from "../schedule-view.ts";
 import type { SessionsState } from "../sessions-panel.ts";
@@ -120,6 +122,10 @@ export type KeyEffect =
     }
   /** Switch to another session (the panel already closed). */
   | { readonly kind: "switchTo"; readonly id: string; readonly reopen: boolean }
+  /** Write the `/model` picker's own state (its cursor and filter). */
+  | { readonly kind: "setModelPanel"; readonly state: ModelPickerState }
+  /** `/model`'s Enter: switch this session's model; the panel closes when it lands. */
+  | { readonly kind: "setModel"; readonly pick: ModelPick }
   /** Delete a session, then refresh the panel if it is still the same one. */
   | {
       readonly kind: "sessionsDelete";

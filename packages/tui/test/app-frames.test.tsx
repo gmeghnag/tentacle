@@ -245,7 +245,7 @@ describe("S0 frame set", () => {
         /sessions  list this daemon's sessions and switch (/sessions <id>: switch to it)
         /close     no longer exists — /quit ends the session and leaves
         /exit      no longer exists — /quit ends the session and leaves
-        /model     show or switch the model (/model <name>, /model default)
+        /model     pick or switch the model (/model, /model <name|id>, /model default)
       … m ─
       ❯ /
       …

@@ -182,6 +182,9 @@ describe("where the port is", () => {
       createProvider: () => new Scripted([[click]]),
       browser: set,
       browserPort: port,
+      // This build stands for a host whose extension IS set up
+      // (docs/fix/browser-tools-need-extension.md): the tools are offered.
+      browserOffer: () => ({ offered: true }),
     });
     const c = client();
     const { hosted } = host.open({ create: true }, c.attachment);

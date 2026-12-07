@@ -1,0 +1,22 @@
+{
+  "models": [
+    {
+      "name": "qwen3:8b",
+      "model": "qwen3:8b",
+      "modified_at": "2026-11-29T09:14:02.114Z",
+      "size": 5221060928,
+      "digest": "500a1f067a9f782620a3c4b9f7f1a1b9a5e1c0d1a2b3c4d5e6f708192a3b4c5d",
+      "details": {
+        "parent_model": "",
+        "format": "gguf",
+        "family": "qwen3",
+        "families": ["qwen3"],
+        "parameter_size": "8.2B",
+        "quantization_level": "Q4_K_M"
+      },
+      "expires_at": "2026-12-07T12:41:09.001Z",
+      "size_vram": 5221060928,
+      "context_length": 40960
+    }
+  ]
+}

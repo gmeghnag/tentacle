@@ -100,6 +100,12 @@ export interface LoweredProvider {
   readonly apiKeyCommand?: string;
   /** This provider's sensors-notice override (unset: on only for `anthropic`/`openai`). */
   readonly sensorsWarning?: boolean;
+  /**
+   * The limits this provider sets for every model it defines, `input` folded
+   * into `images` (docs/feat/model-providers-s2.md D3): a discovered pick of
+   * one of its servers starts from these.
+   */
+  readonly limits?: ModelLimits;
 }
 
 /** What `lowerProviders` gives `resolveConfig` and the two readers beside it. */
@@ -525,6 +531,7 @@ export function lowerProviders(
       ...(key !== undefined ? { apiKeyVariable: key.variable } : {}),
       ...(provider.apiKeyCommand !== undefined ? { apiKeyCommand: provider.apiKeyCommand } : {}),
       ...(provider.sensorsWarning !== undefined ? { sensorsWarning: provider.sensorsWarning } : {}),
+      limits: limitsOf(provider),
     };
     for (const [alias, model] of Object.entries(provider.models ?? {})) {
       const own = setLimits(model);

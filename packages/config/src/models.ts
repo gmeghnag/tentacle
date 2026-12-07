@@ -14,6 +14,7 @@
  */
 import { DEFAULT_ANTHROPIC_BASE_URL, DEFAULT_BASE_URL, DEFAULT_PROVIDER } from "./defaults.ts";
 import { CONNECTION_KEYS, applyProfile } from "./profile.ts";
+import { type LoweredProvider, isLocalURL } from "./providers.ts";
 import type { FileConfig, ModelEntryConfig } from "./schema.ts";
 
 /** The main model's effective values, as `resolveConfig` resolved them. */
@@ -199,10 +200,38 @@ export interface ModelCatalogue {
     readonly model: string;
     readonly contextWindow: number;
     readonly entry?: string;
+    /**
+     * The provider the main model NAMED (`namedProvider`, S3-A), when there is
+     * one: the picker's `startTarget` (docs/feat/model-providers-s2.md review
+     * round 1), so only that provider's row is the start.
+     */
+    readonly provider?: string;
   };
   readonly entries: readonly {
     readonly name: string;
     readonly model: string;
+    readonly contextWindow: number;
+  }[];
+  /** The run's own endpoint is on this machine (`isLocalURL`): the old-shape group's word. */
+  readonly local?: boolean;
+  /**
+   * Per provider of a new-shape file: the aliases it defines, in file order
+   * (docs/feat/model-providers-s2.md D3). Absent for an old-shape file, where
+   * the picker shows one `models` group.
+   */
+  readonly providers?: readonly CatalogueProvider[];
+}
+
+/** One provider's aliases, as the picker's group shows them. */
+export interface CatalogueProvider {
+  readonly provider: string;
+  /** Its server is on this machine or a private network (never a host/URL). */
+  readonly local: boolean;
+  readonly aliases: readonly {
+    readonly alias: string;
+    readonly id: string;
+    readonly description?: string;
+    readonly images?: boolean;
     readonly contextWindow: number;
   }[];
 }
@@ -219,7 +248,11 @@ interface MainModelFields {
   readonly images?: boolean;
   readonly titleModel?: string;
   readonly mainEntry?: string;
+  /** The provider the main model NAMED (`"model": "home"`): the start row's group. */
+  readonly namedProvider?: string;
   readonly models: Readonly<Record<string, ResolvedModel>>;
+  /** A new-shape file's providers, for the picker's groups (absent for the old shape). */
+  readonly providers?: Readonly<Record<string, LoweredProvider>>;
 }
 
 /**
@@ -264,12 +297,47 @@ export function modelCatalogue(config: MainModelFields): ModelCatalogue {
       model: config.model !== "" ? config.model : addressLabel(config.baseURL),
       contextWindow: config.contextWindow,
       ...(config.mainEntry !== undefined ? { entry: config.mainEntry } : {}),
+      ...(config.namedProvider !== undefined ? { provider: config.namedProvider } : {}),
     },
     // `?? {}`: a partial config (a test fixture) has no `models`.
     entries: Object.entries(config.models ?? {})
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
       .map(([name, entry]) => ({ name, model: entry.model, contextWindow: entry.contextWindow })),
+    local: isLocalURL(config.baseURL),
+    // An old-shape file lowers to NO providers (`{}`, not absent): one `models` group.
+    ...(config.providers === undefined || Object.keys(config.providers).length === 0
+      ? {}
+      : { providers: catalogueProviders(config.providers, config.models ?? {}) }),
   };
+}
+
+/**
+ * Each provider's aliases, in file order, for the picker's groups
+ * (docs/feat/model-providers-s2.md D3): the alias, its id, and what the config
+ * itself knows about it. The server's own facts win later, on the daemon.
+ */
+function catalogueProviders(
+  providers: Readonly<Record<string, LoweredProvider>>,
+  models: Readonly<Record<string, ResolvedModel>>,
+): CatalogueProvider[] {
+  return Object.entries(providers).map(([provider, lowered]) => ({
+    provider,
+    local: isLocalURL(lowered.baseURL),
+    aliases: lowered.models.flatMap((alias) => {
+      const entry = models[alias];
+      return entry === undefined
+        ? []
+        : [
+            {
+              alias,
+              id: entry.model,
+              contextWindow: entry.contextWindow,
+              ...(entry.description !== undefined ? { description: entry.description } : {}),
+              ...(entry.images !== undefined ? { images: entry.images } : {}),
+            },
+          ];
+    }),
+  }));
 }
 
 /** The part of a config view the reference check reads. */

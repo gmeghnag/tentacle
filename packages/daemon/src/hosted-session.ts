@@ -217,6 +217,7 @@ import type {
   DesktopLiveStopResult,
   DesktopThumbnailParams,
   DesktopThumbnailResult,
+  ToolGroupUnavailable,
 } from "@tentacle/protocol";
 import { DomainErrorCode, RpcError } from "@tentacle/transport";
 import { type AppRecord, parseAppRecords } from "./apps-records.ts";
@@ -235,6 +236,7 @@ import {
   toSessionTools,
   toUpdateParams,
   toWireCapabilities,
+  unavailableGroupsFor,
   wireLine,
 } from "./mapping.ts";
 import { QUESTION_OPTIONS, outcomeToResponse, toAskUpdate } from "./permission-map.ts";
@@ -293,6 +295,13 @@ import { SessionWatchers } from "./watchers.ts";
  * frames a second for the list, while a start and an end publish at once.
  */
 export const SUBAGENTS_COALESCE_MS = 250;
+
+/** The switch group the browser tools belong to (`TOOL_GROUPS.browser`). */
+const BROWSER_TOOL_GROUP = "browser";
+
+/** Did this agent register a tool of `group`? The registry is the truth, not a flag. */
+const agentHasGroup = (agent: Agent, group: string): boolean =>
+  agent.builtinTools().some((entry) => entry.group === group);
 
 const nodeSha256: Sha256 = (text) => createHash("sha256").update(text).digest("hex");
 
@@ -1052,6 +1061,18 @@ export class HostedSession implements TitleGateMember {
   /** The user's Chrome (`attachBrowser`, B5b): absent on a host without it (a pod). */
   private browserPort: BrowserHostPort | undefined = undefined;
   /**
+   * Its current agent registered a `browser` group tool. The ONE source of the
+   * browser's availability (docs/fix/browser-tools-need-extension.md D3): the
+   * port alone says the HOST has Chrome, not that this session was built with
+   * the tools. Set at construction (reload included) and at every `swapAgent`.
+   */
+  private browserRegistered = false;
+  /**
+   * The switch groups this HOST cannot offer, with why — set by the host that
+   * has such a gap (the worker, `serve`); absent on a pod. Read live.
+   */
+  unavailableGroups: (() => readonly ToolGroupUnavailable[]) | undefined = undefined;
+  /**
    * The client that CREATED this session declared `hop` (D8/D9): it can put a
    * `move_session` proposal to its owner, so this session's agent may be offered
    * the tool — and a settings sync must keep that (`updateSettings` reads it).
@@ -1448,6 +1469,10 @@ export class HostedSession implements TitleGateMember {
       }
     }
     this.session = session;
+    // `browserRegistered` waits for a port (`attachBrowser`): at construction the
+    // host may have no browser at all (a pod, a plain daemon), and a session
+    // that can never reach the browser must not have to build its agent's tool
+    // registry just to answer a question nothing reads.
     this.permissions = permissions;
     this.jobs = jobs;
     // Seeded from the reloaded history: an id the model has already seen (a
@@ -3909,7 +3934,15 @@ export class HostedSession implements TitleGateMember {
    */
   tools(): SessionToolsResult {
     this.assertKnown();
-    return toSessionTools(this.session.currentAgent().builtinTools());
+    const entries = this.session.currentAgent().builtinTools();
+    return toSessionTools(
+      entries,
+      unavailableGroupsFor(
+        entries,
+        this.unavailableGroups?.() ?? [],
+        this.browserPort !== undefined,
+      ),
+    );
   }
 
   async skills(): Promise<SessionSkillsResult> {
@@ -4348,6 +4381,10 @@ export class HostedSession implements TitleGateMember {
   ): void {
     // A fresh agent starts with everything on: the session's switches carry over.
     next.setCapabilities(this.caps);
+    const wasRegistered = this.browserRegistered;
+    // No port, no browser: the answer is false without touching the registry.
+    this.browserRegistered =
+      this.browserPort !== undefined && agentHasGroup(next, BROWSER_TOOL_GROUP);
     const previous = this.session.replaceAgent(next);
     // The system head was replaced IN PLACE behind the cut (same length): the
     // one change no cut follows — derived here, or the log would miss it.
@@ -4359,6 +4396,15 @@ export class HostedSession implements TitleGateMember {
     this.settingsReport = state.settingsReport;
     this.persist();
     this.emit({ type: "session_settings", settings: state.settingsReport, id: state.id });
+    // `browser` set up (or removed) since this session was built: a rebuild that
+    // flipped the group tells every client, so no one keeps a switch that is no
+    // longer there (docs/fix/browser-tools-need-extension.md, failure modes).
+    if (this.browserPort !== undefined && wasRegistered !== this.browserRegistered) {
+      this.emit({
+        type: "capabilities",
+        capabilities: toWireCapabilities(this.caps, this.browserAvailable),
+      });
+    }
     // The main model may just have changed, and a running child's `model` label
     // is decided AGAINST it (`subagentRows`, Review round 3 M2): the list is
     // republished now, not at the child's next progress event.
@@ -4415,7 +4461,16 @@ export class HostedSession implements TitleGateMember {
 
   /** The session's switches now: the `OpenResult.capabilities` snapshot (F5). */
   capabilities(): SessionCapabilitiesWire {
-    return toWireCapabilities(this.caps, this.browserPort !== undefined);
+    return toWireCapabilities(this.caps, this.browserAvailable);
+  }
+
+  /**
+   * The browser is usable HERE iff the host has its port AND this session's
+   * agent registered the group (D3). A port with no tools would claim «browser
+   * on» for a session that cannot call it.
+   */
+  private get browserAvailable(): boolean {
+    return this.browserPort !== undefined && this.browserRegistered;
   }
 
   /**
@@ -4425,6 +4480,9 @@ export class HostedSession implements TitleGateMember {
    */
   attachBrowser(port: BrowserHostPort): void {
     this.browserPort = port;
+    // The port is the one moment the host knows this session can reach the
+    // browser, so the registry is read HERE (D3) rather than at construction.
+    this.browserRegistered = agentHasGroup(this.session.currentAgent(), BROWSER_TOOL_GROUP);
     if (this.title.source !== "auto") {
       port.retitle(this.id, this.title.text);
     }
@@ -4490,7 +4548,7 @@ export class HostedSession implements TitleGateMember {
   setCapability(op: CapabilityOp, by?: string): SetCapabilityResult {
     this.assertKnown();
     // The browser switches (B5b) exist only where the user's Chrome does.
-    if (op.kind === "browser" && this.browserPort === undefined) {
+    if (op.kind === "browser" && !this.browserAvailable) {
       throw new RpcError(JsonRpcErrorCode.InvalidParams, "this session has no browser");
     }
     let next: SessionCapabilities;
@@ -4524,7 +4582,7 @@ export class HostedSession implements TitleGateMember {
       // change, and the reload says what it has (F6).
       this.log.capabilities(next);
       this.persist();
-      const browser = this.browserPort !== undefined;
+      const browser = this.browserAvailable;
       this.emit({
         type: "capabilities",
         capabilities: toWireCapabilities(next, browser),
@@ -4539,7 +4597,7 @@ export class HostedSession implements TitleGateMember {
         }
       }
     }
-    return { capabilities: toWireCapabilities(this.caps, this.browserPort !== undefined) };
+    return { capabilities: toWireCapabilities(this.caps, this.browserAvailable) };
   }
 
   /**

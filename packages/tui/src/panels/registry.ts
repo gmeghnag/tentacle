@@ -28,6 +28,7 @@ import { appsKind } from "./apps.ts";
 import { artifactsKind } from "./artifacts.ts";
 import { browserKind } from "./browser.ts";
 import { mcpKind } from "./mcp.ts";
+import { modelKind } from "./model.ts";
 import { previewsKind } from "./previews.ts";
 import { scheduleKind } from "./schedule.ts";
 import { sessionsKind } from "./sessions.ts";
@@ -109,6 +110,7 @@ export const PANEL_KINDS: readonly PanelKind<OpenPanel>[] = [
   previewsKind,
   workflowKind,
   browserKind,
+  modelKind,
 ];
 
 /**

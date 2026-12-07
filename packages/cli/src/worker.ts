@@ -36,14 +36,21 @@ import { logDaemonError } from "./daemon-log.ts";
 import "./pdf-worker-url.ts";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
-import type { BrowserToolset } from "@tentacle/tools";
+import type { BrowserToolset, DesktopOffer } from "@tentacle/tools";
 import { browserToolsetOf, createBrowserLink } from "./browser-link.ts";
-import { createBrowserHostPort, defaultBrowserLinkProbes } from "./browser-status.ts";
+import {
+  type BrowserOffer,
+  browserOffer,
+  createBrowserHostPort,
+  defaultBrowserLinkProbes,
+} from "./browser-status.ts";
 import { createDesktopLink, desktopToolsetOf } from "./desktop-link.ts";
 import { daemonDocumentPolicy, daemonImagePolicy } from "./image-policy.ts";
 import { storeSeedFrom } from "./laptop-artifacts.ts";
 import { createMcpHub } from "./mcp-hub.ts";
+import { modelDiscoveryFor } from "./model-discovery.ts";
 import type { ProviderFactory } from "./model-provider.ts";
+import { unavailableGroupsOf } from "./unavailable-groups.ts";
 import {
   type A2ACardCache,
   type A2ACards,
@@ -177,6 +184,14 @@ export function workerSessionHost(
     readonly artifactSeed?: SessionHostOptions["artifactSeed"];
     /** The worker's browser toolset (docs/feat/browser-inspect.md B4): the laptop's own Chrome. */
     readonly browser?: BrowserToolset;
+    /**
+     * Is the browser set up on this host? Probed at EVERY agent build, so
+     * `tentacle browser setup` / `remove` takes effect at the next new session
+     * (docs/fix/browser-tools-need-extension.md D1). A test injects its answer.
+     */
+    readonly browserOffer?: () => BrowserOffer;
+    /** The desktop link's start-time verdict, for the `unavailable` reason (never `deps.desktop`'s toolset: its reason can name a path). */
+    readonly desktopOffer?: DesktopOffer;
     /** The worker's read-only desktop toolset (desktop-control D1), when the probe said `ok`. */
     readonly desktop?: DesktopToolsetOption;
     /** Its host port (B5b: switches, `browser/status`, group titles), passed beside `browser`. */
@@ -189,6 +204,9 @@ export function workerSessionHost(
   },
 ): SessionHost {
   const skillScan = deps.skillScan ?? createSkillScan(config);
+  const offerNow =
+    deps.browserOffer ??
+    (() => browserOffer({ configDir: config.configDir, home: homedir(), env: process.env }));
   // This worker runs the laptop's own model in this process, so it holds an
   // image's bytes (docs/feat/attachments-prompt.md D4). `undefined` = off.
   const images = daemonImagePolicy(config);
@@ -216,6 +234,8 @@ export function workerSessionHost(
     newSessionSkills: () => skillScan.newSession(),
     // `/model` (docs/feat/model-switch.md): this host runs its own config's model.
     models: () => modelCatalogue(config),
+    // The picker's groups (docs/feat/model-providers-s2.md D3): this host asks its own servers.
+    modelDiscovery: modelDiscoveryFor(config),
     ...(deps.mcpStatus ? { mcpStatus: deps.mcpStatus } : {}),
     // A fresh session's context count lacks the MCP tools until they connect:
     // shown as an estimate (`~`) till then (docs/feat/tui-target-badge.md).
@@ -238,11 +258,17 @@ export function workerSessionHost(
     onTitleError: (error) => {
       logDaemonError(config.configDir, error);
     },
+    // Live, not a start-time verdict (owner decision 1): a few file reads, and
+    // a setup run while this daemon runs shows at the next new session.
+    unavailableGroups: () => unavailableGroupsOf(offerNow(), deps.desktopOffer),
     createAgent: (_cwd, ctx) => {
       const wired = workerAgentFactory(config, ctx, {
         skillScan,
         ...(deps.createProvider ? { createProvider: deps.createProvider } : {}),
-        ...(deps.browser ? { browser: deps.browser } : {}),
+        // The browser group is offered only where its native host is set up
+        // (docs/fix/browser-tools-need-extension.md): otherwise no token is spent
+        // on ten definitions the model can only fail with.
+        ...(deps.browser !== undefined && offerNow().offered ? { browser: deps.browser } : {}),
         ...(deps.desktop ? { desktop: deps.desktop } : {}),
         ...(deps.a2aCards ? { a2aCards: deps.a2aCards.cards() } : {}),
       });
@@ -467,6 +493,9 @@ async function startWorker(
     onBuilt: (wired) => hub.onBuilt(wired.tools),
     browser,
     browserPort,
+    // Why a group is missing (docs/fix/browser-tools-need-extension.md): the
+    // start-time desktop verdict, in fixed words.
+    desktopOffer,
     // Only when the helper answered `ok`: otherwise the group does not exist at
     // all (the reason surfaces in D2's `tentacle desktop status`).
     ...(desktopOffer.offered

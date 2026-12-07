@@ -4242,6 +4242,32 @@
       "enum": ["title"],
       "type": "string"
     },
+    "ModelSelection": {
+      "anyOf": [
+        {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "id": {
+              "maxLength": 256,
+              "minLength": 1,
+              "type": "string"
+            },
+            "provider": {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": ["id", "provider"],
+          "type": "object"
+        }
+      ]
+    },
     "ModelStreamChunkedParams": {
       "additionalProperties": true,
       "properties": {
@@ -4326,6 +4352,9 @@
       "properties": {
         "sessionId": {
           "$ref": "#/$defs/SessionId"
+        },
+        "wait": {
+          "type": "boolean"
         }
       },
       "type": "object"
@@ -4335,6 +4364,19 @@
       "properties": {
         "active": {
           "type": ["string", "null"]
+        },
+        "activeTarget": {
+          "additionalProperties": true,
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "provider": {
+              "type": "string"
+            }
+          },
+          "required": ["id", "provider"],
+          "type": "object"
         },
         "entries": {
           "items": {
@@ -4356,6 +4398,59 @@
           },
           "type": "array"
         },
+        "groups": {
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "hint": {
+                "maxLength": 200,
+                "type": "string"
+              },
+              "keyVariable": {
+                "type": "string"
+              },
+              "local": {
+                "type": "boolean"
+              },
+              "models": {
+                "items": {
+                  "additionalProperties": true,
+                  "properties": {
+                    "alias": {
+                      "type": "string"
+                    },
+                    "contextWindow": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "description": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "images": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": ["id"],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "provider": {
+                "type": "string"
+              },
+              "state": {
+                "enum": ["ok", "asking", "no-key", "unreachable"],
+                "type": "string"
+              }
+            },
+            "required": ["local", "models", "provider", "state"],
+            "type": "object"
+          },
+          "type": "array"
+        },
         "start": {
           "additionalProperties": true,
           "properties": {
@@ -4371,6 +4466,19 @@
             }
           },
           "required": ["contextWindow", "model"],
+          "type": "object"
+        },
+        "startTarget": {
+          "additionalProperties": true,
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "provider": {
+              "type": "string"
+            }
+          },
+          "required": ["id", "provider"],
           "type": "object"
         }
       },
@@ -7210,6 +7318,13 @@
           },
           "maxItems": 128,
           "type": "array"
+        },
+        "unavailable": {
+          "items": {
+            "$ref": "#/$defs/ToolGroupUnavailable"
+          },
+          "maxItems": 8,
+          "type": "array"
         }
       },
       "required": ["tools"],
@@ -7506,9 +7621,7 @@
         "name": {
           "anyOf": [
             {
-              "maxLength": 64,
-              "minLength": 1,
-              "type": "string"
+              "$ref": "#/$defs/ModelSelection"
             },
             {
               "type": "null"
@@ -7527,6 +7640,19 @@
       "properties": {
         "active": {
           "type": ["string", "null"]
+        },
+        "activeTarget": {
+          "additionalProperties": true,
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "provider": {
+              "type": "string"
+            }
+          },
+          "required": ["id", "provider"],
+          "type": "object"
         },
         "contextWindow": {
           "minimum": 0,
@@ -8002,6 +8128,25 @@
       "required": ["status", "toolCallId", "type"],
       "type": "object",
       "x-event-class": "display"
+    },
+    "ToolGroupUnavailable": {
+      "additionalProperties": true,
+      "properties": {
+        "group": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$",
+          "type": "string"
+        },
+        "reason": {
+          "maxLength": 160,
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$",
+          "type": "string"
+        }
+      },
+      "required": ["group", "reason"],
+      "type": "object"
     },
     "ToolListEntry": {
       "additionalProperties": true,

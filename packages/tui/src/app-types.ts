@@ -17,7 +17,9 @@ import type {
   JobRow,
   ModelsResult,
   PreviewRow,
+  SetModelParams,
   SetModelResult,
+  ToolGroupUnavailable,
   WorkflowApproveResult,
   WorkflowCatalogueResult,
   WorkflowDeleteResult,
@@ -236,10 +238,14 @@ export interface SessionController {
   skills?(): Promise<SessionSkillsView>;
   /**
    * The session's registered built-in tools (`session/tools`,
-   * docs/feat/tool-toggles.md D6): group, `~tokens`, switch, `locked`. Absent
-   * (a bare test session) → `/tools` says the list isn't available.
+   * docs/feat/tool-toggles.md D6): group, `~tokens`, switch, `locked`, plus the
+   * groups this host cannot offer at all and why (`unavailable`, display only).
+   * Absent (a bare test session) → `/tools` says the list isn't available.
    */
-  tools?(): Promise<{ readonly tools: readonly ToolEntryView[] }>;
+  tools?(): Promise<{
+    readonly tools: readonly ToolEntryView[];
+    readonly unavailable?: readonly ToolGroupUnavailable[];
+  }>;
   /**
    * The session's MCP/skill switches as the daemon last reported them
    * (docs/feat/session-capabilities.md S4): undefined until an open says it
@@ -301,9 +307,12 @@ export interface SessionController {
    * and its selection. Rejects where switching is refused (a container
    * session, an older daemon). Optional, with `setModel`.
    */
-  models?(): Promise<ModelsResult>;
-  /** Switch the session's main model (null: the start model), between turns. */
-  setModel?(name: string | null): Promise<SetModelResult>;
+  models?(options?: { readonly wait?: boolean }): Promise<ModelsResult>;
+  /**
+   * Switch the session's main model (null: the start model; `{provider, id}`: a
+   * model the daemon itself listed, docs/feat/model-providers-s2.md), between turns.
+   */
+  setModel?(name: SetModelParams["name"]): Promise<SetModelResult>;
   /**
    * Subscribe to MY queued rows coming back from the daemon (a turn left them
    * undrained, docs/feat/queued-broadcast.md): each row once, with my own

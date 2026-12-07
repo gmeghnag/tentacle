@@ -92,6 +92,23 @@ function acting(name: string, runs: string[], broker: PermissionBroker, hard = f
   };
 }
 
+/**
+ * A no-op member of the `browser` group (`groupOfTool` reads the NAME): the rig
+ * stands for a build made while the browser WAS offered, which is what makes
+ * `capabilities.browser` exist (docs/fix/browser-tools-need-extension.md D3).
+ */
+function browserPlaceholder(): Tool {
+  return {
+    name: "browser_click",
+    description: "click",
+    inputSchema: z.object({}).passthrough(),
+    permission: "none",
+    async execute() {
+      return { content: "ok" };
+    },
+  };
+}
+
 const PORT: BrowserHostPort = {
   status: async () => ({ available: true, tabs: [] }),
   retitle: () => {},
@@ -119,6 +136,7 @@ function rig(
     createAgent: () => {
       const permissions = new PermissionBroker();
       const registry = new ToolRegistry();
+      if (opts.browser !== false) registry.register(browserPlaceholder());
       registry.register(acting("act", runs, permissions));
       registry.register(acting("pay", runs, permissions, true));
       const agent = new Agent({
@@ -277,6 +295,7 @@ describe("who answers a browser ask", () => {
       createAgent: () => {
         const permissions = new PermissionBroker();
         const registry = new ToolRegistry();
+        registry.register(browserPlaceholder());
         registry.register({
           name: "act",
           description: "act",

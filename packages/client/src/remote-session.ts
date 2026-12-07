@@ -97,6 +97,7 @@ import {
   type BackgroundExitNotice,
   DocumentsUnavailableError,
   ImagesUnavailableError,
+  type ModelPick,
   type PreviewLinkOutcome,
   type ReadBack,
   type RemoteClient,
@@ -1601,18 +1602,18 @@ export class RemoteSession implements SessionStreamListener {
    * a pod session rejects locally and sends nothing (AGENTS §7). Before the
    * first message there is no id: the catalogue alone, nothing opened.
    */
-  async models(): Promise<ModelsResult> {
+  async models(options: { readonly wait?: boolean } = {}): Promise<ModelsResult> {
     if (!this.daemonWakes) {
       throw new Error(MODEL_SWITCH_UNTRUSTED);
     }
-    return this.client.models(this.id ?? undefined);
+    return this.client.models(this.id ?? undefined, options);
   }
 
   /**
    * `/model <name>` (null: the start model), under the same trust rule. Before
    * the first message it OPENS the session first (`ensureOpen`, the ONE path).
    */
-  async setModel(name: string | null): Promise<SetModelResult> {
+  async setModel(name: ModelPick): Promise<SetModelResult> {
     if (!this.daemonWakes) {
       throw new Error(MODEL_SWITCH_UNTRUSTED);
     }

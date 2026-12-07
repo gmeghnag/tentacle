@@ -2,9 +2,11 @@ import type {
   AppRow,
   ArtifactMeta,
   BrowserStatusResult,
+  ModelsResult,
   PreviewRow,
   WorkflowRow,
 } from "@tentacle/protocol";
+import type { ToolGroupUnavailable } from "@tentacle/protocol";
 import type { AppsConfirm } from "../apps-view.ts";
 import type { ArtifactsData } from "../artifacts-panel.ts";
 /**
@@ -18,6 +20,7 @@ import type { ArtifactsData } from "../artifacts-panel.ts";
  * `panel.ts` re-exports every name below, so no importer changed.
  */
 import type { McpServerView } from "../mcp-panel.ts";
+import { MODEL_PICKER_START, type ModelPickerState, modelPickerOpenAt } from "../model-picker.ts";
 import { SCHEDULES_START, type ScheduleDockRow, type SchedulesState } from "../schedule-view.ts";
 import type { SessionsState, SessionsView } from "../sessions-panel.ts";
 import { SESSIONS_START } from "../sessions-panel.ts";
@@ -38,6 +41,8 @@ export type TreePanel =
   | {
       readonly kind: "tools";
       readonly data: readonly ToolEntryView[] | null;
+      /** Groups the host cannot offer, with why (docs/fix/browser-tools-need-extension.md). */
+      readonly unavailable?: readonly ToolGroupUnavailable[];
       readonly tree: TreeState;
     };
 
@@ -127,7 +132,8 @@ export type OpenPanel =
   | AppsPanel
   | PreviewsPanel
   | WorkflowPanel
-  | BrowserPanel;
+  | BrowserPanel
+  | ModelPanel;
 
 /** `/apps` (docs/feat/session-apps-publish.md D10): the session's published pages, a flat list. */
 export interface AppsPanel {
@@ -190,9 +196,13 @@ export const skillsPanel = (data: SkillsListView | null = null): TreePanel => ({
 });
 
 /** The `/tools` panel (docs/feat/tool-toggles.md D7), loading or showing `data`. */
-export const toolsPanel = (data: readonly ToolEntryView[] | null = null): TreePanel => ({
+export const toolsPanel = (
+  data: readonly ToolEntryView[] | null = null,
+  unavailable?: readonly ToolGroupUnavailable[],
+): TreePanel => ({
   kind: "tools",
   data,
+  ...(unavailable === undefined || unavailable.length === 0 ? {} : { unavailable }),
   tree: TREE_START,
 });
 
@@ -223,4 +233,21 @@ export const artifactsPanel = (
   data: view === null ? null : { ...view },
   tree: TREE_START,
   now,
+});
+
+/**
+ * `/model` (docs/feat/model-providers-s2.md D5): the daemon's groups as one
+ * list, a cursor over the model rows and a type-to-filter.
+ */
+export interface ModelPanel {
+  readonly kind: "model";
+  /** The last `session/models` answer; null while the first one is out. */
+  readonly data: ModelsResult | null;
+  readonly state: ModelPickerState;
+}
+
+export const modelPanel = (data: ModelsResult | null = null): ModelPanel => ({
+  kind: "model",
+  data,
+  state: data === null ? MODEL_PICKER_START : modelPickerOpenAt(data),
 });

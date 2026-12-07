@@ -420,6 +420,17 @@ Every HIGH/MEDIUM of Review round 1, each red before green and mutation-checked.
 
 **Mobile e2e: not run.** The phone diff is one capitalised notice line, and no flow produces a `privacy_notice` before S5 (no phone sends `sensor/push`).
 
+### Sync with main 2026-12-07
+
+*— claude-sonnet-5-5, 2026-12-07*
+
+`git merge main` (`cf681aab`: model-providers-s2, browser-tools-need-extension). Two conflicts:
+
+1. `packages/config/src/providers.ts` (two hunks, `LoweredProvider` and `lowerProviders`): both sides added a field at the same place. Kept both: `sensorsWarning` (this task) and `limits` (model-providers-s2).
+2. `packages/protocol/schema/protocol.json` (generated): took main's, then `bun run protocol:bump` regenerated it. No `protocol.d/` notes; `PROTOCOL_VERSION` stays 36. It differs from main only by this branch's 19 added lines.
+
+**Gate** (`bun run check`): typecheck and lint clean; 25639 pass, 24 skip, 0 fail (1768 files). Neither side's diff against the merge changes a skip declaration. Mobile e2e: not run.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-07* (fresh context, but the SAME model as the planner: shared blind spots possible)

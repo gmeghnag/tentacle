@@ -46,6 +46,11 @@ export interface CommandsSheetProps {
    * title's own path (Owner decision 5), not a second rename surface.
    */
   readonly onRename: () => void;
+  /**
+   * Model (docs/feat/model-providers-s2.md D6): the screen closes this sheet and
+   * opens the Model sheet, Rename's own `afterDismiss` path.
+   */
+  readonly onModel: () => void;
   /** Retry last prompt: through the composer's own send path (C2). */
   readonly onRetry: () => void;
   readonly onAutoAccept: (on: boolean) => void;
@@ -146,6 +151,8 @@ function tapFor(id: CommandRow["id"], props: CommandsSheetProps): (() => void) |
       return props.onCompact;
     case "clear":
       return props.onArmClear;
+    case "model":
+      return props.onModel;
     case "rename":
       return props.onRename;
     case "retry":

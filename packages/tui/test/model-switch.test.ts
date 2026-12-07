@@ -5,7 +5,6 @@ import { info } from "@tentacle/core";
 import { DomainErrorCode, JsonRpcErrorCode } from "../../protocol/src/jsonrpc.ts";
 import {
   MODEL_USAGE,
-  modelListLines,
   modelSwitchFailedNotice,
   parseModelArg,
   switchedNotice,
@@ -13,15 +12,6 @@ import {
 } from "../src/model-switch.ts";
 import { words } from "./support/notice-plain.ts";
 import { plain } from "./support/notice-plain.ts";
-
-const RESULT = {
-  start: { model: "main-id", contextWindow: 111_000 },
-  entries: [
-    { name: "haiku", model: "haiku-id", contextWindow: 22_000 },
-    { name: "qwen", model: "qwen-id", contextWindow: 32_000 },
-  ],
-  active: "haiku",
-};
 
 const coded = (code: number, message: string) => Object.assign(new Error(message), { code });
 
@@ -36,39 +26,8 @@ describe("parseModelArg", () => {
 
   test("two words are the usage", () => {
     expect(parseModelArg("/model haiku now")).toEqual({ usage: MODEL_USAGE });
-    expect(plain(MODEL_USAGE)).toContain("/model <name>");
+    expect(plain(MODEL_USAGE)).toContain("/model <name|id>");
     expect(plain(MODEL_USAGE)).toContain("/model default");
-  });
-});
-
-describe("modelListLines", () => {
-  const rows = (result: typeof RESULT | (Omit<typeof RESULT, "active"> & { active: null })) =>
-    modelListLines(result).filter((line) => line.startsWith("- "));
-
-  test("the start model then each entry; the active one is marked in TEXT", () => {
-    expect(rows(RESULT)).toEqual([
-      "- `default` — main-id (111k)",
-      "- `haiku` — haiku-id (22k) ← active",
-      "- `qwen` — qwen-id (32k)",
-    ]);
-  });
-
-  test("no selection marks default", () => {
-    expect(rows({ ...RESULT, active: null })[0]).toBe("- `default` — main-id (111k) ← active");
-  });
-
-  test("an entry named default is not selectable, so it is not a row", () => {
-    const lines = rows({
-      ...RESULT,
-      entries: [{ name: "default", model: "other", contextWindow: 1000 }],
-    });
-    expect(lines).toEqual(["- `default` — main-id (111k)"]);
-  });
-
-  test("no entries says how to add one", () => {
-    const text = modelListLines({ ...RESULT, entries: [], active: null as never }).join("\n");
-    expect(text).toContain("`models.<name>`");
-    expect(text).toContain("config.jsonc");
   });
 });
 
