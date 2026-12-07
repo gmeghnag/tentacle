@@ -374,6 +374,7 @@ None of this can run in CI, and the docs say so.
 ### Owner answers
 
 - **Q8 (2026-12-07):** the config changed since this eval (feat/model-providers: `providers.<name>{baseURL|provider, …}`). The privacy warning shows **by default only for models served by the `anthropic` and `openai` providers** (the cloud ones); every other provider (local servers, a home `serve`) gets no warning by default. Not decided by `local: true` or by a loopback `baseUrl`. (Overridable per provider in config — the plan sets the exact key.)
+- **Order, revised by the owner 2026-12-07:** S4–S5 NO LONGER wait for voice-conversation P2b — they start as soon as the S0 spike passes. Whichever of S4/S5 and P2b lands second adapts the shared `UIBackgroundModes` line and the foreground gate (`holdWhile(active)` beside `hold(ms)`). S0 stays the gate: if it fails (e.g. location needed to survive the background), S4–S5 are re-planned first.
 - **Q1–Q7, Q9–Q11 (2026-12-07): as recommended** — S0 spike first; data to ONE `serve` chosen in phone Settings; daemon window memory-only (HR/RR 12 h, ACC 30 min raw, last 5 ECG); no location in v1; tool results persist like any tool output; `sensors` group off by default, effective only once a source was seen; HR zones from a phone-set max HR; no Mac BLE in v1; order S0 now, S1–S3 now (tool-toggles merged fb644eb4), S4–S5 after voice-conversation P2b; S8 parked.
 
 ## Execution
