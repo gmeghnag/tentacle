@@ -20,6 +20,7 @@ import type { ArtifactsData } from "../artifacts-panel.ts";
  */
 import type { McpServerView } from "../mcp-panel.ts";
 import { MODEL_PICKER_START, type ModelPickerState, modelPickerOpenAt } from "../model-picker.ts";
+import type { PickerTab, ProfileTabState } from "../profile-picker.ts";
 import { SCHEDULES_START, type ScheduleDockRow, type SchedulesState } from "../schedule-view.ts";
 import type { SessionsState, SessionsView } from "../sessions-panel.ts";
 import { SESSIONS_START } from "../sessions-panel.ts";
@@ -237,10 +238,20 @@ export interface ModelPanel {
   /** The last `session/models` answer; null while the first one is out. */
   readonly data: ModelsResult | null;
   readonly state: ModelPickerState;
+  /** The «Model | Profile» tab shown (docs/feat/model-providers-s4.md D6). */
+  readonly tab: PickerTab;
+  /** The Profile tab's own state; absent = this session has no Profile tab. */
+  readonly profiles?: ProfileTabState;
 }
 
-export const modelPanel = (data: ModelsResult | null = null): ModelPanel => ({
+export const modelPanel = (
+  data: ModelsResult | null = null,
+  tab: PickerTab = "model",
+  profiles?: ProfileTabState,
+): ModelPanel => ({
   kind: "model",
   data,
   state: data === null ? MODEL_PICKER_START : modelPickerOpenAt(data),
+  tab,
+  ...(profiles !== undefined ? { profiles } : {}),
 });

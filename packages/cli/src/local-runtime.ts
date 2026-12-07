@@ -396,6 +396,9 @@ export interface PersistingController extends SessionController {
   models: RemoteSession["models"];
   /** `RemoteSession.setModel`: switch the session's model; nothing to save (not persisted, D3). */
   setModel: RemoteSession["setModel"];
+  /** `RemoteSession.profiles` / `setProfile`: `/profile` (docs/feat/model-providers-s4.md D4); not persisted. */
+  profiles: RemoteSession["profiles"];
+  setProfile: RemoteSession["setProfile"];
   /** `RemoteSession.browserStatus`: `/browser` and the status bar's sign (browser-inspect B6a). */
   browserStatus: RemoteSession["browserStatus"];
   /** `RemoteSession.opened`: open daemon-side (no switches yet ⇒ "not started", not "unsupported"). */
@@ -1182,6 +1185,8 @@ export function persistingController(
     setCapability: (kind, name, enabled) => inner.setCapability(kind, name, enabled),
     models: () => inner.models(),
     setModel: (name) => inner.setModel(name),
+    profiles: (options) => inner.profiles(options),
+    setProfile: (name) => inner.setProfile(name),
     browserStatus: () => inner.browserStatus(),
     opened: () => inner.opened(),
     // A `/clear` close-and-replace keeps the switches (owner Q5, S3b).

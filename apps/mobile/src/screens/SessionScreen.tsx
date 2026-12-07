@@ -1461,6 +1461,15 @@ export function SessionScreen({
       }
     });
   };
+  // The Profile segment's tap (docs/feat/model-providers-s4.md D7): the same
+  // landing rule as a model's — the sheet goes once the switch landed.
+  const chooseProfile = (key: string) => {
+    void controller.chooseProfile(key).then(() => {
+      if (store.get("sheets").modelSheet === null) {
+        setCommandsOpen(false);
+      }
+    });
+  };
   // The picker's Done/Escape: close it and the sheet it was drawn in.
   const closeModelSheet = () => {
     controller.closeModels();
@@ -1975,6 +1984,7 @@ export function SessionScreen({
     renameFromCommands,
     modelFromCommands,
     chooseModel,
+    chooseProfile,
     closeModelSheet,
     closeCommands,
     closeInfo: closeInfoSheetOnly,

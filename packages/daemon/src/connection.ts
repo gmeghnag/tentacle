@@ -78,6 +78,7 @@ import {
   type PreviewLinkParams,
   type PreviewLinkResult,
   type PreviewStopParams,
+  type ProfilesParams,
   type PromptParams,
   type PromptResult,
   type ReclaimParams,
@@ -105,6 +106,7 @@ import {
   type SetAutoAcceptParams,
   type SetCapabilityParams,
   type SetModelParams,
+  type SetProfileParams,
   type SnapshotParams,
   type SnapshotResult,
   type SubagentMessageParams,
@@ -532,6 +534,19 @@ export class Connection {
       case Method.SetModel: {
         const { sessionId, name } = params as SetModelParams;
         return this.host.setModel(this.lookup(sessionId), name);
+      }
+      // `/profile` (docs/feat/model-providers-s4.md D3). No lock either: `profiles`
+      // may await discovery, `set_profile` awaits only `prepare` (a sync rebuild).
+      case Method.Profiles: {
+        const { sessionId, wait } = params as ProfilesParams;
+        return this.host.profiles(
+          sessionId === undefined ? undefined : this.lookup(sessionId),
+          wait === true,
+        );
+      }
+      case Method.SetProfile: {
+        const { sessionId, name } = params as SetProfileParams;
+        return this.host.setProfile(this.lookup(sessionId), name);
       }
       // Synchronous, holds no lock (AGENTS §7): it never awaits a turn, and the
       // fan-out is synchronous, so two sets keep one total order (P2).

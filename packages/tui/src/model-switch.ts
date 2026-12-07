@@ -14,8 +14,8 @@ export const MODEL_USAGE = info(
 );
 
 /** Mirrors of `DomainErrorCode` (pinned by the test): the TUI imports only protocol TYPES. */
-const TURN_IN_PROGRESS = -32004;
-const COMPACT_IN_PROGRESS = -32009;
+export const TURN_IN_PROGRESS = -32004;
+export const COMPACT_IN_PROGRESS = -32009;
 
 /** `default` selects the start model (D5): never an entry's name. */
 const DEFAULT_NAME = "default";

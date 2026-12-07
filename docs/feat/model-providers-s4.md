@@ -409,7 +409,99 @@ Red first for every new behaviour (§9); each names its mutation.
 
 ## Execution
 
-*— (executor), (date)*
+*— deepseek (slices 1–5, partial, stopped by the watchdog) + claude-opus-5-5 (review of that tree, fixes, slices 6–8), 2026-12-07*
+
+**Load-bearing check.** Re-checked after the fact, not before: DeepSeek started
+the edits and a watchdog stopped it, so the "before" state is the base commit
+`5ec1c2de`. On the finished tree, `SessionHost.setProfile` awaits only
+`prepare` + `list`, then runs `assertIdle → buildAgent → reuse check → swap →
+switches → map` with no `await` in between (`daemon/src/session-host.ts`,
+`setProfile`). The test `a turn started while prepare awaits is refused at the
+sync step` holds this. The repro's three `false` lines come from the Context
+(base commit). I did not run them again on `main`.
+
+**As built (dependency order).**
+1. Protocol: `session/profiles`, `session/set_profile` (strip schemas, bounded)
+   (`protocol/src/session.ts`, `methods.ts`). `protocol.json` is regenerated
+   (`bun run schema:export`). The `json-schema.test.ts` fixtures and null-sites
+   are extended. New `protocol/test/profiles.test.ts` covers shapes, bounds and
+   strip. Additive: no `protocol.d/` note.
+2. Config: `profile-session.ts` (the S4-OD3 tables use `satisfies`;
+   `sessionOverlay`, `restartKeys`, `profileLabel`, `profileRows`), plus
+   `load.ts` `profileSource` / `startCopy`.
+3. Daemon: `setProfile`/`profiles`, and the rebuild extracted into `buildAgent`/`discardIfForeign`/`retireBuilt` (shared with `updateSettings`, which now passes the session's profile); `swapAgent` optional `settingsReport` + `caps: "fromBuild"`.
+4. Client: `profiles`/`setProfile` on `RemoteClient` (MethodNotFound → "update it") and `RemoteSession` (the `daemonWakes` gate, `ensureOpen`).
+5. CLI: `profile-switch.ts`, wired into the worker and `serve`. The factories
+   now honour `ctx.reuse`: broker, jobs, agentJobs, grants, workflows and shells.
+6. TUI: `profile-picker.ts` (pure), `PanelView.tabs` + `ListPanel`, `panels/model.ts` two tabs, effects `setPickerTab`/`setProfile`, `commands/profile.ts`, `/model` opens with the Profile tab where the session has one, `local-runtime.ts` adapter.
+7. Phone: `apps/mobile/src/profile-picker.ts` (pure). The Model sheet's state
+   and view carry `tab`/`profiles`, and `ModelSheet.tsx` draws ToolsSheet's
+   segmented control. The controller has `modelTab`/`chooseProfile`, and the
+   e2e flow `55` is extended.
+8. `docs/guide/configuration.md` § «Switching profile in a session»; `changelog.d/model-providers-s4.added.md`.
+
+**Fixes to the partial tree (found in review, before the slices on top):**
+- Shells: the worker/`serve` rebuild made a NEW `WorkloadShells`. With
+  `workloadShell.tool` on, `serve` refused every switch as foreign. In the
+  worker, the session's open shells were orphaned, because
+  `workerSessionBuild` never gave the host its shells.
+  - Fix: `workloadShell.reuse` (wiring), passed from `ctx.reuse` (worker,
+    serve), and `workerSessionBuild` now returns `workloadShells`.
+  - Regression test: `with workload_shell on, the switch keeps the session's
+    shells`.
+- `profile-switch.ts`: discovery was never passed, so a provider-name row stayed
+  `asking` forever. The `asking`/`unreachable` mapping was inverted, and the
+  wire bounds were not applied (64 rows / 32 keys). All three are fixed.
+- `swapAgent`: the caps entry was logged in a second write. It is now one write.
+- `setProfile`: a `select` throw after the build leaked the built agent. It now retires it.
+- Tests:
+  - `load-start-copy` "file edited after start" was vacuous: it edited the
+    base `model`, which the profile overrides. It now edits the profile.
+  - `cli/profile-switch` asserted an exact request count, which the title
+    request races. It now asserts that the start model is never asked.
+
+**Drift from Implementation.**
+- No `client/index.ts` change: the types come from `@tentacle/protocol`.
+- No `session-controller.ts` change: the phone's handle is `RemoteSession`
+  structurally.
+- Phone e2e: the harness config is old-shape (S2-OD4), so flow 55 checks the
+  Profile segment and its migrate line, not a tap → switch. That is covered by
+  the controller tests. A new-shape fixture is debt.
+- TUI: `/profile <name>` on an old-shape config, and `/profile` with no
+  argument, push the migrate notice. Opened from `/model`, the Profile tab shows
+  the migrate line instead.
+- Phone: `profileErrorText` gives profile wording, instead of reusing `modelErrorText`.
+
+**Mutations (each red, then reverted):**
+
+| Mutation | Red test |
+| --- | --- |
+| overlay takes `hooks` | `sessionOverlay … keeps process fields by REFERENCE` |
+| `updateSettings` drops `profile` | `a new session starts on the start profile; update_settings keeps a chosen one` |
+| pod gate removed (`remote-session.ts`) | `rejects locally and sends nothing` |
+| real runner in a prepared load | `no key command runs during prepare` + `a key command that failed at start is refused` |
+| prepared load reads the file | `a file edited after start never reaches the prepared profile` (after the fix above; it was green before) |
+| wiring ignores `workloadShell.reuse` | the shells test |
+| Profile-tab letters pass through | `on Profile: letters consumed …` |
+
+**Evidence.** These narrow runs all passed:
+- config, daemon, client, cli, the protocol package, and the TUI's picker,
+  app, model and registry tests: `906 pass, 0 fail`;
+- the swap/caps/log neighbours: `60 pass, 0 fail`.
+
+`biome check` on every changed path is clean.
+
+**Not verified here:**
+- `apps/mobile` tests: this worktree has no `apps/mobile/node_modules`
+  (`marked` and the workspace links are missing).
+- The mobile typecheck and the e2e flow 55: no simulator run. Verify with
+  `scripts/e2e-gate.sh <sim> --only 55-model-picker`.
+- The whole-repo typecheck is left to the gate.
+
+**Found, not fixed (outside the plan):** `local-runtime.ts`
+`models: () => inner.models()` drops `{ wait }`. So in the TUI, the waited
+second answer of `/model` is the cached one. This is an S2 bug; the new
+`profiles` adapter passes its options through.
 
 ## Review
 

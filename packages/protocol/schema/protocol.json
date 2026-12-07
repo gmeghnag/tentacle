@@ -5051,6 +5051,96 @@
       "type": "object",
       "x-event-class": "display"
     },
+    "ProfilesParams": {
+      "additionalProperties": true,
+      "properties": {
+        "sessionId": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "wait": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "ProfilesResult": {
+      "additionalProperties": true,
+      "properties": {
+        "active": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "migrate": {
+          "const": true,
+          "type": "boolean"
+        },
+        "profiles": {
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "label": {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              "model": {
+                "maxLength": 256,
+                "type": "string"
+              },
+              "modelState": {
+                "enum": ["asking", "unreachable"],
+                "type": "string"
+              },
+              "name": {
+                "anyOf": [
+                  {
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "restart": {
+                "items": {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 32,
+                "type": "array"
+              }
+            },
+            "required": ["label", "name", "restart"],
+            "type": "object"
+          },
+          "maxItems": 64,
+          "type": "array"
+        },
+        "start": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["active", "profiles", "start"],
+      "type": "object"
+    },
     "ProgressParams": {
       "additionalProperties": true,
       "properties": {
@@ -7637,6 +7727,62 @@
         }
       },
       "required": ["active", "contextWindow", "model"],
+      "type": "object"
+    },
+    "SetProfileParams": {
+      "additionalProperties": true,
+      "properties": {
+        "name": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sessionId": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": ["name", "sessionId"],
+      "type": "object"
+    },
+    "SetProfileResult": {
+      "additionalProperties": true,
+      "properties": {
+        "active": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "contextWindow": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "model": {
+          "type": "string"
+        },
+        "restart": {
+          "items": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 32,
+          "type": "array"
+        }
+      },
+      "required": ["active", "contextWindow", "model", "restart"],
       "type": "object"
     },
     "SkillListEntry": {
@@ -10315,6 +10461,14 @@
         "$ref": "#/$defs/PreviewStopResult"
       }
     },
+    "session/profiles": {
+      "params": {
+        "$ref": "#/$defs/ProfilesParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ProfilesResult"
+      }
+    },
     "session/prompt": {
       "params": {
         "$ref": "#/$defs/PromptParams"
@@ -10401,6 +10555,14 @@
       },
       "result": {
         "$ref": "#/$defs/SetModelResult"
+      }
+    },
+    "session/set_profile": {
+      "params": {
+        "$ref": "#/$defs/SetProfileParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SetProfileResult"
       }
     },
     "session/skills": {

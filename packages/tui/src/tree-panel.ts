@@ -74,6 +74,11 @@ export interface PanelView {
   readonly hint: string;
   /** Index (into `treeRows`) of `rows[0]`. */
   readonly start: number;
+  /**
+   * A tab control drawn in the title rule before `title` (the «Model | Profile»
+   * picker, docs/feat/model-providers-s4.md D6): the active label is reversed.
+   */
+  readonly tabs?: { readonly labels: readonly string[]; readonly active: number };
 }
 
 /** Indent of a child row, after the cursor marker (lines up under the head's text). */

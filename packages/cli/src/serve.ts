@@ -90,6 +90,7 @@ import { type McpHub, capStderr, createMcpHub } from "./mcp-hub.ts";
 import { modelDiscoveryFor } from "./model-discovery.ts";
 import type { ProviderFactory } from "./model-provider.ts";
 import { enginePreviewResolver } from "./preview-resolver.ts";
+import { createProfileSwitch } from "./profile-switch.ts";
 import { readRelaySecret } from "./relay-secret.ts";
 import { type ServeA2AOptions, buildA2A } from "./serve-a2a.ts";
 import { serveHooksTrustPrecheck } from "./serve-hooks-trust.ts";
@@ -300,6 +301,8 @@ export function createServeAgent(
      * D4/amend. 1): read beside `desktopAuto`, so a switch-off voids the grants.
      */
     readonly desktopAutoEpoch?: () => number;
+    /** A live session's own broker/jobs/approvals: a rebuild must reuse them (AGENTS §7). */
+    readonly reuse?: AgentReuse;
   },
   /** The daemon-wide MCP set: its tools join every registry this builds (S2). */
   mcpHub?: Pick<McpHub, "onBuilt">,
@@ -329,7 +332,10 @@ export function createServeAgent(
       // `workload_shell` (docs/feat/workload-shell.md D3): a `serve` daemon runs
       // on the user's own host, so it holds the credentials the tool dials with.
       // `tunnelledAgent` (the pod daemon) never passes this.
-      workloadShell: { backend: new LaptopWorkloadShellBackend() },
+      workloadShell: {
+        backend: new LaptopWorkloadShellBackend(),
+        ...(ctx.reuse?.workloadShells ? { reuse: ctx.reuse.workloadShells } : {}),
+      },
       // Scheduled wakes (docs/feat/cron-tool.md D1): `serve` keeps the table (in its
       // sidecar) and fires it with nobody attached. `tunnelledAgent` never passes this.
       ...(ctx.schedules ? { schedules: ctx.schedules } : {}),
@@ -355,6 +361,11 @@ export function createServeAgent(
       // per action from the session. A pod daemon reports none → never lent.
       ...(ctx.desktopAuto ? { desktopAuto: ctx.desktopAuto } : {}),
       ...(ctx.desktopAutoEpoch ? { desktopAutoEpoch: ctx.desktopAutoEpoch } : {}),
+      ...(ctx.reuse ? { permissions: ctx.reuse.permissions } : {}),
+      ...(ctx.reuse?.jobs ? { jobs: ctx.reuse.jobs } : {}),
+      ...(ctx.reuse?.agentJobs ? { agentJobs: ctx.reuse.agentJobs } : {}),
+      ...(ctx.reuse?.grants ? { grants: ctx.reuse.grants } : {}),
+      ...(ctx.reuse?.workflows ? { workflowDriver: ctx.reuse.workflows } : {}),
     },
   );
   // The MCP tools join THIS registry too — now, or at settle through the hub's
@@ -965,6 +976,10 @@ async function reloadedHost(
   // daemon, built before the reload (a restored session's apps come back offline
   // and are told so at once). Its log lines are audit lines (ids and codes only).
   const apps = appsServiceOf(config, (line) => options.onAudit?.(line));
+  // `/profile` (docs/feat/model-providers-s4.md D5): the start config by
+  // reference; a prepared profile overlay for a switched session. A pod host
+  // (`podSessionHost`) never passes one, so it refuses locally.
+  const profiles = createProfileSwitch(config, { discovery: modelDiscoveryFor(config) });
   const sessionHost = new SessionHost({
     defaultCwd: config.cwd,
     ...(apps ? { apps } : {}),
@@ -998,7 +1013,7 @@ async function reloadedHost(
     // Each session gets its own agent, confined to the daemon's cwd.
     createAgent: (cwd, ctx) => {
       const wired = createServeAgent(
-        config,
+        profiles.configFor(ctx.profile),
         options,
         skillScan,
         { ...ctx, cwd },
@@ -1014,7 +1029,9 @@ async function reloadedHost(
     newSessionSkills: () => skillScan.newSession(),
     // `/model` from a `connect` TUI (docs/feat/model-switch.md): this daemon
     // runs its own config's model. `podSessionHost` passes none.
-    models: () => modelCatalogue(config),
+    models: (profile) => modelCatalogue(profiles.configFor(profile)),
+    // `/profile` (docs/feat/model-providers-s4.md): the config's profiles.
+    profiles,
     // The picker's groups (docs/feat/model-providers-s2.md D3): this daemon asks its own servers.
     modelDiscovery: modelDiscoveryFor(config),
     // `/mcp` (`mcp/status`): the connection set is daemon-wide, so this is the

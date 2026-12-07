@@ -596,6 +596,9 @@ export function workerSessionBuild(wired: WiredAgent) {
     agentJobs: wired.agentJobs,
     grants: wired.grants,
     ...(wired.workflows ? { workflows: wired.workflows } : {}),
+    // The session's container shells, so a rebuild (`/profile`) hands THEM to the
+    // next agent instead of orphaning them, and the host disposes them (S4 D3).
+    ...(wired.workloadShells ? { workloadShells: wired.workloadShells } : {}),
     // `/model` (docs/feat/model-switch.md): without it the host refuses the switch.
     ...(wired.modelSwitch ? { modelSwitch: wired.modelSwitch } : {}),
     // The main thread's config (the laptop's): absent with `autoTitle` off.
@@ -675,6 +678,11 @@ export interface BuildAgentOptions {
    * over a `modelOverride` (a tunnelled pod session never runs one).
    */
   readonly workflows?: true;
+  /**
+   * Reuse a LIVE session's workflow driver instead of building one: a rebuild
+   * keeps its registrations and its run table (docs/feat/session-settings-apply.md).
+   */
+  readonly workflowDriver?: WorkflowDriver;
   /**
    * Offer the harness sub-agent types (docs/feat/subagent-harness-runners.md
    * D5): the worker and `serve` only, NEVER over a `modelOverride` (a pod never
@@ -818,7 +826,15 @@ export interface BuildAgentOptions {
    */
   readonly desktopAutoEpoch?: (() => number) | undefined;
   readonly workloadShell?:
-    | { readonly backend: import("@tentacle/tools").WorkloadShellBackend }
+    | {
+        readonly backend: import("@tentacle/tools").WorkloadShellBackend;
+        /**
+         * A LIVE session's shells (its `AgentReuse.workloadShells`): a rebuild
+         * (a settings sync, a `/profile` switch) keeps them, so the session's
+         * open shells survive and the swap's reuse check holds (S4 D3).
+         */
+        readonly reuse?: { dispose(): Promise<void> } | undefined;
+      }
     | undefined;
   /**
    * Offer the read-only `browser_*` tools (docs/feat/browser-inspect.md B4): the
@@ -1160,7 +1176,7 @@ export function buildAgent(config: TentacleConfig, options: BuildAgentOptions = 
   // (docs/feat/parallel-agents.md, Design 3). The ONE broker is still the only
   // requester: the lane only orders calls to it.
   const grants = options.grants ?? new SessionGrants();
-  let workflows: WorkflowDriver | undefined;
+  let workflows: WorkflowDriver | undefined = options.workflowDriver;
   // The session's container shells, for a run step's `where: {docker: …}`
   // (docs/feat/agent-workflows.md Slice 5): the SAME registry `workload_shell`
   // uses, so a step and a model call share one shell per container, one idle
@@ -1168,7 +1184,9 @@ export function buildAgent(config: TentacleConfig, options: BuildAgentOptions = 
   // registered as a tool further down, where every other tool is.
   const containers =
     options.workloadShell !== undefined && config.workloadShell.tool
-      ? new WorkloadShells(options.workloadShell.backend)
+      ? options.workloadShell.reuse instanceof WorkloadShells
+        ? options.workloadShell.reuse
+        : new WorkloadShells(options.workloadShell.backend)
       : undefined;
 
   // The remote types `agent_task` offers, for the main agent's system head
@@ -1364,7 +1382,7 @@ export function buildAgent(config: TentacleConfig, options: BuildAgentOptions = 
     // (the worker and `serve`) and NEVER tunnelled — a pod session's asks and
     // approvals are not the laptop's to keep (AGENTS §7). Same runner deps, the
     // step's requester as the asker (drift 2), the session's ONE broker below it.
-    if (options.workflows === true && !tunnelled) {
+    if (workflows === undefined && options.workflows === true && !tunnelled) {
       const gate = (requester: PermissionRequester) => new PermissionGate(requester, hooks, grants);
       workflows = new WorkflowDriver({
         load: async (name) => loadWorkflowSource(config.cwd, name),

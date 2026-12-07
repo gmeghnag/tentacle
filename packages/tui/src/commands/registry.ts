@@ -30,6 +30,7 @@ import { command as model } from "./model.ts";
 import { command as move } from "./move.ts";
 import { command as pair } from "./pair.ts";
 import { command as previews } from "./previews.ts";
+import { command as profile } from "./profile.ts";
 import { command as remoteControl } from "./remote-control.ts";
 import { command as rename } from "./rename.ts";
 import { command as retry } from "./retry.ts";
@@ -67,6 +68,7 @@ export const BUILT_INS: readonly Command[] = [
   close,
   exitGone,
   model,
+  profile,
   move,
   remoteControl,
   detach,

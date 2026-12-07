@@ -2250,6 +2250,70 @@ export const SetModelResultSchema = z.object({
 });
 export type SetModelResult = z.infer<typeof SetModelResultSchema>;
 
+// --- session/profiles ------------------------------------------------
+// `/profile` (docs/feat/model-providers-s4.md D1): the config's profiles, and
+// switching THIS live session to one of them between turns (model, tools,
+// skills, sub-agents...). Only a daemon that owns the config lists or switches
+// (the worker, a trusted `serve`); a pod daemon has no `profiles` option and
+// answers `MethodNotFound`, and a pod SESSION is refused by the client itself
+// before it sends anything (AGENTS §7). A profile runs no key command, applies
+// no hook, MCP server or writable folder, and cannot name `providers`: the
+// prepared config is the start-time copy's. Not persisted (like `/model`).
+// Additive: a new method is free (an older daemon answers `MethodNotFound`).
+
+export const ProfilesParamsSchema = z.object({
+  /** Absent: the host's list (a client opens its session lazily). */
+  sessionId: SessionIdSchema.optional(),
+  /** Await the provider-name models' discovery, like `session/models`' `wait`. */
+  wait: z.boolean().optional(),
+});
+export type ProfilesParams = z.infer<typeof ProfilesParamsSchema>;
+
+export const ProfilesResultSchema = z.object({
+  /** The profile the run started with; null = the base file. */
+  start: z.string().max(64).nullable(),
+  /** This session's profile (the start one until it switched); null = the base file. */
+  active: z.string().max(64).nullable(),
+  /** An old-shape config: switching is refused, the row says `tentacle config migrate`. */
+  migrate: z.literal(true).optional(),
+  /** The base row first, then the config's profiles in file order (at most 64). */
+  profiles: z
+    .array(
+      z.object({
+        /** null = the base file (no profile). */
+        name: z.string().min(1).max(64).nullable(),
+        /** `default`, `no profile`, or the name (a profile literally named `default`). */
+        label: z.string().min(1).max(64),
+        /** The model alias, or the provider server's id; absent while unknown. */
+        model: z.string().max(256).optional(),
+        /** Why `model` is absent. */
+        modelState: z.enum(["asking", "unreachable"]).optional(),
+        /** Process-level settings that need a restart (dotted names, P10/variant B). */
+        restart: z.array(z.string().min(1).max(64)).max(32),
+      }),
+    )
+    .max(64),
+});
+export type ProfilesResult = z.infer<typeof ProfilesResultSchema>;
+
+export const SetProfileParamsSchema = z.object({
+  sessionId: SessionIdSchema,
+  /** A profile name; null = the base file. */
+  name: z.string().min(1).max(64).nullable(),
+});
+export type SetProfileParams = z.infer<typeof SetProfileParamsSchema>;
+
+export const SetProfileResultSchema = z.object({
+  /** The session's profile after the switch; null = the base file. */
+  active: z.string().max(64).nullable(),
+  /** The model id the next request goes to, and its window. */
+  model: z.string(),
+  contextWindow: z.number().int().nonnegative(),
+  /** Process-level settings the chosen profile sets differently (need a restart). */
+  restart: z.array(z.string().min(1).max(64)).max(32),
+});
+export type SetProfileResult = z.infer<typeof SetProfileResultSchema>;
+
 // --- session/set_auto_accept --------------------------------------------
 // Open or close the session's auto-accept (docs/feat/session-auto-accept.md D2).
 // It is the SESSION's state, held by a daemon that SHARES it (the worker, a

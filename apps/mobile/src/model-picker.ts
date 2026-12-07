@@ -19,6 +19,7 @@ import {
   stateWords,
 } from "@tentacle/client";
 import type { ModelsResult } from "@tentacle/protocol";
+import type { ProfileSheetState, ProfileSheetView } from "./profile-picker.ts";
 import { NOT_CONNECTED, SESSION_ENDED, WAITS_FOR_TURN } from "./session-commands.ts";
 
 /** The sheet's own state, held by the controller; `null` there = closed. */
@@ -30,6 +31,10 @@ export interface ModelSheetState {
   readonly choosing: boolean;
   /** The last failure (the read, or a refused switch), shown inline; null = none. */
   readonly error: string | null;
+  /** The segment shown (docs/feat/model-providers-s4.md D7); absent = Model. */
+  readonly tab?: "model" | "profile";
+  /** The Profile segment's state; absent = this session has no Profile segment. */
+  readonly profiles?: ProfileSheetState;
 }
 
 export interface ModelSheetInput {
@@ -75,6 +80,10 @@ export interface ModelSheetView {
   readonly error: string | null;
   /** The filter field's text. */
   readonly filter: string;
+  /** The segment shown, and the Profile segment's view (S4 D7); set by the controller. */
+  readonly tab?: "model" | "profile";
+  /** Absent = no Profile segment (the session cannot switch profiles). */
+  readonly profiles?: ProfileSheetView;
 }
 
 export const MODELS_ASKING = "Asking…";

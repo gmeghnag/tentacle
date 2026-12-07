@@ -750,6 +750,19 @@ function normalizeCapabilities(state: SessionCapabilities): SessionCapabilities 
   };
 }
 
+/** Whether two switch states are the same value (a profile rebuild, S4-OD4). */
+function capsEqual(a: SessionCapabilities, b: SessionCapabilities): boolean {
+  const same = (left: readonly string[], right: readonly string[]) =>
+    left.length === right.length && left.every((name, index) => name === right[index]);
+  return (
+    same(a.disabledMcp, b.disabledMcp) &&
+    same(a.disabledSkills, b.disabledSkills) &&
+    same(a.disabledTools, b.disabledTools) &&
+    (a.browser?.secrets ?? "masked") === (b.browser?.secrets ?? "masked") &&
+    (a.browser?.actions ?? "ask") === (b.browser?.actions ?? "ask")
+  );
+}
+
 /**
  * Something is off the default (else the log says nothing): a disabled set, or
  * a browser switch on (recorded so a segment states it, Q2 — never restored).
@@ -4330,24 +4343,43 @@ export class HostedSession implements TitleGateMember {
   }
 
   /**
-   * Run the next turns on `next` (a settings sync). The caller checked
-   * `assertIdle` in the same synchronous stretch and built `next` on this
-   * session's broker and jobs: the old agent's undrained job exits move to it,
-   * and the old one stops collecting. Then every attached client is told
-   * (`session_settings`, display). Not a conversation change: `lastChangeAt`
-   * stays (the system head, replaced in place, is not a turn).
+   * Run the next turns on `next` (a settings sync, or a profile switch). The
+   * caller checked `assertIdle` in the same synchronous stretch and built
+   * `next` on this session's broker and jobs: the old agent's undrained job
+   * exits move to it, and the old one stops collecting. Then every attached
+   * client is told (`session_settings` only when the build reported settings;
+   * `capabilities` when a profile build changed the switches, S4-OD4). Not a
+   * conversation change: `lastChangeAt` stays (the system head, replaced in
+   * place, is not a turn).
    */
   swapAgent(
     next: Agent,
     state: {
-      readonly settingsReport: SessionSettingsReport;
+      /** Absent: keep the session's (a profile switch carries no settings report). */
+      readonly settingsReport?: SessionSettingsReport;
       readonly titleModel?: ModelProvider;
       readonly grants?: SessionGrants;
+      /**
+       * `fromBuild`: the session's tool/skill switches become the new build's
+       * (S4-OD4), and an MCP/browser switch the person set stays. Absent: keep.
+       */
+      readonly caps?: "fromBuild";
       readonly id: string;
     },
   ): void {
+    let caps = this.caps;
+    if (state.caps === "fromBuild") {
+      const built = next.capabilities();
+      caps = normalizeCapabilities({
+        ...this.caps,
+        disabledSkills: built.disabledSkills,
+        disabledTools: built.disabledTools,
+      });
+    }
     // A fresh agent starts with everything on: the session's switches carry over.
-    next.setCapabilities(this.caps);
+    next.setCapabilities(caps);
+    const capsChanged = !capsEqual(caps, this.caps);
+    this.caps = caps;
     const previous = this.session.replaceAgent(next);
     // The system head was replaced IN PLACE behind the cut (same length): the
     // one change no cut follows — derived here, or the log would miss it.
@@ -4356,9 +4388,24 @@ export class HostedSession implements TitleGateMember {
     next.adoptExits(previous.retire());
     this.titleModel = state.titleModel;
     this.grants = state.grants;
-    this.settingsReport = state.settingsReport;
+    if (state.settingsReport !== undefined) {
+      this.settingsReport = state.settingsReport;
+    }
+    if (capsChanged) {
+      // Exactly what `setCapability` records (S4-OD4): the whole state logged,
+      // in the same write — no new disk format, no new update kind.
+      this.log.capabilities(caps);
+    }
     this.persist();
-    this.emit({ type: "session_settings", settings: state.settingsReport, id: state.id });
+    if (state.settingsReport !== undefined) {
+      this.emit({ type: "session_settings", settings: state.settingsReport, id: state.id });
+    }
+    if (capsChanged) {
+      this.emit({
+        type: "capabilities",
+        capabilities: toWireCapabilities(caps, this.browserPort !== undefined),
+      });
+    }
     // The main model may just have changed, and a running child's `model` label
     // is decided AGAINST it (`subagentRows`, Review round 3 M2): the list is
     // republished now, not at the child's next progress event.

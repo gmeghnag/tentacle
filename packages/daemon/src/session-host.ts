@@ -47,6 +47,7 @@ import {
   type McpServerStatus,
   type ModelsResult,
   type OpenParams,
+  type ProfilesResult,
   type PushRegisterStatus,
   type ReleaseResult,
   type SensorPushParams,
@@ -64,6 +65,7 @@ import {
   type SessionTtlResult,
   type SetModelParams,
   type SetModelResult,
+  type SetProfileResult,
   type UpdateSettingsResult,
   type WorkflowCatalogueResult,
   type WorkflowListResult,
@@ -215,6 +217,13 @@ export interface AgentContext {
    */
   readonly reuse?: AgentReuse;
   /**
+   * The session's PROFILE (docs/feat/model-providers-s4.md D3): which prepared
+   * config the factory must build on. Absent = the start config. Opaque here:
+   * the daemon never reads a profile, and only a host that passed `profiles`
+   * ever sets one.
+   */
+  readonly profile?: { readonly name: string | null };
+  /**
    * The creating CLIENT can put a `move_session` proposal to its owner (D8/D9):
    * `Attachment.hop`, which a pod daemon sees per connection. A factory that offers
    * the tool must gate it on this — a pod serves `run`, `attach` and a hop target
@@ -314,6 +323,25 @@ export interface ModelDiscovery {
   refresh(): Promise<void>;
   /** Whether `id` was in that provider's LAST ok answer. Sync. */
   has(provider: string, id: string): boolean;
+}
+
+/** What `session/profiles` lists (docs/feat/model-providers-s4.md D1/D3). */
+export interface ProfilesListing {
+  readonly start: ProfilesResult["start"];
+  readonly profiles: readonly ProfilesResult["profiles"][number][];
+  /** The file is the old shape: listing says so, switching is refused. */
+  readonly migrate?: true;
+}
+
+/**
+ * The daemon's config profiles (S4-OD2): `list` answers now (enriching a
+ * provider-name model from discovery), `prepare` folds the named profile's
+ * config from the START-TIME copy so the sync rebuild can use it. Only the
+ * worker and `serve` pass one; a pod host never does.
+ */
+export interface ProfilesSource {
+  list(wait: boolean): Promise<ProfilesListing>;
+  prepare(name: string | null): Promise<void>;
 }
 
 export type AgentFactory = (
@@ -529,9 +557,18 @@ export interface SessionHostOptions extends TurnErrorPolicy {
   readonly mcpStatus?: () => Promise<readonly McpServerStatus[]>;
   /**
    * The models `/model` lists (docs/feat/model-switch.md): the worker and
-   * `serve` only, from their own config. Absent → no switching (a pod daemon).
+   * `serve` only, from their own config — the session's PROFILE's config once
+   * it switched one (S4-OD7: its start row follows the profile). Absent → no
+   * switching (a pod daemon).
    */
-  readonly models?: () => ModelsCatalogue;
+  readonly models?: (profile?: { readonly name: string | null }) => ModelsCatalogue;
+  /**
+   * The config's profiles, for `/profile` (docs/feat/model-providers-s4.md D3):
+   * the worker and `serve` only. `prepare` folds the named profile's config
+   * from the START-TIME copy (no file read, no key command) so the sync rebuild
+   * can use it. Absent → no profile switching (a pod host, which never has one).
+   */
+  readonly profiles?: ProfilesSource;
   /**
    * Asking the config's servers which models they serve
    * (docs/feat/model-providers-s2.md D3): the worker and `serve` only. Absent
@@ -811,6 +848,12 @@ export class SessionHost {
   private readonly sessions = new Map<string, HostedSession>();
   /** Each session's model switch, where its agent has one (docs/feat/model-switch.md). */
   private readonly switches = new WeakMap<HostedSession, ModelSwitch>();
+  /**
+   * The profile each LIVE session switched to (S4-OD6: never restored, never
+   * written). Absent = the start config. A `null` entry is the base file, which
+   * is NOT the same as "absent" when the run started on a profile.
+   */
+  private readonly profileNames = new WeakMap<HostedSession, { readonly name: string | null }>();
   /** ARCHIVED sessions (a persisting host only). An id is in ONE of the two maps, never both. */
   private readonly archived = new Map<string, ArchivedEntry>();
   /** In-flight reopen loads, by id: concurrent reopens share one read. */
@@ -2219,7 +2262,7 @@ export class SessionHost {
    * handler holds no lock (AGENTS §7).
    */
   async models(hosted?: HostedSession, wait = false): Promise<ModelsResult> {
-    const catalogue = this.opts.models?.();
+    const catalogue = this.opts.models?.(this.profileOf(hosted));
     const modelSwitch = hosted ? this.switches.get(hosted) : undefined;
     if (catalogue === undefined || (hosted !== undefined && modelSwitch === undefined)) {
       throw switchingUnavailable();
@@ -2261,7 +2304,7 @@ export class SessionHost {
    * between. A refusal or a throw leaves the selection as it was.
    */
   setModel(hosted: HostedSession, name: SetModelParams["name"]): SetModelResult {
-    const catalogue = this.opts.models?.();
+    const catalogue = this.opts.models?.(this.profileOf(hosted));
     const modelSwitch = this.switches.get(hosted);
     if (catalogue === undefined || modelSwitch === undefined) {
       throw switchingUnavailable();
@@ -2313,55 +2356,12 @@ export class SessionHost {
   ): UpdateSettingsResult {
     hosted.assertIdle();
     const reuse = hosted.reusable();
-    const next = this.opts.createAgent(this.opts.defaultCwd, {
-      modelLink: () => hosted.modelLink(),
-      settings,
-      reuse,
-      // A settings sync must not silently turn every image into a placeholder.
-      ...(this.opts.images?.source === "store"
-        ? { attachments: hosted.uploads, toolImages: hosted.uploads }
-        : {}),
-      // The same store a create handed the save step (docs/fix/image-attachment-pod.md).
-      ...(this.opts.images?.source === "client" ? { attachmentFiles: hosted.uploads } : {}),
-      // The session's artifacts are its own, not the agent's: the same store.
-      artifacts: hosted.artifacts,
-      // A settings sync rebuilds the agent: the session's `hop` fact is its own
-      // (the CREATING client's), so the rebuilt agent offers the tool exactly when
-      // the first one did (D8/D9).
-      ...(hosted.hop ? { hop: true as const } : {}),
-      // The table is the SESSION's (P1): the rebuilt agent gets the same link,
-      // so its tools see the same wakes and the timer is untouched.
-      ...(this.opts.schedules ? { schedules: () => hosted.scheduleLink() } : {}),
-      ...(this.opts.apps ? { apps: () => hosted.appsLink() } : {}),
-      ...(this.opts.previews ? { previews: () => hosted.previewsLink() } : {}),
-      desktopAuto: (turnId: string) => hosted.desktopAuto(turnId),
-      desktopAutoEpoch: () => hosted.desktopAutoEpoch(),
-    });
-    const foreign =
-      next.permissions !== reuse.permissions ||
-      next.jobs !== reuse.jobs ||
-      next.agentJobs !== reuse.agentJobs ||
-      next.workloadShells !== reuse.workloadShells ||
-      next.workflows !== reuse.workflows;
+    // Settings sync on the session's OWN profile (S4-OD12): a sync must never
+    // silently revert the profile the person chose.
+    const next = this.buildAgent(hosted, settings, this.profileOf(hosted));
+    const foreign = this.discardIfForeign(next, reuse);
     if (!next.settingsReport || foreign) {
-      // It leaves the session's jobs; jobs of its own (a factory that ignored
-      // `reuse`) go with it.
-      next.agent.retire();
-      if (next.jobs && next.jobs !== reuse.jobs) {
-        next.jobs.dispose();
-      }
-      if (next.agentJobs && next.agentJobs !== reuse.agentJobs) {
-        next.agentJobs.dispose();
-      }
-      // A rebuilt agent that is discarded leaves the SESSION's shells alone: they
-      // are not the agent's, and the next agent takes them over (D4). Only a
-      // factory that IGNORED `reuse` and built its own is closed here.
-      if (next.workloadShells && next.workloadShells !== reuse.workloadShells) {
-        void next.workloadShells.dispose();
-      }
-      if (next.workflows && next.workflows !== reuse.workflows) {
-        next.workflows.dispose();
-      }
+      this.retireBuilt(next, reuse);
       if (!next.settingsReport) {
         return { applied: false };
       }
@@ -2383,5 +2383,194 @@ export class SessionHost {
       this.switches.delete(hosted);
     }
     return { applied: true, settings: next.settingsReport };
+  }
+
+  /**
+   * `session/profiles` (docs/feat/model-providers-s4.md D1/D3): the config's
+   * profiles, the run's start one and THIS session's (absent → the start's).
+   * `wait` awaits discovery so a provider-name model's row can show its id
+   * (S4-OD7); the handler holds no lock (AGENTS §7).
+   */
+  async profiles(hosted?: HostedSession, wait = false): Promise<ProfilesResult> {
+    const source = this.opts.profiles;
+    if (source === undefined) {
+      throw switchingUnavailable();
+    }
+    const listing = await source.list(wait);
+    const chosen = hosted === undefined ? undefined : this.profileNames.get(hosted);
+    return {
+      start: listing.start,
+      active: chosen === undefined ? listing.start : chosen.name,
+      ...(listing.migrate ? { migrate: true as const } : {}),
+      profiles: [...listing.profiles],
+    };
+  }
+
+  /**
+   * `session/set_profile` (S4-OD1/D3). ASYNC only for `prepare` — folding the
+   * profile's config from the start-time copy (no file read, no key command,
+   * S4-OD2) — then ONE synchronous stretch (JS is single-threaded): idle check,
+   * rebuild on the session's own broker/jobs, swap, switches, map. A refusal or
+   * a throw before the swap leaves the old agent and profile as they were. The
+   * sync step re-checks idle, so a turn that started while `prepare` awaited
+   * refuses here. Two calls both prepare; each sync step checks, last swap wins.
+   */
+  async setProfile(hosted: HostedSession, name: string | null): Promise<SetProfileResult> {
+    const source = this.opts.profiles;
+    if (source === undefined) {
+      throw switchingUnavailable();
+    }
+    try {
+      await source.prepare(name);
+    } catch (error) {
+      throw new RpcError(
+        JsonRpcErrorCode.InvalidParams,
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+    const listing = await source.list(false);
+    const restart = listing.profiles.find((row) => row.name === name)?.restart ?? [];
+    // ---- ONE synchronous stretch from here to the end of the method. ----
+    const current = this.profileNames.get(hosted);
+    const currentName = current === undefined ? listing.start : current.name;
+    hosted.assertIdle();
+    const previousSwitch = this.switches.get(hosted);
+    if (currentName === name) {
+      // S4-OD11: the active one answers without a rebuild.
+      if (previousSwitch === undefined) {
+        throw switchingUnavailable();
+      }
+      const selected = this.selectCurrent(previousSwitch);
+      return { active: name, ...selected, restart };
+    }
+    const reuse = hosted.reusable();
+    const next = this.buildAgent(hosted, undefined, { name });
+    const foreign = this.discardIfForeign(next, reuse);
+    if (foreign) {
+      this.retireBuilt(next, reuse);
+      throw new RpcError(
+        JsonRpcErrorCode.InternalError,
+        "the agent factory did not reuse the session's broker and jobs",
+      );
+    }
+    const modelSwitch = next.modelSwitch ?? previousSwitch;
+    if (modelSwitch === undefined) {
+      this.retireBuilt(next, reuse);
+      throw switchingUnavailable();
+    }
+    let selected: { model: string; contextWindow: number };
+    try {
+      selected = this.selectCurrent(modelSwitch);
+    } catch (error) {
+      // Nothing swapped yet: the built agent goes, the session keeps its own.
+      this.retireBuilt(next, reuse);
+      throw error;
+    }
+    hosted.swapAgent(next.agent, {
+      ...(next.settingsReport ? { settingsReport: next.settingsReport } : {}),
+      ...(next.titleModel ? { titleModel: next.titleModel } : {}),
+      ...((next.grants ?? reuse.grants) ? { grants: next.grants ?? reuse.grants } : {}),
+      // S4-OD4: a profile BRINGS its tool/skill switches; MCP and browser stay.
+      caps: "fromBuild",
+      id: hosted.id,
+    });
+    if (next.modelSwitch) {
+      this.switches.set(hosted, next.modelSwitch);
+    }
+    this.profileNames.set(hosted, { name });
+    return { active: name, ...selected, restart };
+  }
+
+  /** The profile a live session switched to (absent = its start config). */
+  private profileOf(hosted?: HostedSession): { readonly name: string | null } | undefined {
+    if (hosted === undefined) {
+      return undefined;
+    }
+    return this.profileNames.get(hosted);
+  }
+
+  /** The switch's current selection, as `set_profile` reports it. */
+  private selectCurrent(modelSwitch: ModelSwitch): { model: string; contextWindow: number } {
+    const target = modelSwitch.currentTarget?.();
+    const { model, contextWindow } =
+      target !== undefined ? modelSwitch.select(target) : modelSwitch.select(modelSwitch.current());
+    return { model, contextWindow };
+  }
+
+  /**
+   * The one rebuild both `updateSettings` and `setProfile` use (never copied):
+   * the session's broker/jobs/artifacts and live links, plus the settings and
+   * profile overlay this call carries.
+   */
+  private buildAgent(
+    hosted: HostedSession,
+    settings: SessionSettings | undefined,
+    profile: { readonly name: string | null } | undefined,
+  ): ReturnType<AgentFactory> {
+    const reuse = hosted.reusable();
+    return this.opts.createAgent(this.opts.defaultCwd, {
+      modelLink: () => hosted.modelLink(),
+      ...(settings !== undefined ? { settings } : {}),
+      ...(profile !== undefined ? { profile } : {}),
+      reuse,
+      // A settings sync must not silently turn every image into a placeholder.
+      ...(this.opts.images?.source === "store"
+        ? { attachments: hosted.uploads, toolImages: hosted.uploads }
+        : {}),
+      // The same store a create handed the save step (docs/fix/image-attachment-pod.md).
+      ...(this.opts.images?.source === "client" ? { attachmentFiles: hosted.uploads } : {}),
+      // The session's artifacts are its own, not the agent's: the same store.
+      artifacts: hosted.artifacts,
+      // A settings sync rebuilds the agent: the session's `hop` fact is its own
+      // (the CREATING client's), so the rebuilt agent offers the tool exactly when
+      // the first one did (D8/D9).
+      ...(hosted.hop ? { hop: true as const } : {}),
+      // The table is the SESSION's (P1): the rebuilt agent gets the same link,
+      // so its tools see the same wakes and the timer is untouched.
+      ...(this.opts.schedules ? { schedules: () => hosted.scheduleLink() } : {}),
+      ...(this.opts.apps ? { apps: () => hosted.appsLink() } : {}),
+      ...(this.opts.previews ? { previews: () => hosted.previewsLink() } : {}),
+      desktopAuto: (turnId: string) => hosted.desktopAuto(turnId),
+      desktopAutoEpoch: () => hosted.desktopAutoEpoch(),
+    });
+  }
+
+  /** Whether a rebuilt agent ignored `reuse` (it must share the broker/jobs). */
+  private discardIfForeign(
+    next: ReturnType<AgentFactory>,
+    reuse: NonNullable<AgentContext["reuse"]>,
+  ): boolean {
+    return (
+      next.permissions !== reuse.permissions ||
+      next.jobs !== reuse.jobs ||
+      next.agentJobs !== reuse.agentJobs ||
+      next.workloadShells !== reuse.workloadShells ||
+      next.workflows !== reuse.workflows
+    );
+  }
+
+  /** A rebuilt agent that is discarded leaves the session's own state alone. */
+  private retireBuilt(
+    next: ReturnType<AgentFactory>,
+    reuse: NonNullable<AgentContext["reuse"]>,
+  ): void {
+    // It leaves the session's jobs; jobs of its own (a factory that ignored
+    // `reuse`) go with it.
+    next.agent.retire();
+    if (next.jobs && next.jobs !== reuse.jobs) {
+      next.jobs.dispose();
+    }
+    if (next.agentJobs && next.agentJobs !== reuse.agentJobs) {
+      next.agentJobs.dispose();
+    }
+    // A rebuilt agent that is discarded leaves the SESSION's shells alone: they
+    // are not the agent's, and the next agent takes them over (D4). Only a
+    // factory that IGNORED `reuse` and built its own is closed here.
+    if (next.workloadShells && next.workloadShells !== reuse.workloadShells) {
+      void next.workloadShells.dispose();
+    }
+    if (next.workflows && next.workflows !== reuse.workflows) {
+      next.workflows.dispose();
+    }
   }
 }

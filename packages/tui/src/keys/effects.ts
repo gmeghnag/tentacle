@@ -21,6 +21,7 @@ import type { ChordState } from "../chord.ts";
 import type { QuitConfirmFacts } from "../commands.ts";
 import type { ModelPickerState } from "../model-picker.ts";
 import type { ReplyMode } from "../permission-reply.ts";
+import type { PickerTab } from "../profile-picker.ts";
 import type { SchedulesState } from "../schedule-view.ts";
 import type { SessionsState } from "../sessions-panel.ts";
 import type { TreeAction } from "../tree-panel.ts";
@@ -126,6 +127,10 @@ export type KeyEffect =
   | { readonly kind: "setModelPanel"; readonly state: ModelPickerState }
   /** `/model`'s Enter: switch this session's model; the panel closes when it lands. */
   | { readonly kind: "setModel"; readonly pick: ModelPick }
+  /** Tab in the «Model | Profile» picker (docs/feat/model-providers-s4.md D6). */
+  | { readonly kind: "setPickerTab"; readonly tab: PickerTab }
+  /** The Profile tab's Enter: switch this session's profile; the panel closes when it lands. */
+  | { readonly kind: "setProfile"; readonly name: string | null; readonly label: string }
   /** Delete a session, then refresh the panel if it is still the same one. */
   | {
       readonly kind: "sessionsDelete";

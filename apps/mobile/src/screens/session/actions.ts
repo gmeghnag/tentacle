@@ -52,6 +52,8 @@ export interface PaneActions {
   readonly modelFromCommands: () => void;
   /** A picker row's KEY: sends its pick; the sheet closes only once it lands. */
   readonly chooseModel: (key: string) => void;
+  /** The Profile segment's tap (docs/feat/model-providers-s4.md D7). */
+  readonly chooseProfile: (key: string) => void;
   /** The picker's own close: it closes the sheet it was hosted in, too. */
   readonly closeModelSheet: () => void;
   readonly closeCommands: () => void;

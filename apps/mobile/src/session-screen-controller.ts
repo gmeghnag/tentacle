@@ -28,11 +28,13 @@ import type {
   JobOutputResult,
   JobRow,
   ModelsResult,
+  ProfilesResult,
   ScheduleRow,
   SessionContextResult,
   SessionListResult,
   SessionSkillsResult,
   SetModelResult,
+  SetProfileResult,
   SubagentRow,
   WorkflowCatalogueResult,
 } from "@tentacle/protocol";
@@ -101,6 +103,12 @@ import {
   type SheetState,
   createPermissionSheet,
 } from "./permission-sheet.ts";
+import {
+  PROFILE_SHEET_START,
+  profileErrorText,
+  profileForKey,
+  profileSheetView,
+} from "./profile-picker.ts";
 import type { QueueTrace } from "./queue-trace.ts";
 import { type CommandRow, clearConfirm, commandRows } from "./session-commands.ts";
 import type {
@@ -285,6 +293,14 @@ export interface SendableHandle extends SessionHandle, ActivityHandle, WakeHandl
   models?(options?: { readonly wait?: boolean }): Promise<ModelsResult>;
   /** Switch it (`session/set_model`): an alias, `null` = the start, or a listed pair. */
   setModel?(name: ModelPick): Promise<SetModelResult>;
+  /**
+   * The config's profiles and this session's (`RemoteSession.profiles`,
+   * docs/feat/model-providers-s4.md D7). Absent (with `setProfile`) → the Model
+   * sheet has no Profile segment.
+   */
+  profiles?(options?: { readonly wait?: boolean }): Promise<ProfilesResult>;
+  /** Switch it (`session/set_profile`): a profile name, `null` = the base file. */
+  setProfile?(name: string | null): Promise<SetProfileResult>;
   /**
    * The artifacts presented in this session (`RemoteSession.listArtifacts`,
    * docs/feat/model-artifacts.md D9): what puts a card under a resumed
@@ -636,6 +652,13 @@ export interface SessionScreenController {
   chooseModel(key: string): Promise<void>;
   /** Dismiss the Model sheet. */
   closeModels(): void;
+  /**
+   * The sheet's «Model | Profile» control (docs/feat/model-providers-s4.md D7):
+   * Profile asks the daemon for the profiles (each time it is shown).
+   */
+  modelTab(tab: "model" | "profile"): Promise<void>;
+  /** A tap on the Profile segment's row `key`; the sheet closes once it lands. */
+  chooseProfile(key: string): Promise<void>;
   /** The person opened a Finished child's report: it is no longer "new" (S8). */
   openReport(agentId: string): void;
   /** A child's detail opened (S9): a fresh message field, no notice. */
@@ -1227,14 +1250,23 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
 
   /** The Model sheet's view, from its state and the session's live facts. */
   function modelView(): ModelSheetView | null {
-    return models === null
-      ? null
-      : modelSheetView({
-          state: models,
-          link: transcript.link,
-          turnRunning: transcript.turn !== null || compaction !== null || clearing,
-          ended: transcript.closed !== null,
-        });
+    if (models === null) {
+      return null;
+    }
+    const facts = {
+      link: transcript.link,
+      turnRunning: transcript.turn !== null || compaction !== null || clearing,
+      ended: transcript.closed !== null,
+    };
+    const view = modelSheetView({ state: models, ...facts });
+    // The Profile segment (S4 D7): its rows, refused by the same live facts.
+    return models.profiles === undefined
+      ? view
+      : {
+          ...view,
+          tab: models.tab ?? "model",
+          profiles: profileSheetView({ state: models.profiles, ...facts }),
+        };
   }
 
   /** The daemon's count at open: the bar's figure until a turn measures one. */
@@ -2539,7 +2571,17 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
       }
       modelsOpen += 1;
       const open = modelsOpen;
-      models = { result: null, filter: "", choosing: false, error: null };
+      // It opens on Model every time (S4-OD8: the control remembers nothing); a
+      // session that can switch profiles gets the Profile segment.
+      const canProfile =
+        typeof session.profiles === "function" && typeof session.setProfile === "function";
+      models = {
+        result: null,
+        filter: "",
+        choosing: false,
+        error: null,
+        ...(canProfile ? { tab: "model" as const, profiles: PROFILE_SHEET_START } : {}),
+      };
       emit();
       // The cached answer first (a provider not asked yet reads `asking`), then
       // the one that waited for discovery (S2-OD2) — the sheet fills, then settles.
@@ -2604,6 +2646,82 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
     closeModels() {
       models = null;
       modelsOpen += 1;
+      emit();
+    },
+    async modelTab(tab) {
+      const session = handle;
+      if (models === null || models.profiles === undefined || session?.profiles === undefined) {
+        return;
+      }
+      models = { ...models, tab };
+      emit();
+      if (tab !== "profile") {
+        return;
+      }
+      const open = modelsOpen;
+      // The cached answer, then the one that waited for discovery (S4-OD7).
+      for (const wait of [false, true]) {
+        try {
+          const result = await session.profiles({ wait });
+          if (models?.profiles === undefined || open !== modelsOpen) {
+            return;
+          }
+          models = { ...models, profiles: { ...models.profiles, result, error: null } };
+        } catch (error) {
+          if (models?.profiles === undefined || open !== modelsOpen) {
+            return;
+          }
+          models = {
+            ...models,
+            profiles: { ...models.profiles, error: profileErrorText(error, "read") },
+          };
+          emit();
+          return;
+        }
+        emit();
+      }
+    },
+    async chooseProfile(key) {
+      const view = modelView();
+      const session = handle;
+      const current = models;
+      if (
+        view?.profiles === undefined ||
+        current?.profiles === undefined ||
+        session?.setProfile === undefined
+      ) {
+        return;
+      }
+      const choice = profileForKey(view.profiles, current.profiles.result, key);
+      if (choice === undefined) {
+        // Refused (a turn runs, offline, ended), in flight, or the one in use:
+        // the tap does nothing — there is no queue (P10c).
+        return;
+      }
+      const open = modelsOpen;
+      const from = infoPort?.daemon()?.model;
+      models = { ...current, profiles: { ...current.profiles, choosing: true, error: null } };
+      emit();
+      try {
+        const landed = await session.setProfile(choice.name);
+        // The header label follows the profile's model, like a model switch.
+        switched = { from, model: landed.model, window: landed.contextWindow };
+        if (open === modelsOpen) {
+          models = null;
+          modelsOpen += 1;
+        }
+      } catch (error) {
+        if (models?.profiles !== undefined && open === modelsOpen) {
+          models = {
+            ...models,
+            profiles: {
+              ...models.profiles,
+              choosing: false,
+              error: profileErrorText(error, "switch"),
+            },
+          };
+        }
+      }
       emit();
     },
     onLink(href) {
