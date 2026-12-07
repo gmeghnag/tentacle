@@ -299,4 +299,68 @@ Red before green (§9), in the existing files and fakes:
 
 ## Execution
 
+*— claude-code_2-1-332_agent (Claude), 2026-12-07*
+
+**Load-bearing check first (repro re-run on the branch).** `.tentacle/tmp/desktop-app-grant-repeat/repro.test.ts`
+(the doc's repro, relative imports) → `1 pass, 2 fail`: A green; B red exactly on the property
+(`B next turn:` = Safari **and** Chrome asked); D red (finding 3, debt). So the bug reproduces and D1
+is the right lever. After the fix the same file is `2 pass, 1 fail` (`B next turn:` = Chrome only;
+D still red = the recorded debt).
+
+**D1 — `packages/tools/src/desktop.ts:514-525`.** `decisionCtx` now computes
+`lendable = store && turnId !== "" && auto(turnId)`, `auto = lendable && !isRevoked(...)`;
+`!auto` still `endImplicit`, and ONLY `!lendable` calls `forgetGrants`. Behaviour for auto-off, no
+turn id and a non-owner turn is unchanged (T7/T11 still green).
+
+**D2 — the flag and the label.** `desktopSession?: true` on `PermissionRequest`
+(`packages/core/src/permission.ts:131-141`), set by `desktopAskRequest` iff `decision.remember !== undefined`
+(`packages/core/src/desktop-lease.ts:584-591`); the daemon names the `allow_once` option
+`DESKTOP_SESSION_ALLOW_NAME` when the bit is set (`packages/daemon/src/permission-map.ts:57-67`), the
+client derives the bit from that offered name (`packages/client/src/permission-router.ts:223-236`), and
+the TUI (`permission-ui.ts:426`) / phone (`permission-sheet.ts:376-382`) label the first option from the
+bit. Option id, kind and answer unchanged.
+
+**Drift 1 (plan vs code, fixed in the plan's spirit).** The constant cannot live in
+`@tentacle/protocol`: `packages/tui` does NOT depend on it at runtime (its protocol imports are
+type-only and erased; no workspace link exists), so a value import made every TUI test fail on module
+resolution. The constant now lives in `@tentacle/core` (`permission.ts:191-201`), beside the flag it
+names — the one package all four surfaces already depend on. No wire change either way.
+
+**Drift 2 (test shape).** The plan's T3c ("in t1 the TextEdit action still ASKS") only holds when the
+stop ends the lease that covered TextEdit; a still-live person lease covers its own window in the
+revoked turn (correct: D5 stops the LEND, not the person's lease). T3c therefore stops the lease
+holder (TextEdit) and asserts: only its grant goes, the OTHER app (Notes) asks again in t1 (D5, and
+that approval remembers nothing), then in t2 Notes runs unasked and TextEdit asks once. T3d is the
+same property through the `act` path (`inputError: DesktopHelperError("stopped", …)`). Both were
+written and shown RED on the pre-fix code (2 fails: 4 asks where 3 are expected — Notes re-asked in
+t2), then green.
+
+**Red → green evidence (per test file, before the source edits).**
+- `tools/test/desktop-actions.test.ts` — T3c, T3d red (`2 fail`) → `51 pass`.
+- `core/test/desktop-lease.test.ts` — the `desktopSession` case red → `55 pass`.
+- `daemon/test/desktop-permission-map.test.ts` — the «Allow for this session» case red → `6 pass`.
+- `client/test/desktop-action-permission.test.ts` — the offered-name case red → `10 pass`.
+- `tui/test/desktop-action-choices.test.ts` — the label case red → `28 pass`.
+- `apps/mobile/test/permission-sheet-desktop.test.ts` — the case was added but CANNOT run here:
+  `apps/mobile` has no installed workspace links in this worktree (`Cannot find module
+  '@tentacle/client'`), a pre-existing environment gap; `tsc -p apps/mobile` covers its types in the
+  orchestrator's gate.
+
+**Mutation checks (each applied, run, reverted):**
+- `!lendable` → `!auto` in `decisionCtx` → T3c + T3d red (`49 pass, 2 fail`), reverted green.
+- `desktopSession` unconditional in `desktopAskRequest` → the core case red, reverted green.
+- Client: `desktopSession` whenever the tool is the desktop one → the client case red, reverted green.
+- TUI: label unconditional → 6 cases red, reverted green.
+- Daemon: the pre-fix code IS the mutation (always «Allow once») — that is its red run above.
+
+**T3 (existing) adjustment.** Line 1015 now asserts `grantView("session-1")?.apps` is `undefined`:
+after a person's stop the store legitimately keeps an empty per-session entry (`dropApp`), so the view
+is `{}`, not `undefined` — same property (no app lent), as the plan's tests note 2 says.
+
+**Regression run (narrow):** `tools` desktop-leases-d4 / desktop / desktop-wire / desktop-window-view /
+desktop-thumbnail, `daemon` desktop-auto-accept / desktop-lease-rpc / desktop-lease-choice-rpc,
+`client` remote-client-answer — all `0 fail`. `bunx biome check` on the 14 changed files: clean.
+Full gate (typecheck, lint, whole suite) left to the orchestrator, as instructed. Changelog:
+`changelog.d/desktop-app-grant-repeat.fixed.md`.
+
 ## Review

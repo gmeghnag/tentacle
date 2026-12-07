@@ -108,6 +108,23 @@ describe("the desktop lease offer comes from the OFFERED options (d4b)", () => {
     const planted = { ...update(DESKTOP_ACTION_TOOL), desktopLease: true };
     expect(toPermissionRequest(planted as PermissionRequestUpdate).desktopLease).toBeUndefined();
   });
+
+  // docs/fix/desktop-app-grant-repeat.md D2: the offered NAME is the only source
+  // of the session-scope flag (display only: the option id and the answer stay
+  // `allow_once`). Mutation: read it off any option or any tool → red.
+  test("desktopSession iff the offered allow_once is named for the session", () => {
+    const named = GRANT.map((o) =>
+      o.optionId === "allow_once" ? { ...o, name: "Allow for this session" } : o,
+    );
+    const req = toPermissionRequest(update(DESKTOP_ACTION_TOOL, { options: named }));
+    expect(req.desktopSession).toBe(true);
+    expect(req.desktopLease).toBe(true);
+    // The plain wording, or another tool, sets nothing.
+    expect(
+      toPermissionRequest(update(DESKTOP_ACTION_TOOL, { options: GRANT })).desktopSession,
+    ).toBeUndefined();
+    expect(toPermissionRequest(update("shell", { options: named })).desktopSession).toBeUndefined();
+  });
 });
 
 describe("decide: the two desktop approvals", () => {

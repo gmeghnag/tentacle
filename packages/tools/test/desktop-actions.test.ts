@@ -1012,11 +1012,81 @@ describe("auto-accept lends the session its own desktop", () => {
     // turn is a fresh first contact — one ask, then lent again.
     h.leases.turnFinished("session-1", "t1");
     expect(h.leases.isRevoked("session-1", "t1")).toBe(false);
-    expect(h.leases.grantView("session-1")).toBeUndefined();
+    // The stopped app's grant went; the session's set is otherwise untouched
+    // (fix/desktop-app-grant-repeat D1: no whole-set wipe in a revoked turn).
+    expect(h.leases.grantView("session-1")?.apps).toBeUndefined();
     await type.execute({ window: "w-notes", text: "three" } as never, h.ctx("t2"));
     expect(h.asked.length).toBe(3);
     await type.execute({ window: "w-notes", text: "four" } as never, h.ctx("t2"));
     expect(h.asked.length).toBe(3);
+  });
+
+  // docs/fix/desktop-app-grant-repeat.md D1: a person's stop voids THAT app's
+  // grant and THIS turn's lend (D5) — never the other apps' session grants.
+  // Mutation: `forgetGrants` under `!auto` (the bug) → TextEdit asks again in
+  // t2 → red.
+  const textedit = notes({ id: "w-text", app: "TextEdit", title: "TextEdit — Untitled" });
+
+  test("T3c: a stop on one app keeps the OTHER apps' grants (D1)", async () => {
+    const h = harness({ auto, windows: [notes(), textedit] });
+    const type = h.by("desktop_type");
+    // TextEdit's first contact: its own lease. Notes, a SECOND app while that
+    // lease is live (rule 8): an ask whose approval is the session grant, run
+    // on a one-shot under the live lease.
+    await type.execute({ window: "w-text", text: "one" } as never, h.ctx("t1"));
+    await type.execute({ window: "w-notes", text: "two" } as never, h.ctx("t1"));
+    expect(h.asked.length).toBe(2);
+    expect(h.leases.grantView("session-1")?.apps).toEqual(["textedit", "notes"]);
+    // The person stops TextEdit's LEASE (`tokenOf`): only its grant goes.
+    h.leases.onHelperEvent({
+      event: "stopped",
+      token: h.leases.tokenOf("session-1") ?? "",
+      reason: "user-input",
+    });
+    expect(h.leases.grantView("session-1")?.apps).toEqual(["notes"]);
+    // D5: the revoked turn lends nothing — Notes asks AGAIN, and that approval
+    // remembers nothing (nothing is granted mid-turn).
+    // THE BUG: today that first not-lent decision wipes the whole set, so Notes
+    // asks again in t2 as well.
+    await type.execute({ window: "w-notes", text: "three" } as never, h.ctx("t1"));
+    expect(h.asked.length).toBe(3);
+    expect(h.leases.grantView("session-1")?.apps).toEqual(["notes"]);
+    // Next turn: the surviving grant lends Notes with NO ask; the stopped app
+    // is a fresh first contact and asks once.
+    h.leases.turnFinished("session-1", "t1");
+    await type.execute({ window: "w-notes", text: "four" } as never, h.ctx("t2"));
+    expect(h.asked.length).toBe(3);
+    await type.execute({ window: "w-text", text: "five" } as never, h.ctx("t2"));
+    expect(h.asked.length).toBe(4);
+    expect(h.asked[3]?.title).toContain("TextEdit");
+  });
+
+  // The same stop found at the op itself (`act` closes the LEASE on a helper
+  // `stopped`, desktop.ts) instead of the helper's event: the same one-app rule.
+  // Mutation: `forgetGrants` under `!auto` → Notes asks again in t2 → red.
+  test("T3d: a helper `stopped` on an op keeps the other app's grant too (D1)", async () => {
+    const opts: Parameters<typeof harness>[0] = { auto, windows: [notes(), textedit] };
+    const h = harness(opts);
+    const type = h.by("desktop_type");
+    await type.execute({ window: "w-text", text: "one" } as never, h.ctx("t1"));
+    await type.execute({ window: "w-notes", text: "two" } as never, h.ctx("t1"));
+    expect(h.asked.length).toBe(2);
+    expect(h.leases.grantView("session-1")?.apps).toEqual(["textedit", "notes"]);
+    // The focus-lost comes from the op the LEASE carries: TextEdit's grant goes.
+    opts.inputError = new DesktopHelperError("stopped", "the window lost the focus");
+    const failed = await type.execute({ window: "w-text", text: "three" } as never, h.ctx("t1"));
+    opts.inputError = undefined;
+    expect(failed?.isError).toBe(true);
+    expect(h.leases.isRevoked("session-1", "t1")).toBe(true);
+    expect(h.leases.grantView("session-1")?.apps).toEqual(["notes"]);
+    // The revoked turn asks again; the next one lends Notes unasked.
+    await type.execute({ window: "w-notes", text: "four" } as never, h.ctx("t1"));
+    expect(h.asked.length).toBe(3);
+    h.leases.turnFinished("session-1", "t1");
+    await type.execute({ window: "w-notes", text: "five" } as never, h.ctx("t2"));
+    expect(h.asked.length).toBe(3);
+    await type.execute({ window: "w-text", text: "six" } as never, h.ctx("t2"));
+    expect(h.asked.length).toBe(4);
   });
 
   test("T3b: a stop on a ONE-SHOT token revokes that turn too", async () => {

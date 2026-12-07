@@ -126,6 +126,16 @@ export interface PermissionRequest {
    */
   readonly desktopLease?: true;
   /**
+   * Slack (laptop-internal, never on the wire): this `desktop_action` ask's
+   * narrow approval is also the session's GRANT — auto-accept's first contact
+   * with the app (or the once-per-session disclosure), whose `remember` the
+   * gate records. A surface names that option for what it does («Allow for this
+   * session», `DESKTOP_SESSION_ALLOW_NAME`); the option id and the answer stay
+   * `allow_once`, so this is a label, never a scope
+   * (docs/fix/desktop-app-grant-repeat.md D2). Set iff the decision `remember`s.
+   */
+  readonly desktopSession?: true;
+  /**
    * An `app_publish` CREATE ask offers a second approval, «Allow & keep
    * updated» (`choice: "sync"`, docs/fix/apps-down-on-exit.md S4): later
    * versions of the same artifact republish themselves, in this session only.
@@ -178,6 +188,17 @@ export interface PermissionRequest {
 
 /** What an ask is about (`PermissionRequest.kind`; absent there = `"tool"`). */
 export type PermissionKind = NonNullable<PermissionRequest["kind"]>;
+
+/**
+ * The NAME of a `desktop_action` ask's narrow approval when that approval is
+ * ALSO the session's grant (auto-accept's first contact with an app, or a
+ * once-per-session disclosure — `PermissionRequest.desktopSession`): it covers
+ * the app for the rest of the session, so «Allow once» would hide that
+ * (docs/fix/desktop-app-grant-repeat.md D2). Display only: the option id
+ * (`allow_once`) and the answer never change, so neither a lock screen's
+ * Approve nor a pod's forged name can change what is granted.
+ */
+export const DESKTOP_SESSION_ALLOW_NAME = "Allow for this session";
 
 /**
  * Which asks an EXTERNAL caller (an A2A / MCP client given a task, not the

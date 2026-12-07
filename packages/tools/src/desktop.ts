@@ -511,16 +511,19 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     store?.noteEpoch(ctx.sessionId, limits?.autoEpoch?.() ?? 0);
     // D4 (feat/desktop-auto-accept): a lend needs the daemon's LIVE yes for THIS
     // turn, a lease store to arm, and no person's stop in this turn (D5).
-    const auto =
-      store !== undefined &&
-      turnId !== "" &&
-      limits?.auto?.(turnId) === true &&
-      !store.isRevoked(ctx.sessionId, turnId);
+    const lendable = store !== undefined && turnId !== "" && limits?.auto?.(turnId) === true;
+    const auto = lendable && !store.isRevoked(ctx.sessionId, turnId);
     if (!auto) {
-      // Auto-accept off (or never on): the lend is over at once — the implicit
-      // lease is ended (`auto-off`) so no token stays armed (OD5), and the
-      // session's lends are void, so the next action asks exactly as before.
+      // D5: a person's stop in this turn — the implicit lease is ended so no
+      // token stays armed; nothing is lent and no approval remembers.
       store?.endImplicit(ctx.sessionId);
+    }
+    if (!lendable) {
+      // Auto-accept off (or never on), or a non-owner turn: the lends are void,
+      // so the next action asks exactly as before (OD5). NEVER on a person's
+      // stop: that stop has already taken back the ONE app it was about
+      // (`dropApp`), and the other apps' grants are the session's
+      // (docs/fix/desktop-app-grant-repeat.md D1, amend. 1).
       store?.forgetGrants(ctx.sessionId);
     }
     return {

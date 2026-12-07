@@ -22,6 +22,7 @@ import {
   CONTAINER_PREVIEW_TOOL,
   CONTAINER_SHARE_TOOL,
   DESKTOP_ACTION_TOOL,
+  DESKTOP_SESSION_ALLOW_NAME,
   type PermissionRequest,
   type PermissionResponse,
   WORKFLOW_APPROVE_TOOL,
@@ -218,6 +219,14 @@ export function toPermissionRequest(update: AskUpdate, hostDesktop = false): Per
           // the surface may let the person type the duration (d4c OD2).
           ...(hostDesktop ? { desktopLeaseMinutes: true as const } : {}),
         }
+      : {}),
+    // ... and, only where the daemon NAMED the narrow option as the session's
+    // grant, that this approval covers the app for the session
+    // (docs/fix/desktop-app-grant-repeat.md D2): a label only — the option id
+    // and the answer are the same `allow_once`.
+    ...(update.tool === DESKTOP_ACTION_TOOL &&
+    update.options.some((o) => o.optionId === "allow_once" && o.name === DESKTOP_SESSION_ALLOW_NAME)
+      ? { desktopSession: true as const }
       : {}),
     tool: update.tool,
     level: "ask",
