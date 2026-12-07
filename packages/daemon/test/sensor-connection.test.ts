@@ -104,7 +104,12 @@ describe("the device gate (T1)", () => {
 
   test("a pairing principal is refused by the pairing gate", async () => {
     const store = new SensorStore();
-    const r = await connected(host({ sensors: store }), { kind: "pairing" });
+    const r = await connected(host({ sensors: store }), {
+      kind: "pairing",
+      pair: (async () => {
+        throw new Error("never");
+      }) as never,
+    });
     expect(await codeOf(r.client, Method.SensorPush, push)).toBe(DomainErrorCode.Unauthorized);
     expect(await codeOf(r.client, Method.SensorState, {})).toBe(DomainErrorCode.Unauthorized);
     expect(store.sources()).toEqual([]);
