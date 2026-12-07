@@ -503,6 +503,48 @@ sync step` holds this. The repro's three `false` lines come from the Context
 second answer of `/model` is the cached one. This is an S2 bug; the new
 `profiles` adapter passes its options through.
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-07*
+
+**M1 — FIXED.** `WorkflowDriver.rebind` (`packages/agent/src/workflow-driver.ts:687`)
+refreshes the PER-BUILD deps of a live driver (`deps` is no longer `readonly`).
+`wiring.ts` hoists `workflowContext`/`workflowRunner` out of the creation branch
+(`packages/cli/src/wiring.ts:1388`), REBINDS a reused driver before returning it
+and — the adjacent hole the same root cause hid — registers `workflow` on the
+rebuilt `tools` registry (`:1398`): before, a `/profile` switch dropped the tool
+from the agent. A rebuild whose profile turns sub-agents OFF has no runner of its
+own; it binds a refusing one (`:1518`) instead of the previous build's, and a
+`run` (command) step still works. `commands` is intentionally NOT rebound: it
+closes over process-level things only (hooks, the project's cwd, the reused
+shell registry), none of which a profile changes.
+
+**Red before green.** `packages/cli/test/workflow-wiring.test.ts` (new describe,
+2 tests): two real builds, the second reusing the first's driver (a
+`createProfileSwitch` overlay, fake providers). On the unfixed wiring the step
+asked `fast-id` and never `cheap-id` (`Expected: > 0, Received: 0`) and
+`offers(second)` was false.
+
+**Mutations (each red, then reverted):**
+
+| Mutation | Red |
+| --- | --- |
+| drop the reuse `rebind` | `cheap-id` 0 requests |
+| rebind `context` only (no `runnerFor`) | `cheap-id` 0 requests |
+| drop `tools.register` on reuse | `offers(second)` false |
+| drop the sub-agents-off guard | `offers(second)` false |
+| guard without its refusing `runnerFor` | step `ok` (the old runner ran it) |
+
+**Evidence.** `workflow-wiring` 15/15; with `session-host-profile`,
+`profile-switch`, `workflow-driver`, `workflow-save`, `wiring`,
+`update-settings`, `workflow-hosted`: 212 pass, 0 fail. `biome check` on the
+three changed files: clean.
+
+**Not verified here.** Whole-repo typecheck and full suite: the gate's. A foreign
+build (a factory that ignores `reuse`, which the host already treats as a
+factory bug) would leave the driver rebound to the discarded build; wiring
+cannot produce one.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-07* (fresh context; same model as the planner, different from the executor)

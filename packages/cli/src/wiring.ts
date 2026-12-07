@@ -1378,11 +1378,26 @@ export function buildAgent(config: TentacleConfig, options: BuildAgentOptions = 
     // fails a docker step before any ask.
     const portWorkloads =
       containers !== undefined ? createWorkloadShellTool(containers) : undefined;
-    // Workflows (docs/feat/agent-workflows.md D3): only where the caller asks
-    // (the worker and `serve`) and NEVER tunnelled — a pod session's asks and
-    // approvals are not the laptop's to keep (AGENTS §7). Same runner deps, the
-    // step's requester as the asker (drift 2), the session's ONE broker below it.
-    if (workflows === undefined && options.workflows === true && !tunnelled) {
+    // The PER-BUILD half of the driver (review round 1, M1): the model and tool
+    // registry a step runs WITH, read lazily at each step. Hoisted out of the
+    // creation branch so a REUSED driver (`options.workflowDriver`, across a
+    // settings sync or a `/profile` switch) is rebound to THIS build's — else
+    // its next step runs on the first build's model and tools. `commands` is
+    // NOT among them: it closes over process-level things (hooks, the project's
+    // cwd, the reused shell registry), which a profile never changes.
+    const workflowContext = () => ({
+      models: Object.keys(config.models),
+      agentTypes: types.map((t) => t.name),
+      harnessTypes: harnessTypeNames,
+    });
+    const workflowRunner = (requester: PermissionRequester) =>
+      createSubagentRunner({ ...runnerDeps, requestPermission: requester }).run;
+    // A driver REUSED across a rebuild (docs/feat/session-settings-apply.md):
+    // rebind it to this build before the agent it rides on is swapped in.
+    if (workflows !== undefined && options.workflows === true && !tunnelled) {
+      workflows.rebind({ context: workflowContext, runnerFor: workflowRunner });
+      tools.register(createWorkflowTool(workflows));
+    } else if (workflows === undefined && options.workflows === true && !tunnelled) {
       const gate = (requester: PermissionRequester) => new PermissionGate(requester, hooks, grants);
       workflows = new WorkflowDriver({
         load: async (name) => loadWorkflowSource(config.cwd, name),
@@ -1396,15 +1411,10 @@ export function buildAgent(config: TentacleConfig, options: BuildAgentOptions = 
         // (docs/feat/mobile-workflows-landing.md D3).
         remove: (name, expected, currentHash) =>
           removeWorkflowFile(config.cwd, name, expected, currentHash),
-        context: () => ({
-          models: Object.keys(config.models),
-          agentTypes: types.map((t) => t.name),
-          harnessTypes: harnessTypeNames,
-        }),
+        context: workflowContext,
         approvals: workflowApprovals(config.configDir, config.cwd),
         request: (req, opts) => permissions.request(req, opts),
-        runnerFor: (requester) =>
-          createSubagentRunner({ ...runnerDeps, requestPermission: requester }).run,
+        runnerFor: workflowRunner,
         commands: {
           authorize: async (command, requester, call) => {
             // A `docker` step is approved as the `workload_shell` call it IS: the
@@ -1500,6 +1510,24 @@ export function buildAgent(config: TentacleConfig, options: BuildAgentOptions = 
       });
       tools.register(createWorkflowTool(workflows));
     }
+  } else if (
+    workflows !== undefined &&
+    options.workflows === true &&
+    options.modelOverride === undefined
+  ) {
+    // A reused driver on a rebuild that turned sub-agents OFF (a profile can):
+    // this build has no runner, and the previous one would run a step on a model
+    // and tool registry the profile dropped (review round 1, M1). Refuse the
+    // step loudly; a `run` (command) step still works, and the tool stays.
+    workflows.rebind({
+      context: () => ({ models: Object.keys(config.models), agentTypes: [], harnessTypes: [] }),
+      runnerFor: () => () => {
+        throw new Error(
+          "sub-agents are off in this session's profile: a workflow agent step cannot run",
+        );
+      },
+    });
+    tools.register(createWorkflowTool(workflows));
   }
 
   // Context reset (docs/feat/context-reset.md): the model renews its own
