@@ -425,6 +425,9 @@ Slices, in order:
    read by the switch (the provider is built by `forDiscovered`, as D3 says). One
    discovery per load is keyed by the `providers` object, because `serve` builds
    each agent from `{ ...config, cwd }` (a WeakMap on the config would miss).
+   **Drift (fix):** the option is `SessionHostOptions.modelDiscovery`, not
+   `discovery` — that name was already the sibling-daemon `DiscoverySource`
+   (`daemon/discover`), so the two collided at typecheck.
 7. **TUI — DONE**: `model-picker.ts` (pure), `panels/model.ts`, registry line,
    `ModelPanel`, effects `setModelPanel`/`setModel`, App host wiring (2 entries),
    `commands/model.ts` (picker, S2-OD9, exported `switchModel`); `modelListLines`

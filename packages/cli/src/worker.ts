@@ -218,7 +218,7 @@ export function workerSessionHost(
     // `/model` (docs/feat/model-switch.md): this host runs its own config's model.
     models: () => modelCatalogue(config),
     // The picker's groups (docs/feat/model-providers-s2.md D3): this host asks its own servers.
-    discovery: modelDiscoveryFor(config),
+    modelDiscovery: modelDiscoveryFor(config),
     ...(deps.mcpStatus ? { mcpStatus: deps.mcpStatus } : {}),
     // A fresh session's context count lacks the MCP tools until they connect:
     // shown as an estimate (`~`) till then (docs/feat/tui-target-badge.md).

@@ -88,7 +88,7 @@ function rig(options: { gateRefresh?: boolean; discovery?: boolean } = {}) {
     ...(options.discovery === false
       ? {}
       : {
-          discovery: {
+          modelDiscovery: {
             snapshot,
             refresh: async () => {
               refreshes += 1;
@@ -333,7 +333,7 @@ describe("session/models with discovery", () => {
       groups?: {
         provider: string;
         state: string;
-        models: { id: string; contextWindow?: number }[];
+        models: { id: string; contextWindow?: number; alias?: string; images?: boolean }[];
       }[];
     }>;
     await r.until(() => r.refreshesSoFar() === 1);

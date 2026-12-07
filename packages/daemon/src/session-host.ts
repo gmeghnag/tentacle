@@ -520,7 +520,7 @@ export interface SessionHostOptions extends TurnErrorPolicy {
    * (docs/feat/model-providers-s2.md D3): the worker and `serve` only. Absent
    * → no `groups` (a pod daemon never asks) and no discovered pick.
    */
-  readonly discovery?: ModelDiscovery;
+  readonly modelDiscovery?: ModelDiscovery;
   /**
    * Whether every tool this daemon will offer is already listed (the worker's
    * MCP servers finished connecting). `false`: a count of a fresh conversation
@@ -2181,7 +2181,7 @@ export class SessionHost {
     if (catalogue === undefined || (hosted !== undefined && modelSwitch === undefined)) {
       throw switchingUnavailable();
     }
-    const discovery = this.opts.discovery;
+    const discovery = this.opts.modelDiscovery;
     if (discovery !== undefined) {
       if (wait) {
         await discovery.refresh();
@@ -2225,7 +2225,7 @@ export class SessionHost {
     if (typeof name !== "string" && name !== null) {
       // A discovered pick: only an id this daemon's own last answer listed, so a
       // client can never make it call a server (or an id) it did not list itself.
-      const discovery = this.opts.discovery;
+      const discovery = this.opts.modelDiscovery;
       if (discovery === undefined || !discovery.has(name.provider, name.id)) {
         throw new RpcError(
           JsonRpcErrorCode.InvalidParams,

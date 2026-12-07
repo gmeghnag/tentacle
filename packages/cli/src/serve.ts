@@ -1005,7 +1005,7 @@ async function reloadedHost(
     // runs its own config's model. `podSessionHost` passes none.
     models: () => modelCatalogue(config),
     // The picker's groups (docs/feat/model-providers-s2.md D3): this daemon asks its own servers.
-    discovery: modelDiscoveryFor(config),
+    modelDiscovery: modelDiscoveryFor(config),
     // `/mcp` (`mcp/status`): the connection set is daemon-wide, so this is the
     // right answer for every session on it (docs/feat/serve-mcp.md S2).
     mcpStatus: () => mcpHub.status(),
