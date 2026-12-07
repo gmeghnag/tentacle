@@ -482,8 +482,8 @@ describe("tentacle browser install on Linux (docs/fix/browser-install-linux.md)"
     const err: string[] = [];
     const out: string[] = [];
     const io = { out: (t: string) => out.push(t), err: (t: string) => err.push(t) };
-    expect(await browserCommand(["setup"], { ...env, platform: "win32" }, io)).toBe(1);
-    expect(err.join("")).toContain("supports macOS and Linux only");
+    expect(await browserCommand(["setup"], { ...env, platform: "freebsd" }, io)).toBe(1);
+    expect(err.join("")).toContain("supports macOS, Linux and Windows only");
     expect(out.join("")).toBe("");
     expect(existsSync(env.configDir)).toBe(false);
   });
