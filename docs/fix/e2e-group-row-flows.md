@@ -75,7 +75,15 @@ The flows are the tests. Red: the three flows fail alone on current `main` (log 
 
 ## Execution
 
-*— (executor)*
+*— claude-sonnet-5-5, 2026-12-07*
+
+- Setup: the worktree had no `node_modules`; ran `bun install --frozen-lockfile` (no lockfile change) so the gate could start.
+- **Red (unedited flows, this branch = main + docs):** `--only 08b-permission-deny` → `GATE FAIL`, `Element not found: Id matching regex: group-group:.*, Index: -1`; `--only 08c-permission-reply` → `GATE FAIL`, same line; `--only 29-tool-rows` → `GATE FAIL`, `Assertion is false: id: tool-mocked-.*-error is not visible`. Load-bearing assumption holds: the failed/denied step is not folded, the flows fail only on the missing group row / the stale not-visible assertion.
+- **Edits (flows only, as in Design):** 08b/08c drop the group tap and add `assertNotVisible group-group:.*` before the `-error` / `-denied` assertion; 29 turns the footer-moment `assertNotVisible -error` into `assertVisible -error` and fixes the comment. No second red appeared in 29.
+- **Green:** `--only` 08b, 08c, 29-tool-rows, 53-tool-group → each `GATE PASS — 1 passed`.
+- **Mutation:** dropped the `error`/`denied` clauses in `groupInputOf` (`tool-steps.ts:465-471`): 08b → `GATE FAIL`, 29 → `GATE FAIL`. Reverted (`git status`: only the three flows changed). 08c not mutation-run separately (it shares the 08b assertion; skipped to save a build slot).
+- Changelog: none (e2e only, per the doc). Drift: none.
+- Not run: the full gate and neighbour 08 (the orchestrator's script does it).
 
 ## Review
 
