@@ -21,7 +21,12 @@ import {
 } from "@tentacle/core";
 import { type DesktopArm, DesktopLeases } from "../src/desktop-leases.ts";
 import type { DesktopHelperOp } from "../src/desktop-wire.ts";
-import { DESKTOP_GUI_ONLY, DESKTOP_TOOL_NAMES, createDesktopToolset } from "../src/desktop.ts";
+import {
+  DESKTOP_BULK_FILES,
+  DESKTOP_GUI_ONLY,
+  DESKTOP_TOOL_NAMES,
+  createDesktopToolset,
+} from "../src/desktop.ts";
 
 const FRAME = "⟪untrusted on-screen content from";
 // 1×1 PNG.
@@ -118,7 +123,7 @@ function build(over: {
   ask?: PermissionRequester;
   leases?: DesktopLeases;
   images?: ToolImageStore;
-  actions?: true;
+  actions?: boolean;
 }) {
   const fake = fakeBackend(over);
   const set = createDesktopToolset({
@@ -907,5 +912,19 @@ describe("the GUI-only line (OD8)", () => {
     const carrying = tools.filter((t) => t.description.includes(DESKTOP_GUI_ONLY));
     expect(carrying.map((t) => t.name).sort()).toEqual(["desktop_launch", "desktop_type"]);
     expect(DESKTOP_GUI_ONLY).toContain("osascript");
+  });
+});
+
+describe("the bulk-files line (desktop-auto-accept D8)", () => {
+  // The owner's sentence, verbatim, and in front of the model exactly when the
+  // desktop group is on. Mutation: drop it from either tool → red.
+  test("is on desktop_launch and desktop_type, and nowhere else", () => {
+    const { tools } = build({ actions: true });
+    const carrying = tools.filter((t) => t.description.includes(DESKTOP_BULK_FILES));
+    expect(carrying.map((t) => t.name).sort()).toEqual(["desktop_launch", "desktop_type"]);
+    expect(DESKTOP_BULK_FILES).toContain("generate the file with code");
+    // The kill switch takes the whole group with it.
+    const off = build({ actions: false });
+    expect(off.tools.every((t) => !t.description.includes(DESKTOP_BULK_FILES))).toBe(true);
   });
 });

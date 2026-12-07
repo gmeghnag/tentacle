@@ -4,8 +4,8 @@
  * daemon-side (docs/feat/tui-foreign-turns.md C2/C6/C8). Pure, React-free:
  * `App.tsx` only executes these decisions.
  */
-import type { ChatMessage } from "@tentacle/core";
-import { compactionOf, compactionSeparatorText } from "@tentacle/core";
+import type { ChatMessage, Notice } from "@tentacle/core";
+import { compactionOf, compactionSeparatorText, info, warning } from "@tentacle/core";
 import { SendNowErrorCode, errorCode } from "./send-now.ts";
 import type { DisplayItem, SessionEvent } from "./state.ts";
 
@@ -33,10 +33,12 @@ export type SessionActivity =
       readonly messages: readonly ChatMessage[];
       readonly reason: "compact" | "context_reset" | "clear" | null;
     }
+  /** A job or sub-agent ended: not the TUI's feed (`jobs.onExit` draws it). */
+  | { readonly kind: "job_end"; readonly exit: unknown }
   /** The session ended daemon-side (another device's close / delete, the reaper). */
   | { readonly kind: "closed"; readonly reason: "closed" | "deleted" | "gone" };
 
-export type FeedStep = "consume" | "hold" | "history" | "closed";
+export type FeedStep = "consume" | "hold" | "history" | "closed" | "ignore";
 
 /**
  * One activity, now. `inFlight`: one of this TUI's runs is streaming (or a
@@ -58,6 +60,8 @@ export function nextStep(input: {
       return inFlight ? "hold" : "consume";
     case "history":
       return inFlight && activity.reason !== "compact" ? "hold" : "history";
+    case "job_end":
+      return "ignore";
     case "closed":
       return "closed";
   }
@@ -110,27 +114,28 @@ export function compactionSeparatorOf(messages: readonly ChatMessage[]): string 
  * closed one is archived, so `/sessions` (when the runtime lists) can reopen
  * it; a deleted one cannot come back.
  */
-export function closedNotice(reason: "closed" | "deleted" | "gone", canList = false): string {
-  const next = "what you type next starts a new session";
+export function closedNotice(reason: "closed" | "deleted" | "gone", canList = false): Notice {
+  const next = "your next message starts a new session";
   if (reason === "gone") {
-    return `_this session ended on the daemon while the link was down — ${next}_`;
+    return warning("This session ended while the link was down", next);
   }
   return reason === "deleted"
-    ? `_this session was deleted on another device — ${next}_`
-    : `_this session was closed on another device — ${next}${canList ? " (/sessions to reopen it)" : ""}_`;
+    ? warning(`Deleted on another device · ${next}`)
+    : warning(`Closed on another device · ${next}${canList ? " · /sessions to reopen it" : ""}`);
 }
 
 /** An own prompt that lost the slot: its text is back in the input (decision 15). */
-export const SLOT_LOST_NOTICE =
-  "_another device started a turn — your message is back in the input (Enter now queues it)_";
+export const SLOT_LOST_NOTICE = info(
+  "Another device started a turn · your message is back in the input",
+);
 
 /**
  * A background warm's chunk threw (a resize re-layout or the idle warm, neither
  * of which a turn awaits). Surfaced as a visible system line, so the failure is
  * not only an unhandled rejection (docs/feat/tui-run-chunked.md, Review R1).
  */
-export function warmFailureNotice(error: unknown): string {
-  return `_a background layout failed: ${String(error)}_`;
+export function warmFailureNotice(error: unknown): Notice {
+  return warning("A background layout failed", String(error));
 }
 
 /**

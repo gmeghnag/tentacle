@@ -10,6 +10,7 @@ export * from "./stream-channel.ts";
 export * from "./byte-framer.ts";
 export * from "./blob-mux.ts";
 export * from "./errors.ts";
+export * from "./json-shape.ts";
 export * from "./peer.ts";
 /** RFC 4648 base64 (dependency-free: the app's Hermes has neither `Buffer` nor `btoa`), shared
  *  with the secure channel's framing; the STRICT decode (canonical text only) reads

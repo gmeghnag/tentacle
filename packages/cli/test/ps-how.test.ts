@@ -4,6 +4,7 @@
  * (docs/feat/ps-how-to-reach.md T2, T3, T8).
  */
 import { describe, expect, test } from "bun:test";
+import { resolve } from "node:path";
 import {
   type Opener,
   type PairedComputer,
@@ -172,13 +173,20 @@ describe("connectHint: the frames of D6 (T8)", () => {
     expect(connectHint("~/locked", ctx)).toContain(
       "open it with: pair it: cd ~/locked && tentacle pair",
     );
+    // The start command names the folder as the shell reaches it. `ctx.home` is
+    // a POSIX fixture, so on win32 the product cannot fold it to `~` and prints
+    // the resolved path, quoted (the real CLI hands over a resolved home).
+    const folder = process.platform === "win32" ? `'${resolve(`${HOME}/empty`)}'` : "~/empty";
     expect(connectHint("~/empty", ctx)).toBe(
-      "~/empty is a folder with no daemon running\n        start one: cd ~/empty && tentacle daemon, then: tentacle attach ~/empty",
+      `~/empty is a folder with no daemon running\n        start one: cd ${folder} && tentacle daemon, then: tentacle attach ${folder}`,
     );
     // Relative to the cwd.
     expect(connectHint("../work", ctx)).toContain("its daemon is not paired");
-    // What the shell hands over for a typed `~/assistant`.
-    expect(connectHint(`${HOME}/assistant`, ctx)).toStartWith("~/assistant is a folder;");
+    // What the shell hands over for a typed `~/assistant` — spelled back the way
+    // it arrived: `~/assistant` on POSIX, the resolved path on win32 (same
+    // fixture limit as `folder` above).
+    const spelled = process.platform === "win32" ? resolve(`${HOME}/assistant`) : "~/assistant";
+    expect(connectHint(`${HOME}/assistant`, ctx)).toStartWith(`${spelled} is a folder;`);
   });
 
   test("nothing matches → undefined", () => {

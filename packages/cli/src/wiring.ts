@@ -803,6 +803,19 @@ export interface BuildAgentOptions {
    * `previews.enabled` passes it — never the worker or a pod daemon.
    */
   readonly previews?: (() => import("@tentacle/core").PreviewsLink | null) | undefined;
+  /**
+   * May THIS turn's desktop actions run without asking (docs/feat/
+   * desktop-auto-accept.md D3)? The LAZY seam `AgentContext.desktopAuto` hands
+   * the factory, read per call on the daemon's LIVE auto-accept — passed only
+   * where a desktop toolset exists (the worker and `serve`), never a pod.
+   */
+  readonly desktopAuto?: ((turnId: string) => boolean) | undefined;
+  /**
+   * The session's auto-accept generation (D4/amend. 1): the toolset voids a
+   * session's desktop grants when it moves, so off→on with no desktop action in
+   * between asks again. Threaded beside `desktopAuto` (same hosts, same seam).
+   */
+  readonly desktopAutoEpoch?: (() => number) | undefined;
   readonly workloadShell?:
     | { readonly backend: import("@tentacle/tools").WorkloadShellBackend }
     | undefined;
@@ -1571,6 +1584,10 @@ export function buildAgent(config: TentacleConfig, options: BuildAgentOptions = 
       maxEdge: imageFileMaxEdge(config.provider),
       maxImageBytes: imageLimitValues.maxBytes,
       ask: (req, opts) => permissions.request(req, opts),
+      // D3/D4: the session's lend, read per action (a switch flipped mid-turn is
+      // seen at the very next one); absent → today's asks.
+      ...(options.desktopAuto !== undefined ? { auto: options.desktopAuto } : {}),
+      ...(options.desktopAutoEpoch !== undefined ? { autoEpoch: options.desktopAutoEpoch } : {}),
     })) {
       tools.register(tool);
     }
@@ -1747,6 +1764,17 @@ export async function connectConfiguredMcp(
   tools: ToolRegistry,
 ): Promise<ConnectMcpResult> {
   const result = await connectMcpServers(config.mcpServers);
+  registerMcpTools(result, tools);
+  return result;
+}
+
+/**
+ * The registering half of `connectConfiguredMcp`: put an already-connected
+ * set of MCP tools into `tools`. A caller that builds its agent AFTER the
+ * connection (the one-shot's in-process session host, which builds per
+ * session) registers on each build.
+ */
+export function registerMcpTools(result: ConnectMcpResult, tools: ToolRegistry): void {
   for (const tool of result.tools) {
     try {
       tools.register(tool);
@@ -1754,5 +1782,4 @@ export async function connectConfiguredMcp(
       // A name clash with a built-in/other server: skip the duplicate.
     }
   }
-  return result;
 }

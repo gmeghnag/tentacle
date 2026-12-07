@@ -8,6 +8,7 @@ import {
   isSubagentName,
 } from "@tentacle/protocol";
 import { assignName } from "./item-name.ts";
+import { boundJobEnd, failureWhy } from "./job-end.ts";
 /**
  * The persistence contract of a background sub-agent
  * (docs/feat/subagent-ledger-log.md) — a pure, React-free, IO-free,
@@ -391,6 +392,11 @@ function subjectOf(job: AgentJob): string {
   return job.description === "" ? ref : `${ref} (${job.description})`;
 }
 
+/** The labels a note's `end` names the child by. */
+function namingOf(job: AgentJob): { name?: string; description: string } {
+  return { ...(job.name !== undefined ? { name: job.name } : {}), description: job.description };
+}
+
 /**
  * The note a lost child leaves (user role, model-visible): the restart killed
  * it, so its work product is gone and its side effects may not be.
@@ -399,7 +405,11 @@ export function subagentLostNote(job: AgentJob): ChatMessage {
   return {
     role: "user",
     content: `[background] sub-agent ${subjectOf(job)} was lost: the session restarted before it finished. Its partial work may have had side effects; check before redoing it.`,
-    note: { kind: NOTE_KIND.subagentLost, id: job.agentId },
+    note: {
+      kind: NOTE_KIND.subagentLost,
+      id: job.agentId,
+      end: boundJobEnd({ ...namingOf(job), lost: true }),
+    },
   };
 }
 
@@ -423,7 +433,13 @@ export function subagentReportNote(job: AgentJob, headline?: string): ChatMessag
     job.report !== undefined && job.report !== ""
       ? `${head}\n${job.report}`
       : `[background] sub-agent ${subjectOf(job)} ended${stopped} before the session restarted; it left no report.`;
-  return { role: "user", content, note: { kind: NOTE_KIND.subagentReport, id: job.agentId } };
+  const why = failed ? failureWhy(job.report ?? "") : undefined;
+  const end = boundJobEnd({
+    ...namingOf(job),
+    ...(job.stopReason !== undefined ? { stopReason: job.stopReason } : {}),
+    ...(why !== undefined ? { why } : {}),
+  });
+  return { role: "user", content, note: { kind: NOTE_KIND.subagentReport, id: job.agentId, end } };
 }
 
 /**

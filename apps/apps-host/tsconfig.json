@@ -2,6 +2,9 @@
   "$schema": "https://json.schemastore.org/tsconfig",
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
+    // DOM: the WebCrypto type names (`CryptoKeyPair`, `BufferSource`) that
+    // `@tentacle/transport/pq-bun` uses; the root project gets them via React's types.
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "baseUrl": ".",
     "paths": {
       "@tentacle/protocol": ["../../packages/protocol/src/index.ts"],

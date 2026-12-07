@@ -10,7 +10,7 @@
 import { chmodSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve as resolvePath } from "node:path";
 import type { ProjectHooks } from "@tentacle/config";
-import type { PermissionBroker, PermissionResponse } from "@tentacle/core";
+import { type Notice, type PermissionBroker, type PermissionResponse, info } from "@tentacle/core";
 import {
   type HooksTrustParams,
   HooksTrustParamsSchema,
@@ -168,7 +168,7 @@ export function createHooksTrustResolver(opts: {
   readonly broker: PermissionBroker;
   readonly interactive: boolean;
   readonly store?: HooksTrustStore;
-  readonly notify?: (line: string) => void;
+  readonly notify?: (notice: Notice) => void;
 }): HooksTrustResolver {
   return async (p, signal) => {
     const store = opts.store;
@@ -178,7 +178,7 @@ export function createHooksTrustResolver(opts: {
     }
     if (pre === "declined") {
       if (!opts.interactive) {
-        opts.notify?.(`project hooks of ${p.folder} not run: no one to ask (non-interactive)`);
+        opts.notify?.(info("Project hooks not run", "no one to ask · non-interactive"));
       }
       return { trusted: false };
     }

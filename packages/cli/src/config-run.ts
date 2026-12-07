@@ -41,6 +41,8 @@ import {
   configKeyNodes,
   docForKey,
   flattenStored,
+  ignoredKeyNotices,
+  ignoredKeysOf,
   isArgvRefusedSecret,
   isFormerDefaultConfig,
   isSecretReference,
@@ -1012,7 +1014,16 @@ function listAll(input: ConfigRunInput): ConfigRunResult {
     return { code: 0, out: rows.length === 0 ? "[]\n" : `[${rows.join(",")}]\n`, err: "" };
   }
   const missing = present ? "" : line(`[error] no config file at ${shown(input.configPath)}`);
-  return { code: 0, out: `${entries.map(effectiveLine).join("\n")}\n`, err: missing };
+  // Keys a newer tentacle wrote that this version ignores at start (D6): the
+  // same two lines the start-up notice prints, never a change to the file.
+  const ignoredNotes = ignoredKeyNotices(ignoredKeysOf(file))
+    .map((notice) => line(`[notice] ${notice}`))
+    .join("");
+  return {
+    code: 0,
+    out: `${entries.map(effectiveLine).join("\n")}\n`,
+    err: missing + ignoredNotes,
+  };
 }
 
 /** Answer one `tentacle config` invocation. Pure logic above; I/O only here. */

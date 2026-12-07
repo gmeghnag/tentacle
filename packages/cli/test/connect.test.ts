@@ -659,13 +659,13 @@ describe("connect: quit detaches, resume attaches", () => {
       },
     });
     expect(writtenDuringTui).toBe(0);
-    expect(written).toEqual([
-      `[attach] left session ${id.slice(0, 6)} on the daemon — resume: tentacle attach ws://h:1 --resume ${id}\n`,
-    ]);
+    // Default deps = not a terminal: no escape bytes.
+    expect(written).toEqual([`tentacle attach ws://h:1 --resume ${id}\n`]);
+    expect(written.join("")).not.toContain("\x1b");
   });
 
-  test("a typed /quit says the session is ARCHIVED and how to reopen it, not «left»", async () => {
-    // Mutation: drop the `quitIds` branch → the line is absent (or says «left»).
+  test("a typed /quit prints the one command that reopens the archived session", async () => {
+    // Mutation: drop the `quitIds` branch → the line is absent.
     const g = gatedHost();
     const [daemonCh, clientCh] = createChannelPair();
     new Connection(daemonCh, g.host);
@@ -680,19 +680,41 @@ describe("connect: quit detaches, resume attaches", () => {
         options.closeOnQuit?.(true);
       },
     });
-    expect(written.join("")).toContain(
-      `[attach] session ${id.slice(0, 6)} ended and archived — reopen: tentacle attach ws://h:1 --resume ${id} (or /sessions)\n`,
-    );
-    expect(written.join("")).not.toContain("left session");
+    expect(written).toEqual([`tentacle attach ws://h:1 --resume ${id}\n`]);
+    expect(written.join("")).not.toContain("\x1b");
   });
 
-  test("QN2: my rows still queued at the quit are said to stay on the daemon", async () => {
+  test("on a colour terminal the left and the archived commands are dimmed", async () => {
+    for (const quit of [false, true]) {
+      const g = gatedHost();
+      const [daemonCh, clientCh] = createChannelPair();
+      new Connection(daemonCh, g.host);
+      const written: string[] = [];
+      let id = "";
+      await connectTui({ url: "ws://h:1" }, (l) => written.push(l), {
+        dial: () => async () => clientCh,
+        colour: true,
+        startTui: async (_agent, options) => {
+          const used = options.createSession?.();
+          await drain(used?.send("hi") ?? []);
+          id = used?.sessionId ?? "";
+          if (quit) {
+            options.closeOnQuit?.(true);
+          }
+        },
+      });
+      expect(written).toEqual([`\x1b[2mtentacle attach ws://h:1 --resume ${id}\x1b[22m\n`]);
+    }
+  });
+
+  test.each([false, true])("QN2: my queued rows are said to stay (colour %p)", async (colour) => {
     const g = gatedHost();
     const [daemonCh, clientCh] = createChannelPair();
     new Connection(daemonCh, g.host);
     const written: string[] = [];
     await connectTui({ url: "ws://h:1" }, (l) => written.push(l), {
       dial: () => async () => clientCh,
+      colour,
       startTui: async (_agent, options) => {
         const s = options.createSession?.();
         void drain(s?.send("gate") ?? []);
@@ -701,7 +723,11 @@ describe("connect: quit detaches, resume attaches", () => {
         await until(() => (s as { stayingRows?: () => number } | undefined)?.stayingRows?.() === 1);
       },
     });
-    expect(written.some((l) => l.includes("1 queued message stays on the daemon"))).toBe(true);
+    const queued = written.find((l) => l.includes("1 queued message stays on the daemon")) ?? "";
+    expect(queued).toContain("[attach] 1 queued message");
+    expect(queued.startsWith("\x1b[2m")).toBe(colour);
+    expect(queued.endsWith("\x1b[22m\n")).toBe(colour);
+    expect(queued.includes("\x1b")).toBe(colour);
     g.open();
   });
 });

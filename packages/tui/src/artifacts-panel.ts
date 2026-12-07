@@ -18,7 +18,14 @@
  * passes `oneLine`, and a `kind` is narrowed through `artifactKindOf`, so an
  * unknown kind from a newer daemon reads as `other` — saved, never opened.
  */
-import { artifactCard } from "@tentacle/core";
+import {
+  type Notice,
+  artifactCard,
+  info,
+  needsNewer,
+  unavailableHere,
+  warning,
+} from "@tentacle/core";
 import type { ArtifactMeta } from "@tentacle/protocol";
 import { chartToolBody } from "./chart-lines.ts";
 import { oneLine } from "./commands.ts";
@@ -54,10 +61,10 @@ export const ARTIFACTS_HINT =
   "↑↓ select · → versions · enter open · s save · n network · esc close";
 
 /** A runtime whose session cannot list artifacts (an older daemon, or one with no store). */
-export const NO_ARTIFACT_LIST = "_Artifacts aren't available on this runtime._";
+export const NO_ARTIFACT_LIST = info(unavailableHere("listing artifacts"));
 
 /** The panel is reachable but nothing can open a version yet (S6b wires the opener). */
-export const NO_ARTIFACT_OPENER = "_Opening artifacts isn't available on this runtime._";
+export const NO_ARTIFACT_OPENER = info(unavailableHere("opening artifacts"));
 
 /**
  * The panel's rows as an artifact-major list: each artifact once, newest
@@ -329,11 +336,11 @@ export function artifactAt(data: ArtifactsData | null, tree: TreeState): Artifac
  * A list that failed, in the user's words: an older daemon is a fact, not an
  * error, and says so (`MethodNotFound`: the daemon predates `artifact/list`).
  */
-export function artifactsListError(error: unknown): string {
+export function artifactsListError(error: unknown): Notice {
   const code = (error as { code?: unknown } | null)?.code;
   if (code === -32601) {
-    return "_This daemon can't show artifacts — it needs a newer tentacle._";
+    return info(needsNewer("showing artifacts"));
   }
   const text = oneLine(error instanceof Error ? error.message : String(error));
-  return `_Couldn't list artifacts: ${text}_`;
+  return warning("Couldn't list artifacts", text);
 }

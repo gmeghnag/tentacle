@@ -36,7 +36,8 @@ import {
   printParseErrorCode,
   stripComments,
 } from "jsonc-parser";
-import { type FileConfig, FileConfigSchema } from "./schema.ts";
+import type { FileConfig } from "./schema.ts";
+import { ignoredKeysOf, parseConfigTolerant } from "./unknown-keys.ts";
 
 /** What an edit does at its path. */
 export type EditOp =
@@ -207,12 +208,29 @@ function issueLines(error: {
  */
 export function validateFileConfig(
   value: unknown,
+  /**
+   * The ignored (unknown, non-typo) key paths the document ALREADY had — a file
+   * written for a newer tentacle stays editable. When given, an edit that ADDS
+   * one is refused (D7); omitted, ignored keys are accepted.
+   */
+  alreadyIgnored?: readonly string[],
 ): { readonly ok: true; readonly config: FileConfig } | EditFailure {
-  const parsed = FileConfigSchema.safeParse(value);
-  if (parsed.success) {
-    return { ok: true, config: parsed.data };
+  const parsed = parseConfigTolerant(value);
+  if (parsed.ok) {
+    const added = alreadyIgnored
+      ? parsed.ignored.filter((key) => !alreadyIgnored.includes(key.path))
+      : [];
+    if (added.length > 0) {
+      return fail(
+        `the result would add a key this version does not know (${added.map((key) => key.path).join(", ")})`,
+        { hint: "check the spelling, or update tentacle" },
+      );
+    }
+    return { ok: true, config: parsed.config };
   }
-  const issues = issueLines(parsed.error);
+  const issues = issueLines({
+    issues: parsed.issues as Parameters<typeof issueLines>[0]["issues"],
+  });
   return fail(
     `the result would not be valid config (${issues.length} issue${issues.length === 1 ? "" : "s"})`,
     {
@@ -515,6 +533,7 @@ export function planConfigEdits(
     return parsed;
   }
   let value = parsed.value;
+  const before = ignoredKeysOf(parsed.value).map((key) => key.path);
   let edited = text;
   for (const { segments, op } of edits) {
     const applied = applyEdit(value, segments, op);
@@ -532,7 +551,7 @@ export function planConfigEdits(
     }
     edited = repairOrphanComma(edited) ?? edited;
   }
-  const validated = validateFileConfig(value);
+  const validated = validateFileConfig(value, before);
   if (!validated.ok) {
     return validated;
   }
@@ -561,7 +580,10 @@ export function planConfigEdit(input: {
   if (!applied.ok) {
     return applied;
   }
-  const validated = validateFileConfig(applied.value);
+  const validated = validateFileConfig(
+    applied.value,
+    ignoredKeysOf(parsed.value).map((key) => key.path),
+  );
   if (!validated.ok) {
     return validated;
   }

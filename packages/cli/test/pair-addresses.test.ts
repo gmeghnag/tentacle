@@ -32,8 +32,8 @@ const record = (over: Partial<DaemonRecord> = {}): DaemonRecord => ({
 });
 
 const LAN = [
-  { address: "192.168.1.8", family: "IPv4", internal: false },
-  { address: "100.101.7.6", family: "IPv4", internal: false },
+  { address: "203.0.113.8", family: "IPv4", internal: false },
+  { address: "100.64.0.1", family: "IPv4", internal: false },
   { address: "127.0.0.1", family: "IPv4", internal: true },
   { address: "::1", family: "IPv6", internal: true },
 ] as const;
@@ -60,7 +60,7 @@ describe("loopback", () => {
   });
 
   test("a real bind is not loopback", () => {
-    for (const host of ["0.0.0.0", "::", "192.168.1.8", "100.101.7.6", "fd00::1", "example.test"]) {
+    for (const host of ["0.0.0.0", "::", "203.0.113.8", "100.64.0.1", "fd00::1", "example.test"]) {
       expect(isLoopbackHost(host)).toBe(false);
     }
   });
@@ -73,15 +73,15 @@ describe("loopback", () => {
 describe("wildcard binds", () => {
   test("0.0.0.0 → each non-internal IPv4, in interface order", () => {
     expect(addresses({ records: [record()], interfaces: LAN })).toEqual([
-      "ws://192.168.1.8:4000/e2e",
-      "ws://100.101.7.6:4000/e2e",
+      "ws://203.0.113.8:4000/e2e",
+      "ws://100.64.0.1:4000/e2e",
     ]);
   });
 
   test(":: is the same every-interface bind (mutation: only 0.0.0.0 is expanded)", () => {
     expect(addresses({ records: [record({ host: "::" })], interfaces: LAN })).toEqual([
-      "ws://192.168.1.8:4000/e2e",
-      "ws://100.101.7.6:4000/e2e",
+      "ws://203.0.113.8:4000/e2e",
+      "ws://100.64.0.1:4000/e2e",
     ]);
   });
 
@@ -91,14 +91,14 @@ describe("wildcard binds", () => {
         records: [record({ port: 4000 }), record({ pid: 2, port: 5000 })],
         interfaces: [LAN[0]],
       }),
-    ).toEqual(["ws://192.168.1.8:4000/e2e", "ws://192.168.1.8:5000/e2e"]);
+    ).toEqual(["ws://203.0.113.8:4000/e2e", "ws://203.0.113.8:5000/e2e"]);
   });
 });
 
 describe("explicit binds", () => {
   test("a specific address is itself only (not the other interfaces)", () => {
-    expect(addresses({ records: [record({ host: "192.168.1.8" })], interfaces: LAN })).toEqual([
-      "ws://192.168.1.8:4000/e2e",
+    expect(addresses({ records: [record({ host: "203.0.113.8" })], interfaces: LAN })).toEqual([
+      "ws://203.0.113.8:4000/e2e",
     ]);
   });
 
@@ -110,8 +110,8 @@ describe("explicit binds", () => {
 
   test("tls decides wss (mutation: always ws → a TLS daemon is undialable)", () => {
     expect(
-      addresses({ records: [record({ host: "192.168.1.8", tls: true })], interfaces: LAN }),
-    ).toEqual(["wss://192.168.1.8:4000/e2e"]);
+      addresses({ records: [record({ host: "203.0.113.8", tls: true })], interfaces: LAN }),
+    ).toEqual(["wss://203.0.113.8:4000/e2e"]);
   });
 });
 
@@ -119,21 +119,21 @@ describe("--address", () => {
   test("is appended after the daemons' own, in the order given", () => {
     expect(
       addresses({
-        records: [record({ host: "192.168.1.8" })],
+        records: [record({ host: "203.0.113.8" })],
         interfaces: LAN,
         extra: ["ws://relay.test:8443/e2e", "wss://other.test/e2e"],
       }),
-    ).toEqual(["ws://192.168.1.8:4000/e2e", "ws://relay.test:8443/e2e", "wss://other.test/e2e"]);
+    ).toEqual(["ws://203.0.113.8:4000/e2e", "ws://relay.test:8443/e2e", "wss://other.test/e2e"]);
   });
 
   test("dedup keeps the FIRST occurrence (order is the phone's dial order)", () => {
     expect(
       addresses({
-        records: [record({ host: "192.168.1.8" })],
+        records: [record({ host: "203.0.113.8" })],
         interfaces: LAN,
-        extra: ["ws://192.168.1.8:4000/e2e", "ws://192.168.1.8:4000/e2e"],
+        extra: ["ws://203.0.113.8:4000/e2e", "ws://203.0.113.8:4000/e2e"],
       }),
-    ).toEqual(["ws://192.168.1.8:4000/e2e"]);
+    ).toEqual(["ws://203.0.113.8:4000/e2e"]);
   });
 
   test("an address a phone cannot dial is REFUSED, never dropped", () => {
@@ -193,8 +193,8 @@ describe("a record's own addresses go in the QR, after the direct ones", () => {
 
   test("direct first, relay last: the bind's addresses, then the record's own", () => {
     expect(addresses({ records: [record({ addresses: [RELAY] })], interfaces: LAN })).toEqual([
-      "ws://192.168.1.8:4000/e2e",
-      "ws://100.101.7.6:4000/e2e",
+      "ws://203.0.113.8:4000/e2e",
+      "ws://100.64.0.1:4000/e2e",
       RELAY,
     ]);
   });
@@ -217,10 +217,10 @@ describe("a record's own addresses go in the QR, after the direct ones", () => {
   test("the same address twice (bind-derived and record) appears ONCE, first wins", () => {
     expect(
       addresses({
-        records: [record({ host: "192.168.1.8", addresses: ["ws://192.168.1.8:4000/e2e"] })],
+        records: [record({ host: "203.0.113.8", addresses: ["ws://203.0.113.8:4000/e2e"] })],
         interfaces: LAN,
       }),
-    ).toEqual(["ws://192.168.1.8:4000/e2e"]);
+    ).toEqual(["ws://203.0.113.8:4000/e2e"]);
   });
 
   test("relay addresses go LAST for the whole QR, not just within one record", () => {
@@ -239,10 +239,10 @@ describe("a record's own addresses go in the QR, after the direct ones", () => {
         interfaces: LAN,
       }),
     ).toEqual([
-      "ws://192.168.1.8:4000/e2e",
-      "ws://100.101.7.6:4000/e2e",
-      "ws://192.168.1.8:4001/e2e",
-      "ws://100.101.7.6:4001/e2e",
+      "ws://203.0.113.8:4000/e2e",
+      "ws://100.64.0.1:4000/e2e",
+      "ws://203.0.113.8:4001/e2e",
+      "ws://100.64.0.1:4001/e2e",
       RELAY,
       RELAY_2,
     ]);
@@ -258,8 +258,8 @@ describe("a record's own addresses go in the QR, after the direct ones", () => {
         extra: ["ws://my-tailnet:4000/e2e"],
       }),
     ).toEqual([
-      "ws://192.168.1.8:4000/e2e",
-      "ws://100.101.7.6:4000/e2e",
+      "ws://203.0.113.8:4000/e2e",
+      "ws://100.64.0.1:4000/e2e",
       "ws://my-tailnet:4000/e2e",
       RELAY,
     ]);
@@ -294,12 +294,12 @@ describe("Tailscale", () => {
     expect(isCarrierGradeNat("100.127.255.255")).toBe(true);
     expect(isCarrierGradeNat("100.63.0.1")).toBe(false);
     expect(isCarrierGradeNat("100.128.0.1")).toBe(false);
-    expect(isCarrierGradeNat("192.168.1.8")).toBe(false);
+    expect(isCarrierGradeNat("203.0.113.8")).toBe(false);
   });
 
   test("a tailnet address is published alongside the LAN one (both reach a phone)", () => {
     expect(addresses({ records: [record()], interfaces: LAN })).toContain(
-      "ws://100.101.7.6:4000/e2e",
+      "ws://100.64.0.1:4000/e2e",
     );
   });
 });

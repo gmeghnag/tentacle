@@ -5,6 +5,7 @@
  * fires the bound, so nothing sleeps.
  */
 import { describe, expect, test } from "bun:test";
+import { encodeBase64Url } from "@tentacle/protocol";
 import { createAppLog, entriesToText } from "../src/app-log.ts";
 import { type PushClient, type PushPlatform, createPushManager } from "../src/push-manager.ts";
 import type { PushFacts, PushPermission } from "../src/push-registration.ts";
@@ -16,7 +17,13 @@ import {
 
 const TOKEN = "a".repeat(64);
 const KEY = "k".repeat(43);
-const FACTS: PushFacts = { token: TOKEN, env: "production", key: KEY };
+const PSK = encodeBase64Url(new Uint8Array(32).fill(21));
+const FACTS: PushFacts = { token: TOKEN, env: "production", key: KEY, psk: PSK };
+/** The paired computer's record: a registration needs its pinned key. */
+const RECORD = {
+  ...{ id: "c1", name: "c1", computerKey: "c".repeat(43), addresses: [] },
+  ...{ deviceName: "iPhone", pairedAt: 1, deviceKey: "d".repeat(43) },
+};
 
 const never = <T>(): Promise<T> => new Promise<T>(() => {});
 
@@ -50,7 +57,7 @@ function setup(over: Partial<PushPlatform>) {
   const log = createAppLog({ now: () => 0, capacity: 500 });
   const clock = fakeTimer();
   const manager = createPushManager({
-    store: { get: async () => undefined, setPush: async () => {} },
+    store: { get: async () => RECORD, setPush: async () => {} },
     toggle: { read: async () => ({ enabled: true, writable: true }), write: async () => {} },
     log: (level, fields) => {
       log.log(level, "push", fields);
@@ -177,6 +184,7 @@ describe("every push step is in the exported log", () => {
     }
     expect(lines).not.toContain(TOKEN);
     expect(lines).not.toContain(KEY);
+    expect(lines).not.toContain(PSK);
     // docs/fix/mobile-log-token-field.md: no line may read like a leaked query
     // (`token=…`) — flow 21's canary and a person reading the exported log both
     // take it as one, even when the value is only a yes/no.

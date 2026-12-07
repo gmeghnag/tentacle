@@ -107,6 +107,7 @@ function pushSide() {
     token: "a".repeat(64),
     env: "sandbox",
     key: encodeBase64Url(publicKeyOf(new Uint8Array(32).fill(3))),
+    psk: encodeBase64Url(new Uint8Array(32).fill(4)),
     registeredAt: 1,
   });
   if (!written.ok) throw new Error(written.reason);

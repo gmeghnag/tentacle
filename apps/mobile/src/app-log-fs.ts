@@ -53,6 +53,8 @@ export interface LogFiles {
   readLive(): Promise<string>;
   /** Write the live file (atomically enough: one replace). */
   writeLive(text: string): Promise<void>;
+  /** Append text to the live file's end (the file system's own append, no read). */
+  appendLive(text: string): Promise<void>;
   /** Copy the live file to the predecessor slot, then start the live one over. */
   rotateToPrevious(): Promise<void>;
   /** The directory exports are written into (the caches dir). */
@@ -91,28 +93,52 @@ export interface AppLogFile {
 }
 
 export function createAppLogFile(files: LogFiles): AppLogFile {
-  return {
-    async append(entry: AppLogEntry): Promise<void> {
-      try {
+  // One tail promise: an append is a read-modify-write, so overlapping drains
+  // would lose lines. Each append waits for the previous one (call order kept);
+  // `appendNow` never rejects, so a failed append cannot wedge the chain.
+  let tail: Promise<void> = Promise.resolve();
+  // The live file's length, kept in memory: seeded by ONE read at the first
+  // append (the previous run's file), then advanced by each written length. The
+  // file is never read to be written back — on a device a read right after a
+  // write came back stale or empty, and a read-modify-write lost lines.
+  let size: number | undefined;
+  async function appendNow(entry: AppLogEntry): Promise<void> {
+    try {
+      if (size === undefined) {
         const current = await files.readLive();
-        let base = current === "" || isReadableLog(current) ? current : "";
         if (current !== "" && !isReadableLog(current)) {
           // F19: an unknown or corrupt file is rotated away, never appended to.
           await files.rotateToPrevious();
+          size = 0;
+        } else {
+          size = current.length;
         }
-        const line = entriesToText([entry]);
-        // Rotate BEFORE writing: the predecessor is what keeps the history, so
-        // the decision is "would appending overflow the live file". After a
-        // rotation the live file starts over at the header (the just-rotated
-        // content is the predecessor's).
-        if (base !== "" && base.length + line.length + 1 > LOG_FILE_MAX_BYTES) {
-          await files.rotateToPrevious();
-          base = "";
-        }
-        await files.writeLive(afterAppend(base, line));
-      } catch {
-        // The log is diagnostics: it must never break the app or the launch path.
       }
+      const line = entriesToText([entry]);
+      // Rotate BEFORE writing: the predecessor is what keeps the history, so
+      // the decision is "would appending overflow the live file". After a
+      // rotation the live file starts over at the header (the just-rotated
+      // content is the predecessor's).
+      if (size > 0 && size + line.length + 1 > LOG_FILE_MAX_BYTES) {
+        await files.rotateToPrevious();
+        size = 0;
+      }
+      if (size === 0) {
+        const fresh = afterAppend("", line);
+        await files.writeLive(fresh);
+        size = fresh.length;
+      } else {
+        await files.appendLive(`${line}\n`);
+        size += line.length + 1;
+      }
+    } catch {
+      // The log is diagnostics: it must never break the app or the launch path.
+    }
+  }
+  return {
+    append(entry: AppLogEntry): Promise<void> {
+      tail = tail.then(() => appendNow(entry));
+      return tail;
     },
     async previousEntries(): Promise<string> {
       try {

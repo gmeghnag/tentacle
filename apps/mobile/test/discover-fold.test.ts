@@ -6,8 +6,8 @@ import { describe, expect, test } from "bun:test";
 import type { DaemonDiscovery } from "@tentacle/protocol";
 import { discoveryPatch } from "../src/discover-fold.ts";
 
-const OLD = "ws://192.168.1.20:4000/s/AAAAAAAAAAAAAAAAAAAAAA/e2e";
-const NEW = "ws://192.168.1.31:4007/s/AAAAAAAAAAAAAAAAAAAAAA/e2e";
+const OLD = "ws://203.0.113.20:4000/s/AAAAAAAAAAAAAAAAAAAAAA/e2e";
+const NEW = "ws://203.0.113.31:4007/s/AAAAAAAAAAAAAAAAAAAAAA/e2e";
 const RELAY = "wss://relay.example/d/AAAAAAAAAAAAAAAAAAAAAA/e2e";
 const self = (addresses: string[], cwd = "/u/tentacle"): DaemonDiscovery => ({
   rev: 1,

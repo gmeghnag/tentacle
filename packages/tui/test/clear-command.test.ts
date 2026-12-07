@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { info, warning } from "@tentacle/core";
 import {
   CLEARED_ELSEWHERE_NOTICE,
   CLEAR_DID_NOTHING_NOTICE,
@@ -34,22 +35,22 @@ describe("clearCommandStep", () => {
 
 describe("notices", () => {
   test("the failure notice says the chat is still the same session", () => {
-    expect(clearFailedNotice("a turn is already running")).toBe(
-      "_/clear failed: a turn is already running — still in this session_",
+    expect(clearFailedNotice("a turn is already running")).toEqual(
+      warning("Couldn't clear", "a turn is already running"),
     );
   });
 
   test("a dropped link is 'no answer' (the clear may have landed), any other error is 'still in this session'", () => {
-    expect(clearErrorNotice("link dropped — the request was not retried")).toBe(
-      "_/clear: no answer — the screen follows the daemon when the link is back_",
+    expect(clearErrorNotice("link dropped — the request was not retried")).toEqual(
+      warning("Couldn't clear", "no answer · the screen follows it when the link is back"),
     );
-    expect(clearErrorNotice("a turn is already running")).toBe(
+    expect(clearErrorNotice("a turn is already running")).toEqual(
       clearFailedNotice("a turn is already running"),
     );
   });
 
   test("the foreign-clear notice", () => {
-    expect(CLEARED_ELSEWHERE_NOTICE).toBe("_the conversation was cleared on another device_");
+    expect(CLEARED_ELSEWHERE_NOTICE).toEqual(info("Chat cleared on another device"));
   });
 
   test("a `{0, 0}` clear with a chat on screen is said; an empty transcript says nothing", () => {

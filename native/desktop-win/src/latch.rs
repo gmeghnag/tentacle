@@ -11,6 +11,12 @@
 //!   disarmed, stopped or expired;
 //! - `stop_all` clears every token and NAMES them, so the caller can emit one
 //!   `stopped` event each (the kill switch, a person's own input, a lock, …).
+//!
+//! One token store per helper, and CROSS-PROCESS that is the whole rule
+//! (docs/fix/desktop-indicator-single.md): the desktop group's `armed` lock
+//! (`group.rs`) is held while this latch has a token OR an arm is in flight, so
+//! at most ONE helper is armed and its own icon, menu and stop cover every live
+//! token. Nothing is ever sent between helpers.
 use std::collections::BTreeMap;
 
 /// Which kind of token: `once` (one op) or `lease` (until disarmed/expired).
@@ -45,7 +51,14 @@ pub enum ArmRefusal {
     ControlsLost,
     /// A zero/absent expiry would arm a token nobody can time out.
     NoExpiry,
+    /// A stop, or a disarm of THIS token, landed while the arm was in flight
+    /// (D3/W9): the token must not appear afterwards.
+    Stopped,
 }
+
+/// What an arm recorded under the latch's own lock when it began (D3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Since(u64);
 
 /// Why one acting op may not proceed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,11 +73,52 @@ pub enum TakeRefusal {
 #[derive(Debug, Default)]
 pub struct Latch {
     armed: BTreeMap<String, Armed>,
+    /// Arms and acting ops in flight: the desktop group's `armed` lock is not
+    /// released while one is, and a `once` token leaves the latch before its op
+    /// has run (W2).
+    in_flight: u32,
+    /// Bumped by every `stop_all`, and by every removal of a token while an arm
+    /// is in flight, so an arm that began before it can see it (D3).
+    seq: u64,
+    stop_seq: u64,
+    disarm_seq: BTreeMap<String, u64>,
 }
 
 impl Latch {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// An arm or an acting op begins; the returned mark is what the final
+    /// `arm` compares against (D3/W9).
+    pub fn begin_in_flight(&mut self) -> Since {
+        self.in_flight += 1;
+        Since(self.seq)
+    }
+
+    /// It ended. The disarm marks go with the last one: nothing in flight can
+    /// still be waiting to see them.
+    pub fn end_in_flight(&mut self) {
+        self.in_flight = self.in_flight.saturating_sub(1);
+        if self.in_flight == 0 {
+            self.disarm_seq.clear();
+        }
+    }
+
+    pub fn in_flight(&self) -> u32 {
+        self.in_flight
+    }
+
+    /// Empty with nothing in flight: the moment the group's `armed` may be freed
+    /// (D4/W2).
+    pub fn idle(&self) -> bool {
+        self.armed.is_empty() && self.in_flight == 0
+    }
+
+    /// The live token the tray names: the SOONEST-expiring one, not the oldest
+    /// (W5) — the menu must speak about the one that ends first.
+    pub fn soonest_expiring(&self) -> Option<&Armed> {
+        self.armed.values().min_by_key(|one| one.expires_at_ms)
     }
 
     /// The live tokens, oldest first.
@@ -83,7 +137,24 @@ impl Latch {
     }
 
     /// Arm ONE token (P4). `expires_in_ms` is taken as given, with no cap.
-    pub fn arm(&mut self, spec: Armed, controls_live: bool, now_ms: u64) -> Result<(), ArmRefusal> {
+    /// `since` is the mark `begin_in_flight` returned: an arm that no stop and no
+    /// disarm of its own token overtook is the only one that may store it (D3).
+    pub fn arm(
+        &mut self,
+        spec: Armed,
+        controls_live: bool,
+        now_ms: u64,
+        since: Option<Since>,
+    ) -> Result<(), ArmRefusal> {
+        if let Some(since) = since {
+            let disarmed = self
+                .disarm_seq
+                .get(&spec.token)
+                .is_some_and(|seq| *seq > since.0);
+            if self.stop_seq > since.0 || disarmed {
+                return Err(ArmRefusal::Stopped);
+            }
+        }
         if !controls_live {
             return Err(ArmRefusal::ControlsLost);
         }
@@ -103,8 +174,15 @@ impl Latch {
         Ok(())
     }
 
-    /// Drop one token. `true` when it was there.
+    /// Drop one token. `true` when it was there. A disarm that arrives while an
+    /// arm is in flight is remembered, so an arm of that token cannot land after
+    /// it (D3/W9).
     pub fn disarm(&mut self, token: &str) -> bool {
+        if self.in_flight > 0 {
+            self.seq += 1;
+            let seq = self.seq;
+            self.disarm_seq.insert(token.to_string(), seq);
+        }
         self.armed.remove(token).is_some()
     }
 
@@ -149,7 +227,11 @@ impl Latch {
 
     /// Clear every token (the kill switch, the person's own input, a lock, the
     /// tap being taken away) and name them, so each gets its `stopped` event.
+    /// The counter moves even when there was nothing to clear: a stop is what an
+    /// arm in flight must see (D3).
     pub fn stop_all(&mut self) -> Vec<String> {
+        self.seq += 1;
+        self.stop_seq = self.seq;
         let tokens: Vec<String> = self.armed.keys().cloned().collect();
         self.armed.clear();
         tokens

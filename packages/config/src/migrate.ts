@@ -712,7 +712,9 @@ export function planMigration(text: string, env: Env = {}, former?: FormerAnswer
   if (!parsed.ok) {
     return { kind: "refused", error: parsed.error, details: parsed.details ?? [] };
   }
-  const valid = validateFileConfig(parsed.value);
+  // `[]`: a file with a key this version ignores is not migrated (the new shape
+  // could not carry what the key means).
+  const valid = validateFileConfig(parsed.value, []);
   if (!valid.ok) {
     return {
       kind: "refused",

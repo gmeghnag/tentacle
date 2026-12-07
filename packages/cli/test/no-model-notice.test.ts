@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import type { TentacleConfig } from "@tentacle/config";
-import { configNotices, noModelNotice, providerChoseNotice } from "../src/config-notices.ts";
+import {
+  asLogLine,
+  asNotice,
+  configNotices,
+  noModelNotice,
+  providerChoseNotice,
+} from "../src/config-notices.ts";
 
 const provider = (name: string, hasKey: boolean) =>
   ({ name, hasKey }) as unknown as TentacleConfig["providers"][string];
@@ -33,17 +39,20 @@ describe("the line a provider name's answer makes (S3-A, review round 1, 6)", ()
 
 describe("the no-model warning (S3-C)", () => {
   test("no provider has a key", () => {
-    expect(noModelNotice(base)).toBe(
-      '○ Warning · No model is reachable\n  ⎿ "home" (127.0.0.1:11434) does not answer and no provider has a key — start a local model server, or add an API key: tentacle config docs providers',
-    );
+    expect(noModelNotice(base)).toEqual({
+      level: "warning",
+      text: "No model is reachable",
+      detail:
+        '"home" (127.0.0.1:11434) does not answer and no provider has a key — start a local model server, or add an API key: tentacle config docs providers',
+    });
   });
 
   test("another provider has a key; the server listed no model", () => {
     const keyed = { ...base, providers: { ...base.providers, openai: provider("openai", true) } };
-    expect(noModelNotice(keyed)).toContain(
+    expect(noModelNotice(keyed)?.detail).toContain(
       '"home" (127.0.0.1:11434) does not answer; openai has a key, but no model is set for it: tentacle config docs providers',
     );
-    expect(noModelNotice({ ...keyed, mainProviderAnswer: "empty" })).toContain(
+    expect(noModelNotice({ ...keyed, mainProviderAnswer: "empty" })?.detail).toContain(
       "lists no model; openai has a key",
     );
   });
@@ -52,6 +61,8 @@ describe("the no-model warning (S3-C)", () => {
     const { mainProvider: _drop, ...known } = base;
     expect(noModelNotice(known)).toBeUndefined();
     const notices = configNotices({ ...base, autoTitle: false, model: "" } as never);
-    expect(notices.some((text) => text.includes("No model is reachable"))).toBe(true);
+    // Typed, so the TUI draws a warning and a daemon's log says the word.
+    expect(notices.map(asNotice).map((n) => n.level)).toContain("warning");
+    expect(notices.map(asLogLine).join("\n")).toContain("Warning · No model is reachable — ");
   });
 });

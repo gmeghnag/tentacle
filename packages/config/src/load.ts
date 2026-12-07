@@ -57,9 +57,10 @@ import {
   resolveConfig,
   skillsEnabled,
 } from "./resolve.ts";
-import { type FileConfig, FileConfigSchema } from "./schema.ts";
+import type { FileConfig } from "./schema.ts";
 import { materializeBuiltinSkills, scanSkills, skillRoots } from "./skills-scan.ts";
 import { type SkillInfo, catalogCapDiagnostic, mergeSkills, slashCapDiagnostic } from "./skills.ts";
+import { type IgnoredConfigKey, parseConfigTolerant } from "./unknown-keys.ts";
 
 export class ConfigError extends Error {
   override readonly name = "ConfigError";
@@ -87,7 +88,7 @@ export async function readFileConfig(options: {
   const home = env.HOME ?? homedir();
   const configDir = resolveConfigDir(options.configDir, env, home);
   const configPath = join(configDir, CONFIG_FILENAME);
-  const parsedFile = await readAndValidateConfigFile(configPath);
+  const { config: parsedFile } = await readAndValidateConfigFile(configPath);
   const profile = options.profile ?? (env.TENTACLE_PROFILE || undefined);
   const applied = applyProfile(parsedFile, profile);
   if (!applied.ok) {
@@ -101,7 +102,10 @@ export async function readFileConfig(options: {
  * `{}`; anything unreadable is a `ConfigError` naming the file and the first
  * issue. Shared by `loadConfig` and `readFileConfig`.
  */
-async function readAndValidateConfigFile(configPath: string, lenient = false): Promise<FileConfig> {
+async function readAndValidateConfigFile(
+  configPath: string,
+  lenient = false,
+): Promise<{ readonly config: FileConfig; readonly ignored: readonly IgnoredConfigKey[] }> {
   let text: string;
   try {
     text = await readFile(configPath, "utf8");
@@ -112,27 +116,24 @@ async function readAndValidateConfigFile(configPath: string, lenient = false): P
     // would put a file where the user pointed it (S3-C C1).
     const known = await entryExists(configPath);
     if ((error as { code?: string }).code === "ENOENT" && !known) {
-      return {};
+      return { config: {}, ignored: [] };
     }
     // A command that reads no model setting (a pod daemon: `ps`, `rm`, ...) keeps
     // the old answer: it needs nothing from this folder (review round 1, 3).
     if (lenient) {
-      return {};
+      return { config: {}, ignored: [] };
     }
     // `exists` only when lstat saw the name (a link to nothing); else it is unknown.
     throw new ConfigError(`${configPath} ${known ? "exists but " : ""}cannot be read`);
   }
   const raw = parseConfigFile(text, configPath);
-  const parsed = FileConfigSchema.safeParse(raw);
-  if (!parsed.success) {
-    const issue = parsed.error.issues[0];
-    const removedCwd =
-      issue?.code === "unrecognized_keys" && issue.keys.includes("cwd")
-        ? " — `cwd` was removed: tentacle works in the folder it is launched from"
-        : "";
-    throw new ConfigError(`Invalid ${configPath}: ${issue?.message ?? "unknown"}${removedCwd}`);
+  // An unknown key that is not a typo is ignored and reported (unknown-keys.ts):
+  // a file written for a newer tentacle still starts.
+  const parsed = parseConfigTolerant(raw);
+  if (!parsed.ok) {
+    throw new ConfigError(`Invalid ${configPath}: ${parsed.issues[0]?.message ?? "unknown"}`);
   }
-  return parsed.data;
+  return { config: parsed.config, ignored: parsed.ignored };
 }
 
 /** What a model server answered when asked for its models (S3-A). */
@@ -306,6 +307,11 @@ export interface TentacleConfig {
   readonly providers: Readonly<Record<string, LoweredProvider>>;
   /** The file states models in the old shape (D6: one notice at start). */
   readonly oldShape?: true;
+  /**
+   * Unknown keys of the file that were ignored (written for a newer tentacle?):
+   * one start-up notice. Absent when there are none (unknown-keys.ts).
+   */
+  readonly ignoredConfigKeys?: readonly IgnoredConfigKey[];
   /** The `${VAR}` NAME when the main key came from a provider's `"${NAME}"` (never the value). */
   readonly apiKeyVariable?: string;
   /** The `models` entry the run started on (`--model <entry>`); never carried to a pod. */
@@ -1002,7 +1008,10 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Tenta
     }
   }
 
-  const parsedFile = await readAndValidateConfigFile(configPath, options.podDaemon === true);
+  const { config: parsedFile, ignored: ignoredConfigKeys } = await readAndValidateConfigFile(
+    configPath,
+    options.podDaemon === true,
+  );
   // `${NAME}` in a provider's `apiKey` (docs/feat/model-providers.md D3): read
   // from the environment while loading, in memory only. The file is untouched.
   const interpolated = interpolateProviderKeys(parsedFile, base);
@@ -1210,6 +1219,7 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Tenta
       : {}),
     providers: resolved.providers,
     ...(usesOldModelShape(parsedFile) ? { oldShape: true as const } : {}),
+    ...(ignoredConfigKeys.length > 0 ? { ignoredConfigKeys } : {}),
     cwd,
     maxIterations: resolved.maxIterations,
     contextWindow: resolved.contextWindow,

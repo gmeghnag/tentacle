@@ -15,13 +15,14 @@ import { DESKTOP_ACTION_TOOL, type PermissionRequest } from "@tentacle/core";
 import { DESKTOP_LEASE_OPTION } from "@tentacle/protocol";
 import { outcomeToResponse, permissionOptions } from "../src/permission-map.ts";
 
-const ask = (desktopLease?: true): PermissionRequest => ({
+const ask = (desktopLease?: true, desktopSession?: true): PermissionRequest => ({
   kind: "desktop_action",
   tool: DESKTOP_ACTION_TOOL,
   level: "ask",
   title: "Type into “Notes — scratch”",
   input: {},
   ...(desktopLease === true ? { desktopLease } : {}),
+  ...(desktopSession === true ? { desktopSession } : {}),
 });
 
 describe("permissionOptions for desktop_action", () => {
@@ -47,6 +48,25 @@ describe("permissionOptions for desktop_action", () => {
 
   test("a hard ask offers only the two", () => {
     expect(permissionOptions(ask()).map((o) => o.optionId)).toEqual(["allow_once", "reject_once"]);
+  });
+
+  // docs/fix/desktop-app-grant-repeat.md D2: an ask whose approval IS the
+  // session's grant names its narrow option for what it does, and the option ID
+  // does not move (the Live Activity's Approve and the answer are unchanged).
+  // Mutation: rename `allow_once` everywhere → the hard ask's «Allow once»
+  // below is red; move the id → the Live Activity approves the lease.
+  test("a session-grant ask names it «Allow for this session»", () => {
+    const grant = permissionOptions(ask(true, true));
+    expect(grant.map((o) => o.optionId)).toEqual([
+      "allow_once",
+      DESKTOP_LEASE_OPTION,
+      "reject_once",
+    ]);
+    expect(grant[0]?.name).toBe("Allow for this session");
+    expect(grant[0]?.kind).toBe("allow_once");
+    // Without the bit — a non-auto ask, or a hard one — the wording stays.
+    expect(permissionOptions(ask(true))[0]?.name).toBe("Allow once");
+    expect(permissionOptions(ask())[0]?.name).toBe("Allow once");
   });
 });
 

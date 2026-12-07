@@ -83,6 +83,8 @@ const computerSk = new Uint8Array(32).fill(1);
 const computerPk = publicKeyOf(computerSk);
 const deviceSk = new Uint8Array(32).fill(2);
 const devicePk = publicKeyOf(deviceSk);
+/** The secret the phone registered for this computer (docs/feat/push-psk.md). */
+const devicePsk = new Uint8Array(32).fill(6);
 
 function notifier(
   options: {
@@ -95,6 +97,8 @@ function notifier(
      * `status`): the only way to hold a delivery in flight and answer it later.
      */
     sink?: (delivery: LaDelivery) => Promise<string>;
+    /** What the store reports for a device's push key + secret; a test can make it change. */
+    recipient?: () => { key: string; psk: string } | undefined;
     /** The device ids the store reports as registered, read fresh each call. */
     registered?: () => string[];
     /** The registration record, or `undefined` for "this device has none". */
@@ -132,8 +136,15 @@ function notifier(
                 registeredAt: 1,
               },
       // Task 16's push record carries the X25519 key the seal needs (the phone
-      // already holds it, so the widget needs no second Keychain item).
-      pushKeyOf: () => Buffer.from(devicePk).toString("base64url"),
+      // already holds it, so the widget needs no second Keychain item) AND the
+      // secret it registered, read from the SAME record (push-psk decision 4).
+      pushRecipientOf: () =>
+        options.recipient !== undefined
+          ? options.recipient()
+          : {
+              key: Buffer.from(devicePk).toString("base64url"),
+              psk: Buffer.from(devicePsk).toString("base64url"),
+            },
       forget: () => {},
     },
     describe: (sessionId) =>
@@ -236,7 +247,7 @@ describe("the shell: rules → content → seal → sink", () => {
         enc: decoded(first.contentState.e),
         ciphertext: decoded(first.contentState.c),
       },
-      deviceSk,
+      { privateKey: deviceSk, psk: devicePsk },
       computerPk,
       SLOT,
     );
@@ -412,7 +423,10 @@ describe("R1: the attached set reaches the start rule", () => {
           enabled: true,
           registeredAt: 1,
         }),
-        pushKeyOf: () => Buffer.from(devicePk).toString("base64url"),
+        pushRecipientOf: () => ({
+          key: Buffer.from(devicePk).toString("base64url"),
+          psk: Buffer.from(devicePsk).toString("base64url"),
+        }),
         forget: () => {},
       },
       // BOTH sessions are describable, so both are candidates.
@@ -445,12 +459,82 @@ describe("R1: the attached set reaches the start rule", () => {
         enc: decoded(only.contentState.e),
         ciphertext: decoded(only.contentState.c),
       },
-      deviceSk,
+      { privateKey: deviceSk, psk: devicePsk },
       computerPk,
       SLOT,
     );
     const content = JSON.parse(new TextDecoder().decode(opened)) as ActivityContent;
     expect(content.turnId).toBe("t2");
+  });
+});
+
+describe("PSK: the sealed state opens only with the registered secret", () => {
+  const decoded = (text: string): Uint8Array => Uint8Array.from(Buffer.from(text, "base64url"));
+
+  test("a state sealed for one registration does NOT open after a re-registration", async () => {
+    // The pair is read from ONE record at every decision, so key and secret can
+    // never straddle two registrations (log 4): the second send uses the new pair
+    // and the first delivery is unreadable with it.
+    const first = { key: devicePk, psk: devicePsk };
+    const newSk = new Uint8Array(32).fill(12);
+    const newPsk = new Uint8Array(32).fill(13);
+    let current = first;
+    const asRecord = (pair: { key: Uint8Array; psk: Uint8Array }) => ({
+      key: Buffer.from(pair.key).toString("base64url"),
+      psk: Buffer.from(pair.psk).toString("base64url"),
+    });
+    const { instance, deliveries, advance } = notifier({
+      recipient: () => asRecord(current),
+    });
+    instance.onPushEvent(SESSION, turnStart(), { clients: 0, devices: [] });
+    advance(1);
+    instance.tickForTest();
+    await flush();
+    // The phone re-registers: new push key, new secret.
+    current = { key: publicKeyOf(newSk), psk: newPsk };
+    instance.registrationChanged();
+    // A resync re-sends the live slot's CURRENT state — through the pair the
+    // store holds now, not the one the start was sealed with.
+    instance.resendAll();
+    await flush();
+    const sealed = deliveries.filter((d) => d.contentState !== undefined);
+    expect(sealed.length).toBe(2);
+    const [oldOne, newOne] = sealed;
+    if (oldOne?.contentState === undefined || newOne?.contentState === undefined) {
+      throw new Error("no content-state");
+    }
+    const open = (delivery: (typeof sealed)[number], privateKey: Uint8Array, psk: Uint8Array) =>
+      openActivity(
+        {
+          // An `update` carries no attributes; the activity's kid is the
+          // computer's, so the start's is the one to use.
+          keyId: delivery.attributes?.k ?? oldOne.attributes?.k ?? "",
+          enc: decoded(delivery.contentState?.e ?? ""),
+          ciphertext: decoded(delivery.contentState?.c ?? ""),
+        },
+        { privateKey, psk },
+        computerPk,
+        SLOT,
+      );
+    // The first state opens with the OLD pair only...
+    expect(open(oldOne, deviceSk, devicePsk).length).toBeGreaterThan(0);
+    expect(() => open(oldOne, newSk, newPsk)).toThrow();
+    // ...and the second with the NEW one only, both halves together.
+    expect(open(newOne, newSk, newPsk).length).toBeGreaterThan(0);
+    expect(() => open(newOne, deviceSk, devicePsk)).toThrow();
+    // A right secret with the wrong private key still fails.
+    expect(() => open(newOne, deviceSk, newPsk)).toThrow();
+  });
+
+  test("no readable pair means no delivery, and one audit line saying so", async () => {
+    const { instance, deliveries, audit } = notifier({ recipient: () => undefined });
+    instance.onPushEvent(SESSION, turnStart(), { clients: 0, devices: [] });
+    instance.tickForTest();
+    await flush();
+    expect(deliveries).toEqual([]);
+    expect(audit.some((line) => line.startsWith("la-dropped"))).toBe(true);
+    // The secret itself never reaches an audit line.
+    expect(audit.join("\n")).not.toContain(Buffer.from(devicePsk).toString("base64url"));
   });
 });
 

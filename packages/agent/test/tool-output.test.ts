@@ -13,8 +13,13 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
-import { expectPosixMode } from "../../../scripts/test/support/posix-only.ts";
-import { createToolOutputStore, resolveToolOutputRoot, segment } from "../src/tool-output.ts";
+import { expectPosixMode, posixOnly } from "../../../scripts/test/support/posix-only.ts";
+import {
+  createToolOutputStore,
+  resolveToolOutputRoot,
+  resolveToolOutputTmpRoot,
+  segment,
+} from "../src/tool-output.ts";
 
 const dirs: string[] = [];
 function temp(): string {
@@ -198,7 +203,8 @@ describe("resolveToolOutputRoot", () => {
     );
   });
 
-  test("an unwritable first candidate falls back to tmp/tentacle-<uid>", () => {
+  // The tmp fallback is trusted only under a 0700 parent: NTFS cannot say so.
+  posixOnly("mode")("an unwritable first candidate falls back to tmp/tentacle-<uid>", () => {
     const blocker = join(temp(), "file");
     writeFileSync(blocker, "");
     const tmp = temp();
@@ -229,5 +235,44 @@ describe("resolveToolOutputRoot", () => {
 
     const otherTmp = temp();
     expect(resolveToolOutputRoot({ env, home: temp(), tmp: otherTmp, uid: uid + 1 })).toBeNull();
+  });
+});
+
+describe("win32 private tmp root (docs/feat/windows-secrets.md D6)", () => {
+  test("the DACL verdict replaces the POSIX mode check: a 0755-looking dir the ACL calls private is usable", () => {
+    const tmp = temp();
+    mkdirSync(join(tmp, "tentacle-0"), { mode: 0o755 });
+    chmodSync(join(tmp, "tentacle-0"), 0o755);
+    const root = resolveToolOutputTmpRoot({
+      tmp,
+      platform: "win32",
+      isPrivateOnWindows: () => true,
+    });
+    expect(root).toBe(join(tmp, "tentacle-0", "tool-output"));
+  });
+
+  test("an ACL granting a broad group refuses the dir even when its mode bits look private", () => {
+    const tmp = temp();
+    const asked: string[] = [];
+    const root = resolveToolOutputTmpRoot({
+      tmp,
+      platform: "win32",
+      isPrivateOnWindows: (d) => {
+        asked.push(d);
+        return false;
+      },
+    });
+    expect(root).toBeNull();
+    expect(asked).toEqual([join(tmp, "tentacle-0")]);
+  });
+
+  test("off win32 the mode check still applies", () => {
+    const tmp = temp();
+    const uid = process.getuid?.() ?? 0;
+    mkdirSync(join(tmp, `tentacle-${uid}`), { mode: 0o755 });
+    chmodSync(join(tmp, `tentacle-${uid}`), 0o755);
+    expect(
+      resolveToolOutputTmpRoot({ tmp, platform: "linux", isPrivateOnWindows: () => true }),
+    ).toBeNull();
   });
 });

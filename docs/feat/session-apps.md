@@ -2,6 +2,8 @@
 
 > **Changed by `docs/fix/apps-down-on-exit.md` (2026-12-01):** apps live at `https://<id>.tntcl.dev` (this doc's `apps.tentacle.so` is the old interim domain), no first-visit warning page stands before an app, and a page is online only while the process running its session is.
 
+> **Changed by `docs/fix/apps-domain-tntcl.md` (2026-12-05):** apps live at `https://<id>.apps.tntcl.dev` (control pages `https://apps.tntcl.dev`).
+
 > **Status:** review (verdict below; owner decides)
 > **Branch:** none — an `eval` is committed directly to `main` (AGENTS §10)
 > **Type:** eval · **Size:** L if built (split into 6 phases, S–M each, below) · **Blast:** load-bearing (a new public hosting surface, a new tool whose effect leaves the laptop — AGENTS §7 identity gate —, per-session state persisted on `serve`) · **Suited:** Opus plans every phase + mandatory fresh-context Opus review; DeepSeek/Sonnet may execute the contained phases (host service, phone UI)

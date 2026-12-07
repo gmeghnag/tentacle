@@ -1,4 +1,4 @@
-# tentacle-apps-host — serves session apps at <id>.tntcl.dev
+# tentacle-apps-host — serves session apps at <id>.apps.tntcl.dev
 # (docs/feat/session-apps-host.md; runbook: docs/ops/apps-host-deploy.md)
 #
 # NOT APPLIED by any executor: the owner installs it by hand, following the
@@ -23,7 +23,7 @@ Group=tentacle-apps
 # and the per-address limits are one bucket for the whole world.
 # --domain, --abuse-email and --terms-url are required; check the last two exist
 # before the first start (runbook §0).
-ExecStart=/opt/tentacle-apps-host/tentacle-apps-host --host 127.0.0.1 --port 4200 --trust-proxy --domain tntcl.dev --abuse-email abuse@tentacle.so --terms-url https://tentacle.so/terms
+ExecStart=/opt/tentacle-apps-host/tentacle-apps-host --host 127.0.0.1 --port 4200 --trust-proxy --domain apps.tntcl.dev --abuse-email abuse@tentacle.so --terms-url https://tentacle.so/terms
 
 Restart=always
 RestartSec=2s

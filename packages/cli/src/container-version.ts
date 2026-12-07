@@ -4,6 +4,7 @@
  * image ships one); it is reused only when it is exactly what this laptop
  * would inject, else replaced — so the daemon speaks this client's protocol.
  */
+import { type Notice, warning } from "@tentacle/core";
 import { untrustedText } from "./untrusted-text.ts";
 import { BUILD_ID_RE, MARKER_VERSION_RE } from "./version.ts";
 
@@ -137,13 +138,16 @@ export function replaceFailedWarning(options: {
   readonly localBinary: boolean;
   /** The container's version after the failure (re-probed): the rename may have landed. Default `had`. */
   readonly now?: string | undefined;
-}): string {
+}): Notice {
   const had = options.had ?? "of an unknown version";
   const now = options.now ?? had;
   const fix = options.localBinary
     ? 'run "tentacle update" on this laptop, then "tentacle attach" again'
     : `re-run "tentacle attach" with --bin-dir <a writable directory, e.g. /tmp>, or install tentacle ${options.expected} in the container image`;
-  return `⚠ the container has tentacle ${had}, this laptop ${options.expected}; replacing it failed: ${untrustedText(options.cause)} — continuing with the container's tentacle ${now} (a protocol mismatch is still refused). To replace it: ${fix}`;
+  return warning(
+    "Couldn't update tentacle in the container",
+    `${untrustedText(options.cause)} — continuing with the container's tentacle ${now} (a protocol mismatch is still refused). To replace it: ${fix}`,
+  );
 }
 
 /**

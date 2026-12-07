@@ -28,7 +28,6 @@ import {
   stillFrame,
 } from "../../apps/mobile/src/mascot-scenes.ts";
 import * as motion from "../../apps/mobile/src/motion.ts";
-import { NOTICE_GLYPHS } from "../../apps/mobile/src/notice-group.ts";
 import { ARM_MS } from "../../apps/mobile/src/permission-sheet.ts";
 import * as stepRail from "../../apps/mobile/src/step-rail.ts";
 import { FIGTREE_FACES, figtreeFace } from "../../apps/mobile/src/theme-beta.ts";
@@ -43,11 +42,12 @@ import {
   thinkingLook,
 } from "../../apps/mobile/src/thinking-motion.ts";
 import { thinkingA11yLabel, thoughtRowView } from "../../apps/mobile/src/tool-steps.ts";
+import { NOTICE_CONNECTOR, NOTICE_GLYPH } from "../../packages/core/src/notice.ts";
 import chalk from "../../packages/tui/node_modules/chalk/source/index.js";
 import { BLINK_HALF_MS, BULLET } from "../../packages/tui/src/blink.ts";
 import { formatDuration } from "../../packages/tui/src/format.ts";
 import { inputRender } from "../../packages/tui/src/input-view.ts";
-import { HARNESS_GLYPHS, itemLines } from "../../packages/tui/src/render-lines.ts";
+import { itemLines } from "../../packages/tui/src/render-lines.ts";
 import {
   SHIMMER_PAUSE_TICKS,
   SHIMMER_TICK_MS,
@@ -179,8 +179,7 @@ export function glyphsFrom(files: Readonly<Record<string, string>>): Record<stri
     blinkHalfMs: BLINK_HALF_MS,
     spinner: { frames: [...ARC.frames], intervalMs: ARC.intervalMs },
     shimmer: { window: SHIMMER_WINDOW, pauseTicks: SHIMMER_PAUSE_TICKS, tickMs: SHIMMER_TICK_MS },
-    harness: { ...HARNESS_GLYPHS },
-    notice: { ...NOTICE_GLYPHS },
+    notice: { head: NOTICE_GLYPH, connector: NOTICE_CONNECTOR },
   };
   for (const g of JSX_GLYPHS) {
     if (!(files[g.file] ?? "").includes(g.glyph)) {

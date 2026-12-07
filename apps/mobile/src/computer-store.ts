@@ -70,7 +70,31 @@ export interface PairedComputer {
   readonly computerId?: string;
   /** The project (one `serve` = one `cwd`) this record opens; absent until known (legacy). */
   readonly project?: RecordProject;
+  /**
+   * base64url of the computer's ML-DSA-65 fingerprint (`q=` of the QR v3 this
+   * phone pinned, docs/feat/pq-identity.md O4/O8). Absent on a v1 record: that
+   * computer must be paired again (`repair`), it is never dialled.
+   */
+  readonly computerPqId?: string;
 }
+
+/**
+ * This phone's ML-DSA-65 signing key FOR one computer (docs/feat/pq-identity.md
+ * O8), stored only in that computer's item, like `deviceKey`. `keyRef` is the
+ * native module's handle (an SE key's encrypted blob, or a software seed); `pk`
+ * is its public key (the native module has no pk-from-keyRef call). The key is
+ * bound to `sigBackend` for life.
+ */
+export interface StoredPqKey {
+  /** base64url of the 1952-byte public key. */
+  readonly pk: string;
+  readonly keyRef: string;
+  readonly keyStore: "secure-enclave" | "software";
+  readonly sigBackend: "cryptokit-se" | "cryptokit" | "aws-lc";
+}
+
+/** What a NEW pairing writes: a record that can sign in (its fingerprint is known). */
+export type PqPairedComputer = PairedComputer & { readonly computerPqId: string };
 
 /** The project a record opens, as the daemon named it (`DevicePairResult.project`). */
 export interface RecordProject {
@@ -118,6 +142,8 @@ export interface StoredComputer extends PairedComputer {
    * Absent = never registered, or the toggle is off.
    */
   readonly push?: PushRegistrationRecord;
+  /** Absent on a v1 record (or a malformed one): `repair`, never dialled. */
+  readonly pqKey?: StoredPqKey;
 }
 
 /** One computer's last accepted push registration (see `StoredComputer.push`). */
@@ -138,6 +164,11 @@ export interface PushRegistrationRecord {
 /** What `list()` yields per index entry: a usable computer, or one whose item is unreadable. */
 export type ComputerEntry =
   | { readonly id: string; readonly state: "paired"; readonly computer: PairedComputer }
+  /**
+   * A record from before post-quantum sign-in (v1, no `computerPqId`/`pqKey`,
+   * docs/feat/pq-identity.md O8): listed with a "Re-pair" banner, NEVER dialled.
+   */
+  | { readonly id: string; readonly state: "repair"; readonly computer: PairedComputer }
   /** The index names it but its item is missing or unreadable (F-K2): pair again / remove. */
   | { readonly id: string; readonly state: "broken"; readonly name: string };
 
@@ -153,6 +184,20 @@ export class StoreUnreadable extends Error {
   }
 }
 
+/**
+ * This computer must be paired again before it can be dialled
+ * (docs/feat/pq-identity.md O8): a v1 record (no post-quantum key), or a signing
+ * key this phone can no longer use (a Secure Enclave key after a restore to
+ * another phone is `ThisDeviceOnly`). Local: nothing was sent to the computer.
+ * The rows read it as `repair` (the "Re-pair" banner).
+ */
+export class RepairNeeded extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "RepairNeeded";
+  }
+}
+
 /** The index's keychain key. */
 export const INDEX_KEY = "tentacle.computers";
 /** One computer's keychain key (its private key lives only here). */
@@ -160,8 +205,10 @@ export function computerKeyOf(id: string): string {
   return `tentacle.computer.${id}`;
 }
 
-/** The record version this build writes AND reads; anything else is `StoreUnreadable`. */
-export const STORE_VERSION = 1;
+/** The record version this build writes (v2: `computerPqId` + `pqKey`, docs/feat/pq-identity.md O8). */
+export const STORE_VERSION = 2;
+/** What this build reads: a v1 item loads as `repair`; anything else is `StoreUnreadable`. */
+export const READABLE_STORE_VERSIONS: ReadonlySet<number> = new Set([1, 2]);
 
 interface IndexRecord {
   readonly v: number;
@@ -174,7 +221,7 @@ export interface ComputerStore {
   /** One computer WITH its key (the dial path). `undefined` = not listed or unreadable. */
   get(id: string): Promise<StoredComputer | undefined>;
   /** Add or REPLACE (a re-pair keeps the id — Owner Q7). */
-  add(computer: PairedComputer, deviceKey: string): Promise<void>;
+  add(computer: PqPairedComputer, deviceKey: string, pqKey: StoredPqKey): Promise<void>;
   /**
    * Remember (or, with `undefined`, forget) this computer's push registration
    * fingerprint (docs/feat/mobile-push.md P9). A write for an id the index does
@@ -220,7 +267,7 @@ function parseRecord<T>(raw: string | null, key: string): T | undefined {
     throw new StoreUnreadable(`${key} is not a record`);
   }
   const v = (parsed as { v?: unknown }).v;
-  if (v !== STORE_VERSION) {
+  if (typeof v !== "number" || !READABLE_STORE_VERSIONS.has(v)) {
     throw new StoreUnreadable(`${key} has an unknown version (${JSON.stringify(v)})`);
   }
   return parsed as T;
@@ -255,6 +302,7 @@ function storedComputerOf(id: string, item: unknown): StoredComputer | undefined
     ...(lastAddress === undefined ? {} : { lastAddress }),
     pairedAt: record.pairedAt,
     ...projectFieldsOf(record),
+    ...pqFieldsOf(record),
     deviceKey: record.deviceKey,
     ...(pushRegistrationOf(record.push) === undefined
       ? {}
@@ -296,6 +344,49 @@ function recordProjectOf(value: unknown): RecordProject | undefined {
   return { ...(key === undefined ? {} : { key }), cwd, label };
 }
 
+const B64URL = /^[A-Za-z0-9_-]+$/;
+const SIG_BACKENDS: ReadonlySet<unknown> = new Set(["cryptokit-se", "cryptokit", "aws-lc"]);
+
+function pqKeyOf(value: unknown): StoredPqKey | undefined {
+  if (typeof value !== "object" || value === null) {
+    return undefined;
+  }
+  const { pk, keyRef, keyStore, sigBackend } = value as Partial<Record<keyof StoredPqKey, unknown>>;
+  if (
+    typeof pk !== "string" ||
+    !B64URL.test(pk) ||
+    typeof keyRef !== "string" ||
+    keyRef === "" ||
+    (keyStore !== "secure-enclave" && keyStore !== "software") ||
+    !SIG_BACKENDS.has(sigBackend)
+  ) {
+    return undefined;
+  }
+  return { pk, keyRef, keyStore, sigBackend: sigBackend as StoredPqKey["sigBackend"] };
+}
+
+/**
+ * The post-quantum fields (docs/feat/pq-identity.md O8), each kept only when well
+ * formed. A missing or malformed one leaves the record WITHOUT it: it then lists
+ * as `repair` and is never dialled (fail closed), but nothing else is lost.
+ */
+function pqFieldsOf(record: {
+  readonly computerPqId?: unknown;
+  readonly pqKey?: unknown;
+}): Pick<StoredComputer, "computerPqId" | "pqKey"> {
+  const id = record.computerPqId;
+  const pqKey = pqKeyOf(record.pqKey);
+  return {
+    ...(typeof id === "string" && id.length === 43 && B64URL.test(id) ? { computerPqId: id } : {}),
+    ...(pqKey === undefined ? {} : { pqKey }),
+  };
+}
+
+/** A record that cannot sign in post-quantum: listed as `repair`, never dialled. */
+export function needsRepair(computer: Pick<StoredComputer, "computerPqId" | "pqKey">): boolean {
+  return computer.computerPqId === undefined || computer.pqKey === undefined;
+}
+
 /**
  * A parsed `push` field, or `undefined` when it is not what this build wrote. A
  * malformed one is DROPPED rather than rejecting the whole record: the worst a
@@ -331,6 +422,7 @@ function publicOf(computer: StoredComputer): PairedComputer {
     ...(computer.thisDeviceName === undefined ? {} : { thisDeviceName: computer.thisDeviceName }),
     pairedAt: computer.pairedAt,
     ...projectFieldsOf(computer),
+    ...(computer.computerPqId === undefined ? {} : { computerPqId: computer.computerPqId }),
   };
 }
 
@@ -390,7 +482,11 @@ export function createComputerStore(deps: ComputerStoreDeps): ComputerStore {
           entries.push({ id, state: "broken", name: id });
           continue;
         }
-        entries.push({ id, state: "paired", computer: publicOf(stored) });
+        entries.push({
+          id,
+          state: needsRepair(stored) ? "repair" : "paired",
+          computer: publicOf(stored),
+        });
       }
       return entries;
     },
@@ -410,8 +506,12 @@ export function createComputerStore(deps: ComputerStoreDeps): ComputerStore {
       }
     },
 
-    add(computer: PairedComputer, deviceKey: string): Promise<void> {
+    add(computer: PqPairedComputer, deviceKey: string, pqKey: StoredPqKey): Promise<void> {
       return serialise(async () => {
+        // Never write a v2 record that would list as `repair` (a malformed field).
+        if (needsRepair(pqFieldsOf({ computerPqId: computer.computerPqId, pqKey }))) {
+          throw new StoreUnreadable(`${computerKeyOf(computer.id)}: malformed post-quantum key`);
+        }
         // Read the index FIRST: an unreadable one must stop the write (F-K3),
         // and its current ids are what the write appends to.
         const ids = await readIndex();
@@ -429,6 +529,8 @@ export function createComputerStore(deps: ComputerStoreDeps): ComputerStore {
             : { thisDeviceName: computer.thisDeviceName }),
           pairedAt: computer.pairedAt,
           ...projectFieldsOf(computer),
+          computerPqId: computer.computerPqId,
+          pqKey,
           deviceKey,
         };
         // ITEM first: a crash between the two leaves an unlisted orphan (F-P13),

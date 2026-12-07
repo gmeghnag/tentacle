@@ -846,7 +846,7 @@ the memo in finding 2 went unreported. The planned live test was skipped and sai
 - **Q3. Should an unregistered tool count as a writer?** Recommendation: leave it. The plan chose it, and
   failing closed would make a type naming a stale tool run alone for good.
 
-*Orchestrator note, 2026-11-06:* drift 2 verified live — `GET http://192.168.1.17:8080/props` (with the configured key) answers `"total_slots":1`, `"n_ctx":174080`: the parser's field name is right, and on the owner's local endpoint the effective cap is 1 (children run one at a time). `bun run schema:export` re-run by the orchestrator: no diff with the hand-edited `protocol.json`.
+*Orchestrator note, 2026-11-06:* drift 2 verified live — `GET http://10.0.0.17:8080/props` (with the configured key) answers `"total_slots":1`, `"n_ctx":174080`: the parser's field name is right, and on the owner's local endpoint the effective cap is 1 (children run one at a time). `bun run schema:export` re-run by the orchestrator: no diff with the hand-edited `protocol.json`.
 
 *Orchestrator decisions (owner delegation 2026-11-06):* Q1 — merge only after the orchestrator's own live smoke run on the owner's endpoint (one slot: sequential children, real model, docker); the `-np 2` fan-out + permission-flow checklist goes to `TODO.md`. Q2 — fix findings 2 and 4 now (round 2); findings 1, 3, 5 → `TODO.md`. Q3 — leave it (plan's choice).
 

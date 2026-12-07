@@ -30,11 +30,22 @@ import {
 } from "../packages/cli/src/version-marker.ts";
 import { devBuildVersion } from "../packages/cli/src/version.ts";
 import { binaryOutfile } from "./binary-outfile.ts";
+import { bunFloorViolation } from "./bun-floor.ts";
 import { nativeTarget, smokeBinary } from "./smoke-binary.ts";
 
 const root = resolve(import.meta.dir, "..");
 const outfile = resolve(root, "dist/tentacle");
 const target = process.env.TARGET; // e.g. bun-linux-x64, bun-darwin-arm64
+
+// Refuse an old Bun before building: its runtime is compiled into the binary.
+const manifest = (await Bun.file(resolve(root, "package.json")).json()) as {
+  engines: { bun: string };
+};
+const tooOld = bunFloorViolation(Bun.version, manifest.engines.bun);
+if (tooOld !== undefined) {
+  console.error(`error: ${tooOld}`);
+  process.exit(1);
+}
 
 // What this build calls itself (docs/fix/dev-build-version-skew.md). A RELEASE
 // build reports the plain version, so the release job sets TENTACLE_RELEASE=1:

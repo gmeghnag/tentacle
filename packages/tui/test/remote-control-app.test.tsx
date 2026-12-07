@@ -302,17 +302,17 @@ describe("RA5 the App: `/remote-control` on the hop's machine", () => {
     r.app.unmount();
   });
 
-  test("c: mid-turn it QUEUES; `/remote-control cancel` takes it back, nothing starts", async () => {
+  test("c: mid-turn it QUEUES; `/remote-control off` takes it back, nothing starts", async () => {
     // Mutation: let the queue branch start the hop → `started` is not empty.
     const r = rig({ hold: true, pairedPhones: () => 1 });
     await delay(40);
     await type(r.app.stdin, "a long job");
     await type(r.app.stdin, "/remote-control", 40);
     expect(r.hop.started).toEqual([]);
-    expect(strip(r.app.lastFrame())).toContain(
-      "○ remote control queued · runs when this turn ends (/remote-control cancel)",
+    expect(strip(r.app.lastFrame()).replace(/\s+/g, " ")).toContain(
+      "○ remote control queued · runs when this turn ends (/remote-control off to cancel)",
     );
-    await type(r.app.stdin, "/remote-control cancel", 40);
+    await type(r.app.stdin, "/remote-control off", 40);
     expect(strip(r.app.lastFrame())).toContain("○ remote control cancelled · nothing changed");
     expect(r.hop.started).toEqual([]);
     expect(r.hop.cancelled()).toBe(1);
@@ -391,15 +391,15 @@ describe("RA5 the App: `❯ /cmd` for EVERY command", () => {
     const builtinEcho = builtin.findIndex((row) => row.includes("❯ /artifacts"));
     expect(builtinEcho).toBeGreaterThanOrEqual(0);
     // The built-in's own outcome follows the echo, below it.
-    expect(builtin.findIndex((row) => row.includes("Artifacts aren't available"))).toBeGreaterThan(
-      builtinEcho,
-    );
+    expect(
+      builtin.findIndex((row) => row.includes("Listing artifacts isn't available")),
+    ).toBeGreaterThan(builtinEcho);
 
     await type(r.app.stdin, "/nope", 40);
     let lines = rows(r.app.lastFrame());
     const unknownEcho = lines.findIndex((row) => row.includes("❯ /nope"));
     expect(unknownEcho).toBeGreaterThanOrEqual(0);
-    expect(lines.findIndex((row) => row.includes("Unknown command: /nope"))).toBeGreaterThan(
+    expect(lines.findIndex((row) => row.includes("Unknown command /nope"))).toBeGreaterThan(
       unknownEcho,
     );
 

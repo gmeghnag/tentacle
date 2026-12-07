@@ -24,7 +24,9 @@ import { PROTOCOL_VERSION } from "@tentacle/protocol";
 import type { HooksTrustParams, HooksTrustResult } from "@tentacle/protocol";
 import { type CarrierFrame, RpcPeer, carrierFrameOf } from "@tentacle/transport";
 import { noiseInitiator, publicKeyOf, systemRandom } from "@tentacle/transport/noise";
+import { bunPq } from "@tentacle/transport/pq-bun";
 import { startRelay } from "../../../apps/relay/src/server.ts";
+import { TEST_PQ_ID, devicePq } from "../../daemon/test/support/pq.ts";
 import { loadConfig } from "../src/config.ts";
 import { fileTrustStore } from "../src/hooks-trust.ts";
 import { hooksTrustPrecheck, serveHooksTrustPrecheck } from "../src/serve-hooks-trust.ts";
@@ -92,6 +94,7 @@ async function serveOverRelay(where: ReturnType<typeof rig>) {
   stops.push(() => relay.stop());
   const added = addDevice(where.configDir, {
     publicKey: publicKeyOf(DEVICE_KEY),
+    pqId: TEST_PQ_ID,
     name: "iPhone",
     now: 2_000,
   });
@@ -146,6 +149,8 @@ async function phoneOverRelay(address: string, configDir: string, answer: boolea
     },
   };
   const secure = await noiseInitiator(channel, {
+    ...(await devicePq(identity.identity)),
+    kem: bunPq,
     staticKey: DEVICE_KEY,
     remoteStatic: identity.identity.publicKey,
     random: systemRandom,

@@ -25,7 +25,7 @@ Constraint (AGENTS §7): an unknown state-file version is refused and the files 
 **Repro** (`.tentacle/tmp/remote-access-u0a/repro.ts`, run from the worktree, 2026-11-30):
 
 ```ts
-import { parseSidecar } from "/Users/gmeghnag/tentacle/.tentacle/worktrees/remote-access-u0a/packages/daemon/src/daemon-state-file.ts";
+import { parseSidecar } from "<repo>/.tentacle/worktrees/remote-access-u0a/packages/daemon/src/daemon-state-file.ts";
 
 const logHead = { seq: 1, id: "e1" };
 const marker = { format: "tentacle-daemon-state", schemaVersion: 6, id: "s", host: "laptop", logHead };

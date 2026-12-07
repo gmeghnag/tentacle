@@ -1,11 +1,13 @@
 {
   "name": "@tentacle/transport",
-  "version": "0.12.0",
+  "version": "0.14.0",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./pq-native": "./src/pq-native.ts",
+    "./pq-bun": "./src/pq-bun.ts",
     "./noise": "./src/noise-channel.ts",
     "./push": "./src/push-seal.ts",
     "./relay-id": "./src/relay-id.ts"

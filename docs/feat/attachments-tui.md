@@ -38,7 +38,7 @@ message's `attachments`, and another client's turn shows only `turn_start.prompt
 (`protocol/src/updates.ts:241-245`; daemon emit `daemon/src/hosted-session.ts:2022`).
 
 **Repro** (2026-11-12, bun 1.4.3, branch base `main` @ `c360c4c`; run as
-`bun /Users/gmeghnag/tentacle/.tentacle/tmp/attachments-tui/seams.ts`; imports
+`bun <repo>/.tentacle/tmp/attachments-tui/seams.ts`; imports
 the WORKTREE's sources by relative path because the root `node_modules`
 links to the main checkout):
 

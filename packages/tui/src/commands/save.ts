@@ -1,4 +1,5 @@
 /** `/save` — the transcript as Markdown, under `cwd`. */
+import { info, warning } from "@tentacle/core";
 import { transcriptToMarkdown } from "../commands.ts";
 import type { CommandContext } from "./context.ts";
 
@@ -11,8 +12,8 @@ export const command = {
     const path = `${ctx.cwd}/tentacle-transcript-${Date.now()}.md`;
     const md = transcriptToMarkdown(ctx.stateRef.current.items);
     void ctx.saveFile(path, md).then(
-      () => ctx.pushNotice(`_Saved transcript to ${path}_`),
-      (error) => ctx.pushNotice(`_Save failed: ${String(error)}_`),
+      () => ctx.pushNotice(info(`Saved transcript to ${path}`)),
+      (error) => ctx.pushNotice(warning(`Save failed: ${String(error)}`)),
     );
   },
 };

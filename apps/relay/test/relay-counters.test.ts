@@ -29,7 +29,11 @@ const TABLE: readonly (readonly [string, RelayCounter | undefined])[] = [
   ["push aaaaaaaa unavailable timeout", "pushesFailed"],
   ["liveactivity aaaaaaaa sent", "pushesSent"],
   ["liveactivity aaaaaaaa rejected other", "pushesFailed"],
+  ["turn-minted abcdefgh", "turnMinted"],
+  ["turn-refused abcdefgh budget day-bytes", "turnRefused"],
   // Not counted.
+  ["turn on: host t.example", undefined],
+  ["turn off: no host", undefined],
   ["log-suppressed dial-refused 40", undefined],
   ["accept abcdefgh", undefined],
   ["binary-frame s1", undefined],

@@ -1,3 +1,6 @@
+import { describe, expect, test } from "bun:test";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 /**
  * Parity with the TUI's fold (docs/feat/mobile-session-view.md 12b, Owner Q5):
  * the SAME event fixtures through `packages/tui/src/state.ts`'s
@@ -9,25 +12,21 @@
  * does not depend on `@tentacle/tui`). This file is the pin: if the app's fold
  * drifts from the rule the TUI already implements, this fails.
  */
-import { describe, expect, test } from "bun:test";
-import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { jobNaming, noticeHeadline, subagentLostNote, subagentReportNote } from "@tentacle/core";
 import { DomainErrorCode } from "@tentacle/protocol";
 import { RpcError } from "@tentacle/transport";
-import {
-  harnessKey,
-  isHarness,
-  joinsPrevious,
-  showsGlyph,
-} from "../../../packages/tui/src/harness-group.ts";
+import { isHarness, joinsPrevious } from "../../../packages/tui/src/harness-group.ts";
+import { messagesToItems } from "../../../packages/tui/src/resume.ts";
 import { onCompactionSettled } from "../../../packages/tui/src/send-now.ts";
 import {
   type DisplayState,
   applySessionEvent,
+  backgroundExitNotice,
+  failTurn,
   initialState as tuiInitial,
 } from "../../../packages/tui/src/state.ts";
-import { COMPACT_FAILED_PREFIX, compactOutcome } from "../src/compact-slot.ts";
-import { harnessLevel, noticeLooks } from "../src/notice-group.ts";
+import { COMPACT_FAILED_HEADLINE, compactOutcome } from "../src/compact-slot.ts";
+import { noticeLooks, noticeOfRow } from "../src/notice-group.ts";
 import { type State, apply, imageRowText, initialState } from "../src/transcript.ts";
 
 const FIXTURES = join(import.meta.dir, "fixtures", "transcript");
@@ -75,7 +74,7 @@ function appShapes(state: State): readonly Shape[] {
         : row.kind === "assistant"
           ? { kind: "assistant", text: row.text }
           : row.kind === "notice"
-            ? { kind: "notice", text: row.text }
+            ? { kind: "notice", text: row.text.replace("update the app", "update tentacle") }
             : row.kind === "context"
               ? // The one DELIBERATE divergence (owner, docs/feat/mobile-reset-in-timeline:
                 // "mobile only"): the app draws a reset/compaction as ONE rail step
@@ -252,16 +251,13 @@ describe("the app's fold agrees with the TUI's on shared fixtures", () => {
 
 describe("harness looks: the phone groups exactly as the TUI does (S1)", () => {
   /**
-   * One row's `(text, level, glyph-shown, joined)` as BOTH sides see it. The app
-   * gives the look directly (`noticeLooks`); the TUI's is its own four functions
-   * over the items — so a divergence in either the level table or the grouping
-   * rule shows up here, not in a screenshot.
+   * One row's headline, reason and grouping as BOTH sides see it: the same
+   * `noticeHeadline` over the app's rows and the TUI's items, so a divergence in
+   * the level table or the grouping rule shows up here, not in a screenshot.
    */
   interface Look {
-    readonly text: string;
-    /** The TUI's key has a third value, `ring`, which the phone never shows. */
-    readonly level: "info" | "warn" | "ring";
-    readonly glyph: boolean;
+    readonly headline: string;
+    readonly detail: string | undefined;
     readonly joined: boolean;
   }
 
@@ -272,15 +268,9 @@ describe("harness looks: the phone groups exactly as the TUI does (S1)", () => {
       if (look === undefined || row.kind !== "notice") {
         return [];
       }
-      // A `null` glyph from the projection IS "no glyph shown".
-      return [
-        {
-          text: row.text,
-          level: harnessLevel(row),
-          glyph: look.glyph !== null,
-          joined: look.joined,
-        },
-      ];
+      const notice = noticeOfRow(row);
+      const headline = noticeHeadline(notice).replace("update the app", "update tentacle");
+      return [{ headline, detail: notice.detail, joined: look.joined }];
     });
   }
 
@@ -289,10 +279,10 @@ describe("harness looks: the phone groups exactly as the TUI does (S1)", () => {
     let prev: DisplayState["items"][number] | undefined;
     for (const item of state.items) {
       if (isHarness(item)) {
+        const level = item.level === "warn" ? "warning" : "info";
         out.push({
-          text: item.text,
-          level: harnessKey(item),
-          glyph: showsGlyph(prev, item),
+          headline: noticeHeadline({ level, text: item.text }),
+          detail: item.detail,
           joined: joinsPrevious(prev, item),
         });
       }
@@ -332,10 +322,20 @@ describe("harness looks: the phone groups exactly as the TUI does (S1)", () => {
       }
       return tuiLooks(tui);
     });
-    expect(all.some((look) => look.level === "warn")).toBe(true);
-    expect(all.some((look) => look.level === "info")).toBe(true);
+    expect(all.some((look) => look.headline.startsWith("Warning · "))).toBe(true);
+    expect(all.some((look) => !look.headline.startsWith("Warning · "))).toBe(true);
     expect(all.some((look) => look.joined)).toBe(true);
-    expect(all.some((look) => look.glyph)).toBe(true);
+  });
+
+  test("a failed turn: the same headline and the same reason on both", () => {
+    const app = [
+      { type: "turn_started", turnId: "t", own: true },
+      { type: "turn_ended", turnId: "t", outcome: "failed", message: "boom" },
+    ].reduce((state, event) => apply(state, event as never), initialState);
+    expect(appLooks(app)).toEqual(tuiLooks(failTurn(tuiInitial, "boom", 1)));
+    expect(appLooks(app)).toEqual([
+      { headline: "Warning · The model returned an error", detail: "boom", joined: false },
+    ]);
   });
 });
 
@@ -343,7 +343,7 @@ describe("compaction outcome wording (mobile-hub-commands C2, harness-notices Q4
   // The TUI writes `_Compact failed: ${String(error)}_` (send-now.ts); the phone
   // writes the daemon's message after the SAME prefix (no `RpcError:` class
   // name, no markdown) — pinned here so the two never drift apart.
-  test("a failure: the same prefix and the daemon's words, the same ▲ level", () => {
+  test("a failure: the same headline and the daemon's words, the same ▲ level", () => {
     const error = new RpcError(DomainErrorCode.TurnInProgress, "a turn is already running");
     const tui = onCompactionSettled({
       result: { ok: false, error },
@@ -352,13 +352,12 @@ describe("compaction outcome wording (mobile-hub-commands C2, harness-notices Q4
       turnRunning: false,
     });
     const phone = compactOutcome({ ok: false, error });
-    const tuiText = (tui.notice ?? "").replace(/^_|_$/g, "");
-    expect(tuiText.startsWith(COMPACT_FAILED_PREFIX)).toBe(true);
-    expect(phone?.text.startsWith(COMPACT_FAILED_PREFIX)).toBe(true);
-    expect(tuiText.endsWith(error.message)).toBe(true);
-    expect(phone?.text.endsWith(error.message)).toBe(true);
-    expect(tui.level).toBe("warn");
-    expect(phone?.level).toBe("warn");
+    expect(tui.notice?.text).toBe(COMPACT_FAILED_HEADLINE);
+    expect(phone?.text).toBe(COMPACT_FAILED_HEADLINE);
+    expect(tui.notice?.detail).toBe(error.message);
+    expect(phone?.detail).toBe(error.message);
+    expect(tui.notice?.level).toBe("warning");
+    expect(phone?.level).toBe("warning");
   });
   test("a success: neither writes a line (the slot and the separator say it)", () => {
     const tui = onCompactionSettled({
@@ -369,5 +368,54 @@ describe("compaction outcome wording (mobile-hub-commands C2, harness-notices Q4
     });
     expect(tui.notice).toBeNull();
     expect(compactOutcome({ ok: true })).toBeNull();
+  });
+});
+
+describe("job ends: the same lines on both frontends (docs/fix/job-end-parity.md)", () => {
+  const children = ["end_turn", "cancelled", "error", "max_iterations", "refused"];
+  const exits = [
+    { jobId: "bg-1", command: "bun test", status: "exited", exitCode: 0 },
+    { jobId: "bg-2", command: "ls", description: "list", status: "exited", exitCode: 2 },
+    { jobId: "bg-3", command: "sleep 9", name: "nap", status: "killed", exitCode: null },
+    ...children.map((stopReason, i) => ({
+      jobId: `sa-${i + 1}`,
+      command: "map repo",
+      description: "map repo",
+      status: stopReason === "cancelled" ? "killed" : "exited",
+      exitCode: null,
+      agent: { stopReason, toolUses: 1, ...(stopReason === "error" ? { error: "HTTP 500" } : {}) },
+    })),
+  ];
+
+  test("live", () => {
+    for (const exit of exits) {
+      const tui = backgroundExitNotice(
+        exit.jobId,
+        jobNaming(exit, exit.jobId),
+        exit.status,
+        exit.exitCode,
+        "agent" in exit ? exit.agent : undefined,
+      );
+      const [row] = apply(initialState, { type: "job_end", exit }).rows;
+      const phone = row?.kind === "notice" ? row : undefined;
+      expect([phone?.text, phone?.level, phone?.detail]).toEqual([tui.text, tui.level, tui.detail]);
+    }
+  });
+
+  test("history: a report and a lost child", () => {
+    const child = { agentId: "sa-1", callId: "c1", agentType: "explore", description: "map repo" };
+    const messages = [
+      subagentReportNote({ ...child, state: "ended", stopReason: "end_turn", report: "R" }),
+      subagentLostNote({ ...child, state: "running" }),
+    ];
+    const rows = apply(initialState, { type: "history", messages, reason: null }).rows;
+    const phone = rows.map((r) =>
+      r.kind === "notice" ? [r.text, r.level, r.detail, r.body] : r.kind,
+    );
+    const tui = messagesToItems(messages).map((i) =>
+      i.kind === "notice" ? [i.text, i.level, i.detail, i.body] : i.kind,
+    );
+    expect<unknown>(phone).toEqual(tui);
+    expect(phone[0]).toEqual(["agent #1 finished · map repo", undefined, undefined, "R"]);
   });
 });

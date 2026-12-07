@@ -34,7 +34,7 @@ capirli senza i log del server — va migliorata nello stesso intervento?
 
 - `~/.config/tentacle/logs/daemon-errors.log`, ore 17:24:48 UTC:
   `ECONNRESET: The socket connection was closed unexpectedly` — `(no stack)`.
-- Log di llama-server (`podman logs llamacpp`, server a `192.168.1.17:8080`)
+- Log di llama-server (`podman logs llamacpp`, server a `10.0.0.17:8080`)
   attorno all'istante: l'ultima risposta si chiude normalmente alle 19:24:48.207
   (ora locale), l'errore lato tentacle è 166 ms dopo, e **fino alle 19:25:03 il
   server non riceve nessuna nuova richiesta**. Container su dalle 14:50, 0

@@ -20,7 +20,8 @@ const SHELL = {
 describe("applyTestEnvGuard", () => {
   test("blanks the env that can reach real infrastructure", () => {
     const env: Record<string, string | undefined> = { ...SHELL };
-    applyTestEnvGuard(env, "/scratch");
+    // The POSIX endpoint shape: pinned (win32's guard names a pipe instead).
+    applyTestEnvGuard(env, "/scratch", "linux");
     expect(env.TENTACLE_POD_IMAGE).toBeUndefined();
     expect(env.TENTACLE_ENGINE).toBeUndefined();
     expect(env.TENTACLE_PROFILE).toBeUndefined();

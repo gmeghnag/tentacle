@@ -12,7 +12,8 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::fail::Failure;
-use crate::latch::{Latch, TakeRefusal};
+use crate::group::{Group, TakeArmed};
+use crate::latch::{Latch, Since, TakeRefusal};
 use crate::protocol;
 use crate::status;
 
@@ -89,6 +90,9 @@ fn latches() -> &'static Mutex<Latch> {
 static ANY_ARMED: AtomicBool = AtomicBool::new(false);
 
 /// The latch, locked. `f` sees it alone; nothing else in the process touches it.
+/// This is also the ONE place that notices «the latch is now empty with nothing
+/// in flight», and therefore the ONE place that asks the pump to free the
+/// desktop group's `armed` lock (D4).
 pub fn with_latch<R>(f: impl FnOnce(&mut Latch) -> R) -> R {
     let mut guard: MutexGuard<Latch> = match latches().lock() {
         Ok(guard) => guard,
@@ -96,7 +100,89 @@ pub fn with_latch<R>(f: impl FnOnce(&mut Latch) -> R) -> R {
     };
     let out = f(&mut guard);
     ANY_ARMED.store(!guard.is_empty(), Ordering::SeqCst);
+    let idle = guard.idle();
+    drop(guard);
+    if idle {
+        crate::controls::request_release();
+    }
     out
+}
+
+/// An arm or an acting op begins: held until its `end_in_flight`, so the group's
+/// `armed` lock is not freed under it (W2). The mark is what the final `arm`
+/// compares against (D3/W9).
+pub fn begin_in_flight() -> Since {
+    with_latch(Latch::begin_in_flight)
+}
+
+pub fn end_in_flight() {
+    with_latch(Latch::end_in_flight);
+}
+
+/// The latch is empty and nothing is in flight.
+pub fn latch_idle() -> bool {
+    with_latch(|latch| latch.idle())
+}
+
+/// No token is stored (an arm may still be in flight).
+pub fn latch_empty() -> bool {
+    with_latch(|latch| latch.is_empty())
+}
+
+pub fn in_flight() -> u32 {
+    with_latch(|latch| latch.in_flight())
+}
+
+/// Run one acting op with the in-flight count held for its WHOLE life: a `once`
+/// token has already left the latch when its op runs, so the latch alone cannot
+/// say «an op is still going» (W2).
+pub fn acting<R>(work: impl FnOnce() -> R) -> R {
+    let _held = begin_in_flight();
+    let out = work();
+    end_in_flight();
+    out
+}
+
+// ---- the desktop group (one icon, whatever the number of helpers) -----------
+
+fn group() -> &'static Mutex<Group> {
+    static GROUP: OnceLock<Mutex<Group>> = OnceLock::new();
+    GROUP.get_or_init(|| Mutex::new(Group::new(Box::new(crate::group_os::MutexLocks::default()))))
+}
+
+fn group_guard() -> MutexGuard<'static, Group> {
+    match group().lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+pub fn with_group<R>(f: impl FnOnce(&mut Group) -> R) -> R {
+    f(&mut group_guard())
+}
+
+/// Take the right to hold tokens. NEVER waits (D2): taken, or `busy` at once.
+pub fn group_take_armed() -> Result<TakeArmed, String> {
+    with_group(Group::take_armed)
+}
+
+pub fn group_holds_armed() -> bool {
+    with_group(|group| group.holds_armed())
+}
+
+pub fn group_release_armed() {
+    let now = now_ms();
+    with_group(|group| group.release_armed(now));
+}
+
+/// The show rule, fresh: the tray's tick and every change (D6).
+pub fn group_evaluate() -> bool {
+    let now = now_ms();
+    with_group(|group| group.evaluate(now))
+}
+
+pub fn group_armed_object_exists() -> bool {
+    with_group(Group::armed_object_exists)
 }
 
 /// The kill switch and the person's own input (P4/O13): every armed token is
@@ -134,7 +220,7 @@ pub fn take(token: &str, window: Option<u64>) -> Result<crate::latch::Armed, Fai
 pub fn view() -> status::View {
     let now = now_ms();
     with_latch(|latch| {
-        let armed = latch.live().into_iter().next().cloned();
+        let armed = latch.soonest_expiring().cloned();
         match armed {
             None => status::view(&status::Mode::Idle),
             Some(one) => status::view(&status::Mode::Active {
@@ -199,7 +285,7 @@ pub struct Armed {
 pub fn armed() -> Option<Armed> {
     let now = now_ms();
     with_latch(|latch| {
-        latch.live().into_iter().next().map(|one| Armed {
+        latch.soonest_expiring().map(|one| Armed {
             token: one.token.clone(),
             session: one.session.clone(),
             app: one.app.clone(),

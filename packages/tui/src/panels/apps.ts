@@ -4,6 +4,7 @@
  * `apps-view.ts`'s. The stop is the daemon's (`session/app_unpublish`): the row
  * leaves when its `apps` frame says so, never on a local echo.
  */
+import { info } from "@tentacle/core";
 import type { AppRow } from "@tentacle/protocol";
 import {
   type AppsConfirm,
@@ -53,7 +54,8 @@ export const appsKind: PanelKind<AppsPanel> = {
     }
     if (action !== "stop" && action !== "republish" && action !== "unsync") return NOTHING;
     const row = panel.data?.[clampCursor(panel.cursor, panel.data.length)];
-    if (row === undefined) return consumed({ kind: "pushNotice", text: "No app on that row." });
+    if (row === undefined)
+      return consumed({ kind: "pushNotice", text: info("No app on that row") });
     const press = appsPress(row, action);
     if (press.kind === "notice") return consumed({ kind: "pushNotice", text: press.text });
     if (press.kind === "unsync") return consumed({ kind: "stopAppSync", app: press.app });

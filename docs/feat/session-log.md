@@ -756,11 +756,11 @@ checkout, and a compiled `./dist/tentacle` takes the release path of `resolvePod
 instead of injecting the branch binary).** Pin the pod binary with `TENTACLE_POD_BIN`:
 
 ```sh
-cd /Users/gmeghnag/tentacle/.tentacle/worktrees/session-log
+cd <repo>/.tentacle/worktrees/session-log
 TARGET=bun-linux-x64 bun run compile && mv dist/tentacle dist/tentacle-pod   # arm64 nodes: bun-linux-arm64
 TENTACLE_POD_BIN=$PWD/dist/tentacle-pod bun packages/cli/src/main.ts run --image <image> --engine kubernetes -n <ns> --name sl-measure
 #   /quit at once (kept, no --rm)
-bun /Users/gmeghnag/tentacle/.tentacle/tmp/session-log/pod-measure-k8s.ts "$PWD" <ns> sl-measure
+bun <repo>/.tentacle/tmp/session-log/pod-measure-k8s.ts "$PWD" <ns> sl-measure
 #   must print "daemon protocol 17"; gates: (b) ≤ RTT+50 ms and < 16 KB, update delay ≤ RTT+100 ms
 bun packages/cli/src/main.ts rm sl-measure
 ```
@@ -1150,11 +1150,11 @@ exactly this version, else an error. From source, too, `<configDir>/bin` is pref
 repo cache (`:316-320`), so a main (protocol 16) binary could be injected. That one fails
 loudly with `VersionMismatch`. Corrected, pinning the pod binary (`TENTACLE_POD_BIN`, `:8`):
 ```sh
-cd /Users/gmeghnag/tentacle/.tentacle/worktrees/session-log
+cd <repo>/.tentacle/worktrees/session-log
 TARGET=bun-linux-x64 bun run compile && mv dist/tentacle dist/tentacle-pod   # arm64 nodes: bun-linux-arm64
 TENTACLE_POD_BIN=$PWD/dist/tentacle-pod bun packages/cli/src/main.ts run --image <image> --engine kubernetes -n <ns> --name sl-measure
 #   /quit at once (kept, no --rm)
-bun /Users/gmeghnag/tentacle/.tentacle/tmp/session-log/pod-measure-k8s.ts "$PWD" <ns> sl-measure
+bun <repo>/.tentacle/tmp/session-log/pod-measure-k8s.ts "$PWD" <ns> sl-measure
 #   must print "daemon protocol 17"; gates: (b) ≤ RTT+50 ms and < 16 KB, update delay ≤ RTT+100 ms
 bun packages/cli/src/main.ts rm sl-measure
 ```

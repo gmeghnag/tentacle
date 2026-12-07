@@ -54,7 +54,7 @@ numbers here; it removes the JS dependency of the button's fade, rest level and
 drop spring, which matters on a device whose JS thread does fall behind. The
 owner's symptom must be re-checked on the iPhone (see Review / follow-ups).
 Raw logs, videos, contact sheets and shots:
-`/Users/gmeghnag/tentacle/.tentacle/tmp/mobile-hub-native-driver/`
+`<repo>/.tentacle/tmp/mobile-hub-native-driver/`
 (`before4/`, `after4/`, `shot-*-fan-running.png`, `frames-*-busy-open.png`).
 
 Two harness observations, both on HEAD too (not this change):

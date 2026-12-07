@@ -1,9 +1,10 @@
+import { describe, expect, test } from "bun:test";
+import { DROPPED_NOT_RETRIED } from "@tentacle/client";
 /**
  * The phone's compaction slot and outcome lines (docs/feat/mobile-hub-commands.md
  * C2 item 10): the footer's priority, the 3 s boundary, and every settle's line.
  */
-import { describe, expect, test } from "bun:test";
-import { DROPPED_NOT_RETRIED } from "@tentacle/client";
+import { info, warning } from "@tentacle/core";
 import { DomainErrorCode, JsonRpcErrorCode } from "@tentacle/protocol";
 import { RpcError } from "@tentacle/transport";
 import {
@@ -48,25 +49,23 @@ describe("compactOutcome — the line a settle leaves", () => {
   });
   test("Cancelled is news (◇), never a failure", () => {
     const error = new RpcError(DomainErrorCode.Cancelled, "compaction cancelled");
-    expect(compactOutcome({ ok: false, error })).toEqual({ text: COMPACTION_CANCELLED });
+    expect(compactOutcome({ ok: false, error })).toEqual(info(COMPACTION_CANCELLED));
   });
   test("TurnInProgress is a ▲ with the daemon's own words", () => {
     const error = new RpcError(DomainErrorCode.TurnInProgress, "a turn is already running");
-    expect(compactOutcome({ ok: false, error })).toEqual({
-      text: "Compact failed: a turn is already running",
-      level: "warn",
-    });
+    expect(compactOutcome({ ok: false, error })).toEqual(
+      warning("Couldn't compact", "a turn is already running"),
+    );
   });
   test("CompactInProgress says another device is compacting", () => {
     const error = new RpcError(DomainErrorCode.CompactInProgress, "a compaction is running");
-    expect(compactOutcome({ ok: false, error })).toEqual({
-      text: "Compact failed: another device is compacting",
-      level: "warn",
-    });
+    expect(compactOutcome({ ok: false, error })).toEqual(
+      warning("Couldn't compact", "another device is compacting"),
+    );
   });
   test("an older daemon's MethodNotFound lands in the ▲ branch, honest not silent", () => {
     const error = new RpcError(JsonRpcErrorCode.MethodNotFound, "method not found");
-    expect(compactOutcome({ ok: false, error })?.level).toBe("warn");
+    expect(compactOutcome({ ok: false, error })?.level).toBe("warning");
   });
   test("a transport loss is UNKNOWN (◇), never a ▲ — dropped-not-retried, closed peer, non-Rpc", () => {
     for (const error of [
@@ -74,7 +73,7 @@ describe("compactOutcome — the line a settle leaves", () => {
       new RpcError(JsonRpcErrorCode.InternalError, "connection closed"),
       new Error("socket gone"),
     ]) {
-      expect(compactOutcome({ ok: false, error })).toEqual({ text: COMPACT_LINK_DROPPED });
+      expect(compactOutcome({ ok: false, error })).toEqual(info(COMPACT_LINK_DROPPED));
     }
   });
   test("a daemon-side failure (the peer's opaque InternalError) is a ▲, not a dropped link", () => {
@@ -84,14 +83,12 @@ describe("compactOutcome — the line a settle leaves", () => {
       new RpcError(JsonRpcErrorCode.InternalError, "internal error"),
       new RpcError(JsonRpcErrorCode.InternalError, "the model endpoint answered 503"),
     ]) {
-      expect(compactOutcome({ ok: false, error })).toEqual({
-        text: `Compact failed: ${error.message}`,
-        level: "warn",
-      });
-      expect(clearOutcome({ ok: false, error }, true)).toEqual({
-        text: `Couldn't clear: ${error.message}`,
-        level: "warn",
-      });
+      expect(compactOutcome({ ok: false, error })).toEqual(
+        warning("Couldn't compact", error.message),
+      );
+      expect(clearOutcome({ ok: false, error }, true)).toEqual(
+        warning("Couldn't clear", error.message),
+      );
     }
   });
   test("every way the link itself is lost stays UNKNOWN", () => {
@@ -99,35 +96,30 @@ describe("compactOutcome — the line a settle leaves", () => {
       new RpcError(JsonRpcErrorCode.InternalError, "peer is closed"),
       new RpcError(JsonRpcErrorCode.InternalError, "request session/compact timed out"),
     ]) {
-      expect(compactOutcome({ ok: false, error })).toEqual({ text: COMPACT_LINK_DROPPED });
-      expect(clearOutcome({ ok: false, error }, true)).toEqual({ text: CLEAR_LINK_DROPPED });
+      expect(compactOutcome({ ok: false, error })).toEqual(info(COMPACT_LINK_DROPPED));
+      expect(clearOutcome({ ok: false, error }, true)).toEqual(info(CLEAR_LINK_DROPPED));
     }
   });
 });
 
 describe("clearOutcome", () => {
   test("a clear that dropped something says the chat is kept as an archived session", () => {
-    expect(clearOutcome({ ok: true, before: 5, after: 1 }, true)).toEqual({
-      text: CHAT_CLEARED_KEPT,
-    });
+    expect(clearOutcome({ ok: true, before: 5, after: 1 }, true)).toEqual(info(CHAT_CLEARED_KEPT));
   });
   test("forkKept false claims no kept copy (a daemon without a persister)", () => {
     const line = clearOutcome({ ok: true, before: 5, after: 1 }, false);
-    expect(line).toEqual({ text: CHAT_CLEARED });
+    expect(line).toEqual(info(CHAT_CLEARED));
     expect(line.text).not.toContain("kept");
   });
   test("nothing to drop (before === after) says so, no fork claim", () => {
-    expect(clearOutcome({ ok: true, before: 1, after: 1 }, true)).toEqual({
-      text: NOTHING_TO_CLEAR,
-    });
+    expect(clearOutcome({ ok: true, before: 1, after: 1 }, true)).toEqual(info(NOTHING_TO_CLEAR));
   });
   test("a refusal is a ▲ Couldn't clear; a transport loss is unknown", () => {
     const refused = new RpcError(DomainErrorCode.TurnInProgress, "a turn is already running");
-    expect(clearOutcome({ ok: false, error: refused }, true)).toEqual({
-      text: "Couldn't clear: a turn is already running",
-      level: "warn",
-    });
+    expect(clearOutcome({ ok: false, error: refused }, true)).toEqual(
+      warning("Couldn't clear", "a turn is already running"),
+    );
     const dropped = new RpcError(JsonRpcErrorCode.InternalError, DROPPED_NOT_RETRIED);
-    expect(clearOutcome({ ok: false, error: dropped }, true)).toEqual({ text: CLEAR_LINK_DROPPED });
+    expect(clearOutcome({ ok: false, error: dropped }, true)).toEqual(info(CLEAR_LINK_DROPPED));
   });
 });

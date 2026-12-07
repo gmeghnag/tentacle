@@ -542,7 +542,9 @@ describe("F11: a late refusal never lands in the main input (Review H2)", () => 
     await delay(250);
     const f = frame();
     // The refusal is REPORTED (never a silent drop), quoting the text…
-    expect(f).toContain("not sent to agent #1");
+    expect(f).toContain(
+      "tentacle\nqwen3-27b · /tmp/work\n/help for commands\n\n○ Warning · Couldn't send it to the sub-agent\n  ⎿ inbox full · kept as a draft: for-sa1-only\n\n\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────── qwen3-27b ─\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                   ⏵⏵ auto-accept off (shift+tab)  · 1 agent ↓",
+    );
     expect(f).toContain("inbox full");
     expect(f).toContain("kept as a draft: for-sa1-only");
     // …but the child's text is NOT in the main input: that row is the placeholder.

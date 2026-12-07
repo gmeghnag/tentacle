@@ -477,7 +477,14 @@ describe("the hook runs inside the steering no-await window (AGENTS §7)", () =>
 });
 
 describe("device/push_register is a DEVICE's method only", () => {
-  const params = { token: "a".repeat(64), env: "sandbox" as const, key: "A".repeat(43) };
+  const params = {
+    token: "a".repeat(64),
+    env: "sandbox" as const,
+    key: "A".repeat(43),
+    // The 32-byte secret the phone sends over the hybrid channel; its last
+    // character is canonical (its 6 bits carry only 4).
+    psk: `${"A".repeat(42)}E`,
+  };
 
   test("a token principal is refused", async () => {
     // Mutation: drop the principal check → a plain `serve` client could register

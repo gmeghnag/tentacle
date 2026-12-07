@@ -33,21 +33,35 @@ import {
 import { encodeBase64Url as encode } from "@tentacle/protocol";
 import { ToolRegistry } from "@tentacle/tools";
 import { publicKeyOf } from "@tentacle/transport/noise";
+import { bunPq } from "@tentacle/transport/pq-bun";
 import { createAppLog } from "../src/app-log.ts";
 import type { SecureKV } from "../src/computer-store.ts";
 import { createComputerStore } from "../src/computer-store.ts";
+import { RepairNeeded } from "../src/computer-store.ts";
 import type { StoredComputer } from "../src/computers.ts";
 import {
   APP_CLIENT_OPTIONS,
+  ComputerRecordError,
   clientErrorFields,
   openComputer,
+  pqIdentityOf,
   withDiagnostics,
 } from "../src/connection.ts";
 import { sha256Hex } from "../src/hash.ts";
 import { MAYBE_RESET_STREAK, createLinkDiagnoser } from "../src/link-diagnosis.ts";
 import { followLinkUp } from "../src/link-status-watcher.ts";
+import { type SigBackend, phoneSignerLookup, unavailableKem } from "../src/pq-select.ts";
 import type { RNWebSocketCtor } from "../src/rn-websocket.ts";
 import { rnWebSocketCtor } from "../src/rn-websocket.ts";
+import {
+  TEST_PHONE_PQ_ID,
+  TEST_PQ_KEY,
+  TEST_SIGNER,
+  TEST_SIGNERS,
+  computerPqIdFor,
+  fakePhoneSigner,
+  signerLookup,
+} from "./support/phone-pq.ts";
 
 /** The serve's project (docs/feat/mobile-projects.md §2). */
 const TEST_PROJECT = { key: "proj-0123456789ab", cwd: "/u/proj" };
@@ -58,7 +72,7 @@ const TOKEN = "e2e-token";
 const PROMPT = "CANARY-PROMPT deploy the secret";
 const TITLE = "CANARY-TITLE refactor the auth layer";
 const COMPUTER = "CANARY-COMPUTER-MacBook";
-const IOS_ORIGIN = "http://192.168.1.8:4001";
+const IOS_ORIGIN = "http://203.0.113.8:4001";
 const CWD = tmpdir();
 
 const env = {
@@ -107,6 +121,8 @@ const Ctor = rnWebSocketCtor(RNShapedWebSocket);
 /** A deterministic 32-byte key, so the pin and the registry agree. */
 const key = (fill: number) => new Uint8Array(32).fill(fill);
 const PHONE_KEY = key(7);
+// `loadOrCreateIdentity` below draws its ML-DSA seed from the same `random` (key(9)).
+const COMPUTER_PQ_ID = await computerPqIdFor(key(9));
 
 function host(policy?: ImagePolicy, schedules = false): SessionHost {
   return new SessionHost({
@@ -154,6 +170,7 @@ function daemon(
   const added = addDevice(configDir, {
     project: TEST_PROJECT,
     publicKey: publicKeyOf(PHONE_KEY),
+    pqId: TEST_PHONE_PQ_ID,
     name: "iPhone",
     now: 2_000,
   });
@@ -177,6 +194,8 @@ function daemon(
     deviceName: "iPhone",
     pairedAt: 2_000,
     deviceKey: encode(PHONE_KEY),
+    computerPqId: COMPUTER_PQ_ID,
+    pqKey: TEST_PQ_KEY,
   };
   return {
     url: `${server.url}/e2e`,
@@ -194,6 +213,8 @@ const open = (d: Daemon, log?: ReturnType<typeof createAppLog>): ReturnType<type
   openComputer(d.computer, {
     WebSocket: RNShapedWebSocket,
     random: systemRandomBytes,
+    kem: bunPq,
+    signers: TEST_SIGNERS,
     ...(log === undefined ? {} : { log }),
   });
 
@@ -288,6 +309,8 @@ describe("openComputer over /e2e", () => {
       const link = await openComputer(d.computer, {
         WebSocket: RNShapedWebSocket,
         random: systemRandomBytes,
+        kem: bunPq,
+        signers: TEST_SIGNERS,
         diagnosis,
       });
       try {
@@ -314,6 +337,8 @@ describe("openComputer over /e2e", () => {
       const caught = await openComputer(stranger, {
         WebSocket: RNShapedWebSocket,
         random: systemRandomBytes,
+        kem: bunPq,
+        signers: TEST_SIGNERS,
       }).catch((error: unknown) => error);
       expect(caught).toBeInstanceOf(Error);
       expect((caught as Error).name).toBe("ChannelError");
@@ -327,6 +352,8 @@ describe("openComputer over /e2e", () => {
       const caught = await openComputer(broken, {
         WebSocket: RNShapedWebSocket,
         random: systemRandomBytes,
+        kem: bunPq,
+        signers: TEST_SIGNERS,
       }).catch((error: unknown) => error);
       expect((caught as Error).name).toBe("ComputerRecordError");
       expect((caught as Error).message).toContain("pair again");
@@ -526,6 +553,8 @@ describe("openComputer over /e2e", () => {
       const outcome = await openComputer(computer, {
         WebSocket: RNShapedWebSocket,
         random: systemRandomBytes,
+        kem: bunPq,
+        signers: TEST_SIGNERS,
         diagnosis,
       }).then(
         (link) => ({ ok: true as const, link }),
@@ -603,7 +632,13 @@ describe("openComputer over /e2e", () => {
           ...d.computer,
           addresses: [`ws://127.0.0.1:${slow.port}/e2e`, d.computer.addresses[0] ?? ""],
         },
-        { WebSocket: RNShapedWebSocket, random: systemRandomBytes, diagnosis },
+        {
+          WebSocket: RNShapedWebSocket,
+          random: systemRandomBytes,
+          kem: bunPq,
+          signers: TEST_SIGNERS,
+          diagnosis,
+        },
       ).then(
         (link) => ({ ok: true as const, link }),
         (error: unknown) => ({ ok: false as const, error }),
@@ -660,6 +695,8 @@ describe("openComputer over /e2e", () => {
         const caught = await openComputer(stranger, {
           WebSocket: RNShapedWebSocket,
           random: systemRandomBytes,
+          kem: bunPq,
+          signers: TEST_SIGNERS,
           diagnosis,
         }).catch((error: unknown) => error);
         // The authenticated verdict: the daemon refused this phone's key.
@@ -703,8 +740,10 @@ describe("openComputer over /e2e", () => {
           addresses: d.computer.addresses,
           deviceName: d.computer.deviceName,
           pairedAt: d.computer.pairedAt,
+          computerPqId: COMPUTER_PQ_ID,
         },
         d.computer.deviceKey,
+        TEST_PQ_KEY,
       );
       const stored = await store.get(d.computer.id);
       if (stored === undefined) {
@@ -713,6 +752,8 @@ describe("openComputer over /e2e", () => {
       const link = await openComputer(stored, {
         WebSocket: RNShapedWebSocket,
         random: systemRandomBytes,
+        kem: bunPq,
+        signers: TEST_SIGNERS,
       });
       try {
         const page = await link.client.sessionList();
@@ -947,6 +988,8 @@ describe("fix/mobile-connect-latency: the persisted winner, the phase timings, r
         {
           WebSocket: RNShapedWebSocket,
           random: systemRandomBytes,
+          kem: bunPq,
+          signers: TEST_SIGNERS,
           log,
           onAnswered: (address) => {
             answered.push(address);
@@ -975,6 +1018,8 @@ describe("fix/mobile-connect-latency: the persisted winner, the phase timings, r
         {
           WebSocket: RNShapedWebSocket,
           random: systemRandomBytes,
+          kem: bunPq,
+          signers: TEST_SIGNERS,
           log,
           onAnswered: (address) => {
             answered.push(address);
@@ -1005,7 +1050,13 @@ describe("fix/mobile-connect-latency: the persisted winner, the phase timings, r
       for (const onAnswered of [throwing, rejecting]) {
         const link = await openComputer(
           { ...d.computer, addresses: [freeLoopbackAddress(), d.computer.addresses[0] ?? ""] },
-          { WebSocket: RNShapedWebSocket, random: systemRandomBytes, onAnswered },
+          {
+            WebSocket: RNShapedWebSocket,
+            random: systemRandomBytes,
+            kem: bunPq,
+            signers: TEST_SIGNERS,
+            onAnswered,
+          },
         );
         expect(await link.client.sessionList()).toBeDefined();
         await link.close();
@@ -1123,6 +1174,8 @@ describe("fix/mobile-probe-dead-project: the phone's open is bounded", () => {
       openComputer(computer, {
         WebSocket: RNShapedWebSocket,
         random: systemRandomBytes,
+        kem: bunPq,
+        signers: TEST_SIGNERS,
         diagnosis,
         race: { staggerMs: 10, openDeadlineMs: 300 },
       }).then(
@@ -1164,10 +1217,125 @@ describe("fix/mobile-probe-dead-project: the phone's open is bounded", () => {
         3_000,
         openComputer(
           { ...d.computer, addresses: [freeLoopbackAddress()] },
-          { WebSocket: RNShapedWebSocket, random: systemRandomBytes, race: { timer } },
+          {
+            WebSocket: RNShapedWebSocket,
+            random: systemRandomBytes,
+            kem: bunPq,
+            signers: TEST_SIGNERS,
+            race: { timer },
+          },
         ).catch(() => {}),
       );
       expect(delays).toContain(PAIRING_OPEN_DEADLINE_MS);
     });
+  }, 30_000);
+});
+
+describe("pq-identity O8: the dial signs with the record's own key, or never starts", () => {
+  /** A WebSocket that counts constructions: a local refusal must leave it at 0. */
+  const counting = () => {
+    const seen = { dials: 0 };
+    const Ws = class {
+      constructor() {
+        seen.dials += 1;
+        throw new Error("dialled");
+      }
+    } as unknown as RNWebSocketCtor;
+    return { seen, Ws };
+  };
+  const record = (over: Partial<StoredComputer> = {}): StoredComputer => ({
+    id: "c1",
+    name: "Mac",
+    computerKey: encode(key(5)),
+    addresses: ["ws://127.0.0.1:1/e2e"],
+    deviceName: "iPhone",
+    pairedAt: 1,
+    deviceKey: encode(PHONE_KEY),
+    computerPqId: COMPUTER_PQ_ID,
+    pqKey: TEST_PQ_KEY,
+    ...over,
+  });
+
+  test("a v1 record (no post-quantum key) is RepairNeeded and NOTHING is dialled (mutation: skip the check → red)", async () => {
+    const { seen, Ws } = counting();
+    const { computerPqId: _id, pqKey: _key, ...v1 } = record();
+    await expect(
+      openComputer(v1, {
+        WebSocket: Ws,
+        random: systemRandomBytes,
+        kem: bunPq,
+        signers: TEST_SIGNERS,
+      }),
+    ).rejects.toBeInstanceOf(RepairNeeded);
+    expect(seen.dials).toBe(0);
+  });
+
+  test("no module (iOS or Android) refuses with the signer copy and dials NOTHING", async () => {
+    for (const os of ["ios", "android"] as const) {
+      const input = { os, osVersion: os === "ios" ? "18.3.1" : "36", native: null };
+      const { seen, Ws } = counting();
+      const opened = openComputer(record(), {
+        WebSocket: Ws,
+        random: systemRandomBytes,
+        kem: unavailableKem(),
+        signers: phoneSignerLookup(input),
+      });
+      await expect(opened).rejects.toBeInstanceOf(ComputerRecordError);
+      await expect(opened).rejects.toThrow("Update the app");
+      expect(seen.dials).toBe(0);
+    }
+  });
+
+  test("the signer is looked up by the RECORD's binding (25 → 26 keeps aws-lc)", () => {
+    const asked: SigBackend[] = [];
+    pqIdentityOf(record(), (backend) => {
+      asked.push(backend);
+      return { ok: true, signer: TEST_SIGNER };
+    });
+    pqIdentityOf(record({ pqKey: { ...TEST_PQ_KEY, sigBackend: "cryptokit-se" } }), (backend) => {
+      asked.push(backend);
+      return { ok: true, signer: TEST_SIGNER };
+    });
+    expect(asked).toEqual(["aws-lc", "cryptokit-se"]);
+  });
+
+  test("a signing key the phone can no longer use (SE after a restore) → RepairNeeded, not unreachable (mutation: drop the lost() check → red)", async () => {
+    const d = daemon();
+    try {
+      const signer = fakePhoneSigner();
+      signer.breakSigning();
+      await expect(
+        openComputer(d.computer, {
+          WebSocket: RNShapedWebSocket,
+          random: systemRandomBytes,
+          kem: bunPq,
+          signers: signerLookup(signer),
+          race: { openDeadlineMs: 2_000 },
+        }),
+      ).rejects.toBeInstanceOf(RepairNeeded);
+      expect(signer.calls.sign).toBeGreaterThan(0);
+    } finally {
+      d.stop();
+    }
+  }, 30_000);
+
+  test("a computer whose ML-DSA key is not the pinned fingerprint is refused (handshake), never connected", async () => {
+    const d = daemon();
+    try {
+      await expect(
+        openComputer(
+          { ...d.computer, computerPqId: encode(new Uint8Array(32).fill(1)) },
+          {
+            WebSocket: RNShapedWebSocket,
+            random: systemRandomBytes,
+            kem: bunPq,
+            signers: TEST_SIGNERS,
+            race: { openDeadlineMs: 2_000 },
+          },
+        ),
+      ).rejects.toThrow();
+    } finally {
+      d.stop();
+    }
   }, 30_000);
 });

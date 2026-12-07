@@ -50,8 +50,8 @@ import { expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const HERE = "/Users/gmeghnag/tentacle/.tentacle/tmp/daemon-records-stale";
-const MAIN = "/Users/gmeghnag/tentacle/.tentacle/worktrees/daemon-records-stale/packages/cli/src/main.ts";
+const HERE = "<repo>/.tentacle/tmp/daemon-records-stale";
+const MAIN = "<repo>/.tentacle/worktrees/daemon-records-stale/packages/cli/src/main.ts";
 
 async function run(signal: "SIGINT" | "SIGTERM" | "SIGHUP", port: number): Promise<string> {
   const cfg = mkdtempSync(join(HERE, `cfg-${signal}-`));
@@ -111,13 +111,13 @@ after:  (empty)
 before: 78383.json
 exit: code=143 signalCode=SIGTERM
 after:  78383.json
-  78383.json: {"v":1,"pid":78383,"host":"127.0.0.1","port":47312,"tls":false,"cwd":"/Users/gmeghnag/tentacle/.tentacle/tmp/daemon-records-stale/proj-SIGTERM-oIn7Dh","startedAt":1795691065603,"serveId":"vUUBnBW_IaDLhL3qNtRm3R"}
+  78383.json: {"v":1,"pid":78383,"host":"127.0.0.1","port":47312,"tls":false,"cwd":"<repo>/.tentacle/tmp/daemon-records-stale/proj-SIGTERM-oIn7Dh","startedAt":1795691065603,"serveId":"vUUBnBW_IaDLhL3qNtRm3R"}
   pid 78383 alive: false
 == SIGHUP  serve pid=78390 port=47313
 before: 78390.json
 exit: code=129 signalCode=SIGHUP
 after:  78390.json
-  78390.json: {"v":1,"pid":78390,"host":"127.0.0.1","port":47313,"tls":false,"cwd":"/Users/gmeghnag/tentacle/.tentacle/tmp/daemon-records-stale/proj-SIGHUP-xh6mqN","startedAt":1795691065920,"serveId":"5WdCCyPsxmPsIQddNwhLDF"}
+  78390.json: {"v":1,"pid":78390,"host":"127.0.0.1","port":47313,"tls":false,"cwd":"<repo>/.tentacle/tmp/daemon-records-stale/proj-SIGHUP-xh6mqN","startedAt":1795691065920,"serveId":"5WdCCyPsxmPsIQddNwhLDF"}
   pid 78390 alive: false
 ```
 

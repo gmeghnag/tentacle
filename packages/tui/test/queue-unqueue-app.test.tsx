@@ -67,7 +67,9 @@ describe("↑ pulls the last queued message back (docs/feat/queue-unqueue.md)", 
     await delay(40);
     expect(log.unqueues).toEqual([["alpha"]]);
     expect(app.frame()).toMatch(queuedRow("alpha"));
-    expect(app.frame()).toContain("already sent to the model");
+    expect(app.frame()).toContain(
+      "tentacle\nm · /tmp/work\n/help for commands\n\n❯ go\n\n● reply to go\n\n○ Already sent · can't take it back\n\n\n\n\n\n\n❯ alpha\n  ctrl+x ctrl+s to send now\n\n⠙ Working… 0s · esc/ctrl+c to stop\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯  Queue a task…\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
+    );
     app.unmount();
   });
 

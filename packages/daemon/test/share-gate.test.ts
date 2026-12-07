@@ -80,7 +80,7 @@ describe("only an origin-form request goes on", () => {
   for (const [method, target] of [
     ["GET", "//evil.example/x"],
     ["GET", "/\\evil.example/x"],
-    ["GET", "http://192.168.1.1/"],
+    ["GET", "http://10.0.0.1/"],
     ["OPTIONS", "*"],
     ["CONNECT", "/"],
     ["CONNECT", "host:22"],

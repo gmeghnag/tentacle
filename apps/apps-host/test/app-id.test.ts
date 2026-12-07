@@ -60,4 +60,13 @@ describe("hostRoute", () => {
       expect(hostRoute(host, DOMAIN)).toEqual({ kind: "unknown" });
     }
   });
+
+  test("apps.tntcl.dev: control, one-label apps, everything else unknown", () => {
+    const d = "apps.tntcl.dev";
+    expect(hostRoute(d, d)).toEqual({ kind: "control" });
+    expect(hostRoute(`x.${d}`, d)).toEqual({ kind: "app", id: "x" });
+    for (const host of ["tntcl.dev", "x.tntcl.dev", `a.b.${d}`]) {
+      expect(hostRoute(host, d)).toEqual({ kind: "unknown" });
+    }
+  });
 });

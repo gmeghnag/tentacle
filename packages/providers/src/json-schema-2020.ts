@@ -1,6 +1,7 @@
 /**
  * Normalise a tool's JSON Schema to draft 2020-12, the dialect the Anthropic
- * API validates `input_schema` against. Tool schemas come from
+ * API validates `input_schema` against and that grammar-compiling
+ * OpenAI-compatible servers require. Tool schemas come from
  * `zod-to-json-schema` with `target: "openApi3"` (and from MCP servers), whose
  * OpenAPI-3.0 / draft-04 idioms are not valid 2020-12:
  *
@@ -9,8 +10,8 @@
  *  - `nullable: true` → `"null"` added to `type` (or wrapped in `anyOf`);
  *  - `items: [a, b]` (tuple) → `prefixItems`.
  *
- * Pure and non-mutating; applied only on the Anthropic wire, so the OpenAI
- * provider keeps receiving the schema unchanged.
+ * Pure and non-mutating; applied at each provider's wire boundary; the tool's own
+ * schema is never changed.
  */
 
 type Json = Record<string, unknown>;

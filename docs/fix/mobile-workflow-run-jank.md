@@ -158,7 +158,7 @@ skips `changed()` is invisible. Proven by `src/workflow-run-controller.ts:498-50
 
 **Step 0 — simulator reproduction, before any source edit.** `bun install` in the
 worktree if needed. Take the sim lock as the other chains do: wait until
-`/Users/gmeghnag/tentacle/.tentacle/tmp/orchestration/sim.lock` is absent and no
+`<repo>/.tentacle/tmp/orchestration/sim.lock` is absent and no
 `xcodebuild` / Maestro process runs, `mkdir` it, and `rmdir` it on every exit path.
 Use the e2e harness (`bun run e2e:mobile -- --only 45-workflow-run-view --hold`);
 scratch files only in `.tentacle/tmp/mobile-workflow-run-jank/`. Record numbers in

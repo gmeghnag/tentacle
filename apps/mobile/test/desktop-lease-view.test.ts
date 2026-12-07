@@ -58,6 +58,8 @@ function harness(frames: DesktopThumbnailResult[] = []) {
       calls.push(["thumb", of, have]);
       return frames.shift() ?? { ok: true, unchanged: true };
     },
+    desktopLiveStart: async () => ({ ok: false, reason: "disabled" }),
+    desktopLiveStop: async () => ({ ok: true }),
   };
   let ticks: (() => void) | null = null;
   const banner = createDesktopBanner({

@@ -37,7 +37,9 @@ import {
   createChannelPair,
 } from "@tentacle/transport";
 import { noiseInitiator, noiseResponder, publicKeyOf } from "@tentacle/transport/noise";
+import { bunPq } from "@tentacle/transport/pq-bun";
 import { ArtifactStore, Connection, SessionHost } from "../src/index.ts";
+import { TEST_PQ } from "./support/pq.ts";
 
 const CHUNK = ATTACHMENT_CHUNK_BYTES;
 const SIZE = 3 * 1024 * 1024;
@@ -154,12 +156,18 @@ async function connect(h: SessionHost, noise = false): Promise<Client> {
   if (noise) {
     const [bytesD, bytesC] = createByteCarrierPair();
     [c, d] = await Promise.all([
-      noiseInitiator(bytesC, { staticKey: key(2), remoteStatic: publicKeyOf(key(1)), random: rng }),
+      noiseInitiator(bytesC, {
+        ...TEST_PQ,
+        kem: bunPq,
+        staticKey: key(2),
+        remoteStatic: publicKeyOf(key(1)),
+        random: rng,
+      }),
       noiseResponder(
         measureBytes(bytesD, (n) => {
           max.raw = Math.max(max.raw, n);
         }),
-        { staticKey: key(1), authorize: () => true, random: rng },
+        { ...TEST_PQ, staticKey: key(1), authorize: () => true, random: rng, kem: bunPq },
       ),
     ]);
   }

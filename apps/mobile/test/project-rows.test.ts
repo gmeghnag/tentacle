@@ -7,6 +7,7 @@ import { ChannelError } from "@tentacle/client";
 import { DomainErrorCode, PROTOCOL_VERSION, type SessionListEntry } from "@tentacle/protocol";
 import { RpcError } from "@tentacle/transport";
 import type { ComputerProbe } from "../src/computer-rows.ts";
+import { RepairNeeded } from "../src/computer-store.ts";
 import {
   JUST_PAIRED_MS,
   PROJECT_WORDS,
@@ -16,6 +17,7 @@ import {
   REPROBE_MS,
   TAP_WAIT_MS,
   justPaired,
+  projectMenuActions,
   projectSections,
   projectTap,
   reprobeDelay,
@@ -388,5 +390,44 @@ describe("justPaired (4 s)", () => {
       justPaired: last,
     });
     expect(rows[0]?.rows[0]?.justPaired).toBe(true);
+  });
+});
+
+describe("pq-identity O8: a record that must be paired again", () => {
+  const mac = (id: string, over: Partial<ProjectRecordLike> = {}): ProjectRecordLike => ({
+    id,
+    name: "Mac",
+    computerId: "mac",
+    project: { label: id, cwd: `/p/${id}` },
+    ...over,
+  });
+
+  test("a v1 record reads `repair` (Pair again, attention) and offers no Try again (mutation: drop the repair branch → red)", () => {
+    const [section] = projectSections([mac("a", { repair: true })], [answered([])]);
+    const row = section?.rows[0];
+    expect(row?.state).toBe("repair");
+    expect(row?.word).toBe(PROJECT_WORDS.repair);
+    expect(row?.tone).toBe("attention");
+    expect(row?.ok).toBe(false);
+    expect(row === undefined ? [] : projectMenuActions(row).map((a) => a.kind)).toEqual([
+      "pair-again",
+      "remove",
+    ]);
+  });
+
+  test("a repair record is never an `answered` sibling: the other project stays `unreachable`, not `stopped`", () => {
+    const [section] = projectSections(
+      [mac("a", { repair: true }), mac("b")],
+      [answered([]), failed()],
+    );
+    expect(section?.rows.map((row) => row.state)).toEqual(["repair", "unreachable"]);
+  });
+
+  test("a dial refused LOCALLY with RepairNeeded (an unusable signing key) reads `repair`, whatever the diagnosis", () => {
+    const [section] = projectSections(
+      [mac("a")],
+      [failed({ probe: { ok: false, error: new RepairNeeded("lost") }, diagnosis: "maybe-reset" })],
+    );
+    expect(section?.rows[0]?.state).toBe("repair");
   });
 });

@@ -12,7 +12,7 @@
 **Live report (2026-11-15, first real phone over the production relay).** Pairing an
 iPhone on 4G with `tentacle serve --host 0.0.0.0 --port 4000 --relay
 wss://relay.tentacle.so` (main b44766f8) never completed. The QR carried
-`[ws://192.168.1.6:4000/e2e, ws://100.91.157.243:4000/e2e, wss://relay.tentacle.so/d/XQXwAcyZ…/e2e]`
+`[ws://203.0.113.6:4000/e2e, ws://198.51.100.7:4000/e2e, wss://relay.tentacle.so/d/XQXwAcyZ…/e2e]`
 — "direct first, relay last" (`packages/cli/src/pair-addresses.ts:27`). On 4G only
 the relay answers. The phone sat on **"Connecting…"** (the `connecting` stage,
 i.e. *before* the compare code: `apps/mobile/src/pair-copy.ts:19,41-42`) on every
@@ -69,7 +69,7 @@ app log (`APP_LOG` socket lines) and `tentacle devices` on the Mac. Not in scope
 (`startRelayLink` + `DeviceAuthority` + a live pairing window, the old phone key
 already registered), the client's own `pairDevice` + `webSocketChannelFactory` as
 the phone. A dead address is a TCP listener that never answers the upgrade — what
-the phone sees for `192.168.1.6` on 4G, minus the SYN-timeout wait. Argv:
+the phone sees for `203.0.113.6` on 4G, minus the SYN-timeout wait. Argv:
 `<deadAddressesFirst> <stuckMs> [race]`.
 
 ```ts
@@ -98,7 +98,7 @@ const log = (who: string, line: string) =>
   console.log(`${String(Date.now() - t0).padStart(5)}ms ${who.padEnd(6)} ${line}`);
 
 const configDir = mkdtempSync(join(import.meta.dir, "store-"));
-const made = loadOrCreateIdentity(configDir, { name: "gmeghnag-mac" });
+const made = loadOrCreateIdentity(configDir, { name: "my-mac" });
 if (!made.ok) throw new Error(made.reason);
 const identity = readIdentity(configDir);
 if (!identity.ok) throw new Error(identity.reason);
@@ -131,7 +131,7 @@ const link = startRelayLink({
 });
 while (!link.isConnected()) await Bun.sleep(5);
 
-// A DEAD direct address as 4G sees 192.168.1.6 / 100.x: TCP that never answers
+// A DEAD direct address as 4G sees 203.0.113.6 / 100.x: TCP that never answers
 // the upgrade (a SYN blackhole behaves the same to the app, only slower to set up).
 const dead = Bun.listen({
   hostname: "127.0.0.1",

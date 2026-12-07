@@ -12,9 +12,11 @@ import { join, resolve } from "node:path";
 import {
   DISMISSED,
   type ModelProvider,
+  type Notice,
   PermissionBroker,
   type PermissionRequest,
   type PermissionResponse,
+  noticePlainText,
 } from "@tentacle/core";
 import { LogSessionStore } from "@tentacle/daemon";
 import { Method, PROTOCOL_VERSION } from "@tentacle/protocol";
@@ -169,7 +171,7 @@ describe("createHooksTrustResolver", () => {
     const resolve = createHooksTrustResolver({
       broker,
       interactive: false,
-      notify: (l) => notices.push(l),
+      notify: (l) => notices.push(noticePlainText(l)),
     });
     expect(await resolve(PARAMS)).toEqual({ trusted: false });
     expect(seen).toHaveLength(0);
@@ -231,7 +233,7 @@ describe("createLocalRuntime wiring (hooks/trust)", () => {
   async function rig(
     modelProvider: ModelProvider | undefined,
     answer: PermissionResponse,
-    headless?: { readonly notify: (text: string) => void },
+    headless?: { readonly notify: (notice: Notice) => void },
   ) {
     const [daemonCh, clientCh] = createChannelPair();
     let opened: string | undefined;
@@ -300,7 +302,7 @@ describe("createLocalRuntime wiring (hooks/trust)", () => {
     // Mutation: hard-code `interactive: true` → the broker is asked.
     const notices: string[] = [];
     const { daemon, runtime, writes, seen, params } = await rig(unusedModel, ALWAYS, {
-      notify: (text) => notices.push(text),
+      notify: (text) => notices.push(noticePlainText(text)),
     });
     expect(await daemon.request(Method.HooksTrust, params)).toEqual({ trusted: false });
     expect(seen).toEqual([]);

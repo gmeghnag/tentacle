@@ -136,6 +136,10 @@ const notices = (rows: readonly Row[]) =>
         : [],
   );
 
+/** The reasons the notice rows carry (the headline's `detail`), in order. */
+const noticeDetails = (rows: readonly Row[]) =>
+  rows.flatMap((r) => (r.kind === "notice" && r.detail !== undefined ? [r.detail] : []));
+
 const row = (
   screen: { state(): { commands: readonly { id: string; state: unknown }[] } },
   id: string,
@@ -201,7 +205,10 @@ describe("Clear (the load-bearing check: the daemon's history IS the transcript)
     await screen.clear();
     expect(notices(screen.state().transcript.rows).slice(-2)).toEqual([
       `◇ ${NOTHING_TO_CLEAR}`,
-      "▲ Couldn't clear: a turn is already running",
+      "▲ Couldn't clear",
+    ]);
+    expect(noticeDetails(screen.state().transcript.rows).slice(-1)).toEqual([
+      "a turn is already running",
     ]);
   });
 });
@@ -262,8 +269,9 @@ describe("Compact", () => {
       new RpcError(DomainErrorCode.CompactInProgress, "a compaction is running"),
     );
     await run;
-    const failed = "Compact failed: another device is compacting";
+    const failed = "Couldn't compact";
     expect(notices(screen.state().transcript.rows)).toEqual([`▲ ${failed}`]);
+    expect(noticeDetails(screen.state().transcript.rows)).toEqual(["another device is compacting"]);
     expect(row(screen, "compact")).toEqual({ kind: "failed", text: failed });
     void screen.compact();
     expect(row(screen, "compact")).toEqual({ kind: "running" });
@@ -275,8 +283,9 @@ describe("Compact", () => {
     const run = screen.compact();
     handle.settleCompact?.(new RpcError(JsonRpcErrorCode.InternalError, "internal error"));
     await run;
-    const failed = "Compact failed: internal error";
+    const failed = "Couldn't compact";
     expect(notices(screen.state().transcript.rows)).toEqual([`▲ ${failed}`]);
+    expect(noticeDetails(screen.state().transcript.rows)).toEqual(["internal error"]);
     expect(row(screen, "compact")).toEqual({ kind: "failed", text: failed });
     screen.dispose();
   });

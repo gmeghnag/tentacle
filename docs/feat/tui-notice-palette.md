@@ -59,7 +59,7 @@ The hint can travel `notify` → hub → feed → display item → render withou
 
 Red first: `notice-hub` hint test failed on the assertion; the palette test failed on missing exports. Implemented in the order above. Drift: (1) the SGR test could not use `chalk.level = 3` in-process (stylers made at import keep the import-time level: observed `\e[97m` / `\e[37m`), so it asserts on a child process with `FORCE_COLOR=3`. (2) `notify` deps in `local-runtime`/`engine-runtime`/`main` had to be widened so the settings hint is not dropped on the way (typed end to end). Mutation: `noticeLines` back to `theme.subtle` → 3 palette tests fail; restored.
 
-Gate: see Review. A stray debug file `packages/tui/test/zz-dbg.test.ts` was written by mistake into the main checkout (`/Users/gmeghnag/tentacle/…`), not the worktree, and could not be removed from here — delete it by hand.
+Gate: see Review. A stray debug file `packages/tui/test/zz-dbg.test.ts` was written by mistake into the main checkout (`<repo>/…`), not the worktree, and could not be removed from here — delete it by hand.
 
 ## Review
 

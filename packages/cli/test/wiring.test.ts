@@ -594,11 +594,17 @@ describe("hooks wiring (docs/feat/hooks-core.md)", () => {
     for await (const _event of agent.run("s", [{ role: "user", content: "go" }])) {
       // drain
     }
-    for (let i = 0; i < 50 && !(await Bun.file(seen).exists()); i++) {
-      await new Promise((r) => setTimeout(r, 50));
+    // `cat >` creates the file before it fills it: wait for the whole JSON.
+    let input: { model?: string } | undefined;
+    for (let i = 0; i < 200 && input === undefined; i++) {
+      try {
+        input = JSON.parse(await readFile(seen, "utf8"));
+      } catch {
+        await new Promise((r) => setTimeout(r, 50));
+      }
     }
     // Mutation: `modelId: config.model` → "start-id", never the learnt one.
-    expect(JSON.parse(await readFile(seen, "utf8")).model).toBe("llama3");
+    expect(input?.model).toBe("llama3");
   });
 });
 

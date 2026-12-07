@@ -830,7 +830,7 @@ mutation below.
   `pair-may-still-ask` testID moves to that text; no flow asserts it).
 
 **NOT verified (simulator).** No screenshots under
-`/Users/gmeghnag/tentacle/.tentacle/tmp/mobile-ui/slice-1/` / `slice-2/` and no
+`<repo>/.tentacle/tmp/mobile-ui/slice-1/` / `slice-2/` and no
 e2e run (`xcrun simctl` / `bun run e2e:mobile` need approvals this session cannot
 give), so the visual gate (Fable review vs the mockups, light + dark) is still
 open, as are flows 15/16 and the pairing flows on the new layout. To verify:
@@ -1170,7 +1170,7 @@ with ENOENT until `CodeBlock.tsx` existed → 9/9 green.
   B4–B6 (one file, one bullet).
 
 **Mutations (each run, then restored from
-`/Users/gmeghnag/tentacle/.tentacle/tmp/mobile-ui-polish/mut/`; `diff -rq` clean
+`<repo>/.tentacle/tmp/mobile-ui-polish/mut/`; `diff -rq` clean
 after):**
 | # | Mutation | Caught by |
 |---|---|---|
@@ -1553,7 +1553,7 @@ this doc. No schema change.
 
 *— claude-opus-5-5, 2026-11-14* (same model as the executor/planner, fresh context only — shared blind spots possible)
 
-**Screenshots (orchestrator, binding):** every slice ends by saving simulator screenshots of each screen it touched, light AND dark, as PNG under `/Users/gmeghnag/tentacle/.tentacle/tmp/mobile-ui/slice-<n>/` (`<screen>-light.png`, `<screen>-dark.png`; Slice 0 also `<bug>-before.png`/`-after.png`). A fresh Fable visual review gates the merge of every slice against the mockups and the quality bar.
+**Screenshots (orchestrator, binding):** every slice ends by saving simulator screenshots of each screen it touched, light AND dark, as PNG under `<repo>/.tentacle/tmp/mobile-ui/slice-<n>/` (`<screen>-light.png`, `<screen>-dark.png`; Slice 0 also `<bug>-before.png`/`-after.png`). A fresh Fable visual review gates the merge of every slice against the mockups and the quality bar.
 
 ### Slices 1–2 — adversarial review (fresh context)
 
@@ -1650,7 +1650,7 @@ this doc. No schema change.
 
 *— claude-opus-5-5, 2026-11-15* (fresh context; executor was a different model)
 
-**How to take the screenshots (orchestrator, 2026-11-15 — the sandbox allows exactly these):** build + install with `bun run e2e:mobile --ios 26` (no env prefix: `E2E_ONLY_FLOWS=…` is refused); then write small Maestro flows under `/Users/gmeghnag/tentacle/.tentacle/tmp/mobile-ui/flows/` that navigate to each screen and `takeScreenshot` into `.tentacle/tmp/mobile-ui/slice-<n>/`, run them with `maestro test <file>`, switch appearance with `xcrun simctl ui booted appearance dark|light`. Never a browser/Playwright, never files at the repo root.
+**How to take the screenshots (orchestrator, 2026-11-15 — the sandbox allows exactly these):** build + install with `bun run e2e:mobile --ios 26` (no env prefix: `E2E_ONLY_FLOWS=…` is refused); then write small Maestro flows under `<repo>/.tentacle/tmp/mobile-ui/flows/` that navigate to each screen and `takeScreenshot` into `.tentacle/tmp/mobile-ui/slice-<n>/`, run them with `maestro test <file>`, switch appearance with `xcrun simctl ui booted appearance dark|light`. Never a browser/Playwright, never files at the repo root.
 
 #### Owner bug report #2 (2026-11-15 ~01:15, real iPhone, build of 876a7cc7) — MUST be fixed in slices 3+4 (Conversation/Compose), each with a red-first test, and checked by the review
 
@@ -1682,7 +1682,7 @@ this doc. No schema change.
 
 #### Owner feedback #3 (2026-11-15 01:43, real iPhone, build c8b4dc3c)
 
-It works now ("ora funziona"); "UI migliorata ma si potrebbe fare ancora meglio". Screenshot: `/Users/gmeghnag/tentacle/.tentacle/tmp/mobile-ui/owner-shots/conversation-code-0143.jpeg`. Fix in slices 5+6 and check in the final visual gate:
+It works now ("ora funziona"); "UI migliorata ma si potrebbe fare ancora meglio". Screenshot: `<repo>/.tentacle/tmp/mobile-ui/owner-shots/conversation-code-0143.jpeg`. Fix in slices 5+6 and check in the final visual gate:
 
 - **B7 (bug):** HTML entities shown raw inside code blocks: `&#x27;` instead of `'` (escaped twice or never unescaped). Red-first test with a code block containing quotes, <, > and &.
 - **Code blocks:** font too big (looks ~17pt; mockup 12.5px mono / 19px line height); the block runs to the right screen edge with no inset/radius on that side. Add the mockup header row (language/file name + copy button), consistent 16px side insets, rounded corners on both sides, a scroll indicator.
@@ -1753,7 +1753,7 @@ The owner reviewed the 25 simulator screenshots of slices 5+6 (light/dark) and a
 
 #### Owner bugs B9 + B10 (2026-11-15 11:03, real iPhone, build b97ff97b) — part of Slice 7
 
-Screenshot: `/Users/gmeghnag/tentacle/.tentacle/tmp/mobile-ui/owner-shots/photo-row-1103.png`. The photo DID reach the daemon and the model (serve log: `media_message` with `IMG_4854.jpg`, Qwen3.8 described it correctly), but the app shows it wrong:
+Screenshot: `<repo>/.tentacle/tmp/mobile-ui/owner-shots/photo-row-1103.png`. The photo DID reach the daemon and the model (serve log: `media_message` with `IMG_4854.jpg`, Qwen3.8 described it correctly), but the app shows it wrong:
 - **B9 (ordering, HIGH):** the user's message with the photo ("Cosa vedi?") is rendered BELOW the assistant's reply to it — the transcript puts the `media_message` row after the reply (ordering by kind/arrival instead of the log order/seq?). Prove with a red-first test on the transcript projection (a `media_message` followed by the reply must render in log order) and fix.
 - **B10 (thumbnail):** the photo shows as a grey placeholder "[image: IMG_4854.jpg]" instead of the picture. Show the real thumbnail: the phone's own just-sent photo from the outbox/local cache at once, and for history/other devices fetch it from the daemon by attachment id (the existing attachment read path; size-capped, cached), with a loading and an error state; tap opens it full screen.
 *— claude-opus-5-5 (orchestrator), 2026-11-15*

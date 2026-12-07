@@ -8,11 +8,28 @@
  * The actions are injected, so this module stays the tiny HTTP surface and is
  * testable without a simulator.
  */
+import { promptLine } from "./mock-model.ts";
 
 export type HookName =
   | "add-delta"
   | "stop-serve"
   | "start-serve"
+  /**
+   * Flow 11b (docs/fix/mobile-stale-running.md): put the PHONE's leg behind a
+   * small TCP proxy in front of `serve`'s `/e2e`, so a later cut can drop it
+   * while the daemon keeps its turn running (stopping `serve` would be flow 11's
+   * world). Call it BEFORE `_pair`, which then carries the proxy's address.
+   */
+  | "phone-proxy"
+  /**
+   * Flow 11b: cut the phone's leg — every live pair dropped and new ones refused
+   * — for as long as the flow keeps it cut. The daemon is untouched, so its turn
+   * runs on, and the app sees the drop (banner `reconnecting`). `phone-restore`
+   * ends it, and the app re-attaches by itself.
+   */
+  | "phone-cut"
+  /** Flow 11b: the phone's leg answers again (the app redials and re-attaches). */
+  | "phone-restore"
   /**
    * Flow 37 (docs/feat/mobile-projects.md): a SECOND project's `serve` (another
    * cwd, the same config dir), started and stopped on its own.
@@ -29,6 +46,14 @@ export type HookName =
   | "history"
   | "file-exists"
   | "model-prompts"
+  /**
+   * Flow 54 (docs/fix/mobile-turn-error.md, review round 1 finding 2): wait —
+   * server-side — until the mock was really asked `prompt` AND the session
+   * stopped running. A failing turn is over in ~3 s, which a Maestro
+   * `turn-running` snapshot can miss (it did), so the flow waits on this DURABLE
+   * daemon truth instead of on the screen's transient spinner.
+   */
+  | "turn-settled"
   /** Ends the mock's waiting `GATED` turn (flow 12, docs/fix/mobile-e2e-reds.md). */
   | "model-release"
   | "model-replies"
@@ -157,6 +182,12 @@ export interface HookActions {
   readonly addDelta: () => Promise<string>;
   readonly stopServe: () => Promise<void>;
   readonly startServe: () => Promise<void>;
+  /** Flow 11b: start the phone's leg proxy (idempotent; the pairing carries it). */
+  readonly phoneProxy: () => Promise<void>;
+  /** Flow 11b: drop every live pair and refuse new ones; answers how many dropped. */
+  readonly phoneCut: () => Promise<{ readonly dropped: number }>;
+  /** Flow 11b: let the phone's leg answer again (the local relay is back too). */
+  readonly phoneRestore: () => Promise<void>;
   /** Flow 37: start (or restart) project B's `serve`; resolves once it listens. */
   readonly projectBStart: () => Promise<void>;
   /** Flow 37: stop project B's `serve` (A's keeps running). */
@@ -336,6 +367,9 @@ export function hookFor(path: string): HookName | undefined {
     case "add-delta":
     case "stop-serve":
     case "start-serve":
+    case "phone-proxy":
+    case "phone-cut":
+    case "phone-restore":
     case "project-b-start":
     case "project-b-stop":
     case "laptop-prompt":
@@ -346,6 +380,7 @@ export function hookFor(path: string): HookName | undefined {
     case "history":
     case "file-exists":
     case "model-prompts":
+    case "turn-settled":
     case "model-release":
     case "model-replies":
     case "edit-calls":
@@ -446,6 +481,42 @@ export function answerOf(value: string | undefined): LaptopAnswer | null {
   return value === "deny" ? "deny" : null;
 }
 
+/** How long a `turn-settled` wait runs before it THROWS (a flow bounds it too). */
+export const SETTLED_TIMEOUT_MS = 90_000;
+/** How often it re-reads the daemon's truth while it waits. */
+const SETTLED_POLL_MS = 200;
+
+/**
+ * Poll `settled` until it answers true and report how long that took; THROW when
+ * `timeoutMs` runs out. The repo's rule for a wait (AGENTS §9): poll the very
+ * fact the next assertion reads, with a timeout that throws — never a fixed
+ * sleep as a synchronisation point. The clock and the sleep are injectable, so it
+ * is tested without real time.
+ */
+export async function untilSettled(
+  settled: () => Promise<boolean>,
+  what: string,
+  options: {
+    readonly timeoutMs?: number;
+    readonly now?: () => number;
+    readonly sleep?: (ms: number) => Promise<void>;
+  } = {},
+): Promise<{ readonly waitedMs: number }> {
+  const timeoutMs = options.timeoutMs ?? SETTLED_TIMEOUT_MS;
+  const now = options.now ?? Date.now;
+  const sleep = options.sleep ?? ((ms: number) => Bun.sleep(ms));
+  const startedAt = now();
+  for (;;) {
+    if (await settled()) {
+      return { waitedMs: now() - startedAt };
+    }
+    if (now() - startedAt >= timeoutMs) {
+      throw new Error(`${what} never settled within ${timeoutMs} ms`);
+    }
+    await sleep(SETTLED_POLL_MS);
+  }
+}
+
 export function startHooks(deps: { readonly actions: HookActions }): Hooks {
   let ready: () => void = () => {};
   const bound = new Promise<void>((resolve) => {
@@ -477,6 +548,16 @@ export function startHooks(deps: { readonly actions: HookActions }): Hooks {
             return Response.json({ ok: true, hook });
           case "start-serve":
             await deps.actions.startServe();
+            return Response.json({ ok: true, hook });
+          case "phone-proxy":
+            await deps.actions.phoneProxy();
+            return Response.json({ ok: true, hook });
+          case "phone-cut": {
+            const cut = await deps.actions.phoneCut();
+            return Response.json({ ok: true, hook, ...cut });
+          }
+          case "phone-restore":
+            await deps.actions.phoneRestore();
             return Response.json({ ok: true, hook });
           case "project-b-start":
             await deps.actions.projectBStart();
@@ -530,6 +611,21 @@ export function startHooks(deps: { readonly actions: HookActions }): Hooks {
           }
           case "model-prompts":
             return Response.json({ ok: true, hook, prompts: deps.actions.modelPrompts() });
+          case "turn-settled": {
+            const session = required(query.session, "session");
+            const prompt = required(query.prompt, "prompt");
+            const waited = await untilSettled(
+              async () => {
+                // The mock records a prompt when the request ARRIVES (before it
+                // answers the failure), so "asked" says the turn really started;
+                // `running` then says it is over.
+                const asked = deps.actions.modelPrompts().some((seen) => promptLine(seen, prompt));
+                return asked && (await deps.actions.sessionState(session))?.running !== true;
+              },
+              `the turn ${JSON.stringify(prompt)} (asked at the mock, then gone from its running state)`,
+            );
+            return Response.json({ ok: true, hook, waitedMs: waited.waitedMs });
+          }
           case "model-release":
             return Response.json({ ok: true, hook, released: deps.actions.modelRelease() });
           case "desktop-helper": {

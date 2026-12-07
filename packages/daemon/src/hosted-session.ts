@@ -102,6 +102,7 @@ import {
   browserAutoAnswers,
   checkAttachmentRefs,
   daemonWakeGate,
+  failureWhy,
   formatBytes,
   isBuiltinSkillName,
   isDefaultOffTool,
@@ -211,6 +212,9 @@ import {
 import type {
   DesktopLeaseExtendResult,
   DesktopLeaseStopResult,
+  DesktopLiveIceResult,
+  DesktopLiveStartResult,
+  DesktopLiveStopResult,
   DesktopThumbnailParams,
   DesktopThumbnailResult,
 } from "@tentacle/protocol";
@@ -1063,6 +1067,29 @@ export class HostedSession implements TitleGateMember {
    */
   autoAccept = false;
   /**
+   * The turn ids this daemon ACCEPTED as a person's own (D2 of
+   * feat/desktop-auto-accept.md). `Connection.prompt` / `sendNow` pass `own`
+   * from a connection that is not an external caller's, and BOTH mark at the
+   * point the turn is ACCEPTED — never before its checks: a retry answered from
+   * `knownTurn`, a refused prompt and a steer mark nothing, so no stale verdict
+   * can be left standing for the next turn.
+   *
+   * A SET, not a flag, because the answer is keyed to the turn IN FLIGHT: the id
+   * the TOOL carries is the agent's own (`agent.ts` mints it after the daemon
+   * started the turn), so `desktopAuto` cannot look that id up — it asks whether
+   * `this.activeTurnId` is one of these. Never persisted, never on the wire, and
+   * a turn's entry is dropped as it ends: a restart, a wake and an external
+   * caller's turn all ask as today.
+   */
+  private readonly ownerTurns = new Set<string>();
+  /**
+   * How often this session's auto-accept has MOVED (D4/amend. 1 of
+   * feat/desktop-auto-accept.md). The toolset's grant store keys the person's
+   * grants on it, so switching the switch off — even off→on with no desktop
+   * action in between — voids them and the next action is a first contact again.
+   */
+  private autoAcceptEpoch = 0;
+  /**
    * When the session was pinned (`session/pin`, docs/feat/mobile-session-actions.md);
    * undefined = not pinned. List metadata: never the conversation, never `lastChangeAt`.
    */
@@ -1607,13 +1634,21 @@ export class HostedSession implements TitleGateMember {
       // to the transcript row that launched the child (docs/feat/job-rows-s1.md).
       const agentDescription = wireLine(exit.description, 512);
       const agentCallId = wireLine(exit.callId, JOB_CALL_ID_MAX);
+      // Why it failed, for the line a person reads (docs/fix/job-end-parity.md):
+      // the SAME function the note's `end.why` uses.
+      const why = exit.stopReason === "error" ? failureWhy(exit.report) : undefined;
       this.emit({
         type: "background_exit",
         jobId: exit.agentId,
         command: agentDescription,
         status: exit.stopReason === "cancelled" ? "killed" : "exited",
         exitCode: null,
-        agent: { stopReason: exit.stopReason, toolUses: exit.toolUses },
+        agent: {
+          stopReason: exit.stopReason,
+          toolUses: exit.toolUses,
+          ...(why !== undefined ? { error: why } : {}),
+        },
+        ...jobMetaWire({ name: exit.name }),
         ...(agentDescription ? { description: agentDescription } : {}),
         ...(agentCallId ? { callId: agentCallId } : {}),
       });
@@ -3978,6 +4013,13 @@ export class HostedSession implements TitleGateMember {
     schedule?: ScheduledFire,
     /** Attached documents' chips (`resolvePromptDocuments`); their text is already in `content`. */
     media?: readonly MessageMedia[],
+    /**
+     * D2 (feat/desktop-auto-accept.md): this call is a connection that is NOT an
+     * external caller's, so the turn it ACCEPTS here is the person's own. Only
+     * an accepted turn can be marked — a retry answered from `knownTurn` and a
+     * refused prompt never reach the mark below.
+     */
+    own?: boolean,
   ): PromptResult {
     // The key first: a retry is answered even while a turn runs, or after it ended.
     const known = this.knownTurn(turnId);
@@ -4005,6 +4047,9 @@ export class HostedSession implements TitleGateMember {
     this.controller = controller;
     this.activeTurnId = turnId;
     this.turns.set(turnId, {});
+    // D2: ACCEPTED, and keyed to THIS turn (the checks above may still refuse the
+    // next call) — the only point where a turn can become the person's own.
+    if (own === true) this.ownerTurns.add(turnId);
     // The prompt joins the history: a conversation change. It is also the
     // running session's `session/list` key — stable for the whole turn (the
     // keyset cursor needs that), and never above the stamp its end will set.
@@ -4067,6 +4112,8 @@ export class HostedSession implements TitleGateMember {
     interrupt: SendNowTarget,
     messages: readonly SendNowMessage[],
     askHooksTrust?: AskHooksTrust,
+    /** D2, like `prompt`'s: the turn this call ACCEPTS is the person's own. */
+    own?: boolean,
   ): PromptResult {
     const known = this.turns.get(turnId);
     if (known) {
@@ -4094,6 +4141,9 @@ export class HostedSession implements TitleGateMember {
         : this.compacting;
     if (running && this.controller) {
       this.successor = reserve();
+      // D2: RESERVED is accepted — it starts as this session's next turn, and
+      // the mark is keyed to that turn, not to the one it interrupts.
+      if (own === true) this.ownerTurns.add(turnId);
       // BEFORE the abort: the child must be unlinked from the turn first, or
       // this cancel would kill it with the turn
       // (docs/feat/subagent-detach.md, Q13). Its call's result is pushed and
@@ -4117,6 +4167,8 @@ export class HostedSession implements TitleGateMember {
       throw new RpcError(DomainErrorCode.NoTurnRunning, "no turn is running");
     }
     this.successor = reserve();
+    // D2: before `settleSuccessor`, which may start it in this same stretch.
+    if (own === true) this.ownerTurns.add(turnId);
     this.settleSuccessor();
     // After its `turn_start`: a cited returned row left `returned`.
     this.publishQueue();
@@ -4246,6 +4298,8 @@ export class HostedSession implements TitleGateMember {
    */
   private endUnstarted(next: Successor): void {
     this.successor = null;
+    // A reserved turn that never started lends nothing (D2).
+    this.ownerTurns.delete(next.turnId);
     const end: TurnEnd = { stopReason: "cancelled", delivered: false };
     this.turns.set(next.turnId, { end });
     try {
@@ -4324,6 +4378,9 @@ export class HostedSession implements TitleGateMember {
     this.assertKnown();
     if (this.autoAccept !== on) {
       this.autoAccept = on;
+      this.autoAcceptEpoch += 1;
+      // D4/amend. 1: the switch moved, so the toolset's per-session grants are
+      // void — off→on with no desktop action in between is a first contact again.
       this.persist();
       this.emit({ type: "auto_accept", on, ...(by ? { by } : {}) });
       // Switched ON with asks already pending: answer them now, as the computer
@@ -4665,6 +4722,28 @@ export class HostedSession implements TitleGateMember {
   }
 
   /**
+   * May THIS turn's desktop actions be lent without asking (D2)? The session's
+   * LIVE auto-accept AND a turn this daemon ACCEPTED from the person — the one
+   * IN FLIGHT, never a name the caller offers. Read per call, never cached (the
+   * switch can move mid-turn) — and an ask that is still raised is a human's
+   * whatever this returns (D6).
+   */
+  desktopAuto(turnId: string): boolean {
+    // The agent mints the turn id the TOOL carries, one per turn, so the id is
+    // no lookup key here: what this answers is whether the turn that is running
+    // is one a person's connection started (`ownerTurns`). A turn that ended, a
+    // refused prompt or a retry never lends, and a tool call with no turn id at
+    // all (a sub-agent's, a wake's) is refused.
+    const active = this.activeTurnId;
+    return this.autoAccept && turnId !== "" && active !== null && this.ownerTurns.has(active);
+  }
+
+  /** The auto-accept switch's generation (D4/amend. 1): it moves on every change. */
+  desktopAutoEpoch(): number {
+    return this.autoAcceptEpoch;
+  }
+
+  /**
    * End the turn: record its outcome, clear the controller, stream `turn_end`,
    * move the cut past it (the history is final here, on every path).
    * Synchronous, and idempotent per turn. State is set BEFORE the emit, so a
@@ -4678,6 +4757,8 @@ export class HostedSession implements TitleGateMember {
     // A send-now turn that reached here started: its texts are in the history.
     const end = this.sendNowTurns.has(turnId) ? { ...outcome, delivered: true } : outcome;
     record.end = end;
+    // D2: the loan ends with the turn — the next one must earn it again.
+    this.ownerTurns.delete(turnId);
     if (this.wakeUnflushed === turnId) {
       this.wakeUnflushed = null;
     }
@@ -4865,6 +4946,40 @@ export class HostedSession implements TitleGateMember {
     return (
       this.desktop?.extend(this.id, leaseId, by, seen, minutes) ?? { ok: false, reason: "no-lease" }
     );
+  }
+
+  /**
+   * Live video of the leased window (docs/feat/live-lv1c.md). No port (a pod or
+   * worker daemon) → `gone`: nothing here can reach a helper.
+   */
+  async desktopLiveStart(
+    leaseId: string,
+    offer: string,
+    owner: string,
+  ): Promise<DesktopLiveStartResult> {
+    return (
+      (await this.desktop?.liveStart(this.id, leaseId, offer, owner)) ?? {
+        ok: false,
+        reason: "gone",
+      }
+    );
+  }
+
+  /** Stops the stream only while `owner` (a connection) still owns it. */
+  desktopLiveStop(leaseId: string, owner: string): DesktopLiveStopResult {
+    return { ok: this.desktop?.liveStop(this.id, leaseId, owner) ?? false };
+  }
+
+  /**
+   * The live view's ICE servers (docs/feat/live-lv4.md). No port (a pod or
+   * worker daemon) → `gone`, as `desktopLiveStart`; a port without TURN → none.
+   */
+  async desktopLiveIce(leaseId: string): Promise<DesktopLiveIceResult> {
+    const desktop = this.desktop;
+    if (desktop === undefined) {
+      return { ok: false, reason: "gone" };
+    }
+    return (await desktop.liveIce?.(this.id, leaseId)) ?? { ok: true, servers: [], turn: "off" };
   }
 
   /** The live lease's window, or a PENDING ask's frozen picture (O6). */

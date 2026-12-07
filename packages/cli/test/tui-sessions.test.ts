@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type SessionRecord, projectKey } from "@tentacle/agent";
+import { info, noticePlainText } from "@tentacle/core";
 import { LogSessionStore, encodeOwnerMarker } from "@tentacle/daemon";
 import { NoticeHub } from "../src/notice-hub.ts";
 import { SessionSaver } from "../src/session-saver.ts";
@@ -14,6 +15,7 @@ import {
   runSessionTui,
 } from "../src/tui-sessions.ts";
 import { recordWrite, saveFixture } from "./session-fixture.ts";
+import { plain } from "./support/notice-plain.ts";
 
 let dir: string;
 beforeAll(async () => {
@@ -45,7 +47,7 @@ function opened(result: TuiSessions | { readonly exit: number }): TuiSessions {
 /** Subscribe like the TUI does, collecting what reaches it. */
 function received(options: TuiSessionOptions): string[] {
   const seen: string[] = [];
-  options.notices.onNotice((text) => seen.push(text));
+  options.notices.onNotice((text) => seen.push(noticePlainText(text)));
   return seen;
 }
 
@@ -155,7 +157,7 @@ describe("openTuiSessions", () => {
         { wanted: false },
         (l: string) => out.push(l),
         undefined,
-        [notice],
+        [info(notice)],
       ),
     );
     let seen: string[] = [];
@@ -183,7 +185,7 @@ describe("openTuiSessions", () => {
     );
     const open = opened(sessions);
     expect(open.resume?.id).toBe("old");
-    expect(out[0]).toContain("Skipped 1 unreadable session file(s)");
+    expect(plain(out[0])).toContain("Skipped 1 unreadable session file(s)");
     expect(out[1]).toBe("[resume] old — title old\n");
     let seen: string[] = [];
     await runSessionTui(open, {
@@ -407,7 +409,7 @@ describe("a stale save (docs/fix/detach-live.md Q6 → docs/feat/session-log-lap
     const first = opened(await openTuiSessions({ root, cwd: "/w" }, { wanted: false }, () => {}));
     const second = opened(await openTuiSessions({ root, cwd: "/w" }, { wanted: false }, () => {}));
     const seen: string[] = [];
-    second.notices.onNotice((text) => seen.push(text));
+    second.notices.onNotice((text) => seen.push(noticePlainText(text)));
     const long: SessionRecord = {
       ...rec(uid, 1),
       messages: [
@@ -420,10 +422,12 @@ describe("a stale save (docs/fix/detach-live.md Q6 → docs/feat/session-log-lap
     second.saver.write(recordWrite({ ...long, messages: long.messages.slice(0, 1) }));
     expect(await second.saver.drain()).toEqual([]);
     const text = seen.join("\n");
-    expect(text).toMatch(/saved aside in .*\.aside/);
+    expect(text).toMatch(
+      /^Warning · Part of this session is kept in .*\.aside — the file held a history this copy does not contain$/,
+    );
     expect(text).toContain(uid.slice(0, 8));
     // The longer history is in the aside file (a log too), whole.
-    const asidePath = /saved aside in (\S+\.aside)/.exec(text)?.[1] ?? "";
+    const asidePath = /kept in (\S+\.aside)/.exec(text)?.[1] ?? "";
     const aside = await readFile(asidePath, "utf8");
     expect(aside).toContain('"content":"a"');
     expect(aside).toContain('"content":"b"');

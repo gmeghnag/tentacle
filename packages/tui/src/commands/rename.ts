@@ -1,4 +1,5 @@
 /** `/rename <title>` — the daemon makes it one line and says what it stored. */
+import { info, unavailableHere } from "@tentacle/core";
 import { parseRename, renameFailedNotice, renamedNotice } from "../commands.ts";
 import type { CommandContext } from "./context.ts";
 
@@ -10,7 +11,7 @@ export const command = {
   run: (ctx: Ctx, raw: string): void => {
     const session = ctx.sessionRef.current;
     if (!session?.rename) {
-      ctx.pushNotice("_Renaming isn't available on this runtime._");
+      ctx.pushNotice(info(unavailableHere("renaming this session")));
       return;
     }
     const parsed = parseRename(raw);

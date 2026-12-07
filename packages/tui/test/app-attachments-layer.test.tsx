@@ -189,7 +189,9 @@ describe("S6: the mode comes from the live session, at decision time", () => {
     app.stdin.write(`${PASTE_START}${A}${PASTE_END}`);
     await delay(250);
     // The seam's answer off: the reason is said, and nothing is attached.
-    expect(frame()).toContain("images are off");
+    expect(frame()).toContain(
+      "tentacle\nm · /tmp/work\n/help for commands\n\n○ Images are off\n  ⎿ the seam is gone\n\n\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
+    );
     expect(attachRowLine(frame())).toBe("");
     app.stdin.write(`${PASTE_START}${B}${PASTE_END}`);
     await delay(250);

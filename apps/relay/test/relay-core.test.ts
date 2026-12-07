@@ -688,3 +688,100 @@ describe("RelayCore — refusals carry no effects (a refused dial never touches 
     expect(RELAY_CLOSE_REFUSED).toBe(4429);
   });
 });
+
+describe("RelayCore.turn — paired-only mint, rate and daily byte budget (live-lv4)", () => {
+  const DAY = 86_400_000;
+  function turnCore(limits: Partial<RelayLimits> = {}, features: "turn" | "none" = "turn") {
+    // Start just after a UTC midnight so "next day" is a known advance.
+    let at = 20_000 * DAY + 1_000;
+    const core = new RelayCore({
+      now: () => at,
+      limits,
+      features: features === "turn" ? ["turn"] : [],
+      turnReservationBytes: 1_000,
+    });
+    let ip = 0;
+    const register = (socket: string, byte: number) => {
+      ip += 1;
+      const decision = core.hello({ socket, ip: `203.0.113.${ip}`, v: 1, secret: secret(byte) });
+      expect(decision.ok).toBe(true);
+    };
+    return {
+      core,
+      register,
+      advance(ms: number) {
+        at += ms;
+      },
+    };
+  }
+  const statusOf = (decision: ReturnType<RelayCore["turn"]>) =>
+    decision.ok ? "ok" : decision.status;
+
+  test("a socket that never said hello is rejected and closed, never minted", () => {
+    const { core } = turnCore();
+    const decision = core.turn({ socket: "stranger", n: 1 });
+    expect(statusOf(decision)).toBe("rejected");
+    if (decision.ok) return;
+    expect(sent(decision.effects)).toEqual([{ t: "turn-result", n: 1, status: "rejected" }]);
+    expect(closes(decision.effects)).toEqual([["stranger", 1008]]);
+  });
+
+  test("feature off → unavailable, the socket stays", () => {
+    const { core, register } = turnCore({}, "none");
+    register("d1", 7);
+    const decision = core.turn({ socket: "d1", n: 4 });
+    expect(statusOf(decision)).toBe("unavailable");
+    if (decision.ok) return;
+    expect(closes(decision.effects)).toEqual([]);
+  });
+
+  test("a registered id mints; the 7th in a minute is throttled, the next minute is ok", () => {
+    const { core, register, advance } = turnCore();
+    register("d1", 7);
+    for (let n = 1; n <= 6; n += 1) {
+      const decision = core.turn({ socket: "d1", n });
+      expect(statusOf(decision)).toBe("ok");
+      if (decision.ok) expect(decision.n).toBe(n);
+    }
+    const seventh = core.turn({ socket: "d1", n: 7 });
+    expect(statusOf(seventh)).toBe("throttled");
+    if (!seventh.ok) expect(closes(seventh.effects)).toEqual([]);
+    advance(60_000);
+    expect(statusOf(core.turn({ socket: "d1", n: 8 }))).toBe("ok");
+  });
+
+  test("budget of 2 reservations: the 3rd mint is `budget`, the next UTC day is ok", () => {
+    const { core, register, advance } = turnCore({ turnBytesPerDayPerId: 2_000 });
+    register("d1", 7);
+    expect(statusOf(core.turn({ socket: "d1", n: 1 }))).toBe("ok");
+    expect(statusOf(core.turn({ socket: "d1", n: 2 }))).toBe("ok");
+    expect(statusOf(core.turn({ socket: "d1", n: 3 }))).toBe("budget");
+    advance(DAY);
+    expect(statusOf(core.turn({ socket: "d1", n: 4 }))).toBe("ok");
+  });
+
+  test("the budget survives a reconnect of the same id (keyed by id, not socket)", () => {
+    const { core, register } = turnCore({ turnBytesPerDayPerId: 1_000 });
+    register("d1", 7);
+    expect(statusOf(core.turn({ socket: "d1", n: 1 }))).toBe("ok");
+    core.controlClosed("d1");
+    register("d2", 7);
+    expect(statusOf(core.turn({ socket: "d2", n: 1 }))).toBe("budget");
+  });
+
+  test("tracking-map eviction gives the evicted id a fresh window; the live id stays capped", () => {
+    const { core, register } = turnCore({ turnBytesPerDayPerId: 1_000, maxTrackedTurnIds: 2 });
+    register("a", 1);
+    register("b", 2);
+    register("c", 3);
+    expect(statusOf(core.turn({ socket: "a", n: 1 }))).toBe("ok");
+    expect(statusOf(core.turn({ socket: "b", n: 1 }))).toBe("ok");
+    expect(statusOf(core.turn({ socket: "b", n: 2 }))).toBe("budget");
+    // A third id evicts the oldest (a): a fairness reset for `a`…
+    expect(statusOf(core.turn({ socket: "c", n: 1 }))).toBe("ok");
+    expect(statusOf(core.turn({ socket: "a", n: 2 }))).toBe("ok");
+    // …while every id is still re-checked per mint: none exceeds its budget.
+    expect(statusOf(core.turn({ socket: "a", n: 3 }))).toBe("budget");
+    expect(statusOf(core.turn({ socket: "c", n: 2 }))).toBe("budget");
+  });
+});

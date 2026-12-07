@@ -1,0 +1,11 @@
+# Golden helper <-> media-sidecar frames, shared by the Go framing test and
+# the Swift SidecarTests (native/media-sidecar/testdata/frames.hex).
+# One frame per line: complete bytes, [u8 type][u32 BE length][payload].
+# AU 1000000 us, keyframe, SPS+PPS+IDR
+010000003c00000000000f424001000000016742c01fda01e0089f9701010140000003004000000c83c60ca80000000168ce3c800000000001658884000af26280
+# AU 1033000 us, non-keyframe
+010000001100000000000fc3280000000001419a2201
+# CTRL hello
+02000000137b2274223a2268656c6c6f222c2276223a317d
+# CTRL stop
+020000000c7b2274223a2273746f70227d

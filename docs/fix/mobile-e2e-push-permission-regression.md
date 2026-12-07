@@ -21,7 +21,7 @@ build 2. Bisect on `06-session-open`, same simulator 0B43D716 (TODO.md item):
 
 - `maestro.log`: `[Failed] 06-session-open (48s) (Assertion is false: id: sessions-list is visible)`.
 - `screenshots/step-029-assertCondition-sessions-list.png`: the **Computers**
-  screen ("gmeghnag-mac · Online") is covered by the app's own explainer alert
+  screen ("my-mac · Online") is covered by the app's own explainer alert
   "Get notified when a computer needs you … [Not now] [Continue]". `tapOn
   computer-<id>` hit the alert's dimmed area, so the Sessions screen never opened.
 - `xctest_runner_*.log:61,78-80`: Maestro's iOS driver gets `POST /setPermissions`

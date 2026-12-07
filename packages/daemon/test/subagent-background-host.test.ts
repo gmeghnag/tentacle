@@ -211,7 +211,7 @@ describe("T33: the `serve` restart (real LogSessionStore)", () => {
         "subagent_lost:sa-1",
       ]);
       const restored = second.host.restore(loaded.record);
-      expect(restored.snapshotPage().messages.at(-1)?.note).toEqual({
+      expect(restored.snapshotPage().messages.at(-1)?.note).toMatchObject({
         kind: "subagent_lost",
         id: "sa-1",
       });

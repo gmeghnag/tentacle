@@ -478,7 +478,7 @@ comment-stripped like `fan-jank-wiring.test.ts`):
   otherwise say it was not run.
 
 **Gate 0 (simulator), AI-free.** Take
-`/Users/gmeghnag/tentacle/.tentacle/tmp/orchestration/sim.lock` (`mkdir`; wait
+`<repo>/.tentacle/tmp/orchestration/sim.lock` (`mkdir`; wait
 while it exists), and `rmdir` it after. Run
 `bun run e2e:mobile --udid <iPhone 17 Pro> --only 90-perf-stream`. It must give
 Maestro PASS and `perf.txt` PERF PASS with 0 violations. Hold s3: jank lines

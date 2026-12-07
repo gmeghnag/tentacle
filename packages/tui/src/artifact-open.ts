@@ -17,7 +17,7 @@
  *   buys is bounded and the confirm line says so: no fetch/XHR/sub-resource, but
  *   CSP does NOT govern top-level navigation (S6a review finding 3).
  */
-import { artifactCard, artifactCsp } from "@tentacle/core";
+import { type Notice, artifactCard, artifactCsp, info } from "@tentacle/core";
 import type { ArtifactKind, ArtifactMeta } from "@tentacle/protocol";
 import type { DisplayItem } from "./state.ts";
 
@@ -47,7 +47,7 @@ export interface OpenPlan {
 
 /** What the App does next for one key on one artifact. */
 export type ArtifactStep =
-  | { readonly kind: "notice"; readonly text: string }
+  | { readonly kind: "notice"; readonly text: Notice }
   | { readonly kind: "confirm"; readonly text: string; readonly plan: OpenPlan }
   | { readonly kind: "open"; readonly plan: OpenPlan }
   | { readonly kind: "save"; readonly name: string; readonly wrap: ArtifactWrap };
@@ -157,13 +157,16 @@ export function artifactStep(
     return { kind: "save", name: saveName(meta), wrap: wrapOf(meta) };
   }
   if (intent === "network" && origin === "pod") {
-    return { kind: "notice", text: POD_NO_NETWORK };
+    return { kind: "notice", text: info(POD_NO_NETWORK) };
   }
   const plan = openPlan(meta, origin, intent);
   if (plan.kind === "save-only") {
     return {
       kind: "notice",
-      text: `"${shortTitle(meta.title)}" isn't opened (unknown type) — s in /artifacts saves a copy to ~/Downloads.`,
+      text: info(
+        `"${shortTitle(meta.title)}" isn't opened · unknown type`,
+        "s in /artifacts saves a copy to ~/Downloads",
+      ),
     };
   }
   if (plan.kind === "confirm") {

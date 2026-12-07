@@ -35,6 +35,76 @@ enum HelperOp: String, CaseIterable {
     case close
     case clipboardRead = "clipboard_read"
     case clipboardWrite = "clipboard_write"
+    /// LV1c (docs/feat/live-lv1c.md): live video of the LEASE token's window.
+    /// `stream_stop` is idempotent and needs no live token (OD-C5).
+    case streamStart = "stream_start"
+    case streamStop = "stream_stop"
+}
+
+/// The longest SDP offer a `stream_start` may carry (bytes; the TS cap is 16 KiB).
+let STREAM_OFFER_MAX_BYTES = 16_384
+
+/// A `stream_start`'s offer, or `bad_request` (no token, empty, over the cap).
+func streamOffer(_ request: HelperRequest) throws -> String {
+    guard request.token != nil, let offer = request.offer, !offer.isEmpty else {
+        throw HelperError(code: FailureCode.badRequest, message: "stream_start needs token and offer")
+    }
+    guard offer.utf8.count <= STREAM_OFFER_MAX_BYTES else {
+        throw HelperError(code: FailureCode.badRequest, message: "offer too large")
+    }
+    return offer
+}
+
+/// One ICE server a `stream_start` forwards to the sidecar (docs/feat/live-lv4.md).
+struct IceServer: Equatable {
+    let urls: [String]
+    let username: String?
+    let credential: String?
+
+    /// The ctrl frame's JSON value.
+    var frameValue: [String: Any] {
+        var value: [String: Any] = ["urls": urls]
+        if let username { value["username"] = username }
+        if let credential { value["credential"] = credential }
+        return value
+    }
+}
+
+/// At most this many servers, and URLs per server; strings at most `STREAM_ICE_STRING_MAX` bytes.
+let STREAM_ICE_MAX = 4
+let STREAM_ICE_STRING_MAX = 512
+
+/// The `ice` member as decoded: absent → nil; anything not an array of
+/// `{urls: [String], username?, credential?}` → one server with no URLs (refused).
+func iceServers(_ raw: Any?) -> [IceServer]? {
+    guard let raw else { return nil }
+    let invalid = [IceServer(urls: [], username: nil, credential: nil)]
+    guard let list = raw as? [Any] else { return invalid }
+    var out: [IceServer] = []
+    for entry in list {
+        guard let object = entry as? [String: Any], let urls = object["urls"] as? [String] else {
+            return invalid
+        }
+        out.append(IceServer(
+            urls: urls,
+            username: object["username"] as? String,
+            credential: object["credential"] as? String
+        ))
+    }
+    return out
+}
+
+/// A `stream_start`'s ICE servers, bounded, or `bad_request`. Absent = `[]`.
+func streamIce(_ request: HelperRequest) throws -> [IceServer] {
+    guard let ice = request.ice else { return [] }
+    let bad = HelperError(code: FailureCode.badRequest, message: "stream_start ice is malformed")
+    guard ice.count <= STREAM_ICE_MAX else { throw bad }
+    for server in ice {
+        guard !server.urls.isEmpty, server.urls.count <= STREAM_ICE_MAX else { throw bad }
+        let strings = server.urls + [server.username, server.credential].compactMap { $0 }
+        guard strings.allSatisfy({ $0.utf8.count <= STREAM_ICE_STRING_MAX }) else { throw bad }
+    }
+    return ice
 }
 
 /// One decoded request line. Unknown members are dropped, a missing one is `nil`.
@@ -60,6 +130,11 @@ struct HelperRequest: Equatable {
     var input: InputPayload?
     var args: [String]?
     var text: String?
+    /// LV1c: a `stream_start`'s SDP offer.
+    var offer: String?
+    /// LV4: our relay's TURN grant for the sidecar (absent = host only). A
+    /// malformed member decodes to a server with no URLs, refused by `streamIce`.
+    var ice: [IceServer]?
 
     var known: HelperOp? { HelperOp(rawValue: op) }
 }
@@ -99,7 +174,9 @@ func decodeRequest(_ line: String) -> DecodedLine {
             expect: rectFromBounds(object["expect"] as? [String: Any]),
             input: inputPayload(object["input"] as? [String: Any]),
             args: object["args"] as? [String],
-            text: object["text"] as? String
+            text: object["text"] as? String,
+            offer: object["offer"] as? String,
+            ice: iceServers(object["ice"])
         )
     )
 }
@@ -182,6 +259,8 @@ enum FailureCode {
     static let secureInput = "secure_input"
     static let passwordField = "password_field"
     static let busy = "busy"
+    /// LV1c: this helper cannot stream (no media sidecar beside it).
+    static let unsupported = "unsupported"
 }
 
 // MARK: - unsolicited events (D3)
@@ -193,16 +272,37 @@ struct DesktopEvent: Equatable {
     /// `stopped` (the token is gone) or `extend` (a person pressed +10 min).
     static let stopped = "stopped"
     static let extend = "extend"
+    /// LV1c: the live view of the token's window changed (`state` below). Sent
+    /// only to a TS that started a stream on that token.
+    static let stream = "stream"
 
     var event: String
     var token: String
     var reason: String?
+    /// `stream` only: `visible` | `hidden` | `stopped`.
+    var state: String?
 
     var json: [String: Any] {
         var object: [String: Any] = ["event": event, "token": token]
         if let reason { object["reason"] = reason }
+        if let state { object["state"] = state }
         return object
     }
+}
+
+/// A `stream` event's state and reason tokens (fixed: never free text).
+enum StreamEventState {
+    static let visible = "visible"
+    static let hidden = "hidden"
+    static let stopped = "stopped"
+}
+
+enum StreamEventReason {
+    static let windowHidden = "window-hidden"
+    static let screenLocked = "screen-locked"
+    static let failed = "failed"
+    static let leaseEnded = "lease-ended"
+    static let stopped = "stopped"
 }
 
 /// One event as ONE line, keys sorted like a reply (a test compares the bytes).

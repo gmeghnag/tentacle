@@ -19,7 +19,7 @@ This is slice 5 of `docs/eval/mobile-ui-fluidity.md`, which the owner APPROVED o
 
 ```ts
 import { readFileSync } from "node:fs";
-const WT = "/Users/gmeghnag/tentacle/.tentacle/worktrees/mobile-ui-fluidity-s5/apps/mobile/src";
+const WT = "<repo>/.tentacle/worktrees/mobile-ui-fluidity-s5/apps/mobile/src";
 const strip = (s: string) => s.split("\n").filter((l) => !/^\s*(\/?\*|\/\/)/.test(l)).join("\n");
 const fan = strip(readFileSync(`${WT}/ui/HubFan.tsx`, "utf8"));
 const screen = strip(readFileSync(`${WT}/screens/SessionScreen.tsx`, "utf8"));

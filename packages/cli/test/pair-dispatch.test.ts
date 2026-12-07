@@ -20,6 +20,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { projectKey } from "@tentacle/agent";
 import { claimPairing, findPairing, writeDaemonRecord } from "@tentacle/daemon";
+import { PQ_CLAIM } from "../../daemon/test/support/pq.ts";
 import { ARGS, USAGE, cliMode, modeUsesModel, parseArgs } from "../src/flags.ts";
 import { main } from "../src/index.ts";
 
@@ -234,6 +235,7 @@ describe("pair through main with no injected interfaces (review round 1, finding
           const session = findPairing(dir, { project: projectKey(dir), code: pairingCode });
           if (session === undefined) return;
           claimed = claimPairing(dir, {
+            ...PQ_CLAIM,
             project: projectKey(dir),
             sid: session.sid,
             deviceKey: new Uint8Array(32).fill(4),
@@ -295,6 +297,7 @@ describe("pair cleans up the process it ran in", () => {
           const session = findPairing(dir, { project: projectKey(dir), code: pairingCode });
           if (session === undefined) return;
           claimed = claimPairing(dir, {
+            ...PQ_CLAIM,
             project: projectKey(dir),
             sid: session.sid,
             deviceKey: new Uint8Array(32).fill(5),

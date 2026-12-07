@@ -1,4 +1,4 @@
-# tentacle installer - Windows (native, beta)
+# tentacle installer - Windows (native)
 #
 #   irm https://tentacle.so/install.ps1 | iex
 #

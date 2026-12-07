@@ -133,7 +133,7 @@ export function pairKey(state: PairState | null, char: string, key: Key): PairKe
 
 /** OD2: `/pair` where this machine is not the one that hosts the project. */
 export const PAIR_NO_FEED_LINE =
-  "/pair is not available here — run `tentacle pair` in the project's folder on the computer that hosts it";
+  "/pair is not available here — run tentacle pair in the project's folder on the computer that hosts it";
 
 /** OD4: an offline window would take the lock `ensureDaemon` needs (P5). */
 export const PAIR_WAIT_LINE = "/pair waits for the move to finish — run it again then";

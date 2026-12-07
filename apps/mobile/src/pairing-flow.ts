@@ -41,7 +41,15 @@ import {
 } from "@tentacle/protocol";
 import { type ByteCarrier, RpcError } from "@tentacle/transport";
 import { type Random, generateStaticKeypair } from "@tentacle/transport/noise";
-import { type ComputerStore, type PairedComputer, projectRecordId } from "./computer-store.ts";
+import type { PqKem } from "@tentacle/transport/pq-native";
+import {
+  type ComputerStore,
+  type PqPairedComputer,
+  type StoredPqKey,
+  projectRecordId,
+} from "./computer-store.ts";
+import type { PhoneSigningKey } from "./pq-cryptokit.ts";
+import { type PhoneSignerSelection, SIGNER_REFUSAL_MESSAGES, sigBackendOf } from "./pq-select.ts";
 
 /**
  * Every reason the app can show, one testID each (`pair-error-<reason>`): the
@@ -59,6 +67,8 @@ export type PairingFailureReason =
   | "unknown"
   /** The code named one project (`p=`) and the daemon that answered is another (F17). */
   | "project-mismatch"
+  /** No ML-DSA signer on this phone (docs/feat/pq-identity.md O8): refused before any dial. */
+  | "no-signer"
   | PairingRefusedReason;
 
 /** F-P9's sentence: a cancel after the claim leaves the computer's prompt up. */
@@ -180,6 +190,7 @@ const MESSAGES: Record<
       "This code is for another project — run `tentacle pair` in the project's folder and scan again. Nothing was saved",
     retry: "edit",
   },
+  "no-signer": { message: SIGNER_REFUSAL_MESSAGES["update-app"], retry: "no" },
   invalid_code: { message: PAIRING_REFUSED_MESSAGES.invalid_code, retry: "edit" },
   used: { message: PAIRING_REFUSED_MESSAGES.used, retry: "edit" },
   declined: { message: PAIRING_REFUSED_MESSAGES.declined, retry: "edit" },
@@ -421,6 +432,18 @@ export interface RunPairingOptions {
   /** One address's raw channel (the app passes its RN WebSocket dial). */
   readonly dial: (address: string) => () => Promise<ByteCarrier>;
   readonly random: Random;
+  /**
+   * The ML-KEM backend for the pairing handshake, REQUIRED (no default): the
+   * app's one per-process choice, `selectPhoneKem` (docs/feat/pq-ios-cryptokit.md).
+   */
+  readonly kem: PqKem;
+  /**
+   * The ML-DSA-65 signer for this phone (docs/feat/pq-identity.md O8), REQUIRED:
+   * the app's one per-process `selectPhoneSigner`. A refusal (Android, no
+   * module) fails the pairing BEFORE any dial; a new key is generated per
+   * pairing and stored only with the record a successful pairing writes.
+   */
+  readonly signer: PhoneSignerSelection;
   /** Every state change goes through here (the screen re-renders). */
   readonly dispatch: (action: PairingAction) => void;
   readonly now?: () => number;
@@ -456,10 +479,12 @@ export function recordFor(
   payload: PairingPayload,
   deviceName: string,
   pairedAt: number,
-): PairedComputer {
+): PqPairedComputer {
   const base = {
     name: result.computer.name,
     computerKey: encodeBase64Url(payload.key),
+    // The fingerprint the handshake just authenticated (the QR's `q=`, O4).
+    computerPqId: encodeBase64Url(payload.pqId),
     addresses: payload.addresses,
     deviceName,
     // This phone's OWN label, as the computer will list it (`device/pair`'s
@@ -508,7 +533,7 @@ export function projectMismatch(
  */
 async function retireLegacy(
   store: RunPairingOptions["store"],
-  record: PairedComputer,
+  record: PqPairedComputer,
 ): Promise<string | undefined> {
   if (record.computerId === undefined || record.project === undefined) {
     return undefined;
@@ -519,7 +544,7 @@ async function retireLegacy(
   try {
     for (const entry of await store.list()) {
       if (
-        entry.state === "paired" &&
+        entry.state !== "broken" &&
         entry.id === record.computerId &&
         entry.computer.computerId === undefined &&
         entry.computer.project?.cwd === record.project.cwd
@@ -540,11 +565,35 @@ async function retireLegacy(
  * and resolves `ok: false`), never an exception the screen has to catch.
  */
 export async function runPairing(options: RunPairingOptions): Promise<PairingOutcome> {
-  const { payload, deviceName, store, random, dispatch } = options;
+  const { payload, deviceName, store, random, kem, dispatch } = options;
   const now = options.now ?? Date.now;
   // A fresh key per pairing: removing a computer destroys exactly its key, and
   // two computers cannot correlate this phone by it (Owner Q2).
   const keypair = generateStaticKeypair(random);
+  // O8: no signer on this phone → refused HERE, before any dial (a build
+  // without the module, an Android ABI without aws-lc). There is no classical
+  // or software fallback.
+  const selection = options.signer;
+  if (!selection.ok) {
+    dispatch({ type: "failed", failure: failureFor("no-signer") });
+    return { ok: false };
+  }
+  // A fresh signing key per pairing, generated BEFORE the exchange (its public
+  // key rides message 1). It lives only in this run until the record is written:
+  // a cancel or a failure drops it, and the old record (if any) is untouched.
+  let signingKey: PhoneSigningKey;
+  try {
+    signingKey = await selection.signer.generate(selection.preferSecureEnclave);
+  } catch {
+    dispatch({ type: "failed", failure: failureFor("no-signer") });
+    return { ok: false };
+  }
+  const pqKey: StoredPqKey = {
+    pk: encodeBase64Url(signingKey.pk),
+    keyRef: signingKey.keyRef,
+    keyStore: signingKey.keyStore,
+    sigBackend: sigBackendOf(selection.backend, signingKey.keyStore),
+  };
   /**
    * Every raw channel this run has OPENED and not yet seen closed: Cancel
    * closes ALL of them.
@@ -604,6 +653,13 @@ export async function runPairing(options: RunPairingOptions): Promise<PairingOut
       perProject: true,
       dial,
       random,
+      kem,
+      identity: {
+        publicKey: signingKey.pk,
+        sign: (message, context) => selection.signer.sign(signingKey, message, context),
+      },
+      verify: (pk, message, signature, context) =>
+        selection.signer.verify(pk, message, signature, context),
       // Report the code and return: the human compares it with the computer's
       // terminal and answers THERE (the phone's job is to show it).
       onCompare: (sas) => {
@@ -619,7 +675,7 @@ export async function runPairing(options: RunPairingOptions): Promise<PairingOut
     // The computer accepted: write the record, THEN say so (F-P12).
     const record = recordFor(result, payload, deviceName, now());
     try {
-      await store.add(record, encodeBase64Url(keypair.privateKey));
+      await store.add(record, encodeBase64Url(keypair.privateKey), pqKey);
     } catch {
       dispatch({ type: "failed", failure: failureFor("store") });
       return { ok: false };

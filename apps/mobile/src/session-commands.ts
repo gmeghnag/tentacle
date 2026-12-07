@@ -43,7 +43,7 @@ export interface CommandsInput {
   readonly compacting: boolean;
   /** The footer slot says `Compacted ✓` (the 3 s window). */
   readonly compacted: boolean;
-  /** The last compaction's `▲` text while it stands (cleared by the next try). */
+  /** The last compaction's warning text while it stands (cleared by the next try). */
   readonly compactFailed: string | null;
   /** This phone's clear is in flight. */
   readonly clearing: boolean;

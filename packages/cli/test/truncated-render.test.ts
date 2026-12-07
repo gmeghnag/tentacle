@@ -9,27 +9,31 @@
  */
 import { describe, expect, test } from "bun:test";
 import type { AgentEvent } from "@tentacle/agent";
-import { describeEmptyTurn, describeTruncation } from "@tentacle/core";
+import { emptyTurnNotice, noticePlainText, truncationNotice } from "@tentacle/core";
 import { AnswerSplit, render } from "../src/render.ts";
 
 describe("cli render: the truncation notices", () => {
   test("a cut reply says so, in the shared wording", () => {
     const out = render({ type: "truncated_reply", reason: "length", retrying: true });
     expect(out).toContain("[truncated]");
-    expect(out).toContain(describeTruncation("length", { answered: true, retrying: true }));
-    expect(out).toContain("incomplete");
+    expect(out).toContain(
+      noticePlainText(truncationNotice("length", { answered: true, retrying: true })),
+    );
+    expect(out).toContain("Reply cut · asking it to continue");
   });
 
   test("a stream cut outright uses the other sentence", () => {
     const out = render({ type: "truncated_reply", reason: "cut", retrying: false });
-    expect(out).toContain(describeTruncation("cut", { answered: true, retrying: false }));
-    expect(out).toContain("stream was cut");
+    expect(out).toContain(
+      noticePlainText(truncationNotice("cut", { answered: true, retrying: false })),
+    );
+    expect(out).toContain("Connection to the model dropped");
   });
 
   test("an empty turn says so, in the shared wording", () => {
     const out = render({ type: "empty_turn" });
     expect(out).toContain("[empty turn]");
-    expect(out).toContain(describeEmptyTurn());
+    expect(out).toContain(noticePlainText(emptyTurnNotice()));
   });
 
   test("the loop's own nudge is still hidden — only the notice is new", () => {
@@ -75,17 +79,17 @@ describe("cli AnswerSplit: the truncation notice is once per FACT, and honest", 
     const split = new AnswerSplit();
     split.push({ type: "text", delta: "la vera" });
     expect(split.push({ type: "truncated_reply", reason: "length", retrying: true }).err).toContain(
-      "output limit",
+      "Reply cut",
     );
     expect(split.push({ type: "truncated_reply", reason: "cut", retrying: false }).err).toContain(
-      "stream was cut",
+      "Connection to the model dropped",
     );
   });
 
   test("with no answer text on stdout, the line says the model returned nothing", () => {
     const split = new AnswerSplit();
     const chunk = split.push({ type: "truncated_reply", reason: "length", retrying: true });
-    expect(chunk.err).toContain("returned nothing");
+    expect(chunk.err).toContain("Empty reply");
     expect(chunk.err).not.toContain("this answer is incomplete");
   });
 
@@ -93,6 +97,6 @@ describe("cli AnswerSplit: the truncation notice is once per FACT, and honest", 
     const split = new AnswerSplit();
     split.push({ type: "text", delta: "la vera" });
     const chunk = split.push({ type: "truncated_reply", reason: "length", retrying: true });
-    expect(chunk.err).toContain("this answer is incomplete");
+    expect(chunk.err).toContain("Reply cut");
   });
 });

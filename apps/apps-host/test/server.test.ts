@@ -9,7 +9,7 @@ import { controlRoute } from "../src/routes.ts";
 import { fileReader } from "../src/server.ts";
 import { createFsStore } from "../src/store.ts";
 import { APP_NAV, DOMAIN, HTML, publisher, startHost, stopAll, until } from "./support/host.ts";
-import { createPublisher } from "./support/publisher.ts";
+import { type SignKnobs, createPublisher } from "./support/publisher.ts";
 
 const temporary: string[] = [];
 afterEach(async () => {
@@ -313,7 +313,56 @@ describe("refusals", () => {
   test("/healthz has no counters", async () => {
     const host = await startHost();
     await host.publish(publisher);
-    expect(await (await host.call("/healthz")).json()).toEqual({ ok: true, v: 1 });
+    expect(await (await host.call("/healthz")).json()).toEqual({ ok: true, v: 2 });
+  });
+
+  test("the composite signature: each half alone is refused, and burns no nonce", async () => {
+    const host = await startHost();
+    const nonce = "CCCCCCCCCCCCCCCCCCCCCA";
+    const send = async (knobs: SignKnobs) =>
+      host.call("/v1/apps", {
+        method: "POST",
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          ...(await publisher.headers(
+            {
+              method: "POST",
+              path: "/v1/apps",
+              domain: DOMAIN,
+              date: host.clock.at,
+              body: new TextEncoder().encode(HTML),
+              nonce,
+            },
+            knobs,
+          )),
+        },
+        body: HTML,
+      });
+    for (const [knobs, code] of [
+      [{ zeroPq: true }, "bad_signature"],
+      [{ zeroEd: true }, "bad_signature"],
+      [{ edOnly: true }, "bad_request"],
+    ] as const) {
+      expect(((await (await send(knobs)).json()) as { error: string }).error).toBe(code);
+    }
+    expect((await send({})).status).toBe(201);
+    expect(host.memory.records.size).toBe(1);
+  });
+
+  test("the owner key covers both halves: A's Ed25519 with another ML-DSA key is not A", async () => {
+    const host = await startHost();
+    const id = await host.publish(publisher);
+    for (const mixed of [
+      await createPublisher({ ed: publisher }),
+      await createPublisher({ pq: publisher }),
+    ]) {
+      const refused = await host.signed(mixed, "PUT", `/v1/apps/${id}`, "<p>two</p>");
+      expect(refused.status).toBe(403);
+      const body = (await refused.json()) as { error: string; message: string };
+      expect(body.error).toBe("forbidden");
+      expect(body.message).toContain("publish again");
+    }
+    expect(host.memory.records.get(id)?.ownerKey).toBe(publisher.key);
   });
 
   test("the per-address limit keys on X-Forwarded-For only when trusted", async () => {

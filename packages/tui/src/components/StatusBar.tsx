@@ -1,5 +1,6 @@
 import { Box, Text } from "ink";
 import type { ReactElement } from "react";
+import { autoAcceptHint } from "../auto-accept-hint.ts";
 import type { BrowserSign } from "../browser-view.ts";
 import { glyphs } from "../glyphs.ts";
 import type { LinkIndicator } from "../link-status.ts";
@@ -70,6 +71,7 @@ export function StatusBar({
   hiddenAbove = 0,
   expandAll = false,
   autoApprove = false,
+  desktopControl = false,
   capsMarker = null,
   browser = null,
   pill = { kind: "none" },
@@ -92,6 +94,12 @@ export function StatusBar({
   hiddenAbove?: number;
   expandAll?: boolean;
   autoApprove?: boolean;
+  /**
+   * This client's daemon controls the PERSON's own desktop, so the session's
+   * auto-accept also lends it (feat/desktop-auto-accept D7). Decided by
+   * `autoAcceptHint`; this component only paints the string.
+   */
+  desktopControl?: boolean;
   /**
    * `⊘ 1 server · 2 skills off` while the session hides something from the
    * model (`capsMarker`, docs/feat/session-capabilities.md S4); null: nothing.
@@ -121,9 +129,10 @@ export function StatusBar({
 }): ReactElement {
   const width = Math.max(10, columns);
   // The right slot is `auto-accept`'s, always: nothing displaces it (owner's rule).
-  const rightHint = autoApprove
-    ? ` ${glyphs().autoAccept} auto-accept on `
-    : ` ${glyphs().autoAccept} auto-accept off (shift+tab) `;
+  const rightHint = ` ${glyphs().autoAccept} ${autoAcceptHint({
+    on: autoApprove === true,
+    ...(desktopControl === true ? { desktop: true } : {}),
+  })} `;
   // The switches' marker leads the suffix: it says what the model cannot see,
   // and gives way with the suffix on a short line (`statusLayout`).
   const suffix = `${capsMarker === null ? "" : ` · ${capsMarker}`}${

@@ -1,3 +1,4 @@
+import { describe, expect, test } from "bun:test";
 /**
  * docs/feat/workflows-ui.md slice 2 (D3) — the PURE half: how a run reads as a
  * rail, how the `/workflow` panel projects, its keys, and the command's words.
@@ -6,7 +7,7 @@
  * an unknown state is painted as its own word, free text is flattened, and a
  * long graph windows around the active step rather than being cut.
  */
-import { describe, expect, test } from "bun:test";
+import { info } from "@tentacle/core";
 import type {
   WorkflowCatalogueResult,
   WorkflowDefRow,
@@ -44,6 +45,7 @@ import {
   workflowReplyNotice,
   workflowTarget,
 } from "../src/workflow-view.ts";
+import { words } from "./support/notice-plain.ts";
 
 const step = (over: Partial<WorkflowStepRow> = {}): WorkflowStepRow => ({
   id: "plan",
@@ -438,11 +440,11 @@ describe("keys and the typed command", () => {
   });
 
   test("a reply is a notice: the daemon's reason on refusal, else what was done", () => {
-    expect(workflowReplyNotice("Started wf-1.", { ok: true })).toBe("_Started wf-1._");
-    expect(workflowReplyNotice("x", { ok: false, reason: "one run is already going" })).toBe(
-      "_one run is already going_",
+    expect(workflowReplyNotice("Started wf-1.", { ok: true })).toEqual(info("Started wf-1."));
+    expect(workflowReplyNotice("x", { ok: false, reason: "one run is already going" })).toEqual(
+      info("one run is already going"),
     );
-    expect(workflowReplyNotice("x", { ok: false })).toBe("_the daemon refused it_");
+    expect(words(workflowReplyNotice("x", { ok: false }))).toBe("the daemon refused it");
   });
 
   test("doneCount counts the steps that finished", () => {

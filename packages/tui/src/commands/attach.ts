@@ -4,6 +4,7 @@
  * one is `/attachment`. The word stays registered only to ANSWER — one line,
  * nothing attached — so a person typing it is told, never silently obeyed.
  */
+import { warning } from "@tentacle/core";
 import type { CommandContext } from "./context.ts";
 
 type Ctx = Pick<CommandContext, "pushNotice">;
@@ -13,8 +14,7 @@ export const command = {
   description: "no longer exists — /attachment attaches a file to your next message",
   run: (ctx: Ctx): void => {
     ctx.pushNotice(
-      "_/attach is now /attachment: it attaches a file (image, PDF) to your next message_",
-      "warn",
+      warning("/attach is now /attachment: it attaches a file (image, PDF) to your next message"),
     );
   },
 };

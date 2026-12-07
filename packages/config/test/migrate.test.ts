@@ -15,7 +15,7 @@ function plan(file: unknown): Planned & { config: FileConfig } {
 /** Shaped like the owner's file: the home model three times, the others twice. */
 const OWNER = {
   model: {
-    baseURL: "http://192.168.1.50:30000/v1",
+    baseURL: "http://10.0.0.50:30000/v1",
     model: "qwen3.8",
     contextWindow: 262_144,
     images: true,
@@ -45,7 +45,7 @@ const OWNER = {
   profiles: {
     local: {
       model: {
-        baseURL: "http://192.168.1.50:30000/v1",
+        baseURL: "http://10.0.0.50:30000/v1",
         model: "qwen3.8",
         contextWindow: 262_144,
         images: true,
@@ -81,7 +81,7 @@ describe("planMigration", () => {
     const servers = Object.values(config.providers ?? {}).map((p) => p.baseURL ?? "anthropic");
     expect([...servers].sort()).toEqual([
       "anthropic",
-      "http://192.168.1.50:30000/v1",
+      "http://10.0.0.50:30000/v1",
       "https://api.deepseek.com/v1",
     ]);
     expect(config.model).toBe("home");

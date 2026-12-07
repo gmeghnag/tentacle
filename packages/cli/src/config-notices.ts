@@ -2,7 +2,25 @@
  * What the config file itself makes a start say, once, where a person sees it
  * (the TUI's notices, or a daemon's log). Pure. Never called for `-p` or JSON.
  */
-import { type TentacleConfig, addressLabel, titleConfigNotice } from "@tentacle/config";
+import {
+  type IgnoredConfigKey,
+  type TentacleConfig,
+  addressLabel,
+  ignoredKeyNotices,
+  titleConfigNotice,
+} from "@tentacle/config";
+import { type Notice, info, noticePlainText, warning } from "@tentacle/core";
+
+/** A start-up line: plain text, or a typed notice when it is a warning (docs/fix/notice-typed.md). */
+export type ConfigNotice = string | Notice;
+
+/** For the TUI's rows. */
+export const asNotice = (line: ConfigNotice): Notice =>
+  typeof line === "string" ? info(line) : line;
+
+/** For a sink that draws no rows (a daemon's log). */
+export const asLogLine = (line: ConfigNotice): string =>
+  typeof line === "string" ? line : noticePlainText(line);
 
 /** docs/feat/model-providers.md D6. */
 export const OLD_SHAPE_NOTICE = "○ This config uses the old format · tentacle config migrate";
@@ -10,7 +28,7 @@ export const OLD_SHAPE_NOTICE = "○ This config uses the old format · tentacle
 /** What a start says when the main model is a provider name whose server named no model (S3-C). */
 export function noModelNotice(
   config: Pick<TentacleConfig, "baseURL" | "mainProvider" | "mainProviderAnswer" | "providers">,
-): string | undefined {
+): Notice | undefined {
   if (config.mainProvider === undefined) {
     return undefined;
   }
@@ -22,7 +40,10 @@ export function noModelNotice(
     keyed !== undefined
       ? `${state}; ${keyed.name} has a key, but no model is set for it`
       : `${state} and no provider has a key — start a local model server, or add an API key`;
-  return `○ Warning · No model is reachable\n  ⎿ ${JSON.stringify(config.mainProvider)} (${addressLabel(config.baseURL)}) ${why}: tentacle config docs providers`;
+  return warning(
+    "No model is reachable",
+    `${JSON.stringify(config.mainProvider)} (${addressLabel(config.baseURL)}) ${why}: tentacle config docs providers`,
+  );
 }
 
 /** `○ home has 3 models · using llama3 — /model to change`: a provider name chose the id (S3-A). */
@@ -45,6 +66,7 @@ export function providerChoseNotice(
 export function configNotices(
   config: Parameters<typeof titleConfigNotice>[0] & {
     readonly oldShape?: true;
+    readonly ignoredConfigKeys?: readonly IgnoredConfigKey[];
   } & Partial<
       Pick<
         TentacleConfig,
@@ -57,7 +79,7 @@ export function configNotices(
         | "mainProviderModels"
       >
     >,
-): string[] {
+): ConfigNotice[] {
   const title = titleConfigNotice(config);
   const noModel =
     config.mainProvider !== undefined && config.baseURL !== undefined
@@ -75,5 +97,6 @@ export function configNotices(
     ...(noModel !== undefined ? [noModel] : []),
     ...(providerChoseNotice(config) !== undefined ? [providerChoseNotice(config) as string] : []),
     ...(config.oldShape ? [OLD_SHAPE_NOTICE] : []),
+    ...ignoredKeyNotices(config.ignoredConfigKeys ?? []),
   ];
 }

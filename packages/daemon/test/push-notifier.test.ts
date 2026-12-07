@@ -11,6 +11,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  PushEnvelopeSchema,
   type PushMessage,
   PushMessageSchema,
   decodeBase64Url,
@@ -47,6 +48,8 @@ const key = (fill: number) => new Uint8Array(32).fill(fill);
 const COMPUTER = key(9);
 const COMPUTER_PUBLIC = publicKeyOf(COMPUTER);
 const DEVICE = key(3);
+/** The secret the phone registered for this computer (docs/feat/push-psk.md). */
+const DEVICE_PSK = key(5);
 
 /** A clock a test moves by hand. */
 function clock(start = 1_000) {
@@ -150,6 +153,7 @@ function rig(options: { graceMs?: number; registrations?: readonly string[] } = 
       token: "a".repeat(64),
       env: "sandbox",
       key: encodeBase64Url(publicKeyOf(DEVICE)),
+      psk: encodeBase64Url(DEVICE_PSK),
       registeredAt: 1,
     });
     if (!written.ok) throw new Error(written.reason);
@@ -190,12 +194,17 @@ const NOBODY = { clients: 0, devices: [] as string[] };
 /** Open a sealed delivery with the DEVICE's key and the computer's public key. */
 function open(delivery: PushDelivery): PushMessage {
   const envelope = delivery.payload.tp;
+  // The relay parses this frame and hangs up (1008) on one it cannot: the
+  // envelope's `v` stays 1 (push-psk decision 1), so what the daemon SENDS is
+  // checked against the same schema the relay uses (mutation: `v: 2`).
+  const asEnvelope = PushEnvelopeSchema.safeParse(envelope);
+  if (!asEnvelope.success) throw new Error(`not an envelope: ${asEnvelope.error.message}`);
   const sealed = {
     keyId: envelope.k,
     enc: decodeBase64Url(envelope.e) as Uint8Array,
     ciphertext: decodeBase64Url(envelope.c) as Uint8Array,
   };
-  const plaintext = openPush(sealed, DEVICE, COMPUTER_PUBLIC);
+  const plaintext = openPush(sealed, { privateKey: DEVICE, psk: DEVICE_PSK }, COMPUTER_PUBLIC);
   const parsed = PushMessageSchema.safeParse(JSON.parse(new TextDecoder().decode(plaintext)));
   if (!parsed.success) throw new Error(`not a PushMessage: ${parsed.error.message}`);
   return parsed.data;
@@ -293,7 +302,9 @@ describe("the sealed envelope opens with the device key + the computer key", () 
       enc: decodeBase64Url(envelope.e) as Uint8Array,
       ciphertext: decodeBase64Url(envelope.c) as Uint8Array,
     };
-    expect(() => openPush(sealed, DEVICE, publicKeyOf(key(11)))).toThrow();
+    expect(() =>
+      openPush(sealed, { privateKey: DEVICE, psk: DEVICE_PSK }, publicKeyOf(key(11))),
+    ).toThrow();
   });
 
   test("an answered-before-the-grace ask never pushes at all", async () => {
@@ -427,6 +438,7 @@ describe("who is pushed to (the authority's snapshot at push time)", () => {
         token: "a".repeat(64),
         env: "sandbox",
         key: encodeBase64Url(publicKeyOf(DEVICE)),
+        psk: encodeBase64Url(DEVICE_PSK),
         registeredAt: 1,
       });
     }
@@ -546,6 +558,7 @@ describe("a delivery status becomes one audit line (and only `gone` deletes)", (
       token: "a".repeat(64),
       env: "sandbox",
       key: encodeBase64Url(publicKeyOf(DEVICE)),
+      psk: encodeBase64Url(DEVICE_PSK),
       registeredAt: 1,
     });
     const notifier = createPushNotifier({
@@ -560,6 +573,7 @@ describe("a delivery status becomes one audit line (and only `gone` deletes)", (
           token: "c".repeat(64),
           env: "sandbox",
           key: encodeBase64Url(publicKeyOf(DEVICE)),
+          psk: encodeBase64Url(DEVICE_PSK),
           registeredAt: 2,
         });
         expect(rewritten.ok).toBe(true);
@@ -603,6 +617,7 @@ describe("a delivery status becomes one audit line (and only `gone` deletes)", (
       token: "a".repeat(64),
       env: "sandbox",
       key: encodeBase64Url(publicKeyOf(DEVICE)),
+      psk: encodeBase64Url(DEVICE_PSK),
       registeredAt: 1,
     });
     const audit: string[] = [];
@@ -657,6 +672,7 @@ describe("the notifier's own failure modes", () => {
       token: "a".repeat(64),
       env: "sandbox",
       key: encodeBase64Url(publicKeyOf(DEVICE)),
+      psk: encodeBase64Url(DEVICE_PSK),
       registeredAt: 1,
     });
     const deliveries: PushDelivery[] = [];
@@ -694,6 +710,7 @@ describe("the notifier's own failure modes", () => {
       token: "a".repeat(64),
       env: "sandbox",
       key: encodeBase64Url(publicKeyOf(DEVICE)),
+      psk: encodeBase64Url(DEVICE_PSK),
       registeredAt: 1,
     });
     const deliveries: PushDelivery[] = [];

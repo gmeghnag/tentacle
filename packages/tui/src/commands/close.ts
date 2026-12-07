@@ -4,6 +4,7 @@
  * only to ANSWER — one line, nothing closed, nothing quit — so a person typing
  * it is told, not quietly obeyed.
  */
+import { warning } from "@tentacle/core";
 import type { CommandContext } from "./context.ts";
 
 type Ctx = Pick<CommandContext, "pushNotice">;
@@ -12,6 +13,6 @@ export const command = {
   name: "/close",
   description: "no longer exists — /quit ends the session and leaves",
   run: (ctx: Ctx): void => {
-    ctx.pushNotice("_/close is now /quit: it ends this session and leaves_", "warn");
+    ctx.pushNotice(warning("/close is now /quit: it ends this session and leaves"));
   },
 };

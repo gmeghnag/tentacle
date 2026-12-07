@@ -195,6 +195,47 @@ for (const target of TARGETS) {
       }
     });
 
+    // Mutation: read the window's frame with the wire parser (`x/y/w/h`) instead
+    // of CoreGraphics' (`X/Y/Width/Height`) → every acting op says
+    // `no_such_window` for a window `windows` lists (desktop-window-bounds) → red
+    // on the real helper. Focuses the window that is already focused, with
+    // `expect` = the bounds `windows` reported, so `moved` would show too.
+    t("focus: an armed op reaches a listed window (not no_such_window, not moved)", async () => {
+      const helper = start();
+      try {
+        helper.send(request(20, { op: "windows" }));
+        const windows = DesktopWindowsResult.parse(resultOf(await helper.reply()));
+        const live = windows.windows.filter((w) => !w.minimized);
+        const window = live.find((w) => w.focused) ?? live[0];
+        if (window === undefined) throw new Error("no non-minimized window to focus");
+        const token = "contract-focus-token";
+        helper.send(
+          request(21, {
+            op: "arm",
+            token,
+            kind: "once",
+            window: window.id,
+            session: "contract-session",
+            expiresInMs: 60_000,
+          }),
+        );
+        expect(resultOf(await helper.reply())).toEqual({ token });
+        try {
+          helper.send(
+            request(22, { op: "focus", token, window: window.id, expect: window.bounds }),
+          );
+          const reply = await helper.reply();
+          const result = resultOf(reply) as { window?: unknown };
+          expect(result.window).toBe(window.id);
+        } finally {
+          helper.send(request(23, { op: "disarm", token }));
+          await helper.reply();
+        }
+      } finally {
+        helper.kill();
+      }
+    });
+
     // Mutation: echo the id we did not ask for (or a stale app) → the tool's
     // re-check is what protects `neverCapture`, so this must hold → red.
     t("shot: echoes the window and app, real image magic, long edge capped", async () => {

@@ -181,9 +181,11 @@ describe("flowGroups", () => {
         "06-session-open",
         "07-prompt",
         "11-disconnect-mid-turn",
+        "11b-turn-ended-away",
         "17-persisted",
         "22-relay-only",
         "26-drawer",
+        "54-turn-error",
       ]),
     );
   });
@@ -204,9 +206,11 @@ describe("flowGroups", () => {
         "06-session-open",
         "07-prompt",
         "11-disconnect-mid-turn",
+        "11b-turn-ended-away",
         "17-persisted",
         "22-relay-only",
         "26-drawer",
+        "54-turn-error",
         "99-charlie-only",
       ]),
     );

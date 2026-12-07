@@ -17,7 +17,10 @@ import {
 } from "@tentacle/daemon";
 import { PROTOCOL_VERSION } from "@tentacle/protocol";
 import { type CarrierFrame, carrierFrameOf } from "@tentacle/transport";
+import { bunPq } from "@tentacle/transport/pq-bun";
 import { exitingArgv } from "../../../scripts/test/support/child-argv.ts";
+import { TEST_PQ_ID, devicePq } from "../../daemon/test/support/pq.ts";
+import { recordText } from "../../daemon/test/support/record-text.ts";
 import { startDaemon } from "../src/serve.ts";
 
 const dirs: string[] = [];
@@ -52,7 +55,7 @@ describe("serve creates the computer's identity", () => {
     const { configDir } = await serve();
     const path = join(configDir, DEVICE_DIR, "identity.json");
     expect(existsSync(path)).toBe(true);
-    const record = JSON.parse(readFileSync(path, "utf8"));
+    const record = JSON.parse(recordText(path));
     expect(record.v).toBe(1);
     expect(typeof record.name).toBe("string");
     expect(record.name.length).toBeGreaterThan(0);
@@ -60,7 +63,7 @@ describe("serve creates the computer's identity", () => {
 
   test("a second start reuses the SAME key (a phone's pin must keep working)", async () => {
     const { dir, configDir } = await serve();
-    const first = JSON.parse(readFileSync(join(configDir, DEVICE_DIR, "identity.json"), "utf8"));
+    const first = JSON.parse(recordText(join(configDir, DEVICE_DIR, "identity.json")));
     await handles.pop()?.stop();
     const config = await loadConfig({
       configDir,
@@ -70,7 +73,7 @@ describe("serve creates the computer's identity", () => {
     });
     const again = await startDaemon(config, { host: "127.0.0.1", port: 0 });
     handles.push(again);
-    const second = JSON.parse(readFileSync(join(configDir, DEVICE_DIR, "identity.json"), "utf8"));
+    const second = JSON.parse(recordText(join(configDir, DEVICE_DIR, "identity.json")));
     expect(second.publicKey).toBe(first.publicKey);
   });
 
@@ -202,11 +205,16 @@ describe("the device route is on for a serve daemon", () => {
     const identity = readIdentity(configDir);
     if (!identity.ok) throw new Error(identity.reason);
     const published = publicKeyOf(new Uint8Array(32).fill(2));
-    const added = addDevice(configDir, { publicKey: published, name: "iPhone", now: 2_000 });
+    const added = addDevice(configDir, {
+      publicKey: published,
+      pqId: TEST_PQ_ID,
+      name: "iPhone",
+      now: 2_000,
+    });
     expect(added.ok).toBe(true);
     const raw = await new Promise<Parameters<typeof noiseInitiator>[0]>((resolve, reject) => {
       const ws = new WebSocket(`${handle.url}/e2e`, {
-        headers: { Origin: "http://192.168.1.8:4001" },
+        headers: { Origin: "http://203.0.113.8:4001" },
       } as never);
       let onMessage: ((d: CarrierFrame) => void) | undefined;
       ws.binaryType = "arraybuffer";
@@ -233,6 +241,8 @@ describe("the device route is on for a serve daemon", () => {
       ws.addEventListener("error", () => reject(new Error("socket error")));
     });
     const secure = await noiseInitiator(raw, {
+      ...(await devicePq(configDir)),
+      kem: bunPq,
       staticKey: new Uint8Array(32).fill(2),
       remoteStatic: identity.identity.publicKey,
       random: systemRandom,

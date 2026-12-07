@@ -872,7 +872,7 @@ Run with the V0 venv: `.tentacle/tmp/eval-realtime-media/v0/env/venv/bin/python 
 
 ```python
 import json, os, sys
-os.chdir("/Users/gmeghnag/tentacle/.tentacle/tmp/eval-realtime-media/v0")
+os.chdir("<repo>/.tentacle/tmp/eval-realtime-media/v0")
 import numpy as np
 import soundfile as sf
 

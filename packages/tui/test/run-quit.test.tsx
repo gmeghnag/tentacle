@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { PermissionBroker, type PermissionResponse } from "@tentacle/core";
+import { PermissionBroker, type PermissionResponse, info } from "@tentacle/core";
 import { render } from "ink-testing-library";
 import { App, type NoticeFeed, type RunQuit, type SessionController } from "../src/App.tsx";
 import type { SessionEvent } from "../src/state.ts";
@@ -346,10 +346,11 @@ describe("D3 the session closed by another terminal", () => {
 
 describe("D15 a host notice survives the attach's history (App)", () => {
   /** `NoticeHub`'s contract: buffered before the first subscription. */
-  function hub(pending: string[]): NoticeFeed {
+  function hub(words: string[]): NoticeFeed {
+    const pending = words.map((text) => info(text));
     return {
       onNotice(listener) {
-        for (const text of pending.splice(0)) listener(text);
+        for (const notice of pending.splice(0)) listener(notice);
         return () => {};
       },
     };

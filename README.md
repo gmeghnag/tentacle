@@ -14,14 +14,14 @@
   <a href="LICENSE"><img alt="license" src="https://img.shields.io/badge/license-Apache--2.0-blue"></a>
   <img alt="macOS" src="https://img.shields.io/badge/macOS-000000?logo=apple&logoColor=white">
   <img alt="Linux" src="https://img.shields.io/badge/Linux-FCC624?logo=linux&logoColor=black">
-  <img alt="Windows (beta)" src="https://img.shields.io/badge/Windows-beta-0078D4">
+  <img alt="Windows (x64, arm64)" src="https://img.shields.io/badge/Windows-x64%20%7C%20arm64-0078D4">
   <img alt="Docker" src="https://img.shields.io/badge/Docker-2496ED?logo=docker&logoColor=white">
   <img alt="Kubernetes" src="https://img.shields.io/badge/Kubernetes-326CE5?logo=kubernetes&logoColor=white">
   <img alt="Podman" src="art/badges/podman.svg">
   <img alt="x64 · arm64" src="https://img.shields.io/badge/x64%20%C2%B7%20arm64-555">
 <!-- quality-badges:start -->
-  <img alt="coverage 87%" src="https://img.shields.io/badge/coverage-87%25-green">
-  <img alt="tests: 24,077 passing" src="https://img.shields.io/badge/tests-24%2C077%20passing-brightgreen">
+  <img alt="coverage 85%" src="https://img.shields.io/badge/coverage-85%25-green">
+  <img alt="tests: 25,234 passing" src="https://img.shields.io/badge/tests-25%2C234%20passing-brightgreen">
 <!-- quality-badges:end -->
 </p>
 
@@ -48,8 +48,8 @@ On macOS or Linux (x64 and arm64), or Windows through WSL2:
 curl -fsSL tentacle.so/install | sh
 ```
 
-On native Windows (x64 and arm64, **beta**: unsigned binaries, Git Bash as the
-shell), in PowerShell:
+On native Windows (x64 and arm64; unsigned binaries, Git Bash as the shell),
+in PowerShell:
 
 ```powershell
 irm https://tentacle.so/install.ps1 | iex
@@ -67,6 +67,35 @@ tentacle run --engine docker --image <ref> # the same agent, in a container
 ```
 
 In a local session, `/remote-control` lets a paired phone or `tentacle attach` follow and drive it; `/remote-control off` brings it back, and `/pair` pairs a phone without leaving the TUI. At launch: `tentacle --remote-control [--pair] [--continue] [--path <dir>]` ([remote guide](docs/guide/remote.md)).
+
+## Security
+
+Everything that travels between your devices is protected by hybrid post-quantum
+cryptography: X25519 + ML-KEM-768 for the keys that encrypt a session (since v0.13.0) and,
+from v0.14.0, X25519 + ML-DSA-65 for the keys that prove which device is talking. Traffic
+someone records today stays private even if the elliptic-curve cryptography it relies on is
+broken later ("harvest now, decrypt later"), and a future quantum computer could not pass
+itself off as one of your paired devices either.
+
+- **End to end, phone or laptop ↔ daemon.** Sessions run over the Noise protocol (`IKhfs`) with X25519 + ML-KEM-768 combined. The relay forwards only ciphertext: it cannot read or change a session. It still sees which devices connect, when, and how much they send.
+- **Hybrid, not either-or.** The session keys stay secret as long as X25519 *or* ML-KEM-768 holds, and a device is accepted only when both its X25519 and its ML-DSA-65 proof verify.
+- **Notifications too.** Pushes and Live Activities are sealed for the phone (HPKE AuthPSK) with a secret the phone sent over that hybrid channel. Apple's push service and the relay deliver them but cannot read them.
+- **The hosted relay's TLS** also negotiates the hybrid `X25519MLKEM768` group with clients that offer it. That hop carries only routing data.
+- **Published apps are signed twice.** Publishing, renewing and deleting a session app is signed with Ed25519 *and* ML-DSA-65; the apps host requires both.
+- **Your identity stays on your laptop.** The model API key, account tokens, permission decisions and session history never go to a container or pod. A pod is not trusted: every effect it asks for on your laptop is checked and approved on your laptop.
+- **Pairing is explicit.** Each side is pinned to the other's key, and a new phone or laptop must be confirmed on the computer.
+
+**Native, reviewed crypto.** On the computer (the daemon and `tentacle connect`) ML-KEM and
+ML-DSA come from Bun's built-in BoringSSL; on iPhone from Apple's CryptoKit on iOS 26 and
+later, and from aws-lc compiled into the app on iOS 18–25 and on Android (not released yet).
+The phone is native everywhere: there is no JavaScript post-quantum fallback. Our tests check
+every backend against the NIST vectors and against each other.
+
+**Upgrading to v0.14.0:** update the app and tentacle together, then pair each device again
+once: the old pairings carry no post-quantum identity, and both sides say so instead of
+failing silently.
+
+Threat model and how to report a vulnerability: [SECURITY.md](SECURITY.md).
 
 ## Documentation
 

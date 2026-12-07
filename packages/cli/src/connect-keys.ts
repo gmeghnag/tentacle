@@ -13,9 +13,17 @@
  * `/usr/bin/security`, so same-user malware reads it as it reads a `0600` file.
  * The key is encrypted at rest and stays out of backups of `<configDir>`.
  */
-import { readFileSync, unlinkSync } from "node:fs";
+import { unlinkSync } from "node:fs";
 import { join } from "node:path";
+import {
+  type SecretDeps,
+  defaultSecretDeps,
+  readSecretFile,
+  sealForWrite,
+  verifyWritten,
+} from "@tentacle/exec";
 import { PAIRING_KEY_BYTES, decodeBase64Url, encodeBase64Url } from "@tentacle/protocol";
+import { MLDSA_SEED_BYTES } from "@tentacle/transport/pq-native";
 import {
   CONNECT_DIR,
   type ComputerRecord,
@@ -24,6 +32,36 @@ import {
   createPrivateFile,
   privateDir,
 } from "./connect-store.ts";
+
+/**
+ * The stored secret (docs/feat/pq-identity.md O7): this laptop's X25519 static
+ * key (32 B) ‖ its ML-DSA-65 seed (32 B). One blob, one Keychain item, one file.
+ */
+export const CONNECT_KEY_BYTES = PAIRING_KEY_BYTES + MLDSA_SEED_BYTES;
+
+/** The two halves of a stored blob (a wrong length is a caller bug: `decodeKey` checked it). */
+export function splitConnectKey(blob: Uint8Array): {
+  readonly staticKey: Uint8Array;
+  readonly pqSeed: Uint8Array;
+} {
+  if (blob.length !== CONNECT_KEY_BYTES) {
+    throw new Error(`a connect key is ${CONNECT_KEY_BYTES} bytes`);
+  }
+  return {
+    staticKey: blob.slice(0, PAIRING_KEY_BYTES),
+    pqSeed: blob.slice(PAIRING_KEY_BYTES),
+  };
+}
+
+export function joinConnectKey(staticKey: Uint8Array, pqSeed: Uint8Array): Uint8Array {
+  if (staticKey.length !== PAIRING_KEY_BYTES || pqSeed.length !== MLDSA_SEED_BYTES) {
+    throw new Error("a connect key is an X25519 key and an ML-DSA-65 seed, 32 bytes each");
+  }
+  const blob = new Uint8Array(CONNECT_KEY_BYTES);
+  blob.set(staticKey, 0);
+  blob.set(pqSeed, PAIRING_KEY_BYTES);
+  return blob;
+}
 
 export const KEYCHAIN_SERVICE = "tentacle.connect";
 export const SECURITY_BIN = "/usr/bin/security";
@@ -55,7 +93,8 @@ export const spawnRun: CommandRun = async (cmd, args, stdin) => {
 };
 
 export interface KeyStore {
-  put(id: string, key: Uint8Array): Promise<void>;
+  /** `notice` receives a one-line warning (the file store's plain fallback on Windows). */
+  put(id: string, key: Uint8Array, notice?: (line: string) => void): Promise<void>;
   /** `undefined` when there is no readable key under `id`. */
   get(id: string): Promise<Uint8Array | undefined>;
   /** A missing key is fine; a key that could not be removed throws. */
@@ -77,7 +116,8 @@ function checkId(id: string): void {
 
 function decodeKey(encoded: string): Uint8Array | undefined {
   const key = decodeBase64Url(encoded.trim());
-  return key?.length === PAIRING_KEY_BYTES ? key : undefined;
+  // A 32-byte key is a pre-v4 (classical) one: unusable, as if absent.
+  return key?.length === CONNECT_KEY_BYTES ? key : undefined;
 }
 
 export function keychainKeyStore(run: CommandRun): KeyStore {
@@ -115,24 +155,43 @@ export function keychainKeyStore(run: CommandRun): KeyStore {
   };
 }
 
-export function fileKeyStore(configDir: string): KeyStore {
+/**
+ * The file store. On win32 the file holds a DPAPI envelope (the key never
+ * touches the disk as plaintext, docs/feat/windows-secrets.md D3) and a legacy
+ * plain file is sealed on `get`; `secrets` is injectable so tests run every
+ * branch off Windows. A sealed file that cannot be opened is "no key" (the
+ * record's load error follows) and is never replaced.
+ */
+export function fileKeyStore(
+  configDir: string,
+  secrets: SecretDeps = defaultSecretDeps(),
+): KeyStore {
   const path = (id: string): string => {
     checkId(id);
     return join(configDir, CONNECT_DIR, "keys", `${id}.key`);
   };
   return {
-    put: async (id, key) => {
+    put: async (id, key, notice) => {
       const file = path(id);
       privateDir(configDir, "keys");
-      createPrivateFile(file, `${encodeBase64Url(key)}\n`);
+      const text = `${encodeBase64Url(key)}\n`;
+      const write = sealForWrite(file, text, secrets);
+      createPrivateFile(file, write.content);
+      if (!verifyWritten(file, text, write, secrets)) {
+        try {
+          unlinkSync(file);
+        } catch {
+          // already gone
+        }
+        throw new Error("the key file did not read back identical");
+      }
+      if (write.notice !== undefined) {
+        notice?.(`[attach] ${write.notice}\n`);
+      }
     },
     get: async (id) => {
-      const file = path(id);
-      try {
-        return decodeKey(readFileSync(file, "utf8"));
-      } catch {
-        return undefined;
-      }
+      const read = readSecretFile(path(id), secrets, (t) => decodeKey(t) !== undefined);
+      return read.kind === "present" ? decodeKey(read.text) : undefined;
     },
     remove: async (id) => {
       try {
@@ -150,10 +209,14 @@ export function defaultKeyStores(
   configDir: string,
   platform: string = process.platform,
   run: CommandRun = spawnRun,
+  secrets?: SecretDeps,
 ): KeyStores {
   return {
     ...(platform === "darwin" ? { keychain: keychainKeyStore(run) } : {}),
-    file: fileKeyStore(configDir),
+    file: fileKeyStore(
+      configDir,
+      secrets ?? { ...defaultSecretDeps(), platform: platform as NodeJS.Platform },
+    ),
   };
 }
 
@@ -177,12 +240,15 @@ export async function storeKey(
       );
     }
   }
-  await stores.file.put(id, key);
+  await stores.file.put(id, key, notice);
   return "file";
 }
 
 /** The record's key, from the store the record NAMES: never a silent fallback (F2). */
-export async function loadKey(stores: KeyStores, record: ComputerRecord): Promise<Uint8Array> {
+export async function loadKey(
+  stores: KeyStores,
+  record: Pick<ComputerRecord, "id" | "name" | "keyStore" | "deviceId">,
+): Promise<Uint8Array> {
   const key = await stores[record.keyStore]?.get(record.id);
   if (key === undefined) {
     throw new Error(

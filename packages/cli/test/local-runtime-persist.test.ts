@@ -10,6 +10,7 @@ import {
   type ModelProvider,
   PermissionBroker,
   type StreamEvent,
+  noticePlainText,
 } from "@tentacle/core";
 import {
   Connection,
@@ -139,7 +140,7 @@ async function rig(
 ): Promise<{ runtime: LocalRuntime; spy: SpyTarget; saver: SessionSaver; notices: string[] }> {
   const spy = new SpyTarget(new LogSessionStore(join(dir, "laptop")));
   const notices: string[] = [];
-  const saver = new SessionSaver(spy, (text) => notices.push(text));
+  const saver = new SessionSaver(spy, (text) => notices.push(noticePlainText(text)));
   const runtime = await createLocalRuntime({
     channel: await daemon.dial(),
     disposeTransport: () => {},
@@ -197,7 +198,7 @@ describe("T2 `persist: false`: a daemon-owned uid is never written from here", (
     expect(daemon.host.delete("S")).toBe(true);
     const spy = new SpyTarget(new LogSessionStore(join(dir, "laptop")));
     const notices: string[] = [];
-    const saver = new SessionSaver(spy, (text) => notices.push(text));
+    const saver = new SessionSaver(spy, (text) => notices.push(noticePlainText(text)));
     const record = {
       id: "S",
       cwd: dir,
@@ -213,7 +214,7 @@ describe("T2 `persist: false`: a daemon-owned uid is never written from here", (
       permissions: new PermissionBroker(),
       saver,
       persist: false,
-      notify: (text) => notices.push(text),
+      notify: (text) => notices.push(noticePlainText(text)),
       cwd: dir,
       model: "m",
       resume: record,
@@ -230,7 +231,7 @@ describe("T2 `persist: false`: a daemon-owned uid is never written from here", (
     expect(spy.saves).toEqual([]);
     // The notice says what is true here: the copy was NOT removed by us.
     expect(notices).toEqual([
-      "⚠ This session was deleted from another device: it was not restored.",
+      "Warning · This session was deleted from another device: it was not restored.",
     ]);
   });
 

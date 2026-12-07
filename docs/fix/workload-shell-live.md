@@ -844,7 +844,7 @@ than re-argued. Two separate outcomes:
     `realwrap.ts` / `realwrap2.ts` drive a **real** `sh` through the **real**
     `WorkloadShells`, plain and with `set -v` / `set -x` in the environment and
     with a startup banner: the body is the hostname, whole and delimiter-free
-    (`body="gmeghnag-mac\n"` in every case). `echo-check.ts` shows a shell's
+    (`body="my-mac\n"` in every case). `echo-check.ts` shows a shell's
     `set -v` echo of our bootstrap prints it as the literal
     `__TNT_%s_R_…`, i.e. **not** the `__TNT__E` end sequence — so the bug below
     needs a pod that emits that sequence itself, not a shell echoing our input.

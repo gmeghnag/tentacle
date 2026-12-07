@@ -230,7 +230,7 @@ export function drawerTitle(
   if (row === undefined) {
     return {
       name: record.name,
-      tone: "offline",
+      tone: "wait",
       status: "Connecting…",
       project: "",
       switchable,
@@ -342,7 +342,7 @@ export function drawerComputers(
     return {
       id: record.id,
       name: record.name,
-      tone: status?.tone ?? "offline",
+      tone: status?.tone ?? "wait",
       status: status?.text ?? "Connecting…",
       checked: record.id === selectedId,
     };

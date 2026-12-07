@@ -23,6 +23,7 @@ import {
   SessionHost,
   addDevice,
   claimPairing,
+  computerPq,
   deviceIdOf,
   loadOrCreateIdentity,
   openPairing,
@@ -46,6 +47,8 @@ import {
   publicKeyOf,
   systemRandom,
 } from "@tentacle/transport/noise";
+import { bunPq } from "@tentacle/transport/pq-bun";
+import { PQ_CLAIM, TEST_PQ, TEST_PQ_ID, devicePq } from "../../daemon/test/support/pq.ts";
 import { ChannelError } from "../src/link-machine.ts";
 import { PairingRefused, pairDevice } from "../src/pairing.ts";
 
@@ -53,7 +56,9 @@ import { PairingRefused, pairDevice } from "../src/pairing.ts";
 const TEST_PROJECT = { key: "proj-0123456789ab", cwd: "/u/proj" };
 
 const CODE = "K7M2QX9AB3";
-const IOS_ORIGIN = "http://192.168.1.8:4001";
+/** The phone's ML-DSA-65 identity for every `pairDevice` here (registered as `TEST_PQ_ID`). */
+const DEVICE_PQ = { identity: TEST_PQ.identity, verify: TEST_PQ.verify };
+const IOS_ORIGIN = "http://203.0.113.8:4001";
 const dirs: string[] = [];
 const servers: { stop(): void }[] = [];
 const authorities: DeviceAuthority[] = [];
@@ -69,7 +74,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /**
  * A DIRECT address as a phone off the LAN sees it: a TCP listener that accepts
  * the connection and never answers the upgrade, so the dial's promise never
- * settles. What `ws://192.168.1.6:4000/e2e` does on 4G, minus the SYN timeout.
+ * settles. What `ws://203.0.113.6:4000/e2e` does on 4G, minus the SYN timeout.
  */
 function hang(): string {
   const listener = Bun.listen({
@@ -157,10 +162,12 @@ function dial(url: string): () => Promise<ByteCarrier> {
     });
 }
 
-function payloadFor(identity: DeviceIdentity, url: string): PairingPayload {
+async function payloadFor(identity: DeviceIdentity, url: string): Promise<PairingPayload> {
   return {
-    v: 1,
+    v: 3,
     key: identity.publicKey,
+    // `q=`: the fingerprint of the ML-DSA key this computer signs with.
+    pqId: (await computerPq(identity.pqSeed)).pqId,
     computer: identity.name,
     code: CODE,
     addresses: [url],
@@ -183,6 +190,7 @@ async function human(
     const added = addDevice(configDir, {
       project: TEST_PROJECT,
       publicKey: claim.publicKey,
+      pqId: claim.pqId,
       name: decision.name ?? claim.name,
       now: 5_000,
     });
@@ -217,7 +225,9 @@ describe("pairDevice, per project (docs/feat/mobile-projects.md §4)", () => {
     });
     if (!opened.ok) throw new Error(opened.reason);
     const failure = await pairDevice({
-      payload: payloadFor(identity, url),
+      ...DEVICE_PQ,
+      kem: bunPq,
+      payload: await payloadFor(identity, url),
       deviceKey: key(7),
       name: "iPhone",
       dial,
@@ -241,8 +251,10 @@ describe("pairDevice, per project (docs/feat/mobile-projects.md §4)", () => {
     const seen: (string | undefined)[] = [];
     const answering = human(configDir, opened.session.sid, { accept: true });
     const result = await pairDevice({
+      ...DEVICE_PQ,
+      kem: bunPq,
       perProject: true,
-      payload: { ...payloadFor(identity, url), project: "proj" },
+      payload: { ...(await payloadFor(identity, url)), project: "proj" },
       deviceKey: key(7),
       name: "iPhone",
       dial,
@@ -272,8 +284,10 @@ describe("pairDevice, the happy path", () => {
     const compares: string[] = [];
     const answering = human(configDir, opened.session.sid, { accept: true });
     const result = await pairDevice({
+      ...DEVICE_PQ,
+      kem: bunPq,
       perProject: true,
-      payload: payloadFor(identity, url),
+      payload: await payloadFor(identity, url),
       deviceKey,
       name: "iPhone di Gabriel",
       dial,
@@ -295,9 +309,11 @@ describe("pairDevice, the happy path", () => {
     expect(registry.registry.devices.map((d) => d.publicKey)).toEqual([publicKeyOf(deviceKey)]);
     // And now the SAME address, as a device: an ordinary connection (§7).
     const secure = await noiseInitiator(await dial(url)(), {
+      ...(await devicePq(identity)),
       staticKey: deviceKey,
       remoteStatic: identity.publicKey,
       random: systemRandom,
+      kem: bunPq,
     });
     const peer = new RpcPeer(secure, {
       onRequest: async () => {
@@ -336,8 +352,10 @@ describe("pairDevice, the happy path", () => {
     let claimAtCompare: boolean | undefined;
     const answering = human(configDir, opened.session.sid, { accept: true });
     await pairDevice({
+      ...DEVICE_PQ,
+      kem: bunPq,
       perProject: true,
-      payload: payloadFor(identity, url),
+      payload: await payloadFor(identity, url),
       deviceKey: key(7),
       name: "iPhone di Gabriel",
       dial,
@@ -374,8 +392,10 @@ describe("pairDevice, the refusals", () => {
         name: "iPhone di Gabriel",
       });
       const result = await pairDevice({
+        ...DEVICE_PQ,
+        kem: bunPq,
         perProject: true,
-        payload: payloadFor(identity, url),
+        payload: await payloadFor(identity, url),
         deviceKey: key(7),
         name: "iPhone di Gabriel",
         dial,
@@ -395,6 +415,8 @@ describe("pairDevice, the refusals", () => {
     const { identity } = store();
     const [clientEnd, serverEnd] = createByteCarrierPair();
     void noiseResponder(serverEnd, {
+      ...TEST_PQ,
+      kem: bunPq,
       staticKey: identity.privateKey,
       random: systemRandom,
       authorize: () => true,
@@ -406,8 +428,11 @@ describe("pairDevice, the refusals", () => {
       });
     });
     const failure = await pairDevice({
+      ...DEVICE_PQ,
+      kem: bunPq,
       perProject: true,
-      payload: payloadFor(identity, "ws://127.0.0.1:1/e2e"),
+      // The bare responder above signs as `TEST_PQ`: the QR pins THAT key.
+      payload: { ...(await payloadFor(identity, "ws://127.0.0.1:1/e2e")), pqId: TEST_PQ_ID },
       deviceKey: key(7),
       name: "iPhone",
       dial: () => async () => clientEnd,
@@ -433,8 +458,10 @@ describe("pairDevice, the refusals", () => {
     if (!opened.ok) throw new Error(opened.reason);
     const answering = humanAfter(configDir, opened.session.sid, 300, { accept: false });
     const failure = await pairDevice({
+      ...DEVICE_PQ,
+      kem: bunPq,
       perProject: true,
-      payload: payloadFor(identity, url),
+      payload: await payloadFor(identity, url),
       deviceKey: key(7),
       name: "iPhone",
       dial,
@@ -457,8 +484,10 @@ describe("pairDevice, the refusals", () => {
       pid: process.pid,
     });
     const failure = await pairDevice({
+      ...DEVICE_PQ,
+      kem: bunPq,
       perProject: true,
-      payload: payloadFor(identity, url),
+      payload: await payloadFor(identity, url),
       deviceKey: key(7),
       name: "iPhone",
       dial,
@@ -480,8 +509,10 @@ describe("pairDevice, the refusals", () => {
     if (!opened.ok) throw new Error(opened.reason);
     const answering = human(configDir, opened.session.sid, { accept: false });
     const failure = await pairDevice({
+      ...DEVICE_PQ,
+      kem: bunPq,
       perProject: true,
-      payload: payloadFor(identity, url),
+      payload: await payloadFor(identity, url),
       deviceKey: key(7),
       name: "iPhone",
       dial,
@@ -506,6 +537,7 @@ describe("pairDevice, the refusals", () => {
     if (!opened.ok) throw new Error(opened.reason);
     // Someone else claimed this window first.
     claimPairing(configDir, {
+      ...PQ_CLAIM,
       project: TEST_PROJECT.key,
       sid: opened.session.sid,
       deviceKey: key(9),
@@ -513,8 +545,10 @@ describe("pairDevice, the refusals", () => {
       now: Date.now(),
     });
     const failure = await pairDevice({
+      ...DEVICE_PQ,
+      kem: bunPq,
       perProject: true,
-      payload: payloadFor(identity, url),
+      payload: await payloadFor(identity, url),
       deviceKey: key(7),
       name: "iPhone",
       dial,
@@ -527,8 +561,10 @@ describe("pairDevice, the refusals", () => {
     const { identity } = store();
     // A port nothing listens on: the payload's address is unreachable.
     const failure = await pairDevice({
+      ...DEVICE_PQ,
+      kem: bunPq,
       perProject: true,
-      payload: payloadFor(identity, "ws://127.0.0.1:1/e2e"),
+      payload: await payloadFor(identity, "ws://127.0.0.1:1/e2e"),
       deviceKey: key(7),
       name: "iPhone",
       dial,
@@ -556,9 +592,11 @@ describe("pairDevice, the refusals", () => {
     });
     if (!opened.ok) throw new Error(opened.reason);
     const failure = await pairDevice({
+      ...DEVICE_PQ,
+      kem: bunPq,
       perProject: true,
       // The pin is the OTHER computer's key.
-      payload: payloadFor(other.identity, url),
+      payload: await payloadFor(other.identity, url),
       deviceKey: key(7),
       name: "iPhone",
       dial,
@@ -589,8 +627,10 @@ describe("pairDevice races the payload's addresses (docs/fix/relay-pairing.md)",
     const compares: string[] = [];
     const answering = human(configDir, opened.session.sid, { accept: true });
     const result = await pairDevice({
+      ...DEVICE_PQ,
+      kem: bunPq,
       perProject: true,
-      payload: { ...payloadFor(identity, url), addresses: [dead, url] },
+      payload: { ...(await payloadFor(identity, url)), addresses: [dead, url] },
       deviceKey: key(7),
       name: "iPhone di Gabriel",
       dial,
@@ -611,9 +651,11 @@ describe("pairDevice races the payload's addresses (docs/fix/relay-pairing.md)",
     // human for minutes, F3).
     const { identity } = store();
     const failure = await pairDevice({
+      ...DEVICE_PQ,
+      kem: bunPq,
       perProject: true,
       payload: {
-        ...payloadFor(identity, "ws://127.0.0.1:1/e2e"),
+        ...(await payloadFor(identity, "ws://127.0.0.1:1/e2e")),
         addresses: [hang(), hang()],
       },
       deviceKey: key(7),
@@ -641,9 +683,11 @@ describe("pairDevice races the payload's addresses (docs/fix/relay-pairing.md)",
       pid: process.pid,
     });
     const failure = await pairDevice({
+      ...DEVICE_PQ,
+      kem: bunPq,
       perProject: true,
       payload: {
-        ...payloadFor(identity, url),
+        ...(await payloadFor(identity, url)),
         // A dead direct address FIRST, then the same daemon twice: the winner
         // is the one the dead address held back, and its refusal is the answer
         // for the whole computer (one key, one claim).
@@ -686,9 +730,11 @@ describe("pairDevice races the payload's addresses (docs/fix/relay-pairing.md)",
         }, 200);
       });
     const result = await pairDevice({
+      ...DEVICE_PQ,
+      kem: bunPq,
       perProject: true,
       payload: {
-        ...payloadFor(identity, winner.url),
+        ...(await payloadFor(identity, winner.url)),
         addresses: [hang(), winner.url, loser.url],
       },
       deviceKey: key(7),
@@ -730,8 +776,10 @@ describe("pairDevice is a one-shot RPC, not a session (§7)", () => {
     if (!opened.ok) throw new Error(opened.reason);
     const answering = human(configDir, opened.session.sid, { accept: true });
     const result = await pairDevice({
+      ...DEVICE_PQ,
+      kem: bunPq,
       perProject: true,
-      payload: payloadFor(identity, url),
+      payload: await payloadFor(identity, url),
       deviceKey: key(7),
       name: "iPhone",
       dial,

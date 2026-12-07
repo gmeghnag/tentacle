@@ -443,7 +443,9 @@ describe("slice 2 TUI 2: the /workflow panel", () => {
     const t = await mount(api);
     await t.line("/workflow");
     const frame = t.frame();
-    expect(frame).toContain("Workflows are not supported by this session.");
+    expect(frame).toContain(
+      "tentacle\nm · /tmp/work\n/help for commands\n\n❯ /workflow\n\n○ Workflows isn't available in this session\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                                                   ⏵⏵ auto-accept off (shift+tab)",
+    );
     expect(frame).not.toContain("Workflow task");
     t.term.unmount();
   });

@@ -18,6 +18,7 @@
  *   TARGET=bun-linux-arm64 bun apps/relay/deploy/build.ts
  */
 import { resolve } from "node:path";
+import { bunFloorViolation } from "../../../scripts/bun-floor.ts";
 
 /** The installed binary's name; the unit and the runbook use it verbatim. */
 export const RELAY_BINARY_NAME = "tentacle-relay";
@@ -78,6 +79,14 @@ export async function buildRelayBinary(
 
 if (import.meta.main) {
   const root = resolve(import.meta.dir, "..", "..", "..");
+  const manifest = (await Bun.file(resolve(root, "package.json")).json()) as {
+    engines: { bun: string };
+  };
+  const tooOld = bunFloorViolation(Bun.version, manifest.engines.bun);
+  if (tooOld !== undefined) {
+    console.error(`tentacle-relay: ${tooOld}`);
+    process.exit(1);
+  }
   const chosen = relayBuildTarget(process.env);
   if (!chosen.ok) {
     console.error(`tentacle-relay: ${chosen.error}`);

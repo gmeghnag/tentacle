@@ -35,7 +35,7 @@ unavailable action stays in place DIMMED with an inline reason and a light
 haptic on tap — never an empty modal. The owner delegated variant and details
 to the orchestrator; they see simulator screenshots before the next build.
 
-**Mockups:** `/Users/gmeghnag/tentacle/.tentacle/mockups/mobile-project-new-session/`
+**Mockups:** `<repo>/.tentacle/mockups/mobile-project-new-session/`
 — `index.src.html` (source, composes `tools/mockup-kit`) and
 `index.src.inline.html` (self-contained snapshot to open). Four variants, each
 in light and dark: **A ★** a bottom bar with the drawer's own New session pill;

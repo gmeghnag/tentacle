@@ -34,6 +34,7 @@ function fields(over: Partial<ComputerRecord> = {}): Omit<ComputerRecord, "name"
     id: "a".repeat(32),
     computer: "workstation",
     computerKey: encodeBase64Url(new Uint8Array(32).fill(7)),
+    computerPqId: encodeBase64Url(new Uint8Array(32).fill(8)),
     deviceId: "0123456789abcdef",
     project: { cwd: "/srv/app", label: "app" },
     addresses: ["ws://127.0.0.1:1/e2e"],
@@ -76,9 +77,9 @@ describe("records", () => {
   });
 
   for (const [label, content] of [
-    ["an unknown version", JSON.stringify({ v: 2, name: "app", secret: "later" })],
+    ["an unknown version", JSON.stringify({ v: 3, name: "app", secret: "later" })],
     ["not JSON", "{ nope"],
-    ["an invalid field", JSON.stringify({ v: 1, name: "app" })],
+    ["an invalid field", JSON.stringify({ v: 2, name: "app" })],
   ] as const) {
     test(`${label} is refused with its path and its bytes survive every call (F1)`, () => {
       const configDir = tempDir();

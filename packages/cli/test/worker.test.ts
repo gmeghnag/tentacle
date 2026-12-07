@@ -265,7 +265,7 @@ describe("startWorkerRuntime: a worker that cannot start is an ERROR, never a nu
       logPath,
     );
     expect(spawn).toContain("worker spawn: no Worker global");
-    expect(spawn).toContain("Bun >= 1.4.3");
+    expect(spawn).toContain("Bun >= 1.4.5");
     expect(spawn).toContain("tentacle update");
     expect(spawn).toContain(logPath);
     const handshake = workerStartFailureText(

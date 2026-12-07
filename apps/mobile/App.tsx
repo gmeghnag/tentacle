@@ -78,12 +78,7 @@ import type { ChartSettings } from "./src/chart-settings-store.ts";
 import type { ComposeHandle, PickedPhoto } from "./src/compose-controller.ts";
 import { composeHandleOf, foldingOutboxSession } from "./src/compose-handle.ts";
 import { type ComputerMemory, forgetComputer, withForgottenRecord } from "./src/computer-memory.ts";
-import {
-  type ComputerRecordLike,
-  type ComputerRow,
-  computerRows,
-  probeComputer,
-} from "./src/computer-rows.ts";
+import type { ComputerRecordLike, ComputerRow } from "./src/computer-rows.ts";
 import {
   type ComputerEntry,
   type ComputerSource,
@@ -126,6 +121,7 @@ import type { ActivityButtonMode } from "./src/floating-button.ts";
 import { loadFigtree } from "./src/fonts-expo.ts";
 import { foregroundAction } from "./src/foreground-gate.ts";
 import { playHaptic } from "./src/haptics.ts";
+import { runPqProbe } from "./src/kem-timing-expo.ts";
 import { createLinkDiagnoser } from "./src/link-diagnosis.ts";
 import { createLinkRegistry } from "./src/link-registry.ts";
 import { createLinkStatusWatcher, followLinkUp } from "./src/link-status-watcher.ts";
@@ -135,6 +131,7 @@ import { LOCK_SETTING_STORE } from "./src/lock-settings-expo.ts";
 import { type UnopenedReason, withRecordProjects } from "./src/notification-action.ts";
 import { MemoryAnswers, unopenedNotice } from "./src/notification-dispatch.ts";
 import { createRouteQueue } from "./src/notification-route-queue.ts";
+import { type ObserveDeps, observeOne as observeRecord } from "./src/observe-record.ts";
 import { createDraftStore } from "./src/outbox-drafts.ts";
 import { createOutboxDriver } from "./src/outbox-driver.ts";
 import { createExpoOutboxFs, outboxRoot } from "./src/outbox-fs-expo.ts";
@@ -155,7 +152,21 @@ import { inUseCopies, prunePhotoCopies } from "./src/photo-copies.ts";
 import { PHOTO_SETTINGS } from "./src/photo-settings-expo.ts";
 import type { PhotoSettings } from "./src/photo-settings-store.ts";
 import { photosRoot, pickFromLibrary, takePhoto } from "./src/photo-source.ts";
-import { type SectionInputs, probeRound, withObservation } from "./src/probe-round.ts";
+import { TENTACLE_PQ } from "./src/pq-native-expo.ts";
+import {
+  phoneSignerLookup,
+  selectPhoneKem,
+  selectPhoneSigner,
+  unavailableKem,
+} from "./src/pq-select.ts";
+import { trackLink } from "./src/probe-link.ts";
+import {
+  type SectionInputs,
+  mergeRow,
+  probeRound,
+  probeRows,
+  withObservation,
+} from "./src/probe-round.ts";
 import {
   openCreatedSession,
   projectNewSessionTap,
@@ -188,6 +199,7 @@ import type { PushPermission } from "./src/push-registration.ts";
 import { createPushToggleStore } from "./src/push-toggle-store.ts";
 import type { PushLog } from "./src/push-trace.ts";
 import { queueTrace } from "./src/queue-trace.ts";
+import { reprobeOnUp } from "./src/reprobe-on-up.ts";
 import {
   type ArtifactGalleryRoute,
   type RootStackParams,
@@ -338,7 +350,7 @@ const PUSH = createPushManager({
     asked: readAskedThisInstall,
     markAsked: markAskedThisInstall,
     explain: explainPushAsk,
-    facts: () => readPushFacts(logPush),
+    facts: (computerKey) => readPushFacts(computerKey, logPush),
   },
   // Every step, so «Export logs» shows where the push path stops.
   log: (level, fields) => logPush(level, fields),
@@ -397,6 +409,50 @@ const APP_LOG_FILE = createAppLogFile(APP_LOG_FILES);
 // The perf trace (docs/fix/mobile-fan-jank-device.md): `grep ptrace` in an export.
 PERF.attach(APP_LOG);
 AppState.addEventListener("change", (state) => PERF.appState(state));
+
+/**
+ * The phone's ML-KEM backend, chosen ONCE per process (docs/feat/pq-ios-cryptokit.md
+ * O1/O2, docs/feat/pq-ios-awslc.md, docs/feat/pq-native-android.md): CryptoKit on
+ * iOS 26+, aws-lc (compiled into the app) below and on Android. A refused
+ * selection (`update-app`, a broken build) wires `unavailableKem()`, whose every
+ * call rejects — the signer refuses first, before any dial; there is no fallback.
+ * Every dial and every pairing uses this same object; the choice is one log line
+ * (`link-status pq=kem backend=… reason=…`) so an export and the e2e run show it.
+ */
+const PHONE_KEM_SELECTION = selectPhoneKem({
+  os: Platform.OS,
+  osVersion: String(Platform.Version),
+  native: TENTACLE_PQ,
+});
+const PHONE_KEM = { kem: PHONE_KEM_SELECTION.ok ? PHONE_KEM_SELECTION.kem : unavailableKem() };
+APP_LOG.log("info", "link-status", {
+  pq: "kem",
+  backend: PHONE_KEM_SELECTION.ok ? PHONE_KEM_SELECTION.backend : "none",
+  reason: PHONE_KEM_SELECTION.reason,
+});
+/**
+ * The phone's ML-DSA-65 signer, chosen ONCE per process beside `PHONE_KEM`
+ * (docs/feat/pq-identity.md O8): a new pairing's key uses `PHONE_SIGNER`; a dial
+ * signs with the RECORD's own binding through `PHONE_SIGNERS`. A build without
+ * the module refuses before any dial (no fallback).
+ */
+const PHONE_SIGNER_INPUT = {
+  os: Platform.OS,
+  osVersion: String(Platform.Version),
+  native: TENTACLE_PQ,
+};
+const PHONE_SIGNER = selectPhoneSigner(PHONE_SIGNER_INPUT);
+const PHONE_SIGNERS = phoneSignerLookup(PHONE_SIGNER_INPUT);
+APP_LOG.log("info", "link-status", {
+  pq: "sig",
+  backend: PHONE_SIGNER.ok ? PHONE_SIGNER.backend : "none",
+  reason: PHONE_SIGNER.reason,
+});
+// G0-AWS (docs/feat/pq-ios-awslc.md O8): Expo inlines the EXPO_PUBLIC_ variable
+// at bundle time, so a normal Release bundle has this call compiled out.
+if (process.env.EXPO_PUBLIC_PQ_PROBE === "1") {
+  runPqProbe(APP_LOG, PHONE_KEM_SELECTION, TENTACLE_PQ);
+}
 
 /**
  * The app-switcher cover (D4, Owner Q2/Q3): the stock native blur Step 0 proved
@@ -800,6 +856,8 @@ const LINKS = createLinkRegistry<ComputerLink>({
     const link = await openComputer(record, {
       WebSocket: WebSocket as never,
       random: phoneRandom,
+      kem: PHONE_KEM.kem,
+      signers: PHONE_SIGNERS,
       diagnosis: diagnoserFor(id),
       log: APP_LOG,
       onAnswered: (address) => KEYCHAIN_STORE.setLastAddress(id, address),
@@ -810,6 +868,9 @@ const LINKS = createLinkRegistry<ComputerLink>({
     if (foregroundAction(AppState.currentState) === "suspend") {
       link.suspend();
     }
+    // Tracked from its first moment, so a link that drops before any probe is
+    // known to be reconnecting (docs/fix/mobile-offline-scope.md).
+    trackLink(link);
     LIVE_LINKS.add(link);
     CLIENTS.set(id, link.client);
     // P9: a link coming UP is the ONE moment a phone registers for push
@@ -887,26 +948,12 @@ function errorText(error: unknown): string {
   return error instanceof Error && error.message !== "" ? error.message : String(error);
 }
 
-/** How many sessions a project row's probe reads (its count says "N+" past this). */
-const PROBE_PAGE = 20;
-
-/** One record's probe, with what its diagnoser says AS IT LANDS. */
-async function observeOne(
+/** One record's probe: its link is waited for while it reconnects (`observe-record.ts`). */
+const OBSERVE_DEPS: ObserveDeps = { links: LINKS, diagnoser: diagnoserFor };
+function observeOne(
   entry: Extract<ComputerEntry, { state: "paired" }>,
 ): Promise<ProjectObservation> {
-  let more = false;
-  const probe = await probeComputer(async () => {
-    const link = await LINKS.get(entry.id);
-    const page = await link.client.sessionList({ limit: PROBE_PAGE });
-    more = page.cursor !== undefined;
-    return [...(page.pinned ?? []), ...page.sessions];
-  });
-  const diagnoser = diagnoserFor(entry.id);
-  return {
-    probe: probe.ok && more ? { ...probe, more: true } : probe,
-    diagnosis: diagnoser.current(),
-    absent: diagnoser.absent(),
-  };
+  return observeRecord(entry, OBSERVE_DEPS);
 }
 
 /** Told of one record's probe as it settles, with the records of ITS read. */
@@ -957,6 +1004,8 @@ function recordsOf(entries: readonly ComputerEntry[]): readonly ProjectRecordLik
             ? {}
             : { computerId: entry.computer.computerId }),
           ...(entry.computer.project === undefined ? {} : { project: entry.computer.project }),
+          // Paired before post-quantum sign-in (pq-identity O8): a "Re-pair" row, never dialled.
+          ...(entry.state === "repair" ? { repair: true } : {}),
         },
   );
 }
@@ -1018,20 +1067,19 @@ async function foldDiscovery(id: string, link: ComputerLink): Promise<void> {
 }
 
 /** The rows for the source's entries: a `broken` one never dialled (F-K2). */
-async function loadRows(): Promise<readonly ComputerRow[]> {
-  const { entries, observations } = await probeAll();
-  // The wording is decided in `computer-rows.ts`, never here: a ChannelError's
-  // own text names a cause iOS could not tell apart (review round 1 finding 5),
-  // and on `/e2e` the diagnosis is the authenticated truth.
-  return computerRows(
-    entries.map((entry) => ({
-      id: entry.id,
-      name: entry.state === "broken" ? entry.name : entry.computer.name,
-      ...(entry.state === "broken" ? { broken: true } : {}),
-    })),
-    observations.map((observation) => observation.probe),
-    entries.map((entry) => (entry.state === "broken" ? "ok" : diagnoserFor(entry.id).current())),
-  );
+async function loadRows(onRow?: (row: ComputerRow) => void): Promise<readonly ComputerRow[]> {
+  const entries = await SOURCE.list();
+  RECORDS.clear();
+  for (const entry of entries) {
+    if (entry.state === "paired") {
+      RECORDS.set(entry.id, entry.computer);
+    }
+  }
+  // The wording is decided in `computer-rows.ts` (through `probeRows`), never
+  // here: a ChannelError's own text names a cause iOS could not tell apart
+  // (review round 1 finding 5), and on `/e2e` the diagnosis is the authenticated
+  // truth. `onRow` is told of each row as ITS probe lands.
+  return probeRows(entries, observeOne, onRow);
 }
 
 /**
@@ -1141,6 +1189,8 @@ function PairRoute({
       store: KEYCHAIN_STORE,
       dial: phoneDial,
       random: phoneRandom,
+      kem: PHONE_KEM.kem,
+      signer: PHONE_SIGNER,
       dispatch,
       signal: controller.signal,
     }).then((outcome) => {
@@ -1227,7 +1277,7 @@ async function findExisting(
       // Per project (docs/feat/mobile-projects.md §6): a code for project P is a
       // re-pair only of P's record — another project of the same Mac is a NEW one.
       if (
-        entry.state === "paired" &&
+        entry.state !== "broken" &&
         entry.computer.computerKey === computerKey &&
         (project === undefined || entry.computer.project?.label === project)
       ) {
@@ -1337,7 +1387,39 @@ function ComputersRoute({
           setError(undefined);
         }
       };
-      void readSectionInputs(showRecords, showLanded).then(
+      // A link coming UP asks again about that ONE record when its last answer
+      // was a failure: a reconnect slower than the probe's wait must not read
+      // offline until the 15 s look (docs/fix/mobile-offline-scope.md).
+      let stopWatching: (() => void) | undefined;
+      const watchUp = (records: readonly ProjectRecordLike[]): void => {
+        stopWatching?.();
+        stopWatching = reprobeOnUp({
+          ids: records.filter((r) => r.broken !== true).map((r) => r.id),
+          links: LINKS,
+          live: () => live,
+          wants: (id) => {
+            const current = inputsRef.current;
+            const at = current?.records.findIndex((r) => r.id === id) ?? -1;
+            return current?.observations[at]?.probe.ok === false;
+          },
+          reprobe: (id) => {
+            const stored = RECORDS.get(id);
+            if (stored === undefined) {
+              return;
+            }
+            void observeOne({ id, state: "paired", computer: stored }).then((observation) => {
+              const records = inputsRef.current?.records;
+              if (live && records !== undefined) {
+                showLanded(records, id, observation);
+              }
+            });
+          },
+        });
+      };
+      void readSectionInputs((records) => {
+        showRecords(records);
+        watchUp(records);
+      }, showLanded).then(
         (inputs) => {
           if (!live) {
             return;
@@ -1384,6 +1466,7 @@ function ComputersRoute({
       sentOffscreen.current = wasBackgrounded(AppState.currentState);
       return () => {
         live = false;
+        stopWatching?.();
         if (timer !== undefined) {
           clearTimeout(timer);
         }
@@ -1772,7 +1855,12 @@ function SessionDrawerHost({
     let live = true;
     // A failed probe keeps the last rows: the title then says what it last
     // knew (or "Connecting…"); the list below reports its own failure (F2).
-    void loadRows().then(
+    // Each row is painted as ITS probe lands (docs/fix/mobile-offline-scope.md).
+    void loadRows((row) => {
+      if (live) {
+        setRows((known) => mergeRow(known, row));
+      }
+    }).then(
       (built) => {
         if (live) {
           setRows(built);
@@ -3567,7 +3655,7 @@ function AppShell({ theme }: { readonly theme: Theme }): JSX.Element {
   const pairedComputers = useMemo(
     () =>
       (computers ?? []).map((entry) =>
-        entry.state === "paired"
+        entry.state !== "broken"
           ? { id: entry.id, name: entry.computer.name }
           : { id: entry.id, name: entry.name },
       ),

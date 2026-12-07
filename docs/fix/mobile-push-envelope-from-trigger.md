@@ -35,7 +35,7 @@ Tests passed because they model local notifications, where `data` is the full
 `userInfo`.
 
 **Repro** (2026-11-29, on `main`'s sources, which equal this branch's head):
-`bun /Users/gmeghnag/tentacle/.tentacle/tmp/mobile-push-envelope-from-trigger/repro.ts`
+`bun <repo>/.tentacle/tmp/mobile-push-envelope-from-trigger/repro.ts`
 
 ```ts
 import { plugin } from "bun";
@@ -48,7 +48,7 @@ plugin({
     }));
   },
 });
-const root = "/Users/gmeghnag/tentacle/apps/mobile/src";
+const root = "<repo>/apps/mobile/src";
 const { toNotificationResponse, presentHere, setCurrentScreen } = await import(
   `${root}/notifications-expo.ts`
 );

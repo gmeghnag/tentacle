@@ -56,7 +56,8 @@ const payload = (project?: string): PairingPayload => ({
   v: 1,
   computer: "MacBook",
   key: new Uint8Array(32).fill(7),
-  addresses: ["ws://192.168.1.20:4000/s/AAAAAAAAAAAAAAAAAAAAAA/e2e"],
+  pqId: new Uint8Array(32).fill(9),
+  addresses: ["ws://203.0.113.20:4000/s/AAAAAAAAAAAAAAAAAAAAAA/e2e"],
   code: "c",
   ...(project === undefined ? {} : { project }),
 });

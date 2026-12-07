@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { noticePlainText } from "@tentacle/core";
 import type { LogWrite } from "@tentacle/daemon";
 import { type SaveTarget, SessionSaver } from "../src/session-saver.ts";
+import { plain } from "./support/notice-plain.ts";
 
 // docs/feat/clear-fork-history.md T17: `SessionSaver.keepFork`.
 
@@ -26,14 +28,14 @@ describe("SessionSaver.keepFork", () => {
       target(async () => {
         throw new Error("disk full");
       }),
-      (t) => notices.push(t),
+      (t) => notices.push(noticePlainText(t)),
     );
     const observed: string[] = [];
     saver.observe((s) => observed.push(s.id));
     saver.keepFork("src", update);
     const left = await saver.drain();
     expect(notices).toHaveLength(1);
-    expect(notices[0]).toContain("disk full");
+    expect(plain(notices[0])).toContain("disk full");
     expect(left.length).toBeGreaterThan(0);
     expect(observed).toEqual([]);
     expect(saver.clean?.() ?? false).toBe(false);
@@ -45,11 +47,11 @@ describe("SessionSaver.keepFork", () => {
       target(() => {
         throw new Error("sync boom");
       }),
-      (t) => notices.push(t),
+      (t) => notices.push(noticePlainText(t)),
     );
     saver.keepFork("src", update);
     await saver.drain();
-    expect(notices.join(" ")).toContain("sync boom");
+    expect(plain(notices.join(" "))).toContain("sync boom");
   });
 
   test("a resolving store shows nothing; a store without fork, or a removed source, is a no-op", async () => {
@@ -59,13 +61,16 @@ describe("SessionSaver.keepFork", () => {
       target(async (source) => {
         calls.push(source);
       }),
-      (t) => notices.push(t),
+      (t) => notices.push(noticePlainText(t)),
     );
     saver.keepFork("src", update);
     expect(await saver.drain()).toEqual([]);
     expect(calls).toEqual(["src"]);
     expect(notices).toEqual([]);
-    new SessionSaver(target(undefined), (t) => notices.push(t)).keepFork("src", update);
+    new SessionSaver(target(undefined), (t) => notices.push(noticePlainText(t))).keepFork(
+      "src",
+      update,
+    );
     saver.remove("gone");
     saver.keepFork("gone", update);
     expect(calls).toEqual(["src"]);

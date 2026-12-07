@@ -30,7 +30,7 @@ file, and keeps a model server already answering on 8080.
 | Config key (`config.jsonc`) | Env override | Default | Meaning |
 | --- | --- | --- | --- |
 | `$schema` | — | — | A JSON-schema pointer for editor completion; accepted and ignored. |
-| `apps.domain` | — | "tntcl.dev" | The apps host's domain. |
+| `apps.domain` | — | "apps.tntcl.dev" | The apps host's domain. |
 | `apps.enabled` | — | false | Offer the agent `app_publish` / `app_unpublish`. |
 | `autoTitle` | — | true | Ask a model to name each session after its first exchange. |
 | `autoWake` | `TENTACLE_AUTO_WAKE` | true | Start a continuation turn when a background job exits while idle. |
@@ -44,6 +44,7 @@ file, and keeps a model server already answering on 8080.
 | `contextPrune.pruneOutputChars` | — | 2000 | A shell output longer than this keeps only its head and tail once pruned. |
 | `contextReset.enabled` | `TENTACLE_CONTEXT_RESET` | true | The model's `context_reset` tool renews its own context, asked like any other tool. |
 | `contextReset.maxPerMessage` | `TENTACLE_CONTEXT_RESET_MAX` | -1 | Resets allowed per user message (-1 = unlimited). |
+| `desktop.liveVideo` | — | false | EXPERIMENTAL: live video of the leased window on a paired phone. |
 | `desktop.neverCapture` | — | the password-manager defaults (see details) | Apps the agent never lists or screenshots; ADDS to the password-manager defaults. |
 | `detach.keepAwake` | — | true | Hold a macOS sleep assertion while a turn of a detached run runs. |
 | `engine` | `TENTACLE_ENGINE` | "kubernetes" | Default engine of `run`/`attach`: kubernetes, docker or podman; `--engine` wins, unknown refused. |
@@ -69,6 +70,7 @@ file, and keeps a model server already answering on 8080.
 | `mcpServers.*.env.*` | — | — | One variable of the server's environment. |
 | `mcpServers.*.headers.*` | — | — | One header sent with the server's requests. |
 | `mcpServers.*.readOnlyTools` | — | — | Which of its tools count as reads: `hint` (default: those it marks `readOnlyHint`), `none`, or a list. |
+| `mcpServers.*.startupTimeoutMs` | — | — | Time budget in ms for each startup step of this server (default 10000). |
 | `mcpServers.*.type` | — | — | How the server is reached: `stdio` (spawned) or `http` (Streamable HTTP). |
 | `mcpServers.*.url` | — | — | The server's MCP endpoint (an http server). |
 | `model` | — | — | The run's model: an alias (`"sonnet"`) or the old settings object. |

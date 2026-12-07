@@ -107,7 +107,7 @@ None blocking. Two **owner actions** during Execution (not decisions): (1) flip 
 
 - Harness `.tentacle/tmp/live-lv0/lv0-e3.swift` built (`swiftc -O`, warnings only) to `bin/lv0-e3`.
 - Run `bin/lv0-e3 5` result: `SCStreamErrorDomain Code=-3801 "The user declined TCCs for application, window, display capture"`. The prototype binary has no Screen Recording grant (it is its own TCC subject, `Disclaim.swift:4,68`). No capture happened, so "an occluded window keeps its own pixels" is neither proven nor refuted.
-- Owner action needed: System Settings → Privacy & Security → Screen & System Audio Recording → switch ON `/Users/gmeghnag/tentacle/.tentacle/tmp/live-lv0/bin/lv0-e3` (later also `lv0-e9`). Then re-run E3; do not rebuild between runs (ad-hoc signature would lose the grant).
+- Owner action needed: System Settings → Privacy & Security → Screen & System Audio Recording → switch ON `<repo>/.tentacle/tmp/live-lv0/bin/lv0-e3` (later also `lv0-e9`). Then re-run E3; do not rebuild between runs (ad-hoc signature would lose the grant).
 - Not done, because the plan orders E9 after the E3 premise and the grant is also what E9's real-capture path needs: E3 scenarios, E9 (a)/(b)/(c), encoder levers, «LV0 results», NAT section, `~/Desktop/prova-foto-live.html`.
 - No product code changed; no changelog fragment (plan: none, nothing user-visible); `protocol.json` untouched (no schema change).
 
@@ -214,7 +214,7 @@ Attacks tried: a §7 invariant touched (none); whether the stop was legitimate (
 *— claude-sonnet-5-5, 2026-12-02*
 
 Re-ran `.tentacle/tmp/live-lv0/bin/lv0-e3 5`: still `SCStreamErrorDomain Code=-3801 "The user declined TCCs for application, window, display capture"`. The load-bearing check (occluded window keeps its pixels) cannot run without the Screen Recording grant for `bin/lv0-e3`; per the TCC stop rule I STOP. No code, no changelog fragment, no schema change, no mutations (docs only). Unchanged from "Fix round 1 (review round 4)": E3, arms (a)/(b)/(c), loss/glass-to-glass, «LV0 results», NAT section and `~/Desktop/prova-lv0.html` remain to do.
-Owner action: System Settings → Privacy & Security → Screen & System Audio Recording → ON for `/Users/gmeghnag/tentacle/.tentacle/tmp/live-lv0/bin/lv0-e3`, then re-run.
+Owner action: System Settings → Privacy & Security → Screen & System Audio Recording → ON for `<repo>/.tentacle/tmp/live-lv0/bin/lv0-e3`, then re-run.
 
 ### Orchestrator addendum — DAY SCOPE (2026-12-02, 09:35)
 
@@ -223,7 +223,7 @@ The owner granted Screen Recording to `.tentacle/tmp/live-lv0/bin/lv0-e3` at
 process**: `lv0-e3` has no disclaim, so launched from a shell it is attributed
 to the terminal and still gets `-3801`. ALWAYS run it as
 
-    .tentacle/tmp/live-lv0/bin/disclaim-run /Users/gmeghnag/tentacle/.tentacle/tmp/live-lv0/bin/lv0-e3 <args>
+    .tentacle/tmp/live-lv0/bin/disclaim-run <repo>/.tentacle/tmp/live-lv0/bin/lv0-e3 <args>
 
 (verified by the orchestrator at 09:30: `disclaim-run … lv0-e3 5` → 25–31
 frames/s, `complete` status). NEVER rebuild `lv0-e3` (an ad-hoc rebuild loses
@@ -250,7 +250,7 @@ numbers, in Execution.
 
 - `disclaim-run … lv0-e3 6` works with the grant: 29-32 complete frames/s, one `suspended` burst (5) in the first second. **But the E3 control is vacuous:** the `hash` stayed `743739d251563a8f` for all 6 s while `counter` went 32 to 189. The patch (luma rows h/8..h/8+160, x 10..400) misses the digits, so `lv0-e3` cannot tell "own pixels" from "stale pixels"; its scenarios would prove nothing (the §2 trap, caught by the control).
 - Fix written, NOT usable yet: `.tentacle/tmp/live-lv0/lv0-e3b.swift` built to `bin/lv0-e3b` (whole-plane luma hash, `distinct` hashes per second, in-process scenario modes `min` / `move` / `offscreen`, `freeze` control). `bin/lv0-cover` (new, needs no TCC) covers the display with an opaque window (`cover`) or enters native full-screen = its own Space (`fs`). `lv0-e3b 3` gives `-3801` (a new binary is a new TCC subject; `lv0-e3` was not rebuilt).
-- **Owner action:** System Settings, Privacy & Security, Screen & System Audio Recording: ON for `/Users/gmeghnag/tentacle/.tentacle/tmp/live-lv0/bin/lv0-e3b`. Then run each as `bin/disclaim-run $PWD/bin/lv0-e3b 15 <mode>`: baseline (no mode), `freeze` (control: `distinct` must be 1), `min`, `move`, `offscreen`; for occlusion/Space, start `bin/lv0-cover 12 cover &` (or `12 fs &`) a few seconds after e3b. Lock: owner presses ctrl-cmd-Q during a 30 s run.
+- **Owner action:** System Settings, Privacy & Security, Screen & System Audio Recording: ON for `<repo>/.tentacle/tmp/live-lv0/bin/lv0-e3b`. Then run each as `bin/disclaim-run $PWD/bin/lv0-e3b 15 <mode>`: baseline (no mode), `freeze` (control: `distinct` must be 1), `min`, `move`, `offscreen`; for occlusion/Space, start `bin/lv0-cover 12 cover &` (or `12 fs &`) a few seconds after e3b. Lock: owner presses ctrl-cmd-Q during a 30 s run.
 - Not done: E3 scenarios, E9 (a)/(b)/(c), loss recovery, «LV0 results», NAT section, `~/Desktop/prova-lv0.html`. E9 is not started: the plan orders it after the E3 premise, and (a)/(b) need downloads plus a Chrome receiver read by a person.
 - No product code, no schema change, no changelog fragment (plan: none), no mutations (docs only).
 
@@ -321,7 +321,7 @@ NOT run: lock scenario; E9 (a)/(b)/(c), encoder levers beyond the earlier synthe
 
 No product code, no schema change (`protocol.json` untouched), no repo test (plan: spike) and so no code mutation; the measurement control is the freeze run above. No changelog fragment: the Implementation and the eval's owner rule forbid announcing it. Gate: left to the orchestrator's script.
 
-Drift: `~/Desktop/prova-lv0.html` was not written (this session may only access the worktree and `.tentacle/tmp`). The checklist is at `/Users/gmeghnag/tentacle/.tentacle/tmp/live-lv0/prova-lv0.html`; copy it with `cp /Users/gmeghnag/tentacle/.tentacle/tmp/live-lv0/prova-lv0.html ~/Desktop/`.
+Drift: `~/Desktop/prova-lv0.html` was not written (this session may only access the worktree and `.tentacle/tmp`). The checklist is at `<repo>/.tentacle/tmp/live-lv0/prova-lv0.html`; copy it with `cp <repo>/.tentacle/tmp/live-lv0/prova-lv0.html ~/Desktop/`.
 
 ### Fix round 1 (day scope, run 2 review)
 

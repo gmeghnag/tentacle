@@ -6,10 +6,14 @@
  *  - a directory of an unknown version is never overwritten.
  */
 import { describe, expect, test } from "bun:test";
-import { encodeBase64Url } from "@tentacle/protocol";
+import { decodeBase64Url, encodeBase64Url } from "@tentacle/protocol";
 import { pushKeyId } from "@tentacle/transport/push";
 import { TEAM_ID } from "../src/push-access-group.ts";
-import { directoryStore, rewritePushDirectory } from "../src/push-directory-expo.ts";
+import {
+  directoryStore,
+  readAnswerMaterial,
+  rewritePushDirectory,
+} from "../src/push-directory-expo.ts";
 import { PUSH_DIRECTORY_ACCESS_GROUP } from "../src/push-directory-expo.ts";
 import {
   type DirectoryKey,
@@ -28,6 +32,7 @@ import {
   writeDirectory,
 } from "../src/push-directory.ts";
 import { PUSH_KEY_ITEM } from "../src/push-key.ts";
+import { ensurePushPsk, parsePushPsk, pushPskItem } from "../src/push-psk.ts";
 
 const NOW = 1_800_000_000_000;
 const keyBytes = (fill: number): Uint8Array => new Uint8Array(32).fill(fill);
@@ -336,5 +341,147 @@ describe("rewritePushDirectory (the adapter)", () => {
     expect(chain.items.get(PUSH_DIRECTORY_ITEM)).toBe(
       JSON.stringify({ v: 2, peers: [], keys: [] }),
     );
+  });
+
+  // docs/feat/push-psk.md Design 10: a secret goes when its computer goes.
+  describe("the push secrets", () => {
+    type Entry = { readonly id: string; readonly key: string } | "broken";
+    type Rewrite = Parameters<typeof rewritePushDirectory>[0];
+    const listOf = (entries: readonly Entry[]) =>
+      entries.map((entry, index) =>
+        entry === "broken"
+          ? { id: `broken${index}`, state: "broken" as const, name: "?" }
+          : {
+              id: entry.id,
+              state: "paired" as const,
+              computer: {
+                ...{ id: entry.id, name: entry.id, computerKey: entry.key },
+                ...{ addresses: [], deviceName: "phone", pairedAt: NOW },
+              },
+            },
+      );
+    const kidOf = (key: string) => pushKeyId(decodeBase64Url(key) ?? new Uint8Array(0));
+    const MAC = b64(70);
+    const PC = b64(71);
+    const MAC_ITEM = pushPskItem(kidOf(MAC));
+    const PC_ITEM = pushPskItem(kidOf(PC));
+
+    /** A phone paired with `entries`; `paired` may be changed by the test at any time. */
+    async function setup(entries: readonly Entry[]) {
+      const chain = keychain();
+      const state = { paired: entries };
+      const psk = { store: chain.store, random: () => new Uint8Array(32).fill(5) };
+      const ensure = (key: string) => ensurePushPsk(kidOf(key), { ...psk, keychainAccessible: 1 });
+      const rewrite = (over: Partial<Rewrite> = {}) =>
+        rewritePushDirectory({
+          store: { list: async () => listOf(state.paired) } as unknown as Rewrite["store"],
+          directory: directoryStore(chain.store, 1),
+          keys: chain.store,
+          keychainAccessible: 1,
+          random: () => new Uint8Array(32).fill(5),
+          now: NOW,
+          ...over,
+        });
+      await rewrite();
+      for (const entry of entries) {
+        if (entry !== "broken") {
+          await ensure(entry.key);
+        }
+      }
+      return { chain, state, rewrite, ensure };
+    }
+
+    test("Remove deletes that computer's secret, and only that one", async () => {
+      const p = await setup([
+        { id: "mac", key: MAC },
+        { id: "pc", key: PC },
+      ]);
+      p.state.paired = [{ id: "pc", key: PC }];
+      await p.rewrite();
+      expect(p.chain.items.has(MAC_ITEM)).toBe(false);
+      expect(p.chain.items.has(PC_ITEM)).toBe(true);
+    });
+
+    test("removing one of two projects of a computer keeps the secret", async () => {
+      const p = await setup([
+        { id: "mac.a", key: MAC },
+        { id: "mac.b", key: MAC },
+      ]);
+      p.state.paired = [{ id: "mac.b", key: MAC }];
+      await p.rewrite();
+      expect(p.chain.items.has(MAC_ITEM)).toBe(true);
+    });
+
+    test("a new computer key (devices reset) drops the old secret", async () => {
+      const p = await setup([{ id: "mac", key: MAC }]);
+      p.state.paired = [{ id: "mac", key: PC }];
+      await p.rewrite();
+      expect(p.chain.items.has(MAC_ITEM)).toBe(false);
+    });
+
+    test("a broken record deletes nothing (mutation: ignore it → red)", async () => {
+      const p = await setup([{ id: "mac", key: MAC }]);
+      p.state.paired = ["broken"];
+      expect(await p.rewrite()).toBe("written");
+      expect(p.chain.items.has(MAC_ITEM)).toBe(true);
+    });
+
+    test("a refused directory write deletes nothing", async () => {
+      const p = await setup([{ id: "mac", key: MAC }]);
+      // A newer build replaces the item between this build's read and its write.
+      const base = directoryStore(p.chain.store, 1);
+      let reads = 0;
+      const directory: DirectoryStore = {
+        ...base,
+        get: async (key) => {
+          reads += 1;
+          return reads === 1 ? base.get(key) : JSON.stringify({ v: 2, peers: [], keys: [] });
+        },
+      };
+      p.state.paired = [];
+      expect(await p.rewrite({ directory })).toBe("version");
+      expect(p.chain.items.has(MAC_ITEM)).toBe(true);
+    });
+
+    test("removed and paired again at once: the secret that was handed out still works", async () => {
+      const p = await setup([{ id: "mac", key: MAC }]);
+      p.state.paired = [];
+      // The pairing lands while the directory is being written, before the delete's turn.
+      const base = directoryStore(p.chain.store, 1);
+      const directory: DirectoryStore = {
+        ...base,
+        set: async (key, value) => {
+          await base.set(key, value);
+          p.state.paired = [{ id: "mac", key: MAC }];
+        },
+      };
+      const [, handedOut] = await Promise.all([p.rewrite({ directory }), p.ensure(MAC)]);
+      expect(parsePushPsk(p.chain.items.get(MAC_ITEM) ?? null)).toBe(handedOut);
+    });
+
+    test("the answer path reads each peer's own secret; a missing or failing one is just absent", async () => {
+      const p = await setup([
+        { id: "mac", key: MAC },
+        { id: "pc", key: PC },
+      ]);
+      const psk = parsePushPsk(p.chain.items.get(MAC_ITEM) ?? null);
+      p.chain.items.delete(PC_ITEM);
+      const base = directoryStore(p.chain.store, 1);
+      expect((await readAnswerMaterial(base)).peers).toEqual([
+        { id: "mac", computerKey: MAC, ...(psk === undefined ? {} : { psk }) },
+        { id: "pc", computerKey: PC },
+      ]);
+      expect(psk).toBeDefined();
+      const locked: DirectoryStore = {
+        ...base,
+        get: async (key) => {
+          if (key === MAC_ITEM) {
+            throw new Error("locked");
+          }
+          return base.get(key);
+        },
+      };
+      expect((await readAnswerMaterial(locked)).peers[0]).toEqual({ id: "mac", computerKey: MAC });
+    });
   });
 });

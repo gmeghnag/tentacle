@@ -3,7 +3,12 @@
  * sends, atomically or by the fallback, and what a refusal or a finished old
  * turn leads to. The App only executes them.
  */
-import { compactionSeparatorText as coreCompactionText } from "@tentacle/core";
+import {
+  type Notice,
+  compactionSeparatorText as coreCompactionText,
+  info,
+  warning,
+} from "@tentacle/core";
 import { type QueuedRows, afterRefusal, requeue, takeAll } from "./queued.ts";
 
 /** The error codes it acts on: a copy of `@tentacle/protocol`'s (the TUI does not depend on it). */
@@ -60,8 +65,8 @@ export function planSendNow(input: {
 }
 
 /** The notice when the chord cannot cancel a compaction (`wait`). */
-export function compactionWaitNotice(): string {
-  return "_this daemon can't cancel a compaction to send now — your queued messages go out when it ends_";
+export function compactionWaitNotice(): Notice {
+  return info("A compaction is running", "your queued messages go out when it ends");
 }
 
 /**
@@ -140,7 +145,7 @@ export function onCompactionSettled(input: {
   readonly turnRunning: boolean;
 }): {
   /** The harness line to append; `null` on success (the slot and the separator say it). */
-  readonly notice: string | null;
+  readonly notice: Notice | null;
   /**
    * `warn` when the compaction FAILED (docs/feat/harness-notices.md S2.2): a
    * `▲` is the one shape the person must see; a cancel is info.
@@ -165,16 +170,18 @@ export function onCompactionSettled(input: {
   // A cancel is the person's own doing (their send-now): info, never `▲`.
   const state = input.sendNowOwns && errorCode(result.error) === SendNowErrorCode.Cancelled;
   const notice = state
-    ? "_Compaction cancelled — sending now._"
-    : `_Compact failed: ${String(result.error)}_`;
-  const level = state ? undefined : ("warn" as const);
+    ? info("Compaction cancelled · sending now")
+    : warning(
+        "Couldn't compact",
+        result.error instanceof Error ? result.error.message : String(result.error),
+      );
   const { text } = takeAll(input.rows);
   if (input.sendNowOwns || text === "") {
-    return { notice, ...(level ? { level } : {}), send: null, restore: null };
+    return { notice, send: null, restore: null };
   }
   return input.turnRunning
-    ? { notice, ...(level ? { level } : {}), send: null, restore: text }
-    : { notice, ...(level ? { level } : {}), send: text, restore: null };
+    ? { notice, send: null, restore: text }
+    : { notice, send: text, restore: null };
 }
 
 /**
@@ -196,8 +203,10 @@ export function planTurnStart(input: {
 }
 
 /** The notice of a turn refused during this TUI's compaction (`planTurnStart`). */
-export const COMPACTING_NO_TURN =
-  "_A compaction is running — wait for it to end (Enter queues a message meanwhile)._";
+export const COMPACTING_NO_TURN = info(
+  "A compaction is running",
+  "wait for it to end · Enter queues a message meanwhile",
+);
 
 /**
  * An older daemon refused a compaction's send-now (`MethodNotFound`): it
@@ -219,8 +228,7 @@ export function afterCompactionUnsupported(
 export const SEND_NOW_HINT = "ctrl+x ctrl+s to send now";
 
 /** The notice when the daemon had nothing left to send (`NoTurnRunning`). */
-export const NOTHING_TO_SEND =
-  "_send-now: nothing to send — the daemon already has your queued messages_";
+export const NOTHING_TO_SEND = info("Nothing to send · the queued messages already went");
 
 /**
  * `error.data.held` of a refused send-now (the protocol's `SendNowRefusal`):
@@ -254,7 +262,7 @@ export type RefusalStep =
       readonly rows: QueuedRows;
       /** The texts for the input field ("" when the daemon holds them all). */
       readonly text: string;
-      readonly notice: string;
+      readonly notice: Notice;
     };
 
 export function planRefusal(error: unknown, rows: QueuedRows, oldRunning: boolean): RefusalStep {
@@ -269,8 +277,11 @@ export function planRefusal(error: unknown, rows: QueuedRows, oldRunning: boolea
   const back = afterRefusal(rows, heldIds(error), oldRunning);
   const notice =
     back.text === ""
-      ? `_send-now failed: ${reasonOf(error)} — the daemon holds your queued messages_`
-      : `_send-now failed: ${reasonOf(error)} — your queued messages are back in the input_`;
+      ? warning("Couldn't send now", `${reasonOf(error)} · your queued messages are still held`)
+      : warning(
+          "Couldn't send now",
+          `${reasonOf(error)} · your queued messages are back in the input`,
+        );
   return { kind: "restore", rows: back.rows, text: back.text, notice };
 }
 
@@ -289,7 +300,7 @@ export function onSuccessorError(
   | {
       readonly kind: "restore";
       readonly text: string;
-      readonly notice: string;
+      readonly notice: Notice;
       readonly ids: readonly string[];
     } {
   if (errorCode(error) !== SendNowErrorCode.Cancelled) {
@@ -299,7 +310,7 @@ export function onSuccessorError(
     kind: "restore",
     text: takeAll(rows).text,
     ids: rows.map((r) => r.id),
-    notice: "_send-now cancelled before it started — your queued messages are back in the input_",
+    notice: info("Send now cancelled", "your queued messages are back in the input"),
   };
 }
 
@@ -326,6 +337,6 @@ export const withRestored = (draft: string, text: string): string =>
   draft === "" ? text : `${draft}\n\n${text}`;
 
 /** The one-time notice of the fallback; `who` cannot send-now atomically. */
-export function fallbackNotice(): string {
-  return "_this daemon can't send-now atomically — stopping the turn, then sending_";
+export function fallbackNotice(): Notice {
+  return info("An older tentacle can't send now atomically", "stopping the turn, then sending");
 }

@@ -318,16 +318,14 @@ const upper = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
  */
 export function returnedNotice(n: number, cause: ReturnCause, stoppedHere: boolean): string {
   const rows =
-    n === 1
-      ? "your queued message is back in the input"
-      : `your ${n} queued messages are back in the input`;
+    n === 1 ? "queued message is back in the input" : `${n} queued messages are back in the input`;
   switch (cause) {
     case "cancelled":
-      return stoppedHere ? `_${upper(rows)}_` : `_Turn stopped from another device: ${rows}_`;
+      return stoppedHere ? upper(rows) : `Turn stopped on another device · ${rows}`;
     case "failed":
-      return `_The turn ended early: ${rows}_`;
+      return upper(rows);
     case "ended":
-      return `_The session ended: ${rows}_`;
+      return `Session ended · ${rows}`;
   }
 }
 

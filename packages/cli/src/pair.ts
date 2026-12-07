@@ -35,6 +35,7 @@ import {
   addDevice,
   bunRelayDialer,
   closePairing,
+  computerPq,
   loadOrCreateIdentity,
   openPairing,
   projectLabel,
@@ -219,6 +220,8 @@ export interface PairTimer {
 export interface PairWrites {
   readonly add: (device: {
     readonly publicKey: Uint8Array;
+    /** The device's ML-DSA-65 fingerprint, from the claim (the channel's, never params). */
+    readonly pqId: Uint8Array;
     readonly name: string;
     /** The project the key opens (the window's): one entry = one key = one serve. */
     readonly project: DeviceProjectRef;
@@ -513,6 +516,10 @@ export async function pairCommand(options: PairOptions): Promise<number> {
       `[pair] this computer is already named '${untrustedText(identity.identity.name)}'; --name applies when the identity is created (\`tentacle devices reset\` makes a new one)\n`,
     );
   }
+  // The QR pins the computer's ML-DSA-65 fingerprint (O4), derived from the
+  // seed `loadOrCreateIdentity` just read (or created): the same derivation the
+  // responder signs with, so the two can never disagree.
+  const computerPqId = (await computerPq(identity.identity.pqSeed)).pqId;
 
   // The target project FIRST (Owner Q6): with a live serve in that folder, the
   // phone pairs with IT — today's path, unchanged. With none, the OFFLINE path
@@ -610,6 +617,8 @@ export async function pairCommand(options: PairOptions): Promise<number> {
     const payload = formatPairingPayload({
       v: 1,
       key: identity.identity.publicKey,
+      // `q=`: the fingerprint of the ML-DSA-65 key the computer signs with (O4).
+      pqId: computerPqId,
       computer: identity.identity.name,
       code,
       addresses,
@@ -782,7 +791,12 @@ async function waitForClaim(
 /** The human's `[y/N]`, then registry FIRST and decision second (F3). */
 async function answerClaim(
   sid: string,
-  claim: { readonly publicKey: Uint8Array; readonly name: string; readonly sas: string },
+  claim: {
+    readonly publicKey: Uint8Array;
+    readonly pqId: Uint8Array;
+    readonly name: string;
+    readonly sas: string;
+  },
   expiresAt: number,
   io: {
     readonly configDir: string;
@@ -849,11 +863,22 @@ async function answerClaim(
     refuse(writes, false);
     return 1;
   }
-  const added = writes.add({ publicKey: claim.publicKey, name: claim.name, project: io.project });
+  const added = writes.add({
+    publicKey: claim.publicKey,
+    pqId: claim.pqId,
+    name: claim.name,
+    project: io.project,
+  });
   if (!added.ok) {
     io.err(`[error] cannot write the device registry: ${added.path}: ${added.reason}\n`);
     refuse(writes, false);
     return 1;
+  }
+  for (const gone of added.dropped) {
+    // O6: the same device's pre-v4 entry (already denied) is replaced, said once.
+    io.out(
+      `[pair] removed the old entry '${untrustedText(gone.name)}' (${gone.id}), which needed pairing again.\n`,
+    );
   }
   const decided = writes.decide(true);
   if (!decided.ok) {

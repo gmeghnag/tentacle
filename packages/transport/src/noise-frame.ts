@@ -1,6 +1,6 @@
 /**
  * The secure channel's framing, pure (docs/feat/e2e-channel.md, Framing;
- * docs/feat/noise-binary-carrier.md). E2E v2: a wire frame is ONE binary
+ * docs/feat/noise-binary-carrier.md). E2E v3: a wire frame is ONE binary
  * WebSocket message — handshake flights 1 and 2 are `[version] ‖ noise
  * message`, the confirm and every transport message the raw Noise message, a
  * version refusal exactly `[version]`. A message's plaintext is one type byte

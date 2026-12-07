@@ -23,6 +23,7 @@ interface Rig {
     token: string;
     env: string;
     key: string;
+    psk: string;
   }[];
   readonly prompts: () => number;
   readonly steps: ReturnType<typeof createPushSteps>;
@@ -44,6 +45,7 @@ function rig(over: { paired?: string | undefined; timeoutMs?: number } = {}): Ri
   const steps = createPushSteps({
     pairedDeviceId: () => ("paired" in over ? over.paired : "device-1"),
     pushKey: () => "k".repeat(43),
+    pushPsk: () => "A".repeat(43),
     register: (input) => {
       registrations.push(input);
     },
@@ -101,7 +103,10 @@ describe("the payload placed on iOS is the daemon's, never a literal", () => {
     r.pushNow(sealed());
     await started;
     expect(r.registrations).toEqual([
-      { deviceId: "device-1", token: HARNESS_APNS_TOKEN, env: "sandbox", key: "k".repeat(43) },
+      {
+        ...{ deviceId: "device-1", token: HARNESS_APNS_TOKEN, env: "sandbox" },
+        ...{ key: "k".repeat(43), psk: "A".repeat(43) },
+      },
     ]);
     expect(r.prompts()).toBe(1);
   });

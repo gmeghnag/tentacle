@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { Agent } from "@tentacle/agent";
+import { Agent, Session } from "@tentacle/agent";
 import type { ChatRequest, ExecutionEnvironment, ModelProvider, StreamEvent } from "@tentacle/core";
 import { ToolRegistry } from "@tentacle/tools";
 import { runRepl } from "../src/repl.ts";
@@ -39,8 +39,8 @@ async function* lines(items: readonly string[]): AsyncGenerator<string> {
   }
 }
 
-function agentWith(model: ModelProvider): Agent {
-  return new Agent({ model, tools: new ToolRegistry(), env: noopEnv });
+function agentWith(model: ModelProvider): Session {
+  return new Session(new Agent({ model, tools: new ToolRegistry(), env: noopEnv }));
 }
 
 describe("runRepl", () => {

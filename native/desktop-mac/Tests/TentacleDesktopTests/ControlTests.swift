@@ -214,7 +214,7 @@ final class ControlTests: XCTestCase {
     // live read → a tap the OS revoked still reports `inputTap: true`, the arm
     // succeeds, and "any input of yours stops it" is dead while the model types
     // → red.
-    func testArmReadsTheControlsLiveNotTheStartupSnapshot() {
+    func testArmReadsTheControlsLiveNotTheStartupSnapshot() async {
         var tapEnabled = true
         let control = DesktopControl(
             latch: ActionLatch(clock: { 0 }),
@@ -222,12 +222,14 @@ final class ControlTests: XCTestCase {
             tapIsLive: { _ in tapEnabled }
         )
         control.note(ControlFacts(hotkey: true, inputTap: true))
-        XCTAssertEqual(armOutcome(token("a"), control: control), .armed(updated: false))
+        let first = await armOutcome(token("a"), control: control)
+        XCTAssertEqual(first, .armed(updated: false))
 
         // The OS takes the session tap away after start-up.
         tapEnabled = false
+        let second = await armOutcome(token("b"), control: control)
         XCTAssertEqual(
-            armOutcome(token("b"), control: control),
+            second,
             .refused(code: "not_armed", message: "kill switch unavailable (event tap)")
         )
         // And the snapshot now reports it: the read landed in `facts`.

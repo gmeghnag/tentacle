@@ -27,6 +27,21 @@ export interface UsageRow {
   readonly messages?: number;
   /** The entry's own timestamp (display only). */
   readonly ts: number;
+  /**
+   * Model time: this entry's `ts` minus the nearest earlier anchor entry's (a
+   * turn start, a message, a base/replace/truncate or the previous `usage`).
+   * Includes the small harness work before the request, and retries. Never
+   * below 0; ABSENT when no anchor precedes it.
+   */
+  readonly modelMs?: number;
+}
+
+/** One tool message of the log: which tool, and its own measured run time. */
+export interface ToolRow {
+  readonly callId: string;
+  readonly name: string;
+  /** Absent: the message carried no measured time (never 0). */
+  readonly durationMs?: number;
 }
 
 export interface UsageTotals {
@@ -39,18 +54,44 @@ export interface UsageTotals {
   readonly cachedRows: number;
 }
 
+export interface ReportTotals extends UsageTotals {
+  /** Sum of the rows' model time, over the rows that have one. */
+  readonly modelMs: number;
+  /** Sum of the tool messages' measured run time. */
+  readonly toolMs: number;
+}
+
 export interface UsageReport {
   readonly rows: readonly UsageRow[];
-  readonly totals: UsageTotals;
+  readonly tools: readonly ToolRow[];
+  readonly totals: ReportTotals;
 }
+
+/** Entry kinds that end the wait for the model: the clock for the next `usage` starts there. */
+const ANCHORS: ReadonlySet<string> = new Set([
+  "turn_start",
+  "base",
+  "message",
+  "media_message",
+  "replace",
+  "media_replace",
+  "truncate",
+  "usage",
+]);
 
 /** The `usage` entries of a log, in log order, as rows (everything else is ignored). */
 export function usageRows(entries: readonly KnownLogEntry[]): UsageRow[] {
   const rows: UsageRow[] = [];
+  let anchor: number | undefined;
   for (const entry of entries) {
     if (entry.type !== "usage") {
+      if (ANCHORS.has(entry.type)) {
+        anchor = entry.ts;
+      }
       continue;
     }
+    const modelMs = anchor === undefined ? undefined : Math.max(0, entry.ts - anchor);
+    anchor = entry.ts;
     rows.push({
       ...(entry.round !== undefined ? { round: entry.round } : {}),
       ...(entry.final === true ? { final: true } : {}),
@@ -63,9 +104,34 @@ export function usageRows(entries: readonly KnownLogEntry[]): UsageRow[] {
         : {}),
       ...(entry.messages !== undefined ? { messages: entry.messages } : {}),
       ts: entry.ts,
+      ...(modelMs !== undefined ? { modelMs } : {}),
     });
   }
   return rows;
+}
+
+/** One row per tool message; the name comes from the assistant message that asked for it. */
+export function toolRows(entries: readonly KnownLogEntry[]): ToolRow[] {
+  const names = new Map<string, string>();
+  const tools: ToolRow[] = [];
+  for (const entry of entries) {
+    if (entry.type !== "message" && entry.type !== "media_message") {
+      continue;
+    }
+    const m = entry.message;
+    if (m.role === "assistant") {
+      for (const call of m.toolCalls ?? []) {
+        names.set(call.id, call.name);
+      }
+    } else if (m.role === "tool" && m.toolCallId !== undefined) {
+      tools.push({
+        callId: m.toolCallId,
+        name: names.get(m.toolCallId) ?? "?",
+        ...(m.durationMs !== undefined ? { durationMs: m.durationMs } : {}),
+      });
+    }
+  }
+  return tools;
 }
 
 /** The totals over `rows`: what exists is summed, what is absent is counted, never invented. */
@@ -88,7 +154,10 @@ export function usageTotals(rows: readonly UsageRow[]): UsageTotals {
 /** The report of a log's entries. */
 export function usageReport(entries: readonly KnownLogEntry[]): UsageReport {
   const rows = usageRows(entries);
-  return { rows, totals: usageTotals(rows) };
+  const tools = toolRows(entries);
+  const modelMs = rows.reduce((n, r) => n + (r.modelMs ?? 0), 0);
+  const toolMs = tools.reduce((n, t) => n + (t.durationMs ?? 0), 0);
+  return { rows, tools, totals: { ...usageTotals(rows), modelMs, toolMs } };
 }
 
 /** A row's round label: `r0`, `r1`, … or `final` for the forced report. */
@@ -102,6 +171,28 @@ function roundLabel(row: UsageRow): string {
 /** Right-align `text` in `width` (the table's columns are numbers). */
 function right(text: string, width: number): string {
   return text.length >= width ? text : `${" ".repeat(width - text.length)}${text}`;
+}
+
+/** Milliseconds as seconds, one decimal. */
+function seconds(ms: number): string {
+  return (ms / 1000).toFixed(1);
+}
+
+/** `tools: shell ×3 12.4s, fs_read ×1 0.0s` — one line, names sanitized; none → no line. */
+function toolSummary(tools: readonly ToolRow[]): string[] {
+  if (tools.length === 0) {
+    return [];
+  }
+  const byName = new Map<string, { calls: number; ms: number }>();
+  for (const t of tools) {
+    const name = untrustedText(t.name);
+    const cur = byName.get(name) ?? { calls: 0, ms: 0 };
+    cur.calls += 1;
+    cur.ms += t.durationMs ?? 0;
+    byName.set(name, cur);
+  }
+  const parts = [...byName].map(([n, v]) => `${n} ×${v.calls} ${seconds(v.ms)}s`);
+  return [`tools: ${parts.join(", ")}`];
 }
 
 /**
@@ -121,6 +212,7 @@ export function formatUsage(report: UsageReport): string {
     prompt: String(row.promptTokens),
     completion: String(row.completionTokens),
     cached: row.cachedPromptTokens === undefined ? "—" : String(row.cachedPromptTokens),
+    modelS: row.modelMs === undefined ? "—" : seconds(row.modelMs),
   }));
   const header = {
     round: "round",
@@ -129,6 +221,7 @@ export function formatUsage(report: UsageReport): string {
     prompt: "input",
     completion: "output",
     cached: "cached",
+    modelS: "model s",
   };
   const widths = {
     round: Math.max(header.round.length, ...cells.map((c) => c.round.length)),
@@ -137,6 +230,7 @@ export function formatUsage(report: UsageReport): string {
     prompt: Math.max(header.prompt.length, ...cells.map((c) => c.prompt.length)),
     completion: Math.max(header.completion.length, ...cells.map((c) => c.completion.length)),
     cached: Math.max(header.cached.length, ...cells.map((c) => c.cached.length)),
+    modelS: Math.max(header.modelS.length, ...cells.map((c) => c.modelS.length)),
   };
   const line = (c: typeof header): string =>
     [
@@ -146,6 +240,7 @@ export function formatUsage(report: UsageReport): string {
       right(c.prompt, widths.prompt),
       right(c.completion, widths.completion),
       right(c.cached, widths.cached),
+      right(c.modelS, widths.modelS),
     ].join("  ");
   const total = {
     round: "total",
@@ -156,11 +251,13 @@ export function formatUsage(report: UsageReport): string {
     prompt: String(totals.promptTokens),
     completion: String(totals.completionTokens),
     cached: totals.cachedRows === 0 ? "—" : String(totals.cachedPromptTokens),
+    modelS: rows.some((r) => r.modelMs !== undefined) ? seconds(totals.modelMs) : "—",
   };
   const out = [
     line(header),
     ...cells.map(line),
     line(total),
+    ...toolSummary(report.tools),
     totals.cachedRows === 0
       ? `[usage] ${totals.rounds} round(s), ${totals.promptTokens} in / ${totals.completionTokens} out (the provider reported no cache split)\n`
       : `[usage] ${totals.rounds} round(s), ${totals.promptTokens} in / ${totals.completionTokens} out, ${totals.cachedPromptTokens} of the input served from cache (over ${totals.cachedRows} round(s))\n`,

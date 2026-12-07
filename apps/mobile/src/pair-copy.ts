@@ -27,6 +27,14 @@ export const PAIR_COPY = {
     `Already paired with “${name}” — pairing again replaces this phone’s key for it.`,
 } as const;
 
+/**
+ * The "Re-pair" banner of a record paired before post-quantum sign-in
+ * (docs/feat/pq-identity.md O8): never dialled, its action opens the scanner.
+ */
+export const REPAIR_STATUS =
+  "Pair this computer again — tentacle now signs in post-quantum. Run `tentacle pair` on it and scan the code";
+export const REPAIR_WORD = "Pair again";
+
 export function pairSheetHeading(view: PairingView): PairSheetHeading {
   switch (view.stage) {
     case "review":

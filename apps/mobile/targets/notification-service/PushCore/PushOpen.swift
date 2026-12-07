@@ -1,14 +1,17 @@
-// PushOpen.swift — HPKE Auth mode with CryptoKit, exactly task 16's suite
-// (docs/feat/mobile-notifications.md Design 2 step 3): the pure logic, no UIKit,
-// so the SwiftPM test package runs it on macOS against the SAME vectors the
-// TypeScript implementation is pinned by (`push-v1.json`, decision 20).
+// PushOpen.swift — HPKE AuthPSK mode with CryptoKit, exactly task 16's suite
+// (docs/feat/mobile-notifications.md Design 2 step 3, docs/feat/push-psk.md): the
+// pure logic, no UIKit, so the SwiftPM test package runs it on macOS against the
+// SAME vectors the TypeScript implementation is pinned by (`push-v2.json`,
+// decision 20).
 //
-// The property: only the paired computer can have produced a push. Auth mode
-// mixes the sender's STATIC key into the KEM, so a relay (or Apple) cannot forge
-// one, and the recipient checks it against the key pinned at pairing. No
-// hand-written crypto: CryptoKit's `HPKE.Recipient(…authenticatedBy:)` is the
-// same profile (RFC 9180, DHKEM(X25519, HKDF-SHA256) / HKDF-SHA256 /
-// ChaCha20-Poly1305).
+// Two properties. Only the paired computer can have produced a push: the sender's
+// STATIC key is mixed into the KEM, so a relay (or Apple) cannot forge one, and
+// the recipient checks it against the key pinned at pairing. And a recorded push
+// stays private even if X25519 is broken one day: a 32-byte secret this phone
+// shares with that computer (the PSK) is mixed in too. There is no mode without
+// it. No hand-written crypto: CryptoKit's `HPKE.Recipient(…authenticatedBy:
+// presharedKey:presharedKeyIdentifier:)` is the same profile (RFC 9180,
+// DHKEM(X25519, HKDF-SHA256) / HKDF-SHA256 / ChaCha20-Poly1305).
 //
 // The padded plaintext's framing (protocol/push-seal.ts): a `u16` big-endian
 // length prefix, then the JSON, then zeros up to the bucket. `unpad` refuses
@@ -20,7 +23,10 @@ import CryptoKit
 import Foundation
 
 /// The HPKE `info` for this protocol version (protocol/push-seal.ts `PUSH_INFO`).
-public let pushInfo = "tentacle-push/1"
+public let pushInfo = "tentacle-push/2"
+
+/// The shared secret's exact length (protocol/push-seal.ts `PUSH_PSK_BYTES`).
+public let pushPskBytes = 32
 
 public enum PushOpenError: Error, Equatable {
     /// The envelope's key id does not match the computer key we tried.
@@ -78,12 +84,14 @@ public func unpad(_ padded: Data) -> Data? {
 public func openPush(
     envelope: PushEnvelope,
     recipientPrivateKey: Data,
+    psk: Data,
     senderPublicKey: Data
 ) throws -> Data {
     guard envelope.keyId == pushKeyId(computerPublicKey: senderPublicKey) else {
         throw PushOpenError.wrongKeyId
     }
-    guard recipientPrivateKey.count == 32, senderPublicKey.count == 32 else {
+    guard recipientPrivateKey.count == 32, senderPublicKey.count == 32, psk.count == pushPskBytes
+    else {
         throw PushOpenError.cannotOpen
     }
     let recipientKey: Curve25519.KeyAgreement.PrivateKey
@@ -108,9 +116,11 @@ public func openPush(
             // CryptoKit's labels are the opposite way round from the RFC's prose:
             // `encapsulatedKey` is the sender's ephemeral key BYTES, and
             // `authenticatedBy` is the sender's STATIC public key as a key object
-            // (Auth mode, RFC 9180 §5.1.1).
+            // (RFC 9180 §5.1.4). The secret's id is the envelope's key id.
             encapsulatedKey: ephemeralKey.rawRepresentation,
-            authenticatedBy: senderKey
+            authenticatedBy: senderKey,
+            presharedKey: SymmetricKey(data: psk),
+            presharedKeyIdentifier: aad
         )
         let plaintext = try recipient.open(envelope.ciphertext, authenticating: aad)
         guard let unpadded = unpad(plaintext) else {

@@ -1,3 +1,4 @@
+import { describe, expect, test } from "bun:test";
 /**
  * docs/feat/session-hop.md D5 — `createHopFeed`: the bridge's ONE decision (what
  * a hop does with the place it leaves), and the shape of its `done`.
@@ -8,7 +9,7 @@
  * deleted the container the hop had created — against D5's "keep is the default".
  * Every row here drives the REAL `createHopFeed` over a fake facade.
  */
-import { describe, expect, test } from "bun:test";
+import { noticePlainText } from "@tentacle/core";
 import type { HopSpec } from "@tentacle/tui";
 import { createHopFeed } from "../src/hop-feed.ts";
 import type { HopPlace } from "../src/hop-plan.ts";
@@ -44,7 +45,7 @@ function rig(
       hop: async () => opts.outcome ?? { kind: "failed", notice: "not moved: nope" },
     } as never,
     place: () => place,
-    notify: (text) => notices.push(text),
+    notify: (text) => notices.push(noticePlainText(text)),
     leave: async (before, keep) => {
       left.push({ place: before, keep });
       return opts.leave === undefined ? null : opts.leave();

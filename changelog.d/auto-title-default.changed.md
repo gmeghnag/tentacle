@@ -1,1 +1,0 @@
-- **Sessions get a short model-written title by default.** Turn it off with `"autoTitle": false` under `"model"`.

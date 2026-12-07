@@ -243,7 +243,7 @@ error: Cannot find module '@tentacle/client' from '…/apps/mobile/test/rn-webso
 
 **`apps/mobile`'s dependencies are absent in this worktree** (`apps/mobile/node_modules` does not
 exist here; the same test passes `3 pass / 0 fail` in the main checkout at
-`/Users/gmeghnag/tentacle`, where they are installed). It is an environment gap, not a regression:
+`<repo>`, where they are installed). It is an environment gap, not a regression:
 this change touches no file under `apps/` and no file under `packages/client`, and the error is a
 module-resolution failure, not an assertion. For the same reason `bun run typecheck`'s second half
 (`tsc -p apps/mobile`) cannot run here; the root project's `bunx tsc --noEmit` is what was verified.

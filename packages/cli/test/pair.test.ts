@@ -49,7 +49,9 @@ import {
   writeDaemonRecord,
   writePairingDecision,
 } from "@tentacle/daemon";
+import { encodeBase64Url } from "@tentacle/protocol";
 import { pairingSas } from "@tentacle/transport/noise";
+import { PQ_CLAIM, computerPqIdOf } from "../../daemon/test/support/pq.ts";
 import type { InterfaceEntry } from "../src/pair-addresses.ts";
 import {
   PAIR_POLL_MS,
@@ -67,7 +69,7 @@ const PROJECT_DIR = "/elsewhere";
 const PROJECT_KEY = projectKey(PROJECT_DIR);
 
 const LAN: readonly InterfaceEntry[] = [
-  { address: "192.168.1.8", family: "IPv4", internal: false },
+  { address: "203.0.113.8", family: "IPv4", internal: false },
 ];
 
 const dirs: string[] = [];
@@ -297,7 +299,7 @@ describe("one project per QR (docs/feat/mobile-projects.md §5 — the repro's (
     });
     const run = await runPair({ configDir, ttlMs: 0 });
     expect(run.addresses).toEqual([
-      "ws://192.168.1.8:4000/s/AAAAAAAAAAAAAAAAAAAAAA/e2e",
+      "ws://203.0.113.8:4000/s/AAAAAAAAAAAAAAAAAAAAAA/e2e",
       "wss://relay.example/d/AAAAAAAAAAAAAAAAAAAAAA/e2e",
     ]);
     expect(run.payload).toContain("&p=elsewhere");
@@ -329,8 +331,10 @@ describe("the payload", () => {
     const configDir = newDir();
     recordServing(configDir);
     const run = await runPair({ configDir, ttlMs: 0 });
-    expect(run.addresses).toEqual(["ws://192.168.1.8:4000/e2e"]);
-    expect(run.payload).toStartWith("tentacle://pair?v=2&k=");
+    expect(run.addresses).toEqual(["ws://203.0.113.8:4000/e2e"]);
+    expect(run.payload).toStartWith("tentacle://pair?v=3&k=");
+    // `q=` pins the fingerprint of the ML-DSA key this computer signs with.
+    expect(run.payload).toContain(`&q=${encodeBase64Url(await computerPqIdOf(configDir))}&`);
     // No --name: the identity is created with this machine's hostname.
     expect(run.payload).toContain(`n=${encodeURIComponent(hostname())}`);
     expect(payloadCode(run.payload)).toMatch(/^[0-9A-Z]{10}$/);
@@ -356,7 +360,7 @@ describe("the payload", () => {
       ttlMs: 0,
       extraAddresses: ["ws://relay.test:8443/e2e"],
     });
-    expect(run.addresses).toEqual(["ws://192.168.1.8:4000/e2e", "ws://relay.test:8443/e2e"]);
+    expect(run.addresses).toEqual(["ws://203.0.113.8:4000/e2e", "ws://relay.test:8443/e2e"]);
   });
 
   test("an --address a phone cannot dial is refused before a window opens", async () => {
@@ -379,7 +383,14 @@ describe("the human's answer", () => {
     recordServing(configDir);
     const deviceKey = key32(21);
     const identity = loadOrCreateIdentity(configDir, { name: "gabriel-laptop" });
-    const expected = identity.ok ? pairingSas(identity.identity.publicKey, deviceKey) : "?";
+    const expected = identity.ok
+      ? pairingSas(
+          identity.identity.publicKey,
+          PQ_CLAIM.computerPqId,
+          deviceKey,
+          PQ_CLAIM.devicePqId,
+        )
+      : "?";
     const prompts: string[] = [];
     const out: string[] = [];
     const code = await pairCommand({
@@ -398,6 +409,7 @@ describe("the human's answer", () => {
         const sid = findPairing(configDir, { project: PROJECT_KEY, code: pairingCode })?.sid;
         if (sid === undefined) return;
         claimPairing(configDir, {
+          ...PQ_CLAIM,
           project: PROJECT_KEY,
           sid,
           deviceKey,
@@ -426,6 +438,7 @@ describe("the human's answer", () => {
         })?.sid;
         if (sid === undefined) throw new Error("no window to claim");
         const claimed = claimPairing(configDir, {
+          ...PQ_CLAIM,
           project: PROJECT_KEY,
           sid,
           deviceKey,
@@ -463,6 +476,7 @@ describe("the human's answer", () => {
         })?.sid;
         if (sid === undefined) throw new Error("no window to claim");
         claimPairing(configDir, {
+          ...PQ_CLAIM,
           project: PROJECT_KEY,
           sid,
           deviceKey: key32(9),
@@ -488,7 +502,13 @@ describe("the human's answer", () => {
           code: payloadCode(payload),
         })?.sid;
         if (sid === undefined) throw new Error("no window to claim");
-        claimPairing(configDir, { project: PROJECT_KEY, sid, deviceKey: key32(3), name: "phone" });
+        claimPairing(configDir, {
+          ...PQ_CLAIM,
+          project: PROJECT_KEY,
+          sid,
+          deviceKey: key32(3),
+          name: "phone",
+        });
       },
     });
     expect(run.code).toBe(1);
@@ -513,6 +533,7 @@ describe("the window's files", () => {
           })?.sid;
           if (sid === undefined) throw new Error("no window to claim");
           claimPairing(configDir, {
+            ...PQ_CLAIM,
             project: PROJECT_KEY,
             sid,
             deviceKey: key32(4),
@@ -573,7 +594,13 @@ describe("a 'yes' that cannot be recorded", () => {
           code: payloadCode(payload),
         })?.sid;
         if (sid === undefined) throw new Error("no window to claim");
-        claimPairing(configDir, { project: PROJECT_KEY, sid, deviceKey: key32(8), name: "phone" });
+        claimPairing(configDir, {
+          ...PQ_CLAIM,
+          project: PROJECT_KEY,
+          sid,
+          deviceKey: key32(8),
+          name: "phone",
+        });
       },
     });
     expect(run.code).toBe(1);
@@ -623,7 +650,7 @@ describe("the addresses of THIS machine (review round 1, finding 1)", () => {
     const run = await runPair({ configDir, ttlMs: 0 });
     // The LAN address this machine's injected `LAN` interface implies, then the
     // relay: R6's stagger prefers direct paths and falls back to the relay.
-    expect(run.addresses).toEqual(["ws://192.168.1.8:4000/e2e", relay]);
+    expect(run.addresses).toEqual(["ws://203.0.113.8:4000/e2e", relay]);
   });
 
   test("a wildcard record expands to the real interfaces when none are injected", async () => {
@@ -691,7 +718,13 @@ describe("a 'y' that arrives after the window closed (review round 1, finding 2)
           code: payloadCode(payload),
         })?.sid;
         if (sid === undefined) throw new Error("no window to claim");
-        claimPairing(configDir, { project: PROJECT_KEY, sid, deviceKey: key32(9), name: "late" });
+        claimPairing(configDir, {
+          ...PQ_CLAIM,
+          project: PROJECT_KEY,
+          sid,
+          deviceKey: key32(9),
+          name: "late",
+        });
       },
     });
     expect(run.code).toBe(1);
@@ -712,10 +745,12 @@ describe("a 'y' that arrives after the window closed (review round 1, finding 2)
     const run = await runPair({
       configDir,
       // The window is real (the first poll finds the claim) and the human
-      // answers well after it closes.
-      ttlMs: 50,
+      // answers well after it closes. The window must outlast the setup before
+      // the first poll (on win32 a 50 ms window had expired by then: the pair
+      // ended «expired without being used» and never asked).
+      ttlMs: 300,
       answer: "y",
-      lateAnswerMs: 250,
+      lateAnswerMs: 450,
       // A timer that never fires: only the clock check can stop this pair.
       timer: () => ({ elapsed: new Promise<void>(() => {}), cancel: () => {} }),
       writes: {
@@ -734,7 +769,13 @@ describe("a 'y' that arrives after the window closed (review round 1, finding 2)
           code: payloadCode(payload),
         })?.sid;
         if (sid === undefined) throw new Error("no window to claim");
-        claimPairing(configDir, { project: PROJECT_KEY, sid, deviceKey: key32(17), name: "late" });
+        claimPairing(configDir, {
+          ...PQ_CLAIM,
+          project: PROJECT_KEY,
+          sid,
+          deviceKey: key32(17),
+          name: "late",
+        });
       },
     });
     expect(run.code).toBe(1);
@@ -769,6 +810,7 @@ describe("a 'y' that arrives after the window closed (review round 1, finding 2)
           })?.sid;
           if (sid === undefined) return;
           claimed = claimPairing(configDir, {
+            ...PQ_CLAIM,
             project: PROJECT_KEY,
             sid,
             deviceKey: key32(6),
@@ -822,7 +864,13 @@ describe("the write ORDER (F3; review round 1, finding 3)", () => {
         })?.sid;
         if (sid === undefined) throw new Error("no window to claim");
         claimSid = sid;
-        claimPairing(configDir, { project: PROJECT_KEY, sid, deviceKey, name: "iPhone" });
+        claimPairing(configDir, {
+          ...PQ_CLAIM,
+          project: PROJECT_KEY,
+          sid,
+          deviceKey,
+          name: "iPhone",
+        });
       },
     });
     expect(run.code).toBe(0);
@@ -924,6 +972,7 @@ describe("the seams a host drives (docs/feat/remote-access-pair.md S1.1)", () =>
         })?.sid;
         if (sid === undefined) return;
         claimPairing(configDir, {
+          ...PQ_CLAIM,
           project: PROJECT_KEY,
           sid,
           deviceKey: key32(9),
@@ -971,7 +1020,8 @@ describe("the seams a host drives (docs/feat/remote-access-pair.md S1.1)", () =>
     expect(view.payload).toContain("tentacle://");
     expect(view.qr).toContain("\u2588"); // the QR really was rendered
     expect(view.label).toBe("elsewhere");
-    expect(view.cwd).toBe(resolve(PROJECT_DIR));
+    // The serve's own record, verbatim (no host `resolve`).
+    expect(view.cwd).toBe(PROJECT_DIR);
     expect(view.expiresAt).toBeGreaterThan(Date.now() - 1_000);
     // No QR, no payload, no instruction line reached the terminal's writers.
     const written = [...out, ...err].join("");

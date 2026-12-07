@@ -24,7 +24,12 @@ import { RemoteClient } from "../src/remote-client.ts";
 
 const TOKEN = "a".repeat(64);
 const KEY = "k".repeat(43);
-const PARAMS = { token: TOKEN, env: "sandbox" as PushEnvironment, key: KEY };
+const PARAMS = {
+  token: TOKEN,
+  env: "sandbox" as PushEnvironment,
+  key: KEY,
+  psk: "A".repeat(43),
+};
 
 /**
  * A raw daemon: answers `initialize`, then records every `device/push_*` and

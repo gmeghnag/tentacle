@@ -34,8 +34,11 @@ beforeAll(async () => {
         return new Response("not found", { status: 404 });
       }
       const body = (await req.json()) as { model: string; messages: Array<{ content: unknown }> };
-      // The context line (docs/feat/context-awareness.md) is the only addition.
-      const last = String(body.messages.at(-1)?.content).replace(/\n\n\[context: [^\]]+\]$/, "");
+      // The context line (docs/feat/context-awareness.md) and the first message's date
+      // line (docs/feat/oneshot-session-log.md) are the only additions.
+      const last = String(body.messages.at(-1)?.content)
+        .replace(/\n\n\[context: [^\]]+\]$/, "")
+        .replace(/^\[[A-Z][a-z]{2} \d{4}-\d{2}-\d{2} [^\]]+\]\n/, "");
       requests.push({ model: body.model, last });
       return new Response(DONE, { headers: { "content-type": "text/event-stream" } });
     },

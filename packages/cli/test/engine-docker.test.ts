@@ -4,14 +4,15 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Agent } from "@tentacle/agent";
-import type {
-  ChatRequest,
-  ExecutionEnvironment,
-  ModelProvider,
-  PermissionRequest,
-  PermissionRequestOptions,
-  PermissionResponse,
-  StreamEvent,
+import {
+  type ChatRequest,
+  type ExecutionEnvironment,
+  type ModelProvider,
+  type PermissionRequest,
+  type PermissionRequestOptions,
+  type PermissionResponse,
+  type StreamEvent,
+  noticePlainText,
 } from "@tentacle/core";
 import { PermissionBroker } from "@tentacle/core";
 import { Connection, LogSessionStore, SessionHost } from "@tentacle/daemon";
@@ -1035,7 +1036,7 @@ describe("the workspace mount on a Docker engine (slice D)", () => {
         host: hostFor(client),
         name: "box",
         ...common("ws-attach-esc", logs).deps,
-        notify: (t: string) => notices.push(t),
+        notify: (t) => notices.push(noticePlainText(t)),
       }),
     );
     runtime?.dispose();
@@ -1102,7 +1103,7 @@ describe("the workspace mount on a Docker engine (slice D)", () => {
         host: hostFor(client),
         name: "box",
         ...common("ws-attach", logs).deps,
-        notify: (t: string) => notices.push(t),
+        notify: (t) => notices.push(noticePlainText(t)),
       }),
     );
     if (!runtime) {
@@ -1112,9 +1113,11 @@ describe("the workspace mount on a Docker engine (slice D)", () => {
       workingDir: "/elsewhere/repo",
       user: "1000:1001",
     });
-    const warning = "This container mounts /elsewhere/repo; you are in /work.";
+    const warning = "Warning · This container mounts /elsewhere/repo; you are in /work.";
     expect(notices).toContain(warning);
-    expect(logs).toContain(`[container] ${warning}\n`);
+    expect(logs).toContain(
+      "[container] This container mounts /elsewhere/repo; you are in /work.\n",
+    );
     runtime.dispose();
   });
 

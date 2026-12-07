@@ -18,6 +18,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { parseFlowMeta } from "../e2e/gate.ts";
+import { ANDROID_PQ_FLOW } from "../e2e/kem-backend.ts";
 import { FAST_HOLDS } from "../e2e/mock-model.ts";
 import { PERF_BUDGET, PERF_FLOW } from "../e2e/perf-budget.ts";
 import { FLOWS } from "../e2e/run.ts";
@@ -1187,7 +1188,8 @@ describe("the flow list is the flow files (the other direction)", () => {
       .filter((file) => file.endsWith(".yaml") && !file.startsWith("_"))
       .map((file) => file.slice(0, -".yaml".length))
       .sort();
-    expect(files).toEqual([...FLOWS].sort());
+    // The Android flow is driven by `--platform android` only (pq-native-android).
+    expect(files).toEqual([...FLOWS, ANDROID_PQ_FLOW].sort());
   });
 });
 

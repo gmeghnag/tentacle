@@ -19,6 +19,7 @@ import {
   readRegistry,
   writeDaemonRecord,
 } from "@tentacle/daemon";
+import { TEST_PQ_ID } from "../../transport/test/support/pq-test-identity.ts";
 import {
   type DevicesDeps,
   devicesCommand,
@@ -44,7 +45,12 @@ function store(): string {
 }
 
 function add(dir: string, fill: number, name: string, project?: typeof P): string {
-  const added = addDevice(dir, { publicKey: key(fill), name, ...(project ? { project } : {}) });
+  const added = addDevice(dir, {
+    publicKey: key(fill),
+    pqId: TEST_PQ_ID,
+    name,
+    ...(project ? { project } : {}),
+  });
   if (!added.ok) throw new Error(added.reason);
   return added.device.id;
 }

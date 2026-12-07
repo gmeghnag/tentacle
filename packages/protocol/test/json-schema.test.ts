@@ -710,8 +710,13 @@ const FIXTURES: Record<string, Json[]> = {
   // Push registration (docs/feat/mobile-push.md Design 3, P2): the token is a
   // raw APNs token in lowercase hex, the key a 32-byte X25519 public key.
   "methods/device~1push_register/params": [
-    { token: "a".repeat(64), env: "sandbox", key: "k".repeat(43) },
-    { token: "b".repeat(200), env: "production", key: `${"-_".repeat(21)}-` },
+    { token: "a".repeat(64), env: "sandbox", key: "k".repeat(43), psk: `${"k".repeat(42)}A` },
+    {
+      token: "b".repeat(200),
+      env: "production",
+      key: `${"-_".repeat(21)}-`,
+      psk: `${"-_".repeat(21)}A`,
+    },
   ],
   "methods/device~1push_register/result": [
     { graceSeconds: 30, push: "on" },
@@ -801,7 +806,7 @@ const FIXTURES: Record<string, Json[]> = {
       daemons: [
         {
           cwd: "/Users/me/project",
-          addresses: ["ws://192.168.1.5:4000/e2e", "wss://mac.tailnet.ts.net/e2e"],
+          addresses: ["ws://203.0.113.5:4000/e2e", "wss://mac.tailnet.ts.net/e2e"],
           startedAt: 1,
           self: true,
         },
@@ -848,6 +853,23 @@ const FIXTURES: Record<string, Json[]> = {
   "methods/session~1desktop_thumbnail/result": [
     { ok: true, mimeType: "image/png", data: "aGk=", width: 1, height: 1, hash: "h" },
     { ok: true, unchanged: true },
+    { ok: false, reason: "gone" },
+  ],
+  "methods/session~1desktop_live_start/params": [{ sessionId: "s", leaseId: "l", offer: "v=0" }],
+  "methods/session~1desktop_live_start/result": [
+    { ok: true, answer: "v=0" },
+    { ok: false, reason: "unsupported" },
+  ],
+  "methods/session~1desktop_live_stop/params": [{ sessionId: "s", leaseId: "l" }],
+  "methods/session~1desktop_live_stop/result": [{ ok: true }],
+  "methods/session~1desktop_live_ice/params": [{ sessionId: "s", leaseId: "l" }],
+  "methods/session~1desktop_live_ice/result": [
+    {
+      ok: true,
+      servers: [{ urls: ["stun:relay.example:3478"], username: "1:a", credential: "c" }],
+      turn: "on",
+    },
+    { ok: true, servers: [], turn: "budget" },
     { ok: false, reason: "gone" },
   ],
   "notifications/preview~1data/params": [{ tunnelId: "t-1", data: "aGk=" }],
@@ -1003,7 +1025,7 @@ const FIXTURES: Record<string, Json[]> = {
       apps: [
         {
           app: "abcdefghijklmnop",
-          url: "https://abcdefghijklmnop.tntcl.dev/",
+          url: "https://abcdefghijklmnop.apps.tntcl.dev/",
           artifactId: "demo",
           version: 2,
           title: "Demo",

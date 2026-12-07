@@ -16,6 +16,7 @@ import {
 } from "../desktop-lease-view.ts";
 import { DENSE_FONT_SCALE, type Palette, radius, size, typography } from "../theme.ts";
 import { Text, TextInput } from "../ui/Text.tsx";
+import { DesktopLiveView } from "./DesktopLiveView.tsx";
 
 /** The box's margin and padding, both sides: what the picture does not get. */
 const BOX_CHROME = 48;
@@ -24,7 +25,10 @@ const THUMB_MAX = 220;
 export interface DesktopLeaseBannerProps {
   readonly palette: Palette;
   readonly view: DesktopBannerView;
-  readonly actions: Pick<DesktopBanner, "toggle" | "stop" | "extend" | "setExtendMinutes">;
+  readonly actions: Pick<
+    DesktopBanner,
+    "toggle" | "stop" | "extend" | "setExtendMinutes" | "liveOffer" | "liveEvent"
+  >;
 }
 
 export function DesktopLeaseBanner({
@@ -70,7 +74,22 @@ export function DesktopLeaseBanner({
           <Text numberOfLines={1} style={[typography.footnote, { color: palette.sec }]}>
             {view.holder}
           </Text>
-          {view.thumbnail === null ? (
+          {view.live?.mount === true ? (
+            <DesktopLiveView
+              view={view.live}
+              label={`The ${view.app} window, live`}
+              height={
+                view.live.size === null
+                  ? THUMB_MAX
+                  : pictureHeight(
+                      width - BOX_CHROME,
+                      { width: view.live.size.w, height: view.live.size.h },
+                      THUMB_MAX,
+                    )
+              }
+              actions={actions}
+            />
+          ) : view.thumbnail === null ? (
             <Text style={[typography.footnote, { color: palette.sec }]}>No picture yet</Text>
           ) : (
             <Image
@@ -83,6 +102,14 @@ export function DesktopLeaseBanner({
                 { height: pictureHeight(width - BOX_CHROME, view.thumbnail, THUMB_MAX) },
               ]}
             />
+          )}
+          {view.live?.status == null ? null : (
+            <Text
+              testID="desktop-banner-live-status"
+              style={[typography.footnote, { color: palette.sec }]}
+            >
+              {`${view.live.status.glyph} ${view.live.status.text}`}
+            </Text>
           )}
           <View style={styles.row}>
             <Text style={[typography.subhead, { color: palette.label }]}>Add</Text>

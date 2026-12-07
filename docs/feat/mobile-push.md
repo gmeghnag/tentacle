@@ -3280,7 +3280,7 @@ Scope: the two findings of *Review — P10* (1 HIGH, 1 MEDIUM). Both reproduced 
 the reviewed code before any edit; both fixed red-before-green, both
 mutation-checked (§9). Scratch is the gitignored
 `<this worktree>/.tentacle/tmp/mobile-push/review-p10/` (the shared
-`/Users/gmeghnag/tentacle/.tentacle/tmp/…` is outside the writable worktree):
+`<repo>/.tentacle/tmp/…` is outside the writable worktree):
 `f1-repro.ts`, `f2-strength.ts`, `f1-mut.sh`, `f1-m2m3.sh`, `f2-mut.sh`, each
 logging to a file rather than a pipe.
 
@@ -3475,7 +3475,7 @@ Scope: both findings of *Round 2 — REQUEST-CHANGES* (1 HIGH, 1 MEDIUM), each
 reproduced on the reviewed tree before any edit, fixed red-before-green, and
 mutation-checked (§9). Scratch is this worktree's gitignored
 `.tentacle/tmp/mobile-push/fix2/` — the shared
-`/Users/gmeghnag/tentacle/.tentacle/tmp/mobile-push/` is outside the writable
+`<repo>/.tentacle/tmp/mobile-push/` is outside the writable
 worktree (the tool sandbox refuses it; same constraint fix round 1 hit),
 and every script logs to a FILE, never a pipe.
 

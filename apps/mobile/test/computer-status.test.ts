@@ -5,11 +5,13 @@ import { computerStatus, menuActions, sasGroups } from "../src/computer-status.t
 const RECORD = { id: "c1", name: "MacBook Pro" };
 
 const row = (state: ComputerRow["state"]): ComputerRow =>
-  state === "broken"
-    ? computerRow({ ...RECORD, broken: true }, { ok: true, entries: [] })
-    : state === "ok"
-      ? computerRow(RECORD, { ok: true, entries: [] })
-      : computerRow(RECORD, { ok: false, error: new Error("dial failed") }, state);
+  state === "repair"
+    ? computerRow({ ...RECORD, repair: true }, { ok: true, entries: [] })
+    : state === "broken"
+      ? computerRow({ ...RECORD, broken: true }, { ok: true, entries: [] })
+      : state === "ok"
+        ? computerRow(RECORD, { ok: true, entries: [] })
+        : computerRow(RECORD, { ok: false, error: new Error("dial failed") }, state);
 
 describe("computerStatus", () => {
   test("a computer that answered is Online, green, with no detail line", () => {

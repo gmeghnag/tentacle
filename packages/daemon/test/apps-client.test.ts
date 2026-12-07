@@ -6,7 +6,12 @@
  */
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { appsSigningPayload, decodeBase64Url } from "@tentacle/protocol";
+import {
+  APPS_HEADERS,
+  APPS_SIGNATURE_BYTES,
+  appsSigningPayload,
+  decodeBase64Url,
+} from "@tentacle/protocol";
 import { AppsClient, type AppsClientOptions } from "../src/apps-client.ts";
 import type { AppsKey } from "../src/apps-key.ts";
 
@@ -33,9 +38,11 @@ function rig(answers: (() => Response)[], over: Partial<AppsClientOptions> = {})
   const signed: string[] = [];
   const key: AppsKey = {
     publicKey: "K".repeat(43),
+    pqPublicKey: "Q".repeat(2603),
+    ownerKey: "O".repeat(43),
     sign: async (bytes) => {
       signed.push(new TextDecoder().decode(bytes));
-      return new Uint8Array(64).fill(signed.length);
+      return new Uint8Array(APPS_SIGNATURE_BYTES).fill(signed.length);
     },
   };
   let nonce = 0;
@@ -119,8 +126,15 @@ describe("AppsClient signing", () => {
     expect(request.headers.host).toBe(DOMAIN);
     expect(request.headers["content-type"]).toBe("text/html; charset=utf-8");
     expect(request.headers["Tentacle-Key"]).toBe("K".repeat(43));
+    expect(request.headers["Tentacle-Key-PQ"]).toBe("Q".repeat(2603));
     expect(request.headers["Tentacle-Date"]).toBe("1000");
-    expect(decodeBase64Url(request.headers["Tentacle-Signature"] as string)).toHaveLength(64);
+    expect(decodeBase64Url(request.headers["Tentacle-Signature"] as string)).toHaveLength(
+      APPS_SIGNATURE_BYTES,
+    );
+    // Exactly the five signature headers, plus `Host` and the body's type.
+    expect(Object.keys(request.headers).sort()).toEqual(
+      ["host", "content-type", ...Object.values(APPS_HEADERS)].sort(),
+    );
     expect(request.body).toEqual(PAGE);
     expect(signed[0]).toBe(
       appsSigningPayload({

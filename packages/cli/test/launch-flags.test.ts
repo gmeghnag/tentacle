@@ -3,7 +3,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { SessionRecord } from "@tentacle/agent";
 import { LogSessionStore } from "@tentacle/daemon";
 import { ARGS, parseArgs } from "../src/flags.ts";
@@ -22,10 +22,11 @@ const env = (over: Partial<LaunchEnv> = {}): LaunchEnv => ({
   canAsk: true,
   canPick: true,
   stat: (p) => {
-    if (p === "/w/d" || p === "/abs") return { isDirectory: () => true };
-    if (p === "/w/file") return { isDirectory: () => false };
-    if (p === "/w/locked") throw errno("EACCES");
-    if (p === "/w/file/sub") throw errno("ENOTDIR");
+    // `launchPlan` hands over `resolve(cwd, dir)`: the host's spelling (drive, separators).
+    if (p === resolve("/w/d") || p === resolve("/abs")) return { isDirectory: () => true };
+    if (p === resolve("/w/file")) return { isDirectory: () => false };
+    if (p === resolve("/w/locked")) throw errno("EACCES");
+    if (p === resolve("/w/file/sub")) throw errno("ENOTDIR");
     throw errno("ENOENT");
   },
   ...over,
@@ -122,16 +123,16 @@ describe("launchPlan accepted combinations", () => {
   test("tentacle --remote-control --pair --path d (resolved against the launch cwd)", () => {
     expect(plan("tui", ["--remote-control", "--pair", "--path", "d"])).toEqual({
       ok: true,
-      path: "/w/d",
+      path: resolve("/w/d"),
       startup: { remoteControl: true, pair: true },
     });
-    expect(plan("tui", ["--path", "/abs"])).toMatchObject({ ok: true, path: "/abs" });
+    expect(plan("tui", ["--path", "/abs"])).toMatchObject({ ok: true, path: resolve("/abs") });
   });
 
   test("tentacle daemon --pair --continue --path d", () => {
     expect(plan("daemon", ["daemon", "--pair", "--continue", "--path", "d"])).toEqual({
       ok: true,
-      path: "/w/d",
+      path: resolve("/w/d"),
       startup: { remoteControl: false, pair: false },
       daemon: { pair: true, select: { latest: true } },
     });

@@ -1,3 +1,4 @@
+import { type Notice, info, warning } from "@tentacle/core";
 import { sanitizePasted } from "./paste.ts";
 /**
  * The dictation lifecycle, as a PURE reducer (docs/feat/voice-dictation.md §5).
@@ -105,7 +106,7 @@ export type VoiceCommand =
   /** Insert text into the input field at the cursor (`joinDictation` spacing). */
   | { readonly kind: "insert"; readonly text: string }
   /** One status line, through the App's existing notice channel. */
-  | { readonly kind: "notice"; readonly text: string }
+  | { readonly kind: "notice"; readonly text: Notice }
   /** End the child: stdin EOF, then SIGTERM on a timeout (`useVoice`). */
   | { readonly kind: "kill" };
 
@@ -347,7 +348,7 @@ function capped(model: VoiceModel, commands: VoiceCommand[]): VoiceModel {
   const secs = model.config.maxSeconds % 60;
   commands.push({
     kind: "notice",
-    text: `stopped at ${String(mins)}:${String(secs).padStart(2, "0")} (voice.maxSeconds)`,
+    text: info(`Stopped at ${String(mins)}:${String(secs).padStart(2, "0")} · voice.maxSeconds`),
   });
   return model;
 }
@@ -406,7 +407,7 @@ export function voiceStep(model: VoiceModel, event: VoiceEvent): VoiceStep {
     // Unavailable here: one notice, never a spawn (F11).
     if (model.unavailable !== null) {
       if (!model.saidUnavailable) {
-        commands.push({ kind: "notice", text: unavailableNotice(model.unavailable) });
+        commands.push({ kind: "notice", text: info(unavailableNotice(model.unavailable)) });
         return { model: { ...model, saidUnavailable: true }, commands };
       }
       return { model, commands: [] };
@@ -425,7 +426,7 @@ export function voiceStep(model: VoiceModel, event: VoiceEvent): VoiceStep {
       if (model.phase === "starting") {
         commands.push({
           kind: "notice",
-          text: "still starting the voice helper…",
+          text: info("Still starting the voice helper"),
         });
         return { model, commands };
       }
@@ -462,7 +463,7 @@ export function voiceStep(model: VoiceModel, event: VoiceEvent): VoiceStep {
       commands.push({ kind: "kill" });
       commands.push({
         kind: "notice",
-        text: "the voice helper did not answer in time — this dictation was lost",
+        text: warning("Dictation lost", "the voice helper did not answer in time"),
       });
       return { model: { ...idle(next), childAlive: false, lastActivityAt: now }, commands };
     }
@@ -488,7 +489,7 @@ export function voiceStep(model: VoiceModel, event: VoiceEvent): VoiceStep {
 
   if (event.kind === "protocolError") {
     commands.push({ kind: "kill" });
-    commands.push({ kind: "notice", text: `voice helper: ${event.message}` });
+    commands.push({ kind: "notice", text: warning("The voice helper failed", event.message) });
     return { model: { ...idle(model), ready: false, childAlive: false }, commands };
   }
 
@@ -497,7 +498,7 @@ export function voiceStep(model: VoiceModel, event: VoiceEvent): VoiceStep {
     // `● starting` with `childAlive` true and no mic (Review round 2, NEW-2 —
     // an unopenable log used to look exactly like that). One notice, idle, no
     // crash counted: a missing binary is a setup problem, not a crash loop.
-    commands.push({ kind: "notice", text: event.message });
+    commands.push({ kind: "notice", text: warning(event.message) });
     return { model: { ...idle(model), ready: false, childAlive: false }, commands };
   }
 
@@ -511,14 +512,14 @@ export function voiceStep(model: VoiceModel, event: VoiceEvent): VoiceStep {
     if (crashes.length >= CRASH_LIMIT) {
       commands.push({
         kind: "notice",
-        text: "voice helper keeps stopping — voice is switched off for this session",
+        text: warning("Voice is off for this session", "the voice helper keeps stopping"),
       });
       return {
         model: { ...idle(model), ready: false, crashes, phase: "off", childAlive: false },
         commands,
       };
     }
-    commands.push({ kind: "notice", text: exitNotice(event.code, event.stderrTail) });
+    commands.push({ kind: "notice", text: warning(exitNotice(event.code, event.stderrTail)) });
     return { model: { ...idle(model), ready: false, crashes, childAlive: false }, commands };
   }
 
@@ -621,7 +622,7 @@ export function voiceStep(model: VoiceModel, event: VoiceEvent): VoiceStep {
     }
     const text = cleanTranscript(message.text);
     if (text === "") {
-      commands.push({ kind: "notice", text: "didn't catch anything — try again" });
+      commands.push({ kind: "notice", text: info("Didn't catch that · try again") });
     } else {
       commands.push({ kind: "insert", text });
     }
@@ -632,6 +633,9 @@ export function voiceStep(model: VoiceModel, event: VoiceEvent): VoiceStep {
   }
 
   // error
-  commands.push({ kind: "notice", text: errorNotice(message.code, message.message, model.config) });
+  commands.push({
+    kind: "notice",
+    text: warning(errorNotice(message.code, message.message, model.config)),
+  });
   return { model: idle(live), commands };
 }

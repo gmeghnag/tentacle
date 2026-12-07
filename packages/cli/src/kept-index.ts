@@ -1,3 +1,6 @@
+import { createHash, randomUUID } from "node:crypto";
+import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 /**
  * The laptop-side index of kept workloads (docs/feat/engine-ps-rm.md, owner
  * E-Q1): `<configDir>/kept/<id>.json`, ONE file per workload, so two CLIs
@@ -8,9 +11,7 @@
  * half-loaded (AGENTS §7 on-disk records). Laptop only: pod daemons never
  * see it. Locators only — no credentials (`KeptEntry`).
  */
-import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { type Notice, warning } from "@tentacle/core";
 import { type KeptEntry, parseKeptEntry } from "./kept.ts";
 
 export const keptDir = (configDir: string): string => join(configDir, "kept");
@@ -134,8 +135,8 @@ export function setKeptSession(dir: string, entry: KeptEntry, sessionId: string)
 }
 
 /** The in-TUI notice for a failing `trackKeptSession` write. */
-export const keptSessionNotice = (message: string): string =>
-  `⚠ Could not record this conversation in the kept index (${message}): a later attach will start a new one.`;
+export const keptSessionNotice = (message: string): Notice =>
+  warning("Couldn't record this conversation", `${message} · a later attach will start a new one`);
 
 /**
  * Keep `entry`'s `sessionId` at the latest session the saver saves (a `/clear` or

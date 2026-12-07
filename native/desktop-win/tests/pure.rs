@@ -203,14 +203,14 @@ fn a_malformed_payload_is_bad_request_not_a_guess() {
 #[test]
 fn one_session_at_a_time_and_a_lease_survives_many_ops() {
     let mut latch = Latch::new();
-    latch.arm(spec("tok-1", "s1", true, 10_000), true, 0).expect("first arm");
+    latch.arm(spec("tok-1", "s1", true, 10_000), true, 0, None).expect("first arm");
     // Mutation: drop the session check → two people's windows share a helper → red.
     assert_eq!(
-        latch.arm(spec("tok-2", "s2", true, 10_000), true, 10),
+        latch.arm(spec("tok-2", "s2", true, 10_000), true, 10, None),
         Err(ArmRefusal::Busy)
     );
     // The SAME session may re-arm (TS's +10 min re-arm is exactly this).
-    latch.arm(spec("tok-3", "s1", true, 20_000), true, 20).expect("same session");
+    latch.arm(spec("tok-3", "s1", true, 20_000), true, 20, None).expect("same session");
 
     for _ in 0..3 {
         let armed = latch.take("tok-1", Some(42), 30).expect("lease is live");
@@ -221,7 +221,7 @@ fn one_session_at_a_time_and_a_lease_survives_many_ops() {
 #[test]
 fn a_once_token_dies_with_its_one_op() {
     let mut latch = Latch::new();
-    latch.arm(spec("tok-1", "s1", false, 10_000), true, 0).expect("arm");
+    latch.arm(spec("tok-1", "s1", false, 10_000), true, 0, None).expect("arm");
     assert!(latch.take("tok-1", Some(42), 10).is_ok());
     // Mutation: keep a `once` token after its op → the second click is unasked → red.
     assert_eq!(latch.take("tok-1", Some(42), 11), Err(TakeRefusal::NotArmed));
@@ -231,9 +231,9 @@ fn a_once_token_dies_with_its_one_op() {
 #[test]
 fn an_expired_token_is_stopped_and_named() {
     let mut latch = Latch::new();
-    latch.arm(spec("tok-1", "s1", true, 10_000), true, 0).expect("arm");
+    latch.arm(spec("tok-1", "s1", true, 10_000), true, 0, None).expect("arm");
     assert_eq!(latch.take("tok-1", Some(42), 10_000), Err(TakeRefusal::Expired));
-    latch.arm(spec("tok-2", "s1", true, 20_000), true, 15_000).expect("arm again");
+    latch.arm(spec("tok-2", "s1", true, 20_000), true, 15_000, None).expect("arm again");
     // The backstop: the timer path names what it dropped.
     assert_eq!(latch.expire(20_000), vec!["tok-2".to_string()]);
     assert!(latch.is_empty());
@@ -242,7 +242,7 @@ fn an_expired_token_is_stopped_and_named() {
 #[test]
 fn a_token_armed_for_one_window_never_acts_on_another() {
     let mut latch = Latch::new();
-    latch.arm(spec("tok-1", "s1", true, 10_000), true, 0).expect("arm");
+    latch.arm(spec("tok-1", "s1", true, 10_000), true, 0, None).expect("arm");
     // Mutation: ignore the window in `take` → a token for Notes types into
     // whatever window the model names → red.
     assert_eq!(latch.take("tok-1", Some(43), 10), Err(TakeRefusal::NotArmed));
@@ -253,16 +253,16 @@ fn a_token_armed_for_one_window_never_acts_on_another() {
 fn nothing_is_armed_without_live_controls_or_a_deadline() {
     let mut latch = Latch::new();
     // O13: a token nothing can stop must never exist.
-    assert_eq!(latch.arm(spec("tok-1", "s1", true, 10_000), false, 0), Err(ArmRefusal::ControlsLost));
-    assert_eq!(latch.arm(spec("tok-1", "s1", true, 0), true, 0), Err(ArmRefusal::NoExpiry));
+    assert_eq!(latch.arm(spec("tok-1", "s1", true, 10_000), false, 0, None), Err(ArmRefusal::ControlsLost));
+    assert_eq!(latch.arm(spec("tok-1", "s1", true, 0), true, 0, None), Err(ArmRefusal::NoExpiry));
     assert!(latch.is_empty());
 }
 
 #[test]
 fn stop_all_clears_every_token_and_names_them() {
     let mut latch = Latch::new();
-    latch.arm(spec("tok-1", "s1", true, 10_000), true, 0).expect("one");
-    latch.arm(spec("tok-2", "s1", false, 10_000), true, 1).expect("two");
+    latch.arm(spec("tok-1", "s1", true, 10_000), true, 0, None).expect("one");
+    latch.arm(spec("tok-2", "s1", false, 10_000), true, 1, None).expect("two");
     let mut stopped = latch.stop_all();
     stopped.sort();
     assert_eq!(stopped, vec!["tok-1".to_string(), "tok-2".to_string()]);

@@ -1,3 +1,4 @@
+import { info, unavailableHere } from "@tentacle/core";
 import type { DetachFeed, HopPlaceView } from "./app-types.ts";
 /**
  * `/detach` (docs/feat/tui-detach.md D1): the pure grammar and the ONE decision
@@ -97,13 +98,13 @@ export function detachModeOf(feed: DetachFeed | undefined): DetachMode | undefin
   | { readonly kind: "notice"; readonly text: string };
 
 /** The one line a `/detach` typed mid-turn gets (it is not forgotten). */
-export const DETACH_QUEUED_NOTICE = "_Detaching after this turn — /detach cancel._";
+export const DETACH_QUEUED_NOTICE = info("Detaching after this turn · /detach cancel");
 
 /** `/detach cancel`: nothing moved, the session stays HERE. */
-export const DETACH_CANCELLED_NOTICE = "_Detach cancelled — the session stays here._";
+export const DETACH_CANCELLED_NOTICE = info("Detach cancelled · the session stays here");
 
 /** Where `/detach` means nothing at all (a `--plain`/one-shot run, a host with no feed). */
-export const DETACH_UNAVAILABLE_NOTICE = "detaching isn't available here";
+export const DETACH_UNAVAILABLE_NOTICE = unavailableHere("detaching");
 
 /**
  * The line a `/detach` typed mid-turn gets on a host that CANNOT keep the turn

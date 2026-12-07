@@ -1,6 +1,29 @@
 import { describe, expect, test } from "bun:test";
 import { APPS_LIMITS, APPS_LIMIT_NAMES, limitEnv, limitFlag } from "../src/limits.ts";
-import { DEFAULT_APPS_STATUS_PORT, appsHostUsage, parseAppsHostArgs } from "../src/main.ts";
+import {
+  DEFAULT_APPS_STATUS_PORT,
+  appsHostUsage,
+  parseAppsHostArgs,
+  requirePqSelfTest,
+} from "../src/main.ts";
+
+describe("the ML-DSA startup self-test", () => {
+  test("a failing self-test refuses to start (exit 1, a stderr line); a passing one starts", async () => {
+    const exits: string[] = [];
+    const fail = (line: string): never => {
+      exits.push(line);
+      throw new Error("exit 1");
+    };
+    await expect(requirePqSelfTest(async () => false, fail)).rejects.toThrow("exit 1");
+    expect(exits).toHaveLength(1);
+    expect(exits[0]).toContain("ML-DSA");
+    await requirePqSelfTest(async () => true, fail);
+    expect(exits).toHaveLength(1);
+    // The default is the real self-test, which passes on this Bun.
+    await requirePqSelfTest(undefined, fail);
+    expect(exits).toHaveLength(1);
+  });
+});
 
 const REQUIRED = [
   "--domain",

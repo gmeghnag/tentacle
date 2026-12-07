@@ -12,6 +12,7 @@
  *
  * Pure and framework-free (AGENTS §7).
  */
+import { type Notice, info, unavailableHere } from "@tentacle/core";
 import { cellWidth, middleCells, truncateCells } from "./cells.ts";
 import { expandTabs } from "./input-view.ts";
 import type { DisplayItem } from "./state.ts";
@@ -349,7 +350,7 @@ export function underlineRow(row: string, segs: readonly { from: number; to: num
 }
 
 export type LinkOpenStep =
-  | { readonly kind: "notice"; readonly text: string }
+  | { readonly kind: "notice"; readonly text: Notice }
   | { readonly kind: "open"; readonly url: string };
 
 /** What a click on a link does, given the session's opener. */
@@ -358,12 +359,15 @@ export function linkOpenStep(
   opener: { readonly ssh: boolean } | undefined,
 ): LinkOpenStep {
   if (opener === undefined) {
-    return { kind: "notice", text: "No link opener in this session." };
+    return { kind: "notice", text: info(unavailableHere("opening links")) };
   }
   if (opener.ssh) {
     return {
       kind: "notice",
-      text: `Not opened: this TUI runs over SSH, so a browser would open on the remote host — ${url}`,
+      text: info(
+        "Not opened · this TUI runs over SSH",
+        `a browser would open on the remote host · ${url}`,
+      ),
     };
   }
   return { kind: "open", url };

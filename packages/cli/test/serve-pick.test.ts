@@ -100,7 +100,7 @@ describe("pickDaemon: refusals — a live daemon the hop cannot dial (D7/D8)", (
   test("a non-loopback bind needs the token: refused, with the one line", () => {
     // D7: the record carries no token FACT, so a non-loopback bind is refused
     // here rather than dialled and rejected.
-    for (const host of ["0.0.0.0", "::", "192.168.1.10", "box.tailnet.ts.net", "127.0.0.2"]) {
+    for (const host of ["0.0.0.0", "::", "203.0.113.10", "box.tailnet.ts.net", "127.0.0.2"]) {
       expect(pickOf([record({ host })])).toEqual({
         kind: "refused",
         reason: "token",

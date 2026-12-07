@@ -85,7 +85,11 @@ export function extractStyles(input: ExtractInput): Extracted {
   for (const st of sf.statements) {
     if (ts.isImportDeclaration(st) && ts.isStringLiteral(st.moduleSpecifier)) {
       const spec = st.moduleSpecifier.text;
-      const module = spec.startsWith(".") ? normalize(join(dirname(file), spec)) : spec;
+      // `modules` is keyed by a repo-relative path with forward slashes; on win32
+      // `join` spells the same folder with `\`, so fold it back to `/` here.
+      const module = spec.startsWith(".")
+        ? normalize(join(dirname(file), spec)).replaceAll("\\", "/")
+        : spec;
       const b = st.importClause?.namedBindings;
       if (b && ts.isNamedImports(b)) {
         for (const el of b.elements) {

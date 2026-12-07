@@ -240,4 +240,18 @@ describe("the old-format notice", () => {
     expect(configNotices({ autoTitle: true, oldShape: true })).toEqual([OLD_SHAPE_NOTICE]);
     expect(configNotices({ autoTitle: true })).toEqual([]);
   });
+
+  test("ignored config keys add up to two lines, none when there are none", () => {
+    const notices = configNotices({
+      autoTitle: true,
+      ignoredConfigKeys: [
+        { path: "beta.futureToggle", security: false },
+        { path: "desktop.futureSec", security: true },
+      ],
+    });
+    expect(notices.length).toBe(2);
+    expect(notices[0]).toContain("beta.futureToggle");
+    expect(String(notices[1]).startsWith("⚠")).toBe(true);
+    expect(configNotices({ autoTitle: true, ignoredConfigKeys: [] })).toEqual([]);
+  });
 });

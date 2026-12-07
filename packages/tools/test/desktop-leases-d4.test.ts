@@ -125,6 +125,22 @@ describe("D4 lease store", () => {
     expect(h.changes.length).toBe(4);
   });
 
+  // OD-C1 (docs/feat/live-lv1c.md): only a person's `extend` lengthens a lease.
+  // Mutation: restore the fall-through (any non-`stopped` event extends) → red.
+  test("a `stream` event for a held token never extends or closes the lease", async () => {
+    const h = harness();
+    const opened = await h.open();
+    const before = h.store.lookup("s1");
+    for (const state of ["visible", "hidden", "stopped"] as const) {
+      h.store.onHelperEvent({ event: "stream", token: opened.token, state, reason: "x" });
+    }
+    const after = h.store.lookup("s1");
+    expect(after?.expiresAt).toBe(before?.expiresAt ?? Number.NaN);
+    expect(after?.extensions.length).toBe(0);
+    expect(h.changes).toEqual(["s1"]);
+    expect(h.disarms).toEqual([]);
+  });
+
   test("a listener that throws never breaks the store", async () => {
     const store = new DesktopLeases({
       now: () => 0,

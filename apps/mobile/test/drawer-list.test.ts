@@ -205,7 +205,7 @@ describe("drawerTitle", () => {
     const title = drawerTitle([A, B], [], "b");
     expect(title).toEqual({
       name: "Mac b",
-      tone: "offline",
+      tone: "wait",
       status: "Connecting…",
       project: "",
       switchable: true,

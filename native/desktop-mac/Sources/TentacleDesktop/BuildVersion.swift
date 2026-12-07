@@ -10,4 +10,4 @@ import Foundation
 // keeps an installed helper when its `--version` reports this CLI's version and
 // this protocol (S0 measured two builds of one source as NOT byte-identical:
 // ld's random LC_UUID), and only replaces it across a CLI release.
-let HELPER_CLI_VERSION = "0.10.0"
+let HELPER_CLI_VERSION = "0.13.0"

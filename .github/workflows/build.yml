@@ -30,7 +30,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  BUN_VERSION: "1.4.3" # keep in sync with package.json `engines.bun`
+  BUN_VERSION: "1.4.5" # keep in sync with package.json `engines.bun`
 
 jobs:
   build:

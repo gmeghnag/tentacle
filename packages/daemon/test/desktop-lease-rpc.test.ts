@@ -69,6 +69,12 @@ class FakePort implements DesktopPort {
     this.thumbs.push(args);
     return { ok: true, unchanged: true };
   }
+  async liveStart() {
+    return { ok: false, reason: "disabled" as const };
+  }
+  liveStop() {
+    return false;
+  }
 }
 
 const connections: Connection[] = [];

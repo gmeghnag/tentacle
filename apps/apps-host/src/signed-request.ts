@@ -1,18 +1,26 @@
 /**
- * Publisher authentication: an Ed25519-signed request with a date and a nonce
- * (docs/feat/session-apps-host.md D2/D3). Two stages, so the server can refuse on
- * the headers alone before it reads a body: `checkSignedHeaders` (shape, clock),
- * then `verifySignedBody` (hash, signature, nonce).
+ * Publisher authentication: a request signed with Ed25519 AND ML-DSA-65 (both
+ * must verify), with a date and a nonce (docs/feat/session-apps-host.md D2/D3,
+ * docs/feat/apps-pq-publisher.md). Two stages, so the server can refuse on the
+ * headers alone before it reads a body: `checkSignedHeaders` (shape, clock),
+ * then `verifySignedBody` (hash, both signatures, nonce).
  */
+import { createHash } from "node:crypto";
 import {
+  APPS_ED25519_SIGNATURE_BYTES,
   APPS_HEADERS,
   APPS_KEY_BYTES,
   APPS_NONCE_BYTES,
+  APPS_PQ_CONTEXT,
+  APPS_PQ_KEY_BYTES,
   APPS_SIGNATURE_BYTES,
   type AppsErrorCode,
+  appsOwnerKeyMaterial,
   appsSigningPayload,
   decodeBase64Url,
+  encodeBase64Url,
 } from "@tentacle/protocol";
+import { bunPq } from "@tentacle/transport/pq-bun";
 
 export type Refusal = {
   readonly ok: false;
@@ -27,15 +35,25 @@ export interface HeaderReader {
 }
 
 export interface SignedHeaders {
-  /** The public key's header text: the publisher's identity. */
+  /**
+   * The owner key, base64url(SHA-256(label ‖ Ed25519 key ‖ ML-DSA key)): the
+   * publisher's identity (ownership, limits, nonces, takedowns).
+   */
   readonly key: string;
-  readonly keyBytes: Uint8Array;
+  readonly edKey: Uint8Array;
+  readonly pqKey: Uint8Array;
+  readonly edSignature: Uint8Array;
+  readonly pqSignature: Uint8Array;
   /** The date header's own text (it is what was signed). */
   readonly date: string;
   readonly dateMs: number;
   readonly nonce: string;
-  readonly signature: Uint8Array;
 }
+
+const PQ_CONTEXT = new TextEncoder().encode(APPS_PQ_CONTEXT);
+
+const UPDATE_TENTACLE =
+  "this apps host needs a post-quantum publisher key: update tentacle on this computer";
 
 const refuse = (error: AppsErrorCode, message: string): Refusal => ({
   ok: false,
@@ -57,14 +75,19 @@ export function checkSignedHeaders(
   headers: HeaderReader,
   clock: { readonly now: number; readonly startedAt: number; readonly skewMs: number },
 ): { readonly ok: true; readonly request: SignedHeaders } | Refusal {
-  const key = headers.get(APPS_HEADERS.key);
+  // An older publisher (Ed25519 only) sends no ML-DSA key: tell it what to do.
+  if (headers.get(APPS_HEADERS.keyPq) === null) {
+    return refuse("bad_request", UPDATE_TENTACLE);
+  }
   const date = headers.get(APPS_HEADERS.date);
   const nonce = headers.get(APPS_HEADERS.nonce);
-  const keyBytes = binary(key, APPS_KEY_BYTES);
+  // Exact lengths first: an oversize value is refused before any decode or crypto.
+  const edKey = binary(headers.get(APPS_HEADERS.key), APPS_KEY_BYTES);
+  const pqKey = binary(headers.get(APPS_HEADERS.keyPq), APPS_PQ_KEY_BYTES);
   const signature = binary(headers.get(APPS_HEADERS.signature), APPS_SIGNATURE_BYTES);
   if (
-    key === null ||
-    keyBytes === undefined ||
+    edKey === undefined ||
+    pqKey === undefined ||
     signature === undefined ||
     nonce === null ||
     binary(nonce, APPS_NONCE_BYTES) === undefined ||
@@ -86,7 +109,58 @@ export function checkSignedHeaders(
   if (dateMs < clock.startedAt) {
     return refuse("replay", "the request was signed before the host started");
   }
-  return { ok: true, request: { key, keyBytes, date, dateMs, nonce, signature } };
+  return {
+    ok: true,
+    request: {
+      key: ownerKeyOf(edKey, pqKey),
+      edKey,
+      pqKey,
+      edSignature: signature.subarray(0, APPS_ED25519_SIGNATURE_BYTES),
+      pqSignature: signature.subarray(APPS_ED25519_SIGNATURE_BYTES),
+      date,
+      dateMs,
+      nonce,
+    },
+  };
+}
+
+/** base64url(SHA-256(label ‖ Ed25519 key ‖ ML-DSA key)), 43 chars; sync. */
+function ownerKeyOf(edKey: Uint8Array, pqKey: Uint8Array): string {
+  const digest = createHash("sha256").update(appsOwnerKeyMaterial(edKey, pqKey)).digest();
+  return encodeBase64Url(new Uint8Array(digest));
+}
+
+/**
+ * The owner key the headers CLAIM (nothing verified yet), or `""` when either
+ * key header is malformed: the pre-crypto renewal priority reads it.
+ */
+export function claimKeyOf(headers: HeaderReader): string {
+  const edKey = binary(headers.get(APPS_HEADERS.key), APPS_KEY_BYTES);
+  const pqKey = binary(headers.get(APPS_HEADERS.keyPq), APPS_PQ_KEY_BYTES);
+  return edKey === undefined || pqKey === undefined ? "" : ownerKeyOf(edKey, pqKey);
+}
+
+/**
+ * Run once before listening: ML-DSA-65 with a context must work in THIS binary
+ * (keygen → sign → verify, and a wrong context must not verify). `false` (or a
+ * throw, reported as `false`) = do not serve with a broken verifier.
+ */
+export async function pqSelfTest(): Promise<boolean> {
+  try {
+    const { pk, seed } = await bunPq.sigKeygen();
+    const message = new TextEncoder().encode("tentacle apps-host self-test");
+    const signature = await bunPq.sigSign(seed, message, PQ_CONTEXT);
+    const good = await bunPq.sigVerify(pk, message, signature, PQ_CONTEXT);
+    const wrongContext = await bunPq.sigVerify(
+      pk,
+      message,
+      signature,
+      new TextEncoder().encode("tentacle-apps/1"),
+    );
+    return good && !wrongContext;
+  } catch {
+    return false;
+  }
 }
 
 export async function sha256Hex(bytes: Uint8Array): Promise<string> {
@@ -94,21 +168,24 @@ export async function sha256Hex(bytes: Uint8Array): Promise<string> {
   return Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/** Ed25519 first, then ML-DSA-65 with the apps context: BOTH must verify. */
 async function verifies(request: SignedHeaders, payload: string): Promise<boolean> {
+  const bytes = new TextEncoder().encode(payload);
+  let ed: boolean;
   try {
-    const key = await crypto.subtle.importKey("raw", request.keyBytes, { name: "Ed25519" }, false, [
+    const key = await crypto.subtle.importKey("raw", request.edKey, { name: "Ed25519" }, false, [
       "verify",
     ]);
-    return await crypto.subtle.verify(
-      "Ed25519",
-      key,
-      request.signature,
-      new TextEncoder().encode(payload),
-    );
+    ed = await crypto.subtle.verify("Ed25519", key, request.edSignature, bytes);
   } catch {
     // 32 bytes that are not a curve point: nobody's key.
     return false;
   }
+  if (!ed) {
+    return false;
+  }
+  // A predicate: a malformed key or signature answers false.
+  return bunPq.sigVerify(request.pqKey, bytes, request.pqSignature, PQ_CONTEXT);
 }
 
 interface SeenNonce {

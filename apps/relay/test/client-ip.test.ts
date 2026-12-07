@@ -98,7 +98,7 @@ describe("clientIpOf — the header is trusted only from a loopback peer, only o
     expect(isLoopback("127.13.9.2")).toBe(true);
     expect(isLoopback("::1")).toBe(true);
     expect(isLoopback("::ffff:127.0.0.1")).toBe(true);
-    expect(isLoopback("142.132.169.22")).toBe(false);
+    expect(isLoopback("203.0.113.22")).toBe(false);
     expect(isLoopback("2001:db8::1")).toBe(false);
     expect(isLoopback("")).toBe(false);
   });

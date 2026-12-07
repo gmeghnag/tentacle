@@ -123,7 +123,7 @@ describe("/model", () => {
     const bare = { ...session, models: undefined, setModel: undefined } as SessionController;
     const t = mount(bare);
     await t.line("/model haiku");
-    await t.until(() => t.frame().includes("switching isn't available on this runtime"));
+    await t.until(() => t.frame().includes("switching isn't available in this session"));
     expect(t.frame()).toContain("Model: start-model");
     t.unmount();
   });

@@ -2,13 +2,16 @@
  * `/model` (docs/feat/model-switch.md): the command's argument, the list and the
  * notices, and the label/window the screen shows after a switch. Pure.
  */
+import { type Notice, info, warning } from "@tentacle/core";
 import type { ModelsResult, SetModelResult } from "@tentacle/protocol";
 import { oneLine } from "./commands.ts";
 import { formatTokens } from "./format.ts";
 import { type ContextOpen, contextShown, statusTokens } from "./status-view.ts";
 
-export const MODEL_USAGE =
-  "_Usage: `/model` lists the models, `/model <name>` switches, `/model default` returns to the start model (an entry named `default` is not selectable)._";
+export const MODEL_USAGE = info(
+  "Usage: /model lists the models · /model <name> switches · /model default returns to the start model",
+  "an entry named default is not selectable",
+);
 
 /** Mirrors of `DomainErrorCode` (pinned by the test): the TUI imports only protocol TYPES. */
 const TURN_IN_PROGRESS = -32004;
@@ -36,7 +39,7 @@ export function screenContextTokens(
 /** The typed line: nothing lists, one word selects (`default`: null), more is the usage. */
 export function parseModelArg(
   raw: string,
-): { readonly list: true } | { readonly name: string | null } | { readonly usage: string } {
+): { readonly list: true } | { readonly name: string | null } | { readonly usage: Notice } {
   const [, first, ...rest] = raw.trim().split(/\s+/);
   if (first === undefined) {
     return { list: true };
@@ -71,12 +74,14 @@ export function switchedNotice(
   old: string,
   next: SetModelResult,
   contextTokens?: number | null,
-): string {
+): Notice {
   const model = oneLine(next.model);
-  const line = `Model: \`${oneLine(old)}\` → \`${model}\` (for this session)`;
-  return typeof contextTokens === "number" && contextTokens > next.contextWindow
-    ? `${line} — context ~${formatTokens(contextTokens)} exceeds ${model}'s window ${formatTokens(next.contextWindow)}: /compact first`
-    : line;
+  const line = `Model: ${oneLine(old)} → ${model} (for this session)`;
+  return info(
+    typeof contextTokens === "number" && contextTokens > next.contextWindow
+      ? `${line} — context ~${formatTokens(contextTokens)} exceeds ${model}'s window ${formatTokens(next.contextWindow)}: /compact first`
+      : line,
+  );
 }
 
 /** A refused or failed `/model`; `action` says which half did not happen. */
@@ -88,7 +93,7 @@ export function modelSwitchFailedNotice(error: unknown, action: "switch" | "list
       : code === COMPACT_IN_PROGRESS
         ? "a compaction is running — switch the model after it ends"
         : oneLine(error instanceof Error ? error.message : String(error));
-  return `_${action === "switch" ? "Model not switched" : "Models not listed"}: ${why}_`;
+  return warning(action === "switch" ? "Model not switched" : "Models not listed", why);
 }
 
 /** The model label and window on screen: the switched ones only on THAT session. */

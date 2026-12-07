@@ -29,7 +29,7 @@ env/fs/spawn; the owner runs the checklist (Execution/Review) on a Windows PC.
 **Repro** (2026-11-29, `.tentacle/tmp/windows-wsl2/repro.ts`, run with `bun`):
 
 ```ts
-const root = "/Users/gmeghnag/tentacle/.tentacle/worktrees/windows-wsl2/packages/tui/src";
+const root = "<repo>/.tentacle/worktrees/windows-wsl2/packages/tui/src";
 const { createLinkOpener } = await import(`${root}/os-open.ts`);
 const { copyToClipboard, readClipboard } = await import(`${root}/clipboard.ts`);
 const { normalizeUrl } = await import(`${root}/links.ts`);

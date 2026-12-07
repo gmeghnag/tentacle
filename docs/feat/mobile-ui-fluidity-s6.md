@@ -64,7 +64,7 @@ import { PermissionBroker } from "@tentacle/core";
 import { Connection, SessionHost } from "@tentacle/daemon";
 import { ToolRegistry } from "@tentacle/tools";
 import { type ByteCarrier, createByteCarrierPair, createChannelPair } from "@tentacle/transport";
-const W = "/Users/gmeghnag/tentacle"; // the tree under test (needs node_modules)
+const W = "<repo>"; // the tree under test (needs node_modules)
 const { noiseResponder, publicKeyOf, systemRandom } = await import(`${W}/packages/transport/src/noise-channel.ts`);
 const { RemoteClient } = await import(`${W}/packages/client/src/remote-client.ts`);
 const { secureChannelFactory } = await import(`${W}/packages/client/src/secure-channel.ts`);
@@ -466,7 +466,7 @@ in `catch` (B6).
 
 1. The repro above, against the tree under test: `longest run` ≤ ~9 ms of fold time
    and `stream folds` ≪ 4 000; paste before/after into Execution.
-2. **Gate 0** under `/Users/gmeghnag/tentacle/.tentacle/tmp/orchestration/sim.lock`
+2. **Gate 0** under `<repo>/.tentacle/tmp/orchestration/sim.lock`
    (mkdir; wait if present; rmdir after): `bun run e2e:mobile --udid <iPhone 17 Pro>
    --only 90-perf-stream` on `main` then on the branch. Must hold: PERF PASS, 0 jank
    lines, `starts=1`, settle no worse than `main`'s (s5: 705–717 ms), panes no worse,

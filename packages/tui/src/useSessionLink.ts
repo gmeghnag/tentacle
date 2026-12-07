@@ -1,4 +1,4 @@
-import { type WakeModel, wakeStep } from "@tentacle/core";
+import { type Notice, type WakeModel, info, wakeStep } from "@tentacle/core";
 /**
  * The SESSION LINK (docs/feat/app-decomposition.md S9b): how this TUI follows a
  * session — the activity feed it streams into the transcript (`onActivity`), the
@@ -171,11 +171,11 @@ export interface SessionLinkHost {
    */
   readonly joinCards: (state: DisplayState) => DisplayState;
   readonly forgetArtifacts: () => void;
-  /** `level: "warn"` marks a harness line the person should notice (docs/feat/harness-notices.md S2). */
-  readonly pushNotice: (text: string, level?: "warn") => void;
+  /** A system line (`○`); a command's multi-line answer goes through `pushReply`. */
+  readonly pushNotice: (notice: Notice) => void;
   /** A compaction's grey rule (S3); `pushNotice` cannot draw one. */
   readonly pushSeparator: (text: string) => void;
-  readonly restoreInput: (text: string, why: string) => void;
+  readonly restoreInput: (text: string, why: Notice) => void;
   readonly setCompacting: (on: boolean) => void;
 
   // --- the session's own views (a follow resets each for the new one)
@@ -331,6 +331,9 @@ export function useSessionLink(host: SessionLinkHost): SessionLinkLayer {
       const inFlight =
         streamCtrlRef.current !== null || sendNowRef.current !== null || warmingRef.current;
       const step = nextStep({ inFlight, activity });
+      if (step === "ignore" || activity.kind === "job_end") {
+        return;
+      }
       if (step === "hold") {
         heldRef.current.push(activity);
         return;
@@ -661,7 +664,10 @@ export function useSessionLink(host: SessionLinkHost): SessionLinkLayer {
       // new one: back to the input field, visibly (never sent by itself).
       setCompacting(false);
       if (rowsRef.current.length > 0) {
-        restoreInput(takeAll(rowsRef.current).text, "_your queued messages are back in the input_");
+        restoreInput(
+          takeAll(rowsRef.current).text,
+          info("Your queued messages are back in the input"),
+        );
         setRows(() => []);
       }
       // Whatever the new view holds NOW is joined against the new session's list

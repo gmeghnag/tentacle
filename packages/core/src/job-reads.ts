@@ -79,6 +79,16 @@ export type JobRowView =
       readonly label: string;
       readonly note: string;
     }
+  | {
+      /**
+       * An `agent_task` call whose child runs in the background
+       * (docs/fix/tui-bg-agent-row-id.md D3): named like a read's target, and its
+       * model-facing result (which names `sa-N`) is not drawn.
+       */
+      readonly kind: "agent_launch";
+      readonly label: string;
+      readonly note: string;
+    }
   | { readonly kind: "control"; readonly subtitle: string };
 
 /**
@@ -154,6 +164,16 @@ export function launchedId(row: JobReadRow): Launched | null {
     // A launch text is model- or pod-supplied: an invalid name is no name (D9).
     ...(asked !== undefined && isSubagentName(asked) ? { name: asked } : {}),
   };
+}
+
+/**
+ * Whether an agent launch row is drawn as one (tui-bg-agent-row-id D4). A
+ * foreground child's report is free text and could open with a launch sentence:
+ * it hides only for a call that asked for the background, or for the moved text
+ * (a moved call has no flag).
+ */
+function drawsAgentLaunch(row: JobReadRow): boolean {
+  return argsOf(row.args).background === true || (row.resultText ?? "").startsWith("moved to ");
 }
 
 /** The job a call reads or controls; `null` for any other call. */
@@ -341,7 +361,7 @@ export function jobReadViews(
   const launches = new Map<string, { readonly launch: Launch; readonly name?: string }>();
   const found: Found[] = [];
   const groups: Found[][] = [];
-  const shellLaunches: Found[] = [];
+  const launchRows: (Found & { readonly view: "launch" | "agent_launch" })[] = [];
   let open = null as { key: string; reads: Found[] } | null;
   for (const [index, row] of rows.entries()) {
     if (row === "transparent") continue;
@@ -355,14 +375,15 @@ export function jobReadViews(
             launch: launchOf(row, launched.kind),
             ...(launched.name !== undefined ? { name: launched.name } : {}),
           });
-          // D7: a shell launch is a row of its own (the job's first); an
-          // `agent_task` launch keeps the sub-agent rendering it already has.
-          if (launched.kind === "job") {
-            shellLaunches.push({
+          // D7: a launch is a row of its own (the job's first).
+          if (launched.kind === "job" || drawsAgentLaunch(row)) {
+            const entry = ledger.get(launched.id);
+            launchRows.push({
+              view: launched.kind === "job" ? "launch" : "agent_launch",
               index,
               row,
-              target: { verb: "control", kind: "job", id: launched.id },
-              entry: ledger.get(launched.id),
+              target: { verb: "control", kind: launched.kind, id: launched.id },
+              entry: entry?.kind === launched.kind ? entry : undefined,
               launch: launches.get(launched.id),
             });
           }
@@ -392,10 +413,10 @@ export function jobReadViews(
     }
   }
 
-  const labelOf = labeller([...found, ...shellLaunches]);
-  for (const hit of shellLaunches) {
+  const labelOf = labeller([...found, ...launchRows]);
+  for (const hit of launchRows) {
     out[hit.index] = {
-      kind: "launch",
+      kind: hit.view,
       label: labelOf(hit),
       note: resolveNote(hit.entry, hit.launch?.launch),
     };

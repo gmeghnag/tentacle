@@ -24,7 +24,7 @@ explicitly authorised by them), and each can be checked before the next.
 
 | # | Check | Why |
 |---|---|---|
-| 1 | `bun --version` ≥ 1.4.3 on the BUILD machine (not the host) | `engines.bun`; the compiled-binary worker path needs it |
+| 1 | `bun --version` ≥ 1.4.5 on the BUILD machine (not the host) | `engines.bun`: the security floor (the build script refuses an older Bun) |
 | 2 | Root/sudo on `<host>` | systemd unit, `/opt`, Caddy |
 | 3 | Caddy already serving the site's other names | this runbook adds one site block, it does not install Caddy |
 | 4 | The branch carrying this runbook is merged, and `bun run check` is green | the unit and the Caddy block are guarded by `apps/relay/test/deploy.test.ts` |

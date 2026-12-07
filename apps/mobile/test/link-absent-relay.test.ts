@@ -11,11 +11,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { encodeBase64Url } from "@tentacle/protocol";
 import { systemRandom } from "@tentacle/transport/noise";
+import { bunPq } from "@tentacle/transport/pq-bun";
 import { type RunningRelay, startRelay } from "../../relay/src/server.ts";
 import type { StoredComputer } from "../src/computer-store.ts";
 import { openComputer } from "../src/connection.ts";
 import { MAYBE_RESET_STREAK, createLinkDiagnoser } from "../src/link-diagnosis.ts";
 import type { RNWebSocketCtor } from "../src/rn-websocket.ts";
+import { TEST_COMPUTER_PQ_ID, TEST_PQ_KEY, TEST_SIGNERS } from "./support/phone-pq.ts";
 
 const relays: RunningRelay[] = [];
 afterEach(() => {
@@ -65,6 +67,8 @@ describe("a stopped project over the relay (4404)", () => {
       name: "MacBook",
       computerKey: encodeBase64Url(new Uint8Array(32).fill(9)),
       deviceKey: encodeBase64Url(new Uint8Array(32).fill(3)),
+      computerPqId: TEST_COMPUTER_PQ_ID,
+      pqKey: TEST_PQ_KEY,
       addresses: [`${base}/d/${"A".repeat(22)}/e2e`],
       deviceName: "MacBook",
       pairedAt: 1,
@@ -74,6 +78,8 @@ describe("a stopped project over the relay (4404)", () => {
       const attempt = openComputer(record, {
         WebSocket: PhoneWebSocket,
         random: systemRandom,
+        kem: bunPq,
+        signers: TEST_SIGNERS,
         diagnosis,
       }).then(
         () => "linked",

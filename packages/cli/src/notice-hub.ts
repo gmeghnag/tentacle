@@ -6,29 +6,29 @@
  * delivered on the first subscription, so a pre-mount warning is not lost
  * behind the alternate screen.
  */
+import type { Notice } from "@tentacle/core";
 import type { NoticeFeed } from "@tentacle/tui";
 
 export class NoticeHub implements NoticeFeed {
-  private readonly listeners = new Set<(text: string, hint?: string) => void>();
-  private buffered: Array<{ readonly text: string; readonly hint?: string }> = [];
+  private readonly listeners = new Set<(notice: Notice) => void>();
+  private buffered: Notice[] = [];
 
-  /** `hint`: a grey aside the TUI draws after `text` (a plain-text sink joins them). */
-  notify(text: string, hint?: string): void {
+  notify(notice: Notice): void {
     if (this.listeners.size === 0) {
-      this.buffered.push(hint ? { text, hint } : { text });
+      this.buffered.push(notice);
       return;
     }
     for (const listener of this.listeners) {
-      listener(text, hint);
+      listener(notice);
     }
   }
 
-  onNotice(listener: (text: string, hint?: string) => void): () => void {
+  onNotice(listener: (notice: Notice) => void): () => void {
     this.listeners.add(listener);
     const pending = this.buffered;
     this.buffered = [];
-    for (const { text, hint } of pending) {
-      listener(text, hint);
+    for (const notice of pending) {
+      listener(notice);
     }
     return () => {
       this.listeners.delete(listener);

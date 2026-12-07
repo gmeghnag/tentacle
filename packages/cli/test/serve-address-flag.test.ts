@@ -20,11 +20,11 @@ describe("serve --address", () => {
   test("collects every occurrence, in the order given", () => {
     const limits = limitsFor([
       "--address",
-      "ws://192.168.1.5:4000/e2e",
+      "ws://203.0.113.5:4000/e2e",
       "--address",
       "wss://mac.tailnet.ts.net/e2e",
     ]);
-    expect(limits.addresses).toEqual(["ws://192.168.1.5:4000/e2e", "wss://mac.tailnet.ts.net/e2e"]);
+    expect(limits.addresses).toEqual(["ws://203.0.113.5:4000/e2e", "wss://mac.tailnet.ts.net/e2e"]);
   });
 
   test("absent → no `addresses` at all (the record stays byte-identical to an older build's)", () => {

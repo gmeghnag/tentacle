@@ -5,6 +5,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { type SessionRecord, projectKey } from "@tentacle/agent";
+import { type Notice, noticePlainText } from "@tentacle/core";
 import { LogSessionStore, type LogWrite } from "@tentacle/daemon";
 import { DELETE_CONTAINER_SUBCOMMAND } from "@tentacle/docker";
 import { DELETE_POD_SUBCOMMAND } from "@tentacle/k8s";
@@ -27,6 +28,7 @@ import {
   writeOwner,
 } from "../src/run-state.ts";
 import type { SessionSaver } from "../src/session-saver.ts";
+import { workspaceTargetFor } from "../src/workspace-mount.ts";
 import { recordWrite, saveFixture } from "./session-fixture.ts";
 import { simulateSilentTerminal } from "./silent-terminal.ts";
 
@@ -678,10 +680,10 @@ describe("cli main: --engine", () => {
       expect(r.text).toContain("unknown option --keep");
     });
 
-    test("an old `keep:` config key is refused loudly, nothing started", async () => {
+    test("an old `keep:` config key is an unknown key: ignored (forward-compat), run proceeds", async () => {
       const r = await resumeHintFor(base, { keep: false });
-      expect(r.reached).toBe(false);
-      expect(r.text).toContain("keep");
+      expect(r.reached).toBe(true);
+      expect(r.deps?.labels).toEqual({ "tentacle.kept": "true" });
     });
 
     test("the hint repeats --insecure-docker-tcp so the re-attach is accepted", async () => {
@@ -1646,10 +1648,10 @@ describe("cli main: --engine", () => {
             wakeHanded?: unknown;
             model?: string;
             resumeMessages?: unknown;
-            notices?: { onNotice: (listener: (text: string) => void) => unknown };
+            notices?: { onNotice: (listener: (notice: Notice) => void) => unknown };
           },
         ) => {
-          options.notices?.onNotice((text) => seen.notices.push(text));
+          options.notices?.onNotice((text) => seen.notices.push(noticePlainText(text)));
           seen.resumeMessages = options.resumeMessages;
           seen.tuiModel = options.model;
           seen.tuiBroker = options.permissions;
@@ -2050,6 +2052,11 @@ describe("cli main: --engine", () => {
       rmSync(keptIndexDir(join(dir, "config")), { recursive: true, force: true });
     });
 
+    // The hand-over dials the run's control socket. On POSIX that is an AF_UNIX
+    // file path; win32's is a named pipe recorded in `owner.json`, and this
+    // fixture writes none, so `controlPathOf` falls back to a `.sock` path
+    // nothing listens at and the dial answers at once — the 5 s wait below is
+    // `noSocketMs`, the refusal under test, not a hang (measured natively).
     test("a live relay on a terminal goes to the hand-over: no socket within its wait → S2's refusal, the TUI never mounted", async () => {
       // Mutation: refuse `plan.handover` up front (Phase A) → no runtime is built.
       setup(live());
@@ -2911,9 +2918,13 @@ describe("cli main: --engine", () => {
       });
     });
 
+    /** A laptop path as the container spells it: itself on POSIX, `/mnt/<drive>/…` on win32. */
+    const inContainer = (path: string): string =>
+      workspaceTargetFor(path, process.platform) ?? path;
+
     test("a local engine mounts the cwd: source = its realpath, target = the cwd", async () => {
       const r = await seenWith(base);
-      expect(r.workspace?.target).toBe(process.cwd());
+      expect(r.workspace?.target).toBe(inContainer(process.cwd()));
       expect(r.workspace?.source).toBe(realpathSync(process.cwd()));
     });
 
@@ -3057,7 +3068,12 @@ describe("cli main: --engine", () => {
       const real = realpathSync(proj);
       expect(ok.reached).toBe(true);
       expect(ok.workspace?.masks).toEqual([
-        { path: join(real, "k.pem"), file: true, label: ".tentacle/hide", fromFile: true },
+        {
+          path: inContainer(join(real, "k.pem")),
+          file: true,
+          label: ".tentacle/hide",
+          fromFile: true,
+        },
       ]);
       expect(ok.text).toContain('[container] warning: ".tentacle/hide": "../escape" ignored');
 
@@ -3082,8 +3098,8 @@ describe("cli main: --engine", () => {
         // (`process.cwd()` after a chdir is already physical, so target = realpath here.)
         const real = realpathSync(dir);
         expect(r.workspace?.masks).toEqual([
-          { path: join(real, "secret.txt"), file: true, label: secret },
-          { path: join(real, "config"), file: false, label: "tentacle's config" },
+          { path: inContainer(join(real, "secret.txt")), file: true, label: secret },
+          { path: inContainer(join(real, "config")), file: false, label: "tentacle's config" },
         ]);
       } finally {
         if (before === undefined) await rm(path, { force: true });
@@ -3143,8 +3159,10 @@ describe("cli main: --engine", () => {
         await writeFile(join(proj, "Key"), "sk-test");
         const real = realpathSync(proj);
         for (const extra of [[], ["--confirm-mount"]]) {
-          const r = await withConfig({ model: { apiKeyCommand: `cat ${join(real, "Key")}` } }, () =>
-            seenWith([...base, ...extra], { cwd: proj }, keyFromConfig),
+          const r = await withConfig(
+            // `/`: the command runs in a shell, which eats a backslash.
+            { model: { apiKeyCommand: `cat ${join(real, "Key").replaceAll("\\", "/")}` } },
+            () => seenWith([...base, ...extra], { cwd: proj }, keyFromConfig),
           );
           expect(r.reached).toBe(false);
           expect(r.text).toContain(
@@ -3246,7 +3264,7 @@ describe("the local TUI's worker start: a failure is an error line + exit 1, nev
     // What failed, and what to do about it (the worker's own message kept).
     expect(said).toContain("handshake");
     expect(said).toContain("worker handshake timed out after 8000ms");
-    expect(said).toContain("Bun >= 1.4.3");
+    expect(said).toContain("Bun >= 1.4.5");
     expect(said).toContain("tentacle update");
     // Never the old degraded mode's wording.
     expect(said).not.toContain("in-process");

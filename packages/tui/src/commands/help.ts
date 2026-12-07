@@ -5,12 +5,12 @@
 import { helpText } from "../commands.ts";
 import type { CommandContext } from "./context.ts";
 
-type Ctx = Pick<CommandContext, "pushNotice" | "skills" | "skillsSync">;
+type Ctx = Pick<CommandContext, "pushReply" | "skills" | "skillsSync">;
 
 export const command = {
   name: "/help",
   description: "show this help",
   run: (ctx: Ctx): void => {
-    void ctx.skillsSync.settle().then(() => ctx.pushNotice(helpText(ctx.skills())));
+    void ctx.skillsSync.settle().then(() => ctx.pushReply(helpText(ctx.skills())));
   },
 };

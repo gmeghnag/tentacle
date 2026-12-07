@@ -109,11 +109,12 @@ describe("formatUsage", () => {
     const lines = out.trimEnd().split("\n");
     // header + 2 rows + total + the summary line
     expect(lines).toHaveLength(5);
-    expect(lines[0]).toBe("round  model  msgs  input  output  cached");
-    expect(lines[1]).toBe("   r0     m1     2    100       7      90");
+    expect(lines[0]).toBe("round  model  msgs  input  output  cached  model s");
+    expect(lines[1]).toBe("   r0     m1     2    100       7      90        —");
     // The second row reported neither a model nor a cache split: `—`, never 0.
-    expect(lines[2]).toBe("final      —     6    160       9       —");
-    expect(lines[3]).toBe("total      —     —    260      16      90");
+    // (No anchor precedes the first usage entry: no model time; the second anchors on it.)
+    expect(lines[2]).toBe("final      —     6    160       9       —      0.0");
+    expect(lines[3]).toBe("total      —     —    260      16      90      0.0");
     expect(out).toContain("2 round(s), 260 in / 16 out");
     expect(out).toContain("90 of the input served from cache (over 1 round(s))");
   });
@@ -125,7 +126,9 @@ describe("formatUsage", () => {
     );
     expect(out).toContain("the provider reported no cache split");
     expect(out).not.toContain("served from cache (over");
-    expect(out.trimEnd().split("\n").at(-2)).toBe("total      —     —      4       1       —");
+    expect(out.trimEnd().split("\n").at(-2)).toBe(
+      "total      —     —      4       1       —        —",
+    );
   });
 
   test("an empty report says nothing was recorded, and exits happily", () => {

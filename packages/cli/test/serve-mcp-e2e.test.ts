@@ -160,7 +160,7 @@ describe("flags", () => {
     expect(hintUrl("http://:::4001")).toBe("http://[::1]:4001");
     expect(hintUrl("http://::1:4001")).toBe("http://[::1]:4001");
     expect(hintUrl("https://0.0.0.0:443")).toBe("https://127.0.0.1:443");
-    expect(hintUrl("http://192.168.1.5:4001")).toBe("http://192.168.1.5:4001");
+    expect(hintUrl("http://203.0.113.5:4001")).toBe("http://203.0.113.5:4001");
     expect(hintUrl("http://localhost:4001")).toBe("http://localhost:4001");
     expect(hintUrl("http://127.0.0.1:4001")).toBe("http://127.0.0.1:4001");
     expect(hintUrl("not a url")).toBe("not a url");

@@ -22,6 +22,7 @@ import { ToolRegistry } from "@tentacle/tools";
 import { RpcPeer, createChannelPair } from "@tentacle/transport";
 import { createLocalRuntime } from "../src/local-runtime.ts";
 import { SessionSaver } from "../src/session-saver.ts";
+import { plain } from "./support/notice-plain.ts";
 
 const made: string[] = [];
 function dir(): string {
@@ -75,7 +76,7 @@ async function terminal(host: SessionHost, sessionSettings?: SessionSettings) {
     model: "m",
     resume: null,
     sessionId: "S",
-    notify: (text, hint) => notices.push({ text, ...(hint ? { hint } : {}) }),
+    notify: (n) => notices.push({ text: n.text, ...(n.detail ? { hint: n.detail } : {}) }),
     ...(sessionSettings ? { sessionSettings } : {}),
   });
   return { runtime, notices, store };
@@ -179,7 +180,7 @@ describe("/settings through the runtime", () => {
     expect(await b.runtime.attachTo("S", null)).toBe(true);
     const sessionB = b.runtime.createSession();
     // The drift notice, with the new way out.
-    expect(b.notices).toEqual([
+    expect(plain(b.notices)).toEqual([
       {
         text: 'Session settings: { "maxIterations": 1 }',
         hint: "(/settings sync to use this terminal's values, or /clear)",

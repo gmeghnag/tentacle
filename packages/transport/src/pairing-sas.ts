@@ -2,8 +2,8 @@
  * The pairing compare code — the SAS both ends show (docs/feat/device-pairing.md,
  * Design "Compare code (SAS)"):
  *
- *   6 decimal digits = uint32(SHA-256("tentacle-pair-sas/1" ‖ computerPub ‖
- *   devicePub)[0..4]) mod 10^6
+ *   6 decimal digits = uint32(SHA-256("tentacle-pair-sas/2" ‖ computerPub ‖
+ *   fp(computer ML-DSA key) ‖ devicePub ‖ fp(device ML-DSA key))[0..4]) mod 10^6
  *
  * It is the ONLY check that defeats a photographed or raced QR: the host sees
  * a name (the peer chooses it, so it is spoofable) and this code. An attacker
@@ -24,26 +24,33 @@
 import { sha256 } from "@noble/hashes/sha2.js";
 
 /** The domain separator: one hash, one purpose (this is not a Noise hash, nor a key derivation). */
-export const PAIRING_SAS_PREFIX = "tentacle-pair-sas/1";
+export const PAIRING_SAS_PREFIX = "tentacle-pair-sas/2";
 /** Six digits: ~20 bits — enough for a human to compare once, which is all it must be. */
 export const PAIRING_SAS_DIGITS = 6;
 
 const prefix = new TextEncoder().encode(PAIRING_SAS_PREFIX);
 
 /**
- * The compare code for a (computer, device) key pair: `"123456"`, always six
- * digits, zero-padded. Both arguments must be 32-byte X25519 public keys; a
- * wrong length is a caller bug, thrown rather than silently hashed (a SAS over
- * a truncated key would compare equal for two different devices).
+ * The compare code (v2, docs/feat/pq-identity.md O5) for a (computer, device)
+ * pair of HYBRID identities: `"123456"`, always six digits, zero-padded, over
+ * `"tentacle-pair-sas/2" ‖ Cx ‖ fp(pkC) ‖ Dx ‖ fp(pkD)`. Every argument is 32
+ * bytes (an X25519 public key or an ML-DSA fingerprint, `pqIdOf`); a wrong
+ * length is a caller bug, thrown rather than silently hashed (a SAS over a
+ * truncated key would compare equal for two different devices).
  */
-export function pairingSas(computerPub: Uint8Array, devicePub: Uint8Array): string {
-  if (computerPub.length !== 32 || devicePub.length !== 32) {
-    throw new Error("pairingSas: both public keys must be 32 bytes");
+export function pairingSas(
+  computerPub: Uint8Array,
+  computerPqId: Uint8Array,
+  devicePub: Uint8Array,
+  devicePqId: Uint8Array,
+): string {
+  const parts = [computerPub, computerPqId, devicePub, devicePqId];
+  if (parts.some((p) => p.length !== 32)) {
+    throw new Error("pairingSas: every key and fingerprint must be 32 bytes");
   }
-  const input = new Uint8Array(prefix.length + 64);
+  const input = new Uint8Array(prefix.length + 128);
   input.set(prefix, 0);
-  input.set(computerPub, prefix.length);
-  input.set(devicePub, prefix.length + 32);
+  parts.forEach((p, i) => input.set(p, prefix.length + 32 * i));
   const digest = sha256(input);
   // Big-endian 32-bit read of the first four bytes (byte order is part of the
   // definition: the app's implementation must agree byte for byte).

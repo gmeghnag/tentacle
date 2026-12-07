@@ -24,6 +24,12 @@ import {
 } from "@tentacle/protocol";
 import type { DuplexChannel } from "./channel.ts";
 import { RpcError } from "./errors.ts";
+import {
+  MAX_INBOUND_JSON_DEPTH,
+  MAX_INBOUND_JSON_VALUES,
+  scanFrameEnvelope,
+  scanJsonShape,
+} from "./json-shape.ts";
 
 /** Context handed to an inbound request handler (additive: existing
  *  `(method, params)` handlers are unaffected). */
@@ -70,6 +76,14 @@ export interface RpcPeerOptions {
    * (an auth-gated DoS surface on the daemon). Unset means no cap.
    */
   readonly maxFrameBytes?: number;
+  /**
+   * A pod is not trusted; on by default. An inbound frame with more values than
+   * this (counted on the text, before `JSON.parse`) is refused and the peer is
+   * closed. Default `MAX_INBOUND_JSON_VALUES`.
+   */
+  readonly maxInboundValues?: number;
+  /** As `maxInboundValues`, for nesting. Default `MAX_INBOUND_JSON_DEPTH`. */
+  readonly maxInboundDepth?: number;
   /** Non-fatal errors (bad frames, handler throws) are reported here. */
   readonly onError?: (error: Error) => void;
   /**
@@ -280,11 +294,55 @@ export class RpcPeer {
   private receive(data: string): void {
     const max = this.opts.maxFrameBytes;
     if (max !== undefined && data.length > max) {
-      // Don't echo the id (we won't parse the frame): reply with a null-id error.
-      this.sendErrorResponse(null, JsonRpcErrorCode.InvalidRequest, "frame too large");
+      // Never parsed. Read only the top-level id / method key off the text
+      // (docs/fix/oversized-frame-pending.md) so the frame settles what it answers.
+      const env = scanFrameEnvelope(data);
+      const key = env.id !== null ? String(env.id) : undefined;
+      const pending = key !== undefined ? this.pending.get(key) : undefined;
+      if (key !== undefined && pending && !env.hasMethod) {
+        // An oversized RESPONSE: reject the request it answers now, send
+        // nothing back (a response is never answered).
+        this.settlePending(key, pending, () =>
+          pending.reject(
+            new RpcError(
+              JsonRpcErrorCode.InternalError,
+              `response too large for ${pending.method}`,
+            ),
+          ),
+        );
+        this.reportError(
+          new Error(
+            `inbound response of ${data.length} units over the ${max} cap: request ${key} rejected`,
+          ),
+        );
+        return;
+      }
+      // An oversized REQUEST with a readable id is answered under that id;
+      // otherwise the id is unknown: a null-id error.
+      this.sendErrorResponse(
+        env.hasMethod ? env.id : null,
+        JsonRpcErrorCode.InvalidRequest,
+        "frame too large",
+      );
       this.reportError(
         new Error(`inbound frame of ${data.length} units over the ${max} cap: dropped`),
       );
+      return;
+    }
+    const shape = scanJsonShape(data, {
+      maxValues: this.opts.maxInboundValues ?? MAX_INBOUND_JSON_VALUES,
+      maxDepth: this.opts.maxInboundDepth ?? MAX_INBOUND_JSON_DEPTH,
+    });
+    if (!shape.ok) {
+      // Never parsed, so its id is unknown: close rather than leave a request
+      // whose answer this was pending forever.
+      this.sendErrorResponse(null, JsonRpcErrorCode.InvalidRequest, "frame too complex");
+      this.reportError(
+        new Error(
+          `inbound frame over the ${shape.limit} ${shape.reason} cap (at unit ${shape.offset}): connection closed`,
+        ),
+      );
+      this.close();
       return;
     }
     let raw: unknown;

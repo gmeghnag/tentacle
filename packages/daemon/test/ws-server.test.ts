@@ -6,6 +6,7 @@ import { MAX_BYTES_FRAME, PROTOCOL_VERSION } from "@tentacle/protocol";
 import { ToolRegistry } from "@tentacle/tools";
 import { SessionHost } from "../src/session-host.ts";
 import {
+  BACKPRESSURE_CLOSE_CODE,
   WsEnd,
   isLoopbackHost,
   originAllowed,
@@ -27,7 +28,7 @@ describe("isLoopbackHost", () => {
     expect(isLoopbackHost("::1")).toBe(true);
     expect(isLoopbackHost("localhost")).toBe(true);
     expect(isLoopbackHost("0.0.0.0")).toBe(false);
-    expect(isLoopbackHost("192.168.1.17")).toBe(false);
+    expect(isLoopbackHost("203.0.113.17")).toBe(false);
   });
 });
 
@@ -385,7 +386,7 @@ describe("the plain route's byte frame (BF3 D4/D5)", () => {
     const end = new WsEnd<string, string>({
       send: (data) => {
         sent.push(data);
-        return 0;
+        return data.length;
       },
       close: () => {},
     });
@@ -418,5 +419,82 @@ describe("the plain route's byte frame (BF3 D4/D5)", () => {
       ws.close();
       server.stop();
     }
+  });
+});
+
+describe("WsEnd closes a socket whose frame Bun dropped (fix/windows-ws-backpressure)", () => {
+  function fake(results: number[]) {
+    const sent: (string | Uint8Array)[] = [];
+    const closes: [number | undefined, string | undefined][] = [];
+    let i = 0;
+    const end = new WsEnd<string, string>({
+      send: (data) => {
+        sent.push(data);
+        return results[Math.min(i++, results.length - 1)] ?? 20;
+      },
+      close: (code?: number, reason?: string) => {
+        closes.push([code, reason]);
+      },
+    });
+    let onClose = 0;
+    end.setOnClose(() => {
+      onClose++;
+    });
+    return { end, sent, closes, onClose: () => onClose };
+  }
+
+  test("a dropped frame closes the socket once, with 1013, and nothing follows the gap", async () => {
+    const f = fake([20, 0, 20]);
+    f.end.send("a");
+    f.end.send("b"); // returns 0: dropped
+    f.end.send("c"); // after the gap: suppressed
+    f.end.sendBytes(Uint8Array.of(1)); // suppressed too
+    await Promise.resolve();
+    expect(f.sent).toEqual(["a", "b"]);
+    expect(f.closes).toEqual([[BACKPRESSURE_CLOSE_CODE, "backpressure"]]);
+    expect(BACKPRESSURE_CLOSE_CODE).toBe(1013);
+    expect(f.end.isClosed()).toBe(true);
+    expect(f.onClose()).toBe(1);
+    f.end.send("d");
+    expect(f.sent).toHaveLength(2);
+  });
+
+  test("the same through sendBytes", async () => {
+    const f = fake([20, 0]);
+    f.end.sendBytes(Uint8Array.of(1));
+    f.end.sendBytes(Uint8Array.of(2));
+    f.end.sendBytes(Uint8Array.of(3));
+    await Promise.resolve();
+    expect(f.sent).toHaveLength(2);
+    expect(f.closes).toEqual([[1013, "backpressure"]]);
+    expect(f.onClose()).toBe(1);
+  });
+
+  test("the close is deferred: not on the stack of the send that dropped", async () => {
+    const f = fake([0]);
+    f.end.send("a");
+    expect(f.closes).toHaveLength(0);
+    await Promise.resolve();
+    expect(f.closes).toHaveLength(1);
+  });
+
+  test("-1 (queued with backpressure) is not a drop: every frame goes, no close", async () => {
+    const f = fake([-1]);
+    for (let n = 0; n < 5; n++) {
+      f.end.send(`f${n}`);
+    }
+    await Promise.resolve();
+    expect(f.sent).toHaveLength(5);
+    expect(f.closes).toHaveLength(0);
+    expect(f.end.isClosed()).toBe(false);
+  });
+
+  test("a send on an already closed end does not schedule a close", async () => {
+    const f = fake([0]);
+    f.end.fireClose();
+    f.end.send("a");
+    await Promise.resolve();
+    expect(f.sent).toHaveLength(0);
+    expect(f.closes).toHaveLength(0);
   });
 });

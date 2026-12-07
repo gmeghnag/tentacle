@@ -22,7 +22,8 @@
  *   `registeredHash`; the Keychain record is NOT consulted for it, because it
  *   outlives the daemon's copy and cannot know it changed;
  * - **any change of the fingerprint re-registers** (F11: iOS rotates the token;
- *   F12: the push key is regenerated) — the hash is over all three;
+ *   F12: the push key is regenerated; the push secret was lost and made again) —
+ *   the hash is over all four;
  * - **`MethodNotFound` is terminal, not retried** (F16): an older daemon
  *   answers every attempt the same way, so the phone says "update tentacle on
  *   <computer>" and stops asking until the app is relaunched;
@@ -39,6 +40,7 @@ import {
   type PushEnvironment,
   type PushRegisterStatus,
 } from "@tentacle/protocol";
+import { pushPskTag } from "./push-psk.ts";
 
 /** What identifies a registration: the token, the environment it is valid in, and the push key. */
 export interface PushFacts {
@@ -47,6 +49,8 @@ export interface PushFacts {
   readonly env: PushEnvironment;
   /** This phone's per-device X25519 push public key, base64url. */
   readonly key: string;
+  /** The secret shared with THIS computer, base64url, already in the Keychain (`push-psk.ts`). */
+  readonly psk: string;
 }
 
 /** What this phone remembers about ONE computer's registration (the store's shape). */
@@ -99,17 +103,20 @@ export function initialPushState(): PushState {
 const encoder = new TextEncoder();
 
 /**
- * The fingerprint of one registration: `(token, env, key)` with the fields
- * LENGTH-PREFIXED, so no two different triples can collide by concatenation
+ * The fingerprint of one registration: `(token, env, key, psk tag)` with the fields
+ * LENGTH-PREFIXED, so no two different sets can collide by concatenation
  * (`("ab","c")` and `("a","bc")` are different inputs).
  *
  * Not a hash: this is stored beside the token in the Keychain item's own JSON
  * record, never sent, and a straight comparison is easier to read in a bug
  * report than 64 hex characters. Its only job is "is this the same
  * registration?".
+ *
+ * The secret itself is NEVER in here, only its one-way tag: this string is copied
+ * into the computer's own record, outside the shared push group.
  */
 export function pushFactsHash(facts: PushFacts): string {
-  const parts = [facts.token, facts.env, facts.key].map(
+  const parts = [facts.token, facts.env, facts.key, pushPskTag(facts.psk)].map(
     (part) => `${encoder.encode(part).length}:${part}`,
   );
   return parts.join("|");

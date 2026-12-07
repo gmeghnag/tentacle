@@ -342,7 +342,7 @@ baseline clean, AGENTS §6).
 `.tentacle/tmp/desktop-control-d0/repro.ts`, unchanged paths):
 
 ```
-$ bun /Users/gmeghnag/tentacle/.tentacle/tmp/desktop-control-d0/repro.ts   # before any edit
+$ bun <repo>/.tentacle/tmp/desktop-control-d0/repro.ts   # before any edit
 client kind: (none = tool) | autoApproves: true | onceOnlyAsk: false
 external kind: tool | externalMayAnswer: true
 $ … same script, after D0

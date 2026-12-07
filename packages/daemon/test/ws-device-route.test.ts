@@ -12,7 +12,14 @@ import { join } from "node:path";
 import { PROTOCOL_VERSION } from "@tentacle/protocol";
 import { type ByteCarrier, type CarrierFrame, carrierFrameOf } from "@tentacle/transport";
 import { RpcPeer } from "@tentacle/transport";
-import { NoiseError, noiseInitiator, publicKeyOf, systemRandom } from "@tentacle/transport/noise";
+import {
+  E2E_CHANNEL_VERSION,
+  NoiseError,
+  noiseInitiator,
+  publicKeyOf,
+  systemRandom,
+} from "@tentacle/transport/noise";
+import { bunPq } from "@tentacle/transport/pq-bun";
 import { DeviceAuthority, PAIRING_MAX_MESSAGE_BYTES } from "../src/device-authority.ts";
 import {
   addDevice,
@@ -26,10 +33,12 @@ import {
   removeDevices,
   writePairingDecision,
 } from "../src/device-store.ts";
+import type { DeviceIdentity } from "../src/device-store.ts";
 import type { HandshakeLimitOptions } from "../src/handshake-limit.ts";
 import { PAIRING_POLL_MS } from "../src/pairing-handler.ts";
 import { SessionHost } from "../src/session-host.ts";
 import { startWsServer } from "../src/ws-server.ts";
+import { TEST_PQ_ID, devicePq } from "./support/pq.ts";
 
 /** This serve's project (docs/feat/mobile-projects.md §2). */
 const TEST_PROJECT = { key: "proj-0123456789ab", cwd: "/u/proj" };
@@ -42,7 +51,7 @@ afterEach(() => {
 });
 
 const key = (fill: number) => new Uint8Array(32).fill(fill);
-const IOS_ORIGIN = "http://192.168.1.8:4001";
+const IOS_ORIGIN = "http://203.0.113.8:4001";
 
 const dummyHost = new SessionHost({
   defaultCwd: "/tmp",
@@ -130,11 +139,14 @@ interface Client {
 async function connect(
   url: string,
   privateKey: Uint8Array,
-  remoteStatic: Uint8Array,
+  computer: DeviceIdentity,
   onClose?: () => void,
 ): Promise<Client> {
+  const remoteStatic = computer.publicKey;
   const raw = await dial(url, { Origin: IOS_ORIGIN }, onClose)();
   const secure = await noiseInitiator(raw, {
+    ...(await devicePq(computer)),
+    kem: bunPq,
     staticKey: privateKey,
     remoteStatic,
     random: systemRandom,
@@ -198,13 +210,14 @@ describe("the device route authenticates by key, not by Origin", () => {
     const identity = readIdentity(configDir);
     if (!identity.ok) throw new Error(identity.reason);
     addDevice(configDir, {
+      pqId: TEST_PQ_ID,
       project: TEST_PROJECT,
       publicKey: publicKeyOf(key(2)),
       name: "iPhone",
       now: 2_000,
     });
     const { url } = serve(configDir);
-    const client = await connect(url, key(2), identity.identity.publicKey);
+    const client = await connect(url, key(2), identity.identity);
     try {
       const result = (await client.init()) as { protocolVersion: number };
       expect(result.protocolVersion).toBe(PROTOCOL_VERSION);
@@ -231,7 +244,7 @@ describe("the device route authenticates by key, not by Origin", () => {
     // a client — `@tentacle/client/secure-channel` maps exactly this kind to
     // `unauthorized`, which is what makes a revoked phone say "removed from
     // this computer" instead of retrying forever (F7).
-    const failure = await connect(url, key(9), identity.identity.publicKey).catch((e) => e);
+    const failure = await connect(url, key(9), identity.identity).catch((e) => e);
     expect(failure).toBeInstanceOf(NoiseError);
     expect((failure as NoiseError).kind).toBe("denied");
   });
@@ -299,7 +312,7 @@ describe("a pairing connection is pairing-only (F16)", () => {
       pid: process.pid,
     });
     const { url } = serve(configDir);
-    const client = await connect(url, key(9), identity.identity.publicKey);
+    const client = await connect(url, key(9), identity.identity);
     try {
       await client.init();
       await expect(client.call("session/list", {})).rejects.toMatchObject({
@@ -323,6 +336,8 @@ describe("a pairing connection is pairing-only (F16)", () => {
     const { url, audit } = serve(configDir);
     const raw = await dial(url)();
     const secure = await noiseInitiator(raw, {
+      ...(await devicePq(configDir)),
+      kem: bunPq,
       staticKey: key(9),
       remoteStatic: identity.identity.publicKey,
       random: systemRandom,
@@ -347,6 +362,7 @@ describe("revoke over a real socket", () => {
     const identity = readIdentity(configDir);
     if (!identity.ok) throw new Error(identity.reason);
     const added = addDevice(configDir, {
+      pqId: TEST_PQ_ID,
       project: TEST_PROJECT,
       publicKey: publicKeyOf(key(2)),
       name: "iPhone",
@@ -355,7 +371,7 @@ describe("revoke over a real socket", () => {
     if (!added.ok) throw new Error(added.reason);
     const { url, audit } = serve(configDir);
     let closed = false;
-    const client = await connect(url, key(2), identity.identity.publicKey, () => {
+    const client = await connect(url, key(2), identity.identity, () => {
       closed = true;
     });
     await client.init();
@@ -368,7 +384,7 @@ describe("revoke over a real socket", () => {
     expect(audit).toContain(`device-revoked ${added.device.id.slice(0, 8)} closed=1`);
     expect(closed).toBe(true);
     // The redial is DENIED at the handshake (F8: a deny is terminal).
-    const redial = await connect(url, key(2), identity.identity.publicKey).catch((e) => e);
+    const redial = await connect(url, key(2), identity.identity).catch((e) => e);
     expect((redial as NoiseError).kind).toBe("denied");
   });
 
@@ -381,6 +397,7 @@ describe("revoke over a real socket", () => {
     const identity = readIdentity(configDir);
     if (!identity.ok) throw new Error(identity.reason);
     const added = addDevice(configDir, {
+      pqId: TEST_PQ_ID,
       project: TEST_PROJECT,
       publicKey: publicKeyOf(key(2)),
       name: "iPhone",
@@ -404,6 +421,8 @@ describe("revoke over a real socket", () => {
     };
     // A COMPLETE first handshake: it is what legitimately records "seen".
     const secure = await noiseInitiator(tapped, {
+      ...(await devicePq(configDir)),
+      kem: bunPq,
       staticKey: key(2),
       remoteStatic: identity.identity.publicKey,
       random: systemRandom,
@@ -430,6 +449,7 @@ describe("revoke over a real socket", () => {
     const identity = readIdentity(configDir);
     if (!identity.ok) throw new Error(identity.reason);
     const added = addDevice(configDir, {
+      pqId: TEST_PQ_ID,
       project: TEST_PROJECT,
       publicKey: publicKeyOf(key(2)),
       name: "iPhone",
@@ -437,12 +457,12 @@ describe("revoke over a real socket", () => {
     });
     if (!added.ok) throw new Error(added.reason);
     const { url } = serve(configDir);
-    const client = await connect(url, key(2), identity.identity.publicKey);
+    const client = await connect(url, key(2), identity.identity);
     await client.init();
     expect(readSeen(configDir).get(added.device.id)).toBeDefined();
     client.close();
     // An unknown key never reaches a resolve, so nothing is recorded for it.
-    await connect(url, key(9), identity.identity.publicKey).catch(() => {});
+    await connect(url, key(9), identity.identity).catch(() => {});
     expect(readSeen(configDir).size).toBe(1);
   });
 });
@@ -493,13 +513,14 @@ describe("the upgrade is rate limited before any crypto (F6)", () => {
     const created = loadOrCreateIdentity(configDir, { name: "gabriel-mac", now: 1_000 });
     if (!created.ok) throw new Error(created.reason);
     addDevice(configDir, {
+      pqId: TEST_PQ_ID,
       project: TEST_PROJECT,
       publicKey: publicKeyOf(key(2)),
       name: "iPhone",
       now: 2_000,
     });
     await until(() => authority.staticKey() !== undefined);
-    const client = await connect(url, key(2), created.identity.publicKey);
+    const client = await connect(url, key(2), created.identity);
     try {
       const result = (await client.init()) as { protocolVersion: number };
       expect(result.protocolVersion).toBe(PROTOCOL_VERSION);
@@ -561,7 +582,7 @@ describe("a pairing connection ends with its window (9c)", () => {
     });
     servers.push(server);
     let closed = false;
-    const client = await connect(`${server.url}/e2e`, key(9), identity.identity.publicKey, () => {
+    const client = await connect(`${server.url}/e2e`, key(9), identity.identity, () => {
       closed = true;
     });
     await client.init();
@@ -599,7 +620,7 @@ describe("a pairing connection ends with its window (9c)", () => {
     // the race this test pins is the one production has at 1 s vs 100 ms.
     const { url } = serve(configDir, { pairingCheckMs: PAIRING_POLL_MS / 5 });
     const deviceKeyPublic = publicKeyOf(key(7));
-    const client = await connect(url, key(7), identity.identity.publicKey);
+    const client = await connect(url, key(7), identity.identity);
     try {
       await client.init();
       const request = client
@@ -608,6 +629,7 @@ describe("a pairing connection ends with its window (9c)", () => {
       // The human's `y`, exactly as `pair` orders it: registry FIRST…
       await until(() => readClaim(configDir, opened.session.sid) !== undefined, 3_000);
       addDevice(configDir, {
+        pqId: TEST_PQ_ID,
         project: TEST_PROJECT,
         publicKey: deviceKeyPublic,
         name: "iPhone di Gabriel",
@@ -631,13 +653,14 @@ describe("a pairing connection ends with its window (9c)", () => {
     const identity = readIdentity(configDir);
     if (!identity.ok) throw new Error(identity.reason);
     addDevice(configDir, {
+      pqId: TEST_PQ_ID,
       project: TEST_PROJECT,
       publicKey: publicKeyOf(key(2)),
       name: "iPhone",
       now: 2_000,
     });
     const { url } = serve(configDir);
-    const client = await connect(url, key(2), identity.identity.publicKey);
+    const client = await connect(url, key(2), identity.identity);
     try {
       await client.init();
       // `.catch` rather than `expect(...).rejects`: the pairing gate's error must
@@ -667,7 +690,7 @@ describe("a pairing connection ends with its window (9c)", () => {
       pid: process.pid,
     });
     const { url } = serve(configDir);
-    const client = await connect(url, key(9), identity.identity.publicKey);
+    const client = await connect(url, key(9), identity.identity);
     try {
       await client.init();
       for (const method of ["session/list", "session/open", "daemon/session_ttl"]) {
@@ -690,6 +713,7 @@ describe("a pairing held open does not serialise the daemon (§7)", () => {
     const identity = readIdentity(configDir);
     if (!identity.ok) throw new Error(identity.reason);
     addDevice(configDir, {
+      pqId: TEST_PQ_ID,
       project: TEST_PROJECT,
       publicKey: publicKeyOf(key(2)),
       name: "iPhone",
@@ -702,8 +726,8 @@ describe("a pairing held open does not serialise the daemon (§7)", () => {
       pid: process.pid,
     });
     const { server } = serve(configDir);
-    const pairing = await connect(`${server.url}/e2e`, key(9), identity.identity.publicKey);
-    const device = await connect(`${server.url}/e2e`, key(2), identity.identity.publicKey);
+    const pairing = await connect(`${server.url}/e2e`, key(9), identity.identity);
+    const device = await connect(`${server.url}/e2e`, key(2), identity.identity);
     try {
       await pairing.init();
       await device.init();
@@ -748,7 +772,7 @@ describe("the attempt cap over a real socket (F6/F16)", () => {
     });
     const { url } = serve(configDir);
     let socketClosed = false;
-    const client = await connect(url, key(9), identity.identity.publicKey, () => {
+    const client = await connect(url, key(9), identity.identity, () => {
       socketClosed = true;
     });
     async function refusal(): Promise<{ code: number; data?: unknown }> {
@@ -793,7 +817,7 @@ describe("the attempt cap over a real socket (F6/F16)", () => {
     });
     if (!opened.ok) throw new Error(opened.reason);
     const { url } = serve(configDir);
-    const client = await connect(url, key(9), identity.identity.publicKey);
+    const client = await connect(url, key(9), identity.identity);
     const calls: Promise<unknown>[] = [];
     try {
       await client.init();
@@ -823,12 +847,13 @@ describe("the attempt cap over a real socket (F6/F16)", () => {
   });
 });
 
-describe("E2E v2 on the route (docs/feat/noise-binary-carrier.md)", () => {
+describe("E2E v3 on the route (docs/feat/e2e-pq-kex.md)", () => {
   test("T-D1: a v1 app's `t1:` text message 1 is closed with an `update the app` audit; no Connection, slot released", async () => {
     const configDir = store();
     const identity = readIdentity(configDir);
     if (!identity.ok) throw new Error(identity.reason);
     addDevice(configDir, {
+      pqId: TEST_PQ_ID,
       project: TEST_PROJECT,
       publicKey: publicKeyOf(key(2)),
       name: "iPhone",
@@ -847,13 +872,15 @@ describe("E2E v2 on the route (docs/feat/noise-binary-carrier.md)", () => {
       ws.addEventListener("error", () => resolve(false));
     });
     expect(closed).toBe(true);
-    // A v1 peer cannot read a v2 refusal: nothing is answered.
+    // A v1 peer cannot read a v3 refusal: nothing is answered.
     expect(replies).toEqual([]);
     await until(() => audit.some((l) => l.startsWith("e2e-version-mismatch")));
-    expect(audit).toContain("e2e-version-mismatch remote=1 local=2 (update the app)");
+    expect(audit).toContain(
+      `e2e-version-mismatch remote=1 local=${E2E_CHANNEL_VERSION} (update the app)`,
+    );
     expect(audit.some((l) => l.startsWith("device-open"))).toBe(false);
-    // The slot came back: a real v2 handshake + initialize right after.
-    const client = await connect(url, key(2), identity.identity.publicKey);
+    // The slot came back: a real v3 handshake + initialize right after.
+    const client = await connect(url, key(2), identity.identity);
     try {
       const result = (await client.init()) as { protocolVersion: number };
       expect(result.protocolVersion).toBeGreaterThanOrEqual(24);

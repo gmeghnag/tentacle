@@ -19,6 +19,7 @@ import {
   publicKeyOf,
   systemRandom,
 } from "@tentacle/transport/noise";
+import { bunPq } from "@tentacle/transport/pq-bun";
 import { acceptDevice } from "../src/device-accept.ts";
 import { DeviceAuthority } from "../src/device-authority.ts";
 import {
@@ -29,7 +30,9 @@ import {
   readIdentity,
   readSeen,
 } from "../src/device-store.ts";
+import type { DeviceIdentity } from "../src/device-store.ts";
 import { SessionHost } from "../src/session-host.ts";
+import { TEST_PQ_ID, devicePq } from "./support/pq.ts";
 
 /** This serve's project (docs/feat/mobile-projects.md §2). */
 const TEST_PROJECT = { key: "proj-0123456789ab", cwd: "/u/proj" };
@@ -161,9 +164,12 @@ function acceptOn(
 async function connect(
   phone: ByteCarrier,
   privateKey: Uint8Array,
-  remoteStatic: Uint8Array,
+  computer: DeviceIdentity,
 ): Promise<RpcPeer> {
+  const remoteStatic = computer.publicKey;
   const secure = await noiseInitiator(phone, {
+    ...(await devicePq(computer)),
+    kem: bunPq,
     staticKey: privateKey,
     remoteStatic,
     random: systemRandom,
@@ -182,6 +188,7 @@ describe("acceptDevice builds a real Connection on a plain channel", () => {
     const identity = readIdentity(configDir);
     if (!identity.ok) throw new Error(identity.reason);
     const added = addDevice(configDir, {
+      pqId: TEST_PQ_ID,
       project: TEST_PROJECT,
       publicKey: publicKeyOf(key(2)),
       name: "iPhone",
@@ -189,7 +196,7 @@ describe("acceptDevice builds a real Connection on a plain channel", () => {
     });
     if (!added.ok) throw new Error(added.reason);
     const h = acceptOn(configDir);
-    const peer = await connect(h.phone, key(2), identity.identity.publicKey);
+    const peer = await connect(h.phone, key(2), identity.identity);
     try {
       const result = (await peer.request("initialize", {
         protocolVersion: PROTOCOL_VERSION,
@@ -214,7 +221,7 @@ describe("acceptDevice builds a real Connection on a plain channel", () => {
     const identity = readIdentity(configDir);
     if (!identity.ok) throw new Error(identity.reason);
     const h = acceptOn(configDir);
-    const denied = await connect(h.phone, key(9), identity.identity.publicKey).catch((e) => e);
+    const denied = await connect(h.phone, key(9), identity.identity).catch((e) => e);
     expect((denied as NoiseError).kind).toBe("denied");
     await tick();
     expect(h.built()).toBe(0);
@@ -230,6 +237,7 @@ describe("acceptDevice builds a real Connection on a plain channel", () => {
     const identity = readIdentity(configDir);
     if (!identity.ok) throw new Error(identity.reason);
     const added = addDevice(configDir, {
+      pqId: TEST_PQ_ID,
       project: TEST_PROJECT,
       publicKey: publicKeyOf(key(2)),
       name: "iPhone",
@@ -249,7 +257,7 @@ describe("acceptDevice builds a real Connection on a plain channel", () => {
       setOnMessage: (h) => first.phone.setOnMessage(h),
       setOnClose: (h) => first.phone.setOnClose(h),
     };
-    const peer = await connect(tapped, key(2), identity.identity.publicKey);
+    const peer = await connect(tapped, key(2), identity.identity);
     await tick();
     peer.close();
     first.release();
@@ -278,6 +286,7 @@ describe("every outcome settles exactly once (the caller's slot)", () => {
     const identity = readIdentity(configDir);
     if (!identity.ok) throw new Error(identity.reason);
     addDevice(configDir, {
+      pqId: TEST_PQ_ID,
       project: TEST_PROJECT,
       publicKey: publicKeyOf(key(2)),
       name: "iPhone",
@@ -301,7 +310,7 @@ describe("every outcome settles exactly once (the caller's slot)", () => {
       setOnMessage: (cb) => phone.setOnMessage(cb),
       setOnClose: (cb) => phone.setOnClose(cb),
     };
-    const abandoned = await connect(hangsUp, key(2), identity.identity.publicKey).catch((e) => e);
+    const abandoned = await connect(hangsUp, key(2), identity.identity).catch((e) => e);
     expect((abandoned as NoiseError).kind).toBe("closed");
     await tick();
     expect(h.settled()).toBe(1);
@@ -328,13 +337,14 @@ describe("every outcome settles exactly once (the caller's slot)", () => {
     const identity = readIdentity(configDir);
     if (!identity.ok) throw new Error(identity.reason);
     addDevice(configDir, {
+      pqId: TEST_PQ_ID,
       project: TEST_PROJECT,
       publicKey: publicKeyOf(key(2)),
       name: "iPhone",
       now: 2_000,
     });
     const h = acceptOn(configDir);
-    const peer = await connect(h.phone, key(2), identity.identity.publicKey);
+    const peer = await connect(h.phone, key(2), identity.identity);
     await peer.request("initialize", {
       protocolVersion: PROTOCOL_VERSION,
       clientCapabilities: {},
@@ -359,13 +369,14 @@ describe("every outcome settles exactly once (the caller's slot)", () => {
     const identity = readIdentity(configDir);
     if (!identity.ok) throw new Error(identity.reason);
     addDevice(configDir, {
+      pqId: TEST_PQ_ID,
       project: TEST_PROJECT,
       publicKey: publicKeyOf(key(2)),
       name: "iPhone",
       now: 2_000,
     });
     const h = acceptOn(configDir, { closeAfterConfirm: true });
-    const peer = await connect(h.phone, key(2), identity.identity.publicKey);
+    const peer = await connect(h.phone, key(2), identity.identity);
     peer.close();
     await tick(60);
     expect(h.built()).toBe(1);
@@ -381,13 +392,14 @@ describe("every outcome settles exactly once (the caller's slot)", () => {
     const identity = readIdentity(configDir);
     if (!identity.ok) throw new Error(identity.reason);
     addDevice(configDir, {
+      pqId: TEST_PQ_ID,
       project: TEST_PROJECT,
       publicKey: publicKeyOf(key(2)),
       name: "iPhone",
       now: 2_000,
     });
     const h = acceptOn(configDir, { releaseInGap: true, closeAfterConfirm: true });
-    const peer = await connect(h.phone, key(2), identity.identity.publicKey);
+    const peer = await connect(h.phone, key(2), identity.identity);
     peer.close();
     await tick(60);
     expect(h.built()).toBe(1);
@@ -413,7 +425,7 @@ describe("every outcome settles exactly once (the caller's slot)", () => {
       closeAfterConfirm: true,
       pairingCheckMs: 5,
     });
-    const peer = await connect(h.phone, key(7), identity.identity.publicKey);
+    const peer = await connect(h.phone, key(7), identity.identity);
     peer.close();
     await tick(60);
     expect(h.built()).toBe(1);

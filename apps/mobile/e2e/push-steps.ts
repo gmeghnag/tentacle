@@ -49,12 +49,16 @@ export interface PushStepDeps {
   readonly pairedDeviceId: () => string | undefined;
   /** The device's push key, as the wire carries it (unpadded b64url, 32 bytes). */
   readonly pushKey: () => string;
+  /** The secret the device shares with the computer, as the wire carries it. */
+  readonly pushPsk: () => string;
   /** Write one device's registration into the daemon's own store. */
   readonly register: (input: {
     readonly deviceId: string;
     readonly token: string;
     readonly env: "sandbox" | "production";
     readonly key: string;
+    /** The secret shared with the computer, unpadded b64url (32 bytes). */
+    readonly psk: string;
   }) => void;
   /** Raise one ask, so the daemon pushes to the registered device. */
   readonly promptOnce: () => Promise<void>;
@@ -128,6 +132,7 @@ export function createPushSteps(deps: PushStepDeps): PushSteps {
         token: HARNESS_APNS_TOKEN,
         env: "sandbox",
         key: deps.pushKey(),
+        psk: deps.pushPsk(),
       });
       const before = deps.apnsCount();
       await deps.promptOnce();

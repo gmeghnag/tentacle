@@ -11,6 +11,7 @@ import {
   PermissionBroker,
   type StreamEvent,
   type Tool,
+  noticePlainText,
 } from "@tentacle/core";
 import { Connection, type HostedSession, SessionHost } from "@tentacle/daemon";
 import { type LogCursor, LogCursorSchema } from "@tentacle/protocol";
@@ -158,7 +159,7 @@ async function setup() {
   const sessions = await openTuiSessions({ root, cwd }, { wanted: false }, () => {});
   if ("exit" in sessions) throw new Error("no sessions");
   const notices: string[] = [];
-  sessions.notices.onNotice((text) => notices.push(text));
+  sessions.notices.onNotice((text) => notices.push(noticePlainText(text)));
   const hooks: { check: () => Promise<void> } = { check: async () => {} };
   let lockedPath: string | null = null;
   const tools: Tool[] = [

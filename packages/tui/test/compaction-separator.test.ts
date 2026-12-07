@@ -5,6 +5,7 @@
  * cancel keep their harness lines, with their levels.
  */
 import { describe, expect, test } from "bun:test";
+import { info, warning } from "@tentacle/core";
 import { addRow } from "../src/queued.ts";
 import { onCompactionSettled } from "../src/send-now.ts";
 
@@ -36,12 +37,12 @@ describe("onCompactionSettled: success is a separator, not a notice", () => {
 
   test("a failure keeps its `▲` line and writes no separator", () => {
     const out = onCompactionSettled({ ...idle, result: { ok: false, error: new Error("down") } });
-    expect(out.notice).toBe("_Compact failed: Error: down_");
-    expect(out.level).toBe("warn");
+    expect(out.notice).toEqual(warning("Couldn't compact", "down"));
+    expect(out.notice?.level).toBe("warning");
     expect(out.separator).toBeUndefined();
   });
 
-  test("a send-now's cancel keeps its `◇` info line and writes no separator", () => {
+  test("a send-now's cancel keeps its `○` info line and writes no separator", () => {
     // Mutation: mark a cancel `warn` → the `▲` would claim a failure that the
     // person already knows about (they did it).
     const cancelled = Object.assign(new Error("cancelled"), { code: -32010 });
@@ -50,8 +51,8 @@ describe("onCompactionSettled: success is a separator, not a notice", () => {
       sendNowOwns: true,
       result: { ok: false, error: cancelled },
     });
-    expect(out.notice).toBe("_Compaction cancelled — sending now._");
-    expect(out.level).toBeUndefined();
+    expect(out.notice).toEqual(info("Compaction cancelled · sending now"));
+    expect(out.notice?.level).toBe("info");
     expect(out.separator).toBeUndefined();
   });
 

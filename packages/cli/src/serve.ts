@@ -37,6 +37,7 @@ import {
   ProxyModelProvider,
   type PushNotifier,
   type PushRegistrationsSource,
+  type PushSkip,
   type ReapPolicy,
   type Reapable,
   type RunningRelayLink,
@@ -70,6 +71,7 @@ import {
   sweepIntervalFor,
   writeDaemonRecord,
 } from "@tentacle/daemon";
+import { setSecretNoticeSink } from "@tentacle/exec";
 import type { ModelPurpose, SessionSettings, SessionSettingsReport } from "@tentacle/protocol";
 import { relayAddress } from "@tentacle/protocol";
 import type { BrowserToolset } from "@tentacle/tools";
@@ -285,6 +287,17 @@ export function createServeAgent(
     readonly apps?: () => AppsLink | null;
     /** The session's container previews (docs/feat/container-apps-devices.md). */
     readonly previews?: () => PreviewsLink | null;
+    /**
+     * May THIS turn's desktop actions be lent without asking (docs/feat/
+     * desktop-auto-accept.md D3)? The session's own answer, read per call —
+     * `serve` spreads its `AgentContext` in, so the daemon's seam arrives here.
+     */
+    readonly desktopAuto?: (turnId: string) => boolean;
+    /**
+     * The session's auto-accept generation (docs/feat/desktop-auto-accept.md
+     * D4/amend. 1): read beside `desktopAuto`, so a switch-off voids the grants.
+     */
+    readonly desktopAutoEpoch?: () => number;
   },
   /** The daemon-wide MCP set: its tools join every registry this builds (S2). */
   mcpHub?: Pick<McpHub, "onBuilt">,
@@ -336,6 +349,10 @@ export function createServeAgent(
       // The user's own desktop (desktop-control D1), only when a helper is
       // installed AND its probe said `ok`. `tunnelledAgent` (a pod) never passes it.
       ...(desktop !== undefined ? { desktop } : {}),
+      // D3 (docs/feat/desktop-auto-accept.md): auto-accept's desktop lend, read
+      // per action from the session. A pod daemon reports none → never lent.
+      ...(ctx.desktopAuto ? { desktopAuto: ctx.desktopAuto } : {}),
+      ...(ctx.desktopAutoEpoch ? { desktopAutoEpoch: ctx.desktopAutoEpoch } : {}),
     },
   );
   // The MCP tools join THIS registry too — now, or at settle through the hub's
@@ -392,10 +409,32 @@ function buildPush(
   const pushDirOf = devices.configDir;
   let link: RunningRelayLink | undefined;
   let host: SessionHost | undefined;
+  /**
+   * Skipped push records already reported in THIS process (docs/feat/push-psk.md
+   * design 5). Every v1 record on disk becomes "skipped" at the upgrade, and a
+   * skip with no line was invisible (the store promised one, nothing read it) —
+   * so the one moment notifications stop is the one moment nothing said why.
+   * Once per process, not once per push: the answer does not change.
+   */
+  const reportedSkips = new Set<string>();
+  const reportSkips = (skipped: readonly PushSkip[]): void => {
+    for (const skip of skipped) {
+      // The FILE's id, not its path: an audit line never carries a directory.
+      const id8 = (skip.path.split(/[\\/]/).pop() ?? "").slice(0, 8);
+      const where = `${id8} ${skip.reason.split(": ")[0]}`;
+      if (reportedSkips.has(where)) {
+        continue;
+      }
+      reportedSkips.add(where);
+      options.onAudit?.(`push-skipped ${where}`);
+    }
+  };
   /** The registrations (P5's store), filtered by the authority's snapshot at push time. */
   const registrations: PushRegistrationsSource = {
     registered: () => {
-      const usable = readPushRegistrations(pushDirOf).registrations;
+      const store = readPushRegistrations(pushDirOf);
+      reportSkips(store.skipped);
+      const usable = store.registrations;
       // The authority's own snapshot is the push-time check (F14): a revoke that
       // landed but whose file survived is still not pushed to.
       return [...usable.keys()].filter((id) => devices.knows(id));
@@ -531,13 +570,14 @@ function buildLiveActivity(
       const read = readLiveRegistration(storeDir, deviceId);
       return read.ok ? read.registration : undefined;
     },
-    pushKeyOf: (deviceId) => {
-      // The seal's recipient key is task 16's per-device push key: the SAME key
-      // the phone already opens a notification with, so the widget needs no
-      // second Keychain item. No banner registration → no key → the delivery is
-      // dropped with a line (never silently).
+    pushRecipientOf: (deviceId) => {
+      // The seal's recipient pair is task 16's per-device push key AND its
+      // secret: the SAME record the phone already opens a notification with, so
+      // the widget needs no second Keychain item and one read gives both. No
+      // banner registration → no pair → the delivery is dropped with a line
+      // (never silently), and never sealed in the retired Auth mode.
       const read = readPushRegistration(storeDir, deviceId);
-      return read.ok ? read.registration.key : undefined;
+      return read.ok ? { key: read.registration.key, psk: read.registration.psk } : undefined;
     },
     forget: (deviceId, token) => {
       deleteLiveRegistration(storeDir, deviceId, token);
@@ -627,6 +667,10 @@ export async function startDaemon(
   config: TentacleConfig,
   options: ServeOptions,
 ): Promise<ServeHandle> {
+  // A secret store that falls back to a plain file (DPAPI down) says so through
+  // the daemon's notice path (docs/feat/windows-secrets.md D5); before the first
+  // store is touched, cleared in `stop`.
+  setSecretNoticeSink(options.onNotice);
   // The daemon-only state: the store lock (one daemon per project), the
   // tombstones and the relay identity (docs/feat/remote-access-u0b.md D1).
   const dir = daemonStoreDir(config);
@@ -683,12 +727,20 @@ export async function startDaemon(
     execPath: process.execPath,
   });
   const desktopOffer = await desktopLink.ready();
+  /** Filled once the relay link exists (below); the desktop toolset reads it per call. */
+  const relayLinkRef: { current: RunningRelayLink | undefined } = { current: undefined };
   const desktopTools = desktopOffer.offered
     ? {
         toolset: desktopToolsetOf(desktopLink, config.desktop.neverCapture, {
           actions: desktopOffer.actions,
           cwd: config.cwd,
           os: desktopOffer.os,
+          // EXPERIMENTAL live video (docs/feat/live-lv1c.md): the flag AND a
+          // helper that can stream. `serve` alone: a pod/worker has no port.
+          liveVideo: config.desktop.liveVideo === true && desktopOffer.stream === true,
+          // LV4 (docs/feat/live-lv4.md): our relay's TURN mint, LATE-BOUND — the
+          // relay link is built further down, and only by `serve` (no pod path).
+          turn: () => relayLinkRef.current?.turn(),
         }),
         offered: true as const,
       }
@@ -749,7 +801,7 @@ export async function startDaemon(
       browserPort,
       desktopTools,
     );
-    return listen(
+    const handle = await listen(
       sessionHost,
       options,
       ttl,
@@ -769,6 +821,7 @@ export async function startDaemon(
         await sessionHost.stopShares();
         await persister?.stop();
         devices?.stop();
+        setSecretNoticeSink(undefined);
         lock.release();
       },
       devices,
@@ -785,6 +838,10 @@ export async function startDaemon(
       // relay is on (docs/feat/mobile-projects.md §5): it names the direct route.
       dir,
     );
+    // The desktop toolset's TURN mint goes through this daemon's relay link
+    // (docs/feat/live-lv4.md); until it exists (or with the relay off) → no servers.
+    relayLinkRef.current = handle.relay;
+    return handle;
   } catch (error) {
     mcpHub.dispose();
     browserLink.dispose();
@@ -1279,6 +1336,9 @@ function listen(
   // give a secret turns the relay OFF with a notice and leaves the file alone
   // (AGENTS §7 on-disk rule) — the daemon itself keeps serving.
   const relayLinkUrl = relaySecret?.ok === true ? relay?.url : undefined;
+  if (relaySecret?.ok === true && relaySecret.notice !== undefined) {
+    options.onNotice?.(relaySecret.notice);
+  }
   if (relaySecret !== undefined && !relaySecret.ok) {
     options.onNotice?.(
       relay !== undefined

@@ -27,6 +27,7 @@ import {
   writePresence,
 } from "../src/run-state.ts";
 import { openTuiSessions } from "../src/tui-sessions.ts";
+import { plain } from "./support/notice-plain.ts";
 
 const UID = "66666666-6666-4666-8666-666666666666";
 const entry: KeptEntry = {
@@ -149,7 +150,7 @@ async function rig(
   );
   if ("exit" in sessions) throw new Error("no sessions");
   const notices: string[] = [];
-  sessions.notices.onNotice((text, hint) => notices.push(hint ? `${text} ${hint}` : text));
+  sessions.notices.onNotice((n) => notices.push(n.detail ? `${n.text} ${n.detail}` : n.text));
   const drain = sessions.saver.drain.bind(sessions.saver);
   sessions.saver.drain = async (options) => {
     const read = readOwner(dir);
@@ -386,7 +387,9 @@ describe("H13 joinRun → finish: one recorded order (docs/feat/detached-handove
     // Mutation: invert the notice's test → a kept run is told its quit deletes it.
     const removing = await rig();
     await (await removing.join()).finish(true);
-    expect(removing.notices.join("\n")).toContain("Quitting removes the container");
+    expect(plain(removing.notices.join("\n"))).toContain(
+      "Quitting deletes this container unless another session uses it a running turn stops",
+    );
     const kept = await rig({ rm: false });
     await (await kept.join()).finish(true);
     expect(kept.notices.join("\n")).not.toContain("Quitting removes");
@@ -633,7 +636,7 @@ describe("D23 auto-accept on attach: the bit is owner.json's only (docs/fix/deta
     const on = await rig({ owner: { autoAccept: true } });
     const joined = await on.join();
     expect(joined.autoAccept.current()).toBe(true);
-    expect(on.notices).toContain(ON);
+    expect(on.notices).not.toContain(ON); // D15: the footer says it; no notice
     const read = readOwner(on.dir);
     expect(read.kind === "owner" && read.owner.autoAccept).toBe(true); // copied, not `false`
     joined.autoAccept.stop();
@@ -1368,7 +1371,9 @@ describe("the rows with no test (review finding 7)", () => {
     mkdirSync(ownerPath(r.dir));
     const joined = await r.join();
     expect(joined.kind).toBe("joined");
-    expect(r.notices.join("")).toContain("state file could not be written");
+    expect(plain(r.notices.join(""))).toContain(
+      "Couldn't write the run's state file tentacle ps may show it wrongQuitting deletes this container unless another session uses it a running turn stops",
+    );
   });
 });
 

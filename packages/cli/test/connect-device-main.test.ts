@@ -59,19 +59,21 @@ async function addRecord(name: string, id = "ab".repeat(16)) {
       id,
       computer: "workstation",
       computerKey: encodeBase64Url(new Uint8Array(32).fill(7)),
+      computerPqId: encodeBase64Url(new Uint8Array(32).fill(8)),
       deviceId: "0123456789abcdef",
       addresses: ["ws://127.0.0.1:1/e2e"],
       keyStore: "file",
     },
     name,
   );
-  await defaultKeyStores(configDir, "linux").file.put(record.id, new Uint8Array(32).fill(3));
+  await defaultKeyStores(configDir, "linux").file.put(record.id, new Uint8Array(64).fill(3));
   return record;
 }
 
 const LINE = formatPairingPayload({
-  v: 2,
+  v: 3,
   key: new Uint8Array(32).fill(7),
+  pqId: new Uint8Array(32).fill(8),
   computer: "Work Station",
   code: "ABCDEFGHJK",
   addresses: ["ws://127.0.0.1:1/e2e"],

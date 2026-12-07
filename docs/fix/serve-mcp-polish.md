@@ -164,7 +164,7 @@ Tests live in existing suites (below), no new suite needed except the pure peer 
 | `srv.requestIP` missing or null | `at unknown` — no throw, no missing field. |
 | Token presented wrongly | 401 unchanged; the token appears nowhere in the log (nor its length). |
 | Bind `0.0.0.0` / `::` / `[::]` | Hint `127.0.0.1` / `[::1]` / `[::1]`, scheme and port kept. |
-| Bind a real host (`192.168.1.5`, `localhost`, a name) | Kept verbatim — the hint stays reachable from another machine. |
+| Bind a real host (`203.0.113.5`, `localhost`, a name) | Kept verbatim — the hint stays reachable from another machine. |
 | TLS serve | `https://…`, unchanged by `hintUrl`. |
 | `port: 0`/wildcard for A2A | Untouched (A2A line keeps today's behaviour; D8). |
 
@@ -175,7 +175,7 @@ Red first (§9), each named by the property it pins.
 - **T1 (red today: mcp-tools.test.ts:519 fails on exact equality)** — `packages/daemon/test/mcp-tools.test.ts`, the rig's real `startWsServer` on loopback `port: 0` (:460-468): after the three 401s, every line starting `mcp-auth-failure` matches `/ at (127\.0\.0\.1|::1|::ffff:127\.0\.0\.1) ua "/`, and the collected audit contains **none** of `"nope"`, `WS_TOKEN`, `MCP_TOKEN`, `"Bearer"` (non-vacuity: the tokens *were* presented, so a "never logged" assertion that passes on an unwired sink is checked by also asserting the address is there).
 - **T2 (pure, new `packages/daemon/test/external-peer.test.ts`)** — `sanitizeUserAgent`: `"a\r\nb\x1b[2Jc"` → one line, no CR/LF/ESC; 400 ASCII chars → ≤ 120; `null`/`""` → `-`; a `"` → `'`. `describePeer`: a fake `srv` with `requestIP: () => null` or none → `at unknown ua "…"`.
 - **T3** — `packages/daemon/test/mcp-tools.test.ts` (a rig WITHOUT the MCP route): an unauthorized `POST /mcp` logs a line that starts `auth-failure /mcp` **and** names the peer — the property `project-pairing.test.ts:466`'s `startsWith` relies on is asserted in the same test.
-- **T4** — `packages/cli/test/serve-mcp-e2e.test.ts` (extends :143-147, imports `mcpAddHint` at :20): `hintUrl("http://0.0.0.0:4001")` → `http://127.0.0.1:4001`; `http://[::]:4001` → `http://[::1]:4001`; `https://0.0.0.0:443` → `https://127.0.0.1:443`; `http://192.168.1.5:4001` and `http://127.0.0.1:4001` unchanged; and `mcpAddHint(hintUrl("http://0.0.0.0:4001"))` contains no `0.0.0.0`.
+- **T4** — `packages/cli/test/serve-mcp-e2e.test.ts` (extends :143-147, imports `mcpAddHint` at :20): `hintUrl("http://0.0.0.0:4001")` → `http://127.0.0.1:4001`; `http://[::]:4001` → `http://[::1]:4001`; `https://0.0.0.0:443` → `https://127.0.0.1:443`; `http://203.0.113.5:4001` and `http://127.0.0.1:4001` unchanged; and `mcpAddHint(hintUrl("http://0.0.0.0:4001"))` contains no `0.0.0.0`.
 - **T5 (red: a second session today)** — `packages/daemon/test/mcp-tools.test.ts`: the same `tools/call session_start` posted twice (no `key`) → identical `sessionId` and `turnId`, `attachedSessionIds()` length 1, `session_list` shows one «MCP: …» session, one `mcp-start-replayed` audit line.
 - **T6 (non-vacuity of T5)** — same suite: two *different* prompts back to back → two sessions with different ids (proves the fix is not a global dedupe).
 - **T7** — same suite, modern era + `io.modelcontextprotocol/tasks` declared: two identical keyed calls → one session **and** the same `taskId`; `tasks/get` on it answers one task.
@@ -386,7 +386,7 @@ The gate after round 1 failed one test, in a file this task never touched:
 | gate flake (`args.test.ts`) | `withCleanEnv` strips nothing | `(fail)` leak test: `[config error] … unknown profile "leaked-by-another-file"` |
 
 **Regressions checked on the diff:**
-- `bracketV6Host` leaves bracketed, IPv4 and named hosts unchanged (pinned: `[::]`, `192.168.1.5`, `localhost`, `127.0.0.1`, `not a url`).
+- `bracketV6Host` leaves bracketed, IPv4 and named hosts unchanged (pinned: `[::]`, `203.0.113.5`, `localhost`, `127.0.0.1`, `not a url`).
 - The `RpcPeer.prototype.request` patch is undone by the file's `afterEach` `cleanups`, which also release the held promise.
 - `withCleanEnv` restores every `TENTACLE_*` it removed, and supersedes the old `KEYS` list (including `TENTACLE_POD_NAMESPACE`).
 

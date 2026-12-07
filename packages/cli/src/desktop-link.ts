@@ -32,6 +32,7 @@ import {
   type DesktopProbeResult,
   DesktopProbeResult as DesktopProbeResultSchema,
   type DesktopToolset,
+  type DesktopToolsetOptions,
   createDesktopToolset,
   encodeDesktopRequest,
   isReadOnlyDesktopOp,
@@ -87,24 +88,33 @@ export function desktopToolsetOf(
     readonly cwd: string;
     /** The probe's OS, as the wire reports it (narrowed by `desktopKeysOsOf`). */
     readonly os: DesktopProbeResult["os"];
+    /**
+     * Live video (docs/feat/live-lv1c.md): `desktop.liveVideo` AND the probe's
+     * `stream` fact, decided by the host. Absent → off.
+     */
+    readonly liveVideo?: boolean;
+    /** The relay's TURN mint (docs/feat/live-lv4.md), late-bound by `serve`. Absent → no servers. */
+    readonly turn?: DesktopToolsetOptions["turn"];
   },
 ): DesktopToolset {
   const now = (): number => Date.now();
+  // One fan-out for the lease store's changes and the live view's (`changed`).
+  const fanOut = (sessionId: string): void => {
+    for (const listener of watchers) {
+      try {
+        listener(sessionId);
+      } catch {
+        // One session's banner never starves another's.
+      }
+    }
+  };
   const leases = new DesktopLeases({
     now,
     arm: (arm) => link.call("arm", { ...arm }),
     //Fire-and-forget: a lease also ends from a timer or the helper's own event.
     disarm: (token) => void link.call("disarm", { token }).catch(() => {}),
     labelOf: (sessionId) => `${basename(input.cwd)} · ${sessionId.slice(0, 8)}`,
-    onChange: (sessionId) => {
-      for (const listener of watchers) {
-        try {
-          listener(sessionId);
-        } catch {
-          // One session's banner never starves another's.
-        }
-      }
-    },
+    onChange: fanOut,
   });
   // D4: each hosted session (and the toolset's thumbnail cache) watches here.
   const watchers = new Set<(sessionId: string) => void>();
@@ -122,6 +132,9 @@ export function desktopToolsetOf(
     actions: input.actions,
     os: desktopKeysOsOf(input.os),
     now,
+    liveVideo: input.liveVideo === true,
+    changed: fanOut,
+    ...(input.turn === undefined ? {} : { turn: input.turn }),
   });
   link.onEvent((event) => toolset.onHelperEvent(event));
   link.onExit(() => toolset.helperExited());
@@ -191,7 +204,20 @@ export interface DesktopLinkOptions {
   readonly actionTimeoutMs?: number;
   /** Default `DESKTOP_MAX_LINE_BYTES`; a test lowers it instead of piping 32 MiB. */
   readonly maxLineBytes?: number;
+  /**
+   * Default `DESKTOP_DRAIN_GRACE_MS`: how long an exit waits for the child's
+   * stdout to end before it fails what is pending. A test lowers it.
+   */
+  readonly drainGraceMs?: number;
 }
+
+/**
+ * A reply already in the pipe wins over the exit that follows it, but the pipe
+ * is not trusted to end: on win32 a child that died while a request was being
+ * written to it can leave its stdout stream open for good, and a call waiting
+ * on that drain would hang to its deadline. A reply not read by now is lost.
+ */
+export const DESKTOP_DRAIN_GRACE_MS = 250;
 
 export interface DesktopLink {
   /** Probe ONCE (bounded), spawning only when a helper exists. Idempotent. */
@@ -225,6 +251,11 @@ const MALFORMED = "the desktop helper sent a malformed reply";
 const OVERSIZE = "the desktop helper sent an oversized reply";
 const STOPPED = DESKTOP_STOPPED_MESSAGE;
 const CLOSED = "the desktop link is closed";
+
+/** A sink call's late failure (a dead pipe) is the exit event's business, never an unhandled rejection. */
+function swallow(result: unknown): void {
+  if (result instanceof Promise) result.catch(() => {});
+}
 
 export function createDesktopLink(options: DesktopLinkOptions): DesktopLink {
   const spawner: DesktopSpawner =
@@ -277,8 +308,11 @@ export function createDesktopLink(options: DesktopLinkOptions): DesktopLink {
     const stdin = child?.stdin;
     if (stdin === null || stdin === undefined) return;
     try {
-      stdin.write(encodeDesktopRequest({ id, ...request } as never));
-      stdin.flush?.();
+      // A FileSink reports a dead pipe ASYNCHRONOUSLY (a rejected promise from
+      // `write`/`flush`, `EPIPE` on win32); unhandled, it is an unhandled
+      // rejection that aborts a running test — the exit event is the news.
+      swallow(stdin.write(encodeDesktopRequest({ id, ...request } as never)));
+      swallow(stdin.flush?.());
     } catch {
       // the child died between the decision and the write
     }
@@ -357,7 +391,12 @@ export function createDesktopLink(options: DesktopLinkOptions): DesktopLink {
       } catch {
         // already closed
       }
-      void finished.then(() => {
+      let graceTimer: ReturnType<typeof setTimeout> | undefined;
+      const grace = new Promise<void>((resolveGrace) => {
+        graceTimer = setTimeout(resolveGrace, options.drainGraceMs ?? DESKTOP_DRAIN_GRACE_MS);
+      });
+      void Promise.race([finished, grace]).then(() => {
+        clearTimeout(graceTimer);
         if (child !== proc) return; // killed earlier: its pendings are already failed
         child = undefined;
         failAll(STOPPED);
@@ -503,12 +542,17 @@ export function createDesktopLink(options: DesktopLinkOptions): DesktopLink {
    * armed on the helper — nothing else would take it back (the store's own
    * `close` only forgets it), so disarm it here, fire-and-forget. `arm`/
    * `disarm` themselves carry no token to revoke.
+   *
+   * A live-video start (docs/feat/live-lv1c.md OD-C2) is the exception: its
+   * token is the LEASE's, which the person granted, so a slow sidecar must stop
+   * the stream (`stream_stop`), never end the lease. `stream_stop` disowns
+   * nothing.
    */
   function disownToken(op: DesktopHelperOp, args: Record<string, unknown>): void {
-    if (isReadOnlyDesktopOp(op) || op === "arm" || op === "disarm") return;
+    if (isReadOnlyDesktopOp(op) || op === "arm" || op === "disarm" || op === "stream_stop") return;
     const token = args.token;
     if (typeof token !== "string" || token === "") return;
-    send(nextId++, { op: "disarm", token });
+    send(nextId++, { op: op === "stream_start" ? "stream_stop" : "disarm", token });
   }
 
   /** One op on the live child, with its deadline and its abort hook. */

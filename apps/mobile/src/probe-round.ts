@@ -2,6 +2,7 @@
  * One round of the Computers screen's probes, and how each result folds into
  * what the screen already knows (docs/fix/mobile-probe-dead-project.md).
  */
+import { type ComputerRecordLike, type ComputerRow, computerRows } from "./computer-rows.ts";
 import type { ComputerEntry } from "./computer-store.ts";
 import type { ProjectObservation, ProjectRecordLike } from "./project-rows.ts";
 
@@ -31,7 +32,8 @@ export function probeRound(
 ): Promise<readonly ProjectObservation[]> {
   return Promise.all(
     entries.map(async (entry) => {
-      const observation = entry.state === "broken" ? BROKEN : await observe(entry);
+      // A `broken` or `repair` record is never dialled (F-K2; pq-identity O8).
+      const observation = entry.state === "paired" ? await observe(entry) : BROKEN;
       onLanded?.(entry.id, observation);
       return observation;
     }),
@@ -54,4 +56,41 @@ export function withObservation(
   );
   known.set(id, observation);
   return { records, observations: records.map((record) => known.get(record.id)) };
+}
+
+/** `rows` with `row` set by its id (replacing the one the screen had). */
+export function mergeRow(rows: readonly ComputerRow[], row: ComputerRow): readonly ComputerRow[] {
+  return [...rows.filter((known) => known.id !== row.id), row];
+}
+
+function rowOf(entry: ComputerEntry, observation: ProjectObservation): ComputerRow {
+  const record: ComputerRecordLike = {
+    id: entry.id,
+    name: entry.state === "broken" ? entry.name : entry.computer.name,
+    ...(entry.state === "broken" ? { broken: true } : {}),
+    ...(entry.state === "repair" ? { repair: true } : {}),
+  };
+  const [row] = computerRows([record], [observation.probe], [observation.diagnosis]);
+  return row as ComputerRow;
+}
+
+/**
+ * The drawer's probe round (docs/fix/mobile-offline-scope.md): every entry's
+ * `ComputerRow`, delivered through `onRow` AS EACH probe lands, so one slow
+ * project holds back its own row only. Resolves, in `entries` order, when all
+ * have landed. The wording is `computerRows`'s, never decided here.
+ */
+export async function probeRows(
+  entries: readonly ComputerEntry[],
+  observe: (entry: Extract<ComputerEntry, { state: "paired" }>) => Promise<ProjectObservation>,
+  onRow?: (row: ComputerRow) => void,
+): Promise<readonly ComputerRow[]> {
+  const byId = new Map(entries.map((entry) => [entry.id, entry]));
+  const observations = await probeRound(entries, observe, (id, observation) => {
+    const entry = byId.get(id);
+    if (entry !== undefined) {
+      onRow?.(rowOf(entry, observation));
+    }
+  });
+  return entries.map((entry, index) => rowOf(entry, observations[index] as ProjectObservation));
 }

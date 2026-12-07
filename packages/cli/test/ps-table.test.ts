@@ -77,6 +77,7 @@ function fixture(): string {
       id: "ab".repeat(16),
       computer: "workstation",
       computerKey: Buffer.alloc(32, 7).toString("base64url"),
+      computerPqId: Buffer.alloc(32, 8).toString("base64url"),
       deviceId: "0123456789abcdef",
       addresses: ["wss://relay.example/d/ASSIST/e2e"],
       keyStore: "file",

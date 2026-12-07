@@ -1,11 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { SessionController } from "../src/App.tsx";
 import { command } from "../src/commands/context-window.ts";
-import {
-  describeContextWindow,
-  meterWindow,
-  serverWindowNotice,
-} from "../src/context-window-view.ts";
+import { describeContextWindow, meterWindow } from "../src/context-window-view.ts";
 
 // docs/feat/context-exhaustion-s2.md D6.
 const SMALLER = { configured: 115_000, server: 32_000, effective: 32_000 };
@@ -28,18 +24,6 @@ describe("describeContextWindow", () => {
   });
 });
 
-describe("serverWindowNotice", () => {
-  test("only when the server is SMALLER than configured", () => {
-    expect(serverWindowNotice(SMALLER)).toBe(
-      "Server context is 32k (config says 115k) · using 32k",
-    );
-    expect(serverWindowNotice(LARGER)).toBeNull();
-    expect(serverWindowNotice(UNKNOWN)).toBeNull();
-    expect(serverWindowNotice({ configured: 8192, server: 8192, effective: 8192 })).toBeNull();
-    expect(serverWindowNotice(undefined)).toBeNull();
-  });
-});
-
 describe("meterWindow", () => {
   test("the effective window for the same model, the view's after a /model switch", () => {
     expect(meterWindow(115_000, SMALLER)).toBe(32_000);
@@ -54,7 +38,7 @@ describe("/context", () => {
     return {
       notices,
       ctx: {
-        pushNotice: (text: string) => notices.push(text),
+        pushReply: (text: string) => notices.push(text),
         sessionRef: { current: session as SessionController | null },
         contextTokens: () => tokens,
         contextWindow: () => 115_000,

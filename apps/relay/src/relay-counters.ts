@@ -26,6 +26,9 @@ export const RELAY_COUNTERS = [
   "pushesSent",
   "pushesFailed",
   "pushesRejected",
+  /** TURN credentials minted / refused (docs/feat/live-lv4.md). */
+  "turnMinted",
+  "turnRefused",
 ] as const;
 
 export type RelayCounter = (typeof RELAY_COUNTERS)[number];
@@ -70,6 +73,10 @@ export function counterOfLogLine(line: string): RelayCounter | undefined {
         return undefined;
       }
       return third === "sent" ? "pushesSent" : "pushesFailed";
+    case "turn-minted":
+      return "turnMinted";
+    case "turn-refused":
+      return "turnRefused";
     default:
       return undefined;
   }

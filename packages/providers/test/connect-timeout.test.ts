@@ -63,7 +63,7 @@ function probeThat(behaviour: number | "silent" | "refused"): ProbeSpy {
 }
 
 const NO_PROXY_ENV = {};
-const URL_ = "http://192.168.1.17:8080/v1/chat/completions";
+const URL_ = "http://10.0.0.17:8080/v1/chat/completions";
 
 /** The outcome, or `{ error: "hung" }` after 2 s — so a missing timeout fails on an assertion. */
 async function settle(p: Promise<unknown>): Promise<{ value?: unknown; error?: unknown }> {
@@ -94,7 +94,7 @@ describe("withConnectTimeout", () => {
     const elapsed = performance.now() - started;
     expect(error).toBeInstanceOf(ModelUnreachableError);
     expect((error as Error).message).toBe(
-      "model unreachable: 192.168.1.17:8080 did not answer in 0.03s",
+      "model unreachable: 10.0.0.17:8080 did not answer in 0.03s",
     );
     expect((error as { code?: unknown }).code).toBe("ECONNTIMEOUT");
     expect(elapsed).toBeLessThan(1000);
@@ -211,7 +211,7 @@ describe("createModelProvider — connect timeout", () => {
       const p = probeThat("silent");
       const model = createModelProvider({
         provider,
-        baseURL: "http://192.168.1.17:8080/v1",
+        baseURL: "http://10.0.0.17:8080/v1",
         model: "m",
         fetch: f.fetch,
         connectProbe: p.probe,
@@ -225,7 +225,7 @@ describe("createModelProvider — connect timeout", () => {
         })(),
       );
       expect(failure).toBeInstanceOf(ModelUnreachableError);
-      expect((failure as Error).message).toContain("192.168.1.17:8080 did not answer");
+      expect((failure as Error).message).toContain("10.0.0.17:8080 did not answer");
       expect(f.calls()).toBe(1);
     });
   }

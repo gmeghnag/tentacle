@@ -9,6 +9,7 @@ import { render } from "ink-testing-library";
 import { App } from "../src/App.tsx";
 import type { SessionController } from "../src/app-types.ts";
 import { emptyLedger, foldExit, foldReports, projectJobItems } from "../src/job-items.ts";
+import { itemLines } from "../src/render-lines.ts";
 import { messagesToItems } from "../src/resume.ts";
 import type { DisplayItem } from "../src/state.ts";
 import { inertSession } from "./session-stub.ts";
@@ -124,6 +125,8 @@ function mount(items: DisplayItem[], rows: readonly object[] = [], agents: reado
       app.stdin.write(`\u001B[<0;3;${y + 1}M`);
       app.stdin.write(`\u001B[<0;3;${y + 1}m`);
       await until(() => !frame().split("\n")[y]?.startsWith("❯ Ran "), frame);
+      // let the click's re-layout settle before the next row's y is read
+      await new Promise((r) => setTimeout(r, 60));
     }
   };
   return {
@@ -139,7 +142,7 @@ function mount(items: DisplayItem[], rows: readonly object[] = [], agents: reado
     heads: () =>
       frame()
         .split("\n")
-        .filter((l) => /^[●◇]/.test(l))
+        .filter((l) => /^[●○]/.test(l))
         .map((l) => l.trimEnd()),
   };
 }
@@ -159,7 +162,7 @@ describe("the App's job rows", () => {
       status: "exited",
       exitCode: 0,
     });
-    await t.shows(`◇ background job · job #2 · ${INTENT} · exited (code 0)`);
+    await t.shows(`○ job #2 finished · ${INTENT}`);
     // The TIMELINE only: the dock under the composer keeps its id column (D11).
     const frame = t.frame().split("───")[0] ?? "";
     for (const gone of ["bg-", "sa-", "BashOutput", "TTWO: exit 0", "MRVL: exit 0", "last 1"]) {
@@ -234,7 +237,7 @@ describe("the App's job rows", () => {
       status: "killed",
       exitCode: null,
     });
-    await t.shows("◇ background job · job #7 · Wait a bit · killed");
+    await t.shows("○ job #7 stopped · Wait a bit");
     t.app.unmount();
   });
 
@@ -276,7 +279,7 @@ describe("the App's job rows", () => {
       status: "exited",
       exitCode: 0,
     });
-    await t.shows("◇ background job · nap · Wait a bit · exited (code 0)");
+    await t.shows("○ nap finished · Wait a bit");
     const frame = t.frame().split("───")[0] ?? "";
     for (const gone of ["bg-1", "BashOutput", "shell_output({", "started background job"]) {
       expect(frame).not.toContain(gone);
@@ -286,6 +289,7 @@ describe("the App's job rows", () => {
 
   test("an unnamed launch reads `job #N`: never the wire's id", async () => {
     const t = mount(history(launch("bg-1", undefined, "sleep 20", "Wait a bit")));
+    await t.openGroups();
     await t.shows("● job #1  Wait a bit");
     // The command stays, on its `$` row (the shape every shell row keeps).
     await t.shows("⎿ $ sleep 20");
@@ -293,8 +297,72 @@ describe("the App's job rows", () => {
     t.app.unmount();
   });
 
+  const AGENT_ARGS = { description: "Run the test suite", prompt: "p", name: "tests" };
+  const agentLaunch = (verb: "started in" | "moved to"): Step => [
+    "c1",
+    "agent_task",
+    verb === "started in" ? { ...AGENT_ARGS, background: true } : AGENT_ARGS,
+    `${verb} background as sa-1 (name: tests): Run the test suite. Its report will arrive later as a [background] note; you can keep working or end your turn.`,
+  ];
+
+  for (const verb of ["started in", "moved to"] as const) {
+    test(`a background agent (${verb}): name + task, never the result or the id`, async () => {
+      const t = mount(history(agentLaunch(verb)));
+      await t.shows("● Agent · tests  Run the test suite");
+      for (const gone of ["sa-1", "background as", "[background]", "⎿"]) {
+        expect(t.frame()).not.toContain(gone);
+      }
+      // A click on the header opens the whole intent, and still no result.
+      const stdin = t.app.stdin as unknown as { listenerCount(event: string): number };
+      await until(() => stdin.listenerCount("readable") > 0, t.frame);
+      const y = t
+        .frame()
+        .split("\n")
+        .findIndex((l) => l.startsWith("● Agent · tests"));
+      t.app.stdin.write(`\u001B[<0;3;${y + 1}M`);
+      t.app.stdin.write(`\u001B[<0;3;${y + 1}m`);
+      await t.shows("⎿ Run the test suite");
+      expect(t.heads()).toContain("● Agent · tests");
+      expect(t.frame()).not.toContain("sa-1");
+      expect(t.frame()).not.toContain("background as");
+      t.app.unmount();
+    });
+  }
+
+  test("a live moved row with a sub-agent still draws its tree", async () => {
+    const [item] = history(agentLaunch("moved to"));
+    const sub = {
+      agentType: "explore",
+      description: "Run the test suite",
+      activities: ["Read a.ts"],
+      toolUses: 1,
+      tokens: 10,
+      done: true,
+      stopReason: "background",
+      movedTo: "sa-1",
+    };
+    const t = mount([{ ...item, sub } as unknown as DisplayItem]);
+    await t.shows("└─ → background · its report will arrive later");
+    expect(t.frame()).toContain("● Agent Run the test suite");
+    expect(t.frame()).not.toContain("● Agent · tests");
+    expect(t.frame()).not.toContain("sa-1");
+    t.app.unmount();
+  });
+
+  test("a narrow terminal keeps one row: the label first, the note cut", () => {
+    const [item] = projectJobItems(history(agentLaunch("started in")), new Map());
+    const lines = item === undefined ? [] : itemLines(item, { width: 28, expandAll: false });
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping SGR is the point
+    const plain = lines.map((l) => l.replace(/\u001b\[[0-9;]*m/g, ""));
+    expect(plain).toHaveLength(1);
+    expect(plain[0]).toStartWith("● Agent · tests  Run");
+    expect(plain[0]).toContain("…");
+    expect(plain[0]?.length).toBeLessThanOrEqual(28);
+  });
+
   test("Ctrl+O on a launch opens the command, never the model-facing result", async () => {
     const t = mount(history(launch("bg-1", "nap", "sleep 20", "Wait a bit")));
+    await t.openGroups();
     await t.shows("● nap  Wait a bit");
     const stdin = t.app.stdin as unknown as { listenerCount(event: string): number };
     await until(() => stdin.listenerCount("readable") > 0, t.frame);

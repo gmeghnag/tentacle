@@ -1336,6 +1336,19 @@ const FILE_KEYS: Readonly<Record<string, KeyDoc>> = {
       "The read-only desktop tools (`desktop_windows`, `desktop_shot`, `desktop_tree`, docs/feat/desktop-control.md) never list or capture these apps, case-insensitively. A starting list of password managers and credential prompts is ALWAYS in force: your entries are added to it and can never remove one, and `[]` keeps them. Read by THIS host (the local worker, `daemon`); never carried to a pod.",
     example: '["Signal", "Messages"]',
   },
+  "desktop.liveVideo": {
+    summary: "EXPERIMENTAL: live video of the leased window on a paired phone.",
+    kind: "leaf",
+    type: "boolean",
+    scope: "both",
+    carried: "no",
+    default: () => false,
+    resolved: (c) => c.desktop.liveVideo,
+    sourceKey: "desktopLiveVideo",
+    details:
+      "While the agent holds a control lease on a window, a paired phone may watch that window live (docs/feat/live-lv1c.md). The stream lives only inside the lease, on its window: it stops when the lease ends and pauses while the window is hidden. Needs the desktop helper's media sidecar (a local `bun run desktop:build` with Go). Read by `daemon` only; never carried to a pod. OFF until you turn it on.",
+    example: "true",
+  },
   "apps.enabled": {
     summary: "Offer the agent `app_publish` / `app_unpublish`.",
     kind: "leaf",
@@ -1796,7 +1809,7 @@ const FILE_KEYS: Readonly<Record<string, KeyDoc>> = {
     scope: "both",
     carried: "no",
     details:
-      "Directories or files, `~/…` or absolute. The default list is `~/.ssh`, `~/.aws`, `~/.kube`, `~/.config/gcloud`, `~/.docker/config.json`, `~/.netrc`. Tentacle's config dir and the `apiKeyCommand` key file are always hidden whatever this says.",
+      "Directories or files, `~/…` or absolute (on Windows also `~\\…`, `C:\\…`, `C:/…` or a UNC `\\\\server\\share`; a config path is per host, never carried to a container or pod). The default list is `~/.ssh`, `~/.aws`, `~/.kube`, `~/.config/gcloud`, `~/.docker/config.json`, `~/.netrc`. Tentacle's config dir and the `apiKeyCommand` key file are always hidden whatever this says.",
     example: '["~/.ssh", "~/.aws"]',
   },
   "mount.hideExtra": {
@@ -1888,6 +1901,16 @@ const FILE_KEYS: Readonly<Record<string, KeyDoc>> = {
     details:
       '`"hint"` (default) trusts the server\'s own `readOnlyHint`; `"none"` treats every tool of this server as a write; or give an array of the server\'s bare tool names that are reads, e.g. `["read_file", "list_dir"]`.',
     example: '"none"',
+  },
+  "mcpServers.*.startupTimeoutMs": {
+    summary: "Time budget in ms for each startup step of this server (default 10000).",
+    kind: "leaf",
+    type: "integer",
+    scope: "both",
+    carried: "no",
+    details:
+      "Applies to each startup step (`initialize`, then `tools/list`), not to the total. Raise it for a slow server, e.g. an `npx`-installed one on a cold cache. Other servers connect in parallel and are not delayed.",
+    example: "30000",
   },
   "mcpServers.*.url": {
     summary: "The server's MCP endpoint (an http server).",
@@ -2067,7 +2090,7 @@ const FILE_KEYS: Readonly<Record<string, KeyDoc>> = {
     envNote: "`:`-separated; empty = `[]`",
     sample: "~/scratch",
     details:
-      "Absolute or `~/…` dirs, matched by real path (a symlink out of one stays refused; a dangling or looping symlink, or a FIFO, is refused everywhere). Files are replaced atomically (a `0600` temp file, then the target's permission bits, then rename), so a planted hard link is never written through; like an editor's atomic save this breaks hard links and does not keep owner, group, ACLs or extended attributes. A file you could not write in place (read-only, or another user's) is still refused with `EACCES`. In a directory you cannot create files in, an existing writable file is written in place (no symlink followed, refused if hard-linked); a new file there is refused. Limit, on hosts shared with other users only: another user who controls a directory on the path (e.g. one they made in `/tmp`) can race a swap and make the content land in a new hidden file elsewhere; an existing file there is never written in place. The default is the system temp dir (`$TMPDIR`) and `/tmp`; a list REPLACES it, `[]` means the project only, and `/` and relative entries are ignored (and logged). Matched on the daemon's host, so NOT carried to a pod: there the pod's own temp dirs apply. Each write still asks unless auto-accept is on. The `shell` tool is not confined.",
+      "Absolute or `~/…` dirs (on Windows also `~\\…`, `C:\\…`, `C:/…` or a UNC `\\\\server\\share`: a case, separator or trailing-slash variant names the same dir, and a UNC dir is matched by its own spelling; the env var is `:`-separated, so such a path goes in the config file), matched by real path (a symlink out of one stays refused; a dangling or looping symlink, or a FIFO, is refused everywhere). Files are replaced atomically (a `0600` temp file, then the target's permission bits, then rename), so a planted hard link is never written through; like an editor's atomic save this breaks hard links and does not keep owner, group, ACLs or extended attributes. A file you could not write in place (read-only, or another user's) is still refused with `EACCES`. In a directory you cannot create files in, an existing writable file is written in place (no symlink followed, refused if hard-linked); a new file there is refused. Limit, on hosts shared with other users only: another user who controls a directory on the path (e.g. one they made in `/tmp`) can race a swap and make the content land in a new hidden file elsewhere; an existing file there is never written in place. The default is the system temp dir (`$TMPDIR`) and `/tmp`; a list REPLACES it, `[]` means the project only, and `/` and relative entries are ignored (and logged). Matched on the daemon's host, so NOT carried to a pod: there the pod's own temp dirs apply. Each write still asks unless auto-accept is on. The `shell` tool is not confined.",
     example: '["/tmp", "~/scratch"]',
   },
   "tools.enabled": {

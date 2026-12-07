@@ -69,6 +69,27 @@ export const PUSH_KID_LENGTH = 12;
 export const PUSH_ENC_TEXT_LENGTH = 43;
 
 /**
+ * `psk`: the shared secret every push and Live Activity state is ALSO sealed
+ * with, base64url (`docs/feat/push-psk.md`). 32 bytes, so 43 characters.
+ *
+ * The phone makes it and sends it once, over the hybrid (post-quantum) device
+ * channel; the daemon stores it beside the push key (its own 0600 record) and
+ * mixes it into every key schedule. A recorded push then needs EITHER the
+ * X25519 private key OR the secret's channel's ML-KEM to be read, so a future
+ * quantum computer does not open today's traffic.
+ */
+export const PUSH_PSK_BYTES = 32;
+export const PUSH_PSK_TEXT_LENGTH = 43;
+
+/**
+ * base64url is 6 bits per character and the secret is 256 bits: 43 characters
+ * carry 258, so the LAST one can only hold the low 4 bits of its group — its
+ * 6-bit value must be a multiple of 4 (`A`, `E`, `I`, `M`, … `8`). Any other
+ * last character round-trips to different bytes, so the schema refuses it.
+ */
+const PSK_LAST_CHAR = "[AEIMQUYcgkosw048]";
+
+/**
  * A computer's display name on a push (the same bound as pairing's). Display
  * only: the phone routes by the pinned key that authenticated the envelope,
  * never by this field.
@@ -102,6 +123,12 @@ export const PUSH_COLLAPSE_ID_MAX = 64;
 const HEX_128_RE = /^[0-9a-f]{32}$/;
 const PUSH_TOKEN_RE = /^[0-9a-f]{64,200}$/;
 const PUSH_KEY_RE = new RegExp(`^[A-Za-z0-9_-]{${PUSH_ENC_TEXT_LENGTH}}$`);
+/**
+ * The ONE accepted `psk` shape: 42 free characters plus a canonical last one, so
+ * a value that is not a canonical encoding of exactly 32 bytes is refused at the
+ * wire (and a truncated or padded one never reaches the store).
+ */
+const PUSH_PSK_RE = new RegExp(`^[A-Za-z0-9_-]{${PUSH_PSK_TEXT_LENGTH - 1}}${PSK_LAST_CHAR}$`);
 
 const encoder = new TextEncoder();
 
@@ -298,6 +325,12 @@ export type PushMessage = z.infer<typeof PushMessageSchema>;
  * from the relay id.
  */
 export const PushEnvelopeSchema = z.object({
+  // `v` STAYS 1, and this is load-bearing (docs/feat/push-psk.md decision 1):
+  // the relay parses this schema (`relay.ts`'s push frame) and closes a daemon's
+  // control socket on a frame it cannot parse, so a `v: 2` envelope would drop
+  // every link that carried one. The envelope's SHAPE is unchanged anyway —
+  // AuthPSK differs only inside the ciphertext — so bumping it would cost a
+  // two-version relay rollout and buy nothing.
   v: z.literal(1),
   k: z.string().regex(new RegExp(`^[A-Za-z0-9_-]{${PUSH_KID_LENGTH}}$`)),
   e: z.string().regex(PUSH_KEY_RE),
@@ -506,15 +539,20 @@ export type PushEnvironment = z.infer<typeof PushEnvironmentSchema>;
  * hex (P0(d): `getDevicePushTokenAsync` hex-encodes it, and no Expo service is
  * involved); `key` is the device's per-device X25519 push key, base64url — NOT
  * its Noise key, so the extension that opens pushes never holds the key that
- * authenticates the device.
+ * authenticates the device; `psk` is the 32-byte shared secret the same
+ * connection carries once, sealed by the hybrid channel that created this
+ * `device` principal in the first place (`docs/feat/push-psk.md`).
  *
- * Both are bounded and alphabet-checked, so a malformed one is `InvalidParams`
- * and nothing is written (F26, F25).
+ * All three are bounded and alphabet-checked, so a malformed one is
+ * `InvalidParams` and nothing is written (F26, F25). The check is a shape, not a
+ * decode: a `psk` that is not canonical cannot round-trip, so it is refused
+ * rather than silently normalized — and the error never echoes the value.
  */
 export const DevicePushRegisterParamsSchema = z.object({
   token: z.string().regex(PUSH_TOKEN_RE),
   env: PushEnvironmentSchema,
   key: z.string().regex(PUSH_KEY_RE),
+  psk: z.string().regex(PUSH_PSK_RE),
 });
 export type DevicePushRegisterParams = z.infer<typeof DevicePushRegisterParamsSchema>;
 

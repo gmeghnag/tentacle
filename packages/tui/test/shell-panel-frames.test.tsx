@@ -424,7 +424,7 @@ describe("F7: an older daemon (no jobOutput) says so once and keeps the frame", 
     await openFirstJob(app);
     const f = frame();
     // The notice (the session cannot show it), and the head still painted.
-    expect(f).toContain("older daemon");
+    expect(f).toContain("A job's output needs a newer tentacle on that computer");
     expect(f).toContain("─ job #3 · ");
     expect(lines(f).length).toBeLessThanOrEqual(24);
     app.unmount();

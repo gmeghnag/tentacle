@@ -11,6 +11,7 @@
  * 3. a session-mutating command is refused mid-turn — except an in-place
  *    `/clear` (it stops an own turn first; the daemon refuses another device's).
  */
+import { info } from "@tentacle/core";
 import { resolveSlash } from "../commands.ts";
 import { isSessionMutating } from "../commands.ts";
 import { pushHistory } from "../history.ts";
@@ -36,7 +37,7 @@ export function dispatchCommand(ctx: Ctx, raw: string, again = false): void {
     ctx.draftRef.current = "";
     if (ctx.stateRef.current.running) {
       ctx.pushNotice(
-        `_Can't run /${resolved.name} while a turn is running — stop it first (esc)._`,
+        info(`Can't run /${resolved.name} while a turn is running`, "stop it first (esc)"),
       );
       return;
     }
@@ -69,7 +70,7 @@ export function dispatchCommand(ctx: Ctx, raw: string, again = false): void {
   // daemon refuses another device's). No branch on a session that cannot: every
   // `SessionController` has `clear` (docs/feat/remove-in-process.md).
   if (cmd && isSessionMutating(cmd) && ctx.stateRef.current.running && cmd !== "/clear") {
-    ctx.pushNotice(`_Can't run ${cmd} while a turn is running — stop it first (esc)._`);
+    ctx.pushNotice(info(`Can't run ${cmd} while a turn is running`, "stop it first (esc)"));
     return;
   }
   const found = cmd ? findCommand(cmd) : undefined;
@@ -87,5 +88,5 @@ export function dispatchCommand(ctx: Ctx, raw: string, again = false): void {
     });
     return;
   }
-  ctx.pushNotice(`_Unknown command: ${cmd}. Try /help._`);
+  ctx.pushNotice(info(`Unknown command ${cmd}`, "try /help"));
 }

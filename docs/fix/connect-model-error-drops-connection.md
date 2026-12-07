@@ -8,7 +8,7 @@
 
 *— deepseek (tentacle --profile deepseek), 2026-11-10*
 
-Owner, live: `tentacle connect ws://192.168.1.17:4000` against a `serve` daemon on
+Owner, live: `tentacle connect ws://10.0.0.17:4000` against a `serve` daemon on
 another host. Two reports, one evening:
 
 1. **A 401.** The serve daemon's own config had no model (`model = {}` → the

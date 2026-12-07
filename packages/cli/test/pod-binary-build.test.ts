@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -31,6 +31,17 @@ function fakeBuild(marker: (outfile: string) => string) {
 }
 
 describe("resolvePodBinary", () => {
+  // Every row here tests the ORDER of resolution, so each one must start from a
+  // clean environment. Bun runs all test files in ONE process, and four files
+  // (`engine-docker`, `engine-k8s`, `engine-runtime`, `session-hop-targets`) set
+  // `TENTACLE_POD_BIN` in a hook to inject a fake binary; a value left behind
+  // there wins before every case below (measured on the Windows full run: 5 red
+  // rows here, all green one file at a time). The release block uses
+  // `withoutPodBinEnv` for the same reason.
+  beforeEach(() => {
+    Reflect.deleteProperty(process.env, "TENTACLE_POD_BIN");
+  });
+
   test("TENTACLE_POD_BIN override is read directly (no cache, no build)", async () => {
     const dir = await mkdtemp(join(tmpdir(), "harness-podbin-"));
     const override = join(dir, "my-prebuilt");

@@ -54,14 +54,13 @@ describe("a reply cut at the output limit (case 1)", () => {
     const frames = await framesFor([
       { type: "text", delta: "la vera soluzione" },
       { type: "truncated_reply", reason: "length", retrying: true },
-      { type: "turn_end", reason: "end_turn" },
+      { type: "turn_end", reason: "cancelled" },
     ]);
     // The text the model managed is still there (never dropped: it is work).
     expect(frames).toContain("la vera soluzione");
     // ...and it is no longer presented as a complete answer.
-    expect(frames).toContain("cut at the model's output limit");
+    expect(frames).toContain("Reply cut at the output limit");
     expect(frames).toContain("incomplete");
-    expect(frames).toContain("asking it to continue");
   });
 
   test("a notice survives to the LAST frame, not only a transient one", async () => {
@@ -72,7 +71,7 @@ describe("a reply cut at the output limit (case 1)", () => {
         createSession={sessionOf([
           { type: "text", delta: "cut here" },
           { type: "truncated_reply", reason: "length", retrying: true },
-          { type: "turn_end", reason: "end_turn" },
+          { type: "turn_end", reason: "cancelled" },
         ])}
         model="qwen3"
         cwd="/tmp/work"
@@ -95,12 +94,12 @@ describe("a reply cut at the output limit (case 1)", () => {
   test("an empty reply cut by 'length' is described as such, not as a short answer", async () => {
     const frames = await framesFor([
       { type: "truncated_reply", reason: "length", retrying: true },
-      { type: "turn_end", reason: "end_turn" },
+      { type: "turn_end", reason: "cancelled" },
     ]);
     // Nothing was shown for this round, so the notice must not claim an answer
     // was cut: "the model returned nothing" is the honest sentence.
-    expect(frames).toContain("returned nothing");
-    expect(frames).toContain("output limit");
+    expect(frames).toContain("Empty reply");
+    expect(frames).toContain("output limit reached");
     expect(frames).not.toContain("this answer is incomplete");
   });
 
@@ -128,7 +127,7 @@ describe("a reply cut at the output limit (case 1)", () => {
       app.stdin.write("\r");
       await delay(200);
       const last = app.lastFrame() ?? "";
-      const occurrences = last.split("stream was cut").length - 1;
+      const occurrences = last.split("Connection to the model dropped").length - 1;
       expect(occurrences).toBe(1);
     } finally {
       app.unmount();
@@ -165,10 +164,10 @@ describe("a reply cut at the output limit (case 1)", () => {
       app.stdin.write("\r");
       await delay(200);
       const last = app.lastFrame() ?? "";
-      // ONE notice, the merged sentence; no stale "asking it to continue".
-      expect(last.split("cut at the model's output limit").length - 1).toBe(1);
+      // ONE notice; no stale "asking it to continue".
+      expect(last.split("Reply cut twice at the output limit").length - 1).toBe(1);
       expect(last.split("asking it to continue").length - 1).toBe(0);
-      expect(last).toContain("asked it to continue, cut again");
+      expect(last).toContain("Warning · Reply cut twice");
       expect(last).toContain("incomplete");
     } finally {
       app.unmount();
@@ -179,7 +178,7 @@ describe("a reply cut at the output limit (case 1)", () => {
     const app = render(
       <App
         createSession={sessionOf([
-          { type: "truncated_reply", reason: "length", retrying: true },
+          { type: "truncated_reply", reason: "length", retrying: false },
           { type: "turn_end", reason: "end_turn" },
         ])}
         model="qwen3"
@@ -195,9 +194,9 @@ describe("a reply cut at the output limit (case 1)", () => {
         await delay(200);
       }
       // The LAST frame carries both turns (this session says nothing, so the
-      // wording is the "returned nothing" one): one notice per turn.
+      // wording is the empty one): one notice per turn.
       const last = app.lastFrame() ?? "";
-      expect(last.split("hit its output limit").length - 1).toBe(2);
+      expect(last.split("Empty reply").length - 1).toBe(2);
     } finally {
       app.unmount();
     }
@@ -213,8 +212,8 @@ describe("a turn that produced nothing (case 4)", () => {
     ]);
     // The loop's own nudge stays hidden (unchanged); the new notice is shown.
     expect(frames).not.toContain("Continue with the task.");
-    expect(frames).toContain("empty reply");
-    expect(frames).toContain("nothing was produced");
+    expect(frames).toContain("Empty reply");
+    expect(frames).toContain("retry failed");
   });
 
   test("the notice is on the last frame, right after the prompt that produced it", async () => {
@@ -236,7 +235,7 @@ describe("a turn that produced nothing (case 4)", () => {
       await delay(200);
       const last = app.lastFrame() ?? "";
       expect(last).toContain("hi");
-      expect(last).toContain("empty reply");
+      expect(last).toContain("Empty reply");
     } finally {
       app.unmount();
     }
@@ -265,10 +264,10 @@ describe("a stream cut with no stop reason (case 2) fails the turn loudly", () =
       app.stdin.write("\r");
       await delay(200);
       const last = app.lastFrame() ?? "";
-      // Both halves: why it is incomplete, and that the turn FAILED.
-      expect(last).toContain("stream was cut");
-      expect(last).toContain("⚠");
-      expect(last).toContain("no stop reason");
+      // Why it is incomplete, said once.
+      expect(last).toContain("Connection to the model dropped");
+      expect(last).not.toContain("The model returned an error"); // one event, one line
+      expect(last).toContain("answer incomplete");
     } finally {
       app.unmount();
     }

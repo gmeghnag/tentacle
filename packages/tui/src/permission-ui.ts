@@ -14,6 +14,7 @@
  * it as a refusal.
  */
 import {
+  DESKTOP_SESSION_ALLOW_NAME,
   DISMISSED,
   LEASE_DEFAULT_MINUTES,
   type PermissionBroker,
@@ -418,7 +419,13 @@ export function buildPermissionChoices(
     const typed = editable ? leaseMinutes.trim() : "";
     const minutes = parsed ?? (typed !== "" ? typed : LEASE_DEFAULT_MINUTES);
     return [
-      { label: "Allow once", response: { allowed: true, scope: "once" } },
+      {
+        // Under auto-accept this first contact IS the app's session grant: say
+        // so (docs/fix/desktop-app-grant-repeat.md D2). The answer is the same
+        // narrow `once` — never a lease.
+        label: req.desktopSession === true ? DESKTOP_SESSION_ALLOW_NAME : "Allow once",
+        response: { allowed: true, scope: "once" },
+      },
       ...(req.desktopLease === true
         ? [
             {

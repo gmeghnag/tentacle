@@ -4,6 +4,7 @@
  * changes. Pure; the status type mirrors `@tentacle/client`'s `LinkStatus`
  * structurally (the TUI does not depend on the client package).
  */
+import { type Notice, warning } from "@tentacle/core";
 import { oneLine } from "./commands.ts";
 
 export type LinkStatusView =
@@ -60,7 +61,7 @@ export const STOP_NOTICE_MAX = 1000;
  * The reason may embed a daemon's message, and a container is not trusted
  * (AGENTS §7): one line, no control or bidi characters, capped.
  */
-export function stoppedNotice(status: LinkStatusView): string | null {
+export function stoppedNotice(status: LinkStatusView): Notice | null {
   if (
     status.state !== "stopped" ||
     status.reason === "closed" ||
@@ -71,7 +72,7 @@ export function stoppedNotice(status: LinkStatusView): string | null {
   const reason = oneLine(status.reason);
   const shown =
     reason.length > STOP_NOTICE_MAX ? `${reason.slice(0, STOP_NOTICE_MAX - 1)}…` : reason;
-  return `Link stopped: ${shown}`;
+  return warning("Link stopped", shown);
 }
 
 /** Milliseconds until `linkIndicator`'s text changes on its own; null: only a new status changes it. */

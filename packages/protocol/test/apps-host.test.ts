@@ -1,10 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import {
   APPS_API_VERSION,
+  APPS_ED25519_SIGNATURE_BYTES,
   APPS_HEADERS,
+  APPS_KEY_BYTES,
+  APPS_OWNER_KEY_LABEL,
+  APPS_PQ_CONTEXT,
+  APPS_PQ_KEY_BYTES,
+  APPS_PQ_SIGNATURE_BYTES,
+  APPS_SIGNATURE_BYTES,
   APP_ID_LENGTH,
   AppsErrorSchema,
   AppsLeaseResultSchema,
+  appsOwnerKeyMaterial,
   appsSigningPayload,
   isAppId,
 } from "../src/apps-host.ts";
@@ -19,11 +27,12 @@ const BASE = {
 } as const;
 
 describe("apps-host contract", () => {
-  test("constants: its own version, 16-char ids, the four header names", () => {
-    expect(APPS_API_VERSION).toBe(1);
+  test("constants: its own version, 16-char ids, the five header names", () => {
+    expect(APPS_API_VERSION).toBe(2);
     expect(APP_ID_LENGTH).toBe(16);
     expect(APPS_HEADERS).toEqual({
       key: "Tentacle-Key",
+      keyPq: "Tentacle-Key-PQ",
       date: "Tentacle-Date",
       nonce: "Tentacle-Nonce",
       signature: "Tentacle-Signature",
@@ -32,8 +41,31 @@ describe("apps-host contract", () => {
 
   test("the signing payload is a pinned golden string", () => {
     expect(appsSigningPayload(BASE)).toBe(
-      `tentacle-apps/1\nPOST\napps.example\n/v1/apps\n1790000000000\nAAAAAAAAAAAAAAAAAAAAAA\n${"ab".repeat(32)}`,
+      `tentacle-apps/2\nPOST\napps.example\n/v1/apps\n1790000000000\nAAAAAAAAAAAAAAAAAAAAAA\n${"ab".repeat(32)}`,
     );
+  });
+
+  test("the composite sizes and the ML-DSA context are pinned", () => {
+    expect(APPS_KEY_BYTES).toBe(32);
+    expect(APPS_PQ_KEY_BYTES).toBe(1952);
+    expect(APPS_ED25519_SIGNATURE_BYTES).toBe(64);
+    expect(APPS_PQ_SIGNATURE_BYTES).toBe(3309);
+    expect(APPS_SIGNATURE_BYTES).toBe(64 + 3309);
+    expect(APPS_PQ_CONTEXT).toBe("tentacle-apps/2");
+    expect(APPS_OWNER_KEY_LABEL).toBe("tentacle-apps-key/2");
+  });
+
+  test("the owner-key material is label ‖ Ed25519 key ‖ ML-DSA key, length-checked", () => {
+    const ed = new Uint8Array(APPS_KEY_BYTES).fill(1);
+    const pq = new Uint8Array(APPS_PQ_KEY_BYTES).fill(2);
+    const material = appsOwnerKeyMaterial(ed, pq);
+    const label = new TextEncoder().encode("tentacle-apps-key/2");
+    expect(material.length).toBe(label.length + 32 + 1952);
+    expect(Array.from(material.subarray(0, label.length))).toEqual(Array.from(label));
+    expect(material.subarray(label.length, label.length + 32).every((b) => b === 1)).toBe(true);
+    expect(material.subarray(label.length + 32).every((b) => b === 2)).toBe(true);
+    expect(() => appsOwnerKeyMaterial(new Uint8Array(31), pq)).toThrow();
+    expect(() => appsOwnerKeyMaterial(ed, new Uint8Array(1953))).toThrow();
   });
 
   test("the method is upper-cased", () => {

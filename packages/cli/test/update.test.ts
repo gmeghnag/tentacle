@@ -304,39 +304,43 @@ describe("tentacle update", () => {
     expect(temps()).toEqual([]);
   });
 
-  test("under sudo, a created bin/ dir and the pod files go back to SUDO_UID:SUDO_GID", async () => {
-    install("0.3.0", [undefined, undefined]); // no <configDir> at all yet
-    const gh = fakeGitHub({ "v0.3.0": releaseOf("0.3.0") }, "v0.3.0");
-    const chowned: string[] = [];
-    const code = await runUpdate(
-      { check: false },
-      deps(gh, {
-        sudoOwner: { uid: 501, gid: 20 },
-        chown: async (path, uid, gid) => void chowned.push(`${path}:${uid}:${gid}`),
-      }),
-    );
-    expect(code).toBe(0);
-    expect(chowned.sort()).toEqual(
-      [
-        configDir,
-        join(configDir, "bin"),
-        join(configDir, "bin", PODS[0]),
-        join(configDir, "bin", PODS[1]),
-      ]
-        .map((p) => `${p}:501:20`)
-        .sort(),
-    );
-    // Not under sudo: nothing is chowned.
-    chowned.length = 0;
-    install("0.3.0", [undefined, "0.2.0"]);
-    await runUpdate(
-      { check: false },
-      deps(fakeGitHub({ "v0.3.0": releaseOf("0.3.0") }, "v0.3.0"), {
-        chown: async (path) => void chowned.push(path),
-      }),
-    );
-    expect(chowned).toEqual([]);
-  });
+  // `sudo` and uid:gid ownership do not exist on native Windows.
+  posixOnly("os")(
+    "under sudo, a created bin/ dir and the pod files go back to SUDO_UID:SUDO_GID",
+    async () => {
+      install("0.3.0", [undefined, undefined]); // no <configDir> at all yet
+      const gh = fakeGitHub({ "v0.3.0": releaseOf("0.3.0") }, "v0.3.0");
+      const chowned: string[] = [];
+      const code = await runUpdate(
+        { check: false },
+        deps(gh, {
+          sudoOwner: { uid: 501, gid: 20 },
+          chown: async (path, uid, gid) => void chowned.push(`${path}:${uid}:${gid}`),
+        }),
+      );
+      expect(code).toBe(0);
+      expect(chowned.sort()).toEqual(
+        [
+          configDir,
+          join(configDir, "bin"),
+          join(configDir, "bin", PODS[0]),
+          join(configDir, "bin", PODS[1]),
+        ]
+          .map((p) => `${p}:501:20`)
+          .sort(),
+      );
+      // Not under sudo: nothing is chowned.
+      chowned.length = 0;
+      install("0.3.0", [undefined, "0.2.0"]);
+      await runUpdate(
+        { check: false },
+        deps(fakeGitHub({ "v0.3.0": releaseOf("0.3.0") }, "v0.3.0"), {
+          chown: async (path) => void chowned.push(path),
+        }),
+      );
+      expect(chowned).toEqual([]);
+    },
+  );
 
   test("source mode (dev) is refused before any request", async () => {
     install("0.3.0", ["0.3.0", "0.3.0"]);

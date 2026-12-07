@@ -280,6 +280,18 @@ function handle(line: string): boolean {
       opLog("clipboard_write", token);
       ok({});
       break;
+    // ---- live video (docs/feat/live-lv1c.md) ----
+    case "stream_start":
+      if (!held()) break;
+      opLog("stream_start", token);
+      if (mode === "hang-stream") break; // never answer: the link's deadline fires
+      ok({ answer: "v=0 fake answer" });
+      break;
+    case "stream_stop":
+      // Idempotent, no live token needed (OD-C5).
+      opLog("stream_stop", token);
+      ok({});
+      break;
     default:
       write({
         id,

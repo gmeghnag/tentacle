@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { expectPosixMode, posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import {
   CONTROL_MAX_BYTES,
   type ControlConn,
@@ -79,22 +80,35 @@ describe("H24 parseControl: newline JSON, 4 KiB, strict (docs/feat/detached-hand
 });
 
 describe("H24 controlSocketPath", () => {
-  test("in the run dir when it fits; past 103 bytes, the private fallback", () => {
+  // The run-dir half is a PATH decision, not a mode one: it runs everywhere with
+  // the POSIX vocabulary pinned (the win32 branch is the pipe name, H24's other
+  // axis, and `join` keeps the expected value in this host's separators).
+  test("in the run dir when it fits", () => {
     const tmp = mkdtempSync(join(tmpdir(), "ctl-"));
     const short = join(tmp, "r");
-    expect(controlSocketPath(short, "abc", { tmp, uid: 501 })).toBe(join(short, "control.sock"));
+    expect(controlSocketPath(short, "abc", { tmp, uid: 501, platform: "linux" })).toBe(
+      join(short, "control.sock"),
+    );
+  });
+
+  // The fallback is guarded by a 0700 dir and a uid nobody else has: NTFS has
+  // neither (W6 brings the ACL check), so the guard's own property is POSIX-only.
+  posixOnly("mode")("past 103 bytes, the private fallback", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "ctl-"));
     const long = join(tmp, "x".repeat(120));
     const fallback = controlSocketPath(long, "0123456789abcdef", {
       tmp,
       uid: process.getuid?.() ?? 0,
+      platform: "linux",
     });
     expect(fallback).toBe(
       join(tmp, `tentacle-${process.getuid?.() ?? 0}`, "0123456789abcdef.sock"),
     );
-    expect(statSync(join(tmp, `tentacle-${process.getuid?.() ?? 0}`)).mode & 0o777).toBe(0o700);
+    const fallbackDir = join(tmp, `tentacle-${process.getuid?.() ?? 0}`);
+    expect(statSync(fallbackDir).mode & 0o777).toBe(0o700);
   });
 
-  test("a fallback dir of the wrong mode, or not ours: no socket", () => {
+  posixOnly("mode")("a fallback dir of the wrong mode, or not ours: no socket", () => {
     // Mutation: skip the mode check → a socket in a dir others can enter.
     const tmp = mkdtempSync(join(tmpdir(), "ctl-"));
     const uid = process.getuid?.() ?? 0;
@@ -126,7 +140,9 @@ describe("control socket, served and dialled", () => {
         closed += 1;
       },
     });
-    expect(statSync(path).mode & 0o777).toBe(0o600);
+    // NTFS cannot `stat` a bound socket file (EACCES): read it only where a
+    // mode exists, and the rest of the row still runs.
+    expectPosixMode(() => statSync(path).mode, 0o600);
     const conn = await dialControl(path);
     if (!conn) throw new Error("no conn");
     expect(await conn.send({ op: "prepare", sessionId: UID })).toEqual({

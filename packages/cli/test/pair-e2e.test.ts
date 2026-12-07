@@ -33,6 +33,7 @@ import {
   touchSeen,
   writeDaemonRecord,
 } from "@tentacle/daemon";
+import { PQ_CLAIM } from "../../daemon/test/support/pq.ts";
 import { main } from "../src/index.ts";
 
 const NO_TERMINAL = { stdin: false, stdout: false };
@@ -87,6 +88,7 @@ async function pairWithPhone(
       });
       if (session === undefined) return;
       const claimed = claimPairing(configDir, {
+        ...PQ_CLAIM,
         project: projectKey("/elsewhere"),
         sid: session.sid,
         deviceKey,
@@ -123,14 +125,14 @@ describe("pair → devices → revoke, through main", () => {
     recordServing(configDir, 4000);
     const paired = await pairWithPhone(configDir, "iPhone di Gabriel", deviceKey(11), "y", [
       "--address",
-      "ws://192.168.1.8:4000/e2e",
+      "ws://203.0.113.8:4000/e2e",
     ]);
     expect(paired.code).toBe(0);
     // The payload carried the `--address`. The daemon's own `0.0.0.0` record
     // ALSO contributes this machine's interfaces (the default when none are
     // injected — the CLI's real path, `pair-dispatch.test.ts` pins it), but a
     // test cannot know them, so assert only what it does know: the given one.
-    expect(paired.out[0]).toContain(encodeURIComponent("ws://192.168.1.8:4000/e2e"));
+    expect(paired.out[0]).toContain(encodeURIComponent("ws://203.0.113.8:4000/e2e"));
 
     const registry = readRegistry(configDir);
     expect(registry.ok ? registry.registry.devices.map((d) => d.name) : []).toEqual([
@@ -155,7 +157,7 @@ describe("pair → devices → revoke, through main", () => {
     recordServing(configDir, 5000);
     const paired = await pairWithPhone(configDir, "iPhone", deviceKey(12), "y", [
       "--address",
-      "ws://192.168.1.8:5000/e2e",
+      "ws://203.0.113.8:5000/e2e",
     ]);
     expect(paired.code).toBe(0);
     // A daemon has seen it (9b touches `seen/<id>` on the resolve).
@@ -183,7 +185,7 @@ describe("pair → devices → revoke, through main", () => {
     recordServing(configDir, 6000);
     const paired = await pairWithPhone(configDir, "stranger", deviceKey(13), "n", [
       "--address",
-      "ws://192.168.1.8:6000/e2e",
+      "ws://203.0.113.8:6000/e2e",
     ]);
     expect(paired.code).toBe(1);
     const registry = readRegistry(configDir);

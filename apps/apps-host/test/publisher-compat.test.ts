@@ -37,11 +37,14 @@ async function rig() {
 
 describe("the publisher's client against the apps host", () => {
   test("create → renew → update → lapse → expired → revive → delete", async () => {
-    const { host, client, served } = await rig();
+    const { host, client, served, key } = await rig();
     const created = await client.create(page("one-é"));
     if (!created.ok) throw new Error(`${created.code}: ${created.message}`);
     const { id, url } = created.lease;
     expect(url).toBe(`https://${id}.${DOMAIN}/`);
+    // The host's owner key and the daemon's agree byte for byte.
+    expect(host.memory.records.get(id)?.ownerKey).toBe(key.ownerKey);
+    expect(key.ownerKey).toHaveLength(43);
     expect(await served(id)).toContain("one-é");
 
     host.advance(created.lease.renewAfterMs);

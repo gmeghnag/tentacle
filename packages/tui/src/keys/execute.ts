@@ -10,7 +10,7 @@
  * looks like a decision below (a kind check on an effect) IS a decision already
  * taken upstream, in the effect's own `kind`.
  */
-import type { PermissionResponse } from "@tentacle/core";
+import type { Notice, PermissionResponse } from "@tentacle/core";
 import type { ArtifactMeta, PreviewRow } from "@tentacle/protocol";
 import type { ApprovalScroll } from "../approval-scroll.ts";
 import type { AppsConfirm } from "../apps-view.ts";
@@ -121,7 +121,7 @@ export interface KeyHost {
   // --- the palette
   moveCommandSel(step: -1 | 1): void;
   runCommand(name: string): void;
-  pushNotice(text: string): void;
+  pushNotice(text: Notice): void;
 
   // --- the line-editing tail (S12, `line-layer.ts`)
   fieldInsert(text: string): void;

@@ -2,6 +2,8 @@
 
 > **Changed by `docs/fix/apps-down-on-exit.md` (2026-12-01):** apps live at `https://<id>.tntcl.dev` (this doc's `apps.tentacle.so` is the old interim domain), no first-visit warning page stands before an app, and a page is online only while the process running its session is.
 
+> **Changed by `docs/fix/apps-domain-tntcl.md` (2026-12-05):** apps live at `https://<id>.apps.tntcl.dev` (control pages `https://apps.tntcl.dev`).
+
 > **Status:** implementation (APPROVED — the owner delegated the remaining details; see *Orchestrator decisions*)
 > **Branch:** `feat/session-apps-publish`
 > **Type:** feat · **Size:** L (six slices on one branch, below; ~35 files across protocol → core → agent → daemon → tools → cli → client → tui → mobile) · **Blast:** load-bearing (single broker, a new effect that leaves the user's host — AGENTS §7 identity —, the `serve` sidecar format, a protocol bump) · **Suited:** Opus plans (this doc) → Sonnet executes slice by slice → **mandatory fresh-context Opus review** red-teaming the single-broker, identity and persistence invariants

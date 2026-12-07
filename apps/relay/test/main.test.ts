@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { DEFAULT_RELAY_STATUS_PORT, apnsSetupOf, parseRelayArgs, relayUsage } from "../src/main.ts";
+import {
+  DEFAULT_RELAY_STATUS_PORT,
+  apnsSetupOf,
+  parseRelayArgs,
+  relayUsage,
+  turnSetupOf,
+} from "../src/main.ts";
 import { RELAY_LIMITS } from "../src/relay-core.ts";
 import { DEFAULT_RELAY_HOST, DEFAULT_RELAY_PORT, limitsFromFlags } from "../src/server.ts";
 
@@ -15,6 +21,7 @@ describe("parseRelayArgs — flags", () => {
         trustProxy: false,
         apns: {},
         statusPort: DEFAULT_RELAY_STATUS_PORT,
+        turn: {},
         help: false,
       },
     });
@@ -54,6 +61,7 @@ describe("parseRelayArgs — flags", () => {
         trustProxy: false,
         apns: {},
         statusPort: DEFAULT_RELAY_STATUS_PORT,
+        turn: {},
         help: false,
       },
     });
@@ -171,6 +179,7 @@ describe("parseRelayArgs — env (a flag wins)", () => {
         trustProxy: false,
         apns: {},
         statusPort: DEFAULT_RELAY_STATUS_PORT,
+        turn: {},
         help: false,
       },
     });
@@ -535,5 +544,77 @@ describe("relayUsage", () => {
     ]) {
       expect(usage).toContain(flag);
     }
+  });
+});
+
+describe("turnSetupOf — lenient TURN config (live-lv4)", () => {
+  const SECRET = "s".repeat(40);
+  const run = (input: Parameters<typeof turnSetupOf>[0], read: (path: string) => string) => {
+    const lines: string[] = [];
+    const config = turnSetupOf(input, (line) => lines.push(line), read);
+    return { config, lines };
+  };
+
+  test("env and flags reach args.turn; a flag wins; a blank value is unset", () => {
+    const parsed = parseRelayArgs(["--turn-host", "t.example.test", "--turn-ttl", ""], {
+      TENTACLE_RELAY_TURN_HOST: "env.example.test",
+      TENTACLE_RELAY_TURN_SECRET_FILE: "/run/credentials/x/turn-secret",
+      TENTACLE_RELAY_TURN_MAX_BPS: " ",
+    });
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.args.turn).toEqual({
+      host: "t.example.test",
+      secretFile: "/run/credentials/x/turn-secret",
+    });
+  });
+
+  test("missing host → one `turn off` line, no config, no throw", () => {
+    const { config, lines } = run({}, () => SECRET);
+    expect(config).toBeUndefined();
+    expect(lines).toEqual(["turn off: no --turn-host"]);
+  });
+
+  test("unreadable secret → turn off, and the line names no path or value", () => {
+    const { config, lines } = run({ host: "t.example.test", secretFile: "/nope" }, () => {
+      throw new Error("ENOENT");
+    });
+    expect(config).toBeUndefined();
+    expect(lines).toEqual(["turn off: the turn secret file is unreadable"]);
+  });
+
+  test("short secret → turn off; the secret never appears in a line", () => {
+    const { config, lines } = run({ host: "t.example.test", secretFile: "/f" }, () => "short");
+    expect(config).toBeUndefined();
+    expect(lines.length).toBe(1);
+    expect(lines.join(" ")).not.toContain("short");
+  });
+
+  test("a bad number or host → turn off; valid → turn on with the defaults", () => {
+    expect(
+      run({ host: "t.example.test", secretFile: "/f", ttl: "x" }, () => SECRET).config,
+    ).toBeUndefined();
+    expect(run({ host: "https://t", secretFile: "/f" }, () => SECRET).config).toBeUndefined();
+    const { config, lines } = run(
+      { host: "t.example.test", secretFile: "/f" },
+      () => `${SECRET}\n`,
+    );
+    expect(config).toEqual({
+      host: "t.example.test",
+      secret: SECRET,
+      ttlSeconds: 600,
+      maxAllocateLifetimeSeconds: 300,
+      maxBps: 1_250_000,
+      userQuota: 3,
+    });
+    expect(lines).toEqual(["turn on: host t.example.test ttl 600s"]);
+    expect(lines.join(" ")).not.toContain(SECRET);
+  });
+
+  test("the TURN budget flags map onto the core's limits", () => {
+    expect(limitsFromFlags({ "max-turn-mints-per-minute": 2, "max-turn-gb-per-day": 7 })).toEqual({
+      turnMintsPerMinutePerId: 2,
+      turnBytesPerDayPerId: 7_000_000_000,
+    });
   });
 });

@@ -63,7 +63,7 @@ linux/arm64, API 1.52 (min 1.44)**, socket `~/.docker/run/docker.sock`; Bun
 $ docker context ls
 NAME              DESCRIPTION                               DOCKER ENDPOINT
 default           Current DOCKER_HOST based configuration   unix:///var/run/docker.sock
-desktop-linux *   Docker Desktop                            unix:///Users/gmeghnag/.docker/run/docker.sock
+desktop-linux *   Docker Desktop                            unix://~/.docker/run/docker.sock
 podman            Podman                                    unix:///var/folders/gf/…/podman/podman-machine-default-api.sock
 ```
 

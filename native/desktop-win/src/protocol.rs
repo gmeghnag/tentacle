@@ -305,6 +305,13 @@ pub fn parse(line: &str) -> Result<Parsed, ParseError> {
     }
 }
 
+/// `probe.controls`, built from the TWO facts separately (D1/W6). On Windows a
+/// second helper keeps both its hooks and loses only the hotkey (S0b), so a
+/// single combined value would hide which control is missing.
+pub fn controls(hotkey: bool, input_tap: bool) -> Value {
+    json!({ "hotkey": hotkey, "inputTap": input_tap })
+}
+
 /// One request id the reply echoes; `id` is a number on the wire (`REQUEST_ID`).
 pub fn ok_line(id: u64, result: &Value) -> String {
     json!({ "id": id, "ok": true, "result": result }).to_string()

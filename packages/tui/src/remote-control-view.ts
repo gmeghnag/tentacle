@@ -5,10 +5,11 @@
  * wording, so it is a table here — `useHop` executes, this file decides.
  *
  * The lines carry no glyph: they are harness notices and the `○` ring is painted
- * from `NoticeItem.mark` (`state.ts`/`render-lines.ts`), the same way a `◇` is.
+ * from `render-lines.ts`, like every system line.
  * `NO_PHONE_YET` names `/pair` (RA5b): the command exists on the worker TUI, so
  * the hint points at a command that really runs (docs/feat/remote-access-pair.md).
  */
+import { type Notice, info } from "@tentacle/core";
 import { oneLine } from "./commands.ts";
 import type { HopSpec } from "./hop-command.ts";
 
@@ -46,7 +47,11 @@ export type RemoteLine =
  * your phone"; `0` says no phone yet; absent/`null` (the registry is unreadable)
  * says neither, because the TUI cannot know (OD7).
  */
-export function remoteLine(line: RemoteLine, phones?: number | null): string {
+export function remoteLine(line: RemoteLine, phones?: number | null): Notice {
+  return info(remoteText(line, phones));
+}
+
+function remoteText(line: RemoteLine, phones?: number | null): string {
   switch (line.kind) {
     case "on": {
       const where =
@@ -60,7 +65,7 @@ export function remoteLine(line: RemoteLine, phones?: number | null): string {
     case "off":
       return `remote control off · local again${noteSuffix(line.note)}`;
     case "queued":
-      return "remote control queued · runs when this turn ends (/remote-control cancel)";
+      return "remote control queued · runs when this turn ends (/remote-control off to cancel)";
     case "cancelled":
       return "remote control cancelled · nothing changed";
   }

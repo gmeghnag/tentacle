@@ -613,6 +613,12 @@ export type AppViewModel = FrameLayout & {
     readonly anchor: number | null;
   };
   readonly permission: PermissionController;
+  /**
+   * This client's daemon controls the PERSON's own desktop, so the session's
+   * auto-accept also lends it (feat/desktop-auto-accept D7). The bar paints
+   * `autoAcceptHint`'s string from it; nothing else reads it.
+   */
+  readonly desktopControl?: boolean;
   readonly dock: DockState;
   readonly drawerJob: DockJobRow | null;
   readonly linkView: LinkIndicator | null;

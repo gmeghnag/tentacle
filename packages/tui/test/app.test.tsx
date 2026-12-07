@@ -5,9 +5,11 @@ import {
   type ChatRequest,
   type ExecutionEnvironment,
   type ModelProvider,
+  type Notice,
   PermissionBroker,
   type PermissionRequest,
   type StreamEvent,
+  warning,
 } from "@tentacle/core";
 import { ToolRegistry, chartTool, shellTool } from "@tentacle/tools";
 import chalk from "chalk";
@@ -253,9 +255,9 @@ describe("App", () => {
 
   test("a host notice is shown live while idle, and the feed is unsubscribed on unmount", async () => {
     // Mutation: drop the `notices` subscription effect → the text never renders.
-    const listeners = new Set<(text: string) => void>();
+    const listeners = new Set<(notice: Notice) => void>();
     const notices = {
-      onNotice(listener: (text: string) => void) {
+      onNotice(listener: (notice: Notice) => void) {
         listeners.add(listener);
         return () => listeners.delete(listener);
       },
@@ -271,7 +273,7 @@ describe("App", () => {
     await delay(30);
     expect(listeners.size).toBe(1);
     for (const listener of listeners) {
-      listener("⚠ Couldn't save session abcd1234: EACCES");
+      listener(warning("Couldn't save session abcd1234: EACCES"));
     }
     await delay(30);
     expect(lastFrame()).toContain("Couldn't save session abcd1234: EACCES");
@@ -342,7 +344,7 @@ describe("App", () => {
     await delay(30);
     const flat = (lastFrame() ?? "").replace(/\s+/g, " ");
     expect(flat).toContain('— update this client: "tentacle update"');
-    expect(flat.split("Link stopped:").length - 1).toBe(1);
+    expect(flat.split("Link stopped").length - 1).toBe(1);
     unmount();
   });
 
@@ -368,7 +370,7 @@ describe("App", () => {
       for (const listener of listeners) listener({ state: "stopped", reason: "gone: 404" });
       await delay(20);
     }
-    expect((lastFrame() ?? "").split("Link stopped: gone: 404").length - 1).toBe(1);
+    expect((lastFrame() ?? "").split("⎿ gone: 404").length - 1).toBe(1);
     unmount();
   });
 
@@ -582,9 +584,9 @@ describe("App", () => {
     const shown = stripAnsi(lastFrame() ?? "");
     expect(shown).toContain('"maxIterations": 5 // this terminal: 3');
     // A `NoticeItem` (multi-line, from `appendNotice`): the block hangs under
-    // one `◇`, its hint on the last row (docs/feat/harness-notices.md S2).
+    // one `○`, its hint on the last row (docs/feat/harness-notices.md S2).
     expect(shown).toContain(
-      "  1 differs from this terminal (/settings sync to use this terminal's values)",
+      "○ 1 differs from this terminal (/settings sync to use this terminal's values)",
     );
     expect(synced).toBe(0);
     stdin.write("/settings sync");
@@ -595,7 +597,7 @@ describe("App", () => {
     // The `❯ /settings sync` echo sits between the two harness lines, so it is
     // not one block any more: the outcome opens its own glyph (RA5 OD3, the echo
     // is a `command` row, docs/feat/harness-notices.md S2.5).
-    expect(stripAnsi(lastFrame() ?? "")).toContain("◇ Session settings synced.");
+    expect(stripAnsi(lastFrame() ?? "")).toContain("○ Session settings synced.");
     unmount();
   });
 
@@ -624,7 +626,7 @@ describe("App", () => {
     await delay(30);
     stdin.write("\r");
     await delay(60);
-    expect(stripAnsi(lastFrame() ?? "")).toContain("◇ Syncing this terminal's settings…");
+    expect(stripAnsi(lastFrame() ?? "")).toContain("○ Syncing this terminal's settings…");
     stdin.write("/settings sync");
     await delay(30);
     stdin.write("\r");
@@ -632,11 +634,11 @@ describe("App", () => {
     expect(synced).toBe(1);
     // The second `❯ /settings sync` echo closes the `Syncing…` block, so the
     // refusal re-opens a glyph (RA5 OD3).
-    expect(stripAnsi(lastFrame() ?? "")).toContain("◇ Already syncing this terminal's settings…");
+    expect(stripAnsi(lastFrame() ?? "")).toContain("○ Already syncing this terminal's settings…");
     finish([{ text: "Session settings synced." }]);
     await delay(60);
     // Replaced IN ITS OWN ENTRY (round 3), so this item still opens the block.
-    expect(stripAnsi(lastFrame() ?? "")).toContain("◇ Session settings synced.");
+    expect(stripAnsi(lastFrame() ?? "")).toContain("○ Session settings synced.");
     // Settled: another apply goes through.
     stdin.write("/settings sync");
     await delay(30);
@@ -676,10 +678,10 @@ describe("App", () => {
     stdin.write("\r");
     await delay(60);
     const rows = stripAnsi(lastFrame() ?? "").split("\n");
-    const start = rows.findIndex((row) => row.startsWith("◇ Session settings:"));
+    const start = rows.findIndex((row) => row.startsWith("○ Session settings:"));
     expect(start).toBeGreaterThanOrEqual(0);
     expect(rows.slice(start, start + 8).map((row) => row.trimEnd())).toEqual([
-      "◇ Session settings:",
+      "○ Session settings:",
       "  {",
       '    "model": {',
       '      "contextWindow": 1000 // this terminal: 2000',
@@ -729,11 +731,11 @@ describe("App", () => {
       // TWO glyphs: the outcome's, and the `/settings` block's below it — the
       // `❯ /settings` echo between them is not a harness line, so it closes the
       // block (RA5 OD3, docs/feat/harness-notices.md S2.5). Without the echo the
-      // two blocks grouped under one `◇`. `SHOWN MEANWHILE` opens the second
+      // two blocks grouped under one `○`. `SHOWN MEANWHILE` opens the second
       // block's glyph and sits after the outcome.
-      expect(frame.match(/◇/g)).toHaveLength(2);
-      expect(frame.indexOf(`◇ ${outcome}`)).toBeGreaterThan(-1);
-      expect(frame.indexOf("◇ SHOWN MEANWHILE")).toBeGreaterThan(frame.indexOf(`◇ ${outcome}`));
+      expect(frame.match(/○/g)).toHaveLength(2);
+      expect(frame.indexOf(`○ ${outcome}`)).toBeGreaterThan(-1);
+      expect(frame.indexOf("○ SHOWN MEANWHILE")).toBeGreaterThan(frame.indexOf(`○ ${outcome}`));
       unmount();
     });
   }
@@ -1879,7 +1881,9 @@ describe("/mcp panel (docs/feat/mcp-tools-panel.md)", () => {
     );
     await delay(30);
     const frame = lastFrame() ?? "";
-    expect(frame).toContain("MCP status unavailable: not connected to the daemon");
+    expect(frame).toContain(
+      "tentacle\nqwen3 · /tmp/work\n/help for commands\n\n❯ /mcp\n\n○ Warning · Couldn't use MCP status\n  ⎿ not connected to the daemon\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────── qwen3 ─\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
+    );
     expect(frame).not.toContain("MCP servers");
     expect(frame).toContain("Type a task or /command");
     unmount();
@@ -1895,7 +1899,9 @@ describe("/mcp panel (docs/feat/mcp-tools-panel.md)", () => {
     stdin.write("\r");
     await delay(80);
     const frame = lastFrame() ?? "";
-    expect(frame).toContain("MCP status isn't available on this runtime");
+    expect(frame).toContain(
+      "tentacle\nqwen3 · /tmp/work\n/help for commands\n\n❯ /mcp\n\n○ MCP status isn't available in this session\n\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────── qwen3 ─\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
+    );
     expect(frame).not.toContain("Unknown command");
     expect(frame).not.toContain("MCP servers");
     unmount();
@@ -2099,7 +2105,9 @@ describe("/skills panel (docs/feat/skills-panel.md)", () => {
     );
     await delay(30);
     const frame = lastFrame() ?? "";
-    expect(frame).toContain("Skill list unavailable: not connected to the daemon");
+    expect(frame).toContain(
+      "tentacle\nqwen3 · /tmp/work\n/help for commands\n\n❯ /skills\n\n○ Warning · Couldn't use Skill list\n  ⎿ not connected to the daemon\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────── qwen3 ─\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
+    );
     expect(frame).not.toContain("Skills ·");
     expect(frame).toContain("Type a task or /command");
     unmount();
@@ -2110,7 +2118,9 @@ describe("/skills panel (docs/feat/skills-panel.md)", () => {
       Promise.reject(Object.assign(new Error("Method not found"), { code: -32601 })),
     );
     await delay(30);
-    expect(lastFrame() ?? "").toContain("This daemon doesn't support /skills (it predates it).");
+    expect(lastFrame() ?? "").toContain(
+      "tentacle\nqwen3 · /tmp/work\n/help for commands\n\n❯ /skills\n\n○ Can't use /skills here\n  ⎿ it needs a newer tentacle\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────── qwen3 ─\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
+    );
     unmount();
   });
 
@@ -2185,6 +2195,13 @@ describe("a spilled tool result in the App (the --resume path)", () => {
   test("the note, never the banner; ctrl+o adds `saved to <path>`", async () => {
     const { stdin, lastFrame, unmount } = mount();
     await delay(30);
+    // The lone call is folded (tui-group-step-preview C1): a click opens the group, the call stays collapsed.
+    const groupRow = (lastFrame() ?? "")
+      .split("\n")
+      .findIndex((r) => r.startsWith("❯ Ran 1 command"));
+    expect(groupRow).toBeGreaterThanOrEqual(0);
+    stdin.write(`\u001B[<0;3;${groupRow + 1}M\u001B[<0;3;${groupRow + 1}m`);
+    await delay(60);
     const collapsed = lastFrame() ?? "";
     expect(collapsed).toContain("40.8k chars · too large, the model reads it in parts");
     expect(collapsed).toContain("head-1");
@@ -2585,10 +2602,10 @@ describe("idle warm of the other Ctrl+O view", () => {
         app.stdout.emit("resize"); // chunk 1 here; chunk 2 (the throw) in a timer
         const frame = () => app.lastFrame() ?? "";
         const start = Date.now();
-        while (!frame().includes("a background layout failed") && Date.now() - start < 1000) {
+        while (!frame().includes("A background layout failed") && Date.now() - start < 1000) {
           await delay(10); // the throw, the notice and a frame, one or two ticks later
         }
-        expect(frame()).toContain("a background layout failed");
+        expect(frame()).toContain("A background layout failed");
         expect(frame()).toContain("boom-resize-chunk-2"); // the real error, not a generic one
         expect(unhandled).toEqual([]);
       } finally {
@@ -2681,7 +2698,7 @@ describe("idle warm of the other Ctrl+O view", () => {
         await delay(150);
         // `streamTurn`'s catch (App.tsx:1014, `main:1012`) failed the turn, as on `main`
         // and with `main`'s exact text (`String(error)` of an Error).
-        expect(app.lastFrame() ?? "").toContain(`⚠ Error: ${boom}`);
+        expect(app.lastFrame() ?? "").toContain(`⎿ Error: ${boom}`);
       } finally {
         chunk.mockRestore();
         app.unmount();
@@ -3075,9 +3092,13 @@ describe("a running tool call's bullet blinks (docs/feat/tui-tool-blink.md)", ()
       // The call ends: the bullet is the ok one again, at whatever phase.
       clock.advanceTimersByTime(6000);
       await settle();
+      // The finished lone call folds into `❯ Ran 1 command` (tui-group-step-preview
+      // C1): ctrl+o shows the call's own row again.
+      app.stdin.write("\u000F");
+      await settle();
       // Asserted on the SGR-stripped row: the test forces truecolour, so `●`
       // carries an SGR code and a raw `toMatch` would never match.
-      expect(stripAnsi(rowNow())).toMatch(/^● Bash cp a b 5\.0s/);
+      expect(stripAnsi(rowNow())).toMatch(/^● Bash 5\.0s/);
       expect(concealed(rowNow())).toBe(false); // a settled row is never hidden
       app.unmount();
     } finally {
@@ -3181,12 +3202,19 @@ describe("a running tool call's bullet blinks (docs/feat/tui-tool-blink.md)", ()
       await settle();
       app.stdin.write("\r");
       await settle();
+      // Each call is now its own run (text between them): ctrl+o keeps both rows
+      // on screen, which is what this test is about (tui-group-step-preview C1).
+      app.stdin.write("\u000F");
+      await settle();
       // Let the mid-cycle join happen.
       clock.advanceTimersByTime(750);
       await settle();
       const phases: string[] = [];
       for (let i = 0; i < 6; i++) {
-        const rows = toolRows(app.lastFrame() ?? "").filter((l) => l.includes("Bash"));
+        // (the open group's own `⌄ Bash` header is not a call row)
+        const rows = toolRows(app.lastFrame() ?? "").filter((l) =>
+          stripAnsi(l).startsWith("● Bash"),
+        );
         expect(rows).toHaveLength(2);
         const glyphs = rows.map((r) => (concealed(r) ? "off" : "on"));
         // Same phase for both rows: one clock, not one per row.
@@ -3237,8 +3265,11 @@ describe("a running tool call's bullet blinks (docs/feat/tui-tool-blink.md)", ()
       await settle();
       app.stdin.write("\r");
       await settle();
+      // ctrl+o: the lone call would fold into `❯ Ran 1 command` (tui-group-step-preview C1).
+      app.stdin.write("\u000F");
+      await settle();
       const rowNow = (): string =>
-        toolRows(app.lastFrame() ?? "").find((l) => l.includes("Bash")) ?? "";
+        toolRows(app.lastFrame() ?? "").find((l) => stripAnsi(l).startsWith("● Bash")) ?? "";
       /** The row as the user SEES it: SGR stripped (the glyph is always there now). */
       const shown = (): string => stripAnsi(rowNow());
       // The call is alive, ON: the bullet is visible, and the timer exists.
@@ -3326,8 +3357,12 @@ describe("a running tool call's bullet blinks (docs/feat/tui-tool-blink.md)", ()
       await settle();
       app.stdin.write("\r");
       await settle();
+      // Each call is its own run (text between them): ctrl+o keeps both call rows on
+      // screen (tui-group-step-preview C1); the open group's `⌄ Bash` header is not one.
+      app.stdin.write("\u000F");
+      await settle();
       const rows = (): string[] =>
-        (app.lastFrame() ?? "").split("\n").filter((l) => l.includes("Bash"));
+        (app.lastFrame() ?? "").split("\n").filter((l) => stripAnsi(l).startsWith("● Bash"));
       // The first call is in its OFF half (500–999 ms)...
       clock.advanceTimersByTime(BLINK_HALF_MS);
       await settle();
@@ -3385,7 +3420,8 @@ describe("a running tool call's bullet blinks (docs/feat/tui-tool-blink.md)", ()
           }),
         };
         // A row BELOW the tool: it is what moves when the header re-wraps.
-        yield { type: "text" as const, delta: "AFTER-TOOL marker line." };
+        // (a text row here would end the run and fold the lone call — tui-group-step-preview C1;
+        // the live `Working…` status row is the row below instead)
         await delay(5000);
         yield {
           type: "tool_result" as const,
@@ -3418,8 +3454,7 @@ describe("a running tool call's bullet blinks (docs/feat/tui-tool-blink.md)", ()
       const rawFrame = (): string[] => (app.lastFrame() ?? "").split("\n");
       const bashRow = (rows: string[]): number =>
         rows.findIndex((r) => r.includes("Bash") && r.includes("for i in"));
-      const replyRow = (rows: string[]): number =>
-        rows.findIndex((r) => r.includes("AFTER-TOOL marker"));
+      const replyRow = (rows: string[]): number => rows.findIndex((r) => r.includes("Working"));
       const views: { phase: string; rows: number; bash: number; reply: number; width: number }[] =
         [];
       for (let i = 0; i < 4; i++) {
@@ -3503,8 +3538,10 @@ describe("a running tool call's bullet blinks (docs/feat/tui-tool-blink.md)", ()
       clock.advanceTimersByTime(1000);
       await settle();
       expect(clock.getTimerCount()).toBe(0); // G: a leaked interval pads this to 1
+      app.stdin.write("\u000F"); // the finished lone call is folded (C1): ctrl+o shows its row
+      await settle();
       const row = toolRows(app.lastFrame() ?? "").find((l) => l.includes("Bash")) ?? "";
-      expect(row).toMatch(/^● Bash cp a b 0\.3s/);
+      expect(row).toMatch(/^● Bash 0\.3s/);
       for (let i = 0; i < 3; i++) {
         clock.advanceTimersByTime(BLINK_HALF_MS);
         await settle();
@@ -3542,7 +3579,9 @@ describe("a running tool call's bullet blinks (docs/feat/tui-tool-blink.md)", ()
       // It ends well inside the first half-period: solid ok bullet, no blink.
       clock.advanceTimersByTime(100);
       await settle();
-      expect(rowNow()).toMatch(/^● Bash cp a b 0\.2s/);
+      app.stdin.write("\u000F"); // the finished lone call is folded (C1): ctrl+o shows its row
+      await settle();
+      expect(rowNow()).toMatch(/^● Bash 0\.2s/);
       app.unmount();
     } finally {
       clock.useRealTimers();
@@ -3648,6 +3687,18 @@ describe("clicking a tool call expands its command (docs/feat/tui-tool-expand.md
     },
   });
   const rowsOf = (frame: string): string[] => frame.split("\n").map(stripAnsi);
+  /**
+   * A lone call folds into `❯ Ran 1 command` (tui-group-step-preview C1): click
+   * every closed group row open so these tests reach the call rows they are about.
+   */
+  async function unfold(app: ReturnType<typeof render>): Promise<void> {
+    for (let guard = 0; guard < 20; guard++) {
+      const y = rowsOf(app.lastFrame() ?? "").findIndex((r) => r.startsWith("❯ Ran "));
+      if (y < 0) return;
+      app.stdin.write(`\u001B[<0;3;${y + 1}M\u001B[<0;3;${y + 1}m`);
+      await delay(80);
+    }
+  }
   const headerRowOf = (frame: string, tail = ""): number =>
     rowsOf(frame).findIndex((r) => r.includes("Bash") && r.includes(tail)) + 1;
   /**
@@ -3674,6 +3725,7 @@ describe("clicking a tool call expands its command (docs/feat/tui-tool-expand.md
     app.stdin.write("\r");
     await delay(200);
     const frame = (): string => app.lastFrame() ?? "";
+    await unfold(app);
     return { app, frame, y: headerRowOf(frame()) };
   }
 
@@ -3726,6 +3778,7 @@ describe("clicking a tool call expands its command (docs/feat/tui-tool-expand.md
     app.stdin.write("\r");
     await delay(200);
     const frame = (): string => app.lastFrame() ?? "";
+    await unfold(app);
     // Only the SECOND call's command is expanded.
     const y = headerRowOf(frame(), "cmdB");
     expect(y).toBeGreaterThan(0);
@@ -3775,6 +3828,7 @@ describe("clicking a tool call expands its command (docs/feat/tui-tool-expand.md
     app.stdin.write("\r");
     await delay(200);
     const frame = (): string => app.lastFrame() ?? "";
+    await unfold(app);
     const y = headerRowOf(frame());
     app.stdin.write(press(3, y));
     await delay(20);
@@ -3831,6 +3885,7 @@ describe("clicking a tool call expands its command (docs/feat/tui-tool-expand.md
     app.stdin.write("\r");
     await delay(200);
     const frame = (): string => app.lastFrame() ?? "";
+    await unfold(app);
     // The tail: the calls are at the BOTTOM of the screenshot.
     const tailRow = headerRowOf(frame(), "cmdA");
     expect(tailRow).toBeGreaterThan(0);
@@ -3866,6 +3921,7 @@ describe("clicking a tool call expands its command (docs/feat/tui-tool-expand.md
     app.stdin.write("\r");
     await delay(300);
     const frame = (): string => app.lastFrame() ?? "";
+    await unfold(app);
     // Where the bottom area starts: the first rule row (`───`) is the viewport's
     // last transcript row + 1 — everything from it down is NOT transcript.
     const ruleRow = (): number => rowsOf(frame()).findIndex((r) => /^─+$/.test(r)) + 1;
@@ -4050,6 +4106,12 @@ describe("clicking a tool call expands its command (docs/feat/tui-tool-expand.md
       app.stdin.write(press(3, y));
       app.stdin.write(release(3, y));
       await settle();
+      // The lone running call is an open group (tui-group-step-preview C1): the
+      // first click opens the group, a second one on the call's own row expands it.
+      const y2 = rows().findIndex((r) => r.startsWith("● Bash")) + 1;
+      app.stdin.write(press(3, y2));
+      app.stdin.write(release(3, y2));
+      await settle();
       const expanded = rows();
       expect(cont(expanded.join("\n")).length).toBeGreaterThan(1);
       /** The same rows WITH their SGR codes: the OFF phase lives in them. */
@@ -4057,7 +4119,7 @@ describe("clicking a tool call expands its command (docs/feat/tui-tool-expand.md
       const views: { phase: string; count: number; conts: string[] }[] = [];
       for (let i = 0; i < 4; i++) {
         const r = rows();
-        const head = r.findIndex((row) => row.includes("Bash"));
+        const head = r.findIndex((row) => row.startsWith("● Bash"));
         views.push({
           phase: concealed(rawRows()[head] ?? "") ? "off" : "on",
           count: r.length,

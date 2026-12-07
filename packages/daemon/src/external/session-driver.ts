@@ -49,6 +49,10 @@ export function connectSession(opts: SessionDriverOptions, events: SessionDriver
   const [daemonEnd, clientEnd] = createChannelPair();
   // The SAME object a socket becomes (ws-server.ts): one session path.
   new Connection(daemonEnd, opts.host, opts.onError, {
+    // D2 (docs/feat/desktop-auto-accept.md): an external caller is NOT the
+    // person, so its turns are never recorded as the owner's own — the session's
+    // auto-accept lends them nothing and their asks stay `owner-only` (AGENTS §7).
+    external: true,
     ...(opts.hooksTrustPrecheck !== undefined
       ? { hooksTrustPrecheck: opts.hooksTrustPrecheck }
       : {}),

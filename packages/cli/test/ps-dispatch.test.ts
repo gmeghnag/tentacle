@@ -212,7 +212,9 @@ describe("tentacle ps = one table", () => {
 });
 
 describe("tentacle daemon stop", () => {
-  test("no daemon for this folder ⇒ exit 0, nothing signalled", async () => {
+  // `daemon stop` IS the SIGTERM path, and win32 has no SIGTERM to send: the
+  // source refuses there (pinned by daemon-stop.test.ts's win32 row).
+  posixOnly("os")("no daemon for this folder ⇒ exit 0, nothing signalled", async () => {
     const { code, err } = await run(["daemon", "stop"]);
     expect(code).toBe(0);
     expect(err).toContain("no tentacle daemon runs for");

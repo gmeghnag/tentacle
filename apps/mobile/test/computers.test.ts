@@ -7,11 +7,12 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import {
   type ComputerStore,
-  type PairedComputer,
+  type PqPairedComputer,
   createComputerStore,
 } from "../src/computer-store.ts";
 import type { SecureKV } from "../src/computer-store.ts";
 import { computerSource } from "../src/computers.ts";
+import { TEST_COMPUTER_PQ_ID, TEST_PQ_KEY } from "./support/phone-pq.ts";
 
 function memoryKV(): SecureKV {
   const items = new Map<string, string>();
@@ -28,13 +29,14 @@ function memoryKV(): SecureKV {
   };
 }
 
-const computer: PairedComputer = {
+const computer: PqPairedComputer = {
   id: "0123456789abcdef",
   name: "MacBook",
   computerKey: "k".repeat(43),
   addresses: ["ws://127.0.0.1:4000/e2e"],
   deviceName: "iPhone",
   pairedAt: 1,
+  computerPqId: TEST_COMPUTER_PQ_ID,
 };
 
 describe("computerSource", () => {
@@ -46,7 +48,7 @@ describe("computerSource", () => {
   test("it IS the store: add → list → get → remove", async () => {
     const source = computerSource(store);
     expect(await source.list()).toEqual([]);
-    await source.add(computer, "priv");
+    await source.add(computer, "priv", TEST_PQ_KEY);
     expect((await source.list()).map((entry) => entry.state)).toEqual(["paired"]);
     expect((await source.get(computer.id))?.deviceKey).toBe("priv");
     await source.remove(computer.id);
@@ -58,6 +60,14 @@ describe("computerSource", () => {
     // The type, not a runtime check: a `token` field would have to be added to
     // `PairedComputer`, which the guard test in pairing-guards.test.ts forbids.
     const fields = Object.keys(computer).sort();
-    expect(fields).toEqual(["addresses", "computerKey", "deviceName", "id", "name", "pairedAt"]);
+    expect(fields).toEqual([
+      "addresses",
+      "computerKey",
+      "computerPqId",
+      "deviceName",
+      "id",
+      "name",
+      "pairedAt",
+    ]);
   });
 });

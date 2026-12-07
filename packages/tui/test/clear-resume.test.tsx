@@ -185,7 +185,8 @@ test("REPRO (App): a /clear that resets NOTHING on a chat that is on screen says
   await type(app.stdin, "/clear");
   await delay(200);
   expect(calls.clears).toBe(1);
-  expect(strip(app.lastFrame())).toContain("/clear did nothing");
+  expect(strip(app.lastFrame())).toContain("○ Nothing to clear");
+  expect(strip(app.lastFrame())).toContain("⎿ the messages on screen are unchanged");
   app.unmount();
 });
 

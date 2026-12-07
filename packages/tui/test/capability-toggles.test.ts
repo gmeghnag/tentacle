@@ -11,7 +11,6 @@ import {
   capsMarker,
   capsPhase,
   capsTitleNote,
-  remoteChangeNotices,
   sessionCapsPhase,
   settled,
   switchesNotApplied,
@@ -29,6 +28,7 @@ import {
 } from "../src/panel.ts";
 import { treeStep } from "../src/panels/tree.ts";
 import type { SkillView, SkillsListView } from "../src/skills-panel.ts";
+import { plain } from "./support/notice-plain.ts";
 
 const caps = (disabledMcp: string[] = [], disabledSkills: string[] = []): CapsView => ({
   disabledMcp,
@@ -90,8 +90,8 @@ describe("the phase: what the panels can do with the switches now", () => {
     expect(switchesNotApplied(held)).toBe(true);
     expect(switchesNotApplied(new Error("boom"))).toBe(false);
     expect(switchesNotApplied("SwitchesNotAppliedError")).toBe(false);
-    expect(switchesNotAppliedNotice()).toContain("Message not sent");
-    expect(switchesNotAppliedNotice()).toContain("Enter sends it as it is");
+    expect(plain(switchesNotAppliedNotice())).toContain("Message not sent");
+    expect(plain(switchesNotAppliedNotice())).toContain("Enter sends it as it is");
   });
 
   test("of a controller: no `setCapability` → unsupported; no `opened` → taken as open", () => {
@@ -252,35 +252,7 @@ describe("the status-line marker (owner Q2)", () => {
   });
 });
 
-describe("which reported change is news (owner Q4)", () => {
-  const before = caps();
-  const after = caps(["veil"]);
-
-  test("another device's change: one notice naming it (untrusted text made display-safe)", () => {
-    expect(remoteChangeNotices(before, after, "iPhone‮", [])).toEqual([
-      "MCP server veil turned off on iPhone · applies to the next model call",
-    ]);
-    expect(remoteChangeNotices(caps([], ["s"]), caps(), "mac", [])).toEqual([
-      "skill s turned on on mac · applies to the next model call",
-    ]);
-  });
-
-  test("a snapshot (no `by`) is never news, nor a daemon that has none", () => {
-    expect(remoteChangeNotices(undefined, after, undefined, [])).toEqual([]);
-    expect(remoteChangeNotices(before, after, undefined, [])).toEqual([]);
-    expect(remoteChangeNotices(after, undefined, "iPhone", [])).toEqual([]);
-  });
-
-  test("my own set's echo says nothing; another item in the same report still does", () => {
-    const mine = { kind: "mcp" as const, name: "veil", enabled: false };
-    expect(remoteChangeNotices(before, after, "mac", [mine])).toEqual([]);
-    expect(remoteChangeNotices(before, caps(["veil", "k8s"]), "mac", [mine])).toEqual([
-      "MCP server k8s turned off on mac · applies to the next model call",
-    ]);
-    // The opposite op is not my echo.
-    expect(remoteChangeNotices(before, after, "mac", [{ ...mine, enabled: true }])).toHaveLength(1);
-  });
-
+describe("pending sets", () => {
   test("an answered set leaves the pending list (one entry)", () => {
     const op = { kind: "skill" as const, name: "s", enabled: false };
     expect(settled([op, op], op)).toEqual([op]);

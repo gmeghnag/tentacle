@@ -299,3 +299,39 @@ describe("the store build declares iPhone only", () => {
     expect(appJson.expo.ios.supportsTablet).toBe(false);
   });
 });
+
+/**
+ * docs/feat/pq-ios-cryptokit.md (owner D3): iOS 18–25 stays supported. The app's
+ * floor and the `tentacle-pq` pod's floor are both 18.0 — the CryptoKit ML-KEM /
+ * ML-DSA calls are `@available(iOS 26.0, *)` INSIDE the pod, never a raised floor.
+ */
+describe("the iOS floor stays 18.0 with the CryptoKit module (D3)", () => {
+  test("app.json's expo-build-properties deploymentTarget is 18.0", () => {
+    const entry = appJson.expo.plugins.find(
+      (plugin) => Array.isArray(plugin) && plugin[0] === "expo-build-properties",
+    ) as [string, { ios?: { deploymentTarget?: string } }] | undefined;
+    expect(entry?.[1].ios?.deploymentTarget).toBe("18.0");
+  });
+
+  test("TentaclePq.podspec declares :ios => '18.0' and links CryptoKit", () => {
+    const podspec = readFileSync(
+      new URL("../modules/tentacle-pq/ios/TentaclePq.podspec", import.meta.url),
+      "utf8",
+    );
+    expect(podspec).toMatch(/s\.platforms\s*=\s*\{\s*:ios\s*=>\s*'18\.0'\s*\}/);
+    expect(podspec).toMatch(/s\.frameworks\s*=\s*'CryptoKit'/);
+  });
+
+  test("every CryptoKit PQ use in the module is behind an iOS 26 availability gate", () => {
+    const dir = new URL("../modules/tentacle-pq/ios/", import.meta.url);
+    const core = readFileSync(new URL("PqCore/PqCore.swift", dir), "utf8");
+    const bridge = readFileSync(new URL("TentaclePqModule.swift", dir), "utf8");
+    // The one class that touches MLKEM768 / MLDSA65 is itself gated.
+    expect(core).toMatch(/@available\(iOS 26\.0, macOS 26\.0, \*\)\s*\npublic final class PqCore/);
+    // Every bridge function checks before it reaches PqCore.
+    const functions = bridge.match(/AsyncFunction\("/g)?.length ?? 0;
+    const gates = bridge.match(/guard #available\(iOS 26\.0, \*\) else/g)?.length ?? 0;
+    expect(functions).toBe(6);
+    expect(gates).toBe(functions);
+  });
+});

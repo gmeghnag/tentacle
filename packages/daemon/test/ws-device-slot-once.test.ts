@@ -26,6 +26,7 @@ import { DeviceAuthority } from "../src/device-authority.ts";
 import { addDevice, loadOrCreateIdentity } from "../src/device-store.ts";
 import { SessionHost } from "../src/session-host.ts";
 import { startWsServer } from "../src/ws-server.ts";
+import { TEST_PQ_ID, devicePq } from "./support/pq.ts";
 
 /** This serve's project (docs/feat/mobile-projects.md §2). */
 const TEST_PROJECT = { key: "proj-0123456789ab", cwd: "/u/proj" };
@@ -40,7 +41,7 @@ afterEach(() => {
 });
 
 const key = (fill: number) => new Uint8Array(32).fill(fill);
-const IOS_ORIGIN = "http://192.168.1.8:4001";
+const IOS_ORIGIN = "http://203.0.113.8:4001";
 
 const dummyHost = new SessionHost({
   defaultCwd: "/tmp",
@@ -59,6 +60,7 @@ function store(): string {
   });
   if (!created.ok) throw new Error(created.reason);
   addDevice(configDir, {
+    pqId: TEST_PQ_ID,
     project: TEST_PROJECT,
     publicKey: publicKeyOf(key(2)),
     name: "iPhone",

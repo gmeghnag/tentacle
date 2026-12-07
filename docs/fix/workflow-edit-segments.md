@@ -40,7 +40,7 @@ The three links of the chain, cited from the CURRENT code:
 
 **Repro** (run 2026-11-26 in this worktree; scratch dir
 `.tentacle/worktrees/workflow-edit-segments/.tentacle/tmp/workflow-edit-segments/`,
-gitignored — the sandbox refused `/Users/gmeghnag/tentacle/.tentacle/tmp/workflow-edit-segments/`
+gitignored — the sandbox refused `<repo>/.tentacle/tmp/workflow-edit-segments/`
 as outside the worktree's writable root; same `<repo root>/.tentacle/tmp/<slug>/`
 rule). It drives the pure module exactly as
 `App.tsx:2549-2555` does — build the sheet, fire `segmentAction`, apply through

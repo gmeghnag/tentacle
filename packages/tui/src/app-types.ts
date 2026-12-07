@@ -5,7 +5,7 @@
  * controller method is one edit in one file — never an edit to the render tree.
  */
 import type { Agent } from "@tentacle/agent";
-import type { AttachmentRef, JobController, PermissionBroker } from "@tentacle/core";
+import type { AttachmentRef, JobController, Notice, PermissionBroker } from "@tentacle/core";
 import type {
   AppRow,
   ArtifactListResult,
@@ -540,7 +540,7 @@ export interface SessionDirectory {
  * as a system line even while idle. Returns the unsubscribe function.
  */
 export interface NoticeFeed {
-  onNotice(listener: (text: string, hint?: string) => void): () => void;
+  onNotice(listener: (notice: Notice) => void): () => void;
 }
 
 /** Where the session is, as the badge paints it (`local`: no badge, today's rule). */
@@ -952,6 +952,12 @@ export interface AppProps {
    * shared session; absent for a pod's or a detached run's laptop-only feed.
    */
   readonly autoAcceptShared?: AutoAcceptSharedFeed;
+  /**
+   * This client's daemon controls the PERSON's own desktop, so the session's
+   * auto-accept also lends it (feat/desktop-auto-accept D7): the status bar says
+   * `auto-accept on (+desktop)`.
+   */
+  readonly desktopControl?: boolean;
   /**
    * `/move` (docs/feat/session-hop.md D3): this session may move to another
    * target. Absent → `/move` says it is not available here (D8).

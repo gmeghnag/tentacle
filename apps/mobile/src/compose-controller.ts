@@ -640,7 +640,7 @@ export function createCompose(deps: ComposeDeps): Compose {
     }
     chips = added.chips;
     if (added.refused > 0) {
-      deps.notify(`a message carries at most ${pickRoom([])} attachments`);
+      deps.notify(`A message carries at most ${pickRoom([])} attachments`);
     }
     saveDraft(deps.draft());
     refresh();
@@ -779,7 +779,7 @@ export function createCompose(deps: ComposeDeps): Compose {
     } catch {
       deps.setDraft(restoreAfterFailure(deps.draft(), text));
       saveDraft(deps.draft());
-      deps.notify("that message was not sent — it is back in the field");
+      deps.notify("Couldn't send that message · it is back in the field");
       refresh();
       return null;
     }
@@ -803,7 +803,7 @@ export function createCompose(deps: ComposeDeps): Compose {
     if (refusal.kind === "offline") {
       // No answer from the daemon: the item is `waiting` with its key, so it goes
       // again at the next `up` — the person does not retype its words (F1).
-      deps.notify("no connection — it will be queued when the phone is back online");
+      deps.notify("No connection · it will be queued when the phone is back online");
       return;
     }
     if (refusal.kind === "decide") {
@@ -815,7 +815,7 @@ export function createCompose(deps: ComposeDeps): Compose {
       // field's again, and a person decides what happens next.
       deps.setDraft(restoreAfterFailure(deps.draft(), text));
       saveDraft(deps.draft());
-      deps.notify("that message was not queued — it is back in the field");
+      deps.notify("Couldn't queue that message · it is back in the field");
     }
   };
 
@@ -1181,7 +1181,7 @@ export function createCompose(deps: ComposeDeps): Compose {
       // unacked id in `own`) and clear the field on top of it.
       const handle = deps.handle();
       if (handle === null) {
-        deps.notify("not queued again — the link is down: your message is in the field");
+        deps.notify("Couldn't queue it again · the link is down · your message is in the field");
         refresh();
         return;
       }
@@ -1202,7 +1202,7 @@ export function createCompose(deps: ComposeDeps): Compose {
         state = enqueueRejected(state, id, new Set()).state;
         deps.setDraft(restoreAfterFailure(deps.draft(), editing.text));
         saveDraft(deps.draft());
-        deps.notify("that message could not be queued again — it is in your field");
+        deps.notify("Couldn't queue it again · it is in your field");
       }
       await persistOwn();
       refresh();

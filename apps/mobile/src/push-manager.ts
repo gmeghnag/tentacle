@@ -13,7 +13,7 @@
  *    (`askOnce`): a phone only registers with a computer it is actually talking
  *    to, over the same authenticated Noise channel as everything else (AGENTS §7,
  *    one session path);
- *  - the registrar decides from `(token, env, pushKey)` + the store's stored
+ *  - the registrar decides from `(token, env, pushKey, psk tag)` + the store's stored
  *    fingerprint, so a reconnect storm, a remount or a daemon restart sends
  *    NOTHING, while a rotated token or a regenerated key sends one;
  *  - the memory is the computer's own Keychain record (`setPush`), so the fact
@@ -74,7 +74,8 @@ export interface PushPlatform {
   readonly markAsked: () => Promise<void>;
   /** The explainer before the OS sheet; `true` = Continue. */
   readonly explain: () => Promise<boolean>;
-  readonly facts: () => Promise<PushFacts | undefined>;
+  /** Per computer: its pinned key picks the secret the two share (`push-psk.ts`). */
+  readonly facts: (computerKey: string) => Promise<PushFacts | undefined>;
 }
 
 /** Why a sync ran, for the log. */
@@ -282,7 +283,12 @@ export function createPushManager(deps: PushManagerDeps): PushManager {
       computerId,
       memory: keychainPushMemory(deps.store, computerId),
       permission: () => platform.permission(),
-      facts: () => platform.facts(),
+      facts: async () => {
+        // A record that is gone is a computer being removed: nothing to register,
+        // and no secret is made for it.
+        const record = await deps.store.get(computerId);
+        return record === undefined ? undefined : platform.facts(record.computerKey);
+      },
       now,
       onChange: (state) => deps.onChange?.(computerId, state),
       initial: initialState(),

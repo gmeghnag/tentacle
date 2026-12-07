@@ -44,11 +44,13 @@ export function posixOnly(reason: PosixOnlyReason) {
 /**
  * The `(actual & 0o777) === expected` assertion on POSIX, and no assertion at
  * all on win32 — for a test where the mode is ONE of several properties and the
- * rest of it still has to run.
+ * rest of it still has to run. `actual` may be a thunk: win32 cannot even `stat`
+ * a socket file (EACCES), so the read itself has to stay on the POSIX side.
  */
-export function expectPosixMode(actual: number, expected: number): void {
+export function expectPosixMode(actual: number | (() => number), expected: number): void {
   if (onWindows()) {
     return;
   }
-  expect(actual & 0o777).toBe(expected);
+  const mode = typeof actual === "function" ? actual() : actual;
+  expect(mode & 0o777).toBe(expected);
 }

@@ -27,10 +27,20 @@ import { $, type BunFile, type Subprocess } from "bun";
 import { createApnsClient } from "../../relay/src/apns-client.ts";
 import type { ApnsJwtSource } from "../../relay/src/apns.ts";
 import { PTRACE } from "../src/perf-trace.ts";
+import {
+  adbDevices,
+  androidLogText,
+  defaultApkPath,
+  forceStop,
+  pickSerial,
+  prepareAndroid,
+  relaunch,
+} from "./android-device.ts";
 import { desktopOps, setDesktopHelper } from "./desktop-fixture.ts";
 import { type ProbeListener, escapeFixture, startProbeListener } from "./escape-probes.ts";
 import {
   type AttemptStatus,
+  type DeviceChoice,
   type FlowMeta,
   type FlowResult,
   deviceChoice,
@@ -42,6 +52,14 @@ import {
   verdictOf,
 } from "./gate.ts";
 import { startHooks } from "./hooks.ts";
+import {
+  ANDROID_PQ_FLOW,
+  KEM_FLOW,
+  type KemReport,
+  checkKemBackend,
+  kemOutcome,
+  kemReportText,
+} from "./kem-backend.ts";
 import { payloadFor, sealPushMessage } from "./notify-steps.ts";
 import { createPairingHooks } from "./pairing.ts";
 import {
@@ -99,6 +117,8 @@ export function parseArgs(argv: readonly string[]): {
   readonly noAppCache?: true;
   readonly prebuilt?: true;
   readonly preflightOnly?: true;
+  readonly platform?: "android";
+  readonly apk?: string;
 } {
   // `--shard-of <parentRunDir>`: this process is ONE shard of a parallel run
   // (docs/feat/e2e-parallel-gate.md D5). It never builds (`--app` is required,
@@ -122,6 +142,32 @@ export function parseArgs(argv: readonly string[]): {
       throw new Error("--app needs a value (a simulator .app path)");
     }
     app = value;
+  }
+  // `--platform android [--apk <path>]` (docs/feat/pq-native-android.md A13): the
+  // SAME setup, with the Android device layer (`android-device.ts`) and its flow.
+  const platformAt = argv.indexOf("--platform");
+  let platform: "android" | undefined;
+  if (platformAt !== -1) {
+    const value = argv[platformAt + 1];
+    if (value !== "android" && value !== "ios") {
+      throw new Error("--platform needs a value (ios or android)");
+    }
+    platform = value === "android" ? "android" : undefined;
+  }
+  const apkAt = argv.indexOf("--apk");
+  let apk: string | undefined;
+  if (apkAt !== -1) {
+    const value = argv[apkAt + 1];
+    if (value === undefined || value.startsWith("--")) {
+      throw new Error("--apk needs a value (a Release .apk path)");
+    }
+    apk = value;
+  }
+  if (apk !== undefined && platform === undefined) {
+    throw new Error("--apk needs --platform android");
+  }
+  if (platform === "android" && (argv.includes("--ios") || argv.includes("--shard-of"))) {
+    throw new Error("--platform android takes no --ios / --shard-of (one emulator)");
   }
   // `--flow-timeout <s>`: one attempt of one flow is killed after this long.
   const timeoutAt = argv.indexOf("--flow-timeout");
@@ -165,6 +211,8 @@ export function parseArgs(argv: readonly string[]): {
     // (docs/feat/e2e-remote-host.md: the remote host's preflight).
     ...(argv.includes("--prebuilt") ? { prebuilt: true as const } : {}),
     ...(argv.includes("--preflight-only") ? { preflightOnly: true as const } : {}),
+    ...(platform === undefined ? {} : { platform }),
+    ...(apk === undefined ? {} : { apk }),
   };
   if (withFlows.prebuilt && app === undefined && !withFlows.preflightOnly) {
     throw new Error("--prebuilt needs --app (there is no build on this path)");
@@ -465,7 +513,8 @@ async function preflightOnly(
 async function main(): Promise<number> {
   const args = parseArgs(process.argv.slice(2));
   // Checked before any build, so a typo fails in a second, not after one.
-  const runFlows = selectedFlows(args.flows);
+  const android = args.platform === "android";
+  const runFlows = android ? androidFlows(args.flows) : selectedFlows(args.flows);
   // The gate's tags (docs/feat/mobile-e2e-gate.md), read from each flow's own
   // header; a tag without its reason is refused before anything runs.
   const metas = flowMetas(runFlows);
@@ -474,16 +523,47 @@ async function main(): Promise<number> {
     console.error(metaErrors.join("\n"));
     return 2;
   }
-  const udids = parseUdids(args.udid ?? process.env.E2E_SIM_UDID ?? "");
+  // Android: `--udid` is an optional adb serial (`pickSerial` picks the only one).
+  const udids = android
+    ? args.udid === undefined
+      ? []
+      : [args.udid]
+    : parseUdids(args.udid ?? process.env.E2E_SIM_UDID ?? "");
   const udid = udids.length === 1 ? udids[0] : undefined;
   if (args.preflightOnly === true) {
     return preflightOnly(udids, args.only, args.prebuilt === true);
+  }
+  // docs/feat/pq-native-android.md A13: ONE emulator, the Release APK, its own
+  // flow — and no iOS step (no simulator, no CocoaPods, no Swift suite).
+  let androidSerial = "";
+  const apk = args.apk ?? defaultApkPath(REPO);
+  if (android) {
+    const picked = pickSerial(await adbDevices(), udid);
+    if ("error" in picked) {
+      console.error(picked.error);
+      return 2;
+    }
+    androidSerial = picked.serial;
+    const problems = [
+      ...(existsSync(apk)
+        ? []
+        : [
+            `e2e:mobile: no Release APK at ${apk} (cd apps/mobile/android && ./gradlew assembleRelease)`,
+          ]),
+      ...((await versionOf("maestro", "--version", maestroEnv())) === undefined
+        ? ["e2e:mobile: maestro is missing (curl -Ls https://get.maestro.mobile.dev | bash)"]
+        : []),
+    ];
+    if (problems.length > 0) {
+      console.error(problems.join("\n"));
+      return 2;
+    }
   }
   // A second Mac's simulators (docs/feat/e2e-remote-host.md). A bad setting is
   // a prerequisite failure, never a silent local-only run.
   let remote: RemoteConfig | undefined;
   try {
-    remote = parseRemote(process.argv.slice(2), process.env, homedir());
+    remote = android ? undefined : parseRemote(process.argv.slice(2), process.env, homedir());
   } catch (error) {
     console.error(`e2e:mobile: ${error instanceof Error ? error.message : String(error)}`);
     return 2;
@@ -507,21 +587,25 @@ async function main(): Promise<number> {
       ...(args.app === undefined ? {} : { app: args.app }),
     });
   }
-  const devicesJson = await simctlDevices();
+  const devicesJson = android ? "" : await simctlDevices();
   // A UDID names ONE simulator, so it names the major too: the gate runs that
   // simulator only (the other required runtime need not be installed), and
   // never falls back to another device — a run must not drive one it was not
   // given (parallel agents each own one). `--ios N --udid X` is checked the same
   // way: X must BE an iOS N device (docs/feat/mobile-e2e-gate.md, review F2).
-  const choice = deviceChoice(devicesJson, udid, args.only);
+  const choice: DeviceChoice = android
+    ? { kind: "majors", only: undefined }
+    : deviceChoice(devicesJson, udid, args.only);
   if (choice.kind === "unknown") {
     console.error(choice.message);
     return 2;
   }
   const only: IosMajor | undefined = choice.kind === "device" ? choice.major : choice.only;
-  const missing = await missingPrerequisites(only === undefined ? [] : [only], {
-    prebuilt: args.prebuilt === true,
-  });
+  const missing = android
+    ? []
+    : await missingPrerequisites(only === undefined ? [] : [only], {
+        prebuilt: args.prebuilt === true,
+      });
   if (missing.length > 0) {
     console.error(missingText(missing));
     return 2;
@@ -531,10 +615,12 @@ async function main(): Promise<number> {
   // the TypeScript side is pinned by (docs/feat/mobile-notifications.md N5,
   // decision 20). Run here, before any build: it takes seconds and it is the only
   // gate that exercises the extension's crypto (`swift test`, macOS only). A
-  // parallel run's CHILDREN skip it: the parent already ran it once.
-  const swiftCode = args.shardOf === undefined ? await runSwiftTests() : 0;
+  // parallel run's CHILDREN skip it: the parent already ran it once. It also
+  // builds aws-lc for the phone first (`scripts/awslc-ios.ts`, a no-op when the
+  // stamp matches): the pod refuses to install without it (docs/feat/pq-ios-awslc.md).
+  const swiftCode = args.shardOf === undefined && !android ? await runSwiftTests() : 0;
   if (swiftCode !== 0) {
-    console.error("e2e:mobile: `bun run test:swift` failed (the NSE's PushCore suite)");
+    console.error("e2e:mobile: `bun run test:swift` failed (aws-lc build, PushCore/PqCore suites)");
     return 2;
   }
 
@@ -620,24 +706,64 @@ async function main(): Promise<number> {
   // are the ones the daemon's sealing chain produced, through the relay, from a
   // device registration the phone just made.
   const apns = await startFakeApns();
-  const relay = startRelay({
-    host: "127.0.0.1",
-    port: 0,
-    onLog: () => {},
-    // With an APNs client the relay announces `features: ["push"]`, which is the
-    // ONLY thing that makes the daemon send a `push` frame (C1/F4). Without it
-    // every flow would still pass and push would never be exercised at all.
-    apns: {
-      client: createApnsClient({
-        topic: "so.tentacle.app",
+  const startRelayOn = (port: number) =>
+    startRelay({
+      host: "127.0.0.1",
+      port,
+      onLog: () => {},
+      // With an APNs client the relay announces `features: ["push"]`, which is the
+      // ONLY thing that makes the daemon send a `push` frame (C1/F4). Without it
+      // every flow would still pass and push would never be exercised at all.
+      apns: {
+        client: createApnsClient({
+          topic: "so.tentacle.app",
+          jwtSource: apns.jwtSource,
+          origins: { sandbox: apns.origin, production: apns.origin },
+        }),
         jwtSource: apns.jwtSource,
-        origins: { sandbox: apns.origin, production: apns.origin },
-      }),
-      jwtSource: apns.jwtSource,
-      topic: "so.tentacle.app",
-    },
-  });
+        topic: "so.tentacle.app",
+      },
+    });
+  // `let`, because flow 11b STOPS it for the length of its cut and starts it
+  // again on the SAME port: the address a pairing carries does not move, and the
+  // daemon's own process and its turn are untouched.
+  let relay = startRelayOn(0);
   const relayUrl = relay.url;
+  /**
+   * Start the relay again on the port it had, with bounded retries (the old
+   * listener lets go of the port a moment after `stop()`). A restart on the SAME
+   * port keeps both the daemon's address and the pairing's relay address true.
+   */
+  const restartRelay = async (): Promise<void> => {
+    const port = relay.port;
+    const url = relay.url;
+    relay.stop();
+    let next: typeof relay | undefined;
+    for (let attempt = 0; attempt < 40 && next === undefined; attempt += 1) {
+      try {
+        next = startRelayOn(port);
+      } catch {
+        // The old listener is still letting go of the port.
+        await Bun.sleep(50);
+      }
+    }
+    if (next === undefined) {
+      throw new Error(`relay restart could not bind ${port}`);
+    }
+    relay = next;
+    if (relay.url !== url) {
+      throw new Error(`relay restart moved off ${url} (now ${relay.url})`);
+    }
+  };
+  // Flow 11b (docs/fix/mobile-stale-running.md): the PHONE's leg. `serve`'s own
+  // port cannot be closed without killing the daemon, so the phone is paired with
+  // a small TCP proxy in front of `/e2e` instead — the flow's first step starts
+  // it, and ONE pairing consumes it (`pairThroughProxy`), so every later flow
+  // dials the daemon directly again.
+  let phoneProxy: PhoneProxy | undefined;
+  let pairThroughProxy = false;
+  /** Has the relay been stopped for flow 11b's cut (until its restore)? */
+  let relayStopped = false;
   console.log(`relay on ${relayUrl}, fake APNs on ${apns.origin}`);
 
   // The real `serve`, from source, on a private config dir and the mock model.
@@ -707,6 +833,13 @@ async function main(): Promise<number> {
     // between (11b.1 step 5). Loopback contributes nothing to a QR (task 9), so
     // `pair` is given it explicitly.
     const deviceAddress = `ws://127.0.0.1:${daemonPort}/e2e`;
+    // What the NEXT pairing carries for the PHONE: the proxy right after flow 11b
+    // asked for it, the daemon's own `/e2e` otherwise (every other flow).
+    const takePhoneUrl = (): string => {
+      const url = pairThroughProxy ? phoneProxy?.url : undefined;
+      pairThroughProxy = false;
+      return url ?? deviceAddress;
+    };
     console.log(`serve on 127.0.0.1:${daemonPort}, phone address ${deviceAddress}`);
     await writeFile(
       join(runDir, "run.json"),
@@ -781,6 +914,36 @@ async function main(): Promise<number> {
         startServe: async () => {
           serving = startServe();
           await waitForServe(serving, daemonPort);
+        },
+        // Flow 11b (docs/fix/mobile-stale-running.md): the phone's leg is the ONLY
+        // thing cut; `serve` keeps its session and its turn, so the turn ends
+        // while the screen simply missed it (flow 11's world is the daemon dying).
+        phoneProxy: async () => {
+          phoneProxy ??= await startPhoneProxy(daemonPort);
+          pairThroughProxy = true;
+          console.log(`phone leg (proxy) on ${phoneProxy.url}`);
+        },
+        // Cut it: live pairs die, new ones are refused until `phone-restore`. The
+        // local RELAY goes down with it, because a pairing carries TWO addresses
+        // (`pair-addresses.ts`: direct first, relay last) and the app RACES them
+        // (`address-dial.ts`) — a cut the app can see must leave neither one
+        // answering. `serve` is untouched either way: it only redials its link.
+        phoneCut: async () => {
+          if (phoneProxy === undefined) {
+            throw new Error("phone-proxy first: the pairing has not been made");
+          }
+          relay.stop();
+          relayStopped = true;
+          const dropped = phoneProxy.cut();
+          console.log(`phone leg cut (${dropped} pair(s) dropped)`);
+          return { dropped };
+        },
+        phoneRestore: async () => {
+          if (relayStopped) {
+            await restartRelay();
+            relayStopped = false;
+          }
+          phoneProxy?.restore();
         },
         projectBStart: async () => {
           if (projectB?.child !== undefined) {
@@ -858,6 +1021,14 @@ async function main(): Promise<number> {
         modelReplies: () => mock.replies,
         editCalls: () => mock.calls,
         pairStart: async (options) => {
+          // Flow 11b's cut belongs to flow 11b: every pairing starts from an
+          // answering leg and a live relay, so a flow that died mid-cut cannot
+          // poison the rest of the run.
+          if (relayStopped) {
+            await restartRelay();
+            relayStopped = false;
+          }
+          phoneProxy?.restore();
           // Flow 22 (`ttlMs=-1`, its flag for "the relay-only case") opens its
           // window WITHOUT the harness's own `--address`: `serve` here binds
           // LOOPBACK, which contributes no bind-derived address to a QR
@@ -878,7 +1049,10 @@ async function main(): Promise<number> {
           }
           const started = relayOnly
             ? await pairing.startRelayOnly()
-            : await pairing.start(options.ttlMs === undefined ? {} : { ttlMs: options.ttlMs });
+            : await pairing.start({
+                address: takePhoneUrl(),
+                ...(options.ttlMs === undefined ? {} : { ttlMs: options.ttlMs }),
+              });
           return { payload: started.payload, computerId: started.computerId, relayOnly };
         },
         pairConfirm: () => pairing.confirm(),
@@ -943,7 +1117,7 @@ async function main(): Promise<number> {
           const sealed = sealPushMessage(
             message,
             options.forged === true ? keys.forgedComputerSk : keys.computerSk,
-            keys.devicePushPk,
+            { publicKey: keys.devicePushPk, psk: keys.devicePsk },
             (length) => crypto.getRandomValues(new Uint8Array(length)),
           );
           const payload = payloadFor(
@@ -997,12 +1171,66 @@ async function main(): Promise<number> {
     await hooks.ready;
 
     // Every flow, on each simulator this run covers.
-    const majors: readonly IosMajor[] = only === undefined ? REQUIRED_IOS_MAJORS : [only];
+    const majors: readonly IosMajor[] = android
+      ? []
+      : only === undefined
+        ? REQUIRED_IOS_MAJORS
+        : [only];
     const flows = `${REPO}/apps/mobile/e2e/flows`;
     const flowTimeoutMs =
       (args.flowTimeoutS ?? Number(process.env.E2E_FLOW_TIMEOUT_S ?? DEFAULT_FLOW_TIMEOUT_S)) *
       1000;
     const allResults: FlowResult[] = [];
+    // The Android device layer (`android-device.ts`): the same flows runner, one
+    // attempt, then the app's own log held to aws-lc for KEM AND signer.
+    if (android) {
+      const prepared = await prepareAndroid({
+        serial: androidSerial,
+        apk,
+        ports: [daemonPort, relay.port],
+      });
+      if (prepared !== undefined) {
+        console.error(`e2e:mobile: ${prepared}`);
+        return 2;
+      }
+      currentDevice.udid = androidSerial;
+      console.log(`\n=== Android (${androidSerial}) ===`);
+    }
+    for (const flow of android ? runFlows : []) {
+      await pairing.stop();
+      await forceStop(androidSerial);
+      const outDir = join(runDir, "android", flow);
+      await mkdir(outDir, { recursive: true });
+      const started = Date.now();
+      let outcome: AttemptStatus;
+      try {
+        outcome = await spawnFlow(
+          `${flows}/${flow}.yaml`,
+          androidSerial,
+          outDir,
+          runDir,
+          seeded,
+          hooks.address,
+          () => composeSessionOf(endpoint),
+          flowTimeoutMs,
+        );
+        outcome = kemOutcome(outcome, await androidKemCheck(androidSerial, outDir));
+      } catch (error) {
+        const text = error instanceof Error ? error.message : String(error);
+        await writeFile(join(outDir, "setup-error.txt"), `${text}\n`);
+        outcome = "fail";
+      }
+      const line = `${outcome === "pass" ? "✓" : "✗"} ${flow} (Android) ${outcome}`;
+      (outcome === "pass" ? console.log : console.error)(line);
+      allResults.push({
+        name: flow,
+        status: finalStatus([outcome]),
+        seconds: (Date.now() - started) / 1000,
+        attempts: 1,
+        tags: (metas.get(flow) ?? parseFlowMeta(flow, "")).tags,
+        outDir,
+      });
+    }
     for (const major of majors) {
       // `--udid` / `E2E_SIM_UDID` pins the simulator (parallel agents each own one).
       const device = udid ?? firstDevice(devicesJson, major);
@@ -1115,6 +1343,12 @@ async function main(): Promise<number> {
               const report = await perfCheck(device, outDir);
               outcome = perfOutcome(outcome, report);
             }
+            // docs/feat/pq-ios-cryptokit.md: the pairing flow is green with noble
+            // too, so the app's own log must name the backend this iOS requires.
+            if (flow === KEM_FLOW) {
+              const report = await kemCheck(device, outDir, major);
+              outcome = kemOutcome(outcome, report);
+            }
           } catch (error) {
             // A setup step (the flow's own session, a restart) failed: this
             // flow is red, the run goes on.
@@ -1166,7 +1400,36 @@ async function main(): Promise<number> {
     // The local relay is in THIS process, so it needs an explicit stop (a live
     // server keeps the event loop, and therefore the run, alive).
     relay.stop();
+    // Flow 11b's leg proxy is one too.
+    phoneProxy?.stop();
   }
+}
+
+/** `--platform android` runs its own flow only (it is not in the iOS `FLOWS`). */
+export function androidFlows(flag: string | undefined): readonly string[] {
+  if (flag !== undefined && flag.trim() !== ANDROID_PQ_FLOW) {
+    throw new Error(`--platform android runs only ${ANDROID_PQ_FLOW} (got --only ${flag})`);
+  }
+  return [ANDROID_PQ_FLOW];
+}
+
+/**
+ * Android's backend check after its flow: relaunch once (as `kemCheck` does),
+ * then POLL the log until both selection lines landed or `KEM_WAIT_MS` passes,
+ * and hold every line to aws-lc (`kem-backend.ts`), kept as `kem.txt`.
+ */
+async function androidKemCheck(serial: string, outDir: string): Promise<KemReport> {
+  await relaunch(serial);
+  const deadline = Date.now() + ANDROID_KEM_WAIT_MS;
+  let report = checkKemBackend(await androidLogText(serial), "android");
+  while (!report.ok && Date.now() < deadline) {
+    await Bun.sleep(250);
+    report = checkKemBackend(await androidLogText(serial), "android");
+  }
+  const text = kemReportText(report);
+  await writeFile(join(outDir, "kem.txt"), `${text}\n`);
+  (report.ok ? console.log : console.error)(`  ${text}`);
+  return report;
 }
 
 /**
@@ -1260,6 +1523,35 @@ async function perfCheck(udid: string, outDir: string): Promise<PerfReport> {
   const text = perfReportText(report);
   await writeFile(join(outDir, "perf.txt"), `${text}\n`);
   console.log(text);
+  return report;
+}
+
+/** How long the KEM check waits for the app's drain to land a selection line. */
+const KEM_WAIT_MS = 8000;
+/** A cold emulator start (bundle load, then the log write) needs longer than a warm simulator. */
+const ANDROID_KEM_WAIT_MS = 30_000;
+
+/**
+ * The KEM backend check after the pairing flow. The app is RELAUNCHED once first:
+ * the flow's own launch is on a just-cleared container, whose pre-mount log
+ * entries never reach the file (a drain issue older than this check — recorded in
+ * docs/feat/pq-ios-cryptokit.md Notes/debt), while a launch over an existing file
+ * keeps its selection line. Then it POLLS the log (both files) until a selection
+ * line has landed or `KEM_WAIT_MS` passes — no fixed sleep — and holds every
+ * line to the iOS major (`kem-backend.ts`), kept as `kem.txt`.
+ */
+async function kemCheck(udid: string, outDir: string, major: IosMajor): Promise<KemReport> {
+  await $`xcrun simctl terminate ${udid} so.tentacle.app`.quiet().nothrow();
+  await $`xcrun simctl launch ${udid} so.tentacle.app`.quiet().nothrow();
+  const deadline = Date.now() + KEM_WAIT_MS;
+  let report = checkKemBackend(await appLogText(udid), major);
+  while (report.found.length === 0 && Date.now() < deadline) {
+    await Bun.sleep(250);
+    report = checkKemBackend(await appLogText(udid), major);
+  }
+  const text = kemReportText(report);
+  await writeFile(join(outDir, "kem.txt"), `${text}\n`);
+  (report.ok ? console.log : console.error)(`  ${text}`);
   return report;
 }
 
@@ -1588,6 +1880,87 @@ async function addMedia(device: string, runDir: string): Promise<number> {
   return result.exitCode;
 }
 
+/** Flow 11b's phone-leg proxy: a transparent TCP forward in front of `serve`. */
+interface PhoneProxy {
+  /** The address a pairing carries instead of the daemon's own `/e2e`. */
+  readonly url: string;
+  /** Drop every live pair and REFUSE new ones until `restore()`; answers how many. */
+  cut(): number;
+  /** Answer new pairs again: the app redials and re-attaches by itself. */
+  restore(): void;
+  stop(): void;
+}
+
+/**
+ * Flow 11b (docs/fix/mobile-stale-running.md, T0): a small TCP proxy in front of
+ * `serve`'s `/e2e`, so the harness can cut the PHONE's leg without touching the
+ * daemon — `stop-serve` would close the turn with it, which is flow 11's world.
+ *
+ * It forwards bytes both ways untouched, so the Noise handshake and the `/e2e`
+ * upgrade stay the daemon's own. `cut()` destroys every live pair AND refuses new
+ * ones until `restore()`: a phone that redialled at once would hide the drop
+ * behind a silent reconnect, and the banner the flow asserts is the app's honest
+ * report that it is away.
+ */
+async function startPhoneProxy(target: number): Promise<PhoneProxy> {
+  const net = await import("node:net");
+  const pairs = new Set<{ readonly drop: () => void }>();
+  let refusing = false;
+  const server = net.createServer((inbound) => {
+    if (refusing) {
+      inbound.destroy();
+      return;
+    }
+    const outbound = net.connect(target, "127.0.0.1");
+    const pair = {
+      drop: () => {
+        pairs.delete(pair);
+        inbound.destroy();
+        outbound.destroy();
+      },
+    };
+    pairs.add(pair);
+    inbound.on("error", pair.drop);
+    outbound.on("error", pair.drop);
+    inbound.on("close", pair.drop);
+    outbound.on("close", pair.drop);
+    inbound.pipe(outbound);
+    outbound.pipe(inbound);
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("listening", () => resolve());
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1");
+  });
+  // An error on an already-listening server is the pairs' own business (each one
+  // drops itself above); nothing here may take the harness down mid-run.
+  server.on("error", () => {});
+  const bound = server.address();
+  if (bound === null || typeof bound === "string") {
+    throw new Error("the phone leg's proxy did not bind a port");
+  }
+  return {
+    url: `ws://127.0.0.1:${bound.port}/e2e`,
+    cut: () => {
+      refusing = true;
+      const dropped = pairs.size;
+      for (const pair of [...pairs]) {
+        pair.drop();
+      }
+      return dropped;
+    },
+    restore: () => {
+      refusing = false;
+    },
+    stop: () => {
+      for (const pair of [...pairs]) {
+        pair.drop();
+      }
+      server.close();
+    },
+  };
+}
+
 /**
  * The LOCAL APNs for the push flow (docs/feat/mobile-push.md P10; the fake is
  * P8's, from `packages/cli/test/serve-push.test.ts`, moved into the harness so
@@ -1669,8 +2042,10 @@ function harnessPushSteps(deps: {
     // would), so it is written and then unused — honestly: the envelope's SHAPE
     // is what the flow asserts, and `push-envelope.ts` says so.
     pushKey: () => encodeBase64Url(publicKeyOf(crypto.getRandomValues(new Uint8Array(32)))),
-    register: ({ deviceId, token, env, key }) => {
-      writePushRegistration(deps.configDir, deviceId, { token, env, key });
+    // And its secret, made the same way and as unused.
+    pushPsk: () => encodeBase64Url(crypto.getRandomValues(new Uint8Array(32))),
+    register: ({ deviceId, token, env, key, psk }) => {
+      writePushRegistration(deps.configDir, deviceId, { token, env, key, psk });
     },
     promptOnce: () => promptOnce(deps.url, deps.token),
     apnsCount: () => deps.apns.count(),
@@ -1701,6 +2076,7 @@ async function notifyKeys(): Promise<NotifyKeys> {
     forgedComputerSk: crypto.getRandomValues(new Uint8Array(32)),
     devicePushPk: publicKeyOf(deviceSk),
     devicePushPkText: encodeBase64Url(publicKeyOf(deviceSk)),
+    devicePsk: crypto.getRandomValues(new Uint8Array(32)),
   };
   return notifyKeysCache;
 }
@@ -1722,6 +2098,8 @@ interface NotifyKeys {
   /** The device's push key pair, as a string for `device/push_register`. */
   readonly devicePushPk: Uint8Array;
   readonly devicePushPkText: string;
+  /** The secret the device shares with the computer (docs/feat/push-psk.md). */
+  readonly devicePsk: Uint8Array;
 }
 
 const notifyMessageOf = (
@@ -1837,13 +2215,19 @@ async function injectNotificationResponse(
 function writePushRegistration(
   configDir: string,
   deviceId: string,
-  value: { readonly token: string; readonly env: "sandbox" | "production"; readonly key: string },
+  value: {
+    readonly token: string;
+    readonly env: "sandbox" | "production";
+    readonly key: string;
+    readonly psk: string;
+  },
 ): void {
   const written = daemonWritePushRegistration(configDir, {
     deviceId,
     token: value.token,
     env: value.env,
     key: value.key,
+    psk: value.psk,
     registeredAt: Date.now(),
   });
   if (!written.ok) {
@@ -1956,6 +2340,10 @@ export const FLOWS: readonly string[] = [
   "09-foreign-turn",
   "10-background-ask",
   "11-disconnect-mid-turn",
+  // docs/fix/mobile-stale-running.md (T0): a turn ends while the phone is AWAY but
+  // the screen was never left — only the phone's leg is cut, so `serve` keeps its
+  // session and its turn (next to flow 11, which kills the daemon).
+  "11b-turn-ended-away",
   // 13d's compose screen: steering, send-now, returned rows, the offline outbox,
   // a changed outbox and photos.
   "12-steer",
@@ -2005,6 +2393,9 @@ export const FLOWS: readonly string[] = [
   // docs/feat/tool-group.md: a run of consecutive calls is one group row (closed,
   // expanded, closed) — the mock model's `TOOLGROUP53` turn, on a session of its own.
   "53-tool-group",
+  // docs/fix/mobile-turn-error.md: a turn that fails ON THE MODEL shows the
+  // model's own error, not «the stream was lost» — the mock's `MODELFAIL` turn.
+  "54-turn-error",
   // docs/feat/mobile-hub.md H3: the floating button as the hub (sticky fan,
   // Attach, Stop on a HOLD turn, a tapped empty Activity saying "Nothing
   // running") — on a session of its own.

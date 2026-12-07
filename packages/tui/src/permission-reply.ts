@@ -6,8 +6,8 @@
  * `editor.ts`, as the main input), the clip to `maxChars` — so `App` only
  * executes the returned action and `PermissionPrompt` only draws the view.
  */
-import type { AnswerLostCause, PermissionResponse } from "@tentacle/core";
-import { parseLeaseMinutes } from "@tentacle/core";
+import type { AnswerLostCause, Notice, PermissionResponse } from "@tentacle/core";
+import { info, parseLeaseMinutes, warning } from "@tentacle/core";
 import type { Key } from "ink";
 import {
   EMPTY_EDITOR,
@@ -376,21 +376,27 @@ export function denialReplyLines(reply: string): string[] {
  */
 export type OrphanCause = "withdrawn" | "approved" | "answered" | AnswerLostCause;
 
-export function orphanNotice(cause: OrphanCause): string {
+export function orphanNotice(cause: OrphanCause): Notice {
   switch (cause) {
     case "approved":
-      return "_auto-accept on: the request was approved; your reply is back in the input_";
+      return info("Auto-accept approved it", "your reply is back in the input");
     case "answered":
-      return "_your reply was not sent (you answered without it): it is back in the input_";
+      return info("Reply not delivered", "you answered without it · it is back in the input");
     case "settled":
-      return "_your reply did not reach the agent (the request was already settled): it is back in the input_";
+      return info(
+        "Reply not delivered",
+        "the request was already settled · it is back in the input",
+      );
     case "session-lost":
-      return "_your reply may not have reached the agent (the session was lost): it is back in the input_";
+      return warning("Reply not delivered", "the session was lost · it is back in the input");
     case "failed":
-      return "_your reply could not be sent (the send failed): it is back in the input_";
+      return warning("Reply not delivered", "the send failed · it is back in the input");
     case "unreplyable":
-      return "_your reply was not sent (this agent does not take a reply): it is back in the input_";
+      return info(
+        "Reply not delivered",
+        "this agent does not take a reply · it is back in the input",
+      );
     default:
-      return "_your reply was not sent (the request was withdrawn): it is back in the input_";
+      return info("Reply not delivered", "the request was withdrawn · it is back in the input");
   }
 }

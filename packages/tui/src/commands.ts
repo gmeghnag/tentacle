@@ -15,6 +15,7 @@
  * decides whether typed text activates a skill — by an exact match of its
  * first token, never by parsing the rest.
  */
+import { type Notice, info, noticePlainText, warning } from "@tentacle/core";
 import { appsQuitText } from "./apps-view.ts";
 import { BUILT_IN_NAMES, SLASH_COMMANDS } from "./commands/registry.ts";
 import type { DisplayItem } from "./state.ts";
@@ -191,23 +192,23 @@ export function isSessionMutating(command: string): boolean {
  * makes it one line and says what it stored. Nothing after the command → the
  * usage notice. (`/rename` is not session-mutating: allowed mid-turn.)
  */
-export function parseRename(raw: string): { readonly title: string } | { readonly usage: string } {
+export function parseRename(raw: string): { readonly title: string } | { readonly usage: Notice } {
   const title = raw
     .trim()
     .replace(/^\/rename\b/, "")
     .trim();
-  return title === "" ? { usage: "_Usage: `/rename <title>`_" } : { title };
+  return title === "" ? { usage: info("Usage: /rename <title>") } : { title };
 }
 
 /** The notice for a title the daemon stored (pod-supplied text: one display line). */
-export function renamedNotice(text: string): string {
-  return `_Renamed: ${oneLine(text)}_`;
+export function renamedNotice(text: string): Notice {
+  return info(`Renamed: ${oneLine(text)}`);
 }
 
 /** The notice for a refused or failed rename. */
-export function renameFailedNotice(error: unknown): string {
+export function renameFailedNotice(error: unknown): Notice {
   const message = error instanceof Error ? error.message : String(error);
-  return `_Rename failed: ${oneLine(message)}_`;
+  return warning(`Rename failed: ${oneLine(message)}`);
 }
 
 /**
@@ -553,28 +554,28 @@ export function helpText(skills: readonly SlashSkill[] = []): string {
 const mcpSafe = (text: string): string => oneLine(text).replace(/`/g, "");
 
 /** The notice when a panel's request (`command`, showing `what`) failed. */
-function requestError(command: string, what: string, error: unknown): string {
+function requestError(command: string, what: string, error: unknown): Notice {
   // JSON-RPC MethodNotFound: a daemon from before the method.
   if (
     typeof error === "object" &&
     error !== null &&
     (error as { code?: unknown }).code === -32601
   ) {
-    return `_This daemon doesn't support ${command} (it predates it)._`;
+    return info(`Can't use ${command} here`, "it needs a newer tentacle");
   }
   const message = error instanceof Error ? error.message : String(error);
-  return `_${what} unavailable: ${mcpSafe(message)}_`;
+  return warning(`Couldn't use ${what}`, mcpSafe(message));
 }
 
 /** The `/mcp` notice when the status request itself failed. */
-export const mcpStatusError = (error: unknown): string => requestError("/mcp", "MCP status", error);
+export const mcpStatusError = (error: unknown): Notice => requestError("/mcp", "MCP status", error);
 
 /** The `/tools` notice when the list request failed (an older daemon: it predates it, F8). */
-export const toolsListError = (error: unknown): string =>
+export const toolsListError = (error: unknown): Notice =>
   requestError("/tools", "Tool list", error);
 
 /** The `/skills` notice when the list request failed. */
-export const skillsListError = (error: unknown): string =>
+export const skillsListError = (error: unknown): Notice =>
   requestError("/skills", "Skill list", error);
 
 /** The text of the most recent assistant reply (never a command's notice), or null. */
@@ -612,7 +613,9 @@ export function transcriptToMarkdown(items: readonly DisplayItem[]): string {
         parts.push(`## Assistant\n\n${item.text}`);
       }
     } else if (item.kind === "notice") {
-      parts.push(`> ${item.text}`);
+      const level = item.level === "warn" ? "warning" : "info";
+      const detail = item.detail === undefined ? {} : { detail: item.detail };
+      parts.push(`> ${noticePlainText({ level, text: item.text, ...detail })}`);
     } else if (item.kind === "header") {
       // Display-only: the startup header is never part of the saved document
       // (docs/feat/tui-mascot.md D2).

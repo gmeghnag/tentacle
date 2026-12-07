@@ -39,7 +39,7 @@ the look after the owner's pick (like D3 O7).
 `.tentacle/tmp/desktop-control-d4/repro.ts`, run `bun repro.ts`):
 
 ```ts
-const W = "/Users/gmeghnag/tentacle/.tentacle/worktrees/desktop-control-d4";
+const W = "<repo>/.tentacle/worktrees/desktop-control-d4";
 const { UPDATE_CLASS, Method } = await import(`${W}/packages/protocol/src/index.ts`);
 const { DesktopLeases } = await import(`${W}/packages/tools/src/desktop-leases.ts`);
 console.log("1. desktop_lease update kind:", Object.hasOwn(UPDATE_CLASS, "desktop_lease"));

@@ -5,6 +5,8 @@
  * until it is confirmed.
  */
 import { describe, expect, test } from "bun:test";
+import { type Notice, noticePlainText } from "@tentacle/core";
+import { plain } from "./support/notice-plain.ts";
 // The registry first: `commands/workflow.ts` sits in its import cycle.
 import "../src/commands.ts";
 import { command } from "../src/commands/workflow.ts";
@@ -52,7 +54,7 @@ function harness(replies: { approve?: unknown; remove?: unknown } = {}) {
     workflowsRef: { current: undefined },
     workflowCatalogueRef: { current: catalogue },
     openPanel: () => {},
-    pushNotice: (text: string) => void notices.push(text),
+    pushNotice: (notice: Notice) => void notices.push(noticePlainText(notice)),
     prefill: (text: string) => void prefills.push(text),
     refreshCatalogue: () => {
       refreshes += 1;
@@ -99,27 +101,27 @@ describe("/workflow approve", () => {
     const h = harness();
     await h.run("/workflow approve task");
     expect(h.sent).toEqual([["approve", "task", HASH]]);
-    expect(h.notices.join()).toContain("Approval asked for task");
+    expect(plain(h.notices.join())).toContain("Approval asked for task");
   });
 
   test("a name the catalogue does not have is refused: nothing sent", async () => {
     const h = harness();
     await h.run("/workflow approve nope");
     expect(h.sent).toEqual([]);
-    expect(h.notices.join()).toContain("not in this project's workflows");
+    expect(plain(h.notices.join())).toContain("not in this project's workflows");
   });
 
   test("a broken row says its errors: nothing sent", async () => {
     const h = harness();
     await h.run("/workflow approve bad");
     expect(h.sent).toEqual([]);
-    expect(h.notices.join()).toContain("x");
+    expect(plain(h.notices.join())).toContain("x");
   });
 
   test("already approved, a refusal and an older daemon each say so", async () => {
     const approved = harness({ approve: { ok: true, approved: true } });
     await approved.run("/workflow approve task");
-    expect(approved.notices.join()).toContain("task is already approved");
+    expect(plain(approved.notices.join())).toContain("task is already approved");
     const running = harness({
       approve: { ok: false, refusal: "running", reason: "task (wf-2) is waiting", runId: "wf-2" },
     });
@@ -127,7 +129,9 @@ describe("/workflow approve", () => {
     expect(running.notices.join()).toContain("wf-2");
     const old = harness({ approve: { unsupported: true } });
     await old.run("/workflow approve task");
-    expect(old.notices.join()).toContain("update tentacle");
+    expect(old.notices.join()).toContain(
+      "Approving or deleting workflows needs a newer tentacle on that computer",
+    );
   });
 });
 
@@ -137,8 +141,8 @@ describe("/workflow delete", () => {
     await h.run("/workflow delete task");
     expect(h.sent).toEqual([]);
     expect(h.prefills).toEqual(["/workflow delete task confirm"]);
-    expect(h.notices.join()).toContain(
-      "Deletes .tentacle/workflows/task.yaml (prompt files stay) — press enter to confirm",
+    expect(plain(h.notices.join())).toContain(
+      "Deletes .tentacle/workflows/task.yaml · prompt files stay · press enter to confirm",
     );
   });
 
@@ -151,7 +155,7 @@ describe("/workflow delete", () => {
       ["delete", "task", HASH],
       ["delete", "bad", undefined],
     ]);
-    expect(h.notices.join()).toContain("Deleted .tentacle/workflows/task.yaml");
+    expect(plain(h.notices.join())).toContain("Deleted .tentacle/workflows/task.yaml");
     // One read for the command, one after the answer.
     expect(h.refreshes() - before).toBe(2);
   });
@@ -161,7 +165,9 @@ describe("/workflow delete", () => {
       remove: { ok: true, path: ".tentacle/workflows/task.yaml", schedules: ["sc-1", "sc-2"] },
     });
     await h.run("/workflow delete task confirm");
-    expect(h.notices.join()).toContain("2 schedules still start task — they will be skipped");
+    expect(plain(h.notices.join())).toContain(
+      "2 schedules still start task — they will be skipped",
+    );
   });
 
   test("an unknown name is refused before any prompt; a refusal says its reason", async () => {
@@ -171,7 +177,7 @@ describe("/workflow delete", () => {
     expect(h.sent).toEqual([]);
     expect(h.prefills).toEqual([]);
     await h.run("/workflow delete task confirm");
-    expect(h.notices.join()).toContain("it moved");
+    expect(plain(h.notices.join())).toContain("it moved");
   });
 
   test("a session that cannot (no seam) says so", async () => {

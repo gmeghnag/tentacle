@@ -88,7 +88,7 @@ GATE PASS — 1 passed, 0 failed, 0 known-bug, 0 quarantined (of 1; 84 s)
 ```
 
 Logs and runs 3–4's screenshots are in
-`/Users/gmeghnag/tentacle/.tentacle/tmp/e2e-26-drawer-pro/` (runs 3–4 under
+`<repo>/.tentacle/tmp/e2e-26-drawer-pro/` (runs 3–4 under
 `harness/.tentacle/tmp/e2e-mobile/<run>/`). Runs 1–2's artefacts are in the
 worktree's `.tentacle/tmp/e2e-mobile/`.
 
@@ -100,7 +100,7 @@ Runs 3–4 used a throwaway copy of the harness, so no repo flow was edited
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-const WT = "/Users/gmeghnag/tentacle/.tentacle/worktrees/e2e-26-drawer-pro";
+const WT = "<repo>/.tentacle/worktrees/e2e-26-drawer-pro";
 const H = join(import.meta.dir, "harness");
 const variant = process.argv[2];
 const link = (from: string, to: string) => {

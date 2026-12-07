@@ -28,7 +28,13 @@ import {
   recordFromSnapshot,
 } from "@tentacle/agent";
 import { type ConnectOptions, type TlsOptions, webSocketChannelFactory } from "@tentacle/client";
-import { type ChatMessage, PermissionBroker, isFullSessionId } from "@tentacle/core";
+import {
+  type Notice,
+  PermissionBroker,
+  info as infoNotice,
+  isFullSessionId,
+  warning,
+} from "@tentacle/core";
 import {
   processAlive,
   readAdoptions,
@@ -65,7 +71,7 @@ import {
 } from "./attach-route.ts";
 import { type Joined, joinRun } from "./attach-run.ts";
 import { parseConfigArgs } from "./config-args.ts";
-import { configNotices } from "./config-notices.ts";
+import { asLogLine, asNotice, configNotices } from "./config-notices.ts";
 import { runConfig } from "./config-run.ts";
 import {
   CONFIG_FILENAME,
@@ -186,10 +192,12 @@ import {
   placeText,
 } from "./kept.ts";
 import { launchPlan, resolveDaemonSession } from "./launch-flags.ts";
+import { hasLiteralApiKey } from "./literal-api-key.ts";
 import { type LocalRuntime, startWorkerRuntime, workerStartFailureText } from "./local-runtime.ts";
 import { LOG_TAIL_DEFAULT, parseOnly } from "./log-events.ts";
 import { logsCommand } from "./logs-cmd.ts";
 import { unknownModelLine } from "./model-provider.ts";
+import { createOneshotSession } from "./oneshot-session.ts";
 import { packagesCommand, spawnGit } from "./packages-cmd.ts";
 import { createPairFeed } from "./pair-feed.ts";
 import type { PairStyle } from "./pair-layout.ts";
@@ -219,6 +227,7 @@ import {
 } from "./run-state.ts";
 import { localAutoAccept, styleInfo } from "./run-ui.ts";
 import { RunUsage } from "./run-usage.ts";
+import { secretsFacts, secretsRow } from "./secrets-status.ts";
 import { sweepAsides } from "./self-replace.ts";
 import { type ServeA2AOptions, describeA2A, parseA2AAsks } from "./serve-a2a.ts";
 import {
@@ -257,7 +266,7 @@ import { untrustedText } from "./untrusted-text.ts";
 import { runUpdate, spawnVersion } from "./update.ts";
 import { APP_BUILD, APP_RELEASE_VERSION, APP_VERSION } from "./version.ts";
 import { runHelperCaptured, runHelperInherited, voiceCommand, voiceFacts } from "./voice-cmd.ts";
-import { buildAgent, connectConfiguredMcp, loadUserAgentTypes } from "./wiring.ts";
+import { buildAgent, loadUserAgentTypes } from "./wiring.ts";
 import {
   type WorkspacePlan,
   hideList,
@@ -1099,6 +1108,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
           // -- reading `config` here was a use before its `let`, a ReferenceError
           // at the first multi-session `--resume`).
           ...(pick ? { pick } : {}),
+          colour,
         },
       );
       return 0;
@@ -1121,6 +1131,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         configDir,
         keys: (io.connectKeys ?? defaultKeyStores)(configDir),
         write: err,
+        colour,
         startTui,
         ...(pick ? { pick } : {}),
         explainMissing: (arg) =>
@@ -1522,6 +1533,16 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         { name: "desktop", run: async () => desktopRow((await desktopFacts(desktopDeps)).facts) },
         { name: "voice", run: async () => voiceRow((await voiceFacts(voiceDeps)).facts) },
         { name: "browser", run: async () => browserRow(await browserFacts(browserEnv)) },
+        {
+          name: "secrets",
+          run: async () =>
+            secretsRow(
+              secretsFacts(config.configDir, {
+                profile: homedir(),
+                literalApiKey: hasLiteralApiKey(config.configPath),
+              }),
+            ),
+        },
       ],
       { out },
     );
@@ -1928,7 +1949,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       }
       // `serve`'s own config decides its titles; no Ink here, so its log line.
       for (const notice of configNotices(config)) {
-        err(`[daemon] ${notice}\n`);
+        err(`[daemon] ${asLogLine(notice)}\n`);
       }
       // A daemon whose own model is unset fails every turn (docs/fix/connect-model-error-drops-connection.md, (d)).
       const modelNotice = serveModelNotice(config);
@@ -2136,7 +2157,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       pick ? (choices) => pick(choices, { theme: config.tui?.theme ?? "auto" }) : undefined,
       // This laptop's config decides titles in every TUI runtime (worker, pod
       // `run`/`attach`): a `titleModel` that does nothing is said once, in the TUI.
-      configNotices(config),
+      configNotices(config).map(asNotice),
       { hosted },
     );
   // `run` and `attach` both end in the same local TUI over the pod runtime. The
@@ -2178,7 +2199,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     const unflushed = runtime.unflushedExits();
     const awayNotice = unflushedExitsNotice(unflushed);
     if (awayNotice !== null) {
-      sessions.notices.notify(awayNotice);
+      sessions.notices.notify(infoNotice(awayNotice));
     }
     await runSessionTui(sessions, {
       start: async (sessionOptions) => {
@@ -2563,7 +2584,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         permissions,
         saver: sessions.saver,
         resume: sessions.resume,
-        notify: (text, hint) => sessions.notices.notify(text, hint),
+        notify: (notice) => sessions.notices.notify(notice),
       });
     } catch (error) {
       err(failedLine(noun, error));
@@ -2865,7 +2886,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
             { wanted: true, uid: plan.sessionId, live: true },
             err,
             undefined,
-            configNotices(config),
+            configNotices(config).map(asNotice),
           ),
         readRecord: () =>
           readSessionRecord(
@@ -2898,7 +2919,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
             logTerm: errTerm,
             info,
             daemonLogPath: () => join(run.dir, "daemon.log"),
-            notify: (text, hint) => sessions.notices.notify(text, hint),
+            notify: (notice) => sessions.notices.notify(notice),
           });
         },
         armNet: (host, othersAlive, saved, onKept) =>
@@ -2950,7 +2971,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       resume: attachBools.has("resume") || attachFlags.has("resume"),
       continue: attachBools.has("continue"),
     });
-    let reopenNote: string | undefined;
+    let reopenNote: Notice | undefined;
     let reopen: string | undefined;
     if (reopenUid !== undefined) {
       try {
@@ -2960,10 +2981,15 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         );
         reopen = found === null ? undefined : reopenUid;
         if (found === null) {
-          reopenNote = `The conversation of this container (session ${reopenUid.slice(0, 8)}) is not among the saved sessions of ${untrustedText(config.cwd)}: starting a new one.`;
+          reopenNote = infoNotice(
+            `The conversation of this container (session ${reopenUid.slice(0, 8)}) is not among the saved sessions of ${untrustedText(config.cwd)}: starting a new one.`,
+          );
         }
       } catch (error) {
-        reopenNote = `The conversation of this container (session ${reopenUid.slice(0, 8)}) could not be read (${untrustedText(error instanceof Error ? error.message : String(error))}): starting a new one.`;
+        reopenNote = warning(
+          "Couldn't read the conversation of this container",
+          `session ${reopenUid.slice(0, 8)} · ${untrustedText(error instanceof Error ? error.message : String(error))} · starting a new one`,
+        );
       }
     }
     const sessions = await openSessions(
@@ -3017,7 +3043,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
           keptEntry
             ? join(runDirFor(config.configDir, keptEntry), "daemon.log")
             : join(config.configDir, "logs", workload, "daemon.log"),
-        notify: (text, hint) => sessions.notices.notify(text, hint),
+        notify: (notice) => sessions.notices.notify(notice),
       });
     } catch (error) {
       // A name that is neither in `ps` nor on the engine: one plain line.
@@ -3039,7 +3065,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       (await runtime.attachTo(sessions.resume.id, sessions.resume).catch((error: unknown) => {
         const notice = attachFailureNotice(error);
         if (notice !== null) {
-          sessions.notices.notify(notice);
+          sessions.notices.notify(warning(notice));
         }
         return false;
       }));
@@ -3053,13 +3079,26 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   // Plain line-based REPL (scripting / no-TTY fallback). No interactive
   // permission prompt here, so the broker stays headless (approves all).
   if (mode === "plain") {
-    // Ink is not mounted here: an ignored hook failure goes to stderr.
-    return await startTerminal(
-      buildAgent(config, {
-        log: (l) => process.stderr.write(`[hook] ${l}\n`),
-        notice: (l) => process.stderr.write(`[context] ${l}\n`),
-      }).agent,
-    );
+    // Ink is not mounted here: an ignored hook failure goes to stderr. The
+    // REPL is a saved session too (docs/feat/oneshot-session-log.md); closed
+    // with no prompt it writes no file. No MCP, as before.
+    const plainUsage = new RunUsage();
+    const plain = await createOneshotSession({
+      config,
+      err: (text) => void process.stderr.write(text),
+      usage: plainUsage,
+    });
+    try {
+      return await startTerminal(plain);
+    } finally {
+      const notSaved = await plain.finish();
+      if (plain.opened) {
+        process.stderr.write(`${dimIf(`tentacle --resume ${plain.uid}`, colour)}\n`);
+      }
+      for (const line of notSaved) {
+        process.stderr.write(line);
+      }
+    }
   }
 
   // Rich interactive TUI. `--resume [uid]` also enters it (resuming a session).
@@ -3088,16 +3127,11 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     // that reuses a running daemon is governed by this project's relay rule
     // (owner Q3), so the config's answer is that daemon's.
     let daemonRelays = relayChoice({ config: config.relay }).kind === "on";
-    // `/detach` asked for the exit: the `[remote] …stays on the daemon` line is
-    // replaced by the richer one.
+    // `/detach` asked for the exit: the bare way-back command is replaced by the
+    // richer line.
     let detachedHere = false;
-    // `/quit` ENDED the session this TUI sat on (docs/feat/session-verbs.md D3):
-    // then it stays nowhere, so neither exit line may promise a `--resume`.
-    let quitEndedSession = false;
-    // The uid a typed `/quit` asked to END, and the close's answer: `ifLast` may
-    // be REFUSED (another client is attached), so the exit line reads the daemon's
-    // own `closed` — never the fact that a close was asked for (review round 4
-    // MEDIUM 2).
+    // The uid a typed `/quit` asked to END (docs/feat/session-verbs.md D3), and
+    // the close in flight, awaited before the transport goes.
     let quitEndedId: string | null = null;
     let quitClosing: Promise<boolean> | null = null;
     const hopDeps: Omit<HopTargetDeps, "shared"> = {
@@ -3105,7 +3139,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       // D6: the engine's lines go to the hop's sinks — never a raw write
       // while Ink owns the terminal (AGENTS §7, P8).
       status: (line) => hopStatus(line),
-      notify: (text) => sessions.notices.notify(text),
+      notify: (notice) => sessions.notices.notify(notice),
       // OD1/OD2: the namespace the build dials is the one the owner SAW — a
       // typed `/move`'s build resolves it once here, a proposal's at its
       // turn's end (`pinNamespace`) — never a fresh read at build time.
@@ -3180,7 +3214,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         // The startup `/remote-control` is NOT dispatched after this: a hop of a
         // session with no log fails by Step 0's P4 check — one line is enough.
         freshRemoteTried = true;
-        sessions.notices.notify(onDaemon.line);
+        sessions.notices.notify(warning(onDaemon.line));
       }
       if (onDaemon?.kind === "opened") {
         runtime = onDaemon.runtime;
@@ -3239,7 +3273,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     const hopView = createHopFeed({
       facade,
       place: () => place.current,
-      notify: (text) => sessions.notices.notify(text),
+      notify: (notice) => sessions.notices.notify(notice),
       // D5: the ONE place that decides a leave, through the verified delete.
       leave: (before, keep) => hopLeave(before, keep),
       // D9/H5: a proposed move is asked on the SAME broker the TUI installs its
@@ -3325,6 +3359,13 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
             subagentsTwoWay: config.subagentsTwoWay,
             autoAccept: autoAcceptFeed,
             autoAcceptShared: autoAcceptFeed,
+            // The status bar's `(+desktop)` (feat/desktop-auto-accept D7): THIS
+            // TUI's daemon is this Mac's own worker, the one host that can hold the
+            // desktop toolset (wiring.ts: the toolset is offered only where
+            // `options.desktop` is). Whether the helper's probe said `ok` is not on
+            // the wire (D6 forbids adding it), so the suffix names the capability
+            // the session's auto-accept now has, not the helper's health.
+            desktopControl: true,
             // Voice dictation (`voice.*`): the LOCAL TUI honours the same settings
             // `run`/`attach` do (Review round 1, HIGH 4: it used to get the
             // defaults, so `voice.enabled: false` did nothing on this path).
@@ -3406,21 +3447,18 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       teardown: async () => {
         presence.remove();
         offTarget();
-        // The close was asked for before Ink unmounted; its ANSWER is what the
-        // exit line reports. Bounded, so a wedged daemon cannot hold the exit.
+        // The close was asked for before Ink unmounted: let it be answered before
+        // the transport goes. Bounded, so a wedged daemon cannot hold the exit.
         if (quitClosing !== null) {
-          quitEndedSession = await settledQuitClose(quitClosing);
+          await settledQuitClose(quitClosing);
         }
         await facade.dispose();
       },
       write: err,
     });
-    // `/quit` ENDED it: archived on the daemon, reopened by id (D3, owner decision
-    // 2) — or the close was refused because the phone is still on it, and the
-    // session stays theirs. What it did, never what was asked.
-    const quitLine = quitExitLine(
-      quitEndedId === null ? null : { id: quitEndedId, closed: quitEndedSession },
-    );
+    // After a `/quit`: the command that reopens it (archived) or returns to it
+    // (close refused, another client is on it) is the same.
+    const quitLine = quitExitLine(quitEndedId, colour);
     if (quitLine !== null) {
       err(quitLine);
     }
@@ -3457,9 +3495,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
           })}\n`,
         );
       } else {
-        err(
-          `[remote] session ${staying} stays on the daemon — resume: tentacle --resume ${staying}\n`,
-        );
+        err(`${dimIf(`tentacle --resume ${staying}`, colour)}\n`);
       }
     }
     return 0;
@@ -3476,12 +3512,26 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   const startedAt = Date.now();
   const runUsage = new RunUsage();
 
-  // One-shot, no Ink: an ignored hook failure goes to stderr.
-  const { agent, tools } = buildAgent(config, {
-    log: (l) => err(`[hook] ${l}\n`),
-    notice: (l) => err(`[context] ${l}\n`),
-  });
-  const mcp = await connectConfiguredMcp(config, tools);
+  // One-shot, no Ink: an ignored hook failure goes to stderr. The run is a
+  // saved session (docs/feat/oneshot-session-log.md): the same stack the TUI
+  // drives, in this process. The id first, so a killed run still leaves it.
+  const connected: { mcp?: Awaited<ReturnType<typeof connectMcpServers>> } = {};
+  let oneshot: Awaited<ReturnType<typeof createOneshotSession>>;
+  try {
+    oneshot = await createOneshotSession({
+      config,
+      err,
+      usage: runUsage,
+      mcp: () => connected.mcp,
+    });
+  } catch (error) {
+    // The session never existed: no "not saved" line, but the spend line still ends the run.
+    err(`${new AnswerSplit(false).error(error)}${runUsage.line(Date.now() - startedAt)}\n`);
+    return 1;
+  }
+  err(`${dimIf(`tentacle --resume ${oneshot.uid}`, colour)}\n`);
+  const mcp = await connectMcpServers(config.mcpServers);
+  connected.mcp = mcp;
   for (const [name, message] of Object.entries(mcp.errors)) {
     err(`[mcp] server "${name}" failed to connect: ${message}\n`);
   }
@@ -3492,12 +3542,11 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   const onSignal = (): void => controller.abort();
   process.on("SIGINT", onSignal);
 
-  const userMessage: ChatMessage = { role: "user", content: prompt.join(" ") };
   // D5: the answer alone on stdout; the trace (and an error) on stderr.
   const split = new AnswerSplit(outTty && errTerm.tty);
   let failed = false;
   try {
-    for await (const event of agent.run(crypto.randomUUID(), [userMessage], controller.signal)) {
+    for await (const event of oneshot.send(prompt.join(" "), controller.signal)) {
       runUsage.push(event);
       const chunk = split.push(event);
       if (chunk.out !== "") {
@@ -3514,10 +3563,13 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     return 1;
   } finally {
     process.off("SIGINT", onSignal);
+    // The last save on every exit path; a failure to save never changes the
+    // exit code, it is one line (bounded waits: 3 s close, 10 s writes).
+    const notSaved = await oneshot.finish();
     // B5: every exit path (success, model error, cancel) ends with the spend.
     // The `[error]` line already ended stderr's line; otherwise the trailer
-    // keeps the summary off a mid-line answer or trace.
-    const summary = `${runUsage.line(Date.now() - startedAt)}\n`;
+    // keeps the lines off a mid-line answer or trace.
+    const summary = `${notSaved.join("")}${runUsage.line(Date.now() - startedAt)}\n`;
     err(failed ? summary : split.trailer(summary));
     mcp.dispose();
   }

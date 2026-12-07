@@ -291,7 +291,8 @@ describe("S5 seam: the dock's own guards, which only the open drawer can show", 
     const f = frame();
     expect(api.messages).toHaveLength(1);
     // The refusal is quoted with the text it could not place…
-    expect(f).toContain("not sent to agent #1");
+    expect(f).toContain("○ Warning · Couldn't send it to the sub-agent");
+    expect(f).toContain("⎿ inbox full · kept as a draft: for-sa1-only");
     expect(f).toContain("kept as a draft: for-sa1-only");
     // …and the draft on screen is the NEW one, untouched by the refused text.
     expect(f).toContain("second draft");

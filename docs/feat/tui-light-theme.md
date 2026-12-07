@@ -1419,8 +1419,8 @@ each in its own process so each uses its own React/Ink copy (`frame-render.ts <r
 would compare two uncoloured renders and prove nothing).
 
 ```
-main   : /Users/gmeghnag/tentacle
-branch : /Users/gmeghnag/tentacle/.tentacle/worktrees/tui-light-theme
+main   : <repo>
+branch : <repo>/.tentacle/worktrees/tui-light-theme
 frame 0: IDENTICAL (1285 bytes, 23 rows, 62 SGR)
 frame 1: IDENTICAL (1269 bytes, 23 rows, 60 SGR)
 frame 2: IDENTICAL (1346 bytes, 23 rows, 66 SGR)
@@ -1437,7 +1437,7 @@ Scripts (paste-ready):
 
 ```ts
 // .tentacle/tmp/tui-light-theme/frame-render.ts — one side, one process
-const root = process.argv[2];                      // "/Users/gmeghnag/tentacle" or this worktree
+const root = process.argv[2];                      // "<repo>" or this worktree
 if (!root) { console.error("usage: bun frame-render.ts <repo-root>"); process.exit(2); }
 const base = root.endsWith("/") ? root : `${root}/`;
 const { createElement: h } = await import(`${base}packages/tui/node_modules/react/index.js`);
@@ -1839,8 +1839,8 @@ fence, a table, link+quote, del+bold+em).
 
 ```
 $ bun .tentacle/tmp/tui-light-theme/frame-diff.ts
-main   : /Users/gmeghnag/tentacle
-branch : /Users/gmeghnag/tentacle/.tentacle/worktrees/tui-light-theme
+main   : <repo>
+branch : <repo>/.tentacle/worktrees/tui-light-theme
 frame 0: IDENTICAL (1192 bytes, 23 rows, 62 SGR)
 frame 1: IDENTICAL (1176 bytes, 23 rows, 60 SGR)
 frame 2: IDENTICAL (1398 bytes, 23 rows, 76 SGR)

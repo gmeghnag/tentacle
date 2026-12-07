@@ -6,10 +6,9 @@
  * at the prompt it closes the session.
  */
 import * as readline from "node:readline";
-import type { Agent } from "@tentacle/agent";
-import { runRepl } from "./repl.ts";
+import { type ReplSender, runRepl } from "./repl.ts";
 
-export async function startTerminal(agent: Agent): Promise<number> {
+export async function startTerminal(sender: ReplSender): Promise<number> {
   // Only the answer is data (stdout); the prompt, the echo of the typed line
   // and the rest of the session go to stderr (docs/fix/cli-output-streams.md D5).
   const rl = readline.createInterface({
@@ -42,7 +41,7 @@ export async function startTerminal(agent: Agent): Promise<number> {
   }
 
   try {
-    await runRepl(agent, {
+    await runRepl(sender, {
       prompts: prompts(),
       out: (text) => void process.stdout.write(text),
       err: (text) => void process.stderr.write(text),

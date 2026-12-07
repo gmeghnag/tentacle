@@ -13,6 +13,7 @@
  * `row-<key>`, `tool-<callId>-<status>`, `tool-<callId>-output`,
  * `tool-<callId>-reply`, `diff-<callId>`, `image-<imageId>`.
  */
+import { NOTICE_CONNECTOR, NOTICE_GLYPH, noticeHeadline } from "@tentacle/core";
 import type { ArtifactMeta } from "@tentacle/protocol";
 import { type JSX, type ReactNode, useState } from "react";
 import { Image, Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
@@ -39,7 +40,12 @@ import {
   viewerPages,
 } from "../../media-layout.ts";
 import type { CopyVia } from "../../message-copy.ts";
-import { NOTICE_GLYPHS, type NoticeLook } from "../../notice-group.ts";
+import {
+  NOTICE_INFO_LINES,
+  type NoticeLook,
+  noticeClamp,
+  noticeOfRow,
+} from "../../notice-group.ts";
 import { ROW_FALLBACK_TEXT } from "../../row-guard.ts";
 import { type FiredRow, firedRowView } from "../../schedule-view.ts";
 import { DENSE_FONT_SCALE, type Palette, isDark, radius, space, typography } from "../../theme.ts";
@@ -94,10 +100,10 @@ export interface RowProps {
   readonly onSpeak?: (row: { readonly key: string; readonly text: string }) => void;
   /**
    * An `agent_task` card's child in the Activity sheet (`activity.ts`
-   * `agentCardTarget`, docs/feat/mobile-chrome.md S8): its id and the tap.
-   * Absent: a plain tool row.
+   * `agentCardTarget`, docs/feat/mobile-chrome.md S8): the tap. Its id is never
+   * painted. Absent: a plain tool row.
    */
-  readonly agent?: { readonly id: string; readonly onOpen: () => void };
+  readonly agent?: { readonly onOpen: () => void };
   /**
    * A `present` row's card was tapped (docs/feat/model-artifacts.md D9): its
    * version's meta, which the screen routes to the gallery/viewer. Absent: the
@@ -113,8 +119,8 @@ export interface RowProps {
   readonly diagramStyle?: DiagramStyle;
   /**
    * A notice row's drawn shape from `noticeLooks` (docs/feat/mobile-harness-notices.md
-   * S1): its glyph and whether it joins the block above. Absent (a test, a row
-   * drawn on its own): it draws as a block of its own WITH its own level's glyph.
+   * S1): whether it joins the block above. Absent (a test, a row drawn on its
+   * own): a block of its own.
    */
   readonly look?: NoticeLook;
   /**
@@ -810,7 +816,7 @@ function GroupRows(props: RowProps): JSX.Element | null {
         >
           <Text
             maxFontSizeMultiplier={DENSE_FONT_SCALE}
-            style={[typography.footnote, { color: props.palette.sec }]}
+            style={[typography.groupRow, { color: props.palette.sec }]}
           >
             {`${view.header.expanded ? "⌄" : "❯"} ${view.header.text}`}
           </Text>
@@ -931,7 +937,7 @@ function ToolRowView({
           <Pressable
             testID={`tool-${tool.id}-activity`}
             accessibilityRole="button"
-            accessibilityLabel={`Open ${agent.id} in Activity`}
+            accessibilityLabel="Open in Activity"
             hitSlop={6}
             onPress={agent.onOpen}
           >
@@ -939,7 +945,7 @@ function ToolRowView({
               maxFontSizeMultiplier={DENSE_FONT_SCALE}
               style={[typography.footnote, { color: palette.accent }]}
             >
-              {`${agent.id} · Activity ›`}
+              Activity ›
             </Text>
           </Pressable>
         )}
@@ -969,6 +975,7 @@ function ToolRowView({
         name={view.name}
         note={view.note}
         subtitle={view.subtitle}
+        subtitleTail={view.subtitleTail}
         subline={view.subline}
         exitSuffix={view.exitSuffix}
         shimmer={view.shimmer}
@@ -1193,29 +1200,30 @@ function BandContent({
 }
 
 /**
- * A harness line (docs/feat/mobile-harness-notices.md S1, Owner Q2): left-aligned
- * with a fixed-width glyph column, like the TUI — `◇` grey, `▲` amber (the SHAPE
- * is the signal, the colour only a cue). A row whose look says `joined` drops its
- * top padding so consecutive lines read as ONE block, and a continuation keeps the
- * glyph column EMPTY so its text hangs aligned under the block's head.
+ * A harness line (docs/fix/notice-typed.md): left-aligned behind a fixed-width
+ * `○` column, like the TUI. A warning SAYS «Warning · » (`noticeHeadline`); its
+ * amber glyph is only a cue. A long info line is cut until tapped (`noticeClamp`,
+ * the cell's own open set); a warning and a reason are always shown whole.
  */
-function NoticeRowView({ row, palette, look: given }: RowProps): JSX.Element {
+function NoticeRowView({ row, palette, look, step }: RowProps): JSX.Element {
   const notice = row as Extract<Row, { kind: "notice" }>;
-  // No look (a test, a row drawn on its own): a block of its own, WITH its glyph
-  // — which is what a notice outside any block reads as.
-  const look: NoticeLook = given ?? {
-    glyph: notice.level === "warn" ? NOTICE_GLYPHS.warn : NOTICE_GLYPHS.info,
-    joined: false,
-  };
-  const warn = look.glyph === NOTICE_GLYPHS.warn;
+  const shape = noticeOfRow(notice);
+  const warn = shape.level === "warning";
+  const toggle = noticeClamp(shape, NOTICE_INFO_LINES) ? step : undefined;
+  const headline = (
+    <Text
+      style={[typography.footnote, { color: palette.sec }]}
+      {...(toggle === undefined || toggle.open ? {} : { numberOfLines: NOTICE_INFO_LINES })}
+    >
+      {noticeHeadline(shape)}
+    </Text>
+  );
   return (
     <View
       testID={`row-${notice.key}`}
-      style={[styles.row, look.joined ? styles.joined : undefined]}
+      style={[styles.row, look?.joined === true ? styles.joined : undefined]}
     >
       <View style={styles.harness}>
-        {/* The column is always there (`harnessGlyph` is a fixed width), so a
-            continuation's text hangs under the block's head instead of shifting. */}
         <Text
           style={[
             typography.footnote,
@@ -1223,17 +1231,35 @@ function NoticeRowView({ row, palette, look: given }: RowProps): JSX.Element {
             { color: warn ? palette.orange : palette.sec },
           ]}
         >
-          {look.glyph ?? ""}
+          {NOTICE_GLYPH}
         </Text>
         <View style={styles.harnessBody}>
-          <Text
-            style={[typography.footnote, { color: palette.sec }]}
-            // The glyph is not read reliably (VoiceOver skips it or says "up
-            // pointing triangle"): the level is spoken in words instead.
-            {...(warn ? { accessibilityLabel: `Warning: ${notice.text}` } : {})}
-          >
-            {notice.text}
-          </Text>
+          {toggle === undefined ? (
+            headline
+          ) : (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ expanded: toggle.open }}
+              onPress={toggle.onToggle}
+            >
+              {headline}
+            </Pressable>
+          )}
+          {!notice.detail ? null : (
+            // The reason (a failed turn's own words, docs/fix/mobile-turn-error.md):
+            // ALWAYS shown, on its own line directly under the headline (above a
+            // `body`, e.g. a sub-agent's report), wrapping and never truncated —
+            // it is the answer to «why?».
+            <View style={styles.noticeDetail}>
+              <Text
+                // The flow's handle on «the fault was NAMED» (flow 54): a LOST
+                // turn's notice carries no detail at all (plan P9 — XCUITest sees
+                // no text through React Native, only ids).
+                testID="notice-detail"
+                style={[typography.footnote, { color: palette.sec }]}
+              >{`${NOTICE_CONNECTOR} ${notice.detail}`}</Text>
+            </View>
+          )}
           {notice.body === undefined ? null : (
             <Text style={[typography.footnote, { color: palette.sec }]}>{notice.body}</Text>
           )}
@@ -1368,6 +1394,9 @@ const styles = StyleSheet.create({
   harness: { flexDirection: "row", gap: 6 },
   harnessGlyph: { width: 12, textAlign: "center" },
   harnessBody: { flex: 1, gap: 2 },
+  // A failed turn's own words, under its headline (`⎿`, the TUI's shape): the
+  // body column is `flex: 1`, so it wraps in the width the headline leaves.
+  noticeDetail: { flexDirection: "row" },
   // A context step's open body (docs/feat/mobile-reset-in-timeline.md): the
   // prompt/summary as markdown, tinted secondary — a step's body is a fact.
   contextBody: { gap: 6, paddingTop: 2, paddingBottom: space.transcript / 2 },

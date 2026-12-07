@@ -87,7 +87,8 @@ describe("diagram WebViews: one renderer with a bridge, an inert display", () =>
 
   test("only the renderer has onMessage, and it goes to the validating service", () => {
     const withBridge = sources(SRC).filter((f) => code(f).includes("onMessage"));
-    expect(withBridge).toEqual([RENDERER]);
+    // + the desktop live receiver (docs/feat/live-lv1d.md): its own WebView and page, no diagram service.
+    expect([...withBridge].sort()).toEqual([RENDERER, "screens/DesktopLiveView.tsx"].sort());
     expect(code(RENDERER)).toContain("diagramRenderService.receive(event.nativeEvent.data)");
     expect(code("diagram-render-service.ts")).toContain(
       "parseDiagramReply(raw, new Set([inFlight.id]))",

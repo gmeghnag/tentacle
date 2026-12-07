@@ -176,26 +176,24 @@ async function waitForJob(jobs: JobController, id: string, opts: WaitOptions): P
 }
 
 const shellOutputInput = z.object({
-  job_id: z.string().min(1).describe("Id returned by shell with run_in_background: true."),
+  job_id: z.string().min(1).describe("Id from shell `run_in_background: true`."),
   wait_s: z
     .number()
     .nonnegative()
     .optional()
-    .describe(
-      `Max seconds to block waiting for the job (capped at ${MAX_WAIT_S}). Absent or 0 reads at once.`,
-    ),
+    .describe(`Max seconds to block (capped at ${MAX_WAIT_S}); absent or 0 reads at once.`),
   until: z
     .enum(["output", "exit"])
     .optional()
     .describe(
-      'What ends the wait: "output" (default) — new output, the exit or the timeout; "exit" — only the exit or the timeout, ignoring output (use it for a chatty job: a build, a test suite).',
+      '"output" (default): new output, the exit or the timeout. "exit": only the exit — for a chatty job.',
     ),
 });
 
 export const shellOutputTool: Tool<z.infer<typeof shellOutputInput>> = {
   name: "shell_output",
   description:
-    'Read output produced by a background shell job since the last read (incremental), along with its status and exit code once it has finished. Pass `wait_s` (≤ 600) to block until new output, the job\'s exit (`until: "exit"`: only the exit) or the timeout — instead of `sleep`.',
+    'Read what a background job produced since the last read (incremental), with its status and exit code once finished. `wait_s` blocks until new output, the exit (`until: "exit"`) or the timeout — instead of `sleep`.',
   inputSchema: shellOutputInput,
   permission: "none",
   concurrency: jobCursorConcurrency,

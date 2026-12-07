@@ -7,6 +7,8 @@ import type { PersonOrigin } from "@tentacle/core";
 import type {
   DesktopLeaseExtendResult,
   DesktopLeaseState,
+  DesktopLiveIceResult,
+  DesktopLiveStartResult,
   DesktopThumbnailResult,
 } from "@tentacle/protocol";
 
@@ -30,4 +32,22 @@ export interface DesktopPort {
   ): DesktopLeaseExtendResult;
   /** The leased window, small: the caller names a lease, never a window. */
   thumbnail(sessionId: string, leaseId: string, have?: string): Promise<DesktopThumbnailResult>;
+  /**
+   * Live video of the leased window (docs/feat/live-lv1c.md): the caller names
+   * a lease, never a window. `owner` is an opaque per-connection id; the latest
+   * start wins.
+   */
+  liveStart(
+    sessionId: string,
+    leaseId: string,
+    offer: string,
+    owner: string,
+  ): Promise<DesktopLiveStartResult>;
+  /** Stops the stream only while `owner` still owns it. `false`: nothing stopped. */
+  liveStop(sessionId: string, leaseId: string, owner: string): boolean;
+  /**
+   * The live view's ICE servers for a lease (docs/feat/live-lv4.md), asked
+   * before the offer. Optional: a port without it gives the phone no servers.
+   */
+  liveIce?(sessionId: string, leaseId: string): Promise<DesktopLiveIceResult>;
 }

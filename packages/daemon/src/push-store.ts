@@ -27,13 +27,34 @@
  * (`SEEN_DIR`, `PAIRING_DIR`), so `removeDevices` can use it without importing
  * this module — the dependency runs one way only (this → `device-store`).
  */
-import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { DevicePushRegisterParamsSchema, type PushEnvironment } from "@tentacle/protocol";
+import {
+  type SecretDeps,
+  defaultSecretDeps,
+  readSecretFile,
+  reportSecretNotice,
+  sealForWrite,
+  verifyWritten,
+} from "@tentacle/exec";
+import {
+  DevicePushRegisterParamsSchema,
+  PUSH_PSK_BYTES,
+  type PushEnvironment,
+  decodeBase64Url,
+} from "@tentacle/protocol";
 import { PUSH_DIR, deviceDir } from "./device-store.ts";
 
-/** The record's own version, apart from `PROTOCOL_VERSION` and `DEVICE_STORE_VERSION`. */
-export const PUSH_RECORD_VERSION = 1;
+/**
+ * The record's own version, apart from `PROTOCOL_VERSION` and `DEVICE_STORE_VERSION`.
+ *
+ * `2` adds `psk` (docs/feat/push-psk.md): the 32-byte secret, base64url, that
+ * every push and Live Activity state is also sealed with. A `1` record cannot be
+ * upgraded (the secret does not exist on the computer, only on the phone), so it
+ * is SKIPPED like an unknown version — one audit line, no push in the retired
+ * Auth mode — and the phone's next registration replaces it.
+ */
+export const PUSH_RECORD_VERSION = 2;
 /** A device id: 16 hex, exactly as `deviceIdOf` writes it (`DEVICE_ID_HEX`). */
 const ID_RE = /^[0-9a-f]{16}$/;
 
@@ -45,6 +66,14 @@ export interface PushRegistration {
   readonly env: PushEnvironment;
   /** The device's per-device X25519 push key, base64url — NOT its Noise key. */
   readonly key: string;
+  /**
+   * The shared secret this computer seals to THIS device with, base64url (32
+   * bytes). Kept in the same 0600 file as the token: it is not a credential for
+   * anything on its own (a push also needs the device's private key), and one
+   * file per device is one read, so a key and a secret from two different
+   * registrations can never meet.
+   */
+  readonly psk: string;
   readonly registeredAt: number;
 }
 
@@ -88,10 +117,16 @@ function ensureDir(dir: string): void {
 }
 
 /** Sibling temp file, then `rename` (atomic replace): a reader never sees half a record. */
-function writeAtomic(path: string, content: string): void {
+function writeAtomic(path: string, text: string, secrets: SecretDeps): void {
   const tmp = `${path}.${process.pid}.${Date.now().toString(36)}.tmp`;
   try {
-    writeFileSync(tmp, content, { mode: 0o600 });
+    // Sealed by DPAPI on Windows (docs/feat/windows-secrets.md), verified before it replaces.
+    const write = sealForWrite(path, text, secrets);
+    reportSecretNotice(write.notice);
+    writeFileSync(tmp, write.content, { mode: 0o600 });
+    if (!verifyWritten(tmp, text, write, secrets)) {
+      throw new Error("the record did not read back identical");
+    }
     renameSync(tmp, path);
   } catch (error) {
     rmSync(tmp, { force: true });
@@ -117,6 +152,7 @@ function parseRegistration(deviceId: string, value: unknown): PushRegistration |
     token: value.token,
     env: value.env,
     key: value.key,
+    psk: value.psk,
   });
   if (!parsed.success) {
     return undefined;
@@ -126,8 +162,33 @@ function parseRegistration(deviceId: string, value: unknown): PushRegistration |
     token: parsed.data.token,
     env: parsed.data.env,
     key: parsed.data.key,
+    psk: parsed.data.psk,
     registeredAt: at,
   };
+}
+
+/**
+ * The seal's recipient pair for one stored registration: the device's push
+ * public key AND the secret it registered for this computer, from the SAME
+ * record — the one property that keeps a key from one registration with a
+ * secret from another (`docs/feat/push-psk.md`, design 4).
+ *
+ * `undefined` means the record is unusable as read (a hand-edited file whose
+ * base64url does not decode), which the caller turns into one audit line and no
+ * push, exactly as before.
+ */
+export function pushRecipientOf(
+  registration: PushRegistration,
+): { readonly publicKey: Uint8Array; readonly psk: Uint8Array } | undefined {
+  const publicKey = decodeBase64Url(registration.key);
+  const psk = decodeBase64Url(registration.psk);
+  // The schema already pins both at 43 characters (32 bytes), so this only
+  // catches a hand-edited file — and then the device is dropped rather than
+  // sealed for with a secret no phone can match.
+  if (publicKey?.length !== 32 || psk?.length !== PUSH_PSK_BYTES) {
+    return undefined;
+  }
+  return { publicKey, psk };
 }
 
 /**
@@ -137,20 +198,30 @@ function parseRegistration(deviceId: string, value: unknown): PushRegistration |
  * file this build cannot read — the first is ordinary, the second is one audit
  * line and no push.
  */
-export function readPushRegistration(configDir: string, deviceId: string): PushRegistrationResult {
+export function readPushRegistration(
+  configDir: string,
+  deviceId: string,
+  secrets: SecretDeps = defaultSecretDeps(),
+): PushRegistrationResult {
   if (!ID_RE.test(deviceId)) {
     return { ok: false, path: pushPathOf(configDir, deviceId), reason: "not a device id" };
   }
   const path = pushPathOf(configDir, deviceId);
-  let text: string;
-  try {
-    text = readFileSync(path, "utf8");
-  } catch (error) {
-    if ((error as { code?: unknown }).code === "ENOENT") {
-      return { ok: false, path, reason: "not registered", missing: true };
-    }
-    return { ok: false, path, reason: `unreadable: ${(error as Error).message}` };
+  // A sealed record DPAPI cannot open is `unreadable` (skipped, never rewritten).
+  // Sealed only when the registration below accepts it (a refused record keeps its bytes).
+  const read = readSecretFile(
+    path,
+    secrets,
+    (t) => parseRegistration(deviceId, JSON.parse(t) as unknown) !== undefined,
+  );
+  if (read.kind === "missing") {
+    return { ok: false, path, reason: "not registered", missing: true };
   }
+  if (read.kind === "unreadable") {
+    return { ok: false, path, reason: `unreadable: ${read.why}` };
+  }
+  reportSecretNotice(read.notice);
+  const text = read.text;
   let value: unknown;
   try {
     value = JSON.parse(text);
@@ -171,7 +242,10 @@ export function readPushRegistration(configDir: string, deviceId: string): PushR
  * PUSH time (it is a handful of small files, and a push is rare): the authority
  * snapshot decides WHO may be pushed to, this decides WHERE.
  */
-export function readPushRegistrations(configDir: string): {
+export function readPushRegistrations(
+  configDir: string,
+  secrets: SecretDeps = defaultSecretDeps(),
+): {
   readonly registrations: ReadonlyMap<string, PushRegistration>;
   readonly skipped: readonly PushSkip[];
 } {
@@ -191,7 +265,7 @@ export function readPushRegistrations(configDir: string): {
       // A temp file mid-write, or something a human dropped in: not a record.
       continue;
     }
-    const read = readPushRegistration(configDir, deviceId);
+    const read = readPushRegistration(configDir, deviceId, secrets);
     if (read.ok) {
       registrations.set(deviceId, read.registration);
       continue;
@@ -206,9 +280,9 @@ export function readPushRegistrations(configDir: string): {
 }
 
 /**
- * Write (or replace) one device's registration. The token, env and key go
- * through the wire's own schema first, so nothing the RPC would refuse can come
- * from here either (F26), and a failure leaves the old record in place (F25).
+ * Write (or replace) one device's registration. The token, env, key and secret
+ * go through the wire's own schema first, so nothing the RPC would refuse can
+ * come from here either (F26), and a failure leaves the old record in place (F25).
  */
 export function writePushRegistration(
   configDir: string,
@@ -217,8 +291,10 @@ export function writePushRegistration(
     readonly token: string;
     readonly env: string;
     readonly key: string;
+    readonly psk: string;
     readonly registeredAt: number;
   },
+  secrets: SecretDeps = defaultSecretDeps(),
 ): PushStoreResult {
   if (!ID_RE.test(input.deviceId)) {
     return { ok: false, path: pushPathOf(configDir, input.deviceId), reason: "not a device id" };
@@ -227,12 +303,13 @@ export function writePushRegistration(
     token: input.token,
     env: input.env,
     key: input.key,
+    psk: input.psk,
   });
   if (!parsed.success) {
     return {
       ok: false,
       path: pushPathOf(configDir, input.deviceId),
-      reason: "invalid token, environment or key",
+      reason: "invalid token, environment, key or secret",
     };
   }
   const path = pushPathOf(configDir, input.deviceId);
@@ -241,15 +318,45 @@ export function writePushRegistration(
     token: parsed.data.token,
     env: parsed.data.env,
     key: parsed.data.key,
+    psk: parsed.data.psk,
     registeredAt: input.registeredAt,
   };
   try {
     ensureDir(pushDir(configDir));
-    writeAtomic(path, JSON.stringify(record));
-    return { ok: true, path };
+    const text = JSON.stringify(record);
+    // A first plain read on win32 migrates the OLD record and renames it over ours
+    // (windows-secrets D4 step 4): read back, write once more if it lost, report if
+    // it lost again — a re-registration is never silently undone (D3).
+    for (let attempt = 0; attempt < 2; attempt++) {
+      writeAtomic(path, text, secrets);
+      if (secrets.platform !== "win32" || holdsRecord(configDir, input.deviceId, record, secrets)) {
+        return { ok: true, path };
+      }
+    }
+    return {
+      ok: false,
+      path,
+      reason: "the new record was overwritten by a concurrent migration — register again",
+    };
   } catch (error) {
     return { ok: false, path, reason: `cannot write: ${(error as Error).message}` };
   }
+}
+
+/** The record on disk is the one just written (same token, key and secret). */
+function holdsRecord(
+  configDir: string,
+  deviceId: string,
+  written: { readonly token: string; readonly key: string; readonly psk: string },
+  secrets: SecretDeps,
+): boolean {
+  const read = readPushRegistration(configDir, deviceId, secrets);
+  return (
+    read.ok &&
+    read.registration.token === written.token &&
+    read.registration.key === written.key &&
+    read.registration.psk === written.psk
+  );
 }
 
 /** What a compare-and-delete did. Only `deleted` means the file is gone. */
@@ -268,11 +375,12 @@ export function deletePushRegistration(
   configDir: string,
   deviceId: string,
   expectedToken: string,
+  secrets: SecretDeps = defaultSecretDeps(),
 ): PushDeleteOutcome {
   if (!ID_RE.test(deviceId)) {
     return "absent";
   }
-  const read = readPushRegistration(configDir, deviceId);
+  const read = readPushRegistration(configDir, deviceId, secrets);
   if (!read.ok) {
     return read.missing === true ? "absent" : "unreadable";
   }

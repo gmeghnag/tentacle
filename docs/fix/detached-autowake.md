@@ -26,7 +26,7 @@ Planned on `main` @ `3a149c7` (`docs(todo): cli-main-terminal-seam done (merged 
 
 ```zsh
 #!/bin/zsh
-cd /Users/gmeghnag/tentacle/.tentacle/tmp/autowake-detach
+cd <repo>/.tentacle/tmp/autowake-detach
 date +%T
 ~/bin/tentacle run --engine docker --detach --no-mount --auto-accept --name aw-test --image registry.access.redhat.com/ubi9/ubi --prompt "Start the shell command 'sleep 20; echo WAKE-DONE' as a BACKGROUND job (do not wait for it). Then reply exactly 'started' and end your turn. When you later learn the job finished, reply exactly 'woke: <its output>'." 2>&1 | tail -5
 date +%T; sleep 80; date +%T
@@ -254,7 +254,7 @@ The `toBeLessThan(40)` bound in R-W9 was never seen failing: under M10 the proce
 - **Exit after the `commit` ack, before the App subscribes:** the Q6 gap, already `fix/attach-unflushed-exits` (`TODO.md:432`).
 - `docs/feat/config-carry.md:174` still says `autoWake`'s "only reader is the laptop's TUI". Left as is; it needs one word.
 
-**Headless live checklist** (docker, local model; not run). Base: `/Users/gmeghnag/tentacle/.tentacle/tmp/autowake-detach/check.sh`, built from this branch.
+**Headless live checklist** (docker, local model; not run). Base: `<repo>/.tentacle/tmp/autowake-detach/check.sh`, built from this branch.
 1. `run --detach` with the background `sleep 20; echo WAKE-DONE`: within about 30 s `relay.log` shows `wake: background job exit`, then a `state: running` with no TUI; the session record ends with `woke: WAKE-DONE`; `ps` shows `detached · running`, then `detached · idle`.
 2. `autoWake: false` in the laptop config, same run: no `wake:` line, the record ends at `started`, the relay leaves after the grace as before.
 3. After the relay leaves (up to about 30 s poll + 60 s grace): `ps` shows `up · idle`; `rm aw-test` with no `-f` and no terminal says `is still up — its detached run has ended and no terminal of it is attached. Pass -f …`; `rm -f aw-test` removes it.

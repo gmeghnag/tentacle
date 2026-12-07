@@ -14,7 +14,7 @@ import type { PushSink } from "./push-registration.ts";
 
 /** A native read that has not answered by now is not going to. */
 export const PUSH_CALL_TIMEOUT_MS = 10_000;
-/** `readPushFacts` is a Keychain read plus two bounded calls: longer than their sum. */
+/** `readPushFacts` is a few Keychain calls plus two bounded ones: longer than their sum. */
 export const PUSH_FACTS_TIMEOUT_MS = 25_000;
 /** The OS sheet waits for a PERSON, so its bound is generous. */
 export const PUSH_REQUEST_TIMEOUT_MS = 120_000;
@@ -107,10 +107,10 @@ export function tracedPushPlatform(platform: PushPlatform, deps: PushTraceDeps):
       pushStep("explain", () => platform.explain(), deps, {
         describe: (go) => ({ go }),
       }),
-    facts: () =>
-      pushStep("facts", () => platform.facts(), deps, {
+    facts: (computerKey) =>
+      pushStep("facts", () => platform.facts(computerKey), deps, {
         timeoutMs: PUSH_FACTS_TIMEOUT_MS,
-        // Yes or no, NEVER the token.
+        // Yes or no, NEVER the token and never the push secret.
         describe: (value) => ({ hasToken: value !== undefined }),
       }),
   };

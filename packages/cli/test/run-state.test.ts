@@ -252,7 +252,7 @@ describe("H12 TUIs on a run (docs/feat/detached-handover.md)", () => {
     const live = running("100");
     const [a, b] = [process.pid, process.ppid];
     const mine = writePresence(dir, a, live);
-    expect(statSync(mine).mode & 0o777).toBe(0o600);
+    expectPosixMode(() => statSync(mine).mode, 0o600);
     writePresence(dir, b, live);
     expect(
       attachers(dir, live)
@@ -279,7 +279,12 @@ describe("H12 TUIs on a run (docs/feat/detached-handover.md)", () => {
     // Mutation: count every presence → a `/clear`ed TUI gets the dialog (D1 scope lost).
     const dir = fresh();
     const live = running("100");
-    const [me, other, cleared] = [process.pid, process.ppid, 1];
+    // A third LIVE pid: `alive()` signals it, and win32 has no pid 1 (POSIX has init).
+    const child = Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 30000)"], {
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+    const [me, other, cleared] = [process.pid, process.ppid, child.pid];
     const mine = writePresence(dir, me, live, "S");
     writePresence(dir, other, live, "S");
     const theirs = writePresence(dir, cleared, live, "S");
@@ -296,7 +301,8 @@ describe("H12 TUIs on a run (docs/feat/detached-handover.md)", () => {
     // A body that is not a session id (an older build's empty file) is on no session.
     writeFileSync(mine, "");
     expect(attachers(dir, live).find((a) => a.pid === me)?.sessionId).toBeUndefined();
-    expect(statSync(theirs).mode & 0o777).toBe(0o600);
+    expectPosixMode(() => statSync(theirs).mode, 0o600);
+    child.kill();
   });
 
   test("statusOf with presences: `attached`, `attached (N)`; with none, a TUI record says `tui lost` or `idle`", () => {

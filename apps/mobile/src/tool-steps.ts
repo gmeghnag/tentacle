@@ -27,6 +27,7 @@ import {
   liveElapsed,
   outputView,
   rowSubtitle,
+  rowSubtitleTail,
   spokenDuration,
   toolMeta,
   toolName,
@@ -461,7 +462,13 @@ function groupInputOf(
     id: row.key,
     name: row.name,
     status: row.status,
-    solo: isBlock(row) || row.name === "agent_task" || row.id === askedCallId,
+    // A failed or denied call is never folded (tui-group-step-preview): drawn alone.
+    solo:
+      isBlock(row) ||
+      row.name === "agent_task" ||
+      row.id === askedCallId ||
+      row.status === "error" ||
+      row.status === "denied",
   };
 }
 
@@ -675,12 +682,15 @@ const STATUS_WORD: Readonly<Record<ToolStatus, string>> = {
  * thought first`. Parts the row does not know are left out, never invented.
  */
 export function stepA11yLabel(
-  row: Pick<ToolRow, "name" | "label" | "args" | "status" | "durationMs" | "diff">,
+  row: Pick<
+    ToolRow,
+    "name" | "label" | "args" | "status" | "durationMs" | "diff" | "output" | "spill"
+  >,
   thought: boolean,
 ): string {
   const name = toolName(row.name, row.label);
   const parts = [name.server === undefined ? name.tool : `${name.server} ${name.tool}`];
-  const subtitle = rowSubtitle(row.name, row.args);
+  const subtitle = `${rowSubtitle(row.name, row.args, row)}${rowSubtitleTail(row)}`;
   if (subtitle !== "") {
     parts.push(subtitle);
   }
@@ -733,6 +743,11 @@ export interface StepRowView {
   readonly note: string;
   /** The one mono line after the name. */
   readonly subtitle: string;
+  /**
+   * Beside the subtitle and never cut: the lines a ranged read served
+   * (docs/feat/tui-read-range.md). Absent: nothing to say.
+   */
+  readonly subtitleTail?: string;
   /**
    * A described `shell` call's `$ <first command line>`, drawn as a second
    * line UNDER the name (docs/feat/shell-intent-line.md §6); null: none (no
@@ -812,6 +827,9 @@ export function stepRowView(
   if (row.job?.kind === "launch") {
     return launchJobStepView(row, row.job);
   }
+  if (row.job?.kind === "agent_launch") {
+    return agentLaunchStepView(row, row.job);
+  }
   const meta = toolMeta(row);
   const dot = DOT[meta.tone];
   // A `shell` call the model described: the sentence is the name, the command
@@ -828,7 +846,8 @@ export function stepRowView(
   // multi-line command (only its first line fits the line) is never dropped: the
   // body is then the only place it reads in full.
   const command = bodyCommand(row.name, row.args);
-  const subtitle = shell === null ? rowSubtitle(row.name, row.args) : "";
+  const subtitle = shell === null ? rowSubtitle(row.name, row.args, row) : "";
+  const tail = rowSubtitleTail(row);
   const lineShows = shell !== null && sublineShown ? firstLine(shell.command) : subtitle;
   const oneLine = command.length === 1 ? command[0] : null;
   const bodyCommandLines = oneLine !== null && oneLine === lineShows ? [] : command;
@@ -856,6 +875,7 @@ export function stepRowView(
     name: shell === null ? toolName(row.name, row.label) : { tool: shell.sentence },
     note: "",
     subtitle,
+    ...(tail === "" ? {} : { subtitleTail: tail }),
     subline: sublineShown ? `$ ${firstLine(shell.command)}` : null,
     shimmer: !waiting && shell !== null && dot === "running",
     dot: waiting ? "queued" : dot,
@@ -985,6 +1005,33 @@ function launchJobStepView(
     a11yLabel: [view.label, view.note, ...(command.length === 0 ? [] : ["command"])]
       .filter((part) => part !== "")
       .join(", "),
+  };
+}
+
+/**
+ * A background AGENT's launch (docs/fix/tui-bg-agent-row-id.md): `Agent ·
+ * <label>` and the task as its note. No body: the result names `sa-N`.
+ */
+function agentLaunchStepView(
+  row: ToolRow,
+  view: Extract<JobRowView, { kind: "agent_launch" }>,
+): StepRowView {
+  const meta = toolMeta(row);
+  return {
+    name: { server: "Agent", tool: view.label },
+    note: view.note,
+    subtitle: "",
+    subline: null,
+    shimmer: false,
+    dot: DOT[meta.tone],
+    trailing: meta.trailing,
+    trailingRed: false,
+    exitSuffix: null,
+    live: false,
+    command: [],
+    output: null,
+    tappable: false,
+    a11yLabel: ["Agent", view.label, view.note].filter((part) => part !== "").join(", "),
   };
 }
 

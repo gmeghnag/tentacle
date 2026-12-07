@@ -95,6 +95,19 @@ describe("T4: materialization", () => {
     expect(await Promise.all(files.map((f) => readFile(f, "utf8")))).toEqual(originals);
   });
 
+  test("a rename that fails with the file NOT holding our text is still a diagnostic (no silent success)", async () => {
+    // A directory where a skill file belongs: rename(temp, dir) throws, and the
+    // read-back of `file` is not our text — the other-writer-won shortcut must not apply.
+    const [first] = await locations();
+    if (first === undefined) {
+      throw new Error("expected a file");
+    }
+    await rm(first);
+    await mkdir(first);
+    const { diagnostics } = await discover();
+    expect(diagnostics.join("\n")).toContain("built-in skills unavailable");
+  });
+
   test("an unchanged disk writes nothing", async () => {
     const files = await locations();
     expect(files.length).toBeGreaterThanOrEqual(4);
@@ -186,7 +199,7 @@ describe("T6: skills.builtin", () => {
 
   test("an unknown key under skills is refused", async () => {
     await expect(load({ skills: { builtins: {} } })).rejects.toBeInstanceOf(ConfigError);
-    await expect(load({ skills: { builtins: {} } })).rejects.toThrow("builtins");
+    await expect(load({ skills: { builtins: {} } })).rejects.toThrow("did you mean builtin?");
   });
 
   test("a profile's map merges per key over the base's", async () => {

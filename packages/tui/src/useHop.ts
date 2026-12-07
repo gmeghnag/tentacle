@@ -35,6 +35,7 @@
  * through it. The hook assigns it — the same render-time ref write
  * `useSessionLink` does for `swapRef`, and what App itself did inline before.
  */
+import { type Notice, info, warning } from "@tentacle/core";
 import { type MutableRefObject, useCallback, useRef, useState } from "react";
 import type { DetachFeed, HopFeed, HopPlaceView, SessionController } from "./app-types.ts";
 import {
@@ -54,7 +55,7 @@ import {
   parseHopCommand,
   parseRemoteControl,
 } from "./hop-command.ts";
-import { hopFailureText, hopMovedNotice, hopPlaceText, noticeText } from "./hop-status.ts";
+import { hopFailureText, hopMovedNotice, hopPlaceText } from "./hop-status.ts";
 import {
   HOP_WAKE_CHAIN_MAX,
   HOP_WAKE_PAUSED_NOTICE,
@@ -135,8 +136,8 @@ export interface HopHost {
   readonly exitDetached: () => void;
   readonly permission: PermissionController;
   readonly swapSession: HopSwap;
-  /** `level: "warn"` marks a harness line the person should notice (docs/feat/harness-notices.md S2); `"ring"` is the quiet `○` (RA5 OD5). */
-  readonly pushNotice: (text: string, level?: "warn" | "ring") => void;
+  /** A system line (`○`); a command's multi-line answer goes through `pushReply`. */
+  readonly pushNotice: (notice: Notice) => void;
   readonly flushNow: () => void;
 }
 
@@ -299,7 +300,6 @@ export function useHop(host: HopHost): HopLayer {
                 note === undefined || note.trim() === "" ? { kind: side } : { kind: side, note },
                 hop?.pairedPhones?.(),
               ),
-              "ring",
             );
           }
         }
@@ -311,7 +311,7 @@ export function useHop(host: HopHost): HopLayer {
           // The chain stopped one move short: say so ONCE, then start over — the
           // line still rides the user's next prompt, so nothing is lost.
           wakeChainRef.current = 0;
-          pushNotice(`_${HOP_WAKE_PAUSED_NOTICE}_`);
+          pushNotice(info(HOP_WAKE_PAUSED_NOTICE));
         }
       };
       void run.done.then(
@@ -341,14 +341,14 @@ export function useHop(host: HopHost): HopLayer {
           }
           // A failed hop changes nothing: same session, same badge, same rows.
           settle();
-          pushNotice(`_${noticeText(outcome.failed)}_`);
+          pushNotice(warning(outcome.failed));
           after("failed");
         },
         (error: unknown) => {
           // `HopRun.done` never rejects by contract; a host that does anyway is
           // still one notice, and the latch must not stay up.
           settle();
-          pushNotice(`_${noticeText(hopFailureText(error))}_`);
+          pushNotice(warning(hopFailureText(error)));
           after("failed");
         },
       );
@@ -387,10 +387,11 @@ export function useHop(host: HopHost): HopLayer {
         available: hop !== undefined,
         hopping: hopRef.current !== null,
         hopQueued: hopQueuedRef.current !== null,
+        hopQueuedSpec: hopQueuedRef.current,
         ...boundary(stateRef, rowsRef, daemonQueueRef),
       });
       if (step.kind === "notice") {
-        pushNotice(`_${remote ? remoteStepText(step.text) : step.text}_`);
+        pushNotice(info(remote ? remoteStepText(step.text) : step.text));
         return;
       }
       if (step.kind === "cancel") {
@@ -398,9 +399,9 @@ export function useHop(host: HopHost): HopLayer {
         setHopQueued(null);
         hop?.cancel?.();
         if (remote) {
-          pushNotice(remoteLine({ kind: "cancelled" }), "ring");
+          pushNotice(remoteLine({ kind: "cancelled" }));
         } else {
-          pushNotice("_Move cancelled._");
+          pushNotice(info("Move cancelled"));
         }
         return;
       }
@@ -408,7 +409,7 @@ export function useHop(host: HopHost): HopLayer {
         hopQueuedRef.current = step.spec;
         setHopQueued(step.spec);
         if (remote) {
-          pushNotice(remoteLine({ kind: "queued" }), "ring");
+          pushNotice(remoteLine({ kind: "queued" }));
         } else {
           pushNotice(HOP_QUEUED_NOTICE);
         }
@@ -439,7 +440,7 @@ export function useHop(host: HopHost): HopLayer {
       });
       switch (step.kind) {
         case "notice":
-          pushNotice(`_${step.text}_`);
+          pushNotice(info(step.text));
           return;
         case "leave":
           // D4: the host marks it (a `connect` has nothing to mark; a pod's

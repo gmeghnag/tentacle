@@ -49,7 +49,7 @@ describe("fix/mobile-push-permission-never-asked: the ask's wiring", () => {
     expect(push).toContain("asked: readAskedThisInstall");
     expect(push).toContain("markAsked: markAskedThisInstall");
     expect(push).toContain("explain: explainPushAsk");
-    expect(push).toContain("readPushFacts(logPush)");
+    expect(push).toContain("readPushFacts(computerKey, logPush)");
     expect(push).toContain("log: (level, fields) => logPush(level, fields)");
   });
 });

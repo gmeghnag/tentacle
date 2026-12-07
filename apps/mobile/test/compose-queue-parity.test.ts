@@ -188,6 +188,8 @@ describe("banners agree", () => {
       ),
     ),
   ])("%i row(s), %s, stoppedHere=%s", (n, cause, stoppedHere) => {
-    expect(returnedNotice(n, cause, stoppedHere)).toBe(tuiReturnedNotice(n, cause, stoppedHere));
+    expect(returnedNotice(n, cause, stoppedHere)).toBe(
+      tuiReturnedNotice(n, cause, stoppedHere).text,
+    );
   });
 });

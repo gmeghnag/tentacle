@@ -12,11 +12,23 @@
  * and Chromium each read `<config home>/<browser>/NativeMessagingHosts/…`
  * (docs/fix/browser-install-linux.md).
  */
+import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { BROWSER_HOST_NAME, BROWSER_HOST_SUBCOMMAND, browserExtensionIds } from "@tentacle/browser";
 import { EXTENSION_ASSETS } from "./browser-extension-assets.ts";
 import { browserDir, probeHub } from "./browser-host.ts";
+import {
+  WIN_BROWSERS,
+  cmdWrapper,
+  parseRegQueryDefault,
+  regAddArgs,
+  regDeleteArgs,
+  regQueryArgs,
+  regValueMatches,
+  registryKey,
+  winLocalAppData,
+} from "./browser-install-win.ts";
 import {
   BROWSER_BY_HAND,
   type BrowserFacts,
@@ -46,7 +58,50 @@ export interface BrowserInstallEnv {
   readonly platform?: NodeJS.Platform;
   /** The variables naming Linux's config home (tests inject); default `process.env`. */
   readonly env?: Readonly<Record<string, string | undefined>>;
+  /** Windows' registry (tests inject); default `reg.exe`. Sync, like `browserHostState`. */
+  readonly registry?: Registry;
 }
+
+/** `reg.exe` as a seam: an args array in, exit code + output out. No shell. */
+export interface Registry {
+  run(args: readonly string[]): { code: number; stdout: string; stderr?: string };
+}
+
+/** The real `reg.exe` from %SystemRoot%\System32: no shell, no PATH lookup. */
+function systemRegistry(env: Readonly<Record<string, string | undefined>>): Registry {
+  const root = env.SystemRoot ?? env.windir ?? "C:\\Windows";
+  const file = join(root, "System32", "reg.exe");
+  return {
+    run(args) {
+      try {
+        const stdout = execFileSync(file, [...args], {
+          // OEM codepage, not utf8: latin1 keeps one char per byte (lossless);
+          // `regValueMatches` compares codepage-insensitively.
+          encoding: "latin1",
+          stdio: ["ignore", "pipe", "pipe"],
+          windowsHide: true,
+        });
+        return { code: 0, stdout, stderr: "" };
+      } catch (e) {
+        const x = e as {
+          status?: number | null;
+          stdout?: string;
+          stderr?: string;
+          message?: string;
+        };
+        const stderr = (x.stderr ?? x.message ?? "").trim();
+        return { code: x.status ?? 1, stdout: x.stdout ?? "", stderr };
+      }
+    },
+  };
+}
+
+function registryOf(env: Pick<BrowserInstallEnv, "registry" | "env">): Registry {
+  return env.registry ?? systemRegistry(env.env ?? process.env);
+}
+
+/** A registry key shown in `remove`'s plan like a path. */
+const REG_PREFIX = "HKCU\\";
 
 /** `install` cannot register this host where any browser would read it (exit 1, nothing written). */
 export class BrowserInstallError extends Error {
@@ -66,6 +121,8 @@ export interface BrowserTarget {
   readonly manifest: string;
   /** The browser is installed AND has run once: its own directory exists. */
   readonly present: boolean;
+  /** Windows only: the registry key whose default value names `manifest`. */
+  readonly registryKey?: string;
 }
 
 const LINUX_BROWSERS = [
@@ -104,9 +161,24 @@ function linuxConfigHome(env: Pick<BrowserInstallEnv, "home" | "env">): string {
  * nothing (exit 1) rather than writing a path no browser reads.
  */
 export function browserTargets(
-  env: Pick<BrowserInstallEnv, "home" | "platform" | "env">,
+  env: Pick<BrowserInstallEnv, "home" | "platform" | "env" | "configDir">,
 ): BrowserTarget[] {
   const platform = env.platform ?? process.platform;
+  if (platform === "win32") {
+    // Windows: Chrome reads a registry key, so ONE manifest anywhere serves every browser.
+    const local = winLocalAppData(env.home, env.env ?? process.env);
+    const manifest = join(browserDir(env.configDir), `${BROWSER_HOST_NAME}.json`);
+    return WIN_BROWSERS.map((b) => {
+      const dir = join(local, ...b.userData);
+      return {
+        name: b.name,
+        dir,
+        manifest,
+        present: existsSync(dir),
+        registryKey: registryKey(b.vendor, BROWSER_HOST_NAME),
+      };
+    });
+  }
   if (platform === "darwin") {
     // macOS: one browser, written unconditionally — Chrome creates its own
     // profile directory, so a presence check would only break existing installs.
@@ -135,16 +207,22 @@ function noBrowserFound(targets: readonly BrowserTarget[]): string {
 }
 
 function noBrowserMessage(targets: readonly BrowserTarget[]): string {
-  if (targets.length === 0) return "tentacle browser setup supports macOS and Linux only";
-  return `${noBrowserFound(targets)} — start the browser once, then run \`tentacle browser setup\` again (Snap and Flatpak browsers are not supported)`;
+  if (targets.length === 0) return "tentacle browser setup supports macOS, Linux and Windows only";
+  const tail = targets.some((t) => t.registryKey !== undefined)
+    ? ""
+    : " (Snap and Flatpak browsers are not supported)";
+  return `${noBrowserFound(targets)} — start the browser once, then run \`tentacle browser setup\` again${tail}`;
 }
 
 export function extensionDir(configDir: string): string {
   return join(browserDir(configDir), "extension");
 }
 
-export function wrapperPath(configDir: string): string {
-  return join(browserDir(configDir), "host");
+export function wrapperPath(configDir: string, platform?: NodeJS.Platform): string {
+  return join(
+    browserDir(configDir),
+    (platform ?? process.platform) === "win32" ? "host.cmd" : "host",
+  );
 }
 
 /** Single-quote for sh. */
@@ -184,24 +262,51 @@ export function installBrowser(env: BrowserInstallEnv): string[] {
   // (no wrapper, no extension, no manifest) — an install that cannot work must
   // not look like one that did.
   if (present.length === 0) throw new BrowserInstallError(noBrowserMessage(targets));
-  const wrapper = wrapperPath(env.configDir);
+  const platform = env.platform ?? process.platform;
+  const win = platform === "win32";
+  const wrapper = wrapperPath(env.configDir, platform);
+  let script: string;
+  try {
+    // Built BEFORE any write: a path that cannot be quoted refuses the whole install.
+    script = win ? cmdWrapper(env.self, env.configDir) : wrapperScript(env.self, env.configDir);
+  } catch (e) {
+    throw new BrowserInstallError(e instanceof Error ? e.message : String(e));
+  }
   mkdirSync(browserDir(env.configDir), { recursive: true, mode: 0o700 });
-  writeFileSync(wrapper, wrapperScript(env.self, env.configDir));
-  chmodSync(wrapper, 0o755);
+  writeFileSync(wrapper, script);
+  if (!win) chmodSync(wrapper, 0o755);
   const out = [`host wrapper: ${wrapper}`];
-  // macOS has one browser and keeps its old output; Linux names each one.
-  const named = (env.platform ?? process.platform) !== "darwin";
+  // macOS has one browser and keeps its old output; Linux and Windows name each one.
+  const named = platform !== "darwin";
+  const written = new Set<string>();
+  const registry = win ? registryOf(env) : undefined;
   for (const t of targets) {
     if (!t.present) {
       out.push(`${t.name}: not found (no ${t.dir}) — skipped`);
       continue;
     }
-    mkdirSync(join(t.manifest, ".."), { recursive: true });
-    writeFileSync(t.manifest, manifestJson(wrapper, ids));
-    out.push(named ? `host manifest (${t.name}): ${t.manifest}` : `host manifest: ${t.manifest}`);
+    if (!written.has(t.manifest)) {
+      mkdirSync(join(t.manifest, ".."), { recursive: true });
+      writeFileSync(t.manifest, manifestJson(wrapper, ids));
+      written.add(t.manifest);
+      out.push(
+        named && !win ? `host manifest (${t.name}): ${t.manifest}` : `host manifest: ${t.manifest}`,
+      );
+    }
+    if (registry !== undefined && t.registryKey !== undefined) {
+      const r = registry.run(regAddArgs(t.registryKey, t.manifest));
+      if (r.code !== 0) {
+        throw new BrowserInstallError(
+          `could not register ${t.name} (${t.registryKey}): ${(r.stderr ?? r.stdout).trim() || `reg exited ${r.code}`}`,
+        );
+      }
+      out.push(`registry (${t.name}): ${t.registryKey}`);
+    }
   }
   // No background launch off macOS (browser-link.ts): say it, don't imply it.
-  if (named) {
+  if (win) {
+    out.push("on Windows tentacle does not start the browser: start Chrome by hand");
+  } else if (named) {
     out.push("on Linux tentacle does not start the browser: start Chrome or Chromium by hand");
   }
   const assets = env.extensionAssets ?? EXTENSION_ASSETS;
@@ -231,19 +336,23 @@ export function installBrowser(env: BrowserInstallEnv): string[] {
   return out;
 }
 
-export function uninstallBrowser(env: BrowserInstallEnv): string[] {
-  const removed: string[] = [];
-  for (const p of [
-    // Every candidate, present or not: a leftover browser dir may hold a stale one.
-    ...browserTargets(env).map((t) => t.manifest),
-    wrapperPath(env.configDir),
-    extensionDir(env.configDir),
-  ]) {
-    if (existsSync(p)) {
-      rmSync(p, { force: true, recursive: true });
-      removed.push(p);
+/** Delete one entry of `browserRemovePaths`: a registry pseudo-path via `reg delete`, else a file. */
+export function removeBrowserEntry(env: BrowserInstallEnv, p: string): void {
+  if ((env.platform ?? process.platform) === "win32" && p.startsWith(REG_PREFIX)) {
+    const r = registryOf(env).run(regDeleteArgs(p));
+    if (r.code !== 0) {
+      throw new BrowserInstallError(
+        `could not remove ${p}: ${(r.stderr ?? r.stdout).trim() || `reg exited ${r.code}`}`,
+      );
     }
+    return;
   }
+  rmSync(p, { force: true, recursive: true });
+}
+
+export function uninstallBrowser(env: BrowserInstallEnv): string[] {
+  const removed = browserRemovePaths(env);
+  for (const p of removed) removeBrowserEntry(env, p);
   return removed;
 }
 
@@ -254,7 +363,10 @@ export function uninstallBrowser(env: BrowserInstallEnv): string[] {
  * `status` command and `browser/status` (B5b) share it.
  */
 export function nativeHostInstalled(
-  env: Pick<BrowserInstallEnv, "configDir" | "home" | "extensionIds" | "platform" | "env">,
+  env: Pick<
+    BrowserInstallEnv,
+    "configDir" | "home" | "extensionIds" | "platform" | "env" | "registry"
+  >,
 ): boolean {
   return browserHostState(env) === "installed";
 }
@@ -267,7 +379,10 @@ export function nativeHostInstalled(
  * added after install) · installed and current.
  */
 export function browserHostState(
-  env: Pick<BrowserInstallEnv, "configDir" | "home" | "extensionIds" | "platform" | "env">,
+  env: Pick<
+    BrowserInstallEnv,
+    "configDir" | "home" | "extensionIds" | "platform" | "env" | "registry"
+  >,
 ): BrowserHostState {
   const targets = browserTargets(env);
   if (targets.length === 0) return "unsupported";
@@ -275,13 +390,30 @@ export function browserHostState(
   // No browser would read it (Linux, none installed): not installed, whatever
   // manifest happens to sit on disk (e.g. one an older build wrote for macOS).
   if (present.length === 0) return "no_browser";
-  const wrapper = wrapperPath(env.configDir);
+  const wrapper = wrapperPath(env.configDir, env.platform);
   const wrapperExists = existsSync(wrapper);
   if (!wrapperExists && !present.some((t) => existsSync(t.manifest))) return "absent";
   if (!wrapperExists) return "stale";
   const want = extensionOrigins(env.extensionIds ?? browserExtensionIds());
   // EVERY present browser: one added after the install shows stale, not «installed».
-  return present.every((t) => manifestCurrent(t.manifest, wrapper, want)) ? "installed" : "stale";
+  return present.every((t) => manifestCurrent(t.manifest, wrapper, want) && registryCurrent(env, t))
+    ? "installed"
+    : "stale";
+}
+
+/**
+ * Windows: the browser's key names THIS manifest (Windows paths compare
+ * case-insensitively). Elsewhere a target has no key: always current.
+ */
+function registryCurrent(
+  env: Pick<BrowserInstallEnv, "registry" | "env">,
+  t: BrowserTarget,
+): boolean {
+  if (t.registryKey === undefined) return true;
+  const r = registryOf(env).run(regQueryArgs(t.registryKey));
+  if (r.code !== 0) return false;
+  const got = parseRegQueryDefault(r.stdout);
+  return got !== null && regValueMatches(got, t.manifest);
 }
 
 /** Every embedded extension file is on disk, byte-equal (an upgrade makes it differ). */
@@ -355,7 +487,11 @@ export async function statusBrowser(env: BrowserInstallEnv): Promise<string[]> {
     ? "chrome link: connected (extension running)"
     : "chrome link: not running (Chrome closed, or the tentacle extension is not enabled)";
   // Nothing starts a browser off macOS (browser-link.ts), so say who must.
-  lines.push(platform === "linux" && !linked ? `${link} — start Chrome or Chromium by hand` : link);
+  lines.push(
+    (platform === "linux" || platform === "win32") && !linked
+      ? `${link} — start Chrome${platform === "linux" ? " or Chromium" : ""} by hand`
+      : link,
+  );
   if (chromeManaged(env)) {
     lines.push(
       "note: this Chrome is managed by an organization — a policy may block developer-mode extensions or the debugger API",
@@ -366,12 +502,23 @@ export async function statusBrowser(env: BrowserInstallEnv): Promise<string[]> {
 
 /** What `remove` would delete: every candidate that exists (the old `uninstall` set). */
 export function browserRemovePaths(env: BrowserInstallEnv): string[] {
-  return [
+  const targets = browserTargets(env);
+  const registry = (env.platform ?? process.platform) === "win32" ? registryOf(env) : undefined;
+  const keys = targets.flatMap((t) => {
+    const key = t.registryKey;
+    // Only a key that exists is listed (and later deleted): absent = nothing to do.
+    return registry !== undefined && key !== undefined && registry.run(regQueryArgs(key)).code === 0
+      ? [key]
+      : [];
+  });
+  const files = [
     // Every candidate, present or not: a leftover browser dir may hold a stale one.
-    ...browserTargets(env).map((t) => t.manifest),
-    wrapperPath(env.configDir),
+    // (Windows targets share ONE manifest: listed once.)
+    ...new Set(targets.map((t) => t.manifest)),
+    wrapperPath(env.configDir, env.platform),
     extensionDir(env.configDir),
   ].filter((p) => existsSync(p));
+  return [...keys, ...files];
 }
 
 export async function browserCommand(
@@ -406,17 +553,24 @@ export async function browserCommand(
     }
   }
   if (sub === "remove") {
-    return runRemove(
-      "browser",
-      { paths: browserRemovePaths(env), byHand: BROWSER_BY_HAND },
-      {
-        out: io.out,
-        err: io.err,
-        remove: (p) => rmSync(p, { force: true, recursive: true }),
-        ...(io.yes === true ? { yes: true } : {}),
-        ...(io.ask === undefined ? {} : { ask: io.ask }),
-      },
-    );
+    try {
+      return await runRemove(
+        "browser",
+        { paths: browserRemovePaths(env), byHand: BROWSER_BY_HAND },
+        {
+          out: io.out,
+          err: io.err,
+          remove: (p) => removeBrowserEntry(env, p),
+          ...(io.yes === true ? { yes: true } : {}),
+          ...(io.ask === undefined ? {} : { ask: io.ask }),
+        },
+      );
+    } catch (e) {
+      // A refused `reg delete` is a normal failure: say it, exit 1.
+      if (!(e instanceof BrowserInstallError)) throw e;
+      io.err(`${e.message}\n`);
+      return 1;
+    }
   }
   if (sub === "status") {
     for (const l of await statusBrowser(env)) io.out(`${l}\n`);

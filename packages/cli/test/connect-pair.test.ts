@@ -14,6 +14,7 @@ import {
   encodeBase64Url,
   formatPairingPayload,
 } from "@tentacle/protocol";
+import { bunPq } from "@tentacle/transport/pq-bun";
 import {
   type PairLaptopDeps,
   deviceConnectError,
@@ -23,7 +24,7 @@ import {
   recordKeeper,
   routeConnect,
 } from "../src/connect-device.ts";
-import { defaultKeyStores } from "../src/connect-keys.ts";
+import { defaultKeyStores, splitConnectKey } from "../src/connect-keys.ts";
 import {
   type ComputerRecord,
   createRecord,
@@ -49,8 +50,9 @@ const RELAY = "wss://relay.example/d/abc/e2e";
 const DEVICE_ID = "0123456789abcdef";
 
 const PAYLOAD: PairingPayload = {
-  v: 2,
+  v: 3,
   key: new Uint8Array(32).fill(7),
+  pqId: new Uint8Array(32).fill(8),
   computer: "Work Station",
   code: "ABCDEFGHJK",
   addresses: [A, RELAY],
@@ -105,6 +107,7 @@ describe("pairLaptop", () => {
       name: "my-app",
       computer: "Work Station",
       computerKey: encodeBase64Url(PAYLOAD.key),
+      computerPqId: encodeBase64Url(PAYLOAD.pqId),
       deviceId: DEVICE_ID,
       project: { cwd: "/srv/app", label: "My App" },
       addresses: [A, RELAY],
@@ -117,7 +120,12 @@ describe("pairLaptop", () => {
     // The key sent to the host is the key stored.
     const stored = await s.keys.file.get(record.id);
     expect(stored).toBeDefined();
-    expect(stored).toEqual(s.seen[0]?.deviceKey ?? new Uint8Array());
+    // The stored blob is X25519 ‖ ML-DSA seed: both halves are what the host saw.
+    const halves = splitConnectKey(stored ?? new Uint8Array(64));
+    expect(halves.staticKey).toEqual(s.seen[0]?.deviceKey ?? new Uint8Array());
+    expect(await bunPq.sigPublicKey(halves.pqSeed)).toEqual(
+      s.seen[0]?.identity.publicKey ?? new Uint8Array(),
+    );
     expect(s.seen[0]).toMatchObject({ name: "my-laptop", perProject: true });
     expect(readFileSync(recordPath(s.configDir, "my-app"), "utf8")).not.toContain(
       encodeBase64Url(stored ?? new Uint8Array()),
@@ -190,7 +198,7 @@ describe("pairLaptop", () => {
   test("a damaged pairing line stores nothing", async () => {
     const s = setup();
     await expect(pairLaptop("https://example.com", s.deps)).rejects.toThrow(/pairing line/);
-    await expect(pairLaptop(LINE.replace("v=2", "v=9"), s.deps)).rejects.toThrow(/version/);
+    await expect(pairLaptop(LINE.replace("v=3", "v=9"), s.deps)).rejects.toThrow(/version/);
     expect(s.keyFiles()).toEqual([]);
     expect(s.seen).toEqual([]);
   });
@@ -205,11 +213,12 @@ describe("pairLaptop", () => {
 
 function record(over: Partial<ComputerRecord> = {}): ComputerRecord {
   return {
-    v: 1,
+    v: 2,
     name: "app",
     id: "ab".repeat(16),
     computer: "workstation",
     computerKey: encodeBase64Url(new Uint8Array(32).fill(7)),
+    computerPqId: encodeBase64Url(new Uint8Array(32).fill(8)),
     deviceId: DEVICE_ID,
     project: { cwd: "/srv/app", label: "app" },
     addresses: [A],

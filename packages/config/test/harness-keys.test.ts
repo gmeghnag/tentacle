@@ -101,7 +101,7 @@ describe("harnesses: adapter a2a", () => {
     expect(ok("http://localhost:8080/card")).toBe(true);
     expect(ok("http://[::1]:8080/card")).toBe(true);
     expect(ok("http://agents.acme.dev/card")).toBe(false);
-    expect(ok("http://192.168.1.5/card")).toBe(false);
+    expect(ok("http://10.0.0.5/card")).toBe(false);
     expect(ok("https://user:pw@agents.acme.dev/card")).toBe(false);
     expect(ok("ftp://agents.acme.dev/card")).toBe(false);
     expect(ok("not a url")).toBe(false);

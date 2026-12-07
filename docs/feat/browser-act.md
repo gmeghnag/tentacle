@@ -65,7 +65,7 @@ Most of that scope was built in B5/B5b of `browser-inspect` and is on `main`:
   Both are reported to the owner (finding below); neither is code of this task.
 
 **Repro** (2026-12-01, run from the worktree root:
-`bun /Users/gmeghnag/tentacle/.tentacle/tmp/browser-act/repro.ts`):
+`bun <repo>/.tentacle/tmp/browser-act/repro.ts`):
 
 ```ts
 import { classifyAction } from "@tentacle/browser";

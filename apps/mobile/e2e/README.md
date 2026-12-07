@@ -246,6 +246,16 @@ the harness hook server through `runScript` (`03-add-delta.js`,
 `05-stop-serve.js`, `pair-*.js`), using Maestro's built-in `http.get`.
 `MAESTRO_HOOKS` is passed in the flow env.
 
+`11b-turn-ended-away.yaml` sits next to flow 11 and differs in exactly one way:
+the daemon keeps running. Its first step (`phone-proxy`) puts the phone's leg
+behind a small TCP proxy in front of `serve`'s `/e2e`, so the pairing carries the
+PROXY's address; `phone-cut` then drops every pair and refuses new ones (the local
+relay goes down with it — a pairing carries both addresses and the app races
+them) while `serve`, its session and its `GATED` turn live on. `model-release`
+ends that turn while the phone is away, `phone-restore` lets its leg answer again,
+and the flow asserts the screen reads `turn-idle` once the phone comes back by
+itself (docs/fix/mobile-stale-running.md).
+
 `_pair.yaml` is the shared prefix: `/pair/start` opens a window in-process, the
 flow pastes the payload line, the review confirms, `/pair/confirm` returns the
 compare code the TERMINAL shows and the flow asserts the phone drew the same one,

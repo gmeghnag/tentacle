@@ -3,8 +3,12 @@
  *
  * The schema is `.strict()` everywhere so that a typo'd key (e.g. `modle`)
  * is a loud validation error rather than a silently-ignored setting — the
- * behaviour an enterprise config system should have.
+ * behaviour an enterprise config system should have. The loader reads that
+ * strictness as typo detection: an unknown key that is NOT a typo of a sibling
+ * is ignored and reported (`unknown-keys.ts`), so a file written for a newer
+ * build still starts.
  */
+import { configPathForms, isHomeOrAbsoluteConfigPath } from "@tentacle/core";
 import { z } from "zod";
 import { modelRefIssues } from "./models.ts";
 import { modelShapeIssues } from "./providers.ts";
@@ -235,6 +239,8 @@ const McpStdioServerSchema = z
     /** Working directory for the server process. */
     cwd: z.string().min(1).optional(),
     readOnlyTools: McpReadOnlyToolsSchema.optional(),
+    /** Time budget (ms) for each startup step of this server. */
+    startupTimeoutMs: z.number().int().positive().optional(),
   })
   .strict();
 
@@ -247,6 +253,8 @@ const McpHttpServerSchema = z
     /** Extra request headers (e.g. `Authorization`); sent only to `url`. */
     headers: z.record(z.string()).optional(),
     readOnlyTools: McpReadOnlyToolsSchema.optional(),
+    /** Time budget (ms) for each startup step of this server. */
+    startupTimeoutMs: z.number().int().positive().optional(),
   })
   .strict();
 
@@ -328,16 +336,16 @@ export type HookSpecConfig = z.infer<typeof HookSpecSchema>;
 const HidePathSchema = z
   .string()
   .min(1)
-  .refine((path) => path.startsWith("~/") || path.startsWith("/"), {
-    message: 'a hide path must start with "~/" or "/"',
+  .refine((path) => isHomeOrAbsoluteConfigPath(path, process.platform), {
+    message: `a hide path must start with ${configPathForms(process.platform)}`,
   });
 
 /** A `tools.writableDirs` entry: `~`, `~/…` or an absolute path (a relative one has no anchor). */
 const WritableDirSchema = z
   .string()
   .min(1)
-  .refine((path) => path === "~" || path.startsWith("~/") || path.startsWith("/"), {
-    message: 'a writable dir must be "~", start with "~/" or be absolute',
+  .refine((path) => path === "~" || isHomeOrAbsoluteConfigPath(path, process.platform), {
+    message: `a writable dir must be "~" or start with ${configPathForms(process.platform)}`,
   });
 
 export type MountConfig = {
@@ -707,6 +715,11 @@ const settingsShape = {
     .object({
       /** Extra apps to never capture, case-insensitive. Added to the defaults. */
       neverCapture: z.array(z.string()).optional(),
+      /**
+       * EXPERIMENTAL (docs/feat/live-lv1c.md): live video of the leased window on
+       * a paired phone. Off by default.
+       */
+      liveVideo: z.boolean().optional(),
     })
     .strict()
     .optional(),
@@ -719,7 +732,7 @@ const settingsShape = {
     .object({
       /** Default: disabled. */
       enabled: z.boolean().optional(),
-      /** The apps domain, a bare hostname; default `tntcl.dev`. */
+      /** The apps domain, a bare hostname; default `apps.tntcl.dev`. */
       domain: z
         .string()
         .max(200)

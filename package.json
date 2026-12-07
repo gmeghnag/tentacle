@@ -1,12 +1,12 @@
 {
   "name": "tentacle",
-  "version": "0.12.0",
+  "version": "0.14.0",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
   "workspaces": ["packages/*", "apps/*"],
   "engines": {
-    "bun": ">=1.4.3"
+    "bun": ">=1.4.5"
   },
   "scripts": {
     "typecheck": "tsc --noEmit && tsc -p apps/mobile --noEmit && tsc -p apps/relay --noEmit && tsc -p apps/apps-host --noEmit",
@@ -30,11 +30,15 @@
     "voice:test": "swift test --package-path native/voice-mac",
     "desktop:build": "bun run scripts/desktop-build.ts",
     "desktop:test": "swift test --package-path native/desktop-mac",
+    "media:test": "go -C native/media-sidecar test ./...",
     "desktop:build:win": "bun run scripts/desktop-win-build.ts",
     "desktop:test:win": "cargo test --manifest-path native/desktop-win/Cargo.toml",
     "release": "bun run scripts/release.ts",
     "windows:manifests": "bun run scripts/windows-manifests.ts",
-    "test:swift": "cd apps/mobile/native-tests/PushCoreTests && swift test"
+    "awslc:ios": "bun run scripts/awslc-ios.ts",
+    "test:swift": "bun run scripts/awslc-ios.ts && cd apps/mobile/native-tests/PushCoreTests && swift test",
+    "awslc:android": "bun run scripts/awslc-android.ts",
+    "test:android": "bun run scripts/android-pq-gate.ts"
   },
   "dependencies": {
     "react-devtools-core": "file:./stubs/react-devtools-core"

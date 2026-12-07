@@ -18,7 +18,7 @@
  */
 import { encodeBase64Url } from "@tentacle/protocol";
 import type { PushMessage } from "@tentacle/protocol";
-import { type SealedPush, sealPush } from "@tentacle/transport/push";
+import { type PushRecipient, type SealedPush, sealPush } from "@tentacle/transport/push";
 
 /** The payload shape APNs carries (`aps` + the one custom key). */
 export interface NotificationPayload {
@@ -26,15 +26,15 @@ export interface NotificationPayload {
   readonly tp: Record<string, unknown>;
 }
 
-/** Seal one plaintext for the device's push key. Deterministic: `rng` is injected. */
+/** Seal one plaintext for the device's push key and secret. Deterministic: `rng` is injected. */
 export function sealPushMessage(
   message: PushMessage,
   computerStaticPrivate: Uint8Array,
-  devicePushPublic: Uint8Array,
+  device: PushRecipient,
   rng: (length: number) => Uint8Array,
 ): SealedPush {
   const plaintext = new TextEncoder().encode(JSON.stringify(message));
-  return sealPush(plaintext, computerStaticPrivate, devicePushPublic, rng);
+  return sealPush(plaintext, computerStaticPrivate, device, rng);
 }
 
 /**

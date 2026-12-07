@@ -13,7 +13,7 @@ Owner, live 2026-11-04:
 ```
 $ tentacle attach tentacle-735a7728
 
-[error] tentacle-735a7728: this detached run belongs to /Users/gmeghnag/trash: run `tentacle attach tentacle-735a7728` from there
+[error] tentacle-735a7728: this detached run belongs to ~/trash: run `tentacle attach tentacle-735a7728` from there
 ```
 
 Decision: `attach` works from ANY folder. It behaves as if launched from the

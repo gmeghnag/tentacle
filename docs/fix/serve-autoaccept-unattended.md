@@ -82,7 +82,7 @@ Proof (this tree):
   path reads it (`rg -n autoAccept packages/daemon/src/hosted-session.ts` shows
   only `:343-347`, `:641-643`, `:897`, `:1543`, `:2745-2750`). That is the bug.
 
-**Repro** (`/Users/gmeghnag/tentacle/.tentacle/tmp/serve-autoaccept-unattended/repro.ts`).
+**Repro** (`<repo>/.tentacle/tmp/serve-autoaccept-unattended/repro.ts`).
 It runs a real `SessionHost{sharedAutoAccept:true}` (what `serve.ts:760` sets)
 and a `Connection`. A scripted model calls one `permission: "ask"` tool. The
 client turns auto-accept ON, prompts, then `session/detach`es (the phone app

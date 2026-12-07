@@ -129,7 +129,8 @@ describe("/apps in the real App", () => {
     expect(frame()).toContain("Apps (1)");
     await keys("r", "y");
     await until(() => republished.length === 1, frame);
-    await until(() => frame().includes("was not republished: the address is gone"), frame);
+    await until(() => frame().includes("Couldn't republish it"), frame);
+    await until(() => frame().includes("the address is gone"), frame);
     await keys("s");
     await until(() => frame().includes('Remove "Demo page"?'), frame);
     expect(stopped).toEqual([]);

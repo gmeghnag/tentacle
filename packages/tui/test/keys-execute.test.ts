@@ -1,3 +1,4 @@
+import { describe, expect, test } from "bun:test";
 /**
  * The executor port (docs/feat/app-decomposition.md S3, `keys/execute.ts`): the
  * ONE place a decided effect becomes a call into the App.
@@ -7,7 +8,7 @@
  * here (an `abortTurn` that calls `sendNow`) is invisible to every decision test,
  * because the decision was correct and only its execution was wrong.
  */
-import { describe, expect, test } from "bun:test";
+import { info } from "@tentacle/core";
 import type { KeyEffect } from "../src/keys/effects.ts";
 import { type KeyHost, executeEffect, executeEffects } from "../src/keys/execute.ts";
 
@@ -126,7 +127,7 @@ const TABLE: readonly (readonly [KeyEffect, string])[] = [
   [{ kind: "toggleExpandAll" }, "toggleExpandAll()"],
   [{ kind: "moveCommandSel", step: -1 }, "moveCommandSel(-1)"],
   [{ kind: "runCommand", name: "/help" }, 'runCommand("/help")'],
-  [{ kind: "pushNotice", text: "_x_" }, 'pushNotice("_x_")'],
+  [{ kind: "pushNotice", text: info("x") }, `pushNotice(${JSON.stringify(info("x"))})`],
   // The line-editing tail (S12): every argument reaches the host in order.
   [{ kind: "fieldInsert", text: "ab" }, 'fieldInsert("ab")'],
   [{ kind: "fieldDeleteBack" }, "fieldDeleteBack()"],

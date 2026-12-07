@@ -58,10 +58,10 @@ worktree; Bun 1.4.3). It proves today's refusal **and** the load-bearing seam
 `noiseResponder` over a raw socket adapter, building an **unchanged**
 `Connection` on the resolved `SecureChannel`; the client is the real
 `secureChannelFactory` over a Bun `WebSocket` that sends
-`Origin: http://192.168.1.8:4001` as iOS does.
+`Origin: http://203.0.113.8:4001` as iOS does.
 
 ```
-server: plain route, Origin=http://192.168.1.8:4001 -> 401
+server: plain route, Origin=http://203.0.113.8:4001 -> 401
 client: plain route + Origin: closed 1002
 server: authorize 3cdd5629 -> true
 server: Connection built for 3cdd5629
@@ -78,7 +78,7 @@ server: responder rejected: denied
 <details><summary>route.ts (the scratch file is gitignored; pasted in full)</summary>
 
 ```ts
-const W = "/Users/gmeghnag/tentacle/.tentacle/worktrees/device-pairing/packages";
+const W = "<repo>/.tentacle/worktrees/device-pairing/packages";
 const { Agent } = await import(`${W}/agent/src/index.ts`);
 const { secureChannelFactory } = await import(`${W}/client/src/secure-channel.ts`);
 const { PermissionBroker } = await import(`${W}/core/src/index.ts`);
@@ -142,7 +142,7 @@ const server = Bun.serve<{ raw: Raw | null }>({
 });
 const url = `ws://127.0.0.1:${server.port}`;
 const dial = (path: string) => () => new Promise<DuplexChannel>((res, rej) => {
-  const ws = new WebSocket(url + path, { headers: { Origin: "http://192.168.1.8:4001" } } as never);
+  const ws = new WebSocket(url + path, { headers: { Origin: "http://203.0.113.8:4001" } } as never);
   let m: ((d: string) => void) | undefined; let c: (() => void) | undefined;
   ws.addEventListener("message", (e) => m?.(String(e.data)));
   ws.addEventListener("close", (e) => { c?.(); rej(new Error(`closed ${e.code}`)); });
@@ -1543,7 +1543,7 @@ wire/protocol change.
 and the real `pairCommand`:
 
 ```
-F1 HIGH:  machine v4: [ "192.168.1.6", "100.91.157.243" ], a live 0.0.0.0:7777
+F1 HIGH:  machine v4: [ "203.0.113.6", "198.51.100.7" ], a live 0.0.0.0:7777
           record → code 1, out "", err "[error] no daemon this phone can reach:
           start one with `tentacle serve --host 0.0.0.0`…"
 F2 MEDIUM: ttlMs 300, the human answers `y` after 600 ms → code 0, devices 1
@@ -1737,7 +1737,7 @@ All questions answered as recommended. Implementation APPROVED.
 
 **Findings.**
 1. **HIGH: a `0.0.0.0` serve never yields an address in the real CLI.** `pair.ts:126` defaults `interfaces` to `[]`. `main.ts:174-197` (`runDeviceCommands`) never passes them, and nothing in `packages/cli/src` calls `os.networkInterfaces()`. So the Design's main path (wildcard → each non-internal IPv4) is dead in production.
-   - Repro (`.tentacle/tmp/device-pairing-9d/review/wildcard.test.ts`, real `main`): a live `0.0.0.0:7777` daemon record on a machine with `192.168.1.6` and `100.91.157.243` gives exit 1 and `[error] no daemon this phone can reach: start one with \`tentacle serve --host 0.0.0.0\`…`. That hint is the very configuration that was already running.
+   - Repro (`.tentacle/tmp/device-pairing-9d/review/wildcard.test.ts`, real `main`): a live `0.0.0.0:7777` daemon record on a machine with `203.0.113.6` and `198.51.100.7` gives exit 1 and `[error] no daemon this phone can reach: start one with \`tentacle serve --host 0.0.0.0\`…`. That hint is the very configuration that was already running.
    - The unit tests inject `LAN`, and `pair-e2e.test.ts:124-125` wrongly comments that the `0.0.0.0` record "contributes this machine's interfaces". The test passes only because of `--address`.
    - Fix: default to a flattened `os.networkInterfaces()` in `pairCommand`/`main`, and add a dispatch test that does not inject interfaces.
 2. **MEDIUM: a `y` typed after the window expired still pairs the device.** `answerClaim` (`pair.ts:282-322`) has no expiry check, and `ask` has no timeout. The plan's F-table says "`N` / timeout / Ctrl+C → decision declined", and 9c's daemon answers the phone `timeout` at expiry.
@@ -1823,7 +1823,7 @@ All questions answered as recommended. Implementation APPROVED.
 
 My round-1 repros now behave as fixed:
 - `late-yes.test.ts` is green.
-- `wildcard.test.ts` now publishes `192.168.1.6` / `100.91.157.243` and waits for a claim; before the fix it refused.
+- `wildcard.test.ts` now publishes `203.0.113.6` / `198.51.100.7` and waits for a claim; before the fix it refused.
 
 **Gate.**
 - `bun run lint`: 1021 files, clean.

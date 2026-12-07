@@ -18,6 +18,8 @@ import {
   detachStep,
   parseDetach,
 } from "../src/detach-command.ts";
+import { words } from "./support/notice-plain.ts";
+import { plain } from "./support/notice-plain.ts";
 
 const LOCAL: HopPlaceView = { kind: "local" };
 const DAEMON: HopPlaceView = { kind: "daemon" };
@@ -208,8 +210,8 @@ describe("the refusals this command words itself", () => {
 
   test("the queued and cancelled lines name THIS command and its cancel", () => {
     // Pinned: the doc's wording (D2/D5), one line each, no `/remote-control`.
-    expect(DETACH_QUEUED_NOTICE).toContain("Detaching after this turn");
-    expect(DETACH_QUEUED_NOTICE).toContain("/detach cancel");
-    expect(DETACH_CANCELLED_NOTICE).not.toContain("remote control");
+    expect(plain(DETACH_QUEUED_NOTICE)).toContain("Detaching after this turn");
+    expect(plain(DETACH_QUEUED_NOTICE)).toContain("/detach cancel");
+    expect(words(DETACH_CANCELLED_NOTICE)).not.toContain("remote control");
   });
 });

@@ -85,9 +85,7 @@ function TranscriptCellView(props: TranscriptCellProps): JSX.Element {
             groupOpen: props.groupOpen,
             onToggleGroup: (groupKey) => actions.current.onToggle(groupKey),
           }}
-          {...(child === null
-            ? {}
-            : { agent: { id: child, onOpen: () => actions.current.onAgent(child) } })}
+          {...(child === null ? {} : { agent: { onOpen: () => actions.current.onAgent(child) } })}
           {...(props.speak === undefined || !props.voice
             ? {}
             : { speak: props.speak, onSpeak: (r) => actions.current.onSpeak(r) })}

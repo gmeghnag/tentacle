@@ -32,6 +32,7 @@ import {
   writePushRegistration,
   writeRegistry,
 } from "@tentacle/daemon";
+import { TEST_PQ_ID } from "../../transport/test/support/pq-test-identity.ts";
 import {
   type DevicesDeps,
   devicesCommand,
@@ -86,7 +87,12 @@ const run = async (
 const pairDevices = (configDir: string, names: readonly string[]): void => {
   loadOrCreateIdentity(configDir, { name: "gabriel-laptop" });
   for (const [index, name] of names.entries()) {
-    const added = addDevice(configDir, { publicKey: key(index + 1), name, now: 1 });
+    const added = addDevice(configDir, {
+      publicKey: key(index + 1),
+      pqId: TEST_PQ_ID,
+      name,
+      now: 1,
+    });
     if (!added.ok) throw new Error(added.reason);
   }
 };
@@ -184,6 +190,7 @@ describe("the push column", () => {
       token,
       env: "sandbox",
       key: pushKey(1),
+      psk: pushKey(4),
       registeredAt: 5,
     });
     if (!written.ok) throw new Error(written.reason);
@@ -223,7 +230,7 @@ describe("the push column", () => {
       JSON.stringify({ v: 9 }),
     );
     const lines = renderDevices(
-      [{ id: "a".repeat(16), name: "iPhone", publicKey: key(1), pairedAt: 0 }],
+      [{ id: "a".repeat(16), name: "iPhone", publicKey: key(1), pqId: TEST_PQ_ID, pairedAt: 0 }],
       new Map(),
       0,
       readPushRegistrations(configDir).registrations,
@@ -265,6 +272,7 @@ describe("reset and push registrations", () => {
         token,
         env: "production",
         key: pushKey(2),
+        psk: pushKey(4),
         registeredAt: 7,
       });
       if (!written.ok) throw new Error(written.reason);
@@ -600,7 +608,7 @@ describe("the LIVE column and live registrations", () => {
       JSON.stringify({ v: 99 }),
     );
     const lines = renderDevices(
-      [{ id: "a".repeat(16), name: "iPhone", publicKey: key(1), pairedAt: 0 }],
+      [{ id: "a".repeat(16), name: "iPhone", publicKey: key(1), pqId: TEST_PQ_ID, pairedAt: 0 }],
       new Map(),
       0,
       new Map(),

@@ -15,6 +15,8 @@ import {
   voiceInit,
   voiceStep,
 } from "../src/voice-session.ts";
+import { words } from "./support/notice-plain.ts";
+import { plain } from "./support/notice-plain.ts";
 
 /**
  * The config the dictation tests drive. `enabled: true` is EXPLICIT, not the
@@ -40,7 +42,7 @@ function drive(
     model = step.model;
     for (const command of step.commands) {
       commands.push(command);
-      if (command.kind === "notice") notices.push(command.text);
+      if (command.kind === "notice") notices.push(command.text.text);
     }
   }
   return { model, commands, notices };
@@ -195,7 +197,7 @@ describe("T2: `final` inserts once, at the cursor, with joinDictation spacing", 
       }),
     ]);
     expect(r.commands.filter((c) => c.kind === "insert")).toEqual([]);
-    expect(r.notices.join(" ")).toContain("didn't catch");
+    expect(plain(r.notices.join(" "))).toContain("Didn't catch that · try again");
     expect(r.model.phase).toBe("idle");
   });
 });
@@ -209,7 +211,7 @@ describe("T2 (F4): a helper exit mid-listening is an honest error", () => {
       { kind: "exit", code: 9, signal: null, stderrTail: "boom" },
     ]);
     expect(r.model.phase).toBe("idle");
-    expect(r.notices.join(" ")).toContain("voice helper stopped");
+    expect(plain(r.notices.join(" "))).toContain("voice helper stopped");
     expect(r.notices.join(" ")).toContain("lost");
   });
 
@@ -226,7 +228,9 @@ describe("T2 (F4): a helper exit mid-listening is an honest error", () => {
     }
     const r = drive(events);
     expect(r.model.phase).toBe("off");
-    expect(r.notices.join(" ")).toContain("switched off");
+    expect(plain(r.notices.join(" "))).toContain(
+      "voice helper stopped (code 1); this dictation was lost — see <configDir>/voice/helper.log voice helper stopped (code 1); this dictation was lost — see <configDir>/voice/helper.log Voice is off for this session",
+    );
   });
 
   test("a crash, then a long gap, does not trip the three-strikes rule", () => {
@@ -258,7 +262,7 @@ describe("T2 (F5): maxSeconds finishes AND inserts", () => {
     ]);
     expect(r.commands).toContainEqual({ kind: "send", command: { t: "stop", id: 1 } });
     expect(r.commands).toContainEqual({ kind: "insert", text: "the whole five minutes" });
-    expect(r.notices.join(" ")).toContain("5:00");
+    expect(plain(r.notices.join(" "))).toContain("5:00");
   });
 });
 
@@ -275,7 +279,7 @@ describe("T2 (F14): a key during `starting` queues, and cancel before listening"
     const r = drive([key("toggle"), key("finish")]);
     // Nothing to transcribe yet: it must not produce a stop against an id that
     // has not started, and it must not silently swallow the key either.
-    expect(r.notices.join(" ")).toContain("still starting");
+    expect(plain(r.notices.join(" "))).toContain("Still starting the voice helper");
     expect(r.commands.filter((c) => c.kind === "insert")).toEqual([]);
   });
 });
@@ -289,7 +293,9 @@ describe("T2 (F3): version skew refuses the helper and kills it", () => {
     ]);
     expect(r.model.phase).toBe("idle");
     expect(r.commands).toContainEqual({ kind: "kill" });
-    expect(r.notices.join(" ")).toContain("speaks 9");
+    expect(
+      String(plain(r.commands.flatMap((c) => (c.kind === "notice" ? [c.text] : [])))),
+    ).toContain("speaks 9");
   });
 });
 
@@ -300,7 +306,7 @@ describe("T2: helper errors become notices named for what the user must do", () 
       helper(ready),
       helper({ t: "error", code: "models_missing", message: "" }),
     ]);
-    expect(r.notices.join(" ")).toContain("tentacle voice setup");
+    expect(plain(r.notices.join(" "))).toContain("tentacle voice setup");
     expect(r.model.phase).toBe("idle");
   });
 
@@ -319,7 +325,7 @@ describe("T2: helper errors become notices named for what the user must do", () 
       helper(ready),
       helper({ t: "error", code: "future_thing", message: "who knows" }),
     ]);
-    expect(r.notices.join(" ")).toContain("who knows");
+    expect(plain(r.notices.join(" "))).toContain("who knows");
   });
 });
 
@@ -353,7 +359,7 @@ describe("voice-off-by-default: the shipped default is OFF", () => {
     expect(r.commands.filter((c) => c.kind === "spawn")).toEqual([]);
     expect(r.commands.filter((c) => c.kind === "send")).toEqual([]);
     expect(r.model.phase).toBe("idle");
-    expect(r.notices.join(" ")).toContain('"enabled": true');
+    expect(plain(r.notices.join(" "))).toContain('"enabled": true');
   });
 
   test("the disabled notice says how to turn voice on", () => {
@@ -429,7 +435,7 @@ describe("T2: an unavailable TUI never spawns and never opens the mic", () => {
     const model = voiceInit(cfg(), { available: false, reason: "remote" });
     const step = voiceStep(model, key("toggle"));
     expect(step.commands.filter((c) => c.kind === "spawn")).toEqual([]);
-    expect(step.commands).toContainEqual({
+    expect(words(words(step.commands))).toContainEqual({
       kind: "notice",
       text: "voice works in a local terminal on the Mac (it is off over SSH)",
     });
@@ -545,7 +551,7 @@ describe("Fix 3 (HIGH 3): the helper's vad/turnp/clock drive the cap, auto-stop 
       helper({ t: "vad", id: 1, ms: VOICE_DEFAULTS.maxSeconds * 1000, p: 0.9 }),
     ]);
     expect(capped.commands).toContainEqual({ kind: "send", command: { t: "stop", id: 1 } });
-    expect(capped.notices.join(" ")).toContain("5:00");
+    expect(plain(capped.notices.join(" "))).toContain("5:00");
   });
 
   test("auto-stop OFF: silence never ends the dictation (the default)", () => {
@@ -657,7 +663,7 @@ describe("Fix 3 (HIGH 3): the helper's vad/turnp/clock drive the cap, auto-stop 
     ]);
     expect(r.model.phase).toBe("idle");
     expect(r.commands).toContainEqual({ kind: "kill" });
-    expect(r.notices.join(" ")).toContain("did not answer in time");
+    expect(plain(r.notices.join(" "))).toContain("Dictation lost");
   });
 
   test("an idle child is ended after ten minutes (F13: no mic held)", () => {

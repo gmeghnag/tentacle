@@ -153,10 +153,45 @@ describe("the lease in the client", () => {
   test("an older daemon (MethodNotFound) → a reason, never a throw", async () => {
     const d = fakeDaemon();
     const { client, session } = await attach(d);
-    const refused = { ok: false, reason: DESKTOP_OLD_DAEMON };
+    const refused = { ok: false as const, reason: DESKTOP_OLD_DAEMON };
     expect(await session.desktopLeaseStop("L1")).toEqual(refused);
     expect(await session.desktopLeaseExtend("L1", 0)).toEqual(refused);
     expect(await session.desktopThumbnail({ kind: "lease", id: "L1" })).toEqual(refused);
+    expect(await session.desktopLiveStart("L1", "v=0")).toEqual(refused);
+    expect(await session.desktopLiveStop("L1")).toEqual(refused);
+    client.close();
+  });
+
+  // docs/feat/live-lv1c.md: a lease id and the offer, never a window.
+  test("live start/stop carry the lease id (and the offer); the answer comes back", async () => {
+    const d = fakeDaemon(
+      {},
+      {
+        [Method.DesktopLiveStart]: () => ({ ok: true, answer: "v=0 answer" }),
+        [Method.DesktopLiveStop]: () => ({ ok: true }),
+      },
+    );
+    const { client, session } = await attach(d);
+    expect(await session.desktopLiveStart("L1", "v=0 offer")).toEqual({
+      ok: true,
+      answer: "v=0 answer",
+    });
+    expect(await session.desktopLiveStop("L1")).toEqual({ ok: true });
+    expect(d.sent.filter((s) => s.method.startsWith("session/desktop_live"))).toEqual([
+      {
+        method: Method.DesktopLiveStart,
+        params: { sessionId: "s1", leaseId: "L1", offer: "v=0 offer" },
+      },
+      { method: Method.DesktopLiveStop, params: { sessionId: "s1", leaseId: "L1" } },
+    ]);
+    client.close();
+  });
+
+  test("an untrusted daemon gets no live request", async () => {
+    const d = fakeDaemon();
+    const { client, session } = await attach(d, false);
+    expect(await session.desktopLiveStart("L1", "v=0")).toMatchObject({ ok: false });
+    expect(d.sent.some((s) => s.method.startsWith("session/desktop_live"))).toBe(false);
     client.close();
   });
 });

@@ -26,7 +26,7 @@ before text. AGENTS §7: strip schemas (never `.strict()`), a new critical log
 type is an owner decision + `PROTOCOL_VERSION` bump (`session-log.ts:17-19`).
 
 **Repro** (2026-11-12, bun 1.4.3, `main` @ 27e8b44; run as
-`bun /Users/gmeghnag/tentacle/.tentacle/tmp/attachments/boundaries.ts`):
+`bun <repo>/.tentacle/tmp/attachments/boundaries.ts`):
 
 ```ts
 // boundaries.ts (2026-11-12) — where does an image (wire block) or an
@@ -917,7 +917,7 @@ messages, `messages[0]` = the unchanged image turn and `messages[1]` = its own
 
 ### Repro (A, C)
 
-`bun /Users/gmeghnag/tentacle/.tentacle/tmp/attachments/review/repro.ts`
+`bun <repo>/.tentacle/tmp/attachments/review/repro.ts`
 (it imports the worktree's `protocol`/`providers`/`session-log-file.ts` by
 relative path): a plain `message` entry with a ref goes through
 `KnownLogEntrySchema.safeParse`, then `entryLines`. Then an Anthropic provider

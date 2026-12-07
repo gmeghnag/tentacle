@@ -136,7 +136,7 @@ describe("FM 8: the `serve` restart after a /clear (real LogSessionStore)", () =
       ]);
       const restored = second.host.restore(loaded.record);
       const messages = restored.snapshotPage().messages;
-      expect(messages.at(-1)?.note).toEqual({ kind: "subagent_lost", id: "sa-1" });
+      expect(messages.at(-1)?.note).toMatchObject({ kind: "subagent_lost", id: "sa-1" });
       expect(JSON.stringify(messages)).not.toContain("the OLD chat");
       await second.persister.stop();
     } finally {

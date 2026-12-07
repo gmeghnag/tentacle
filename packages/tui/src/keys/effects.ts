@@ -10,7 +10,7 @@
  * or a *decision* another pure module still applies (`applyPanel`), never the
  * state that decided them.
  */
-import type { PermissionResponse } from "@tentacle/core";
+import type { Notice, PermissionResponse } from "@tentacle/core";
 import type { ArtifactMeta, PreviewRow } from "@tentacle/protocol";
 import type { ApprovalScroll } from "../approval-scroll.ts";
 import type { AppsConfirm } from "../apps-view.ts";
@@ -155,7 +155,7 @@ export type KeyEffect =
   | { readonly kind: "moveCommandSel"; readonly step: -1 | 1 }
   /** Run the highlighted palette command by NAME (the App resolves it). */
   | { readonly kind: "runCommand"; readonly name: string }
-  | { readonly kind: "pushNotice"; readonly text: string }
+  | { readonly kind: "pushNotice"; readonly text: Notice }
   // --- the line-editing tail (S12, `line-layer.ts`): what a chunk every layer
   // above passed does to the input line. Each is one call on the line editor
   // or one App setter; the decision (which one, with what) is already taken.

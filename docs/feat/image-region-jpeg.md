@@ -38,8 +38,8 @@ photo; justify on supply chain). That comparison is § Decoder decision below.
 ```ts
 // feat/image-region-jpeg repro (worktree paths, not the main checkout): today a JPEG
 // `region` is an error, and `low` of a high-only JPEG is served at high with a note.
-import { createImageViewTool } from "/Users/gmeghnag/tentacle/.tentacle/worktrees/image-region-jpeg/packages/tools/src/image-view.ts";
-import type { ToolImageStore } from "/Users/gmeghnag/tentacle/.tentacle/worktrees/image-region-jpeg/packages/core/src/index.ts";
+import { createImageViewTool } from "<repo>/.tentacle/worktrees/image-region-jpeg/packages/tools/src/image-view.ts";
+import type { ToolImageStore } from "<repo>/.tentacle/worktrees/image-region-jpeg/packages/core/src/index.ts";
 
 const bytes = new Uint8Array(await Bun.file("photos/iphone-12mp.jpg").arrayBuffer());
 const id = new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
@@ -457,7 +457,7 @@ decoder are module-level bindings, and tests reach them through
 ### Files
 
 Dependency order (no protocol, daemon, client, cli, TUI or phone file):
-0. **Fixtures:** `bun /Users/gmeghnag/tentacle/.tentacle/tmp/image-region-jpeg/install-fixtures.ts`
+0. **Fixtures:** `bun <repo>/.tentacle/tmp/image-region-jpeg/install-fixtures.ts`
    writes `packages/core/test/fixtures/jpeg/` (13 `.jpg` + `README.md`: provenance,
    CC0 licence line, encoder per file, sha256). It checks every sha256 and refuses
    an existing folder. Dry run verified tonight: `13 fixtures verified`.

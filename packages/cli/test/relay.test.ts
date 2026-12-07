@@ -249,6 +249,9 @@ function rig(
         return () => {};
       },
       now: clock.now,
+      // These rows are the POSIX shape (a 0600 socket, no token); the win32
+      // describe sets `platform: "win32"` itself, through `more`.
+      platform: "linux",
       ...more,
     });
   return { configDir, dir, store, start, stopRef };

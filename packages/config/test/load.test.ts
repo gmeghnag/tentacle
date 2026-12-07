@@ -111,7 +111,7 @@ describe("loadConfig reading", () => {
     expect(cfg.sources.model).toBe("env");
   });
 
-  test("rejects an unknown key (strict schema)", async () => {
+  test("rejects a typo'd key (strict schema) and names the key it misspells", async () => {
     await writeFile(join(dir, "bad.jsonc"), "", "utf8");
     const cd = join(dir, "strict");
     await loadConfig({ env: baseEnv(), configDir: cd, cwd: "/launch" });

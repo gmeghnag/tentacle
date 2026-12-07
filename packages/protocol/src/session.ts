@@ -55,6 +55,23 @@ export const MessageNoteSchema = z.object({
     .max(64)
     .regex(/^[a-z][a-z0-9_]*$/),
   id: z.string().min(1).max(64).optional(),
+  /**
+   * How the job or sub-agent ended (docs/fix/job-end-parity.md). FAIL-SOFT on
+   * its own: a bad `end` must not drop `id`, which the sub-agent ledger needs.
+   */
+  end: z
+    .object({
+      status: z.string().max(32).optional(),
+      exitCode: z.number().int().optional(),
+      stopReason: z.string().max(64).optional(),
+      name: z.string().max(64).optional(),
+      description: z.string().max(512).optional(),
+      command: z.string().max(1000).optional(),
+      why: z.string().max(2000).optional(),
+      lost: z.boolean().optional(),
+    })
+    .optional()
+    .catch(undefined),
 });
 export type MessageNote = z.infer<typeof MessageNoteSchema>;
 

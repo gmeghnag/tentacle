@@ -89,7 +89,7 @@ describe("a failed step stays failed on reload (bug 2)", () => {
         name: "bash",
         result: { content: "ls: missing-dir: No such file", isError: true },
       },
-      { type: "turn_ended", outcome: "ended" },
+      { type: "turn_ended", turnId: "t", outcome: "ended" },
     ]);
     const reload = fold([{ type: "history", messages: history, reason: null }]);
     const statusOf = (rows: readonly Row[]) =>
@@ -158,13 +158,7 @@ describe("a compaction is ONE step, live and after reopen (1A)", () => {
 });
 
 describe("no notice the phone writes is markdown (bug 4)", () => {
-  const notices = [
-    TURN_INTERRUPTED_NOTICE,
-    TURN_LOST_NOTICE,
-    closedNotice("gone"),
-    closedNotice("closed"),
-    closedNotice("deleted"),
-  ];
+  const notices = [TURN_INTERRUPTED_NOTICE, TURN_LOST_NOTICE, closedNotice("deleted") ?? ""];
   for (const notice of notices) {
     test(`plain text: ${notice}`, () => {
       expect(notice).not.toMatch(/^_|_$/);

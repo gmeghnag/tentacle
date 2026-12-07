@@ -676,7 +676,7 @@ describe("the sub-agent load derivation on the laptop's load (docs/feat/subagent
     const first = await load(store, "s");
     if (typeof first === "string") throw new Error(first);
     expect(first.map((m) => m.role)).toEqual(["user", "user"]);
-    expect(first[1]?.note).toEqual({ kind: "subagent_lost", id: "sa-1" });
+    expect(first[1]?.note).toMatchObject({ kind: "subagent_lost", id: "sa-1" });
     expect(first[1]?.content).toContain("sa-1 (map the repo) was lost");
     // The LOAD writes nothing: the same bytes, and the same notes again.
     expect(await readFile(store.file("s"), "utf8")).toBe(before);
@@ -744,7 +744,7 @@ describe("the sub-agent load derivation on the laptop's load (docs/feat/subagent
     if (typeof messages === "string") throw new Error(messages);
     // The cut turn's own repair (an answer to c1 + the ended-turn note), THEN the lost note.
     const last = messages.at(-1);
-    expect(last?.note).toEqual({ kind: "subagent_lost", id: "sa-1" });
+    expect(last?.note).toMatchObject({ kind: "subagent_lost", id: "sa-1" });
     const repair = messages.slice(0, -1);
     expect(repair[1]?.toolCalls?.[0]?.id).toBe("c1");
     expect(repair.map((m) => m.content).join(" ")).toMatch(/interrupted/i);

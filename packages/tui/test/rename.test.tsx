@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
+import { info } from "@tentacle/core";
 import { render } from "ink-testing-library";
 import { App } from "../src/App.tsx";
 import * as commands from "../src/commands.ts";
 import { inertSession } from "./session-stub.ts";
+import { plain } from "./support/notice-plain.ts";
 
 // `/rename` (docs/feat/session-titles.md): a protocol method the daemon
 // answers with the stored title; the TUI only parses and shows the answer.
@@ -17,8 +19,8 @@ describe("parseRename", () => {
     expect(typeof parseRename).toBe("function");
     expect(parseRename?.("/rename Fix the login")).toEqual({ title: "Fix the login" });
     expect(parseRename?.("/rename   spaced   out  ")).toEqual({ title: "spaced   out" });
-    expect(parseRename?.("/rename")).toEqual({ usage: "_Usage: `/rename <title>`_" });
-    expect(parseRename?.("/rename    ")).toEqual({ usage: "_Usage: `/rename <title>`_" });
+    expect(parseRename?.("/rename")).toEqual({ usage: info("Usage: /rename <title>") });
+    expect(parseRename?.("/rename    ")).toEqual({ usage: info("Usage: /rename <title>") });
   });
 
   test("T1 /rename is a built-in (in the palette and /help) and not session-mutating", () => {
@@ -61,7 +63,9 @@ describe("App /rename", () => {
     );
     await delay(30);
     await type(stdin, "/rename x");
-    expect(lastFrame() ?? "").toContain("Renaming isn't available on this runtime.");
+    expect(lastFrame() ?? "").toContain(
+      "tentacle\nm · /w\n/help for commands\n\n❯ /rename x\n\n○ Renaming this session isn't available in this session\n\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/w · ctx –/128k                                                      ⏵⏵ auto-accept off (shift+tab)",
+    );
     unmount();
 
     const failing = render(

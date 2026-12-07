@@ -7,7 +7,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { Agent } from "@tentacle/agent";
-import type { ChatRequest, ExecutionEnvironment, ModelProvider, StreamEvent } from "@tentacle/core";
+import {
+  type ChatRequest,
+  type ExecutionEnvironment,
+  type ModelProvider,
+  type StreamEvent,
+  noticePlainText,
+} from "@tentacle/core";
 import { PermissionBroker } from "@tentacle/core";
 import { SessionHost } from "@tentacle/daemon";
 import {
@@ -819,13 +825,15 @@ describe("pure helpers", () => {
 
   test("residentSkewWarning: a resident of another or unknown build warns, sanitised; the same build and a failed probe are silent", () => {
     // Mutation: skip `untrustedText` → the pod's ESC reaches the terminal.
-    const say = (status: object | null, expected: string | undefined) =>
-      residentSkewWarning(
+    const say = (status: object | null, expected: string | undefined) => {
+      const notice = residentSkewWarning(
         status === null ? null : { stdout: `${JSON.stringify(status)}\n` },
         "w",
         "/usr/local/bin/tentacle",
         expected,
       );
+      return notice && noticePlainText(notice);
+    };
     expect(say({ resident: true, version: "0.3.0" }, "0.3.0")).toBeUndefined();
     expect(say({ resident: false }, "0.3.0")).toBeUndefined();
     expect(say({ resident: null, error: "boom" }, "0.3.0")).toBeUndefined();
@@ -833,15 +841,19 @@ describe("pure helpers", () => {
     expect(residentSkewWarning({ stdout: "not json" }, "w", "/b", "0.3.0")).toBeUndefined();
 
     expect(say({ resident: true, version: "0.2.0" }, "0.3.0")).toContain(
-      "w already runs a tentacle resident 0.2.0, this laptop 0.3.0",
+      "Warning · This w already runs tentacle 0.2.0, this laptop 0.3.0 — this attach joins it (a protocol mismatch is still refused) · if it runs from a binary outside /usr/local/bin/tentacle (another --bin-dir at run?), attach with that --bin-dir",
     );
-    expect(say({ resident: true }, "0.3.0")).toContain("resident of an unknown version");
+    expect(say({ resident: true }, "0.3.0")).toContain(
+      "Warning · This w already runs tentacle of an unknown version, this laptop 0.3.0 — this attach joins it (a protocol mismatch is still refused) · if it runs from a binary outside /usr/local/bin/tentacle (another --bin-dir at run?), attach with that --bin-dir",
+    );
     expect(say({ resident: true, version: 7 }, "0.3.0")).toContain("of an unknown version");
     const hostile = say({ resident: true, version: "0.2\u001b[2J" }, "0.3.0");
     expect(hostile).toContain("0.2 [2J");
     expect(hostile).not.toContain("\u001b");
     // From source there is no fixed answer: a resident up is still said.
-    expect(say({ resident: true, version: "dev" }, undefined)).toContain("resident dev:");
+    expect(say({ resident: true, version: "dev" }, undefined)).toContain(
+      "This w already runs tentacle dev —",
+    );
   });
 
   test("residentCommand / selfCommand: the resident inherits the bridge's model proxy; from source it is `bun <script>`", () => {

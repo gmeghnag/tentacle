@@ -156,7 +156,7 @@ fn object_name(object: Handle) -> Option<String> {
 /// whose controls thread never came up reports neither, and the toolset then
 /// offers no acting tool at all (fail closed).
 pub fn controls_live() -> bool {
-    crate::controls::live()
+    crate::controls::controls_live()
 }
 
 /// The wire's failure code for a state that makes the desktop unusable: the

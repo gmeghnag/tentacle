@@ -209,7 +209,7 @@ export class AppsClient implements AppsApi, LiveAppsApi {
     return (this.opts.now ?? Date.now)();
   }
 
-  /** `Host` and the four signature headers of one request, signed now. */
+  /** `Host` and the five signature headers of one request, signed now (composite). */
   private async signedHeaders(
     method: string,
     path: string,
@@ -232,6 +232,7 @@ export class AppsClient implements AppsApi, LiveAppsApi {
     return {
       host: this.domain,
       [APPS_HEADERS.key]: this.opts.key.publicKey,
+      [APPS_HEADERS.keyPq]: this.opts.key.pqPublicKey,
       [APPS_HEADERS.date]: date,
       [APPS_HEADERS.nonce]: nonce,
       [APPS_HEADERS.signature]: encodeBase64Url(signature),

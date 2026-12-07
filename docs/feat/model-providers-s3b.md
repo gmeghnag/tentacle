@@ -315,6 +315,26 @@ Touched files: 840 pass, 0 fail (main, daemon-same-server, no-model-notice, serv
 1. **FIXED** (MEDIUM, Review round 3): the daemon lost the key when the server's answer mapped to an alias. `load.ts` now derives `namedProvider` from the file BEFORE the answer (`mainProviderName(firstPick.file)`, next to `providerChosen`) instead of from the post-answer `lowered.mainProvider`: an answer that names one of the provider's aliases left only an alias there, so the "`--model` did not choose" fact was lost and `daemonModel` fell through to `modelLabel` → `--model small` (which clears `MODEL_VARIABLES`, the key included). Now the daemon gets no flag for a file/`TENTACLE_MODEL=<provider>` choice and re-reads the same file and environment (asking the same server, as `main.ts`'s daemon load passes `listModels`); `--model <provider>` still passes the name (`namedByFlag`). `--model s1` was NOT used (it would go to the main provider over `TENTACLE_MODEL=home`). `providerChoseNotice` also recovers the `○ home has N models · using s1` line in that case.
    Test: `cli/test/daemon-same-server.test.ts` "an answer that names an alias leaves the daemon the key (round 4)" — `"model": "home"` and `TENTACLE_MODEL=home`, resolver answering `s1` (alias `small`), `TENTACLE_MODEL_API_KEY` set. RED before: `Expected "… s1 key=sekret win=128000" / Received "… s1 key=- win=128000"`. GREEN after. Same test file (4 pass), `packages/config/test` + the three `namedProvider` files: 656 pass, 0 fail. `bun run typecheck` and `bun run lint` clean. Whole-repo `bun run check`: the orchestrator's.
 
+### Sync with main 2026-12-07
+
+*— claude-sonnet-5-5, 2026-12-07*
+
+`git merge main` (`e355a47c`). Text conflicts:
+
+1. `cli/src/config-notices.ts`: both kept (S3 no-model and provider-chose lines; main's ignored-keys lines).
+2. `cli/src/main.ts`: both imports (`unknownModelLine`, `createOneshotSession`).
+3. `cli/test/session-hop-targets.test.ts`: both rig options (`asking`, `platform`).
+4. `config/src/load.ts`: `readAndValidateConfigFile` keeps S3's unreadable-file rule (and `lenient` for a pod daemon) and main's tolerant parse, returning `{ config, ignored }`.
+
+Found by the gate:
+
+5. main forbids a baked `Warning ·` (`notice-typed.test.ts`): `noModelNotice` now returns a typed `warning(headline, detail)`; `asNotice` / `asLogLine` serve the TUI and the daemon log. The daemon log line is now `Warning · … — …`, on one line. Tests in `no-model-notice.test.ts` and `config-migrate.test.ts` follow the new type.
+6. `wiring.test.ts` (A5) read the hook's file before it was filled: it now waits for the whole JSON.
+
+`bun run check`: 25349 pass, 24 skip, 0 fail (after `bun install --frozen-lockfile`). No protocol change.
+
+**Open:** Review round 3 is REQUEST-CHANGES, and Fix round 4 has no review after it.
+
 ## Review
 
 *— claude-sonnet-5-5, 2026-12-02 (interim; updated at the end of the task)*

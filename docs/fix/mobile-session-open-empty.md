@@ -74,7 +74,7 @@ entry, the return attaches fresh. A plain list → session → back → same ses
 **Repro** (2026-11-26, in-process: real `SessionHost` + `Connection` + real
 `RemoteClient` + the app's own `createSessionController` and
 `createSessionScreen`; run from the worktree with
-`bun /Users/gmeghnag/tentacle/.tentacle/tmp/mobile-session-open-empty/repro.ts`):
+`bun <repo>/.tentacle/tmp/mobile-session-open-empty/repro.ts`):
 
 ```ts
 // Repro: fix/mobile-session-open-empty. Real in-process daemon + real RemoteClient
@@ -82,7 +82,7 @@ entry, the return attaches fresh. A plain list → session → back → same ses
 // createSessionScreen (the pure screen controller SessionScreen.tsx renders).
 // Each scenario is one app-level ordering of opens/leaves on ONE session with
 // history; "mascot" is showsScene() — exactly what SessionScreen.tsx:2300 draws.
-const W = "/Users/gmeghnag/tentacle/.tentacle/worktrees/mobile-session-open-empty";
+const W = "<repo>/.tentacle/worktrees/mobile-session-open-empty";
 const { Agent } = await import(`${W}/packages/agent/src/index.ts`);
 const { RemoteClient } = await import(`${W}/packages/client/src/index.ts`);
 const { PermissionBroker } = await import(`${W}/packages/core/src/index.ts`);

@@ -124,7 +124,7 @@ export type ParsedManifest =
   | { readonly ok: false; readonly reason: string };
 
 /**
- * `Bun.YAML` exists on the required runtime (Bun >= 1.4.3, `engines.bun`) but
+ * `Bun.YAML` exists on the required runtime (Bun >= 1.4.5, `engines.bun`) but
  * not in the pinned `@types/bun` 1.1.14, hence the narrow typed view.
  */
 const yaml = (Bun as unknown as { YAML: { parse(text: string): unknown } }).YAML;

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BROWSER_EXTENSION_ID, BROWSER_LINK_VERSION, NativeDecoder } from "@tentacle/browser";
 import { encodeNative } from "@tentacle/browser";
+import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import { until } from "../../client/test/support/fakes.ts";
 import {
   CHROME_CLOSED_MESSAGE,
@@ -36,6 +37,12 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+/**
+ * The POSIX shape on any host: a `hub.sock` file and its mode. win32's pipe +
+ * token has its own describe at the end of this file.
+ */
+const POSIX_PLATFORM = "linux";
+
 /** A hub with a fake extension: frames it sends to Chrome are collected. */
 function fakeChrome(configDir = dir, opTimeoutMs?: number) {
   const sent: Record<string, unknown>[] = [];
@@ -45,6 +52,7 @@ function fakeChrome(configDir = dir, opTimeoutMs?: number) {
   });
   const hub = createHub({
     configDir,
+    platform: POSIX_PLATFORM,
     toChrome: (b) => decoder.push(b),
     ...(opTimeoutMs === undefined ? {} : { opTimeoutMs }),
   });
@@ -54,7 +62,12 @@ function fakeChrome(configDir = dir, opTimeoutMs?: number) {
 }
 
 function link(daemonId: string, configDir = dir) {
-  const l = createBrowserLink({ configDir, daemonId, connectTimeoutMs: 1000 });
+  const l = createBrowserLink({
+    configDir,
+    daemonId,
+    connectTimeoutMs: 1000,
+    platform: POSIX_PLATFORM,
+  });
   links.push(l);
   return l;
 }
@@ -75,20 +88,25 @@ describe("browser hub: origin, stale socket, second profile", () => {
     expect(originAllowed(undefined, ids)).toBe(false);
   });
 
-  test("a stale socket file is replaced; a LIVE hub makes the second host exit", async () => {
-    mkdirSync(browserDir(dir), { recursive: true });
-    writeFileSync(hubSocketPath(dir), "stale");
-    const first = fakeChrome();
-    expect(await first.hub.start()).toBe(true);
-    const second = fakeChrome();
-    expect(await second.hub.start()).toBe(false);
-    // The live hub is untouched by the refused second host.
-    const claim = link("d1").call({ op: "claim", sessionUid: "s1", title: "t" });
-    await until(() => first.sent.length === 1);
-    first.reply({ id: first.sent[0]?.id, ok: true, result: {} });
-    await claim;
-    expect(second.sent).toEqual([]);
-  });
+  // win32 cannot `stat` a bound socket file (EACCES), so "is that stale file
+  // live?" is a POSIX property; win32's pipe has its own second-start row.
+  posixOnly("os")(
+    "a stale socket file is replaced; a LIVE hub makes the second host exit",
+    async () => {
+      mkdirSync(browserDir(dir), { recursive: true });
+      writeFileSync(hubSocketPath(dir), "stale");
+      const first = fakeChrome();
+      expect(await first.hub.start()).toBe(true);
+      const second = fakeChrome();
+      expect(await second.hub.start()).toBe(false);
+      // The live hub is untouched by the refused second host.
+      const claim = link("d1").call({ op: "claim", sessionUid: "s1", title: "t" });
+      await until(() => first.sent.length === 1);
+      first.reply({ id: first.sent[0]?.id, ok: true, result: {} });
+      await claim;
+      expect(second.sent).toEqual([]);
+    },
+  );
 });
 
 describe("browser hub: ops and ownership (D1)", () => {
@@ -286,7 +304,12 @@ describe("browser hub: failure modes", () => {
     mkdirSync(browserDir(dir), { recursive: true });
     const silent = createServer(() => {});
     await new Promise<void>((r) => silent.listen(hubSocketPath(dir), () => r()));
-    const l = createBrowserLink({ configDir: dir, daemonId: "d1", connectTimeoutMs: 100 });
+    const l = createBrowserLink({
+      configDir: dir,
+      daemonId: "d1",
+      connectTimeoutMs: 100,
+      platform: POSIX_PLATFORM,
+    });
     links.push(l);
     await expect(l.call({ op: "tabs", sessionUid: "s1" })).rejects.toThrow(NO_EXTENSION_MESSAGE);
     silent.close();

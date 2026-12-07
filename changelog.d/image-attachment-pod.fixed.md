@@ -1,1 +1,0 @@
-- **An attached photo is also a file in a `--model-proxy` pod.** The laptop copies the image into the pod's workspace, so a `run`/`attach` pod can open it with its own tools, exactly as a self-hosted session does; the model's own bytes still come from the laptop, and the pod can never ask for an image or any other file.
