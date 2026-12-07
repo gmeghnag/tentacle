@@ -175,4 +175,14 @@ Changelog: `changelog.d/windows-browser-native.added.md`. Protocol and TODO.md u
 
 ## Review
 
-*— (reviewer)*
+**Verdict: REQUEST-CHANGES** — the load-bearing assumption (Chrome launches a `.cmd` from the registry key) is still unproven natively.
+
+1. (HIGH) The native proof (steps 1–4) was not run by the executor, and the reviewer could not run it: `git bundle create` was refused for approval in this session too. The Implementation says the change stands or falls on this assumption. It needs an executor/orchestrator session that can bundle and run on the Windows test PC.
+2. (MEDIUM) `browser-install.ts` `systemRegistry`: `reg.exe` output is read as utf8, but piped `reg query` output uses the OEM codepage. A home or config path with non-ASCII characters (e.g. `Müller`) is mangled, `registryCurrent` compares unequal, and status stays `stale` after every `setup`. Not tested; untested on a real PC.
+3. Privacy: no IP, user name or key path in the diff. The only match is the clone directory name `tentacle-w12`, which is not private.
+
+Gate: 50 pass / 0 fail on the 4 browser-install files; `bun run lint` clean; `bun run typecheck` clean. Full `bun run test` not run.
+Mutation: `registryCurrent` missing key → true makes 2 tests fail; reverted, tree clean, 10 pass.
+Attacks tried: path containing `%` or `"` (refused before any write, holds); partial reg failure (converges); remove with absent key (nothing listed, holds); localized `(Default)` label (parser takes the `REG_SZ` tail, holds); non-ASCII path (finding 2).
+
+*— claude-opus-5-5, 2026-12-07*
