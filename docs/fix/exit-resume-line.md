@@ -163,3 +163,25 @@ hosted line reverted: 8 pass, 1 fail   (text guard)
   opt-in and was not run. Full `bun run check` is left to the gate script.
 
 ## Review
+
+**APPROVE (PASS).** No HIGH or MEDIUM findings in `main...HEAD`.
+
+- **Gate:** typecheck and lint clean; `bun run test` 25263 pass, 24 skip, 0 fail
+  (the diff adds no skip); the 7 touched or adjacent files 103 pass.
+- **Mutations** (reverted, tree clean): quit line never dimmed and archived loop
+  dropped, 3 fails; one-shot always dimmed, 2 fails.
+- **Premises, TRUE:** stderr colour facts in `main`; `dimIf`; both `connect`
+  paths forward `colour`; no reader of `quitEndedSession` remains. The old-text
+  repro was not re-run on `main`.
+- **Attacks:** other parsers of the old text (none in tracked non-doc files);
+  double line after `/quit` (blocked by `quitLine === null`); close still awaited
+  before `dispose`; ANSI on piped stderr (`NOT_A_TERMINAL`, `NO_COLOR`); raw
+  writes while Ink is mounted (no line moved).
+- **Low:** `colour` forwarding has no test (admitted in Execution). Execution is
+  signed Sonnet but its commit says `exec (deepseek)`.
+- **Outside the diff:** `TODO.md:34` on `main` quotes a real attach name; the
+  owner may want it replaced by `<name>`.
+- **Signature:** the brief asked for `claude-opus-5-5`; this session is
+  `claude-sonnet-5-5`, the same model that wrote the plan.
+
+*— claude-sonnet-5-5, 2026-12-07*
