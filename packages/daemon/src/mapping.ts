@@ -22,6 +22,7 @@ import {
   MAX_SKILL_LIST,
   MAX_SKILL_PROBLEMS,
   MAX_TOOL_LIST,
+  MAX_UNAVAILABLE_GROUPS,
   type PromptContentBlock,
   type SessionCapabilitiesWire,
   type SessionSkillsResult,
@@ -31,6 +32,7 @@ import {
   SkillNameSchema,
   type SkillSummary,
   type StopReason,
+  type ToolGroupUnavailable,
   UPDATE_CLASS,
   type UpdateClass,
   clientSupportsUpdate,
@@ -134,10 +136,47 @@ export function toSessionSkills(
 
 /**
  * `session/tools` (docs/feat/tool-toggles.md D6): the registered built-ins as
- * the wire carries them, at most `MAX_TOOL_LIST` (the schema's bound).
+ * the wire carries them, at most `MAX_TOOL_LIST` (the schema's bound), plus the
+ * groups this host has no tools for and why (docs/fix/browser-tools-need-extension.md):
+ * capped to `MAX_UNAVAILABLE_GROUPS` on the same bound, because a daemon may be
+ * a pod and its text is display only.
  */
-export function toSessionTools(entries: readonly BuiltinToolEntry[]): SessionToolsResult {
-  return { tools: entries.slice(0, MAX_TOOL_LIST).map((e) => ({ ...e })) };
+export function toSessionTools(
+  entries: readonly BuiltinToolEntry[],
+  unavailable: readonly ToolGroupUnavailable[] = [],
+): SessionToolsResult {
+  return {
+    tools: entries.slice(0, MAX_TOOL_LIST).map((e) => ({ ...e })),
+    ...(unavailable.length > 0
+      ? { unavailable: unavailable.slice(0, MAX_UNAVAILABLE_GROUPS).map((u) => ({ ...u })) }
+      : {}),
+  };
+}
+
+/** The words for a browser set up AFTER the session was built (daemon-derived). */
+export const BROWSER_SET_UP_LATER = "set up after this session started — start a new session";
+
+/**
+ * The unavailable groups of ONE built agent (docs/fix/browser-tools-need-extension.md):
+ * the host's own list minus the groups this agent DID register, plus the
+ * daemon-derived browser line when the host has the user's Chrome but this
+ * session's build registered no browser tools (setup run after it started).
+ * Empty → nothing to say.
+ */
+export function unavailableGroupsFor(
+  entries: readonly BuiltinToolEntry[],
+  host: readonly ToolGroupUnavailable[],
+  hostHasBrowser: boolean,
+): ToolGroupUnavailable[] {
+  const registered = new Set<string>();
+  for (const entry of entries) {
+    if (entry.group !== undefined) registered.add(entry.group);
+  }
+  const out = host.filter((u) => !registered.has(u.group));
+  if (hostHasBrowser && !registered.has("browser") && !out.some((u) => u.group === "browser")) {
+    out.push({ group: "browser", reason: BROWSER_SET_UP_LATER });
+  }
+  return out;
 }
 
 /**
@@ -349,6 +388,9 @@ export function eventToUpdate(event: AgentEvent): SessionUpdate | null {
     // older client skips it as `unsupported`, docs/fix/deepseek-dsml-leak.md).
     case "dsml_leak":
       return { type: "dsml_leak", text: event.text };
+    case "privacy_notice":
+      // Display only (docs/feat/mobile-sensors-tools.md D5): nothing waits on it.
+      return { type: "privacy_notice", text: event.text };
     // A reply was cut (and the loop re-asks once within `length`) / a turn ended
     // with nothing at all: notices only (docs/fix/truncated-reply-silent.md).
     // `retrying` rides along: only the loop knows whether a re-ask is left.

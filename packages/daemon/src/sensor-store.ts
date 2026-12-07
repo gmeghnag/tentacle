@@ -14,8 +14,13 @@
  */
 import {
   type ClockState,
+  type SensorChannelView,
+  type SensorReader,
+  type SensorSourceView,
+  type SensorStoredBatch,
   emptyClock,
   observe,
+  offsetMs,
   sampleTimes,
   skewMs,
   validateBatch,
@@ -67,37 +72,15 @@ export const DEFAULT_SENSOR_LIMITS: SensorStoreLimits = {
   maxValuesPerDevice: 1_500_000,
 };
 
-/** One stored batch, as received. */
-export interface StoredBatch {
-  readonly batch: SensorBatch;
-  /** The phone-time ms of this batch's last sample. */
-  readonly endAt: number;
-  readonly gapBefore: boolean;
+/** One stored batch, as received. `arrival` is the store's own (the device budget). */
+export interface StoredBatch extends SensorStoredBatch {
   /** Device-wide arrival counter: the device budget evicts the smallest first. */
   readonly arrival: number;
 }
 
-export interface ChannelView {
-  readonly channel: string;
-  readonly highWater: number;
-  readonly batches: number;
-  readonly values: number;
-  /** Phone-time ms of the newest stored sample, if any. */
-  readonly lastSampleAt: number | undefined;
-  readonly droppedValues: number;
-  readonly rejectedCount: number;
-  /** Values evicted by a size cap (not by age): "older data dropped: memory cap". */
-  readonly evictedByCap: number;
-}
-
-export interface SourceView {
-  readonly deviceId: string;
-  readonly sensor: string;
-  readonly info: SensorInfo | undefined;
-  /** |daemon − phone| clock offset, `undefined` when nothing was observed. */
-  readonly skewMs: number | undefined;
-  readonly channels: readonly ChannelView[];
-}
+/** The view types live in core (D3), so the tools read the window without the daemon. */
+export type ChannelView = SensorChannelView;
+export type SourceView = SensorSourceView;
 
 interface Key {
   hw: number;
@@ -120,7 +103,7 @@ interface Device {
 
 const keyId = (sensor: string, channel: string): string => `${sensor}\u0000${channel}`;
 
-export class SensorStore {
+export class SensorStore implements SensorReader {
   private readonly limits: SensorStoreLimits;
   private readonly devices = new Map<string, Device>();
 
@@ -271,10 +254,22 @@ export class SensorStore {
             evictedByCap: key.evictedByCap,
           });
         }
-        out.push({ deviceId, sensor, info, skewMs: skewMs(device.clock), channels });
+        out.push({
+          deviceId,
+          sensor,
+          info,
+          skewMs: skewMs(device.clock),
+          offsetMs: device.clock.offsets.length === 0 ? undefined : offsetMs(device.clock),
+          channels,
+        });
       }
     }
     return out;
+  }
+
+  /** Whether any device holds a sensor entry (the sensor tools are offered only then). */
+  hasSources(): boolean {
+    return [...this.devices.values()].some((device) => device.sensors.size > 0);
   }
 
   /** Stored batches of one key, oldest first (a copy of the list). */

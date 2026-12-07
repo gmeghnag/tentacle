@@ -596,6 +596,9 @@ export type AgentEvent =
   // reason: it crosses the wire as its own update KIND, so an older client
   // skips it as `unsupported` instead of failing its schema (Review MEDIUM-1).
   | { readonly type: "dsml_leak"; readonly text: string }
+  // A system privacy notice (docs/feat/mobile-sensors-tools.md D5): shown ONCE
+  // per agent per text, before sensor tools first reach a warned provider.
+  | { readonly type: "privacy_notice"; readonly text: string }
   // The model's reply was CUT at its output limit (`finish_reason: "length"`,
   // `max_tokens`) — or its stream was cut outright (`cut`: no stop reason at
   // all, which the loop turns into a failed turn). Its own display KIND, for
@@ -1013,6 +1016,12 @@ export class Agent {
   /** Spill names already used on the env fallback path: see `spillId`. Memory only. */
   private readonly spillNames = new Set<string>();
   /**
+   * Privacy notices already shown by THIS agent (docs/feat/mobile-sensors-tools.md
+   * D5), keyed by TEXT: a `/model` switch to another warned provider has its own
+   * wording and raises one more. Memory only: a reload starts fresh, once.
+   */
+  private readonly shownPrivacyNotices = new Set<string>();
+  /**
    * The context-reset guard (one agent per session): accepted resets since
    * the last user message, and whether the model made another tool call since
    * the last one. Memory only: a reload starts permissive.
@@ -1200,7 +1209,18 @@ export class Agent {
 
   /** The tool list a request built under `caps` advertises (the registry is never mutated). */
   private projectedTools(caps: SessionCapabilities): readonly ToolDefinition[] {
-    return projectTools(this.config.tools.definitions(), this.serverOf, caps);
+    // A tool the host does not OFFER right now (no sensor source seen yet, D2)
+    // is absent from this round's request only; the registry and `/tools` keep it.
+    return projectTools(
+      this.config.tools.definitions().filter((def) => this.isOffered(def.name)),
+      this.serverOf,
+      caps,
+    );
+  }
+
+  /** Whether a registered tool is offered right now (absent `offered` = always). */
+  private isOffered(name: string): boolean {
+    return this.config.tools.get(name)?.offered?.() !== false;
   }
 
   /**
@@ -1227,7 +1247,10 @@ export class Agent {
     const hint =
       this.config.environment === undefined
         ? ""
-        : renderToolGroupsHint((name) => this.config.tools.get(name) !== undefined, caps);
+        : renderToolGroupsHint(
+            (name) => this.config.tools.get(name) !== undefined && this.isOffered(name),
+            caps,
+          );
     const content = withEnvironment(
       projectSystem(first.content, this.catalogSkills, caps),
       [base, hint].filter((part) => part !== "").join("\n"),
@@ -1344,6 +1367,11 @@ export class Agent {
 
   /** Why a call is refused under the round's `caps`: a hidden server's tool, a disabled built-in or skill; else undefined. */
   private hiddenCallRefusal(call: ToolCall, caps: SessionCapabilities): ToolResult | undefined {
+    if (!this.isOffered(call.name)) {
+      // A source vanished (revoked phone) or a tool was never offered here (F3/F7):
+      // refused before the gate, never run.
+      return { content: `${call.name} is not available now`, isError: true };
+    }
     if (isHidden(call.name, this.serverOf, caps) || isToolDisabled(call.name, caps)) {
       return { content: `${call.name} is turned off for this session`, isError: true };
     }
@@ -1802,6 +1830,16 @@ export class Agent {
       // round (F1/F2) and rapid toggles coalesce.
       const caps = this.capabilities();
       const tools = this.projectedTools(caps);
+      // A warned provider is told ONCE that sensors carry health data, before
+      // the tools first travel (D5/F8). The text is read per round, so a model
+      // switch to another warned host raises its own notice (F10).
+      for (const def of tools) {
+        const text = this.config.tools.get(def.name)?.offerNotice?.();
+        if (text !== undefined && !this.shownPrivacyNotices.has(text)) {
+          this.shownPrivacyNotices.add(text);
+          yield { type: "privacy_notice", text };
+        }
+      }
       // A prune batch first (it changes what is sent), so the context line
       // below reports the request the model actually gets.
       this.maybePrune(messages, tools, caps, turnFrom, server);

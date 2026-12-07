@@ -3,7 +3,9 @@
  * Deterministic: `recvAt` is injected and limits are small.
  */
 import { describe, expect, test } from "bun:test";
+import type { SensorReader } from "@tentacle/core";
 import { SENSOR_PUSH_MAX_BYTES, type SensorBatch, type SensorPushParams } from "@tentacle/protocol";
+import { createSensorTools } from "@tentacle/tools";
 import { SensorStore } from "../src/sensor-store.ts";
 
 const S = "polar:H10";
@@ -235,5 +237,59 @@ describe("limits (T6)", () => {
     store.forgetDevice("d1");
     expect(store.state("d1")).toEqual({ acks: [] });
     expect(store.sources()).toEqual([]);
+  });
+});
+
+describe("the read side the sensor tools take (S3 D3)", () => {
+  test("hasSources follows a source entry, and a revoke empties it (F7)", () => {
+    const store = new SensorStore();
+    expect(store.hasSources()).toBe(false);
+    const info = { sensor: S, driver: "polar", name: "H10", channels: ["hr"] };
+    store.push("d1", { sentAt: 1_000, sources: [info], batches: [] }, 2_000);
+    expect(store.hasSources()).toBe(true);
+    store.forgetDevice("d1");
+    expect(store.hasSources()).toBe(false);
+  });
+
+  test("offsetMs is undefined before any push, then daemon − phone (F14)", () => {
+    const store = new SensorStore();
+    expect(store.sources()[0]).toBeUndefined();
+    store.push("d1", push([batch()], 1_000), 5_000);
+    expect(store.sources()[0]?.offsetMs).toBe(4_000);
+    expect(store.sources()[0]?.skewMs).toBe(4_000);
+  });
+
+  test("the store satisfies SensorReader: sources and batches are the same facts", () => {
+    const store = new SensorStore();
+    const reader: SensorReader = store;
+    store.push("d1", push([batch()]), 2_000);
+    expect(reader.hasSources()).toBe(true);
+    expect(reader.sources()[0]?.channels[0]?.channel).toBe("hr");
+    expect(reader.batches("d1", S, "hr")).toHaveLength(1);
+  });
+
+  // T2 on the REAL store: the tools window on PHONE time (`now − offset`, umbrella §4).
+  test("sensor_read over a pushed store evaluates the window in phone time (F14)", async () => {
+    const store = new SensorStore();
+    const info = { sensor: S, driver: "polar", name: "H10", channels: ["hr"] };
+    const hr = batch({ t0: 50_000, v: [60, 61, 62, 63, 64, 65, 66, 67, 68, 69] });
+    // The phone's clock is 60 s behind the daemon's.
+    store.push("device-1", { sentAt: 100_000, sources: [info], batches: [hr] }, 160_000);
+    const tools = createSensorTools(store, () => 160_000);
+    const read = tools.find((t) => t.name === "sensor_read");
+    if (read === undefined) throw new Error("no sensor_read");
+    expect(read.offered?.()).toBe(true);
+    const result = await read.execute({ channel: "hr", minutes: 1 }, {} as never);
+    expect(result.isError).toBeUndefined();
+    expect(result.content).toContain("H10 (phone vice-1) · hr · last 1 min");
+    expect(result.content).toContain("coverage 10 of 60 s");
+    expect(result.content).toContain("avg 65 bpm · min 60 · max 69");
+    const status = tools.find((t) => t.name === "sensor_status");
+    if (status === undefined) throw new Error("no sensor_status");
+    const text = (await status.execute({}, {} as never)).content;
+    expect(text).toContain("phone clock off by 60 s");
+    expect(text).toContain("hr · 41 s ago · 9 s held");
+    store.forgetDevice("device-1");
+    expect(read.offered?.()).toBe(false);
   });
 });

@@ -94,10 +94,10 @@ describe("/profile <word> (S4-OD1)", () => {
 describe("notices", () => {
   test("switched, restart, busy, pod, migrate", () => {
     const next = { active: "local", model: "qwen3:8b", contextWindow: 1, restart: ["hooks"] };
-    expect(profileSwitchedNotice("local", next).text).toBe("profile local · model qwen3:8b");
+    expect(profileSwitchedNotice("local", next).text).toBe("Profile local · model qwen3:8b");
     expect(profileRestartNotice("local", [])).toBeUndefined();
     expect(profileRestartNotice("local", ["mcpServers", "hooks"])?.text).toBe(
-      "restart to apply: mcpServers, hooks",
+      "Restart to apply: mcpServers, hooks",
     );
     expect(JSON.stringify(profileBusy(true, false))).toContain("a turn is running");
     expect(JSON.stringify(profileBusy(false, true))).toContain("a compaction is running");

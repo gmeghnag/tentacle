@@ -120,6 +120,31 @@ describe("tools-panel.ts view-model", () => {
     expect(allOff[2]?.off).toBe(true);
   });
 
+  // docs/fix/browser-tools-need-extension.md T8: an absent group says WHY.
+  // Mutation: drop the appended rows (or their `off`) → nothing is explained.
+  test("unavailable: one dim row per group after the groups, in fixed words; none when empty", () => {
+    const why = [
+      { group: "browser", reason: "extension not installed — run tentacle browser setup" },
+    ];
+    const groups = toolsGroups(TOOLS, on(caps(["chart"])), why);
+    expect(groups.map((g) => g.head).at(-1)).toBe(
+      "browser: extension not installed — run tentacle browser setup",
+    );
+    expect(groups.at(-1)?.off).toBe(true);
+    expect(groups.at(-1)?.children).toEqual([]);
+    // The groups themselves are unchanged, and no row when nothing is missing.
+    expect(groups.slice(0, 4).map((g) => g.head)).toEqual(
+      toolsGroups(TOOLS, on(caps(["chart"]))).map((g) => g.head),
+    );
+    expect(toolsGroups(TOOLS, on(caps([])), [])).toHaveLength(4);
+    // A host with only missing groups still shows them (not the empty note),
+    // and Space on that row asks nothing.
+    const empty = toolsPanel([], why as never);
+    const view = panelView(empty, 80, 10);
+    expect(view.rows.map((r) => r.text).join("\n")).toContain("browser: extension not installed");
+    expect(panelSwitchOp(empty, 80, on(caps([])))).toBeNull();
+  });
+
   test("the title: the cost still offered, the off count, what a switch does", () => {
     expect(toolsTitle(TOOLS, on(caps(["chart"])))).toBe(
       "Tools · ~1037 tokens · 1 off · this session · applies to the next model call",

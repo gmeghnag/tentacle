@@ -5051,6 +5051,21 @@
       "type": "object",
       "x-event-class": "display"
     },
+    "PrivacyNotice": {
+      "additionalProperties": true,
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "type": {
+          "const": "privacy_notice",
+          "type": "string"
+        }
+      },
+      "required": ["text", "type"],
+      "type": "object",
+      "x-event-class": "display"
+    },
     "ProfilesParams": {
       "additionalProperties": true,
       "properties": {
@@ -7393,6 +7408,13 @@
           },
           "maxItems": 128,
           "type": "array"
+        },
+        "unavailable": {
+          "items": {
+            "$ref": "#/$defs/ToolGroupUnavailable"
+          },
+          "maxItems": 8,
+          "type": "array"
         }
       },
       "required": ["tools"],
@@ -7462,6 +7484,7 @@
           "permission_resolved": "#/$defs/PermissionResolvedUpdate",
           "plan": "#/$defs/Plan",
           "previews": "#/$defs/PreviewsUpdate",
+          "privacy_notice": "#/$defs/PrivacyNotice",
           "question_request": "#/$defs/QuestionRequestUpdate",
           "queued": "#/$defs/QueuedUpdate",
           "schedules": "#/$defs/SchedulesUpdate",
@@ -7519,6 +7542,9 @@
         },
         {
           "$ref": "#/$defs/EmptyTurn"
+        },
+        {
+          "$ref": "#/$defs/PrivacyNotice"
         },
         {
           "$ref": "#/$defs/HistoryRepaired"
@@ -8248,6 +8274,25 @@
       "required": ["status", "toolCallId", "type"],
       "type": "object",
       "x-event-class": "display"
+    },
+    "ToolGroupUnavailable": {
+      "additionalProperties": true,
+      "properties": {
+        "group": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$",
+          "type": "string"
+        },
+        "reason": {
+          "maxLength": 160,
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$",
+          "type": "string"
+        }
+      },
+      "required": ["group", "reason"],
+      "type": "object"
     },
     "ToolListEntry": {
       "additionalProperties": true,

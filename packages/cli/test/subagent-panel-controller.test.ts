@@ -396,6 +396,9 @@ test("GUARD: every `SessionController` member a `RemoteSession` has is on the ru
       "rename",
       "models",
       "setModel",
+      // `/profile` (docs/feat/model-providers-s4.md).
+      "profiles",
+      "setProfile",
       "onReturned",
       "watch",
       "open",

@@ -142,6 +142,18 @@ describe("AnswerSplit", () => {
     expect(`${nudge.out}${nudge.err}`).not.toContain("Continue with the task.");
   });
 
+  test("a privacy_notice is shown on stderr with its kind (docs/feat/mobile-sensors-tools.md D5)", () => {
+    expect(render({ type: "privacy_notice", text: "Sensor data goes to the model." })).toBe(
+      "\n[privacy] Sensor data goes to the model.\n",
+    );
+    const shown = run([
+      { type: "privacy_notice", text: "Sensor data goes to the model." },
+      { type: "turn_end", reason: "end_turn" },
+    ]);
+    expect(shown.out).toBe("");
+    expect(shown.err).toContain("[privacy] Sensor data goes to the model.");
+  });
+
   test("history_repaired is noticed once per AnswerSplit (one-shot CLI: one line per run)", () => {
     // Mutation: drop the `repairNoticed` guard in `push` → one line per round.
     const notice = {

@@ -4,7 +4,7 @@ description: Use when the user asks how to use tentacle - its commands (run, att
 ---
 # tentacle
 
-tentacle is the agent harness you are running in. Answer from this file and from
+tentacle is the agent harness you are running in. Answer from this file and
 the commands below; do not guess flags.
 
 ## Rules
@@ -57,6 +57,7 @@ that starts with one as `tentacle -- <prompt>`.
 - `/close`: no longer exists — /quit ends the session and leaves
 - `/exit`: no longer exists — /quit ends the session and leaves
 - `/model`: pick or switch the model (/model, /model <name|id>, /model default)
+- `/profile`: pick or switch this session's profile (/profile, /profile <name>)
 - `/move`: move this session to a container, or back to local
 - `/remote-control`: let your phones follow and drive this session (off)
 - `/detach`: leave this session behind, without ending it (cancel)
@@ -168,7 +169,7 @@ tentacle logs -f <name>                         # follow it
 tentacle attach <name>                          # take it over, even mid-turn
 ```
 
-A tool that needs permission waits for the user unless `--auto-accept` is set.
+A tool needing permission waits unless `--auto-accept` is set.
 
 ### Drive an agent on another machine
 
@@ -178,8 +179,7 @@ tentacle attach ws://<host>:4000               # from the other machine
 ```
 
 A non-loopback `--host` needs a token (`--token-command <cmd>`). A typed `/quit`
-ends the session; closing the window only detaches it, so the session keeps
-running on the host.
+ends the session; closing the window only detaches it.
 
 ### Reach a daemon with no open port (the mobile relay)
 
@@ -200,6 +200,5 @@ claude mcp add --transport http tentacle http://127.0.0.1:4000/mcp --header "Aut
 
 `daemon` prints the registration line. The owner is asked first;
 `--mcp-asks both` also lets the caller answer tool asks. For A2A use the
-`tentacle-a2a` skill; for workflows use `tentacle-workflows` (if they are off,
-the user turns one on with `/skills`, or for good with
-`tentacle config set skills.builtin.<name> true`).
+`tentacle-a2a` skill; for workflows use `tentacle-workflows` (if off, the user
+turns one on with `/skills` or `tentacle config set skills.builtin.<name> true`).

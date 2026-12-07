@@ -64,6 +64,10 @@ export function render(event: AgentEvent): string {
       // The reply was refused as a leaked tool call and the model re-asked: the
       // user must know why their answer was dropped (docs/fix/deepseek-dsml-leak.md).
       return `\n${event.text}\n`;
+    case "privacy_notice":
+      // A system privacy notice (docs/feat/mobile-sensors-tools.md D5): the word
+      // says WHAT it is, as in the TUI.
+      return `\n[privacy] ${event.text}\n`;
     case "truncated_reply":
       // A partial answer is never presented as a complete one. `AnswerSplit`
       // owns the per-turn dedupe and the "was anything shown?" fact, so this

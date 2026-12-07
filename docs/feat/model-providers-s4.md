@@ -545,6 +545,35 @@ build (a factory that ignores `reuse`, which the host already treats as a
 factory bug) would leave the driver rebound to the discarded build; wiring
 cannot produce one.
 
+### Sync with main 2026-12-07
+
+*— claude-sonnet-5-5, 2026-12-07*
+
+`git merge main` (`eb734095`: `browser-tools-need-extension`,
+`mobile-sensors-tools`).
+
+**Conflicts.**
+- `daemon/src/hosted-session.ts` (`swapAgent`): kept the profile's caps
+  (`fromBuild`, logged, optional `session_settings`) and main's
+  `browserRegistered` recompute. One `capabilities` update is sent when the caps
+  changed OR the browser group flipped, with availability from
+  `browserAvailable` (main's D3), not the bare port.
+- `daemon/src/session-host.ts`, `tui/src/app-types.ts`: kept both type imports.
+- `protocol/schema/protocol.json`: main's, then `bun run protocol:bump`
+  (no notes; version stays 36).
+
+**Gate fixes** (failures from this branch's `/profile` against repo guards):
+- notice headlines now start with a capital: `Profile <name> · model <m>` and
+  `Restart to apply: …`. This drifts from the lowercase mockup in Context
+  (`notice-wording.test.ts`). Picker rows are unchanged.
+- `/profile`, `profiles`, `setProfile` added to the two exact-list guards.
+- `tentacle/SKILL.md` regenerated (`bun run skills:gen`); it then exceeded
+  12 000 chars, so some hand-written sentences were shortened.
+
+**Gate.** `bun run check` green: typecheck, lint (3339 files), 25699 pass,
+24 skip, 0 fail. The merged `swapAgent` has no new test for a profile switch
+that also flips the browser group, and was not re-reviewed.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-07* (fresh context; same model as the planner, different from the executor)

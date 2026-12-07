@@ -125,6 +125,7 @@ file, and keeps a model server already answering on 8080.
 | `providers.*.models.*.maxImageBytes` | — | — | Raw bytes one image may have on this model's wire. |
 | `providers.*.models.*.maxTokens` | — | — | Max output tokens per response for this model. |
 | `providers.*.provider` | — | — | The API flavour of this server: `openai` (chat/completions) or `anthropic`. |
+| `providers.*.sensorsWarning` | — | — | Show the health-data notice when this provider's model is offered the sensors tools. |
 | `push.enabled` | — | `true` | Whether this daemon pushes notifications to its paired phones. |
 | `push.graceSeconds` | — | `30` | How long an unanswered permission request waits before a phone is pushed. |
 | `relay.enabled` | — | `true` | Whether `daemon` dials the mobile relay at all. |

@@ -669,6 +669,16 @@ test("the daemon's explanations become notices, never silence", () => {
   expect(nudge.rows).toHaveLength(0);
 });
 
+test("the sensors privacy notice is one info row, the TUI's wording (D5)", () => {
+  const noticed = fold([{ type: "privacy_notice", text: "Sensors carry health data" }]);
+  expect(noticed.rows).toHaveLength(1);
+  expect(noticed.rows[0]?.kind).toBe("notice");
+  if (noticed.rows[0]?.kind === "notice") {
+    expect(noticed.rows[0].text).toBe("Privacy: Sensors carry health data");
+  }
+  expect(levelOfRow(noticed.rows[0])).toBeUndefined();
+});
+
 /** A notice row's level, as the row carries it (`undefined` = info). */
 const levelOfRow = (row: Row | undefined): "warn" | undefined =>
   row?.kind === "notice" ? row.level : undefined;

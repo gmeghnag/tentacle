@@ -239,6 +239,15 @@ describe("tool_progress (docs/feat/subagent-progress-wire.md)", () => {
   });
 });
 
+describe("privacy_notice (docs/feat/mobile-sensors-tools.md D5)", () => {
+  test("is a display update carrying its text: no version bump", () => {
+    const event = { type: "privacy_notice", text: "Sensors can carry health data" };
+    expect(SessionUpdateSchema.safeParse(event).success).toBe(true);
+    expect(SessionUpdateSchema.safeParse({ type: "privacy_notice" }).success).toBe(false);
+    expect(UPDATE_CLASS.privacy_notice).toBe("display");
+  });
+});
+
 describe("history_repaired (docs/feat/history-validity-invariant.md, Part C)", () => {
   test("parses, is display-class, and does NOT bump the version", () => {
     const event = {

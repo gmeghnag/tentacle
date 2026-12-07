@@ -75,6 +75,7 @@ import {
   offeredSkills,
   rediscoverSkills,
   refreshSessionContext,
+  sensorsNoticeFor,
   slashSkills,
   splitFrontmatter,
   toolToggleNotices,
@@ -89,10 +90,12 @@ import {
   PermissionBroker,
   type PermissionRequester,
   type ScheduleLimits,
+  type SensorReader,
   type ToolImageStore,
   browserDefaultOff,
   builtinDefaultOff,
   desktopDefaultOff,
+  sensorsDefaultOff,
 } from "@tentacle/core";
 import { AppsService, loopbackAppsUrl } from "@tentacle/daemon";
 import { BackgroundJobs, HostExecution, killGroup, trackGroup, untrackGroup } from "@tentacle/exec";
@@ -123,6 +126,7 @@ import {
   createMoveSessionTool,
   createScheduleControlTool,
   createScheduleCreateTool,
+  createSensorTools,
   createSkillActivator,
   createSkillTool,
   createTaskTool,
@@ -132,6 +136,7 @@ import {
   diagramTool,
   followingPresent,
   presentTool,
+  sensorsNoticeText,
   shellTool,
   subagentExtraTools,
 } from "@tentacle/tools";
@@ -854,6 +859,13 @@ export interface BuildAgentOptions {
    * starts OFF unless `tools.enabled` names it (`desktopDefaultOff`).
    */
   readonly desktop?: DesktopToolsetOption | undefined;
+  /**
+   * The daemon's in-memory sensor window (docs/feat/mobile-sensors-tools.md D1):
+   * passed ONLY by `serve` (a pod daemon, the worker and a one-shot pass none),
+   * so `sensor_status`/`sensor_read` exist only there. The group starts OFF
+   * unless `tools.enabled` names it (`sensorsDefaultOff`).
+   */
+  readonly sensors?: SensorReader | undefined;
 }
 
 /** `offered: true` is the probe's verdict: without it the tools are not registered at all. */
@@ -1641,12 +1653,25 @@ export function buildAgent(config: TentacleConfig, options: BuildAgentOptions = 
       tools.register(tool);
     }
   }
+  // The paired phone's sensors (docs/feat/mobile-sensors-tools.md D1): only the
+  // host that HAS the window passes it, so `serve` only. Read-only, so no ask;
+  // hidden until a source was seen (`offered`). The notice follows the CURRENT
+  // model entry, so a `/model` switch to a warned host speaks from its round.
+  if (options.sensors !== undefined) {
+    for (const tool of createSensorTools(options.sensors, Date.now, () => {
+      const provider = sensorsNoticeFor(config, modelSwitch?.current() ?? null);
+      return provider === undefined ? undefined : sensorsNoticeText(provider);
+    })) {
+      tools.register(tool);
+    }
+  }
   // A default-off group the host registered stays OFF until `tools.enabled`
   // names it: either toolset triggers the merge (the worker and `serve` pass
   // both, a pod daemon and a one-shot neither).
   const defaultOff = [
     ...(options.browser !== undefined ? browserDefaultOff(config.toolsEnabled ?? {}) : []),
     ...(options.desktop !== undefined ? desktopDefaultOff(config.toolsEnabled ?? {}) : []),
+    ...(options.sensors !== undefined ? sensorsDefaultOff(config.toolsEnabled ?? {}) : []),
   ];
   const disabledTools =
     defaultOff.length > 0

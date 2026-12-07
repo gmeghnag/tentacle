@@ -231,9 +231,9 @@ export function profileBusy(running: boolean, compacting: boolean): Notice | und
     : undefined;
 }
 
-/** The grey line after a landed switch: `profile local · model qwen3:8b`. */
+/** The grey line after a landed switch: `Profile local · model qwen3:8b`. */
 export function profileSwitchedNotice(label: string, next: SetProfileResult): Notice {
-  return info(`profile ${oneLine(label)} · model ${oneLine(next.model)}`);
+  return info(`Profile ${oneLine(label)} · model ${oneLine(next.model)}`);
 }
 
 /** The settings the chosen profile names that only a restart applies (S4-OD5). */
@@ -245,7 +245,7 @@ export function profileRestartNotice(
     return undefined;
   }
   return warning(
-    `restart to apply: ${restart.map(oneLine).join(", ")}`,
+    `Restart to apply: ${restart.map(oneLine).join(", ")}`,
     `profile ${oneLine(label)} sets them; they belong to the process, not the session. The rest (model, tools, skills, prompt) applies from the next message.`,
   );
 }

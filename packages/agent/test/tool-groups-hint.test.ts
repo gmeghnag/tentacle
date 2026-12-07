@@ -21,6 +21,7 @@ import { renderToolGroupsHint } from "../src/tool-groups-hint.ts";
 
 const browser = TOOL_GROUPS.browser ?? [];
 const desktop = TOOL_GROUPS.desktop ?? [];
+const sensors = TOOL_GROUPS.sensors ?? [];
 const all = (): boolean => true;
 const none = (): boolean => false;
 const off = (names: readonly string[]): SessionCapabilities => ({
@@ -32,9 +33,10 @@ describe("renderToolGroupsHint (pure)", () => {
   test("1. a group that is registered and on: one line with every member", () => {
     const hint = renderToolGroupsHint(all, NO_CAPABILITIES);
     const lines = hint.split("\n");
-    expect(lines).toHaveLength(2);
+    expect(lines).toHaveLength(3);
     expect(lines[0]?.startsWith("Browser tools are on")).toBe(true);
     expect(lines[1]?.startsWith("Desktop tools are on")).toBe(true);
+    expect(lines[2]?.startsWith("Sensors tools are on")).toBe(true);
     for (const n of browser) {
       expect(lines[0]).toContain(n);
     }
@@ -48,8 +50,8 @@ describe("renderToolGroupsHint (pure)", () => {
 
   test("2. off or not registered: nothing; partly on: only the on names", () => {
     expect(renderToolGroupsHint(none, NO_CAPABILITIES)).toBe("");
-    expect(renderToolGroupsHint(all, off([...browser, ...desktop]))).toBe("");
-    const partly = renderToolGroupsHint(all, off([...browser.slice(1), ...desktop]));
+    expect(renderToolGroupsHint(all, off([...browser, ...desktop, ...sensors]))).toBe("");
+    const partly = renderToolGroupsHint(all, off([...browser.slice(1), ...desktop, ...sensors]));
     expect(partly).toContain(browser[0] ?? "?");
     expect(partly.split("\n")).toHaveLength(1);
     for (const n of browser.slice(1)) {

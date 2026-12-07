@@ -33,6 +33,8 @@ export * from "./desktop.ts";
 // The lease store (d3b): the daemon's link owns ONE per helper, and the tools
 // take it — it is not a tool, so it is exported beside them.
 export * from "./desktop-leases.ts";
+// The paired phone's read-only sensor tools (docs/feat/mobile-sensors-tools.md D5).
+export * from "./sensors.ts";
 export * from "./a2a-add-agent.ts";
 export * from "./app-publish.ts";
 export * from "./container-preview.ts";

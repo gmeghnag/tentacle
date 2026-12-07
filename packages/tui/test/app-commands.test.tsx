@@ -91,6 +91,8 @@ describe("S0 command smoke: every built-in command answers", () => {
       "/close",
       "/exit",
       "/model",
+      // Its smoke cases are in `app-profile.test.tsx`.
+      "/profile",
       "/move",
       "/remote-control",
       "/detach",

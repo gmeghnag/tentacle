@@ -291,6 +291,31 @@ function builtinBand(
   };
 }
 
+/**
+ * One dim band per group this HOST cannot offer at all, with why in the same
+ * words the Mac shows (docs/fix/browser-tools-need-extension.md): `<group>:
+ * <reason>`, no switch, nothing to expand. The words are the daemon's, already
+ * fixed by the host — sanitized, never re-derived here.
+ */
+function unavailableBands(facts: Pick<ToolsFacts, "builtins">, needle: string): ToolsBand[] {
+  const pull = facts.builtins;
+  if (pull.state !== "ready") {
+    return [];
+  }
+  return (pull.value.unavailable ?? [])
+    .map((entry) => ({
+      key: capabilityKey("tool", `unavailable:${entry.group}`),
+      title: `${sanitizeDisplay(entry.group)}: ${sanitizeDisplay(entry.reason)}`,
+      subtitle: "",
+      dim: true,
+      detail: null,
+      tools: null,
+      expanded: false,
+      toolsDim: false,
+    }))
+    .filter((band) => needle === "" || matches(band.title, needle));
+}
+
 /** The Built-in segment's phase and, when it is not `ready`, how it reads. */
 function builtinsSection(facts: ToolsFacts): Pick<ToolsSegment, "phase" | "empty" | "retry"> {
   const pull = facts.builtins;
@@ -379,11 +404,14 @@ export function toolsView(facts: ToolsFacts, ui: ToolsUi): ToolsView {
       skillList
         .map((skill) => skillBand(skill, facts, ui.open))
         .filter((band) => !searching || matches(band.title, needle)),
-    tool: () =>
-      groups
+    tool: () => [
+      ...groups
         .map((group) => builtinBand(group, facts, needle, ui.open))
         .filter((found) => !searching || matches(found.band.title, needle) || found.memberHit)
         .map((found) => found.band),
+      // After the groups: what this host has no group for, and why.
+      ...unavailableBands(facts, needle),
+    ],
   };
   const bands = bandsOf[ui.segment]();
 

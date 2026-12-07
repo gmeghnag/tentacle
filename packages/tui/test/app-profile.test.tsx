@@ -113,9 +113,9 @@ describe("/profile", () => {
     t.stdin.write("\u001B[B");
     await tick();
     t.stdin.write("\r");
-    await t.until(() => t.frame().includes("profile local · model qwen3:8b"));
+    await t.until(() => t.frame().includes("Profile local · model qwen3:8b"));
     expect(fake.asked).toEqual(["local"]);
-    expect(t.frame()).toContain("restart to apply: hooks, mcpServers");
+    expect(t.frame()).toContain("Restart to apply: hooks, mcpServers");
     await t.until(() => !t.frame().includes("for this session"));
     t.unmount();
   });
@@ -128,7 +128,7 @@ describe("/profile", () => {
     expect(t.frame()).toContain("default, local");
     expect(fake.asked).toEqual([]);
     await t.line("/profile local");
-    await t.until(() => t.frame().includes("profile local · model qwen3:8b"));
+    await t.until(() => t.frame().includes("Profile local · model qwen3:8b"));
     expect(fake.asked).toEqual(["local"]);
     t.unmount();
   });
