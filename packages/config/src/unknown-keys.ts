@@ -65,6 +65,18 @@ export type TolerantParse =
       readonly ignored: readonly IgnoredConfigKey[];
     };
 
+/** Zod's issue paths may hold symbols; the config issue shape does not. */
+function toIssue(issue: {
+  readonly code: string;
+  readonly path: readonly PropertyKey[];
+  readonly message: string;
+}): ConfigIssue {
+  return {
+    ...issue,
+    path: issue.path.map((p) => (typeof p === "symbol" ? String(p) : p)),
+  };
+}
+
 const MAX_ROUNDS = 4;
 const REMOVED_CWD_HINT = " — `cwd` was removed: tentacle works in the folder it is launched from";
 
@@ -174,13 +186,13 @@ export function parseConfigTolerant(raw: unknown): TolerantParse {
     const issues: ConfigIssue[] = [];
     for (const issue of parsed.error.issues) {
       if (issue.code !== "unrecognized_keys") {
-        issues.push(issue);
+        issues.push(toIssue(issue));
         continue;
       }
       for (const key of issue.keys) {
         const verdict = judge(issue.path, key);
         if (verdict.keep) {
-          issues.push({ ...issue, keys: [key], message: verdict.message });
+          issues.push({ ...toIssue(issue), keys: [key], message: verdict.message });
         } else if (strip(value, issue.path, key)) {
           stripped = true;
           ignored.push({
@@ -188,7 +200,7 @@ export function parseConfigTolerant(raw: unknown): TolerantParse {
             security: isSecurity(issue.path),
           });
         } else {
-          issues.push(issue);
+          issues.push(toIssue(issue));
         }
       }
     }
@@ -199,7 +211,7 @@ export function parseConfigTolerant(raw: unknown): TolerantParse {
   const last = FileConfigSchema.safeParse(value);
   return last.success
     ? { ok: true, config: last.data, ignored }
-    : { ok: false, issues: last.error.issues, ignored };
+    : { ok: false, issues: last.error.issues.map(toIssue), ignored };
 }
 
 /** The keys of a raw value that would be ignored (also when it fails for another reason). */
