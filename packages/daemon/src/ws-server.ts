@@ -53,6 +53,8 @@ export interface WsServerOptions {
    * Bytes queued for one socket before the server CLOSES it (default 16 MiB).
    * Bun would otherwise drop frames silently and keep a frozen client's socket
    * open — a gap in its stream; closed, it detaches and resyncs on re-attach.
+   * Bun's own close is not relied on (win32 ignores it): `WsEnd` closes the
+   * socket (code 1013) on the first dropped frame (`send() === 0`).
    * Keep it well above a session's replay ring (`ringBytes`, 4 MiB): an attach
    * sends the replay in one synchronous burst. A heuristic margin, not a
    * bound — the ring never evicts past the snapshot cut, sizes are JSON string
@@ -152,6 +154,12 @@ interface PeerAddressable {
 // bounded without getting in a real client's way. All overridable per server.
 export const DEFAULT_WS_IDLE_TIMEOUT_SEC = 60;
 const DEFAULT_BACKPRESSURE_LIMIT = 16 * 1024 * 1024; // Bun's own default
+/**
+ * Close code for a socket whose frame Bun dropped (`send() === 0`): "try again
+ * later". Bun on win32 ignores `closeOnBackpressureLimit` (docs/library-bugs.md,
+ * «Bun / win32 — closeOnBackpressureLimit is ignored»), so `WsEnd` closes itself.
+ */
+export const BACKPRESSURE_CLOSE_CODE = 1013;
 
 /**
  * The socket-level options handed to `Bun.serve`'s `websocket` — pure, so the
@@ -169,6 +177,8 @@ export function socketOptions(
     // A client that stops reading (a frozen phone) must not get a silent gap
     // (Bun drops past the limit) nor stall the others (`send` never blocks):
     // close it → `Connection.close()` detaches → it resyncs when it returns.
+    // Bun's close is honoured on macOS/Linux only; `WsEnd` closes on the
+    // first dropped frame on every platform.
     backpressureLimit: options.backpressureLimit ?? DEFAULT_BACKPRESSURE_LIMIT,
     closeOnBackpressureLimit: true,
     // Explicit, not Bun's defaults (120 s, pings on): pings are what keep an
@@ -264,19 +274,43 @@ export class WsEnd<In, Out extends string | Uint8Array> {
   private onBytes?: (data: Uint8Array) => void;
   private onClose?: () => void;
   private closed = false;
-  constructor(private readonly ws: { send(data: string | Uint8Array): number; close(): void }) {}
+  private dropped = false;
+  constructor(
+    private readonly ws: {
+      send(data: string | Uint8Array): number;
+      close(code?: number, reason?: string): void;
+    },
+  ) {}
 
   send(data: Out): void {
-    if (!this.closed) {
-      this.ws.send(data);
+    if (!this.closed && !this.dropped) {
+      this.sent(this.ws.send(data));
     }
   }
   /** One byte frame out (BF3): Bun copies it into its own socket buffer. */
   sendBytes(data: Uint8Array): void {
     checkBytesFrame(data); // D5: the same sender check on every channel
-    if (!this.closed) {
-      this.ws.send(data);
+    if (!this.closed && !this.dropped) {
+      this.sent(this.ws.send(data));
     }
+  }
+  /**
+   * `send() === 0` means Bun DROPPED the frame (past `backpressureLimit`): the
+   * stream now has a gap. Bun on win32 then keeps the socket open
+   * (`closeOnBackpressureLimit` ignored), so close it ourselves — deferred, as
+   * `send` runs inside a session broadcast and a synchronous close could detach
+   * the session mid-fan-out. `dropped` is set at once: nothing follows the gap.
+   * `-1` (queued) is legal, e.g. an attach's replay burst.
+   */
+  private sent(result: number): void {
+    if (result !== 0 || this.dropped || this.closed) {
+      return;
+    }
+    this.dropped = true;
+    queueMicrotask(() => {
+      this.ws.close(BACKPRESSURE_CLOSE_CODE, "backpressure");
+      this.fireClose();
+    });
   }
   close(): void {
     if (this.closed) {

@@ -1,0 +1,1 @@
+- **A slow or frozen phone/client is disconnected on Windows instead of silently missing updates.** Bun on Windows ignores `closeOnBackpressureLimit` and drops frames while keeping the socket open; the daemon now closes a WebSocket (code 1013) at the first dropped frame, so the client re-attaches and resyncs.
