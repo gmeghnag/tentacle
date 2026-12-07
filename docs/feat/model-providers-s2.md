@@ -1,6 +1,6 @@
 # feat/model-providers-s2 — Ask servers for their models, and the model picker (TUI + phone)
 
-> **Status:** implementation (APPROVED: the owner delegated the details; no choice below weakens an AGENTS §7 trust rule). **Execution waits for `feat/model-providers-s3b` to merge into `main`, then for this branch to take `main` (precondition P0).**
+> **Status:** implementation (APPROVED: the owner delegated the details; no choice below weakens an AGENTS §7 trust rule). Re-planned 2026-12-07 on `main` with S3b merged (former blocker P0 resolved).
 > **Type:** feat · **Branch:** `feat/model-providers-s2`
 > **Size:** L · **Blast:** load-bearing (protocol `session/models` + `session/set_model`, the main model switch, provider keys) · **Suited:** strong model executes; mandatory fresh-context Opus review that attacks the key and pod rules
 > **Changelog:** `changelog.d/model-providers-s2.added.md` (user-visible; the parent doc's name `model-providers-picker` is replaced by the task slug, AGENTS §10)
@@ -10,12 +10,11 @@
 *— claude-opus-5-5, 2026-12-07*
 
 Slice S2 of `docs/feat/model-providers.md` («Slice S2 — ask servers for their
-models, and the `/model` picker»). S1 (new config shape) is merged. S3 was split:
-S3-B (local queue) is merged; **S3-A (provider name as the main model, and
-`providers/src/list-models.ts`), S3-C and S3-D are on `feat/model-providers-s3b`,
-not merged yet** (`git merge-base --is-ancestor 5b7a11d1 HEAD` → not merged;
-`packages/providers/src/` on `main` has no `list-models.ts`). S2 extends that file
-(S3-A: "S2 extends this file. Do not write a second one").
+models, and the `/model` picker»). S1 (new config shape) and all of S3 are merged:
+S3-B (local queue) and `feat/model-providers-s3b` (S3-A provider name as the main
+model + `providers/src/list-models.ts`, S3-C, S3-D; merged `093caf18`, post-merge
+review round 4 PASS, merged `427de905`). This branch has taken `main` (`5011ba8e`).
+S2 extends `list-models.ts` (S3-A: "S2 extends this file. Do not write a second one").
 
 Owner decisions that bind this slice (brief `extras/model-providers.txt`, later
 answers win): P6 (a provider name shows the server id, never `home`), P7 (`input`
@@ -30,30 +29,31 @@ Owner 07/12: the daemon runs with a profile whose models live inside the profile
 the pickers show the **session's effective list** (the daemon's loaded config,
 profile applied).
 
-**Repro** (2026-12-07, `.tentacle/tmp/model-providers-s2/repro.ts`, on this branch = `main` d983fd2d):
+**Repro** (2026-12-07, re-run after S3b merged; `.tentacle/tmp/model-providers-s2/repro.ts`,
+run from that folder with `bun repro.ts`):
 
 ```ts
-import { ModelsResultSchema, SetModelParamsSchema } from "../../worktrees/model-providers-s2/packages/protocol/src/index.ts";
-import { parseModelArg } from "../../worktrees/model-providers-s2/packages/tui/src/model-switch.ts";
-const parsed = ModelsResultSchema.parse({
-  start: { model: "claude-sonnet-5-5", contextWindow: 200000 }, entries: [], active: null,
+import { ModelsResultSchema, SetModelParamsSchema } from "@tentacle/protocol";
+const withGroups = {
+  start: { model: "qwen3:8b", contextWindow: 32768 },
+  entries: [{ name: "sonnet", model: "claude-sonnet-5-5", contextWindow: 200000 }],
+  active: null,
   groups: [{ provider: "home", state: "ok", models: [{ id: "qwen3:8b" }] }],
-});
-console.log("groups kept:", "groups" in parsed);
+};
+console.log("groups kept:", "groups" in ModelsResultSchema.parse(withGroups));
 const pick = SetModelParamsSchema.safeParse({ sessionId: "s1", name: { provider: "home", id: "qwen3:8b" } });
-console.log("set_model {provider,id} accepted:", pick.success);
-console.log("/model (no arg):", JSON.stringify(parseModelArg("/model")));
+console.log("set_model {provider,id}:", pick.success ? "accepted" : pick.error.issues[0]?.message);
 ```
 
 ```
 groups kept: false
-set_model {provider,id} accepted: false
-/model (no arg): {"list":true}
+set_model {provider,id}: Expected string, received object
 ```
 
 No groups, no discovered pick, and `/model` alone prints a markdown list
 (`tui/src/commands/model.ts:30-35`), not a picker. The phone has no model switch at
-all (no `Method.Models` caller under `apps/mobile/src`).
+all (no `Method.Models` caller under `apps/mobile/src`; `rg "session/models|Method.Models"`
+hits only `packages/client/src/remote-client.ts:841,1783-1795`).
 
 ## Implementation
 
@@ -70,39 +70,46 @@ itself.**
 
 - `SessionHost.setModel` is synchronous from the idle check to the select
   (`daemon/src/session-host.ts:2156-2172`); `ModelSwitch.select` is synchronous and
-  throws before moving (`session-host.ts:265-275`, `cli/src/model-provider.ts:191-206`).
+  throws before moving (`session-host.ts:265-273`, `cli/src/model-provider.ts:199-217`).
 - The connection calls it without an await or lock (`daemon/src/connection.ts:525-528`).
+- Building a provider is synchronous (`ProviderFactory` returns a `ModelProvider`,
+  `cli/src/model-provider.ts:27`; `forEntry` builds inside the call, `:96-120`), so a
+  discovered target can be made inside `select` too.
 - Discovery is async, so it is kept OUT of `setModel`: `models()` fills a cache,
   `setModel` only reads it (a `Map` lookup). The cache entry is written by the
   daemon's own `listModels` result, never by a client value.
 
 ### Preconditions
 
-- **P0 (blocking).** `feat/model-providers-s3b` merged into `main`, and `main`
-  merged into this branch, before any code. It brings `listModels`
-  (`providers/src/list-models.ts` at `feat/model-providers-s3b`: `ModelList`
-  `ok{ids,id?}|unreachable`, 2 s / 1 MiB / 500 ids / 256 chars, `redirect: "manual"`,
-  Ollama `/api/ps` loaded pick), `TentacleConfig.mainProvider`/`namedProvider`/
-  `mainProviderModels` (`config/src/load.ts` there, ~l.317-329) and
-  `LoweredProvider.hasKey` (`config/src/providers.ts` there, l.96). If that branch
-  changes before merge, re-read these three and fix this plan first (§8).
+- **S3b is in this branch (former P0, now true).** `listModels({kind, baseURL,
+  apiKey?, fetch?, signal?}) → ModelList = ok{ids, id?} | unreachable`
+  (`providers/src/list-models.ts:16-31`, `:141-163`): 2 s, 1 MiB, 500 ids, 256 chars,
+  control characters stripped (`:33-36`, `:86-93`), `redirect: "manual"` (`:55`),
+  Ollama `/api/ps` loaded pick on a local server, key never sent there (`:118-139`,
+  `:156-161`). `TentacleConfig.mainProvider`/`namedProvider`/`mainProviderModels`
+  are set at `config/src/load.ts:1211-1216`. `LoweredProvider.hasKey` is
+  **optional** (`config/src/providers.ts:96`; `:84` is the unrelated `AliasKey.hasKey`).
 - **Catalogue comes from the loaded config, profile applied.** `loadConfig`
-  applies the profile before anything reads the model part (`config/src/load.ts:877-888`);
-  worker and daemon build the catalogue from that config
-  (`cli/src/worker.ts:218`, `cli/src/serve.ts:1005`, `cli/src/local-runtime.ts:1183`).
-  So the owner's profile models are the list. Nothing in S2 re-reads the file.
+  applies the `--profile` before anything reads the model part
+  (`config/src/load.ts:1019-1022`), then lowers both shapes into one form
+  (`:1045`); the CLI passes the flag (`cli/src/main.ts:1441`). Worker and daemon build
+  the catalogue from that config (`cli/src/worker.ts:218`, `cli/src/serve.ts:1005`,
+  `cli/src/local-runtime.ts:1183`; `modelCatalogue`, `config/src/models.ts:261-273`).
+  So the owner's daemon started with its profile lists that profile's models.
+  Nothing in S2 re-reads the file.
 - **Pod never asks, never lists.** `RemoteSession.models/setModel` throw locally
   unless `daemonWakes` (`client/src/remote-session.ts:1604-1627`); a pod daemon
   has no `models` option (`session-host.ts:484-488`). The phone's client is
   `daemonWakes: true` (`apps/mobile/src/connection.ts:78`) — it talks only to a
   `serve` daemon.
 - **Keys stay per provider.** An entry's provider gets only its own key
-  (`cli/src/model-provider.ts:69-103`); a keyless `command`/`interpolated` entry is
-  never called (`entryLacksKey`, `model-provider.ts:30-37`). `${VAR}` values exist
-  in memory per provider (`config/src/providers.ts:367-390`, used at
-  `load.ts:873,887`). Alias-less providers' key commands do NOT run today
-  (parent doc, S1 Execution note 7); `otherProviderKeys` runs per alias only
-  (`load.ts:159-166`, `:771`).
+  (`cli/src/model-provider.ts:96-120`); a keyless `command`/`interpolated` entry is
+  never called (`entryLacksKey`, `model-provider.ts:42-48`). `${VAR}` values exist
+  in memory per provider (`interpolateProviderKeys`, `config/src/providers.ts:363`,
+  used at `load.ts:1017`). Alias-less providers' key commands do NOT run today:
+  `resolveModelKeys` runs per alias only (`load.ts:866-970`), and
+  `otherProviderKeys` only widens that to unused aliases (`load.ts:206-212`,
+  `:1176-1185`; set for the TUI and the host daemon, `cli/src/main.ts:1447-1455`).
 - **No whole-config serialisation.** `rg "JSON.stringify\(config\)"` over
   `packages/*/src` (non-test) → 0 hits; a pod gets only `publishedModels` names
   (`config/src/models.ts:347-384`). A new in-memory key map on the config does not
@@ -111,16 +118,23 @@ itself.**
 - **Old peers.** An older daemon answers `MethodNotFound` → "update it"
   (`client/src/remote-client.ts:841-849`); payload schemas are strip, so an older
   client drops `groups` (AGENTS §7 forward-compat).
-- **Panels are one file + one registry line.** `panels/registry.ts:71-112`
-  (`PanelKind`, `PANEL_KINDS`), union `panels/types.ts:122-130`, effects
-  `keys/effects.ts:122` (`switchTo` is the model to copy), drawn by
-  `components/ListPanel.tsx:12-45` from precomputed `row.text`.
-- **Phone commands sheet** rows and reasons: `apps/mobile/src/session-commands.ts:8-35`
+- **Panels are one file + one registry line.** `tui/src/panels/registry.ts:42`
+  (`PanelKindName`), `:101` (`PANEL_KINDS`), the `OpenPanel` union in
+  `panels/types.ts`, effects `keys/effects.ts:122` (`switchTo` is the model to copy),
+  drawn by `components/ListPanel.tsx:12-38` from precomputed `row.text`;
+  `sessions-panel.ts` is the pure view-model pattern to copy.
+- **Phone commands sheet** rows and reasons: `apps/mobile/src/session-commands.ts:9-35`
   (`CommandId`, `WAITS_FOR_TURN`, `NOT_CONNECTED`, `SESSION_ENDED`), `:125`
-  (`commandRows`); input built at `session-screen-controller.ts:1355-1367`; the
-  handle is `RemoteSession` behind `SessionHandle` (`session-controller.ts:48-60`).
-- **Window probe** to share, not copy: `providers/src/openai-provider.ts:262-375`
-  (`/props` n_ctx, `/models` `max_model_len`/`meta.n_ctx`, Ollama `/api/ps`).
+  (`commandRows`); input built at `session-screen-controller.ts:1365` (`canCompact`
+  from the handle: the "absent when the handle lacks it" rule); `SessionHandle` at
+  `session-controller.ts:49`; the handle is a `RemoteSession`, whose
+  `models`/`setModel` already exist (`client/src/remote-session.ts:1604-1627`).
+- **Window probe** to share, not copy: `providers/src/openai-provider.ts:254-385`
+  (`serverContextWindow` at `:263`: `/props` n_ctx, `/models` `max_model_len`/`meta.n_ctx`,
+  Ollama `/api/ps`). The smaller window wins today (`core/src/context-budget.ts:115`).
+- **The S3-A notice lacks its hint.** `providerChoseNotice` returns
+  `○ home has N models · using <id>` (`cli/src/config-notices.ts:63`); its doc comment
+  (`:49`) already promises `— /model to change`, which only becomes true with this picker.
 
 ### Design
 
@@ -154,7 +168,7 @@ The owner delegated the details. Each line is the recommended option.
 - **S2-OD6 Window "server wins over a configured alias" (parent D8 flag on
   `contextBudget`) is deferred** to a follow-up (`feat/model-providers-server-window`,
   Notes). Today the smaller of configured and probed wins
-  (`core/src/context-budget.ts:111-116`, used at `agent.ts:1294-1295`, `:2344-2345`).
+  (`core/src/context-budget.ts:115`; the agent reads the probe at `agent/src/agent.ts:2410-2423`).
   A discovered pick takes the server's REPORTED window as its configured one (D3),
   so the rule already yields the server's value; only an alias whose configured
   window is smaller than the server's keeps the smaller — that is the case the
@@ -189,7 +203,11 @@ The owner delegated the details. Each line is the recommended option.
   States: `ok`, `asking`, `no-key` (a keyed provider without its key: `${VAR}`
   missing/empty, command failed or did not run; a non-local provider with
   `apiKeySource: "none"` — "With no key, a cloud provider is not asked"),
-  `unreachable`. Never an error text, URL or key.
+  `unreachable`. Never an error text, URL or key. The key state is decided from
+  `providerKeys` (below), never from `LoweredProvider.hasKey` alone: that field is
+  optional, so `hasKey === false` means "no key" and `undefined` means "unknown —
+  do not claim one" (a local provider is then asked without a key; a cloud one is
+  `no-key`).
 - Keys: `loadConfig` adds in-memory `providerKeys: Record<provider, string>` to
   `TentacleConfig` (new shape only): interpolated values, and — under
   `otherProviderKeys` only — the command output of every provider, **alias-less
@@ -232,7 +250,7 @@ client then marks no row; nothing wrong is marked). All new fields optional.
   else provider config; window = server fact, else provider config, else default.
   Throws (before `target` moves) when the provider needs a key it lacks.
 - A provider-name main model (S3-A) is the start row; its notice gains
-  `— /model to change` (`cli/src/config-notices.ts` from S3b).
+  `— /model to change` (`cli/src/config-notices.ts:63`, as its comment at `:49` says).
 
 #### D4 — Client (`client/src`)
 
@@ -337,6 +355,12 @@ Red first for every new behaviour (§9); mutation check named per test.
   mid-turn refused, synchronous (no await between idle check and select: assert a
   turn started right after cannot interleave); `models(wait:false)` returns
   `asking` and does not block. Mutation: skip `discovery.has` → red.
+- Owner's case (profile models): `config/test` or `cli/test` — a config loaded with
+  `profile: "<p>"` whose models live in that profile (old shape `profiles.<p>.models`,
+  and new shape `profiles.<p>.model: <alias>`) → `modelCatalogue` and the groups list
+  exactly that profile's effective entries, current marked. Mutation: build the
+  catalogue from the base file instead of the applied profile → red.
+- `cli/test/config-notices*.test.ts`: the S3-A notice ends `— /model to change`.
 - `protocol/test/*`: new fields optional; object `name` accepted; `.max` bounds.
 - `client/test/model-catalogue.test.ts` (new, pure): grouping, old-daemon fallback,
   filter, collapse, current mark, `resolveTyped` (alias / one / two / none).
@@ -358,208 +382,36 @@ Red first for every new behaviour (§9); mutation check named per test.
   (no update kind today; unchanged from `/model`).
 - The «Model | Profile» control arrives with S4 (S2-OD1).
 
+- The phone's session-header model label stays a label (S2-OD8); making it a
+  button is a one-line follow-up once the sheet exists.
+
 ## Execution
 
-*— claude (model id not exposed by the harness), 2026-12-07*
-
-**STOP — precondition P0 is not met; no code written.**
-
-Re-ran the plan's load-bearing check first: it HOLDS on this HEAD. `setModel`
-is synchronous from the idle check to the select (`daemon/src/session-host.ts:2156-2172`),
-`Connection` calls it with no await (`daemon/src/connection.ts:527-528`), and
-`ModelSwitch.select` is synchronous — so a cache-read-only object pick inside
-`setModel` is still a single step.
-
-P0 fails, and it is declared **blocking, before any code**:
-
-```
-$ git branch --show-current
-feat/model-providers-s2
-$ git log --oneline -1
-ce945f31 docs(model-providers-s2): plan (claude-opus-5-5)     # parent d983fd2d
-$ git log --oneline main -1
-6994b8a4 Merge branch 'fix/openai-tool-schema-2020'          # branch has NOT taken main
-$ git merge-base --is-ancestor feat/model-providers-s3b HEAD && echo merged || echo NOT merged
-NOT merged
-$ git ls-tree -r --name-only feat/model-providers-s3b -- packages/providers/src | grep list-models
-packages/providers/src/list-models.ts                        # exists only on s3b
-$ ls packages/providers/src/list-models.ts
-ls: packages/providers/src/list-models.ts: No such file or directory
-$ rg -n "mainProviderModels|namedProvider|providerKeys" packages/config/src/load.ts
-(no hits; S3b's `load.ts` diff is +294 lines)
-$ rg -n "ModelList" packages/providers/src
-(no hits)
-```
-
-`git diff --stat HEAD...feat/model-providers-s3b` = 75 files, +5548/−399, including
-`providers/src/list-models.ts` (new, 163 lines) and the `config` `mainProvider*` /
-`LoweredProvider.hasKey` work this slice extends. Steps D1 and D3 are unimplementable
-without them, and the plan forbids writing a second `list-models.ts` (S3-A).
-
-Repro re-run anyway (`.tentacle/tmp/model-providers-s2/repro.ts`, unchanged):
-
-```
-groups kept: false
-set_model {provider,id} accepted: false
-/model (no arg): {"list":true}
-```
-
-Matches the plan's stated baseline, so the task itself is not stale — only its base.
-
-**Decision needed (orchestrator):** merge `feat/model-providers-s3b` into `main`
-(run its merge step: `bun run protocol:bump` + full `bun run check`), then bring
-`main` into `feat/model-providers-s2`; then re-dispatch S2. Per §8 the plan must
-then be reconciled against the merged code (re-read the three cited S3b sites,
-`config/src/load.ts` `providerKeys` and `LoweredProvider.hasKey`, plus
-`list-models.ts`'s actual signature) before Execution resumes. No files were
-modified beyond this note; no changelog fragment is written for a blocked task.
-
-### Fix round 1
-
-*— claude-code 2.1.332 agent (exact model id not exposed by this harness), 2026-12-07*
-
-**No code: the review's single finding (P0 unmet) still holds, and closing it is the
-orchestrator's merge step (§10), not a branch edit. Re-verified at HEAD 47a5bbc9:**
-
-```
-$ git log --oneline -1 main
-13e27e1d docs(todo): model-providers S5 — per-session parameter overrides
-$ git merge-base --is-ancestor feat/model-providers-s3b HEAD && echo merged || echo NOTmerged
-NOTmerged
-$ ls packages/providers/src/list-models.ts
-No such file or directory
-$ git grep -n "mainProvider\|namedProvider" main -- packages/config/src   # only providers.ts:503 (unrelated local)
-$ git grep -n "providerKeys" main -- packages/config/src                  # no hits
-$ git ls-tree -r main --name-only -- packages | rg "discover|list-model|server-fact"
-packages/cli/src/discovery.ts        # sibling-daemon discovery (docs/feat/sibling-discovery.md), unrelated
-```
-
-Checked the reconciliation the Implementation's P0 asks for, read-only against
-`s3b` HEAD `abe4ca65`, so the plan does **not** need amending when it lands:
-`listModels({kind,baseURL,apiKey?,fetch?,signal?}) → ModelList = ok{ids,id?} |
-unreachable` (`packages/providers/src/list-models.ts:16-38,141`, 2 s / 1 MiB / 500
-ids / 256 chars / `redirect:"manual"`, Ollama `/api/ps` pick) matches the plan's
-cite; `mainProvider`/`mainProviderModels`/`namedProvider`/`mainProviderAnswer`
-still at `config/src/load.ts:317,319,325,329`; `LoweredProvider.hasKey` still at
-`config/src/providers.ts:96`, and it is OPTIONAL (`hasKey?: boolean`; `:84` is
-`AliasKey.hasKey: boolean`, unrelated). Round 1's "correction" to `:84` was wrong;
-corrected in fix round 2 — the plan's cite was right.
-
-Merge feasibility, measured (`git merge-tree <base> main abe4ca65`, no working-tree
-change): **no conflict markers** — `s3b` merges into current `main` cleanly
-(content-level; 75 files, +5548/−399).
-
-**Decision needed (orchestrator):** run the merge step for `s3b` into `main`
-(`bun run protocol:bump` + full `bun run check`), then merge `main` into this
-branch and re-dispatch Execution. No test, mutation or gate was run: nothing
-changed, so there is nothing to make red-then-green.
+*Not started for this plan revision (2026-12-07, on `main` with S3b merged).*
 
 ## Review
 
-*— claude-opus-5-5, 2026-12-07* (fresh context; same family as the planner — shared blind spots possible)
+*Not started for this plan revision.*
 
-**Verdict: REQUEST-CHANGES (blocked — nothing to review yet; do NOT merge as done).**
+## Appendix — history
 
-`git diff main...HEAD` is this doc only (plan + Execution STOP note); no code,
-tests or changelog fragment. The executor's stop is correct:
+Earlier rounds on the first version of this plan (2026-12-07), kept short; the
+full text is in this file's git history.
 
-1. **P0 unmet (verified).** `git branch -a --contains feat/model-providers-s3b`
-   lists only `feat/model-providers-s3b` — it is in neither `main` nor this
-   branch; `packages/providers/src/list-models.ts` is absent here. D1/D3 cannot
-   be built without it. Next step is the orchestrator's: merge S3b (protocol:bump
-   + full check), merge `main` into this branch, reconcile the plan against the
-   merged S3b code, then re-dispatch Execution.
-
-Premises checked: `daemon/src/session-host.ts:2156-2172` (`setModel` synchronous
-from `assertIdle` to `select`) TRUE; `daemon/src/connection.ts:527-528` (called
-with no await) TRUE.
-
-Attacks tried: (a) code slipped in under a doc-only commit — none (`--stat` is the
-doc only); (b) privacy scan of the doc (paths, IPs, user/host names, key files) —
-clean; (c) gate on the unchanged code — `bun run lint` clean (3255 files),
-`bun run typecheck` clean. Full test suite and mutation not run: no code or test
-changed, so there is nothing to mutate.
-
-Executor behaviour: good — honoured the blocking precondition before writing code,
-with evidence; it only failed to name its model id.
-
-### Round 2
-
-*— claude-opus-5-5, 2026-12-07*
-
-**Verdict: REQUEST-CHANGES (still blocked on P0 — orchestrator).** `git diff HEAD~1`
-is doc-only again ("Fix round 1" note); no code, so no mutation is possible.
-
-1. **P0 still unmet (verified).** `git branch -a --contains feat/model-providers-s3b`
-   → only `feat/model-providers-s3b`. Unchanged from round 1; fixing it is the
-   orchestrator's merge step, as the note says.
-2. **LOW — wrong "correction" of a plan cite.** The note says
-   `LoweredProvider.hasKey` is at `config/src/providers.ts:84` "not `:96`". On
-   s3b, `:84` is `AliasKey.hasKey: boolean` (interface at `:82`); `LoweredProvider`
-   (`:88`) has `hasKey?: boolean` at `:96`. So the plan's cite was right, and the field
-   is OPTIONAL. Reconciling the plan after the merge must use `:96` and treat
-   `undefined` correctly.
-
-Gate: `bun run lint` clean (3255 files), `bun run typecheck` clean. Privacy scan
-of the new lines: clean.
-
-### Fix round 2
-
-*— rits/deepseek-ai/DeepSeek-V4.1-Flash-1017 (harness alias `deepseek`), 2026-12-07*
-
-**No code: P0 is still unmet; the one actionable finding was LOW and is fixed.**
-Re-verified at HEAD `b81129f9`, `main` `ac9f15c2` (main moved since round 1):
-
-```
-$ git merge-base --is-ancestor feat/model-providers-s3b HEAD && echo MERGED || echo NOTmerged
-NOTmerged
-$ git merge-base --is-ancestor feat/model-providers-s3b main && echo merged || echo NOTmerged
-NOTmerged
-$ ls packages/providers/src/list-models.ts
-No such file or directory
-$ git merge-tree <base> main abe4ca65 | grep -c '^<<<<<<<'
-0            # still merges into the CURRENT main with no conflict markers
-```
-
-**LOW (round 2, #2) — wrong cite correction: FIXED (doc-only).** Re-matched
-against `feat/model-providers-s3b` `abe4ca65`: `AliasKey.hasKey: boolean` at
-`config/src/providers.ts:84` (interface `:82`), `LoweredProvider` at `:88` with
-`readonly hasKey?: boolean` at `:96` — so the plan's `l.96` was right, and the
-field is optional. The false sentence in the "Fix round 1" note is corrected
-above. Red-before-green for a doc fix = the wrong text on disk (shown by
-`git show HEAD:docs/feat/model-providers-s2.md` before this edit) vs the corrected
-text now; no mutation applies, and no code or test changed, so there is nothing to
-make fail/pass and no test to run. Mitigation for the optional field, for the
-executor that resumes: treat `hasKey === false` as "no key", `undefined` as
-"unknown, do not claim one" (the plan's own wording, l.87-89, already says this).
-
-Not started: any partial slice. Every file in *Files* either extends S3b's
-`list-models.ts` / config `providerKeys` or consumes them (step 1's
-`session/models` shape carries the per-id facts parsed from S3b's parsers), so a slice now would be a second, conflicting
-half-plan — and the plan forbids a second `list-models.ts` (S3-A).
-
-**Decision needed (orchestrator):** drop the measure above into the merge step —
-`s3b` (`abe4ca65`) merges into `main` (`ac9f15c2`) with no conflict markers —
-then `bun run protocol:bump` + full `bun run check`, merge `main` into this
-branch, re-dispatch Execution. No test, mutation or gate was run here: nothing
-executable changed. Privacy scan of the new lines: clean (no IP, host, user or
-key path).
-
-### Round 3
-
-*— claude-opus-5-5, 2026-12-07*
-
-**Verdict: REQUEST-CHANGES (still blocked on P0 — orchestrator).** `git diff HEAD~1`
-is doc-only; no mutation is possible.
-
-1. **Round-2 LOW (hasKey cite): FIXED.** l.443-446 now say `:96`, optional, `:84` =
-   `AliasKey`; matches s3b (`git grep hasKey feat/model-providers-s3b`).
-2. **P0 still unmet (verified):** `git branch -a --contains feat/model-providers-s3b`
-   → only s3b itself.
-3. **NIT — unsupported claim.** "Fix round 2" says the plan's l.87-89 already
-   defines `hasKey === undefined` as "unknown, do not claim one"; l.87-89 only cite
-   the field's location. When the plan is reconciled after the merge, write that
-   rule into Design.
-
-Gate: `bun run lint` clean (3255 files), `bun run typecheck` clean. Privacy: the
-`rits/…` signature already appears throughout `main`, so nothing new.
+- **Execution (first round):** STOP before code — precondition P0 unmet
+  (`feat/model-providers-s3b` was in neither `main` nor this branch, so
+  `providers/src/list-models.ts` was absent). The load-bearing check held then too
+  (`setModel` synchronous, `connection.ts` calls it with no await). Repro matched
+  the baseline.
+- **Review rounds 1–3 (claude-opus-5-5):** REQUEST-CHANGES, blocked on P0 only
+  (the orchestrator's merge step). Round 2 LOW: a fix note had "corrected" the
+  `LoweredProvider.hasKey` cite to `:84`, which is `AliasKey.hasKey`; the plan's
+  `:96` was right and the field is optional — fixed in fix round 2. Round 3 NIT:
+  write the `hasKey === undefined` rule into Design — done in D1 of this revision.
+  Gates run then: `bun run lint` and `bun run typecheck` clean; no code, so no tests
+  or mutation.
+- **Fix rounds 1–2:** doc-only; measured that s3b merged into `main` with no
+  conflict markers.
+- **2026-12-07 (orchestrator):** P0 resolved — s3b merged (`093caf18`), post-merge
+  review round 4 PASS (`427de905`), `main` merged into this branch (`5011ba8e`).
+  This revision re-cites every precondition against that code.
