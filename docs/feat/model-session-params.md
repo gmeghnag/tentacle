@@ -1,0 +1,367 @@
+# feat/model-session-params — per-session model parameters (model-providers S5)
+
+> **Status:** implementation (APPROVED — slice S5a executes on this branch)
+> **Branch:** `feat/model-session-params` (S5a); S5b `feat/model-session-params-b`, S5c `feat/model-session-params-c` (each copies its section below into its own doc when its branch opens)
+> **Size:** L → SPLIT into S5a (M) · S5b (L) · S5c (M) · **Blast:** load-bearing · **Suited:** strong model executes each slice; mandatory fresh-context Review red-teaming AGENTS §7 persistence + "pod is not trusted"
+> **Changelog:** `changelog.d/model-session-params.added.md` (S5a: the three config keys) · S5c adds `changelog.d/model-session-params-c.added.md` (the picker's Parameters page). S5b is not user-visible alone: none.
+
+## Context
+
+*— claude-opus-5-5, 2026-12-07*
+
+Owner slice S5 «parameters» of feat/model-providers (brief P11, P12, P12-Q1..Q5,
+all 2026-12-07, BINDING). From the Model|Profile picker, the **model in use**
+opens a detail page (variant B: a page pushed inside the sheet on the phone; the
+detail replaces the list in the TUI panel) with values that hold **for this
+session only**: context window, max output tokens, temperature, top P, reasoning
+effort, images on/off. Owner rules:
+
+- **Only the model in use** opens Parameters (Q1); the **Profile tab opens no
+  detail** (Q4).
+- Overrides are keyed by **session + model** (Q2): switching away and back
+  restores that model's values; another model starts from the config.
+- `temperature`, `topP`, `reasoningEffort` are ALSO new keys of a config
+  **model entry** (Q3). «Reset» returns to the config value; absent = «Server
+  default» = send nothing.
+- The picker **never writes `config.jsonc`**. Not overridable: server URL, keys,
+  `apiKeyCommand`, hooks, permissions (shown read-only/absent) — so the phone can
+  edit every overridable field: none runs anything on the host.
+- Context window is capped by what the server really loaded (S2 discovery):
+  only lower.
+- An overridden value is marked by the WORD «session» (never colour only) with
+  «Reset»; overrides **survive resume/reopen** through a new session-log entry
+  that is **NON-critical** (Q5): an older build skips it, resumes on config
+  values, keeps the line.
+- Persistence per AGENTS §7: laptop + `serve` daemon write it; a pod never.
+- Phone/Mac parity.
+
+Mockup texts the UI must carry (`.tentacle/mockups/session-params/`, index +
+`terminale.inline.html` + `phone-b.inline.html`): list row «Parameters · N
+session ›» under the current model only; page head «‹ Model», alias, `id ·
+provider`, «This session only»; bands Limits / Sampling / Model / From config;
+a number is a free field with its range written; a choice is a segmented control
+(Server · Off · Low · Medium · High); yes/no is a switch; out of range →
+«Not applied. <reason>» under the row, value unchanged; at the cap «the most»
+(«Home loaded it with 65,536 — the most»); unsupported → disabled WITH the reason
+(«gemma3:12b does not reason — home says so»), a server that says nothing leaves
+it enabled; locked rows (server, key «None» / «From a command»); footer «Reset
+all (N)» · «Kept with this session — also after resume.» · «config.jsonc is
+never written.»; status «qwen · 2 session params» (phone chat subtitle + a
+Session-info row; TUI the line above the input «─ qwen · 2 session params ─»).
+TUI keys: **→** on the current row opens, **esc** back, **enter** edits (a number
+is typed, a choice cycles), **⌫** returns that row to the config.
+
+**Repro** (2026-12-07, this worktree = main @ 50e693a6) — the capability is absent:
+
+```
+$ rg -c "temperature|topP|reasoningEffort" packages/config/src/schema.ts || echo 0
+0
+$ rg -c "set_model_params|model_params" packages/protocol/src || echo 0
+0
+$ rg -c "top_p" packages/providers/src || echo 0
+0
+```
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-07*
+
+**APPROVED** (owner delegated the details, brief P12; no choice below weakens an
+AGENTS §7 trust rule — the pod rule is tightened, see D9).
+
+### Load-bearing assumption
+
+**Every main-model request of a worker/`serve` session goes through ONE
+per-session seam, the `LiveModelSwitch`, which knows the selected target and can
+rewrite the request and the window — so overrides apply in one place, without a
+second send path.** Proof: `createModelSwitch` returns the agent's provider whose
+`stream` is `(request) => target.provider.stream(request)`
+(`packages/cli/src/model-provider.ts:242`), its window is
+`contextWindow: () => target.contextWindow` (`:253`), its output cap
+`maxOutputTokens` reads the target (`:247-249`), and `select()` moves the target
+(`:257-289`). The daemon keeps one switch per hosted session
+(`packages/daemon/src/session-host.ts:2332`, replaced on a rebuild at
+`:2404-2408`). A pod session has NO switch (`switchingUnavailable`,
+`session-host.ts:2333-2334`; protocol comment `packages/protocol/src/session.ts:2137-2140`).
+
+### Preconditions
+
+- P1 Request fields reach both wires: `ChatRequest.temperature/maxTokens/reasoning`
+  (`packages/core/src/model.ts:308-324`); openai `payload.temperature`,
+  `max_tokens`, reasoning-off switches (`packages/providers/src/openai-provider.ts:720-733`)
+  with a one-shot retry when a server refuses them (`:464`); anthropic
+  `temperature` and `max_tokens` (`packages/providers/src/anthropic-provider.ts:642-656`,
+  `:676`). No `top_p` anywhere (Repro). Anthropic has no reasoning control today.
+- P2 Per-model provider defaults already flow from config into the factory:
+  `create({… maxTokens, maxImageBytes, images })` (`model-provider.ts:161-170`,
+  `:179-188`), options type `packages/providers/src/select-provider.ts:30-49`.
+- P3 Config model entry = `ProviderModelSchema` (`packages/config/src/schema.ts:361-373`,
+  `.strict()`), lowered to an old-shape entry by `lowerAlias`
+  (`packages/config/src/providers.ts:417-440`); `ModelEntrySchema` derives from
+  `ModelConfigSchema` (`schema.ts:128-133`, strict `:117`).
+- P4 Discovery facts per id: `ModelFact {contextWindow?, images?}`
+  (`packages/providers/src/list-models.ts:32-37`) — `false` images is a real
+  answer; there is NO reasoning fact yet (Ollama `/api/show` capabilities is
+  already read for vision, `list-models.ts:178-214`).
+- P5 The exact precedent for a session switch persisted in the log:
+  `capabilities` — NON-critical entry, whole state, last of a segment wins,
+  re-logged after a `base` (`packages/protocol/src/session-log.ts:208-221`,
+  table `:609-631`); written by `SessionLog.capabilities`
+  (`packages/daemon/src/session-log.ts:191-197`) at each change then
+  `persist()` (`packages/daemon/src/hosted-session.ts:4627-4636`); folded by
+  `lastCapabilities` (`packages/daemon/src/session-log-file.ts:505-518`) for the
+  laptop load (`packages/daemon/src/session-log-store.ts:1404`) and the `serve`
+  reload through the sidecar's entry (`packages/daemon/src/daemon-state-file.ts:707`,
+  then `session-host.ts:2003`); seeded on create by `session/open`
+  `capabilities` (`packages/protocol/src/session.ts:2040-2045`) and returned in
+  `OpenResult` (`:2095-2100`); laptop resume passes the record's value
+  (`packages/cli/src/local-runtime.ts:1519-1528`), and a value only the laptop's
+  own worker may take is guarded by `deps.keepArtifacts` (`:1526`).
+- P6 Adding a NON-critical log type, a method, a display update and optional
+  fields needs no `PROTOCOL_VERSION` bump (`session-log.ts:12-18`; AGENTS §7
+  forward-compat). **No `protocol.d/` note.**
+- P7 Model selection itself is NOT persisted (`session.ts:2141`): after resume
+  the session is on its start model — whose key's overrides then apply.
+- P8 Handlers hold no lock (`packages/daemon/src/connection.ts:525-550`); the
+  new one follows (AGENTS §7 "don't serialize the RPC peer").
+
+### Design
+
+**Slicing (L → three merges, in order):**
+
+- **S5a — config keys + wire (M, cross-module).** New model-entry keys and
+  their effect on requests. No protocol, no persistence.
+- **S5b — session overrides engine (L, load-bearing).** Protocol method +
+  update + log entry, daemon apply/persist/reload, client API, laptop
+  persistence/resume. Not user-visible alone (no UI).
+- **S5c — the Parameters page (M, cross-module).** TUI panel detail + phone
+  page + status line, on S5b's client API. Parity in one merge.
+
+**D1 (S5a) config keys.** `ProviderModelSchema` gains `temperature`
+(number 0–2), `topP` (number 0–1), `reasoningEffort` (`"off"|"low"|"medium"|"high"`),
+all optional; absent = send nothing. Model entry only (owner Q3), not provider
+level. Also added to `ModelConfigSchema` (so `ModelEntryConfig` carries them
+through `lowerAlias`; an old-shape file may use them too — harmless, documented
+under the new shape only). `key-docs.ts` documents them; `config migrate`
+passes them through untouched.
+
+**D2 (S5a) provider defaults.** `CreateModelProviderOptions` gains
+`temperature?`, `topP?`, `reasoningEffort?` (like `maxTokens`, P2). Each
+provider sends `req.X ?? default` — the request wins (this is how S5b's session
+value overrides the config's). `ChatRequest` gains `topP?` and
+`reasoningEffort?: "off"|"low"|"medium"|"high"`; the voice turn's
+`reasoning: "off"` (`model.ts:324`) still wins over any effort.
+Wire mapping: openai-compatible `top_p`, `reasoning_effort: <level>`; `off` =
+the existing two switches (`openai-provider.ts:726-729`), and any refused field
+rides the existing one-shot retry (`:464`, F9) — extended to drop `top_p` /
+`reasoning_effort` too. Anthropic: `top_p`; effort per the CURRENT Messages API
+(executor confirms the exact field via the `claude-api` skill before coding —
+the one unverified point here); `off` = no thinking requested; a 400 naming
+the field → one retry without it, never a failed turn. **Pods:** the provider
+lives on the laptop (`ProxyModelProvider`, AGENTS §7), so a pod's model call
+gets the laptop's config defaults with NO wire change; `WireChatRequestSchema`
+(`packages/protocol/src/model.ts:90-94`) is untouched in S5a.
+`createModelSwitch` and `providers.forEntry` pass the entry's values (model
+entries only; a discovered id without an alias has none).
+
+**D3 (S5b) the key.** Pure `modelParamsKey(target)` in a new
+`packages/core/src/model-params.ts`: `a:<alias>` for an alias (also the start
+model when `mainEntry` is set), `d:<provider>/<id>` for a discovered pick or a
+start whose `{provider,id}` is known, `s:<profile>` otherwise (a start model
+with no alias and no known pair — scoped by profile so a profile switch never
+leaks values to another model). Alias names cannot contain `/` or `:`
+(`MODEL_NAME`, `schema.ts:138`), so keys never collide.
+
+**D4 (S5b) the state.** `ModelParamOverrides = {contextWindow?, maxTokens?,
+temperature?, topP?, reasoningEffort?: "server"|"off"|"low"|"medium"|"high",
+images?}` — `"server"` is an explicit «Server default» (send nothing even if the
+config has a value). Session state = `Record<key, ModelParamOverrides>`, at most
+32 keys; an empty overrides object deletes its key. Lives on the
+`HostedSession` (NOT the switch: a profile rebuild replaces the switch,
+`session-host.ts:2404-2408`) and is handed to every switch built for it as a
+`paramsFor(key)` callback.
+
+**D5 (S5b) apply, in the switch.** The switch's `stream` wraps the request:
+`temperature`/`topP`/`reasoningEffort` from the override when set (`"server"`
+→ the field is set to an explicit "omit" so the provider's config default is
+NOT used — `ChatRequest` carries `null` for omit); `maxTokens` =
+`min(req.maxTokens ?? o.maxTokens, o.maxTokens)`; `contextWindow()` =
+`min(o.contextWindow, target.contextWindow)`; `maxOutputTokens` = override ??
+target's. `images` → the switch selects a provider built with `images`
+overridden (same `create` path, cached per target+flag). Main agent only:
+sub-agents and the title model keep their own config (they have their own
+model settings).
+
+**D6 (S5b) validation (daemon, the truth; clients only pre-check).**
+`contextWindow` integer > 0 and ≤ cap, cap = the server-loaded window when
+known (discovery fact / `serverContextWindow()`), else the config window;
+`maxTokens` integer > 0 and ≤ the effective window; `temperature` 0–2; `topP`
+0–1; `reasoningEffort` other than server/off refused when the server says the
+model does not reason (new optional `ModelFact.reasoning`, from Ollama
+`capabilities` containing `thinking`; absent = unknown = allowed); `images:true`
+refused when the fact says `images:false`. A refusal is `InvalidParams` with the
+mockup's reason text; nothing changes. A stored value that a server now caps
+lower is kept and applied as the min — the view says so (never silently
+rewritten).
+
+**D7 (S5b) protocol (additive, no bump).**
+- `session/model_params {sessionId}` → `ModelParamsView` of the model in use:
+  `{key, model: {alias?, id, provider?}, overrides, config: {contextWindow,
+  maxTokens?, temperature?, topP?, reasoningEffort?, images?}, limits:
+  {contextWindowMax, loadedBy?: "server"|"config", reasoning?: false,
+  images?: false}, locked: {server: string /* provider name, never a URL */,
+  key: "none"|"env"|"command"|"literal"}}` — names only, never a URL or key
+  (like `session/models`, `session.ts:2140`).
+- `session/set_model_params {sessionId, key, set}` where `set` is a partial
+  overrides object, `null` per field = reset that field, `set: null` = reset
+  all. `key` must equal the current model's key, else `InvalidParams` «the model
+  changed — open Parameters again» (closes the race with a concurrent
+  `set_model` from another client). Refused mid-turn (`assertIdle`, like
+  `setModel` `session-host.ts:2336`) and on a session with no switch. Returns
+  the new view.
+- Display update `model_params {view}` (`UPDATE_CLASS` display) to every
+  attachment on a change AND after `set_model`/`set_profile` (the key changed:
+  the count in the status line follows). Reverse mapping in `client/mapping.ts`.
+- `session/open` gains `modelParams?` (seed for a CREATED session, ignored
+  otherwise — exactly like `capabilities`) and `OpenResult` gains
+  `modelParams?: ModelParamsView` (absent = older daemon or no switch: the
+  client hides Parameters).
+
+**D8 (S5b) persistence (AGENTS §7).** New log entry `model_params
+{params: Record<key, overrides>}` — NON-critical (owner Q5), whole state, last
+of a segment wins, re-logged after a `base` when non-empty, written by the
+hosting daemon at each change then `persist()` (P5's exact path). Folded by
+`lastModelParams` for the laptop load AND the `serve` reload through the
+sidecar's entry. `serve` writes it (its own log); the laptop writes it from its
+worker's `session/log` like every validated entry; a pod daemon persists
+nothing (unchanged). A `/clear` fork is built from messages only — it carries
+none; the continuing session keeps its own. Resume seeds `session/open
+{modelParams}` from the record **only into the laptop's own worker**
+(`keepArtifacts` guard, `local-runtime.ts:1526`); the daemon re-validates the
+seed against its own config (an invalid field is dropped with ONE grey notice,
+never fails the open).
+
+**D9 (S5b) pod rule (tightens §7).** A pod daemon has no switch, so it never
+emits `model_params`; but a hostile pod could put one in its `session/log`. The
+laptop's validated reader **drops `model_params` entries from any session not
+hosted by its own worker** before writing `<uid>.jsonl`, so pod-supplied
+history can never seed the laptop's model calls on a later resume. The client
+refuses Parameters on a pod session before sending (like `/profile`,
+`session.ts:2257-2259`).
+
+**D10 (S5c) UI.** Pure view-model `packages/tui/src/model-params-view.ts`
+(rows, ranges, «session» marks, disabled reasons, «Reset all (N)», the status
+text «<alias> · N session params») + key routing in a pure module; `ModelSheet`
+/ the Model|Profile panel only render. TUI: **→** on the current row only, esc,
+enter, ⌫ (mockup). Phone: `apps/mobile/src/screens/ModelSheet.tsx` pushes the
+page (variant B, bands Limits / Sampling / Model / From config), a free numeric
+field with the range, segmented effort, switch for images, «Not applied.»
+line; chat subtitle + Session-info row. New kit pieces the mockup marks «nuovo»
+(switch, in-row field, band-on-sheet) are added to the app, not invented
+per-screen. Offline / mid-turn → the row is inert with the standard
+empty-action words (P10c).
+
+#### Orchestrator decisions (owner delegated; recommended option taken)
+
+- OD1 Split S5a/S5b/S5c as above (L, honest).
+- OD2 Overrides apply to the main agent only, not sub-agents/title.
+- OD3 Key scheme D3 (alias / provider+id / profile-scoped start).
+- OD4 `reasoningEffort` levels `off|low|medium|high` (+ session `server`); no
+  token-budget knob.
+- OD5 `key` echoed in `set_model_params` (race refusal) rather than "applies to
+  whatever is current".
+- OD6 Stored-but-now-over-cap values are kept and applied as the min, shown,
+  not rewritten.
+- OD7 Seed only into the laptop's own worker; drop pod-hosted `model_params`
+  entries at the laptop reader (D9).
+- OD8 Context window floor = > 0 (the mockup's range); no extra floor.
+
+### Files
+
+S5a: `packages/config/src/schema.ts` · `providers.ts` (`lowerAlias`) ·
+`key-docs.ts` · `packages/core/src/model.ts` (`ChatRequest.topP`,
+`reasoningEffort`) · `packages/providers/src/select-provider.ts` ·
+`openai-provider.ts` · `anthropic-provider.ts` · `packages/cli/src/model-provider.ts`
+(+ the base-provider build in `wiring.ts`) · tests · `changelog.d/model-session-params.added.md`.
+
+S5b: `packages/protocol/src/{session.ts,methods.ts,updates.ts,session-log.ts}` ·
+`packages/providers/src/list-models.ts` (`reasoning` fact) · `packages/core/src/model-params.ts`
+(new, pure: key, validation, merge) · `packages/daemon/src/{session-log.ts,session-log-file.ts,
+session-log-store.ts,daemon-state-file.ts,hosted-session.ts,session-host.ts,connection.ts}` ·
+`packages/cli/src/model-provider.ts` (switch wrap) · `packages/client/src/{remote-client.ts,mapping.ts}`
+(+ the session/log reader filter, D9) · `packages/cli/src/local-runtime.ts` (seed) · tests.
+
+S5c: `packages/tui/src/model-params-view.ts` (new) · the Model|Profile panel
+component + its key module · status line · `apps/mobile/src/screens/ModelSheet.tsx`
++ page component + `ui/` switch · Session-info row · tests ·
+`changelog.d/model-session-params-c.added.md`.
+
+### Failure modes
+
+- **Server refuses a field** (`top_p`, `reasoning_effort`, anthropic effort):
+  one retry without it (existing F9 shape); the turn never fails on it.
+- **Out of range / unsupported** at set: `InvalidParams` with the reason, state
+  unchanged; the UI shows «Not applied. …».
+- **Race: model switched by another client** between opening and setting: key
+  mismatch → refused, the page reloads the view.
+- **Mid-turn set**: refused (`TurnInProgress`), like `/model`.
+- **Disconnect after set, before the update**: the reply or the next
+  `OpenResult` on re-attach carries the view (snapshot, like capabilities F5).
+- **Crash before the write lands** (`serve`): that one change is lost; the
+  reload restores the last paired entry (P5's F6 behaviour).
+- **Older build reads the log**: skips the non-critical entry, resumes on
+  config values, keeps the line (owner Q5).
+- **Older daemon**: `OpenResult.modelParams` absent → Parameters hidden; an
+  older client ignores the display update (unsupported once).
+- **Alias removed from config / provider gone**: its key stays in the map
+  (harmless, restored if it comes back); never applied to another model.
+- **Server now loads a smaller window**: min applied, view says «the most».
+- **Pod**: no switch → refused; a forged pod entry is dropped at the laptop
+  reader (D9); config defaults still apply to pod calls laptop-side (D2).
+- **Empty `set` / no-op**: idempotent, no log entry, no update.
+- **Profile switch**: new switch gets the same `paramsFor`; key may change
+  (D3), update emitted.
+
+### Tests
+
+Red before green for each (§9), mutation-checked where marked (M).
+
+S5a
+- config: the three keys parse; out-of-range and unknown effort refused with a
+  clear error; `lowerAlias` carries them (`packages/config/test/`).
+- providers (injected `fetch`): openai payload has `temperature`/`top_p`/
+  `reasoning_effort` from config defaults; request value wins over default;
+  `off` = the two switches; absent = field absent (M: drop the `??` → fails);
+  a 400 on `top_p` retries once without it; anthropic `top_p` + effort field.
+- switch: `forEntry` passes the entry's defaults.
+
+S5b
+- pure `model-params.ts`: key scheme incl. profile-scoped start and the
+  no-collision property; validation table (each boundary in/out); merge with
+  `null` reset.
+- daemon (fake provider spying on `ChatRequest`): set → next request carries
+  the override; switch away → config value; switch back → override again (Q2,
+  M); `contextWindow()` min; `"server"` sends nothing even with a config value;
+  key mismatch refused; mid-turn refused; pod session (no switch) refused.
+- persistence: set → log has `model_params` whole state; after `base`
+  re-logged; `serve` restart restores via sidecar entry; a tail entry after
+  `logHead` ignored; laptop load folds the last; resume seeds the worker only
+  (hop/pod: not seeded, M); `LOG_ENTRY_CRITICAL.model_params === false`; an
+  unknown-type reader skips it.
+- D9: a pod session's `session/log` containing `model_params` → laptop file
+  lacks it (M: remove the filter → test fails).
+- protocol: schemas strip unknown fields; `json-schema` drift test regenerated.
+
+S5c
+- view-model unit tests (marks, ranges, disabled reasons, «Reset all (N)»,
+  status text); TUI `ink-testing-library` frames: → opens only on the current
+  row, esc back, ⌫ resets, «Not applied.» line; phone component test of the
+  page and the subtitle.
+
+## Execution
+
+*(empty — S5a not started)*
+
+## Review
+
+*(empty)*
