@@ -13,3 +13,4 @@ export * from "./secret-file.ts";
 export * from "./private-path.ts";
 export * from "./win-dpapi.ts";
 export * from "./win-acl.ts";
+export * from "./win-proc.ts";

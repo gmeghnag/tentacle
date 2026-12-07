@@ -65,6 +65,26 @@ function tightenModes(configDir: string): void {
   }
 }
 
+/** The field-level acceptance `readAppsKey` applies, before any crypto import. */
+function looksLikeAppsKey(value: unknown): boolean {
+  const record = value as Record<string, unknown> | null;
+  if (record?.v !== 2) {
+    return false;
+  }
+  const jwk = record.ed25519 as Record<string, unknown> | null | undefined;
+  const pq = record.mldsa65 as Record<string, unknown> | null | undefined;
+  const x = jwk?.x;
+  const seed = typeof pq?.seed === "string" ? decodeBase64Url(pq.seed) : undefined;
+  return (
+    jwk?.kty === "OKP" &&
+    jwk.crv === "Ed25519" &&
+    typeof jwk.d === "string" &&
+    typeof x === "string" &&
+    decodeBase64Url(x)?.length === APPS_KEY_BYTES &&
+    seed?.length === MLDSA_SEED_BYTES
+  );
+}
+
 /** The key as it is on disk; never creates one. */
 export async function readAppsKey(
   configDir: string,
@@ -73,7 +93,8 @@ export async function readAppsKey(
   const path = keyPath(configDir);
   // On Windows the file is a DPAPI envelope (docs/feat/windows-secrets.md); a
   // legacy plain one is sealed here. One that cannot be opened is refused, never replaced.
-  const read = readSecretFile(path, secrets);
+  // Sealed only when it is a v2 key as far as its fields go (a refused record keeps its bytes).
+  const read = readSecretFile(path, secrets, (t) => looksLikeAppsKey(JSON.parse(t) as unknown));
   if (read.kind === "missing") {
     const reason = existsSync(v1Path(configDir))
       ? "the publisher key predates post-quantum signing; apps published with it cannot be renewed — publish again"

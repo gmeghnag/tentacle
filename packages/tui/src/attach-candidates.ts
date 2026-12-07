@@ -71,6 +71,18 @@ export function tokenizePaths(text: string): TokenizeResult {
       i += 1;
       continue;
     }
+    if (!started && /^(?:[A-Za-z]:\\|\\\\)/.test(text.slice(i, i + 3))) {
+      // An UNQUOTED Windows path (`C:\Users\me\x.png`, `\\server\share\x.png`) at
+      // the start of a token keeps its backslashes literally up to the next
+      // whitespace — they are separators, not escapes (a POSIX name that really
+      // starts `C:\` is read literally too: the drag forms never produce one).
+      while (i < text.length && !/\s/.test(text[i] ?? "")) {
+        token += text[i];
+        i += 1;
+      }
+      started = true;
+      continue;
+    }
     if (char === "\\") {
       const next = text[i + 1];
       if (next === undefined) {

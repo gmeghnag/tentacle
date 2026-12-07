@@ -204,7 +204,20 @@ export interface DesktopLinkOptions {
   readonly actionTimeoutMs?: number;
   /** Default `DESKTOP_MAX_LINE_BYTES`; a test lowers it instead of piping 32 MiB. */
   readonly maxLineBytes?: number;
+  /**
+   * Default `DESKTOP_DRAIN_GRACE_MS`: how long an exit waits for the child's
+   * stdout to end before it fails what is pending. A test lowers it.
+   */
+  readonly drainGraceMs?: number;
 }
+
+/**
+ * A reply already in the pipe wins over the exit that follows it, but the pipe
+ * is not trusted to end: on win32 a child that died while a request was being
+ * written to it can leave its stdout stream open for good, and a call waiting
+ * on that drain would hang to its deadline. A reply not read by now is lost.
+ */
+export const DESKTOP_DRAIN_GRACE_MS = 250;
 
 export interface DesktopLink {
   /** Probe ONCE (bounded), spawning only when a helper exists. Idempotent. */
@@ -238,6 +251,11 @@ const MALFORMED = "the desktop helper sent a malformed reply";
 const OVERSIZE = "the desktop helper sent an oversized reply";
 const STOPPED = DESKTOP_STOPPED_MESSAGE;
 const CLOSED = "the desktop link is closed";
+
+/** A sink call's late failure (a dead pipe) is the exit event's business, never an unhandled rejection. */
+function swallow(result: unknown): void {
+  if (result instanceof Promise) result.catch(() => {});
+}
 
 export function createDesktopLink(options: DesktopLinkOptions): DesktopLink {
   const spawner: DesktopSpawner =
@@ -290,8 +308,11 @@ export function createDesktopLink(options: DesktopLinkOptions): DesktopLink {
     const stdin = child?.stdin;
     if (stdin === null || stdin === undefined) return;
     try {
-      stdin.write(encodeDesktopRequest({ id, ...request } as never));
-      stdin.flush?.();
+      // A FileSink reports a dead pipe ASYNCHRONOUSLY (a rejected promise from
+      // `write`/`flush`, `EPIPE` on win32); unhandled, it is an unhandled
+      // rejection that aborts a running test — the exit event is the news.
+      swallow(stdin.write(encodeDesktopRequest({ id, ...request } as never)));
+      swallow(stdin.flush?.());
     } catch {
       // the child died between the decision and the write
     }
@@ -370,7 +391,12 @@ export function createDesktopLink(options: DesktopLinkOptions): DesktopLink {
       } catch {
         // already closed
       }
-      void finished.then(() => {
+      let graceTimer: ReturnType<typeof setTimeout> | undefined;
+      const grace = new Promise<void>((resolveGrace) => {
+        graceTimer = setTimeout(resolveGrace, options.drainGraceMs ?? DESKTOP_DRAIN_GRACE_MS);
+      });
+      void Promise.race([finished, grace]).then(() => {
+        clearTimeout(graceTimer);
         if (child !== proc) return; // killed earlier: its pendings are already failed
         child = undefined;
         failAll(STOPPED);
