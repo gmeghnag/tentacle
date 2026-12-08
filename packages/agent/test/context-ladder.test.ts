@@ -179,6 +179,18 @@ describe("T1: the 262,144 trigger", () => {
     ]);
     const summary = messages.find((message) => message.compacted !== undefined);
     expect(summary?.compacted?.fromTokens).toBeGreaterThanOrEqual(255_200);
+    // The ladder's compaction is TOLD, right after its barrier, with the
+    // figures it computed (D3). On main this step only emitted the barrier.
+    expect(turns[4]?.filter((event) => event.type === "turn_notice")).toEqual([
+      {
+        type: "turn_notice",
+        cause: "context_full",
+        action: "compacted",
+        outcome: "retrying",
+        before: summary?.compacted?.fromTokens,
+        after: summary?.compacted?.toTokens,
+      },
+    ]);
     const retried = sent.at(-1);
     expect(retried).toBeDefined();
     expect(retried?.messages).toContainEqual(summary);
@@ -218,6 +230,9 @@ describe("T3: the three exits, the ladder's outcomes", () => {
       "automatic compaction is off (context.autoCompact)",
     );
     expect(events.some((event) => event.type === "context_reset")).toBe(false);
+    // The fail step stays the error: no turn notice duplicates the failure line
+    // (D3, Orchestrator decision 2).
+    expect(events.some((event) => event.type === "turn_notice")).toBe(false);
     expect(messages.length).toBe(before + 1); // only the user's own message
   });
 
@@ -351,6 +366,21 @@ describe("T3: the three exits, the ladder's outcomes", () => {
     expect(error).toBeUndefined();
     expect(events.some((event) => event.type === "context_reset")).toBe(false);
     expect(model.requests.some((request) => isSummary(request))).toBe(false);
+    // A prune that made room is TOLD, with the before → after estimate the fit
+    // check itself computed (D3). On main this step was silent.
+    const pruned = events.filter((event) => event.type === "turn_notice");
+    expect(pruned).toHaveLength(1);
+    expect(pruned[0]).toMatchObject({
+      cause: "context_full",
+      action: "pruned",
+      outcome: "retrying",
+    });
+    const [notice] = pruned;
+    const before = notice?.type === "turn_notice" ? notice.before : undefined;
+    const after = notice?.type === "turn_notice" ? notice.after : undefined;
+    expect(before).toBeGreaterThan(0);
+    expect(after).toBeGreaterThan(0);
+    expect(before).toBeGreaterThan(after ?? 0);
     expect(events.at(-1)).toEqual({ type: "turn_end", reason: "end_turn" });
   });
 });

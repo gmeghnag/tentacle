@@ -281,7 +281,75 @@ Red first for each (show the failing assertion, not an import error), then green
 
 ## Execution
 
-*— pending*
+*— Claude (claude-code agent), 2026-12-09*
+
+Load-bearing check re-run: `rg -n "turn_notice|describeNotice" packages apps` →
+no hits before the change; `UPDATE_CLASS` is a total `Record`
+(`updates.ts:637`). Held.
+
+Built in the plan's dependency order:
+
+1. **core** — new `packages/core/src/turn-notice.ts` (`TurnNotice`,
+   `NoticeContext`, `describeNotice`, `noticeRow`), exported from `index.ts`.
+   `describeNotice` delegates the cut causes to the kept-exported
+   `truncationNotice` (one definition; parity in the TUI/phone wording).
+   `context_full` rows: `pruned`/`compacted` are `info("Context trimmed · …")`
+   / `info("Context compacted · …")` with `formatTokens` figures; every other
+   combo is `warning("Context full", "couldn't make room")`. `full` is
+   `noticePlainText(short)`.
+2. **protocol** — `TurnNoticeSchema` (strip, closed enums), union member,
+   `UPDATE_CLASS.turn_notice = "display"`; `TruncatedReplySchema`/member/class
+   removed. `protocol.d/context-turn-notice.md` added; `bun run schema:export`
+   regenerated `packages/protocol/schema/protocol.json` (json-schema test green).
+3. **agent** — `AgentEvent` member `{type:"turn_notice"} & TurnNotice`; the four
+   D2 sites rewritten; `fitsContext` now returns `{fits, promptTokens} |
+   undefined` so the prune notice reports the estimate it already computed;
+   the prune-that-fits and the post-`context_reset` compaction yields added.
+4. **daemon/client** — both mapping arms carry the figures only when present.
+5. **cli** — `render.ts` arm + `turnNoticeLine` (tag `[truncated]` for the cut
+   causes, `[context]` for the ladder rows — a small choice the plan left open);
+   `AnswerSplit` dedupe key `${cause}/${action}/${outcome}`;
+   `log-events.ts` uses `describeNotice(...).full`.
+6. **tui / phone** — both `case "turn_notice"` keep the exact re-ask fold for
+   the cut causes and push `noticeRow` for `context_full` (nothing for
+   `compacted`).
+7. **tests** — migrated 15 files; renamed `protocol/.../truncated-kind.test.ts`
+   → `turn-notice-kind.test.ts` and the two mapping tests →
+   `turn-notice-mapping.test.ts`; new `core/test/turn-notice.test.ts` (3×4×2 ×
+   answered × again totality, parity table, figures, `noticeRow`).
+
+**Red before green**
+
+- `core/test/turn-notice.test.ts` on a skeleton without `formatTokens`: 4 fail
+  (`Received: "Context trimmed · 118000 → 92000 tokens"`), then 10 pass.
+- Mutation checks (reverted after each):
+  - drop the prune yield → `context-ladder` “a forced prune that fits retries
+    without compacting” fails (13 pass / 1 fail);
+  - drop the compaction yield → T1 fails (13/1);
+  - `noticeRow` never `null` → TUI “an auto-compaction adds no second row” and
+the phone parity case fail (`Received: "○ Context compacted · 126k → 14k
+    tokens"`), 33 pass / 3 fail.
+
+**Drift from the Implementation**
+
+- The prune `after` is `fit.promptTokens` (the planned estimate), as designed.
+- The plan's notion that a `turn_notice` would fail an older client is handled
+  by the wire removal + `protocol.d/` note; nothing else changed.
+- `packages/core/src/truncation.ts`'s header comment now names `turn_notice`
+  (cosmetic).
+- `apps/mobile/test/transcript.test.ts` could not be executed in this worktree
+  (`apps/mobile` has no `node_modules`; `highlight.js` is not installed).
+  `reask-parity.test.ts` runs green after linking `@tentacle/*` into
+  `apps/mobile/node_modules` (gitignored); the transcript test's edits are the
+  same mechanical event-shape swaps, and the fixture is JSON-valid.
+
+Verification run here: core/turn-notice, protocol kind + json-schema,
+client/daemon mapping, cli render, tui harness/notice/command-echo, agent
+truncated/empty/context-full/context-ladder, mobile reask-parity — all green
+(see per-slice report). `biome check` on every changed file: clean. Per-package
+`tsc` on the touched packages shows only pre-existing environment errors (no
+`@tentacle/protocol` path in the tui/daemon test projects, missing DOM libs,
+missing mobile deps).
 
 ## Review
 

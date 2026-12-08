@@ -88,7 +88,9 @@ describe("the echo is never conversation", () => {
     // one, so the same cut reported twice in one turn is ONE notice.
     // Mutation: append the echo as a user item → `turnNotices` restarts and the
     // second cut prints a second line.
-    const cut: AgentEvent[] = [{ type: "truncated_reply", reason: "cut", retrying: false }];
+    const cut: AgentEvent[] = [
+      { type: "turn_notice", cause: "stream_cut", action: "none", outcome: "failed" },
+    ];
     const without = fold(midTurn(), cut);
     const twice = fold(without, cut);
     const withEcho = fold(appendCommandEcho(without, "/help"), cut);

@@ -423,8 +423,8 @@ describe("ProxyModelProvider — the stop reason crosses the tunnel", () => {
     }
     expect(error).toBeInstanceOf(ModelStreamCutError);
     expect(ran).toBe(0);
-    expect(events.flatMap((e) => (e.type === "truncated_reply" ? [e.reason] : []))).toEqual([
-      "length",
+    expect(events.flatMap((e) => (e.type === "turn_notice" ? [e.cause] : []))).toEqual([
+      "output_limit",
     ]);
   });
 });

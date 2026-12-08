@@ -16,10 +16,11 @@ import type { AttachmentRef, ChatMessage, Notice, ToolDiffDetail } from "@tentac
 import {
   CONNECTION_DROPPED_HEADLINE,
   cutReplyNotice,
+  describeNotice,
   emptyTurnNotice,
   jobEndNotice,
+  noticeRow,
   toolLabel,
-  truncationNotice,
   unsupportedText,
 } from "@tentacle/core";
 import type { ArtifactMeta } from "@tentacle/protocol";
@@ -739,29 +740,35 @@ function applyAgentEvent(state: State, event: StreamEvent, at: At): State {
     // as a silent anomaly. Each is a notice, as in the TUI: dropping one hides
     // why a reply was cut, why the history was repaired, or that a turn produced
     // nothing at all (plan F20's sibling rule — never silent on what a client
-    // must act on).
-    case "truncated_reply": {
+    // must act on). The words are core's ONE describer
+    // (docs/feat/context-turn-notice.md).
+    case "turn_notice": {
+      const answered = hasAnswerText(state);
+      if (event.cause === "context_full") {
+        // `null` for an auto-compaction: its barrier already drew the separator
+        // with the same figures, as in the TUI.
+        const row = noticeRow(event, { answered });
+        return row === null ? state : pushTyped(state, row);
+      }
       // A re-asked round repeats its cause: said ONCE per turn, as the TUI does
       // (`noticeSeenThisTurn`). A re-ask that cuts AGAIN is the same fact
       // continued, so it REPLACES that line in place (docs/feat/harness-notices.md
       // S2.6) — the phone folds the same agent events as the TUI and a parity
       // test pins the two agrees. Only the re-ask's OWN round merges, and a
-      // `cut` never does: a cut later in the turn is a separate fact
+      // `stream_cut` never does: a cut later in the turn is a separate fact
       // (Review round 3 MEDIUM-1).
-      const at = event.reason === "length" ? reaskContinueAt(state) : -1;
-      const answered = hasAnswerText(state);
-      const notice = truncationNotice(event.reason, {
+      const at = event.cause === "output_limit" ? reaskContinueAt(state) : -1;
+      const notice = describeNotice(event, {
         answered,
-        retrying: event.retrying,
         ...(at >= 0 ? { again: true } : {}),
-      });
+      }).short;
       if (at >= 0) {
         return mergeContinueNotice(state, at, notice);
       }
       if (noticeSeenThisTurn(state, notice.text)) {
         return state;
       }
-      const live = event.reason === "length" && event.retrying;
+      const live = event.cause === "output_limit" && event.outcome === "retrying";
       return pushTyped(state, notice, live ? (answered ? "answered" : "empty") : undefined);
     }
     case "empty_turn":

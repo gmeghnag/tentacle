@@ -11,8 +11,8 @@
     { "type": "tool_phase", "id": "c1", "phase": "running" },
     { "type": "tool_result", "id": "c1", "name": "fs_read", "result": { "content": "hello" } },
     { "type": "text", "delta": "It says hello." },
-    { "type": "truncated_reply", "reason": "length", "retrying": true },
-    { "type": "truncated_reply", "reason": "length", "retrying": false },
+    { "type": "turn_notice", "cause": "output_limit", "action": "continue", "outcome": "retrying" },
+    { "type": "turn_notice", "cause": "output_limit", "action": "none", "outcome": "failed" },
     { "type": "turn_ended", "outcome": "ended" }
   ]
 }

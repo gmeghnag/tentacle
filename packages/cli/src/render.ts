@@ -5,8 +5,8 @@
  */
 import type { AgentEvent } from "@tentacle/agent";
 import {
-  type TruncationReason,
-  truncationNotice as cutNotice,
+  type TurnNotice,
+  describeNotice,
   describeRepairs,
   emptyTurnNotice,
   noticePlainText,
@@ -72,11 +72,11 @@ export function render(event: AgentEvent): string {
       // A system privacy notice (docs/feat/mobile-sensors-tools.md D5): the word
       // says WHAT it is, as in the TUI.
       return `\n[privacy] ${event.text}\n`;
-    case "truncated_reply":
+    case "turn_notice":
       // A partial answer is never presented as a complete one. `AnswerSplit`
       // owns the per-turn dedupe and the "was anything shown?" fact, so this
       // arm (the raw per-event renderer) names the conservative case.
-      return `\n[truncated] ${noticePlainText(cutNotice(event.reason, { answered: true, retrying: event.retrying }))}\n`;
+      return turnNoticeLine(event, true);
     case "empty_turn":
       // The turn produced nothing: on stderr with the rest of the trace, so
       // stdout stays clean data while the user still learns why.
@@ -91,24 +91,15 @@ export function render(event: AgentEvent): string {
 }
 
 /**
- * The two facts a `truncated_reply` trace line needs: the loop's own `retrying`
- * (never derived from the reason) and whether this turn's answer reached stdout.
+ * The trace line for a `turn_notice`, with the ONE fact the renderer cannot
+ * know: whether this turn's answer already reached stdout
+ * (docs/feat/context-turn-notice.md). The words come from core's
+ * `describeNotice`, the same source the TUI and the phone fold — the tag only
+ * separates the notice's family on a trace stream.
  */
-export interface TruncationNotice {
-  readonly reason: TruncationReason;
-  readonly retrying: boolean;
-  readonly answered: boolean;
-}
-
-/**
- * The `[truncated]` trace line, with the ONE fact the renderer cannot know:
- * whether this turn had already written an answer (docs/fix/truncated-reply-silent.md).
- * `retrying` comes from the EVENT, never from the reason: the loop's re-ask
- * budget may already be spent (Review MEDIUM-2).
- */
-export function truncationNotice(event: TruncationNotice): string {
-  const said = cutNotice(event.reason, { answered: event.answered, retrying: event.retrying });
-  return `\n[truncated] ${noticePlainText(said)}\n`;
+export function turnNoticeLine(event: TurnNotice, answered: boolean): string {
+  const tag = event.cause === "context_full" ? "[context]" : "[truncated]";
+  return `\n${tag} ${describeNotice(event, { answered }).full}\n`;
 }
 
 /**
@@ -160,16 +151,15 @@ export class AnswerSplit {
    */
   private repairNoticed = false;
   /**
-   * The `truncated_reply` notice already shown for THIS turn, keyed
-   * `reason/retrying`. The reducer's own rule, one layer up
-   * (docs/fix/truncated-reply-silent.md): a re-asked round cuts again and repeats
+   * The `turn_notice` already shown for THIS turn, keyed
+   * `cause/action/outcome`. The reducer's own rule, one layer up
+   * (docs/feat/context-turn-notice.md): a re-asked round cuts again and repeats
    * its cause, and the user needs the fact once — but when the re-ask budget is
-   * spent the SECOND fact is a different one (`retrying: false`), so it gets its
-   * own line (Review MEDIUM-2). Reset by `turn_end`, so the next turn may say it
-   * again.
+   * spent the SECOND fact is a different one (`outcome: failed`), so it gets its
+   * own line. Reset by `turn_end`, so the next turn may say it again.
    */
-  private truncationNoticed: string | null = null;
-  /** Whether this turn's model text reached stdout (see `truncationNoticed`). */
+  private turnNoticed: string | null = null;
+  /** Whether this turn's model text reached stdout (see `turnNoticed`). */
   private turnAnswered = false;
 
   /**
@@ -201,7 +191,7 @@ export class AnswerSplit {
     } else if (event.type === "turn_end") {
       out = this.outCursorAtLineStart ? "" : "\n";
       err = event.reason === "end_turn" ? "" : `[stopped: ${event.reason}]\n`;
-      this.truncationNoticed = null;
+      this.turnNoticed = null;
       this.turnAnswered = false;
     } else {
       if (event.type === "history_repaired") {
@@ -211,23 +201,17 @@ export class AnswerSplit {
         }
         this.repairNoticed = true;
       }
-      if (event.type === "truncated_reply") {
+      if (event.type === "turn_notice") {
         // Once per TURN for the SAME fact, and honest about whether an answer
-        // was on screen. The key is `(reason, retrying)`: a re-asked round that
-        // cuts again is a NEW fact ("no further retry"), not a repeat of the
-        // first one (Review MEDIUM-2) — so it must not be dropped.
-        const key = `${event.reason}/${event.retrying}`;
-        if (this.truncationNoticed === key) {
+        // was on screen. The key is `(cause, action, outcome)`: a re-asked round
+        // that cuts again is a NEW fact ("no further retry"), not a repeat of
+        // the first one — so it must not be dropped.
+        const key = `${event.cause}/${event.action}/${event.outcome}`;
+        if (this.turnNoticed === key) {
           return { out: "", err: "" };
         }
-        this.truncationNoticed = key;
-        err = this.freshLine(
-          truncationNotice({
-            reason: event.reason,
-            retrying: event.retrying,
-            answered: this.turnAnswered,
-          }),
-        );
+        this.turnNoticed = key;
+        err = this.freshLine(turnNoticeLine(event, this.turnAnswered));
         if (err !== "") {
           this.traced = true;
         }

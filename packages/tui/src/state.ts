@@ -23,11 +23,12 @@ import {
   type Notice,
   compactionOf,
   cutReplyNotice,
+  describeNotice,
   emptyTurnNotice,
   info,
   jobEndNotice,
   jobNaming,
-  truncationNotice,
+  noticeRow,
   unsupportedText,
   warning,
 } from "@tentacle/core";
@@ -815,31 +816,37 @@ export function applyEvent(state: DisplayState, event: AgentEvent, now: number):
       // D5): neutral grey, and the word says WHAT it is even in monochrome.
       return pushNoticeItem(state, info(`Privacy: ${event.text}`));
 
-    // A reply cut at the model's output limit, or a stream cut outright: shown,
-    // because a partial answer presented as complete is the bug being fixed
-    // (docs/fix/truncated-reply-silent.md). `cut` also fails the turn, so the
-    // App's own error path adds the failure line.
-    case "truncated_reply": {
+    // A reply cut at the model's output limit, a stream cut outright, or a
+    // context the recovery ladder trimmed/compacted: ONE typed fact, worded by
+    // core's `describeNotice` (docs/feat/context-turn-notice.md). A partial
+    // answer presented as complete is the bug being fixed; a silent prune is
+    // the other one.
+    case "turn_notice": {
+      const answered = turnHasAnswerText(state);
+      if (event.cause === "context_full") {
+        // The row is core's: `null` for an auto-compaction, whose barrier
+        // already drew the separator with the same figures.
+        const row = noticeRow(event, { answered });
+        return row === null ? state : pushNoticeItem(state, row);
+      }
       // The loop says whether a re-ask is coming; the frontends no longer guess
-      // it from the reason (Review MEDIUM-2). A re-ask that cuts AGAIN is the
-      // same fact continued, not a second one: it REPLACES the line it belongs
-      // to (in place, so the block keeps its position above the reply) with the
-      // merged wording, instead of printing two near-identical lines
+      // it from the cause. A re-ask that cuts AGAIN is the same fact continued,
+      // not a second one: it REPLACES the line it belongs to (in place, so the
+      // block keeps its position above the reply) with the merged wording,
+      // instead of printing two near-identical lines
       // (docs/feat/harness-notices.md S2.6).
       //
       // Only the re-ask's OWN round merges (`reaskContinueAt`): a cut LATER in
       // the turn — after the re-asked reply ran tools or was followed by more
       // text — is a separate fact and is appended at its own place, never
       // rewritten onto the line near the top of the turn (Review round 3
-      // MEDIUM-1). A `cut` reason is a different fact too (the stream died, no
+      // MEDIUM-1). A `stream_cut` is a different fact too (the stream died, no
       // re-ask follows), so it never merges either.
-      const at = event.reason === "length" ? reaskContinueAt(state) : -1;
-      const answered = turnHasAnswerText(state);
-      const notice = truncationNotice(event.reason, {
+      const at = event.cause === "output_limit" ? reaskContinueAt(state) : -1;
+      const notice = describeNotice(event, {
         answered,
-        retrying: event.retrying,
         ...(at >= 0 ? { again: true } : {}),
-      });
+      }).short;
       if (at >= 0) {
         return mergeContinueNotice(state, at, notice);
       }
@@ -847,7 +854,7 @@ export function applyEvent(state: DisplayState, event: AgentEvent, now: number):
         return state;
       }
       const item = noticeItemOf(notice);
-      const live = event.reason === "length" && event.retrying;
+      const live = event.cause === "output_limit" && event.outcome === "retrying";
       const reask = answered ? ("answered" as const) : ("empty" as const);
       return { ...state, items: append(state.items, live ? { ...item, reask } : item) };
     }

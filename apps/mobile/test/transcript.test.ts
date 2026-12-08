@@ -652,7 +652,9 @@ test("the link status is state, never a row (the screen draws its banner)", () =
 });
 
 test("the daemon's explanations become notices, never silence", () => {
-  const cut = fold([{ type: "truncated_reply", reason: "length", retrying: false }]);
+  const cut = fold([
+    { type: "turn_notice", cause: "output_limit", action: "none", outcome: "failed" },
+  ]);
   expect(cut.rows[0]?.kind).toBe("notice");
   const empty = fold([{ type: "empty_turn" }]);
   expect(empty.rows[0]?.kind).toBe("notice");
@@ -687,7 +689,9 @@ describe("harness levels: the TUI's table, so the phone can draw `▲` vs `◇`"
   // docs/feat/mobile-harness-notices.md S1 / `packages/tui/src/state.ts:724`,`:730`.
   // Mutation: drop a `"warn"` in `transcript.ts` → the matching case goes red.
   test("a cut reply and an empty turn WARN; a hook note is info; a repair and a leak add no row", () => {
-    const cut = fold([{ type: "truncated_reply", reason: "length", retrying: false }]);
+    const cut = fold([
+      { type: "turn_notice", cause: "output_limit", action: "none", outcome: "failed" },
+    ]);
     expect(levelOfRow(cut.rows[0])).toBe("warn");
     const empty = fold([{ type: "empty_turn" }]);
     expect(levelOfRow(empty.rows[0])).toBe("warn");
@@ -731,8 +735,8 @@ describe("harness levels: the TUI's table, so the phone can draw `▲` vs `◇`"
     const s = fold([
       { type: "turn_started", turnId: "t1", own: true },
       text("part one"),
-      { type: "truncated_reply", reason: "length", retrying: true },
-      { type: "truncated_reply", reason: "length", retrying: false },
+      { type: "turn_notice", cause: "output_limit", action: "continue", outcome: "retrying" },
+      { type: "turn_notice", cause: "output_limit", action: "none", outcome: "failed" },
     ]);
     const notices = s.rows.filter((r) => r.kind === "notice");
     expect(notices).toHaveLength(1);
@@ -742,7 +746,7 @@ describe("harness levels: the TUI's table, so the phone can draw `▲` vs `◇`"
     const first = fold([
       { type: "turn_started", turnId: "t1", own: true },
       text("part one"),
-      { type: "truncated_reply", reason: "length", retrying: true },
+      { type: "turn_notice", cause: "output_limit", action: "continue", outcome: "retrying" },
     ]);
     const firstNotice = first.rows.find((r) => r.kind === "notice");
     const mergedKey = notices[0]?.kind === "notice" ? notices[0].key : "";
@@ -780,12 +784,12 @@ describe("the truncation merge is scoped to the re-ask's OWN round (Review round
     const s = fold([
       { type: "turn_started", turnId: "t1", own: true },
       text("part one"),
-      { type: "truncated_reply", reason: "length", retrying: true },
+      { type: "turn_notice", cause: "output_limit", action: "continue", outcome: "retrying" },
       text(" continued"),
       { type: "tool_start", id: "t1", name: "fs_read", arguments: '{"path":"a"}' },
       { type: "tool_result", id: "t1", name: "fs_read", result: { content: "hi" } },
       text("final round"),
-      { type: "truncated_reply", reason: "length", retrying: false },
+      { type: "turn_notice", cause: "output_limit", action: "none", outcome: "failed" },
     ]);
     expect(noticeTexts(s)).toEqual([
       "Reply cut · asking it to continue",
@@ -801,11 +805,11 @@ describe("the truncation merge is scoped to the re-ask's OWN round (Review round
     const s = fold([
       { type: "turn_started", turnId: "t1", own: true },
       text("part one"),
-      { type: "truncated_reply", reason: "length", retrying: true },
+      { type: "turn_notice", cause: "output_limit", action: "continue", outcome: "retrying" },
       { type: "turn_ended", turnId: "t1", outcome: "cancelled" },
       { type: "user_message", text: "another question" },
       { type: "turn_started", turnId: "t2", own: true },
-      { type: "truncated_reply", reason: "length", retrying: false },
+      { type: "turn_notice", cause: "output_limit", action: "none", outcome: "failed" },
     ]);
     expect(noticeTexts(s)).toEqual(["Reply cut at the output limit", "Empty reply"]);
   });
@@ -814,9 +818,9 @@ describe("the truncation merge is scoped to the re-ask's OWN round (Review round
     const s = fold([
       { type: "turn_started", turnId: "t1", own: true },
       text("part one"),
-      { type: "truncated_reply", reason: "length", retrying: true },
+      { type: "turn_notice", cause: "output_limit", action: "continue", outcome: "retrying" },
       text(" and more"),
-      { type: "truncated_reply", reason: "cut", retrying: false },
+      { type: "turn_notice", cause: "stream_cut", action: "none", outcome: "failed" },
     ]);
     expect(noticeTexts(s)).toEqual([
       "Reply cut · asking it to continue",

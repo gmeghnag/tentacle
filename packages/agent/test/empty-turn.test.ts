@@ -59,7 +59,7 @@ describe("case (4): the model says nothing and the nudges run out", () => {
     expect(events.at(-1)).toEqual({ type: "turn_end", reason: "end_turn" });
     // The turn is NOT a failure: an empty reply is not an error (unchanged
     // behaviour for a small model that returns nothing).
-    expect(types(events)).not.toContain("truncated_reply");
+    expect(types(events)).not.toContain("turn_notice");
   });
 
   test("a turn that DID say something never gets the empty-turn notice", async () => {
@@ -75,7 +75,7 @@ describe("case (4): the model says nothing and the nudges run out", () => {
       events.push(event);
     }
     expect(types(events)).not.toContain("empty_turn");
-    expect(types(events)).not.toContain("truncated_reply");
+    expect(types(events)).not.toContain("turn_notice");
   });
 });
 
@@ -95,8 +95,8 @@ describe("case (3): an empty reply cut by 'length'", () => {
       events.push(event);
     }
     // The cut is announced, the reply arrives, the turn ends normally.
-    expect(events.filter((e) => e.type === "truncated_reply")).toEqual([
-      { type: "truncated_reply", reason: "length", retrying: true },
+    expect(events.filter((e) => e.type === "turn_notice")).toEqual([
+      { type: "turn_notice", cause: "output_limit", action: "continue", outcome: "retrying" },
     ]);
     expect(events.at(-1)).toEqual({ type: "turn_end", reason: "end_turn" });
     expect(messages.filter((m) => m.role === "assistant").map((m) => m.content)).toEqual([
@@ -149,7 +149,7 @@ describe("case (3): an empty reply cut by 'length'", () => {
     for await (const event of session.send("hi")) {
       events.push(event);
     }
-    expect(types(events)).toContain("truncated_reply");
+    expect(types(events)).toContain("turn_notice");
     expect(types(events)).not.toContain("empty_turn");
     // The partial answer is the turn's assistant message, kept for the next turn.
     // (A trailing EMPTY assistant message after the nudges run out is pre-existing

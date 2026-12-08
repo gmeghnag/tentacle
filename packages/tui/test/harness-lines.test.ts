@@ -50,10 +50,12 @@ describe("the truncated pair collapses into ONE line (S2.6)", () => {
     let s = startTurn(initialState, "q", 1);
     s = fold(s, [
       { type: "text", delta: "partial " },
-      { type: "truncated_reply", reason: "length", retrying: true },
+      { type: "turn_notice", cause: "output_limit", action: "continue", outcome: "retrying" },
     ]);
     const afterFirst = s.items.length;
-    s = fold(s, [{ type: "truncated_reply", reason: "length", retrying: false }]);
+    s = fold(s, [
+      { type: "turn_notice", cause: "output_limit", action: "none", outcome: "failed" },
+    ]);
     const notices = s.items.filter((i) => i.kind === "notice");
     expect(notices).toHaveLength(1);
     expect(notices[0]).toEqual({
@@ -71,7 +73,7 @@ describe("the truncated pair collapses into ONE line (S2.6)", () => {
     let s = startTurn(initialState, "q", 1);
     s = fold(s, [
       { type: "text", delta: "partial " },
-      { type: "truncated_reply", reason: "length", retrying: true },
+      { type: "turn_notice", cause: "output_limit", action: "continue", outcome: "retrying" },
       { type: "text", delta: "and the rest" },
       { type: "turn_end", reason: "end_turn" },
     ]);
@@ -86,12 +88,12 @@ describe("the truncated pair collapses into ONE line (S2.6)", () => {
     let s = startTurn(initialState, "q", 1);
     s = fold(s, [
       { type: "text", delta: "part one" },
-      { type: "truncated_reply", reason: "length", retrying: true },
+      { type: "turn_notice", cause: "output_limit", action: "continue", outcome: "retrying" },
       { type: "text", delta: " continued, calling a tool" },
       { type: "tool_start", id: "t1", name: "fs_read", arguments: '{"path":"a"}' },
       { type: "tool_result", id: "t1", name: "fs_read", result: { content: "hi" } },
       { type: "text", delta: "final round" },
-      { type: "truncated_reply", reason: "length", retrying: false },
+      { type: "turn_notice", cause: "output_limit", action: "none", outcome: "failed" },
     ]);
     const notices = s.items.filter((i) => i.kind === "notice");
     expect(notices).toHaveLength(2);
@@ -107,9 +109,9 @@ describe("the truncated pair collapses into ONE line (S2.6)", () => {
     let s = startTurn(initialState, "q", 1);
     s = fold(s, [
       { type: "text", delta: "part one" },
-      { type: "truncated_reply", reason: "length", retrying: true },
+      { type: "turn_notice", cause: "output_limit", action: "continue", outcome: "retrying" },
       { type: "text", delta: " and more" },
-      { type: "truncated_reply", reason: "cut", retrying: false },
+      { type: "turn_notice", cause: "stream_cut", action: "none", outcome: "failed" },
     ]);
     expect(s.items.filter((i) => i.kind === "notice").map((i) => i.text)).toEqual([
       "Reply cut · asking it to continue",
@@ -125,11 +127,13 @@ describe("the truncated pair collapses into ONE line (S2.6)", () => {
     let s = startTurn(initialState, "q1", 1);
     s = fold(s, [
       { type: "text", delta: "part one" },
-      { type: "truncated_reply", reason: "length", retrying: true },
+      { type: "turn_notice", cause: "output_limit", action: "continue", outcome: "retrying" },
     ]);
     const first = s.items.length;
     s = startTurn(s, "q2", 2);
-    s = fold(s, [{ type: "truncated_reply", reason: "length", retrying: false }]);
+    s = fold(s, [
+      { type: "turn_notice", cause: "output_limit", action: "none", outcome: "failed" },
+    ]);
     const notices = s.items.filter((i) => i.kind === "notice").map((i) => i.text);
     expect(notices).toEqual(["Reply cut · asking it to continue", "Empty reply"]);
     expect(s.items.length).toBe(first + 2); // the new user item + the new notice
@@ -138,8 +142,8 @@ describe("the truncated pair collapses into ONE line (S2.6)", () => {
   test("a cut stream fails the turn: its notice is a warn, and is not merged", () => {
     let s = startTurn(initialState, "q", 1);
     s = fold(s, [
-      { type: "truncated_reply", reason: "cut", retrying: false },
-      { type: "truncated_reply", reason: "length", retrying: false },
+      { type: "turn_notice", cause: "stream_cut", action: "none", outcome: "failed" },
+      { type: "turn_notice", cause: "output_limit", action: "none", outcome: "failed" },
     ]);
     // `cut` was never re-asked, so the second one is a NEW fact: no merge.
     expect(s.items.filter((i) => i.kind === "notice")).toHaveLength(2);
