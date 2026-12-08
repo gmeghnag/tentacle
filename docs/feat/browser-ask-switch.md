@@ -323,7 +323,8 @@ Round-3/4 finding (the only open one) — **FIXED**.
 - **Fix.** `SwitchPhase` now lives in a React-free leaf, `apps/mobile/src/switch-phase.ts` (no imports); `permission-sheet.ts:50` takes it from there; `session-info.ts` imports and re-exports it, so `browser-view.ts` / `ask-card.ts` are untouched. The nine files in `packages/{agent,cli,daemon,docker,exec,k8s}` are back to `main` (`git diff main -- <those paths>` empty: no `as unknown as`, no `.unref?.()`).
 - **Green.** `bunx tsc --noEmit` exit 0; `bunx tsc -p apps/mobile` exit 0; `biome check` on the three changed files: clean.
 - **Mutation.** Pointing `permission-sheet.ts` back at `"./session-info.ts"` makes root `tsc` fail again with 12× TS2339; reverted.
-- **Tests.** Mobile ask/info files: 185 pass / 0 fail (7 files); `scripts/test/mockup-kit.test.ts`: 42 pass / 0 fail.
+- **Tests.** Mobile ask/info files: 177 pass / 0 fail (8 files); `scripts/test/mockup-kit.test.ts`: 42 pass / 0 fail; the reverted packages' covering tests (`permission-map-browser-hard`, `process-group`): 12 pass / 0 fail.
+- **Not re-run here:** the root `tsc --noEmit` full pass (budget forbids the whole-repo typecheck); the import closure was instead proven statically — `permission-sheet.ts` now reaches only `@tentacle/*` barrels, `./ansi.ts` and `./switch-phase.ts` (both import-free), and the root `tsconfig.json` includes no `apps/*` path beyond mockup-kit's one file. The orchestrator gate re-runs it.
 - Fix-round-2's text above is corrected: it verified only `tsc -p apps/mobile`, not the root program.
 
 ## Review
