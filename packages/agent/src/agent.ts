@@ -30,8 +30,6 @@ import {
   type ContextBudget,
   ContextFullError,
   type ContextUsage,
-  DSML_REASK_NOTE,
-  DsmlToolCallLeakError,
   type ExecutionEnvironment,
   HeuristicTokenCounter,
   IMAGE_VIEW_TOOL_NAME,
@@ -47,6 +45,7 @@ import {
   type TokenCounter,
   type Tool,
   type ToolCall,
+  ToolCallLeakError,
   type ToolContext,
   type ToolDefinition,
   type ToolImageStore,
@@ -286,8 +285,8 @@ const MAX_EMPTY_CONTINUES = 2;
 const MAX_HOOK_CONTINUES = 3;
 /** The internal nudge injected to un-stick a model that returned an empty round. */
 const CONTINUE_NUDGE = "Continue with the task.";
-/** Max re-asks per turn after the model leaked a tool call as DSML text (never unbounded). */
-const MAX_DSML_REASKS = 1;
+/** Max re-asks per turn after the model leaked a tool call as text — DSML or `<tool_call>` (never unbounded). */
+const MAX_LEAK_REASKS = 1;
 /**
  * Max re-asks per turn after a reply was CUT at the model's output limit: ONE,
  * because a truncation caused by a full context re-truncates at once — a second
@@ -597,9 +596,10 @@ export type AgentEvent =
       readonly text: string;
       readonly reason: "continue" | "background_exit" | "hook";
     }
-  // The model wrote a tool call as DSML text and the reply was refused; the
-  // re-ask note rides the conversation, this is the notice to show
-  // (docs/fix/deepseek-dsml-leak.md). Its own event, not a `context_note`
+  // The model wrote a tool call as text (DSML or Qwen/Hermes `<tool_call>`) and
+  // the reply was refused; the re-ask note rides the conversation, this is the
+  // notice to show (docs/fix/deepseek-dsml-leak.md,
+  // docs/fix/qwen-xml-toolcall-leak.md). Its own event, not a `context_note`
   // reason: it crosses the wire as its own update KIND, so an older client
   // skips it as `unsupported` instead of failing its schema (Review MEDIUM-1).
   | { readonly type: "dsml_leak"; readonly text: string }
@@ -1744,8 +1744,8 @@ export class Agent {
     // ("fresh context, fresh rounds"). `iteration` stays the turn's round
     // index (the `model_request` hook's).
     let budgetFrom = 0;
-    /** Re-asks spent on a DSML-leaked tool call, per turn (`MAX_DSML_REASKS`). */
-    let dsmlReasks = 0;
+    /** Re-asks spent on a tool call leaked as text, per turn (`MAX_LEAK_REASKS`). */
+    let leakReasks = 0;
     /** Re-asks spent on a reply cut at the output limit, per turn (`MAX_TRUNCATION_REASKS`). */
     let truncationReasks = 0;
     /**
@@ -1940,15 +1940,17 @@ export class Agent {
           yield { type: "turn_end", reason: "cancelled" };
           return;
         }
-        // The model leaked a tool call as DSML text (docs/fix/deepseek-dsml-leak.md):
-        // not an answer, so never stored as one. Tell the model how to call for
-        // real and run the round again — bounded to ONE re-ask (a second leak is
-        // a model-side failure the user must see, not a loop to sit in).
+        // The model leaked a tool call as text — DSML or Qwen/Hermes
+        // `<tool_call>` (docs/fix/deepseek-dsml-leak.md,
+        // docs/fix/qwen-xml-toolcall-leak.md): not an answer, so never stored as
+        // one. Tell the model how to call for real and run the round again —
+        // bounded to ONE re-ask, shared by both formats (a second leak is a
+        // model-side failure the user must see, not a loop to sit in).
         // `continue` needs no history fixup: nothing was pushed for this round.
-        if (error instanceof DsmlToolCallLeakError && dsmlReasks < MAX_DSML_REASKS) {
-          dsmlReasks++;
-          yield { type: "dsml_leak", text: DSML_REASK_NOTE };
-          messages.push({ role: "user", content: DSML_REASK_NOTE });
+        if (error instanceof ToolCallLeakError && leakReasks < MAX_LEAK_REASKS) {
+          leakReasks++;
+          yield { type: "dsml_leak", text: error.note };
+          messages.push({ role: "user", content: error.note });
           // The re-ask replaces the leaked round, not the turn's budget for
           // real work: `budgetFrom` moves WITH the iteration, so the next round
           // costs what this one would have (the `context_reset` shape, one
@@ -1958,12 +1960,12 @@ export class Agent {
           budgetFrom++;
           continue;
         }
-        // A DSML leak is NOT an answer: the text is dropped, never pushed, so a
-        // second leak fails the turn without storing markup as the assistant's
-        // reply. A failure after other text was streamed (a lost model
-        // connection) keeps what the user already saw, so a later attach or
-        // resume shows it too (docs/fix/detach-live.md round 10, owner B).
-        if (text !== "" && !(error instanceof DsmlToolCallLeakError)) {
+        // A tool-call leak is NOT an answer: the text is dropped, never pushed,
+        // so a second leak fails the turn without storing markup as the
+        // assistant's reply. A failure after other text was streamed (a lost
+        // model connection) keeps what the user already saw, so a later attach
+        // or resume shows it too (docs/fix/detach-live.md round 10, owner B).
+        if (text !== "" && !(error instanceof ToolCallLeakError)) {
           messages.push({ role: "assistant", content: text, ...thinking.fact() });
         }
         // The server refused the prompt as too large for its window

@@ -22,10 +22,14 @@ import type {
   Usage,
 } from "@tentacle/core";
 import {
-  DsmlToolCallLeakError,
+  DSML_REASK_NOTE,
+  ToolCallLeakError,
+  describeToolCallLeak,
+  findTrailingToolCallMarkup,
   hasDsmlToolCallMarkup,
   tokenCount,
   wireArguments,
+  xmlLeakNote,
 } from "@tentacle/core";
 import {
   type ImageBuildOptions,
@@ -564,7 +568,7 @@ export class OpenAIProvider implements ModelProvider {
 
     const tools = new ToolCallAssembler();
     let usage: Usage | undefined;
-    /** The visible text, accumulated only to check it for leaked DSML markup. */
+    /** The visible text, accumulated only to check it for leaked tool-call markup. */
     let answer = "";
     let sawToolCall = false;
     /**
@@ -618,7 +622,7 @@ export class OpenAIProvider implements ModelProvider {
       const delta = choice.delta;
       if (delta?.content) {
         if (!sawToolCall) {
-          // Kept only to check for leaked DSML markup at the end of the reply.
+          // Kept only to check for leaked tool-call markup at the end of the reply.
           answer += delta.content;
         }
         yield { type: "text", delta: delta.content };
@@ -649,12 +653,24 @@ export class OpenAIProvider implements ModelProvider {
       }
     }
 
-    // A reply that is a DSML tool call in TEXT form is not an answer: the tool
-    // never ran, so accepting it ends the turn as if the work were done. The
-    // check runs only when the server streamed no real call — a mixed reply
-    // (text quoting markup AND a real call) is a genuine answer.
-    if (!sawToolCall && hasDsmlToolCallMarkup(answer)) {
-      throw new DsmlToolCallLeakError(new TextEncoder().encode(answer).length);
+    // A reply that is a tool call in TEXT form is not an answer: the tool never
+    // ran, so accepting it ends the turn as if the work were done. Two markup
+    // families have evidence behind them — DeepSeek DSML, and Qwen/Hermes
+    // `<tool_call>` (docs/fix/qwen-xml-toolcall-leak.md). The check runs only
+    // when the server streamed no real call — a mixed reply (text quoting
+    // markup AND a real call) is a genuine answer.
+    if (!sawToolCall) {
+      const bytes = new TextEncoder().encode(answer).length;
+      if (hasDsmlToolCallMarkup(answer)) {
+        throw new ToolCallLeakError("dsml", bytes, DSML_REASK_NOTE);
+      }
+      const leak = findTrailingToolCallMarkup(
+        answer,
+        request.tools?.map((tool) => tool.name),
+      );
+      if (leak) {
+        throw new ToolCallLeakError("xml", bytes, xmlLeakNote(leak), describeToolCallLeak(leak));
+      }
     }
 
     // No `finish_reason` at all: the body ended mid-reply (`parseSSE` returns

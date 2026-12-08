@@ -322,7 +322,57 @@ returns `undefined` (behaviour unchanged), write the tests, show them failing
 
 ## Execution
 
-*— (executor), (date)*
+*— claude-opus-5-5, 2026-12-08*
+
+**Load-bearing check, re-run first:** the Context's repro, unchanged, on the
+branch base (`ACCEPTED as an answer; events: text,done:stop`). After the fix the
+same script prints
+`REFUSED: ToolCallLeakError the model wrote a call to \`fs_write\` as text instead of calling it — not executed, not accepted as an answer`.
+
+Order (as planned):
+
+1. `packages/core/src/tool-call-leak.ts` (new): `ToolCallLeakError` (moved out
+   of `dsml.ts`, `format: "dsml" | "xml"`), `findTrailingToolCallMarkup`,
+   `xmlLeakNote`, and `describeToolCallLeak` (a small extra export: the
+   failed-turn message needs the same call description the note uses).
+   `packages/core/src/dsml.ts` keeps `hasDsmlToolCallMarkup`/`DSML_REASK_NOTE`,
+   loses the class, and its header points at the new module;
+   `packages/core/src/index.ts` exports it.
+2. Tests first, detector stubbed to `undefined`: `packages/core/test/tool-call-leak.test.ts`
+   (8 cases), `packages/providers/test/xml-tool-call-leak.test.ts` (3 cases),
+   and the `packages/agent/test/dsml-leak.test.ts` extension (2 cases; its fake
+   provider is now `("dsml" | "xml" | false)[]`). Red: **6 failed on their
+   assertions** (5 detector cases + the provider refusal), the rest green.
+3. Detector implemented; all 27 targeted tests green.
+4. `packages/providers/src/openai-provider.ts:25-40`, `:652-680`: DSML throws
+   `ToolCallLeakError("dsml", …, DSML_REASK_NOTE)`; the XML detector runs under
+   the same `!sawToolCall` guard, with `request.tools` names.
+5. `packages/agent/src/agent.ts`: imports swapped; `MAX_LEAK_REASKS` /
+   `leakReasks`; the catch yields and pushes `error.note` (so a DSML leak still
+   sends `DSML_REASK_NOTE` byte-for-byte) and the streamed-text exclusion uses
+   the new class.
+6. `packages/protocol/src/updates.ts:174-182`: JSDoc only — no schema, no
+   `protocol.json` change, no `protocol.d/` note.
+
+**Mutations (non-vacuity), each reverted:**
+
+- fence exemption removed (`fences % 2 === 1` → `fences < 0`): the core
+  "quoted example inside a code fence" case fails;
+- `!sawToolCall` dropped (`if (true)`): the provider "also streamed a real tool
+  call" case fails;
+- `MAX_LEAK_REASKS = 2`: the agent "shares ONE re-ask cap" case (and both DSML
+  cap cases) fail.
+
+**Drift from Implementation:** none in behaviour. One test fixture needed the
+detector's own trailing-run rule: two blocks count as a run only when nothing
+intervenes, so test 7 joins two bare blocks instead of putting prose before the
+second (prose there legitimately ends the run — step 2).
+
+**Acceptance:** targeted tests (core detector + core DSML + both provider leak
+files + agent leak file) 27/27; `bun test packages/providers/test packages/agent/test`
+1676/1676; `biome check` clean on the 10 changed files. The full
+`bun run check` is the orchestrator's gate. No daemon/client/TUI/mobile change;
+no `PROTOCOL_VERSION` move.
 
 ## Review
 

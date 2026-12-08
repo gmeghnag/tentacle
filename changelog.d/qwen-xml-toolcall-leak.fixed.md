@@ -1,0 +1,1 @@
+- **A tool call a local model wrote as text no longer ends the turn.** When a Qwen/Hermes-style `<tool_call>` arrives as plain text (e.g. the engine refused a repeated parameter), tentacle refuses it as an answer and asks the model once to resend it as a real call, naming the tool and what was wrong.
