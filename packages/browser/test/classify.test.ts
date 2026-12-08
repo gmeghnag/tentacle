@@ -65,16 +65,13 @@ describe("classifyAction", () => {
   // never set `hardWhy` → both hard rows are undefined.
   test("hardWhy names the reason (payment wording vs a sensitive field)", () => {
     expect(
-      classifyAction({ ...base, kind: "click", facts: { tag: "button", name: "Pay now" } })
-        .hardWhy,
+      classifyAction({ ...base, kind: "click", facts: { tag: "button", name: "Pay now" } }).hardWhy,
     ).toBe("payment");
     expect(
-      classifyAction({ ...base, kind: "type", facts: { tag: "input", type: "password" } })
-        .hardWhy,
+      classifyAction({ ...base, kind: "type", facts: { tag: "input", type: "password" } }).hardWhy,
     ).toBe("secret");
     expect(
-      classifyAction({ ...base, kind: "click", facts: { tag: "button", name: "Delete" } })
-        .hardWhy,
+      classifyAction({ ...base, kind: "click", facts: { tag: "button", name: "Delete" } }).hardWhy,
     ).toBeUndefined();
   });
   test("password / cc / otp typing is hard; ordinary typing is free", () => {

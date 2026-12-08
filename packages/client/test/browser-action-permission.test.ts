@@ -48,7 +48,8 @@ describe("browser_action on the client", () => {
     // Absent (an older daemon) or not a string → none; the request still builds.
     expect("browserHard" in toPermissionRequest(update(BROWSER_ACTION_TOOL))).toBe(false);
     expect(
-      "browserHard" in toPermissionRequest({ ...update(BROWSER_ACTION_TOOL), browserHard: 7 as never }),
+      "browserHard" in
+        toPermissionRequest({ ...update(BROWSER_ACTION_TOOL), browserHard: 7 as never }),
     ).toBe(false);
   });
 

@@ -117,9 +117,7 @@ describe("the browser switch row in the App", () => {
     const t = await mount({ caps: CAPS, setCapability: () => Promise.resolve({}) });
     await t.ask({ ...REQ, browserHard: "payment" });
     expect(t.frame()).not.toContain(ROW);
-    expect(t.frame()).toContain(
-      "always asks: payment — the browser switch never answers it",
-    );
+    expect(t.frame()).toContain("always asks: payment — the browser switch never answers it");
     t.app.unmount();
   });
 

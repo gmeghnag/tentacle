@@ -49,7 +49,7 @@ describe("a failed step says so in words (browser-ask-switch D5)", () => {
 
   test("a non-shell failed step: the red duration, then «· failed»", () => {
     // Mutation: drop `failedWords` → the trailing is «900 ms» alone.
-    const view = stepRowView(failed({ name: "browser_click", label: "browser_click" }), []);
+    const view = stepRowView(failed({ name: "browser_click", label: "browser_click" }), null, true);
     expect(view.trailing).toBe("900 ms · failed");
     expect(view.trailingRed).toBe(true);
     expect(view.dot).toBe("error");
@@ -58,19 +58,24 @@ describe("a failed step says so in words (browser-ask-switch D5)", () => {
   test("no duration: «failed» alone", () => {
     const view = stepRowView(
       tool("t1", "error", { name: "browser_click", label: "browser_click" }),
-      [],
+      null,
+      true,
     );
     expect(view.trailing).toBe("failed");
   });
 
   test("a shell failure is unchanged: its code is on the `$` line", () => {
-    const view = stepRowView(failed(), []);
+    const view = stepRowView(
+      failed({ args: '{"description":"Build it","command":"make"}', output: "exit=2\nboom" }),
+      null,
+      true,
+    );
     expect(view.trailing).toBe("900 ms");
-    expect(view.exitSuffix).not.toBeNull();
+    expect(view.exitSuffix).toBe("exit 2");
   });
 
   test("a denial is already the word «denied»: never «denied · failed»", () => {
-    const view = stepRowView(tool("t1", "denied", { durationMs: 900 }), []);
+    const view = stepRowView(tool("t1", "denied", { durationMs: 900 }), null, true);
     expect(view.trailing).toBe("denied");
   });
 });

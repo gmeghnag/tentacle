@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { askOrigin } from "@tentacle/client";
 import type { PermissionRequest } from "@tentacle/core";
-import { type AskCtx, askAge, askCard } from "../src/ask-card.ts";
+import { type AskCtx, type AskSwitchCtx, askAge, askCard } from "../src/ask-card.ts";
 import { createPermissionSheet } from "../src/permission-sheet.ts";
 
 function ask(over: Partial<PermissionRequest> = {}): PermissionRequest {
@@ -25,11 +25,21 @@ async function stateOf(req: PermissionRequest) {
   return sheet.view();
 }
 
+const switches = (over: Partial<AskSwitchCtx> = {}): AskSwitchCtx => ({
+  caps: undefined,
+  phase: "unsupported",
+  hasAutoAccept: false,
+  autoAcceptShared: false,
+  autoAcceptOn: false,
+  error: null,
+  ...over,
+});
+
 const ctx = (over: Partial<AskCtx> = {}): AskCtx => ({
   origin: askOrigin({}),
   cols: 40,
   ageMs: null,
-  hasAutoAccept: false,
+  switches: switches(),
   ...over,
 });
 
@@ -61,7 +71,7 @@ describe("askCard", () => {
     expect(plain?.kind === "asking" && plain.menu?.map((m) => m.id)).toEqual(["allow_always"]);
     const full = askCard(
       await stateOf(ask({ reply: { maxChars: 10 }, suggestion: { prefix: "git" } as never })),
-      ctx({ hasAutoAccept: true }),
+      ctx({ switches: switches({ hasAutoAccept: true, autoAcceptShared: true }) }),
     );
     expect(full?.kind === "asking" && full.menu?.map((m) => m.id)).toEqual([
       "allow_always",

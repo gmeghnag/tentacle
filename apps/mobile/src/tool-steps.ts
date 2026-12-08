@@ -758,9 +758,10 @@ export interface StepRowView {
   readonly dot: StepDot;
   /**
    * `toolMeta`'s right-hand text: `+n −m`, `denied` or the duration — and NEVER
-   * an outcome glyph: a done step's trailing is the duration alone, for a
-   * success and a failure alike (owner 22/11, decision 1). A failure is told in
-   * TEXT at the end of the `$` line (`exitSuffix`).
+   * an outcome glyph (owner 22/11, decision 1). A described shell call's failure
+   * is told in TEXT at the end of the `$` line (`exitSuffix`); any other failed
+   * step, which has no `$` line to write it on, appends « · failed» to its
+   * duration (browser-ask-switch D5).
    */
   readonly trailing: string;
   readonly trailingRed: boolean;
@@ -871,6 +872,15 @@ export function stepRowView(
   // `[path lines 1-12 of 521]` header) is never drawn, and neither is the
   // command line — the step's own line already names the path.
   const file = fileBodyView(row, full) ?? undefined;
+  // A failure with nowhere else to say it (browser-ask-switch D5): no `$` line,
+  // so the trailing keeps its red duration and adds the word. A denial is
+  // already the word «denied»; a live step never says it.
+  const failedWords =
+    !waiting && exitSuffix === null && row.status === "error"
+      ? meta.trailing === ""
+        ? "failed"
+        : `${meta.trailing} · failed`
+      : null;
   const base: StepRowView = {
     name: shell === null ? toolName(row.name, row.label) : { tool: shell.sentence },
     note: "",
@@ -879,7 +889,7 @@ export function stepRowView(
     subline: sublineShown ? `$ ${firstLine(shell.command)}` : null,
     shimmer: !waiting && shell !== null && dot === "running",
     dot: waiting ? "queued" : dot,
-    trailing: waiting ? "waiting for you" : meta.trailing,
+    trailing: waiting ? "waiting for you" : (failedWords ?? meta.trailing),
     trailingRed:
       !waiting && exitSuffix === null && (row.status === "error" || row.status === "denied"),
     exitSuffix,

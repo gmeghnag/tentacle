@@ -1,0 +1,1 @@
+- **Phone: a failed step says so, and one chevron.** A failed tool step with no shell exit line now reads «· failed» beside its duration; a tool group's and the desktop banner's chevron is the same `❯` turned by the open state, so it no longer swaps glyph.

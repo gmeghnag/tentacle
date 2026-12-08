@@ -25,6 +25,7 @@ import {
 } from "../../artifact-preview.ts";
 import type { LabelMode } from "../../chart-layout-kit.ts";
 import { CHART_TOOL, chartRowView } from "../../chart-row.ts";
+import { CHEVRON_BOX, chevronTurn } from "../../chevron.ts";
 import { DIAGRAM_TOOL, diagramRowView } from "../../diagram-row.ts";
 import type { DiagramStyle } from "../../diagram-settings-store.ts";
 import { diffView } from "../../diff-view.ts";
@@ -814,12 +815,32 @@ function GroupRows(props: RowProps): JSX.Element | null {
           onPress={toggle}
           style={styles.groupRow}
         >
-          <Text
-            maxFontSizeMultiplier={DENSE_FONT_SCALE}
-            style={[typography.groupRow, { color: props.palette.sec }]}
-          >
-            {`${view.header.expanded ? "⌄" : "❯"} ${view.header.text}`}
-          </Text>
+          <View style={styles.groupHead}>
+            {/* ONE chevron (browser-ask-switch D7): the same glyph, turned by the
+                open state, in a box that never resizes. */}
+            <View
+              style={{
+                width: CHEVRON_BOX.group,
+                transform: [
+                  { translateY: chevronTurn("group", view.header.expanded).lift },
+                  { rotate: `${chevronTurn("group", view.header.expanded).deg}deg` },
+                ],
+              }}
+            >
+              <Text
+                maxFontSizeMultiplier={DENSE_FONT_SCALE}
+                style={[typography.groupRow, { color: props.palette.sec }]}
+              >
+                ❯
+              </Text>
+            </View>
+            <Text
+              maxFontSizeMultiplier={DENSE_FONT_SCALE}
+              style={[typography.groupRow, { color: props.palette.sec }]}
+            >
+              {view.header.text}
+            </Text>
+          </View>
         </Pressable>
       )}
       {view.live === null ? null : (
@@ -1383,6 +1404,7 @@ const styles = StyleSheet.create({
   step: { paddingHorizontal: space.inset },
   // The group's row (docs/feat/tool-group.md): one dim line, grey like a fact.
   groupRow: { paddingHorizontal: space.inset, paddingVertical: 8 },
+  groupHead: { flexDirection: "row", alignItems: "center", gap: 4 },
   runStart: { marginTop: 6 },
   runEnd: { marginBottom: 6 },
   // The sub-agent progress line and Activity link, under the step's line.

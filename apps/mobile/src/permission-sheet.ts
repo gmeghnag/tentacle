@@ -45,7 +45,9 @@ import {
   ownRequest,
   parseLeaseMinutes,
 } from "@tentacle/core";
+import type { SessionCapabilitiesWire } from "@tentacle/protocol";
 import { stripAnsi } from "./ansi.ts";
+import type { SwitchPhase } from "./session-info.ts";
 
 /**
  * How long a freshly-shown ask ignores taps (plan P10; the TUI's open item 3 is
@@ -185,6 +187,19 @@ export type SheetState =
  */
 export type SheetSchedule = (fn: () => void, ms: number) => { cancel(): void };
 
+/**
+ * The session's «act without asking» switch as the ask sheet reads it
+ * (docs/feat/browser-ask-switch.md D2): the SAME caps the Browser page and
+ * Session info draw (`browserAutoSwitch`), plus the setter and its refusal.
+ */
+export interface BrowserSwitchLink {
+  readonly caps: SessionCapabilitiesWire | undefined;
+  readonly phase: SwitchPhase;
+  /** A refused set, until the next attempt. */
+  readonly error: string | null;
+  set(on: boolean): Promise<void>;
+}
+
 export interface PermissionSheetDeps {
   /** The clock (injected: the age guard is tested without waiting). */
   readonly now: () => number;
@@ -202,6 +217,13 @@ export interface PermissionSheetDeps {
    * automatic answer: the sheet behaves exactly as before.
    */
   readonly autoAccept?: () => AutoAcceptLink | undefined;
+  /**
+   * The session's browser switch, for the ask's own row
+   * (docs/feat/browser-ask-switch.md D2): its live caps, the phase, a refused
+   * set and the setter. Same late binding as `autoAccept` — the handle exists
+   * only after the attach. Absent → a browser ask draws no switch row.
+   */
+  readonly browserAuto?: () => BrowserSwitchLink | undefined;
   /**
    * THIS phone's own device label (`ClientInfo.host`) when it declared one, so
    * an ask's "also asked on" note never names the device it is shown on
@@ -296,6 +318,11 @@ export interface PermissionSheet {
    * computer does not share it — the switch is disabled with a reason).
    */
   readonly autoAccept: AutoAcceptLink | null;
+  /**
+   * The session's browser switch, for a browser ask's own row (`null`: this
+   * host reported no browser, so no row is drawn — browser-ask-switch D2).
+   */
+  readonly browserAuto: BrowserSwitchLink | null;
   /**
    * The line a recent automatic answer left in the sheet (`auto-accepted ·
    * <tool>`), or null. Display only, and the TOOL name only: never the
@@ -734,6 +761,9 @@ export function createPermissionSheet(deps: PermissionSheetDeps): PermissionShee
     },
     get autoAccept() {
       return deps.autoAccept?.() ?? null;
+    },
+    get browserAuto() {
+      return deps.browserAuto?.() ?? null;
     },
     get autoAccepted() {
       return autoAccepted;

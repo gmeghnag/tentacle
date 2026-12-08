@@ -9,6 +9,7 @@
  */
 import type { JSX } from "react";
 import { Image, Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
+import { CHEVRON_BOX, chevronTurn } from "../chevron.ts";
 import {
   type DesktopBanner,
   type DesktopBannerView,
@@ -62,9 +63,19 @@ export function DesktopLeaseBanner({
             {view.title}
           </Text>
         </View>
-        <Text style={[typography.headline, { color: palette.sec }]}>
-          {view.expanded ? "⌃" : "⌄"}
-        </Text>
+        {/* ONE chevron (browser-ask-switch D7): the same glyph as a tool group's,
+            turned in place — down when compact, up when expanded. */}
+        <View
+          style={{
+            width: CHEVRON_BOX.lease,
+            transform: [
+              { translateY: chevronTurn("lease", view.expanded).lift },
+              { rotate: `${chevronTurn("lease", view.expanded).deg}deg` },
+            ],
+          }}
+        >
+          <Text style={[typography.headline, { color: palette.sec }]}>❯</Text>
+        </View>
       </Pressable>
       {view.note === null ? null : (
         <Text style={[typography.footnote, { color: palette.label }]}>{view.note}</Text>

@@ -27,7 +27,19 @@ const desktopAsk = (lease: boolean, reply = false, session = false): PermissionR
   ...(reply ? { reply: { maxChars: 2000 } } : {}),
 });
 
-const ctx: AskCtx = { origin: askOrigin({}), cols: 40, ageMs: null, hasAutoAccept: false };
+const ctx: AskCtx = {
+  origin: askOrigin({}),
+  cols: 40,
+  ageMs: null,
+  switches: {
+    caps: undefined,
+    phase: "unsupported",
+    hasAutoAccept: false,
+    autoAcceptShared: false,
+    autoAcceptOn: false,
+    error: null,
+  },
+};
 
 /** The sheet's own `asking` state for `req` (the card reads `options` from it). */
 async function stateOf(req: PermissionRequest) {

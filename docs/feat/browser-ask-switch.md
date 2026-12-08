@@ -287,6 +287,22 @@ No animation change beyond what exists (none today).
 
 ## Execution
 
+### Fix round 1
+
+*— executor (OpenAI chatcmpl harness; exact model id not exposed), 2026-12-08*
+
+As-built, in the reviewer's order:
+
+1. **D7 / finding 1.** New `apps/mobile/src/chevron.ts` (`chevronTurn`, `CHEVRON_BOX`); `TranscriptRow.tsx` draws the group header's `❯` in a fixed-width box turned by `open`, `DesktopLeaseBanner.tsx` the banner's (down compact, up expanded). `lift` is derived from Figtree's x-height (3.5 pt at 14 pt, 4.25 pt at 17 pt) — **not** measured on the simulator: the mockups are not in this worktree, so the pixel comparison stays unverified.
+2. **D5 / finding 2.** `stepRowView` (`tool-steps.ts:878-892`): an `error` with no `exitSuffix` now trails `<duration> · failed` (or `failed`); denied and a described shell failure unchanged. The committed test's `stepRowView(row, [])` calls (missing the required `full`) and its shell fixture (no `description`, so no `$` line) were corrected first; red was then the assertion `"900 ms · failed"` / `"failed"`. Two earlier tests that pinned «duration only» (`shell-intent-step.test.ts`) were updated to the new contract (D5 supersedes the 22/11 wording for a step with no code line).
+3. **D2 / D4 phone / finding 3.** `browserAutoSwitch` (`browser-view.ts`) is the one truth (Browser page, Session info, ask). `askSwitchRow(req, ctx)` (`ask-card.ts`) returns the generic row for other asks, nothing without browser caps, the browser row (`Browser · act without asking · this session`, menu id `browser_auto`) when eligible, and the approved hard text with the switch disabled. `PermissionSheet.tsx` renders it (`perm-browser-auto`) and routes the `…` entry; `permission-sheet.ts` gains a `browserAuto` link (caps/phase/error/set), wired in `session-screen-controller.ts` to `info.setCapability("browser","auto",…)` — the refusal is the info controller's `capsError` for `browser`, shown as `Couldn't switch: …`. `session-info.ts` adds «Browser · act without asking» after the Browser row and widens `RowSwitch.kind` to `CapabilityKind`. Drift: the caps are read from `info.state().tools.capabilities` (the info state has no top-level `capabilities`).
+4. **Lint / finding 4.** `biome check --write` on the four files (format + one import order in `App.tsx`).
+5. **Finding 5.** `changelog.d/browser-ask-switch.changed.md`, `.fixed.md`; `53-tool-group.yaml` comment updated (its assertions are on the accessibility label, so the glyph change is invisible to it — verified by a passing run). No browser-ask e2e flow: the e2e fake daemon raises no `browser_action` ask (named gap, as Files #12 allows).
+
+Mutations (each failed, then reverted): `lift 0` → chevron test; D5 branch removed → tool-steps; `browserHardWords(undefined)` → hard-ask test; `browserAutoRows` → `[]` → session-info tests; the sheet row not drawn → render test.
+
+Tests: 6724 mobile pass; the 17 touched package test files pass (345). e2e: `53-tool-group PASS … GATE PASS — 1 passed, 0 failed`. `tsc -p apps/mobile` clean; `biome check` on every touched file clean.
+
 ## Review
 
 ### Round 1 — REQUEST-CHANGES

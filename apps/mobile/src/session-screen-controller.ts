@@ -99,6 +99,7 @@ import { untilAccepted } from "./outbox-session.ts";
 import type { OutboxStore } from "./outbox-store.ts";
 import type { OutboxItem } from "./outbox.ts";
 import {
+  type BrowserSwitchLink,
   type PermissionSheet,
   type SheetState,
   createPermissionSheet,
@@ -969,6 +970,11 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
           // D6): read through a function, because the handle (and its link) only
           // exists after the attach — the sheet is built first.
           autoAccept: () => handle?.autoAccept,
+          // The ask's own browser switch (browser-ask-switch D2): the same
+          // switches Session info draws, and its setter, so a flip answers the
+          // pending ask through the daemon's sweep. Late-bound: `info` is built
+          // below, and the handle exists only after the attach.
+          browserAuto: () => browserAutoLink(),
           // The own-turn test that goes with it (the same one a terminal feeds
           // `autoApproves`), read LIVE: the handle does not exist yet, so this
           // must not be snapshotted here (`undefined` would silently mean "only
@@ -1223,6 +1229,28 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
    */
   const info =
     infoPort === null ? null : createSessionInfo({ ...infoPort, title: () => shownTitle });
+
+  /**
+   * The session's browser switch for the ask sheet (browser-ask-switch D2): the
+   * one truth Session info and the Browser page draw, plus its setter and its
+   * refusal. `undefined`: no info controller, or no browser on this host.
+   */
+  function browserAutoLink(): BrowserSwitchLink | undefined {
+    if (info === null) {
+      return undefined;
+    }
+    const caps = info.state().tools.capabilities;
+    if (caps === undefined) {
+      return undefined;
+    }
+    return {
+      caps: caps.state,
+      phase: caps.phase,
+      error: caps.error?.kind === "browser" ? caps.error.text : null,
+      set: (on) => info.setCapability("browser", "auto", on),
+    };
+  }
+
   /**
    * The info controller's OWN emits (Review round 1, MEDIUM 1): every pull that
    * lands, the link's `up` refresh and another device's auto-accept flip repaint

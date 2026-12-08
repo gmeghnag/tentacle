@@ -1,4 +1,5 @@
 import { homedir } from "node:os";
+import { browserOffered } from "@tentacle/client";
 import {
   type AttachmentRef,
   DISMISSED,
@@ -67,7 +68,6 @@ import {
   settled,
   switchFailedNotice,
 } from "./capability-toggles.ts";
-import { browserOffered } from "@tentacle/client";
 import { idleChord } from "./chord.ts";
 import { copyToClipboard, readClipboard } from "./clipboard.ts";
 import { type QuitConfirmFacts, oneLine, paletteStep } from "./commands.ts";
