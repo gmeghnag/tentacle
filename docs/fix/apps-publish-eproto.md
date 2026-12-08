@@ -220,3 +220,25 @@ free text, and the failure it describes needs the server fix (Context «Owner
 action»), outside this branch.
 
 ## Review
+
+**APPROVE** — no HIGH or MEDIUM finding.
+
+- **Gate:** typecheck clean; lint clean (3352 files); `bun run test` 25823 pass,
+  24 skip, 0 fail (the diff adds no skip). Touched and neighbouring files: 61 pass.
+- **Mutations** (each reverted, tree clean after): EPROTO branch disabled → test 1
+  fails; domain dropped from the generic text → test 2 fails; EPROTO text pushed
+  past 200 characters → test 1 fails.
+- **End to end** (loopback, real `fetch`, `publishErrorText`): the default-domain
+  EPROTO text is 179 characters and reaches the publish reason uncut;
+  `ECONNREFUSED` shows the domain.
+- **Premises:** one `cannot be reached` site, the 200 cap, `code`/`transient`
+  unchanged: TRUE. The live symptom against the real domain was **not** re-run.
+- **Attacks, nothing found:** a code matching on the old message text (none);
+  a lease row or retry depending on it (`apps-lease.ts` uses the code); the
+  uncapped share path (`share-tunnel.ts:268`, longer but complete); privacy
+  (only loopback addresses; no user, host or key path in the diff).
+- **§7:** no invariant touched. **Executor:** stayed within the plan.
+
+*— claude-sonnet-5-5, 2026-12-08* (fresh context; `claude-opus-5-5` was requested
+as the signature, but this session runs as `claude-sonnet-5-5`, the same model
+that signs the plan and Execution, so shared blind spots are possible)
