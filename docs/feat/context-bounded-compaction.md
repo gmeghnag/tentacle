@@ -534,6 +534,44 @@ privacy grep of the diff (no IPs/hosts/key paths — holds).
 **Executor:** the plan's design is implemented faithfully and narrow tests are
 solid, but the full gate was not green when handed over.
 
+### Round 2
+
+*— claude-opus-5-5, 2026-12-08* (fresh context; diff `367bf2e0`)
+
+**Verdict: APPROVE-WITH-NITS (PASS).**
+
+**Gate:** full `bun run test` 25764 pass · 24 skip (opt-in) · **0 fail**; lint
+clean; typecheck 0 errors; touched files (6, incl. `peer.test.ts`) 204/0.
+
+**Each round-1 finding, by mutation** (all four reverted, tree clean):
+- 1a `compact.ts:228-233` signal on the unbounded request — removing it makes
+  `compact-signal.test.ts` fail ✔.
+- 1b `agent.ts:1488-1492` tail skill re-read in place — disabling it fails both
+  the new tail-skill test and `wiring.test.ts` (edited + redacted) ✔.
+- 1c `hosted-session.ts:5891-5905` + `peer.ts:132,283` drop ≠ cancel — making
+  the peer-close reason count as a cancel fails `reattach.test.ts:514` ✔.
+- 2 `compact.ts:365` `configuredMaxTokens: plan.reserve` — removing it fails the
+  new no-usage-cut test ✔.
+
+**Regression attacks on the fix diff:** (a) `peer.ts` now aborts with a string
+reason, so `throwIfAborted`/`fetch` reject with `"peer closed"` instead of an
+`AbortError`. I grepped for code that checks `AbortError` or reads `signal.reason`:
+the agent loop checks `signal.aborted`; the other `AbortError`s are created
+locally (k8s/docker) — holds. (b) A dropped connection no longer cancels a
+daemon compaction. This matches `docs/feat/client-reattach.md` Q9 («the barrier,
+if it happened, arrives on recovery»). An explicit `$/cancelRequest` and
+`session/cancel` still abort it. In a pod, the proxied model call dies with the
+link → a clean failure, history untouched — holds. The file-scope drift
+(transport/daemon) is recorded in Execution.
+
+Low (not blocking): the in-place tail re-read does not apply
+`disabledSkills`, and does not apply the `MAX_KEPT_SKILL_CHARS` cap that a
+carried skill gets (`agent.ts:1488`). Also, only the client-level reattach test
+pins «drop ≠ cancel» at the daemon (no daemon unit test).
+
+**Executor:** fixed each finding at its root cause (1c honestly diagnosed, not
+papered over), red tests for each, drift documented.
+
 #### Notes / debt (for Review)
 
 - Carried skills are capped by characters (`MAX_KEPT_SKILL_CHARS`, `compact.ts:195`),
