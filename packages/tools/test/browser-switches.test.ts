@@ -168,7 +168,7 @@ describe("auto eligibility (the `browserAuto` slack)", () => {
     await r.exec(tool as string, input, ctx());
     expect(r.asked).toHaveLength(2); // the open of a new domain, then the action
     expect(r.asked[1]?.browserAuto === true).toBe(eligible as boolean);
-    expect(r.asked[1]?.browserHard).toBe(hardWhy as string | undefined);
+    expect(r.asked[1]?.browserHard ?? null).toBe(hardWhy ?? null);
   });
 });
 

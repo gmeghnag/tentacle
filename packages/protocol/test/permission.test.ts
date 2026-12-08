@@ -3,6 +3,7 @@ import {
   DomainErrorCode,
   Method,
   PermissionOutcomeSchema,
+  type PermissionRequestUpdate,
   PermissionRequestUpdateSchema,
   PermissionResolvedUpdateSchema,
   RequestSchemas,
@@ -12,7 +13,7 @@ import {
   UPDATE_CLASS,
 } from "../src/index.ts";
 
-const request = {
+const request: PermissionRequestUpdate = {
   type: "permission_request",
   requestId: "r1",
   toolCallId: "t1",
