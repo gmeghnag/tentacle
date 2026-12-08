@@ -1,0 +1,295 @@
+# feat/context-recovery-ladder — room-left nudges, then a recovery ladder instead of «context full»
+
+> **Status:** implementation (APPROVED — orchestrator, owner-delegated 2026-12-08)
+> **Branch:** `feat/context-recovery-ladder`
+> Type: feat · **Size:** M · **Blast:** load-bearing (agent loop: request assembly, an in-turn history replacement) · **Suited:** Opus executes; mandatory fresh-context Review red-teaming the in-turn replacement (persistence barrier, RPC peer, one loop)
+> **Changelog:** `changelog.d/context-recovery-ladder.added.md`
+
+## Context
+
+*— claude-opus-5-5, 2026-12-08*
+
+Slice 4 of `docs/eval/context-exhaustion.md` («Recovery ladder + pre-flight in
+the loop»). Owner 08/12: «Si grazie». Binding: that eval's **Owner decisions**
+(2026-11-28), Q1 (revised), Q2, Q4, Q5, Q6.
+
+**Trigger (owner TUI, 08/12, Qwen4 NVFP4, window 262,144).** The model reached
+~255.2k tokens with **no nudge at all**, and the turn died with «the context
+window is full … it was not sent». With the Q4 constants: margin =
+⌈262,144/50⌉ = 5,243, so room = 262,144 − 255,200 − 5,243 = 1,701 < floor 4,096
+→ the pre-flight refused the round (`agent.ts:1963-1971`). On its way there the
+conversation crossed `warn` (prompt ≥ 244,613) and `ultimatum` (≥ 250,757), and
+nothing acted on either.
+
+**Why (verified, the repro).** Slices 1–3 landed: the planner computes the
+pressure levels (`packages/core/src/context-budget.ts:30,93-104`), the loop
+plans every round (`agent.ts:1963`, `:2565-2603`), bounded compaction exists
+(`Agent.prepareCompaction`, `agent.ts:1468-1520`). But the ONLY consumers of a
+level are the two `=== "full"` refusals:
+
+```
+$ rg -n 'level ===|"warn"|ultimatum|prepareCompaction' packages/agent/src --glob '!**/test/**'
+packages/agent/src/agent.ts:1964:      if (budget?.level === "full") {
+packages/agent/src/agent.ts:2385:        if (finalBudget?.level === "full") {
+packages/agent/src/agent.ts:1468:  async prepareCompaction(
+packages/agent/src/session.ts:449:    const prepared = await this.agent.prepareCompaction(this.id, this.messages, signal);
+```
+(run 2026-12-08 on this branch = `main` 135979fc). So: no instruction at
+`warn`/`ultimatum` (the model sees only its fill-% line, `agent.ts:2466-2504`),
+and no ladder at `full` — `prepareCompaction` is called only by manual
+`/compact`. The executor's first red test (Tests T1, the 262k case) is the
+runnable repro.
+
+**Owner decisions applied (exactly).**
+- Thresholds on **room left** (window − prompt − margin), not a percentage:
+  room ≤ 3 × floor (≈12k) → explicit instruction «update memory / the plan if
+  needed, then call `context_reset`»; room ≤ 1.5 × floor (≈6k) → ultimatum
+  «call `context_reset` now, nothing else»; below the floor the round is not
+  sent and the ladder runs. Same for any window (32k … 1M).
+- Ladder: lossless prune → bounded compaction → retry the round ONCE → clear
+  failure notice. **`contextPrune` stays OFF** (Q2), so by default the prune
+  step is a no-op; it runs only for a user who turned `contextPrune` on.
+- `context.autoCompact: true` by default; off → the ladder ends at the failure
+  notice (after the prune, if any).
+- Q5: the instructions are live only (never persisted); a compaction is an
+  epoch (persisted). Q6: the soft built-in default window gates nothing.
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-08*
+
+### Load-bearing assumption
+
+**The loop can already replace the history IN PLACE inside a turn, and every
+runtime treats that as a barrier + a persisted new segment — so a compaction
+installed the same way needs no new protocol, persistence or transport path.**
+Proof: `runContextReset` commits `messages.length = 0; messages.push(...next)`
+in one synchronous stretch and yields `{ type: "context_reset", messages }`
+(`agent.ts:3328-3339`); the daemon turns that event into its barrier and
+persists (`daemon/src/hosted-session.ts:4713-4718` → `historyReplaced`,
+`:6022-6040`, which names the active turn because `compacting` is false
+in-turn); the laptop worker flushes its store on it
+(`cli/src/local-runtime.ts:846-851`); the wire is `history_replaced{reason:
+"context_reset"}` = «history replaced INSIDE a turn, the snapshot names it»
+(`protocol/src/updates.ts:345-356`), which clients APPEND
+(`tui/src/turn-feed.ts:91-92`, `tui/src/state.ts:870-871`,
+`apps/mobile/src/transcript.ts:647`). The messages array is the session's own
+(`agent.ts:1028`), and `prepareCompaction` is non-mutating (`agent.ts:1462-1467`).
+
+### Preconditions
+
+- Pressure levels exist and are pure: `full` < 4,096 ≤ `ultimatum` ≤ 6,144 <
+  `warn` ≤ 12,288 < `ok` (`context-budget.ts:93-104`); room = window − prompt −
+  margin (`:76-77`).
+- A plan exists only for a HARD window (Q6): `planRequest` returns `undefined`
+  for the implicit default with no server window (`agent.ts:2576-2581`). So no
+  nudge and no ladder on a soft window — the Q6 rule, unchanged.
+- The three context-full exits are today's `ContextFullError` throws: pre-flight
+  (`agent.ts:1964-1971`), server refusal (`:2062-2069`), `length` at a full
+  window (`:2105-2129`). The ladder hooks exactly these three.
+- Bounded re-asks keep the step budget with `budgetFrom++` (`agent.ts:2040-2047`);
+  a reset sets `budgetFrom = iteration + 1` (`:2296-2305`).
+- `withStatusLine` appends a request-only tail user message (`context-awareness.ts:108-117`)
+  — the shape for a live-only instruction that keeps the cached prefix.
+- `context_reset` is offered only when configured (`AgentConfig.contextReset`,
+  `agent.ts:853-866`; wired from `config.contextReset.enabled`, `cli/src/wiring.ts:1549-1565`).
+- `turnFrom` is a `const` index (`agent.ts:1718`) used only for old-image
+  projection (`:1294`).
+- `maybePrune` gates on `pruneAtPercent` and the gain (`agent.ts:1322-1360`); off
+  when `contextPrune` is absent (`:1329-1332`).
+- One loop for every runtime: `serve` (daemon and pod `serve --stdio`), the
+  worker and one-shot all build the agent in `cli/src/wiring.ts`
+  (`contextBudget` at `:1180-1185`, passed `:1764`); the TUI and phone see only
+  wire updates.
+- Manual `/compact` holds the busy slot, exclusive with a turn
+  (`hosted-session.ts:5888-5902`): it cannot race the in-turn ladder.
+- Config keys of this family are top-level objects merged per key
+  (`config/src/schema.ts:666-695`, `resolve.ts:1039-1049`, `profile.ts:88,152`,
+  `profile-session.ts:40-41,132-133`, `key-docs.ts:1226-1255`).
+
+### Design
+
+1. **Pure decisions — `packages/agent/src/context-recovery.ts` (new, React-free,
+   table-tested; AGENTS §7 «logic in pure modules»).**
+   - `pressureInstruction(budget, resetOffered): string | undefined` —
+     `warn` → «[context: ~{room}k tokens of room left in a {window}k window.
+     Update memory / the plan if needed, then call context_reset with a restart
+     prompt that lets you carry on.]»; `ultimatum` → «[context: only ~{room}k
+     tokens of room left. Call context_reset now, with your restart prompt —
+     nothing else: no other tool call, no other text.]»; `ok`/`full`, or
+     `resetOffered === false` → `undefined`.
+   - `ladderStep(state): "prune" | "compact" | "fail"` over
+     `{ pruneConfigured, pruned, autoCompact, compacted }` — prune first only
+     when configured and not yet tried; compact when on and not yet done; else
+     fail. Plus the failure outcome for the notice.
+2. **Nudge (live only, Q5).** In the round, after `planRequest` (`agent.ts:1963`):
+   when the level is `warn`/`ultimatum` and `context_reset` is in this round's
+   `tools`, append the instruction as a request-only tail user message (after
+   the status line, the `withStatusLine` shape). Never pushed to `messages`,
+   never persisted; repeated every round while the zone lasts. Its ~60 tokens
+   are not re-planned: the 2 % margin covers them.
+3. **The ladder (`private async *recoverContext`, `agent.ts`).** Entered from
+   the three exits instead of throwing, once per turn (`ladderRan`):
+   - **prune** (only with `contextPrune` configured): one forced batch
+     (`maybePrune(..., { force: true })` skips the `pruneAtPercent`/gain gates),
+     re-plan; fits → retry.
+   - **compact** (`autoCompact`): `prepareCompaction(sessionId, messages, signal)`,
+     then the sizes (`fromTokens` = the plan's prompt or the measured usage;
+     `toTokens` = `contextUsage(prepared.history)`), then the COMMIT in one
+     synchronous stretch, mirroring `Session.compact` (`session.ts:466-475`)
+     and `runContextReset` (`agent.ts:3328-3339`): stamp `compacted` on
+     `history[summaryIndex]` only; `messages.length = 0; push(...)`;
+     `anchors.delete`; `forgetPrune`; `hooks.forgetModelRequestBaseline`; yield
+     `{ type: "context_reset", messages, cause: "auto_compact" }`.
+   - **retry**: `budgetFrom++` (the retry does not spend a step), `unseen = 0`,
+     recompute `turnFrom` onto the new history (see Failure modes), `continue`
+     the loop — the round is planned again.
+   - **fail**: still full on the retry (any of the three exits), compaction off,
+     or compaction failed → `ContextFullError` with a `recovery` outcome; its
+     message (`describeContextFull`, `core/src/truncation.ts:158-185`) gains one
+     sentence: «automatic compaction is off (context.autoCompact)», «compacted
+     {from} → {to} tokens, still does not fit», or «automatic compaction failed:
+     {reason}». Same failed-turn path as today.
+   - For a `length` stop the partial text is kept (today's rule); a tool call
+     cut by it is still never run.
+4. **Event, not a wire change.** The `context_reset` AgentEvent gains an
+   optional internal `cause?: "auto_compact"` (`agent.ts:655`). The daemon maps
+   it unchanged (`daemon/src/mapping.ts:450` → none; barrier as today); the
+   wire stays `history_replaced{reason:"context_reset"}`. Clients append the
+   new history; its first message is the compaction summary carrying
+   `compacted`, which already renders the «Context compacted · from → to»
+   separator — so no protocol bump, no `protocol.d/` note, no persisted-format
+   change. The plain CLI (`cli/src/render.ts:58`) prints «context compacted»
+   for that cause.
+5. **Config `context.autoCompact`** (default `true`): schema, resolve (+source),
+   defaults, key-docs, profile per-key merge, profile-session class, load;
+   `wiring.ts` passes `autoCompact` to the MAIN agent only.
+
+#### Orchestrator decisions
+
+(owner-delegated, 08/12; none weakens an AGENTS §7 trust rule)
+
+- **D1 — reuse the `context_reset` event/wire for the in-turn compaction.**
+  Recommended: identical barrier semantics, zero protocol/persistence change.
+  Rejected: `history_replaced{reason:"compact"}` mid-turn (clients do not append
+  on it, `turn-feed.ts:94`) or a new reason (a `PROTOCOL_VERSION` bump + a
+  persisted `LogBaseReason` value, `protocol/src/session-log.ts:129`, for a
+  label).
+- **D2 — instructions are request-only, at the tail, every round in the zone.**
+  Recommended: Q5 (live only), keeps the cached prefix. Rejected: storing them
+  like the fill line (persisted, Q5 forbids), or narrowing `tools` to
+  `context_reset` at the ultimatum (breaks the prompt cache, not asked).
+- **D3 — no instruction unless `context_reset` is offered** (disabled, or a
+  sub-agent): telling a model to call a tool it lacks is noise. The ladder
+  still runs where configured.
+- **D4 — the ladder is the MAIN agent's only** (`autoCompact` not passed to the
+  sub-agent runner). A child keeps today's `ContextFullError`, which reaches
+  the parent as the tool's error. A child compaction is debt.
+- **D5 — one ladder per turn** (the eval's «one compaction, one retry per
+  turn»). A second fill in the same turn fails with the notice; the user's next
+  message starts a turn with a fresh ladder. Alternative (re-arm after a
+  successful round, capped) rejected for now: unbounded-looking, not asked.
+- **D6 — the forced final report (`max_iterations`, `agent.ts:2378-2387`) gets
+  no ladder**: its failure already falls through to `max_iterations`
+  (`:2437-2444`). Debt.
+- **D7 — key `context.autoCompact`** (the owner's literal key, a new top-level
+  `context` object), not `contextCompaction.auto`.
+
+### Files
+
+Dependency order:
+1. `packages/core/src/truncation.ts` — `ContextFullError` / `describeContextFull`
+   take an optional `recovery` outcome; its tests (`packages/core/test/…truncation…`).
+2. `packages/config/src/{schema,resolve,defaults,key-docs,profile,profile-session,load}.ts`
+   — `context.autoCompact` (+ tests next to the `contextReset` ones).
+3. `packages/agent/src/context-recovery.ts` (new) + `packages/agent/test/context-recovery.test.ts`.
+4. `packages/agent/src/agent.ts` — `AgentConfig.autoCompact`, event `cause`,
+   nudge, `recoverContext`, `maybePrune` `force`, `turnFrom` `let`; tests in
+   `packages/agent/test/context-full.test.ts` (extend) and a new
+   `packages/agent/test/context-ladder.test.ts`.
+5. `packages/cli/src/wiring.ts` (main agent `autoCompact`), `packages/cli/src/render.ts` (cause).
+6. Daemon / TUI / mobile: **tests only** (`hosted-session` barrier + persist on
+   an auto-compaction; TUI frame and mobile transcript show the compaction
+   separator). Code there only if those tests show the separator missing — then
+   STOP and update this plan.
+7. `changelog.d/context-recovery-ladder.added.md`.
+
+### Failure modes
+
+- **Model ignores both instructions** → room < floor → ladder (T1). Converges:
+  compacted and retried, or a clear notice.
+- **One round jumps `ok` → `full`** (a huge tool output): no instruction was
+  possible; the ladder runs. Same convergence.
+- **Compaction fails** (`CompactError`: window too small, a part that never
+  fits, empty/cut summary; or a provider error): history untouched
+  (`prepareCompaction` mutates nothing) → failure notice naming the reason.
+- **Abort during compaction**: `throwIfAborted` in `prepareCompaction`; the loop
+  ends `cancelled`, history untouched. An abort after the commit lands on the
+  new history (the reset's rule).
+- **Still full after compaction** (tail + skills too large on a small window):
+  the retry hits an exit again with `ladderRan` → notice with from → to. Never a
+  second compaction in the turn (bounded).
+- **Steer / enqueue during a slow compaction**: no lock added (AGENTS §7 peer);
+  the queue is drained at the loop's next drain point after the retry, never
+  lost (test with `until`).
+- **`/compact` or `/clear` from another client mid-ladder**: refused by the busy
+  slot (`hosted-session.ts:5889`). A model `context_reset` cannot race: the
+  ladder runs between rounds, before any tool call.
+- **Stale `turnFrom`**: after the replacement, `turnFrom` becomes the new index
+  of the turn's opener when the tail contains it
+  (`newLen − (oldLen − turnFrom)`), else the first tail index — so the current
+  turn's images are not projected out.
+- **Persistence / version skew**: the daemon persists through the existing
+  `context_reset` barrier; pod daemons persist nothing (laptop saves from
+  `session/log`, unchanged); an older client sees a known wire update. No
+  protocol bump.
+- **Soft default window**: no plan → no nudge, no ladder (Q6).
+- **`autoCompact: false`**: prune (if configured) → notice «automatic compaction
+  is off».
+
+### Tests
+
+Red first on `main` (the property's assertion, not a missing import), then
+green; non-vacuity by mutation (drop the nudge append; skip the commit).
+Fakes: the scripted model and `contextBudget` of
+`packages/agent/test/context-full.test.ts`, the summariser fakes of
+`packages/agent/test/compact-bounded.test.ts`, `until` from
+`packages/client/test/support/fakes.ts`.
+
+- **T1 (the trigger, 262,144 window).** Anchored usage climbs 240k → 246k →
+  252k → 255.2k across rounds; the model never calls `context_reset`. Assert:
+  round requests at 246k carry the warn text, at 252k the ultimatum, none at
+  240k; at 255.2k no round is sent, one `context_reset{cause:"auto_compact"}`
+  event, `messages[summaryIndex].compacted` set, the retry round IS sent with
+  a prompt < window − margin − floor, the turn ends `end_turn`. Red on `main`:
+  no instruction, `ContextFullError("preflight")`.
+- **T2 thresholds (pure, table)**: `pressureInstruction` at room = 12,288 /
+  12,289 / 6,144 / 6,145 / 4,095 for windows 32,768, 262,144, 1,000,000;
+  `undefined` when `resetOffered` is false.
+- **T3 class × step × outcome** (table over the three exits: pre-flight,
+  `length` at full window, server refusal 400): {autoCompact on, off} ×
+  {contextPrune absent, configured} × {retry fits, retry still full,
+  compaction throws `CompactError`, abort during compaction}. Assert the event
+  sequence, the history (untouched on fail/abort), the error's recovery
+  sentence, and that `prepareCompaction` is called at most once per turn.
+- **T4** instructions never enter `messages` or the persisted log; absent with
+  `contextReset` unset; absent on a soft default window.
+- **T5** the retry does not spend a step (`maxIterations: 1` still completes).
+- **T6** `turnFrom`: an image attached to the current turn survives the
+  compaction in the retry request (with `image_view` on).
+- **T7** sub-agent: same overflow → `ContextFullError` as today (no compaction).
+- **T8** daemon: an auto-compaction mid-turn emits `history_replaced{context_reset}`
+  naming the turn and persists the new segment; a steer enqueued during a slow
+  compaction is delivered (`until`).
+- **T9** TUI frame and mobile transcript after the event show the compaction
+  separator with figures, not a context-reset restart row.
+- **T10** config: `context.autoCompact` defaults `true`, `false` resolves and
+  merges per profile; `ContextFullError` messages for the three outcomes.
+
+## Execution
+
+*(empty — filled by the executor)*
+
+## Review
+
+*(empty — mandatory fresh-context review, load-bearing)*
