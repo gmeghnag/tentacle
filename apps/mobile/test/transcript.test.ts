@@ -1029,7 +1029,7 @@ describe("an in-turn auto-compaction (docs/feat/context-recovery-ladder.md)", ()
   test("★ keeps the transcript and adds ONE compact step, never the verbatim tail", () => {
     const before = fold([
       { type: "turn_started", turnId: "t", own: true },
-      { type: "user", text: "CURRENT TURN PROMPT", images: [] },
+      { type: "user_message", text: "CURRENT TURN PROMPT" },
       text("recent work"),
     ]);
     const after = apply(before, {
