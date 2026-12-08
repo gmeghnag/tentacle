@@ -1,0 +1,1 @@
+- **Browser tools: a bad selector says so.** `browser_read` with a non-CSS selector (e.g. Playwright's `>>`) now answers «not a CSS selector» with a hint, instead of «the page does not answer»; the extension no longer re-injects its script on any error, only on "no receiver".

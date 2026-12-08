@@ -132,6 +132,53 @@ describe("browser extension ops", () => {
     });
   });
 
+  // Mutation: re-inject on ANY sendMessage failure → the page's real error is
+  // replaced by «the page does not answer» and the script is injected anyway.
+  test("a page error is returned as-is, never mistaken for a missing script", async () => {
+    const s = setup({ 5: { id: 5, url: "https://a.test/" } });
+    const injected: Any[] = [];
+    (s.chrome.scripting as Any).executeScript = async (o: Any) => {
+      injected.push(o);
+    };
+    (s.chrome.tabs as Any).sendMessage = async () => {
+      throw new Error("Error message from listener couldn't be parsed or was empty.");
+    };
+    const r = await s.ops.handle({ op: "read", sessionUid: "s1", tab: 5, mode: "text" });
+    expect(r).toMatchObject({ ok: false });
+    expect((r as Any).error).toContain("couldn't be parsed");
+    expect((r as Any).error).not.toContain("does not answer");
+    expect(injected).toEqual([]);
+  });
+
+  // A tab opened before the extension has no receiver: inject once and retry.
+  test("no receiver still injects the content script once and retries", async () => {
+    const s = setup({ 5: { id: 5, url: "https://a.test/" } });
+    const injected: Any[] = [];
+    (s.chrome.scripting as Any).executeScript = async (o: Any) => {
+      injected.push(o);
+    };
+    let n = 0;
+    (s.chrome.tabs as Any).sendMessage = async () => {
+      if (n++ === 0) {
+        throw new Error("Could not establish connection. Receiving end does not exist.");
+      }
+      return { value: { text: "ok" } };
+    };
+    const r = await s.ops.handle({ op: "read", sessionUid: "s1", tab: 5, mode: "text" });
+    expect(r).toMatchObject({ ok: true, result: { text: "ok" } });
+    expect(injected).toHaveLength(1);
+    expect(injected[0]).toMatchObject({ target: { tabId: 5 }, files: ["src/page.js"] });
+  });
+
+  test("a retry that still fails says the page does not answer", async () => {
+    const s = setup({ 5: { id: 5, url: "https://a.test/" } });
+    (s.chrome.tabs as Any).sendMessage = async () => {
+      throw new Error("Could not establish connection. Receiving end does not exist.");
+    };
+    const r = await s.ops.handle({ op: "read", sessionUid: "s1", tab: 5, mode: "text" });
+    expect(r).toMatchObject({ ok: false, error: expect.stringContaining("does not answer") });
+  });
+
   test("Cancel on the debugging bar is a revocation: no re-attach, event sent", async () => {
     const { ops, sent, calls } = setup({ 5: { id: 5, url: "https://a.test/" } });
     await ops.handle({ op: "net", sessionUid: "s1", tab: 5, action: "start" });

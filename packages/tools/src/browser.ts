@@ -541,11 +541,15 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
   };
   const createReadTool = (ask: PermissionRequester | undefined): Tool<ReadInput> => ({
     name: BROWSER_READ_TOOL_NAME,
-    description: `Read one of this session's tabs: "text" (visible text, default), "outline" (interactive elements with refs like e12), or "html" (bounded markup). \`selector\` narrows to one element. Password field values are never read. ${NOT_FROM_USER}`,
+    description: `Read one of this session's tabs: "text" (visible text, default), "outline" (interactive elements with refs like e12), or "html" (bounded markup). A CSS \`selector\` narrows to one element. Password field values are never read. ${NOT_FROM_USER}`,
     inputSchema: z.object({
       tab: tabField,
       mode: z.enum(["text", "outline", "html"]).optional(),
-      selector: z.string().max(500).optional(),
+      selector: z
+        .string()
+        .max(500)
+        .describe("CSS selector (not Playwright: no >>, nth=, text=)")
+        .optional(),
       maxChars: z.number().int().positive().max(BROWSER_TEXT_MAX).optional(),
     }) as z.ZodType<ReadInput>,
     permission: "none",

@@ -80,7 +80,62 @@ The owner's same turn also had a React `<select>` that `browser_click` did not s
 
 ## Execution
 
-*— (to be filled by the executor)*
+*— claude-sonnet-4-5, 2026-12-08*
+
+As-built, in the Implementation's order.
+
+1. **Red first** (§9): added the four planned tests before any source edit.
+   `bun test apps/browser-extension/test/{page,ops}.test.ts` → 65 pass, 4 fail:
+   the two page `selector` tests and the generic-catch test threw out of
+   `handle` (`SyntaxError`/`Error` at `page.js:446`, `:401`), the ops test saw
+   `executeScript` called and «the page does not answer». That is the plan's
+   load-bearing assumption confirmed: a throw inside `handle` is what produces
+   the opaque listener error and the supervisor's misread.
+2. `page.js`: `read` wraps `doc.querySelector` in try/catch (`:451-458`); a new
+   `selectorError` (`:444-450`) returns `not a CSS selector: "<sel>" — Playwright
+   syntax (>>, nth=, text=) is not supported; use CSS, e.g. "main"`, appending
+   the DOMException text only for invalid CSS that is not Playwright syntax.
+   `handle` got one generic try/catch → `{ error: String(e?.message ?? e) }`
+   (`:590-604`), so no op can escape the listener.
+3. `ops.js`: `NO_RECEIVER` pattern (`:17`); `pageOp`'s first catch re-injects
+   only when the message matches, else `fail(e.message)` (`:82-84`). The retry's
+   own failure still says «the page does not answer».
+4. `browser.ts`: the `selector` schema got
+   `.describe("CSS selector (not Playwright: no >>, nth=, text=)")` and the tool
+   description says «A CSS `selector` narrows to one element» (`:544-552`).
+5. `changelog.d/browser-bad-selector.fixed.md` written. No protocol/schema
+   change, so no `protocol.d/` note and no `protocol.json` regeneration.
+
+Tests added (all red on the old code, green now):
+- `page.test.ts` — «a Playwright selector says so instead of throwing out of
+  handle»; «invalid CSS keeps the browser's own words in the hint»; «an op that
+  throws returns {error} instead of throwing».
+- `ops.test.ts` — «a page error is returned as-is, never mistaken for a missing
+  script»; «no receiver still injects the content script once and retries»;
+  «a retry that still fails says the page does not answer».
+
+Mutation checks (temporary, each reverted; §9 non-vacuity):
+- remove the `querySelector` try/catch → 2 page tests fail (`−5/+1` hunk).
+- make `handle`'s catch rethrow → «an op that throws …» fails (1).
+- drop the `NO_RECEIVER` guard (unconditional re-inject) → the ops «page error
+  as-is» test fails (1).
+
+Green: `bun test apps/browser-extension/test/page.test.ts
+apps/browser-extension/test/ops.test.ts packages/tools/test/browser.test.ts` →
+86 pass, 0 fail; `bunx biome check` on the five changed files → clean (no fixes).
+The full gate is the orchestrator's script.
+
+Drift from the Implementation: none in behaviour. Only detail changed: the
+comment wording and the Playwright detection being a small regex (also covers
+`:has-text(`, `xpath=`), as the plan left the predicate open.
+
+Skipped: the optional double-injection-guard test — it needs a fake
+`globalThis`/`chrome` seam the page harness does not have; the guard at
+`page.js:585-586` is unchanged, so the plan's optional path applies.
+
+Unverified: the owner's live TUI turn (the real extension + page). Verify by
+running `browser_read` with `selector: "main >> nth=0"` on any tab: it must say
+«not a CSS selector», and a normal CSS selector must still read.
 
 ## Review
 
