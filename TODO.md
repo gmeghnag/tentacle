@@ -101,6 +101,15 @@ Older than 3 weeks: **decided 07/12** — 15 closed (docs/TODO-done.md «Closed 
 
 Kept by the 2026-11-26 clean-up: open sub-items whose parent task is done.
 
+- [ ] **feat/steer-wakes-wait** (owner 2026-12-08, debt of `docs/feat/shell-wait-and-usage.md:237`):
+      a user message sent while the model blocks in `shell_output{wait_s}` (cap 600 s,
+      `packages/tools/src/background.ts:27`) — or another long foreground wait — is delivered only when
+      the wait ends, up to 10 min later. A queued message (`session/enqueue`, steering) must WAKE the
+      wait: it returns «[job · wait interrupted: the user sent a message]» (cursor untouched, the job
+      keeps running), the loop injects the steer at that boundary and the model answers. Needs an
+      agent-loop signal from the enqueue to the tool's AbortSignal-like wake (never abort the job;
+      never serialize the RPC peer, AGENTS §7). Tests: steer during a wait → reply within ~1 s; output
+      after the wake still readable. Type: feat · Size: M · Blast: load-bearing (agent loop) · Suited: Opus.
 - [ ] **fix/shell-inner-timeout** (owner 2026-12-08, follow-up of `docs/feat/shell-wait-and-usage.md` B2):
       a command's own `timeout N …` is good hygiene and stays allowed (no «make a job» nudge — a job is
       for a process that keeps running), BUT when N ≥ the call's limit (the shell tool's `timeout`,
