@@ -101,6 +101,16 @@ Older than 3 weeks: **decided 07/12** — 15 closed (docs/TODO-done.md «Closed 
 
 Kept by the 2026-11-26 clean-up: open sub-items whose parent task is done.
 
+- [ ] **fix/shell-inner-timeout** (owner 2026-12-08, follow-up of `docs/feat/shell-wait-and-usage.md` B2):
+      a command's own `timeout N …` is good hygiene and stays allowed (no «make a job» nudge — a job is
+      for a process that keeps running), BUT when N ≥ the call's limit (the shell tool's `timeout`,
+      default 120 s, `packages/tools/src/builtins.ts:569`) the tool kills it first and the model sees
+      «killed — timed out after 120s» without knowing why. Add a WARNING (not a refusal) to the result:
+      «your `timeout 160` is longer than this call's limit (120 s) — set the tool's `timeout` to ≥ 170».
+      Pure module beside `sleep-guard.ts` (standalone `timeout N[s|m|h]` statements, same separator
+      rules), unit tests red first. Seen live: `timeout 160 chrome --headless …`.
+      Type: fix · Size: S · Blast: contained · Suited: Sonnet.
+
 - [ ] **Design 3 — background tap STILL OPEN**: needs the owner's phone `notify` log line after the next iOS build; then decide/fix.
 - [ ] Follow-up (Opus round-3 LOWs, `docs/feat/subagent-tail-view.md` Review → Round 3 → Nits): a cancel with no text still says "cancelled" twice (the model's advice is shown); an empty report draws two blank rows; a spilled report keeps a blank row; a wrapped row can start with a space; a stop reason named like an `Object` member prints garbage (`Object.hasOwn`); Ctrl+O on a trail over the screen height loses its top (live check, maybe pre-existing). Type: fix · Size: S · Blast: contained.
 - [ ] 🔵 **Later hardening:** Ed25519-signed `SHA256SUMS` verified by
