@@ -432,3 +432,16 @@ it moot in v1); no browser approvals; no file/artifact access.
 Next: S0 — the HTML mockup of D7.
 
 *— claude-opus-5-5, 2026-12-08 (orchestrator, recording the owner's answers)*
+
+### Owner decisions — mockups (2026-12-08, 14:46 and 18:16–18:17)
+
+Mockups: `.tentacle/mockups/web-client` (round 1), `.tentacle/mockups/web-client-chat` (round 2).
+
+- **Round 1:** phone **3A** (the confirm in ONE sheet), browser **4B**.
+- **Round 2 — conversation layout:** variant **B** («lettura larga»: prose ≤ 720 px, tool groups / code / diff / tables / asks ≤ 1040 px, user bubbles on the right edge).
+- **Asker line:** the same rule on phone, TUI and web — no line without sub-agents; with sub-agents «Asked by: main agent» / «Asked by: sub-agent <name>». Phone + TUI shipped separately as `feat/ask-asker-line` (merged `fc7d88bc`).
+- **Language:** the web app is **English**, like the phone and the TUI (the Italian in the mockups was for review only). A full Italian translation, if ever, is its own task across all three.
+- **Attachments:** **supported** — a slice of its own right after the first chat slice (photos/files from the browser over the same E2E channel and size caps as the phone; the daemon allows blob upload for a `web` principal). Until it lands the paperclip is visible but disabled, with an inline explanation (UI empty-action rule).
+- **Open:** the sidebar «Agents in this session» group (recommended: shown only when there are sub-agents) — not yet answered.
+
+*— claude-opus-5-5, 2026-12-09 (orchestrator, recording answers given 2026-12-08 that had not been written down)*
