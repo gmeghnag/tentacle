@@ -376,4 +376,42 @@ no `PROTOCOL_VERSION` move.
 
 ## Review
 
-*— (reviewer), (date)*
+*— claude-opus-5-5, 2026-12-08* (fresh context; SAME model as the planner — shared blind spots possible; executor was DeepSeek)
+
+**Verdict: APPROVE-WITH-NITS.** No HIGH/MEDIUM.
+
+**Gate:** `bun run test` 25754 pass / 24 skip / 0 fail (1781 files); `bun run lint` clean
+(3345 files); `bun run typecheck` clean (all four tsc). Touched files: 27/27. Mobile
+e2e not run — the diff touches no mobile/daemon/client/TUI code.
+
+**Premises:** `openai-provider.ts` accumulates `answer` only while `!sawToolCall`
+and checks after the stream — TRUE (`:624-627`, `:662-674`). Agent catch re-asks
+with no history push — TRUE (`agent.ts:1950-1962`). Pod path is the only
+`ProxyModelProvider` user (`serve.ts:1616` `tunnelledAgent`, only from the pod
+host `:1796`) — TRUE, so the stated pod gap is the only one; host daemon and
+worker get the re-ask.
+
+**Mutations (each reverted, `git status` clean after):** note → constant: 2 agent
+tests fail; fence exemption off: core fence test fails; `!sawToolCall` → `true`:
+provider "mixed" test fails; leaked-text exclusion (`agent.ts:1968`) removed:
+**survives** (nit 1).
+
+**Attacks tried** (scratch `.tentacle/tmp/qwen-xml-toolcall-leak/review-probe.ts`):
+- inline `` `<tool_call>` `` in prose, a closed fence earlier, CRLF tail, no-newline
+  Hermes JSON → detected correctly; block + prose + block → only the trailing block.
+- tools-withheld round (`tools: []`) → refused with «no tool named … is available»
+  (note still offers «answer in prose», converges).
+- hostile name with a backtick → not echoed.
+- pathological sizes: 1e5 fences 1.7 ms; 1e5 duplicate params 5 ms; 1e5 empty
+  blocks (2.3 MB reply) 728 ms — superlinear, but only on an absurd reply; no ReDoS.
+
+**Nits (not blocking):**
+1. `agent.ts:1968` — no test pins "a SECOND leak stores no assistant text": the
+   DSML "never leaves the leaked text" test reads `seen[1]`, which is before the
+   second leak. Pre-existing (DSML), mutation survives.
+2. `tool-call-leak.ts:71` — false negatives (status quo, not regressions): an
+   `fs_write` whose content contains `<tool_call>` (lastIndexOf picks the inner
+   opener), and a 4-backtick fence holding a ``` line (fence count goes odd).
+
+**Executor:** followed the plan in order, red shown on assertions, one honest
+fixture drift recorded; a small extra export (`describeToolCallLeak`) justified.
