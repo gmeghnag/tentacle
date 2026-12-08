@@ -234,7 +234,7 @@ interface member, one listener set + method, and rewrites only lines 175-176 of
 | Controller without `onOutput` | no wait, header says so (T-B1.10) |
 | Listener throws inside exec | caught; pumps and other listeners continue (T-B1.11) |
 | Wait leaks its subscriptions/timer | every exit path unsubscribes (T-B1.12: listener count back to 0) |
-| A user's steer while a wait blocks | delivered at the round's end, ≤ 600 s later (as any long foreground call); Esc still cancels. Debt: wake waits on an enqueue — needs an agent-loop signal |
+| A user's steer while a wait blocks | **wakes the wait at once** (`shell_output{wait_s}` returns `[id · wait interrupted: the user sent a message]`, no read; the job keeps running, the steer is injected at the next round) — docs/feat/steer-wakes-wait.md. Esc still cancels |
 | B2 false positive (`sleep 30` meant) | one error result naming the alternative; background sleep is allowed |
 | B2 false negative (`sh -c 'sleep 60'`, loops) | runs as today; UX guard, not security (D4) |
 | B5: provider reports no usage / partial cache | explicit text (`rounds=0 …`, `cached=—`, `cachedRounds=k/n`), never a fabricated 0 |

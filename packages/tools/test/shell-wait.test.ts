@@ -4,7 +4,7 @@
  * events, never on sleeps; the timeout paths use `wait_s: 0.05`.
  */
 import { describe, expect, test } from "bun:test";
-import type { BackgroundJob, JobController, ToolContext } from "@tentacle/core";
+import type { BackgroundJob, JobController, SteerWake, ToolContext } from "@tentacle/core";
 import { BackgroundJobs, HostExecution } from "../../exec/src/index.ts";
 import { shellOutputTool } from "../src/index.ts";
 
@@ -88,9 +88,46 @@ function fakeJobs(withOutput = true): Fake {
   return base;
 }
 
-function ctx(jobs: JobController, signal = new AbortController().signal): ToolContext {
-  return { sessionId: "s", signal, env: {} as never, jobs };
+function ctx(
+  jobs: JobController,
+  signal = new AbortController().signal,
+  steer?: SteerWake,
+): ToolContext {
+  return { sessionId: "s", signal, env: {} as never, jobs, ...(steer ? { steer } : {}) };
 }
+
+/** A fake steer queue: `fire()` queues one and wakes the listeners; `count()` is the live subscriptions. */
+type FakeSteer = SteerWake & {
+  queue(): void;
+  fire(): void;
+  count(): number;
+};
+
+function fakeSteer(): FakeSteer {
+  const listeners = new Set<() => void>();
+  let queued = false;
+  return {
+    pending: () => queued,
+    onSteer(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    queue() {
+      queued = true;
+    },
+    fire() {
+      queued = true;
+      for (const listener of [...listeners]) {
+        listener();
+      }
+    },
+    count: () => listeners.size,
+  };
+}
+
+const STEERED = { content: "[bg-1 · wait interrupted: the user sent a message]", isError: false };
 
 /** Resolve once `cond` holds (polls microtasks/macrotasks; throws on timeout). */
 async function until(cond: () => boolean, ms = 1000): Promise<void> {
@@ -278,4 +315,119 @@ describe("shell_output wait_s (B1)", () => {
       jobs.dispose();
     }
   }, 10000);
+});
+
+describe("shell_output wait_s woken by a steer (docs/feat/steer-wakes-wait.md)", () => {
+  test("T1 a steer mid-wait returns at once: interrupted line, not an error, job untouched", async () => {
+    const jobs = fakeJobs();
+    jobs.add("bg-1");
+    let killed = 0;
+    jobs.kill = () => {
+      killed++;
+      return false;
+    };
+    const steer = fakeSteer();
+    const t0 = Date.now();
+    const p = shellOutputTool.execute({ job_id: "bg-1", wait_s: 60 }, ctx(jobs, undefined, steer));
+    await until(() => steer.count() === 1 && jobs.reads.length === 1);
+    steer.fire();
+    const r = await p;
+    expect(r).toEqual(STEERED);
+    expect(Date.now() - t0).toBeLessThan(1000);
+    expect(killed).toBe(0);
+    expect(jobs.list()).toEqual([
+      { id: "bg-1", command: "x", startedAt: 0, status: "running", exitCode: null },
+    ]);
+    idle(jobs);
+    expect(steer.count()).toBe(0);
+  }, 2000);
+
+  test("T2 a steered result reads nothing: output after the wake is kept for the next read", async () => {
+    const jobs = fakeJobs();
+    jobs.add("bg-1");
+    const steer = fakeSteer();
+    const p = shellOutputTool.execute(
+      { job_id: "bg-1", wait_s: 60, until: "exit" },
+      ctx(jobs, undefined, steer),
+    );
+    await until(() => steer.count() === 1 && jobs.counts().exit === 1);
+    jobs.emitOutput("bg-1", "kept\n");
+    steer.fire();
+    expect(await p).toEqual(STEERED);
+    expect(jobs.reads).toEqual([]);
+    idle(jobs);
+    const next = await shellOutputTool.execute({ job_id: "bg-1" }, ctx(jobs));
+    expect(next.content).toBe("[bg-1 · running]\nkept");
+  }, 2000);
+
+  test("T3 a pending steer must not block; buffered output still wins (D3)", async () => {
+    const jobs = fakeJobs();
+    jobs.add("busy");
+    const already = fakeSteer();
+    already.queue();
+    const r = await shellOutputTool.execute(
+      { job_id: "busy", wait_s: 60 },
+      ctx(jobs, undefined, already),
+    );
+    expect(r).toEqual({
+      content: "[busy · wait interrupted: the user sent a message]",
+      isError: false,
+    });
+    idle(jobs);
+
+    const withOutput = fakeSteer();
+    withOutput.queue();
+    jobs.add("ready");
+    jobs.emitOutput("ready", "here\n");
+    const out = await shellOutputTool.execute(
+      { job_id: "ready", wait_s: 60 },
+      ctx(jobs, undefined, withOutput),
+    );
+    expect(out.content).toBe("[ready · running · waited 0.0s]\nhere");
+    idle(jobs);
+  }, 2000);
+
+  test("T4 cancel still cancels when a steer lands at the same instant", async () => {
+    const jobs = fakeJobs();
+    jobs.add("bg-1");
+    const ac = new AbortController();
+    const steer = fakeSteer();
+    const p = shellOutputTool.execute(
+      { job_id: "bg-1", wait_s: 60, until: "exit" },
+      ctx(jobs, ac.signal, steer),
+    );
+    await until(() => steer.count() === 1 && jobs.counts().exit === 1);
+    steer.fire();
+    ac.abort();
+    expect(await p).toEqual({ content: "[bg-1 · wait interrupted]", isError: true });
+    idle(jobs);
+    expect(steer.count()).toBe(0);
+  }, 2000);
+
+  test("T5 no steer: the wait still ends at the timeout, and no listener is left behind", async () => {
+    const jobs = fakeJobs();
+    jobs.add("bg-1");
+    const steer = fakeSteer();
+    const r = await shellOutputTool.execute(
+      { job_id: "bg-1", wait_s: 0.05 },
+      ctx(jobs, undefined, steer),
+    );
+    expect(r.content).toMatch(
+      /^\[bg-1 · running · waited [\d.]+s · wait ended at the timeout\]\n\(no new output\)$/,
+    );
+    expect(steer.count()).toBe(0);
+    idle(jobs);
+
+    // The output path unsubscribes too.
+    const readsBefore = jobs.reads.length;
+    const wake = shellOutputTool.execute(
+      { job_id: "bg-1", wait_s: 60 },
+      ctx(jobs, undefined, steer),
+    );
+    await until(() => steer.count() === 1 && jobs.reads.length === readsBefore + 1);
+    jobs.emitOutput("bg-1", "now\n");
+    expect((await wake).content).toMatch(/\nnow$/);
+    expect(steer.count()).toBe(0);
+    idle(jobs);
+  }, 2000);
 });

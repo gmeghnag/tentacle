@@ -167,6 +167,14 @@ export type ToolProgressEvent =
       readonly agentId?: string;
     };
 
+/** A user message queued for the running turn (docs/feat/steer-wakes-wait.md). */
+export interface SteerWake {
+  /** A steer is queued and not yet drained into the loop. */
+  pending(): boolean;
+  /** Called once per steer queued from now on; returns the unsubscribe. */
+  onSteer(listener: () => void): () => void;
+}
+
 export interface ToolContext {
   readonly sessionId: string;
   readonly signal: AbortSignal;
@@ -175,6 +183,12 @@ export interface ToolContext {
   readonly emitProgress?: (event: ToolProgressEvent) => void;
   /** Optional background-job registry; the shell tools use it when wired. */
   readonly jobs?: JobController;
+  /**
+   * The running turn's steer queue, for a tool that blocks (docs/feat/steer-wakes-wait.md):
+   * a queued user message wakes `shell_output{wait_s}` at once. Absent outside a
+   * `Session` (one-shot runs, sub-agents, tests): then nothing wakes, as before.
+   */
+  readonly steer?: SteerWake;
   /**
    * The session's artifact store, for `present` (docs/feat/model-artifacts.md
    * D4). Absent for sub-agents and builds without one: `present` then errors.
