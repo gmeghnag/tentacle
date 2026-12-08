@@ -1,0 +1,1 @@
+- **Browser tools: a Chrome error or certificate warning page says so.** On a tab showing such a page, `browser_read`/click/type/scroll now answer that the tab is not the site and that the user must open it or trust the certificate, instead of «the page does not answer»; tentacle never tries to get past the warning.

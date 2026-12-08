@@ -179,6 +179,76 @@ describe("browser extension ops", () => {
     expect(r).toMatchObject({ ok: false, error: expect.stringContaining("does not answer") });
   });
 
+  // A Chrome error/warning page (self-signed cert interstitial, network error)
+  // cannot run content scripts: the op must say so, never «does not answer»
+  // (owner report 2026-12-08). tentacle never tries to get past the warning.
+  test("an error page says so for read, click, type and scroll", async () => {
+    const cases = [
+      { op: "read", extra: { mode: "outline" } },
+      { op: "click", extra: { selector: "#go" } },
+      { op: "type", extra: { selector: "#q", text: "hi" } },
+      { op: "scroll", extra: { dy: 200 } },
+    ];
+    for (const c of cases) {
+      const s = setup({ 5: { id: 5, url: "https://a.test/" } });
+      (s.chrome.tabs as Any).sendMessage = async () => {
+        throw new Error("Could not establish connection. Receiving end does not exist.");
+      };
+      (s.chrome.scripting as Any).executeScript = async () => {
+        throw new Error("Frame with ID 0 is showing error page");
+      };
+      const r = await s.ops.handle({ op: c.op, sessionUid: "s1", tab: 5, ...c.extra });
+      expect(r).toMatchObject({ ok: false });
+      expect((r as Any).error).toContain("Chrome error or warning page");
+      expect((r as Any).error).toContain("trust the certificate");
+      expect((r as Any).error).not.toContain("does not answer");
+    }
+  });
+
+  test("sendMessage itself reporting the error page gets the same wording", async () => {
+    const s = setup({ 5: { id: 5, url: "https://a.test/" } });
+    const injected: Any[] = [];
+    (s.chrome.scripting as Any).executeScript = async (o: Any) => {
+      injected.push(o);
+    };
+    (s.chrome.tabs as Any).sendMessage = async () => {
+      throw new Error("Frame with ID 0 is showing error page");
+    };
+    const r = await s.ops.handle({ op: "read", sessionUid: "s1", tab: 5, mode: "text" });
+    expect((r as Any).error).toContain("Chrome error or warning page");
+    expect((r as Any).error).not.toContain("does not answer");
+    expect(injected).toEqual([]);
+  });
+
+  test("another executeScript rejection still says the page does not answer", async () => {
+    const s = setup({ 5: { id: 5, url: "https://a.test/" } });
+    (s.chrome.tabs as Any).sendMessage = async () => {
+      throw new Error("Could not establish connection. Receiving end does not exist.");
+    };
+    (s.chrome.scripting as Any).executeScript = async () => {
+      throw new Error("Cannot access contents of the page");
+    };
+    const r = await s.ops.handle({ op: "read", sessionUid: "s1", tab: 5, mode: "text" });
+    const err = String((r as Any).error);
+    expect(err).toContain("does not answer");
+    expect(err).toContain("Cannot access contents of the page");
+  });
+
+  test("an error page is never bypassed: one injection, no debugger tricks", async () => {
+    const s = setup({ 5: { id: 5, url: "https://a.test/" } });
+    const injected: Any[] = [];
+    (s.chrome.scripting as Any).executeScript = async (o: Any) => {
+      injected.push(o);
+      throw new Error("Frame with ID 0 is showing error page");
+    };
+    (s.chrome.tabs as Any).sendMessage = async () => {
+      throw new Error("Could not establish connection. Receiving end does not exist.");
+    };
+    await s.ops.handle({ op: "read", sessionUid: "s1", tab: 5, mode: "text" });
+    expect(injected).toHaveLength(1);
+    expect(s.calls.filter((c) => c.startsWith("attach") || c.startsWith("cmd"))).toEqual([]);
+  });
+
   test("Cancel on the debugging bar is a revocation: no re-attach, event sent", async () => {
     const { ops, sent, calls } = setup({ 5: { id: 5, url: "https://a.test/" } });
     await ops.handle({ op: "net", sessionUid: "s1", tab: 5, action: "start" });
