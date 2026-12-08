@@ -487,6 +487,30 @@ Scope: `git diff main...HEAD`.
 
 **Executor:** the plan was followed closely and the earlier findings were fixed with tests. The T6 test was written but never checked by mutation, which is the §9 gap behind both findings.
 
+### Round 2
+
+*— claude-opus-5-5, 2026-12-08*
+
+**Verdict: APPROVE.**
+
+Reviewed the fix commit `84590272` and the fixture commit `edae4e61`.
+
+**Gate:** `packages/agent/test` plus the touched cli, client, daemon, TUI and mobile tests: 1584 pass / 0 fail. `bun run lint` is clean and `bun run typecheck` is clean.
+
+**Mutations (each reverted; `git status` clean afterwards):**
+
+| Mutation | Result |
+|---|---|
+| `turnFromAfterReplacement` returns `newLength` | caught — both T6 tests fail |
+| pre-flight site drops `turnFrom = outcome.turnFrom` | caught — T6 pre-flight test fails |
+| re-ask counted in `newLength` (the round-3 off-by-one) | survives — explained below |
+
+**Round-3 findings**
+- **Finding 2 (T6 vacuous): fixed.** The new opener carries two answers after it, so a stale `turnFrom` really does age the picture.
+- **Finding 1 (off by one): fixed in code.** The computation now runs before the push (`agent.ts:1702-1710`). Correction to round 3: the off-by-one had **no observable effect**. `projectOldImages` (`old-images.ts:54-70`) ages an image only when at least `OLD_IMAGE_TURNS` answers follow it inside `[0, turnFrom)`, and a `turnFrom` one past the opener has none. So no behavioural test can pin it, and it is no longer a finding.
+
+**No regressions:** the fixture line (`engine-runtime.test.ts`) only adds `context.autoCompact`.
+
 Verdict: PASS
 
 ### Round 3 fixes — EXECUTED
