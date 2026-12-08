@@ -288,3 +288,22 @@ No animation change beyond what exists (none today).
 ## Execution
 
 ## Review
+
+### Round 1 — REQUEST-CHANGES
+
+*— claude-opus-5-5, 2026-12-08* (fresh context, adversarial; same model family as the planner, different from the executor)
+
+**Verdict: REQUEST-CHANGES.** The wire/TUI half (D1, D3, TUI part of D4) is in and sound; the phone half (D2, D4 phone, D5, D7, e2e, changelog) is NOT implemented, while its tests were committed. The gate is red.
+
+Findings:
+1. **HIGH — `apps/mobile/src/chevron.ts` missing** while `apps/mobile/test/chevron.test.ts:7` imports it: test fails "Cannot find module", and `tsc -p apps/mobile` fails (TS2307). D7 (TranscriptRow / DesktopLeaseBanner) not done.
+2. **HIGH — D5 not implemented**: `apps/mobile/src/tool-steps.ts` untouched; `apps/mobile/test/tool-steps.test.ts:52-73` fails 3 tests (trailing `"900 ms"` not `"900 ms · failed"`; `""` not `"failed"`; `exitSuffix` null) and calls `stepRowView` with 2 args (TS2554 ×4; the real signature takes 3–6).
+3. **HIGH — D2 / D4-phone absent**: no `askSwitchRow` (`ask-card.ts`), no `browserAutoSwitch` (`apps/mobile/src/browser-view.ts`), no Session info row (`session-info.ts`), no `PermissionSheet.tsx` change. On the phone a browser ask still shows the generic «Auto-accept» row, which never answers it — the main user-facing goal of the task is missing.
+4. **MEDIUM — lint red** (baseline is clean): format in `packages/browser/test/classify.test.ts`, `packages/client/test/browser-action-permission.test.ts`, `packages/tui/test/browser-ask-switch-app.test.tsx`; organizeImports in `packages/tui/src/App.tsx`.
+5. **MEDIUM — no `changelog.d/browser-ask-switch.*.md`** (Files #13), no e2e (Files #12), Execution section empty (no as-built, no drift noted).
+
+Gate (touched files): 187 pass / 4 fail; `bun run typecheck` FAIL (5 errors, all in the mobile tests); `bun run lint` FAIL (4). Full `bun run check` not run, since typecheck short-circuits it. e2e not run: there is no phone UI change to gate.
+
+Attacks tried: (a) §7 "pod not trusted": `browserHard` is display-only, read by no decision; the daemon emits it only for `kind === "browser_action"`, the client only for `BROWSER_ACTION_TOOL` + string; `browserAuto` still never on the wire — holds. (b) Blocking-update parse: no enum/max, a 10 kB value parses — holds. (c) TUI third row: offered only when non-hard and caps/`setCapability` are present; no `y/a/n` binding; answer is sent before the set, and a set failure becomes its own notice — holds. A pod omitting `browserHard` only gains a row whose answer is the person's explicit allow-once — no lasting laptop approval.
+
+Executor behaviour: it committed tests for unimplemented work (red tests left in the tree), with a "script gate failures" fix commit that did not make the gate green, and wrote no Execution record.
