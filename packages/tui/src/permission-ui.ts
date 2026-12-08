@@ -21,6 +21,7 @@ import {
   type PermissionRequest,
   type PermissionResponse,
   autoApproves,
+  browserHardWords,
   onceOnlyAsk,
   ownRequest,
   parseLeaseMinutes,
@@ -61,6 +62,12 @@ export interface PermissionChoice {
   readonly response: PermissionResponse;
   /** "No, let's talk about it": opens the reply field instead of answering. */
   readonly reply?: true;
+  /**
+   * This answer ALSO turns the session's browser switch on (docs/feat/
+   * browser-ask-switch.md D3): only ever on a browser ask's own third row, and
+   * nothing else reads it.
+   */
+  readonly browserAuto?: true;
   /**
    * This row carries the minutes FIELD (docs/feat/desktop-control-d4c.md D7):
    * typing a digit on it opens `ReplyMode`'s `minutes` mode. Set only when the
@@ -269,6 +276,14 @@ export function permissionView(
  * `desktopLeaseMinutes` bit there is no field, and the row is D4b's fixed one.
  */
 export function permissionCaption(req: PermissionRequest, minutes = ""): string | null {
+  // A HARD browser ask says why the browser switch cannot answer it
+  // (docs/feat/browser-ask-switch.md D3): one row, already budgeted by the
+  // layout (`permissionCaption` is the budget's own source). An ELIGIBLE one
+  // adds no row.
+  if (req.kind === "browser_action") {
+    const words = browserHardWords(req.browserHard);
+    return words === null ? null : `always asks: ${words} — the browser switch never answers it`;
+  }
   if (req.kind !== "desktop_action" || req.desktopLease !== true) {
     return null;
   }
@@ -329,6 +344,7 @@ function hopChoices(req: PermissionRequest): PermissionChoice[] {
 export function buildPermissionChoices(
   req: PermissionRequest,
   leaseMinutes = "",
+  browserSwitch = false,
 ): PermissionChoice[] {
   if (req.kind === "hooks_trust") {
     return hooksTrustChoices(req);
@@ -454,6 +470,21 @@ export function buildPermissionChoices(
     return [
       { label: "Yes", response: { allowed: true, scope: "once" } },
       { label: "No", response: { allowed: false } },
+      // One more answer on an ELIGIBLE browser ask (docs/feat/browser-ask-switch.md
+      // D3): this one, and «act without asking» for the session's browsing. A
+      // HARD ask (`browserHard` names why: payment, password / card) never gets
+      // it — the switch cannot answer it — and neither does a surface that cannot
+      // set the switch (`browserSwitch`, off by default). No quick key (`y`/`a`)
+      // picks it: a lasting switch is turned on only by selecting its own row.
+      ...(req.kind === "browser_action" && req.browserHard === undefined && browserSwitch
+        ? [
+            {
+              label: "Yes, and act without asking in this session's browser",
+              response: { allowed: true, scope: "once" as const },
+              browserAuto: true as const,
+            },
+          ]
+        : []),
       ...(req.reply
         ? [{ label: "No, let's talk about it", response: { allowed: false }, reply: true as const }]
         : []),
@@ -602,6 +633,12 @@ export function usePermissionBroker(
   ownsTurn?: () => ((turnId: string) => boolean) | undefined,
   feed?: AutoAcceptFeed,
   onDraftBack?: DraftBack,
+  /**
+   * This surface can turn the session's browser switch on (docs/feat/
+   * browser-ask-switch.md D3): caps reported, the browser tool offered and the
+   * controller able to set a switch. False ⇒ no third row on a browser ask.
+   */
+  browserSwitch = false,
 ): PermissionController {
   const [pending, setPending] = useState<PermissionRequest | null>(null);
   const [pendingAgent, setPendingAgent] = useState<PermissionAgent | null>(null);
@@ -811,7 +848,9 @@ export function usePermissionBroker(
     }
   }, [pending]);
 
-  const choices = pending ? buildPermissionChoices(pending, leaseMinutesOf(mode)) : [];
+  const choices = pending
+    ? buildPermissionChoices(pending, leaseMinutesOf(mode), browserSwitch)
+    : [];
   return {
     pending,
     pendingAgent: pending ? pendingAgent : null,

@@ -601,14 +601,14 @@ export function SettingsScreen({
               <BandSection
                 palette={palette}
                 title="Shell commands"
-                footnote="Shell steps also show their $ command, while they run and in the opened list."
+                footnote="While it runs and in the opened list. A failed command always shows its line, with the exit code."
               >
                 <Row
                   palette={palette}
                   first
                   minHeight={size.rowSetting}
                   title="Show commands"
-                  subtitle="Shell steps also show their $ command, while they run and in the opened list."
+                  subtitle="Adds the $ line under each shell step."
                   trailing={
                     <Toggle
                       palette={palette}

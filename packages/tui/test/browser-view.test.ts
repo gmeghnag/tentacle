@@ -265,8 +265,12 @@ describe("browserCommandStep", () => {
       kind: "op",
       op: { kind: "browser", name: "auto", enabled: true },
     });
+    // The usage names the way back OFF (docs/feat/browser-ask-switch.md D4).
     expect(notice("/browser nope", on(caps()))).toEqual(
-      info("Usage: /browser [on|off|auto|ask|clear|masked]"),
+      info(
+        "Usage: /browser [on|off|auto|ask|clear|masked]",
+        "act without asking: auto · turn it back off: ask",
+      ),
     );
   });
 

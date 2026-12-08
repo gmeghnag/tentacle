@@ -45,6 +45,19 @@ describe("permission_request update", () => {
     );
   });
 
+  test("browserHard is an optional display string, kept for any value", () => {
+    // docs/feat/browser-ask-switch.md D1, AGENTS §7: this update is blocking, so
+    // no enum and no max — an unknown reason from a newer daemon must parse.
+    // Mutation: `.enum(["payment", "secret"])` on the field → the last row fails.
+    for (const browserHard of ["payment", "secret", "other", "x".repeat(10_000)]) {
+      expect(PermissionRequestUpdateSchema.parse({ ...request, browserHard })).toEqual({
+        ...request,
+        browserHard,
+      });
+    }
+    expect(PermissionRequestUpdateSchema.parse(request)).toEqual(request);
+  });
+
   test("is a member of the update union, class blocking", () => {
     expect(SessionUpdateSchema.safeParse(request).success).toBe(true);
     expect(UPDATE_CLASS.permission_request).toBe("blocking");

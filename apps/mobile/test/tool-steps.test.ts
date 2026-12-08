@@ -43,6 +43,38 @@ const tool = (key: string, status: ToolStatus = "ok", extra: Partial<ToolRow> = 
 
 const UP_DOWN = (up: boolean, down: boolean) => ({ up, down });
 
+describe("a failed step says so in words (browser-ask-switch D5)", () => {
+  const failed = (extra: Partial<ToolRow> = {}): ToolRow =>
+    tool("t1", "error", { durationMs: 900, output: "boom", ...extra });
+
+  test("a non-shell failed step: the red duration, then «· failed»", () => {
+    // Mutation: drop `failedWords` → the trailing is «900 ms» alone.
+    const view = stepRowView(failed({ name: "browser_click", label: "browser_click" }), []);
+    expect(view.trailing).toBe("900 ms · failed");
+    expect(view.trailingRed).toBe(true);
+    expect(view.dot).toBe("error");
+  });
+
+  test("no duration: «failed» alone", () => {
+    const view = stepRowView(
+      tool("t1", "error", { name: "browser_click", label: "browser_click" }),
+      [],
+    );
+    expect(view.trailing).toBe("failed");
+  });
+
+  test("a shell failure is unchanged: its code is on the `$` line", () => {
+    const view = stepRowView(failed(), []);
+    expect(view.trailing).toBe("900 ms");
+    expect(view.exitSuffix).not.toBeNull();
+  });
+
+  test("a denial is already the word «denied»: never «denied · failed»", () => {
+    const view = stepRowView(tool("t1", "denied", { durationMs: 900 }), []);
+    expect(view.trailing).toBe("denied");
+  });
+});
+
 /**
  * The thread/fold tests below are about each call's OWN step; a run of ≥ 2 calls
  * is a group now (docs/feat/tool-group.md), whose cells wrap that step. This

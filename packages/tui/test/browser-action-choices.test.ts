@@ -1,19 +1,76 @@
 import { describe, expect, test } from "bun:test";
 import { BROWSER_ACTION_TOOL } from "@tentacle/core";
-import { buildPermissionChoices } from "../src/permission-ui.ts";
+import { buildPermissionChoices, permissionCaption } from "../src/permission-ui.ts";
 
-// The daemon offers a browser action allow-once / deny only: an "always"
-// choice here would be refused as "option not offered".
+// docs/feat/browser-ask-switch.md D3: a browser ask's third row, and the hard
+// ask's one caption. Mutation: offer the row for a HARD ask (`browserHard` set)
+// or without `browserSwitch` → the negative rows below fail.
+const ask = (extra: Record<string, unknown> = {}) => ({
+  kind: "browser_action" as const,
+  tool: BROWSER_ACTION_TOOL,
+  level: "ask" as const,
+  title: "Click “Pay now” on shop.test",
+  detail: "payment",
+  input: {},
+  ...extra,
+});
+
 describe("buildPermissionChoices for browser_action", () => {
   test("offers no session-wide choice", () => {
-    const choices = buildPermissionChoices({
-      kind: "browser_action",
-      tool: BROWSER_ACTION_TOOL,
-      level: "ask",
-      title: "Submit a form on example.com",
-      input: {},
-    });
+    const choices = buildPermissionChoices(ask());
     expect(choices.some((c) => c.response.scope === "session")).toBe(false);
     expect(choices.map((c) => c.response.allowed)).toEqual([true, false]);
+  });
+});
+
+describe("buildPermissionChoices: the browser switch row", () => {
+  test("absent by default (a surface that cannot set the switch)", () => {
+    const choices = buildPermissionChoices(ask());
+    expect(choices.map((c) => c.label)).toEqual(["Yes", "No"]);
+    expect(choices.some((c) => c.browserAuto === true)).toBe(false);
+  });
+
+  test("an eligible ask and a settable switch: one more row, allow-once, marked", () => {
+    const choices = buildPermissionChoices(ask(), "", true);
+    expect(choices.map((c) => c.label)).toEqual([
+      "Yes",
+      "No",
+      "Yes, and act without asking in this session's browser",
+    ]);
+    expect(choices[2]?.response).toEqual({ allowed: true, scope: "once" });
+    expect(choices[2]?.browserAuto).toBe(true);
+  });
+
+  test("a HARD ask never gets it, even where the switch is settable", () => {
+    const choices = buildPermissionChoices(ask({ browserHard: "payment" }), "", true);
+    expect(choices.map((c) => c.label)).toEqual(["Yes", "No"]);
+    expect(choices.some((c) => c.browserAuto === true)).toBe(false);
+  });
+
+  test("another once-only ask is unchanged by the flag", () => {
+    const choices = buildPermissionChoices(
+      { ...ask(), kind: "workflow_approve", tool: "workflow_run" },
+      "",
+      true,
+    );
+    expect(choices.map((c) => c.label)).toEqual(["Yes", "No"]);
+  });
+});
+
+describe("permissionCaption: a hard browser ask", () => {
+  test("names the reason and says the switch cannot answer it", () => {
+    expect(permissionCaption(ask({ browserHard: "payment" }))).toBe(
+      "always asks: payment — the browser switch never answers it",
+    );
+    expect(permissionCaption(ask({ browserHard: "secret" }))).toBe(
+      "always asks: password or card — the browser switch never answers it",
+    );
+  });
+
+  test("an unknown reason is said in words; an eligible ask adds no row", () => {
+    expect(permissionCaption(ask({ browserHard: "a future gate" }))).toBe(
+      "always asks: a sensitive action — the browser switch never answers it",
+    );
+    expect(permissionCaption(ask())).toBeNull();
   });
 });
