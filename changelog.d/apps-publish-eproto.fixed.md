@@ -1,0 +1,1 @@
+- **A failed apps publish names the host it dialled.** A refused TLS handshake now says which apps domain was refused and to check its certificate, `apps.domain` or a web filter.

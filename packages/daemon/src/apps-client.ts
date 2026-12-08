@@ -291,9 +291,16 @@ export class AppsClient implements AppsApi, LiveAppsApi {
         ...(serverTime !== undefined ? { serverTime } : {}),
       };
     } catch (error) {
-      return timeout.signal.aborted
-        ? failure("timeout", "the apps host did not answer in time")
-        : failure("network", `the apps host cannot be reached (${(error as Error).message})`);
+      if (timeout.signal.aborted) {
+        return failure("timeout", "the apps host did not answer in time");
+      }
+      const message = (error as Error).message;
+      return failure(
+        "network",
+        (error as { code?: unknown }).code === "EPROTO"
+          ? `the apps host cannot be reached (TLS handshake with ${this.domain} refused (EPROTO): no certificate there for that name, or a firewall or web filter in between; check apps.domain)`
+          : `the apps host cannot be reached (${this.domain}: ${message})`,
+      );
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener("abort", onAbort);

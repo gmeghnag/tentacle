@@ -6,6 +6,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
+import { createServer } from "node:net";
 import {
   APPS_HEADERS,
   APPS_SIGNATURE_BYTES,
@@ -257,5 +258,59 @@ describe("AppsClient answers", () => {
       },
     });
     expect(await down.client.renew(ID)).toMatchObject({ code: "network", transient: true });
+  });
+});
+
+describe("AppsClient network message", () => {
+  const key: AppsKey = {
+    publicKey: "K".repeat(43),
+    pqPublicKey: "Q".repeat(2603),
+    ownerKey: "O".repeat(43),
+    sign: async () => new Uint8Array(APPS_SIGNATURE_BYTES),
+  };
+
+  /** A TCP server that refused the handshake the way the apps host does. */
+  const refusingServer = async () => {
+    const server = createServer((socket) => {
+      socket.on("error", () => {});
+      socket.once("data", () => {
+        // TLS alert: fatal, internal_error (0x50) — what `apps.tntcl.dev` answered.
+        socket.end(new Uint8Array([0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 0x50]));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const port = (server.address() as { port: number }).port;
+    return { server, port };
+  };
+
+  test("a refused handshake names the domain, EPROTO and what to check", async () => {
+    const { server, port } = await refusingServer();
+    try {
+      const client = new AppsClient({ domain: DOMAIN, baseUrl: `https://127.0.0.1:${port}`, key });
+      const outcome = await client.renew(ID);
+      expect(outcome).toMatchObject({ code: "network", transient: true });
+      const message = (outcome as { message: string }).message;
+      expect(message).toContain(DOMAIN);
+      expect(message).toContain("EPROTO");
+      expect(message).toContain("apps.domain");
+      expect(message).not.toContain("speak TLS");
+      expect(message.length).toBeLessThanOrEqual(200);
+    } finally {
+      server.close();
+    }
+  });
+
+  test("another network error still names the domain it dialled", async () => {
+    const client = new AppsClient({
+      domain: DOMAIN,
+      key,
+      fetch: async () => {
+        throw new Error("ECONNREFUSED");
+      },
+    });
+    const outcome = await client.renew(ID);
+    expect(outcome).toMatchObject({ code: "network", transient: true });
+    expect((outcome as { message: string }).message).toContain(DOMAIN);
+    expect((outcome as { message: string }).message).toContain("ECONNREFUSED");
   });
 });
