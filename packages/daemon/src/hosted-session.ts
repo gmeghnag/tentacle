@@ -219,7 +219,7 @@ import type {
   DesktopThumbnailResult,
   ToolGroupUnavailable,
 } from "@tentacle/protocol";
-import { DomainErrorCode, RpcError } from "@tentacle/transport";
+import { DomainErrorCode, PEER_CLOSED_ABORT_REASON, RpcError } from "@tentacle/transport";
 import { type AppRecord, parseAppRecords } from "./apps-records.ts";
 import { ArtifactBudget, ArtifactStore } from "./artifact-store.ts";
 import { AttachmentStore, UploadBudget } from "./attachment-store.ts";
@@ -5880,13 +5880,18 @@ export class HostedSession implements TitleGateMember {
   /**
    * Compact the conversation; returns message counts before/after. Takes the
    * busy slot before its first `await` (see `assertIdle`), so it is exclusive
-   * with a turn, and `cancel` — or `signal` (the request's own cancel) — aborts
-   * it: it then rejects `Cancelled` and leaves the history untouched.
+   * with a turn, and `cancel` — or `signal` (a `$/cancelRequest`) — aborts
+   * it: it then rejects `Cancelled` and leaves the history untouched. A DROPPED
+   * connection is NOT a cancel: the compaction runs on and the client meets it
+   * through the resync (docs/feat/client-reattach.md).
    */
   async compact(signal?: AbortSignal): Promise<CompactResult> {
     this.assertIdle();
+    // Only an explicit cancel stops it; the peer's close reason does not.
+    const cancelled = (): boolean =>
+      signal?.aborted === true && signal.reason !== PEER_CLOSED_ABORT_REASON;
     // Cancelled before it started: no slot, no model call.
-    if (signal?.aborted) {
+    if (cancelled()) {
       throw new RpcError(DomainErrorCode.Cancelled, "compaction cancelled");
     }
     // The compaction's model call goes first (one slot on a local server).
@@ -5894,7 +5899,11 @@ export class HostedSession implements TitleGateMember {
     const controller = new AbortController();
     this.controller = controller;
     this.compacting = true;
-    const onAbort = (): void => controller.abort();
+    const onAbort = (): void => {
+      if (cancelled()) {
+        controller.abort();
+      }
+    };
     signal?.addEventListener("abort", onAbort, { once: true });
     try {
       const { before, after, fromTokens, toTokens, toExact } = await this.session.compact(

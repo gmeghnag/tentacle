@@ -102,6 +102,17 @@ class CutProvider implements ModelProvider {
   }
 }
 
+/** A `length` stop with NO usage, on a model that declares no output cap. */
+class NoUsageCutProvider implements ModelProvider {
+  readonly id = "no-usage-cut";
+  readonly requests: ChatRequest[] = [];
+  async *stream(request: ChatRequest): AsyncIterable<StreamEvent> {
+    this.requests.push(request);
+    yield { type: "text", delta: "Goals: fix the" };
+    yield { type: "done", stopReason: "length" };
+  }
+}
+
 /** `target` estimated tokens of user/assistant pairs (4 chars/token, as the fake reads). */
 function historyOfTokens(target: number): ChatMessage[] {
   const tokens = (history: readonly ChatMessage[]): number =>
@@ -266,6 +277,18 @@ describe("summarizeConversation, bounded", () => {
     expect(model.requests).toHaveLength(1);
   });
 
+  test("a length stop with no usage on a model without a declared cap is the cut, not a too-big part", async () => {
+    // Mutation: hand `classifyStop` the model's configured cap (`undefined`
+    // here) instead of the request's own cap (`plan.reserve`) → 4 requests and
+    // "does not fit … even when split".
+    const model = new NoUsageCutProvider();
+    const attempt = summarizeConversation(model, historyOfTokens(27_000), undefined, [], {
+      window: 131_072,
+    });
+    await expect(attempt).rejects.toThrow("model's summary was cut off (the output limit)");
+    expect(model.requests).toHaveLength(1);
+  });
+
   test("an empty intermediate summary stops compaction (no later call)", async () => {
     const model = new WindowProvider(WINDOW, WINDOW, () => "");
     const history = historyOfTokens(WINDOW * 1.2);
@@ -418,7 +441,7 @@ class ScriptedProvider implements ModelProvider {
   }
 }
 
-function skillAgent(script: readonly (readonly StreamEvent[])[]) {
+function skillAgent(script: readonly (readonly StreamEvent[])[], body = "STEP") {
   const entries = [
     {
       name: "deploy-app",
@@ -428,7 +451,7 @@ function skillAgent(script: readonly (readonly StreamEvent[])[]) {
       filesTruncated: false,
     },
   ];
-  const reader = async () => ({ body: "STEP", bodyLine: 5 });
+  const reader = async () => ({ body, bodyLine: 5 });
   const tool = createSkillTool(entries, reader);
   if (!tool) {
     throw new Error("expected a skill tool");
@@ -489,6 +512,20 @@ describe("Session.compact keeps a verbatim tail", () => {
       1,
     );
     expect(session.messages[1]?.content).not.toContain("their instructions still apply");
+  });
+
+  test("a skill activated inside the tail is re-read in place: an edit is picked up", async () => {
+    // docs/feat/skills-compaction.md: /compact re-reads an active skill through
+    // the real transforms, wherever it sits — a tail copy is no exception.
+    const { agent } = skillAgent([say("BRIEF")], "STEP EDITED");
+    const session = new Session(agent, "tail", { messages: tailedHistory() });
+
+    await session.compact();
+
+    const round = session.messages.find((m) => m.role === "tool" && m.toolCallId === "c1");
+    expect(round?.content).toStartWith('<skill_content name="deploy-app">\nSTEP EDITED\n');
+    expect(round?.content).not.toContain("\nSTEP\n");
+    expect(activeSkillNames(session.messages)).toEqual(["deploy-app"]);
   });
 
   test("prepareCompaction does not mutate the array it is given", async () => {

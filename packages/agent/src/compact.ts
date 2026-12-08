@@ -225,7 +225,12 @@ export async function summarizeRolling(
     m.role === "system" ? [] : [renderMessage(m, keepAt.get(i))],
   );
   if (bounds === undefined) {
-    const request = summaryRequest(COMPACT_INSTRUCTION, lines, undefined);
+    // The unbounded request carries the caller's `signal` too: a cancel must
+    // reach the provider, or a hanging summary hangs `/compact`.
+    const request = {
+      ...summaryRequest(COMPACT_INSTRUCTION, lines, undefined),
+      ...(signal ? { signal } : {}),
+    };
     const { text, stopReason } = await collectSummary(model, request);
     return { summary: usableSummary(text, stopReason), calls: 1 };
   }
@@ -255,7 +260,6 @@ interface SummaryPlan {
   readonly margin: number;
   /** Tokens held for this reply AND for the briefing fed to the next call. */
   readonly reserve: number;
-  readonly configuredMaxTokens?: number | undefined;
   readonly counter: TokenCounter;
   /** What one chunk may take. */
   readonly chunkTokens: number;
@@ -288,7 +292,6 @@ function planSummaryBudget(bounds: SummaryBounds): SummaryPlan {
     window,
     margin,
     reserve,
-    ...(configured !== undefined ? { configuredMaxTokens: configured } : {}),
     counter,
     chunkTokens,
   };
@@ -359,9 +362,9 @@ async function runSummaryChunk(run: ChunkRun): Promise<{ text: string; calls: nu
   const budget = planContextBudget({
     window: plan.window,
     promptTokens,
-    ...(plan.configuredMaxTokens !== undefined
-      ? { configuredMaxTokens: plan.configuredMaxTokens }
-      : {}),
+    // The cap THIS request sent, not the model's configured one: they differ
+    // when the floor/window reserves the cap (a model with no declared cap).
+    configuredMaxTokens: plan.reserve,
   });
   let outcome: { text: string; stopReason: ModelStopReason | undefined; usage: Usage | undefined };
   try {
@@ -715,7 +718,9 @@ function splitLine(line: string, budget: number, counter: TokenCounter): string[
  * carried-over skill — the shape the `skill` tool's own activation leaves, so
  * the skill reads as active (dedup) and a later compaction finds it again —
  * then the verbatim tail from `tailStart` (its `contextUsage` stamps dropped:
- * a stale «97 %» would suppress every awareness line until the fill passes it).
+ * a stale «97 %» would suppress every awareness line until the fill passes it),
+ * with `refreshed` giving a tail message's re-read content (a skill activated
+ * inside the tail: `/compact` re-reads it, so an edit is picked up).
  * With no skill to carry and no tail, the output is exactly system + summary.
  */
 export function compactedHistory(
@@ -726,6 +731,8 @@ export function compactedHistory(
   running = "",
   /** Where the verbatim tail starts (`recentTailStart`); `messages.length` → none. */
   tailStart = messages.length,
+  /** Source index in the tail → its fresh content (a re-read skill result). */
+  refreshed: ReadonlyMap<number, string> = new Map(),
 ): ChatMessage[] {
   const next: ChatMessage[] = [];
   const system = messages.find((m) => m.role === "system");
@@ -741,11 +748,17 @@ export function compactedHistory(
     next.push({ role: "assistant", content: "", toolCalls: [skill.call] });
     next.push({ role: "tool", content: skill.content, toolCallId: skill.call.id });
   }
-  for (const message of messages.slice(tailStart)) {
-    if (message.contextUsage === undefined) {
-      next.push(message);
+  for (let i = tailStart; i < messages.length; i++) {
+    const message = messages[i];
+    if (message === undefined) {
+      continue;
+    }
+    const fresh = refreshed.get(i);
+    const base = fresh === undefined ? message : { ...message, content: fresh };
+    if (base.contextUsage === undefined) {
+      next.push(base);
     } else {
-      const { contextUsage, ...rest } = message;
+      const { contextUsage, ...rest } = base;
       void contextUsage;
       next.push(rest);
     }

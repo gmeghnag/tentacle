@@ -1476,12 +1476,19 @@ export class Agent {
         ? messages.length
         : recentTailStart(messages, { window, counter: this.counter });
     // Only a skill activated in the HEAD is carried: one activated inside the
-    // tail is already there verbatim (carrying it again would duplicate it).
+    // tail is already there verbatim, so it is re-read IN PLACE instead
+    // (carrying it again would duplicate it) — an edited SKILL.md is picked up
+    // wherever the activation sits (docs/feat/skills-compaction.md).
     const active = await this.reloadSkills(sessionId, messages, signal);
     const skills = carryOverSkills(
       active.filter((skill) => skill.resultIndex < tailStart),
       undefined,
       this.capabilities().disabledSkills,
+    );
+    const refreshed = new Map(
+      active
+        .filter((skill) => skill.resultIndex >= tailStart && skill.source === "fresh")
+        .map((skill) => [skill.resultIndex, skill.content] as const),
     );
     signal?.throwIfAborted();
     const run = await summarizeRolling(
@@ -1506,6 +1513,7 @@ export class Agent {
       skills,
       stillRunningNote(running.jobs, running.agents),
       tailStart,
+      refreshed,
     );
     const summaryIndex = history.findIndex((m) => m.role === "user");
     return { summary: run.summary, history, summaryIndex, tailStart, calls: run.calls };

@@ -426,6 +426,64 @@ Gate: iterating with `bun test packages/agent/test/compact*.test.ts` (52 pass,
 0 fail) and `bunx biome check` on the four changed files (clean); the full
 gate is the orchestrator's script.
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-08*
+
+All four Review findings fixed; the tree's full gate is the orchestrator's.
+
+1. **HIGH 1a** — `packages/agent/src/compact.ts:228-233`: the unbounded request now
+   spreads the caller's `signal` into the `ChatRequest` (as main did), so an
+   abort reaches the provider. RED before: `client/test/compact-signal.test.ts`
+   → `1 fail` ("an abort during compact … rejects Cancelled": got `undefined`).
+   GREEN after: 3 pass. Mutation: drop the spread → `1 fail` again.
+2. **HIGH 1b** — a skill activated inside the verbatim tail is re-read IN PLACE:
+   `Agent.prepareCompaction` builds `refreshed` (`agent.ts:1488-1494`, a tail
+   activation whose `source === "fresh"`), and `compactedHistory(…, refreshed)`
+   (`compact.ts:735`, applied per tail index at `:751-760`) replaces that
+   message's content — the tail stays verbatim everywhere else, and an
+   `unreadable`/`unavailable` re-read keeps the earlier copy. New regression
+   test `compact-bounded.test.ts` ("a skill activated inside the tail is re-read
+   in place"). RED before: it fails on `STEP EDITED`, and
+   `cli/test/wiring.test.ts:281-282` fails (old body kept). GREEN after: agent
+   file 23/0, wiring 48/0. Mutation: pass `new Map()` instead of `refreshed` →
+   both RED (`1 fail` each).
+3. **HIGH 1c** — root cause: the peer aborts inbound handlers with NO reason on
+   close, and `HostedSession.compact` read every abort as a cancel, so a dropped
+   link killed the compaction before its first model call. Now the peer aborts
+   with `PEER_CLOSED_ABORT_REASON` (`packages/transport/src/peer.ts:132`,
+   `:283`) and `compact` ignores that reason, for both the pre-start check and
+   the listener (`packages/daemon/src/hosted-session.ts:5891-5905`); an explicit
+   `$/cancelRequest` (no reason) and `session/cancel` still cancel it. RED
+   before: `client/test/reattach.test.ts:514` timed out (`model.calls` stayed
+   1). GREEN after: 54/0 in that file; `daemon/test/integration.test.ts` +
+   `send-now.test.ts` 95/0 (the `$/cancelRequest` and already-aborted tests
+   still pass). Mutation: `controller.abort()` without the reason → the
+   reattach test RED again.
+4. **MEDIUM 2** — `compact.ts:361-368`: `classifyStop`'s budget now names
+   `plan.reserve`, the cap the request actually sent, not the model's
+   (possibly absent) configured cap; `SummaryPlan.configuredMaxTokens` is gone.
+   New test "a length stop with no usage on a model without a declared cap is
+   the cut, not a too-big part" (27k-token history, window 131072, `length`,
+   no usage). RED before: `does not fit … even when split`. GREEN after: 1
+   request, the cut message. Mutation: `configuredMaxTokens: undefined` → RED.
+
+Low/nits left as Review labels them (slice 5's `calls` counter, the `single`
+wording of split halves, the two tail tests that do not isolate the pairing
+check).
+
+Drift from the Implementation: the plan said "no protocol, daemon, client, cli
+or tui change", but finding 1c cannot be fixed in the agent package — the drop
+vs cancel distinction lives in the transport/daemon seam, so `peer.ts` and
+`hosted-session.ts` change (13 + 19 lines; no wire or on-disk change: the abort
+reason is in-process only).
+
+Gate: `bun test packages/agent/test/compact*.test.ts` (54/0),
+`wiring.test.ts` (48/0), `compact-signal.test.ts` (3/0), `reattach.test.ts`
+(54/0), `peer.test.ts` (45/0), daemon `integration`+`send-now` (95/0),
+`history-cut.test.ts` (16/0); `bunx biome check` on the five changed files
+(clean).
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-08* (fresh context; same model family as the planner, different from the executor)
