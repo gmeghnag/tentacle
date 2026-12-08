@@ -29,9 +29,10 @@ import type {
 } from "@tentacle/protocol";
 import { unseenArtifacts } from "./artifact-gallery.ts";
 import type { ArtifactSeen } from "./artifact-seen-store.ts";
-import { browserRowValue } from "./browser-view.ts";
+import { BROWSER_TOOLS_OFF, browserAutoSwitch, browserRowValue } from "./browser-view.ts";
 import { sanitizeDisplay } from "./display-text.ts";
 import { keyedScheduleRows, scheduleMetaText, scheduleTitle } from "./schedule-view.ts";
+import type { SwitchPhase } from "./switch-phase.ts";
 import type { StatusTone } from "./ui/StatusDot.tsx";
 
 /** What the daemon's handshake reported (slice 2's `daemonInfo()`), or `undefined`. */
@@ -121,12 +122,9 @@ export interface CapabilityOp {
   readonly enabled: boolean;
 }
 
-/**
- * Whether the switches can be used now: `on`; `not-open` (no attach answered,
- * F4); `unsupported` (the daemon reported no switches: an older one, F7);
- * `offline` (the link is down, F1).
- */
-export type SwitchPhase = "on" | "not-open" | "unsupported" | "offline";
+/** Re-exported here for the surfaces that already take their facts from this
+ * module; the type itself lives in a React-free leaf (`switch-phase.ts`). */
+export type { SwitchPhase };
 
 /** What the sheet needs to draw the switches (the controller gathers it). */
 export interface CapabilitySwitches {
@@ -162,7 +160,7 @@ export interface SchedulesFeed {
 
 /** The trailing switch of one MCP server, skill or built-in tool-group row. */
 export interface RowSwitch {
-  readonly kind: ListedKind | "tool";
+  readonly kind: CapabilityKind;
   /** The RAW name the daemon knows it by (the row's title is sanitized). */
   readonly name: string;
   /** Visible to the model in this session. */
@@ -707,6 +705,37 @@ function modelSection(facts: InfoFacts): InfoSection {
   return { id: "model", title: "Model", phase: "ready", rows };
 }
 
+/**
+ * The «act without asking» switch in Session info (docs/feat/browser-ask-switch.md
+ * D4): present only where the host has a browser, from the SAME truth as the
+ * Browser page (`browserAutoSwitch`).
+ */
+function browserAutoRows(facts: InfoFacts): InfoRow[] {
+  const caps = facts.capabilities;
+  if (caps === undefined) {
+    return [];
+  }
+  const auto = browserAutoSwitch(caps.state, caps.phase);
+  if (auto === null) {
+    return [];
+  }
+  return [
+    {
+      key: "browser-auto",
+      title: "Browser · act without asking",
+      subtitle: auto.locked ? BROWSER_TOOLS_OFF : "This session, on every device",
+      ...(auto.locked ? { dim: true } : {}),
+      switch: {
+        kind: "browser",
+        name: "auto",
+        on: auto.on,
+        interactive: auto.interactive,
+        accessibilityLabel: "Act without asking in this session's browser, on every device",
+      },
+    },
+  ];
+}
+
 /** The SESSION section: where it runs, who else is on it, what it is doing. */
 function sessionSection(facts: InfoFacts): InfoSection {
   if (facts.entry.state === "loading") {
@@ -728,7 +757,9 @@ function sessionSection(facts: InfoFacts): InfoSection {
   // is absent where the host has no browser (`caps.browser`).
   const browser = browserRowValue(facts.capabilities?.state);
   const browserRows: InfoRow[] =
-    browser === null ? [] : [{ title: "Browser", value: browser, opens: "browser" }];
+    browser === null
+      ? []
+      : [{ title: "Browser", value: browser, opens: "browser" }, ...browserAutoRows(facts)];
   if (entry === null) {
     // Not on the first page (F8): the rows are OMITTED, never rendered as "0".
     if (browserRows.length > 0) {

@@ -345,12 +345,41 @@ describe("Session info's Browser row", () => {
   const session = (over: Partial<InfoFacts>) =>
     sessionInfoView(info(over)).sections.find((s) => s.id === "session");
 
-  test("the Session band's last row, with the value and a way in", () => {
-    expect(session(withCaps(caps()))?.rows.at(-1)).toMatchObject({
+  test("the Session band's Browser row, with the value and a way in", () => {
+    expect(session(withCaps(caps()))?.rows.find((r) => r.title === "Browser")).toMatchObject({
       title: "Browser",
       value: "◉ On · asks · masked",
       opens: "browser",
     });
+  });
+
+  test("and after it, the ask switch (browser-ask-switch D4)", () => {
+    const rows = session(withCaps(caps({ actions: "auto" })))?.rows ?? [];
+    const i = rows.findIndex((r) => r.title === "Browser");
+    expect(rows[i + 1]).toEqual({
+      key: "browser-auto",
+      title: "Browser · act without asking",
+      subtitle: "This session, on every device",
+      switch: {
+        kind: "browser",
+        name: "auto",
+        on: true,
+        interactive: true,
+        accessibilityLabel: "Act without asking in this session's browser, on every device",
+      },
+    });
+  });
+
+  test("the switch row is absent without the browser, locked with the tools off", () => {
+    const titles = (state: SessionCapabilitiesWire | undefined) =>
+      session(withCaps(state))?.rows.map((r) => r.title) ?? [];
+    expect(titles(caps({ browser: false }))).not.toContain("Browser · act without asking");
+    expect(titles(undefined)).not.toContain("Browser · act without asking");
+    const locked = session(withCaps(caps({ off: ALL_TOOLS })))?.rows.find(
+      (r) => r.title === "Browser · act without asking",
+    );
+    expect(locked?.subtitle).toBe(BROWSER_TOOLS_OFF);
+    expect(locked?.switch?.interactive).toBe(false);
   });
 
   test("absent without the host's browser", () => {
@@ -362,7 +391,7 @@ describe("Session info's Browser row", () => {
   test("a session off the first page still has the way in", () => {
     const section = session({ ...withCaps(caps()), entry: { state: "ready", value: null } });
     expect(section?.phase).toBe("ready");
-    expect(section?.rows.map((r) => r.title)).toEqual(["Browser"]);
+    expect(section?.rows.map((r) => r.title)).toEqual(["Browser", "Browser · act without asking"]);
     // Without the browser it stays the honest empty section.
     expect(session({ entry: { state: "ready", value: null } })?.phase).toBe("empty");
   });

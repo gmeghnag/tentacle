@@ -190,6 +190,12 @@ export function toPermissionRequest(update: AskUpdate, hostDesktop = false): Per
     // A browser action (docs/feat/browser-inspect.md B5, Q3): same rule, the
     // session's auto-accept never answers acting AS the user on the web.
     ...(update.tool === BROWSER_ACTION_TOOL ? { kind: "browser_action" as const } : {}),
+    // ... and WHY it always asks, when the daemon said (docs/feat/browser-ask-switch.md
+    // D1): display only, and only a browser ask may carry it — a pod cannot
+    // label an ordinary ask, and no decision reads the value.
+    ...(update.tool === BROWSER_ACTION_TOOL && typeof update.browserHard === "string"
+      ? { browserHard: update.browserHard }
+      : {}),
     // A remote agent the model proposed (docs/feat/a2a-client.md C11): same rule.
     ...(update.tool === A2A_ADD_AGENT_TOOL ? { kind: "agent_add" as const } : {}),
     // Publishing a public web page (session apps D3): same rule.

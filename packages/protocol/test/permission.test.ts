@@ -3,6 +3,7 @@ import {
   DomainErrorCode,
   Method,
   PermissionOutcomeSchema,
+  type PermissionRequestUpdate,
   PermissionRequestUpdateSchema,
   PermissionResolvedUpdateSchema,
   RequestSchemas,
@@ -12,7 +13,7 @@ import {
   UPDATE_CLASS,
 } from "../src/index.ts";
 
-const request = {
+const request: PermissionRequestUpdate = {
   type: "permission_request",
   requestId: "r1",
   toolCallId: "t1",
@@ -43,6 +44,19 @@ describe("permission_request update", () => {
     expect(PermissionRequestUpdateSchema.safeParse({ ...request, toolCallId: "" }).success).toBe(
       false,
     );
+  });
+
+  test("browserHard is an optional display string, kept for any value", () => {
+    // docs/feat/browser-ask-switch.md D1, AGENTS §7: this update is blocking, so
+    // no enum and no max — an unknown reason from a newer daemon must parse.
+    // Mutation: `.enum(["payment", "secret"])` on the field → the last row fails.
+    for (const browserHard of ["payment", "secret", "other", "x".repeat(10_000)]) {
+      expect(PermissionRequestUpdateSchema.parse({ ...request, browserHard })).toEqual({
+        ...request,
+        browserHard,
+      });
+    }
+    expect(PermissionRequestUpdateSchema.parse(request)).toEqual(request);
   });
 
   test("is a member of the update union, class blocking", () => {

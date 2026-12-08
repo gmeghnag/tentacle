@@ -34,7 +34,7 @@ describe("a described shell step", () => {
     expect(v.live).toBe(true);
   });
 
-  test("the trailing is the duration ONLY — no ✓, no ✗ (owner 22/11, decision 1)", () => {
+  test("the trailing is the duration — plus «· failed» where no `$` line can carry the code", () => {
     expect(
       stepRowView(row("ok", { durationMs: 1200, output: "exit=0\nfine" }), null, false),
     ).toMatchObject({ trailing: "1.2 s", exitSuffix: null, shimmer: false });
@@ -48,13 +48,13 @@ describe("a described shell step", () => {
     expect(failed.exitSuffix).toBe("exit 2");
     expect(failed.trailingRed).toBe(false);
     // A failure with no code in its result has nothing to write on the $ line: the
-    // duration keeps today's red (`tool failed`).
+    // duration keeps today's red, and now says the word (browser-ask-switch D5).
     const noCode = stepRowView(
       row("error", { durationMs: 3400, output: "tool failed" }),
       null,
       false,
     );
-    expect(noCode.trailing).toBe("3.4 s");
+    expect(noCode.trailing).toBe("3.4 s · failed");
     expect(noCode.exitSuffix).toBeNull();
     expect(noCode.trailingRed).toBe(true);
     // No duration measured: nothing after the name at all.
@@ -210,7 +210,9 @@ describe("no sentence: today's view", () => {
       expect(a.shimmer).toBe(false);
       expect(a.name).toEqual({ tool: "Bash" });
       expect(a.subtitle).toBe("ls");
-      expect(a.trailing).toBe(status === "denied" ? "denied" : "1.2 s");
+      expect(a.trailing).toBe(
+        status === "denied" ? "denied" : status === "error" ? "1.2 s · failed" : "1.2 s",
+      );
       expect(stepRowView(described, null, false)).toEqual(a);
     }
   });

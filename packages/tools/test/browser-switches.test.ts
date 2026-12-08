@@ -142,6 +142,7 @@ describe("auto eligibility (the `browserAuto` slack)", () => {
       { tab: 5, ref: "e1" },
       { tag: "button", name: "Send", submits: true },
       true,
+      undefined,
     ],
     [
       "a payment click (hard)",
@@ -149,6 +150,7 @@ describe("auto eligibility (the `browserAuto` slack)", () => {
       { tab: 5, ref: "e1" },
       { tag: "button", name: "Pay now" },
       false,
+      "payment",
     ],
     [
       "password typing (hard)",
@@ -156,14 +158,17 @@ describe("auto eligibility (the `browserAuto` slack)", () => {
       { tab: 5, ref: "e1", text: "hunter2" },
       { tag: "input", type: "password" },
       false,
+      "secret",
     ],
-  ])("%s → eligible: %p", async (_n, tool, input, facts, eligible) => {
-    // Mutation: set the slack on every ask → the hard rows fail.
+  ])("%s → eligible: %p", async (_n, tool, input, facts, eligible, hardWhy) => {
+    // Mutation: set the slack on every ask → the hard rows fail; drop `browserHard`
+    // from the gate → the hard rows' reason is undefined (browser-ask-switch D1).
     const r = rig(hub(facts));
     await r.exec("browser_open", { url: "https://a.test/" }, ctx());
     await r.exec(tool as string, input, ctx());
     expect(r.asked).toHaveLength(2); // the open of a new domain, then the action
     expect(r.asked[1]?.browserAuto === true).toBe(eligible as boolean);
+    expect(r.asked[1]?.browserHard ?? null).toBe(hardWhy ?? null);
   });
 });
 

@@ -29,7 +29,10 @@ const NOT_OPEN_NOTICE = info(
   "send a first message, then try again",
 );
 const TOOLS_OFF_NOTICE = info("The browser tools are off", "turn them on first: /browser on");
-const USAGE_NOTICE = info("Usage: /browser [on|off|auto|ask|clear|masked]");
+const USAGE_NOTICE = info(
+  "Usage: /browser [on|off|auto|ask|clear|masked]",
+  "act without asking: auto · turn it back off: ask",
+);
 
 /** One panel row: its text, whether it is drawn dim, and what Space asks (null: nothing). */
 export interface BrowserRow {

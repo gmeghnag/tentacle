@@ -117,6 +117,16 @@ export interface PermissionRequest {
    */
   readonly browserAuto?: true;
   /**
+   * Display only (docs/feat/browser-ask-switch.md D1): WHY this
+   * `browser_action` always asks — `"payment"` (a payment-word click) or
+   * `"secret"` (typing into a password / card field), any other string a newer
+   * gate invents, absent when the ask is eligible. Read by NO decision, and it
+   * MAY come from a pod: it only picks the words a surface shows
+   * (`browserHardWords`), so a lying pod changes a label, never an answer
+   * (AGENTS §7 — a pod-requested effect is gated on the laptop).
+   */
+  readonly browserHard?: string;
+  /**
    * Slack (laptop-internal, never on the wire): this `desktop_action` ask
    * offers the 10-minute lease as a SECOND answer, so a surface shows «Allow
    * once» and «Allow 10 min» beside «Deny» (docs/feat/desktop-control-d4b.md).
@@ -533,6 +543,19 @@ export function autoApproves(req: PermissionRequest, own = true): boolean {
     req.kind !== "desktop_action" &&
     (req.kind !== "session_hop" || req.hopAuto === true)
   );
+}
+
+/**
+ * The words a hard browser ask's reason shows (docs/feat/browser-ask-switch.md
+ * D1): «payment» / «password or card» for the two reasons this build knows and
+ * «a sensitive action» for any other — a newer daemon's word is never shown raw
+ * and never refuses. `null` = not a hard ask: the caller renders no row.
+ */
+export function browserHardWords(reason: string | undefined | null): string | null {
+  if (reason === "payment") return "payment";
+  if (reason === "secret") return "password or card";
+  if (typeof reason === "string" && reason !== "") return "a sensitive action";
+  return null;
 }
 
 /**

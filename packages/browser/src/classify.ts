@@ -106,7 +106,17 @@ export type ActionInput = {
   firstOnHandedOver?: boolean;
 };
 
-export type ActionVerdict = { ask: boolean; hard: boolean; reasons: string[] };
+export type ActionVerdict = {
+  ask: boolean;
+  hard: boolean;
+  /**
+   * WHY a `hard` ask always asks (docs/feat/browser-ask-switch.md D1): display
+   * only, set exactly where `hard` is — `secret` for typing into a password /
+   * card field, `payment` for a payment-word click. No decision reads it.
+   */
+  hardWhy?: "payment" | "secret";
+  reasons: string[];
+};
 
 export function isSensitiveField(f: ElementFacts | undefined): boolean {
   if (!f) return false;
@@ -126,19 +136,24 @@ export function classifyAction(a: ActionInput): ActionVerdict {
   if (a.kind === "scroll") return { ask: false, hard: false, reasons: [] };
   const reasons: string[] = [];
   let hard = false;
+  let hardWhy: "payment" | "secret" | undefined;
   const f = a.facts;
   const name = f?.name ?? "";
 
   if (a.kind === "type" && isSensitiveField(f)) {
     reasons.push("typing into a password / payment field");
     hard = true;
+    hardWhy = "secret";
   }
   if (a.kind === "type" && a.submit) reasons.push("submits a form");
   if (a.kind === "click") {
     if (f?.submits) reasons.push("submits a form");
     if (DESTRUCTIVE_RE.test(name)) {
       reasons.push(`control named “${name}” (destructive / payment wording)`);
-      if (PAYMENT_RE.test(name)) hard = true;
+      if (PAYMENT_RE.test(name)) {
+        hard = true;
+        hardWhy = "payment";
+      }
     }
   }
   // Where the action navigates: the URL opened, a link's href, or — when it
@@ -150,5 +165,5 @@ export function classifyAction(a: ActionInput): ActionVerdict {
   }
   if (a.firstOnHandedOver) reasons.push("first action on a tab the user handed over");
 
-  return { ask: reasons.length > 0, hard, reasons };
+  return { ask: reasons.length > 0, hard, ...(hardWhy ? { hardWhy } : {}), reasons };
 }

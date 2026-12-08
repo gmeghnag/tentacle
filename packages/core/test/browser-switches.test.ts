@@ -9,6 +9,7 @@ import {
   applyCapabilityOp,
   autoApproves,
   browserAutoAnswers,
+  browserHardWords,
   browserSwitchesOf,
   browserToolsEnabled,
 } from "../src/index.ts";
@@ -99,5 +100,23 @@ describe("browserAutoAnswers", () => {
   test("the session's auto-accept still refuses a browser ask that carries the slack", () => {
     // Mutation: let `browserAuto` pass `autoApproves` (the `hopAuto` shape) → red.
     expect(autoApproves(ask({ browserAuto: true }), true)).toBe(false);
+  });
+});
+
+// docs/feat/browser-ask-switch.md D1: the one place the hard reason becomes
+// words, shared by phone and TUI (no UI here can hold it). Mutation: no default
+// arm / the wrong word → a row fails.
+describe("browserHardWords", () => {
+  test.each([
+    ["payment", "payment"],
+    ["secret", "password or card"],
+    ["other", "a sensitive action"],
+    ["a newer reason", "a sensitive action"],
+    [undefined, null],
+    [null, null],
+    ["", null],
+  ])("%p → %p", (reason, want) => {
+    // Mutation: return the raw string → the unknown/empty rows fail.
+    expect(browserHardWords(reason as string | null | undefined)).toBe(want as string | null);
   });
 });

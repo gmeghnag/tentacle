@@ -100,6 +100,33 @@ export function switchDisabled(caps: SessionCapabilitiesWire | undefined): boole
   return !browserOffered(caps);
 }
 
+/** The «act without asking» switch as every surface reads it (browser-ask-switch D4). */
+export interface BrowserAutoSwitch {
+  /** The session's live value: auto is on. */
+  readonly on: boolean;
+  /** A flip can send now (on, and the browser tools are offered). */
+  readonly interactive: boolean;
+  /** The browser tools are off: the switch is a ghost. */
+  readonly locked: boolean;
+}
+
+/**
+ * THE browser-auto switch (docs/feat/browser-ask-switch.md D4): one truth for the
+ * Browser page, Session info's row and the ask's own row — on, locked and
+ * interactive can never disagree between them. `null`: this host has no browser.
+ */
+export function browserAutoSwitch(
+  caps: SessionCapabilitiesWire | undefined,
+  phase: SwitchPhase,
+): BrowserAutoSwitch | null {
+  const browser = caps?.browser;
+  if (browser === undefined) {
+    return null;
+  }
+  const locked = switchDisabled(caps);
+  return { on: browser.actions === "auto", interactive: phase === "on" && !locked, locked };
+}
+
 function switchRow(
   id: string,
   title: string,
@@ -156,7 +183,8 @@ export function browserPageView(facts: BrowserPageFacts): BrowserPageView {
   }
   const usable = facts.phase === "on";
   const locked = switchDisabled(facts.caps);
-  const auto = browser.actions === "auto";
+  const auto = browserAutoSwitch(facts.caps, facts.phase);
+  const autoOn = auto?.on ?? false;
   const note = switchesNote(facts);
   const mode = (name: "auto" | "clear", title: string, on: boolean): BrowserPageRow =>
     switchRow(name, title, { kind: "browser", name, on, interactive: usable && !locked }, locked);
@@ -177,7 +205,7 @@ export function browserPageView(facts: BrowserPageFacts): BrowserPageView {
             { kind: "tool", name: "browser", on: !locked, interactive: usable },
             false,
           ),
-          mode("auto", "Act without asking", auto),
+          mode("auto", "Act without asking", autoOn),
           mode("clear", "Show secrets", browser.secrets === "clear"),
         ],
         ...(note === undefined ? {} : { note }),
@@ -187,7 +215,7 @@ export function browserPageView(facts: BrowserPageFacts): BrowserPageView {
         title: `Tabs · tentacle · ${oneLine(facts.title)}`,
         // The subtitle's claim follows what is really answered: auto is only
         // live while a browser tool is offered.
-        rows: tabRows(facts.status, auto && !locked),
+        rows: tabRows(facts.status, autoOn && !locked),
       },
     ],
   };

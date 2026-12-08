@@ -24,7 +24,7 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
-import { askCard } from "../ask-card.ts";
+import { askCard, askSwitchRow } from "../ask-card.ts";
 import { askSurface } from "../ask-park.ts";
 import { pictureHeight } from "../desktop-lease-view.ts";
 import { type PermissionSheet, type SheetState, replyCopy } from "../permission-sheet.ts";
@@ -61,13 +61,25 @@ export function PermissionSheetView({
   // The session's shared auto-accept (docs/feat/session-auto-accept.md D6): its
   // VALUE is read here and now; the controller re-emits on the link's own change.
   const link = sheet.autoAccept;
+  // The session's switches (browser-ask-switch D2/D4): the ask's row, its `…`
+  // entry and the generic auto-accept, all from the same live facts.
+  const browser = sheet.browserAuto;
+  const switches = {
+    caps: browser?.caps,
+    phase: browser?.phase ?? ("unsupported" as const),
+    hasAutoAccept: link !== null,
+    autoAcceptShared: link?.shared() ?? false,
+    autoAcceptOn: link?.current() ?? false,
+    error: browser?.error ?? null,
+  };
   const view = askCard(state, {
     origin: state.kind === "asking" && state.origin !== undefined ? state.origin : { kind: "main" },
     cols,
     ageMs: null,
-    hasAutoAccept: link !== null,
+    switches,
   });
   const asking = state.kind === "asking" ? state : null;
+  const switchRow = asking === null ? null : askSwitchRow(asking.request, switches);
   // A pageSheet is not resized by the keyboard: the ScrollView insets itself by
   // it and scrolls its END (the reply's Send) into view (flow 08c).
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -135,25 +147,37 @@ export function PermissionSheetView({
               }
               return;
             }
+            if (id === "browser_auto") {
+              if (browser !== null) {
+                void browser.set(!(switchRow?.on ?? false)).catch(() => {});
+              }
+              return;
+            }
             sheet.answer(id);
           }}
         >
-          {link === null ? null : (
+          {switchRow === null ? null : (
             <View style={styles.autoRow}>
               <Text style={[typography.footnote, styles.flex, { color: palette.sec }]}>
-                {link.shared()
-                  ? "Auto-accept · this session, on every device · includes desktop control"
-                  : "Auto-accept · not shared by this computer — update tentacle"}
+                {switchRow.text}
               </Text>
               <Toggle
                 palette={palette}
-                testID="perm-auto-accept"
-                accessibilityLabel="Auto-accept for this session, on every device"
-                value={link.current()}
-                disabled={!link.shared()}
-                // The session's link, never a stored approval (each ask is `allow_once`).
+                testID={switchRow.kind === "browser" ? "perm-browser-auto" : "perm-auto-accept"}
+                accessibilityLabel={
+                  switchRow.kind === "browser"
+                    ? "Act without asking in this session's browser"
+                    : "Auto-accept for this session, on every device"
+                }
+                value={switchRow.on}
+                disabled={!switchRow.interactive}
+                // A session switch, never a stored approval (each ask is `allow_once`).
                 onValueChange={(on) => {
-                  void link.set(on)?.catch(() => {});
+                  if (switchRow.kind === "browser") {
+                    void browser?.set(on).catch(() => {});
+                    return;
+                  }
+                  void link?.set(on)?.catch(() => {});
                 }}
               />
             </View>

@@ -130,6 +130,15 @@ export const PermissionRequestUpdateSchema = z.object({
    * bounds, as `agent`: this update is blocking.
    */
   preview: z.object({ width: z.number(), height: z.number() }).optional(),
+  /**
+   * WHY this `browser_action` always asks (docs/feat/browser-ask-switch.md D1):
+   * a word the surface turns into «always asks: <words>». Display only, from a
+   * daemon that may be a pod, and read by no decision — the switch never
+   * answers a hard ask, whatever this says. No enum and no `.max()`, as `agent`:
+   * this update is blocking, so an unknown or long value must never make it
+   * unparseable (the surface picks the words, `browserHardWords`).
+   */
+  browserHard: z.string().optional(),
 });
 export type PermissionRequestUpdate = z.infer<typeof PermissionRequestUpdateSchema>;
 

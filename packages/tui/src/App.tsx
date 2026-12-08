@@ -1,4 +1,5 @@
 import { homedir } from "node:os";
+import { browserOffered } from "@tentacle/client";
 import {
   type AttachmentRef,
   DISMISSED,
@@ -62,6 +63,7 @@ import { browserDoneKey } from "./browser-view.ts";
 import {
   type CapOp,
   type CapsView,
+  browserAutoFailedNotice,
   sessionCapsPhase,
   settled,
   switchFailedNotice,
@@ -405,11 +407,24 @@ export function App({
   // The last prompt named images: `/retry` re-sends its TEXT only, and says so
   // (docs/feat/attachments-tui.md decision 8).
   const lastHadImagesRef = useRef(false);
+  // The session's MCP/skill switches as the daemon last reported them
+  // (docs/feat/session-capabilities.md S4): the state renders, the ref is what
+  // the key executor and the change handler read live. Declared before the
+  // dialog so its browser row can see them (docs/feat/browser-ask-switch.md D3).
+  const capsRef = useRef<CapsView | undefined>(undefined);
+  // The session driving this view (declared before the dialog, whose browser
+  // row reads whether it can set a switch); assigned on attach.
+  const sessionRef = useRef<SessionController | null>(null);
   const permission = usePermissionBroker(
     permissions,
     () => autoAcceptTest(sessionRef.current),
     autoAccept,
     (text, cause) => draftBackRef.current?.(text, cause),
+    // The browser ask's third row only where the session can carry a lasting
+    // switch (docs/feat/browser-ask-switch.md D3): caps reported (a daemon
+    // without them cannot set one), the browser tool offered, and a controller
+    // holding `setCapability`.
+    browserOffered(capsRef.current) && sessionRef.current?.setCapability !== undefined,
   );
   // The open list panel (`/mcp`, `/skills`, `/sessions`; docs/feat/skills-panel.md)
   // or null. The panel's own state and its generation live in `usePanels` (S7);
@@ -489,7 +504,6 @@ export function App({
             },
           ],
   });
-  const sessionRef = useRef<SessionController | null>(null);
   // What Esc/Ctrl+C aborts: the streamed turn's controller — or, while a
   // send-now's new turn is pending, that turn's (the old one is the daemon's
   // to cancel).
@@ -560,9 +574,9 @@ export function App({
   const capsSubRef = useRef<(() => void) | null>(null);
   // The session's MCP/skill switches as the daemon last reported them
   // (docs/feat/session-capabilities.md S4): the state renders, the ref is what
-  // the key executor and the change handler read live.
+  // the key executor and the change handler read live. The ref itself lives
+  // above the dialog (its browser row reads it).
   const [caps, setCapsState] = useState<CapsView | undefined>(undefined);
-  const capsRef = useRef<CapsView | undefined>(undefined);
   /** This TUI's own switch sets awaiting their answer: their echo is not news. */
   const capsPendingRef = useRef<readonly CapOp[]>([]);
   // My `/compact`s whose history has not arrived yet: that compaction's notice
@@ -1393,7 +1407,7 @@ export function App({
    * TUI's own, so no notice; a refusal is said. Nothing flips locally.
    */
   const sendSwitch = useCallback(
-    (op: CapOp): void => {
+    (op: CapOp, failure?: (error: unknown) => Notice): void => {
       const session = sessionRef.current;
       if (!session?.setCapability) {
         return;
@@ -1402,9 +1416,10 @@ export function App({
       const done = (): void => {
         capsPendingRef.current = settled(capsPendingRef.current, op);
       };
+      const say = failure ?? ((cause: unknown) => switchFailedNotice(op, cause));
       session.setCapability(op.kind, op.name, op.enabled).then(done, (error: unknown) => {
         done();
-        pushNotice(switchFailedNotice(op, error));
+        pushNotice(say(error));
       });
     },
     [pushNotice],
@@ -2496,7 +2511,17 @@ export function App({
     setReplyMode: permission.setMode,
     approvalScroll: permission.setApprovalScroll,
     permissionSelect: permission.setSelected,
-    permissionAnswer: permission.answer,
+    // A chosen row answers the ask; a browser ask's third row then turns the
+    // session's browser switch on (docs/feat/browser-ask-switch.md D3). The
+    // answer goes FIRST and on its own: it is the person's explicit Yes, and it
+    // must not depend on the set. A refused set is said (the ask is already
+    // answered, so the notice is all that is left to do).
+    permissionAnswer: (response, browserAuto) => {
+      permission.answer(response);
+      if (browserAuto === true) {
+        sendSwitch({ kind: "browser", name: "auto", enabled: true }, browserAutoFailedNotice);
+      }
+    },
     pairAnswer: answerPair,
     pairCancel: cancelPair,
     pairCopy: copyPairLine,

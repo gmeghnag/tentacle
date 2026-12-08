@@ -414,8 +414,12 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
         input: {},
         // Eligible for the session's AUTO mode unless `hard` (Q3: payment,
         // password / card typing always ask). The tool never reads `actions`:
-        // the hosting daemon decides on the live switch (B5b).
-        ...(verdict.hard ? {} : { browserAuto: true as const }),
+        // the hosting daemon decides on the live switch (B5b). A `hard` one
+        // instead names WHY, for the surfaces' words only
+        // (docs/feat/browser-ask-switch.md D1): read by no decision.
+        ...(verdict.hard
+          ? { browserHard: verdict.hardWhy ?? "other" }
+          : { browserAuto: true as const }),
       },
       {
         ...(ctx.toolCallId !== undefined ? { toolCallId: ctx.toolCallId } : {}),

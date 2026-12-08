@@ -252,6 +252,17 @@ export const switchFailedNotice = (op: CapOp, error: unknown): Notice =>
   );
 
 /**
+ * A browser ask's third row also turned the switch on, and that set failed
+ * (docs/feat/browser-ask-switch.md D3): the ask itself was already answered by
+ * the person's explicit Yes, so only the switch's failure is news.
+ */
+export const browserAutoFailedNotice = (error: unknown): Notice =>
+  warning(
+    "Couldn't turn on browser auto",
+    oneLine(error instanceof Error ? error.message : String(error)),
+  );
+
+/**
  * The client held this first message back because a switch flipped before it
  * could not be applied (`SwitchesNotAppliedError`, docs/feat/caps-before-first-
  * message.md D4/F2). Structural, by `name`: `tui` does not depend on `client`.

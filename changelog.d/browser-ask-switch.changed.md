@@ -1,0 +1,1 @@
+- **The phone's browser asks get their own switch.** A browser ask now shows «Browser · act without asking · this session», which turns the session's switch on and lets the daemon answer this ask on every device — where a hard ask instead says why it always asks («payment», «password or card»), and Session info lists the same switch.

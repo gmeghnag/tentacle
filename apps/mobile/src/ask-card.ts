@@ -8,9 +8,18 @@
  * origin's `kind`, never from the text.
  */
 import { type AskOrigin, originWords } from "@tentacle/client";
-import { LEASE_DEFAULT_MINUTES, parseLeaseMinutes } from "@tentacle/core";
+import {
+  LEASE_DEFAULT_MINUTES,
+  type PermissionRequest,
+  browserHardWords,
+  parseLeaseMinutes,
+} from "@tentacle/core";
+import type { SessionCapabilitiesWire } from "@tentacle/protocol";
+import { browserAutoSwitch } from "./browser-view.ts";
 import { type CommandPreview, commandPreview } from "./command-preview.ts";
+import { sanitizeDisplay } from "./display-text.ts";
 import type { SheetOptionId, SheetState } from "./permission-sheet.ts";
+import type { SwitchPhase } from "./session-info.ts";
 
 export type AskGlyph =
   | "mascot"
@@ -23,8 +32,89 @@ export interface AskCtx {
   readonly cols: number;
   /** Milliseconds since the ask appeared; null when unknown. */
   readonly ageMs: number | null;
-  /** The session's auto-accept link exists (offer the toggle in the menu). */
+  /** The session's switches, read live (the ask's own row and its `…` menu). */
+  readonly switches: AskSwitchCtx;
+}
+
+/** What the ask's switch row reads (docs/feat/browser-ask-switch.md D2). */
+export interface AskSwitchCtx {
+  /** The daemon's live switches, or undefined (none reported). */
+  readonly caps: SessionCapabilitiesWire | undefined;
+  readonly phase: SwitchPhase;
+  /** The session's shared auto-accept link exists. */
   readonly hasAutoAccept: boolean;
+  /** ...and is shared by this computer (else it is a ghost). */
+  readonly autoAcceptShared: boolean;
+  /** ...and is on now. */
+  readonly autoAcceptOn: boolean;
+  /** A refused browser switch, from the session's info controller. */
+  readonly error: string | null;
+}
+
+/**
+ * The ask's ONE trailing switch (docs/feat/browser-ask-switch.md D2): the
+ * generic auto-accept for every other ask, and for a `browser_action` the
+ * browser's own — because the generic switch never answers one. `null`: no row.
+ */
+export interface AskSwitchRow {
+  readonly kind: "generic" | "browser";
+  readonly text: string;
+  readonly on: boolean;
+  /** A flip can send; false draws a disabled switch (a hard ask, a locked one). */
+  readonly interactive: boolean;
+  /** The `…` entry that flips it, when one is offered. */
+  readonly menu: { readonly id: "auto_accept" | "browser_auto"; readonly label: string } | null;
+}
+
+/**
+ * The ask's trailing switch, by the ask's kind and the session's live switches.
+ * A hard browser ask says WHY it always asks, and its switch is a ghost — the
+ * owner's rule: the browser switch never answers a payment or a secret.
+ */
+export function askSwitchRow(
+  req: Pick<PermissionRequest, "kind" | "browserHard">,
+  ctx: AskSwitchCtx,
+): AskSwitchRow | null {
+  if (req.kind !== "browser_action") {
+    if (!ctx.hasAutoAccept) {
+      return null;
+    }
+    return {
+      kind: "generic",
+      text: ctx.autoAcceptShared
+        ? "Auto-accept · this session, on every device · includes desktop control"
+        : "Auto-accept · not shared by this computer — update tentacle",
+      on: ctx.autoAcceptOn,
+      interactive: ctx.autoAcceptShared,
+      menu: { id: "auto_accept", label: "Auto-accept" },
+    };
+  }
+  const auto = browserAutoSwitch(ctx.caps, ctx.phase);
+  if (auto === null) {
+    // No browser on this host (an old daemon): the generic switch never answers
+    // a browser ask, so no row is drawn at all rather than a switch that lies.
+    return null;
+  }
+  const words = browserHardWords(req.browserHard);
+  if (words !== null) {
+    return {
+      kind: "browser",
+      text: `Browser · always asks: ${words} — the switch never answers it`,
+      on: auto.on,
+      interactive: false,
+      menu: null,
+    };
+  }
+  return {
+    kind: "browser",
+    text:
+      ctx.error === null
+        ? "Browser · act without asking · this session"
+        : `Couldn't switch: ${sanitizeDisplay(ctx.error)}`,
+    on: auto.on,
+    interactive: auto.interactive,
+    menu: auto.interactive ? { id: "browser_auto", label: "Browser · act without asking" } : null,
+  };
 }
 
 export interface AskAction {
@@ -49,7 +139,7 @@ export interface AskAction {
 }
 
 export interface AskMenuItem {
-  readonly id: "allow_always" | "reply" | "auto_accept";
+  readonly id: "allow_always" | "reply" | "auto_accept" | "browser_auto";
   readonly label: string;
 }
 
@@ -134,8 +224,9 @@ export function askCard(state: SheetState, ctx: AskCtx): AskCardView | null {
   if (has("reply") && !question) {
     menu.push({ id: "reply", label: label("reply", "") });
   }
-  if (ctx.hasAutoAccept) {
-    menu.push({ id: "auto_accept", label: "Auto-accept" });
+  const switchRow = askSwitchRow(state.request, ctx.switches);
+  if (switchRow?.menu != null) {
+    menu.push(switchRow.menu);
   }
   const words = originWords(ctx.origin);
   const detail = state.request.detail;

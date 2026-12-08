@@ -38,6 +38,21 @@ describe("browser_action on the client", () => {
     expect(autoApproves({ ...req, browserAuto: true }, true)).toBe(false);
   });
 
+  test("D1: browserHard is rebuilt only for a browser action, and only as a string", () => {
+    // Mutation: copy the field onto every rebuilt request → the foreign row fails.
+    const hard = { ...update(BROWSER_ACTION_TOOL), browserHard: "payment" };
+    expect(toPermissionRequest(hard).browserHard).toBe("payment");
+    // A non-browser tool carrying it drops it (a pod cannot label an ordinary ask).
+    const foreign = { ...update("browser_read"), browserHard: "payment" };
+    expect("browserHard" in toPermissionRequest(foreign)).toBe(false);
+    // Absent (an older daemon) or not a string → none; the request still builds.
+    expect("browserHard" in toPermissionRequest(update(BROWSER_ACTION_TOOL))).toBe(false);
+    expect(
+      "browserHard" in
+        toPermissionRequest({ ...update(BROWSER_ACTION_TOOL), browserHard: 7 as never }),
+    ).toBe(false);
+  });
+
   test("an ordinary tool ask is unchanged", () => {
     const req = toPermissionRequest(update("browser_read"));
     expect(req.kind).toBeUndefined();

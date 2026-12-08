@@ -57,7 +57,7 @@ export interface KeyHost {
   /** Write the `workflow_approve` dialog's detail scroll. */
   approvalScroll(scroll: ApprovalScroll): void;
   permissionSelect(index: number): void;
-  permissionAnswer(response: PermissionResponse): void;
+  permissionAnswer(response: PermissionResponse, browserAuto?: true): void;
   /** Ctrl+C on the dialog: dismiss it and abort the turn shown here, if any. */
   permissionStop(): void;
   pasteReply(): void;
@@ -206,7 +206,13 @@ export function executeEffect(effect: KeyEffect, host: KeyHost): void {
       host.permissionSelect(effect.index);
       return;
     case "permissionAnswer":
-      host.permissionAnswer(effect.response);
+      // The second argument only where a browser ask's row set it (D3): every
+      // other answer's call keeps its long-standing shape.
+      if (effect.browserAuto === true) {
+        host.permissionAnswer(effect.response, true);
+      } else {
+        host.permissionAnswer(effect.response);
+      }
       return;
     case "permissionStop":
       host.permissionStop();
