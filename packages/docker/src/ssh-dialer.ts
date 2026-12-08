@@ -321,7 +321,11 @@ class SshDuplex implements ByteDuplex {
       // it lives on (host-execution.ts:191-194).
       if (group !== undefined) {
         killGroup(group, "SIGTERM");
-        setTimeout(() => killGroup(group, "SIGKILL"), KILL_GRACE_MS).unref();
+        (
+          setTimeout(() => killGroup(group, "SIGKILL"), KILL_GRACE_MS) as unknown as {
+            unref?(): void;
+          }
+        ).unref?.();
       }
     }
     this.fireEnd(); // clean teardown: no error (the child's exit is ours)

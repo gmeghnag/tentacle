@@ -287,7 +287,7 @@ export function releaseGroup(ref: GroupRef): void {
   lingering.add(ref);
   if (probeTimer === null) {
     probeTimer = setInterval(probeLingering, LINGER_PROBE_MS);
-    probeTimer.unref();
+    (probeTimer as unknown as { unref?(): void }).unref?.();
   }
 }
 
