@@ -275,7 +275,7 @@ describe("AppsClient network message", () => {
       socket.on("error", () => {});
       socket.once("data", () => {
         // TLS alert: fatal, internal_error (0x50) — what `apps.tntcl.dev` answered.
-        socket.end(Buffer.from([0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 0x50]));
+        socket.end(new Uint8Array([0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 0x50]));
       });
     });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
