@@ -179,4 +179,44 @@ Mutation check: remove the `EPROTO` branch → test 1 fails.
 
 ## Execution
 
+*— claude-sonnet-5-5, 2026-12-08*
+
+**Load-bearing check re-run (passes).** `.tentacle/tmp/apps-publish-eproto/load-bearing.ts`:
+a `node:net` server on `127.0.0.1:0` answers the first bytes with
+`15 03 03 00 02 02 50` and ends; the real `fetch` (no CA env) rejects with
+`code "EPROTO"`, message `EPROTO: The TLS handshake failed. Does the server speak
+TLS on this port?`. Nothing contradicted the Implementation; all preconditions
+held (`attempt` was the only `cannot be reached` site, both constructors pass
+`domain`, `session-apps.ts:189-193` still caps at 200).
+
+As built, in the Implementation's order:
+
+1. `packages/daemon/test/apps-client.test.ts` — new `describe("AppsClient network
+   message")`: the real-`fetch` refused-handshake case (loopback TLS-alert
+   server, `baseUrl` override, `renew(ID)`; asserts `network`/`transient`, the
+   domain, `EPROTO`, `apps.domain`, no `speak TLS`, ≤200 chars) and the fake
+   `ECONNREFUSED` case (domain + error text). **Red first**, on the message
+   assertion: `Received: "the apps host cannot be reached (EPROTO: …)"` and
+   `"… (ECONNREFUSED)"` — 20 pass, 2 fail.
+2. `packages/daemon/src/apps-client.ts:293-307` — only the non-timeout branch of
+   `attempt`'s `catch`: `code === "EPROTO"` (read as
+   `(error as { code?: unknown }).code`) gives the TLS message naming
+   `this.domain`; every other error gives `(<domain>: <message>)`. The timeout
+   branch and `code`/`transient` are unchanged. **Green:** 22 pass, 0 fail.
+3. `changelog.d/apps-publish-eproto.fixed.md` — the one bullet from the plan.
+
+**Mutation checks (pasted).**
+- `code === "EPROTO"` → `code === "EPROTOx"`: test 1 fails,
+  `Expected to contain: "apps.domain"` /
+  `Received: "the apps host cannot be reached (apps.example.so: EPROTO: …)"`.
+  Reverted, re-ran: 22 pass.
+
+**Gate:** `bunx biome check` on the two changed files: clean. The full
+`bun run check` is the orchestrator's after this; `packages/protocol/schema/protocol.json`
+needs no regeneration (no schema change).
+
+**Unverified:** the compiled binary was not rebuilt; the change is source-only
+free text, and the failure it describes needs the server fix (Context «Owner
+action»), outside this branch.
+
 ## Review
