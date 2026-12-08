@@ -411,7 +411,7 @@ async function firstLine(
     }
   })();
   const timer = new Promise<undefined>((resolve) => {
-    (setTimeout(() => resolve(undefined), timeoutMs) as { unref?(): void }).unref?.();
+    setTimeout(() => resolve(undefined), timeoutMs).unref?.();
   });
   try {
     return await Promise.race([read, timer]);

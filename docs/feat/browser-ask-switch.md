@@ -303,6 +303,15 @@ Mutations (each failed, then reverted): `lift 0` → chevron test; D5 branch rem
 
 Tests: 6724 mobile pass; the 17 touched package test files pass (345). e2e: `53-tool-group PASS … GATE PASS — 1 passed, 0 failed`. `tsc -p apps/mobile` clean; `biome check` on every touched file clean.
 
+### Fix round 2
+
+*— executor (OpenAI chatcmpl harness; exact model id not exposed), 2026-12-08*
+
+1. **Finding 1 (mockup-kit drift).** Red reproduced: `bun test scripts/test/mockup-kit.test.ts` → 41 pass / 1 fail, `"tokens.css:712: committed «--m-transcript-row-run-start-margin-top: 6px;» ≠ source «--m-transcript-row-group-head-gap: 4px;»"`. Ran `bun run mockup-kit` (wrote 3 files; changed `tools/mockup-kit/generated/kit-data.json` and `tokens.css`), re-ran the file → 42 pass / 0 fail.
+2. **Finding 2 (out-of-scope casts).** Reverted commit `99876b2b`'s nine files to `main`'s code (`git diff main -- <those files>` is now empty): no `as { unref?(): void }` spreads, original `.unref()` calls restored. The reviewer's stated root cause did **not** reproduce here: with all nine files at `main`'s code, `./node_modules/.bin/tsc -p apps/mobile` exits 0 (three runs; `--listFiles` shows 52 `packages/{exec,agent}/src` files in the program, so they are checked), i.e. the mobile type environment already resolves Bun's `unref`-bearing timer types. No debt to record; the change was unnecessary as well as out of scope. Mutation check: the pre-fix state is the reverse (`git diff main` non-empty); after the revert it is empty and mobile typecheck is green.
+
+No mobile UI change this round, so no e2e flow to gate. `biome check` clean on the changed generated files.
+
 ## Review
 
 ### Round 1 — REQUEST-CHANGES
