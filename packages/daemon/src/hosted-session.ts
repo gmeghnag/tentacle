@@ -4713,7 +4713,7 @@ export class HostedSession implements TitleGateMember {
         if (event.type === "context_reset") {
           this.carried = [];
           this.inFlight = undefined;
-          this.historyReplaced("context_reset");
+          this.historyReplaced("context_reset", event.cause);
           this.persist();
           continue;
         }
@@ -6019,7 +6019,10 @@ export class HostedSession implements TitleGateMember {
    * `context_reset` (INSIDE a turn): a new epoch, `history_replaced`, the cut.
    * Must not throw (the replacement already happened): a sink error is reported.
    */
-  private historyReplaced(reason: "compact" | "context_reset" | "clear"): void {
+  private historyReplaced(
+    reason: "compact" | "context_reset" | "clear",
+    cause?: "auto_compact",
+  ): void {
     // The cut is final BEFORE the emit — it names the barrier's own seq (the
     // next one) — so even a sink that reads the snapshot re-entrantly sees a
     // consistent new epoch, never the new epoch with the old history length.
@@ -6068,7 +6071,7 @@ export class HostedSession implements TitleGateMember {
     this.logSegmentFacts();
     this.verifyLog();
     try {
-      this.emit({ type: "history_replaced", reason });
+      this.emit({ type: "history_replaced", reason, ...(cause !== undefined ? { cause } : {}) });
     } catch (error) {
       this.reportTurnError(error);
     }

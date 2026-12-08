@@ -447,6 +447,8 @@ export class RemoteSession implements SessionStreamListener {
   private replaced: {
     readonly reason: "compact" | "context_reset" | "clear";
     readonly turnId: string | null;
+    /** An in-turn AUTO-compaction (`context_reset`), not the model's own reset. */
+    readonly autoCompaction?: true;
   } | null = null;
   /** The session ended daemon-side (`session_closed`): a later send is refused clearly. */
   private remoteClosed = false;
@@ -2817,7 +2819,7 @@ export class RemoteSession implements SessionStreamListener {
     const replaced = this.replaced;
     this.replaced = null;
     if (replaced?.reason === "context_reset") {
-      this.onContextReset(out, replaced.turnId);
+      this.onContextReset(out, replaced.turnId, replaced.autoCompaction === true);
       return;
     }
     // A compaction holds the slot, so no own prompt can be in flight at its
@@ -2871,7 +2873,10 @@ export class RemoteSession implements SessionStreamListener {
    * A context reset's snapshot: the model renewed its context INSIDE the turn
    * `resetIn` (the barrier's stamp). That turn's screen is KEPT — a
    * `context_reset` event appends the new history — and its updates past the
-   * cut follow. A cut that no longer names it: it ended behind the cut (its
+   * cut follow. An IN-TURN AUTO-COMPACTION arrives the same way but is a
+   * compaction, not a renewal: the screen is kept and a separator marks the
+   * point (its new history is the old one plus a summary, so appending it
+   * would show the verbatim tail twice — review round 1 H1). A cut that no longer names it: it ended behind the cut (its
    * `turn_end` never streams) — a foreign one closes with no outcome, an own
    * one learns its REAL end by re-sending its prompt (same key: the daemon
    * answers `ended` from its cache; never guessed). Untracked: a `history`
@@ -2881,6 +2886,7 @@ export class RemoteSession implements SessionStreamListener {
   private onContextReset(
     out: Extract<StreamOutput, { kind: "reset" }>,
     resetIn: string | null,
+    autoCompaction: boolean,
   ): void {
     const shown = this.foreign;
     this.streaming = out.turn;
@@ -2899,7 +2905,11 @@ export class RemoteSession implements SessionStreamListener {
           turn.shownTools.add(call.id);
         }
       }
-      turn.queue.push({ type: "context_reset", messages: out.messages });
+      turn.queue.push({
+        type: "context_reset",
+        messages: out.messages,
+        ...(autoCompaction ? { cause: "auto_compact" as const } : {}),
+      });
       if (out.turn !== turn.turnId) {
         this.endedBehindCut(turn);
       }
@@ -2908,7 +2918,10 @@ export class RemoteSession implements SessionStreamListener {
         kind: "history",
         messages: out.messages,
         ...(out.times ? { times: out.times } : {}),
-        reason: "context_reset",
+        // An auto-compaction is a COMPACTION to a frontend: the transcript stays
+        // and its separator marks the point (H1); only the model's own reset
+        // appends the new history.
+        reason: autoCompaction ? "compact" : "context_reset",
       });
     }
     if (shown && !shown.ended && shown.turnId !== out.turn) {
@@ -2981,7 +2994,11 @@ export class RemoteSession implements SessionStreamListener {
         return;
       case "history_replaced":
         // The barrier: the next reset is its snapshot (a daemon fact, never a guess).
-        this.replaced = { reason: update.reason, turnId };
+        this.replaced = {
+          reason: update.reason,
+          turnId,
+          ...(update.cause === "auto_compact" ? { autoCompaction: true as const } : {}),
+        };
         return;
       // Owned elsewhere: the permission router (the dialog), the job-exit, the
       // title, the queue and the sub-agent list listeners (they fire even while idle).

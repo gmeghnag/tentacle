@@ -29,7 +29,7 @@ export const CONTEXT_RESET_SEPARATOR = "↻ context reset by the model";
  * whole summary — something the person never typed. A summary with no brief
  * beyond the head gets no body (an empty `<Text>` measures 0×0, AGENTS §6).
  */
-function compactionItem(m: ChatMessage): DisplayItem {
+export function compactionItemOf(m: ChatMessage): DisplayItem {
   const view = compactionOf(m) ?? {};
   const brief = m.content.slice(COMPACTION_SUMMARY_HEAD.length).trim();
   return {
@@ -108,7 +108,7 @@ function itemsOf(
         items.push({ kind: "notice", text: CONTEXT_RESET_SEPARATOR, separator: true });
         items.push({ kind: "user", text: restart, restart: true });
       } else if (compaction !== null) {
-        items.push(compactionItem(m));
+        items.push(compactionItemOf(m));
       } else if (m.note !== undefined) {
         items.push(noteItem(m));
       } else {

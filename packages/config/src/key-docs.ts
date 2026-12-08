@@ -20,6 +20,7 @@ import {
   DEFAULT_AUTO_TITLE,
   DEFAULT_AUTO_WAKE,
   DEFAULT_BASE_URL,
+  DEFAULT_CONTEXT_AUTO_COMPACT,
   DEFAULT_CONTEXT_AWARENESS,
   DEFAULT_CONTEXT_PRUNE_AT_PERCENT,
   DEFAULT_CONTEXT_PRUNE_ENABLED,
@@ -1222,6 +1223,27 @@ const FILE_KEYS: Readonly<Record<string, KeyDoc>> = {
     resolved: (c) => c.contextAwareness.stepPercent,
     sourceKey: "contextAwarenessStepPercent",
     example: "5",
+  },
+  context: {
+    summary:
+      "What the loop does when the context window is nearly full: room-left instructions, then a recovery ladder.",
+    kind: "section",
+    scope: "both",
+    carried: "no",
+  },
+  "context.autoCompact": {
+    summary:
+      "The recovery ladder's compaction step: compact and retry once instead of failing the turn.",
+    kind: "leaf",
+    type: "boolean",
+    scope: "both",
+    carried: "workspace",
+    default: () => DEFAULT_CONTEXT_AUTO_COMPACT,
+    resolved: (c) => c.context.autoCompact,
+    sourceKey: "contextAutoCompact",
+    details:
+      "When the request no longer fits the window, the loop first prunes (only if `contextPrune.enabled`), then compacts the history and retries the round ONCE; the compaction is a context epoch, saved like a `/compact`. Off: the round is not sent and the turn fails with a notice saying so.",
+    example: "false",
   },
   contextReset: {
     summary: "The model may renew its own context with the `context_reset` tool.",

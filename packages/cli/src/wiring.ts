@@ -1762,6 +1762,9 @@ export function buildAgent(config: TentacleConfig, options: BuildAgentOptions = 
     ...(contextAwareness ? { contextAwareness } : {}),
     ...(contextPrune ? { contextPrune } : {}),
     contextBudget,
+    // The recovery ladder — the MAIN agent's only (docs/feat/context-recovery-ladder.md
+    // D4): a child keeps today's ContextFullError, which reaches it as the tool's error.
+    autoCompact: config.context.autoCompact,
     ...(contextReset ? { contextReset } : {}),
     grants,
     toolExecution: config.toolExecution,

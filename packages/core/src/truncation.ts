@@ -145,6 +145,28 @@ const SERVER_MESSAGE_CAP = 300;
 const CONTEXT_FULL_REMEDY =
   "Make room with /compact or /clear, or use a model with a larger window";
 
+/**
+ * What the recovery ladder did before a context-full turn failed
+ * (docs/feat/context-recovery-ladder.md): `off` — automatic compaction is
+ * disabled; `compacted` — it ran and the new history still does not fit;
+ * `failed` — it was attempted and threw, with its own reason.
+ */
+export type ContextRecovery =
+  | { readonly kind: "off" }
+  | { readonly kind: "compacted"; readonly fromTokens: number; readonly toTokens: number }
+  | { readonly kind: "failed"; readonly reason: string };
+
+/** The ladder's outcome as the last sentence of a context-full message. */
+function recoverySentence(recovery: ContextRecovery): string {
+  if (recovery.kind === "off") {
+    return "automatic compaction is off (context.autoCompact)";
+  }
+  if (recovery.kind === "compacted") {
+    return `compacted ${kTokens(recovery.fromTokens)} → ${kTokens(recovery.toTokens)} tokens, still does not fit`;
+  }
+  return `automatic compaction failed: ${recovery.reason}`;
+}
+
 /** `113900` → `113.9k`; below 1000 the plain number. */
 function kTokens(n: number): string {
   if (n < 1000) {
@@ -156,6 +178,18 @@ function kTokens(n: number): string {
 
 /** The one user-facing line for a context-full turn (pure, the error's message). */
 export function describeContextFull(
+  stage: ContextFullStage,
+  used: number | undefined,
+  window: number | undefined,
+  serverMessage?: string,
+  /** What the recovery ladder did, when it ran (docs/feat/context-recovery-ladder.md). */
+  recovery?: ContextRecovery,
+): string {
+  const base = describeContextFullBase(stage, used, window, serverMessage);
+  return recovery === undefined ? base : `${base} — ${recoverySentence(recovery)}.`;
+}
+
+function describeContextFullBase(
   stage: ContextFullStage,
   used: number | undefined,
   window: number | undefined,
@@ -198,8 +232,10 @@ export class ContextFullError extends Error {
     readonly window: number | undefined,
     /** For `refused`: the server's own words (untrusted; capped in the message). */
     readonly serverMessage?: string,
+    /** What the recovery ladder did before this failure (docs/feat/context-recovery-ladder.md). */
+    readonly recovery?: ContextRecovery,
   ) {
-    super(describeContextFull(stage, used, window, serverMessage));
+    super(describeContextFull(stage, used, window, serverMessage, recovery));
     this.name = "ContextFullError";
   }
 }

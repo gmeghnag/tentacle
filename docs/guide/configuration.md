@@ -35,6 +35,7 @@ file, and keeps a model server already answering on 8080.
 | `autoTitle` | — | true | Ask a model to name each session after its first exchange. |
 | `autoWake` | `TENTACLE_AUTO_WAKE` | true | Start a continuation turn when a background job exits while idle. |
 | `beta.compactShell` | — | false | No effect on the TUI any more: a `shell` row has one shape (the phone still honours it). |
+| `context.autoCompact` | — | true | The recovery ladder's compaction step: compact and retry once instead of failing the turn. |
 | `contextAwareness.enabled` | — | true | Whether the model is told how full its context is. |
 | `contextAwareness.stepPercent` | — | 1 | A line per this many percent of the window (1–100). |
 | `contextPrune.enabled` | — | false | Whether the model's copy of the history is pruned in batches. |

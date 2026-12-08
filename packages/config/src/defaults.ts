@@ -75,6 +75,8 @@ export const DEFAULT_CONTEXT_AWARENESS = true;
 export const DEFAULT_CONTEXT_STEP_PERCENT = 1;
 /** The model may renew its own context with `context_reset` (docs/feat/context-reset-refresh.md). */
 export const DEFAULT_CONTEXT_RESET_ENABLED = true;
+/** The recovery ladder's compaction step (docs/feat/context-recovery-ladder.md). */
+export const DEFAULT_CONTEXT_AUTO_COMPACT = true;
 /** Smart compaction (docs/feat/smart-compaction.md): OFF until its A/B decides. */
 export const DEFAULT_CONTEXT_PRUNE_ENABLED = false;
 /** A batch starts once the request reaches this percent of the window… */

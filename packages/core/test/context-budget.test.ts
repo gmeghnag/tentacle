@@ -392,6 +392,38 @@ describe("describeContextFull with no known window", () => {
   });
 });
 
+describe("describeContextFull: the recovery ladder's outcome (T10)", () => {
+  test("off: says so, adding no size it does not know", () => {
+    const line = describeContextFull("preflight", 255_200, 262_144, undefined, { kind: "off" });
+    expect(line).toContain("automatic compaction is off (context.autoCompact)");
+    expect(line).toContain("the context window is full");
+  });
+
+  test("compacted: the figures it compacted to", () => {
+    const line = describeContextFull("length", 255_200, 262_144, undefined, {
+      kind: "compacted",
+      fromTokens: 255_200,
+      toTokens: 40_100,
+    });
+    expect(line).toContain("compacted 255.2k → 40.1k tokens, still does not fit");
+  });
+
+  test("failed: the reason it failed with", () => {
+    const line = describeContextFull("refused", 255_200, 262_144, "too big", {
+      kind: "failed",
+      reason: "the window is too small to compact",
+    });
+    expect(line).toContain("automatic compaction failed: the window is too small to compact");
+    expect(line).toContain("too big");
+  });
+
+  test("no ladder outcome → today's exact sentence, unchanged", () => {
+    const line = describeContextFull("preflight", 100_000, 128_000);
+    expect(line).not.toContain("automatic compaction");
+    expect(line).not.toContain("compacted");
+  });
+});
+
 describe("isContextFull", () => {
   test.each([
     ["context_full", true],

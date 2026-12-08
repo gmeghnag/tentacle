@@ -56,7 +56,11 @@ export function render(event: AgentEvent): string {
     case "history_commit":
       return "";
     case "context_reset":
-      return "\n↻ context reset by the model\n";
+      // The loop's own recovery compaction says what it was, not that the model
+      // renewed its context (docs/feat/context-recovery-ladder.md).
+      return event.cause === "auto_compact"
+        ? "\n↻ context compacted\n"
+        : "\n↻ context reset by the model\n";
     case "context_note":
       // A user hook's note is shown (R1); the loop's own notes are not.
       return event.reason === "hook" ? `\n${event.text}\n` : "";

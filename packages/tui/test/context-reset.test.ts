@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { restartMessage } from "@tentacle/agent";
 import type { ChatMessage } from "@tentacle/core";
+import { COMPACTION_SUMMARY_HEAD } from "@tentacle/core";
 import { itemLines, stripAnsi } from "../src/render-lines.ts";
-import { CONTEXT_RESET_SEPARATOR, messagesToItems } from "../src/resume.ts";
+import { CONTEXT_RESET_SEPARATOR, compactionItemOf, messagesToItems } from "../src/resume.ts";
 import { type DisplayState, applyEvent, initialState, startTurn } from "../src/state.ts";
 
 // docs/feat/context-reset-barrier.md (slice 2), decision 9 of
@@ -93,5 +94,52 @@ describe("render-lines: the separator and the restart row", () => {
     const plain = itemLines({ kind: "user", text: "goal", restart: true }, opts).map(stripAnsi);
     expect(plain[0]).toBe("restart prompt");
     expect(plain.slice(1)).toEqual(itemLines({ kind: "user", text: "goal" }, opts).map(stripAnsi));
+  });
+});
+
+describe("applyEvent(context_reset{cause:'auto_compact'})", () => {
+  // Review round 1 HIGH: an IN-TURN auto-compaction keeps `[summary, ...tail]`,
+  // the tail copied verbatim from the old history. Appending it (a model
+  // reset's rule) showed the last exchange twice; the point is marked with the
+  // compaction separator instead, from the summary the history opens with.
+  const compacted: ChatMessage[] = [
+    {
+      role: "user",
+      content: `${COMPACTION_SUMMARY_HEAD}\n\nbrief`,
+      compacted: { fromTokens: 255_200, toTokens: 9_100 },
+    },
+    { role: "user", content: "CURRENT TURN PROMPT" },
+    { role: "assistant", content: "recent work" },
+  ];
+
+  test("★ keeps the transcript and appends ONE compaction separator, never the tail", () => {
+    const before: DisplayState = applyEvent(
+      startTurn(initialState, "CURRENT TURN PROMPT", 0),
+      { type: "text", delta: "recent work" },
+      0,
+    );
+    const after = applyEvent(
+      before,
+      { type: "context_reset", messages: compacted, cause: "auto_compact" },
+      1,
+    );
+    expect(after.items.slice(0, before.items.length)).toEqual([...before.items]);
+    const summary = compacted[0];
+    expect(summary).toBeDefined();
+    expect(after.items.slice(before.items.length)).toEqual([
+      compactionItemOf(summary as ChatMessage),
+    ]);
+    expect(after.items.filter((item) => item.kind === "notice" && item.separator)).toEqual([
+      { kind: "notice", text: "compacted · ctx 255k → ~9.1k", body: "brief", separator: true },
+    ]);
+  });
+
+  test("a model reset (no cause) still appends its new history", () => {
+    const after = applyEvent(
+      initialState,
+      { type: "context_reset", messages: [{ role: "user", content: "restart" }] },
+      1,
+    );
+    expect(after.items).toEqual([{ kind: "user", text: "restart" }]);
   });
 });

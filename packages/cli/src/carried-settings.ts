@@ -156,6 +156,16 @@ export const CARRIED: { readonly [K in Key]: Row<K> } = {
     read: (c) => c.contextAwareness.stepPercent,
     write: (c, v) => ({ ...c, contextAwareness: { ...c.contextAwareness, stepPercent: v } }),
   },
+  // docs/feat/context-recovery-ladder.md: the ladder runs in the daemon-side
+  // loop (pod included), and a laptop's `false` must keep the round from being
+  // compacted there. W: the pod's own env or file still wins.
+  contextAutoCompact: {
+    class: "W",
+    configKey: "context.autoCompact",
+    source: "contextAutoCompact",
+    read: (c) => c.context.autoCompact,
+    write: (c, v) => ({ ...c, context: { ...c.context, autoCompact: v } }),
+  },
   contextResetEnabled: {
     class: "W",
     configKey: "contextReset.enabled",

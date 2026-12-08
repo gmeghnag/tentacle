@@ -14,6 +14,7 @@ import {
   DEFAULT_AUTO_TITLE,
   DEFAULT_AUTO_WAKE,
   DEFAULT_BASE_URL,
+  DEFAULT_CONTEXT_AUTO_COMPACT,
   DEFAULT_CONTEXT_AWARENESS,
   DEFAULT_CONTEXT_PRUNE_AT_PERCENT,
   DEFAULT_CONTEXT_PRUNE_ENABLED,
@@ -69,6 +70,11 @@ export type Env = Record<string, string | undefined>;
  * `session/open.settings` (never from a load; docs/feat/config-carry.md).
  */
 export type Source = "env" | "file" | "default" | "carried";
+
+/** `context`, resolved (docs/feat/context-recovery-ladder.md): the recovery ladder's compaction step. */
+export interface ContextConfig {
+  readonly autoCompact: boolean;
+}
 
 /** `contextAwareness`, resolved: a line per `stepPercent` of the window, when `enabled`. */
 export interface ContextAwarenessConfig {
@@ -177,6 +183,8 @@ export interface ResolvedConfig {
   readonly cwd: string;
   readonly maxIterations: number;
   readonly contextWindow: number;
+  /** The recovery ladder's compaction step (file-only, docs/feat/context-recovery-ladder.md). */
+  readonly context: ContextConfig;
   /** Tell the model how full its context is (file-only, docs/feat/context-awareness.md). */
   readonly contextAwareness: ContextAwarenessConfig;
   /** The model's `context_reset` tool and its anti-loop cap (docs/feat/context-reset.md). */
@@ -395,6 +403,7 @@ export interface ResolvedConfig {
     readonly loadAgentsMd: Source;
     readonly systemPromptEnvironment: Source;
     readonly loadSkills: Source;
+    readonly contextAutoCompact: Source;
     readonly contextAwarenessEnabled: Source;
     readonly contextAwarenessStepPercent: Source;
     readonly contextResetEnabled: Source;
@@ -806,7 +815,12 @@ export function resolveConfig(ctx: ResolveContext): ResolvedConfig {
       : undefined;
   const titleModel =
     titleAlias !== undefined ? undefined : (fileConfig.titleModel ?? model.titleModel);
-  // File-only, like `autoTitle`: no env form.
+  // File-only, like the two below: no env form.
+  const contextAutoCompact = pick(
+    undefined,
+    fileConfig.context?.autoCompact,
+    DEFAULT_CONTEXT_AUTO_COMPACT,
+  );
   const contextAwarenessEnabled = pick(
     undefined,
     fileConfig.contextAwareness?.enabled,
@@ -1032,6 +1046,7 @@ export function resolveConfig(ctx: ResolveContext): ResolvedConfig {
     cwd,
     maxIterations: maxIterations.value,
     contextWindow: contextWindow.value,
+    context: { autoCompact: contextAutoCompact.value },
     contextAwareness: {
       enabled: contextAwarenessEnabled.value,
       stepPercent: contextAwarenessStepPercent.value,
@@ -1138,6 +1153,7 @@ export function resolveConfig(ctx: ResolveContext): ResolvedConfig {
       loadAgentsMd: pickAgentsMdEnabled(fileConfig, env).source,
       systemPromptEnvironment: systemPromptEnvironment.source,
       loadSkills: pickSkillsEnabled(fileConfig, env).source,
+      contextAutoCompact: contextAutoCompact.source,
       contextAwarenessEnabled: contextAwarenessEnabled.source,
       contextAwarenessStepPercent: contextAwarenessStepPercent.source,
       contextResetEnabled: contextResetEnabled.source,

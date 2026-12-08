@@ -21,6 +21,7 @@ import {
   CONNECTION_DROPPED_HEADLINE,
   type JobRowView,
   type Notice,
+  compactionOf,
   cutReplyNotice,
   emptyTurnNotice,
   info,
@@ -34,7 +35,7 @@ import { imageRowText } from "./attach-draft.ts";
 import { oneLine } from "./commands.ts";
 import { HOP_WAKE_ROW } from "./hop-wake.ts";
 import type { PaletteName } from "./mascot.ts";
-import { type ArtifactCardMap, messagesToItems } from "./resume.ts";
+import { type ArtifactCardMap, compactionItemOf, messagesToItems } from "./resume.ts";
 import { nextToolStatus } from "./tool-phase-view.ts";
 
 /**
@@ -866,9 +867,20 @@ export function applyEvent(state: DisplayState, event: AgentEvent, now: number):
       return state;
 
     // The model renewed its context mid-turn: the transcript stays, the new
-    // history follows it (its restart message renders the separator).
-    case "context_reset":
+    // history follows it (its restart message renders the separator). An
+    // in-turn AUTO-compaction (the recovery ladder) also keeps the transcript,
+    // but its new history is the OLD one plus a summary — appending it would
+    // show the verbatim tail twice — so only the summary's separator rule is
+    // added, exactly as a `/compact`'s (review round 1 H1).
+    case "context_reset": {
+      if (event.cause === "auto_compact") {
+        const summary = event.messages.find((message) => compactionOf(message) !== null);
+        return summary === undefined
+          ? state
+          : { ...state, items: append(state.items, compactionItemOf(summary)) };
+      }
       return appendHistory(state, event.messages);
+    }
 
     case "turn_end":
       return {

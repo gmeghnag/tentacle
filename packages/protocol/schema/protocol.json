@@ -2281,6 +2281,10 @@
     "HistoryReplaced": {
       "additionalProperties": true,
       "properties": {
+        "cause": {
+          "const": "auto_compact",
+          "type": "string"
+        },
         "reason": {
           "enum": ["compact", "context_reset", "clear"],
           "type": "string"
@@ -7165,6 +7169,9 @@
           "type": "string"
         },
         "autoTitle": {
+          "type": "boolean"
+        },
+        "contextAutoCompact": {
           "type": "boolean"
         },
         "contextAwarenessEnabled": {

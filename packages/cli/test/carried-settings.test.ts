@@ -97,6 +97,11 @@ const W: readonly {
     carried: 50,
   },
   {
+    key: "contextAutoCompact",
+    file: (v) => ({ context: { autoCompact: v } }),
+    carried: false,
+  },
+  {
     key: "contextResetEnabled",
     file: (v) => ({ contextReset: { enabled: v } }),
     env: () => ({ TENTACLE_CONTEXT_RESET: "1" }),
@@ -237,6 +242,7 @@ const P: readonly {
 const ALL_KEYS = [
   "agentTaskDescription",
   "autoTitle",
+  "contextAutoCompact",
   "contextAwarenessEnabled",
   "contextAwarenessStepPercent",
   "contextPruneAtPercent",
@@ -270,7 +276,7 @@ const read = (key: keyof SessionSettings, config: TentacleConfig): unknown =>
   CARRIED[key].read(config);
 
 describe("the table is complete", () => {
-  test("10 P + 19 W, and the two test tables cover each (publishedModels: its own describe)", () => {
+  test("10 P + 20 W, and the two test tables cover each (publishedModels: its own describe)", () => {
     expect(Object.keys(CARRIED).sort()).toEqual([...ALL_KEYS]);
     const classOf = (name: "P" | "W") =>
       Object.entries(CARRIED)
@@ -287,7 +293,7 @@ describe("the table is complete", () => {
 });
 
 describe("carriedSettings: an allowlist", () => {
-  test("exactly the 28 keys, and no secret or code, whatever the config holds", async () => {
+  test("exactly the 29 keys, and no secret or code, whatever the config holds", async () => {
     const laptop = await loadConfig({
       configDir: dir({
         "config.jsonc": JSON.stringify({
@@ -369,7 +375,7 @@ describe("carriedSettings: an allowlist", () => {
   test("no custom description: the key is absent, not undefined on the wire", () => {
     const carried = carriedSettings(UNSET);
     expect(Object.hasOwn(carried, "agentTaskDescription")).toBe(false);
-    expect(Object.keys(carried)).toHaveLength(27);
+    expect(Object.keys(carried)).toHaveLength(28);
   });
 });
 

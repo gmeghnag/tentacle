@@ -650,6 +650,17 @@ const settingsShape = {
     })
     .optional(),
   /**
+   * Context recovery (docs/feat/context-recovery-ladder.md): what the loop does
+   * when the window is nearly full, instead of failing the turn at once.
+   */
+  context: z
+    .object({
+      /** Default: enabled. */
+      autoCompact: z.boolean().optional(),
+    })
+    .strict()
+    .optional(),
+  /**
    * Context awareness (docs/feat/context-awareness.md): tell the model how full
    * its context is, a short line on the message that crosses each new step.
    */
