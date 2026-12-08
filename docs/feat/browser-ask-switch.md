@@ -1,0 +1,290 @@
+# feat/browser-ask-switch — the browser switch on a browser ask, failed steps in words, one chevron
+
+> **Status:** implementation (APPROVED)
+> **Branch:** `feat/browser-ask-switch`
+> **Size:** L · **Blast:** cross-module · **Suited:** L → a strong executor; fresh-context Review mandatory (AGENTS §10), red-teaming the "pod is not trusted" rule for the new wire field
+> **Changelog:** `changelog.d/browser-ask-switch.changed.md` (ask switch, failed word, chevron) + `changelog.d/browser-ask-switch.fixed.md` («Show commands» copy)
+
+## Context
+
+*— claude-opus-5-5, 2026-12-08*
+
+Three owner decisions of 08/12 on approved mockups, phone AND TUI where both
+surfaces have the thing:
+
+1. **Browser ask → browser switch** (mockup `browser-ask-auto/ask-browser`,
+   variant A). Today the sheet of a `browser_action` ask shows the generic
+   «Auto-accept» row (`apps/mobile/src/screens/PermissionSheet.tsx:141-160`),
+   which NEVER answers that ask: `autoApproves` excludes the kind
+   (`packages/core/src/permission.ts:519-521`). Only the session's browser
+   switch does (`browserAutoAnswers`, `permission.ts:546-552`), and never a
+   `hard` ask (payment click, password/card typing,
+   `packages/browser/src/classify.ts:131-142`). The TUI likewise says
+   «⏵⏵ auto-accept on» while asking. Owner text (amendment 08/12, binding):
+   the browser row is EXACTLY «Browser · act without asking · this session»
+   (no «— allows this one too»); the generic row keeps today's text, NO
+   «· not browser actions» anywhere; the browser switch can also be turned
+   off/on from the session's settings, phone and TUI.
+2. **Failed step in words** (mockup `qa-build12`, amended by owner 08/12 to
+   stay with the 22/11 decision `mobile-step-outcome` variant B): no ✕, no
+   tick. A failed NON-shell step keeps its RED dot and red duration and ADDS
+   «· failed» after the duration. Shell steps unchanged («exit N» on the `$`
+   line). Plus the «Show commands» copy fix (subtitle ≠ footnote).
+3. **One chevron** (mockup `chevron-open`, variant A): the open group header
+   is the SAME ❯ rotated 90° in a fixed box, centred on Figtree's x-height;
+   the desktop lease banner's ⌃/⌄ become the same ❯ rotated -90°/90°.
+
+The TODO.md index has no `feat/browser-ask-switch` item on this branch's base
+(`f3df893d`); the owner's brief above is the source.
+
+**Repro** (2026-12-08, `.tentacle/tmp/browser-ask-switch/repro.ts`, run from the worktree root with `bun <path>`):
+
+```ts
+import { toPermissionRequest } from "../../worktrees/browser-ask-switch/packages/client/src/permission-router.ts";
+import { toPermissionRequestUpdate } from "../../worktrees/browser-ask-switch/packages/daemon/src/permission-map.ts";
+const base = { kind: "browser_action", tool: "browser_action", level: "ask", title: "Click “Pay now”", detail: "payment", input: {} } as const;
+for (const [name, req] of [["eligible", { ...base, browserAuto: true }], ["hard", base]] as const) {
+  const wire = toPermissionRequestUpdate("r1", "c1", req as never);
+  const back = toPermissionRequest(wire as never);
+  console.log(name, "wire keys:", Object.keys(wire).join(","), "| client:",
+    JSON.stringify({ kind: back.kind, browserAuto: (back as { browserAuto?: true }).browserAuto ?? null }));
+}
+```
+
+```
+eligible wire keys: type,requestId,toolCallId,tool,title,explanation,options,reply | client: {"kind":"browser_action","browserAuto":null}
+hard wire keys: type,requestId,toolCallId,tool,title,explanation,options,reply | client: {"kind":"browser_action","browserAuto":null}
+```
+
+An eligible and a hard browser ask are identical on the wire: no client can
+tell them apart today.
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-08* · **APPROVED** (owner delegated the details, 08/12; no choice below weakens an AGENTS §7 rule)
+
+### Load-bearing assumption
+
+**Turning the session's browser switch ON answers the pending non-hard browser
+asks, daemon-side, with `allow_once`** — so the phone row needs no answer path
+of its own. Proven: `packages/daemon/src/hosted-session.ts:4634-4641` (on a
+`browser`/`auto`/`enabled` op, after the `capabilities` emit, every pending ask
+goes through `autoAnswer`), `:2142-2151` (`autoAnswer` → `autoAnswers` →
+`resolvePermission(requestId, "allow_once")`, only for a shown ask that offered
+`allow_once`), `:2119` (`browserAutoAnswers` first, independent of the
+session's auto-accept). `resolvePermission` emits `permission_resolved`
+(`:2154-2156`), which withdraws the ask on every surface — the same path the
+generic auto-accept sweep already uses.
+
+### Preconditions
+
+- **Hard-ness never reaches a client** (repro above): `browserAuto` is
+  laptop-internal and "never on the wire" (`packages/core/src/permission.ts:110-118`);
+  `toPermissionRequestUpdate` does not emit it (`packages/daemon/src/permission-map.ts:110-141`);
+  `toPermissionRequest` rebuilds the request from an allowlist
+  (`packages/client/src/permission-router.ts:171-238`). So the owner's
+  "derive hard = browser_action && !browserAuto" is not possible on a client:
+  a new display field is wired (Design D1).
+- **`browserAuto` must stay off the wire.** It is the eligibility slack read by
+  `browserAutoAnswers` (`permission.ts:546-552`); rebuilding it from a frame a
+  pod wrote would let a pod mark its own asks auto-answerable wherever that
+  function runs. The new field is a DIFFERENT, display-only one, and no
+  decision reads it (§7 "a pod is not trusted": a daemon-side value is UX,
+  never security).
+- The hard reason is known at the gate: `classify.ts:131-134` (sensitive field
+  typed → hard), `:138-141` (payment wording clicked → hard); the gate sets
+  `browserAuto` only when not hard (`packages/tools/src/browser.ts:418`).
+- Payloads are strip schemas; a new optional field is free (AGENTS §7
+  forward-compat). `permission_request` is blocking: a field must never make it
+  unparseable, so no enum/max on it (the `agent` precedent,
+  `packages/protocol/src/permission.ts:92-99`).
+- The phone builds its ask from `@tentacle/client`
+  (`apps/mobile/src/permission-sheet.ts:1`, `:565-566` `entry.req`), so one
+  client change serves phone and TUI.
+- Switch plumbing exists on both surfaces: phone op shape
+  `{kind:"browser", name:"auto"}` (`apps/mobile/src/browser-view.ts:160-162,180`),
+  `CapabilityKind` includes `"browser"` (`apps/mobile/src/session-info.ts:115`),
+  the Session info sheet routes a row's `switch` through `onSwitch`
+  (`SessionInfoSheet.tsx:344`) → `setCapability` (`session-info-controller.ts:867`);
+  the session screen reads live caps (`session-screen-controller.ts:1486,1868`).
+  TUI: `session.setCapability` (`packages/tui/src/App.tsx:1398-1405`),
+  `/browser auto|ask` (`packages/tui/src/browser-view.ts:142-148`), the
+  `/browser` panel row «Act without asking» (`browser-view.ts:98`,
+  `panels/browser.ts:64-74` `switchOp`), the `▲ AUTO` sign (`browser-view.ts:126-131`).
+- The switch is locked while no browser tool is offered (`browser-view.ts:99-101`
+  phone, `browserOffered` TUI `browser-view.ts:186-190`).
+- Phone generic switch places: the ask sheet (`PermissionSheet.tsx:141-160`) and
+  its «…» menu (`apps/mobile/src/ask-card.ts:137-139`); the Session info
+  "Session" band's last row (`SessionInfoSheet.tsx:541-566`). Session band rows
+  are built purely in `sessionSection` (`session-info.ts:711-771`).
+- TUI ask options: `buildPermissionChoices` (`packages/tui/src/permission-ui.ts:329`),
+  a browser ask is `onceOnlyAsk` → Yes / No (/ reply) (`:452-460`); the one
+  caption row is `permissionCaption` (`:271-282`), budgeted by the layout and
+  drawn by `PermissionPrompt.tsx:114-120`.
+- Failed step: `trailingRed` when no `exitSuffix` and status error/denied
+  (`apps/mobile/src/tool-steps.ts:883-884`); a denied step's trailing is
+  already the word «denied» (`apps/mobile/src/tool-summary.ts:189-190`); the
+  component colours the trailing (`apps/mobile/src/ui/StepNode.tsx:613-635`).
+- Copy: `apps/mobile/src/screens/SettingsScreen.tsx:604,611` (same sentence twice).
+- Chevrons: `apps/mobile/src/screens/transcript/TranscriptRow.tsx:821`
+  (`⌄`/`❯` in one Text), `apps/mobile/src/screens/DesktopLeaseBanner.tsx:65-67` (`⌃`/`⌄`).
+
+### Design
+
+**D1 — `browserHard` on the wire (display only).**
+- `classify.ts`: `ActionVerdict` gains `hardWhy?: "payment" | "secret"` set
+  where `hard = true` (`secret` for the sensitive-field typing, `payment` for
+  the payment-word click).
+- `core/permission.ts`: `PermissionRequest` gains
+  `readonly browserHard?: string` — doc: display only, the reason a
+  `browser_action` always asks; read by no decision; may come from a pod.
+- `tools/browser.ts` gate: `...(verdict.hard ? { browserHard: verdict.hardWhy ?? "other" } : { browserAuto: true })`.
+- `protocol/permission.ts`: `browserHard: z.string().optional()` (no enum/max:
+  blocking update) with the doc above.
+- `daemon/permission-map.ts`: emit it field by field, only for
+  `req.kind === "browser_action"`.
+- `client/permission-router.ts`: copy it onto the rebuilt request only when
+  the tool is `BROWSER_ACTION_TOOL` and it is a string.
+- Pure words, one place (new `packages/core/src/browser-hard.ts` or beside
+  `browserAutoAnswers`): `browserHardWords(v): string | null` →
+  `payment` → «payment», `secret` → «password or card», any other string →
+  «a sensitive action», absent → null. Both surfaces use it.
+- No `PROTOCOL_VERSION` change and no `protocol.d/` note: additive optional
+  field. `protocol.json` is regenerated at merge.
+
+**D2 — phone ask sheet (variant A).** A pure view-model
+`askSwitchRow(req, ctx)` in `apps/mobile/src/ask-card.ts` returns:
+- not `browser_action` → today's generic row (unchanged text, unchanged menu
+  entry);
+- `browser_action`, browser caps absent (old daemon, no browser) → no switch row
+  and no «Auto-accept» menu entry (the generic one never answers it);
+- `browser_action`, not hard → `{kind:"browser", text:"Browser · act without asking · this session", on, interactive}`
+  (`interactive` = caps phase on and not locked); the «…» menu entry
+  «Auto-accept» is replaced by «Browser · act without asking» (id
+  `browser_auto`, flips the switch), offered only when interactive;
+- hard → `{kind:"browser", text:"Browser · always asks: <words> — the switch never answers it", on: <true value>, interactive:false}`
+  (mockup's approved hard text), no menu entry.
+The component renders it with the existing `Toggle` (`disabled` when not
+interactive). Flipping it calls the session's capability set for
+`browser`/`auto`; the daemon answers the ask (load-bearing assumption) and the
+sheet closes through `permission_resolved`. A failed set shows «Couldn't
+switch: <error>» in the row text until the next attempt (the
+`autoAcceptError` pattern); the ask stays.
+
+**D3 — TUI ask (variant A).** `buildPermissionChoices(req, leaseMinutes, browserSwitch = false)`:
+for a `browser_action` with no `browserHard` and `browserSwitch` true (caps
+known, browser offered, `setCapability` present) append
+`{ label: "Yes, and act without asking in this session's browser", response: {allowed:true, scope:"once"}, browserAuto: true }`
+after the existing rows. Choosing it: answer allow-once (the label's «Yes»,
+deterministic) THEN `setCapability("browser","auto",true)`; a rejected set
+becomes a notice «Couldn't turn on browser auto: …» (the ask is already
+answered by the person's explicit Yes). `permissionCaption` returns, for a hard
+browser ask, «always asks: <words> — the browser switch never answers it»
+(one row, already budgeted). The `y/a/n` keys are NOT bound to the new row
+(a risky switch is turned on only by selecting it; executor verifies the key
+map).
+
+**D4 — session settings (amendment c).**
+- Phone: `sessionSection` (`session-info.ts`) adds, after the «Browser» row and
+  only when `caps.browser` exists, a switch row «Browser · act without asking»,
+  subtitle «This session, on every device» (locked: the existing
+  `BROWSER_TOOLS_OFF` subtitle), `switch: {kind:"browser", name:"auto", on, interactive}`.
+  `RowSwitch.kind` widens to `CapabilityKind`. One pure helper
+  `browserAutoSwitch(caps, phase)` exported from `browser-view.ts` feeds the
+  Browser page, this row and D2 (one truth for on/locked/interactive). The
+  generic «Auto-accept» stays the band's last row.
+- TUI: no session-settings sheet exists (generic auto-accept is Shift+Tab +
+  the status bar); the switch is already off-able from `/browser` (panel row
+  and `/browser ask`) and signalled by `▲ AUTO`. Added: the `/browser` usage
+  and `/help` keys line name `/browser ask` as the way to turn it off. No new
+  surface.
+
+**D5 — failed step («· failed»).** In `stepRowView` (`tool-steps.ts`): when
+`row.status === "error"` and `exitSuffix === null`, `trailing` becomes
+`<duration> · failed` (or `failed` when no duration); `trailingRed` and the
+red dot unchanged. Denied: today's trailing is already the word «denied» (no
+duration to keep) — unchanged, so never «denied · denied». A live (running)
+step never carries it. Shell steps with `exitSuffix` unchanged.
+
+**D6 — «Show commands» copy.** Subtitle «Adds the $ line under each shell
+step.»; footnote «While it runs and in the opened list. A failed command
+always shows its line, with the exit code.» (mockup `qa-build12`, corrected).
+
+**D7 — chevron.** New pure `apps/mobile/src/chevron.ts`:
+`chevronTurn(place: "group" | "lease", open: boolean): { deg: number; lift: number }`
+— group: closed 0°, open 90°; lease: closed 90° (down), open -90° (up);
+`lift` = the measured translateY that puts the rotated ink centre on the
+x-height centre (Figtree x-height 0.5 em → 3.5 pt at 14 pt), 0 when 0°;
+plus `CHEVRON_BOX` per place (one width for both states, ≥ the glyph's
+advance and its ink height, so the open glyph never touches «R»). The
+components render `<View style={{width, transform:[{translateY: lift},{rotate}]}}><Text>❯</Text></View>`
+beside the header Text in a row; constants are measured on the simulator
+(402 pt) and written into `chevron.ts` with the screenshot that fixed them.
+No animation change beyond what exists (none today).
+
+### Files
+
+1. `packages/browser/src/classify.ts` — `hardWhy`.
+2. `packages/core/src/permission.ts` — `browserHard` (+ `browserHardWords`, or a sibling module exported from core).
+3. `packages/tools/src/browser.ts` — gate sets it.
+4. `packages/protocol/src/permission.ts` — optional field.
+5. `packages/daemon/src/permission-map.ts` — emit.
+6. `packages/client/src/permission-router.ts` — rebuild.
+7. `packages/tui/src/permission-ui.ts`, `packages/tui/src/App.tsx` (thread `browserSwitch`, handle the `browserAuto` choice), `packages/tui/src/browser-view.ts` (usage text), `packages/tui/src/commands.ts` (help line).
+8. `apps/mobile/src/browser-view.ts` (`browserAutoSwitch`), `apps/mobile/src/ask-card.ts` (`askSwitchRow`, menu), `apps/mobile/src/session-screen-controller.ts` (browser switch link for the sheet), `apps/mobile/src/screens/PermissionSheet.tsx`.
+9. `apps/mobile/src/session-info.ts` (row + `RowSwitch.kind`), `apps/mobile/src/screens/SessionInfoSheet.tsx` (only if the widened kind needs it).
+10. `apps/mobile/src/tool-steps.ts`; `apps/mobile/src/screens/SettingsScreen.tsx`.
+11. `apps/mobile/src/chevron.ts` (new), `apps/mobile/src/screens/transcript/TranscriptRow.tsx`, `apps/mobile/src/screens/DesktopLeaseBanner.tsx`.
+12. e2e: `apps/mobile/e2e/flows/53-tool-group.yaml` (comment/asserts on `⌄`), and a browser-ask flow next to `08-permission.yaml` if the e2e fake daemon can raise a `browser_action` (else the gap is named in Execution).
+13. `changelog.d/browser-ask-switch.changed.md`, `changelog.d/browser-ask-switch.fixed.md`.
+
+### Failure modes
+
+- **Version skew, old daemon** (no `browserHard`): a hard ask looks eligible;
+  the phone row is enabled; flipping it on sets the switch, the daemon's sweep
+  skips the hard ask (it has no `browserAuto`), the ask stays pending and
+  answerable by its buttons. Honest, converges; no silent approval.
+- **Pod lies** (omits or invents `browserHard`): display only; the pod daemon's
+  own `browserAutoAnswers` decides as before. No laptop effect, no lasting
+  approval is created by the field (§7).
+- **Unknown reason string** (newer daemon): «a sensitive action», never a parse
+  failure (no enum on the blocking update).
+- **Set fails / offline / unsupported daemon**: phone row shows the error, ask
+  stays; TUI ask already answered by the explicit Yes, notice tells the set
+  failed. Old daemon without caps → no browser row / no third choice.
+- **Race: switch flipped from another device while the sheet is open**: the
+  row reads live caps (`onChange`); the sweep answers; `permission_resolved`
+  closes the sheet everywhere.
+- **Race (TUI): sweep vs local answer**: the TUI answers first and sets after,
+  so the sweep finds nothing pending; `resolvePermission` is exactly-one-wins
+  anyway (`hosted-session.ts:2154-2156`).
+- **Switch locked** (browser tools off): row disabled with `BROWSER_TOOLS_OFF`;
+  no third TUI choice.
+- **Empty duration on a failed step**: «failed» alone.
+
+### Tests (red before green, §9)
+
+- `packages/browser` classify: `hardWhy` payment / secret / absent (red: field missing).
+- `packages/tools` browser gate: a hard request carries `browserHard` and no `browserAuto`; eligible carries `browserAuto` and no `browserHard`.
+- `packages/daemon` permission-map + `packages/client` router: round trip keeps `browserHard` only for `browser_action`; a non-browser tool with the field drops it; `browserAuto` never appears on the wire (mutation: emit `browserAuto` → test fails).
+- `packages/protocol`: an unknown `browserHard` string parses.
+- core `browserHardWords`: the three cases + unknown.
+- mobile `ask-card` `askSwitchRow`: generic for other kinds; browser row text exact (no suffix); hard → disabled + words; no caps → none; menu has `browser_auto` not `auto_accept` on a browser ask.
+- mobile `session-info`: the browser switch row present with caps.browser, absent without, locked subtitle.
+- mobile `tool-steps`: failed non-shell → `"900 ms · failed"`, `trailingRed` true; shell with exit → unchanged; denied → `"denied"`.
+- mobile `chevron`: group/lease angles, `lift` 0 when closed.
+- TUI `permission-ui`: third choice present only when eligible and settable; caption on hard; `y/a/n` do not select it. App test (ink-testing-library): choosing it answers allow-once and calls `setCapability("browser","auto",true)` (spy session); a rejected set shows the notice.
+- e2e (phone): updated `53-tool-group`; browser ask flow if feasible. Simulator screenshots 402 + 440 pt, light + dark, for the ask sheet (normal, hard), Session info, opened group with a failed step, Settings, group header open/closed and lease banner, compared with the mockups in Execution.
+
+#### Orchestrator decisions
+
+- O1: wire a new display field `browserHard` (reason string) rather than `browserAuto` — keeps the trust slack laptop-internal (recommended; the owner's derivation is impossible as stated).
+- O2: hard row text = the approved mockup's «Browser · always asks: payment — the switch never answers it» (amendment removed suffixes only from the other two rows).
+- O3: phone switch answers via the daemon sweep; TUI choice answers allow-once locally then sets the switch.
+- O4: denied step unchanged («denied» is already a word, no duration).
+- O5: TUI session-settings parity = the existing `/browser` panel + `/browser ask`, made discoverable in usage/help; no new TUI surface.
+- O6: (2) and (3) are phone-only (QA notes and RN glyphs); no TUI change for them.
+
+## Execution
+
+## Review
