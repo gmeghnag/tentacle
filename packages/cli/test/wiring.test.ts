@@ -951,6 +951,7 @@ describe("buildAgent context awareness", () => {
       ...config,
       subagentsEnabled: true,
       contextWindow: 200000,
+      context: { autoCompact: true },
       contextAwareness: { enabled: false, stepPercent: 1 },
     });
     for (const r of model.requests) {

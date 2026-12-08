@@ -79,6 +79,7 @@ const config = {
   cwd: "/w",
   model: "m",
   contextWindow: 1000,
+  context: { autoCompact: true },
   contextAwareness: { enabled: true, stepPercent: 1 },
   contextReset: { enabled: true, maxPerMessage: -1 },
   contextPrune: {

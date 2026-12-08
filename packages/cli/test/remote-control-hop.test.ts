@@ -88,6 +88,7 @@ function config(): TentacleConfig {
     subagentModels: {},
     selectableModels: [],
     contextWindow: 128000,
+    context: { autoCompact: true },
     contextAwareness: { enabled: true, stepPercent: 1 },
     contextReset: { enabled: true, maxPerMessage: -1 },
     contextPrune: {
