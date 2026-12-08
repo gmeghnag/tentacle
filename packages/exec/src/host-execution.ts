@@ -540,7 +540,9 @@ export class HostExecution implements ExecutionEnvironment {
       this.killed.add(proc);
       return true;
     }
-    setTimeout(() => killGroup(group, "SIGKILL"), this.killGraceMs).unref();
+    (
+      setTimeout(() => killGroup(group, "SIGKILL"), this.killGraceMs) as { unref?(): void }
+    ).unref?.();
     return true;
   }
 

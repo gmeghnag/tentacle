@@ -217,7 +217,7 @@ export function runExecOverWebSocket(
         if ((ws.bufferedAmount ?? 0) >= SEND_HIGH_WATER_BYTES) {
           // Socket buffer is full — wait for it to drain, then resume.
           drainTimer = setTimeout(pump, DRAIN_POLL_MS);
-          drainTimer.unref?.();
+          (drainTimer as { unref?(): void }).unref?.();
           return;
         }
         const end = Math.min(sendOffset + STDIN_CHUNK_BYTES, input.length);

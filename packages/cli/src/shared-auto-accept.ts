@@ -43,7 +43,7 @@ const missing = (error: unknown): boolean =>
 /** A timer that never holds the process open. */
 function every(fn: () => void, ms: number): () => void {
   const timer = setInterval(fn, ms);
-  timer.unref?.();
+  (timer as { unref?(): void }).unref?.();
   return () => clearInterval(timer);
 }
 

@@ -194,7 +194,7 @@ class EventQueue<T> implements AsyncIterable<T> {
 
 const delay = (ms: number): Promise<void> =>
   new Promise((resolve) => {
-    setTimeout(resolve, ms).unref?.();
+    (setTimeout(resolve, ms) as { unref?(): void }).unref?.();
   });
 
 export function createProcessAdapter(deps: ProcessAdapterDeps): HarnessAdapter {
@@ -377,9 +377,11 @@ export function createProcessAdapter(deps: ProcessAdapterDeps): HarnessAdapter {
     const pumpStdout = async (): Promise<void> => {
       const reader = proc.stdout.getReader();
       void exitCode.then(() => {
-        setTimeout(() => {
-          reader.cancel().catch(() => {});
-        }, STDOUT_DRAIN_GRACE_MS).unref?.();
+        (
+          setTimeout(() => {
+            reader.cancel().catch(() => {});
+          }, STDOUT_DRAIN_GRACE_MS) as { unref?(): void }
+        ).unref?.();
       });
       const decoder = new TextDecoder();
       let buf = "";
@@ -427,9 +429,11 @@ export function createProcessAdapter(deps: ProcessAdapterDeps): HarnessAdapter {
     const pumpStderr = async (): Promise<void> => {
       const reader = proc.stderr.getReader();
       void exitCode.then(() => {
-        setTimeout(() => {
-          reader.cancel().catch(() => {});
-        }, STDOUT_DRAIN_GRACE_MS).unref?.();
+        (
+          setTimeout(() => {
+            reader.cancel().catch(() => {});
+          }, STDOUT_DRAIN_GRACE_MS) as { unref?(): void }
+        ).unref?.();
       });
       const decoder = new TextDecoder();
       try {
