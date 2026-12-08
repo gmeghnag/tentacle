@@ -415,3 +415,28 @@ Reviewed `8b1108bf..HEAD`, i.e. the round-1 fix plus the gate-script commit.
 **Nits**
 1. **No test for the `history` branch for a turn this client doesn't track** (`client/src/remote-session.ts:2921`). The code is correct, but if it regresses, a client that is not following that turn shows the tail twice again.
 2. **The ladder emits the `context_note` before `context_reset`** (`agent.ts:1714`). The note therefore falls before the barrier, in the old epoch. The daemon handles it with no `await` (`hosted-session.ts:4690-4760`), so the commit-to-barrier stretch still has no gap, but a client that resyncs after the cut won't see the note. Cosmetic.
+
+## Review
+
+### Round 3 — REQUEST-CHANGES
+
+*— claude-opus-5-5, 2026-12-08* (fresh context. Same model as the round-2 reviewer and the plan author; a different family from the executor, deepseek.)
+
+Scope: `git diff main...HEAD`.
+
+**Gate:** touched tests (agent ladder/recovery, client, daemon barrier, TUI, mobile transcript, cli render, config, core, protocol) 1613 pass / 0 fail. `bun run lint` is clean and `bun run typecheck` is clean. The full `bun run test` and the mobile e2e gate were not run: the mobile change is one reducer branch, already pinned by its unit test.
+
+**Findings**
+1. **MEDIUM — `turnFrom` is off by one after a `length` exit.** `packages/agent/src/agent.ts` (`recoverContext`) pushes `TRUNCATION_REASK_NOTE` onto `next` BEFORE it calls `turnFromAfterReplacement` with `newLength: next.length`. That end-aligned formula therefore counts the re-ask as part of the tail, and the result is one too high. Scratch check (old 10 messages, tail from 6, opener at 8, 2 messages of summary): the correct value is `4`, the computed value is `5`. Effect: in the retry, the current turn's opener falls inside `[0, turnFrom)`, so its images are projected out as "old". Fix: compute `nextTurnFrom` before the push, or pass `next.length` from before the push.
+2. **MEDIUM — T6 is vacuous** (`packages/agent/test/context-ladder.test.ts:479-531`). Two mutations both leave all 13 tests passing: (a) dropping `turnFrom = outcome.turnFrom` at the pre-flight site; (b) making `turnFromAfterReplacement` return `newLength`, so every message counts as old. The picture is evidently never projected in this setup, whatever `turnFrom` is. It needs a setup where the projection actually fires, shown red under mutation (b). It should also cover the `length` path of finding 1.
+
+**Mutations (each reverted; `git status` clean afterwards):** nudge append removed → caught (T1 fails). Both `turnFrom` mutations → survive (finding 2).
+
+**Attacks tried**
+- Commit → barrier: there is no `await` between `messages.length = 0` and the `context_reset` yield. Holds.
+- Sub-agent: `autoCompact` is passed only to the MAIN agent (`cli/src/wiring.ts`, the `buildAgent` options). Holds.
+- Protocol: `cause` is an optional strip field, so no bump is needed (§7 forward-compat). Holds.
+- Privacy scan of the diff (IPs, home paths, names, key files): nothing found.
+- Off-by-one with the re-ask: found (finding 1).
+
+**Executor:** the plan was followed closely and the earlier findings were fixed with tests. The T6 test was written but never checked by mutation, which is the §9 gap behind both findings.
