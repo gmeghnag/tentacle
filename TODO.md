@@ -474,6 +474,7 @@ trusted"). Do them in order. `docs/fix/steering-over-rpc.md` goes right after 1.
       consent), other capabilities (audio, long context), config shape (a
       `fallbacks` map per capability). Type: eval · Size: — · Blast: load-bearing
       (agent loop, model routing) · Suited: Opus.
+- [ ] **Interactive 3D in the chat** (owner 2026-12-08): a `scene3d` tool (declarative scene JSON, metres, named variants) drawn by our bundled three.js page — inline on the phone, braille wireframe + browser open on the Mac; physics evaluated (later slice, Rapier). **Eval:** `docs/eval/scene3d.md`. Type: eval · Size: L (to split) · Blast: cross-module · Suited: opus.
 - [ ] **Web client — chat from any browser, phone-approved** (owner 2026-12-08): path B (the paired phone scans the browser's QR, the daemon issues a scoped, short-lived grant). **Eval:** `docs/eval/web-client.md`. Type: eval · Size: L (to split) · Blast: load-bearing · Suited: opus.
 
 - [ ] **Tentacle is not usable from ACP editors (Zed)**: our wire is
