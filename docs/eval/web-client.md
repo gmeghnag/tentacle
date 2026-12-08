@@ -420,3 +420,15 @@ it moot in v1); no browser approvals; no file/artifact access.
 - **Q3** QRLjacking: accept the mitigations, or require a proximity check later (e.g. the phone and the browser on the same network)?
 - **Q4** May the browser ever approve tool calls (S7), or are approvals phone-only forever?
 - **Q5** Hosting: `app.tentacle.so` on which provider, and is publishing a reproducible-build hash per release enough?
+
+### Owner decisions (2026-12-08)
+
+- **Q1 — browsers:** v1 is **Chrome/Edge only**, native WebCrypto ML-KEM/ML-DSA (W1). Safari/Firefox later (S8): WASM aws-lc preferred over noble, or native when shipped. Re-check Chrome stable default-on before S1.
+- **Q2 — default grant:** **Chat** (Read-only selectable on the phone), **8 h** absolute (phone choice 1 / 8 / 24 h, daemon cap 24 h) **+ 30 min** idle; grants in daemon memory.
+- **Q3 — QRLjacking:** the v1 mitigations are enough (in-app scanner, origin shown and warned, 60 s rotation, least privilege, SAS); a proximity check stays a later idea.
+- **Q4 — approvals:** **phone only** in v1; S7 (browser approvals, opt-in) is decided after real use.
+- **Q5 — hosting:** **H1 on our own server** (the same host as tentacle.so and the relay, Caddy), strict CSP + SRI + a reproducible-build hash published per release.
+
+Next: S0 — the HTML mockup of D7.
+
+*— claude-opus-5-5, 2026-12-08 (orchestrator, recording the owner's answers)*
