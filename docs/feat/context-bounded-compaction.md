@@ -1,0 +1,363 @@
+# feat/context-bounded-compaction — compaction that always fits (chunked, rolling, keep recent)
+
+> **Status:** implementation (APPROVED — orchestrator, owner-delegated 2026-12-08)
+> **Branch:** `feat/context-bounded-compaction`
+> **Size:** M · **Blast:** cross-module · **Suited:** strong model executes (agent package, feeds the load-bearing slice 4); fresh-context Review recommended
+> **Changelog:** `changelog.d/context-bounded-compaction.fixed.md` — one bullet: `/compact` now works on a conversation as large as (or larger than) the model's window — it summarises in pieces that each fit — and keeps the most recent exchanges verbatim.
+
+Slice 3 of `docs/eval/context-exhaustion.md` («Bounded compaction (chunked,
+rolling, keep recent)»). Slices 1 (`495ca26c`, planner/classifier) and 2
+(`030ad98d`, clamp, `context_full`, effective window) are on `main`. Slice 4
+(`feat/context-recovery-ladder`) will CALL what this task exposes.
+
+## Context
+
+*— claude-opus-5-5, 2026-12-08*
+
+**Trigger (owner, 08/12, TUI on Qwen4 NVFP4, 262,144-token window):**
+`TurnFailedError: the context window is full: the next request needs ~255.2k of
+262.1k tokens — it was not sent`. Slice 2 now refuses the round honestly; the
+only way out is `/compact`, and `/compact` cannot work at that size: it renders
+the WHOLE conversation into ONE summariser request
+(`packages/agent/src/compact.ts:108-129`) with no `maxTokens`, so the provider
+sends the configured output cap (`packages/core/src/model.ts:388-392`) on top of
+a prompt that already fills the window.
+
+**Binding owner decisions** (eval «Owner decisions», 2026-11-28): Q1
+auto-compaction is the safety net, on by default, run by the ladder (slice 4) —
+this slice only makes compaction itself fit; Q2 `contextPrune` stays OFF
+(this slice does not touch pruning); Q3/Q6 effective window and soft default
+(below, D2); Q4 margin 2 %, floor 4 096 (`context-budget.ts:21-24`, reused);
+Q5 a compaction stays a persisted epoch — superseded history per
+`sessions.keepSuperseded`, unchanged; summary shown on tap — unchanged
+(`compaction-view.ts`, `turn-feed.ts:105`).
+
+**Repro** (2026-12-08, current `main` = `a472a2d9`; `.tentacle/tmp/context-bounded-compaction/repro.ts`):
+
+```ts
+// A fake server with a 262,144-token window (4 chars/token): `length` when
+// prompt + max_tokens overflow it, a llama.cpp-worded 400 when the prompt alone does.
+import type { ChatMessage, ChatRequest, ModelProvider, StreamEvent } from "@tentacle/core";
+import { summarizeConversation } from "../../../packages/agent/src/compact.ts";
+
+const WINDOW = 262_144;
+const tokens = (r: ChatRequest) =>
+  Math.ceil(r.messages.reduce((n, m) => n + m.content.length, 0) / 4);
+const sizes: number[] = [];
+const fake: ModelProvider = {
+  id: "fake-262k",
+  maxOutputTokens: 32_768,
+  async *stream(r: ChatRequest): AsyncIterable<StreamEvent> {
+    const p = tokens(r);
+    sizes.push(p);
+    if (p > WINDOW) {
+      throw Object.assign(new Error("400"), {
+        name: "ModelRequestError",
+        status: 400,
+        body: '{"error":{"message":"the request exceeds the available context size"}}',
+      });
+    }
+    yield { type: "text", delta: "partial brief" };
+    const out = r.maxTokens ?? 32_768;
+    yield p + out > WINDOW
+      ? { type: "done", stopReason: "length", usage: { promptTokens: p, completionTokens: WINDOW - p } }
+      : { type: "done", stopReason: "stop", usage: { promptTokens: p, completionTokens: 10 } };
+  },
+};
+
+for (const target of [255_200, 300_000]) {
+  sizes.length = 0;
+  const history: ChatMessage[] = [{ role: "system", content: "sys" }];
+  for (let i = 0; history.length < 10_000 && tokens({ messages: history }) < target; i++) {
+    history.push({ role: "user", content: `q${i} ${"u".repeat(4000)}` });
+    history.push({ role: "assistant", content: `a${i} ${"a".repeat(16_000)}` });
+  }
+  try {
+    await summarizeConversation(fake, history);
+    console.log(`history ~${tokens({ messages: history })} tok: OK`);
+  } catch (e) {
+    console.log(`history ~${tokens({ messages: history })} tok: requests=${sizes.length} sizes=${sizes} -> ${(e as Error).name}: ${(e as Error).message}`);
+  }
+}
+```
+
+Output:
+
+```
+history ~260100 tok: requests=1 sizes=260488 -> CompactError: model's summary was cut off (the output limit) — conversation left intact — retry /compact, or raise the model's output limit
+history ~300116 tok: requests=1 sizes=300546 -> ModelRequestError: 400
+```
+
+One request carrying everything; near the window the cut is misreported as the
+OUTPUT limit (the advice «raise the output limit» makes it worse); past the
+window, a raw 400. The executor re-runs this on `main` before any edit; after
+the change the same script (pointed at the new API with a window) must show
+several requests, each ≤ the window, and a summary.
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-08*
+
+### Load-bearing assumption
+
+**Every summariser request can be sized before it is sent, and a request that
+still does not fit is detectable afterwards — so a bounded split-and-retry
+always converges or fails cleanly.** Proof:
+
+- The window is known to the agent: `budgetWindow(contextBudget, serverWindow())`
+  (`packages/agent/src/agent.ts:2574-2583`, `:2456-2469`); `contextBudget` is
+  always wired by the CLI (`packages/cli/src/wiring.ts:1180-1185`) and for
+  sub-agents (`packages/agent/src/subagent.ts:614-618`).
+- A request can be estimated locally (`HeuristicTokenCounter`,
+  `packages/core/src/token-counter.ts:23-60`, rounds up at 4 chars/token) and
+  counted exactly where the provider can, bounded and never throwing
+  (`countTokensBounded`, used at `agent.ts:2504-2513`; `ModelProvider.countTokens`,
+  `model.ts:386`).
+- The output can be capped per request (`ChatRequest.maxTokens`, `model.ts:326`)
+  — the knob slice 2 already uses for rounds (`agent.ts:1886-1888`).
+- A request that did not fit is classified, not guessed: `classifyStop` maps a
+  `length` stop with `prompt + completion ≥ window − margin` to `context_full`
+  (`context-budget.ts:165-186`) and a server refusal to `server_refused_context`
+  (`:151-154`, `isContextRefusal` `:217-258`); `isContextFull` (`:285-287`).
+  The summariser's reader already sees the `done` event's `usage` and
+  `stopReason` (`model.ts:289-291`, read at `compact.ts:65-79` — it keeps only
+  `stopReason` today; it will keep `usage` and catch the stream's error).
+
+### Preconditions
+
+- **The summary message's shape and position do not change.** It stays the
+  FIRST user message of the compacted history: the daemon finds it that way
+  (`packages/daemon/src/hosted-session.ts:6020`, «their first user message is the
+  head this session installed»), `awaitsAnswer` compares identity (`:4232-4235`),
+  the TUI finds it (`packages/tui/src/turn-feed.ts:105`), and every view keys on
+  `COMPACTION_SUMMARY_HEAD` / the `compacted` stamp (`packages/core/src/compaction-view.ts:10-34`).
+  ⇒ `hosted-session.ts` needs no change (only its comment at `:6017-6019`
+  describes the old shape; the executor may update the comment, nothing else).
+- **`Session.compact` stamps `compacted` on every user message of the built
+  history** (`packages/agent/src/session.ts:484`, «the only user message
+  `compactedHistory` writes»). With a verbatim tail that is FALSE: tail user
+  messages would each read as a compaction (`compactionOf`, `compaction-view.ts:25-34`)
+  → spurious separators and the user's text shown as a brief on resume. ⇒ the
+  stamp must go on the summary only (this is why `session.ts` changes).
+- **Context-awareness stamps live on messages**: `lastEmitted` returns the LAST
+  `contextUsage` in the history (`packages/agent/src/context-awareness.ts:120-128`)
+  and `shouldEmit` only emits on a HIGHER step (`:131-140`). A tail message
+  carrying a stale «97 %» would suppress every awareness line until the context
+  is back above 97 %, and show the model a false fill. ⇒ tail copies drop
+  `contextUsage`.
+- **A compaction is already an epoch**: the history is replaced, the baseline and
+  prune state are forgotten, then persisted (`session.ts:485-490`); the daemon's
+  barrier runs in `onReplaced` (`:440-442`). Unchanged — the persisted format,
+  the `session/log` entries, and `sessions.keepSuperseded` (wired at
+  `packages/cli/src/main.ts:2145`) are untouched. No protocol change.
+- **Consecutive user messages are already a normal shape**: today's
+  `[system, summary]` is followed by the next turn's user prompt
+  (`compact.ts:327-348`), so `summary → user` (a tail opening on a user message)
+  adds no new shape.
+- **Skills**: carried skills are found by `resultIndex` into the history
+  (`compact.ts:206-214`), their bodies left out of the transcript (`:114-116`).
+- **Pods**: the summariser uses `this.config.model` (`agent.ts:1450`), which in a
+  pod is the laptop's model through the reverse tunnel — no new capability, no
+  key moves (AGENTS §7 «model stays on the laptop»: unchanged).
+
+### Design
+
+Everything decision-shaped is pure in `compact.ts` and table-tested; the agent
+only supplies the window, the counter and the provider.
+
+1. **Tail (keep recent, pure): `recentTailStart(messages, { window, counter })` → index.**
+   The tail is the longest suffix of the history such that:
+   (a) its estimated size ≤ `floor(window / 8)` (`KEEP_RECENT_DIVISOR = 8`);
+   (b) it starts on a `user` or `assistant` message, and every `tool` message
+   in it has its call (`toolCallId` ↔ an assistant `toolCalls[].id`) inside the
+   tail — pairs are never split;
+   (c) it contains no compaction summary (`compactionOf(m) !== null`) — it
+   starts after the last one;
+   (d) the head (`[first non-system, tailStart)`) is non-empty — there is always
+   something to summarise.
+   No valid start → `messages.length` (empty tail, today's shape).
+
+2. **Chunk plan (pure): `planSummaryChunks(lines, budgetTokens, counter)` → `string[][]`.**
+   The head is rendered line by line exactly as today (`renderMessage`,
+   `compact.ts:32-45`, skills kept out). Lines are packed in order into chunks
+   whose estimate ≤ the chunk budget. A single line larger than the budget is
+   cut into character pieces, each prefixed `[part i of n]`, packed like lines.
+   Planning uses a CONSERVATIVE counter: `HeuristicTokenCounter({ charsPerToken: 3 })`
+   (code-heavy text runs nearer 3 than 4 chars/token; slice 2's 4 is right for a
+   meter, not for a request that must not overflow).
+
+3. **Budget per call.**
+   `margin = ceil(window / 50)` (Q4, `context-budget.ts:21,76`);
+   `reserve = min(maxOutputTokens ?? ∞, max(CONTEXT_FLOOR_TOKENS, floor(window / 8)))`
+   — sent as the request's `maxTokens`, so the server can never generate past
+   the window. Chunk budget = `window − margin − reserve (the reply) − reserve
+   (the previous brief, itself a reply capped at `reserve`) − overhead` (overhead
+   = system + instruction, counted). Worked: 262,144 window, 32,768 configured →
+   margin 5,243, reserve 32,768, chunk ≈ 191k tokens (≈ 2 calls for the trigger's
+   255k); 32,768 window → reserve 4,096, chunk ≈ 23.7k. Budget `< CONTEXT_FLOOR_TOKENS` →
+   `CompactError("the model's context window (Nk) is too small to compact this
+   conversation — conversation left intact")` before any call.
+
+4. **Rolling summary (`summarizeConversation`, extended).** New optional last
+   argument `bounds?: { window: number; maxOutputTokens?: number; counter?: TokenCounter }`.
+   - No `bounds`, or the whole head fits ONE chunk → ONE call with today's
+     exact system + instruction text (`compact.ts:17-24,118-128`); with `bounds`
+     it also carries `maxTokens: reserve`.
+   - Several chunks → call 1: `COMPACT_SYSTEM` + «Summarise the following
+     conversation (the first part; more follows) as a briefing to continue
+     from:»; call k > 1: «Here is the briefing so far: <briefing>…</briefing>
+     Update it with the next part of the conversation. Keep everything in the
+     briefing that still matters; the result replaces it:» + `<transcript>`.
+     The last call's text is the summary.
+   - **Every call** passes today's guards (cut → `CompactError`, empty →
+     `CompactError`, `compact.ts:130-145`): an empty intermediate brief would
+     silently drop the earlier parts.
+   - **Fit check before sending**: when the provider can count
+     (`countTokensBounded`, bounded by `CONTEXT_COUNT_TIMEOUT_MS`), a request over
+     `window − margin − reserve` is not sent: its chunk is halved and re-planned.
+   - **After sending**: `classifyStop({ stopReason, usage, budget, error, produced })`
+     with the call's own `planContextBudget` plan → `isContextFull` → halve that
+     chunk and retry; any other error propagates as today; `output_limit` →
+     today's cut `CompactError`.
+   - **Bounded**: at most `MAX_CHUNK_SPLITS = 3` halvings per chunk; a 4th, or a
+     piece that cannot be halved below the budget → `CompactError("a part of the
+     conversation does not fit the model's context window even when split —
+     conversation left intact")`. Chunk count is finite by construction, so the
+     number of calls is bounded.
+   - `signal` is passed to every call and checked between calls.
+
+5. **History (`compactedHistory`, extended).** New optional last argument
+   `tailStart = messages.length`. Output: `[system?, summary, (skill call,
+   result)*, ...tail]`, where tail = `messages.slice(tailStart)` copied with
+   `contextUsage` removed. The summary stays the first user message. Returns the
+   array as today; the summary is `next.findIndex(role === "user")`.
+
+6. **Skills.** Only skills whose `resultIndex < tailStart` are carried and kept
+   out of the transcript; a skill activated inside the tail is already there
+   verbatim (not carried twice).
+
+7. **The seam slice 4 calls: `Agent.prepareCompaction(sessionId, messages, signal)`.**
+   Moves `session.ts:450-466` into the agent and adds the window: computes
+   `window` (`budgetWindow(contextBudget, serverWindow())`, `undefined` with no
+   `contextBudget`), the tail, the carried skills (head only), the rolling
+   summary, the running note, and returns
+   `{ summary, history: ChatMessage[], summaryIndex: number, tailStart: number, calls: number }`
+   WITHOUT mutating anything. `Session.compact` = `prepareCompaction` → count
+   sizes → stamp `compacted` on `history[summaryIndex]` ONLY → replace → as today.
+   Slice 4 runs the same `prepareCompaction` from inside the loop and installs
+   it with its own barrier. `Agent.summarize` stays (a thin wrapper, no tail)
+   for any other caller.
+
+#### Orchestrator decisions
+
+(owner-delegated, 08/12; none weakens an AGENTS §7 trust rule)
+
+- **D1 — manual `/compact` keeps the tail too** (one behaviour, not two).
+  Recommended: the last exchanges verbatim are what the user and model need to
+  carry on, and slice 4 needs the current turn's rounds intact. Alternative
+  (tail only for the ladder) rejected: two compaction shapes to test and explain.
+- **D2 — chunk against the budget window even when it is the soft default
+  (Q6).** Q6 forbids *refusing or clamping a request that fits*; chunking at a
+  too-small soft window only costs extra summary calls, never a refusal. The
+  `maxTokens: reserve` cap is the summariser's own, not the round's clamp.
+- **D3 — no `contextBudget` (no window at all) → today's single call, no tail.**
+- **D4 — fit = conservative estimate (3 chars/token) + exact count when the
+  provider can + reactive halving (≤ 3)**, not the estimate alone: the trigger
+  is a local model where an estimate error is a failed compaction.
+- **D5 — the summariser's reasoning is NOT switched off** (`reasoningEffort`
+  untouched): turning it off is a behaviour change for every model and some
+  servers reject it; the reserve (`window/8`, 32k on 262k) covers a reasoning
+  pass. A cut stays today's honest `CompactError`.
+- **D6 — no progress updates**: a multi-call compaction shows today's
+  «compacting» state until done; a per-chunk progress notice is slice 5's typed
+  `turn_notice` (display class), not a protocol change here.
+
+### Files
+
+Dependency order; no protocol, daemon, client, cli or tui change.
+
+1. `packages/agent/src/compact.ts` — `recentTailStart`, `planSummaryChunks`,
+   the rolling path of `summarizeConversation` (+ `bounds`), `collectSummary`
+   keeping `usage` and the stream error, `compactedHistory(…, tailStart)`,
+   constants `KEEP_RECENT_DIVISOR`, `MAX_CHUNK_SPLITS`.
+2. `packages/agent/src/agent.ts` — `prepareCompaction` (+ a private
+   `compactionWindow()` reusing `budgetWindow`/`serverWindow`); `summarize`
+   unchanged in signature.
+3. `packages/agent/src/session.ts` — `compact` uses `prepareCompaction`;
+   stamp only `history[summaryIndex]` (`:484`).
+4. `packages/agent/test/compact.test.ts` (+ a new
+   `packages/agent/test/compact-bounded.test.ts` if it reads better).
+5. `changelog.d/context-bounded-compaction.fixed.md`.
+6. Optional: the comment at `packages/daemon/src/hosted-session.ts:6017-6019`
+   (shape now `[system?, summary, skills*, tail*]`) — comment only.
+
+### Failure modes
+
+| Case | Convergence |
+|---|---|
+| A call is cut at the output limit (`output_limit`) | `CompactError` (today's text), history untouched |
+| A call does not fit (estimate wrong; `context_full` / `server_refused_context`) | halve that chunk, retry; ≤ 3 halvings, then `CompactError`; history untouched |
+| An intermediate or final summary is empty | `CompactError` (today's empty text), history untouched — never a partial brief |
+| Abort between/during calls | `signal` rejects; history untouched (`session.ts:457-459` order kept) |
+| Window too small for even one chunk | `CompactError` before any call |
+| One message larger than the window (a 300k tool output) | cut into `[part i of n]` pieces; summarised across calls |
+| History smaller than the tail budget | head kept non-empty (rule d): at least the first exchange is summarised |
+| Tail would split a tool call from its result | start moved earlier/later to a valid boundary; none valid → empty tail |
+| Previous compaction summary near the end | tail starts after it; the old summary is rolled into the new one |
+| Stale awareness stamp in the tail | stripped (`contextUsage` removed on tail copies) |
+| Provider cannot count | estimate (3 chars/token) + reactive halving |
+| No window (`contextBudget` absent) | today's single call, no tail (D3) |
+| Pod session | same provider path through the tunnel; no new pod→laptop capability |
+| Version skew | none: no wire or on-disk change (the summary is the same message kind) |
+
+### Tests
+
+Red first on current code (the property's assertion, not an import error —
+add the new exports as stubs first if needed), then green; confirm
+non-vacuity by mutation for the two marked ★.
+
+- ★ **No request overflows** — a windowed fake provider (the Repro's: `length`
+  on `prompt + maxTokens > W`, llama.cpp-worded 400 on `prompt > W`; prompt
+  measured by the same 4 chars/token so the test is exact) and a history of
+  ~1.0 × W and ~1.15 × W: every recorded request's `prompt + maxTokens ≤ W`, ≥ 2
+  calls, the final text returned. RED today (repro output). Mutation: drop
+  `maxTokens` or the reserve term → fails.
+- **Rolling**: call k > 1 carries call k − 1's text inside `<briefing>`; the
+  final summary is the last call's text.
+- **Single-chunk path is today's request** byte-for-byte (system + user text),
+  plus `maxTokens` when bounded; with no `bounds` identical to today.
+- **Oversized message** split into `[part i of n]` pieces, each request fits.
+- **Reactive halving**: a fake that refuses the first attempt
+  (`isContextRefusal` shape) → the chunk is halved and succeeds; a fake that
+  always refuses → `CompactError` after 3 halvings (call count asserted).
+- **`length` with usage under the window** → today's cut `CompactError`, no retry.
+- **Empty intermediate summary** → `CompactError`, no later call.
+- **Window too small** → `CompactError`, zero calls.
+- ★ **Tail table** (`recentTailStart`): token budget respected; never starts on a
+  `tool`; a call/result pair never split (incl. a pair interleaved with a user
+  steer); stops after the last compaction summary; head never empty; empty tail
+  when nothing valid. Mutation: allow a `tool` start → a pairing test fails.
+- **`Session.compact` with a tail**: history = `[system, summary, skills…, tail…]`;
+  `compactionOf` is non-null for the summary ONLY (RED today via `session.ts:484`
+  stamping tail users); tail messages carry no `contextUsage`; a skill
+  activated inside the tail is not duplicated; abort leaves history untouched.
+- **`prepareCompaction` does not mutate** the passed array.
+- Existing `compact.test.ts` suites stay green unchanged (single-call path).
+
+Gate: `bun test packages/agent/test/compact*.test.ts` while iterating; before
+done `bun run check` (typecheck → lint → test), lint baseline clean.
+
+## Execution
+
+*(empty — filled by the executor)*
+
+## Review
+
+*(empty — filled by the reviewer)*
+
+#### Notes / debt (for Review)
+
+- Carried skills are capped by characters (`MAX_KEPT_SKILL_CHARS`, `compact.ts:195`),
+  not by the window: on a small window they can dominate the compacted history.
+  Pre-existing; out of scope.
+- Per-chunk progress is slice 5 (`turn_notice`); auto-triggering is slice 4.
