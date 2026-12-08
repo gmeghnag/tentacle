@@ -172,9 +172,11 @@ export const ContextNoteSchema = z.object({
 });
 
 /**
- * The model wrote a tool call as DSML text and the reply was refused, so it is
- * being asked once more (docs/fix/deepseek-dsml-leak.md). Its own kind, not a
- * `context_note` reason: an OLDER client does not know this tag, so it skips it
+ * The model wrote a tool call as text — DeepSeek DSML or Qwen/Hermes
+ * `<tool_call>` — and the reply was refused, so it is being asked once more
+ * (docs/fix/deepseek-dsml-leak.md, docs/fix/qwen-xml-toolcall-leak.md). Its own
+ * kind, not a `context_note` reason: an OLDER client does not know this tag, so
+ * it skips it
  * and says `unsupported` once — where a new enum value on the known
  * `context_note` would have failed its schema and surfaced as `malformed`
  * (Review MEDIUM-1). Display only: nothing waits on it, and the re-ask note

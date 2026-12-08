@@ -8,7 +8,7 @@
  * and no opening invoke tag (Review HIGH-1).
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { DsmlToolCallLeakError } from "@tentacle/core";
+import { ToolCallLeakError } from "@tentacle/core";
 import type { StreamEvent } from "@tentacle/core";
 import { OpenAIProvider } from "../src/index.ts";
 
@@ -70,7 +70,8 @@ async function attempt(model: string): Promise<unknown> {
 describe("a DSML tool call leaked as text", () => {
   test("is refused, not accepted as the answer", async () => {
     const error = await attempt("leak");
-    expect(error).toBeInstanceOf(DsmlToolCallLeakError);
+    expect(error).toBeInstanceOf(ToolCallLeakError);
+    expect((error as ToolCallLeakError).format).toBe("dsml");
   });
 
   test("ordinary prose — even one mentioning DSML — is still accepted", async () => {

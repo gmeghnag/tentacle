@@ -8,9 +8,9 @@
  * that is really an unexecuted tool call: the model is refused and asked once
  * more, never accepted and never retried without bound.
  *
- * Deliberately narrow: ONLY the DSML tool-call block is recognised. Other
- * markup families (Hermes `<tool_call>`, Anthropic XML, …) are not guessed at;
- * adding one is a separate decision with its own evidence.
+ * Deliberately narrow: ONLY the DSML tool-call block is recognised here. The
+ * other family with evidence behind it — Hermes `<tool_call>` — has its own
+ * detector in `tool-call-leak.ts` (docs/fix/qwen-xml-toolcall-leak.md).
  */
 const BAR = "\uFF5C";
 
@@ -50,21 +50,3 @@ export function hasDsmlToolCallMarkup(text: string): boolean {
  */
 export const DSML_REASK_NOTE =
   "Your reply was not an answer: it contained a tool call written as DSML text, which cannot be executed. Use the tool-calling mechanism, or answer in prose.";
-
-/**
- * Thrown by a provider when a completed reply is a DSML tool call in text form
- * and no real tool call was streamed (`openai-provider.ts`). The agent loop
- * catches it, re-asks ONCE, and fails the turn if it happens again — the text
- * is never stored as the assistant's answer.
- */
-export class DsmlToolCallLeakError extends Error {
-  constructor(
-    /** Bytes of the leaked text, for the log; the text itself is not carried. */
-    readonly bytes: number,
-  ) {
-    super(
-      `the model emitted a tool call as DSML text instead of calling the tool (${bytes} bytes) — not accepted as an answer`,
-    );
-    this.name = "DsmlToolCallLeakError";
-  }
-}
