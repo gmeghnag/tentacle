@@ -438,6 +438,19 @@ trusted"). Do them in order. `docs/fix/steering-over-rpc.md` goes right after 1.
 
 ### Block 11 — new capabilities under evaluation (2026-10-19)
 
+- [ ] **Capability-based model switch** (owner 2026-12-08): when the session's model
+      lacks a capability the turn needs, a model that has it answers instead —
+      e.g. on Qwen4 NVFP4 (wez-engine, text-only) an attached image goes to Haiku
+      (or a local vision model) instead of being refused. Today a model with
+      `images: false` advertises no image input and the client refuses the attach
+      (`packages/config/src/key-docs.ts:370`, `packages/cli/src/image-policy.ts`).
+      To decide: per-turn hop vs caption-then-continue (a vision model describes
+      the image, the main model answers), what the user sees (which model answered,
+      in words), privacy (a local session's image leaving the house only with
+      consent), other capabilities (audio, long context), config shape (a
+      `fallbacks` map per capability). Type: eval · Size: — · Blast: load-bearing
+      (agent loop, model routing) · Suited: Opus.
+
 - [ ] **Tentacle is not usable from ACP editors (Zed)**: our wire is
       ACP-shaped but not ACP-compatible, and there is no `tentacle acp`. Proposal:
       an adapter frontend over `createLocalRuntime` (no wire change).
