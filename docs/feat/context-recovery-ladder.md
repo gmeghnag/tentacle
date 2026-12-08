@@ -292,4 +292,21 @@ Fakes: the scripted model and `contextBudget` of
 
 ## Review
 
-*(empty — mandatory fresh-context review, load-bearing)*
+### Round 1 — REQUEST-CHANGES
+
+*— claude-opus-5-5, 2026-12-08* (fresh context; a different model family from the executor, deepseek)
+
+**Gate:** touched files 205 pass / 0 fail (7 files); `bun run typecheck` clean; `bun run lint` clean. Full `bun run test` not run.
+**Mutation:** dropping the nudge append fails T1 (7 pass / 1 fail); reverted, and `git status` is clean afterwards.
+
+**Findings**
+1. **HIGH: clients show the compaction's verbatim tail twice.** D1 premise: "clients append the new history". That holds for a model reset, whose new history has no tail. It is false for a compaction, which keeps `[summary, ...tail]`, the tail copied from `recentTailStart` (`compact.ts:607`). The TUI (`tui/src/state.ts:870`, then `appendHistory` at `:953`) and mobile (`apps/mobile/src/transcript.ts:647`) append everything. Repro (`.tentacle/tmp/context-recovery-ladder/dup.ts`):
+   `user:"CURRENT TURN PROMPT" / assistant:"recent work" / notice:"compacted · ctx 255k → ~9k" / user:"CURRENT TURN PROMPT" / assistant:"recent work"`. So D1 does not hold for this cause, and the plan's step-6 STOP condition applies: a wire or client change is needed. Ideas: append only the summary, or send a reason the clients handle.
+2. **MEDIUM: planned tests T6, T8 and T9 are missing**, and so is T3 for the `length` and `refused` exits and for the "retry still full" case. T8 and T9 would have caught #1. The `length` retry is never run: its history ends with the partial assistant text (`agent.ts:2365-2366`), so the retry request ends on an assistant turn. Some providers treat that as a prefill, or reject it.
+3. **MEDIUM: `changelog.d/context-recovery-ladder.added.md` is missing** (Files step 7), even though the feature is user-visible. The Execution section is also empty.
+
+**Attacks tried**
+- Sub-agent gets no ladder: holds (`subagent.ts:619` does not pass `autoCompact`).
+- Commit is one synchronous stretch, and the daemon barrier and persist are unchanged: holds (`hosted-session.ts:4713`).
+- No lock added to the peer: holds.
+- Privacy scan of the diff: clean.
