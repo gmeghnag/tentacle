@@ -24,12 +24,7 @@ import {
   UnknownSkillError,
   type VoiceMark,
 } from "./agent.ts";
-import {
-  type CompactResult,
-  carryOverSkills,
-  compactedHistory,
-  stillRunningNote,
-} from "./compact.ts";
+import { type CompactResult, stillRunningNote } from "./compact.ts";
 import type { AskHooksTrust } from "./hooks.ts";
 import type { SkillListing } from "./session-skills.ts";
 
@@ -430,12 +425,15 @@ export class Session {
   }
 
   /**
-   * Compact the conversation: summarise it, then replace the history with the
-   * system prompt + that summary + the skills that were active, read again
-   * (docs/feat/skills-compaction.md). Returns the summary and the message
-   * counts. Everything is read before the history is replaced; an abort wins
-   * over a read or a summary that lands after it (a provider may ignore the
-   * signal): the history is then left untouched and the call rejects.
+   * Compact the conversation: summarise it (bounded by the window, keeping the
+   * most recent exchanges verbatim — docs/feat/context-bounded-compaction.md),
+   * then replace the history with the system prompt + that summary + the skills
+   * that were active in the summarised head, read again (docs/feat/skills-compaction.md)
+   * + the verbatim tail. Returns the summary and the message counts.
+   *
+   * Everything is read before the history is replaced; an abort wins over a
+   * read or a summary that lands after it (a provider may ignore the signal):
+   * the history is then left untouched and the call rejects.
    *
    * `onReplaced` runs synchronously right after the replacement — no microtask
    * where the history is new and an observer's view of it still old (the
@@ -448,32 +446,19 @@ export class Session {
     opts: { readonly fromTokens?: number } = {},
   ): Promise<CompactResult> {
     const before = this.messages.length;
-    // A skill hidden for this session is not carried into the compacted history (F12).
-    const skills = carryOverSkills(
-      await this.agent.reloadSkills(this.id, this.messages, signal),
-      undefined,
-      this.agent.capabilities().disabledSkills,
-    );
+    const prepared = await this.agent.prepareCompaction(this.id, this.messages, signal);
     signal?.throwIfAborted();
-    const summary = await this.agent.summarize(this.messages, signal, skills.kept);
-    signal?.throwIfAborted();
-    const running = this.agent.runningBackground();
-    const built = compactedHistory(
-      this.messages,
-      summary,
-      skills,
-      stillRunningNote(running.jobs, running.agents),
-    );
     // The sizes (docs/feat/harness-notices.md S1), counted together AFTER the
-    // summary call so a compaction's first model call is not delayed: BEFORE on
+    // summary calls so a compaction's first model call is not delayed: BEFORE on
     // the old history (still untouched here) unless the caller knows it, AFTER
     // on the new one. Bounded, never throw (an estimate when the provider
-    // cannot count). Stamped on the summary (the only user message
+    // cannot count). Stamped on the summary ONLY (the one user message
     // `compactedHistory` writes): display only, persisted with it so every
-    // replay draws the separator with figures.
+    // replay draws the separator with figures. A tail user message must NOT
+    // carry the stamp, or it would read as a compaction of its own.
     const [fromTokens, to] = await Promise.all([
       opts.fromTokens ?? this.contextUsage(signal).then((u) => u.used),
-      this.agent.contextUsage(built, signal),
+      this.agent.contextUsage(prepared.history, signal),
     ]);
     signal?.throwIfAborted();
     const compacted = {
@@ -481,7 +466,9 @@ export class Session {
       toTokens: to.used,
       ...(to.exact ? { toExact: true as const } : {}),
     };
-    const next = built.map((m) => (m.role === "user" ? { ...m, compacted } : m));
+    const next = prepared.history.map((m, i) =>
+      i === prepared.summaryIndex ? { ...m, compacted } : m,
+    );
     this.messages.length = 0;
     this.messages.push(...next);
     this.agent.forgetModelRequestBaseline(this.id);
@@ -489,7 +476,7 @@ export class Session {
     onReplaced?.();
     this.persist();
     return {
-      summary,
+      summary: prepared.summary,
       before,
       after: this.messages.length,
       fromTokens,

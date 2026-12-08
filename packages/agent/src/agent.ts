@@ -90,7 +90,16 @@ import {
   projectSystem,
   projectTools,
 } from "./capabilities.ts";
-import { type CarriedSkill, carryOverSkills, summarizeConversation } from "./compact.ts";
+import {
+  type CarriedSkill,
+  type CompactionPlan,
+  carryOverSkills,
+  compactedHistory,
+  recentTailStart,
+  stillRunningNote,
+  summarizeConversation,
+  summarizeRolling,
+} from "./compact.ts";
 import {
   type ContextAnchor,
   estimateUsed,
@@ -1448,6 +1457,83 @@ export class Agent {
     keep: readonly CarriedSkill[] = [],
   ): Promise<string> {
     return summarizeConversation(this.config.model, messages, signal, keep);
+  }
+
+  /**
+   * Prepare a compaction without mutating anything (docs/feat/context-bounded-compaction.md
+   * D1/D2): the verbatim tail (when a window is known), the carried skills of
+   * the head, the rolling bounded summary and the rebuilt history. `Session.compact`
+   * installs it; slice 4 (the recovery ladder) runs the same call inside the loop.
+   */
+  async prepareCompaction(
+    sessionId: string,
+    messages: readonly ChatMessage[],
+    signal?: AbortSignal,
+  ): Promise<CompactionPlan> {
+    const window = await this.compactionWindow();
+    const tailStart =
+      window === undefined
+        ? messages.length
+        : recentTailStart(messages, { window, counter: this.counter });
+    // Only a skill activated in the HEAD is carried: one activated inside the
+    // tail is already there verbatim, so it is re-read IN PLACE instead
+    // (carrying it again would duplicate it) — an edited SKILL.md is picked up
+    // wherever the activation sits (docs/feat/skills-compaction.md).
+    const active = await this.reloadSkills(sessionId, messages, signal);
+    const skills = carryOverSkills(
+      active.filter((skill) => skill.resultIndex < tailStart),
+      undefined,
+      this.capabilities().disabledSkills,
+    );
+    const refreshed = new Map(
+      active
+        .filter((skill) => skill.resultIndex >= tailStart && skill.source === "fresh")
+        .map((skill) => [skill.resultIndex, skill.content] as const),
+    );
+    signal?.throwIfAborted();
+    const run = await summarizeRolling(
+      this.config.model,
+      messages.slice(0, tailStart),
+      signal,
+      skills.kept,
+      window === undefined
+        ? undefined
+        : {
+            window,
+            ...(this.config.model.maxOutputTokens !== undefined
+              ? { maxOutputTokens: this.config.model.maxOutputTokens }
+              : {}),
+          },
+    );
+    signal?.throwIfAborted();
+    const running = this.runningBackground();
+    const history = compactedHistory(
+      messages,
+      run.summary,
+      skills,
+      stillRunningNote(running.jobs, running.agents),
+      tailStart,
+      refreshed,
+    );
+    const summaryIndex = history.findIndex((m) => m.role === "user");
+    return { summary: run.summary, history, summaryIndex, tailStart, calls: run.calls };
+  }
+
+  /**
+   * The window compaction chunks against: the same one rounds budget on
+   * (`budgetWindow`), so chunking and the round agree. `undefined` with no
+   * usable `contextBudget` → today's single call and no tail (D3).
+   */
+  private async compactionWindow(): Promise<number | undefined> {
+    const configured = this.config.contextBudget;
+    if (
+      configured === undefined ||
+      !Number.isInteger(configured.window) ||
+      configured.window <= 0
+    ) {
+      return undefined;
+    }
+    return this.budgetWindow(configured, await this.serverWindow());
   }
 
   /**

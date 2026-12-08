@@ -123,6 +123,14 @@ interface Pending {
 /** Bound on `cancelledIds` (late answers to our own cancels). */
 const MAX_REMEMBERED_CANCELS = 1024;
 
+/**
+ * The abort reason of an inbound handler whose PEER closed. Distinct from a
+ * `$/cancelRequest` (no reason): a handler that must outlive the connection
+ * (`session/compact`, docs/feat/client-reattach.md) reads it, everything else
+ * treats both as "stop working".
+ */
+export const PEER_CLOSED_ABORT_REASON = "peer closed";
+
 export class RpcPeer {
   private readonly channel: DuplexChannel;
   private readonly opts: RpcPeerOptions;
@@ -269,9 +277,10 @@ export class RpcPeer {
       );
     }
     // Nobody can receive an inbound handler's result any more: abort them all
-    // so a long responder (a model round on the laptop) stops its work.
+    // so a long responder (a model round on the laptop) stops its work. The
+    // reason tells a handler a DROP is not a cancel.
     for (const controller of this.inboundCancel.values()) {
-      controller.abort();
+      controller.abort(PEER_CLOSED_ABORT_REASON);
     }
     this.inboundCancel.clear();
     this.cancelledIds.clear();
