@@ -1,0 +1,76 @@
+# feat/ask-asker-line — The asker line speaks in words, only when it means something
+
+> **Status:** implementation (APPROVED)
+> **Branch:** `feat/ask-asker-line`
+> **Size:** M · **Blast:** contained · **Suited:** a weaker model may execute; standard in-context Review
+> **Changelog:** `changelog.d/ask-asker-line.changed.md`
+
+## Context
+
+*— claude-sonnet-5-5, 2026-12-08*
+
+Owner (2026-12-08, from the web-client mockups): «togli l'iconcina con scritto main agent o contestualizzala, non si capisce a cosa si riferisce». Today the phone permission sheet always draws, in its header band, a glyph (the mascot for the main agent) plus «Main agent» (`apps/mobile/src/ui/AskCard.tsx:49-67`, glyph chosen by `glyphFor`, `apps/mobile/src/ask-card.ts:183-192`; words from `originWords`, `packages/client/src/ask-origin.ts:82-99`). With a single agent it says nothing; with several, a bare icon + «Main agent» does not say what it refers to. The TUI only has the sub-agent half: `permissionAgentLine` (`packages/tui/src/permission-ui.ts:141-151`), drawn when `pendingAgent` is set (`packages/tui/src/AppView.tsx:154-158`), and nothing for the main agent.
+
+**Decided rule (one, on phone, TUI, later web):** the asker line is **hidden** when the session has no sub-agents / workflow agents; otherwise it reads in words, English: «Asked by: main agent» / «Asked by: sub-agent <name>» (a workflow: «Asked by: workflow <name>»). Never meaning by hue or glyph alone.
+
+**Repro (feature missing):** open a permission ask on a session with no sub-agents: the phone sheet still shows the mascot + «Main agent». Executor re-runs on current `main` and pastes the observed frame here.
+
+## Implementation
+
+*— claude-sonnet-5-5, 2026-12-08*
+
+### Load-bearing assumption
+
+The asker is decided from structured fields only — `askOrigin({agent, workflow})` (`packages/client/src/ask-origin.ts:60-77`; workflow beats agent, else `main`), never from pod-supplied text — and the new rule only **hides or relabels** display; it decides nothing (no approval, no routing). So no AGENTS §7 trust rule is touched: the pod-supplied words stay display-only, as `ask-card.ts:7-8` already states.
+
+### Preconditions
+
+- Phone consumes the origin in two places: the full header `AskOrigin` (`AskCard.tsx:49-67`, drawn at `screens/PermissionSheet.tsx:121`) and the slim bar's `originShort={view.origin.lead}` (`PermissionSheet.tsx:99`, `AskSlim.tsx:46`); the parked banner also uses `originWords(...).lead` (`ask-park.ts:89`, `WorkflowRun.tsx:102,112`). Those banner/slim uses are a *label of a queue*, not the asker line: out of scope unless the executor finds them reading the same hidden state (then they take the same `null`).
+- Sub-agent rows exist on the phone (`SubagentRow[] | null`, `apps/mobile/src/session-screen-controller.ts:194,1548`) and in the TUI (`subagentsRef`, `packages/tui/src/App.tsx:684`). **Unverified, executor's first step:** the exact path that reaches `PermissionSheetView` / `AppView` (`SheetsPane.tsx` and `AppView`'s `permission` props). Thread ONE boolean `othersExist` there; do not pass rows.
+- `ask-card.test.ts:92-96` and `ask-origin.test.ts:7` pin `originWords`' current strings; they change as in Tests.
+
+### Design
+
+1. **Pure module** `packages/client/src/asker-line.ts` (shared source, phone and TUI both import `@tentacle/client`, already the home of `ask-origin.ts`):
+   `askerLine(origin: AskOrigin, othersExist: boolean): string | null`.
+   - `origin.kind === "subagent"` → `Asked by: sub-agent <type>`; `"workflow"` → `Asked by: workflow <name>`. Always shown (an asking sub-agent proves agents exist — never hidden, so a missing `othersExist` cannot hide a sub-agent's identity).
+   - `"main"` → `Asked by: main agent` only if `othersExist`, else `null`.
+   Text is built from `originWords` pieces (already length-cut, `NAME_MAX`) and sanitised the same way; never from the glyph.
+   Also export `othersExist(rows: readonly {state?: string}[] | null | undefined, workflowRuns: number): boolean` = any sub-agent row or workflow run in the session (rows kept in the list count: a finished agent still makes «main agent» meaningful).
+2. **Phone:** `ask-card.ts` `origin` view-model gains `asker: string | null` (from `askerLine`) and **drops `glyph`** (+ `glyphFor`). `AskOrigin` renders only the words (+ age) and returns `null` when `asker === null`. Mascot: **not kept** — beside words it adds nothing in the minimal style; `MascotGlyph.tsx` / `mascot-glyph.ts` and their tests are deleted if a grep shows no other user (AskCard is the only importer found, `AskCard.tsx:20,41`). `rest` (task, step) stays after the words as today.
+3. **TUI:** `AppView.tsx:154-158` calls `askerLine` and passes it as `agentLine` (the existing row in `PermissionPrompt.tsx:85`); for a sub-agent the line keeps its quoted description (`permissionAgentLine` becomes «Asked by: sub-agent explore · "find callers"», background suffix kept). A main-agent ask with no other agents shows no row.
+4. Web client (later) imports the same pure function; nothing to do now.
+
+### Files
+
+In dependency order:
+1. `packages/client/src/asker-line.ts` (new) + export from `packages/client/src/index.ts`.
+2. `apps/mobile/src/ask-card.ts`, `apps/mobile/src/ui/AskCard.tsx`, `apps/mobile/src/screens/PermissionSheet.tsx` (+ `SheetsPane.tsx` to pass `othersExist`); delete `ui/MascotGlyph.tsx`, `mascot-glyph.ts` (+ tests) if unused.
+3. `packages/tui/src/permission-ui.ts`, `AppView.tsx` (wiring only).
+4. `changelog.d/ask-asker-line.changed.md`: «**The asker line of a permission ask now reads in words, and only when it helps.** …».
+
+### Failure modes
+
+- Agents list not loaded yet (`subagents === null`): `othersExist` = false → a main ask shows no line; a sub-agent ask still shows its line (rule 1). Converges when rows arrive (the sheet re-renders from state).
+- Last sub-agent finishes while a main ask is open: the line disappears only if rows are dropped; rows linger in the list, so it stays stable during one ask.
+- Hostile/long pod name: already cut by `askOrigin`; line truncated to width (TUI `truncateCells`, phone `numberOfLines={1}`).
+- Workflow named «Main agent»: kind decides, text is ignored (`ask-origin.test.ts:82-84`).
+- Screen reader: the line is the text itself; with `asker === null` nothing is announced.
+
+### Tests
+
+Red first (module absent / old strings):
+- `packages/client/test/asker-line.test.ts`: main + no others → `null`; main + others → «Asked by: main agent»; sub-agent and workflow always shown regardless of `othersExist`; workflow named «Main agent» stays a workflow; `othersExist` over `null`/`[]`/rows/workflow count; over-long names cut.
+- `apps/mobile/test/ask-card.test.ts`: view `origin.asker` null/with-text; no `glyph` key.
+- A TUI frame test (copy the `ink-testing-library` pattern of `packages/tui/test/app.test.tsx`): no row for a lone main ask; «Asked by: main agent» when a sub-agent exists; sub-agent row text.
+- Non-vacuity: mutate `askerLine` to always return text → the hidden-case tests fail; revert.
+
+## Execution
+
+*— (executor)*
+
+Screenshots required: simulator 402 and 440 pt widths, light and dark, for (a) a lone main ask (no line) and (b) an ask with sub-agents (line visible); paste paths/notes here. Gate: `bun run check`.
+
+## Review
+
+*— (reviewer)*
