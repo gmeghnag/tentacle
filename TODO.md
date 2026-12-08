@@ -450,6 +450,7 @@ trusted"). Do them in order. `docs/fix/steering-over-rpc.md` goes right after 1.
       consent), other capabilities (audio, long context), config shape (a
       `fallbacks` map per capability). Type: eval · Size: — · Blast: load-bearing
       (agent loop, model routing) · Suited: Opus.
+- [ ] **Web client — chat from any browser, phone-approved** (owner 2026-12-08): path B (the paired phone scans the browser's QR, the daemon issues a scoped, short-lived grant). **Eval:** `docs/eval/web-client.md`. Type: eval · Size: L (to split) · Blast: load-bearing · Suited: opus.
 
 - [ ] **Tentacle is not usable from ACP editors (Zed)**: our wire is
       ACP-shaped but not ACP-compatible, and there is no `tentacle acp`. Proposal:
