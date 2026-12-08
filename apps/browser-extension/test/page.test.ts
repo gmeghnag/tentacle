@@ -193,6 +193,41 @@ describe("page logic", () => {
     expect(p.handle({ kind: "read", mode: "text", selector: "#none" }).error).toContain("nothing");
   });
 
+  // Owner report 2026-12-08: `selector` went to querySelector raw, so a
+  // Playwright selector threw out of `handle` → Chrome's opaque listener error.
+  // Mutation: drop the try/catch around querySelector → this test throws.
+  test("a Playwright selector says so instead of throwing out of handle", () => {
+    const d = docOf([]);
+    d.querySelector = () => {
+      throw new SyntaxError("'main >> nth=0' is not a valid selector");
+    };
+    const r = create(d).handle({ kind: "read", mode: "text", selector: "main >> nth=0" });
+    expect(r.error).toContain("not a CSS selector");
+    expect(r.error).toContain("main >> nth=0");
+    expect(r.error).toContain("use CSS");
+    expect(r.error).not.toContain("is not a valid selector");
+  });
+
+  test("invalid CSS keeps the browser's own words in the hint", () => {
+    const d = docOf([]);
+    d.querySelector = () => {
+      throw new SyntaxError("'a[' is not a valid selector");
+    };
+    const r = create(d).handle({ kind: "read", mode: "text", selector: "a[" });
+    expect(r.error).toContain("not a CSS selector");
+    expect(r.error).toContain("'a[' is not a valid selector");
+  });
+
+  // Any other throw in an op must answer {error}, never escape the listener.
+  test("an op that throws returns {error} instead of throwing", () => {
+    const d = docOf([]);
+    d.elementFromPoint = () => {
+      throw new Error("boom from the page");
+    };
+    const r = create(d).handle({ kind: "click", x: 1, y: 1 });
+    expect(r.error).toContain("boom from the page");
+  });
+
   test("html mode strips DOM password values", () => {
     const d = docOf([]);
     create(d).handle({ kind: "read", mode: "html" });

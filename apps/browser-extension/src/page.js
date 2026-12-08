@@ -441,9 +441,27 @@
       return String(clone.outerHTML ?? "");
     }
 
+    // Playwright syntax in a CSS field: name it plainly, not «nothing matches».
+    const PLAYWRIGHT = /(>>|nth=|text=|\.has-text\(|xpath=)/;
+    function selectorError(sel, e) {
+      const hint = `not a CSS selector: "${sel}" — Playwright syntax (>>, nth=, text=) is not supported; use CSS, e.g. "main"`;
+      const raw = e?.message;
+      const detail = typeof raw === "string" ? raw.trim() : "";
+      return PLAYWRIGHT.test(sel) || !detail ? hint : `${hint} (${detail})`;
+    }
+
     function read(msg) {
       const max = msg.maxChars ?? MAX_DEFAULT;
-      const root = msg.selector ? doc.querySelector(msg.selector) : doc.body;
+      let root;
+      if (msg.selector) {
+        try {
+          root = doc.querySelector(msg.selector);
+        } catch (e) {
+          return { error: selectorError(msg.selector, e) };
+        }
+      } else {
+        root = doc.body;
+      }
       if (!root) return { error: `nothing matches ${msg.selector}` };
       let text;
       let capped = false;
@@ -570,12 +588,18 @@
 
     return {
       handle(msg) {
-        if (msg.kind === "read") return read(msg);
-        if (msg.kind === "click") return click(msg);
-        if (msg.kind === "type") return type(msg);
-        if (msg.kind === "scroll") return scroll(msg);
-        if (msg.kind === "console") return { value: log.list(msg.cursor ?? 0) };
-        return { error: `unknown page op ${msg.kind}` };
+        // A throw escaping here becomes Chrome's opaque listener error and is
+        // misread as «the page does not answer» (owner report 2026-12-08).
+        try {
+          if (msg.kind === "read") return read(msg);
+          if (msg.kind === "click") return click(msg);
+          if (msg.kind === "type") return type(msg);
+          if (msg.kind === "scroll") return scroll(msg);
+          if (msg.kind === "console") return { value: log.list(msg.cursor ?? 0) };
+          return { error: `unknown page op ${msg.kind}` };
+        } catch (e) {
+          return { error: String(e?.message ?? e) };
+        }
       },
     };
   }

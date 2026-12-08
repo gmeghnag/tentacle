@@ -13,6 +13,9 @@ export function isTouchable(url) {
 /** A response body the daemon may see: text ≤ 1 MiB; binary only as size + sha256. */
 export const BODY_MAX_CHARS = 1024 * 1024;
 
+/** Chrome's wording for a tab with no content script; anything else is the page's own error. */
+const NO_RECEIVER = /Receiving end does not exist|Could not establish connection/i;
+
 const toBytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 function toBase64(bytes) {
   let s = "";
@@ -76,7 +79,10 @@ export function createOps({
     let reply;
     try {
       reply = await chrome.tabs.sendMessage(tab, { target: "tentacle-page", ...msg });
-    } catch {
+    } catch (e) {
+      // Only a missing receiver means the tab predates the extension. Any other
+      // error is the page's real answer: return it, never re-inject over it.
+      if (!NO_RECEIVER.test(String(e?.message ?? e))) return fail(e?.message ?? String(e));
       // Tab opened before the extension: inject the content script once.
       try {
         await chrome.scripting.executeScript({ target: { tabId: tab }, files: ["src/page.js"] });
