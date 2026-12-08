@@ -313,7 +313,91 @@ opt-in skips, lint clean.
 
 ## Execution
 
-*— <model-id>, <YYYY-MM-DD>*
+*— claude-opus-4-5, 2026-12-08*
+
+**Load-bearing check (re-run first, passed).** Every user steer enters the turn
+through `Session.enqueue` synchronously — `HostedSession.enqueue`
+(`packages/daemon/src/hosted-session.ts:5868`) calls `this.session.enqueue(...)`
+in one stretch, and `Session.enqueue` (`packages/agent/src/session.ts`) only
+pushes to `steering`/`voiceMarks`/`steeringIds` — and the loop takes it only
+through the `drainSteering` closure (`agent.ts:1587-1594`, used at `:1726`,
+`:1811`, `:2134`, `:2243`, `:2354`). No other production writer to `steering`
+exists (the `send` reset from `opts.steering` is a seed, read by `pending()`
+too). So `pending()` + a push listener is one wake for every runtime.
+
+**Repro (before → after).** `.tentacle/tmp/steer-wakes-wait/repro.ts` (the doc's
+script verbatim, `wait_s: 3`):
+
+```
+before: steer queued at 205 ms; next model round at 3007 ms; delay 2802 ms
+        [ "tool: [bg-1 · running · waited 3.0s · wait ended at the timeout]\n(", "user: stop waiting, answer me" ]
+after:  steer queued at 205 ms; next model round at 206 ms; delay 1 ms
+        [ "tool: [bg-1 · wait interrupted: the user sent a message]", "user: stop waiting, answer me" ]
+```
+
+**As built (dependency order, as planned; no drift from the Implementation).**
+
+1. `packages/core/src/tool.ts:170-176` — `SteerWake { pending, onSteer }`, and
+   `ToolContext.steer?` right after `jobs` (`:185-191`).
+2. `packages/agent/src/session.ts:117-131` — `steerListeners` +
+   one turn-independent `steerWake` (`pending` reads `steering`; `onSteer`
+   adds/removes); `enqueue` (`:364-379`) pushes first then fires each listener in
+   `try/catch`; `send` (`:267`) and `resume` (`:349`) pass `steer`.
+   `drainSteering`/`unqueue`/the `send` reset are untouched.
+3. `packages/agent/src/agent.ts:179-184` — `RunOptions.steer`; `:1614` spreads
+   `steer` into `toolContext`. The loop itself is unchanged.
+4. `packages/tools/src/background.ts` — `WaitOptions.steer` (`:54-55`),
+   `steered`/`onSteer` (`:84-92`), subscription in step 1 (`:153`),
+   `steeredResult()` (`:111-114`, no read), the would-block `pending()` check
+   (`:185-189`) and `steered` after the race, after `aborted` (`:198-200`);
+   the tool passes `ctx.steer` through (`:245`).
+5. `docs/feat/shell-wait-and-usage.md:237` — the debt row now states the wake;
+   `changelog.d/steer-wakes-wait.changed.md` written.
+
+Test additions beyond the plan's T1–T8: **T9** (`packages/agent/test/steering.test.ts`)
+drives a probe tool that subscribes through `ctx.steer` and has a *throwing*
+listener first — it pins the push side (`Session.enqueue` fires the listeners and
+swallows a broken one), which T6 does not (its steer lands before the wait
+blocks and is caught by `pending()`).
+
+**Red before green (§9).** On unmodified production code: tools T1–T5 failed
+(T1/T2/T4/T5 `until: timed out` — no subscription; T3 asserted the block) and
+T6 `until: timed out` after 1502 ms; T7/T8 were green both ways (invariants they
+pin). After the change: `bun test packages/tools/test/shell-wait.test.ts
+packages/agent/test/steering.test.ts` → 27 pass, 0 fail. T9 was added after the
+code was in place and mutation-checked below (MUT 4/5).
+
+**Mutation checks (production file backed up to scratch, patched, tested,
+restored — restored state re-run green).**
+
+| Mutation | Result |
+|---|---|
+| MUT 1 `background.ts`: drop `opts.steer.onSteer(onSteer)` | T1, T2, T4, T5 fail (13 pass / 4 fail) |
+| MUT 2 `background.ts`: check `steered` before `aborted` | T4 fails (16/1) |
+| MUT 3 `background.ts`: drop the would-block `pending()` check | T3 fails (16/1) |
+| MUT 4 `session.ts`: `enqueue` does not fire listeners | T9 fails (9/1) |
+| MUT 5 `session.ts`: no `try/catch` around listeners | T9 fails (9/1; `enqueue` throws) |
+| MUT 6 `agent.ts`: no `steer` in `toolContext` | T6, T9 fail (8/2) |
+
+Note MUT 1 leaves T6 green: its steer is queued at `tool_start`, before the wait
+blocks, so `pending()` catches it — hence T9 for the push side.
+
+**Failure modes covered by tests:** T1 (steer mid-wait, job untouched, no kill),
+T2 (no read by a steered wait; output kept), T3 (pending → no block; buffered
+output wins, D3), T4 (cancel > steer), T5 (no steer → timeout; listener count 0
+on the timeout and output paths; T2/T4 also assert 0 after steered/cancelled),
+T6 (end-to-end latency < 1 s, the two messages, `steer` event, `end_turn`, no
+kill), T7 (cancel → `cancelled`, no round 2), T8 (`unqueue` before the block →
+no wake, timeout), T9 (push side + a throwing listener). Not tested directly:
+two concurrent waits in one round (the design says both say the same line; each
+would have its own subscription — unchanged behaviour otherwise); the restart
+re-seed path (it goes through `enqueue`, so it lands in `pending()`).
+
+**Gate.** Not run here (the orchestrator runs `bun run check`). Narrow runs:
+the two test files 27/27 green; `bunx biome check` on all six changed source/test
+files: clean. No protocol, daemon, client, TUI or persistence change, so no
+`protocol.d/` note and `protocol.json` is untouched.
+
 
 ## Review
 

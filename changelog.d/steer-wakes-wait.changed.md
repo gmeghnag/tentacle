@@ -1,0 +1,1 @@
+- **A message sent while the agent waits on a background job is answered at once.** `shell_output` waits (up to 10 min) now end as soon as you write; the job keeps running and its output is still read later. Esc still cancels.

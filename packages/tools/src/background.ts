@@ -9,6 +9,7 @@ import type {
   JobController,
   JobOutput,
   JobStatus,
+  SteerWake,
   Tool,
   ToolResult,
 } from "@tentacle/core";
@@ -50,6 +51,8 @@ interface WaitOptions {
   readonly until: "output" | "exit";
   readonly timeoutMs: number;
   readonly signal?: AbortSignal;
+  /** The turn's steer queue: a queued user message wakes the wait (docs/feat/steer-wakes-wait.md). */
+  readonly steer?: SteerWake;
   /** `wait_s` was above the cap and got clamped (said in the result line). */
   readonly capped: boolean;
 }
@@ -78,8 +81,13 @@ async function waitForJob(jobs: JobController, id: string, opts: WaitOptions): P
     wake = resolve;
   });
   let aborted = false;
+  let steered = false;
   const onAbort = (): void => {
     aborted = true;
+    wake();
+  };
+  const onSteer = (): void => {
+    steered = true;
     wake();
   };
 
@@ -97,6 +105,12 @@ async function waitForJob(jobs: JobController, id: string, opts: WaitOptions): P
   const interrupted = (): ToolResult => {
     stop();
     return { content: `[${id} · wait interrupted]`, isError: true };
+  };
+  // A steer, not a cancel: no read (the cursor stays put, so the output is
+  // still there for the next read) and the job is untouched.
+  const steeredResult = (): ToolResult => {
+    stop();
+    return { content: `[${id} · wait interrupted: the user sent a message]`, isError: false };
   };
   const settle = (timedOut: boolean): ToolResult => {
     stop();
@@ -135,6 +149,9 @@ async function waitForJob(jobs: JobController, id: string, opts: WaitOptions): P
   if (opts.signal) {
     opts.signal.addEventListener("abort", onAbort, { once: true });
   }
+  if (opts.steer) {
+    unsubs.push(opts.steer.onSteer(onSteer));
+  }
   // A cancel that arrived before we got here wins: nothing was read yet.
   if (opts.signal?.aborted) {
     return interrupted();
@@ -163,13 +180,23 @@ async function waitForJob(jobs: JobController, id: string, opts: WaitOptions): P
     }
   }
 
-  // 3. Wait for the first of: an output/exit event, the timeout, an abort.
+  // Only now, on the path that WOULD block: a steer queued during the model's
+  // round (after the boundary drain, before this call started) must not wait
+  // for the round after. Precedence: cancel > immediate answer > steer > block.
+  if (opts.steer?.pending()) {
+    return steeredResult();
+  }
+
+  // 3. Wait for the first of: an output/exit event, the timeout, an abort, a steer.
   const timed = new Promise<"timeout">((resolve) => {
     timer = setTimeout(() => resolve("timeout"), opts.timeoutMs);
   });
   const winner = await Promise.race([woke.then(() => "wake" as const), timed]);
   if (aborted) {
     return interrupted();
+  }
+  if (steered) {
+    return steeredResult();
   }
   // 4. One read, whatever woke us (nothing else consumed a chunk).
   return settle(winner === "timeout");
@@ -215,6 +242,7 @@ export const shellOutputTool: Tool<z.infer<typeof shellOutputInput>> = {
       timeoutMs: Math.min(waitS, MAX_WAIT_S) * 1000,
       capped: waitS > MAX_WAIT_S,
       ...(ctx.signal ? { signal: ctx.signal } : {}),
+      ...(ctx.steer ? { steer: ctx.steer } : {}),
     });
   },
 };

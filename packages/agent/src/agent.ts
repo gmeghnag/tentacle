@@ -43,6 +43,7 @@ import {
   PROJECT_PATHS,
   type PermissionRequester,
   type ReasoningRecord,
+  type SteerWake,
   type TokenCounter,
   type Tool,
   type ToolCall,
@@ -175,6 +176,12 @@ export interface RunOptions {
    * caller's record knows the call never started.
    */
   readonly resumeFrom?: string;
+  /**
+   * The turn's steer queue (`Session`'s, docs/feat/steer-wakes-wait.md): put
+   * into every tool's context so a blocking `shell_output{wait_s}` returns as
+   * soon as the user writes. Absent outside a `Session`.
+   */
+  readonly steer?: SteerWake;
   /**
    * The user activates this skill (`/name`): before the model's first round,
    * the loop writes a `skill` round — the call, then its result — exactly as
@@ -1604,6 +1611,7 @@ export class Agent {
       signal: signal ?? new AbortController().signal,
       env: this.config.env,
       ...(this.config.jobs ? { jobs: this.config.jobs } : {}),
+      ...(opts.steer ? { steer: opts.steer } : {}),
       ...(this.config.artifacts ? { artifacts: this.config.artifacts } : {}),
       ...(this.config.toolImages ? { images: this.config.toolImages } : {}),
       history: messages,

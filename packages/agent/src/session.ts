@@ -12,6 +12,7 @@ import {
   type MessageMedia,
   NOTE_KIND,
   type ScheduledFire,
+  type SteerWake,
   type VoiceTurn,
   checkAttachmentRefs,
 } from "@tentacle/core";
@@ -112,6 +113,22 @@ export class Session {
   private readonly onPersist?: (snapshot: SessionSnapshot) => void;
   /** User messages queued mid-turn, drained into the loop at each boundary. */
   private steering: string[] = [];
+
+  /**
+   * Waits blocked in this turn's tools (`ToolContext.steer`, docs/feat/steer-wakes-wait.md):
+   * every `enqueue` wakes them, so a queued message is answered at the next
+   * round instead of after the tool's own timeout.
+   */
+  private readonly steerListeners = new Set<() => void>();
+  private readonly steerWake: SteerWake = {
+    pending: () => this.steering.length > 0,
+    onSteer: (listener) => {
+      this.steerListeners.add(listener);
+      return () => {
+        this.steerListeners.delete(listener);
+      };
+    },
+  };
   /**
    * The voice profile a queued steer carries, if any (docs/feat/voice-conversation.md
    * §4): `null` = the steer is not a voice one, so it never re-marks the turn.
@@ -247,6 +264,7 @@ export class Session {
         ...(opts.voice !== undefined ? { voice: opts.voice } : {}),
         voiceMark: () => this.takeVoice(),
         ...(this.statusLine !== undefined ? { statusLine: this.statusLine } : {}),
+        steer: this.steerWake,
       });
     } finally {
       // Persist once the turn settles (normal end, error, or abort), so a
@@ -328,6 +346,7 @@ export class Session {
           : {}),
         voiceMark: () => this.takeVoice(),
         ...(this.statusLine !== undefined ? { statusLine: this.statusLine } : {}),
+        steer: this.steerWake,
       });
     } finally {
       this.persist();
@@ -346,6 +365,16 @@ export class Session {
     this.steering.push(text);
     this.voiceMarks.push(voice ?? null);
     this.steeringIds.push(id ?? null);
+    // A queued steer wakes every blocking tool wait at once
+    // (docs/feat/steer-wakes-wait.md). A listener must never make this throw:
+    // the caller has already recorded the steer as accepted.
+    for (const listener of [...this.steerListeners]) {
+      try {
+        listener();
+      } catch {
+        // A broken listener is not the steer's problem; the others still run.
+      }
+    }
   }
 
   /**
