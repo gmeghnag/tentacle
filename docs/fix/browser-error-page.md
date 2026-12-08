@@ -17,6 +17,8 @@ Builds on `fix/browser-bad-selector` (merged): `pageOp` injects only on «no rec
 
 **Repro:** none yet. The executor writes the red test first (below) and pastes its failure here. Note: the TODO.md index has no entry for this task; the orchestrator adds one.
 
+**Repro (as run):** `bun test apps/browser-extension/test/ops.test.ts` on the unfixed code, with the new tests: `Expected to contain: "Chrome error or warning page" / Received: "the page does not answer: Frame with ID 0 is showing error page"` (full transcript in Execution).
+
 ## Implementation
 
 *— claude-sonnet-5-5, 2026-12-08*
@@ -76,9 +78,32 @@ Non-vacuity by mutation: drop the `ERROR_PAGE` branch and confirm tests 1-2 fail
 
 ## Execution
 
-*— <model-id>, <date>*
+*— claude-sonnet-4-5, 2026-12-08*
 
-(to be filled by the executor)
+**Load-bearing check (first):** re-verified — `apps/browser-extension/src/ops.js:91` is the only code producing «the page does not answer»; reachable only via the `NO_RECEIVER` retry (the other occurrences are comments/other packages). Holds.
+
+**Red first.** New tests in `apps/browser-extension/test/ops.test.ts` (after the existing retry test) on the unchanged code:
+
+```
+(fail) an error page says so for read, click, type and scroll
+  Expected to contain: "Chrome error or warning page"
+  Received: "the page does not answer: Frame with ID 0 is showing error page"
+(fail) sendMessage itself reporting the error page gets the same wording
+  Received: "Frame with ID 0 is showing error page"
+ 24 pass / 3 fail
+```
+(The third failure was a test bug, not the property: Bun 1.4.5's `toMatchObject` with `expect.stringContaining` corrupts the matched field — `r.error` became a non-string, so `toContain` threw. The guard test now reads the error into a local string before asserting. Noted, not a product issue.)
+
+**As built.**
+- `apps/browser-extension/src/ops.js:18-21`: `ERROR_PAGE = /showing error page/i` + `ERROR_PAGE_MESSAGE` (the «Chrome error or warning page … trust the certificate» wording) next to `NO_RECEIVER`.
+- `apps/browser-extension/src/ops.js:86-104` (`pageOp`): message captured once per catch; `ERROR_PAGE` checked before `NO_RECEIVER` in the first catch (returns the new wording, no injection), and again in the injection-retry catch before the old «does not answer» fallback. One change covers read/click/type/scroll (`handle` shares `pageOp`).
+- `changelog.d/browser-error-page.fixed.md`: added.
+
+**Tests (green).** `bun test apps/browser-extension/test/ops.test.ts` → 27 pass / 0 fail. Covers: all four ops on the error page (new wording, no «does not answer»); `sendMessage` reporting it directly (no `executeScript`); a different `executeScript` rejection keeps «does not answer» + Chrome's text (over-match guard); non-bypass (exactly one injection, no `debugger.attach`/`sendCommand`).
+
+**Non-vacuity (mutation).** Neutered both `ERROR_PAGE` branches (`false && …`) → 2 fail (the two error-page tests); restored → 27 pass. Guard test 3/4 stay green before and after by design.
+
+**Drift from Implementation:** none in behaviour. Only the test-assertion style differs (Bun 1.4.5 matcher-corruption workaround above). Lint on the two changed files: clean. Full `bun run check` not run (orchestrator gate). No protocol/persisted-format change → no `protocol.bump` needed.
 
 ## Review
 

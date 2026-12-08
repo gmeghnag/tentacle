@@ -16,6 +16,11 @@ export const BODY_MAX_CHARS = 1024 * 1024;
 /** Chrome's wording for a tab with no content script; anything else is the page's own error. */
 const NO_RECEIVER = /Receiving end does not exist|Could not establish connection/i;
 
+/** Chrome's wording for a tab that shows its own error/warning page (no content script can run). */
+const ERROR_PAGE = /showing error page/i;
+const ERROR_PAGE_MESSAGE =
+  "this tab shows a Chrome error or warning page (e.g. an untrusted certificate or a network error), not the site — tentacle cannot read or act on it; ask the user to open the site in that tab (or trust the certificate) and try again";
+
 const toBytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 function toBase64(bytes) {
   let s = "";
@@ -80,15 +85,20 @@ export function createOps({
     try {
       reply = await chrome.tabs.sendMessage(tab, { target: "tentacle-page", ...msg });
     } catch (e) {
+      const message = String(e?.message ?? e);
+      // An error page is not the site: say so, and never try to get past a warning.
+      if (ERROR_PAGE.test(message)) return fail(ERROR_PAGE_MESSAGE);
       // Only a missing receiver means the tab predates the extension. Any other
       // error is the page's real answer: return it, never re-inject over it.
-      if (!NO_RECEIVER.test(String(e?.message ?? e))) return fail(e?.message ?? String(e));
+      if (!NO_RECEIVER.test(message)) return fail(message);
       // Tab opened before the extension: inject the content script once.
       try {
         await chrome.scripting.executeScript({ target: { tabId: tab }, files: ["src/page.js"] });
         reply = await chrome.tabs.sendMessage(tab, { target: "tentacle-page", ...msg });
       } catch (e) {
-        return fail(`the page does not answer: ${e?.message ?? e}`);
+        const retry = String(e?.message ?? e);
+        if (ERROR_PAGE.test(retry)) return fail(ERROR_PAGE_MESSAGE);
+        return fail(`the page does not answer: ${retry}`);
       }
     }
     if (!reply || reply.error) return fail(reply?.error ?? "the page did not answer");
