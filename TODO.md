@@ -101,6 +101,11 @@ Older than 3 weeks: **decided 07/12** — 15 closed (docs/TODO-done.md «Closed 
 
 Kept by the 2026-11-26 clean-up: open sub-items whose parent task is done.
 
+- [ ] **wez-engine: accept an identical duplicate tool-call parameter** (owner 2026-12-08, variant B; NOT a repo task —
+      a patch to our audited wez-engine copy on the GPU box): its XML parser refuses a call whose `<parameter=…>`
+      repeats (`src/text/tool_call_parser.cpp:487`, DuplicateParameter) and returns the whole call as plain text.
+      Accept it when the repeated value is IDENTICAL (keep one), still refuse different values; rebuild, re-run the
+      public suite before it becomes the default. tentacle's side is `fix/qwen-xml-toolcall-leak` (queued).
 - [ ] **feat/steer-wakes-wait** (owner 2026-12-08, debt of `docs/feat/shell-wait-and-usage.md:237`):
       a user message sent while the model blocks in `shell_output{wait_s}` (cap 600 s,
       `packages/tools/src/background.ts:27`) — or another long foreground wait — is delivered only when
