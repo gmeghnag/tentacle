@@ -40,6 +40,7 @@ const ctx = (over: Partial<AskCtx> = {}): AskCtx => ({
   cols: 40,
   ageMs: null,
   switches: switches(),
+  othersExist: false,
   ...over,
 });
 
@@ -81,19 +82,27 @@ describe("askCard", () => {
     expect(full?.kind === "asking" && full.menu?.[0]?.label).toContain("git");
   });
 
-  test("the glyph follows the kind, never the text", async () => {
+  test("the asker line reads in words, and a lone main agent has none", async () => {
     const st = await stateOf(ask());
-    const g = (origin: AskCtx["origin"]) => {
-      const v = askCard(st, ctx({ origin }));
-      return v?.kind === "asking" ? v.origin.glyph : null;
+    const line = (origin: AskCtx["origin"], others: boolean) => {
+      const v = askCard(st, ctx({ origin, othersExist: others }));
+      return v?.kind === "asking" ? v.origin.asker : undefined;
     };
-    expect(g(askOrigin({}))).toBe("mascot");
-    expect(g(askOrigin({ agent: { type: "x", description: "d" } }))).toBe("arrow.triangle.branch");
-    const wf = askCard(st, ctx({ origin: askOrigin({ workflow: { name: "Main agent" } }) }));
-    expect(wf?.kind === "asking" && wf.origin.glyph).toBe(
-      "point.topleft.down.to.point.bottomright.curvepath",
+    expect(line(askOrigin({}), false)).toBeNull();
+    expect(line(askOrigin({}), true)).toBe("Asked by: main agent");
+    // A sub-agent is named whether or not the rows have arrived.
+    expect(line(askOrigin({ agent: { type: "explore", description: "d" } }), false)).toBe(
+      "Asked by: sub-agent explore",
     );
+    // The KIND decides, never the name (a workflow may be called «Main agent»).
+    const wf = askCard(
+      st,
+      ctx({ origin: askOrigin({ workflow: { name: "Main agent" } }), othersExist: false }),
+    );
+    expect(wf?.kind === "asking" && wf.origin.asker).toBe("Asked by: workflow Main agent");
     expect(wf?.kind === "asking" && wf.origin.lead).toBe("Main agent");
+    // No icon carries meaning any more: the view-model has no glyph at all.
+    expect(wf?.kind === "asking" && "glyph" in wf.origin).toBe(false);
   });
 
   test("origin words, age and the command preview", async () => {

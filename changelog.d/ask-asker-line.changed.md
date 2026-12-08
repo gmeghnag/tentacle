@@ -1,0 +1,1 @@
+- **The asker line of a permission ask now reads in words, and only when it helps.** A lone main agent draws no line (phone and TUI); with sub-agents or a workflow run it says «Asked by: main agent», and a sub-agent or workflow ask names itself the same way. The phone's mascot glyph beside the words is gone.

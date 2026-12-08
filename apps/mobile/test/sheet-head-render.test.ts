@@ -82,7 +82,6 @@ beforeAll(async () => {
     useWindowDimensions: () => ({ fontScale: 1, width: 390, height: 844 }),
   }));
   mock.module("../src/ui/Text.tsx", () => ({ Text: "Text", TextInput: "TextInput" }));
-  mock.module("../src/ui/MascotGlyph.tsx", () => ({ MascotGlyph: "MascotGlyph" }));
   mock.module("react-native-safe-area-context", () => ({
     useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
   }));
@@ -292,6 +291,8 @@ describe("the permission sheet's origin row is its header (OD9)", () => {
       options: [],
       alsoAsked: [],
       request: { kind: "tool", title: "Run a command", detail: "ls" },
+      // A sub-agent asks: its line is always shown (docs/feat/ask-asker-line.md).
+      origin: { kind: "subagent", type: "explore", task: "find callers" },
     };
     return withHooks(() =>
       walk(
@@ -300,42 +301,64 @@ describe("the permission sheet's origin row is its header (OD9)", () => {
           state: state as never,
           palette: theme.lightPalette,
           detent: 1,
+          othersExist: false,
         }),
       ),
     );
   };
 
-  test("the origin sits in a `bg` band on the `sheet` ground", () => {
+  test("the asker line sits in a `bg` band on the `sheet` ground, in words", () => {
     const nodes = draw();
     const band = byId(nodes, "perm-band");
     expect(band).toBeDefined();
     expect(flat(band?.props.style).backgroundColor).toBe(theme.lightPalette.bg);
     expect(flat(band?.props.style).height).toBe(56);
-    const origin = find(band?.children ?? [], (node) => node.type === "Text");
-    expect(origin).toBeDefined();
+    expect(textOf(band?.children ?? [], "Asked by: sub-agent explore")).toBeDefined();
     expect(flat(byId(nodes, "perm-sheet")?.props.style).backgroundColor).toBe(
       theme.lightPalette.sheet,
     );
   });
 
-  test("the card draws no second origin row, and there is no ×", () => {
+  test("the band is the only origin row, and there is no × or icon", () => {
     const nodes = draw();
     const all = (list: readonly Node[]): Node[] =>
       list.flatMap((node) => [node, ...all(node.children)]);
-    const glyphs = all(nodes).filter(
-      (node) => node.type === "MascotGlyph" || node.type === "SymbolView",
-    );
-    const bandGlyphs = all(byId(nodes, "perm-band")?.children ?? []).filter(
-      (node) => node.type === "MascotGlyph" || node.type === "SymbolView",
-    );
-    expect(bandGlyphs).toHaveLength(1);
-    // The same glyph drawn anywhere else is a second origin row.
-    const mine = bandGlyphs[0];
+    // No glyph carries the asker any more: the words are the line.
     expect(
-      glyphs.filter((node) => node.type === mine?.type && node.props.name === mine?.props.name),
-    ).toHaveLength(1);
-    expect(glyphs.filter((node) => node.props.name === "xmark")).toHaveLength(0);
+      all(nodes).filter(
+        (node) =>
+          node.props.name === "arrow.triangle.branch" ||
+          node.props.name === "point.topleft.down.to.point.bottomright.curvepath",
+      ),
+    ).toHaveLength(0);
+    expect(all(nodes).filter((node) => node.props.name === "xmark")).toHaveLength(0);
     expect(find(nodes, (node) => node.props.accessibilityLabel === "Close")).toBeUndefined();
+  });
+
+  test("a lone main agent draws no band at all", () => {
+    const state = {
+      kind: "asking",
+      armed: true,
+      replyOpen: false,
+      replyText: "",
+      options: [],
+      alsoAsked: [],
+      request: { kind: "tool", title: "Run a command", detail: "ls" },
+      origin: { kind: "main" },
+    };
+    const nodes = withHooks(() =>
+      walk(
+        permission.PermissionSheetView({
+          sheet: { autoAccept: null, autoAccepted: null, queued: 0, answer: () => {} } as never,
+          state: state as never,
+          palette: theme.lightPalette,
+          detent: 1,
+          othersExist: false,
+        }),
+      ),
+    );
+    expect(byId(nodes, "perm-band")).toBeUndefined();
+    expect(find(nodes, (node) => node.props.children === "Asked by: main agent")).toBeUndefined();
   });
 });
 
@@ -381,6 +404,7 @@ describe("the permission sheet draws the ask's own switch (browser-ask-switch D2
           state: state as never,
           palette: theme.lightPalette,
           detent: 1,
+          othersExist: false,
         }),
       ),
     );

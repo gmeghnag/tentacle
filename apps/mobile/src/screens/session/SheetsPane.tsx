@@ -1,3 +1,5 @@
+import { othersExist } from "@tentacle/client";
+
 /**
  * The session screen's sheets (docs/feat/mobile-ui-fluidity-s3.md): what the
  * native sheet ROUTES draw (published on `SHEET_HOSTS`) and the sheets drawn in
@@ -250,6 +252,7 @@ export const SheetsPane = memo(function SheetsPane(props: SheetsPaneProps): JSX.
           state={slice.sheet}
           palette={palette}
           detent={askDetent}
+          othersExist={othersExist(slice.activity.subagents, 0)}
         />
       ),
     );

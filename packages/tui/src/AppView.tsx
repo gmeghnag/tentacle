@@ -21,7 +21,7 @@
  *
  * The pure text helpers it calls are the ones the inline tree already called
  * (`rowTexts`, `stripAnsi`, `rowSelectionRange`, `inputRuleText`,
- * `quitConfirmText`, `permissionAgentLine`, `loadingLabel`, `dimProps`,
+ * `quitConfirmText`, `permissionAgentRow`, `loadingLabel`, `dimProps`,
  * `palette`): they are formatting, already pure and unit-tested, and moving THEM
  * would be the redesign the plan defers to a later task (Owner Q5: a move slice
  * renames nothing).
@@ -42,7 +42,6 @@ import { StatusBar } from "./components/StatusBar.tsx";
 import { Thinking } from "./components/Thinking.tsx";
 import { VoiceStrip } from "./components/VoiceStrip.tsx";
 import { WorkflowRail } from "./components/WorkflowRail.tsx";
-import { permissionAgentLine } from "./permission-ui.ts";
 import { rowTexts } from "./queued.ts";
 import { stripAnsi } from "./render-lines.ts";
 import { rowSelectionRange } from "./selection.ts";
@@ -64,7 +63,7 @@ export function AppView({ model }: { readonly model: AppViewModel }): ReactEleme
     dock,
     drawerJob,
     targetLabel,
-    permissionLabel,
+    permissionAgentRow,
     linkView,
     shownModel,
     shownTarget,
@@ -152,11 +151,7 @@ export function AppView({ model }: { readonly model: AppViewModel }): ReactEleme
             {...(replyShown ? { reply: replyShown } : {})}
             replyable={permission.choices.some((c) => c.reply === true)}
             leaseMinutes={permission.leaseMinutes}
-            {...(permission.pendingAgent
-              ? {
-                  agentLine: permissionAgentLine(permission.pendingAgent, columns, permissionLabel),
-                }
-              : {})}
+            {...(permissionAgentRow === null ? {} : { agentLine: permissionAgentRow })}
           />
         ) : (
           <Box flexDirection="column" width={columns}>

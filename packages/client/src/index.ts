@@ -36,4 +36,5 @@ export * from "./schedules.ts";
 export * from "./pending-capabilities.ts";
 export * from "./browser-status-view.ts";
 export * from "./ask-origin.ts";
+export * from "./asker-line.ts";
 export * from "./model-catalogue.ts";

@@ -133,6 +133,7 @@ describe("askSwitchRow", () => {
       origin: askOrigin({}),
       cols: 40,
       ageMs: null,
+      othersExist: false,
       switches: switches({ caps: caps({ browser: false }), hasAutoAccept: true }),
     });
     expect(view?.kind === "asking" ? (view.menu ?? []).map((m) => m.id) : []).toEqual([]);
@@ -157,6 +158,7 @@ describe("askSwitchRow", () => {
       origin: askOrigin({}),
       cols: 40,
       ageMs: null,
+      othersExist: false,
       switches: switches({ hasAutoAccept: true, autoAcceptShared: true }),
     });
     expect(view?.kind === "asking" ? view.menu?.map((m) => m.id) : null).toEqual(["browser_auto"]);

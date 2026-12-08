@@ -31,6 +31,7 @@ const ctx: AskCtx = {
   origin: askOrigin({}),
   cols: 40,
   ageMs: null,
+  othersExist: false,
   switches: {
     caps: undefined,
     phase: "unsupported",

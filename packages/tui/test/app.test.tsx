@@ -1982,6 +1982,48 @@ describe("/mcp panel (docs/feat/mcp-tools-panel.md)", () => {
     expect(frame).toContain("❯ ▸ github");
     r.unmount();
   });
+
+  test("a lone main agent's ask draws no asker line", async () => {
+    const broker = new PermissionBroker();
+    const r = render(<App agent={agent} model="qwen3" cwd="/tmp/work" permissions={broker} />);
+    await delay(30);
+    const decision = broker.request({
+      tool: "shell",
+      level: "ask",
+      title: "Run command",
+      detail: "ls",
+      input: {},
+    });
+    await delay(40);
+    const frame = r.lastFrame() ?? "";
+    expect(frame).toContain("Run command");
+    expect(frame).not.toContain("Asked by:");
+    r.stdin.write("n");
+    expect((await decision).allowed).toBe(false);
+    r.unmount();
+  });
+
+  test("a sub-agent's ask names it in words", async () => {
+    const broker = new PermissionBroker();
+    const r = render(<App agent={agent} model="qwen3" cwd="/tmp/work" permissions={broker} />);
+    await delay(30);
+    const decision = broker.request(
+      {
+        tool: "shell",
+        level: "ask",
+        title: "Run command",
+        detail: "ls",
+        input: {},
+      },
+      { agent: { type: "explore", description: "find callers" } },
+    );
+    await delay(40);
+    const frame = r.lastFrame() ?? "";
+    expect(frame).toContain('Asked by: sub-agent explore · "find callers"');
+    r.stdin.write("n");
+    expect((await decision).allowed).toBe(false);
+    r.unmount();
+  });
 });
 
 describe("/skills panel (docs/feat/skills-panel.md)", () => {

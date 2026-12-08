@@ -2,12 +2,13 @@
  * The view-model of THE ask component (docs/fix/mobile-ask-surfaces.md D3), the
  * same card in the session sheet and on the workflow run screen. Pure: it maps
  * the sheet's `asking` state plus the origin to what `AskCard.tsx` draws; the
- * component owns colours, glyph art and spacing only.
+ * component owns colours and spacing only.
  *
- * Trust: `origin` words are pod-supplied display text. The glyph comes from the
- * origin's `kind`, never from the text.
+ * Trust: `origin` words are pod-supplied display text, shown as words only (no
+ * glyph, no colour decision). The asker line comes from the origin's `kind`,
+ * never from the text (docs/feat/ask-asker-line.md).
  */
-import { type AskOrigin, originWords } from "@tentacle/client";
+import { type AskOrigin, askerLine, originWords } from "@tentacle/client";
 import {
   LEASE_DEFAULT_MINUTES,
   type PermissionRequest,
@@ -21,13 +22,13 @@ import { sanitizeDisplay } from "./display-text.ts";
 import type { SheetOptionId, SheetState } from "./permission-sheet.ts";
 import type { SwitchPhase } from "./session-info.ts";
 
-export type AskGlyph =
-  | "mascot"
-  | "arrow.triangle.branch"
-  | "point.topleft.down.to.point.bottomright.curvepath";
-
 export interface AskCtx {
   readonly origin: AskOrigin;
+  /**
+   * Another asker exists in this session (a sub-agent row, a workflow run):
+   * only then does a main-agent ask name itself (ask-asker-line's rule).
+   */
+  readonly othersExist: boolean;
   /** Monospace columns that fit the command box. */
   readonly cols: number;
   /** Milliseconds since the ask appeared; null when unknown. */
@@ -147,7 +148,9 @@ export type AskCardView =
   | {
       readonly kind: "asking";
       readonly origin: {
-        readonly glyph: AskGlyph;
+        /** The asker line in words, or null when it says nothing (a lone main). */
+        readonly asker: string | null;
+        /** The one-word label a queue row uses (never the header's line). */
         readonly lead: string;
         readonly rest: string;
         readonly age: string | null;
@@ -179,17 +182,6 @@ export type AskCardView =
       readonly alsoAsked: string | null;
     }
   | { readonly kind: "returned"; readonly text: string; readonly notice: string };
-
-export function glyphFor(origin: AskOrigin): AskGlyph {
-  switch (origin.kind) {
-    case "main":
-      return "mascot";
-    case "subagent":
-      return "arrow.triangle.branch";
-    case "workflow":
-      return "point.topleft.down.to.point.bottomright.curvepath";
-  }
-}
 
 /** `12s` / `3m` / `1h`. */
 export function askAge(ms: number): string {
@@ -263,7 +255,7 @@ export function askCard(state: SheetState, ctx: AskCtx): AskCardView | null {
   return {
     kind: "asking",
     origin: {
-      glyph: glyphFor(ctx.origin),
+      asker: askerLine(ctx.origin, ctx.othersExist),
       lead: words.lead,
       rest: words.rest,
       age: ctx.ageMs === null ? null : askAge(ctx.ageMs),

@@ -22,13 +22,13 @@ const AGENT = { type: "explore", description: "find callers" };
 
 describe("permissionAgentLine", () => {
   test("type and description", () => {
-    expect(permissionAgentLine(AGENT, 80)).toBe('explore · "find callers"');
+    expect(permissionAgentLine(AGENT, 80)).toBe('Asked by: sub-agent explore · "find callers"');
   });
 
   test("a BACKGROUND child's ask names its id and says so (docs/feat/subagent-background.md)", () => {
     // Mutation: ignore `id` → the line is the foreground one → red.
     expect(permissionAgentLine({ ...AGENT, id: "sa-3" }, 80)).toBe(
-      'sa-3 · explore · "find callers" · background',
+      'Asked by: sub-agent sa-3 · explore · "find callers" · background',
     );
     // The row never wraps: truncated to the width like the foreground one.
     expect(permissionAgentLine({ ...AGENT, id: "sa-3" }, 24).length).toBe(21);
@@ -54,11 +54,19 @@ describe("the dialog's agent row", () => {
     );
 
   test("drawn under the title, and the row count says so", () => {
-    const withAgent = prompt('explore · "find callers"');
+    const withAgent = prompt('Asked by: sub-agent explore · "find callers"');
     const rows = (withAgent.lastFrame() ?? "").split("\n");
-    expect(rows[1]).toBe(' explore · "find callers"');
+    expect(rows[1]).toBe(' Asked by: sub-agent explore · "find callers"');
     expect(rows.length).toBe(permissionPromptRows(2, 1, true, undefined, true));
     withAgent.unmount();
+  });
+
+  test("a main agent's line is the same row, in words", () => {
+    const main = prompt("Asked by: main agent");
+    const rows = (main.lastFrame() ?? "").split("\n");
+    expect(rows[1]).toBe(" Asked by: main agent");
+    expect(rows.length).toBe(permissionPromptRows(2, 1, true, undefined, true));
+    main.unmount();
   });
 
   test("a call's own ask has no row", () => {

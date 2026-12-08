@@ -19,6 +19,7 @@ import {
   LEASE_DEFAULT_MINUTES,
   type PermissionBroker,
   type PermissionRequest,
+  type PermissionRequestOptions,
   type PermissionResponse,
   autoApproves,
   browserHardWords,
@@ -135,8 +136,9 @@ export function permissionCwdLine(cwd: string, columns: number): string {
 }
 
 /**
- * The dialog's row naming the sub-agent that asks (`explore · "find callers"`),
- * truncated to the width. Display only: nothing decides on it.
+ * The dialog's row naming the sub-agent that asks
+ * (`Asked by: sub-agent explore · "find callers"`), truncated to the width.
+ * Display only: nothing decides on it (docs/feat/ask-asker-line.md).
  */
 export function permissionAgentLine(
   agent: PermissionAgent,
@@ -144,10 +146,11 @@ export function permissionAgentLine(
   /** The child's LABEL (its slug, else `agent #N`): its id when absent (D9). */
   label?: string,
 ): string {
+  const name = agent.id !== undefined ? (label ?? agent.id) : agent.type;
   const line =
     agent.id !== undefined
-      ? `${label ?? agent.id} · ${agent.type} · "${agent.description}" · background`
-      : `${agent.type} · "${agent.description}"`;
+      ? `Asked by: sub-agent ${name} · ${agent.type} · "${agent.description}" · background`
+      : `Asked by: sub-agent ${name} · "${agent.description}"`;
   return truncateCells(line, Math.max(10, columns - 3));
 }
 
@@ -532,6 +535,8 @@ export interface PermissionController {
   readonly pending: PermissionRequest | null;
   /** The sub-agent that asks `pending`, or null (the session's own call). */
   readonly pendingAgent: PermissionAgent | null;
+  /** The workflow asker of `pending`, or null (not a workflow's ask). */
+  readonly pendingWorkflow: NonNullable<PermissionRequestOptions["workflow"]> | null;
   /** The call the pending ask is for (its own, or the parent `agent_task` of a sub-agent), or null. */
   readonly pendingCallId: string | null;
   /** The menu options for `pending` (empty when idle). */
@@ -642,6 +647,9 @@ export function usePermissionBroker(
 ): PermissionController {
   const [pending, setPending] = useState<PermissionRequest | null>(null);
   const [pendingAgent, setPendingAgent] = useState<PermissionAgent | null>(null);
+  const [pendingWorkflow, setPendingWorkflow] = useState<NonNullable<
+    PermissionRequestOptions["workflow"]
+  > | null>(null);
   const [pendingCallId, setPendingCallId] = useState<string | null>(null);
   const [selected, setSelected] = useState(0);
   const [autoApprove, setAutoApprove] = useState(() => feed?.current() ?? false);
@@ -823,6 +831,7 @@ export function usePermissionBroker(
         setSelected(0);
         setMode(MENU);
         setPendingAgent(options?.agent ?? null);
+        setPendingWorkflow(options?.workflow ?? null);
         setPendingCallId(options?.toolCallId ?? null);
         setPending(req);
       });
@@ -854,6 +863,7 @@ export function usePermissionBroker(
   return {
     pending,
     pendingAgent: pending ? pendingAgent : null,
+    pendingWorkflow: pending ? pendingWorkflow : null,
     pendingCallId: pending ? pendingCallId : null,
     choices,
     leaseMinutes: leaseMinutesOf(mode),

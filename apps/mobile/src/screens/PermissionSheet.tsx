@@ -48,6 +48,11 @@ export interface PermissionSheetViewProps {
   readonly palette: Palette;
   /** The detent index the sheet is at (0 = peek), fed by the route's `sheetDetentChange`. */
   readonly detent: number;
+  /**
+   * Another asker exists in this session (a sub-agent row, a workflow run): only
+   * then does a main-agent ask name itself (docs/feat/ask-asker-line.md).
+   */
+  readonly othersExist: boolean;
 }
 
 export function PermissionSheetView({
@@ -55,6 +60,7 @@ export function PermissionSheetView({
   state,
   palette,
   detent,
+  othersExist,
 }: PermissionSheetViewProps): JSX.Element {
   const { width } = useWindowDimensions();
   const cols = Math.max(10, Math.floor((width - CHROME_WIDTH) / (MONO_SIZE * MONO_ADVANCE)));
@@ -77,6 +83,7 @@ export function PermissionSheetView({
     cols,
     ageMs: null,
     switches,
+    othersExist,
   });
   const asking = state.kind === "asking" ? state : null;
   const switchRow = asking === null ? null : askSwitchRow(asking.request, switches);
@@ -113,9 +120,10 @@ export function PermissionSheetView({
       style={{ backgroundColor: palette.sheet }}
       keyboardShouldPersistTaps="handled"
     >
-      {view !== null && view.kind === "asking" && asking !== null ? (
+      {view !== null && view.kind === "asking" && asking !== null && view.origin.asker !== null ? (
         // The header band (docs/feat/mobile-tool-toggles.md OD9): the other
-        // ground, so it inverts here (`bg` on the `sheet` ground); no ×.
+        // ground, so it inverts here (`bg` on the `sheet` ground); no ×. A lone
+        // main agent has no asker line, so it draws no band at all.
         <>
           <View testID="perm-band" style={[styles.band, { backgroundColor: palette.bg }]}>
             <AskOrigin palette={palette} view={view} />
