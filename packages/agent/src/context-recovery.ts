@@ -36,16 +36,10 @@ export function pressureInstruction(
   const room = kTokens(Math.max(0, budget.room));
   const window = kTokens(budget.window);
   if (budget.level === "warn") {
-    return (
-      `[context: ~${room} tokens of room left in a ${window} window. Update memory / ` +
-      "the plan if needed, then call context_reset with a restart prompt that lets you carry on.]"
-    );
+    return `[context: ~${room} tokens of room left in a ${window} window. Update memory / the plan if needed, then call context_reset with a restart prompt that lets you carry on.]`;
   }
   if (budget.level === "ultimatum") {
-    return (
-      `[context: only ~${room} tokens of room left. Call context_reset now, with your ` +
-      "restart prompt — nothing else: no other tool call, no other text.]"
-    );
+    return `[context: only ~${room} tokens of room left. Call context_reset now, with your restart prompt — nothing else: no other tool call, no other text.]`;
   }
   return undefined;
 }

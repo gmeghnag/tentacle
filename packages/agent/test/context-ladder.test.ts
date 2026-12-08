@@ -42,7 +42,10 @@ const WINDOW = 262_144;
 /** A summarisation request is the compaction's own model call, not a round. */
 const isSummary = (request: ChatRequest): boolean => {
   const last = request.messages.at(-1)?.content ?? "";
-  return last.startsWith("Summarise the following conversation") || last.startsWith("Here is the briefing so far");
+  return (
+    last.startsWith("Summarise the following conversation") ||
+    last.startsWith("Here is the briefing so far")
+  );
 };
 
 /**
@@ -77,7 +80,11 @@ function climbing(
       const prompt = usages[round] ?? 200;
       round += 1;
       yield { type: "text", delta: "ok" };
-      yield { type: "done", stopReason: "stop", usage: { promptTokens: prompt, completionTokens: 1 } };
+      yield {
+        type: "done",
+        stopReason: "stop",
+        usage: { promptTokens: prompt, completionTokens: 1 },
+      };
     },
   };
 }
@@ -119,8 +126,7 @@ function agentWith(model: ModelProvider, extra: Partial<AgentConfig> = {}): Agen
 const rounds = (requests: readonly ChatRequest[]): ChatRequest[] =>
   requests.filter((request) => !isSummary(request));
 
-const last = (request: ChatRequest | undefined): string =>
-  request?.messages.at(-1)?.content ?? "";
+const last = (request: ChatRequest | undefined): string => request?.messages.at(-1)?.content ?? "";
 
 /**
  * Five turns on one history: 240k → 246k → 252k → 255.2k measured, then the
@@ -256,9 +262,7 @@ describe("T3: the three exits, the ladder's outcomes", () => {
       messages,
     );
     expect(error).toBeInstanceOf(ContextFullError);
-    expect(error instanceof Error ? error.message : "").toContain(
-      "automatic compaction failed:",
-    );
+    expect(error instanceof Error ? error.message : "").toContain("automatic compaction failed:");
     expect(events.some((event) => event.type === "context_reset")).toBe(false);
     expect(messages).toEqual([{ role: "user", content: "hi" }]);
   });
@@ -304,11 +308,7 @@ describe("T3: the three exits, the ladder's outcomes", () => {
       ];
       // Two calls, in order — never again after the compaction drops them.
       const script =
-        issued === 0
-          ? call("c1", 80_000)
-          : issued === 1
-            ? call("c2", 80_000)
-            : undefined;
+        issued === 0 ? call("c1", 80_000) : issued === 1 ? call("c2", 80_000) : undefined;
       issued = Math.min(issued + 1, 2);
       return script === undefined
         ? (async function* () {
@@ -330,7 +330,7 @@ describe("T3: the three exits, the ladder's outcomes", () => {
           permission: "none",
           execute: (input) =>
             Promise.resolve({
-              content: `exit 0\n${`x`.repeat(input.size)}`,
+              content: `exit 0\n${"x".repeat(input.size)}`,
               isError: false,
             }),
         }),

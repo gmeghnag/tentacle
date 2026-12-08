@@ -78,6 +78,16 @@ describe("render", () => {
     ).toBe("\n↻ context reset by the model\n");
   });
 
+  test("an automatic compaction prints its own separator", () => {
+    expect(
+      render({
+        type: "context_reset",
+        messages: [{ role: "user", content: "hi" }],
+        cause: "auto_compact",
+      }),
+    ).toBe("\n↻ context compacted\n");
+  });
+
   test("turn_end reports non-normal stops", () => {
     expect(render({ type: "turn_end", reason: "end_turn" })).toBe("\n");
     expect(render({ type: "turn_end", reason: "max_iterations" })).toBe(

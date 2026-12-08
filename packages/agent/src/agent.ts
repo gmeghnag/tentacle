@@ -111,6 +111,12 @@ import {
   withStatusLine,
 } from "./context-awareness.ts";
 import {
+  ladderRecovery,
+  ladderStep,
+  pressureInstruction,
+  turnFromAfterReplacement,
+} from "./context-recovery.ts";
+import {
   contextResetHistory,
   offeredSkillNames,
   resetPromptOf,
@@ -118,11 +124,6 @@ import {
   skillSetDelta,
 } from "./context-reset.ts";
 import {
-  ladderRecovery,
-  ladderStep,
-  pressureInstruction,
-  turnFromAfterReplacement,
-} from "./context-recovery.ts";import {
   type PromptEnvironment,
   renderEnvironmentBlock,
   withEnvironment,
@@ -659,7 +660,11 @@ export type AgentEvent =
   // own context): `messages` is the new history, the turn goes on over it. A
   // commit point too (the history reflects every event so far) — and, for the
   // daemon, a barrier: a new epoch whose cut names the running turn.
-  | { readonly type: "context_reset"; readonly messages: readonly ChatMessage[]; readonly cause?: "auto_compact" }
+  | {
+      readonly type: "context_reset";
+      readonly messages: readonly ChatMessage[];
+      readonly cause?: "auto_compact";
+    }
   | { readonly type: "turn_end"; readonly reason: AgentStopReason };
 
 /** Map a tool's neutral progress event onto a nested `AgentEvent` for a call. */
@@ -1640,9 +1645,7 @@ export class Agent {
       return fail(
         ladderRecovery({
           autoCompact,
-          ...(input.ladder.compacted !== undefined
-            ? { compacted: input.ladder.compacted }
-            : {}),
+          ...(input.ladder.compacted !== undefined ? { compacted: input.ladder.compacted } : {}),
         }),
       );
     }

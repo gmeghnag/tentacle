@@ -60,37 +60,39 @@ describe("pressureInstruction (T2: thresholds on room left)", () => {
 
 describe("ladderStep (T3: class × step × outcome)", () => {
   test("prune first only when configured and not yet tried", () => {
-    expect(ladderStep({ pruneConfigured: true, pruned: false, autoCompact: true, compacted: false })).toBe(
-      "prune",
-    );
-    expect(ladderStep({ pruneConfigured: false, pruned: false, autoCompact: true, compacted: false })).toBe(
-      "compact",
-    );
-    expect(ladderStep({ pruneConfigured: true, pruned: true, autoCompact: true, compacted: false })).toBe(
-      "compact",
-    );
+    expect(
+      ladderStep({ pruneConfigured: true, pruned: false, autoCompact: true, compacted: false }),
+    ).toBe("prune");
+    expect(
+      ladderStep({ pruneConfigured: false, pruned: false, autoCompact: true, compacted: false }),
+    ).toBe("compact");
+    expect(
+      ladderStep({ pruneConfigured: true, pruned: true, autoCompact: true, compacted: false }),
+    ).toBe("compact");
   });
 
   test("compaction off → fail (after the prune, if any)", () => {
-    expect(ladderStep({ pruneConfigured: false, pruned: false, autoCompact: false, compacted: false })).toBe(
-      "fail",
-    );
-    expect(ladderStep({ pruneConfigured: true, pruned: true, autoCompact: false, compacted: false })).toBe(
-      "fail",
-    );
+    expect(
+      ladderStep({ pruneConfigured: false, pruned: false, autoCompact: false, compacted: false }),
+    ).toBe("fail");
+    expect(
+      ladderStep({ pruneConfigured: true, pruned: true, autoCompact: false, compacted: false }),
+    ).toBe("fail");
   });
 
   test("never twice in one turn", () => {
-    expect(ladderStep({ pruneConfigured: true, pruned: true, autoCompact: true, compacted: true })).toBe(
-      "fail",
-    );
+    expect(
+      ladderStep({ pruneConfigured: true, pruned: true, autoCompact: true, compacted: true }),
+    ).toBe("fail");
   });
 });
 
 describe("ladderRecovery", () => {
   test("off, compacted (with figures), failed (with the reason)", () => {
     expect(ladderRecovery({ autoCompact: false })).toEqual({ kind: "off" });
-    expect(ladderRecovery({ autoCompact: true, compacted: { fromTokens: 255_200, toTokens: 40_000 } })).toEqual({
+    expect(
+      ladderRecovery({ autoCompact: true, compacted: { fromTokens: 255_200, toTokens: 40_000 } }),
+    ).toEqual({
       kind: "compacted",
       fromTokens: 255_200,
       toTokens: 40_000,
@@ -106,20 +108,31 @@ describe("turnFromAfterReplacement (T6: the turn's images survive)", () => {
   test("the opener inside the tail keeps its distance from the end", () => {
     // 100 old messages, opener at 90, tail from 60 → the new history is 50 long
     // (system + summary + the 40-message tail): the opener is 10 from the end.
-    expect(turnFromAfterReplacement({ oldLength: 100, newLength: 50, turnFrom: 90, tailStart: 60 })).toBe(40);
+    expect(
+      turnFromAfterReplacement({ oldLength: 100, newLength: 50, turnFrom: 90, tailStart: 60 }),
+    ).toBe(40);
   });
 
   test("an opener that was summarised starts the turn at the tail's first message", () => {
     // Tail index in the new history: 50 − (100 − 60) = 10.
-    expect(turnFromAfterReplacement({ oldLength: 100, newLength: 50, turnFrom: 30, tailStart: 60 })).toBe(10);
+    expect(
+      turnFromAfterReplacement({ oldLength: 100, newLength: 50, turnFrom: 30, tailStart: 60 }),
+    ).toBe(10);
   });
 
   test("no tail (a whole-history summary) → the turn starts at the end", () => {
-    expect(turnFromAfterReplacement({ oldLength: 100, newLength: 3, turnFrom: 30, tailStart: 100 })).toBe(3);
+    expect(
+      turnFromAfterReplacement({ oldLength: 100, newLength: 3, turnFrom: 30, tailStart: 100 }),
+    ).toBe(3);
   });
 
   test("a turn that began before the tail is never before it in the new history", () => {
-    const moved = turnFromAfterReplacement({ oldLength: 10, newLength: 2, turnFrom: 0, tailStart: 8 });
+    const moved = turnFromAfterReplacement({
+      oldLength: 10,
+      newLength: 2,
+      turnFrom: 0,
+      tailStart: 8,
+    });
     expect(moved).toBe(0);
     expect(moved).toBeLessThanOrEqual(2);
   });
