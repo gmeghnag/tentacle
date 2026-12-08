@@ -1928,6 +1928,8 @@ export const SessionSettingsSchema = z.object({
   contextAwarenessStepPercent: z.number().int().min(1).max(100).optional(),
   contextResetEnabled: z.boolean().optional(),
   contextResetMaxPerMessage: IterationLimitSchema.optional(),
+  /** The recovery ladder's compaction step (context.autoCompact); an older pod drops it = its default. */
+  contextAutoCompact: z.boolean().optional(),
   /** Smart compaction (docs/feat/smart-compaction.md); an older pod drops them = pruning off. */
   contextPruneEnabled: z.boolean().optional(),
   contextPruneAtPercent: z.number().int().min(1).max(100).optional(),

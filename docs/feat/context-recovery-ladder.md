@@ -367,6 +367,52 @@ changed sources clean; `bun run protocol:bump` refreshed `protocol.json` (no
 `protocol.d/` notes). Full `bun run check` left to the gate script (this fix
 round may not run the whole suite).
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-08* (executor, fresh context; the orchestrator's
+script gate, red on this branch and green on `main`)
+
+Reproduced both reds in one run of the two files: `✗ tentacle/SKILL.md is stale`
+(T8) and `✗ T6 the registry's carried keys equal CARRIED's` (`extra:
+["context.autoCompact"]`).
+
+**1. HIGH — builtin skill stale: FIXED.** `bun run skills:gen` regenerated
+`packages/config/builtin-skills/tentacle/SKILL.md` (the new `context` config
+section's one line). That line took the file to 12 112 chars, over the skill's
+pinned 12 000 (`builtin-skills.test.ts` ≤ 12 000), so five static (non-generated)
+sentences were tightened to 11 998: the intro's first clause, the resume line,
+the `--token-command` parenthetical, and two clauses in the pod/attach paragraph.
+The generated blocks were never hand-edited.
+
+**2. HIGH — `context.autoCompact` carried vs CARRIED: FIXED, carried as `W`
+(workspace).** Decision from the design: the ladder lives in the agent loop,
+which runs daemon-side for every runtime *including a pod* (`serve --stdio`), so
+the setting must reach the pod; its siblings `contextAwareness`,
+`contextReset` and `contextPrune` are all `W`. A laptop's `false` must keep a
+pod round from being compacted, while the pod's own env/file still wins (W's
+rule), so `W` — not `P`, and not `no` (default `true` would silently override a
+laptop `false` in every pod). Changes: the optional wire field
+`contextAutoCompact` (`protocol/src/session.ts`: additive, stripped by older
+peers, no bump, no `protocol.d/` note); the `W` row in `CARRIED`
+(`cli/src/carried-settings.ts`); the key's W-table row and the three count pins
+in `carried-settings.test.ts` (10 P + 20 W, 29 keys, 28 sent when
+`agentTaskDescription` is unset); the `CARRIED.length` pin in
+`key-docs-carried.test.ts` (29 → 30); `protocol.json` refreshed with
+`bun run schema:export` (no `protocol.d/` note, so no merge-time bump).
+
+Mutations, each reverted and re-run green:
+
+| Mutation | Result |
+|---|---|
+| `context.autoCompact` back to `carried: "no"` | caught — 2 fails (set + class) |
+| `CARRIED.contextAutoCompact.class` `W` → `P` | caught — 3 fails (class + W overlay) |
+| the generated `context` line deleted from SKILL.md | caught — stale block fails |
+
+**Gate:** the four affected files (builtin-skills, key-docs-carried,
+carried-settings, protocol json-schema) 147 pass / 0 fail; `bun run typecheck`
+0 errors; `bunx biome check` on the four changed sources clean. Full gate left
+to the script.
+
 ## Review
 
 ### Round 1 — REQUEST-CHANGES
@@ -440,3 +486,5 @@ Scope: `git diff main...HEAD`.
 - Off-by-one with the re-ask: found (finding 1).
 
 **Executor:** the plan was followed closely and the earlier findings were fixed with tests. The T6 test was written but never checked by mutation, which is the §9 gap behind both findings.
+
+Verdict: PASS

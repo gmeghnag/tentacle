@@ -4,8 +4,7 @@ description: Use when the user asks how to use tentacle - its commands (run, att
 ---
 # tentacle
 
-tentacle is the agent harness you are running in. Answer from this file and
-the commands below; do not guess flags.
+Answer from this file and the commands below; do not guess flags.
 
 ## Rules
 
@@ -110,6 +109,7 @@ top-level keys:
 - `subagents`: The `agent_task` sub-agent tool: whether, how many, how far.
 - `harnesses`: Other agent harnesses that can run a sub-agent, keyed by instance name.
 - `contextAwareness`: Tell the model how full its context is, once per step of the window.
+- `context`: What the loop does when the context window is nearly full: room-left instructions, then a recovery ladder.
 - `contextReset`: The model may renew its own context with the `context_reset` tool.
 - `contextPrune`: Smart compaction: prune what later rounds superseded from the model's copy, before any summarising compaction.
 - `sessionHop`: The agent may PROPOSE moving this session to another target.
@@ -151,15 +151,15 @@ tentacle rm <name>                              # remove it
 ```
 
 `run` keeps the pod or container on exit and prints the `attach` line; `--rm`
-removes it instead. With Docker or Podman the current folder is mounted into the
-container (`--no-mount` opts out). `attach` also joins a workload tentacle did
-not create: name its engine with `--engine` (default: Kubernetes).
+removes it instead. With Docker or Podman the current folder is mounted
+(`--no-mount` opts out). `attach` also joins a workload tentacle did
+not create (name its engine with `--engine`).
 
 ### Resume a session
 
-`tentacle --resume` picks a saved session of this folder, `--continue` takes the
-newest, and `tentacle --resume <uid>` names one. `tentacle logs` prints a saved
-session without the TUI.
+`--resume` picks a saved session of this folder, `--continue` takes the newest,
+and `--resume <uid>` names one. `tentacle logs` prints a saved session without
+the TUI.
 
 ### Run with no TUI (detach)
 
@@ -178,7 +178,7 @@ tentacle daemon --host 127.0.0.1 --port 4000     # on the host
 tentacle attach ws://<host>:4000               # from the other machine
 ```
 
-A non-loopback `--host` needs a token (`--token-command <cmd>`). A typed `/quit`
+A non-loopback `--host` needs a token (`--token-command`). A typed `/quit`
 ends the session; closing the window only detaches it.
 
 ### Reach a daemon with no open port (the mobile relay)

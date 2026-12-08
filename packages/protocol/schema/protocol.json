@@ -7168,6 +7168,9 @@
         "autoTitle": {
           "type": "boolean"
         },
+        "contextAutoCompact": {
+          "type": "boolean"
+        },
         "contextAwarenessEnabled": {
           "type": "boolean"
         },
