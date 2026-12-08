@@ -56,6 +56,7 @@ const noPermission = (over: Partial<PermissionController> = {}): PermissionContr
   ({
     pending: null,
     pendingAgent: null,
+    pendingWorkflow: null,
     pendingCallId: null,
     choices: [],
     selected: 0,
@@ -223,15 +224,7 @@ describe("S10 app-layout: the frame's geometry, as the inline code computed it",
       const v = frameLayout(
         base({
           permission: ask({
-            pending: {
-              kind: "tool",
-              tool: "shell",
-              level: "ask",
-              title: "Run command",
-              detail: "ls",
-              input: {},
-              workflow: { name: "rassegna-stampa" },
-            } as never,
+            pendingWorkflow: { name: "rassegna-stampa" },
           }),
         }),
       );

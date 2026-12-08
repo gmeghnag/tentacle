@@ -427,9 +427,9 @@ export function frameLayout(input: FrameInput) {
       : permission.pendingAgent !== null
         ? permissionAgentLine(permission.pendingAgent, columns, permissionLabel)
         : askerLine(
-            permission.pending.workflow === undefined
+            permission.pendingWorkflow === null
               ? { kind: "main" }
-              : askOrigin({ workflow: permission.pending.workflow }),
+              : askOrigin({ workflow: permission.pendingWorkflow }),
             othersExist(
               subagents,
               workflowRun !== undefined && workflowRun.endedAt === undefined ? 1 : 0,
