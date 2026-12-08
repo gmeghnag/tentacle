@@ -488,3 +488,33 @@ Scope: `git diff main...HEAD`.
 **Executor:** the plan was followed closely and the earlier findings were fixed with tests. The T6 test was written but never checked by mutation, which is the §9 gap behind both findings.
 
 Verdict: PASS
+
+### Round 3 fixes — EXECUTED
+
+*— deepseek-v4.1, 2026-12-08*
+
+1. **`turnFrom` off-by-one (fixed).** `recoverContext` now computes
+   `nextTurnFrom` BEFORE it appends `TRUNCATION_REASK_NOTE`
+   (`packages/agent/src/agent.ts:1702-1712`), so the re-ask is no longer
+   counted as part of the compacted tail.
+2. **T6 vacuous (fixed).** `packages/agent/test/context-ladder.test.ts` was
+   rewritten. The turn now BEGINS at the picture and already has two answers
+   after it, so `projectOldImages` actually fires: a stale index ages the
+   picture out. A second test covers the `length` exit (two cut answers, the
+   re-ask, the retry) and asserts the retry ends on a user turn.
+   `drive` takes an explicit `newFrom` so the turn can start at the picture.
+
+| Mutation (reverted) | Result |
+|---|---|
+| `turnFromAfterReplacement` returns `newLength` | caught — both new T6 tests fail |
+| all three `turnFrom = outcome.turnFrom` dropped | caught — both new T6 tests fail |
+
+Honest limitation: the `+1` alone (computing with the post-push length) cannot
+be observed through `projectOldImages` — with the end one past the opener there
+is still no answer after it in `[0, end)`, so no aging flips. The two tests pin
+the caller's moved index (mutations above); the one-index correction is proven
+by construction, not by a red test.
+
+**Gate:** `context-ladder.test.ts` 14 pass / 0 fail;
+`context-recovery.test.ts` + `old-images.test.ts` 25 pass / 0 fail;
+`bunx biome check` clean on both changed files. Full gate left to the script.

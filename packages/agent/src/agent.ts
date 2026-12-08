@@ -1696,15 +1696,18 @@ export class Agent {
       input.stage === "length" &&
       compactedTail?.role === "assistant" &&
       (compactedTail.toolCalls ?? []).length === 0;
-    if (reask) {
-      next.push({ role: "user", content: TRUNCATION_REASK_NOTE });
-    }
+    // Computed BEFORE the re-ask is appended: `turnFrom` is the opener's index
+    // in the replacement, and an append at the end never moves it (counting
+    // the re-ask as part of the tail would read one index too high).
     const nextTurnFrom = turnFromAfterReplacement({
       oldLength: input.messages.length,
       newLength: next.length,
       turnFrom: input.turnFrom,
       tailStart: prepared.tailStart,
     });
+    if (reask) {
+      next.push({ role: "user", content: TRUNCATION_REASK_NOTE });
+    }
     // COMMIT: one synchronous stretch, no `await`, up to the event.
     input.messages.length = 0;
     input.messages.push(...next);

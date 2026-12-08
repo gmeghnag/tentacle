@@ -92,11 +92,12 @@ function climbing(
 async function drive(
   agent: Agent,
   messages: ChatMessage[],
+  newFrom = messages.length - 1,
 ): Promise<{ events: AgentEvent[]; error?: unknown }> {
   const events: AgentEvent[] = [];
   try {
     for await (const event of agent.runMessages(messages, "s1", undefined, undefined, {
-      newFrom: messages.length - 1,
+      newFrom,
     })) {
       events.push(event);
     }
@@ -477,30 +478,28 @@ describe("T3: the `length` and `refused` exits", () => {
 });
 
 describe("T6: the current turn's image survives the compaction", () => {
-  test("★ the retry request still carries the picture, not an aged placeholder", async () => {
-    // A history long enough that the compaction SUMMARISES a head and keeps a
-    // short tail (65k window, tail budget 8k tokens). The picture is attached to
-    // THIS turn: a stale `turnFrom` (the OLD index, past the new length) ages it
-    // out of the retry request, so it must move onto the replacement.
-    const image = { id: "b".repeat(64), mimeType: "image/png" as const, size: 10 };
-    const store = {
-      putTool: async () => ({ refused: "not used" }),
-      resolve: () => ({ kind: "none" as const }),
-      holds: () => true,
-      read: async () => null,
-    };
-    let compacted = false;
-    const model = climbing([65_000], (request) => {
-      if (isSummary(request) || !compacted) return undefined;
-      compacted = false;
-      return (async function* () {
-        yield { type: "text", delta: "after" };
-        yield { type: "done", stopReason: "stop" };
-      })();
-    });
+  const image = { id: "b".repeat(64), mimeType: "image/png" as const, size: 10 };
+  const store = {
+    putTool: async () => ({ refused: "not used" }),
+    resolve: () => ({ kind: "none" as const }),
+    holds: () => true,
+    read: async () => null,
+  };
+
+  /** A history long enough that a 65k window summarises a head and keeps a tail. */
+  function longHistory(): ChatMessage[] {
+    const messages: ChatMessage[] = [];
+    for (let i = 0; i < 10; i++) {
+      messages.push({ role: "user", content: `q${i} ${"x".repeat(4000)}` });
+      messages.push({ role: "assistant", content: `a${i} ${"y".repeat(4000)}` });
+    }
+    return messages;
+  }
+
+  function imageAgent(model: ModelProvider): Agent {
     const tools = new ToolRegistry().register(noop);
     tools.register(createImageViewTool());
-    const agent = new Agent({
+    return new Agent({
       model,
       tools,
       env: noopEnv,
@@ -509,25 +508,72 @@ describe("T6: the current turn's image survives the compaction", () => {
       toolImages: store,
       autoCompact: true,
     });
-    const messages: ChatMessage[] = [];
-    for (let i = 0; i < 10; i++) {
-      messages.push({ role: "user", content: `q${i} ${"x".repeat(1800)}` });
-      messages.push({ role: "assistant", content: `a${i} ${"y".repeat(1800)}` });
-    }
-    messages.push({ role: "user", content: "one" });
-    await drive(agent, messages);
-    messages.push({ role: "user", content: "look", attachments: [image] });
-    compacted = true;
-    const { events, error } = await drive(agent, messages);
+  }
 
-    expect(error).toBeUndefined();
-    expect(events.some((event) => event.type === "context_reset")).toBe(true);
+  /** The retry request carries the picture (no aging placeholder for it). */
+  function expectPictureRetried(model: ModelProvider & { readonly requests: ChatRequest[] }): void {
     const retried = rounds(model.requests).at(-1);
     expect(
       retried?.messages.some((m) => (m.attachments ?? []).some((a) => a.id === image.id)),
     ).toBe(true);
-    // …and no placeholder for it in that request.
     expect((retried?.messages ?? []).some((m) => m.content.includes("image_view"))).toBe(false);
+  }
+
+  test("★ the retry request still carries the picture, not an aged placeholder", async () => {
+    // This turn BEGINS at the picture and already holds TWO answers after it
+    // (a steer/hook-continued turn), so `turnFrom` must move onto the
+    // replacement: a stale index (the OLD one, or `newLength`) ages it out.
+    const model = climbing([65_000]);
+    const agent = imageAgent(model);
+    const messages = longHistory();
+    messages.push({ role: "user", content: "one" });
+    await drive(agent, messages); // anchor the window at 65k
+    const opener = messages.length;
+    messages.push({ role: "user", content: "look", attachments: [image] });
+    messages.push({ role: "assistant", content: "first answer" });
+    messages.push({ role: "user", content: "go on" });
+    messages.push({ role: "assistant", content: "second answer" });
+    const { events, error } = await drive(agent, messages, opener);
+
+    expect(error).toBeUndefined();
+    expect(events.some((event) => event.type === "context_reset")).toBe(true);
+    expectPictureRetried(model);
+  });
+
+  test("★ a `length` exit: the re-ask retry still carries the picture", async () => {
+    // A `length` exit keeps the cut reply's partial text, so the ladder appends
+    // a re-ask. Two cut answers follow the picture, so a `turnFrom` computed
+    // past the re-ask (or left stale) ages it out of the retry request.
+    let cutting = false;
+    let cuts = 0;
+    const model = climbing([40_000], (request) => {
+      if (isSummary(request) || !cutting || cuts >= 2) return undefined;
+      cuts++;
+      const last = cuts === 2;
+      return (async function* () {
+        yield { type: "text", delta: `partial ${cuts}` };
+        yield {
+          type: "done",
+          stopReason: "length",
+          usage: { promptTokens: last ? 65_000 : 40_000, completionTokens: 5 },
+        };
+      })();
+    });
+    const agent = imageAgent(model);
+    const messages = longHistory();
+    messages.push({ role: "user", content: "one" });
+    await drive(agent, messages); // anchor at 40k
+    const opener = messages.length;
+    messages.push({ role: "user", content: "look", attachments: [image] });
+    cutting = true;
+    const { events, error } = await drive(agent, messages, opener);
+
+    expect(error).toBeUndefined();
+    expect(events.some((event) => event.type === "context_reset")).toBe(true);
+    expectPictureRetried(model);
+    // The re-ask's retry ends on a user turn, never the cut assistant text.
+    expect(rounds(model.requests).at(-1)?.messages.at(-1)?.role).toBe("user");
+    expect(events.at(-1)).toEqual({ type: "turn_end", reason: "end_turn" });
   });
 });
 
