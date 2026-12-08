@@ -365,3 +365,22 @@ Gate at HEAD: `bun run typecheck` PASS (0 errors, only because of the casts); `b
 Regressions on the round-3 diff: type-only casts plus `.unref()` → `.unref?.()`; runtime behaviour is unchanged under Bun. No new failures.
 
 Executor behaviour: it reverted correctly, but verified against the wrong `tsc` project. The automated gate-fix step then silently re-applied a broader version of the rejected change, so the doc and the tree now disagree.
+
+### Round 4 — REQUEST-CHANGES
+
+*— claude-opus-5-5, 2026-12-08* (fresh context; same model family as rounds 1–3, different model from the executor)
+
+HEAD is `fd198280`, the round-3 doc commit: **no fix commit has landed since round 3**, so the reviewed code is the same as in round 3.
+
+Findings:
+1. **MEDIUM — round-3 finding 1 is still open.** The `as unknown as { unref?(): void }` casts are still in 9 unrelated files (`packages/agent/src/harness/process.ts:197,380,432`, `packages/cli/src/{desktop-cmd.ts:414,shared-auto-accept.ts:46,status-line.ts:155}`, `packages/daemon/src/session-reaper.ts:167,196`, `packages/docker/src/ssh-dialer.ts:324`, `packages/exec/src/{host-execution.ts:543,process-group.ts:290}`, `packages/k8s/src/exec-run.ts`). I re-checked the cause: `scripts/mockup-kit/sources.ts:31` → `apps/mobile/src/permission-sheet.ts:50` (`import type { SwitchPhase } from "./session-info.ts"`) → `session-info.ts:35` (`ui/StatusDot.tsx`), which brings React Native's timer types into the root `tsc` program. `apps/mobile/src/ask-card.ts` adds the same import. **Failure scenario:** the branch's own type change spreads into 6 packages it should not touch. The `status-line.ts`, `ssh-dialer.ts`, `host-execution.ts` and `process-group.ts` calls go from `.unref()` to `.unref?.()`, so if a future runtime returns no `unref`, the code no longer throws but silently keeps the process alive. And every new `setTimeout(...).unref()` in the root program now fails to typecheck. **Fix:** as in round 3 — move `SwitchPhase` into a React-free leaf module, revert the 9 files to main, and correct the Fix-round-2 text.
+
+Gate: the touched tests (17 files) give 279 pass / 0 fail. `bun run lint`: clean. `bun run typecheck`: exit 0, but only because of the casts. I did not re-run the full suite: the code is unchanged since round 3, which recorded 25775 pass / 24 skip / 1 fail (`protocol.json` drift, regenerated at merge).
+
+Mutation: I dropped `req.browserHard === undefined` from the TUI third-row guard (`packages/tui/src/permission-ui.ts:479`). `browser-action-choices.test.ts` then went 1 fail, which is RED as it should be. I reverted it and `git status` is clean.
+
+Attacks tried:
+- **Pod lies about `browserHard` or reports `caps.browser`.** The browser toolset exists only on the laptop's own hosts (`packages/cli/src/worker.ts:110,160`). `browserAutoAnswers` runs only daemon-side (`hosted-session.ts:2119`). So the TUI's third row, or the phone's row, can at most set a switch inside that same pod daemon. That creates no laptop effect and no lasting approval (§7 holds).
+- **`browserAuto` on the wire.** Neither `permission-map.ts` nor the router emits or rebuilds it: it holds.
+- **A hard ask's menu or switch.** `askSwitchRow` gives `interactive:false` and `menu:null`: it holds.
+- **Privacy.** I grepped the diff for IPs, user or host names and key paths: none found.
