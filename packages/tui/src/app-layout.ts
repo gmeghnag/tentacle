@@ -1,5 +1,3 @@
-import type { AppRow, BrowserStatusResult, WorkflowRow } from "@tentacle/protocol";
-import { appsStatusLabel } from "./apps-view.ts";
 /**
  * docs/feat/app-decomposition.md S10 — the frame's VIEW-MODEL, pure and
  * React-free (AGENTS §7: every decision with branching lives in a pure module,
@@ -28,6 +26,9 @@ import { appsStatusLabel } from "./apps-view.ts";
  * (a ref, written by `App`'s `onPillRange` callback). Those arrive as inputs or
  * leave as values.
  */
+import { askOrigin, askerLine, othersExist } from "@tentacle/client";
+import type { AppRow, BrowserStatusResult, WorkflowRow } from "@tentacle/protocol";
+import { appsStatusLabel } from "./apps-view.ts";
 import type { ArtifactConfirmView } from "./artifact-open.ts";
 import { type AttachDraft, attachRowRows, attachRowView } from "./attach-draft.ts";
 import type { DockState } from "./background-focus.ts";
@@ -59,6 +60,7 @@ import { panelView } from "./panel.ts";
 import { replyView } from "./permission-reply.ts";
 import {
   type PermissionController,
+  permissionAgentLine,
   permissionCaption,
   permissionShowsCwd,
   permissionView,
@@ -415,6 +417,24 @@ export function frameLayout(input: FrameInput) {
     permission.pendingAgent?.id === undefined
       ? undefined
       : agentLabel(permission.pendingAgent.id, subagentsRef.current);
+  // The asker line (docs/feat/ask-asker-line.md): words, and a lone main agent
+  // says nothing. A sub-agent keeps its quoted description; a workflow names
+  // itself; a main agent names itself only when another asker exists in the
+  // session. Its row is inside `activeRows`.
+  const permissionAgentRow =
+    permission.pending === null
+      ? null
+      : permission.pendingAgent !== null
+        ? permissionAgentLine(permission.pendingAgent, columns, permissionLabel)
+        : askerLine(
+            permission.pending.workflow === undefined
+              ? { kind: "main" }
+              : askOrigin({ workflow: permission.pending.workflow }),
+            othersExist(
+              subagents,
+              workflowRun !== undefined && workflowRun.endedAt === undefined ? 1 : 0,
+            ),
+          );
   const drawer =
     drawerOpen === null
       ? null
@@ -497,7 +517,7 @@ export function frameLayout(input: FrameInput) {
             : permView.detailRows.length + (permView.intentRow !== null ? 1 : 0),
           permission.pending !== null && permissionShowsCwd(permission.pending),
           replyShown?.rows.length,
-          permission.pendingAgent !== null,
+          permissionAgentRow !== null,
           permission.pending !== null &&
             permissionCaption(permission.pending, permission.leaseMinutes) !== null,
         ) + dockHeight
@@ -580,6 +600,7 @@ export function frameLayout(input: FrameInput) {
     drawer,
     targetLabel,
     permissionLabel,
+    permissionAgentRow,
     dockHeight,
     pill,
     replyMax,

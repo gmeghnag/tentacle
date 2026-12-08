@@ -67,9 +67,36 @@ Red first (module absent / old strings):
 
 ## Execution
 
-*— (executor)*
+*— claude-code (executor; the harness exposes no model id), 2026-12-08*
 
-Screenshots required: simulator 402 and 440 pt widths, light and dark, for (a) a lone main ask (no line) and (b) an ask with sub-agents (line visible); paste paths/notes here. Gate: `bun run check`.
+**Load-bearing check, re-run first.** `askOrigin` (`packages/client/src/ask-origin.ts:60-77`) is fed only structured `agent`/`workflow` fields; `askerLine` reads the resulting `AskOrigin` and nothing else, and no approval or routing path is touched. Pinned by `asker-line.test.ts` (“a workflow named «Main agent» stays a workflow”) and by the unchanged `ask-origin.test.ts`. No AGENTS §7 rule moved: pod text stays display-only.
+
+**As built**, in dependency order:
+1. `packages/client/src/asker-line.ts` (new): `askerLine(origin, othersExist)` and `othersExist(rows, workflowRuns)`; words built from `originWords` (already cut to `NAME_MAX`), never a glyph. Exported from `packages/client/src/index.ts`.
+2. Phone: `ask-card.ts`'s `origin` gained `asker: string | null` and lost `glyph`/`AskGlyph`/`glyphFor`; `AskCtx` gained `othersExist`. `ui/AskCard.tsx`'s `AskOrigin` renders the words (+ `rest`, + age) and returns `null` for a lone main agent; `ui/MascotGlyph.tsx` deleted (only AskCard imported it). `screens/PermissionSheet.tsx` takes `othersExist` and draws **no band at all** when the asker line is null (a 56-pt empty strip would be worse than none). `screens/session/SheetsPane.tsx` passes `othersExist(slice.activity.subagents, 0)`.
+3. TUI: `permissionAgentLine` now reads `Asked by: sub-agent …` (background suffix kept). The row itself is computed in `app-layout.ts` (`permissionAgentRow`) because `permissionPromptRows`'s agent-row flag feeds `activeRows` — the budget must know, so the decision belongs in the pure module (§7), and `AppView.tsx` only paints it (biome's organizeImports moved that file's imports under its doc comment). A main ask names itself only when the session has sub-agent rows or a live `workflowRun`; a `workflow_approve`/workflow-step ask (with `req.workflow`) names the workflow.
+4. `changelog.d/ask-asker-line.changed.md`.
+
+**Drift from the Implementation (and why):**
+- The plan named `apps/mobile/src/ui/SheetsPane.tsx`; it lives at `apps/mobile/src/screens/session/SheetsPane.tsx` (precondition “unverified” resolved).
+- The phone sheet slice has **no workflow-run count** (workflow runs are a separate controller/screen), so the phone passes `0`. Consequence, stated: a *main* ask raised while a workflow run exists is hidden on the phone; a *workflow* ask still names itself (its kind decides), so no asker identity is lost.
+- `mascot-glyph.ts` is **not** deleted: `scripts/mockup-kit/sources.ts:20` and `scripts/test/desktop-mascot-parity.test.ts:3` import `mascotMask`. Only the renderer `ui/MascotGlyph.tsx` (unused after AskCard) went.
+- The TUI asker row is computed in `frameLayout`, not inline in `AppView` (see above): the plan's “AppView calls askerLine” would have desynced `activeRows` from the painted frame.
+- TUI workflow asks name the workflow (the plan only spelled out sub-agent/main): the Context rule covers workflows and `PermissionRequest.workflow` is already there.\n- The mockup kit (`tools/mockup-kit/kit.js`) still draws the old origin glyph in its ask card: it is a hand-maintained design tool, not in the approved Files, and no test pins it to `AskCard.tsx`.
+
+**Red before green** (`| tail` shown for each): the new `asker-line.test.ts` failed on “Cannot find module
+'../src/asker-line.ts'”; the phone tests failed `origin.asker` Received `undefined` (4 fail) and “a lone main agent draws no band at all” before the code; the TUI tests failed `permissionAgentRow` Received `undefined` (8 fail). Every file is green now (`asker-line`, `ask-origin`, `ask-card`, `sheet-head-render`, `browser-ask-switch`, `permission-sheet-desktop`, `permission-agent-line`, `app-layout`: 103 pass / 0 fail; `app.test.tsx`: 125 pass / 0 fail).
+
+**Mutation checks** (§9), both reverted after:
+- `askerLine` main branch → always text ⇒ 4 failures (`askerLine` hidden case, `ask-card`, `app-layout` lone main).
+- `activeRows` flag → `false` ⇒ `app-layout`'s “a main agent's asker row is part of activeRows” fails (the frame would overflow by one row).
+
+**Screenshots.** `scripts/e2e-gate.sh <udid> --only 50-tool-toggles-shots` → `GATE PASS — 1 passed, 0 failed` (137 s); that flow is a screenshot walk through an `EDIT` ask on a session with no sub-agents, at **440 pt** (1320×2868 px), light + dark:
+- `.tentacle/tmp/e2e-mobile/1796754619058/ios26/50-tool-toggles-shots/2026-12-08_193635/50-tool-toggles-shots/takeScreenshot/50-permission-light.png`
+- `…/50-permission-dark.png`
+That flow asserts ids only, so it passes on the old code too (it is the screenshot record, not the red/green proof; the element-walk test is). **Unverified:** the 402-pt pair and the “with sub-agents (line visible)” pair — neither is a flow in the approved Files list, and this run boots one device; the pure/layout tests pin the decision, but a reviewer should eyeball those two cells if they matter.
+
+**Gate:** the orchestrator runs the full `bun run check` after this; `tsc -p apps/mobile --noEmit` and `biome check` on all 17 changed files are clean here.
 
 ## Review
 

@@ -174,6 +174,81 @@ describe("S10 app-layout: the frame's geometry, as the inline code computed it",
     expect(asked.activeRows).toBeGreaterThanOrEqual(1);
   });
 
+  // docs/feat/ask-asker-line.md: the line is words, hidden when it says nothing.
+  describe("the asker line", () => {
+    const ROW = { id: "sa-1", agentType: "explore", description: "d", state: "running" };
+    const ask = (over: Partial<PermissionController> = {}): PermissionController =>
+      noPermission({
+        pending: {
+          kind: "tool",
+          tool: "shell",
+          level: "ask",
+          title: "Run command",
+          detail: "ls",
+          input: {},
+        } as never,
+        choices: [{ label: "Deny", response: { allowed: false } }] as never,
+        ...over,
+      });
+
+    test("a lone main agent draws no row", () => {
+      expect(frameLayout(base({ permission: ask() })).permissionAgentRow).toBeNull();
+    });
+
+    test("a main agent with a sub-agent in the session names itself", () => {
+      const lone = frameLayout(base({ permission: ask() }));
+      const v = frameLayout(
+        base({
+          permission: ask(),
+          subagents: [ROW] as never,
+          subagentsRef: { current: [ROW] as never },
+        }),
+      );
+      expect(v.permissionAgentRow).toBe("Asked by: main agent");
+      // The row is inside the budget: the frame must not grow by a row.
+      expect(v.activeRows).toBe(lone.activeRows + 1);
+    });
+
+    test("a sub-agent's ask keeps its quoted description", () => {
+      const agent = { type: "explore", description: "find callers" };
+      const v = frameLayout(
+        base({
+          permission: ask({ pendingAgent: agent as never }),
+        }),
+      );
+      expect(v.permissionAgentRow).toBe('Asked by: sub-agent explore · "find callers"');
+    });
+
+    test("a workflow ask names the workflow, not the main agent", () => {
+      const v = frameLayout(
+        base({
+          permission: ask({
+            pending: {
+              kind: "tool",
+              tool: "shell",
+              level: "ask",
+              title: "Run command",
+              detail: "ls",
+              input: {},
+              workflow: { name: "rassegna-stampa" },
+            } as never,
+          }),
+        }),
+      );
+      expect(v.permissionAgentRow).toBe("Asked by: workflow rassegna-stampa");
+    });
+
+    test("a current workflow run alone makes a main ask meaningful", () => {
+      const v = frameLayout(
+        base({
+          permission: ask(),
+          workflowRun: { id: "wf-1", name: "rassegna", status: "running" } as never,
+        }),
+      );
+      expect(v.permissionAgentRow).toBe("Asked by: main agent");
+    });
+  });
+
   // A desktop GRANT ask draws one more row than a hard one — the lease caption
   // under the options (docs/feat/desktop-control-d4b.md D4). The two asks are
   // otherwise identical (same option count), so the delta IS that row.

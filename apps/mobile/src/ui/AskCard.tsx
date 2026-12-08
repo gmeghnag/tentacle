@@ -1,10 +1,11 @@
 /**
  * THE ask card (docs/fix/mobile-ask-surfaces.md D4): title · command box (4 rows,
  * the footer link) · `…  Deny  Allow once`, plus `AskOrigin`, the sheet's header
- * row. Drawn from `ask-card.ts`'s
- * view-model; this file owns colours, glyph art and spacing only. The command
- * scrolls inside the card when expanded, the actions sit OUTSIDE the scroll so
- * they stay reachable at any detent. Deny is grey (`fill`/`label`), never red.
+ * row. Drawn from `ask-card.ts`'s view-model; this file owns colours and spacing
+ * only (no icon: the asker line is words, docs/feat/ask-asker-line.md). The
+ * command scrolls inside the card when expanded, the actions sit OUTSIDE the
+ * scroll so they stay reachable at any detent. Deny is grey (`fill`/`label`),
+ * never red.
  * A desktop ask that may lend its window adds `Allow 10 min` and one dim caption
  * (`perm-caption`); which action carries the accent is the VIEW-MODEL's
  * `primary`, never guessed here (docs/feat/desktop-control-d4b.md).
@@ -17,7 +18,6 @@ import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 import type { AskAction, AskCardView, AskMenuItem } from "../ask-card.ts";
 import { DENSE_FONT_SCALE, type Palette, size as SIZE, radius, typography } from "../theme.ts";
 import { Icon } from "./Icon.tsx";
-import { MascotGlyph } from "./MascotGlyph.tsx";
 import { Text, TextInput } from "./Text.tsx";
 
 type Asking = Extract<AskCardView, { kind: "asking" }>;
@@ -33,31 +33,24 @@ export interface AskCardProps {
   readonly children?: ReactNode;
 }
 
-function OriginGlyph({
-  view,
-  color,
-}: { readonly view: Asking; readonly color: string }): JSX.Element {
-  return view.origin.glyph === "mascot" ? (
-    <MascotGlyph color={color} size={18} />
-  ) : (
-    <Icon name={view.origin.glyph} color={color} size={17} />
-  );
-}
-
 /**
- * Who is asking (glyph · lead · rest · age), centred. Not part of the card: the
+ * Who is asking (words · rest · age), centred. Not part of the card: the
  * permission sheet draws it in its header band (docs/feat/mobile-tool-toggles.md
- * OD9).
+ * OD9). `null` when the line says nothing (a lone main agent, ask-asker-line’s
+ * rule), so the band itself is absent too.
  */
 export function AskOrigin({
   palette,
   view,
-}: { readonly palette: Palette; readonly view: Asking }): JSX.Element {
+}: { readonly palette: Palette; readonly view: Asking }): JSX.Element | null {
+  const asker = view.origin.asker;
+  if (asker === null) {
+    return null;
+  }
   return (
     <View style={styles.origin}>
-      <OriginGlyph view={view} color={palette.sec} />
       <Text numberOfLines={1} style={[typography.footnote, styles.shrink, { color: palette.sec }]}>
-        <Text style={{ color: palette.label }}>{view.origin.lead}</Text>
+        <Text style={{ color: palette.label }}>{asker}</Text>
         {view.origin.rest === "" ? "" : ` · ${view.origin.rest}`}
       </Text>
       {view.origin.age === null ? null : (

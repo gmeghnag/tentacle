@@ -135,8 +135,9 @@ export function permissionCwdLine(cwd: string, columns: number): string {
 }
 
 /**
- * The dialog's row naming the sub-agent that asks (`explore · "find callers"`),
- * truncated to the width. Display only: nothing decides on it.
+ * The dialog's row naming the sub-agent that asks
+ * (`Asked by: sub-agent explore · "find callers"`), truncated to the width.
+ * Display only: nothing decides on it (docs/feat/ask-asker-line.md).
  */
 export function permissionAgentLine(
   agent: PermissionAgent,
@@ -144,10 +145,11 @@ export function permissionAgentLine(
   /** The child's LABEL (its slug, else `agent #N`): its id when absent (D9). */
   label?: string,
 ): string {
+  const name = agent.id !== undefined ? (label ?? agent.id) : agent.type;
   const line =
     agent.id !== undefined
-      ? `${label ?? agent.id} · ${agent.type} · "${agent.description}" · background`
-      : `${agent.type} · "${agent.description}"`;
+      ? `Asked by: sub-agent ${name} · ${agent.type} · "${agent.description}" · background`
+      : `Asked by: sub-agent ${name} · "${agent.description}"`;
   return truncateCells(line, Math.max(10, columns - 3));
 }
 
