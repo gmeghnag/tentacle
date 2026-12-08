@@ -349,7 +349,82 @@ done `bun run check` (typecheck → lint → test), lint baseline clean.
 
 ## Execution
 
-*(empty — filled by the executor)*
+*— glm-5.3, 2026-12-08*
+
+**Load-bearing check (re-run on `a472a2d9` + this branch's base `9c88e55b`), before
+any edit** — `.tentacle/tmp/context-bounded-compaction/repro.ts`, output identical
+to Context: `260100 tok: requests=1 sizes=260488 -> CompactError … raise the
+model's output limit`; `300116 tok: requests=1 sizes=300546 -> ModelRequestError:
+400`. After the change (`repro-after.ts`, same fake, `Agent.prepareCompaction`, a
+262,144 window):
+
+```
+history ~260100 tok: OK calls=2 sizes=141325,89275 worst=174093 tailStart=93/105
+history ~300116 tok: OK calls=2 sizes=141325,129333 worst=174093 tailStart=109/121
+```
+
+`worst` is `prompt + maxTokens` over every request (≤ 262,144).
+
+Slice-by-slice (all DONE):
+
+1. **`packages/agent/src/compact.ts`** — `KEEP_RECENT_DIVISOR`, `MAX_CHUNK_SPLITS`,
+   `recentTailStart` (:604), `planSummaryChunks` (:661), `halveChunk` (:410),
+   `planSummaryBudget` (:269), `runSummaryChunk`/`splitChunk` (:388, the rolling path),
+   `summarizeRolling` (:216, returns `{summary, calls}`), `summarizeConversation`
+   now a thin wrapper over it with the new optional `bounds`, `collectSummary`
+   keeps `usage`, `usableSummary` centralises today's cut/empty guards, and
+   `compactedHistory(…, tailStart)` copies the tail with `contextUsage` dropped.
+   Planning uses `HeuristicTokenCounter({charsPerToken: 3})` when no counter is
+   injected.
+2. **`packages/agent/src/agent.ts:1468-1533`** — `prepareCompaction(sessionId,
+   messages, signal)` (window → tail → head skills → rolling summary → history,
+   no mutation) and private `compactionWindow()` (`budgetWindow` + `serverWindow`).
+   `summarize` keeps its signature (no tail, no bounds → today's single call).
+3. **`packages/agent/src/session.ts:449-473`** — `compact` installs
+   `prepareCompaction`'s history and stamps `compacted` on `summaryIndex` ONLY.
+4. **`packages/agent/test/compact-bounded.test.ts`** — 21 tests: the ★ no-overflow
+   test (1.0× and 1.15× window, every `prompt + maxTokens ≤ W`, ≥ 2 calls),
+   rolling briefing, byte-identical single-chunk request (± `maxTokens`),
+   oversized `[part i of n]`, reactive halving (refuse-then-succeed; always-refuse
+   → `CompactError` after exactly 4 requests), `length` under the window → cut, no
+   retry, empty intermediate → no later call, window too small → 0 calls, the ★
+   tail table, `Session.compact` with a tail (stamp only the summary, no
+   `contextUsage` in the tail, skill inside the tail not duplicated),
+   `prepareCompaction` does not mutate, abort leaves the history untouched.
+   `compact.test.ts` (31 tests) unchanged and green.
+5. **`changelog.d/context-bounded-compaction.fixed.md`** — one bullet.
+
+Drift from the Implementation (and why):
+
+- **`summarizeRolling` was added as a sibling of `summarizeConversation`**: the
+  plan needs `prepareCompaction` to return `calls`, which a `string` return
+  cannot carry. `summarizeConversation` keeps its contract (now a wrapper), so
+  every existing caller and test is untouched. The plan's "`summarizeConversation`,
+  extended" holds for `bounds`; the extra export is how `calls` comes out.
+- **`prepareCompaction` does NOT pass the agent's 4-chars/token counter into
+  `bounds`** (Design 2: planning is conservative, 3 chars/token). Only the tail
+  budget uses the agent's counter, as Design 1 reads.
+- **`CompactionPlan` lives in `compact.ts`**, next to `SummaryRun` (the agent
+  imports it) — same data, one fewer cross-module type.
+- **`recentTailStart` returns the LONGEST valid suffix** (smallest index); the
+  first implementation returned the first valid one walking down (the shortest).
+  Caught by the tail test — the fix keeps the size-monotone break and remembers
+  the last valid start. No behaviour change intended by the plan.
+- Not done (deliberate): the optional `hosted-session.ts` comment (comment only,
+  no behaviour); leaving it avoids touching the daemon package.
+
+Mutation checks (non-vacuity, each reverted):
+
+- drop `maxTokens` from the bounded request → ★ no-overflow (and 2 others) RED:
+  `3 fail`.
+- drop the pairing guard in `recentTailStart` → "a pair whose call no longer fits
+  is never split" RED: `1 fail`.
+- stamp `compacted` on every user message (`m.role === "user"`) instead of
+  `i === summaryIndex` → "only the summary is a compaction" RED: `1 fail`.
+
+Gate: iterating with `bun test packages/agent/test/compact*.test.ts` (52 pass,
+0 fail) and `bunx biome check` on the four changed files (clean); the full
+gate is the orchestrator's script.
 
 ## Review
 

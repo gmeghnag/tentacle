@@ -1,0 +1,1 @@
+- **`/compact` on a conversation as large as the context window.** Compaction now summarises in pieces that each fit the model's window (rolling the briefing forward) instead of rendering the whole history into one request, keeps the most recent exchanges verbatim, and tells a too-small window apart from an exhausted output limit.
