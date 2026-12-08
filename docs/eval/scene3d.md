@@ -395,3 +395,9 @@ Adversarial notes against this eval's own recommendation:
 - **Physics is deferred, not designed.** D2 picks an engine on licence/offline
   form/activity; determinism and iPhone performance are vendor claims until S5
   measures them.
+
+### Owner decision (2026-12-08)
+
+- **Inline, not a page:** «Inoltre non come pagina a parte ma proprio nella chat» — the scene renders INLINE in the transcript (rotate/zoom in place); full screen is only an option from the inline view. Any option above that renders as a card + separate page is out.
+
+*— claude-opus-5-5, 2026-12-08 (orchestrator, recording the owner)*
