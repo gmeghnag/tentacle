@@ -399,3 +399,28 @@ Attacks tried:
 - **`browserAuto` on the wire.** Neither `permission-map.ts` nor the router emits or rebuilds it: it holds.
 - **A hard ask's menu or switch.** `askSwitchRow` gives `interactive:false` and `menu:null`: it holds.
 - **Privacy.** I grepped the diff for IPs, user or host names and key paths: none found.
+
+### Round 5 (2026-12-08)
+
+**Verdict: PASS**
+
+*— claude-opus-5-5, 2026-12-08* (fresh context; checks only the round-3/4 finding and looks for regressions)
+
+The round-3/4 finding is **fixed** (`2610ff4a`):
+- `SwitchPhase` now lives in `apps/mobile/src/switch-phase.ts`, which has no imports. `permission-sheet.ts:50` takes the type from there, and `session-info.ts` re-exports it.
+- `git diff main...HEAD -- packages/agent packages/cli packages/daemon packages/docker packages/exec packages/k8s` shows only the intended change: `daemon/src/permission-map.ts` (+6) and its test (+44). There is no `as unknown as` cast and no `.unref?.()` call. A plain two-dot `git diff main` also lists agent files, but only because `main` has moved on since the merge-base (`f3df893d`); this branch does not touch them.
+- Root `bunx tsc --noEmit` and `bunx tsc -p apps/mobile` both exit 0, both run here.
+
+No regressions:
+- The 17 changed test files give 279 pass / 0 fail.
+- `bun run lint` is clean (3348 files).
+- The owner decisions still hold:
+  - The row text is exactly «Browser · act without asking · this session», and the diff adds no «· not browser actions».
+  - A failed step keeps its red dot (`dot` is unchanged) and adds the words «· failed» (`tool-steps.ts` `failedWords`).
+  - The chevron is the same `❯`, rotated through `chevronTurn`.
+
+Nits (not blocking):
+- `apps/mobile/src/ask-card.ts:22` still imports `SwitchPhase` from `./session-info.ts`. Today it is outside the root program, but if the mockup-kit ever imports `ask-card.ts`, the same RN-globals leak comes back. Pointing it at `./switch-phase.ts` would close that.
+- Execution has two «### Fix round 1» headings. The second one is really fix round 3.
+
+I did not re-run the full `bun run test`. That gate belongs to the orchestrator at merge, together with `protocol:bump` (the `protocol.json` drift is expected).
