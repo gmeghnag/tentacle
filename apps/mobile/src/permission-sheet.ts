@@ -47,7 +47,7 @@ import {
 } from "@tentacle/core";
 import type { SessionCapabilitiesWire } from "@tentacle/protocol";
 import { stripAnsi } from "./ansi.ts";
-import type { SwitchPhase } from "./session-info.ts";
+import type { SwitchPhase } from "./switch-phase.ts";
 
 /**
  * How long a freshly-shown ask ignores taps (plan P10; the TUI's open item 3 is

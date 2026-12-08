@@ -32,6 +32,7 @@ import type { ArtifactSeen } from "./artifact-seen-store.ts";
 import { BROWSER_TOOLS_OFF, browserAutoSwitch, browserRowValue } from "./browser-view.ts";
 import { sanitizeDisplay } from "./display-text.ts";
 import { keyedScheduleRows, scheduleMetaText, scheduleTitle } from "./schedule-view.ts";
+import type { SwitchPhase } from "./switch-phase.ts";
 import type { StatusTone } from "./ui/StatusDot.tsx";
 
 /** What the daemon's handshake reported (slice 2's `daemonInfo()`), or `undefined`. */
@@ -121,12 +122,9 @@ export interface CapabilityOp {
   readonly enabled: boolean;
 }
 
-/**
- * Whether the switches can be used now: `on`; `not-open` (no attach answered,
- * F4); `unsupported` (the daemon reported no switches: an older one, F7);
- * `offline` (the link is down, F1).
- */
-export type SwitchPhase = "on" | "not-open" | "unsupported" | "offline";
+/** Re-exported here for the surfaces that already take their facts from this
+ * module; the type itself lives in a React-free leaf (`switch-phase.ts`). */
+export type { SwitchPhase };
 
 /** What the sheet needs to draw the switches (the controller gathers it). */
 export interface CapabilitySwitches {

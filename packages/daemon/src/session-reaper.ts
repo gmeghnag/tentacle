@@ -164,8 +164,7 @@ export function startReaper(
   policy: ReapPolicy | (() => ReapPolicy),
   opts: ReaperOptions = {},
 ): () => void {
-  const set: (fn: () => void, ms: number) => { unref?(): void } =
-    opts.setInterval ?? ((fn, ms) => setInterval(fn, ms) as unknown as { unref?(): void });
+  const set = opts.setInterval ?? ((fn, ms) => setInterval(fn, ms));
   const clear =
     opts.clearInterval ?? ((handle) => clearInterval(handle as ReturnType<typeof setInterval>));
   const report = (error: unknown): void => {
@@ -193,8 +192,7 @@ export function startReaper(
   }
   // The first sweep on its own delay, then the interval: stop clears whichever is live.
   let interval: { unref?(): void } | undefined;
-  const setFirst: (fn: () => void, ms: number) => { unref?(): void } =
-    opts.setTimeout ?? ((fn, ms) => setTimeout(fn, ms) as unknown as { unref?(): void });
+  const setFirst = opts.setTimeout ?? ((fn, ms) => setTimeout(fn, ms));
   const clearFirst =
     opts.clearTimeout ?? ((handle) => clearTimeout(handle as ReturnType<typeof setTimeout>));
   const first = setFirst(() => {

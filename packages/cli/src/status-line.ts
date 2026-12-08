@@ -152,7 +152,7 @@ export class StatusLine {
       this.repaint();
     }, this.intervalMs);
     // Never keep the process alive (the `run` exits when the TUI closes).
-    (this.timer as unknown as { unref?(): void }).unref?.();
+    this.timer.unref();
   }
 
   private stop(): void {

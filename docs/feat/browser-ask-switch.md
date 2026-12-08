@@ -308,9 +308,23 @@ Tests: 6724 mobile pass; the 17 touched package test files pass (345). e2e: `53-
 *— executor (OpenAI chatcmpl harness; exact model id not exposed), 2026-12-08*
 
 1. **Finding 1 (mockup-kit drift).** Red reproduced: `bun test scripts/test/mockup-kit.test.ts` → 41 pass / 1 fail, `"tokens.css:712: committed «--m-transcript-row-run-start-margin-top: 6px;» ≠ source «--m-transcript-row-group-head-gap: 4px;»"`. Ran `bun run mockup-kit` (wrote 3 files; changed `tools/mockup-kit/generated/kit-data.json` and `tokens.css`), re-ran the file → 42 pass / 0 fail.
-2. **Finding 2 (out-of-scope casts).** Reverted commit `99876b2b`'s nine files to `main`'s code (`git diff main -- <those files>` is now empty): no `as { unref?(): void }` spreads, original `.unref()` calls restored. The reviewer's stated root cause did **not** reproduce here: with all nine files at `main`'s code, `./node_modules/.bin/tsc -p apps/mobile` exits 0 (three runs; `--listFiles` shows 52 `packages/{exec,agent}/src` files in the program, so they are checked), i.e. the mobile type environment already resolves Bun's `unref`-bearing timer types. No debt to record; the change was unnecessary as well as out of scope. Mutation check: the pre-fix state is the reverse (`git diff main` non-empty); after the revert it is empty and mobile typecheck is green.
+2. **Finding 2 (out-of-scope casts).** Reverted commit `99876b2b`'s nine files to `main`'s code (`git diff main -- <those files>` is now empty): no `as { unref?(): void }` spreads, original `.unref()` calls restored.
+   **Correction (fix round 1, below):** this bullet claimed the reviewer's cause did not reproduce — it checked only `tsc -p apps/mobile`. The failing program is the ROOT one: `scripts/mockup-kit/sources.ts` → `permission-sheet.ts` → `session-info.ts` → `ui/StatusDot.tsx` brings react-native's globals (`setTimeout` as `number`) into it, so with the nine files at `main`'s code `bunx tsc --noEmit` fails with 12× TS2339 `'unref' does not exist on type 'number'`. The casts added afterwards (`f4e6e382`) only masked that.
 
 No mobile UI change this round, so no e2e flow to gate. `biome check` clean on the changed generated files.
+
+### Fix round 1
+
+*— executor (OpenAI chatcmpl harness; exact model id not exposed), 2026-12-08*
+
+Round-3/4 finding (the only open one) — **FIXED**.
+
+- **Red on the buggy code.** Reverted the nine cast files to `main` and ran the ROOT program: `bunx tsc --noEmit` → 12× `TS2339: Property 'unref' does not exist on type 'number'` (plus TS2322/TS2345 in `session-reaper.ts`). The casts were masking exactly this.
+- **Fix.** `SwitchPhase` now lives in a React-free leaf, `apps/mobile/src/switch-phase.ts` (no imports); `permission-sheet.ts:50` takes it from there; `session-info.ts` imports and re-exports it, so `browser-view.ts` / `ask-card.ts` are untouched. The nine files in `packages/{agent,cli,daemon,docker,exec,k8s}` are back to `main` (`git diff main -- <those paths>` empty: no `as unknown as`, no `.unref?.()`).
+- **Green.** `bunx tsc --noEmit` exit 0; `bunx tsc -p apps/mobile` exit 0; `biome check` on the three changed files: clean.
+- **Mutation.** Pointing `permission-sheet.ts` back at `"./session-info.ts"` makes root `tsc` fail again with 12× TS2339; reverted.
+- **Tests.** Mobile ask/info files: 185 pass / 0 fail (7 files); `scripts/test/mockup-kit.test.ts`: 42 pass / 0 fail.
+- Fix-round-2's text above is corrected: it verified only `tsc -p apps/mobile`, not the root program.
 
 ## Review
 
