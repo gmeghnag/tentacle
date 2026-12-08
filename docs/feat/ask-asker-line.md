@@ -101,3 +101,11 @@ That flow asserts ids only, so it passes on the old code too (it is the screensh
 ## Review
 
 *— (reviewer)*
+
+**Verdict: APPROVE.** Gate subset: 93 pass (7 files) + app.test.tsx 125 pass + mockup/mascot-parity 33 pass; typecheck and lint clean. Full `bun run check` and the simulator e2e were not run.
+
+Mutation: `askerLine` made to always return text → 5 tests failed (client, app-layout ×2, ask-card, sheet-head); reverted, tree clean.
+
+Attacks tried: workflow named «Main agent» (kind decides, holds); null subagents rows (sub-agent ask still shown); no residual `perm-band` / glyph users (`mascot-glyph.ts` is kept for mockup-kit, tests green); trust (display only, no §7 effect). Observation (not blocking): the phone passes `workflowRuns: 0`, but workflow asks always show their line, so it is harmless.
+
+*— claude-opus-5-5, 2026-12-08*
