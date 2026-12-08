@@ -4702,6 +4702,9 @@
           },
           "type": "array"
         },
+        "browserHard": {
+          "type": "string"
+        },
         "explanation": {
           "type": "string"
         },
