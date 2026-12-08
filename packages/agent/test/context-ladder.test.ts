@@ -17,7 +17,7 @@ import type {
   Tool,
 } from "@tentacle/core";
 import { ContextFullError } from "@tentacle/core";
-import { ToolRegistry, createContextResetTool } from "@tentacle/tools";
+import { ToolRegistry, createContextResetTool, createImageViewTool } from "@tentacle/tools";
 import { z } from "zod";
 import type { AgentConfig, AgentEvent } from "../src/index.ts";
 import { Agent } from "../src/index.ts";
@@ -378,5 +378,181 @@ describe("T4: the instruction is live only", () => {
     await drive(bare, messages2);
     const zones = rounds(quiet.requests).filter((request) => last(request).startsWith("[context:"));
     expect(zones).toEqual([]);
+  });
+});
+
+describe("T3: the `length` and `refused` exits", () => {
+  test("★ a `length` stop at a full window: compacted, and the retry ends on a USER turn", async () => {
+    // Turn 1 anchors a healthy fill; turn 2's round is sent and then stops for
+    // lack of room (measured prompt + output fill the window), so the partial
+    // text is kept and the ladder runs. Review round 1 M1: a retry whose
+    // history ends on the cut assistant text is a prefill to some providers.
+    let cut = false;
+    const model = climbing([240_000, 240_000], (request) => {
+      if (isSummary(request) || !cut) return undefined;
+      cut = false; // ONE cut: the retry's answer is a normal round
+      return (async function* () {
+        yield { type: "text", delta: "partial answer" };
+        yield {
+          type: "done",
+          stopReason: "length",
+          usage: { promptTokens: 261_000, completionTokens: 6_000 },
+        };
+      })();
+    });
+    const agent = agentWith(model);
+    const messages: ChatMessage[] = [{ role: "user", content: "one" }];
+    await drive(agent, messages);
+    cut = true;
+    messages.push({ role: "user", content: "two" });
+    const { events, error } = await drive(agent, messages);
+
+    expect(error).toBeUndefined();
+    expect(events.some((event) => event.type === "context_reset")).toBe(true);
+    expect(events.some((event) => event.type === "context_note")).toBe(true);
+    // The partial text is still in the history (today's rule)…
+    expect(messages.some((m) => m.role === "assistant" && m.content === "partial answer")).toBe(
+      true,
+    );
+    // …and the retry is a real request ending on the user's continuation ask.
+    const retried = rounds(model.requests).at(-1);
+    expect(retried?.messages.at(-1)?.role).toBe("user");
+    expect(last(retried)).toContain("cut off at the output limit");
+    expect(events.at(-1)).toEqual({ type: "turn_end", reason: "end_turn" });
+  });
+
+  test("a server refusal: compacted, retried, the turn completes", async () => {
+    let refuse = false;
+    const model = climbing([240_000, 240_000], (request) => {
+      if (isSummary(request) || !refuse) return undefined;
+      refuse = false; // ONE refusal: the retry's answer is a normal round
+      // The provider's 400 shape, which `isContextRefusal` reads.
+      throw Object.assign(new Error("400 prompt is too long"), {
+        name: "ModelRequestError",
+        status: 400,
+        body: JSON.stringify({ message: "prompt is too long: 300000 tokens > 262144 maximum" }),
+      });
+    });
+    const agent = agentWith(model);
+    const messages: ChatMessage[] = [{ role: "user", content: "one" }];
+    await drive(agent, messages);
+    refuse = true;
+    messages.push({ role: "user", content: "two" });
+    const { events, error } = await drive(agent, messages);
+
+    expect(error).toBeUndefined();
+    expect(events.some((event) => event.type === "context_reset")).toBe(true);
+    expect(events.at(-1)).toEqual({ type: "turn_end", reason: "end_turn" });
+  });
+
+  test("★ still full after the compaction: ONE compaction, the notice says from → to", async () => {
+    // A 65k window that CAN compact, and a summary too large to fit: the retry
+    // is planned, still full, and the ladder refuses a second compaction (D5).
+    const huge = "B".repeat(300_000);
+    const model = climbing([65_000], (request) => {
+      if (!isSummary(request)) return undefined;
+      return (async function* () {
+        yield { type: "text", delta: huge };
+        yield { type: "done", stopReason: "stop" };
+      })();
+    });
+    const agent = new Agent({
+      model,
+      tools: new ToolRegistry().register(noop),
+      env: noopEnv,
+      contextBudget: { window: 65_536 },
+      autoCompact: true,
+    });
+    const messages: ChatMessage[] = [{ role: "user", content: "hi" }];
+    await drive(agent, messages);
+    messages.push({ role: "user", content: "and now?" });
+    const { events, error } = await drive(agent, messages);
+
+    expect(error).toBeInstanceOf(ContextFullError);
+    const message = error instanceof Error ? error.message : "";
+    expect(message).toContain("compacted ");
+    expect(message).toContain("still does not fit");
+    expect(events.filter((event) => event.type === "context_reset").length).toBe(1);
+  });
+});
+
+describe("T6: the current turn's image survives the compaction", () => {
+  test("★ the retry request still carries the picture, not an aged placeholder", async () => {
+    // A history long enough that the compaction SUMMARISES a head and keeps a
+    // short tail (65k window, tail budget 8k tokens). The picture is attached to
+    // THIS turn: a stale `turnFrom` (the OLD index, past the new length) ages it
+    // out of the retry request, so it must move onto the replacement.
+    const image = { id: "b".repeat(64), mimeType: "image/png" as const, size: 10 };
+    const store = {
+      putTool: async () => ({ refused: "not used" }),
+      resolve: () => ({ kind: "none" as const }),
+      holds: () => true,
+      read: async () => null,
+    };
+    let compacted = false;
+    const model = climbing([65_000], (request) => {
+      if (isSummary(request) || !compacted) return undefined;
+      compacted = false;
+      return (async function* () {
+        yield { type: "text", delta: "after" };
+        yield { type: "done", stopReason: "stop" };
+      })();
+    });
+    const tools = new ToolRegistry().register(noop);
+    tools.register(createImageViewTool());
+    const agent = new Agent({
+      model,
+      tools,
+      env: noopEnv,
+      contextBudget: { window: 65_536 },
+      attachments: { read: async () => null },
+      toolImages: store,
+      autoCompact: true,
+    });
+    const messages: ChatMessage[] = [];
+    for (let i = 0; i < 10; i++) {
+      messages.push({ role: "user", content: `q${i} ${"x".repeat(1800)}` });
+      messages.push({ role: "assistant", content: `a${i} ${"y".repeat(1800)}` });
+    }
+    messages.push({ role: "user", content: "one" });
+    await drive(agent, messages);
+    messages.push({ role: "user", content: "look", attachments: [image] });
+    compacted = true;
+    const { events, error } = await drive(agent, messages);
+
+    expect(error).toBeUndefined();
+    expect(events.some((event) => event.type === "context_reset")).toBe(true);
+    const retried = rounds(model.requests).at(-1);
+    expect(
+      retried?.messages.some((m) => (m.attachments ?? []).some((a) => a.id === image.id)),
+    ).toBe(true);
+    // …and no placeholder for it in that request.
+    expect((retried?.messages ?? []).some((m) => m.content.includes("image_view"))).toBe(false);
+  });
+});
+
+describe("T8: a steer queued during a slow compaction", () => {
+  test("★ is delivered on the retry, in the same turn (never lost)", async () => {
+    const queued: string[] = [];
+    const model = climbing([255_200], (request) => {
+      // The person types while the summariser runs.
+      if (isSummary(request)) queued.push("STEER MID");
+      return undefined;
+    });
+    const agent = agentWith(model);
+    const messages: ChatMessage[] = [{ role: "user", content: "one" }];
+    await drive(agent, messages);
+    messages.push({ role: "user", content: "two" });
+    const events: AgentEvent[] = [];
+    for await (const event of agent.runMessages(messages, "s1", undefined, () => queued.splice(0), {
+      newFrom: messages.length - 1,
+    })) {
+      events.push(event);
+    }
+
+    expect(events).toContainEqual({ type: "steer", text: "STEER MID" });
+    const retried = rounds(model.requests).at(-1);
+    expect(retried?.messages.at(-1)?.content).toBe("STEER MID");
+    expect(events.at(-1)).toEqual({ type: "turn_end", reason: "end_turn" });
   });
 });

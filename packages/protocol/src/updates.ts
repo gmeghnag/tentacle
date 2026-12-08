@@ -349,10 +349,16 @@ export const TurnEndUpdateSchema = z.object({
  * turn, and its remaining updates follow the cut. `clear` (protocol 21):
  * `/clear` reset the conversation between turns, in the same session —
  * clients show a new, empty chat (docs/feat/clear-keeps-jobs.md).
+ *
+ * `cause: "auto_compact"` (with `context_reset`, docs/feat/context-recovery-ladder.md):
+ * the model made no reset — the loop compacted the history in place at a
+ * context-full exit. Once per turn, no protocol bump: an optional field, and an
+ * older client shows what it shows for any reset.
  */
 export const HistoryReplacedSchema = z.object({
   type: z.literal("history_replaced"),
   reason: z.enum(["compact", "context_reset", "clear"]),
+  cause: z.literal("auto_compact").optional(),
 });
 
 /**

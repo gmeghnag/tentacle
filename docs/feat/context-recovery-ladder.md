@@ -288,7 +288,84 @@ Fakes: the scripted model and `contextBudget` of
 
 ## Execution
 
-*(empty — filled by the executor)*
+### As built (slices 1–3)
+
+*— deepseek, 2026-12-08* (as recorded by the branch; the narrative below is
+reconstructed from the diff, see Fix round 1 for the current state)
+
+- `packages/core/src/truncation.ts`: `ContextRecovery` outcome, one sentence
+  appended to `describeContextFull`.
+- `context.autoCompact` in config: schema, resolve (+source), defaults,
+  key-docs, profile per-key merge, profile-session class, load.
+- `packages/agent/src/context-recovery.ts` (pure): `pressureInstruction`,
+  `ladderStep`, `ladderRecovery`, `turnFromAfterReplacement`.
+- `packages/agent/src/agent.ts`: `pressureInstruction` as a request-only tail
+  message, `recoverContext` (prune → compact → one retry → fail), the
+  `context_reset{cause:"auto_compact"}` event, `maybePrune(force)`, `turnFrom`
+  as `let`.
+- CLI wiring (`autoCompact` to the MAIN agent only), `render.ts` prints
+  «context compacted» for the cause, `docs/guide/configuration.md`.
+- Tests: `context-recovery.test.ts` (pure), `context-ladder.test.ts`
+  (T1, T2, T4, T5, T7), `context-full.test.ts`, config and render tests.
+
+Drift from the Implementation at this point: the daemon/TUI/mobile were left
+"tests only" (step 6) and those tests were not written; step 7's changelog
+fragment was missing. Both are closed in Fix round 1.
+
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-08* (executor, fresh context)
+
+**1. HIGH — the compaction's verbatim tail shown twice: FIXED.** Root cause: the
+barrier could not tell a model reset (its history is all new: append it) from an
+in-turn auto-compaction (its history is `[summary, ...tail]`, the tail copied
+from what the client already shows: appending repeats it). Fix, in dependency
+order: `HistoryReplacedSchema.cause?: "auto_compact"` (optional field, strip
+schema — forward-compatible, no `protocol.d/` note, no bump); the agent's event
+cause reaches the daemon (`hosted-session.ts:4716,6022-6074`); the client
+records it (`remote-session.ts:447-455,2822,2889-2925`) and forwards it on the
+turn's `context_reset` (a tracked turn) or raises the untracked `history`
+activity with reason `compact`; `tui/src/state.ts:875-882` and
+`apps/mobile/src/transcript.ts:804-814` then draw ONE compaction separator
+(reused `compactionItemOf` / `compactionRow`, figures from the summary) and
+append nothing. Red before green (mutations, each reverted):
+
+- daemon `historyReplaced("context_reset", event.cause)` → without cause:
+  `✗ an in-turn AUTO-compaction's barrier … [1 expect]` (daemon test)
+- client `onContextReset(…, replaced.autoCompaction === true)` → `false`:
+  `✗ the turn's event carries the cause … [2 expect]`
+- TUI `if (event.cause === "auto_compact")` → `if (false)`:
+  `✗ keeps the transcript and appends ONE compaction separator … [4 expect]`
+- mobile `if (event.cause === "auto_compact")` → `if (false)`:
+  `✗ keeps the transcript and adds ONE compact step … [2 expect]`
+
+**2. MEDIUM — the `length` retry ended on an assistant turn: FIXED.** The
+`length` exit pushes the cut reply's partial text, so the compacted history can
+end on an assistant message — a prefill to some providers. `recoverContext`
+(`agent.ts:1690-1719`) now pushes `TRUNCATION_REASK_NOTE` (the loop's own re-ask
+wording) inside the commit stretch and yields the matching `context_note`, so
+the retry ends on a user turn. Mutation (`input.stage === "length"` → `false`):
+`✗ a length stop at a full window … [3 expect]`.
+
+**3. MEDIUM — missing planned tests: FIXED (T3-for-`length`/`refused`/still-full,
+T6, T8, T9).** Added: `context-ladder.test.ts` length exit (user-turn assertion +
+partial text kept), server refusal via the provider's 400 shape, still-full
+(ONE compaction, «compacted … still does not fit»), T6 (a long history so the
+compaction summarises a head and keeps a tail; the current turn's image is in
+the retry request and no placeholder), and a steer queued during the compaction
+arriving on the retry. `daemon/test/context-reset-barrier.test.ts` (cause + cut
+names the turn + persisted segment), `tui/test/context-reset.test.ts` and
+`apps/mobile/test/transcript.test.ts` (separator, not a restart row, no second
+tail). T2/T4/T5/T7 already existed.
+
+**4. MEDIUM — changelog fragment: FIXED.** `changelog.d/context-recovery-ladder.added.md`.
+
+**Gate:** `packages/tui/test`, `packages/client/test` and `packages/daemon/test`
+7171 pass / 1 skip (opt-in) / 0 fail; the protocol, agent and CLI files touched
+by the feature 870 pass / 0 fail (87 files); `bunx biome check` on the twelve
+changed sources clean; `bun run protocol:bump` refreshed `protocol.json` (no
+`protocol.d/` notes). Full `bun run check` left to the gate script (this fix
+round may not run the whole suite).
 
 ## Review
 

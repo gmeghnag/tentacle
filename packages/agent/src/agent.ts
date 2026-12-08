@@ -1687,6 +1687,18 @@ export class Agent {
     const next = prepared.history.map((message, index) =>
       index === prepared.summaryIndex ? { ...message, compacted: fact } : message,
     );
+    // A `length` exit kept the cut reply's partial text (`agent.ts:2365-2366`),
+    // so the compacted history can END on an assistant turn — a shape some
+    // providers read as a prefill and reject. Ask to continue first, exactly as
+    // the loop's own truncation re-ask does: the retry ends on a user turn.
+    const compactedTail = next.at(-1);
+    const reask =
+      input.stage === "length" &&
+      compactedTail?.role === "assistant" &&
+      (compactedTail.toolCalls ?? []).length === 0;
+    if (reask) {
+      next.push({ role: "user", content: TRUNCATION_REASK_NOTE });
+    }
     const nextTurnFrom = turnFromAfterReplacement({
       oldLength: input.messages.length,
       newLength: next.length,
@@ -1699,6 +1711,11 @@ export class Agent {
     this.anchors.delete(input.messages);
     this.forgetPrune(input.messages);
     this.config.hooks?.forgetModelRequestBaseline(input.sessionId);
+    if (reask) {
+      // The model-facing note, said to the person as today's re-ask says it
+      // (never a row they typed).
+      yield { type: "context_note", text: TRUNCATION_REASK_NOTE, reason: "continue" };
+    }
     yield { type: "context_reset", messages: [...input.messages], cause: "auto_compact" };
     return {
       kind: "retry",

@@ -801,10 +801,17 @@ function applyAgentEvent(state: State, event: StreamEvent, at: At): State {
         },
       };
     }
-    case "context_reset":
+    case "context_reset": {
       // The model renewed its context mid-turn: the old transcript stays, the
-      // new history follows it.
+      // new history follows it. An in-turn AUTO-compaction (the recovery
+      // ladder) is a COMPACTION, not a renewal: its new history is the old one
+      // plus a summary, so appending it would repeat the verbatim tail — the
+      // transcript stays and ONE step marks the point, as a `/compact`'s.
+      if (event.cause === "auto_compact") {
+        return push(state, (key) => compactionRow(key, event.messages));
+      }
       return appendHistory(state, event.messages);
+    }
     // A foreground sub-agent's progress, on its `agent_task` row — the TUI's
     // rules (`packages/tui/src/state.ts`). Dropping these made a long, legitimate
     // child look like a hang (docs/fix/mobile-chat-glitches.md, item 10). An

@@ -70,6 +70,13 @@ const probe: Tool = {
 
 /** Fakes slice 3's commit: at the probe's commit, replace in place + `context_reset`, no await between. */
 class ResettingAgent extends Agent {
+  constructor(
+    config: ConstructorParameters<typeof Agent>[0],
+    private readonly cause?: "auto_compact",
+  ) {
+    super(config);
+  }
+
   override async *runMessages(
     ...args: Parameters<Agent["runMessages"]>
   ): AsyncGenerator<AgentEvent> {
@@ -83,7 +90,11 @@ class ResettingAgent extends Agent {
         probed = false;
         messages.length = 0;
         messages.push(...FRESH.map((m) => ({ ...m })));
-        yield { type: "context_reset", messages: [...messages] };
+        yield {
+          type: "context_reset",
+          messages: [...messages],
+          ...(this.cause === undefined ? {} : { cause: this.cause }),
+        };
         continue;
       }
       yield event;
@@ -96,12 +107,21 @@ interface Capture {
   readonly turnId: string | undefined;
 }
 
-function makeHosted(o: { readonly hold?: boolean; readonly captures?: Capture[] } = {}) {
-  const agent = new ResettingAgent({
-    model: new ScriptModel(o.hold === true),
-    tools: new ToolRegistry().register(probe),
-    env,
-  });
+function makeHosted(
+  o: {
+    readonly hold?: boolean;
+    readonly captures?: Capture[];
+    readonly cause?: "auto_compact";
+  } = {},
+) {
+  const agent = new ResettingAgent(
+    {
+      model: new ScriptModel(o.hold === true),
+      tools: new ToolRegistry().register(probe),
+      env,
+    },
+    o.cause,
+  );
   const session = new Session(agent, "s1", {
     messages: [{ role: "system", content: "OLD SYSTEM" }],
   });
@@ -233,5 +253,37 @@ describe("context_reset: the daemon's mid-turn barrier", () => {
     }
     expect(code).toBe(DomainErrorCode.NoTurnRunning);
     expect(hosted.running).toBe(false);
+  });
+});
+
+describe("an in-turn AUTO-compaction's barrier (review round 1 H1)", () => {
+  test("★ the update carries the cause, the cut NAMES the turn, and the new segment is persisted", async () => {
+    // The ladder's compaction installs `[summary, ...tail]` mid-turn, exactly as
+    // a `context_reset` does; without the cause on the wire a client cannot tell
+    // the two apart and appends a tail it already shows.
+    const captures: Capture[] = [];
+    const hosted = makeHosted({ captures, cause: "auto_compact" });
+    const seen: KnownSessionUpdateParams[] = [];
+    let atBarrier: SnapshotResult | undefined;
+    hosted.attach({
+      send: (p) => {
+        seen.push(p);
+        if (p.update.type === "history_replaced") atBarrier = hosted.snapshotPage();
+      },
+    });
+    hosted.prompt("t1", [{ type: "text", text: "go" }]);
+    await idle(hosted);
+
+    const barrier = seen.find((p) => p.update.type === "history_replaced");
+    expect(barrier?.update).toEqual({
+      type: "history_replaced",
+      reason: "context_reset",
+      cause: "auto_compact",
+    });
+    // The cut names the running turn, so a resync can rebuild it…
+    expect(atBarrier?.turn).toEqual({ turnId: "t1" });
+    expect(atBarrier?.messages as ChatMessage[]).toEqual([...FRESH]);
+    // …and the compacted history is the one persisted, mid-turn.
+    expect(captures).toContainEqual({ messages: [...FRESH], turnId: "t1" });
   });
 });

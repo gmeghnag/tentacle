@@ -1010,3 +1010,39 @@ describe("a history tool result stamps `endedAt` from the daemon's time", () => 
     }
   });
 });
+
+describe("an in-turn auto-compaction (docs/feat/context-recovery-ladder.md)", () => {
+  // Review round 1 HIGH: the compaction's new history is `[summary, ...tail]`,
+  // the tail copied verbatim from what is already on screen. Appending it (a
+  // model reset's rule) repeated the last exchange; the phone marks the point
+  // with the same `compact` step a `/compact` leaves.
+  const compacted: readonly ChatMessage[] = [
+    {
+      role: "user",
+      content: "Summary of the earlier conversation (compacted to save context):\n\nbrief",
+      compacted: { fromTokens: 255_200, toTokens: 9_100 },
+    },
+    { role: "user", content: "CURRENT TURN PROMPT" },
+    { role: "assistant", content: "recent work" },
+  ];
+
+  test("★ keeps the transcript and adds ONE compact step, never the verbatim tail", () => {
+    const before = fold([
+      { type: "turn_started", turnId: "t", own: true },
+      { type: "user", text: "CURRENT TURN PROMPT", images: [] },
+      text("recent work"),
+    ]);
+    const after = apply(before, {
+      type: "context_reset",
+      messages: compacted,
+      cause: "auto_compact",
+    });
+    expect(after.rows.slice(0, before.rows.length)).toEqual([...before.rows]);
+    expect(after.rows.length).toBe(before.rows.length + 1);
+    expect(after.rows.at(-1)).toMatchObject({ kind: "context", event: "compact", body: "brief" });
+    // Never a second copy of the exchange the summary replaced.
+    expect(after.rows.filter((row) => row.kind === "user" && row.text === "recent work")).toEqual(
+      [],
+    );
+  });
+});

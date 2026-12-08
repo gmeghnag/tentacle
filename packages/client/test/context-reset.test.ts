@@ -48,6 +48,13 @@ const plain: Tool = {
 
 /** Fakes slice 3's commit: at the probe's commit, replace in place + `context_reset`, no await between. */
 class ResettingAgent extends Agent {
+  constructor(
+    config: ConstructorParameters<typeof Agent>[0],
+    private readonly cause?: "auto_compact",
+  ) {
+    super(config);
+  }
+
   override async *runMessages(
     ...args: Parameters<Agent["runMessages"]>
   ): AsyncGenerator<AgentEvent> {
@@ -61,7 +68,11 @@ class ResettingAgent extends Agent {
         probed = false;
         messages.length = 0;
         messages.push(...FRESH.map((m) => ({ ...m })));
-        yield { type: "context_reset", messages: [...messages] };
+        yield {
+          type: "context_reset",
+          messages: [...messages],
+          ...(this.cause === undefined ? {} : { cause: this.cause }),
+        };
         continue;
       }
       yield event;
@@ -85,6 +96,7 @@ function daemon(
     [{ kind: "gate" }, probeCall, done],
     [{ kind: "gate" }, t("after "), t("the reset"), done],
   ],
+  cause?: "auto_compact",
 ) {
   const model = new GatedModel(rounds);
   const next = async (): Promise<void> => {
@@ -95,12 +107,15 @@ function daemon(
     defaultCwd: CWD,
     createAgent: () => {
       const permissions = new PermissionBroker();
-      const agent = new ResettingAgent({
-        model,
-        tools: new ToolRegistry().register(probe).register(plain),
-        env,
-        requestPermission: (req, options) => permissions.request(req, options),
-      });
+      const agent = new ResettingAgent(
+        {
+          model,
+          tools: new ToolRegistry().register(probe).register(plain),
+          env,
+          requestPermission: (req, options) => permissions.request(req, options),
+        },
+        cause,
+      );
       return { agent, permissions };
     },
   });
@@ -289,5 +304,25 @@ describe("context_reset over the real daemon (the mid-turn barrier)", () => {
     ]);
     a.client.close();
     b.client.close();
+  });
+});
+
+describe("an in-turn AUTO-compaction's barrier (review round 1 H1)", () => {
+  test("★ the turn's event carries the cause, so the TUI/mobile mark a COMPACTION, not an append", async () => {
+    // An auto-compaction's new history is `[summary, ...tail]`: the tail is a
+    // copy of what the client already shows. The cause must reach the client,
+    // or both its live fold paths append it and the last exchange appears twice.
+    const d = daemon(undefined, "auto_compact");
+    const a = d.dial();
+    await a.client.initialize();
+    const session = a.client.newSession(undefined, crypto.randomUUID());
+    const run = collect(session.send("go"));
+    await d.next();
+    await until(() => run.into.some((e) => e.type === "context_reset"));
+    await d.next();
+    expect(await run.ended).toBe("ended");
+    const reset = run.into.find((e) => e.type === "context_reset");
+    expect(reset?.type === "context_reset" && reset.cause).toBe("auto_compact");
+    a.client.close();
   });
 });
