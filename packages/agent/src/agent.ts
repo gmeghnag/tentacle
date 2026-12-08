@@ -29,6 +29,8 @@ import {
   type ChatRequest,
   type ContextBudget,
   ContextFullError,
+  type ContextFullStage,
+  type ContextRecovery,
   type ContextUsage,
   type ExecutionEnvironment,
   HeuristicTokenCounter,
@@ -116,6 +118,11 @@ import {
   skillSetDelta,
 } from "./context-reset.ts";
 import {
+  ladderRecovery,
+  ladderStep,
+  pressureInstruction,
+  turnFromAfterReplacement,
+} from "./context-recovery.ts";import {
   type PromptEnvironment,
   renderEnvironmentBlock,
   withEnvironment,
@@ -652,7 +659,7 @@ export type AgentEvent =
   // own context): `messages` is the new history, the turn goes on over it. A
   // commit point too (the history reflects every event so far) — and, for the
   // daemon, a barrier: a new epoch whose cut names the running turn.
-  | { readonly type: "context_reset"; readonly messages: readonly ChatMessage[] }
+  | { readonly type: "context_reset"; readonly messages: readonly ChatMessage[]; readonly cause?: "auto_compact" }
   | { readonly type: "turn_end"; readonly reason: AgentStopReason };
 
 /** Map a tool's neutral progress event onto a nested `AgentEvent` for a call. */
@@ -841,6 +848,15 @@ export interface AgentConfig {
    * window is the user's.
    */
   readonly contextBudget?: { readonly window: number; readonly implicitWindow?: number };
+  /**
+   * The recovery ladder's compaction step (docs/feat/context-recovery-ladder.md
+   * D5/D4): at a context-full exit the loop prunes (only with `contextPrune`),
+   * compacts and retries the round ONCE, instead of failing the turn. Absent →
+   * no ladder: the turn fails as today. The MAIN agent's only — a sub-agent is
+   * never given one, so a child's overflow reaches its parent as the tool's
+   * error.
+   */
+  readonly autoCompact?: boolean;
   readonly contextPrune?: {
     readonly window: number;
     readonly pruneAtPercent: number;
@@ -899,6 +915,16 @@ export interface AgentConfig {
 
 /** What `runToolCalls` reports to the loop: an accepted context reset ran. */
 type RoundOutcome = "context_reset" | undefined;
+
+/** How the recovery ladder left a round (docs/feat/context-recovery-ladder.md). */
+type LadderOutcome =
+  | {
+      readonly kind: "retry";
+      readonly turnFrom: number;
+      readonly compacted?: { readonly fromTokens: number; readonly toTokens: number };
+    }
+  | { readonly kind: "cancelled" }
+  | { readonly kind: "fail"; readonly error: ContextFullError };
 
 /** The `RunOptions` hooks a round's executor calls (the resumed round gets both). */
 interface RoundHooks {
@@ -1325,6 +1351,8 @@ export class Agent {
     caps: SessionCapabilities,
     turnFrom: number,
     server?: number,
+    /** The recovery ladder's prune step: skip the percentage/gain gates (D-ladder). */
+    force = false,
   ): void {
     const configured = this.config.contextPrune;
     if (configured === undefined || !(configured.window > 0)) {
@@ -1338,7 +1366,7 @@ export class Agent {
       this.anchors.get(messages),
       prune.counter ?? this.counter,
     );
-    if (used * 100 < prune.window * prune.pruneAtPercent) {
+    if (!force && used * 100 < prune.window * prune.pruneAtPercent) {
       return;
     }
     const prior = this.pruneState.get(messages);
@@ -1353,8 +1381,9 @@ export class Agent {
     }
     const imageTokens = this.counter.imageTokens;
     if (
+      !force &&
       estimateGain(messages, fresh, { imageTokens }).tokens * 100 <
-      prune.window * prune.minGainPercent
+        prune.window * prune.minGainPercent
     ) {
       return;
     }
@@ -1537,6 +1566,145 @@ export class Agent {
   }
 
   /**
+   * Would a round sent NOW fit? The same estimate `planRequest` makes, without
+   * sending — what the ladder's prune step asks after forcing one batch.
+   */
+  private fitsContext(
+    messages: ChatMessage[],
+    tools: readonly ToolDefinition[],
+    caps: SessionCapabilities,
+    turnFrom: number,
+    server: number | undefined,
+  ): boolean {
+    const configured = this.config.contextBudget;
+    if (configured === undefined || !(configured.window > 0)) {
+      return false;
+    }
+    const budget = planContextBudget({
+      window: this.budgetWindow(configured, server),
+      promptTokens: estimateUsed(
+        this.requestHistory(messages, caps, turnFrom),
+        tools,
+        this.anchors.get(messages),
+        this.counter,
+      ),
+      configuredMaxTokens: this.config.model.maxOutputTokens,
+    });
+    return budget.level !== "full";
+  }
+
+  /**
+   * The recovery ladder (docs/feat/context-recovery-ladder.md D5), entered at a
+   * context-full exit instead of throwing: lossless prune (only where
+   * `contextPrune` is configured) → bounded compaction (where `autoCompact`) →
+   * retry the round. Every other ending is the failure outcome, which names
+   * what the ladder did.
+   *
+   * `ladder` is THIS turn's state (mutated here): a second fill in the same
+   * turn never compacts again — it fails, with the first compaction's figures.
+   * The compaction COMMIT is one synchronous stretch, mirroring
+   * `Session.compact` and `runContextReset`, up to the event (the daemon's
+   * barrier). An abort before it leaves the history untouched.
+   */
+  private async *recoverContext(input: {
+    readonly sessionId: string;
+    readonly messages: ChatMessage[];
+    readonly tools: readonly ToolDefinition[];
+    readonly caps: SessionCapabilities;
+    readonly turnFrom: number;
+    readonly server: number | undefined;
+    readonly signal: AbortSignal | undefined;
+    readonly stage: ContextFullStage;
+    readonly used: number;
+    readonly window: number;
+    readonly serverMessage?: string;
+    readonly ladder: {
+      ran: boolean;
+      compacted?: { readonly fromTokens: number; readonly toTokens: number };
+    };
+  }): AsyncGenerator<AgentEvent, LadderOutcome> {
+    const autoCompact = this.config.autoCompact === true;
+    const fail = (recovery: ContextRecovery | undefined): LadderOutcome => ({
+      kind: "fail",
+      error: new ContextFullError(
+        input.stage,
+        input.used,
+        input.window,
+        input.serverMessage,
+        recovery,
+      ),
+    });
+    if (input.ladder.ran) {
+      // D5: one ladder per turn. The figures of the compaction it installed,
+      // when one ran, so the notice says why the retry was not enough.
+      return fail(
+        ladderRecovery({
+          autoCompact,
+          ...(input.ladder.compacted !== undefined
+            ? { compacted: input.ladder.compacted }
+            : {}),
+        }),
+      );
+    }
+    input.ladder.ran = true;
+    const pruneConfigured = (this.config.contextPrune?.window ?? 0) > 0;
+    let step = ladderStep({ pruneConfigured, pruned: false, autoCompact, compacted: false });
+    if (step === "prune") {
+      this.maybePrune(input.messages, input.tools, input.caps, input.turnFrom, input.server, true);
+      if (this.fitsContext(input.messages, input.tools, input.caps, input.turnFrom, input.server)) {
+        return { kind: "retry", turnFrom: input.turnFrom };
+      }
+      step = ladderStep({ pruneConfigured, pruned: true, autoCompact, compacted: false });
+    }
+    if (step !== "compact") {
+      return fail(ladderRecovery({ autoCompact: false }));
+    }
+    let prepared: CompactionPlan;
+    try {
+      prepared = await this.prepareCompaction(input.sessionId, input.messages, input.signal);
+      input.signal?.throwIfAborted();
+    } catch (error) {
+      if (input.signal?.aborted) {
+        return { kind: "cancelled" };
+      }
+      return fail(
+        ladderRecovery({
+          autoCompact,
+          failure: error instanceof Error ? error.message : String(error),
+        }),
+      );
+    }
+    const to = await this.contextUsage(prepared.history, input.signal);
+    input.signal?.throwIfAborted();
+    const fact = {
+      fromTokens: input.used,
+      toTokens: to.used,
+      ...(to.exact ? { toExact: true as const } : {}),
+    };
+    const next = prepared.history.map((message, index) =>
+      index === prepared.summaryIndex ? { ...message, compacted: fact } : message,
+    );
+    const nextTurnFrom = turnFromAfterReplacement({
+      oldLength: input.messages.length,
+      newLength: next.length,
+      turnFrom: input.turnFrom,
+      tailStart: prepared.tailStart,
+    });
+    // COMMIT: one synchronous stretch, no `await`, up to the event.
+    input.messages.length = 0;
+    input.messages.push(...next);
+    this.anchors.delete(input.messages);
+    this.forgetPrune(input.messages);
+    this.config.hooks?.forgetModelRequestBaseline(input.sessionId);
+    yield { type: "context_reset", messages: [...input.messages], cause: "auto_compact" };
+    return {
+      kind: "retry",
+      turnFrom: nextTurnFrom,
+      compacted: { fromTokens: fact.fromTokens, toTokens: fact.toTokens },
+    };
+  }
+
+  /**
    * The session's history was replaced (`/compact`): the next `model_request`
    * hook reports the whole history as new.
    */
@@ -1715,8 +1883,14 @@ export class Agent {
     // `messages[0, turnFrom)`, so every round of the turn sends those bytes
     // identically and the prompt-cache prefix holds
     // (docs/feat/image-old-on-demand.md D2/F1).
-    const turnFrom = unseen;
-
+    let turnFrom = unseen;
+    // The recovery ladder's state for this turn (docs/feat/context-recovery-ladder.md
+    // D5): entered at most once; a compaction it installed is named by a later
+    // failure. `turnFrom` moves onto the replacement when it commits.
+    const ladder: {
+      ran: boolean;
+      compacted?: { readonly fromTokens: number; readonly toTokens: number };
+    } = { ran: false };
     // Project hooks run only once trusted: decided before a fresh turn runs
     // any hook or tool (never on a resumed turn, which already started).
     const runner = this.config.hooks;
@@ -1961,13 +2135,54 @@ export class Agent {
       // Size the request to the room left (docs/feat/context-exhaustion-s2.md
       // D1/D2/D5): nothing fits → not sent, the turn ends saying why.
       const budget = await this.planRequest(messages, history, request, server, signal);
+      // Room left, said to the model (docs/feat/context-recovery-ladder.md D2/D3):
+      // request-only, at the TAIL, every round in the zone — never in `messages`,
+      // never saved (Q5). Only where `context_reset` is actually offered.
+      const instruction = pressureInstruction(
+        budget,
+        this.config.contextReset !== undefined &&
+          tools.some((tool) => tool.name === CONTEXT_RESET_TOOL_NAME),
+      );
+      if (instruction !== undefined) {
+        request = {
+          ...request,
+          messages: [...request.messages, { role: "user", content: instruction }],
+        };
+      }
       if (budget?.level === "full") {
         if (signal?.aborted) {
           this.notifyTurnEnd(sessionId, "cancelled");
           yield { type: "turn_end", reason: "cancelled" };
           return;
         }
-        throw new ContextFullError("preflight", budget.promptTokens, budget.window);
+        const outcome = yield* this.recoverContext({
+          sessionId,
+          messages,
+          tools,
+          caps,
+          turnFrom,
+          server,
+          signal,
+          stage: "preflight",
+          used: budget.promptTokens,
+          window: budget.window,
+          ladder,
+        });
+        if (outcome.kind === "retry") {
+          if (outcome.compacted !== undefined) {
+            ladder.compacted = outcome.compacted;
+          }
+          budgetFrom++;
+          unseen = 0;
+          turnFrom = outcome.turnFrom;
+          continue;
+        }
+        if (outcome.kind === "cancelled") {
+          this.notifyTurnEnd(sessionId, "cancelled");
+          yield { type: "turn_end", reason: "cancelled" };
+          return;
+        }
+        throw outcome.error;
       }
       if (budget !== undefined && this.config.model.maxOutputTokens !== undefined) {
         request = { ...request, maxTokens: budget.maxTokens };
@@ -2060,12 +2275,39 @@ export class Agent {
         // rather than the default the user never chose
         // (docs/fix/context-window-engines.md D4).
         if (classifyStop({ error, produced: false }) === "server_refused_context") {
-          throw new ContextFullError(
-            "refused",
-            budget?.promptTokens,
-            budget?.window,
-            error instanceof Error ? error.message : String(error),
-          );
+          const serverMessage = error instanceof Error ? error.message : String(error);
+          if (budget === undefined) {
+            throw new ContextFullError("refused", undefined, undefined, serverMessage);
+          }
+          const outcome = yield* this.recoverContext({
+            sessionId,
+            messages,
+            tools,
+            caps,
+            turnFrom,
+            server,
+            signal,
+            stage: "refused",
+            used: budget.promptTokens,
+            window: budget.window,
+            serverMessage,
+            ladder,
+          });
+          if (outcome.kind === "retry") {
+            if (outcome.compacted !== undefined) {
+              ladder.compacted = outcome.compacted;
+            }
+            budgetFrom++;
+            unseen = 0;
+            turnFrom = outcome.turnFrom;
+            continue;
+          }
+          if (outcome.kind === "cancelled") {
+            this.notifyTurnEnd(sessionId, "cancelled");
+            yield { type: "turn_end", reason: "cancelled" };
+            return;
+          }
+          throw outcome.error;
         }
         throw error;
       }
@@ -2121,11 +2363,34 @@ export class Agent {
           messages.push({ role: "assistant", content: text, ...thinking.fact() });
         }
         const measured = (roundUsage?.promptTokens ?? 0) + (roundUsage?.completionTokens ?? 0);
-        throw new ContextFullError(
-          "length",
-          measured > 0 ? measured : budget.promptTokens,
-          budget.window,
-        );
+        const outcome = yield* this.recoverContext({
+          sessionId,
+          messages,
+          tools,
+          caps,
+          turnFrom,
+          server,
+          signal,
+          stage: "length",
+          used: measured > 0 ? measured : budget.promptTokens,
+          window: budget.window,
+          ladder,
+        });
+        if (outcome.kind === "retry") {
+          if (outcome.compacted !== undefined) {
+            ladder.compacted = outcome.compacted;
+          }
+          budgetFrom++;
+          unseen = 0;
+          turnFrom = outcome.turnFrom;
+          continue;
+        }
+        if (outcome.kind === "cancelled") {
+          this.notifyTurnEnd(sessionId, "cancelled");
+          yield { type: "turn_end", reason: "cancelled" };
+          return;
+        }
+        throw outcome.error;
       }
 
       // A reply cut at the output limit (`finish_reason: "length"`) is real work,

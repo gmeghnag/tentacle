@@ -85,6 +85,7 @@ export function applyProfile(file: FileConfig, name: string | undefined): Profil
     models,
     subagents,
     tools,
+    context,
     contextAwareness,
     contextReset,
     contextPrune,
@@ -148,6 +149,9 @@ export function applyProfile(file: FileConfig, name: string | undefined): Profil
         ? { types: { ...rest.types, ...subagents.types } }
         : {}),
     };
+  }
+  if (context) {
+    config.context = { ...base.context, ...context };
   }
   if (contextAwareness) {
     config.contextAwareness = { ...base.contextAwareness, ...contextAwareness };

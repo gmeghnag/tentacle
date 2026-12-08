@@ -145,6 +145,15 @@ describe("profile schema", () => {
     });
   });
 
+  test("context merges per key (mutation: drop the merge → the base `autoCompact` is lost)", () => {
+    const file = FileConfigSchema.parse({
+      context: { autoCompact: true },
+      profiles: { p: { context: {} } },
+    });
+    const applied = applyProfile(file, "p");
+    expect(applied.ok && applied.config.context).toEqual({ autoCompact: true });
+  });
+
   test("no nested profiles, no unknown keys in a profile", () => {
     expect(FileConfigSchema.safeParse({ profiles: { p: { profiles: {} } } }).success).toBe(false);
     expect(FileConfigSchema.safeParse({ profiles: { p: { modle: "x" } } }).success).toBe(false);

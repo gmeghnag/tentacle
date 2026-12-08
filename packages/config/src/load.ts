@@ -259,6 +259,8 @@ export interface TentacleConfig {
   readonly cwd: string;
   readonly maxIterations: number;
   readonly contextWindow: number;
+  /** The recovery ladder's compaction step (on a pod: its own file, else the laptop's, carried). */
+  readonly context: ResolvedConfig["context"];
   /** Tell the model how full its context is (on a pod: its own env and file, else the laptop's, carried). */
   readonly contextAwareness: ResolvedConfig["contextAwareness"];
   /** The model's `context_reset` tool and its cap (on a pod: its own env and file, else the laptop's, carried). */
@@ -1386,6 +1388,7 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Tenta
     cwd,
     maxIterations: resolved.maxIterations,
     contextWindow: resolved.contextWindow,
+    context: resolved.context,
     contextAwareness: resolved.contextAwareness,
     contextReset: resolved.contextReset,
     contextPrune: resolved.contextPrune,

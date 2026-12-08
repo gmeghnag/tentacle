@@ -438,6 +438,23 @@ describe("composeSystemPrompt", () => {
   });
 });
 
+describe("context settings (docs/feat/context-recovery-ladder.md)", () => {
+  test("defaults: automatic compaction ON", () => {
+    const c = resolveConfig(ctx());
+    expect(c.context).toEqual({ autoCompact: true });
+    expect(c.sources.contextAutoCompact).toBe("default");
+  });
+
+  test("the file turns it off; a bad shape is refused", () => {
+    const file = resolveConfig(ctx({ fileConfig: { context: { autoCompact: false } } }));
+    expect(file.context).toEqual({ autoCompact: false });
+    expect(file.sources.contextAutoCompact).toBe("file");
+    expect(FileConfigSchema.safeParse({ context: { autoCompact: false } }).success).toBe(true);
+    expect(FileConfigSchema.safeParse({ context: { autoCompact: "no" } }).success).toBe(false);
+    expect(FileConfigSchema.safeParse({ context: { autocompact: true } }).success).toBe(false);
+  });
+});
+
 describe("contextReset settings", () => {
   test("defaults: enabled, unlimited per message", () => {
     const c = resolveConfig(ctx());

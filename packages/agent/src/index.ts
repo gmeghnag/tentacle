@@ -8,6 +8,7 @@ export * from "./resume.ts";
 export * from "./session-store.ts";
 export * from "./tool-output.ts";
 export * from "./compact.ts";
+export * from "./context-recovery.ts";
 export * from "./context-awareness.ts";
 export * from "./context-reset.ts";
 export * from "./session-skills.ts";
