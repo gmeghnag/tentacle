@@ -428,7 +428,53 @@ gate is the orchestrator's script.
 
 ## Review
 
-*(empty — filled by the reviewer)*
+*— claude-opus-5-5, 2026-12-08* (fresh context; same model family as the planner, different from the executor)
+
+**Verdict: REQUEST-CHANGES.**
+
+**Gate:** lint clean, typecheck clean, `compact*`/`session*` tests 102/0. Full
+`bun run test`: 25758 pass · 24 skip · **4 fail**. Three are deterministic and
+pass (105/0) with `main`'s `agent.ts`/`compact.ts`/`session.ts` swapped in; the
+4th (`reattach` S2 property) failed only under parallel load.
+
+1. **HIGH — gate red, 3 regressions.**
+   a. `packages/agent/src/compact.ts:228` — the unbounded path builds its request
+      WITHOUT `signal` (main passed it): an abort never reaches the provider, a
+      hanging summary hangs `/compact` (`client/test/compact-signal.test.ts:105`).
+      Adding `signal` there makes that test pass.
+   b. `packages/agent/src/agent.ts:1482` — a skill activated inside the tail is no
+      longer re-read: it keeps its activation-time body, breaking the
+      `docs/feat/skills-compaction.md` contract (edited skill picked up)
+      (`cli/test/wiring.test.ts:281-282`). Either re-read tail skill results in
+      place, or get the contract change decided and update the test + that doc.
+   c. `client/test/reattach.test.ts:514` — after a drop the compaction never
+      reaches its model call (`model.calls` stays 1). Not fixed by (a); root
+      cause unpinned (likely the cancel now wins before the first model call).
+2. **MEDIUM — `compact.ts:360-364`**: the budget handed to `classifyStop` names
+   the model's configured cap, not the request's actual cap (`plan.reserve`).
+   A `length` stop with no usage (or zero usage) on a model without
+   `maxOutputTokens` (or a prompt near the bound) reads `context_full` → 3
+   halvings → «does not fit even when split», instead of the cut message.
+   Repro (27k-token history, window 131072, no cap, `length` without usage):
+   `calls 4 -> a part of the conversation does not fit …`. Fix: pass
+   `configuredMaxTokens: plan.reserve`.
+
+Low/nits: `compact.ts:406` counts a pre-send split as a request; split halves
+inherit `single` (first half says «the following conversation» though more
+follows); the «never starts on a tool» / «interleaved steer» tail tests pass
+with the pairing check removed (only the «call no longer fits» test catches it).
+
+**Mutations** (each reverted, tree byte-identical): drop `maxTokens` → ★ overflow
+test + 2 fail ✔; drop the pairing/role check → 1 tail test fails ✔; stamp every
+user message in `Session.compact` → the session test fails ✔.
+
+**Attacks tried:** daemon `awaitsAnswer`/`compactionSummary` (first user msg
+stays the summary — holds); persistence/protocol (no format or wire change —
+holds); `length` misclassification (finding 2); abort path (finding 1a);
+privacy grep of the diff (no IPs/hosts/key paths — holds).
+
+**Executor:** the plan's design is implemented faithfully and narrow tests are
+solid, but the full gate was not green when handed over.
 
 #### Notes / debt (for Review)
 
