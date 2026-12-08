@@ -226,7 +226,7 @@ describe("a steer wakes a blocking shell_output wait (docs/feat/steer-wakes-wait
       start() {
         throw new Error("unused");
       },
-      read: (id) => (id === "bg-1" ? { job, output: "" } : undefined),
+      read: (id: string) => (id === "bg-1" ? { job, output: "" } : undefined),
       list: () => [job],
       kill: () => {
         kills.push(1);
