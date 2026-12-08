@@ -387,3 +387,31 @@ round may not run the whole suite).
 - Commit is one synchronous stretch, and the daemon barrier and persist are unchanged: holds (`hosted-session.ts:4713`).
 - No lock added to the peer: holds.
 - Privacy scan of the diff: clean.
+
+### Round 2 — APPROVE-WITH-NITS
+
+*— claude-opus-5-5, 2026-12-08* (fresh context; a different model family from the executor, deepseek)
+
+Reviewed `8b1108bf..HEAD`, i.e. the round-1 fix plus the gate-script commit.
+
+**Gate:** touched tests 796 pass / 0 fail (ladder, client, daemon barrier, TUI, mobile transcript, protocol incl. json-schema drift); `bun run typecheck` and `bun run lint` clean. Full `bun run test` not run.
+
+**Round-1 findings**
+- **H1 fixed.** The daemon now forwards `cause` on `history_replaced`. That field is optional and stripped by older peers, so no protocol bump is needed (AGENTS §7: new fields are free). `RemoteSession` passes it on the turn's event and sends the frontend `history` as `compact`. The TUI and mobile add ONE compaction separator instead of appending the history.
+- **M2 fixed.** Tests were added for the `length` and `refused` exits and for the daemon, client, TUI and mobile behaviour. A `length` retry now ends on a user turn: `TRUNCATION_REASK_NOTE` is pushed inside the commit.
+- **M3 fixed.** The changelog fragment is present.
+
+**Mutations (each reverted; `git status` clean afterwards):**
+
+| Mutation | Result |
+|---|---|
+| TUI `auto_compact` branch removed | caught (1 fail) |
+| mobile `auto_compact` branch removed | caught (1 fail) |
+| client drops `cause` on the turn event | caught (1 fail) |
+| daemon drops `cause` | caught (1 fail) |
+| ladder re-ask push removed | caught (1 fail) |
+| client `history` reason always `context_reset` | **survives** (5 pass) |
+
+**Nits**
+1. **No test for the `history` branch for a turn this client doesn't track** (`client/src/remote-session.ts:2921`). The code is correct, but if it regresses, a client that is not following that turn shows the tail twice again.
+2. **The ladder emits the `context_note` before `context_reset`** (`agent.ts:1714`). The note therefore falls before the barrier, in the old epoch. The daemon handles it with no `await` (`hosted-session.ts:4690-4760`), so the commit-to-barrier stretch still has no gap, but a client that resyncs after the cut won't see the note. Cosmetic.
