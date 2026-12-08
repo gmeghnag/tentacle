@@ -401,4 +401,19 @@ files: clean. No protocol, daemon, client, TUI or persistence change, so no
 
 ## Review
 
-*— <model-id>, <YYYY-MM-DD>*
+**Verdict: APPROVE-WITH-NITS** — no HIGH/MEDIUM. Fresh context, but the SAME model family as the planner (claude-opus-5-5); shared blind spots possible.
+
+**Gate:** `bun run test` 25741 pass · 24 skip (opt-in only; diff adds no skip) · 0 fail; `bun run lint` clean (3342 files); `bun run typecheck` clean. Touched files: 27/27 pass.
+
+**Premises:** `hosted-session.ts:5868` (sync `session.enqueue`, after the NoTurnRunning throw) TRUE; `:1722` restart re-seed TRUE; every loop round drains first (`agent.ts:1819`) TRUE; `Session.send`/`resume` are the only `runMessages` callers with a drain, both now pass `steer` TRUE; privacy: no IP/user/host/key path in the diff.
+
+**Mutations (each reverted, `git status` clean after):** M1 drop `onSteer` subscribe → T1,T2,T4,T5 fail · M2 steer checked before abort → T4 fails · M3 drop `pending()` check → T3,T6 fail · M5 drop listener try/catch → T9 fails · M6 agent drops `steer` from ctx → T6,T9 fail.
+
+**Findings (low):**
+1. T6 (`steering.test.ts`) enqueues on `tool_start`, i.e. before `execute` runs, so it exercises the `pending()` path, not the push wake (still green under M1). The push wake is covered by T1 (unit) and T9 (real `Session`, probe tool). Nit: rename or add a `steer.count()`-synced variant.
+
+**Attacks tried:** cancel+steer same instant (cancel wins, M2 proves it); output+steer together (steered does no read, output kept — T2); steer that never drains → infinite instant re-wake (no: every round drains at `agent.ts:1819`); send-now successor steers (never reach `Session.enqueue`, turn is being interrupted anyway); listener leak across turns (every exit runs `stop()`; T5 counts 0); unqueue after wake (D4, accepted). No §7 invariant touched: no await/lock in `Connection`, no persistence/protocol change.
+
+**Executor:** diff matches the plan file-for-file; no drift found.
+
+*— claude-opus-5-5, 2026-12-08*
