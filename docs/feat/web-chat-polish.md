@@ -513,6 +513,17 @@ No code changed and no tests were touched.
   of steps 1–3 in "Fix round 1", or waive the four PNGs. Review round 2 says a waiver
   would make that round PASS.
 
+### Screenshots (orchestrator, 2026-12-09 08:30)
+
+*— claude-opus-5-5, 2026-12-09 (orchestrator: ran Fix round 1 steps 1–3, which the executor could not)*
+
+Built the scratch preview (`bunx --cwd apps/web vite build --config …/preview/vite.config.ts`, 473.73 kB JS) and took the four PNGs with headless Chrome 158. **Deviation from the plan:** `--force-dark-mode` does NOT flip `prefers-color-scheme` here (headless follows the Mac's appearance, so the first «light» pair came out dark); the colour scheme is forced with `--blink-settings=preferredColorScheme=1` (light) / `=0` (dark), checked on each PNG.
+
+- [light 1440×900](web-chat-polish/light-1440.png) · [dark 1440×900](web-chat-polish/dark-1440.png)
+- [light 1280×800](web-chat-polish/light-1280.png) · [dark 1280×800](web-chat-polish/dark-1280.png)
+
+Seen on the PNGs: prose in the reading lane, code/table/tool row/ask in the wide lane, user bubble on the right edge; syntax highlighting; «✓ Copied» on the first block; table numeric column right-aligned; «Asked by: Explore 1»; sidebar «Agents in this session» with one sub-agent; disabled paperclip; Stop button while the turn runs. At 1280×800 the ask card is cut by the composer — scroll position of a fixed fixture, not a layout bug (the transcript scrolls).
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-09* (fresh context; this is the same model as the Implementation's author, but a different one from the executor (deepseek))
