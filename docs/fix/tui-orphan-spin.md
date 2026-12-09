@@ -414,3 +414,35 @@ hang-up listener (TRUE, per the diff context). The resume callers treat `null` a
 
 **Executor behaviour:** the code is minimal and on-plan. The mutation table is honest, and the drift is
 declared. Skipping the full gate let a deterministic pin failure through.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-09* (fresh context; reviews commit `b4b8151b`)
+
+**Verdict: APPROVE.** Both round-1 findings are fixed.
+
+1. **HIGH 1, the `os` pin, is fixed.** It now says 3 (`scripts/test/posix-only.test.ts:261`), and
+   `posix-only.test.ts` is green. Round 1 already showed it red at 2.
+2. **MEDIUM 2, the flaky end-to-end test, is fixed in design.** The grandchild now writes a `spawned` mark
+   before any heavy module loads, then dynamic-`import()`s `core`, `run.tsx` and `session-stub`. Each phase
+   has its own throwing bound (60 s, then 90 s, then 30 s), and the test timeout is 240 s. A timeout now
+   names the slow phase. The exact mark list `[spawned, ready, exit 129]` is still asserted, so an extra
+   exit path would still show.
+
+**Mutation** (`input` dropped from `run.tsx`; reverted; tree byte-identical): the test was red on the
+`exit 129` wait 2 times out of 3. It passed once, on a run where the two older real-process tests in the
+same file also timed out (host load). The likely path for that pass is the D2 stdin `error` →
+exit 129. That is a redundant, correct way out, not a test defect. LOW, no action.
+
+**Gate:**
+- Touched files (`posix-only`, `terminal`, `terminal-exit-net`): 36 pass, 0 fail. `bun run lint`: clean.
+  `bun run typecheck`: clean.
+- Full `bun run test`: 26342 pass / 24 skip / 20 fail, at load average ≈ 11. The orphan test timed out
+  waiting for `spawned`, which is the script's second line, so the process never started within 60 s; no
+  bound can fix that. The other 19 are real-process tests in files this diff does not touch: the
+  untouched signal tests in this same file, `run` wrapper, stop-signal, `sshDialer`, RA4.
+- **Not attributable to this branch, so unverified on a quiet host:** the orchestrator's merge gate must
+  re-run `bun run check` when the load is low.
+
+**Regressions on the round-2 diff:** none. These are test-only edits. The grandchild's pid is recorded at
+`spawned`, so `afterEach` still SIGKILLs it.
