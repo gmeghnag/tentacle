@@ -391,6 +391,8 @@ columns and makes grep harder. Not recommended.
 - **Q3 — exit codes: yes** (owner 2026-12-09): 0 done (incl. nothing to do) · 1 real failures only · 2 EVERY usage error · 130 every interruption (Ctrl+C, a «no» to a confirm; the one-shot included) · 129/143 unchanged. Script-visible → a changelog fragment (`fix/exit-codes`).
 - **Q4 — daemon log: yes** (owner 2026-12-09): drop `[daemon]`, prefix the local time — `HH:MM:SS <event> k=v`. Checked: no bench (harness-compare) or orchestration script parses `[daemon]`.
 - **Q5 — failed tool glyph: NO for now** (owner 2026-12-09, «per ora teniamo solo il colore»): the TUI keeps the same `●`, red vs green. Task 6 `fix/tool-fail-glyph` is dropped; reopen only on the owner's word.
+- **Q6 — phone wording: yes** (owner 2026-12-09): the §5 strings onto the rules (`·` joins facts, «Couldn't <verb> · <why>», ONE «Offline · reconnecting…», no full stop, no superfluous info), icons kept.
+- **Go** (owner 2026-12-09): all answered; the tasks below are queued (task 6 dropped by Q5; `feat/cli-voice-json` added).
 
 *— claude-opus-5-5, 2026-12-09 (orchestrator, recording the owner's answers)*
 
