@@ -497,3 +497,36 @@ so the risk is not new.
 
 **Executor:** fixed a gate failure in scope (main has been red since `fix/exit-codes`), then
 stopped before implementing the plan.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-09 (fresh context; a different model from the Sonnet executor)*
+
+**Verdict: REQUEST-CHANGES.** Round 1's HIGH is addressed: the plan is now implemented
+(42 files). One test file the executor did not update leaves the gate red.
+
+1. **HIGH: `packages/cli/test/logs-watch.test.ts` has 4 failures, with the same result alone or
+   in the whole `packages/cli` run (5177 pass, 4 fail).**
+   - `:257` waits for `"watching"`, but the text now says `Watching …`, so the test times out
+     after 15 s. This is the same rename the executor fixed in `logs-follow-detached.test.ts`.
+   - `:329` expects 1 from `--connect` with no uid. OD4 makes that 2, so the test is stale.
+   - `:437` and `:485` pin the comment "the FULL id, never the prefix". `logs --connect <prefix>`
+     now prints only `Reading 025e6a9d …`, so the user no longer sees which session the prefix
+     resolved to. Either restore the full id in that line (`logs-cmd.ts`) or update these tests
+     with a reason that cites `docs/feat/session-short-id.md`.
+
+**Gate:** typecheck clean; lint clean (3490 files). The other tests that import cli code from
+tui, daemon and mobile (devices, notice, ws-device-route, pairing e2e) pass 65/65.
+
+**Mutations** (each reverted; `git status` was clean afterwards):
+- The JSON `exit` of `config.unknown_key` set to 1 while the command still returns 2 →
+  `--json config get nosuch.key` fails. The plan's lie-to-scripts failure mode is pinned.
+- `untrustedText` dropped from `rm.not_found` → nothing fails. That is acceptable: `say.ts`
+  D5 strips controls behind it.
+- `say.ts` `field()` stripping disabled → 4 tests in `say.test.ts` fail (D5 is pinned).
+
+**Latest commit** (`pair-cli.ts` wraps `say`; config, logs-follow and model-free expectations
+updated to the new words and exits): correct, and it caused no regressions.
+
+**Executor:** a broad, faithful implementation that records its drift honestly. It ran only
+"the 21 touched files", so it missed `logs-watch.test.ts`.
