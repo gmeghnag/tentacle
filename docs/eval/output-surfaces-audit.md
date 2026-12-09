@@ -388,6 +388,7 @@ columns and makes grep harder. Not recommended.
 - **Machine-readable output** (owner 2026-12-09, «sì aggiungi json»): `say.ts` gets a second renderer — one JSON object per message on stderr (`--json` / an env switch), fields `level`, `code` (a STABLE id, e.g. `config.not_a_folder`; the words may change, the code may not), `what`, `why`, `errno` (when there is one), `next` (the command, or null), `exit`. New task **`feat/cli-voice-json`**, right after `feat/cli-voice` (same module).
 - **Q2 — `Error ·` only outside the chat: yes** (owner 2026-12-09). Shell: a command that did not happen, exit ≠ 0. Chat: a failure stays `Warning` (the session goes on).
 - **Rule: always drop superfluous information** (owner 2026-12-09, «cerchiamo di togliere sempre informazioni superflue»). Every message is checked against it: keep only what the reader needs to understand or act; no repeated subject, no internal ids/paths/class names unless they are the thing to act on, no «please», no restating the command just typed. When in doubt, cut. Applies to every task of this eval (and to the JSON `what`/`why`).
+- **Q3 — exit codes: yes** (owner 2026-12-09): 0 done (incl. nothing to do) · 1 real failures only · 2 EVERY usage error · 130 every interruption (Ctrl+C, a «no» to a confirm; the one-shot included) · 129/143 unchanged. Script-visible → a changelog fragment (`fix/exit-codes`).
 
 *— claude-opus-5-5, 2026-12-09 (orchestrator, recording the owner's answers)*
 
