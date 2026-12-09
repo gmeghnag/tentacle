@@ -175,6 +175,8 @@ export type RootStackParams = {
   Session: SessionRoute;
   /** The Settings screen (docs/feat/mobile-lock.md D6): app lock + Export logs. No params. */
   Settings: undefined;
+  /** Connect a browser (docs/feat/web-grant-pairing.md §5): the in-app scanner + one sheet. No params. */
+  ConnectBrowser: undefined;
   /** The artifacts gallery (docs/feat/model-artifacts.md D9): a session's artifacts. */
   ArtifactGallery: ArtifactGalleryRoute;
   /**

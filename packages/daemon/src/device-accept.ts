@@ -305,6 +305,9 @@ export function acceptDevice(channel: ByteCarrier, deps: AcceptDeviceDeps): Devi
           const connection = new Connection(secure, deps.sessionHost, deps.onError, {
             maxFrameBytes: deps.maxFrameBytes ?? DEFAULT_MAX_FRAME_BYTES,
             principal,
+            // The phone's grant API (S3). Every device-route connection gets it;
+            // `Connection` still refuses any principal but `device`.
+            webGrants: authority,
             ...(deps.hooksTrustPrecheck ? { hooksTrustPrecheck: deps.hooksTrustPrecheck } : {}),
           });
           // ONE handle for this connection: the authority holds it for a revoke,

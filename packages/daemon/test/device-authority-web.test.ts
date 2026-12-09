@@ -313,3 +313,128 @@ describe("the poll closes web connections", () => {
     }
   });
 });
+
+describe("issueWebGrant / listWebGrants (S3, docs/feat/web-grant-pairing.md §3)", () => {
+  const request = (browser: number, over: { ttlMs?: number } = {}) => ({
+    browserKey: key(browser),
+    browserPqId: pq(browser),
+    sessionId: "s1",
+    scope: "read" as const,
+    label: "Firefox secret-label",
+    origin: "https://secret-origin.example",
+    ttlMs: over.ttlMs ?? 8 * HOUR,
+  });
+
+  test("a registry device key and an adoptable legacy key are refused, nothing recorded", () => {
+    const t = setup();
+    try {
+      const legacy = addDevice(t.configDir, {
+        publicKey: key(4),
+        pqId: pq(4),
+        name: "old phone",
+        now: 6_000,
+      });
+      if (!legacy.ok) throw new Error(legacy.reason);
+      expect(t.authority.issueWebGrant(t.phone.id, request(2))).toEqual({
+        ok: false,
+        reason: "registry-key",
+      });
+      expect(t.authority.issueWebGrant(t.phone.id, request(4))).toEqual({
+        ok: false,
+        reason: "registry-key",
+      });
+      expect(t.grants.size()).toBe(0);
+    } finally {
+      t.authority.stop();
+    }
+  });
+
+  test("an issued grant admits its browser as `web`; the audit names ids only", () => {
+    const t = setup();
+    try {
+      const out = t.authority.issueWebGrant(t.phone.id, request(9));
+      expect(out.ok).toBe(true);
+      if (!out.ok) return;
+      expect(out.expiresAt).toBe(10_000 + 8 * HOUR);
+      const verdict = t.authority.authorize(key(9), pq(9));
+      expect(verdict !== false && verdict.kind).toBe("web");
+      const line = t.audit.find((l) => l.startsWith("web-grant "));
+      expect(line).toBe(
+        `web-grant ${out.grantId.slice(0, 8)} by ${t.phone.id.slice(0, 8)} scope=read ttl=8h`,
+      );
+      const hex = Buffer.from(key(9)).toString("hex");
+      for (const l of t.audit) {
+        expect(l.includes("secret")).toBe(false);
+        expect(l.includes(hex)).toBe(false);
+      }
+    } finally {
+      t.authority.stop();
+    }
+  });
+
+  test("store refusals pass through (ttl, duplicate key)", () => {
+    const t = setup();
+    try {
+      expect(t.authority.issueWebGrant(t.phone.id, request(9, { ttlMs: 25 * HOUR }))).toEqual({
+        ok: false,
+        reason: "ttl",
+      });
+      expect(t.authority.issueWebGrant(t.phone.id, request(9)).ok).toBe(true);
+      expect(t.authority.issueWebGrant(t.phone.id, request(9))).toEqual({
+        ok: false,
+        reason: "duplicate-key",
+      });
+    } finally {
+      t.authority.stop();
+    }
+  });
+
+  test("without a store → unavailable; the listing is empty", () => {
+    const t = setup();
+    t.authority.stop();
+    const bare = new DeviceAuthority({
+      project: TEST_PROJECT,
+      configDir: t.configDir,
+      timers: { setInterval: () => 0, clearInterval() {} },
+    });
+    try {
+      expect(bare.issueWebGrant(t.phone.id, request(9))).toEqual({
+        ok: false,
+        reason: "unavailable",
+      });
+      expect(bare.listWebGrants(t.phone.id)).toEqual([]);
+    } finally {
+      bare.stop();
+    }
+  });
+
+  test("listWebGrants: live rows, `mine` per caller, `connected` from the live count", () => {
+    const t = setup();
+    try {
+      const out = t.authority.issueWebGrant(t.phone.id, request(9));
+      if (!out.ok) throw new Error(out.reason);
+      expect(t.authority.listWebGrants(t.phone.id)).toEqual([
+        {
+          grantId: out.grantId,
+          label: "Firefox secret-label",
+          origin: "https://secret-origin.example",
+          sessionId: "s1",
+          scope: "read",
+          issuedAt: 10_000,
+          expiresAt: 10_000 + 8 * HOUR,
+          connected: false,
+          mine: true,
+        },
+      ]);
+      expect(t.authority.listWebGrants("someone-else")[0]?.mine).toBe(false);
+      const s = socket();
+      t.authority.register(`web:${out.grantId}`, s);
+      expect(t.authority.listWebGrants(t.phone.id)[0]?.connected).toBe(true);
+      expect(t.authority.revokeWebGrant(out.grantId)).toBe(true);
+      expect(s.closed).toBe(1);
+      expect(t.authority.listWebGrants(t.phone.id)).toEqual([]);
+    } finally {
+      t.authority.stop();
+    }
+  });
+});

@@ -2065,6 +2065,134 @@
       "properties": {},
       "type": "object"
     },
+    "DeviceWebGrantParams": {
+      "additionalProperties": true,
+      "properties": {
+        "browserKey": {
+          "$ref": "#/$defs/WebKey32"
+        },
+        "browserPqId": {
+          "$ref": "#/$defs/WebKey32"
+        },
+        "label": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$",
+          "type": "string"
+        },
+        "origin": {
+          "maxLength": 200,
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$",
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/WebGrantScope"
+        },
+        "sessionId": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "ttlMs": {
+          "exclusiveMinimum": 0,
+          "maximum": 86400000,
+          "type": "integer"
+        }
+      },
+      "required": ["browserKey", "browserPqId", "label", "origin", "scope", "sessionId", "ttlMs"],
+      "type": "object"
+    },
+    "DeviceWebGrantResult": {
+      "discriminator": {
+        "mapping": {
+          "granted": "#/$defs/DeviceWebGrantResultGranted",
+          "refused": "#/$defs/DeviceWebGrantResultRefused"
+        },
+        "propertyName": "status"
+      },
+      "oneOf": [
+        {
+          "$ref": "#/$defs/DeviceWebGrantResultGranted"
+        },
+        {
+          "$ref": "#/$defs/DeviceWebGrantResultRefused"
+        }
+      ]
+    },
+    "DeviceWebGrantResultGranted": {
+      "additionalProperties": true,
+      "properties": {
+        "expiresAt": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "grantId": {
+          "$ref": "#/$defs/WebGrantId"
+        },
+        "status": {
+          "const": "granted",
+          "type": "string"
+        }
+      },
+      "required": ["expiresAt", "grantId", "status"],
+      "type": "object"
+    },
+    "DeviceWebGrantResultRefused": {
+      "additionalProperties": true,
+      "properties": {
+        "reason": {
+          "maxLength": 40,
+          "minLength": 1,
+          "type": "string"
+        },
+        "status": {
+          "const": "refused",
+          "type": "string"
+        }
+      },
+      "required": ["reason", "status"],
+      "type": "object"
+    },
+    "DeviceWebGrantsParams": {
+      "additionalProperties": true,
+      "properties": {},
+      "type": "object"
+    },
+    "DeviceWebGrantsResult": {
+      "additionalProperties": true,
+      "properties": {
+        "grants": {
+          "items": {
+            "$ref": "#/$defs/WebGrantInfo"
+          },
+          "maxItems": 64,
+          "type": "array"
+        }
+      },
+      "required": ["grants"],
+      "type": "object"
+    },
+    "DeviceWebRevokeParams": {
+      "additionalProperties": true,
+      "properties": {
+        "grantId": {
+          "$ref": "#/$defs/WebGrantId"
+        }
+      },
+      "required": ["grantId"],
+      "type": "object"
+    },
+    "DeviceWebRevokeResult": {
+      "additionalProperties": true,
+      "properties": {
+        "revoked": {
+          "type": "boolean"
+        }
+      },
+      "required": ["revoked"],
+      "type": "object"
+    },
     "DiscoveredDaemon": {
       "additionalProperties": true,
       "properties": {
@@ -8804,6 +8932,77 @@
       "required": ["pending", "running"],
       "type": "object"
     },
+    "WebGrantId": {
+      "maxLength": 64,
+      "minLength": 1,
+      "type": "string"
+    },
+    "WebGrantInfo": {
+      "additionalProperties": true,
+      "properties": {
+        "connected": {
+          "type": "boolean"
+        },
+        "expiresAt": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "grantId": {
+          "$ref": "#/$defs/WebGrantId"
+        },
+        "issuedAt": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "label": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$",
+          "type": "string"
+        },
+        "mine": {
+          "type": "boolean"
+        },
+        "origin": {
+          "maxLength": 200,
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$",
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/WebGrantScope"
+        },
+        "sessionId": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionTitle": {
+          "maxLength": 200,
+          "type": "string"
+        }
+      },
+      "required": [
+        "connected",
+        "expiresAt",
+        "grantId",
+        "issuedAt",
+        "label",
+        "mine",
+        "origin",
+        "scope",
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "WebGrantScope": {
+      "enum": ["chat", "read"],
+      "type": "string"
+    },
+    "WebKey32": {
+      "pattern": "^[A-Za-z0-9_-]{43}$",
+      "type": "string"
+    },
     "WireChatMessage": {
       "additionalProperties": true,
       "properties": {
@@ -10231,6 +10430,30 @@
       },
       "result": {
         "$ref": "#/$defs/DevicePushUnregisterResult"
+      }
+    },
+    "device/web_grant": {
+      "params": {
+        "$ref": "#/$defs/DeviceWebGrantParams"
+      },
+      "result": {
+        "$ref": "#/$defs/DeviceWebGrantResult"
+      }
+    },
+    "device/web_grants": {
+      "params": {
+        "$ref": "#/$defs/DeviceWebGrantsParams"
+      },
+      "result": {
+        "$ref": "#/$defs/DeviceWebGrantsResult"
+      }
+    },
+    "device/web_revoke": {
+      "params": {
+        "$ref": "#/$defs/DeviceWebRevokeParams"
+      },
+      "result": {
+        "$ref": "#/$defs/DeviceWebRevokeResult"
       }
     },
     "hooks/trust": {

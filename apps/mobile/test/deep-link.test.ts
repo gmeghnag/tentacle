@@ -12,7 +12,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { parsePairingPayload } from "@tentacle/protocol";
+import { parsePairingPayload, parseWebPayload } from "@tentacle/protocol";
 import { pairingTextFromUrl } from "../src/deep-link.ts";
 
 /** The line `tentacle pair` prints, i.e. what its QR encodes. */
@@ -31,6 +31,13 @@ describe("pairingTextFromUrl: only OUR pairing link is accepted", () => {
 
   test("surrounding whitespace is trimmed, not carried into the params", () => {
     expect(pairingTextFromUrl(`  ${PAYLOAD}\n`)).toBe(PAYLOAD);
+  });
+
+  test("a browser card fired as a link (`tentacle://web?…`) is never routed (QRLjacking, web S3)", () => {
+    const card =
+      "tentacle://web?v=1&k=AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE&q=AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI&r=AwMDAwMDAwMDAwMDAwMDAw&o=https%3A%2F%2Fapp.tentacle.so&n=Firefox";
+    expect(parseWebPayload(card).ok).toBe(true);
+    expect(pairingTextFromUrl(card)).toBeUndefined();
   });
 
   test("another scheme is ignored (`https`, the browser's own pair page)", () => {

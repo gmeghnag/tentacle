@@ -188,6 +188,14 @@ import {
   WatchParamsSchema,
   WatchResultSchema,
 } from "./watch.ts";
+import {
+  DeviceWebGrantParamsSchema,
+  DeviceWebGrantResultSchema,
+  DeviceWebGrantsParamsSchema,
+  DeviceWebGrantsResultSchema,
+  DeviceWebRevokeParamsSchema,
+  DeviceWebRevokeResultSchema,
+} from "./web-grant.ts";
 
 /** Request methods (expect a response). */
 export const Method = {
@@ -402,6 +410,17 @@ export const Method = {
    */
   DeviceLiveActivityEnded: "device/live_activity_ended",
   /**
+   * A paired device mints a short-lived grant for ONE browser key on ONE live
+   * daemon-hosted session (docs/feat/web-grant-pairing.md). Device principal
+   * only; the issuer is the principal, never a parameter. A refusal is a result
+   * (`granted: false`). An older daemon answers `MethodNotFound`.
+   */
+  DeviceWebGrant: "device/web_grant",
+  /** Revoke one grant (any device of this project); its browser socket closes now. */
+  DeviceWebRevoke: "device/web_revoke",
+  /** The live grants on this daemon (`mine` flags the caller's own). */
+  DeviceWebGrants: "device/web_grants",
+  /**
    * A paired device opens one byte tunnel to an approved container preview
    * (docs/feat/container-apps-devices.md). Device only. An older daemon answers
    * `MethodNotFound`.
@@ -606,6 +625,18 @@ export const RequestSchemas: Readonly<Record<MethodName, RequestSchema>> = {
   [Method.DeviceLiveActivityEnded]: {
     params: DeviceLiveActivityEndedParamsSchema,
     result: DeviceLiveActivityEndedResultSchema,
+  },
+  [Method.DeviceWebGrant]: {
+    params: DeviceWebGrantParamsSchema,
+    result: DeviceWebGrantResultSchema,
+  },
+  [Method.DeviceWebRevoke]: {
+    params: DeviceWebRevokeParamsSchema,
+    result: DeviceWebRevokeResultSchema,
+  },
+  [Method.DeviceWebGrants]: {
+    params: DeviceWebGrantsParamsSchema,
+    result: DeviceWebGrantsResultSchema,
   },
   [Method.SensorPush]: { params: SensorPushParamsSchema, result: SensorPushResultSchema },
   [Method.SensorState]: { params: SensorStateParamsSchema, result: SensorStateResultSchema },

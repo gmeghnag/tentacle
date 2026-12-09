@@ -354,7 +354,107 @@ by mutation, each reverted.
 
 ## Execution
 
-*(empty until executed)*
+*— claude-opus-5-5, 2026-12-09*
+
+**Load-bearing check re-run: holds.** The principal is set once in the
+constructor (`connection.ts` `this.principal = options.principal ?? { kind: "token" }`);
+the `web` allowlist and the `pairing` gate run before the `switch`; the
+device-only cases refuse any other principal. Line numbers drifted by a few
+since the plan, not the shape. Repro (capability missing) confirmed before
+the first edit: no `device/web_*` in `Method`, no writer of
+`WebGrantStore.issue` outside the S2 tests.
+
+**As built, in dependency order**
+1. Protocol: `protocol/src/web-grant.ts` (three methods' strip schemas,
+   `WebGrantRefusal` constants, caps), `web-payload.ts` (`parseWebPayload`,
+   `formatWebPayload`, `webOriginVerdict`), `methods.ts` (3 `Method` entries +
+   `RequestSchemas`), `index.ts` exports; `bun run schema:export` regenerated
+   `schema/protocol.json`; `json-schema.test.ts` got the 6 fixtures and the
+   union count 14 → 15.
+2. Transport: `transport/src/web-sas.ts` (`webSas`, prefix `tentacle-web-sas/1`),
+   re-exported on `noise-channel.ts`.
+3. Daemon: `web-grants.ts` (`list(now)` copies of live grants, `isConnected`,
+   optional `origin` on the grant); `device-authority.ts` (`WebGrantRequest`,
+   `WebGrantIssueOutcome`, `WebGrantListing`, `WebGrantIssuer`,
+   `issueWebGrant` refusing `registry-key` / `unavailable`, audit
+   `web-grant <id8> by <issuer8> scope=<s> ttl=<h>h`, `listWebGrants`);
+   `device-accept.ts` passes `webGrants: authority`; `connection.ts`
+   (`webGrants` option, `webGrantCaller` = principal check THEN capability,
+   `webGrant` / `webGrantList` / revoke case, all synchronous).
+4. Client: `RemoteClient.webGrant / webRevoke / webGrants` (the
+   `pushRegister` shape).
+5. Phone: pure `web-grant-sheet.ts`, `web-grant-flow.ts`, `web-grants-list.ts`;
+   wiring `use-web-grants.ts` (hook), `ui/WebGrantSheet.tsx`,
+   `screens/ConnectBrowserScreen.tsx`, a "Browsers" `BandSection` in
+   `SettingsScreen.tsx` (refreshes on open), `routes.ts`
+   (`ConnectBrowser: undefined`), `App.tsx` (route, `CLIENTS.get(id)` calls,
+   `lock-auth.authenticate("Connect a browser to <project>")`, `capability`
+   read by the screen). `band-screens.test.ts` count 12 → 13 ("Browsers").
+6. `changelog.d/web-grant-pairing.added.md`.
+
+**Drift from the Implementation (and why)**
+- **Result shape:** `{ status: "granted", grantId, expiresAt } | { status: "refused", reason }`
+  instead of `granted: true|false`. The JSON-Schema export refuses a union that
+  is not discriminated by a STRING literal (`json-schema.ts` `tagOf`), and the
+  boolean form was an untagged union. Same semantics (refusal = result,
+  bounded string reason).
+- **Reused sub-schemas exported by name** (`WebKey32Schema`, `WebGrantIdSchema`):
+  the export also refuses an anonymous schema reused across `$defs`.
+- **`origin` stored on the grant** (optional, display only): the store had no
+  origin field and the list must show it. A direct S2 issue without one lists
+  as `"unknown"`.
+- **Scanner widening (exact shape):** `usePairingCamera(onText, at: PairingStage | boolean)`;
+  `true` reads as `intake`, `false` as `review` (any non-intake stage ends the
+  session). `QrScanner` gained `purpose?: "pair" | "web"` for the viewfinder
+  copy. `scannerLive(session, stage)` and the one `expo-camera` import are
+  unchanged.
+- **The e2e real-Noise test is a new file** `daemon/test/device-accept-web-grant.test.ts`
+  rather than an extension of `device-accept-web.test.ts` (that harness grants
+  directly in the store; this one must never).
+- **"connected" in the sheet** = a live link exists in `CLIENTS` (it may be
+  reconnecting); a call on a dropped link rejects and shows "<computer> is
+  offline".
+- **First-connect push** not built (decision 8, S5).
+
+**Red before green** — `web-grant-rpc.test.ts` run with the `webGrants`
+option wired but no handlers: `2 pass, 5 fail` — G2 `Expected: -32001 Received: -32005`,
+G4/G5/G5b `RpcError: unexpected method: device/web_grant`, G6 `Expected: -32601 Received: -32005`
+(G1/G3 already green: the S2 allowlist and the pairing gate). After the
+handlers: `7 pass, 0 fail`.
+
+**Mutations (each reverted, suite green after)**
+- A: the three methods added to `WEB_CHAT_METHODS` → G1 still green
+  (`device/web_grant` with the granted session id reaches the principal check
+  and is refused; `web_grants`/`web_revoke` are also stopped by the allowlist's
+  session-id rule). 
+- B: principal check in `webGrantCaller` disabled → **G2 red**.
+- C: `adoptable` dropped from `issueWebGrant`'s registry refusal → **the
+  registry/adoptable test red**.
+- D: `webGrants: authority` removed from `device-accept.ts` → **both
+  real-Noise tests red**.
+- E: SAS computed from the card's key instead of the pinned computer key →
+  **sheet SAS test red**.
+- F: auth failure treated as success in the reducer → **auth-fail test red**.
+
+**Tests run (narrow, all green):** protocol `web-grant`, `web-payload`,
+`json-schema`, `methods`, `forward-compat`, `pairing-payload`; transport
+`web-sas`, `pairing-sas`; daemon `web-grant-rpc`, `device-authority-web`,
+`web-grants`, `device-accept-web-grant`, `device-accept-web`, `device-accept`,
+`device-authority`, `web-allowlist`, `daemon-discover`,
+`live-activity-notifier`; client `web-grant-client`, `push-register`; mobile
+`web-grant-sheet`, `web-grant-flow`, `web-grants-list`, `deep-link`,
+`band-screens`, `scan-session(-wiring)`, the pairing/settings wiring guards;
+`scripts/test/changelog*.test.ts`. Biome clean on every changed file.
+
+**Unverified here (environment):** this worktree has no `apps/mobile/node_modules`
+(the filtered install), so `tsc -p apps/mobile` cannot resolve React Native /
+`@tentacle/*` here, and mobile tests importing `@tentacle/transport/noise` or
+`@tentacle/client` do not resolve (pre-existing: `pairing-flow.test.ts` fails
+the same way). `web-grant-sheet.test.ts` was run green by temporarily pointing
+its two `@tentacle/transport/noise` imports at the source path (reverted). The
+mobile typecheck and the simulator e2e (no flow written for this slice) are the
+gate's/next step's. `tsc -p packages/daemon` and `-p packages/client` show no
+error in any file this task touched.
 
 ## Review
 

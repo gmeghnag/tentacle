@@ -744,6 +744,45 @@ const FIXTURES: Record<string, Json[]> = {
   ],
   "methods/device~1push_unregister/params": [{}],
   "methods/device~1push_unregister/result": [{}],
+  // Browser grants (docs/feat/web-grant-pairing.md §1): a paired phone mints,
+  // revokes and lists them; a refusal is a result with a bounded reason string.
+  "methods/device~1web_grant/params": [
+    {
+      browserKey: "k".repeat(43),
+      browserPqId: `${"-_".repeat(21)}-`,
+      label: "Firefox",
+      origin: "https://app.tentacle.so",
+      sessionId: "s1",
+      scope: "chat",
+      ttlMs: 28_800_000,
+    },
+  ],
+  "methods/device~1web_grant/result": [
+    { status: "granted", grantId: "0123abcd", expiresAt: 1_700_000_000_000 },
+    { status: "refused", reason: "issuer-cap" },
+  ],
+  "methods/device~1web_revoke/params": [{ grantId: "0123abcd" }],
+  "methods/device~1web_revoke/result": [{ revoked: true }],
+  "methods/device~1web_grants/params": [{}],
+  "methods/device~1web_grants/result": [
+    { grants: [] },
+    {
+      grants: [
+        {
+          grantId: "0123abcd",
+          label: "Firefox",
+          origin: "https://example.com",
+          sessionId: "s1",
+          sessionTitle: "Fix the build",
+          scope: "read",
+          issuedAt: 1,
+          expiresAt: 2,
+          connected: true,
+          mine: false,
+        },
+      ],
+    },
+  ],
   // Live Activity registration (docs/feat/mobile-live-activity.md Design 4, L2):
   // the push-to-start token, its env, the person's switch; then the per-activity
   // update token, keyed by the daemon-chosen slot (24 hex characters).
@@ -1261,7 +1300,8 @@ describe("tagged-union shape (what codegen needs)", () => {
     // +1: `WorkflowParams` (session/workflow by `action`, docs/feat/agent-workflows.md D3).
     // +2: `AnthropicReasoningBlock` and `ReasoningBody` (an assistant message's
     //     reasoning record, docs/fix/reasoning-echo.md D8).
-    expect(unions).toBe(14);
+    // +1: `DeviceWebGrantResult` (granted | refused, docs/feat/web-grant-pairing.md §1).
+    expect(unions).toBe(15);
   });
 
   test("every $ref names a $def", () => {

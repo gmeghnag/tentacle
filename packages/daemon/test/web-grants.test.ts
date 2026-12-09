@@ -145,4 +145,31 @@ describe("WebGrantStore", () => {
     expect(store.match(key(1), pq(8))).toBe("pq-mismatch");
     expect(store.match(key(2), pq(9))).toBeUndefined();
   });
+
+  test("list: live grants only, as copies, with the origin (S3)", () => {
+    const { store, input, advance } = setup();
+    store.issue(input({ ttlMs: 1_000, origin: "https://app.tentacle.so" }));
+    store.issue(input({ browserKey: key(2), ttlMs: 60_000 }));
+    expect(store.list().map((g) => g.id)).toEqual(["grant1", "grant2"]);
+    expect(store.list()[0]?.origin).toBe("https://app.tentacle.so");
+    advance(1_000);
+    const rows = store.list();
+    expect(rows.map((g) => g.id)).toEqual(["grant2"]);
+    // A copy: mutating it never reaches the store.
+    const row = rows[0];
+    if (row) row.browserKey.fill(0);
+    expect(store.get("grant2")?.browserKey).toEqual(key(2));
+  });
+
+  test("isConnected follows the live connection count", () => {
+    const { store, input } = setup();
+    store.issue(input());
+    expect(store.isConnected("grant1")).toBe(false);
+    store.connected("grant1");
+    store.connected("grant1");
+    store.disconnected("grant1");
+    expect(store.isConnected("grant1")).toBe(true);
+    store.disconnected("grant1");
+    expect(store.isConnected("grant1")).toBe(false);
+  });
 });
