@@ -336,4 +336,55 @@ were not run: the orchestrator's gate does.
 
 ## Review
 
-*— (pending)*
+*— claude-opus-5-5, 2026-12-09* (fresh context; same model as the planner,
+different from the executor — DeepSeek)
+
+**Verdict: REQUEST-CHANGES** (one MEDIUM).
+
+**Findings**
+
+1. **MEDIUM — the daemon exchange is unbounded; `tentacle devices` can hang
+   forever.** `packages/cli/src/web-grants-admin.ts:58-63` dials, `initialize`s
+   and calls with no deadline (no `requestTimeoutMs`, no race). `tentacle
+   devices` was a purely local registry read; it now waits on the daemon
+   (`devices-cmd.ts:389`), and `/devices` in the TUI pushes nothing until the
+   promise settles. Repro (`.tentacle/tmp/devices-web-grants/hang.ts`: a WS
+   server that upgrades but never answers, injected as the picked record) →
+   `STILL PENDING after 5s`. Scenario: a wedged / SIGSTOPped / busy daemon
+   makes `tentacle devices` hang and `/devices` silently never answer. The
+   Failure-modes table misses "daemon hung". Prior art: `ps` bounds the same
+   dial+initialize+calls at `PS_ENGINE_TIMEOUT_MS` (`ps-cmd.ts:53-56,92-102`).
+   Fix: bound `withProjectDaemon`'s whole exchange the same way (timeout →
+   `refused` with one line; client closed in `finally`), plus a T5 case with a
+   never-answering fake shown red first.
+
+LOW (not blocking): label/origin are printed raw (`web-grants-view.ts:66-70`);
+the schema strips only C0/C1, so bidi controls (U+202E) pass — the phone list
+uses `untrustedText` for this. On a pod `run`/`attach` TUI, `/devices` says
+"run `tentacle devices` on that computer", which is the same computer.
+
+**Premises:** P1 TRUE (schemas, client calls exist). P2 TRUE —
+`webGrantAdmin` is wired only at `ws-server.ts:490` (grep: no other
+`new Connection(` site sets it; pod `serve.ts:1838`, worker, `device-accept`,
+external `session-driver` don't). P3/P4 TRUE (gate inside the same `case`s;
+synchronous). Load-bearing assumption TRUE (`device-authority.ts:442-446`
+closes `web:<id>` regardless of caller; T3 pins it for the token caller).
+`connect.ts:373` passes no `webGrants` (D4 holds).
+
+**Gate (touched files only, as asked):** 9 files, 139 pass / 1 skip (opt-in
+`SLOW` keepalive) / 0 fail; `bun run typecheck` clean; `bun run lint` clean
+(3393 files). Full `bun run test` not run.
+
+**Mutations (all reverted, `git status` clean):** drop `principal.kind ===
+"token"` in `webGrantManager` → G8 fails; drop the `ws-server` wiring → T2
+fails; drop `client?.close()` → 2 T5 cases fail; ambiguous prefix resolves to
+one → `resolveGrant` + `devices-cmd` "NOTHING is revoked" fail.
+
+**Attacks tried:** (a) a non-token principal reaching admin (web, pairing,
+device, pod, worker, external) — refused, holds; (b) mint via the admin path —
+`webGrant` still goes through `webGrantCaller` (device only), holds; (c) stale
+prefix → fresh re-list before revoke, holds; (d) hung daemon — FAILS (finding 1);
+(e) privacy scan of the diff — only `127.0.0.1` and TEST-NET `192.0.2.1`, holds.
+
+**Executor:** followed the plan closely, honest drift note on the
+`Unauthorized` row; tests are non-vacuous.
