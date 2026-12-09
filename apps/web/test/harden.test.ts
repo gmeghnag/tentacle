@@ -5,6 +5,8 @@
  */
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { CSP, buildDigest, harden, sriOf } from "../build/harden.ts";
 
 const enc = (s: string) => new TextEncoder().encode(s);
@@ -34,8 +36,23 @@ const fixture = `<!doctype html>
 describe("harden", () => {
   test("the policy is the plan's, with the official relay as the only connect-src", () => {
     expect(CSP).toBe(
-      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src wss://relay.tentacle.so; base-uri 'none'; form-action 'none'",
+      "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; connect-src wss://relay.tentacle.so; base-uri 'none'; form-action 'none'",
     );
+  });
+
+  test("'wasm-unsafe-eval' only in script-src (WebAssembly compile), never JS eval", () => {
+    const directives = CSP.split("; ");
+    expect(directives.filter((d) => d.includes("'wasm-unsafe-eval'"))).toEqual([
+      "script-src 'self' 'wasm-unsafe-eval'",
+    ]);
+    expect(CSP.includes("'unsafe-eval'")).toBe(false);
+    expect(CSP.includes("'unsafe-inline'")).toBe(false);
+  });
+
+  test("the Caddy header IS the CSP + frame-ancestors (the two can no longer drift)", () => {
+    const caddy = readFileSync(join(import.meta.dir, "../deploy/Caddyfile.web"), "utf8");
+    const headers = [...caddy.matchAll(/Content-Security-Policy\s+"([^"]*)"/g)].map((m) => m[1]);
+    expect(headers).toEqual([`${CSP}; frame-ancestors 'none'`]);
   });
 
   test("integrity on every script / modulepreload / stylesheet, with the right sha384", () => {

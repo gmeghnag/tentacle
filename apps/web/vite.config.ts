@@ -5,13 +5,28 @@
  * no inline script (no modulepreload polyfill), no sourcemaps, content-hashed
  * names. The hardening (SRI + CSP + digest) runs after, in `scripts/web-build.ts`.
  */
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { type Plugin, defineConfig } from "vite";
 import { forbidNative } from "./build/forbid-native.ts";
+import { PQ_WASM_VIRTUAL_ID, pqWasmSource } from "./build/pq-wasm-source.ts";
 import { laneCss } from "./src/block-lane.ts";
 
 const pkg = (p: string) => fileURLToPath(new URL(`../../packages/${p}`, import.meta.url));
+
+/** `virtual:pq-wasm`: the committed aws-lc module, inlined in the SRI'd entry (`build/pq-wasm-source.ts`). */
+function pqWasm(): Plugin {
+  const resolved = `\0${PQ_WASM_VIRTUAL_ID}`;
+  return {
+    name: "tentacle-pq-wasm",
+    resolveId: (source) => (source === PQ_WASM_VIRTUAL_ID ? resolved : null),
+    load: (loaded) =>
+      loaded === resolved
+        ? pqWasmSource(new Uint8Array(readFileSync(pkg("transport/wasm/tentacle-pq.wasm"))))
+        : null,
+  };
+}
 
 /** `virtual:lanes.css`: the lane classes generated from `block-lane.ts`. */
 function lanesCss(): Plugin {
@@ -27,7 +42,7 @@ function lanesCss(): Plugin {
 export default defineConfig({
   root: fileURLToPath(new URL(".", import.meta.url)),
   base: "/",
-  plugins: [forbidNative(), lanesCss(), react()],
+  plugins: [forbidNative(), lanesCss(), pqWasm(), react()],
   resolve: {
     alias: [
       { find: "@tentacle/client/web-link", replacement: pkg("client/src/web-link.ts") },
@@ -35,6 +50,11 @@ export default defineConfig({
       {
         find: "@tentacle/transport/pq-webcrypto",
         replacement: pkg("transport/src/pq-webcrypto.ts"),
+      },
+      { find: "@tentacle/transport/pq-wasm", replacement: pkg("transport/src/pq-wasm.ts") },
+      {
+        find: "@tentacle/transport/pq-web-select",
+        replacement: pkg("transport/src/pq-web-select.ts"),
       },
       { find: "@tentacle/transport/noise", replacement: pkg("transport/src/noise-channel.ts") },
       {

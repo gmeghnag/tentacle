@@ -1,14 +1,16 @@
 # The page's static host (docs/feat/web-app-chat.md §10, H1). Checked in,
 # NOT deployed: deploying the web app is the owner's call. Serves
 # `apps/web/dist` (from `bun run web:build`) with the same policy as the
-# built page's CSP meta, plus the headers a meta cannot carry.
+# built page's CSP meta, plus the headers a meta cannot carry. The CSP below
+# MUST equal `CSP` in build/harden.ts + `; frame-ancestors 'none'`
+# (pinned by apps/web/test/harden.test.ts).
 web.tentacle.so {
 	root * /srv/tentacle-web
 	file_server
 	encode zstd gzip
 
 	header {
-		Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src wss://relay.tentacle.so; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+		Content-Security-Policy "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; connect-src wss://relay.tentacle.so; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 		Referrer-Policy "no-referrer"
 		X-Content-Type-Options "nosniff"
 		Cross-Origin-Opener-Policy "same-origin"

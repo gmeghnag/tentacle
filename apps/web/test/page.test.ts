@@ -35,8 +35,9 @@ function toGranted(relays: readonly string[] = [OFFICIAL], expiresAt = 10_000_00
 describe("page machine", () => {
   test("starts by detecting; a refusal → unsupported before any code or socket", () => {
     expect(pageStart()).toEqual({ state: { kind: "detecting" }, effects: [{ kind: "detect" }] });
-    const step = pageStep({ kind: "detecting" }, { kind: "detected", refusal: "no-ml-dsa" });
-    expect(step).toEqual({ state: { kind: "unsupported", reason: "no-ml-dsa" }, effects: [] });
+    const refusal = { native: "no-ml-dsa", wasm: "wasm-blocked" } as const;
+    const step = pageStep({ kind: "detecting" }, { kind: "detected", refusal });
+    expect(step).toEqual({ state: { kind: "unsupported", reason: refusal }, effects: [] });
   });
 
   test("detection ok → linking, asking S4's machine for a code", () => {

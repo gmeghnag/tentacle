@@ -29,7 +29,7 @@ import { PermissionBroker } from "@tentacle/core";
 import type { QueueState, SubagentRow } from "@tentacle/protocol";
 import type { DuplexChannel } from "@tentacle/transport";
 import type { Random } from "@tentacle/transport/noise";
-import type { WebCryptoPq } from "@tentacle/transport/pq-webcrypto";
+import type { WebPq } from "@tentacle/transport/pq-webcrypto";
 import type { BubbleAction } from "../../mobile/src/compose-queue.ts";
 import { restoreAfterFailure } from "../../mobile/src/composer.ts";
 import { type ForeignTurn, createSessionFeed } from "../../mobile/src/session-feed.ts";
@@ -56,7 +56,7 @@ type ByteCarrier = Awaited<ReturnType<ReturnType<typeof webSocketCarrierFactory>
 export interface DialDeps {
   readonly WebSocket: typeof globalThis.WebSocket;
   readonly random: Random;
-  readonly pq: WebCryptoPq;
+  readonly pq: WebPq;
 }
 
 /** The redial-able factory: the phone's race over `relays`, a fresh handshake per dial. */
