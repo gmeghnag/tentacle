@@ -79,15 +79,15 @@ describe("web payload", () => {
   });
 
   test("only the exact official origin is official", () => {
-    expect(webOriginVerdict("https://app.tentacle.so")).toBe("official");
+    expect(webOriginVerdict("https://web.tentacle.so")).toBe("official");
     for (const o of [
-      "https://app.tentacle.so.evil.com",
-      "http://app.tentacle.so",
-      "https://app.tentacle.so:8443",
-      "https://app.tentacle.so/",
-      "https://app.tentacle.so/x",
+      "https://web.tentacle.so.evil.com",
+      "http://web.tentacle.so",
+      "https://web.tentacle.so:8443",
+      "https://web.tentacle.so/",
+      "https://web.tentacle.so/x",
       "https://APP.tentacle.so",
-      "https://user@app.tentacle.so",
+      "https://user@web.tentacle.so",
     ]) {
       expect(webOriginVerdict(o)).toBe("foreign");
     }

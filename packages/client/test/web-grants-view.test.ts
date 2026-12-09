@@ -18,7 +18,7 @@ function grant(grantId: string, over: Partial<WebGrantInfo> = {}): WebGrantInfo 
   return {
     grantId,
     label: "Firefox",
-    origin: "https://app.tentacle.so",
+    origin: "https://web.tentacle.so",
     sessionId: "sess-0123456789",
     scope: "chat",
     issuedAt: 1,
@@ -58,7 +58,7 @@ describe("webGrantRows", () => {
     expect(rows[0]?.session).toBe("sess-012");
     expect(rows[1]?.session).toBe("fix the [31m bug");
     expect(rows[0] && webGrantLine(rows[0])).toBe(
-      "ab120000  Firefox · https://app.tentacle.so · chat · sess-012 · expires in 1h 0m · connected",
+      "ab120000  Firefox · https://web.tentacle.so · chat · sess-012 · expires in 1h 0m · connected",
     );
     expect(rows[1] && webGrantLine(rows[1])).not.toContain("connected");
   });

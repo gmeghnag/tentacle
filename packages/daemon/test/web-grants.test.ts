@@ -148,10 +148,10 @@ describe("WebGrantStore", () => {
 
   test("list: live grants only, as copies, with the origin (S3)", () => {
     const { store, input, advance } = setup();
-    store.issue(input({ ttlMs: 1_000, origin: "https://app.tentacle.so" }));
+    store.issue(input({ ttlMs: 1_000, origin: "https://web.tentacle.so" }));
     store.issue(input({ browserKey: key(2), ttlMs: 60_000 }));
     expect(store.list().map((g) => g.id)).toEqual(["grant1", "grant2"]);
-    expect(store.list()[0]?.origin).toBe("https://app.tentacle.so");
+    expect(store.list()[0]?.origin).toBe("https://web.tentacle.so");
     advance(1_000);
     const rows = store.list();
     expect(rows.map((g) => g.id)).toEqual(["grant2"]);

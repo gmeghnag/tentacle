@@ -2,7 +2,7 @@
 # NOT deployed: deploying the web app is the owner's call. Serves
 # `apps/web/dist` (from `bun run web:build`) with the same policy as the
 # built page's CSP meta, plus the headers a meta cannot carry.
-app.tentacle.so {
+web.tentacle.so {
 	root * /srv/tentacle-web
 	file_server
 	encode zstd gzip

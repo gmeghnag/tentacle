@@ -10,7 +10,7 @@ import { type ListComputer, browserRows } from "../src/web-grants-list.ts";
 const grant = (over: Partial<WebGrantInfo>): WebGrantInfo => ({
   grantId: "g",
   label: "Firefox",
-  origin: "https://app.tentacle.so",
+  origin: "https://web.tentacle.so",
   sessionId: "s",
   scope: "chat",
   issuedAt: 0,

@@ -19,7 +19,7 @@ export function listing(grantId: string, label = "Firefox"): WebGrantListing {
   return {
     grantId,
     label,
-    origin: "https://app.tentacle.so",
+    origin: "https://web.tentacle.so",
     sessionId: "sess-0123456789",
     scope: "chat",
     issuedAt: 1,

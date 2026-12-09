@@ -37,7 +37,7 @@ function deps(over: Partial<DriverDeps> = {}): DriverDeps {
     WebSocket: FakeSocket as unknown as typeof WebSocket,
     random,
     now: () => 0,
-    origin: "https://app.tentacle.so",
+    origin: "https://web.tentacle.so",
     userAgent: "Chrome/131 Mac OS X",
     version: "0",
     every: () => () => {},

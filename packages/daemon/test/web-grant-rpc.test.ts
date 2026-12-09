@@ -70,7 +70,7 @@ class SpyIssuer implements WebGrantIssuer {
       {
         grantId: "g1",
         label: "Firefox",
-        origin: "https://app.tentacle.so",
+        origin: "https://web.tentacle.so",
         sessionId: SESSION,
         scope: "chat",
         issuedAt: 1,
@@ -91,7 +91,7 @@ const grantParams = (over: Record<string, unknown> = {}) => ({
   browserKey: key,
   browserPqId: key,
   label: "Firefox",
-  origin: "https://app.tentacle.so",
+  origin: "https://web.tentacle.so",
   sessionId: SESSION,
   scope: "chat",
   ttlMs: 3_600_000,
@@ -179,7 +179,7 @@ describe("device/web_* principal gate", () => {
     expect(spy.issued[0]?.issuerId).toBe(DEVICE);
     expect(spy.issued[0]?.input.browserKey).toEqual(new Uint8Array(32).fill(9));
     expect(spy.issued[0]?.input.scope).toBe("read");
-    expect(spy.issued[0]?.input.origin).toBe("https://app.tentacle.so");
+    expect(spy.issued[0]?.input.origin).toBe("https://web.tentacle.so");
 
     const listed = (await client.request("device/web_grants", {})) as {
       grants: { grantId: string; sessionTitle?: string }[];

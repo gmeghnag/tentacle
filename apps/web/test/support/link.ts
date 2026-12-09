@@ -18,7 +18,7 @@ export function code(now = 0): WebLinkCode {
   return newWebLinkCode({
     random,
     identity: identity(),
-    origin: "https://app.tentacle.so",
+    origin: "https://web.tentacle.so",
     label: "Chrome on macOS",
     now,
   });

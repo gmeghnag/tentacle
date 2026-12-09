@@ -22,7 +22,7 @@ const params = {
   browserKey: key,
   browserPqId: key,
   label: "Firefox on the Windows test PC",
-  origin: "https://app.tentacle.so",
+  origin: "https://web.tentacle.so",
   sessionId: "s1",
   scope: "chat",
   ttlMs: 8 * 60 * 60 * 1000,
@@ -31,7 +31,7 @@ const params = {
 const info = {
   grantId: "g1",
   label: "Firefox",
-  origin: "https://app.tentacle.so",
+  origin: "https://web.tentacle.so",
   sessionId: "s1",
   scope: "read",
   issuedAt: 1,

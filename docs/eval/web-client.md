@@ -442,6 +442,7 @@ Mockups: `.tentacle/mockups/web-client` (round 1), `.tentacle/mockups/web-client
 - **Asker line:** the same rule on phone, TUI and web — no line without sub-agents; with sub-agents «Asked by: main agent» / «Asked by: sub-agent <name>». Phone + TUI shipped separately as `feat/ask-asker-line` (merged `fc7d88bc`).
 - **Language:** the web app is **English**, like the phone and the TUI (the Italian in the mockups was for review only). A full Italian translation, if ever, is its own task across all three.
 - **Attachments:** **supported** — a slice of its own right after the first chat slice (photos/files from the browser over the same E2E channel and size caps as the phone; the daemon allows blob upload for a `web` principal). Until it lands the paperclip is visible but disabled, with an inline explanation (UI empty-action rule).
+- **Origin renamed (owner 2026-12-09):** the web client lives on **`web.tentacle.so`**, not `app.tentacle.so` (one letter from `apps.tentacle.so`, the untrusted session-apps host — bad for the origin check on the phone sheet). `feat/web-origin-name`; `app.` stays only as a redirect.
 - **Sidebar «Agents in this session»:** shown **only when there are sub-agents** (same rule as the asker line); without sub-agents the section is absent. (Owner 2026-12-09.)
 
 *— claude-opus-5-5, 2026-12-09 (orchestrator, recording answers given 2026-12-08 that had not been written down)*
