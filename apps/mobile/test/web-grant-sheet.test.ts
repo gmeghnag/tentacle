@@ -68,7 +68,7 @@ function input(over: Partial<SheetInput> = {}): SheetInput {
 
 describe("the relay mailbox gates Connect (docs/feat/web-relay-mailbox.md §5)", () => {
   test("no relay address, sending, gone, failed: disabled with the reason in words", () => {
-    const lanOnly = { ...mac, relayAddresses: ["wss://192.168.1.10:4001/e2e"] };
+    const lanOnly = { ...mac, relayAddresses: ["wss://203.0.113.10:4001/e2e"] };
     const cases: [Partial<SheetInput>, string][] = [
       [{ computers: [lanOnly] }, noRelayText("Mac")],
       [{ computers: [{ ...mac, relayAddresses: [] }] }, noRelayText("Mac")],

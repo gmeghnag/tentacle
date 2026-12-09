@@ -112,7 +112,7 @@ describe("messages", () => {
     const relay2 = `wss://relay2.example.com/d/${"J".repeat(22)}/e2e`;
     expect(
       relayAddressesOf([
-        "wss://192.168.1.10:4001/e2e",
+        "wss://203.0.113.10:4001/e2e",
         `ws://127.0.0.1:4100/d/${"I".repeat(22)}/e2e`,
         RELAY,
         RELAY,
@@ -132,7 +132,7 @@ describe("messages", () => {
       scope: "read" as const,
       ttlMs: 1,
     };
-    const lanMac = { ...mac, relayAddresses: ["wss://192.168.1.10:4001/e2e", RELAY] };
+    const lanMac = { ...mac, relayAddresses: ["wss://203.0.113.10:4001/e2e", RELAY] };
     expect(
       outcomeMessageOf(lanMac, params, { status: "granted", grantId: "g", expiresAt: 9 }),
     ).toEqual({

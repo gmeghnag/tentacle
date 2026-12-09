@@ -88,7 +88,7 @@ describe("web mailbox messages", () => {
       [],
       [RELAY, RELAY, RELAY],
       [`ws://127.0.0.1/d/${"C".repeat(22)}/e2e`],
-      ["wss://192.168.1.10:4001/e2e"],
+      ["wss://203.0.113.10:4001/e2e"],
       [`wss://relay.example.com/${"x".repeat(500)}/d/${"C".repeat(22)}/e2e`],
     ];
     for (const relays of bad) {
