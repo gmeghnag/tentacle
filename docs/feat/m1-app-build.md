@@ -267,7 +267,29 @@ The `e2e-gate.sh` and order-pin tests were red on the stubs.
 
 ## Review
 
-*(pending)*
+*— claude-opus-5-5, 2026-12-10* (fresh context; same model family as the planner, executor DeepSeek)
+
+**Verdict: REQUEST-CHANGES.**
+
+1. **HIGH: the remote-only build cannot succeed on a cache miss.** `prepareHost` (`run.ts:564-599`) calls the unchanged `resolveApp`, which builds with `expo run:ios --device` (`run.ts:1938-1947`). Step 0 below shows that this command fails over ssh: after a good xcodebuild, it calls `osascript` to ask "System Events", which has no TCC grant in an ssh session, and exits 1. So every cold `--remote-only` gate ends with `remote prepare failed … gate exit 1` (or `prepareCode` 1), and the second Mac never produces a cached app for later gates. The Step 0 "Consequence" asked for a code change: build without `expo run:ios`'s launch (`xcodebuild`, or `expo run:ios --no-install` if it exists), then `simctl install`/`launch`, with a red test that the remote build path never shells out to `osascript`. Neither the change nor the test is on the branch: the fix commit `9dcba1cc` touches only tests and the doc. The load-bearing assumption ("`resolveApp` runs unchanged on the second Mac") is **FALSE**.
+2. **MEDIUM: the remote-only wiring is unproven live.** Validation 2–7 were not run: the full remote-only gate, the cache hit, perf ×3, interrupt mid-build, and bad udid. `parallel.ts:185-210` / `:305-312` have no unit seam beyond `gateSteps` and an order pin. Once (1) is fixed, Validation 2 and 5 at least must be pasted here.
+
+**Gate.**
+- Touched tests (`e2e-remote`, `e2e-shard`, `e2e-preflight`, `pairing-e2e`, `posix-only`): 182 pass, 0 fail.
+- `bun run lint`: clean.
+- `bun run typecheck`: clean.
+- Not run: the full `bun run test`, and the simulator gate. A single-udid local gate does not reach the changed `parallel.ts`, and remote-only needs the second Mac.
+
+**Mutation.** `SAFE_APP` changed to `/.*/` → the `prepareCode` test went red. Reverted; `git status` is clean.
+
+**Attacks tried, none found:**
+- `E2E_REMOTE_ONLY=1` together with `e2e-gate.sh <udid>` → `parseRemote` refuses it, exit 2. It is loud.
+- A prepare or shard child that inherits `E2E_REMOTE_ONLY` is never treated as remote-only (`run.ts:616-621`), and env does not cross ssh.
+- The `pairing-e2e` change is identical to main's `3332f625`.
+- The `posix-only` hunk merges with main's later pin.
+- Privacy: only fake `/home/u` paths and `user@host`.
+
+**Executor.** The executor was honest about the unrun step 0 and the drift. The branch was then treated as done, although Step 0's finding contradicts the plan; AGENTS §8 says to "STOP and fix the plan".
 
 ### Step 0 — run by the orchestrator (2026-12-09 23:30, the executor had no ssh)
 
