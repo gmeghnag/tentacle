@@ -1,0 +1,260 @@
+# fix/tui-orphan-spin — a TUI whose terminal went away spins instead of exiting
+
+> **Status:** implementation (APPROVED — orchestrator decisions below, owner delegated 2026-12-09)
+> **Branch:** `fix/tui-orphan-spin`
+> **Type:** fix · **Size:** M · **Blast:** load-bearing (terminal/exit path, the carrier of every `exit` net) · **Suited:** opus executes; mandatory fresh-context Review
+> **Changelog:** `changelog.d/tui-orphan-spin.fixed.md`
+
+## Context
+
+*— claude-opus-5-5, 2026-12-09*
+
+**Problem (owner, 2026-12-09 «sì»).** If you close a terminal window without quitting, the TUI keeps running at 100 % of one core. It also stays attached to the daemon. Orchestrator evidence (macOS, `~/bin` build of 07–08/12): two
+`tentacle attach <session>` processes (TUIs on the local `serve` daemon) with
+ppid 1, no tty, fds 0/1/2 «revoked» (lsof), one unix socket to the daemon
+still open; `sample` 2 s: main thread 78 % in `kevent64` returning at once
+(the loop re-woken by the revoked stdin forever); alive since 7/12 and 8/12.
+
+**Expected** (AGENTS §7, Pod/container lifecycle + terminal rules): closing
+the window ONLY DETACHES. The TUI leaves the daemon and EXITS through the same
+path as a hang-up, and the D1/R6 net semantics stay as they are. It never spins.
+
+**Characterisation (§1).** *Trigger:* the pty master closes (the window closes) while
+the TUI is idle (it paints nothing) and NO SIGHUP reaches the TUI. *Magnitude:*
+the process lives forever at about 1 CPU-second per second. *Collateral:* stdin emits `end` then
+`close`, and nothing listens for them as a hang-up. The daemon connection stays up, so the
+daemon still counts the TUI as attached. That includes the BLOCKING-update check,
+`hosted-session.ts:2076-2085`: an ask can wait on a client that can never answer it.
+
+**Repro** (2026-12-09, Bun 1.4.5, macOS, this branch = `main` at `a976e1a9`).
+It runs the REAL `startTui` (`inertSession`) as a child on a Bun pty, closes the
+master after it mounts, and reads `ps` and the child's event marks. There are four ways
+the child can sit on the pty:
+
+```ts
+// .tentacle/tmp/tui-orphan-spin/tui.ts — the real startTui, marks to a file
+import { appendFileSync } from "node:fs";
+import { PermissionBroker } from "../../../packages/core/src/index.ts";
+import { startTui } from "../../../packages/tui/src/run.tsx";
+import { inertSession } from "../../../packages/tui/test/session-stub.ts";
+const marks = String(process.argv[2]);
+const log = (l: string) => appendFileSync(marks, `${l}\n`);
+for (const s of ["SIGHUP", "SIGTERM"]) process.on(s, () => log(`got ${s}`));
+process.stdin.on("end", () => log("stdin end"));
+process.stdin.on("close", () => log("stdin close"));
+process.stdin.on("error", (e) => log(`stdin error ${(e as Error).message}`));
+process.on("exit", (c) => log(`exit ${c}`));
+log(`ready ${process.pid}`);
+await startTui(null, { model: "m", cwd: "/work", theme: "dark",
+  permissions: new PermissionBroker(), createSession: () => inertSession() as never });
+
+// wrap.ts — a shell stand-in: session leader, TUI child in ITS process group,
+// dies on SIGHUP without forwarding it
+const child = Bun.spawn([process.execPath, argv[2], argv[3]], { stdio: ["inherit","inherit","inherit"] });
+process.on("SIGHUP", () => process.exit(129)); await child.exited;
+
+// wrap-nohup.ts — same, but the TUI in its OWN session (`detached: true`):
+// the revoke reaches it, no SIGHUP does
+const child = Bun.spawn([...], { stdio: ["inherit","inherit","inherit"], detached: true });
+
+// drive.ts <mode> — Bun.spawn(argv, { terminal: { cols: 100, rows: 30 } }),
+// wait for "ready" + 1.5 s, proc.terminal.close(), ps after 3 s, cpu time over 2 s,
+// (+hup: then kill(pid, "SIGHUP")), print the marks
+```
+
+```
+leader before close: 93004 93001 SNs+   0:00.38 ttys004
+leader 3s after close: (gone)
+leader marks: ["ready 93004","stdin end","stdin close","got SIGHUP","exit 129"]
+orphan before close: 93555 93551 SN+    0:00.36 ttys004
+orphan 3s after close: (gone)
+orphan marks: ["ready 93555","stdin end","stdin close","got SIGHUP","exit 129","stdin error setRawMode failed with errno: 2"]
+nohup before close: 95130 95129 SNs    0:00.33 ??
+nohup 3s after close: 95130     1 RNs    0:03.35 ??          <- ppid 1, R, 3 s of CPU in 3 s
+nohup cpu time over 2s: 0:03.36 -> 0:05.39                 <- 2.03 CPU-s in 2 s: one core
+nohup marks: ["ready 95130","stdin end","stdin close"]      <- EOF seen, nobody acts on it
+nohup+hup 3s after close: 95186     1 RNs    0:03.34 ??
+nohup+hup after SIGHUP: (gone)
+nohup+hup marks: ["ready 95186","stdin end","stdin close","got SIGHUP","exit 129","stdin error setRawMode failed with errno: 2"]
+```
+
+The `nohup` row is the field evidence (ppid 1, no tty, about one core). The fix
+cannot assume the SIGHUP path. A hang-up that brings no SIGHUP leaves the TUI with
+no detector at all. When a SIGHUP does land, even late, today's net exits cleanly
+(`leader`, `orphan`, `nohup+hup`).
+
+**Why the field TUIs got no SIGHUP: UNVERIFIED.** On this Mac, both kernel
+paths deliver one when the TUI is in the terminal's foreground group: the
+`leader` row, and the `orphan` row (the controlling process exiting HUPs the
+foreground group). The field processes must have been outside it, or must have had SIGHUP masked.
+*Ruled out:* Bun leaving SIGHUP ignored after a listener is removed: a script
+that does `on`/`off` and then raises SIGHUP dies of it
+(`.tentacle/tmp/tui-orphan-spin/hup-after-off.ts`, no output). *How to verify:*
+open `tentacle attach <session>` in Terminal.app and run `ps -o pid,pgid,tpgid,stat -p <pid>`
+before closing the window. The fix below does not depend on the answer.
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-09*
+
+### Load-bearing assumption
+
+**On a TTY stdin, `end`/`close` means the terminal is gone, and nothing else.** Ink
+mounts in raw mode, and a raw-mode `read()` returns 0 only on a hang-up. Ctrl+D is a byte
+(0x04) that `useInput` receives, not an EOF. Proven by the repro: the revoke fires
+`stdin end` + `stdin close` (marks above), and while the TUI is alive and typed
+at, no test or path produces an `end` (`start-tui-quit-close.test.tsx` types
+`/quit` through `data`/`readable` only). The only code that cooks the tty
+while mounted is the theme probe's timeout path, `terminal-background-probe.ts:203,245`.
+It runs BEFORE Ink mounts. A non-TTY stdin is excluded explicitly (D1).
+
+### Preconditions
+
+- The hang-up exit already exists, and it is the right one. `installTerminalRestore`
+  (`packages/tui/src/terminal.ts:96-178`) runs `restore` once and then
+  `proc.exit(128+signum)` (`:119-124`). That fires every `exit` net, `--rm`'s too. A
+  stream `error` already counts as a hang-up (`:154-159`), but ONLY when
+  `beforeExit` is set (`:160`). `beforeExit` is passed only on the in-process
+  worker path (`cli/src/main.ts:3522`), so `attach`/`connect` TUIs listen to
+  no terminal stream at all.
+- `startTui` installs it with `terminal: [stdin, stdout, stderr]`
+  (`packages/tui/src/run.tsx:186-192`), and nothing listens to stdin `end`/`close`
+  (grep: no `stdin.on("end"|"close")` in `tui/src`).
+- The net semantics do not depend on WHAT triggered the exit. The detached-run
+  TUI's net asks `others() > 0` and `runtime.saveConfirmed()` at fire time
+  (`cli/src/attach-run.ts:494-505`). A non-last TUI therefore only detaches, and a
+  last one deletes only after a confirmed save (D1/R6). Routing the EOF into the same
+  `proc.exit(129)` keeps that word for word.
+- An implicit exit never closes the session. `closeOnQuit` is never called by
+  «a window close, SIGHUP, a crash» (`tui/src/app-types.ts:955-963`). The new
+  trigger reaches only `exit`, never `/quit`'s `runQuit`/`closeOnQuit`.
+- The daemon sees the exit. A closed socket goes `ws-server.ts:522-530` →
+  `Connection.close()` (`daemon/src/connection.ts:399-436`), and that detaches
+  every attachment (`release` → `hosted.detach`, `:439-447`). The attachment
+  leaves `hosted.attachments`, so it no longer counts for blocking updates
+  (`hosted-session.ts:2076-2085`). No daemon change is needed.
+- The `--resume` picker is a second Ink mount (`tui/src/session-picker-run.tsx:37-54`).
+  It has no restore and no hang-up listener, so the same revoke would spin there too.
+
+### Orchestrator decisions
+
+Owner delegated: recommended option picked. None weakens a §7 trust rule
+(no new effect, no delete, no session close, no protocol change).
+
+- **D1 — the detector: a TTY stdin's `end`/`close` is a hang-up, routed into
+  the SAME path as SIGHUP (exit 129).** *Recommended, picked.* Alternatives:
+  (b) a periodic `isatty(0)` or `ppid === 1` poll: rejected. It polls, and ppid 1 is
+  legitimate under launchd. (c) make SIGHUP arrive: rejected. Its cause is
+  unverified and outside our process. Gate: only when `stdin.isTTY`. A pipe's
+  EOF is not a hang-up.
+- **D2 — a terminal stream `error` is a hang-up ALWAYS, not only with
+  `beforeExit`.** *Picked.* Without it, an `attach`/`connect` TUI whose paint hits
+  `EIO` relies on an uncaught error to end it. It gets the clean 129 path instead.
+- **D3 — the picker too.** *Picked.* A TTY stdin `end`/`close` while the `--resume`
+  picker is up resolves it as cancelled (`null`, the existing Esc contract), so
+  the CLI ends normally. Same pure helper, no new exit path.
+- **D4 — exit code 129** (a hang-up), with SIGHUP's ordering rules. A SIGHUP after the
+  EOF is the same hang-up, never a «second signal» that cuts `beforeExit` short.
+  This is today's rule for `error`, `terminal.ts:154-156`.
+
+### Design
+
+`terminal.ts` (pure, injected; §7 «logic in pure modules»):
+
+1. `TerminalStream` gains `end`/`close` events (the type widens; the real
+   streams already have them).
+2. `installTerminalRestore` options gain `input?: TerminalStream`, the stdin
+   whose `end`/`close` is a hang-up. One handler, `onHangUp`:
+   - `beforeExit` set → `leaveAfter(beforeExit, SIGNAL_EXIT_CODE.SIGHUP)`, as today's
+     `onTerminalError` does;
+   - unset → `leave(SIGNAL_EXIT_CODE.SIGHUP)`.
+   `onTerminalError` becomes this same handler. The `terminal` list is listened to
+   whether or not `beforeExit` is set (D2), and so is `input` (`end`, `close`).
+   `leave` gets `if (gone) return;` so that EOF + `close` + SIGHUP exit once.
+   The teardown removes every added listener.
+3. A tiny pure export, `hangUpInput(stdin): TerminalStream | undefined`,
+   returns `stdin` iff `stdin.isTTY === true` (the D1 gate, unit-testable).
+4. `onTerminalHangUp(input, fn): () => void` subscribes `end`/`close` once and
+   returns the teardown. It is used by the picker (D3) and internally by
+   `installTerminalRestore`.
+
+`run.tsx:186-192`: pass `input: hangUpInput(process.stdin)`. The `terminal` list stays.
+`session-picker-run.tsx`: around `render`, `const off = onTerminalHangUp(hangUpInput(stdin), () => instance.unmount())`, and
+`off()` after `waitUntilExit`. `answer` stays `null`, which is cancel.
+
+No protocol, daemon, client or persistence change. The daemon side converges
+through the existing socket-close → `Connection.close()` path.
+
+### Files
+
+1. `packages/tui/src/terminal.ts`: `input` option, `onHangUp`, D2 un-gating,
+   `leave` guard, `hangUpInput`, `onTerminalHangUp`.
+2. `packages/tui/src/run.tsx`: pass `input`.
+3. `packages/tui/src/session-picker-run.tsx`: D3 wiring.
+4. `packages/tui/test/terminal.test.ts`: unit pins.
+5. `packages/tui/test/terminal-exit-net.test.ts`: real-process pins.
+6. `changelog.d/tui-orphan-spin.fixed.md`: `- **Closing the terminal window ends the TUI.** A TUI whose window was closed no longer keeps running at full CPU and attached to the session; it detaches and exits.`
+
+### Failure modes
+
+- **EOF, then the late SIGHUP (or the reverse):** one leave. `leaving`/`gone` guards it, and the
+  second trigger is not a «second signal». Converges: exit 129 once.
+- **`beforeExit` hangs:** bounded by `waitMs` (`APPS_EXIT_WAIT_MS`), as today. The spin lasts at
+  most that bound, then the process exits.
+- **`restore()` throws on the revoked stdout:** `process.stdout.write` reports
+  asynchronously (repro: `exit 129` lands, and the error comes after). The executor also
+  wraps `restore` in `try/finally` inside `leave`, so `proc.exit` always runs.
+  This is defensive; a unit test pins it with a throwing `restore`.
+- **Non-TTY stdin (piped):** `hangUpInput` returns undefined, so the behaviour is unchanged.
+- **Stdin paused while mounted:** no `end` until it resumes. Ink keeps it flowing
+  while `useInput` is active. SIGHUP and `error` still act. Accepted.
+- **`--rm` detached run, NOT the last TUI:** the exit goes through `exit` → the net sees
+  `others() > 0` → no delete, only detach (`attach-run.ts:498-505`). **Last
+  TUI:** deletes only on `saveConfirmed()`. Otherwise the workload is kept with
+  «not saved», which is R6, unchanged. No path calls `closeOnQuit`/`runQuit`.
+- **Daemon side:** the socket closes when the process exits → detach. A blocking ask
+  no longer waits on a dead attachment.
+- **Pre-mount and between-mount windows:** out of scope. The theme probe is ≤200 ms, and a
+  `runSessionTui` re-mount is instantaneous. Recorded as debt in Review.
+
+### Tests
+
+Red before green (§9). Each test is red on `main` on its assertion, not on an import:
+run it against the old `terminal.ts` with the new option ignored.
+
+`terminal.test.ts` (fake `ProcessLike` + `EventEmitter` streams):
+1. stdin `end`, no `beforeExit` → `restore` once + `exit(129)`. Red: no exit call.
+2. stdin `close` alone → the same.
+3. With `beforeExit`: the EOF starts the work, the exit comes only after it settles; a SIGHUP
+   mid-work does NOT exit early.
+4. stdout `error`, no `beforeExit` → `exit(129)` (D2). Red: no listener.
+5. EOF + `close` + SIGHUP → exactly one `exit` call.
+6. A throwing `restore` still reaches `exit(129)`.
+7. The teardown leaves listener counts at baseline for `end`/`close`/`error`.
+8. `hangUpInput`: `isTTY: true` → the stream; `false`/absent → undefined.
+   Mutation: drop the gate → red.
+9. Picker (D3): `pickSession` on fake TTY streams (the `start-tui-quit-close`
+   fakes); emit `end` → resolves `null` within a polled bound (`until`).
+
+`terminal-exit-net.test.ts` (POSIX, real processes, pattern of `:90-122`):
+10. **The bug, end to end.** The test runs the REAL `startTui` (`inertSession`) as a
+   grandchild in its OWN session (a wrapper spawned with `terminal:` launches it
+   `detached: true`; this is the repro's `nohup` mode), so no SIGHUP can reach it.
+   The child first connects to a unix socket the test listens on, in its `mkdtemp`
+   dir: the stand-in for the daemon link. After «ready» the test calls
+   `terminal.close()`. Asserts, polled with a throwing bound (`untilAsync`, 10 s):
+   (a) the grandchild's `exit 129` mark, (b) its pid is gone
+   (`process.kill(pid, 0)` throws), (c) the test's socket server saw `close`.
+   Red on `main`: (a)–(c) time out (repro `nohup`). `afterEach` SIGKILLs the
+   grandchild by its recorded pid. Mutation: drop `input` from `run.tsx` → red.
+
+Gate: `bun test packages/tui/test/terminal.test.ts packages/tui/test/terminal-exit-net.test.ts`
+while iterating; `bun run check` before done.
+
+## Execution
+
+*—*
+
+## Review
+
+*—*
