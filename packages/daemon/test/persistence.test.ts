@@ -1339,8 +1339,8 @@ describe("persisted-session (pure)", () => {
     expect(sidecarReason({ format: "tentacle.daemon-session" })).toMatch(
       /not a tentacle daemon state file/,
     );
-    expect(sidecarReason({ schemaVersion: 7 })).toMatch(
-      /state file schemaVersion 7 is not 1 or 2 or 3 or 4 or 5 or 6/,
+    expect(sidecarReason({ schemaVersion: 8 })).toMatch(
+      /state file schemaVersion 8 is not 1 or 2 or 3 or 4 or 5 or 6 or 7/,
     );
     expect(reason(base(), "/elsewhere")).toMatch(/another project/);
     expect(reason({ ...base(), turns: [{ turnId: "x", end: { stopReason: "nope" } }] })).toMatch(

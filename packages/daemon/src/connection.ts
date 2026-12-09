@@ -20,6 +20,7 @@ import {
   type AppsOfflineParams,
   type ArtifactListParams,
   type ArtifactReadParams,
+  BLOCKING_UPDATE_TYPES,
   type BlobCloseParams,
   type BlobOpenParams,
   type BrowserStatusParams,
@@ -56,6 +57,7 @@ import {
   type JobKillParams,
   type JobOutputParams,
   JsonRpcErrorCode,
+  KNOWN_UPDATE_TYPES,
   type LogParams,
   type McpStatusResult,
   Method,
@@ -156,6 +158,7 @@ import { type PreviewDial, PreviewTunnels, dialLoopback } from "./preview-tunnel
 import { hasDocuments, resolvePromptDocuments } from "./prompt-documents.ts";
 import type { SessionHost } from "./session-host.ts";
 import { versionMismatch } from "./version-mismatch.ts";
+import { type WebPrincipal, assertWebAllowed, webNotificationAllowed } from "./web-allowlist.ts";
 
 /**
  * Per-connection resource limits (the daemon's exposure boundary sets these).
@@ -229,7 +232,13 @@ export type ConnectionPrincipal =
   | { readonly kind: "token" }
   | { readonly kind: "device"; readonly id: string }
   /** An unregistered key admitted during a pairing window: only `device/pair`. */
-  | { readonly kind: "pairing"; readonly pair: PairHandler };
+  | { readonly kind: "pairing"; readonly pair: PairHandler }
+  /**
+   * A browser a phone-issued web grant admits (docs/feat/web-grant-core.md):
+   * the least trusted client — the allowlist (`web-allowlist.ts`) gates every
+   * call, its turns are never auto-answered, it is never asked anything.
+   */
+  | WebPrincipal;
 
 /** The two tunnel requests of a model-serving connection (the pod reverse-tunnel). */
 export type ModelLink = Pick<Connection, "requestModelStream" | "requestModelStreamChunked"> &
@@ -485,6 +494,12 @@ export class Connection {
     }
     if (!this.initialized) {
       throw new RpcError(DomainErrorCode.NotInitialized, "initialize before any other method");
+    }
+    // A browser (web grant) may call only its allowlist, on its granted
+    // session (docs/feat/web-grant-core.md §4) — daemon-side, synchronous, no
+    // lock (AGENTS §7), like the pairing gate below.
+    if (this.principal.kind === "web") {
+      assertWebAllowed(this.principal, method, params);
     }
     if (method === Method.DevicePair) {
       return this.devicePair(this.principal, params as DevicePairParams, context?.signal);
@@ -1031,7 +1046,9 @@ export class Connection {
     // a turn — it can only belong to the one already running, whose origin was
     // decided when it was accepted. Marking here would lend an external caller's
     // running turn to this connection's idle owner.
-    hosted.enqueue(params.id, params.turnId, params.text, params.voice);
+    // A browser's steer marks the turn it enters (web-grant-core §5): its
+    // remaining asks go to a person's client.
+    hosted.enqueue(params.id, params.turnId, params.text, params.voice, this.untrusted);
     await hosted.persisted();
     return {};
   }
@@ -1156,6 +1173,15 @@ export class Connection {
     // ones per attachment (docs/feat/protocol-v10-forward-compat.md).
     if (params.clientCapabilities.updates) {
       this.updateTypes = params.clientCapabilities.updates;
+    }
+    // A browser never counts as a client that can ANSWER an ask (web-grant-core
+    // §4): its blocking kinds are dropped (absent = the base set, which has
+    // them), so asks reach it as display and the no-client fallback still fires.
+    if (this.principal.kind === "web") {
+      const declared: readonly string[] = this.updateTypes ?? KNOWN_UPDATE_TYPES;
+      this.updateTypes = declared.filter(
+        (type) => !(BLOCKING_UPDATE_TYPES as ReadonlySet<string>).has(type),
+      );
     }
     // D8/D9: this client can put a `move_session` proposal to its owner, so a
     // session IT creates may be offered the tool. Per connection (a pod daemon
@@ -1558,6 +1584,7 @@ export class Connection {
       undefined,
       undefined,
       this.own,
+      this.untrusted,
     );
   }
 
@@ -1593,6 +1620,7 @@ export class Connection {
       undefined,
       media,
       this.own,
+      this.untrusted,
     );
   }
 
@@ -1607,6 +1635,7 @@ export class Connection {
       params.messages,
       this.askHooksTrust,
       this.own,
+      this.untrusted,
     );
   }
 
@@ -1619,7 +1648,13 @@ export class Connection {
    * knows whether the turn was accepted.
    */
   private get own(): boolean {
-    return this.external !== true;
+    // A browser's turn is never lent the desktop (web-grant-core §4).
+    return this.external !== true && this.principal.kind !== "web";
+  }
+
+  /** A browser's call (web-grant-core §5): the turn it starts or steers is never auto-answered. */
+  private get untrusted(): boolean {
+    return this.principal.kind === "web";
   }
 
   private readonly askHooksTrust: AskHooksTrust = (request, signal) => {
@@ -1634,6 +1669,11 @@ export class Connection {
     if (mine === "declined") {
       return Promise.resolve(false);
     }
+    // A browser is never asked (web-grant-core §4): its answer would be a
+    // LASTING folder-trust decision from the least trusted client (AGENTS §7).
+    if (this.principal.kind === "web") {
+      return Promise.resolve(false);
+    }
     // Otherwise the PROMPTING client decides (it has the human behind this turn).
     return this.peer
       .request(Method.HooksTrust, request, signal ? { signal } : undefined)
@@ -1641,6 +1681,11 @@ export class Connection {
   };
 
   private onNotification(method: string, params: unknown): void {
+    // A browser may send only `session/cancel` of its session, chat scope
+    // (web-grant-core §4): no blob, no tunnel frame.
+    if (this.principal.kind === "web" && !webNotificationAllowed(this.principal, method, params)) {
+      return;
+    }
     if (method === Notification.Cancel) {
       const { sessionId, turnId } = params as CancelParams;
       const entry = this.attached.get(sessionId);

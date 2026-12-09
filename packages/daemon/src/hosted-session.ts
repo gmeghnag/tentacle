@@ -247,6 +247,7 @@ import {
   type PendingPermission,
   type PersistedTurnKey,
   type ResumedTurn,
+  type UntrustedMark,
   classifyPending,
   closeFailedTurn,
 } from "./persisted-session.ts";
@@ -511,6 +512,12 @@ export interface RestoredSessionState {
   readonly apps?: readonly AppRecord[];
   /** When the session was pinned (`DaemonSessionRecord.pinnedAt`): a restart and a reopen keep it. */
   readonly pinnedAt?: number;
+  /**
+   * The browser-started turn marks (`DaemonSessionRecord.untrusted`,
+   * docs/feat/web-grant-core.md §5): seeded BEFORE the resumed turn runs, so
+   * its re-asks are never auto-answered. Absent → none.
+   */
+  readonly untrusted?: UntrustedMark;
   /**
    * The session's MCP/skill switches at the restart, from its log's last
    * `capabilities` entry (`DaemonSessionRecord.capabilities`,
@@ -1117,6 +1124,21 @@ export class HostedSession implements TitleGateMember {
    */
   private readonly ownerTurns = new Set<string>();
   /**
+   * The turns a BROWSER (a `web` principal, docs/feat/web-grant-core.md §5)
+   * started or steered: `autoAnswers` never answers their asks as the computer
+   * — they wait for a person's client (the phone). Marked at ACCEPTANCE, like
+   * `ownerTurns`, but never dropped at turn end: a detached child's later ask
+   * carries its spawn turn. Dies with the session; the OPEN turn's mark is
+   * persisted (sidecar v7) so a resumed web turn keeps it.
+   */
+  private readonly untrustedTurns = new Set<string>();
+  /**
+   * The last accepted turn was a browser's: a WAKE fired now (its children's
+   * exits, its background jobs, a schedule) inherits the taint, until a
+   * person's turn is accepted.
+   */
+  private untrustedChain = false;
+  /**
    * How often this session's auto-accept has MOVED (D4/amend. 1 of
    * feat/desktop-auto-accept.md). The toolset's grant store keys the person's
    * grants on it, so switching the switch off — even off→on with no desktop
@@ -1498,6 +1520,9 @@ export class HostedSession implements TitleGateMember {
     const resume = restored?.resume;
     this.autoAccept = restored?.autoAccept === true;
     this.pinnedAt = restored?.pinnedAt;
+    // Before the resumed turn runs (below): its re-asks stay a person's.
+    for (const turnId of restored?.untrusted?.turns ?? []) this.untrustedTurns.add(turnId);
+    this.untrustedChain = restored?.untrusted?.chain === true;
     // The switches a restart reloads (before the log's first segment, which
     // states them again: `logSegmentFacts`). A reload CONTINUES the session, so
     // the RECORD wins (docs/feat/tool-toggles.md Q4) — and "no entry" means
@@ -2111,7 +2136,44 @@ export class HostedSession implements TitleGateMember {
    * so a background child's ask without a spawn turn waits. Re-evaluated
    * against the LIVE `this.autoAccept`, never cached (the toggle sweep, D4).
    */
+  /**
+   * A turn was ACCEPTED (docs/feat/web-grant-core.md §5): a browser's turn is
+   * marked and taints the wake chain; any other accepted turn (a person's, or
+   * a wake while the chain is clean) clears the chain.
+   */
+  private markOrigin(turnId: string, untrusted: boolean): void {
+    if (untrusted) {
+      this.taint(turnId);
+      return;
+    }
+    this.untrustedChain = false;
+  }
+
+  /** Mark `turnId` untrusted and taint the wake chain (a steer into a running turn, too). */
+  private taint(turnId: string): void {
+    this.untrustedTurns.add(turnId);
+    this.untrustedChain = true;
+  }
+
+  /**
+   * The mark a write persists (sidecar v7): the OPEN turn's mark — the only
+   * turn a reload can resume — and the chain. Nothing marked → absent.
+   */
+  private untrustedCapture(): { untrusted?: UntrustedMark } {
+    const open = this.activeTurnId;
+    const turns = open !== null && this.untrustedTurns.has(open) ? [open] : [];
+    return turns.length > 0 || this.untrustedChain
+      ? { untrusted: { turns, chain: this.untrustedChain } }
+      : {};
+  }
+
   private autoAnswers(req: PermissionRequest, turnId: string | undefined): boolean {
+    // A browser's turn (docs/feat/web-grant-core.md §5) is never answered as
+    // the computer — FIRST, before browser AUTO mode too (orchestrator
+    // decision 1): its asks wait for a person's client, the phone (eval D1).
+    if (turnId !== undefined && this.untrustedTurns.has(turnId)) {
+      return false;
+    }
     // The session's browser AUTO mode (docs/feat/browser-inspect.md B5b): its
     // own rule, on the LIVE switch, gated on neither `answersAutoAccept` nor the
     // session's auto-accept — the worker hosts browser sessions too, and only a
@@ -2406,6 +2468,8 @@ export class HostedSession implements TitleGateMember {
       ...(this.scheduleTable.length > 0 ? { schedules: [...this.scheduleTable] } : {}),
       // The published apps (session apps D8): only while there is one (v5).
       ...this.appRecords(),
+      // The browser-turn marks (web-grant-core §5): only when present (v7).
+      ...this.untrustedCapture(),
       ...(withLog ? { log: this.logCapture(after) } : {}),
       // From the mirror (= the agent's queue in every stretch, the module's
       // load-bearing assumption), so texts and ids never disagree.
@@ -4066,6 +4130,11 @@ export class HostedSession implements TitleGateMember {
      * refused prompt never reach the mark below.
      */
     own?: boolean,
+    /**
+     * A browser's call (docs/feat/web-grant-core.md §5): the turn this ACCEPTS
+     * is never auto-answered. A wake passes the chain flag.
+     */
+    untrusted?: boolean,
   ): PromptResult {
     // The key first: a retry is answered even while a turn runs, or after it ended.
     const known = this.knownTurn(turnId);
@@ -4096,6 +4165,7 @@ export class HostedSession implements TitleGateMember {
     // D2: ACCEPTED, and keyed to THIS turn (the checks above may still refuse the
     // next call) — the only point where a turn can become the person's own.
     if (own === true) this.ownerTurns.add(turnId);
+    this.markOrigin(turnId, untrusted === true);
     // The prompt joins the history: a conversation change. It is also the
     // running session's `session/list` key — stable for the whole turn (the
     // keyset cursor needs that), and never above the stamp its end will set.
@@ -4160,6 +4230,8 @@ export class HostedSession implements TitleGateMember {
     askHooksTrust?: AskHooksTrust,
     /** D2, like `prompt`'s: the turn this call ACCEPTS is the person's own. */
     own?: boolean,
+    /** Like `prompt`'s: a browser's call — the turn this ACCEPTS is never auto-answered. */
+    untrusted?: boolean,
   ): PromptResult {
     const known = this.turns.get(turnId);
     if (known) {
@@ -4190,6 +4262,7 @@ export class HostedSession implements TitleGateMember {
       // D2: RESERVED is accepted — it starts as this session's next turn, and
       // the mark is keyed to that turn, not to the one it interrupts.
       if (own === true) this.ownerTurns.add(turnId);
+      this.markOrigin(turnId, untrusted === true);
       // BEFORE the abort: the child must be unlinked from the turn first, or
       // this cancel would kill it with the turn
       // (docs/feat/subagent-detach.md, Q13). Its call's result is pushed and
@@ -4215,6 +4288,7 @@ export class HostedSession implements TitleGateMember {
     this.successor = reserve();
     // D2: before `settleSuccessor`, which may start it in this same stretch.
     if (own === true) this.ownerTurns.add(turnId);
+    this.markOrigin(turnId, untrusted === true);
     this.settleSuccessor();
     // After its `turn_start`: a cited returned row left `returned`.
     this.publishQueue();
@@ -4966,7 +5040,19 @@ export class HostedSession implements TitleGateMember {
     this.wakeUnflushed = turnId;
     try {
       // An empty prompt is a continuation: the start injects the exit notes.
-      this.prompt(turnId, []);
+      // A wake after a browser's turn (its children's exits, its jobs)
+      // inherits its taint until a person's turn (web-grant-core §5).
+      this.prompt(
+        turnId,
+        [],
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        this.untrustedChain,
+      );
     } catch (error) {
       this.wakeUnflushed = null;
       // The gate checked the slot in this same stretch: a throw is unexpected.
@@ -5452,6 +5538,10 @@ export class HostedSession implements TitleGateMember {
           fire: job.fires,
           at: this.now(),
         },
+        undefined,
+        undefined,
+        // A wake after a browser's turn inherits its taint (web-grant-core §5).
+        this.untrustedChain,
       );
     } catch (error) {
       // The slot was free in this same stretch: unexpected. The slot stays
@@ -5842,7 +5932,17 @@ export class HostedSession implements TitleGateMember {
    * retry of an accepted id is a no-op success even after its turn ended (never
    * `NoTurnRunning`, never injected twice). A rejected attempt is not recorded.
    */
-  enqueue(id: string, turnId: string, text: string, voice?: VoiceTurn): void {
+  enqueue(
+    id: string,
+    turnId: string,
+    text: string,
+    voice?: VoiceTurn,
+    /**
+     * A browser's steer (docs/feat/web-grant-core.md §5): the turn it enters
+     * is marked untrusted — its remaining asks go to a person's client.
+     */
+    untrusted?: boolean,
+  ): void {
     if (this.enqueued.has(id)) {
       return;
     }
@@ -5853,6 +5953,7 @@ export class HostedSession implements TitleGateMember {
       const known = next.steers.some((s) => s.id === id) || next.messages.some((m) => m.id === id);
       if (!known) {
         next.steers.push({ id, text });
+        if (untrusted === true) this.taint(turnId);
       }
       this.publishQueue();
       return;
@@ -5865,6 +5966,8 @@ export class HostedSession implements TitleGateMember {
       throw new RpcError(DomainErrorCode.NoTurnRunning, "no turn is running");
     }
     this.enqueued.add(id);
+    // Accepted into THIS turn: from here on it carries a browser's text.
+    if (untrusted === true) this.taint(turnId);
     this.session.enqueue(text, voice, id);
     this.queue.push({ id, text });
     // A person wrote while a foreground child runs: it moves to the background

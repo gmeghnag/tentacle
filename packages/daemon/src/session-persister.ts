@@ -42,11 +42,12 @@ import {
   rebuildFromMarker,
   sidecarOf,
 } from "./daemon-state-file.ts";
-import type {
-  ClearForkCapture,
-  DaemonLogCapture,
-  DaemonSessionRecord,
-  DaemonSessionState,
+import {
+  type ClearForkCapture,
+  type DaemonLogCapture,
+  type DaemonSessionRecord,
+  type DaemonSessionState,
+  hasUntrusted,
 } from "./persisted-session.ts";
 import { processAlive } from "./process-alive.ts";
 import { forkWrite } from "./session-fork.ts";
@@ -706,6 +707,7 @@ export class SessionPersister {
         ? { schedules: state.schedules }
         : {}),
       ...(state.apps !== undefined && state.apps.length > 0 ? { apps: state.apps } : {}),
+      ...(hasUntrusted(state.untrusted) ? { untrusted: state.untrusted } : {}),
       // An archive's capture: the table its reopen restores (S7; a load of the file derives the same).
       ...(state.units !== undefined ? { units: state.units } : {}),
       logged: log.logged,

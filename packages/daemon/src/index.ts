@@ -21,6 +21,7 @@ export * from "./live-activity-rules.ts";
 export * from "./live-activity-notifier.ts";
 export * from "./handshake-limit.ts";
 export * from "./device-authority.ts";
+export * from "./web-grants.ts";
 export * from "./device-accept.ts";
 export * from "./relay-link-policy.ts";
 export * from "./relay-link.ts";

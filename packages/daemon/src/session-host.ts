@@ -1998,6 +1998,9 @@ export class SessionHost {
       ...(record.schedules !== undefined ? { schedules: record.schedules } : {}),
       // And its published apps (session apps D8): offline until republished.
       ...(record.apps !== undefined ? { apps: record.apps } : {}),
+      // And its browser-started turn marks (docs/feat/web-grant-core.md §5):
+      // a resumed web turn is still never auto-answered.
+      ...(record.untrusted !== undefined ? { untrusted: record.untrusted } : {}),
       // And its switches, from the log (docs/feat/session-capabilities.md S3b):
       // a restart and an archive reopen alike — the same session's choice.
       ...(record.capabilities !== undefined ? { capabilities: record.capabilities } : {}),

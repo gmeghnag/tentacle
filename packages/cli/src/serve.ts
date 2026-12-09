@@ -49,6 +49,7 @@ import {
   type SessionPushObserver,
   type SessionTtlControl,
   TombstoneFile,
+  WebGrantStore,
   acquireStoreLock,
   bunRelayDialer,
   createLiveActivityNotifier,
@@ -935,6 +936,9 @@ function deviceAuthority(
     onDevicesRemoved: (ids) => {
       for (const id of ids) sensors.forgetDevice(id);
     },
+    // One per serve, memory only (docs/feat/web-grant-core.md §1): a restart
+    // ends every browser grant. Nothing mints one until `device/web_grant` (S3).
+    webGrants: new WebGrantStore(),
   });
 }
 
