@@ -213,7 +213,7 @@ end-to-end test (T3) pins it again for the `token` caller.
 | No daemon running | "no tentacle daemon runs for this folder — no browser is connected" (true: grants are memory only). Nothing is started. |
 | Daemon needs a token / TLS (`pick.kind === "refused"`) | The pick's own text (`serve-pick.ts:20`), one line, exit 1 for `disconnect`. |
 | Older daemon (gate refuses `token`) | `Unauthorized` → "restart the daemon" line. Never a loop, never a fallback. |
-| Daemon without the device route | `MethodNotFound` → "browser access is off". |
+| Daemon without the device route | No `webGrantAdmin` → `Unauthorized` (corrected in Execution; the row said `MethodNotFound`) → the `Unauthorized` line, which names both causes. |
 | Grant expires/revoked between list and disconnect | The disconnect re-lists first (D3). If it vanishes after that, `revoked:false` → "already gone", exit 0. |
 | Ambiguous / short / unknown prefix | A refusal naming the candidates. Nothing is revoked. |
 | Dial drops mid-call | The call rejects → one error line. The client is closed in `finally`. No retry, so no double revoke. A revoke is idempotent anyway. |
@@ -268,7 +268,71 @@ Before done: `bun run check` (lint baseline clean, AGENTS §6).
 
 ## Execution
 
-*— (pending)*
+*— claude-sonnet-5-5, 2026-12-09*
+
+**Load-bearing check:** holds. `revokeWebGrant` takes no caller
+(`device-authority.ts:442-446`); the two web-grant test files were 9/9 before any
+edit, and T3 now pins the close for the `token` caller. "Capability missing" is
+the Context's Repro; it was not re-run beyond those tests (G2 among them).
+
+**As built**, in plan order:
+
+1. daemon: `webGrantAdmin` + `webGrantManager` (`connection.ts`), wired on the
+   plain route (`ws-server.ts`). T1 (G7, G8), T2, T3.
+2. client: `web-grants-view.ts` + export. T4.
+3. cli: `web-grants-admin.ts` (also holds `listProjectWebGrants` and
+   `disconnectProjectWebGrant`, shared by the CLI verb and the TUI host),
+   `devices-cmd.ts`, `flags.ts` usage, `main.ts` dispatch, help and TUI wiring.
+   T5, T6, and a shared fake in `cli/test/support/web-grant-daemon.ts`.
+4. tui: `WebGrantsAccess`, `/devices`, context, registry, `App.tsx`, `run.tsx`,
+   index export. T7. The two literal command lists gained `/devices`.
+5. `changelog.d/devices-web-grants.added.md`. No schema changed, so
+   `protocol.json` is untouched.
+
+**Drift from Implementation:**
+
+- **A daemon without the device route answers `Unauthorized`, not
+  `MethodNotFound`**: Design step 1 and T2 give it no admin, while the failure
+  table said otherwise. The gate follows the Design; the `Unauthorized` line now
+  says "older than this tentacle, or its browser access is off". Table row fixed.
+- **G8 gained a `device` + admin-only case.** The planned mutation (drop the
+  `token` condition) cannot fail on `web`/`pairing`, which earlier gates stop.
+- **`tentacle devices` stdout stays data only:** `browsers:` is printed there
+  only with rows; no daemon / empty / error is `browsers: <line>` on stderr
+  (`pair-dispatch.test.ts` pins an empty stdout on a fresh config).
+- T7 is `devices-command.test.tsx` (JSX), not `.ts`.
+- Added one test not planned: the default WebSocket dial against a real
+  `startWsServer` (`web-grants-admin.test.ts`).
+
+**Red / non-vacuity:**
+
+- Red before code: G7, T2 (with device route), T3; the six T7 cases were re-shown
+  red by unregistering `/devices` (their first red came from a broken typing
+  helper, so it does not count): `0 pass, 6 fail`.
+- T4, T5, T6 were not shown red before their code (new modules); covered by the
+  `resolveGrant` mutation below.
+
+| Mutation | Result |
+|---|---|
+| drop `principal.kind === "token"` in `webGrantManager` | G8 fails (8 pass, 1 fail) |
+| mint goes through `webGrantManager` / accepts admin | G7 fails (8 pass, 1 fail) |
+| `resolveGrant`: `matches.length === 1` → `>= 1` | T4 one/none/many and T6 "NOTHING is revoked" fail (45 pass, 2 fail) |
+
+**Checks:** `bunx biome check` clean on the touched packages' `src`/`test`.
+Targeted run (all of `packages/tui` plus the touched and neighbouring files):
+3818 pass, 1 skip, 1 fail: `queue-unqueue-app.test.tsx` "delivered: the row
+stays", which passed alone twice (4/4) and in the earlier TUI run. One CLI test
+was added after that run (that file: 6/6). Typecheck, full suite and full lint
+were not run: the orchestrator's gate does.
+
+**Notes/debt:**
+
+- The dial has no timeout (the plan names none): a daemon that accepts and never
+  answers would hang `tentacle devices` after the phone table. `ps` bounds its
+  own at 1.5 s (`ps-cmd.ts`).
+- An unreadable phone registry still exits 1 before the browsers are read.
+- The `webGrants` closure in `main.ts` has no test of its own; verify by hand
+  with `/devices` in a local TUI beside a running daemon.
 
 ## Review
 

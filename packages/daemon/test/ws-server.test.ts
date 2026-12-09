@@ -1,10 +1,15 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
 import { connect } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Agent } from "@tentacle/agent";
 import { type ChatRequest, PermissionBroker, type StreamEvent } from "@tentacle/core";
 import { MAX_BYTES_FRAME, PROTOCOL_VERSION } from "@tentacle/protocol";
 import { ToolRegistry } from "@tentacle/tools";
+import { DeviceAuthority } from "../src/device-authority.ts";
 import { SessionHost } from "../src/session-host.ts";
+import { WebGrantStore } from "../src/web-grants.ts";
 import {
   BACKPRESSURE_CLOSE_CODE,
   WsEnd,
@@ -419,6 +424,61 @@ describe("the plain route's byte frame (BF3 D4/D5)", () => {
       ws.close();
       server.stop();
     }
+  });
+});
+
+// docs/feat/devices-web-grants.md T2: the plain route gets the list/revoke
+// admin only on a server that has the device route.
+describe("the plain route's browser-grant admin", () => {
+  async function listOverPlainRoute(authority: DeviceAuthority | undefined) {
+    const server = startWsServer({
+      host: "127.0.0.1",
+      port: 0,
+      sessionHost: dummyHost,
+      ...(authority ? { devices: { authority } } : {}),
+    });
+    const ws = new WebSocket(server.url);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        ws.onopen = () => resolve();
+        ws.onerror = () => reject(new Error("the socket never opened"));
+      });
+      const request = (id: number, method: string, params: unknown) =>
+        new Promise<{ result?: unknown; error?: { code: number } }>((resolve) => {
+          ws.onmessage = (event) => {
+            const frame = JSON.parse(String(event.data));
+            if (frame.id === id) resolve(frame);
+          };
+          ws.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+        });
+      await request(1, "initialize", {
+        protocolVersion: PROTOCOL_VERSION,
+        clientCapabilities: {},
+      });
+      return await request(2, "device/web_grants", {});
+    } finally {
+      ws.close();
+      server.stop();
+    }
+  }
+
+  test("with the device route, a plain-route client lists the grants", async () => {
+    const configDir = mkdtempSync(join(tmpdir(), "ws-server-web-grants-"));
+    const authority = new DeviceAuthority({
+      project: { key: "proj-0123456789ab", cwd: "/u/proj" },
+      configDir,
+      webGrants: new WebGrantStore(),
+    });
+    try {
+      expect((await listOverPlainRoute(authority)).result).toEqual({ grants: [] });
+    } finally {
+      authority.stop();
+      rmSync(configDir, { recursive: true, force: true });
+    }
+  });
+
+  test("without the device route it stays Unauthorized", async () => {
+    expect((await listOverPlainRoute(undefined)).error?.code).toBe(-32001);
   });
 });
 

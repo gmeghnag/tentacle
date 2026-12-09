@@ -98,7 +98,11 @@ const grantParams = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-async function setup(principal: ConnectionPrincipal, issuer: WebGrantIssuer | undefined) {
+async function setup(
+  principal: ConnectionPrincipal,
+  issuer: WebGrantIssuer | undefined,
+  admin?: WebGrantIssuer,
+) {
   const host = new SessionHost({ defaultCwd: "/tmp/web-grant-rpc", createAgent });
   // The live session comes from a separate token connection (a TUI on the computer).
   const [td, tc] = createChannelPair();
@@ -110,6 +114,7 @@ async function setup(principal: ConnectionPrincipal, issuer: WebGrantIssuer | un
   new Connection(d, host, undefined, {
     principal,
     ...(issuer !== undefined ? { webGrants: issuer } : {}),
+    ...(admin !== undefined ? { webGrantAdmin: admin } : {}),
   });
   const client = new RpcPeer(c);
   await client.request("initialize", { protocolVersion: PROTOCOL_VERSION, clientCapabilities: {} });
@@ -204,6 +209,44 @@ describe("device/web_* principal gate", () => {
       status: "refused",
       reason: "issuer-cap",
     });
+  });
+
+  // docs/feat/devices-web-grants.md D1: the laptop (plain route) lists and
+  // revokes through the narrow admin capability, and never mints.
+  test("G7: token + webGrantAdmin lists (callerId '') and revokes; mint stays refused", async () => {
+    const spy = new SpyIssuer();
+    const { client } = await setup({ kind: "token" }, undefined, spy);
+    const listed = (await client.request("device/web_grants", {})) as {
+      grants: { grantId: string }[];
+    };
+    expect(spy.listed).toEqual([""]);
+    expect(listed.grants.map((g) => g.grantId)).toEqual(["g1"]);
+    expect(await client.request("device/web_revoke", { grantId: "g1" })).toEqual({ revoked: true });
+    expect(spy.revoked).toEqual(["g1"]);
+    expect(await codeOf(client.request("device/web_grant", grantParams()))).toBe(UNAUTHORIZED);
+    expect(spy.issued.length).toBe(0);
+  });
+
+  test("G8: admin wired opens nothing to a web, pairing or device principal", async () => {
+    const principals: ConnectionPrincipal[] = [
+      { kind: "web", grantId: "g0", sessionId: SESSION, scope: "chat" },
+      { kind: "pairing", pair: {} as unknown as PairHandler },
+    ];
+    for (const principal of principals) {
+      const spy = new SpyIssuer();
+      const { client } = await setup(principal, undefined, spy);
+      for (const [method, params] of calls) {
+        expect(await codeOf(client.request(method, params))).toBe(UNAUTHORIZED);
+      }
+      expect(spy.calls()).toBe(0);
+    }
+    // A device never borrows the admin capability: without the issuer it has none.
+    const spy = new SpyIssuer();
+    const { client } = await setup({ kind: "device", id: DEVICE }, undefined, spy);
+    for (const [method, params] of calls) {
+      expect(await codeOf(client.request(method, params))).toBe(-32601);
+    }
+    expect(spy.calls()).toBe(0);
   });
 
   test("G6: no issuer option (plain route, pod, worker) → MethodNotFound for a device", async () => {

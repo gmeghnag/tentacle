@@ -107,7 +107,13 @@ import { browserCommand, browserFacts } from "./browser-install.ts";
 import { type ProbeReport, desktopCommand, desktopFacts, probeWithHelper } from "./desktop-cmd.ts";
 import { detachedLine, workloadDetachMode } from "./detach-line.ts";
 import { detachedRunOf } from "./detached-run-of.ts";
-import { devicesCommand, phonesForProject, resetCommand, revokeCommand } from "./devices-cmd.ts";
+import {
+  devicesWithBrowsersCommand,
+  disconnectCommand,
+  phonesForProject,
+  resetCommand,
+  revokeCommand,
+} from "./devices-cmd.ts";
 import { DEFAULT_STALE_AFTER_MS } from "./discovery.ts";
 import { type EngineHost, type EngineKind, WorkloadNotFoundError } from "./engine-host.ts";
 import {
@@ -266,6 +272,7 @@ import { untrustedText } from "./untrusted-text.ts";
 import { runUpdate, spawnVersion } from "./update.ts";
 import { APP_BUILD, APP_RELEASE_VERSION, APP_VERSION } from "./version.ts";
 import { runHelperCaptured, runHelperInherited, voiceCommand, voiceFacts } from "./voice-cmd.ts";
+import { disconnectProjectWebGrant, listProjectWebGrants } from "./web-grants-admin.ts";
 import { buildAgent, loadUserAgentTypes } from "./wiring.ts";
 import {
   type WorkspacePlan,
@@ -356,7 +363,24 @@ async function runDeviceCommands(
   }
   const [verb, subject] = parsed.positional;
   if (verb === undefined) {
-    return devicesCommand({ configDir: io.configDir, out: io.out, err: io.err, now: io.now });
+    return devicesWithBrowsersCommand({
+      configDir: io.configDir,
+      out: io.out,
+      err: io.err,
+      now: io.now,
+    });
+  }
+  if (verb === "disconnect") {
+    if (subject === undefined) {
+      io.err(`[error] missing argument\nusage: ${USAGE.devices}\n`);
+      return 1;
+    }
+    return disconnectCommand(subject, {
+      configDir: io.configDir,
+      out: io.out,
+      err: io.err,
+      now: io.now,
+    });
   }
   if (verb === "revoke") {
     if (subject === undefined) {
@@ -469,7 +493,10 @@ Usage:
                            code the phone shows. One pairing covers every
                            tentacle on this computer
   tentacle devices         the phones paired with this computer: name, id,
-                           when paired, when last seen
+                           when paired, when last seen; then the browsers
+                           connected to this folder's daemon
+  tentacle devices disconnect <grant-id-prefix>
+                           cut one of those browsers off at once
   tentacle devices revoke <name|id-prefix>
                            remove one at once, on every daemon of this computer
   tentacle devices reset [--yes]
@@ -3396,6 +3423,13 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
             mcpStatus: facade.mcpStatus,
             hop: hopView.hop,
             pair: createPairFeed({ config }),
+            // `/devices` (docs/feat/devices-web-grants.md D4): this project's
+            // running daemon, asked once per command; never started for it.
+            webGrants: {
+              list: () => listProjectWebGrants(config, Date.now),
+              disconnect: async (word) =>
+                (await disconnectProjectWebGrant(config, word, Date.now)).text,
+            },
             // `--remote-control` / `--pair` (OD5/OD6): the TUI's own commands at
             // mount; a session that started on the daemon needs no hop.
             ...(launch?.ok === true
