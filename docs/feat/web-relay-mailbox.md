@@ -471,4 +471,22 @@ run, always restore — each `restored`):
 
 ## Review
 
-*— (reviewer), (date)*
+*— claude-opus-5-5, 2026-12-09* · fresh-context adversarial pass on `git diff main...HEAD` · **Verdict: REQUEST-CHANGES** (2 MEDIUM, no HIGH)
+
+**Gate (touched files):** 14 test files, 216 pass / 0 fail; `bun run lint` clean; `bun run typecheck` clean (incl. `tsc -p apps/relay`). Full `bun run test` not re-run. No simulator e2e: no flow under `apps/mobile/e2e` covers the Connect-browser screen.
+
+**Mutation (§9), each reverted, tree clean afterwards:**
+- dropping `entry.spent` in `MailboxCore.deposit` → "the MAX-th delivery is the last" fails ✔
+- dropping the foreign-key check in `stepComparing` → "granted for another key → ignored" fails ✔
+- dropping the `mailbox === "sending"` gate in the sheet → the disabled-reasons test fails ✔
+- dropping the relay's post-read `body.length` check → **survives**. It is defence in depth behind the exact `Content-Length` check, so this is not a finding.
+
+**What holds ("the relay is not trusted"):** `MailboxCore` has no byte parameter. The server forwards the posted text unchanged, logs neither `rv` nor body, and stores nothing. PSK mode keyed by `s` stops the relay from forging (it gets `bad-tag`), and `aad = rv` pins a blob to its mailbox. Single use holds: one receiver ever, spent at close, expired entries closed `4410` by the sweep or lazily in `liveEntry`. Size holds: an exact `Content-Length` plus a 16 KiB `maxRequestBodySize`. Rates and caps hold: per-IP opens and deposits, 8 live receivers per IP, 10 000 entries globally. The receiver leg is pinged (`sendPings`), so the 60 s idle timeout does not spend a mailbox while the person is comparing. Least privilege holds: the card carries only key + fingerprint, and `relayAddressesOf` keeps only `wss:` relay addresses. The privacy scan of the diff found nothing.
+
+**MEDIUM 1 — `packages/client/src/web-link.ts:186-230` (`stepStarting`/`stepShowing`): a `closed` event carries no leg identity, so the close of the leg the machine itself retired is read as the new leg failing.** Scenario: in `showing`, `tick` at 60 s → effects `close-mailbox` (old leg) + `new-code`; `code-ready` → `starting{code}`. The obvious S5 wiring (`ws.onclose = e => dispatch({kind:"closed", code: e.code})`) then delivers the OLD socket's close. In `starting{code}` that becomes `expired`, so every 60 s rotation ends the page. If the new leg opened first, the state is `showing` and `rotate(false)` throws away a fresh QR. This pure module is S5's contract, and its tests pin `closed` without any identity (`web-link.test.ts:195-207`). Fix: carry the leg (`closed{rv}` / `opened{rv}`) and ignore events whose `rv` is not `state.code.rv`, plus a test for an old-leg close after rotation.
+
+**MEDIUM 2 — `apps/mobile/src/screens/ConnectBrowserScreen.tsx:109-141` + `web-grant-sheet.ts:177-180`: the card's delivery state is not keyed to a computer, so a stale `delivered` enables Connect for a computer whose card was never sent.** Scenario: A's card is `delivered`, and the person switches to B. The render with `choices` = B computes `target = B`, enabled, because `mailbox` is still `"delivered"`. `setMailbox("sending")` only runs in the passive effect after that commit. A Connect pressed in that window grants B, and the `granted` for B is posted: the relay answers 204, but the browser (showing A's card) ignores it (`web-link.ts:273-278`). The phone then says "granted", the browser never links, and an orphan grant lives until its idle expiry. This breaks decision 5, and the gate depends on effect timing instead of the pure view (§7 "logic lives in pure modules"). A new scan inherits the previous scan's `"delivered"` the same way. Fix: pass `mailbox: {computerId, status}` (or `deliveredFor`) into `webGrantSheetView`, and enable Connect only when it equals the resolved computer's id. Add a sheet test: delivered for A, view for B → disabled.
+
+**Not raised (noted):** `WEB_MAILBOX_MAX_DEPOSITS = 4` counts cards, so 3 switches make the 4th card the `last` delivery, which closes the receiver. The phone still shows `delivered` and then revokes after the `granted` gets 410. This fails closed with an honest sentence.
+
+**Implementer behaviour:** the plan was followed closely and the trust-relevant bounds are tested with real seals. Both gaps sit where the pure state machines meet their (future or effect-driven) wiring.
