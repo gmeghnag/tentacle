@@ -196,32 +196,39 @@ describe("a closed window with no SIGHUP ends the TUI (fix/tui-orphan-spin)", ()
         };
         children.push(child);
         const read = () => readFileSync(marks, "utf8");
-        await until(() => /ready \d+/.test(read()), 20_000);
-        const pid = Number(/ready (\d+)/.exec(read())?.[1]);
+        // Two bun starts (wrapper + TUI) on a loaded host: seen over 20 s.
+        await until(() => /spawned \d+/.test(read()), 60_000);
+        const pid = Number(/spawned (\d+)/.exec(read())?.[1]);
         grandchildren.push(pid);
+        // Loading run.tsx + core is the slow part under load: its own bound.
+        await until(() => read().includes(`ready ${pid}`), 90_000);
         // Mounted: Ink's input box is up, so stdin is being read.
-        await until(() => connected && painted.includes("Type a task"), 20_000);
+        await until(() => connected && painted.includes("Type a task"), 30_000);
 
         child.terminal.close();
         await until(() => read().includes("exit 129"), 10_000);
         await until(() => !alive(pid), 10_000);
         await until(() => closed, 10_000);
-        expect(read().trim().split("\n")).toEqual([`ready ${pid}`, "exit 129"]);
+        expect(read().trim().split("\n")).toEqual([`spawned ${pid}`, `ready ${pid}`, "exit 129"]);
       } finally {
         server.stop(true);
       }
     },
-    60_000,
+    240_000,
   );
 });
 
+// The heavy modules load AFTER the \`spawned\` mark, so a cold or contended load
+// (over 20 s under the parallel gate) has its own bound, and a timeout names
+// the slow phase.
 const orphanTuiScript = `import { appendFileSync } from "node:fs";
-import { PermissionBroker } from ${JSON.stringify(join(SRC, "..", "..", "core", "src", "index.ts"))};
-import { startTui } from ${JSON.stringify(join(SRC, "run.tsx"))};
-import { inertSession } from ${JSON.stringify(join(SRC, "..", "test", "session-stub.ts"))};
 const [marks, sock] = process.argv.slice(2);
 const log = (line) => appendFileSync(String(marks), line + "\\n");
 process.on("exit", (code) => log("exit " + code));
+log("spawned " + process.pid);
+const { PermissionBroker } = await import(${JSON.stringify(join(SRC, "..", "..", "core", "src", "index.ts"))});
+const { startTui } = await import(${JSON.stringify(join(SRC, "run.tsx"))});
+const { inertSession } = await import(${JSON.stringify(join(SRC, "..", "test", "session-stub.ts"))});
 await Bun.connect({ unix: String(sock), socket: { data() {} } });
 log("ready " + process.pid);
 await startTui(null, {

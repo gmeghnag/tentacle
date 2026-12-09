@@ -331,6 +331,46 @@ the three planned files.
 **Unverified:** why the field TUIs got no SIGHUP (Context, unchanged); the fix
 does not depend on it.
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-09*
+
+1. **HIGH (posix pin), FIXED.** `scripts/test/posix-only.test.ts:261` has the
+   `terminal-exit-net.test.ts` pin at 3 (+1 comment). Red before:
+   `every test skipped on win32 for "os"`: `expected 2, received 3`
+   (`posix-only.test.ts:332`). After: 7 pass.
+2. **MEDIUM (e2e flaky under load), FIXED.** The grandchild script statically
+   imports only `node:fs`. It writes `spawned <pid>`, then loads `core`, `run.tsx`
+   and `session-stub` with dynamic `import()`, then writes `ready <pid>`. The test
+   waits for `spawned` (60 s: two bun starts), for `ready` (90 s: the module load),
+   and for the mount (30 s). The test's own timeout is 240 s. A timeout now names
+   the slow phase. The expected marks are
+   `[spawned <pid>, ready <pid>, exit 129]`. Test-only change; no production code
+   touched.
+   - Red: with the old script, a simulated slow load (`await Bun.sleep(25_000)`
+     before `ready`) fails exactly as in the review: `until: timed out after 20000
+     ms … /ready \d+/` at `:199`.
+   - Green: the same 25 s delay, put in the new import phase, passes (32 s).
+   - Load seen during this round: with the host load average at about 11, the
+     first run of the new shape (`spawned` bound still 20 s) timed out on
+     `spawned` itself. That means the two bun starts alone took over 20 s, which is
+     why that bound is now 60 s.
+
+**Mutations** (each reverted from a scratch backup; `run.tsx` has no diff):
+
+| # | Mutation | Result |
+|---|---|---|
+| M1 | `run.tsx` `input: undefined && hangUpInput(...)` | e2e red: `until: timed out after 10000 ms … "exit 129"` |
+| F2 | old script shape + 25 s load delay | red at `:199` (above); new shape green |
+
+**Narrow checks:** `bun test terminal-exit-net.test.ts terminal.test.ts
+posix-only.test.ts` passes, 36 pass, in each of the last two runs (16 s each). One
+earlier run of the same three files, under load (76 s), had 2 fails. They were not
+captured, so they are **unverified**. Neither later run reproduced them. The
+other two tests in `terminal-exit-net.test.ts` still wait 20 s for `ready`: they
+are out of this round's findings and left as they are. `bunx biome check` on both
+changed files is clean. Full gate: run by the orchestrator's script.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-09* (fresh context; same model as the planner, a different model (deepseek) executed)
