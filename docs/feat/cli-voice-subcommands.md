@@ -419,4 +419,28 @@ assertion (not on an import), then change the source.
 
 ## Review
 
-*(empty.)*
+*— claude-opus-5-5, 2026-12-09 (fresh context; same model family as the plan's author)*
+
+**Verdict: REQUEST-CHANGES.** The branch holds none of the planned work.
+
+1. **HIGH: Execution is missing.** `git diff main...HEAD` touches only this doc and
+   `apps/mobile/test/pairing-e2e.test.ts:736`. None of Files 1–11 changed: no `say.ts` codes,
+   no `say` handed down, no ratchet targets, no tests, no `changelog.d` fragment. Execution is
+   still `*(empty.)*`. Merging this would close the task with no feature.
+2. Low: the gate fix itself (`pairing-e2e.test.ts:736`, `1` → `130`) is correct. `runPair`
+   returns 130 for a decline (`packages/cli/src/pair.ts:488`). Mutation: putting main's `1` back
+   makes the test fail (`Expected: 1, Received: 130`); the tree was restored byte-identical.
+   Its comment `:735` says "declined/expired", but an expired code returns 1 (`pair.ts:786`, `:903`).
+
+**Gate:** typecheck clean; lint clean (3489 files). The touched file passes 14/14.
+`bun run test` ran under load average ≈11 and showed 7 fail and 2 errors, all subprocess or
+signal timeouts (`ssh-dialer`, `terminal-exit-net`, `e2e-remote`, …). Both re-run files pass
+26/26 on their own, and none is in the diff.
+
+**Attacks:** I checked the old expectation against main (it is red there, so the fix is
+needed). I scanned the added lines for private data and found none. I checked whether the
+1.5 s ttl race could now flip the exit code to 1: that would also change the asserted reason,
+so the risk is not new.
+
+**Executor:** fixed a gate failure in scope (main has been red since `fix/exit-codes`), then
+stopped before implementing the plan.
