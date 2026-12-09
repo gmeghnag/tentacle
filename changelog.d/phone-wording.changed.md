@@ -1,0 +1,1 @@
+- **The phone app speaks in one voice.** Offline is always «Offline · reconnecting…», a failure reads «Couldn't <verb> · <why>», facts are joined with «·», no full stops, no extra words.

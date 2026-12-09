@@ -16,6 +16,7 @@
  *   is behind `Recent runs ›`.
  */
 import { WorkflowNameSchema } from "@tentacle/protocol";
+import { OFFLINE } from "./phone-wording.ts";
 import { type ElencoRow, type ElencoRun, elencoSections } from "./workflow-list.ts";
 import type { CatalogueEntry, CatalogueView } from "./workflow-start.ts";
 
@@ -65,7 +66,7 @@ export interface LandingItem {
   readonly confirm: DeleteQuestion | null;
 }
 
-export const LANDING_OFFLINE = "Offline — reconnecting…";
+export const LANDING_OFFLINE = OFFLINE;
 export const LANDING_OLD_DAEMON = "Update tentacle on this computer to approve or delete here";
 export const LANDING_NO_SHEET = "Open this session to approve";
 export const LANDING_NOT_READY = "Waiting for this session's workflows";

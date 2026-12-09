@@ -75,7 +75,7 @@ function live(list: SessionListState): void {
 describe("projectNewSessionView", () => {
   test("the reasons are words (never colour alone)", () => {
     expect(CONNECTING_REASON).toBe("Connecting…");
-    expect(OFFLINE_REASON).toBe("Offline — reconnecting");
+    expect(OFFLINE_REASON).toBe("Offline · reconnecting…");
     expect(CANT_REACH_REASON).toBe("Can't reach this computer");
   });
 
@@ -97,7 +97,7 @@ describe("projectNewSessionView", () => {
     live(refreshing);
   });
 
-  test("link down: dimmed «Offline — reconnecting»; link up and a page enables it again", () => {
+  test("link down: dimmed «Offline · reconnecting…»; link up and a page enables it again", () => {
     const down = run(answered(initialSessionList), { type: "link", up: false });
     expect(down.status).toBe("loaded");
     dimmed(down, OFFLINE_REASON);
@@ -117,7 +117,7 @@ describe("projectNewSessionView", () => {
     live(answered(broken));
   });
 
-  test("a failed refresh of a list with rows is stale: «Offline — reconnecting»", () => {
+  test("a failed refresh of a list with rows is stale: «Offline · reconnecting…»", () => {
     const stale = failed(answered(initialSessionList));
     expect(stale.status).toBe("loaded");
     dimmed(stale, OFFLINE_REASON);

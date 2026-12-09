@@ -45,6 +45,7 @@ import type {
   WorkflowResult,
 } from "@tentacle/protocol";
 import type { AskBannerView } from "./ask-park.ts";
+import { couldnt } from "./phone-wording.ts";
 import type { SessionOpenFailure } from "./session-controller.ts";
 import {
   type LandingAct,
@@ -413,7 +414,7 @@ export function createWorkflowStartController(deps: WorkflowStartDeps): Workflow
         }
         // A failed read KEEPS the last catalogue and says so: never a spinner.
         const text = err instanceof Error ? err.message : "could not read the workflows";
-        notice = `Could not read the workflows (${text})`;
+        notice = couldnt("read the workflows", text);
         if (catalogue === null) {
           phase = "failed";
           error = text;
@@ -512,7 +513,7 @@ export function createWorkflowStartController(deps: WorkflowStartDeps): Workflow
         }
         starting = false;
         setFlight(def.key, null);
-        notice = `The start failed (${err instanceof Error ? err.message : String(err)})`;
+        notice = couldnt("start", err instanceof Error ? err.message : String(err));
         changed();
       });
   }
@@ -665,7 +666,7 @@ export function createWorkflowStartController(deps: WorkflowStartDeps): Workflow
         if (!result.ok) {
           const ended = ENDED.includes(result.reason);
           phase = ended ? "ended" : "failed";
-          error = ended ? SESSION_ENDED : `Could not open the session (${result.reason})`;
+          error = ended ? SESSION_ENDED : couldnt("open the session", result.reason);
           changed();
           return;
         }

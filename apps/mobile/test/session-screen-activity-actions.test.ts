@@ -384,7 +384,7 @@ describe("a shell job (F19)", () => {
     expect(h.screen.state().activity.job?.output).toEqual({
       found: false,
       jobId: "bg-1",
-      reason: "Could not read the output: offline",
+      reason: "Couldn't read the output · offline",
     });
   });
 

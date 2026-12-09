@@ -158,7 +158,15 @@ Red first (write, run, see them fail on the assertion, then edit the sources):
 
 *— claude-sonnet-5-5, 2026-12-09*
 
-(empty — plan only)
+1. Load-bearing check: grep of `apps/mobile/src` for string comparisons against the old literals — zero hits (display-only). Repro grep on the base showed the mixed forms listed in Context (pasted output not kept; the list matched the plan's lines).
+2. Slice 1: `src/phone-wording.ts` + `test/phone-wording.test.ts`. RED: 2 fail on the assertion (`Offline — reconnecting…` vs `Offline · reconnecting…`).
+3. Slice 2: existing expectations updated first → 18 fail (RED), then the sources edited per the table (session-view, session-info, browser-view, session-screen-controller, workflow-start/edit/run controllers, workflow-landing, project-new-session, dictation, push-render, pq-select, ArtifactGallery, ComposerPane) → 0 fail.
+4. Slice 3: `PushRender.swift:237` + fixture `push-render-v1.json` + `push-render.test.ts` in lockstep. Swift run UNVERIFIED (verify: `swift test` in `native-tests/PushCoreTests` on a Mac with Xcode).
+5. Pins added: session-view link-down banner text and browser-view offline note equal the one string.
+6. Mutation: `OFFLINE` set back to `Offline — …` → 4 fail (phone-wording ×2, session-view, browser-view); reverted.
+7. Narrow run: 17 files, 477 pass / 0 fail (incl. `transcript-parity`); `biome check` clean on touched dirs; `tsc -p apps/mobile` clean. Changelog fragment `changelog.d/phone-wording.changed.md`.
+
+Drift: (a) `ask-card.ts:114` (`Couldn't switch: …`, the same row family as `browser-ask-switch.test`) also moved to `couldnt("switch", …)` — not in the plan table. (b) NOT changed, outside the plan: `workflow-runs-controller.ts:25` `WORKFLOWS_OFFLINE = "Offline — showing the last list"`, `profile-picker.ts:54`, `model-picker.ts:216`, `push-registration.ts:229` (other `Could not …` / `—` strings) — candidates for a follow-up. (c) `bun install --frozen-lockfile` was needed in the worktree (no node_modules). No e2e gate run (text-only).
 
 ## Review
 

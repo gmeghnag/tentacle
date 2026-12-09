@@ -105,7 +105,7 @@ describe("render: the banner's words (decision 17: one session title)", () => {
       peer,
       NOW,
     );
-    expect(failed.body).toBe("Turn failed: model 500");
+    expect(failed.body).toBe("Turn failed · model 500");
     const bare = render(
       message({ kind: "turn_failed", ask: undefined, turn: { turnId: "t1" } }),
       peer,

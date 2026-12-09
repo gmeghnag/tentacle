@@ -149,7 +149,7 @@ describe("askSwitchRow", () => {
 
   test("a refused switch says so in the row, and stays flippable", () => {
     const row = askSwitchRow(browserAsk(), switches({ error: "Method not found" }));
-    expect(row?.text).toBe("Couldn't switch: Method not found");
+    expect(row?.text).toBe("Couldn't switch · Method not found");
     expect(row?.interactive).toBe(true);
   });
 

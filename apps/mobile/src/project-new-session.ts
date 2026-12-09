@@ -10,10 +10,11 @@
  *   is refused (the app plays the light haptic) and sends nothing.
  */
 import type { NewSessionState } from "./drawer-new-session.ts";
+import { OFFLINE } from "./phone-wording.ts";
 import type { SessionListState } from "./session-list.ts";
 
 export const CONNECTING_REASON = "Connecting…";
-export const OFFLINE_REASON = "Offline — reconnecting";
+export const OFFLINE_REASON = OFFLINE;
 export const CANT_REACH_REASON = "Can't reach this computer";
 
 const LABEL = "New session";

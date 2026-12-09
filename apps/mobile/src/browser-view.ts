@@ -11,6 +11,7 @@
 import { browserOffered, linkLabel, statusRefreshDue, tabSubtitle } from "@tentacle/client";
 import type { BrowserStatusResult, SessionCapabilitiesWire } from "@tentacle/protocol";
 import { sanitizeDisplay } from "./display-text.ts";
+import { OFFLINE, cant, couldnt } from "./phone-wording.ts";
 import type { SwitchPhase, ToolsFacts } from "./session-info.ts";
 
 /** The inline label of a switch locked by the tools being off. */
@@ -143,15 +144,15 @@ function switchRow(
 
 function switchesNote(facts: BrowserPageFacts): string | undefined {
   if (facts.error !== null) {
-    return `Couldn't switch: ${oneLine(facts.error)}`;
+    return couldnt("switch", oneLine(facts.error));
   }
   switch (facts.phase) {
     case "unsupported":
-      return `The tentacle on ${oneLine(facts.computerName)} can't switch the browser — update it.`;
+      return cant("switch the browser", `update the tentacle on ${oneLine(facts.computerName)}`);
     case "not-open":
       return "Open the session to use the browser";
     case "offline":
-      return "Offline — the switches can't be changed until reconnected";
+      return OFFLINE;
     case "on":
       return undefined;
   }

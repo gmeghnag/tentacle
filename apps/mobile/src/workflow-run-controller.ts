@@ -6,7 +6,7 @@
  * - **The attach** goes through the SAME session runtime as the Session screen
  *   (`session-runtimes.ts`): `open(sessionId)`, never with `reopen` — an archived
  *   session is only revived by its explicit Reopen (§7). A session that ended
- *   between the list and the tap says "This session has ended". A session another
+ *   between the list and the tap says "Session ended". A session another
  *   screen already follows is BORROWED: leaving never detaches it from under that
  *   screen (`createSessionController` keeps one handle per id, no refcount).
  * - **The run** is the session's own `workflows` feed, picked by `runId`.
@@ -34,11 +34,12 @@ import type {
 } from "@tentacle/protocol";
 import { type AskBannerView, landingAskBanner } from "./ask-park.ts";
 import type { SheetState } from "./permission-sheet.ts";
+import { couldnt } from "./phone-wording.ts";
 import type { SessionOpenFailure } from "./session-controller.ts";
 import { type StateLook, stateLook } from "./workflow-list.ts";
 
 /** Shown (with a way back) when the session ended between the list and the tap. */
-export const SESSION_ENDED = "This session has ended";
+export const SESSION_ENDED = "Session ended";
 /** A tap on an ask that was settled meanwhile (answered elsewhere, withdrawn). */
 export const RUN_ASK_GONE = "That request is no longer waiting";
 
@@ -564,8 +565,7 @@ export function createWorkflowRunController(deps: WorkflowRunDeps): WorkflowRunC
         }
         if (!result.ok) {
           phase = ENDED.includes(result.reason) ? "ended" : "failed";
-          notice =
-            phase === "ended" ? SESSION_ENDED : `Could not open the session (${result.reason})`;
+          notice = phase === "ended" ? SESSION_ENDED : couldnt("open the session", result.reason);
           changed();
           return;
         }

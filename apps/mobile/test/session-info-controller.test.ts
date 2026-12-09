@@ -609,7 +609,7 @@ describe("MCP/skill switches (docs/feat/session-capabilities.md S5)", () => {
     await info.open();
     await info.setCapability("mcp", "k8s", false);
     const mcp = () => view(info.state()).sections.find((s) => s.id === "mcp");
-    expect(mcp()?.switchNote).toBe("Couldn't switch: too many names");
+    expect(mcp()?.switchNote).toBe("Couldn't switch · too many names");
     expect(k8s(info.state())?.switch?.on).toBe(true);
     caps.answerWith(async (op) => {
       caps.push(caps.applied(op), "iPhone");
@@ -643,7 +643,7 @@ describe("MCP/skill switches (docs/feat/session-capabilities.md S5)", () => {
     await info.setCapability("mcp", "k8s", false);
     const mcp = view(info.state()).sections.find((s) => s.id === "mcp");
     expect(k8s(info.state())?.switch?.interactive).toBe(false);
-    expect(mcp?.switchNote).toBe("The tentacle on MacBook Pro can't turn servers off — update it.");
+    expect(mcp?.switchNote).toBe("Can't turn servers off · update the tentacle on MacBook Pro");
   });
 
   test("an open that reported no switches is `unsupported` from the start", async () => {

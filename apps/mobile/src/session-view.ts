@@ -24,6 +24,7 @@ import {
 } from "./composer.ts";
 import { folderLabel } from "./folder-label.ts";
 import type { OutboxItem } from "./outbox.ts";
+import { OFFLINE } from "./phone-wording.ts";
 import type { SessionOpenFailure } from "./session-controller.ts";
 import { headerContext, shortModel } from "./session-info.ts";
 import type { Row, TurnRow } from "./transcript-rows.ts";
@@ -283,12 +284,12 @@ export interface SessionView {
 }
 
 const FAILURE_TEXT: Readonly<Record<SessionOpenFailure, string>> = {
-  archived: "This session is archived",
-  deleted: "This session was deleted",
-  gone: "This session is gone from that computer",
-  "too-many": "That computer has too many sessions open — close one there and try again",
-  timeout: "That computer did not answer in time",
-  link: "Can't connect — the computer is unreachable or refused this app",
+  archived: "Session archived",
+  deleted: "Session deleted",
+  gone: "Can't open · session gone from that computer",
+  "too-many": "Can't open · too many sessions on that computer, close one",
+  timeout: "Can't connect · no answer in time",
+  link: "Can't connect · computer unreachable or refused this app",
 };
 
 /** The banner for a failed attach, and whether a retry can help. */
@@ -327,11 +328,11 @@ export function retryOnUp(status: SessionStatus): boolean {
 function endedBanner(reason: EndReason): Banner {
   switch (reason) {
     case "deleted":
-      return { kind: "deleted", text: "This session was deleted from another device" };
+      return { kind: "deleted", text: "Deleted from another device" };
     case "gone":
-      return { kind: "reconnecting", text: "That computer lost this session — reconnecting…" };
+      return { kind: "reconnecting", text: "Session lost · reconnecting…" };
     default:
-      return { kind: "ended", reason, text: "This session was closed from another device" };
+      return { kind: "ended", reason, text: "Closed from another device" };
   }
 }
 
@@ -417,7 +418,7 @@ export function sessionView(input: SessionViewInput): SessionView {
       editable: false,
       composer: {
         ...composer,
-        placeholder: retry ? "Not connected — tap Retry" : "Session closed",
+        placeholder: retry ? "Not connected · tap Retry" : "Session closed",
       },
     };
   }
@@ -429,14 +430,14 @@ export function sessionView(input: SessionViewInput): SessionView {
       retry: false,
       reopen: false,
       editable: false,
-      composer: { ...composer, placeholder: "This session has ended" },
+      composer: { ...composer, placeholder: "Session ended" },
     };
   }
   if (input.link === "down") {
     return {
       ...base,
       state: "Reconnecting…",
-      banner: { kind: "reconnecting", text: "Reconnecting to that computer…" },
+      banner: { kind: "reconnecting", text: OFFLINE },
       retry: false,
       reopen: false,
       editable: true,

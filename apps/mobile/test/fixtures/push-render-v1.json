@@ -405,7 +405,7 @@
       "expected": {
         "title": "MacBook · tentacle",
         "subtitle": "Fix the failing test",
-        "body": "Turn failed: model 500",
+        "body": "Turn failed · model 500",
         "category": "tentacle.open",
         "interruptionLevel": "passive",
         "sound": false,

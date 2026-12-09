@@ -74,6 +74,7 @@ describe("the header and the banner per state", () => {
     const view = sessionView(input({ link: "down", draft: "kept" }));
     expect(view.state).toBe("Reconnecting…");
     expect(kind(view.banner)).toBe("reconnecting");
+    expect(view.banner?.text).toBe("Offline · reconnecting…"); // the ONE offline string
     expect(view.rows).toEqual(ROWS); // the last truth the daemon gave us
     expect(view.editable).toBe(true);
     // 13d (D1): offline text is a Send later tap, not a dead button.
@@ -211,12 +212,12 @@ describe("fix/mobile-connect-latency 3c/3d: the view-model owns the retry decisi
   test("T10 placeholder per phase: ended / failed-retryable / failed-other / opening / live → undefined", () => {
     const placeholder = (over: Partial<SessionViewInput>) =>
       sessionView(input(over)).composer.placeholder;
-    expect(placeholder({ ended: "closed" })).toBe("This session has ended");
+    expect(placeholder({ ended: "closed" })).toBe("Session ended");
     expect(placeholder({ status: { phase: "failed", failure: "link" } })).toBe(
-      "Not connected — tap Retry",
+      "Not connected · tap Retry",
     );
     expect(placeholder({ status: { phase: "failed", failure: "timeout" } })).toBe(
-      "Not connected — tap Retry",
+      "Not connected · tap Retry",
     );
     expect(placeholder({ status: { phase: "failed", failure: "deleted" } })).toBe("Session closed");
     expect(placeholder({ status: { phase: "opening" } })).toBe("Loading…");
