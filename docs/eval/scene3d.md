@@ -401,3 +401,15 @@ Adversarial notes against this eval's own recommendation:
 - **Inline, not a page:** «Inoltre non come pagina a parte ma proprio nella chat» — the scene renders INLINE in the transcript (rotate/zoom in place); full screen is only an option from the inline view. Any option above that renders as a card + separate page is out.
 
 *— claude-opus-5-5, 2026-12-08 (orchestrator, recording the owner)*
+
+### Owner decisions — open questions (2026-12-09, «tutto come consigli»)
+
+- **Q1:** tap-to-activate inline view (no scroll conflict).
+- **Q2:** variants are exclusive presets (one at a time).
+- **Q3:** physics later, its own slice (S5), Rapier; v1 is the scene only.
+- **Q4:** scene cap 64 KiB, no textures in v1.
+- **Q5:** glTF/`.glb` viewing of workspace files = a separate future eval.
+
+Next: S0 — HTML mockups (≥2 variants each, `docs/MOCKUP-BRIEF.md`) + the format bench.
+
+*— claude-opus-5-5, 2026-12-09 (orchestrator, recording the owner's answers)*
