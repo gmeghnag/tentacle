@@ -75,6 +75,17 @@ export {
 } from "./pairing-sas.ts";
 /** The browser compare code (web grants, S3): the same subpath, its own prefix. */
 export { WEB_SAS_PREFIX, webSas } from "./web-sas.ts";
+/** The relay mailbox seal (web client S4): the browser opens, the phone seals — same subpath. */
+export {
+  WEB_MAILBOX_INFO,
+  WEB_MAILBOX_PSK_ID,
+  type WebMailboxOpenKey,
+  type WebMailboxOpenResult,
+  type WebMailboxRefusal,
+  type WebMailboxSealKey,
+  openWebMailbox,
+  sealWebMailbox,
+} from "./web-mailbox-seal.ts";
 
 /** This channel's own version, bound in the prologue (not `PROTOCOL_VERSION`: a skew stays a clean `VersionMismatch`). v3: `IKhfs`, hybrid X25519 + ML-KEM-768. v4: plus an ML-DSA-65 signature from each end (docs/feat/pq-identity.md). */
 export const E2E_CHANNEL_VERSION = 4;

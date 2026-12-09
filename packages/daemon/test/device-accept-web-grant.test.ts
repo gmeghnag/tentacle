@@ -173,6 +173,7 @@ describe("phone grants → browser enters → phone revokes (real Noise)", () =>
         key: publicKeyOf(BROWSER),
         pqId: TEST_PQ_ID,
         rendezvous: new Uint8Array(16).fill(5),
+        secret: new Uint8Array(32).fill(6),
         origin: "https://app.tentacle.so",
         label: "Firefox",
       }),

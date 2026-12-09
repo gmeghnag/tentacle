@@ -359,6 +359,13 @@ describe("R7 Caddyfile.relay — TLS in front, the port the unit binds behind", 
       "/healthz/x",
       "/v1/accept/",
       "/D/AAAAAAAAAAAAAAAAAAAAAA/e2e",
+      // The web mailbox (docs/feat/web-relay-mailbox.md §3): exactly 22 chars.
+      `/w/${ID}`,
+      `/w/${ID.slice(0, 21)}`,
+      `/w/${ID}A`,
+      `/w/${ID}/x`,
+      `/w/${ID}/`,
+      "/w/",
     ];
     for (const path of paths) {
       expect({ path, matched: regex.test(path) }).toEqual({
@@ -368,9 +375,10 @@ describe("R7 Caddyfile.relay — TLS in front, the port the unit binds behind", 
     }
     // Mutation guard: the four real routes are routable (a regex that matched
     // nothing would satisfy "⇔ notfound" only if relayRoute agreed, so state it).
-    for (const path of ["/healthz", "/v1/daemon", "/v1/accept", `/d/${ID}/e2e`]) {
+    for (const path of ["/healthz", "/v1/daemon", "/v1/accept", `/d/${ID}/e2e`, `/w/${ID}`]) {
       expect(regex.test(path)).toBe(true);
     }
+    expect(regex.test(`/w/${ID.slice(0, 21)}`)).toBe(false);
   });
 
   test("a Caddy reload drops live streams after a 5m GRACE — and nothing says otherwise", () => {

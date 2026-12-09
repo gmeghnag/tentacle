@@ -52,6 +52,8 @@ import {
   activityPaddedLength,
   hpkeAuthPskOpen,
   hpkeAuthPskSeal,
+  hpkePskOpen,
+  hpkePskSeal,
   openActivity,
   openPush,
   publicKeyOf,
@@ -63,6 +65,7 @@ import {
 import {
   REF_MODE_AUTH,
   REF_MODE_AUTH_PSK,
+  REF_MODE_PSK,
   hpkeReferenceSeal,
   refKeyId,
   refPublicKey,
@@ -159,6 +162,77 @@ describe("the reference implementation is RFC 9180 (A.2.3 and A.2.4)", () => {
     expect(refKeyId(bytes(vectors.tentacle.computer.pk), PUSH_KID_PREFIX, 12)).toBe(
       vectors.tentacle.key_id,
     );
+  });
+});
+
+/**
+ * PSK mode (0x01) — the web mailbox seal (docs/feat/web-relay-mailbox.md §2).
+ * The RFC's own A.2.2 block could not be transcribed in this task (the RFC
+ * fetch was denied in the executor's sandbox; Execution records it), so PSK
+ * mode is pinned against the INDEPENDENT reference (node:crypto + noble), whose
+ * key schedule the A.2.4 vector above pins byte for byte; only Encap's single
+ * DH differs. The A.2.4 keys are reused as inputs.
+ */
+describe("HPKE PSK single-shot (mode 1) against the independent reference", () => {
+  const v = vectors.hpke.authpsk;
+  const info = bytes(vectors.hpke.info);
+
+  test("enc, ciphertext and the round trip agree with the reference", () => {
+    const sealed = hpkePskSeal({
+      plaintext: bytes(v.pt),
+      aad: bytes(v.aad),
+      info,
+      recipient: { publicKey: bytes(v.pkRm), psk: bytes(v.psk) },
+      pskId: bytes(v.psk_id),
+      rng: fixedRng(bytes(v.skEm)),
+    });
+    const ref = hpkeReferenceSeal({
+      mode: REF_MODE_PSK,
+      info,
+      psk: bytes(v.psk),
+      pskId: bytes(v.psk_id),
+      ephemeralPrivateKey: bytes(v.skEm),
+      recipientPublicKey: bytes(v.pkRm),
+      plaintext: bytes(v.pt),
+      aad: bytes(v.aad),
+    });
+    expect(hex(sealed.enc)).toBe(hex(ref.enc));
+    expect(hex(sealed.ciphertext)).toBe(hex(ref.ciphertext));
+    expect(hex(ref.keyScheduleContext).slice(0, 2)).toBe("01");
+    // Not the AuthPSK bytes: the mode byte and the Encap both changed.
+    expect(hex(sealed.ciphertext)).not.toBe(v.ct);
+    const opened = hpkePskOpen({
+      sealed,
+      aad: bytes(v.aad),
+      info,
+      recipient: { privateKey: bytes(v.skRm), psk: bytes(v.psk) },
+      pskId: bytes(v.psk_id),
+    });
+    expect(hex(opened)).toBe(v.pt);
+  });
+
+  test("an AuthPSK blob does not open as PSK, and a wrong PSK does not open", () => {
+    const authPsk = { enc: bytes(v.enc), ciphertext: bytes(v.ct) };
+    const open = (sealed: typeof authPsk, psk: Uint8Array) =>
+      hpkePskOpen({
+        sealed,
+        aad: bytes(v.aad),
+        info,
+        recipient: { privateKey: bytes(v.skRm), psk },
+        pskId: bytes(v.psk_id),
+      });
+    expect(() => open(authPsk, bytes(v.psk))).toThrow(PushSealError);
+    const sealed = hpkePskSeal({
+      plaintext: bytes(v.pt),
+      aad: bytes(v.aad),
+      info,
+      recipient: { publicKey: bytes(v.pkRm), psk: bytes(v.psk) },
+      pskId: bytes(v.psk_id),
+      rng: fixedRng(bytes(v.skEm)),
+    });
+    const otherPsk = bytes(v.psk);
+    otherPsk[0] = (otherPsk[0] ?? 0) ^ 0x01;
+    expect(() => open(sealed, otherPsk)).toThrow(PushSealError);
   });
 });
 

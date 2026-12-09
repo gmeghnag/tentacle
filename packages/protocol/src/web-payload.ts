@@ -2,12 +2,14 @@
  * The browser card a web client shows as a QR (docs/eval/web-client.md D4
  * step 1; docs/feat/web-grant-pairing.md §1):
  *
- *   tentacle://web?v=1&k=<b64url Bx>&q=<b64url fp(Bq)>&r=<b64url 16 B rv>&o=<origin>&n=<label>
+ *   tentacle://web?v=1&k=<b64url Bx>&q=<b64url fp(Bq)>&r=<b64url 16 B rv>&s=<b64url 32 B secret>&o=<origin>&n=<label>
  *
  * The paired phone scans it with its IN-APP scanner only (never an OS deep
  * link: `tentacle://web` is not routed). `v` is the payload's OWN version, the
- * `pairing.ts` rule. `rv` is the relay-mailbox rendezvous (S4): parsed and
- * carried, unused here. Everything in it is BROWSER-SUPPLIED: the label is
+ * `pairing.ts` rule. `rv` names the relay mailbox the phone posts to
+ * (docs/feat/web-relay-mailbox.md); `s` is the mailbox seal's secret (an HPKE
+ * PSK) and is NEVER sent to the relay: only someone who saw the QR has it, so
+ * the relay, which sees every `rv`, can neither read nor forge a message. Everything in it is BROWSER-SUPPLIED: the label is
  * shown "as it describes itself", the origin is judged by `webOriginVerdict`.
  *
  * Not a wire type (no schema exported, like the pairing payload).
@@ -24,6 +26,8 @@ export const WEB_PAYLOAD_PREFIX = "tentacle://web?";
 export const WEB_OFFICIAL_ORIGIN = "https://app.tentacle.so";
 /** The rendezvous value's length in bytes. */
 export const WEB_RENDEZVOUS_BYTES = 16;
+/** The mailbox seal's secret length in bytes (an HPKE PSK). */
+export const WEB_SECRET_BYTES = 32;
 
 const KEY_RE = /^[A-Za-z0-9_-]{43}$/;
 const RV_RE = /^[A-Za-z0-9_-]{22}$/;
@@ -36,6 +40,8 @@ export interface WebPayload {
   readonly pqId: Uint8Array;
   /** The relay rendezvous value (16 bytes, S4). */
   readonly rendezvous: Uint8Array;
+  /** The mailbox seal's secret (32 bytes): never sent to the relay. */
+  readonly secret: Uint8Array;
   /** The origin the page claims (judge it with `webOriginVerdict`). */
   readonly origin: string;
   /** The browser's self-described label. */
@@ -49,6 +55,7 @@ export type WebPayloadRefusal =
   | "version"
   | "key"
   | "rendezvous"
+  | "secret"
   | "origin"
   | "label";
 
@@ -61,6 +68,7 @@ const ParamsSchema = z.object({
   k: z.string().regex(KEY_RE),
   q: z.string().regex(KEY_RE),
   r: z.string().regex(RV_RE),
+  s: z.string().regex(KEY_RE),
   o: line(WEB_GRANT_ORIGIN_MAX),
   n: line(WEB_GRANT_LABEL_MAX),
 });
@@ -69,6 +77,7 @@ function reasonOf(field: unknown): WebPayloadRefusal {
   if (field === "v") return "version";
   if (field === "k" || field === "q") return "key";
   if (field === "r") return "rendezvous";
+  if (field === "s") return "secret";
   if (field === "o") return "origin";
   return "label";
 }
@@ -88,6 +97,7 @@ export function parseWebPayload(text: string): WebPayloadResult {
     k: params.get("k") ?? "",
     q: params.get("q") ?? "",
     r: params.get("r") ?? "",
+    s: params.get("s") ?? "",
     o: params.get("o") ?? "",
     n: params.get("n") ?? "",
   });
@@ -103,6 +113,10 @@ export function parseWebPayload(text: string): WebPayloadResult {
   if (rendezvous === undefined || rendezvous.length !== WEB_RENDEZVOUS_BYTES) {
     return { ok: false, reason: "rendezvous" };
   }
+  const secret = decodeBase64Url(parsed.data.s);
+  if (secret === undefined || secret.length !== WEB_SECRET_BYTES) {
+    return { ok: false, reason: "secret" };
+  }
   return {
     ok: true,
     payload: {
@@ -110,6 +124,7 @@ export function parseWebPayload(text: string): WebPayloadResult {
       key,
       pqId,
       rendezvous,
+      secret,
       origin: parsed.data.o,
       label: parsed.data.n,
     },
@@ -124,6 +139,9 @@ export function formatWebPayload(payload: Omit<WebPayload, "v">): string {
   if (payload.rendezvous.length !== WEB_RENDEZVOUS_BYTES) {
     throw new Error("web payload: the rendezvous must be 16 bytes");
   }
+  if (payload.secret.length !== WEB_SECRET_BYTES) {
+    throw new Error("web payload: the secret must be 32 bytes");
+  }
   if (!line(WEB_GRANT_ORIGIN_MAX).safeParse(payload.origin).success) {
     throw new Error("web payload: invalid origin");
   }
@@ -135,6 +153,7 @@ export function formatWebPayload(payload: Omit<WebPayload, "v">): string {
     `k=${encodeBase64Url(payload.key)}`,
     `q=${encodeBase64Url(payload.pqId)}`,
     `r=${encodeBase64Url(payload.rendezvous)}`,
+    `s=${encodeBase64Url(payload.secret)}`,
     `o=${encodeURIComponent(payload.origin)}`,
     `n=${encodeURIComponent(payload.label)}`,
   ].join("&")}`;

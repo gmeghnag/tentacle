@@ -16,6 +16,7 @@ import {
   type WebPayload,
   decodeBase64Url,
   encodeBase64Url,
+  isRelayDeviceAddress,
   webOriginVerdict,
 } from "@tentacle/protocol";
 import { formatPairingSas, webSas } from "@tentacle/transport/noise";
@@ -33,6 +34,16 @@ export const NO_SESSION_TEXT = "This computer has no open session. Start one, th
 export const REPAIR_TEXT = "Pair this computer again to connect a browser to it.";
 export const NO_PASSCODE_NOTE =
   "This phone has no passcode, so anyone holding it could connect a browser.";
+/** The relay mailbox (docs/feat/web-relay-mailbox.md §5): Connect waits for the browser to have the code. */
+export const noRelayText = (computer: string): string =>
+  `${computer} has no relay address, and a browser can only reach it through one.`;
+export const MAILBOX_SENDING_TEXT = "Sending the code to the browser…";
+export const MAILBOX_GONE_TEXT = "The browser's code changed or expired. Scan it again.";
+export const MAILBOX_FAILED_TEXT =
+  "Couldn't reach the browser. Check your connection and scan again.";
+
+/** Where the card stands: Connect is enabled only once the browser got it (`delivered`). */
+export type SheetMailbox = "sending" | "delivered" | "gone" | "failed";
 
 /** One paired computer as the sheet sees it (from the store + the live link). */
 export interface SheetComputer {
@@ -43,6 +54,8 @@ export interface SheetComputer {
   readonly computerKey: string;
   /** base64url of the PINNED ML-DSA fingerprint; absent on a v1 record. */
   readonly computerPqId?: string;
+  /** The computer's RELAY addresses (`wss:` only): the only ones a browser is ever given. */
+  readonly relayAddresses: readonly string[];
   readonly connected: boolean;
 }
 
@@ -74,6 +87,8 @@ export interface SheetInput {
   readonly choices: SheetChoices;
   /** `none` = the phone has no passcode at all (decision 3: the grant proceeds, the sheet says so). */
   readonly passcode: "ok" | "none" | "unknown";
+  /** The card's delivery to the browser's mailbox, for the computer the sheet resolved. */
+  readonly mailbox: SheetMailbox;
 }
 
 export interface SheetRow {
@@ -110,6 +125,12 @@ export interface WebGrantSheetView {
   readonly note?: string;
   /** The resolved target (what Connect would grant), when there is one. */
   readonly target?: { readonly computer: SheetComputer; readonly session: SheetSession };
+  /**
+   * The computer whose card the browser should have now: resolved, pinned key
+   * + fingerprint, a relay address and a usable origin — independent of the
+   * mailbox state (it is what DRIVES the delivery). `cardPlan` reads it.
+   */
+  readonly cardComputer?: SheetComputer;
 }
 
 function pickComputer(input: SheetInput): SheetComputer | undefined {
@@ -143,11 +164,20 @@ export function webGrantSheetView(input: SheetInput): WebGrantSheetView {
   const session = sessions.find((s) => s.id === input.choices.sessionId) ?? sessions[0];
   const sas = computer ? sasOf(computer, input.payload) : undefined;
 
+  const cardComputer =
+    origin !== "invalid" && computer !== undefined && sas !== undefined && hasRelay(computer)
+      ? computer
+      : undefined;
+
   let reason: string | undefined;
   if (origin === "invalid") reason = INVALID_ORIGIN_TEXT;
   else if (computer === undefined) reason = NO_COMPUTER_TEXT;
   else if (computer.computerPqId === undefined || sas === undefined) reason = REPAIR_TEXT;
+  else if (!hasRelay(computer)) reason = noRelayText(computer.name);
   else if (session === undefined) reason = NO_SESSION_TEXT;
+  else if (input.mailbox === "sending") reason = MAILBOX_SENDING_TEXT;
+  else if (input.mailbox === "gone") reason = MAILBOX_GONE_TEXT;
+  else if (input.mailbox === "failed") reason = MAILBOX_FAILED_TEXT;
 
   const rows: SheetRow[] = [
     { key: "address", label: "Address", value: input.payload.origin },
@@ -220,7 +250,13 @@ export function webGrantSheetView(input: SheetInput): WebGrantSheetView {
     },
     ...(input.passcode === "none" ? { note: NO_PASSCODE_NOTE } : {}),
     ...(enabled && computer && session ? { target: { computer, session } } : {}),
+    ...(cardComputer !== undefined ? { cardComputer } : {}),
   };
+}
+
+/** A browser can reach a computer only through a `wss:` relay address. */
+function hasRelay(computer: SheetComputer): boolean {
+  return computer.relayAddresses.some((a) => a.startsWith("wss://") && isRelayDeviceAddress(a));
 }
 
 /** The wire params for the sheet's target, or `undefined` when Connect is disabled. */

@@ -11,6 +11,9 @@ import { formatPairingSas, webSas } from "@tentacle/transport/noise";
 import {
   DEFAULT_CHOICES,
   FOREIGN_ORIGIN_WARNING,
+  MAILBOX_FAILED_TEXT,
+  MAILBOX_GONE_TEXT,
+  MAILBOX_SENDING_TEXT,
   NO_COMPUTER_TEXT,
   NO_PASSCODE_NOTE,
   NO_SESSION_TEXT,
@@ -18,18 +21,21 @@ import {
   type SheetComputer,
   type SheetInput,
   grantParamsOf,
+  noRelayText,
   webGrantSheetView,
 } from "../src/web-grant-sheet.ts";
 
 const fill = (n: number, len = 32) => new Uint8Array(len).fill(n);
 const PINNED_KEY = fill(11);
 const PINNED_PQ = fill(12);
+const RELAY_ADDRESS = `wss://relay.example.com/d/${"I".repeat(22)}/e2e`;
 
 const payload: WebPayload = {
   v: 1,
   key: fill(21),
   pqId: fill(22),
   rendezvous: fill(23, 16),
+  secret: fill(24),
   origin: "https://app.tentacle.so",
   label: "Firefox",
 };
@@ -40,6 +46,7 @@ const mac: SheetComputer = {
   projectLabel: "tentacle",
   computerKey: encodeBase64Url(PINNED_KEY),
   computerPqId: encodeBase64Url(PINNED_PQ),
+  relayAddresses: [RELAY_ADDRESS],
   connected: true,
 };
 
@@ -54,9 +61,40 @@ function input(over: Partial<SheetInput> = {}): SheetInput {
     ],
     choices: DEFAULT_CHOICES,
     passcode: "ok",
+    mailbox: "delivered",
     ...over,
   };
 }
+
+describe("the relay mailbox gates Connect (docs/feat/web-relay-mailbox.md §5)", () => {
+  test("no relay address, sending, gone, failed: disabled with the reason in words", () => {
+    const lanOnly = { ...mac, relayAddresses: ["wss://192.168.1.10:4001/e2e"] };
+    const cases: [Partial<SheetInput>, string][] = [
+      [{ computers: [lanOnly] }, noRelayText("Mac")],
+      [{ computers: [{ ...mac, relayAddresses: [] }] }, noRelayText("Mac")],
+      [{ mailbox: "sending" }, MAILBOX_SENDING_TEXT],
+      [{ mailbox: "gone" }, MAILBOX_GONE_TEXT],
+      [{ mailbox: "failed" }, MAILBOX_FAILED_TEXT],
+    ];
+    for (const [over, reason] of cases) {
+      const view = webGrantSheetView(input(over));
+      expect(view.primary).toEqual({ label: "Connect", enabled: false, reason });
+      expect(view.target).toBeUndefined();
+      expect(view.sasLine).toBeUndefined();
+    }
+    expect(webGrantSheetView(input()).primary.enabled).toBe(true);
+  });
+
+  test("the card computer is resolved independently of the mailbox, never without a relay", () => {
+    expect(webGrantSheetView(input({ mailbox: "sending" })).cardComputer?.id).toBe("mac");
+    expect(
+      webGrantSheetView(input({ computers: [{ ...mac, relayAddresses: [] }] })).cardComputer,
+    ).toBeUndefined();
+    expect(
+      webGrantSheetView(input({ payload: { ...payload, origin: "javascript:x" } })).cardComputer,
+    ).toBeUndefined();
+  });
+});
 
 describe("webGrantSheetView", () => {
   test("defaults: Chat, 8 h, the most recent LIVE session, plain official origin", () => {

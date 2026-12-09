@@ -17,6 +17,7 @@ const card = {
   key: new Uint8Array(32).fill(1),
   pqId: new Uint8Array(32).fill(2),
   rendezvous: new Uint8Array(16).fill(3),
+  secret: new Uint8Array(32).fill(4),
   origin: WEB_OFFICIAL_ORIGIN,
   label: "Firefox · the Windows test PC",
 };
@@ -36,6 +37,7 @@ describe("web payload", () => {
       expect(parsed.payload.key).toEqual(card.key);
       expect(parsed.payload.pqId).toEqual(card.pqId);
       expect(parsed.payload.rendezvous).toEqual(card.rendezvous);
+      expect(parsed.payload.secret).toEqual(card.secret);
       expect(parsed.payload.origin).toBe(card.origin);
       expect(parsed.payload.label).toBe(card.label);
     }
@@ -50,6 +52,9 @@ describe("web payload", () => {
       [withParam("k", encodeBase64Url(new Uint8Array(33))), "key"],
       [withParam("q", "A".repeat(42)), "key"],
       [withParam("r", encodeBase64Url(new Uint8Array(15))), "rendezvous"],
+      [withParam("s", encodeBase64Url(new Uint8Array(31))), "secret"],
+      [withParam("s", "A".repeat(44)), "secret"],
+      [withParam("s", ""), "secret"],
       [withParam("n", "a\u0000b"), "label"],
       [withParam("n", "x".repeat(65)), "label"],
       [withParam("o", `https://${"a".repeat(193)}`), "origin"],
@@ -61,8 +66,16 @@ describe("web payload", () => {
     }
   });
 
+  test("a card without `s` (an S3-era QR) is refused with reason secret", () => {
+    const params = new URLSearchParams(formatWebPayload(card).slice("tentacle://web?".length));
+    params.delete("s");
+    const parsed = parseWebPayload(`tentacle://web?${params.toString()}`);
+    expect(parsed.ok ? "ok" : parsed.reason).toBe("secret");
+  });
+
   test("formatWebPayload refuses a bad key length (caller bug)", () => {
     expect(() => formatWebPayload({ ...card, key: new Uint8Array(31) })).toThrow();
+    expect(() => formatWebPayload({ ...card, secret: new Uint8Array(16) })).toThrow();
   });
 
   test("only the exact official origin is official", () => {

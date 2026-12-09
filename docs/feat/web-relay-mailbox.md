@@ -365,7 +365,109 @@ Gate before done: `bun run check` (incl. `tsc -p apps/relay`), lint clean.
 
 ## Execution
 
-*— (executor), (date)*
+*— claude-opus-5-5, 2026-12-09*
+
+**Load-bearing check (re-run first): holds.** The Repro still prints
+`route /w/<rv>: {"kind":"notfound"}`; the relay forwards data frames opaquely
+(`server.ts` `relayFrame`/`forward`) and `push-seal.ts`'s key schedule takes a
+PSK, so PSK mode needed only the mode byte and the single-DH Encap.
+
+**As built, in the plan's order:**
+1. Protocol — `web-payload.ts`: required `s` (32 B, refusal `secret`,
+   `WEB_SECRET_BYTES`). `web-mailbox.ts` (new): the constants, `webMailboxUrls`,
+   `isWebRendezvous`, the message schema and `parseWebMailboxMessage`.
+2. Transport — `push-seal.ts`: `keySchedule(mode, …)`, `hpkePskSeal`/`hpkePskOpen`
+   (mode 0x01). `web-mailbox-seal.ts` (new): `sealWebMailbox`/`openWebMailbox`,
+   re-exported from `noise-channel.ts`.
+3. Relay — `relay-core.ts`: five mailbox limits, `Window`/`chargeWindow`/
+   `usedInWindow` exported. `mailbox-core.ts` (new, no byte parameter anywhere).
+   `server.ts`: route `mailbox`, receiver role, `POST` deposit (411/413/400/
+   404/410/429/204), 405/426, `maxRequestBodySize` 16 KiB, sweep → 4410, logs
+   `mailbox-open|refused <reason>|deposit|expired`. `Caddyfile.relay`: `|w/[A-Za-z0-9_-]{22}`.
+4. Client — `web-link.ts` (new; `@tentacle/client/web-link`): `newWebLinkCode`,
+   `webLinkStart`/`webLinkStep`, `browserSasOf`.
+5. Phone — `web-mailbox-send.ts` (new); `web-grant-sheet.ts` (`relayAddresses`,
+   `mailbox`, four disabled reasons, `cardComputer`); `web-grant-flow.ts`
+   (`delivering`, `outcome`, `revoked`); `ConnectBrowserScreen.tsx` (`deposit`,
+   `revoke`; card per computer, outcome per `delivering`, revoke per undelivered
+   grant, best-effort `refused`/`cancelled`); `App.tsx` wiring.
+6. Fixtures gained `secret`: protocol, mobile flow/sheet, and
+   `packages/daemon/test/device-accept-web-grant.test.ts` (the plan's Files list
+   missed this one).
+
+**Drift from the Implementation (and why):**
+- **RFC 9180 A.2.2 vector not transcribed.** Fetching the RFC was denied in
+  this sandbox, and no local copy exists. PSK mode is pinned instead against
+  the independent reference `test/support/hpke-reference.ts`, extended to
+  mode 1. Its key schedule is already pinned byte for byte by A.2.4, and only
+  Encap's single DH is new. Follow-up (needs a person with web access): copy
+  A.2.2 into `test/vectors/` and assert it.
+- **The mailbox zod schemas are module-private**, and callers use
+  `parseWebMailboxMessage`. `json-schema.ts` collects every exported `*Schema`,
+  and exporting them broke the drift gate (`unrepresentable ZodEffects`). The
+  plan's "not in the JSON-schema export" now holds by construction.
+  `protocol.json` is unchanged.
+- **The browser machine:** `opened` carries `now`. A leg that closes before it
+  opened goes to `expired`, not a rotation, so a refused or unreachable relay
+  cannot cause a reconnect loop. S5 offers "start again". `granted` before any
+  card is ignored and counted.
+- **The flow has a `revoked` event** and `REVOKE_FAILED_TEXT`, for the plan's
+  "revoke itself fails" row, which had no step of its own.
+- **The sheet exposes `cardComputer`.** It is resolved whatever the mailbox
+  state is, because `target` only exists once Connect is enabled, and the
+  delivery must run before that. A `full` (429) deposit shows the `failed`
+  sentence.
+- **Core:** an entry that expired before the next sweep is dropped at
+  `open`/`deposit`, and its live receiver is still closed `4410` by the next
+  sweep. "59 999 ms live" is read as TTL − 1 ms.
+- **Changelog:** the plan said none. The orchestrator's brief asks for one
+  fragment, so I wrote `changelog.d/web-relay-mailbox.added.md`.
+
+**Red before green:**
+- `apps/relay/test/deploy.test.ts` before the Caddy edit: `1 fail` on
+  `Expected: true / Received: false` (`/w/<22>` not routed).
+- `apps/relay/test/server-mailbox.test.ts` before the `server.ts` wiring: the
+  route test fails `kind: notfound`, deposits get `Expected: 204 / Received: 404`,
+  and receivers close `Expected: 4409 / Received: 1006`.
+
+**Mutations** (`.tentacle/tmp/web-relay-mailbox/mutate.ts`: one literal edit,
+run, always restore — each `restored`):
+
+| Mutation | Result |
+|---|---|
+| PSK mode byte 0x01 → 0x03 | `1 fail` (PSK vs reference) |
+| core: spent receiver not refused | `1 fail` (second receiver after close) |
+| core: sweep drops nothing | `1 fail` (sweep at TTL) |
+| server: skip the declared-length check | `1 fail` (size gate) |
+| web-link: rotate at `> 60 s` | `1 fail` (exactly 60 000 ms) |
+| web-link: foreign-key `granted` accepted | `1 fail` |
+| flow: undelivered grant not revoked | `1 fail` |
+
+**Tests run** (narrow, per slice):
+- protocol: `packages/protocol/test` (whole dir, incl. the JSON-schema gate).
+- transport: `push-seal` and `web-mailbox-seal`.
+- client: `web-link`.
+- relay: `apps/relay/test` (whole dir).
+- daemon: `device-accept-web-grant`.
+- Result: `748 pass 0 fail`, plus `apps/relay/test` `347 pass 0 fail`.
+- mobile: `web-mailbox-send`, `web-grant-sheet` and `web-grant-flow` →
+  `22 pass 0 fail`, run with `--tsconfig-override`. This worktree was installed
+  without `@tentacle/mobile`, so `@tentacle/transport/noise` does not resolve
+  from `apps/mobile`. The existing `web-grant-sheet.test.ts` fails the same way
+  without the override.
+- `tsc -p apps/relay` clean. A narrow `tsc` over the changed package and mobile
+  `.ts` files is clean.
+- Biome clean on every changed file.
+
+**Unverified here:**
+- `App.tsx` and `ConnectBrowserScreen.tsx` were not typechecked locally (no
+  mobile `node_modules`). The gate's `tsc -p apps/mobile` covers them.
+- No mobile e2e flow covers connect-a-browser (only `App.tsx` references it),
+  so the simulator gate would not exercise this change. It was not run.
+- Until the owner deploys this relay and Caddyfile, a phone built from this
+  branch cannot Connect a browser. The live Caddy 404s `/w/<rv>`, so the
+  phone shows "The browser's code changed or expired". That is inherent to
+  shipping S4 before the deploy, and no released browser uses it yet (S5).
 
 ## Review
 
