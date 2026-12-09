@@ -1,0 +1,241 @@
+# fix/process-tests-parallel-flake — child-process tests stall because every child boots under a 2.4 M-entry `$TMPDIR`
+
+> **Status:** implementation (APPROVED)
+> **Branch:** `fix/process-tests-parallel-flake`
+> **Type:** fix · **Size:** S · **Blast:** cross-module (the test preload runs before EVERY test file) · **Suited:** strong model executes; standard Review + the concurrency proof below
+> **Changelog:** none (test harness only — no product behaviour change)
+
+## Context
+
+*— claude-opus-5-5, 2026-12-10*
+
+Owner 2026-12-10 ~00:50, top priority: tests that drive REAL child processes fail under
+`bun test --parallel` load and pass alone; on 09/12 they reverted several good merges and
+are now papered over by the orchestrator's `gate-flake-retry.zsh`, which must become
+unnecessary. Files: `packages/docker/test/ssh-dialer.test.ts`,
+`packages/cli/test/serve-start.test.ts` (RA4 (g)), `packages/tui/test/terminal-exit-net.test.ts`
+(SIGHUP → 129), `packages/cli/test/signal-owner.test.ts` (SIGTERM).
+
+**Root cause (measured, not inferred).** On this Mac the per-user `$TMPDIR`
+(`os.tmpdir()`, under `/var/folders/…/T`) holds **2 471 404 entries**; one `readdir` of it
+takes **19 s**. Bun reads the entries of EVERY ancestor directory of a script it runs, and
+of its cwd, while booting (module-resolution dir info). So any `bun <script>` whose script
+or cwd is under `$TMPDIR` spends 40–77 s before running its first line. All four files put
+their child's script (or cwd) in `mkdtempSync(join(tmpdir(), …))`:
+`ssh-dialer.test.ts:47`, `serve-start.test.ts:41` (the `bun -e` stand-in's cwd),
+`terminal-exit-net.test.ts:47,94,158`, `signal-owner.test.ts:57`. Alone, the page cache
+sometimes hides it (the ssh-dialer file still takes **65 s** alone for 24 tests); with
+6 processes reading the same 2.4 M-entry directory, every child misses its deadline
+(20 s pid polls, a 15 s `ensureDaemon` budget, 30 s `runExec`, the 60 s test timeout). It
+is not CPU starvation and not an EPIPE: the children are alive, in state `U`/`R`, growing
+from 44 MB to 180 MB RSS, and have not yet run line 1.
+
+**Who fills `$TMPDIR`: the suite itself.** By prefix: `tentacle*` 1 504 832 (sample of
+4 000: 89 % `tentacle-test-home-*`), `relay*` 177 310, `kept*` 146 665, `attach*` 112 171,
+`device*` 106 645, … The test guard creates `tentacle-test-home-*` with
+`mkdtempSync(join(tmpdir(), "tentacle-test-home-"))` (`scripts/test-env-guard.ts:61`) and
+nothing ever removes it; under `--parallel` the preload runs once PER FILE (probe below), so
+every gate run leaks one dir per test file, plus whatever each test's own `mkdtemp` leaks.
+The gate gets slower every day until children miss their deadlines — "flaky under load".
+
+**The orchestrator's `applyHandlers` stderr** («ssh to remote.example failed … last stderr:
+45 | return applyHandlers…») is consistent with a consequence, not the cause: a bridge child
+that boots 60 s late, after its test timed out and `afterAll` removed `engine.sock`, gets
+`net.connect`'s ENOENT as an `'error'` event with no listener, which Bun throws from
+`node:events`. Not separately reproduced; it disappears with the boot delay.
+
+**Side finding — leaked grandchildren.** `ps` shows six `bun …/tdk-ssh-*/gc-*.ts` processes
+alive since 27/11 and 01/12 (1:40–2:34 CPU each): the process-group test's grandchild
+(`ssh-dialer.test.ts:357`, `setInterval` forever) survives when the test fails before its
+`close()` (the slow boot again). It needs a self-destruct, like the serve-start stand-in
+already has (`serve-start.test.ts:444`).
+
+**Repro** (2026-12-10, this worktree = `main` 3f40b6ad, Bun 1.4.5; scripts in
+`.tentacle/tmp/process-tests-parallel-flake/`):
+
+```ts
+// conc.ts — N concurrent `bun test <file>`, one log each
+const [nArg, file, tag = "run"] = process.argv.slice(2);
+const root = "<this worktree>";
+const runs = Array.from({ length: Number(nArg) }, async (_, i) => {
+  const p = Bun.spawn(["bun", "test", file], { cwd: root, stdout: "pipe", stderr: "pipe" });
+  const [o, e, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+  const log = o + e;
+  await Bun.write(`${import.meta.dir}/out/${tag}${i + 1}.log`, log);
+  return `== ${tag}${i + 1} exit ${code}: ${(log.match(/^\s*\d+ (pass|fail)$/gm) ?? []).map((s) => s.trim()).join(" ")}\n${(log.match(/^\(fail\).*$/gm) ?? []).join("\n")}`;
+});
+for (const r of await Promise.all(runs)) console.log(r);
+```
+
+```
+$ bun conc.ts 6 packages/docker/test/ssh-dialer.test.ts a      # twice (a, b): identical
+== a1 exit 1: 17 pass 7 fail
+(fail) … ping + container verbs + an exec hijack round-trip … [60005.76ms]   timed out
+(fail) … close() kills a child the ssh spawned …              [20029.11ms]   childPid: Received 0
+(fail) … exit 0 after the engine answered → onEnd without an error [60020.83ms]  got: Received 0
+(fail) … runExec through a bridge that exits 0 …               [30012.22ms]   exec timed out after 30000ms
+(fail) … writes to a dead child: … the channel errors once     [20014.19ms]   ends: Received 0
+(fail) … an 8 MiB write to a slow reader is buffered, then drains … [20604.99ms]  drains: Received 0
+(fail) … after end() the engine's echo … still arrive …        [60000.45ms]   timed out
+== a2..a6: 16–17 pass, 7–8 fail, same tests            wall 434 s
+$ bun test packages/docker/test/ssh-dialer.test.ts     # alone
+ 24 pass  0 fail  Ran 24 tests across 1 file. [65.10s]
+```
+
+```
+# while the runs hang (ps aux): six fake ssh children, 0.3 s → 2.0 s CPU, 44 → 180 MB, state U/R
+84804 30.5 0.4 … 182336 ?? UNs 12:42AM 0:02.08 bun /var/folders/…/T/tdk-ssh-v3DQjc/ssh-y3c6azr42b.ts -T -o BatchMode=yes …
+
+# tmpcount.ts: readdirSync(tmpdir())
+/var/folders/…/T entries 2471404 readdir 19170ms
+# startup.ts / probe2.ts / probe3.ts: Bun.spawnSync([bun, <script>]) wall time
+$TMPDIR child ts 50718ms      $TMPDIR child js 77456ms      small dir ts 84ms   small dir js 126ms
+deep script under $TMPDIR (T/pf-probe-x/a/b/s.js)  57231ms   ← every ancestor is read
+bun -e, cwd under $TMPDIR 40379ms                  bun -e, cwd small 37ms   ← the serve-start shape
+/tmp entries 191 0ms       script under /tmp/<root>/tmp/<dir> 24ms      socket path len 46
+tmpdir() before /var/folders/…/T   after process.env.TMPDIR = "/private/tmp/x"   /private/tmp/x
+```
+
+```
+# par/setup.ts: a tiny bun-test project, preload logs + afterAll + exit, 8 files
+$ bun test --parallel=3     → workers pid 2572/2573/2574; "preload" logged ONCE PER FILE, each
+                              with the ORIGINAL TMPDIR (env is fresh per file); "afterAll" after
+                              EACH file; "exit" never logged.
+$ bun test (serial)         → one "preload", one "afterAll" at the end; "exit" never logged.
+```
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-10*
+
+### Load-bearing assumption
+
+**A Bun child boots in milliseconds once neither its script's ancestors nor its cwd's
+ancestors include the polluted system `$TMPDIR`, and every one of the four tests derives
+those paths from `os.tmpdir()`, which follows `process.env.TMPDIR` at call time.** Proven
+above: `/tmp/<root>/tmp/<dir>/s.ts` boots in 24 ms vs 50–77 s under `T`; `tmpdir()` returned
+the runtime-changed value (probe2); the four tests' paths: `ssh-dialer.test.ts:47`,
+`serve-start.test.ts:41`, `terminal-exit-net.test.ts:47,94,158`, `signal-owner.test.ts:57`.
+
+### Preconditions
+
+- The preload runs before every test file: `bunfig.toml` `[test] preload =
+  ["./scripts/test-preload.ts"]`, which calls `applyTestEnvGuard(process.env)`
+  (`scripts/test-preload.ts:4`).
+- Under `--parallel` the preload runs once per file with a fresh `process.env`; a
+  preload-level `afterAll` fires after each file (serial: once, at the end); `exit`
+  handlers never fire (probe `par/setup.ts`, above). So cleanup hangs off `afterAll`, never
+  `process.on("exit")`.
+- The guard's scratch dir today: `mkdtempSync(join(tmpdir(), "tentacle-test-home-"))`
+  (`scripts/test-env-guard.ts:61`), used as `HOME`/`USERPROFILE`/`DOCKER_CONFIG`/`XDG_*`
+  (`:92-105`); never removed (no `rmSync` in either script).
+- The children inherit `TMPDIR`: the ssh dialer passes `scrubSensitiveEnv(base)` plus
+  overrides (`packages/docker/src/ssh-dialer.ts:113-123`), and the other three spawn with
+  the test process's env.
+- Existing guard tests pin `HOME === scratch` (`packages/cli/test/test-env-guard.test.ts:33-34`)
+  and `HOME` containing `tentacle-test-home-` (`:103`): the design keeps both.
+- macOS caps a unix socket path at 104 bytes (`ssh-dialer.test.ts:46`): the new base is
+  shorter (46 bytes measured for the ssh-dialer socket).
+
+### Design
+
+One change in the guard, so every test (these four and any future one) gets a small,
+private, self-cleaning temp dir:
+
+1. **A per-file scratch root outside the system temp dir.** `scripts/test-env-guard.ts`
+   exports `testScratchBase(platform)`: `"/tmp"` on POSIX (191 entries here; on Linux it IS
+   the default), `os.tmpdir()` on win32 (no evidence of the problem there; keep it). The
+   preload creates `scratch = mkdtempSync(join(testScratchBase(process.platform),
+   "tentacle-test-home-"))` — same prefix, so `:103` still holds — and `mkdirSync(join(scratch,
+   "tmp"))`.
+2. **`applyTestEnvGuard` redirects the temp dir** (always, also under the live-docker
+   opt-in, which only concerns the docker env/HOME): `TMPDIR = join(scratch, "tmp")` on
+   POSIX; `TEMP` and `TMP` on win32 (what `os.tmpdir()` reads there). The `scratch`
+   parameter loses its `mkdtemp` default (the preload owns creation), so the function stays
+   pure and unit-testable with `"/scratch"`.
+3. **The preload removes it**: `afterAll(() => rmSync(scratch, { recursive: true, force:
+   true }))` imported from `bun:test`. Per file under `--parallel`, once under serial.
+4. **ssh-dialer's grandchild self-destructs**: `ssh-dialer.test.ts:357` script gains
+   `setTimeout(() => process.exit(0), 60_000);` so a failed run cannot leak it for weeks.
+   (The group-kill assertion still runs within the test's own ≤15 s deadline, so the
+   self-destruct cannot make it vacuous.)
+
+Rejected: raising timeouts (the boot cost grows with the leak — no timeout is enough);
+serialising (the same `readdir` cost, just later); per-test cleanup in the four files only
+(every other test's `mkdtemp` would keep filling the system temp dir and its children would
+slow down next); a startup sweep of stale `/tmp/tentacle-test-home-*` dirs (a crashed worker
+leaks one small dir in `/tmp`, which does not slow anything; a sweep risks deleting a live
+parallel run's dir).
+
+### Files
+
+1. `scripts/test-env-guard.ts` — `testScratchBase`; `TMPDIR` / `TEMP`+`TMP`; drop the
+   `mkdtemp` default of `scratch`.
+2. `scripts/test-preload.ts` — create `scratch` + `scratch/tmp`, pass it, `afterAll` rm.
+3. `packages/cli/test/test-env-guard.test.ts` — T1, T2 (below).
+4. `scripts/test/env-guard.test.ts` + `scripts/test/fixtures/env-guard/scratch.fixture.ts`
+   — T3 (a `*.fixture.ts` is never discovered, `scripts/test/test-gate.test.ts:12`).
+5. `packages/docker/test/ssh-dialer.test.ts:357` — the grandchild's self-destruct.
+
+No product file changes; no change to the four flaky tests' assertions or timeouts.
+
+### Failure modes
+
+- **A test assumes `tmpdir()` is the OS one** (a `/var/folders` path check, a realpath
+  comparison): `/tmp` is a symlink to `/private/tmp` on macOS, as `/var` already is, so
+  realpath-aware tests are unaffected; anything else shows up in the full gate run and is
+  fixed in that test (record it under Execution).
+- **A detached child outlives its file** (serve-start's stand-in lives ≤20 s,
+  `serve-start.test.ts:444`) and the dir is removed under it: the child gets ENOENT on a
+  late write; no test reads it any more. Converges.
+- **A worker crashes / is SIGKILLed**: `afterAll` does not run, one `tentacle-test-home-*`
+  dir stays in `/tmp`. Bounded (one per crash), outside every child's ancestor chain of a
+  later run (each run has its own fresh root); the gate already counts the crash as a fail.
+- **`/tmp` missing or not writable**: `mkdtempSync` throws in the preload and every file
+  fails loudly — no silent fallback to the polluted dir.
+- **Serial `bun test`** (bisect mode): one scratch for the whole run, removed at the end
+  (probed). Fine.
+- **win32**: base unchanged (`tmpdir()`), `TEMP`/`TMP` set so children inherit the private
+  dir. Unverified on the Windows test PC; the unit test T1 pins the env shape.
+- **The existing 2.47 M entries in the system temp dir** stay until someone deletes them;
+  after this fix nothing in the suite boots under it, so they no longer matter to the gate
+  (a one-off cleanup is an orchestrator chore, not part of this branch).
+
+### Tests
+
+Red on `main` first (§9), each on its own assertion:
+
+- **T1 (pure, `packages/cli/test/test-env-guard.test.ts`)**: `applyTestEnvGuard(env,
+  "/scratch", "linux")` → `env.TMPDIR === "/scratch/tmp"`; with `"win32"` → `env.TEMP` and
+  `env.TMP` `=== join("/scratch", "tmp")`; under `TENTACLE_DOCKER_TESTS=1` `TMPDIR` is still
+  redirected. Red: undefined on main.
+- **T2 (live, same file, next to `:103`)**: in this test process, POSIX only,
+  `realpathSync(tmpdir())` starts with `realpathSync("/tmp") + "/tentacle-test-home-"` and
+  equals `realpathSync(join(process.env.HOME, "tmp"))`. This is the exact property that kills
+  the bug (no child path under the system temp dir). Red on main: `/var/folders/…/T`.
+- **T3 (subprocess, `scripts/test/env-guard.test.ts`)**: spawn `bun test --parallel` on the
+  fixture (copy `runGate`'s shape, `scripts/test/test-gate.test.ts:41`) whose test prints
+  `tmpdir()` and `HOME` and asserts the dir exists; after the run, assert both printed paths
+  no longer exist. Red on main: the `tentacle-test-home-*` HOME is still there.
+- **Mutations** (non-vacuity, record in Execution): drop the `afterAll` → T3 red; base back
+  to `tmpdir()` → T2 red.
+- **Proof of done** (the owner's): `conc.ts 10 <file>` for each of the four files, all
+  green, on THIS machine (the polluted one); then `bun run test` green twice in a row; then
+  `bun run typecheck` + `bun run lint` clean. Also re-time `bun test
+  packages/docker/test/ssh-dialer.test.ts` alone (was 65 s) and record it.
+
+#### Orchestrator decisions
+
+- **Base dir: `/tmp` on POSIX** (recommended, taken) over a repo-local `.tentacle/tmp`
+  (worktree paths are long: the 104-byte socket cap) or keeping `os.tmpdir()` with cleanup
+  only (an already-polluted machine stays slow until manually cleaned).
+- **Cleanup via a preload `afterAll`, no stale sweep** (recommended, taken) — see Design.
+- **No §7 trust rule is touched** (test harness only): APPROVED.
+
+Follow-ups outside this branch (orchestrator chores, not blockers): kill the six leaked
+`gc-*.ts` processes from 27/11–01/12; optionally delete the leaked test dirs in the system
+temp dir; retire `gate-flake-retry.zsh` once the proof of done is green.
+
+## Execution
+
+## Review
