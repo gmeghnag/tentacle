@@ -459,4 +459,31 @@ in fresh directories are byte-identical.
 
 ## Execution
 
+*— claude-opus-5-5, 2026-12-09*
+
+**STOPPED at Execution step 0, gate G1 (the load-bearing assumption). No
+production code, test or artefact was written.**
+
+- **G1 could not be run: no WebAssembly toolchain is reachable.** `emcc` is not
+  on `PATH` (`which emcc` → not found). Only Apple `clang`, Homebrew `cmake`,
+  `git` and `python3` are present. No `.tentacle/cache/` exists in this worktree
+  or in the main checkout, so there is no cached emsdk, wasi-sdk or aws-lc
+  archive.
+- **Getting one needs approvals this chain does not have:** `git clone
+  https://github.com/emscripten-core/emsdk.git .tentacle/cache/emsdk` → «This
+  command requires approval». Listing the Homebrew prefix (to look for a
+  Homebrew LLVM/`wasm-ld` usable as the wasi-sdk fallback) was blocked too,
+  because it is outside the session's allowed directories. Two strikes on
+  getting a toolchain (AGENTS §0), so the wasi-sdk fallback was not tried. It
+  needs the same network download.
+- **G0 was not re-attempted.** The planner's run showed that launching
+  Firefox / safaridriver needs an approval, and G1 blocks the slice whatever
+  G0 says.
+- **Decision needed (owner/orchestrator):** either (a) approve the network
+  install of a pinned emsdk into `.tentacle/cache/emsdk/` (plus the aws-lc
+  archive download that `scripts/awslc-ios.ts` already does) and the browser
+  launches for G0, or (b) pre-install emsdk (or wasi-sdk) on this Mac and
+  re-run the executor. Until then the load-bearing assumption is **unproven**,
+  and per the plan nothing past step 0 may start.
+
 ## Review
