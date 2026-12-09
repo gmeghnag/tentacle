@@ -40,10 +40,43 @@ export interface ProcessLike {
   exit(code?: number): void;
 }
 
-/** A stream of the terminal: the slice `installTerminalRestore` listens to. */
+/**
+ * A stream of the terminal: the slice `installTerminalRestore` listens to — an
+ * `error` (a write to a closed window), and on stdin `end`/`close` (its hang-up).
+ */
 export interface TerminalStream {
-  on(event: "error", listener: (error: Error) => void): unknown;
-  off(event: "error", listener: (error: Error) => void): unknown;
+  on(event: "error" | "end" | "close", listener: (error?: Error) => void): unknown;
+  off(event: "error" | "end" | "close", listener: (error?: Error) => void): unknown;
+}
+
+/**
+ * The stdin whose `end`/`close` means the terminal is gone (fix/tui-orphan-spin
+ * D1), or undefined. Only a TTY: Ink holds it raw, where a `read()` returns 0 only
+ * on a hang-up (Ctrl+D is a byte, not an EOF). A pipe's EOF is not a hang-up.
+ */
+export function hangUpInput<T extends { readonly isTTY?: boolean }>(stdin: T): T | undefined {
+  return stdin.isTTY === true ? stdin : undefined;
+}
+
+/**
+ * Call `fn` once when `input` ends or closes (a hang-up that may bring no
+ * SIGHUP: a TUI outside the terminal's foreground group only sees its stdin
+ * revoked). Returns the teardown. No input → nothing to listen to.
+ */
+export function onTerminalHangUp(input: TerminalStream | undefined, fn: () => void): () => void {
+  if (input === undefined) return () => {};
+  let fired = false;
+  const onEnd = (): void => {
+    if (fired) return;
+    fired = true;
+    fn();
+  };
+  input.on("end", onEnd);
+  input.on("close", onEnd);
+  return () => {
+    input.off("end", onEnd);
+    input.off("close", onEnd);
+  };
 }
 
 /**
@@ -102,6 +135,11 @@ export function installTerminalRestore(
     readonly waitMs?: number;
     /** The terminal's streams: their errors mean it is gone (a closed window). */
     readonly terminal?: readonly TerminalStream[];
+    /**
+     * The TTY stdin (`hangUpInput`): its `end`/`close` means it is gone too,
+     * even when no SIGHUP ever arrives (fix/tui-orphan-spin).
+     */
+    readonly input?: TerminalStream | undefined;
   } = {},
 ): () => void {
   let restored = false;
@@ -117,10 +155,16 @@ export function installTerminalRestore(
   let gone = false;
   let bound: ReturnType<typeof setTimeout> | undefined;
   const leave = (code: number): void => {
+    // EOF + `close` + a late SIGHUP are one hang-up: exit once.
+    if (gone) return;
     gone = true;
     clearTimeout(bound);
-    runOnce();
-    proc.exit(code);
+    try {
+      runOnce();
+    } finally {
+      // A restore that throws on a revoked terminal must not skip the exit nets.
+      proc.exit(code);
+    }
   };
   /** Start the work once; leave when it settles, or at the bound. */
   const leaveAfter = (work: () => Promise<void>, code: number): void => {
@@ -152,27 +196,33 @@ export function installTerminalRestore(
     (signal) => [signal, makeSignalHandler(SIGNAL_EXIT_CODE[signal])] as const,
   );
   // A closed window fails the writes still painting it: with no listener that
-  // error ENDS the process, the work with it. It is a hang-up (its own SIGHUP,
-  // before or after, is the same one and never counts as a second signal).
-  const onTerminalError = (): void => {
+  // error ENDS the process, the work with it. A revoked stdin ends instead, and
+  // with no SIGHUP (a TUI outside the foreground group) nothing else would ever
+  // end the process: it spins on the dead fd (fix/tui-orphan-spin). Both are a
+  // hang-up, with or without `beforeExit` (its own SIGHUP, before or after, is
+  // the same one and never counts as a second signal).
+  const onHangUp = (): void => {
     if (beforeExit !== undefined) leaveAfter(beforeExit, SIGNAL_EXIT_CODE.SIGHUP);
+    else leave(SIGNAL_EXIT_CODE.SIGHUP);
   };
-  const terminal = beforeExit === undefined ? [] : (options.terminal ?? []);
+  const terminal = options.terminal ?? [];
 
   proc.on("exit", onExit);
   for (const [signal, handler] of signalHandlers) {
     proc.on(signal, handler);
   }
   for (const stream of terminal) {
-    stream.on("error", onTerminalError);
+    stream.on("error", onHangUp);
   }
+  const offInput = onTerminalHangUp(options.input, onHangUp);
   return () => {
     proc.off("exit", onExit);
     for (const [signal, handler] of signalHandlers) {
       proc.off(signal, handler);
     }
     for (const stream of terminal) {
-      stream.off("error", onTerminalError);
+      stream.off("error", onHangUp);
     }
+    offInput();
   };
 }

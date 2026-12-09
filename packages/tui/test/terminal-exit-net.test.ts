@@ -17,6 +17,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
+import { until } from "../../client/test/support/fakes.ts";
 
 const SRC = join(import.meta.dir, "..", "src");
 const dirs: string[] = [];
@@ -121,6 +122,127 @@ describe("a signalled TUI runs its exit nets", () => {
     30_000,
   );
 });
+
+/**
+ * fix/tui-orphan-spin — the field bug, end to end: a TUI whose window closes but
+ * that gets NO SIGHUP (outside the terminal's foreground group) saw its stdin
+ * end, nobody acted on it, and it spun at one core forever, still attached to
+ * the daemon. The REAL `startTui` runs as a grandchild in its OWN session (the
+ * wrapper launches it `detached: true`), so the kernel's hang-up SIGHUP cannot
+ * reach it; only the revoke does. Its unix socket stands in for the daemon link.
+ * Red on main: no `exit 129`, the pid lives, the socket stays open.
+ */
+describe("a closed window with no SIGHUP ends the TUI (fix/tui-orphan-spin)", () => {
+  const grandchildren: number[] = [];
+  afterEach(() => {
+    for (const pid of grandchildren.splice(0)) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        // Already gone: the fix worked.
+      }
+    }
+  });
+  const alive = (pid: number): boolean => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  posixOnly("os")(
+    "stdin's EOF exits 129, the process is gone and its daemon socket closed",
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), "tui-orphan-"));
+      dirs.push(dir);
+      const tui = join(dir, "tui.ts");
+      const wrap = join(dir, "wrap.ts");
+      writeFileSync(tui, orphanTuiScript);
+      writeFileSync(wrap, orphanWrapScript);
+      const marks = join(dir, "marks");
+      writeFileSync(marks, "");
+      const sock = join(dir, "d.sock");
+      let connected = false;
+      let closed = false;
+      const server = Bun.listen({
+        unix: sock,
+        socket: {
+          open() {
+            connected = true;
+          },
+          close() {
+            closed = true;
+          },
+          data() {},
+        },
+      });
+      try {
+        let painted = "";
+        const decoder = new TextDecoder();
+        const child = Bun.spawn([process.execPath, wrap, tui, marks, sock], {
+          cwd: dir,
+          terminal: {
+            cols: 100,
+            rows: 30,
+            data: (_t: unknown, chunk: Uint8Array) => {
+              painted += decoder.decode(chunk);
+            },
+          },
+        } as never) as unknown as {
+          readonly terminal: { close(): void };
+          kill(signal: "SIGKILL"): void;
+        };
+        children.push(child);
+        const read = () => readFileSync(marks, "utf8");
+        await until(() => /ready \d+/.test(read()), 20_000);
+        const pid = Number(/ready (\d+)/.exec(read())?.[1]);
+        grandchildren.push(pid);
+        // Mounted: Ink's input box is up, so stdin is being read.
+        await until(() => connected && painted.includes("Type a task"), 20_000);
+
+        child.terminal.close();
+        await until(() => read().includes("exit 129"), 10_000);
+        await until(() => !alive(pid), 10_000);
+        await until(() => closed, 10_000);
+        expect(read().trim().split("\n")).toEqual([`ready ${pid}`, "exit 129"]);
+      } finally {
+        server.stop(true);
+      }
+    },
+    60_000,
+  );
+});
+
+const orphanTuiScript = `import { appendFileSync } from "node:fs";
+import { PermissionBroker } from ${JSON.stringify(join(SRC, "..", "..", "core", "src", "index.ts"))};
+import { startTui } from ${JSON.stringify(join(SRC, "run.tsx"))};
+import { inertSession } from ${JSON.stringify(join(SRC, "..", "test", "session-stub.ts"))};
+const [marks, sock] = process.argv.slice(2);
+const log = (line) => appendFileSync(String(marks), line + "\\n");
+process.on("exit", (code) => log("exit " + code));
+await Bun.connect({ unix: String(sock), socket: { data() {} } });
+log("ready " + process.pid);
+await startTui(null, {
+  model: "m",
+  cwd: "/work",
+  theme: "dark",
+  permissions: new PermissionBroker(),
+  createSession: () => inertSession(),
+});
+`;
+
+// A shell stand-in: the TUI on the pty's fds but in its OWN session, so the
+// hang-up's SIGHUP never reaches it; the wrapper itself dies of it.
+const orphanWrapScript = `const child = Bun.spawn([process.execPath, ...process.argv.slice(2)], {
+  stdio: ["inherit", "inherit", "inherit"],
+  detached: true,
+});
+child.unref();
+process.on("SIGHUP", () => process.exit(129));
+await child.exited;
+`;
 
 const hangUpScript = `import { appendFileSync } from "node:fs";
 import { installTerminalRestore } from ${JSON.stringify(join(SRC, "terminal.ts"))};

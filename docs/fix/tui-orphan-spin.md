@@ -253,7 +253,83 @@ while iterating; `bun run check` before done.
 
 ## Execution
 
-*—*
+*— claude-opus-5-5, 2026-12-09*
+
+**Step 0 — load-bearing check, re-run on this branch before any edit** (the
+Context's `drive.ts nohup`, pointed at this worktree's sources):
+
+```
+nohup before close: 6539  6538 SNs    0:00.35 ??
+nohup 3s after close: 6539     1 RNs    0:03.37 ??
+nohup cpu time over 2s: 0:03.39 -> 0:05.40
+nohup marks: ["ready 6539","stdin end","stdin close"]
+```
+
+Holds: the revoke fires `end` + `close` on the TTY stdin, nothing acts, one core spins.
+
+**As built, in plan order.**
+
+1. Tests first (`terminal.test.ts`, new describes): plan tests 1–7 and 9. **Red on
+   the old `terminal.ts`**, on assertions: 7 fail (1, 2, 3, 4, 6, 7 on `order`/counts;
+   9, the picker, on its `until` timeout). Test 5 (EOF + close + SIGHUP → one exit)
+   was green on main, as it must be (main has only the SIGHUP); it pins the
+   `gone` guard, proven by mutation M3 below.
+2. `packages/tui/src/terminal.ts`: `TerminalStream` widened to
+   `"error" | "end" | "close"` with one listener signature `(error?: Error) => void`
+   (an overload pair would break contextual typing of the existing single-arrow
+   fakes); `hangUpInput`, `onTerminalHangUp` (fires once, returns its teardown);
+   `installTerminalRestore` gains `input`, the one `onHangUp` handler (replaces
+   `onTerminalError`), the `terminal` list listened to without `beforeExit` (D2),
+   `leave` guarded by `gone` and with `restore` in `try/finally`.
+3. `packages/tui/src/run.tsx`: `input: hangUpInput(process.stdin)`.
+4. `packages/tui/src/session-picker-run.tsx`: `onTerminalHangUp(hangUpInput(stdin),
+   () => instance.unmount())` around `waitUntilExit`, `off` in a `finally`.
+5. Test 8 (`hangUpInput`) added after the export existed (an import of a missing
+   export fails the whole file, not an assertion); its red is mutation M2.
+6. `terminal-exit-net.test.ts` test 10: the real `startTui` as a grandchild in its
+   own session, a unix-socket server in the `mkdtemp` dir as the daemon link,
+   mount detected by Ink's input box on the pty («Type a task»), then
+   `terminal.close()`; asserts the `exit 129` mark, the pid gone, the socket
+   `close`, and marks exactly `[ready <pid>, exit 129]`. Red = mutation M1.
+7. `changelog.d/tui-orphan-spin.fixed.md`, the plan's bullet.
+
+**Mutations** (each applied, test run, reverted from a scratch backup):
+
+| # | Mutation | Result |
+|---|---|---|
+| M1 | `run.tsx` passes no `input` | test 10 red: `until: timed out after 10000 ms waiting for () => read().includes("exit 129")` |
+| M2 | `hangUpInput` returns `stdin` ungated | test 8 red |
+| M3 | `leave` without `if (gone) return` | test 5 red (two exits) |
+| M4 | `leave` without `try/finally` | test 6 red (no `exit 129`) |
+| M5 | picker passes `undefined` to `onTerminalHangUp` | test 9 red: `timed out after 5000 ms waiting for () => answer !== void 0` (the mount wait passed: red on the answer) |
+| M6 | `terminal` re-gated on `beforeExit` | tests 4 and 7 red |
+
+M2–M6 were applied together; each kills a different test (6 fail, 20 pass).
+
+**After the fix, the same repro:**
+
+```
+nohup before close: 12882 12876 SNs    0:00.40 ??
+nohup 3s after close: (gone)
+nohup marks: ["ready 12882","stdin end","exit 129","stdin error setRawMode failed with errno: 2"]
+```
+
+(The last mark is Ink's unmount on the revoked tty during `exit`, after the exit
+code is set; harmless.)
+
+**Narrow checks:** `bun test terminal.test.ts terminal-exit-net.test.ts
+start-tui-quit-close.test.tsx run.test.tsx session-picker*` → 47 pass, 0 fail;
+`bunx biome check` on the 5 changed files → clean. Full gate, whole-repo
+typecheck: left to the orchestrator's script (owner token budget).
+
+**Drift.** (a) Test 10 polls with `until` (sync predicates: a file read, a flag),
+not `untilAsync`; same throwing contract. (b) Test 8's red is by mutation, not on
+main (import, see step 5). (c) Test 10 also asserts the exact mark list, so an
+extra exit path (e.g. an uncaught error) would show. No production change outside
+the three planned files.
+
+**Unverified:** why the field TUIs got no SIGHUP (Context, unchanged); the fix
+does not depend on it.
 
 ## Review
 

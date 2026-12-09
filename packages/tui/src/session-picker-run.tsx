@@ -8,6 +8,7 @@ import { render } from "ink";
 import { SessionPickerApp } from "./components/SessionPicker.tsx";
 import type { SessionChoice } from "./session-picker.ts";
 import { lateGuard, readThemeSetting } from "./terminal-background-probe.ts";
+import { hangUpInput, onTerminalHangUp } from "./terminal.ts";
 import { type ThemeSetting, themeProbeWasLate } from "./theme.ts";
 
 export interface PickSessionOptions {
@@ -51,6 +52,13 @@ export async function pickSession(
       patchConsole: false,
     },
   );
-  await instance.waitUntilExit();
+  // A closed window while the picker is up: cancelled, the Esc contract (a TTY
+  // stdin's end/close is its hang-up, fix/tui-orphan-spin D3) — never a spin.
+  const offHangUp = onTerminalHangUp(hangUpInput(stdin), () => instance.unmount());
+  try {
+    await instance.waitUntilExit();
+  } finally {
+    offHangUp();
+  }
   return answer;
 }
