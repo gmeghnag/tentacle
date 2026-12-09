@@ -252,6 +252,14 @@ number (paste the red output in Execution).
 
 **Unverified:** no test for `logs -f` overflow → 1 (no cheap seam). Under a 25-file parallel run some files hit the 5 s timeout (load, e.g. workspace-mount "M5b probe", unrelated to codes); the full gate belongs to the script. Package `tsc -p` shows pre-existing errors (jsx, marked-terminal); none about exit/EXIT.
 
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-12-09*
+
+- **MEDIUM desktop-cmd.ts:274/:279 → FIXED.** Both usage returns are now `EXIT.usage`. Red first: `["desktop","bogus"]` added to the `exit-codes-main` usage table → `Expected: 2 Received: 1`; green after the fix. `desktop-cmd.test.ts` "usage errors" test updated 1 → 2 (number only).
+- **Mutation:** the red run is the mutation (the unfixed `return 1` fails the new case); `:279` is pinned by the `status now` assertion in `desktop-cmd.test.ts`.
+- Touched-file run: 31 pass / 0 fail; biome clean on the three files.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-09* (fresh context; same model family as the plan's author, not the executor's)

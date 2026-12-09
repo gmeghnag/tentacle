@@ -88,7 +88,13 @@ describe("exit 1: a real failure, not a usage error", () => {
 });
 
 describe("exit 2: every usage error", () => {
-  for (const argv of [["rm"], ["logs", "--tail", "abc"], ["voice", "bogus"], ["--"]]) {
+  for (const argv of [
+    ["rm"],
+    ["logs", "--tail", "abc"],
+    ["voice", "bogus"],
+    ["desktop", "bogus"],
+    ["--"],
+  ]) {
     test(JSON.stringify(argv), async () => {
       const r = await run(argv);
       expect(r.code).toBe(2);

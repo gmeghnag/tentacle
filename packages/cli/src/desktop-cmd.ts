@@ -271,12 +271,12 @@ export async function desktopCommand(
         ? `[error] missing argument\nusage: ${DESKTOP_USAGE}\n`
         : `[error] unknown argument ${JSON.stringify(verb)}\nusage: ${DESKTOP_USAGE}\n`,
     );
-    return 1;
+    return EXIT.usage;
   }
   // A stray word after the verb is an error, not something to guess at.
   if (rest.length > 0) {
     deps.err(`[error] unexpected argument ${JSON.stringify(rest[0])}\nusage: ${DESKTOP_USAGE}\n`);
-    return 1;
+    return EXIT.usage;
   }
   const platform = deps.platform ?? process.platform;
   if (platform !== "darwin" && platform !== "win32") {

@@ -152,10 +152,10 @@ describe("dispatch and the platform", () => {
   });
 
   test("no verb, an unknown verb and a stray word are usage errors", async () => {
-    expect(await desktopCommand([], deps().deps)).toBe(1);
-    expect(await desktopCommand(["enable"], deps().deps)).toBe(1);
+    expect(await desktopCommand([], deps().deps)).toBe(2);
+    expect(await desktopCommand(["enable"], deps().deps)).toBe(2);
     const stray = deps();
-    expect(await desktopCommand(["status", "now"], stray.deps)).toBe(1);
+    expect(await desktopCommand(["status", "now"], stray.deps)).toBe(2);
     expect(stray.err.join("")).toContain("unexpected argument");
     expect(stray.err.join("")).toContain(
       "tentacle desktop setup [--yes] | status | remove [--yes]",
