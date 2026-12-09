@@ -391,11 +391,17 @@ export function eventToUpdate(event: AgentEvent): SessionUpdate | null {
     case "privacy_notice":
       // Display only (docs/feat/mobile-sensors-tools.md D5): nothing waits on it.
       return { type: "privacy_notice", text: event.text };
-    // A reply was cut (and the loop re-asks once within `length`) / a turn ended
-    // with nothing at all: notices only (docs/fix/truncated-reply-silent.md).
-    // `retrying` rides along: only the loop knows whether a re-ask is left.
-    case "truncated_reply":
-      return { type: "truncated_reply", reason: event.reason, retrying: event.retrying };
+    // A cut reply / a trimmed or compacted context: notices only. `outcome` is
+    // the LOOP's fact, never re-derived by a frontend (docs/feat/context-turn-notice.md).
+    case "turn_notice":
+      return {
+        type: "turn_notice",
+        cause: event.cause,
+        action: event.action,
+        outcome: event.outcome,
+        ...(event.before !== undefined ? { before: event.before } : {}),
+        ...(event.after !== undefined ? { after: event.after } : {}),
+      };
     case "empty_turn":
       return { type: "empty_turn" };
     // The model was sent a repaired copy of the history; display only, and the

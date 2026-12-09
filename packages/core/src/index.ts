@@ -13,6 +13,7 @@ export * from "./attachments.ts";
 export * from "./dsml.ts";
 export * from "./tool-call-leak.ts";
 export * from "./truncation.ts";
+export * from "./turn-notice.ts";
 export * from "./format.ts";
 export * from "./compaction-view.ts";
 export * from "./notice.ts";

@@ -53,7 +53,7 @@ describe("a reply cut at the output limit (case 1)", () => {
   test("the partial text is shown, AND the user is told it is incomplete", async () => {
     const frames = await framesFor([
       { type: "text", delta: "la vera soluzione" },
-      { type: "truncated_reply", reason: "length", retrying: true },
+      { type: "turn_notice", cause: "output_limit", action: "continue", outcome: "retrying" },
       { type: "turn_end", reason: "cancelled" },
     ]);
     // The text the model managed is still there (never dropped: it is work).
@@ -70,7 +70,7 @@ describe("a reply cut at the output limit (case 1)", () => {
       <App
         createSession={sessionOf([
           { type: "text", delta: "cut here" },
-          { type: "truncated_reply", reason: "length", retrying: true },
+          { type: "turn_notice", cause: "output_limit", action: "continue", outcome: "retrying" },
           { type: "turn_end", reason: "cancelled" },
         ])}
         model="qwen3"
@@ -93,7 +93,7 @@ describe("a reply cut at the output limit (case 1)", () => {
 
   test("an empty reply cut by 'length' is described as such, not as a short answer", async () => {
     const frames = await framesFor([
-      { type: "truncated_reply", reason: "length", retrying: true },
+      { type: "turn_notice", cause: "output_limit", action: "continue", outcome: "retrying" },
       { type: "turn_end", reason: "cancelled" },
     ]);
     // Nothing was shown for this round, so the notice must not claim an answer
@@ -112,8 +112,8 @@ describe("a reply cut at the output limit (case 1)", () => {
       <App
         createSession={sessionOf([
           { type: "text", delta: "la vera" },
-          { type: "truncated_reply", reason: "cut", retrying: false },
-          { type: "truncated_reply", reason: "cut", retrying: false },
+          { type: "turn_notice", cause: "stream_cut", action: "none", outcome: "failed" },
+          { type: "turn_notice", cause: "stream_cut", action: "none", outcome: "failed" },
           { type: "turn_end", reason: "end_turn" },
         ])}
         model="qwen3"
@@ -148,9 +148,9 @@ describe("a reply cut at the output limit (case 1)", () => {
       <App
         createSession={sessionOf([
           { type: "text", delta: "la vera" },
-          { type: "truncated_reply", reason: "length", retrying: true },
+          { type: "turn_notice", cause: "output_limit", action: "continue", outcome: "retrying" },
           { type: "text", delta: " soluzione" },
-          { type: "truncated_reply", reason: "length", retrying: false },
+          { type: "turn_notice", cause: "output_limit", action: "none", outcome: "failed" },
           { type: "turn_end", reason: "end_turn" },
         ])}
         model="qwen3"
@@ -178,7 +178,7 @@ describe("a reply cut at the output limit (case 1)", () => {
     const app = render(
       <App
         createSession={sessionOf([
-          { type: "truncated_reply", reason: "length", retrying: false },
+          { type: "turn_notice", cause: "output_limit", action: "none", outcome: "failed" },
           { type: "turn_end", reason: "end_turn" },
         ])}
         model="qwen3"
@@ -250,7 +250,7 @@ describe("a stream cut with no stop reason (case 2) fails the turn loudly", () =
       ...inertSession(),
       async *send(): AsyncGenerator<AgentEvent> {
         yield { type: "text", delta: "la vera" };
-        yield { type: "truncated_reply", reason: "cut", retrying: false };
+        yield { type: "turn_notice", cause: "stream_cut", action: "none", outcome: "failed" };
         throw new Error(
           "the model's stream was cut before the reply finished (no stop reason) — the answer is incomplete",
         );
@@ -268,6 +268,56 @@ describe("a stream cut with no stop reason (case 2) fails the turn loudly", () =
       expect(last).toContain("Connection to the model dropped");
       expect(last).not.toContain("The model returned an error"); // one event, one line
       expect(last).toContain("answer incomplete");
+    } finally {
+      app.unmount();
+    }
+  });
+});
+
+describe("the recovery ladder's own steps (D3)", () => {
+  test("a prune that made room says so, with the before → after size", async () => {
+    const frames = await framesFor([
+      {
+        type: "turn_notice",
+        cause: "context_full",
+        action: "pruned",
+        outcome: "retrying",
+        before: 118_000,
+        after: 92_000,
+      },
+      { type: "turn_end", reason: "end_turn" },
+    ]);
+    // On main this step emitted NOTHING: the context was trimmed silently.
+    expect(frames).toContain("Context trimmed · 118k → 92k tokens");
+  });
+
+  test("an auto-compaction adds no second row: its barrier separator already says it", async () => {
+    const app = render(
+      <App
+        createSession={sessionOf([
+          {
+            type: "turn_notice",
+            cause: "context_full",
+            action: "compacted",
+            outcome: "retrying",
+            before: 126_000,
+            after: 14_000,
+          },
+          { type: "turn_end", reason: "end_turn" },
+        ])}
+        model="qwen3"
+        cwd="/tmp/work"
+      />,
+    );
+    try {
+      await delay(30);
+      app.stdin.write("hi");
+      await delay(20);
+      app.stdin.write("\r");
+      await delay(200);
+      const last = app.lastFrame() ?? "";
+      expect(last).not.toContain("Context compacted");
+      expect(last).not.toContain("Context trimmed");
     } finally {
       app.unmount();
     }

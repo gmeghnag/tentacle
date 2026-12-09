@@ -397,16 +397,17 @@ export function updateToEvent(
     case "privacy_notice":
       // Display only (docs/feat/mobile-sensors-tools.md D5): nothing waits on it.
       return { type: "privacy_notice", text: update.text };
-    case "truncated_reply":
-      // A cut reply / an empty turn: notices only (docs/fix/truncated-reply-silent.md).
-      // `retrying` is the LOOP's fact, never re-derived from the reason here (that
-      // guess is the bug: it promised a continuation the loop had no budget for,
-      // Review MEDIUM-2). A daemon too old to send it means `false`: the notice
-      // never claims a re-ask that this client cannot verify.
+    case "turn_notice":
+      // A cut reply / a trimmed or compacted context: notices only
+      // (docs/feat/context-turn-notice.md). `outcome` is the loop's fact, never
+      // re-derived here; the figures are the ladder step's own measurement.
       return {
-        type: "truncated_reply",
-        reason: update.reason,
-        retrying: update.retrying ?? false,
+        type: "turn_notice",
+        cause: update.cause,
+        action: update.action,
+        outcome: update.outcome,
+        ...(update.before !== undefined ? { before: update.before } : {}),
+        ...(update.after !== undefined ? { after: update.after } : {}),
       };
     case "empty_turn":
       return { type: "empty_turn" };

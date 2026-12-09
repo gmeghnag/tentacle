@@ -1,33 +1,62 @@
 /**
- * The plain CLI shows the same two notices as the TUI, with the SAME wording
- * (one pure function, docs/fix/truncated-reply-silent.md; AGENTS §7).
+ * The plain CLI shows the same notices as the TUI, with the SAME wording
+ * (one pure describer, docs/feat/context-turn-notice.md; AGENTS §7).
  *
  * The trace goes to stderr so stdout stays clean data (the existing split):
  * a notice is not part of the answer.
- *
- * RED before the fix: `render` had no arm, so neither line was ever written.
  */
 import { describe, expect, test } from "bun:test";
 import type { AgentEvent } from "@tentacle/agent";
-import { emptyTurnNotice, noticePlainText, truncationNotice } from "@tentacle/core";
+import { describeNotice, emptyTurnNotice, noticePlainText } from "@tentacle/core";
 import { AnswerSplit, render } from "../src/render.ts";
 
-describe("cli render: the truncation notices", () => {
+type NoticeEvent = Extract<AgentEvent, { type: "turn_notice" }>;
+
+const LIVE: NoticeEvent = {
+  type: "turn_notice",
+  cause: "output_limit",
+  action: "continue",
+  outcome: "retrying",
+};
+const CUT: NoticeEvent = {
+  type: "turn_notice",
+  cause: "output_limit",
+  action: "none",
+  outcome: "failed",
+};
+const DROPPED: NoticeEvent = {
+  type: "turn_notice",
+  cause: "stream_cut",
+  action: "none",
+  outcome: "failed",
+};
+const PRUNED: NoticeEvent = {
+  type: "turn_notice",
+  cause: "context_full",
+  action: "pruned",
+  outcome: "retrying",
+  before: 118_000,
+  after: 92_000,
+};
+
+describe("cli render: the turn notices", () => {
   test("a cut reply says so, in the shared wording", () => {
-    const out = render({ type: "truncated_reply", reason: "length", retrying: true });
+    const out = render(LIVE);
     expect(out).toContain("[truncated]");
-    expect(out).toContain(
-      noticePlainText(truncationNotice("length", { answered: true, retrying: true })),
-    );
+    expect(out).toContain(describeNotice(LIVE, { answered: true }).full);
     expect(out).toContain("Reply cut · asking it to continue");
   });
 
   test("a stream cut outright uses the other sentence", () => {
-    const out = render({ type: "truncated_reply", reason: "cut", retrying: false });
-    expect(out).toContain(
-      noticePlainText(truncationNotice("cut", { answered: true, retrying: false })),
-    );
+    const out = render(DROPPED);
+    expect(out).toContain(describeNotice(DROPPED, { answered: true }).full);
     expect(out).toContain("Connection to the model dropped");
+  });
+
+  test("the ladder's trim has its own tag and the figures", () => {
+    const out = render(PRUNED);
+    expect(out).toContain("[context]");
+    expect(out).toContain("Context trimmed · 118k → 92k tokens");
   });
 
   test("an empty turn says so, in the shared wording", () => {
@@ -43,11 +72,11 @@ describe("cli render: the truncation notices", () => {
   });
 });
 
-describe("cli AnswerSplit: the truncation notice is once per FACT, and honest", () => {
+describe("cli AnswerSplit: the notice is once per FACT, and honest", () => {
   test("the same fact twice shows it ONCE, then a new turn may again", () => {
     const split = new AnswerSplit();
     const cut = (): string => {
-      const chunk = split.push({ type: "truncated_reply", reason: "length", retrying: true });
+      const chunk = split.push(LIVE);
       return `${chunk.out}${chunk.err}`;
     };
     expect(cut()).toContain("[truncated]");
@@ -60,35 +89,30 @@ describe("cli AnswerSplit: the truncation notice is once per FACT, and honest", 
   });
 
   test("the owner's case: a re-ask that is ALSO cut gets its own line, and never promises another (Review MEDIUM-2)", () => {
-    // On the buggy code every `truncated_reply` after the first in a turn was
-    // dropped, so the screen ended telling the user a continuation was coming
-    // when the budget was already spent. The key is `(reason, retrying)` now.
+    // The key is `(cause, action, outcome)` now: the same output-limit cause
+    // with `outcome: failed` is a NEW fact, so it is not dropped.
     const split = new AnswerSplit();
     split.push({ type: "text", delta: "la vera" });
-    const first = split.push({ type: "truncated_reply", reason: "length", retrying: true });
+    const first = split.push(LIVE);
     expect(first.err).toContain("asking it to continue");
-    const second = split.push({ type: "truncated_reply", reason: "length", retrying: false });
+    const second = split.push(CUT);
     expect(second.err).toContain("[truncated]");
     expect(second.err).toContain("this answer is incomplete");
     expect(second.err).not.toContain("asking it to continue");
     // And a THIRD with the same fact as the second is a repeat again.
-    expect(split.push({ type: "truncated_reply", reason: "length", retrying: false }).err).toBe("");
+    expect(split.push(CUT).err).toBe("");
   });
 
-  test("a `cut` after a `length` is a different fact: shown, never dropped", () => {
+  test("a `stream_cut` after an `output_limit` is a different fact: shown, never dropped", () => {
     const split = new AnswerSplit();
     split.push({ type: "text", delta: "la vera" });
-    expect(split.push({ type: "truncated_reply", reason: "length", retrying: true }).err).toContain(
-      "Reply cut",
-    );
-    expect(split.push({ type: "truncated_reply", reason: "cut", retrying: false }).err).toContain(
-      "Connection to the model dropped",
-    );
+    expect(split.push(LIVE).err).toContain("Reply cut");
+    expect(split.push(DROPPED).err).toContain("Connection to the model dropped");
   });
 
   test("with no answer text on stdout, the line says the model returned nothing", () => {
     const split = new AnswerSplit();
-    const chunk = split.push({ type: "truncated_reply", reason: "length", retrying: true });
+    const chunk = split.push(LIVE);
     expect(chunk.err).toContain("Empty reply");
     expect(chunk.err).not.toContain("this answer is incomplete");
   });
@@ -96,7 +120,7 @@ describe("cli AnswerSplit: the truncation notice is once per FACT, and honest", 
   test("after an answer WAS written, the line says the answer is incomplete", () => {
     const split = new AnswerSplit();
     split.push({ type: "text", delta: "la vera" });
-    const chunk = split.push({ type: "truncated_reply", reason: "length", retrying: true });
+    const chunk = split.push(LIVE);
     expect(chunk.err).toContain("Reply cut");
   });
 });

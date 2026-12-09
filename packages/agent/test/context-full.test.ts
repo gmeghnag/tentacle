@@ -128,7 +128,7 @@ describe("a length stop at a full window", () => {
     const messages: ChatMessage[] = [{ role: "user", content: "resettati e vai avanti" }];
     const { events, error } = await drive(agentWith(model), messages);
     expect(model.requests.length).toBe(1);
-    expect(events.some((e) => e.type === "truncated_reply")).toBe(false);
+    expect(events.some((e) => e.type === "turn_notice")).toBe(false);
     expect(events.some((e) => e.type === "context_note")).toBe(false);
     expect(error).toBeInstanceOf(ContextFullError);
     expect(error instanceof ContextFullError ? error.stage : undefined).toBe("length");
@@ -184,8 +184,8 @@ describe("a length stop at a full window", () => {
     );
     const { events, error } = await drive(agentWith(model), [{ role: "user", content: "hi" }]);
     expect(error).toBeUndefined();
-    expect(events.filter((e) => e.type === "truncated_reply")).toEqual([
-      { type: "truncated_reply", reason: "length", retrying: true },
+    expect(events.filter((e) => e.type === "turn_notice")).toEqual([
+      { type: "turn_notice", cause: "output_limit", action: "continue", outcome: "retrying" },
     ]);
     expect(model.requests.length).toBe(2);
   });
@@ -202,10 +202,11 @@ describe("a length stop at a full window", () => {
       {},
     );
     const { events } = await drive(agentWith(model), [{ role: "user", content: "hi" }]);
-    expect(events.filter((e) => e.type === "truncated_reply")[0]).toEqual({
-      type: "truncated_reply",
-      reason: "length",
-      retrying: true,
+    expect(events.filter((e) => e.type === "turn_notice")[0]).toEqual({
+      type: "turn_notice",
+      cause: "output_limit",
+      action: "continue",
+      outcome: "retrying",
     });
   });
 });
@@ -403,7 +404,7 @@ describe("a default window the user never chose (review round 1, M1)", () => {
       { role: "user", content: "go" },
     ]);
     expect(error instanceof ContextFullError).toBe(false);
-    expect(events.some((e) => e.type === "truncated_reply")).toBe(true);
+    expect(events.some((e) => e.type === "turn_notice")).toBe(true);
   });
 
   test("the server reports a window → the budget is hard again (clamped to it)", async () => {

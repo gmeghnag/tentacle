@@ -3,7 +3,7 @@
  * (docs/fix/truncated-reply-silent.md).
  *
  * Two different facts with two different remedies, so two sentences:
- * - `truncated_reply` — the model's answer was cut at its output limit
+ * - a cut reply — now the `turn_notice` kind (docs/feat/context-turn-notice.md),
  *   (`finish_reason: "length"`, `max_tokens`). The text is real work, just
  *   unfinished; the loop re-asks once, and this says so.
  * - `empty_turn` — the model returned nothing at all, repeatedly, and the

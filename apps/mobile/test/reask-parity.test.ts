@@ -16,9 +16,24 @@ import { type State, apply, initialState as phoneInitial } from "../src/transcri
 
 type Ending = "end_turn" | "cancelled" | "failed";
 
-const CUT: SessionEvent = { type: "truncated_reply", reason: "length", retrying: true };
-const CUT_AGAIN: SessionEvent = { type: "truncated_reply", reason: "length", retrying: false };
-const DROPPED: SessionEvent = { type: "truncated_reply", reason: "cut", retrying: false };
+const CUT: SessionEvent = {
+  type: "turn_notice",
+  cause: "output_limit",
+  action: "continue",
+  outcome: "retrying",
+};
+const CUT_AGAIN: SessionEvent = {
+  type: "turn_notice",
+  cause: "output_limit",
+  action: "none",
+  outcome: "failed",
+};
+const DROPPED: SessionEvent = {
+  type: "turn_notice",
+  cause: "stream_cut",
+  action: "none",
+  outcome: "failed",
+};
 const text = (delta: string): SessionEvent => ({ type: "text", delta });
 const CALL = {
   type: "tool_start",
@@ -157,6 +172,34 @@ for (const [surface, fold] of [
           { type: "history_repaired", invalidArguments: 1, unansweredCalls: 0, orphanResults: 0 },
         ]),
       ).toEqual([]);
+    });
+
+    test("a prune that made room is ONE info row, figures included", () => {
+      const out = fold([
+        {
+          type: "turn_notice",
+          cause: "context_full",
+          action: "pruned",
+          outcome: "retrying",
+          before: 118_000,
+          after: 92_000,
+        },
+      ]);
+      expect(out).toEqual([{ kind: "notice", text: "Context trimmed · 118k → 92k tokens" }]);
+    });
+
+    test("a compaction adds NO row: the barrier separator draws it", () => {
+      const out = fold([
+        {
+          type: "turn_notice",
+          cause: "context_full",
+          action: "compacted",
+          outcome: "retrying",
+          before: 126_000,
+          after: 14_000,
+        },
+      ]);
+      expect(out).toEqual([]);
     });
   });
 }

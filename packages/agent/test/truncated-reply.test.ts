@@ -3,7 +3,7 @@
  * (docs/fix/truncated-reply-silent.md, owner Q1a/Q2a).
  *
  * Cases pinned here, all measured on the buggy code first:
- * (1) text + `finish_reason: "length"` — the text is kept, a `truncated_reply`
+ * (1) text + `finish_reason: "length"` — the text is kept, a `turn_notice`
  *     notice is yielded, and the loop re-asks ONCE from where it stopped;
  * (2) a stream with no stop reason at all — the turn FAILS (`ModelStreamCutError`)
  *     instead of ending `end_turn` with the partial text as the answer;
@@ -75,8 +75,8 @@ describe("case (1): text cut by finish_reason 'length'", () => {
     const { events, messages } = await run(model);
 
     // The notice crosses as its own event, and the turn still ends normally.
-    expect(events.filter((e) => e.type === "truncated_reply")).toEqual([
-      { type: "truncated_reply", reason: "length", retrying: true },
+    expect(events.filter((e) => e.type === "turn_notice")).toEqual([
+      { type: "turn_notice", cause: "output_limit", action: "continue", outcome: "retrying" },
     ]);
     expect(events.at(-1)).toEqual({ type: "turn_end", reason: "end_turn" });
 
@@ -101,7 +101,7 @@ describe("case (1): text cut by finish_reason 'length'", () => {
     // Two calls: the cut round and its one re-ask. A third would be the loop
     // this bound exists to prevent (a full context re-truncates immediately).
     expect(model.seen).toHaveLength(2);
-    expect(events.filter((e) => e.type === "truncated_reply")).toHaveLength(2);
+    expect(events.filter((e) => e.type === "turn_notice")).toHaveLength(2);
     expect(events.at(-1)).toEqual({ type: "turn_end", reason: "end_turn" });
   });
 
@@ -116,9 +116,9 @@ describe("case (1): text cut by finish_reason 'length'", () => {
     ];
     const model = new Scripted([cut("la vera"), cut(" soluzione")]);
     const { events } = await run(model);
-    expect(events.flatMap((e) => (e.type === "truncated_reply" ? [e.retrying] : []))).toEqual([
-      true,
-      false,
+    expect(events.flatMap((e) => (e.type === "turn_notice" ? [e.outcome] : []))).toEqual([
+      "retrying",
+      "failed",
     ]);
     expect(events.at(-1)).toEqual({ type: "turn_end", reason: "end_turn" });
   });
@@ -144,8 +144,8 @@ describe("case (1): text cut by finish_reason 'length'", () => {
     } catch {
       // the turn fails: asserted by the case (5) test above
     }
-    expect(events.flatMap((e) => (e.type === "truncated_reply" ? [e.retrying] : []))).toEqual([
-      false,
+    expect(events.flatMap((e) => (e.type === "turn_notice" ? [e.outcome] : []))).toEqual([
+      "failed",
     ]);
   });
 
@@ -216,7 +216,7 @@ describe("case (2): a stream that ends with no stop reason", () => {
     }
     expect(thrown).toBeInstanceOf(ModelStreamCutError);
     // The notice reached the user BEFORE the failure.
-    expect(types(seen)).toContain("truncated_reply");
+    expect(types(seen)).toContain("turn_notice");
     const { messages } = session;
     expect(messages.at(-1)).toEqual({ role: "assistant", content: "la vera" });
   });
@@ -265,8 +265,8 @@ describe("case (5): a tool call cut by 'length' is NEVER run", () => {
     expect(types(events)).not.toContain("tool_start");
     expect(model.seen).toHaveLength(1);
     // The user is told which cut it was, and why the call did not run.
-    expect(events.filter((e) => e.type === "truncated_reply")).toEqual([
-      { type: "truncated_reply", reason: "length", retrying: false },
+    expect(events.filter((e) => e.type === "turn_notice")).toEqual([
+      { type: "turn_notice", cause: "output_limit", action: "none", outcome: "failed" },
     ]);
     expect((error as Error).message).toContain("the call was not run");
   });

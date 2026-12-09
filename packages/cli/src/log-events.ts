@@ -1,3 +1,4 @@
+import { describeNotice } from "@tentacle/core";
 /**
  * `tentacle logs`' ONE output vocabulary (docs/feat/logs-cmd.md): the events a
  * session's log entries become, plus how they are categorised (`--only`),
@@ -447,17 +448,10 @@ export function updateEvents(update: SessionUpdate, session: string, ts: number)
     case "context_note":
     case "dsml_leak":
       return [{ ...base, type: "notice", text: update.text }];
-    case "truncated_reply":
-      return [
-        {
-          ...base,
-          type: "notice",
-          text:
-            update.reason === "length"
-              ? `reply cut (output limit)${update.retrying === true ? "; re-asking" : ""}`
-              : "reply cut (no stop reason)",
-        },
-      ];
+    case "turn_notice":
+      // The same words the TUI and the phone fold, from core's ONE describer
+      // (docs/feat/context-turn-notice.md): the `-p` log has no rows to draw.
+      return [{ ...base, type: "notice", text: describeNotice(update, { answered: true }).full }];
     case "empty_turn":
       return [{ ...base, type: "notice", text: "the turn produced nothing" }];
     case "history_repaired":

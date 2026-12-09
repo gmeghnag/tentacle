@@ -53,6 +53,7 @@ import {
   type ToolImageStore,
   type ToolProgressEvent,
   type ToolResult,
+  type TurnNotice,
   type Usage,
   type VoiceReasoning,
   type VoiceTurn,
@@ -624,19 +625,12 @@ export type AgentEvent =
   // per agent per text, before sensor tools first reach a warned provider.
   | { readonly type: "privacy_notice"; readonly text: string }
   // The model's reply was CUT at its output limit (`finish_reason: "length"`,
-  // `max_tokens`) — or its stream was cut outright (`cut`: no stop reason at
-  // all, which the loop turns into a failed turn). Its own display KIND, for
-  // the same reason as `dsml_leak` (docs/fix/truncated-reply-silent.md).
-  //
-  // `retrying` is what the LOOP knows and the frontends cannot guess: whether
-  // it is re-asking the model once from where it stopped. A re-ask that cuts
-  // again reports `false`, so the user is told the recovery failed instead of
-  // being promised a continuation that never comes (Review MEDIUM-2).
-  | {
-      readonly type: "truncated_reply";
-      readonly reason: "length" | "cut";
-      readonly retrying: boolean;
-    }
+  // `max_tokens`) — or its stream was cut outright (`stream_cut`: no stop
+  // reason at all, which the loop turns into a failed turn) — or the recovery
+  // ladder trimmed/compacted the context to make room. ONE typed fact, flat:
+  // the wire carries the same fields as `turn_notice`
+  // (docs/feat/context-turn-notice.md). It supersedes `truncated_reply`.
+  | ({ readonly type: "turn_notice" } & TurnNotice)
   // The turn is ending with NOTHING produced: the model kept returning an empty
   // reply and the loop's bounded nudges ran out. Before this, the turn ended
   // `end_turn` in complete silence and the TUI looked hung. Display only.
@@ -1580,10 +1574,10 @@ export class Agent {
     caps: SessionCapabilities,
     turnFrom: number,
     server: number | undefined,
-  ): boolean {
+  ): { readonly fits: boolean; readonly promptTokens: number } | undefined {
     const configured = this.config.contextBudget;
     if (configured === undefined || !(configured.window > 0)) {
-      return false;
+      return undefined;
     }
     const budget = planContextBudget({
       window: this.budgetWindow(configured, server),
@@ -1595,7 +1589,7 @@ export class Agent {
       ),
       configuredMaxTokens: this.config.model.maxOutputTokens,
     });
-    return budget.level !== "full";
+    return { fits: budget.level !== "full", promptTokens: budget.promptTokens };
   }
 
   /**
@@ -1654,7 +1648,25 @@ export class Agent {
     let step = ladderStep({ pruneConfigured, pruned: false, autoCompact, compacted: false });
     if (step === "prune") {
       this.maybePrune(input.messages, input.tools, input.caps, input.turnFrom, input.server, true);
-      if (this.fitsContext(input.messages, input.tools, input.caps, input.turnFrom, input.server)) {
+      const fit = this.fitsContext(
+        input.messages,
+        input.tools,
+        input.caps,
+        input.turnFrom,
+        input.server,
+      );
+      if (fit?.fits === true) {
+        // Say what the trim bought: a silent prune is the gap this closes
+        // (docs/feat/context-turn-notice.md D3). A prune that does NOT fit
+        // emits nothing: the compaction that follows reports the same `before`.
+        yield {
+          type: "turn_notice",
+          cause: "context_full",
+          action: "pruned",
+          outcome: "retrying",
+          before: input.used,
+          after: fit.promptTokens,
+        };
         return { kind: "retry", turnFrom: input.turnFrom };
       }
       step = ladderStep({ pruneConfigured, pruned: true, autoCompact, compacted: false });
@@ -1720,6 +1732,18 @@ export class Agent {
       yield { type: "context_note", text: TRUNCATION_REASK_NOTE, reason: "continue" };
     }
     yield { type: "context_reset", messages: [...input.messages], cause: "auto_compact" };
+    // AFTER the barrier: a client that resyncs on `context_reset` must not lose
+    // the figures — and `noticeRow` draws nothing for this row, because the
+    // barrier's separator already carries them (docs/feat/context-turn-notice.md
+    // D3/D4).
+    yield {
+      type: "turn_notice",
+      cause: "context_full",
+      action: "compacted",
+      outcome: "retrying",
+      before: fact.fromTokens,
+      after: fact.toTokens,
+    };
     return {
       kind: "retry",
       turnFrom: nextTurnFrom,
@@ -2353,7 +2377,7 @@ export class Agent {
       if (stopReason === "other") {
         // Never retried: a stream that was cut is missing data, not a short
         // answer, so no re-ask follows (owner Q2a).
-        yield { type: "truncated_reply", reason: "cut", retrying: false };
+        yield { type: "turn_notice", cause: "stream_cut", action: "none", outcome: "failed" };
         if (text !== "") {
           messages.push({ role: "assistant", content: text, ...thinking.fact() });
         }
@@ -2422,7 +2446,7 @@ export class Agent {
       // `AnthropicProvider` already refuses one (case 5).
       if (stopReason === "length" && toolCalls.length > 0) {
         // Refused outright, so no re-ask follows either.
-        yield { type: "truncated_reply", reason: "length", retrying: false };
+        yield { type: "turn_notice", cause: "output_limit", action: "none", outcome: "failed" };
         throw new ModelStreamCutError("cut-tool-call", text.trim() !== "", {
           toolCalls: toolCalls.length,
           argumentBytes: toolCalls.reduce((n, call) => n + call.arguments.length, 0),
@@ -2438,11 +2462,13 @@ export class Agent {
       if (cutByLength) {
         // Only the loop knows whether a re-ask is still available: a bounded
         // budget may already be spent, and a frontend guessing it from the
-        // reason promised a continuation that never came (Review MEDIUM-2).
+        // cause promised a continuation that never came (Review MEDIUM-2).
+        const retrying = truncationReasks < MAX_TRUNCATION_REASKS;
         yield {
-          type: "truncated_reply",
-          reason: "length",
-          retrying: truncationReasks < MAX_TRUNCATION_REASKS,
+          type: "turn_notice",
+          cause: "output_limit",
+          action: retrying ? "continue" : "none",
+          outcome: retrying ? "retrying" : "failed",
         };
       }
 
@@ -2541,7 +2567,7 @@ export class Agent {
         // it gets ONE re-ask from where it stopped — not the stall nudge, so a
         // cut round never spends `MAX_EMPTY_CONTINUES`. Bounded to ONE: a
         // truncation caused by a full context re-truncates at once, so a second
-        // would loop. The `truncated_reply` notice above already told the user.
+        // would loop. The `turn_notice` above already told the user.
         if (cutByLength && truncationReasks < MAX_TRUNCATION_REASKS) {
           truncationReasks++;
           if (text.trim() === "") {

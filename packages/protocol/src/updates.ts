@@ -189,27 +189,23 @@ export const DsmlLeakUpdateSchema = z.object({
 });
 
 /**
- * The model's reply was CUT (docs/fix/truncated-reply-silent.md): `length` — it
- * hit its output limit (`finish_reason: "length"`, `max_tokens`), so the answer
- * on screen is incomplete and the loop is re-asking once; `cut` — the stream
- * ended with no stop reason at all, so the turn fails (`turn_end{error}`).
+ * ONE typed fact behind every "the reply was cut / the context was trimmed"
+ * notice (docs/feat/context-turn-notice.md, docs/eval/context-exhaustion.md
+ * slice 5): it supersedes `truncated_reply` end to end.
  *
- * Its own display KIND, not a `context_note` reason, for the reason proved in
- * docs/fix/deepseek-dsml-leak.md (Review MEDIUM-1): a new enum member of a
- * KNOWN kind makes an older client report `malformed`. Display class, so no
- * `PROTOCOL_VERSION` bump (AGENTS §7: a display kind is free to add).
+ * Display class, so an older client skips it as `unsupported` once and nothing
+ * hangs (AGENTS §7). The enums are CLOSED on purpose: a new cause/action is a
+ * new member of a KNOWN kind, which an older client reports as `malformed`,
+ * so growing them is a breaking change (its own `protocol.d/` note).
+ * `before`/`after` are set only by a ladder step that measured both.
  */
-export const TruncatedReplySchema = z.object({
-  type: z.literal("truncated_reply"),
-  reason: z.enum(["length", "cut"]),
-  /**
-   * Whether the loop is re-asking the model once from where it stopped — the
-   * fact a frontend cannot derive: the re-ask budget is bounded, and a round
-   * that cuts again after it is spent reports `false`, so the notice stops
-   * promising a continuation that will not come (Review MEDIUM-2, the owner's
-   * own case). An extra field on a display kind: free, no bump.
-   */
-  retrying: z.boolean().optional(),
+export const TurnNoticeSchema = z.object({
+  type: z.literal("turn_notice"),
+  cause: z.enum(["output_limit", "stream_cut", "context_full"]),
+  action: z.enum(["continue", "pruned", "compacted", "none"]),
+  outcome: z.enum(["retrying", "failed"]),
+  before: z.number().int().nonnegative().optional(),
+  after: z.number().int().nonnegative().optional(),
 });
 
 /**
@@ -586,7 +582,7 @@ export const SessionUpdateSchema = z.discriminatedUnion("type", [
   SteerSchema,
   ContextNoteSchema,
   DsmlLeakUpdateSchema,
-  TruncatedReplySchema,
+  TurnNoticeSchema,
   EmptyTurnSchema,
   PrivacyNoticeSchema,
   HistoryRepairedSchema,
@@ -646,8 +642,8 @@ export const UPDATE_CLASS: Readonly<Record<SessionUpdate["type"], UpdateClass>> 
   context_note: "display",
   // The DSML re-ask notice; the re-ask note rides the conversation itself.
   dsml_leak: "display",
-  // A cut reply / an empty turn: notices only, nothing waits on them.
-  truncated_reply: "display",
+  // A cut reply / a trimmed or compacted context: notices only, nothing waits on them.
+  turn_notice: "display",
   empty_turn: "display",
   // A privacy notice: a line on screen; nothing waits on it.
   privacy_notice: "display",

@@ -7509,8 +7509,8 @@
           "tool_call_phase": "#/$defs/ToolCallPhase",
           "tool_call_update": "#/$defs/ToolCallUpdate",
           "tool_progress": "#/$defs/ToolProgress",
-          "truncated_reply": "#/$defs/TruncatedReply",
           "turn_end": "#/$defs/TurnEndUpdate",
+          "turn_notice": "#/$defs/TurnNotice",
           "turn_start": "#/$defs/TurnStart",
           "workflows": "#/$defs/WorkflowsUpdate"
         },
@@ -7548,7 +7548,7 @@
           "$ref": "#/$defs/DsmlLeakUpdate"
         },
         {
-          "$ref": "#/$defs/TruncatedReply"
+          "$ref": "#/$defs/TurnNotice"
         },
         {
           "$ref": "#/$defs/EmptyTurn"
@@ -8408,25 +8408,6 @@
       "required": ["chars", "head", "omitted", "tail"],
       "type": "object"
     },
-    "TruncatedReply": {
-      "additionalProperties": true,
-      "properties": {
-        "reason": {
-          "enum": ["length", "cut"],
-          "type": "string"
-        },
-        "retrying": {
-          "type": "boolean"
-        },
-        "type": {
-          "const": "truncated_reply",
-          "type": "string"
-        }
-      },
-      "required": ["reason", "type"],
-      "type": "object",
-      "x-event-class": "display"
-    },
     "TurnEnd": {
       "additionalProperties": true,
       "properties": {
@@ -8484,6 +8465,38 @@
       "maxLength": 128,
       "minLength": 1,
       "type": "string"
+    },
+    "TurnNotice": {
+      "additionalProperties": true,
+      "properties": {
+        "action": {
+          "enum": ["continue", "pruned", "compacted", "none"],
+          "type": "string"
+        },
+        "after": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "before": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "cause": {
+          "enum": ["output_limit", "stream_cut", "context_full"],
+          "type": "string"
+        },
+        "outcome": {
+          "enum": ["retrying", "failed"],
+          "type": "string"
+        },
+        "type": {
+          "const": "turn_notice",
+          "type": "string"
+        }
+      },
+      "required": ["action", "cause", "outcome", "type"],
+      "type": "object",
+      "x-event-class": "display"
     },
     "TurnStart": {
       "additionalProperties": true,
@@ -10810,5 +10823,5 @@
     }
   },
   "title": "tentacle wire protocol",
-  "x-protocol-version": 36
+  "x-protocol-version": 37
 }
