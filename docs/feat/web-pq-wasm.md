@@ -487,3 +487,33 @@ production code, test or artefact was written.**
   and per the plan nothing past step 0 may start.
 
 ## Review
+
+*— claude-opus-5-5, 2026-12-09*
+
+**Verdict: REQUEST-CHANGES (blocked, nothing to review).** `git diff main...HEAD`
+touches only this doc. Execution stopped at gate G1, as the plan's stop rule
+requires, so no code, test or artefact exists to attack.
+
+- **Checked:** `which emcc wasm-ld` → not found (only `/usr/bin/clang`).
+  `.tentacle/cache/` does not exist. `packages/transport/src/pq-wasm.ts`,
+  `pq-web-select.ts` and `packages/transport/wasm/` are absent. Execution's
+  blocker is TRUE.
+- **Gate:** `bun run lint` is clean (3464 files). `bun run typecheck` is green.
+  No test file was touched, so no tests ran and no mutation was possible. The
+  e2e gate did not run because there is no web/mobile code change.
+- **Privacy:** the diff's only addresses are loopback (`127.0.0.1`). It
+  contains no user name, host name or key path.
+- **Finding 1 (MEDIUM, merge-blocking):** the load-bearing assumption (aws-lc →
+  `wasm32`) is still unproven, and the header says "implementation — APPROVED".
+  Merging now would record a feat that does not exist. The branch must not merge
+  until G0–G2 run (owner: approve the emsdk/aws-lc download + browser launches,
+  or pre-install emsdk/wasi-sdk) and the slice is built.
+- **Note (low):** the commit says `exec (deepseek)`, but the Execution section is
+  signed `claude-opus-5-5`. Sign it with the model that ran it (AGENTS §10).
+- **Attacks tried:** (1) a privacy scan of the diff found nothing. (2) the
+  Execution claims were re-run (toolchain, cache, missing files) and hold.
+  (3) lint and typecheck baselines are unchanged.
+- **Executor behaviour:** correct. It honoured the G1 stop and the two-strike
+  rule and escalated with a precise decision. It did not improvise a JS
+  fallback.
+- Reviewed by claude-opus-5-5, the same model as the planner (fresh context).
