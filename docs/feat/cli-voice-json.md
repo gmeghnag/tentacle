@@ -284,4 +284,49 @@ biome on `packages/cli/src` + touched tests clean. Full `bun run check` is the s
 
 ## Review
 
-*— (reviewer), (date)*
+**Verdict: REQUEST-CHANGES.** Two MEDIUM gaps in the D4/D5 contract («every stderr line is one JSON
+object, stderr is never a terminal»). Neither one touches a §7 trust rule.
+
+1. **MEDIUM — `pair` still reads stderr's real terminal in JSON mode.** `main.ts:289-291`
+   `pairStyleOf()` calls `termOf(process.stderr)` directly, and it reaches `runDeviceCommands`
+   (`main.ts:331`, `main.ts:2093`). So `tentacle --json pair` with stderr on a TTY styles its lines
+   (`pair-layout.ts:108` `\x1b[1m\x1b[36m…`). `jsonLines` (`output-format.ts:429,456`) strips only
+   the ESC byte, so the CSI text is left in the field. Repro (`.tentacle/tmp/cli-voice-json/ansi.ts`):
+   `jsonLines("\x1b[1m\x1b[36mABCD-1234\x1b[0m pair code\n")` →
+   `{"level":"text","code":"cli.text","what":"[1m[36mABCD-1234[0m pair code",…}`.
+   Fix: give `pairStyleOf` the JSON switch (use `PLAIN_STYLE` in JSON mode). Also make `jsonLines`
+   strip whole SGR/CSI sequences, not single control bytes.
+2. **MEDIUM — the plain REPL writes raw text past the wrapped sink.** `main.ts:3257` (the one-shot
+   session's `err`) and `main.ts:3268` (`notSaved` lines) call `process.stderr.write` directly.
+   `notSaved` comes from `saver.drain` with no voice (`oneshot-session.ts:176`), so the default text
+   voice renders it. With `--json` in plain mode (non-TTY scripting), a hook failure or a
+   `Couldn't save …` warning comes out as plain text lines in the middle of the JSON stream, and
+   `JSON.parse` fails on them. D5 says these writes «are voice output already». That holds for
+   `:3265` and not for `:3257`/`:3268`. Fix: send both through `err`, and/or pass `voice: say`
+   into the one-shot session's drain.
+
+**Gate (narrow; the full `bun run check` is the script's):** the touched test files — `say`,
+`say-voice-lint`, `say-codes-guide`, `output-format`, `main-json`, `queue-unqueue-app` — gave
+57 pass / 0 fail. `bun run lint` is clean (3484 files). `bun run typecheck` is clean.
+
+**Mutation:** I dropped `ownJson(rest)` from `outputFormat` and `output-format.test.ts` went red
+(1 fail). I reverted it and `git status` is clean. Execution's 3 mutations (C1, ratchet, guide row)
+are credible from the test code. One test is vacuous: `main-json` «JSON ignores colour» also passes
+if `colour` ignores `format.json`, because the JSON voice drops colour anyway.
+
+**Attacks tried:** (a) other hard-coded voices: every remaining `createVoice(` is a default, and the
+production callers in `main` pass `voice: say` (`:2290,2334,2643,3054,3361,3406,3414,3515`). This
+holds. (b) Paths that bypass `errTerm`: found #1. (c) Raw `process.stderr.write`: found #2. The
+`startStdioDaemon` writes at `:1951` are the pod-daemon task's, as the plan says. (d) Asks:
+`canAsk` = `terminal.stdin && errTerm.tty` (`main.ts:953`). That is false in JSON mode, so no
+production ask happens. D4 has no test (the drift is disclosed). (e) Privacy scan of the diff: no
+IPs, user names, hosts or key paths. Clean.
+
+**What holds:** the text path is byte-identical (pinned). The lead-only strip leaves prompts and
+anything after `--` alone. A command's data `--json` is never injected. `toJson` key order, C1
+cleaning, and the lint ratchet are correct.
+
+**Executor:** disclosed its drift honestly (no red-first, D4 untested). D5's premise was checked
+too loosely.
+
+*— claude-opus-5-5, 2026-12-09 (fresh context; the executor was a different model, deepseek)*
