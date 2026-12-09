@@ -639,3 +639,16 @@ key paths) — none.
 
 **Executor behaviour:** plan followed closely; the Edit slip is the kind the
 §7 pure-module rule exists to prevent.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-09*
+
+**Verdict: APPROVE.** Finding 1 fixed (`7c1f5826`): the bubble's routing moved
+out of the `.tsx` into `WebSession.act` (`web-session.ts:375-386`); Edit hands
+the withdrawn text to `giveBack`, Cancel does not; `Rows.tsx` now types the
+action as `BubbleAction`. `withdraw`/`sendNow` moved verbatim (no behaviour
+change). New boundary test (real web-principal `Connection`) pins both Edit
+and Cancel. **Mutation:** Edit's give-back disabled → that test fails;
+reverted, tree clean. **Gate:** `bun test apps/web` 56 pass / 0 fail; lint
+clean; typecheck (incl. `tsc -p apps/web`) clean. No new finding.
