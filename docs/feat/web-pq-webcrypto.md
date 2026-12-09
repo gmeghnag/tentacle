@@ -365,4 +365,164 @@ and the daemon's audit shows the device connection open; negative run (no
 
 ## Execution
 
+*— claude-opus-5-5, 2026-12-09*
+
+**Load-bearing check re-run first: holds.** `bundle.ts` → `success true … node:
+imports [] … Bun.* refs []`; `bun-handle.ts` → `{"sig":3309,"pk":1952,
+"extractable":false,"bunVerify":true,"bunVerifyWrongCtx":false,"pkcs8":"refused
+InvalidAccessError",…,"kemCross":true}`. Re-verified again with a stronger check
+(drift 2): the metafile of the same client+noise bundle lists **208 inputs, no
+Node builtin in the import graph**, no `Bun.` reference.
+
+### As built (plan order)
+
+1. `packages/transport/src/pq-native.ts:8-9,55` — header names the new backend;
+   `backend` union gains `"webcrypto"`.
+2. `packages/transport/package.json` — `"./pq-webcrypto": "./src/pq-webcrypto.ts"`.
+3. **Red:** `pq-webcrypto.ts` as a stub (`backend:"none"`, zero outputs, detect →
+   `no-webcrypto`), new test file → `5 pass, 16 fail`, every fail on an
+   assertion (e.g. `expect(received).toBe(expected)`, the handshake on
+   `NoiseError: the connection closed during the secure handshake`). The 5
+   passing on the stub: `bunPq`'s refusal row (baseline), `no-webcrypto`, the
+   bundle guard and two that the stub's fresh zero arrays satisfy; mutations
+   below make those non-vacuous.
+4. **Green:** `packages/transport/src/pq-webcrypto.ts` (new) per Design →
+   `21 pass, 0 fail`.
+5. `packages/transport/test/pq-webcrypto.test.ts` (new): plan tests 1–6, plus
+   offset views in / exact arrays out, implicit rejection, `sigVerify` as a
+   predicate (malformed → `false`; a `bunPq` seed signature verifies), and
+   detect cases `null`, verify-always-false → `no-ml-dsa`, sync-throwing /
+   missing members → `no-ml-kem` (never throws).
+
+### Drift from Implementation
+
+1. **Type spelling.** The public signatures take `WebSubtle = typeof
+   globalThis.crypto.subtle` (exported), not `SubtleCrypto`: Bun's types
+   declare `SubtleCrypto` as a value only, so the name fails `tsc` without
+   `lib.dom` (`TS2749`); the internal `PqSubtle` uses `Uint8Array` and an
+   inline key pair instead of `BufferSource`/`CryptoKeyPair` for the same
+   reason. Same values at runtime. `WebPqDetection` is exported as a name.
+2. **The plan's bundle guard (test 6) was blind.** Mutation M2 (`import
+   "node:fs"`) **survived** the output-text scan: `Bun.build({target:
+   "browser"})` stubs a Node import silently — probe output:
+   `var {readFileSync} = (() => ({}));`, `success true`, `logs []`; only the
+   metafile keeps it (`inputs[…].imports: [{"path":"node:fs","external":true}]`).
+   The guard now builds with `metafile: true` and asserts no input imports a
+   `node:` path or a `builtinModules` name; the `Bun.` scan stays on the output
+   (kept verbatim). The planner's bundle evidence had the same blind spot;
+   re-verified with the metafile (above): still clean.
+3. **Detect also checks `privateKey.extractable !== false`** before the `pkcs8`
+   probe (one more fake: a `generateKey` that ignores `extractable:false` →
+   `key-extractable`).
+4. **No changelog fragment**, as the plan says (no user-visible surface until
+   S5; AGENTS §10: internal work adds none) — the chain prompt asked for one;
+   the approved plan and the rule win.
+5. Repro page: `/config` is its own JSON route instead of riding `/`.
+
+### Mutations (all killed; runner `.tentacle/tmp/web-pq-webcrypto/mutate.ts`, restores the file)
+
+```
+M1 ML-DSA key extractable: 19 pass, 2 fail   (handle-based spy; detect on Bun)
+M2 node: import: 20 pass, 1 fail             (bundle guard — after drift 2; 21/0 before)
+M3 detect skips the wrong-context check: 20 pass, 1 fail   (context-ignored)
+M4 detect skips the pkcs8 refusal: 20 pass, 1 fail         (key-extractable)
+M5 sign skips the context cap: 20 pass, 1 fail             (256-byte context)
+M6 encaps drops the FIPS 203 message: 20 pass, 1 fail      (refusal contract, webcrypto row)
+M7 Bun. reference: 20 pass, 1 fail                         (bundle guard)
+restored true
+```
+
+### Test 7 — wire unchanged
+
+`bun test` of `pq-webcrypto`, `noise-channel`, `pq-identity`, `pq-bun-acvp`
+(transport), `client/secure-channel`, `daemon/ws-device-route` → `174 pass,
+0 fail`. `git diff --stat main -- packages/transport/src/{noise,noise-channel,
+noise-frame,pq-identity}.ts packages/client packages/daemon packages/protocol`
+→ empty. No `protocol.d/` note, no schema change.
+
+Lint: `bunx biome check` on the 4 changed files → clean. Typecheck: a scratch
+`tsconfig` extending the root one, limited to the new files → clean with and
+without `lib.dom` (whole-repo typecheck left to the gate).
+
+### Chrome repro (Chrome stable, default flags, real `startWsServer` daemon)
+
+`.tentacle/tmp/web-pq-webcrypto/repro.ts` (+ `page.ts`, bundled with
+`target:"browser"`). Positive (`bun repro.ts`) and negative (`bun repro.ts deny`):
+
+```
+register: added
+Google Chrome 158.0.8127.108
+mode: allow (registered)
+result: {"ok":true,"backend":"webcrypto","protocolVersion":37}
+audit: ["device-open 7228d7e8"]
+
+Google Chrome 158.0.8127.108
+mode: deny (not registered)
+result: {"ok":false,"backend":"webcrypto","error":"ChannelError(unauthorized): secure channel: the daemon refused this device"}
+audit: ["connection-close","device-denied"]
+```
+
+<details><summary>page.ts (browser side)</summary>
+
+```ts
+import { secureChannelFactory } from "../../worktrees/web-pq-webcrypto/packages/client/src/secure-channel.ts";
+import { webSocketCarrierFactory } from "../../worktrees/web-pq-webcrypto/packages/client/src/ws-channel.ts";
+import { generateStaticKeypair, systemRandom } from "../../worktrees/web-pq-webcrypto/packages/transport/src/noise-channel.ts";
+import { RpcPeer } from "../../worktrees/web-pq-webcrypto/packages/transport/src/peer.ts";
+import { detectWebCryptoPq } from "../../worktrees/web-pq-webcrypto/packages/transport/src/pq-webcrypto.ts";
+
+const hex = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+const unhex = (s: string): Uint8Array => Uint8Array.from(s.match(/../g) ?? [], (h) => Number.parseInt(h, 16));
+const post = (path: string, body: unknown) =>
+  fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+(async () => {
+  const cfg = await (await fetch("/config")).json(); // {url, daemonPub, daemonPqId, protocolVersion, register}
+  const det = await detectWebCryptoPq(globalThis.crypto?.subtle);
+  if (!det.ok) return void (await post("/result", { ok: false, error: `detect refused: ${det.reason}` }));
+  const pq = det.pq;
+  try {
+    const kp = generateStaticKeypair(systemRandom);
+    const identity = await pq.generateIdentity();
+    if (cfg.register) await post("/register", { x25519: hex(kp.publicKey), mldsa: hex(identity.publicKey) });
+    const channel = await secureChannelFactory(webSocketCarrierFactory(cfg.url), {
+      staticKey: kp.privateKey, random: systemRandom, kem: pq, identity, verify: pq.sigVerify,
+      remoteStatic: unhex(cfg.daemonPub), remotePqId: unhex(cfg.daemonPqId),
+    })();
+    const peer = new RpcPeer(channel, { onRequest: async () => { throw new Error("no asks"); }, onNotification: () => {} });
+    const r = await peer.request("initialize", {
+      protocolVersion: cfg.protocolVersion, clientCapabilities: {}, clientInfo: { name: "web-pq-repro", version: "0" },
+    });
+    await post("/result", { ok: true, backend: pq.backend, protocolVersion: r.protocolVersion });
+    peer.close();
+  } catch (e) {
+    await post("/result", { ok: false, backend: pq.backend, error: `${e.name}(${e.kind ?? "-"}): ${e.message}` });
+  }
+})();
+```
+</details>
+
+<details><summary>repro.ts (harness, abridged to its steps)</summary>
+
+```ts
+// 1. daemon: configDir = .tentacle/tmp/web-pq-webcrypto/run-<mode>/config
+const created = loadOrCreateIdentity(configDir, { name: "repro-computer", now: Date.now(), random });
+const daemonPqId = (await computerPq(created.identity.pqSeed)).pqId;
+const authority = new DeviceAuthority({ project: PROJECT, configDir, pollIntervalMs: 10, onAudit });
+const daemon = startWsServer({ host: "127.0.0.1", port: 0, sessionHost: dummyHost, devices: { authority }, onAudit });
+// 2. page: Bun.build({ entrypoints: ["page.ts"], target: "browser" }) served by Bun.serve on 127.0.0.1:
+//    "/" (module script) · "/page.js" · "/config" (`${daemon.url}/e2e`, daemon X25519 pub, pq id, PROTOCOL_VERSION, register)
+//    · POST "/register" → addDevice(configDir, { publicKey, pqId: pqIdOf(mldsa), name, project }) · POST "/result"
+// 3. Chrome: spawn [CHROME, "--headless=new", "--disable-gpu", "--no-first-run", `--user-data-dir=${run}/profile`, pageUrl]
+//    (no feature flags, no --dump-dom); await /result raced against a throwing 30 s timer; print
+//    `chrome --version`, result, audit; finally kill Chrome, stop both servers, rm the run dir.
+```
+</details>
+
+### Status
+
+S1 DONE: backend, detect, subpath, tests (red → green, 7 mutations killed),
+Chrome repro both ways. Unverified here: the whole-repo gate (`bun run check`) —
+run by the orchestrator's script.
+
 ## Review
