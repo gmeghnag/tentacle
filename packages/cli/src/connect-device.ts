@@ -54,11 +54,8 @@ import {
   writeRecord,
 } from "./connect-store.ts";
 import { type ConnectDeps, type ConnectOptions, connectTui } from "./connect.ts";
-import { createVoice } from "./say.ts";
+import { type Voice, createVoice } from "./say.ts";
 import { untrustedText } from "./untrusted-text.ts";
-
-/** Its lines go to the caller's plain `write` (docs/feat/cli-voice.md): no colour. */
-const PLAIN = createVoice({ colour: false });
 
 type Carrier = (address: string) => () => Promise<ByteCarrier>;
 
@@ -369,6 +366,7 @@ export async function connectComputer(
     readonly startTui: ConnectDeps["startTui"];
     readonly pick?: ConnectDeps["pick"];
     readonly colour?: ConnectDeps["colour"];
+    readonly format?: ConnectDeps["format"];
     /**
      * `ps`'s answer for a name that is no paired computer (a session id, a
      * folder): the command that works, or `undefined` for nothing.
@@ -408,6 +406,7 @@ export async function connectComputer(
         onClient: keeper.onClient,
         ...(deps.pick === undefined ? {} : { pick: deps.pick }),
         ...(deps.colour === undefined ? {} : { colour: deps.colour }),
+        ...(deps.format === undefined ? {} : { format: deps.format }),
       },
     );
   } catch (error) {
@@ -422,8 +421,11 @@ export async function forgetComputer(
     readonly configDir: string;
     readonly keys: KeyStores;
     readonly write: (line: string) => void;
+    /** The caller's voice (text by default; `main` hands JSON down with `--json`). */
+    readonly voice?: Voice;
   },
 ): Promise<void> {
+  const PLAIN = deps.voice ?? createVoice({ colour: false });
   const record = await forgetRecord(deps.configDir, name, async (gone) => {
     try {
       await dropKey(deps.keys, gone.keyStore, gone.id);
@@ -469,6 +471,7 @@ export interface PairLaptopDeps {
   readonly configDir: string;
   readonly keys: KeyStores;
   readonly write: (line: string) => void;
+  readonly voice?: Voice;
   readonly random?: Random;
   readonly hostname?: () => string;
   /** The exchange itself (default: `pairDevice`, the phone's). */
@@ -490,13 +493,20 @@ export async function pairLaptop(
     throw new Error(payloadProblem(parsed.reason));
   }
   const { payload } = parsed;
+  const PLAIN = deps.voice ?? createVoice({ colour: false });
   const random = deps.random ?? systemRandom;
   const staticKey = generateStaticKeypair(random).privateKey;
   // This laptop's ML-DSA-65 seed for THIS pairing, stored with the X25519 key (O7).
   const pqSeed = random(MLDSA_SEED_BYTES);
   const identity = await laptopIdentity(pqSeed);
   const id = Buffer.from(random(16)).toString("hex");
-  const keyStore = await storeKey(deps.keys, id, joinConnectKey(staticKey, pqSeed), deps.write);
+  const keyStore = await storeKey(
+    deps.keys,
+    id,
+    joinConnectKey(staticKey, pqSeed),
+    deps.write,
+    PLAIN,
+  );
   // Best effort: an orphan key is harmless, the first failure is the one to report.
   const discard = (): Promise<void> => dropKey(deps.keys, keyStore, id).catch(() => {});
 

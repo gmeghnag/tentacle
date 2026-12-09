@@ -229,7 +229,58 @@ that returns text, see it fail on the assertion, then implement.
 
 ## Execution
 
-*— (executor), (date)*
+*— claude-sonnet-5-5, 2026-12-09*
+
+**Repro (on the branch before any edit; capability missing):**
+
+```
+["--json","rm"] exit 1 "Error · unknown option --json\nusage: tentacle [-i] …\n"
+["rm","--json"] exit 1 "Error · unknown option --json\nusage: tentacle rm […] <name>...\n"
+["rm"] exit 1 "Error · missing argument\nusage: tentacle rm […] <name>...\n"
+```
+
+Load-bearing check (every `Message` is data; hard-coded voices are the only escape): re-confirmed by
+`rg "createVoice\("`: `launch-flags.ts`, `local-runtime.ts`, `connect.ts:282`, `connect-keys.ts`,
+`connect-device.ts` as the plan says; the others are already defaults.
+
+**As built, in order:**
+
+1. `say.ts`: `toJson` (D2), `createVoice({ format })`, codes `output.unknown_format`, `cli.text`.
+2. `output-format.ts` (new): `outputFormat` (D1), `jsonLines` (D5).
+3. Voice hand-down: `connect-keys.ts` (`fileKeyStore`/`defaultKeyStores`/`storeKey` take a `voice`,
+   default text), `connect-device.ts` (`deps.voice`, `deps.format`), `launch-flags.ts`
+   (`resolveDaemonSession(..., voice)`), `local-runtime.ts` (`startWorkerRuntime` `opts.voice`),
+   `connect.ts` (`deps.format`).
+4. `main.ts`: `outputFormat` at the top, wrapped `err`, `NOT_A_TERMINAL` and `colour=false` in JSON mode,
+   `say` JSON, env warning said first, `extractSessionFlags(format.rest)`, `keyStoresOf(configDir)`
+   (the key stores get `say`), HELP line.
+5. Tests: `say.test.ts` (+JSON block, registry pin +2), `output-format.test.ts`, `main-json.test.ts`,
+   `say-voice-lint.test.ts` (createVoice ratchet), `say-codes-guide.test.ts`.
+6. `docs/guide/scripting.md`, README row, `changelog.d/cli-voice-json.added.md`.
+
+**Drift from the plan:**
+
+- Red-before-green was NOT shown per test: the implementation was written before the tests. Non-vacuity
+  is by mutation instead (below).
+- The `main` cases are in a new `main-json.test.ts` (the existing `main.test.ts` is huge), not inside it.
+- D4 «`--json` never calls `io.ask`»: not tested. Under `io.err` (every `main` test) `errTerm` is already
+  `NOT_A_TERMINAL`, so the assertion would be vacuous; the real-terminal path needs a pty. The code path
+  is `errTerm = io.err || format.json ? NOT_A_TERMINAL : termOf(stderr)`. Unverified: run
+  `tentacle --json run --image x` on a terminal and check no y/N prompt appears.
+- A trailing `--json` on `rm` is NOT the switch (D1); with no lead/env it is today's text refusal
+  (pinned in `main-json.test.ts`).
+
+**Mutations (each reverted):**
+
+- `CONTROLS` without `\x7f-\x9f` → `say — D5 field hygiene > controls … C1 too` and
+  `say — JSON > C0 and C1 controls never reach the line` FAIL (2 fail / 24 pass).
+- A module-level `createVoice({ colour: false })` in `connect-keys.ts` → ratchet FAIL
+  (`connect-keys.ts: createVoice( at line 36`).
+- A code `zz.mutant` added to `SAY_CODES` without a guide row → `docs/guide/scripting.md > every code has
+  a row` FAIL.
+
+**Gate:** narrow run (main, say*, connect*, launch*, output-format, main-json): 390 pass / 0 fail;
+biome on `packages/cli/src` + touched tests clean. Full `bun run check` is the script's.
 
 ## Review
 

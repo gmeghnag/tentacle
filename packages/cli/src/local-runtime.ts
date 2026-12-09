@@ -73,7 +73,7 @@ import {
 } from "./laptop-blobs.ts";
 import { tildePath } from "./pod-stderr-log.ts";
 import { type OwnUse, type ResidentUse, ownUseOf, residentUseOf } from "./relay-state.ts";
-import { type Message, createVoice, msg } from "./say.ts";
+import { type Message, type Voice, createVoice, msg } from "./say.ts";
 import { wireCapabilities } from "./session-capabilities.ts";
 import type { SessionSaver } from "./session-saver.ts";
 import {
@@ -1993,8 +1993,11 @@ export async function startWorkerRuntime(
     /** Test seam: how the worker is constructed (default: the URL form below). */
     readonly spawn?: () => Worker;
     readonly handshakeMs?: number;
+    /** The caller's voice for the worker's MCP warnings (default: text). */
+    readonly voice?: Voice;
   } = {},
 ): Promise<LocalRuntime> {
+  const voice = opts.voice ?? createVoice({ colour: false });
   let worker: Worker;
   // A load failure (e.g. a worker missing from a compiled binary) arrives as an
   // `error` event, not as a spawn throw; captured, it both rejects the handshake
@@ -2040,7 +2043,7 @@ export async function startWorkerRuntime(
     if (data && typeof data === "object" && data.type === "mcp-errors" && data.errors) {
       for (const [name, message] of Object.entries(data.errors)) {
         log(
-          createVoice({ colour: false }).warning("mcp.connect_failed", {
+          voice.warning("mcp.connect_failed", {
             what: `Couldn't connect MCP server ${name}`,
             why: message,
           }),

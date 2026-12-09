@@ -203,6 +203,7 @@ import { LOG_TAIL_DEFAULT, parseOnly } from "./log-events.ts";
 import { logsCommand } from "./logs-cmd.ts";
 import { unknownModelLine } from "./model-provider.ts";
 import { createOneshotSession } from "./oneshot-session.ts";
+import { jsonLines, outputFormat } from "./output-format.ts";
 import { packagesCommand, spawnGit } from "./packages-cmd.ts";
 import { createPairFeed } from "./pair-feed.ts";
 import type { PairStyle } from "./pair-layout.ts";
@@ -438,6 +439,8 @@ Usage:
                           (what /remote-control does); --pair pairs a phone
                           in the TUI (what /pair does) — with both, /pair runs
                           after the hop settles
+  tentacle --json <command>  messages on stderr as one JSON object per line
+                          (or TENTACLE_OUTPUT=json); see docs/guide/scripting.md
   tentacle run --image <ref> [--engine kubernetes|docker|podman] [--network <name|none>] [--rm[=true|false]] [--no-mount] [--confirm-mount] [-n|--namespace <ns>] [--bin-dir <dir>] [--resume [uid]|--continue] [--name <n>] [--auto-accept[=true|false]] ["<prompt>" | --prompt <text>]
                                 run the agent inside a new Kubernetes pod or Docker/Podman
                                 container (sandbox), local TUI (--name is its name; random
@@ -914,16 +917,21 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   // `err` = everything else (stderr). Every styled line is an `err` line, so
   // colour, the y/N gate and the startup spinner follow STDERR's terminal.
   const out = io.out ?? ((text: string) => void process.stdout.write(text));
-  const err = io.err ?? ((text: string) => void process.stderr.write(text));
-  const errTerm = io.err ? NOT_A_TERMINAL : termOf(process.stderr);
+  const rawErr = io.err ?? ((text: string) => void process.stderr.write(text));
+  // docs/feat/cli-voice-json.md: `--json` / `TENTACLE_OUTPUT=json` → every stderr
+  // line is one JSON object, and stderr is never a terminal (no colour, no spinner, no ask).
+  const format = outputFormat(argv.slice(2), process.env);
+  const err = format.json ? (text: string) => rawErr(jsonLines(text)) : rawErr;
+  const errTerm = io.err || format.json ? NOT_A_TERMINAL : termOf(process.stderr);
   const outTty = io.outTty ?? (!io.out && process.stdout.isTTY === true);
   // Informational `[pod]`/`[container]` lines go through `info`: grey on a
   // stderr that takes colour. Grey is by explicit marking — a plain `err`
   // (errors, refusals, warnings) is never styled; `out` (data) never is.
-  const colour = io.colour ?? errTerm.colour;
+  const colour = format.json ? false : (io.colour ?? errTerm.colour);
   const info = (text: string): void => err(styleInfo(text, colour));
   // The ONE voice of everything said outside the chat (docs/feat/cli-voice.md).
-  const say = createVoice({ colour });
+  const say = createVoice({ colour, format: format.json ? "json" : "text" });
+  if (format.warning !== undefined) err(say.render(format.warning));
   // A refusal before anything ran: `Error · <what>` + the dim usage (exit as today).
   const refuse = (
     what: string,
@@ -932,6 +940,11 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     exit: 1 | 2 = 1,
   ): void =>
     err(say.error(code, { ...splitWhat(what), ...(usage === undefined ? {} : { usage }), exit }));
+  // The key stores speak with this run's voice (text, or JSON with `--json`).
+  const keyStoresOf = (configDir: string): KeyStores =>
+    io.connectKeys
+      ? io.connectKeys(configDir)
+      : defaultKeyStores(configDir, undefined, undefined, undefined, say);
   // The y/N question (D4): stdin answers it, stderr shows it.
   const terminal = io.terminal ?? {
     stdin: process.stdin.isTTY === true,
@@ -959,7 +972,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   // the rest of each command's flags). Here only what a spec cannot hold: a
   // one-shot prompt's options, the misplaced ones, `connect`'s refusal
   // (docs/fix/detach-live-followups.md F5).
-  const session = extractSessionFlags(argv.slice(2));
+  const session = extractSessionFlags(format.rest);
   if (!session.ok) {
     refuse(session.error);
     return 1;
@@ -1168,6 +1181,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
           // at the first multi-session `--resume`).
           ...(pick ? { pick } : {}),
           colour,
+          format: format.json ? "json" : "text",
         },
       );
       return 0;
@@ -1194,9 +1208,10 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       const configDir = configDirFromEnv();
       await connectComputer(name, resume ? { resume } : {}, {
         configDir,
-        keys: (io.connectKeys ?? defaultKeyStores)(configDir),
+        keys: keyStoresOf(configDir),
         write: err,
         colour,
+        format: format.json ? "json" : "text",
         startTui,
         ...(pick ? { pick } : {}),
         explainMissing: (arg) =>
@@ -1423,8 +1438,9 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       const configDir = configDirFromEnv();
       const deps = {
         configDir,
-        keys: (io.connectKeys ?? defaultKeyStores)(configDir),
+        keys: keyStoresOf(configDir),
         write: err,
+        voice: say,
       };
       try {
         if (forget !== undefined) {
@@ -1961,6 +1977,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
           matchElsewhere: (ref) => findRefInOtherProjects(root, key, ref),
         },
         pick ? (choices) => pick(choices, { theme: config.tui?.theme ?? "auto" }) : undefined,
+        say,
       );
       for (const line of chosen.lines) {
         err(line);
@@ -3386,6 +3403,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
               artifactsDir: sessions.store.directory,
             },
             err,
+            { voice: say },
           );
         } catch (error) {
           // Pre-mount (P2), so stderr is still ours. Nothing was written: the

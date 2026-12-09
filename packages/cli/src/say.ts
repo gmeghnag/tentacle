@@ -70,6 +70,8 @@ export const SAY_CODES = [
   "remote.on_daemon",
   "resume.way_back",
   "mcp.tool_name",
+  "output.unknown_format",
+  "cli.text",
 ] as const;
 export type SayCode = (typeof SAY_CODES)[number];
 
@@ -160,9 +162,72 @@ function two(n: number): string {
   return String(n).padStart(2, "0");
 }
 
-/** A Voice that renders text; `colour` = the target stream takes escapes. */
-export function createVoice(opts: { colour: boolean }): Voice {
+/** The machine-readable object of a message (docs/feat/cli-voice-json.md D2); keys in this order. */
+export function toJson(m: Message): Record<string, unknown> {
+  const joined = (text: string | undefined): string | null => {
+    const shown = lines(text ?? "");
+    return shown.length === 0 ? null : shown.join("\n");
+  };
+  const one = (text: string | undefined): string | null => {
+    const shown = field(text ?? "");
+    return shown === "" ? null : shown;
+  };
+  switch (m.level) {
+    case "error":
+    case "warning": {
+      const errno = m.errno === undefined ? "" : field(m.errno);
+      return {
+        level: m.level,
+        code: m.code,
+        what: field(m.what),
+        why: joined(m.why),
+        ...(errno === "" ? {} : { errno }),
+        next: one(m.next),
+        exit: m.level === "error" ? m.exit : null,
+      };
+    }
+    case "info":
+    case "progress":
+      return {
+        level: m.level,
+        code: m.code,
+        what: field(m.text),
+        why: null,
+        next: null,
+        exit: null,
+      };
+    case "command":
+      return {
+        level: m.level,
+        code: m.code,
+        what: null,
+        why: null,
+        next: one(m.command),
+        exit: null,
+      };
+    case "log": {
+      const fields: Record<string, string | number> = {};
+      for (const [k, v] of Object.entries(m.fields)) {
+        fields[field(k)] = typeof v === "number" ? v : field(v);
+      }
+      return {
+        level: m.level,
+        code: m.code,
+        what: field(m.event),
+        why: null,
+        next: null,
+        exit: null,
+        at: m.at.toISOString(),
+        fields,
+      };
+    }
+  }
+}
+
+/** A Voice that renders text (or, `format: "json"`, one JSON object per message). */
+export function createVoice(opts: { colour: boolean; format?: "text" | "json" }): Voice {
   const { colour } = opts;
+  const json = opts.format === "json";
   const dim = (text: string): string => (colour ? `\x1b[2m${text}\x1b[22m` : text);
   const word = (text: string, hue: 31 | 33): string =>
     colour ? `\x1b[1;${hue}m${text}\x1b[22;39m` : text;
@@ -182,6 +247,7 @@ export function createVoice(opts: { colour: boolean }): Voice {
   };
 
   const render = (m: Message): string => {
+    if (json) return `${JSON.stringify(toJson(m))}\n`;
     switch (m.level) {
       case "error":
         return `${word("Error", 31)} · ${field(m.what)}\n${why(m.why, m.errno)}${dimLine(m.usage, "usage: ")}${dimLine(m.next)}`;

@@ -111,6 +111,7 @@ Threat model and how to report a vulnerability: [SECURITY.md](SECURITY.md).
 | Apps: pages the agent publishes | [docs/guide/apps.md](docs/guide/apps.md) |
 | Configuration: every key, env overrides, `tentacle config` | [docs/guide/configuration.md](docs/guide/configuration.md) |
 | Features: tools, permissions, MCP, sub-agents, skills, voice | [docs/guide/features.md](docs/guide/features.md) |
+| Scripting: `--json` messages, stable codes, exit codes | [docs/guide/scripting.md](docs/guide/scripting.md) |
 | Hooks and packages | [docs/guide/hooks-and-packages.md](docs/guide/hooks-and-packages.md) · reference: [docs/extensions.md](docs/extensions.md) |
 | Architecture and design records | [ARCHITECTURE.md](ARCHITECTURE.md) |
 | Building, testing, releasing | [CONTRIBUTING.md](CONTRIBUTING.md) |
