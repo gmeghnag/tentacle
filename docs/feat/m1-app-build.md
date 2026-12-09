@@ -1,0 +1,198 @@
+# feat/m1-app-build — the second Mac builds the app and takes the whole iOS e2e load
+
+> **Status:** implementation (APPROVED, details delegated by the owner 2026-12-09)
+> **Branch:** `feat/m1-app-build`
+> **Type:** feat · **Size:** M · **Blast:** cross-module (e2e harness: `run.ts` child flags, `parallel.ts`, `remote*.ts`, `scripts/e2e-gate.sh`; no product code, no protocol, no persistence) · **Suited:** Sonnet exec (the live validation needs ssh to the second Mac approved) + standard review
+> **Changelog:** none (internal test tooling, AGENTS §10)
+
+## Context
+
+*— claude-opus-5-5, 2026-12-09*
+
+The owner (TODO.md `feat/m1-app-build`, 2026-11-29 «far compilare l'M1», extended 2026-12-09 «sposta i simulatori sull'M1 così non inficia l'esecuzione degli altri task»): the second Mac (M1 Pro) must take the WHOLE iOS e2e load, so a gate does not slow the other tasks on this Mac.
+
+Today (`docs/feat/e2e-remote-host.md`) a gate with `E2E_REMOTE_HOST` still does the heavy work HERE:
+
+- at least one local simulator is required: `parseRemote` throws "a remote host still needs a local simulator (this Mac builds the app)" (`apps/mobile/e2e/remote-plan.ts:79-82`);
+- the parent runs the Swift suite (which first builds aws-lc), boots a local sim and builds the Release app with `expo prebuild` + `expo run:ios` (xcodebuild) locally (`apps/mobile/e2e/parallel.ts:176-193`, `run.ts:1812-1848`), then rsyncs the `.app` to the remote (`parallel.ts:203`, `remote.ts:193-206`);
+- `90-perf-stream`'s group is kept on a local shard (`shard.ts:280-286`).
+
+The second Mac has never built the app: on 28/11 it ran with a cached `.app` copied over. Its tools are installed since then (Xcode 27.1, CocoaPods via brew, the iOS 26.5 runtime, bun, Maestro, a JDK), but **no real build failure has been captured yet**. A strong candidate, from the code: the build needs `TentacleAwsLc.xcframework` (the pod raises without it, `apps/mobile/modules/tentacle-pq/ios/TentaclePq.podspec:4-5`), which `test:swift` builds first (`package.json:42`, `run.ts:620-621`), and `scripts/awslc-ios.ts:12` needs cmake, ninja, Go and perl, which no preflight checks (`preflight.ts:129-130` checks CocoaPods only). This is a hypothesis; Execution step 0 captures the evidence.
+
+**Repro** (the capability is missing). Not run by the planner: every command here needed approval in this session. The executor runs both on current `main` before any edit and pastes the output:
+
+```
+env -u E2E_SIM_UDID E2E_REMOTE_HOST=user@host E2E_REMOTE_SIM_UDID=AAAA-1 bun apps/mobile/e2e/run.ts; echo "exit=$?"
+env -u E2E_SIM_UDID sh scripts/e2e-gate.sh --remote-only; echo "exit=$?"
+```
+
+Expected from the code: the first fails before any remote step, because `parseUdids("")` throws "no simulator: give a udid, or a comma-separated list of udids" (`run.ts:532`, `shard.ts:108-112`). The second passes `--udid --remote-only` (`scripts/e2e-gate.sh:25-32`), and `parseArgs` throws "--udid needs a value" (`run.ts:183-190`). Neither can run without a local simulator.
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-09* — **APPROVED** (see Orchestrator decisions)
+
+### Load-bearing assumption
+
+**The existing single-host build path (`resolveApp` after `runSwiftTests`) runs unchanged on the second Mac once it is driven there, and every artefact it needs survives between gates in the marked remote checkout.**
+
+- `resolveApp` is host-agnostic. Its cache dir is `<repo>/.tentacle/tmp/e2e-app-cache` (`run.ts:1585`). Its key is content plus that host's own Xcode and bun versions (`run.ts:1667-1670`). It builds with the checkout's own `expo` (`run.ts:1812-1848`) and stores atomically (`run.ts:1739-1782`).
+- The remote checkout keeps ignored files. `CHECKOUT_SCRIPT` runs `git clean -qfd`, without `-x` (`remote-plan.ts:214`). `.tentacle/*` (`.gitignore:32`), `apps/mobile/ios/` (`.gitignore:38`) and the aws-lc vendor dir (`.gitignore:41`) are ignored, so the app cache, the generated `ios/` with its Pods, and the aws-lc stamp stay.
+- **Not proven statically:** that the M1 can build at all. Execution step 0 runs the real build there before any code is written. If step 0 shows a failure that needs a repo code change (not host setup), **STOP and fix this plan**.
+
+### Preconditions
+
+- The remote run wrapper `RUN_SCRIPT` (`remote-plan.ts:232-251`) TERMs `run.ts` when the ssh channel closes. Its `set -m` group sweep then TERMs, and after 5 s KILLs, what is left in the group. A Bun-spawned `expo`/`xcodebuild` (not detached, `run.ts:1812-1849`) is in that group, so the wrapper also bounds a long remote build. The live interrupt in Validation confirms that `xcodebuild`'s own children go too.
+- `openRemote` (lock → sync → preflight) runs before any build. Any failure there is exit 2 and the lock is released (`remote.ts:162-190`, `parallel.ts:138-151`). The lock is held for the whole run (`parallel.ts:152-156`).
+- The remote preflight always adds `--prebuilt`, which skips CocoaPods (`remote-plan.ts:288-297`, `preflight.ts:129`).
+- Shards never build, and their app is installed verbatim from `--app` (`run.ts:221-231`). Remote shards are given `remoteAppDir(dir)` today (`parallel.ts:418`).
+- Exit codes: a shard's ssh 255 → 1, and a failed fetch is never green (`remote-plan.ts:334-339`). Unreported flows are red (`shard.ts` merge). A failed local build returns its own code (`parallel.ts:194-196`). An app with no path returns 1 (`parallel.ts:199-201`).
+- `splitShards` without `hosts` is plain LPT, with the perf flow allowed anywhere (`shard.ts:282-285`). With `hosts`, `remote: true` bars the perf group (`shard.ts:280-285`).
+- The perf budget measures the app's own frame gaps, settle times and render rate on the simulator it runs on (`perf-budget.ts:11-22`). It is a property of the host that runs it.
+- `main` parses udids before `parseRemote` (`run.ts:532`, `:565-571`), and Android skips `parseRemote` (`run.ts:567`).
+- The order pin `e2e-preflight.test.ts:272-281` checks that the first `missingPrerequisites(` comes before `runSwiftTests()`, `resolveApp(` and `await boot(` in `parallel.ts`.
+
+### Design
+
+**Mode.** New flag `--remote-only` (env `E2E_REMOTE_ONLY=1`; the flag wins). It needs a remote host, and with it **zero local simulators**: a `--udid` flag or a non-empty `E2E_SIM_UDID` alongside it is exit 2 ("--remote-only takes no local simulator"), never a quiet ignore. `RemoteConfig` gains `remoteOnly: boolean`. Without the flag, behaviour is byte-identical to today, and the mixed form (local + remote) keeps building here and copying.
+
+- `parseRemote` (`remote-plan.ts`): with `remoteOnly`, it skips the "needs a local simulator" rule and instead refuses any local list. Without a host, `--remote-only` is an error.
+- `parseArgs`: `--remote-only` with `--platform android` throws.
+- `main` (`run.ts:528-532`): with remote-only, `udids = []` (no `parseUdids("")`). Then the existing routing (`remote !== undefined`, `run.ts:576`) reaches `runParallel`.
+- `scripts/e2e-gate.sh`: when `$1` is `--remote-only`, or there is no `$1` and `E2E_REMOTE_ONLY=1`, it execs `run.ts` with the args unchanged and no `--udid`. The usage line names the form.
+
+**One remote "prepare" child** (new `run.ts` flag `--prepare <absDir>`): the parent's pre-shard work, run on the host that will run the shards. It does, in order:
+
+1. `deviceChoice` for its one `--udid`.
+2. `missingPrerequisites([major])`, **without** `prebuilt` (it builds, so CocoaPods is required) → 2.
+3. `runSwiftTests()`, which also builds aws-lc → 2 on failure, as `run.ts:622-626` does.
+4. Boot the udid.
+5. `resolveApp({ device, runDir: <absDir>, major, app: undefined, noAppCache })`.
+6. Print one line `app-path: <abs .app>` and exit with `resolved.code`.
+
+`parseArgs` guards: `--prepare` needs exactly one `--udid` and an absolute value, and refuses `--shard-of`, `--app`, `--prebuilt` and `--preflight-only`. It never touches `RUNS_DIR/<runId>`: the remote dir is `remoteShardOf(dir, runId)/prepare` (absolute). Boot uses a shared helper. `parallel.ts:326`'s `boot` moves into `run.ts` as an export, so there is one copy.
+
+**`runParallel` in remote-only** (`udids.length === 0 && remote?.remoteOnly`):
+
+- Skip the local device check and the local `missingPrerequisites` (`parallel.ts:103-133`). There is no local simulator, and the remote preflight is the check.
+- `openRemote` as today, but `preflightArgs(…, prebuilt: false)` (new parameter; mixed mode keeps `true`).
+- `gateRun` skips the local `runSwiftTests`, `boot`, `resolveApp` and `copyApp`. Instead, `prepareRemote(config, dir, firstRemoteUdid, { runId, only, noAppCache })` (new, `remote.ts`) runs `--prepare` through `RUN_SCRIPT` over ssh. Its stdin is piped and kept open (same kill-on-disconnect as a shard). Its lines are relayed with a ` [prepare]` suffix, and it parses the `app-path:` line. The result goes through the pure `prepareCode(code, appPath)`:
+  - 0 with a safe absolute path (`^/[\w./-]+\.app$`) → go on;
+  - 0 with no path or an unsafe one → 1 (mirrors `parallel.ts:199-201`);
+  - 255 or `null` (connection lost, killed) → **3** (the build did not finish: red, never a local fallback);
+  - any other code → unchanged (2 = remote prerequisite or Swift failure; others = build failure, as the local path does).
+
+  When the code is not 0, the remote prepare dir (prebuild/build logs) is rsynced into `<parentDir>/prepare/` (best effort; the path is printed) and the gate returns.
+- Split: `hosts` is `undefined` (every shard is on the one build host, so plain LPT is exact), so `90-perf-stream` runs **remote** in this mode. Its budget is then measured on the host that built and runs the app (decision 3).
+- Spawn: remote shards get `app: <prepared path>` instead of `remoteAppDir(dir)`. `shardRunArgs` is unchanged apart from that. Fetch, rebase, merge, summary and exit codes are untouched. `parent.json` records `"appHost": "remote"` in this mode.
+- No local code path is reachable in this mode. With no local udid, there is nothing local to fall back to. Every remote failure is exit 2 (lock, sync, preflight), 3 (lost or killed prepare) or 1 (shard lost or flows red).
+
+**Pure decision, one place.** `gateSteps({ local: number, remote?: RemoteConfig })` (new, `remote-plan.ts`) returns `{ localChecks, swift: "local"|"remote", app: "local"|"local+copy"|"remote", perfAnywhere: boolean, preflightPrebuilt: boolean }`. `runParallel`/`gateRun` branch only on it, so the three modes are pinned in a unit test, not only by reading the wiring.
+
+### Files
+
+1. `apps/mobile/e2e/remote-plan.ts`:
+   - `RemoteConfig.remoteOnly`, the `parseRemote` rules;
+   - `preflightArgs(…, prebuilt)`;
+   - `prepareArgs`, `prepareCode`, `parseAppPath`, `gateSteps`, `remotePrepareDir`.
+2. `apps/mobile/e2e/run.ts`:
+   - `parseArgs`: `--remote-only` (android guard) and `--prepare` (guards);
+   - `main`: the remote-only `udids = []` and the `--prepare` branch (after `--preflight-only`);
+   - the exported `bootSimulator` (moved from `parallel.ts:326`).
+3. `apps/mobile/e2e/remote.ts`: `prepareRemote` (effects only), and `fetchPrepareLogs` (reuses `rsyncArgv`).
+4. `apps/mobile/e2e/parallel.ts`: the remote-only branches in `runParallel`/`gateRun`, driven by `gateSteps`; the shard app path; `parent.json`.
+5. `scripts/e2e-gate.sh`: the remote-only form and its usage/comment.
+6. `apps/mobile/e2e/README.md`:
+   - the remote-only section;
+   - host setup now **with** CocoaPods, cmake, ninja, Go, perl and whatever step 0 finds (e.g. a UTF-8 `LANG` for CocoaPods, if seen);
+   - the perf flow runs remote in this mode.
+7. Tests: additions in `apps/mobile/test/e2e-remote.test.ts`, `e2e-shard.test.ts` and `e2e-preflight.test.ts` (no new test file).
+
+### Failure modes
+
+| failure | convergence |
+|---|---|
+| `--remote-only` with a local udid (flag or env), without a host, or with android | exit 2, named message, before anything runs |
+| host unreachable, lock held, sync or `bun install` fails | exit 2 before any build (unchanged `openRemote`) |
+| remote lacks CocoaPods, runtime or udid | exit 2 from the remote preflight (now without `--prebuilt` in this mode) |
+| remote lacks cmake, ninja or Go (aws-lc) | prepare's Swift step → 2 within seconds (aws-lc runs first), logs fetched |
+| remote build fails | prepare's code (the local path's meaning), logs fetched into `<parentDir>/prepare/` |
+| connection lost or Ctrl+C during the build | ssh 255 or the parent's signal → **3**; the wrapper TERMs the remote `run.ts`, its group sweep ends `expo`/`xcodebuild`; the lock is released in `finally` |
+| prepare prints no or an unsafe app path | 1, nothing spawned |
+| a second gate of the same tree | the remote app cache hits by content key; no xcodebuild |
+| two gates at once on the host | the existing host lock refuses the second (exit 2) |
+| connection lost mid-shard | unchanged: that shard → 1, its unreported flows red, the remote dir kept |
+| perf budget fails on the M1 only | a red `90-perf-stream`. Validation measures it first; a host-speed failure is an owner question, never a silent budget change (decision 3) |
+| mixed mode / local-only | byte-identical to today (`gateSteps` pins it) |
+
+### Tests
+
+Red first against compiling stubs (each failure on its assertion, §9). No network, no ssh, no simulator.
+
+- `parseRemote`:
+  - `--remote-only`/`E2E_REMOTE_ONLY=1` with a host and no local list → `remoteOnly: true`;
+  - with `--udid` or `E2E_SIM_UDID` → throws;
+  - without a host → throws;
+  - without the flag, the "needs a local simulator" error is unchanged.
+- `parseArgs`:
+  - `--prepare` needs one udid and an absolute dir;
+  - it refuses `--shard-of`/`--app`/`--prebuilt`/`--preflight-only`;
+  - `--remote-only --platform android` throws.
+- `preflightArgs`: the remote-only form has no `--prebuilt`; the mixed form keeps it.
+- `gateSteps`: local-only and mixed equal today's steps; remote-only gives `localChecks: false`, swift and app `"remote"`, `perfAnywhere: true` and `preflightPrebuilt: false`. **Mutation:** make remote-only build locally → red.
+- `prepareCode`/`parseAppPath`:
+  - 0 + path → 0; 0 + none → 1; 0 + a relative path or a metacharacter → 1;
+  - 255/null → 3; 2 → 2; 65 → 65;
+  - the last `app-path:` line wins, and only on its own line.
+- `splitShards(…, undefined)` with `PERF_FLOW` among the groups puts it on some shard (never dropped). Already true; pin it for the remote-only call.
+- `prepareRemote` with fake `ssh`/`rsync` on `PATH` (the `fetchShard` pattern, `e2e-remote.test.ts:553-591`). The fake ssh prints lines plus `app-path: /r/x.app` and exits N. Assert the returned code and path, the ` [prepare]` relay, that the remote args carry `--prepare <abs>` and no `--prebuilt`, and that a non-0 code triggers the log rsync.
+- `scripts/e2e-gate.sh` in a real `sh` with a fake `bun` on `PATH` that prints its argv:
+  - `--remote-only …` reaches `run.ts` with no `--udid`;
+  - `E2E_REMOTE_ONLY=1` with no arg does too;
+  - `<udid> …` is unchanged;
+  - no arg and no env → usage, exit 2.
+- Order pin (`e2e-preflight.test.ts` style): in `parallel.ts`, `openRemote(` comes before `prepareRemote(`, and `prepareRemote(` before `splitShards(`. The existing pin at `:272-281` must stay green: the first `missingPrerequisites(` stays before the first local `runSwiftTests()`/`resolveApp(`/`await boot(`.
+- The existing `e2e-*` tests pass unchanged (they cover the mixed path).
+
+### Validation (executor; live; needs ssh to the second Mac approved — host, key and udids come from the orchestrator brief, never from the repo)
+
+0. **Evidence first (before any edit).** Check that `~/.tentacle-e2e/sim.lock` is free on the second Mac. Then, in its marked checkout `~/tentacle-e2e`, synced to current `main` (one mixed-mode gate `--only 20-lock-immediately` syncs it, or the same snapshot push the harness does), run over ssh with `~/.tentacle-e2e/env.sh` sourced: `scripts/e2e-gate.sh <remote udid> --only 01-shell --no-app-cache`. Paste the exit code and the failing log tail (`test:swift` output, or `prebuild-ios26*.log`/`build-ios26*.err.log`) into Execution.
+   - If it fails on host setup (missing tool, locale, Xcode first launch), fix it in `~/.tentacle-e2e/env.sh` or with a user-space install on the host. Record what it was in Execution and the README's host setup, then re-run until it passes.
+   - If it needs a repo code change, STOP and update this plan.
+1. `bun run check` green.
+2. Remote-only gate, 2 remote sims: `E2E_REMOTE_HOST=… E2E_REMOTE_SSH_KEY=… E2E_REMOTE_SIM_UDID=<R1>,<R2> scripts/e2e-gate.sh --remote-only --only 01-shell,20-lock-immediately,90-perf-stream`. Expect:
+   - no `xcodebuild`/`simctl boot` on this Mac (`pgrep` before and after);
+   - exit 0, the merged summary, the shards' screenshots local;
+   - `parent.json` with `appHost: remote`.
+3. The same command again: `app: cached …` from the remote prepare, no xcodebuild.
+4. `90-perf-stream` 3× on the second Mac: paste each perf report's max gap, settle and rate against the budget (`perf-budget.ts:13-22`).
+5. Interrupt the parent during the remote build. Expect rc ≠ 0; on the remote, no `xcodebuild`/`expo`/`run.ts`/`serve`/Maestro processes; the lock is gone.
+6. Full remote-only gate (all flows, 2 remote sims): paste the summary line and the wall time.
+7. A remote-only run with a bad udid → 2, and with the host unreachable → 2; neither starts anything locally.
+
+#### Orchestrator decisions
+
+The owner delegated the details; the recommended option is taken. No AGENTS §7 trust rule is weakened. No pod, no model credential (the harness uses the mock model), no product code: only the code tree goes to the owner's own host, as today, and the ssh key stays a local path from env.
+
+1. **An explicit `--remote-only` (env `E2E_REMOTE_ONLY=1`), and a local udid next to it is an error.** "No local udid + a host" alone is not enough: a launcher that merely forgot `E2E_SIM_UDID` must not silently change where the app is built.
+2. **The remote builds only in remote-only mode. The mixed mode keeps building here and copying.** A local sim needs a local app anyway, and copying beats a second build. This keeps the mixed path byte-identical.
+3. **`90-perf-stream` runs remote in remote-only mode.** The budget is a property of the host that builds and runs the app, and in this mode that is the second Mac. Keeping it local would need a local simulator, which defeats the task. Validation 4 measures it. If it fails there but passes here, that is an **owner question** (a per-host budget, or perf back to a local sim), never a silent budget change.
+4. **The Swift suite (with aws-lc) runs remote in this mode**, inside the prepare child. The app build needs aws-lc on the building host anyway (`TentaclePq.podspec:4-5`), and this leaves zero Xcode work here.
+5. **One prepare child, not separate swift/build ssh steps.** One wrapper and one kill-on-disconnect path, the same shape as a shard.
+6. **A lost host during prepare is exit 3** (build/install failed class), during a shard 1 (unchanged). Both are red; with no local simulator a local fallback cannot exist.
+7. **Host setup stays on the host** (`~/.tentacle-e2e/env.sh`, user-space installs), recorded in the README, never in the repo with host details.
+
+### Notes / debt
+
+- Not done: cmake, ninja and Go in the preflight. aws-lc fails within seconds and is a no-op when its stamp matches, so a hard preflight item would demand those tools on hosts that do not need them.
+- Pre-existing, unchanged: a failed build's code 1 collides with "a counted flow failed" (`parallel.ts:194-196`); the local-only parallel form ignores `--app`.
+- Follow-up (orchestrator, outside the repo): launchers that adopt the second Mac export `E2E_REMOTE_ONLY=1` and stop taking the local sim lock for those gates.
+- With `--remote-only`, durations recorded on the M1 feed the split history; only the balance is affected, never the verdict.
+
+## Execution
+
+*(pending)*
+
+## Review
+
+*(pending)*
