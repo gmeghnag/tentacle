@@ -1,294 +1,153 @@
 {
- "v": 1,
- "title": "Tre vasi su mensola di legno",
- "units": "m",
- "objects": [
-  {
-   "id": "wall",
-   "type": "plane",
-   "size": [
-    1.6,
-    1.4
-   ],
-   "at": [
-    0,
-    0.9,
-    -0.13
-   ],
-   "rotate": [
-    90,
-    0,
-    0
-   ],
-   "material": "wall"
-  },
-  {
-   "id": "shelf",
-   "type": "box",
-   "size": [
-    1,
-    0.04,
-    0.25
-   ],
-   "at": [
-    0,
-    1,
-    0
-   ],
-   "material": "wood"
-  },
-  {
-   "id": "bracket1",
-   "type": "box",
-   "size": [
-    0.03,
-    0.15,
-    0.2
-   ],
-   "at": [
-    -0.4,
-    0.9,
-    -0.01
-   ],
-   "material": "wood"
-  },
-  {
-   "id": "bracket2",
-   "type": "box",
-   "size": [
-    0.03,
-    0.15,
-    0.2
-   ],
-   "at": [
-    0.4,
-    0.9,
-    -0.01
-   ],
-   "material": "wood"
-  },
-  {
-   "id": "anfora",
-   "type": "lathe",
-   "profile": [
-    [
-     0,
-     0
-    ],
-    [
-     0.07,
-     0.02
-    ],
-    [
-     0.09,
-     0.12
-    ],
-    [
-     0.085,
-     0.24
-    ],
-    [
-     0.05,
-     0.32
-    ],
-    [
-     0.045,
-     0.37
-    ],
-    [
-     0.06,
-     0.4
-    ]
-   ],
-   "at": [
-    -0.32,
-    1.02,
-    0
-   ],
-   "material": "terracotta"
-  },
-  {
-   "id": "ciotola",
-   "type": "lathe",
-   "profile": [
-    [
-     0,
-     0
-    ],
-    [
-     0.12,
-     0.005
-    ],
-    [
-     0.15,
-     0.06
-    ],
-    [
-     0.15,
-     0.09
-    ],
-    [
-     0.14,
-     0.09
-    ],
-    [
-     0.11,
-     0.02
-    ],
-    [
-     0,
-     0.012
-    ]
-   ],
-   "at": [
-    0.02,
-    1.02,
-    0
-   ],
-   "material": "ceramic"
-  },
-  {
-   "id": "vaso_cilindrico",
-   "type": "cylinder",
-   "radius": 0.04,
-   "height": 0.3,
-   "at": [
-    0.33,
-    1.17,
-    0
-   ],
-   "material": "green"
-  }
- ],
- "materials": {
-  "wall": {
-   "color": "#e8e2d8",
-   "roughness": 0.95
-  },
-  "wood": {
-   "color": "#8b5a2b",
-   "roughness": 0.7
-  },
-  "terracotta": {
-   "color": "#b5651d",
-   "roughness": 0.8
-  },
-  "ceramic": {
-   "color": "#4a7fa8",
-   "roughness": 0.3
-  },
-  "green": {
-   "color": "#3f7a5a",
-   "roughness": 0.4
-  }
- },
- "lights": {
-  "preset": "day"
- },
- "dimensions": [
-  {
-   "from": [
-    -0.5,
-    1.02,
-    0.13
-   ],
-   "to": [
-    0.5,
-    1.02,
-    0.13
-   ],
-   "label": "mensola 1.00 m"
-  },
-  {
-   "from": [
-    -0.45,
-    1.02,
-    0
-   ],
-   "to": [
-    -0.45,
-    1.42,
-    0
-   ],
-   "label": "anfora 0.40 m"
-  },
-  {
-   "from": [
-    -0.13,
-    1.02,
-    0.16
-   ],
-   "to": [
-    0.17,
-    1.02,
-    0.16
-   ],
-   "label": "ciotola 0.30 m"
-  },
-  {
-   "from": [
-    0.41,
-    1.02,
-    0
-   ],
-   "to": [
-    0.41,
-    1.32,
-    0
-   ],
-   "label": "vaso 0.30 m"
-  }
- ],
- "labels": [
-  {
-   "at": [
-    -0.32,
-    1.5,
-    0
-   ],
-   "text": "anfora"
-  },
-  {
-   "at": [
-    0.02,
-    1.2,
-    0
-   ],
-   "text": "ciotola"
-  },
-  {
-   "at": [
-    0.33,
-    1.4,
-    0
-   ],
-   "text": "vaso cilindrico"
-  }
- ],
- "camera": {
-  "position": [
-   0.9,
-   1.5,
-   1.4
+  "v": 1,
+  "title": "Tre vasi su mensola di legno",
+  "units": "m",
+  "objects": [
+    {
+      "id": "wall",
+      "type": "plane",
+      "size": [1.6, 1.4],
+      "at": [0, 0.9, -0.13],
+      "rotate": [90, 0, 0],
+      "material": "wall"
+    },
+    {
+      "id": "shelf",
+      "type": "box",
+      "size": [1, 0.04, 0.25],
+      "at": [0, 1, 0],
+      "material": "wood"
+    },
+    {
+      "id": "bracket1",
+      "type": "box",
+      "size": [0.03, 0.15, 0.2],
+      "at": [-0.4, 0.9, -0.01],
+      "material": "wood"
+    },
+    {
+      "id": "bracket2",
+      "type": "box",
+      "size": [0.03, 0.15, 0.2],
+      "at": [0.4, 0.9, -0.01],
+      "material": "wood"
+    },
+    {
+      "id": "anfora",
+      "type": "lathe",
+      "profile": [
+        [0, 0],
+        [0.07, 0.02],
+        [0.09, 0.12],
+        [0.085, 0.24],
+        [0.05, 0.32],
+        [0.045, 0.37],
+        [0.06, 0.4]
+      ],
+      "at": [-0.32, 1.02, 0],
+      "material": "terracotta"
+    },
+    {
+      "id": "ciotola",
+      "type": "lathe",
+      "profile": [
+        [0, 0],
+        [0.12, 0.005],
+        [0.15, 0.06],
+        [0.15, 0.09],
+        [0.14, 0.09],
+        [0.11, 0.02],
+        [0, 0.012]
+      ],
+      "at": [0.02, 1.02, 0],
+      "material": "ceramic"
+    },
+    {
+      "id": "vaso_cilindrico",
+      "type": "cylinder",
+      "radius": 0.04,
+      "height": 0.3,
+      "at": [0.33, 1.17, 0],
+      "material": "green"
+    }
   ],
-  "target": [
-   0,
-   1.1,
-   0
-  ]
- },
- "variants": [
-  {
-   "name": "Luce da studio",
-   "lights": {
-    "preset": "studio"
-   }
+  "materials": {
+    "wall": {
+      "color": "#e8e2d8",
+      "roughness": 0.95
+    },
+    "wood": {
+      "color": "#8b5a2b",
+      "roughness": 0.7
+    },
+    "terracotta": {
+      "color": "#b5651d",
+      "roughness": 0.8
+    },
+    "ceramic": {
+      "color": "#4a7fa8",
+      "roughness": 0.3
+    },
+    "green": {
+      "color": "#3f7a5a",
+      "roughness": 0.4
+    }
   },
-  {
-   "name": "Sera",
-   "lights": {
-    "preset": "evening"
-   }
-  }
- ]
+  "lights": {
+    "preset": "day"
+  },
+  "dimensions": [
+    {
+      "from": [-0.5, 1.02, 0.13],
+      "to": [0.5, 1.02, 0.13],
+      "label": "mensola 1.00 m"
+    },
+    {
+      "from": [-0.45, 1.02, 0],
+      "to": [-0.45, 1.42, 0],
+      "label": "anfora 0.40 m"
+    },
+    {
+      "from": [-0.13, 1.02, 0.16],
+      "to": [0.17, 1.02, 0.16],
+      "label": "ciotola 0.30 m"
+    },
+    {
+      "from": [0.41, 1.02, 0],
+      "to": [0.41, 1.32, 0],
+      "label": "vaso 0.30 m"
+    }
+  ],
+  "labels": [
+    {
+      "at": [-0.32, 1.5, 0],
+      "text": "anfora"
+    },
+    {
+      "at": [0.02, 1.2, 0],
+      "text": "ciotola"
+    },
+    {
+      "at": [0.33, 1.4, 0],
+      "text": "vaso cilindrico"
+    }
+  ],
+  "camera": {
+    "position": [0.9, 1.5, 1.4],
+    "target": [0, 1.1, 0]
+  },
+  "variants": [
+    {
+      "name": "Luce da studio",
+      "lights": {
+        "preset": "studio"
+      }
+    },
+    {
+      "name": "Sera",
+      "lights": {
+        "preset": "evening"
+      }
+    }
+  ]
 }

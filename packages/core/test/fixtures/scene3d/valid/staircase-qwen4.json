@@ -1,459 +1,232 @@
 {
- "v": 1,
- "title": "Scala dritta — 14 gradini",
- "units": "m",
- "objects": [
-  {
-   "id": "floor",
-   "type": "plane",
-   "size": [
-    5.5,
-    6
-   ],
-   "at": [
-    0,
-    -0.005,
-    1.96
-   ],
-   "material": "floor"
-  },
-  {
-   "id": "step1",
-   "type": "box",
-   "size": [
-    0.9,
-    0.175,
-    0.28
-   ],
-   "at": [
-    0,
-    0.0875,
-    0.14
-   ],
-   "material": "concrete"
-  },
-  {
-   "id": "step2",
-   "type": "box",
-   "size": [
-    0.9,
-    0.35,
-    0.28
-   ],
-   "at": [
-    0,
-    0.175,
-    0.42
-   ],
-   "material": "concrete"
-  },
-  {
-   "id": "step3",
-   "type": "box",
-   "size": [
-    0.9,
-    0.525,
-    0.28
-   ],
-   "at": [
-    0,
-    0.2625,
-    0.7
-   ],
-   "material": "concrete"
-  },
-  {
-   "id": "step4",
-   "type": "box",
-   "size": [
-    0.9,
-    0.7,
-    0.28
-   ],
-   "at": [
-    0,
-    0.35,
-    0.98
-   ],
-   "material": "concrete"
-  },
-  {
-   "id": "step5",
-   "type": "box",
-   "size": [
-    0.9,
-    0.875,
-    0.28
-   ],
-   "at": [
-    0,
-    0.4375,
-    1.26
-   ],
-   "material": "concrete"
-  },
-  {
-   "id": "step6",
-   "type": "box",
-   "size": [
-    0.9,
-    1.05,
-    0.28
-   ],
-   "at": [
-    0,
-    0.525,
-    1.54
-   ],
-   "material": "concrete"
-  },
-  {
-   "id": "step7",
-   "type": "box",
-   "size": [
-    0.9,
-    1.225,
-    0.28
-   ],
-   "at": [
-    0,
-    0.6125,
-    1.82
-   ],
-   "material": "concrete"
-  },
-  {
-   "id": "step8",
-   "type": "box",
-   "size": [
-    0.9,
-    1.4,
-    0.28
-   ],
-   "at": [
-    0,
-    0.7,
-    2.1
-   ],
-   "material": "concrete"
-  },
-  {
-   "id": "step9",
-   "type": "box",
-   "size": [
-    0.9,
-    1.575,
-    0.28
-   ],
-   "at": [
-    0,
-    0.7875,
-    2.38
-   ],
-   "material": "concrete"
-  },
-  {
-   "id": "step10",
-   "type": "box",
-   "size": [
-    0.9,
-    1.75,
-    0.28
-   ],
-   "at": [
-    0,
-    0.875,
-    2.66
-   ],
-   "material": "concrete"
-  },
-  {
-   "id": "step11",
-   "type": "box",
-   "size": [
-    0.9,
-    1.925,
-    0.28
-   ],
-   "at": [
-    0,
-    0.9625,
-    2.94
-   ],
-   "material": "concrete"
-  },
-  {
-   "id": "step12",
-   "type": "box",
-   "size": [
-    0.9,
-    2.1,
-    0.28
-   ],
-   "at": [
-    0,
-    1.05,
-    3.22
-   ],
-   "material": "concrete"
-  },
-  {
-   "id": "step13",
-   "type": "box",
-   "size": [
-    0.9,
-    2.275,
-    0.28
-   ],
-   "at": [
-    0,
-    1.1375,
-    3.5
-   ],
-   "material": "concrete"
-  },
-  {
-   "id": "step14",
-   "type": "box",
-   "size": [
-    0.9,
-    2.45,
-    0.28
-   ],
-   "at": [
-    0,
-    1.225,
-    3.78
-   ],
-   "material": "concrete"
-  },
-  {
-   "id": "rail",
-   "type": "box",
-   "size": [
-    0.05,
-    0.06,
-    4.29
-   ],
-   "at": [
-    0.45,
-    2.2125,
-    1.82
-   ],
-   "rotate": [
-    -32,
-    0,
-    0
-   ],
-   "material": "metal"
-  },
-  {
-   "id": "post1",
-   "type": "cylinder",
-   "radius": 0.02,
-   "height": 0.9,
-   "at": [
-    0.45,
-    0.625,
-    0.02
-   ],
-   "material": "metal"
-  },
-  {
-   "id": "post2",
-   "type": "cylinder",
-   "radius": 0.02,
-   "height": 0.9,
-   "at": [
-    0.45,
-    1.325,
-    1.14
-   ],
-   "material": "metal"
-  },
-  {
-   "id": "post3",
-   "type": "cylinder",
-   "radius": 0.02,
-   "height": 0.9,
-   "at": [
-    0.45,
-    2.025,
-    2.26
-   ],
-   "material": "metal"
-  },
-  {
-   "id": "post4",
-   "type": "cylinder",
-   "radius": 0.02,
-   "height": 0.9,
-   "at": [
-    0.45,
-    2.9,
-    3.6
-   ],
-   "material": "metal"
-  }
- ],
- "materials": {
-  "concrete": {
-   "color": "#9b9b93",
-   "roughness": 0.9
-  },
-  "metal": {
-   "color": "#4a4a4a",
-   "metalness": 0.8,
-   "roughness": 0.35
-  },
-  "floor": {
-   "color": "#d8d4cc",
-   "roughness": 0.95
-  }
- },
- "lights": {
-  "preset": "day"
- },
- "camera": {
-  "position": [
-   3.8,
-   2.8,
-   5.8
+  "v": 1,
+  "title": "Scala dritta — 14 gradini",
+  "units": "m",
+  "objects": [
+    {
+      "id": "floor",
+      "type": "plane",
+      "size": [5.5, 6],
+      "at": [0, -0.005, 1.96],
+      "material": "floor"
+    },
+    {
+      "id": "step1",
+      "type": "box",
+      "size": [0.9, 0.175, 0.28],
+      "at": [0, 0.0875, 0.14],
+      "material": "concrete"
+    },
+    {
+      "id": "step2",
+      "type": "box",
+      "size": [0.9, 0.35, 0.28],
+      "at": [0, 0.175, 0.42],
+      "material": "concrete"
+    },
+    {
+      "id": "step3",
+      "type": "box",
+      "size": [0.9, 0.525, 0.28],
+      "at": [0, 0.2625, 0.7],
+      "material": "concrete"
+    },
+    {
+      "id": "step4",
+      "type": "box",
+      "size": [0.9, 0.7, 0.28],
+      "at": [0, 0.35, 0.98],
+      "material": "concrete"
+    },
+    {
+      "id": "step5",
+      "type": "box",
+      "size": [0.9, 0.875, 0.28],
+      "at": [0, 0.4375, 1.26],
+      "material": "concrete"
+    },
+    {
+      "id": "step6",
+      "type": "box",
+      "size": [0.9, 1.05, 0.28],
+      "at": [0, 0.525, 1.54],
+      "material": "concrete"
+    },
+    {
+      "id": "step7",
+      "type": "box",
+      "size": [0.9, 1.225, 0.28],
+      "at": [0, 0.6125, 1.82],
+      "material": "concrete"
+    },
+    {
+      "id": "step8",
+      "type": "box",
+      "size": [0.9, 1.4, 0.28],
+      "at": [0, 0.7, 2.1],
+      "material": "concrete"
+    },
+    {
+      "id": "step9",
+      "type": "box",
+      "size": [0.9, 1.575, 0.28],
+      "at": [0, 0.7875, 2.38],
+      "material": "concrete"
+    },
+    {
+      "id": "step10",
+      "type": "box",
+      "size": [0.9, 1.75, 0.28],
+      "at": [0, 0.875, 2.66],
+      "material": "concrete"
+    },
+    {
+      "id": "step11",
+      "type": "box",
+      "size": [0.9, 1.925, 0.28],
+      "at": [0, 0.9625, 2.94],
+      "material": "concrete"
+    },
+    {
+      "id": "step12",
+      "type": "box",
+      "size": [0.9, 2.1, 0.28],
+      "at": [0, 1.05, 3.22],
+      "material": "concrete"
+    },
+    {
+      "id": "step13",
+      "type": "box",
+      "size": [0.9, 2.275, 0.28],
+      "at": [0, 1.1375, 3.5],
+      "material": "concrete"
+    },
+    {
+      "id": "step14",
+      "type": "box",
+      "size": [0.9, 2.45, 0.28],
+      "at": [0, 1.225, 3.78],
+      "material": "concrete"
+    },
+    {
+      "id": "rail",
+      "type": "box",
+      "size": [0.05, 0.06, 4.29],
+      "at": [0.45, 2.2125, 1.82],
+      "rotate": [-32, 0, 0],
+      "material": "metal"
+    },
+    {
+      "id": "post1",
+      "type": "cylinder",
+      "radius": 0.02,
+      "height": 0.9,
+      "at": [0.45, 0.625, 0.02],
+      "material": "metal"
+    },
+    {
+      "id": "post2",
+      "type": "cylinder",
+      "radius": 0.02,
+      "height": 0.9,
+      "at": [0.45, 1.325, 1.14],
+      "material": "metal"
+    },
+    {
+      "id": "post3",
+      "type": "cylinder",
+      "radius": 0.02,
+      "height": 0.9,
+      "at": [0.45, 2.025, 2.26],
+      "material": "metal"
+    },
+    {
+      "id": "post4",
+      "type": "cylinder",
+      "radius": 0.02,
+      "height": 0.9,
+      "at": [0.45, 2.9, 3.6],
+      "material": "metal"
+    }
   ],
-  "target": [
-   0,
-   1.2,
-   1.9
+  "materials": {
+    "concrete": {
+      "color": "#9b9b93",
+      "roughness": 0.9
+    },
+    "metal": {
+      "color": "#4a4a4a",
+      "metalness": 0.8,
+      "roughness": 0.35
+    },
+    "floor": {
+      "color": "#d8d4cc",
+      "roughness": 0.95
+    }
+  },
+  "lights": {
+    "preset": "day"
+  },
+  "camera": {
+    "position": [3.8, 2.8, 5.8],
+    "target": [0, 1.2, 1.9]
+  },
+  "dimensions": [
+    {
+      "from": [-0.6, 0.01, 0],
+      "to": [-0.6, 0.01, 3.92],
+      "label": "sviluppo 3,92 m"
+    },
+    {
+      "from": [0.6, 0, 3.92],
+      "to": [0.6, 2.45, 3.92],
+      "label": "dislivello 2,45 m"
+    },
+    {
+      "from": [-0.45, 0.02, -0.05],
+      "to": [0.45, 0.02, -0.05],
+      "label": "larghezza 0,90 m"
+    },
+    {
+      "from": [0.52, 0, -0.05],
+      "to": [0.52, 0.175, -0.05],
+      "label": "alzata 17,5 cm"
+    },
+    {
+      "from": [0.3, 0.18, 0],
+      "to": [0.3, 0.18, 0.28],
+      "label": "pedata 28 cm"
+    },
+    {
+      "from": [0.52, 0.175, 0.02],
+      "to": [0.52, 1.075, 0.02],
+      "label": "corrimano 90 cm"
+    }
+  ],
+  "labels": [
+    {
+      "at": [0, 2.6, 3.9],
+      "text": "14 gradini"
+    },
+    {
+      "at": [0.45, 2.5, 1.82],
+      "text": "corrimano"
+    }
+  ],
+  "variants": [
+    {
+      "name": "Di lato",
+      "camera": {
+        "position": [5, 1.6, 1.96],
+        "target": [0, 1.2, 1.96]
+      }
+    },
+    {
+      "name": "Dall'alto",
+      "camera": {
+        "position": [0, 7, 1.96],
+        "target": [0, 0, 1.96]
+      }
+    }
   ]
- },
- "dimensions": [
-  {
-   "from": [
-    -0.6,
-    0.01,
-    0
-   ],
-   "to": [
-    -0.6,
-    0.01,
-    3.92
-   ],
-   "label": "sviluppo 3,92 m"
-  },
-  {
-   "from": [
-    0.6,
-    0,
-    3.92
-   ],
-   "to": [
-    0.6,
-    2.45,
-    3.92
-   ],
-   "label": "dislivello 2,45 m"
-  },
-  {
-   "from": [
-    -0.45,
-    0.02,
-    -0.05
-   ],
-   "to": [
-    0.45,
-    0.02,
-    -0.05
-   ],
-   "label": "larghezza 0,90 m"
-  },
-  {
-   "from": [
-    0.52,
-    0,
-    -0.05
-   ],
-   "to": [
-    0.52,
-    0.175,
-    -0.05
-   ],
-   "label": "alzata 17,5 cm"
-  },
-  {
-   "from": [
-    0.3,
-    0.18,
-    0
-   ],
-   "to": [
-    0.3,
-    0.18,
-    0.28
-   ],
-   "label": "pedata 28 cm"
-  },
-  {
-   "from": [
-    0.52,
-    0.175,
-    0.02
-   ],
-   "to": [
-    0.52,
-    1.075,
-    0.02
-   ],
-   "label": "corrimano 90 cm"
-  }
- ],
- "labels": [
-  {
-   "at": [
-    0,
-    2.6,
-    3.9
-   ],
-   "text": "14 gradini"
-  },
-  {
-   "at": [
-    0.45,
-    2.5,
-    1.82
-   ],
-   "text": "corrimano"
-  }
- ],
- "variants": [
-  {
-   "name": "Di lato",
-   "camera": {
-    "position": [
-     5,
-     1.6,
-     1.96
-    ],
-    "target": [
-     0,
-     1.2,
-     1.96
-    ]
-   }
-  },
-  {
-   "name": "Dall'alto",
-   "camera": {
-    "position": [
-     0,
-     7,
-     1.96
-    ],
-    "target": [
-     0,
-     0,
-     1.96
-    ]
-   }
-  }
- ]
 }
