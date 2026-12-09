@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json.schemastore.org/tsconfig",
+  // The browser page (docs/feat/web-app-chat.md): DOM + React 19, its own
+  // project because the root one has no DOM lib and the TUI stays on React 18.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "baseUrl": ".",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "types": ["bun"],
+    "paths": {
+      "@tentacle/protocol": ["../../packages/protocol/src/index.ts"],
+      "@tentacle/core": ["../../packages/core/src/index.ts"],
+      "@tentacle/client": ["../../packages/client/src/index.ts"],
+      "@tentacle/transport": ["../../packages/transport/src/index.ts"],
+      "react": ["./node_modules/@types/react/index.d.ts"],
+      "react/*": ["./node_modules/@types/react/*"],
+      "react-dom/*": ["./node_modules/@types/react-dom/*"]
+    }
+  },
+  "include": ["src/**/*.ts", "src/**/*.tsx", "test/**/*.ts", "build/**/*.ts", "vite.config.ts"]
+}

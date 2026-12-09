@@ -1,0 +1,71 @@
+/**
+ * Width per block (docs/feat/web-app-chat.md §5): the owner's conversation
+ * variant B «lettura larga» as ONE decision. Prose reads at ≤ 720 px; tool
+ * groups, code, diffs, tables and asks use the wide lane (≤ 1040 px); a user
+ * bubble sits on the right edge of the wide lane. Components only map a lane to
+ * its class; the CSS for the classes is generated here (`laneCss`, served as a
+ * virtual stylesheet by `vite.config.ts`), so the numbers have no second copy.
+ */
+import type { MdBlock } from "../../mobile/src/markdown.ts";
+import type { Row } from "../../mobile/src/transcript-rows.ts";
+
+export const PROSE_MAX_PX = 720;
+export const WIDE_MAX_PX = 1040;
+
+export type Lane = "prose" | "wide";
+
+/** A transcript row's kind, plus the page's own rows: an ask, a pending (queued) bubble. */
+export type LaneKind = Row["kind"] | "ask" | "pending";
+
+export interface RowLane {
+  /** `per-block`: the row's markdown blocks pick their own lane (`mdBlockLane`). */
+  readonly lane: Lane | "per-block";
+  readonly align: "start" | "end";
+}
+
+export function rowLane(row: { readonly kind: LaneKind }): RowLane {
+  switch (row.kind) {
+    case "user":
+    case "pending":
+      return { lane: "wide", align: "end" };
+    case "tool":
+    case "ask":
+      return { lane: "wide", align: "start" };
+    case "assistant":
+    case "reasoning":
+      return { lane: "per-block", align: "start" };
+    case "notice":
+    case "context":
+      return { lane: "prose", align: "start" };
+  }
+}
+
+export function mdBlockLane(block: MdBlock): Lane {
+  switch (block.kind) {
+    case "code":
+    case "table":
+      return "wide";
+    case "paragraph":
+    case "heading":
+    case "list":
+    case "quote":
+    case "rule":
+    case "literal":
+      return "prose";
+  }
+}
+
+/** The lane → class map the components use. */
+export const LANE_CLASS: Readonly<Record<Lane, string>> = {
+  prose: "lane-prose",
+  wide: "lane-wide",
+};
+
+/** The two lane classes, from the constants above. */
+export function laneCss(): string {
+  return [
+    `.${LANE_CLASS.prose} { max-width: ${PROSE_MAX_PX}px; width: 100%; }`,
+    `.${LANE_CLASS.wide} { max-width: ${WIDE_MAX_PX}px; width: 100%; }`,
+    "",
+  ].join("\n");
+}

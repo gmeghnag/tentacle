@@ -1,0 +1,23 @@
+# The page's static host (docs/feat/web-app-chat.md §10, H1). Checked in,
+# NOT deployed: deploying the web app is the owner's call. Serves
+# `apps/web/dist` (from `bun run web:build`) with the same policy as the
+# built page's CSP meta, plus the headers a meta cannot carry.
+app.tentacle.so {
+	root * /srv/tentacle-web
+	file_server
+	encode zstd gzip
+
+	header {
+		Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src wss://relay.tentacle.so; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+		Referrer-Policy "no-referrer"
+		X-Content-Type-Options "nosniff"
+		Cross-Origin-Opener-Policy "same-origin"
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+
+	@assets path /assets/*
+	header @assets Cache-Control "public, max-age=31536000, immutable"
+	@html path / /index.html
+	header @html Cache-Control "no-cache"
+}
