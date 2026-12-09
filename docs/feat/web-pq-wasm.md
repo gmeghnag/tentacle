@@ -486,6 +486,23 @@ production code, test or artefact was written.**
   re-run the executor. Until then the load-bearing assumption is **unproven**,
   and per the plan nothing past step 0 may start.
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-09*
+
+**Still BLOCKED at gate G1. No code, test or artefact written; nothing to
+mutation-check.**
+
+- Review Finding 1 (MEDIUM): re-checked. `which emcc wasm-ld` → `emcc not
+  found`, `wasm-ld not found`. `.tentacle/cache/` is still empty (no emsdk, no
+  wasi-sdk). Its fix needs the owner decision from Execution: (a) approve the
+  pinned emsdk download into `.tentacle/cache/emsdk/` + the aws-lc archive +
+  the G0 browser launches, or (b) pre-install emsdk/wasi-sdk on this Mac. Not
+  fixable inside this chain. The branch must not merge.
+- Review note (low, signature): the round-0 Execution was written under the
+  `exec (deepseek)` commit. Commits are not rewritten from here; this round is
+  signed with the model that actually ran it.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-09*
