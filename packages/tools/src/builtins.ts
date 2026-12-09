@@ -46,6 +46,7 @@ import { pathConcurrency } from "./concurrency.ts";
 import { type ImageFileOptions, readImageFile } from "./image-file.ts";
 import { type PdfExtractedPage, extractPdf } from "./pdf/extract.ts";
 import { SLEEP_GUARD_S, foregroundSleepSeconds } from "./sleep-guard.ts";
+import { innerTimeoutWarning } from "./timeout-guard.ts";
 
 /** Build a unified-diff detail and count changed lines. */
 function makeDiff(path: string, before: string, after: string): ToolDiffDetail {
@@ -676,8 +677,10 @@ export const shellTool: Tool<z.infer<typeof shellInput>> = {
       .join("\n")
       .trim();
     const killed = result.exitCode === KILLED_EXIT_CODE;
+    const limitS = input.timeout ?? DEFAULT_SHELL_TIMEOUT_S;
+    const innerWarning = killed ? innerTimeoutWarning(input.command, limitS) : undefined;
     const note = killed
-      ? `\n[killed — timed out after ${input.timeout ?? DEFAULT_SHELL_TIMEOUT_S}s or was interrupted; a process that keeps running needs run_in_background: true, and waiting on it is shell_output({ job_id, wait_s }), not sleep]`
+      ? `\n[killed — timed out after ${limitS}s or was interrupted; a process that keeps running needs run_in_background: true, and waiting on it is shell_output({ job_id, wait_s }), not sleep]${innerWarning ? `\n${innerWarning}` : ""}`
       : "";
     return { content: `exit=${result.exitCode}\n${body}${note}`, isError: result.exitCode !== 0 };
   },

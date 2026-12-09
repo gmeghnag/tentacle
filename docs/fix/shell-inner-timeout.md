@@ -76,7 +76,13 @@ export function innerTimeoutWarning(command: string, limitS: number): string | u
 
 ## Execution
 
-*— (executor, date)*
+*— claude-sonnet-5-5, 2026-12-09*
+
+- Load-bearing check re-run: `builtins.ts` foreground branch (`timeoutMs` at `:654`, `killed` at `:678`, note at `:679`) matches the plan; background returns earlier. Holds.
+- Red: stub `timeout-guard.ts` returning `0`/`undefined` + the test file → 13 fail on assertions, 12 pass (the negative cases).
+- Green: real `timeout-guard.ts`; `builtins.ts` imports it, computes `limitS` once, and appends `innerTimeoutWarning` on its own line only when `killed`. Fragment `changelog.d/shell-inner-timeout.fixed.md`. `timeout-guard.test.ts` + `sleep-guard.test.ts`: 43 pass, 0 fail; biome clean on `packages/tools`.
+- Mutations: `<` → `<=` in the warning threshold ⇒ boundary test fails; dropping the append in `builtins.ts` ⇒ the integration test fails; both reverted, 25 pass.
+- Drift: none. Added extra cases (`--preserve-status -s KILL`, newline separator, `1e3`, empty command, huge N). `tsc -p packages/tools` alone cannot resolve `@tentacle/protocol` (pre-existing, per-package); the whole-repo typecheck is left to the gate.
 
 ## Review
 
