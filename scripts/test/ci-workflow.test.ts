@@ -1,9 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { workerStartFailureText } from "../../packages/cli/src/local-runtime.ts";
+import { workerStartFailure } from "../../packages/cli/src/local-runtime.ts";
+import { createVoice } from "../../packages/cli/src/say.ts";
 import { laptopAsset } from "../../packages/cli/src/update-plan.ts";
 import { bunFloorViolation } from "../bun-floor.ts";
+
+const workerStartFailureText = (error: unknown, logPath: string): string =>
+  createVoice({ colour: false }).render(workerStartFailure(error, logPath));
 
 // The CI gate is a file, so it is testable (docs/feat/windows-ci.md): these
 // assertions are what keeps `.github/workflows/test.yml` running the gate
