@@ -147,6 +147,8 @@ export function profilePickerKey(key: {
   readonly downArrow?: boolean;
   readonly return?: boolean;
   readonly tab?: boolean;
+  /** ← goes back to the Model tab (the tab on the left); owner 2026-12-09. */
+  readonly leftArrow?: boolean;
 }): ProfilePickerAction {
   if (key.escape) {
     return { kind: "close" };
@@ -160,7 +162,7 @@ export function profilePickerKey(key: {
   if (key.return) {
     return { kind: "choose" };
   }
-  return key.tab ? { kind: "tab" } : { kind: "none" };
+  return key.tab || key.leftArrow ? { kind: "tab" } : { kind: "none" };
 }
 
 /** The cursor after a move (wraps, like the Model tab). */

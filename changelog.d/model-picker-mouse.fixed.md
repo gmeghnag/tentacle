@@ -1,0 +1,1 @@
+- **A click in `/model` no longer types into its filter, and ←/→ switch between Model and Profile.** Mouse reports over any open panel are ignored instead of becoming text.

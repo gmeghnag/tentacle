@@ -147,3 +147,43 @@ describe("/profile", () => {
     t.unmount();
   });
 });
+
+describe("the picker with the mouse and the arrows (owner 2026-12-09)", () => {
+  // SGR mouse reports, as a terminal with mouse tracking sends them (press, drag, release).
+  const press = (x: number, y: number): string => `\u001B[<0;${x};${y}M`;
+  const drag = (x: number, y: number): string => `\u001B[<32;${x};${y}M`;
+  const release = (x: number, y: number): string => `\u001B[<0;${x};${y}m`;
+
+  test("a click or a drag on the Model tab never lands in the filter", async () => {
+    const t = mount(fakeSession().session);
+    await t.line("/model");
+    await t.until(() => t.frame().includes("Model ─ Profile · this session only"));
+    await tick();
+    t.stdin.write(press(101, 54));
+    await tick();
+    t.stdin.write(drag(3, 55));
+    await tick();
+    t.stdin.write(drag(4, 55));
+    await tick();
+    t.stdin.write(release(101, 54));
+    await tick(50);
+    expect(t.frame()).not.toContain("<0;");
+    expect(t.frame()).not.toContain("<32;");
+    expect(t.frame()).not.toContain("no model matches");
+    expect(t.frame()).toContain("Model ─ Profile · this session only");
+    t.unmount();
+  });
+
+  test("→ goes to the Profile tab and ← back to Model", async () => {
+    const t = mount(fakeSession().session);
+    await t.line("/model");
+    await t.until(() => t.frame().includes("Model ─ Profile · this session only"));
+    await tick();
+    t.stdin.write("\u001B[C");
+    await t.until(() => t.frame().includes("Model ─ Profile · for this session"));
+    await tick();
+    t.stdin.write("\u001B[D");
+    await t.until(() => t.frame().includes("Model ─ Profile · this session only"));
+    t.unmount();
+  });
+});
