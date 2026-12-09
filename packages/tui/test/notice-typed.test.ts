@@ -45,11 +45,11 @@ describe("the typed call", () => {
   });
 
   test("a failed turn is a warning with the error as its reason, no ⚠ and no ●", () => {
-    const s = failTurn(initialState, "Error: boom", 0);
+    const s = failTurn(initialState, "boom", 0);
     expect(s.items).toEqual([
-      { kind: "notice", level: "warn", text: "The model returned an error", detail: "Error: boom" },
+      { kind: "notice", level: "warn", text: "The model returned an error", detail: "boom" },
     ]);
-    expect(rows(s)).toEqual(["○ Warning · The model returned an error", "  ⎿ Error: boom"]);
+    expect(rows(s)).toEqual(["○ Warning · The model returned an error", "  ⎿ boom"]);
   });
 
   test("a command's multi-line answer is the one path to the model's look", () => {

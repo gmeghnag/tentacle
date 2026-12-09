@@ -1,0 +1,1 @@
+- **A failed turn no longer shows the error's class name.** The reason under `Warning · The model returned an error`, and the one-shot's `[error]` line, now read `model request failed with status 400` instead of `ModelRequestError: …`; a system error's code follows the sentence, as `(EPIPE)`.

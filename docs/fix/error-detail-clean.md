@@ -158,7 +158,14 @@ Red first, each shown failing on `main`'s code on the assertion, not an import e
 
 ## Execution
 
-*— (executor)*
+*— claude-sonnet-5-5, 2026-12-09*
+
+- **Repro on current code:** `modelErrorNotice(new Error("boom"), false)` → `"Error: boom"`; `errorLine(new Error("boom"), true)` → `"[error] Error: boom\n"`. Load-bearing check (remote branch and `whyOf` already message-only) holds.
+- **Red first:** the three tui/cli tests failed on the assertion before the wiring (3 fail / 16 pass).
+- **Built:** `packages/core/src/error-reason.ts` (`splitError`, `errorDetail`) + barrel export; `say.ts` `whyOf` → `splitError`; `render.ts` `errorLine` → `errorDetail`; `model-error.ts` local branch → `errorDetail(error) || "turn failed"`; tests per plan (core test new; model-error, notice-typed, oneshot-session updated); fragment `changelog.d/error-detail-clean.fixed.md`.
+- **Drift:** the D1 regex is `/^(?:[A-Z][A-Za-z0-9]*)?Error: /` (the plan's form did not strip a bare `Error: x`; caught by the test). `errorDetail` of an empty message with an errno gives `(EPIPE)`. `repl.test.ts`, `output-streams.test.ts` needed no change (green).
+- **Mutation:** `errorDetail` → `String(error)`: 8 fail (5 core, 2 model-error, 1 one-shot); reverted, 54 pass. (`notice-typed` pins `failTurn` state only, so it does not exercise the helper.)
+- Gate (typecheck/lint/full suite) not run by me, per the budget.
 
 ## Review
 

@@ -12,6 +12,7 @@
  * Only a MODEL-shaped failure gets it: a lost session, a closed session or a
  * link that stopped are not a model error and must not be dressed as one.
  */
+import { errorDetail } from "@tentacle/core";
 import { oneLine } from "./commands.ts";
 
 /**
@@ -33,13 +34,13 @@ export const REMOTE_MODEL_HINT =
 /**
  * The transcript line for a failed turn. `remote`: the session reaches a daemon
  * (`model: "remote"` in the TUI). A LOCAL failure renders exactly as before
- * (`String(error)`, the text every existing test pins); only a failure that
+ * (the reason only, via `errorDetail`: no class name); only a failure that
  * came over the wire gets the one-line, capped, hinted form — its words are the
  * daemon's, so they are untrusted input (AGENTS §7).
  */
 export function modelErrorNotice(error: unknown, remote: boolean): string {
   if (!remote) {
-    return String(error);
+    return errorDetail(error) || "turn failed";
   }
   const raw = error instanceof Error ? error.message : String(error);
   const message = oneLine(raw).trim();
