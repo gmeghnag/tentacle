@@ -182,6 +182,8 @@ export function modelPickerKey(
     readonly downArrow?: boolean;
     readonly return?: boolean;
     readonly tab?: boolean;
+    /** → goes to the Profile tab (the tab on the right); owner 2026-12-09. */
+    readonly rightArrow?: boolean;
     readonly backspace?: boolean;
     readonly delete?: boolean;
     readonly ctrl?: boolean;
@@ -200,7 +202,7 @@ export function modelPickerKey(
   if (key.return) {
     return { kind: "choose" };
   }
-  if (key.tab) {
+  if (key.tab || key.rightArrow) {
     return { kind: "tab" };
   }
   if (key.backspace || key.delete) {

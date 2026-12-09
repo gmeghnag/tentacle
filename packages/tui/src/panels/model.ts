@@ -20,6 +20,7 @@ import {
   modelPickerView,
   modelTabTitle,
 } from "../model-picker.ts";
+import { splitMouseReports } from "../mouse.ts";
 import {
   type PickerTab,
   type ProfileTabState,
@@ -114,6 +115,12 @@ export const modelKind: PanelKind<ModelPanel> = {
     return index === undefined ? panel : { ...panel, state: { ...panel.state, cursor: index } };
   },
   key: (panel: ModelPanel, snap: KeySnapshot): LayerStep => {
+    // A mouse report is never this picker's KEY (owner 2026-12-09: a click or a
+    // drag was typed into the filter as `[<0;101;54M…`). It passes on to the
+    // mouse layer, which clicks a row (`click` above) or swallows it.
+    if (splitMouseReports(snap.char).reports.length > 0) {
+      return NOTHING;
+    }
     if (panel.tab === "profile" && panel.profiles !== undefined) {
       return profileKey(panel.profiles, snap);
     }
