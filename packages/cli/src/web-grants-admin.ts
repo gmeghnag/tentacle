@@ -18,7 +18,8 @@ import {
 import { PermissionBroker, denyAll } from "@tentacle/core";
 import { type DaemonRecord, processAlive, readDaemonRecords } from "@tentacle/daemon";
 import { DEFAULT_STALE_AFTER_MS } from "./discovery.ts";
-import type { PsDial } from "./ps-cmd.ts";
+import { bounded } from "./kept-cmd.ts";
+import { PS_DAEMON_TIMEOUT_MS, type PsDial } from "./ps-cmd.ts";
 import { DAEMON_TOKEN_REFUSAL, pickDaemon } from "./serve-pick.ts";
 import { CLIENT_INFO } from "./version.ts";
 
@@ -32,6 +33,8 @@ export interface ProjectDaemonDeps {
   readonly records?: () => readonly DaemonRecord[];
   readonly dial?: PsDial;
   readonly alive?: (pid: number) => boolean;
+  /** The bound on the whole exchange (default: `ps`'s, `PS_DAEMON_TIMEOUT_MS`). */
+  readonly timeoutMs?: number;
 }
 
 export type ProjectDaemonOutcome<T> =
@@ -46,6 +49,7 @@ export async function withProjectDaemon<T>(
 ): Promise<ProjectDaemonOutcome<T>> {
   const alive = deps.alive ?? processAlive;
   let client: RemoteClient | undefined;
+  let over = false;
   try {
     const records =
       deps.records?.() ??
@@ -53,14 +57,24 @@ export async function withProjectDaemon<T>(
     const pick = pickDaemon({ records, cwd: config.cwd, alive });
     if (pick.kind === "none") return { kind: "none" };
     if (pick.kind === "refused") return { kind: "refused", text: pick.text };
-    // No `channelFactory`: one dial, no redial. No session is opened, so the
-    // broker is never asked (this is not a session runtime).
-    const channel = await (deps.dial ?? webSocketChannelFactory)(pick.url)();
-    client = new RemoteClient(channel, new PermissionBroker(denyAll), undefined, {
-      clientInfo: CLIENT_INFO,
-    });
-    await client.initialize();
-    return { kind: "ok", value: await fn(client) };
+    const exchange = async (): Promise<T> => {
+      // No `channelFactory`: one dial, no redial. No session is opened, so the
+      // broker is never asked (this is not a session runtime).
+      const channel = await (deps.dial ?? webSocketChannelFactory)(pick.url)();
+      if (over) {
+        // The bound fired while dialling: nobody else will hang this one up.
+        channel.close();
+        throw new Error("dialled too late");
+      }
+      client = new RemoteClient(channel, new PermissionBroker(denyAll), undefined, {
+        clientInfo: CLIENT_INFO,
+      });
+      await client.initialize();
+      return fn(client);
+    };
+    // A daemon that takes the connection and never answers must not hang us.
+    const value = await bounded(exchange(), deps.timeoutMs ?? PS_DAEMON_TIMEOUT_MS);
+    return { kind: "ok", value };
   } catch (error) {
     // D7: a loopback daemon started with a token is only known by its 401.
     const unauthorized = error instanceof ChannelError && error.kind === "unauthorized";
@@ -69,6 +83,7 @@ export async function withProjectDaemon<T>(
       text: unauthorized ? DAEMON_TOKEN_REFUSAL : webGrantErrorLine(error),
     };
   } finally {
+    over = true;
     client?.close();
   }
 }

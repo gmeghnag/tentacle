@@ -11,6 +11,7 @@ import {
   WebGrantStore,
   startWsServer,
 } from "@tentacle/daemon";
+import { createChannelPair } from "@tentacle/transport";
 import { DAEMON_TOKEN_REFUSAL } from "../src/serve-pick.ts";
 import { listProjectWebGrants, withProjectDaemon } from "../src/web-grants-admin.ts";
 import { CONFIG, GRANT_C, NOW, RECORD, fakeDaemon } from "./support/web-grant-daemon.ts";
@@ -45,6 +46,77 @@ describe("the default dial", () => {
       authority.stop();
       rmSync(configDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("a daemon that never answers", () => {
+  /** The call's outcome, or "pending" if it has not settled within 1 s. */
+  const settled = async <T>(work: Promise<T>): Promise<T | "pending"> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const pending = new Promise<"pending">((resolve) => {
+      timer = setTimeout(() => resolve("pending"), 1_000);
+    });
+    return Promise.race([work, pending]).finally(() => clearTimeout(timer));
+  };
+  const REFUSED = {
+    kind: "refused",
+    text: "the daemon could not be read: no answer within 0.05s",
+  } as const;
+  /** A dialled channel nobody serves; `closed` counts the client's hang-ups. */
+  const silentChannel = () => {
+    const state = { closed: 0 };
+    const [, channel] = createChannelPair();
+    const close = channel.close.bind(channel);
+    channel.close = () => {
+      state.closed += 1;
+      return close();
+    };
+    return { state, channel };
+  };
+
+  test("no answer to initialize → one line, and the client is closed", async () => {
+    const silent = silentChannel();
+    const out = await settled(
+      withProjectDaemon(CONFIG, async () => 1, {
+        ...fakeDaemon().deps,
+        dial: () => async () => silent.channel,
+        timeoutMs: 50,
+      }),
+    );
+    expect(out).toEqual(REFUSED);
+    expect(silent.state.closed).toBeGreaterThan(0);
+  });
+
+  test("the bound covers fn too, and the client is closed", async () => {
+    const d = fakeDaemon();
+    const out = await settled(
+      withProjectDaemon(CONFIG, () => new Promise<never>(() => {}), {
+        ...d.deps,
+        timeoutMs: 50,
+      }),
+    );
+    expect(out).toEqual(REFUSED);
+    expect(d.state.closed).toBeGreaterThan(0);
+  });
+
+  test("a dial that opens too late is hung up, and fn never runs", async () => {
+    const silent = silentChannel();
+    const dialled = Promise.withResolvers<typeof silent.channel>();
+    const ran: string[] = [];
+    const out = await settled(
+      withProjectDaemon(
+        CONFIG,
+        async () => {
+          ran.push("fn");
+        },
+        { ...fakeDaemon().deps, dial: () => () => dialled.promise, timeoutMs: 50 },
+      ),
+    );
+    expect(out).toEqual(REFUSED);
+    dialled.resolve(silent.channel);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(silent.state.closed).toBeGreaterThan(0);
+    expect(ran).toEqual([]);
   });
 });
 

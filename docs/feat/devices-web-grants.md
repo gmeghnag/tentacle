@@ -334,6 +334,33 @@ were not run: the orchestrator's gate does.
 - The `webGrants` closure in `main.ts` has no test of its own; verify by hand
   with `/devices` in a local TUI beside a running daemon.
 
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-12-09*
+
+**Finding 1 (MEDIUM, hung daemon): fixed.** `withProjectDaemon` puts dial,
+`initialize` and `fn` under one bound (`bounded`, `PS_DAEMON_TIMEOUT_MS` 1.5 s,
+injectable `timeoutMs`). On timeout it returns `refused` with
+`the daemon could not be read: no answer within 1.5s` and closes the client. A
+channel that opens after the bound is closed and `fn` never runs. This replaces
+the "dial has no timeout" debt note above, and adds the failure mode the table
+missed (daemon hung). A `disconnect` that times out after the revoke was sent has
+an unknown outcome: listing again shows it. The two LOW notes are not addressed.
+
+- Red before the fix: the three new cases in `web-grants-admin.test.ts` got
+  `"pending"` (6 pass, 3 fail).
+- Reviewer's `hang.ts`, after: refused at 1516 ms.
+
+| Mutation | Result |
+|---|---|
+| `await exchange()` without `bounded` | the 3 new cases fail (6 pass, 3 fail) |
+| drop `channel.close()` for a late dial | "opens too late" fails (8 pass, 1 fail) |
+| drop `client?.close()` | 4 cases fail, 2 of them new (5 pass, 4 fail) |
+
+**Checks:** `web-grants-admin`, `devices-cmd`, `devices-command` tests: 54 pass,
+0 fail. `bunx biome check` on the two changed files: clean. Typecheck, full suite
+and full lint: left to the orchestrator's gate.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-09* (fresh context; same model as the planner,
