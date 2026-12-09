@@ -1,0 +1,372 @@
+# feat/web-relay-mailbox — The relay mailbox `/w/<rv>`, the browser's QR/rotation/SAS logic and the phone's card delivery (web client S4)
+
+> **Status:** implementation (APPROVED — orchestrator, delegated by the owner)
+> **Branch:** `feat/web-relay-mailbox`
+> **Type:** feat · **Size:** L · **Blast:** cross-module · **Suited:** a strong model executes (relay = public service, a new sealed format); mandatory fresh-context Review that red-teams "the relay is not trusted" and the mailbox's single-use / size / expiry bounds
+> **Changelog:** none — nothing a person can use until `apps/web` (S5) exists and the relay is deployed; S5 ships the fragment.
+
+Decision record: `docs/eval/web-client.md` (D4 path B steps 1, 3, 4; D6 slice table, row **S4**; owner Q3 — QRLjacking mitigations: in-app scanner, origin shown/warned, 60 s rotation, least privilege, SAS). Builds on S1 `docs/feat/web-pq-webcrypto.md`, S2 `docs/feat/web-grant-core.md`, S3 `docs/feat/web-grant-pairing.md`, S6 `docs/feat/devices-web-grants.md` (all merged; reused, not redone).
+
+## Context
+
+*— claude-opus-5-5, 2026-12-09*
+
+S3 lets the paired phone scan a browser's QR and mint a grant, but the browser
+never learns the answer: there is no channel from the phone to a browser that
+has nothing but a QR on screen. Eval D4 step 3 designs it — the phone posts a
+**computer card**, sealed to the browser's key, to a relay mailbox `rv` the
+browser opened before showing the QR — and step 4 has the browser show the SAS
+computed from that card. Today:
+
+- The relay has no such route: `relayRoute` knows `/healthz`, `/v1/daemon`,
+  `/v1/accept`, `/d/<id>/e2e` and 404s the rest (`apps/relay/src/server.ts:150-167`);
+  Caddy 404s anything outside that list too (`apps/relay/deploy/Caddyfile.relay:35`).
+- The QR's `rv` is "parsed and carried, unused" (`packages/protocol/src/web-payload.ts:9-10`).
+- The browser side (generate keys + `rv`, render, rotate every 60 s, open the
+  card, show the SAS) does not exist anywhere; `webSas` exists (`packages/transport/src/web-sas.ts:24`).
+
+Scope (S4 only): the relay mailbox; the sealed message format both ends share;
+the browser-side logic as PURE modules (no `apps/web` UI — that is S5); the
+phone's delivery of the card and of the grant's outcome through the mailbox.
+**Code only:** the relay is not deployed and the production host is not touched
+by this task — deploying is the owner's call (morning report).
+
+**Repro** (capability missing, 2026-12-09, branch at `384a4024`), script
+`.tentacle/tmp/web-relay-mailbox/repro.ts`:
+
+```ts
+import { relayRoute } from "../../worktrees/web-relay-mailbox/apps/relay/src/server.ts";
+
+const rv = "A".repeat(22);
+console.log("route /w/<rv>:", JSON.stringify(relayRoute(`/w/${rv}`)));
+console.log("route /d/<id>/e2e:", JSON.stringify(relayRoute(`/d/${rv}/e2e`)));
+```
+
+```
+route /w/<rv>: {"kind":"notfound"}
+route /d/<id>/e2e: {"kind":"phone","id":"AAAAAAAAAAAAAAAAAAAAAA"}
+```
+
+A ripgrep for `webMailbox|web-mailbox` over `packages`, `apps/mobile/src`,
+`apps/relay/src` → no files.
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-09* · **APPROVED** (orchestrator decisions below; none weakens an AGENTS §7 trust rule — decision 1 strengthens one)
+
+### Load-bearing assumption
+
+**The relay can carry the card without being able to read or forge it, because
+the sealing key material reaches the phone only through the QR (a visual
+channel the relay never sees) and the relay only ever handles an opaque,
+fixed-size blob addressed by `rv`.** Proof that the pieces exist and hold:
+
+- The relay already forwards data frames opaquely and never interprets them
+  (`server.ts:263-269`, `:601-605`); every decision is in a pure core
+  (`server.ts:1-6`); "the relay is not trusted … all this service can ever hand
+  anyone is a socket" (`server.ts:17-20`).
+- HPKE with X25519 / HKDF-SHA256 / ChaCha20-Poly1305 is already implemented and
+  pinned by RFC 9180 vectors, with a PSK in the key schedule
+  (`packages/transport/src/push-seal.ts:144-150`, `:225-240`, `:351-376`,
+  `test/vectors/push-v2.json` modes 2/3). PSK mode (0x01) is the same schedule
+  with the single-DH `Encap` — no new primitive.
+- The QR parser ignores unknown params and refuses a bad required one
+  (`web-payload.ts:76-96`), so the secret is added to `v=1` as a required param
+  (pre-public; memory "app unpublished: compat breaks OK").
+- What the phone pinned at pairing (`computerKey`, `computerPqId`,
+  `addresses`: `apps/mobile/src/computer-store.ts:40-80`) is enough for the card
+  and the SAS (`apps/mobile/src/web-grant-sheet.ts:131-137` already computes
+  `webSas` from the pinned values).
+
+### Preconditions
+
+- **Relay = plain Bun, pure core + thin server.** Routing is a pure function
+  (`server.ts:131-167`); a dial is decided in `open` by the core and refused
+  with a close code (`server.ts:575-597`); the sweep tick applies core effects
+  (`server.ts:919`); per-IP minute windows exist (`relay-core.ts:385-397`) with
+  limits in ONE table (`relay-core.ts:48-122`). `tsc -p apps/relay` covers
+  `src`, `test`, `deploy` and maps only `@tentacle/protocol` / `@tentacle/transport`
+  (`apps/relay/tsconfig.json`) — the relay may import nothing else.
+- **Frame and memory bounds.** Bun caps a WS frame at 96 KiB
+  (`server.ts:194-202`); outbound bytes are accounted per leg (`server.ts:425-452`).
+  Bun.serve takes `maxRequestBodySize` (bun-types `bun.d.ts:2416`); the relay
+  reads no request body today (`server.ts:514-550`), so a small server-wide cap
+  costs nothing.
+- **Relay addresses** are told apart from direct (LAN) ones by
+  `isRelayDeviceAddress` (`packages/protocol/src/relay.ts:142-155`); the official
+  relay is `DEFAULT_RELAY_URL = "wss://relay.tentacle.so"` (`relay.ts:47`).
+- **The grant RPC does not change.** `DeviceWebGrantParams` carries no `rv`
+  (`packages/protocol/src/web-grant.ts:45-55`); the result is
+  `{status:"granted", grantId, expiresAt} | {status:"refused", reason}`
+  (`web-grant.ts:62-70`). No daemon change, no `PROTOCOL_VERSION` note.
+- **Phone wiring seam.** `ConnectBrowserScreen` gets `grant(id, params)` from
+  `App.tsx:3919-3940`; the person's computer/session picks live in the screen's
+  `choices` (`ConnectBrowserScreen.tsx:46`, `:175-186`); `grantParamsOf` builds the
+  wire params (`ConnectBrowserScreen.tsx:98`). Mobile already imports the
+  `@tentacle/transport/noise` and `/push` subpaths (`pairing-flow.ts:43`,
+  `push-directory-expo.ts:20`), so a re-export from `noise` needs no Metro change.
+- **SAS.** `webSas(Cx, fp(C), Bx, fp(Bq))` + `formatPairingSas`, re-exported on
+  `noise` (`packages/transport/src/noise-channel.ts:73-77`); the browser's
+  fingerprint is `pqIdOf(publicKey)` (`packages/transport/src/pq-identity.ts:35`);
+  the browser's ML-DSA key is `webCryptoPq(...).generateIdentity()`
+  (`packages/transport/src/pq-webcrypto.ts:33-37`, `:145`).
+
+### Design
+
+**Sequence** (eval D4 steps 1–5, made concrete):
+
+1. Browser: fresh X25519 `Bx`, ML-DSA `Bq`, `rv` (16 B) and secret `s` (32 B,
+   new). Opens the receiver leg `wss://<relay>/w/<rv>`; only when it is open
+   does it show the QR `tentacle://web?v=1&k&q&r&s&o&n`. Every 60 s with no card
+   received: close the leg, new keys + `rv` + `s`, new leg, new QR.
+2. Phone (in-app scanner, S3): parses, opens the one sheet (S3), and as soon as
+   the sheet has resolved a computer with a pinned key + fp, deposits a sealed
+   **card** `{t:"card", computerKey, computerPqId}` — nothing else (decision 3).
+   If the person switches computer in the sheet, it deposits a new card.
+   Connect stays disabled until the deposit returned `delivered`.
+3. Browser: opens the card, stops rotating, shows `webSas(card.computerKey,
+   card.computerPqId, Bx, pqIdOf(Bq))`; a later card replaces it.
+4. Phone: the person compares and presses Connect → Face ID → `device/web_grant`
+   (S3, unchanged) → deposits the **outcome**:
+   `{t:"granted", computerKey, computerPqId, relays, sessionId, scope, expiresAt,
+   computerName, projectLabel?}` or `{t:"refused", reason}` (Cancel →
+   `reason:"cancelled"`, best effort). If the `granted` deposit fails, the phone
+   **revokes the grant it just made** (`webRevoke`, S3) and says so — no
+   orphan grant (decision 5).
+5. Browser: accepts `granted` only if its `computerKey`/`computerPqId` equal
+   the card it is showing (else ignored), closes the leg, and hands
+   `{computerKey, computerPqId, relays, sessionId, scope, expiresAt}` to S5's
+   dialer (the IK responder key is the CARD's key, so a substituted relay
+   address cannot MITM).
+
+**1. Protocol — `packages/protocol/src/web-mailbox.ts` (new) + `web-payload.ts`.**
+- `web-payload.ts`: `WebPayload.secret` (32 B), param `s` (43 b64url chars),
+  required; refusal `"secret"`; `formatWebPayload` takes it. The header comment
+  documents `s` ("never sent to the relay").
+- Constants: `WEB_MAILBOX_VERSION = 1`; `WEB_QR_ROTATE_MS = 60_000`;
+  `WEB_MAILBOX_TTL_MS = 180_000` (a QR's ≤ 60 s + the person's confirm);
+  `WEB_MAILBOX_MAX_DEPOSITS = 4` (card, two re-sent cards, outcome);
+  `WEB_MAILBOX_PADDED_BYTES = 2048` (u16 length prefix, so ≤ 2046 B of JSON);
+  `WEB_MAILBOX_SEALED_BYTES = 32 + 2048 + 16 = 2096`;
+  `WEB_MAILBOX_SEALED_CHARS = 2795` (unpadded base64url of 2096 B — computed
+  in a test, not trusted from this line); `WEB_MAILBOX_RELAY_URL = DEFAULT_RELAY_URL`;
+  close codes `WEB_MAILBOX_CLOSE_TAKEN = 4409`, `WEB_MAILBOX_CLOSE_EXPIRED = 4410`
+  (rate/busy reuse `RELAY_CLOSE_REFUSED` 4429; full/done = 1000).
+- `webMailboxUrls(relayUrl, rv)` → `{receive: "<wss>/w/<rv>", deposit:
+  "<https>/w/<rv>"}` (`wss→https`; `ws→http` only for the loopback hosts
+  `isRelayUrl` already admits, `relay.ts:534-560`); throws on a non-relay URL or
+  a bad `rv`. `isWebRendezvous(text)` (22 b64url chars).
+- `WebMailboxMessageSchema` — strip (never `.strict()`), discriminated on `t`:
+  `card` · `granted` (`relays`: 1–2 strings ≤ 512, each `isRelayDeviceAddress`
+  with `wss:`; `sessionId` ≤ 200; `scope`; `expiresAt`; `computerName`
+  `line(64)`; `projectLabel?` `line(120)`) · `refused` (`reason` `line(40)`).
+  Not an RPC type: not in `Method`, not in the JSON-schema export.
+
+**2. Transport — HPKE PSK mode + `web-mailbox-seal.ts` (new).**
+- `push-seal.ts`: `keySchedule` takes the mode byte; add `hpkePskSeal` /
+  `hpkePskOpen` (mode 0x01, `Encap`/`Decap` single DH). The AuthPSK path keeps
+  its vectors byte for byte.
+- `web-mailbox-seal.ts`: `sealWebMailbox(message, {browserKey, secret, rv},
+  rng)` → base64url text of `enc ‖ ct`, ALWAYS `WEB_MAILBOX_SEALED_CHARS` long;
+  `openWebMailbox(text, {browserPrivate, secret, rv})` → message | refusal
+  (`size`, `encoding`, `bad-tag`, `padding`, `schema`). `info =
+  "tentacle-web-mailbox/1"`, `psk = s`, `psk_id = "tentacle-web-mailbox-psk/1"`,
+  `aad = rv`. JSON over 2046 B is THROWN (caller bug), never truncated.
+  Re-exported from `noise-channel.ts` beside `webSas`.
+
+**3. Relay — `apps/relay/src/mailbox-core.ts` (new, pure) + thin wiring.**
+- `MailboxCore` (injected `now`, `limits`): entries keyed by `rv`
+  `{receiver?: socketKey, ip, expiresAt, deposits, spent}`. It takes and
+  stores **no payload** — its API has no byte parameter (the plaintext rule is
+  structural, then asserted).
+  - `open({socket, ip, rv})` → `ok` | refused `rate` (`mailboxOpensPerMinutePerIp: 12`)
+    · `busy` (`mailboxesPerIp: 8` live receivers, `mailboxes: 10_000` entries incl.
+    tombstones) · `taken` (a live receiver) · `spent` (receiver gone, before expiry).
+  - `deposit({ip, rv})` → `{deliver: socket, last: boolean}` | `unknown` ·
+    `spent` · `rate` (`mailboxDepositsPerMinutePerIp: 30`). The
+    `WEB_MAILBOX_MAX_DEPOSITS`-th delivery is `last` (receiver closed 1000 after
+    it, entry spent).
+  - `receiverClosed(socket)` → entry spent (one receiver EVER per `rv`).
+  - `sweep()` → past `expiresAt`: close the live receiver `4410`, drop the entry.
+  - Limits join `RELAY_LIMITS` (`relay-core.ts:48`), incl. `mailboxTtlMs`
+    (default `WEB_MAILBOX_TTL_MS`, a test shortens it). The minute window helpers
+    (`relay-core.ts:385-397`) are exported and reused; tracked IPs bounded by
+    `maxTrackedIps` as the core does.
+- `server.ts`: route `{kind:"mailbox", rv}` for exactly `/w/<22 b64url>`;
+  `GET`+upgrade → role `mailbox`, decided in `open` (refusals closed with the
+  codes above); a frame FROM a receiver → close 1003 (it only listens);
+  `close` → `receiverClosed`. `POST` → deposit: `Content-Length` required (411)
+  and equal to `WEB_MAILBOX_SEALED_CHARS` (else 413), body read, re-checked
+  length + `^[A-Za-z0-9_-]+$` (400), `mailbox.deposit` → the text is sent as ONE
+  text frame to the receiver through `relayFrame` (budget-charged) → 204;
+  `unknown` 404, `spent` 410, `rate` 429. Other methods 405; GET without
+  upgrade 426 (as today). `maxRequestBodySize: 16 KiB`. The sweep tick applies
+  `mailbox.sweep()`. Logs `mailbox-open|refused <reason>|deposit|expired` —
+  never `rv`, never bytes. Header comment's route list gains `/w/<rv>`.
+- `deploy/Caddyfile.relay:35`: `|w/[A-Za-z0-9_-]{22}` in the allowlist regex
+  (a repo file; NOT deployed by this task).
+
+**4. Browser logic — `packages/client/src/web-link.ts` (new), subpath
+`@tentacle/client/web-link`** (imports only `@tentacle/protocol` and
+`@tentacle/transport/noise`, so S5's bundle does not pull the agent/daemon).
+- `newWebLinkCode({random, x25519Keypair, identity, origin, label, relayUrl, now})`
+  → `{rv, secret, browserKey, browserPrivate, identity, pqId, qr, receiveUrl, createdAt}`
+  (pure given its injected randomness; `identity` from S1's `generateIdentity`).
+- `webLinkStep(state, event) → {state, effects}`: states `starting` ·
+  `showing{code, shownAt}` · `comparing{code, card, sas}` · `linked{code, card,
+  granted}` · `refused{reason}` · `expired`; events `code-ready`, `opened`,
+  `tick{now}`, `message{text}`, `closed{code}`; effects `new-code`,
+  `open-mailbox{url}`, `close-mailbox`. Rules: rotate at `now - shownAt ≥ 60 s`
+  in `showing` only; a card → `comparing` (rotation stops); a later card
+  replaces it; `granted` for another key → ignored; an unopenable message →
+  ignored (counted); leg closed in `showing` → rotate, in `comparing` → `expired`;
+  `now - createdAt ≥ WEB_MAILBOX_TTL_MS` in `comparing` → `expired`.
+- `browserSasOf(code, card)` → `formatPairingSas(webSas(...))`.
+
+**5. Phone (pure modules decide, the screen renders — AGENTS §7).**
+- `apps/mobile/src/web-mailbox-send.ts` (new): `cardMessageOf(computer)`,
+  `outcomeMessageOf(computer, params, result)`, `relayAddressesOf(addresses)`
+  (relay + `wss:` only), `cardPlan(view, sent)` (send when the resolved
+  computer differs from the one last delivered), and
+  `depositWebMailbox({fetch, relayUrl, payload, message, rng})` → `delivered` |
+  `gone` (404/410) | `full` (429) | `failed` (network/other). The request carries
+  `rv` in the path and the sealed text as the body — never `s`.
+- `web-grant-sheet.ts`: `SheetComputer.relayAddresses`; `SheetInput.mailbox:
+  "sending" | "delivered" | "gone" | "failed"`; Connect disabled, with the
+  reason visible (empty-action rule), when the computer has no relay address
+  ("<computer> has no relay address, and a browser can only reach it through
+  one."), while sending ("Sending the code to the browser…"), on `gone` ("The
+  browser's code changed or expired. Scan it again."), on `failed` ("Couldn't
+  reach the browser. Check your connection and scan again.").
+- `web-grant-flow.ts`: after a `granted` result a `delivering` step; `delivered`
+  → `granted`; `undelivered` → `failed` with "The browser didn't get the answer,
+  so the access was withdrawn. Scan again." (the screen revokes).
+- `ConnectBrowserScreen.tsx`: props `deposit(payload, message)` and
+  `revoke(computerId, grantId)`; effects driven by `cardPlan` / the flow.
+  `App.tsx`: `deposit` = `depositWebMailbox` with global `fetch` and
+  `WEB_MAILBOX_RELAY_URL`; `revoke` = `CLIENTS.get(id)?.webRevoke`;
+  `sheetComputers()` fills `relayAddresses`.
+
+#### Orchestrator decisions
+
+Each the recommended option; none weakens a §7 trust rule.
+1. **A QR secret `s` keys the seal (HPKE PSK mode), not Base mode.** With Base
+   mode anyone who knows `Bx` (it is in the QR) — including the relay, which
+   sees every `rv` — could seal a card and a `granted` message, so a relay could
+   walk a browser to ITS daemon without any phone. With `s` (never sent to the
+   relay) the relay can neither read nor forge; only someone who saw the QR can,
+   which is the QRLjacking class the owner accepted (Q3). Alternative (Base mode
+   + SAS only): rejected, the browser cannot tell a forged `granted`.
+2. **Receiver first, forward only — the relay stores no message.** The browser
+   opens `/w/<rv>` before the QR is shown; a deposit is delivered at once to the
+   live receiver or refused. "Single-use" = one receiver EVER per `rv`, at most
+   `WEB_MAILBOX_MAX_DEPOSITS` deliveries, spent at the receiver's close, gone
+   at expiry. Alternative (store-and-fetch): more relay state and a retrievable
+   blob for nothing — the browser is always there first. Rejected.
+3. **Least privilege in the card.** Before the person confirms, the browser
+   gets only `computerKey` + `computerPqId` (what the SAS needs). Relay
+   addresses, session, computer name and project label ride the `granted`
+   outcome, and only relay addresses ever (no LAN address reaches a browser).
+4. **The mailbox is on the official relay** (`WEB_MAILBOX_RELAY_URL`), never on
+   a host the QR names: an untrusted page cannot steer the phone's request. A
+   self-hosted relay for the web client is later work (a `w=` param would be
+   free: unknown params are ignored).
+5. **A `granted` the browser did not receive is revoked by the phone** — fail
+   closed, no orphan grant (it would otherwise live until the 30 min idle expiry).
+6. **One padded size for every message** (2048 B plaintext): the relay cannot
+   tell a card from an outcome, and the exact-length check is the size cap.
+7. **HTTP `POST` for the deposit**, text body: React Native's `fetch` sends a
+   string body reliably; the relay checks it without decoding it.
+
+### Files
+
+Dependency order:
+1. `packages/protocol/src/web-payload.ts` (`s`), `packages/protocol/src/web-mailbox.ts`
+   (new), `packages/protocol/src/index.ts` (exports).
+2. `packages/transport/src/push-seal.ts` (PSK mode), `packages/transport/src/web-mailbox-seal.ts`
+   (new), `packages/transport/src/noise-channel.ts` (re-export).
+3. `apps/relay/src/relay-core.ts` (limits + exported windows),
+   `apps/relay/src/mailbox-core.ts` (new), `apps/relay/src/server.ts`,
+   `apps/relay/deploy/Caddyfile.relay`.
+4. `packages/client/src/web-link.ts` (new), `packages/client/package.json` (subpath).
+5. `apps/mobile/src/web-mailbox-send.ts` (new), `apps/mobile/src/web-grant-sheet.ts`,
+   `apps/mobile/src/web-grant-flow.ts`, `apps/mobile/src/screens/ConnectBrowserScreen.tsx`,
+   `apps/mobile/App.tsx`.
+6. Tests below; existing tests that build a fake QR (`formatWebPayload`) gain `secret`.
+
+### Failure modes
+
+| Case | Convergence |
+|---|---|
+| Second receiver on a live `rv` (replay / second fetch) | Closed `4409 taken`; the first is untouched. Test. |
+| Receiver on a spent `rv` (before expiry) | Closed `4409`. Test. |
+| Deposit with no live receiver / after its close | `404` / `410`; phone: "scan again", Connect disabled. Test. |
+| Deposit past `WEB_MAILBOX_MAX_DEPOSITS` | The last one closes the receiver (1000); any further → `410`. Test. |
+| Oversize / undersize / chunked / non-b64url body | `413` / `413` / `411` / `400`; nothing reaches the receiver. Body > 16 KiB stopped by Bun. Test. |
+| `rv` expired | Sweep closes the receiver `4410`, entry dropped; a deposit → `404`. Browser in `showing` rotates, in `comparing` → `expired`. Test. |
+| A reopened `rv` after expiry | A new, empty mailbox: harmless — everything sealed needs `s` + `Bx`'s private key, rotated with the QR. Documented, tested as "new mailbox". |
+| Relay reads / logs plaintext | Impossible by construction (no byte API in the core; opaque forward); asserted on the forwarded bytes, logs and core snapshot. |
+| Relay forges a card or `granted` | Fails the AEAD (no `s`); the browser ignores it. Test. |
+| QR viewer injects a card (QRLjacking class) | Browser SAS ≠ the phone's pinned SAS → person declines; a `granted` for a key other than the shown card is ignored. Accepted residual (Q3). |
+| Person switches computer in the sheet | New card deposited; Connect re-gated on its delivery; browser replaces SAS. |
+| Browser tab gone before `granted` lands | Deposit `410` → phone revokes the fresh grant, says so. Test. |
+| Revoke itself fails (link dropped) | Sentence says the access may still be listed; the grant dies at its 30 min idle expiry (S2). |
+| Relay restart | All legs drop; browsers rotate; the phone's deposit `404` → scan again. |
+| Flood of opens / deposits | Per-IP minute windows, per-IP live cap, global cap, bounded tracked IPs → `4429` / `429`; budgets as for any leg. Test. |
+| Clock: background tab throttles timers | The 60 s rotation may fire late (harmless); the relay's TTL is the authority. |
+| Old phone (S3 build) scans an S4 QR | Parses (ignores `s`), sends no card; the browser rotates. Pre-public. |
+
+### Tests
+
+Red first: the server route test and the mailbox-core tests fail on current
+`main` on their assertions (route `notfound`, no deposit path); each
+bound below is also confirmed by mutation (§9) and the mutation recorded in
+Execution.
+- `apps/relay/test/mailbox-core.test.ts` (pure, injected clock): taken / spent /
+  unknown / last-delivery / sweep-at-TTL (59 999 ms live, 180 000 ms gone) /
+  rate / per-IP cap / global cap / reopen-after-expiry = new mailbox. Mutations:
+  drop the spent check → second-receiver test fails; skip the sweep → expiry test fails.
+- `apps/relay/test/server-mailbox.test.ts` (real relay on port 0, the
+  `server.test.ts:26-48` harness): routing table (`/w/<22>` yes; 21/23 chars,
+  `/w/<22>/x` no); happy path with a REAL `sealWebMailbox` card carrying a
+  marker in `computerName` of a `granted` message: the receiver's frame ===
+  the posted text, the marker is absent from it, from every log line and from
+  the core snapshot, and present after `openWebMailbox` with `Bx` + `s`
+  (non-vacuity); second receiver `4409`; deposit after close `410`; size cases
+  `413/411/400`; expiry with `mailboxTtlMs` shortened (poll with a throwing
+  timeout, never a fixed sleep); a receiver's own frame → 1003; `PUT` 405.
+  Mutation: forward the length-check-failed body anyway → oversize test fails.
+- `apps/relay/test/deploy.test.ts`: the Caddy regex admits `/w/<22>` and 404s
+  `/w/<21>`.
+- `packages/transport/test/push-seal.test.ts`: PSK-mode RFC 9180 A.2.2 vector
+  (X25519 / HKDF-SHA256 / ChaCha20-Poly1305, sequence 0) into
+  `test/vectors/`, values copied from the RFC text with the source named;
+  existing AuthPSK vectors unchanged. Mutation: mode byte 0x03 → vector fails.
+- `packages/transport/test/web-mailbox-seal.test.ts`: round trip; wrong `s` /
+  wrong `rv` / wrong `Bx` → `bad-tag`; every message (smallest card, worst-case
+  `granted` with 2 × 512-char relays) seals to exactly `WEB_MAILBOX_SEALED_CHARS`;
+  2047 B JSON throws.
+- `packages/protocol/test/web-mailbox.test.ts` + `web-payload.test.ts`: URL
+  builders (`wss→https`, loopback `ws→http`, refusals), schema caps and the
+  `relays` filter, `s` parse/format and the `secret` refusal.
+- `packages/client/test/web-link.test.ts`: rotation at exactly 60 000 ms
+  (fresh `rv`, `s`, keys, QR each time), none in `comparing`; card → SAS equals
+  a fixed vector shared with `apps/mobile/test` (`sasOf` over the same inputs —
+  the byte-agreement proof); replace-card; foreign-key `granted` ignored; junk
+  ignored; close-in-showing rotates, close-in-comparing expires; TTL expiry.
+- `apps/mobile/test/web-mailbox-send.test.ts` (injected `fetch`): status
+  mapping; URL path carries `rv` only and neither URL nor body contains `s`'s
+  base64url; the card has only the two keys; LAN/`ws:` addresses dropped;
+  `cardPlan` re-sends on a computer switch only. Sheet tests: the four new
+  disabled reasons. Flow tests: `granted` + `undelivered` → `failed` and the
+  revoke effect.
+
+Gate before done: `bun run check` (incl. `tsc -p apps/relay`), lint clean.
+
+## Execution
+
+*— (executor), (date)*
+
+## Review
+
+*— (reviewer), (date)*
