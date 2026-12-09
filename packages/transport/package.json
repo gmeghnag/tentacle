@@ -8,6 +8,7 @@
     ".": "./src/index.ts",
     "./pq-native": "./src/pq-native.ts",
     "./pq-bun": "./src/pq-bun.ts",
+    "./pq-webcrypto": "./src/pq-webcrypto.ts",
     "./noise": "./src/noise-channel.ts",
     "./push": "./src/push-seal.ts",
     "./relay-id": "./src/relay-id.ts"
