@@ -456,4 +456,39 @@ preview of Design §8 and take the four PNGs.
 
 ## Review
 
-*— (reviewer), (date)*
+*— claude-opus-5-5, 2026-12-09* (fresh context; this is the same model as the Implementation's author, but a different one from the executor (deepseek))
+
+**Verdict: REQUEST-CHANGES**: the code holds, but one planned deliverable is missing.
+
+**Findings**
+
+1. **MEDIUM: the fidelity evidence is missing.** Design §8 / Files 6 require four PNGs under
+   `docs/feat/web-chat-polish/`. None exist (Execution "NOT DONE": Chrome was not allowed).
+   Nothing has checked the new 4B layout, `styles.css` (+258 lines) or the dark tokens on a
+   rendered page. A regression there (an unreadable dark diff, a broken column) would ship
+   unseen, because the unit tests strip all presentation. To fix: grant Chrome and take the PNGs,
+   or have the orchestrator/owner waive them explicitly.
+
+**Gate (run here):** `bun test apps/web/test` = 88 pass, 0 fail. `bun run lint` is clean.
+`bun run typecheck` is clean (it includes `tsc -p apps/web`). `bun run web:build` is OK, with
+`highlight.js` bundled, so the load-bearing assumption holds. I did not run the mobile e2e gate:
+the diff does not touch `apps/mobile`.
+
+**Mutations** (each one reverted, and `git status` was clean afterwards):
+- raw scope used as the class in `code-view.ts`: 4 tests fail.
+- agents group always shown in `sidebar-view.ts`: 1 fails.
+- diff sign forced to `" "` in `diff-rows.ts`: 2 fail.
+
+**Attacks tried**
+- (a) The type change of `subagents` from boolean to array could leave a truthy `[]` in some
+  consumer. Only `Session.tsx:40` and `web-session.ts:186` use it, and the latter uses
+  `.length > 0`. Nothing found.
+- (b) Disconnect → `ended{left}` → `close-session`: `link-driver.ts:135-137` closes and nulls
+  the session, and the `ended` state carries no `granted`. No daemon method was added, so the
+  §7 trust rules are untouched. Nothing found.
+- (c) A hljs scope reaching the DOM as a class: `tokenClass` checks a fixed map with
+  `Object.hasOwn`, so it cannot be injected. Nothing found.
+- (d) Privacy grep of the diff for IPs, user names, `/Users/` and key paths: clean.
+
+**Executor behaviour:** honest. The missing screenshots and the deviations from the plan are
+stated plainly, and the mutation table matches what I reproduced.
