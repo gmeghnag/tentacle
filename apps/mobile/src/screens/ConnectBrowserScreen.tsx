@@ -5,11 +5,12 @@
  * one `scanner.tsx` seam; the RPCs and device authentication are the App's
  * callbacks. Nothing about a grant is stored on the phone.
  */
-import type {
-  DeviceWebGrantParams,
-  DeviceWebGrantResult,
-  WebMailboxMessage,
-  WebPayload,
+import {
+  type DeviceWebGrantParams,
+  type DeviceWebGrantResult,
+  type WebMailboxMessage,
+  type WebPayload,
+  encodeBase64Url,
 } from "@tentacle/protocol";
 import { type JSX, useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
@@ -27,9 +28,9 @@ import {
 import {
   DEFAULT_CHOICES,
   type GrantDurationH,
+  type SheetCardDelivery,
   type SheetChoices,
   type SheetComputer,
-  type SheetMailbox,
   type SheetSession,
   grantParamsOf,
   webGrantSheetView,
@@ -106,7 +107,8 @@ export function ConnectBrowserScreen(props: ConnectBrowserProps): JSX.Element {
   const payload = "payload" in state ? state.payload : undefined;
   // The card's delivery, per scanned code: `sentCard` = the computer whose card
   // was posted last, so a re-render never re-sends and a switch sends anew.
-  const [mailbox, setMailbox] = useState<SheetMailbox>("sending");
+  // `mailbox` names its computer and code: the sheet ignores it for any other.
+  const [mailbox, setMailbox] = useState<SheetCardDelivery | undefined>(undefined);
   const sentCard = useRef<{ payload: WebPayload; computerId: string } | undefined>(undefined);
   const depositRef = useRef(props.deposit);
   depositRef.current = props.deposit;
@@ -133,10 +135,12 @@ export function ConnectBrowserScreen(props: ConnectBrowserProps): JSX.Element {
     if (computer === undefined || card === undefined) return;
     const attempt = { payload, computerId: computer.id };
     sentCard.current = attempt;
-    setMailbox("sending");
+    const delivery = { computerId: computer.id, rv: encodeBase64Url(payload.rendezvous) };
+    setMailbox({ ...delivery, status: "sending" });
     void depositRef.current(payload, card).then((outcome) => {
       // A later card (a switch, a new scan) owns the sheet's state now.
-      if (sentCard.current === attempt) setMailbox(sheetMailboxOf(outcome));
+      if (sentCard.current === attempt)
+        setMailbox({ ...delivery, status: sheetMailboxOf(outcome) });
     });
   }, [payload, cardComputer]);
 

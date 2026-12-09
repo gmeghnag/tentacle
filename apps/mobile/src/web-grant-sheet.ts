@@ -45,6 +45,18 @@ export const MAILBOX_FAILED_TEXT =
 /** Where the card stands: Connect is enabled only once the browser got it (`delivered`). */
 export type SheetMailbox = "sending" | "delivered" | "gone" | "failed";
 
+/**
+ * The last card posted: for WHICH computer and WHICH scanned code (`rv`, the
+ * payload's rendezvous, base64url). Its status counts only while both match
+ * what the sheet resolves now — a stale `delivered` never enables Connect for
+ * another computer or a newer scan (decision 5).
+ */
+export interface SheetCardDelivery {
+  readonly computerId: string;
+  readonly rv: string;
+  readonly status: SheetMailbox;
+}
+
 /** One paired computer as the sheet sees it (from the store + the live link). */
 export interface SheetComputer {
   readonly id: string;
@@ -87,8 +99,8 @@ export interface SheetInput {
   readonly choices: SheetChoices;
   /** `none` = the phone has no passcode at all (decision 3: the grant proceeds, the sheet says so). */
   readonly passcode: "ok" | "none" | "unknown";
-  /** The card's delivery to the browser's mailbox, for the computer the sheet resolved. */
-  readonly mailbox: SheetMailbox;
+  /** The last card's delivery; absent (nothing posted yet) or for another target = `sending`. */
+  readonly mailbox: SheetCardDelivery | undefined;
 }
 
 export interface SheetRow {
@@ -169,15 +181,23 @@ export function webGrantSheetView(input: SheetInput): WebGrantSheetView {
       ? computer
       : undefined;
 
+  const mailbox =
+    input.mailbox !== undefined &&
+    computer !== undefined &&
+    input.mailbox.computerId === computer.id &&
+    input.mailbox.rv === encodeBase64Url(input.payload.rendezvous)
+      ? input.mailbox.status
+      : "sending";
+
   let reason: string | undefined;
   if (origin === "invalid") reason = INVALID_ORIGIN_TEXT;
   else if (computer === undefined) reason = NO_COMPUTER_TEXT;
   else if (computer.computerPqId === undefined || sas === undefined) reason = REPAIR_TEXT;
   else if (!hasRelay(computer)) reason = noRelayText(computer.name);
   else if (session === undefined) reason = NO_SESSION_TEXT;
-  else if (input.mailbox === "sending") reason = MAILBOX_SENDING_TEXT;
-  else if (input.mailbox === "gone") reason = MAILBOX_GONE_TEXT;
-  else if (input.mailbox === "failed") reason = MAILBOX_FAILED_TEXT;
+  else if (mailbox === "sending") reason = MAILBOX_SENDING_TEXT;
+  else if (mailbox === "gone") reason = MAILBOX_GONE_TEXT;
+  else if (mailbox === "failed") reason = MAILBOX_FAILED_TEXT;
 
   const rows: SheetRow[] = [
     { key: "address", label: "Address", value: input.payload.origin },

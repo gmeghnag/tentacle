@@ -469,6 +469,52 @@ run, always restore — each `restored`):
   phone shows "The browser's code changed or expired". That is inherent to
   shipping S4 before the deploy, and no released browser uses it yet (S5).
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-09*
+
+**MEDIUM 1 — FIXED.** `packages/client/src/web-link.ts`: `opened` and
+`closed` now carry `rv` (the leg's rendezvous). `webLinkStep` drops any
+`opened`/`closed` whose `rv` is not the current code's (`currentRv`), before
+it dispatches on the state. So the close of a leg that a rotation retired
+cannot expire `starting{code}` or rotate away a fresh `showing`. A stale
+`opened` cannot show the new QR early either. `message` events are left
+unchanged: a retired leg's blob cannot open with the new code's keys, so it
+is only counted as `ignored`.
+- New tests in `web-link.test.ts`: "the retired leg's close/opened after a
+  rotation does not touch the new leg" and "an old leg's close while comparing
+  is ignored".
+- Red on the old code: `2 fail` (the machine went to `expired`).
+- Mutation (guard → `false`): `9 pass 2 fail`, restored.
+
+**MEDIUM 2 — FIXED.** `apps/mobile/src/web-grant-sheet.ts`: `SheetInput.mailbox`
+is now `SheetCardDelivery | undefined`, i.e. `{computerId, rv, status}`. The
+pure view uses its status only when `computerId` is the resolved computer and
+`rv` is the scanned payload's rendezvous. Otherwise, or when it is absent, the
+view counts it as `sending`, so Connect stays disabled. A stale `delivered`
+(from another computer, or from an earlier scan) can no longer enable Connect
+in the render before the effect runs. `ConnectBrowserScreen.tsx` records the
+delivery with the computer id and `encodeBase64Url(payload.rendezvous)`.
+- New tests in `web-grant-sheet.test.ts`: "delivered for A, sheet resolved to
+  B → disabled", with a control where delivered-for-B is enabled. Also
+  "delivered for an earlier scan's code → disabled; a gone of another
+  computer is not shown", and absent mailbox → `sending`.
+- Red on the old code: `3 fail`, on assertions (`Expected: false / Received:
+  true`).
+- Mutations, each restored:
+  - drop the `computerId` match → `10 pass 2 fail`;
+  - drop the `rv` match → `11 pass 1 fail`.
+
+**Tests (narrow):**
+- `packages/client/test/web-link.test.ts` → `11 pass 0 fail`.
+- mobile `web-grant-sheet`, `web-mailbox-send` and `web-grant-flow`
+  (`--tsconfig-override`, as before) → `24 pass 0 fail`.
+- Biome is clean on the 5 changed files.
+- The narrow `tsc` shows no error in the changed files.
+- `ConnectBrowserScreen.tsx` is not typechecked locally (no mobile
+  `node_modules`); the gate's `tsc -p apps/mobile` covers it.
+- No simulator e2e: no flow covers Connect-a-browser.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-09* · fresh-context adversarial pass on `git diff main...HEAD` · **Verdict: REQUEST-CHANGES** (2 MEDIUM, no HIGH)

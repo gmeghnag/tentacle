@@ -59,7 +59,7 @@ function showing(c: WebLinkCode, at = 0): WebLinkState {
   expect(ready.effects).toEqual([{ kind: "open-mailbox", url: c.receiveUrl }]);
   // The QR is NOT shown before the leg is open.
   expect(ready.state.kind).toBe("starting");
-  const opened = webLinkStep(ready.state, { kind: "opened", now: at });
+  const opened = webLinkStep(ready.state, { kind: "opened", rv: c.rv, now: at });
   expect(opened.state.kind).toBe("showing");
   return opened.state;
 }
@@ -194,16 +194,55 @@ describe("webLinkStep", () => {
 
   test("leg closed: in showing → rotate; in comparing → expired; before opening → expired", () => {
     const c = code();
-    expect(webLinkStep(showing(c), { kind: "closed", code: 4410 })).toEqual({
+    expect(webLinkStep(showing(c), { kind: "closed", rv: c.rv, code: 4410 })).toEqual({
       state: { kind: "starting" },
       effects: [{ kind: "new-code" }],
     });
-    expect(webLinkStep(comparing(c).state, { kind: "closed", code: 4410 }).state).toEqual({
+    expect(webLinkStep(comparing(c).state, { kind: "closed", rv: c.rv, code: 4410 }).state).toEqual(
+      {
+        kind: "expired",
+      },
+    );
+    const ready = webLinkStep(webLinkStart().state, { kind: "code-ready", code: c });
+    expect(webLinkStep(ready.state, { kind: "closed", rv: c.rv, code: 4429 }).state).toEqual({
       kind: "expired",
     });
-    const ready = webLinkStep(webLinkStart().state, { kind: "code-ready", code: c });
-    expect(webLinkStep(ready.state, { kind: "closed", code: 4429 }).state).toEqual({
-      kind: "expired",
+  });
+
+  test("the retired leg's close/opened after a rotation does not touch the new leg", () => {
+    const first = code();
+    const rotated = webLinkStep(showing(first), { kind: "tick", now: WEB_QR_ROTATE_MS });
+    expect(rotated.effects).toEqual([{ kind: "close-mailbox" }, { kind: "new-code" }]);
+    const second = code(WEB_QR_ROTATE_MS, 0x45);
+    const ready = webLinkStep(rotated.state, { kind: "code-ready", code: second });
+    // The OLD socket's close lands while the new leg is still opening: not an expiry.
+    const oldClose = { kind: "closed", rv: first.rv, code: 1000 } as const;
+    const afterOldClose = webLinkStep(ready.state, oldClose);
+    expect(afterOldClose).toEqual({ state: ready.state, effects: [] });
+    // A stale `opened` of the old leg never shows the new QR early.
+    expect(webLinkStep(ready.state, { kind: "opened", rv: first.rv, now: 1 }).state.kind).toBe(
+      "starting",
+    );
+    const shown = webLinkStep(afterOldClose.state, {
+      kind: "opened",
+      rv: second.rv,
+      now: WEB_QR_ROTATE_MS,
+    });
+    expect(shown.state.kind).toBe("showing");
+    // And once the new QR is up, the old close does not throw it away either.
+    expect(webLinkStep(shown.state, oldClose)).toEqual({ state: shown.state, effects: [] });
+    // The new leg's own close still rotates.
+    expect(webLinkStep(shown.state, { kind: "closed", rv: second.rv, code: 4410 }).effects).toEqual(
+      [{ kind: "new-code" }],
+    );
+  });
+
+  test("an old leg's close while comparing is ignored", () => {
+    const c = code();
+    const state = comparing(c).state;
+    expect(webLinkStep(state, { kind: "closed", rv: "x".repeat(22), code: 1000 })).toEqual({
+      state,
+      effects: [],
     });
   });
 

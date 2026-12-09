@@ -142,10 +142,11 @@ export type WebLinkState =
 
 export type WebLinkEvent =
   | { readonly kind: "code-ready"; readonly code: WebLinkCode }
-  | { readonly kind: "opened"; readonly now: number }
+  /** `rv` names the leg (its code's rendezvous): a retired leg's late events are ignored. */
+  | { readonly kind: "opened"; readonly rv: string; readonly now: number }
   | { readonly kind: "tick"; readonly now: number }
   | { readonly kind: "message"; readonly text: string }
-  | { readonly kind: "closed"; readonly code: number };
+  | { readonly kind: "closed"; readonly rv: string; readonly code: number };
 
 export type WebLinkEffect =
   /** Make a fresh code (new identity included) and send `code-ready`. */
@@ -170,6 +171,10 @@ const rotate = (closeLeg: boolean): WebLinkStep => ({
 });
 
 export function webLinkStep(state: WebLinkState, event: WebLinkEvent): WebLinkStep {
+  if ((event.kind === "opened" || event.kind === "closed") && event.rv !== currentRv(state)) {
+    // Not the current leg (e.g. the close of the leg a rotation retired): never ours.
+    return stay(state);
+  }
   switch (state.kind) {
     case "starting":
       return stepStarting(state, event);
@@ -282,6 +287,10 @@ function stepComparing(
     state: { kind: "linked", code: state.code, card: state.card, granted },
     effects: [{ kind: "close-mailbox" }],
   };
+}
+
+function currentRv(state: WebLinkState): string | undefined {
+  return "code" in state ? state.code?.rv : undefined;
 }
 
 function openWith(code: WebLinkCode, text: string) {
