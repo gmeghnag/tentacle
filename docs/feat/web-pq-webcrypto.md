@@ -1,6 +1,6 @@
 # feat/web-pq-webcrypto — WebCrypto ML-KEM/ML-DSA backend for the browser (slice S1)
 
-> **Status:** context — **BLOCKED** on the precondition check (Chrome stable default-on); Implementation NOT approved
+> **Status:** implementation — **APPROVED** (orchestrator delegation, 2026-12-09); gate verified (Chrome 158 stable default-on)
 > **Branch:** `feat/web-pq-webcrypto`
 > **Size:** M · **Blast:** cross-module · **Suited:** strong model executes; fresh-context Review (transport seam)
 > **Changelog:** none (no user-visible surface until `apps/web`, S5)
@@ -125,8 +125,243 @@ or run the probe above and paste its output here, then re-run the planner.
 
 *— claude-opus-5-5, 2026-12-09*
 
-Not written: it stands on the default-on fact above, which is unverified.
-NOT approved.
+**APPROVED** — every choice below is a recommended option under the owner's
+delegation; none weakens an AGENTS §7 trust rule (the wire, the daemon's
+authorize and the registry are untouched; the browser stays an untrusted
+initiator), so there are no owner questions.
+
+### Load-bearing assumption
+
+**The E2E v4 handshake needs exactly three things from a crypto backend — a
+`PqKem`, a `PqIdentity {publicKey, sign}` and a `PqVerify` — and nothing in the
+Noise/client stack it runs on needs Bun or Node.** If true, the web backend is a
+leaf module and the wire is untouched.
+
+- The three seams: `NoiseChannelOptions.kem: PqKem`, `.identity: PqIdentity`,
+  `.verify: PqVerify` (`packages/transport/src/noise-channel.ts:155-174`);
+  `PqIdentity` is `{publicKey, sign(message, context)}` (`:142-146`), called
+  only through `signStep` (`:95-106`) and `verifyStep` (`:109-124`). Nothing
+  in the handshake reads a seed: the computer and the tests close a seed over
+  `sign` (`packages/transport/test/support/pq-test-identity.ts:27`,
+  `packages/daemon/src/device-accept.ts:208`), so a closure over a
+  non-extractable `CryptoKey` fits the same slot.
+- Browser-bundleable, **verified 2026-12-09** (scratch
+  `.tentacle/tmp/web-pq-webcrypto/bundle.ts`): `Bun.build({target:
+  "browser"})` of an entry importing `noise-channel.ts`,
+  `client/src/secure-channel.ts` and `client/src/index.ts`
+  (`webSocketCarrierFactory`, `RemoteClient`) →
+
+  ```
+  success true outputs 1
+  bytes 601394
+  node: imports []
+  require(node: []
+  Bun.* refs []
+  process.* refs []
+  ```
+
+### Preconditions
+
+- **Chrome stable default-on** — the Finding above (Chrome 158 probe):
+  ML-KEM-768 encaps/decaps, ML-DSA-65 with `context`, `raw-public` export,
+  non-extractable private key refusing `pkcs8`.
+- **Bun's WebCrypto runs the same handle-based calls**, so the backend is
+  unit-testable under `bun test` with no browser — verified 2026-12-09
+  (`.tentacle/tmp/web-pq-webcrypto/bun-handle.ts`, Bun 1.4.5):
+
+  ```
+  {"sig":3309,"pk":1952,"extractable":false,"bunVerify":true,"bunVerifyWrongCtx":false,
+   "pkcs8":"refused InvalidAccessError","raw-seed":"refused InvalidAccessError","kemCross":true}
+  ```
+
+  i.e. a non-extractable ML-DSA key signs by handle, `bunPq.sigVerify` accepts
+  it and rejects a wrong context, and ML-KEM interoperates with `bunPq`.
+- `pq-bun.ts` already uses the browser's API shape (`PqSubtle`,
+  `packages/transport/src/pq-bun.ts:33-68`; calls `:107-195`), and its
+  `getPublicKey`/`raw-seed` members are the only Bun-specific ones — the web
+  backend needs neither.
+- The seed-based `PqSign` (`pq-native.ts:66-76`) **cannot** be implemented
+  with a non-extractable key (`sigKeygen` returns the seed). It has no
+  handshake caller; the handshake takes `PqIdentity` (above).
+- `PqKem.backend` is a closed union `"bun-boringssl" | "cryptokit" | "aws-lc" |
+  "none"` (`pq-native.ts:54`); its only consumers assign it or log it
+  (`apps/mobile/App.tsx:433`, `noise-channel.test.ts:1855`) — no exhaustive
+  switch, so adding a member is additive.
+- The daemon's `/e2e` route has no Origin check (`packages/daemon/src/ws-server.ts:413-417`),
+  so a page on `http://127.0.0.1:<port>` can dial a test daemon; an
+  unregistered key with no pairing window is denied by the authority.
+- Test-daemon pattern to copy for the repro: `store()` + `serve()` + `addDevice`
+  + `initialize` over `RpcPeer` (`packages/daemon/test/ws-device-route.test.ts:140-215`).
+
+### Design
+
+One new leaf module, `packages/transport/src/pq-webcrypto.ts`, reached only
+through a new subpath `@tentacle/transport/pq-webcrypto` (like `pq-bun`,
+`packages/transport/package.json` `exports`). It imports only `./pq-native.ts`
+(values) and `import type` from `./noise-channel.ts` (erased).
+
+```ts
+export interface WebPqIdentity extends PqIdentity {}          // {publicKey, sign}; no key, no seed exposed
+export interface WebCryptoPq extends PqKem {                   // backend: "webcrypto"
+  readonly sigVerify: PqVerify;
+  generateIdentity(): Promise<WebPqIdentity>;
+}
+export function webCryptoPq(subtle: SubtleCrypto): WebCryptoPq;
+export type WebPqRefusal =
+  "no-webcrypto" | "no-ml-kem" | "no-ml-dsa" | "context-ignored" | "key-extractable";
+export function detectWebCryptoPq(subtle: SubtleCrypto | undefined):
+  Promise<{ readonly ok: true; readonly pq: WebCryptoPq } | { readonly ok: false; readonly reason: WebPqRefusal }>;
+```
+
+- **KEM:** `kemKeygen`/`kemEncaps`/`kemDecaps` are `pq-bun.ts:107-146`
+  verbatim in behaviour: same length checks, same `PqError` messages (the
+  FIPS 203 encapsulation-key refusal), `dk` an opaque handle around a
+  non-extractable `CryptoKey`, results copied into exact-length `Uint8Array`s.
+  The shared constants come from `pq-native.ts:13-27`.
+- **Identity (handle-based ML-DSA):** `generateIdentity()` calls
+  `generateKey({name:"ML-DSA-65"}, false, ["sign","verify"])`, exports only
+  the public key (`raw-public`, checked = 1952), and returns
+  `{ publicKey, sign }` where `sign(message, context)` checks the context
+  (≤ 255) and signs by the closed-over private `CryptoKey`, checking the
+  signature = 3309. The private key is never returned, never a property, and
+  never exported. Keys live in tab memory only (eval D2): nothing here stores.
+- **Verify:** `sigVerify` = `pq-bun.ts:185-195` (lengths → `false`, import
+  `raw-public`, any throw → `false`).
+- **`subtle` is injected**, not read at module load (unlike `pq-bun.ts:70`):
+  the browser passes `globalThis.crypto?.subtle`, tests pass Bun's or a
+  wrapping fake. Importing the module never touches `crypto`.
+- **Feature detect = a trial run, not `SubtleCrypto.supports`:** one KEM
+  round trip (secrets equal, sizes right), one identity whose `sign` verifies
+  under its context and does NOT verify under a different context, and a
+  `pkcs8` export of that private key that must be refused. It returns the
+  backend only when all pass, so no caller can hold an unproven backend; it
+  never throws (a throw maps to the step's refusal). This mirrors the phone's
+  refuse-before-QR rule (`selectPhoneKem`'s `update-app`,
+  `apps/mobile/src/pq-select.ts:8-13`); S5 maps every refusal to the one
+  «unsupported browser» screen.
+- `PqKem.backend` gains `"webcrypto"` (`pq-native.ts:54`), and the module
+  header comment (`pq-native.ts:1-11`) names the new backend.
+- **Wire unchanged:** no edit to `noise.ts`, `noise-channel.ts`,
+  `noise-frame.ts`, `pq-identity.ts`, `client/`, `daemon/`, `protocol/`.
+  No `protocol.d/` note (no wire change), no `E2E_CHANNEL_VERSION` change.
+
+#### Orchestrator decisions (delegated; recommended option taken)
+
+- **OD1 — interface:** implement `PqKem` + `PqVerify` + a handle-based
+  `generateIdentity()` (what the handshake consumes), **not** the seed-based
+  `PqSign`. Rejected: changing `PqSign` to handles for every backend (touches
+  the computer, the phone and apps-host for no S1 benefit).
+- **OD2 — detect:** trial run (above). Rejected: `SubtleCrypto.supports`
+  alone — it proves names, not that `context` is honoured or the key stays
+  non-extractable.
+- **OD3 — `subtle` injected** (testable under Bun, no import-time side effect).
+- **OD4 — repro admission:** the Chrome repro registers the browser's key with
+  `addDevice` in a throwaway config dir under `.tentacle/tmp/` (the `web`
+  verdict is S2). Product code gains no admission path.
+- **OD5 — a committed browser-bundle guard** (test 6 below): cheap, and it
+  catches a future `node:`/`Bun.` import that would break S5 silently.
+
+### Files
+
+1. `packages/transport/src/pq-native.ts` — `"webcrypto"` in the `backend`
+   union (`:54`); header line naming the backend.
+2. `packages/transport/src/pq-webcrypto.ts` — new (above).
+3. `packages/transport/package.json` — `"./pq-webcrypto": "./src/pq-webcrypto.ts"`.
+4. `packages/transport/test/pq-webcrypto.test.ts` — new (below).
+
+No changelog fragment: no user-visible surface until `apps/web` (S5).
+
+### Failure modes
+
+| Case | Behaviour / convergence |
+|---|---|
+| No `crypto.subtle` (insecure context, old browser) | `detect` → `no-webcrypto`; no backend handed out. |
+| ML-KEM or ML-DSA missing / `NotSupportedError` | `detect` → `no-ml-kem` / `no-ml-dsa`. Never a flag, never a fallback (Q1). |
+| A browser that ignores `context` | `detect` → `context-ignored` (else every handshake would fail at the daemon's verify with a confusing error). |
+| A browser that leaves the private key exportable | `detect` → `key-extractable`. |
+| Peer sends a malformed `ek` / wrong-length `ct` | `PqError` with `pq-bun`'s messages → `kemFailureMessage` → `handshake-failed` (`pq-native.ts:86-90`). |
+| A wrong but well-formed `ct` | implicit rejection, a different secret → the AEAD fails → handshake fails closed (as `pq-bun.ts:137-140`). |
+| `sign` throws or returns garbage | `signStep` → `handshake-failed "ml-dsa signing failed"` (`noise-channel.ts:95-106`); never key material. |
+| Peer signature bad / `verify` throws | `false` → `verifyStep` → `handshake-failed` (`:109-124`). |
+| `ArrayBuffer` results / offset views | copied into fresh exact-length `Uint8Array`s, length-checked. |
+| Daemon denies the key | authenticated `denied` → `ChannelError("unauthorized")` (`packages/client/src/secure-channel.ts:19-33`): terminal, no retry loop. |
+| Version skew | none: the wire is unchanged; a skew stays the existing `version-mismatch`. |
+| Tab closed / reload | keys gone (memory only, eval D2) — by design. |
+
+### Tests
+
+New `packages/transport/test/pq-webcrypto.test.ts`, run under Bun's
+`crypto.subtle`. **Red first:** create `pq-webcrypto.ts` as a stub that
+exports the names and returns wrong values (`backend: "none"`, zero-filled
+outputs, `detect` → `{ok:false,"no-webcrypto"}`), show the tests failing on
+their **assertions** (not an import error, AGENTS-core §4), then implement.
+
+1. **KEM interop both ways** with `bunPq`: web keygen → bun encaps → web
+   decaps (equal); bun keygen → web encaps → bun decaps (equal); sizes 1184 /
+   1088 / 32.
+2. **KEM refusals, same contract as `bunPq`** (`describe.each([bunPq, web])`):
+   wrong-length `ek`/`ct` reject with the same `PqError` message; an `ek` that
+   fails the modulus check rejects with the FIPS 203 message.
+3. **Identity is handle-based:** a spy `subtle` (wrapping Bun's) records that
+   the ML-DSA `generateKey` got `extractable === false` and that no
+   `exportKey` other than `raw-public` was ever called; the identity's own
+   keys are exactly `["publicKey","sign"]`; `bunPq.sigVerify` accepts its
+   signature under the context and rejects it under another; a 256-byte
+   context rejects. Mutation (§9): flip to `true` → the spy assertion fails.
+4. **Full E2E v4 handshake, wire unchanged:** `noiseInitiator` with
+   `{kem: web, identity: await web.generateIdentity(), verify: web.sigVerify}`
+   ↔ `noiseResponder` with `bunPq` + `TEST_PQ`, over `createByteCarrierPair`
+   (`packages/transport/src/channel.ts:196`; shape: `connected()`,
+   `noise-channel.test.ts:268-301`). Both resolve; the responder's
+   `remotePqId` equals `pqIdOf(identity.publicKey)`; a message round-trips
+   both ways. Negative: responder `authorize → false` → initiator rejects
+   `denied`.
+5. **Detect:** Bun's subtle → `ok`, `pq.backend === "webcrypto"`; then fakes
+   wrapping Bun's, each breaking ONE thing: `undefined` → `no-webcrypto`;
+   ML-KEM `generateKey` rejects `NotSupportedError` → `no-ml-kem`; ML-DSA
+   likewise → `no-ml-dsa`; `verify` always `true` → `context-ignored`;
+   `pkcs8` export succeeds → `key-extractable`. `detect` never throws.
+6. **Browser-bundle guard:** `Bun.build({target:"browser"})` of
+   `src/pq-webcrypto.ts` + `src/noise-channel.ts` succeeds and its output has
+   no `node:` import and no `Bun.` reference. Mutation: add
+   `import "node:fs"` to `pq-webcrypto.ts` → fails.
+7. **Existing E2E suites unchanged and green** (the wire proof):
+   `bun test packages/transport/test/noise-channel.test.ts
+   packages/transport/test/pq-identity.test.ts
+   packages/client/test/secure-channel.test.ts
+   packages/daemon/test/ws-device-route.test.ts`, with
+   `git diff --stat main -- packages/transport/src/noise*.ts
+   packages/transport/src/pq-identity.ts packages/client packages/daemon
+   packages/protocol` empty.
+
+**Chrome repro (executor; script + output pasted into Execution).** In
+`.tentacle/tmp/web-pq-webcrypto/`, one Bun harness `repro.ts`:
+
+1. Start a test daemon exactly like `ws-device-route.test.ts:140-215`
+   (throwaway config dir, `loadOrCreateIdentity`, `DeviceAuthority`,
+   `startWsServer` with `devices`, `port: 0`, then read the bound URL).
+2. `Bun.build` a page entry (`target: "browser"`) and serve it from a second
+   `Bun.serve` on `127.0.0.1` with three routes: `/` (the page + the daemon's
+   `publicKey`, its ML-DSA fp and the `/e2e` URL as JSON), `POST /register`
+   (the page's X25519 public key + ML-DSA public key → harness computes
+   `pqIdOf` and calls `addDevice`; skipped in the negative run) and
+   `POST /result`.
+3. The page: `detectWebCryptoPq(crypto.subtle)` → `generateStaticKeypair(systemRandom)`
+   + `pq.generateIdentity()` → `/register` →
+   `secureChannelFactory(webSocketCarrierFactory(url), {staticKey, random:
+   systemRandom, kem: pq, identity, verify: pq.sigVerify, remoteStatic,
+   remotePqId})()` → `RpcPeer` `initialize` → `POST /result` with
+   `{ok, backend, protocolVersion, error?}`.
+4. Launch Chrome with the Finding's command (`--headless=new --disable-gpu
+   --no-first-run --user-data-dir=<tmp profile>`, no feature flags) on the
+   page URL **without** `--dump-dom`; the harness waits for `/result` with a
+   throwing 30 s timeout, then kills Chrome. The harness's `/result` is the
+   observable (no reliance on virtual time).
+
+**Pass:** positive run → `{"ok":true,"backend":"webcrypto","protocolVersion":<PROTOCOL_VERSION>}`
+and the daemon's audit shows the device connection open; negative run (no
+`/register`) → the page reports a `ChannelError` of kind `unauthorized`
+(authenticated deny). Chrome version printed alongside.
 
 ## Execution
 
