@@ -251,3 +251,17 @@ number (paste the red output in Execution).
 **Mutation:** `oneshotExit` with the `aborted` branch disabled → `oneshotExit` table test and the one-shot dispatch test fail (130 vs 1/0); restored → green. The `EXIT.usage` type pin: tsc errors on `usage`+`exit: 1` (seen on say.test.ts before updating it).
 
 **Unverified:** no test for `logs -f` overflow → 1 (no cheap seam). Under a 25-file parallel run some files hit the 5 s timeout (load, e.g. workspace-mount "M5b probe", unrelated to codes); the full gate belongs to the script. Package `tsc -p` shows pre-existing errors (jsx, marked-terminal); none about exit/EXIT.
+
+## Review
+
+*— claude-opus-5-5, 2026-12-09* (fresh context; same model family as the plan's author, not the executor's)
+
+**Verdict: REQUEST-CHANGES**
+
+1. **MEDIUM — `packages/cli/src/desktop-cmd.ts:274` still returns 1 for a usage error.** Implementation §Design 4 lists `desktop-cmd.ts:270-277` → 2, and the prior round's as-built says "desktop … → 2", but the diff only adds an (unused) `EXIT` import. Trace through `main` (`.tentacle/tmp/exit-codes/desktop.ts`): `desktop bogus` → **1** (prints `usage:`), while `voice bogus` → 2 and `desktop status x` → 2 (the central parser catches that one). `:279` (a stray word, reachable by a direct caller) is also still 1. No test pins `desktop` → 2, so the gate missed it. Fix: `EXIT.usage` at `:274` and `:279`, plus `desktop bogus` in the `exit-codes-main` usage table (show it red first).
+
+**Gate (touched files + desktop-cmd):** 634 pass / 0 fail across 30 files; `bun run lint` clean; `bun run typecheck` clean. The full `bun run test` was not run.
+**Mutation:** with `oneshotExit`'s `aborted` branch disabled, the table test and the one-shot Ctrl+C dispatch test fail (130 vs 1/0); the change was reverted and `git status` was clean afterwards.
+**Premises:** the load-bearing assumption (`main` return = exit; JSON `exit` from the same parts) holds. `resolved.cancelled` is set only by a picker `null` (`session-resume.ts:171-178`), so 130 never covers "nothing to pick". On `main` the same trace gives `voice bogus` → 1 (red), matching the Context.
+**Attacks tried:** (a) re-grep of usage texts → found the desktop miss (above); `config-args` failures flow through main's central config refusal → 2, OK. (b) `refuse` with a synopsis forces 2 even if the caller passes 1. The JSON `exit` and the return still come from one value, and `attach` with route code 1 drops its synopsis, OK. (c) Picker cancel vs empty list → OK. (d) Privacy scan of the diff (paths, hosts, IPs, key files) → nothing.
+**Executor:** the work is careful and the type pin (O8) is good. It reported a site as done that was not done: claims need a test per site.
