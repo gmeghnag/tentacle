@@ -584,3 +584,32 @@ explicitly. If the PNGs are waived, I have nothing else open: this round would P
 
 **Executor behaviour:** honest. It did not work around the permission refusal, and it left
 precise steps to finish.
+
+### Round 3
+
+*— claude-opus-5-5, 2026-12-09*
+
+**Verdict: PASS** (APPROVE-WITH-NITS).
+
+**Finding 1 (MEDIUM, screenshots): closed.** The orchestrator committed the four PNGs as
+`docs/feat/web-chat-polish/{light,dark}-{1440,1280}.png`, and I looked at all four:
+- the 4B column has the grant facts and «Agents in this session» (Main agent plus one sub-agent,
+  each state in words);
+- the code is highlighted, with a gutter of line numbers and «✓ Copied» on the first block, «Copy»
+  on the second;
+- the table's numeric column is right-aligned with tabular digits;
+- the ask row says «Asked by: Explore 1»;
+- the header reads «Waiting for your phone», and the grey banner is gone;
+- dark mode is really dark, through `preferredColorScheme`. The plan's `--force-dark-mode` did
+  not work, and this deviation is stated.
+
+The fixtures are generic («Studio Mac», `~/project`). A `strings` scan of the PNG files finds no
+user name, host name or `/Users/` path. `git diff HEAD~1` contains only the PNGs and the doc, so
+there was no code to mutate and no regression is possible.
+
+**Nit (not blocking):** the `fs_edit` tool row is collapsed in the fixture, so none of the PNGs
+shows the coloured diff body (signs and backgrounds). Its logic is unit-tested, with a mutation
+check, in `diff-rows.test.ts`. Its look has not been seen on a rendered page.
+
+**Checks:** `bun run typecheck` is clean, `bun run lint` is clean, and
+`bun test apps/web/test` = 88 pass, 0 fail.
