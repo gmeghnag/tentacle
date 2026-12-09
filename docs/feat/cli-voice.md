@@ -365,3 +365,38 @@ After: `"Error · unknown option --bogus\nusage: tentacle [-i] …"`, exit 1 (pi
 **Verification run here**: the 29 touched/covering test files — **695 pass, 0 fail**.
 `biome check` on the 41 changed files: clean. `tsc -p packages/cli`: no error in a touched
 file (that config's other errors are pre-existing, unrelated). Full gate: the orchestrator's.
+
+## Review
+
+*— claude-opus-5-5, 2026-12-09* (fresh context; same model family as the planner, different from the executor — deepseek)
+
+**Verdict: APPROVE-WITH-NITS** (no HIGH/MEDIUM).
+
+**Gate.** `bun run lint` clean; `bun run typecheck` exit 0; touched files (13) 423 pass / 0 fail.
+Full `bun run test` twice: 26296 pass · 24 skip · 6 fail — all 6 are spawn/timeout tests
+(`docker/ssh-dialer`, `cli/serve-start` RA4, `cli/signal-owner-main` SIGTERM), untouched by the
+diff; rerun in isolation 43 pass / 0 fail (load average ≈ 10 on a shared Mac). Mobile e2e not
+run: no mobile, protocol or relay file in the diff.
+
+**Mutations.** M1 D5 stripping off (`CONTROLS` no-op) → say.test 3 fail. M2 `Error` word →
+`[error]` → main.test 13 fail. M3 connect.ts way-back command moved BEFORE the queued line →
+connect.test 45 pass (survives, nit 2). All reverted; `git status` clean.
+
+**Attacks tried.** (1) hostile field text (ESC, C1, `\r`, `\n` in `what`) — stripped, pinned.
+(2) §7 Ink-owns-terminal: every migrated write is the same sink at the same moment (pre-mount
+or post-unmount); `plain.finish` path still `process.stderr.write` after unmount as before.
+(3) other paths to the kept line: the `/move` hop (`hop-targets.ts:656,663`) routes `log`
+through `notify(info(untrustedText(line)))`, which flattens the new two-line render — nit 1.
+(4) privacy scan of the diff (IPs, user/host names, key paths): none. (5) exit codes: each
+`refuse`/`say.error` `exit` equals the returned value at its site.
+
+**Nits.**
+1. `engine-runtime.ts:700-708` + `hop-targets.ts:656` — in a hop the kept notice now reads
+   `pod-x still running tentacle attach pod-x` (no separator; was `… · tentacle attach …`).
+2. `connect.ts:515-525` — "command stays last" after the queued line is not pinned by a test (M3).
+3. `say.ts:152-156` `lines()` trims each line, so a `MissingComputerError` candidate list loses
+   its own indent (re-indented by 4); acceptable, unlike the plan's "indents kept" wording.
+
+**Holds.** D1–D5 as planned; drift (main.ts keeps the 7 `[daemon]` log lines) is documented and
+in the ratchet baseline. **Executor:** scope respected, tests updated at the boundary, honest
+about not running the full gate.
