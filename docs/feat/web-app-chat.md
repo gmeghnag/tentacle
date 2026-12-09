@@ -471,7 +471,101 @@ the phone → «Access ended» (screenshots or a short note; no deploy).
 
 ## Execution
 
-*(empty until executed)*
+*— claude-opus-5-5, 2026-12-09*
+
+**Load-bearing check re-run first** (throwaway test, a real `RemoteClient` over a
+real web-principal `Connection`, deleted afterwards — now made permanent as
+`apps/web/test/web-session.test.ts`):
+```
+turn1 text,turn_end
+asks ["?"]
+turn2 tool_start,tool_result,turn_end
+errors []
+methods initialize,session/open,session/snapshot,session/prompt,session/enqueue,session/cancel
+ 1 pass
+```
+Holds. Repro 1 also still holds (`apps/` had no `web`).
+
+**As built, in order.** `apps/web/package.json` + `bun install` (`bun.lock`);
+`apps/web/tsconfig.json`; root `package.json` (`typecheck` gains
+`tsc -p apps/web --noEmit`, `web:dev`, `web:build`). Pure modules, each first as
+a stub with wrong values, its test shown red on the assertions, then
+implemented: `block-lane.ts` (4/4 red), `composer-keys.ts` (3 red; the
+"→ none" cases pass trivially on a stub that always says `none`),
+`web-asks.ts` (5/5), `page.ts` + `relays.ts` (8/8), `compose-adapter.ts` (5/6;
+the structural "no reclaim key" check passes on the stub too), `strings.ts` +
+`expiry.ts` + `browser-label.ts` (6/6), `build/harden.ts` (6/6),
+`build/forbid-native.ts` (1/2). Effects: `web-session.ts`, `link-driver.ts`
+(non-vacuity shown by mutation, below). Components, `index.html`,
+`vite.config.ts`, `styles.css`, `scripts/web-build.ts`,
+`apps/web/deploy/Caddyfile.web`, `changelog.d/web-app-chat.added.md`.
+
+**Mutations (§9), each reverted after:**
+- M1, the requester resolves `{allowed:true}`: `web-asks.test` 4 fail;
+  `web-session.test` fails ON the property (`session/resolve_permission`
+  appears in the sent frames, checked right after the phone sees the ask).
+- M2, the page subscribes `onReturned` (which reclaims): `web-session.test`
+  fails at its final check (`session/reclaim` appears).
+- M3, `table` → `prose`: `block-lane.test` fails with `"table:prose"`.
+
+**Evidence.**
+`bun run web:build --verify`:
+```
+web build sha256 (run 1): 949c06c446fb323f40cb10c68090654233c8ce80095f599d519b9a4bab6d4b48
+web build sha256 (run 2): 949c06c446fb323f40cb10c68090654233c8ce80095f599d519b9a4bab6d4b48
+web build reproducible: OK
+```
+The built `index.html` head (`forbidNative` did not trip: no RN/Expo/Bun/Node
+in the bundle):
+```html
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src wss://relay.tentacle.so; base-uri 'none'; form-action 'none'">
+<script type="module" src="/assets/index-BRcp2p3S.js" integrity="sha384-LblHmSPsf5p1hVznXRMn4fcLGM0u06mqJATDHGt8zUqYiGQx5o0+z1UR5mIsV1bq" crossorigin="anonymous"></script>
+<link rel="stylesheet" href="/assets/style-C-DxVDI-.css" integrity="sha384-+vvmTdxl54haQ9z+C51Do8rZ5bvQAfYivDkde2Np+tw7hIuhZGFW+HXSjuPtLotq" crossorigin="anonymous">
+```
+Narrow checks: `bun test apps/web/test` 55 pass / 0 fail (12 files);
+`tsc -p apps/web --noEmit` clean; `biome check` on every changed file clean.
+
+**Drift from Implementation (and why):**
+1. **The refused recreate surfaces only through `onError`, as a plain `Error`.**
+   `RemoteClient.failSession` calls `onError(new Error("session S: recovery
+   failed: …"))` (`remote-client.ts:5088`): the RPC code is lost, the link
+   stays `up`, and no activity reaches `watch`. So `endedWhy` also maps the
+   client's own wording `session <id>: recovery failed:` → `session-gone`
+   (it already classifies the client's `terminalReason` text the same way).
+   Proven over the real daemon: the redial lands on a host that lost `S`, the
+   allowlist refuses the recreate's `create`/`messages` (`-32001` seen), the
+   page ends `session-gone`, and the second host has no session `S`.
+2. `EndedWhy` gained `version-mismatch` (the plan's version-skew row:
+   "Update tentacle on the computer") and `disconnected` (any other stop).
+3. Component files merged, not split: `transcript/Rows.tsx` (UserBubble,
+   PendingRow, ToolRow, NoticeRow, AskWaiting) and `screens/Screens.tsx`
+   (Detecting, Unsupported, Linking = Landing + Compare, Ended); plus
+   `screens/Session.tsx`, `transcript/Prose.tsx`, `src/virtual.d.ts`.
+4. Added `safe-href.ts` (+ test): a markdown link from model output becomes a
+   link only for `https:`/`http:`/`mailto:` (`javascript:`/`data:` stay text).
+5. Added `link-driver.test.ts` (the failure-modes table names a driver test
+   with a fake socket; the Tests list did not). The recreate test lives in
+   `web-session.test.ts` (it needs the real daemon), not in the dial test.
+6. `apps/web` devDeps add `@tentacle/{daemon,agent,tools}` and `zod` for the
+   boundary tests, as `apps/mobile` does. Pins: `vite` 8.4.2,
+   `@vitejs/plugin-react` 6.3.1, `@types/react-dom` 19.3.0.
+7. `web:dev` is `bun run --cwd apps/web dev` (the `vite` binary lives in
+   `apps/web/node_modules`). The lane CSS is a virtual stylesheet
+   (`virtual:lanes.css`) generated from `block-lane.ts`'s constants.
+8. `vite.config.ts` `resolve.dedupe: ["marked", …]`: the phone's
+   `markdown.ts` imports `marked` from `apps/mobile`; the page bundles its own
+   pinned copy.
+
+**Not verified here:** the manual Chrome run (landing → compare → session →
+ask «waiting on the phone» → revoke → «Access ended») against a local daemon,
+relay and the paired phone was NOT done in this run: it needs Chrome with
+WebCrypto ML-KEM/ML-DSA and the phone. How: `bun run web:dev`, open it in an
+up-to-date Chrome, scan with the phone (Settings → Connect a browser).
+Full `bun run check`: left to the orchestrator's gate.
+
+**Debt seen:** the bundle is 653 KB (the `@tentacle/client` index pulls
+everything; Vite warns about chunk size) — a subpath-only import set would
+cut it. Plus the deliberate debt listed under Review.
 
 ## Review
 

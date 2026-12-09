@@ -1,0 +1,30 @@
+{
+  "name": "@tentacle/web",
+  "version": "0.14.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite"
+  },
+  "dependencies": {
+    "@tentacle/client": "workspace:*",
+    "@tentacle/core": "workspace:*",
+    "@tentacle/protocol": "workspace:*",
+    "@tentacle/transport": "workspace:*",
+    "marked": "12.0.2",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "uqr": "0.1.3"
+  },
+  "devDependencies": {
+    "@tentacle/agent": "workspace:*",
+    "@tentacle/daemon": "workspace:*",
+    "@tentacle/tools": "workspace:*",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "vite": "8.4.2",
+    "zod": "3.23.8"
+  }
+}
