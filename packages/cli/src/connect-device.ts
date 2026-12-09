@@ -54,7 +54,11 @@ import {
   writeRecord,
 } from "./connect-store.ts";
 import { type ConnectDeps, type ConnectOptions, connectTui } from "./connect.ts";
+import { createVoice } from "./say.ts";
 import { untrustedText } from "./untrusted-text.ts";
+
+/** Its lines go to the caller's plain `write` (docs/feat/cli-voice.md): no colour. */
+const PLAIN = createVoice({ colour: false });
 
 type Carrier = (address: string) => () => Promise<ByteCarrier>;
 
@@ -337,7 +341,7 @@ function unknownName(configDir: string, name: string): Error {
 export class MissingComputerError extends Error {}
 
 /**
- * `main`'s `[attach error]` text: ONE cleaned line, except our own
+ * The why of `main`'s `Couldn't attach`: ONE cleaned line, except our own
  * `MissingComputerError`, whose lines and indents are kept (each line cleaned).
  */
 export function connectErrorText(error: unknown): string {
@@ -424,7 +428,12 @@ export async function forgetComputer(
     try {
       await dropKey(deps.keys, gone.keyStore, gone.id);
     } catch (error) {
-      deps.write(`[attach] the key was not removed (${gone.keyStore}): ${messageOf(error)}\n`);
+      deps.write(
+        PLAIN.warning("attach.key_store", {
+          what: `The key was not removed from the ${gone.keyStore}`,
+          why: messageOf(error),
+        }),
+      );
     }
   });
   if (record === undefined) {
@@ -506,7 +515,10 @@ export async function pairLaptop(
       perProject: true,
       onCompare: (sas) => {
         deps.write(
-          `[attach] compare code ${formatPairingSas(sas)} — check the computer shows the same, then answer y there\n`,
+          PLAIN.info(
+            "pair.compare",
+            `Compare code ${formatPairingSas(sas)} · check the computer shows the same, then answer y there`,
+          ),
         );
       },
     });

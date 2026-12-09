@@ -156,7 +156,10 @@ describe("connect: buffered peer-error sink (never a raw write while Ink owns th
     // Nothing is written until the TUI has exited.
     expect(written).toEqual([]);
     sink.flush((line) => written.push(line));
-    expect(written).toEqual(["[attach] error: first\n", "[attach] error: second\n"]);
+    expect(written).toEqual([
+      "Warning · Connection error\n  ⎿ first\n",
+      "Warning · Connection error\n  ⎿ second\n",
+    ]);
     sink.flush((line) => written.push(line));
     expect(written).toHaveLength(2);
   });
@@ -184,7 +187,9 @@ describe("connect: buffered peer-error sink (never a raw write while Ink owns th
       },
     });
     expect(writtenDuringTui).toBe(0);
-    expect(written).toEqual(["[attach] error: invalid params for notification session/update\n"]);
+    expect(written).toEqual([
+      "Warning · Connection error\n  ⎿ invalid params for notification session/update\n",
+    ]);
   });
 
   // docs/feat/connect-via-relay.md D9: the device path's address refresh hangs
@@ -219,7 +224,7 @@ describe("connect: buffered peer-error sink (never a raw write while Ink owns th
     });
     expect(order).toEqual(["onClient", "startTui", "discovered"]);
     expect(writtenDuringTui).toBe(0);
-    expect(written).toEqual(["[attach] error: refresh failed\n"]);
+    expect(written).toEqual(["Warning · Connection error\n  ⎿ refresh failed\n"]);
   });
 
   // Fix round 1, finding 1 (docs/feat/images-off-reason.md): `connect` reaches a
@@ -560,7 +565,7 @@ describe("connect: quit detaches, resume attaches", () => {
   });
 
   test("RED: Esc in the --resume picker exits silently: nothing written, TUI never mounted, resolves (exit 0)", async () => {
-    // Mutation: write("[resume] cancelled\n") back in resumeFirst → `lines` is not empty.
+    // Mutation: write("resume cancelled\n") back in resumeFirst → `lines` is not empty.
     const g = gatedHost();
     const other = await device(g.host);
     await drain(other.newSession(undefined, crypto.randomUUID()).send("a"));
@@ -619,7 +624,7 @@ describe("connect: quit detaches, resume attaches", () => {
         },
       },
     );
-    expect(lines[0]).toBe("[resume] no session on this daemon; starting a new one\n");
+    expect(lines[0]).toBe("No session on this daemon · starting a new one\n");
     expect(linesAtMount).toBe(1);
     const other = await device(g.host);
     const older = crypto.randomUUID();
@@ -724,7 +729,7 @@ describe("connect: quit detaches, resume attaches", () => {
       },
     });
     const queued = written.find((l) => l.includes("1 queued message stays on the daemon")) ?? "";
-    expect(queued).toContain("[attach] 1 queued message");
+    expect(queued).toContain("1 queued message stays on the daemon");
     expect(queued.startsWith("\x1b[2m")).toBe(colour);
     expect(queued.endsWith("\x1b[22m\n")).toBe(colour);
     expect(queued.includes("\x1b")).toBe(colour);
@@ -927,13 +932,15 @@ describe("connect: TLS trust passthrough + insecure warning (docs/feat/client-tl
       dial,
       startTui: async () => {
         // The warning must NOT have leaked while Ink owns the terminal.
-        expect(written.filter((l) => l.includes("insecure"))).toEqual([]);
+        expect(written.filter((l) => l.includes("TLS verification"))).toEqual([]);
       },
     });
     expect(seen).toHaveLength(1);
     expect(seen[0]?.options).toEqual({ token: "t", tls });
     // The dev-only warning is flushed after the TUI exits (AGENTS §7).
-    expect(written.some((l) => l.includes("--insecure-skip-tls-verify"))).toBe(true);
+    expect(written).toContain(
+      "Warning · TLS verification is off\n  ⎿ the daemon's identity is not verified\n",
+    );
   });
 
   test("no insecure knob → no warning", async () => {

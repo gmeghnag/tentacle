@@ -7,10 +7,11 @@
  */
 import { join } from "node:path";
 import { type SessionRecord, projectKey } from "@tentacle/agent";
-import { type ChatMessage, type Notice, noticePlainText, warning } from "@tentacle/core";
+import { type ChatMessage, type Notice, shortSessionId, warning } from "@tentacle/core";
 import type { LogSessionStore } from "@tentacle/daemon";
 import type { NoticeFeed, SessionPick } from "@tentacle/tui";
 import { NoticeHub } from "./notice-hub.ts";
+import { type Message, type Voice, createVoice, msg } from "./say.ts";
 import { laptopSessionStore } from "./session-dirs.ts";
 import { findInOtherProjects, findRefInOtherProjects } from "./session-projects.ts";
 import { resolveResume } from "./session-resume.ts";
@@ -59,7 +60,7 @@ export interface ResumeRequest {
   /**
    * `uid` is tentacle's own choice, not the person's: a kept run's conversation
    * re-opened for an `attach` (docs/feat/detach-small-fixes.md item 5). Nobody
-   * asked, so the `[resume] <uid> — <title>` announcement is noise — it is
+   * asked, so the `Resuming <id> · <title>` announcement is noise — it is
    * written pre-mount and would be the last thing left on screen after exit.
    * Warnings and failures still print: they are what the person must know.
    */
@@ -87,9 +88,13 @@ export async function openTuiSessions(
   write: (line: string) => void,
   pick?: SessionPick,
   startup: readonly Notice[] = [],
-  /** RA6′ D1/D5. Default `refuse`: only the plain TUI attaches to a daemon session. */
-  opts: { readonly hosted?: HostedSessions } = {},
+  /**
+   * RA6′ D1/D5. Default `refuse`: only the plain TUI attaches to a daemon session.
+   * `voice`: what the lines are rendered in (docs/feat/cli-voice.md); default no colour.
+   */
+  opts: { readonly hosted?: HostedSessions; readonly voice?: Voice } = {},
 ): Promise<TuiSessions | { readonly exit: number }> {
+  const voice = opts.voice ?? createVoice({ colour: false });
   // One directory per project (docs/fix/session-store-per-project.md): the
   // resume AND the saver use it, so this folder's sessions are the only ones
   // offered. Old flat files at the root are ignored (no migration, pre-v0.1.0),
@@ -113,7 +118,9 @@ export async function openTuiSessions(
   }
   const choosing = resume.uid === undefined && resume.latest !== true;
   if (choosing && !pick) {
-    write("[resume] no terminal for the picker; resuming the newest session\n");
+    write(
+      voice.info("resume.no_picker", "No terminal for the picker · resuming the newest session"),
+    );
   }
   // Only the picker's own failure is reported as such; a store error propagates.
   let pickFailed: { readonly error: unknown } | undefined;
@@ -145,23 +152,27 @@ export async function openTuiSessions(
   if (pickFailed) {
     const { error } = pickFailed;
     write(
-      `[resume] picker failed: ${error instanceof Error ? error.message : String(error)}; not starting\n`,
+      voice.error("resume.picker_failed", {
+        what: "Couldn't show the session picker",
+        why: error instanceof Error ? error.message : String(error),
+        exit: 1,
+      }),
     );
     return { exit: 1 };
   }
   // Tentacle chose this uid (a live run's session, or a kept run's own
-  // conversation re-opened for an `attach`): the `[resume] <uid> — <title>`
+  // conversation re-opened for an `attach`): the `Resuming <id> · <title>`
   // announcement is noise — it is what the person sees pre-mount, and the
   // alternate screen hides it until exit. `silent`: it is tentacle's choice AND
   // there is nothing else to say. Warnings, and every error/refusal, still print.
   const silent = resume.live === true || resume.implicit === true;
   const quiet = silent && resolved.record === null && !resolved.fatal;
-  const lines =
-    silent && resolved.record !== null
-      ? resolved.notices.map((w) => `[resume] ${noticePlainText(w)}\n`)
-      : resolved.lines;
-  for (const line of quiet ? [] : lines) {
-    write(line);
+  // Silent with a record: everything but the closing `Resuming …` line (the
+  // skipped-file warnings come first, the announcement is always the last).
+  const said =
+    silent && resolved.record !== null ? resolved.messages.slice(0, -1) : resolved.messages;
+  for (const message of quiet ? [] : said) {
+    write(voice.render(message));
   }
   if (resolved.cancelled) {
     return { exit: 0 };
@@ -176,7 +187,11 @@ export async function openTuiSessions(
       return { notices, saver, resume: null, store, hosted: resolved.hosted };
     }
     write(
-      `[resume] session ${resolved.hosted} is hosted by tentacle daemon — resume it with: tentacle --resume ${resolved.hosted}\n`,
+      voice.error("resume.hosted", {
+        what: `Session ${shortSessionId(resolved.hosted)} is hosted by the daemon`,
+        next: `tentacle --resume ${resolved.hosted}`,
+        exit: 1,
+      }),
     );
     return { exit: 1 };
   }
@@ -202,6 +217,15 @@ export async function readSessionRecord(
   return loaded.status === "ok" ? loaded.record : null;
 }
 
+/** A slow exit's progress line: which sessions it still waits for, by short id. */
+export function savingMessage(ids: readonly string[]): Message {
+  const shown = ids.map((id) => shortSessionId(id)).join(", ");
+  return msg.progress(
+    "session.saving",
+    `Saving ${ids.length === 1 ? "session" : "sessions"} ${shown}…`,
+  );
+}
+
 /**
  * Run the TUI (`start`, given the session options to spread into `startTui`),
  * then `teardown` (dispose the runtime), then drain the saves and print what
@@ -215,8 +239,11 @@ export async function runSessionTui(
     readonly teardown: () => void | Promise<void>;
     readonly write: (line: string) => void;
     readonly drain?: DrainOptions;
+    /** The voice of the exit lines (docs/feat/cli-voice.md); default no colour. */
+    readonly voice?: Voice;
   },
 ): Promise<void> {
+  const voice = run.voice ?? createVoice({ colour: false });
   const options: TuiSessionOptions = {
     notices: sessions.notices,
     ...(sessions.resume ? { resumeMessages: sessions.resume.messages } : {}),
@@ -228,7 +255,8 @@ export async function runSessionTui(
       await run.teardown();
     } finally {
       const lines = await sessions.saver.drain({
-        onSlow: (ids) => run.write(`[session] still saving ${ids.join(", ")}…\n`),
+        onSlow: (ids) => run.write(voice.render(savingMessage(ids))),
+        voice,
         ...run.drain,
       });
       for (const line of lines) {

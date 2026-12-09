@@ -1154,7 +1154,7 @@ describe("createLocalRuntime (local over RPC)", () => {
     expect(plain(notices[0])).toMatch(/not saved — could not read the history back: .*closed/);
     const report = await saver.drain();
     expect(report).toHaveLength(1);
-    expect(report[0]).toMatch(/^\[session\] not saved: /);
+    expect(report[0]).toMatch(/^Warning · Session \S+ not saved\n/);
   });
 
   test("dispose right after a turn waits for its save, even a paged one (no close between two pages)", async () => {

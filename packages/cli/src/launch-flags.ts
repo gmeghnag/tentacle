@@ -10,6 +10,7 @@ import { recordTitleText } from "@tentacle/agent";
 import { shortSessionId } from "@tentacle/core";
 import type { SessionPick } from "@tentacle/tui";
 import { POD_DAEMON_MODES } from "./pod-resident.ts";
+import { createVoice } from "./say.ts";
 import { type ResumeScope, type ResumeStore, resolveResume } from "./session-resume.ts";
 import { untrustedText } from "./untrusted-text.ts";
 
@@ -108,6 +109,10 @@ export type DaemonSession =
   /** Start; `reopen` is the daemon-owned session to make live (absent: none). */
   | { readonly reopen?: string; readonly lines: readonly string[] };
 
+/** The resume messages in plain text (this file's own lines are a later task's, docs/feat/cli-voice.md). */
+const plainText = (m: Parameters<ReturnType<typeof createVoice>["render"]>[0]): string =>
+  createVoice({ colour: false }).render(m);
+
 /**
  * `select` resolved over the LAPTOP view of the project's store, with
  * `includeHosted` (OD7). Only a DAEMON-owned session is ever made live: a
@@ -139,7 +144,7 @@ export async function resolveDaemonSession(
     daemonOnly,
     { includeHosted: true },
   );
-  if (resolved.fatal) return { exit: 1, lines: resolved.lines };
+  if (resolved.fatal) return { exit: 1, lines: resolved.messages.map(plainText) };
   if (resolved.cancelled) {
     return noneToPick
       ? { lines: [`[daemon] no daemon session to resume in ${scope.cwd}\n`] }
@@ -152,7 +157,10 @@ export async function resolveDaemonSession(
       summary.status === "ok" ? ` · ${untrustedText(recordTitleText(summary.summary))}` : "";
     return {
       reopen: id,
-      lines: [...resolved.lines, `[daemon] hosting session ${shortSessionId(id)}${title}\n`],
+      lines: [
+        ...resolved.messages.map(plainText),
+        `[daemon] hosting session ${shortSessionId(id)}${title}\n`,
+      ],
     };
   }
   if (resolved.record !== null) {

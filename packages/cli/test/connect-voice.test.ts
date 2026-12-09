@@ -87,7 +87,7 @@ describe("tui-voice-off-despite-config: a config error is a NOTICE, never a sile
       );
       expect(voice.config).toEqual(VOICE_DEFAULTS);
       expect(written).toHaveLength(1);
-      expect(written[0]).toContain("[config]");
+      expect(written[0]).toContain("Warning · Couldn't read the config");
       expect(written[0]).toContain("config.jsonc");
       expect(written[0]).toContain("voice");
     });

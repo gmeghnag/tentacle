@@ -204,7 +204,7 @@ describe("`main attach <x>` names what to do", () => {
     const folder = await attach("/nonexistent/place");
     expect(folder).toEqual({
       code: 1,
-      err: `[error] /nonexistent/place has no daemon running — start one: cd /nonexistent/place && tentacle daemon, then retry\nusage: ${USAGE.attach}\n`,
+      err: `Error · /nonexistent/place has no daemon running — start one: cd /nonexistent/place && tentacle daemon, then retry\nusage: ${USAGE.attach}\n`,
     });
     // An id that fits nothing falls to rule 6, the workload attach — never the
     // daemon refusal a folder-shaped word gets.

@@ -25,11 +25,13 @@ import {
   isFullSessionId,
   isHexRef,
   matchSessionRef,
-  noticePlainText,
+  shortSessionId,
   warning as warn,
 } from "@tentacle/core";
 import type { LogSessionStore, SessionSummary } from "@tentacle/daemon";
 import type { SessionChoice, SessionPick } from "@tentacle/tui";
+import { tildePath } from "./pod-stderr-log.ts";
+import { type Message, msg } from "./say.ts";
 import { sessionRows } from "./session-projects.ts";
 
 /**
@@ -60,8 +62,8 @@ export interface ResumeScope {
 
 export interface ResumeResolution {
   readonly record: SessionRecord | null;
-  /** Lines to write before the TUI mounts. */
-  readonly lines: readonly string[];
+  /** What to say before the TUI mounts (docs/feat/cli-voice.md: the caller's voice renders it). */
+  readonly messages: readonly Message[];
   /** Notices to show inside the TUI. */
   readonly notices: readonly Notice[];
   /** Don't start: the requested session exists but can't be read. */
@@ -98,12 +100,9 @@ export async function resolveResume(
   const id = wanted === undefined ? undefined : wanted.id;
   if (id !== undefined) {
     if (!isValidSessionId(id)) {
-      return {
-        record: null,
-        lines: [`[resume] "${id}" is not a valid session id; not starting\n`],
-        notices: [],
-        fatal: true,
-      };
+      return fatal(
+        msg.error("resume.invalid_id", { what: `"${id}" is not a valid session id`, exit: 1 }),
+      );
     }
     // The file's owner decides the PATH (D1): a session this laptop handed to
     // the daemon is a read the laptop view refuses by design (`load`), so ask
@@ -117,9 +116,7 @@ export async function resolveResume(
       result = await scope.elsewhere(id);
       if (result.status === "ok" && projectKey(result.record.cwd) !== scope.key) {
         // Resuming another project's conversation here is the defect itself.
-        return fatal(
-          `[resume] session "${id}" belongs to ${result.record.cwd}; run tentacle there to resume it\n`,
-        );
+        return fatal(elsewhere(id, result.record.cwd));
       }
     }
     switch (result.status) {
@@ -128,14 +125,14 @@ export async function resolveResume(
       case "absent":
         return {
           record: null,
-          lines: [`[resume] no session "${id}"; starting fresh\n`],
+          messages: [
+            msg.info("resume.not_found", `No session ${shortSessionId(id)} · starting a new one`),
+          ],
           notices: [],
           fatal: false,
         };
       case "unreadable":
-        return fatal(
-          `[resume] session "${id}" is unreadable: ${result.reason} (${result.file}); not starting — fix or remove the file, or run without --resume\n`,
-        );
+        return fatal(unreadable(id, result.reason, result.file));
     }
   }
   const { records, skipped } = await store.list();
@@ -160,7 +157,7 @@ export async function resolveResume(
     if (id === null) {
       return {
         record: null,
-        lines: [],
+        messages: [],
         notices: [],
         fatal: false,
         cancelled: true,
@@ -171,7 +168,7 @@ export async function resolveResume(
     }
     const chosen = records.find((r) => r.id === id);
     if (!chosen) {
-      return fatal(`[resume] the picker returned an unknown session "${id}"; not starting\n`);
+      return fatal(couldNot(id, "the picker returned an unknown session"));
     }
     return loadChosen(store, chosen, warning);
   }
@@ -183,11 +180,14 @@ export async function resolveResume(
   if (!newest) {
     return {
       record: null,
-      lines: [
-        ...warning.map((w) => `[resume] ${noticePlainText(w)}\n`),
-        scope
-          ? `[resume] no saved sessions for ${scope.cwd} yet; starting fresh\n`
-          : "[resume] no saved sessions yet; starting fresh\n",
+      messages: [
+        ...warning.map(said),
+        msg.info(
+          "resume.none_saved",
+          scope
+            ? `No saved sessions in ${tildePath(scope.cwd)} yet · starting a new one`
+            : "No saved sessions yet · starting a new one",
+        ),
       ],
       notices: warning,
       fatal: false,
@@ -207,12 +207,48 @@ async function loadChosen(
     case "ok":
       return found(result.record, warning);
     case "absent":
-      return fatal(`[resume] session "${chosen.id}" vanished while resuming; not starting\n`);
+      return fatal(couldNot(chosen.id, "it vanished while resuming"));
     case "unreadable":
-      return fatal(
-        `[resume] session "${chosen.id}" is unreadable: ${result.reason} (${result.file}); not starting — fix or remove the file, or run without --resume\n`,
-      );
+      return fatal(unreadable(chosen.id, result.reason, result.file));
   }
+}
+
+/**
+ * docs/feat/cli-voice.md D6: the session could not be resumed, and why. «Not
+ * starting» and «run without --resume» are not said: the error already says it
+ * did not start.
+ */
+function couldNot(id: string, why: string): Message {
+  return msg.error("resume.failed", {
+    what: `Couldn't resume session ${shortSessionId(id)}`,
+    why,
+    exit: 1,
+  });
+}
+
+/** An unreadable file: the reason, and the path — the thing to act on. */
+function unreadable(id: string, reason: string, file: string): Message {
+  return msg.error("resume.unreadable", {
+    what: `Couldn't resume session ${shortSessionId(id)}`,
+    why: `${reason} · fix or remove ${tildePath(file)}`,
+    exit: 1,
+  });
+}
+
+/** Another project's session: refused, with where to run tentacle instead. */
+function elsewhere(id: string, folder: string): Message {
+  return msg.error("resume.other_project", {
+    what: `Session ${shortSessionId(id)} belongs to ${tildePath(folder)}`,
+    why: "run tentacle there to resume it",
+    exit: 1,
+  });
+}
+
+/** A skipped-file notice, said before the mount in the same words as inside. */
+function said(n: Notice): Message {
+  return n.level === "warning"
+    ? msg.warning("resume.skipped", { what: n.text, ...(n.detail ? { why: n.detail } : {}) })
+    : msg.info("resume.skipped", n.detail ? `${n.text} · ${n.detail}` : n.text);
 }
 
 /**
@@ -236,7 +272,7 @@ function hosted(id: string, warning: readonly Notice[] = []): ResumeResolution {
   return {
     record: null,
     hosted: id,
-    lines: warning.map((w) => `[resume] ${noticePlainText(w)}\n`),
+    messages: warning.map(said),
     notices: warning,
     fatal: false,
   };
@@ -251,8 +287,14 @@ function toChoice(summary: SessionSummary): SessionChoice {
   };
 }
 
-function fatal(line: string): ResumeResolution {
-  return { record: null, lines: [line], notices: [], fatal: true };
+function fatal(message: Message): ResumeResolution {
+  return { record: null, messages: [message], notices: [], fatal: true };
+}
+
+/** A multi-line refusal from core (an ambiguous prefix): its first line is the what. */
+function refusal(code: "resume.ambiguous", text: string): Message {
+  const [what = "", ...rest] = text.split("\n");
+  return msg.error(code, { what: what.replace(/:$/, ""), why: rest.join("\n"), exit: 1 });
 }
 
 /** The full id a prefix stands for, or the refusal to fail with (nothing is opened). */
@@ -289,17 +331,27 @@ async function expandRef(
     case "one":
       return { id: match.item.id };
     case "short":
-      return { fail: fatal(`[resume] give at least ${MIN_SESSION_REF} characters of the id\n`) };
+      return {
+        fail: fatal(
+          msg.error("resume.short_ref", {
+            what: `Give at least ${MIN_SESSION_REF} characters of the session id`,
+            exit: 1,
+          }),
+        ),
+      };
     case "many":
       return {
         fail: fatal(
-          `${ambiguousSessionText(
-            ref,
-            await sessionRows(
-              store,
-              match.items.map((i) => i.id),
+          refusal(
+            "resume.ambiguous",
+            ambiguousSessionText(
+              ref,
+              await sessionRows(
+                store,
+                match.items.map((i) => i.id),
+              ),
             ),
-          )}\n`,
+          ),
         ),
       };
     case "none": {
@@ -309,13 +361,17 @@ async function expandRef(
         return {
           fail: fatal(
             only.folder === ""
-              ? `[resume] session "${only.id}" belongs to another project and is unreadable; not starting\n`
-              : `[resume] session "${only.id}" belongs to ${only.folder}; run tentacle there to resume it\n`,
+              ? couldNot(only.id, "it belongs to another project and is unreadable")
+              : elsewhere(only.id, only.folder),
           ),
         };
       }
-      if (rows.length > 1) return { fail: fatal(`${ambiguousSessionText(ref, rows)}\n`) };
-      return { fail: fatal(`[resume] no session matches "${ref}"\n`) };
+      if (rows.length > 1) {
+        return { fail: fatal(refusal("resume.ambiguous", ambiguousSessionText(ref, rows))) };
+      }
+      return {
+        fail: fatal(msg.error("resume.no_match", { what: `No session matches "${ref}"`, exit: 1 })),
+      };
     }
   }
 }
@@ -323,9 +379,12 @@ async function expandRef(
 function found(record: SessionRecord, warning: readonly Notice[]): ResumeResolution {
   return {
     record,
-    lines: [
-      ...warning.map((w) => `[resume] ${noticePlainText(w)}\n`),
-      `[resume] ${record.id} — ${recordTitleText(record)}\n`,
+    messages: [
+      ...warning.map(said),
+      msg.info(
+        "resume.resuming",
+        `Resuming ${shortSessionId(record.id)} · ${recordTitleText(record)}`,
+      ),
     ],
     notices: warning,
     fatal: false,

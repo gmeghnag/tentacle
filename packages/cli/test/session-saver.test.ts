@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type { SessionRecord } from "@tentacle/agent";
 import { info, noticePlainText } from "@tentacle/core";
 import { LogSessionStore } from "@tentacle/daemon";
+import { createVoice } from "../src/say.ts";
 import { SessionSaver, nextSaveState } from "../src/session-saver.ts";
 import { recordWrite } from "./session-fixture.ts";
 import { plain } from "./support/notice-plain.ts";
@@ -84,7 +85,7 @@ describe("SessionSaver", () => {
       control.failing = new Error("EACCES: permission denied");
       saver.write(recordWrite(rec("s1", 1)));
       expect(await saver.drain()).toEqual([
-        `[session] not saved: s1 — couldn't write ${join(dir, "flaky", "s1.jsonl")}: EACCES: permission denied (any file on disk is from an earlier save)\n`,
+        `Warning · Session s1 not saved\n  ⎿ couldn't write ${join(dir, "flaky", "s1.jsonl")}: EACCES: permission denied · the file on disk is from an earlier save\n`,
       ]);
       saver.write(recordWrite(rec("s1", 2))); // still failing: silent
       await saver.drain();
@@ -120,7 +121,7 @@ describe("SessionSaver", () => {
     const lines = await saver.drain();
     expect(notices).toHaveLength(1);
     expect(lines).toEqual([
-      `[session] not saved: old — couldn't write ${join(dir, "per-uid", "old.jsonl")}: ENOSPC (any file on disk is from an earlier save)\n`,
+      `Warning · Session old not saved\n  ⎿ couldn't write ${join(dir, "per-uid", "old.jsonl")}: ENOSPC · the file on disk is from an earlier save\n`,
     ]);
   });
 
@@ -145,8 +146,19 @@ describe("SessionSaver", () => {
     );
     saver.write(recordWrite(rec("late", 1)));
     expect(await saver.drain()).toEqual([
-      "[session] not saved: late — late EIO (any file on disk is from an earlier save)\n",
+      "Warning · Session late not saved\n  ⎿ late EIO · the file on disk is from an earlier save\n",
     ]);
+  });
+
+  test("drain renders in the caller's voice (docs/feat/cli-voice.md)", async () => {
+    // Mutation: ignore `voice` → no bold-yellow word.
+    const saver = new SessionSaver(
+      { write: () => Promise.reject(new Error("EIO")), remove: async () => {} },
+      () => {},
+    );
+    saver.write(recordWrite(rec("late", 1)));
+    const [line] = await saver.drain({ voice: createVoice({ colour: true }) });
+    expect(line).toStartWith("\x1b[1;33mWarning\x1b[22;39m · Session late not saved\n");
   });
 
   test("a hung save: drain says it is waiting, then gives up and reports it — never hangs", async () => {
@@ -168,7 +180,7 @@ describe("SessionSaver", () => {
     expect(Date.now() - started).toBeLessThan(1000);
     expect(slow).toEqual([["hung"]]);
     expect(lines).toEqual([
-      "[session] gave up waiting for session hung after 0s — any file on disk is from an earlier save\n",
+      "Warning · Session hung not saved\n  ⎿ gave up waiting after 0s · the file on disk is from an earlier save\n",
     ]);
   });
 
@@ -206,7 +218,7 @@ describe("SessionSaver", () => {
       "Warning · Session not saved — could not read the history back: connection closed · the conversation continues · tentacle retries after the next turn",
     ]);
     expect(await saver.drain()).toEqual([
-      "[session] not saved: abcdef0123 — again (any file on disk is from an earlier save)\n",
+      "Warning · Session abcdef not saved\n  ⎿ again · the file on disk is from an earlier save\n",
     ]);
     saver.write(recordWrite(rec("abcdef0123", 2)));
     expect(await saver.drain()).toEqual([]);

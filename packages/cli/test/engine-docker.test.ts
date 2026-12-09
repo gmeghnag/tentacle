@@ -462,7 +462,7 @@ describe("run on a Docker engine (startEngineRuntime + dockerEngineHost)", () =>
     await new Promise((r) => setTimeout(r, 10));
     expect(client.calls.filter((c) => c.startsWith("remove:"))).toEqual([]);
     expect(net).toEqual([]);
-    expect(logs).toContain("[container] kept1 still running · tentacle attach kept1\n");
+    expect(logs).toContain("kept1 still running\ntentacle attach kept1\n");
   });
 
   test("an ask tool's permission lands on the shared broker (single-broker invariant)", async () => {
@@ -1087,7 +1087,7 @@ describe("the workspace mount on a Docker engine (slice D)", () => {
     runtime?.announce?.(); // the TUI opens
     runtime?.dispose();
     // No `--engine`, no `# workspace` comment: `attach <name>` reads the index.
-    expect(logs).toContain("[container] w1 still running · tentacle attach w1\n");
+    expect(logs).toContain("w1 still running\ntentacle attach w1\n");
   });
 
   test("attach to a labelled tentacle container: its workspace + user, and a warning from another cwd (M7)", async () => {

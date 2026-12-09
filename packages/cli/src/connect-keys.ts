@@ -32,6 +32,10 @@ import {
   createPrivateFile,
   privateDir,
 } from "./connect-store.ts";
+import { createVoice } from "./say.ts";
+
+/** The key-store warnings (docs/feat/cli-voice.md): the caller's sink takes no colour. */
+const PLAIN = createVoice({ colour: false });
 
 /**
  * The stored secret (docs/feat/pq-identity.md O7): this laptop's X25519 static
@@ -186,7 +190,7 @@ export function fileKeyStore(
         throw new Error("the key file did not read back identical");
       }
       if (write.notice !== undefined) {
-        notice?.(`[attach] ${write.notice}\n`);
+        notice?.(PLAIN.warning("attach.key_store", { what: write.notice }));
       }
     },
     get: async (id) => {
@@ -236,7 +240,10 @@ export async function storeKey(
       return "keychain";
     } catch (error) {
       notice(
-        `[attach] ${error instanceof Error ? error.message : String(error)} — keeping it in a 0600 file instead\n`,
+        PLAIN.warning("attach.key_store", {
+          what: "Couldn't use the keychain · keeping the key in a 0600 file instead",
+          why: error instanceof Error ? error.message : String(error),
+        }),
       );
     }
   }

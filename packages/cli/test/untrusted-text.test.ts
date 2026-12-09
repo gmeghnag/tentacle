@@ -71,7 +71,7 @@ describe("daemon text printed before the TUI mounts (R2-2)", () => {
       expect(code).toBe(1);
       // `connect` is a hidden alias now (docs/feat/session-verbs.md D1): its one
       // deprecation line goes out first, then it RUNS as `attach`.
-      expect(text).toContain("[attach error] ");
+      expect(text).toContain("Error · Couldn't attach\n");
       // The line's own newlines are ours; the daemon's text has none left.
       expect(text.replace(/^\n|\n$/g, "")).not.toMatch(CONTROL);
       // The deprecation line is ours: short, and the daemon's text never inflates it.

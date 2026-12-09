@@ -197,7 +197,7 @@ describe("pairing against a real serve", () => {
     expect(code).toBe(0);
     if (pairing === undefined) throw new Error("no pairing line printed");
     const paired = await pairing;
-    expect(written.join("")).toContain("compare code");
+    expect(written.join("")).toContain("Compare code");
     expect(readRecord(laptop, paired.name)).toEqual({ ok: true, record: paired });
     const { seen } = await drive(paired, await loadKey(keys, paired));
     expect(seen.discovery?.daemons[0]?.self).toBe(true);

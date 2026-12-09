@@ -8,9 +8,10 @@
  * hung filesystem must not freeze the terminal after the TUI is gone.
  */
 import type { SessionRecord, TitleState } from "@tentacle/agent";
-import { type ChatMessage, type Notice, info, warning } from "@tentacle/core";
+import { type ChatMessage, type Notice, info, shortSessionId, warning } from "@tentacle/core";
 import type { LogMeta, LogSessionStore, LogWrite } from "@tentacle/daemon";
 import type { ArtifactMeta } from "@tentacle/protocol";
+import { type Voice, createVoice } from "./say.ts";
 
 /**
  * All the saver needs from a store (the laptop's `LogSessionStore`): `write`
@@ -71,6 +72,8 @@ export interface DrainOptions {
   readonly slowMs?: number;
   /** Told which sessions are still being saved, so a slow exit says why it waits. */
   readonly onSlow?: (ids: readonly string[]) => void;
+  /** The voice the unsaved-session warnings are rendered in (docs/feat/cli-voice.md). Default: no colour. */
+  readonly voice?: Voice;
 }
 
 export class SessionSaver {
@@ -324,7 +327,12 @@ export class SessionSaver {
    * when the wait gave up — for the caller to print after the TUI has unmounted.
    */
   async drain(options: DrainOptions = {}): Promise<string[]> {
-    const { timeoutMs = 10_000, slowMs = 1_000, onSlow } = options;
+    const {
+      timeoutMs = 10_000,
+      slowMs = 1_000,
+      onSlow,
+      voice = createVoice({ colour: false }),
+    } = options;
     let giveUp: ReturnType<typeof setTimeout> | undefined;
     const timedOut = new Promise<true>((resolve) => {
       giveUp = setTimeout(() => resolve(true), timeoutMs);
@@ -345,18 +353,20 @@ export class SessionSaver {
       clearTimeout(giveUp);
       clearTimeout(slow);
     }
+    // docs/feat/cli-voice.md D6: one warning per session, its short id, the why.
+    const unsaved = (id: string, why: string): string =>
+      voice.warning("session.not_saved", {
+        what: `Session ${shortSessionId(id)} not saved`,
+        why: `${why} · the file on disk is from an earlier save`,
+      });
     const lines: string[] = [];
     const stillWriting = this.pendingIds();
     for (const id of stillWriting) {
-      lines.push(
-        `[session] gave up waiting for session ${id} after ${Math.round(timeoutMs / 1000)}s — any file on disk is from an earlier save\n`,
-      );
+      lines.push(unsaved(id, `gave up waiting after ${Math.round(timeoutMs / 1000)}s`));
     }
     for (const [id, state] of this.states) {
       if (state.failing && !stillWriting.includes(id)) {
-        lines.push(
-          `[session] not saved: ${id} — ${state.error} (any file on disk is from an earlier save)\n`,
-        );
+        lines.push(unsaved(id, state.error));
       }
     }
     return lines;

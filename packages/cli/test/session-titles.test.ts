@@ -22,7 +22,11 @@ import { Connection, LogSessionStore, SessionHost } from "@tentacle/daemon";
 import { ToolRegistry } from "@tentacle/tools";
 import { createChannelPair } from "@tentacle/transport";
 import { createLocalRuntime, persistingController } from "../src/local-runtime.ts";
-import { resolveResume } from "../src/session-resume.ts";
+import { createVoice } from "../src/say.ts";
+import { type ResumeResolution, resolveResume } from "../src/session-resume.ts";
+
+const textOf = (r: ResumeResolution): string[] =>
+  r.messages.map((m) => createVoice({ colour: false }).render(m));
 import { SessionSaver } from "../src/session-saver.ts";
 import { saveFixture } from "./session-fixture.ts";
 
@@ -212,7 +216,7 @@ describe("--resume shows the chosen title", () => {
       messages: [{ role: "user", content: "hi" }],
     } as unknown as SessionRecord);
     const ok = await resolveResume(store, "s1");
-    expect(ok.lines).toEqual(["[resume] s1 — Fix login\n"]);
+    expect(textOf(ok)).toEqual(["Resuming s1 · Fix login\n"]);
     // The picker opens with two or more sessions.
     await saveFixture(store, {
       id: "s0",

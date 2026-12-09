@@ -6,7 +6,13 @@ import type { SessionRecord } from "@tentacle/agent";
 import { LogSessionStore } from "@tentacle/daemon";
 import { ChatMessageSchema } from "@tentacle/protocol";
 import type { SessionChoice } from "@tentacle/tui";
-import { resolveResume } from "../src/session-resume.ts";
+import { tildePath } from "../src/pod-stderr-log.ts";
+import { createVoice } from "../src/say.ts";
+import { type ResumeResolution, resolveResume } from "../src/session-resume.ts";
+
+/** The pre-mount lines as a colour-less terminal shows them (docs/feat/cli-voice.md). */
+const textOf = (r: ResumeResolution): string[] =>
+  r.messages.map((m) => createVoice({ colour: false }).render(m));
 import { saveFixture } from "./session-fixture.ts";
 import { plain } from "./support/notice-plain.ts";
 
@@ -35,15 +41,11 @@ describe("resolveResume", () => {
     await saveFixture(store, rec("s1", 1));
     const ok = await resolveResume(store, "s1");
     expect(ok.record?.id).toBe("s1");
-    expect(ok.lines).toEqual(["[resume] s1 — title s1\n"]);
+    expect(textOf(ok)).toEqual(["Resuming s1 · title s1\n"]);
     expect(ok.fatal).toBe(false);
     const absent = await resolveResume(store, "nope");
-    expect(absent).toEqual({
-      record: null,
-      lines: ['[resume] no session "nope"; starting fresh\n'],
-      notices: [],
-      fatal: false,
-    });
+    expect(absent).toMatchObject({ record: null, notices: [], fatal: false });
+    expect(textOf(absent)).toEqual(["No session nope · starting a new one\n"]);
   });
 
   test("explicit uid that is unreadable is fatal and names the file", async () => {
@@ -54,17 +56,20 @@ describe("resolveResume", () => {
     const result = await resolveResume(store, "bad");
     expect(result.fatal).toBe(true);
     expect(result.record).toBeNull();
-    expect(result.lines[0]).toContain('session "bad" is unreadable: line 1 is not JSON');
-    expect(result.lines[0]).toContain(join(d, "bad.jsonl"));
+    expect(textOf(result)[0]).toContain(
+      "Error · Couldn't resume session bad\n  ⎿ line 1 is not JSON",
+    );
+    expect(textOf(result)[0]).toContain(tildePath(join(d, "bad.jsonl")));
   });
 
   test("an invalid uid is fatal without naming a (normalized, misleading) path", async () => {
     const result = await resolveResume(new LogSessionStore(join(dir, "invalid")), "../etc");
-    expect(result).toEqual({
-      record: null,
-      lines: ['[resume] "../etc" is not a valid session id; not starting\n'],
-      notices: [],
-      fatal: true,
+    expect(result).toMatchObject({ record: null, notices: [], fatal: true });
+    expect(textOf(result)).toEqual(['Error · "../etc" is not a valid session id\n']);
+    expect(result.messages[0]).toMatchObject({
+      level: "error",
+      code: "resume.invalid_id",
+      exit: 1,
     });
   });
 
@@ -78,9 +83,9 @@ describe("resolveResume", () => {
     expect(result.notices).toHaveLength(1);
     expect(plain(result.notices[0])).toContain("Skipped 1 unreadable session file(s)");
     expect(plain(result.notices[0])).toContain("newer.jsonl");
-    expect(result.lines).toEqual([
-      `[resume] ${plain(result.notices[0])}\n`,
-      "[resume] old — title old\n",
+    expect(textOf(result)).toEqual([
+      `Warning · ${result.notices[0]?.text}\n  ⎿ ${result.notices[0]?.detail}\n`,
+      "Resuming old · title old\n",
     ]);
   });
 
@@ -92,7 +97,7 @@ describe("resolveResume", () => {
     expect(result.record).toBeNull();
     expect(result.fatal).toBe(false);
     expect(result.notices).toHaveLength(1);
-    expect(result.lines.at(-1)).toBe("[resume] no saved sessions yet; starting fresh\n");
+    expect(textOf(result).at(-1)).toBe("No saved sessions yet · starting a new one\n");
   });
 });
 
@@ -125,7 +130,7 @@ describe("resolveResume with a picker", () => {
     const result = await resolveResume(store, undefined, undefined, pick);
     expect(offered).toEqual([["s3", "s2", "s1"]]);
     expect(result.record?.id).toBe("s1");
-    expect(result.lines).toEqual(["[resume] s1 — title s1\n"]);
+    expect(textOf(result)).toEqual(["Resuming s1 · title s1\n"]);
     expect(result.fatal).toBe(false);
     expect(result.cancelled).toBeUndefined();
   });
@@ -157,7 +162,7 @@ describe("resolveResume with a picker", () => {
     const result = await resolveResume(store, undefined, undefined, spyPick(() => null).pick);
     expect(result).toEqual({
       record: null,
-      lines: [],
+      messages: [],
       notices: [],
       fatal: false,
       cancelled: true,
@@ -227,7 +232,7 @@ describe("resolveResume of a session handed to the daemon", () => {
       expect(result.fatal).toBe(false);
       expect(result.hosted).toBe(ID);
       expect(result.record).toBeNull();
-      expect(result.lines).toEqual([]);
+      expect(textOf(result)).toEqual([]);
     }
     expect(await readFile(join(d, `${ID}.jsonl`), "utf8")).toBe(log);
     expect(await readFile(join(d, `${ID}.state.json`), "utf8")).toBe(state);
@@ -242,7 +247,7 @@ describe("resolveResume of a session handed to the daemon", () => {
     expect(result.fatal).toBe(true);
     expect(result.record).toBeNull();
     expect(result.hosted).toBeUndefined();
-    expect(result.lines[0]).toContain(`${ID}.state.json`);
+    expect(textOf(result)[0]).toContain(`${ID}.state.json`);
     expect(await readFile(join(d, `${ID}.jsonl`), "utf8")).toBe(log);
     expect(await readFile(join(d, `${ID}.state.json`), "utf8")).toBe("{not json\n");
   });
