@@ -579,3 +579,14 @@ the backend + test → clean. Whole-repo gate: run by the orchestrator's script.
 **Attacks tried:** (a) KEM-equality mutation → survived (finding 1); (b) output length-check mutation → survived (finding 1); (c) private key reachable? `Object.keys(identity)` pinned, `privateKey` only returned to `detect` internally, never exported from the module → holds; (d) context ignored in sign only / verify only / both → each maps to `no-ml-dsa` or `context-ignored`, never `ok` → holds; (e) privacy scan of the diff (IPs, user, host, key paths) → none; (f) bundle guard uses metafile (executor's own drift 2 caught a blind spot in the plan) → holds.
 
 **Executor behaviour:** good — honest drift notes, found and fixed the plan's vacuous bundle guard, 7 mutations recorded; missed the two above.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-09* (fresh context; same model family as round 1)
+
+**Verdict: PASS.** Finding 1 is fixed; this commit changes tests only (`git diff HEAD~1`: the test file + this doc, no `src/`).
+
+- KEM secrets-equal (`pq-webcrypto.ts:233` → `return true`): **killed**, 24 pass / 1 fail ("ML-KEM round trip yields a different secret").
+- `exact()` length check (`pq-webcrypto.ts:112` dropped): **killed**, 23 pass / 2 fail (3308-byte signature, 31-byte secret). The detect "3308-byte signature" case alone would not kill it (`sigVerify`'s own length check answers `false`), but the two direct tests do.
+- Both reverted; `git status` clean apart from this doc.
+- Gate: the 5 touched/wire test files → 163 pass, 0 fail; `bun run lint` clean (3388 files); `bun run typecheck` clean. No regressions; no new HIGH/MEDIUM.
