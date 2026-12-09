@@ -23,7 +23,7 @@ export const WEB_PAYLOAD_VERSION = 1;
 /** `tentacle://web?…` */
 export const WEB_PAYLOAD_PREFIX = "tentacle://web?";
 /** The one origin the official web client is served from. */
-export const WEB_OFFICIAL_ORIGIN = "https://app.tentacle.so";
+export const WEB_OFFICIAL_ORIGIN = "https://web.tentacle.so";
 /** The rendezvous value's length in bytes. */
 export const WEB_RENDEZVOUS_BYTES = 16;
 /** The mailbox seal's secret length in bytes (an HPKE PSK). */
@@ -162,7 +162,7 @@ export function formatWebPayload(payload: Omit<WebPayload, "v">): string {
 export type WebOriginVerdict = "official" | "foreign" | "invalid";
 
 /**
- * `official` only for exactly `https://app.tentacle.so` (no port, path, query,
+ * `official` only for exactly `https://web.tentacle.so` (no port, path, query,
  * credentials, trailing dot); `foreign` for any other parseable http(s) origin;
  * `invalid` otherwise. Compared on the RAW string, so a look-alike that a URL
  * parser would normalise never reads as official.

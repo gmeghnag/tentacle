@@ -751,7 +751,7 @@ const FIXTURES: Record<string, Json[]> = {
       browserKey: "k".repeat(43),
       browserPqId: `${"-_".repeat(21)}-`,
       label: "Firefox",
-      origin: "https://app.tentacle.so",
+      origin: "https://web.tentacle.so",
       sessionId: "s1",
       scope: "chat",
       ttlMs: 28_800_000,

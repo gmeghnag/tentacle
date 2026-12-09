@@ -721,7 +721,7 @@ describe("devices: browsers", () => {
     const out = result.out.join("");
     expect(out.indexOf("browsers:")).toBeGreaterThan(out.indexOf("iPhone"));
     expect(out).toContain(
-      "browsers:\n  cd340000  Firefox · https://app.tentacle.so · chat · sess-012 · expires in 1h 0m · connected\n",
+      "browsers:\n  cd340000  Firefox · https://web.tentacle.so · chat · sess-012 · expires in 1h 0m · connected\n",
     );
   });
 

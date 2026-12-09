@@ -40,7 +40,7 @@ function code(now = 0, byte = 0x44): WebLinkCode {
   return newWebLinkCode({
     random,
     identity: identity(byte),
-    origin: "https://app.tentacle.so",
+    origin: "https://web.tentacle.so",
     label: "Firefox",
     now,
     relayUrl: "ws://127.0.0.1:4100",
@@ -122,7 +122,7 @@ describe("webLinkStep", () => {
     const c = newWebLinkCode({
       random,
       identity: identity(0x44),
-      origin: "https://app.tentacle.so",
+      origin: "https://web.tentacle.so",
       label: "Firefox",
       now: 0,
       x25519Keypair: () => ({ publicKey: fill(32, 0x33), privateKey: fill(32, 0x01) }),

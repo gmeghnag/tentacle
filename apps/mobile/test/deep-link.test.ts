@@ -35,7 +35,7 @@ describe("pairingTextFromUrl: only OUR pairing link is accepted", () => {
 
   test("a browser card fired as a link (`tentacle://web?…`) is never routed (QRLjacking, web S3)", () => {
     const card =
-      "tentacle://web?v=1&k=AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE&q=AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI&r=AwMDAwMDAwMDAwMDAwMDAw&s=BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ&o=https%3A%2F%2Fapp.tentacle.so&n=Firefox";
+      "tentacle://web?v=1&k=AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE&q=AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI&r=AwMDAwMDAwMDAwMDAwMDAw&s=BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ&o=https%3A%2F%2Fweb.tentacle.so&n=Firefox";
     expect(parseWebPayload(card).ok).toBe(true);
     expect(pairingTextFromUrl(card)).toBeUndefined();
   });

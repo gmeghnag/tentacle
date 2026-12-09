@@ -37,7 +37,7 @@ const payload: WebPayload = {
   pqId: fill(22),
   rendezvous: fill(23, 16),
   secret: fill(24),
-  origin: "https://app.tentacle.so",
+  origin: "https://web.tentacle.so",
   label: "Firefox",
 };
 
@@ -161,7 +161,7 @@ describe("webGrantSheetView", () => {
 
   test("a foreign origin: warning TEXT + icon flag, Connect anyway, Cancel first", () => {
     const view = webGrantSheetView(
-      input({ payload: { ...payload, origin: "https://app.tentacle.so.evil.com" } }),
+      input({ payload: { ...payload, origin: "https://web.tentacle.so.evil.com" } }),
     );
     expect(view.warning).toEqual({ icon: "warning", text: FOREIGN_ORIGIN_WARNING });
     expect(FOREIGN_ORIGIN_WARNING).toContain("doesn't come from tentacle");
@@ -206,7 +206,7 @@ describe("webGrantSheetView", () => {
         browserKey: encodeBase64Url(payload.key),
         browserPqId: encodeBase64Url(payload.pqId),
         label: "Firefox",
-        origin: "https://app.tentacle.so",
+        origin: "https://web.tentacle.so",
         sessionId: "new",
         scope: "read",
         ttlMs: h * 3_600_000,

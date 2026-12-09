@@ -15,7 +15,7 @@ const GRANT = {
   browserKey: "k".repeat(43),
   browserPqId: "q".repeat(43),
   label: "Firefox",
-  origin: "https://app.tentacle.so",
+  origin: "https://web.tentacle.so",
   sessionId: "s1",
   scope: "chat" as const,
   ttlMs: 28_800_000,

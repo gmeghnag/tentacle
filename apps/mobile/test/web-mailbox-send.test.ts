@@ -31,7 +31,7 @@ const payload: WebPayload = {
   pqId: fill(32, 0x22),
   rendezvous: rng(16),
   secret: rng(32),
-  origin: "https://app.tentacle.so",
+  origin: "https://web.tentacle.so",
   label: "Firefox",
 };
 
@@ -127,7 +127,7 @@ describe("messages", () => {
       browserKey: "k".repeat(43),
       browserPqId: "q".repeat(43),
       label: "Firefox",
-      origin: "https://app.tentacle.so",
+      origin: "https://web.tentacle.so",
       sessionId: "s1",
       scope: "read" as const,
       ttlMs: 1,

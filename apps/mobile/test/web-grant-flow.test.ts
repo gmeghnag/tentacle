@@ -27,14 +27,14 @@ const card = formatWebPayload({
   pqId: new Uint8Array(32).fill(2),
   rendezvous: new Uint8Array(16).fill(3),
   secret: new Uint8Array(32).fill(4),
-  origin: "https://app.tentacle.so",
+  origin: "https://web.tentacle.so",
   label: "Firefox",
 });
 const params = {
   browserKey: "k".repeat(43),
   browserPqId: "q".repeat(43),
   label: "Firefox",
-  origin: "https://app.tentacle.so",
+  origin: "https://web.tentacle.so",
   sessionId: "s1",
   scope: "chat" as const,
   ttlMs: 3_600_000,
