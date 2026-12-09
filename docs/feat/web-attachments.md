@@ -251,3 +251,15 @@ Expected: "read"  Received: undefined
 **What holds:** the load-bearing assumption (one gated door, session store) is true; no §7 invariant broken; no protocol change, so no `protocol.d/` note is needed. No `apps/mobile` file changed, so the simulator gate was not run.
 
 **Executor:** followed the plan file-for-file; honest about the browser-only unverified part; missed pinning the driver wiring.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-09*
+
+**Verdict: APPROVE-WITH-NITS.** Fix commit `45838d83` changes tests only (`link-driver.test.ts`, `web-attachments.test.ts`); no production file changed, so there is no new regression surface.
+
+- **MEDIUM 1, fixed.** Mutation: delete `scope: effect.granted.scope` at `link-driver.ts:127` → both new driver tests fail (`chat`, `read`: received `undefined`).
+- **LOW 3, fixed.** Mutation: make `attachState` fail open (`=== "read"`) → `no scope handed to the page fails closed` fails. Both mutations reverted; `git status` clean.
+- **LOW 2:** not fixed, recorded as accepted (the user can recover by removing chips). Fine.
+- **Gate:** `apps/web/test/` + `web-allowlist` + `web-blob`: 135 pass / 0 fail; `bun run typecheck` clean; `bun run lint` clean (3492 files).
+- **Nit:** the Execution section's "Fix round 1" is signed `claude-opus-5-5`, but commit `45838d83` names deepseek. AGENTS §10 wants the signature of the model that wrote it.
