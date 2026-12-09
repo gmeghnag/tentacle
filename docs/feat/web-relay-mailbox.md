@@ -536,3 +536,11 @@ delivery with the computer id and `encodeBase64Url(payload.rendezvous)`.
 **Not raised (noted):** `WEB_MAILBOX_MAX_DEPOSITS = 4` counts cards, so 3 switches make the 4th card the `last` delivery, which closes the receiver. The phone still shows `delivered` and then revokes after the `granted` gets 410. This fails closed with an honest sentence.
 
 **Implementer behaviour:** the plan was followed closely and the trust-relevant bounds are tested with real seals. Both gaps sit where the pure state machines meet their (future or effect-driven) wiring.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-09* · on `git diff HEAD~1` (7df1e5d4) · **Verdict: PASS**
+
+- **MEDIUM 1 fixed.** `opened`/`closed` now carry `rv`, and `webLinkStep` ignores an event whose `rv` is not the current code's (`web-link.ts:174-177`, `currentRv`). Mutation: neutralising the guard makes "the retired leg's close/opened after a rotation" and "an old leg's close while comparing is ignored" fail. Reverted.
+- **MEDIUM 2 fixed.** The delivery is now `SheetCardDelivery {computerId, rv, status}`, and `webGrantSheetView` counts its status only when both match the resolved computer and the scanned code; otherwise it reads as `sending` (`web-grant-sheet.ts:184-190`). The screen stamps both on every deposit. Mutation: dropping the `computerId`/`rv` match makes both tests in "a delivery counts only for its computer and its scanned code" fail. Reverted.
+- **Regressions:** none found. With no code yet, `starting` has no `rv`, so leg events are ignored there, which is correct (no leg exists). The final states are unchanged. The four mobile/client test files touched by this diff: 35 pass / 0 fail. `bun run lint` is clean; `bun run typecheck` is clean. The tree was clean after the reverts.
