@@ -80,6 +80,47 @@ describe("the page over a real web-principal Connection", () => {
     web.close();
   });
 
+  test("Edit on my pending row withdraws it INTO the field; Cancel withdraws it and gives nothing back", async () => {
+    const { host } = serveHost([
+      [call("c1"), done], // the turn holds on an ask while rows are queued
+      [text("end"), done],
+    ]);
+    const phone = phoneOn(host);
+    const spy = newSpy();
+    const web = await startWebSession({
+      channelFactory: webDialer(() => host, spy),
+      sessionId: "S",
+      version: "0",
+      onEnded: () => {},
+    });
+    if (web === null) throw new Error("did not open");
+    web.send("tool please");
+    await until(() => web.view().asks.length === 1);
+    const pendingId = (t: string): string =>
+      web.view().compose.pending.find((b) => b.text === t)?.id ?? "";
+
+    web.queue("fix the tests");
+    await until(() => spy.sent.filter((m) => m === "session/enqueue").length === 1);
+    await until(() => pendingId("fix the tests") !== "");
+    const before = web.view().giveBack.seq;
+    await web.act("edit", pendingId("fix the tests"));
+    expect(spy.sent).toContain("session/unqueue");
+    expect(web.view().compose.pending.map((b) => b.text)).toEqual([]);
+    expect(web.view().giveBack).toEqual({ seq: before + 1, text: "fix the tests" });
+
+    web.queue("drop me");
+    await until(() => spy.sent.filter((m) => m === "session/enqueue").length === 2);
+    await until(() => pendingId("drop me") !== "");
+    await web.act("cancel", pendingId("drop me"));
+    expect(spy.sent.filter((m) => m === "session/unqueue").length).toBe(2);
+    expect(web.view().compose.pending.map((b) => b.text)).toEqual([]);
+    expect(web.view().giveBack.seq).toBe(before + 1); // Cancel gives nothing back
+
+    phone.hosted.resolvePermission(phone.asks()[0]?.requestId ?? "", "allow_once");
+    await until(() => web.view().transcript.turn === null);
+    web.close();
+  });
+
   test("an attach the daemon refuses (no such session) → ended{session-gone}, never a create", async () => {
     const { host } = serveHost([]);
     const spy = newSpy();

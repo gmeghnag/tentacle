@@ -567,6 +567,27 @@ Full `bun run check`: left to the orchestrator's gate.
 everything; Vite warns about chunk size) — a subpath-only import set would
 cut it. Plus the deliberate debt listed under Review.
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-09*
+
+**Review 1 MEDIUM (Edit loses the text) — FIXED.** The bubble routing moved
+out of the screen into the session: `WebSession.act(action, id)`
+(`apps/web/src/web-session.ts`, `act`): `send-now` → `sendNow`; otherwise
+`withdraw`, and only `edit` hands the withdrawn text to `give` (the Composer's
+`giveBack`). `Session.tsx` now only calls `session.act`; `Rows.tsx` types the
+action as `BubbleAction`. `withdraw`/`sendNow` became locals (same bodies).
+
+**Red → green:** new test `web-session.test.ts` «Edit on my pending row
+withdraws it INTO the field; Cancel withdraws it and gives nothing back» (real
+web-principal `Connection`, a turn held on a phone ask). Red with the screen's
+old routing moved verbatim into `act`:
+`expect(giveBack).toEqual({seq:1,text:"fix the tests"})` → received
+`{seq:0,text:""}`. Green after the fix: `bun test apps/web` 56 pass / 0 fail.
+
+**Mutation:** Cancel also gives the text back (`if (text !== null)`) → red
+(`giveBack.seq` expected 1, received 2); reverted.
+
 ## Review
 
 *(empty until reviewed — mandatory fresh-context, L)*

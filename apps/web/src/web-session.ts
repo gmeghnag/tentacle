@@ -30,6 +30,7 @@ import type { QueueState } from "@tentacle/protocol";
 import type { DuplexChannel } from "@tentacle/transport";
 import type { Random } from "@tentacle/transport/noise";
 import type { WebCryptoPq } from "@tentacle/transport/pq-webcrypto";
+import type { BubbleAction } from "../../mobile/src/compose-queue.ts";
 import { restoreAfterFailure } from "../../mobile/src/composer.ts";
 import { type ForeignTurn, createSessionFeed } from "../../mobile/src/session-feed.ts";
 import { type State, initialState } from "../../mobile/src/transcript.ts";
@@ -129,6 +130,8 @@ export interface WebSession {
   /** Withdraw one of my pending rows; resolves with its text (Edit puts it in the field). */
   withdraw(id: string): Promise<string | null>;
   sendNow(): void;
+  /** A pending bubble's button: Edit withdraws it INTO the field, Cancel withdraws it, Send now sends. */
+  act(action: BubbleAction, id: string): Promise<void>;
   close(): void;
 }
 
@@ -267,6 +270,30 @@ export async function startWebSession(input: StartInput): Promise<WebSession | n
 
   const running = (): boolean => transcript.turn !== null;
 
+  const withdraw = async (id: string): Promise<string | null> => {
+    const text = compose.own.get(id) ?? null;
+    try {
+      const outcome = await session.unqueue([id]);
+      if (outcome === "unsupported" || !outcome.removed.includes(id)) return null;
+    } catch {
+      return null;
+    }
+    compose = unqueued(compose, [id]);
+    emit();
+    return text;
+  };
+  const sendNow = (): void => {
+    const messages = compose.local
+      .filter((r) => r.state === "queued")
+      .map(({ id, text }) => ({ id, text }));
+    if (messages.length === 0) return;
+    const turnId = newId();
+    void session
+      .sendNow(messages, "turn", undefined, turnId)
+      .then((events) => feed.successorTurn(turnId, events))
+      .catch(() => {});
+  };
+
   return {
     view: () => ({
       transcript,
@@ -343,28 +370,19 @@ export async function startWebSession(input: StartInput): Promise<WebSession | n
         client.cancel(input.sessionId, turn.turnId);
       }
     },
-    async withdraw(id) {
-      const text = compose.own.get(id) ?? null;
-      try {
-        const outcome = await session.unqueue([id]);
-        if (outcome === "unsupported" || !outcome.removed.includes(id)) return null;
-      } catch {
-        return null;
+    withdraw,
+    sendNow,
+    async act(action, id) {
+      if (action === "send-now") {
+        sendNow();
+        return;
       }
-      compose = unqueued(compose, [id]);
-      emit();
-      return text;
-    },
-    sendNow() {
-      const messages = compose.local
-        .filter((r) => r.state === "queued")
-        .map(({ id, text }) => ({ id, text }));
-      if (messages.length === 0) return;
-      const turnId = newId();
-      void session
-        .sendNow(messages, "turn", undefined, turnId)
-        .then((events) => feed.successorTurn(turnId, events))
-        .catch(() => {});
+      const text = await withdraw(id);
+      // Edit hands the words back to the field; Cancel drops them (the user asked).
+      if (action === "edit" && text !== null) {
+        give(text);
+        emit();
+      }
     },
     close() {
       ended = true;

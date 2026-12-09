@@ -70,10 +70,7 @@ export function Session({
           <PendingRow
             key={bubble.id}
             bubble={bubble}
-            onAction={(action, id) => {
-              if (action === "send-now") session.sendNow();
-              else void session.withdraw(id);
-            }}
+            onAction={(action, id) => void session.act(action, id)}
           />
         ))}
         {view.compose.others.length > 0 ? (

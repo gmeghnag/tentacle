@@ -1,4 +1,4 @@
-import type { PendingBubble } from "../../../mobile/src/compose-queue.ts";
+import type { BubbleAction, PendingBubble } from "../../../mobile/src/compose-queue.ts";
 import { toolMeta, toolSummary } from "../../../mobile/src/tool-summary.ts";
 import type {
   NoticeRow as NoticeRowT,
@@ -20,8 +20,8 @@ export function PendingRow({
   bubble,
   onAction,
 }: {
-  readonly bubble: PendingBubble & { readonly actions: readonly string[] };
-  readonly onAction: (action: string, id: string) => void;
+  readonly bubble: PendingBubble & { readonly actions: readonly BubbleAction[] };
+  readonly onAction: (action: BubbleAction, id: string) => void;
 }) {
   return (
     <div className={`row ${LANE_CLASS.wide} end`}>
