@@ -36,6 +36,8 @@ export interface PageDriver {
   session(): WebSession | null;
   subscribe(listener: () => void): () => void;
   startAgain(): void;
+  /** «Disconnect this browser»: the page machine's `disconnect` (→ `ended{left}` + `close-session`). */
+  disconnect(): void;
   dispose(): void;
 }
 
@@ -150,6 +152,7 @@ export function createPageDriver(deps: DriverDeps): PageDriver {
       };
     },
     startAgain: () => dispatch({ kind: "start-again" }),
+    disconnect: () => dispatch({ kind: "disconnect" }),
     dispose() {
       disposed = true;
       stopTicker();

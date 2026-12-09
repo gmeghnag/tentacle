@@ -26,7 +26,7 @@ import {
 import { secureChannelFactory } from "@tentacle/client/secure-channel";
 import type { WebLinkCode, WebLinkGranted } from "@tentacle/client/web-link";
 import { PermissionBroker } from "@tentacle/core";
-import type { QueueState } from "@tentacle/protocol";
+import type { QueueState, SubagentRow } from "@tentacle/protocol";
 import type { DuplexChannel } from "@tentacle/transport";
 import type { Random } from "@tentacle/transport/noise";
 import type { WebCryptoPq } from "@tentacle/transport/pq-webcrypto";
@@ -115,7 +115,8 @@ export interface WebSessionView {
   readonly compose: ComposeView;
   readonly link: LinkStatus;
   readonly title: string | null;
-  readonly subagents: boolean;
+  /** The live sub-agent rows the daemon reports (the sidebar draws its group only when non-empty). */
+  readonly subagents: readonly SubagentRow[];
   /** Text the page puts back in the field (a refusal, my returned rows); the screen takes it once. */
   readonly giveBack: { readonly seq: number; readonly text: string };
   readonly notice: string;
@@ -181,8 +182,8 @@ export async function startWebSession(input: StartInput): Promise<WebSession | n
   const emit = (): void => {
     for (const listener of [...listeners]) listener();
   };
-  let subagents = false;
-  const asks = createWebAsks({ hasSubagents: () => subagents });
+  let subagents: readonly SubagentRow[] = [];
+  const asks = createWebAsks({ hasSubagents: () => subagents.length > 0 });
   asks.subscribe(emit);
   // ONE broker for the page; its requester is set once (AGENTS §7 single broker).
   const broker = new PermissionBroker(undefined, { holdUntilSet: true });
@@ -254,7 +255,7 @@ export async function startWebSession(input: StartInput): Promise<WebSession | n
       emit();
     });
     session.onSubagents((rows) => {
-      subagents = rows.length > 0;
+      subagents = rows;
       emit();
     });
     session.onTitle((n) => {

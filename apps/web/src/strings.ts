@@ -6,7 +6,6 @@
 import type { LinkStatus } from "@tentacle/client";
 import type { WebPqRefusal } from "@tentacle/transport/pq-webcrypto";
 import type { ToolTone } from "../../mobile/src/tool-summary.ts";
-import { expiryLabel } from "./expiry.ts";
 import type { EndedWhy } from "./page.ts";
 
 export const S = {
@@ -24,7 +23,6 @@ export const S = {
   unsupportedBase:
     "This browser does not support the post-quantum cryptography tentacle needs yet. Use an up-to-date Chrome or Edge.",
   connecting: "Connecting to your computer…",
-  approvalsBanner: "Approvals happen on your phone.",
   askWaiting: "Waiting for approval on your phone",
   questionWaiting: "Waiting for your answer on the phone",
   paperclip: "Attachments from the browser are coming in the next update — use the phone for now.",
@@ -45,6 +43,10 @@ export const S = {
   running: "Working…",
   sessionClosed: "This session was closed on the computer.",
   untitled: "Session",
+  agentsTitle: "Agents in this session",
+  disconnect: "Disconnect this browser",
+  disconnectFootnote: "Closing the tab erases the keys.",
+  copyLabel: "Copy this code",
 } as const;
 
 const REFUSAL: Readonly<Record<WebPqRefusal, string>> = {
@@ -66,6 +68,7 @@ const ENDED_BODY: Readonly<Record<EndedWhy, string>> = {
   "version-mismatch":
     "This page and tentacle on the computer do not match. Update tentacle on the computer.",
   disconnected: "The connection to the computer ended.",
+  left: "This browser's keys are gone.",
 };
 
 export function endedLines(why: EndedWhy): {
@@ -73,6 +76,13 @@ export function endedLines(why: EndedWhy): {
   readonly body: string;
   readonly hint: string;
 } {
+  if (why === "left") {
+    return {
+      title: "Browser disconnected",
+      body: ENDED_BODY.left,
+      hint: "Scan a new code to continue.",
+    };
+  }
   return {
     title: "Access ended",
     body: ENDED_BODY[why],
@@ -100,16 +110,6 @@ export const TONE_WORDS: Readonly<
   running: { glyph: "◌", word: "running" },
   pending: { glyph: "…", word: "waiting" },
 };
-
-/** "<title> · on <computer> · expires in 7 h 58 min". */
-export function headerLine(
-  title: string,
-  computer: string,
-  expiresAt: number,
-  now: number,
-): string {
-  return `${title} · on ${computer} · ${expiryLabel(expiresAt, now)}`;
-}
 
 export function compareLine(sas: string): string {
   return `Check the code on your phone: ${sas}`;

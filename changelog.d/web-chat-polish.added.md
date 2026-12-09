@@ -1,0 +1,1 @@
+- **Richer chat in the browser.** Code is highlighted with a Copy button, diffs show +/− signs and colour, tables line up their numbers, and a side column shows the grant and, when there are sub-agents, the agents in the session.

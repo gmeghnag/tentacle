@@ -7,6 +7,7 @@ import type {
 import { LANE_CLASS } from "../block-lane.ts";
 import { S, TONE_WORDS } from "../strings.ts";
 import type { AskRow } from "../web-asks.ts";
+import { DiffBody } from "./DiffBody.tsx";
 
 export function UserBubble({ text }: { readonly text: string }) {
   return (
@@ -61,7 +62,11 @@ export function ToolRow({ row }: { readonly row: ToolRowT }) {
           <span className="tool-word">{tone.word}</span>
           {meta.trailing !== "" ? <span className="tool-trailing">{meta.trailing}</span> : null}
         </summary>
-        {summary.output !== "" ? <pre className="code">{summary.output}</pre> : null}
+        {row.diff !== undefined ? (
+          <DiffBody diff={row.diff} />
+        ) : summary.output !== "" ? (
+          <pre className="code">{summary.output}</pre>
+        ) : null}
       </details>
     </div>
   );

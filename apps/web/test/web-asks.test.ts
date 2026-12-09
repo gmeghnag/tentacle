@@ -82,6 +82,21 @@ describe("web asks", () => {
     expect(asks.rows()[2]?.asker).toBe("Asked by: sub-agent explore");
   });
 
+  test("origin: main for a plain ask, other for a sub-agent's or a workflow's", () => {
+    const asks = createWebAsks({ hasSubagents: () => true });
+    void asks.requester(req(), opts({ requestId: "m" }));
+    void asks.requester(
+      req(),
+      opts({ requestId: "s", agent: { type: "explore", description: "map the repo" } }),
+    );
+    void asks.requester(req(), opts({ requestId: "w", workflow: { name: "release" } }));
+    expect(asks.rows().map((r) => [r.id, r.origin])).toEqual([
+      ["m", "main"],
+      ["s", "other"],
+      ["w", "other"],
+    ]);
+  });
+
   test("a question is its own row kind", () => {
     const asks = createWebAsks({ hasSubagents: () => false });
     void asks.requester(req({ kind: "question" }), opts({ requestId: "q" }));

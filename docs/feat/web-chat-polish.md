@@ -356,7 +356,103 @@ Visual: the four screenshots (Design §8) are evidence, not a test.
 
 ## Execution
 
-*— (executor), (date)*
+*— claude-opus-5-5, 2026-12-09*
+
+**Step 0 (load-bearing check): HOLDS.** After `bun install --frozen-lockfile`,
+`bun test apps/web/test` = `56 pass, 0 fail` (the plan's 4 fails were the
+missing mobile install). A throwaway `apps/web/test/zz-step0.test.ts`
+importing `codeBlockView`, `diffView`, `columnAlign`, `subagentLabel` passed
+(`1 pass`; `codeBlockView("const a = 1 // hi","ts")` →
+`keyword|plain|number|plain|comment` spans), then was deleted. With the
+code in place `bun run web:build` succeeds (`index-*.js 736.91 kB`,
+`web build sha256: 1f6703…`); `ignoreIllegals` (hljs) is in the bundle, and
+`highlight.js` resolves from `apps/web/node_modules/highlight.js` (none
+hoisted at the root), so a build without mobile installed finds it.
+
+**As built** (all in `apps/web`, no protocol/daemon/client/mobile change):
+
+1. `package.json` `"highlight.js": "11.12.0"` (+1 line `bun.lock`);
+   `vite.config.ts` dedupe gains `highlight.js`.
+2. Pure modules: `src/code-view.ts` (`tokenClass`: the scope's HEAD before
+   ` `/`.` → one of `tok-k|s|c|n|t`, else null), `src/copy-state.ts`,
+   `src/diff-rows.ts`, `src/table-view.ts`, `src/sidebar-view.ts`
+   (+`expiresFact`), `src/header-state.ts`; edits `page.ts` (`EndedWhy`
+   `left`, event `disconnect` → `ended{left}` + `close-session`, from
+   `connecting` and `session`), `strings.ts`, `web-asks.ts` (`origin`),
+   `web-session.ts` (view `subagents: readonly SubagentRow[]`).
+3. Components: `transcript/CodeBlock.tsx`, `transcript/DiffBody.tsx`,
+   `transcript/Table.tsx`, `Sidebar.tsx`; `Prose.tsx` (code/table cases),
+   `Rows.tsx` (`ToolRow` draws `DiffBody` when `row.diff`, else the output
+   `<pre>`), `screens/Session.tsx` (`[300 px column | header + transcript +
+   composer]`, header = title · turn words · link words), `App.tsx`,
+   `styles.css` (mockup tokens light/dark).
+4. `changelog.d/web-chat-polish.added.md` (the plan's text).
+
+**Drift from Implementation (and why):**
+
+- `disconnect()` lives on `PageDriver` (`link-driver.ts`), not on
+  `WebSession`: the page machine's existing `close-session` effect already
+  closes the session there, so a second close path would be redundant.
+- `endedLines("left")` splits the plan's body into body «This browser's keys
+  are gone.» + hint «Scan a new code to continue.» (the Ended screen draws
+  both; `strings.test` requires every field non-empty).
+- `S.approvalsBanner` and `headerLine` removed (banner dropped by decision 2;
+  `headerLine` had no caller left) — their two `strings.test` pins went with
+  them. New words live in `S` (`agentsTitle`, `disconnect`,
+  `disconnectFootnote`, `copyLabel`).
+- `sidebarView` takes `title` (the Session fact) and `running: boolean`
+  instead of the turn row. `turnWords` takes `running` + an ask count.
+- Failure-mode example `title.class_.inherited__`: with Design's «`tok-t`
+  (title*)» rule it maps to `tok-t`, not null; the «unseen scope → null»
+  test uses `made-up-scope`, `constructor`, and a quote-injection string.
+- The history-row choice (`row.diff` absent → output `<pre>`) is a one-line
+  branch in `ToolRow`, not a pure helper; no test for it.
+- Strings/numbers/titles: the mockup has only `--c-kw`/`--c-com`; I added
+  `--c-str` and `--c-title` (light/dark) and `tok-n` = tabular digits. Kept
+  deviations from the mockup: system font (decision 4), no «?» shortcuts
+  (7), no shell-step Copy (5), Approvals fact says «on your phone» without the
+  phone's name (not in the grant), facts glyphs are text glyphs (📱 ◷ ⑂ ⏏),
+  not the kit's SVG symbols.
+- `web-session.test` drives the daemon's `subagents` update through the
+  hosted session's private `emit` (cast): a real sub-agent needs the
+  `agent_task` runtime, which the S5a test host does not wire.
+
+**Red → green.** Tests were written against the real modules, then each
+module was stubbed/mutated to the plan's red value and its test file run
+(one `sed` per mutant, restored from a backup copy, `git status` clean of
+mutants after; final `bun test apps/web/test` = `88 pass, 0 fail`):
+
+| Mutant (file) | Result |
+|---|---|
+| `tokenClass` → always null (code-view) | 3 pass, 3 fail |
+| raw scope passed through as class (code-view, plan mutation) | 2 pass, 4 fail |
+| `copyButton` never «Copied» (copy-state) | 2 pass, 3 fail |
+| `tick` ignores the window end (copy-state, re-press) | 3 pass, 2 fail |
+| sign dropped → `" "` (diff-rows, plan mutation) | 3 pass, 2 fail |
+| `more` always null — silent cut (diff-rows) | 3 pass, 2 fail |
+| align missing (table-view) | 1 pass, 2 fail |
+| no padding (table-view) | 2 pass, 1 fail |
+| agents group always shown (sidebar-view, plan mutation) | 5 pass, 1 fail |
+| raw sub-agent name, no `subagentLabel` (sidebar-view) | 5 pass, 1 fail |
+| every ask counted as main's (sidebar-view) | 5 pass, 1 fail |
+| `turnWords` → `""` (header-state) | 2 pass, 2 fail |
+| `turnSince` never resets (header-state) | 3 pass, 1 fail |
+| `disconnect` ignored (page) | 8 pass, 1 fail |
+| `origin` always main (web-asks) | 5 pass, 1 fail |
+| sub-agent rows not kept (web-session) | 4 pass, 1 fail |
+
+**Checks run here:** `bun test apps/web/test
+scripts/test/changelog-guard.test.ts scripts/test/changelog.test.ts` =
+`109 pass, 0 fail`; `bunx tsc -p apps/web --noEmit` clean; `bunx biome check
+apps/web changelog.d` clean; `bun run web:build` ok. Full gate: the
+orchestrator's script.
+
+**NOT DONE — screenshots (Design §8).** Launching Chrome
+(`/Applications/Google Chrome.app/…`) needs a permission this run does not
+have, and the repo has no Playwright/Puppeteer; so no preview harness was run
+and no PNG is under `docs/feat/web-chat-polish/`. Visual fidelity is
+therefore unverified. To finish: with Chrome allowed, build the scratch
+preview of Design §8 and take the four PNGs.
 
 ## Review
 
