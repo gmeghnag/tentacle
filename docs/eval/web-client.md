@@ -370,7 +370,7 @@ disconnesso dal telefono.» · «Inquadra di nuovo il codice per continuare.»
 ~/tentacle» with action «Disconnetti».
 
 **TUI `/devices`:** a `browser` row: «browser · Chrome su macOS · via iPhone
-di Gabriel · scade 18:40».
+di Studio · scade 18:40».
 
 ## Implementation
 
