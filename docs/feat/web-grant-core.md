@@ -384,4 +384,28 @@ script per the run's budget.
 
 ## Review
 
-*(empty — mandatory fresh-context review)*
+*— claude-opus-5-5, 2026-12-09* · fresh context; a different model family from the executor (deepseek), but the SAME model as the plan author — shared blind spots with the plan survive.
+
+**Verdict: APPROVE-WITH-NITS** — no HIGH/MEDIUM finding.
+
+**Gate:** `bun run test` 25942 pass / 24 skip / 0 fail (1796 files; no new skip in the diff — the skips are the opt-in files' tests); `bun run lint` clean; `bun run typecheck` clean. Touched files: 233 pass / 0 fail.
+
+**Mutation (all reverted, `git status` clean after):**
+- M1 `autoAnswers` untrusted check disabled → W1, W3, W4, W5, W6, W7 FAIL (W2 the no-regression guard passes, as it should).
+- M2 restore seed dropped → W7 FAIL.
+- M3 browser blocking-kind strip in `initialize` disabled → "a declared permission_request is dropped" FAIL.
+- M4 hooks-trust decline for `web` disabled → "hooks trust is never asked of a browser" FAIL.
+
+**Attacks tried:**
+1. Allowlist vs real schemas (`protocol/src/session.ts`, `watch.ts`): every allowed method names `sessionId`; `session/open` refuses `create`/`messages`/`reopen`/`adopt`, so no create/seed on a non-live id; `watch_next`/`unwatch` are keyed by the connection-local `watches` map (`connection.ts:270`). Holds.
+2. Other doors: notifications (`Cancel` chat+session only; `BlobClose`/tunnel dropped, `connection.ts:1683`); model link never set by `device-accept`; prompt `document`/`media` need a blob the browser cannot upload (store lookup by sha256). Holds.
+3. Revoke/handshake race + idle accounting: `closeWeb` deletes the live set before teardown's `unregister`, so `forget` never double-decrements; a handle registered for an already revoked grant is closed at the next tick (`webStatus` → revoked). Holds.
+4. Wake chain: only `maybeWake`/`fireSchedule` and client paths call `prompt`; a person's turn (or an MCP/external caller) clears the chain — orchestrator decision 2, accepted residual.
+5. Sidecar: v7 only when a mark exists; v7 may carry schedules/apps; owner marker v6 untouched; a v7 `untrusted` on another version or malformed refuses the file. Holds.
+6. Privacy scan of the diff (IPs, user/host names, key paths): none.
+
+**Nits (no change required):**
+- `hosted-session.ts:2139` — `markOrigin`/`taint`/`untrustedCapture` were inserted between `autoAnswers`' JSDoc and `autoAnswers`, so that doc now attaches to `markOrigin`; likewise `persisted-session.ts:89` (`UntrustedMark` sits under `DaemonSessionState`'s one-line doc).
+- `web-autoaccept.test.ts:43` `settle()` is a fixed-tick wait — used only to give a WRONG auto-answer time to show (absence check), each positive sync is `until`; acceptable but tick-count dependent.
+
+**Executor behaviour:** followed the plan's files and order; tests are red-capable (mutations above); no scope creep, no protocol change, no changelog (as planned).
