@@ -729,6 +729,36 @@ no e2e flow to run (no web/mobile code changed).
 - **Executor behaviour:** honoured the G1 stop rule; did not improvise a JS
   fallback.
 
+### Round 2 — the implemented slice
+
+*— claude-opus-5-5, 2026-12-09*
+
+**Verdict: PASS.** `git diff HEAD~1` = the whole slice (34 files).
+
+- **Round 3 Finding 1 (G1 unproven): FIXED.** The module and stamp are
+  committed, `pq-wasm.ts` is real, and the Firefox harness evidence is recorded.
+  `strings` on the `.wasm` shows no local path (`/Users`, `/opt`, `/tmp`,
+  `.tentacle`).
+- **Round 3 Finding 2 (stale `wasm-ld` claim): FIXED.** Execution names the
+  Homebrew llvm/lld/wasi-libc toolchain, and the stamp records it.
+- **Mutations (each reverted, tree clean):** (a) `selectWebPq` running the
+  wasm thunk before the native check → «wasm thunk is NEVER called» red (1
+  fail). (b) the import check reduced to "every import allowed" (the
+  missing-import leg dropped) → **survived**. Low: a module with FEWER imports
+  is less capable, not more. The executor's own mutations (stamp/shim, constant
+  `random`, KAT off, heap wipe off) are recorded above.
+- **§7 checks:** wire, daemon, relay and authorize are untouched. The browser
+  stays an untrusted initiator. The CSP widens only by `'wasm-unsafe-eval'`, in
+  the meta and Caddy together (drift test). `connect-src` is unchanged, and the
+  bytes are inlined in the SRI'd entry. The key-in-page-memory trade-off is the
+  one stated in Design, not widened. Logic stays in the pure
+  `strings.ts`/`page.ts`.
+- **Gate:** touched suites 177 pass / 0 fail (24 files); `bun run lint` clean
+  (3475 files); `bun run typecheck` green. No mobile code changed, so no e2e
+  run.
+- **Open, not merge-blocking:** Safari is not driven (owner switch). The
+  changelog honestly claims only Firefox.
+
 ## Appendix — browser harness
 
 The Execution's real-browser evidence (Fix round 1, cont.). Run from
