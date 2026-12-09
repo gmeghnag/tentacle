@@ -534,3 +534,23 @@ requires, so no code, test or artefact exists to attack.
   rule and escalated with a precise decision. It did not improvise a JS
   fallback.
 - Reviewed by claude-opus-5-5, the same model as the planner (fresh context).
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-09*
+
+**Verdict: REQUEST-CHANGES (still blocked).** `git diff HEAD~1` adds only
+"Fix round 1" prose to this doc. There is no code, so nothing can be
+mutation-checked.
+
+- **Finding 1 (MEDIUM): still open, as expected.** Re-checked: `emcc` and
+  `wasm-ld` are not found. G1 is still unproven, and the branch must not merge.
+  The blocker sits outside the chain: the owner must approve the emsdk + aws-lc
+  download and the browser launches, or pre-install emsdk/wasi-sdk.
+- **Signature note (low): not fixed.** "Fix round 1" is signed
+  `claude-opus-5-5`, but its commit `088433b9` says `(deepseek)` again. One of
+  the two is wrong.
+- **Header (low):** line 3 still reads "implementation — APPROVED", with no
+  "blocked at G1" marker.
+- **Gate:** `bun run lint` is clean (3464 files) and `bun run typecheck` is
+  green. No test files were touched.
