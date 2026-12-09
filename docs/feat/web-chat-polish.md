@@ -454,6 +454,50 @@ and no PNG is under `docs/feat/web-chat-polish/`. Visual fidelity is
 therefore unverified. To finish: with Chrome allowed, build the scratch
 preview of Design §8 and take the four PNGs.
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-09*
+
+**Review finding 1 (MEDIUM, screenshots missing): PARTIAL, blocked on a permission.**
+No production code changed in this round.
+
+- **Done:** the scratch preview harness of Design §8 now exists in
+  `.tentacle/tmp/web-chat-polish/preview/` (gitignored, so it is described here):
+  - `vite.config.ts` uses `mergeConfig` over `apps/web/vite.config.ts`, with
+    `root` = the preview dir, `base: "./"`, `react*` aliased to
+    `apps/web/node_modules`, and `server.fs.allow` = the repo root.
+  - `index.html` plus `main.tsx`: a fake `WebSession` whose fixed `view()` holds
+    - a user bubble;
+    - an `fs_edit` tool row with a 1+/1− diff;
+    - assistant prose with a TS block, a `sh` block and a table with a
+      right-aligned numeric column;
+    - a permission ask «Asked by: Explore 1» (`origin: "other"`);
+    - one running sub-agent;
+    - a running turn;
+    - a grant with «Studio Mac» and `~/project`.
+
+    It stubs `navigator.clipboard.writeText` and clicks the first Copy button
+    300 ms after mount, so the first block shows «Copied» (its window is
+    `COPIED_MS` = 2000).
+- **Blocked:** in this run, each of these was refused with "requires approval":
+  - headless Chrome, even a one-line `--screenshot` probe of a `data:` URL;
+  - `vite build` through `apps/web/node_modules/.bin/vite`;
+  - `bunx --cwd apps/web vite build`.
+
+  I did not try to get around the refusal (for example by downloading another
+  browser). So no PNG exists yet, and the harness has never been built or run.
+- **To finish (owner, or a run that has the permissions):**
+  1. Build the preview:
+     `bunx --cwd apps/web vite build --config <repo>/.tentacle/tmp/web-chat-polish/preview/vite.config.ts`
+  2. Take each screenshot:
+     `"Google Chrome" --headless --hide-scrollbars --allow-file-access-from-files --virtual-time-budget=1500 --window-size=1440,900 --screenshot=docs/feat/web-chat-polish/light-1440.png file://<preview>/dist/index.html`
+     The flag `--allow-file-access-from-files` is needed because a module
+     script does not load from `file://` without it.
+  3. Repeat step 2 at `1280,800`, and add `--force-dark-mode` for the two dark
+     PNGs. Check on the PNG that dark mode actually took effect.
+
+  Alternatively, the owner can waive the PNGs.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-09* (fresh context; this is the same model as the Implementation's author, but a different one from the executor (deepseek))
