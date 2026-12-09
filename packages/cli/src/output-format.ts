@@ -69,6 +69,9 @@ export function outputFormat(
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping them is the point
 const CONTROLS = /[\x00-\x1f\x7f-\x9f]/g;
+// A whole CSI sequence (SGR colours, cursor moves): the ESC byte alone would leave `[1m` text.
+// biome-ignore lint/suspicious/noControlCharactersInRegex: stripping them is the point (D5)
+const CSI = /\x1b\[[0-?]*[ -/]*[@-~]/g;
 const KNOWN = new Set<string>(SAY_CODES);
 
 function isVoiceObject(line: string): boolean {
@@ -95,7 +98,7 @@ export function jsonLines(text: string): string {
   return parts
     .map((line) => {
       if (isVoiceObject(line)) return `${line}\n`;
-      const what = line.replace(CONTROLS, "");
+      const what = line.replace(CSI, "").replace(CONTROLS, "");
       return `${JSON.stringify({ level: "text", code: "cli.text", what, why: null, next: null, exit: null })}\n`;
     })
     .join("");

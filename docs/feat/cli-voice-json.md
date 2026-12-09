@@ -282,6 +282,25 @@ Load-bearing check (every `Message` is data; hard-coded voices are the only esca
 **Gate:** narrow run (main, say*, connect*, launch*, output-format, main-json): 390 pass / 0 fail;
 biome on `packages/cli/src` + touched tests clean. Full `bun run check` is the script's.
 
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-12-09*
+
+- **#1 pair styled in JSON mode.** `pair-layout.ts` `pairStyleFor(json, term)` (JSON → `PLAIN_STYLE`);
+  `main.ts` `pairStyleOf(json)`, both call sites pass `format.json` (`runDeviceCommands` gets `io.json`).
+  `output-format.ts` `jsonLines` now strips whole CSI sequences (`CSI` regex) before the controls.
+  The old test pinned the residue (`a[31mbc`); it now expects `abc`.
+- **#2 plain REPL raw stderr.** `main.ts` plain block: the session's `err`, the `resume.way_back` line and
+  the `notSaved` lines all go through the wrapped `err`. No seam drives the REPL, so the test is a source
+  pin (`main-json.test.ts`: no `process.stderr.write` in the plain block).
+- **Red first:** pair-layout (`pairStyleFor` missing), output-format (2 fail: residue), main-json (1 fail).
+- **Mutations (each reverted):** drop `CSI` strip → 2 fail; `pairStyleFor` ignoring `json` → 1 fail;
+  restore the raw `err:` write → 1 fail.
+- Not done: the vacuous «JSON ignores colour» test (review note, no severity).
+- **Gate:** `main`, `main-json`, `output-format`, `pair-layout`: 176 pass / 0 fail; biome clean on the 6
+  files. `tsc -p packages/cli` shows errors in `main.ts` (`RoutingAutoAccept.current`, implicit any) in
+  code I did not touch; the whole-repo typecheck is the script's.
+
 ## Review
 
 **Verdict: REQUEST-CHANGES.** Two MEDIUM gaps in the D4/D5 contract («every stderr line is one JSON

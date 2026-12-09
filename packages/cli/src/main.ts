@@ -206,7 +206,7 @@ import { createOneshotSession } from "./oneshot-session.ts";
 import { jsonLines, outputFormat } from "./output-format.ts";
 import { packagesCommand, spawnGit } from "./packages-cmd.ts";
 import { createPairFeed } from "./pair-feed.ts";
-import type { PairStyle } from "./pair-layout.ts";
+import { type PairStyle, pairStyleFor } from "./pair-layout.ts";
 import { pairCommand } from "./pair.ts";
 import { POD_DAEMON_MODES, renamedServe, runResidentMode } from "./pod-resident.ts";
 import { selfCommand } from "./pod-resident.ts";
@@ -286,9 +286,8 @@ import {
 } from "./workspace-mount.ts";
 
 /** The look of `pair` on stderr: colour and width read when each block is printed. */
-function pairStyleOf(): PairStyle {
-  const t = termOf(process.stderr);
-  return { colour: t.colour, columns: t.columns() };
+function pairStyleOf(json: boolean): PairStyle {
+  return pairStyleFor(json, termOf(process.stderr));
 }
 
 /**
@@ -305,6 +304,7 @@ async function runDeviceCommands(
     readonly out: (text: string) => void;
     readonly err: (text: string) => void;
     readonly say: Voice;
+    readonly json: boolean;
     readonly now: () => number;
     readonly terminal: { stdin: boolean; stdout: boolean };
     readonly ask?: (prompt: string) => Promise<string>;
@@ -328,7 +328,7 @@ async function runDeviceCommands(
       // A QR needs a terminal to be read at all; a pipe gets the pasteable
       // line, which is printed beside the code in either case.
       qr: io.terminal.stdout,
-      term: pairStyleOf,
+      term: () => pairStyleOf(io.json),
       out: io.out,
       err: io.err,
       ...(io.ask !== undefined ? { ask: io.ask } : {}),
@@ -1497,6 +1497,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       out,
       err,
       say,
+      json: format.json,
       now: Date.now,
       terminal,
       ...(io.stdin !== undefined ? { stdin: io.stdin } : {}),
@@ -2090,7 +2091,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
           projectDir: config.cwd,
           ...(config.relay !== undefined ? { relay: config.relay } : {}),
           qr: terminal.stdout,
-          term: pairStyleOf,
+          term: () => pairStyleOf(format.json),
           out,
           err,
           ask: io.ask ?? askStdin,
@@ -3254,7 +3255,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     const plainUsage = new RunUsage();
     const plain = await createOneshotSession({
       config,
-      err: (text) => void process.stderr.write(text),
+      err,
       usage: plainUsage,
     });
     try {
@@ -3262,10 +3263,10 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     } finally {
       const notSaved = await plain.finish();
       if (plain.opened) {
-        process.stderr.write(say.command("resume.way_back", `tentacle --resume ${plain.uid}`));
+        err(say.command("resume.way_back", `tentacle --resume ${plain.uid}`));
       }
       for (const line of notSaved) {
-        process.stderr.write(line);
+        err(line);
       }
     }
   }

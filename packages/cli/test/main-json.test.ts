@@ -1,6 +1,21 @@
 // docs/feat/cli-voice-json.md — `main` dispatch: the switch, the wrapped sink, text unchanged.
 import { afterEach, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { main } from "../src/index.ts";
+
+// The plain REPL has no test seam (a real terminal loop), so its contract is pinned on the
+// source: inside the `mode === "plain"` block every stderr line goes through the wrapped `err`
+// (JSON mode must never see raw text, review 1).
+describe("main — plain REPL writes only through the wrapped sink", () => {
+  test("no process.stderr.write inside the plain block", () => {
+    const src = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8").split("\n");
+    const at = src.findIndex((l) => l.includes('if (mode === "plain") {'));
+    expect(at).toBeGreaterThan(0);
+    const block = src.slice(at, at + 26).join("\n");
+    expect(block).toContain("startTerminal(plain)");
+    expect(block).not.toContain("process.stderr.write");
+  });
+});
 
 const KEY = "TENTACLE_OUTPUT";
 const saved = process.env[KEY];

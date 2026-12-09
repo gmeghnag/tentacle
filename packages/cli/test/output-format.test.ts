@@ -111,7 +111,12 @@ describe("jsonLines — every line is one object (D5)", () => {
 
   test("controls (C0, C1) are stripped from a wrapped line", () => {
     const o = JSON.parse(jsonLines("a\x1b[31mb\x85c\r\n"));
-    expect(o.what).toBe("a[31mbc");
+    expect(o.what).toBe("abc");
+  });
+
+  test("SGR/CSI sequences leave no residue in the field (review 1)", () => {
+    const o = JSON.parse(jsonLines("\x1b[1m\x1b[36mABCD-1234\x1b[0m pair code\n"));
+    expect(o.what).toBe("ABCD-1234 pair code");
   });
 
   test("every output line JSON.parses", () => {
