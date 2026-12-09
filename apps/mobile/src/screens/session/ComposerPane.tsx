@@ -189,7 +189,7 @@ export const ComposerPane = memo(function ComposerPane({
         editable={view.editable}
         placeholder={
           view.composer.placeholder ??
-          (view.editable ? (voiceView.placeholder ?? "Message tentacle") : "This session has ended")
+          (view.editable ? (voiceView.placeholder ?? "Message tentacle") : "Session ended")
         }
         button={view.composer.button}
         slot={view.composer.slot}

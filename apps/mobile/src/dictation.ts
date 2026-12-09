@@ -220,14 +220,14 @@ const DOWNLOAD_FAILED = (locale: string): MicView => ({
   action: "none",
   card: "unavailable",
   settings: false,
-  message: `Couldn't download the ${localeName(locale)} speech model — tap the mic to retry`,
+  message: `Couldn't download the ${localeName(locale)} speech model · tap the mic to retry`,
 });
 
 const START_FAILED: MicView = {
   action: "none",
   card: "unavailable",
   settings: false,
-  message: "Dictation couldn't start — tap the mic to retry",
+  message: "Couldn't start dictation · tap the mic to retry",
 };
 
 function failed(view: MicView, extra: DictationEffect[] = []): DictationStep {

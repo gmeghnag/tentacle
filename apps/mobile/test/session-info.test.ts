@@ -596,10 +596,8 @@ describe("MCP/skill switches (docs/feat/session-capabilities.md S5, P1)", () => 
     const skills = section(f, "skills");
     expect(mcp.rows.every((row) => row.switch?.interactive === false)).toBe(true);
     expect(skills.rows.every((row) => row.switch?.interactive === false)).toBe(true);
-    expect(mcp.switchNote).toBe("The tentacle on MacBook Pro can't turn servers off — update it.");
-    expect(skills.switchNote).toBe(
-      "The tentacle on MacBook Pro can't turn skills off — update it.",
-    );
+    expect(mcp.switchNote).toBe("Can't turn servers off · update the tentacle on MacBook Pro");
+    expect(skills.switchNote).toBe("Can't turn skills off · update the tentacle on MacBook Pro");
   });
 
   test("not open: the daemon-wide servers are listed, their switches are not usable (F4)", () => {
@@ -632,7 +630,7 @@ describe("MCP/skill switches (docs/feat/session-capabilities.md S5, P1)", () => 
 
   test("a refused set is shown under ITS section only", () => {
     const f = withCaps(on({ error: { kind: "skill", text: "too many\nnames" } }));
-    expect(section(f, "skills").switchNote).toBe("Couldn't switch: too many names");
+    expect(section(f, "skills").switchNote).toBe("Couldn't switch · too many names");
     expect(section(f, "mcp").switchNote).toBe(
       "Off hides it from the model in this session, from the next reply.",
     );

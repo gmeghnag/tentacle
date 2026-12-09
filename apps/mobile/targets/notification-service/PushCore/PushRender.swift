@@ -234,7 +234,7 @@ public func renderMessage(_ message: PushMessage, peer: RenderPeer) -> Rendered 
         return Rendered(
             title: heading,
             subtitle: subtitle(),
-            body: why.isEmpty ? "Turn failed" : "Turn failed: \(why)",
+            body: why.isEmpty ? "Turn failed" : "Turn failed · \(why)",
             category: NotificationCategoryId.open,
             interruptionLevel: .passive,
             sound: false,

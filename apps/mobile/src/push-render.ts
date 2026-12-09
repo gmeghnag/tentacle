@@ -202,7 +202,7 @@ export function render(msg: PushMessage, peer: RenderPeer, now: number): Rendere
     return {
       title: heading,
       ...(title !== "" ? { subtitle: title } : {}),
-      body: why === "" ? "Turn failed" : `Turn failed: ${why}`,
+      body: why === "" ? "Turn failed" : `Turn failed · ${why}`,
       category: CATEGORY_OPEN,
       interruptionLevel: "passive",
       sound: false,

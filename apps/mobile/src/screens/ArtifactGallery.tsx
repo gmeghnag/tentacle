@@ -56,6 +56,7 @@ import {
   otherLayout,
 } from "../gallery-layout.ts";
 import { GALLERY_SETTINGS } from "../gallery-settings-expo.ts";
+import { OFFLINE } from "../phone-wording.ts";
 import { DENSE_FONT_SCALE, type Palette, radius, space, typography } from "../theme.ts";
 import { Icon } from "../ui/Icon.tsx";
 import { ScreenHeader } from "../ui/ScreenHeader.tsx";
@@ -102,7 +103,7 @@ function emptyWords(snapshot: ArtifactSnapshot, archived: boolean): string {
     return "Loading…";
   }
   if (snapshot.phase === "offline") {
-    return "Offline — reconnect to see its artifacts";
+    return OFFLINE;
   }
   if (snapshot.phase === "error") {
     return "Couldn't load the artifacts";

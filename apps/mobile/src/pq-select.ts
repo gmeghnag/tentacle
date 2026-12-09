@@ -186,7 +186,7 @@ export function phoneSignerLookup(input: PhoneSignerInput): PhoneSignerLookup {
 
 /** The copy of a signer refusal (pairing and connect say the same thing). */
 export const SIGNER_REFUSAL_MESSAGES: Record<PhoneSignerRefusal, string> = {
-  "update-app": "Update the app — this build can’t sign in to tentacle (post-quantum)",
+  "update-app": "Update the app · this build can't sign in",
 };
 
 /**

@@ -167,7 +167,7 @@ describe("the Built-in segment (OD1, OD2)", () => {
       facts({ capabilities: caps([], { error: { kind: "tool", text: "unknown tool" } }) }),
       ui(),
     );
-    expect(view.note).toContain("Couldn't switch: unknown tool");
+    expect(view.note).toContain("Couldn't switch · unknown tool");
   });
 
   test("F2: no `disabledTools` → read-only rows from the entries' own flags, and `update it`", () => {
@@ -185,7 +185,7 @@ describe("the Built-in segment (OD1, OD2)", () => {
     );
     expect(rows(view).every((b) => b.switch === undefined)).toBe(true);
     expect(row(view, "tool:web_fetch")?.subtitle).toBe("Off · hidden from the model");
-    expect(view.note).toContain("The tentacle on MacBook Pro can't turn tools off — update it.");
+    expect(view.note).toContain("Can't turn tools off · update the tentacle on MacBook Pro");
   });
 
   test("F4: the link down dims every row and nothing is interactive", () => {
@@ -272,14 +272,14 @@ describe("a skill row expands to its description (OD10)", () => {
 describe("switchNote for the built-in tools (OD4)", () => {
   test("an older daemon, a closed session and a refused set read as `tools`", () => {
     expect(switchNote(caps([], { phase: "unsupported" }), "tool", "MacBook Pro", true)).toBe(
-      "The tentacle on MacBook Pro can't turn tools off — update it.",
+      "Can't turn tools off · update the tentacle on MacBook Pro",
     );
     expect(switchNote(caps([], { phase: "not-open" }), "tool", "MacBook Pro", true)).toBe(
       "Open the session to turn tools on or off",
     );
     expect(
       switchNote(caps([], { error: { kind: "tool", text: "unknown" } }), "tool", "Mac", true),
-    ).toBe("Couldn't switch: unknown");
+    ).toBe("Couldn't switch · unknown");
   });
 });
 

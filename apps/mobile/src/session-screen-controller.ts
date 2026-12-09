@@ -104,6 +104,7 @@ import {
   type SheetState,
   createPermissionSheet,
 } from "./permission-sheet.ts";
+import { couldnt } from "./phone-wording.ts";
 import {
   PROFILE_SHEET_START,
   profileErrorText,
@@ -1620,7 +1621,7 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
             (e: unknown): JobOutputResult => ({
               found: false,
               jobId,
-              reason: `Could not read the output: ${asError(e).message}`,
+              reason: couldnt("read the output", asError(e).message),
             }),
           );
     setJob(jobId, { busy: false, output });
@@ -2566,7 +2567,7 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
           saving: false,
           error:
             session === null
-              ? "Not connected to that session."
+              ? "Not connected to that session"
               : "This computer's tentacle is too old to rename sessions.",
         };
         emit();

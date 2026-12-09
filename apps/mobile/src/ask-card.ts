@@ -20,6 +20,7 @@ import { browserAutoSwitch } from "./browser-view.ts";
 import { type CommandPreview, commandPreview } from "./command-preview.ts";
 import { sanitizeDisplay } from "./display-text.ts";
 import type { SheetOptionId, SheetState } from "./permission-sheet.ts";
+import { couldnt } from "./phone-wording.ts";
 import type { SwitchPhase } from "./session-info.ts";
 
 export interface AskCtx {
@@ -111,7 +112,7 @@ export function askSwitchRow(
     text:
       ctx.error === null
         ? "Browser · act without asking · this session"
-        : `Couldn't switch: ${sanitizeDisplay(ctx.error)}`,
+        : couldnt("switch", sanitizeDisplay(ctx.error)),
     on: auto.on,
     interactive: auto.interactive,
     menu: auto.interactive ? { id: "browser_auto", label: "Browser · act without asking" } : null,

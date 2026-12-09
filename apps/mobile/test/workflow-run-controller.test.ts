@@ -154,7 +154,7 @@ describe("the attach", () => {
     expect(h.openCalls).toEqual([["s1"]]);
   });
 
-  test("a session that ended between list and tap → `This session has ended`, nothing else sent", async () => {
+  test("a session that ended between list and tap → `Session ended`, nothing else sent", async () => {
     for (const reason of ["archived", "gone", "deleted"] as const) {
       const h = harness({ open: reason });
       h.controller.start();
@@ -162,7 +162,7 @@ describe("the attach", () => {
       expect(h.controller.state()).toMatchObject({ phase: "ended", notice: SESSION_ENDED });
       expect(h.openCalls).toHaveLength(1);
     }
-    expect(SESSION_ENDED).toBe("This session has ended");
+    expect(SESSION_ENDED).toBe("Session ended");
   });
 
   test("a link failure is its own state, not `ended`", async () => {

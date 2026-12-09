@@ -252,6 +252,9 @@ describe("browserPageView", () => {
       expect(switches(view).map((s) => s.interactive)).toEqual([false, false, false]);
       expect(switches(view).map((s) => s.locked)).toEqual([false, false, false]);
     }
+    expect(band(browserPageView(facts({ phase: "offline" })), "switches")?.note).toBe(
+      "Offline · reconnecting…",
+    );
     expect(band(browserPageView(facts({ phase: "not-open" })), "switches")?.note).toBe(
       "Open the session to use the browser",
     );
@@ -259,7 +262,7 @@ describe("browserPageView", () => {
 
   test("a refused set is said under the switches", () => {
     const view = browserPageView(facts({ error: "this session has no browser" }));
-    expect(band(view, "switches")?.note).toBe("Couldn't switch: this session has no browser");
+    expect(band(view, "switches")?.note).toBe("Couldn't switch · this session has no browser");
   });
 
   test("no browser on the host: no switches at all", () => {
@@ -289,8 +292,8 @@ describe("browserPageOf", () => {
 
   test("the controller's facts; only the browser's own refusals are said here", () => {
     expect(band(of("browser"), "tabs")?.title).toBe("Tabs · tentacle · Fix CI");
-    expect(band(of("browser"), "switches")?.note).toBe("Couldn't switch: no");
-    expect(band(of("tool"), "switches")?.note).toBe("Couldn't switch: no");
+    expect(band(of("browser"), "switches")?.note).toBe("Couldn't switch · no");
+    expect(band(of("tool"), "switches")?.note).toBe("Couldn't switch · no");
     expect(band(of("mcp"), "switches")?.note).toBeUndefined();
   });
 });

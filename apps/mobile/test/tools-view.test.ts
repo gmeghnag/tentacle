@@ -212,7 +212,7 @@ describe("the switches are Session info's own (one source, two projections)", ()
       }),
       ui(),
     );
-    expect(old.note).toBe("The tentacle on MacBook Pro can't turn servers off — update it.");
+    expect(old.note).toBe("Can't turn servers off · update the tentacle on MacBook Pro");
 
     const up = toolsView(facts(), ui());
     expect(up.note).toBe("Off hides it from the model in this session, from the next reply.");
@@ -227,7 +227,7 @@ describe("the switches are Session info's own (one source, two projections)", ()
     } satisfies CapabilitySwitches;
     expect(toolsView(facts({ capabilities: refused }), ui()).note).not.toContain("Couldn't switch");
     expect(toolsView(facts({ capabilities: refused }), ui({ segment: "skill" })).note).toBe(
-      "Couldn't switch: not allowed",
+      "Couldn't switch · not allowed",
     );
   });
 

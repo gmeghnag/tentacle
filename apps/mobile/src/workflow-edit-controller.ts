@@ -60,6 +60,7 @@ import {
   type WorkflowSaveResult,
   type WorkflowSourceResult,
 } from "@tentacle/protocol";
+import { couldnt } from "./phone-wording.ts";
 import type { SessionOpenFailure } from "./session-controller.ts";
 import { SESSION_ENDED } from "./workflow-run-controller.ts";
 
@@ -68,7 +69,7 @@ export const EDIT_UPDATE_TENTACLE = "Update tentacle on this computer";
 /** The `unreadable` / `broken` screen's one line of advice, after the errors verbatim. */
 export const EDIT_FIX_ELSEWHERE = "Fix it on the computer or ask the model";
 /** Save off while the link is down: the draft is on this phone and stays there. */
-export const EDIT_OFFLINE = "Offline — your draft stays on this phone";
+export const EDIT_OFFLINE = "Offline · your draft stays on this phone";
 /** The banner a `changed` refusal raises; the draft is kept, never overwritten. */
 export const EDIT_CHANGED = "Changed on the computer";
 /** A save whose answer never arrived: the reconnect checks, it is never re-sent. */
@@ -595,9 +596,9 @@ export function createWorkflowEditController(deps: WorkflowEditDeps): WorkflowEd
         const text = err instanceof Error ? err.message : String(err);
         if (history === null) {
           phase = "failed";
-          reason = `Could not read the workflow (${text})`;
+          reason = couldnt("read the workflow", text);
         } else {
-          notice = `Could not read the workflow (${text})`;
+          notice = couldnt("read the workflow", text);
         }
         changed();
       })
@@ -673,7 +674,7 @@ export function createWorkflowEditController(deps: WorkflowEditDeps): WorkflowEd
         if (dryRun) {
           // A lost PREVIEW (`dryRun`) wrote nothing: back to editing, Review again.
           phase = "editing";
-          notice = `The review did not answer (${err instanceof Error ? err.message : String(err)})`;
+          notice = couldnt("review", err instanceof Error ? err.message : String(err));
           refresh();
           changed();
           return;
@@ -807,7 +808,7 @@ export function createWorkflowEditController(deps: WorkflowEditDeps): WorkflowEd
         if (!result.ok) {
           const ended = ENDED.includes(result.reason);
           phase = ended ? "ended" : "failed";
-          reason = ended ? SESSION_ENDED : `Could not open the session (${result.reason})`;
+          reason = ended ? SESSION_ENDED : couldnt("open the session", result.reason);
           changed();
           return;
         }
@@ -1095,7 +1096,7 @@ export function createWorkflowEditController(deps: WorkflowEditDeps): WorkflowEd
         // The link is still not good enough: the decision stays pending (Save
         // off) and the next link-up checks again — at once if one already
         // arrived while this read was in flight (never a retry loop otherwise).
-        notice = `Could not check the save (${err instanceof Error ? err.message : String(err)})`;
+        notice = couldnt("check the save", err instanceof Error ? err.message : String(err));
         if (recheck && !offline) {
           recheck = false;
           checkInterrupted();

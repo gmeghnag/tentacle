@@ -31,6 +31,7 @@ import { unseenArtifacts } from "./artifact-gallery.ts";
 import type { ArtifactSeen } from "./artifact-seen-store.ts";
 import { BROWSER_TOOLS_OFF, browserAutoSwitch, browserRowValue } from "./browser-view.ts";
 import { sanitizeDisplay } from "./display-text.ts";
+import { OFFLINE, cant, couldnt } from "./phone-wording.ts";
 import { keyedScheduleRows, scheduleMetaText, scheduleTitle } from "./schedule-view.ts";
 import type { SwitchPhase } from "./switch-phase.ts";
 import type { StatusTone } from "./ui/StatusDot.tsx";
@@ -605,7 +606,7 @@ export function rowSwitch(
 
 /** The line of a daemon that has no switches for `what`. */
 export function cantTurnOff(computer: string, what: string): string {
-  return `The tentacle on ${sanitizeDisplay(computer)} can't turn ${what} off — update it.`;
+  return cant(`turn ${what} off`, `update the tentacle on ${sanitizeDisplay(computer)}`);
 }
 
 /**
@@ -622,7 +623,7 @@ export function switchNote(
     return undefined;
   }
   if (switches.error !== null && switches.error.kind === kind) {
-    return `Couldn't switch: ${sanitizeDisplay(switches.error.text)}`;
+    return couldnt("switch", sanitizeDisplay(switches.error.text));
   }
   const what = kind === "mcp" ? "servers" : kind === "skill" ? "skills" : "tools";
   switch (switches.phase) {
@@ -1403,7 +1404,7 @@ export function sessionInfoView(facts: InfoFacts): SessionInfoView {
       ? {
           banner: {
             kind: "offline" as const,
-            text: "Offline — showing nothing until reconnected",
+            text: OFFLINE,
           },
         }
       : {}),
