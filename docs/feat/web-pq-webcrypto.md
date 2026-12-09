@@ -526,3 +526,20 @@ Chrome repro both ways. Unverified here: the whole-repo gate (`bun run check`) �
 run by the orchestrator's script.
 
 ## Review
+
+*— claude-opus-5-5, 2026-12-09* (fresh context; same model as the planner — shared blind spots possible; executor was DeepSeek)
+
+**Verdict: REQUEST-CHANGES** (one MEDIUM, test-only fix).
+
+1. **MEDIUM — two planned detect/length properties are unpinned (surviving mutations).**
+   - `pq-webcrypto.ts:233`: mutate `return sameBytes(…)` → `return true` → **21 pass, 0 fail**. The "secrets equal" part of the KEM trial (Design, OD2) has no test: a browser whose ML-KEM round trip yields mismatched secrets would get the backend, and every handshake would then fail with a confusing `handshake-failed` instead of S5's «unsupported browser» — the exact reason the plan gives for `context-ignored`.
+   - `pq-webcrypto.ts:112`: drop `check()` in `exact()` → **21 pass, 0 fail**. The failure-mode row "results … length-checked" is unpinned.
+   - Fix (tests only): add to `cases` a `decapsulateBits` fake returning 32 other bytes → `no-ml-kem`, and a `sign` fake returning a 3308-byte buffer → `no-ml-dsa`; show both red on these mutations.
+
+**Gate (this review):** `bun test` pq-webcrypto + noise-channel + pq-identity + client/secure-channel + daemon/ws-device-route → 159 pass, 0 fail. `bun run lint` clean (3388 files). `bun run typecheck` clean (all 4 tsc). Full `bun run test` not run here. Mobile e2e not run: no mobile code changed (only a widened `backend` union; typecheck of `apps/mobile` is clean).
+
+**Premises:** `noise-channel.ts:95-106,142-146,155-174` TRUE; `pq-native.ts:54` union TRUE, no exhaustive switch on `PqKem.backend` (`pq-select.ts:135-148` compares `NativeBackend`) TRUE; wire files untouched (`git diff main...HEAD --stat`: 4 code files, none in noise*/client/daemon/protocol) TRUE.
+
+**Attacks tried:** (a) KEM-equality mutation → survived (finding 1); (b) output length-check mutation → survived (finding 1); (c) private key reachable? `Object.keys(identity)` pinned, `privateKey` only returned to `detect` internally, never exported from the module → holds; (d) context ignored in sign only / verify only / both → each maps to `no-ml-dsa` or `context-ignored`, never `ok` → holds; (e) privacy scan of the diff (IPs, user, host, key paths) → none; (f) bundle guard uses metafile (executor's own drift 2 caught a blind spot in the plan) → holds.
+
+**Executor behaviour:** good — honest drift notes, found and fixed the plan's vacuous bundle guard, 7 mutations recorded; missed the two above.
