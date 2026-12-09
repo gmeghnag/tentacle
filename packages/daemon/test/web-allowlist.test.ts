@@ -1,0 +1,91 @@
+import { describe, expect, test } from "bun:test";
+import { Method, Notification } from "@tentacle/protocol";
+import { DomainErrorCode, RpcError } from "@tentacle/transport";
+import {
+  WEB_CHAT_METHODS,
+  WEB_READ_METHODS,
+  type WebPrincipal,
+  assertWebAllowed,
+  webNotificationAllowed,
+} from "../src/web-allowlist.ts";
+
+const chat: WebPrincipal = { kind: "web", grantId: "g1", sessionId: "s1", scope: "chat" };
+const read: WebPrincipal = { ...chat, scope: "read" };
+
+function refused(principal: WebPrincipal, method: string, params: unknown): boolean {
+  try {
+    assertWebAllowed(principal, method, params);
+    return false;
+  } catch (error) {
+    expect(error).toBeInstanceOf(RpcError);
+    expect((error as RpcError).code).toBe(DomainErrorCode.Unauthorized);
+    return true;
+  }
+}
+
+describe("assertWebAllowed", () => {
+  test("every chat method passes only with the granted session id", () => {
+    for (const method of WEB_CHAT_METHODS) {
+      if (method === Method.WatchNext || method === Method.Unwatch) continue;
+      expect(refused(chat, method, { sessionId: "s1" })).toBe(false);
+      expect(refused(chat, method, { sessionId: "s2" })).toBe(true);
+      expect(refused(chat, method, {})).toBe(true);
+      expect(refused(chat, method, undefined)).toBe(true);
+    }
+  });
+
+  test("watch_next / unwatch are keyed by the connection's own watch id", () => {
+    expect(refused(chat, Method.WatchNext, { watchId: "w1" })).toBe(false);
+    expect(refused(read, Method.Unwatch, { watchId: "w1" })).toBe(false);
+  });
+
+  test("read scope: read methods pass, prompt/enqueue/unqueue/send_now refused", () => {
+    for (const method of WEB_READ_METHODS) {
+      if (method === Method.WatchNext || method === Method.Unwatch) continue;
+      expect(refused(read, method, { sessionId: "s1" })).toBe(false);
+    }
+    for (const method of [Method.Prompt, Method.Enqueue, Method.Unqueue, Method.SendNow]) {
+      expect(refused(read, method, { sessionId: "s1" })).toBe(true);
+    }
+  });
+
+  test("denied by construction, even naming the granted session", () => {
+    const denied = [
+      Method.ResolvePermission,
+      Method.SetAutoAccept,
+      Method.BlobOpen,
+      Method.DevicePair,
+      Method.SessionList,
+      Method.Close,
+      Method.SessionDelete,
+      Method.Compact,
+      Method.Reclaim,
+      "session/answer_question",
+      "hooks/trust",
+      "something/new",
+    ];
+    for (const method of denied) {
+      expect(refused(chat, method, { sessionId: "s1" })).toBe(true);
+    }
+  });
+
+  test("session/open: never create, seed, reopen, adopt or omit the id", () => {
+    expect(refused(chat, Method.Open, { sessionId: "s1", since: undefined })).toBe(false);
+    expect(refused(chat, Method.Open, { sessionId: "s1", reopen: false })).toBe(false);
+    expect(refused(chat, Method.Open, { sessionId: "s1", reopen: true })).toBe(true);
+    expect(refused(chat, Method.Open, { sessionId: "s1", adopt: true })).toBe(true);
+    expect(refused(chat, Method.Open, { sessionId: "s1", create: true })).toBe(true);
+    expect(refused(chat, Method.Open, { sessionId: "s1", messages: [] })).toBe(true);
+    expect(refused(chat, Method.Open, { create: true })).toBe(true);
+    expect(refused(read, Method.Open, {})).toBe(true);
+  });
+});
+
+describe("webNotificationAllowed", () => {
+  test("only session/cancel of the granted session, chat scope", () => {
+    expect(webNotificationAllowed(chat, Notification.Cancel, { sessionId: "s1" })).toBe(true);
+    expect(webNotificationAllowed(chat, Notification.Cancel, { sessionId: "s2" })).toBe(false);
+    expect(webNotificationAllowed(read, Notification.Cancel, { sessionId: "s1" })).toBe(false);
+    expect(webNotificationAllowed(chat, Notification.BlobClose, { sessionId: "s1" })).toBe(false);
+  });
+});

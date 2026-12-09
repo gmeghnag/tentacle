@@ -37,11 +37,19 @@ import {
   readIdentity,
   readRegistry,
 } from "./device-store.ts";
+import type { WebGrantScope, WebGrantStatus, WebGrantStore } from "./web-grants.ts";
 
 /** A pairing connection's reassembly cap: 64 KiB, far below a device's 32 MiB (P1). */
 export const PAIRING_MAX_MESSAGE_BYTES = 64 * 1024;
 /** A paired device gets the responder's own default (an ordinary client). */
 export const DEVICE_MAX_MESSAGE_BYTES = 32 * 1024 * 1024;
+/**
+ * A web grant's browser (docs/feat/web-grant-core.md §2): 1 MiB — enough for
+ * any chat message, and S2 has no blob upload (the attachments slice revisits it).
+ */
+export const WEB_MAX_MESSAGE_BYTES = 1024 * 1024;
+/** The `live`-map key prefix of a web grant's connections (a device id is bare hex). */
+export const WEB_LIVE_PREFIX = "web:";
 /** How often the poll looks for a changed store. */
 export const DEVICE_POLL_INTERVAL_MS = 1_000;
 
@@ -59,7 +67,16 @@ export type DeviceAllow =
        */
       readonly adopt?: true;
     }
-  | { readonly kind: "pairing"; readonly allow: true; readonly maxMessageBytes: number };
+  | { readonly kind: "pairing"; readonly allow: true; readonly maxMessageBytes: number }
+  /** A browser key a LIVE web grant admits: one session, one scope (web client S2). */
+  | {
+      readonly kind: "web";
+      readonly grantId: string;
+      readonly sessionId: string;
+      readonly scope: WebGrantScope;
+      readonly allow: true;
+      readonly maxMessageBytes: number;
+    };
 
 /** What `authorize` decided. `false` is the deny the responder turns into message 2. */
 export type DeviceVerdict = DeviceAllow | false;
@@ -112,6 +129,17 @@ export interface DeviceAuthorityOptions {
    * called for a broken store.
    */
   readonly onDevicesRemoved?: (ids: readonly string[]) => void;
+  /**
+   * The serve's web grants (docs/feat/web-grant-core.md §2), memory only. A
+   * key one LIVE grant holds is admitted as `web`; the poll closes its
+   * connections when the grant ends. Absent → no browser is ever admitted.
+   */
+  readonly webGrants?: WebGrantStore;
+}
+
+/** The grant id of a `web:<id>` live key, or `undefined` for a device id. */
+function webGrantIdOf(liveKey: string): string | undefined {
+  return liveKey.startsWith(WEB_LIVE_PREFIX) ? liveKey.slice(WEB_LIVE_PREFIX.length) : undefined;
 }
 
 interface Snapshot {
@@ -165,6 +193,7 @@ export class DeviceAuthority {
   private readonly clock: Omit<LiveClock, "now">;
   private readonly onAudit: ((line: string) => void) | undefined;
   private readonly onDevicesRemoved: ((ids: readonly string[]) => void) | undefined;
+  private readonly webGrants: WebGrantStore | undefined;
   private readonly pollHandle: unknown;
   /** Every live connection, by device id (a device may hold several). */
   private readonly live = new Map<string, Set<DeviceClose>>();
@@ -188,6 +217,7 @@ export class DeviceAuthority {
     this.clock = options.alive ? { alive: options.alive } : {};
     this.onAudit = options.onAudit;
     this.onDevicesRemoved = options.onDevicesRemoved;
+    this.webGrants = options.webGrants;
     // Read once at construction: the static key must exist before any handshake,
     // and a broken store is reported before the first client rather than after.
     const initial = this.read();
@@ -260,6 +290,28 @@ export class DeviceAuthority {
         adopt: true,
       };
     }
+    // A web grant's browser key (§2): AFTER the registry (a registry key is
+    // always a device, never a grant), BEFORE the pairing fallback. A key a
+    // live grant holds with another ML-DSA fp is denied, never downgraded to
+    // pairing (orchestrator decision 6). Still side-effect free: `match`
+    // writes nothing; the deny line is the existing once-per-key audit.
+    const web = this.webGrants?.match(remoteStatic, remotePqId, this.now());
+    if (web === "pq-mismatch") {
+      this.auditDenyOnce("web-pq-mismatch", id);
+      return false;
+    }
+    // Its issuer must still be a device HERE: a phone a revoke removed takes
+    // its grants with it on the very next handshake, not at the next tick.
+    if (web !== undefined && snapshot.devices.has(web.issuerDeviceId)) {
+      return {
+        kind: "web",
+        grantId: web.id,
+        sessionId: web.sessionId,
+        scope: web.scope,
+        allow: true,
+        maxMessageBytes: WEB_MAX_MESSAGE_BYTES,
+      };
+    }
     // An entry of ANOTHER project falls through: to this serve it is an
     // unknown key (pairing-only while a window of this project is open).
     // Registering a device is a SINGLE-use code plus the human's `y` (9c); until
@@ -315,6 +367,12 @@ export class DeviceAuthority {
   /** Track a live connection so a revoke can close it. Returns the inverse of `unregister`. */
   register(id: string, close: DeviceClose): void {
     const set = this.live.get(id);
+    if (set?.has(close)) {
+      return;
+    }
+    // A web grant's connection also stops its idle clock (§2).
+    const grant = webGrantIdOf(id);
+    if (grant !== undefined) this.webGrants?.connected(grant);
     if (set) {
       set.add(close);
       return;
@@ -324,6 +382,7 @@ export class DeviceAuthority {
 
   /** The connection is gone (closed by the peer, the server or a revoke). */
   unregister(id: string, close: DeviceClose): void {
+    this.forget(id, close);
     const set = this.live.get(id);
     if (!set) {
       return;
@@ -332,6 +391,16 @@ export class DeviceAuthority {
     if (set.size === 0) {
       this.live.delete(id);
     }
+  }
+
+  /**
+   * Revoke one web grant and close its connections NOW, not at the next tick
+   * (the API the phone's revoke, S3/S6, calls). Returns whether it existed.
+   */
+  revokeWebGrant(grantId: string): boolean {
+    const existed = this.webGrants?.revoke(grantId) ?? false;
+    this.closeWeb(`${WEB_LIVE_PREFIX}${grantId}`, "revoked");
+    return existed;
   }
 
   /** The config dir this authority reads (`<configDir>/devices/`), for the route's `seen/`. */
@@ -453,7 +522,10 @@ export class DeviceAuthority {
     };
   }
 
-  private auditDenyOnce(what: "device-needs-repair" | "device-pq-mismatch", id: string): void {
+  private auditDenyOnce(
+    what: "device-needs-repair" | "device-pq-mismatch" | "web-pq-mismatch",
+    id: string,
+  ): void {
     const key = `${what} ${id}`;
     if (this.deniedReported.has(key)) {
       return;
@@ -526,8 +598,8 @@ export class DeviceAuthority {
     const reset = identityId !== previousIdentity;
     // A removed device's data must not outlive its pairing (S2 D6) — whether or
     // not it has a live socket, and whoever read the change first (`adopt`).
-    if (this.removed.size > 0) {
-      const gone = [...this.removed];
+    const gone = [...this.removed];
+    if (gone.length > 0) {
       this.removed.clear();
       try {
         this.onDevicesRemoved?.(gone);
@@ -535,8 +607,21 @@ export class DeviceAuthority {
         // A throwing subscriber must never stop the sockets from closing.
       }
     }
+    // Web grants (§2), the same tick: a removed phone's grants go with it, a
+    // reset ends them all; then every `web:` connection whose grant is no
+    // longer live closes; then the dead grants are dropped.
+    if (this.webGrants !== undefined) {
+      if (reset) this.webGrants.clear();
+      for (const id of gone) this.webGrants.revokeIssuer(id);
+    }
     let closed = 0;
     for (const [id, set] of [...this.live]) {
+      const grant = webGrantIdOf(id);
+      if (grant !== undefined) {
+        const status = this.webStatus(grant);
+        if (status !== "live") closed += this.closeWeb(id, status);
+        continue;
+      }
       // A broken store keeps today's connections (F14 says deny, not kill):
       // the sockets already authenticated, and dropping them would end turns
       // over a file the human is about to fix.
@@ -560,8 +645,58 @@ export class DeviceAuthority {
         connection.close();
       }
     }
+    this.webGrants?.sweep(this.now());
     if (closed === 0) {
       return;
+    }
+  }
+
+  /**
+   * A web grant's liveness as the AUTHORITY sees it: the store's verdict, and
+   * "issuer-gone" when its phone is no longer a device here (a broken store
+   * keeps today's connections, F14 — the grant itself still expires).
+   */
+  private webStatus(grantId: string): WebGrantStatus | "issuer-gone" {
+    const store = this.webGrants;
+    if (store === undefined) return "revoked";
+    const status = store.status(grantId, this.now());
+    if (status !== "live") return status;
+    const grant = store.get(grantId);
+    if (
+      grant !== undefined &&
+      !this.snapshot.broken &&
+      !this.snapshot.devices.has(grant.issuerDeviceId)
+    ) {
+      store.revoke(grantId);
+      return "issuer-gone";
+    }
+    return "live";
+  }
+
+  /** Close every connection under one `web:<id>` key, audit line first. Returns how many. */
+  private closeWeb(liveKey: string, reason: string): number {
+    const set = this.live.get(liveKey);
+    if (set === undefined) return 0;
+    const entries = [...set];
+    this.live.delete(liveKey);
+    const grant = webGrantIdOf(liveKey);
+    if (grant !== undefined) {
+      for (const _ of entries) this.webGrants?.disconnected(grant);
+    }
+    this.onAudit?.(
+      `web-grant-ended ${(grant ?? "").slice(0, 8)} reason=${reason} closed=${entries.length}`,
+    );
+    for (const connection of entries) {
+      connection.close();
+    }
+    return entries.length;
+  }
+
+  /** A web connection leaving the live map stops counting toward its grant (the idle clock). */
+  private forget(liveKey: string, close: DeviceClose): void {
+    const grant = webGrantIdOf(liveKey);
+    if (grant !== undefined && this.live.get(liveKey)?.has(close)) {
+      this.webGrants?.disconnected(grant);
     }
   }
 }

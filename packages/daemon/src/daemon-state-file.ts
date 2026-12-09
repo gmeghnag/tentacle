@@ -40,11 +40,13 @@ import {
   hasAttachments,
 } from "@tentacle/protocol";
 import { type AppRecord, parseAppRecords } from "./apps-records.ts";
-import type {
-  DaemonSessionRecord,
-  PendingPermission,
-  PersistedTurn,
-  PersistedTurnKey,
+import {
+  type DaemonSessionRecord,
+  type PendingPermission,
+  type PersistedTurn,
+  type PersistedTurnKey,
+  type UntrustedMark,
+  hasUntrusted,
 } from "./persisted-session.ts";
 import { parseScheduleRecords } from "./schedules-view.ts";
 import {
@@ -104,6 +106,14 @@ export const DAEMON_STATE_VERSION_APPS = 5;
  * 1-5, which mean "the daemon's").
  */
 export const DAEMON_STATE_VERSION_OWNER = 6;
+/**
+ * 7: the daemon's own state carrying `untrusted` (docs/feat/web-grant-core.md
+ * §5), the browser-started turn marks, written only then; it may carry anything
+ * v1–v5 does. An older build would DROP the mark and auto-answer a browser's
+ * resumed turn as the computer. Stamped 7, that build refuses the one session
+ * loudly instead.
+ */
+export const DAEMON_STATE_VERSION_UNTRUSTED = 7;
 /** The versions this build READS (a tail without refs is equally valid as either). */
 export const DAEMON_STATE_VERSIONS: readonly number[] = [
   DAEMON_STATE_VERSION_NO_MEDIA,
@@ -112,6 +122,7 @@ export const DAEMON_STATE_VERSIONS: readonly number[] = [
   DAEMON_STATE_VERSION_WORKFLOW_SCHEDULES,
   DAEMON_STATE_VERSION_APPS,
   DAEMON_STATE_VERSION_OWNER,
+  DAEMON_STATE_VERSION_UNTRUSTED,
 ];
 
 /** Which writer class owns a session on disk. */
@@ -177,6 +188,8 @@ export interface DaemonSidecar {
   readonly schedules?: readonly ScheduledJob[];
   /** The published apps, present ONLY when there is one (and then the file is v5). */
   readonly apps?: readonly AppRecord[];
+  /** The browser-started turn marks, present ONLY when non-empty (and then the file is v7). */
+  readonly untrusted?: UntrustedMark;
 }
 
 /** The length of the prefix `a` and `b` share BY REFERENCE (messages are immutable values). */
@@ -193,20 +206,24 @@ export function sidecarOf(record: DaemonSessionRecord): DaemonSidecar {
   const tail = record.messages.slice(k);
   const schedules = record.schedules !== undefined && record.schedules.length > 0;
   const apps = record.apps !== undefined && record.apps.length > 0;
+  const untrusted = hasUntrusted(record.untrusted);
   return {
     format: DAEMON_STATE_FORMAT,
-    // v5 exactly when it carries apps, else v3/v4 exactly when it carries
-    // schedules, else v2 exactly when a tail message carries refs: a file with
-    // none is readable by every build, which is the whole point of the split.
-    schemaVersion: apps
-      ? DAEMON_STATE_VERSION_APPS
-      : hasWorkflowSchedules(record.schedules)
-        ? DAEMON_STATE_VERSION_WORKFLOW_SCHEDULES
-        : schedules
-          ? DAEMON_STATE_VERSION_SCHEDULES
-          : tail.some(hasAttachments)
-            ? DAEMON_STATE_VERSION
-            : DAEMON_STATE_VERSION_NO_MEDIA,
+    // v7 exactly when it carries an untrusted mark, else v5 exactly when it
+    // carries apps, else v3/v4 exactly when it carries schedules, else v2
+    // exactly when a tail message carries refs: a file with none is readable
+    // by every build, which is the whole point of the split.
+    schemaVersion: untrusted
+      ? DAEMON_STATE_VERSION_UNTRUSTED
+      : apps
+        ? DAEMON_STATE_VERSION_APPS
+        : hasWorkflowSchedules(record.schedules)
+          ? DAEMON_STATE_VERSION_WORKFLOW_SCHEDULES
+          : schedules
+            ? DAEMON_STATE_VERSION_SCHEDULES
+            : tail.some(hasAttachments)
+              ? DAEMON_STATE_VERSION
+              : DAEMON_STATE_VERSION_NO_MEDIA,
     id: record.id,
     logHead: { seq: record.logHead.seq, id: record.logHead.id },
     k,
@@ -224,7 +241,21 @@ export function sidecarOf(record: DaemonSessionRecord): DaemonSidecar {
     ...(record.pinnedAt !== undefined ? { pinnedAt: record.pinnedAt } : {}),
     ...(schedules ? { schedules: record.schedules } : {}),
     ...(apps ? { apps: record.apps } : {}),
+    ...(untrusted && record.untrusted
+      ? { untrusted: { turns: [...record.untrusted.turns], chain: record.untrusted.chain } }
+      : {}),
   };
+}
+
+/** A well-formed `untrusted` value (copied), or null. */
+function untrustedMark(value: unknown): UntrustedMark | null {
+  if (!isObject(value) || !isStringArray(value.turns) || typeof value.chain !== "boolean") {
+    return null;
+  }
+  if (Object.keys(value).some((key) => key !== "turns" && key !== "chain")) {
+    return null;
+  }
+  return { turns: [...value.turns], chain: value.chain };
 }
 
 /** The state file's text. */
@@ -495,7 +526,8 @@ export function parseStateFile(text: string, id: string): Result<StateFile> {
     if (
       version !== DAEMON_STATE_VERSION_SCHEDULES &&
       version !== DAEMON_STATE_VERSION_WORKFLOW_SCHEDULES &&
-      version !== DAEMON_STATE_VERSION_APPS
+      version !== DAEMON_STATE_VERSION_APPS &&
+      version !== DAEMON_STATE_VERSION_UNTRUSTED
     ) {
       return {
         ok: false,
@@ -506,7 +538,8 @@ export function parseStateFile(text: string, id: string): Result<StateFile> {
     const parsed = parseScheduleRecords(value.schedules, {
       workflowTargets:
         version === DAEMON_STATE_VERSION_WORKFLOW_SCHEDULES ||
-        version === DAEMON_STATE_VERSION_APPS,
+        version === DAEMON_STATE_VERSION_APPS ||
+        version === DAEMON_STATE_VERSION_UNTRUSTED,
     });
     if (parsed === null) {
       return { ok: false, reason: '"schedules" is malformed' };
@@ -517,7 +550,7 @@ export function parseStateFile(text: string, id: string): Result<StateFile> {
   // (dropping it would leave a public page nobody renews or can stop).
   let apps: AppRecord[] | undefined;
   if (value.apps !== undefined) {
-    if (version !== DAEMON_STATE_VERSION_APPS) {
+    if (version !== DAEMON_STATE_VERSION_APPS && version !== DAEMON_STATE_VERSION_UNTRUSTED) {
       return {
         ok: false,
         reason: `a schemaVersion ${version} state file carries "apps" (it must be ${DAEMON_STATE_VERSION_APPS})`,
@@ -528,6 +561,22 @@ export function parseStateFile(text: string, id: string): Result<StateFile> {
       return { ok: false, reason: '"apps" is malformed' };
     }
     apps = parsed;
+  }
+  // Only v7 carries the untrusted mark; a malformed one refuses the file
+  // (dropping it would let the computer auto-answer a browser's turn).
+  let untrusted: UntrustedMark | undefined;
+  if (value.untrusted !== undefined) {
+    if (version !== DAEMON_STATE_VERSION_UNTRUSTED) {
+      return {
+        ok: false,
+        reason: `a schemaVersion ${version} state file carries "untrusted" (it must be ${DAEMON_STATE_VERSION_UNTRUSTED})`,
+      };
+    }
+    const parsed = untrustedMark(value.untrusted);
+    if (parsed === null) {
+      return { ok: false, reason: '"untrusted" is malformed' };
+    }
+    untrusted = parsed;
   }
   const sidecar: DaemonSidecar = {
     format: DAEMON_STATE_FORMAT,
@@ -554,6 +603,7 @@ export function parseStateFile(text: string, id: string): Result<StateFile> {
     ...(isWireStamp(value.pinnedAt) ? { pinnedAt: value.pinnedAt } : {}),
     ...(schedules !== undefined && schedules.length > 0 ? { schedules } : {}),
     ...(apps !== undefined && apps.length > 0 ? { apps } : {}),
+    ...(hasUntrusted(untrusted) ? { untrusted } : {}),
   };
   return { ok: true, value: { kind: "unit", sidecar } };
 }
@@ -729,6 +779,7 @@ export function rebuild(
       ...(sidecar.pinnedAt !== undefined ? { pinnedAt: sidecar.pinnedAt } : {}),
       ...(sidecar.schedules !== undefined ? { schedules: sidecar.schedules } : {}),
       ...(sidecar.apps !== undefined ? { apps: sidecar.apps } : {}),
+      ...(sidecar.untrusted !== undefined ? { untrusted: sidecar.untrusted } : {}),
       ...(capabilities !== undefined ? { capabilities } : {}),
       logged,
       logHead: sidecar.logHead,

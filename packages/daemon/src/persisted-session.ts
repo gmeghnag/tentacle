@@ -87,6 +87,21 @@ export interface PersistedTurnKey {
 }
 
 /** What `HostedSession` hands the persister at each write (captured synchronously). */
+/**
+ * Which turns a browser (a `web` principal) started or steered, as persisted
+ * (docs/feat/web-grant-core.md §5): such a turn is never auto-answered.
+ */
+export interface UntrustedMark {
+  readonly turns: readonly string[];
+  /** A wake fired now inherits the taint (the last accepted turn was a browser's). */
+  readonly chain: boolean;
+}
+
+/** A mark worth writing: a marked turn or a tainted chain (absent/empty = nothing, the file stays ≤ v5). */
+export function hasUntrusted(mark: UntrustedMark | undefined): mark is UntrustedMark {
+  return mark !== undefined && (mark.turns.length > 0 || mark.chain);
+}
+
 export interface DaemonSessionState {
   readonly id: string;
   readonly createdAt: number;
@@ -116,6 +131,8 @@ export interface DaemonSessionState {
   readonly schedules?: readonly ScheduledJob[];
   /** The published apps (docs/feat/session-apps-publish.md D8), written only when non-empty. */
   readonly apps?: readonly AppRecord[];
+  /** The untrusted (web) mark (docs/feat/web-grant-core.md §5), only when non-empty. */
+  readonly untrusted?: UntrustedMark;
   /** The session log's part (absent: none — e.g. `archive`'s capture after the close, which reuses the one before). */
   readonly log?: DaemonLogCapture;
   /**
@@ -184,6 +201,13 @@ export interface DaemonSessionRecord extends SessionRecord {
    * instead of dropping a public page nobody would renew or stop.
    */
   readonly apps?: readonly AppRecord[];
+  /**
+   * The untrusted (web) mark at the last write (docs/feat/web-grant-core.md
+   * §5): the OPEN turn's mark (the only turn a reload can resume) and the wake
+   * chain flag. Present stamps the state file v7, so an older build refuses the
+   * session instead of auto-answering a browser's resumed turn.
+   */
+  readonly untrusted?: UntrustedMark;
   /**
    * The session's MCP/skill switches (docs/feat/session-capabilities.md S3b):
    * the last `capabilities` entry of the log THROUGH `logHead` (unpaired: the

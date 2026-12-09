@@ -286,7 +286,101 @@ by mutation noted per test.
 
 ## Execution
 
-*(empty — the executor fills it)*
+*— claude-opus-5-5, 2026-12-09*
+
+**Load-bearing check (re-run, holds):** `autoAnswers` is the single
+answer-as-computer decision (`hosted-session.ts`, `private autoAnswers`); its
+five callers (raise, shown re-check, sub-agent ask with `spawnTurn`,
+unsupported sweep, `autoAnswer`) all pass the ask's turn. **Repro:** `rg
+'"web"|WebGrant' packages/daemon/src` → no matches on `3c95eea1` (capability
+missing).
+
+**As built, in plan order:**
+1. `web-grants.ts` (new): `WebGrantStore` (memory only, injected clock/id):
+   `issue` (ttl `(0, 24 h]`, default 8 h; ≤ 4 live per issuer; duplicate live
+   key refused), `match` (live only; `"pq-mismatch"`), `status`
+   (`live|revoked|expired|idle`), `revoke`, `revokeIssuer`, `clear`,
+   `expired`, `sweep`, `connected`/`disconnected` (idle clock).
+2. `web-allowlist.ts` (new): `WebPrincipal`, `WEB_READ_METHODS`,
+   `WEB_CHAT_METHODS`, `assertWebAllowed`, `webNotificationAllowed`.
+3. `device-authority.ts`: `DeviceAllow` `web` member, `WEB_MAX_MESSAGE_BYTES`
+   (1 MiB), `WEB_LIVE_PREFIX`; `authorize` checks grants after the registry,
+   before pairing (`web-pq-mismatch` → deny + one audit line); `register`/
+   `unregister` feed the idle clock; the poll revokes removed issuers' grants,
+   clears all on reset, closes `web:<id>` sets whose grant is not live
+   (`web-grant-ended <id8> reason=… closed=n`), sweeps; `revokeWebGrant(id)`
+   closes at once.
+4. `device-accept.ts`: `web` verdict → `web` principal, `register("web:"+id)`,
+   `web-open <id8>`, no `touchSeen`; refused on a pairing-only responder.
+5. `connection.ts`: principal union; allowlist gate after `initialized`, before
+   `DevicePair`; notification gate; `own` false for web; `untrusted` passed to
+   `prompt`/`promptWithDocuments`/`sendNow`/`enqueue`; `askHooksTrust` →
+   precheck else `false` for web; `initialize` strips blocking kinds for web
+   (from the declared list, or from `KNOWN_UPDATE_TYPES` when absent).
+6. `hosted-session.ts`: `untrustedTurns`, `untrustedChain`, `markOrigin`/
+   `taint`, check FIRST in `autoAnswers`; `prompt`/`sendNow` take `untrusted`
+   (marked at acceptance next to `ownerTurns`); `enqueue` taints the turn it
+   enters (running turn or reserved successor); `maybeWake`/`fireSchedule`
+   pass `this.untrustedChain`; constructor seeds from `restored.untrusted`;
+   `persistedState` adds `untrustedCapture()` (open turn's mark + chain).
+7. `persisted-session.ts` (`UntrustedMark`, `hasUntrusted`, field on state and
+   record), `session-persister.ts` (`toRecord`), `daemon-state-file.ts`
+   (`DAEMON_STATE_VERSION_UNTRUSTED = 7` in `DAEMON_STATE_VERSIONS`; written
+   only with a mark; v7 also admits schedules/workflow targets/apps; strict
+   parse of the field, refused on any other version), `session-host.ts`
+   (restore passes it through).
+8. `cli/src/serve.ts`: one `new WebGrantStore()` per serve into its
+   `DeviceAuthority`; `daemon/src/index.ts` exports `web-grants.ts`.
+
+**Drift from the Implementation (and why):**
+- `session/watch_next` / `session/unwatch` carry a `watchId`, not a
+  `sessionId` (`protocol/src/watch.ts`): the allowlist lets them through on the
+  watch id — it is in the connection's own map, reachable only through a
+  `session/watch` the gate checked.
+- `session/open` also refuses `create` and `messages` (the plan named
+  `reopen`/`adopt`/no id): either would let a browser create or seed the
+  granted id with its own history, persisted by the trusted daemon. Stricter.
+- `authorize` also requires the grant's issuer to still be a device of this
+  project, so a revoked phone's grants are denied on the next handshake, not
+  only at the tick; the poll closes such connections as `issuer-gone`.
+- Tests went into new files (`device-authority-web.test.ts`,
+  `device-accept-web.test.ts`, `daemon-state-untrusted.test.ts`) rather than
+  extending the existing ones; same harness patterns.
+- Four existing tests used `schemaVersion: 7` as their "unknown future
+  version" fixture (`session-owner`, `persistence`, `schedules`,
+  `cli/serve-persistence`): bumped to 8, expected text now `… or 7`.
+- No changelog fragment: the plan's header decision (no user-visible change
+  until S3 mints grants) wins over the generic spawn instruction. No protocol
+  schema change, so `protocol.json` is untouched.
+
+**Tests (all new, all green):** `web-grants` 8, `web-allowlist` 6,
+`device-authority-web` 13, `device-accept-web` 4 (real Noise handshake),
+`web-autoaccept` W1–W7, `daemon-state-untrusted` 4. Covering suites re-run
+(25 files incl. `serve-autoaccept-unattended`, `device-authority`,
+`device-accept`, `persistence`, `session-owner`, `cli/serve-persistence`):
+**465 pass, 0 fail**. Biome on the 22 changed files: clean. `tsc -p
+packages/daemon`: no error in a changed file (only the pre-existing
+`pq-bun.ts` / `a2a-map.ts` / `session-host-models.test.ts` environment ones).
+
+**Mutations (each reverted; `git diff` shows no leftover):**
+| Mutation | Red |
+|---|---|
+| M1 drop the `untrustedTurns` check in `autoAnswers` | W1, W3, W4, W5, W6, W7 (W2 guard stays green) |
+| M2 drop the constructor seed from `restored.untrusted` | W7 |
+| M3 drop the `taint` on a running-turn steer | W3 |
+| M4 `fireSchedule` passes `false` instead of the chain | W5 |
+| M5 check moved after `browserAutoAnswers` | W4 |
+| M6 no `web:` branch in the poll | 4 `device-authority-web` tests (live survives, revoke, expiry, issuer-gone) |
+| M7 web verdict builds a `device` principal | `device-accept-web` privileged-calls test |
+| M8 no web branch in `askHooksTrust` | hooks-trust test |
+| M9 no blocking-kind strip in `initialize` | declared-updates test |
+
+The red-before-green for the load-bearing property is M1 (the plan's
+"red today": with the principal wired but the check absent, the daemon
+auto-answers the browser's ask).
+
+**Unverified:** the full gate (`bun run check`) — left to the orchestrator's
+script per the run's budget.
 
 ## Review
 

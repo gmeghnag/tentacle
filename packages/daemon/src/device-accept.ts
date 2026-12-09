@@ -31,7 +31,12 @@ import {
  */
 import { bunPq } from "@tentacle/transport/pq-bun";
 import { Connection, type ConnectionPrincipal, type HooksTrustPrecheck } from "./connection.ts";
-import type { DeviceAllow, DeviceAuthority, DeviceClose } from "./device-authority.ts";
+import {
+  type DeviceAllow,
+  type DeviceAuthority,
+  type DeviceClose,
+  WEB_LIVE_PREFIX,
+} from "./device-authority.ts";
 import { adoptLegacy, hasLivePairing, touchSeen } from "./device-store.ts";
 import { PairHandler } from "./pairing-handler.ts";
 import type { SessionHost } from "./session-host.ts";
@@ -229,6 +234,12 @@ export function acceptDevice(channel: ByteCarrier, deps: AcceptDeviceDeps): Devi
             channel.close();
             return;
           }
+          // Nor a browser (docs/feat/web-grant-core.md §3): it hosts no session to grant.
+          if (verdict.kind === "web" && deps.pairingOnly === true) {
+            deps.onAudit?.(`web-refused-pairing-only ${verdict.grantId.slice(0, 8)}`);
+            channel.close();
+            return;
+          }
           // A LEGACY key no project held when `authorize` ran (docs/feat/
           // mobile-projects.md §3): bind it to THIS project now that a handshake
           // really completed (P1: never in `authorize`). One winner computer-wide
@@ -256,6 +267,15 @@ export function acceptDevice(channel: ByteCarrier, deps: AcceptDeviceDeps): Devi
           let principal: ConnectionPrincipal;
           if (verdict.kind === "device") {
             principal = { kind: "device", id: verdict.id };
+          } else if (verdict.kind === "web") {
+            // A browser a phone's grant admits (§3): one session, one scope,
+            // fixed here for the socket's life — `Connection` gates every call.
+            principal = {
+              kind: "web",
+              grantId: verdict.grantId,
+              sessionId: verdict.sessionId,
+              scope: verdict.scope,
+            };
           } else {
             // The handler is per CONNECTION: its attempt cap (5 wrong codes)
             // belongs to the socket, and the key it registers is the one THIS
@@ -299,13 +319,22 @@ export function acceptDevice(channel: ByteCarrier, deps: AcceptDeviceDeps): Devi
           built = {
             connection,
             handle,
-            ...(verdict.kind === "device" ? { id: verdict.id } : {}),
+            ...(verdict.kind === "device"
+              ? { id: verdict.id }
+              : verdict.kind === "web"
+                ? { id: `${WEB_LIVE_PREFIX}${verdict.grantId}` }
+                : {}),
           };
           deps.onConnection?.(connection);
           if (verdict.kind === "device") {
             authority.register(verdict.id, handle);
             touchSeen(authority.configDir, verdict.id);
             deps.onAudit?.(`device-open ${verdict.id.slice(0, 8)}`);
+          } else if (verdict.kind === "web") {
+            // Under `web:<grantId>` (never a registry id): the poll closes it
+            // when the grant ends. No `touchSeen` — not a registry device.
+            authority.register(`${WEB_LIVE_PREFIX}${verdict.grantId}`, handle);
+            deps.onAudit?.(`web-open ${verdict.grantId.slice(0, 8)}`);
           } else {
             // A pairing connection lives only as long as a pairing window does
             // (F16): the check is a poll, so an expiry that `pair` failed to clean
