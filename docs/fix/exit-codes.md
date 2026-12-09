@@ -281,3 +281,14 @@ number (paste the red output in Execution).
 **Premises:** the load-bearing assumption (`main` return = exit; JSON `exit` from the same parts) holds. `resolved.cancelled` is set only by a picker `null` (`session-resume.ts:171-178`), so 130 never covers "nothing to pick". On `main` the same trace gives `voice bogus` → 1 (red), matching the Context.
 **Attacks tried:** (a) re-grep of usage texts → found the desktop miss (above); `config-args` failures flow through main's central config refusal → 2, OK. (b) `refuse` with a synopsis forces 2 even if the caller passes 1. The JSON `exit` and the return still come from one value, and `attach` with route code 1 drops its synopsis, OK. (c) Picker cancel vs empty list → OK. (d) Privacy scan of the diff (paths, hosts, IPs, key files) → nothing.
 **Executor:** the work is careful and the type pin (O8) is good. It reported a site as done that was not done: claims need a test per site.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-09*
+
+**Verdict: APPROVE-WITH-NITS**
+
+- **Round-1 finding 1 (desktop → 2): fixed** in `305fa50a`, at `desktop-cmd.ts:274` and `:279`. The new dispatch row `["desktop","bogus"]` and the updated `desktop-cmd.test.ts` pin it. Mutation: putting `:274` back to `return 1` makes both tests fail (2 fail / 29 pass). Reverted, and `git status` is clean.
+- **`57027b0d` (gate fixes):** it only updates numbers in `main.test.ts`, `explain-main.test.ts` and `ps-dispatch.test.ts` (1 → 2 where a synopsis or usage refusal is printed). Each one matches the design (`refuse` with a usage → 2). The `attach` with no daemon case stays 1 and no longer prints a synopsis (accepted drift). No source change.
+- **Nit (low, not blocking):** `--path <missing dir>` (`daemon`, `daemon stop`) now exits 2, because it goes through `refuse(launch.error, usageLine)`. O1 calls a well-formed name that does not exist a 1. It is defensible either way; the owner can decide.
+- **What I ran:** the 5 affected files give 200 pass and 0 fail; `bun run lint` and `bun run typecheck` are clean. I did not run the full suite this round.
