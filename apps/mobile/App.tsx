@@ -3700,7 +3700,7 @@ function AppShell({ theme }: { readonly theme: Theme }): JSX.Element {
     const list = await client.sessionList();
     return list.sessions.map((s) => ({
       computerId: id,
-      id: s.id,
+      id: s.sessionId,
       title: s.title,
       lastChangeAt: s.updatedAt,
       archived: s.archived,
