@@ -167,7 +167,7 @@ describe("cli main (end-to-end)", () => {
       err: (t) => err.push(t),
       terminal: NO_TERMINAL,
     });
-    expect(code).toBe(1);
+    expect(code).toBe(2);
     // An error's help: stderr (D6).
     expect(err.join("")).toContain("Usage:");
     expect(out).toEqual([]);
@@ -175,8 +175,9 @@ describe("cli main (end-to-end)", () => {
 
   test("attach with no target is this folder's daemon, and says so when none runs", async () => {
     // docs/feat/session-verbs.md D4: no argument = this folder's daemon, and
-    // `attach` NEVER starts one — so with none running it fails, names the
-    // command that would start it, and prints the usage line.
+    // `attach` NEVER starts one — so with none running it fails (exit 1, the
+    // words were right) and names the command that would start it. No usage
+    // synopsis: that is exit 2 only (docs/fix/exit-codes.md O8).
     const out: string[] = [];
     const err: string[] = [];
     const code = await main(["bun", "cli", "attach"], {
@@ -185,7 +186,7 @@ describe("cli main (end-to-end)", () => {
     });
     expect(code).toBe(1);
     expect(err.join("")).toContain("no daemon runs for this folder");
-    expect(err.join("")).toContain("usage: tentacle attach [<url|folder|name|id>]");
+    expect(err.join("")).not.toContain("usage:");
     expect(out).toEqual([]);
   });
 
@@ -312,14 +313,14 @@ describe("cli main: skill diagnostics", () => {
         err: (t: string) => err.push(t),
         terminal: NO_TERMINAL,
       };
-      expect(await main(["bun", "cli"], io)).toBe(1); // help path: config loaded locally
+      expect(await main(["bun", "cli"], io)).toBe(2); // help path: config loaded locally
       // stderr also carries that error's help (D6): only the `[skills]` lines are counted.
       const skills = () => err.filter((l) => l.startsWith("Skipped skill"));
       expect(skills()).toEqual([`Skipped skill at ${join(badDir, "SKILL.md")}: no description\n`]);
       expect(out.join("")).not.toContain("Skipped skill"); // never on stdout
 
       err.length = 0;
-      expect(await main(["bun", "cli", "run"], io)).toBe(1); // no --image: fails after config
+      expect(await main(["bun", "cli", "run"], io)).toBe(2); // no --image: fails after config
       expect(skills()).toEqual([]); // a pod session uses the pod's skills
     } finally {
       await rm(join(dir, "config", "skills"), { recursive: true, force: true });
@@ -343,7 +344,7 @@ describe("cli main: agent definition diagnostics (fix/agent-defs-warn)", () => {
         err: (t: string) => err.push(t),
         terminal: NO_TERMINAL,
       };
-      expect(await main(["bun", "cli"], io)).toBe(1); // help path: config loaded locally
+      expect(await main(["bun", "cli"], io)).toBe(2); // help path: config loaded locally
       // stderr also carries that error's help (D6): only the `[agents]` lines are counted.
       const agentLines = () => err.filter((l) => l.startsWith('Agent "'));
       expect(agentLines()).toEqual([
@@ -353,7 +354,7 @@ describe("cli main: agent definition diagnostics (fix/agent-defs-warn)", () => {
       expect(out.join("")).not.toContain('Agent "'); // never on stdout
 
       err.length = 0;
-      expect(await main(["bun", "cli", "run"], io)).toBe(1); // no --image: fails after config
+      expect(await main(["bun", "cli", "run"], io)).toBe(2); // no --image: fails after config
       expect(agentLines()).toEqual([]); // a pod session uses the pod's agent defs
     } finally {
       await rm(agents, { recursive: true, force: true });
@@ -381,7 +382,7 @@ describe("cli main: the models-map notices (docs/feat/models-map.md F-4)", () =>
         terminal: NO_TERMINAL,
       };
       const tagged = (tag: string) => err.filter((l) => l.startsWith(tag));
-      expect(await main(["bun", "cli"], io)).toBe(1); // help path: config loaded locally
+      expect(await main(["bun", "cli"], io)).toBe(2); // help path: config loaded locally
       expect(tagged("subagents.types").join("")).toContain(
         'subagents.types.reviewr: no sub-agent type "reviewr"',
       );
@@ -389,7 +390,7 @@ describe("cli main: the models-map notices (docs/feat/models-map.md F-4)", () =>
       expect(out.join("")).not.toContain("subagents.types.reviewr"); // never on stdout
 
       err.length = 0;
-      expect(await main(["bun", "cli", "run"], io)).toBe(1); // no --image: fails after config
+      expect(await main(["bun", "cli", "run"], io)).toBe(2); // no --image: fails after config
       // The per-type models do apply in a pod now (docs/feat/models-map-pod.md).
       expect(tagged("[models]")).toEqual([]);
       expect(tagged("subagents.types")).toEqual([]);
@@ -558,7 +559,7 @@ describe("cli main: --engine", () => {
   test("an unknown engine (flag or env) is a usage error, nothing dialled", async () => {
     await withEnv(unreachable, async () => {
       const bad = await run(["run", "--engine", "dokcer", "--image", "x"]);
-      expect(bad.code).toBe(1);
+      expect(bad.code).toBe(2);
       expect(bad.text).toContain(
         'Error · unknown engine "dokcer" (--engine): use kubernetes, docker or podman',
       );
@@ -566,7 +567,7 @@ describe("cli main: --engine", () => {
     });
     await withEnv({ ...unreachable, TENTACLE_ENGINE: "lxc" }, async () => {
       const bad = await run(["run", "--image", "x"]);
-      expect(bad.code).toBe(1);
+      expect(bad.code).toBe(2);
       expect(bad.text).toContain(
         'Error · unknown engine "lxc" (TENTACLE_ENGINE): use kubernetes, docker or podman',
       );
@@ -576,13 +577,13 @@ describe("cli main: --engine", () => {
   test("an engine-specific flag on the wrong engine is a usage error", async () => {
     await withEnv(unreachable, async () => {
       const ns = await run(["run", "--engine", "docker", "-n", "dev", "--image", "x"]);
-      expect(ns.code).toBe(1);
+      expect(ns.code).toBe(2);
       expect(ns.text).toContain("Error · --namespace is for --engine kubernetes");
       const ctx = await run(["attach", "--engine", "kubernetes", "--context", "c", "p"]);
-      expect(ctx.code).toBe(1);
+      expect(ctx.code).toBe(2);
       expect(ctx.text).toContain("Error · --context is for --engine docker or podman");
       const c = await run(["attach", "--engine", "podman", "-c", "side", "p"]);
-      expect(c.code).toBe(1);
+      expect(c.code).toBe(2);
       expect(c.text).toContain("Error · --container is for --engine kubernetes");
     });
   });
@@ -821,7 +822,7 @@ describe("cli main: --engine", () => {
       test(`${why}: a usage error, nothing created`, async () => {
         await withEnv(unreachable, async () => {
           const r = await detached([...args]);
-          expect(r.code).toBe(1);
+          expect(r.code).toBe(2);
           expect(r.text).toContain(needle);
           expect(r.text).toContain("usage: tentacle run");
           expect(r.calls).toEqual(refused);
@@ -931,11 +932,11 @@ describe("cli main: --engine", () => {
     test("an empty prompt on stdin, or a blank --prompt: a usage error, nothing created", async () => {
       await withEnv(unreachable, async () => {
         const stdin = await detached([...base, "--detach", "--prompt", "-"], { stdin: "  \n" });
-        expect(stdin.code).toBe(1);
+        expect(stdin.code).toBe(2);
         expect(stdin.text).toContain("the prompt is empty");
         expect(stdin.calls).toEqual(refused);
         const blank = await detached([...base, "--detach", "--prompt=   "]);
-        expect(blank.code).toBe(1);
+        expect(blank.code).toBe(2);
         expect(blank.calls).toEqual(refused);
       });
     });
@@ -1337,7 +1338,7 @@ describe("cli main: --engine", () => {
         test(`${why}: a usage error, nothing started`, async () => {
           await withEnv(unreachable, async () => {
             const r = await interactive([...args], { stdin: "from a pipe" });
-            expect(r.code).toBe(1);
+            expect(r.code).toBe(2);
             expect(r.text).toContain(needle);
             expect(r.seen.runtime).toBe(0);
             expect(r.seen.tui).toBe(0);
@@ -1452,7 +1453,7 @@ describe("cli main: --engine", () => {
           expect(ok.spec).toMatchObject({ prompt: "go on", mode: "start" });
           rmSync(join(dir, "config", "kept"), { recursive: true, force: true });
           const both = await detached([...base, "--detach", "a", "--prompt", "b"]);
-          expect(both.code).toBe(1);
+          expect(both.code).toBe(2);
           expect(both.calls).toEqual(refused);
         });
       });
@@ -2187,7 +2188,7 @@ describe("cli main: --engine", () => {
         expect(r.seen.runtimeBroker).toBeUndefined();
         expect(r.text).toContain("attaching to box in unix:///nonexistent/three.sock");
         const bare = await attached(["attach", "box"]);
-        expect(bare.code).toBe(1);
+        expect(bare.code).toBe(2);
         expect(bare.seen.runtimeBroker).toBeUndefined();
         expect(bare.text).not.toContain("attaching to box");
       });
@@ -2659,7 +2660,7 @@ describe("cli main: --engine", () => {
     });
 
     // docs/feat/cli-voice.md: the voice at the boundary — `main(argv, { err })`.
-    test("an unknown option: `Error · …` then the dim usage, exit 1 unchanged; zero escapes without colour", async () => {
+    test("an unknown option: `Error · …` then the dim usage, exit 2; zero escapes without colour", async () => {
       // Mutation: revert the word to `[error]` → the first expect fails.
       const plain: string[] = [];
       const code = await main(["bun", "cli", "--bogus"], {
@@ -2667,7 +2668,7 @@ describe("cli main: --engine", () => {
         out: (t) => strayStdout.push(t),
         terminal: { stdin: false, stdout: false },
       });
-      expect(code).toBe(1);
+      expect(code).toBe(2);
       expect(plain.join("")).toStartWith("Error · unknown option --bogus\nusage: tentacle [-i] ");
       expect(plain.join("")).not.toContain("\x1b");
       const tty: string[] = [];
@@ -2702,14 +2703,14 @@ describe("cli main: --engine", () => {
           err: "",
         });
         const bad = await run(["ps", "--bogus"]);
-        expect(bad.code).toBe(1);
+        expect(bad.code).toBe(2);
         expect(bad.text).toContain("usage: tentacle ps");
         expect(bad.stdout).toBe(""); // D6: the error and its usage are stderr's
         const noName = await run(["rm"]);
-        expect(noName.code).toBe(1);
+        expect(noName.code).toBe(2);
         expect(noName.text).toContain("usage: tentacle rm");
         const badEngine = await run(["ps", "--workloads", "--engine", "lxc"]);
-        expect(badEngine.code).toBe(1);
+        expect(badEngine.code).toBe(2);
         expect(badEngine.text).toContain('unknown engine "lxc"');
         const none = await run(["rm", "nope"]);
         expect(none.code).toBe(1);
@@ -3246,13 +3247,13 @@ describe("cli main: terminal's production default (fix/cli-main-terminal-seam F2
     const r = await withTty({ stdin: true, stdout: true }, () =>
       runNoSeam(["run", "--detach", "--prompt", "-", "--engine", "docker", "--image", "x"]),
     );
-    expect(r.code).toBe(1);
+    expect(r.code).toBe(2);
     expect(r.err).toContain("--prompt -: stdin is a terminal");
   });
 
-  test("stdin not a TTY → a bare `main` does not mount the TUI: help, exit 1 (the seam omitted)", async () => {
+  test("stdin not a TTY → a bare `main` does not mount the TUI: help, exit 2 (the seam omitted)", async () => {
     const r = await withTty({ stdin: false, stdout: false }, () => runNoSeam([]));
-    expect(r.code).toBe(1);
+    expect(r.code).toBe(2);
     expect(r.err).toContain("tentacle — run an agent task");
   });
 });
@@ -3376,7 +3377,7 @@ describe("cli main: `tentacle daemon` is the command (docs/feat/serve-to-daemon.
       // that refusal names the new command.
       const early = await runIn(join(parent, "never-created"), ["--model", "x", "serve"]);
       expect({ code: early.code, err: early.err }).toEqual({
-        code: 1,
+        code: 2,
         err: "Error · --model goes after the command: tentacle daemon --model x\n",
       });
       expect(early.started).toEqual([]);
@@ -3438,7 +3439,7 @@ describe("cli main: `--path <dir>` is `cd <dir>` before config (docs/feat/remote
     }
   });
 
-  test("`--path /nope`: exit 1, one line, nothing entered, nothing started, no config written", async () => {
+  test("`--path /nope`: exit 2, one line, nothing entered, nothing started, no config written", async () => {
     const parent = await mkdtemp(join(tmpdir(), "path-flag-"));
     const configDir = join(parent, "never-created");
     try {
@@ -3447,7 +3448,7 @@ describe("cli main: `--path <dir>` is `cd <dir>` before config (docs/feat/remote
         ["--path", "/nope-remote-access-pair"],
       ]) {
         const r = await runDaemon(configDir, args);
-        expect(r.code).toBe(1);
+        expect(r.code).toBe(2);
         expect(r.err).toStartWith("Error · --path /nope-remote-access-pair: no such directory\n");
         expect(r.chdirs).toEqual([]);
         expect(r.configCwds).toEqual([]);

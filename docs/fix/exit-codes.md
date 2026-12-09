@@ -260,6 +260,14 @@ number (paste the red output in Execution).
 - **Mutation:** the red run is the mutation (the unfixed `return 1` fails the new case); `:279` is pinned by the `status now` assertion in `desktop-cmd.test.ts`.
 - Touched-file run: 31 pass / 0 fail; biome clean on the three files.
 
+### Gate fix (after fix round 1)
+
+*— claude-sonnet-5-5, 2026-12-09*
+
+- The gate failed on old exit codes still pinned in `explain-main`, `ps-dispatch` and `main` tests. Updated 1 → 2 (usage errors; tests only, no production change). The `attach` no-daemon test now asserts exit 1 and **no** `usage:` synopsis (drift 1 above).
+- For Review: `--path <missing>` exits 2 because its refusal prints a synopsis (O1), though O1 also lists «a well-formed name that does not exist» as 1.
+- `bun test --parallel packages/cli/test`: 3995 pass, 14 skip, 1 fail (`serve-start` «RA4 the real spawn», 15 s timeout under load; 15/15 alone, file untouched).
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-09* (fresh context; same model family as the plan's author, not the executor's)

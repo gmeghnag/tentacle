@@ -156,7 +156,7 @@ describe("tentacle ps = one table", () => {
       ["ps", "-o", "wide", "--workloads"],
     ]) {
       const { code, out, err } = await run(args);
-      expect([code, out]).toEqual([1, ""]);
+      expect([code, out]).toEqual([2, ""]);
       expect(err).toContain("-o wide");
       expect(err).toContain("usage: tentacle ps");
     }
@@ -170,7 +170,7 @@ describe("tentacle ps = one table", () => {
       ["--daemons", "--workloads"],
     ]) {
       const { code, out, err } = await run(["ps", ...pair]);
-      expect(code).toBe(1);
+      expect(code).toBe(2);
       expect(out).toBe("");
       expect(err).toContain("usage: tentacle ps [--sessions|--daemons|--workloads]");
       expect(err).toContain(pair[0]?.slice(2) ?? "?");
@@ -193,7 +193,7 @@ describe("tentacle ps = one table", () => {
     // Mutation: accept and ignore the flag → the user's filter quietly does
     // nothing and they read a session list as if it were workloads.
     const { code, out, err } = await run(["ps", "--engine", "docker"]);
-    expect(code).toBe(1);
+    expect(code).toBe(2);
     expect(out).toBe("");
     expect(err).toContain("--engine and --all filter workloads: add --workloads");
     expect(err).toContain("usage: tentacle ps");
@@ -205,7 +205,7 @@ describe("tentacle ps = one table", () => {
       ["ps", "--daemons", "-a"],
     ]) {
       const { code, err } = await run(args);
-      expect(code).toBe(1);
+      expect(code).toBe(2);
       expect(err).toContain("add --workloads");
     }
   });
@@ -224,14 +224,14 @@ describe("tentacle daemon stop", () => {
     // Mutation: resolve `--path` leniently → a typo'd folder silently stops
     // the cwd's daemon instead.
     const { code, out, err } = await run(["daemon", "stop", "--path", join(dir, "no-such-folder")]);
-    expect(code).toBe(1);
+    expect(code).toBe(2);
     expect(out).toBe("");
     expect(err).toContain("no-such-folder");
   });
 
   test("`daemon stop extra` is refused: the command takes no positional", async () => {
     const { code, err } = await run(["daemon", "stop", "extra"]);
-    expect(code).toBe(1);
+    expect(code).toBe(2);
     expect(err).toContain("extra");
   });
 });
