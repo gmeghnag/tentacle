@@ -415,3 +415,27 @@ prefix → fresh re-list before revoke, holds; (d) hung daemon — FAILS (findin
 
 **Executor:** followed the plan closely, honest drift note on the
 `Unauthorized` row; tests are non-vacuous.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-09*
+
+**Verdict: APPROVE** (finding 1 fixed; LOWs left as noted).
+
+- **Finding 1 fixed.** `web-grants-admin.ts:59-77` wraps dial + `initialize`
+  + `fn` in `bounded(…, PS_DAEMON_TIMEOUT_MS)` (1.5 s, `ps`'s bound). The
+  `finally` closes the client. A dial that resolves after the timeout is closed
+  through the `over` flag. The round-1 repro (`hang.ts`) now settles:
+  `{"kind":"refused","text":"the daemon could not be read: no answer within
+  1.5s"}` in 1517 ms. `Promise.race` handles the losing promise's rejection,
+  so nothing is left unhandled.
+- **Mutations (reverted, `git status` clean):** removing `bounded` → all 3 new
+  "never answers" tests fail. Removing the late-dial `channel.close()` → the
+  "dial that opens too late" test fails.
+- **Gate:** `web-grants-admin`, `devices-cmd`, `devices-command` give 54 pass,
+  0 fail. `bun run typecheck` is clean. `bun run lint` is clean (3393 files).
+- **LOW (new, not blocking):** in `disconnect`, the 1.5 s bound covers the
+  re-list AND the revoke. If it fires after `web_revoke` was sent, the line says
+  "could not be read" even though the browser may already be cut off. That is
+  loud and safe (a re-list shows the truth). Round-1 LOWs (bidi in label/origin,
+  pod-run wording) are unchanged.
