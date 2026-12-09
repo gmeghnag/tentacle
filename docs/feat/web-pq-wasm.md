@@ -1,6 +1,6 @@
 # feat/web-pq-wasm — Safari / Firefox: an aws-lc WASM fallback for the web client's PQ (slice S8)
 
-> **Status:** implementation — **APPROVED** (orchestrator delegation, 2026-12-09), behind gates G0–G2 (Execution step 0)
+> **Status:** implementation — **APPROVED** (orchestrator delegation, 2026-12-09), behind gates G0–G2 (Execution step 0) — **BLOCKED at G1** (no WASM toolchain; owner decision needed, see Execution). Do not merge.
 > **Branch:** `feat/web-pq-wasm`
 > **Size:** L · **Blast:** cross-module · **Suited:** strong model executes; mandatory fresh-context Review (new crypto backend + CSP)
 > **Changelog:** `changelog.d/web-pq-wasm.added.md`
@@ -502,6 +502,25 @@ mutation-check.**
 - Review note (low, signature): the round-0 Execution was written under the
   `exec (deepseek)` commit. Commits are not rewritten from here; this round is
   signed with the model that actually ran it.
+
+### Fix round 2
+
+*— claude-opus-5-5, 2026-12-09*
+
+**Still BLOCKED at gate G1. No code, test or artefact written; nothing to
+mutation-check.**
+
+- Finding 1 (MEDIUM): NOT fixable in-chain. Re-checked: `which emcc wasm-ld`
+  → both not found; `.tentacle/cache/` does not exist. Needs the owner
+  decision recorded in Execution (approve the pinned emsdk + aws-lc download
+  and the G0 browser launches, or pre-install emsdk/wasi-sdk).
+- Header (low): FIXED — line 3 now carries a «BLOCKED at G1 … Do not merge»
+  marker.
+- Signature (low): this round is signed with the real model id of the agent
+  that wrote it, `claude-opus-5-5`. Commit subjects are written by the
+  orchestrator's script, not by this executor; the `(deepseek)` labels on
+  `981ec105` / `088433b9` are the orchestrator's chain labels and are not
+  rewritten from here.
 
 ## Review
 
