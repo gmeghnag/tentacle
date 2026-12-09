@@ -333,4 +333,44 @@ does not depend on it.
 
 ## Review
 
-*—*
+*— claude-opus-5-5, 2026-12-09* (fresh context; same model as the planner, a different model (deepseek) executed)
+
+**Verdict: REQUEST-CHANGES**: the fix is correct, but the gate is red because of this branch.
+
+1. **HIGH: `scripts/test/posix-only.test.ts` PINS were not updated.** The new `posixOnly("os")` test moves
+   `packages/tui/test/terminal-exit-net.test.ts` from 2 to 3 marked tests. The test
+   `the posixOnly markers are pinned (D7) > every test skipped on win32 for "os"`
+   fails on every gate run (`expected 2, received 3`, `posix-only.test.ts:332`). Fix: bump that pin to 3.
+2. **MEDIUM: the end-to-end test is flaky under load.** At `terminal-exit-net.test.ts:199` the `until(ready, 20_000)`
+   wait times out. It failed 3 times in 5 runs: in both `bun run test` runs and in the first narrow run. It passes
+   alone with a warm cache. `ready` is logged only after the grandchild's static imports (`run.tsx` + `core`)
+   finish loading, and a cold or contended load takes more than 20 s. Fix: log a mark before a dynamic `import()`
+   and give the import a larger bound, or otherwise make the wait robust under `--parallel`.
+
+**Gate** (`bun run test`, run twice, loaded host): 26355 pass / 24 skip / 7 fail. The 2 failures above
+belong to this branch. The other 5 (`sshDialer` ×4, `serve-start` RA4) are in packages this diff does not
+touch, and their timeouts are load-related. `bun run lint`: clean. `bun run typecheck`: clean. The executor did
+not run the full gate ("left to the orchestrator").
+
+**Mutations** (each reverted; tree byte-identical, `git status` clean):
+- Drop the `if (gone) return` guard in `leave`: the "EOF + close + SIGHUP: exactly one exit" test fails.
+- Drop `input` from `run.tsx`: the end-to-end test fails on the `exit 129` wait.
+- M2–M6 are as the Execution section records; not re-run.
+
+**Attacks tried:**
+- (a) **The picker returns `null` on a hang-up:** do the callers start a session on a dead stdin? No.
+  `session-resume.ts:157` returns `cancelled`, `connect.ts:606` returns `"cancelled"`, and
+  `launch-flags.ts:150` returns `exit: 0`. Holds.
+- (b) **Does any path close or destroy `process.stdin` while Ink is mounted** (a false hang-up = exit 129
+  instead of `/quit`)? A grep finds none. Holds.
+- (c) **§7 `--rm` net and `closeOnQuit`:** the new trigger reaches only `leave` → `proc.exit(129)`, the same
+  path as SIGHUP. `try/finally` keeps `exit` (and so the nets) behind a throwing `restore`. No
+  `runQuit`/`closeOnQuit` is reachable. Holds.
+- (d) **D2 un-gating:** only `run.tsx` passes `terminal`. The probe passes none. Holds.
+- (e) **Privacy:** the added lines contain no IP, user name, host name or key path.
+
+**Premises:** `run.tsx` installs the restore with the terminal list. The picker is a second mount with no
+hang-up listener (TRUE, per the diff context). The resume callers treat `null` as cancel (TRUE, cited above).
+
+**Executor behaviour:** the code is minimal and on-plan. The mutation table is honest, and the drift is
+declared. Skipping the full gate let a deterministic pin failure through.
