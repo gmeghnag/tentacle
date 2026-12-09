@@ -4,9 +4,10 @@
  * tone has a glyph AND a word, each link state a word.
  */
 import type { LinkStatus } from "@tentacle/client";
+import type { WasmPqRefusal } from "@tentacle/transport/pq-wasm";
 import type { WebPqRefusal } from "@tentacle/transport/pq-webcrypto";
 import type { ToolTone } from "../../mobile/src/tool-summary.ts";
-import type { EndedWhy } from "./page.ts";
+import type { EndedWhy, PqRefusals } from "./page.ts";
 
 export const S = {
   landingTitle: "Continue in tentacle from this browser",
@@ -21,7 +22,7 @@ export const S = {
   detecting: "Checking this browser…",
   unsupportedTitle: "This browser cannot be used yet",
   unsupportedBase:
-    "This browser does not support the post-quantum cryptography tentacle needs yet. Use an up-to-date Chrome or Edge.",
+    "This browser cannot run the post-quantum cryptography tentacle needs. Use an up-to-date Chrome, Edge or Firefox.",
   connecting: "Connecting to your computer…",
   askWaiting: "Waiting for approval on your phone",
   questionWaiting: "Waiting for your answer on the phone",
@@ -57,8 +58,17 @@ const REFUSAL: Readonly<Record<WebPqRefusal, string>> = {
   "key-extractable": "The browser would let the private key be exported, so it cannot be trusted.",
 };
 
-export function unsupportedReason(refusal: WebPqRefusal): string {
-  return REFUSAL[refusal];
+const WASM_REFUSAL: Readonly<Record<WasmPqRefusal, string>> = {
+  "no-wasm": "WebAssembly is turned off in this browser (for example by Lockdown Mode).",
+  "wasm-blocked": "The page's security policy blocked the WebAssembly fallback.",
+  "wasm-imports": "The WebAssembly fallback asked for more than it may have, so it was refused.",
+  "wasm-failed": "The WebAssembly fallback failed its self-test.",
+  "wasm-kat": "The WebAssembly fallback gave a wrong known answer, so it cannot be trusted.",
+};
+
+/** The WebAssembly reason (the last path tried), then the built-in one. */
+export function unsupportedReason(refusal: PqRefusals): string {
+  return `${WASM_REFUSAL[refusal.wasm]} Built-in: ${REFUSAL[refusal.native]}`;
 }
 
 const ENDED_BODY: Readonly<Record<EndedWhy, string>> = {

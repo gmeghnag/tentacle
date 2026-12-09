@@ -1,13 +1,28 @@
+import { detectWasmPq } from "@tentacle/transport/pq-wasm";
+import { selectWebPq } from "@tentacle/transport/pq-web-select";
 import { detectWebCryptoPq } from "@tentacle/transport/pq-webcrypto";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "virtual:lanes.css";
+import { pqWasmBytes } from "virtual:pq-wasm";
 import "./styles.css";
 import { App } from "./App.tsx";
 import { createPageDriver } from "./link-driver.ts";
 
 const driver = createPageDriver({
-  detect: () => detectWebCryptoPq(globalThis.crypto?.subtle),
+  // Native WebCrypto first; aws-lc in WebAssembly only where it refuses (docs/feat/web-pq-wasm.md).
+  detect: () =>
+    selectWebPq({
+      native: () => detectWebCryptoPq(globalThis.crypto?.subtle),
+      wasm: () =>
+        detectWasmPq({
+          WebAssembly: globalThis.WebAssembly,
+          bytes: pqWasmBytes,
+          random: (out) => {
+            crypto.getRandomValues(out);
+          },
+        }),
+    }),
   WebSocket: globalThis.WebSocket,
   random: (n) => crypto.getRandomValues(new Uint8Array(n)),
   now: () => Date.now(),

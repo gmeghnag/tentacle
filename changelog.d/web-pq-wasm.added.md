@@ -1,0 +1,1 @@
+- **The web client works in Firefox.** Browsers without built-in post-quantum WebCrypto now use a bundled aws-lc WebAssembly module (ML-KEM-768 + ML-DSA-65, self-tested against a known answer before use); Chrome and Edge keep the native path.

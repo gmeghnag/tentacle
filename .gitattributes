@@ -4,3 +4,7 @@
 # runs `bun run schema:export`) after every merge; the drift gate
 # packages/protocol/test/json-schema.test.ts proves the result.
 packages/protocol/schema/protocol.json -merge
+
+# The committed aws-lc WebAssembly module (docs/feat/web-pq-wasm.md OD2): bytes,
+# never diffed or merged as text. Rebuild with `bun run pq:wasm`.
+*.wasm binary

@@ -13,10 +13,15 @@
 import { createHash } from "node:crypto";
 import { WEB_MAILBOX_RELAY_URL } from "@tentacle/protocol";
 
-/** The page's policy: everything from itself, sockets only to the official relay. */
+/**
+ * The page's policy: everything from itself, sockets only to the official relay.
+ * `'wasm-unsafe-eval'` lets the page compile the PQ fallback module
+ * (docs/feat/web-pq-wasm.md Design 5): WebAssembly only, never JS `eval`. The
+ * Caddy header repeats this (`deploy/Caddyfile.web`), pinned equal by a test.
+ */
 export const CSP = [
   "default-src 'none'",
-  "script-src 'self'",
+  "script-src 'self' 'wasm-unsafe-eval'",
   "style-src 'self'",
   "img-src 'self' data:",
   `connect-src ${WEB_MAILBOX_RELAY_URL}`,

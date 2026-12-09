@@ -1,0 +1,7 @@
+{
+  "awslc": "66e7132566cf2356b16ae79a9b57ea7a75ad6d65a41408753b08569c7db02921",
+  "toolchain": "Homebrew clang version 23.1.7; lld 23.1.7; wasi-libc 34; wasi-runtimes 23.1.7",
+  "shim": "7f5324ec25b7c67deb89c9e02b250b19a4dd91a709dc3ed45a1d35f9f6e7650d",
+  "script": "355e1a59b774c8b791b996a2db7b69b876012d25b0f5668b55288cf628788d82",
+  "wasm": "62e3c2dcd9e8ddbe4c4ca0a08e62e97bdc0925f19cca264fb08683d9b6e15b1f"
+}

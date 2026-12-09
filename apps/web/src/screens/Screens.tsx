@@ -1,8 +1,7 @@
 import type { WebLinkState } from "@tentacle/client/web-link";
-import type { WebPqRefusal } from "@tentacle/transport/pq-webcrypto";
 import { Qr } from "../Qr.tsx";
 import { renewsIn } from "../expiry.ts";
-import type { EndedWhy } from "../page.ts";
+import type { EndedWhy, PqRefusals } from "../page.ts";
 import { S, compareLine, endedLines, unsupportedReason } from "../strings.ts";
 
 export function Centered({ children }: { readonly children: React.ReactNode }) {
@@ -17,7 +16,7 @@ export function Detecting() {
   );
 }
 
-export function Unsupported({ reason }: { readonly reason: WebPqRefusal }) {
+export function Unsupported({ reason }: { readonly reason: PqRefusals }) {
   return (
     <Centered>
       <h1>{S.unsupportedTitle}</h1>

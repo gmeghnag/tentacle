@@ -5,12 +5,13 @@
  */
 import { describe, expect, test } from "bun:test";
 import type { LinkStatus } from "@tentacle/client";
+import type { WasmPqRefusal } from "@tentacle/transport/pq-wasm";
 import type { WebPqRefusal } from "@tentacle/transport/pq-webcrypto";
 import { browserLabel } from "../src/browser-label.ts";
 import { type CopyState, copyButton } from "../src/copy-state.ts";
 import { expiryLabel, renewsIn } from "../src/expiry.ts";
 import { turnWords } from "../src/header-state.ts";
-import type { EndedWhy } from "../src/page.ts";
+import type { EndedWhy, PqRefusals } from "../src/page.ts";
 import { sidebarView } from "../src/sidebar-view.ts";
 import {
   S,
@@ -30,6 +31,14 @@ const REFUSALS: WebPqRefusal[] = [
   "context-ignored",
   "key-extractable",
 ];
+const WASMS: WasmPqRefusal[] = [
+  "no-wasm",
+  "wasm-blocked",
+  "wasm-imports",
+  "wasm-failed",
+  "wasm-kat",
+];
+const PAIRS: PqRefusals[] = REFUSALS.flatMap((native) => WASMS.map((wasm) => ({ native, wasm })));
 const WHYS: EndedWhy[] = [
   "expired-or-revoked",
   "session-gone",
@@ -47,7 +56,7 @@ const LINKS: LinkStatus[] = [
 function every(): string[] {
   return [
     ...Object.values(S),
-    ...REFUSALS.map(unsupportedReason),
+    ...PAIRS.map(unsupportedReason),
     ...WHYS.flatMap((w) => Object.values(endedLines(w))),
     ...LINKS.map(linkWords),
     ...Object.values(TONE_WORDS).flatMap((t) => [t.glyph, t.word]),
@@ -115,8 +124,16 @@ describe("strings", () => {
   });
 
   test("each refusal and each end has its own line", () => {
-    expect(new Set(REFUSALS.map(unsupportedReason)).size).toBe(REFUSALS.length);
+    expect(new Set(PAIRS.map(unsupportedReason)).size).toBe(PAIRS.length);
     expect(new Set(WHYS.map((w) => endedLines(w).body)).size).toBe(WHYS.length);
+  });
+
+  test("the unsupported line leads with the WebAssembly reason (the last path tried), then the built-in one", () => {
+    const line = unsupportedReason({ native: "no-ml-kem", wasm: "wasm-blocked" });
+    const blocked = unsupportedReason({ native: "no-ml-kem", wasm: "no-wasm" });
+    expect(line).not.toBe(blocked);
+    expect(line.toLowerCase()).toContain("webassembly");
+    expect(line.indexOf("ML-KEM")).toBeGreaterThan(0);
   });
 
   test("tones and link states: a glyph AND a word each, all distinct (never hue alone)", () => {

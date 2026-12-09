@@ -4,7 +4,7 @@
  * never opens → expired → Start again. Fake socket, injected detection.
  */
 import { describe, expect, test } from "bun:test";
-import type { WebCryptoPq } from "@tentacle/transport/pq-webcrypto";
+import type { WebPq } from "@tentacle/transport/pq-webcrypto";
 import { untilAsync } from "../../../packages/client/test/support/fakes.ts";
 import { type DriverDeps, createPageDriver } from "../src/link-driver.ts";
 import { identity, random } from "./support/link.ts";
@@ -28,7 +28,7 @@ class FakeSocket extends EventTarget {
   }
 }
 
-const pq = { generateIdentity: async () => identity() } as unknown as WebCryptoPq;
+const pq = { generateIdentity: async () => identity() } as unknown as WebPq;
 
 function deps(over: Partial<DriverDeps> = {}): DriverDeps {
   FakeSocket.all = [];
@@ -47,9 +47,14 @@ function deps(over: Partial<DriverDeps> = {}): DriverDeps {
 
 describe("page driver", () => {
   test("a refused detection → unsupported, and no socket is ever opened", async () => {
-    const d = createPageDriver(deps({ detect: async () => ({ ok: false, reason: "no-ml-kem" }) }));
+    const d = createPageDriver(
+      deps({ detect: async () => ({ ok: false, native: "no-ml-kem", wasm: "no-wasm" }) }),
+    );
     await untilAsync(async () => d.state().kind === "unsupported");
-    expect(d.state()).toEqual({ kind: "unsupported", reason: "no-ml-kem" });
+    expect(d.state()).toEqual({
+      kind: "unsupported",
+      reason: { native: "no-ml-kem", wasm: "no-wasm" },
+    });
     expect(FakeSocket.all).toEqual([]);
   });
 

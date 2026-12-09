@@ -30,11 +30,18 @@ import {
 /** `{publicKey, sign}` and nothing else: no key, no seed. */
 export interface WebPqIdentity extends PqIdentity {}
 
-export interface WebCryptoPq extends PqKem {
+/**
+ * A page's post-quantum backend, whichever answered: this module's WebCrypto
+ * one, or aws-lc compiled to WebAssembly (`pq-wasm.ts`, chosen by
+ * `pq-web-select.ts` only where WebCrypto refuses).
+ */
+export interface WebPq extends PqKem {
   readonly sigVerify: PqVerify;
-  /** A fresh ML-DSA-65 identity whose private key never leaves WebCrypto. */
+  /** A fresh ML-DSA-65 identity: `{publicKey, sign}`, its private key never exposed. */
   generateIdentity(): Promise<WebPqIdentity>;
 }
+
+export type WebCryptoPq = WebPq;
 
 export type WebPqRefusal =
   | "no-webcrypto"
@@ -44,7 +51,7 @@ export type WebPqRefusal =
   | "key-extractable";
 
 export type WebPqDetection =
-  | { readonly ok: true; readonly pq: WebCryptoPq }
+  | { readonly ok: true; readonly pq: WebPq }
   | { readonly ok: false; readonly reason: WebPqRefusal };
 
 /**

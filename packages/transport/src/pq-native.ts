@@ -6,7 +6,9 @@
  * iPhone's CryptoKit (iOS 26+) and aws-lc compiled into the app (iOS 18–25 and
  * Android), both through `apps/mobile/src/pq-cryptokit.ts`
  * (docs/feat/pq-ios-cryptokit.md, docs/feat/pq-native-android.md), and the
- * browser's own WebCrypto, `pq-webcrypto.ts` (docs/feat/web-pq-webcrypto.md).
+ * browser's own WebCrypto, `pq-webcrypto.ts` (docs/feat/web-pq-webcrypto.md),
+ * or, where the browser has none, aws-lc compiled to WebAssembly, `pq-wasm.ts`
+ * (docs/feat/web-pq-wasm.md).
  *
  * Every operation is async: WebCrypto and the native bridges are.
  */
@@ -52,7 +54,7 @@ export interface PqKem {
    * Which implementation answered — for a log line, never for a decision.
    * `none` = the phone's refusing stand-in (`unavailableKem`, every call rejects).
    */
-  readonly backend: "bun-boringssl" | "cryptokit" | "aws-lc" | "webcrypto" | "none";
+  readonly backend: "bun-boringssl" | "cryptokit" | "aws-lc" | "webcrypto" | "aws-lc-wasm" | "none";
   /** A fresh ephemeral keypair, from the backend's own randomness. */
   kemKeygen(): Promise<{ readonly ek: Uint8Array; readonly dk: KemKeyHandle }>;
   kemEncaps(ek: Uint8Array): Promise<{ readonly ct: Uint8Array; readonly ss: Uint8Array }>;

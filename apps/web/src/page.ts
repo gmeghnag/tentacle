@@ -21,6 +21,7 @@ import {
   webLinkStep,
 } from "@tentacle/client/web-link";
 import { DomainErrorCode } from "@tentacle/protocol";
+import type { WasmPqRefusal } from "@tentacle/transport/pq-wasm";
 import type { WebPqRefusal } from "@tentacle/transport/pq-webcrypto";
 import { dialableRelays } from "./relays.ts";
 
@@ -45,17 +46,23 @@ interface Linked {
   readonly relays: readonly string[];
 }
 
+/** Why neither PQ path works: the native WebCrypto refusal, then the WebAssembly one. */
+export interface PqRefusals {
+  readonly native: WebPqRefusal;
+  readonly wasm: WasmPqRefusal;
+}
+
 export type PageState =
   | { readonly kind: "detecting" }
-  | { readonly kind: "unsupported"; readonly reason: WebPqRefusal }
+  | { readonly kind: "unsupported"; readonly reason: PqRefusals }
   | { readonly kind: "linking"; readonly link: WebLinkState }
   | ({ readonly kind: "connecting" } & Linked)
   | ({ readonly kind: "session" } & Linked)
   | { readonly kind: "ended"; readonly why: EndedWhy };
 
 export type PageEvent =
-  /** The WebCrypto PQ trial ran: `refusal` when it failed. */
-  | { readonly kind: "detected"; readonly refusal?: WebPqRefusal }
+  /** The PQ trial ran (native, then WebAssembly): `refusal` when both failed. */
+  | { readonly kind: "detected"; readonly refusal?: PqRefusals }
   | { readonly kind: "link"; readonly event: WebLinkEvent }
   | { readonly kind: "tick"; readonly now: number }
   /** The session opened (attach succeeded). */

@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit && tsc -p apps/mobile --noEmit && tsc -p apps/relay --noEmit && tsc -p apps/apps-host --noEmit && tsc -p apps/web --noEmit",
     "web:dev": "bun run --cwd apps/web dev",
     "web:build": "bun scripts/web-build.ts",
+    "pq:wasm": "bun scripts/awslc-wasm.ts",
     "test": "bun test --parallel --timings=scripts/test-timings.json",
     "test:timings": "bun test --parallel --timings=scripts/test-timings.json --update-timings && biome format --write scripts/test-timings.json",
     "test:watch": "bun test --watch",

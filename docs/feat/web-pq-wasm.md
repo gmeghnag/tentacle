@@ -1,6 +1,6 @@
 # feat/web-pq-wasm — Safari / Firefox: an aws-lc WASM fallback for the web client's PQ (slice S8)
 
-> **Status:** implementation — **APPROVED** (orchestrator delegation, 2026-12-09), behind gates G0–G2 (Execution step 0) — **BLOCKED at G1** (no WASM toolchain; owner decision needed, see Execution). Do not merge.
+> **Status:** implementation — **APPROVED** (orchestrator delegation, 2026-12-09); G1/G2 passed and the slice is implemented (Execution, Fix round 1 of 2026-12-09 cont.). Firefox verified end-to-end on the WASM path; Safari NOT yet driven (needs the owner's one-time «Allow remote automation»). Awaiting Review.
 > **Branch:** `feat/web-pq-wasm`
 > **Size:** L · **Blast:** cross-module · **Suited:** strong model executes; mandatory fresh-context Review (new crypto backend + CSP)
 > **Changelog:** `changelog.d/web-pq-wasm.added.md`
@@ -115,8 +115,13 @@ Bun.serve({
 console.log("listening", port);
 ```
 
-**Output observed:** none yet. The server started, and the browser launch
-needed an approval (2026-12-09). Read the result like this: `kem` = `ok ct=1088 ss=32
+**Output observed (2026-12-09, executor; the Execution harness, which runs the
+REAL `selectWebPq`):** headless Chrome 158 → native `ok`, selected
+`webcrypto`. Headless Firefox 153 → native `no-ml-kem`, selected
+`aws-lc-wasm`. Safari 27.2 → not driven: safaridriver answered «You must enable
+'Allow remote automation' in the Developer section of Safari Settings» (owner,
+one time). The first planner run got none: the browser launch needed an
+approval. Read the result like this: `kem` = `ok ct=1088 ss=32
 eq=true` and `dsa` = `ok sig=3309 verify=true` ⇒ that browser ships native
 support, and the S1 backend serves it. Any `ERR` ⇒ the WASM backend serves
 it. Record both lines (Safari 27.2, Firefox 153.8) here, plus the written
@@ -522,6 +527,131 @@ mutation-check.**
   `981ec105` / `088433b9` are the orchestrator's chain labels and are not
   rewritten from here.
 
+### Fix round 1 (G1 unblocked: the slice implemented)
+
+*— claude-opus-5-5, 2026-12-09*
+
+**Review Round 3: Finding 1 (G1 unproven) FIXED; Finding 2 (false toolchain
+claim) FIXED.** The orchestrator installed Homebrew `llvm`/`lld` 23.1.7,
+`wasi-libc` 34 and `wasi-runtimes` 23.1.7. The earlier rounds' «no `wasm-ld`»
+was stale. This is the plan's wasi-sdk fallback path (OD1), not Emscripten.
+
+**Gates.**
+- **G1 passed.** The pinned archive was copied from an earlier download in the
+  shared scratch dir (a fresh network download needed an approval) into
+  `.tentacle/cache/aws-lc/`, and its sha256 equals `AWSLC_PIN.sha256`
+  (`66e71325…02921`). `bun run pq:wasm` (cmake `Generic`/`wasm32`,
+  `OPENSSL_NO_ASM`, libcrypto only) built aws-lc + the unchanged shim. Its
+  imports are `wasi_snapshot_preview1.{clock_time_get, fd_close,
+  fd_prestat_dir_name, fd_prestat_get, fd_seek, fd_write, proc_exit,
+  random_get}`. Size: 857,564 B at `-O2` → 578,758 B with `-Oz` + LTO →
+  **393,476 B** with `-DOPENSSL_SMALL` (budget 512 KiB). The first module
+  trapped in `tpq_mldsa65_sign` («Out of bounds memory access»), an ML-DSA
+  stack overflow of wasm-ld's default stack. Fixed by linking with a 1 MiB stack
+  and `--stack-first`, so an overflow traps at address 0 and never corrupts
+  data.
+- **G2 passed.** `bun run pq:wasm --verify` → «byte-identical to a fresh
+  rebuild», sha256 `62e3c2dc…6e15b1f`. Each build runs in a fresh
+  `mkdtemp`, with `-ffile-prefix-map` for every path. No local path is in the
+  module (grep, and a test).
+- **G0** (the Context's «Output observed»): Chrome 158 → `webcrypto`; Firefox
+  153 → `aws-lc-wasm`; Safari not driven (owner switch).
+
+**As built, in plan order.**
+`.gitattributes` (`*.wasm binary`) · `scripts/awslc-wasm-core.ts` (pure:
+toolchain from `TPQ_WASM_*` env with Homebrew defaults and a refusal naming the
+missing variable, flags, stamp, NOTICE header) · `scripts/awslc-wasm.ts`
+(driver; `--verify`) · root script `pq:wasm` ·
+`packages/transport/wasm/{tentacle-pq.wasm, .stamp.json, NOTICE.txt}` ·
+`pq-native.ts` (`"aws-lc-wasm"`) · `pq-webcrypto.ts` (`WebPq`; `WebCryptoPq =
+WebPq`) · `pq-wasm.ts` · `pq-wasm-kat.ts` · `pq-web-select.ts` · transport
+`package.json` subpaths · `apps/web`: `harden.ts` CSP `script-src 'self'
+'wasm-unsafe-eval'` + `Caddyfile.web`, `build/pq-wasm-source.ts` +
+`vite.config.ts` `virtual:pq-wasm` + `virtual.d.ts`, `main.tsx`
+(`selectWebPq`), `link-driver.ts`/`web-session.ts` (`WebPq`), `page.ts`
+(`PqRefusals {native, wasm}`), `strings.ts`, `Screens.tsx` ·
+`changelog.d/web-pq-wasm.added.md`.
+
+**Drift from Implementation (and why).**
+1. Toolchain = Homebrew clang `wasm32-wasip1` (OD1's fallback), on the
+   orchestrator's instruction. No emsdk pin. The stamp's informational
+   `toolchain` field records the clang/lld/wasi-libc/wasi-runtimes versions.
+2. The import allowlist is G1's real list (above): no `environ_*`, plus
+   `clock_time_get` and `fd_prestat_*` (libc start-up). ONE list:
+   `PQ_WASM_IMPORTS` in `pq-wasm.ts`, which the build core imports.
+   `detectWasmPq` refuses on any difference (extra OR missing).
+3. Extra flags `-Oz`, LTO (through cmake's IPO: a raw `-flto` breaks its type
+   probes), `OPENSSL_SMALL`, a 1 MiB stack and `--stack-first`: the size budget
+   and the sign trap.
+4. The KAT lives in a generated `pq-wasm-kat.ts` (base64, from
+   `pq-crosscheck-v1.json`; a test pins the copy), which `pq-wasm.ts` imports.
+5. Finding: **aws-lc's DRBG advances on stuck entropy**, so two keygens on ONE
+   instance differ even if `random` is a constant. That made the plan's mutation
+   («two keygens give equal `ek`») vacuous. Fix: the test compares the first key
+   of two fresh instances, and `detectWasmPq` also refuses (`wasm-failed`) when
+   two 32-byte draws of `random` are equal.
+6. ACVP: keyGen rows (ek AND dk), decapsulation rows (via `from_dk`),
+   encapsulationKeyCheck rows, ML-DSA keyGen + sigVer. NOT run: the encapsulation
+   rows (they need FIPS 203's `m`, and the shim has no deterministic encaps), and
+   sigGen (the committed tables have none).
+7. The unsupported line shows the WASM reason, then «Built-in: <native
+   reason>», so both stay visible. The base text now names Firefox (verified)
+   and still not Safari.
+8. The 512 KiB budget test is in `scripts/test/awslc-wasm-core.test.ts` (with
+   the stamp), not in `harden.test.ts`.
+9. Not committed by the executor: `git commit` needed an approval, and the
+   brief says never commit. The orchestrator commits.
+
+**Red → green (§9).** Stubs first (`backend:"none"`, zeroed outputs, detect →
+`wasm-failed`, select → native only): `pq-wasm.test.ts` **27 fail / 7 pass**
+(the passes are the bunPq/webcrypto refusal rows, the bundle guard and refusals
+that equal the stub's constant), then 34/34. `pq-web-select.test.ts` **7 fail**
+→ 8/8. `harden.test.ts` with the new pin: **2 fail** (pin, «only in
+script-src»). With `harden.ts` changed and the Caddy line still old, the drift
+test failed (= the plan's mutation 10). Fixed → 8/8. apps/web
+strings/driver: **4 fail** → green (the page-machine case changes type only).
+`awslc-wasm-core.test.ts`: the stamp test was red on `script` after a core
+edit, and green after `pq:wasm`.
+
+**Mutations (each reverted, then green again).**
+- Shim comment one byte (`aws-lc` → `aws-lX` in `tpq_awslc.h`) → stamp test
+  red on `shim`.
+- `random_get` filling a constant → «random_get … chunks» red AND (after drift
+  5) «fresh randomness» red.
+- KAT check disabled in `detectWasmPq` → both `wasm-kat` cases red.
+- The heap wipe removed (`fill(0)` before `free`) → «no key surface … zeroed
+  before free» red.
+
+**Evidence.**
+- Narrow suites: `bun test scripts/test/awslc-wasm-core.test.ts
+  packages/transport/test/{pq-wasm,pq-web-select,pq-webcrypto,pq-noble-guard}.test.ts
+  apps/web/test` → **177 pass, 0 fail** (24 files). Changelog tests 21/21.
+- `tsc -p apps/web` clean, and a scoped tsc over the new transport/script files
+  is clean (its `BufferSource`/`CryptoKeyPair` misses are the scoped program's
+  own, shown by the untouched `pq-bun.ts` too).
+- `biome check` on all 28 changed files: no fixes.
+- `bun run web:build --verify` → both runs `a48b7832…f5fd`, «reproducible:
+  OK». The entry is 1,275 kB (443 kB gzip): the inlined module, the plan's
+  accepted cost.
+- Real browsers, through a scratch harness: it bundles the real `selectWebPq`,
+  `detectWebCryptoPq` and `detectWasmPq` with the committed module, serves it
+  under a CSP with and without `'wasm-unsafe-eval'`, and has Bun verify the
+  browser's WASM signature and the browser decapsulate Bun's ciphertext:
+  ```
+  Chrome 158  /       selected webcrypto   native ok         wasm ok  bunVerifiesBrowserSig true  browserDecapsBunCt true
+  Chrome 158  /strict selected webcrypto   native ok         wasm wasm-blocked
+  Firefox 153 /       selected aws-lc-wasm native no-ml-kem  wasm ok  bunVerifiesBrowserSig true  browserDecapsBunCt true
+  Firefox 153 /strict {native no-ml-kem, wasm wasm-blocked}
+  Safari 27.2 not driven: «You must enable 'Allow remote automation' …»
+  ```
+- Mobile e2e: not run. No mobile code changed (the shim is read, not edited).
+
+**Unverified (one line each).** Safari 27.2 / iOS Safari: the owner enables
+Safari ▸ Settings ▸ Developer ▸ «Allow remote automation», then re-run the
+harness with `safari`. Edge: not installed here (same Chromium engine as
+Chrome; an inference, not a test). The built page itself was not driven to
+its QR screen in Firefox; the harness proves the same detect path.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-09*
@@ -598,3 +728,184 @@ no e2e flow to run (no web/mobile code changed).
 - **Privacy:** only loopback `127.0.0.1` in the diff; no user, host or key path.
 - **Executor behaviour:** honoured the G1 stop rule; did not improvise a JS
   fallback.
+
+## Appendix — browser harness
+
+The Execution's real-browser evidence (Fix round 1, cont.). Run from
+`.tentacle/tmp/web-pq-wasm/`: `bun browser-probe.ts <chrome|firefox|safari> <repo root>`.
+
+`browser-probe.ts`:
+
+```ts
+// Serves probe-entry.ts under the page's CSP ("/") and without 'wasm-unsafe-eval' ("/strict"),
+// launches ONE browser, prints what it posts. Usage: bun browser-probe.ts <chrome|firefox|safari> <repo>
+import { mkdtempSync } from "node:fs";
+import { join } from "node:path";
+
+const which = process.argv[2] ?? "chrome";
+const repo = process.argv[3] ?? ".";
+const here = import.meta.dir;
+const { bunPq } = await import(`${repo}/packages/transport/src/pq-bun.ts`);
+const wasm = new Uint8Array(await Bun.file(`${repo}/packages/transport/wasm/tentacle-pq.wasm`).arrayBuffer());
+const built = await Bun.build({
+  entrypoints: [join(here, "probe-entry.ts")],
+  target: "browser",
+  format: "esm",
+  define: { PQ_WASM_B64: JSON.stringify(Buffer.from(wasm).toString("base64")) },
+});
+if (!built.success) throw new Error(built.logs.map(String).join("\n"));
+const js = await built.outputs[0]?.text();
+const PORT = 18473;
+const CSP = {
+  "/": "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'",
+  "/strict": "default-src 'none'; script-src 'self'; connect-src 'self'",
+} as Record<string, string>;
+const fromHex = (h: string) => Uint8Array.from(h.match(/../g) ?? [], (x) => Number.parseInt(x, 16));
+const toHex = (b: Uint8Array) => Buffer.from(b).toString("hex");
+const results: unknown[] = [];
+
+Bun.serve({
+  port: PORT,
+  hostname: "127.0.0.1",
+  async fetch(req) {
+    const url = new URL(req.url);
+    if (url.pathname === "/probe.js") {
+      return new Response(js, { headers: { "content-type": "text/javascript" } });
+    }
+    if (url.pathname === "/interop") {
+      const b = (await req.json()) as Record<string, string>;
+      const s = (k: string) => fromHex(b[k] ?? "");
+      const verified = await bunPq.sigVerify(s("pk"), s("msg"), s("sig"), s("ctx"));
+      const sent = await bunPq.kemEncaps(s("ek"));
+      return Response.json({ verified, ct: toHex(sent.ct), ss: toHex(sent.ss) });
+    }
+    if (url.pathname === "/result") {
+      results.push(JSON.parse(await req.text()));
+      return new Response("ok");
+    }
+    const csp = CSP[url.pathname];
+    if (csp === undefined) return new Response("no", { status: 404 });
+    return new Response('<!doctype html><script type="module" src="/probe.js"></script>', {
+      headers: { "content-type": "text/html", "content-security-policy": csp },
+    });
+  },
+});
+
+const urls = Object.keys(CSP).map((p) => `http://127.0.0.1:${PORT}${p}`);
+const procs: Bun.Subprocess[] = [];
+const prof = (name: string) => mkdtempSync(join(here, `${name}-`));
+
+if (which === "chrome") {
+  const bin = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+  for (const u of urls) {
+    procs.push(
+      Bun.spawn([bin, "--headless=new", "--disable-gpu", "--no-first-run", `--user-data-dir=${prof("chrome")}`, u], {
+        stdout: "ignore",
+        stderr: "ignore",
+      }),
+    );
+  }
+} else if (which === "firefox") {
+  for (const u of urls) {
+    procs.push(
+      Bun.spawn(["/Applications/Firefox.app/Contents/MacOS/firefox", "--headless", "--no-remote", "--profile", prof("ff"), u], {
+        stdout: "ignore",
+        stderr: "ignore",
+      }),
+    );
+  }
+} else {
+  const drv = Bun.spawn(["/usr/bin/safaridriver", "-p", "18474"], { stdout: "pipe", stderr: "pipe" });
+  procs.push(drv);
+  const base = "http://127.0.0.1:18474";
+  let session = "";
+  for (let i = 0; i < 50 && session === ""; i++) {
+    await Bun.sleep(200);
+    try {
+      const res = await fetch(`${base}/session`, {
+        method: "POST",
+        body: JSON.stringify({ capabilities: { alwaysMatch: { browserName: "safari" } } }),
+      });
+      const body = (await res.json()) as { value?: { sessionId?: string; message?: string } };
+      if (body.value?.sessionId) session = body.value.sessionId;
+      else {
+        console.log("safaridriver refused:", body.value?.message);
+        break;
+      }
+    } catch {
+      // not listening yet
+    }
+  }
+  if (session !== "") {
+    for (const u of urls) {
+      const before = results.length;
+      await fetch(`${base}/session/${session}/url`, { method: "POST", body: JSON.stringify({ url: u }) });
+      for (let i = 0; i < 150 && results.length === before; i++) await Bun.sleep(100);
+    }
+    await fetch(`${base}/session/${session}`, { method: "DELETE" });
+  }
+}
+
+for (let i = 0; i < 600 && results.length < urls.length; i++) await Bun.sleep(100);
+for (const r of results) console.log(JSON.stringify(r));
+console.log(`${which}: ${results.length}/${urls.length} results`);
+for (const p of procs) p.kill();
+process.exit(0);
+```
+
+`probe-entry.ts`:
+
+```ts
+// Browser probe (bundled by browser-probe.ts): runs the REAL selection, each path alone,
+// and one wasm interop round with Bun on the server. Posts the JSON to /result.
+import { selectWebPq } from "../../worktrees/web-pq-wasm/packages/transport/src/pq-web-select.ts";
+import { detectWasmPq } from "../../worktrees/web-pq-wasm/packages/transport/src/pq-wasm.ts";
+import { detectWebCryptoPq } from "../../worktrees/web-pq-wasm/packages/transport/src/pq-webcrypto.ts";
+
+declare const PQ_WASM_B64: string;
+const bytes = () => Uint8Array.from(atob(PQ_WASM_B64), (c) => c.charCodeAt(0));
+const hex = (b: Uint8Array) => Array.from(b, (v) => v.toString(16).padStart(2, "0")).join("");
+const wasmDeps = () => ({
+  WebAssembly: globalThis.WebAssembly,
+  bytes,
+  random: (o: Uint8Array) => {
+    crypto.getRandomValues(o);
+  },
+});
+
+const r: Record<string, unknown> = { csp: location.pathname, ua: navigator.userAgent };
+try {
+  const sel = await selectWebPq({
+    native: () => detectWebCryptoPq(globalThis.crypto?.subtle),
+    wasm: () => detectWasmPq(wasmDeps()),
+  });
+  r.selected = sel.ok ? sel.pq.backend : { native: sel.native, wasm: sel.wasm };
+  const n = await detectWebCryptoPq(globalThis.crypto?.subtle);
+  r.native = n.ok ? "ok" : n.reason;
+  const w = await detectWasmPq(wasmDeps());
+  r.wasm = w.ok ? "ok" : w.reason;
+  if (w.ok) {
+    const id = await w.pq.generateIdentity();
+    const msg = new TextEncoder().encode("from a real browser");
+    const ctx = new TextEncoder().encode("tentacle-e2e/4 initiator");
+    const kem = await w.pq.kemKeygen();
+    const res = await fetch("/interop", {
+      method: "POST",
+      body: JSON.stringify({
+        pk: hex(id.publicKey),
+        msg: hex(msg),
+        ctx: hex(ctx),
+        sig: hex(await id.sign(msg, ctx)),
+        ek: hex(kem.ek),
+      }),
+    });
+    const back = (await res.json()) as { verified: boolean; ct: string; ss: string };
+    const ct = Uint8Array.from(back.ct.match(/../g) ?? [], (h) => Number.parseInt(h, 16));
+    r.bunVerifiesBrowserSig = back.verified;
+    r.browserDecapsBunCt = hex(await w.pq.kemDecaps(kem.dk, ct)) === back.ss;
+  }
+} catch (e) {
+  r.error = String(e);
+}
+await fetch("/result", { method: "POST", body: JSON.stringify(r) });
+```

@@ -6,7 +6,8 @@
  */
 import { newWebLinkCode } from "@tentacle/client/web-link";
 import type { Random } from "@tentacle/transport/noise";
-import type { WebCryptoPq, WebPqDetection } from "@tentacle/transport/pq-webcrypto";
+import type { WebPqSelection } from "@tentacle/transport/pq-web-select";
+import type { WebPq } from "@tentacle/transport/pq-webcrypto";
 import { browserLabel } from "./browser-label.ts";
 import { type PageEffect, type PageEvent, type PageState, pageStart, pageStep } from "./page.ts";
 import {
@@ -17,7 +18,8 @@ import {
 } from "./web-session.ts";
 
 export interface DriverDeps {
-  readonly detect: () => Promise<WebPqDetection>;
+  /** Native WebCrypto first, then the WebAssembly fallback (`selectWebPq`). */
+  readonly detect: () => Promise<WebPqSelection>;
   readonly WebSocket: typeof globalThis.WebSocket;
   readonly random: Random;
   readonly now: () => number;
@@ -43,7 +45,7 @@ export interface PageDriver {
 
 export function createPageDriver(deps: DriverDeps): PageDriver {
   let state: PageState = pageStart().state;
-  let pq: WebCryptoPq | null = null;
+  let pq: WebPq | null = null;
   let mailbox: WebSocket | null = null;
   let session: WebSession | null = null;
   let disposed = false;
@@ -69,7 +71,11 @@ export function createPageDriver(deps: DriverDeps): PageDriver {
       case "detect":
         void deps.detect().then((d) => {
           if (d.ok) pq = d.pq;
-          dispatch(d.ok ? { kind: "detected" } : { kind: "detected", refusal: d.reason });
+          dispatch(
+            d.ok
+              ? { kind: "detected" }
+              : { kind: "detected", refusal: { native: d.native, wasm: d.wasm } },
+          );
         });
         return;
       case "new-code":
