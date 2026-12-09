@@ -390,6 +390,7 @@ columns and makes grep harder. Not recommended.
 - **Rule: always drop superfluous information** (owner 2026-12-09, «cerchiamo di togliere sempre informazioni superflue»). Every message is checked against it: keep only what the reader needs to understand or act; no repeated subject, no internal ids/paths/class names unless they are the thing to act on, no «please», no restating the command just typed. When in doubt, cut. Applies to every task of this eval (and to the JSON `what`/`why`).
 - **Q3 — exit codes: yes** (owner 2026-12-09): 0 done (incl. nothing to do) · 1 real failures only · 2 EVERY usage error · 130 every interruption (Ctrl+C, a «no» to a confirm; the one-shot included) · 129/143 unchanged. Script-visible → a changelog fragment (`fix/exit-codes`).
 - **Q4 — daemon log: yes** (owner 2026-12-09): drop `[daemon]`, prefix the local time — `HH:MM:SS <event> k=v`. Checked: no bench (harness-compare) or orchestration script parses `[daemon]`.
+- **Q5 — failed tool glyph: NO for now** (owner 2026-12-09, «per ora teniamo solo il colore»): the TUI keeps the same `●`, red vs green. Task 6 `fix/tool-fail-glyph` is dropped; reopen only on the owner's word.
 
 *— claude-opus-5-5, 2026-12-09 (orchestrator, recording the owner's answers)*
 
