@@ -64,7 +64,9 @@ export const LANE_CLASS: Readonly<Record<Lane, string>> = {
 /** The two lane classes, from the constants above. */
 export function laneCss(): string {
   return [
-    `.${LANE_CLASS.prose} { max-width: ${PROSE_MAX_PX}px; width: 100%; }`,
+    // Variant B has ONE left edge: a prose row starts where the wide lane starts
+    // (the transcript centres a WIDE column), it is only narrower on the right.
+    `.row.${LANE_CLASS.prose} { max-width: ${PROSE_MAX_PX}px; width: 100%; margin-left: max(0px, calc((100% - ${WIDE_MAX_PX}px) / 2)); margin-right: auto; }`,
     `.${LANE_CLASS.wide} { max-width: ${WIDE_MAX_PX}px; width: 100%; }`,
     "",
   ].join("\n");
