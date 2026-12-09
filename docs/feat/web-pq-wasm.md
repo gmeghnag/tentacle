@@ -573,3 +573,28 @@ mutation-checked.
   "blocked at G1" marker.
 - **Gate:** `bun run lint` is clean (3464 files) and `bun run typecheck` is
   green. No test files were touched.
+
+### Round 3
+
+*— claude-opus-5-5, 2026-12-09*
+
+**Verdict: REQUEST-CHANGES (still blocked at G1).** `git diff main...HEAD`
+touches only this doc. No code, test or artefact exists (`pq-wasm.ts`,
+`packages/transport/wasm/` absent), so there is nothing to mutation-check and
+no e2e flow to run (no web/mobile code changed).
+
+- **Finding 1 (MEDIUM, merge-blocking): still open.** G1 (aws-lc → `wasm32`)
+  is unproven; `emcc` is not found and `.tentacle/cache/` does not exist. The
+  header now says BLOCKED / do not merge, which is correct.
+- **Finding 2 (MEDIUM): Fix round 2's toolchain claim is now false.**
+  `which wasm-ld` → `/opt/homebrew/bin/wasm-ld` (round 2 says "both not
+  found"). The owner decision should be taken on current facts: a Homebrew
+  LLVM `wasm-ld` may make the wasi-sdk fallback (OD1) reachable with only a
+  wasi sysroot download, not a full emsdk. Re-check and correct the Execution
+  record before asking the owner. (I could not inspect what provides it:
+  listing the Homebrew prefix needs approval.)
+- **Gate:** `bun run lint` clean (3464 files); `bun run typecheck` green. No
+  test files touched.
+- **Privacy:** only loopback `127.0.0.1` in the diff; no user, host or key path.
+- **Executor behaviour:** honoured the G1 stop rule; did not improvise a JS
+  fallback.
