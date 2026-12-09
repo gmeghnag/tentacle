@@ -27,6 +27,27 @@ that Chrome **stable** ships WebCrypto ML-KEM/ML-DSA **on by default**. The
 eval verified only the Chrome 154 beta notes (`web-client.md:133-138`). If
 stable does not ship it, the task stops here: no flag-gated code.
 
+### Finding (2026-12-09 03:40, orchestrator): VERIFIED — Chrome stable ships it on by default
+
+Run by the orchestrator (the planner had no Bash/Chrome): the planner's own
+probe (`.tentacle/tmp/web-pq-webcrypto/probe.html`) in **Chrome 158.0.8127.108
+stable**, default flags, headless:
+
+```
+"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --disable-gpu \
+  --user-data-dir=<tmp> --virtual-time-budget=5000 --dump-dom file://<…>/probe.html
+{"supportsFn":"function","encapsulateBits":"function","decapsulateBits":"function","getPublicKey":"function",
+ "kem":"ok ct=1088 ss=32 eq=true","kemRawPub":1184,
+ "dsa":"ok sig=3309 pub=1952 verify=true extractable=false","dsaPrivExport":"refused InvalidAccessError",
+ "supportsMlDsa":true,"supportsMlKem":true}
+```
+
+ML-KEM-768 and ML-DSA-65 (with `context`) work on stable with no flag; a
+non-extractable ML-DSA private key refuses `pkcs8` export. The gate holds: the
+plan may proceed. The same headless command is the executor's Chrome repro harness.
+
+*— claude-opus-5-5, 2026-12-09 (orchestrator)*
+
 ### Finding (2026-12-09): NOT verified — blocked on tool access
 
 - The Chrome installed on the planning Mac is **158.0.8127.108** (stable
