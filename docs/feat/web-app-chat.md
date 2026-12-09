@@ -576,3 +576,45 @@ redial (decision 7); no `reclaim` from the browser (decision 3); official
 relay only (decision 4); the X25519 static key is JS bytes (eval D2, moot
 while keys are memory-only); `sha256Bytes` not wired (only `attachImage`
 needs it — the attachments slice adds it with `blob/*`).
+
+### Review round 1
+
+*— claude-opus-5-5, 2026-12-09* (fresh context; same model family as the
+planner, different from the executor deepseek)
+
+**Verdict: REQUEST-CHANGES** (one MEDIUM).
+
+1. **MEDIUM — Edit on a pending bubble loses the text.**
+   `apps/web/src/screens/Session.tsx:77-80` routes every action that is not
+   `send-now` to `void session.withdraw(id)` and throws its result away, so
+   Edit behaves as Cancel. `withdraw` (`web-session.ts:346-357`) returns the
+   text precisely so Edit can put it in the field. Scenario: a turn runs, the
+   user queues "fix the tests", taps Edit → `session/unqueue` removes the row
+   from the daemon, the field stays empty: the message is gone. Also a §7
+   split breach: the action routing is branching inside a `.tsx`, which is why
+   no test caught it. Fix: an `edit` path in the session/adapter (pure, tested)
+   that feeds the withdrawn text to `giveBack`.
+
+**Gate:** `bun test apps/web` 55 pass / 0 fail (12 files); `bun run lint`
+clean; `bun run typecheck` exit 0; `bun run web:build --verify` two equal
+digests (`68f0f435…`), built CSP as planned, one `<script src>`, no inline.
+Full `bun run test` not run. Mobile e2e not run: the diff changes no file
+under `apps/mobile` (imports only).
+
+**Mutations (reverted, tree clean):** requester answers `{allowed:true}` at
+request → `web-session.test.ts` fails (spy sees `session/resolve_permission`);
+`handedBack` reset each step → `compose-adapter.test.ts` fails. Note: the
+same allow answer given only on abort is NOT caught by `web-session.test.ts`
+(only by `web-asks.test.ts`) — harmless, the router has settled by then.
+
+**Attacks tried:** (a) DISMISSED after `permission_resolved` → router sends
+nothing (`permission-router.ts:388`) — holds. (b) a stale session's late
+`onEnded` after Start again → `close()` sets `ended`, `.then` closes a session
+that attaches outside `connecting` — holds. (c) `dialableRelays` with
+`ws:`/other host/garbage → filtered — holds. (d) markdown links → `safeHref`
+allows only http(s)/mailto; no `innerHTML`/`dangerouslySetInnerHTML` in
+`apps/web/src` — holds. (e) privacy scan of the diff (IPs, user/host names,
+key paths) — none.
+
+**Executor behaviour:** plan followed closely; the Edit slip is the kind the
+§7 pure-module rule exists to prevent.
