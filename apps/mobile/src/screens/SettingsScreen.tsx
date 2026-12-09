@@ -10,7 +10,7 @@
  * because those are the only values a Maestro flow can assert (P9: RN's new
  * architecture shows XCUITest no text).
  */
-import type { JSX } from "react";
+import { type JSX, useEffect, useRef } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
 import type { LockDelay, LockNotice } from "../app-lock.ts";
 import type { LabelMode } from "../chart-layout-kit.ts";
@@ -27,12 +27,14 @@ import { CompactBar, useCompactTitle } from "../ui/CompactBar.tsx";
 import { HeaderIcon } from "../ui/HeaderIcon.tsx";
 import { HubOpacityBand } from "../ui/HubOpacityBand.tsx";
 import { Icon } from "../ui/Icon.tsx";
+import { PillButton } from "../ui/PillButton.tsx";
 import { Row } from "../ui/Row.tsx";
 import { ScreenHeader } from "../ui/ScreenHeader.tsx";
 import { Text } from "../ui/Text.tsx";
 import { Toggle } from "../ui/Toggle.tsx";
 import { voiceRows } from "../voice-beta.ts";
 import { DEFAULT_VOICE_SETTINGS, type VoiceSettings } from "../voice-settings-store.ts";
+import type { BrowserRow } from "../web-grants-list.ts";
 
 /** The rows, weakest lock last, with the copy the mockup uses. */
 export const DELAY_ROWS: readonly { readonly value: LockDelay; readonly label: string }[] = [
@@ -95,6 +97,17 @@ export interface SettingsScreenProps {
    */
   readonly notifications?: NotificationsRow;
   readonly onToggleNotifications?: (enabled: boolean) => void;
+  /**
+   * Browsers (docs/feat/web-grant-pairing.md §5): "Connect a browser" and the
+   * «Connected browsers» rows (`web-grants-list.ts` decides them). Absent = no
+   * section.
+   */
+  readonly browsers?: {
+    readonly rows: readonly BrowserRow[];
+    readonly onConnect: () => void;
+    readonly onDisconnect: (key: string) => void;
+    readonly refresh: () => void;
+  };
   /**
    * The Activity button (docs/feat/mobile-chrome.md Design 6): the header pill
    * (default) or the floating button. Absent = no section.
@@ -205,6 +218,7 @@ export function SettingsScreen({
   onBack,
   notifications,
   onToggleNotifications,
+  browsers,
   activityMode,
   activityWritable = true,
   activityError,
@@ -227,6 +241,12 @@ export function SettingsScreen({
   onPhotoSettings,
 }: SettingsScreenProps): JSX.Element {
   const compact = useCompactTitle();
+  // «Connected browsers» is asked afresh each time Settings opens (the daemons
+  // hold the truth; the phone stores nothing).
+  const refreshBrowsers = useRef(browsers?.refresh);
+  useEffect(() => {
+    refreshBrowsers.current?.();
+  }, []);
   // Which voice rows the Beta switches reveal (pure: `voice-beta.ts`); with every
   // switch off the section is the two switches and a footnote.
   const rows = voiceRows(voice ?? DEFAULT_VOICE_SETTINGS);
@@ -425,6 +445,65 @@ export function SettingsScreen({
               </Row>
             </BandSection>
           </View>
+          {browsers === undefined ? null : (
+            <View style={styles.section}>
+              <BandSection
+                palette={palette}
+                title="Browsers"
+                footnote="A browser you connect can follow one session for a few hours. Approvals stay on this phone."
+              >
+                <Row
+                  palette={palette}
+                  first
+                  minHeight={size.rowSetting}
+                  title="Connect a browser"
+                  icon="qrcode.viewfinder"
+                  chevron
+                  testID="settings-connect-browser"
+                  onPress={browsers.onConnect}
+                />
+                {browsers.rows.map((row) =>
+                  row.kind === "notice" ? (
+                    <Row
+                      key={row.key}
+                      palette={palette}
+                      minHeight={size.rowSetting}
+                      title={row.text}
+                      dimmed
+                    />
+                  ) : (
+                    <Row
+                      key={row.key}
+                      palette={palette}
+                      minHeight={size.rowSetting}
+                      title={row.title}
+                      subtitle={row.detail}
+                      subtitleLines={2}
+                      value={row.status}
+                      testID={`settings-browser-${row.grantId}`}
+                      trailing={
+                        <PillButton
+                          palette={palette}
+                          size="compact"
+                          kind="destructive"
+                          label={row.action.label}
+                          disabled={!row.action.enabled}
+                          testID={`settings-browser-disconnect-${row.grantId}`}
+                          onPress={() => browsers.onDisconnect(row.key)}
+                        />
+                      }
+                    >
+                      {row.failed === undefined ? null : (
+                        <Text style={[typography.footnote, { color: palette.sec }]}>
+                          {row.failed}
+                        </Text>
+                      )}
+                    </Row>
+                  ),
+                )}
+              </BandSection>
+            </View>
+          )}
           {activityMode === undefined || onActivityMode === undefined ? null : (
             <View style={styles.section}>
               <BandSection

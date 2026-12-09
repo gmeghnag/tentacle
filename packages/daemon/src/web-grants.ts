@@ -33,6 +33,8 @@ export interface WebGrant {
   readonly sessionId: string;
   readonly scope: WebGrantScope;
   readonly label: string;
+  /** The origin the browser card claimed (S3, shown in the phone's list); absent on a direct S2 issue. */
+  readonly origin?: string;
   readonly issuedAt: number;
   readonly expiresAt: number;
   /** When the live-connection count last dropped to 0 (or the issue); `undefined` while one is live. */
@@ -46,6 +48,8 @@ export interface WebGrantInput {
   readonly sessionId: string;
   readonly scope: WebGrantScope;
   readonly label: string;
+  /** The browser card's origin (display only; the phone judged it). */
+  readonly origin?: string;
   /** Default `WEB_GRANT_DEFAULT_TTL_MS`; must be `> 0` and `≤ WEB_GRANT_MAX_TTL_MS`. */
   readonly ttlMs?: number;
 }
@@ -105,6 +109,7 @@ export class WebGrantStore {
       sessionId: input.sessionId,
       scope: input.scope,
       label: input.label,
+      ...(input.origin !== undefined ? { origin: input.origin } : {}),
       issuedAt: now,
       expiresAt: now + ttl,
       idleSince: now,
@@ -193,7 +198,26 @@ export class WebGrantStore {
     if (grant) grant.idleSince = this.now();
   }
 
-  /** Live grants (tests, S3's list). */
+  /** The LIVE grants, as copies (S3's `device/web_grants`), in issue order. */
+  list(now: number = this.now()): WebGrant[] {
+    const out: WebGrant[] = [];
+    for (const grant of this.grants.values()) {
+      if (this.statusOf(grant, now) !== "live") continue;
+      out.push({
+        ...grant,
+        browserKey: Uint8Array.from(grant.browserKey),
+        browserPqId: Uint8Array.from(grant.browserPqId),
+      });
+    }
+    return out;
+  }
+
+  /** Does a connection under this grant live right now? */
+  isConnected(id: string): boolean {
+    return (this.connections.get(id) ?? 0) > 0;
+  }
+
+  /** Every grant held, live or not yet swept (tests). */
   size(): number {
     return this.grants.size;
   }

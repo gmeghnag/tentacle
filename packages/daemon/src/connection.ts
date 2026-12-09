@@ -48,6 +48,11 @@ import {
   type DevicePushRegisterResult,
   type DevicePushUnregisterParams,
   type DevicePushUnregisterResult,
+  type DeviceWebGrantParams,
+  type DeviceWebGrantResult,
+  type DeviceWebGrantsResult,
+  type DeviceWebRevokeParams,
+  type DeviceWebRevokeResult,
   type EnqueueParams,
   type EnqueueResult,
   type HooksTrustParams,
@@ -119,10 +124,12 @@ import {
   type UnwatchResult,
   type UpdateSettingsParams,
   WAKE_TURN_PREFIX,
+  WEB_GRANTS_LIST_MAX,
   type WatchNextParams,
   type WatchNextResult,
   type WatchParams,
   type WatchResult,
+  WebGrantRefusal,
   type WireChatRequest,
   type WorkflowApproveParams,
   type WorkflowCatalogueParams,
@@ -132,6 +139,7 @@ import {
   type WorkflowSaveParams,
   type WorkflowSourceParams,
   type WorkflowStepParams,
+  decodeBase64Url,
   isWakeTurnId,
 } from "@tentacle/protocol";
 import type {
@@ -152,6 +160,7 @@ import {
 } from "@tentacle/transport";
 import { artifactListResult } from "./artifact-store.ts";
 import { BlobIntake } from "./blob-intake.ts";
+import type { WebGrantIssuer } from "./device-authority.ts";
 import type { Attachment, HostedSession } from "./hosted-session.ts";
 import { type PairHandler, pairingRefusedError } from "./pairing-handler.ts";
 import { type PreviewDial, PreviewTunnels, dialLoopback } from "./preview-tunnels.ts";
@@ -214,6 +223,13 @@ export interface ConnectionOptions {
    * auto-accept lends it nothing — its asks stay `owner-only`.
    */
   readonly external?: true;
+  /**
+   * The phone's browser-grant API (docs/feat/web-grant-pairing.md §3): set by
+   * the device route ALONE (`device-accept.ts`). Absent (the plain route, a
+   * pod's `serve --stdio`, the worker) → `device/web_*` is `MethodNotFound`;
+   * present, only a `device` principal may call it.
+   */
+  readonly webGrants?: WebGrantIssuer;
 }
 
 /**
@@ -265,6 +281,7 @@ export class Connection {
   private readonly peer: RpcPeer;
   private readonly host: SessionHost;
   private readonly principal: ConnectionPrincipal;
+  private readonly webGrants: WebGrantIssuer | undefined;
   private readonly attached = new Map<string, Attached>();
   /** This connection's watchers, by `watchId`; released when it goes away. */
   private readonly watches = new Map<string, Watched>();
@@ -342,6 +359,7 @@ export class Connection {
     this.servesModel = options.servesModel === true;
     this.external = options.external === true;
     this.principal = options.principal ?? { kind: "token" };
+    this.webGrants = options.webGrants;
     this.hooksTrustPrecheck = options.hooksTrustPrecheck;
     this.previewDial = options.previewDial ?? dialLoopback;
     this.tunnels = new PreviewTunnels((method, params) => this.peer.notify(method, params));
@@ -934,6 +952,21 @@ export class Connection {
         }
         return this.host.sensorState(this.principal.id) satisfies SensorStateResult;
       }
+      // Browser grants (docs/feat/web-grant-pairing.md §3): a paired PHONE mints,
+      // lists and revokes them. Device principal only, checked HERE (a `web`
+      // principal is already stopped by its allowlist, a `pairing` one by the
+      // gate above: two layers). The issuer is the principal's id, never a
+      // parameter. Synchronous, no lock (AGENTS §7 "don't serialize the peer").
+      case Method.DeviceWebGrant:
+        return this.webGrant(params as DeviceWebGrantParams) satisfies DeviceWebGrantResult;
+      case Method.DeviceWebGrants:
+        return this.webGrantList() satisfies DeviceWebGrantsResult;
+      case Method.DeviceWebRevoke: {
+        const { issuer } = this.webGrantCaller();
+        return {
+          revoked: issuer.revokeWebGrant((params as DeviceWebRevokeParams).grantId),
+        } satisfies DeviceWebRevokeResult;
+      }
       default:
         throw new RpcError(DomainErrorCode.NotInitialized, `unexpected method: ${method}`);
     }
@@ -953,6 +986,69 @@ export class Connection {
    * one listener registration plus a cached read, nothing awaited, so a long
    * `session/prompt` on this connection never delays it (AGENTS §7).
    */
+  /**
+   * The grant API's two gates, in order: a `device` principal (else
+   * `Unauthorized` — the check that keeps a pod / plain-route / worker
+   * connection out even if an issuer were wired), then the capability (absent
+   * → `MethodNotFound`, a host without the device route).
+   */
+  private webGrantCaller(): { readonly id: string; readonly issuer: WebGrantIssuer } {
+    if (this.principal.kind !== "device") {
+      throw new RpcError(
+        DomainErrorCode.Unauthorized,
+        "only a paired device may manage browser grants",
+      );
+    }
+    if (this.webGrants === undefined) {
+      throw new RpcError(
+        JsonRpcErrorCode.MethodNotFound,
+        "browser grants are not available on this daemon",
+      );
+    }
+    return { id: this.principal.id, issuer: this.webGrants };
+  }
+
+  private webGrant(params: DeviceWebGrantParams): DeviceWebGrantResult {
+    const { id, issuer } = this.webGrantCaller();
+    const browserKey = decodeBase64Url(params.browserKey);
+    const browserPqId = decodeBase64Url(params.browserPqId);
+    if (browserKey?.length !== 32 || browserPqId?.length !== 32) {
+      throw new RpcError(ErrorCode.InvalidParams, "browser key and fingerprint must be 32 bytes");
+    }
+    // A browser attaches only to a LIVE daemon-hosted session (S2 refuses
+    // reopen/create), so a grant for any other would admit to nothing.
+    if (this.host.get(params.sessionId) === undefined) {
+      return { status: "refused", reason: WebGrantRefusal.SessionNotLive };
+    }
+    const outcome = issuer.issueWebGrant(id, {
+      browserKey,
+      browserPqId,
+      sessionId: params.sessionId,
+      scope: params.scope,
+      label: params.label,
+      origin: params.origin,
+      ttlMs: params.ttlMs,
+    });
+    return outcome.ok
+      ? { status: "granted", grantId: outcome.grantId, expiresAt: outcome.expiresAt }
+      : { status: "refused", reason: outcome.reason };
+  }
+
+  private webGrantList(): DeviceWebGrantsResult {
+    const { id, issuer } = this.webGrantCaller();
+    const grants = issuer
+      .listWebGrants(id)
+      .slice(0, WEB_GRANTS_LIST_MAX)
+      .map((grant) => {
+        const title = this.host.get(grant.sessionId)?.summary("").title;
+        return {
+          ...grant,
+          ...(title !== undefined && title.length > 0 ? { sessionTitle: title.slice(0, 200) } : {}),
+        };
+      });
+    return { grants };
+  }
+
   private discover(): DaemonDiscovery {
     const source = this.host.discoverySource();
     this.discoveryUnsubscribe?.();

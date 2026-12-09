@@ -63,6 +63,10 @@ import {
   type DesktopThumbnailResult,
   type DevicePushRegisterParams,
   type DevicePushRegisterResult,
+  type DeviceWebGrantParams,
+  type DeviceWebGrantResult,
+  type DeviceWebGrantsResult,
+  type DeviceWebRevokeResult,
   type DocumentContent,
   DomainErrorCode,
   type HistoryCut,
@@ -1487,6 +1491,42 @@ export class RemoteClient {
       return Promise.reject(new Error("not connected to the daemon"));
     }
     return this.call(this.peer, Method.DevicePushUnregister, {}).then(() => {});
+  }
+
+  /**
+   * Mint a browser grant on this computer (`device/web_grant`,
+   * docs/feat/web-grant-pairing.md §4). A refusal RESOLVES
+   * (`status: "refused"`); an older daemon rejects with `MethodNotFound` — the
+   * caller shows "update tentacle on <computer>" and never loops. Not re-sent
+   * after a drop: if the daemon did issue, the grant shows in the next list.
+   */
+  webGrant(params: DeviceWebGrantParams): Promise<DeviceWebGrantResult> {
+    if (!this.up && this.channelFactory) {
+      return Promise.reject(new Error("not connected to the daemon"));
+    }
+    return this.call(this.peer, Method.DeviceWebGrant, params).then(
+      (result) => result as DeviceWebGrantResult,
+    );
+  }
+
+  /** Revoke one browser grant (`device/web_revoke`); its browser is disconnected at once. */
+  webRevoke(grantId: string): Promise<DeviceWebRevokeResult> {
+    if (!this.up && this.channelFactory) {
+      return Promise.reject(new Error("not connected to the daemon"));
+    }
+    return this.call(this.peer, Method.DeviceWebRevoke, { grantId }).then(
+      (result) => result as DeviceWebRevokeResult,
+    );
+  }
+
+  /** The live browser grants on this computer (`device/web_grants`). */
+  webGrants(): Promise<DeviceWebGrantsResult> {
+    if (!this.up && this.channelFactory) {
+      return Promise.reject(new Error("not connected to the daemon"));
+    }
+    return this.call(this.peer, Method.DeviceWebGrants, {}).then(
+      (result) => result as DeviceWebGrantsResult,
+    );
   }
 
   /**

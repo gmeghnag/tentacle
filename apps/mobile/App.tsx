@@ -210,6 +210,7 @@ import {
 import { QrScanner, usePairingCamera } from "./src/scanner.tsx";
 import { ArtifactGalleryScreen } from "./src/screens/ArtifactGallery.tsx";
 import { ComputersScreen } from "./src/screens/ComputersScreen.tsx";
+import { ConnectBrowserScreen } from "./src/screens/ConnectBrowserScreen.tsx";
 import { LockGate } from "./src/screens/LockGate.tsx";
 import { NativeSheetRoute } from "./src/screens/NativeSheetRoute.tsx";
 import { PairScreen } from "./src/screens/PairScreen.tsx";
@@ -261,8 +262,10 @@ import { useAccessibilityFlags } from "./src/ui/FloatingActivity.tsx";
 import { HeaderIcon } from "./src/ui/HeaderIcon.tsx";
 import { ScreenHeader } from "./src/ui/ScreenHeader.tsx";
 import { AppFontContext, Text } from "./src/ui/Text.tsx";
+import { useWebGrants } from "./src/use-web-grants.ts";
 import { VOICE_SETTINGS } from "./src/voice-settings-expo.ts";
 import type { VoiceSettings } from "./src/voice-settings-store.ts";
+import type { SheetComputer, SheetSession } from "./src/web-grant-sheet.ts";
 import {
   type EditIntent,
   type GestureResult,
@@ -3650,6 +3653,60 @@ function AppShell({ theme }: { readonly theme: Theme }): JSX.Element {
     return () => clearInterval(id);
   }, []);
 
+  // Browsers (docs/feat/web-grant-pairing.md §5): every paired computer's live
+  // grants, asked over its own link (`CLIENTS.get`); nothing is stored here.
+  const grantComputers = useMemo(
+    () =>
+      (computers ?? []).flatMap((entry) =>
+        entry.state === "broken"
+          ? []
+          : [
+              {
+                id: entry.id,
+                name: entry.computer.name,
+                ...(entry.computer.project === undefined
+                  ? {}
+                  : { projectLabel: entry.computer.project.label }),
+              },
+            ],
+      ),
+    [computers],
+  );
+  const grantClientOf = useCallback((id: string) => CLIENTS.get(id), []);
+  const webGrants = useWebGrants(grantComputers, grantClientOf);
+  /** The sheet's computers: the PINNED keys from the store; `connected` = a live link exists. */
+  const sheetComputers = (): SheetComputer[] =>
+    (computers ?? []).flatMap((entry) =>
+      entry.state === "broken"
+        ? []
+        : [
+            {
+              id: entry.id,
+              name: entry.computer.name,
+              computerKey: entry.computer.computerKey,
+              ...(entry.computer.project === undefined
+                ? {}
+                : { projectLabel: entry.computer.project.label }),
+              ...(entry.computer.computerPqId === undefined
+                ? {}
+                : { computerPqId: entry.computer.computerPqId }),
+              connected: CLIENTS.has(entry.id),
+            },
+          ],
+    );
+  const listGrantSessions = useCallback(async (id: string): Promise<SheetSession[]> => {
+    const client = CLIENTS.get(id);
+    if (client === undefined) return [];
+    const list = await client.sessionList();
+    return list.sessions.map((s) => ({
+      computerId: id,
+      id: s.sessionId,
+      title: s.title,
+      lastChangeAt: s.updatedAt,
+      archived: s.archived,
+    }));
+  }, []);
+
   // P9: the paired computers, as the Notifications row needs them (an id and a
   // name each — a broken entry has no name, so its id stands in, as everywhere).
   const pairedComputers = useMemo(
@@ -3850,6 +3907,38 @@ function AppShell({ theme }: { readonly theme: Theme }): JSX.Element {
                     enabled,
                     (id) => () => CLIENTS.get(id),
                   ).then(refreshPush);
+                }}
+                browsers={{
+                  rows: webGrants.rows,
+                  onConnect: () => navigation.navigate("ConnectBrowser"),
+                  onDisconnect: webGrants.disconnect,
+                  refresh: webGrants.refresh,
+                }}
+              />
+            )}
+          </Stack.Screen>
+          <Stack.Screen
+            name="ConnectBrowser"
+            options={{ title: "Connect a browser", headerShown: false }}
+          >
+            {({ navigation }) => (
+              <ConnectBrowserScreen
+                palette={palette}
+                computers={sheetComputers()}
+                readCapability={capability}
+                listSessions={listGrantSessions}
+                authenticate={async (prompt) => (await authenticate(prompt)) === "success"}
+                grant={(id, params) => {
+                  const client = CLIENTS.get(id);
+                  return client === undefined
+                    ? Promise.reject(new Error("not connected to the daemon"))
+                    : client.webGrant(params);
+                }}
+                onClose={() => {
+                  // The list reflects whatever the daemon now holds (a grant
+                  // whose answer was lost on a drop shows up here too).
+                  webGrants.refresh();
+                  navigation.goBack();
                 }}
               />
             )}

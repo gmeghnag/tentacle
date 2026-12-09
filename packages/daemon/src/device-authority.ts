@@ -137,6 +137,48 @@ export interface DeviceAuthorityOptions {
   readonly webGrants?: WebGrantStore;
 }
 
+/** What a phone asks for in `device/web_grant`, decoded (the issuer is added from the principal). */
+export interface WebGrantRequest {
+  readonly browserKey: Uint8Array;
+  readonly browserPqId: Uint8Array;
+  readonly sessionId: string;
+  readonly scope: WebGrantScope;
+  readonly label: string;
+  readonly origin: string;
+  readonly ttlMs: number;
+}
+
+export type WebGrantIssueOutcome =
+  | { readonly ok: true; readonly grantId: string; readonly expiresAt: number }
+  | {
+      readonly ok: false;
+      readonly reason: "ttl" | "issuer-cap" | "duplicate-key" | "registry-key" | "unavailable";
+    };
+
+/** One `device/web_grants` row, minus the session title (the connection adds it). */
+export interface WebGrantListing {
+  readonly grantId: string;
+  readonly label: string;
+  readonly origin: string;
+  readonly sessionId: string;
+  readonly scope: WebGrantScope;
+  readonly issuedAt: number;
+  readonly expiresAt: number;
+  readonly connected: boolean;
+  readonly mine: boolean;
+}
+
+/**
+ * The phone's grant API a `Connection` reaches (S3). `serve`'s device route
+ * passes its `DeviceAuthority`; the plain route, pod daemons and the worker
+ * never do, so there the methods answer `MethodNotFound`.
+ */
+export interface WebGrantIssuer {
+  issueWebGrant(issuerId: string, input: WebGrantRequest): WebGrantIssueOutcome;
+  listWebGrants(callerId: string): WebGrantListing[];
+  revokeWebGrant(grantId: string): boolean;
+}
+
 /** The grant id of a `web:<id>` live key, or `undefined` for a device id. */
 function webGrantIdOf(liveKey: string): string | undefined {
   return liveKey.startsWith(WEB_LIVE_PREFIX) ? liveKey.slice(WEB_LIVE_PREFIX.length) : undefined;
@@ -401,6 +443,53 @@ export class DeviceAuthority {
     const existed = this.webGrants?.revoke(grantId) ?? false;
     this.closeWeb(`${WEB_LIVE_PREFIX}${grantId}`, "revoked");
     return existed;
+  }
+
+  /**
+   * Mint a grant for `issuerId` (docs/feat/web-grant-pairing.md §3). The
+   * issuer is the CALLING connection's device principal, never a parameter.
+   * A key in this project's registry (or adoptable) is refused: `authorize`
+   * checks the registry first, so such a grant would never admit anyone.
+   * Audits ids only — never keys, labels or origins.
+   */
+  issueWebGrant(issuerId: string, input: WebGrantRequest): WebGrantIssueOutcome {
+    if (this.webGrants === undefined) {
+      return { ok: false, reason: "unavailable" };
+    }
+    this.refreshIfChanged();
+    const id = deviceIdOf(input.browserKey);
+    if (this.snapshot.devices.has(id) || this.snapshot.adoptable.has(id)) {
+      return { ok: false, reason: "registry-key" };
+    }
+    const issued = this.webGrants.issue({ ...input, issuerDeviceId: issuerId });
+    if (!issued.ok) {
+      return issued;
+    }
+    const grant = issued.grant;
+    const hours = Math.round(((grant.expiresAt - grant.issuedAt) / 3_600_000) * 10) / 10;
+    this.onAudit?.(
+      `web-grant ${grant.id.slice(0, 8)} by ${issuerId.slice(0, 8)} scope=${grant.scope} ttl=${hours}h`,
+    );
+    return { ok: true, grantId: grant.id, expiresAt: grant.expiresAt };
+  }
+
+  /** The LIVE grants on this daemon, `mine` = issued by `callerId` (decision 2: list spans the daemon). */
+  listWebGrants(callerId: string): WebGrantListing[] {
+    const store = this.webGrants;
+    if (store === undefined) {
+      return [];
+    }
+    return store.list(this.now()).map((grant) => ({
+      grantId: grant.id,
+      label: grant.label,
+      origin: grant.origin ?? "unknown",
+      sessionId: grant.sessionId,
+      scope: grant.scope,
+      issuedAt: grant.issuedAt,
+      expiresAt: grant.expiresAt,
+      connected: store.isConnected(grant.id),
+      mine: grant.issuerDeviceId === callerId,
+    }));
   }
 
   /** The config dir this authority reads (`<configDir>/devices/`), for the route's `seen/`. */

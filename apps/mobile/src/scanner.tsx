@@ -62,8 +62,15 @@ export interface PairingCamera {
  */
 export function usePairingCamera(
   onText: (text: string) => void,
-  stage: PairingStage,
+  /**
+   * The pairing screen's stage, or — for the Connect-a-browser screen
+   * (docs/feat/web-grant-pairing.md §5), which has no pairing stages — a
+   * boolean "at intake": `true` reads as `intake`, `false` as any other stage
+   * (the session ends). One camera seam for both screens.
+   */
+  at: PairingStage | boolean,
 ): PairingCamera {
+  const stage: PairingStage = at === true ? "intake" : at === false ? "review" : at;
   const [permission, requestPermission] = useCameraPermissions();
   const [session, dispatch] = useReducer(scanReduce, INITIAL_SCAN_SESSION);
   const [mountFailed, setMountFailed] = useState(false);
@@ -131,10 +138,13 @@ export function QrScanner({
   palette,
   onScanned,
   onMountError,
+  purpose = "pair",
 }: {
   readonly palette: Palette;
   readonly onScanned: (text: string) => void;
   readonly onMountError: () => void;
+  /** `web`: the browser's code (docs/feat/web-grant-pairing.md §5), not `tentacle pair`'s. */
+  readonly purpose?: "pair" | "web";
 }): JSX.Element {
   return (
     <View style={styles.frame}>
@@ -163,10 +173,21 @@ export function QrScanner({
             />
           ))}
         </View>
-        <Text style={[typography.headline, styles.hint]}>Scan the code on your computer</Text>
-        <Text style={[typography.subhead, styles.subhint]}>
-          The QR code that <Text style={{ fontFamily: MONO }}>tentacle pair</Text> printed
-        </Text>
+        {purpose === "web" ? (
+          <>
+            <Text style={[typography.headline, styles.hint]}>Scan the code in your browser</Text>
+            <Text style={[typography.subhead, styles.subhint]}>
+              The QR code the tentacle web page shows
+            </Text>
+          </>
+        ) : (
+          <>
+            <Text style={[typography.headline, styles.hint]}>Scan the code on your computer</Text>
+            <Text style={[typography.subhead, styles.subhint]}>
+              The QR code that <Text style={{ fontFamily: MONO }}>tentacle pair</Text> printed
+            </Text>
+          </>
+        )}
       </View>
     </View>
   );

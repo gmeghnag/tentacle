@@ -1,0 +1,215 @@
+/**
+ * `device/web_*` over RPC (docs/feat/web-grant-pairing.md §3, Tests G1–G6):
+ * only a `device` principal reaches the grant API — a browser (`web`), a pod /
+ * plain route / worker (`token`) and a pairing key are refused BEFORE the
+ * issuer is touched, even when one is injected (so the PRINCIPAL check is
+ * what is proven, not the capability's absence). The issuer is the
+ * principal's id, never a parameter.
+ */
+import { describe, expect, test } from "bun:test";
+import { Agent } from "@tentacle/agent";
+import {
+  type ExecutionEnvironment,
+  PermissionBroker,
+  type PermissionRequest,
+  type PermissionResponse,
+} from "@tentacle/core";
+import { PROTOCOL_VERSION, encodeBase64Url } from "@tentacle/protocol";
+import { ToolRegistry } from "@tentacle/tools";
+import { RpcPeer, createChannelPair } from "@tentacle/transport";
+import { Connection, type ConnectionPrincipal } from "../src/connection.ts";
+import type {
+  WebGrantIssueOutcome,
+  WebGrantIssuer,
+  WebGrantListing,
+  WebGrantRequest,
+} from "../src/device-authority.ts";
+import type { PairHandler } from "../src/pairing-handler.ts";
+import { SessionHost } from "../src/session-host.ts";
+
+const DEVICE = "d".repeat(64);
+const SESSION = "S";
+
+/** The minimal agent factory `SessionHost` requires (no turn is ever run). */
+function createAgent() {
+  const permissions = new PermissionBroker();
+  const env = {
+    id: "rec",
+    async exec() {
+      return { stdout: "", stderr: "", exitCode: 0 };
+    },
+    async readFile() {
+      return "";
+    },
+    async writeFile() {},
+  } as unknown as ExecutionEnvironment;
+  const agent = new Agent({
+    model: { id: "idle", async *stream() {} },
+    tools: new ToolRegistry(),
+    env,
+    requestPermission: (request: PermissionRequest, opts): Promise<PermissionResponse> =>
+      permissions.request(request, opts),
+  });
+  return { agent, permissions };
+}
+
+class SpyIssuer implements WebGrantIssuer {
+  readonly issued: { issuerId: string; input: WebGrantRequest }[] = [];
+  readonly listed: string[] = [];
+  readonly revoked: string[] = [];
+  calls(): number {
+    return this.issued.length + this.listed.length + this.revoked.length;
+  }
+  issueWebGrant(issuerId: string, input: WebGrantRequest): WebGrantIssueOutcome {
+    this.issued.push({ issuerId, input });
+    return { ok: true, grantId: "g1", expiresAt: 42 };
+  }
+  listWebGrants(callerId: string): WebGrantListing[] {
+    this.listed.push(callerId);
+    return [
+      {
+        grantId: "g1",
+        label: "Firefox",
+        origin: "https://app.tentacle.so",
+        sessionId: SESSION,
+        scope: "chat",
+        issuedAt: 1,
+        expiresAt: 42,
+        connected: false,
+        mine: true,
+      },
+    ];
+  }
+  revokeWebGrant(grantId: string): boolean {
+    this.revoked.push(grantId);
+    return grantId === "g1";
+  }
+}
+
+const key = encodeBase64Url(new Uint8Array(32).fill(9));
+const grantParams = (over: Record<string, unknown> = {}) => ({
+  browserKey: key,
+  browserPqId: key,
+  label: "Firefox",
+  origin: "https://app.tentacle.so",
+  sessionId: SESSION,
+  scope: "chat",
+  ttlMs: 3_600_000,
+  ...over,
+});
+
+async function setup(principal: ConnectionPrincipal, issuer: WebGrantIssuer | undefined) {
+  const host = new SessionHost({ defaultCwd: "/tmp/web-grant-rpc", createAgent });
+  // The live session comes from a separate token connection (a TUI on the computer).
+  const [td, tc] = createChannelPair();
+  new Connection(td, host);
+  const owner = new RpcPeer(tc);
+  await owner.request("initialize", { protocolVersion: PROTOCOL_VERSION, clientCapabilities: {} });
+  await owner.request("session/open", { sessionId: SESSION, create: true });
+  const [d, c] = createChannelPair();
+  new Connection(d, host, undefined, {
+    principal,
+    ...(issuer !== undefined ? { webGrants: issuer } : {}),
+  });
+  const client = new RpcPeer(c);
+  await client.request("initialize", { protocolVersion: PROTOCOL_VERSION, clientCapabilities: {} });
+  return { client, host };
+}
+
+async function codeOf(p: Promise<unknown>): Promise<number | undefined> {
+  return p.then(
+    () => undefined,
+    (e: { code?: number }) => e.code,
+  );
+}
+
+const UNAUTHORIZED = -32001;
+
+const calls: [string, Record<string, unknown>][] = [
+  ["device/web_grant", grantParams()],
+  ["device/web_grants", {}],
+  ["device/web_revoke", { grantId: "g1" }],
+];
+
+describe("device/web_* principal gate", () => {
+  test("G1: a browser (web) is refused all three; the issuer is never called", async () => {
+    const spy = new SpyIssuer();
+    const { client } = await setup(
+      { kind: "web", grantId: "g0", sessionId: SESSION, scope: "chat" },
+      spy,
+    );
+    for (const [method, params] of calls) {
+      expect(await codeOf(client.request(method, params))).toBe(UNAUTHORIZED);
+    }
+    expect(spy.calls()).toBe(0);
+  });
+
+  test("G2: a token principal (pod / plain route / worker) with an issuer present → Unauthorized", async () => {
+    const spy = new SpyIssuer();
+    const { client } = await setup({ kind: "token" }, spy);
+    for (const [method, params] of calls) {
+      expect(await codeOf(client.request(method, params))).toBe(UNAUTHORIZED);
+    }
+    expect(spy.calls()).toBe(0);
+  });
+
+  test("G3: a pairing key → Unauthorized", async () => {
+    const spy = new SpyIssuer();
+    const { client } = await setup({ kind: "pairing", pair: {} as unknown as PairHandler }, spy);
+    for (const [method, params] of calls) {
+      expect(await codeOf(client.request(method, params))).toBe(UNAUTHORIZED);
+    }
+    expect(spy.calls()).toBe(0);
+  });
+
+  test("G4: a device is granted; the issuer is the PRINCIPAL even with a forged issuer param", async () => {
+    const spy = new SpyIssuer();
+    const { client } = await setup({ kind: "device", id: DEVICE }, spy);
+    const result = await client.request(
+      "device/web_grant",
+      grantParams({ issuerDeviceId: "e".repeat(64), scope: "read" }),
+    );
+    expect(result).toEqual({ status: "granted", grantId: "g1", expiresAt: 42 });
+    expect(spy.issued.length).toBe(1);
+    expect(spy.issued[0]?.issuerId).toBe(DEVICE);
+    expect(spy.issued[0]?.input.browserKey).toEqual(new Uint8Array(32).fill(9));
+    expect(spy.issued[0]?.input.scope).toBe("read");
+    expect(spy.issued[0]?.input.origin).toBe("https://app.tentacle.so");
+
+    const listed = (await client.request("device/web_grants", {})) as {
+      grants: { grantId: string; sessionTitle?: string }[];
+    };
+    expect(spy.listed).toEqual([DEVICE]);
+    expect(listed.grants.map((g) => g.grantId)).toEqual(["g1"]);
+
+    expect(await client.request("device/web_revoke", { grantId: "g1" })).toEqual({ revoked: true });
+    expect(await client.request("device/web_revoke", { grantId: "nope" })).toEqual({
+      revoked: false,
+    });
+  });
+
+  test("G5: a session that is not live → refused session-not-live, nothing issued", async () => {
+    const spy = new SpyIssuer();
+    const { client } = await setup({ kind: "device", id: DEVICE }, spy);
+    const result = await client.request("device/web_grant", grantParams({ sessionId: "gone" }));
+    expect(result).toEqual({ status: "refused", reason: "session-not-live" });
+    expect(spy.issued.length).toBe(0);
+  });
+
+  test("G5b: an issuer refusal is a result, not an error", async () => {
+    const spy = new SpyIssuer();
+    spy.issueWebGrant = () => ({ ok: false, reason: "issuer-cap" });
+    const { client } = await setup({ kind: "device", id: DEVICE }, spy);
+    expect(await client.request("device/web_grant", grantParams())).toEqual({
+      status: "refused",
+      reason: "issuer-cap",
+    });
+  });
+
+  test("G6: no issuer option (plain route, pod, worker) → MethodNotFound for a device", async () => {
+    const { client } = await setup({ kind: "device", id: DEVICE }, undefined);
+    for (const [method, params] of calls) {
+      expect(await codeOf(client.request(method, params))).toBe(-32601);
+    }
+  });
+});
