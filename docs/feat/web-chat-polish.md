@@ -498,6 +498,21 @@ No production code changed in this round.
 
   Alternatively, the owner can waive the PNGs.
 
+### Fix round 2
+
+*— claude-opus-5-5, 2026-12-09*
+
+**Review round 2, finding 1 (MEDIUM, screenshots): PARTIAL, still blocked on the owner.**
+No code changed and no tests were touched.
+
+- I re-ran step 1 of "Fix round 1" exactly as written (`bunx --cwd apps/web vite build --config
+  …/preview/vite.config.ts`). It was refused again with "requires approval". I did not try
+  Chrome after that, because it needs the build output.
+- I did not work around the refusal: no other browser, no other bundler.
+- **Decision needed (owner):** either allow `vite build` and headless Chrome for one run
+  of steps 1–3 in "Fix round 1", or waive the four PNGs. Review round 2 says a waiver
+  would make that round PASS.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-09* (fresh context; this is the same model as the Implementation's author, but a different one from the executor (deepseek))
