@@ -273,7 +273,33 @@ done the full `bun run check` against the clean lint baseline.
 
 ## Execution
 
-*— (pending)*
+*— claude-sonnet-5-5, 2026-12-10*
+
+**Repro (feature missing), before the first edit:** `rg -n scene3d packages/ apps/ -l` → no output; `ls packages/core/src/scene3d` → `No such file or directory`. Load-bearing check holds: `chart.ts` is a pure-data tool (no wire, no artifact needed), same shape reused.
+
+**As built (dependency order):**
+1. `packages/core/src/scene3d/{spec,geometry,canonical,validate,summary,json-schema,index}.ts` + export in `core/src/index.ts`; `scene3d: "Scene"` in `tool-labels.ts`.
+2. `packages/tools/src/scene3d.ts` (+ export in `tools/src/index.ts`): `scene3dTool`, `SCENE3D_TOOL_NAME`, `scene3dArgumentsHint`.
+3. Row sites: `tui/src/render-lines.ts` (`case "scene3d"` beside chart), `tui/src/tool-group-items.ts` (`SOLO_NAMES`), `apps/mobile/src/tool-summary.ts` (list + case).
+4. Tests: `core/test/scene3d-{validate,geometry,canonical}.test.ts`, `tools/test/scene3d.test.ts`, one case in `tui/test/render-lines.test.ts`; fixtures `core/test/fixtures/scene3d/{valid,invalid}` (4 bench scenes + the `" ferro"` miss).
+
+**Drift from the Implementation (and why):**
+- *Red-before-green:* the sandbox refused `mv` of the module (to show an import-red), so red is shown by **mutation** (property-level, below) rather than a pre-code run; the tests were written after the modules.
+- Tool description: the bench example's `"Together"` variant is dropped (it is exactly the unrequested combination the rule forbids); the example is asserted valid with **zero notes** in `tools/test/scene3d.test.ts`.
+- `json-schema.ts`: `size` gained `type: array / 2–3 numbers` (bench had a bare description).
+- Walls: `cutawayWalls` returns only walls that have an `id` (it returns ids).
+- Client mode registers ids of skipped (unknown-type) objects so a variant's `show`/`for` on them is dropped, not an error.
+- Changelog: **no fragment**, as the approved plan says (nothing user-visible until S2a registers the tool). No protocol schema touched, so `protocol.json` is unchanged.
+- Not touched (D-S1.1/2): `wiring.ts`, `subagent.ts`, tool-toggles, artifacts.
+
+**Mutations (each reverted afterwards):**
+- (a) dropped the `for` id check → `for unknown id` and `for on a dimension / label is validated` FAIL (2 fail / 41 pass).
+- (b) `sceneBounds` including hidden objects → `hidden objects…excluded`, `nothing visible → null`, `shrinks when the awning is hidden`, 2 summary tests FAIL (5 fail).
+- (c) tool mode made lenient → 8 tests FAIL across validate + tool (unknown key, alias, texture, `torus`, preset, full-list, tool strict).
+
+**Evidence:** `bun test` on the 4 scene3d files + `tui/render-lines` + `tui/tool-group-items`: all pass (73 + 150 + 17). `bunx biome check` on all changed files: clean. A scratch `tsc` over the new files (`.tentacle/tmp/scene3d-core/tsconfig.json`): clean.
+
+**Unverified:** `apps/mobile/test/tool-summary.test.ts` (the drift guard) cannot resolve `@tentacle/core` in this worktree (no `node_modules/@tentacle`; environment, not the change). Both halves were edited in step; verify with the gate. Whole-repo typecheck/lint/test left to the gate script.
 
 ## Review
 

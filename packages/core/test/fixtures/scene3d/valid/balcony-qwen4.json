@@ -1,0 +1,665 @@
+{
+ "v": 1,
+ "title": "Il tuo balcone",
+ "units": "m",
+ "objects": [
+  {
+   "id": "soletta",
+   "type": "box",
+   "size": [
+    4.2,
+    0.15,
+    1.3
+   ],
+   "at": [
+    0,
+    0.075,
+    0
+   ],
+   "material": "concrete"
+  },
+  {
+   "id": "ringhiera_vetro",
+   "type": "box",
+   "size": [
+    4.2,
+    1,
+    0.02
+   ],
+   "at": [
+    0,
+    0.65,
+    0.64
+   ],
+   "material": "vetro"
+  },
+  {
+   "id": "corrimano",
+   "type": "cylinder",
+   "radius": 0.02,
+   "height": 4.2,
+   "rotate": [
+    0,
+    0,
+    90
+   ],
+   "at": [
+    0,
+    1.15,
+    0.64
+   ],
+   "material": "metal"
+  },
+  {
+   "id": "montanti",
+   "type": "group",
+   "children": [
+    {
+     "type": "cylinder",
+     "radius": 0.015,
+     "height": 1,
+     "at": [
+      -1.4,
+      0.65,
+      0.64
+     ],
+     "material": "metal"
+    },
+    {
+     "type": "cylinder",
+     "radius": 0.015,
+     "height": 1,
+     "at": [
+      0,
+      0.65,
+      0.64
+     ],
+     "material": "metal"
+    },
+    {
+     "type": "cylinder",
+     "radius": 0.015,
+     "height": 1,
+     "at": [
+      1.4,
+      0.65,
+      0.64
+     ],
+     "material": "metal"
+    }
+   ]
+  },
+  {
+   "id": "tavolino",
+   "type": "group",
+   "at": [
+    0,
+    0.15,
+    -0.05
+   ],
+   "children": [
+    {
+     "type": "cylinder",
+     "radius": 0.35,
+     "height": 0.03,
+     "at": [
+      0,
+      0.72,
+      0
+     ],
+     "material": "legno"
+    },
+    {
+     "type": "cylinder",
+     "radius": 0.035,
+     "height": 0.7,
+     "at": [
+      0,
+      0.36,
+      0
+     ],
+     "material": "metal"
+    },
+    {
+     "type": "cylinder",
+     "radius": 0.2,
+     "height": 0.02,
+     "at": [
+      0,
+      0.01,
+      0
+     ],
+     "material": "metal"
+    }
+   ]
+  },
+  {
+   "id": "sedia_sx",
+   "type": "group",
+   "at": [
+    -0.65,
+    0.15,
+    -0.05
+   ],
+   "rotate": [
+    0,
+    90,
+    0
+   ],
+   "children": [
+    {
+     "type": "box",
+     "size": [
+      0.4,
+      0.04,
+      0.4
+     ],
+     "at": [
+      0,
+      0.45,
+      0
+     ],
+     "material": "plastica"
+    },
+    {
+     "type": "box",
+     "size": [
+      0.4,
+      0.35,
+      0.04
+     ],
+     "at": [
+      0,
+      0.72,
+      -0.18
+     ],
+     "material": "plastica"
+    },
+    {
+     "type": "cylinder",
+     "radius": 0.015,
+     "height": 0.45,
+     "at": [
+      -0.17,
+      0.225,
+      0.17
+     ],
+     "material": "metal"
+    },
+    {
+     "type": "cylinder",
+     "radius": 0.015,
+     "height": 0.45,
+     "at": [
+      0.17,
+      0.225,
+      0.17
+     ],
+     "material": "metal"
+    },
+    {
+     "type": "cylinder",
+     "radius": 0.015,
+     "height": 0.45,
+     "at": [
+      -0.17,
+      0.225,
+      -0.17
+     ],
+     "material": "metal"
+    },
+    {
+     "type": "cylinder",
+     "radius": 0.015,
+     "height": 0.45,
+     "at": [
+      0.17,
+      0.225,
+      -0.17
+     ],
+     "material": "metal"
+    }
+   ]
+  },
+  {
+   "id": "sedia_dx",
+   "type": "group",
+   "at": [
+    0.65,
+    0.15,
+    -0.05
+   ],
+   "rotate": [
+    0,
+    -90,
+    0
+   ],
+   "children": [
+    {
+     "type": "box",
+     "size": [
+      0.4,
+      0.04,
+      0.4
+     ],
+     "at": [
+      0,
+      0.45,
+      0
+     ],
+     "material": "plastica"
+    },
+    {
+     "type": "box",
+     "size": [
+      0.4,
+      0.35,
+      0.04
+     ],
+     "at": [
+      0,
+      0.72,
+      -0.18
+     ],
+     "material": "plastica"
+    },
+    {
+     "type": "cylinder",
+     "radius": 0.015,
+     "height": 0.45,
+     "at": [
+      -0.17,
+      0.225,
+      0.17
+     ],
+     "material": "metal"
+    },
+    {
+     "type": "cylinder",
+     "radius": 0.015,
+     "height": 0.45,
+     "at": [
+      0.17,
+      0.225,
+      0.17
+     ],
+     "material": "metal"
+    },
+    {
+     "type": "cylinder",
+     "radius": 0.015,
+     "height": 0.45,
+     "at": [
+      -0.17,
+      0.225,
+      -0.17
+     ],
+     "material": "metal"
+    },
+    {
+     "type": "cylinder",
+     "radius": 0.015,
+     "height": 0.45,
+     "at": [
+      0.17,
+      0.225,
+      -0.17
+     ],
+     "material": "metal"
+    }
+   ]
+  },
+  {
+   "id": "vaso_sx",
+   "type": "group",
+   "at": [
+    -1.85,
+    0.15,
+    -0.4
+   ],
+   "children": [
+    {
+     "type": "lathe",
+     "profile": [
+      [
+       0.001,
+       0
+      ],
+      [
+       0.16,
+       0
+      ],
+      [
+       0.21,
+       0.35
+      ],
+      [
+       0.23,
+       0.4
+      ],
+      [
+       0.21,
+       0.42
+      ]
+     ],
+     "material": "creta"
+    },
+    {
+     "type": "sphere",
+     "radius": 0.24,
+     "at": [
+      0,
+      0.55,
+      0
+     ],
+     "material": "piante"
+    }
+   ]
+  },
+  {
+   "id": "vaso_dx",
+   "type": "group",
+   "at": [
+    1.85,
+    0.15,
+    -0.4
+   ],
+   "children": [
+    {
+     "type": "lathe",
+     "profile": [
+      [
+       0.001,
+       0
+      ],
+      [
+       0.16,
+       0
+      ],
+      [
+       0.21,
+       0.35
+      ],
+      [
+       0.23,
+       0.4
+      ],
+      [
+       0.21,
+       0.42
+      ]
+     ],
+     "material": "creta"
+    },
+    {
+     "type": "sphere",
+     "radius": 0.24,
+     "at": [
+      0,
+      0.55,
+      0
+     ],
+     "material": "piante"
+    }
+   ]
+  },
+  {
+   "id": "tenda",
+   "type": "group",
+   "hidden": true,
+   "children": [
+    {
+     "type": "box",
+     "size": [
+      4.2,
+      0.03,
+      1.35
+     ],
+     "at": [
+      0,
+      2.6,
+      0.15
+     ],
+     "rotate": [
+      -10,
+      0,
+      0
+     ],
+     "material": "tela"
+    },
+    {
+     "type": "cylinder",
+     "radius": 0.05,
+     "height": 4.2,
+     "rotate": [
+      0,
+      0,
+      90
+     ],
+     "at": [
+      0,
+      2.72,
+      -0.5
+     ],
+     "material": "metal"
+    },
+    {
+     "type": "cylinder",
+     "radius": 0.015,
+     "height": 1.35,
+     "at": [
+      -1.9,
+      2.32,
+      0.15
+     ],
+     "rotate": [
+      10,
+      0,
+      0
+     ],
+     "material": "metal"
+    },
+    {
+     "type": "cylinder",
+     "radius": 0.015,
+     "height": 1.35,
+     "at": [
+      1.9,
+      2.32,
+      0.15
+     ],
+     "rotate": [
+      10,
+      0,
+      0
+     ],
+     "material": "metal"
+    }
+   ]
+  }
+ ],
+ "materials": {
+  "concrete": {
+   "color": "#b9b4ab",
+   "roughness": 0.9
+  },
+  "vetro": {
+   "color": "#cfe8f0",
+   "opacity": 0.28
+  },
+  "metal": {
+   "color": "#555555",
+   "metalness": 0.8,
+   "roughness": 0.35
+  },
+  "legno": {
+   "color": "#8b5a2b",
+   "roughness": 0.6
+  },
+  "plastica": {
+   "color": "#2e8b8b",
+   "roughness": 0.5
+  },
+  "creta": {
+   "color": "#b5651d",
+   "roughness": 0.8
+  },
+  "piante": {
+   "color": "#2d6a30",
+   "roughness": 0.9
+  },
+  "tela": {
+   "color": "#c0392b",
+   "roughness": 0.7
+  }
+ },
+ "lights": {
+  "preset": "day"
+ },
+ "camera": {
+  "position": [
+   3.5,
+   2.4,
+   4
+  ],
+  "target": [
+   0,
+   0.9,
+   0
+  ]
+ },
+ "dimensions": [
+  {
+   "from": [
+    -2.1,
+    0.15,
+    0.8
+   ],
+   "to": [
+    2.1,
+    0.15,
+    0.8
+   ],
+   "label": "4,20 m"
+  },
+  {
+   "from": [
+    2.3,
+    0.15,
+    -0.65
+   ],
+   "to": [
+    2.3,
+    0.15,
+    0.65
+   ],
+   "label": "1,30 m"
+  },
+  {
+   "from": [
+    -2.3,
+    0.15,
+    0.64
+   ],
+   "to": [
+    -2.3,
+    1.15,
+    0.64
+   ],
+   "label": "ringhiera 1,00 m"
+  },
+  {
+   "from": [
+    2.4,
+    0.15,
+    -0.5
+   ],
+   "to": [
+    2.4,
+    2.6,
+    -0.5
+   ],
+   "label": "tenda a 2,60 m"
+  }
+ ],
+ "labels": [
+  {
+   "at": [
+    0,
+    1.05,
+    -0.05
+   ],
+   "text": "tavolino"
+  },
+  {
+   "at": [
+    -0.65,
+    1.1,
+    -0.05
+   ],
+   "text": "sedia"
+  },
+  {
+   "at": [
+    0.65,
+    1.1,
+    -0.05
+   ],
+   "text": "sedia"
+  },
+  {
+   "at": [
+    -1.85,
+    1.05,
+    -0.4
+   ],
+   "text": "vaso"
+  },
+  {
+   "at": [
+    1.85,
+    1.05,
+    -0.4
+   ],
+   "text": "vaso"
+  }
+ ],
+ "variants": [
+  {
+   "name": "Sera",
+   "lights": {
+    "preset": "evening"
+   }
+  },
+  {
+   "name": "Tenda aperta",
+   "show": [
+    "tenda"
+   ]
+  },
+  {
+   "name": "Dall'alto",
+   "camera": {
+    "position": [
+     0,
+     6.5,
+     0.01
+    ],
+    "target": [
+     0,
+     0,
+     0
+    ]
+   }
+  },
+  {
+   "name": "Tutto insieme",
+   "show": [
+    "tenda"
+   ],
+   "lights": {
+    "preset": "evening"
+   }
+  }
+ ]
+}

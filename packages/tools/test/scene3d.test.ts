@@ -1,0 +1,133 @@
+/**
+ * The `scene3d` tool (docs/feat/scene3d-core.md, S1): the result line is the
+ * shared summary, every error comes back at once with `isError`, the tool is a
+ * pure-data one (no artifact, no permission), and the model-facing text carries
+ * the bench's rules.
+ */
+import { describe, expect, test } from "bun:test";
+import {
+  type ExecutionEnvironment,
+  SCENE3D_JSON_SCHEMA,
+  type ToolContext,
+  summarizeScene,
+  toolLabel,
+  validateScene,
+} from "@tentacle/core";
+import {
+  SCENE3D_TOOL_NAME,
+  ToolRegistry,
+  scene3dArgumentsHint,
+  scene3dTool,
+} from "../src/index.ts";
+
+const env: ExecutionEnvironment = {
+  id: "noop",
+  exec: () => Promise.resolve({ stdout: "", stderr: "", exitCode: 0 }),
+  readFile: () => Promise.resolve(""),
+  writeFile: () => Promise.resolve(),
+};
+const ctx = (extra: Partial<ToolContext> = {}): ToolContext => ({
+  sessionId: "s1",
+  signal: new AbortController().signal,
+  env,
+  toolCallId: "c1",
+  ...extra,
+});
+
+const SCENE = {
+  v: 1,
+  title: "Balcony",
+  objects: [
+    { id: "slab", type: "box", size: [4.2, 0.15, 1.3], at: [0, 0.075, 0] },
+    { id: "awning", type: "box", size: [4.2, 0.02, 1.4], at: [0, 2.6, 0.1], hidden: true },
+  ],
+  variants: [{ name: "Awning", show: ["awning"] }],
+};
+
+describe("result", () => {
+  test("a valid call answers with the shared summary line (one wording)", async () => {
+    const reg = new ToolRegistry().register(scene3dTool);
+    const result = await reg.execute(SCENE3D_TOOL_NAME, JSON.stringify(SCENE), ctx());
+    expect(result.isError).toBeUndefined();
+    const v = validateScene(SCENE);
+    expect(v.ok).toBe(true);
+    if (v.ok) expect(result.content).toBe(summarizeScene(v.spec, { notes: v.notes }).line);
+    expect(result.content).toBe('Scene "Balcony": 2 objects, 1 variant, 4.2 × 0.15 × 1.3 m');
+  });
+  test("notes ride the line", async () => {
+    const s = { ...SCENE, variants: [{ name: "A", show: ["slab"] }] };
+    const result = await scene3dTool.execute(s, ctx());
+    expect(result.content).toContain('. Notes: "slab" is already visible in the base');
+  });
+  test("every error at once, joined by newlines, isError", async () => {
+    const result = await scene3dTool.execute(
+      { v: 1, title: "", objects: [{ type: "torus" }, { type: "box", size: [1, 1], colour: 1 }] },
+      ctx(),
+    );
+    expect(result.isError).toBe(true);
+    const lines = result.content.split("\n");
+    expect(lines.length).toBeGreaterThanOrEqual(3);
+    expect(lines[0]).toStartWith("title:");
+  });
+  test("tool mode is strict: an unknown key is an error, not stripped", async () => {
+    const result = await scene3dTool.execute({ ...SCENE, extra: 1 }, ctx());
+    expect(result.isError).toBe(true);
+    expect(result.content).toContain("extra: unknown top-level key");
+  });
+  test("no artifact is presented (S4): a sink spy stays untouched", async () => {
+    const calls: unknown[] = [];
+    const artifacts = {
+      present: (i: unknown) => {
+        calls.push(i);
+        return Promise.reject(new Error("must not be called"));
+      },
+    };
+    const result = await scene3dTool.execute(SCENE, ctx({ artifacts } as Partial<ToolContext>));
+    expect(result.isError).toBeUndefined();
+    expect(calls).toEqual([]);
+  });
+});
+
+describe("definition", () => {
+  test("a showing tool: no permission, no resource conflicts, hand-written schema", () => {
+    expect(scene3dTool.permission).toBe("none");
+    const c = scene3dTool.concurrency;
+    expect(typeof c === "function" ? c({}) : c).toEqual([]);
+    expect(scene3dTool.jsonSchema).toBe(SCENE3D_JSON_SCHEMA);
+    expect(toolLabel("scene3d")).toBe("Scene");
+  });
+  test("the description carries the balcony example and the bench rules", () => {
+    const d = scene3dTool.description;
+    expect(d).toContain('{"v":1,"title":"Balcony"');
+    expect(d).toContain("One preset per view the user asked for");
+    expect(d).toContain('"for"');
+    expect(d).toContain('"wall":true');
+    expect(d).toContain("no textures");
+    // The example itself must be a valid scene, with no note (it teaches by example).
+    const json = /\nExample:\n(\{.*\})\n/.exec(d)?.[1];
+    expect(json).toBeDefined();
+    const v = validateScene(JSON.parse(json ?? "null"));
+    expect(v.ok).toBe(true);
+    if (v.ok) expect(v.notes).toEqual([]);
+  });
+  test("the schema offers the new keys: for, wall, English presets", () => {
+    const text = JSON.stringify(SCENE3D_JSON_SCHEMA);
+    expect(text).toContain('"wall"');
+    expect(text).toContain('"for"');
+    expect(text).toContain('"day","evening","night","studio"');
+  });
+});
+
+describe("arguments hint", () => {
+  test("only when the raw text wears NaN / Infinity / undefined", async () => {
+    expect(scene3dArgumentsHint('{"at":[NaN,0,0]}')).toContain("NaN/Infinity are not JSON");
+    expect(scene3dArgumentsHint('{"at":[Infinity,0,0]}')).toBeDefined();
+    expect(scene3dArgumentsHint("{not json")).toBeUndefined();
+    const reg = new ToolRegistry().register(scene3dTool);
+    const bad = await reg.execute(SCENE3D_TOOL_NAME, '{"v":1,"objects":[{"at":[NaN]}]}', ctx());
+    expect(bad.isError).toBe(true);
+    expect(bad.content).toContain("NaN/Infinity are not JSON");
+    const plain = await reg.execute(SCENE3D_TOOL_NAME, "{not json", ctx());
+    expect(plain.content).toBe("invalid JSON arguments for scene3d");
+  });
+});

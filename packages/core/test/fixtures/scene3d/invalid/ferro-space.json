@@ -1,0 +1,1341 @@
+{
+ "v": 1,
+ "title": "Scala a chiocciola Ø 1,60 m",
+ "units": "m",
+ "objects": [
+  {
+   "id": "floor",
+   "type": "plane",
+   "size": [
+    3.5,
+    3.5
+   ],
+   "at": [
+    0,
+    0,
+    0
+   ],
+   "material": "cemento"
+  },
+  {
+   "id": "pole",
+   "type": "cylinder",
+   "radius": 0.08,
+   "height": 3.4,
+   "at": [
+    0,
+    1.7,
+    0
+   ],
+   "material": " ferro"
+  },
+  {
+   "id": "step0",
+   "type": "group",
+   "at": [
+    0,
+    0,
+    0
+   ],
+   "rotate": [
+    0,
+    -27,
+    0
+   ],
+   "children": [
+    {
+     "type": "extrusion",
+     "profile": [
+      [
+       0,
+       0
+      ],
+      [
+       0.8,
+       0
+      ],
+      [
+       0.79,
+       0.125
+      ],
+      [
+       0.761,
+       0.247
+      ],
+      [
+       0.713,
+       0.364
+      ]
+     ],
+     "depth": 0.04,
+     "rotate": [
+      -90,
+      0,
+      0
+     ],
+     "material": "legno"
+    }
+   ]
+  },
+  {
+   "id": "step1",
+   "type": "group",
+   "at": [
+    0,
+    0.2,
+    0
+   ],
+   "rotate": [
+    0,
+    -54,
+    0
+   ],
+   "children": [
+    {
+     "type": "extrusion",
+     "profile": [
+      [
+       0,
+       0
+      ],
+      [
+       0.8,
+       0
+      ],
+      [
+       0.79,
+       0.125
+      ],
+      [
+       0.761,
+       0.247
+      ],
+      [
+       0.713,
+       0.364
+      ]
+     ],
+     "depth": 0.04,
+     "rotate": [
+      -90,
+      0,
+      0
+     ],
+     "material": "legno"
+    }
+   ]
+  },
+  {
+   "id": "step2",
+   "type": "group",
+   "at": [
+    0,
+    0.4,
+    0
+   ],
+   "rotate": [
+    0,
+    -81,
+    0
+   ],
+   "children": [
+    {
+     "type": "extrusion",
+     "profile": [
+      [
+       0,
+       0
+      ],
+      [
+       0.8,
+       0
+      ],
+      [
+       0.79,
+       0.125
+      ],
+      [
+       0.761,
+       0.247
+      ],
+      [
+       0.713,
+       0.364
+      ]
+     ],
+     "depth": 0.04,
+     "rotate": [
+      -90,
+      0,
+      0
+     ],
+     "material": "legno"
+    }
+   ]
+  },
+  {
+   "id": "step3",
+   "type": "group",
+   "at": [
+    0,
+    0.6,
+    0
+   ],
+   "rotate": [
+    0,
+    -108,
+    0
+   ],
+   "children": [
+    {
+     "type": "extrusion",
+     "profile": [
+      [
+       0,
+       0
+      ],
+      [
+       0.8,
+       0
+      ],
+      [
+       0.79,
+       0.125
+      ],
+      [
+       0.761,
+       0.247
+      ],
+      [
+       0.713,
+       0.364
+      ]
+     ],
+     "depth": 0.04,
+     "rotate": [
+      -90,
+      0,
+      0
+     ],
+     "material": "legno"
+    }
+   ]
+  },
+  {
+   "id": "step4",
+   "type": "group",
+   "at": [
+    0,
+    0.8,
+    0
+   ],
+   "rotate": [
+    0,
+    -135,
+    0
+   ],
+   "children": [
+    {
+     "type": "extrusion",
+     "profile": [
+      [
+       0,
+       0
+      ],
+      [
+       0.8,
+       0
+      ],
+      [
+       0.79,
+       0.125
+      ],
+      [
+       0.761,
+       0.247
+      ],
+      [
+       0.713,
+       0.364
+      ]
+     ],
+     "depth": 0.04,
+     "rotate": [
+      -90,
+      0,
+      0
+     ],
+     "material": "legno"
+    }
+   ]
+  },
+  {
+   "id": "step5",
+   "type": "group",
+   "at": [
+    0,
+    1,
+    0
+   ],
+   "rotate": [
+    0,
+    -162,
+    0
+   ],
+   "children": [
+    {
+     "type": "extrusion",
+     "profile": [
+      [
+       0,
+       0
+      ],
+      [
+       0.8,
+       0
+      ],
+      [
+       0.79,
+       0.125
+      ],
+      [
+       0.761,
+       0.247
+      ],
+      [
+       0.713,
+       0.364
+      ]
+     ],
+     "depth": 0.04,
+     "rotate": [
+      -90,
+      0,
+      0
+     ],
+     "material": "legno"
+    }
+   ]
+  },
+  {
+   "id": "step6",
+   "type": "group",
+   "at": [
+    0,
+    1.2,
+    0
+   ],
+   "rotate": [
+    0,
+    -189,
+    0
+   ],
+   "children": [
+    {
+     "type": "extrusion",
+     "profile": [
+      [
+       0,
+       0
+      ],
+      [
+       0.8,
+       0
+      ],
+      [
+       0.79,
+       0.125
+      ],
+      [
+       0.761,
+       0.247
+      ],
+      [
+       0.713,
+       0.364
+      ]
+     ],
+     "depth": 0.04,
+     "rotate": [
+      -90,
+      0,
+      0
+     ],
+     "material": "legno"
+    }
+   ]
+  },
+  {
+   "id": "step7",
+   "type": "group",
+   "at": [
+    0,
+    1.4,
+    0
+   ],
+   "rotate": [
+    0,
+    -216,
+    0
+   ],
+   "children": [
+    {
+     "type": "extrusion",
+     "profile": [
+      [
+       0,
+       0
+      ],
+      [
+       0.8,
+       0
+      ],
+      [
+       0.79,
+       0.125
+      ],
+      [
+       0.761,
+       0.247
+      ],
+      [
+       0.713,
+       0.364
+      ]
+     ],
+     "depth": 0.04,
+     "rotate": [
+      -90,
+      0,
+      0
+     ],
+     "material": "legno"
+    }
+   ]
+  },
+  {
+   "id": "step8",
+   "type": "group",
+   "at": [
+    0,
+    1.6,
+    0
+   ],
+   "rotate": [
+    0,
+    -243,
+    0
+   ],
+   "children": [
+    {
+     "type": "extrusion",
+     "profile": [
+      [
+       0,
+       0
+      ],
+      [
+       0.8,
+       0
+      ],
+      [
+       0.79,
+       0.125
+      ],
+      [
+       0.761,
+       0.247
+      ],
+      [
+       0.713,
+       0.364
+      ]
+     ],
+     "depth": 0.04,
+     "rotate": [
+      -90,
+      0,
+      0
+     ],
+     "material": "legno"
+    }
+   ]
+  },
+  {
+   "id": "step9",
+   "type": "group",
+   "at": [
+    0,
+    1.8,
+    0
+   ],
+   "rotate": [
+    0,
+    -270,
+    0
+   ],
+   "children": [
+    {
+     "type": "extrusion",
+     "profile": [
+      [
+       0,
+       0
+      ],
+      [
+       0.8,
+       0
+      ],
+      [
+       0.79,
+       0.125
+      ],
+      [
+       0.761,
+       0.247
+      ],
+      [
+       0.713,
+       0.364
+      ]
+     ],
+     "depth": 0.04,
+     "rotate": [
+      -90,
+      0,
+      0
+     ],
+     "material": "legno"
+    }
+   ]
+  },
+  {
+   "id": "step10",
+   "type": "group",
+   "at": [
+    0,
+    2,
+    0
+   ],
+   "rotate": [
+    0,
+    -297,
+    0
+   ],
+   "children": [
+    {
+     "type": "extrusion",
+     "profile": [
+      [
+       0,
+       0
+      ],
+      [
+       0.8,
+       0
+      ],
+      [
+       0.79,
+       0.125
+      ],
+      [
+       0.761,
+       0.247
+      ],
+      [
+       0.713,
+       0.364
+      ]
+     ],
+     "depth": 0.04,
+     "rotate": [
+      -90,
+      0,
+      0
+     ],
+     "material": "legno"
+    }
+   ]
+  },
+  {
+   "id": "step11",
+   "type": "group",
+   "at": [
+    0,
+    2.2,
+    0
+   ],
+   "rotate": [
+    0,
+    -324,
+    0
+   ],
+   "children": [
+    {
+     "type": "extrusion",
+     "profile": [
+      [
+       0,
+       0
+      ],
+      [
+       0.8,
+       0
+      ],
+      [
+       0.79,
+       0.125
+      ],
+      [
+       0.761,
+       0.247
+      ],
+      [
+       0.713,
+       0.364
+      ]
+     ],
+     "depth": 0.04,
+     "rotate": [
+      -90,
+      0,
+      0
+     ],
+     "material": "legno"
+    }
+   ]
+  },
+  {
+   "id": "step12",
+   "type": "group",
+   "at": [
+    0,
+    2.4,
+    0
+   ],
+   "rotate": [
+    0,
+    -351,
+    0
+   ],
+   "children": [
+    {
+     "type": "extrusion",
+     "profile": [
+      [
+       0,
+       0
+      ],
+      [
+       0.8,
+       0
+      ],
+      [
+       0.79,
+       0.125
+      ],
+      [
+       0.761,
+       0.247
+      ],
+      [
+       0.713,
+       0.364
+      ]
+     ],
+     "depth": 0.04,
+     "rotate": [
+      -90,
+      0,
+      0
+     ],
+     "material": "legno"
+    }
+   ]
+  },
+  {
+   "id": "post0",
+   "type": "cylinder",
+   "radius": 0.02,
+   "height": 0.95,
+   "at": [
+    0.758,
+    0.515,
+    0.182
+   ],
+   "material": "ferro"
+  },
+  {
+   "id": "post1",
+   "type": "cylinder",
+   "radius": 0.02,
+   "height": 0.95,
+   "at": [
+    0.593,
+    0.715,
+    0.507
+   ],
+   "material": "ferro"
+  },
+  {
+   "id": "post2",
+   "type": "cylinder",
+   "radius": 0.02,
+   "height": 0.95,
+   "at": [
+    0.298,
+    0.915,
+    0.721
+   ],
+   "material": "ferro"
+  },
+  {
+   "id": "post3",
+   "type": "cylinder",
+   "radius": 0.02,
+   "height": 0.95,
+   "at": [
+    -0.061,
+    1.115,
+    0.778
+   ],
+   "material": "ferro"
+  },
+  {
+   "id": "post4",
+   "type": "cylinder",
+   "radius": 0.02,
+   "height": 0.95,
+   "at": [
+    -0.408,
+    1.315,
+    0.665
+   ],
+   "material": "ferro"
+  },
+  {
+   "id": "post5",
+   "type": "cylinder",
+   "radius": 0.02,
+   "height": 0.95,
+   "at": [
+    -0.665,
+    1.515,
+    0.408
+   ],
+   "material": "ferro"
+  },
+  {
+   "id": "post6",
+   "type": "cylinder",
+   "radius": 0.02,
+   "height": 0.95,
+   "at": [
+    -0.778,
+    1.715,
+    0.061
+   ],
+   "material": "ferro"
+  },
+  {
+   "id": "post7",
+   "type": "cylinder",
+   "radius": 0.02,
+   "height": 0.95,
+   "at": [
+    -0.721,
+    1.915,
+    -0.298
+   ],
+   "material": "ferro"
+  },
+  {
+   "id": "post8",
+   "type": "cylinder",
+   "radius": 0.02,
+   "height": 0.95,
+   "at": [
+    -0.507,
+    2.115,
+    -0.593
+   ],
+   "material": "ferro"
+  },
+  {
+   "id": "post9",
+   "type": "cylinder",
+   "radius": 0.02,
+   "height": 0.95,
+   "at": [
+    -0.182,
+    2.315,
+    -0.758
+   ],
+   "material": "ferro"
+  },
+  {
+   "id": "post10",
+   "type": "cylinder",
+   "radius": 0.02,
+   "height": 0.95,
+   "at": [
+    0.182,
+    2.515,
+    -0.758
+   ],
+   "material": "ferro"
+  },
+  {
+   "id": "post11",
+   "type": "cylinder",
+   "radius": 0.02,
+   "height": 0.95,
+   "at": [
+    0.507,
+    2.715,
+    -0.593
+   ],
+   "material": "ferro"
+  },
+  {
+   "id": "post12",
+   "type": "cylinder",
+   "radius": 0.02,
+   "height": 0.95,
+   "at": [
+    0.721,
+    2.915,
+    -0.298
+   ],
+   "material": "ferro"
+  },
+  {
+   "id": "rail0",
+   "type": "group",
+   "at": [
+    0,
+    0,
+    0
+   ],
+   "rotate": [
+    0,
+    -27,
+    0
+   ],
+   "children": [
+    {
+     "type": "box",
+     "size": [
+      0.05,
+      0.05,
+      0.42
+     ],
+     "at": [
+      0.7585,
+      1.09,
+      0
+     ],
+     "rotate": [
+      -28.8,
+      0,
+      0
+     ],
+     "material": "ferro"
+    }
+   ]
+  },
+  {
+   "id": "rail1",
+   "type": "group",
+   "at": [
+    0,
+    0,
+    0
+   ],
+   "rotate": [
+    0,
+    -54,
+    0
+   ],
+   "children": [
+    {
+     "type": "box",
+     "size": [
+      0.05,
+      0.05,
+      0.42
+     ],
+     "at": [
+      0.7585,
+      1.29,
+      0
+     ],
+     "rotate": [
+      -28.8,
+      0,
+      0
+     ],
+     "material": "ferro"
+    }
+   ]
+  },
+  {
+   "id": "rail2",
+   "type": "group",
+   "at": [
+    0,
+    0,
+    0
+   ],
+   "rotate": [
+    0,
+    -81,
+    0
+   ],
+   "children": [
+    {
+     "type": "box",
+     "size": [
+      0.05,
+      0.05,
+      0.42
+     ],
+     "at": [
+      0.7585,
+      1.49,
+      0
+     ],
+     "rotate": [
+      -28.8,
+      0,
+      0
+     ],
+     "material": "ferro"
+    }
+   ]
+  },
+  {
+   "id": "rail3",
+   "type": "group",
+   "at": [
+    0,
+    0,
+    0
+   ],
+   "rotate": [
+    0,
+    -108,
+    0
+   ],
+   "children": [
+    {
+     "type": "box",
+     "size": [
+      0.05,
+      0.05,
+      0.42
+     ],
+     "at": [
+      0.7585,
+      1.69,
+      0
+     ],
+     "rotate": [
+      -28.8,
+      0,
+      0
+     ],
+     "material": "ferro"
+    }
+   ]
+  },
+  {
+   "id": "rail4",
+   "type": "group",
+   "at": [
+    0,
+    0,
+    0
+   ],
+   "rotate": [
+    0,
+    -135,
+    0
+   ],
+   "children": [
+    {
+     "type": "box",
+     "size": [
+      0.05,
+      0.05,
+      0.42
+     ],
+     "at": [
+      0.7585,
+      1.89,
+      0
+     ],
+     "rotate": [
+      -28.8,
+      0,
+      0
+     ],
+     "material": "ferro"
+    }
+   ]
+  },
+  {
+   "id": "rail5",
+   "type": "group",
+   "at": [
+    0,
+    0,
+    0
+   ],
+   "rotate": [
+    0,
+    -162,
+    0
+   ],
+   "children": [
+    {
+     "type": "box",
+     "size": [
+      0.05,
+      0.05,
+      0.42
+     ],
+     "at": [
+      0.7585,
+      2.09,
+      0
+     ],
+     "rotate": [
+      -28.8,
+      0,
+      0
+     ],
+     "material": "ferro"
+    }
+   ]
+  },
+  {
+   "id": "rail6",
+   "type": "group",
+   "at": [
+    0,
+    0,
+    0
+   ],
+   "rotate": [
+    0,
+    -189,
+    0
+   ],
+   "children": [
+    {
+     "type": "box",
+     "size": [
+      0.05,
+      0.05,
+      0.42
+     ],
+     "at": [
+      0.7585,
+      2.29,
+      0
+     ],
+     "rotate": [
+      -28.8,
+      0,
+      0
+     ],
+     "material": "ferro"
+    }
+   ]
+  },
+  {
+   "id": "rail7",
+   "type": "group",
+   "at": [
+    0,
+    0,
+    0
+   ],
+   "rotate": [
+    0,
+    -216,
+    0
+   ],
+   "children": [
+    {
+     "type": "box",
+     "size": [
+      0.05,
+      0.05,
+      0.42
+     ],
+     "at": [
+      0.7585,
+      2.49,
+      0
+     ],
+     "rotate": [
+      -28.8,
+      0,
+      0
+     ],
+     "material": "ferro"
+    }
+   ]
+  },
+  {
+   "id": "rail8",
+   "type": "group",
+   "at": [
+    0,
+    0,
+    0
+   ],
+   "rotate": [
+    0,
+    -243,
+    0
+   ],
+   "children": [
+    {
+     "type": "box",
+     "size": [
+      0.05,
+      0.05,
+      0.42
+     ],
+     "at": [
+      0.7585,
+      2.69,
+      0
+     ],
+     "rotate": [
+      -28.8,
+      0,
+      0
+     ],
+     "material": "ferro"
+    }
+   ]
+  },
+  {
+   "id": "rail9",
+   "type": "group",
+   "at": [
+    0,
+    0,
+    0
+   ],
+   "rotate": [
+    0,
+    -270,
+    0
+   ],
+   "children": [
+    {
+     "type": "box",
+     "size": [
+      0.05,
+      0.05,
+      0.42
+     ],
+     "at": [
+      0.7585,
+      2.89,
+      0
+     ],
+     "rotate": [
+      -28.8,
+      0,
+      0
+     ],
+     "material": "ferro"
+    }
+   ]
+  },
+  {
+   "id": "rail10",
+   "type": "group",
+   "at": [
+    0,
+    0,
+    0
+   ],
+   "rotate": [
+    0,
+    -297,
+    0
+   ],
+   "children": [
+    {
+     "type": "box",
+     "size": [
+      0.05,
+      0.05,
+      0.42
+     ],
+     "at": [
+      0.7585,
+      3.09,
+      0
+     ],
+     "rotate": [
+      -28.8,
+      0,
+      0
+     ],
+     "material": "ferro"
+    }
+   ]
+  },
+  {
+   "id": "rail11",
+   "type": "group",
+   "at": [
+    0,
+    0,
+    0
+   ],
+   "rotate": [
+    0,
+    -324,
+    0
+   ],
+   "children": [
+    {
+     "type": "box",
+     "size": [
+      0.05,
+      0.05,
+      0.42
+     ],
+     "at": [
+      0.7585,
+      3.29,
+      0
+     ],
+     "rotate": [
+      -28.8,
+      0,
+      0
+     ],
+     "material": "ferro"
+    }
+   ]
+  }
+ ],
+ "materials": {
+  "legno": {
+   "color": "#b07a3f",
+   "roughness": 0.7
+  },
+  "ferro": {
+   "color": "#4a4d52",
+   "metalness": 0.8,
+   "roughness": 0.35
+  },
+  "cemento": {
+   "color": "#c9c5bd",
+   "roughness": 0.95
+  }
+ },
+ "lights": {
+  "preset": "day"
+ },
+ "camera": {
+  "position": [
+   3.2,
+   2.4,
+   3.2
+  ],
+  "target": [
+   0,
+   1.3,
+   0
+  ]
+ },
+ "dimensions": [
+  {
+   "from": [
+    -0.8,
+    0.04,
+    0
+   ],
+   "to": [
+    0.8,
+    0.04,
+    0
+   ],
+   "label": "Ø 1,60 m"
+  },
+  {
+   "from": [
+    0.95,
+    0,
+    0
+   ],
+   "to": [
+    0.95,
+    2.6,
+    0
+   ],
+   "label": "13 × 20 cm = 2,60 m"
+  }
+ ],
+ "labels": [
+  {
+   "at": [
+    0,
+    3.5,
+    0
+   ],
+   "text": "palo centrale"
+  },
+  {
+   "at": [
+    0.758,
+    1.15,
+    0.18
+   ],
+   "text": "ringhiera esterna"
+  }
+ ],
+ "variants": [
+  {
+   "name": "Dall'alto",
+   "camera": {
+    "position": [
+     0.01,
+     6,
+     0
+    ],
+    "target": [
+     0,
+     0,
+     0
+    ]
+   }
+  },
+  {
+   "name": "Di lato",
+   "camera": {
+    "position": [
+     5.2,
+     1.5,
+     0
+    ],
+    "target": [
+     0,
+     1.5,
+     0
+    ]
+   }
+  }
+ ]
+}

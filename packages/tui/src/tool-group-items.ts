@@ -49,7 +49,13 @@ export interface GroupProjectOptions {
 }
 
 // Names that draw THEMSELVES in the reply (a block) or own a panel: always a row of their own.
-const SOLO_NAMES: ReadonlySet<string> = new Set(["agent_task", "chart", "diagram", "present"]);
+const SOLO_NAMES: ReadonlySet<string> = new Set([
+  "agent_task",
+  "chart",
+  "scene3d",
+  "diagram",
+  "present",
+]);
 
 function inputOf(item: DisplayItem, askedCallId: string | undefined): GroupInput {
   if (item.kind === "tool") {
