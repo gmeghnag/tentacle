@@ -25,6 +25,8 @@ import {
 import type { Subprocess } from "bun";
 import { desktopHelperBinaryName, desktopHelperCandidates } from "./desktop-link.ts";
 import { EXIT } from "./exit-code.ts";
+import { tildePath } from "./pod-stderr-log.ts";
+import { type Message, type Voice, msg } from "./say.ts";
 import {
   DESKTOP_BY_HAND_MAC,
   DESKTOP_BY_HAND_WIN,
@@ -49,6 +51,8 @@ export interface DesktopCmdDeps {
   readonly execPath: string;
   readonly out: (text: string) => void;
   readonly err: (text: string) => void;
+  /** The ONE voice (docs/feat/cli-voice-subcommands.md OD1). */
+  readonly say: Voice;
   /** Run the helper with inherited stdio (setup); its exit code. */
   readonly runHelper: (path: string, args: readonly string[]) => Promise<number>;
   /** One probe of the helper (a child in production, a stub in a test). */
@@ -98,15 +102,18 @@ export async function desktopFacts(
 export function desktopHelperMissingNotice(
   searched: readonly string[],
   platform: string = process.platform,
-): string {
-  return [
-    `[error] the desktop helper (${desktopHelperBinaryName(platform)}) was not found`,
-    `searched: ${searched.join(", ")}`,
-    // One installer per platform (feat d5, OD15): `sh` does not run on Windows.
-    platform === "win32"
-      ? "install it with: irm https://tentacle.so/install.ps1 | iex   (from source: bun run desktop:build:win)"
-      : "install it with: curl -fsSL tentacle.so/install | sh   (from source: bun run desktop:build)",
-  ].join("\n");
+): Message {
+  return msg.error("desktop.helper_missing", {
+    what: `Desktop helper (${desktopHelperBinaryName(platform)}) not found`,
+    why: [
+      `searched: ${searched.map((p) => tildePath(p, undefined, platform)).join(", ")}`,
+      // One installer per platform (feat d5, OD15): `sh` does not run on Windows.
+      platform === "win32"
+        ? "install: irm https://tentacle.so/install.ps1 | iex (from source: bun run desktop:build:win)"
+        : "install: curl -fsSL tentacle.so/install | sh (from source: bun run desktop:build)",
+    ].join("\n"),
+    exit: EXIT.failed,
+  });
 }
 
 /** `curl … | sh` is the only installer that ships the helper (decision 6). */
@@ -267,15 +274,23 @@ export async function desktopCommand(
   const [verb, ...rest] = positional;
   if (verb !== "setup" && verb !== "status" && verb !== "remove") {
     deps.err(
-      verb === undefined
-        ? `[error] missing argument\nusage: ${DESKTOP_USAGE}\n`
-        : `[error] unknown argument ${JSON.stringify(verb)}\nusage: ${DESKTOP_USAGE}\n`,
+      deps.say.error("usage.invalid", {
+        what: verb === undefined ? "Missing argument" : `Unknown argument ${JSON.stringify(verb)}`,
+        usage: DESKTOP_USAGE,
+        exit: EXIT.usage,
+      }),
     );
     return EXIT.usage;
   }
   // A stray word after the verb is an error, not something to guess at.
   if (rest.length > 0) {
-    deps.err(`[error] unexpected argument ${JSON.stringify(rest[0])}\nusage: ${DESKTOP_USAGE}\n`);
+    deps.err(
+      deps.say.error("usage.invalid", {
+        what: `Unexpected argument ${JSON.stringify(rest[0])}`,
+        usage: DESKTOP_USAGE,
+        exit: EXIT.usage,
+      }),
+    );
     return EXIT.usage;
   }
   const platform = deps.platform ?? process.platform;
@@ -307,7 +322,7 @@ export async function desktopCommand(
   const gathered = await desktopFacts(deps);
   const helper = gathered.helper;
   if (helper === undefined || gathered.facts.kind !== "probed") {
-    deps.err(`${desktopHelperMissingNotice(gathered.searched, platform)}\n`);
+    deps.err(deps.say.render(desktopHelperMissingNotice(gathered.searched, platform)));
     return 1;
   }
   // Both verbs end by printing the report and the row's next step.
@@ -336,7 +351,12 @@ export async function desktopCommand(
     if (code !== 0) {
       // Not fatal on its own: the grants may still be there (a helper exit 1 can
       // also mean "I could not open System Settings"). `status` is the truth.
-      deps.err("[note] `setup` did not report both grants — checking the helper's own state\n");
+      deps.err(
+        deps.say.info(
+          "desktop.setup_unconfirmed",
+          "Setup did not report both grants · checking the helper",
+        ),
+      );
     }
     // Only a Mac gets here: Windows took the branch above.
     deps.out(`${PICKER_PROMPT_NOTE}\n`);

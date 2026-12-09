@@ -55,6 +55,7 @@ import { PQ_CLAIM, TEST_PQ } from "../../daemon/test/support/pq.ts";
 import type { InterfaceEntry } from "../src/pair-addresses.ts";
 import { PAIR_POLL_MS, WORKLOAD_REFUSAL, pairCommand } from "../src/pair.ts";
 import { readRelaySecret } from "../src/relay-secret.ts";
+import { createVoice } from "../src/say.ts";
 import { relaySectionOf } from "../src/serve-relay.ts";
 import { daemonStoreDir } from "../src/serve.ts";
 
@@ -130,6 +131,7 @@ async function runOffline(input: {
   const err: string[] = [];
   let claimed = false;
   const code = await pairCommand({
+    say: createVoice({ colour: false }),
     configDir: input.configDir,
     projectDir: PROJECT_DIR,
     interfaces: LAN,
@@ -450,7 +452,7 @@ describe("what leaves the process", () => {
       ttlMs: 1,
     });
     expect(expiredRun.code).toBe(1);
-    expect(expiredRun.err.join("")).toContain("the code expired");
+    expect(expiredRun.err.join("")).toContain("Error · The code expired");
     expect(expiredSpy.stops()).toBe(1);
     acquireStoreLock(storeOf(expired)).release();
 
@@ -596,6 +598,7 @@ describe("the REAL responder: `pair`'s teardown and the phone's answer", () => {
       const err: string[] = [];
       let phone: Promise<{ readonly ok: boolean; readonly value: unknown }> | undefined;
       const code = await pairCommand({
+        say: createVoice({ colour: false }),
         configDir,
         projectDir: PROJECT_DIR,
         interfaces: LAN,

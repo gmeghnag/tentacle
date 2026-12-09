@@ -11,6 +11,7 @@ import {
   type ProbeReport,
   desktopCommand,
 } from "../src/desktop-cmd.ts";
+import { createVoice } from "../src/say.ts";
 
 // Host paths: the source builds its candidates with `resolve` (drive + `\` on win32).
 const HELPER = resolve("/opt/bin/tentacle-desktop");
@@ -54,6 +55,7 @@ function deps(
     execPath: "/opt/bin/tentacle",
     out: (text) => out.push(text),
     err: (text) => err.push(text),
+    say: createVoice({ colour: false }),
     runHelper: async (path, args) => {
       runHelper.push([path, ...args]);
       return 0;
@@ -156,7 +158,7 @@ describe("dispatch and the platform", () => {
     expect(await desktopCommand(["enable"], deps().deps)).toBe(2);
     const stray = deps();
     expect(await desktopCommand(["status", "now"], stray.deps)).toBe(2);
-    expect(stray.err.join("")).toContain("unexpected argument");
+    expect(stray.err.join("")).toContain("Unexpected argument");
     expect(stray.err.join("")).toContain(
       "tentacle desktop setup [--yes] | status | remove [--yes]",
     );

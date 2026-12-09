@@ -114,3 +114,83 @@ Codes are append-only: a rename or removal is a breaking change, listed under `c
 | `mcp.tool_name` | an MCP tool name was changed or skipped |
 | `output.unknown_format` | `TENTACLE_OUTPUT` has an unknown value; text is used |
 | `cli.text` | a line from a code path that does not say a message yet |
+| `config.unknown_key` | a config key is not known (config, explain); exit 2 |
+| `explain.not_found` | explain could not answer; exit 2 |
+| `config.bad_key` | a config key is malformed; exit 2 |
+| `config.secret_on_argv` | a secret was given on the command line and refused; exit 2 |
+| `config.unreadable` | the config file could not be read |
+| `config.not_a_file` | the config path is not a regular file |
+| `config.write_failed` | the config file or its folder could not be written |
+| `config.plan_refused` | the change would make the config invalid; nothing was written |
+| `config.no_stdin` | stdin cannot be read for a value; exit 2 |
+| `config.needs_object` | a section needs a JSON object value; exit 2 |
+| `config.bad_value` | a value does not fit the key's type; exit 2 |
+| `config.not_set` | the key is not set |
+| `confirm.needs_yes` | a change needs confirming and there is no terminal; pass `--yes`; exit 2 |
+| `confirm.declined` | you answered no, or cancelled; nothing changed; exit 130 |
+| `config.changed_meanwhile` | the config file changed while it was edited |
+| `config.world_readable` | the config file holds a secret and other users can read it |
+| `config.no_file` | there is no config file (an error for `get`, a note for `list`) |
+| `config.no_settings` | the config file holds no settings |
+| `config.no_profile` | the profile is not in the config file |
+| `config.not_object` | the config file is not a JSON object |
+| `config.ignored_key` | a key a newer tentacle wrote is ignored at start |
+| `config.migrate_refused` | `config migrate` could not migrate the file; nothing was changed |
+| `rm.not_found` | no kept container or pod has that name |
+| `rm.ambiguous` | the name matches more than one kept workload |
+| `rm.unreachable` | the engine could not be reached; nothing was removed |
+| `rm.in_use` | the workload is running or owned by a detached run; pass `-f` |
+| `rm.stop_failed` | the detached run could not be stopped; nothing was removed |
+| `rm.index_not_dropped` | the workload was removed but its kept-index entry was not |
+| `rm.failed` | the workload could not be removed |
+| `rm.not_kept` | the name is no longer a tentacle-kept workload, or names another one |
+| `devices.registry_unreadable` | the device registry could not be read |
+| `devices.not_found` | no paired device matches the word |
+| `devices.ambiguous` | the word matches more than one device |
+| `devices.write_failed` | the device registry could not be written |
+| `devices.disconnect_failed` | a browser could not be disconnected |
+| `pair.refused` | pairing was refused |
+| `pair.identity_unreadable` | this computer's identity could not be read |
+| `pair.name_ignored` | `--name` was ignored: the computer already has a name |
+| `pair.bad_address` | an `--address` is not one a phone can dial; exit 2 |
+| `pair.window_failed` | a pairing window could not be opened |
+| `pair.offline` | no daemon runs in the project; the phone shows it offline |
+| `pair.expired` | the pairing code expired |
+| `pair.no_terminal` | a device tried to pair and there is no terminal to confirm |
+| `pair.daemon_not_told` | the device is paired, but the daemon was not told |
+| `update.source_build` | this tentacle runs from source and cannot update itself |
+| `update.not_writable` | the install folder is not writable |
+| `update.failed` | the update failed |
+| `voice.helper_missing` | the voice helper was not found |
+| `desktop.helper_missing` | the desktop helper was not found |
+| `desktop.setup_unconfirmed` | desktop setup did not report both grants |
+| `package.bad_source` | the package source is not usable |
+| `package.git_failed` | git could not clone or update a package |
+| `package.invalid` | the folder is not a valid package |
+| `package.installed` | the package is already installed |
+| `package.disabled` | the installed package is disabled in your config |
+| `package.failed` | the package could not be installed |
+| `package.not_found` | the package is not installed |
+| `package.not_git` | the package was not installed from git and cannot update |
+| `package.now_invalid` | the package updated but is now invalid |
+| `package.none` | no packages are installed |
+| `hooks.none` | no project hooks decisions are stored |
+| `hooks.not_found` | no stored decision for the folder |
+| `logs.bad_id` | the argument is not a session id; exit 2 |
+| `logs.no_session` | no session was found, or its log is unreadable |
+| `logs.run_refused` | the word names a run that cannot be followed |
+| `logs.needs_id` | `--connect` needs a session id; exit 2 |
+| `logs.file_only` | `--summary` and `--usage` read a file on this laptop; exit 2 |
+| `logs.file` | which log file is read |
+| `logs.older_segments` | older log segments are not shown |
+| `logs.segment` | the log's current segment is shown |
+| `logs.following` | what `logs -f` is following |
+| `logs.turn_running` | a turn is running |
+| `logs.unreachable` | the daemon, the run or the engine could not be reached |
+| `logs.refused` | the watch was refused or failed |
+| `logs.no_engine` | a detached run cannot be dialled in this build |
+| `logs.unsupported_update` | the daemon sent an update this tentacle cannot show |
+| `logs.daemon_newer` | the daemon is newer than this tentacle |
+| `logs.closed` | the watched session closed |
+| `logs.overflow` | the watch overflowed; the stream is incomplete |
+| `logs.evicted` | the watch was evicted: too many watchers |

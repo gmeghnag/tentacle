@@ -54,6 +54,7 @@ import {
 import type { EngineHost } from "./engine-host.ts";
 import { findPodBinary, podDaemonCommand } from "./engine-runtime.ts";
 import { EXIT } from "./exit-code.ts";
+import { USAGE } from "./flags.ts";
 import { keptDir, readKept } from "./kept-index.ts";
 import type { KeptEntry } from "./kept.ts";
 import {
@@ -72,8 +73,10 @@ import {
 } from "./log-events.ts";
 import { type RunCandidate, type RunPick, pickRun } from "./logs-run.ts";
 import { lockHolder } from "./pod-resident.ts";
+import { tildePath } from "./pod-stderr-log.ts";
 import { laptopProc, readOwner } from "./run-state.ts";
 import { relayLogPath, runDirFor } from "./run-state.ts";
+import { type Message, type Voice, msg, splitWhat } from "./say.ts";
 import { expandRefInStores } from "./session-projects.ts";
 import { untrustedText } from "./untrusted-text.ts";
 import { formatUsage, usageReport } from "./usage-report.ts";
@@ -108,6 +111,8 @@ export interface LogsDeps {
   readonly out: (text: string) => void;
   /** STDERR: prose (which file, what the fallback cannot show, refusals). */
   readonly err: (text: string) => void;
+  /** The ONE voice (docs/feat/cli-voice-subcommands.md OD1). */
+  readonly say: Voice;
   /** `-f`'s poll interval sleep (a test drives it without waiting). */
   readonly sleep?: (ms: number) => Promise<void>;
   /** `-f` stops when aborted (Ctrl+C). */
@@ -193,6 +198,7 @@ function readableEntries(
   uid: string,
   file: string,
   err: (text: string) => void,
+  say: Voice,
 ): { entries: readonly KnownLogEntry[]; olderSegments: number } {
   const current = parsed.segments[parsed.segments.length - 1];
   const whole = { entries: current?.entries ?? [], olderSegments: parsed.segments.length - 1 };
@@ -203,7 +209,12 @@ function readableEntries(
   if (!sidecar.ok) {
     // Loud, and still read-only: the state file is another version's or torn,
     // so the log is shown as it is rather than refused (it parsed strictly).
-    err(`[logs] ${file}: ${untrustedText(sidecar.reason)}; showing the log's current segment\n`);
+    err(
+      say.info(
+        "logs.segment",
+        `Showing the log's current segment · ${untrustedText(sidecar.reason)} (${tildePath(file)})`,
+      ),
+    );
     return whole;
   }
   if (sidecar.value.kind === "marker") {
@@ -226,12 +237,13 @@ function parseCandidate(
   read: Extract<Candidate, { kind: "read" }>,
   uid: string,
   err: (text: string) => void,
+  say: Voice,
 ): LogRead | { readonly reason: string } {
   const parsed = parseLogFile(read.log, uid);
   if (!parsed.ok) {
     return { reason: parsed.reason };
   }
-  const { entries, olderSegments } = readableEntries(parsed, read.state, uid, read.file, err);
+  const { entries, olderSegments } = readableEntries(parsed, read.state, uid, read.file, err, say);
   return { dir: read.dir, file: read.file, parsed, entries, olderSegments };
 }
 
@@ -282,18 +294,26 @@ async function newestSession(dirs: readonly string[]): Promise<string | undefine
   return best?.id;
 }
 
+/** The 8-character id of a session, for prose (the full uid goes only inside a command). */
+const shortId = (uid: string): string => uid.slice(0, 8);
+
+/** An argument that is neither a session id nor a resume word: a usage error (exit 2). */
+function badId(word: string): Message {
+  return msg.error("logs.bad_id", {
+    what: `${JSON.stringify(word)} is not a valid session id`,
+    usage: USAGE.logs,
+    exit: EXIT.usage,
+  });
+}
+
 type Resolution =
   | { readonly ok: true; readonly read: LogRead; readonly uid: string }
-  | { readonly ok: false; readonly message: string; readonly usage?: true };
+  | { readonly ok: false; readonly message: Message };
 
 /** Find and parse the session's log (the explicit uid, or the newest of this project). */
 async function resolve(deps: LogsDeps, uid: string | undefined): Promise<Resolution> {
   if (uid !== undefined && !isValidSessionId(uid) && !acceptsResumeWord(uid)) {
-    return {
-      ok: false,
-      message: `[error] ${JSON.stringify(uid)} is not a valid session id\n`,
-      usage: true,
-    };
+    return { ok: false, message: badId(uid) };
   }
   const dirs = await candidateDirs(deps.configDir, deps.cwd);
   // docs/feat/session-short-id.md: a session-id PREFIX is expanded HERE, over
@@ -307,7 +327,12 @@ async function resolve(deps: LogsDeps, uid: string | undefined): Promise<Resolut
         uid,
       );
       if (hit === null) continue;
-      if (hit.kind === "ambiguous") return { ok: false, message: `${hit.text}\n` };
+      if (hit.kind === "ambiguous") {
+        return {
+          ok: false,
+          message: msg.error("resume.ambiguous", { ...splitWhat(hit.text), exit: EXIT.failed }),
+        };
+      }
       wanted = hit.id;
       break;
     }
@@ -317,7 +342,10 @@ async function resolve(deps: LogsDeps, uid: string | undefined): Promise<Resolut
   if (chosen === undefined) {
     return {
       ok: false,
-      message: `[logs] no session in ${deps.cwd} yet (nothing under ${join(deps.configDir, "sessions")})\n`,
+      message: msg.error("logs.no_session", {
+        what: `No session yet in ${tildePath(deps.cwd)}`,
+        exit: EXIT.failed,
+      }),
     };
   }
   // An explicit uid searches everywhere; a chosen one is in those two stores.
@@ -331,7 +359,7 @@ async function resolve(deps: LogsDeps, uid: string | undefined): Promise<Resolut
     if (found.kind === "absent") {
       continue;
     }
-    const parsed = parseCandidate(found, chosen, deps.err);
+    const parsed = parseCandidate(found, chosen, deps.err, deps.say);
     if ("reason" in parsed) {
       unreadable ??= { file: found.file, reason: parsed.reason };
       continue;
@@ -342,15 +370,22 @@ async function resolve(deps: LogsDeps, uid: string | undefined): Promise<Resolut
     // Loud and exact: the reason and the file, never a half-shown log.
     return {
       ok: false,
-      message: `[error] session ${chosen} is unreadable: ${untrustedText(unreadable.reason)} (${unreadable.file})\n`,
+      message: msg.error("logs.no_session", {
+        what: `Couldn't read session ${shortId(chosen)}`,
+        why: `${untrustedText(unreadable.reason)} (${tildePath(unreadable.file)})`,
+        exit: EXIT.failed,
+      }),
     };
   }
   return {
     ok: false,
-    message:
-      wanted !== undefined
-        ? `[error] no session ${wanted} in ${deps.cwd} or another project (looked in ${join(deps.configDir, "sessions")} and ${join(deps.configDir, "daemon")})\n`
-        : `[logs] no session in ${deps.cwd} yet\n`,
+    message: msg.error("logs.no_session", {
+      what:
+        wanted !== undefined
+          ? `No session ${shortId(wanted)}`
+          : `No session yet in ${tildePath(deps.cwd)}`,
+      exit: EXIT.failed,
+    }),
   };
 }
 
@@ -430,7 +465,10 @@ async function follow(
   const stopped = (): boolean => deps.signal?.aborted === true;
   printEvents(deps, eventsOfRead(first, uid, opts.only, opts.tail), opts.json);
   deps.err(
-    "[logs] following the file: committed events only (no asks or streaming text — those need a daemon)\n",
+    deps.say.info(
+      "logs.following",
+      "Following the file · committed events only, no asks or streaming text (those need a daemon)",
+    ),
   );
   let last = lastEntryId(first);
   for (;;) {
@@ -451,7 +489,12 @@ async function follow(
     if (at < 0 && last !== undefined) {
       // The id is gone: the file was rewritten (a compaction's new segment).
       // Say so, then show the new segment's events (its ids are new: no repeat).
-      deps.err(`[logs] ${again.read.file}: the log was rewritten; showing the new segment\n`);
+      deps.err(
+        deps.say.info(
+          "logs.segment",
+          `The log was rewritten · showing the new segment (${tildePath(again.read.file)})`,
+        ),
+      );
     }
     // Resume by entry id: `at < 0` means the id is gone (rewritten), so the
     // whole current segment is new to us; `last === undefined` had nothing yet.
@@ -490,8 +533,14 @@ async function followDaemon(
       ...(opts.tls !== undefined ? { tls: opts.tls } : {}),
     })();
   } catch (error) {
-    deps.err(`[logs] cannot reach ${url}: ${untrustedText(errorText(error))}\n`);
-    return 1;
+    deps.err(
+      deps.say.error("logs.unreachable", {
+        what: `Couldn't reach ${url}`,
+        why: untrustedText(errorText(error)),
+        exit: EXIT.failed,
+      }),
+    );
+    return EXIT.failed;
   }
   return watchChannel(deps, uid, opts, channel, `on ${url}`);
 }
@@ -532,13 +581,24 @@ async function watchChannel(
     // daemon's OWN list, on this peer, and before anything names a session.
     const target = await expandUidOnPeer(peer, uid);
     if (target.kind === "error") {
-      deps.err(`[logs] ${target.error}\n`);
-      return 1;
+      deps.err(
+        deps.say.error("logs.refused", {
+          what: `Couldn't watch session ${shortId(uid)}`,
+          why: target.error,
+          exit: EXIT.failed,
+        }),
+      );
+      return EXIT.failed;
     }
     uid = target.id;
     const opened = await openWatch(peer, uid, opts.only as readonly WatchCategory[] | undefined);
     watching = opened.watchId;
-    deps.err(`[logs] watching ${uid} ${where} (live: asks, streaming text, turn ends)\n`);
+    deps.err(
+      deps.say.info(
+        "logs.following",
+        `Watching ${shortId(uid)} ${where} · live asks, streaming text and turn ends`,
+      ),
+    );
     // The state the watch began at: a running turn, and every ask already
     // pending — printed BEFORE anything else, so an ask raised just before the
     // follower arrived is never missed (owner Q3's whole point).
@@ -547,19 +607,29 @@ async function watchChannel(
       printEvents(deps, updateEvents(ask, uid, now()), opts.json);
     }
     if (opened.state.running) {
-      deps.err(
-        `[logs] a turn is running${opened.state.turnId !== undefined ? ` (${untrustedText(opened.state.turnId)})` : ""}\n`,
-      );
+      deps.err(deps.say.info("logs.turn_running", "A turn is running"));
     }
     return await pollLoop(deps, peer, opened.watchId, uid, opts);
   } catch (error) {
     const refusal = refusalOf(error);
     if (refusal !== undefined) {
-      deps.err(`[logs] ${refusal}\n`);
-      return 1;
+      deps.err(
+        deps.say.error("logs.refused", {
+          what: `Couldn't watch session ${shortId(uid)}`,
+          why: refusal,
+          exit: EXIT.failed,
+        }),
+      );
+      return EXIT.failed;
     }
-    deps.err(`[logs] ${untrustedText(errorText(error))}\n`);
-    return 1;
+    deps.err(
+      deps.say.error("logs.refused", {
+        what: `Couldn't watch session ${shortId(uid)}`,
+        why: untrustedText(errorText(error)),
+        exit: EXIT.failed,
+      }),
+    );
+    return EXIT.failed;
   } finally {
     if (watching !== undefined) {
       // Release the watcher whatever ended the loop (a Ctrl+C included): the
@@ -609,13 +679,21 @@ async function pollLoop(
     printEvents(deps, filterEvents(events, opts.only), opts.json);
     for (const kind of poll.unknown) {
       deps.err(
-        `[logs] ${kind.mandatory ? "unsupported (mandatory)" : "unsupported"} update ${untrustedText(kind.type)}\n`,
+        deps.say.warning("logs.unsupported_update", {
+          what: `Unsupported ${kind.mandatory ? "mandatory " : ""}update ${untrustedText(kind.type)}`,
+        }),
       );
       if (kind.mandatory) {
         // A mandatory kind this build cannot act on means the daemon is newer:
         // say so and stop, rather than show a stream with a hole in it.
-        deps.err("[logs] this daemon is newer than this tentacle; update the laptop\n");
-        return 1;
+        deps.err(
+          deps.say.error("logs.daemon_newer", {
+            what: "The daemon is newer than this tentacle",
+            next: "tentacle update",
+            exit: EXIT.failed,
+          }),
+        );
+        return EXIT.failed;
       }
     }
     if (poll.ended !== undefined) {
@@ -634,17 +712,27 @@ function endOfWatch(
   if (ended === "closed") {
     // The session ended: `closed` already rode the batch (its own line), so this
     // is the prose a person needs and a normal stop (exit 0).
-    deps.err(`[logs] session ${uid} closed\n`);
+    deps.err(deps.say.info("logs.closed", `Session ${shortId(uid)} closed`));
     return 0;
   }
   if (ended === "overflow") {
     deps.err(
-      "[logs] the watch overflowed (even asks and turn ends could not be queued): the stream is incomplete\n",
+      deps.say.error("logs.overflow", {
+        what: "The watch overflowed",
+        why: "even asks and turn ends could not be queued · the stream is incomplete",
+        exit: EXIT.failed,
+      }),
     );
     return EXIT.failed;
   }
-  deps.err(`[logs] the watch was evicted (${MAX_WATCHERS_TEXT})\n`);
-  return 1;
+  deps.err(
+    deps.say.error("logs.evicted", {
+      what: "The watch was evicted",
+      why: MAX_WATCHERS_TEXT,
+      exit: EXIT.failed,
+    }),
+  );
+  return EXIT.failed;
 }
 
 /** Why a watcher stops when too many are open on one session (the daemon's cap). */
@@ -692,8 +780,14 @@ async function readDaemon(
       ...(opts.tls !== undefined ? { tls: opts.tls } : {}),
     })();
   } catch (error) {
-    deps.err(`[logs] cannot reach ${url}: ${untrustedText(errorText(error))}\n`);
-    return 1;
+    deps.err(
+      deps.say.error("logs.unreachable", {
+        what: `Couldn't reach ${url}`,
+        why: untrustedText(errorText(error)),
+        exit: EXIT.failed,
+      }),
+    );
+    return EXIT.failed;
   }
   const peer = new RpcPeer(channel, {
     onNotification: () => {},
@@ -712,8 +806,14 @@ async function readDaemon(
     // daemon's OWN list, on this peer, and before anything names a session.
     const target = await expandUidOnPeer(peer, uid);
     if (target.kind === "error") {
-      deps.err(`[logs] ${target.error}\n`);
-      return 1;
+      deps.err(
+        deps.say.error("logs.refused", {
+          what: `Couldn't read session ${shortId(uid)}`,
+          why: target.error,
+          exit: EXIT.failed,
+        }),
+      );
+      return EXIT.failed;
     }
     uid = target.id;
     // A watch is how this connection earns the right to `session/log` (the
@@ -721,13 +821,24 @@ async function readDaemon(
     const opened = await openWatch(peer, uid, opts.only as readonly WatchCategory[] | undefined);
     watching = opened.watchId;
     const entries = await readLog(peer, uid);
-    deps.err(`[logs] ${uid} on ${url} (the daemon's committed log)\n`);
+    deps.err(
+      deps.say.info(
+        "logs.following",
+        `Reading ${shortId(uid)} on ${url} · the daemon's committed log`,
+      ),
+    );
     printEvents(deps, eventsOfRead({ entries }, uid, opts.only, opts.tail), opts.json);
     return 0;
   } catch (error) {
     const refusal = refusalOf(error);
-    deps.err(`[logs] ${refusal ?? untrustedText(errorText(error))}\n`);
-    return 1;
+    deps.err(
+      deps.say.error("logs.refused", {
+        what: `Couldn't read session ${shortId(uid)}`,
+        why: refusal ?? untrustedText(errorText(error)),
+        exit: EXIT.failed,
+      }),
+    );
+    return EXIT.failed;
   } finally {
     if (watching !== undefined) {
       await closeWatch(peer, watching).catch(() => undefined);
@@ -834,33 +945,65 @@ async function followRun(deps: LogsDeps, run: RunFound, opts: LogsOptions): Prom
     // Nothing holds the run: its pod daemon went with the relay, so there is
     // no live stream to dial. The laptop copy the relay kept IS the session.
     deps.err(
-      `[logs] run ${untrustedText(run.entry.name)} has ended (no relay or terminal of it is alive): following its saved log instead\n`,
+      deps.say.info(
+        "logs.following",
+        `Run ${untrustedText(run.entry.name)} has ended · following its saved log`,
+      ),
     );
     return followFile(deps, run.sessionId, opts);
   }
   const uid = run.sessionId;
-  deps.err(`[logs] run ${untrustedText(run.entry.name)} (${run.entry.engine}) session ${uid}\n`);
+  deps.err(
+    deps.say.info(
+      "logs.following",
+      `Run ${untrustedText(run.entry.name)} (${run.entry.engine}) · session ${shortId(uid)}`,
+    ),
+  );
   const hostFor = deps.hostFor;
   if (hostFor === undefined) {
-    deps.err("[logs] cannot dial a detached run: no engine access in this build\n");
-    return 1;
+    deps.err(
+      deps.say.error("logs.no_engine", {
+        what: "Can't dial a detached run",
+        why: "no engine access in this build",
+        exit: EXIT.failed,
+      }),
+    );
+    return EXIT.failed;
   }
   let host: EngineHost;
   try {
     host = hostFor(run.entry);
   } catch (error) {
-    deps.err(`[logs] cannot reach ${run.entry.name}: ${untrustedText(errorText(error))}\n`);
-    return 1;
+    deps.err(
+      deps.say.error("logs.unreachable", {
+        what: `Couldn't reach ${untrustedText(run.entry.name)}`,
+        why: untrustedText(errorText(error)),
+        exit: EXIT.failed,
+      }),
+    );
+    return EXIT.failed;
   }
   // The reconnect preflight (`attach`'s): a gone/unauthorized workload is said
   // in the engine's own words, never an exec storm against a dead pod.
   const verdict = await host.dialVerdict(run.entry.name).catch((error: unknown) => {
-    deps.err(`[logs] cannot reach ${run.entry.name}: ${untrustedText(errorText(error))}\n`);
+    deps.err(
+      deps.say.error("logs.unreachable", {
+        what: `Couldn't reach ${untrustedText(run.entry.name)}`,
+        why: untrustedText(errorText(error)),
+        exit: EXIT.failed,
+      }),
+    );
     return null;
   });
   if (verdict !== null) {
-    deps.err(`[logs] cannot reach ${run.entry.name}: ${untrustedText(verdict.message)}\n`);
-    return 1;
+    deps.err(
+      deps.say.error("logs.unreachable", {
+        what: `Couldn't reach ${untrustedText(run.entry.name)}`,
+        why: untrustedText(verdict.message),
+        exit: EXIT.failed,
+      }),
+    );
+    return EXIT.failed;
   }
   // The bridge the resident lives behind, exactly as `attach` opens it
   // (`podDaemonCommand`: `serve --bridge --model-proxy` in the pod). The
@@ -883,8 +1026,14 @@ async function followRun(deps: LogsDeps, run: RunFound, opts: LogsOptions): Prom
       command: podDaemonCommand(binPath),
     });
   } catch (error) {
-    deps.err(`[logs] cannot exec into ${run.entry.name}: ${untrustedText(errorText(error))}\n`);
-    return 1;
+    deps.err(
+      deps.say.error("logs.unreachable", {
+        what: `Couldn't exec into ${untrustedText(run.entry.name)}`,
+        why: untrustedText(errorText(error)),
+        exit: EXIT.failed,
+      }),
+    );
+    return EXIT.failed;
   }
   return watchChannel(deps, uid, opts, channel, `in ${untrustedText(run.entry.name)}`);
 }
@@ -893,10 +1042,10 @@ async function followRun(deps: LogsDeps, run: RunFound, opts: LogsOptions): Prom
 async function followFile(deps: LogsDeps, uid: string, opts: LogsOptions): Promise<number> {
   const found = await resolve(deps, uid);
   if (!found.ok) {
-    deps.err(found.message);
-    return found.usage === true ? EXIT.usage : EXIT.failed;
+    deps.err(deps.say.render(found.message));
+    return found.message.level === "error" ? found.message.exit : EXIT.failed;
   }
-  deps.err(`[logs] ${found.read.file}\n`);
+  deps.err(deps.say.info("logs.file", tildePath(found.read.file)));
   return follow(deps, found.read, found.uid, opts);
 }
 
@@ -926,7 +1075,7 @@ function resolveWord(
 ):
   | { readonly kind: "run"; readonly run: RunFound }
   | { readonly kind: "session"; readonly uid: string }
-  | { readonly kind: "refuse"; readonly message: string } {
+  | { readonly kind: "refuse"; readonly message: Message } {
   const picked = pickRun(word, runCandidates(deps.configDir, word));
   switch (picked.kind) {
     case "run":
@@ -934,12 +1083,21 @@ function resolveWord(
     case "ambiguous":
       return {
         kind: "refuse",
-        message: `[logs] ${untrustedText(word)} names a run at ${picked.places.map((place) => untrustedText(place)).join(", ")} and none of them is live — say which with \`attach\` or read its log by session id (\`ps\` lists the sessions)\n`,
+        message: msg.error("logs.run_refused", {
+          what: `${untrustedText(word)} names a run at ${picked.places.map((place) => untrustedText(place)).join(", ")}, none of them live`,
+          why: "say which with attach, or read its log by session id",
+          next: "tentacle ps",
+          exit: EXIT.failed,
+        }),
       };
     case "no-session":
       return {
         kind: "refuse",
-        message: `[logs] run ${untrustedText(word)} has no session yet (nothing was saved): \`ps\` shows its state\n`,
+        message: msg.error("logs.run_refused", {
+          what: `Run ${untrustedText(word)} has no session yet`,
+          next: "tentacle ps",
+          exit: EXIT.failed,
+        }),
       };
     case "absent":
       return { kind: "session", uid: word };
@@ -953,12 +1111,17 @@ export async function logsCommand(opts: LogsOptions, deps: LogsDeps): Promise<nu
   if (opts.connect !== undefined) {
     if (opts.uid === undefined) {
       deps.err(
-        `[logs] --connect needs a session id: \`logs -f <uid> --connect ${opts.connect}\` (\`ps\` on that host lists them)\n`,
+        deps.say.error("logs.needs_id", {
+          what: "--connect needs a session id",
+          why: "tentacle ps on that host lists them",
+          usage: USAGE.logs,
+          exit: EXIT.usage,
+        }),
       );
-      return 1;
+      return EXIT.usage;
     }
     if (!isValidSessionId(opts.uid) && !acceptsResumeWord(opts.uid)) {
-      deps.err(`[error] ${JSON.stringify(opts.uid)} is not a valid session id\n`);
+      deps.err(deps.say.render(badId(opts.uid)));
       return EXIT.usage;
     }
     if (opts.summary || opts.usage === true) {
@@ -966,11 +1129,14 @@ export async function logsCommand(opts: LogsOptions, deps: LogsDeps): Promise<nu
       // segments, the rounds it recorded): a remote read has neither, so say
       // what to run instead.
       deps.err(
-        opts.summary
-          ? "[logs] --summary reads a session's log file on THIS laptop; for a daemon session, run it on that host\n"
-          : "[logs] --usage reads a session's log file on THIS laptop; for a daemon session, run it on that host\n",
+        deps.say.error("logs.file_only", {
+          what: `${opts.summary ? "--summary" : "--usage"} reads this laptop's log file`,
+          why: "for a daemon session, run it on that host",
+          usage: USAGE.logs,
+          exit: EXIT.usage,
+        }),
       );
-      return 1;
+      return EXIT.usage;
     }
     return opts.follow
       ? followDaemon(deps, opts.uid, opts, opts.connect)
@@ -984,8 +1150,8 @@ export async function logsCommand(opts: LogsOptions, deps: LogsDeps): Promise<nu
   if (uid !== undefined) {
     const word = resolveWord(deps, uid);
     if (word.kind === "refuse") {
-      deps.err(word.message);
-      return 1;
+      deps.err(deps.say.render(word.message));
+      return EXIT.failed;
     }
     if (word.kind === "run") {
       if (opts.follow) {
@@ -996,14 +1162,17 @@ export async function logsCommand(opts: LogsOptions, deps: LogsDeps): Promise<nu
   }
   const found = await resolve(deps, uid);
   if (!found.ok) {
-    deps.err(found.message);
-    return found.usage === true ? EXIT.usage : EXIT.failed;
+    deps.err(deps.say.render(found.message));
+    return found.message.level === "error" ? found.message.exit : EXIT.failed;
   }
   // Which file was read is a `logs` fact the person must never have to guess.
-  deps.err(`[logs] ${found.read.file}\n`);
+  deps.err(deps.say.info("logs.file", tildePath(found.read.file)));
   if (found.read.olderSegments > 0) {
     deps.err(
-      `[logs] ${found.read.olderSegments} older kept segment(s) not shown (a compaction or a context reset)\n`,
+      deps.say.info(
+        "logs.older_segments",
+        `${found.read.olderSegments} older segment${found.read.olderSegments === 1 ? "" : "s"} not shown · a compaction or a context reset`,
+      ),
     );
   }
   if (opts.summary) {

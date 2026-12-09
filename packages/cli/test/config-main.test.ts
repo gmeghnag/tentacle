@@ -93,7 +93,7 @@ describe("T8: refused before writing — the file's bytes are unchanged", () => 
     seeded();
     const before = sha(configPath);
     const { code, out, err } = await run(["subagents.maxParallel=abc"]);
-    expect(code).toBe(1);
+    expect(code).toBe(2);
     expect(out).toBe("");
     expect(err).toContain("integer");
     expect(err).toContain("subagents.maxParallel");
@@ -104,8 +104,8 @@ describe("T8: refused before writing — the file's bytes are unchanged", () => 
     seeded();
     const before = sha(configPath);
     const { code, err } = await run(["modle.model=x"]);
-    expect(code).toBe(1);
-    expect(err).toContain("unknown config key");
+    expect(code).toBe(2);
+    expect(err).toContain("Unknown config key modle.model");
     expect(err).toContain("did you mean");
     expect(err).toContain("model.model");
     expect(sha(configPath)).toBe(before);
@@ -158,15 +158,15 @@ describe("T9: a secret never reaches argv, and never reaches the output", () => 
     seeded();
     const before = sha(configPath);
     const { code, out, err } = await run([`model.apiKey=${SECRET}`]);
-    expect(code).toBe(1);
+    expect(code).toBe(2);
     expect(`${out}${err}`).not.toContain(SECRET);
     expect(err).toContain("model.apiKey");
-    expect(err).toContain("stdin");
+    expect(err).toContain("or pipe it");
     expect(err).toContain("apiKeyCommand");
     expect(sha(configPath)).toBe(before);
     // `set k v` is the same road.
     const spaced = await run(["set", "model.apiKey", SECRET]);
-    expect(spaced.code).toBe(1);
+    expect(spaced.code).toBe(2);
     expect(`${spaced.out}${spaced.err}`).not.toContain(SECRET);
   });
 
@@ -307,10 +307,12 @@ describe("the command surface (owner Q7)", () => {
   test("get on a missing file exits 1, list exits 0", async () => {
     const got = await run(["get", "model.model"]);
     expect(got.code).toBe(1);
-    expect(got.err).toContain("no config file");
+    expect(got.err).toContain("Error · No config file at");
     const listed = await run(["list"]);
     expect(listed.code).toBe(0);
-    expect(listed.err).toContain("no config file");
+    // `list` with no file is NOT an error (exit 0): a grey info line, never `Error ·` (OD3).
+    expect(listed.err).toContain("No config file at");
+    expect(listed.err).not.toContain("Error");
   });
 
   test("a set prints the value, the path and what it applies to (A6)", async () => {
@@ -441,8 +443,8 @@ describe("the command surface (owner Q7)", () => {
     expect(unset.err).toContain("is not set");
     // An unknown key is refused before anything is computed (unchanged).
     const unknown = await run(["get", "model2"]);
-    expect(unknown.code).toBe(1);
-    expect(unknown.err).toContain("unknown config key");
+    expect(unknown.code).toBe(2);
+    expect(unknown.err).toContain("Error · Unknown config key model2");
   });
 
   test("a parseable file that fails the schema: `get`/`list` still answer", async () => {
@@ -480,14 +482,14 @@ describe("the command surface (owner Q7)", () => {
       if (withProfile.code === 0) {
         expect(withProfile.out).toContain("model.images = false  # default");
       } else {
-        expect(withProfile.err).toContain("no profile");
+        expect(withProfile.err).toContain("No profile");
       }
     }
     // A file that is not a JSON OBJECT at all: refused, in words, not walked.
     writeFileSync(configPath, '"x"\n');
     const notObject = await run(["list"]);
     expect(notObject.code).toBe(1);
-    expect(notObject.err).toContain("a config file is a JSON object");
+    expect(notObject.err).toContain("is not a JSON object");
   });
 
   test("a map entry is created from one leaf, and the schema infers `type`", async () => {
@@ -646,9 +648,9 @@ describe("the command surface (owner Q7)", () => {
       // reaches the typer, and its refusal steers the user to `unset` a section
       // they only wanted to look at.
       const { code, err } = await run([key], { readStdin: async () => "" });
-      expect(code).toBe(1);
+      expect(code).toBe(2);
       expect(err).toContain(`${key} needs a JSON object value`);
-      expect(err).toContain(`show it with: tentacle config get ${key}`);
+      expect(err).toContain(`${key} needs a JSON object value\ntentacle config get ${key}`);
       expect(err).not.toContain("unset");
     }
     expect(sha(configPath)).toBe(before);
@@ -724,16 +726,16 @@ describe("Q-A: a prompt that starts with `config` keeps a way back to the prompt
     // The first word after `config` has no `.`/`=` and is not a top-level key, so
     // it cannot be a key path: the old build sent the whole thing to the model.
     const { code, err } = await run(["my", "nginx"]);
-    expect(code).toBe(1);
-    expect(err).toContain('unknown config key "my"');
-    expect(err).toContain("to send this as a prompt, use: tentacle -- config my nginx");
+    expect(code).toBe(2);
+    expect(err).toContain("Error · Unknown config key my");
+    expect(err).toContain("to send it as a prompt:\ntentacle -- config my nginx");
   });
 
   test("a real key path or a `key=value` gets NO prompt hint", async () => {
     seeded();
     // A key path that does not resolve is a near miss, not a sentence.
     const typo = await run(["model.foo=x"]);
-    expect(typo.err).toContain("unknown config key");
+    expect(typo.err).toContain("Unknown config key model.foo");
     expect(typo.err).not.toContain("as a prompt");
     // A command word (`get`, `list`, …) is never a prompt.
     expect((await run(["list"])).err).not.toContain("as a prompt");
@@ -759,7 +761,7 @@ describe("LOW-7: Ctrl+C / EOF at the hidden prompt cancels, and writes nothing",
       readSecret: async () => undefined as unknown as string,
     });
     expect(code).toBe(130);
-    expect(err.join("")).toContain("cancelled");
+    expect(err.join("")).toContain("Not changed");
     expect(out.join("")).toBe("");
     expect(sha(configPath)).toBe(before);
   });

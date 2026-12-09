@@ -44,7 +44,9 @@ import {
 } from "@tentacle/daemon";
 import { DEFAULT_STALE_AFTER_MS } from "./discovery.ts";
 import { EXIT } from "./exit-code.ts";
+import { tildePath } from "./pod-stderr-log.ts";
 import { RELAY_SECRET_FILE } from "./relay-secret.ts";
+import type { Voice } from "./say.ts";
 import { untrustedText } from "./untrusted-text.ts";
 import {
   type ProjectDaemonConfig,
@@ -61,6 +63,8 @@ export interface DevicesDeps {
   readonly out: (text: string) => void;
   /** STDERR: prose, questions, refusals. */
   readonly err: (text: string) => void;
+  /** The ONE voice (docs/feat/cli-voice-subcommands.md OD1). */
+  readonly say: Voice;
   readonly now: () => number;
   /** Present = interactive; absent = nobody can answer, so `reset` refuses. */
   readonly ask?: (prompt: string) => Promise<string>;
@@ -333,9 +337,14 @@ export function devicesCommand(deps: DevicesDeps): number {
   if (!registry.ok) {
     // F14: the file is named and never overwritten. `devices reset` is the way out.
     deps.err(
-      `[error] the device registry is unreadable: ${registry.path}: ${registry.reason}\nFix or remove it, or run \`tentacle devices reset\` for a new identity and an empty list.\n`,
+      deps.say.error("devices.registry_unreadable", {
+        what: "Couldn't read the device registry",
+        why: `${registry.reason} (${tildePath(registry.path)})`,
+        next: "tentacle devices reset",
+        exit: EXIT.failed,
+      }),
     );
-    return 1;
+    return EXIT.failed;
   }
   let running: DaemonRecord[] = [];
   try {
@@ -409,8 +418,14 @@ export async function disconnectCommand(word: string, deps: BrowserDeps): Promis
     deps.out(`${result.text}\n`);
     return 0;
   }
-  deps.err(`[error] ${result.text}\n`);
-  return 1;
+  deps.err(
+    deps.say.error("devices.disconnect_failed", {
+      what: "Couldn't disconnect",
+      why: result.text,
+      exit: EXIT.failed,
+    }),
+  );
+  return EXIT.failed;
 }
 
 /** `project · name · id8` — how an ambiguous match is listed (Owner Q7). */
@@ -442,11 +457,35 @@ function allMatches(devices: readonly PairedDevice[], word: string): PairedDevic
  * ambiguity is refused with `project · name · id8` per match, never guessed.
  * `--all-projects` revokes every entry the word names (the phone everywhere).
  */
+/** The device registry could not be read: the file is named and never overwritten (F14). */
+function unreadableRegistry(say: Voice, r: { path: string; reason: string }): string {
+  return say.error("devices.registry_unreadable", {
+    what: "Couldn't read the device registry",
+    why: `${r.reason} (${tildePath(r.path)})`,
+    exit: EXIT.failed,
+  });
+}
+
+function noMatch(say: Voice, word: string): string {
+  return say.error("devices.not_found", {
+    what: `No paired device matches ${untrustedText(word)}`,
+    exit: EXIT.failed,
+  });
+}
+
+function writeFailed(say: Voice, r: { path: string; reason: string }): string {
+  return say.error("devices.write_failed", {
+    what: "Couldn't write the device registry",
+    why: `${r.reason} (${tildePath(r.path)})`,
+    exit: EXIT.failed,
+  });
+}
+
 export function revokeCommand(word: string, deps: DevicesDeps): number {
   const registry = readRegistry(deps.configDir);
   if (!registry.ok) {
-    deps.err(`[error] the device registry is unreadable: ${registry.path}: ${registry.reason}\n`);
-    return 1;
+    deps.err(unreadableRegistry(deps.say, registry));
+    return EXIT.failed;
   }
   const devices = registry.registry.devices;
   const adoptions = readAdoptions(deps.configDir);
@@ -461,8 +500,8 @@ export function revokeCommand(word: string, deps: DevicesDeps): number {
   if (deps.allProjects === true) {
     chosen = allMatches(devices, word);
     if (chosen.length === 0) {
-      deps.err(`[error] no paired device matches '${untrustedText(word)}'\n`);
-      return 1;
+      deps.err(noMatch(deps.say, word));
+      return EXIT.failed;
     }
   } else {
     let resolved: ResolvedDevice;
@@ -478,12 +517,16 @@ export function revokeCommand(word: string, deps: DevicesDeps): number {
       if (resolved.reason === "ambiguous") {
         const list = resolved.matches.map((d) => `  ${describeEntry(d, adoptions)}`).join("\n");
         deps.err(
-          `[error] '${untrustedText(word)}' matches more than one device:\n${list}\nName the project with --project <dir> (or run it in that folder), use an id prefix, or --all-projects.\n`,
+          deps.say.error("devices.ambiguous", {
+            what: `${untrustedText(word)} matches more than one device`,
+            why: `${list}\nname the project with --project <dir>, use an id prefix, or --all-projects`,
+            exit: EXIT.failed,
+          }),
         );
       } else {
-        deps.err(`[error] no paired device matches '${untrustedText(word)}'\n`);
+        deps.err(noMatch(deps.say, word));
       }
-      return 1;
+      return EXIT.failed;
     }
     chosen = [resolved.device];
   }
@@ -492,8 +535,8 @@ export function revokeCommand(word: string, deps: DevicesDeps): number {
     chosen.map((device) => device.id),
   );
   if (!removed.ok) {
-    deps.err(`[error] cannot write the device registry: ${removed.path}: ${removed.reason}\n`);
-    return 1;
+    deps.err(writeFailed(deps.say, removed));
+    return EXIT.failed;
   }
   // The names are STDOUT: what the user asked for and what was done, the same
   // shape as `rm <name>` printing the workload it removed.
@@ -521,10 +564,8 @@ export async function resetCommand(
     // that wiped it would look exactly like a successful one.
     const current = readRegistry(deps.configDir);
     if (!current.ok) {
-      deps.err(
-        `[error] the device registry is unreadable: ${current.path}: ${current.reason}\nRemove it by hand if you want it gone.\n`,
-      );
-      return 1;
+      deps.err(unreadableRegistry(deps.say, current));
+      return EXIT.failed;
     }
     const identity = replaceIdentity(deps.configDir, {
       name: deps.name ?? deps.hostname ?? "",
@@ -532,8 +573,8 @@ export async function resetCommand(
       ...(deps.random !== undefined ? { random: deps.random } : {}),
     });
     if (!identity.ok) {
-      deps.err(`[error] cannot write a new identity: ${identity.path}: ${identity.reason}\n`);
-      return 1;
+      deps.err(writeFailed(deps.say, identity));
+      return EXIT.failed;
     }
     // Empty the list through the store, so the write is locked and atomic. The
     // phones are dropped HERE rather than by the new key alone: a daemon that
@@ -543,8 +584,8 @@ export async function resetCommand(
       current.registry.devices.map((device) => device.id),
     );
     if (!cleared.ok) {
-      deps.err(`[error] cannot clear the device registry: ${cleared.path}: ${cleared.reason}\n`);
-      return 1;
+      deps.err(writeFailed(deps.say, cleared));
+      return EXIT.failed;
     }
     // The mobile relay's ids rotate too (docs/feat/mobile-relay.md Q5): a leaked
     // laptop must be recoverable with ONE verb, and phones must re-pair after a
@@ -577,7 +618,11 @@ export async function resetCommand(
   }
   if (deps.ask === undefined) {
     deps.err(
-      "[error] `devices reset` needs a terminal to confirm it (or --yes): it gives this computer a new key and every paired phone must pair again\n",
+      deps.say.error("confirm.needs_yes", {
+        what: "Resetting this computer's identity needs confirming",
+        why: "every paired phone must pair again\npass --yes, or run it in a terminal",
+        exit: EXIT.usage,
+      }),
     );
     return EXIT.usage;
   }
@@ -585,7 +630,7 @@ export async function resetCommand(
     "Give this computer a NEW key? Every paired phone must pair again. [y/N] ",
   );
   if (!isYes(answer)) {
-    deps.err("Not reset.\n");
+    deps.err(deps.say.info("confirm.declined", "Not reset"));
     return EXIT.interrupted;
   }
   return reset();

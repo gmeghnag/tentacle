@@ -48,6 +48,7 @@ import {
   runFinished,
   statusOf,
 } from "./run-state.ts";
+import { type Voice, splitWhat } from "./say.ts";
 import { untrustedText } from "./untrusted-text.ts";
 import { isYes } from "./workspace-mount.ts";
 
@@ -69,6 +70,8 @@ export interface KeptDeps {
   readonly out: (text: string) => void;
   /** STDERR: everything else — notes, prose, errors, warnings, progress. */
   readonly err: (text: string) => void;
+  /** The ONE voice (docs/feat/cli-voice-subcommands.md OD1). */
+  readonly say: Voice;
   readonly now: () => number;
   readonly home: string;
   /** Dim marker for `err`'s lines (identity unless stderr is a colour terminal). */
@@ -407,26 +410,42 @@ async function rmOne(
   const kube = k8sNamed.some((m) => m.entry.engine === "kubernetes") ? kubeOf(deps) : undefined;
   if (found.kind === "none") {
     deps.err(
-      `[error] no kept container or pod named "${untrustedText(name)}" — see \`tentacle ps\`\n`,
+      deps.say.error("rm.not_found", {
+        what: `Couldn't remove ${untrustedText(name)}`,
+        why: "no kept container or pod by that name",
+        next: "tentacle ps",
+        exit: EXIT.failed,
+      }),
     );
-    return 1;
+    return EXIT.failed;
   }
   if (found.kind === "ambiguous") {
     deps.err(
-      `[error] ${ambiguousMessage(
-        name,
-        found.candidates.map((c) => c.entry),
-        kube,
-      )}\nNothing was removed.\n`,
+      deps.say.error("rm.ambiguous", {
+        ...splitWhat(
+          ambiguousMessage(
+            name,
+            found.candidates.map((c) => c.entry),
+            kube,
+          ),
+        ),
+        exit: EXIT.failed,
+      }),
     );
-    return 1;
+    return EXIT.failed;
   }
   const { entry, file } = found.match;
   const label = `${untrustedText(entry.name)} (${entry.engine}, ${untrustedText(whereOf(entry, kube))})`;
   const noun = entry.engine === "kubernetes" ? "pod" : "container";
   const cannotReach = (reason: string): number => {
-    deps.err(`[error] cannot reach ${label}: ${reason} — nothing removed, its entry is kept\n`);
-    return 1;
+    deps.err(
+      deps.say.error("rm.unreachable", {
+        what: `Couldn't reach ${label}`,
+        why: reason,
+        exit: EXIT.failed,
+      }),
+    );
+    return EXIT.failed;
   };
   const runDir = runDirIn(deps.dir, entry);
   const procOf = deps.procOf ?? laptopProc;
@@ -446,11 +465,15 @@ async function rmOne(
       runFinished(read, holder !== null, attachers(runDir, procOf).length);
     if (!deps.ask) {
       deps.err(
-        holder
-          ? `[error] ${label} is owned by a detached run (pid ${holder.pid}). Pass -f to stop it and remove it without asking.\n`
-          : `[error] ${label} ${runningReason(finished)}. Pass -f to remove it without asking.\n`,
+        deps.say.error("rm.in_use", {
+          what: holder
+            ? `${label} is owned by a detached run (pid ${holder.pid})`
+            : `${label} ${runningReason(finished)}`,
+          why: holder ? "pass -f to stop it and remove it" : "pass -f to remove it",
+          exit: EXIT.failed,
+        }),
       );
-      return 1;
+      return EXIT.failed;
     }
     const prompt = holder
       ? relayRemoveConfirmation(
@@ -461,7 +484,7 @@ async function rmOne(
         )
       : removeConfirmation(entry, kube, finished);
     if (!isYes(await deps.ask(prompt))) {
-      deps.err("Not removed.\n");
+      deps.err(deps.say.info("confirm.declined", "Not removed"));
       return EXIT.interrupted;
     }
   }
@@ -475,9 +498,13 @@ async function rmOne(
       await (deps.stopRelay ?? ((dir) => stopDetachedRun(dir, RM_STOP_GRACE_MS, procOf)))(runDir);
     } catch (error) {
       deps.err(
-        `[error] could not stop the detached run (pid ${holder.pid}): ${message(error)} — nothing removed\n`,
+        deps.say.error("rm.stop_failed", {
+          what: `Couldn't stop the detached run (pid ${holder.pid})`,
+          why: message(error),
+          exit: EXIT.failed,
+        }),
       );
-      return 1;
+      return EXIT.failed;
     }
   }
   const removal = await removeVerifiedKept(entry, file, deps);
@@ -489,7 +516,10 @@ async function rmOne(
   const entryLeft = (forgetError: string | undefined): void => {
     if (forgetError !== undefined) {
       deps.err(
-        `[warn] its entry in the kept index was not dropped: ${forgetError} — delete that file by hand\n`,
+        deps.say.warning("rm.index_not_dropped", {
+          what: `${label} removed, but its kept-index entry was not dropped`,
+          why: `${forgetError}\ndelete that file by hand`,
+        }),
       );
     }
   };
@@ -497,14 +527,24 @@ async function rmOne(
     case "unreachable":
       return cannotReach(removal.reason);
     case "failed":
-      deps.err(`[error] removing ${label} failed: ${removal.reason} — its entry is kept\n`);
-      return 1;
+      deps.err(
+        deps.say.error("rm.failed", {
+          what: `Couldn't remove ${label}`,
+          why: removal.reason,
+          exit: EXIT.failed,
+        }),
+      );
+      return EXIT.failed;
     case "foreign":
       // "dropped its stale entry" only when it really was dropped (finding B).
       deps.err(
-        `[error] ${label} is no longer a tentacle-kept ${noun} (no tentacle managed + kept labels) — left it alone${
-          removal.forgetError === undefined ? "; dropped its stale entry" : ""
-        }\n`,
+        deps.say.error("rm.not_kept", {
+          what: `${label} is no longer a tentacle-kept ${noun}`,
+          why: `no tentacle managed + kept labels${
+            removal.forgetError === undefined ? " · its stale entry was dropped" : ""
+          }`,
+          exit: EXIT.failed,
+        }),
       );
       entryLeft(removal.forgetError);
       dropRunDir(runDir, deps.err);
@@ -528,9 +568,13 @@ async function rmOne(
       // R3: the name now holds a KEPT workload that is not this entry's (its own
       // `created` is another's). Nothing was deleted; the stale entry is dropped.
       deps.err(
-        `[error] ${label} now names another tentacle workload (its creation time is not this entry's) — left it alone${
-          removal.forgetError === undefined ? "; dropped its stale entry" : ""
-        }\n`,
+        deps.say.error("rm.not_kept", {
+          what: `${label} now names another tentacle workload`,
+          why: `its creation time is not this entry's${
+            removal.forgetError === undefined ? " · its stale entry was dropped" : ""
+          }`,
+          exit: EXIT.failed,
+        }),
       );
       entryLeft(removal.forgetError);
       dropRunDir(runDir, deps.err);

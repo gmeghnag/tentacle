@@ -14,7 +14,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectPosixMode, posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import type { ConfigOp } from "../src/config-args.ts";
-import { type ConfigFs, nodeConfigFs, runConfig } from "../src/config-run.ts";
+import { type ConfigFs, nodeConfigFs, runConfig as rawRunConfig } from "../src/config-run.ts";
+import { createVoice } from "../src/say.ts";
+
+/** `runConfig`, with the messages rendered as the user reads them (`err`), through the ONE voice. */
+const voice = createVoice({ colour: false });
+const runConfig = async (input: Parameters<typeof rawRunConfig>[0]) => {
+  const result = await rawRunConfig(input);
+  return { ...result, err: voice.render(result.messages) };
+};
 
 let dir: string;
 let configDir: string;
@@ -363,7 +371,7 @@ describe("unset", () => {
     );
     expect(declined.code).toBe(130);
     expect(asked.length).toBe(1);
-    expect(declined.err).toContain("not changed");
+    expect(declined.err).toContain("Not changed");
     expect(readFileSync(configPath, "utf8")).toBe(original);
     const direct = await run({ kind: "unset", key: "profiles.work" }, { yes: true });
     expect(direct.code).toBe(0);
@@ -384,8 +392,7 @@ describe("unset", () => {
   test("a missing file is a clear error", async () => {
     const { code, err } = await run({ kind: "unset", key: "autoWake" });
     expect(code).toBe(1);
-    expect(err).toContain("is not set in");
-    expect(err).toContain("config.jsonc");
+    expect(err).toContain("is not set");
     // Nothing was created by a refused unset.
     expect(readdirSync(dir)).toEqual([]);
   });
@@ -421,22 +428,21 @@ describe("HIGH-1: a secret inside an object/array value on argv is refused", () 
     seeded();
     const entry = await run(setOp("models.claude.apiKey", "sk-LEAK21"));
     expect(entry.err).toContain('tentacle config models.claude.apiKeyCommand "pass show tentacle"');
-    expect(entry.err).toContain("tentacle explain models.claude.apiKeyCommand");
     const main = await run(setOp("model.apiKey", "sk-LEAK22"));
     expect(main.err).toContain('tentacle config model.apiKeyCommand "pass show tentacle"');
   });
 
   for (const { key, text, secret, profile } of CASES) {
-    test(`refused, exit 1, bytes unchanged, no secret in the output: ${key} (profile: ${profile ?? "—"})`, async () => {
+    test(`refused, exit 2, bytes unchanged, no secret in the output: ${key} (profile: ${profile ?? "—"})`, async () => {
       const original = seeded();
       const opts = profile === undefined ? {} : { profile };
       const { code, out, err } = await run(setOp(key, text), opts);
-      expect(code).toBe(1);
+      expect(code).toBe(2);
       expect(`${out}${err}`).not.toContain(secret);
       expect(readFileSync(configPath, "utf8")).toBe(original);
       // The refusal names the secret KEY (a path, never a value) and the safe forms.
-      expect(err).toContain("refusing a secret on the command line");
-      expect(err).toContain("stdin");
+      expect(err).toContain("Refusing a secret on the command line");
+      expect(err).toContain("or pipe it");
     });
   }
 
@@ -572,7 +578,7 @@ describe("HIGH-2/Q-B: get and list render only the masked tree", () => {
     expect(readFileSync(configPath, "utf8")).toContain('"${LOCAL_API_KEY}"');
     // A literal key is still refused, and never echoed.
     const refused = await run(setOp("providers.local.apiKey", "sk-LEAK30"));
-    expect(refused.code).toBe(1);
+    expect(refused.code).toBe(2);
     expect(`${refused.out}${refused.err}`).not.toContain("sk-LEAK30");
   });
 
@@ -610,8 +616,8 @@ describe("HIGH-2/Q-B: get and list render only the masked tree", () => {
     expect(gotPlain.out.trim()).toBe('{"model":"qwen3","apiKey":***,"foo":"hello-typo"}');
     // `get <unknown key>` still refuses before rendering anything.
     const refused = await run({ kind: "get", key: "model2" }, { json: true });
-    expect(refused.code).toBe(1);
-    expect(refused.err).toContain("unknown config key");
+    expect(refused.code).toBe(2);
+    expect(refused.err).toContain("Error · Unknown config key model2");
     expect(`${refused.out}${refused.err}`).not.toContain("visible");
   });
 });
@@ -631,7 +637,7 @@ describe("MEDIUM-3: an error never carries the value that failed", () => {
       { kind: "set", key: "mcpServers.fs.args", value: { from: "stdin" } },
       { readStdin: async () => `${SECRET}\n` },
     );
-    expect(args.code).toBe(1);
+    expect(args.code).toBe(2);
     expect(`${args.out}${args.err}`).not.toContain(SECRET);
     expect(args.err).toContain("JSON array");
     // `env` is a secret map: a non-object value fails types.
@@ -639,7 +645,7 @@ describe("MEDIUM-3: an error never carries the value that failed", () => {
       { kind: "set", key: "mcpServers.fs.env", value: { from: "stdin" } },
       { readStdin: async () => `${SECRET}\n` },
     );
-    expect(env.code).toBe(1);
+    expect(env.code).toBe(2);
     expect(`${env.out}${env.err}`).not.toContain(SECRET);
     expect(env.err).toContain("JSON object");
     // A secret leaf whose value fails the schema (min(1)) — through the prompt.
@@ -656,7 +662,7 @@ describe("MEDIUM-3: an error never carries the value that failed", () => {
     // `tools.writableDirs` is not secret, but the VALUE is what must not escape:
     // the whole-file validate's message is the mediator here.
     const result = await run(setOp("tools.maxParallel", SECRET));
-    expect(result.code).toBe(1);
+    expect(result.code).toBe(2);
     expect(`${result.out}${result.err}`).not.toContain(SECRET);
   });
 });
@@ -699,7 +705,7 @@ describe("LOW-8: an lstat error other than ENOENT is reported as itself", () => 
     };
     const { code, err } = await run(setOp("autoWake", "true"), { fs: refusing });
     expect(code).toBe(1);
-    expect(err).toContain("EACCES: permission denied");
+    expect(err).toContain("permission denied");
     expect(err).toContain("config.jsonc");
     expect(err).not.toContain("not a regular file");
   });
@@ -720,9 +726,9 @@ describe("config list: keys this version ignores", () => {
     const got = await run({ kind: "list", setOnly: false });
     expect(got.code).toBe(0);
     expect(got.err).toContain(
-      "[notice] ○ Ignored config keys this version does not know: beta.futureToggle",
+      "○ Ignored config keys this version does not know: beta.futureToggle",
     );
-    expect(got.err).toContain("[notice] ⚠ Ignored SECURITY config keys");
+    expect(got.err).toContain("⚠ Ignored SECURITY config keys");
     expect(got.err).toContain("desktop.futureSec");
     expect(readFileSync(configPath, "utf8")).toBe(original);
   });
@@ -732,6 +738,6 @@ describe("config list: keys this version ignores", () => {
     writeFileSync(configPath, '{\n  "maxIterations": 8\n}\n');
     const got = await run({ kind: "list", setOnly: false });
     expect(got.code).toBe(0);
-    expect(got.err).not.toContain("[notice]");
+    expect(got.err).not.toContain("Ignored");
   });
 });
