@@ -1,0 +1,1 @@
+- **A killed shell call now explains a command's own `timeout`.** When the command runs `timeout N …` with N not shorter than the call's limit, the «killed» note says that the call's limit fired first and suggests a larger `timeout`.
