@@ -458,4 +458,23 @@ error in any file this task touched.
 
 ## Review
 
-*(empty until reviewed)*
+*— claude-opus-5-5, 2026-12-09* (fresh context; same model as the plan's author, different from the executor — deepseek)
+
+**Verdict: APPROVE-WITH-NITS.** No HIGH/MEDIUM finding.
+
+**Gate:** `bun run check` green — typecheck (incl. `tsc -p apps/mobile`, which resolved here), lint clean, test 25991 pass / 24 skip / 0 fail (1805 files).
+
+**Mutations (each reverted, tree byte-clean by `git status`):**
+1. `webGrantCaller` principal check narrowed to `web` only → G2 (token principal with issuer) FAILS. ✔
+2. `sasOf` uses the card's key instead of the pinned `computerKey` → "SAS is from the PINNED computer key" FAILS. ✔
+3. `issueWebGrant` registry/adoptable refusal disabled → "registry device key and adoptable legacy key are refused" FAILS. ✔
+
+**Attacks tried:** (a) browser/pod/pairing reaching `device/web_*`: allowlist + pairing gate + principal check, issuer = `principal.id` (forged param stripped, G4) — holds. (b) Peer serialization: all three handlers synchronous, no await/lock — holds. (c) Strip schemas, bounded fields, refusal as bounded string; no `.strict()`; three additive methods, no `protocol.d/` needed — holds. (d) Origin look-alikes: raw-string exact match for `official` — holds. (e) SAS only shown when Connect is enabled, from pinned key — holds. (f) Privacy scan of the diff (IPs, user/host names, key paths) — nothing.
+
+**Nits (no change required to merge):**
+- `connection.ts:983-989`: the `discover()` JSDoc now sits above `webGrantCaller` (the new methods were inserted between it and `discover()` at :1052).
+- `methods.ts:416`, `web-grant.ts:9`: say `granted: false`; the wire tag is `status: "refused"`.
+- `App.tsx` never passes `lastComputerId`, so the default computer is the first connected one, not "the computer last used" (plan §5).
+- E2E: no simulator flow exists for this slice, so I did not run the iOS gate; nothing to show red→green.
+
+**Executor:** followed the plan; drift (`status` tag) is justified by the JSON-Schema export. Its "mobile typecheck unverified" note is now resolved by this gate run.
