@@ -254,6 +254,23 @@ describe("an E2E v4 handshake with the web backend as initiator (wire unchanged)
   });
 });
 
+describe("a native result of the wrong length is refused, never passed on", () => {
+  const short = (next: (...a: unknown[]) => Promise<unknown>, ...args: unknown[]) =>
+    next(...args).then((b) => (b as ArrayBuffer).slice(0, -1));
+
+  test("a 3308-byte signature: sign rejects PqError", async () => {
+    const identity = await webCryptoPq(wrapSubtle({ sign: short })).generateIdentity();
+    await expect(identity.sign(enc("m"), CTX)).rejects.toThrow(PqError);
+  });
+
+  test("a 31-byte shared secret: kemDecaps rejects PqError", async () => {
+    const kem = webCryptoPq(wrapSubtle({ decapsulateBits: short }));
+    const { ek, dk } = await kem.kemKeygen();
+    const sent = await kem.kemEncaps(ek);
+    await expect(kem.kemDecaps(dk, sent.ct)).rejects.toThrow(PqError);
+  });
+});
+
 describe("detectWebCryptoPq: a trial run, never a name check", () => {
   test("Bun's WebCrypto passes and hands out the webcrypto backend", async () => {
     const r = await detectWebCryptoPq(crypto.subtle);
@@ -275,6 +292,21 @@ describe("detectWebCryptoPq: a trial run, never a name check", () => {
       "ML-KEM encapsulateBits missing",
       wrapSubtle({ encapsulateBits: () => notSupported() }),
       "no-ml-kem",
+    ],
+    [
+      "ML-KEM round trip yields a different secret",
+      wrapSubtle({
+        decapsulateBits: (next, ...args) =>
+          next(...args).then((ss) => new Uint8Array(ss as ArrayBuffer).map((b) => b ^ 0xff).buffer),
+      }),
+      "no-ml-kem",
+    ],
+    [
+      "ML-DSA sign returns a 3308-byte signature",
+      wrapSubtle({
+        sign: (next, ...args) => next(...args).then((sig) => (sig as ArrayBuffer).slice(0, -1)),
+      }),
+      "no-ml-dsa",
     ],
     [
       "ML-DSA generateKey NotSupportedError",

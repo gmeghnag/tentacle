@@ -525,6 +525,42 @@ S1 DONE: backend, detect, subpath, tests (red → green, 7 mutations killed),
 Chrome repro both ways. Unverified here: the whole-repo gate (`bun run check`) —
 run by the orchestrator's script.
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-09*
+
+Review finding 1 (MEDIUM), tests only — `packages/transport/test/pq-webcrypto.test.ts`;
+no production code touched.
+
+- **KEM secret equality:** new detect case «ML-KEM round trip yields a different
+  secret» (`decapsulateBits` fake flips every byte) → `no-ml-kem`.
+- **Length check:** the reviewer's suggested detect case (`sign` → 3308 bytes →
+  `no-ml-dsa`) is kept as a refusal contract but is **vacuous for the length
+  check** — M9 survived it (a short signature fails `verify` anyway, so detect
+  refuses either way). The check is pinned at the backend's output instead: new
+  `describe` «a native result of the wrong length is refused, never passed on»
+  — `identity.sign` with a 3308-byte native signature and `kemDecaps` with a
+  31-byte native secret each reject `PqError`.
+
+Red = mutation (the code was already right; runner
+`.tentacle/tmp/web-pq-webcrypto/mutate-fix1.ts`, restores the file):
+
+```
+M8 KEM trial ignores secret equality: 24 pass, 1 fail
+   (fail) … ML-KEM round trip yields a different secret → refused
+M9 exact() skips the length check: 23 pass, 2 fail
+   (fail) … a 3308-byte signature: sign rejects PqError
+   (fail) … a 31-byte shared secret: kemDecaps rejects PqError
+restored true
+```
+
+(First pass, before the length `describe` existed: `M9 … 23 pass, 0 fail` — the
+reviewer's detect-only case alone did not kill it.)
+
+Green: `bun test packages/transport/test/pq-webcrypto.test.ts` → `25 pass, 0 fail`.
+`bunx biome check` on the test file → clean; scratch `tsc` (with `lib.dom`) on
+the backend + test → clean. Whole-repo gate: run by the orchestrator's script.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-09* (fresh context; same model as the planner — shared blind spots possible; executor was DeepSeek)
