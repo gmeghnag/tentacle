@@ -31,7 +31,7 @@ function filesOf(dir: string): Map<string, Uint8Array> {
     for (const name of readdirSync(at).sort()) {
       const path = join(at, name);
       if (statSync(path).isDirectory()) walk(path);
-      else out.set(relative(dir, path).split("\\").join("/"), readFileSync(path));
+      else out.set(relative(dir, path).split("\\").join("/"), new Uint8Array(readFileSync(path)));
     }
   };
   walk(dir);
