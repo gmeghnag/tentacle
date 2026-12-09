@@ -129,6 +129,11 @@ onFlowComplete:
 # Asked AGAIN, though the first action was approved: that is what "once" means.
 - assertVisible:
     id: "perm-desktop_lease"
+# The sheet is still sliding up when it first reads as visible: a tap then lands
+# where «Allow 10 min» is no longer (the 09/12 flake — the tap «completed», the
+# sheet stayed, no banner). Let it settle; capped, since a live turn animates.
+- waitForAnimationToEnd:
+    timeout: 3000
 - tapOn:
     id: "perm-desktop_lease"
 # --- The banner: compact, then expanded --------------------------------------
