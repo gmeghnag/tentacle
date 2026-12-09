@@ -206,4 +206,22 @@ Gate before done: `bun run check` (typecheck, lint, test) green against the base
 
 ## Review
 
-*— pending*
+*— claude-opus-5-5, 2026-12-09* (fresh context; same model as the planner, different from the executor)
+
+**Verdict: REQUEST-CHANGES** (one MEDIUM, test-only fix).
+
+**Findings**
+
+1. **MEDIUM — the one production wiring of the grant scope is unpinned.** `apps/web/src/link-driver.ts:127` (`scope: effect.granted.scope`) is the only place a real page learns it holds Chat scope; `attachState` fails closed without it (`web-session.ts`, `input.scope !== "chat"`). Mutation: delete that line → `apps/web/test/` stays **114/114 green**. Scenario: a refactor drops it and every Chat grant in production shows the paperclip dimmed "Read-only access" — the whole feature silently dead, no test red. Fix: a link-driver test asserting `start` receives the granted `scope` (chat and read).
+2. LOW — `giveChipsBack` (`web-session.ts`, `chips = [...back, ...chips]`) can exceed the 5-chip cap if the user attaches more between send and a pre-ack refusal; the next send then fails the wire schema until chips are removed. Recoverable; note only.
+3. LOW — the absent-scope ⇒ off default is untested (mutating `!== "chat"` to `=== "read"` stays green).
+
+**Gate:** `bun run typecheck` clean; `bun run lint` clean (3492 files); touched files (`web-allowlist`, `web-blob`, `apps/web/test/`) 132 pass / 0 fail; full `bun run test` 26379 pass / 24 skip / 5 fail — the 5 are timeouts in `docker/test/ssh-dialer.test.ts` and `cli/test/serve-start.test.ts` (233 s run under load), both files **39/39 green in isolation**, untouched by this diff.
+
+**Mutations (reverted, tree clean):** `blob/close` denied → 2 red (allowlist + Test 5) ✓; Read scope given `WEB_CHAT_METHODS` → 3 red (incl. Test 2) ✓; scope dropped in link-driver → 0 red ✗ (finding 1); fail-open scope default → 0 red (finding 3).
+
+**Attacks tried:** Read-only `blob/open`/`blob/close`/forged frame — refused, link closes (Test 2 holds); Chat `blob/open` naming `S2` — `Unauthorized` before schema parse (`assertWebAllowed` session check covers `BlobOpen`); cross-session ref reuse — `not_uploaded`; `blob/close` admitted by method+scope only — safe, stream ids are connection-scoped; Stop hidden while chips wait during a turn — Escape still stops (`composer-keys.ts:24`), the phone's rule; privacy scan of the diff — no IP/host/user/key path.
+
+**What holds:** the load-bearing assumption (one gated door, session store) is true; no §7 invariant broken; no protocol change, so no `protocol.d/` note is needed. No `apps/mobile` file changed, so the simulator gate was not run.
+
+**Executor:** followed the plan file-for-file; honest about the browser-only unverified part; missed pinning the driver wiring.
