@@ -4,7 +4,7 @@
  * Every argv and script is `remote-plan.ts`'s.
  */
 import { type ChildProcess, spawn } from "node:child_process";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { IosMajor } from "./preflight.ts";
@@ -15,17 +15,23 @@ import {
   MKDIR_SCRIPT,
   PREFLIGHT_SCRIPT,
   REMOVE_SCRIPT,
+  RUN_SCRIPT,
   type RemoteConfig,
   childEndedNormally,
   gitSshCommand,
   lockOwner,
+  parseAppPath,
   preflightArgs,
+  prepareArgs,
+  prepareCode,
   pushArgv,
   remoteAppDir,
+  remotePrepareDir,
   removeLockCommand,
   rsyncArgv,
   sshArgv,
 } from "./remote-plan.ts";
+import { flushLines, frameLines, relayLine } from "./shard.ts";
 
 interface Ran {
   readonly code: number | null;
@@ -161,7 +167,14 @@ export interface RemoteSession {
 /** Lock, sync the code, preflight. Throws (the lock released) on any failure. */
 export async function openRemote(
   config: RemoteConfig,
-  options: { repo: string; runId: number; parentDir: string; only: IosMajor | undefined },
+  options: {
+    repo: string;
+    runId: number;
+    parentDir: string;
+    only: IosMajor | undefined;
+    /** False in remote-only: that host builds, so its preflight checks CocoaPods. */
+    prebuilt: boolean;
+  },
 ): Promise<RemoteSession> {
   const release = await holdLock(config, options.runId);
   try {
@@ -180,7 +193,11 @@ export async function openRemote(
     await step("checkout/install", sshArgv(config, CHECKOUT_SCRIPT, [dir, sha]));
     await step(
       "preflight",
-      sshArgv(config, PREFLIGHT_SCRIPT, preflightArgs(dir, config.udids, options.only)),
+      sshArgv(
+        config,
+        PREFLIGHT_SCRIPT,
+        preflightArgs(dir, config.udids, options.only, options.prebuilt),
+      ),
     );
     return { dir, release };
   } catch (error) {
@@ -203,6 +220,110 @@ export async function copyApp(config: RemoteConfig, dir: string, app: string): P
     console.error(error instanceof Error ? error.message : String(error));
     return false;
   }
+}
+
+/**
+ * Remote-only (docs/feat/m1-app-build.md): the second Mac runs the Swift suite
+ * and builds (or reuses its cached) app, through the same kill-on-disconnect
+ * wrapper as a shard — stdin stays OPEN, and closing it TERMs the remote run.
+ * Its lines are relayed with a ` [prepare]` suffix and kept in `prepare.log`.
+ * Returns `prepareCode`'s meaning; on any failure the remote build logs are
+ * fetched into `<parentDir>/prepare/` (best effort).
+ */
+export async function prepareRemote(
+  config: RemoteConfig,
+  dir: string,
+  udid: string,
+  options: {
+    runId: number;
+    only: IosMajor | undefined;
+    noAppCache: boolean;
+    parentDir: string;
+  },
+): Promise<{ readonly code: number; readonly appPath: string | undefined }> {
+  const args = prepareArgs({
+    dir,
+    udid,
+    runId: options.runId,
+    only: options.only,
+    noAppCache: options.noAppCache,
+  });
+  const [command = "", ...argv] = sshArgv(config, RUN_SCRIPT, args);
+  const child = spawn(command, argv, { stdio: ["pipe", "pipe", "pipe"] });
+  child.stdin?.on("error", () => {});
+  const lines: string[] = [];
+  const stdoutLines: string[] = [];
+  const streams: { carry: Uint8Array; source: typeof child.stdout; out?: string[] }[] = [
+    { carry: new Uint8Array(0), source: child.stdout, out: stdoutLines },
+    { carry: new Uint8Array(0), source: child.stderr },
+  ];
+  const emit = (line: string, out: string[] | undefined): void => {
+    lines.push(line);
+    out?.push(line);
+    console.log(relayLine("prepare", line));
+  };
+  for (const stream of streams) {
+    stream.source?.on("data", (chunk: Buffer) => {
+      const framed = frameLines(stream.carry, chunk);
+      stream.carry = framed.carry;
+      for (const line of framed.lines) {
+        emit(line, stream.out);
+      }
+    });
+  }
+  // Ctrl+C here closes the channel: the wrapper TERMs the remote run and its group.
+  const forward = (): void => {
+    child.kill("SIGTERM");
+  };
+  process.on("SIGINT", forward);
+  process.on("SIGTERM", forward);
+  let ended: number | null;
+  try {
+    ended = await new Promise<number | null>((done) => {
+      child.on("error", () => done(null));
+      child.on("close", (status) => done(status));
+    });
+  } finally {
+    process.off("SIGINT", forward);
+    process.off("SIGTERM", forward);
+  }
+  for (const stream of streams) {
+    for (const line of flushLines(stream.carry)) {
+      emit(line, stream.out);
+    }
+  }
+  await mkdir(options.parentDir, { recursive: true });
+  await writeFile(join(options.parentDir, "prepare.log"), `${lines.join("\n")}\n`);
+  const appPath = parseAppPath(stdoutLines.join("\n"));
+  const code = prepareCode(ended, appPath);
+  if (code === 0) {
+    return { code, appPath };
+  }
+  console.error(`remote prepare failed (exit ${ended}): gate exit ${code}`);
+  await fetchPrepareLogs(
+    config,
+    remotePrepareDir(dir, options.runId),
+    join(options.parentDir, "prepare"),
+  );
+  return { code, appPath: undefined };
+}
+
+/** A failed prepare's build logs, copied home; best effort, the path printed. */
+export async function fetchPrepareLogs(
+  config: RemoteConfig,
+  remoteDir: string,
+  localDir: string,
+): Promise<boolean> {
+  await mkdir(localDir, { recursive: true });
+  const ran = await run(rsyncArgv(config, `${config.host}:${remoteDir}/`, `${localDir}/`));
+  if (ran.code !== 0) {
+    console.error(
+      `could not fetch the remote build logs (exit ${ran.code})\n  kept: ${config.host}:${remoteDir}`,
+    );
+    return false;
+  }
+  console.error(`remote build logs: ${localDir}`);
+  return true;
 }
 
 /**

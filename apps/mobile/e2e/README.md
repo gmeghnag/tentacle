@@ -84,7 +84,7 @@ E2E_REMOTE_HOST=user@host E2E_REMOTE_SIM_UDID=<udidR>[,…] \
 ```
 
 This Mac builds the app and runs the Swift suite, so at least one local udid is
-required. Without a host nothing changes. A flag wins over its env var.
+required (unless `--remote-only`, below). Without a host nothing changes. A flag wins over its env var.
 
 | flag | env | |
 |---|---|---|
@@ -102,10 +102,34 @@ exit `2` before any build; there is no silent local-only run. A lost connection
 makes that shard's unreported flows RED. `90-perf-stream` (and its group) always
 runs locally. `--hold` is refused with a host.
 
+### Only the second Mac (docs/feat/m1-app-build.md)
+
+```sh
+E2E_REMOTE_HOST=user@host E2E_REMOTE_SIM_UDID=<udidR>[,…] \
+  scripts/e2e-gate.sh --remote-only [--only …]   # or E2E_REMOTE_ONLY=1, no argument
+```
+
+No local simulator and no Xcode work here: after the lock, sync and preflight
+(which now checks CocoaPods there, since it builds), ONE prepare child on the
+second Mac runs the Swift suite (aws-lc first), boots the first remote simulator
+and builds the app, or installs its own cached build of the same tree (the cache
+lives in the remote checkout and survives between gates). Its lines are relayed
+with ` [prepare]` and kept in `prepare.log`; every remote shard installs that
+app. `90-perf-stream` runs remote in this mode: its budget is measured on the
+host that built and runs the app. `parent.json` says `"appHost": "remote"`.
+
+A local udid next to it (`--udid`, `E2E_SIM_UDID`) is exit `2`, never ignored;
+so is `--remote-only` without a host. `--app` and `--platform android` are
+refused. A failed prepare keeps its code (`2` = a prerequisite or the Swift
+suite, anything else = the build) and its remote build logs are fetched into
+`<run>/prepare/`; a connection lost or a Ctrl+C during it is exit `3` (the
+remote run and its `xcodebuild` are TERMed, the lock released).
+
 **One-time host setup.** The Mac needs Xcode, the iOS simulator runtime, Bun,
-Maestro and a JDK (no CocoaPods), key-based ssh with the host key already
-accepted, and, if a non-interactive shell does not find the tools,
-`~/.tentacle-e2e/env.sh` on THAT Mac:
+Maestro and a JDK, key-based ssh with the host key already accepted, and, if a
+non-interactive shell does not find the tools, `~/.tentacle-e2e/env.sh` on THAT
+Mac. For `--remote-only` it also builds, so it needs CocoaPods, and aws-lc's
+tools: cmake, ninja, Go and perl (`scripts/awslc-ios.ts`):
 
 ```sh
 eval "$(/opt/homebrew/bin/brew shellenv)"

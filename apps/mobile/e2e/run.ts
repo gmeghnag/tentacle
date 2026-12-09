@@ -120,6 +120,8 @@ export function parseArgs(argv: readonly string[]): {
   readonly preflightOnly?: true;
   readonly platform?: "android";
   readonly apk?: string;
+  readonly remoteOnly?: true;
+  readonly prepare?: string;
 } {
   // `--shard-of <parentRunDir>`: this process is ONE shard of a parallel run
   // (docs/feat/e2e-parallel-gate.md D5). It never builds (`--app` is required,
@@ -189,6 +191,18 @@ export function parseArgs(argv: readonly string[]): {
     }
     udid = value;
   }
+  const prepareAt = argv.indexOf("--prepare");
+  let prepare: string | undefined;
+  if (prepareAt !== -1) {
+    const value = argv[prepareAt + 1];
+    if (value === undefined || value.startsWith("--")) {
+      throw new Error("--prepare needs a value (the absolute prepare dir)");
+    }
+    if (!value.startsWith("/")) {
+      throw new Error("--prepare needs an absolute dir");
+    }
+    prepare = value;
+  }
   const flowsAt = argv.indexOf("--only");
   let flows: string | undefined;
   if (flowsAt !== -1) {
@@ -214,9 +228,39 @@ export function parseArgs(argv: readonly string[]): {
     ...(argv.includes("--preflight-only") ? { preflightOnly: true as const } : {}),
     ...(platform === undefined ? {} : { platform }),
     ...(apk === undefined ? {} : { apk }),
+    ...(argv.includes("--remote-only") ? { remoteOnly: true as const } : {}),
+    ...(prepare === undefined ? {} : { prepare }),
   };
   if (withFlows.prebuilt && app === undefined && !withFlows.preflightOnly) {
     throw new Error("--prebuilt needs --app (there is no build on this path)");
+  }
+  // `--remote-only` (docs/feat/m1-app-build.md): a PARENT form for iOS. The
+  // second Mac builds, so a local `--app` would be ignored: refused instead.
+  if (withFlows.remoteOnly) {
+    if (platform === "android") {
+      throw new Error("--remote-only is iOS only (no --platform android)");
+    }
+    if (shardOf !== undefined || prepare !== undefined || withFlows.preflightOnly) {
+      throw new Error("--remote-only takes no --shard-of / --prepare / --preflight-only");
+    }
+    if (app !== undefined) {
+      throw new Error("--remote-only takes no --app (the second Mac builds its own)");
+    }
+  }
+  // `--prepare <absDir>`: the remote-only parent's pre-shard work on the host
+  // that runs the shards — Swift suite, boot, build or cache hit, `app-path:`.
+  if (prepare !== undefined) {
+    if (udid === undefined || udid.includes(",")) {
+      throw new Error("--prepare needs exactly one --udid");
+    }
+    if (
+      shardOf !== undefined ||
+      app !== undefined ||
+      withFlows.prebuilt ||
+      withFlows.preflightOnly
+    ) {
+      throw new Error("--prepare takes no --shard-of / --app / --prebuilt / --preflight-only");
+    }
   }
   // A shard is ONE simulator on a build the parent made: without `--app` it
   // would build too (two xcodebuilds racing the same DerivedData), and a
@@ -511,6 +555,49 @@ async function preflightOnly(
   return 0;
 }
 
+/**
+ * `--prepare <absDir>` (docs/feat/m1-app-build.md): the remote-only parent's
+ * pre-shard work, on the host that runs the shards. It BUILDS, so CocoaPods is
+ * required (no `prebuilt`); the Swift suite first builds aws-lc, which the pod
+ * needs. Prints `app-path: <abs .app>` last; exits with the build's code.
+ */
+async function prepareHost(
+  dir: string,
+  udid: string,
+  only: IosMajor | undefined,
+  noAppCache: boolean,
+): Promise<number> {
+  const choice = deviceChoice(await simctlDevices(), udid, only);
+  if (choice.kind !== "device") {
+    console.error(
+      choice.kind === "unknown" ? choice.message : `e2e:mobile: ${udid} is not a device`,
+    );
+    return 2;
+  }
+  const missing = await missingPrerequisites([choice.major]);
+  if (missing.length > 0) {
+    console.error(missingText(missing));
+    return 2;
+  }
+  if ((await runSwiftTests()) !== 0) {
+    console.error("e2e:mobile: `bun run test:swift` failed (aws-lc build, PushCore/PqCore suites)");
+    return 2;
+  }
+  await mkdir(dir, { recursive: true });
+  await bootSimulator(udid);
+  const resolved = await resolveApp({
+    device: udid,
+    runDir: dir,
+    major: choice.major,
+    app: undefined,
+    noAppCache,
+  });
+  if (resolved.code === 0 && resolved.appPath !== undefined) {
+    console.log(`app-path: ${resolved.appPath}`);
+  }
+  return resolved.code;
+}
+
 async function main(): Promise<number> {
   const args = parseArgs(process.argv.slice(2));
   // Checked before any build, so a typo fails in a second, not after one.
@@ -524,15 +611,27 @@ async function main(): Promise<number> {
     console.error(metaErrors.join("\n"));
     return 2;
   }
+  // Remote-only (docs/feat/m1-app-build.md): NO local simulator; `parseRemote`
+  // below refuses a local one given next to it. A child never is one.
+  const remoteOnly =
+    !android &&
+    args.shardOf === undefined &&
+    args.prepare === undefined &&
+    (args.remoteOnly === true || process.env.E2E_REMOTE_ONLY === "1");
   // Android: `--udid` is an optional adb serial (`pickSerial` picks the only one).
   const udids = android
     ? args.udid === undefined
       ? []
       : [args.udid]
-    : parseUdids(args.udid ?? process.env.E2E_SIM_UDID ?? "");
+    : remoteOnly
+      ? []
+      : parseUdids(args.udid ?? process.env.E2E_SIM_UDID ?? "");
   const udid = udids.length === 1 ? udids[0] : undefined;
   if (args.preflightOnly === true) {
     return preflightOnly(udids, args.only, args.prebuilt === true);
+  }
+  if (args.prepare !== undefined && udid !== undefined) {
+    return prepareHost(args.prepare, udid, args.only, args.noAppCache === true);
   }
   // docs/feat/pq-native-android.md A13: ONE emulator, the Release APK, its own
   // flow — and no iOS step (no simulator, no CocoaPods, no Swift suite).
@@ -1572,6 +1671,12 @@ async function kemCheck(udid: string, outDir: string, major: IosMajor): Promise<
  * function so the PARALLEL parent can run it once and its children skip it: the
  * three would share one SwiftPM `.build` lock (docs/feat/e2e-parallel-gate.md).
  */
+/** Boot a simulator and wait for it (the parallel parent and the prepare child). */
+export async function bootSimulator(udid: string): Promise<void> {
+  await $`xcrun simctl boot ${udid}`.quiet().nothrow();
+  await $`xcrun simctl bootstatus ${udid} -b`.quiet().nothrow();
+}
+
 export async function runSwiftTests(): Promise<number> {
   const child = Bun.spawn(["bun", "run", "test:swift"], {
     cwd: REPO,

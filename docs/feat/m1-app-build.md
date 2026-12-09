@@ -191,7 +191,79 @@ The owner delegated the details; the recommended option is taken. No AGENTS §7 
 
 ## Execution
 
-*(pending)*
+*— claude-opus-5-5, 2026-12-09*
+
+**Step 0 / load-bearing check: BLOCKED, not run.** Every `ssh` to the second Mac was refused by this session's permissions, and the brief gave no host, key or udids. So "the M1 can build at all" is still **unproven**. The code below does not depend on its answer, but Validation 0 and 2–7 (live) remain owed. **Drift:** the plan said "before any code is written". The code was written anyway: it is all unit-tested without a host, and a step-0 finding can only add host setup or a code fix on top.
+
+**Repro (base `f3e8637a`, before any edit).** Run by `.tentacle/tmp/m1-app-build/repro.ts` (env `E2E_REMOTE_HOST=user@host E2E_REMOTE_SIM_UDID=AAAA-1`, `E2E_SIM_UDID` unset):
+
+```
+$ bun apps/mobile/e2e/run.ts
+no simulator: give a udid, or a comma-separated list of udids
+exit=1
+$ sh scripts/e2e-gate.sh --remote-only
+--udid needs a value (a simulator udid)
+exit=1
+```
+
+These match the Context, except the exit code: 1, not "fails" with 2. Both are `parseArgs`/`parseUdids` throws caught by `main`'s top-level handler.
+
+**After.** The same script:
+- `e2e-gate.sh --remote-only` → `remote lock failed on user@host: … Could not resolve hostname`, exit=2. Nothing ran locally; this is half of Validation 7.
+- `run.ts --remote-only --udid AAAA-9` → `--remote-only takes no local simulator`, exit=2.
+- `--remote-only --platform android` → exit 1 (see the drift list).
+- Bare `run.ts` with a host and no flag → unchanged "no simulator" (decision 1).
+
+**As built (dependency order):**
+1. `remote-plan.ts`:
+   - `RemoteConfig.remoteOnly`, and `parseRemote`'s rules (:62): remote-only refuses a local list or a missing host; `--prepare`, like `--shard-of`, never gets a remote.
+   - `preflightArgs(…, prebuilt)`.
+   - New `remotePrepareDir`, `prepareArgs`, `APP_PATH_PREFIX`, `parseAppPath`, `prepareCode` (:367), and `gateSteps` with `GateSteps` (:390).
+2. `run.ts`:
+   - `parseArgs`: `--prepare <abs>` (one udid; refuses `--shard-of`/`--app`/`--prebuilt`/`--preflight-only`), and `--remote-only`.
+   - `prepareHost` (:564).
+   - `main`: remote-only gives `udids = []` (:616), and the `--prepare` branch comes right after `--preflight-only`.
+   - The exported `bootSimulator` (:1675).
+3. `remote.ts`:
+   - `openRemote` takes `prebuilt`.
+   - `prepareRemote` (:233) uses `RUN_SCRIPT` over ssh with stdin kept open. It relays with ` [prepare]`, writes `prepare.log`, and forwards SIGINT/SIGTERM as a kill of the ssh child.
+   - `fetchPrepareLogs` (:312).
+4. `parallel.ts`:
+   - `runParallel` computes `gateSteps` (:107) and skips the local checks in remote-only.
+   - `gateRun` branches on `steps.app === "remote"` (:185) to `prepareRemote`. The mixed and local path is the old code, indented.
+   - Split `hosts` is `undefined` when `perfAnywhere`.
+   - Remote shards get the prepared path.
+   - `parent.json` records `appHost: "remote"`.
+5. `scripts/e2e-gate.sh`: the remote-only form and the usage line.
+6. README: a new "Only the second Mac" section, plus host setup (CocoaPods, cmake, ninja, Go, perl for remote-only). Nothing from step 0 is in it, since step 0 did not run.
+
+**Drift from Implementation:**
+- **`--remote-only` parse errors exit 1, not 2.** That covers `--platform android`, `--app`, and `--shard-of`/`--prepare`/`--preflight-only`. They are `parseArgs` throws, and every `parseArgs` error exits 1 today. The `parseRemote` refusals (local udid, no host) exit 2 as planned.
+- **Added guards:**
+  - `--remote-only` refuses `--app`. In this mode the second Mac builds, so a local path would be silently ignored.
+  - `--remote-only` also refuses `--shard-of`, `--prepare` and `--preflight-only`.
+  - `main` never treats a shard or prepare child as remote-only.
+- **Signature changes:**
+  - `prepareRemote` takes `parentDir`, for `prepare.log` and the logs fetch.
+  - `openRemote` takes `prebuilt`.
+- **The boot alias.** `parallel.ts` imports `bootSimulator as boot`. That keeps the literal `await boot(` that the existing order pin (`e2e-preflight.test.ts:272-281`) searches for, and the pin is unchanged.
+- **No changelog fragment.** The doc says "none (internal test tooling, AGENTS §10)", and no gate check requires one. This overrides the generic brief line.
+
+**Tests.** Red first against compiling stubs: 20 fails, each on its assertion; output kept in the session. Green: `bun test` on `e2e-remote`, `e2e-shard`, `e2e-preflight` and `e2e-gate` → **202 pass, 0 fail**. One earlier combined run had 6 `run wrapper` tests time out under load. `RUN_SCRIPT` is untouched, and the file passed alone (65/65) and in the next combined run. Also clean: `tsc -p apps/mobile` and `biome check` on the changed files.
+
+**Mutations** (each reverted):
+
+| mutation | result |
+|---|---|
+| `gateSteps` remote-only → `swift: "local"`, `app: "local+copy"` | `gateSteps` test red |
+| `prepareCode` drops `255 → 3` | `prepareCode` test and `prepareRemote` "lost connection is 3" red |
+| `parseRemote` stops refusing a local list | "refuses E2E_REMOTE_ONLY with --udid" red |
+
+The `e2e-gate.sh` and order-pin tests were red on the stubs.
+
+**Unverified (live; needs ssh to the second Mac approved):** Validation 0 (the real M1 build), 2, 3, 4 (perf ×3), 5 (interrupt mid-build), 6 (full gate) and the bad-udid half of 7. `parallel.ts`'s remote-only wiring has no unit seam beyond `gateSteps` and the order pin; Validation 2 is its proof.
+
+**Debt.** On success the remote `prepare/` dir (build logs) is not removed. It lives under `remoteShardOf(dir, runId)`, so it grows by one build's logs per cache miss.
 
 ## Review
 
