@@ -349,3 +349,28 @@ cleaning, and the lint ratchet are correct.
 too loosely.
 
 *— claude-opus-5-5, 2026-12-09 (fresh context; the executor was a different model, deepseek)*
+
+### Round 2
+
+**Verdict: APPROVE.** Both round-1 findings are fixed (commit `669c087c`), and each fix is caught by
+a test when broken.
+
+- **#1 fixed.** `pairStyleFor` (`pair-layout.ts:17`) returns `PLAIN_STYLE` in JSON mode. Both
+  `term:` sites pass the switch (`main.ts:331`, `main.ts:2094`), and the confirm prompt
+  (`pair.ts:841`) uses the same `term`. `jsonLines` now strips whole CSI sequences before the
+  control bytes (`output-format.ts:74,101`).
+- **#2 fixed.** In the plain REPL, the session's `err`, the `resume.way_back` line and the
+  `notSaved` lines all go through `err` (`main.ts:3258-3270`). Text mode is unchanged: without
+  `io.err`, `err` is `rawErr`, which is `process.stderr.write`. In JSON mode the `notSaved` lines are
+  still rendered in the text voice, so they arrive as `cli.text`. They are valid JSON, but their
+  code is lost (already listed under Failure modes).
+- **Mutations (all reverted; `git status` clean):** (a) `pairStyleFor` ignoring `json` → the
+  pair-layout test FAILS. (b) Dropping the CSI strip → 2 `output-format` tests FAIL. (c) Putting
+  `process.stderr.write(line)` back in the plain block → the `main-json` source-pin test FAILS.
+- **Gaps (low, not blocking):** nothing pins the call-site wiring `pairStyleOf(format.json)`; a
+  hard-coded `false` there would pass. The plain-REPL test reads the source text of `main.ts`
+  (26 lines after the marker), which is brittle, though it does go red on the regression.
+- **Gate (narrow):** `pair-layout`, `output-format`, `main-json`, `pair`, `say` → 98 pass / 0 fail.
+  `bun run lint` is clean (3484 files). `bun run typecheck` is clean.
+
+*— claude-opus-5-5, 2026-12-09 (fresh context; the executor was a different model, deepseek)*
