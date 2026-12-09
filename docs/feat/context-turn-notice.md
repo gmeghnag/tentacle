@@ -353,4 +353,47 @@ missing mobile deps).
 
 ## Review
 
-*— pending*
+*— claude-opus-5-5, 2026-12-09* (fresh context; a different model family from the
+deepseek executor; the same model as the plan's author, so the plan's own blind spots
+may survive this pass)
+
+**Verdict: APPROVE-WITH-NITS.** No HIGH/MEDIUM findings.
+
+**Gate (run by me):** `bun run test` 25900 pass · 24 skip · 0 fail (1790 files;
+the diff adds no `.skip`/`skipIf`); touched files 956 pass / 0 fail (incl.
+`apps/mobile` reask-parity + transcript); `bun run typecheck` clean (all four
+projects); `bun run lint` clean. Mobile e2e gate not run: the phone change is
+reducer-only (`transcript.ts:743-773`) and is covered by the parity tests.
+
+**Premises:** `UPDATE_CLASS` total Record — TRUE (a missing class fails tsc);
+display contract — TRUE; both mapping ends wired — TRUE (`daemon/src/mapping.ts:396`,
+`client/src/mapping.ts:400`); notices not persisted — TRUE (no `turn_notice` in
+core/daemon persistence); no `truncated_reply` left in src (`rg`) — TRUE;
+`PROTOCOL_VERSION` untouched, `protocol.d/` note present — TRUE.
+
+**Mutations (each reverted; tree confirmed clean with `git status`):** daemon drops
+`before` → daemon mapping test FAILS; client drops `after` → client round-trip
+FAILS; prune `after = input.used` → context-ladder T3 FAILS; core
+`retrying = action==="continue"` → NOT caught (equivalent on every emitted combo,
+so it differs only on incoherent combos; nit 1).
+
+**Attacks tried:** (1) version skew: removal → note → `VersionMismatch` at
+merge; `turn_notice` is display; holds. (2) Leftover consumers of the old kind
+(web/relay/apps-host/log-events/render): none. (3) Abort mid-ladder: `cancelled`
+returns before either yield; holds. (4) Compaction double row: `noticeRow` null,
+pinned in the TUI and on the phone; holds. (5) Privacy scan of the diff (IPs, host names,
+user paths, key files): clean.
+
+**Nits (not blocking):**
+1. `packages/core/test/turn-notice.test.ts`: the parity table does not pin cut
+   causes on incoherent combos (`output_limit·none·retrying`), so `retrying`'s
+   source is not mutation-tight.
+2. `packages/agent/src/agent.ts:1667`: at the `length` stage, `before` is
+   prompt+completion as measured by the server (`:2422`), while `after` is a prompt-only estimate.
+   The units don't match (but this is what the plan prescribed); the result reads fine as long as before > after.
+3. `packages/cli/src/log-events.ts:1`: the import sits above the module doc
+   comment. Also, `-p` log always uses `answered: true`.
+
+**Executor behaviour:** followed the plan's order and file list; it reported the
+red-before-green and mutation results honestly, along with its environment limits; the one choice it made on its own
+(the `[context]` tag) is minor and disclosed.
