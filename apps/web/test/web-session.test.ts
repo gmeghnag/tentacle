@@ -121,6 +121,51 @@ describe("the page over a real web-principal Connection", () => {
     web.close();
   });
 
+  test("the view carries the sub-agent rows the daemon reports (S5b sidebar); still nothing forbidden", async () => {
+    const { host } = serveHost([
+      [call("c1"), done],
+      [text("end"), done],
+    ]);
+    const phone = phoneOn(host);
+    const spy = newSpy();
+    const web = await startWebSession({
+      channelFactory: webDialer(() => host, spy),
+      sessionId: "S",
+      version: "0",
+      onEnded: () => {},
+    });
+    if (web === null) throw new Error("did not open");
+    expect(web.view().subagents).toEqual([]);
+    const row = {
+      id: "sa-1",
+      callId: "c0",
+      agentType: "explore",
+      description: "map the repo",
+      state: "running",
+      toolUses: 3,
+      tokens: 10,
+      startedAt: 1,
+      tail: [],
+      name: "mapper",
+    };
+    // The daemon's own `subagents` update (what `publishSubagents` emits), through the real wire.
+    const daemonSide = phone.hosted as unknown as { emit(u: unknown): void };
+    daemonSide.emit({ type: "subagents", agents: [row] });
+    await until(() => web.view().subagents.length === 1);
+    expect(web.view().subagents[0]).toMatchObject({ id: "sa-1", name: "mapper", toolUses: 3 });
+    // An ask while sub-agents exist: its origin is main and it names the asker.
+    web.send("tool please");
+    await until(() => web.view().asks.length === 1);
+    expect(web.view().asks[0]).toMatchObject({ origin: "main", asker: "Asked by: main agent" });
+    daemonSide.emit({ type: "subagents", agents: [] });
+    await until(() => web.view().subagents.length === 0);
+    phone.hosted.resolvePermission(phone.asks()[0]?.requestId ?? "", "allow_once");
+    await until(() => web.view().transcript.turn === null);
+    expect(spy.sent.filter((m) => FORBIDDEN.includes(m))).toEqual([]);
+    expect(spy.errors.filter((c) => c === DomainErrorCode.Unauthorized)).toEqual([]);
+    web.close();
+  });
+
   test("an attach the daemon refuses (no such session) → ended{session-gone}, never a create", async () => {
     const { host } = serveHost([]);
     const spy = newSpy();

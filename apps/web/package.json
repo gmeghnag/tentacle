@@ -12,6 +12,7 @@
     "@tentacle/core": "workspace:*",
     "@tentacle/protocol": "workspace:*",
     "@tentacle/transport": "workspace:*",
+    "highlight.js": "11.12.0",
     "marked": "12.0.2",
     "react": "19.3.0",
     "react-dom": "19.3.0",

@@ -107,6 +107,26 @@ describe("page machine", () => {
     expect(pageStep(session, { kind: "start-again" }).state).toBe(session);
   });
 
+  test("«Disconnect this browser» → ended{left} + close-session (also while connecting); Start again → linking", () => {
+    const connecting = toGranted().state;
+    const session = pageStep(connecting, { kind: "attached" }).state;
+    for (const from of [session, connecting]) {
+      expect(pageStep(from, { kind: "disconnect" })).toEqual({
+        state: { kind: "ended", why: "left" },
+        effects: [{ kind: "close-session" }],
+      });
+    }
+    const left = pageStep(session, { kind: "disconnect" }).state;
+    expect(pageStep(left, { kind: "disconnect" })).toEqual({ state: left, effects: [] });
+    expect(pageStep(left, { kind: "start-again" })).toEqual({
+      state: { kind: "linking", link: { kind: "starting" } },
+      effects: [{ kind: "new-code" }],
+    });
+    // Not a live-session event elsewhere: a linking page ignores it.
+    const linking = pageStep({ kind: "detecting" }, { kind: "detected" }).state;
+    expect(pageStep(linking, { kind: "disconnect" }).state).toBe(linking);
+  });
+
   test("endedWhy classifies the client's terminal errors", () => {
     expect(endedWhy(new ChannelError("unauthorized", "denied"))).toBe("expired-or-revoked");
     expect(endedWhy(new ChannelError("gone", "x"))).toBe("session-gone");

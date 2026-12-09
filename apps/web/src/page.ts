@@ -34,7 +34,9 @@ export type EndedWhy =
   /** `initialize` refused the page's protocol version. */
   | "version-mismatch"
   /** The link stopped for another reason. */
-  | "disconnected";
+  | "disconnected"
+  /** The person pressed «Disconnect this browser»: the keys are dropped from memory. */
+  | "left";
 
 interface Linked {
   readonly granted: WebLinkGranted;
@@ -60,6 +62,8 @@ export type PageEvent =
   | { readonly kind: "attached" }
   /** The dial, the attach or the link ended for good. */
   | { readonly kind: "ended"; readonly why: EndedWhy }
+  /** «Disconnect this browser»: a LOCAL close (no daemon revoke — that stays on the phone/TUI). */
+  | { readonly kind: "disconnect" }
   | { readonly kind: "start-again" };
 
 export type PageEffect =
@@ -147,6 +151,8 @@ function stepLive(
       return event.now >= state.granted.expiresAt ? end("expired-or-revoked") : stay(state);
     case "ended":
       return end(event.why);
+    case "disconnect":
+      return end("left");
     default:
       return stay(state);
   }

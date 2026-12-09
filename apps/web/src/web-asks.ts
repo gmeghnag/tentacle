@@ -19,6 +19,8 @@ export interface AskRow {
   readonly words: string;
   /** «Asked by: …» — only when the session has sub-agents (or a sub-agent asked). */
   readonly asker: string | null;
+  /** Who asked: the main agent, or another (a sub-agent, a workflow step) — the sidebar counts `main`. */
+  readonly origin: "main" | "other";
 }
 
 export interface WebAsks {
@@ -61,6 +63,7 @@ export function createWebAsks(deps: { readonly hasSubagents: () => boolean }): W
       kind: req.kind === "question" ? "question" : "permission",
       words: wordsOf(req),
       asker: askerLine(origin, deps.hasSubagents()),
+      origin: origin.kind === "main" ? "main" : "other",
     };
     rows = [...rows, row];
     changed();

@@ -2,6 +2,8 @@ import type { ReactNode } from "react";
 import type { MdBlock, MdInline, Parsed } from "../../../mobile/src/markdown.ts";
 import { LANE_CLASS, mdBlockLane } from "../block-lane.ts";
 import { safeHref } from "../safe-href.ts";
+import { CodeBlock } from "./CodeBlock.tsx";
+import { Table } from "./Table.tsx";
 
 function Inline({ items }: { readonly items: readonly MdInline[] }): ReactNode {
   return items.map((item, i) => {
@@ -71,18 +73,9 @@ function Block({ block }: { readonly block: MdBlock }): ReactNode {
       return block.ordered ? <ol start={block.start ?? 1}>{items}</ol> : <ul>{items}</ul>;
     }
     case "code":
-      return (
-        <pre className="code">
-          <code>{block.text}</code>
-        </pre>
-      );
+      return <CodeBlock text={block.text} lang={block.lang} />;
     case "table":
-      // S5a: a plain monospace block in the wide lane (rich tables are S5b).
-      return (
-        <pre className="table">
-          {[block.header, ...block.rows].map((cells) => cells.join(" │ ")).join("\n")}
-        </pre>
-      );
+      return <Table header={block.header} rows={block.rows} />;
     case "quote":
       return (
         <blockquote>

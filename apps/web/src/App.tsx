@@ -37,7 +37,12 @@ export function App({ driver }: { readonly driver: PageDriver }) {
           <p>{S.connecting}</p>
         </Centered>
       ) : (
-        <Session session={session} granted={state.granted} now={now} />
+        <Session
+          session={session}
+          granted={state.granted}
+          now={now}
+          onDisconnect={driver.disconnect}
+        />
       );
     }
     case "ended":

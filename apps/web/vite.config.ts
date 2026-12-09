@@ -42,8 +42,8 @@ export default defineConfig({
         replacement: pkg("$1/src/index.ts"),
       },
     ],
-    // The phone's modules import `marked` from `apps/mobile`: one copy, the page's.
-    dedupe: ["marked", "react", "react-dom"],
+    // The phone's modules import `marked` and `highlight.js` from `apps/mobile`: one copy, the page's.
+    dedupe: ["highlight.js", "marked", "react", "react-dom"],
   },
   build: {
     outDir: "dist",

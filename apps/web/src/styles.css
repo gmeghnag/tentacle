@@ -7,6 +7,20 @@
   --line: #deded8;
   --bubble: #ecebe6;
   --accent: #2c5d8a;
+  /* S5b: the mockup's tokens (conversazione.inline.html, light :17-53 / dark :86-122). */
+  --c-drawer: #f7f7f8;
+  --c-sec: #636366;
+  --c-sep: #c6c6c8;
+  --c-code: #f2f2f7;
+  --c-kw: #9b2393;
+  --c-com: #55606b;
+  --c-str: #8a4b00;
+  --c-title: #0e7490;
+  --c-add-bg: #e3f5e8;
+  --c-add-text: #14612a;
+  --c-del-bg: #fce8ea;
+  --c-del-text: #9f1020;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
   font-size: 15px;
   line-height: 1.55;
@@ -19,6 +33,18 @@
     --line: #34342f;
     --bubble: #262624;
     --accent: #8db8e0;
+    --c-drawer: #19191b;
+    --c-sec: #a0a3a8;
+    --c-sep: #37383c;
+    --c-code: #28292c;
+    --c-kw: #ff7ab2;
+    --c-com: #8e9aa6;
+    --c-str: #e8b46b;
+    --c-title: #22d3ee;
+    --c-add-bg: #0f2a19;
+    --c-add-text: #7ee2a0;
+    --c-del-bg: #34141a;
+    --c-del-text: #ffa3a8;
   }
 }
 * {
@@ -72,24 +98,100 @@ button[aria-disabled="true"] {
 
 .session {
   display: flex;
-  flex-direction: column;
   height: 100vh;
 }
-.header {
-  border-bottom: 1px solid var(--line);
-  padding: 10px 24px;
+.conversation {
+  flex: 1;
+  min-width: 0;
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px 16px;
-  align-items: baseline;
+  flex-direction: column;
 }
-.header-line {
+.header {
+  border-bottom: 1px solid var(--c-sep);
+  min-height: 52px;
+  padding: 0 16px 0 32px;
+  display: flex;
+  gap: 16px;
+  align-items: center;
+}
+.header-title {
+  font-size: 17px;
   font-weight: 600;
+  margin: 0;
 }
-.header-link,
-.banner {
-  color: var(--muted);
+.header-state,
+.header-link {
+  color: var(--c-sec);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.header-state .dot {
+  font-size: 10px;
+  vertical-align: 2px;
+}
+.header-fill,
+.side-fill {
+  flex: 1;
+}
+
+/* The 4B column. */
+.sidebar {
+  width: 300px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  background: var(--c-drawer);
+  border-right: 1px solid var(--c-sep);
+  padding: 16px 20px;
+  overflow-y: auto;
+}
+.side-brand {
+  font-size: 17px;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+.facts {
+  margin: 0;
+}
+.fact {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--c-sep);
+}
+.fact dt,
+.side-caption {
+  font-size: 12px;
+  color: var(--c-sec);
+}
+.fact dd {
+  margin: 0;
+  font-size: 15px;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.mono {
+  font-family: var(--mono);
   font-size: 13px;
+}
+.agents {
+  margin-top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 15px;
+}
+.agent-status,
+.side-foot {
+  font-size: 13px;
+  color: var(--c-sec);
+}
+.disconnect {
+  border: none;
+  border-top: 1px solid var(--c-sep);
+  border-radius: 0;
+  padding: 10px 0 4px;
+  text-align: left;
+  font-size: 15px;
 }
 .transcript {
   flex: 1;
@@ -127,15 +229,145 @@ button[aria-disabled="true"] {
   gap: 6px;
   margin-top: 6px;
 }
-.code,
-.table {
-  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+.code {
+  font-family: var(--mono);
   font-size: 13px;
   background: var(--bubble);
   border-radius: 8px;
   padding: 10px 12px;
   overflow-x: auto;
   white-space: pre;
+}
+
+/* A fenced code block (mockup codeBlock): head, gutter, non-wrapping lines. */
+.codeblock {
+  background: var(--c-code);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.code-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 4px 8px 0 14px;
+}
+.code-label {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--c-sec);
+}
+.copy {
+  border: none;
+  font-size: 13px;
+  color: var(--c-sec);
+  padding: 4px 8px;
+}
+.code-body {
+  margin: 0;
+  padding: 4px 14px 12px;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-x: auto;
+  white-space: pre;
+}
+.ln {
+  display: inline-block;
+  min-width: 2.5ch;
+  margin-right: 14px;
+  text-align: right;
+  color: var(--c-sec);
+  opacity: 0.7;
+  user-select: none;
+}
+.tok-k {
+  color: var(--c-kw);
+}
+.tok-c {
+  color: var(--c-com);
+  font-style: italic;
+}
+.tok-s {
+  color: var(--c-str);
+}
+.tok-t {
+  color: var(--c-title);
+}
+.tok-n {
+  font-variant-numeric: tabular-nums;
+}
+
+/* A tool row's diff: the sign is a real text column; the background is incidental. */
+.diff {
+  margin-top: 8px;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.5;
+  border: 1px solid var(--c-sep);
+  border-radius: 8px;
+  overflow-x: auto;
+}
+.diff-head {
+  display: flex;
+  justify-content: space-between;
+  padding: 4px 10px;
+  color: var(--c-sec);
+  border-bottom: 1px solid var(--c-sep);
+}
+.diff-heading,
+.diff-more {
+  padding: 2px 10px;
+  color: var(--c-sec);
+}
+.diff-line {
+  display: grid;
+  grid-template-columns: 4ch 4ch 2ch 1fr;
+  gap: 0 8px;
+  padding: 0 10px;
+  white-space: pre;
+}
+.diff-no {
+  text-align: right;
+  color: var(--c-sec);
+  user-select: none;
+}
+.diff-add {
+  background: var(--c-add-bg);
+  color: var(--c-add-text);
+}
+.diff-del {
+  background: var(--c-del-bg);
+  color: var(--c-del-text);
+}
+.diff-sign {
+  font-weight: 600;
+}
+
+/* A markdown table (mockup mdTable). */
+.md-table {
+  border: 1px solid var(--c-sep);
+  border-radius: 10px;
+  overflow-x: auto;
+}
+.md-table table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 14px;
+}
+.md-table th,
+.md-table td {
+  padding: 6px 12px;
+  text-align: left;
+}
+.md-table th {
+  font-weight: 600;
+}
+.md-table td {
+  border-top: 1px solid var(--c-sep);
+}
+.md-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 .literal {
   white-space: pre-wrap;

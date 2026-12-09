@@ -7,14 +7,16 @@ import { describe, expect, test } from "bun:test";
 import type { LinkStatus } from "@tentacle/client";
 import type { WebPqRefusal } from "@tentacle/transport/pq-webcrypto";
 import { browserLabel } from "../src/browser-label.ts";
+import { type CopyState, copyButton } from "../src/copy-state.ts";
 import { expiryLabel, renewsIn } from "../src/expiry.ts";
+import { turnWords } from "../src/header-state.ts";
 import type { EndedWhy } from "../src/page.ts";
+import { sidebarView } from "../src/sidebar-view.ts";
 import {
   S,
   TONE_WORDS,
   compareLine,
   endedLines,
-  headerLine,
   linkWords,
   unsupportedReason,
 } from "../src/strings.ts";
@@ -34,6 +36,7 @@ const WHYS: EndedWhy[] = [
   "relay-unreachable",
   "version-mismatch",
   "disconnected",
+  "left",
 ];
 const LINKS: LinkStatus[] = [
   { state: "up" },
@@ -48,15 +51,45 @@ function every(): string[] {
     ...WHYS.flatMap((w) => Object.values(endedLines(w))),
     ...LINKS.map(linkWords),
     ...Object.values(TONE_WORDS).flatMap((t) => [t.glyph, t.word]),
-    headerLine("Fix the build", "the test computer", 3_600_000, 0),
     compareLine("482 913"),
+    // S5b's words (docs/feat/web-chat-polish.md): Copy, the header, the column.
+    ...COPY_STATES.map((s) => copyButton(s, 0).word),
+    turnWords({ running: true, asks: 0, since: { key: "t", at: 0 }, now: 134_000 }),
+    turnWords({ running: true, asks: 1, since: null, now: 0 }),
+    ...SIDEBAR.facts.flatMap((f) => [f.label, f.value]),
+    ...(SIDEBAR.agents ?? []).flatMap((a) => [a.role, a.status]),
   ];
 }
+
+const COPY_STATES: CopyState[] = [
+  { kind: "idle" },
+  { kind: "copied", until: 1 },
+  { kind: "failed", until: 1 },
+];
+const SIDEBAR = sidebarView({
+  granted: { computerName: "Studio Mac", expiresAt: 3_600_000, scope: "read" },
+  title: "Fix the build",
+  subagents: [
+    {
+      id: "sa-1",
+      callId: "c",
+      agentType: "explore",
+      description: "d",
+      state: "running",
+      toolUses: 2,
+      tokens: 0,
+      startedAt: 0,
+      tail: [],
+    },
+  ],
+  asks: [{ id: "a", kind: "permission", words: "w", asker: null, origin: "main" }],
+  running: true,
+  now: 0,
+});
 
 describe("strings", () => {
   test("the owner's words, verbatim", () => {
     expect(S.landingTitle).toBe("Continue in tentacle from this browser");
-    expect(S.approvalsBanner).toBe("Approvals happen on your phone.");
     expect(S.askWaiting).toBe("Waiting for approval on your phone");
     expect(S.questionWaiting).toBe("Waiting for your answer on the phone");
     expect(S.paperclip).toBe(
@@ -64,6 +97,14 @@ describe("strings", () => {
     );
     expect(endedLines("expired-or-revoked").title).toBe("Access ended");
     expect(compareLine("482 913")).toBe("Check the code on your phone: 482 913");
+    expect(S.agentsTitle).toBe("Agents in this session");
+    expect(S.disconnect).toBe("Disconnect this browser");
+    expect(S.disconnectFootnote).toBe("Closing the tab erases the keys.");
+    expect(endedLines("left")).toEqual({
+      title: "Browser disconnected",
+      body: "This browser's keys are gone.",
+      hint: "Scan a new code to continue.",
+    });
   });
 
   test("every string is non-empty English", () => {
@@ -95,9 +136,6 @@ describe("strings", () => {
     expect(expiryLabel(5 * M, 0)).toBe("expires in 5 min");
     expect(expiryLabel(30_000, 0)).toBe("expires in less than a minute");
     expect(expiryLabel(0, 0)).toBe("expired");
-    expect(headerLine("Fix the build", "Mac", 2 * H, 0)).toBe(
-      "Fix the build · on Mac · expires in 2 h",
-    );
     expect(renewsIn(0, 18_000)).toBe("The code renews in 0:42");
     expect(renewsIn(0, 999_999)).toBe("The code renews in 0:00");
   });
