@@ -382,6 +382,13 @@ columns and makes grep harder. Not recommended.
 6. **Phone: apply the wording rules** (`·`, «Couldn't <verb> · <why>», one «Offline ·
    reconnecting…»), keeping the icons? → **Recommend yes.**
 
+### Owner decisions
+
+- **Q1 — Variant A** (owner 2026-12-09): `Error · …` / `Warning · …` / grey info in the shell, the `○` ring only in chat.
+- **Machine-readable output** (owner 2026-12-09, «sì aggiungi json»): `say.ts` gets a second renderer — one JSON object per message on stderr (`--json` / an env switch), fields `level`, `code` (a STABLE id, e.g. `config.not_a_folder`; the words may change, the code may not), `what`, `why`, `errno` (when there is one), `next` (the command, or null), `exit`. New task **`feat/cli-voice-json`**, right after `feat/cli-voice` (same module).
+
+*— claude-opus-5-5, 2026-12-09 (orchestrator, recording the owner's answers)*
+
 ### Proposed tasks (nothing added to `TODO.md`)
 
 | Order | Task | Size · Blast | Suited |
