@@ -254,7 +254,7 @@ describe("logs -f --connect: the live follower", () => {
     const ended = Promise.withResolvers<void>();
     const run = logs([UID, "-f", "--connect", "ws://x", "--json"], fc, {
       onErr: (text) => {
-        if (text.includes("watching")) watching.resolve();
+        if (text.includes("Watching")) watching.resolve();
       },
       onOut: (text) => {
         if (text.includes('"turn_end"')) ended.resolve();
@@ -283,7 +283,7 @@ describe("logs -f --connect: the live follower", () => {
     expect(kinds).toContain("text");
     expect(kinds).toContain("turn_end");
     expect(kinds).toContain("closed");
-    expect(result.err).toContain("watching");
+    expect(result.err).toContain("Watching");
   }, 15_000);
 
   test("an unknown session is refused with the way out (never a revive)", async () => {
@@ -326,10 +326,11 @@ describe("logs -f --connect: the live follower", () => {
     // (another project's session). Or print a local summary of a remote read.
     const d = await session();
     const noUid = await logs(["-f", "--connect", "ws://x"], d.clientCh);
-    expect(noUid.code).toBe(1);
+    // OD4: a missing operand is a usage error (2), not a failure (1).
+    expect(noUid.code).toBe(2);
     expect(noUid.err).toContain("needs a session id");
     const summary = await logs([UID, "--summary", "--connect", "ws://x"], d.clientCh);
-    expect(summary.code).toBe(1);
+    expect(summary.code).toBe(2);
     expect(summary.err).toContain("on that host");
   });
 
@@ -434,7 +435,10 @@ describe("logs --connect: a session-id PREFIX (docs/feat/session-short-id.md)", 
     new Connection(fd, d.host);
     const result = await logs([UID.slice(0, 8), "--connect", "ws://x"], fc);
     expect(result.code).toBe(0);
-    expect(result.err).toContain(UID); // the FULL id, never the prefix
+    // The line shows the short id (docs/feat/session-short-id.md); the
+    // session read is the daemon's own, never the other one.
+    expect(result.err).toContain(UID.slice(0, 8));
+    expect(result.err).not.toContain(OTHER.slice(0, 8));
   });
 
   test("an ambiguous prefix names both candidates and watches nothing", async () => {
@@ -452,7 +456,7 @@ describe("logs --connect: a session-id PREFIX (docs/feat/session-short-id.md)", 
     expect(result.err).toContain('session "abc12def" is ambiguous');
     expect(result.err).toContain(A1);
     expect(result.err).toContain(A2);
-    expect(result.err).not.toContain("watching");
+    expect(result.err).not.toContain("Watching");
   });
 
   test("every page is read: a match on page 2 is found", async () => {
@@ -468,6 +472,7 @@ describe("logs --connect: a session-id PREFIX (docs/feat/session-short-id.md)", 
       attached: 0,
       archived: false,
     });
+    const logged: (string | undefined)[] = [];
     const s = scriptedDaemon({
       "session/list": (params) => {
         const { cursor } = params as { cursor?: string };
@@ -478,11 +483,15 @@ describe("logs --connect: a session-id PREFIX (docs/feat/session-short-id.md)", 
       initialize: () => ({ protocolVersion: PROTOCOL_VERSION, agentCapabilities: {} }),
       "session/watch": emptyWatch,
       "session/unwatch": () => ({}),
-      "session/log": emptyLog,
+      "session/log": (params) => {
+        logged.push((params as { sessionId?: string }).sessionId);
+        return emptyLog();
+      },
     });
     const run = await logs([UID.slice(0, 8), "--connect", "ws://x"], s.clientCh);
     expect(run.code).toBe(0);
-    expect(run.err).toContain(UID);
+    expect(run.err).toContain(UID.slice(0, 8));
+    expect(logged).toEqual([UID]); // the FULL id reaches the daemon
     expect(s.calls).toContain("session/list");
     expect(s.calls.filter((call) => call === "session/list")).toHaveLength(2);
   });

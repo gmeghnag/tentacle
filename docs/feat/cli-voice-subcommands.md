@@ -470,6 +470,16 @@ the plan, in dependency order:
 errors it prints are in files this change does not touch). **Unverified:** the full gate
 (`bun run check`) is the orchestrator's script.
 
+### Fix round 2
+
+*— claude-sonnet-5-5, 2026-12-09*
+
+Review round 2 HIGH (`logs-watch.test.ts`, 4 failures) fixed in the test only; production code unchanged.
+- `Watching` capitalised in the wait and two assertions (the new say wording).
+- `--connect` with no uid, and `--summary` with `--connect`: both are usage errors, so exit 2 (OD4), not 1.
+- Prefix tests: the line now shows the short id (`docs/feat/session-short-id.md`), so they assert the 8-char id and that the other session's is absent. The scripted-daemon test also captures the `session/log` `sessionId` and asserts it equals the FULL uid.
+- Red: 4 fail before; green: 18 pass after. Mutation (`uid = uid.slice(0, 8)` in `logs-cmd.ts`) → 3 fail; reverted, tree clean except the test file.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-09 (fresh context; same model family as the plan's author)*
