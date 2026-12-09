@@ -173,3 +173,16 @@ Drift: (a) `ask-card.ts:114` (`Couldn't switch: …`, the same row family as `br
 *— claude-sonnet-5-5, 2026-12-09*
 
 (empty — plan only)
+
+## Review
+
+*— claude-opus-5-5, 2026-12-09*
+
+**Verdict: PASS (no HIGH/MEDIUM).** Reviewed `git diff main...HEAD`.
+
+- Gate subset: phone-wording, push-render, session-view, browser-view, transcript-parity → 83 pass / 0 fail; `bun run lint` clean; `bun run typecheck` clean (all tsc projects).
+- Load-bearing assumption holds: grep of the old literals across the repo (excluding docs) finds no mobile hit, no e2e flow or native test referencing a changed string, so no e2e run was needed. The only remaining old-voice string is `tools/mockup-kit/index.html:131`, a mockup, not product code.
+- TS / Swift / fixture move together: `push-render.ts:205`, `PushRender.swift:237`, fixture line 408 (`Turn failed · model 500`); the bare body at line 445 is unchanged by design.
+- Low: the "one-offline pin" in the plan checks only constants; the session-view, browser-view, gallery and info offline outputs are pinned only by their own updated expectations. Acceptable.
+- Privacy: no IPs, user names, hosts or key paths added.
+- Mutation not run (display-only strings, updated expectations are the red).
