@@ -124,6 +124,7 @@ export function createPageDriver(deps: DriverDeps): PageDriver {
         void (deps.start ?? startWebSession)({
           channelFactory: factory,
           sessionId: effect.granted.sessionId,
+          scope: effect.granted.scope,
           version: deps.version,
           now: deps.now,
           onEnded: (why) => dispatch({ kind: "ended", why }),

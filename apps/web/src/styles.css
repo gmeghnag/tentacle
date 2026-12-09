@@ -449,6 +449,45 @@ button[aria-disabled="true"] {
 .paperclip-wrap {
   position: relative;
 }
+.paperclip[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: default;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  list-style: none;
+  margin: 0 auto 6px;
+  padding: 0 24px;
+}
+.chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 2px 4px 2px 10px;
+  font-size: 13px;
+  max-width: 100%;
+}
+.chip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chip-refused .chip-name {
+  color: var(--muted);
+}
+.chip-remove {
+  border: none;
+  background: transparent;
+  padding: 0 6px;
+}
+.bubble-attachment {
+  font-size: 13px;
+  color: var(--muted);
+}
 .paperclip-why {
   display: none;
   position: absolute;
