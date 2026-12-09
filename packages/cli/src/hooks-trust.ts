@@ -16,6 +16,7 @@ import {
   HooksTrustParamsSchema,
   type HooksTrustResult,
 } from "@tentacle/protocol";
+import { EXIT } from "./exit-code.ts";
 
 export const TRUST_FILENAME = "hooks-trust.json";
 
@@ -222,7 +223,7 @@ export function hooksTrustCommand(
   const { out, err } = io;
   if (args.positional[0] !== "trust" || (!args.list && args.revoke === undefined)) {
     err("usage: tentacle hooks trust --list | --revoke <folder>\n");
-    return 1;
+    return EXIT.usage;
   }
   if (args.list) {
     const entries = store.list();

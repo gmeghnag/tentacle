@@ -337,7 +337,7 @@ describe("tentacle hooks trust (P3)", () => {
     expect(
       hooksTrustCommand(store, { positional: ["trust"], list: false, revoke: "/repo" }, io),
     ).toBe(1);
-    expect(hooksTrustCommand(store, { positional: ["nope"], list: true }, io)).toBe(1);
+    expect(hooksTrustCommand(store, { positional: ["nope"], list: true }, io)).toBe(2);
     expect(hooksTrustCommand(store, { positional: ["trust"], list: true }, io)).toBe(0);
     expect(out).toHaveLength(2);
     expect(err).toEqual([

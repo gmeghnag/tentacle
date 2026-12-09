@@ -73,9 +73,9 @@ describe("tentacle explain", () => {
     expect(out).toContain("default");
   });
 
-  test("a typo is an error on STDERR with suggestions, exit 1, nothing on STDOUT", async () => {
+  test("a typo is an error on STDERR with suggestions, exit 2, nothing on STDOUT", async () => {
     const { code, out, err } = await run(["modle"]);
-    expect(code).toBe(1);
+    expect(code).toBe(2);
     expect(out).toBe("");
     expect(err).toContain("modle");
     expect(err).toContain("model");
@@ -103,29 +103,29 @@ describe("tentacle explain", () => {
     expect(parsed.entries[0]?.path).toBe("subagents.maxParallel");
   });
 
-  test("--json with a typo still exits 1 and keeps STDOUT empty-ish", async () => {
+  test("--json with a typo still exits 2 and keeps STDOUT empty-ish", async () => {
     const { code, err } = await run(["modle", "--json"]);
-    expect(code).toBe(1);
+    expect(code).toBe(2);
     expect(err).toContain("modle");
   });
 
   test("--all with a key is refused", async () => {
     const { code, out, err } = await run(["model", "--all"]);
-    expect(code).toBe(1);
+    expect(code).toBe(2);
     expect(out).toBe("");
     expect(err).toContain("--all");
   });
 
   test("an unknown flag is still an argument error", async () => {
     const { code, err } = await run(["--nope"]);
-    expect(code).toBe(1);
+    expect(code).toBe(2);
     expect(err).toContain("unknown option --nope");
     expect(err).toContain("usage:");
   });
 
   test("two positionals are refused", async () => {
     const { code, err } = await run(["model", "tools"]);
-    expect(code).toBe(1);
+    expect(code).toBe(2);
     expect(err).toContain("usage:");
   });
 
@@ -133,7 +133,7 @@ describe("tentacle explain", () => {
     // `explain` is a subcommand now, so `tentacle explain how …` is an
     // argument error — and the error must not leave the user stuck.
     const { code, out, err } = await run(["how", "config", "works"]);
-    expect(code).toBe(1);
+    expect(code).toBe(2);
     expect(out).toBe("");
     expect(err).toContain("to send this as a prompt, use: tentacle -- explain how config works");
     // The ordinary suggestion hint is not printed on top of it.
@@ -144,14 +144,14 @@ describe("tentacle explain", () => {
     // The argv as typed, the flag dropped: exactly the prompt the old build
     // would have sent.
     const { code, err } = await run(["how does X work", "--json"]);
-    expect(code).toBe(1);
+    expect(code).toBe(2);
     expect(err).toContain("to send this as a prompt, use: tentacle -- explain how does X work");
     expect(err).not.toContain("--json\n");
   });
 
   test("a single stray word still gets the argument error and the usage line", async () => {
     const { code, err } = await run(["model", "tools"]);
-    expect(code).toBe(1);
+    expect(code).toBe(2);
     expect(err).toContain('unexpected argument "tools"');
     expect(err).toContain("usage: tentacle explain");
   });

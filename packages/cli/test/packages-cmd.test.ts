@@ -288,8 +288,8 @@ describe("packages list / remove / update", () => {
 
   test("bad usage prints the usage line", async () => {
     const h = harness();
-    expect(await packagesCommand(["frob"], h.deps)).toBe(1);
-    expect(await packagesCommand(["install"], h.deps)).toBe(1);
+    expect(await packagesCommand(["frob"], h.deps)).toBe(2);
+    expect(await packagesCommand(["install"], h.deps)).toBe(2);
     expect(h.err()).toContain("usage: tentacle package install");
   });
 });

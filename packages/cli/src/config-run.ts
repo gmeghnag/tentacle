@@ -69,6 +69,7 @@ import {
   effectiveLine,
   originText,
 } from "./config-effective.ts";
+import { EXIT } from "./exit-code.ts";
 
 /** What `stat` says about the config file. */
 export interface FileStat {
@@ -705,7 +706,7 @@ async function write(
           : "section";
       if (input.ask === undefined) {
         return {
-          code: 1,
+          code: EXIT.usage,
           out: "",
           err: line(
             `[error] unsetting ${op.key} removes a whole ${what} — pass --yes to do it without asking`,
@@ -714,7 +715,7 @@ async function write(
       }
       const answer = await input.ask(`unset ${op.key} (a whole ${what})? [y/N] `);
       if (!yesAnswer(answer)) {
-        return { code: 1, out: "", err: line("not changed.") };
+        return { code: EXIT.interrupted, out: "", err: line("not changed.") };
       }
     }
     editOp = { kind: "delete" };
@@ -1148,7 +1149,10 @@ async function migrate(input: ConfigRunInput): Promise<ConfigRunResult> {
   let shownPreview = preview;
   if (!input.yes) {
     if (input.ask === undefined) {
-      return refuse("there is no terminal to ask on: pass --yes to migrate", preview);
+      return {
+        ...refuse("there is no terminal to ask on: pass --yes to migrate", preview),
+        code: EXIT.usage,
+      };
     }
     if (input.show !== undefined) {
       input.show(preview);
@@ -1156,7 +1160,7 @@ async function migrate(input: ConfigRunInput): Promise<ConfigRunResult> {
     }
     const answer = await input.ask("write this? [y/N] ");
     if (!yesAnswer(answer)) {
-      return { code: 1, out: shownPreview, err: line("not changed.") };
+      return { code: EXIT.interrupted, out: shownPreview, err: line("not changed.") };
     }
   }
   const backup = join(

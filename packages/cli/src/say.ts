@@ -14,6 +14,7 @@
  */
 
 import { splitError } from "@tentacle/core";
+import type { EXIT, ExitCode } from "./exit-code.ts";
 
 /** Every message's stable code,`<area>.<snake_case>`. Closed: a typo is a type error. */
 export const SAY_CODES = [
@@ -77,22 +78,29 @@ export const SAY_CODES = [
 ] as const;
 export type SayCode = (typeof SAY_CODES)[number];
 
-/** The exit code an error message goes with — today's value at its site. */
-export type ErrorExit = 1 | 2 | 130;
+/** The exit code an error message goes with (never 0: that is not an error). */
+export type ErrorExit = Exclude<ExitCode, 0>;
 
-export interface ErrorParts {
+/** The fields every error carries; `ErrorParts` adds the exit (a usage synopsis pins it to 2). */
+interface ErrorBase {
   /** What did not happen: `Couldn't <verb> <what>`, or the usage problem. */
   readonly what: string;
   /** Why, human; may be several lines. */
   readonly why?: string;
   /** The system error code (`EEXIST`), shown in parentheses after `why`. */
   readonly errno?: string;
-  /** The command's usage synopsis (a usage error). */
-  readonly usage?: string;
   /** The ONE command that moves the reader on. */
   readonly next?: string;
-  readonly exit: ErrorExit;
 }
+
+/** A usage error (it prints the synopsis) is exit 2, forever (docs/fix/exit-codes.md O8). */
+export type ErrorParts =
+  | (ErrorBase & {
+      /** The command's usage synopsis (a usage error). */
+      readonly usage: string;
+      readonly exit: typeof EXIT.usage;
+    })
+  | (ErrorBase & { readonly usage?: undefined; readonly exit: ErrorExit });
 
 export interface WarningParts {
   readonly what: string;

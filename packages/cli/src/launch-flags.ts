@@ -9,9 +9,10 @@ import { resolve } from "node:path";
 import { recordTitleText } from "@tentacle/agent";
 import { shortSessionId } from "@tentacle/core";
 import type { SessionPick } from "@tentacle/tui";
+import { EXIT } from "./exit-code.ts";
 import { POD_DAEMON_MODES } from "./pod-resident.ts";
 import { type Voice, createVoice } from "./say.ts";
-import { type ResumeScope, type ResumeStore, resolveResume } from "./session-resume.ts";
+import { type ResumeScope, type ResumeStore, fatalExit, resolveResume } from "./session-resume.ts";
 import { untrustedText } from "./untrusted-text.ts";
 
 /** What the TUI dispatches at mount, through its own command path (OD5/OD6). */
@@ -143,11 +144,11 @@ export async function resolveDaemonSession(
     daemonOnly,
     { includeHosted: true },
   );
-  if (resolved.fatal) return { exit: 1, lines: resolved.messages.map(plainText) };
+  if (resolved.fatal) return { exit: fatalExit(resolved), lines: resolved.messages.map(plainText) };
   if (resolved.cancelled) {
     return noneToPick
       ? { lines: [`[daemon] no daemon session to resume in ${scope.cwd}\n`] }
-      : { exit: 0, lines: [] };
+      : { exit: EXIT.interrupted, lines: [] };
   }
   if (resolved.hosted !== undefined) {
     const id = resolved.hosted;

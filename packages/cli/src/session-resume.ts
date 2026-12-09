@@ -30,8 +30,9 @@ import {
 } from "@tentacle/core";
 import type { LogSessionStore, SessionSummary } from "@tentacle/daemon";
 import type { SessionChoice, SessionPick } from "@tentacle/tui";
+import { EXIT } from "./exit-code.ts";
 import { tildePath } from "./pod-stderr-log.ts";
-import { type Message, msg } from "./say.ts";
+import { type ErrorExit, type Message, msg } from "./say.ts";
 import { sessionRows } from "./session-projects.ts";
 
 /**
@@ -58,6 +59,16 @@ export interface ResumeScope {
    * is looked for elsewhere — a hit there is refused, never resumed.
    */
   readonly matchElsewhere: (ref: string) => Promise<readonly SessionRefRow[]>;
+}
+
+/** The exit of a fatal resolution: its first error message's (a malformed id is 2), else 1. */
+export function fatalExit(resolved: ResumeResolution): ErrorExit {
+  for (const m of resolved.messages) {
+    if (m.level === "error") {
+      return m.exit;
+    }
+  }
+  return EXIT.failed;
 }
 
 export interface ResumeResolution {
@@ -101,7 +112,10 @@ export async function resolveResume(
   if (id !== undefined) {
     if (!isValidSessionId(id)) {
       return fatal(
-        msg.error("resume.invalid_id", { what: `"${id}" is not a valid session id`, exit: 1 }),
+        msg.error("resume.invalid_id", {
+          what: `"${id}" is not a valid session id`,
+          exit: EXIT.usage,
+        }),
       );
     }
     // The file's owner decides the PATH (D1): a session this laptop handed to

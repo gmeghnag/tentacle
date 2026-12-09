@@ -685,7 +685,7 @@ describe("tentacle rm", () => {
       docker.set("a", running());
       const s = setup([entry("a")], { [key]: docker });
       s.interactive(answer);
-      expect(await rmCommand("a", {}, s.deps())).toBe(removed ? 0 : 1);
+      expect(await rmCommand("a", {}, s.deps())).toBe(removed ? 0 : 130);
       expect(s.asked).toEqual([
         "a (docker, local) is running — a session may be attached. Remove it? [y/N] ",
       ]);
@@ -708,7 +708,7 @@ describe("tentacle rm", () => {
     };
     const idle = prepared((dir) => writeOwner(dir, ownerOf("idle")));
     idle.s.interactive("n");
-    expect(await rmCommand("a", {}, idle.s.deps({ procOf }))).toBe(1);
+    expect(await rmCommand("a", {}, idle.s.deps({ procOf }))).toBe(130);
     expect(idle.s.asked).toEqual([`a (docker, local) ${FINISHED}. Remove it? [y/N] `]);
     expect(idle.docker.calls).not.toContain("remove:a");
 
@@ -1000,7 +1000,7 @@ describe("tentacle rm", () => {
       expect(s.errText()).toContain(`owned by a detached run (pid ${pid})`);
       expect(s.errText()).toContain("Pass -f to stop it and remove it without asking.");
       s.interactive("n");
-      expect(await rmCommand("a", {}, s.deps())).toBe(1);
+      expect(await rmCommand("a", {}, s.deps())).toBe(130);
       expect(s.asked).toHaveLength(1);
       expect(alive(dir, pid)).toBe(true);
       expect(docker.calls).not.toContain("remove:a");
@@ -1194,7 +1194,7 @@ describe("tentacle rm", () => {
     docker.set("a", running());
     const s = setup([entry("a")], { [key]: docker });
     s.interactive("n");
-    expect(await rmCommand(["a", "a"], {}, s.deps())).toBe(1);
+    expect(await rmCommand(["a", "a"], {}, s.deps())).toBe(130);
     expect(s.asked).toHaveLength(1);
     expect(s.errText()).toBe("Not removed.\n");
   });

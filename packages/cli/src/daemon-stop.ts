@@ -21,6 +21,7 @@ import {
   readDaemonRecordsReport,
 } from "@tentacle/daemon";
 import { DEFAULT_STALE_AFTER_MS } from "./discovery.ts";
+import { EXIT } from "./exit-code.ts";
 import { projectRecordOf } from "./pair.ts";
 import { listDaemonSessions } from "./ps-cmd.ts";
 import { type DaemonFact, faultState } from "./ps-view.ts";
@@ -209,14 +210,14 @@ export async function daemonStopCommand(
       deps.err(
         `[daemon stop] refused: ${why} — pass --yes to cut it (a cut turn is closed at the next start)\n`,
       );
-      return 1;
+      return EXIT.usage;
     }
     const answer = await deps.ask(
       "stop it anyway? the running turn is cut and closed at the next start [y/N] ",
     );
     if (!isYes(answer)) {
       deps.err("[daemon stop] refused: nothing was signalled\n");
-      return 1;
+      return EXIT.interrupted;
     }
   }
   const kill = deps.kill ?? ((pid: number, signal: NodeJS.Signals) => process.kill(pid, signal));

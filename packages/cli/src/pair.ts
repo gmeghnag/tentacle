@@ -56,6 +56,7 @@ import { type Random, formatPairingSas, systemRandom } from "@tentacle/transport
 import { relayIdOf } from "@tentacle/transport/relay-id";
 import { renderUnicodeCompact } from "uqr";
 import { DEFAULT_STALE_AFTER_MS } from "./discovery.ts";
+import { EXIT } from "./exit-code.ts";
 import {
   type InterfaceEntry,
   REACHABLE_HINT,
@@ -484,7 +485,7 @@ export function openOfflinePairing(input: {
 }
 
 /**
- * Run `pair`. Returns the exit code: 0 paired, 1 refused/expired/declined.
+ * Run `pair`. Returns the exit code: 0 paired, 1 refused/expired, 130 declined or cancelled.
  * Every path closes the window it opened.
  */
 export async function pairCommand(options: PairOptions): Promise<number> {
@@ -698,7 +699,7 @@ export async function pairCommand(options: PairOptions): Promise<number> {
 }
 
 /** One claim's outcome, as `pair` reports it. */
-type Verdict = 0 | 1;
+type Verdict = 0 | 1 | typeof EXIT.interrupted;
 
 /** The sentinel an aborted window resolves with: whoever cancelled, nothing paired. */
 const ABORTED = Symbol("pair-cancelled");
@@ -774,7 +775,7 @@ async function waitForClaim(
     // NOT answered — the person closed the window, so nothing pairs.
     if (io.signal?.aborted === true) {
       io.err("[pair] cancelled.\n");
-      return 1;
+      return EXIT.interrupted;
     }
     const claim = readClaim(io.configDir, sid);
     if (claim !== undefined) {
@@ -828,7 +829,7 @@ async function answerClaim(
     // Already cancelled: never even put the question up (S1.1).
     io.err("[pair] cancelled.\n");
     refuse(writes, false);
-    return 1;
+    return EXIT.interrupted;
   }
   // The question is bounded by the window: a prompt nobody answers must not
   // hold `pair` past the expiry (the F-table's "N / timeout / Ctrl+C →
@@ -849,7 +850,7 @@ async function answerClaim(
     // now, not at expiry) and nothing is added to the registry.
     io.err("[pair] cancelled.\n");
     refuse(writes, false);
-    return 1;
+    return EXIT.interrupted;
   }
   // Checked AFTER the human's answer, not only before it: a `y` typed after the
   // window closed must not pair the phone the daemon already told `timeout`
@@ -861,7 +862,7 @@ async function answerClaim(
   if (!isYes(answer)) {
     io.err("[pair] not added.\n");
     refuse(writes, false);
-    return 1;
+    return EXIT.interrupted;
   }
   const added = writes.add({
     publicKey: claim.publicKey,

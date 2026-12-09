@@ -137,6 +137,7 @@ import {
   resolveRm,
   setupFailureLine,
 } from "./engine-select.ts";
+import { EXIT, type ExitCode, oneshotExit } from "./exit-code.ts";
 import {
   explain,
   explainErrorText,
@@ -233,7 +234,15 @@ import {
 } from "./run-state.ts";
 import { localAutoAccept, styleInfo } from "./run-ui.ts";
 import { RunUsage } from "./run-usage.ts";
-import { type SayCode, type Voice, createVoice, splitWhat, whyOf, withSubject } from "./say.ts";
+import {
+  type ErrorExit,
+  type SayCode,
+  type Voice,
+  createVoice,
+  splitWhat,
+  whyOf,
+  withSubject,
+} from "./say.ts";
 import { secretsFacts, secretsRow } from "./secrets-status.ts";
 import { sweepAsides } from "./self-replace.ts";
 import { type ServeA2AOptions, describeA2A, parseA2AAsks } from "./serve-a2a.ts";
@@ -375,9 +384,13 @@ async function runDeviceCommands(
   if (verb === "disconnect") {
     if (subject === undefined) {
       io.err(
-        io.say.error("usage.invalid", { what: "missing argument", usage: USAGE.devices, exit: 1 }),
+        io.say.error("usage.invalid", {
+          what: "missing argument",
+          usage: USAGE.devices,
+          exit: EXIT.usage,
+        }),
       );
-      return 1;
+      return EXIT.usage;
     }
     return disconnectCommand(subject, {
       configDir: io.configDir,
@@ -389,9 +402,13 @@ async function runDeviceCommands(
   if (verb === "revoke") {
     if (subject === undefined) {
       io.err(
-        io.say.error("usage.invalid", { what: "missing argument", usage: USAGE.devices, exit: 1 }),
+        io.say.error("usage.invalid", {
+          what: "missing argument",
+          usage: USAGE.devices,
+          exit: EXIT.usage,
+        }),
       );
-      return 1;
+      return EXIT.usage;
     }
     const projectDir = parsed.flags.get("project");
     return revokeCommand(subject, {
@@ -419,10 +436,10 @@ async function runDeviceCommands(
     io.say.error("usage.invalid", {
       what: `unknown argument ${JSON.stringify(verb)}`,
       usage: USAGE.devices,
-      exit: 1,
+      exit: EXIT.usage,
     }),
   );
-  return 1;
+  return EXIT.usage;
 }
 
 const HELP = `tentacle — run an agent task
@@ -932,14 +949,25 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   // The ONE voice of everything said outside the chat (docs/feat/cli-voice.md).
   const say = createVoice({ colour, format: format.json ? "json" : "text" });
   if (format.warning !== undefined) err(say.render(format.warning));
-  // A refusal before anything ran: `Error · <what>` + the dim usage (exit as today).
+  // A refusal before anything ran: `Error · <what>` + the dim usage. RETURNS the
+  // exit it said (usage → 2 unless the caller names a failure), so the message and
+  // the process exit are one value (docs/fix/exit-codes.md).
   const refuse = (
     what: string,
     usage?: string,
     code: SayCode = "usage.invalid",
-    exit: 1 | 2 = 1,
-  ): void =>
-    err(say.error(code, { ...splitWhat(what), ...(usage === undefined ? {} : { usage }), exit }));
+    exit: ErrorExit = EXIT.usage,
+  ): ExitCode => {
+    err(
+      say.error(
+        code,
+        usage === undefined
+          ? { ...splitWhat(what), exit }
+          : { ...splitWhat(what), usage, exit: EXIT.usage },
+      ),
+    );
+    return usage === undefined ? exit : EXIT.usage;
+  };
   // The key stores speak with this run's voice (text, or JSON with `--json`).
   const keyStoresOf = (configDir: string): KeyStores =>
     io.connectKeys
@@ -974,8 +1002,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   // (docs/fix/detach-live-followups.md F5).
   const session = extractSessionFlags(format.rest);
   if (!session.ok) {
-    refuse(session.error);
-    return 1;
+    return refuse(session.error);
   }
   let args = session.rest;
 
@@ -1087,10 +1114,10 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
           what: result.error,
           why: promptLine,
           usage: USAGE[mode],
-          exit: 1,
+          exit: EXIT.usage,
         }),
       );
-      return 1;
+      return EXIT.usage;
     }
     parsed = result;
   }
@@ -1112,8 +1139,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   if (launch !== undefined && !launch.ok) {
     const usageLine =
       mode === "daemon-stop" ? USAGE["daemon-stop"] : USAGE[launchMode as "tui" | "daemon"];
-    refuse(launch.error, usageLine);
-    return 1;
+    return refuse(launch.error, usageLine);
   }
   if (launch?.path !== undefined) {
     try {
@@ -1328,7 +1354,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
           hint: result.prompt === true ? promptHint(promptWords(args)) : undefined,
         }),
       );
-      return 1;
+      return EXIT.usage;
     }
     out(
       parsed.bools.has("json")
@@ -1353,10 +1379,10 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
           what: parsedConfig.error,
           why: configPromptHint(parsed.positional, args).trim(),
           usage: USAGE.config,
-          exit: 1,
+          exit: EXIT.usage,
         }),
       );
-      return 1;
+      return EXIT.usage;
     }
     // `config docs [key|providers]` (S3-D): what `explain` prints, so — like it —
     // it never reads the config file and works with a broken one.
@@ -1431,8 +1457,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     const forget = parsed.flags.get("forget");
     const line = parsed.positional[0];
     if (forget !== undefined && line !== undefined) {
-      refuse("--forget takes no pairing line", USAGE.pair, "usage.invalid", 2);
-      return 2;
+      return refuse("--forget takes no pairing line", USAGE.pair);
     }
     if (forget !== undefined || line !== undefined) {
       const configDir = configDirFromEnv();
@@ -1481,8 +1506,12 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       : undefined;
   if (attachRouted !== undefined) {
     if (attachRouted.kind === "error") {
-      refuse(attachRouted.message, USAGE.attach, "attach.refused", attachRouted.code);
-      return attachRouted.code;
+      return refuse(
+        attachRouted.message,
+        attachRouted.code === EXIT.usage ? USAGE.attach : undefined,
+        "attach.refused",
+        attachRouted.code,
+      );
     }
     if (attachRouted.kind === "url") {
       return openDaemonUrl(attachRouted.url, parsed.flags, parsed.bools, attachRouted.id);
@@ -1598,7 +1627,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   // use: a start nobody watches fails with one line; the screens start and warn
   // (docs/feat/model-providers-s3b.md S3-A).
   if ((mode === "prompt" || mode === "run") && config.mainProvider !== undefined) {
-    refuse(unknownModelLine(config), undefined, "model.unknown");
+    refuse(unknownModelLine(config), undefined, "model.unknown", EXIT.failed);
     return 1;
   }
 
@@ -1746,15 +1775,13 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     const only = parsed.flags.get("only");
     const categories = only === undefined ? undefined : parseOnly(only);
     if (categories !== undefined && !categories.ok) {
-      refuse(categories.error, USAGE.logs);
-      return 1;
+      return refuse(categories.error, USAGE.logs);
     }
     const tail = parsed.flags.get("tail");
     const count =
       tail === undefined ? LOG_TAIL_DEFAULT : /^[0-9]{1,9}$/.test(tail) ? Number(tail) : undefined;
     if (count === undefined) {
-      refuse(`--tail must be a whole number, got ${JSON.stringify(tail)}`, USAGE.logs);
-      return 1;
+      return refuse(`--tail must be a whole number, got ${JSON.stringify(tail)}`, USAGE.logs);
     }
     const uid = parsed.positional[0];
     const connect = parsed.flags.get("connect");
@@ -1765,8 +1792,10 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       tls =
         connect !== undefined ? await resolveTls(connect, parsed.flags, parsed.bools) : undefined;
     } catch (error) {
-      refuse(untrustedText(error instanceof Error ? error.message : String(error)), USAGE.logs);
-      return 1;
+      return refuse(
+        untrustedText(error instanceof Error ? error.message : String(error)),
+        USAGE.logs,
+      );
     }
     return logsCommand(
       {
@@ -1805,8 +1834,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   if (output !== undefined) {
     const other = ["workloads", "sessions", "quiet", "verbose"].some((f) => parsed.bools.has(f));
     if (output !== "wide" || other) {
-      refuse("only -o wide, on ps or ps --daemons (not with -q/-v)", USAGE.ps);
-      return 1;
+      return refuse("only -o wide, on ps or ps --daemons (not with -q/-v)", USAGE.ps);
     }
   }
 
@@ -1816,8 +1844,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   if (mode === "ps" && !parsed.bools.has("workloads")) {
     // `--engine`/`--all` filter WORKLOADS: silently ignoring them would lie.
     if (parsed.flags.has("engine") || parsed.bools.has("all")) {
-      refuse("--engine and --all filter workloads: add --workloads", USAGE.ps);
-      return 1;
+      return refuse("--engine and --all filter workloads: add --workloads", USAGE.ps);
     }
     const only = parsed.bools.has("sessions")
       ? "sessions"
@@ -1863,8 +1890,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     if (engineFlag !== undefined) {
       const choice = chooseEngine({ flag: engineFlag });
       if (!choice.ok) {
-        refuse(choice.error, USAGE[mode]);
-        return 1;
+        return refuse(choice.error, USAGE[mode]);
       }
       engine = choice.kind;
     }
@@ -2441,7 +2467,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     const { flags: runFlags, bools: runBools, positional: runPos } = parsed;
     const engine = selectEngine("run", runFlags, runBools);
     if (engine === null) {
-      return 1;
+      return EXIT.usage;
     }
     const noun = engineNoun(engine);
     // feat/run-network: the container's network, resolved ONCE (flag >
@@ -2458,18 +2484,17 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     if (network !== undefined) {
       const networkProblem = networkValueProblem(network);
       if (networkProblem !== null) {
-        refuse(networkProblem, USAGE.run);
-        return 1;
+        return refuse(networkProblem, USAGE.run);
       }
       if (networkOnKubernetes(engine, network)) {
         err(
           say.error("usage.network_kubernetes", {
             what: "--network is for --engine docker or podman (a pod's network is the cluster's)",
             why: 'drop it (--network, TENTACLE_NETWORK or "network" in the config), or add --engine docker|podman',
-            exit: 1,
+            exit: EXIT.usage,
           }),
         );
-        return 1;
+        return EXIT.usage;
       }
     }
     const rm = resolveRm({
@@ -2478,8 +2503,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       configured: config.rm,
     });
     if (!rm.ok) {
-      refuse(rm.error, USAGE.run);
-      return 1;
+      return refuse(rm.error, USAGE.run);
     }
     // `run --detach --prompt` (docs/feat/detached-relay.md): no TUI, its session
     // in a relay. Refused here, before anything exists; `-` is stdin, read once.
@@ -2493,12 +2517,10 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       detach,
     });
     if (!chosen.ok) {
-      refuse(chosen.error, USAGE.run);
-      return 1;
+      return refuse(chosen.error, USAGE.run);
     }
     if (chosen.stdin && !io.readStdin && terminal.stdin) {
-      refuse("--prompt -: stdin is a terminal", USAGE.run);
-      return 1;
+      return refuse("--prompt -: stdin is a terminal", USAGE.run);
     }
     const prompt = chosen.stdin
       ? await (io.readStdin ?? (() => Bun.stdin.text()))()
@@ -2509,8 +2531,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       resume: runBools.has("resume") || runFlags.has("resume") || runBools.has("continue"),
     });
     if (detachProblem) {
-      refuse(detachProblem, USAGE.run);
-      return 1;
+      return refuse(detachProblem, USAGE.run);
     }
     const image = runFlags.get("image") ?? process.env.TENTACLE_POD_IMAGE;
     const binDir = runFlags.get("bin-dir") ?? process.env.TENTACLE_POD_BIN_DIR;
@@ -2520,10 +2541,10 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
           what: "--image <ref> is required",
           why: "any Linux glibc image with sh+head; tentacle is injected",
           usage: USAGE.run,
-          exit: 1,
+          exit: EXIT.usage,
         }),
       );
-      return 1;
+      return EXIT.usage;
     }
     const name = runFlags.get("name");
     const sessions = await openSessions(runFlags, runBools);
@@ -2580,10 +2601,10 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       return 1;
     }
     if (gate.action === "ask" && !(ask && isYes(await ask(gate.prompt)))) {
-      err(
-        say.error("run.not_confirmed", { what: `Not confirmed · no ${noun} was created`, exit: 1 }),
-      );
-      return 1;
+      // O6: no terminal to ask on stays a failure (1); an asked «no» is a decline (130).
+      const exit = ask === undefined ? EXIT.failed : EXIT.interrupted;
+      err(say.error("run.not_confirmed", { what: `Not confirmed · no ${noun} was created`, exit }));
+      return exit;
     }
     if (gate.action === "proceed") {
       for (const warning of gate.warnings ?? []) {
@@ -2798,8 +2819,12 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     // daemon targets were already opened or refused there, never re-dialled.
     const routed = attachRouted ?? (await routeAttachTarget(arg, attachFlags, attachBools));
     if (routed.kind === "error") {
-      refuse(routed.message, USAGE.attach, "attach.refused", routed.code);
-      return routed.code;
+      return refuse(
+        routed.message,
+        routed.code === EXIT.usage ? USAGE.attach : undefined,
+        "attach.refused",
+        routed.code,
+      );
     }
     if (routed.kind === "url") {
       return openDaemonUrl(routed.url, attachFlags, attachBools, routed.id);
@@ -2828,7 +2853,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     );
     const asked = explicit ? selectEngine("attach", attachFlags, attachBools) : undefined;
     if (asked === null) {
-      return 1;
+      return EXIT.usage;
     }
     let askedBuilt: ReturnType<typeof engineHost> | undefined;
     const askedHost = (kind: EngineKind): ReturnType<typeof engineHost> => {
@@ -2876,7 +2901,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         if (config.mainProvider === undefined) {
           return true;
         }
-        refuse(unknownModelLine(config), undefined, "model.unknown");
+        refuse(unknownModelLine(config), undefined, "model.unknown", EXIT.failed);
         return false;
       };
       if (plan.kind === "as-is") {
@@ -2947,7 +2972,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       err(`kept index: ${untrustedText(problem)} — left untouched\n`);
     }
     if (lookup?.resolved.kind === "ambiguous") {
-      refuse(
+      return refuse(
         ambiguousMessage(
           name,
           lookup.resolved.candidates.map((c) => c.entry),
@@ -2956,7 +2981,6 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         USAGE.attach,
         "attach.ambiguous",
       );
-      return 1;
     }
     // A detached run (docs/feat/detached-handover.md): `attach` opens ITS
     // session as one more client, a stale owner, an ended run and a join alike;
@@ -2982,6 +3006,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
           elsewhereMessage(name, { pid, owner: run.owner }, places),
           undefined,
           "attach.elsewhere",
+          EXIT.failed,
         );
         return 1;
       }
@@ -3014,7 +3039,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       });
       const runNoun = engineNoun(run.entry.engine);
       if (plan.kind === "refuse") {
-        refuse(attachRefusal(name, plan, run, runNoun), undefined, "attach.refused");
+        refuse(attachRefusal(name, plan, run, runNoun), undefined, "attach.refused", EXIT.failed);
         return 1;
       }
       if (plan.kind === "run" && !(await moveTo(plan.cwd))) {
@@ -3104,6 +3129,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
           `${untrustedText(name)}: the run is still closing; retry in a moment`,
           undefined,
           "attach.closing",
+          EXIT.failed,
         );
         return 1;
       }
@@ -3126,7 +3152,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       ? keptEntry.engine
       : (asked ?? selectEngine("attach", attachFlags, attachBools));
     if (engine === null) {
-      return 1;
+      return EXIT.usage;
     }
     const noun = engineNoun(engine);
     const container = attachFlags.get("container");
@@ -3668,9 +3694,9 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   // A one-shot prompt: its words verbatim (`--` lets one start with '-').
   const prompt = args[0] === "--" ? args.slice(1) : args;
   if (prompt.length === 0) {
-    // No prompt is an error (exit 1): its help is stderr's (D6).
+    // No prompt is a usage error (exit 2): its help is stderr's (D6).
     err(HELP);
-    return 1;
+    return EXIT.usage;
   }
   // B5 (docs/feat/shell-wait-and-usage.md): what the user waited, MCP connect included.
   const startedAt = Date.now();
@@ -3725,11 +3751,11 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         err(chunk.err);
       }
     }
-    return 0;
+    return oneshotExit({ aborted: controller.signal.aborted, failed });
   } catch (error) {
     err(split.error(error));
     failed = true;
-    return 1;
+    return oneshotExit({ aborted: controller.signal.aborted, failed });
   } finally {
     process.off("SIGINT", onSignal);
     // The last save on every exit path; a failure to save never changes the

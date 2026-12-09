@@ -484,7 +484,7 @@ describe("the human's answer", () => {
         });
       },
     });
-    expect(run.code).toBe(1);
+    expect(run.code).toBe(130);
     const registry = readRegistry(configDir);
     expect(registry.ok ? registry.registry.devices : []).toEqual([]);
     expect(run.err.join("")).toContain("not added");
@@ -541,7 +541,7 @@ describe("the window's files", () => {
           });
         },
       });
-      expect(run.code).toBe(answer === "y" ? 0 : 1);
+      expect(run.code).toBe(answer === "y" ? 0 : 130);
       expect(pairingFiles(configDir)).toEqual([]);
     }
   });
@@ -928,7 +928,7 @@ describe("the seams a host drives (docs/feat/remote-access-pair.md S1.1)", () =>
         await Bun.sleep(5);
       },
     });
-    expect(code).toBe(1);
+    expect(code).toBe(130);
     expect(err.join("")).toContain("[pair] cancelled.");
     expect(err.join("")).not.toContain("expired");
     // The `finally` still did its job: nothing of the window survives.
@@ -981,7 +981,7 @@ describe("the seams a host drives (docs/feat/remote-access-pair.md S1.1)", () =>
       },
     });
     expect(asked).toBe(1);
-    expect(code).toBe(1);
+    expect(code).toBe(130);
     expect(spy.decided).toEqual([false]);
     expect(spy.added).toEqual([]);
     // The cancel ends the question NOW: the expiry line here would mean the

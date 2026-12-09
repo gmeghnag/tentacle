@@ -13,6 +13,7 @@ import { rmSync } from "node:fs";
 import { type Kubeconfig, readKubeconfig } from "@tentacle/k8s";
 import { stopDetachedRun } from "./control-socket.ts";
 import type { EngineHost, EngineKind } from "./engine-host.ts";
+import { EXIT } from "./exit-code.ts";
 import { type KeptFile, forgetKept, readKept } from "./kept-index.ts";
 import {
   type KeptEntry,
@@ -461,7 +462,7 @@ async function rmOne(
       : removeConfirmation(entry, kube, finished);
     if (!isYes(await deps.ask(prompt))) {
       deps.err("Not removed.\n");
-      return 1;
+      return EXIT.interrupted;
     }
   }
   // After the answer: a "no" must cost the run nothing. A stop: the relay

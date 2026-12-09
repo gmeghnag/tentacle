@@ -53,6 +53,7 @@ import {
 } from "./connect-resume.ts";
 import type { EngineHost } from "./engine-host.ts";
 import { findPodBinary, podDaemonCommand } from "./engine-runtime.ts";
+import { EXIT } from "./exit-code.ts";
 import { keptDir, readKept } from "./kept-index.ts";
 import type { KeptEntry } from "./kept.ts";
 import {
@@ -283,12 +284,16 @@ async function newestSession(dirs: readonly string[]): Promise<string | undefine
 
 type Resolution =
   | { readonly ok: true; readonly read: LogRead; readonly uid: string }
-  | { readonly ok: false; readonly message: string };
+  | { readonly ok: false; readonly message: string; readonly usage?: true };
 
 /** Find and parse the session's log (the explicit uid, or the newest of this project). */
 async function resolve(deps: LogsDeps, uid: string | undefined): Promise<Resolution> {
   if (uid !== undefined && !isValidSessionId(uid) && !acceptsResumeWord(uid)) {
-    return { ok: false, message: `[error] ${JSON.stringify(uid)} is not a valid session id\n` };
+    return {
+      ok: false,
+      message: `[error] ${JSON.stringify(uid)} is not a valid session id\n`,
+      usage: true,
+    };
   }
   const dirs = await candidateDirs(deps.configDir, deps.cwd);
   // docs/feat/session-short-id.md: a session-id PREFIX is expanded HERE, over
@@ -636,7 +641,7 @@ function endOfWatch(
     deps.err(
       "[logs] the watch overflowed (even asks and turn ends could not be queued): the stream is incomplete\n",
     );
-    return 2;
+    return EXIT.failed;
   }
   deps.err(`[logs] the watch was evicted (${MAX_WATCHERS_TEXT})\n`);
   return 1;
@@ -889,7 +894,7 @@ async function followFile(deps: LogsDeps, uid: string, opts: LogsOptions): Promi
   const found = await resolve(deps, uid);
   if (!found.ok) {
     deps.err(found.message);
-    return 1;
+    return found.usage === true ? EXIT.usage : EXIT.failed;
   }
   deps.err(`[logs] ${found.read.file}\n`);
   return follow(deps, found.read, found.uid, opts);
@@ -954,7 +959,7 @@ export async function logsCommand(opts: LogsOptions, deps: LogsDeps): Promise<nu
     }
     if (!isValidSessionId(opts.uid) && !acceptsResumeWord(opts.uid)) {
       deps.err(`[error] ${JSON.stringify(opts.uid)} is not a valid session id\n`);
-      return 1;
+      return EXIT.usage;
     }
     if (opts.summary || opts.usage === true) {
       // A summary / a usage table are a FILE's facts (its path, its kept
@@ -992,7 +997,7 @@ export async function logsCommand(opts: LogsOptions, deps: LogsDeps): Promise<nu
   const found = await resolve(deps, uid);
   if (!found.ok) {
     deps.err(found.message);
-    return 1;
+    return found.usage === true ? EXIT.usage : EXIT.failed;
   }
   // Which file was read is a `logs` fact the person must never have to guess.
   deps.err(`[logs] ${found.read.file}\n`);

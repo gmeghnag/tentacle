@@ -206,7 +206,7 @@ describe("daemonStopCommand (the IO around the plan)", () => {
         entries: [entry({ running: true })],
       }),
     });
-    expect(await daemonStopCommand({}, r.deps)).toBe(1);
+    expect(await daemonStopCommand({}, r.deps)).toBe(2);
     expect(r.killed).toEqual([]);
     expect(r.err.join("")).toContain("a turn is running on session s1");
   });
@@ -242,7 +242,7 @@ describe("daemonStopCommand (the IO around the plan)", () => {
           },
         },
       ),
-    ).toBe(1);
+    ).toBe(130);
     expect(no.killed).toEqual([]);
     expect(asked[0]).toContain("stop it anyway?");
     expect(no.err.join("")).toContain("refused: nothing was signalled");
@@ -271,7 +271,7 @@ describe("daemonStopCommand (the IO around the plan)", () => {
     const r = rig({
       list: async () => ({ kind: "fault", record: record(), fault: { kind: "not_responding" } }),
     });
-    expect(await daemonStopCommand({}, r.deps)).toBe(1);
+    expect(await daemonStopCommand({}, r.deps)).toBe(2);
     expect(r.killed).toEqual([]);
     expect(r.err.join("")).toContain(
       "cannot tell whether a turn is running (not responding) — pass --yes to cut it",
@@ -305,7 +305,7 @@ describe("daemonStopCommand (the IO around the plan)", () => {
           },
         },
       ),
-    ).toBe(1);
+    ).toBe(130);
     expect(no.killed).toEqual([]);
     expect(asked[0]).toContain("stop it anyway?");
     const yes = rig({ list: fault });

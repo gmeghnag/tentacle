@@ -103,14 +103,14 @@ describe("browser remove", () => {
   test("no terminal and no --yes: refused, nothing deleted", async () => {
     installBrowser(env);
     const r = io();
-    expect(await browserCommand(["remove"], env, r.io)).toBe(1);
+    expect(await browserCommand(["remove"], env, r.io)).toBe(2);
     expect(existsSync(manifestPath(env.home))).toBe(true);
     expect(r.err.join("")).toContain("needs a terminal");
   });
 
   test("ask n keeps, ask y deletes", async () => {
     installBrowser(env);
-    expect(await browserCommand(["remove"], env, io({ ask: async () => "n" }).io)).toBe(1);
+    expect(await browserCommand(["remove"], env, io({ ask: async () => "n" }).io)).toBe(130);
     expect(existsSync(wrapperPath(env.configDir))).toBe(true);
     expect(await browserCommand(["remove"], env, io({ ask: async () => "y" }).io)).toBe(0);
     expect(existsSync(wrapperPath(env.configDir))).toBe(false);
@@ -140,7 +140,7 @@ describe("browser status exit + old verbs", () => {
   test("install / uninstall are gone: usage naming setup, exit 1", async () => {
     for (const verb of ["install", "uninstall"]) {
       const r = io();
-      expect(await browserCommand([verb], env, r.io)).toBe(1);
+      expect(await browserCommand([verb], env, r.io)).toBe(2);
       expect(r.err.join("")).toContain("tentacle browser setup [--yes] | status | remove [--yes]");
     }
   });

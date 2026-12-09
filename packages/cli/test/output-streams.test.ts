@@ -215,15 +215,16 @@ describe("errors and usage (D6): stderr for every command; stdout empty", () => 
   ]) {
     test(`tentacle ${args.join(" ")}`, async () => {
       const r = await capture(args);
-      expect(r.code).toBe(1);
+      // `attach` with no name asks the folder's daemon: none running is a failure (1).
+      expect(r.code).toBe(args[0] === "attach" ? 1 : 2);
       expect(r.out).toBe("");
-      expect(r.err).toMatch(/\[error\]|usage:|--image <ref> is required/);
+      expect(r.err).toMatch(/\[error\]|Error ·|usage:|--image <ref> is required/);
     });
   }
 
   test("no prompt and no terminal: the help is the error's, on stderr (exit 1)", async () => {
     const r = await capture([]);
-    expect(r.code).toBe(1);
+    expect(r.code).toBe(2);
     expect(r.out).toBe("");
     expect(r.err).toContain("Usage:");
   });

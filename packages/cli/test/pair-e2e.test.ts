@@ -187,7 +187,7 @@ describe("pair → devices → revoke, through main", () => {
       "--address",
       "ws://203.0.113.8:6000/e2e",
     ]);
-    expect(paired.code).toBe(1);
+    expect(paired.code).toBe(130);
     const registry = readRegistry(configDir);
     expect(registry.ok ? registry.registry.devices : []).toEqual([]);
     let left: string[] = [];

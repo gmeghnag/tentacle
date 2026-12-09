@@ -187,7 +187,7 @@ describe("logsCommand: the file it reads", () => {
     expect(types).toEqual(["turn_start", "turn_end"]);
     // Mutation: accept an unknown category → a typo silently prints nothing.
     const bad = await logs([UID, "--only", "asq"]);
-    expect(bad.code).toBe(1);
+    expect(bad.code).toBe(2);
     expect(bad.err).toContain("asq");
   });
 
@@ -393,7 +393,7 @@ describe("logsCommand: refusals (loud, never half-shown)", () => {
 
   test("an invalid uid and an absent session are refused", async () => {
     const bad = await logs(["../../etc/passwd"]);
-    expect(bad.code).toBe(1);
+    expect(bad.code).toBe(2);
     expect(bad.err).toContain("not a valid session id");
     const absent = await logs(["44444444-5555-6666-7777-888888888888"]);
     expect(absent.code).toBe(1);
@@ -563,17 +563,17 @@ describe("the command line", () => {
 
   test("a bad --tail and a second positional are refused, with the usage line", async () => {
     const bad = await logs([UID, "--tail", "5x"]);
-    expect(bad.code).toBe(1);
+    expect(bad.code).toBe(2);
     expect(bad.err).toContain("--tail must be a whole number");
     expect(bad.err).toContain("usage: tentacle logs");
     const two = await logs([UID, OTHER]);
-    expect(two.code).toBe(1);
+    expect(two.code).toBe(2);
     expect(two.err).toContain("unexpected argument");
   });
 
   test("a swallowed sentence gets the way back to a prompt", async () => {
     const run = await logs(["why", "did", "it"]);
-    expect(run.code).toBe(1);
+    expect(run.code).toBe(2);
     expect(run.err).toContain("tentacle -- logs why did it");
   });
 });

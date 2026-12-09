@@ -99,7 +99,7 @@ describe("T10: the verbs reach the helper", () => {
 describe("T10: a bad verb is a usage error", () => {
   test("no verb at all", async () => {
     const d = deps();
-    expect(await voiceCommand([], d.base)).toBe(1);
+    expect(await voiceCommand([], d.base)).toBe(2);
     expect(d.err.join("")).toContain("missing argument");
     expect(d.err.join("")).toContain(VOICE_USAGE);
     expect(d.runs).toEqual([]);
@@ -107,14 +107,14 @@ describe("T10: a bad verb is a usage error", () => {
 
   test("an unknown verb", async () => {
     const d = deps();
-    expect(await voiceCommand(["download"], d.base)).toBe(1);
+    expect(await voiceCommand(["download"], d.base)).toBe(2);
     expect(d.err.join("")).toContain("unknown argument");
     expect(d.runs).toEqual([]);
   });
 
   test("a stray word after `status`", async () => {
     const d = deps();
-    expect(await voiceCommand(["status", "extra"], d.base)).toBe(1);
+    expect(await voiceCommand(["status", "extra"], d.base)).toBe(2);
     expect(d.err.join("")).toContain("unexpected argument");
     expect(d.runs).toEqual([]);
   });

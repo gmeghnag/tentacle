@@ -16,6 +16,7 @@ import { resolve } from "node:path";
 import { helperPathCandidates } from "@tentacle/tui";
 import type { VoiceConfig } from "@tentacle/tui";
 import type { Subprocess } from "bun";
+import { EXIT } from "./exit-code.ts";
 import {
   VOICE_BY_HAND,
   type VoiceFacts,
@@ -119,17 +120,17 @@ export async function voiceCommand(
         ? `[error] missing argument\nusage: ${VOICE_USAGE}\n`
         : `[error] unknown argument ${JSON.stringify(verb)}\nusage: ${VOICE_USAGE}\n`,
     );
-    return 1;
+    return EXIT.usage;
   }
   // A stray word after the verb is an error, not something to guess at.
   if (verb === "status" && rest.length > 0) {
     deps.err(`[error] unexpected argument ${JSON.stringify(rest[0])}\nusage: ${VOICE_USAGE}\n`);
-    return 1;
+    return EXIT.usage;
   }
   if (verb !== "status" && rest.some((word) => word !== "--yes" && word !== "-y")) {
     const bad = rest.find((word) => word !== "--yes" && word !== "-y");
     deps.err(`[error] unexpected argument ${JSON.stringify(bad)}\nusage: ${VOICE_USAGE}\n`);
-    return 1;
+    return EXIT.usage;
   }
   // The confirmation, from EITHER the parser's bools or a literal word: `main`
   // passes `--yes` through `bools`, a direct caller may still type it.

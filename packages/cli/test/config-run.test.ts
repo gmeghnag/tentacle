@@ -361,7 +361,7 @@ describe("unset", () => {
         },
       },
     );
-    expect(declined.code).toBe(1);
+    expect(declined.code).toBe(130);
     expect(asked.length).toBe(1);
     expect(declined.err).toContain("not changed");
     expect(readFileSync(configPath, "utf8")).toBe(original);
@@ -376,7 +376,7 @@ describe("unset", () => {
     const original = '{\n  "subagents": {\n    "enabled": true\n  }\n}\n';
     writeFileSync(configPath, original);
     const { code, err } = await run({ kind: "unset", key: "subagents" });
-    expect(code).toBe(1);
+    expect(code).toBe(2);
     expect(err).toContain("--yes");
     expect(readFileSync(configPath, "utf8")).toBe(original);
   });

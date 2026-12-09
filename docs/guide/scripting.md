@@ -51,7 +51,7 @@ Codes are append-only: a rename or removal is a breaking change, listed under `c
 
 ## Exit codes
 
-`0` done · `1` failed · `2` the command line was wrong (`usage.invalid` and its kin) · `130` interrupted.
+`0` done, including nothing to do · `1` failed · `2` the command line was wrong (`usage.invalid` and its kin, including a missing `--yes` when there is no terminal to ask on) · `130` interrupted or declined (Ctrl+C, a «no» to a confirm, a cancelled picker) · `129`/`143` hang-up/terminate · `10` `update --check`: an update is available.
 
 ## Codes
 

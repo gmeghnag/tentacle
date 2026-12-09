@@ -275,7 +275,7 @@ describe("openTuiSessions: choosing the session", () => {
       (l) => out.push(l),
       async () => null,
     );
-    expect(sessions).toEqual({ exit: 0 });
+    expect(sessions).toEqual({ exit: 130 });
     expect(out).toEqual([]);
   });
 

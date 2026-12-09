@@ -1,0 +1,1 @@
+- **Exit codes mean one thing each.** 2 for every command-line mistake (most were 1), 130 for Ctrl+C and for a «no» to a confirm (were 0 or 1), 1 only for a real failure (`logs -f`'s overflow was 2). Scripts testing `$? -eq 1` for a bad flag must test 2.

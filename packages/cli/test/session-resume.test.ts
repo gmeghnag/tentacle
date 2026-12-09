@@ -69,7 +69,7 @@ describe("resolveResume", () => {
     expect(result.messages[0]).toMatchObject({
       level: "error",
       code: "resume.invalid_id",
-      exit: 1,
+      exit: 2,
     });
   });
 
