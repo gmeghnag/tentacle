@@ -509,3 +509,13 @@ in `.tentacle/mockups/scene3d/`: `index.html` plus
 The 3D in the mockups is the real Qwen4 balcony scene (run 1, names translated
 to English), drawn by a mockup-only projector. «Default» is new against D1:
 exclusive presets need a way back to the base scene.
+
+### Owner decisions — S0 mockups (2026-12-09)
+
+- **Phone:** every piece as recommended in `.tentacle/mockups/scene3d/` (owner «come consigli»).
+- **TUI:** the model NEVER writes HTML. The TUI row is variant **A** — ONE line, `● Scene <title> · 3D · <n> objects · … · ^X^O open in browser` (`●`, because `◆` is the sub-agents' glyph; `^X^O`, the existing artifact chord, because a bare `o` would be typed into the prompt). `^X^O` makes tentacle write a self-contained HTML file — the SAME bundled three.js viewer as the phone + the scene JSON, no network, strict CSP — into tentacle's cache dir (never the workspace) and open it in the default browser; with no browser (ssh/server) the row gives the file path and «open it on the phone». Mockups: `tui.inline.html` (A/B/C, A chosen), `browser.inline.html`. This replaces S3's «braille wireframe row».
+- **Fix list from the bench for S1/S2:** no unrequested combined presets; measures vanish with their hidden object; cameras frame the whole scene; walls never hide a room's interior (cutaway).
+
+Next: promote → `feat/scene3d-core` (S1), then S2a / S3.
+
+*— claude-opus-5-5, 2026-12-09 (orchestrator, recording the owner's answers)*
