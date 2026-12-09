@@ -9,6 +9,7 @@ import { main } from "../src/index.ts";
 import { keptDir, recordKept } from "../src/kept-index.ts";
 import { KEPT_SCHEMA_VERSION } from "../src/kept.ts";
 import { logsCommand } from "../src/logs-cmd.ts";
+import { createVoice } from "../src/say.ts";
 
 // docs/feat/logs-cmd.md sub-task 1 (`logs-tail`): the file reader — session
 // lookup (laptop store, this project's `serve` store, other projects), strict
@@ -289,7 +290,8 @@ describe("logsCommand: the file it reads", () => {
     // Mutation: read the local file for a remote session → silently the wrong
     // session's numbers.
     const run = await logs([UID, "--usage", "--connect", "ws://x"]);
-    expect(run.code).toBe(1);
+    // A usage error since fix/exit-codes O1 (cli-voice-subcommands OD4): was 1.
+    expect(run.code).toBe(2);
     expect(run.err).toContain("on that host");
   });
 
@@ -375,7 +377,7 @@ describe("logsCommand: refusals (loud, never half-shown)", () => {
     expect(run.code).toBe(0);
     expect(run.out).not.toContain("write a file");
     expect(run.out).toContain("the summary");
-    expect(run.err).toContain("older kept segment");
+    expect(run.err).toContain("older segment");
     const summary = await logs([id, "--summary", "--json"]);
     const parsed = JSON.parse(summary.out.trimEnd()) as { olderSegments: number };
     expect(parsed.olderSegments).toBe(1);
@@ -394,10 +396,10 @@ describe("logsCommand: refusals (loud, never half-shown)", () => {
   test("an invalid uid and an absent session are refused", async () => {
     const bad = await logs(["../../etc/passwd"]);
     expect(bad.code).toBe(2);
-    expect(bad.err).toContain("not a valid session id");
+    expect(bad.err).toContain('Error · "../../etc/passwd" is not a valid session id');
     const absent = await logs(["44444444-5555-6666-7777-888888888888"]);
     expect(absent.code).toBe(1);
-    expect(absent.err).toContain("no session 44444444");
+    expect(absent.err).toContain("Error · No session 44444444");
   });
 
   test("no session in this project at all", async () => {
@@ -409,6 +411,7 @@ describe("logsCommand: refusals (loud, never half-shown)", () => {
       {
         configDir: join(root, "empty-config"),
         cwd: CWD,
+        say: createVoice({ colour: false }),
         out: () => {},
         err: (text) => {
           err += text;
@@ -416,7 +419,7 @@ describe("logsCommand: refusals (loud, never half-shown)", () => {
       },
     );
     expect(code).toBe(1);
-    expect(err).toContain("no session in");
+    expect(err).toContain("Error · No session yet in");
   });
 });
 
@@ -546,7 +549,7 @@ describe("logsCommand: -f follows the file (owner Q4)", () => {
       },
     });
     expect(run.code).toBe(0);
-    expect(run.err).toContain("the log was rewritten");
+    expect(run.err).toContain("The log was rewritten");
     expect(run.out).toContain("summary of it");
   });
 });
@@ -587,6 +590,7 @@ describe("logsCommand directly (no main): the output streams", () => {
       {
         configDir,
         cwd: CWD,
+        say: createVoice({ colour: false }),
         out: (text) => {
           out += text;
         },
@@ -596,8 +600,8 @@ describe("logsCommand directly (no main): the output streams", () => {
       },
     );
     expect(code).toBe(0);
-    expect(err).toContain("[logs] ");
-    expect(out).not.toContain("[logs] ");
+    expect(err).toContain(".jsonl");
+    expect(out).not.toContain(".jsonl");
   });
 });
 

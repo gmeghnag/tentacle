@@ -63,6 +63,7 @@ import {
   pairPrompt,
   pairTargetOf,
 } from "../src/pair.ts";
+import { createVoice } from "../src/say.ts";
 
 /** The folder `pair` targets (`--project`), whose live `serve` record it pairs with. */
 const PROJECT_DIR = "/elsewhere";
@@ -132,6 +133,7 @@ async function runPair(input: {
   const err: string[] = [];
   let claimed = false;
   const code = await pairCommand({
+    say: createVoice({ colour: false }),
     projectDir: PROJECT_DIR,
     configDir: input.configDir,
     interfaces: LAN,
@@ -367,8 +369,11 @@ describe("the payload", () => {
     const configDir = newDir();
     recordServing(configDir);
     const run = await runPair({ configDir, extraAddresses: ["https://example.test/"] });
-    expect(run.code).toBe(1);
-    expect(run.err.join("")).toContain("ending in /e2e");
+    // A bad `--address` is a usage error (exit 2), said as `Error ·` with the reason under it.
+    expect(run.code).toBe(2);
+    expect(run.err.join("")).toContain(
+      "is not an address a phone can dial\n  ⎿ a ws(s) URL ending in /e2e",
+    );
     expect(pairingFiles(configDir)).toEqual([]);
   });
 });
@@ -394,6 +399,7 @@ describe("the human's answer", () => {
     const prompts: string[] = [];
     const out: string[] = [];
     const code = await pairCommand({
+      say: createVoice({ colour: false }),
       projectDir: PROJECT_DIR,
       configDir,
       interfaces: LAN,
@@ -487,7 +493,7 @@ describe("the human's answer", () => {
     expect(run.code).toBe(130);
     const registry = readRegistry(configDir);
     expect(registry.ok ? registry.registry.devices : []).toEqual([]);
-    expect(run.err.join("")).toContain("not added");
+    expect(run.err.join("")).toContain("Not paired");
   });
 
   test("with no terminal the claim is DECLINED, never auto-accepted", async () => {
@@ -514,7 +520,9 @@ describe("the human's answer", () => {
     expect(run.code).toBe(1);
     const registry = readRegistry(configDir);
     expect(registry.ok ? registry.registry.devices : []).toEqual([]);
-    expect(run.err.join("")).toContain("no terminal");
+    expect(run.err.join("")).toContain(
+      "Error · A device is trying to pair\n  ⎿ no terminal to confirm it",
+    );
   });
 });
 
@@ -673,6 +681,7 @@ describe("the addresses of THIS machine (review round 1, finding 1)", () => {
     recordServing(configDir, 4321);
     const out: string[] = [];
     const code = await pairCommand({
+      say: createVoice({ colour: false }),
       projectDir: PROJECT_DIR,
       configDir,
       ttlMs: 0,
@@ -795,6 +804,7 @@ describe("a 'y' that arrives after the window closed (review round 1, finding 2)
     let claimed = false;
     const code = await Promise.race([
       pairCommand({
+        say: createVoice({ colour: false }),
         projectDir: PROJECT_DIR,
         configDir,
         interfaces: LAN,
@@ -910,6 +920,7 @@ describe("the seams a host drives (docs/feat/remote-access-pair.md S1.1)", () =>
     controller.abort();
     const exitHooksCalls: number[] = [];
     const code = await pairCommand({
+      say: createVoice({ colour: false }),
       projectDir: PROJECT_DIR,
       configDir,
       interfaces: LAN,
@@ -929,7 +940,7 @@ describe("the seams a host drives (docs/feat/remote-access-pair.md S1.1)", () =>
       },
     });
     expect(code).toBe(130);
-    expect(err.join("")).toContain("[pair] cancelled.");
+    expect(err.join("")).toContain("Pairing cancelled");
     expect(err.join("")).not.toContain("expired");
     // The `finally` still did its job: nothing of the window survives.
     expect(pairingFiles(configDir)).toEqual([]);
@@ -950,6 +961,7 @@ describe("the seams a host drives (docs/feat/remote-access-pair.md S1.1)", () =>
     const err: string[] = [];
     let asked = 0;
     const code = await pairCommand({
+      say: createVoice({ colour: false }),
       projectDir: PROJECT_DIR,
       configDir,
       interfaces: LAN,
@@ -986,7 +998,7 @@ describe("the seams a host drives (docs/feat/remote-access-pair.md S1.1)", () =>
     expect(spy.added).toEqual([]);
     // The cancel ends the question NOW: the expiry line here would mean the
     // window (not the cancel) answered it.
-    expect(err.at(-1)).toBe("[pair] cancelled.\n");
+    expect(err.at(-1)).toBe("Pairing cancelled\n");
     expect(err.some((line) => line.includes("expired before you answered"))).toBe(false);
   });
 
@@ -999,6 +1011,7 @@ describe("the seams a host drives (docs/feat/remote-access-pair.md S1.1)", () =>
     const out: string[] = [];
     const err: string[] = [];
     const code = await pairCommand({
+      say: createVoice({ colour: false }),
       projectDir: PROJECT_DIR,
       configDir,
       interfaces: LAN,
@@ -1037,6 +1050,7 @@ describe("the seams a host drives (docs/feat/remote-access-pair.md S1.1)", () =>
     const storeDir = newDir();
     const err: string[] = [];
     const code = await pairCommand({
+      say: createVoice({ colour: false }),
       projectDir: PROJECT_DIR,
       configDir,
       interfaces: LAN,

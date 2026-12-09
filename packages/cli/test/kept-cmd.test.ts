@@ -36,6 +36,7 @@ import {
   writeOwner,
   writePresence,
 } from "../src/run-state.ts";
+import { createVoice } from "../src/say.ts";
 
 const NOW = Date.parse("2026-10-27T12:00:00Z");
 const H = 3_600_000;
@@ -111,6 +112,7 @@ function setup(entries: KeptEntry[], engines: Record<string, FakeEngine> = {}) {
     hostFor: (e) => engineOf(e).host(),
     out: (t) => out.push(t),
     err: (t) => err.push(t),
+    say: createVoice({ colour: false }),
     now: () => NOW,
     home: "/Users/me",
     dim: (t) => `<dim>${t}</dim>`,
@@ -714,7 +716,7 @@ describe("tentacle rm", () => {
 
     const noTty = prepared((dir) => writeOwner(dir, ownerOf("failed")));
     expect(await rmCommand("a", {}, noTty.s.deps({ procOf }))).toBe(1);
-    expect(noTty.s.errText()).toContain(`${FINISHED}. Pass -f to remove it without asking.`);
+    expect(noTty.s.errText()).toContain(`${FINISHED}\n  ⎿ pass -f to remove it`);
 
     // A terminal on it, or a record of an earlier workload of a reused name: still the guess.
     const guess = "a (docker, local) is running — a session may be attached. Remove it? [y/N] ";
@@ -741,7 +743,7 @@ describe("tentacle rm", () => {
     docker.set("a", running());
     const s = setup([entry("a")], { [key]: docker });
     expect(await rmCommand("a", {}, s.deps())).toBe(1);
-    expect(s.errText()).toContain("Pass -f to remove it without asking.");
+    expect(s.errText()).toContain("⎿ pass -f to remove it");
     expect(docker.calls).not.toContain("remove:a");
     expect(await rmCommand("a", { force: true }, s.deps())).toBe(0);
     expect(docker.calls).toContain("remove:a");
@@ -759,7 +761,7 @@ describe("tentacle rm", () => {
       const s = setup([entry("a")], { [key]: docker });
       expect(await rmCommand("a", { force: true }, s.deps())).toBe(1);
       expect(docker.calls.filter((c) => c.startsWith("remove:"))).toEqual([]);
-      expect(s.errText()).toContain("left it alone; dropped its stale entry");
+      expect(s.errText()).toContain("its stale entry was dropped");
       expect(readKept(s.dir).entries).toEqual([]);
     }
   });
@@ -778,7 +780,7 @@ describe("tentacle rm", () => {
     expect(await rmCommand("a", { force: true }, s.deps())).toBe(1);
     expect(docker.calls.filter((c) => c.startsWith("remove:"))).toEqual([]);
     expect(s.errText()).toContain("now names another tentacle workload");
-    expect(s.errText()).toContain("left it alone; dropped its stale entry");
+    expect(s.errText()).toContain("its stale entry was dropped");
     expect(readKept(s.dir).entries).toEqual([]);
   });
 
@@ -884,7 +886,9 @@ describe("tentacle rm", () => {
       expect(docker.calls).toContain("remove:a");
       expect(s.errText()).toContain("Removed a (docker, local).");
       expect(s.errText()).not.toContain("not removed");
-      expect(s.errText()).toContain("[warn] its entry in the kept index was not dropped");
+      expect(s.errText()).toContain(
+        "Warning · a (docker, local) removed, but its kept-index entry was not dropped",
+      );
     },
   );
 
@@ -901,11 +905,13 @@ describe("tentacle rm", () => {
         chmodSync(s.dir, 0o700);
       }
       expect(docker.calls.filter((c) => c.startsWith("remove:"))).toEqual([]);
-      expect(s.errText()).toContain("left it alone");
+      expect(s.errText()).toContain("is no longer a tentacle-kept container");
       // The entry was NOT dropped, so the first line must not say it was: only the
       // `[warn]` may mention it (docs/feat…lifecycle.md, Review fix round 1 — B).
       expect(s.errText()).not.toContain("dropped its stale entry");
-      expect(s.errText()).toContain("[warn] its entry in the kept index was not dropped");
+      expect(s.errText()).toContain(
+        "Warning · a (docker, local) removed, but its kept-index entry was not dropped",
+      );
     },
   );
 
@@ -926,7 +932,9 @@ describe("tentacle rm", () => {
       }
       expect(s.errText()).toContain("The container of a (docker, local) no longer exists.");
       expect(s.errText()).not.toContain("Removed the entry");
-      expect(s.errText()).toContain("[warn] its entry in the kept index was not dropped");
+      expect(s.errText()).toContain(
+        "Warning · a (docker, local) removed, but its kept-index entry was not dropped",
+      );
     },
   );
 
@@ -935,13 +943,13 @@ describe("tentacle rm", () => {
     docker.set("a", new Error("socket not found"));
     const s = setup([entry("a")], { [key]: docker });
     expect(await rmCommand("a", { force: true }, s.deps())).toBe(1);
-    expect(s.errText()).toContain("[error] cannot reach a (docker, local): socket not found");
+    expect(s.errText()).toContain("Error · Couldn't reach a (docker, local)\n  ⎿ socket not found");
     expect(readKept(s.dir).entries).toHaveLength(1);
     docker.set("a", { status: "exited", labels: DOCKER_KEPT });
     docker.removeError = new Error("refusing to remove container");
     expect(await rmCommand("a", {}, s.deps())).toBe(1);
     expect(s.errText()).toContain(
-      "[error] removing a (docker, local) failed: refusing to remove container",
+      "Error · Couldn't remove a (docker, local)\n  ⎿ refusing to remove container",
     );
     expect(readKept(s.dir).entries).toHaveLength(1);
   });
@@ -998,7 +1006,7 @@ describe("tentacle rm", () => {
       const { dir, child, pid } = holder(s);
       expect(await rmCommand("a", {}, s.deps())).toBe(1);
       expect(s.errText()).toContain(`owned by a detached run (pid ${pid})`);
-      expect(s.errText()).toContain("Pass -f to stop it and remove it without asking.");
+      expect(s.errText()).toContain("⎿ pass -f to stop it and remove it");
       s.interactive("n");
       expect(await rmCommand("a", {}, s.deps())).toBe(130);
       expect(s.asked).toHaveLength(1);
@@ -1025,7 +1033,9 @@ describe("tentacle rm", () => {
       const s = setup([e], { [key]: docker });
       const { dir, child, pid } = holder(s);
       expect(await rmCommand("a", { force: true }, s.deps())).toBe(1);
-      expect(s.errText()).toContain("[error] cannot reach a (docker, local): socket not found");
+      expect(s.errText()).toContain(
+        "Error · Couldn't reach a (docker, local)\n  ⎿ socket not found",
+      );
       expect(s.errText()).not.toContain("stopping the detached run");
       expect(alive(dir, pid)).toBe(true);
       expect(existsSync(dir)).toBe(true);
@@ -1060,7 +1070,7 @@ describe("tentacle rm", () => {
         s.deps({ stopRelay: () => Promise.reject(new Error("EPERM")) }),
       );
       expect(code).toBe(1);
-      expect(s.errText()).toContain("[error] could not stop the detached run");
+      expect(s.errText()).toContain("Error · Couldn't stop the detached run");
       expect(s.errText()).toContain("EPERM");
       expect(docker.calls).not.toContain("remove:a");
       expect(existsSync(dir)).toBe(true);
@@ -1147,11 +1157,11 @@ describe("tentacle rm", () => {
     });
     expect(await rmCommand("nope", {}, s.deps())).toBe(1);
     expect(s.errText()).toContain(
-      '[error] no kept container or pod named "nope" — see `tentacle ps`',
+      "Error · Couldn't remove nope\n  ⎿ no kept container or pod by that name\ntentacle ps\n",
     );
     expect(await rmCommand("x", {}, s.deps())).toBe(1);
-    expect(s.errText()).toContain('"x" names 2 kept workloads:');
-    expect(s.errText()).toContain("Nothing was removed.");
+    expect(s.errText()).toContain('"x" names 2 kept workloads\n');
+    expect(s.errText()).not.toContain("Nothing was removed");
     expect(docker.calls).toEqual([]);
     expect(await rmCommand("x", { engine: "docker" }, s.deps())).toBe(0);
     expect(readdirSync(s.dir)).toHaveLength(1);
@@ -1182,7 +1192,7 @@ describe("tentacle rm", () => {
     docker.set("b", { status: "exited", labels: DOCKER_KEPT });
     const s = setup([entry("a"), entry("b")], { [key]: docker });
     expect(await rmCommand(["a", "nope", "b"], {}, s.deps())).toBe(1);
-    expect(s.errText()).toContain('[error] no kept container or pod named "nope"');
+    expect(s.errText()).toContain("Error · Couldn't remove nope");
     expect(docker.calls.filter((c) => c.startsWith("remove:"))).toEqual(["remove:a", "remove:b"]);
     // stdout: exactly the names removed, in order (`rm $(…) | …` reads them).
     expect(s.text()).toBe("a\nb\n");
@@ -1196,7 +1206,7 @@ describe("tentacle rm", () => {
     s.interactive("n");
     expect(await rmCommand(["a", "a"], {}, s.deps())).toBe(130);
     expect(s.asked).toHaveLength(1);
-    expect(s.errText()).toBe("Not removed.\n");
+    expect(s.errText()).toBe("Not removed\n");
   });
 
   test("F3 one y/N per running name; -f asks nothing", async () => {

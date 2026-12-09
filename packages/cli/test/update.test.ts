@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import type { FetchLike } from "../src/pod-binary-download.ts";
+import { createVoice } from "../src/say.ts";
 import { EXIT_UPDATE_AVAILABLE, type UpdateDeps, runUpdate, spawnVersion } from "../src/update.ts";
 import { findVersionMarker } from "../src/version-marker.ts";
 import { formatVersionMarker } from "../src/version.ts";
@@ -141,6 +142,7 @@ function deps(gh: ReturnType<typeof fakeGitHub>, extra: Partial<UpdateDeps> = {}
       `tentacle ${findVersionMarker(new Uint8Array(readFileSync(path))) ?? "?"}\n`,
     out: (t) => out.push(t),
     err: (t) => err.push(t),
+    say: createVoice({ colour: false }),
     ...extra,
   };
 }
@@ -347,7 +349,7 @@ describe("tentacle update", () => {
     const gh = fakeGitHub({ "v0.4.0": releaseOf("0.4.0") }, "v0.4.0");
     expect(await runUpdate({ check: false }, deps(gh, { appVersion: "dev" }))).toBe(1);
     expect(gh.urls).toEqual([]);
-    expect(err.join("")).toContain("never overwrites the `bun` executable");
+    expect(err.join("")).toContain("Can't update a source checkout");
     expect(await runUpdate({ check: true }, deps(gh, { appVersion: "dev" }))).toBe(1);
   });
 
@@ -399,7 +401,7 @@ describe("tentacle update", () => {
       expect(selfVersion()).toBe("0.3.0");
       expect(podVersions()).toEqual(["0.3.0", "0.3.0"]);
       expect(temps()).toEqual([]);
-      expect(err.join("")).toContain("[update error]");
+      expect(err.join("")).toContain("Error · Couldn't update");
     });
   }
 
@@ -661,7 +663,7 @@ describe("tentacle update — CLI wiring", () => {
   test("`update` is a command (not a prompt) and refuses from source", () => {
     const r = main(["update", "--check"]);
     expect(r.code).toBe(1);
-    expect(r.out).toContain("runs from source (version dev)");
+    expect(r.out).toContain("Can't update a source checkout");
   });
 
   test("bad arguments print the update usage", () => {

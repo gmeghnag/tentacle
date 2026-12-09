@@ -28,6 +28,8 @@ import {
   resolveKeyPath,
   topLevelKeys,
 } from "@tentacle/config";
+import { EXIT } from "./exit-code.ts";
+import { type Message, msg } from "./say.ts";
 
 /** One node, flattened for printing (text or JSON). */
 export interface ExplainEntry {
@@ -422,28 +424,46 @@ export function renderExplainJson(result: ExplainResult): string {
 
 /** An unknown key with no close match may be one a newer tentacle added. */
 const NEWER_KEY_HINT =
-  "not known to this version — a config file that has it is ignored at start (tentacle config list shows which)";
+  "a key a newer tentacle added is ignored at start (tentacle config list shows which)";
 
 /**
- * The error line `main` prints on STDERR, suggestions (or the caller's
- * `promptHint`) included.
+ * The refusal `main` renders on STDERR (OD2): data, never text. An unknown key
+ * is `config.unknown_key`, the same code `tentacle config` gives; any other
+ * refusal is `explain.not_found`. Always exit 2: the command line was wrong.
  */
-export function explainErrorText(
+export function explainError(
   result: ExplainResult,
-  opts: { readonly hint?: string } = {},
-): string {
+  opts: { readonly promptWords?: readonly string[] } = {},
+): Message {
   if (result.ok) {
-    return "";
+    throw new Error("explainError: not an error");
   }
-  // An explicit hint wins: it is the answer the user needs (`tentacle -- …`),
-  // not a guess at a key they did not mean. It always sits on its own line.
-  const hint =
-    opts.hint !== undefined
-      ? `\n${opts.hint}`
-      : result.suggestions.length === 0
-        ? `\nrun \`tentacle explain\` for the top-level keys${
-            result.error.startsWith("unknown config key") ? `\n${NEWER_KEY_HINT}` : ""
-          }`
-        : `\ndid you mean ${result.suggestions.join(", ")}?`;
-  return `[error] ${result.error}${hint}\n`;
+  const unknown = /^unknown config key "(.*)"$/.exec(result.error);
+  const what = unknown
+    ? `Unknown config key ${unknown[1]}`
+    : `${result.error.charAt(0).toUpperCase()}${result.error.slice(1)}`;
+  const code = unknown ? "config.unknown_key" : "explain.not_found";
+  // An explicit prompt hint wins: it is the answer the user needs (`tentacle --
+  // …`), not a guess at a key they did not mean.
+  if (opts.promptWords !== undefined) {
+    return msg.error(code, {
+      what,
+      why: "to send it as a prompt:",
+      next: `tentacle -- ${opts.promptWords.join(" ")}`,
+      exit: EXIT.usage,
+    });
+  }
+  if (result.suggestions.length > 0) {
+    return msg.error(code, {
+      what,
+      why: `did you mean ${result.suggestions.join(", ")}?`,
+      exit: EXIT.usage,
+    });
+  }
+  return msg.error(code, {
+    what,
+    why: unknown ? `${NEWER_KEY_HINT}\nthe top-level keys:` : "the top-level keys:",
+    next: "tentacle explain",
+    exit: EXIT.usage,
+  });
 }
