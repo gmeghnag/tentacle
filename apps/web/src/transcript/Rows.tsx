@@ -9,10 +9,25 @@ import { S, TONE_WORDS } from "../strings.ts";
 import type { AskRow } from "../web-asks.ts";
 import { DiffBody } from "./DiffBody.tsx";
 
-export function UserBubble({ text }: { readonly text: string }) {
+/** A user message: its text, then one line per attachment (`[image: …]`, `[pdf: …]`). */
+export function UserBubble({
+  text,
+  lines = [],
+}: {
+  readonly text: string;
+  readonly lines?: readonly string[];
+}) {
   return (
     <div className={`row ${LANE_CLASS.wide} end`}>
-      <div className="bubble">{text}</div>
+      <div className="bubble">
+        {text}
+        {lines.map((line, i) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: a fixed, never-reordered list
+          <div key={i} className="bubble-attachment">
+            {line}
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

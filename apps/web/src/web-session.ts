@@ -26,14 +26,41 @@ import {
 import { secureChannelFactory } from "@tentacle/client/secure-channel";
 import type { WebLinkCode, WebLinkGranted } from "@tentacle/client/web-link";
 import { PermissionBroker } from "@tentacle/core";
-import type { QueueState, SubagentRow } from "@tentacle/protocol";
+import {
+  type AttachmentRef,
+  type DocumentContent,
+  DomainErrorCode,
+  type QueueState,
+  type SubagentRow,
+} from "@tentacle/protocol";
 import type { DuplexChannel } from "@tentacle/transport";
 import type { Random } from "@tentacle/transport/noise";
 import type { WebPq } from "@tentacle/transport/pq-webcrypto";
+import {
+  type Chip,
+  type Chips,
+  addPicks,
+  chipDocumentReady,
+  chipRefused,
+  chipRemoved,
+  chipUploaded,
+  counted,
+  splitTaken,
+  takeChips,
+} from "../../mobile/src/compose-chips.ts";
 import type { BubbleAction } from "../../mobile/src/compose-queue.ts";
 import { restoreAfterFailure } from "../../mobile/src/composer.ts";
+import { sha256Hex } from "../../mobile/src/hash.ts";
 import { type ForeignTurn, createSessionFeed } from "../../mobile/src/session-feed.ts";
+import { documentRowText } from "../../mobile/src/transcript-rows.ts";
 import { type State, initialState } from "../../mobile/src/transcript.ts";
+import {
+  type AttachModes,
+  type ImageEffects,
+  chipRef,
+  prepareFile,
+  uploadRefusal,
+} from "./attach-flow.ts";
 import {
   type ComposeState,
   type ComposeView,
@@ -45,7 +72,9 @@ import {
   rejected,
   unqueued,
 } from "./compose-adapter.ts";
+import { browserImageEffects } from "./image-effects.ts";
 import { type EndedWhy, endedWhy } from "./page.ts";
+import { S } from "./strings.ts";
 import { type AskRow, createWebAsks } from "./web-asks.ts";
 
 /** A socket that never opens must not wait for a TCP timeout (the phone's bound). */
@@ -96,7 +125,12 @@ function decodeKey(text: string): Uint8Array {
   return Uint8Array.from(bin, (c) => c.charCodeAt(0));
 }
 
-/** The browser client's options: who it is, how it redials, where errors go — and nothing else. */
+/**
+ * The browser client's options: who it is, how it redials, where errors go, and
+ * the binary sha-256 an upload needs (the phone's `@noble/hashes` one: the
+ * default is Bun's, absent in a browser — docs/feat/web-attachments.md OD8) —
+ * and nothing else.
+ */
 export function webClientOptions(o: {
   readonly version: string;
   readonly channelFactory: () => Promise<DuplexChannel>;
@@ -106,8 +140,20 @@ export function webClientOptions(o: {
     clientInfo: { name: "tentacle-web", version: o.version },
     channelFactory: o.channelFactory,
     onError: o.onError,
+    sha256Bytes: sha256Hex,
   };
 }
+
+/** A picked/dropped/pasted file: a browser `File` satisfies it. */
+export interface AttachFile {
+  readonly name: string;
+  arrayBuffer(): Promise<ArrayBuffer>;
+}
+
+/** The paperclip: usable, or dimmed with the reason (UI empty-action rule, OD10). */
+export type AttachState =
+  | { readonly kind: "on" }
+  | { readonly kind: "off"; readonly reason: string };
 
 export interface WebSessionView {
   readonly transcript: State;
@@ -120,6 +166,9 @@ export interface WebSessionView {
   /** Text the page puts back in the field (a refusal, my returned rows); the screen takes it once. */
   readonly giveBack: { readonly seq: number; readonly text: string };
   readonly notice: string;
+  /** The next message's attachment chips (`uploading → ready | refused`, OD6). */
+  readonly chips: Chips;
+  readonly attach: AttachState;
 }
 
 export interface WebSession {
@@ -133,6 +182,10 @@ export interface WebSession {
   sendNow(): void;
   /** A pending bubble's button: Edit withdraws it INTO the field, Cancel withdraws it, Send now sends. */
   act(action: BubbleAction, id: string): Promise<void>;
+  /** Take files (paperclip, drop, paste) as chips; each uploads at once (OD6). */
+  attach(files: readonly AttachFile[]): Promise<void>;
+  /** Remove a chip; an upload still running is aborted. */
+  removeChip(key: string): void;
   close(): void;
 }
 
@@ -144,6 +197,10 @@ export interface StartInput {
   readonly onEnded: (why: EndedWhy) => void;
   readonly newId?: () => string;
   readonly now?: () => number;
+  /** The grant's scope; absent = Read-only (fail closed: no paperclip). */
+  readonly scope?: "chat" | "read";
+  /** Test seam: the image effects (default: the browser's canvas, `image-effects.ts`). */
+  readonly imageEffects?: ImageEffects;
   /** Test seam: the client the session runs on (default `new RemoteClient`). */
   readonly makeClient?: (
     channel: DuplexChannel,
@@ -271,6 +328,102 @@ export async function startWebSession(input: StartInput): Promise<WebSession | n
 
   const running = (): boolean => transcript.turn !== null;
 
+  // Attachments (docs/feat/web-attachments.md OD6/OD12): the chips, the bytes
+  // of the ones still uploading (memory only, keyed by the chip's `file`
+  // handle, dropped as soon as the upload settles or the chip goes), and each
+  // upload's abort.
+  let chips: Chips = [];
+  const bytesOf = new Map<string, Uint8Array>();
+  const uploads = new Map<string, AbortController>();
+  const fx = input.imageEffects ?? browserImageEffects;
+  const attachState = (): AttachState => {
+    if (input.scope !== "chat") return { kind: "off", reason: S.attachReadOnly };
+    const images = session.imageInput();
+    const documents = session.documentsInput();
+    if (images.kind === "off" && documents.kind === "off") {
+      return { kind: "off", reason: images.reason };
+    }
+    return { kind: "on" };
+  };
+  const modes = (): AttachModes => {
+    const images = session.imageInput();
+    const documents = session.documentsInput();
+    return {
+      imagesOff: images.kind === "off" ? images.reason : null,
+      documentsOff: documents.kind === "off" ? documents.reason : null,
+      ...(documents.kind === "off" ? {} : { documentMaxBytes: documents.maxBytes }),
+    };
+  };
+  const upload = (chip: Chip): void => {
+    if (chip.state !== "uploading") return;
+    const bytes = bytesOf.get(chip.file);
+    if (bytes === undefined) return;
+    const control = new AbortController();
+    uploads.set(chip.key, control);
+    const options = { signal: control.signal };
+    const done: Promise<unknown> =
+      chip.kind === "image"
+        ? session
+            .attachImage(bytes, { mimeType: chip.mimeType, name: chip.name }, options)
+            .then((ref) => {
+              chips = chipUploaded(chips, chip.key, ref.id, ref.size);
+            })
+        : session.attachDocument(bytes, { name: chip.name }, options).then((block) => {
+            chips = chipDocumentReady(chips, chip.key, block);
+          });
+    void done
+      .catch((error: unknown) => {
+        if (!control.signal.aborted) chips = chipRefused(chips, chip.key, uploadRefusal(error));
+      })
+      .finally(() => {
+        uploads.delete(chip.key);
+        bytesOf.delete(chip.file);
+        emit();
+      });
+  };
+  let handles = 0;
+  const attach = async (files: readonly AttachFile[]): Promise<void> => {
+    if (ended || attachState().kind === "off") return;
+    for (const file of files) {
+      const handle = `file-${++handles}`;
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const prepared = await prepareFile(
+        { name: file.name, bytes },
+        { handle, taken: counted(chips), modes: modes() },
+        fx,
+      );
+      if (ended) return;
+      if (prepared.bytes !== null) bytesOf.set(handle, prepared.bytes);
+      const before = new Set(chips.map((c) => c.key));
+      chips = addPicks(chips, [prepared.pick], newId).chips;
+      emit();
+      for (const chip of chips) {
+        if (!before.has(chip.key)) {
+          if (chip.state === "uploading") upload(chip);
+          else bytesOf.delete(handle);
+        }
+      }
+    }
+  };
+  const removeChip = (key: string): void => {
+    const chip = chips.find((c) => c.key === key);
+    uploads.get(key)?.abort();
+    uploads.delete(key);
+    if (chip !== undefined && chip.state !== "refused") bytesOf.delete(chip.file);
+    chips = chipRemoved(chips, key);
+    emit();
+  };
+  /** A send refused before the ack: its chips come back — refused when the daemon lost the blobs. */
+  const giveChipsBack = (sent: Chips, error: unknown): void => {
+    const lost =
+      (error as { code?: number }).code === DomainErrorCode.AttachmentRefused &&
+      (error as { data?: { reason?: string } }).data?.reason === "not_uploaded";
+    const back: Chips = lost
+      ? sent.map((c) => ({ key: c.key, state: "refused", detail: uploadRefusal(error) }))
+      : sent;
+    chips = [...back, ...chips];
+  };
+
   const withdraw = async (id: string): Promise<string | null> => {
     const text = compose.own.get(id) ?? null;
     try {
@@ -310,6 +463,8 @@ export async function startWebSession(input: StartInput): Promise<WebSession | n
       subagents,
       giveBack,
       notice,
+      chips,
+      attach: attachState(),
     }),
     subscribe(listener) {
       listeners.add(listener);
@@ -319,6 +474,19 @@ export async function startWebSession(input: StartInput): Promise<WebSession | n
     },
     send(text) {
       if (ended || running()) return;
+      // OD7: Send waits for every upload (the button is disabled; this is the belt).
+      if (chips.some((c) => c.state === "uploading")) return;
+      const sent = chips.filter((c) => c.state === "ready");
+      if (text.trim() === "" && sent.length === 0) return;
+      // Taken and cleared in the same call: a double send cannot repeat them.
+      const take = takeChips(chips);
+      chips = take.chips;
+      const { documents } = splitTaken(take.taken);
+      const attachments: AttachmentRef[] = sent.flatMap((c) => {
+        const ref = chipRef(c);
+        return ref === null ? [] : [ref];
+      });
+      const blocks: DocumentContent[] = documents.map((d) => d.block);
       const turnId = newId();
       const control = new AbortController();
       own = { turnId, control };
@@ -326,16 +494,29 @@ export async function startWebSession(input: StartInput): Promise<WebSession | n
       notice = "";
       let streamed = false;
       const events = (async function* guarded() {
-        for await (const event of session.send(text, control.signal, { turnId })) {
+        for await (const event of session.send(text, control.signal, {
+          turnId,
+          ...(attachments.length > 0 ? { attachments } : {}),
+          ...(blocks.length > 0 ? { documents: blocks } : {}),
+        })) {
           streamed = true;
           yield event;
         }
       })();
       void feed
-        .ownTurn(turnId, events, { text })
-        .catch(() => {
-          // Never reached the daemon: the words go back to the field.
-          if (!streamed) give(restoreAfterFailure("", text));
+        .ownTurn(turnId, events, {
+          text,
+          ...(attachments.length > 0 ? { attachments } : {}),
+          ...(documents.length > 0
+            ? { documents: documents.map((d) => documentRowText(d.name)) }
+            : {}),
+        })
+        .catch((error: unknown) => {
+          // Never reached the daemon: the words and the chips go back.
+          if (!streamed) {
+            give(restoreAfterFailure("", text));
+            if (sent.length > 0) giveChipsBack(sent, error);
+          }
         })
         .finally(() => {
           if (own?.turnId === turnId) own = null;
@@ -385,9 +566,15 @@ export async function startWebSession(input: StartInput): Promise<WebSession | n
         emit();
       }
     },
+    attach,
+    removeChip,
     close() {
       ended = true;
       own?.control.abort();
+      for (const control of uploads.values()) control.abort();
+      uploads.clear();
+      bytesOf.clear();
+      chips = [];
       client.close();
     },
   };

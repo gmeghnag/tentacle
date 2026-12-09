@@ -154,7 +154,55 @@ Gate before done: `bun run check` (typecheck, lint, test) green against the base
 
 ## Execution
 
-*— pending*
+*— claude-opus-5-5, 2026-12-09*
+
+**Load-bearing check re-run first:** the Repro still prints `blob/open: a web connection may not call blob/open` / `blob/close allowed: false`; the cited sites (`connection.ts` intake per session at `:377-386`, `setOnBytes` → intake, `assertWebAllowed` before dispatch, `BlobOpen` → `intake.open`; `hosted-session.ts` `holds` → `not_uploaded`) match. Holds.
+
+**As built, in plan order:**
+
+1. `packages/daemon/src/web-allowlist.ts` — `Method.BlobOpen` in `WEB_CHAT_METHODS`; `webNotificationAllowed` returns true for `Notification.BlobClose` on chat scope only (checked before the cancel branch); header comment updated. `connection.ts` — comment only (`onNotification`). No protocol change: no `protocol.d/` note, `protocol.json` untouched.
+2. Tests: `web-allowlist.test.ts` (BlobOpen moved out of the denied list; chat S yes / S2 / no id / read no; `blob/close` chat yes / read no; other notifications dropped) and new `web-blob.test.ts` (Tests 2–6 over a real `Connection` with a `web` principal).
+3. Page: new pure `apps/web/src/attach-flow.ts` (`prepareFile` — sniff `isPdf` → `nextPdfStep`, else the `nextPhotoStep` conversation over injected `ImageEffects`; `attachGate`, `slotOf`, `chipCount`, `chipLine`, `chipRef`, `bubbleLines`, `uploadRefusal`), new adapter `image-effects.ts` (`createImageBitmap` + `OffscreenCanvas.convertToBlob`). `web-session.ts`: `sha256Bytes: sha256Hex`; `view().chips` / `view().attach`; `attach(files)`, `removeChip(key)`; `send` takes ready chips (`takeChips`) and sends `attachments` + `documents`, own row carries the refs and `[pdf: …]` labels; a send refused before the ack gives back the text and the chips (refused when `AttachmentRefused{not_uploaded}`); `close()` aborts uploads and drops bytes. `Composer.tsx`: live paperclip + hidden `<input type=file multiple>`, drop, paste (files only; a text paste is untouched), chip row (◌ while uploading, name / `Couldn't attach · <why>`, ✕). `strings.ts`: old "next update" strings removed; `attachLabel`, `attachReadOnly`, `attachUploading`, `removeChip`. `styles.css`: chip row, dimmed paperclip, bubble attachment lines.
+4. Test support `apps/web/test/support/daemon.ts`: `serveHost(script, {store})` (image + document `store` policies, fake extractor recording bytes), `webDialer(host, spy, scope)`, `spy.prompts`. New `attach-flow.test.ts`, `web-attachments.test.ts`, `no-persist.test.ts`; `strings.test.ts` updated.
+5. `changelog.d/web-attachments.added.md`.
+
+**Drift from Implementation (and why):**
+
+- `apps/web/src/link-driver.ts` (not listed): the page only learns the grant scope there, so `startWebSession` gets `scope: effect.granted.scope`. `StartInput.scope` is optional and absent = Read-only (fail closed).
+- `apps/web/src/transcript/Rows.tsx` (not listed): `UserBubble` lives there, not in `Session.tsx`; it takes `lines`.
+- `apps/web/test/web-session-dial.test.ts` (not listed): it pins the exact `webClientOptions` keys; OD8 adds `sha256Bytes`, so the pin now lists it and checks the hasher on `"abc"` against the known sha-256.
+- Test 3 uploads with `RemoteClient.upload` on a web connection attached via `attachSession` (a web `openSession` sends `create`, which the gate refuses), not `RemoteSession.attachImage`; the page-level `attachImage` path is covered by Test 8.
+- Test 4's `store_full` uses the daemon budget (`SessionHost.uploadBytes`): the per-session store cap is not configurable from `SessionHost`. Its `InvalidParams` half is green on base too (the schema parse precedes the gate) — it pins the property, not the change.
+- Test 8 also covers: photo-only message (not an empty bubble), removal mid-upload (byte frames held, removal → `blob/close`, no refused chip comes back), `not_uploaded` at send.
+- Environment: this worktree had an incomplete install (no `apps/mobile/node_modules`, so every web test importing a mobile module failed to resolve, the existing ones too). Ran `bun install --frozen-lockfile`; no tracked file changed.
+
+**Red before green** (the change reverted in place, then restored):
+
+```
+# HEAD web-allowlist.ts, new daemon tests
+(fail) Test 3 / Test 4 store_full / Test 5 / Test 6 / blob/open chat / blob/close chat — 12 pass, 6 fail
+# HEAD web-session.ts + strings.ts, new page tests
+(fail) dial options pin, all 6 web-attachments tests, strings — 9 pass, 8 fail
+# new page, HEAD daemon gate
+(fail) web-attachments: until timed out waiting for allReady(web) (blob/open Unauthorized → refused chips)
+```
+
+**Mutations** (each killed, source restored; `git diff --stat` checked after each):
+
+| Mutation | Killed by |
+|---|---|
+| `BlobOpen` in `WEB_READ_METHODS` | Test 2 (read blob/open), allowlist read-scope + OD1 tests |
+| gate on `WEB_CHAT_METHODS` for both scopes | Test 2 |
+| `blob/close` allowance removed | Test 5, allowlist blob/close test |
+| one shared `AttachmentStore` for every session (`session-host.ts:2146`) | Test 3 |
+| store `reserve` skipped | Test 3, Test 4 `store_full` |
+| `attachGate` ignores uploading chips | `attach-flow.test.ts` attachGate |
+| `sessionStorage.setItem` in `web-session.ts` | `no-persist.test.ts` |
+| attach state ignores the scope | Test 8 Read-only |
+
+**Green:** `web-allowlist` + `web-blob` + `blob-upload` + `web-autoaccept` + `web-grant-rpc` + `web-grants`: 72 pass; `apps/web/test/`: 114 pass. `bunx biome check` on the 19 changed files: clean. `tsc -p apps/web` (src + test): clean. Full gate is the orchestrator's.
+
+**Unverified:** `image-effects.ts` and the Composer's drop/paste/file-input wiring run only in a real browser (Bun has no canvas or DOM here). To verify: on the deployed page, attach a HEIC, a 4000 px JPEG and a PDF by picker, drop and paste, then check the chips and the `[image: …]` / `[pdf: …]` lines. No mobile change, so the simulator gate was not run.
 
 ## Review
 
