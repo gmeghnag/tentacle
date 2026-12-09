@@ -23,6 +23,11 @@ import { chacha20poly1305 } from "@noble/ciphers/chacha.js";
  *    recorded push stays private if EITHER X25519 OR the secret's delivery
  *    channel (the hybrid handshake) holds.
  *
+ *  - `mode: 1` (**PSK**) — the web mailbox seal (docs/feat/web-relay-mailbox.md):
+ *    the single-DH `Encap` (no sender key) with the same PSK key schedule. Its
+ *    Encap is the one line that differs from the two pinned modes; the key
+ *    schedule it shares is pinned by A.2.4.
+ *
  * `src/` has no Auth mode any more (a fallback would be a downgrade path), so
  * this file is also the only way a test can build an old-style blob and prove
  * the product refuses it.
@@ -37,6 +42,7 @@ const EMPTY = new Uint8Array(0);
 const HPKE_V1 = new TextEncoder().encode("HPKE-v1");
 
 /** RFC 9180 mode identifiers this reference implements. */
+export const REF_MODE_PSK = 1;
 export const REF_MODE_AUTH = 2;
 export const REF_MODE_AUTH_PSK = 3;
 
@@ -131,7 +137,7 @@ function lx(
 
 /** Every input of one single-shot seal, all injected, so a vector is exact. */
 export interface ReferenceSealInput {
-  /** 2 (Auth) or 3 (AuthPSK). */
+  /** 1 (PSK), 2 (Auth) or 3 (AuthPSK). */
   readonly mode: number;
   readonly info: Uint8Array;
   /** Mode 3: the 32-byte secret. Mode 2: empty. */
@@ -140,7 +146,8 @@ export interface ReferenceSealInput {
   readonly pskId: Uint8Array;
   readonly ephemeralPrivateKey: Uint8Array;
   readonly recipientPublicKey: Uint8Array;
-  readonly senderPrivateKey: Uint8Array;
+  /** Modes 2 and 3 only (Auth): mode 1 has no sender key. */
+  readonly senderPrivateKey?: Uint8Array;
   readonly plaintext: Uint8Array;
   readonly aad: Uint8Array;
 }
@@ -162,22 +169,25 @@ export interface ReferenceSealOutput {
  * compare against the RFC's published block.
  */
 export function hpkeReferenceSeal(input: ReferenceSealInput): ReferenceSealOutput {
-  const senderPublicKey = refPublicKey(input.senderPrivateKey);
   const enc = refPublicKey(input.ephemeralPrivateKey);
-  // AuthEncap: DH(skE, pkR) ‖ DH(skS, pkR). Mode 2 and 3 share it; only the
-  // key schedule below differs (mode 3 adds the secret).
-  const dh = concat(
-    refDh(input.ephemeralPrivateKey, input.recipientPublicKey),
-    refDh(input.senderPrivateKey, input.recipientPublicKey),
-  );
+  let dh: Uint8Array;
+  let kemContext: Uint8Array;
+  if (input.mode === REF_MODE_PSK) {
+    // Encap (§4.1): DH(skE, pkR), kem_context = enc ‖ pkR — no sender key.
+    dh = refDh(input.ephemeralPrivateKey, input.recipientPublicKey);
+    kemContext = concat(enc, input.recipientPublicKey);
+  } else {
+    // AuthEncap: DH(skE, pkR) ‖ DH(skS, pkR). Mode 2 and 3 share it; only the
+    // key schedule below differs (mode 3 adds the secret).
+    const senderPrivateKey = input.senderPrivateKey ?? EMPTY;
+    dh = concat(
+      refDh(input.ephemeralPrivateKey, input.recipientPublicKey),
+      refDh(senderPrivateKey, input.recipientPublicKey),
+    );
+    kemContext = concat(enc, input.recipientPublicKey, refPublicKey(senderPrivateKey));
+  }
   const eaePrk = le(KEM_SUITE_ID, EMPTY, "eae_prk", dh);
-  const sharedSecret = lx(
-    KEM_SUITE_ID,
-    eaePrk,
-    "shared_secret",
-    concat(enc, input.recipientPublicKey, senderPublicKey),
-    HASHLEN,
-  );
+  const sharedSecret = lx(KEM_SUITE_ID, eaePrk, "shared_secret", kemContext, HASHLEN);
   // §5.1 key schedule: `mode ‖ psk_id_hash ‖ info_hash`, then `secret`.
   const keyScheduleContext = concat(
     Uint8Array.of(input.mode),

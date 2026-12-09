@@ -25,6 +25,7 @@ import {
   type AttachmentRef,
   type DaemonDiscovery,
   type ScheduleRow,
+  WEB_MAILBOX_RELAY_URL,
   encodeBase64Url,
   parsePairingPayload,
 } from "@tentacle/protocol";
@@ -266,6 +267,7 @@ import { useWebGrants } from "./src/use-web-grants.ts";
 import { VOICE_SETTINGS } from "./src/voice-settings-expo.ts";
 import type { VoiceSettings } from "./src/voice-settings-store.ts";
 import type { SheetComputer, SheetSession } from "./src/web-grant-sheet.ts";
+import { depositWebMailbox, relayAddressesOf } from "./src/web-mailbox-send.ts";
 import {
   type EditIntent,
   type GestureResult,
@@ -3690,6 +3692,8 @@ function AppShell({ theme }: { readonly theme: Theme }): JSX.Element {
               ...(entry.computer.computerPqId === undefined
                 ? {}
                 : { computerPqId: entry.computer.computerPqId }),
+              // Relay `wss:` addresses only: no LAN address ever reaches a browser.
+              relayAddresses: relayAddressesOf(entry.computer.addresses),
               connected: CLIENTS.has(entry.id),
             },
           ],
@@ -3933,6 +3937,22 @@ function AppShell({ theme }: { readonly theme: Theme }): JSX.Element {
                   return client === undefined
                     ? Promise.reject(new Error("not connected to the daemon"))
                     : client.webGrant(params);
+                }}
+                deposit={(payload, message) =>
+                  // The official relay only (decision 4): a page cannot steer this request.
+                  depositWebMailbox({
+                    fetch: (url, init) => fetch(url, init),
+                    relayUrl: WEB_MAILBOX_RELAY_URL,
+                    payload,
+                    message,
+                    rng: phoneRandom,
+                  })
+                }
+                revoke={(id, grantId) => {
+                  const client = CLIENTS.get(id);
+                  return client === undefined
+                    ? Promise.reject(new Error("not connected to the daemon"))
+                    : client.webRevoke(grantId);
                 }}
                 onClose={() => {
                   // The list reflects whatever the daemon now holds (a grant

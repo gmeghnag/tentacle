@@ -27,12 +27,12 @@ relay.tentacle.so {
 		-Via # reverse_proxy names the proxy software; header_down cannot drop it (added after)
 	}
 
-	# Only the relay's four routes; everything else is a 404 here, so a path probe
+	# Only the relay's five routes (incl. the web mailbox /w/<rv>); everything else is a 404 here, so a path probe
 	# never reaches the process. The regex MUST match `relayRoute` in
 	# `apps/relay/src/server.ts` exactly (22 base64url chars in the phone segment)
 	# — `apps/relay/test/deploy.test.ts` pins the two against each other, path by
 	# path, so this copy cannot drift silently.
-	@unknown not path_regexp ^/(healthz|v1/daemon|v1/accept|d/[A-Za-z0-9_-]{22}/e2e)$
+	@unknown not path_regexp ^/(healthz|v1/daemon|v1/accept|d/[A-Za-z0-9_-]{22}/e2e|w/[A-Za-z0-9_-]{22})$
 	respond @unknown 404
 
 	reverse_proxy 127.0.0.1:4100 {

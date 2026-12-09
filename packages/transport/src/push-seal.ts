@@ -147,6 +147,8 @@ const EMPTY = new Uint8Array(0);
 const KEM_ID = 0x0020;
 const KDF_ID = 0x0001;
 const AEAD_ID = 0x0003;
+/** PSK mode (§5.1): the single-DH `Encap` with a PSK — the web mailbox seal (`web-mailbox-seal.ts`). */
+const MODE_PSK = 0x01;
 const MODE_AUTH_PSK = 0x03;
 
 const HPKE_V1 = encoder.encode("HPKE-v1");
@@ -217,12 +219,14 @@ function extractAndExpand(dh: Uint8Array, kemContext: Uint8Array): Uint8Array {
 }
 
 /**
- * §5.1 key schedule for AuthPSK: `(key, base_nonce)` for the single shot. The
- * secret enters at `secret = LabeledExtract(ss, "secret", psk)` and its id at
- * `psk_id_hash`; the mode byte moves to 0x03 so a mode-2 blob from the same
- * keys (and the same info) cannot open as this one.
+ * §5.1 key schedule for the two PSK modes: `(key, base_nonce)` for the single
+ * shot. The secret enters at `secret = LabeledExtract(ss, "secret", psk)` and
+ * its id at `psk_id_hash`; the mode byte (0x01 PSK, 0x03 AuthPSK) is in the
+ * context, so a blob of one mode from the same keys (and the same info) cannot
+ * open as another.
  */
 function keySchedule(
+  mode: typeof MODE_PSK | typeof MODE_AUTH_PSK,
   sharedSecret: Uint8Array,
   info: Uint8Array,
   pskId: Uint8Array,
@@ -230,7 +234,7 @@ function keySchedule(
 ): { key: Uint8Array; baseNonce: Uint8Array } {
   const pskIdHash = labeledExtract(HPKE_SUITE_ID, EMPTY, "psk_id_hash", pskId);
   const infoHash = labeledExtract(HPKE_SUITE_ID, EMPTY, "info_hash", info);
-  const context = cat(Uint8Array.of(MODE_AUTH_PSK), pskIdHash, infoHash);
+  const context = cat(Uint8Array.of(mode), pskIdHash, infoHash);
   const secret = labeledExtract(HPKE_SUITE_ID, sharedSecret, "secret", psk);
   return {
     key: labeledExpand(HPKE_SUITE_ID, secret, "key", context, 32),
@@ -366,12 +370,73 @@ export function hpkeAuthPskSeal(input: HpkeAuthPskSealInput): HpkeAuthSealed {
     kemContext,
   );
   const { key, baseNonce } = keySchedule(
+    MODE_AUTH_PSK,
     sharedSecret,
     input.info,
     input.pskId,
     input.recipient.psk,
   );
   return { enc, ciphertext: chacha20poly1305(key, baseNonce, input.aad).encrypt(input.plaintext) };
+}
+
+/** The inputs of {@link hpkePskSeal}: AuthPSK's, minus the sender's static key. */
+export type HpkePskSealInput = Omit<HpkeAuthPskSealInput, "senderStatic">;
+
+/**
+ * HPKE PSK mode, single shot (§5.1.2 `SetupPSKS` + `Seal`, sequence number 0):
+ * the single-DH `Encap` (`DH(skE, pkR)`, `kem_context = enc ‖ pkR`) and the PSK
+ * in the key schedule, mode byte 0x01. There is no sender key: what
+ * authenticates a sender is knowing the PSK (the web mailbox's QR secret,
+ * `web-mailbox-seal.ts`).
+ */
+export function hpkePskSeal(input: HpkePskSealInput): HpkeAuthSealed {
+  need(input.recipient.publicKey, KEY_BYTES, "the recipient public key");
+  needPsk(input.recipient.psk);
+  const ephemeral = input.rng(KEY_BYTES);
+  need(ephemeral, KEY_BYTES, "the ephemeral key");
+  const enc = x25519.getPublicKey(ephemeral);
+  const sharedSecret = extractAndExpand(
+    dh(ephemeral, input.recipient.publicKey),
+    cat(enc, input.recipient.publicKey),
+  );
+  const { key, baseNonce } = keySchedule(
+    MODE_PSK,
+    sharedSecret,
+    input.info,
+    input.pskId,
+    input.recipient.psk,
+  );
+  return { enc, ciphertext: chacha20poly1305(key, baseNonce, input.aad).encrypt(input.plaintext) };
+}
+
+/** The inverse of {@link hpkePskSeal}: §5.1.2 `SetupPSKR` + `Open`, sequence number 0. */
+export function hpkePskOpen(input: {
+  readonly sealed: HpkeAuthSealed;
+  readonly aad: Uint8Array;
+  readonly info: Uint8Array;
+  readonly recipient: PushRecipientSecret;
+  readonly pskId: Uint8Array;
+}): Uint8Array {
+  need(input.recipient.privateKey, KEY_BYTES, "the recipient static key");
+  needPsk(input.recipient.psk);
+  need(input.sealed.enc, KEY_BYTES, "the ephemeral public key");
+  const recipientPub = publicKeyOf(input.recipient.privateKey);
+  const sharedSecret = extractAndExpand(
+    dh(input.recipient.privateKey, input.sealed.enc),
+    cat(input.sealed.enc, recipientPub),
+  );
+  const { key, baseNonce } = keySchedule(
+    MODE_PSK,
+    sharedSecret,
+    input.info,
+    input.pskId,
+    input.recipient.psk,
+  );
+  try {
+    return chacha20poly1305(key, baseNonce, input.aad).decrypt(input.sealed.ciphertext);
+  } catch {
+    throw new PushSealError("bad-tag", "an HPKE PSK ciphertext did not authenticate");
+  }
 }
 
 /** The inverse of {@link hpkeAuthPskSeal}: §5.1.1 `SetupAuthPSKR` + `Open`, sequence number 0. */
@@ -398,6 +463,7 @@ export function hpkeAuthPskOpen(input: {
     kemContext,
   );
   const { key, baseNonce } = keySchedule(
+    MODE_AUTH_PSK,
     sharedSecret,
     input.info,
     input.pskId,

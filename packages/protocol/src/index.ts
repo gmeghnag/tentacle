@@ -43,5 +43,6 @@ export * from "./preview.ts";
 export * from "./desktop.ts";
 export * from "./watch.ts";
 export * from "./web-grant.ts";
+export * from "./web-mailbox.ts";
 export * from "./web-payload.ts";
 export * from "./methods.ts";

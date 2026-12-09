@@ -11,25 +11,32 @@ import { formatPairingSas, webSas } from "@tentacle/transport/noise";
 import {
   DEFAULT_CHOICES,
   FOREIGN_ORIGIN_WARNING,
+  MAILBOX_FAILED_TEXT,
+  MAILBOX_GONE_TEXT,
+  MAILBOX_SENDING_TEXT,
   NO_COMPUTER_TEXT,
   NO_PASSCODE_NOTE,
   NO_SESSION_TEXT,
   REPAIR_TEXT,
   type SheetComputer,
   type SheetInput,
+  type SheetMailbox,
   grantParamsOf,
+  noRelayText,
   webGrantSheetView,
 } from "../src/web-grant-sheet.ts";
 
 const fill = (n: number, len = 32) => new Uint8Array(len).fill(n);
 const PINNED_KEY = fill(11);
 const PINNED_PQ = fill(12);
+const RELAY_ADDRESS = `wss://relay.example.com/d/${"I".repeat(22)}/e2e`;
 
 const payload: WebPayload = {
   v: 1,
   key: fill(21),
   pqId: fill(22),
   rendezvous: fill(23, 16),
+  secret: fill(24),
   origin: "https://app.tentacle.so",
   label: "Firefox",
 };
@@ -40,8 +47,17 @@ const mac: SheetComputer = {
   projectLabel: "tentacle",
   computerKey: encodeBase64Url(PINNED_KEY),
   computerPqId: encodeBase64Url(PINNED_PQ),
+  relayAddresses: [RELAY_ADDRESS],
   connected: true,
 };
+
+const RV = encodeBase64Url(payload.rendezvous);
+/** The card's delivery for `computerId` and the scanned code's rendezvous. */
+const at = (status: SheetMailbox, computerId = "mac", rv = RV): SheetInput["mailbox"] => ({
+  computerId,
+  rv,
+  status,
+});
 
 function input(over: Partial<SheetInput> = {}): SheetInput {
   return {
@@ -54,9 +70,79 @@ function input(over: Partial<SheetInput> = {}): SheetInput {
     ],
     choices: DEFAULT_CHOICES,
     passcode: "ok",
+    mailbox: at("delivered"),
     ...over,
   };
 }
+
+describe("the relay mailbox gates Connect (docs/feat/web-relay-mailbox.md §5)", () => {
+  test("no relay address, sending, gone, failed: disabled with the reason in words", () => {
+    const lanOnly = { ...mac, relayAddresses: ["wss://203.0.113.10:4001/e2e"] };
+    const cases: [Partial<SheetInput>, string][] = [
+      [{ computers: [lanOnly] }, noRelayText("Mac")],
+      [{ computers: [{ ...mac, relayAddresses: [] }] }, noRelayText("Mac")],
+      [{ mailbox: at("sending") }, MAILBOX_SENDING_TEXT],
+      [{ mailbox: at("gone") }, MAILBOX_GONE_TEXT],
+      [{ mailbox: at("failed") }, MAILBOX_FAILED_TEXT],
+      // Nothing posted yet for this scan: still sending.
+      [{ mailbox: undefined }, MAILBOX_SENDING_TEXT],
+    ];
+    for (const [over, reason] of cases) {
+      const view = webGrantSheetView(input(over));
+      expect(view.primary).toEqual({ label: "Connect", enabled: false, reason });
+      expect(view.target).toBeUndefined();
+      expect(view.sasLine).toBeUndefined();
+    }
+    expect(webGrantSheetView(input()).primary.enabled).toBe(true);
+  });
+
+  test("the card computer is resolved independently of the mailbox, never without a relay", () => {
+    expect(webGrantSheetView(input({ mailbox: at("sending") })).cardComputer?.id).toBe("mac");
+    expect(
+      webGrantSheetView(input({ computers: [{ ...mac, relayAddresses: [] }] })).cardComputer,
+    ).toBeUndefined();
+    expect(
+      webGrantSheetView(input({ payload: { ...payload, origin: "javascript:x" } })).cardComputer,
+    ).toBeUndefined();
+  });
+});
+
+describe("a delivery counts only for its computer and its scanned code", () => {
+  const pc: SheetComputer = {
+    ...mac,
+    id: "pc",
+    name: "PC",
+    computerKey: encodeBase64Url(fill(13)),
+  };
+  test("delivered for A, sheet resolved to B → disabled (sending), no target", () => {
+    const sessions = [
+      { computerId: "pc", id: "p1", title: "PC work", lastChangeAt: 1, archived: false },
+    ];
+    const choices = { ...DEFAULT_CHOICES, computerId: "pc" };
+    // Control: the same sheet with the delivery FOR pc is enabled.
+    expect(
+      webGrantSheetView(
+        input({ computers: [mac, pc], sessions, choices, mailbox: at("delivered", "pc") }),
+      ).primary.enabled,
+    ).toBe(true);
+    const view = webGrantSheetView(input({ computers: [mac, pc], sessions, choices }));
+    expect(view.cardComputer?.id).toBe("pc");
+    expect(view.primary).toEqual({
+      label: "Connect",
+      enabled: false,
+      reason: MAILBOX_SENDING_TEXT,
+    });
+    expect(view.target).toBeUndefined();
+  });
+  test("delivered for an earlier scan's code → disabled; a gone/failed of another computer is not shown", () => {
+    const stale = webGrantSheetView(input({ mailbox: at("delivered", "mac", "A".repeat(22)) }));
+    expect(stale.primary.enabled).toBe(false);
+    expect(stale.primary.reason).toBe(MAILBOX_SENDING_TEXT);
+    expect(webGrantSheetView(input({ mailbox: at("gone", "pc") })).primary.reason).toBe(
+      MAILBOX_SENDING_TEXT,
+    );
+  });
+});
 
 describe("webGrantSheetView", () => {
   test("defaults: Chat, 8 h, the most recent LIVE session, plain official origin", () => {

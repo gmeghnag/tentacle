@@ -12,9 +12,12 @@ import {
   INITIAL_WEB_GRANT_FLOW,
   NOT_A_BROWSER_CODE_TEXT,
   PAIRING_QR_TEXT,
+  REVOKE_FAILED_TEXT,
   SESSION_ENDED_TEXT,
+  UNDELIVERED_TEXT,
   type WebGrantFlow,
   refusalText,
+  shouldDeliver,
   shouldGrant,
   webGrantFlowReduce,
 } from "../src/web-grant-flow.ts";
@@ -23,6 +26,7 @@ const card = formatWebPayload({
   key: new Uint8Array(32).fill(1),
   pqId: new Uint8Array(32).fill(2),
   rendezvous: new Uint8Array(16).fill(3),
+  secret: new Uint8Array(32).fill(4),
   origin: "https://app.tentacle.so",
   label: "Firefox",
 });
@@ -76,15 +80,43 @@ describe("webGrantFlowReduce", () => {
     ).toBe(s);
   });
 
-  test("granted", () => {
+  test("granted → delivering → granted once the browser has the answer", () => {
     const s = toGranting();
     expect(shouldGrant(s)).toBe(true);
-    expect(
-      webGrantFlowReduce(s, {
-        type: "result",
-        result: { status: "granted", grantId: "g", expiresAt: 99 },
-      }),
-    ).toEqual({ name: "granted", label: "Firefox", computerName: "Mac", expiresAt: 99 });
+    const delivering = webGrantFlowReduce(s, {
+      type: "result",
+      result: { status: "granted", grantId: "g", expiresAt: 99 },
+    });
+    expect(delivering.name).toBe("delivering");
+    expect(shouldDeliver(delivering)).toBe(true);
+    expect(shouldGrant(delivering)).toBe(false);
+    expect(webGrantFlowReduce(delivering, { type: "outcome", delivered: true })).toEqual({
+      name: "granted",
+      label: "Firefox",
+      computerName: "Mac",
+      expiresAt: 99,
+    });
+  });
+
+  test("granted but undelivered → failed with the revoke effect; the revoke's result settles it", () => {
+    const delivering = webGrantFlowReduce(toGranting(), {
+      type: "result",
+      result: { status: "granted", grantId: "g-7", expiresAt: 99 },
+    });
+    const failed = webGrantFlowReduce(delivering, { type: "outcome", delivered: false });
+    expect(failed).toEqual({ name: "failed", message: UNDELIVERED_TEXT, revoke: "g-7" });
+    expect(webGrantFlowReduce(failed, { type: "revoked", ok: true })).toEqual({
+      name: "failed",
+      message: UNDELIVERED_TEXT,
+    });
+    expect(webGrantFlowReduce(failed, { type: "revoked", ok: false })).toEqual({
+      name: "failed",
+      message: REVOKE_FAILED_TEXT,
+    });
+    // An outcome outside `delivering` changes nothing.
+    expect(webGrantFlowReduce(toGranting(), { type: "outcome", delivered: false }).name).toBe(
+      "granting",
+    );
   });
 
   test("each known reason → its sentence; unknown → generic; session-not-live → back to the sheet", () => {

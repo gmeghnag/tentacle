@@ -5,7 +5,13 @@
  * one `scanner.tsx` seam; the RPCs and device authentication are the App's
  * callbacks. Nothing about a grant is stored on the phone.
  */
-import type { DeviceWebGrantParams, DeviceWebGrantResult } from "@tentacle/protocol";
+import {
+  type DeviceWebGrantParams,
+  type DeviceWebGrantResult,
+  type WebMailboxMessage,
+  type WebPayload,
+  encodeBase64Url,
+} from "@tentacle/protocol";
 import { type JSX, useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
 import { QrScanner, usePairingCamera } from "../scanner.tsx";
@@ -13,16 +19,30 @@ import { type Palette, typography } from "../theme.ts";
 import { PillButton } from "../ui/PillButton.tsx";
 import { Text } from "../ui/Text.tsx";
 import { WebGrantSheet } from "../ui/WebGrantSheet.tsx";
-import { INITIAL_WEB_GRANT_FLOW, shouldGrant, webGrantFlowReduce } from "../web-grant-flow.ts";
+import {
+  INITIAL_WEB_GRANT_FLOW,
+  shouldDeliver,
+  shouldGrant,
+  webGrantFlowReduce,
+} from "../web-grant-flow.ts";
 import {
   DEFAULT_CHOICES,
   type GrantDurationH,
+  type SheetCardDelivery,
   type SheetChoices,
   type SheetComputer,
   type SheetSession,
   grantParamsOf,
   webGrantSheetView,
 } from "../web-grant-sheet.ts";
+import {
+  type DepositOutcome,
+  cardMessageOf,
+  cardPlan,
+  outcomeMessageOf,
+  refusedMessageOf,
+  sheetMailboxOf,
+} from "../web-mailbox-send.ts";
 
 export interface ConnectBrowserProps {
   readonly palette: Palette;
@@ -37,6 +57,10 @@ export interface ConnectBrowserProps {
     computerId: string,
     params: DeviceWebGrantParams,
   ) => Promise<DeviceWebGrantResult>;
+  /** Seal `message` to the scanned browser and post it to its relay mailbox (never throws). */
+  readonly deposit: (payload: WebPayload, message: WebMailboxMessage) => Promise<DepositOutcome>;
+  /** Withdraw a grant the browser never received (decision 5). */
+  readonly revoke: (computerId: string, grantId: string) => Promise<unknown>;
   readonly onClose: () => void;
 }
 
@@ -81,6 +105,13 @@ export function ConnectBrowserScreen(props: ConnectBrowserProps): JSX.Element {
   }, [listKey, connectedIds]);
 
   const payload = "payload" in state ? state.payload : undefined;
+  // The card's delivery, per scanned code: `sentCard` = the computer whose card
+  // was posted last, so a re-render never re-sends and a switch sends anew.
+  // `mailbox` names its computer and code: the sheet ignores it for any other.
+  const [mailbox, setMailbox] = useState<SheetCardDelivery | undefined>(undefined);
+  const sentCard = useRef<{ payload: WebPayload; computerId: string } | undefined>(undefined);
+  const depositRef = useRef(props.deposit);
+  depositRef.current = props.deposit;
   const view =
     payload === undefined
       ? undefined
@@ -91,7 +122,27 @@ export function ConnectBrowserScreen(props: ConnectBrowserProps): JSX.Element {
           ...(props.lastComputerId !== undefined ? { lastComputerId: props.lastComputerId } : {}),
           choices,
           passcode,
+          mailbox,
         });
+
+  const cardComputer = view?.cardComputer;
+  useEffect(() => {
+    if (payload === undefined || cardComputer === undefined) return;
+    const last = sentCard.current;
+    const sent = last !== undefined && last.payload === payload ? last.computerId : undefined;
+    const computer = cardPlan({ cardComputer }, sent);
+    const card = computer === undefined ? undefined : cardMessageOf(computer);
+    if (computer === undefined || card === undefined) return;
+    const attempt = { payload, computerId: computer.id };
+    sentCard.current = attempt;
+    const delivery = { computerId: computer.id, rv: encodeBase64Url(payload.rendezvous) };
+    setMailbox({ ...delivery, status: "sending" });
+    void depositRef.current(payload, card).then((outcome) => {
+      // A later card (a switch, a new scan) owns the sheet's state now.
+      if (sentCard.current === attempt)
+        setMailbox({ ...delivery, status: sheetMailboxOf(outcome) });
+    });
+  }, [payload, cardComputer]);
 
   const onConnect = useCallback(() => {
     if (view === undefined || payload === undefined || view.target === undefined) return;
@@ -115,11 +166,73 @@ export function ConnectBrowserScreen(props: ConnectBrowserProps): JSX.Element {
     if (!shouldGrant(state) || state.name !== "granting" || target.current === undefined) return;
     if (sent.current === state) return;
     sent.current = state;
+    const attemptPayload = state.payload;
     grant(target.current, state.params).then(
-      (result) => dispatch({ type: "result", result }),
+      (result) => {
+        if (result.status === "refused") {
+          // Best effort: the browser learns it was refused instead of waiting out its TTL.
+          void depositRef.current(attemptPayload, refusedMessageOf(result.reason));
+        }
+        dispatch({ type: "result", result });
+      },
       (error: unknown) => dispatch({ type: "error", error }),
     );
   }, [state, grant]);
+
+  // ONE outcome deposit per `delivering` state: the browser gets the grant, or
+  // the flow fails and the grant is withdrawn (decision 5: no orphan grant).
+  const computersRef = useRef(computers);
+  computersRef.current = computers;
+  const delivered = useRef<object | undefined>(undefined);
+  useEffect(() => {
+    if (!shouldDeliver(state) || state.name !== "delivering") return;
+    if (delivered.current === state) return;
+    delivered.current = state;
+    const computer = computersRef.current.find((c) => c.id === target.current);
+    const message =
+      computer === undefined
+        ? undefined
+        : outcomeMessageOf(computer, state.params, {
+            status: "granted",
+            grantId: state.grantId,
+            expiresAt: state.expiresAt,
+          });
+    if (message === undefined) {
+      dispatch({ type: "outcome", delivered: false });
+      return;
+    }
+    void depositRef
+      .current(state.payload, message)
+      .then((outcome) => dispatch({ type: "outcome", delivered: outcome === "delivered" }));
+  }, [state]);
+
+  // ONE revoke per failed-undelivered state.
+  const revokeRef = useRef(props.revoke);
+  revokeRef.current = props.revoke;
+  const revoked = useRef<object | undefined>(undefined);
+  useEffect(() => {
+    if (state.name !== "failed" || state.revoke === undefined || target.current === undefined) {
+      return;
+    }
+    if (revoked.current === state) return;
+    revoked.current = state;
+    revokeRef.current(target.current, state.revoke).then(
+      (result) =>
+        dispatch({
+          type: "revoked",
+          ok: (result as { revoked?: unknown } | undefined)?.revoked !== false,
+        }),
+      () => dispatch({ type: "revoked", ok: false }),
+    );
+  }, [state]);
+
+  /** Cancel: tell the browser (best effort) once it holds a card, then close. */
+  const onCancel = useCallback(() => {
+    if (payload !== undefined && sentCard.current?.payload === payload) {
+      void depositRef.current(payload, refusedMessageOf("cancelled"));
+    }
+    props.onClose();
+  }, [payload, props.onClose]);
 
   return (
     <ScrollView
@@ -165,7 +278,10 @@ export function ConnectBrowserScreen(props: ConnectBrowserProps): JSX.Element {
         </View>
       ) : null}
       {view !== undefined &&
-      (state.name === "confirm" || state.name === "authenticating" || state.name === "granting") ? (
+      (state.name === "confirm" ||
+        state.name === "authenticating" ||
+        state.name === "granting" ||
+        state.name === "delivering") ? (
         <WebGrantSheet
           palette={palette}
           view={view}
@@ -186,7 +302,7 @@ export function ConnectBrowserScreen(props: ConnectBrowserProps): JSX.Element {
             setChoices((c) => ({ ...c, durationH: Number(id) as GrantDurationH }))
           }
           onConnect={onConnect}
-          onCancel={props.onClose}
+          onCancel={onCancel}
         />
       ) : null}
       {state.name === "granted" ? (

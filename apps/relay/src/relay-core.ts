@@ -28,6 +28,7 @@ import {
   type RelayFeature,
   type RelayLiveActivityFrame,
   type RelayToDaemonFrame,
+  WEB_MAILBOX_TTL_MS,
   decodeBase64Url,
   encodeBase64Url,
 } from "@tentacle/protocol";
@@ -122,6 +123,16 @@ export const RELAY_LIMITS = {
   turnBytesPerDayPerId: 50_000_000_000,
   /** Per-id TURN windows remembered (bounded, as the push ids are). */
   maxTrackedTurnIds: 4_096,
+  /** Mailbox receivers (`/w/<rv>`) opened per minute, per source address (docs/feat/web-relay-mailbox.md). */
+  mailboxOpensPerMinutePerIp: 12,
+  /** Live mailbox receivers per source address (a browser holds one at a time). */
+  mailboxesPerIp: 8,
+  /** Mailbox entries across the relay, live and spent-but-unexpired (tombstones) alike. */
+  mailboxes: 10_000,
+  /** Mailbox deposits (`POST /w/<rv>`) per minute, per source address. */
+  mailboxDepositsPerMinutePerIp: 30,
+  /** How long a mailbox lives from its open (a test shortens it). */
+  mailboxTtlMs: WEB_MAILBOX_TTL_MS,
 } as const;
 
 export type RelayLimits = { -readonly [K in keyof typeof RELAY_LIMITS]: number };
@@ -346,7 +357,8 @@ interface Hold {
   readonly since: number;
 }
 
-interface Window {
+/** A fixed one-minute rate window (shared with `mailbox-core.ts`). */
+export interface Window {
   /** Admissions charged since `since`. */
   count: number;
   /** When the current minute started. */
@@ -382,7 +394,7 @@ const MINUTE_MS = 60_000;
  * see up to 2× a limit across a boundary, which for a `30/min` abuse limit is
  * the difference between 30 and 60 dials, not a hole.
  */
-function chargeWindow(window: Window, at: number): number {
+export function chargeWindow(window: Window, at: number): number {
   if (at - window.since >= MINUTE_MS) {
     window.count = 0;
     window.since = at;
@@ -392,7 +404,7 @@ function chargeWindow(window: Window, at: number): number {
 }
 
 /** How many are charged in the window `at` falls in (0 once it has rolled over). */
-function usedInWindow(window: Window, at: number): number {
+export function usedInWindow(window: Window, at: number): number {
   return at - window.since >= MINUTE_MS ? 0 : window.count;
 }
 

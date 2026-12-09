@@ -9,7 +9,12 @@
  *   `/v1/daemon`     a daemon's CONTROL socket: `hello` → `ready`, `ping` → `pong`
  *   `/v1/accept`     the data leg for a stream the relay announced
  *   `/d/<id>/e2e`    a phone's leg (any Origin: the relay authorises nobody)
- *   `/healthz`       200 + the version, and no counters (deploy smoke test)
+ *   `/w/<rv>`        the web mailbox (docs/feat/web-relay-mailbox.md): a
+ *                    browser's receiver leg (`GET` + upgrade, it only listens)
+ *                    and a phone's sealed deposit (`POST`, exactly
+ *                    `WEB_MAILBOX_SEALED_CHARS` of base64url), forwarded at
+ *                    once and never stored; policy in `mailbox-core.ts`
+ *   `/healthz`      200 + the version, and no counters (deploy smoke test)
  *   anything else    404
  *
  * Counters are never on those routes: `statusPort` opens a SECOND listener, on
@@ -35,14 +40,22 @@ import {
   type RelayLiveActivityFrame,
   type RelayPushFrame,
   type RelayToDaemonFrame,
+  WEB_MAILBOX_CLOSE_TAKEN,
+  WEB_MAILBOX_SEALED_CHARS,
   isInboundFrameTooLarge,
   isRelayId,
+  isWebRendezvous,
 } from "@tentacle/protocol";
 import type { ApnsClient } from "./apns-client.ts";
 import { type ApnsJwtSource, apnsPayloadBytesOf, liveActivityPayloadOf } from "./apns.ts";
 import { BufferBudget } from "./buffer-budget.ts";
 import { clientIpOf, limiterKeyOf } from "./client-ip.ts";
 import { createLogLimiter } from "./log-limit.ts";
+import {
+  MailboxCore,
+  type MailboxDepositRefusal,
+  type MailboxOpenRefusal,
+} from "./mailbox-core.ts";
 import {
   RELAY_CLOSE_REFUSED,
   RELAY_LIMITS,
@@ -125,6 +138,8 @@ export interface RunningRelay {
   sweep(): void;
   /** The core, for a test's assertions about state (never for the wire). */
   readonly core: RelayCore;
+  /** The web mailbox's core, likewise for a test's assertions only. */
+  readonly mailbox: MailboxCore;
   stop(): void;
 }
 
@@ -134,6 +149,7 @@ export type RelayRoute =
   | { readonly kind: "control" }
   | { readonly kind: "accept" }
   | { readonly kind: "phone"; readonly id: string }
+  | { readonly kind: "mailbox"; readonly rv: string }
   | { readonly kind: "notfound" };
 
 /** The phone route's frozen shape (an installed app dials it: never change it). */
@@ -141,6 +157,23 @@ export type RelayRoute =
 const PEER_FLUSH_MAX_BYTES = 256 * 1024;
 const PHONE_PREFIX = "/d/";
 const PHONE_SUFFIX = "/e2e";
+const MAILBOX_PREFIX = "/w/";
+/** The status a refused deposit answers (the phone maps 404/410 → "scan again", 429 → "full"). */
+const DEPOSIT_STATUS: Record<MailboxDepositRefusal, number> = {
+  unknown: 404,
+  spent: 410,
+  rate: 429,
+};
+/** The close a refused receiver gets: a reused `rv` is `taken`, a flood the dial-refusal code. */
+const RECEIVER_CLOSE: Record<MailboxOpenRefusal, number> = {
+  taken: WEB_MAILBOX_CLOSE_TAKEN,
+  spent: WEB_MAILBOX_CLOSE_TAKEN,
+  rate: RELAY_CLOSE_REFUSED,
+  busy: RELAY_CLOSE_REFUSED,
+};
+/** Bun refuses a larger body before any handler: the only body the relay reads is a 2795-char deposit. */
+export const RELAY_MAX_REQUEST_BODY_BYTES = 16 * 1024;
+const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
 
 /**
  * Resolve a request path to a route. `/d/<id>/e2e` is matched EXACTLY (a deeper
@@ -161,6 +194,12 @@ export function relayRoute(pathname: string): RelayRoute {
     const id = pathname.slice(PHONE_PREFIX.length, -PHONE_SUFFIX.length);
     if (isRelayId(id)) {
       return { kind: "phone", id };
+    }
+  }
+  if (pathname.startsWith(MAILBOX_PREFIX)) {
+    const rv = pathname.slice(MAILBOX_PREFIX.length);
+    if (isWebRendezvous(rv)) {
+      return { kind: "mailbox", rv };
     }
   }
   return { kind: "notfound" };
@@ -227,7 +266,7 @@ export function loggableApnsReason(reason: string): string {
   return /^[A-Za-z][A-Za-z0-9_.:-]{0,63}$/.test(reason) ? reason : "other";
 }
 
-type Role = "control" | "accept" | "phone";
+type Role = "control" | "accept" | "phone" | "mailbox";
 
 interface SocketData {
   /** The core's opaque handle for this socket (it never sees a Bun socket). */
@@ -240,6 +279,8 @@ interface SocketData {
   readonly ip: string;
   /** The phone's target id / the accept leg's stream token, once known. */
   id?: string;
+  /** A mailbox receiver's rendezvous (never logged). */
+  rv?: string;
   token?: string;
   /** Closed by the relay itself, so `close` does not read it as a peer drop. */
   done?: boolean;
@@ -321,6 +362,12 @@ export function startRelay(options: RelayServerOptions = {}): RunningRelay {
     ...(options.turn === undefined
       ? {}
       : { turnReservationBytes: turnReservationBytes(options.turn) }),
+  });
+
+  // The web mailbox's policy: no payload ever enters it (docs/feat/web-relay-mailbox.md §3).
+  const mailbox = new MailboxCore({
+    ...(options.now ? { now: options.now } : {}),
+    ...(options.limits ? { limits: options.limits } : {}),
   });
 
   // The operator's numbers in ONE place: the core charges dials, ids and sockets,
@@ -508,9 +555,57 @@ export function startRelay(options: RelayServerOptions = {}): RunningRelay {
     }
   };
 
+  /**
+   * A phone's deposit (`POST /w/<rv>`): exactly one sealed text of
+   * `WEB_MAILBOX_SEALED_CHARS` base64url, checked on its declared length BEFORE
+   * the body is read and again after; the core decides on `{ip, rv}` alone, and
+   * the text goes to the live receiver as ONE frame, budget-charged like any
+   * leg's. Nothing is stored and nothing of the body is logged.
+   */
+  const deposit = async (req: Request, rv: string, ip: string): Promise<Response> => {
+    const declared = req.headers.get("content-length");
+    if (declared === null) {
+      return new Response("length required", { status: 411 });
+    }
+    if (declared !== String(WEB_MAILBOX_SEALED_CHARS)) {
+      log("mailbox-refused size");
+      return new Response("wrong size", { status: 413 });
+    }
+    let body: string;
+    try {
+      body = await req.text();
+    } catch {
+      return new Response("bad body", { status: 400 });
+    }
+    if (body.length !== WEB_MAILBOX_SEALED_CHARS || !BASE64URL_RE.test(body)) {
+      log("mailbox-refused body");
+      return new Response("bad body", { status: 400 });
+    }
+    const decision = mailbox.deposit({ ip, rv });
+    if (!decision.ok) {
+      log(`mailbox-refused ${decision.reason}`);
+      return new Response(decision.reason, { status: DEPOSIT_STATUS[decision.reason] });
+    }
+    const socket = sockets.get(decision.deliver);
+    if (socket === undefined || socket.data.done) {
+      // The receiver is closing (its `close` has not run yet): as good as spent.
+      log("mailbox-refused spent");
+      return new Response("spent", { status: 410 });
+    }
+    relayFrame(socket, body);
+    log("mailbox-deposit");
+    if (decision.last) {
+      closeSocket(decision.deliver, 1000);
+    }
+    return new Response(null, { status: 204 });
+  };
+
   const server = Bun.serve<SocketData>({
     hostname: options.host ?? DEFAULT_RELAY_HOST,
     port: options.port ?? DEFAULT_RELAY_PORT,
+    // The relay reads one body, a 2795-char deposit: anything larger is refused
+    // by Bun before a handler allocates it.
+    maxRequestBodySize: RELAY_MAX_REQUEST_BODY_BYTES,
     fetch(req, srv) {
       const route = relayRoute(new URL(req.url).pathname);
       if (route.kind === "health") {
@@ -535,13 +630,26 @@ export function startRelay(options: RelayServerOptions = {}): RunningRelay {
           trustProxy: options.trustProxy === true,
         }),
       );
+      if (route.kind === "mailbox" && req.method === "POST") {
+        return deposit(req, route.rv, ip);
+      }
+      if (route.kind === "mailbox" && req.method !== "GET") {
+        return new Response("method not allowed", { status: 405, headers: { allow: "GET, POST" } });
+      }
       const role: Role =
-        route.kind === "phone" ? "phone" : route.kind === "accept" ? "accept" : "control";
+        route.kind === "phone"
+          ? "phone"
+          : route.kind === "accept"
+            ? "accept"
+            : route.kind === "mailbox"
+              ? "mailbox"
+              : "control";
       const data: SocketData = {
         key,
         role,
         ip,
         ...(route.kind === "phone" ? { id: route.id } : {}),
+        ...(route.kind === "mailbox" ? { rv: route.rv } : {}),
       };
       if (srv.upgrade(req, { data })) {
         return undefined;
@@ -559,6 +667,21 @@ export function startRelay(options: RelayServerOptions = {}): RunningRelay {
       },
       open(ws) {
         sockets.set(ws.data.key, ws as unknown as RelaySocket);
+        if (ws.data.role === "mailbox") {
+          // A browser's receiver leg: decided by the mailbox core, never logged with its `rv`.
+          const decision = mailbox.open({
+            socket: ws.data.key,
+            ip: ws.data.ip,
+            rv: ws.data.rv ?? "",
+          });
+          if (!decision.ok) {
+            log(`mailbox-refused ${decision.reason}`);
+            closeSocket(ws.data.key, RECEIVER_CLOSE[decision.reason]);
+            return;
+          }
+          log("mailbox-open");
+          return;
+        }
         if (ws.data.role !== "phone") {
           // H2: a `/v1/daemon` or `/v1/accept` socket is admitted here, before
           // it has said anything, and settles when it does (`hello` / `accept`)
@@ -598,6 +721,12 @@ export function startRelay(options: RelayServerOptions = {}): RunningRelay {
       },
       message(ws, message) {
         const key = ws.data.key;
+        if (ws.data.role === "mailbox") {
+          // A receiver only listens: anything it says is a client bug.
+          log("mailbox-refused talk");
+          closeSocket(key, 1003);
+          return;
+        }
         // Binary is forwarded as the same bytes (a view, no copy, no decode).
         const frame: DataFrame =
           typeof message === "string"
@@ -636,6 +765,11 @@ export function startRelay(options: RelayServerOptions = {}): RunningRelay {
         buffered.delete(key);
         if (ws.data.role === "control") {
           core.controlClosed(key);
+          return;
+        }
+        if (ws.data.role === "mailbox") {
+          // Any close spends the mailbox: one receiver EVER per `rv`.
+          mailbox.receiverClosed(key);
           return;
         }
         const peer = peers.get(key);
@@ -917,6 +1051,10 @@ export function startRelay(options: RelayServerOptions = {}): RunningRelay {
 
   const sweep = (): void => {
     apply(core.sweep());
+    for (const expired of mailbox.sweep()) {
+      log("mailbox-expired");
+      closeSocket(expired.socket, expired.code);
+    }
     // Re-read every leg still holding bytes: a buffer that drained to 0 without a
     // `drain` handler leaves a stale-high figure, and this rides the existing tick.
     for (const key of budget.legsWithBytes()) {
@@ -964,6 +1102,7 @@ export function startRelay(options: RelayServerOptions = {}): RunningRelay {
     port: server.port,
     statusPort: status?.port,
     core,
+    mailbox,
     sweep,
     stop() {
       clearInterval(timer);

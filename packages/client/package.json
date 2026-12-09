@@ -7,7 +7,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./secure-channel": "./src/secure-channel.ts",
-    "./pairing": "./src/pairing.ts"
+    "./pairing": "./src/pairing.ts",
+    "./web-link": "./src/web-link.ts"
   },
   "dependencies": {
     "@tentacle/agent": "workspace:*",
