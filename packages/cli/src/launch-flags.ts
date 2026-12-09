@@ -10,7 +10,7 @@ import { recordTitleText } from "@tentacle/agent";
 import { shortSessionId } from "@tentacle/core";
 import type { SessionPick } from "@tentacle/tui";
 import { POD_DAEMON_MODES } from "./pod-resident.ts";
-import { createVoice } from "./say.ts";
+import { type Voice, createVoice } from "./say.ts";
 import { type ResumeScope, type ResumeStore, resolveResume } from "./session-resume.ts";
 import { untrustedText } from "./untrusted-text.ts";
 
@@ -109,10 +109,6 @@ export type DaemonSession =
   /** Start; `reopen` is the daemon-owned session to make live (absent: none). */
   | { readonly reopen?: string; readonly lines: readonly string[] };
 
-/** The resume messages in plain text (this file's own lines are a later task's, docs/feat/cli-voice.md). */
-const plainText = (m: Parameters<ReturnType<typeof createVoice>["render"]>[0]): string =>
-  createVoice({ colour: false }).render(m);
-
 /**
  * `select` resolved over the LAPTOP view of the project's store, with
  * `includeHosted` (OD7). Only a DAEMON-owned session is ever made live: a
@@ -124,7 +120,10 @@ export async function resolveDaemonSession(
   store: ResumeStore,
   scope: ResumeScope,
   pick: SessionPick | undefined,
+  voice: Voice = createVoice({ colour: false }),
 ): Promise<DaemonSession> {
+  // The resume messages in this run's voice (this file's own lines are a later task's).
+  const plainText = (m: Parameters<Voice["render"]>[0]): string => voice.render(m);
   let noneToPick = false;
   const daemonOnly: SessionPick | undefined =
     "pick" in select && pick

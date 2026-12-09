@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { layoutPairConfirm, layoutPairWindow } from "../src/pair-layout.ts";
+import {
+  PLAIN_STYLE,
+  layoutPairConfirm,
+  layoutPairWindow,
+  pairStyleFor,
+} from "../src/pair-layout.ts";
 
 const hasControl = (s: string) =>
   [...s].some((c) => {
@@ -122,5 +127,15 @@ describe("layoutPairConfirm", () => {
       expect([...l].length).toBeLessThanOrEqual(60);
     }
     expect(long).toContain("…");
+  });
+});
+
+describe("pairStyleFor: JSON mode never styles (cli-voice-json review 1)", () => {
+  const tty = { colour: true, columns: () => 80 };
+  test("JSON mode is PLAIN_STYLE even on a colour terminal", () => {
+    expect(pairStyleFor(true, tty)).toEqual(PLAIN_STYLE);
+  });
+  test("text mode reads the terminal", () => {
+    expect(pairStyleFor(false, tty)).toEqual({ colour: true, columns: 80 });
   });
 });

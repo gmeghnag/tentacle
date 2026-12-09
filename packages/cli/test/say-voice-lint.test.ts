@@ -68,6 +68,43 @@ function sources(dir: string): string[] {
   });
 }
 
+/**
+ * docs/feat/cli-voice-json.md Design 4: a text voice built outside `main` escapes
+ * the `--json` switch. Allowed: `say.ts` (the definition), `main.ts` (the one
+ * voice), and a DEFAULT (`?? createVoice(` / `= createVoice(` in a parameter).
+ */
+function strayVoices(text: string): number[] {
+  const found: number[] = [];
+  text.split("\n").forEach((line, i) => {
+    if (/^\s*(\/\/|\*|\/\*)/.test(line)) return;
+    for (const m of line.matchAll(/createVoice\(/g)) {
+      const before = line.slice(0, m.index).trimEnd();
+      if (!before.endsWith("??") && !before.endsWith("=")) found.push(i + 1);
+    }
+  });
+  return found;
+}
+
+describe("say voice ratchet — createVoice (cli-voice-json)", () => {
+  test("the scanner: a default passes, a module-level or inline voice does not", () => {
+    expect(strayVoices("const a = deps.voice ?? createVoice({ colour: false });")).toEqual([]);
+    expect(strayVoices("  say: Voice = createVoice({ colour: false }),")).toEqual([]);
+    expect(strayVoices("  createVoice({ colour: false }).render(m);")).toEqual([1]);
+    expect(strayVoices("x(\n  createVoice({ colour: false }).warning(a));")).toEqual([2]);
+  });
+
+  test("no module outside main.ts/say.ts builds a voice that is not a default", () => {
+    const problems: string[] = [];
+    for (const path of sources(SRC)) {
+      const file = relative(SRC, path);
+      if (file === "main.ts" || file === "say.ts") continue;
+      const found = strayVoices(readFileSync(path, "utf8"));
+      if (found.length > 0) problems.push(`${file}: createVoice( at line ${found.join(", ")}`);
+    }
+    expect(problems).toEqual([]);
+  });
+});
+
 describe("say voice ratchet", () => {
   test("the scanner: a tag literal counts, a comment does not", () => {
     expect(tagLines('err(`[x] boom`);\nconst a = "[resume] y";')).toEqual([1, 2]);

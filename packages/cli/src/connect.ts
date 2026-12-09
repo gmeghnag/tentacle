@@ -269,6 +269,8 @@ export interface ConnectDeps {
   readonly onClient?: (client: RemoteClient, report: (error: Error) => void) => void;
   /** Whether `write`'s terminal takes colour: dims the exit lines. Absent → plain. */
   readonly colour?: boolean;
+  /** `json` (`--json` / `TENTACLE_OUTPUT=json`): its messages are JSON objects. Absent → text. */
+  readonly format?: "text" | "json";
 }
 
 export async function connectTui(
@@ -279,7 +281,7 @@ export async function connectTui(
   // The palette FIRST: it needs no daemon (a local file), Ink has not mounted, and
   // a broken config must warn before anything else can fail for another reason.
   // What this command says outside the chat (docs/feat/cli-voice.md).
-  const say = createVoice({ colour: deps.colour === true });
+  const say = createVoice({ colour: deps.colour === true, format: deps.format ?? "text" });
   const theme = await connectTheme(options, write, say);
   // Voice dictation on the laptop the person is sitting at (Review HIGH 4): a
   // LAPTOP-ONLY input setting read from the same file the palette comes from —

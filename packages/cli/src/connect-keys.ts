@@ -32,10 +32,7 @@ import {
   createPrivateFile,
   privateDir,
 } from "./connect-store.ts";
-import { createVoice } from "./say.ts";
-
-/** The key-store warnings (docs/feat/cli-voice.md): the caller's sink takes no colour. */
-const PLAIN = createVoice({ colour: false });
+import { type Voice, createVoice } from "./say.ts";
 
 /**
  * The stored secret (docs/feat/pq-identity.md O7): this laptop's X25519 static
@@ -169,7 +166,9 @@ export function keychainKeyStore(run: CommandRun): KeyStore {
 export function fileKeyStore(
   configDir: string,
   secrets: SecretDeps = defaultSecretDeps(),
+  voice: Voice = createVoice({ colour: false }),
 ): KeyStore {
+  const PLAIN = voice;
   const path = (id: string): string => {
     checkId(id);
     return join(configDir, CONNECT_DIR, "keys", `${id}.key`);
@@ -214,12 +213,14 @@ export function defaultKeyStores(
   platform: string = process.platform,
   run: CommandRun = spawnRun,
   secrets?: SecretDeps,
+  voice?: Voice,
 ): KeyStores {
   return {
     ...(platform === "darwin" ? { keychain: keychainKeyStore(run) } : {}),
     file: fileKeyStore(
       configDir,
       secrets ?? { ...defaultSecretDeps(), platform: platform as NodeJS.Platform },
+      voice,
     ),
   };
 }
@@ -233,7 +234,9 @@ export async function storeKey(
   id: string,
   key: Uint8Array,
   notice: (line: string) => void,
+  voice: Voice = createVoice({ colour: false }),
 ): Promise<KeyStoreKind> {
+  const PLAIN = voice;
   if (stores.keychain !== undefined) {
     try {
       await stores.keychain.put(id, key);

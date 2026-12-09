@@ -1,6 +1,6 @@
 // docs/feat/cli-voice.md — the ONE voice outside the chat (D1–D3, D5).
 import { describe, expect, test } from "bun:test";
-import { SAY_CODES, createVoice, msg, splitWhat, whyOf, withSubject } from "../src/say.ts";
+import { SAY_CODES, createVoice, msg, splitWhat, toJson, whyOf, withSubject } from "../src/say.ts";
 
 const plain = createVoice({ colour: false });
 const tty = createVoice({ colour: true });
@@ -162,8 +162,135 @@ describe("SAY_CODES", () => {
       "config.load_failed", "config.profile_failed", "config.diagnostic", "usage.model_alias",
       "usage.network_kubernetes", "usage.image_missing", "model.unknown", "daemon.start_failed",
       "run.mount_refused", "run.mount", "run.not_confirmed", "run.not_recorded", "remote.phase",
-      "remote.on_daemon", "resume.way_back", "mcp.tool_name",
+      "remote.on_daemon", "resume.way_back", "mcp.tool_name", "output.unknown_format", "cli.text",
     ]);
+  });
+});
+
+describe("say — JSON (docs/feat/cli-voice-json.md D2)", () => {
+  const json = createVoice({ colour: true, format: "json" });
+  const parse = (line: string): Record<string, unknown> => JSON.parse(line.trimEnd());
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: asserting their absence is the point
+  const CTRL = /[\x00-\x1f\x7f-\x9f]/;
+
+  test("error: keys in order, usage absent, exit set", () => {
+    const line = json.error("usage.invalid", {
+      what: "Couldn't load",
+      why: "a\nb",
+      errno: "EEXIST",
+      usage: "tentacle ps",
+      next: "tentacle doctor",
+      exit: 2,
+    });
+    expect(line.endsWith("\n")).toBe(true);
+    expect(line.trimEnd().split("\n")).toHaveLength(1);
+    expect(Object.keys(parse(line))).toEqual([
+      "level",
+      "code",
+      "what",
+      "why",
+      "errno",
+      "next",
+      "exit",
+    ]);
+    expect(parse(line)).toEqual({
+      level: "error",
+      code: "usage.invalid",
+      what: "Couldn't load",
+      why: "a\nb",
+      errno: "EEXIST",
+      next: "tentacle doctor",
+      exit: 2,
+    });
+  });
+
+  test("errno only when present; null for the missing", () => {
+    const o = parse(json.error("usage.invalid", { what: "x", exit: 1 }));
+    expect("errno" in o).toBe(false);
+    expect(o).toEqual({
+      level: "error",
+      code: "usage.invalid",
+      what: "x",
+      why: null,
+      next: null,
+      exit: 1,
+    });
+  });
+
+  test("warning, info, progress, command: exit null; a command's command is `next`", () => {
+    expect(parse(json.warning("config.diagnostic", { what: "w", why: "y" }))).toEqual({
+      level: "warning",
+      code: "config.diagnostic",
+      what: "w",
+      why: "y",
+      next: null,
+      exit: null,
+    });
+    expect(parse(json.info("pair.paste", "hello"))).toEqual({
+      level: "info",
+      code: "pair.paste",
+      what: "hello",
+      why: null,
+      next: null,
+      exit: null,
+    });
+    expect(parse(json.progress("remote.phase", "working")).level).toBe("progress");
+    expect(parse(json.command("run.kept", "tentacle rm x"))).toEqual({
+      level: "command",
+      code: "run.kept",
+      what: null,
+      why: null,
+      next: "tentacle rm x",
+      exit: null,
+    });
+  });
+
+  test("log adds at (UTC ISO) and fields after exit", () => {
+    const o = parse(
+      json.log(
+        "daemon.start_failed",
+        "started",
+        { n: 3, k: "v" },
+        new Date(Date.UTC(2026, 0, 2, 3, 4, 5)),
+      ),
+    );
+    expect(Object.keys(o)).toEqual([
+      "level",
+      "code",
+      "what",
+      "why",
+      "next",
+      "exit",
+      "at",
+      "fields",
+    ]);
+    expect(o.at).toBe("2026-01-02T03:04:05.000Z");
+    expect(o.fields).toEqual({ n: 3, k: "v" });
+  });
+
+  test("C0 and C1 controls never reach the line (one line, no escape)", () => {
+    const line = json.error("usage.invalid", {
+      what: "a\x1b[31mb\x85c\x9bd",
+      why: "x\x07y\x90z\nsecond\u0085line",
+      errno: "E\x1bX",
+      next: "n\x9fn",
+      exit: 1,
+    });
+    expect(line.trimEnd().split("\n")).toHaveLength(1);
+    expect(CTRL.test(line.replace(/\n$/, ""))).toBe(false);
+    expect(ESC.test(line)).toBe(false);
+    expect(parse(line).what).toBe("a[31mbcd");
+  });
+
+  test("ignores colour", () => {
+    const a = createVoice({ colour: true, format: "json" }).info("pair.paste", "x");
+    const b = createVoice({ colour: false, format: "json" }).info("pair.paste", "x");
+    expect(a).toBe(b);
+  });
+
+  test("toJson is exported and text stays the default", () => {
+    expect(toJson(msg.info("pair.paste", "t")).what).toBe("t");
+    expect(plain.info("pair.paste", "t")).toBe("t\n");
   });
 });
 

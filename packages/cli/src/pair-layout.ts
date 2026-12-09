@@ -13,6 +13,14 @@ export type PairStyle = { readonly colour: boolean; readonly columns: number | u
 
 export const PLAIN_STYLE: PairStyle = { colour: false, columns: undefined };
 
+/** The style of `pair` on a terminal; JSON mode never styles (stderr is not a terminal). */
+export function pairStyleFor(
+  json: boolean,
+  term: { readonly colour: boolean; columns(): number | undefined },
+): PairStyle {
+  return json ? PLAIN_STYLE : { colour: term.colour, columns: term.columns() };
+}
+
 export type PairWindowView = {
   readonly qr: string;
   readonly label: string;
