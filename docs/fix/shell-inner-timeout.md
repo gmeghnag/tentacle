@@ -86,4 +86,22 @@ export function innerTimeoutWarning(command: string, limitS: number): string | u
 
 ## Review
 
-*— (reviewer, date)*
+*— claude-sonnet-5-5, 2026-12-09*
+
+Signature note: the spawn prompt asked for `claude-opus-5-5`, but the model that ran this review identifies as `claude-sonnet-5-5`. This is the same model that signed the plan, so blind spots may be shared (fresh context only).
+
+**Verdict: PASS** — no HIGH or MEDIUM finding in the diff. Privacy: no owner IP, user, host or key path in the diff.
+
+**Gate:** `bun run check` green: 25967 pass, 24 skip, 0 fail (25991 tests, 1797 files). Touched + sleep-guard files: 43 pass.
+
+**Mutations (reverted):** threshold `<`→`<=` ⇒ boundary test fails; append dropped ⇒ integration test fails; max→min ⇒ multi-statement test fails. Making the `killed ?` guard always true stays green: it is redundant, `note` is already gated on `killed`.
+
+**Premises:** foreground-only report site TRUE; separators as `sleep-guard.ts:33-34` TRUE; line 28 («`killed` + N ≥ limit unambiguously means the tool's limit») FALSE with several statements (LOW 1).
+
+**Attacks:** real `HostExecution` e2e → warning appears; ReDoS inputs → 1 ms; heredoc body and `a && b` → LOW 1/2; §7: pure module, no protocol, persistence, broker or terminal path touched.
+
+**LOW (not blocking):**
+1. `timeout-guard.ts:58`: in `timeout 10 a && timeout 200 b`, `a`'s own 124 yields the warning for `b`, though the call's limit never fired (the generic note was already wrong there).
+2. `timeout-guard.ts:29`: heredoc or quoted lines count as statements; `--kill-after=5`, `--signal=…` are missed (declared debt). `:61` says «longer» when N equals the limit.
+
+**Pre-existing, outside this diff (worth its own task):** `packages/exec/src/host-execution.ts:410-416`: the call's limit does not stop an inner `timeout` in a compound command. With limit 1 s, `cd . && timeout 5 sleep 9; true` returned after 5045 ms (control with plain `sleep 5`: 1008 ms). Likely cause, not verified: `timeout` moves to its own process group. In that shape the note's «timed out after Ns» arrives late.
