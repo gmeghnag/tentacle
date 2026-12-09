@@ -540,3 +540,22 @@ updated to the new words and exits): correct, and it caused no regressions.
 
 **Executor:** a broad, faithful implementation that records its drift honestly. It ran only
 "the 21 touched files", so it missed `logs-watch.test.ts`.
+
+### Round 3
+
+*— claude-opus-5-5, 2026-12-09 (fresh context; a different model from the executor)*
+
+**Verdict: APPROVE.** The Round 2 HIGH is fixed. `logs-watch.test.ts` passes 18/18, and the
+whole `packages/cli` suite passes 5167, with 14 opt-in skips and 0 failures. Typecheck is clean.
+Lint is clean (3490 files).
+
+- **`Watching` rename and the OD4 exit 2:** the test now matches the new text and exit. Mutation:
+  `--connect` with no uid made to return 1 at `logs-cmd.ts:1121` → the test fails. Reverted.
+- **Full id versus prefix:** the executor kept the short id on screen
+  (`docs/feat/session-short-id.md`). It moved the "the full id is used" check to what reaches the
+  daemon instead: `logged` equals `[UID]`. Mutation: removing the prefix expansion
+  (`uid = target.id`, `:818`) makes both prefix tests fail. Reverted.
+- `git status` was clean after the mutations. The diff only touches tests and the doc, so no
+  source changed in this round.
+
+**Executor:** fixed the finding narrowly and turned the full-id check into a stronger one.
