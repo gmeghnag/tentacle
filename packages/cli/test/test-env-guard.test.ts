@@ -1,6 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { NONEXISTENT, applyTestEnvGuard } from "../../../scripts/test-env-guard.ts";
+import { realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  NONEXISTENT,
+  applyTestEnvGuard,
+  testScratchBase,
+} from "../../../scripts/test-env-guard.ts";
 import { UNICODE_GLYPHS, glyphSet } from "../../tui/src/glyphs.ts";
 
 const SHELL = {
@@ -92,6 +99,30 @@ describe("applyTestEnvGuard", () => {
     applyTestEnvGuard(none, "/scratch");
     expect(none.TENTACLE_DESKTOP_HELPER).toBeUndefined();
   });
+
+  // docs/fix/process-tests-parallel-flake.md T1: a child must never boot under
+  // the system temp dir (Bun reads every ancestor of its script and cwd), so the
+  // guard points the platform's temp variable(s) into the private scratch.
+  test("redirects the temp dir into the scratch, on every platform and opt-in", () => {
+    const posix: Record<string, string | undefined> = { ...SHELL };
+    applyTestEnvGuard(posix, "/scratch", "linux");
+    expect(posix.TMPDIR).toBe("/scratch/tmp");
+    const win: Record<string, string | undefined> = { ...SHELL };
+    applyTestEnvGuard(win, "/scratch", "win32");
+    expect(win.TEMP).toBe(join("/scratch", "tmp"));
+    expect(win.TMP).toBe(join("/scratch", "tmp"));
+    // The live-docker opt-in keeps the docker env and HOME, never the system temp dir.
+    const live: Record<string, string | undefined> = { ...SHELL, TENTACLE_DOCKER_TESTS: "1" };
+    applyTestEnvGuard(live, "/scratch", "darwin");
+    expect(live.TMPDIR).toBe("/scratch/tmp");
+    expect(live.HOME).toBe("/Users/real");
+  });
+
+  test("the scratch base is /tmp on POSIX, the OS temp dir on win32", () => {
+    expect(testScratchBase("linux")).toBe("/tmp");
+    expect(testScratchBase("darwin")).toBe("/tmp");
+    expect(testScratchBase("win32")).toBe(tmpdir());
+  });
 });
 
 describe("the preload is active in this process", () => {
@@ -113,5 +144,16 @@ describe("the preload is active in this process", () => {
       encoding: "utf8",
     });
     expect(child.stdout).toContain("tentacle-test-home-");
+  });
+
+  // T2 — the exact property that kills the flake: this process's temp dir (what
+  // every test's `mkdtemp(join(tmpdir(), …))` and so every child's script/cwd
+  // derive from) is the private scratch under /tmp, not the system temp dir.
+  test("tmpdir() is the scratch's own tmp under /tmp, never the system temp dir", () => {
+    if (process.platform === "win32") return;
+    if (process.env.TENTACLE_DOCKER_TESTS === "1") return;
+    const tmp = realpathSync(tmpdir());
+    expect(tmp).toStartWith(`${realpathSync("/tmp")}/tentacle-test-home-`);
+    expect(tmp).toBe(realpathSync(join(process.env.HOME ?? "", "tmp")));
   });
 });

@@ -238,4 +238,72 @@ temp dir; retire `gate-flake-retry.zsh` once the proof of done is green.
 
 ## Execution
 
+*— claude-opus-5-5, 2026-12-10*
+
+**Load-bearing re-check (before any edit)** — `.tentacle/tmp/process-tests-parallel-flake/lb.ts`
+(`Bun.spawnSync([bun, s.ts])`, then `process.env.TMPDIR = …; tmpdir()`):
+
+```
+system $TMPDIR 6045ms hi 0            ← warm page cache this time; still 200× slower
+/tmp/<root>/tmp/<dir> 31ms hi 0
+tmpdir before /var/folders after /tmp/pf-lb-u5NlH2/tmp
+```
+
+Holds. As built, in the plan's order:
+
+1. `scripts/test-env-guard.ts` — `testScratchBase(platform)` (`"/tmp"`, win32 `tmpdir()`);
+   `applyTestEnvGuard` sets `TMPDIR = scratch/tmp` (win32: `TEMP` + `TMP`) unconditionally,
+   also under live-docker; `scratch` is now a required parameter (the `mkdtemp` default and
+   the `mkdtempSync` import are gone). Every other caller already passed `"/scratch"`.
+2. `scripts/test-preload.ts` — `mkdtempSync(join(testScratchBase(…), "tentacle-test-home-"))`,
+   `mkdirSync(scratch/tmp)`, `applyTestEnvGuard(process.env, scratch)`,
+   `afterAll(() => rmSync(scratch, { recursive, force }))`.
+3. `packages/cli/test/test-env-guard.test.ts` — T1 (`redirects the temp dir…`: linux
+   `TMPDIR`, win32 `TEMP`/`TMP`, live-docker still redirected with HOME kept) + a pin of
+   `testScratchBase`; T2 (`tmpdir() is the scratch's own tmp under /tmp…`).
+4. `scripts/test/env-guard.test.ts` (existing file, new `describe`) +
+   `scripts/test/fixtures/env-guard/scratch.fixture.ts` — T3 spawns `bun run test -- <fixture>`
+   (the gate's own script, `--parallel`), parses the fixture's `SCRATCH-SEEN {tmp, home}`
+   line, asserts HOME (unless live-docker), `tmp` and its parent no longer exist.
+5. `packages/docker/test/ssh-dialer.test.ts` — the grandchild script gains
+   `setTimeout(() => process.exit(0), 60_000)`.
+
+**Drift:** none in the design. `testScratchBase` was added before the red run so the test
+file could import it (red is then on the property assertions, not an import error). No
+changelog fragment, per the Context's metadata and AGENTS §10 (test-harness only).
+
+**Red on the unfixed guard** (`bun test packages/cli/test/test-env-guard.test.ts scripts/test/env-guard.test.ts`):
+
+```
+Expected: false  Received: true          (fail) … a file's tmpdir() and HOME … are gone after   ← T3
+Expected: "/scratch/tmp"  Received: undefined   (fail) … redirects the temp dir …              ← T1
+Expected to start with: "/private/tmp/tentacle-test-home-"
+Received: "/private/var/folders/…/T"     (fail) … tmpdir() is the scratch's own tmp …           ← T2
+ 15 pass  3 fail
+```
+
+Green after: `18 pass 0 fail` (209 ms).
+
+**Mutations** (each reverted):
+- drop the preload `afterAll` → `Expected: false Received: true` (T3) — `17 pass 1 fail`.
+- scratch base back to `os.tmpdir()` → `Expected to start with "/private/tmp/tentacle-test-home-"
+  Received "/private/var/folders/…/T/tentacle-test-home-xASviC/tmp"` (T2) — `17 pass 1 fail`.
+
+**Proof of done** (`conc.ts 10 <file>` on this machine, system temp dir still 2.4 M entries):
+
+```
+ssh-dialer.test.ts        10× exit 0, 24 pass 0 fail   wall 2.858s   (before: 6× 7–8 fail, 434 s)
+serve-start.test.ts       10× exit 0, 15 pass 0 fail   wall 0.711s
+terminal-exit-net.test.ts 10× exit 0,  3 pass 0 fail   wall 1.769s
+signal-owner.test.ts      10× exit 0,  6 pass 0 fail   wall 2.464s
+bun test packages/docker/test/ssh-dialer.test.ts (alone): 24 pass [1278ms]   (before: 65.10 s)
+```
+
+`bunx biome check` on the six changed files: clean.
+
+**Unverified here:** the full `bun run test` twice + `typecheck` + `lint` (the orchestrator's
+gate runs them); win32 (`TEMP`/`TMP` shape pinned by T1 only — verify with one
+`bun run test` on the Windows test PC). The mutation runs leaked a couple of
+`tentacle-test-home-*` dirs in `/tmp` (tiny; harmless).
+
 ## Review
