@@ -666,7 +666,7 @@ describe("tentacle update — CLI wiring", () => {
 
   test("bad arguments print the update usage", () => {
     const r = main(["update", "now"]);
-    expect(r.code).toBe(1);
+    expect(r.code).toBe(2);
     expect(r.out).toContain("usage: tentacle update [--check] [--version vX.Y.Z]");
   });
 });

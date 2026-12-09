@@ -81,13 +81,13 @@ describe("config docs", () => {
     expect((await cli(["config", "docs", "nope.nothing"])).code).toBe(1);
     for (const flag of [["--profile", "x"], ["--yes"], ["--set"]]) {
       const result = await cli(["config", "docs", "model", ...flag]);
-      expect(result.code).toBe(1);
+      expect(result.code).toBe(2);
     }
   });
 
   test("a sentence is not a prompt hint for docs", async () => {
     const result = await cli(["config", "docs", "model", "extra"]);
-    expect(result.code).toBe(1);
+    expect(result.code).toBe(2);
     expect(result.err).not.toContain("to send this as a prompt");
   });
 });

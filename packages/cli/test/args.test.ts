@@ -75,7 +75,7 @@ describe("parseArgs: nothing is silently ignored", () => {
       out: () => {},
       terminal: { stdin: false, stdout: false },
     });
-    expect(code).toBe(1);
+    expect(code).toBe(2);
     const help = out.join("");
     expect(help).toContain("tentacle --plain");
     expect(help).not.toContain("in-process");
@@ -425,7 +425,7 @@ describe("tentacle run/attach (end to end, fake API server)", () => {
       ["--frobnicate", "say", "hi"],
     ]) {
       const result = await firstRequest(args);
-      expect(result.code).toBe(1);
+      expect(result.code).toBe(2);
       expect(result.seen).toBeUndefined();
       expect(result.out).toContain("unknown option");
     }

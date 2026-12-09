@@ -619,14 +619,14 @@ describe("the command surface (owner Q7)", () => {
   test("a key that already names a profile is ambiguous with --profile", async () => {
     seeded();
     const { code, err } = await run(["set", "profiles.work.model.model", "x", "--profile", "work"]);
-    expect(code).toBe(1);
+    expect(code).toBe(2);
     expect(err).toContain("profile");
   });
 
   test("$schema cannot be put in a profile", async () => {
     seeded();
     const { code, err } = await run(["set", "$schema", "./x.json", "--profile", "work"]);
-    expect(code).toBe(1);
+    expect(code).toBe(2);
     expect(err).toContain("$schema");
   });
 
@@ -691,7 +691,7 @@ describe("the command surface (owner Q7)", () => {
     expect(readFileSync(configPath, "utf8")).not.toContain("maxParallel");
     // A section is destructive: refused without a terminal unless --yes.
     const refused = await run(["unset", "model"]);
-    expect(refused.code).toBe(1);
+    expect(refused.code).toBe(2);
     expect(refused.err).toContain("--yes");
     const yes = await run(["unset", "model", "--yes"]);
     expect(yes.code).toBe(0);
@@ -707,14 +707,14 @@ describe("the command surface (owner Q7)", () => {
 
   test("no arguments is an error naming the forms", async () => {
     const { code, err } = await run([]);
-    expect(code).toBe(1);
+    expect(code).toBe(2);
     expect(err).toContain("tentacle config set");
     expect(err).toContain("usage:");
   });
 
   test("a sentence after `config` gets the way back to a prompt", async () => {
     const { code, err } = await run(["how", "do", "I", "set", "a", "key"]);
-    expect(code).toBe(1);
+    expect(code).toBe(2);
     expect(err).toContain("tentacle -- config how do I set a key");
   });
 });

@@ -16,7 +16,6 @@ import {
 } from "../src/connect-device.ts";
 import { defaultKeyStores } from "../src/connect-keys.ts";
 import { computersDir } from "../src/connect-store.ts";
-import { USAGE } from "../src/flags.ts";
 import { main } from "../src/main.ts";
 import { type PsDeps, type PsDial, explainConnectTarget } from "../src/ps-cmd.ts";
 
@@ -204,7 +203,7 @@ describe("`main attach <x>` names what to do", () => {
     const folder = await attach("/nonexistent/place");
     expect(folder).toEqual({
       code: 1,
-      err: `Error · /nonexistent/place has no daemon running — start one: cd /nonexistent/place && tentacle daemon, then retry\nusage: ${USAGE.attach}\n`,
+      err: "Error · /nonexistent/place has no daemon running — start one: cd /nonexistent/place && tentacle daemon, then retry\n",
     });
     // An id that fits nothing falls to rule 6, the workload attach — never the
     // daemon refusal a folder-shaped word gets.

@@ -110,7 +110,7 @@ describe("tentacle --profile (end-to-end)", () => {
       },
     });
     expect(started).toEqual([]);
-    expect(code).toBe(1);
+    expect(code).toBe(2);
     expect(out.join("")).toContain("--profile goes after the command: tentacle daemon --profile p");
   });
 
@@ -137,7 +137,7 @@ describe("tentacle --profile (end-to-end)", () => {
       err: (t) => out.push(t),
       out: () => {},
     });
-    expect(code).toBe(1);
+    expect(code).toBe(2);
     expect(out.join("")).toContain("unknown option --profile");
   });
 });
@@ -200,7 +200,7 @@ describe("tentacle --model (end-to-end)", () => {
         err: (t) => out.push(t),
         out: () => {},
       }),
-    ).toBe(1);
+    ).toBe(2);
     expect(out.join("")).toContain("unknown option --bogus");
   });
 
@@ -208,10 +208,10 @@ describe("tentacle --model (end-to-end)", () => {
     requests.length = 0;
     const out: string[] = [];
     const io = { err: (t: string) => void out.push(t), out: () => {} };
-    expect(await main(["bun", "cli", "--model", "x", "run", "--image", "i"], io)).toBe(1);
+    expect(await main(["bun", "cli", "--model", "x", "run", "--image", "i"], io)).toBe(2);
     expect(out.join("")).toContain("--model goes after the command: tentacle run --model x");
     out.length = 0;
-    expect(await main(["bun", "cli", "connect", "ws://h:1", "--model", "x"], io)).toBe(1);
+    expect(await main(["bun", "cli", "connect", "ws://h:1", "--model", "x"], io)).toBe(2);
     expect(out.join("")).toContain("start that daemon with `tentacle daemon --model <id>`");
     expect(requests).toEqual([]);
   });

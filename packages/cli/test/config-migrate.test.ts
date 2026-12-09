@@ -163,9 +163,9 @@ describe("config migrate", () => {
 
   test("anything but yes changes nothing; no terminal and no --yes is refused", async () => {
     const no = await run({ ask: async () => "" });
-    expect([no.code, readFileSync(path, "utf8"), backups()]).toEqual([1, OLD, []]);
+    expect([no.code, readFileSync(path, "utf8"), backups()]).toEqual([130, OLD, []]);
     const silent = await run();
-    expect(silent.code).toBe(1);
+    expect(silent.code).toBe(2);
     expect(silent.err).toContain("--yes");
     expect([readFileSync(path, "utf8"), backups()]).toEqual([OLD, []]);
   });
