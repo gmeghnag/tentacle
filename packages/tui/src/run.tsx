@@ -28,6 +28,7 @@ import {
   ENTER_FULLSCREEN,
   LEAVE_FULLSCREEN,
   type ProcessLike,
+  hangUpInput,
   installTerminalRestore,
   restoreTerminalOnExit,
 } from "./terminal.ts";
@@ -183,12 +184,17 @@ export async function startTui(agent: Agent | null, options: TuiOptions): Promis
   // the alt-screen and mouse reporting on — and skip every workload net (§7's
   // `--rm` delete-on-exit child is an `exit` handler). A win32 console close
   // raises SIGHUP, Ctrl+Break raises SIGBREAK. Removed in the `finally` below.
+  // A TTY stdin that ends is a hang-up too: a closed window may bring no SIGHUP
+  // at all, and the TUI would spin on the revoked fd (fix/tui-orphan-spin).
   const uninstallRestore = installTerminalRestore(
     process as unknown as ProcessLike,
     restore,
     process.platform,
     options.onStopSignal,
-    { terminal: [process.stdin, process.stdout, process.stderr] },
+    {
+      terminal: [process.stdin, process.stdout, process.stderr],
+      input: hangUpInput(process.stdin),
+    },
   );
   // A timed-out probe left the tty raw and a reply may still arrive: guard Ink's
   // input, or the reply is parsed as keystrokes. Otherwise Ink gets the real stdin.

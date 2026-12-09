@@ -1,0 +1,1 @@
+- **Closing the terminal window ends the TUI.** A TUI whose window was closed no longer keeps running at full CPU and attached to the session; it detaches and exits.

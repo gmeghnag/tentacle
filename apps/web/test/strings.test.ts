@@ -101,9 +101,8 @@ describe("strings", () => {
     expect(S.landingTitle).toBe("Continue in tentacle from this browser");
     expect(S.askWaiting).toBe("Waiting for approval on your phone");
     expect(S.questionWaiting).toBe("Waiting for your answer on the phone");
-    expect(S.paperclip).toBe(
-      "Attachments from the browser are coming in the next update — use the phone for now.",
-    );
+    expect(S.attachReadOnly).toBe("Read-only access — attachments need Chat access");
+    expect(Object.values(S).some((s) => s.includes("next update"))).toBe(false);
     expect(endedLines("expired-or-revoked").title).toBe("Access ended");
     expect(compareLine("482 913")).toBe("Check the code on your phone: 482 913");
     expect(S.agentsTitle).toBe("Agents in this session");

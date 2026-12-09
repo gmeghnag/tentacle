@@ -1802,8 +1802,9 @@ export class Connection {
   };
 
   private onNotification(method: string, params: unknown): void {
-    // A browser may send only `session/cancel` of its session, chat scope
-    // (web-grant-core §4): no blob, no tunnel frame.
+    // A browser may send only `session/cancel` of its session and `blob/close`
+    // of its own upload stream, chat scope (web-grant-core §4,
+    // web-attachments OD1): no tunnel frame.
     if (this.principal.kind === "web" && !webNotificationAllowed(this.principal, method, params)) {
       return;
     }

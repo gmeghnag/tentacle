@@ -44,16 +44,30 @@ describe("assertWebAllowed", () => {
       if (method === Method.WatchNext || method === Method.Unwatch) continue;
       expect(refused(read, method, { sessionId: "s1" })).toBe(false);
     }
-    for (const method of [Method.Prompt, Method.Enqueue, Method.Unqueue, Method.SendNow]) {
+    for (const method of [
+      Method.Prompt,
+      Method.Enqueue,
+      Method.Unqueue,
+      Method.SendNow,
+      Method.BlobOpen,
+    ]) {
       expect(refused(read, method, { sessionId: "s1" })).toBe(true);
     }
+  });
+
+  test("blob/open: chat scope on the granted session only (web-attachments OD1)", () => {
+    const open = { id: "a".repeat(64), size: 10 };
+    expect(refused(chat, Method.BlobOpen, { ...open, sessionId: "s1" })).toBe(false);
+    expect(refused(chat, Method.BlobOpen, { ...open, sessionId: "s2" })).toBe(true);
+    expect(refused(chat, Method.BlobOpen, open)).toBe(true);
+    expect(refused(read, Method.BlobOpen, { ...open, sessionId: "s1" })).toBe(true);
+    expect(WEB_READ_METHODS.has(Method.BlobOpen)).toBe(false);
   });
 
   test("denied by construction, even naming the granted session", () => {
     const denied = [
       Method.ResolvePermission,
       Method.SetAutoAccept,
-      Method.BlobOpen,
       Method.DevicePair,
       Method.SessionList,
       Method.Close,
@@ -86,6 +100,16 @@ describe("webNotificationAllowed", () => {
     expect(webNotificationAllowed(chat, Notification.Cancel, { sessionId: "s1" })).toBe(true);
     expect(webNotificationAllowed(chat, Notification.Cancel, { sessionId: "s2" })).toBe(false);
     expect(webNotificationAllowed(read, Notification.Cancel, { sessionId: "s1" })).toBe(false);
-    expect(webNotificationAllowed(chat, Notification.BlobClose, { sessionId: "s1" })).toBe(false);
+  });
+
+  test("blob/close: chat scope only, keyed by the connection's own stream id", () => {
+    expect(webNotificationAllowed(chat, Notification.BlobClose, { stream: 1 })).toBe(true);
+    expect(webNotificationAllowed(read, Notification.BlobClose, { stream: 1 })).toBe(false);
+  });
+
+  test("every other notification stays dropped", () => {
+    for (const method of [Notification.BlobHave, "tunnel/data", "session/steer", "x/new"]) {
+      expect(webNotificationAllowed(chat, method, { sessionId: "s1", stream: 1 })).toBe(false);
+    }
   });
 });

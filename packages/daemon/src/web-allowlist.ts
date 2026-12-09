@@ -5,8 +5,9 @@
  * and synchronous — no await, no lock (AGENTS §7 "don't serialize the peer").
  *
  * An ALLOWLIST, not a denylist: a method added later is denied to a browser
- * until someone decides otherwise here. The attachments slice adds `blob/*` to
- * `WEB_CHAT_METHODS` and nothing else.
+ * until someone decides otherwise here. Uploads (docs/feat/web-attachments.md
+ * OD1): `blob/open` on the granted session, chat scope, plus its `blob/close`
+ * notification — nothing else; the bytes then reach only that session's store.
  */
 import { Method, Notification } from "@tentacle/protocol";
 import { DomainErrorCode, RpcError } from "@tentacle/transport";
@@ -31,13 +32,18 @@ export const WEB_READ_METHODS: ReadonlySet<string> = new Set([
   Method.Unwatch,
 ]);
 
-/** Chat scope: read + send messages. Never answers an ask (phone only, eval D1). */
+/**
+ * Chat scope: read + send messages, with attachments (`blob/open` names the
+ * session it uploads into, checked below). Never answers an ask (phone only,
+ * eval D1).
+ */
 export const WEB_CHAT_METHODS: ReadonlySet<string> = new Set([
   ...WEB_READ_METHODS,
   Method.Prompt,
   Method.Enqueue,
   Method.Unqueue,
   Method.SendNow,
+  Method.BlobOpen,
 ]);
 
 /**
@@ -86,13 +92,24 @@ export function assertWebAllowed(principal: WebPrincipal, method: string, params
   }
 }
 
-/** The one notification a `web` connection may send: `session/cancel` of its session, chat scope. */
+/**
+ * The notifications a `web` connection may send, chat scope only:
+ * `session/cancel` of its session, and `blob/close` — keyed by a
+ * CONNECTION-scoped stream id (this connection's own `BlobIntake`, reachable
+ * only through a `blob/open` the gate checked) and idempotent on an unknown id.
+ */
 export function webNotificationAllowed(
   principal: WebPrincipal,
   method: string,
   params: unknown,
 ): boolean {
-  if (method !== Notification.Cancel || principal.scope !== "chat") {
+  if (principal.scope !== "chat") {
+    return false;
+  }
+  if (method === Notification.BlobClose) {
+    return true;
+  }
+  if (method !== Notification.Cancel) {
     return false;
   }
   const p =

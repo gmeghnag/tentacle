@@ -732,7 +732,7 @@ describe("pairing over /e2e, as the phone does it", () => {
     const reason = pairingView(after).failure?.reason;
     expect(reason === "declined" || reason === "timeout").toBe(true);
     expect(memory.items.size).toBe(0);
-    // 130 = a declined/expired answer (docs: exit-codes; `pair.ts` runPair).
+    // A «no» to the confirm is an interruption: exit 130 (fix/exit-codes, owner 2026-12-09).
     expect(await pairing.done).toBe(130);
   }, 30_000);
 

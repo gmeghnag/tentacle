@@ -1,7 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { EventEmitter } from "node:events";
+import { until } from "../../client/test/support/fakes.ts";
+import { pickSession } from "../src/session-picker-run.tsx";
 import {
   LEAVE_FULLSCREEN,
   type ProcessLike,
+  hangUpInput,
   installTerminalRestore,
   restoreTerminalOnExit,
 } from "../src/terminal.ts";
@@ -315,5 +319,148 @@ describe("restoreTerminalOnExit (the probe's raw tty, Review LOW 5)", () => {
         { fullscreen: false, probeWasLate: true },
       ),
     ).not.toThrow();
+  });
+});
+
+describe("a hang-up with no SIGHUP: the TTY stdin's end/close (fix/tui-orphan-spin)", () => {
+  /** A stream that only records listeners: stdin (`end`/`close`) or stdout (`error`). */
+  function fakeStream() {
+    const stream = new EventEmitter();
+    const counts = () => ({
+      end: stream.listenerCount("end"),
+      close: stream.listenerCount("close"),
+      error: stream.listenerCount("error"),
+    });
+    return { stream, counts };
+  }
+  /** Everything that happens, in order; `beforeExit` only when `work` is given. */
+  function rig(work?: () => Promise<void>, restore: () => void = () => {}) {
+    const fake = fakeProc();
+    const order: string[] = [];
+    const input = fakeStream();
+    const output = fakeStream();
+    const uninstall = installTerminalRestore(
+      { ...fake.proc, exit: (code) => order.push(`exit ${code}`) },
+      () => {
+        order.push("restore");
+        restore();
+      },
+      "linux",
+      work === undefined
+        ? undefined
+        : () => {
+            order.push("before");
+            return work();
+          },
+      { terminal: [output.stream], input: input.stream },
+    );
+    return { ...fake, order, input, output, uninstall };
+  }
+  const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+  test("stdin `end`, no `beforeExit`: restore once, then exit 129", () => {
+    const { input, order } = rig();
+    input.stream.emit("end");
+    expect(order).toEqual(["restore", "exit 129"]);
+  });
+
+  test("stdin `close` alone is the same hang-up", () => {
+    const { input, order } = rig();
+    input.stream.emit("close");
+    expect(order).toEqual(["restore", "exit 129"]);
+  });
+
+  test("with `beforeExit`: the EOF starts the work, a SIGHUP mid-work does not cut it short", async () => {
+    let finish: () => void = () => {};
+    const { input, emit, order } = rig(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    input.stream.emit("end");
+    expect(order).toEqual(["before"]);
+    emit("SIGHUP");
+    input.stream.emit("close");
+    expect(order).toEqual(["before"]);
+    finish();
+    await flush();
+    expect(order).toEqual(["before", "restore", "exit 129"]);
+  });
+
+  test("a stdout `error` with no `beforeExit` is a hang-up too (D2)", () => {
+    const { output, order } = rig();
+    output.stream.emit("error", new Error("EIO"));
+    expect(order).toEqual(["restore", "exit 129"]);
+  });
+
+  test("EOF + close + SIGHUP: exactly one exit", () => {
+    const { input, emit, order } = rig();
+    input.stream.emit("end");
+    input.stream.emit("close");
+    emit("SIGHUP");
+    expect(order).toEqual(["restore", "exit 129"]);
+  });
+
+  test("a restore that throws on the revoked terminal still exits 129", () => {
+    const { input, order } = rig(undefined, () => {
+      throw new Error("EIO");
+    });
+    expect(() => input.stream.emit("end")).toThrow("EIO");
+    expect(order).toEqual(["restore", "exit 129"]);
+  });
+
+  test("the teardown leaves the streams' listener counts at their baseline", () => {
+    const { input, output, uninstall } = rig();
+    expect(input.counts()).toEqual({ end: 1, close: 1, error: 0 });
+    expect(output.counts()).toEqual({ end: 0, close: 0, error: 1 });
+    uninstall();
+    expect(input.counts()).toEqual({ end: 0, close: 0, error: 0 });
+    expect(output.counts()).toEqual({ end: 0, close: 0, error: 0 });
+  });
+});
+
+describe("the `--resume` picker on a hang-up (D3)", () => {
+  test("a TTY stdin's `end` resolves the picker as cancelled (null)", async () => {
+    const stdin = Object.assign(new EventEmitter(), {
+      isTTY: true,
+      setEncoding() {},
+      setRawMode() {},
+      resume() {},
+      pause() {},
+      ref() {},
+      unref() {},
+      read: () => null,
+    });
+    const stdout = Object.assign(new EventEmitter(), {
+      isTTY: false,
+      columns: 80,
+      rows: 24,
+      write: () => true,
+    });
+    let answer: string | null | undefined;
+    void pickSession([], {
+      stdin: stdin as never,
+      stdout: stdout as never,
+      theme: "dark",
+      now: 0,
+    }).then((id) => {
+      answer = id;
+    });
+    // Mounted and waiting: nothing answered it yet.
+    await until(() => stdin.listenerCount("readable") > 0, 5000);
+    expect(answer).toBeUndefined();
+    stdin.emit("end");
+    await until(() => answer !== undefined, 5000);
+    expect(answer).toBeNull();
+  }, 15_000);
+});
+
+describe("hangUpInput (the D1 gate)", () => {
+  test("only a TTY stdin's EOF is a hang-up; a pipe's is not", () => {
+    const tty = { isTTY: true };
+    expect(hangUpInput(tty)).toBe(tty);
+    expect(hangUpInput({ isTTY: false })).toBeUndefined();
+    expect(hangUpInput({})).toBeUndefined();
   });
 });

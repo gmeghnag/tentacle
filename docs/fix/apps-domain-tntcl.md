@@ -265,3 +265,16 @@ Order: DNS → host → verify → clients.
   4. A `tntcl.dev` hard-coded in the mobile app. None found.
 - **Nit:** in `docs/ops/apps-host-deploy.md` §11, `apps.tntcl.dev` is not on the Public Suffix List. So an app's script can set a cookie for `.tntcl.dev`, not only `.apps.tntcl.dev`, and Safe Browsing could list the whole `tntcl.dev`. Nothing is served at the bare `tntcl.dev` (D3), so the risk is small; the wording should say this.
 - **Executor:** followed the plan exactly, showed the tests failing before the fix, and ran a real mutation on the drift guard. The report is accurate.
+
+### Infra handover applied (2026-12-09)
+
+*— claude-opus-5-5, 2026-12-09 (orchestrator; owner: «procedi nel migliore dei modi», single user, no back-compat needed)*
+
+Found because publishing from the owner's daemon still failed with the EPROTO of `docs/fix/apps-publish-eproto.md`:
+the server had never been switched (Caddy still served only `apps.tentacle.so`; the apps-host binary was the 01/12 build,
+older than `feat/apps-pq-publisher`). Applied: backups on the box (`/root/backup-apps-tentacle-so-caddy-0912.caddy`,
+`/root/backup-apps-host-service-0912`, `/root/backup-tentacle-apps-host-0112`), then the infra repo's `04-apps-host.sh`
+from main `d950fde3` (binary + unit `--domain apps.tntcl.dev` + site block `apps.tntcl.dev.caddy`, old block removed).
+Verified from outside: `https://apps.tntcl.dev/healthz` → `{"ok":true,"v":2}`; wildcard cert issued for `*.apps.tntcl.dev`;
+the real `AppsClient` (default domain, throwaway key) create → fetch 200 → remove ok. `apps.tentacle.so` no longer
+answers (apps published there are gone — single user, accepted).

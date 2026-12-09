@@ -42,8 +42,17 @@ describe("dial", () => {
       channelFactory: factory,
       onError: () => {},
     });
-    expect(Object.keys(options).sort()).toEqual(["channelFactory", "clientInfo", "onError"]);
+    expect(Object.keys(options).sort()).toEqual([
+      "channelFactory",
+      "clientInfo",
+      "onError",
+      "sha256Bytes",
+    ]);
     expect(options.clientInfo).toEqual({ name: "tentacle-web", version: "1.2.3" });
+    // The upload hasher (web-attachments OD8): a real sha-256, not Bun's.
+    expect(options.sha256Bytes?.(new TextEncoder().encode("abc"))).toBe(
+      "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+    );
 
     // …and the session really builds its client with exactly those.
     const { host } = serveHost([]);
@@ -61,7 +70,12 @@ describe("dial", () => {
     });
     expect(seen).toHaveLength(1);
     const built = seen[0] ?? {};
-    expect(Object.keys(built).sort()).toEqual(["channelFactory", "clientInfo", "onError"]);
+    expect(Object.keys(built).sort()).toEqual([
+      "channelFactory",
+      "clientInfo",
+      "onError",
+      "sha256Bytes",
+    ]);
     for (const bit of TRUST_BITS) expect(bit in built).toBe(false);
     web?.close();
   });

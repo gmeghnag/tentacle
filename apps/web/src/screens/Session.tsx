@@ -3,6 +3,7 @@ import { useMemo, useRef, useSyncExternalStore } from "react";
 import { createParseCache } from "../../../mobile/src/markdown.ts";
 import { Composer } from "../Composer.tsx";
 import { Sidebar } from "../Sidebar.tsx";
+import { bubbleLines } from "../attach-flow.ts";
 import { LANE_CLASS } from "../block-lane.ts";
 import { type TurnStamp, turnSince, turnWords } from "../header-state.ts";
 import { sidebarView } from "../sidebar-view.ts";
@@ -63,7 +64,7 @@ export function Session({
           {t.rows.map((row) => {
             switch (row.kind) {
               case "user":
-                return <UserBubble key={row.key} text={row.text} />;
+                return <UserBubble key={row.key} text={row.text} lines={bubbleLines(row)} />;
               case "assistant":
                 return (
                   <Prose key={row.key} parsed={cache.get(row.key, row.version, () => row.text)} />
@@ -119,9 +120,13 @@ export function Session({
           turn={t.turn}
           ended={t.closed !== null}
           giveBack={view.giveBack}
+          chips={view.chips}
+          attach={view.attach}
           onSend={session.send}
           onQueue={session.queue}
           onStop={session.stop}
+          onAttach={(files) => void session.attach(files)}
+          onRemoveChip={session.removeChip}
         />
       </div>
     </div>
