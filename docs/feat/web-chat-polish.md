@@ -536,3 +536,25 @@ the diff does not touch `apps/mobile`.
 
 **Executor behaviour:** honest. The missing screenshots and the deviations from the plan are
 stated plainly, and the mutation table matches what I reproduced.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-09*
+
+**Verdict: REQUEST-CHANGES** (blocked on the owner, not the executor).
+
+**Finding 1 (MEDIUM, screenshots): still open.**
+- `git diff HEAD~1` touches only this doc: it adds the "Fix round 1" note.
+- `docs/feat/web-chat-polish/` still does not exist, so there is no PNG.
+- The preview harness is gitignored and, by the executor's own note, has never been built or run.
+- No code changed, so there was nothing to mutate and no regression is possible.
+
+**Checks:** `bun run typecheck` is clean, `bun run lint` is clean, and
+`bun test apps/web/test` = 88 pass, 0 fail.
+
+**Resolution:** a person has to act outside this chain. Either the owner allows Chrome (and
+`vite build`) for a run that follows the steps in "Fix round 1", or the owner waives the PNGs
+explicitly. If the PNGs are waived, I have nothing else open: this round would PASS.
+
+**Executor behaviour:** honest. It did not work around the permission refusal, and it left
+precise steps to finish.
