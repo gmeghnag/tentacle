@@ -423,7 +423,7 @@ describe("reset", () => {
     mkdirSync(store, { recursive: true });
     writeFileSync(join(store, "relay.json"), `{ "v": 1, "secret": "a" }\n`);
     const result = await run(configDir, resetCommand, { answer: "n" });
-    expect(result.code).toBe(1);
+    expect(result.code).toBe(130);
     expect(existsSync(join(store, "relay.json"))).toBe(true);
   });
 
@@ -458,7 +458,7 @@ describe("reset", () => {
     pairDevices(configDir, ["iPhone"]);
     const before = loadOrCreateIdentity(configDir, { name: "x" });
     const result = await run(configDir, resetCommand, { answer: "n" });
-    expect(result.code).toBe(1);
+    expect(result.code).toBe(130);
     expect(result.err.join("")).toContain("Not reset");
     const after = loadOrCreateIdentity(configDir, { name: "x" });
     expect(after.ok && before.ok ? after.identity.publicKey : []).toEqual(
@@ -472,7 +472,7 @@ describe("reset", () => {
     const configDir = newDir();
     pairDevices(configDir, ["iPhone"]);
     const result = await run(configDir, resetCommand);
-    expect(result.code).toBe(1);
+    expect(result.code).toBe(2);
     expect(result.err.join("")).toContain("--yes");
     const registry = readRegistry(configDir);
     expect(registry.ok ? registry.registry.devices : []).toHaveLength(1);

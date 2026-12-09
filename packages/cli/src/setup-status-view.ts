@@ -8,6 +8,7 @@
 import { DESKTOP_HELPER_PROTOCOL, offerVerdict } from "@tentacle/tools";
 import { isYes, padColumns } from "./cli-text.ts";
 import type { ProbeReport } from "./desktop-cmd.ts";
+import { EXIT } from "./exit-code.ts";
 
 export type Health = "ready" | "missing" | "absent" | "unsupported" | "broken";
 
@@ -253,7 +254,7 @@ export interface RemoveIo {
 
 /**
  * Shared `remove` flow: nothing to delete → say so (no prompt); else list,
- * `--yes` deletes, no terminal refuses (exit 1), else `[y/N]`. Always ends by
+ * `--yes` deletes, no terminal refuses (exit 2), else `[y/N]`. Always ends by
  * naming what the person revokes by hand.
  */
 export async function runRemove(label: string, plan: RemovePlan, io: RemoveIo): Promise<number> {
@@ -266,12 +267,12 @@ export async function runRemove(label: string, plan: RemovePlan, io: RemoveIo): 
   if (io.yes !== true) {
     if (io.ask === undefined) {
       io.err("[error] `remove` needs a terminal to confirm it (or --yes)\n");
-      return 1;
+      return EXIT.usage;
     }
     const answer = await io.ask("Remove these? [y/N] ");
     if (!isYes(answer)) {
       io.err("Not removed.\n");
-      return 1;
+      return EXIT.interrupted;
     }
   }
   for (const p of plan.paths) {

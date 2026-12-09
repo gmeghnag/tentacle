@@ -233,3 +233,21 @@ number (paste the red output in Execution).
 ## Execution
 
 ## Review
+
+*— claude-sonnet-5-5, 2026-12-09*
+
+**Load-bearing check re-run:** `main.ts` `process.exit(await main(process.argv))` and `say.ts` `exit: m.level === "error" ? m.exit : null` hold.
+
+**Red:** `exit-codes-main.test.ts` on the unchanged code: `rm`, `logs --tail abc`, `voice bogus`, `--`, `--json rm` → `Expected: 2 Received: 1`; the one-shot Ctrl+C → `Expected: 130 Received: 0`.
+
+**As built:**
+- `src/exit-code.ts` (`EXIT`, `oneshotExit`); `say.ts`: `ErrorParts` is a union, a `usage` synopsis only takes `exit: 2` (a `@ts-expect-error` test pins it; tsc flagged every old `usage` + `exit: 1` site, incl. `usage.image_missing`).
+- `main.ts`: `refuse` returns the exit it said (default `EXIT.usage`); every `refuse`+`return 1` with a synopsis is `return refuse(…)`; non-usage ones (`model.unknown`, `attach.elsewhere`, `attach.closing`, `attach.refused` of a target, mount) pass `EXIT.failed`; central parse failure, config/explain parse failure, `devices` words, `usage.network_kubernetes`, `usage.image_missing`, empty prompt, `selectEngine` null → 2; mount asked «no» → 130 (no terminal stays 1, O6); one-shot uses `oneshotExit` in `try` and `catch`.
+- Modules: voice, desktop, browser-install, packages, `hooks-trust.ts` (missed by the plan's grep: `usage: tentacle hooks trust`) → 2; `logs` invalid id → 2 (via `usage: true` on the resolution), overflow → 1; «no» → 130 in daemon-stop, devices, setup-status-view, kept, config-run (unset, migrate), pair (also Ctrl+C / abort); «needs a terminal / pass --yes» → 2 (daemon-stop, devices, setup-status-view, config-run); picker cancel → 130 (tui-sessions, launch-flags); invalid resume id → 2 through new `fatalExit(resolved)` in `session-resume.ts` (the consumers ignored the message's exit before).
+- Docs: `docs/guide/scripting.md` exit-code table; `changelog.d/exit-codes.changed.md`.
+
+**Drift:** (1) `attach` target-absent (route code 1) no longer prints the `usage:` synopsis (the type forbids a synopsis with exit 1); code-2 route errors keep it. (2) `kept-cmd` has no «needs a terminal» branch, so only its «no» changed. (3) Existing tests that pinned old numbers were updated (number only); `output-streams` D6 table: `attach` (no daemon) stays 1 and its regex also accepts `Error ·` (the voice text; the old regex did not match it). (4) `connect-device.ts` "missing argument" left as is (not reached by a verified path).
+
+**Mutation:** `oneshotExit` with the `aborted` branch disabled → `oneshotExit` table test and the one-shot dispatch test fail (130 vs 1/0); restored → green. The `EXIT.usage` type pin: tsc errors on `usage`+`exit: 1` (seen on say.test.ts before updating it).
+
+**Unverified:** no test for `logs -f` overflow → 1 (no cheap seam). Under a 25-file parallel run some files hit the 5 s timeout (load, e.g. workspace-mount "M5b probe", unrelated to codes); the full gate belongs to the script. Package `tsc -p` shows pre-existing errors (jsx, marked-terminal); none about exit/EXIT.

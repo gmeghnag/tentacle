@@ -41,14 +41,14 @@ describe("voice remove", () => {
 
   test("no terminal and no --yes: refused, dir kept", async () => {
     const s = setup();
-    expect(await voiceCommand(["remove"], s.args)).toBe(1);
+    expect(await voiceCommand(["remove"], s.args)).toBe(2);
     expect(s.removed).toEqual([]);
     expect(s.err.join("")).toContain("needs a terminal");
   });
 
   test("ask n keeps; ask y deletes", async () => {
     const n = setup({ ask: async () => "n" });
-    expect(await voiceCommand(["remove"], n.args)).toBe(1);
+    expect(await voiceCommand(["remove"], n.args)).toBe(130);
     expect(n.removed).toEqual([]);
     const y = setup({ ask: async () => "y" });
     expect(await voiceCommand(["remove"], y.args)).toBe(0);

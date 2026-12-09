@@ -207,7 +207,7 @@ describe("tentacle browser install / status / uninstall", () => {
     const err: string[] = [];
     expect(
       await browserCommand(["frobnicate"], env, { out: () => {}, err: (t) => err.push(t) }),
-    ).toBe(1);
+    ).toBe(2);
     expect(err.join("")).toContain("usage: tentacle browser");
   });
 });

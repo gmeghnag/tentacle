@@ -29,6 +29,7 @@ import {
   registryKey,
   winLocalAppData,
 } from "./browser-install-win.ts";
+import { EXIT } from "./exit-code.ts";
 import {
   BROWSER_BY_HAND,
   type BrowserFacts,
@@ -580,7 +581,7 @@ export async function browserCommand(
     return rowExit(row);
   }
   io.err(`usage: ${BROWSER_USAGE}\n`);
-  return 1;
+  return EXIT.usage;
 }
 
 /** The usage line (`flags.ts` `USAGE.browser` is the same string). */

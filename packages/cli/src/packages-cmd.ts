@@ -27,6 +27,7 @@ import {
   loadPackage,
   scanPackages,
 } from "@tentacle/config";
+import { EXIT } from "./exit-code.ts";
 import { USAGE } from "./flags.ts";
 
 export type PackageSource =
@@ -434,5 +435,5 @@ export async function packagesCommand(
     if (sub === "update") return update(arg, deps);
   }
   deps.err(`usage: ${USAGE.package}\n`);
-  return 1;
+  return EXIT.usage;
 }

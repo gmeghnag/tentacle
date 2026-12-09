@@ -16,7 +16,7 @@ describe("say — text, no colour", () => {
       errno: "EEXIST",
       usage: "tentacle ps",
       next: "tentacle doctor",
-      exit: 1,
+      exit: 2,
     });
     expect(out).toBe(
       "Error · Couldn't load the config\n  ⎿ file already exists (EEXIST)\nusage: tentacle ps\ntentacle doctor\n",
@@ -80,7 +80,7 @@ describe("say — colour", () => {
       why: "w",
       usage: "u",
       next: "n",
-      exit: 1,
+      exit: 2,
     });
     expect(out).toBe(`\x1b[1;31mError\x1b[22;39m · boom\n  ⎿ w\n${DIM("usage: u")}\n${DIM("n")}\n`);
   });

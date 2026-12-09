@@ -183,7 +183,7 @@ describe("main dispatches them before any config load", () => {
         err: (text) => err.push(text),
         terminal: NO_TERMINAL,
       });
-      expect(code).toBe(1);
+      expect(code).toBe(2);
       expect(err.join("")).toContain("missing argument");
     } finally {
       if (saved === undefined)
@@ -252,7 +252,7 @@ describe("pair through main with no injected interfaces (review round 1, finding
       }
       // Claimed, so the run really reached the prompt and declined it.
       expect(claimed).toBe(true);
-      expect(code).toBe(1);
+      expect(code).toBe(130);
     } finally {
       if (saved === undefined)
         delete process.env[ENV_KEY]; // computed: `noDelete` allows it (AGENTS §6)

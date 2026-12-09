@@ -24,6 +24,7 @@ import {
 } from "@tentacle/tools";
 import type { Subprocess } from "bun";
 import { desktopHelperBinaryName, desktopHelperCandidates } from "./desktop-link.ts";
+import { EXIT } from "./exit-code.ts";
 import {
   DESKTOP_BY_HAND_MAC,
   DESKTOP_BY_HAND_WIN,

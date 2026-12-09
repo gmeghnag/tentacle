@@ -215,13 +215,13 @@ describe("runRemove", () => {
   });
   test("no terminal, no --yes: refused, nothing deleted", async () => {
     const s = setup();
-    expect(await runRemove("x", plan, s.io)).toBe(1);
+    expect(await runRemove("x", plan, s.io)).toBe(2);
     expect(s.removed).toEqual([]);
     expect(s.err.join("")).toContain("needs a terminal");
   });
   test("ask n keeps, ask y deletes", async () => {
     const n = setup({ ask: async () => "n" });
-    expect(await runRemove("x", plan, n.io)).toBe(1);
+    expect(await runRemove("x", plan, n.io)).toBe(130);
     expect(n.removed).toEqual([]);
     const y = setup({ ask: async () => "y" });
     expect(await runRemove("x", plan, y.io)).toBe(0);

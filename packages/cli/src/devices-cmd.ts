@@ -43,6 +43,7 @@ import {
   sweepDeadDaemonRecords,
 } from "@tentacle/daemon";
 import { DEFAULT_STALE_AFTER_MS } from "./discovery.ts";
+import { EXIT } from "./exit-code.ts";
 import { RELAY_SECRET_FILE } from "./relay-secret.ts";
 import { untrustedText } from "./untrusted-text.ts";
 import {
@@ -578,14 +579,14 @@ export async function resetCommand(
     deps.err(
       "[error] `devices reset` needs a terminal to confirm it (or --yes): it gives this computer a new key and every paired phone must pair again\n",
     );
-    return 1;
+    return EXIT.usage;
   }
   const answer = await deps.ask(
     "Give this computer a NEW key? Every paired phone must pair again. [y/N] ",
   );
   if (!isYes(answer)) {
     deps.err("Not reset.\n");
-    return 1;
+    return EXIT.interrupted;
   }
   return reset();
 }

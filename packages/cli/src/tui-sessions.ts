@@ -10,11 +10,12 @@ import { type SessionRecord, projectKey } from "@tentacle/agent";
 import { type ChatMessage, type Notice, shortSessionId, warning } from "@tentacle/core";
 import type { LogSessionStore } from "@tentacle/daemon";
 import type { NoticeFeed, SessionPick } from "@tentacle/tui";
+import { EXIT } from "./exit-code.ts";
 import { NoticeHub } from "./notice-hub.ts";
 import { type Message, type Voice, createVoice, msg } from "./say.ts";
 import { laptopSessionStore } from "./session-dirs.ts";
 import { findInOtherProjects, findRefInOtherProjects } from "./session-projects.ts";
-import { resolveResume } from "./session-resume.ts";
+import { fatalExit, resolveResume } from "./session-resume.ts";
 import { type DrainOptions, SessionSaver } from "./session-saver.ts";
 
 export interface TuiSessions {
@@ -175,10 +176,10 @@ export async function openTuiSessions(
     write(voice.render(message));
   }
   if (resolved.cancelled) {
-    return { exit: 0 };
+    return { exit: EXIT.interrupted };
   }
   if (resolved.fatal) {
-    return { exit: 1 };
+    return { exit: fatalExit(resolved) };
   }
   if (resolved.hosted !== undefined) {
     // RA6′: the file is the daemon's. The plain TUI ATTACHES to it (D1); a pod

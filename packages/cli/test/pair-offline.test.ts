@@ -437,7 +437,7 @@ describe("what leaves the process", () => {
       ask: async () => "n",
       phone: (payload) => claimFromPayload(declined, payload, key32(12)),
     });
-    expect(declinedRun.code).toBe(1);
+    expect(declinedRun.code).toBe(130);
     expect(declinedSpy.stops()).toBe(1);
     acquireStoreLock(storeOf(declined)).release();
 
