@@ -168,7 +168,9 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
     // Flow 51's fixture helper is a `#!/bin/sh` wrapper (win32 wants `.exe`).
     ["apps/mobile/test/e2e-desktop.test.ts", 1],
     ["apps/mobile/test/e2e-gate.test.ts", 2],
-    ["apps/mobile/test/e2e-remote.test.ts", 13],
+    // +6 (feat/m1-app-build): the remote build rows fake `ssh`/`rsync` with
+    // `#!/bin/sh` scripts on PATH, and the `--remote-only` rows run e2e-gate.sh.
+    ["apps/mobile/test/e2e-remote.test.ts", 19],
     ["packages/agent/test/harness-process.test.ts", 1],
     ["packages/cli/test/kept-cmd.test.ts", 6],
     ["packages/cli/test/pod-install-dir.test.ts", 6],

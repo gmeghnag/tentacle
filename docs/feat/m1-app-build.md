@@ -268,3 +268,15 @@ The `e2e-gate.sh` and order-pin tests were red on the stubs.
 ## Review
 
 *(pending)*
+
+### Step 0 — run by the orchestrator (2026-12-09 23:30, the executor had no ssh)
+
+On the second Mac, over ssh, `main` e37e6100, `source ~/.tentacle-e2e/env.sh`, `LANG=en_US.UTF-8`:
+`bun install` ok → `bun scripts/awslc-ios.ts` ok → `bun apps/mobile/e2e/run.ts --udid <a sim there> --only 20-lock-immediately --no-app-cache`:
+
+- Swift tests: 60 passed. `expo prebuild` + `pod install` + **xcodebuild: «0 error(s), and 7 warning(s)» — the second Mac BUILDS the app** (Release-iphonesimulator `tentacle.app` in DerivedData).
+- Then **«build/install failed for iOS 26 (exit 1)»**. `build-ios26.err.log`:
+  `Error: osascript -e tell app "System Events" to count processes whose name is "Simulator" or name is "DeviceHub" exited with non-zero code: 1` (twice).
+  `expo run:ios` asks System Events (AppleScript / TCC Automation) before installing/opening on the simulator; an ssh session has no such grant, so it fails AFTER a good build.
+
+**Consequence for the plan:** the build itself needs no host fix. On a remote host the build step must not depend on `expo run:ios`'s simulator launch: build with `xcodebuild` (or `expo run:ios --no-install` / equivalent if it exists) into the content-keyed cache, then install/launch with `xcrun simctl install` / `launch` like the shards already do (`run.ts:221-231`). No TCC grant, no GUI dependency. Red test first: the remote build path never shells out to `osascript`.
