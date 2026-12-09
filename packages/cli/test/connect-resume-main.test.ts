@@ -123,7 +123,7 @@ describe("connect --resume <prefix> over the wire (docs/feat/session-short-id.md
       },
     );
     expect(seen.id).toBe(full);
-    expect(lines[0]).toContain(`[resume] ${full.slice(0, 6)} — `);
+    expect(lines[0]).toContain(`Resuming ${full.slice(0, 6)} · `);
   });
 });
 
@@ -147,7 +147,7 @@ describe("connect --resume reaches the picker (the setting, not a ReferenceError
       }) as unknown as typeof import("@tentacle/tui").pickSession,
     });
     const text = out.join("");
-    expect(text).not.toContain("[attach error]");
+    expect(text).not.toContain("Couldn't attach");
     expect(code).toBe(0);
     expect(picks).toHaveLength(1);
     expect(picks[0]?.choices.length).toBeGreaterThanOrEqual(2);

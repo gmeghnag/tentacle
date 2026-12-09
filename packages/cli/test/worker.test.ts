@@ -6,12 +6,13 @@ import { PermissionBroker } from "@tentacle/core";
 import { LogSessionStore } from "@tentacle/daemon";
 import { type TentacleConfig, loadConfig } from "../src/config.ts";
 import { daemonErrorLogPath } from "../src/daemon-log.ts";
-import {
-  WorkerStartError,
-  startWorkerRuntime,
-  workerStartFailureText,
-} from "../src/local-runtime.ts";
+import { WorkerStartError, startWorkerRuntime, workerStartFailure } from "../src/local-runtime.ts";
+import { tildePath } from "../src/pod-stderr-log.ts";
+import { createVoice } from "../src/say.ts";
 import { SessionSaver } from "../src/session-saver.ts";
+
+const workerStartFailureText = (error: unknown, logPath: string): string =>
+  createVoice({ colour: false }).render(workerStartFailure(error, logPath));
 
 // End-to-end over the REAL worker boundary: spawn the worker daemon, handshake,
 // open a session, and drive one scripted turn through a fake OpenAI-compatible
@@ -264,10 +265,21 @@ describe("startWorkerRuntime: a worker that cannot start is an ERROR, never a nu
       new WorkerStartError("spawn", "no Worker global"),
       logPath,
     );
-    expect(spawn).toContain("worker spawn: no Worker global");
-    expect(spawn).toContain("Bun >= 1.4.5");
-    expect(spawn).toContain("tentacle update");
-    expect(spawn).toContain(logPath);
+    // docs/feat/cli-voice.md D6: the what, then the why under it, every line in.
+    expect(spawn).toBe(
+      [
+        "Error · Couldn't start the local agent",
+        "  ⎿ worker spawn: no Worker global",
+        "    Check Bun >= 1.4.5 (bun --version) or reinstall (tentacle update)",
+        `    Details: ${tildePath(logPath)}`,
+        "",
+      ].join("\n"),
+    );
+    expect(workerStartFailure(new Error("x"), logPath)).toMatchObject({
+      level: "error",
+      code: "local.worker_failed",
+      exit: 1,
+    });
     const handshake = workerStartFailureText(
       new WorkerStartError("handshake", "version mismatch"),
       logPath,
@@ -282,7 +294,7 @@ describe("startWorkerRuntime: a worker that cannot start is an ERROR, never a nu
       new WorkerStartError("handshake", "a\x1b[2Jb\nc"),
       logPath,
     );
-    const reasonLine = hostile.split("\n")[0] ?? "";
+    const reasonLine = hostile.split("\n")[1] ?? "";
     // biome-ignore lint/suspicious/noControlCharactersInRegex: asserting their absence is the point
     expect(reasonLine).not.toMatch(/[\u001b\r]/);
     expect(reasonLine).toContain("a [2Jb c");

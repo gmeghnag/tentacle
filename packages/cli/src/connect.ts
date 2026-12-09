@@ -45,8 +45,8 @@ import {
 } from "./connect-resume.ts";
 import { createHooksTrustResolver } from "./hooks-trust.ts";
 import { remoteJobsView } from "./local-runtime.ts";
+import { type Message, type Voice, createVoice, msg, whyOf } from "./say.ts";
 import { routingAutoAccept } from "./session-auto-accept.ts";
-import { dimIf } from "./streams.ts";
 import { APP_RELEASE_VERSION, CLIENT_INFO } from "./version.ts";
 
 /**
@@ -102,20 +102,24 @@ export interface ConnectOptions {
  */
 export function bufferedErrorSink(): {
   readonly onError: (error: Error) => void;
-  readonly warning: (line: string) => void;
-  readonly flush: (write: (line: string) => void) => void;
+  readonly warning: (message: Message) => void;
+  readonly flush: (write: (line: string) => void, say?: Voice) => void;
 } {
-  const lines: string[] = [];
+  const messages: Message[] = [];
   return {
+    // Non-fatal: the session went on, so a warning (docs/feat/cli-voice.md:
+    // `Error ·` is only a command that did not happen).
     onError: (error) => {
-      lines.push(`[attach] error: ${error.message}`);
+      messages.push(
+        msg.warning("attach.peer_error", { what: "Connection error", why: error.message }),
+      );
     },
-    warning: (line) => {
-      lines.push(line);
+    warning: (message) => {
+      messages.push(message);
     },
-    flush: (write) => {
-      for (const message of lines.splice(0)) {
-        write(`${message}\n`);
+    flush: (write, say = createVoice({ colour: false })) => {
+      for (const message of messages.splice(0)) {
+        write(say.render(message));
       }
     },
   };
@@ -152,6 +156,7 @@ export function tlsTrustHint(error: unknown, tls: TlsOptions | undefined): strin
 export async function connectTheme(
   options: ConnectOptions,
   write: (line: string) => void,
+  say: Voice = createVoice({ colour: false }),
 ): Promise<ThemeSetting> {
   if (options.theme !== undefined) {
     return options.theme;
@@ -168,7 +173,10 @@ export async function connectTheme(
     return file.tui?.theme ?? "auto";
   } catch (error) {
     write(
-      `[config] ${error instanceof Error ? error.message : String(error)} — using tui.theme auto\n`,
+      say.warning("config.read_failed", {
+        what: "Couldn't read the config · using tui.theme auto",
+        ...whyOf(error),
+      }),
     );
     return "auto";
   }
@@ -211,6 +219,7 @@ export async function connectChartGlyphs(options: ConnectOptions): Promise<Chart
 export async function connectVoice(
   options: ConnectOptions,
   write: (line: string) => void = () => {},
+  say: Voice = createVoice({ colour: false }),
 ): Promise<{ readonly config: VoiceConfig; readonly configDir?: string }> {
   try {
     const file = await readFileConfig({
@@ -227,7 +236,10 @@ export async function connectVoice(
     };
   } catch (error) {
     write(
-      `[config] ${error instanceof Error ? error.message : String(error)} — using the voice defaults (off)\n`,
+      say.warning("config.read_failed", {
+        what: "Couldn't read the config · voice dictation is off",
+        ...whyOf(error),
+      }),
     );
     return {
       config: VOICE_DEFAULTS,
@@ -266,12 +278,14 @@ export async function connectTui(
 ): Promise<void> {
   // The palette FIRST: it needs no daemon (a local file), Ink has not mounted, and
   // a broken config must warn before anything else can fail for another reason.
-  const theme = await connectTheme(options, write);
+  // What this command says outside the chat (docs/feat/cli-voice.md).
+  const say = createVoice({ colour: deps.colour === true });
+  const theme = await connectTheme(options, write, say);
   // Voice dictation on the laptop the person is sitting at (Review HIGH 4): a
   // LAPTOP-ONLY input setting read from the same file the palette comes from —
   // and its unreadable-file fallback is said through the same pre-mount `write`
   // (docs/fix/tui-voice-off-despite-config).
-  const voice = await connectVoice(options, write);
+  const voice = await connectVoice(options, write, say);
   // A chart's glyphs: the same local file, same rule (docs/feat/model-charts.md D5).
   const chartGlyphs = await connectChartGlyphs(options);
   // RPC path: hold a daemon's request until the TUI's prompt is mounted.
@@ -299,7 +313,10 @@ export async function connectTui(
     // Dev-only, so it is surfaced — never silent (AGENTS §7: via the sink, not
     // a raw write while Ink owns the terminal).
     sink.warning(
-      "[attach] warning: --insecure-skip-tls-verify skips TLS certificate verification (dev-only); the daemon's identity is not verified",
+      msg.warning("attach.tls_unverified", {
+        what: "TLS verification is off",
+        why: "the daemon's identity is not verified",
+      }),
     );
   }
   const client = new RemoteClient(channel, permissions, undefined, {
@@ -354,6 +371,7 @@ export async function connectTui(
             pick: (choices) => (deps.pick as SessionPick)(choices, { theme }),
           },
       write,
+      say,
     );
     if (first === "cancelled") {
       return;
@@ -483,20 +501,27 @@ export async function connectTui(
       staying: handed.get(id)?.stayingRows() ?? 0,
     }));
     client.close();
-    sink.flush(write);
-    // After Ink unmounted (AGENTS §7): how to come back, as the bare command.
-    const colour = deps.colour === true;
+    sink.flush(write, say);
+    // After Ink unmounted (AGENTS §7): how to come back, as the bare command —
+    // last, after the fact it belongs to (docs/feat/cli-voice.md D6).
     const wayBack = (id: string): string =>
-      `${dimIf(`tentacle attach ${oneLine(options.url)} --resume ${oneLine(id)}`, colour)}\n`;
+      say.command(
+        "attach.way_back",
+        `tentacle attach ${oneLine(options.url)} --resume ${oneLine(id)}`,
+      );
     for (const id of archived) {
       write(wayBack(id));
     }
     for (const { id, staying } of left) {
-      write(wayBack(id));
       if (staying > 0) {
-        const queued = `[attach] ${staying} queued ${staying === 1 ? "message stays" : "messages stay"} on the daemon in session ${shortId(id)}`;
-        write(`${dimIf(queued, colour)}\n`);
+        write(
+          say.info(
+            "attach.queued",
+            `${staying} queued ${staying === 1 ? "message stays" : "messages stay"} on the daemon`,
+          ),
+        );
       }
+      write(wayBack(id));
     }
   }
 }
@@ -548,6 +573,7 @@ async function resumeFirst(
   options: ConnectOptions,
   deps: ConnectDeps,
   write: (line: string) => void,
+  say: Voice = createVoice({ colour: false }),
 ): Promise<RemoteSession | null | "cancelled"> {
   if (!options.resume) {
     return null;
@@ -586,7 +612,7 @@ async function resumeFirst(
     case "pick":
       throw new Error("internal: the picker answered with another picker");
     case "new":
-      if (plan.line) write(`${plan.line}\n`);
+      if (plan.line) write(say.render(plan.line));
       return null;
     case "open": {
       const session = client.newSession(undefined, plan.id, undefined, {
@@ -597,7 +623,7 @@ async function resumeFirst(
       } catch (error) {
         throw new Error(openError(plan.id, error));
       }
-      if (plan.line) write(`${plan.line}\n`);
+      if (plan.line) write(say.render(plan.line));
       return session;
     }
   }

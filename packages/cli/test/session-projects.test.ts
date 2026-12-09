@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type SessionRecord, projectKey } from "@tentacle/agent";
 import { LogSessionStore } from "@tentacle/daemon";
+import { tildePath } from "../src/pod-stderr-log.ts";
 import { findInOtherProjects } from "../src/session-projects.ts";
 import { type TuiSessions, openTuiSessions } from "../src/tui-sessions.ts";
 import { recordWrite, saveFixture } from "./session-fixture.ts";
@@ -91,7 +92,7 @@ describe("openTuiSessions per project (end to end at the seam)", () => {
       (l) => out.push(l),
     );
     expect(resumeOf(sessions)?.id).toBe("aaaa");
-    expect(out).toEqual(["[resume] aaaa — title aaaa\n"]);
+    expect(out).toEqual(["Resuming aaaa · title aaaa\n"]);
   });
 
   test("a symlinked or trailing-slash cwd is the same project", async () => {
@@ -120,7 +121,7 @@ describe("openTuiSessions per project (end to end at the seam)", () => {
       (l) => out.push(l),
     );
     expect(resumeOf(sessions)).toBeNull();
-    expect(out).toEqual([`[resume] no saved sessions for ${projA} yet; starting fresh\n`]);
+    expect(out).toEqual([`No saved sessions in ${tildePath(projA)} yet · starting a new one\n`]);
     const byUid = await openTuiSessions(
       { root, cwd: projA },
       { wanted: true, uid: "flatOld" },
@@ -140,7 +141,7 @@ describe("openTuiSessions per project (end to end at the seam)", () => {
       (l) => out.push(l),
     );
     expect(resumeOf(sessions)).toBeNull();
-    expect(out).toEqual([`[resume] no saved sessions for ${projB} yet; starting fresh\n`]);
+    expect(out).toEqual([`No saved sessions in ${tildePath(projB)} yet · starting a new one\n`]);
   });
 
   test("--resume <uid> of ANOTHER project is refused, naming it; nothing is written", async () => {
@@ -155,7 +156,7 @@ describe("openTuiSessions per project (end to end at the seam)", () => {
     );
     expect(sessions).toEqual({ exit: 1 });
     expect(out).toEqual([
-      `[resume] session "ofA" belongs to ${projA}; run tentacle there to resume it\n`,
+      `Error · Session ofA belongs to ${tildePath(projA)}\n  ⎿ run tentacle there to resume it\n`,
     ]);
     expect(await filesIn(root)).toEqual([projectKey(projA)]);
   });

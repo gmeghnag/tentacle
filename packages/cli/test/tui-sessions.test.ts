@@ -91,7 +91,7 @@ describe("openTuiSessions", () => {
       { wanted: true, uid: "88888888-8888-4888-8888-888888888888" },
       (l) => out.push(l),
     );
-    expect(out.join("")).toContain("starting fresh");
+    expect(out.join("")).toContain("starting a new one");
   });
 
   test("`implicit` (the run's own conversation, re-opened for an attach): no line, warnings kept", async () => {
@@ -119,7 +119,7 @@ describe("openTuiSessions", () => {
     );
     expect(refused).toEqual({ exit: 1 });
     expect(loud).toHaveLength(1);
-    expect(loud[0]).toContain(`[resume] session "${uid}" is unreadable`);
+    expect(loud[0]).toContain(`Error · Couldn't resume session ${uid.slice(0, 6)}\n`);
   });
 
   test('`implicit` with no record says nothing (like `live`), never "starting fresh"', async () => {
@@ -144,7 +144,7 @@ describe("openTuiSessions", () => {
     await saveFixture(new LogSessionStore(join(root, projectKey("/w"))), rec(uid, 5));
     const out: string[] = [];
     await openTuiSessions({ root, cwd: "/w" }, { wanted: true, uid }, (l) => out.push(l));
-    expect(out).toEqual([`[resume] ${uid} — title ${uid}\n`]);
+    expect(out).toEqual([`Resuming ${uid.slice(0, 6)} · title ${uid}\n`]);
   });
 
   test("a startup notice (model.titleModel without autoTitle) reaches the TUI once, never a raw write", async () => {
@@ -186,7 +186,7 @@ describe("openTuiSessions", () => {
     const open = opened(sessions);
     expect(open.resume?.id).toBe("old");
     expect(plain(out[0])).toContain("Skipped 1 unreadable session file(s)");
-    expect(out[1]).toBe("[resume] old — title old\n");
+    expect(out[1]).toBe("Resuming old · title old\n");
     let seen: string[] = [];
     await runSessionTui(open, {
       start: async (options) => {
@@ -209,7 +209,7 @@ describe("openTuiSessions", () => {
         out.push(l),
       ),
     ).toEqual({ exit: 1 });
-    expect(out[0]).toContain('session "bad" is unreadable');
+    expect(out[0]).toContain("Error · Couldn't resume session bad\n");
   });
 });
 
@@ -234,7 +234,7 @@ describe("openTuiSessions: choosing the session", () => {
       async () => "older",
     );
     expect(opened(sessions).resume?.id).toBe("older");
-    expect(out).toEqual(["[resume] older — title older\n"]);
+    expect(out).toEqual(["Resuming older · title older\n"]);
   });
 
   test("--continue: the newest, silently, even with a picker available", async () => {
@@ -248,7 +248,7 @@ describe("openTuiSessions: choosing the session", () => {
       async () => "older",
     );
     expect(opened(sessions).resume?.id).toBe("newer");
-    expect(out).toEqual(["[resume] newer — title newer\n"]);
+    expect(out).toEqual(["Resuming newer · title newer\n"]);
   });
 
   test("--resume with no terminal (no picker): the newest, and a line says why", async () => {
@@ -260,8 +260,8 @@ describe("openTuiSessions: choosing the session", () => {
     );
     expect(opened(sessions).resume?.id).toBe("newer");
     expect(out).toEqual([
-      "[resume] no terminal for the picker; resuming the newest session\n",
-      "[resume] newer — title newer\n",
+      "No terminal for the picker · resuming the newest session\n",
+      "Resuming newer · title newer\n",
     ]);
   });
 
@@ -291,7 +291,7 @@ describe("openTuiSessions: choosing the session", () => {
       },
     );
     expect(sessions).toEqual({ exit: 1 });
-    expect(out).toEqual(["[resume] picker failed: no raw mode; not starting\n"]);
+    expect(out).toEqual(["Error · Couldn't show the session picker\n  ⎿ no raw mode\n"]);
   });
 });
 
@@ -323,7 +323,7 @@ describe("runSessionTui", () => {
     });
     expect(log[0]).toBe("start resume=hello r");
     expect(log[1]).toBe("teardown");
-    expect(log[2]).toContain("write [session] not saved: ../bad");
+    expect(log[2]).toContain("write Warning · Session ../bad not saved");
     expect(log).toHaveLength(3);
   });
 
@@ -349,7 +349,7 @@ describe("runSessionTui", () => {
     });
     await expect(run).rejects.toThrow("dispose blew up");
     expect(out).toHaveLength(1);
-    expect(out[0]).toContain("[session] not saved: ../nope");
+    expect(out[0]).toContain("Warning · Session ../nop not saved");
   });
 
   test("a throwing start (TUI crash) still tears down and drains", async () => {
@@ -396,7 +396,7 @@ describe("runSessionTui", () => {
       write: (line) => out.push(line),
       drain: { slowMs: 10, timeoutMs: 5_000 },
     });
-    expect(out).toEqual(["[session] still saving s…\n"]);
+    expect(out).toEqual(["Saving session s…\n"]);
   });
 });
 
@@ -479,7 +479,7 @@ describe("the laptop view of the shared store (docs/feat/remote-access-u0b.md)",
       (l) => out.push(l),
     );
     expect(opened(sessions).resume?.id).toBe("mine");
-    expect(out).toEqual(["[resume] mine — title mine\n"]);
+    expect(out).toEqual(["Resuming mine · title mine\n"]);
   });
 
   test("--resume on a daemon-owned uid from `run`/`attach`: refused, naming the way in", async () => {
@@ -494,7 +494,7 @@ describe("the laptop view of the shared store (docs/feat/remote-access-u0b.md)",
     );
     expect(result).toEqual({ exit: 1 });
     expect(out.join("")).toBe(
-      `[resume] session ${hosted} is hosted by tentacle daemon — resume it with: tentacle --resume ${hosted}\n`,
+      `Error · Session ${hosted.slice(0, 6)} is hosted by the daemon\ntentacle --resume ${hosted}\n`,
     );
     await expect(readSessionRecord({ root: d, cwd: "/w" }, hosted)).rejects.toThrow(
       /hosted by tentacle daemon/,

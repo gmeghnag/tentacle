@@ -235,7 +235,7 @@ describe("a one-shot run is a saved session", () => {
     const r = await run(["--", "go"]);
     expect(r.code).toBe(0);
     expect(r.out).toBe("done 42\n");
-    expect(r.err.match(/\[session\] not saved/g)?.length).toBe(1);
+    expect(r.err.match(/Warning · Session \S+ not saved/g)?.length).toBe(1);
     expect(r.err.trimEnd().split("\n").at(-1)).toContain("[usage] rounds=1");
   });
 

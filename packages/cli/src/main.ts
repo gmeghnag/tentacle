@@ -38,7 +38,6 @@ import {
 import {
   processAlive,
   readAdoptions,
-  readDaemonRecords,
   readDaemonRecordsReport,
   readRegistry,
 } from "@tentacle/daemon";
@@ -199,7 +198,7 @@ import {
 } from "./kept.ts";
 import { launchPlan, resolveDaemonSession } from "./launch-flags.ts";
 import { hasLiteralApiKey } from "./literal-api-key.ts";
-import { type LocalRuntime, startWorkerRuntime, workerStartFailureText } from "./local-runtime.ts";
+import { type LocalRuntime, startWorkerRuntime, workerStartFailure } from "./local-runtime.ts";
 import { LOG_TAIL_DEFAULT, parseOnly } from "./log-events.ts";
 import { logsCommand } from "./logs-cmd.ts";
 import { unknownModelLine } from "./model-provider.ts";
@@ -233,6 +232,7 @@ import {
 } from "./run-state.ts";
 import { localAutoAccept, styleInfo } from "./run-ui.ts";
 import { RunUsage } from "./run-usage.ts";
+import { type SayCode, type Voice, createVoice, splitWhat, whyOf, withSubject } from "./say.ts";
 import { secretsFacts, secretsRow } from "./secrets-status.ts";
 import { sweepAsides } from "./self-replace.ts";
 import { type ServeA2AOptions, describeA2A, parseA2AAsks } from "./serve-a2a.ts";
@@ -244,7 +244,6 @@ import {
   parseMcpAsks,
 } from "./serve-mcp-server.ts";
 import { serveModelNotice } from "./serve-model-notice.ts";
-import { pickDaemon } from "./serve-pick.ts";
 import { relayChoice, relaySectionOf } from "./serve-relay.ts";
 import { awaitServeShutdown } from "./serve-signals.ts";
 import { ensureDaemon } from "./serve-start.ts";
@@ -267,6 +266,7 @@ import {
   openTuiSessions,
   readSessionRecord,
   runSessionTui,
+  savingMessage,
 } from "./tui-sessions.ts";
 import { untrustedText } from "./untrusted-text.ts";
 import { runUpdate, spawnVersion } from "./update.ts";
@@ -303,6 +303,7 @@ async function runDeviceCommands(
     readonly configDir: string;
     readonly out: (text: string) => void;
     readonly err: (text: string) => void;
+    readonly say: Voice;
     readonly now: () => number;
     readonly terminal: { stdin: boolean; stdout: boolean };
     readonly ask?: (prompt: string) => Promise<string>;
@@ -372,7 +373,9 @@ async function runDeviceCommands(
   }
   if (verb === "disconnect") {
     if (subject === undefined) {
-      io.err(`[error] missing argument\nusage: ${USAGE.devices}\n`);
+      io.err(
+        io.say.error("usage.invalid", { what: "missing argument", usage: USAGE.devices, exit: 1 }),
+      );
       return 1;
     }
     return disconnectCommand(subject, {
@@ -384,7 +387,9 @@ async function runDeviceCommands(
   }
   if (verb === "revoke") {
     if (subject === undefined) {
-      io.err(`[error] missing argument\nusage: ${USAGE.devices}\n`);
+      io.err(
+        io.say.error("usage.invalid", { what: "missing argument", usage: USAGE.devices, exit: 1 }),
+      );
       return 1;
     }
     const projectDir = parsed.flags.get("project");
@@ -409,7 +414,13 @@ async function runDeviceCommands(
       ...(io.ask !== undefined ? { ask: io.ask } : {}),
     });
   }
-  io.err(`[error] unknown argument ${JSON.stringify(verb)}\nusage: ${USAGE.devices}\n`);
+  io.err(
+    io.say.error("usage.invalid", {
+      what: `unknown argument ${JSON.stringify(verb)}`,
+      usage: USAGE.devices,
+      exit: 1,
+    }),
+  );
   return 1;
 }
 
@@ -911,6 +922,16 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   // (errors, refusals, warnings) is never styled; `out` (data) never is.
   const colour = io.colour ?? errTerm.colour;
   const info = (text: string): void => err(styleInfo(text, colour));
+  // The ONE voice of everything said outside the chat (docs/feat/cli-voice.md).
+  const say = createVoice({ colour });
+  // A refusal before anything ran: `Error · <what>` + the dim usage (exit as today).
+  const refuse = (
+    what: string,
+    usage?: string,
+    code: SayCode = "usage.invalid",
+    exit: 1 | 2 = 1,
+  ): void =>
+    err(say.error(code, { ...splitWhat(what), ...(usage === undefined ? {} : { usage }), exit }));
   // The y/N question (D4): stdin answers it, stderr shows it.
   const terminal = io.terminal ?? {
     stdin: process.stdin.isTTY === true,
@@ -940,7 +961,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   // (docs/fix/detach-live-followups.md F5).
   const session = extractSessionFlags(argv.slice(2));
   if (!session.ok) {
-    err(`[error] ${session.error}\n`);
+    refuse(session.error);
     return 1;
   }
   let args = session.rest;
@@ -1046,9 +1067,16 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       const promptLine =
         (mode === "explain" || mode === "config" || mode === "logs") &&
         result.error.startsWith("unexpected argument")
-          ? `\n${promptHint(promptWords(args))}`
+          ? promptHint(promptWords(args))
           : "";
-      err(`[error] ${result.error}${promptLine}\nusage: ${USAGE[mode]}\n`);
+      err(
+        say.error("usage.invalid", {
+          what: result.error,
+          why: promptLine,
+          usage: USAGE[mode],
+          exit: 1,
+        }),
+      );
       return 1;
     }
     parsed = result;
@@ -1071,7 +1099,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   if (launch !== undefined && !launch.ok) {
     const usageLine =
       mode === "daemon-stop" ? USAGE["daemon-stop"] : USAGE[launchMode as "tui" | "daemon"];
-    err(`[error] ${launch.error}\nusage: ${usageLine}\n`);
+    refuse(launch.error, usageLine);
     return 1;
   }
   if (launch?.path !== undefined) {
@@ -1079,7 +1107,11 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       (io.chdir ?? defaultChdir)(launch.path);
     } catch (error) {
       err(
-        `[error] --path ${launch.path}: cannot be entered: ${error instanceof Error ? error.message : String(error)}\n`,
+        say.error("launch.path_failed", {
+          what: `Couldn't enter ${tildePath(launch.path)}`,
+          ...whyOf(error),
+          exit: 1,
+        }),
       );
       return 1;
     }
@@ -1140,7 +1172,13 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       );
       return 0;
     } catch (error) {
-      err(`\n[attach error] ${connectErrorText(error)}\n`);
+      err(
+        say.error("attach.failed", {
+          what: "Couldn't attach",
+          why: connectErrorText(error),
+          exit: 1,
+        }),
+      );
       return 1;
     }
   };
@@ -1180,7 +1218,13 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       });
       return 0;
     } catch (error) {
-      err(`\n[attach error] ${connectErrorText(error)}\n`);
+      err(
+        say.error("attach.failed", {
+          what: "Couldn't attach",
+          why: connectErrorText(error),
+          exit: 1,
+        }),
+      );
       return 1;
     }
   };
@@ -1290,7 +1334,12 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       // prompt, now read as a command. A first word with no `.`/`=` cannot be a
       // key path, so say the way back (the same line `explain` prints).
       err(
-        `[error] ${parsedConfig.error}${configPromptHint(parsed.positional, args)}\nusage: ${USAGE.config}\n`,
+        say.error("usage.invalid", {
+          what: parsedConfig.error,
+          why: configPromptHint(parsed.positional, args).trim(),
+          usage: USAGE.config,
+          exit: 1,
+        }),
       );
       return 1;
     }
@@ -1367,7 +1416,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     const forget = parsed.flags.get("forget");
     const line = parsed.positional[0];
     if (forget !== undefined && line !== undefined) {
-      err(`[error] --forget takes no pairing line\nusage: ${USAGE.pair}\n`);
+      refuse("--forget takes no pairing line", USAGE.pair, "usage.invalid", 2);
       return 2;
     }
     if (forget !== undefined || line !== undefined) {
@@ -1385,14 +1434,20 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         let payload = line ?? "";
         if (payload === "-") {
           if (!io.readStdin && terminal.stdin) {
-            err("[pair] paste the pairing line, then Enter and Ctrl+D\n");
+            err(say.info("pair.paste", "Paste the pairing line, then Enter and Ctrl+D"));
           }
           payload = await (io.readStdin ?? (() => Bun.stdin.text()))();
         }
         await pairLaptop(payload, deps);
         return 0;
       } catch (error) {
-        err(`\n[pair error] ${error instanceof Error ? error.message : String(error)}\n`);
+        err(
+          say.error(forget !== undefined ? "pair.forget_failed" : "pair.failed", {
+            what: forget !== undefined ? "Couldn't forget the computer" : "Couldn't pair",
+            ...whyOf(error),
+            exit: 1,
+          }),
+        );
         return 1;
       }
     }
@@ -1410,7 +1465,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       : undefined;
   if (attachRouted !== undefined) {
     if (attachRouted.kind === "error") {
-      err(`[error] ${attachRouted.message}\nusage: ${USAGE.attach}\n`);
+      refuse(attachRouted.message, USAGE.attach, "attach.refused", attachRouted.code);
       return attachRouted.code;
     }
     if (attachRouted.kind === "url") {
@@ -1425,6 +1480,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       configDir: configDirFromEnv(),
       out,
       err,
+      say,
       now: Date.now,
       terminal,
       ...(io.stdin !== undefined ? { stdin: io.stdin } : {}),
@@ -1482,7 +1538,13 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         : {}),
     });
   } catch (error) {
-    err(`\n[config error] ${error instanceof Error ? error.message : String(error)}\n`);
+    err(
+      say.error("config.load_failed", {
+        what: "Couldn't load the config",
+        ...whyOf(error),
+        exit: 1,
+      }),
+    );
     return 1;
   }
   // These record a model ID and re-apply it on the main endpoint (`relay.ts`,
@@ -1497,9 +1559,20 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       (newShape && Object.hasOwn(config.providers, askedModel)))
   ) {
     err(
-      newShape
-        ? `[error] ${modelFlag === undefined ? "TENTACLE_MODEL=" : "--model "}${askedModel} is a ${Object.hasOwn(config.models, askedModel) ? "model alias" : "provider name"}, and ${mode} cannot record one: put it in a profile and pass --profile\n`
-        : `[error] --model ${askedModel} is a models entry: entries work for the local TUI only for now — pass a model id or --profile\n`,
+      say.error(
+        "usage.model_alias",
+        newShape
+          ? {
+              what: `${modelFlag === undefined ? "TENTACLE_MODEL=" : "--model "}${askedModel} is a ${Object.hasOwn(config.models, askedModel) ? "model alias" : "provider name"}, and ${mode} cannot record one`,
+              why: "put it in a profile and pass --profile",
+              exit: 2,
+            }
+          : {
+              what: `--model ${askedModel} is a models entry: entries work for the local TUI only for now`,
+              why: "pass a model id or --profile",
+              exit: 2,
+            },
+      ),
     );
     return 2;
   }
@@ -1508,7 +1581,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   // use: a start nobody watches fails with one line; the screens start and warn
   // (docs/feat/model-providers-s3b.md S3-A).
   if ((mode === "prompt" || mode === "run") && config.mainProvider !== undefined) {
-    err(`[error] ${unknownModelLine(config)}\n`);
+    refuse(unknownModelLine(config), undefined, "model.unknown");
     return 1;
   }
 
@@ -1656,16 +1729,14 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     const only = parsed.flags.get("only");
     const categories = only === undefined ? undefined : parseOnly(only);
     if (categories !== undefined && !categories.ok) {
-      err(`[error] ${categories.error}\nusage: ${USAGE.logs}\n`);
+      refuse(categories.error, USAGE.logs);
       return 1;
     }
     const tail = parsed.flags.get("tail");
     const count =
       tail === undefined ? LOG_TAIL_DEFAULT : /^[0-9]{1,9}$/.test(tail) ? Number(tail) : undefined;
     if (count === undefined) {
-      err(
-        `[error] --tail must be a whole number, got ${JSON.stringify(tail)}\nusage: ${USAGE.logs}\n`,
-      );
+      refuse(`--tail must be a whole number, got ${JSON.stringify(tail)}`, USAGE.logs);
       return 1;
     }
     const uid = parsed.positional[0];
@@ -1677,9 +1748,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       tls =
         connect !== undefined ? await resolveTls(connect, parsed.flags, parsed.bools) : undefined;
     } catch (error) {
-      err(
-        `[error] ${untrustedText(error instanceof Error ? error.message : String(error))}\nusage: ${USAGE.logs}\n`,
-      );
+      refuse(untrustedText(error instanceof Error ? error.message : String(error)), USAGE.logs);
       return 1;
     }
     return logsCommand(
@@ -1719,9 +1788,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   if (output !== undefined) {
     const other = ["workloads", "sessions", "quiet", "verbose"].some((f) => parsed.bools.has(f));
     if (output !== "wide" || other) {
-      err(
-        `[error] only -o wide, on \`ps\` or \`ps --daemons\` (not with -q/-v)\nusage: ${USAGE.ps}\n`,
-      );
+      refuse("only -o wide, on ps or ps --daemons (not with -q/-v)", USAGE.ps);
       return 1;
     }
   }
@@ -1732,7 +1799,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   if (mode === "ps" && !parsed.bools.has("workloads")) {
     // `--engine`/`--all` filter WORKLOADS: silently ignoring them would lie.
     if (parsed.flags.has("engine") || parsed.bools.has("all")) {
-      err(`[error] --engine and --all filter workloads: add --workloads\nusage: ${USAGE.ps}\n`);
+      refuse("--engine and --all filter workloads: add --workloads", USAGE.ps);
       return 1;
     }
     const only = parsed.bools.has("sessions")
@@ -1779,7 +1846,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     if (engineFlag !== undefined) {
       const choice = chooseEngine({ flag: engineFlag });
       if (!choice.ok) {
-        err(`[error] ${choice.error}\nusage: ${USAGE[mode]}\n`);
+        refuse(choice.error, USAGE[mode]);
         return 1;
       }
       engine = choice.kind;
@@ -1814,33 +1881,39 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   // agent: `run`/`attach` sessions use the pod's own skills, discovered (and
   // reported) by the pod daemon.
   if (mode !== "run" && mode !== "attach") {
+    // docs/feat/cli-voice.md D6: grey, the subject in the sentence.
+    const diagnostic = (subject: string, line: string): void =>
+      err(say.info("config.diagnostic", withSubject(subject, line)));
     for (const line of config.skillDiagnostics) {
-      err(`[skills] ${line}\n`);
+      diagnostic("Skills", line);
     }
     for (const line of config.projectHooksDiagnostics) {
-      err(`[hooks] ${line}\n`);
+      diagnostic("Hooks", line);
     }
     const wireProblem = config.projectHooks && projectHooksWireProblem(config.projectHooks);
     if (wireProblem) {
-      err(`[hooks] ${wireProblem}\n`);
+      diagnostic("Hooks", wireProblem);
     }
     const agentTypes = loadUserAgentTypes(config.configDir, config.packageAgentDirs);
     for (const line of config.packageDiagnostics) {
-      err(`[packages] ${line}\n`);
+      diagnostic("Packages", line);
     }
     for (const line of agentTypes.diagnostics) {
-      err(`[agents] ${line}\n`);
+      diagnostic("Agents", line);
     }
     // A `subagents.types.<t>` no type defines (docs/feat/models-map.md): said, not refused.
     const knownTypes = mergeAgentTypes(BUILTIN_AGENT_TYPES, agentTypes.types).map((t) => t.name);
     for (const line of unknownTypeModelWarnings(config.subagentModels, knownTypes)) {
-      err(`[agents] ${line}\n`);
+      diagnostic("Agents", line);
     }
   } else {
     if (config.packages.length > 0) {
       // D11: laptop packages are not shipped to the pod in v1.
       err(
-        `[packages] ${config.packages.length} installed package(s) are not loaded in a pod session (the pod uses its own config)\n`,
+        say.info(
+          "config.diagnostic",
+          `${config.packages.length} installed package(s) are not loaded in a pod session (the pod uses its own config)`,
+        ),
       );
     }
   }
@@ -1923,7 +1996,13 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         mcp = { token: mcpToken, asks: mcpAsks };
       }
     } catch (error) {
-      err(`\n[daemon error] ${error instanceof Error ? error.message : String(error)}\n`);
+      err(
+        say.error("daemon.start_failed", {
+          what: "Couldn't start the daemon",
+          ...whyOf(error),
+          exit: 1,
+        }),
+      );
       return 1;
     }
     const host = flags.get("host") ?? process.env.TENTACLE_REMOTE_HOST ?? "127.0.0.1";
@@ -2008,14 +2087,20 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
             };
           },
         }).catch((error: unknown) => {
-          err(`[pair] ${error instanceof Error ? error.message : String(error)}\n`);
+          err(say.warning("pair.failed", { what: "Couldn't pair", ...whyOf(error) }));
         });
       }
       await shutdown.done;
       shutdown.dispose();
       return 0;
     } catch (error) {
-      err(`\n[daemon error] ${error instanceof Error ? error.message : String(error)}\n`);
+      err(
+        say.error("daemon.start_failed", {
+          what: "Couldn't start the daemon",
+          ...whyOf(error),
+          exit: 1,
+        }),
+      );
       return 1;
     }
   }
@@ -2050,7 +2135,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         })
       : choice.error;
     if (!choice.ok || problem) {
-      err(`[error] ${problem}\nusage: ${USAGE[m]}\n`);
+      refuse(problem ?? "", USAGE[m]);
       return null;
     }
     return choice.kind;
@@ -2176,7 +2261,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         uid: flags.get("resume"),
         latest: bools.has("continue"),
         // Tentacle picked this uid (a kept run's own conversation): its
-        // `[resume] <uid> — <title>` announcement would only be left on screen
+        // `Resuming <id> · <title>` announcement would only be left on screen
         // after exit (docs/feat/detach-small-fixes.md item 5).
         ...(implicit ? { implicit: true as const } : {}),
       },
@@ -2185,7 +2270,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       // This laptop's config decides titles in every TUI runtime (worker, pod
       // `run`/`attach`): a `titleModel` that does nothing is said once, in the TUI.
       configNotices(config).map(asNotice),
-      { hosted },
+      { hosted, voice: say },
     );
   // `run` and `attach` both end in the same local TUI over the pod runtime. The
   // `permissions` broker MUST be the SAME instance handed to the runtime AND the
@@ -2229,6 +2314,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       sessions.notices.notify(infoNotice(awayNotice));
     }
     await runSessionTui(sessions, {
+      voice: say,
       start: async (sessionOptions) => {
         try {
           // Setup all succeeded: NOW say `still running · tentacle attach …` (on the
@@ -2318,7 +2404,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     // kept running and how to come back — the pod form (never the daemon's).
     const target = runtime.target;
     if (detachedHere && target !== undefined) {
-      err(`${detachedLine({ kind: "workload", ...target })}\n`);
+      err(say.render(detachedLine({ kind: "workload", ...target })));
     }
     return 0;
   };
@@ -2354,12 +2440,16 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     if (network !== undefined) {
       const networkProblem = networkValueProblem(network);
       if (networkProblem !== null) {
-        err(`[error] ${networkProblem}\nusage: ${USAGE.run}\n`);
+        refuse(networkProblem, USAGE.run);
         return 1;
       }
       if (networkOnKubernetes(engine, network)) {
         err(
-          `[${noun}] --network is for --engine docker or podman (a pod's network is the cluster's): drop it (--network, TENTACLE_NETWORK or "network" in the config), or add --engine docker|podman\n`,
+          say.error("usage.network_kubernetes", {
+            what: "--network is for --engine docker or podman (a pod's network is the cluster's)",
+            why: 'drop it (--network, TENTACLE_NETWORK or "network" in the config), or add --engine docker|podman',
+            exit: 1,
+          }),
         );
         return 1;
       }
@@ -2370,7 +2460,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       configured: config.rm,
     });
     if (!rm.ok) {
-      err(`[${noun}] ${rm.error}\n`);
+      refuse(rm.error, USAGE.run);
       return 1;
     }
     // `run --detach --prompt` (docs/feat/detached-relay.md): no TUI, its session
@@ -2385,11 +2475,11 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       detach,
     });
     if (!chosen.ok) {
-      err(`[error] ${chosen.error}\nusage: ${USAGE.run}\n`);
+      refuse(chosen.error, USAGE.run);
       return 1;
     }
     if (chosen.stdin && !io.readStdin && terminal.stdin) {
-      err(`[error] --prompt -: stdin is a terminal\nusage: ${USAGE.run}\n`);
+      refuse("--prompt -: stdin is a terminal", USAGE.run);
       return 1;
     }
     const prompt = chosen.stdin
@@ -2401,14 +2491,19 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       resume: runBools.has("resume") || runFlags.has("resume") || runBools.has("continue"),
     });
     if (detachProblem) {
-      err(`[error] ${detachProblem}\nusage: ${USAGE.run}\n`);
+      refuse(detachProblem, USAGE.run);
       return 1;
     }
     const image = runFlags.get("image") ?? process.env.TENTACLE_POD_IMAGE;
     const binDir = runFlags.get("bin-dir") ?? process.env.TENTACLE_POD_BIN_DIR;
     if (!image) {
       err(
-        `[${noun}] --image <ref> is required (any Linux glibc image with sh+head; tentacle is injected)\n`,
+        say.error("usage.image_missing", {
+          what: "--image <ref> is required",
+          why: "any Linux glibc image with sh+head; tentacle is injected",
+          usage: USAGE.run,
+          exit: 1,
+        }),
       );
       return 1;
     }
@@ -2445,16 +2540,16 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
             }),
           );
     if (wsPlan.kind === "refuse") {
-      err(`[${noun}] ${wsPlan.message}\n`);
+      err(say.error("run.mount_refused", { ...splitWhat(wsPlan.message), exit: 1 }));
       return 1;
     }
     if (wsPlan.kind === "none" && wsPlan.warning) {
-      err(`[${noun}] warning: ${wsPlan.warning}\n`);
+      err(say.warning("run.mount", { what: wsPlan.warning }));
     }
     if (wsPlan.kind === "mount") {
       for (const warning of wsPlan.warnings ?? []) {
         // Pattern text comes from a project file: sanitised like any untrusted text.
-        err(`[${noun}] warning: ${untrustedText(warning)}\n`);
+        err(say.warning("run.mount", { what: untrustedText(warning) }));
       }
     }
     const ask = io.ask ?? (canAsk ? askStdin : undefined);
@@ -2463,16 +2558,18 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       confirmed: runBools.has("confirm-mount"),
     });
     if (gate.action === "refuse") {
-      err(`[${noun}] ${gate.message}\n`);
+      err(say.error("run.mount_refused", { ...splitWhat(gate.message), exit: 1 }));
       return 1;
     }
     if (gate.action === "ask" && !(ask && isYes(await ask(gate.prompt)))) {
-      err(`[${noun}] not confirmed — nothing was created\n`);
+      err(
+        say.error("run.not_confirmed", { what: `Not confirmed · no ${noun} was created`, exit: 1 }),
+      );
       return 1;
     }
     if (gate.action === "proceed") {
       for (const warning of gate.warnings ?? []) {
-        err(`[${noun}] warning: ${warning}\n`);
+        err(say.warning("run.mount", { what: warning }));
       }
     }
     // Slice E: a kept workload carries its metadata and goes in the laptop
@@ -2526,6 +2623,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       log: err,
       logTerm: errTerm,
       info,
+      voice: say,
       // The pod daemon's stderr never reaches the terminal: a file in the run's
       // state dir (a recorded run has one), else under <configDir>/logs/<name>/.
       daemonLogPath: (workload: string) =>
@@ -2554,7 +2652,13 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         return 1;
       }
       if (recorded === null) {
-        err(`[${noun}] failed: a detached run needs its kept index entry; nothing started\n`);
+        err(
+          say.error("run.not_recorded", {
+            what: "Couldn't start the detached run",
+            why: "it needs its kept index entry; nothing started",
+            exit: 1,
+          }),
+        );
         return 1;
       }
       const launched = await launchRelay(
@@ -2676,7 +2780,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     // daemon targets were already opened or refused there, never re-dialled.
     const routed = attachRouted ?? (await routeAttachTarget(arg, attachFlags, attachBools));
     if (routed.kind === "error") {
-      err(`[error] ${routed.message}\nusage: ${USAGE.attach}\n`);
+      refuse(routed.message, USAGE.attach, "attach.refused", routed.code);
       return routed.code;
     }
     if (routed.kind === "url") {
@@ -2754,7 +2858,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         if (config.mainProvider === undefined) {
           return true;
         }
-        err(`[error] ${unknownModelLine(config)}\n`);
+        refuse(unknownModelLine(config), undefined, "model.unknown");
         return false;
       };
       if (plan.kind === "as-is") {
@@ -2774,7 +2878,11 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         return knowsModel();
       } catch (error) {
         err(
-          `[config error] ${untrustedText(name)} was started with profile ${untrustedText(plan.profile ?? "(none)")}: ${error instanceof Error ? error.message : String(error)} — pass --profile to choose one\n`,
+          say.error("config.profile_failed", {
+            what: `Couldn't load profile ${untrustedText(plan.profile ?? "(none)")} of ${untrustedText(name)}`,
+            why: `${error instanceof Error ? error.message : String(error)} · pass --profile to choose one`,
+            exit: 1,
+          }),
         );
         return false;
       }
@@ -2803,7 +2911,13 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
           ...(modelFlag !== undefined ? { model: modelFlag } : {}),
         });
       } catch (error) {
-        err(`[config error] ${error instanceof Error ? error.message : String(error)}\n`);
+        err(
+          say.error("config.load_failed", {
+            what: "Couldn't load the config",
+            ...whyOf(error),
+            exit: 1,
+          }),
+        );
         return false;
       }
       // The reload dropped the run's model: let `useRunModel` apply it again.
@@ -2815,12 +2929,14 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       err(`kept index: ${untrustedText(problem)} — left untouched\n`);
     }
     if (lookup?.resolved.kind === "ambiguous") {
-      err(
-        `[error] ${ambiguousMessage(
+      refuse(
+        ambiguousMessage(
           name,
           lookup.resolved.candidates.map((c) => c.entry),
           readKubeconfig(),
-        )}\nusage: ${USAGE.attach}\n`,
+        ),
+        USAGE.attach,
+        "attach.ambiguous",
       );
       return 1;
     }
@@ -2844,7 +2960,11 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
           asked: at === null ? null : placeText(at, kube),
         };
         const pid = run.holder?.pid ?? 0;
-        err(`[error] ${elsewhereMessage(name, { pid, owner: run.owner }, places)}\n`);
+        refuse(
+          elsewhereMessage(name, { pid, owner: run.owner }, places),
+          undefined,
+          "attach.elsewhere",
+        );
         return 1;
       }
       // docs/feat/session-short-id.md: a session-id PREFIX is expanded HERE, at
@@ -2876,7 +2996,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       });
       const runNoun = engineNoun(run.entry.engine);
       if (plan.kind === "refuse") {
-        err(`[error] ${attachRefusal(name, plan, run, runNoun)}\n`);
+        refuse(attachRefusal(name, plan, run, runNoun), undefined, "attach.refused");
         return 1;
       }
       if (plan.kind === "run" && !(await moveTo(plan.cwd))) {
@@ -2914,6 +3034,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
             err,
             undefined,
             configNotices(config).map(asNotice),
+            { voice: say },
           ),
         readRecord: () =>
           readSessionRecord(
@@ -2961,7 +3082,11 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         if (attempt === 0) {
           continue; // planned again, once: an `--rm` run now meets the ordinary "gone"
         }
-        err(`[error] ${untrustedText(name)}: the run is still closing; retry in a moment\n`);
+        refuse(
+          `${untrustedText(name)}: the run is still closing; retry in a moment`,
+          undefined,
+          "attach.closing",
+        );
         return 1;
       }
       // The session's `history` activity draws an attached screen, not the record.
@@ -3120,7 +3245,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     } finally {
       const notSaved = await plain.finish();
       if (plain.opened) {
-        process.stderr.write(`${dimIf(`tentacle --resume ${plain.uid}`, colour)}\n`);
+        process.stderr.write(say.command("resume.way_back", `tentacle --resume ${plain.uid}`));
       }
       for (const line of notSaved) {
         process.stderr.write(line);
@@ -3196,6 +3321,13 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     // start is an error said here, pre-mount, and an exit 1.
     let runtime: LocalRuntime;
     let startup: HopTargetView;
+    // A pre-mount phase on the way to the daemon: progress, `<Phase>…`.
+    const remotePhase = (line: string | null): void => {
+      if (line !== null) {
+        const text = untrustedText(line);
+        err(say.progress("remote.phase", `${text.charAt(0).toUpperCase()}${text.slice(1)}…`));
+      }
+    };
     // S2.2's pre-mount start on the daemon was tried and failed (stays local).
     let freshRemoteTried = false;
     if (sessions.hosted !== undefined) {
@@ -3207,16 +3339,13 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         shared: { permissions, saver },
         uid: sessions.hosted,
         // Pre-mount: Ink does not own the terminal yet, so a phase line is a
-        // plain one (the `[resume]` lines are written the same way).
-        status: (line) => {
-          if (line !== null) {
-            err(`[remote] ${untrustedText(line)}\n`);
-          }
-        },
+        // plain one (the resume lines are written the same way).
+        status: remotePhase,
+        voice: say,
       });
       if (opened.kind === "failed") {
         err(opened.line);
-        await saver.drain({ onSlow: (ids) => err(`[session] still saving ${ids.join(", ")}…\n`) });
+        await saver.drain({ onSlow: (ids) => err(say.render(savingMessage(ids))), voice: say });
         return 1;
       }
       runtime = opened.runtime;
@@ -3230,11 +3359,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
           ? await openOnDaemon({
               build: hopBuilder(hopDeps),
               shared: { permissions, saver },
-              status: (line) => {
-                if (line !== null) {
-                  err(`[remote] ${untrustedText(line)}\n`);
-                }
-              },
+              status: remotePhase,
             })
           : undefined;
       if (onDaemon?.kind === "failed") {
@@ -3246,7 +3371,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       if (onDaemon?.kind === "opened") {
         runtime = onDaemon.runtime;
         startup = onDaemon.startup;
-        err("[remote] session on the daemon\n");
+        err(say.info("remote.on_daemon", "Session on the daemon"));
       } else {
         try {
           runtime = await (io.startWorkerRuntime ?? startWorkerRuntime)(
@@ -3265,9 +3390,10 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         } catch (error) {
           // Pre-mount (P2), so stderr is still ours. Nothing was written: the
           // session lock is taken per write, and `openSessions` only loads (P1).
-          err(`${workerStartFailureText(error, logDaemonError(config.configDir, error))}\n`);
+          err(say.render(workerStartFailure(error, logDaemonError(config.configDir, error))));
           await saver.drain({
-            onSlow: (ids) => err(`[session] still saving ${ids.join(", ")}…\n`),
+            onSlow: (ids) => err(say.render(savingMessage(ids))),
+            voice: say,
           });
           return 1;
         }
@@ -3368,6 +3494,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       return mount().finally(release);
     };
     await runSessionTui(sessions, {
+      voice: say,
       start: (sessionOptions) =>
         owningSignals(() =>
           (io.startTui ?? startTui)(null, {
@@ -3506,30 +3633,14 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       staying !== undefined &&
       staying !== null
     ) {
-      // D6: a `/detach` gets its own line — where the session runs, the daemon's
-      // pid when a live record names it (never a guess), and whether a paired
-      // phone can follow it. A plain quit after `/remote-control` keeps the
-      // older, shorter one.
+      // D6: a `/detach` gets its own lines — where the session runs, whether a
+      // paired phone can follow it, then the command (docs/feat/cli-voice.md: the
+      // folder and the pid are not said). A plain quit after `/remote-control`
+      // keeps the shorter one: the command alone.
       if (detachedHere) {
-        const picked = pickDaemon({
-          records: readDaemonRecords(config.configDir, {
-            alive: processAlive,
-            freshWithinMs: DEFAULT_STALE_AFTER_MS,
-          }),
-          cwd: config.cwd,
-          alive: processAlive,
-        });
-        err(
-          `${detachedLine({
-            kind: "daemon",
-            uid: staying,
-            cwd: tildePath(config.cwd),
-            ...(picked.kind === "found" ? { pid: picked.record.pid } : {}),
-            relay: daemonRelays,
-          })}\n`,
-        );
+        err(say.render(detachedLine({ kind: "daemon", uid: staying, relay: daemonRelays })));
       } else {
-        err(`${dimIf(`tentacle --resume ${staying}`, colour)}\n`);
+        err(say.command("resume.way_back", `tentacle --resume ${staying}`));
       }
     }
     return 0;
@@ -3563,14 +3674,19 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     err(`${new AnswerSplit(false).error(error)}${runUsage.line(Date.now() - startedAt)}\n`);
     return 1;
   }
-  err(`${dimIf(`tentacle --resume ${oneshot.uid}`, colour)}\n`);
+  err(say.command("resume.way_back", `tentacle --resume ${oneshot.uid}`));
   const mcp = await connectMcpServers(config.mcpServers);
   connected.mcp = mcp;
   for (const [name, message] of Object.entries(mcp.errors)) {
-    err(`[mcp] server "${name}" failed to connect: ${message}\n`);
+    err(
+      say.warning("mcp.connect_failed", {
+        what: `Couldn't connect MCP server ${name}`,
+        why: message,
+      }),
+    );
   }
   for (const line of longToolNameWarnings(mcp.tools.map((t) => t.name))) {
-    err(`[mcp] ${line}\n`);
+    err(say.warning("mcp.tool_name", { what: line }));
   }
   const controller = new AbortController();
   const onSignal = (): void => controller.abort();

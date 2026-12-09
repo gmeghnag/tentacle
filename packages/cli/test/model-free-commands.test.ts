@@ -164,7 +164,7 @@ describe("`attach` of a DAEMON target never needs this laptop's model config", (
       const result = await run(["attach", "ws://127.0.0.1:1", "--token", "x"]);
       expect(result.err).not.toContain("config error");
       expect(result.code).toBe(1);
-      expect(result.err).toContain("[attach error]");
+      expect(result.err).toContain("Error · Couldn't attach");
     } finally {
       await writeConfig(BAD_ENTRY);
     }

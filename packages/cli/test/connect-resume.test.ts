@@ -14,6 +14,7 @@ import {
   planConnectResume,
   planPicked,
 } from "../src/connect-resume.ts";
+import { msg } from "../src/say.ts";
 
 // `connect --resume [id] | --continue` decided from the daemon's list
 // (docs/feat/connect-sessions.md). Each rule names its mutation (AGENTS §9).
@@ -64,7 +65,7 @@ describe("planConnectResume", () => {
       kind: "open",
       id: "aaaaaaaa-1",
       reopen: true,
-      line: "[resume] aaaaaa — title aaaaaaaa-1",
+      line: msg.info("resume.resuming", "Resuming aaaaaa · title aaaaaaaa-1"),
     });
     expect(planConnectResume(req({ latest: true }), list(newer))).toMatchObject({ reopen: false });
   });
@@ -96,7 +97,7 @@ describe("planConnectResume", () => {
   test("an empty daemon → a new session, said so", () => {
     expect(planConnectResume(req({ latest: true }), list())).toEqual({
       kind: "new",
-      line: "[resume] no session on this daemon; starting a new one",
+      line: msg.info("resume.none_saved", "No session on this daemon · starting a new one"),
     });
   });
 
@@ -145,7 +146,7 @@ describe("connect --resume with a session-id PREFIX (docs/feat/session-short-id.
       kind: "open",
       id: A,
       reopen: true,
-      line: `[resume] aaaa11 — title ${A}`,
+      line: msg.info("resume.resuming", `Resuming aaaa11 · title ${A}`),
     });
   });
 

@@ -95,7 +95,7 @@ describe("an invalid config warns and connects anyway", () => {
       const { theme, written } = await read(configDir);
       expect(theme).toBe("auto");
       expect(written).toHaveLength(1);
-      expect(written[0]).toContain("[config]");
+      expect(written[0]).toContain("Warning · Couldn't read the config");
       expect(written[0]).toContain("config.jsonc");
       expect(written[0]).toContain("tui.theme auto");
     });

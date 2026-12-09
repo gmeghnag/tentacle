@@ -8,6 +8,7 @@
  * decision with a failure mode (D2 reopen, D6 adopt, the release-only rollback
  * D3 of the hop) and `main` has no seam to test it through.
  */
+import { shortSessionId } from "@tentacle/core";
 import type { HopSpec } from "@tentacle/tui";
 import {
   type HopRuntimeDeps,
@@ -16,6 +17,7 @@ import {
   placeView,
 } from "./hop-runtime.ts";
 import type { LocalRuntime } from "./local-runtime.ts";
+import { type Voice, createVoice } from "./say.ts";
 import { errorText } from "./session-hop.ts";
 import { untrustedText } from "./untrusted-text.ts";
 
@@ -40,6 +42,8 @@ export interface HostedOpenDeps {
   readonly uid: string;
   /** A phase line while the dial runs; `null` clears it (the hop's status row). */
   readonly status: (line: string | null) => void;
+  /** The voice of the failure line (docs/feat/cli-voice.md); default no colour. */
+  readonly voice?: Voice;
 }
 
 /**
@@ -52,7 +56,7 @@ export async function openHosted(deps: HostedOpenDeps): Promise<HostedOpen> {
   deps.status("opening the session on the daemon");
   const built = await deps.build(DAEMON, deps.shared, deps.uid, {});
   if (built.kind === "failed") {
-    return { kind: "failed", line: refusal(deps.uid, built.notice) };
+    return { kind: "failed", line: refusal(deps, built.notice) };
   }
   const runtime = built.built.runtime;
   try {
@@ -67,14 +71,14 @@ export async function openHosted(deps: HostedOpenDeps): Promise<HostedOpen> {
       await built.built.rollback();
       return {
         kind: "failed",
-        line: refusal(deps.uid, "the daemon does not know this session — retry, or delete it"),
+        line: refusal(deps, "the daemon does not know this session — retry, or delete it"),
       };
     }
   } catch (error) {
     // The daemon target's rollback DETACHES (`release`), never closes: a close
     // would ARCHIVE a session it may already have claimed (session-hop.ts D3).
     await built.built.rollback();
-    return { kind: "failed", line: refusal(deps.uid, errorText(error, "the daemon refused it")) };
+    return { kind: "failed", line: refusal(deps, errorText(error, "the daemon refused it")) };
   } finally {
     deps.status(null);
   }
@@ -120,7 +124,11 @@ export async function openOnDaemon(deps: Omit<HostedOpenDeps, "uid">): Promise<H
  * …`), which is not what a resume did: only its reason is reused, so a missing
  * daemon still names `tentacle daemon`.
  */
-function refusal(uid: string, notice: string): string {
+function refusal(deps: Pick<HostedOpenDeps, "uid" | "voice">, notice: string): string {
   const why = notice.startsWith("not moved: ") ? notice.slice("not moved: ".length) : notice;
-  return `[resume] session ${uid} could not be opened on the daemon — ${untrustedText(why)}\n`;
+  return (deps.voice ?? createVoice({ colour: false })).error("resume.hosted_failed", {
+    what: `Couldn't open session ${shortSessionId(deps.uid)} on the daemon`,
+    why: untrustedText(why),
+    exit: 1,
+  });
 }

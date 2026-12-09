@@ -95,6 +95,7 @@ import {
   residentStopVerdict,
 } from "./pod-resident.ts";
 import { markStillUp, openDaemonLog, recordFailure, tildePath } from "./pod-stderr-log.ts";
+import { type Voice, createVoice, msg } from "./say.ts";
 import type { SessionSaver } from "./session-saver.ts";
 import { StatusLine } from "./status-line.ts";
 import { type StreamTerm, termOf } from "./streams.ts";
@@ -312,11 +313,13 @@ export interface EngineRuntimeDeps {
   readonly resume: SessionRecord | null;
   readonly log: (line: string) => void;
   /**
-   * Where the INFORMATIONAL lines go (the phases, the exit line): the caller
-   * greys them on a terminal. Errors, warnings and the stderr block always go
-   * to `log`. Absent: they go to `log` too.
+   * Where the INFORMATIONAL lines go (the phases): the caller greys them on a
+   * terminal. Errors, warnings, the stderr block and the kept exit line (styled
+   * by {@link voice}) always go to `log`. Absent: they go to `log` too.
    */
   readonly info?: (line: string) => void;
+  /** The voice of the kept exit line (docs/feat/cli-voice.md). Default: no colour. */
+  readonly voice?: Voice;
   /**
    * The terminal `log` writes to (docs/fix/cli-output-streams.md): the startup
    * spinner runs only on a terminal, cut to its width. Default: stderr's.
@@ -693,17 +696,25 @@ async function provisionNamed(
   // and place in the index, so the command is just the name — unless the index
   // write failed, when only the full command (engine, place) can reach it.
   const attachText = notRecorded && resumeHint ? resumeHint(name) : `tentacle attach ${name}`;
+  // docs/feat/cli-voice.md D6: a grey fact, then the command alone, last.
   const keptLine = resumeHint
-    ? `[${host.noun}] ${name} still running · ${deps.removedAtEnd ? "removed when the run ends · " : ""}${attachText}\n`
+    ? (deps.voice ?? createVoice({ colour: false })).render([
+        msg.info(
+          "run.kept",
+          `${name} still running${deps.removedAtEnd ? " · removed when the run ends" : ""}`,
+        ),
+        msg.command("run.kept", attachText),
+      ])
     : undefined;
   // Said once, right before the TUI opens (and never before a failure): the line
   // stays on the main screen under the alt-screen, so it is there after a quit —
   // and after a signal exit, which runs no `dispose`. Not at dispose: a run whose
   // TUI never opened has nothing to resume.
   let announced = false;
-  // `informational`: the exit line; the "stays up" failure is an error → `log`.
-  const logKept = (line: string, informational = true): void => {
-    (informational ? info : deps.log)(line);
+  // The exit line is styled by the voice and the "stays up" failure is an
+  // error: both go to the plain `log` (never greyed twice).
+  const logKept = (line: string): void => {
+    deps.log(line);
     warnNotRecorded();
   };
   // The "not in `tentacle ps`" warning is not the exit line: said once, as soon as
@@ -730,7 +741,6 @@ async function provisionNamed(
       if (deps.removedAtEnd && error !== undefined) {
         logKept(
           `[${host.noun}] ${name} stays up: the run never started · ${attachText} · tentacle rm ${name}\n`,
-          false,
         );
       } else if (error !== undefined && !notRecorded) {
         // A kept workload the failure leaves up: the one `failed:` line says how

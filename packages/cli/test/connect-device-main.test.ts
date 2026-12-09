@@ -134,7 +134,7 @@ describe("attach through main", () => {
   test("a ws(s):// target is still the token path", async () => {
     const { code, text } = await run(["attach", "ws://127.0.0.1:1", "--token", "t"]);
     expect(code).toBe(1);
-    expect(text).toContain("[attach error]");
+    expect(text).toContain("Error · Couldn't attach\n");
     expect(text).not.toContain("paired");
   });
 

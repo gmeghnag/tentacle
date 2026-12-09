@@ -16,6 +16,7 @@ import { main } from "../src/index.ts";
 import { keptDir as keptIndexDir, readKept, recordKept } from "../src/kept-index.ts";
 import type { KeptEntry } from "../src/kept.ts";
 import { WorkerStartError } from "../src/local-runtime.ts";
+import { tildePath } from "../src/pod-stderr-log.ts";
 import {
   type OwnerRecord,
   RELAY_SUBCOMMAND,
@@ -313,11 +314,9 @@ describe("cli main: skill diagnostics", () => {
       };
       expect(await main(["bun", "cli"], io)).toBe(1); // help path: config loaded locally
       // stderr also carries that error's help (D6): only the `[skills]` lines are counted.
-      const skills = () => err.filter((l) => l.startsWith("[skills]"));
-      expect(skills()).toEqual([
-        `[skills] skipped skill at ${join(badDir, "SKILL.md")}: no description\n`,
-      ]);
-      expect(out.join("")).not.toContain("[skills]"); // never on stdout
+      const skills = () => err.filter((l) => l.startsWith("Skipped skill"));
+      expect(skills()).toEqual([`Skipped skill at ${join(badDir, "SKILL.md")}: no description\n`]);
+      expect(out.join("")).not.toContain("Skipped skill"); // never on stdout
 
       err.length = 0;
       expect(await main(["bun", "cli", "run"], io)).toBe(1); // no --image: fails after config
@@ -346,12 +345,12 @@ describe("cli main: agent definition diagnostics (fix/agent-defs-warn)", () => {
       };
       expect(await main(["bun", "cli"], io)).toBe(1); // help path: config loaded locally
       // stderr also carries that error's help (D6): only the `[agents]` lines are counted.
-      const agentLines = () => err.filter((l) => l.startsWith("[agents]"));
+      const agentLines = () => err.filter((l) => l.startsWith('Agent "'));
       expect(agentLines()).toEqual([
-        `[agents] agent "reviewer" (${join(agents, "reviewer.md")}): model [oops] ignored — expected a non-empty string\n`,
-        `[agents] agent "reviewer" (${join(agents, "reviewer.md")}): contextWindow "abc" ignored — expected a positive whole number of tokens\n`,
+        `Agent "reviewer" (${join(agents, "reviewer.md")}): model [oops] ignored — expected a non-empty string\n`,
+        `Agent "reviewer" (${join(agents, "reviewer.md")}): contextWindow "abc" ignored — expected a positive whole number of tokens\n`,
       ]);
-      expect(out.join("")).not.toContain("[agents]"); // never on stdout
+      expect(out.join("")).not.toContain('Agent "'); // never on stdout
 
       err.length = 0;
       expect(await main(["bun", "cli", "run"], io)).toBe(1); // no --image: fails after config
@@ -383,7 +382,7 @@ describe("cli main: the models-map notices (docs/feat/models-map.md F-4)", () =>
       };
       const tagged = (tag: string) => err.filter((l) => l.startsWith(tag));
       expect(await main(["bun", "cli"], io)).toBe(1); // help path: config loaded locally
-      expect(tagged("[agents]").join("")).toContain(
+      expect(tagged("subagents.types").join("")).toContain(
         'subagents.types.reviewr: no sub-agent type "reviewr"',
       );
       expect(tagged("[models]")).toEqual([]);
@@ -393,7 +392,7 @@ describe("cli main: the models-map notices (docs/feat/models-map.md F-4)", () =>
       expect(await main(["bun", "cli", "run"], io)).toBe(1); // no --image: fails after config
       // The per-type models do apply in a pod now (docs/feat/models-map-pod.md).
       expect(tagged("[models]")).toEqual([]);
-      expect(tagged("[agents]")).toEqual([]);
+      expect(tagged("subagents.types")).toEqual([]);
     } finally {
       if (before === undefined) {
         await rm(path, { force: true });
@@ -561,7 +560,7 @@ describe("cli main: --engine", () => {
       const bad = await run(["run", "--engine", "dokcer", "--image", "x"]);
       expect(bad.code).toBe(1);
       expect(bad.text).toContain(
-        '[error] unknown engine "dokcer" (--engine): use kubernetes, docker or podman',
+        'Error · unknown engine "dokcer" (--engine): use kubernetes, docker or podman',
       );
       expect(bad.text).not.toContain("failed");
     });
@@ -569,7 +568,7 @@ describe("cli main: --engine", () => {
       const bad = await run(["run", "--image", "x"]);
       expect(bad.code).toBe(1);
       expect(bad.text).toContain(
-        '[error] unknown engine "lxc" (TENTACLE_ENGINE): use kubernetes, docker or podman',
+        'Error · unknown engine "lxc" (TENTACLE_ENGINE): use kubernetes, docker or podman',
       );
     });
   });
@@ -578,13 +577,13 @@ describe("cli main: --engine", () => {
     await withEnv(unreachable, async () => {
       const ns = await run(["run", "--engine", "docker", "-n", "dev", "--image", "x"]);
       expect(ns.code).toBe(1);
-      expect(ns.text).toContain("[error] --namespace is for --engine kubernetes");
+      expect(ns.text).toContain("Error · --namespace is for --engine kubernetes");
       const ctx = await run(["attach", "--engine", "kubernetes", "--context", "c", "p"]);
       expect(ctx.code).toBe(1);
-      expect(ctx.text).toContain("[error] --context is for --engine docker or podman");
+      expect(ctx.text).toContain("Error · --context is for --engine docker or podman");
       const c = await run(["attach", "--engine", "podman", "-c", "side", "p"]);
       expect(c.code).toBe(1);
-      expect(c.text).toContain("[error] --container is for --engine kubernetes");
+      expect(c.text).toContain("Error · --container is for --engine kubernetes");
     });
   });
 
@@ -947,7 +946,7 @@ describe("cli main: --engine", () => {
         const grey = await detached([...base, "--detach", "--prompt", "hi"], { colour: true });
         expect(grey.text).toBe("");
         const refusedRun = await detached([...base, "--detach"], { colour: true });
-        expect(refusedRun.text).not.toContain("\x1b[");
+        expect(refusedRun.text).not.toContain("\x1b[90m"); // never grey; the Error word is the voice
       });
     });
 
@@ -1229,7 +1228,7 @@ describe("cli main: --engine", () => {
           expect(kept.seen.released).toBe(1);
           expect(kept.seen.disposed).toBe(0);
           // After Ink unmounted: the ONE line naming the workload and the way back.
-          expect(kept.text).toContain("detached · docker:box stays · back: tentacle attach box");
+          expect(kept.text).toContain("Detached · docker:box stays\ntentacle attach box\n");
         });
       });
 
@@ -1244,7 +1243,7 @@ describe("cli main: --engine", () => {
             text: "started with --rm: /detach would delete the workload — /quit ends it; run without --rm to detach",
           });
           expect(removing.seen.released).toBe(0);
-          expect(removing.text).not.toContain("detached ·");
+          expect(removing.text).not.toContain("Detached ·");
         });
       });
 
@@ -1377,7 +1376,7 @@ describe("cli main: --engine", () => {
             "[container] box: container not found\n",
             "[container] box: the container was removed — nothing was removed\n",
             "[container] failed: boom\n",
-            "[container] warning: no mount\n",
+            "Warning · no mount\n",
           ];
           const on = await interactive([...base], { colour: true, info, log: plain });
           expect(on.text).toContain("\x1b[90m[container] box still running");
@@ -2310,19 +2309,19 @@ describe("cli main: --engine", () => {
       await withEnv(unreachable, async () => {
         // `--continue` looks in the sessions filed under the folder it names.
         const r = await run(["attach", "box", "--continue"]);
-        expect(r.text).toContain(`no saved sessions for ${folder} yet`);
+        expect(r.text).toContain(`No saved sessions in ${tildePath(folder)} yet`);
         // No recorded folder (no mount): today's, the launch folder.
         rmSync(keptIndexDir(config), { recursive: true, force: true });
         recordKept(keptIndexDir(config), entry);
         const none = await run(["attach", "box", "--continue"]);
-        expect(none.text).toContain(`no saved sessions for ${process.cwd()} yet`);
+        expect(none.text).toContain(`No saved sessions in ${tildePath(process.cwd())} yet`);
         // A mount that is gone: the folder only keys the session store, so the
         // attach goes on and looks under the ORIGINAL path.
         const missing = join(dir, "gone-mount");
         rmSync(keptIndexDir(config), { recursive: true, force: true });
         recordKept(keptIndexDir(config), { ...entry, mount: missing });
         const gone = await run(["attach", "box", "--continue"]);
-        expect(gone.text).toContain(`no saved sessions for ${missing} yet`);
+        expect(gone.text).toContain(`No saved sessions in ${tildePath(missing)} yet`);
         expect(gone.text).not.toContain("no longer exists");
       });
       rmSync(keptIndexDir(config), { recursive: true, force: true });
@@ -2392,7 +2391,7 @@ describe("cli main: --engine", () => {
           expect(r.code).toBe(0);
           expect(r.seen.resume?.id).toBe(B);
           // The uid is what identifies it; the title follows the same line.
-          expect(r.text).toContain(`[resume] ${B} — `);
+          expect(r.text).toContain(`Resuming ${B.slice(0, 6)} · `);
         });
         cleanup();
       });
@@ -2648,15 +2647,39 @@ describe("cli main: --engine", () => {
       }
     });
 
-    test("an [error] line starts at column 0: no blank line before it", async () => {
-      // Mutation: put the newline back in front of `[error]`.
+    test("an Error line starts at column 0: no blank line before it", async () => {
+      // Mutation: put the newline back in front of `Error ·`.
       const out: string[] = [];
       const code = await main(["bun", "cli", "attach"], {
         err: (t) => out.push(t),
         out: (t) => strayStdout.push(t),
       });
       expect(code).toBe(1);
-      expect(out.join("").startsWith("[error]")).toBe(true);
+      expect(out.join("").startsWith("Error · ")).toBe(true);
+    });
+
+    // docs/feat/cli-voice.md: the voice at the boundary — `main(argv, { err })`.
+    test("an unknown option: `Error · …` then the dim usage, exit 1 unchanged; zero escapes without colour", async () => {
+      // Mutation: revert the word to `[error]` → the first expect fails.
+      const plain: string[] = [];
+      const code = await main(["bun", "cli", "--bogus"], {
+        err: (t) => plain.push(t),
+        out: (t) => strayStdout.push(t),
+        terminal: { stdin: false, stdout: false },
+      });
+      expect(code).toBe(1);
+      expect(plain.join("")).toStartWith("Error · unknown option --bogus\nusage: tentacle [-i] ");
+      expect(plain.join("")).not.toContain("\x1b");
+      const tty: string[] = [];
+      await main(["bun", "cli", "--bogus"], {
+        err: (t) => tty.push(t),
+        out: (t) => strayStdout.push(t),
+        terminal: { stdin: false, stdout: false },
+        colour: true,
+      });
+      expect(tty.join("")).toStartWith(
+        "\x1b[1;31mError\x1b[22;39m · unknown option --bogus\n\x1b[2musage: ",
+      );
     });
   });
 
@@ -2907,7 +2930,7 @@ describe("cli main: --engine", () => {
         for (const bad of ["a/b", "a b", "my net"]) {
           const r = await seenWith([...base, "--network", bad]);
           expect(r.reached).toBe(false);
-          expect(r.text).toContain("[error] invalid network");
+          expect(r.text).toContain("Error · invalid network");
         }
         const noValue = await seenWith([...base, "--network"]);
         expect(noValue.reached).toBe(false);
@@ -2945,16 +2968,16 @@ describe("cli main: --engine", () => {
       );
       expect(r.reached).toBe(true);
       expect(r.workspace).toBeUndefined();
-      expect(r.text).toContain("[container] warning: remote engine tcp://127.0.0.1:9");
+      expect(r.text).toContain("Warning · remote engine tcp://127.0.0.1:9");
     });
 
     test("--no-mount / --confirm-mount on kubernetes, or on attach, are usage errors", async () => {
       for (const flag of ["--no-mount", "--confirm-mount"]) {
         const k = await seenWith(["run", "--engine", "kubernetes", "--image", "x", flag]);
         expect(k.reached).toBe(false);
-        expect(k.text).toContain(`[error] ${flag} is for --engine docker or podman`);
+        expect(k.text).toContain(`Error · ${flag} is for --engine docker or podman`);
         const a = await seenWith(["attach", "--engine", "docker", flag, "box"]);
-        expect(a.text).toContain("[error]");
+        expect(a.text).toContain("Error · ");
         expect(a.text).toContain(flag);
       }
     });
@@ -2985,7 +3008,7 @@ describe("cli main: --engine", () => {
         expect(r.reached).toBe(false);
         // ONE line, `~` for $HOME (round 4).
         expect(r.text).toContain(
-          "[container] won't mount ~ (your home) without confirmation · run from a project folder, or pass --confirm-mount\n",
+          "Error · won't mount ~ (your home) without confirmation · run from a project folder, or pass --confirm-mount\n",
         );
       });
 
@@ -3075,7 +3098,7 @@ describe("cli main: --engine", () => {
           fromFile: true,
         },
       ]);
-      expect(ok.text).toContain('[container] warning: ".tentacle/hide": "../escape" ignored');
+      expect(ok.text).toContain('Warning · ".tentacle/hide": "../escape" ignored');
 
       await writeFile(join(proj, ".tentacle", "hide"), "*.pem\n");
       for (let i = 0; i < 201; i++) {
@@ -3114,7 +3137,7 @@ describe("cli main: --engine", () => {
       );
       expect(r.reached).toBe(true);
       expect(r.text).toContain(
-        "[container] warning: model.apiKeyCommand: the API key file could not be determined from the command, so it is NOT hidden",
+        "Warning · model.apiKeyCommand: the API key file could not be determined from the command, so it is NOT hidden",
       );
     });
 
@@ -3141,12 +3164,12 @@ describe("cli main: --engine", () => {
         expect(refused.reached).toBe(false);
         expect(refused.prompts).toEqual([]);
         expect(refused.text).toContain(
-          `[container] won't mount ${real}: Token would be readable inside the container\n  fix: move Token out of the folder, or pass --confirm-mount to start anyway\n`,
+          `Error · won't mount ${real}: Token would be readable inside the container\n  ⎿ fix: move Token out of the folder, or pass --confirm-mount to start anyway\n`,
         );
         const confirmed = await seenWith([...base, "--confirm-mount"], { cwd: proj });
         expect(confirmed.reached).toBe(true);
         expect(confirmed.text).toContain(
-          `[container] warning: --confirm-mount: these hidden files stay READABLE in the container under another spelling of their name (case-insensitive filesystem): ${join(real, "Token")} (.tentacle/hide)`,
+          `Warning · --confirm-mount: these hidden files stay READABLE in the container under another spelling of their name (case-insensitive filesystem): ${join(real, "Token")} (.tentacle/hide)`,
         );
       },
     );
@@ -3166,7 +3189,7 @@ describe("cli main: --engine", () => {
           );
           expect(r.reached).toBe(false);
           expect(r.text).toContain(
-            `[container] won't mount ${real}: Key would be readable inside the container\n  fix: move Key out of the folder\n`,
+            `Error · won't mount ${real}: Key would be readable inside the container\n  ⎿ fix: move Key out of the folder\n`,
           );
           expect(r.text).not.toContain("--confirm-mount to start anyway");
         }
@@ -3328,7 +3351,7 @@ describe("cli main: `tentacle daemon` is the command (docs/feat/serve-to-daemon.
     try {
       const r = await runIn(configDir, ["daemon", "--host", "127.0.0.1", "--port", "0"]);
       expect(r.started).toEqual([{ host: "127.0.0.1", port: 0 }]);
-      expect(r.err).toContain("[daemon error] spy: not starting");
+      expect(r.err).toContain("Error · Couldn't start the daemon\n  ⎿ spy: not starting");
     } finally {
       await rm(configDir, { recursive: true, force: true });
     }
@@ -3354,7 +3377,7 @@ describe("cli main: `tentacle daemon` is the command (docs/feat/serve-to-daemon.
       const early = await runIn(join(parent, "never-created"), ["--model", "x", "serve"]);
       expect({ code: early.code, err: early.err }).toEqual({
         code: 1,
-        err: "[error] --model goes after the command: tentacle daemon --model x\n",
+        err: "Error · --model goes after the command: tentacle daemon --model x\n",
       });
       expect(early.started).toEqual([]);
       expect(existsSync(join(parent, "never-created"))).toBe(false);
@@ -3409,7 +3432,7 @@ describe("cli main: `--path <dir>` is `cd <dir>` before config (docs/feat/remote
       ]);
       expect(r.chdirs).toEqual([target]);
       expect(r.configCwds).toEqual([realpathSync(target)]);
-      expect(r.err).toContain("[daemon error] spy: not starting");
+      expect(r.err).toContain("Error · Couldn't start the daemon\n  ⎿ spy: not starting");
     } finally {
       await rm(parent, { recursive: true, force: true });
     }
@@ -3425,7 +3448,7 @@ describe("cli main: `--path <dir>` is `cd <dir>` before config (docs/feat/remote
       ]) {
         const r = await runDaemon(configDir, args);
         expect(r.code).toBe(1);
-        expect(r.err).toStartWith("[error] --path /nope-remote-access-pair: no such directory\n");
+        expect(r.err).toStartWith("Error · --path /nope-remote-access-pair: no such directory\n");
         expect(r.chdirs).toEqual([]);
         expect(r.configCwds).toEqual([]);
         expect(existsSync(configDir)).toBe(false);

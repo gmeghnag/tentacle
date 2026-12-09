@@ -414,12 +414,12 @@ test("grep-guard: `main` routes a hosted resume to the daemon place and says the
   // Non-vacuity: the daemon-place runtime is the startup the TUI begins with.
   expect(main).toContain("const place: { current: HopPlace } = { current: startup.place };");
   // D7: the exit hint, with the full uid.
-  expect(main).toContain("err(`${dimIf(`tentacle --resume ${staying}`, colour)}\\n`);");
+  expect(main).toContain('err(say.command("resume.way_back", `tentacle --resume ${staying}`));');
   // feat/tui-detach D6: a `/detach` asked for the exit, so it gets the richer
   // line (where it runs, the pid, the relay, the way back) instead of that one.
   expect(main).toContain('mode: "hop",');
-  expect(main).toContain("detachedLine({");
-  expect(main).toContain("relay: daemonRelays,");
+  expect(main).toContain("say.render(detachedLine({");
+  expect(main).toContain("relay: daemonRelays }");
 });
 
 // docs/feat/remote-access-pair.md S2.2: a FRESH `tentacle --remote-control`

@@ -1,12 +1,12 @@
 /**
- * docs/feat/tui-detach.md D6 — the ONE line a detach leaves on the terminal,
- * printed AFTER Ink unmounted (AGENTS §7: never a raw write while the TUI owns
- * the screen). Pure: the caller supplies the facts it alone has (the session's
- * uid, the folder, the daemon's pid at that moment, whether its relay is on, or
- * the workload), so the three forms are pinned here and `main.ts` assembles
- * nothing.
+ * docs/feat/tui-detach.md D6 — what a detach leaves on the terminal, printed
+ * AFTER Ink unmounted (AGENTS §7: never a raw write while the TUI owns the
+ * screen). Pure: the caller supplies the facts it alone has (the session's uid,
+ * whether its relay is on, or the workload), so the forms are pinned here and
+ * `main.ts` assembles nothing; it renders them with its voice (say.ts).
  */
 import { oneLine, workloadText } from "@tentacle/tui";
+import { type Message, msg } from "./say.ts";
 
 /**
  * Two `/detach` refusals the CLI alone can word, because they are the run
@@ -50,10 +50,6 @@ export type DetachLineInput =
       readonly kind: "daemon";
       /** The session's uid: what `attach` wants, in full (docs/feat/session-verbs.md D1). */
       readonly uid: string;
-      /** The project folder, already written `~`-relative by the caller. */
-      readonly cwd: string;
-      /** The daemon's pid, when a record was found: omitted when it is not known. */
-      readonly pid?: number;
       /** The daemon dials a relay: a paired phone can follow the session. */
       readonly relay?: boolean;
     }
@@ -71,12 +67,13 @@ export type DetachLineInput =
     };
 
 /**
- * The line. One wording, three facts: WHERE the session is, WHAT it is, and the
- * ONE command that brings it back — `tentacle attach <uid|name>`
+ * The lines (docs/feat/cli-voice.md D6): what stayed (grey), then the ONE
+ * command that brings it back — `tentacle attach <uid|name>`
  * (docs/feat/session-verbs.md: ONE verb for "get into a live session"), never a
- * `/remote-control` or a URL.
+ * `/remote-control` or a URL — alone, last. The folder and the daemon's pid are
+ * not said: the reader is in that folder and acts through the command.
  */
-export function detachedLine(input: DetachLineInput): string {
+export function detachedLine(input: DetachLineInput): Message[] {
   if (input.kind === "workload") {
     const shown = workloadText({
       engine: input.engine,
@@ -87,9 +84,14 @@ export function detachedLine(input: DetachLineInput): string {
     // The workload's own name is pod-supplied, so BOTH the label and the one
     // plain word after `attach` go through `oneLine` (AGENTS §7): a name with a
     // newline in it must never break the line into two.
-    return `detached · ${shown} stays · back: tentacle attach ${oneLine(input.name)}`;
+    return [
+      msg.info("detach.workload", `Detached · ${shown} stays`),
+      msg.command("detach.workload", `tentacle attach ${oneLine(input.name)}`),
+    ];
   }
-  const pid = input.pid === undefined ? "" : ` (pid ${input.pid})`;
   const relay = input.relay === true ? " · paired phones can follow it" : "";
-  return `detached · session ${input.uid} runs in the daemon for ${input.cwd}${pid} · back: tentacle attach ${input.uid}${relay}`;
+  return [
+    msg.info("detach.daemon", `Detached · the session runs in the daemon${relay}`),
+    msg.command("detach.daemon", `tentacle attach ${input.uid}`),
+  ];
 }

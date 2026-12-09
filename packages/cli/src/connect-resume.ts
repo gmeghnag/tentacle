@@ -26,6 +26,7 @@ import {
   type SessionListResult,
 } from "@tentacle/protocol";
 import { type SessionChoice, oneLine } from "@tentacle/tui";
+import { type Message, msg } from "./say.ts";
 
 export interface ConnectResumeRequest {
   /** `--resume <id>` / `--resume=<id>`: the session named. */
@@ -39,8 +40,13 @@ export interface ConnectResumeRequest {
 }
 
 export type ConnectResumePlan =
-  | { readonly kind: "new"; readonly line?: string }
-  | { readonly kind: "open"; readonly id: string; readonly reopen: boolean; readonly line?: string }
+  | { readonly kind: "new"; readonly line?: Message }
+  | {
+      readonly kind: "open";
+      readonly id: string;
+      readonly reopen: boolean;
+      readonly line?: Message;
+    }
   | { readonly kind: "pick"; readonly choices: readonly SessionChoice[] }
   | { readonly kind: "error"; readonly message: string };
 
@@ -113,7 +119,10 @@ export function planConnectResume(
   const sessions = list.result.sessions;
   const newest = sessions[0];
   if (!newest) {
-    return { kind: "new", line: "[resume] no session on this daemon; starting a new one" };
+    return {
+      kind: "new",
+      line: msg.info("resume.none_saved", "No session on this daemon · starting a new one"),
+    };
   }
   if (request.resume && request.tty && sessions.length >= 2) {
     return { kind: "pick", choices: sessions.map(toChoice) };
@@ -164,7 +173,10 @@ function planRef(ref: string, all?: AllSessionsOutcome): ConnectResumePlan {
         kind: "open",
         id: sessionId,
         reopen: true,
-        line: `[resume] ${shortId(sessionId)} — ${oneLine(match.item.entry.title)}`,
+        line: msg.info(
+          "resume.resuming",
+          `Resuming ${shortId(sessionId)} · ${oneLine(match.item.entry.title)}`,
+        ),
       };
     }
     case "many":
@@ -195,7 +207,10 @@ function openEntry(entry: SessionListEntry): ConnectResumePlan {
     kind: "open",
     id: entry.sessionId,
     reopen: entry.archived,
-    line: `[resume] ${shortId(entry.sessionId)} — ${oneLine(entry.title)}`,
+    line: msg.info(
+      "resume.resuming",
+      `Resuming ${shortId(entry.sessionId)} · ${oneLine(entry.title)}`,
+    ),
   };
 }
 

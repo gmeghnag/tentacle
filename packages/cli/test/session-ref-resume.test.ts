@@ -10,9 +10,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type LoadResult, type SessionRecord, projectKey } from "@tentacle/agent";
 import { LogSessionStore } from "@tentacle/daemon";
+import { tildePath } from "../src/pod-stderr-log.ts";
+import { createVoice } from "../src/say.ts";
 import { findRefInOtherProjects } from "../src/session-projects.ts";
-import type { ResumeScope } from "../src/session-resume.ts";
+import type { ResumeResolution, ResumeScope } from "../src/session-resume.ts";
 import { resolveResume } from "../src/session-resume.ts";
+
+const textOf = (r: ResumeResolution): string[] =>
+  r.messages.map((m) => createVoice({ colour: false }).render(m));
 import { saveFixture } from "./session-fixture.ts";
 
 const A = "aaaa1111-0000-4000-8000-000000000001";
@@ -53,7 +58,7 @@ describe("resolveResume: a unique prefix resumes the full session", () => {
     const result = await resolveResume(store, "aaaa111");
     expect(result.record?.id).toBe(A);
     expect(result.fatal).toBe(false);
-    expect(result.lines).toEqual([`[resume] ${A} — title ${A}\n`]);
+    expect(textOf(result)).toEqual([`Resuming ${A.slice(0, 6)} · title ${A}\n`]);
   });
 
   test("an exact non-uuid id is matched exactly, as today", async () => {
@@ -69,32 +74,26 @@ describe("resolveResume: an ambiguous prefix fails with its candidates", () => {
     const result = await resolveResume(store, "aaaa11");
     expect(result.record).toBeNull();
     expect(result.fatal).toBe(true);
-    const [line] = result.lines;
-    expect(line?.split("\n")[0]).toBe('session "aaaa11" is ambiguous; type more of the id:');
-    expect(line).toContain(`  aaaa111 · title ${A} · /w`);
-    expect(line).toContain(`  aaaa112 · title ${B} · /w`);
+    const [line] = textOf(result);
+    expect(line?.split("\n")[0]).toBe('Error · session "aaaa11" is ambiguous; type more of the id');
+    expect(line).toContain(`aaaa111 · title ${A} · /w\n`);
+    expect(line).toContain(`  ⎿ aaaa112 · title ${B} · /w\n`);
   });
 });
 
 describe("resolveResume: a hex ref that is not a session never starts fresh (D2)", () => {
   test("nothing matches: fatal, naming the ref", async () => {
     const store = await storeWith("none", rec(A, 1000));
-    expect(await resolveResume(store, "cafe")).toEqual({
-      record: null,
-      lines: ['[resume] no session matches "cafe"\n'],
-      notices: [],
-      fatal: true,
-    });
+    const result = await resolveResume(store, "cafe");
+    expect(result).toMatchObject({ record: null, notices: [], fatal: true });
+    expect(textOf(result)).toEqual(['Error · No session matches "cafe"\n']);
   });
 
   test("fewer than 4 characters: fatal, saying why", async () => {
     const store = await storeWith("short", rec(A, 1000));
-    expect(await resolveResume(store, "abc")).toEqual({
-      record: null,
-      lines: ["[resume] give at least 4 characters of the id\n"],
-      notices: [],
-      fatal: true,
-    });
+    const result = await resolveResume(store, "abc");
+    expect(result).toMatchObject({ record: null, notices: [], fatal: true });
+    expect(textOf(result)).toEqual(["Error · Give at least 4 characters of the session id\n"]);
   });
 
   test("a word that is not a ref keeps today's behaviour: starting fresh", async () => {
@@ -102,7 +101,7 @@ describe("resolveResume: a hex ref that is not a session never starts fresh (D2)
     const result = await resolveResume(store, "nope");
     expect(result.fatal).toBe(false);
     expect(result.record).toBeNull();
-    expect(result.lines).toEqual(['[resume] no session "nope"; starting fresh\n']);
+    expect(textOf(result)).toEqual(["No session nope · starting a new one\n"]);
   });
 
   test("a prefix matching an unreadable file is that file's refusal", async () => {
@@ -113,7 +112,7 @@ describe("resolveResume: a hex ref that is not a session never starts fresh (D2)
     const result = await resolveResume(store, "aaaa1111");
     expect(result.fatal).toBe(true);
     expect(result.record).toBeNull();
-    expect(result.lines[0]).toContain(`session "${A}" is unreadable`);
+    expect(textOf(result)[0]).toContain(`Error · Couldn't resume session ${A.slice(0, 6)}\n`);
   });
 });
 
@@ -144,8 +143,8 @@ describe("resolveResume: this folder's tier first, then the other projects (D3)"
     const result = await resolveResume(store, "cafe1", scope());
     expect(result.fatal).toBe(true);
     expect(result.record).toBeNull();
-    expect(result.lines).toEqual([
-      `[resume] session "${THERE_ID}" belongs to ${THERE}; run tentacle there to resume it\n`,
+    expect(textOf(result)).toEqual([
+      `Error · Session ${THERE_ID.slice(0, 6)} belongs to ${tildePath(THERE)}\n  ⎿ run tentacle there to resume it\n`,
     ]);
   });
 
@@ -166,7 +165,7 @@ describe("resolveResume: this folder's tier first, then the other projects (D3)"
     const result = await resolveResume(store, "cafe2", scope());
     expect(result.fatal).toBe(true);
     expect(result.record).toBeNull();
-    const text = result.lines.join("\n");
+    const text = textOf(result).join("\n");
     expect(text).toContain('session "cafe2" is ambiguous');
     // Both other-project candidates, each with the folder it belongs to.
     expect(text.split("\n").filter((l) => l.endsWith(`· ${THERE}`))).toHaveLength(2);

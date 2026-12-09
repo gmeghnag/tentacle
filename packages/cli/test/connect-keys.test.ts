@@ -272,7 +272,9 @@ describe("which store", () => {
     expect(notices).toHaveLength(1);
     expect(notices[0]).toContain("0600");
     expect(notices[0]).not.toContain(SECRET);
-    expect(notices[0]?.indexOf("\n")).toBe((notices[0]?.length ?? 0) - 1);
+    expect(notices[0]).toStartWith(
+      "Warning · Couldn't use the keychain · keeping the key in a 0600 file instead\n  ⎿ ",
+    );
     expect(await loadKey(stores, record("file"))).toEqual(KEY);
   });
 

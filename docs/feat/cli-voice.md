@@ -298,3 +298,70 @@ fail on assertions, not on an import (AGENTS §4).
   hosted session → `Error · …` + the command.
 - Non-vacuity (§9): revert the `say.error` word to `[error]` → the main tests fail;
   break D5 → the hostile-field test fails.
+
+## Execution
+
+*— claude-opus-5-5, 2026-12-09*
+
+**Load-bearing check (re-run, holds):** `main.ts:907,912` compute `errTerm`/`colour` once;
+`termOf` = `tty && !NO_COLOR`, an injected sink is `NOT_A_TERMINAL` (`streams.ts:28-45`);
+`dimIf` is SGR 2 (`streams.ts:49-51`). `main` builds `say = createVoice({ colour })` next to it.
+
+**Repro on the base commit** (a scratch `bun test` in `.tentacle/tmp/cli-voice/`, since a
+direct `bun main.ts` needed approval): `main(["bun","tentacle","--bogus"], { err })` →
+`exit=1`, `"[error] unknown option --bogus\nusage: tentacle [-i] [--resume [uid]|--continue] …\n"`.
+After: `"Error · unknown option --bogus\nusage: tentacle [-i] …"`, exit 1 (pinned in `main.test.ts`).
+
+**As built, in order**
+1. `packages/cli/src/say.ts` (new): `SAY_CODES` (closed, 55 codes), `Message`, `msg.*`,
+   `createVoice({ colour })`, `whyOf`, plus two pure helpers the migration needed:
+   `splitWhat` (a multi-line refusal → first line `what`, rest `why`) and `withSubject`
+   (the diagnostics rule of D6). Red first: a stub returning `""` → 15/16 `say.test.ts`
+   failing on assertions; then green.
+2. `test/say-voice-lint.test.ts` (D4): red on the base tree (main.ts 43, every family
+   file > 0), then a `BASELINE` of the files a later task owns.
+3. Family modules: `detach-line.ts` → `Message[]`; `engine-runtime.ts` kept line via a new
+   optional `deps.voice`; `session-saver.ts` `drain({ voice })`; `local-runtime.ts`
+   `workerStartFailure()` → `Message` (+ its `[mcp]` line); `session-resume.ts`
+   `lines` → `messages: Message[]`; `tui-sessions.ts` (`opts.voice`, `run.voice`,
+   `savingMessage`); `connect-resume.ts` `line?: Message`; `resume-hosted.ts`
+   (`deps.voice`); `connect.ts` (one `say` per `connectTui`, buffered sink holds
+   `Message`s); `connect-keys.ts` / `connect-device.ts` (plain voice: their sink has no
+   colour seam). Each slice's tests updated to the new text first where cheap (engine,
+   saver, worker: shown red), else alongside.
+4. `main.ts`: every `[tag]` literal except the 7 `[daemon]` log lines; the dim exit
+   commands through `say.command`; `refuse()` helper for usage errors.
+5. Changelog fragment `changelog.d/cli-voice.changed.md`.
+
+**Drift from the Implementation (and why)**
+- **Short id is 6 chars**, not 8: the repo's `shortSessionId` (`core/src/session-ref.ts:109`)
+  is 6 — OD6 names `shortId`, which is it.
+- **`main.ts` keeps 7 tags**: the `[daemon]` lines (`startStdioDaemon`, `onAudit`,
+  `onError`, `onNotice`, model notice) are the daemon log — Q4, `feat/cli-voice-pod-daemon`.
+  Baselined, not migrated. Likewise `engine-runtime.ts`'s other `[pod]` lines (task 4).
+- **`connect.ts:111` peer error is a `Warning ·`, not `Error · Couldn't attach`**: it is
+  non-fatal (the session ran on); the owner's rule keeps `Error ·` for a command that
+  did not happen. `connect.ts`'s two `[config]` lines (not in D6) → `Warning · Couldn't
+  read the config · …`.
+- **Kept exit line goes to `log`, not `info`**: rendered by the voice (dim), so it must not
+  pass through `styleInfo` (ESC[90m) a second time. `logKept` lost its `informational` flag.
+- **Detached-daemon line**: `pickDaemon`/`readDaemonRecords` no longer read at `/detach`
+  (cwd and pid dropped per D6); imports removed.
+- **Queued-messages line moved BEFORE its command** (the command is the last line, D6).
+- **`launch-flags.ts`** (not listed) reads `ResumeResolution`: adapted with a plain render
+  of `messages`; its own tags stay (task 3).
+- **`relay.ts`, `attach-run.ts`, `oneshot-session.ts`** call `saver.drain()` without a
+  voice: their unsaved lines are the new text, no colour (outside this task's files).
+- **Ratchet scanner**: a `/*` inside a string (a glob in `main.ts`) blinded the plan's
+  block-comment strip; it now strips only comments that open a line (pinned by a test).
+- Python/heredoc edits were blocked in this shell: all edits by `Edit`/`sed`.
+
+**Mutations (§9)**
+- `say.ts` `word("Error")` → `word("[error]")`: `main.test.ts`+`say.test.ts` **18 fail**; reverted, green.
+- `field()` → identity (D5 off): **3 fail** (hostile `what`, control stripping, colour escapes); reverted, 19 pass.
+- A `"[resume] x"` literal appended to `detach-line.ts`: ratchet fails `detach-line.ts: 1
+  tag literal(s), baseline 0 — use say.ts (lines 98)`; removed, green.
+
+**Verification run here**: the 29 touched/covering test files — **695 pass, 0 fail**.
+`biome check` on the 41 changed files: clean. `tsc -p packages/cli`: no error in a touched
+file (that config's other errors are pre-existing, unrelated). Full gate: the orchestrator's.

@@ -71,7 +71,9 @@ import {
   restoreImages,
   restoreNotice,
 } from "./laptop-blobs.ts";
+import { tildePath } from "./pod-stderr-log.ts";
 import { type OwnUse, type ResidentUse, ownUseOf, residentUseOf } from "./relay-state.ts";
+import { type Message, createVoice, msg } from "./say.ts";
 import { wireCapabilities } from "./session-capabilities.ts";
 import type { SessionSaver } from "./session-saver.ts";
 import {
@@ -1932,21 +1934,24 @@ export class WorkerStartError extends Error {
 }
 
 /**
- * The one thing a user sees when the local agent cannot start: what failed, why
- * there is no fallback, and the two things to check. Written pre-mount only
- * (`err` on stderr), so it never fights Ink for the terminal. The worker's own
- * message is untrusted-ish text (a module path, a loader error): one line, no
- * control characters.
+ * The one thing a user sees when the local agent cannot start: what failed, the
+ * two things to check, and where the details are (docs/feat/cli-voice.md D6).
+ * Written pre-mount only (`err` on stderr, rendered by the caller's voice), so it
+ * never fights Ink for the terminal. The worker's own message is untrusted-ish
+ * text (a module path, a loader error): one line, no control characters.
  */
-export function workerStartFailureText(error: unknown, logPath: string): string {
+export function workerStartFailure(error: unknown, logPath: string): Message {
   const phase = error instanceof WorkerStartError ? error.phase : "start";
   const reason = error instanceof WorkerStartError ? error.reason : String(error);
-  return [
-    `[error] the local agent could not start (worker ${phase}: ${untrustedText(reason)})`,
-    "  tentacle runs its agent in a worker thread and has no fallback.",
-    "  Check: Bun >= 1.4.5 (`bun --version`), or reinstall the binary (`tentacle update`).",
-    `  Details: ${logPath}`,
-  ].join("\n");
+  return msg.error("local.worker_failed", {
+    what: "Couldn't start the local agent",
+    why: [
+      `worker ${phase}: ${untrustedText(reason)}`,
+      "Check Bun >= 1.4.5 (bun --version) or reinstall (tentacle update)",
+      `Details: ${tildePath(logPath)}`,
+    ].join("\n"),
+    exit: 1,
+  });
 }
 
 /**
@@ -2034,7 +2039,12 @@ export async function startWorkerRuntime(
     const data = event.data as { type?: string; errors?: Record<string, string> } | null;
     if (data && typeof data === "object" && data.type === "mcp-errors" && data.errors) {
       for (const [name, message] of Object.entries(data.errors)) {
-        log(`[mcp] server "${name}" failed to connect: ${message}\n`);
+        log(
+          createVoice({ colour: false }).warning("mcp.connect_failed", {
+            what: `Couldn't connect MCP server ${name}`,
+            why: message,
+          }),
+        );
       }
     }
   });

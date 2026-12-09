@@ -51,6 +51,7 @@ import {
 } from "../src/engine-runtime.ts";
 import { POD_BIN_PATH } from "../src/pod-binary.ts";
 import { failedLine, failureLogPath, tildePath } from "../src/pod-stderr-log.ts";
+import { createVoice } from "../src/say.ts";
 import { SessionSaver } from "../src/session-saver.ts";
 import { NOT_A_TERMINAL } from "../src/streams.ts";
 import { formatBuildMarker, formatVersionMarker } from "../src/version.ts";
@@ -415,7 +416,7 @@ describe("startPodRuntime", () => {
     expect(kube.calls.some((c) => c === `runexec:box:${POD_BIN_PATH} --version`)).toBe(true);
     expect(kube.calls.some((c) => c.includes("serve --bridge"))).toBe(false);
     expect(kube.calls.some((c) => c.startsWith("delete:"))).toBe(false);
-    expect(lines.join("")).toContain("box still running · tentacle attach box");
+    expect(lines.join("")).toContain("box still running\ntentacle attach box\n");
   });
 
   // Fix round 1, finding 1 (docs/feat/images-off-reason.md): `run`/`attach`
@@ -791,7 +792,7 @@ describe("startPodRuntime", () => {
     expect(
       kube.calls.filter((c) => c.startsWith("delete:") || c.startsWith("besteffort:")),
     ).toEqual([]);
-    const kept = "[pod] keeper still running · tentacle attach keeper\n";
+    const kept = "keeper still running\ntentacle attach keeper\n";
     // ONE line, printed before the TUI (it survives a signal exit; the main
     // screen shows it again after the quit). Mutation: print it again at
     // dispose → two lines, "kept"/`--engine` wording aside.
@@ -1048,8 +1049,10 @@ describe("startPodRuntime", () => {
       expect(logs.join("")).not.toContain("attach boom");
     });
 
-    test("`info` carries the informational lines (the exit line, the phases); `log` keeps warnings and errors", async () => {
+    test("`info` carries the phases; `log` keeps warnings, errors and the exit lines (styled by the voice)", async () => {
       // Mutation: send everything to `log` → the info array is empty.
+      // docs/feat/cli-voice.md: the exit line is rendered by say.ts (dim fact +
+      // dim command), so it goes to the plain `log` — never greyed twice.
       const kube = new FakeCluster(new ScriptedProvider([]));
       const logs: string[] = [];
       const infos: string[] = [];
@@ -1065,12 +1068,30 @@ describe("startPodRuntime", () => {
         log: (line) => logs.push(line),
         info: (line) => infos.push(line),
       });
-      expect(infos).toContain("[pod] box still running · tentacle attach box\n");
+      expect(logs).toContain("box still running\ntentacle attach box\n");
       expect(infos.join("")).toContain("[pod] creating box (image img)");
       expect(infos.join("")).toContain("[pod] waiting for box to become ready");
       expect(logs.join("")).toContain("[pod] warning: box is not in `tentacle ps`");
-      expect(logs.join("")).not.toContain("still running");
+      expect(infos.join("")).not.toContain("still running");
       expect(infos.join("")).not.toContain("warning");
+    });
+
+    test("the kept line follows the caller's voice: dim fact, then the dim command, last", async () => {
+      // Mutation: render it with a colour-less voice → no dim escapes.
+      const logs: string[] = [];
+      await provisionWorkload(baseConfig("/pod/work"), {
+        logTerm: NOT_A_TERMINAL,
+        host: kubeEngineHost(new FakeCluster(new ScriptedProvider([])), "dev"),
+        image: "img",
+        name: "box",
+        resumeHint: (n) => `tentacle attach ${n}`,
+        voice: createVoice({ colour: true }),
+        log: (line) => logs.push(line),
+        info: () => {},
+      });
+      expect(logs).toContain(
+        "\x1b[2mbox still running\x1b[22m\n\x1b[2mtentacle attach box\x1b[22m\n",
+      );
     });
 
     test("a startup failure keeps its error message, carries the log path, and the full text goes to the file; no dump", async () => {
@@ -1155,7 +1176,7 @@ describe("startPodRuntime", () => {
         const { host } = hostWithStderr(kube);
         const logs: string[] = [];
         const runtime = await keptStart(host, logs, freshLog());
-        const line = "[pod] box still running · tentacle attach box\n";
+        const line = "box still running\ntentacle attach box\n";
         expect(logs).not.toContain(line);
         runtime.announce?.();
         runtime.announce?.();
@@ -1320,9 +1341,7 @@ describe("startPodRuntime", () => {
       });
     const logs: string[] = [];
     await provision(new FakeCluster(new ScriptedProvider([])), logs, "ok");
-    expect(logs).toContain(
-      "[pod] ok still running · removed when the run ends · tentacle attach ok\n",
-    );
+    expect(logs).toContain("ok still running · removed when the run ends\ntentacle attach ok\n");
     expect(logs.join("")).not.toContain("kept ok");
 
     const broken = new FakeCluster(new ScriptedProvider([]));

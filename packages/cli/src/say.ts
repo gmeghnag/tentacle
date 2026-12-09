@@ -1,0 +1,248 @@
+/**
+ * docs/feat/cli-voice.md — the ONE voice of everything the CLI says outside the
+ * chat. Pure: no I/O, no `process`. Two layers, so a second renderer (JSON,
+ * `feat/cli-voice-json`) never touches a call site:
+ *
+ * - `msg.*` builds a {@link Message} — data, with a `level` and a STABLE `code`;
+ * - a {@link Voice} renders data to text; the call site writes what it returns.
+ *
+ * Text (D2): `Error · <what>` / `  ⎿ <why> (<errno>)` / dim `usage: …` / dim
+ * `<next>`; `Warning · …` likewise; info, progress and a command are a dim
+ * line. Colour only when the caller's stream takes it (`colour`): the WORD
+ * carries the kind, the hue only reinforces it. Every field is cleaned of
+ * C0/C1 controls (D5), so no field can inject an escape or forge a line.
+ */
+
+/** Every message's stable code, `<area>.<snake_case>`. Closed: a typo is a type error. */
+export const SAY_CODES = [
+  "usage.invalid",
+  "detach.daemon",
+  "detach.workload",
+  "run.kept",
+  "session.not_saved",
+  "local.worker_failed",
+  "mcp.connect_failed",
+  "resume.invalid_id",
+  "resume.not_found",
+  "resume.failed",
+  "resume.unreadable",
+  "resume.other_project",
+  "resume.skipped",
+  "resume.none_saved",
+  "resume.short_ref",
+  "resume.ambiguous",
+  "resume.no_match",
+  "resume.resuming",
+  "resume.hosted",
+  "resume.no_picker",
+  "resume.picker_failed",
+  "session.saving",
+  "resume.hosted_failed",
+  "attach.peer_error",
+  "attach.tls_unverified",
+  "attach.way_back",
+  "attach.queued",
+  "config.read_failed",
+  "attach.key_store",
+  "pair.compare",
+  "launch.path_failed",
+  "attach.failed",
+  "attach.refused",
+  "attach.ambiguous",
+  "attach.elsewhere",
+  "attach.closing",
+  "pair.paste",
+  "pair.failed",
+  "pair.forget_failed",
+  "config.load_failed",
+  "config.profile_failed",
+  "config.diagnostic",
+  "usage.model_alias",
+  "usage.network_kubernetes",
+  "usage.image_missing",
+  "model.unknown",
+  "daemon.start_failed",
+  "run.mount_refused",
+  "run.mount",
+  "run.not_confirmed",
+  "run.not_recorded",
+  "remote.phase",
+  "remote.on_daemon",
+  "resume.way_back",
+  "mcp.tool_name",
+] as const;
+export type SayCode = (typeof SAY_CODES)[number];
+
+/** The exit code an error message goes with — today's value at its site. */
+export type ErrorExit = 1 | 2 | 130;
+
+export interface ErrorParts {
+  /** What did not happen: `Couldn't <verb> <what>`, or the usage problem. */
+  readonly what: string;
+  /** Why, human; may be several lines. */
+  readonly why?: string;
+  /** The system error code (`EEXIST`), shown in parentheses after `why`. */
+  readonly errno?: string;
+  /** The command's usage synopsis (a usage error). */
+  readonly usage?: string;
+  /** The ONE command that moves the reader on. */
+  readonly next?: string;
+  readonly exit: ErrorExit;
+}
+
+export interface WarningParts {
+  readonly what: string;
+  readonly why?: string;
+  readonly errno?: string;
+  readonly next?: string;
+}
+
+export type LogFields = Readonly<Record<string, string | number>>;
+
+export type Message =
+  | ({ readonly level: "error"; readonly code: SayCode } & ErrorParts)
+  | ({ readonly level: "warning"; readonly code: SayCode } & WarningParts)
+  | { readonly level: "info"; readonly code: SayCode; readonly text: string }
+  | { readonly level: "command"; readonly code: SayCode; readonly command: string }
+  | { readonly level: "progress"; readonly code: SayCode; readonly text: string }
+  | {
+      readonly level: "log";
+      readonly code: SayCode;
+      readonly event: string;
+      readonly fields: LogFields;
+      readonly at: Date;
+    };
+
+/** Builders: data, for the pure modules that hand messages to their caller. */
+export const msg = {
+  error: (code: SayCode, parts: ErrorParts): Message => ({ level: "error", code, ...parts }),
+  warning: (code: SayCode, parts: WarningParts): Message => ({ level: "warning", code, ...parts }),
+  info: (code: SayCode, text: string): Message => ({ level: "info", code, text }),
+  command: (code: SayCode, command: string): Message => ({ level: "command", code, command }),
+  progress: (code: SayCode, text: string): Message => ({ level: "progress", code, text }),
+  log: (code: SayCode, event: string, fields: LogFields, at: Date): Message => ({
+    level: "log",
+    code,
+    event,
+    fields,
+    at,
+  }),
+};
+
+export interface Voice {
+  render(m: Message | readonly Message[]): string;
+  error(code: SayCode, parts: ErrorParts): string;
+  warning(code: SayCode, parts: WarningParts): string;
+  info(code: SayCode, text: string): string;
+  command(code: SayCode, command: string): string;
+  progress(code: SayCode, text: string): string;
+  log(code: SayCode, event: string, fields: LogFields, at: Date): string;
+}
+
+// C0 and C1 controls, DEL included; `\n` and `\t` are handled before.
+// biome-ignore lint/suspicious/noControlCharactersInRegex: stripping them is the point (D5)
+const CONTROLS = /[\x00-\x1f\x7f-\x9f]/g;
+
+/** A one-line field: controls gone, a newline (or tab) is a space. */
+function field(text: string): string {
+  return text.replace(/[\r\n\t]+/g, (run) => (/[\n\t]/.test(run) ? " " : "")).replace(CONTROLS, "");
+}
+
+/** The lines of a multi-line field: controls gone, blank lines dropped. */
+function lines(text: string): string[] {
+  return text
+    .split("\n")
+    .map((line) => line.replace(/\t/g, " ").replace(CONTROLS, "").trim())
+    .filter((line) => line !== "");
+}
+
+function two(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
+/** A Voice that renders text; `colour` = the target stream takes escapes. */
+export function createVoice(opts: { colour: boolean }): Voice {
+  const { colour } = opts;
+  const dim = (text: string): string => (colour ? `\x1b[2m${text}\x1b[22m` : text);
+  const word = (text: string, hue: 31 | 33): string =>
+    colour ? `\x1b[1;${hue}m${text}\x1b[22;39m` : text;
+
+  const why = (text: string | undefined, errno: string | undefined): string => {
+    const shown = lines(text ?? "");
+    const code = errno === undefined ? "" : field(errno);
+    if (code !== "") {
+      if (shown.length === 0) shown.push(`(${code})`);
+      else shown[shown.length - 1] = `${shown[shown.length - 1]} (${code})`;
+    }
+    return shown.map((line, i) => `${i === 0 ? "  ⎿ " : "    "}${line}\n`).join("");
+  };
+  const dimLine = (text: string | undefined, prefix = ""): string => {
+    const shown = field(text ?? "");
+    return shown === "" ? "" : `${dim(`${prefix}${shown}`)}\n`;
+  };
+
+  const render = (m: Message): string => {
+    switch (m.level) {
+      case "error":
+        return `${word("Error", 31)} · ${field(m.what)}\n${why(m.why, m.errno)}${dimLine(m.usage, "usage: ")}${dimLine(m.next)}`;
+      case "warning":
+        return `${word("Warning", 33)} · ${field(m.what)}\n${why(m.why, m.errno)}${dimLine(m.next)}`;
+      case "info":
+      case "progress":
+        return `${dim(field(m.text))}\n`;
+      case "command":
+        return `${dim(field(m.command))}\n`;
+      case "log": {
+        const at = `${two(m.at.getHours())}:${two(m.at.getMinutes())}:${two(m.at.getSeconds())}`;
+        const pairs = Object.entries(m.fields).map(([k, v]) => ` ${field(k)}=${field(String(v))}`);
+        return `${at} ${field(m.event)}${pairs.join("")}\n`;
+      }
+    }
+  };
+
+  return {
+    render: (m) =>
+      Array.isArray(m) ? (m as readonly Message[]).map(render).join("") : render(m as Message),
+    error: (code, parts) => render(msg.error(code, parts)),
+    warning: (code, parts) => render(msg.warning(code, parts)),
+    info: (code, text) => render(msg.info(code, text)),
+    command: (code, command) => render(msg.command(code, command)),
+    progress: (code, text) => render(msg.progress(code, text)),
+    log: (code, event, fields, at) => render(msg.log(code, event, fields, at)),
+  };
+}
+
+/**
+ * A multi-line refusal written elsewhere (a list of candidates under a sentence):
+ * its first line is the `what` (a closing `:` dropped), the rest the `why`.
+ */
+export function splitWhat(text: string): { what: string; why?: string } {
+  const [first = "", ...rest] = text.split("\n");
+  return rest.length === 0
+    ? { what: first }
+    : { what: first.replace(/:$/, ""), why: rest.join("\n") };
+}
+
+/**
+ * A diagnostic line that names its subject in the sentence (D6): kept, capital
+ * first, when it already says it (`skipped skill at …`), else `Skills · <line>`.
+ */
+export function withSubject(subject: string, line: string): string {
+  const word = subject.toLowerCase().replace(/s$/, "");
+  if (!line.toLowerCase().includes(word)) return `${subject} · ${line}`;
+  // A first word that is a key path (`subagents.types.x:`) keeps its case.
+  return /^[a-z]+\s/.test(line) ? `${line.charAt(0).toUpperCase()}${line.slice(1)}` : line;
+}
+
+/**
+ * D3: the `why` of a thrown value, with a system error's code split out — so
+ * `EEXIST: file already exists, mkdir '…'` reads `file already exists, mkdir
+ * '…' (EEXIST)`.
+ */
+export function whyOf(error: unknown): { why: string; errno?: string } {
+  const message = error instanceof Error ? error.message : String(error);
+  const code = (error as { code?: unknown } | null)?.code;
+  if (typeof code !== "string" || !/^E[A-Z0-9]+$/.test(code)) return { why: message };
+  const prefix = `${code}: `;
+  return { why: message.startsWith(prefix) ? message.slice(prefix.length) : message, errno: code };
+}
