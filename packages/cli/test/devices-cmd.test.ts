@@ -45,6 +45,7 @@ import {
   revokeCommand,
 } from "../src/devices-cmd.ts";
 import { devicesWithBrowsersCommand, disconnectCommand } from "../src/devices-cmd.ts";
+import { createVoice } from "../src/say.ts";
 import type { ProjectDaemonDeps } from "../src/web-grants-admin.ts";
 import {
   CWD,
@@ -85,6 +86,7 @@ const run = async (
     configDir,
     out: (text) => out.push(text),
     err: (text) => err.push(text),
+    say: createVoice({ colour: false }),
     now: () => 1_700_000_000_000,
     hostname: "gabriel-laptop",
     ...(options.answer !== undefined ? { ask: async () => options.answer ?? "" } : {}),
@@ -359,7 +361,7 @@ describe("revoke", () => {
     pairDevices(configDir, ["iPhone"]);
     const result = await run(configDir, (deps) => revokeCommand("android", deps));
     expect(result.code).toBe(1);
-    expect(result.err.join("")).toContain("no paired device matches");
+    expect(result.err.join("")).toContain("No paired device matches");
     const registry = readRegistry(configDir);
     expect(registry.ok ? registry.registry.devices : []).toHaveLength(1);
   });
@@ -370,7 +372,7 @@ describe("revoke", () => {
     writeFileSync(join(configDir, "devices", "registry.json"), "{ nope");
     const result = await run(configDir, (deps) => revokeCommand("iPhone", deps));
     expect(result.code).toBe(1);
-    expect(result.err.join("")).toContain("unreadable");
+    expect(result.err.join("")).toContain("Couldn't read the device registry");
     expect(readFileSync(join(configDir, "devices", "registry.json"), "utf8")).toBe("{ nope");
   });
 
@@ -508,7 +510,7 @@ describe("reset", () => {
     writeFileSync(join(configDir, "devices", "registry.json"), "{ nope");
     const result = await run(configDir, resetCommand, { yes: true });
     expect(result.code).toBe(1);
-    expect(result.err.join("")).toContain("unreadable");
+    expect(result.err.join("")).toContain("Couldn't read the device registry");
     expect(readFileSync(join(configDir, "devices", "registry.json"), "utf8")).toBe("{ nope");
   });
 

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
 import { VOICE_DEFAULTS } from "@tentacle/tui";
 import { ARGS, parseArgs } from "../src/flags.ts";
+import { createVoice } from "../src/say.ts";
 import { VOICE_USAGE, voiceCommand } from "../src/voice-cmd.ts";
 
 /**
@@ -37,6 +38,7 @@ function deps(over: Partial<Parameters<typeof voiceCommand>[1]> = {}) {
       config: { ...VOICE_DEFAULTS, helperPath: "/Users/me/bin/tentacle-voice" },
       out: (text: string) => out.push(text),
       err: (text: string) => err.push(text),
+      say: createVoice({ colour: false }),
       runHelper: async (path: string, args: readonly string[]) => {
         runs.push({ path, args });
         return 0;
@@ -100,7 +102,7 @@ describe("T10: a bad verb is a usage error", () => {
   test("no verb at all", async () => {
     const d = deps();
     expect(await voiceCommand([], d.base)).toBe(2);
-    expect(d.err.join("")).toContain("missing argument");
+    expect(d.err.join("")).toContain("Missing argument");
     expect(d.err.join("")).toContain(VOICE_USAGE);
     expect(d.runs).toEqual([]);
   });
@@ -108,14 +110,14 @@ describe("T10: a bad verb is a usage error", () => {
   test("an unknown verb", async () => {
     const d = deps();
     expect(await voiceCommand(["download"], d.base)).toBe(2);
-    expect(d.err.join("")).toContain("unknown argument");
+    expect(d.err.join("")).toContain("Unknown argument");
     expect(d.runs).toEqual([]);
   });
 
   test("a stray word after `status`", async () => {
     const d = deps();
     expect(await voiceCommand(["status", "extra"], d.base)).toBe(2);
-    expect(d.err.join("")).toContain("unexpected argument");
+    expect(d.err.join("")).toContain("Unexpected argument");
     expect(d.runs).toEqual([]);
   });
 });

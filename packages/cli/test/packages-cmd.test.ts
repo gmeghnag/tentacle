@@ -21,6 +21,7 @@ import {
   parsePackageSource,
   retypeDirectoryLinks,
 } from "../src/packages-cmd.ts";
+import { createVoice } from "../src/say.ts";
 
 function tree(): string {
   return realpathSync(mkdtempSync(join(tmpdir(), "packages-cmd-")));
@@ -107,6 +108,7 @@ function harness(git: GitRunner = fakeGit(undefined)) {
     err: (t) => {
       err += t;
     },
+    say: createVoice({ colour: false }),
   };
   const packagesDir = join(configDir, "packages");
   return {
@@ -168,7 +170,7 @@ describe("packages install", () => {
     expect(await packagesCommand(["list"], h.deps)).toBe(0);
     expect(await packagesCommand(["update"], h.deps)).toBe(0);
     expect(h.out()).toBe("");
-    expect(h.err()).toBe("no packages installed\nno packages installed\n");
+    expect(h.err()).toBe("No packages installed\nNo packages installed\n");
   });
 
   test("an existing name is an error and leaves the installed one untouched", async () => {
@@ -185,7 +187,7 @@ describe("packages install", () => {
     const bad = source(tree(), "demo");
     write(join(bad, "mcp.json"), { "Bad/Name": { command: "x" } });
     expect(await packagesCommand(["install", bad], h.deps)).toBe(1);
-    expect(h.err()).toContain("not a valid package: mcp.json");
+    expect(h.err()).toContain("is not a valid package\n  ⎿ mcp.json");
     expect(h.entries()).toEqual([]);
   });
 
@@ -194,7 +196,7 @@ describe("packages install", () => {
     const root = tree();
     source(root, "../evil", "pkg");
     expect(await packagesCommand(["install", join(root, "pkg")], h.deps)).toBe(1);
-    expect(h.err()).toContain("not a valid package: tentacle-package.json: name");
+    expect(h.err()).toContain("is not a valid package\n  ⎿ tentacle-package.json: name");
     expect(h.entries()).toEqual([]);
     expect(existsSync(join(h.deps.configDir, "evil"))).toBe(false);
   });
@@ -226,7 +228,9 @@ describe("packages install", () => {
   test("a git failure (unreachable / missing ref) installs nothing", async () => {
     const h = harness(fakeGit(undefined));
     expect(await packagesCommand(["install", "https://example.invalid/x.git"], h.deps)).toBe(1);
-    expect(h.err()).toContain("git clone failed: fatal: repository not found");
+    expect(h.err()).toContain(
+      "Couldn't clone https://example.invalid/x.git\n  ⎿ fatal: repository not found",
+    );
     expect(h.entries()).toEqual([]);
   });
 });
@@ -270,9 +274,11 @@ describe("packages list / remove / update", () => {
     await packagesCommand(["install", src], h.deps);
     expect(await packagesCommand(["update"], h.deps)).toBe(1);
     expect(git.calls).toContainEqual(["-C", join(h.packagesDir, "kube"), "pull", "--ff-only"]);
-    expect(h.err()).toContain("kube: git pull failed: fatal: Not possible to fast-forward");
     expect(h.err()).toContain(
-      `local: not installed from git — reinstall: tentacle package remove local && tentacle package install ${src}`,
+      "Error · Couldn't update kube\n  ⎿ fatal: Not possible to fast-forward",
+    );
+    expect(h.err()).toContain(
+      `Warning · local was not installed from git\ntentacle package remove local && tentacle package install ${src}`,
     );
   });
 

@@ -415,7 +415,60 @@ assertion (not on an import), then change the source.
 
 ## Execution
 
-*(empty.)*
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-12-09*
+
+Review round 1 (HIGH: the branch held none of the planned work) was answered by implementing
+the plan, in dependency order:
+
+- `say.ts`: 80 codes appended at the END of `SAY_CODES` (the pinned copy in `say.test.ts` and
+  one guide row each in `docs/guide/scripting.md`).
+- Every module of Files 2–7 now speaks through `Voice`. `say: Voice` is REQUIRED in `PackagesCmdDeps`,
+  `VoiceCmdDeps`, `DesktopCmdDeps`, `UpdateDeps`, `KeptDeps`, `DevicesDeps`, `PairOptions`,
+  `LogsDeps` and the `hooksTrustCommand` io (OD1). `main.ts` hands `say` to each; `pair-feed.ts`
+  (the TUI's `/pair`) passes a plain `createVoice({ colour: false })` built as `const chatVoice =`.
+- `ConfigRunResult` is `{ code, out, messages }` (OD2); `explainErrorText` became
+  `explainError(result, { promptWords? }): Message`; `logs-cmd`'s `Resolution` and `resolveWord`
+  carry a `Message`. `main` renders them. The `'unknown config key "'` string match is gone: the
+  prompt hint keys on `m.code === "config.unknown_key"`.
+- OD4 exits are 2: unknown/malformed key, a secret on argv, no-stdin, needs-object, bad value,
+  `config docs <unknown>`, `logs --connect` without an id, `--summary/--usage` with `--connect`.
+- Ratchet: baselines removed for all in-scope files; `config-run.ts` stays at 1 (the stdout JSON
+  array, OD7) and `pair-addresses.ts` at 1 (IPv6 `[host]`), each with a comment.
+- New tests `packages/cli/test/cli-voice-subcommands.test.ts` (11): text and `--json` through `main`
+  (`rm`, `explain` vs `config`, `config list` with no file, usage errors for voice/desktop/hooks/
+  package, `logs 'zz!'`, a «no» without a full stop, a hostile word, JSON `exit` = returned exit).
+  Existing tests were moved to the new voice; the 10 `config` tests that asserted exit 1 for what
+  is now a usage error assert 2.
+
+**Drift from the plan (recorded, not hidden):**
+
+- **Red-before-green was not done in order.** The implementation came first because the branch was
+  empty; the tests were then updated. Non-vacuity is shown by mutation instead (below). The
+  ratchet baseline test is the one that was red on the old tags until each module moved.
+- `pair.replaced` is dropped as a code: the line stays on STDOUT as plain data, only reworded.
+- Added `config.no_settings` (info) for the untagged `no settings in …` line of `list --set`.
+- `package.now_invalid` is a warning but `update` still returns 1 after it (today's exit kept).
+- `config set` of an empty secret from the prompt returns 1 (`config.plan_refused`), as today.
+- `pair.bad_address` returns 2 (the table), not the 1 it returned before.
+- In `--json` mode an injected test `ask` is still honoured (it is a test seam); the `needs_yes`
+  road is pinned with no `ask`.
+
+**Mutations (each reverted):**
+
+1. `config.unknown_key` returned `code: 1` instead of 2 → `cli-voice-subcommands.test.ts`
+   (`explain and config say the SAME thing…` and `--json config get nosuch.key`) fail.
+2. `kept-cmd` `rm.not_found` reverted to `[error] no kept container…` → the `rm` JSON test, the
+   text test, the ratchet (`kept-cmd.ts: 1 tag literal(s), baseline 0`) and two `kept-cmd` tests fail.
+3. `say` dropped from the `update` hand-down in `main.ts` → `tsc -p packages/cli`:
+   `main.ts(1342,7): error TS2345` (property `say` missing).
+
+**Gate evidence (narrow, as instructed):** the 21 cli test files that touch these commands pass
+(618 tests, one explain-main expectation moved afterwards and re-run green); `biome check` is clean on
+`packages/cli` and `docs`; `tsc -p packages/cli` shows no error in any file of this change (the
+errors it prints are in files this change does not touch). **Unverified:** the full gate
+(`bun run check`) is the orchestrator's script.
 
 ## Review
 

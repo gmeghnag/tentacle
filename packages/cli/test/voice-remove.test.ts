@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { VOICE_DEFAULTS } from "@tentacle/tui";
+import { createVoice } from "../src/say.ts";
 import { type VoiceCmdDeps, voiceCommand } from "../src/voice-cmd.ts";
 
 /** `tentacle voice remove` (docs/feat/tentacle-doctor.md): only the models dir, confirmed. */
@@ -18,6 +19,7 @@ function setup(
     config: { ...VOICE_DEFAULTS, helperPath: "/h", modelsDir: dir },
     out: (t) => out.push(t),
     err: (t) => err.push(t),
+    say: createVoice({ colour: false }),
     runHelper: async () => 0,
     capture: async () => null,
     removePath: (p) => {

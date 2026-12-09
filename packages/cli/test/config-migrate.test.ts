@@ -19,7 +19,15 @@ import { join } from "node:path";
 import { expectPosixMode } from "../../../scripts/test/support/posix-only.ts";
 import { parseConfigArgs } from "../src/config-args.ts";
 import { OLD_SHAPE_NOTICE, configNotices } from "../src/config-notices.ts";
-import { type ConfigFs, nodeConfigFs, runConfig } from "../src/config-run.ts";
+import { type ConfigFs, nodeConfigFs, runConfig as rawRunConfig } from "../src/config-run.ts";
+import { createVoice } from "../src/say.ts";
+
+/** `runConfig`, with the messages rendered as the user reads them (`err`), through the ONE voice. */
+const voice = createVoice({ colour: false });
+const runConfig = async (input: Parameters<typeof rawRunConfig>[0]) => {
+  const result = await rawRunConfig(input);
+  return { ...result, err: voice.render(result.messages) };
+};
 
 const SECRET = "sk-very-secret";
 const OLD = `{\n  // mine\n  "model": { "model": "qwen", "apiKey": "${SECRET}" }\n}\n`;
@@ -196,7 +204,7 @@ describe("config migrate", () => {
     // The backup of the first run is still there: same second, same name.
     const clash = await run({ yes: true });
     expect(clash.code).toBe(1);
-    expect(clash.err).toContain("cannot make the backup");
+    expect(clash.err).toContain("Couldn't make the backup");
     expect(readFileSync(path, "utf8")).toBe(OLD);
   });
 

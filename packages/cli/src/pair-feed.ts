@@ -14,6 +14,7 @@
 import type { TentacleConfig } from "@tentacle/config";
 import type { PairFeed, PairRun, PairSink } from "@tentacle/tui";
 import { pairCommand } from "./pair.ts";
+import { createVoice } from "./say.ts";
 
 /** The command's `out`/`err` writes arrive as whole lines; one notice each. */
 function lineSink(sink: PairSink, text: string): void {
@@ -23,6 +24,9 @@ function lineSink(sink: PairSink, text: string): void {
     }
   }
 }
+
+// Chat-side: plain text lines into the view, never colour or JSON.
+const chatVoice = createVoice({ colour: false });
 
 /**
  * One feed per TUI. `start` opens ONE window; a second call while a run is live
@@ -44,6 +48,7 @@ export function createPairFeed(input: { readonly config: TentacleConfig }): Pair
         projectDir: input.config.cwd,
         ...(input.config.relay !== undefined ? { relay: input.config.relay } : {}),
         qr: true,
+        say: chatVoice,
         // The window's facts go over as DATA (the QR whole or not at all, the
         // paste line, the project, the expiry) — the view decides how to paint.
         show: (view) => sink.show(view),

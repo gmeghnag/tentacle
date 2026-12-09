@@ -64,7 +64,9 @@ import {
   pairAddresses,
 } from "./pair-addresses.ts";
 import { PLAIN_STYLE, type PairStyle, layoutPairConfirm, layoutPairWindow } from "./pair-layout.ts";
+import { tildePath } from "./pod-stderr-log.ts";
 import { readRelaySecret } from "./relay-secret.ts";
+import { type Voice, splitWhat } from "./say.ts";
 import { type RelayOptions, relayChoice } from "./serve-relay.ts";
 import { daemonStoreDir } from "./serve.ts";
 import { untrustedText } from "./untrusted-text.ts";
@@ -98,6 +100,8 @@ export interface PairShow {
 export interface PairOptions {
   /** `<configDir>` — the store lives in `<configDir>/devices`. */
   readonly configDir: string;
+  /** The ONE voice (docs/feat/cli-voice-subcommands.md OD1). */
+  readonly say: Voice;
   /**
    * The project to pair (docs/feat/mobile-projects.md §5, Owner Q6): `--project
    * <dir>`, else the folder `pair` runs in. The phone gets THAT folder's live
@@ -489,7 +493,7 @@ export function openOfflinePairing(input: {
  * Every path closes the window it opened.
  */
 export async function pairCommand(options: PairOptions): Promise<number> {
-  const { configDir, out, err } = options;
+  const { configDir, out, err, say } = options;
   const now = options.now ?? Date.now();
   const random = options.random ?? systemRandom;
   const sleep = options.sleep ?? defaultSleep;
@@ -500,21 +504,37 @@ export async function pairCommand(options: PairOptions): Promise<number> {
   // Before the identity exists (OD5): a pod would otherwise mint a computer key
   // a phone then trusts, on BOTH paths.
   if (options.workload ?? insideWorkload(process.env, existsSync)) {
-    err(`[error] ${WORKLOAD_REFUSAL}\n`);
-    return 1;
+    err(
+      say.error("pair.refused", {
+        what: "Couldn't pair",
+        why: WORKLOAD_REFUSAL,
+        exit: EXIT.failed,
+      }),
+    );
+    return EXIT.failed;
   }
   const identity = loadOrCreateIdentity(configDir, { name: computerName, random, now });
   if (!identity.ok) {
     // F14: never overwritten, never guessed at — the file is named.
-    err(`[error] cannot read this computer's identity: ${identity.path}: ${identity.reason}\n`);
-    return 1;
+    err(
+      say.error("pair.identity_unreadable", {
+        what: "Couldn't read this computer's identity",
+        why: `${identity.reason} (${tildePath(identity.path)})`,
+        exit: EXIT.failed,
+      }),
+    );
+    return EXIT.failed;
   }
   if (options.name !== undefined && identity.identity.name !== options.name) {
     // The name is part of the identity (`identity.json`), written once and only
     // replaced by `devices reset` — silently renaming would hand phones a
     // different computer name than they paired with.
     err(
-      `[pair] this computer is already named '${untrustedText(identity.identity.name)}'; --name applies when the identity is created (\`tentacle devices reset\` makes a new one)\n`,
+      say.warning("pair.name_ignored", {
+        what: `--name ignored · this computer is already named ${untrustedText(identity.identity.name)}`,
+        why: "the name is set when the identity is created",
+        next: "tentacle devices reset",
+      }),
     );
   }
   // The QR pins the computer's ML-DSA-65 fingerprint (O4), derived from the
@@ -543,18 +563,30 @@ export async function pairCommand(options: PairOptions): Promise<number> {
     if (!found.ok) {
       if (found.reason === "invalid") {
         err(
-          `[error] not an address a phone can dial (a ws(s) URL ending in /e2e): ${found.invalid
-            .map((a) => untrustedText(a))
-            .join(", ")}\n`,
+          say.error("pair.bad_address", {
+            what: `${found.invalid.map((a) => untrustedText(a)).join(", ")} is not an address a phone can dial`,
+            why: "a ws(s) URL ending in /e2e",
+            exit: EXIT.usage,
+          }),
         );
-      } else {
-        err(`[error] too many addresses for one QR code (${found.count}); keep at most 8\n`);
+        return EXIT.usage;
       }
-      return 1;
+      err(
+        say.error("pair.bad_address", {
+          what: `Too many addresses (${found.count}) · at most 8`,
+          exit: EXIT.usage,
+        }),
+      );
+      return EXIT.usage;
     }
     if (found.addresses.length === 0) {
-      err(`[error] ${REACHABLE_HINT}\n`);
-      return 1;
+      err(
+        say.error("pair.refused", {
+          ...splitWhat(`Couldn't pair\n${REACHABLE_HINT}`),
+          exit: EXIT.failed,
+        }),
+      );
+      return EXIT.failed;
     }
     addresses = found.addresses;
   } else {
@@ -562,9 +594,14 @@ export async function pairCommand(options: PairOptions): Promise<number> {
       // `daemon --pair` (S1.1): the offline path would take the store lock this
       // daemon already holds, so it must refuse instead of guessing.
       err(
-        "[error] this daemon's record is not readable — pair from another terminal: tentacle pair\n",
+        say.error("pair.refused", {
+          what: "Couldn't pair",
+          why: "this daemon's record is not readable",
+          next: "tentacle pair",
+          exit: EXIT.failed,
+        }),
       );
-      return 1;
+      return EXIT.failed;
     }
     const prepared = openOfflinePairing({
       configDir,
@@ -576,8 +613,14 @@ export async function pairCommand(options: PairOptions): Promise<number> {
       ...(options.onAudit !== undefined ? { onAudit: options.onAudit } : {}),
     });
     if (!prepared.ok) {
-      err(`[error] ${prepared.message}\n`);
-      return 1;
+      err(
+        say.error("pair.refused", {
+          what: "Couldn't pair",
+          why: prepared.message,
+          exit: EXIT.failed,
+        }),
+      );
+      return EXIT.failed;
     }
     offline = prepared.pairing;
     project = offline.project;
@@ -595,10 +638,16 @@ export async function pairCommand(options: PairOptions): Promise<number> {
     ...(ttlMs !== undefined ? { ttlMs } : {}),
   });
   if (!opened.ok) {
-    err(`[error] cannot open a pairing window: ${opened.path}: ${opened.reason}\n`);
+    err(
+      say.error("pair.window_failed", {
+        what: "Couldn't open a pairing window",
+        why: `${opened.reason} (${tildePath(opened.path)})`,
+        exit: EXIT.failed,
+      }),
+    );
     // The offline path holds the project's store lock: a refusal must not leak it.
     await offline?.stop();
-    return 1;
+    return EXIT.failed;
   }
   const session = opened.session;
   let closed = false;
@@ -658,7 +707,10 @@ export async function pairCommand(options: PairOptions): Promise<number> {
         // Named, not hidden: a daemon later started with another `--relay` URL
         // has a different address, and the phone would only find it by discovery.
         err(
-          `[pair] no daemon is running in ${untrustedText(project.cwd)}: the phone reaches this project through the relay ${untrustedText(offline.relayUrl)} once one runs there.\n`,
+          say.info(
+            "pair.offline",
+            `No daemon runs in ${tildePath(untrustedText(project.cwd))} · the phone reaches it through the relay ${untrustedText(offline.relayUrl)} once one does`,
+          ),
         );
       }
     }
@@ -678,11 +730,16 @@ export async function pairCommand(options: PairOptions): Promise<number> {
       ...(options.term !== undefined ? { term: options.term } : {}),
       out,
       err,
+      say,
     });
     if (verdict === 0 && offline !== undefined) {
       err(
-        "[pair] start the daemon here (`tentacle daemon`, or /remote-control) and the phone connects; until then it shows the project offline.\n",
+        say.info(
+          "pair.offline",
+          "No daemon runs here · the phone shows the project offline until one does",
+        ),
       );
+      err(say.command("pair.offline", "tentacle daemon"));
     }
     return verdict;
   } finally {
@@ -767,6 +824,7 @@ async function waitForClaim(
     readonly term?: () => PairStyle;
     readonly out: (text: string) => void;
     readonly err: (text: string) => void;
+    readonly say: Voice;
   },
 ): Promise<Verdict> {
   const pollMs = io.pollMs ?? PAIR_POLL_MS;
@@ -774,7 +832,7 @@ async function waitForClaim(
     // Cancelled from outside (S1.1): a claim that arrived in the same tick is
     // NOT answered — the person closed the window, so nothing pairs.
     if (io.signal?.aborted === true) {
-      io.err("[pair] cancelled.\n");
+      io.err(io.say.info("confirm.declined", "Pairing cancelled"));
       return EXIT.interrupted;
     }
     const claim = readClaim(io.configDir, sid);
@@ -782,8 +840,14 @@ async function waitForClaim(
       return answerClaim(sid, claim, expiresAt, io);
     }
     if (io.now() >= expiresAt) {
-      io.err("[pair] the code expired without being used. Run `tentacle pair` again.\n");
-      return 1;
+      io.err(
+        io.say.error("pair.expired", {
+          what: "The code expired",
+          next: "tentacle pair",
+          exit: EXIT.failed,
+        }),
+      );
+      return EXIT.failed;
     }
     await io.sleep(pollMs);
   }
@@ -812,6 +876,7 @@ async function answerClaim(
     readonly term?: () => PairStyle;
     readonly out: (text: string) => void;
     readonly err: (text: string) => void;
+    readonly say: Voice;
   },
 ): Promise<Verdict> {
   const writes: PairWrites = io.writes ?? {
@@ -821,13 +886,19 @@ async function answerClaim(
   if (io.ask === undefined) {
     // No terminal, no human: a claim is never auto-accepted (decision 2). The
     // answer is written so a waiting daemon stops at once instead of at expiry.
-    io.err("[pair] a device is trying to pair, but there is no terminal to confirm it.\n");
+    io.err(
+      io.say.error("pair.no_terminal", {
+        what: "A device is trying to pair",
+        why: "no terminal to confirm it",
+        exit: EXIT.failed,
+      }),
+    );
     refuse(writes, false);
-    return 1;
+    return EXIT.failed;
   }
   if (io.signal?.aborted === true) {
     // Already cancelled: never even put the question up (S1.1).
-    io.err("[pair] cancelled.\n");
+    io.err(io.say.info("confirm.declined", "Pairing cancelled"));
     refuse(writes, false);
     return EXIT.interrupted;
   }
@@ -848,7 +919,7 @@ async function answerClaim(
   if (answer === ABORTED) {
     // Cancelled while asking: the decline is WRITTEN (a waiting daemon stops
     // now, not at expiry) and nothing is added to the registry.
-    io.err("[pair] cancelled.\n");
+    io.err(io.say.info("confirm.declined", "Pairing cancelled"));
     refuse(writes, false);
     return EXIT.interrupted;
   }
@@ -857,10 +928,10 @@ async function answerClaim(
   // (review round 1, finding 2 — the registry would then hold a device the
   // phone was told failed). `undefined` is the timer winning the race.
   if (answer === undefined || io.now() >= expiresAt) {
-    return expiredBeforeAnswer(writes, io.err);
+    return expiredBeforeAnswer(writes, io.err, io.say);
   }
   if (!isYes(answer)) {
-    io.err("[pair] not added.\n");
+    io.err(io.say.info("confirm.declined", "Not paired"));
     refuse(writes, false);
     return EXIT.interrupted;
   }
@@ -871,21 +942,32 @@ async function answerClaim(
     project: io.project,
   });
   if (!added.ok) {
-    io.err(`[error] cannot write the device registry: ${added.path}: ${added.reason}\n`);
+    io.err(
+      io.say.error("devices.write_failed", {
+        what: "Couldn't write the device registry",
+        why: `${added.reason} (${tildePath(added.path)})`,
+        exit: EXIT.failed,
+      }),
+    );
     refuse(writes, false);
-    return 1;
+    return EXIT.failed;
   }
   for (const gone of added.dropped) {
     // O6: the same device's pre-v4 entry (already denied) is replaced, said once.
     io.out(
-      `[pair] removed the old entry '${untrustedText(gone.name)}' (${gone.id}), which needed pairing again.\n`,
+      `Removed the old entry ${untrustedText(gone.name)} (${gone.id}) · it needed pairing again\n`,
     );
   }
   const decided = writes.decide(true);
   if (!decided.ok) {
     // The registry already holds the key, so the phone is paired even if the
     // daemon never reads this (F3). Say so rather than pretending otherwise.
-    io.err(`[pair] paired, but the daemon was not told: ${decided.path}: ${decided.reason}\n`);
+    io.err(
+      io.say.warning("pair.daemon_not_told", {
+        what: "Paired, but the daemon was not told",
+        why: `${decided.reason} (${tildePath(decided.path)})`,
+      }),
+    );
   }
   io.out(
     `Paired '${untrustedText(added.device.name)}' (${added.device.id}). It can now connect to project ${untrustedText(io.label)} (${untrustedText(io.project.cwd)}) on "${untrustedText(io.computerName)}" — run \`tentacle pair\` in another project's folder to add that one.\n`,
@@ -897,10 +979,15 @@ async function answerClaim(
  * The window closed before the human's `[y/N]` was answered: pair nobody, and
  * write the decline so a daemon still waiting stops now instead of at expiry.
  */
-function expiredBeforeAnswer(writes: PairWrites, err: (text: string) => void): Verdict {
-  err("[pair] the code expired before you answered, so the device was not added.\n");
+function expiredBeforeAnswer(writes: PairWrites, err: (text: string) => void, say: Voice): Verdict {
+  err(
+    say.error("pair.expired", {
+      what: "The code expired before you answered",
+      exit: EXIT.failed,
+    }),
+  );
   refuse(writes, false);
-  return 1;
+  return EXIT.failed;
 }
 
 /** Write a `declined` decision, best effort: the daemon also stops at expiry. */
