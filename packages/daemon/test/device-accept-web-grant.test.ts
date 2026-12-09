@@ -161,7 +161,7 @@ async function world() {
     });
     return { peer, isClosed: () => closed };
   }
-  return { configDir, authority, grants, audit, dial };
+  return { configDir, authority, grants, audit, dial, host };
 }
 
 describe("phone grants → browser enters → phone revokes (real Noise)", () => {
@@ -210,6 +210,43 @@ describe("phone grants → browser enters → phone revokes (real Noise)", () =>
     expect(w.authority.authorize(card.payload.key, card.payload.pqId)).toBe(false);
     expect(phone.isClosed()).toBe(false);
     expect(filesOf(w.configDir)).toEqual(before);
+  });
+
+  // docs/feat/devices-web-grants.md T3: the revoke closes the browser whoever calls it.
+  test("the laptop (token + webGrantAdmin) lists the browser and cuts it off", async () => {
+    const w = await world();
+    const phone = await w.dial(PHONE);
+    const granted = (await phone.peer.request("device/web_grant", {
+      browserKey: encodeBase64Url(publicKeyOf(BROWSER)),
+      browserPqId: encodeBase64Url(TEST_PQ_ID),
+      label: "Firefox",
+      origin: "https://app.tentacle.so",
+      sessionId: "S",
+      scope: "chat",
+      ttlMs: 3_600_000,
+    })) as { status: string; grantId: string };
+    expect(granted.status).toBe("granted");
+    const browser = await w.dial(BROWSER);
+
+    const [d, c] = createChannelPair();
+    new Connection(d, w.host, undefined, { webGrantAdmin: w.authority });
+    const laptop = new RpcPeer(c);
+    await laptop.request("initialize", {
+      protocolVersion: PROTOCOL_VERSION,
+      clientCapabilities: {},
+    });
+    const listed = (await laptop.request("device/web_grants", {})) as {
+      grants: { grantId: string; connected: boolean; mine: boolean }[];
+    };
+    expect(listed.grants).toEqual([
+      expect.objectContaining({ grantId: granted.grantId, connected: true, mine: false }),
+    ]);
+    expect(await laptop.request("device/web_revoke", { grantId: granted.grantId })).toEqual({
+      revoked: true,
+    });
+    await until(() => browser.isClosed());
+    expect(w.authority.authorize(publicKeyOf(BROWSER), TEST_PQ_ID)).toBe(false);
+    expect(phone.isClosed()).toBe(false);
   });
 
   test("a restart forgets every grant: a fresh authority + store lists nothing, denies the browser", async () => {

@@ -33,7 +33,7 @@ Answer from this file and the commands below; do not guess flags.
 - `tentacle config set <key> <value> | <key>=<value> | unset <key> | get <key> | list [--set] | path | migrate [--profile <name>] [--json] [--yes]`
 - `tentacle update [--check] [--version vX.Y.Z]`
 - `tentacle pair ['<tentacle://pair?…>'|-] [--project <dir>] [--address ws(s)://host:port/e2e]... [--name <name>] | pair --forget <name>`
-- `tentacle devices | revoke <name|id-prefix> [--project <dir> | --all-projects] | reset [--yes]`
+- `tentacle devices | revoke <name|id-prefix> [--project <dir> | --all-projects] | disconnect <grant-id-prefix> | reset [--yes]`
 - `tentacle voice setup [--yes] | status | remove [--yes]`
 - `tentacle desktop setup [--yes] | status | remove [--yes]`
 - `tentacle browser setup [--yes] | status | remove [--yes]`
@@ -61,6 +61,7 @@ that starts with one as `tentacle -- <prompt>`.
 - `/remote-control`: let your phones follow and drive this session (off)
 - `/detach`: leave this session behind, without ending it (cancel)
 - `/pair`: pair a phone with this project (scan the code, compare, y)
+- `/devices`: connected browsers: list them, or `disconnect <id>` one
 - `/retry`: re-send the last prompt
 - `/attachment`: attach a file (image, PDF) to your next message
 - `/attach`: no longer exists — /attachment attaches a file to your next message
@@ -185,9 +186,7 @@ ends the session; closing the window only detaches it.
 
 On the host run `tentacle pair`. On the other machine run
 `tentacle pair '<tentacle://pair?...>'` once, answer `y` on the host
-after comparing the code, then `tentacle attach <name>`. A phone pairs with the
-same `tentacle pair` line. `tentacle devices` lists paired devices and
-`tentacle devices revoke <name>` removes one.
+after comparing the code, then `tentacle attach <name>`. Phones pair the same way.
 
 ### Let Claude Code (or another MCP client) call tentacle
 

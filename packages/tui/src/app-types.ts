@@ -5,6 +5,7 @@
  * controller method is one edit in one file — never an edit to the render tree.
  */
 import type { Agent } from "@tentacle/agent";
+import type { WebGrantsAnswer } from "@tentacle/client";
 import type { AttachmentRef, JobController, Notice, PermissionBroker } from "@tentacle/core";
 import type {
   AppRow,
@@ -748,6 +749,16 @@ export interface PairFeed {
   start(sink: PairSink): PairRun;
 }
 
+/**
+ * The host's reach to the browser grants of this project's daemon
+ * (docs/feat/devices-web-grants.md). The App never dials it itself.
+ */
+export interface WebGrantsAccess {
+  list(): Promise<WebGrantsAnswer>;
+  /** Disconnect the browser `word` names; resolves to what to say. */
+  disconnect(word: string): Promise<string>;
+}
+
 /** What `pair` says to the host while a window is open. */
 export interface PairSink {
   /** The QR, the paste line and the window's facts, as DATA (never a write). */
@@ -996,6 +1007,11 @@ export interface AppProps {
    * to run the real command instead of pairing THIS machine.
    */
   readonly pair?: PairFeed;
+  /**
+   * `/devices` (docs/feat/devices-web-grants.md D4): absent where this TUI is
+   * not the daemon's computer (`connect`, `run`/`attach`).
+   */
+  readonly webGrants?: WebGrantsAccess;
   /**
    * Commands dispatched ONCE at mount, in order, through the same
    * `dispatchCommand` a typed line uses (docs/feat/remote-access-pair.md OD5):

@@ -1,7 +1,8 @@
 /**
  * `tentacle devices`, `devices revoke <name|id-prefix>`, `devices reset`
  * (docs/feat/device-pairing.md 9d): the registry's three verbs, plain lines, no
- * Ink.
+ * Ink. Plus the browsers of the running daemon and `devices disconnect`
+ * (docs/feat/devices-web-grants.md), which ask it over `web-grants-admin.ts`.
  *
  * Reading is 9a's (`readRegistry` / `readSeen`); deciding is here, because every
  * branch in it is a rule a test wants: which device a word names, whether the
@@ -19,6 +20,7 @@
 import { existsSync, readdirSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { projectKey } from "@tentacle/agent";
+import { webGrantsLines } from "@tentacle/client";
 import {
   type Adoption,
   type DaemonRecord,
@@ -43,6 +45,12 @@ import {
 import { DEFAULT_STALE_AFTER_MS } from "./discovery.ts";
 import { RELAY_SECRET_FILE } from "./relay-secret.ts";
 import { untrustedText } from "./untrusted-text.ts";
+import {
+  type ProjectDaemonConfig,
+  type ProjectDaemonDeps,
+  disconnectProjectWebGrant,
+  listProjectWebGrants,
+} from "./web-grants-admin.ts";
 import { isYes } from "./workspace-mount.ts";
 
 export interface DevicesDeps {
@@ -363,6 +371,45 @@ export function devicesCommand(deps: DevicesDeps): number {
     deps.out(`${untrustedText(cwd)} — running with no paired device (relay not dialled)\n`);
   }
   return 0;
+}
+
+/** What the browser verbs need beside the registry's deps; `cwd` picks the daemon. */
+export type BrowserDeps = DevicesDeps & { readonly daemon?: ProjectDaemonDeps };
+
+function projectDaemon(deps: BrowserDeps): ProjectDaemonConfig {
+  return { configDir: deps.configDir, cwd: deps.cwd ?? process.cwd() };
+}
+
+/**
+ * `tentacle devices`: the phone table, then the browsers holding a grant on
+ * this project's daemon (docs/feat/devices-web-grants.md). A daemon that is
+ * absent or unreadable is said, and is not a failure of the listing.
+ */
+export async function devicesWithBrowsersCommand(deps: BrowserDeps): Promise<number> {
+  const code = devicesCommand(deps);
+  if (code !== 0) return code;
+  const answer = await listProjectWebGrants(projectDaemon(deps), deps.now, deps.daemon);
+  const lines = webGrantsLines(answer);
+  // STDOUT is data only (docs/fix/cli-output-streams.md): with no row, the one
+  // line saying why is prose.
+  if (answer.kind !== "ok" || answer.rows.length === 0) {
+    for (const line of lines) deps.err(`browsers: ${line}\n`);
+    return 0;
+  }
+  deps.out("\nbrowsers:\n");
+  for (const line of lines) deps.out(`  ${line}\n`);
+  return 0;
+}
+
+/** `tentacle devices disconnect <grant-id-prefix>`: cut ONE browser off, now. */
+export async function disconnectCommand(word: string, deps: BrowserDeps): Promise<number> {
+  const result = await disconnectProjectWebGrant(projectDaemon(deps), word, deps.now, deps.daemon);
+  if (result.ok) {
+    deps.out(`${result.text}\n`);
+    return 0;
+  }
+  deps.err(`[error] ${result.text}\n`);
+  return 1;
 }
 
 /** `project · name · id8` — how an ambiguous match is listed (Owner Q7). */

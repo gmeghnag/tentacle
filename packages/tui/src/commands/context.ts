@@ -18,7 +18,7 @@
  */
 import type { Notice } from "@tentacle/core";
 import type { AppRow, BrowserStatusResult, PreviewRow, WorkflowRow } from "@tentacle/protocol";
-import type { AppProps, SessionController } from "../app-types.ts";
+import type { AppProps, SessionController, WebGrantsAccess } from "../app-types.ts";
 import type { CapOp, CapsView } from "../capability-toggles.ts";
 import type { SlashSkill } from "../commands.ts";
 import type { SwitchedModel } from "../model-switch.ts";
@@ -125,6 +125,13 @@ export interface CommandContext {
   readonly hopBusy: () => boolean;
   /** `/pair`'s machinery: an App-level driver (it owns the window's state and refs). */
   readonly requestPair: () => void;
+  /**
+   * `/devices` (docs/feat/devices-web-grants.md D4): the host's reach to this
+   * project's daemon. Absent on `connect` and pod runs.
+   */
+  readonly webGrants: WebGrantsAccess | undefined;
+  /** The host's paired-phone count (`HopFeed.pairedPhones`); `null` = unknown. */
+  readonly pairedPhones: () => number | null;
   /**
    * The `› /cmd` echo (docs/feat/remote-access-ra5.md OD2/OD3): every command the
    * person runs leaves one prompt-like row, BEFORE its outcome. Display only —

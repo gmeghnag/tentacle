@@ -485,6 +485,9 @@ export function startWsServer(options: WsServerOptions): RunningServer {
             ...(options.hooksTrustPrecheck
               ? { hooksTrustPrecheck: options.hooksTrustPrecheck }
               : {}),
+            // The laptop lists and disconnects browsers, never mints one
+            // (docs/feat/devices-web-grants.md D1).
+            ...(devices ? { webGrantAdmin: devices.authority } : {}),
           }),
         );
         options.onAudit?.("connection-open");

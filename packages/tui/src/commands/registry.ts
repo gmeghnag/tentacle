@@ -22,6 +22,7 @@ import { command as contextWindow } from "./context-window.ts";
 import type { CommandContext } from "./context.ts";
 import { command as copy } from "./copy.ts";
 import { command as detach } from "./detach.ts";
+import { command as devices } from "./devices.ts";
 import { command as exitGone } from "./exit-gone.ts";
 import { command as exit } from "./exit.ts";
 import { command as help } from "./help.ts";
@@ -73,6 +74,7 @@ export const BUILT_INS: readonly Command[] = [
   remoteControl,
   detach,
   pair,
+  devices,
   retry,
   attachment,
   attach,

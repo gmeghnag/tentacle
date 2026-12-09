@@ -174,6 +174,7 @@ export type {
   SessionDirectory,
   SettingsNoticeLine,
   TargetFeed,
+  WebGrantsAccess,
 } from "./app-types.ts";
 // `RunQuit` moved with S8 to the hook that executes it; it is re-exported here
 // for every importer that names `../src/App.tsx` (the test boundary).
@@ -275,6 +276,7 @@ export function App({
   initialPrompt,
   initialCommands,
   pair,
+  webGrants,
   daemonInPod = false,
   detachOnQuit = false,
   closeOnQuit,
@@ -2185,6 +2187,8 @@ export function App({
           pairAvailable: pairAvailableRef.current,
           hopBusy: () => hopBusyRef.current,
           requestPair,
+          webGrants,
+          pairedPhones: () => hop?.pairedPhones?.() ?? null,
           reResolve: (line: string) => handleCommandRef.current?.(line, true),
           exit,
           switchTo,
@@ -2226,6 +2230,8 @@ export function App({
       exit,
       flushNow,
       mcpStatus,
+      webGrants,
+      hop,
       openPanel,
       pushNotice,
       pushReply,

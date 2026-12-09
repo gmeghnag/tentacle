@@ -306,10 +306,12 @@ export const ARGS = {
     repeated: ["address"],
     positional: { min: 0, max: 1 },
   },
-  // `tentacle devices [revoke <name|id-prefix> | reset]`. The words are the
-  // sub-command and its subject, so a permissions-shifted value is refused here
-  // rather than guessed at in `devices-cmd.ts`. `revoke` is scoped to ONE
-  // project: `--project <dir>`, or `--all-projects` (Owner Q7).
+  // `tentacle devices [revoke <name|id-prefix> | disconnect <grant-id-prefix> |
+  // reset]`. The words are the sub-command and its subject, so a
+  // permissions-shifted value is refused here rather than guessed at in
+  // `devices-cmd.ts`. `revoke` (a phone) is scoped to ONE project: `--project
+  // <dir>`, or `--all-projects` (Owner Q7); `disconnect` is a browser, on the
+  // current folder's daemon.
   devices: {
     values: { project: {} },
     bools: { yes: { short: "y" }, "all-projects": {} },
@@ -1052,7 +1054,7 @@ export const USAGE: Readonly<Record<Exclude<CliMode, "prompt" | "empty">, string
   update: "tentacle update [--check] [--version vX.Y.Z]",
   pair: "tentacle pair ['<tentacle://pair?…>'|-] [--project <dir>] [--address ws(s)://host:port/e2e]... [--name <name>] | pair --forget <name>",
   devices:
-    "tentacle devices | revoke <name|id-prefix> [--project <dir> | --all-projects] | reset [--yes]",
+    "tentacle devices | revoke <name|id-prefix> [--project <dir> | --all-projects] | disconnect <grant-id-prefix> | reset [--yes]",
   voice: "tentacle voice setup [--yes] | status | remove [--yes]",
   desktop: "tentacle desktop setup [--yes] | status | remove [--yes]",
   browser: "tentacle browser setup [--yes] | status | remove [--yes]",

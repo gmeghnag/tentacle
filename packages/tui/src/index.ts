@@ -70,6 +70,7 @@ export type {
   PairFeed,
   PairRun,
   PairSink,
+  WebGrantsAccess,
   SessionController,
   SessionDirectory,
   TargetFeed,

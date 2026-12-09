@@ -13,6 +13,7 @@ import {
   type SessionController,
   type SessionDirectory,
   type TargetFeed,
+  type WebGrantsAccess,
 } from "./App.tsx";
 import type { ChartGlyphs } from "./chart-lines.ts";
 import { lineDiffEnabled, lineDiffStdout } from "./line-diff.ts";
@@ -125,6 +126,8 @@ export interface TuiOptions {
   readonly targetFeed?: TargetFeed;
   /** `/pair` (docs/feat/remote-access-pair.md OD2): absent where this TUI is not the host. */
   readonly pair?: PairFeed;
+  /** `/devices` (docs/feat/devices-web-grants.md D4): absent on `connect` and pod runs. */
+  readonly webGrants?: WebGrantsAccess;
   /** Commands dispatched once at mount, through the same `dispatchCommand` (OD5). */
   readonly initialCommands?: readonly string[];
   /** `run "<prompt>"`: sent once at mount as the first message, raw text (never a `/command`). */
@@ -259,6 +262,7 @@ export async function startTui(agent: Agent | null, options: TuiOptions): Promis
         {...(options.hop ? { hop: options.hop } : {})}
         {...(options.detach ? { detach: options.detach } : {})}
         {...(options.pair ? { pair: options.pair } : {})}
+        {...(options.webGrants ? { webGrants: options.webGrants } : {})}
         {...(options.initialCommands !== undefined
           ? { initialCommands: options.initialCommands }
           : {})}

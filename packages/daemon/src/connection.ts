@@ -230,7 +230,16 @@ export interface ConnectionOptions {
    * present, only a `device` principal may call it.
    */
   readonly webGrants?: WebGrantIssuer;
+  /**
+   * List + revoke for the laptop (docs/feat/devices-web-grants.md D1), never
+   * mint: set by the host `serve`'s PLAIN route alone (`ws-server.ts`, when it
+   * has the device route). Honoured for a `token` principal only.
+   */
+  readonly webGrantAdmin?: WebGrantAdmin;
 }
+
+/** The narrow half of `WebGrantIssuer` the laptop reaches: no mint. */
+type WebGrantAdmin = Pick<WebGrantIssuer, "listWebGrants" | "revokeWebGrant">;
 
 /**
  * A host's own project-hooks answer before any client is asked (S4):
@@ -282,6 +291,7 @@ export class Connection {
   private readonly host: SessionHost;
   private readonly principal: ConnectionPrincipal;
   private readonly webGrants: WebGrantIssuer | undefined;
+  private readonly webGrantAdmin: WebGrantAdmin | undefined;
   private readonly attached = new Map<string, Attached>();
   /** This connection's watchers, by `watchId`; released when it goes away. */
   private readonly watches = new Map<string, Watched>();
@@ -360,6 +370,7 @@ export class Connection {
     this.external = options.external === true;
     this.principal = options.principal ?? { kind: "token" };
     this.webGrants = options.webGrants;
+    this.webGrantAdmin = options.webGrantAdmin;
     this.hooksTrustPrecheck = options.hooksTrustPrecheck;
     this.previewDial = options.previewDial ?? dialLoopback;
     this.tunnels = new PreviewTunnels((method, params) => this.peer.notify(method, params));
@@ -953,16 +964,17 @@ export class Connection {
         return this.host.sensorState(this.principal.id) satisfies SensorStateResult;
       }
       // Browser grants (docs/feat/web-grant-pairing.md §3): a paired PHONE mints,
-      // lists and revokes them. Device principal only, checked HERE (a `web`
-      // principal is already stopped by its allowlist, a `pairing` one by the
-      // gate above: two layers). The issuer is the principal's id, never a
-      // parameter. Synchronous, no lock (AGENTS §7 "don't serialize the peer").
+      // lists and revokes them; the laptop (`webGrantAdmin`) lists and revokes
+      // only. The principal is checked HERE (a `web` principal is already
+      // stopped by its allowlist, a `pairing` one by the gate above: two
+      // layers). The issuer is the principal's id, never a parameter.
+      // Synchronous, no lock (AGENTS §7 "don't serialize the peer").
       case Method.DeviceWebGrant:
         return this.webGrant(params as DeviceWebGrantParams) satisfies DeviceWebGrantResult;
       case Method.DeviceWebGrants:
         return this.webGrantList() satisfies DeviceWebGrantsResult;
       case Method.DeviceWebRevoke: {
-        const { issuer } = this.webGrantCaller();
+        const { issuer } = this.webGrantManager();
         return {
           revoked: issuer.revokeWebGrant((params as DeviceWebRevokeParams).grantId),
         } satisfies DeviceWebRevokeResult;
@@ -987,10 +999,23 @@ export class Connection {
    * `session/prompt` on this connection never delays it (AGENTS §7).
    */
   /**
+   * List/revoke callers (docs/feat/devices-web-grants.md D1): the phone, as
+   * `webGrantCaller`; or the laptop — a `token` principal on a connection the
+   * host `serve` wired `webGrantAdmin` into, under the id `""`, which issued no
+   * grant. Everyone else, and a `token` without the admin, is `Unauthorized`.
+   */
+  private webGrantManager(): { readonly id: string; readonly issuer: WebGrantAdmin } {
+    if (this.principal.kind === "token" && this.webGrantAdmin !== undefined) {
+      return { id: "", issuer: this.webGrantAdmin };
+    }
+    return this.webGrantCaller();
+  }
+
+  /**
    * The grant API's two gates, in order: a `device` principal (else
    * `Unauthorized` — the check that keeps a pod / plain-route / worker
    * connection out even if an issuer were wired), then the capability (absent
-   * → `MethodNotFound`, a host without the device route).
+   * → `MethodNotFound`, a host without the device route). The ONLY way to mint.
    */
   private webGrantCaller(): { readonly id: string; readonly issuer: WebGrantIssuer } {
     if (this.principal.kind !== "device") {
@@ -1035,7 +1060,7 @@ export class Connection {
   }
 
   private webGrantList(): DeviceWebGrantsResult {
-    const { id, issuer } = this.webGrantCaller();
+    const { id, issuer } = this.webGrantManager();
     const grants = issuer
       .listWebGrants(id)
       .slice(0, WEB_GRANTS_LIST_MAX)

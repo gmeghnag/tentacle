@@ -18,6 +18,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { WEB_GRANTS_NO_DAEMON } from "@tentacle/client";
 import {
   addDevice,
   deviceIdOf,
@@ -43,6 +44,17 @@ import {
   resolveDevice,
   revokeCommand,
 } from "../src/devices-cmd.ts";
+import { devicesWithBrowsersCommand, disconnectCommand } from "../src/devices-cmd.ts";
+import type { ProjectDaemonDeps } from "../src/web-grants-admin.ts";
+import {
+  CWD,
+  GRANT_A,
+  GRANT_B,
+  GRANT_C,
+  NOW,
+  fakeDaemon,
+  listing,
+} from "./support/web-grant-daemon.ts";
 
 const dirs: string[] = [];
 const newDir = (): string => {
@@ -686,5 +698,79 @@ describe("RA5: `phonesForProject` — the one fact `/remote-control on` states (
     ).toBe(2);
     // No registry at all: zero phones, never a guess.
     expect(phonesForProject([], new Map(), "here")).toBe(0);
+  });
+});
+
+// docs/feat/devices-web-grants.md T6: the browsers section and `disconnect`.
+describe("devices: browsers", () => {
+  const browserDeps = (deps: DevicesDeps, daemon: ProjectDaemonDeps) => ({
+    ...deps,
+    cwd: CWD,
+    now: () => NOW,
+    daemon,
+  });
+
+  test("`browsers:` comes after the phone table, one row each", async () => {
+    const configDir = newDir();
+    pairDevices(configDir, ["iPhone"]);
+    const d = fakeDaemon();
+    const result = await run(configDir, (deps) =>
+      devicesWithBrowsersCommand(browserDeps(deps, d.deps)),
+    );
+    expect(result.code).toBe(0);
+    const out = result.out.join("");
+    expect(out.indexOf("browsers:")).toBeGreaterThan(out.indexOf("iPhone"));
+    expect(out).toContain(
+      "browsers:\n  cd340000  Firefox · https://app.tentacle.so · chat · sess-012 · expires in 1h 0m · connected\n",
+    );
+  });
+
+  test("no daemon → says so and exits 0; a failed read goes to stderr, exit 0", async () => {
+    const configDir = newDir();
+    const d = fakeDaemon();
+    const none = await run(configDir, (deps) =>
+      devicesWithBrowsersCommand(browserDeps(deps, { ...d.deps, records: () => [] })),
+    );
+    expect(none.code).toBe(0);
+    expect(none.err.join("")).toContain(`browsers: ${WEB_GRANTS_NO_DAEMON}\n`);
+    expect(none.out).toEqual([]);
+    d.state.listError = true;
+    const failed = await run(configDir, (deps) =>
+      devicesWithBrowsersCommand(browserDeps(deps, d.deps)),
+    );
+    expect(failed.code).toBe(0);
+    expect(failed.err.join("")).toContain("the daemon could not be read");
+  });
+
+  const disconnect = (word: string, daemon: ProjectDaemonDeps) =>
+    run(newDir(), (deps) => disconnectCommand(word, browserDeps(deps, daemon)));
+
+  test("disconnected → 0, after a fresh list; already gone → 0", async () => {
+    const d = fakeDaemon([listing(GRANT_C)]);
+    const done = await disconnect("cd34", d.deps);
+    expect(done.code).toBe(0);
+    expect(done.out.join("")).toBe("disconnected Firefox (cd340000)\n");
+    expect(d.calls).toEqual(["list", `revoke ${GRANT_C}`]);
+    d.state.revokeResult = false;
+    const gone = await disconnect("cd34", d.deps);
+    expect(gone.code).toBe(0);
+    expect(gone.out.join("")).toBe("cd340000 was already gone\n");
+    expect(d.calls.slice(2)).toEqual(["list", `revoke ${GRANT_C}`]);
+  });
+
+  test("ambiguous, unknown, short, no daemon → 1 and NOTHING is revoked", async () => {
+    const d = fakeDaemon([listing(GRANT_A, "Firefox"), listing(GRANT_B, "Chrome")]);
+    const many = await disconnect("ab12", d.deps);
+    expect(many.code).toBe(1);
+    expect(many.err.join("")).toContain("more than one browser");
+    expect(many.err.join("")).toContain("Firefox");
+    expect(many.err.join("")).toContain("Chrome");
+    for (const word of ["ffff", "ab1"]) {
+      expect((await disconnect(word, d.deps)).code).toBe(1);
+    }
+    const none = await disconnect("ab120", { ...d.deps, records: () => [] });
+    expect(none.code).toBe(1);
+    expect(none.err.join("")).toContain(WEB_GRANTS_NO_DAEMON);
+    expect(d.calls.filter((call) => call.startsWith("revoke"))).toEqual([]);
   });
 });

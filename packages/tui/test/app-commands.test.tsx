@@ -97,6 +97,8 @@ describe("S0 command smoke: every built-in command answers", () => {
       "/remote-control",
       "/detach",
       "/pair",
+      // Its smoke cases are in `devices-command.test.tsx`.
+      "/devices",
       "/retry",
       "/attachment",
       "/attach",
