@@ -30,6 +30,12 @@ appId: so.tentacle.app
     timeout: 30000
 - tapOn:
     id: "open-settings"
+# The Browsers section (feat/web-grant-pairing) sits above Activity button: on the
+# 402 pt phone the row is below the fold, so scroll to it first.
+- scrollUntilVisible:
+    element:
+      id: "activity-button-floating"
+    direction: DOWN
 - tapOn:
     id: "activity-button-floating"
 # Hidden in Header mode (Owner Q1), shown with Floating. Maestro's text match is
@@ -73,6 +79,10 @@ appId: so.tentacle.app
     env:
       SHOT: "33-hub-opacity-band"
 # Scrolled down to the band (above): bring the back button back on screen.
+- scrollUntilVisible:
+    element:
+      id: "settings-back"
+    direction: UP
 - scrollUntilVisible:
     element:
       id: "settings-back"
@@ -228,6 +238,10 @@ appId: so.tentacle.app
     element:
       id: "settings-back"
     direction: UP
+- scrollUntilVisible:
+    element:
+      id: "settings-back"
+    direction: UP
 - tapOn:
     id: "settings-back"
 - extendedWaitUntil:
@@ -243,10 +257,18 @@ appId: so.tentacle.app
     id: "session-drawer"
 - tapOn:
     id: "drawer-settings"
+- scrollUntilVisible:
+    element:
+      id: "activity-button-header"
+    direction: DOWN
 - tapOn:
     id: "activity-button-header"
 - assertNotVisible:
     id: "hub-opacity-slider"
+- scrollUntilVisible:
+    element:
+      id: "settings-back"
+    direction: UP
 - tapOn:
     id: "settings-back"
 - assertNotVisible:

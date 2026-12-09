@@ -29,8 +29,16 @@ appId: so.tentacle.app
     timeout: 30000
 - tapOn:
     id: "open-settings"
+- scrollUntilVisible:
+    element:
+      id: "activity-button-header"
+    direction: DOWN
 - tapOn:
     id: "activity-button-header"
+- scrollUntilVisible:
+    element:
+      id: "settings-back"
+    direction: UP
 - tapOn:
     id: "settings-back"
 - tapOn:

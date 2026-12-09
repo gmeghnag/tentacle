@@ -30,12 +30,22 @@ appId: so.tentacle.app
     timeout: 30000
 - tapOn:
     id: "open-settings"
+# The Browsers section (feat/web-grant-pairing) sits above Activity button: on the
+# 402 pt phone the row is below the fold, so scroll to it first.
+- scrollUntilVisible:
+    element:
+      id: "activity-button-floating"
+    direction: DOWN
 - tapOn:
     id: "activity-button-floating"
 # feat/mobile-hub-center, owner 6: the list-end switch belongs to the FLOATING
 # button, so it exists in exactly this state (and not with the header pill, below).
 - assertVisible:
     id: "activity-list-end"
+- scrollUntilVisible:
+    element:
+      id: "settings-back"
+    direction: UP
 - tapOn:
     id: "settings-back"
 - tapOn:
@@ -133,11 +143,19 @@ appId: so.tentacle.app
     id: "session-drawer"
 - tapOn:
     id: "drawer-settings"
+- scrollUntilVisible:
+    element:
+      id: "activity-button-header"
+    direction: DOWN
 - tapOn:
     id: "activity-button-header"
 # …and the row is gone with the button it configures (feat/mobile-hub-center D7).
 - assertNotVisible:
     id: "activity-list-end"
+- scrollUntilVisible:
+    element:
+      id: "settings-back"
+    direction: UP
 - tapOn:
     id: "settings-back"
 - extendedWaitUntil:
