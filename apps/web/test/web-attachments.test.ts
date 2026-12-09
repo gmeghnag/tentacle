@@ -40,7 +40,8 @@ const PDF = new TextEncoder().encode("%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF\n")
 const file = (bytes: Uint8Array, name: string) =>
   new File([bytes as Uint8Array<ArrayBuffer>], name);
 
-async function start(scope: "chat" | "read" = "chat") {
+/** `pageScope: null` = the page was never told its scope (the daemon grant stays Chat). */
+async function start(scope: "chat" | "read" = "chat", pageScope: "chat" | "read" | null = scope) {
   const { host, extracted } = serveHost([[text("seen"), done]], { store: true });
   phoneOn(host);
   const spy = newSpy();
@@ -48,7 +49,7 @@ async function start(scope: "chat" | "read" = "chat") {
     channelFactory: webDialer(() => host, spy, scope),
     sessionId: "S",
     version: "0",
-    scope,
+    ...(pageScope === null ? {} : { scope: pageScope }),
     imageEffects: fx,
     onEnded: () => {},
   });
@@ -154,6 +155,15 @@ describe("attachments from the page", () => {
     const { spy, web } = await start("read");
     expect(web.view().attach).toEqual({ kind: "off", reason: S.attachReadOnly });
     await web.attach([file(png(6), "a.png")]);
+    expect(web.view().chips).toEqual([]);
+    expect(spy.sent).not.toContain("blob/open");
+    web.close();
+  });
+
+  test("no scope handed to the page fails closed: off as Read-only, no blob/open", async () => {
+    const { spy, web } = await start("chat", null);
+    expect(web.view().attach).toEqual({ kind: "off", reason: S.attachReadOnly });
+    await web.attach([file(png(8), "b.png")]);
     expect(web.view().chips).toEqual([]);
     expect(spy.sent).not.toContain("blob/open");
     web.close();

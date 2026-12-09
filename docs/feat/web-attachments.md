@@ -204,6 +204,32 @@ Gate before done: `bun run check` (typecheck, lint, test) green against the base
 
 **Unverified:** `image-effects.ts` and the Composer's drop/paste/file-input wiring run only in a real browser (Bun has no canvas or DOM here). To verify: on the deployed page, attach a HEIC, a 4000 px JPEG and a PDF by picker, drop and paste, then check the chips and the `[image: …]` / `[pdf: …]` lines. No mobile change, so the simulator gate was not run.
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-09*
+
+Tests only; no production file changed.
+
+- **MEDIUM 1 (FIXED)** — `apps/web/test/link-driver.test.ts`: `a granted {chat,read} link dials the session with scope {chat,read}`. It drives the real driver over the fake mailbox (open → sealed `card` → sealed `granted` with that scope) and asserts the injected `start` gets `scope` and `sessionId`. `FakeSocket` gained `message(data)`.
+- **LOW 3 (FIXED)** — `apps/web/test/web-attachments.test.ts`: `no scope handed to the page fails closed`. A Chat grant on the daemon, no `scope` on the page → the paperclip is off with `S.attachReadOnly`, no chip, no `blob/open`. `start()` takes `pageScope` (`null` = not passed).
+- **LOW 2 (not fixed, noted)**: a chip given back after a refusal can still go over the 5-chip cap. It can be recovered by removing chips, and the review asked only for a note.
+
+**Red (mutation = the reviewer's, source restored, `git diff --stat` empty after each):**
+
+```
+# link-driver.ts: line `scope: effect.granted.scope,` deleted
+Expected: "chat"  Received: undefined
+(fail) page driver > a granted chat link dials the session with scope chat
+Expected: "read"  Received: undefined
+(fail) page driver > a granted read link dials the session with scope read
+ 3 pass / 2 fail
+# web-session.ts: `input.scope !== "chat"` → `input.scope === "read"` (fail open)
+(fail) attachments from the page > no scope handed to the page fails closed: off as Read-only, no blob/open
+ 6 pass / 1 fail
+```
+
+**Green:** `apps/web/test/` 117 pass / 0 fail; `bunx biome check` on the 2 files: clean; `tsc -p apps/web --noEmit`: clean. The full gate is the orchestrator's.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-09* (fresh context; same model as the planner, different from the executor)
