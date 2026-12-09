@@ -519,3 +519,4 @@ exclusive presets need a way back to the base scene.
 Next: promote → `feat/scene3d-core` (S1), then S2a / S3.
 
 *— claude-opus-5-5, 2026-12-09 (orchestrator, recording the owner's answers)*
+- **Parked (owner 2026-12-09, «ci penso»):** 3D rendered INSIDE the TUI. Level 1: a pure software rasterizer (half-block `▀`, 2 px per cell, ~100×60 px in a 100×30 box), interactive (arrows/±/variant keys, ~15–20 fps through the line-diff renderer), works in Terminal.app. Level 2: real pixels via the Kitty/iTerm2 graphics protocols (not Terminal.app; needs a sanctioned seam in the Ink renderer). Not queued; the agreed `^X^O` browser viewer stands.
