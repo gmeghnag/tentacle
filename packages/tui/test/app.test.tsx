@@ -2739,8 +2739,8 @@ describe("idle warm of the other Ctrl+O view", () => {
         app.stdin.write("\r");
         await delay(150);
         // `streamTurn`'s catch (App.tsx:1014, `main:1012`) failed the turn, as on `main`
-        // and with `main`'s exact text (`String(error)` of an Error).
-        expect(app.lastFrame() ?? "").toContain(`⎿ Error: ${boom}`);
+        // with the reason only (no class name or `Error:`, error-detail-clean).
+        expect(app.lastFrame() ?? "").toContain(`⎿ ${boom}`);
       } finally {
         chunk.mockRestore();
         app.unmount();

@@ -13,7 +13,9 @@
  * C0/C1 controls (D5), so no field can inject an escape or forge a line.
  */
 
-/** Every message's stable code, `<area>.<snake_case>`. Closed: a typo is a type error. */
+import { splitError } from "@tentacle/core";
+
+/** Every message's stable code,`<area>.<snake_case>`. Closed: a typo is a type error. */
 export const SAY_CODES = [
   "usage.invalid",
   "detach.daemon",
@@ -240,9 +242,5 @@ export function withSubject(subject: string, line: string): string {
  * '…' (EEXIST)`.
  */
 export function whyOf(error: unknown): { why: string; errno?: string } {
-  const message = error instanceof Error ? error.message : String(error);
-  const code = (error as { code?: unknown } | null)?.code;
-  if (typeof code !== "string" || !/^E[A-Z0-9]+$/.test(code)) return { why: message };
-  const prefix = `${code}: `;
-  return { why: message.startsWith(prefix) ? message.slice(prefix.length) : message, errno: code };
+  return splitError(error);
 }

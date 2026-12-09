@@ -184,12 +184,13 @@ describe("a one-shot run is a saved session", () => {
     expect(listed).toContain(uid);
   });
 
-  test("3+4: the first call fails: the file ends in turn_end error, the error keeps its class", async () => {
+  test("3+4: the first call fails: the file ends in turn_end error, the error shows no class", async () => {
     // Mutations: drop `saveNow()` → no file; print the client's error → `TurnFailedError`.
     const r = await run(["--", "go"]);
     expect(r.code).toBe(1);
     expect(r.out).toBe("");
-    expect(r.err).toContain("[error] ModelRequestError: model request failed with status 400");
+    expect(r.err).toContain("[error] model request failed with status 400");
+    expect(r.err).not.toContain("ModelRequestError");
     expect(r.err).not.toContain("TurnFailedError");
     const uid = uidOf(r.err);
     const entries = await logEntries(`${uid}.jsonl`);

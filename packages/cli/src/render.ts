@@ -9,6 +9,7 @@ import {
   describeNotice,
   describeRepairs,
   emptyTurnNotice,
+  errorDetail,
   noticePlainText,
   toolLabel,
 } from "@tentacle/core";
@@ -115,7 +116,7 @@ export function atLineStartAfter(was: boolean, chunk: string): boolean {
  * streamed text, and no blank line when the cursor is already at a line start.
  */
 export function errorLine(error: unknown, atLineStart: boolean): string {
-  return `${atLineStart ? "" : "\n"}[error] ${String(error)}\n`;
+  return `${atLineStart ? "" : "\n"}[error] ${errorDetail(error)}\n`;
 }
 
 /** What one event writes to each stream: `out` (stdout, the answer), `err` (stderr, the trace). */

@@ -17,9 +17,15 @@ describe("modelErrorNotice", () => {
 
   test("the same failure on a LOCAL agent is rendered exactly as before (no hint)", () => {
     expect(modelErrorNotice(remote401, false)).toBe(remote401);
-    // A local failure is `String(error)`, byte for byte — every existing test pins it.
-    expect(modelErrorNotice(new Error("boom"), false)).toBe("Error: boom");
+    // A local failure shows the reason only: no class name, no `Error:`.
+    expect(modelErrorNotice(new Error("boom"), false)).toBe("boom");
     expect(modelErrorNotice("raw", false)).toBe("raw");
+  });
+
+  test("a local errno failure reads `sentence (CODE)`; an empty message says `turn failed`", () => {
+    const epipe = Object.assign(new Error("EPIPE: broken pipe, write"), { code: "EPIPE" });
+    expect(modelErrorNotice(epipe, false)).toBe("broken pipe, write (EPIPE)");
+    expect(modelErrorNotice(new Error(""), false)).toBe("turn failed");
   });
 
   test("a network failure that names the endpoint is a model failure too", () => {

@@ -78,3 +78,4 @@ export * from "./workflow-ledger.ts";
 export * from "./work-unit.ts";
 export * from "./capabilities.ts";
 export * from "./session-ref.ts";
+export * from "./error-reason.ts";
