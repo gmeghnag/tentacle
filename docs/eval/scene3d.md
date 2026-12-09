@@ -413,3 +413,99 @@ Adversarial notes against this eval's own recommendation:
 Next: S0 — HTML mockups (≥2 variants each, `docs/MOCKUP-BRIEF.md`) + the format bench.
 
 *— claude-opus-5-5, 2026-12-09 (orchestrator, recording the owner's answers)*
+
+### S0 results (2026-12-09)
+
+*— claude-opus-5-5, 2026-12-09*
+
+**Verdict: the format holds. Qwen4 writes valid scenes, and sensible ones.**
+29/30 calls were valid on the first try and 30/30 after one retry, against a
+target of ≥ 80 % after one retry. The scenes are also plausible when rendered:
+the balcony, a spiral staircase with 13 fanned treads, an L-kitchen with its
+island, a shed with a pitched roof. I checked this by eye on a poster of every
+scene, not only with the validator. Sonnet 5.5 scored 10/10 on the first try,
+but it is about 7× slower per scene. D1 stands as written. Neither model needed
+a smaller primitive set.
+
+**Setup.** The candidate format is D1/D5 written as a JSON Schema (draft
+2020-12, recursive `group`). It was given as the parameters of ONE tool,
+`scene3d`, whose description follows the `chart.ts` style and includes the
+balcony example. A hand validator mirrors the schema plus the D5 limits and
+returns every error with its fix (the `chart.ts:74-79` pattern). There were 10
+Italian prompts with real measures and named views: balcony, bedroom, shelf,
+straight staircase, L-kitchen, shed, desk, spiral staircase, three vases and
+bathroom. `tool_choice: auto` was used for both models (qwengine refuses a
+forced choice with `tool_choice_not_supported`). An invalid first try got the
+validator's errors back as the tool result, then one retry. Qwen4
+(`Integral-Inference/Qwen4-35B-A3B-NVFP4`, the gab profile's endpoint) ran
+3 runs × 10 prompts. `claude-sonnet-5-5` (Messages API, no extended thinking)
+ran 1 run × 10 prompts. Scripts, raw responses and every scene are in
+`.tentacle/tmp/scene3d/bench/` (gitignored). The poster gallery is in
+`.tentacle/mockups/scene3d/png/bench-galleria-scene.png`.
+
+| model | calls | valid 1st try | valid after 1 retry | output tokens median (max) | of which reasoning, median | scene bytes median (max) | time per call, median |
+|---|---|---|---|---|---|---|---|
+| Qwen4-35B-A3B | 30 | 29/30 | 30/30 | 4566 (15084) | 2532 | 3252 (7735) | 5.3 s |
+| Sonnet 5.5 | 10 | 10/10 | 10/10 | 5199 (9222) | 0 | 4912 (8296) | 35.2 s |
+
+| prompt | Qwen4 1st try | Qwen4 output tok r1/r2/r3 | Qwen4 bytes r1/r2/r3 | Sonnet 1st try | Sonnet output tok | Sonnet bytes |
+|---|---|---|---|---|---|---|
+| balcony | 3/3 | 3733/2787/4092 | 4350/3931/3906 | valid | 4945 | 4800 |
+| bedroom | 3/3 | 5494/7882/4300 | 4897/4318/3286 | valid | 5452 | 5023 |
+| shelf | 3/3 | 7424/9065/9660 | 5894/6082/4944 | valid | 7652 | 6508 |
+| staircase | 3/3 | 5489/4964/4503 | 2938/2897/3014 | valid | 4769 | 3454 |
+| kitchen | 3/3 | 3374/4354/3745 | 2719/2159/1898 | valid | 7026 | 6317 |
+| shed | 3/3 | 6328/7535/5047 | 2635/3175/2858 | valid | 4729 | 3638 |
+| desk | 3/3 | 3294/4679/3922 | 3217/3640/4364 | valid | 6368 | 5359 |
+| spiral | 2/3 (fixed by the retry) | 12437/15084/12735 | 7673/7735/7203 | valid | 9222 | 8296 |
+| vases | 3/3 | 1873/1850/1787 | 1731/1922/1735 | valid | 2353 | 2046 |
+| bathroom | 3/3 | 4628/4331/4146 | 2990/3035/3665 | valid | 3847 | 3391 |
+
+Qwen4's output tokens include its reasoning (`reasoning_tokens`, a median of
+55 %). The only Qwen4 failure was a dangling reference, `"material":" ferro"`
+with a leading space. A JSON Schema cannot express that, and the retry fixed it
+on the first attempt with 4.6k tokens. Scene sizes are 1.7–8.3 KB, so the
+64 KiB cap (Q4) leaves ≈ 8× headroom over the largest scene. Sonnet's whole
+bench used 56k output tokens.
+
+**Findings to carry into S1/S2** (seen in the rendered posters, not by the validator):
+
+- **Variants:** Qwen4 matched the requested count in 20/30 calls. In 9 of the
+  others it ADDED presets, mostly combined ones («Sera + senza pensili», «Tenda + giorno»):
+  the example's «Together» teaches combining. Only 1/30 (bedroom r3) dropped a
+  requested view. Sonnet matched in 10/10. The description should say "one
+  preset per view the user asked for; add a combination only if asked".
+- **Dimensions are not tied to objects:** an «awning 2.60 m» line still shows
+  when the awning is hidden. S1 should add an optional `dimension.for: <id>`
+  that hides the line with its object.
+- **Model cameras often crop:** both models crop. S2 should keep the model's
+  viewing direction and fit the distance to the visible scene's bounding sphere
+  (the mockups do this).
+- **Rooms hide their interior:** the walls facing the camera hide the room
+  (bathroom, bedroom), for both models. S2 needs camera-facing wall cut-away (or
+  back-face culling of walls) for room-like scenes.
+
+**Caveats.** The validator is the candidate, not S1's, so a stricter S1 may
+count differently. It is unknown whether qwengine constrains tool arguments to
+the schema. If it does, structural validity is partly the engine's work, but
+the semantic checks (references, ids, limits) are not. There was only one
+Sonnet run, and all prompts were Italian.
+
+**Mockups** (`docs/MOCKUP-BRIEF.md`, kit `K.*`, new pieces as «nuovo»). They are
+in `.tentacle/mockups/scene3d/`: `index.html` plus
+`riga|attiva|schermo-intero|tui.inline.html`, with light and dark PNGs in
+`png/`. Each piece has 2 variants. The recommended set:
+
+- **Row A:** mono caption `Balcony · 3D`, the poster on the conversation
+  background, a glass «Tap to explore» pill, ⤢, and preset chips always visible
+  with an explicit «Default».
+- **Active A:** same size (no jump), a hairline frame plus «Drag to rotate ·
+  pinch to zoom», ↺ after a rotation. The selected chip is filled, has a ✓ and
+  is bold.
+- **Full screen A:** immersive, glass ✕/title/↺, a preset capsule at the bottom.
+- **TUI A:** a summary line, a 9-row braille wireframe, then
+  `^X^O open in browser · rotate it on your phone: /remote-control`.
+
+The 3D in the mockups is the real Qwen4 balcony scene (run 1, names translated
+to English), drawn by a mockup-only projector. «Default» is new against D1:
+exclusive presets need a way back to the base scene.
