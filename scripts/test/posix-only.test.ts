@@ -257,7 +257,8 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
     ["packages/tools/test/heic-convert.test.ts", 2],
     // SIGHUP delivery to a real process (docs/feat/windows-signals.md T5), and a
     // real pty closing under the TUI (docs/fix/apps-down-on-exit.md).
-    ["packages/tui/test/terminal-exit-net.test.ts", 2],
+    // +1 (fix/tui-orphan-spin): a revoked pty with no SIGHUP ends the real TUI.
+    ["packages/tui/test/terminal-exit-net.test.ts", 3],
   ],
 };
 
