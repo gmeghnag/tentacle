@@ -12,6 +12,7 @@
  *   once the page is attached), then the renderer; a poster is written back, and
  *   a failed write still shows the poster (its data uri);
  * - no answer in time (20 s) fails the key RETRYABLE and reloads the page;
+ * - a `webgl` failure (the page's context is lost for good) does the same;
  * - the page's content process killed: reload and requeue that poster ONCE, then
  *   fail it;
  * - the page asset unavailable: every pending poster fails (never an endless
@@ -228,6 +229,14 @@ export function createScene3dRenderService(
       inFlight = null;
       if (reply.t === "failed") {
         set(job.key, { status: "failed", retry: reply.code === "webgl" });
+        if (reply.code === "webgl") {
+          // The page's lost context never comes back: reload it (as on a
+          // timeout); the queue waits for the fresh page's attach.
+          const dead = port;
+          port = null;
+          dead?.reload();
+          return;
+        }
       } else if (files === undefined || stamp === null) {
         done(job.key, reply.png);
       } else {

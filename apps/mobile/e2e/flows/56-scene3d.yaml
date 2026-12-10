@@ -50,6 +50,12 @@ appId: so.tentacle.app
 - assertVisible:
     id: "scene3d-mocked-.*-full-chip-0"
     text: "✓ Sera"
+# `-full-ready` exists only once the page drew its first frame (its `ready`);
+# a silent page turns `-full-failed` at 20 s instead (scene3dFullStatus).
+- extendedWaitUntil:
+    visible:
+      id: "scene3d-mocked-.*-full-ready"
+    timeout: 25000
 - assertNotVisible:
     id: "scene3d-mocked-.*-full-failed"
 - runFlow:

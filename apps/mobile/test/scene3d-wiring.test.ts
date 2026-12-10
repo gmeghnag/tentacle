@@ -43,9 +43,7 @@ describe("scene3d WebViews", () => {
     expect(p.allowFileAccess).toBe(false);
     const html = p.html ?? "";
     expect(html.endsWith("<html>PAGE</html>")).toBe(true);
-    expect(html.startsWith('<!doctype html><meta http-equiv="Content-Security-Policy"')).toBe(
-      true,
-    );
+    expect(html.startsWith('<!doctype html><meta http-equiv="Content-Security-Policy"')).toBe(true);
     expect(p.html).toContain("connect-src 'none'");
     expect(code("scene3d-display.ts")).toContain(
       "return htmlViewerProps({ body: page, network: false, scripts: true });",

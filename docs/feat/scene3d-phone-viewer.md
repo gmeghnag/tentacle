@@ -489,6 +489,50 @@ the TUI slice pins it with its own test); dark-mode screenshots; e2e red run on
 the base commit (a second iOS build — at base `scene3d` is not registered, so
 the call is an error and only the generic tool row can appear).
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-10*
+
+Review round 1 findings, each red before green; every mutation reverted (tree
+checked with `git status`):
+
+1. HIGH — `TranscriptRow.tsx:19,817`: `PixelRatio` dropped, `pixelRatio:
+   screen.scale` (the `useWindowDimensions()` already there). Red:
+   `chart-view.test.ts` → `SyntaxError: Export named 'PixelRatio' not found`;
+   green: the 7 named files 80/80.
+2. MEDIUM — `visuals` now holds `scene3d`: expectations updated in
+   `config/test/load.test.ts` (2), `client/test/pending-capabilities.test.ts` (3,
+   incl. the partial-group case), `daemon/test/tool-toggles.test.ts` (2). Red 5
+   fail → green 57/57. Mutation: `scene3d` out of `visuals` → 5 fail.
+3. MEDIUM — `cli/test/models-pod.test.ts`: the unpublished fixture model is now
+   `unpublished` (URL, id, key renamed alike); the sentinel list is unchanged in
+   strength. Red `found: true` → green 19/19. Mutation: the word `unpublished`
+   appended to the scene3d description → 1 fail (`"secret": "unpublished"`).
+4. MEDIUM — `bun run mockup-kit` regenerated `tools/mockup-kit/generated/*`
+   (+5 scene3d tokens). Red `no drift` fail → green 79/79.
+5. MEDIUM — `biome check --write apps/mobile/test/scene3d-wiring.test.ts`.
+6. MEDIUM — `scene3d-render-service.ts` `receive`: a `failed{webgl}` reply now
+   fails the key retryable, drops the port and reloads the page (as the
+   timeout); the queue waits for the fresh page's `attach`. New test «a webgl
+   failure reloads the page…»: red (`reloads` 0, expected 1) → green 9/9.
+   Mutation: reload kept but the dead port kept (no `port = null`/`return`) →
+   1 fail (the queued poster went to the dead page).
+7. MEDIUM — full screen: pure `scene3dFullStatus` + `SCENE3D_FULL_TIMEOUT_MS`
+   (20 s) in `scene3d-display.ts`; `Scene3dFullScreen.tsx` folds every event
+   through it, arms the timeout on mount (cleared on unmount), and its scene
+   container's testID is `-ready` once the page's `ready` (first frame drawn)
+   arrived. New `test/scene3d-full-status.test.ts`: red with the timeout
+   ignored (`Received: "loading"`) → green 4/4; mutation «failure not final» →
+   1 fail. `56-scene3d.yaml` now waits for `-full-ready` (25 s) before
+   asserting no `-failed`. e2e on 0B43D716: `GATE PASS — 1 passed, 0 failed
+   (90 s)`; mutation (testID never `-ready`, i.e. the shipped component) →
+   `GATE FAIL — 0 passed, 1 failed (86 s)` at `scene3d-mocked-.*-full-ready is
+   visible`; restored → `GATE PASS — 1 passed, 0 failed (111 s)`.
+
+Gate (narrow, per the token budget): 26 touched/covering files 356/356 pass;
+`biome check` on the 12 changed files clean; `tsc -p apps/mobile` clean. The
+full `bun run check` is the orchestrator's script.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-10* (fresh context; same model family as the planner, executor was DeepSeek)

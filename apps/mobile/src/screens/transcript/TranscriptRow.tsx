@@ -16,7 +16,7 @@
 import { NOTICE_CONNECTOR, NOTICE_GLYPH, noticeHeadline } from "@tentacle/core";
 import type { ArtifactMeta } from "@tentacle/protocol";
 import { type JSX, type ReactNode, useState } from "react";
-import { Image, PixelRatio, Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
+import { Image, Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
 import {
   type BandFill,
   type PreviewCardView,
@@ -814,7 +814,7 @@ function Scene3dRowView(props: RowProps): JSX.Element {
   const view = scene3dRowView(tool, {
     palette: props.palette,
     width,
-    pixelRatio: PixelRatio.get(),
+    pixelRatio: screen.scale,
     locale,
     selected,
   });

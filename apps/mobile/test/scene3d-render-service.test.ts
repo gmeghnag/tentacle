@@ -149,6 +149,32 @@ describe("scene3d render service", () => {
     expect(s.state("b")).toEqual({ status: "failed", retry: true });
   });
 
+  test("a webgl failure reloads the page: the queue and the retry go to the fresh page, never the dead one", async () => {
+    // The page's lost context is sticky (no `webglcontextrestored`): asking the
+    // same page again would fail every later poster of the session.
+    const t = fakeTimers();
+    const s = createScene3dRenderService({ cache: createScene3dCache(), timers: t.timers });
+    const p1 = fakePort();
+    s.attach(p1.port, "stamp");
+    s.request(job("b"));
+    s.request(job("c"));
+    await flush();
+    s.receive(JSON.stringify({ t: "failed", id: p1.injected[0]?.id, code: "webgl" }));
+    await flush();
+    expect(s.state("b")).toEqual({ status: "failed", retry: true });
+    expect(p1.reloads()).toBe(1);
+    s.request(job("b"));
+    await flush();
+    expect(p1.injected.map((r) => r.scene)).toEqual([job("b").canonical]);
+    const p2 = fakePort();
+    s.attach(p2.port, "stamp");
+    await flush();
+    expect(p2.injected.map((r) => r.scene)).toEqual([job("c").canonical]);
+    s.receive(JSON.stringify({ t: "poster", id: p2.injected[0]?.id, png: PNG }));
+    await flush();
+    expect(p2.injected.map((r) => r.scene)).toEqual([job("c").canonical, job("b").canonical]);
+  });
+
   test("content process killed: requeued once on the reloaded page, then failed", async () => {
     const t = fakeTimers();
     const s = createScene3dRenderService({ cache: createScene3dCache(), timers: t.timers });

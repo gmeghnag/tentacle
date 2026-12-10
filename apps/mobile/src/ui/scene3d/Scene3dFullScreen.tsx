@@ -15,7 +15,13 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import { navigationPredicate, webViewParts } from "../../artifact-viewer.ts";
 import { parseScene3dMessage } from "../../scene3d-bridge.ts";
-import { type Scene3dUiWords, scene3dViewerProps } from "../../scene3d-display.ts";
+import {
+  SCENE3D_FULL_TIMEOUT_MS,
+  type Scene3dFullStatus,
+  type Scene3dUiWords,
+  scene3dFullStatus,
+  scene3dViewerProps,
+} from "../../scene3d-display.ts";
 import { loadScene3dPage } from "../../scene3d-render-expo.ts";
 import type { Scene3dRowView } from "../../scene3d-row.ts";
 import type { Palette } from "../../theme.ts";
@@ -39,7 +45,9 @@ export function Scene3dFullScreen(p: Scene3dFullScreenProps): JSX.Element {
   const { view, words, palette, testID } = p;
   const insets = useSafeAreaInsets();
   const [page, setPage] = useState<string | null>(null);
-  const [status, setStatus] = useState<"loading" | "ready" | "failed">("loading");
+  const [status, setStatus] = useState<Scene3dFullStatus>("loading");
+  const note = (event: "ready" | "failed" | "timeout") =>
+    setStatus((s) => scene3dFullStatus(s, event));
   const [variant, setVariant] = useState<number | null>(p.variant);
   const [describe, setDescribe] = useState(false);
   const web = useRef<WebView<object> | null>(null);
@@ -52,10 +60,16 @@ export function Scene3dFullScreen(p: Scene3dFullScreenProps): JSX.Element {
     let live = true;
     loadScene3dPage().then(
       (html) => live && setPage(html),
-      () => live && setStatus("failed"),
+      () => live && setStatus((s) => scene3dFullStatus(s, "failed")),
+    );
+    // A page that never answers `show` must not stay blank forever.
+    const timer = setTimeout(
+      () => setStatus((s) => scene3dFullStatus(s, "timeout")),
+      SCENE3D_FULL_TIMEOUT_MS,
     );
     return () => {
       live = false;
+      clearTimeout(timer);
     };
   }, []);
 
@@ -95,11 +109,11 @@ export function Scene3dFullScreen(p: Scene3dFullScreenProps): JSX.Element {
           }
           onMessage={(event: WebViewMessageEvent) => {
             const reply = parseScene3dMessage(event.nativeEvent.data, new Set([id]));
-            if (reply?.t === "ready") setStatus("ready");
-            else if (reply?.t === "failed") setStatus("failed");
+            if (reply?.t === "ready") note("ready");
+            else if (reply?.t === "failed") note("failed");
           }}
-          onContentProcessDidTerminate={() => setStatus("failed")}
-          onError={() => setStatus("failed")}
+          onContentProcessDidTerminate={() => note("failed")}
+          onError={() => note("failed")}
           scrollEnabled={false}
           bounces={false}
           source={source}
@@ -128,7 +142,7 @@ export function Scene3dFullScreen(p: Scene3dFullScreenProps): JSX.Element {
           style={StyleSheet.absoluteFill}
           accessible
           accessibilityLabel={view.a11yLabel}
-          testID={`${testID}-scene`}
+          testID={status === "ready" ? `${testID}-ready` : `${testID}-scene`}
         >
           {body}
         </View>

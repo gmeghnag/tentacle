@@ -68,6 +68,25 @@ export function scene3dBlockBody(
   return { kind: "loading" };
 }
 
+/** How long the full screen waits for the page's `ready` before it says it failed. */
+export const SCENE3D_FULL_TIMEOUT_MS = 20_000;
+
+export type Scene3dFullStatus = "loading" | "ready" | "failed";
+
+/**
+ * The full screen's status after one event: `ready` only from the page's own
+ * `ready` (its first frame drawn); any failure is final; a page still silent at
+ * the timeout has failed (never a blank screen forever), a drawn one stays.
+ */
+export function scene3dFullStatus(
+  current: Scene3dFullStatus,
+  event: "ready" | "failed" | "timeout",
+): Scene3dFullStatus {
+  if (current === "failed") return "failed";
+  if (event === "timeout") return current === "loading" ? "failed" : current;
+  return event;
+}
+
 /** A VoiceOver action's effect: open full screen on a preset, or show the description. */
 export function scene3dA11yEffect(
   actionName: string,
