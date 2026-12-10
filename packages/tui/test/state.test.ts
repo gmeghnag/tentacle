@@ -400,7 +400,7 @@ describe("reconnect events (docs/feat/client-reattach.md)", () => {
     expect(lost.items.at(-1)).toMatchObject({
       kind: "notice",
       level: "warn",
-      text: "Daemon lost: turn interrupted. Type to continue.",
+      text: "Connection lost: turn interrupted, type to continue",
     });
   });
 

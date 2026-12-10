@@ -339,6 +339,30 @@ context-reset, foreign-turns, snapshot-times, and the TUI app/clear/state/turn-f
 send-now/session-link files plus the new one): `457 pass, 0 fail`. `biome check` on the 9
 changed files: clean. Full `bun run check` is the orchestrator's gate.
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-10*
+
+**Review #1 (HIGH, gate red on the notice wording): FIXED with the Review's option (a).**
+`TURN_LOST_NOTICE` (`packages/tui/src/state.ts:514-516`) is now
+`warning("Connection lost: turn interrupted, type to continue")`. There is no full stop
+and no machinery noun, so it follows the owner's later writing rules
+(docs/eval/notices-audit.md §3, enforced by `notice-wording.test.ts`). It keeps D2's
+meaning and stays one line. **Drift from D2:** the exact text differs from the 2026-11-07
+owner-approved text. If the owner wants the original text back, option (b) is a per-line
+exemption in the wording test. The same string was updated in `state.test.ts:403`,
+`turn-feed.test.ts:78`, `silent-turn-end.test.tsx:34` and the changelog fragment. It
+doesn't collide with the dedupe headline `CONNECTION_DROPPED_HEADLINE` ("Connection to the
+model dropped").
+
+- **Red** (before the edit): `notice-wording.test.ts` gives `4 pass, 2 fail`: `state.ts:514 Daemon
+  lost: turn interrupted. Type to continue.` fails "no full stop" and "no machinery noun".
+- **Green:** notice-wording + state + turn-feed + silent-turn-end gives `57 pass, 0 fail`.
+  `biome check` on the 4 touched TS files is clean.
+- **Mutation** (the old text restored in `state.ts` only, then reverted): notice-wording
+  + turn-feed gives `26 pass, 3 fail` (the two wording rules + `historyNotice`'s exact
+  notice). After the revert, the 4 files give `57 pass, 0 fail` again.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-10* (fresh context; same model as the plan's author, a different model from the executor)

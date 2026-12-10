@@ -31,7 +31,7 @@ const strip = (s: string | undefined) =>
   // biome-ignore lint/suspicious/noControlCharactersInRegex: SGR stripping
   (s ?? "").replace(/\x1b\[[0-9;]*m/g, "");
 
-const NOTICE = "Daemon lost: turn interrupted. Type to continue.";
+const NOTICE = "Connection lost: turn interrupted, type to continue";
 
 const env: ExecutionEnvironment = {
   id: "e",

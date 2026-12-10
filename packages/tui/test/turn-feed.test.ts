@@ -75,7 +75,9 @@ describe("historyNotice (docs/fix/silent-turn-end.md)", () => {
   test("a replace after a lost turn says so; a clear says it cleared; any other replace says nothing", () => {
     expect(historyNotice({ reason: null, lostTurn: true, ownClear: false })).toBe(TURN_LOST_NOTICE);
     // The owner's text, whole, as a warning (no `RpcError:` prefix, no detail).
-    expect(TURN_LOST_NOTICE).toEqual(warning("Daemon lost: turn interrupted. Type to continue."));
+    expect(TURN_LOST_NOTICE).toEqual(
+      warning("Connection lost: turn interrupted, type to continue"),
+    );
     expect(historyNotice({ reason: "clear", lostTurn: false, ownClear: true })).toBe(
       CLEARED_NOTICE,
     );

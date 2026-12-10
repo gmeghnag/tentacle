@@ -1,1 +1,1 @@
-- **A lost daemon no longer ends a turn silently.** When a pod daemon dies mid-turn and the session is restored, the TUI now says "Daemon lost: turn interrupted. Type to continue." under the restored transcript.
+- **A lost daemon no longer ends a turn silently.** When a pod daemon dies mid-turn and the session is restored, the TUI now says "Connection lost: turn interrupted, type to continue" under the restored transcript.

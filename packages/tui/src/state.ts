@@ -511,7 +511,9 @@ const TURN_FAILED_HEADLINE = "The model returned an error";
  * history: said once, under the restored transcript (the replace wiped the
  * failed turn's row — docs/fix/silent-turn-end.md, owner's text).
  */
-export const TURN_LOST_NOTICE: Notice = warning("Daemon lost: turn interrupted. Type to continue.");
+export const TURN_LOST_NOTICE: Notice = warning(
+  "Connection lost: turn interrupted, type to continue",
+);
 
 /** End a turn abnormally (e.g. a model/network error), surfacing a message. */
 export function failTurn(stateIn: DisplayState, message: string, _now: number): DisplayState {
