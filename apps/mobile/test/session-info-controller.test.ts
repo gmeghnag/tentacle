@@ -24,6 +24,7 @@ import {
   type SessionInfoState,
   createSessionInfo,
 } from "../src/session-info-controller.ts";
+import { mcpSection, skillsSection } from "../src/session-info.ts";
 import { toolsSummary } from "../src/tools-view.ts";
 
 const emptySkills: SessionSkillsResult = { slash: [], skills: [], problems: [], moreProblems: 0 };
@@ -115,6 +116,10 @@ function port(over: Partial<InfoPort> = {}): {
 
 const view = (state: SessionInfoState) => state.view;
 
+/** MCP/skills live in the Tools sheet now: read them through its shared section builders. */
+const toolSection = (state: SessionInfoState, id: "mcp" | "skills") =>
+  id === "mcp" ? mcpSection(state.tools) : skillsSection(state.tools);
+
 describe("the four pulls run in PARALLEL (F3: a slow MCP never delays Skills)", () => {
   test("a deferred MCP leaves the other three sections ready", async () => {
     const mcp = deferred<readonly McpServerStatus[]>();
@@ -124,13 +129,13 @@ describe("the four pulls run in PARALLEL (F3: a slow MCP never delays Skills)", 
     await settle();
     // Nothing awaited the MCP pull: the others have already landed.
     const sections = view(info.state()).sections;
-    expect(sections.find((s) => s.id === "mcp")?.phase).toBe("loading");
+    expect(toolSection(info.state(), "mcp").phase).toBe("loading");
     expect(sections.find((s) => s.id === "model")?.phase).toBe("ready");
     expect(sections.find((s) => s.id === "session")?.phase).toBe("ready");
-    expect(sections.find((s) => s.id === "skills")?.phase).toBe("empty");
+    expect(toolSection(info.state(), "skills").phase).toBe("empty");
     mcp.resolve([]);
     await opened;
-    expect(view(info.state()).sections.find((s) => s.id === "mcp")?.phase).toBe("empty");
+    expect(toolSection(info.state(), "mcp")?.phase).toBe("empty");
   });
 });
 
@@ -143,7 +148,7 @@ describe("errors are classified per section (F2)", () => {
     const info = createSessionInfo(p);
     await info.open();
     const sections = view(info.state()).sections;
-    expect(sections.find((s) => s.id === "mcp")?.phase).toBe("unsupported");
+    expect(toolSection(info.state(), "mcp").phase).toBe("unsupported");
     expect(sections.find((s) => s.id === "model")?.phase).toBe("ready");
     expect(sections.find((s) => s.id === "session")?.phase).toBe("ready");
   });
@@ -152,7 +157,7 @@ describe("errors are classified per section (F2)", () => {
     const { port: p } = port({ mcpStatus: () => Promise.reject(new Error("boom")) });
     const info = createSessionInfo(p);
     await info.open();
-    const mcp = view(info.state()).sections.find((s) => s.id === "mcp");
+    const mcp = toolSection(info.state(), "mcp");
     expect(mcp?.phase).toBe("error");
     expect(mcp?.retry).toBe(true);
   });
@@ -179,7 +184,7 @@ describe("the link (F1)", () => {
     await info.open();
     expect(info.state().link).toBe("down");
     expect(view(info.state()).banner?.kind).toBe("offline");
-    expect(view(info.state()).sections.find((s) => s.id === "mcp")?.phase).toBe("offline");
+    expect(toolSection(info.state(), "mcp")?.phase).toBe("offline");
     down = false;
     const before = mcpCalls;
     for (const listener of listeners) {
@@ -189,7 +194,7 @@ describe("the link (F1)", () => {
     // ONE refresh, not one per section and not none.
     expect(mcpCalls).toBe(before + 1);
     expect(info.state().link).toBe("up");
-    expect(view(info.state()).sections.find((s) => s.id === "mcp")?.phase).toBe("empty");
+    expect(toolSection(info.state(), "mcp")?.phase).toBe("empty");
   });
 
   test("a link that is down when the sheet opens still shows the cached facts, dimmed", async () => {
@@ -211,7 +216,7 @@ describe("the link (F1)", () => {
     for (const listener of listeners) {
       listener("down");
     }
-    const mcp = view(info.state()).sections.find((s) => s.id === "mcp");
+    const mcp = toolSection(info.state(), "mcp");
     expect(mcp?.phase).toBe("ready");
     expect(mcp?.dim).toBe(true);
     expect(view(info.state()).banner?.kind).toBe("offline");
@@ -226,7 +231,7 @@ describe("a not-attached session is never asked (F4)", () => {
     expect(calls.skills).toBe(0);
     expect(calls.context).toBe(0);
     const sections = view(info.state()).sections;
-    expect(sections.find((s) => s.id === "skills")?.phase).toBe("not-open");
+    expect(toolSection(info.state(), "skills").phase).toBe("not-open");
     // The model/MCP/session facts still arrive: only the session's own are skipped.
     expect(calls.mcp).toBe(1);
     expect(sections.find((s) => s.id === "session")?.phase).toBe("ready");
@@ -241,7 +246,7 @@ describe("a not-attached session is never asked (F4)", () => {
     phase = "open";
     await info.refresh();
     expect(calls.skills).toBe(1);
-    expect(view(info.state()).sections.find((s) => s.id === "skills")?.phase).toBe("empty");
+    expect(toolSection(info.state(), "skills")?.phase).toBe("empty");
   });
 });
 
@@ -270,9 +275,7 @@ describe("a stale answer never paints over a newer one (F5)", () => {
     // ...then the old one arrives late and must not replace it.
     first.resolve([{ name: "old", state: "connected", tools: [], moreTools: 0 }]);
     await opened;
-    const titles = view(info.state())
-      .sections.find((s) => s.id === "mcp")
-      ?.rows.map((row) => row.title);
+    const titles = toolSection(info.state(), "mcp").rows.map((row) => row.title);
     expect(titles).toEqual(["new"]);
   });
 
@@ -286,7 +289,7 @@ describe("a stale answer never paints over a newer one (F5)", () => {
     mcp.resolve([]);
     await opened;
     // Nothing was painted after the close: the sheet is not on screen.
-    expect(view(info.state()).sections.find((s) => s.id === "mcp")?.phase).toBe("loading");
+    expect(toolSection(info.state(), "mcp")?.phase).toBe("loading");
   });
 });
 
@@ -477,9 +480,7 @@ describe("MCP/skill switches (docs/feat/session-capabilities.md S5)", () => {
     }).port;
   }
   const k8s = (state: SessionInfoState) =>
-    view(state)
-      .sections.find((s) => s.id === "mcp")
-      ?.rows.find((row) => row.title === "k8s");
+    toolSection(state, "mcp").rows.find((row) => row.title === "k8s");
 
   // docs/fix/mobile-builtin-bg-reload.md, Amendment 1.
   test("`reattached` moves an open sheet to the new handle: its switches repaint", async () => {
@@ -608,7 +609,7 @@ describe("MCP/skill switches (docs/feat/session-capabilities.md S5)", () => {
     const info = createSessionInfo(withCaps(caps));
     await info.open();
     await info.setCapability("mcp", "k8s", false);
-    const mcp = () => view(info.state()).sections.find((s) => s.id === "mcp");
+    const mcp = () => toolSection(info.state(), "mcp");
     expect(mcp()?.switchNote).toBe("Couldn't switch · too many names");
     expect(k8s(info.state())?.switch?.on).toBe(true);
     caps.answerWith(async (op) => {
@@ -641,7 +642,7 @@ describe("MCP/skill switches (docs/feat/session-capabilities.md S5)", () => {
     const info = createSessionInfo(withCaps(caps));
     await info.open();
     await info.setCapability("mcp", "k8s", false);
-    const mcp = view(info.state()).sections.find((s) => s.id === "mcp");
+    const mcp = toolSection(info.state(), "mcp");
     expect(k8s(info.state())?.switch?.interactive).toBe(false);
     expect(mcp?.switchNote).toBe("Can't turn servers off · update the tentacle on MacBook Pro");
   });
@@ -1004,7 +1005,7 @@ describe("state().tools is the SAME source Session info draws (docs/feat/mobile-
     const info = createSessionInfo(p);
     await info.open();
     const state = info.state();
-    const mcp = state.view.sections.find((s) => s.id === "mcp");
+    const mcp = toolSection(state, "mcp");
     expect(state.tools.mcp.state).toBe("ready");
     expect(state.tools.mcp.state === "ready" ? state.tools.mcp.value.servers : []).toEqual([
       SERVER,
@@ -1220,7 +1221,7 @@ describe("a pull cut by a link drop is the LINK (fix/mobile-builtin-bg-reload)",
         "error:error",
         "error",
       ]);
-      expect(view(info.state()).sections.find((s) => s.id === "mcp")?.retry).toBe(true);
+      expect(toolSection(info.state(), "mcp")?.retry).toBe(true);
       expect(info.state().link).toBe("up");
       expect([...g.reported].sort()).toEqual([
         "artifacts",
