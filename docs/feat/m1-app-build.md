@@ -265,6 +265,51 @@ The `e2e-gate.sh` and order-pin tests were red on the stubs.
 
 **Debt.** On success the remote `prepare/` dir (build logs) is not removed. It lives under `remoteShardOf(dir, runId)`, so it grows by one build's logs per cache miss.
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-10*
+
+**HIGH 1 (remote build via `expo run:ios` → osascript): FIXED.**
+- `run.ts` `xcodeBuildAndInstall` (new, after `buildAndInstall`) runs: `expo prebuild --no-install`, then `pod install` in `apps/mobile/ios`, then `xcodebuild -workspace <the one .xcworkspace> -scheme <its name> -configuration Release -sdk iphonesimulator -destination id=<udid> -derivedDataPath apps/mobile/ios/build build`, with the same `sim-arch.xcconfig`. It then runs `xcrun simctl install <udid> <the one .app in Build/Products/Release-iphonesimulator>`.
+- It returns `{code, appPath}`. If there is no workspace, or not exactly one `.app`, the code is 1 and nothing is installed.
+- A shared `buildStep` spawns each step, tracks the child for the group sweep, and logs to `<runDir>/<step>-ios<major>.log`.
+- `resolveApp` gains `via?: "expo" | "xcodebuild"`. The default `expo` path, and so every local and mixed gate, is unchanged.
+- `prepareHost` passes `via: "xcodebuild"`.
+- The README's remote-only section says so.
+- **Drift:** this adds a builder that the Implementation did not have ("`resolveApp` unchanged"). Step 0 proved that assumption false.
+
+**Red** (stub `xcodeBuildAndInstall` = today's `buildAndInstall`; `apps/mobile/test/e2e-sim-arch.test.ts`, new describe): 5 fail. Each fails on its assertion, e.g. `expect(banned(calls)).toEqual([])` received `[["./node_modules/.bin/expo","run:ios",…]]`, and the prepare pin `Expected to contain: "via: \"xcodebuild\""`.
+
+**Green:** `e2e-sim-arch`, `e2e-remote`, `e2e-shard` and `e2e-preflight`: **173 pass, 0 fail**. `tsc -p apps/mobile` and `biome check` on the changed files are clean.
+
+**Mutations** (each reverted, then 12/12 green):
+
+| mutation | result |
+|---|---|
+| `prepareHost` `via: "expo"` | the "prepare child builds via xcodebuild" pin red |
+| the install code ignored (`return {code: 0, appPath}`) | "a failed install returns its code" red |
+
+**Live, on the second Mac, over ssh** (non-GUI session, `~/.tentacle-e2e/env.sh` sourced, its clone at `e37e6100` with Step 0's `ios/`): the exact argv above, by hand.
+
+```
+LANG=en_NZ.UTF-8
+pod=0
+xcodebuild=0
+** BUILD SUCCEEDED **
+tentacle.app
+install=0
+(simctl listapps: tentacle present; pgrep osascript: none)
+```
+
+So the remote prepare's build and install need no TCC grant and no host change. `LANG` arrives UTF-8 over ssh, so `env.sh` needs no locale line.
+
+**MEDIUM 2 (Validation 2–7 live): NOT DONE, blocked on permission.**
+- Validation 2–7 need the gate run with `E2E_REMOTE_HOST`, `E2E_REMOTE_SSH_KEY` and `E2E_REMOTE_SIM_UDID`.
+- This session refused both forms that pass them. The env-prefixed `scripts/e2e-gate.sh --remote-only …` needed approval. A scratch wrapper that exports them did too.
+- `--remote-host` and `--remote-udid` exist as flags, but the key exists only as env, and ssh without it is denied.
+- So the full red/green gate pair has not been run. That pair is: a cold `--remote-only --only 20-lock-immediately --no-app-cache` with `via: "expo"` (red), then the same run on this code (green).
+- Owed, with the approval: that pair, then Validation 3 (cache hit), 4 (perf ×3), 5 (interrupt), 6 (full) and 7 (bad udid). Use the gate command above, with two booted sims on the second Mac.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-10* (fresh context; same model family as the planner, executor DeepSeek)

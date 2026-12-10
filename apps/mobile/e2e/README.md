@@ -113,7 +113,10 @@ No local simulator and no Xcode work here: after the lock, sync and preflight
 (which now checks CocoaPods there, since it builds), ONE prepare child on the
 second Mac runs the Swift suite (aws-lc first), boots the first remote simulator
 and builds the app, or installs its own cached build of the same tree (the cache
-lives in the remote checkout and survives between gates). Its lines are relayed
+lives in the remote checkout and survives between gates). It builds with plain
+`xcodebuild` (derived data in `apps/mobile/ios/build`) and installs with `xcrun
+simctl install`, never `expo run:ios`: that one asks System Events through
+`osascript` after the build, which has no TCC grant over ssh. Its lines are relayed
 with ` [prepare]` and kept in `prepare.log`; every remote shard installs that
 app. `90-perf-stream` runs remote in this mode: its budget is measured on the
 host that built and runs the app. `parent.json` says `"appHost": "remote"`.

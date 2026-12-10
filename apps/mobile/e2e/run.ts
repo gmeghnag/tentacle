@@ -591,6 +591,8 @@ async function prepareHost(
     major: choice.major,
     app: undefined,
     noAppCache,
+    // Over ssh `expo run:ios` dies on its osascript call (no TCC grant).
+    via: "xcodebuild",
   });
   if (resolved.code === 0 && resolved.appPath !== undefined) {
     console.log(`app-path: ${resolved.appPath}`);
@@ -1755,6 +1757,11 @@ export async function resolveApp(options: {
   readonly major: IosMajor;
   readonly app: string | undefined;
   readonly noAppCache: boolean;
+  /**
+   * How a cache miss builds: `expo run:ios` (default, the local gate) or
+   * `xcodebuild` + `simctl install` (the remote prepare child: no osascript).
+   */
+  readonly via?: "expo" | "xcodebuild";
   readonly repo?: string;
   readonly cacheDir?: string;
   readonly log?: (line: string) => void;
@@ -1794,17 +1801,29 @@ export async function resolveApp(options: {
       await rm(entryDir, { recursive: true, force: true });
     }
   }
-  const code = await buildAndInstall(options.device, options.runDir, options.major);
-  if (code !== 0) {
-    return { code, appPath: undefined };
-  }
+  let code: number;
   let built: string | undefined;
-  try {
-    built = builtAppPath(
-      await readFile(join(options.runDir, `build-ios${options.major}.log`), "utf8"),
-    );
-  } catch {
-    built = undefined;
+  if (options.via === "xcodebuild") {
+    ({ code, appPath: built } = await xcodeBuildAndInstall(
+      options.device,
+      options.runDir,
+      options.major,
+    ));
+    if (code !== 0) {
+      return { code, appPath: undefined };
+    }
+  } else {
+    code = await buildAndInstall(options.device, options.runDir, options.major);
+    if (code !== 0) {
+      return { code, appPath: undefined };
+    }
+    try {
+      built = builtAppPath(
+        await readFile(join(options.runDir, `build-ios${options.major}.log`), "utf8"),
+      );
+    } catch {
+      built = undefined;
+    }
   }
   if (built === undefined) {
     log("app not cached: no install path in build log");
@@ -1956,6 +1975,118 @@ export async function buildAndInstall(
   const code = await child.exited;
   children.delete(child);
   return code;
+}
+
+/** One build step: spawn, track for the group sweep, log to `<runDir>/<name>.log`. */
+async function buildStep(
+  spawn: BuildSpawn,
+  argv: string[],
+  cwd: string,
+  env: Record<string, string>,
+  runDir: string,
+  name: string,
+): Promise<number> {
+  const child = spawn(argv, {
+    cwd,
+    env,
+    stdout: Bun.file(join(runDir, `${name}.log`)),
+    stderr: Bun.file(join(runDir, `${name}.err.log`)),
+  }) as unknown as Child;
+  children.add(child);
+  const code = await child.exited;
+  children.delete(child);
+  return code;
+}
+
+/**
+ * The remote prepare child's build (docs/feat/m1-app-build.md, Step 0): the
+ * same Release build as `buildAndInstall`, WITHOUT `expo run:ios`. That command
+ * asks System Events through `osascript` after a good build, and an ssh session
+ * has no TCC grant for it, so it exits 1. Here: prebuild, `pod install`, plain
+ * `xcodebuild` for the simulator (same xcconfig), then `simctl install` — no GUI
+ * dependency. The app path is read from the build's own products dir (exactly
+ * one `.app`, else 1: never a guess).
+ */
+export async function xcodeBuildAndInstall(
+  device: string,
+  runDir: string,
+  major: IosMajor,
+  spawn: BuildSpawn = (argv, options) => Bun.spawn(argv, options),
+  iosDir: string = join(REPO, "apps", "mobile", "ios"),
+): Promise<{ readonly code: number; readonly appPath: string | undefined }> {
+  const failed = (code: number) => ({ code, appPath: undefined });
+  const env: Record<string, string> = { ...maestroEnv(), CI: "1", RCT_NO_LAUNCH_PACKAGER: "1" };
+  const mobile = join(REPO, "apps", "mobile");
+  const prebuild = await buildStep(
+    spawn,
+    ["./node_modules/.bin/expo", "prebuild", "--platform", "ios", "--no-install"],
+    mobile,
+    env,
+    runDir,
+    `prebuild-ios${major}`,
+  );
+  if (prebuild !== 0) {
+    return failed(prebuild);
+  }
+  const pods = await buildStep(spawn, ["pod", "install"], iosDir, env, runDir, `pods-ios${major}`);
+  if (pods !== 0) {
+    return failed(pods);
+  }
+  const workspaces = readdirSync(iosDir).filter((name) => name.endsWith(".xcworkspace"));
+  const workspace = workspaces.length === 1 ? workspaces[0] : undefined;
+  if (workspace === undefined) {
+    console.error(`app: expected one .xcworkspace in ${iosDir}, found ${workspaces.length}`);
+    return failed(1);
+  }
+  const derived = join(iosDir, "build");
+  const xcconfig = join(REPO, "apps", "mobile", "e2e", "sim-arch.xcconfig");
+  const build = await buildStep(
+    spawn,
+    [
+      "xcodebuild",
+      "-workspace",
+      join(iosDir, workspace),
+      "-scheme",
+      workspace.replace(/\.xcworkspace$/, ""),
+      "-configuration",
+      "Release",
+      "-sdk",
+      "iphonesimulator",
+      "-destination",
+      `id=${device}`,
+      "-derivedDataPath",
+      derived,
+      "build",
+    ],
+    iosDir,
+    { ...env, XCODE_XCCONFIG_FILE: xcconfig },
+    runDir,
+    `build-ios${major}`,
+  );
+  if (build !== 0) {
+    return failed(build);
+  }
+  const products = join(derived, "Build", "Products", "Release-iphonesimulator");
+  let apps: string[] = [];
+  try {
+    apps = readdirSync(products).filter((name) => name.endsWith(".app"));
+  } catch {
+    apps = [];
+  }
+  const app = apps.length === 1 && apps[0] !== undefined ? join(products, apps[0]) : undefined;
+  if (app === undefined) {
+    console.error(`app: expected one .app in ${products}, found ${apps.length}`);
+    return failed(1);
+  }
+  const install = await buildStep(
+    spawn,
+    ["xcrun", "simctl", "install", device, app],
+    iosDir,
+    env,
+    runDir,
+    `install-ios${major}`,
+  );
+  return install === 0 ? { code: 0, appPath: app } : failed(install);
 }
 
 /**
