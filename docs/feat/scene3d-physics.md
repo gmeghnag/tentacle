@@ -941,3 +941,35 @@ lists the pending steps honestly.
 **How the executor behaved:** it fixed both findings with mutation-checked tests and an
 honest Drift note. It then added an owner-decided agent-loop change (offer gating) in the
 same round; that change is sound, but its word list is narrow.
+
+### Round 3 — APPROVE
+
+*— claude-opus-5-5, 2026-12-10* (same fresh-context reviewer)
+
+**Gate (re-run here):** `bun run typecheck` clean · `bun run lint` clean (3564 files) ·
+`bun run test` **26792 pass · 24 skip · 0 fail**.
+
+**Round-2 finding F1 — FIXED, both halves.**
+- Stems `muov…`, `moviment[oi]`, `anim(a|ala|…|azione)`, `mov(e|es|ing)` and `animat…`
+  were added. «animale» and «removed» stay negative.
+- A `scene3d` result carrying `PHYSICS_POINTER` now offers the tool, matched by the
+  call id. The same text in another tool's result does not count.
+- **End-to-end trace** (scratch `review/pointer.ts`):
+  - The REAL `scene3dTool.execute` gets an unknown body id. It returns
+    `isError: true`, and the last line is the pointer.
+  - `scene3dPhysicsTool.offered(history)` is `false` before the result and `true` after
+    it. The pointer is no longer a dead end.
+- **Mutations** (reverted; `git status` empty):
+  - The pointer branch `return true` → `false`: the test «a scene3d result carrying the
+    physics pointer…» FAILS.
+  - Drop `muov…`: «every motion prompt does» FAILS.
+
+**Not blocking:**
+- «move the sofa» in a 3D chat now offers the tool, at ~100 tokens once. That is the
+  accepted false-hit cost.
+- I did not re-run flow 58 myself (the simulator was locked in round 2). The executor's
+  pasted GATE pair stands.
+- The mockup inline and the simulator QA screenshots are left to the orchestrator.
+
+**How the executor behaved:** it made a targeted fix with both suggested halves and good
+negative cases (animale, fs_read), with no scope creep.
