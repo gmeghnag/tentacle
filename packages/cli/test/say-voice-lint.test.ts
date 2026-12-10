@@ -11,22 +11,16 @@ const SRC = join(import.meta.dir, "..", "src");
 const BASELINE: Readonly<Record<string, number>> = {
   "attach-route.ts": 1,
   "attach-run.ts": 21,
-  "config-run.ts": 30,
+  "config-run.ts": 1, // a JSON array written to stdout (data), not a tag (cli-voice-subcommands OD7)
   "daemon-log.ts": 2,
   "daemon-stop.ts": 7,
-  "desktop-cmd.ts": 5,
-  "devices-cmd.ts": 11,
   "engine-runtime.ts": 16, // the pod/engine log (task 4); the kept exit line is migrated
   "engine-select.ts": 2,
-  "explain.ts": 1,
   "hop-turn.ts": 1, // model-facing
-  "kept-cmd.ts": 10,
   "launch-flags.ts": 5,
-  "logs-cmd.ts": 39,
   "main.ts": 7, // the `[daemon]` log lines only (feat/cli-voice-pod-daemon, eval Q4)
   "oneshot-session.ts": 2,
-  "pair-addresses.ts": 1,
-  "pair.ts": 21,
+  "pair-addresses.ts": 1, // an IPv6 `[host]` in a URL, not a tag (cli-voice-subcommands OD7)
   "pod-binary-build.ts": 6,
   "pod-binary.ts": 6,
   "pod-resident.ts": 2,
@@ -36,9 +30,7 @@ const BASELINE: Readonly<Record<string, number>> = {
   "run-usage.ts": 1,
   "serve.ts": 1,
   "setup-status-view.ts": 1,
-  "update.ts": 5,
   "usage-report.ts": 3,
-  "voice-cmd.ts": 5,
 };
 
 const TAG = [

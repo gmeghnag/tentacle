@@ -29,6 +29,8 @@ import {
 } from "@tentacle/config";
 import { EXIT } from "./exit-code.ts";
 import { USAGE } from "./flags.ts";
+import type { Voice } from "./say.ts";
+import { whyOf } from "./say.ts";
 
 export type PackageSource =
   | { readonly type: "path"; readonly path: string }
@@ -51,6 +53,8 @@ export interface PackagesCmdDeps {
   readonly out: (text: string) => void;
   /** STDERR: errors, `usage`, the trust warning, notes, diagnostics. */
   readonly err: (text: string) => void;
+  /** The ONE voice (docs/feat/cli-voice-subcommands.md OD1). */
+  readonly say: Voice;
 }
 
 const GIT_URL = /^(https?|ssh|git|file):\/\/|^[\w.-]+@[\w.-]+:/;
@@ -239,11 +243,17 @@ async function cleanStaging(root: string): Promise<void> {
 }
 
 async function install(arg: string, deps: PackagesCmdDeps): Promise<number> {
-  const { out, err } = deps;
+  const { out, err, say } = deps;
   const source = parsePackageSource(arg, await isDirectory(arg));
   if ("error" in source) {
-    err(`packages: ${source.error}\n`);
-    return 1;
+    err(
+      say.error("package.bad_source", {
+        what: `Couldn't install ${arg}`,
+        why: source.error,
+        exit: EXIT.failed,
+      }),
+    );
+    return EXIT.failed;
   }
   const root = join(deps.configDir, "packages");
   await mkdir(root, { recursive: true });
@@ -266,22 +276,38 @@ async function install(arg: string, deps: PackagesCmdDeps): Promise<number> {
       const ref = source.ref !== undefined ? ["--branch", source.ref] : [];
       const cloned = await deps.git(["clone", "--depth", "1", ...ref, "--", source.url, staged]);
       if (cloned.code !== 0) {
-        err(`packages: git clone failed: ${cloned.stderr || `exit ${cloned.code}`}\n`);
-        return 1;
+        err(
+          say.error("package.git_failed", {
+            what: `Couldn't clone ${arg}`,
+            why: cloned.stderr || `git exited ${cloned.code}`,
+            exit: EXIT.failed,
+          }),
+        );
+        return EXIT.failed;
       }
     }
     const loaded = await loadPackage(staged);
     if ("error" in loaded) {
-      err(`packages: not a valid package: ${loaded.error}\n`);
-      return 1;
+      err(
+        say.error("package.invalid", {
+          what: `${arg} is not a valid package`,
+          why: loaded.error,
+          exit: EXIT.failed,
+        }),
+      );
+      return EXIT.failed;
     }
     const info = loaded.info;
     const target = join(root, info.name);
     if (existsSync(target)) {
       err(
-        `packages: ${info.name} is already installed (use: tentacle package update ${info.name})\n`,
+        say.error("package.installed", {
+          what: `${info.name} is already installed`,
+          next: `tentacle package update ${info.name}`,
+          exit: EXIT.failed,
+        }),
       );
-      return 1;
+      return EXIT.failed;
     }
     const c = contents(info);
     await writeFile(join(staged, PACKAGE_SOURCE_FILE), `${JSON.stringify(source)}\n`);
@@ -292,12 +318,23 @@ async function install(arg: string, deps: PackagesCmdDeps): Promise<number> {
     if (c.mcp.length > 0) out(`  MCP servers: ${c.mcp.join(", ")}\n`);
     writeTrusted(err, "installing", trustedCommands(info));
     if (deps.enabled[info.name] === false) {
-      err(`  note: disabled by "packages": { "${info.name}": false } in your config\n`);
+      err(
+        say.warning("package.disabled", {
+          what: `${info.name} is disabled in your config`,
+          why: `"packages": { "${info.name}": false }`,
+        }),
+      );
     }
     return 0;
   } catch (error) {
-    err(`packages: install failed: ${error instanceof Error ? error.message : String(error)}\n`);
-    return 1;
+    err(
+      say.error("package.failed", {
+        what: `Couldn't install ${arg}`,
+        ...whyOf(error),
+        exit: EXIT.failed,
+      }),
+    );
+    return EXIT.failed;
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }
@@ -307,7 +344,7 @@ async function list(deps: PackagesCmdDeps): Promise<number> {
   const { packages, diagnostics } = await scanPackages(deps.configDir);
   // An empty list is an empty stdout; the note is stderr's.
   if (packages.length === 0 && diagnostics.length === 0) {
-    deps.err("no packages installed\n");
+    deps.err(deps.say.info("package.none", "No packages installed"));
   }
   for (const info of packages) {
     const c = contents(info);
@@ -339,8 +376,8 @@ function installedDir(name: string, deps: PackagesCmdDeps): string | { error: st
 async function remove(name: string, deps: PackagesCmdDeps): Promise<number> {
   const dir = installedDir(name, deps);
   if (typeof dir !== "string") {
-    deps.err(`packages: ${dir.error}\n`);
-    return 1;
+    deps.err(deps.say.error("package.not_found", { what: dir.error, exit: EXIT.failed }));
+    return EXIT.failed;
   }
   await rm(dir, { recursive: true, force: true });
   deps.out(`removed ${name}\n`);
@@ -355,7 +392,7 @@ async function update(name: string | undefined, deps: PackagesCmdDeps): Promise<
   } else {
     names = listNames(root, (_, isDir) => isDir);
     if (names.length === 0) {
-      deps.err("no packages installed\n");
+      deps.err(deps.say.info("package.none", "No packages installed"));
       return 0;
     }
   }
@@ -363,14 +400,17 @@ async function update(name: string | undefined, deps: PackagesCmdDeps): Promise<
   for (const n of names) {
     const dir = installedDir(n, deps);
     if (typeof dir !== "string") {
-      deps.err(`packages: ${dir.error}\n`);
+      deps.err(deps.say.error("package.not_found", { what: dir.error, exit: EXIT.failed }));
       status = 1;
       continue;
     }
     const source = readSource(dir);
     if (source?.type !== "git") {
       deps.err(
-        `${n}: not installed from git — reinstall: tentacle package remove ${n} && tentacle package install ${source?.type === "path" ? source.path : "<path>"}\n`,
+        deps.say.warning("package.not_git", {
+          what: `${n} was not installed from git`,
+          next: `tentacle package remove ${n} && tentacle package install ${source?.type === "path" ? source.path : "<path>"}`,
+        }),
       );
       continue;
     }
@@ -388,7 +428,13 @@ async function update(name: string | undefined, deps: PackagesCmdDeps): Promise<
     const oldHead = await head();
     const pulled = await deps.git(["-C", dir, "pull", "--ff-only"]);
     if (pulled.code !== 0) {
-      deps.err(`packages: ${n}: git pull failed: ${pulled.stderr || `exit ${pulled.code}`}\n`);
+      deps.err(
+        deps.say.error("package.git_failed", {
+          what: `Couldn't update ${n}`,
+          why: pulled.stderr || `git exited ${pulled.code}`,
+          exit: EXIT.failed,
+        }),
+      );
       status = 1;
       continue;
     }
@@ -400,7 +446,10 @@ async function update(name: string | undefined, deps: PackagesCmdDeps): Promise<
     const loaded = await loadPackage(dir, n);
     if ("error" in loaded) {
       deps.err(
-        `packages: ${n}: updated but now invalid (${loaded.error}); it is skipped at session start\n`,
+        deps.say.warning("package.now_invalid", {
+          what: `${n} updated but now invalid · skipped at session start`,
+          why: loaded.error,
+        }),
       );
       status = 1;
       continue;
@@ -434,6 +483,12 @@ export async function packagesCommand(
     if (sub === "remove" && arg !== undefined) return remove(arg, deps);
     if (sub === "update") return update(arg, deps);
   }
-  deps.err(`usage: ${USAGE.package}\n`);
+  deps.err(
+    deps.say.error("usage.invalid", {
+      what: "Missing or unknown argument",
+      usage: USAGE.package,
+      exit: EXIT.usage,
+    }),
+  );
   return EXIT.usage;
 }

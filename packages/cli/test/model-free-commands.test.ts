@@ -99,7 +99,7 @@ describe("a model-free command never runs an apiKeyCommand", () => {
     const result = await run(["rm", "nosuch"]);
     expect(result.err).not.toContain("config error");
     expect(result.code).toBe(1);
-    expect(result.err).toContain('no kept container or pod named "nosuch"');
+    expect(result.err).toContain("no kept container or pod by that name");
   });
 
   test("hooks trust --list and package list work too", async () => {
@@ -125,7 +125,7 @@ describe("a model-free command never runs an apiKeyCommand", () => {
     await writeConfig(MAIN_FAILS);
     const result = await run(["logs"]);
     expect(result.err).not.toContain("config error");
-    expect(result.err).toContain("no session in");
+    expect(result.err).toContain("No session yet in");
   });
 });
 

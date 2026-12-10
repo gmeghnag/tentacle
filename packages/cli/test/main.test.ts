@@ -2714,7 +2714,7 @@ describe("cli main: --engine", () => {
         expect(badEngine.text).toContain('unknown engine "lxc"');
         const none = await run(["rm", "nope"]);
         expect(none.code).toBe(1);
-        expect(none.text).toContain('[error] no kept container or pod named "nope"');
+        expect(none.text).toContain("Error · Couldn't remove nope");
       });
     });
 

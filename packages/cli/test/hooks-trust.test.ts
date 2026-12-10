@@ -35,6 +35,7 @@ import {
   trustPrecheck,
 } from "../src/hooks-trust.ts";
 import { createLocalRuntime } from "../src/local-runtime.ts";
+import { createVoice } from "../src/say.ts";
 import { SessionSaver } from "../src/session-saver.ts";
 
 const PARAMS = {
@@ -324,7 +325,11 @@ describe("tentacle hooks trust (P3)", () => {
     const { store } = memoryStore({ [repo]: { hash: "abcdef0123456789", decision: "trusted" } });
     const out: string[] = [];
     const err: string[] = [];
-    const io = { out: (l: string) => void out.push(l), err: (l: string) => void err.push(l) };
+    const io = {
+      out: (l: string) => void out.push(l),
+      err: (l: string) => void err.push(l),
+      say: createVoice({ colour: false }),
+    };
     expect(hooksTrustCommand(store, { positional: ["trust"], list: true }, io)).toBe(0);
     expect(out).toEqual([`trusted\tabcdef012345\t${repo}\n`]);
     expect(
@@ -340,10 +345,11 @@ describe("tentacle hooks trust (P3)", () => {
     expect(hooksTrustCommand(store, { positional: ["nope"], list: true }, io)).toBe(2);
     expect(hooksTrustCommand(store, { positional: ["trust"], list: true }, io)).toBe(0);
     expect(out).toHaveLength(2);
+    // The new voice (docs/feat/cli-voice-subcommands.md): `Error ·`, a dim usage line, a grey info line.
     expect(err).toEqual([
-      `no stored decision for ${repo}\n`,
-      "usage: tentacle hooks trust --list | --revoke <folder>\n",
-      "no stored project hooks decisions\n",
+      `Error · No stored decision for ${repo}\n`,
+      "Error · Missing argument\nusage: tentacle hooks trust --list | --revoke <folder>\n",
+      "No stored project hooks decisions\n",
     ]);
   });
 });
@@ -358,7 +364,7 @@ describe("revoke and startup diagnostics", () => {
     const code = hooksTrustCommand(
       store,
       { positional: ["trust"], list: false, revoke: join(dir, "sub", "..") },
-      { out: (l) => void out.push(l), err: () => {} },
+      { out: (l) => void out.push(l), err: () => {}, say: createVoice({ colour: false }) },
     );
     expect(code).toBe(0);
     expect(store.get(real)).toBeUndefined();

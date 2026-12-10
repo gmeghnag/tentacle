@@ -1,4 +1,3 @@
-import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -56,9 +55,34 @@ export function guardedEngineUrl(platform: string, engine: "docker" | "podman"):
     : `unix://${NONEXISTENT}/${engine}.sock`;
 }
 
+/**
+ * Where the preload creates each test file's scratch (docs/fix/process-tests-parallel-flake.md).
+ * POSIX: `/tmp`, never the per-user system temp dir — Bun reads every ancestor
+ * directory of a script it runs (and of its cwd) at boot, and a system temp dir
+ * with millions of entries made each child boot for a minute. win32: the OS temp
+ * dir (no evidence of the problem there).
+ */
+export function testScratchBase(platform: string): string {
+  return platform === "win32" ? tmpdir() : "/tmp";
+}
+
+/**
+ * The temp dir that goes with a scratch HOME: a SIBLING (`<scratch>-tmp`), never
+ * inside it — product code treats "outside the home" as the tmp fallback (e.g.
+ * the tool-output spill for a session whose cwd is the home), so a temp dir under
+ * HOME would make that fallback land in the home.
+ */
+export function testTmpDir(scratch: string): string {
+  return `${scratch}-tmp`;
+}
+
+/**
+ * `scratch` is the caller's own empty dir (the preload creates it under
+ * `testScratchBase`, plus its `testTmpDir`, and removes both after the file).
+ */
 export function applyTestEnvGuard(
   env: Env,
-  scratch: string = mkdtempSync(join(tmpdir(), "tentacle-test-home-")),
+  scratch: string,
   platform: string = process.platform,
 ): void {
   const keep = new Set<string>();
@@ -99,6 +123,15 @@ export function applyTestEnvGuard(
   // (`withEnv`), and gets it only for code it imports after setting it.
   for (const key of Object.keys(env)) {
     if (key === "CI" || key === "CONTINUOUS_INTEGRATION" || key.startsWith("CI_")) delete env[key];
+  }
+  // The temp dir, always (also under the live-docker opt-in): every test's
+  // `mkdtemp(join(tmpdir(), …))`, and so every child's script and cwd, lands in
+  // the private scratch, never in the shared system temp dir.
+  if (platform === "win32") {
+    env.TEMP = testTmpDir(scratch);
+    env.TMP = testTmpDir(scratch);
+  } else {
+    env.TMPDIR = testTmpDir(scratch);
   }
   env.WT_SESSION = "tentacle-test-guard";
   env.XDG_CONFIG_HOME = join(scratch, "config");

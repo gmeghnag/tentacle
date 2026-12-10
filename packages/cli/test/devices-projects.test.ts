@@ -26,6 +26,7 @@ import {
   resetCommand,
   revokeCommand,
 } from "../src/devices-cmd.ts";
+import { createVoice } from "../src/say.ts";
 
 const P = { key: projectKey("/u/tentacle"), cwd: "/u/tentacle" };
 const Q = { key: projectKey("/u/assistant"), cwd: "/u/assistant" };
@@ -62,6 +63,7 @@ function run(dir: string, op: (deps: DevicesDeps) => number, over: Partial<Devic
     configDir: dir,
     out: (t) => out.push(t),
     err: (t) => err.push(t),
+    say: createVoice({ colour: false }),
     now: () => 1_700_000_000_000,
     cwd: "/nowhere",
     ...over,
@@ -173,6 +175,7 @@ describe("`devices reset` stays computer-wide (Owner Q13, F15)", () => {
       configDir: dir,
       out: () => {},
       err: () => {},
+      say: createVoice({ colour: false }),
       now: () => 1_700_000_000_000,
       hostname: "gabriel-mac",
       yes: true,
