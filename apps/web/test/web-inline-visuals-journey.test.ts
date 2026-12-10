@@ -105,7 +105,9 @@ function visualHost(): SessionHost {
 }
 
 /** The page's rows as Session.tsx renders them: prose as prose, tools through `TranscriptTool`. */
-async function pageRows(scope: "chat" | "read"): Promise<{ rows: readonly Row[]; markup: string[] }> {
+async function pageRows(
+  scope: "chat" | "read",
+): Promise<{ rows: readonly Row[]; markup: string[] }> {
   const host = visualHost();
   const phone = phoneOn(host);
   const web = await startWebSession({
