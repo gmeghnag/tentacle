@@ -171,6 +171,8 @@ describe("react-native-webview: pinned and contained", () => {
       // docs/feat/scene3d-phone-viewer.md: the poster renderer + the full screen,
       // our own page on the same isolated props (scene3d-wiring.test.ts).
       "ui/scene3d/Scene3dFullScreen.tsx",
+      // docs/feat/scene3d-phone-live.md: the inline live view, the same page and props.
+      "ui/scene3d/Scene3dLiveView.tsx",
       "ui/scene3d/Scene3dPosterRenderer.tsx",
     ]);
   });

@@ -34,6 +34,7 @@ function webViews(text: string): string[] {
 const RENDERER = "ui/scene3d/Scene3dPosterRenderer.tsx";
 const FULL = "ui/scene3d/Scene3dFullScreen.tsx";
 const BLOCK = "ui/scene3d/Scene3dBlock.tsx";
+const LIVE = "ui/scene3d/Scene3dLiveView.tsx";
 
 describe("scene3d WebViews", () => {
   test("the viewer props are htmlViewerProps: offline CSP first, scripts on, incognito, no file access", () => {
@@ -48,11 +49,12 @@ describe("scene3d WebViews", () => {
     expect(code("scene3d-display.ts")).toContain(
       "return htmlViewerProps({ body: page, network: false, scripts: true });",
     );
-    for (const file of [RENDERER, FULL]) expect(code(file)).toContain("scene3dViewerProps(page)");
+    for (const file of [RENDERER, FULL, LIVE])
+      expect(code(file)).toContain("scene3dViewerProps(page)");
   });
 
   test("each WebView spreads the flags, uses the predicate, overrides nothing", () => {
-    for (const file of [RENDERER, FULL]) {
+    for (const file of [RENDERER, FULL, LIVE]) {
       const sites = webViews(code(file));
       expect(sites.length).toBe(1);
       for (const site of sites) {
@@ -75,7 +77,29 @@ describe("scene3d WebViews", () => {
       "parseScene3dMessage(data, new Set([inFlight.id]))",
     );
     expect(code(FULL)).toContain("parseScene3dMessage(event.nativeEvent.data, new Set([id]))");
+    expect(code(LIVE)).toContain("parseScene3dMessage(event.nativeEvent.data, new Set([id]))");
     expect(code(BLOCK)).not.toMatch(/<WebView|onMessage|injectJavaScript/);
+  });
+
+  test("the live view: one per app, every exit wired (docs/feat/scene3d-phone-live.md)", () => {
+    const screen = code("screens/SessionScreen.tsx");
+    expect(screen).toContain("scrollEnabled={listScrollEnabled(scene3dLiveState)}");
+    expect(screen).toContain(
+      'scene3dLive.dispatch({ t: "touchScreen", stamp: touchStamp(e.nativeEvent) })',
+    );
+    expect(screen).toContain('scene3dLive.dispatch({ t: "scrollBegin" });');
+    expect(screen).toContain('useEffect(() => () => scene3dLive.dispatch({ t: "reset" }), []);');
+    const block = code(BLOCK);
+    expect(block).toContain(
+      'scene3dLive.dispatch({ t: "touchBlock", id, stamp: touchStamp(e.nativeEvent) })',
+    );
+    expect(block).toContain(
+      'useEffect(() => () => scene3dLive.dispatch({ t: "release", id }), [id]);',
+    );
+    // A theme flip remounts both interactive pages on the new background (OD5).
+    expect(block).toContain("key={view.background}");
+    expect(code(FULL)).toContain("key={view.background}");
+    expect(code(BLOCK).match(/<Scene3dLiveView\b/g)?.length).toBe(1);
   });
 
   test("the transcript branches scene3d calls; the session screen mounts one renderer", () => {

@@ -315,7 +315,98 @@ first), then mutation-check each.
 
 ## Execution
 
-*(pending)*
+*— claude-opus-5-5, 2026-12-10*
+
+**Repro (capability missing) re-run** on the branch base: the Context's `rg`
+gives 0 hits in `Scene3dBlock.tsx` and only `ready` in `page.ts`;
+`git grep -e live-ready -e '"moved"' 611c3890 -- apps/mobile packages/core/src packages/core/scene3d-viewer`
+→ one unrelated hit (`desktop-lease.ts`), so the base has no live view and no
+`moved` reply. (The worktree needed `bun install` before the mobile tests could
+resolve `@tentacle/core`.)
+
+**Step 0, the load-bearing check (OD1) — decided L1.** Flow 57 with
+`SCENE3D_LOCK_LIST = false` (L0), run `1796870981518`: `GATE FAIL — 0 passed, 1
+failed` at «`scene3d-mocked-.*-live-reset` is visible». The failure screenshot
+shows `jump-latest` (↓) and BOTH rows back to «Tap to rotate»: the drag on the
+live WKWebView scrolled the `FlatList` (`scrollBegin` then deactivated the
+view), so WebKit's `touch-action:none` does NOT stop the parent list from
+scrolling. Per OD1 («Otherwise ship L1») one failing run decides it, so the
+second L0 run was skipped. With `SCENE3D_LOCK_LIST = true` (L1), run
+`1796871472894`: `GATE PASS — 1 passed, 0 failed (of 1; 103 s)`. That L0 run is
+the guard's red, and this L1 run its green. Screenshot
+`57-scene3d-live-rotated-light`: the scene was turned to a top view inside the
+hairline frame, ↺ top-left, ⤢ top-right, «☝︎ Drag to rotate · pinch to zoom»,
+and the transcript did not move. `57-scene3d-live-sera-dark`: after the theme
+flip the view remounted on the dark background with «✓ Sera» lit (OD5).
+Flow 56 (⤢ route), run `1796872051145`: `GATE PASS — 1 passed, 0 failed (of 1; 91 s)`.
+
+**As built, in order:**
+1. `page.ts:47-56` `Scene3dReply` gains `moved`; `driver.ts` `show` posts it;
+   `renderer.html` regenerated (`bun run scripts/gen-scene3d-renderer.ts`). Red:
+   the staleness test failed on the sha after the driver edit, then passed after
+   the page was regenerated.
+2. `scene3d-bridge.ts` accepts `moved` only with exactly `t`+`id` and an id we
+   are waiting for. Red: the new bridge test failed (`null` returned), then passed.
+3. `scene3d-live.ts` (new): `liveReduce`, `touchStamp`, `SCENE3D_LOCK_LIST = true`,
+   `listScrollEnabled`, `scene3dLiveChrome`, `createScene3dLive` and the app's
+   one `scene3dLive` store. Red: against a naive stub, 11 of 16 tests failed on
+   their assertions, then all passed. `scene3d-display.ts`: the `explore` word
+   becomes `tap`, «Tocca per ruotare» / «Tap to rotate» (red: `undefined`).
+4. `Scene3dLiveView.tsx` (new), `Scene3dBlock.tsx` (live wiring),
+   `Scene3dFullScreen.tsx` (`key={view.background}`), `SessionScreen.tsx`
+   (root `onTouchStart` → `touchScreen`, `scrollEnabled={listScrollEnabled(…)}`,
+   `scrollBegin` in `onScrollBeginDrag`, `reset` on unmount).
+5. e2e: `57-scene3d-live.yaml` (new); `56-scene3d.yaml` now opens the full screen
+   with ⤢ and picks «Sera» there; `run.ts` adds the flow and `SCENE2_ID`.
+6. Wiring pins: `artifact-viewers-wiring` and `diagram-wiring` failed on the new
+   importer (their red) and now list `Scene3dLiveView.tsx`; `scene3d-wiring` adds
+   the live view to the props, flags and acceptor checks, plus a test of the exit
+   wiring.
+7. `changelog.d/scene3d-phone-live.added.md`.
+
+**Mutations (`scene3d-live.test.ts`; each reverted, 18/18 green after):**
+M1 `touchScreen` ignores the stamp (`s.inside !== null`) → 1 fail («a touch
+outside … deactivates»); M2 `activate` keeps the previous (`s.active ?? e.id`)
+→ 1 fail («activating B returns A»); M3 `release` clears any id → 2 fails. The
+scroll guard's mutation is the L0 e2e run above.
+
+**Drift from the Implementation (and why):**
+- `moved` is posted on the first `change` after a `start`, not on `start`
+  itself. OrbitControls fires `start` on pointer-down, so a bare tap would show
+  ↺ and ↺ would not prove a rotation. It is still once per gesture.
+- `scene3d-render-service.ts` (not in Files): the poster job now ignores `moved`
+  as it already ignored `ready`. The new union member made the `png` access
+  fail the type check, and a `moved` for the in-flight id would have finished
+  the job with no PNG. New test «a moved or ready reply … does not end the
+  poster job» was red (`done` with an undefined uri), now green.
+- `scene3dLiveChrome` has no `poster` field: the poster always stays under the
+  WebView, so a deactivation never flashes.
+- ⤢, ↺ and the hint pill are siblings of the accessible `Pressable`, in an
+  overlay over the box. iOS hides an accessible element's children's ids, and
+  the flows need `-expand`, `-live-reset` and `-hint`. The caption stays inside.
+  The pill is `accessible` (Maestro reads its text), so VoiceOver now also reads
+  the hint as its own element. This is a small addition to OD7: the row's
+  actions are unchanged.
+- `listScrollEnabled(state, lock = SCENE3D_LOCK_LIST)` takes the lock as a
+  parameter so both values can be tested. The live id is the block's testID
+  `scene3d-<callId>`.
+- Simulator: `0B43D716` (Pro Max, 440 pt), as the orchestrator instructed, not
+  the plan's iPhone 17 Pro.
+- Feature red on `611c3890` was not run on the simulator: this executor may not
+  check out another commit. The static check above shows the ids the flow waits
+  for do not exist there.
+- OD6 mockup: kit-composed, A (recommended, marked ★) and B, light and dark, in
+  `.tentacle/tmp/scene3d-phone-live/mockups/attiva-errore.inline.html`. Copying
+  it to `.tentacle/mockups/scene3d/` was outside this session's writable paths,
+  and it was not rendered here (headless Chrome needs approval). Unverified:
+  open it in Chrome and copy it over. Variant A is built.
+- L1 cost, now real: while a scene is live, a swipe elsewhere first returns it
+  to its poster and does not scroll; the next swipe scrolls. The changelog says
+  so. The owner judges the feel on a device.
+
+**Checks run (narrow):** 12 test files covering the change, `201 pass, 0 fail`;
+`tsc -p apps/mobile` clean; `biome check` on the 18 changed files clean. No
+protocol schema changed. The full gate is the orchestrator's.
 
 ## Review
 

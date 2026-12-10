@@ -20,6 +20,7 @@ const PNG_SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10];
 export type Scene3dAccepted =
   | { readonly t: "poster"; readonly id: string; readonly png: string; readonly bytes: Uint8Array }
   | { readonly t: "ready"; readonly id: string }
+  | { readonly t: "moved"; readonly id: string }
   | { readonly t: "failed"; readonly id: string; readonly code: Scene3dFailCode };
 
 /** Strict base64 → bytes, or null (bad alphabet, bad length, misplaced padding). */
@@ -76,6 +77,8 @@ export function parseScene3dReply(
   switch (o.t) {
     case "ready":
       return hasExactly(o, ["t", "id"]) ? { t: "ready", id } : null;
+    case "moved":
+      return hasExactly(o, ["t", "id"]) ? { t: "moved", id } : null;
     case "failed":
       return hasExactly(o, ["t", "id", "code"]) &&
         (SCENE3D_FAIL_CODES as readonly unknown[]).includes(o.code)

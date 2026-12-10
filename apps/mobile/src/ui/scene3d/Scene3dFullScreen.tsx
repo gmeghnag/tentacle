@@ -93,6 +93,8 @@ export function Scene3dFullScreen(p: Scene3dFullScreenProps): JSX.Element {
         importantForAccessibility="no-hide-descendants"
       >
         <WebView
+          // A theme flip remounts the page on the new background (OD5 of scene3d-phone-live).
+          key={view.background}
           ref={web}
           testID={`${testID}-viewer`}
           style={[styles.fill, { backgroundColor: palette.page }]}

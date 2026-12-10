@@ -123,6 +123,20 @@ describe("scene3d render service", () => {
     expect(s.state("a")).toEqual({ status: "rendering" });
   });
 
+  test("a moved or ready reply for the in-flight id does not end the poster job", async () => {
+    const t = fakeTimers();
+    const s = createScene3dRenderService({ cache: createScene3dCache(), timers: t.timers });
+    const p = fakePort();
+    s.attach(p.port, "stamp");
+    s.request(job("a"));
+    await flush();
+    s.receive(JSON.stringify({ t: "moved", id: p.injected[0]?.id }));
+    s.receive(JSON.stringify({ t: "ready", id: p.injected[0]?.id }));
+    expect(s.state("a")).toEqual({ status: "rendering" });
+    s.receive(JSON.stringify({ t: "poster", id: p.injected[0]?.id, png: PNG }));
+    expect(s.state("a")?.status).toBe("done");
+  });
+
   test("no answer in time → failed (retryable) and the page reloads", async () => {
     const t = fakeTimers();
     const s = createScene3dRenderService({ cache: createScene3dCache(), timers: t.timers });

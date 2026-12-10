@@ -44,10 +44,15 @@ export type Scene3dRequest =
   | { op: "variant"; variant: number | null }
   | { op: "reset" };
 
-/** What the page posts back (one per `poster`/`show` request). */
+/**
+ * What the page posts back: one per `poster`/`show` request, plus `moved` once
+ * per user gesture on a shown scene (the host's ↺ appears after a rotation,
+ * docs/feat/scene3d-phone-live.md).
+ */
 export type Scene3dReply =
   | { t: "poster"; id: string; png: string }
   | { t: "ready"; id: string }
+  | { t: "moved"; id: string }
   | { t: "failed"; id: string; code: Scene3dFailCode };
 
 /**
