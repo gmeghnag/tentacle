@@ -1,0 +1,255 @@
+/**
+ * The 3D scene full screen (docs/feat/scene3d-phone-viewer.md, Full screen A):
+ * immersive — the interactive viewer page fills the screen; native glass ✕
+ * «Chiudi», the title pill and ↺ «Reimposta vista» on top; the preset capsule
+ * and the gesture hint at the bottom. Controls are native (testIDs, VoiceOver,
+ * Dynamic Type); the WebView is hidden from accessibility and its container
+ * carries the scene's label. A variant switch is a cut (never animated).
+ *
+ * The page's replies count only through `parseScene3dMessage` with our id.
+ */
+import { scene3dRequestScript, sceneChips } from "@tentacle/core";
+import { type JSX, useEffect, useMemo, useRef, useState } from "react";
+import { Modal, Pressable, StyleSheet, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { WebView, type WebViewMessageEvent } from "react-native-webview";
+import { navigationPredicate, webViewParts } from "../../artifact-viewer.ts";
+import { parseScene3dMessage } from "../../scene3d-bridge.ts";
+import { type Scene3dUiWords, scene3dViewerProps } from "../../scene3d-display.ts";
+import { loadScene3dPage } from "../../scene3d-render-expo.ts";
+import type { Scene3dRowView } from "../../scene3d-row.ts";
+import type { Palette } from "../../theme.ts";
+import { Text } from "../Text.tsx";
+import { FULL_SCREEN_ORIENTATIONS, FULL_SCREEN_PRESENTATION } from "../chart/ChartFullScreen.tsx";
+
+export interface Scene3dFullScreenProps {
+  readonly view: Extract<Scene3dRowView, { kind: "scene" }>;
+  readonly variant: number | null;
+  readonly words: Scene3dUiWords;
+  readonly palette: Palette;
+  readonly reduceMotion: boolean;
+  readonly testID: string;
+  /** Back to the row, with the preset the user left lit. */
+  readonly onClose: (variant: number | null) => void;
+}
+
+let seq = 0;
+
+export function Scene3dFullScreen(p: Scene3dFullScreenProps): JSX.Element {
+  const { view, words, palette, testID } = p;
+  const insets = useSafeAreaInsets();
+  const [page, setPage] = useState<string | null>(null);
+  const [status, setStatus] = useState<"loading" | "ready" | "failed">("loading");
+  const [variant, setVariant] = useState<number | null>(p.variant);
+  const [describe, setDescribe] = useState(false);
+  const web = useRef<WebView<object> | null>(null);
+  const id = useMemo(() => {
+    seq += 1;
+    return `f${seq}-${Math.random().toString(36).slice(2, 10)}`;
+  }, []);
+
+  useEffect(() => {
+    let live = true;
+    loadScene3dPage().then(
+      (html) => live && setPage(html),
+      () => live && setStatus("failed"),
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  const chips = sceneChips(view.spec, variant, view.locale);
+  const inject = (script: string) => web.current?.injectJavaScript(script);
+  const pick = (v: number | null) => {
+    setVariant(v);
+    inject(scene3dRequestScript({ op: "variant", variant: v }));
+  };
+  const close = () => p.onClose(variant);
+
+  let body: JSX.Element | null = null;
+  if (page !== null && status !== "failed") {
+    const data = scene3dViewerProps(page);
+    const { source, flags } = webViewParts(data);
+    const allow = navigationPredicate(data);
+    body = (
+      <View
+        style={StyleSheet.absoluteFill}
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+      >
+        <WebView
+          ref={web}
+          testID={`${testID}-viewer`}
+          style={[styles.fill, { backgroundColor: palette.page }]}
+          onLoadEnd={() =>
+            inject(
+              scene3dRequestScript({
+                op: "show",
+                id,
+                scene: view.canonical,
+                variant: p.variant,
+                background: view.background,
+              }),
+            )
+          }
+          onMessage={(event: WebViewMessageEvent) => {
+            const reply = parseScene3dMessage(event.nativeEvent.data, new Set([id]));
+            if (reply?.t === "ready") setStatus("ready");
+            else if (reply?.t === "failed") setStatus("failed");
+          }}
+          onContentProcessDidTerminate={() => setStatus("failed")}
+          onError={() => setStatus("failed")}
+          scrollEnabled={false}
+          bounces={false}
+          source={source}
+          {...flags}
+          originWhitelist={[...flags.originWhitelist]}
+          onShouldStartLoadWithRequest={(request: { url: string }) => allow(request.url)}
+        />
+      </View>
+    );
+  }
+
+  const glass = {
+    backgroundColor: /^#[0-9a-fA-F]{6}$/.test(palette.page) ? `${palette.page}d9` : palette.page,
+  };
+  return (
+    <Modal
+      visible
+      testID={testID}
+      animationType={p.reduceMotion ? "none" : "fade"}
+      presentationStyle={FULL_SCREEN_PRESENTATION}
+      supportedOrientations={[...FULL_SCREEN_ORIENTATIONS]}
+      onRequestClose={close}
+    >
+      <View style={[styles.screen, { backgroundColor: palette.page }]}>
+        <View
+          style={StyleSheet.absoluteFill}
+          accessible
+          accessibilityLabel={view.a11yLabel}
+          testID={`${testID}-scene`}
+        >
+          {body}
+        </View>
+        {status === "failed" ? (
+          <View testID={`${testID}-failed`} style={styles.failed}>
+            <Text style={[styles.note, { color: palette.sec }]}>{words.failed}</Text>
+            <Pressable
+              testID={`${testID}-describe`}
+              accessibilityRole="button"
+              onPress={() => setDescribe((d) => !d)}
+              hitSlop={8}
+            >
+              <Text style={[styles.note, { color: palette.accent }]}>{words.describe}</Text>
+            </Pressable>
+            {describe ? (
+              <Text style={[styles.note, { color: palette.label }]}>{view.a11yLabel}</Text>
+            ) : null}
+          </View>
+        ) : null}
+        <View
+          style={[
+            styles.top,
+            { top: insets.top + 8, left: insets.left + 12, right: insets.right + 12 },
+          ]}
+        >
+          <Pressable
+            testID={`${testID}-close`}
+            accessibilityRole="button"
+            accessibilityLabel={words.close}
+            onPress={close}
+            hitSlop={10}
+            style={[styles.round, glass]}
+          >
+            <Text style={[styles.glyph, { color: palette.label }]}>✕</Text>
+          </Pressable>
+          <View style={[styles.titlePill, glass]}>
+            <Text numberOfLines={1} style={[styles.title, { color: palette.label }]}>
+              {view.title}
+            </Text>
+          </View>
+          <Pressable
+            testID={`${testID}-reset`}
+            accessibilityRole="button"
+            accessibilityLabel={words.reset}
+            onPress={() => inject(scene3dRequestScript({ op: "reset" }))}
+            hitSlop={10}
+            style={[styles.round, glass]}
+          >
+            <Text style={[styles.glyph, { color: palette.label }]}>↺</Text>
+          </Pressable>
+        </View>
+        <View style={[styles.bottom, { bottom: insets.bottom + 12 }]}>
+          <View style={[styles.capsule, glass]}>
+            {chips.map((c) => (
+              <Pressable
+                key={c.variant ?? "base"}
+                testID={`${testID}-chip-${c.variant ?? "base"}`}
+                accessibilityRole="button"
+                accessibilityState={{ selected: c.lit }}
+                onPress={() => pick(c.variant)}
+                hitSlop={4}
+                style={[styles.chip, c.lit ? { backgroundColor: palette.fill } : null]}
+              >
+                <Text
+                  style={[styles.chipText, { color: palette.label }, c.lit ? styles.lit : null]}
+                >
+                  {c.lit ? `✓ ${c.label}` : c.label}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+          <Text style={[styles.hint, { color: palette.sec }]}>{words.hint}</Text>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1 },
+  fill: { flex: 1 },
+  failed: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+    padding: 24,
+  },
+  note: { fontSize: 15, textAlign: "center" },
+  top: { position: "absolute", flexDirection: "row", alignItems: "center", gap: 10 },
+  round: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  glyph: { fontSize: 17 },
+  titlePill: {
+    flex: 1,
+    borderRadius: 18,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    alignItems: "center",
+  },
+  title: { fontSize: 15, fontWeight: "600" },
+  bottom: { position: "absolute", left: 12, right: 12, alignItems: "center", gap: 8 },
+  capsule: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "center",
+    borderRadius: 20,
+    padding: 4,
+    gap: 4,
+  },
+  chip: { borderRadius: 16, paddingHorizontal: 12, paddingVertical: 6 },
+  chipText: { fontSize: 14 },
+  lit: { fontWeight: "700" },
+  hint: { fontSize: 12 },
+});

@@ -2399,6 +2399,10 @@ export const FLOWS: readonly string[] = [
   // docs/feat/model-charts.md T7: the chart's table toggle and full screen
   // (series chip, table, close) — on a session of its own.
   "32-chart-interact",
+  // docs/feat/scene3d-phone-viewer.md: a `scene3d` call draws its poster inline
+  // (WebGL in the hidden renderer), opens full screen on a preset, comes back
+  // with that preset lit, and is redrawn after a relaunch — on a session of its own.
+  "56-scene3d",
   // docs/fix/mobile-hscroll-vs-time-swipe.md: a sideways swipe inside a wide
   // table or code block scrolls the block; on plain text it reveals the time —
   // on a session of its own.
@@ -2577,6 +2581,7 @@ const COMPOSE_SESSION_VARS: Readonly<Record<string, string>> = {
   "30-artifact-escape": "ESCAPE_ID",
   "31-chart-inline": "CHART_ID",
   "32-chart-interact": "CHART2_ID",
+  "56-scene3d": "SCENE_ID",
   "52-hscroll-swipe": "HSCROLL_ID",
   "53-tool-group": "TOOLGROUP_ID",
   "33-hub": "HUB_ID",

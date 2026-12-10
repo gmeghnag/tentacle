@@ -1,0 +1,92 @@
+/**
+ * docs/feat/scene3d-phone-viewer.md — the scene3d WebViews' isolation and the
+ * phone's wiring, pinned from the SOURCE (the `.tsx` are unimportable from Bun),
+ * the `diagram-wiring.test.ts` pattern:
+ *  - ONE set of props for both WebViews: `htmlViewerProps` with scripts on and
+ *    no network (our generated page under the offline CSP);
+ *  - each WebView spreads the pure flags and routes navigation through the
+ *    artifacts predicate, overriding nothing after the spread;
+ *  - both bridges reach only the acceptor (`parseScene3dMessage`) with our id;
+ *  - the transcript branches `scene3d` calls; the session screen mounts ONE
+ *    hidden poster renderer (at most two WebGL contexts: it + one full screen).
+ */
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { scene3dViewerProps } from "../src/scene3d-display.ts";
+
+const SRC = join(import.meta.dir, "..", "src");
+const code = (path: string) =>
+  readFileSync(join(SRC, path), "utf8").replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
+
+function webViews(text: string): string[] {
+  const out: string[] = [];
+  let at = text.indexOf("<WebView");
+  while (at !== -1) {
+    const end = text.indexOf("/>", at);
+    expect(end).toBeGreaterThan(at);
+    out.push(text.slice(at, end));
+    at = text.indexOf("<WebView", end);
+  }
+  return out;
+}
+
+const RENDERER = "ui/scene3d/Scene3dPosterRenderer.tsx";
+const FULL = "ui/scene3d/Scene3dFullScreen.tsx";
+const BLOCK = "ui/scene3d/Scene3dBlock.tsx";
+
+describe("scene3d WebViews", () => {
+  test("the viewer props are htmlViewerProps: offline CSP first, scripts on, incognito, no file access", () => {
+    const p = scene3dViewerProps("<html>PAGE</html>");
+    expect(p.javaScriptEnabled).toBe(true);
+    expect(p.incognito).toBe(true);
+    expect(p.allowFileAccess).toBe(false);
+    const html = p.html ?? "";
+    expect(html.endsWith("<html>PAGE</html>")).toBe(true);
+    expect(html.startsWith('<!doctype html><meta http-equiv="Content-Security-Policy"')).toBe(
+      true,
+    );
+    expect(p.html).toContain("connect-src 'none'");
+    expect(code("scene3d-display.ts")).toContain(
+      "return htmlViewerProps({ body: page, network: false, scripts: true });",
+    );
+    for (const file of [RENDERER, FULL]) expect(code(file)).toContain("scene3dViewerProps(page)");
+  });
+
+  test("each WebView spreads the flags, uses the predicate, overrides nothing", () => {
+    for (const file of [RENDERER, FULL]) {
+      const sites = webViews(code(file));
+      expect(sites.length).toBe(1);
+      for (const site of sites) {
+        expect(site).toContain("source={source}");
+        expect(site).toContain("{...flags}");
+        const after = site.slice(site.indexOf("{...flags}") + "{...flags}".length);
+        const props = [...after.matchAll(/^\s+([A-Za-z]\w*)\s*(?:=|$)/gm)].map((m) => m[1]);
+        expect(props.sort()).toEqual(["onShouldStartLoadWithRequest", "originWhitelist"]);
+      }
+      expect(code(file)).toContain("navigationPredicate(data)");
+      expect(code(file)).not.toMatch(
+        /injectedJavaScript|onOpenWindow|Linking|allowingReadAccessToURL/,
+      );
+    }
+  });
+
+  test("both bridges go through the acceptor with our id", () => {
+    expect(code(RENDERER)).toContain("scene3dRenderService.receive(event.nativeEvent.data)");
+    expect(code("scene3d-render-service.ts")).toContain(
+      "parseScene3dMessage(data, new Set([inFlight.id]))",
+    );
+    expect(code(FULL)).toContain("parseScene3dMessage(event.nativeEvent.data, new Set([id]))");
+    expect(code(BLOCK)).not.toMatch(/<WebView|onMessage|injectJavaScript/);
+  });
+
+  test("the transcript branches scene3d calls; the session screen mounts one renderer", () => {
+    const row = code("screens/transcript/TranscriptRow.tsx");
+    expect(row).toContain(
+      "if (props.row.name === SCENE3D_TOOL) return <Scene3dRowView {...props} />;",
+    );
+    expect(row).toContain("const view = scene3dRowView(tool, {");
+    const screen = code("screens/SessionScreen.tsx");
+    expect(screen.match(/<Scene3dPosterRenderer \/>/g)?.length).toBe(1);
+  });
+});

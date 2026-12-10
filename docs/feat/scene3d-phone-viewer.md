@@ -364,9 +364,130 @@ any object), then mutation-check each.
 
 ## Execution
 
-*(empty — the executor fills it: step 0 = the load-bearing spike on the
-simulator; then the plan in Files order; the «nuovo» mockups (OD8); the
-standalone-mode screenshot; simulator screenshots; the gate.)*
+*— claude-opus-5-5, 2026-12-10*
+
+**Repro re-run** (this branch at `9f9b5b3a`): `rg -c scene3d` over the five
+seams → no match (exit 1). Capability missing, as Context says.
+
+**Step 0 (load-bearing).** A Safari spike (`xcrun simctl openurl … file://…`)
+only opened the Files browser — it proves nothing, and a bare WebKit page is not
+the app's hidden WKWebView anyway. So the proof moved to the real path: flow
+`56-scene3d` asserts `scene3d-<callId>-poster`, an `Image` that exists ONLY when
+the opacity-0 poster WebView (real `htmlViewerProps`, offline CSP) drew with
+WebGL, `toDataURL` returned, and `parseScene3dReply` accepted the bytes as a PNG.
+Result: see **Simulator gate** below.
+
+**As built, in Files order:**
+
+1. `packages/core/src/scene3d/view.ts` — `sceneView` (visible, fitted camera,
+   preset, extra lights, material swaps, `for`-filtered marks, cutaway),
+   `cutawayAt`, `objectShown`, `primitiveParams`, `sceneChips`, `sceneA11y`.
+2. `three@0.187.0` + `@types/three@0.187.0`, exact devDependencies of
+   `@tentacle/core` (`bun.lock` updated).
+3. `packages/core/scene3d-viewer/{driver.ts,geometry-three.ts,tsconfig.json}`;
+   `tsc -p packages/core/scene3d-viewer --noEmit` appended to `typecheck`.
+4. `scripts/gen-scene3d-renderer.ts` → `apps/mobile/assets/scene3d/renderer.html`
+   (644 251 B, gzip 166 792 B, two builds byte-identical; header `three 0.187.0 ·
+   sha256 41f07520…`).
+5. Registration: export + `tools.register(scene3dTool)` + both "never a child"
+   checks + `visuals` group.
+6. Phone pure modules: `scene3d-row.ts`, `scene3d-display.ts`, `scene3d-bridge.ts`,
+   `scene3d-cache.ts`, `scene3d-render-service.ts`; native `scene3d-render-expo.ts`.
+7. UI: `Scene3dPosterRenderer.tsx` (mounted once beside `<DiagramRenderer />`),
+   `Scene3dBlock.tsx`, `Scene3dFullScreen.tsx`; the `TranscriptRow` branch.
+8. e2e: `SCENE_PROMPT = "SCENE56"`/`SCENE_SPEC` (a room: 3 walls, a table with a
+   `for` measure + label, a hidden awning with its `for` measure, presets
+   Sera/Tenda/Dall'alto), flow `56-scene3d` + `SCENE_ID` session.
+9. `changelog.d/scene3d-phone-viewer.added.md`.
+
+**Drift from Implementation (and why):**
+
+- **New `packages/core/src/scene3d/page.ts`** (not in Files): the page contract
+  (path, `__tentacleScene3d`, request/reply types, the fail-code enum,
+  `scene3dRequestScript`, header/stamp parsing, `scene3dPage` assembly,
+  `scene3dStandaloneBlock` for the TUI slice). The generator, the phone and the
+  TUI slice need ONE definition; it is the diagram's `diagram-renderer-page.ts`
+  role, moved to core because the page is built there (OD1).
+- **`geometry-three.ts` split out of the driver**: DOM-free, so
+  `scene3d-primitives.test.ts` builds the very geometry the page draws (not a
+  copy of the mapping).
+- **Poster identity**: the page stamp names the poster FILE's folder
+  (`scene3d/<stamp>/<key>.png`), not the in-memory key — the stamp is only known
+  once the page has loaded, while a row needs its key synchronously. The
+  service therefore does the file lookup only after `attach(port, stamp)`. The
+  key also carries the background colour (the poster is drawn on it).
+- **testIDs**: `scene3d-<callId>` / `-poster` / `-chip-<n|base>` / `-full-…`
+  (the diagram's `diagram-<callId>` scheme), so the flow waits for
+  `scene3d-mocked-.*-poster` rather than `scene3d-poster-mocked-.*`.
+- **Failure code → retry**: `webgl` is retryable (a lost context may come back),
+  `invalid`/`render` are final; a content-process kill requeues once (then
+  failed, retryable on the next request).
+- **Pins of shipped behaviour updated** (the intended change, nothing else):
+  the start-up tool list (`cli/test/wiring.test.ts`, `scene3d` after `diagram`),
+  the `visuals` group (`config/test/tool-groups.test.ts`,
+  `agent/test/capabilities.test.ts`, `agent/test/agent-capabilities.test.ts`),
+  the WebView-importer list (`artifact-viewers-wiring.test.ts`) and the
+  `onMessage` list (`diagram-wiring.test.ts`) gain the two scene3d views.
+- **OD8 mockups and the standalone-mode screenshot: NOT done** in this run
+  (budget went to the code + gate). Both are listed as open below.
+
+**Tests** (all run narrow, green): `scene3d-view` 8, `scene3d-primitives` 8,
+`scene3d-renderer-page` 7, `cli/scene3d-wiring` 3, mobile `scene3d-bridge` 7,
+`scene3d-cache` 3, `scene3d-render-service` 8, `scene3d-row` 7, `scene3d-wiring`
+4, plus the updated pins (tool-groups, capabilities, agent-capabilities, cli
+wiring, diagram-wiring, artifact-viewers-wiring, e2e-flows/mock tests: all pass).
+`tsc -p apps/mobile` and `tsc -p packages/core/scene3d-viewer` clean; Biome
+clean on every changed file.
+
+**Mutations** (scratch runner `.tentacle/tmp/scene3d-phone-viewer/mutate.ts`:
+apply one, run the file, restore; every one went red, restored green):
+
+```
+M1 drop for-filter: 7 pass, 1 fail   (measure tied to a hidden object)
+M2 skip fitCamera: 7 pass, 1 fail    (frames the whole visible scene)
+M3 skip cutaway: 7 pass, 1 fail      (front/back wall cut)
+P1 plane left vertical: 7 pass, 1 fail
+P2 lathe axes swapped: 7 pass, 1 fail
+P3 extrusion bevel on: 7 pass, 1 fail
+G1 driver edited, page not regenerated: 6 pass, 1 fail
+R1 not registered: 0 pass, 3 fail
+R2 child list misses scene3d: 2 pass, 1 fail
+B1 any id accepted: 6 pass, 1 fail
+B2 extra keys accepted: 6 pass, 1 fail
+B3 no PNG check: 5 pass, 2 fail
+B4 any code: 6 pass, 1 fail
+S1 requeue forever: 7 pass, 1 fail
+S2 unavailable ignored: 7 pass, 1 fail
+S3 no timeout failure: 7 pass, 1 fail
+S4 two in flight: 6 pass, 2 fail
+```
+
+**Simulator gate** (iPhone 17 Pro Max sim, iOS 26, `scripts/e2e-gate.sh <sim> --only 56-scene3d`):
+
+- Run 1 (`1796863794463`): `GATE FAIL — 0 passed, 1 failed`. Its failure
+  screenshot already shows the poster DRAWN (room, front wall cut away, `Tavolo`
+  + `1,4 m` + `4 m` marks, chips) — **the load-bearing assumption holds**: WebGL 2
+  draws and `toDataURL` returns inside the opacity-0 WKWebView under the offline
+  CSP. The assertion failed only because the poster's testID sat on an `Image`
+  inside the row's `accessible` Pressable (iOS exposes one element, children's
+  ids hidden), and the flow expected the Italian `✓ Base` on an English simulator.
+  Fix: the Pressable's id names the state (`scene3d-<id>-poster|loading|failed`,
+  `-poster` only once THIS preset's poster landed); the flow accepts
+  `✓ (Base|Default)`; the row chips drop their `accessibilityLabel` (the visible
+  `✓ Sera` is what VoiceOver and the flow read).
+- Run 2 (`1796864408615`): `GATE PASS — 1 passed, 0 failed, 0 known-bug, 0
+  quarantined (of 1; 93 s)`. Light + dark screenshots of row, full screen on
+  «Sera», row back with «Sera» lit, and the cold-relaunch row, in
+  `.tentacle/tmp/e2e-mobile/1796864408615/ios26/56-scene3d/…/takeScreenshot/`.
+- Seen in the dark full-screen shot: a viewer opened in light keeps its white
+  scene background when the theme flips while it is open (the chrome follows).
+  Minor; left for S2b (re-send `background` on a scheme change).
+
+**Open (not done here):** OD8 «nuovo» mockups (loading / failure / newer /
+skipped) in `.tentacle/mockups/scene3d/`; the standalone-mode screenshot (OD7;
+the TUI slice pins it with its own test); dark-mode screenshots; e2e red run on
+the base commit (a second iOS build — at base `scene3d` is not registered, so
+the call is an error and only the generic tool row can appear).
 
 ## Review
 

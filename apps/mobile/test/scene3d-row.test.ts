@@ -1,0 +1,105 @@
+/** The scene3d row decision (docs/feat/scene3d-phone-viewer.md): the diagram row's rules + newer/skipped. */
+import { describe, expect, test } from "bun:test";
+import { SCENE3D_VERSION, summarizeScene, validateScene } from "@tentacle/core";
+import { type Scene3dToolRow, scene3dRowView } from "../src/scene3d-row.ts";
+import { darkPalette, lightPalette } from "../src/theme.ts";
+
+const SCENE = {
+  v: 1,
+  title: "Balcone",
+  objects: [
+    { id: "slab", type: "box", size: [4.2, 0.2, 1.3], at: [0, 0.1, 0] },
+    { id: "rail", type: "box", size: [4.2, 1, 0.05], at: [0, 0.7, 0.6] },
+  ],
+  variants: [{ name: "Sera", lights: { preset: "evening" } }, { name: "Tenda" }],
+};
+const line = (raw: unknown): string => {
+  const r = validateScene(raw, { mode: "tool" });
+  if (!r.ok) throw new Error(r.errors.join("\n"));
+  return summarizeScene(r.spec).line;
+};
+const row = (over: Partial<Scene3dToolRow> = {}): Scene3dToolRow => ({
+  name: "scene3d",
+  args: JSON.stringify(SCENE),
+  status: "ok",
+  output: line(SCENE),
+  ...over,
+});
+const OPTS = { palette: lightPalette, width: 360, pixelRatio: 3, locale: "it-IT", selected: null };
+
+describe("scene3dRowView: when the row is a scene", () => {
+  test("a settled call with the summary output draws as a scene", () => {
+    const v = scene3dRowView(row(), OPTS);
+    expect(v?.kind).toBe("scene");
+    if (v?.kind !== "scene") return;
+    expect(v.caption).toBe("Balcone · 3D");
+    expect(v.chips.map((c) => [c.label, c.lit])).toEqual([
+      ["Base", true],
+      ["Sera", false],
+      ["Tenda", false],
+    ]);
+    expect(v.a11yLabel).toBe("Scena 3D, Balcone, 2 oggetti, 4,2 per 1,2 per 1,3 metri");
+    expect(v.a11yActions.map((a) => a.label)).toEqual([
+      "Schermo intero",
+      "Apri: Base",
+      "Apri: Sera",
+      "Apri: Tenda",
+      "Mostra descrizione",
+    ]);
+    expect(v.poster).toMatchObject({ width: 1080, height: 810, variant: null });
+    expect(v.skippedNote).toBeNull();
+  });
+
+  test("running, queued, failed, denied → the generic row", () => {
+    for (const status of ["running", "queued", "error", "denied"]) {
+      expect(scene3dRowView(row({ status }), OPTS)).toBeNull();
+    }
+  });
+
+  test("a reopened call whose output is not the summary line → the generic row", () => {
+    expect(scene3dRowView(row({ output: "objects[0].size: …" }), OPTS)).toBeNull();
+    expect(scene3dRowView(row({ output: undefined }), OPTS)).toBeNull();
+  });
+
+  test("another tool, broken JSON or forged args that do not re-validate → the generic row", () => {
+    expect(scene3dRowView(row({ name: "chart" }), OPTS)).toBeNull();
+    expect(scene3dRowView(row({ args: "{" }), OPTS)).toBeNull();
+    const forged = { ...SCENE, objects: [{ type: "box", size: [Number.MAX_VALUE, 1, 1] }] };
+    expect(scene3dRowView(row({ args: JSON.stringify(forged) }), OPTS)).toBeNull();
+  });
+
+  test("a newer spec version: caption + update line, no scene", () => {
+    const newer = { ...SCENE, v: SCENE3D_VERSION + 1 };
+    const v = scene3dRowView(row({ args: JSON.stringify(newer) }), OPTS);
+    expect(v).toEqual({
+      kind: "newer",
+      caption: "Balcone · 3D",
+      message: "Questa scena richiede una versione più recente dell'app",
+    });
+  });
+
+  test("an unknown primitive is counted in a note (singular and plural)", () => {
+    const one = { ...SCENE, objects: [...SCENE.objects, { type: "torus", radius: 1 }] };
+    const v1 = scene3dRowView(row({ args: JSON.stringify(one) }), OPTS);
+    expect(v1?.kind === "scene" ? v1.skippedNote : "").toBe(
+      "1 oggetto non mostrato: aggiorna l'app",
+    );
+    const two = { ...one, objects: [...one.objects, { type: "torus", radius: 2 }] };
+    const v2 = scene3dRowView(row({ args: JSON.stringify(two) }), { ...OPTS, locale: "en" });
+    expect(v2?.kind === "scene" ? v2.skippedNote : "").toBe("2 objects not shown: update the app");
+  });
+
+  test("the selected preset lights its chip and keys its poster; scheme keys it too", () => {
+    const base = scene3dRowView(row(), OPTS);
+    const sera = scene3dRowView(row(), { ...OPTS, selected: 0 });
+    const dark = scene3dRowView(row(), { ...OPTS, palette: darkPalette });
+    if (base?.kind !== "scene" || sera?.kind !== "scene" || dark?.kind !== "scene") {
+      throw new Error("not scenes");
+    }
+    expect(sera.chips.filter((c) => c.lit).map((c) => c.label)).toEqual(["Sera"]);
+    expect(sera.poster.variant).toBe(0);
+    expect(sera.poster.key).not.toBe(base.poster.key);
+    expect(dark.poster.key).not.toBe(base.poster.key);
+    expect(dark.scheme).toBe("dark");
+  });
+});

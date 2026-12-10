@@ -1,0 +1,87 @@
+/**
+ * The scene3d UI's words and WebView props (docs/feat/scene3d-phone-viewer.md):
+ * pure, so the strings and the security decision are asserted in tests, not in
+ * a `.tsx` the harness cannot import (AGENTS §7).
+ */
+import { htmlViewerProps } from "./artifact-viewer.ts";
+import { chartLang } from "./chart-hero.ts";
+import type { Scene3dPosterState } from "./scene3d-render-service.ts";
+import type { Scene3dA11yAction } from "./scene3d-row.ts";
+
+/**
+ * The ONE set of props for BOTH the hidden poster renderer and the full-screen
+ * viewer: our generated page, offline (`artifactCsp` with no network), scripts
+ * on (three.js needs them), incognito, no file access.
+ */
+export function scene3dViewerProps(page: string): ReturnType<typeof htmlViewerProps> {
+  return htmlViewerProps({ body: page, network: false, scripts: true });
+}
+
+const UI = {
+  it: {
+    kind: "3D",
+    explore: "Tocca per esplorare",
+    fullScreen: "Schermo intero",
+    loading: "Preparo la scena…",
+    failed: "Non riesco a mostrare questa scena",
+    describe: "Mostra descrizione",
+    close: "Chiudi",
+    reset: "Reimposta vista",
+    hint: "Trascina per ruotare · pizzica per lo zoom",
+    newer: "Questa scena richiede una versione più recente dell'app",
+    open: (preset: string) => `Apri: ${preset}`,
+    skipped: (n: number) =>
+      n === 1
+        ? "1 oggetto non mostrato: aggiorna l'app"
+        : `${n} oggetti non mostrati: aggiorna l'app`,
+  },
+  en: {
+    kind: "3D",
+    explore: "Tap to explore",
+    fullScreen: "Full screen",
+    loading: "Preparing the scene…",
+    failed: "Can't show this scene",
+    describe: "Show description",
+    close: "Close",
+    reset: "Reset view",
+    hint: "Drag to rotate · pinch to zoom",
+    newer: "This scene needs a newer version of the app",
+    open: (preset: string) => `Open: ${preset}`,
+    skipped: (n: number) =>
+      n === 1 ? "1 object not shown: update the app" : `${n} objects not shown: update the app`,
+  },
+} as const;
+
+export type Scene3dUiWords = (typeof UI)["it" | "en"];
+
+/** The scene UI's words, in the chart's language rule (it, else en). */
+export function scene3dUiWords(locale: string): Scene3dUiWords {
+  return UI[chartLang(locale)];
+}
+
+/** What the row's poster box shows for the service's state. */
+export function scene3dBlockBody(
+  state: Scene3dPosterState | undefined,
+): { kind: "loading" } | { kind: "failed" } | { kind: "poster"; uri: string } {
+  if (state?.status === "done") return { kind: "poster", uri: state.uri };
+  if (state?.status === "failed") return { kind: "failed" };
+  return { kind: "loading" };
+}
+
+/** A VoiceOver action's effect: open full screen on a preset, or show the description. */
+export function scene3dA11yEffect(
+  actionName: string,
+  actions: readonly Scene3dA11yAction[],
+  selected: number | null,
+): { open: number | null } | { describe: true } | null {
+  const a = actions.find((x) => x.name === actionName);
+  if (a === undefined) return null;
+  if (a.name === "activate") return { open: selected };
+  if (a.name === "describe") return { describe: true };
+  return "variant" in a ? { open: a.variant } : null;
+}
+
+/** The caption above a scene (Row A): `Titolo · 3D`, mono. */
+export function scene3dCaption(title: string): string {
+  return `${title} · ${UI.it.kind}`;
+}

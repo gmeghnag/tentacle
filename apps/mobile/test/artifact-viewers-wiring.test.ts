@@ -150,7 +150,7 @@ describe("react-native-webview: pinned and contained", () => {
 
   // + the diagram pair (docs/feat/model-diagrams.md D6): the hidden renderer and
   // the inert display, pinned in `diagram-wiring.test.ts` the same way.
-  test("imported only by the two isolated viewers, the two diagram views and the desktop live view", () => {
+  test("imported only by the two isolated viewers, the diagram and scene3d views and the desktop live view", () => {
     const src = join(APP, "src");
     const importers = sources(src)
       .filter((f) => read(f).includes('from "react-native-webview"'))
@@ -168,6 +168,10 @@ describe("react-native-webview: pinned and contained", () => {
       "screens/artifacts/PdfViewer.tsx",
       "ui/diagram/DiagramRenderer.tsx",
       "ui/diagram/DiagramView.tsx",
+      // docs/feat/scene3d-phone-viewer.md: the poster renderer + the full screen,
+      // our own page on the same isolated props (scene3d-wiring.test.ts).
+      "ui/scene3d/Scene3dFullScreen.tsx",
+      "ui/scene3d/Scene3dPosterRenderer.tsx",
     ]);
   });
 

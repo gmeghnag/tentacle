@@ -17,7 +17,7 @@ const ALL_ON = { subagents: true, contextReset: true, sessionHop: true, workload
 
 describe("tool groups", () => {
   test("a group expands to its members, a tool to itself, skill and unknown to undefined", () => {
-    expect(expandToolName("visuals")).toEqual(["chart", "diagram", "present"]);
+    expect(expandToolName("visuals")).toEqual(["chart", "diagram", "scene3d", "present"]);
     expect(expandToolName("shell")).toEqual(["shell", "shell_output", "shell_kill"]);
     expect(expandToolName("fs_multi_edit")).toEqual(["fs_multi_edit"]);
     expect(expandToolName("context_reset")).toEqual(["context_reset"]);
@@ -29,6 +29,7 @@ describe("tool groups", () => {
   test("groupOfTool reads the table; an ungrouped tool has none", () => {
     expect(groupOfTool("agent_notify")).toBe("subagents");
     expect(groupOfTool("present")).toBe("visuals");
+    expect(groupOfTool("scene3d")).toBe("visuals");
     expect(groupOfTool("fs_read")).toBeUndefined();
     expect(groupOfTool("skill")).toBeUndefined();
   });
@@ -49,6 +50,7 @@ describe("disabledToolsOf", () => {
       "diagram",
       "fs_multi_edit",
       "present",
+      "scene3d",
     ]);
   });
 

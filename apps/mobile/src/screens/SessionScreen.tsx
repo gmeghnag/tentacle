@@ -207,6 +207,7 @@ import { STICKY_HEAD_H, StickyHost, type StickyHostHandle } from "../ui/StickySt
 import { Text } from "../ui/Text.tsx";
 import { animateNextLayout } from "../ui/animate.ts";
 import { DiagramRenderer } from "../ui/diagram/DiagramRenderer.tsx";
+import { Scene3dPosterRenderer } from "../ui/scene3d/Scene3dPosterRenderer.tsx";
 import { type NavFactSource, useNavFact } from "../use-nav-fact.ts";
 import { useSlice } from "../use-slice.ts";
 import {
@@ -2068,6 +2069,8 @@ export function SessionScreen({
     >
       {/* The ONE hidden mermaid renderer of this screen (model-diagrams D6). */}
       <DiagramRenderer />
+      {/* The ONE hidden scene3d poster renderer of this screen (scene3d-phone-viewer). */}
+      <Scene3dPosterRenderer />
       <KeyboardAvoidingView
         testID="session-view"
         style={styles.screen}
