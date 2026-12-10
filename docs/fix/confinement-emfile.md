@@ -322,3 +322,53 @@ ever failed for another errno (`stat` takes no fd, so not the EMFILE path).
 T1/T2 unverified here (see Context's Unverified line).
 
 ## Review
+
+*— claude-opus-5-5, 2026-12-10* (fresh context; same model as the plan's
+author, different from the executor — shared plan blind spots may survive.)
+
+**Verdict: APPROVE-WITH-NITS.** No HIGH/MEDIUM finding.
+
+**Gate (run here, macOS):** touched + dependent files
+(`confinement-errno`, `confinement`, `posix-only`, `wiring`, `model-proxy`):
+138 pass / 0 fail. `bun test packages/exec`: 255 pass / 7 skip / 0 fail (the
+new file: 10 pass, 0 skip). `bun run lint` clean; `bun run typecheck` OK. The
+full `bun run test` was not run by this review.
+
+**Red / mutation (§9), tree byte-identical after each:**
+- `main`'s `host-execution.ts` with the new tests: 9/10 fail (T1, T2, T3 ×6, T5).
+  T4 is green on both, as planned.
+- `isAbsent` → always `true`: T1, T2, T3 (EMFILE/EACCES/EIO/no-code) and T5 fail.
+- `entryExists` swallowing every errno again: T5 fails.
+
+**Premise table:** walk-up `while (!entryExists)` + lexical tail (`:336`,
+`:354`) TRUE; one resolver feeds root/writable/targets (`:478-483`, `:795`,
+`:1141`) TRUE; `entryExists` callers after confinement (`:864`, `:887`) TRUE;
+only production construction `cli/src/wiring.ts:1032` TRUE; no consumer
+outside `exec` reads `WorkspaceWriteError.code` TRUE (grep).
+
+**Attacks tried:**
+1. ENOTDIR as "absent": a non-dir prefix (even a link to an outside file) makes
+   the walk stop at an existing entry, which `realEntryPath` follows → still
+   refused "outside". Holds.
+2. ELOOP / ENAMETOOLONG on an intermediate component: was lexical walk-up, now
+   `PathResolveError`. Still refused (fail-closed); the message is slightly
+   worse. No finding.
+3. A seam bypass: the constructor always wraps `config.realpath`
+   (`resolverOf`), so no test seam skips classification. Holds.
+4. win32: a native `realpath` failure falls back to the JS form (unchanged); a
+   missing path is ENOENT there. Not verified on win32.
+5. Privacy grep of the diff (IPs, user/host names, key paths): none.
+
+**Nits (low):**
+- N1 `host-execution.ts:414-420` (D3) and `:482` (D2 root propagates): no test
+  pins either. Both are fail-closed whichever way they break.
+- N2 `cli/src/wiring.ts:1045`: the drop notice says "(not an absolute dir, or
+  the filesystem root)", which is wrong for a D3 drop (EMFILE/EACCES). It is
+  misleading, but the dir is still not writable.
+- N3 `host-execution.ts:276-295`: the `realEntryPath` errno branches can only be
+  reached in a race and are not pinned by a test.
+- N4 `placeFile:872`: under fd pressure an identical file is reported `taken`
+  (fail-closed, noted in Execution).
+
+**Executor:** followed the plan (design 1-6, D1-D4), and the tests are real-errno
+plus a seam on all platforms, with no fixed sleeps. Its claims match the code.
