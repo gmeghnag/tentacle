@@ -78,7 +78,14 @@ A pure follow rule already exists and is DOM-free: `apps/mobile/src/follow.ts` (
 
 ## Execution
 
-*— (executor)*
+*— claude-sonnet-5-5, 2026-12-10*
+
+- **Load-bearing check holds:** `follow.ts` has no imports; `Session.tsx` already imported `mobile/src/markdown.ts`.
+- **Red:** stub `onLayout`/`onJump` returning `scrollTo: null` → 8 of 9 tests fail on the property (e.g. `Expected: 700 / Received: null`; T2 `Expected: 340 / Received: 0`). Then implemented → 9 pass.
+- **Built:** `apps/web/src/follow-dom.ts` (pure `onScroll/onLayout/onJump`), `Session.tsx` (refs, `useLayoutEffect` after every render, `ResizeObserver` on the element and its children, `onScroll`, pill button), `strings.ts` (`newMessages`, `jumpToLatest`), `styles.css` (`.transcript-wrap`, `.jump-pill`), `test/follow-dom.test.ts`, `changelog.d/web-autoscroll.fixed.md`.
+- **Mutations (all killed):** M1 never scroll → 5 fail (a, e, f, short, T2); M2 always scroll to end on growth → 3 fail (incl. T2 `Expected 100 / Received 1140`); M3 treat a same-size render as growth → d fails. Source restored (byte-identical).
+- **Drift:** no inner body wrapper (it would break `.transcript`'s flex centring/gap), so the ResizeObserver observes the element plus its current children (re-observed each render; observe is idempotent). `.transcript` also gets `min-height: 0`.
+- **Not run / unverified:** `apps/web/test/strings.test.ts` fails in this worktree on a missing `@tentacle/core` module (environment, unrelated to the change). `tsc -p apps/web` shows no errors in the touched files (other errors are missing modules, e.g. `marked`). Biome clean on the 4 changed TS files. Browser behaviour (real scrolling, pill) is unverified: drive web.tentacle.so after redeploy.
 
 ## Review
 

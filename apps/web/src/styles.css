@@ -193,8 +193,28 @@ button[aria-disabled="true"] {
   text-align: left;
   font-size: 15px;
 }
+.transcript-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.jump-pill {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px 12px;
+  font-size: 13px;
+  color: var(--c-sec);
+  background: var(--c-drawer);
+  border: 1px solid var(--c-sep);
+  border-radius: 999px;
+}
 .transcript {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: 16px 24px 24px;
   display: flex;

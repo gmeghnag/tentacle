@@ -1,10 +1,19 @@
 import type { WebLinkGranted } from "@tentacle/client/web-link";
-import { useMemo, useRef, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { jumpPill, jumpPillText } from "../../../mobile/src/follow.ts";
 import { createParseCache } from "../../../mobile/src/markdown.ts";
 import { Composer } from "../Composer.tsx";
 import { Sidebar } from "../Sidebar.tsx";
 import { bubbleLines } from "../attach-flow.ts";
 import { LANE_CLASS } from "../block-lane.ts";
+import { type Seen, initialSeen, onJump, onLayout, onScroll } from "../follow-dom.ts";
 import { type TurnStamp, turnSince, turnWords } from "../header-state.ts";
 import { sidebarView } from "../sidebar-view.ts";
 import { S, linkWords } from "../strings.ts";
@@ -43,6 +52,87 @@ export function Session({
     running: t.turn !== null,
     now,
   });
+  const scroller = useRef<HTMLElement | null>(null);
+  const seenRef = useRef<Seen>(initialSeen);
+  const [seen, setSeen] = useState<Seen>(initialSeen);
+  const measure = useCallback((): void => {
+    const el = scroller.current;
+    if (el === null) {
+      return;
+    }
+    const r = onLayout(seenRef.current, {
+      offset: el.scrollTop,
+      content: el.scrollHeight,
+      viewport: el.clientHeight,
+    });
+    if (r.scrollTo !== null) {
+      el.scrollTop = r.scrollTo;
+    }
+    if (r.seen !== seenRef.current) {
+      seenRef.current = r.seen;
+      setSeen(r.seen);
+    }
+  }, []);
+  const onScrolled = useCallback((): void => {
+    const el = scroller.current;
+    if (el === null) {
+      return;
+    }
+    const next = onScroll(seenRef.current, {
+      offset: el.scrollTop,
+      content: el.scrollHeight,
+      viewport: el.clientHeight,
+    });
+    if (next.follow !== seenRef.current.follow) {
+      seenRef.current = next;
+      setSeen(next);
+    }
+  }, []);
+  const onJumpClick = useCallback((): void => {
+    const el = scroller.current;
+    if (el === null) {
+      return;
+    }
+    const r = onJump(seenRef.current, {
+      offset: el.scrollTop,
+      content: el.scrollHeight,
+      viewport: el.clientHeight,
+    });
+    seenRef.current = r.seen;
+    setSeen(r.seen);
+    if (r.scrollTo !== null) {
+      el.scrollTop = r.scrollTo;
+    }
+  }, []);
+  // After every render: the rows may have grown (a delta, a row).
+  useLayoutEffect(measure);
+  // Late layout (images, code blocks) with no React render, and the composer
+  // resizing the viewport: the same step. Feature-checked.
+  const observer = useRef<ResizeObserver | null>(null);
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (el === null || typeof ResizeObserver === "undefined") {
+      return;
+    }
+    const ro = new ResizeObserver(measure);
+    observer.current = ro;
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      observer.current = null;
+    };
+  }, [measure]);
+  // Rows come and go: watch the current children too (observe is idempotent).
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    const ro = observer.current;
+    if (el === null || ro === null) {
+      return;
+    }
+    for (const child of Array.from(el.children)) {
+      ro.observe(child);
+    }
+  });
   return (
     <div className="session">
       <Sidebar view={side} onDisconnect={onDisconnect} />
@@ -60,61 +150,73 @@ export function Session({
           <span className="header-fill" />
           <span className="header-link">{linkWords(view.link)}</span>
         </header>
-        <main className="transcript">
-          {t.rows.map((row) => {
-            switch (row.kind) {
-              case "user":
-                return <UserBubble key={row.key} text={row.text} lines={bubbleLines(row)} />;
-              case "assistant":
-                return (
-                  <Prose key={row.key} parsed={cache.get(row.key, row.version, () => row.text)} />
-                );
-              case "reasoning":
-                return row.text === "" ? null : (
-                  <Prose
-                    key={row.key}
-                    muted
-                    parsed={cache.get(row.key, row.version, () => row.text)}
-                  />
-                );
-              case "tool":
-                return <ToolRow key={row.key} row={row} />;
-              case "notice":
-                return <NoticeRow key={row.key} row={row} />;
-              case "context":
-                return (
-                  <div key={row.key} className={`row ${LANE_CLASS.prose} notice`}>
-                    {row.event === "compact" ? "⇣ Context compacted" : "↻ Context reset"}
-                    {row.figures !== undefined ? ` · ${row.figures}` : ""}
-                  </div>
-                );
-            }
-          })}
-          {view.asks.map((ask) => (
-            <AskWaiting key={ask.id} ask={ask} />
-          ))}
-          {t.turn !== null ? (
-            <div className={`row ${LANE_CLASS.prose} muted`}>◌ {S.running}</div>
+        <div className="transcript-wrap">
+          <main className="transcript" ref={scroller} onScroll={onScrolled}>
+            {t.rows.map((row) => {
+              switch (row.kind) {
+                case "user":
+                  return <UserBubble key={row.key} text={row.text} lines={bubbleLines(row)} />;
+                case "assistant":
+                  return (
+                    <Prose key={row.key} parsed={cache.get(row.key, row.version, () => row.text)} />
+                  );
+                case "reasoning":
+                  return row.text === "" ? null : (
+                    <Prose
+                      key={row.key}
+                      muted
+                      parsed={cache.get(row.key, row.version, () => row.text)}
+                    />
+                  );
+                case "tool":
+                  return <ToolRow key={row.key} row={row} />;
+                case "notice":
+                  return <NoticeRow key={row.key} row={row} />;
+                case "context":
+                  return (
+                    <div key={row.key} className={`row ${LANE_CLASS.prose} notice`}>
+                      {row.event === "compact" ? "⇣ Context compacted" : "↻ Context reset"}
+                      {row.figures !== undefined ? ` · ${row.figures}` : ""}
+                    </div>
+                  );
+              }
+            })}
+            {view.asks.map((ask) => (
+              <AskWaiting key={ask.id} ask={ask} />
+            ))}
+            {t.turn !== null ? (
+              <div className={`row ${LANE_CLASS.prose} muted`}>◌ {S.running}</div>
+            ) : null}
+            {view.compose.pending.map((bubble) => (
+              <PendingRow
+                key={bubble.id}
+                bubble={bubble}
+                onAction={(action, id) => void session.act(action, id)}
+              />
+            ))}
+            {view.compose.others.length > 0 ? (
+              <div className={`row ${LANE_CLASS.wide} muted`}>
+                {S.othersReturned} {view.compose.others.map((r) => r.text).join(" · ")}
+              </div>
+            ) : null}
+            {view.notice !== "" ? (
+              <div className={`row ${LANE_CLASS.prose} notice`}>ℹ {view.notice}</div>
+            ) : null}
+            {t.closed !== null ? (
+              <div className={`row ${LANE_CLASS.prose} notice`}>{S.sessionClosed}</div>
+            ) : null}
+          </main>
+          {jumpPill(seen.follow) ? (
+            <button
+              type="button"
+              className="jump-pill"
+              aria-label={S.jumpToLatest}
+              onClick={onJumpClick}
+            >
+              ↓{jumpPillText(seen.follow) !== null ? ` ${S.newMessages}` : ""}
+            </button>
           ) : null}
-          {view.compose.pending.map((bubble) => (
-            <PendingRow
-              key={bubble.id}
-              bubble={bubble}
-              onAction={(action, id) => void session.act(action, id)}
-            />
-          ))}
-          {view.compose.others.length > 0 ? (
-            <div className={`row ${LANE_CLASS.wide} muted`}>
-              {S.othersReturned} {view.compose.others.map((r) => r.text).join(" · ")}
-            </div>
-          ) : null}
-          {view.notice !== "" ? (
-            <div className={`row ${LANE_CLASS.prose} notice`}>ℹ {view.notice}</div>
-          ) : null}
-          {t.closed !== null ? (
-            <div className={`row ${LANE_CLASS.prose} notice`}>{S.sessionClosed}</div>
-          ) : null}
-        </main>
+        </div>
         <Composer
           link={view.link.state === "up" ? "up" : "down"}
           turn={t.turn}

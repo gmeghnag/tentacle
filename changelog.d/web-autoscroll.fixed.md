@@ -1,0 +1,1 @@
+- **The web chat follows new messages.** The transcript scrolls to the bottom while the reply streams; scrolled up, it stays put and a "New messages" button jumps back.
