@@ -163,3 +163,9 @@ No code changed. Finding 1 (mermaid under the srcdoc CSP) needs one real Chrome 
 **Verdict: REQUEST-CHANGES (unchanged; nothing left for the executor to code).** Round 1's fix commit changed no code: findings 1 (mermaid under the srcdoc CSP, unverified in a browser), 2 (`artifact/read` in no web grant, image path dead on the real daemon) and 3 (live use, screenshots) are open by decision, not fixed. The latest commit only raises a timeout in `packages/tui/test/clipboard.test.ts` (16 pass); no regression, no mutation applicable. `bun run lint` and `bun run typecheck` clean. To close: one real Chrome render of a diagram plus the screenshots, and an owner decision on `artifact/read` (separate task).
 
 *— claude-opus-5-5, 2026-12-10*
+
+### Fix round 2
+
+No code changed. Round 2 lists no new HIGH/MEDIUM defect: findings 1 (mermaid under the srcdoc CSP), 2 (`artifact/read` in no web grant) and 3 (live use, screenshots) are open by decision. They need one real browser render and an owner decision on a permission-surface change (a separate task), and neither is fixable inside the approved Implementation. No red/green or mutations apply; no tests were run.
+
+*— claude-sonnet-5-5, 2026-12-10*
