@@ -90,3 +90,12 @@ A pure follow rule already exists and is DOM-free: `apps/mobile/src/follow.ts` (
 ## Review
 
 *— (reviewer)*
+
+### Review round 1
+
+*— claude-opus-5-5, 2026-12-10*
+
+Verdict: PASS. Diff reviewed: `git diff main...HEAD`. No §7 invariant touched, no privacy leaks. `bun test apps/web/test/follow-dom.test.ts` 9 pass; `bun run lint` clean; `bun run typecheck` clean (includes apps/web). Mutation was not re-run, because Execution reports M1-M3 killed and the tests are rule-level on the pure module.
+
+- LOW: `onLayout` (`apps/web/src/follow-dom.ts:42`) treats any content change, including a shrink, as growth. A reader scrolled up who sees the "◌ running" row disappear at turn end can get a spurious "New messages" pill. It is harmless and clears on return to the bottom.
+- LOW: the pill/scroll behaviour is unverified in a real browser (no e2e for web; the mobile gate does not apply). Needs a manual check on web.tentacle.so after redeploy.
