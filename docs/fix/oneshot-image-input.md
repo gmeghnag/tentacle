@@ -326,8 +326,36 @@ Iterate with `bun test packages/cli/test/oneshot-session.test.ts`; before done,
 
 ## Review
 
-*— <model-id>, <date>*
+*— claude-opus-5-5, 2026-12-10* (fresh context; same model as the planner,
+same family as the executor — shared blind spots possible)
 
-## Review
+**Verdict: APPROVE.** No HIGH/MEDIUM findings.
 
-*— <model-id>, <date>*
+**Gate (run here):** `bun run test` 26722 pass / 24 skip / 0 fail (1873
+files; the diff adds no skip); `bun run typecheck` clean; `bun run lint` clean
+(3554 files). Touched files: `oneshot-session.test.ts` + `image-view-wiring.test.ts`
+24 pass.
+
+**Premises:** TRUE — `session-host.ts:2168-2170` (store only under
+`source:"store"`), `worker.ts:227/263-265/131-135` (the same two lines),
+`image-policy.ts` `daemonImagePolicy` (vision → store, else `undefined`),
+oneshot call sites `main.ts:3332/3761` are local only (no pod/`--model-proxy` path).
+
+**Mutation:** dropped the `toolImages` forward → T1 RED on the `image_url`
+assertion (the tool message holds raw PNG bytes = the original symptom);
+reverted, `git status` empty, 14/14 green.
+
+**Attacks tried:**
+1. §7 persistence — does the one-shot's saved `<uid>.jsonl` now carry image
+   bytes? Probed the T1 session file: no `base64,`, no PNG magic. Holds.
+2. §7 pod trust — can the store reach a pod? `createOneshotSession` is only
+   called from the laptop's one-shot and `--plain`; the pod factory is untouched. Holds.
+3. Privacy scan of the diff (IPs, user/host names, key paths): none.
+4. Text-only parity (D2): T2 checks both `images:false` and the default; the
+   vision gate in `buildAgent` is unchanged. Holds.
+
+**Low (not blocking):** resuming a one-shot session with image refs is still
+unverified (same as a worker session; plan states it).
+
+**Executor:** followed the plan with no drift, showed red-before-green and ran
+all three planned mutations; did not run the full gate (done here).
