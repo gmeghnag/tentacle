@@ -437,6 +437,18 @@ lands for that touch only.
   `artifact-viewers-wiring`, `diagram-wiring`: `58 pass, 0 fail`; `tsc -p
   apps/mobile` clean; `biome check` on the 4 changed TS files clean.
 
+### Merge with main (10/12)
+
+`git merge main` (main gained `feat/scene3d-gallery`) conflicted in ONE hunk,
+`scene3d-render-service.ts` `receive`: this branch ignored `ready` **and
+`moved`** replies for a poster job; main destructured `entry, port, stamp` from
+`inFlight` (gallery poster file write + webgl reload). Kept both: the
+`ready`/`moved` guard and the full destructure. Checks: 12 scene3d/gallery/
+artifact test files `133 pass, 0 fail`; `tsc -p apps/mobile` clean; `biome
+check` on the file clean.
+
+*— claude-opus-5-5, 2026-12-10*
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-10* (fresh context; same model family as the planner, other model than the executor)
