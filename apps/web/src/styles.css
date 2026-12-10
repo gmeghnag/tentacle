@@ -636,14 +636,15 @@ body,
   background: var(--c-sep);
 }
 .wv-up {
-  top: 0;
-  height: var(--rail-ny);
+  top: var(--rail-up-top);
+  height: var(--rail-up-h);
 }
 .wv-down {
-  top: var(--rail-ny);
+  top: var(--rail-down-top);
   bottom: 0;
 }
 .wv-node {
+  z-index: 1;
   position: absolute;
   left: calc(var(--rail-gutter) / 2 - 4px);
   top: calc(var(--rail-ny) - 4px);
@@ -778,6 +779,16 @@ body,
   background: none;
   color: var(--c-sec);
   text-align: left;
+}
+/* Focus (owner 10/12): a mouse/touch click shows nothing; the keyboard gets a NEUTRAL outline (a shape, never blue). */
+.wv-head:focus:not(:focus-visible),
+.wv-step-btn:focus:not(:focus-visible) {
+  outline: none;
+}
+.wv-head:focus-visible,
+.wv-step-btn:focus-visible {
+  outline: 2px solid var(--c-sec);
+  outline-offset: -2px;
 }
 .wv-chev {
   display: inline-block;

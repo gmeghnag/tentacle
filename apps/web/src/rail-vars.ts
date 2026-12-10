@@ -11,6 +11,7 @@ import {
   branchGeometry,
   nodeY,
 } from "../../mobile/src/step-rail.ts";
+import { type NodeKind, railSegments } from "./rail-segments.ts";
 
 /**
  * Air between the group header's chevron box and its words, px. Owner 10/12: the
@@ -27,13 +28,28 @@ export const GROUP_CHEVRON_BOX = GUTTER;
 export const PHONE_CHEVRON_BOX = CHEVRON_BOX.group;
 
 /** CSS custom properties for one step (`subline` = a `$ command` line sits under the intent). */
-export function railVars(subline: boolean): Readonly<Record<string, string>> {
-  const branch = branchGeometry(1);
+export function railVars(
+  subline: boolean,
+  node: NodeKind = "dot",
+): Readonly<Record<string, string>> {
+  const ny = nodeY(1, subline);
+  // The row's height is only known to the browser (`.wv-down` runs to `bottom: 0`), so only the
+  // tops and the `up`/`branch` heights are read from here.
+  const seg = railSegments({
+    ny,
+    rowHeight: ny,
+    thread: { up: true, down: true },
+    node,
+    ...(subline ? { branch: branchGeometry(1) } : {}),
+  });
   return {
     "--rail-gutter": `${GUTTER}px`,
-    "--rail-ny": `${nodeY(1, subline)}px`,
-    "--rail-branch-top": `${branch.top}px`,
-    "--rail-branch-h": `${branch.height}px`,
+    "--rail-ny": `${ny}px`,
+    "--rail-up-top": `${seg.up?.top ?? 0}px`,
+    "--rail-up-h": `${seg.up?.height ?? 0}px`,
+    "--rail-down-top": `${seg.down?.top ?? ny}px`,
+    "--rail-branch-top": `${seg.branch?.top ?? ny}px`,
+    "--rail-branch-h": `${seg.branch?.height ?? 0}px`,
     "--rail-turn": `${BRANCH_TURN}px`,
     "--rail-reach": `${BRANCH_REACH}px`,
     "--rail-head-gap": `${GROUP_HEAD_GAP}px`,

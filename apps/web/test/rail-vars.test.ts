@@ -25,8 +25,14 @@ describe("railVars", () => {
       const b = branchGeometry(1);
       expect(v["--rail-gutter"]).toBe(`${GUTTER}px`);
       expect(v["--rail-ny"]).toBe(`${nodeY(1, subline)}px`);
-      expect(v["--rail-branch-top"]).toBe(`${b.top}px`);
-      expect(v["--rail-branch-h"]).toBe(`${b.height}px`);
+      // The branch starts at the node's bottom edge (r = 4), ends where the phone's does.
+      if (subline) {
+        expect(v["--rail-branch-top"]).toBe(`${b.top + 4}px`);
+        expect(v["--rail-branch-h"]).toBe(`${b.height - 4}px`);
+      }
+      expect(v["--rail-up-top"]).toBe("-8px");
+      expect(v["--rail-up-h"]).toBe(`${nodeY(1, subline) - 4 + 8}px`);
+      expect(v["--rail-down-top"]).toBe(`${nodeY(1, subline) + 4}px`);
       expect(v["--rail-turn"]).toBe(`${BRANCH_TURN}px`);
       expect(v["--rail-reach"]).toBe(`${BRANCH_REACH}px`);
     }

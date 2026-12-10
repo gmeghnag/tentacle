@@ -12,13 +12,15 @@ import { liveElapsed } from "../../../mobile/src/tool-summary.ts";
 import type { Row } from "../../../mobile/src/transcript-rows.ts";
 import { LANE_CLASS } from "../block-lane.ts";
 import { phaseDelay } from "../motion-css.ts";
+import type { NodeKind } from "../rail-segments.ts";
 import { groupChevron, railVars } from "../rail-vars.ts";
 import { type Rail, type RailItem, thinkingView } from "../step-view.ts";
 import { DiffBody } from "./DiffBody.tsx";
 
 type StepItem = Extract<RailItem, { kind: "step" }>;
 
-const vars = (subline: boolean): CSSProperties => railVars(subline) as CSSProperties;
+const vars = (subline: boolean, node: NodeKind = "dot"): CSSProperties =>
+  railVars(subline, node) as CSSProperties;
 
 /** One shared blink phase: the delay is taken from the wall clock when the dot mounts. */
 function useBlinkDelay(): number {
@@ -211,7 +213,7 @@ export function ThinkingRow({
   const look = thinkingLook(reduce);
   const v = thinkingView(since, now);
   return (
-    <div className={`row ${LANE_CLASS.wide} wv-step wv-thinking`} style={vars(false)}>
+    <div className={`row ${LANE_CLASS.wide} wv-step wv-thinking`} style={vars(false, "therefore")}>
       <Threads thread={{ up, down: false }} />
       <Therefore reduce={reduce} />
       <output className="wv-step-btn wv-static">
