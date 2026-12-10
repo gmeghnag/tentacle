@@ -262,7 +262,52 @@ then `bun run check` against the clean lint baseline.
 
 ## Execution
 
-*— <model-id>, <YYYY-MM-DD>*
+*— claude-opus-5-5, 2026-12-10*
+
+**Load-bearing check re-run first** (`.tentacle/tmp/web-asks-wait-phone/repro.test.ts`,
+on `89af8311`): R1 `running: false runs: [] refusals: [ "client does not support permission_request" ]`
+→ fail at `expect(hosted.running).toBe(true)`; R2 (predicate stubbed) passes. Holds.
+
+**As built, in plan order:**
+
+1. Tests first (`packages/daemon/test/web-autoaccept.test.ts`, describe "A"): `dial`
+   now also records the client's `session/update` frames, takes an optional
+   declared `updates` list and returns `hangUp()` (closes the channel). A1–A5 as
+   planned, plus two failure-mode tests the plan listed without a test: **A6**
+   (browser cancels the waiting turn → ask settled, tool never ran) and **A7**
+   (browser hangs up while the ask waits → it still waits, a later phone answers).
+   **RED on the buggy code** — A1, A2, A6, A7 fail on the refusal/settle assertion
+   (`expect(refusals).toEqual([])` received `["client does not support permission_request"]`;
+   A2 `permission_resolved` seen); A3, A4, A5 green (guards).
+2. `packages/daemon/src/hosted-session.ts:362-369` — `Attachment.displayOnly?: true`;
+   `:2080-2097` `blockingUnsupported` skips `displayOnly` attachments and refuses only
+   when a COUNTED attachment exists and none declared the type; comments at `:707-708`.
+3. `packages/daemon/src/connection.ts:1579-1582` — `displayOnly: true` iff
+   `this.principal.kind === "web"`; comment `:1298-1302` corrected.
+4. P1: `push-rules.test.ts` ("only a browser attached … the phone IS pushed the ask")
+   and `push-hook.test.ts` ("a browser alone (display-only) …": hook sees the
+   `permission_request` with `attached = {clients: 1, devices: []}`, turn still running).
+   `push-hook`'s `connect` now takes any `ConnectionPrincipal`. `push-rules.ts` unchanged.
+5. `docs/feat/web-grant-core.md` §4 bullet and the failure-mode table row corrected
+   (point here). Fragment `changelog.d/web-asks-wait-phone.fixed.md`.
+
+**Mutations** (each reverted; `rg MUTATION packages/daemon/src` clean after):
+
+| Mutation | Red |
+|---|---|
+| M1 drop `if (attachment.displayOnly) continue` | A1, A2, A6, A7, push-hook browser-alone (5) |
+| M2 `displayOnly` for every principal | A5 |
+| M3 count only attachments that declared a blocking kind | A3 (and A5) |
+| M4 push candidates empty when `clients > 0` | P1 (+3 existing push-rules tests) |
+
+**Narrow runs:** web-autoaccept + push-hook + push-rules + question-ask + web-blob +
+device-authority-web + web-grant-rpc + web-allowlist + device-accept-web: 135 pass, 0 fail;
+mapping + permission-map-workflow + a2a-http + serve-autoaccept-unattended + watch-hosted +
+client remote: 178 pass, 0 fail. `biome check` on the 5 changed TS files: clean (one
+formatting fix applied with `--write`). Full gate / typecheck: left to the orchestrator script.
+
+**Drift from Implementation:** none in production code. Tests: A6/A7 added (failure
+modes the plan listed); the `dial` helper extended. No protocol / schema / persisted-format change.
 
 ## Review
 

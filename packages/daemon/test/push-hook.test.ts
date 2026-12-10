@@ -33,7 +33,7 @@ import {
 } from "@tentacle/protocol";
 import { ToolRegistry, shellTool } from "@tentacle/tools";
 import { RpcPeer, createChannelPair } from "@tentacle/transport";
-import { Connection } from "../src/connection.ts";
+import { Connection, type ConnectionPrincipal } from "../src/connection.ts";
 import type {
   PushHookEvent,
   PushWatchedUpdate,
@@ -164,7 +164,7 @@ function daemon(options: DaemonOptions) {
       return { agent, permissions };
     },
   });
-  const connect = async (principal?: { kind: "device"; id: string }) => {
+  const connect = async (principal?: ConnectionPrincipal) => {
     const [d, c] = createChannelPair();
     const connection = new Connection(d, host, undefined, {
       ...(principal !== undefined ? { principal } : {}),
@@ -402,6 +402,29 @@ describe("the observer is NOT an attachment (AGENTS §7 one session path)", () =
     expect(hosted?.attachedCount).toBe(0);
     expect(hosted?.running).toBe(true);
     expect(a.of("permission_resolved")).toEqual([]);
+  });
+
+  test("a browser alone (display-only): the ask waits, the hook sees it with NO device attached", async () => {
+    // docs/fix/web-asks-wait-phone.md P1: the ask push targets the phone, so the
+    // hook must observe the ask with `attached.devices` empty, and the ask must
+    // not be refused at raise. Mutation: drop the `displayOnly` skip in
+    // `blockingUnsupported` → the ask is settled `cancelled`, the turn ends.
+    const spy = new SpyObserver();
+    const d = daemon({ script: oneAsk, observer: spy });
+    const phone = await d.connect({ kind: "device", id: "0123456789abcdef" });
+    await phone.open({ sessionId: "S", create: true });
+    phone.connection.close();
+    await flush(20);
+    const web = await d.connect({ kind: "web", grantId: "g1", sessionId: "S", scope: "chat" });
+    await web.open({ sessionId: "S" });
+    await web.prompt("S", "t1");
+    await flush();
+    const asked = spy.calls.find(
+      (c) => c.event.type !== "attachment" && c.event.update.type === "permission_request",
+    );
+    expect(asked?.attached).toEqual({ clients: 1, devices: [] });
+    expect(d.host.get("S")?.running).toBe(true);
+    expect(web.of("permission_resolved")).toEqual([]);
   });
 });
 

@@ -170,6 +170,17 @@ describe("who is pushed to", () => {
     expect(pushed[0]?.devices).toEqual([BOB, CAROL]);
   });
 
+  test("only a browser attached (a client, no device) → the phone IS pushed the ask (web-asks-wait-phone P1)", () => {
+    // Mutation: exclude every registered device when `clients > 0` for asks → red.
+    const h = harness([ALICE]);
+    h.send(ask("s1", "r1", { clients: 1, devices: [] }));
+    h.clock.advance(30_000);
+    const pushed = h.tick();
+    expect(pushed).toHaveLength(1);
+    expect(pushed[0]?.kind).toBe("ask");
+    expect(pushed[0]?.devices).toEqual([ALICE]);
+  });
+
   test("a device not registered (or revoked) is never pushed to", () => {
     const h = harness([ALICE]);
     h.send(ask("s1", "r1"));

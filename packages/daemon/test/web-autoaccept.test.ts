@@ -17,13 +17,15 @@ import {
   type Tool,
 } from "@tentacle/core";
 import {
+  BLOCKING_UPDATE_TYPES,
+  KNOWN_UPDATE_TYPES,
   type KnownSessionUpdateParams,
   PROTOCOL_VERSION,
   type PermissionRequestUpdate,
   type SessionUpdate,
 } from "@tentacle/protocol";
 import { ToolRegistry, createTaskTool } from "@tentacle/tools";
-import { RpcPeer, createChannelPair } from "@tentacle/transport";
+import { DomainErrorCode, RpcPeer, createChannelPair } from "@tentacle/transport";
 import { z } from "zod";
 import { Connection, type ConnectionPrincipal } from "../src/connection.ts";
 import { type Attachment, HostedSession } from "../src/hosted-session.ts";
@@ -135,13 +137,19 @@ function client() {
   };
 }
 
-/** A real `Connection` with `principal`, initialized and attached to session `S`. */
-async function dial(host: SessionHost, principal: ConnectionPrincipal) {
+/**
+ * A real `Connection` with `principal`, initialized and attached to session `S`.
+ * `updates`: the update types it declares at `initialize` (absent = the base set).
+ */
+async function dial(host: SessionHost, principal: ConnectionPrincipal, updates?: string[]) {
   const [d, ch] = createChannelPair();
   new Connection(d, host, undefined, { principal });
   const requests: string[] = [];
+  const frames: KnownSessionUpdateParams[] = [];
   const peer = new RpcPeer(ch, {
-    onNotification: () => {},
+    onNotification: (method, params) => {
+      if (method === "session/update") frames.push(params as KnownSessionUpdateParams);
+    },
     onRequest: async (method) => {
       requests.push(method);
       throw new Error(`unexpected request ${method}`);
@@ -149,11 +157,11 @@ async function dial(host: SessionHost, principal: ConnectionPrincipal) {
   });
   await peer.request("initialize", {
     protocolVersion: PROTOCOL_VERSION,
-    clientCapabilities: { streaming: true },
+    clientCapabilities: { streaming: true, ...(updates ? { updates } : {}) },
     clientInfo: { name: "web", version: "1.0.0" },
   });
   await peer.request("session/open", { sessionId: "S" });
-  return { peer, requests };
+  return { peer, requests, frames, hangUp: () => ch.close() };
 }
 
 const WEB: ConnectionPrincipal = { kind: "web", grantId: "g1", sessionId: "S", scope: "chat" };
@@ -400,5 +408,156 @@ describe("W7: a reload of a suspended web turn", () => {
     await settle(10);
     expect(restored.running).toBe(true);
     expect(second.runs).toEqual([]);
+  });
+});
+
+/**
+ * docs/fix/web-asks-wait-phone.md: a browser is a display-only attachment — it
+ * never counts as a client for the "no client can answer" fallback, so its
+ * asks WAIT for the phone (eval D1) instead of being refused at raise.
+ */
+describe("A: a browser attachment does not refuse an ask the phone can answer", () => {
+  const refusals = (hosted: HostedSession): string[] =>
+    JSON.stringify(hosted.session.messages).match(/client does not support [a-z_]+/g) ?? [];
+  const NON_BLOCKING: string[] = KNOWN_UPDATE_TYPES.filter((t) => !BLOCKING_UPDATE_TYPES.has(t));
+  const askScript = () => [
+    [call("c1", "askme"), done],
+    [text("end"), done],
+  ];
+  const seen = (frames: KnownSessionUpdateParams[], type: SessionUpdate["type"]) =>
+    frames.some((f) => f.update.type === type);
+
+  test("A1 web only attached: the ask waits; a phone attaching later answers it, the tool runs", async () => {
+    // Mutation: drop the `displayOnly` skip in `blockingUnsupported` → refused at raise.
+    const r = rig(askScript());
+    const phone = client();
+    const { hosted } = r.host.open({ sessionId: "S", create: true }, phone.attachment);
+    hosted.detach(phone.attachment);
+    const web = await dial(r.host, WEB);
+    await web.peer.request("session/prompt", { sessionId: "S", turnId: "t1", content: go });
+    await until(() => seen(web.frames, "permission_request") || !hosted.running);
+    expect(refusals(hosted)).toEqual([]);
+    await settle();
+    expect(refusals(hosted)).toEqual([]);
+    expect(hosted.running).toBe(true);
+    expect(r.runs).toEqual([]);
+    const phone2 = client();
+    r.host.open({ sessionId: "S" }, phone2.attachment);
+    await until(() => phone2.asks.length > 0);
+    await settle();
+    expect(phone2.asks).toHaveLength(1);
+    hosted.resolvePermission(phone2.asks[0]?.requestId ?? "", "allow_once");
+    await until(() => !hosted.running);
+    expect(r.runs).toEqual(["askme"]);
+  });
+
+  test("A2 the phone detaches mid-ask with the browser still attached: the ask is not settled", async () => {
+    // Mutation: as A1 — `recheckAsks` on the detach then refuses the ask.
+    const r = rig(askScript());
+    const phone = client();
+    const { hosted } = r.host.open({ sessionId: "S", create: true }, phone.attachment);
+    const web = await dial(r.host, WEB);
+    await web.peer.request("session/prompt", { sessionId: "S", turnId: "t1", content: go });
+    await until(() => phone.asks.length === 1);
+    hosted.detach(phone.attachment);
+    await settle();
+    expect(seen(web.frames, "permission_resolved")).toBe(false);
+    expect(refusals(hosted)).toEqual([]);
+    expect(hosted.running).toBe(true);
+    const phone2 = client();
+    r.host.open({ sessionId: "S" }, phone2.attachment);
+    await until(() => phone2.asks.length === 1);
+    hosted.resolvePermission(phone2.asks[0]?.requestId ?? "", "allow_once");
+    await until(() => !hosted.running);
+    expect(r.runs).toEqual(["askme"]);
+  });
+
+  test("A3 browser + an older client that cannot show the ask: refused with the forward-compat reason", async () => {
+    // Guard. Mutation: "count only attachments that declared a blocking kind"
+    // → the older client no longer counts, the ask waits → red.
+    const r = rig(askScript());
+    const older: Attachment = { send: () => {}, updates: NON_BLOCKING };
+    const { hosted } = r.host.open({ sessionId: "S", create: true }, older);
+    const web = await dial(r.host, WEB);
+    await web.peer.request("session/prompt", { sessionId: "S", turnId: "t1", content: go });
+    await until(() => !hosted.running);
+    expect(refusals(hosted)).toEqual(["client does not support permission_request"]);
+    expect(r.runs).toEqual([]);
+  });
+
+  test("A4 the browser is shown the ask as display and cannot answer it", async () => {
+    // Guard: the frame carries no `mandatory`; `resolve_permission` is not in
+    // the web allowlist → Unauthorized, the ask stays pending for the phone.
+    const r = rig(askScript());
+    const phone = client();
+    const { hosted } = r.host.open({ sessionId: "S", create: true }, phone.attachment);
+    const web = await dial(r.host, WEB);
+    await web.peer.request("session/prompt", { sessionId: "S", turnId: "t1", content: go });
+    await until(() => seen(web.frames, "permission_request") && phone.asks.length === 1);
+    const frame = web.frames.find((f) => f.update.type === "permission_request");
+    expect(frame?.mandatory).toBeUndefined();
+    await expect(
+      web.peer.request("session/resolve_permission", {
+        sessionId: "S",
+        requestId: phone.asks[0]?.requestId ?? "",
+        optionId: "allow_once",
+      }),
+    ).rejects.toMatchObject({ code: DomainErrorCode.Unauthorized });
+    await settle();
+    expect(hosted.running).toBe(true);
+    expect(phone.asks).toHaveLength(1);
+    expect(r.runs).toEqual([]);
+  });
+
+  test("A5 a DEVICE principal that cannot show the ask still counts: refused", async () => {
+    // Guard: the flag comes from the web principal only. Mutation: set
+    // `displayOnly` for every principal → the ask waits → red.
+    const r = rig(askScript());
+    const phone = client();
+    const { hosted } = r.host.open({ sessionId: "S", create: true }, phone.attachment);
+    hosted.detach(phone.attachment);
+    const dev = await dial(r.host, PHONE, NON_BLOCKING);
+    await dev.peer.request("session/prompt", { sessionId: "S", turnId: "t1", content: go });
+    await until(() => !hosted.running);
+    expect(refusals(hosted)).toEqual(["client does not support permission_request"]);
+    expect(r.runs).toEqual([]);
+  });
+
+  test("A6 the browser cancels the waiting turn: the ask settles, the tool never runs", async () => {
+    const r = rig(askScript());
+    const phone = client();
+    const { hosted } = r.host.open({ sessionId: "S", create: true }, phone.attachment);
+    hosted.detach(phone.attachment);
+    const web = await dial(r.host, WEB);
+    await web.peer.request("session/prompt", { sessionId: "S", turnId: "t1", content: go });
+    await until(() => seen(web.frames, "permission_request") || !hosted.running);
+    expect(refusals(hosted)).toEqual([]);
+    await settle();
+    expect(hosted.running).toBe(true);
+    web.peer.notify("session/cancel", { sessionId: "S", turnId: "t1" });
+    await until(() => !hosted.running);
+    expect(seen(web.frames, "permission_resolved")).toBe(true);
+    expect(r.runs).toEqual([]);
+  });
+
+  test("A7 the browser hangs up while the ask waits: it still waits for the phone", async () => {
+    const r = rig(askScript());
+    const phone = client();
+    const { hosted } = r.host.open({ sessionId: "S", create: true }, phone.attachment);
+    hosted.detach(phone.attachment);
+    const web = await dial(r.host, WEB);
+    await web.peer.request("session/prompt", { sessionId: "S", turnId: "t1", content: go });
+    await until(() => seen(web.frames, "permission_request") || !hosted.running);
+    expect(refusals(hosted)).toEqual([]);
+    web.hangUp();
+    await settle();
+    expect(refusals(hosted)).toEqual([]);
+    expect(hosted.running).toBe(true);
+    const phone2 = client();
+    r.host.open({ sessionId: "S" }, phone2.attachment);
+    await until(() => phone2.asks.length === 1);
+    hosted.resolvePermission(phone2.asks[0]?.requestId ?? "", "allow_once");
+    await until(() => !hosted.running);
+    expect(r.runs).toEqual(["askme"]);
   });
 });

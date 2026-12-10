@@ -1297,7 +1297,9 @@ export class Connection {
     }
     // A browser never counts as a client that can ANSWER an ask (web-grant-core
     // §4): its blocking kinds are dropped (absent = the base set, which has
-    // them), so asks reach it as display and the no-client fallback still fires.
+    // them), so asks reach it as display; its attachment is `displayOnly`, so
+    // it does not count as a client for the no-client fallback either — the ask
+    // waits for the phone (docs/fix/web-asks-wait-phone.md).
     if (this.principal.kind === "web") {
       const declared: readonly string[] = this.updateTypes ?? KNOWN_UPDATE_TYPES;
       this.updateTypes = declared.filter(
@@ -1575,6 +1577,9 @@ export class Connection {
       // push rules exclude a device attached to this session — it is showing the
       // sheet already (docs/feat/mobile-push.md Design 1).
       ...(this.principal.kind === "device" ? { deviceId: this.principal.id } : {}),
+      // A browser is never asked: it does not count for the no-client fallback
+      // (docs/fix/web-asks-wait-phone.md). From the socket principal only.
+      ...(this.principal.kind === "web" ? { displayOnly: true as const } : {}),
     };
     const { hosted, created, resync, epoch } = this.host.open(params, attachment, prepared);
     this.attached.set(hosted.id, { hosted, attachment });
