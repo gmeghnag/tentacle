@@ -245,4 +245,40 @@ Gate (narrow, as instructed): session-titles + session-title-refresh + session-t
 
 ## Review
 
-*(empty — reviewer)*
+*— claude-opus-5-5, 2026-12-10* (fresh context; same model as the planner, different from the executor — DeepSeek)
+
+**Verdict: APPROVE-WITH-NITS** — no HIGH/MEDIUM finding.
+
+**Gate.** `bun run test`: 26925 pass · 24 skip · 0 fail (1892 files). `bun run lint`: clean.
+`bun run typecheck`: clean. Touched files (`session-title-refresh`, `session-titles`,
+`session-title`, `clear`): 63 pass.
+
+**Mutations** (each reverted; `git status` clean after):
+M1 `titleJob` refresh branch → null: P1, R1, R3, R4, R6 fail · M2 drop `applyRefreshed`
+user guard: P4 fails · M3 `refreshArmed = true` at construction: R1 (reload half) fails ·
+M4 no disarm on settle: R1, R5 fail · M5 no `/clear` re-arm: R6 fails · M6 late first not
+treated as the refresh: R5 fails. All non-vacuous.
+
+**Attacks tried.**
+1. `/clear` or rename during the refresh call → `abortTitle` → the aborted branch returns
+   before `refreshArmed = false` and before any apply; `applyRefreshed` guards `user` anyway. Holds.
+2. Reload/resume (laptop worker rebuilt from disk, `serve` restore) → armed from
+   `refreshPast(messages)` at construction; R1's restore half proves no second call. Holds.
+3. Laptop parity → the laptop learns the title through the unchanged `setTitle` →
+   `log.title` + `session_title`; `RemoteClient.titleRead` takes a changed `model` title. Holds.
+4. Failure cap shared (OD4) → a refresh after one failed first title gets one try. As designed.
+5. Privacy scan of the diff (IPs, names, key paths): nothing.
+
+**Nits (LOW, not blocking).**
+- N1 The failure mode «Compaction before the refresh … input includes the summary text» is
+  FALSE: `realUserMessages` excludes `compactionOf` messages, so the refresh input never
+  carries the summary, and after an in-incarnation compaction the count restarts from the kept
+  user messages (`session-title.ts:99-102`). Harmless; the doc line should say so.
+- N2 R1 does not assert the `session/log` read carries the refreshed `title` entry (plan's
+  laptop-parity claim); the path is unchanged code, so low risk.
+- N3 M2 is caught only by the pure P4: R3's rename aborts the call first, so the integration
+  test never reaches `applyRefreshed` over `user`.
+
+**Executor behaviour.** Followed the plan; tests landed in a new
+`session-title-refresh.test.ts` instead of `session-title.test.ts` (fine); R2 merged into R1
+with a `MemStore` restore instead of the `SpyDaemonStore` rig (equivalent property).
