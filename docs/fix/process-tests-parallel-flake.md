@@ -1,6 +1,6 @@
 # fix/process-tests-parallel-flake — child-process tests stall because every child boots under a 2.4 M-entry `$TMPDIR`
 
-> **Status:** implementation (APPROVED)
+> **Status:** done (Review PASS)
 > **Branch:** `fix/process-tests-parallel-flake`
 > **Type:** fix · **Size:** S · **Blast:** cross-module (the test preload runs before EVERY test file) · **Suited:** strong model executes; standard Review + the concurrency proof below
 > **Changelog:** none (test harness only — no product behaviour change)
@@ -307,3 +307,53 @@ gate runs them); win32 (`TEMP`/`TMP` shape pinned by T1 only — verify with one
 `tentacle-test-home-*` dirs in `/tmp` (tiny; harmless).
 
 ## Review
+
+**Fix round (orchestrator, after the first full gates).** Full `bun run check` on the
+branch (main merged in, b3c34f23): the four target files green, wall **96 s** (was 405 s),
+but two consistent reds, both from this design:
+
+- `tool-output-wiring.test.ts` — «a session whose cwd IS the home spills outside it»: the
+  temp dir was `HOME/tmp`, so the product's "outside the home" tmp fallback landed IN the
+  home. **Drift:** the temp dir is now the scratch's SIBLING, `testTmpDir(scratch) =
+  <scratch>-tmp` (`scripts/test-env-guard.ts`); the preload creates and removes both. T1
+  pins `/scratch-tmp`; T2 asserts `tmpdir() === <HOME>-tmp` and NOT under `HOME/`; T3 no
+  longer checks the parent dir (it is `/tmp`).
+- `posix-only.test.ts` — T2's inline `if (process.platform === "win32") return` is a
+  win32 skip outside the helper: T2 is now `posixOnly("os")`, pinned in `PINS.os` with
+  its reason.
+
+Mutations (each reverted): `testTmpDir` back to `<scratch>/tmp` → 3 red (tool-output
+wiring, T1, T2); the preload's `rmSync(tmp)` dropped → T3 red.
+
+## Execution — gate
+
+`bun run check` twice in a row on 18eb66ef, the machine otherwise idle, the system temp
+dir still at 2.47 M entries: **26 425 pass, 24 skip (= main's), 0 fail, TS 0, lint clean,
+90 s each**, no flake-retry. A one-off red in an earlier run — `attach-run.test.ts` «H15
+rm=true, two TUIs» timed out at 5 s — is a different class (in-process, no child; ~200 ms
+of real timer per `finish` alone, 10× concurrent runs green): not this fix, not seen in
+the two final runs; left for its own task.
+
+*— claude-opus-5-5, 2026-12-10 (orchestrator)*
+
+## Review
+
+*— claude-opus-5-5, 2026-12-10 (orchestrator, in-context; cross-module → standard Review)*
+
+**Verdict: PASS.**
+
+- Gate: above (two consecutive full greens, no retry). The owner's proof (`conc.ts 10` on
+  each of the four files) is in Execution.
+- Load-bearing property proven, not a correlate: T2 asserts the exact path property
+  (`tmpdir()` under `/tmp`, not the system temp dir, not under HOME); mutations show T1/T2/T3
+  are not vacuous.
+- Failure modes red-teamed: serial `bun test` (one scratch pair, removed at the end);
+  a crashed worker (two small dirs in `/tmp`, outside any later run's ancestor chain); a
+  detached child outliving its file (ENOENT on a late write, nothing reads it); unix socket
+  length (the `-tmp` suffix adds 4 bytes; ssh-dialer green 10× concurrent and in both gates);
+  win32 (TEMP/TMP shape pinned by T1, unverified on the Windows test PC — one `bun run test`
+  there is the check).
+- §7: no invariant touched (test harness only; no product file).
+- Executor behaviour: plan source-verified with a measured root cause; it missed the
+  HOME-containment interaction and the posixOnly pin (both caught only by the full gate it
+  was not allowed to run).
