@@ -58,9 +58,20 @@ describe("focus style (static scan)", () => {
 });
 
 describe("input modality", () => {
-  test("Tab and arrows → key; pointerdown → pointer", () => {
+  test("Tab → key; pointerdown → pointer; caret-moving keys never switch to key", () => {
+    for (const k of [
+      "ArrowUp",
+      "ArrowDown",
+      "ArrowLeft",
+      "ArrowRight",
+      "Home",
+      "End",
+      "PageUp",
+      "PageDown",
+    ]) {
+      expect(modalityAfter({ type: "keydown", key: k }, "pointer")).toBe("pointer");
+    }
     expect(modalityAfter({ type: "keydown", key: "Tab" }, "pointer")).toBe("key");
-    expect(modalityAfter({ type: "keydown", key: "ArrowDown" }, "pointer")).toBe("key");
     expect(modalityAfter({ type: "pointerdown" }, "key")).toBe("pointer");
   });
   test("a typed letter leaves the modality unchanged", () => {

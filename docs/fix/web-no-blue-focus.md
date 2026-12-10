@@ -105,6 +105,14 @@ after Shift+Tab back to textarea: t fv=true outline=solid 2px rgb(99, 99, 102)
 
 **Drift / unverified:** (1) no PNG screenshots (light/dark): the computed outline of the real element states replaces them (same property, stronger than pixels); the real built app (composer in situ, sidebar/chips clipping at `outline-offset: 2px`) was NOT viewed — verify with a browser pass on the deployed site. (2) The static-scan inline-style regex was narrowed to `outline:` declarations (chart code has an `outline` identifier). (3) Gate not run (orchestrator's script).
 
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-12-11*
+
+MEDIUM (arrows/Home/End switched modality to `key`, ringing the composer while moving the caret): FIXED. `input-modality.ts` now switches to `key` on `Tab` only (NAV_KEYS removed); non-text widgets still get `:focus-visible` from the browser. Test "Tab → key; pointerdown → pointer; caret-moving keys never switch to key" asserts the 8 caret/page keys leave `pointer` unchanged.
+Red: old module 7 pass / 1 fail (ArrowUp → "key"). Green: 8 pass; with rail-segments 17 pass. Mutation: re-adding `ArrowLeft` to the Tab condition ⇒ 1 fail; reverted. Biome clean on touched files.
+Unverified (unchanged): the real built app was not viewed for the 2px outward outline in clipped sidebar/chip containers.
+
 ## Review
 
 *— (reviewer)*
