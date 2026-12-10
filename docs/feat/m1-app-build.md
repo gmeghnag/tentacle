@@ -396,3 +396,14 @@ On the second Mac, over ssh, `main` e37e6100, `source ~/.tentacle-e2e/env.sh`, `
 - Privacy scan of the diff: nothing found.
 
 **Low, not blocking.** The "via xcodebuild" check is a source-text pin, not a behavioural test. It would miss a mutation that swaps the bodies of the two branches in `resolveApp`.
+
+### Round 3
+
+*— claude-opus-5-5, 2026-12-10* (fresh context; reviewed `git diff HEAD~1`, commit `36ede1cc`)
+
+**Verdict: REQUEST-CHANGES (unchanged).** The commit touches only this doc. It adds no code, so there is nothing to mutate, and the code reviewed in Round 2 still holds.
+
+- **Gate:** `bun run lint` is clean, and `bun run typecheck` is clean.
+- **Privacy:** the new text has no host, user or key path in it.
+- **MEDIUM 2 is still open.** No `--remote-only` gate has run end to end. The executor did the pre-checks: ssh works, the lock is free, two sims are booted. It was refused permission to pass the remote env, and it rightly did not try to get around that.
+- **Needed from the orchestrator:** a session allowed to pass the three remote env vars (host, ssh key, sim udids) runs the green/red pair from Fix round 2, then Validation 3, 5 and 7. Another executor round cannot close this.
