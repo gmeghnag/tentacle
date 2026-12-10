@@ -7,7 +7,21 @@ import "virtual:lanes.css";
 import { pqWasmBytes } from "virtual:pq-wasm";
 import "./styles.css";
 import { App } from "./App.tsx";
+import { type Modality, modalityAfter } from "./input-modality.ts";
 import { createPageDriver } from "./link-driver.ts";
+
+// Presentation only: lets the CSS show the neutral focus ring on text fields after keyboard use.
+let modality: Modality = "pointer";
+for (const type of ["keydown", "pointerdown"] as const) {
+  addEventListener(
+    type,
+    (e) => {
+      modality = modalityAfter(e, modality);
+      document.documentElement.dataset.input = modality;
+    },
+    { capture: true, passive: true },
+  );
+}
 
 const driver = createPageDriver({
   // Native WebCrypto first; aws-lc in WebAssembly only where it refuses (docs/feat/web-pq-wasm.md).

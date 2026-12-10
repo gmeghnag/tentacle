@@ -780,14 +780,9 @@ body,
   color: var(--c-sec);
   text-align: left;
 }
-/* Focus (owner 10/12): a mouse/touch click shows nothing; the keyboard gets a NEUTRAL outline (a shape, never blue). */
-.wv-head:focus:not(:focus-visible),
-.wv-step-btn:focus:not(:focus-visible) {
-  outline: none;
-}
+/* Focus: global block at the end of this file (web-no-blue-focus); the rail rows keep the inside offset. */
 .wv-head:focus-visible,
 .wv-step-btn:focus-visible {
-  outline: 2px solid var(--c-sec);
   outline-offset: -2px;
 }
 .wv-chev {
@@ -1262,4 +1257,26 @@ body,
   border: 0;
   opacity: 0;
   pointer-events: none;
+}
+
+/* Focus (owner 11/12): never the browser's blue ring. A click shows nothing; the keyboard gets a NEUTRAL outline (a shape, not colour alone).
+   Chrome matches :focus-visible on a CLICK in a text field, so there the ring is gated on html[data-input="key"] (input-modality.ts). */
+:focus:not(:focus-visible) {
+  outline: none;
+}
+:focus-visible {
+  outline: 2px solid var(--c-sec);
+  outline-offset: 2px;
+}
+textarea:focus-visible,
+input:focus-visible {
+  outline: none;
+}
+html[data-input="key"] textarea:focus-visible,
+html[data-input="key"] input:focus-visible {
+  outline: 2px solid var(--c-sec);
+  outline-offset: 2px;
+}
+* {
+  -webkit-tap-highlight-color: transparent;
 }
