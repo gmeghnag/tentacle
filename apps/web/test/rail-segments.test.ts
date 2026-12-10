@@ -116,9 +116,9 @@ describe("focus styling (CSS pin)", () => {
   const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
 
   test("mouse focus shows nothing, keyboard focus is a neutral outline", () => {
-    expect(css).toContain(".wv-head:focus:not(:focus-visible)");
-    expect(css).toContain(".wv-step-btn:focus:not(:focus-visible)");
-    expect(css).toMatch(/\.wv-head:focus-visible[^{]*\{[^}]*outline: 2px solid var\(--c-sec\)/);
+    expect(css).toMatch(/:focus:not\(:focus-visible\)\s*\{\s*outline:\s*none/);
+    expect(css).toMatch(/(^|\n):focus-visible\s*\{[^}]*outline:\s*2px solid var\(--c-sec\)/);
+    expect(css).toMatch(/\.wv-head:focus-visible[^{]*\{[^}]*outline-offset:\s*-2px/);
     for (const m of css.matchAll(/outline[^;]*;/g)) expect(m[0]).not.toContain("--c-accent");
   });
 

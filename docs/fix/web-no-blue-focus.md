@@ -84,7 +84,26 @@ No journey test: a single-client, CSS-only change (no cross-principal path, no �
 
 ## Execution
 
-*— (executor)*
+*— claude-sonnet-5-5, 2026-12-11*
+
+**Load-bearing check (red, before any edit)** — headless Chrome driven over CDP (`.tentacle/tmp/web-no-blue-focus/cdp.ts`, gitignored; a page with a borderless textarea + button, real mouse events):
+```
+click textarea: t fv=true outline=auto 1px rgb(0, 95, 204)     <- blue ring on CLICK (assumption holds)
+click button: b fv=false outline=none
+after Tab: b fv=true outline=auto 1px rgb(0, 95, 204)           <- blue on keyboard too
+```
+**As built:** `styles.css` global block at the end + the rail block (`:783`) reduced to `outline-offset: -2px`; new pure `src/input-modality.ts`; `main.tsx` capture/passive `keydown`+`pointerdown` listeners write `html[data-input]`; `test/focus-style.test.ts` new; `rail-segments.test.ts` pin retargeted; fragment `changelog.d/web-no-blue-focus.fixed.md`.
+
+**Green, same browser harness with the real global CSS + the real `input-modality.ts` (transpiled):**
+```
+click textarea: t fv=true outline=none
+click button: b fv=false outline=none
+after Tab from textarea: b fv=true outline=solid 2px rgb(99, 99, 102)
+after Shift+Tab back to textarea: t fv=true outline=solid 2px rgb(99, 99, 102)
+```
+**Tests:** `bun test apps/web/test/focus-style.test.ts apps/web/test/rail-segments.test.ts` → 17 pass, 0 fail (red before the CSS edit: 3 CSS assertions failed). Mutations: global ring `--c-sec`→`--c-accent` ⇒ 3 fail; global `:focus:not(:focus-visible)` neutralised ⇒ 2 fail; both reverted (17 pass). `tsc -p apps/web`: 0 errors in `apps/web` (mobile errors pre-existing, unrelated env). Biome clean on touched files.
+
+**Drift / unverified:** (1) no PNG screenshots (light/dark): the computed outline of the real element states replaces them (same property, stronger than pixels); the real built app (composer in situ, sidebar/chips clipping at `outline-offset: 2px`) was NOT viewed — verify with a browser pass on the deployed site. (2) The static-scan inline-style regex was narrowed to `outline:` declarations (chart code has an `outline` identifier). (3) Gate not run (orchestrator's script).
 
 ## Review
 
