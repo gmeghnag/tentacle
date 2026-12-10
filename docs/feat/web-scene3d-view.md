@@ -482,7 +482,117 @@ mutation where noted.
 
 ## Execution
 
-*— (executor), date*
+*— claude-opus-5-5, 2026-12-10*
+
+**Load-bearing check re-run first** (branch base `82ac6847`, before any edit):
+`csp-srcdoc.ts hash` → `poster pnglen=3886`, `ready`, `physics:idle`, `physics:running`;
+`nohash` → both inline scripts and the inline style refused. Holds.
+
+**Bundle «before»** (`bun run web:build` on the base, after `bun install
+--frozen-lockfile` in the worktree — the build needs `apps/mobile`'s `expo/tsconfig.base`,
+an environment step, no code): `index-*.js` 1,310.50 kB (gzip 455.35), `style-*.css`
+9.74 kB (2.88).
+
+**As built, in plan order** (red = run on the no-op stub / old code, on assertions):
+1. `packages/core/src/scene3d/frame-bridge.ts` (new, exported from `index.ts`):
+   `frameOutbound(win)` (RN bridge → framing parent `postMessage(json,"*")` → null) and
+   `frameInbound(e, win)`. T1 `scene3d-frame-bridge.test.ts`: red 3 fail / 6 pass on the
+   stub → green 9/9.
+2. `driver.ts`: `post()` uses `frameOutbound(window)`; the dispatcher is a named
+   `dispatch`, assigned to the global AND called from a `message` listener through
+   `frameInbound`.
+3. Page regenerated (`bun run scripts/gen-scene3d-renderer.ts`, the same script; the bare
+   `bun scripts/…` form was refused by the permission prompt). T2 pin
+   `addEventListener("message"` added: red on the old page (0 occurrences, and the
+   fresh-build check failed) → green 19/19 with T1. New header sha → CSP
+   `'sha256-3G1iT961T3zcTFEfRSIwP8lvPalzZOUwe29H8BXOmKU='`; the CSS hash is unchanged
+   (`bXwx…mnk=`, as in the Repro).
+4. Render service port `send(req: Scene3dRequest)`; phone adapter
+   `send: (req) => view.current?.injectJavaScript(scene3dRequestScript(req))`. The fake
+   records the request objects; every existing assertion unchanged; T3 pin added to
+   `scene3d-wiring.test.ts`. 28/28.
+5. `harden.ts`: `scene3dCspHashes(page)` (one bare `<script>`/`<style>` each, header sha
+   = script sha else throw), `webCsp(hashes)`, `harden({html, files, csp})`;
+   `web-build.ts` reads `SCENE3D_RENDERER_PATH`; Caddy header updated. T4: red 5 fail on
+   the stub; then only the Caddy pin red (it prints the line to paste) → green 11/11.
+6. `vite.config.ts` `virtual:scene3d-page` plugin + `virtual.d.ts` declaration.
+7. `apps/web/src/scene3d-web.ts` (pure). T5 red 14 fail / 3 pass on the stub → green 18/18.
+8. `transcript/Scene3dRow.tsx` (`TranscriptTool` → scene row or generic row; `LiveFrame`;
+   `FullOverlay`; `Scene3dPosterHost`), `Session.tsx` (`useReducer(webLiveReduce)`, the
+   scheme via `matchMedia`, `navigator.language`, `groupRows(…, isWebBlockRow)`, the host
+   mounted while a scene row exists), `Rows.tsx` (`ToolDetails` exported), `styles.css`
+   `.s3-*` (existing tokens only; frame visibility is `[data-shown]`, no style attribute).
+   T6 red 2 fail on the stub (always the generic row) → green; T7 lazy pin green.
+9. Changelog fragment `changelog.d/web-scene3d-view.added.md` (changelog tests 21/21).
+
+**Drift from the Implementation (why):**
+- `frameInbound` also refuses a TOP-LEVEL page (`parent === self`), not only a foreign
+  source: stricter, so the TUI tab and the phone never take a message as a request.
+- Reducer events are `click` (another key = the plan's «other-click») / `expand` /
+  `close` / `release` / `unmount`. `release` is new: a live frame that FAILED returns
+  its row to the poster without closing an overlay; `unmount` clears row or overlay.
+- More branching moved out of the `.tsx` into `scene3d-web.ts` than listed (AGENTS §7):
+  `frameData` (the poster host's source check), `isWebBlockRow`, `liveUpdates`
+  (variant/marks after `show`), `visibilityRequest`, `memoLoad`. `overlayKey(e, has)`
+  takes the modifier flags and which mark controls exist (L/M only when the scene has
+  them, the TUI page's rule).
+- The overlay is a `<dialog open>` (Biome `useSemanticElements` refuses `role="dialog"`
+  on a div), rendered by its row.
+- English base chip is «Default» (a T6 expectation fixed before green; not a code change).
+
+**Mutations (each reverted, re-run green):**
+- T1: drop `e.source !== parent` → `(fail) frameInbound > another source is refused`.
+- T3: adapter `injectJavaScript(JSON.stringify(req))` → `(fail) … renderer port injects
+  the request as the page's one-call script`.
+- T4: skip the header-sha check → `(fail) … a page whose script was altered under an
+  unchanged header fails`.
+- T5: `click` keeps the previous key (`s ?? {…}`) → `(fail) webLiveReduce … click B → B
+  live, A back to its poster`.
+- T7: a static `import … from "virtual:scene3d-page"` in `Scene3dRow.tsx` → `(fail) the
+  page chunk stays lazy (T7)`.
+
+**Validation:**
+- Bundle «after»: `index-*.js` 1,363.69 kB (gzip 474.74; +53 kB / +19.4 kB gzip: the row
+  code plus the phone's scene3d modules and core's scene3d view/validate the entry did
+  not have), `style-*.css` 12.31 kB (3.42), lazy `_virtual_scene3d-page-*.js` 2,907.99 kB
+  (gzip 1,020.16). `dist/index.html` has the hashed CSP meta, no reference to the page
+  chunk. `web:build --verify`: two runs `1e48c355…d467`, «reproducible: OK».
+- **Live check, Chrome** (`.tentacle/tmp/web-scene3d-view/live-check.ts`): the BUILT
+  `dist/assets` served with the Caddyfile's exact CSP header; an external harness module
+  imports the real lazy chunk and frames it `sandbox="allow-scripts"` + `srcdoc`, NO shim
+  (the driver's own bridge):
+  ```
+  csp=default-src 'none'; script-src 'self' 'wasm-unsafe-eval' 'sha256-3G1iT961T3zcTFEfRSIwP8lvPalzZOUwe29H8BXOmKU='; style-sr…
+  chunk=_virtual_scene3d-page-D88zMrW_.js
+    loaded
+    origin=null reply=poster pnglen=3886
+    origin=null reply=ready
+    origin=null reply=physics:idle
+    origin=null reply=physics:running
+  ```
+  No CSP violation logged.
+- Typecheck (project-scoped): `tsc -p apps/web`, `-p packages/core/scene3d-viewer`,
+  `-p apps/mobile`, and a scratch config over the changed root files: clean. Biome on
+  every changed file: clean. Narrow tests: web 177/177; core page + bridge + phone
+  service + wiring 47/47; adjacent scene3d tests (core/cli/tui/mobile) 139/139.
+- **Phone unchanged, on the simulator** (the regenerated page + the new port, iOS 26):
+  `scripts/e2e-gate.sh <sim> --only 58-scene3d-physics` → `58-scene3d-physics PASS 75 s`,
+  `GATE PASS — 1 passed, 0 failed`. A no-regression check, not a red/green pair (the
+  phone's behaviour is not meant to change).
+
+**Not verified / known limits:**
+- **Safari / Firefox** not run (no `safaridriver` automation here). Verify: serve the
+  harness with `live-check.ts`'s server and open its URL in Safari, expect the same five
+  lines.
+- The full web app with a live session (poster → click → overlay) was not driven end to
+  end; the live check covers the page, chunk, CSP and bridge, the unit/render tests the
+  row logic.
+- Keys in the overlay: once the user clicks INTO the frame, the (cross-origin) frame has
+  keyboard focus, so Esc / L / M reach us only while focus is on the app; ✕ and the chips
+  always work.
+- A failed lazy chunk (offline) fails every poster; the loader forgets the failure, but
+  the service stays `down` until the poster host remounts (session switch, or the last
+  scene row leaves). Clicking a failed poster does not by itself retry the chunk.
 
 ## Review
 

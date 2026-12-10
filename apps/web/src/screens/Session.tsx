@@ -3,33 +3,37 @@ import {
   useCallback,
   useLayoutEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
 import { jumpPill, jumpPillText } from "../../../mobile/src/follow.ts";
 import { createParseCache } from "../../../mobile/src/markdown.ts";
-import { isBlockRow } from "../../../mobile/src/tool-steps.ts";
 import { Composer } from "../Composer.tsx";
 import { Sidebar } from "../Sidebar.tsx";
 import { bubbleLines } from "../attach-flow.ts";
 import { LANE_CLASS } from "../block-lane.ts";
 import { type Seen, initialSeen, onJump, onLayout, onScroll } from "../follow-dom.ts";
 import { type TurnStamp, linkGlyph, turnSince, turnWords } from "../header-state.ts";
+import { isSceneBlock, isWebBlockRow, webLiveReduce } from "../scene3d-web.ts";
 import { sidebarView } from "../sidebar-view.ts";
 import { S, linkWords } from "../strings.ts";
 import { reasoningRowView } from "../thought-view.ts";
 import { groupRows } from "../tool-groups.ts";
 import { Prose } from "../transcript/Prose.tsx";
-import {
-  AskWaiting,
-  NoticeRow,
-  PendingRow,
-  ToolGroup,
-  ToolRow,
-  UserBubble,
-} from "../transcript/Rows.tsx";
+import { AskWaiting, NoticeRow, PendingRow, ToolGroup, UserBubble } from "../transcript/Rows.tsx";
+import { Scene3dPosterHost, TranscriptTool } from "../transcript/Scene3dRow.tsx";
 import type { WebSession } from "../web-session.ts";
+
+const DARK = "(prefers-color-scheme: dark)";
+const subscribeDark = (listener: () => void): (() => void) => {
+  if (typeof matchMedia === "undefined") return () => {};
+  const m = matchMedia(DARK);
+  m.addEventListener("change", listener);
+  return () => m.removeEventListener("change", listener);
+};
+const isDarkNow = (): boolean => typeof matchMedia !== "undefined" && matchMedia(DARK).matches;
 
 export function Session({
   session,
@@ -44,6 +48,10 @@ export function Session({
 }) {
   const view = useSyncExternalStore(session.subscribe, session.view);
   const cache = useMemo(() => createParseCache(), []);
+  // scene3d (docs/feat/web-scene3d-view.md): one live scene per page, the scheme, the locale.
+  const [live, onLive] = useReducer(webLiveReduce, null);
+  const dark = useSyncExternalStore(subscribeDark, isDarkNow, () => false);
+  const locale = typeof navigator === "undefined" ? "en" : navigator.language;
   const stamp = useRef<TurnStamp | null>(null);
   const t = view.transcript;
   const title = view.title ?? granted.projectLabel ?? S.untitled;
@@ -145,6 +153,7 @@ export function Session({
   });
   return (
     <div className="session">
+      {t.rows.some((r) => r.kind === "tool" && isSceneBlock(r)) ? <Scene3dPosterHost /> : null}
       <Sidebar view={side} onDisconnect={onDisconnect} />
       <div className="conversation">
         <header className="header">
@@ -164,7 +173,7 @@ export function Session({
         </header>
         <div className="transcript-wrap">
           <main className="transcript" ref={scroller} onScroll={onScrolled}>
-            {groupRows(t.rows, isBlockRow).map((item) => {
+            {groupRows(t.rows, isWebBlockRow).map((item) => {
               if (item.kind === "group") {
                 return <ToolGroup key={item.key} rows={item.rows} />;
               }
@@ -189,7 +198,16 @@ export function Session({
                   );
                 }
                 case "tool":
-                  return <ToolRow key={row.key} row={row} />;
+                  return (
+                    <TranscriptTool
+                      key={row.key}
+                      row={row}
+                      live={live}
+                      onLive={onLive}
+                      dark={dark}
+                      locale={locale}
+                    />
+                  );
                 case "notice":
                   return <NoticeRow key={row.key} row={row} />;
                 case "context":

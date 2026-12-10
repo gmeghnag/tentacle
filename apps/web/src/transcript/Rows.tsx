@@ -92,7 +92,7 @@ export function ToolGroup({ rows }: { readonly rows: readonly ToolRowT[] }) {
   );
 }
 
-function ToolDetails({ row }: { readonly row: ToolRowT }) {
+export function ToolDetails({ row }: { readonly row: ToolRowT }) {
   const meta = toolMeta(row);
   const summary = toolSummary(row);
   const tone = TONE_WORDS[meta.tone];

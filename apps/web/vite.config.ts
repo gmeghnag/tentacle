@@ -9,11 +9,13 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { type Plugin, defineConfig } from "vite";
+import { SCENE3D_RENDERER_PATH } from "../../packages/core/src/scene3d/page.ts";
 import { forbidNative } from "./build/forbid-native.ts";
 import { PQ_WASM_VIRTUAL_ID, pqWasmSource } from "./build/pq-wasm-source.ts";
 import { laneCss } from "./src/block-lane.ts";
 
-const pkg = (p: string) => fileURLToPath(new URL(`../../packages/${p}`, import.meta.url));
+const repo = (p: string) => fileURLToPath(new URL(`../../${p}`, import.meta.url));
+const pkg = (p: string) => repo(`packages/${p}`);
 
 /** `virtual:pq-wasm`: the committed aws-lc module, inlined in the SRI'd entry (`build/pq-wasm-source.ts`). */
 function pqWasm(): Plugin {
@@ -24,6 +26,25 @@ function pqWasm(): Plugin {
     load: (loaded) =>
       loaded === resolved
         ? pqWasmSource(new Uint8Array(readFileSync(pkg("transport/wasm/tentacle-pq.wasm"))))
+        : null,
+  };
+}
+
+/**
+ * `virtual:scene3d-page`: the ONE committed scene3d viewer page as a string
+ * (docs/feat/web-scene3d-view.md OD4). Reached only through a dynamic
+ * `import()`, so it is a lazy chunk, never in the entry. `scripts/web-build.ts`
+ * hashes the same file into the CSP.
+ */
+function scene3dPage(): Plugin {
+  const id = "virtual:scene3d-page";
+  const resolved = `\0${id}`;
+  return {
+    name: "tentacle-scene3d-page",
+    resolveId: (source) => (source === id ? resolved : null),
+    load: (loaded) =>
+      loaded === resolved
+        ? `export default ${JSON.stringify(readFileSync(repo(SCENE3D_RENDERER_PATH), "utf8"))};`
         : null,
   };
 }
@@ -42,7 +63,7 @@ function lanesCss(): Plugin {
 export default defineConfig({
   root: fileURLToPath(new URL(".", import.meta.url)),
   base: "/",
-  plugins: [forbidNative(), lanesCss(), pqWasm(), react()],
+  plugins: [forbidNative(), lanesCss(), pqWasm(), scene3dPage(), react()],
   resolve: {
     alias: [
       { find: "@tentacle/client/web-link", replacement: pkg("client/src/web-link.ts") },

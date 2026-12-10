@@ -7,7 +7,14 @@ import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { CSP, buildDigest, harden, sriOf } from "../build/harden.ts";
+import { SCENE3D_RENDERER_PATH, scene3dPageInfo } from "@tentacle/core";
+import { buildDigest, harden, scene3dCspHashes, sriOf, webCsp } from "../build/harden.ts";
+
+const ROOT = join(import.meta.dir, "..", "..", "..");
+const page = readFileSync(join(ROOT, SCENE3D_RENDERER_PATH), "utf8");
+const hashes = scene3dCspHashes(page);
+const CSP = webCsp(hashes);
+const b64sha = (s: string) => createHash("sha256").update(s, "utf8").digest("base64");
 
 const enc = (s: string) => new TextEncoder().encode(s);
 const js = enc("console.log(1)");
@@ -33,17 +40,45 @@ const fixture = `<!doctype html>
   <body><div id="root"></div></body>
 </html>`;
 
+describe("the scene3d page's CSP hashes (docs/feat/web-scene3d-view.md OD2)", () => {
+  const js = page.slice(page.indexOf("<script>") + 8, page.lastIndexOf("</script>"));
+  const pageCss = page.slice(page.indexOf("<style>") + 7, page.indexOf("</style>"));
+
+  test("the script hash IS the page header's sha256, as base64; the style hash is its CSS's", () => {
+    const sha = scene3dPageInfo(page)?.sha ?? "missing";
+    expect(hashes.script).toBe(`'sha256-${Buffer.from(sha, "hex").toString("base64")}'`);
+    expect(hashes.script).toBe(`'sha256-${b64sha(js)}'`);
+    expect(hashes.style).toBe(`'sha256-${b64sha(pageCss)}'`);
+  });
+
+  test("a page whose script was altered under an unchanged header fails", () => {
+    const edited = page.replace("<script>", "<script>void 0;");
+    expect(() => scene3dCspHashes(edited)).toThrow(/header/);
+  });
+
+  test("two scripts, no script, two styles or no style fails; so does a page with no header", () => {
+    const bad = [
+      page.replace("</body>", "<script>1</script></body>"),
+      page.replace(/<script>[\s\S]*<\/script>/, ""),
+      page.replace("</head>", "<style>a{}</style></head>"),
+      page.replace(/<style>[\s\S]*?<\/style>/, ""),
+      page.slice(page.indexOf("<html>")),
+    ];
+    for (const p of bad) expect(() => scene3dCspHashes(p)).toThrow();
+  });
+});
+
 describe("harden", () => {
   test("the policy is the plan's, with the official relay as the only connect-src", () => {
     expect(CSP).toBe(
-      "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; connect-src wss://relay.tentacle.so; base-uri 'none'; form-action 'none'",
+      `default-src 'none'; script-src 'self' 'wasm-unsafe-eval' ${hashes.script}; style-src 'self' ${hashes.style}; img-src 'self' data:; connect-src wss://relay.tentacle.so; base-uri 'none'; form-action 'none'`,
     );
   });
 
-  test("'wasm-unsafe-eval' only in script-src (WebAssembly compile), never JS eval", () => {
+  test("'wasm-unsafe-eval' only in script-src (WebAssembly compile), never JS eval or unsafe-inline", () => {
     const directives = CSP.split("; ");
     expect(directives.filter((d) => d.includes("'wasm-unsafe-eval'"))).toEqual([
-      "script-src 'self' 'wasm-unsafe-eval'",
+      `script-src 'self' 'wasm-unsafe-eval' ${hashes.script}`,
     ]);
     expect(CSP.includes("'unsafe-eval'")).toBe(false);
     expect(CSP.includes("'unsafe-inline'")).toBe(false);
@@ -52,11 +87,14 @@ describe("harden", () => {
   test("the Caddy header IS the CSP + frame-ancestors (the two can no longer drift)", () => {
     const caddy = readFileSync(join(import.meta.dir, "../deploy/Caddyfile.web"), "utf8");
     const headers = [...caddy.matchAll(/Content-Security-Policy\s+"([^"]*)"/g)].map((m) => m[1]);
-    expect(headers).toEqual([`${CSP}; frame-ancestors 'none'`]);
+    const expected = `${CSP}; frame-ancestors 'none'`;
+    // The page was regenerated: paste this line into deploy/Caddyfile.web.
+    if (headers[0] !== expected) console.error(`Content-Security-Policy "${expected}"`);
+    expect(headers).toEqual([expected]);
   });
 
   test("integrity on every script / modulepreload / stylesheet, with the right sha384", () => {
-    const out = harden({ html: fixture, files });
+    const out = harden({ html: fixture, files, csp: CSP });
     expect(sriOf(js)).toBe(sha384(js));
     expect(out).toContain(
       `src="/assets/index-abc.js" integrity="${sha384(js)}" crossorigin="anonymous"`,
@@ -71,7 +109,7 @@ describe("harden", () => {
   });
 
   test("the CSP meta comes right after the charset (before any script)", () => {
-    const out = harden({ html: fixture, files });
+    const out = harden({ html: fixture, files, csp: CSP });
     const meta = `<meta http-equiv="Content-Security-Policy" content="${CSP}">`;
     expect(out).toContain(meta);
     expect(out.indexOf(meta)).toBeLessThan(out.indexOf("<script"));
@@ -85,15 +123,15 @@ describe("harden", () => {
       fixture.replace('<div id="root">', '<div id="root" style="color:red">'),
     ];
     for (const html of bad) {
-      expect(() => harden({ html, files })).toThrow();
+      expect(() => harden({ html, files, csp: CSP })).toThrow();
     }
   });
 
   test("a reference to a file that is not in dist fails (never shipped unhashed)", () => {
     const html = fixture.replace("/assets/index-abc.js", "/assets/missing.js");
-    expect(() => harden({ html, files })).toThrow();
+    expect(() => harden({ html, files, csp: CSP })).toThrow();
     const remote = fixture.replace("/assets/index-abc.js", "https://cdn.example.com/x.js");
-    expect(() => harden({ html: remote, files })).toThrow();
+    expect(() => harden({ html: remote, files, csp: CSP })).toThrow();
   });
 
   test("the digest is stable for the same files and changes when one byte does", () => {

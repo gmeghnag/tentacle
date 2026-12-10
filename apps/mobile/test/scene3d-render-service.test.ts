@@ -13,10 +13,8 @@ function fakePort() {
   const injected: Record<string, unknown>[] = [];
   let reloads = 0;
   const port: Scene3dRendererPort = {
-    inject(script) {
-      const m = /^window\["__tentacleScene3d"\]\((.*)\);true;$/s.exec(script);
-      if (m?.[1] === undefined) throw new Error(`unexpected script ${script}`);
-      injected.push(JSON.parse(m[1]) as Record<string, unknown>);
+    send(req) {
+      injected.push({ ...req });
     },
     reload() {
       reloads += 1;
@@ -401,7 +399,7 @@ function mounted(s: Scene3dRenderService) {
   const slot = s.open();
   const page = fakePort();
   const port: Scene3dRendererPort = {
-    inject: (script) => page.port.inject(script),
+    send: (req) => page.port.send(req),
     reload() {
       page.port.reload();
       queueMicrotask(() => slot.attach(port, "stamp"));

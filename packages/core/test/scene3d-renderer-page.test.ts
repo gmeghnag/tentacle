@@ -54,6 +54,10 @@ describe("the generated asset", () => {
     expect(committed).toContain("Copyright 2020 Dimforge EURL");
     expect(Buffer.byteLength(committed) <= 4 * 1024 * 1024).toBe(true);
   });
+
+  test("listens for the web frame's messages (the frame bridge is wired, web-scene3d-view OD3)", () => {
+    expect(committed).toContain('addEventListener("message"');
+  });
 });
 
 describe("the page contract", () => {

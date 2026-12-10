@@ -112,6 +112,13 @@ describe("scene3d WebViews", () => {
     expect(code(BLOCK)).not.toMatch(/<WebView|onMessage|injectJavaScript/);
   });
 
+  test("the phone's renderer port injects the request as the page's one-call script (web-scene3d-view OD5)", () => {
+    expect(code("scene3d-render-service.ts")).toContain("port.send({");
+    expect(code(RENDERER)).toContain(
+      "send: (req) => view.current?.injectJavaScript(scene3dRequestScript(req))",
+    );
+  });
+
   test("the live view: one per app, every exit wired (docs/feat/scene3d-phone-live.md)", () => {
     const screen = code("screens/SessionScreen.tsx");
     expect(screen).toContain("scrollEnabled={listScrollEnabled(scene3dLiveState)}");

@@ -7,7 +7,7 @@
  *
  * A dumb mount: `scene3d-render-service.ts` decides what is asked and when.
  */
-import { scene3dPageStamp } from "@tentacle/core";
+import { scene3dPageStamp, scene3dRequestScript } from "@tentacle/core";
 import { type JSX, useEffect, useRef, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
@@ -50,7 +50,7 @@ export function Scene3dPosterRenderer(): JSX.Element | null {
   const reload = () => setGeneration((n) => n + 1);
   const attach = () =>
     slot.current?.attach(
-      { inject: (script) => view.current?.injectJavaScript(script), reload },
+      { send: (req) => view.current?.injectJavaScript(scene3dRequestScript(req)), reload },
       stamp,
     );
   return (
