@@ -116,4 +116,13 @@ Gate before done: `bun run check` (typecheck, lint, test), compared with the cle
 
 ## Review
 
-*— (reviewer)*
+*— claude-opus-5-5, 2026-12-10*
+
+Verdict: PASS. No HIGH/MEDIUM findings.
+
+- `bun test packages/mcp packages/transport/test/noise-channel.test.ts`: 211 pass, 0 fail. `bun run lint` is clean. `bun run typecheck` is clean.
+- Mutation: replacing the `client.ts` catch with `throw error` fails both new MCP tests (client + connect). I reverted it, and `git status` is clean.
+- `handleClose` is idempotent, so the later exit event is a no-op. `legacyOnly` still surfaces the error, so there is no respawn loop. HTTP `send` does not throw synchronously.
+- Accepted edge, already noted in Execution: a `JSON.stringify` error in `send` also closes the client. Low severity.
+- Not re-run: the full `bun run check`, the Noise mutation and the 100× `conc.ts` runs. The full-suite gate is left to the script.
+- Privacy: no IPs, user names, host names or key paths in the diff.
