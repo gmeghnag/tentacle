@@ -31,11 +31,26 @@ import {
   Scene,
   Sprite,
   SpriteMaterial,
+  Vector2,
   Vector3,
   WebGLRenderer,
 } from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { sceneBounds } from "../src/scene3d/geometry.ts";
+import {
+  type LabelBox,
+  type LabelMode,
+  SCENE3D_MARKS_DEFAULT,
+  type Scene3dMarks,
+  declutterLabels,
+  dotAt,
+  hoverAt,
+  markControls,
+  marksKey,
+  parseMarks,
+  sceneMarkCounts,
+  toggleMarks,
+} from "../src/scene3d/labels.ts";
 import {
   SCENE3D_GLOBAL,
   SCENE3D_PHYSICS_ACTIONS,
@@ -233,6 +248,11 @@ function textSprite(text: string, height: number, dark: boolean): Sprite {
     ctx.textAlign = "center";
     ctx.fillText(text, canvas.width / 2, canvas.height / 2);
   }
+  return canvasSprite(canvas, height);
+}
+
+/** A canvas → a camera-facing sprite drawn over the model (`depthTest: false`). */
+function canvasSprite(canvas: HTMLCanvasElement, height: number): Sprite {
   const tex = new CanvasTexture(canvas);
   tex.colorSpace = SRGBColorSpace;
   const sprite = new Sprite(new SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
@@ -240,6 +260,47 @@ function textSprite(text: string, height: number, dark: boolean): Sprite {
   sprite.renderOrder = 10;
   return sprite;
 }
+
+/**
+ * A label's anchor marks (docs/feat/scene3d-labels.md): a small filled dot under
+ * a full pill, or a hollow ring for a collapsed label — told apart by SHAPE, not
+ * colour. Drawn strokes only (no text).
+ */
+function dotSprite(height: number, dark: boolean, hollow: boolean): Sprite {
+  const n = 64;
+  const canvas = document.createElement("canvas");
+  canvas.width = n;
+  canvas.height = n;
+  const ctx = canvas.getContext("2d");
+  if (ctx !== null) {
+    const ink = dark ? "#f2f2f2" : "#1a1a1a";
+    const halo = dark ? "rgba(20,20,20,0.72)" : "rgba(255,255,255,0.86)";
+    ctx.beginPath();
+    if (hollow) {
+      ctx.arc(n / 2, n / 2, n / 2 - 12, 0, Math.PI * 2);
+      ctx.lineWidth = 18;
+      ctx.strokeStyle = halo;
+      ctx.stroke();
+      ctx.lineWidth = 7;
+      ctx.strokeStyle = ink;
+      ctx.stroke();
+    } else {
+      ctx.arc(n / 2, n / 2, n / 2 - 8, 0, Math.PI * 2);
+      ctx.fillStyle = halo;
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(n / 2, n / 2, n / 2 - 18, 0, Math.PI * 2);
+      ctx.fillStyle = ink;
+      ctx.fill();
+    }
+  }
+  const s = canvasSprite(canvas, height);
+  s.renderOrder = 11;
+  return s;
+}
+
+/** The pill's bottom sits this many pill heights above its anchor. */
+const PILL_LIFT = 0.35;
 
 // ── the scene graph ───────────────────────────────────────────────────────────
 
@@ -250,7 +311,30 @@ interface Built {
   radius: number;
   /** Top-level nodes by `spec.objects` index (the meshes physics moves). */
   tops: (Object3D | undefined)[];
+  /** Every measure (lines + their text): shown only with `marks.measures`. */
+  dims: Group;
+  /** The view's labels: the pill (above the anchor), its anchor dot, its collapsed ring. */
+  labels: BuiltLabel[];
 }
+
+interface BuiltLabel {
+  pill: Sprite;
+  anchor: Sprite;
+  ring: Sprite;
+  at: Vector3;
+  /** World height of the pill (its gap to the anchor included) and its width / height. */
+  height: number;
+  aspect: number;
+}
+
+const emptyBuilt = (): Built => ({
+  scene: new Scene(),
+  walls: new Map(),
+  radius: 1,
+  tops: [],
+  dims: new Group(),
+  labels: [],
+});
 
 const DEG = Math.PI / 180;
 
@@ -297,26 +381,97 @@ function buildScene(spec: SceneSpec, view: SceneView, background: string): Built
   const dark = !isLight(background);
   const textH = radius * 0.07;
   const lineMat = new LineBasicMaterial({ color: dark ? "#d0d0d0" : "#404040", depthTest: false });
+  const dims = new Group();
+  dims.visible = false; // `applyMarks` decides, before every render
   for (const d of view.dimensions) {
     const g = new BufferGeometry();
     g.setAttribute("position", new Float32BufferAttribute([...d.from, ...d.to], 3));
     const line = new Line(g, lineMat);
     line.renderOrder = 9;
-    scene.add(line);
+    dims.add(line);
     const s = textSprite(d.label, textH, dark);
     s.position.set(
       (d.from[0] + d.to[0]) / 2,
       (d.from[1] + d.to[1]) / 2 + textH * 0.6,
       (d.from[2] + d.to[2]) / 2,
     );
-    scene.add(s);
+    dims.add(s);
   }
+  scene.add(dims);
+  const labels: BuiltLabel[] = [];
   for (const l of view.labels) {
-    const s = textSprite(l.text, textH, dark);
-    s.position.set(...l.at);
-    scene.add(s);
+    const at = new Vector3(...l.at);
+    const pill = textSprite(l.text, textH, dark);
+    pill.center.set(0.5, -PILL_LIFT); // the pill sits above its anchor, facing the camera
+    const anchor = dotSprite(textH * 0.32, dark, false);
+    const ring = dotSprite(textH * 0.6, dark, true);
+    for (const s of [pill, anchor, ring]) {
+      s.position.copy(at);
+      s.visible = false;
+      scene.add(s);
+    }
+    labels.push({
+      pill,
+      anchor,
+      ring,
+      at,
+      height: textH * (1 + PILL_LIFT),
+      aspect: pill.scale.x / (textH * (1 + PILL_LIFT)),
+    });
   }
-  return { scene, walls, radius, tops };
+  return { scene, walls, radius, tops, dims, labels };
+}
+
+// ── marks: measures on/off, labels on/off + declutter (docs/feat/scene3d-labels.md) ──
+
+const LABEL_PAD = 4;
+const _v = new Vector3();
+const _size = new Vector2();
+
+/** Each label on screen, CSS px (the page's drawing-buffer size, pixel ratio aside). */
+function labelBoxes(b: Built, camera: PerspectiveCamera, r: WebGLRenderer): LabelBox[] {
+  r.getSize(_size);
+  const halfTan = Math.tan((camera.fov * DEG) / 2) / camera.zoom;
+  camera.updateMatrixWorld();
+  return b.labels.map((l) => {
+    const ahead = -_v.copy(l.at).applyMatrix4(camera.matrixWorldInverse).z;
+    _v.copy(l.at).project(camera);
+    const onScreen = ahead > camera.near && Math.abs(_v.x) <= 1 && Math.abs(_v.y) <= 1;
+    const h = (l.height * _size.y) / (2 * Math.max(ahead, 1e-6) * halfTan);
+    return {
+      x: ((_v.x + 1) / 2) * _size.x,
+      y: ((1 - _v.y) / 2) * _size.y,
+      w: h * l.aspect,
+      h,
+      depth: ahead,
+      onScreen,
+    };
+  });
+}
+
+/** Measures per `marks`; labels hidden, or decluttered for this camera. Returns the layout. */
+function applyMarks(
+  b: Built,
+  marks: Scene3dMarks,
+  focus: number | null,
+  camera: PerspectiveCamera,
+  r: WebGLRenderer,
+): Layout {
+  b.dims.visible = marks.measures;
+  const items = marks.labels ? labelBoxes(b, camera, r) : [];
+  const modes = marks.labels ? declutterLabels(items, { focus, pad: LABEL_PAD }) : [];
+  for (const [i, l] of b.labels.entries()) {
+    const m = modes[i] ?? "off";
+    l.pill.visible = m === "full";
+    l.anchor.visible = m === "full";
+    l.ring.visible = m === "dot";
+  }
+  return { items, modes };
+}
+
+interface Layout {
+  items: LabelBox[];
+  modes: LabelMode[];
 }
 
 function dispose(scene: Scene): void {
@@ -365,6 +520,7 @@ function poster(req: Record<string, unknown>): void {
     const built = buildScene(spec, view, bg(req.background));
     const camera = new PerspectiveCamera(SCENE3D_FOV_DEG, w / h);
     placeCamera(camera, view);
+    applyMarks(built, SCENE3D_MARKS_DEFAULT, null, camera, r); // a poster is always the default look (D2)
     r.render(built.scene, camera);
     const png = r.domElement.toDataURL("image/png");
     dispose(built.scene);
@@ -390,6 +546,13 @@ interface Shown {
   run: PhysicsRun | null;
   /** The last state posted (null: a static scene). */
   physics: Scene3dPhysicsState | null;
+  /** Which marks are drawn (kept across variant / reset / resize). */
+  marks: Scene3dMarks;
+  /** The label a tap on its dot brought forward; `hover`: the mouse's (wins). Cleared on a rebuild. */
+  focus: number | null;
+  hover: number | null;
+  /** The last render's label layout (the tap / hover hit-test). */
+  layout: Layout;
 }
 let shown: Shown | null = null;
 
@@ -499,6 +662,8 @@ function applyView(s: Shown): void {
   if (s.built.scene.children.length > 0) dispose(s.built.scene);
   s.view = sceneView(s.spec, s.variant, { aspect });
   s.built = buildScene(s.spec, s.view, s.background);
+  s.focus = null; // label indices are per view: a focus never survives a rebuild
+  s.hover = null;
   s.camera.aspect = aspect;
   const dist = placeCamera(s.camera, s.view);
   s.controls.target.set(...s.view.camera.target);
@@ -514,7 +679,72 @@ function recut(s: Shown): void {
   for (const [id, w] of s.built.walls) w.node.visible = w.shown && !cut.has(id);
 }
 
-function show(id: string, spec: SceneSpec, variant: number | null, background: string): void {
+/** A tap moves less than this (CSS px) and lasts less than this (ms); a drag rotates. */
+const TAP_SLOP = 6;
+const TAP_MS = 500;
+/** How near a dot a tap (finger) / the mouse must be, CSS px. */
+const TAP_RADIUS = 22;
+const HOVER_RADIUS = 12;
+
+/**
+ * A tap on a collapsed label's dot brings it forward (a tap elsewhere clears it);
+ * the mouse hovering a dot does the same while it stays there. Page-local: no
+ * reply, never a camera move (OrbitControls still sees every event).
+ */
+function watchLabelPointer(s: Shown, canvas: HTMLCanvasElement): void {
+  const at = (e: PointerEvent): { x: number; y: number } => {
+    const b = canvas.getBoundingClientRect();
+    return { x: e.clientX - b.left, y: e.clientY - b.top };
+  };
+  let down: { x: number; y: number; t: number } | null = null;
+  canvas.addEventListener("pointerdown", (e) => {
+    down = { ...at(e), t: performance.now() };
+  });
+  canvas.addEventListener("pointerup", (e) => {
+    const d = down;
+    down = null;
+    if (shown !== s || d === null || !s.marks.labels) return;
+    const p = at(e);
+    if (Math.hypot(p.x - d.x, p.y - d.y) >= TAP_SLOP || performance.now() - d.t >= TAP_MS) return;
+    const hit = dotAt(s.layout.items, s.layout.modes, p.x, p.y, TAP_RADIUS);
+    if (hit === s.focus) return;
+    s.focus = hit;
+    s.render();
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (shown !== s || e.pointerType !== "mouse" || e.buttons !== 0 || !s.marks.labels) return;
+    const p = at(e);
+    const hover = hoverAt(s.layout.items, s.layout.modes, s.hover, p.x, p.y, {
+      radius: HOVER_RADIUS,
+      pad: LABEL_PAD,
+    });
+    if (hover === s.hover) return;
+    s.hover = hover;
+    s.render();
+  });
+  canvas.addEventListener("pointerleave", () => {
+    if (shown !== s || s.hover === null) return;
+    s.hover = null;
+    s.render();
+  });
+}
+
+/** Labels / measures on or off: no rebuild, the focus kept (`marks` op, the page's keys). */
+function setMarks(marks: Scene3dMarks): void {
+  const s = shown;
+  if (s === null) return;
+  s.marks = marks;
+  s.render();
+  toolbarRefresh?.();
+}
+
+function show(
+  id: string,
+  spec: SceneSpec,
+  variant: number | null,
+  background: string,
+  marks: Scene3dMarks,
+): void {
   const r = getRenderer();
   r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 3));
   const canvas = r.domElement;
@@ -532,16 +762,22 @@ function show(id: string, spec: SceneSpec, variant: number | null, background: s
     camera,
     controls,
     view: sceneView(spec, null, { aspect: 1 }),
-    built: { scene: new Scene(), walls: new Map(), radius: 1, tops: [] },
+    built: emptyBuilt(),
     run: null,
     physics: null,
+    marks,
+    focus: null,
+    hover: null,
+    layout: { items: [], modes: [] },
     render: () => {
       if (lost) return;
       recut(s);
+      s.layout = applyMarks(s.built, s.marks, s.hover ?? s.focus, camera, r);
       r.render(s.built.scene, camera);
     },
   };
   shown = s;
+  watchLabelPointer(s, canvas);
   // `moved` once per gesture that actually moved the camera (never per frame,
   // never for a bare tap): the host shows ↺ after a rotation.
   let gesture = false;
@@ -572,7 +808,7 @@ function showRequest(req: Record<string, unknown>): void {
   if (!okId(id) || shown !== null) return;
   try {
     const spec = parseScene(req.scene);
-    show(id, spec, variantArg(req.variant), bg(req.background));
+    show(id, spec, variantArg(req.variant), bg(req.background), parseMarks(req.marks));
     post({ t: "ready", id });
   } catch (e) {
     post({ t: "failed", id, code: e instanceof Fail ? e.code : "render" });
@@ -608,6 +844,7 @@ function reset(): void {
   else if (r.op === "show") showRequest(r);
   else if (r.op === "variant") setVariant(variantArg(r.variant));
   else if (r.op === "reset") reset();
+  else if (r.op === "marks") setMarks(parseMarks(r.marks));
   else if (r.op === "physics") physicsAction(r.action);
 };
 
@@ -625,6 +862,45 @@ function el<K extends keyof HTMLElementTagNameMap>(
   if (text !== undefined) e.textContent = text;
   return e;
 }
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+/** A 16 px stroke glyph drawn in the page (no DOM from the model): the tag (struck = labels off), the ruler. */
+function glyph(kind: "tag" | "tag.slash" | "ruler"): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("width", "16");
+  svg.setAttribute("height", "16");
+  svg.setAttribute("aria-hidden", "true");
+  svg.style.cssText = "vertical-align:-3px;margin-right:6px";
+  const path = (d: string): void => {
+    const p = document.createElementNS(SVG_NS, "path");
+    p.setAttribute("d", d);
+    p.setAttribute("fill", "none");
+    p.setAttribute("stroke", "currentColor");
+    p.setAttribute("stroke-width", "1.5");
+    p.setAttribute("stroke-linejoin", "round");
+    p.setAttribute("stroke-linecap", "round");
+    svg.appendChild(p);
+  };
+  if (kind === "ruler") {
+    path("M1.5 10.5 10.5 1.5l4 4-9 9z");
+    path("M4.5 7.5l1.5 1.5M6.5 5.5l1 1M8.5 3.5l1.5 1.5");
+  } else {
+    path("M2 2.5h5.5l6.5 6.5-5 5L2.5 7.5z");
+    path("M5.2 5.2h.01");
+    if (kind === "tag.slash") path("M1.5 14.5 14.5 1.5");
+  }
+  return svg;
+}
+
+/** A key cap after a control's word: the browser page's keys (D5). */
+const keyCap = (k: string): HTMLElement =>
+  el(
+    "kbd",
+    "font:11px ui-monospace,monospace;border:1px solid currentColor;border-radius:4px;padding:0 4px;margin-left:6px;opacity:0.6",
+    k,
+  );
 
 function standalone(): void {
   const node = document.getElementById(SCENE3D_STANDALONE_ID);
@@ -646,6 +922,12 @@ function standalone(): void {
     restart: word("restart", "Restart"),
   };
   const noticeWord = { unavailable: word("unavailable", "—"), newer: word("newer", "—") };
+  const marksWord = {
+    on: word("labelsOn", "Labels on"),
+    off: word("labelsOff", "Labels off"),
+    measures: word("measures", "Measures"),
+    keys: word("keysHint", "L labels · M measures"),
+  };
   const background = bg(data.background);
   let spec: SceneSpec;
   let dropped: ScenePhysicsDropped | undefined;
@@ -653,7 +935,7 @@ function standalone(): void {
     const parsed = parseSceneFull(data.scene);
     spec = parsed.spec;
     dropped = parsed.dropped;
-    show("standalone", spec, variantArg(data.variant), background);
+    show("standalone", spec, variantArg(data.variant), background, { ...SCENE3D_MARKS_DEFAULT });
   } catch {
     document.body.appendChild(el("p", "font:16px system-ui;padding:24px", "—"));
     return;
@@ -669,18 +951,46 @@ function standalone(): void {
     if (s === null) return;
     bar.replaceChildren();
     bar.appendChild(el("strong", "margin-right:8px", spec.title));
+    const litBg = isLight(background) ? "#d8d8d8" : "#4a4a4a";
     for (const c of sceneChips(spec, s.variant, locale)) {
       const b = el(
         "button",
-        `font:inherit;color:inherit;border:1px solid currentColor;border-radius:14px;padding:4px 12px;background:${c.lit ? (isLight(background) ? "#d8d8d8" : "#4a4a4a") : "transparent"};font-weight:${c.lit ? 700 : 400}`,
+        `font:inherit;color:inherit;border:1px solid currentColor;border-radius:14px;padding:4px 12px;background:${c.lit ? litBg : "transparent"};font-weight:${c.lit ? 700 : 400}`,
         c.lit ? `✓ ${c.label}` : c.label,
       );
       b.addEventListener("click", () => setVariant(c.variant));
       bar.appendChild(b);
     }
+    const marks = markControls(sceneMarkCounts(spec), s.marks);
+    if (marks.measures !== null) {
+      const lit = marks.measures.lit;
+      const mb = el(
+        "button",
+        `font:inherit;color:inherit;border:1px solid currentColor;border-radius:14px;padding:4px 12px;margin-left:8px;background:${lit ? litBg : "transparent"};font-weight:${lit ? 700 : 400}`,
+        lit ? "✓ " : "",
+      );
+      mb.setAttribute("aria-pressed", String(lit));
+      mb.append(glyph("ruler"), marksWord.measures, keyCap("M"));
+      mb.addEventListener("click", () => setMarks(toggleMarks(s.marks, "measures")));
+      bar.appendChild(mb);
+    }
+    if (marks.labels !== null) {
+      const lb = el(
+        "button",
+        "font:inherit;color:inherit;border:1px solid currentColor;border-radius:14px;padding:4px 12px;background:transparent;margin-left:auto",
+      );
+      lb.setAttribute("aria-pressed", String(marks.labels.on));
+      lb.append(
+        glyph(marks.labels.icon),
+        marks.labels.on ? marksWord.on : marksWord.off,
+        keyCap("L"),
+      );
+      lb.addEventListener("click", () => setMarks(toggleMarks(s.marks, "labels")));
+      bar.appendChild(lb);
+    }
     const rb = el(
       "button",
-      "font:inherit;color:inherit;border:1px solid currentColor;border-radius:14px;padding:4px 12px;background:transparent;margin-left:auto",
+      `font:inherit;color:inherit;border:1px solid currentColor;border-radius:14px;padding:4px 12px;background:transparent${marks.labels === null ? ";margin-left:auto" : ""}`,
       `↺ ${resetWord}`,
     );
     rb.addEventListener("click", reset);
@@ -698,8 +1008,21 @@ function standalone(): void {
     if (controls.notice !== null) {
       bar.appendChild(el("span", "flex-basis:100%;opacity:0.6", noticeWord[controls.notice]));
     }
+    if (marks.labels !== null || marks.measures !== null) {
+      bar.appendChild(el("span", "flex-basis:100%;opacity:0.6;font-size:12px", marksWord.keys));
+    }
   };
   toolbarRefresh();
+  window.addEventListener("keydown", (e) => {
+    const s = shown;
+    if (s === null || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+    const t = e.target as HTMLElement | null;
+    if (t !== null && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    const which = marksKey(e.key);
+    if (which === null || markControls(sceneMarkCounts(spec), s.marks)[which] === null) return;
+    e.preventDefault();
+    setMarks(toggleMarks(s.marks, which));
+  });
   if (spec.physics !== undefined && shown !== null) startPhysics(shown);
 }
 

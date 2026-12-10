@@ -533,3 +533,18 @@ Next: promote → `feat/scene3d-core` (S1), then S2a / S3.
   validity and plausibility. A regression stops the slice.
 
 *— claude-opus-5-5, 2026-12-10 (orchestrator, recording the owner)*
+
+### Owner decision — labels declutter, variant B (2026-12-10)
+
+- Mockup variant B of `.tentacle/mockups/scene3d-labels/` (2026-12-10 11:35): labels
+  declutter by themselves — depth order, the nearest wins; a label that would cover a
+  nearer one collapses to a hollow dot (shape, not colour); a tap on the dot (hover in
+  the browser) brings it forward.
+- Measures are hidden unless the «Measures» chip (✓ + ruler, filled + bold when on) is
+  on; a labels on/off toggle sits next to ↺/⤢ (tag icon full / struck + the word).
+- The ^X^O browser page gets the same, keys L and M. Posters always show the default
+  look (labels decluttered, measures off). Marks are per row, never persisted.
+- Built in `feat/scene3d-labels` (docs/feat/scene3d-labels.md): one pure module
+  (`packages/core/src/scene3d/labels.ts`), the declutter lives once in the page.
+
+*— claude-opus-5-5, 2026-12-10 (executor, recording the owner)*

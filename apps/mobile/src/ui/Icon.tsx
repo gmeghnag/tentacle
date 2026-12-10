@@ -69,6 +69,10 @@ export type IconName =
   | "chart.bar.xaxis"
   /** A 3D scene artifact with no poster (docs/feat/scene3d-gallery.md OD7). */
   | "cube"
+  /** A scene's labels on / off, its «Measures» chip (docs/feat/scene3d-labels.md). */
+  | "tag"
+  | "tag.slash"
+  | "ruler"
   /** The hub's Workflows item (docs/fix/workflows-ux.md D6): owner, 2026-11-24. A workflow step asking, too. */
   | "point.topleft.down.to.point.bottomright.curvepath"
   | "doc"

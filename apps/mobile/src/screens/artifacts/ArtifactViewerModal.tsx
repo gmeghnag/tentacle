@@ -1,4 +1,4 @@
-import { artifactCard } from "@tentacle/core";
+import { SCENE3D_MARKS_DEFAULT, artifactCard } from "@tentacle/core";
 import type { ArtifactMeta } from "@tentacle/protocol";
 /**
  * The artifact viewer (docs/feat/model-artifacts.md D9): ONE modal that reads the
@@ -258,6 +258,7 @@ export function ArtifactViewerModal(props: ArtifactViewerModalProps): JSX.Elemen
             <Scene3dFullScreen
               view={sceneView}
               variant={null}
+              marks={SCENE3D_MARKS_DEFAULT}
               words={sceneWords}
               palette={palette}
               reduceMotion={reduceMotion === true}

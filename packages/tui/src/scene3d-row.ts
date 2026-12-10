@@ -279,6 +279,10 @@ export function sceneHtml(input: {
       restart: "Restart",
       unavailable: "Can't animate this scene",
       newer: "Scene shown still: update the app",
+      labelsOn: "Labels on",
+      labelsOff: "Labels off",
+      measures: "Measures",
+      keysHint: "L labels · M measures",
     },
   });
   // `wasm`: Rapier's bundled wasm, our page only (docs/feat/scene3d-physics.md OD2).

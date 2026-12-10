@@ -11,6 +11,8 @@
  * data, never code.
  */
 
+import type { Scene3dMarks } from "./labels.ts";
+
 /** The page, relative to the repo root (the generator writes it, a test pins it). */
 export const SCENE3D_RENDERER_PATH = "apps/mobile/assets/scene3d/renderer.html";
 
@@ -40,8 +42,18 @@ export type Scene3dRequest =
       /** `#rrggbb`, the conversation background. */
       background: string;
     }
-  | { op: "show"; id: string; scene: string; variant: number | null; background: string }
+  | {
+      op: "show";
+      id: string;
+      scene: string;
+      variant: number | null;
+      background: string;
+      /** Which marks to draw (docs/feat/scene3d-labels.md); a bad shape → the default. */
+      marks: Scene3dMarks;
+    }
   | { op: "variant"; variant: number | null }
+  /** Labels / measures on or off on the shown scene: no rebuild, no reply. */
+  | { op: "marks"; marks: Scene3dMarks }
   | { op: "reset" }
   /** A shown physics scene (docs/feat/scene3d-physics.md OD7). */
   | { op: "physics"; action: Scene3dPhysicsAction };
@@ -147,6 +159,13 @@ export interface Scene3dStandaloneWords {
   unavailable: string;
   /** Notice: a newer physics format (shown static). */
   newer: string;
+  /** The labels toggle's word, labels shown / hidden (docs/feat/scene3d-labels.md). */
+  labelsOn: string;
+  labelsOff: string;
+  /** The «Measures» chip. */
+  measures: string;
+  /** The key hint row, e.g. «L labels · M measures». */
+  keysHint: string;
 }
 
 /**

@@ -9,6 +9,7 @@
  * It reports its status and each gesture start up; `Scene3dBlock` decides.
  */
 import {
+  type Scene3dMarks,
   type Scene3dPhysicsAction,
   type Scene3dPhysicsState,
   scene3dRequestScript,
@@ -31,6 +32,8 @@ export interface Scene3dLiveViewProps {
   readonly view: Extract<Scene3dRowView, { kind: "scene" }>;
   /** The lit preset; a change after `show` is a `{op:"variant"}` cut. */
   readonly variant: number | null;
+  /** Labels / measures drawn; a change after `show` is a `{op:"marks"}` (docs/feat/scene3d-labels.md). */
+  readonly marks: Scene3dMarks;
   /** Bumped by ↺: each bump is a `{op:"reset"}`. */
   readonly resetTick: number;
   readonly opacity: 0 | 1;
@@ -67,6 +70,11 @@ export function Scene3dLiveView(p: Scene3dLiveViewProps): JSX.Element | null {
   const shownVariant = useRef<number | null | undefined>(undefined);
   const wanted = useRef(p.variant);
   wanted.current = p.variant;
+  // The same for the marks (a value key: a new object with the same flags is no change).
+  const marksKey = `${p.marks.labels}/${p.marks.measures}`;
+  const shownMarks = useRef<string | undefined>(undefined);
+  const wantedMarks = useRef(p.marks);
+  wantedMarks.current = p.marks;
 
   useEffect(() => {
     let live = true;
@@ -94,6 +102,13 @@ export function Scene3dLiveView(p: Scene3dLiveViewProps): JSX.Element | null {
     shownVariant.current = p.variant;
     inject(scene3dRequestScript({ op: "variant", variant: p.variant }));
   }, [p.variant]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `inject` reads a ref; only the marks drive this
+  useEffect(() => {
+    if (shownMarks.current === undefined || shownMarks.current === marksKey) return;
+    shownMarks.current = marksKey;
+    inject(scene3dRequestScript({ op: "marks", marks: wantedMarks.current }));
+  }, [marksKey]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `inject` reads a ref; only the tick drives this
   useEffect(() => {
@@ -131,6 +146,8 @@ export function Scene3dLiveView(p: Scene3dLiveViewProps): JSX.Element | null {
         style={[styles.fill, { backgroundColor: view.background }]}
         onLoadEnd={() => {
           shownVariant.current = wanted.current;
+          const marks = wantedMarks.current;
+          shownMarks.current = `${marks.labels}/${marks.measures}`;
           inject(
             scene3dRequestScript({
               op: "show",
@@ -138,6 +155,7 @@ export function Scene3dLiveView(p: Scene3dLiveViewProps): JSX.Element | null {
               scene: view.canonical,
               variant: wanted.current,
               background: view.background,
+              marks,
             }),
           );
         }}

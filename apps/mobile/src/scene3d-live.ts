@@ -102,6 +102,10 @@ export interface Scene3dLiveChrome {
   readonly physics: PhysicsButton[];
   /** A grey line under the box: physics could not run, or a newer format. */
   readonly physicsNotice: PhysicsControls["notice"];
+  /** The labels on/off toggle (docs/feat/scene3d-labels.md): a drawn live view of a scene with labels. */
+  readonly labels: boolean;
+  /** The «Measures» chip lit: measures on AND a live view (a poster never draws them, D2). */
+  readonly measuresLit: boolean;
 }
 
 /** What the scene box shows (the poster is always under it). */
@@ -114,6 +118,10 @@ export function scene3dLiveChrome(i: {
   readonly physics?: Scene3dPhysicsState | null;
   /** The row's client validation dropped the block (`physicsDropped`). */
   readonly physicsDropped?: ScenePhysicsDropped;
+  /** The scene (any variant) has labels (`markControls(...).labels !== null`). */
+  readonly hasLabels?: boolean;
+  /** The row's marks have measures on. */
+  readonly measures?: boolean;
 }): Scene3dLiveChrome {
   const drawn = i.live && i.status === "ready";
   const p = physicsControls(drawn ? (i.physics ?? null) : null, i.physicsDropped);
@@ -126,6 +134,8 @@ export function scene3dLiveChrome(i: {
       pill: "drag",
       reset: drawn && i.moved,
       ...physics,
+      labels: drawn && i.hasLabels === true,
+      measuresLit: i.measures === true,
     };
   }
   const failed = i.live || i.failedLast;
@@ -136,6 +146,8 @@ export function scene3dLiveChrome(i: {
     pill: failed ? "failed" : "tap",
     reset: false,
     ...physics,
+    labels: false,
+    measuresLit: false,
   };
 }
 

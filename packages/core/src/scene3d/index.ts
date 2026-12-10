@@ -10,3 +10,4 @@ export * from "./physics.ts";
 export * from "./physics-colliders.ts";
 export * from "./physics-view.ts";
 export * from "./motion-request.ts";
+export * from "./labels.ts";

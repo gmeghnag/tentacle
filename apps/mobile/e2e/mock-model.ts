@@ -320,6 +320,55 @@ export const SCENE_SPEC = {
   ],
 } as const;
 /**
+ * Flow 59 (docs/feat/scene3d-labels.md): a small board under many labels — the
+ * owner's pile-up (six labels clustered over a 68,6 × 53,4 mm board, two
+ * measures, three presets). Units: cm.
+ */
+export const SCENE_LABELS_PROMPT = "SCENE59";
+export const SCENE_LABELS_SPEC = {
+  v: 1,
+  title: "Scheda",
+  materials: {
+    pcb: { color: "#1f6f8b", roughness: 0.7 },
+    metal: { color: "#b8b8b8", metalness: 0.8, roughness: 0.3 },
+    chip: { color: "#222222" },
+    header: { color: "#111111" },
+  },
+  objects: [
+    { id: "board", type: "box", size: [6.86, 0.16, 5.34], at: [0, 0.08, 0], material: "pcb" },
+    { id: "usb", type: "box", size: [1.6, 1.1, 1.2], at: [-2.9, 0.71, 1.4], material: "metal" },
+    { id: "power", type: "box", size: [1.4, 1.1, 0.9], at: [-3.0, 0.71, -1.9], material: "header" },
+    { id: "mcu", type: "box", size: [3.5, 0.4, 0.9], at: [0.9, 0.36, -1.2], material: "chip" },
+    {
+      id: "pins",
+      type: "box",
+      size: [4.2, 0.85, 0.25],
+      at: [0.6, 0.585, 2.45],
+      material: "header",
+    },
+    { id: "reset", type: "box", size: [0.6, 0.35, 0.6], at: [-1.6, 0.335, 2.0], material: "metal" },
+    { id: "led", type: "box", size: [0.2, 0.1, 0.1], at: [-0.8, 0.21, 1.6] },
+  ],
+  dimensions: [
+    { from: [-3.43, 0.3, 2.9], to: [3.43, 0.3, 2.9], label: "68,6 mm" },
+    { from: [3.6, 0.3, -2.67], to: [3.6, 0.3, 2.67], label: "53,4 mm" },
+  ],
+  labels: [
+    { at: [-2.9, 1.3, 1.4], text: "USB", for: "usb" },
+    { at: [-3.0, 1.3, -1.9], text: "Power jack", for: "power" },
+    { at: [0.9, 0.6, -1.2], text: "ATmega328P", for: "mcu" },
+    { at: [0.6, 1.05, 2.45], text: "Digital pins", for: "pins" },
+    { at: [-1.6, 0.55, 2.0], text: "Reset", for: "reset" },
+    { at: [-0.8, 0.3, 1.6], text: "LED 13", for: "led" },
+  ],
+  camera: { position: [7, 9, 10], target: [0, 0, 0] },
+  variants: [
+    { name: "Top", camera: { position: [0, 14, 0.01], target: [0, 0, 0] } },
+    { name: "No headers", hide: ["pins"] },
+    { name: "Studio", lights: { preset: "studio" } },
+  ],
+} as const;
+/**
  * Flow 58 (docs/feat/scene3d-physics.md): the model calls `scene3d` with a
  * `physics` block — a ball over a floor and a crate (the floor is a fixed
  * collider because it is not listed).
@@ -934,6 +983,15 @@ function stream(
       }
       if (!followUp && promptLine(prompt, SCENE_PROMPT)) {
         for (const chunk of toolCallFrames(0, mint(), "scene3d", SCENE_SPEC)) {
+          send(chunk);
+        }
+        send(frame({}, "tool_calls"));
+        send(DONE_FRAME);
+        controller.close();
+        return;
+      }
+      if (!followUp && promptLine(prompt, SCENE_LABELS_PROMPT)) {
+        for (const chunk of toolCallFrames(0, mint(), "scene3d", SCENE_LABELS_SPEC)) {
           send(chunk);
         }
         send(frame({}, "tool_calls"));
