@@ -191,3 +191,15 @@ As built (Implementation order): `apps/web/src/rail-segments.ts` (new, pure), `r
 ## Review
 
 *— (empty; fresh-context review not mandatory: contained, S)*
+
+### Round 1 (fresh context)
+
+**Verdict: APPROVE.** No HIGH/MEDIUM findings.
+
+- Gate (narrow): rail-segments + rail-vars tests 13 pass / 0 fail; `bun run lint` clean; `bun run typecheck` clean. Full suite not re-run (CSS + one pure module).
+- Premises: `.transcript` gap 8px and rail rows are flat siblings of it (`Rail.tsx:253-299`), so `up` at `top:-8px` meets the previous row's `down`. TRUE. `.wv-up/.wv-down` are absolutely positioned and `.wv-step` is `position:relative`, no overflow clip on the row. TRUE.
+- Non-vacuity: `ROW_GAP` is pinned to the real CSS gap (test:126) and `-8px` is hard-coded (rail-vars.test:33), so ROW_GAP=0 goes red. Mutation by edit was not run (the harness refused the multi-command), so this is by reading.
+- Attacks: thread-flag mismatch, first/last row, ∴ radius, stacked `$` clamp, collapsed group header, ≤800px override (padding only). Nothing found.
+- Low: `ThoughtRow` (`Rail.tsx:188`) uses `vars(false)` (dot radius 4); fine only while its ring is the 8px box. The 800/1440px screenshots were not re-checked. Mobile e2e not applicable (web only).
+
+*— claude-opus-5-5, 2026-12-10*
