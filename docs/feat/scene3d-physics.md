@@ -580,4 +580,50 @@ touched core/tools/cli/tui files (scratch tsconfig extending the root) and
 
 ## Review
 
-*(pending — mandatory fresh-context; focus: OD2 CSP scope, bridge acceptor, static byte-identity pins, bench honesty)*
+### Round 1 — REQUEST-CHANGES
+
+*— claude-opus-5-5, 2026-12-10* (fresh context; same model family as the plan author, so shared blind spots are possible.)
+
+**Gate (re-run here):** `bun run typecheck` clean · `bun run lint` clean (3562 files) ·
+`bun run test` **26698 pass · 24 skip · 7 fail** · touched files 345 pass / 0 fail.
+
+**Findings**
+
+1. **HIGH — the full gate is red: 7 mobile render tests crash on load.**
+   `apps/mobile/src/ui/scene3d/Scene3dLiveView.tsx:17` and
+   `Scene3dFullScreen.tsx:13` now import `AppState`. The `mock.module("react-native", …)`
+   stubs in `context-row-render`, `message-copy-render`, `step-thought-marker`,
+   `artifact-card-render`, `chart-view`, `notice-row` and `transcript-row-photos`
+   (e.g. `apps/mobile/test/notice-row.test.ts:69`) don't include it, so the whole file fails with
+   `SyntaxError: Export named 'AppState' not found`. On `main`, no scene3d component imports
+   `AppState`. The fix: add `AppState` to those stubs, or move the listener behind a seam.
+2. **HIGH — the plan's own acceptance gates are not done** (Execution «Still pending»):
+   flow 58 (`apps/mobile/e2e/flows/58-scene3d-physics.yaml` does not exist), the static and physics
+   bench (the owner's non-regression gate for the new `scene3d_physics` tool in `visuals`),
+   the OD9 mockups and the simulator QA. The task can't pass Review before those exist.
+3. **MEDIUM — ↻ Restart after the 50 m fall guard leaves the body invisible.**
+   `driver.ts` `syncMeshes` only ever sets `node.visible = false` when `p.gone`. It never
+   restores visibility. `PhysicsRun.act("restart")` rebuilds the world with `gone: false`
+   (`scene3d-viewer/physics.ts:165`), and `physicsAction("restart")` only syncs and renders.
+   `recut` touches walls only. Scenario: a ball with no floor (the OD10 note case) falls
+   more than 50 m. The user presses Ricomincia, and the ball is back at t = 0 in the world
+   but is never drawn again until a ↺ or a variant switch. No test covers restart after `gone`.
+
+**Mutations (reverted, tree byte-identical, `git status` empty):** bridge enum check →
+`typeof state === "string"` — KILLED (scene3d-bridge); CSP `'wasm-unsafe-eval'` →
+`'unsafe-eval'` — KILLED (artifact-csp + TUI scene3d-row).
+
+**Attacks tried:** (a) OD2 scope: `wasm` is passed only by `scene3dViewerProps` (our asset page)
+and `sceneHtml`, with `wasm` + `network` → throw — holds. (b) The bridge acceptor requires exact
+keys, the enum and a pending id, and the poster job drops `physics` — holds. (c) A variant
+switch to a set with no bodies: `physicsWorldDesc` returns null only when there is no physics
+block — no stale state. (d) Privacy scan of the diff and `renderer.html` (IPs, user paths,
+key paths) — clean. (e) Static byte-identity: `physics` is put last and is absent when
+undefined — holds (pins pass).
+
+**Not run:** the mobile e2e gate. Flow 58 doesn't exist yet, so there is no red/green pair
+to produce; run it after finding 2.
+
+**How the executor behaved:** solid pure/viewer split with good mutation discipline. But it
+validated with a narrow gate only and missed the full-suite break (finding 1). Execution
+lists the pending steps honestly.
