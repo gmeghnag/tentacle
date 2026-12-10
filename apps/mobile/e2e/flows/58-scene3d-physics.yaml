@@ -1,0 +1,107 @@
+appId: so.tentacle.app
+---
+# 58 (docs/feat/scene3d-physics.md): a scene with a `physics` block runs IN the
+# chat. `SCENE58` makes the mock model call `scene3d` with a ball and a crate
+# (mock-model.ts `SCENE_PHYSICS_SPEC`). A tap makes the poster live; the page
+# loads Rapier under the wasm CSP and answers `idle` (▶ appears: the plan's
+# load-bearing assumption, a wasm engine running in the WKWebView). ▶ runs it
+# (❚❚ and ↻ appear), ❚❚ pauses it (▶ again). Full screen has its own run: ▶,
+# then ↻ restarts it to idle (▶ only).
+- runFlow: _pair.yaml
+- tapOn:
+    id: "computer-${output.computerId}"
+- assertVisible:
+    id: "sessions-list"
+- scrollUntilVisible:
+    element:
+      id: "session-${SCENE3_ID}"
+    direction: DOWN
+- tapOn:
+    id: "session-${SCENE3_ID}"
+- assertVisible:
+    id: "session-view"
+- tapOn:
+    id: "composer-input"
+- inputText: "SCENE58"
+- hideKeyboard
+- tapOn:
+    id: "composer-send"
+- extendedWaitUntil:
+    visible:
+      id: "scene3d-mocked-.*-poster"
+    timeout: 60000
+# A poster never shows the physics capsule (the poster job drops `physics`).
+- assertNotVisible:
+    id: "scene3d-mocked-.*-physics-.*"
+- tapOn:
+    id: "scene3d-mocked-.*-poster"
+- extendedWaitUntil:
+    visible:
+      id: "scene3d-mocked-.*-live-ready"
+    timeout: 25000
+- extendedWaitUntil:
+    visible:
+      id: "scene3d-mocked-.*-physics-start"
+    timeout: 15000
+- assertNotVisible:
+    id: "scene3d-mocked-.*-physics-notice"
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "58-scene3d-physics-idle"
+- tapOn:
+    id: "scene3d-mocked-.*-physics-start"
+- extendedWaitUntil:
+    visible:
+      id: "scene3d-mocked-.*-physics-pause"
+    timeout: 5000
+- assertVisible:
+    id: "scene3d-mocked-.*-physics-restart"
+- assertNotVisible:
+    id: "scene3d-mocked-.*-physics-start"
+- takeScreenshot: 58-scene3d-physics-running
+- tapOn:
+    id: "scene3d-mocked-.*-physics-pause"
+- extendedWaitUntil:
+    visible:
+      id: "scene3d-mocked-.*-physics-start"
+    timeout: 5000
+- assertVisible:
+    id: "scene3d-mocked-.*-physics-restart"
+# Full screen: its own page, its own run, idle at t = 0.
+- tapOn:
+    id: "scene3d-mocked-.*-expand"
+- extendedWaitUntil:
+    visible:
+      id: "scene3d-mocked-.*-full-ready"
+    timeout: 25000
+- extendedWaitUntil:
+    visible:
+      id: "scene3d-mocked-.*-full-physics-start"
+    timeout: 15000
+- tapOn:
+    id: "scene3d-mocked-.*-full-physics-start"
+- extendedWaitUntil:
+    visible:
+      id: "scene3d-mocked-.*-full-physics-restart"
+    timeout: 5000
+- assertVisible:
+    id: "scene3d-mocked-.*-full-physics-pause"
+- takeScreenshot: 58-scene3d-physics-full-running
+# ↻ rebuilds the world at t = 0, idle: ▶ only.
+- tapOn:
+    id: "scene3d-mocked-.*-full-physics-restart"
+- extendedWaitUntil:
+    visible:
+      id: "scene3d-mocked-.*-full-physics-start"
+    timeout: 5000
+- assertNotVisible:
+    id: "scene3d-mocked-.*-full-physics-pause"
+- assertNotVisible:
+    id: "scene3d-mocked-.*-full-physics-restart"
+- tapOn:
+    id: "scene3d-mocked-.*-full-close"
+- extendedWaitUntil:
+    visible:
+      id: "scene3d-mocked-.*-(poster|live-ready)"
+    timeout: 15000

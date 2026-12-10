@@ -28,6 +28,7 @@ beforeAll(async () => {
   // A superset of chart-view.test.ts's stubs: Bun keeps the FIRST mock's export
   // shape for a module across files, and this file imports the whole row module.
   mock.module("react-native", () => ({
+    AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
     ActivityIndicator: "ActivityIndicator",
     Image: "Image",
     Modal: "Modal",

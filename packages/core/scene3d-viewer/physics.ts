@@ -46,6 +46,31 @@ export interface PhysicsPose {
   gone: boolean;
 }
 
+/** The part of a three `Object3D` a pose writes (a plain object in tests). */
+export interface PoseTarget {
+  position: { set(x: number, y: number, z: number): unknown };
+  quaternion: { set(x: number, y: number, z: number, w: number): unknown };
+  visible: boolean;
+  userData: Record<string, unknown>;
+}
+
+/**
+ * Mesh ← pose. A body past the fall guard is hidden; once a restart brings it
+ * back it gets the visibility it had before the fall (a cut wall stays cut).
+ */
+export function applyPose(node: PoseTarget, p: PhysicsPose): void {
+  node.position.set(...p.position);
+  node.quaternion.set(...p.quaternion);
+  const fell = node.userData.shownBeforeFall;
+  if (p.gone) {
+    if (typeof fell !== "boolean") node.userData.shownBeforeFall = node.visible;
+    node.visible = false;
+  } else if (typeof fell === "boolean") {
+    node.visible = fell;
+    node.userData.shownBeforeFall = undefined;
+  }
+}
+
 function vertices(shape: Extract<PhysicsShape, { kind: "hull" | "trimesh" }>): {
   points: Float32Array;
   indices: Uint32Array;

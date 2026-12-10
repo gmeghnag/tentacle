@@ -74,6 +74,7 @@ let layout: typeof import("../src/media-layout.ts");
 beforeAll(async () => {
   const { mock } = await import("bun:test");
   mock.module("react-native", () => ({
+    AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
     ActivityIndicator: "ActivityIndicator",
     Image: "Image",
     Modal: "Modal",

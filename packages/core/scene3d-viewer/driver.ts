@@ -68,7 +68,7 @@ import {
   variantIndex,
 } from "../src/scene3d/view.ts";
 import { geometryFor } from "./geometry-three.ts";
-import { PhysicsRun, type Rapier, loadRapier } from "./physics.ts";
+import { PhysicsRun, type Rapier, applyPose, loadRapier } from "./physics.ts";
 
 type Bridge = { postMessage(data: string): void };
 const bridge = (): Bridge | undefined =>
@@ -412,10 +412,7 @@ function syncMeshes(s: Shown): void {
   if (s.run === null) return;
   for (const p of s.run.poses()) {
     const node = s.built.tops[p.index];
-    if (node === undefined) continue;
-    node.position.set(...p.position);
-    node.quaternion.set(...p.quaternion);
-    if (p.gone) node.visible = false;
+    if (node !== undefined) applyPose(node, p);
   }
 }
 

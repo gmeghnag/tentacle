@@ -578,6 +578,99 @@ touched core/tools/cli/tui files (scratch tsconfig extending the root) and
 - **Step 4 — simulator QA screenshots** + the full `bun run check`
   (orchestrator script).
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-10*
+
+**F1 (HIGH, 7 mobile render tests crash on load) — FIXED.** Each of the seven
+`mock.module("react-native", …)` stubs now has
+`AppState: { currentState: "active", addEventListener: () => ({ remove }) }`
+(`artifact-card-render`, `chart-view`, `context-row-render`,
+`message-copy-render`, `notice-row`, `step-thought-marker`,
+`transcript-row-photos`). Red: `7 fail` (`SyntaxError: Export named 'AppState'
+not found`) → green: `80 pass, 0 fail`.
+
+**F3 (MEDIUM, ↻ after the fall guard leaves the body invisible) — FIXED.**
+The pose → mesh step moved out of `driver.ts` `syncMeshes` into a pure
+`applyPose(node, pose)` in `scene3d-viewer/physics.ts` (the driver calls it).
+A fallen body is hidden, and its visibility from before the fall is kept in
+`userData.shownBeforeFall`. When a restart brings the body back
+(`gone: false`), it gets that visibility again, so a cut wall stays cut. The
+extraction was first written with the old semantics. The new test
+(`scene3d-viewer-physics.test.ts`, «a fallen body is hidden, and ↻ restart
+draws it again») then went red on `expect(node.visible).toBe(true)` after the
+restart, and green after the fix. The page was regenerated (2,899,954 B) with
+the scratch `regen.ts`: it calls the generator's own `buildScene3dPage`, and
+the direct `bun scripts/gen-scene3d-renderer.ts` was not allowlisted here. The
+`scene3d-renderer-page` pin is green.
+
+**Mutations (`mutate-fix1.ts`, exact bytes restored, `git status` showed only
+the intended edits):**
+```
+KILLED F3: fallen body never shown again — 1 fail
+KILLED F3: pre-fall visibility not kept (cut wall reappears) — 1 fail
+KILLED F1: notice-row stub without AppState — 1 fail
+KILLED F1: transcript-row-photos stub without AppState — 1 fail
+```
+
+**F2 (HIGH, acceptance gates) — PARTIAL.**
+- **Flow 58 — written, NOT run.**
+  - `apps/mobile/e2e/flows/58-scene3d-physics.yaml`: poster, with no physics
+    buttons → tap → `-live-ready` → ▶ (the wasm CSP lets Rapier run) → ❚❚ + ↻
+    → ❚❚ → ▶ → ⤢ → `-full-ready` → ▶ → ↻ → ▶ only → ✕.
+  - The seed is `SCENE_PHYSICS_SPEC` / `SCENE58` in `e2e/mock-model.ts`. It
+    validates in tool mode: 3 bodies, 2 dynamic (`flow58-spec.ts`).
+  - The flow is registered in `e2e/run.ts` (`SCENE3_ID`). The e2e unit tests
+    pass: `185 pass, 0 fail`.
+  - The simulator gate could not run. `0B43D716` was locked by another run
+    (pid 96693, since 06:59Z), and both tries exited 2. The red/green pair is
+    still owed. Planned red is a mutation: `wasm: true` dropped in
+    `scene3d-display.ts` → «unavailable», so ▶ never appears.
+- **Mockups — drawn, NOT inlined.**
+  - Source: `.tentacle/tmp/scene3d-physics/mockups/physics.{html,js,css}`.
+  - Content: phone A idle / running / full screen, B idle / running, the
+    notice, and TUI A/B. Everything new is a `K.extend`. A is marked chosen.
+  - `bun scripts/mockup-kit.ts inline …` needs approval here. Copying the
+    `.inline.html` to `.tentacle/mockups/scene3d/` is left to the orchestrator.
+- **Bench — run. Result: STOP for the owner.** Harness:
+  `.tentacle/tmp/scene3d-physics/bench/run.ts`.
+  - Setup: Qwen4-35B-A3B-NVFP4 on the gab profile's endpoint. The S0 system
+    prompt and the S0 prompts, ×3. The real `scene3dTool` / `scene3dPhysicsTool`
+    and `validateScene` in tool mode. One retry with the errors. A guide call
+    is not a try.
+  - Plausibility: 600 Rapier steps (10 s). Checks: no NaN, speed ≤ 50 m/s,
+    nothing below the floor, and something moved > 5 cm.
+
+  | run | first try | after retry | `scene3d_physics` called | `physics` key | plausible | prompt tokens (mean, 1st call) |
+  |---|---|---|---|---|---|---|
+  | static, main tools (`scene3d`) | **28/30** | 30/30 | — | 0/30 | — | 3113 |
+  | static, branch tools (+ `scene3d_physics`) | **22/30** | 29/30 | 0/30 | 0/30 | — | 3220 |
+  | physics, 6 × 3 | 16/18 | **18/18** | 18/18 | 18/18 | 12/18 | 3177 |
+
+  - The companion tool costs **+107 prompt tokens** per request.
+  - **The static gate fails on both sides.** Main's baseline (28/30) is
+    already under ≥ 29/30, and the plan says that is a STOP for the owner. The
+    branch is 22/30 first try (29/30 after the retry; `desk` r2 never
+    validated).
+  - No first-try failure on the branch involves physics: the guide was never
+    called and no static scene has a `physics` key. The failures are ordinary
+    format errors: `objects: a non-empty array` (5×, also on main 2×), `for`
+    on a sphere, an unknown label or hide id, an unknown material, and
+    `segments` on an extrusion.
+  - With n = 30 and no fixed temperature, 28 vs 22 may be sampling variance.
+    The data cannot rule out that the 107 extra tokens hurt, though.
+  - Physics: validity passes (18/18 ≥ 15/18). Of the 6 implausible scenes,
+    4 are «nothing moved» (a domino, a door ×2 and a pendulum with no initial
+    push) and 2 are a `stack` body below the floor.
+  - Not done: the by-eye poster check at t = 0 / 3 s.
+- **Simulator QA screenshots** — blocked by the same simulator lock (flow 58
+  takes the idle, running and full-screen shots).
+
+**Drift.** The bench's «main» static baseline runs from this worktree with only
+`scene3d` in tools. Main's `scene3d` description and schema are byte-identical
+here (sha pins), and `validateScene` differs only in the physics branch.
+Running it this way avoids a second checkout.
+
 ## Review
 
 ### Round 1 — REQUEST-CHANGES

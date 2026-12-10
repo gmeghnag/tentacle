@@ -2654,6 +2654,9 @@ export const FLOWS: readonly string[] = [
   // rotates it without scrolling the transcript, one live view at a time, a tap
   // outside returns it to its poster — on a session of its own.
   "57-scene3d-live",
+  // docs/feat/scene3d-physics.md: a live physics scene runs, pauses and
+  // restarts inline and full screen — on a session of its own.
+  "58-scene3d-physics",
   // docs/fix/mobile-hscroll-vs-time-swipe.md: a sideways swipe inside a wide
   // table or code block scrolls the block; on plain text it reveals the time —
   // on a session of its own.
@@ -2834,6 +2837,7 @@ const COMPOSE_SESSION_VARS: Readonly<Record<string, string>> = {
   "32-chart-interact": "CHART2_ID",
   "56-scene3d": "SCENE_ID",
   "57-scene3d-live": "SCENE2_ID",
+  "58-scene3d-physics": "SCENE3_ID",
   "52-hscroll-swipe": "HSCROLL_ID",
   "53-tool-group": "TOOLGROUP_ID",
   "33-hub": "HUB_ID",

@@ -4,7 +4,9 @@ import {
   PHYSICS_AUTOPAUSE_S,
   PHYSICS_DT,
   PhysicsRun,
+  type PoseTarget,
   type Rapier,
+  applyPose,
   loadRapier,
 } from "../scene3d-viewer/physics.ts";
 import { physicsWorldDesc, validateScene, visibleIds } from "../src/scene3d/index.ts";
@@ -140,6 +142,41 @@ describe("PhysicsRun", () => {
     const pose = p.poses()[0];
     expect(pose?.gone).toBe(true);
     expect(pose?.position[1]).toBeGreaterThan(-60);
+  });
+
+  test("a fallen body is hidden, and ↻ restart draws it again (with its own visibility)", () => {
+    const p = run({
+      v: 1,
+      title: "t",
+      objects: [
+        { type: "box", size: [1, 0.1, 1] },
+        { id: "away", type: "sphere", radius: 0.1, at: [5, 0, 0] },
+      ],
+      physics: { v: 1, bodies: [{ id: "away" }] },
+    });
+    const at: number[] = [];
+    const node: PoseTarget = {
+      position: { set: (x, y, z) => at.splice(0, 3, x, y, z) },
+      quaternion: { set: () => undefined },
+      visible: true,
+      userData: {},
+    };
+    const sync = (): void => {
+      for (const pose of p.poses()) applyPose(node, pose);
+    };
+    p.act("start");
+    steps(p, 60 * 5);
+    sync();
+    expect(node.visible).toBe(false);
+    p.act("restart");
+    sync();
+    expect(at).toEqual([5, 0, 0]);
+    expect(node.visible).toBe(true);
+    // A node that was hidden for another reason (a cutaway wall) stays hidden.
+    const hidden: PoseTarget = { ...node, visible: false, userData: {} };
+    applyPose(hidden, { index: 1, position: [0, -99, 0], quaternion: [0, 0, 0, 1], gone: true });
+    applyPose(hidden, { index: 1, position: [5, 0, 0], quaternion: [0, 0, 0, 1], gone: false });
+    expect(hidden.visible).toBe(false);
   });
 
   test("200 bodies stay bounded (no NaN, nothing below the floor)", () => {
