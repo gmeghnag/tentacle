@@ -737,7 +737,6 @@ describe("native sheets S6: a sheet's below-the-fold content is scrolled to", ()
     // by a `scrollUntilVisible`, so the flow works whatever the detent ends up as.
     const lows: readonly (readonly [string, string])[] = [
       ["08c-permission-reply", "perm-reply-send"],
-      ["25-session-info", "session-info-mcp-demo"],
       ["34-hub-tools", "tools-mcp:demo"],
     ];
     for (const [flow, id] of lows) {
@@ -763,19 +762,12 @@ describe("native sheets S6: a sheet's below-the-fold content is scrolled to", ()
     // is a slow drag on the sheet's one scroller, which takes it to L.
     const firsts: readonly (readonly [string, string])[] = [
       ["08c-permission-reply", "perm-reply-send"],
-      ["25-session-info", "session-info-mcp-demo"],
     ];
     for (const [flow, id] of firsts) {
       const expandAt = flowIndexOf(flow, "- runFlow: _sheet-expand.yaml");
       const scrollAt = flowIndexOf(flow, `- scrollUntilVisible:\n    element:\n      id: "${id}"`);
       expect({ flow, expandFirst: expandAt < scrollAt }).toEqual({ flow, expandFirst: true });
     }
-    // 25 proves the expand is a real detent change: the band is NOT on screen at M.
-    const notAtM = flowIndexOf(
-      "25-session-info",
-      '- assertNotVisible:\n    id: "session-info-mcp-demo"',
-    );
-    expect(notAtM).toBeLessThan(flowIndexOf("25-session-info", "- runFlow: _sheet-expand.yaml"));
   });
 
   test("`_sheet-expand` is a SLOW coordinate drag from low in the sheet to near the top", () => {

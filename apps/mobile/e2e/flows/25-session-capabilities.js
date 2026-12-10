@@ -1,11 +1,12 @@
 /**
- * Flow 25's switch step (docs/feat/session-capabilities.md S5): the tap on the
+ * Flow 34-hub-tools' switch step (docs/feat/session-capabilities.md S5; it ran in
+ * flow 25 until Session info stopped listing MCP servers): the tap on the
  * `demo` server's switch must be the COMPUTER's state, not just what the phone
  * drew (plan P9). Reads the daemon's own switches of the session through the
  * harness (`session-capabilities`: an attach's snapshot), and checks `demo` is
  * hidden (`EXPECT=off`) or visible again (`EXPECT=on`).
  */
-const response = http.get(`http://${MAESTRO_HOOKS}/session-capabilities?session=${INFO_ID}`);
+const response = http.get(`http://${MAESTRO_HOOKS}/session-capabilities?session=${HUBITEM_ID}`);
 if (!response.ok) {
   throw new Error(`session-capabilities failed: ${response.status} ${response.body}`);
 }

@@ -224,12 +224,22 @@ describe("`SessionInfoSheet` renders one block per note (S4 review finding 1)", 
       ...over,
     }) as InfoFacts;
 
+  /**
+   * The sheet view plus the MCP/Skills sections: those moved to the Tools sheet,
+   * which reuses the same section builders and the same band layout.
+   */
+  const withTools = (over: Partial<InfoFacts> = {}) => {
+    const f = facts(over);
+    const base = info.sessionInfoView(f);
+    return { ...base, sections: [...base.sections, info.mcpSection(f), info.skillsSection(f)] };
+  };
+
   /** The sheet's host tree for one set of facts. */
   const renderSheet = (over: Partial<InfoFacts> = {}): Node[] =>
     walk(
       h(sheet.SessionInfoSheet, {
         palette: theme.darkPalette,
-        view: info.sessionInfoView(facts(over)),
+        view: withTools(over),
         autoAcceptOn: false,
         autoAcceptError: null,
         onAutoAccept: () => {},
@@ -247,9 +257,9 @@ describe("`SessionInfoSheet` renders one block per note (S4 review finding 1)", 
 
   /** The notes the view-model gives every section, flattened. */
   const allNotes = (over: Partial<InfoFacts> = {}): { section: InfoSection; note: BandNote }[] =>
-    info
-      .sessionInfoView(facts(over))
-      .sections.flatMap((section) => sectionNotes(section).map((note) => ({ section, note })));
+    withTools(over).sections.flatMap((section) =>
+      sectionNotes(section).map((note) => ({ section, note })),
+    );
 
   /** The three-notes-in-one-section case: no servers, so Skills explains the switches. */
   const noServers = (): Partial<InfoFacts> => ({
@@ -342,7 +352,7 @@ describe("`SessionInfoSheet` renders one block per note (S4 review finding 1)", 
     // a flow (or a UI test) tapping `session-info-switch-note-*` finds nothing.
     for (const { name, over } of fixtures()) {
       const tree = parents(renderSheet(over));
-      for (const section of info.sessionInfoView(facts(over)).sections) {
+      for (const section of withTools(over).sections) {
         const id = `session-info-switch-note-${section.id}`;
         const hosts = tree.filter(({ node }) => node.props.testID === id);
         const expected = sectionNotes(section).some((note) => note.testID === id) ? 1 : 0;

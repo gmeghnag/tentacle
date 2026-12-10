@@ -16,6 +16,7 @@ import {
   capabilityChanges,
   contextMeter,
   devicesText,
+  mcpSection,
   rowIdentity,
   sanitizeDisplay,
   sessionInfoView,
@@ -23,6 +24,7 @@ import {
   shortModel,
   shortenPath,
   skillRow,
+  skillsSection,
   switchPhase,
   tokensText,
 } from "../src/session-info.ts";
@@ -73,6 +75,14 @@ function facts(over: Partial<InfoFacts> = {}): InfoFacts {
 }
 
 const section = (f: InfoFacts, id: string) => {
+  // MCP/skills left the sheet (Tools owns them): their words stay pinned through
+  // the builders the Tools sheet reuses.
+  if (id === "mcp") {
+    return mcpSection(f);
+  }
+  if (id === "skills") {
+    return skillsSection(f);
+  }
   const found = sessionInfoView(f).sections.find((s) => s.id === id);
   if (found === undefined) {
     throw new Error(`no ${id} section`);
@@ -450,9 +460,9 @@ describe("the SKILLS section", () => {
 });
 
 describe("the sheet as a whole", () => {
-  test("four sections, in the plan's order, under the session's title", () => {
+  test("two sections, in the plan's order, under the session's title (MCP/skills live in Tools)", () => {
     const view = sessionInfoView(facts());
-    expect(view.sections.map((s) => s.id)).toEqual(["model", "session", "mcp", "skills"]);
+    expect(view.sections.map((s) => s.id)).toEqual(["model", "session"]);
     expect(view.subtitle).toBe("Fix the flaky test");
     expect(view.footer).toBe("tentacle 1.4.0 · MacBook Pro");
   });
@@ -467,16 +477,30 @@ describe("the sheet as a whole", () => {
     );
     expect(view.banner?.kind).toBe("offline");
     expect(view.banner?.text).toContain("Offline");
-    expect(view.sections.find((s) => s.id === "mcp")?.phase).toBe("offline");
+    expect(view.sections.map((s) => s.id)).toEqual(["model", "session"]);
+  });
+
+  test("no phase of the pulls brings MCP or skills back into the sheet", () => {
+    const phases = [
+      facts({ mcp: { state: "loading" }, skills: { state: "loading" } }),
+      facts({ mcp: ready({ servers: [server({ name: "k8s" })] }) }),
+      facts({ link: "down", mcp: failed("offline"), skills: failed("offline") }),
+      facts({ skills: failed("unsupported") }),
+    ];
+    for (const f of phases) {
+      const ids = sessionInfoView(f).sections.map((s) => s.id);
+      expect(ids).not.toContain("mcp");
+      expect(ids).not.toContain("skills");
+    }
   });
 
   test("an already-open session keeps its facts while the link is down (dimmed, not blank)", () => {
-    const view = sessionInfoView(
+    // The words the Tools sheet draws for its MCP segment (same builder).
+    const mcp = mcpSection(
       facts({ link: "down", mcp: ready({ servers: [server({ name: "ghost" })] }) }),
     );
-    const mcp = view.sections.find((s) => s.id === "mcp");
-    expect(mcp?.phase).toBe("ready");
-    expect(mcp?.dim).toBe(true);
+    expect(mcp.phase).toBe("ready");
+    expect(mcp.dim).toBe(true);
   });
 
   test("the auto-accept switch is offered only when the session has one (Q3)", () => {
@@ -491,8 +515,10 @@ describe("the sheet as a whole", () => {
     const by = (id: string) => view.sections.find((s) => s.id === id);
     expect(by("model")?.phase).toBe("ready");
     expect(by("session")?.phase).toBe("ready");
-    expect(by("mcp")?.phase).toBe("unsupported");
-    expect(by("skills")?.phase).toBe("error");
+    // The failed pulls are the Tools segments' phases, not this sheet's.
+    const f = facts({ mcp: failed("unsupported"), skills: failed("error") });
+    expect(mcpSection(f).phase).toBe("unsupported");
+    expect(skillsSection(f).phase).toBe("error");
   });
 });
 

@@ -21,11 +21,22 @@ import { JsonRpcErrorCode } from "@tentacle/protocol";
 import { RpcError } from "@tentacle/transport";
 import { createSessionController } from "../src/session-controller.ts";
 import type { InfoCapabilities, InfoPort, InfoSession } from "../src/session-info-controller.ts";
+import type { ToolsFacts } from "../src/session-info.ts";
 import {
   type SendableHandle,
   type SessionScreenState,
   createSessionScreen,
 } from "../src/session-screen-controller.ts";
+import { toolsView } from "../src/tools-view.ts";
+
+/** What the Tools sheet draws from the screen's gathered facts (MCP segment up). */
+function toolsOf(screen: { state(): { info: { tools: ToolsFacts } | null } }) {
+  const info = screen.state().info;
+  if (info === null) {
+    throw new Error("the sheet is not open");
+  }
+  return toolsView(info.tools, { segment: "mcp", query: "", open: new Set() });
+}
 
 /** The session's shared auto-accept, as the screen's own switch reads it. */
 function fakeAutoAccept(on = false) {
@@ -227,7 +238,7 @@ describe("opening Session info", () => {
     await screen.open();
     expect(h.calls.mcp).toBe(0);
     expect(h.calls.skills).toBe(0);
-    expect(screen.state().info === null || screen.state().info?.view.sections.length === 4).toBe(
+    expect(screen.state().info === null || screen.state().info?.view.sections.length === 2).toBe(
       true,
     );
   });
@@ -245,9 +256,10 @@ describe("opening Session info", () => {
     // The attach already asked for the context (the header's bar): the sheet's
     // pull is a SECOND, fresh one — never reusing a figure a turn has outdated.
     expect(h.calls.context).toBe(2);
-    const sections = screen.state().info?.view.sections ?? [];
-    expect(sections.find((s) => s.id === "mcp")?.phase).toBe("empty");
-    expect(sections.find((s) => s.id === "skills")?.phase).toBe("empty");
+    // The pulls feed the Tools sheet now (Session info no longer draws them).
+    const tools = toolsOf(screen);
+    expect(tools.segments.find((s) => s.id === "mcp")?.phase).toBe("empty");
+    expect(tools.segments.find((s) => s.id === "skill")?.phase).toBe("empty");
   });
 
   test("closing it stops following the link (a second open starts over)", async () => {
@@ -269,9 +281,9 @@ describe("opening Session info", () => {
     await screen.open();
     await screen.openInfo();
     await settle();
-    const sections = screen.state().info?.view.sections ?? [];
-    expect(sections.find((s) => s.id === "skills")?.phase).toBe("unsupported");
-    expect(sections.find((s) => s.id === "mcp")?.phase).toBe("empty");
+    const tools = toolsOf(screen);
+    expect(tools.segments.find((s) => s.id === "skill")?.phase).toBe("unsupported");
+    expect(tools.segments.find((s) => s.id === "mcp")?.phase).toBe("empty");
   });
 
   test("the header's model comes from the daemon's handshake (Owner decision 2)", async () => {
@@ -512,11 +524,17 @@ describe("a pull that lands REPAINTS the screen (Review round 1, MEDIUM 1)", () 
     // The MCP probe is still waiting an unresponsive server (F3).
     expect(h.calls.mcp).toBe(1);
     const emitted = lastEmitted(h.emitted).info;
-    expect(emitted?.view.sections.find((s) => s.id === "mcp")?.phase).toBe("loading");
+    const segment = (id: string) =>
+      emitted === null || emitted === undefined
+        ? undefined
+        : toolsView(emitted.tools, { segment: "mcp", query: "", open: new Set() }).segments.find(
+            (s) => s.id === id,
+          );
+    expect(segment("mcp")?.phase).toBe("loading");
     // ...yet what the person sees must already say what DID land: a screen that
     // only reads `state()` on its own emits shows `loading` for every section
     // until MCP settles (F3 is false end to end).
-    expect(emitted?.view.sections.find((s) => s.id === "skills")?.phase).toBe("empty");
+    expect(segment("skill")?.phase).toBe("empty");
     expect(emitted?.view.sections.find((s) => s.id === "model")?.rows[1]?.value).toContain("42 %");
     resolveMcp([]);
   });
@@ -539,9 +557,14 @@ describe("a pull that lands REPAINTS the screen (Review round 1, MEDIUM 1)", () 
     await settle();
     // The refresh's answer reached the person, not only `state()`.
     expect(lastEmitted(h.emitted).info?.view.banner).toBeUndefined();
-    expect(lastEmitted(h.emitted).info?.view.sections.find((s) => s.id === "mcp")?.phase).toBe(
-      "empty",
-    );
+    const after = lastEmitted(h.emitted).info;
+    expect(
+      after === null || after === undefined
+        ? undefined
+        : toolsView(after.tools, { segment: "mcp", query: "", open: new Set() }).segments.find(
+            (s) => s.id === "mcp",
+          )?.phase,
+    ).toBe("empty");
   });
   test("an auto-accept flip from another device repaints the switch (F11)", async () => {
     const auto = fakeAutoAccept(false);
@@ -590,10 +613,14 @@ describe("a pull that lands REPAINTS the screen (Review round 1, MEDIUM 1)", () 
     await settle();
     await screen.setCapability("mcp", "k8s", false);
     expect(sets).toEqual([{ kind: "mcp", name: "k8s", enabled: false }]);
-    const row = lastEmitted(h.emitted)
-      .info?.view.sections.find((s) => s.id === "mcp")
-      ?.rows.find((r) => r.title === "k8s");
-    expect(row?.switch?.on).toBe(false);
+    const emitted = lastEmitted(h.emitted).info;
+    const band =
+      emitted === null || emitted === undefined
+        ? undefined
+        : toolsView(emitted.tools, { segment: "mcp", query: "", open: new Set() }).bands.find(
+            (b) => b.title === "k8s",
+          );
+    expect(band?.switch?.on).toBe(false);
   });
 });
 

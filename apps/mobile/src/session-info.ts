@@ -1393,8 +1393,8 @@ export function sessionInfoView(facts: InfoFacts): SessionInfoView {
     ...(schedules === null ? [] : [schedules]),
     // A public page is this session's too.
     ...(apps === null ? [] : [apps]),
-    mcpSection(facts),
-    skillsSection(facts),
+    // MCP servers and skills are NOT here: they live in the Tools sheet
+    // (`tools-view.ts` reuses `mcpSection`/`skillsSection`), one place to switch.
   ];
   const version = facts.daemon?.version;
   return {
