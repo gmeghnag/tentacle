@@ -360,4 +360,33 @@ and check that `https://web.tentacle.so/BUILD-SHA256` matches (Context).
 
 ## Review
 
-*— (reviewer), (date)*
+*— claude-opus-5-5, 2026-12-10* (fresh context; same model family as the planner, different from the deepseek executor)
+
+**Verdict: APPROVE.** No HIGH/MEDIUM findings.
+
+**Gate:** `bun run test` 26724 pass · 24 skip · 0 fail (1874 files); `bun run lint` clean
+(3555 files); `bun run typecheck` clean. Touched files: 7 pass / 0 fail.
+
+**Mutations (§9), tree restored byte-identical (`git status` empty):**
+1. `view` → `build()` per call (= main's behaviour): T2 red with "Maximum update depth
+   exceeded", T1 red. This is the red-before-green on the base code.
+2. `snapshot = null` moved after the listener loop: T1 red (`seen[0]` is `a`).
+3. No invalidation in `emit`: T1, T2 and 4 other web-session tests red.
+
+**Premise table:** `asks.subscribe(emit)` and web-asks `changed()` on every row write — TRUE.
+Every write of `transcript`/`link`/`compose`/`title`/`subagents`/`giveBack`/`notice`/`chips`
+is followed by `emit` (the upload `.then`/`.catch` → `.finally` emit; `giveChipsBack` →
+`send`'s `.finally` emit) — TRUE. Reconnect: `handshake` awaited before `emitStatus`
+(`remote-client.ts:4412-4425`) — TRUE. `end()`/`ended` are not read by `view` — TRUE.
+
+**Attacks tried:** a write site without an emit (none found); a listener reading a stale
+snapshot during notification (pinned by mutation 2); `build()` re-entering `emit` (it
+calls only pure readers: `asks.rows`, `composeView`, `attachState`); capabilities changing
+on reconnect without an emit (handshake precedes the link-up emit). Privacy grep on the
+added lines: no IP, user, host or key path.
+
+**Not verified:** the deployed bundle (post-merge `web:build` + deploy, per Context). No
+mobile e2e run: the diff touches only `apps/web`.
+
+**Executor:** stayed inside the plan's four files, tests match the planned T1/T2, mutations
+reproduce as claimed.
