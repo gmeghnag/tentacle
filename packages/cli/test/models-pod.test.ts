@@ -3,7 +3,7 @@
  * agent over a channel, the real `laptopModels`, and a HOSTILE pod speaking raw
  * JSON-RPC frames at the laptop. Fake keys and scratch config dirs only.
  */
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,6 +23,11 @@ import { type TentacleConfig, loadConfig } from "../src/config.ts";
 import { laptopModels } from "../src/engine-runtime.ts";
 import { podSessionHost, tunnelledAgent } from "../src/serve.ts";
 import { changedNotice, settingsShowLines } from "../src/settings-view.ts";
+
+// The relay key-command test runs a real shell (`exit 3`, one spawn) next to the hostile-pod rig;
+// cut at the default 5 s in the full parallel gate (~1850 files spawning). Bounded cost:
+// docs/fix/gate-load-timeouts.md. Not reproducible locally at 40x.
+setDefaultTimeout(30_000);
 
 const made: string[] = [];
 function scratch(): string {

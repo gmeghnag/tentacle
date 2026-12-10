@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -11,6 +11,12 @@ import {
   parsePlacement,
   placementScript,
 } from "../src/pod-install-dir.ts";
+
+// The `placementScript under a real sh` tests spawn a real `sh -c` that runs ~7 external
+// programs per candidate dir (uname, id, mkdir, chmod, the probe file, rm, rmdir): 1-2 s alone
+// on a busy box, and past the default 5 s with 40 copies of this file running at once
+// (parallel gate). The cost is bounded (no loop over unbounded input); docs/fix/gate-load-timeouts.md.
+setDefaultTimeout(30_000);
 
 const IMAGE = "tentacle-probe\nx86_64\nglibc /lib64/ld-linux-x86-64.so.2";
 const DEFAULTS = installCandidates(undefined);

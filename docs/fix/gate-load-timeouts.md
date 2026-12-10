@@ -120,7 +120,20 @@ by design) and was stopped: **none of them is measured**, so none is changed her
 
 ## Execution
 
-*— (executor)*
+*— claude-sonnet-5-5, 2026-12-10*
+
+Load-bearing check (cost bounded: one `sh -c`, ~7 execs; one key-command spawn) holds, as in Implementation.
+
+1. **Red** (unchanged code, load average ~16): `conc.ts 40 packages/cli/test/pod-install-dir.test.ts` →
+   a large share of the 40 files red, each losing 1–3 real-sh tests at ~5001 ms (writable-dir,
+   `$HOME empty or /`, "only up to the first dir that passes").
+2. Added `setDefaultTimeout(30_000)` with the measurement comment at
+   `packages/cli/test/pod-install-dir.test.ts` (above `IMAGE`) and `packages/cli/test/models-pod.test.ts`
+   (above `made`). No drift.
+3. **Green**: same 40× run → 40/40 exit 0. `models-pod.test.ts` → 19 pass, 0 fail (not locally
+   red-able; budget applied on gate evidence only, as planned). Biome clean on both files.
+4. **Mutation**: removing the line is the unchanged code, i.e. the red run in step 1.
+5. No changelog fragment (test-only, per the doc header). No protocol change.
 
 ## Review
 
