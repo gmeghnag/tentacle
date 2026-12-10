@@ -14,9 +14,11 @@ import {
 } from "@tentacle/protocol";
 import { type JSX, useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
+import { scannerOverlayVisible } from "../scanner-layout.ts";
 import { QrScanner, usePairingCamera } from "../scanner.tsx";
 import { type Palette, typography } from "../theme.ts";
 import { PillButton } from "../ui/PillButton.tsx";
+import { ScannerOverlay } from "../ui/ScannerOverlay.tsx";
 import { Text } from "../ui/Text.tsx";
 import { WebGrantSheet } from "../ui/WebGrantSheet.tsx";
 import {
@@ -235,114 +237,127 @@ export function ConnectBrowserScreen(props: ConnectBrowserProps): JSX.Element {
   }, [payload, props.onClose]);
 
   return (
-    <ScrollView
-      style={{ backgroundColor: palette.bg }}
-      contentContainerStyle={styles.content}
-      testID="connect-browser"
-    >
-      <View style={styles.header}>
-        <Text style={[typography.title2, { color: palette.label }]}>Connect a browser</Text>
-        <PillButton
-          palette={palette}
-          kind="quiet"
-          label="Close"
-          testID="connect-browser-close"
-          onPress={props.onClose}
-        />
-      </View>
-      {state.name === "scanning" ? (
-        <View style={styles.block}>
-          <Text style={[typography.body, { color: palette.sec }]}>
-            Open tentacle in the browser and scan the code it shows. Only scan it here, in the app.
-          </Text>
-          {state.error ? (
-            <Text
-              testID="connect-browser-error"
-              style={[typography.body, { color: palette.label }]}
-            >
-              {state.error}
-            </Text>
-          ) : null}
-          {camera.view.message ? (
-            <Text style={[typography.footnote, { color: palette.sec }]}>{camera.view.message}</Text>
-          ) : null}
-          {camera.view.scan === "none" ? null : (
-            <PillButton
-              palette={palette}
-              label="Scan the browser's code"
-              icon="qrcode.viewfinder"
-              testID="connect-browser-scan"
-              onPress={camera.onScan}
-            />
-          )}
-        </View>
-      ) : null}
-      {view !== undefined &&
-      (state.name === "confirm" ||
-        state.name === "authenticating" ||
-        state.name === "granting" ||
-        state.name === "delivering") ? (
-        <WebGrantSheet
-          palette={palette}
-          view={view}
-          {...(state.name === "confirm" && state.notice ? { notice: state.notice } : {})}
-          busy={state.name !== "confirm"}
-          onToggle={(which) =>
-            setChoices((c) => {
-              const { expanded: _open, ...rest } = c;
-              return c.expanded === which ? rest : { ...rest, expanded: which };
-            })
-          }
-          onComputer={(id) =>
-            setChoices(({ expanded: _e, sessionId: _s, ...c }) => ({ ...c, computerId: id }))
-          }
-          onSession={(id) => setChoices(({ expanded: _e, ...c }) => ({ ...c, sessionId: id }))}
-          onScope={(id) => setChoices((c) => ({ ...c, scope: id === "read" ? "read" : "chat" }))}
-          onDuration={(id) =>
-            setChoices((c) => ({ ...c, durationH: Number(id) as GrantDurationH }))
-          }
-          onConnect={onConnect}
-          onCancel={onCancel}
-        />
-      ) : null}
-      {state.name === "granted" ? (
-        <View style={styles.block} testID="connect-browser-granted">
-          <Text style={[typography.headline, { color: palette.label }]}>
-            {`${state.label} is connected to ${state.computerName}.`}
-          </Text>
+    <View style={styles.root}>
+      <ScrollView
+        style={{ backgroundColor: palette.bg }}
+        contentContainerStyle={styles.content}
+        testID="connect-browser"
+      >
+        <View style={styles.header}>
+          <Text style={[typography.title2, { color: palette.label }]}>Connect a browser</Text>
           <PillButton
             palette={palette}
-            label="Done"
-            testID="connect-browser-done"
+            kind="quiet"
+            label="Close"
+            testID="connect-browser-close"
             onPress={props.onClose}
           />
         </View>
-      ) : null}
-      {state.name === "failed" ? (
-        <View style={styles.block} testID="connect-browser-failed">
-          <Text style={[typography.body, { color: palette.label }]}>{state.message}</Text>
-          <PillButton
+        {state.name === "scanning" ? (
+          <View style={styles.block}>
+            <Text style={[typography.body, { color: palette.sec }]}>
+              Open tentacle in the browser and scan the code it shows. Only scan it here, in the
+              app.
+            </Text>
+            {state.error ? (
+              <Text
+                testID="connect-browser-error"
+                style={[typography.body, { color: palette.label }]}
+              >
+                {state.error}
+              </Text>
+            ) : null}
+            {camera.view.message ? (
+              <Text style={[typography.footnote, { color: palette.sec }]}>
+                {camera.view.message}
+              </Text>
+            ) : null}
+            {camera.view.scan === "none" ? null : (
+              <PillButton
+                palette={palette}
+                label="Scan the browser's code"
+                icon="qrcode.viewfinder"
+                testID="connect-browser-scan"
+                onPress={camera.onScan}
+              />
+            )}
+          </View>
+        ) : null}
+        {view !== undefined &&
+        (state.name === "confirm" ||
+          state.name === "authenticating" ||
+          state.name === "granting" ||
+          state.name === "delivering") ? (
+          <WebGrantSheet
             palette={palette}
-            kind="secondary"
-            label="Scan again"
-            testID="connect-browser-rescan"
-            onPress={() => dispatch({ type: "rescan" })}
+            view={view}
+            {...(state.name === "confirm" && state.notice ? { notice: state.notice } : {})}
+            busy={state.name !== "confirm"}
+            onToggle={(which) =>
+              setChoices((c) => {
+                const { expanded: _open, ...rest } = c;
+                return c.expanded === which ? rest : { ...rest, expanded: which };
+              })
+            }
+            onComputer={(id) =>
+              setChoices(({ expanded: _e, sessionId: _s, ...c }) => ({ ...c, computerId: id }))
+            }
+            onSession={(id) => setChoices(({ expanded: _e, ...c }) => ({ ...c, sessionId: id }))}
+            onScope={(id) => setChoices((c) => ({ ...c, scope: id === "read" ? "read" : "chat" }))}
+            onDuration={(id) =>
+              setChoices((c) => ({ ...c, durationH: Number(id) as GrantDurationH }))
+            }
+            onConnect={onConnect}
+            onCancel={onCancel}
           />
-        </View>
-      ) : null}
-      {camera.scanning && state.name === "scanning" ? (
-        <QrScanner
+        ) : null}
+        {state.name === "granted" ? (
+          <View style={styles.block} testID="connect-browser-granted">
+            <Text style={[typography.headline, { color: palette.label }]}>
+              {`${state.label} is connected to ${state.computerName}.`}
+            </Text>
+            <PillButton
+              palette={palette}
+              label="Done"
+              testID="connect-browser-done"
+              onPress={props.onClose}
+            />
+          </View>
+        ) : null}
+        {state.name === "failed" ? (
+          <View style={styles.block} testID="connect-browser-failed">
+            <Text style={[typography.body, { color: palette.label }]}>{state.message}</Text>
+            <PillButton
+              palette={palette}
+              kind="secondary"
+              label="Scan again"
+              testID="connect-browser-rescan"
+              onPress={() => dispatch({ type: "rescan" })}
+            />
+          </View>
+        ) : null}
+      </ScrollView>
+      {scannerOverlayVisible(camera.scanning, state.name) ? (
+        <ScannerOverlay
           palette={palette}
-          purpose="web"
-          onScanned={camera.onScanned}
-          onMountError={camera.onMountError}
-        />
+          testID="connect-browser-scanner"
+          closeTestID="connect-browser-scan-close"
+          stop={camera.stop}
+        >
+          <QrScanner
+            palette={palette}
+            purpose="web"
+            onScanned={camera.onScanned}
+            onMountError={camera.onMountError}
+          />
+        </ScannerOverlay>
       ) : null}
-    </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  root: { flex: 1 },
   content: { padding: 16, gap: 16 },
   header: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   block: { gap: 12 },

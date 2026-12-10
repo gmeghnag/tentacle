@@ -2704,6 +2704,9 @@ export const FLOWS: readonly string[] = [
   // thumbnail and the lease banner (+10 min, Stop) over a FAKE helper, light +
   // dark. Restarts `serve` with the helper, and again without it.
   "51-desktop-control",
+  // docs/fix/scanner-preview-layout.md: «Connect a browser» camera overlay fills the
+  // whole screen with a Cancel, light + dark.
+  "51-connect-browser-scanner",
   "35-gallery-shots",
   // docs/feat/mobile-beta-defaults.md: Figtree + petrol as the default look, light + dark.
   "36-theme-beta-shots",

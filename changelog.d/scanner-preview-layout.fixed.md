@@ -1,0 +1,1 @@
+- **Connect a browser: the camera preview now fills the screen.** The scanner no longer shows in the top quarter only: the viewfinder is centred and a Cancel button closes the camera.
