@@ -99,3 +99,14 @@ Non-vacuity by mutation: make stale-takeover unconditional (test 4 must fail); d
 ## Review
 
 *— (reviewer)*
+
+### Round 1
+
+Verdict: PASS. Tests 10/10, `bun run lint` clean, `bun run typecheck` clean. No owner IPs, host names or key paths in the diff.
+- Not run: the full simulator gate, and mutation re-runs (the executor's mutations are in Execution).
+- Wiring: the lock is taken after the `--preflight-only` return and skipped for shard children and Android. `process.exit` ends `main`, so the `exit` hook releases.
+- Low (not blocking): a SIGINT/SIGTERM outside a flow attempt (e.g. during the build) has no handler (`run.ts:2738` installs them only during an attempt), so the lock stays. The stale-pid takeover covers it.
+- Low: a `writeFileSync` failure after `mkdir` leaves an owner-less dir, which then reads as busy `unknown`, with the rm hint printed.
+- Unverified live: the exit 2 on a held udid. I could not stage a live-holder repro with the permitted single commands.
+
+*— claude-opus-5-5, 2026-12-10*
