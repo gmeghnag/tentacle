@@ -113,3 +113,13 @@ PR #1 head `96beb1a` on base `8123f93`.
 
 Not done here: no build, no run; numbers above are from `git diff --shortstat` on the
 pinned commits.
+
+### Owner decision (2026-12-10)
+
+- **Where it lives: a fork first** — `github.com/gmeghnag/wez-engine` (public, as GitHub
+  forks of public repos are), branch `feat/vision`; an upstream PR to wez-engine maybe
+  later. The port runs now (phase A: port + build, wez keeps serving); the GPU gates
+  (phase B) stop wez and run only in a window the owner approves. Nothing is pushed
+  before review.
+
+*— claude-opus-5-5, 2026-12-10 (orchestrator, recording the owner)*
