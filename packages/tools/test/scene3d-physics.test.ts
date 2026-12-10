@@ -30,6 +30,16 @@ describe("scene3d_physics", () => {
     const tool = exported.scene3dPhysicsTool as Tool | undefined;
     expect(Buffer.byteLength(tool?.description ?? "x".repeat(401))).toBeLessThanOrEqual(400);
   });
+  test("offered only once a user message asks for motion in a 3D conversation (owner 10/12)", () => {
+    // Mutation: drop `offered` → it is in every request (the +107-token tax).
+    const offered = (exported.scene3dPhysicsTool as Tool | undefined)?.offered;
+    if (offered === undefined) throw new Error("scene3d_physics must be offered on request only");
+    const user = (content: string) => ({ role: "user" as const, content });
+    expect(offered([user("Disegna in 3D il bagno: 2 × 2,5 m, box doccia in vetro")])).toBe(false);
+    expect(offered([user("Fammi in 3D una palla da basket che rimbalza")])).toBe(true);
+    // The conversation-free view (the system prompt's hint) never names it.
+    expect(offered()).toBe(false);
+  });
   test("returns the guide, through a registry, with or without stray arguments", async () => {
     const tool = exported.scene3dPhysicsTool as Tool | undefined;
     if (tool === undefined) throw new Error("not exported");

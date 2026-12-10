@@ -279,8 +279,12 @@ export interface Tool<Input = unknown> {
    * D2). Absent means always. Read every round from the host's live state, so a
    * source appearing (or a phone being revoked) changes the next request with
    * no agent rebuild; `/tools` still lists and switches the tool.
+   * `conversation` is the history the request is built from (and a call is
+   * judged against): a tool offered only once the user asks for it reads it
+   * (`scene3d_physics`, docs/feat/scene3d-physics.md). Absent = a view that is
+   * independent of the conversation (the system prompt's groups hint).
    */
-  readonly offered?: () => boolean;
+  readonly offered?: (conversation?: readonly ChatMessage[]) => boolean;
   /**
    * A privacy notice to show ONCE per agent before this tool is first sent to
    * a warned provider (docs/feat/mobile-sensors-tools.md D5). Read per round;

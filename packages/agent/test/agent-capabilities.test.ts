@@ -701,6 +701,54 @@ describe("a tool offered per round (D2, F3/F7)", () => {
   });
 });
 
+describe("a tool offered by the conversation (docs/feat/scene3d-physics.md, owner 10/12)", () => {
+  const ON_ASK = "on_ask";
+  const asked = (conversation?: readonly { role: string; content: string }[]): boolean =>
+    conversation?.some((m) => m.role === "user" && m.content.includes("move")) === true;
+  const onAskTool = (ran: string[]): Tool => ({
+    name: ON_ASK,
+    description: "the format of motion",
+    inputSchema: z.object({}),
+    permission: "none",
+    offered: asked,
+    async execute() {
+      ran.push("ran");
+      return { content: "guide" };
+    },
+  });
+
+  test("absent until a user message asks; then sent, and its call runs (judged on the same history)", async () => {
+    // Mutation: call `offered()` without the history in projectedTools → the
+    // second request lacks it; without it in hiddenCallRefusal → c1 is refused.
+    const ran: string[] = [];
+    const h = harness({
+      tools: [onAskTool(ran)],
+      script: [
+        [{ type: "text", delta: "a room" }],
+        calls(call("c1", ON_ASK)),
+        [{ type: "text", delta: "ok" }],
+      ],
+    });
+    await collect(h.session.send("a room"));
+    expect(toolNames(h.model.requests[0])).not.toContain(ON_ASK);
+    const events = await collect(h.session.send("now make it move"));
+    expect(toolNames(h.model.requests[1])).toContain(ON_ASK);
+    expect(resultOf(events, "c1")).toBe("guide");
+    expect(ran).toEqual(["ran"]);
+  });
+
+  test("not asked: a call from memory is refused 'not available now', never run", async () => {
+    const ran: string[] = [];
+    const h = harness({
+      tools: [onAskTool(ran)],
+      script: [calls(call("c1", ON_ASK)), [{ type: "text", delta: "ok" }]],
+    });
+    const events = await collect(h.session.send("a room"));
+    expect(resultOf(events, "c1")).toBe(`${ON_ASK} is not available now`);
+    expect(ran).toEqual([]);
+  });
+});
+
 describe("the privacy notice is shown once per agent per text (D5, F8/F10)", () => {
   const notices = (events: readonly AgentEvent[]): string[] =>
     events.filter((e) => e.type === "privacy_notice").map((e) => e.text);

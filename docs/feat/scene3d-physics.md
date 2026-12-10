@@ -258,6 +258,25 @@ The owner delegated these details. The recommended option is taken for each.
     ever: add a floor».
   - Errors carry their fix, plus the pointer «format: call scene3d_physics».
 
+#### Owner decision 10/12 (~10:00) — the bench gate, option «a richiesta + bench più grande»
+
+This decision replaces part of OD1 and the static gate in step 3.
+
+- **The physics tool is offered on request only.** An ordinary scene request
+  carries ZERO extra prompt tokens (owner rule 2). `scene3d_physics` stays
+  registered (`/tools` lists it, `visuals` switches it). A request carries it
+  only once a user message asks for motion in a 3D conversation. The gate is
+  `Tool.offered(conversation)` (the existing per-round seam,
+  `core/src/tool.ts`), which now gets the history the request is built from.
+  The rule is the pure `conversationAsksForMotion`
+  (`core/src/scene3d/motion-request.ts`).
+- **Static bench.** n = 90 per arm (the S0 prompts × 9), at a FIXED
+  temperature, with main and the branch interleaved in one harness. The
+  physics set is run × 3, as before.
+- **New merge criterion.** The branch's first-try validity may not be worse
+  than main's beyond noise. The bench reports a 95 % interval on the
+  difference. This replaces the absolute ≥ 29/30, which main itself misses.
+
 ### Design
 
 ```
@@ -670,6 +689,108 @@ KILLED F1: transcript-row-photos stub without AppState — 1 fail
 `scene3d` in tools. Main's `scene3d` description and schema are byte-identical
 here (sha pins), and `validateScene` differs only in the physics branch.
 Running it this way avoids a second checkout.
+
+### Fix round 1 (continued) — owner decision 10/12
+
+*— claude-opus-5-5, 2026-12-10*
+
+**G1 (HIGH, owner 10/12: physics on request only) — FIXED.**
+- `core/src/tool.ts`: `Tool.offered` is now `(conversation?) => boolean`.
+  `conversation` is the history the request is built from. Absent means the
+  conversation-free view, which only the system prompt's groups hint uses.
+- `agent/src/agent.ts`: `projectedTools(caps, messages)` (both the round and
+  `contextUsage`) and `hiddenCallRefusal(…, ctx.history)` pass it, so a
+  call is judged on the same history its request was built from. Existing
+  `offered: () => …` tools (sensors) are unchanged.
+- `core/src/scene3d/motion-request.ts` (new, pure):
+  - `asksForMotion(text)`: Italian + English physics words, whole words
+    only.
+  - `conversationAsksForMotion(messages)`: true when a USER message asks for
+    motion AND the conversation is 3D (a user message says 3D, or a `scene3d`
+    call is in the history).
+  - It is order-free, so once the tool is offered it stays offered (one change
+    to the tool list, not one per turn).
+  - The 3D gate keeps a coding session's «git push» / «crash» from bringing
+    the tool in. Assistant text, tool results and the system prompt never
+    count, because the guide itself is full of motion words.
+- `tools/src/scene3d-physics.ts`: `offered: (c) => c !== undefined && conversationAsksForMotion(c)`.
+  The tool stays registered (`/tools`, `visuals`).
+- Red: the new tests failed on the assertions before the code:
+  - agent: `toContain("on_ask")`;
+  - tool: «must be offered on request only»;
+  - core: 2 fail on a stub.
+- Green: the 8 covering files, `111 pass, 0 fail`.
+- Mutations (`mutate-fix2.ts`, exact bytes restored):
+  ```
+  KILLED G1: physics tool offered always (no `offered`) — 1 fail
+  KILLED G2: projectedTools ignores the history — 1 fail
+  KILLED G3: refusal judged without the history — 1 fail
+  KILLED G4: assistant/tool text counts — 1 fail
+  KILLED G5: no 3D gate — 1 fail
+  KILLED G6: stems match inside words — 1 fail
+  KILLED G7: a drawn scene does not make it 3D — 1 fail
+  ```
+
+**Bench (owner 10/12 protocol) — PASS on the new criterion.** Harness
+`bench/run2.ts` (the run.ts protocol):
+- temperature fixed at 0.7;
+- main and branch interleaved per prompt;
+- the branch arm builds its tool list with the real
+  `scene3dPhysicsTool.offered(messages)`, and the main arm sends `scene3d`
+  only.
+
+Statistics: `stats2.ts`, Newcombe (Wilson) 95 % interval.
+
+| run | first try | after retry | physics offered | prompt tokens, 1st call |
+|---|---|---|---|---|
+| static, main | 78/90 | 89/90 | — | mean 3113 (3096–3135) |
+| static, branch | 74/90 | 88/90 | **0/90** | mean 3113 (3096–3135), **identical per prompt × run** |
+| physics, branch (6 × 3) | 16/18 | **18/18** | 18/18 | mean 3177 |
+
+- First try, branch − main = **−4.4 pp, 95 % CI [−15.2, +6.3]**. The
+  interval contains 0, so the branch is not worse beyond noise. After the
+  retry: −1.1 pp, CI [−6.7, +4.1].
+- By construction the two static arms send byte-identical requests
+  (0/90 offered, equal `prompt_tokens` on every pair). The gap is sampling
+  noise, and there is no physics key, guide call or physics error on either
+  side.
+- The first-try failures are the known format errors on both sides:
+  `objects: a non-empty array` (main 8×, branch 8×), `for`/`labels` on a
+  sphere or group, an unknown material id, and «no scene3d tool call».
+- Main's own first try at n = 90 is 86.7 %. The old n = 30 figure (28/30) was
+  optimistic, and that is why the absolute ≥ 29/30 could not hold.
+- Physics: 16/18 first try, 18/18 after the retry (≥ 15/18). Plausible:
+  12/18. The other 6 are «nothing moved» ×3 (door ×2, pendulum: no initial
+  push) and «below floor» ×3 (stack ×2, ramp). The by-eye poster check is
+  still not done.
+
+**Flow 58 (HIGH, F2) — FIXED: red/green pair.**
+- Green, this branch: `58-scene3d-physics PASS 75 s` /
+  `GATE PASS — 1 passed, 0 failed … (of 1; 75 s)`.
+- Red, the same tree with `wasm: false` in `apps/mobile/src/scene3d-display.ts`.
+  This stands in for main, where no viewer can run Rapier and there is no ▶.
+  Result: `58-scene3d-physics FAIL 72 s` /
+  `GATE FAIL — 0 passed, 1 failed … (of 1; 72 s)`. Maestro reports
+  `Assertion is false: id: scene3d-mocked-.*-physics-start is visible`.
+  The file was then restored byte for byte (`git diff` empty for it).
+- Drift: the red is a one-line mutation, not a run on main. The flow file and
+  its seed do not exist on main, and this executor may not check out another
+  commit.
+
+**Status of the other round-1 findings.**
+- RN mocks (F1) and ↻ visibility (F3): FIXED in the first part of this round
+  (commit b438e9c5), and their mutations are pasted above.
+- Changelog fragment: reworded to «offered only once you ask for motion in a
+  3D conversation».
+- Not done here:
+  - the OD9 mockup inline (`bun scripts/mockup-kit.ts inline …` needs
+    approval in this sandbox);
+  - the simulator QA screenshots beyond flow 58's own.
+
+Gate: the orchestrator's script. Changed files: biome clean. Scratch typecheck
+of the changed files: clean, except the scratch config's two missing ambient
+`.d.ts` (`marked-terminal`, `renderer.html`), which have nothing to do with
+this change.
 
 ## Review
 
