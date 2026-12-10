@@ -1,0 +1,1 @@
+- **Web step rail.** The rail line is continuous between steps and no longer runs across the dots, and the group header no longer shows a blue focus ring after a click (keyboard focus keeps a grey outline).
