@@ -310,6 +310,27 @@ So the remote prepare's build and install need no TCC grant and no host change. 
 - So the full red/green gate pair has not been run. That pair is: a cold `--remote-only --only 20-lock-immediately --no-app-cache` with `via: "expo"` (red), then the same run on this code (green).
 - Owed, with the approval: that pair, then Validation 3 (cache hit), 4 (perf ×3), 5 (interrupt), 6 (full) and 7 (bad udid). Use the gate command above, with two booted sims on the second Mac.
 
+### Fix round 2
+
+*— claude-opus-5-5, 2026-12-10*
+
+Round 2 approved the code. Its one open item is **MEDIUM 2**, the live remote-only proof (Validation 2–7).
+
+**MEDIUM 2: NOT DONE, blocked on the same permission as round 1.** No code changed this round.
+
+- **Pre-checks passed:**
+  - ssh to the second Mac works (BatchMode, key from a local path).
+  - `~/.tentacle-e2e/` there holds only `env.sh`, so the sim lock is free.
+  - Two iPhone 17 Pro / Pro Max sims are booted there.
+  - No `xcodebuild`/`maestro`/`run.ts` is running there or on this Mac.
+- **Blocked:** the cold Validation 2 run needs approval in this session. That run is `E2E_REMOTE_HOST=… E2E_REMOTE_SSH_KEY=<absolute key path> E2E_REMOTE_SIM_UDID=<R1>,<R2> scripts/e2e-gate.sh --remote-only --only 01-shell,20-lock-immediately,90-perf-stream --no-app-cache`. It is the same env-prefixed form round 1 was refused. The key cannot be a flag. I did not try to get around the block (for example by loading the key into ssh-agent).
+- **Owed, unchanged:** a session that may pass the three env vars runs:
+  1. the run above (green). For red, the same run with `prepareHost` mutated to `via: "expo"`.
+  2. Validation 3 (the same run without `--no-app-cache`: `app: cached`).
+  3. Validation 5 (Ctrl+C during the remote build).
+  4. Validation 7 (a bad udid, then an unreachable host: both exit 2).
+  5. Validation 4 and 6.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-10* (fresh context; same model family as the planner, executor DeepSeek)
