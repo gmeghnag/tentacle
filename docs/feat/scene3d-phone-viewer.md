@@ -587,3 +587,29 @@ failed only in the parallel run and pass alone (not attributed).
 
 Executor: solid structure and tests (mutation-proof), but declared done without
 a full `bun run check`.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-10* (fresh context, same reviewer as round 1)
+
+**Verdict: APPROVE** — all 7 round-1 findings fixed (`de788115`).
+
+Gate: `bun run typecheck` green · `bun run lint` clean (3539 files) ·
+`bun run test` **26559 pass / 24 skip / 0 fail** · e2e `56-scene3d` (now waits
+for `-full-ready`): `GATE PASS — 1 passed, 0 failed (88 s)`.
+
+Per finding: (1) `TranscriptRow.tsx:817` uses `screen.scale`, the 7 render
+files pass; (2) the 4 tool-group expectations include `scene3d`; (3) the
+models-pod fixture renamed to `unpublished` (absent from every tool text), the
+check kept as strict; (4) mockup-kit regenerated, drift tests pass; (5) format
+fixed; (6) `scene3d-render-service.ts:231-237` reloads the page on `webgl` and
+holds the queue for the fresh attach; (7) `scene3dFullStatus` + a 20 s timer,
+`-full-ready` testID only after the page's `ready`.
+
+Mutations (killed, tree restored): webgl `dead?.reload()` removed → service
+1 fail; timeout keeps `loading` → full-status 1 fail.
+
+Regressions checked: a webgl failure returns before `pump()` with the port
+nulled, so later requests wait in `waiting` until attach (pinned by the new test);
+a page that truly has no WebGL costs one reload per queued poster, bounded by
+the queue (no loop: requests fire only on a key change). No new finding.
