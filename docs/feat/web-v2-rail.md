@@ -137,3 +137,18 @@ Red before green (§9): each test is first shown failing against the current tre
 ## Review
 
 *— (empty)*
+
+
+## Review
+
+*— claude-opus-5-5, 2026-12-10* (fresh context; different model family from the executor, Sonnet)
+
+**Verdict: APPROVE-WITH-NITS (pass).** Gate (narrow, apps/web): `bun test apps/web/test` 189 pass / 0 fail; `bun run lint` clean; `bun run typecheck` clean. Web-only diff, so no mobile e2e run. No privacy hits (no IP, user, host or key path in the diff).
+
+Findings (none HIGH/MEDIUM):
+1. LOW `apps/web/src/step-view.ts:90` — mutation: pass the canary as `stepRowView`'s `thought` argument (with `thoughtFirst` left default). `step-view` and `rail-render` stay green (16/16), so the canary tests do not pin the `null`. Rail.tsx renders no field that carries the thought, so there is no leak today, but a future render of such a field would not be caught.
+2. LOW — Live use (screenshots at 1440/800, light/dark; chevron gap by eye) is not done, as Execution says. The task stays in `execution` until it is done.
+
+Attacks tried: the privacy mutation above (survives, see 1); rendering of reasoning rows (`renderRow` returns null for `reasoning` and `context`; the rail owns them); open-set collision between group keys and step keys (two sets, no collision); ask-ring fallback (`askedCallId` undefined, plain ask row; consistent with drift 5); lone call as a group (`minRun: 1`).
+
+Executor: honest about red-before-green, drifts and unverified live use.
