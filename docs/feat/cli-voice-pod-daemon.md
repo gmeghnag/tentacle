@@ -482,3 +482,19 @@ still goes through `untrustedText`, and `say` strips controls. (c) `--json` daem
 
 **Executor:** the diff follows the plan closely and the tests are honest, but it reported done without
 a green full gate (finding 1 shows only in the TUI package's scan).
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-10* (commit `3bf9c4e0`, `git diff HEAD~1`)
+
+**Verdict: PASS**
+
+- **Finding 1 fixed.** `render.ts:112` now builds the line as `NOTICE_GLYPH` + `noticePlainText(warning(…))`
+  from core. No «Warning ·» literal is left. Trace (`.tentacle/tmp/cli-voice-pod-daemon/stopped.ts`): the output is
+  byte-identical to round 1 (`○ Warning · Stopped · the round limit was reached`, `○ Stopped · you pressed
+  Ctrl+C`, `○ Warning · Stopped · weird`).
+- **Mutation:** with a baked `` `○ Warning · x` `` literal added back to `stoppedLine`, `notice-typed.test.ts`
+  fails, naming `render.ts`. Reverted; `git status` is clean.
+- **Regressions:** `notice-typed`, `render`, `output-streams`: 51 pass, 0 fail. `bun run typecheck` ✓;
+  `bun run lint` ✓ (0/0). The diff touches nothing else in code.
+- Finding 2 (low) is left as is. It does not block.
