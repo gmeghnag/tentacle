@@ -432,6 +432,23 @@ The full gate is the orchestrator's.
 **Unverified:** F8, the external bench harness grep. It is the orchestrator's merge precondition,
 and it is not readable from here.
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-10*
+
+- **Review #1 (HIGH), FIXED.** `packages/cli/src/render.ts:112` `stoppedLine` no longer bakes
+  «Warning ·». It builds the line from core:
+  `${NOTICE_GLYPH} ${noticePlainText(warning(\`Stopped · …\`))}`. The output bytes are unchanged
+  (`render.test.ts` still pins `○ Warning · Stopped · the round limit was reached`).
+  - Red: `bun test packages/tui/test/notice-typed.test.ts` → 9 pass, 1 fail (`render.ts:
+    \`○ Warning · Stopped · ${STOPPED[reason] ?? reason}\n\``).
+  - Green: notice-typed + `cli/test/render.test.ts` → 29 pass, 0 fail. Biome on `render.ts` is clean.
+  - Mutation (reverted): `warning(…)` → `info(…)` makes `render.test.ts` fail 2 tests
+    («turn_end reports non-normal stops», «an answer-less run … a stop is said on stderr»).
+- **Review #2 (low), not taken.** This round fixes only HIGH/MEDIUM findings. The attach
+  `failedLine` wording, the double `Error ·` on `run --detach --rm`, and the stale tag comments
+  stay as debt.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-10* (fresh context; same model as the planner, a different model (deepseek) executed)

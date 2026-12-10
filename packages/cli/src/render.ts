@@ -5,6 +5,7 @@
  */
 import type { AgentEvent } from "@tentacle/agent";
 import {
+  NOTICE_GLYPH,
   type TurnNotice,
   describeNotice,
   describeRepairs,
@@ -12,6 +13,7 @@ import {
   errorDetail,
   noticePlainText,
   toolLabel,
+  warning,
 } from "@tentacle/core";
 import { type Voice, createVoice } from "./say.ts";
 
@@ -107,7 +109,7 @@ export function render(event: AgentEvent): string {
 export function stoppedLine(reason: string): string {
   return reason === "cancelled"
     ? "○ Stopped · you pressed Ctrl+C\n"
-    : `○ Warning · Stopped · ${STOPPED[reason] ?? reason}\n`;
+    : `${NOTICE_GLYPH} ${noticePlainText(warning(`Stopped · ${STOPPED[reason] ?? reason}`))}\n`;
 }
 
 /**
