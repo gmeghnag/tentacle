@@ -1,0 +1,1 @@
+- **Refused devices are now named in the serve log.** A paired device (phone or laptop) whose key the daemon refuses leaves `device-refused <id8> <revoked|unknown|mismatch|unavailable>` (no key material, at most one line per key and reason per minute) instead of a bare `device-denied`; a key revoked before the last daemon restart reads `unknown`.
