@@ -46,6 +46,22 @@ export const DIAGRAM_DRIVER = `(function () {
   var VIEWBOX = new RegExp(${JSON.stringify(VIEWBOX.source)}, "i");
   var queue = Promise.resolve();
   var seq = 0;
+  // The web host's srcdoc frame inherits the page CSP, which blocks the style element
+  // mermaid inserts before it measures (docs/feat/web-inline-visuals.md, live
+  // check 10/12). Its CSS is adopted through CSSOM (not gated by style-src) and
+  // the drawing redone, so labels are measured with it. Never on the phone.
+  var doc = window.document;
+  var sheet = null;
+  if (!native && doc && doc.adoptedStyleSheets && window.CSSStyleSheet && window.DOMParser) {
+    try {
+      sheet = new window.CSSStyleSheet();
+      doc.adoptedStyleSheets = Array.prototype.slice.call(doc.adoptedStyleSheets).concat([sheet]);
+    } catch (e) { sheet = null; }
+  }
+  function cssOf(svg) {
+    var style = new window.DOMParser().parseFromString(svg, "text/html").querySelector("svg style");
+    return style ? String(style.textContent || "") : "";
+  }
   function post(message) { bridge.postMessage(JSON.stringify(message)); }
   function lineOf(error) {
     var loc = error && error.hash && error.hash.loc;
@@ -73,8 +89,16 @@ export const DIAGRAM_DRIVER = `(function () {
       fontFamily: req.variables.fontFamily,
       maxEdges: 500
     });
+    var id = "tentacle-d" + seq;
+    if (sheet) sheet.replaceSync("");
     return Promise.resolve()
-      .then(function () { return mermaid.render("tentacle-d" + seq, req.source); })
+      .then(function () { return mermaid.render(id, req.source); })
+      .then(function (out) {
+        var css = sheet ? cssOf(String((out && out.svg) || "")) : "";
+        if (!css) return out;
+        sheet.replaceSync(css);
+        return mermaid.render(id, req.source);
+      })
       .then(function (out) {
         var svg = String((out && out.svg) || "");
         var size = sizeOf(svg);

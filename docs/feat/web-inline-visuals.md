@@ -133,6 +133,23 @@ Browser verification (executor, Chrome): screenshots at 1440 and 800 px, light a
 - **Mermaid under the page's CSP is unproven in a real browser.** The sandboxed `srcdoc` frame inherits `style-src 'self' <scene3d style hash>`; mermaid injects `<style>` and style attributes while laying out, which that CSP blocks. If labels mis-measure, the fix is a style hash/`'unsafe-inline'` decision (a CSP change → owner). Foreign-object labels inside an `<img>` SVG (Safari/Firefox) is the same unverified point as scene3d OD1.
 - `bun run check` was not run (the orchestrator's gate does); `protocol.json` untouched (no schema changed).
 
+### Live browser check (10/12)
+
+Headless Chrome (CDP driver), `bun run web:build` output, the REAL CSP meta from `dist/index.html`. Scratch harnesses under `.tentacle/tmp/web-inline-visuals/` (gitignored): `h.html` posts a real request (`flowchart LR`, 5 nodes) to the real diagram page in a `sandbox="allow-scripts"` `srcdoc` frame; `harness-visuals.html` is a temporary vite entry (built, then deleted from the tree) that mounts the real `Session` screen on a fake `WebSession` whose transcript holds user/assistant rows, `chartRow`, `diagramRow` (test fixtures) and a scene3d call.
+
+**(a) Mermaid under the srcdoc CSP: labels do not clip, but the layout is wrong.** Chrome logs 13 `style-src` violations per drawing. The one that matters is the `<style>` element that mermaid inserts right before it measures (`createElement("style"); innerHTML=css; insertBefore; await draw`). Under the CSP the drawing came out **754.5×252.4** instead of **637.0×171.1** with no CSP: boxes are oversized and the labels sit off-centre (`diagram-csp-before.png` vs `diagram-nocsp-before.png`). The cause was isolated empirically: `style-src-elem 'unsafe-inline'` alone gives exactly 637.0×171.1, while `style-src-attr 'unsafe-inline'` alone keeps 754.5×252.4. The inline `style=` attributes are console noise only.
+**Why no hash or nonce:** the CSS is per drawing (scoped to `#tentacle-dN`, built from the theme and the model's `classDef`s), so no build-time hash can match it. A srcdoc frame inherits the page's policy, so any nonce would be page-wide and static. **Fix, with NO CSP change:** on the web only (no RN bridge), the driver (`apps/mobile/src/diagram-renderer-page.ts`) reads mermaid's CSS out of the first render (`DOMParser`, `text/html`), puts it in a constructable `CSSStyleSheet` adopted by the frame's document (CSSOM, which `style-src` does not gate; only the two hashed scripts run there), draws again with the same id, and empties the sheet before the next drawing. The phone path is unchanged (one render, no sheet), pinned by the test. The page was regenerated; the driver hash moved, so the `Caddyfile.web` line was re-pasted from the pinned test.
+**A second defect the screenshots showed:** the theme's `fontFamily` is the phone's `ui-monospace`, a Safari-only family, so Chrome drew every label in Times. Fix: `webDiagramVariables` (`apps/web/src/visual-web.ts`) gives the web the page's `--mono` stack (pinned equal to `styles.css`), used by `DiagramRow`.
+After both fixes, the CSP render and the no-CSP render match exactly (**814.2×194.7** each) and the labels are centred, in mono (`diagram-csp-after.png`).
+**Red → green.** `diagram-driver-web.test.ts` «web: mermaid's CSS is adopted through CSSOM…» was red (1 fail: one render, no sheet) before the driver change and is green after; «phone: one render, no adopted sheet» is green on both. `visual-web.test.ts` «webDiagramVariables» was red (missing export) and is now green.
+
+**(b) Transcript screenshots** (real `Session`, real CSP; chart, diagram and scene3d inline): `web-inline-visuals-{1440,800}-{light,dark}.png`. Measured: chart lane 720 px and scene row 720 px at both widths (at 800 the sidebar collapses to the icon rail); the diagram stays at its natural 249 px (a TD flowchart); scene posters drew (SwiftShader). Nothing clips.
+
+**Gate.** `bun run typecheck` 0, `bun run lint` clean (3603 files). `bun run test`: 26957 pass / 24 skip / 1 fail. The fail is `packages/providers/test/select-provider.test.ts` «a connection reset before any output is retried transparently»: it passes 3/3 when run alone, so it is a parallel-load flake outside this diff.
+**Still not verified:** Safari/Firefox (constructable stylesheets need Safari ≥ 16.4; without them the driver falls back to the single render, i.e. the old layout); the owner's live use on web.tentacle.so after deploy. `artifact/read` stays `fix/web-artifact-read`.
+
+*— claude-opus-5-5, 2026-12-10*
+
 ## Review
 
 *— (reviewer)*

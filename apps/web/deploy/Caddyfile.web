@@ -12,7 +12,7 @@ web.tentacle.so {
 	encode zstd gzip
 
 	header {
-		Content-Security-Policy "default-src 'none'; script-src 'self' 'wasm-unsafe-eval' 'sha256-3G1iT961T3zcTFEfRSIwP8lvPalzZOUwe29H8BXOmKU=' 'sha256-WB7X10vZBI0OOpE2OSfXLvIpQtdyJUayf3zCnjU5Drg=' 'sha256-R3SoBordkhhbyr4Iy0YuBKHH8kbswEz5jkplFy80Bgs='; style-src 'self' 'sha256-bXwxCpWXT9idy8obhvbM4cn8pNz7njEySln3RqW5mnk='; img-src 'self' data:; connect-src wss://relay.tentacle.so; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+		Content-Security-Policy "default-src 'none'; script-src 'self' 'wasm-unsafe-eval' 'sha256-3G1iT961T3zcTFEfRSIwP8lvPalzZOUwe29H8BXOmKU=' 'sha256-WB7X10vZBI0OOpE2OSfXLvIpQtdyJUayf3zCnjU5Drg=' 'sha256-iwAJz2tbt4jutKJ0Z6H0cGf6YBgFdflY6rtUgggVJ8k='; style-src 'self' 'sha256-bXwxCpWXT9idy8obhvbM4cn8pNz7njEySln3RqW5mnk='; img-src 'self' data:; connect-src wss://relay.tentacle.so; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 		Referrer-Policy "no-referrer"
 		X-Content-Type-Options "nosniff"
 		Cross-Origin-Opener-Policy "same-origin"

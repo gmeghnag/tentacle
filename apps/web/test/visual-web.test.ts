@@ -4,15 +4,21 @@
  * Mutations: image sniff → claimed MIME; cap `>` → `>=`; lane → "wide" (all red).
  */
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { renderRequestScript } from "../../mobile/src/diagram-renderer-page.ts";
+import { diagramThemeVariables } from "../../mobile/src/diagram-theme.ts";
+import { darkPalette } from "../../mobile/src/theme.ts";
 import { VISUAL_LANE, rowLane } from "../src/block-lane.ts";
 import { isWebBlockRow, visualKind } from "../src/scene3d-web.ts";
 import {
   IMAGE_MAX_BYTES,
+  WEB_MONO,
   imageDataUri,
   imageMetaOf,
   quantizeWidth,
   requestOfScript,
+  webDiagramVariables,
 } from "../src/visual-web.ts";
 import { PNG, bashRow, chartRow, diagramRow, imageRow, meta } from "./support/visual-fixtures.ts";
 
@@ -98,5 +104,20 @@ describe("the renderer request", () => {
     expect(requestOfScript("alert(1);true;")).toBeNull();
     expect(requestOfScript('window["__tentacleDiagram"](nope);true;')).toBeNull();
     expect(requestOfScript('window["__tentacleDiagram"]({"a":1});true;')).toBeNull();
+  });
+});
+
+describe("webDiagramVariables", () => {
+  // Live Chrome check (10/12): the phone's `ui-monospace` is a Safari-only family,
+  // so Chrome drew every diagram label in Times. The web passes its own mono stack.
+  test("the phone's theme with the page's mono stack, every other variable unchanged", () => {
+    const phone = diagramThemeVariables(darkPalette, "filled");
+    const web = webDiagramVariables(darkPalette, "filled");
+    expect(web.fontFamily).toBe(WEB_MONO);
+    const css = readFileSync(join(import.meta.dir, "../src/styles.css"), "utf8");
+    expect(css).toContain(`--mono: ${WEB_MONO};`);
+    expect(phone.fontFamily).not.toBe(WEB_MONO);
+    const rest: Record<string, string> = { ...web, fontFamily: phone.fontFamily ?? "" };
+    expect(rest).toEqual({ ...phone });
   });
 });

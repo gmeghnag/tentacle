@@ -15,7 +15,12 @@ import {
   RENDERER_GLOBAL,
 } from "../../mobile/src/diagram-renderer-page.ts";
 import { diagramRowView } from "../../mobile/src/diagram-row.ts";
-import { lightPalette } from "../../mobile/src/theme.ts";
+import type { DiagramStyle } from "../../mobile/src/diagram-settings-store.ts";
+import {
+  type DiagramThemeVariables,
+  diagramThemeVariables,
+} from "../../mobile/src/diagram-theme.ts";
+import { type Palette, lightPalette } from "../../mobile/src/theme.ts";
 import type { ToolRow } from "../../mobile/src/transcript-rows.ts";
 
 /** A presented image above this many bytes stays the generic row (OD4). */
@@ -28,6 +33,17 @@ const INLINE_IMAGE_MIMES: readonly string[] = [
   "image/gif",
   "image/webp",
 ];
+
+/** The page's mono stack (`styles.css` `--mono`, pinned equal by a test). */
+export const WEB_MONO = 'ui-monospace, "SF Mono", Menlo, Consolas, monospace';
+
+/**
+ * The phone's diagram theme with the page's mono stack: its `ui-monospace` is a
+ * Safari-only family, so Chrome would draw every label in its default serif.
+ */
+export function webDiagramVariables(palette: Palette, style: DiagramStyle): DiagramThemeVariables {
+  return { ...diagramThemeVariables(palette, style), fontFamily: WEB_MONO };
+}
 
 /** A diagram call that draws (valid, not failed or denied): a block of its own. */
 export function isDiagramBlock(row: ToolRow): boolean {

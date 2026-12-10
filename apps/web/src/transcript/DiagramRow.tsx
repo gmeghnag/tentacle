@@ -14,12 +14,11 @@ import {
   createDiagramRenderService,
 } from "../../../mobile/src/diagram-render-service.ts";
 import { diagramRowView } from "../../../mobile/src/diagram-row.ts";
-import { diagramThemeVariables } from "../../../mobile/src/diagram-theme.ts";
 import { darkPalette, lightPalette } from "../../../mobile/src/theme.ts";
 import type { ToolRow as ToolRowT } from "../../../mobile/src/transcript-rows.ts";
 import { LANE_CLASS, VISUAL_LANE } from "../block-lane.ts";
 import { frameData, memoLoad } from "../scene3d-web.ts";
-import { requestOfScript, svgDataUri, visualWords } from "../visual-web.ts";
+import { requestOfScript, svgDataUri, visualWords, webDiagramVariables } from "../visual-web.ts";
 import { ToolRow } from "./Rows.tsx";
 import { useColumnWidth } from "./use-column-width.ts";
 
@@ -57,7 +56,7 @@ export function DiagramRow({
   );
   useEffect(() => {
     if (view === null) return;
-    service.request({ key, source, variables: diagramThemeVariables(palette, view.style) });
+    service.request({ key, source, variables: webDiagramVariables(palette, view.style) });
   }, [key, source, palette, view]);
   if (view === null) return <ToolRow row={row} />;
   const words = visualWords(locale);
