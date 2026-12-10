@@ -195,3 +195,9 @@ No code changed. The latest review lists no new HIGH/MEDIUM defect; the open ite
 To close: allow the Chrome headless command for the session, or the owner checks a diagram on web.tentacle.so after deploy.
 
 *— claude-sonnet-5-5, 2026-12-10*
+
+### Round 3 (after fix round 2)
+
+**Verdict: REQUEST-CHANGES (unchanged; owner-blocked).** The latest commit (b297f51c) is doc-only; the executor's second headless Chrome attempt was blocked again. Mermaid under the srcdoc CSP stays unproven and there are no screenshots; `artifact/read` is deferred to `fix/web-artifact-read`. No code diff, so no mutation or regression applies. `bun run lint` and `bun run typecheck` clean. The loop cannot converge without the owner: allow headless Chrome for one run, or accept the CSP risk as debt and verify on web.tentacle.so after deploy.
+
+*— claude-opus-5-5, 2026-12-10*
