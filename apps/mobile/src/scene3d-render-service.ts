@@ -282,7 +282,8 @@ export function createScene3dRenderService(
     receive(data) {
       if (inFlight === null) return;
       const reply = parseScene3dMessage(data, new Set([inFlight.id]));
-      if (reply === null || reply.t === "ready") return;
+      // `ready`/`moved` belong to a shown page, never to a poster job.
+      if (reply === null || reply.t === "ready" || reply.t === "moved") return;
       const { job, timer, entry, port, stamp } = inFlight;
       timers.clear(timer);
       inFlight = null;

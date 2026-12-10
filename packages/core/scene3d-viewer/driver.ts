@@ -420,7 +420,22 @@ function show(id: string, spec: SceneSpec, variant: number | null, background: s
     },
   };
   shown = s;
-  controls.addEventListener("change", () => s.render());
+  // `moved` once per gesture that actually moved the camera (never per frame,
+  // never for a bare tap): the host shows ↺ after a rotation.
+  let gesture = false;
+  controls.addEventListener("start", () => {
+    gesture = true;
+  });
+  controls.addEventListener("end", () => {
+    gesture = false;
+  });
+  controls.addEventListener("change", () => {
+    s.render();
+    if (gesture) {
+      gesture = false;
+      post({ t: "moved", id });
+    }
+  });
   window.addEventListener("resize", () => {
     applyView(s);
     s.render();

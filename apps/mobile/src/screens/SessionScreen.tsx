@@ -153,6 +153,7 @@ import {
 } from "../routes.ts";
 import { rowErrorFields } from "../row-guard.ts";
 import { rowTimeLabel } from "../row-swipe.ts";
+import { listScrollEnabled, scene3dLive, touchStamp } from "../scene3d-live.ts";
 import { type SectionId, scheduledSection } from "../session-info.ts";
 import { type SessionMenuAction, sessionMenu } from "../session-menu.ts";
 import type { SessionScreenController } from "../session-screen-controller.ts";
@@ -1643,6 +1644,10 @@ export function SessionScreen({
   // The detent the ask's sheet is at, fed by the route's `sheetDetentChange`
   // (App.tsx): the content draws the one-row form at the peek, the card above it.
   const askDetent = useSyncExternalStore(ASK_DETENT.subscribe, ASK_DETENT.get);
+  // The ONE live inline scene (scene3d-phone-live): its scroll guard, and no
+  // view stays live (nor the list locked) once this screen is gone.
+  const scene3dLiveState = useSyncExternalStore(scene3dLive.subscribe, scene3dLive.state);
+  useEffect(() => () => scene3dLive.dispatch({ t: "reset" }), []);
   // A new ask opens at the detent the person left it at, else the card (1).
   useEffect(() => {
     if (askId !== null) {
@@ -2066,6 +2071,10 @@ export function SessionScreen({
       ref={frame}
       style={[styles.screen, { backgroundColor: palette.page }]}
       onLayout={measureTop}
+      // After bubbling: a touch the live scene block did not see first is «outside».
+      onTouchStart={(e) =>
+        scene3dLive.dispatch({ t: "touchScreen", stamp: touchStamp(e.nativeEvent) })
+      }
     >
       {/* The ONE hidden mermaid renderer of this screen (model-diagrams D6). */}
       <DiagramRenderer />
@@ -2131,11 +2140,13 @@ export function SessionScreen({
               }
               keyboardDismissMode="interactive"
               keyboardShouldPersistTaps="handled"
+              scrollEnabled={listScrollEnabled(scene3dLiveState)}
               onScroll={onScroll}
               scrollEventThrottle={32}
               onScrollBeginDrag={() => {
                 dragging.current = true;
                 scrollEvent("begin");
+                scene3dLive.dispatch({ t: "scrollBegin" });
               }}
               // Pull-to-refresh (item 3): the owner's own recovery — re-read the
               // session from the daemon. The look is the chrome's, the decision is

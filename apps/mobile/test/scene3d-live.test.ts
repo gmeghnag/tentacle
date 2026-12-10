@@ -1,0 +1,214 @@
+/** The inline live scene's state (docs/feat/scene3d-phone-live.md): one live view, tap outside / scroll / release deactivate. */
+import { describe, expect, test } from "bun:test";
+import { scene3dUiWords } from "../src/scene3d-display.ts";
+import {
+  SCENE3D_LIVE_IDLE,
+  type Scene3dLiveEvent,
+  type Scene3dLiveState,
+  createScene3dLive,
+  listScrollEnabled,
+  liveReduce,
+  ownsRowPan,
+  scene3dLiveChrome,
+  touchStamp,
+} from "../src/scene3d-live.ts";
+
+const run = (events: readonly Scene3dLiveEvent[], from = SCENE3D_LIVE_IDLE): Scene3dLiveState =>
+  events.reduce(liveReduce, from);
+
+describe("liveReduce", () => {
+  test("activate makes one view live; activating B returns A to its poster", () => {
+    expect(run([{ t: "activate", id: "a" }]).active).toBe("a");
+    expect(
+      run([
+        { t: "activate", id: "a" },
+        { t: "activate", id: "b" },
+      ]).active,
+    ).toBe("b");
+  });
+
+  test("a touch inside the live block (same stamp) keeps it live", () => {
+    const s = run([
+      { t: "activate", id: "a" },
+      { t: "touchBlock", id: "a", stamp: "10:1" },
+      { t: "touchScreen", stamp: "10:1" },
+    ]);
+    expect(s.active).toBe("a");
+    expect(s.inside).toBeNull();
+  });
+
+  test("a touch outside (other stamp, or no inside touch) deactivates", () => {
+    expect(
+      run([
+        { t: "activate", id: "a" },
+        { t: "touchBlock", id: "a", stamp: "10:1" },
+        { t: "touchScreen", stamp: "11:1" },
+      ]).active,
+    ).toBeNull();
+    expect(
+      run([
+        { t: "activate", id: "a" },
+        { t: "touchScreen", stamp: "12:1" },
+      ]).active,
+    ).toBeNull();
+  });
+
+  test("an inside touch on an INACTIVE block does not protect the live one", () => {
+    expect(
+      run([
+        { t: "activate", id: "a" },
+        { t: "touchBlock", id: "b", stamp: "10:1" },
+        { t: "touchScreen", stamp: "10:1" },
+      ]).active,
+    ).toBeNull();
+  });
+
+  test("an old inside stamp does not protect a later touch", () => {
+    const s = run([
+      { t: "activate", id: "a" },
+      { t: "touchBlock", id: "a", stamp: "10:1" },
+      { t: "touchScreen", stamp: "10:1" },
+      { t: "touchScreen", stamp: "10:1" },
+    ]);
+    expect(s.active).toBeNull();
+  });
+
+  test("scrollBegin, reset each clear the live view", () => {
+    expect(run([{ t: "activate", id: "a" }, { t: "scrollBegin" }]).active).toBeNull();
+    expect(run([{ t: "activate", id: "a" }, { t: "reset" }])).toEqual(SCENE3D_LIVE_IDLE);
+  });
+
+  test("release clears only its own id", () => {
+    expect(
+      run([
+        { t: "activate", id: "a" },
+        { t: "release", id: "a" },
+      ]).active,
+    ).toBeNull();
+    expect(
+      run([
+        { t: "activate", id: "a" },
+        { t: "release", id: "b" },
+      ]).active,
+    ).toBe("a");
+  });
+
+  test("an event that changes nothing keeps the same state object", () => {
+    const s = run([{ t: "activate", id: "a" }]);
+    expect(liveReduce(s, { t: "release", id: "b" })).toBe(s);
+    expect(liveReduce(s, { t: "activate", id: "a" })).toBe(s);
+    expect(liveReduce(SCENE3D_LIVE_IDLE, { t: "touchScreen", stamp: "1:1" })).toBe(
+      SCENE3D_LIVE_IDLE,
+    );
+  });
+});
+
+describe("listScrollEnabled", () => {
+  test("under the lock: false only while a view is live", () => {
+    expect(listScrollEnabled(SCENE3D_LIVE_IDLE, true)).toBe(true);
+    expect(listScrollEnabled(run([{ t: "activate", id: "a" }]), true)).toBe(false);
+  });
+  test("with the lock off: always true", () => {
+    expect(listScrollEnabled(run([{ t: "activate", id: "a" }]), false)).toBe(true);
+  });
+  test("every exit path unlocks", () => {
+    const live = run([{ t: "activate", id: "a" }]);
+    for (const e of [
+      { t: "touchScreen", stamp: "9:9" },
+      { t: "scrollBegin" },
+      { t: "release", id: "a" },
+      { t: "reset" },
+    ] as const) {
+      expect(listScrollEnabled(liveReduce(live, e), true)).toBe(true);
+    }
+  });
+});
+
+describe("ownsRowPan (Review round 1, MEDIUM 1)", () => {
+  test("only the LIVE block owns its row's sideways pan", () => {
+    const live = run([{ t: "activate", id: "a" }]);
+    expect(ownsRowPan(live, "a")).toBe(true);
+    // Another row's poster, and every poster when nothing is live: the row's time swipe.
+    expect(ownsRowPan(live, "b")).toBe(false);
+    expect(ownsRowPan(SCENE3D_LIVE_IDLE, "a")).toBe(false);
+  });
+  test("after an exit the poster gives the pan back", () => {
+    const live = run([{ t: "activate", id: "a" }]);
+    expect(ownsRowPan(liveReduce(live, { t: "scrollBegin" }), "a")).toBe(false);
+    expect(ownsRowPan(liveReduce(live, { t: "release", id: "a" }), "a")).toBe(false);
+  });
+});
+
+describe("scene3dLiveChrome", () => {
+  test("inactive: the poster, the tap pill, no WebView, no frame, no ↺", () => {
+    expect(
+      scene3dLiveChrome({ live: false, status: "loading", moved: false, failedLast: false }),
+    ).toEqual({ webView: false, webViewOpacity: 0, frame: false, pill: "tap", reset: false });
+  });
+  test("live and loading: the WebView is mounted but invisible over the poster", () => {
+    const c = scene3dLiveChrome({ live: true, status: "loading", moved: false, failedLast: false });
+    expect(c.webView).toBe(true);
+    expect(c.webViewOpacity).toBe(0);
+    expect(c.frame).toBe(true);
+    expect(c.pill).toBe("drag");
+  });
+  test("live and ready: visible; ↺ only after moved", () => {
+    const ready = scene3dLiveChrome({
+      live: true,
+      status: "ready",
+      moved: false,
+      failedLast: false,
+    });
+    expect(ready.webViewOpacity).toBe(1);
+    expect(ready.reset).toBe(false);
+    expect(
+      scene3dLiveChrome({ live: true, status: "ready", moved: true, failedLast: false }).reset,
+    ).toBe(true);
+    expect(
+      scene3dLiveChrome({ live: true, status: "loading", moved: true, failedLast: false }).reset,
+    ).toBe(false);
+  });
+  test("a live failure: no WebView, the failed pill, until the next tap", () => {
+    expect(
+      scene3dLiveChrome({ live: true, status: "failed", moved: true, failedLast: false }),
+    ).toEqual({ webView: false, webViewOpacity: 0, frame: false, pill: "failed", reset: false });
+    expect(
+      scene3dLiveChrome({ live: false, status: "loading", moved: false, failedLast: true }).pill,
+    ).toBe("failed");
+    expect(
+      scene3dLiveChrome({ live: true, status: "loading", moved: false, failedLast: true }).pill,
+    ).toBe("drag");
+  });
+});
+
+describe("words and stamps", () => {
+  test("the inactive pill says tap to rotate (D7)", () => {
+    expect(scene3dUiWords("it-IT").tap).toBe("Tocca per ruotare");
+    expect(scene3dUiWords("en-US").tap).toBe("Tap to rotate");
+    expect(scene3dUiWords("it-IT").hint).toBe("Trascina per ruotare · pizzica per lo zoom");
+  });
+  test("a touch stamp is timestamp + identifier", () => {
+    expect(touchStamp({ timestamp: 12.5, identifier: 2 })).toBe("12.5:2");
+    expect(touchStamp({ timestamp: 12.5, identifier: 2 })).not.toBe(
+      touchStamp({ timestamp: 12.5, identifier: 3 }),
+    );
+  });
+});
+
+describe("createScene3dLive", () => {
+  test("dispatch notifies subscribers only on a change; unsubscribe stops it", () => {
+    const store = createScene3dLive();
+    let calls = 0;
+    const off = store.subscribe(() => {
+      calls += 1;
+    });
+    store.dispatch({ t: "activate", id: "a" });
+    store.dispatch({ t: "activate", id: "a" });
+    expect(calls).toBe(1);
+    expect(store.state().active).toBe("a");
+    off();
+    store.dispatch({ t: "reset" });
+    expect(calls).toBe(1);
+    expect(store.state().active).toBeNull();
+  });
+});

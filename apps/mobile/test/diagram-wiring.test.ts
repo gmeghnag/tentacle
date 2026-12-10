@@ -96,6 +96,8 @@ describe("diagram WebViews: one renderer with a bridge, an inert display", () =>
         "screens/DesktopLiveView.tsx",
         "ui/scene3d/Scene3dPosterRenderer.tsx",
         "ui/scene3d/Scene3dFullScreen.tsx",
+        // docs/feat/scene3d-phone-live.md: the inline live view (scene3d-wiring.test.ts).
+        "ui/scene3d/Scene3dLiveView.tsx",
       ].sort(),
     );
     expect(code(RENDERER)).toContain("diagramRenderService.receive(event.nativeEvent.data)");

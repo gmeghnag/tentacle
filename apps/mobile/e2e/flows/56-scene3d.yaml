@@ -5,7 +5,7 @@ appId: so.tentacle.app
 # `SCENE_SPEC`). The row is the scene's poster (`scene3d-<callId>-poster`) —
 # only present once the hidden renderer's WebGL drew it and the acceptor took
 # the PNG (the plan's load-bearing assumption) — never the generic tool row.
-# A chip opens the full screen on that preset; ✕ returns with it lit; a cold
+# ⤢ opens the full screen; a preset picked there is lit when ✕ returns; a cold
 # relaunch redraws the poster from history.
 - runFlow: _pair.yaml
 - tapOn:
@@ -40,13 +40,16 @@ appId: so.tentacle.app
     file: _shot.yaml
     env:
       SHOT: "56-scene3d-row"
-# A chip opens the full screen on that preset: «Sera» lit, the viewer drawn.
+# ⤢ opens the full screen (a chip on the row makes it live inline instead —
+# flow 57); its own chip «Sera» switches the preset there.
 - tapOn:
-    id: "scene3d-mocked-.*-chip-0"
+    id: "scene3d-mocked-.*-expand"
 - extendedWaitUntil:
     visible:
       id: "scene3d-mocked-.*-full-close"
     timeout: 15000
+- tapOn:
+    id: "scene3d-mocked-.*-full-chip-0"
 - assertVisible:
     id: "scene3d-mocked-.*-full-chip-0"
     text: "✓ Sera"

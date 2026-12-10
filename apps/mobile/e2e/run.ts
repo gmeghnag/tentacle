@@ -2650,6 +2650,10 @@ export const FLOWS: readonly string[] = [
   // (WebGL in the hidden renderer), opens full screen on a preset, comes back
   // with that preset lit, and is redrawn after a relaunch — on a session of its own.
   "56-scene3d",
+  // docs/feat/scene3d-phone-live.md: a tap makes a scene live inline — a drag
+  // rotates it without scrolling the transcript, one live view at a time, a tap
+  // outside returns it to its poster — on a session of its own.
+  "57-scene3d-live",
   // docs/fix/mobile-hscroll-vs-time-swipe.md: a sideways swipe inside a wide
   // table or code block scrolls the block; on plain text it reveals the time —
   // on a session of its own.
@@ -2829,6 +2833,7 @@ const COMPOSE_SESSION_VARS: Readonly<Record<string, string>> = {
   "31-chart-inline": "CHART_ID",
   "32-chart-interact": "CHART2_ID",
   "56-scene3d": "SCENE_ID",
+  "57-scene3d-live": "SCENE2_ID",
   "52-hscroll-swipe": "HSCROLL_ID",
   "53-tool-group": "TOOLGROUP_ID",
   "33-hub": "HUB_ID",

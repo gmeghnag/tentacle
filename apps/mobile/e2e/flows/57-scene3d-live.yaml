@@ -1,0 +1,158 @@
+appId: so.tentacle.app
+---
+# 57 (docs/feat/scene3d-phone-live.md): a scene comes alive IN the chat. Two
+# `SCENE56` turns (two scenes, the list taller than the screen, at its end).
+# A tap makes a poster live (`-live`, then `-live-ready` once the page drew);
+# the load-bearing assumption: a vertical drag on the live view rotates the
+# scene (↺ `-live-reset` appears: the page saw the camera move) and does NOT
+# scroll the transcript (`jump-latest` absent). One live view at a time; a tap
+# outside returns it to its poster; then the same drag scrolls the transcript
+# (`jump-latest` appears: the positive control).
+- runFlow: _pair.yaml
+- tapOn:
+    id: "computer-${output.computerId}"
+- assertVisible:
+    id: "sessions-list"
+- scrollUntilVisible:
+    element:
+      id: "session-${SCENE2_ID}"
+    direction: DOWN
+- tapOn:
+    id: "session-${SCENE2_ID}"
+- assertVisible:
+    id: "session-view"
+- tapOn:
+    id: "composer-input"
+- inputText: "SCENE56"
+- hideKeyboard
+- tapOn:
+    id: "composer-send"
+- extendedWaitUntil:
+    visible:
+      id: "scene3d-mocked-.*-poster"
+    timeout: 60000
+- tapOn:
+    id: "composer-input"
+- inputText: "SCENE56"
+- hideKeyboard
+- tapOn:
+    id: "composer-send"
+- extendedWaitUntil:
+    visible:
+      id: "scene3d-mocked-.*-poster"
+      index: 1
+    timeout: 60000
+- assertVisible:
+    id: "scene3d-mocked-.*-hint"
+    index: -1
+    # The simulator's language decides the words.
+    text: "(Tocca per ruotare|Tap to rotate)"
+- assertNotVisible:
+    id: "jump-latest"
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "57-scene3d-posters"
+# A tap on the second (lower) poster: it comes alive, the first stays a poster.
+- tapOn:
+    id: "scene3d-mocked-.*-poster"
+    index: -1
+- extendedWaitUntil:
+    visible:
+      id: "scene3d-mocked-.*-live-ready"
+    timeout: 25000
+- assertVisible:
+    id: "scene3d-mocked-.*-poster"
+- assertVisible:
+    id: "scene3d-mocked-.*-hint"
+    index: -1
+    text: ".*(Trascina per ruotare|Drag to rotate).*"
+# The load-bearing drag: it rotates (↺ appears) and the transcript stays put.
+- swipe:
+    from:
+      id: "scene3d-mocked-.*-live-ready"
+    direction: DOWN
+    duration: 800
+- extendedWaitUntil:
+    visible:
+      id: "scene3d-mocked-.*-live-reset"
+    timeout: 5000
+- assertVisible:
+    id: "scene3d-mocked-.*-live-ready"
+- assertNotVisible:
+    id: "jump-latest"
+- takeScreenshot: 57-scene3d-live-rotated-light
+# ↺ puts the camera back and hides itself.
+- tapOn:
+    id: "scene3d-mocked-.*-live-reset"
+- assertNotVisible:
+    id: "scene3d-mocked-.*-live-reset"
+- assertVisible:
+    id: "scene3d-mocked-.*-live-ready"
+# A sideways drag on the live view turns the scene (↺ again) and is NOT the
+# row's time swipe: the live block owns the pan (`HScrollOwnership`), so no
+# `row-<key>-time-claimed` mark (Review round 1, MEDIUM 1).
+- swipe:
+    from:
+      id: "scene3d-mocked-.*-live-ready"
+    direction: LEFT
+    duration: 800
+- extendedWaitUntil:
+    visible:
+      id: "scene3d-mocked-.*-live-reset"
+    timeout: 5000
+- assertNotVisible:
+    id: "row-.*-time-claimed"
+- assertVisible:
+    id: "scene3d-mocked-.*-live-ready"
+# A preset chip on the live row switches in place: still live, «Sera» lit.
+- tapOn:
+    id: "scene3d-mocked-.*-chip-0"
+    index: -1
+- assertVisible:
+    id: "scene3d-mocked-.*-chip-0"
+    index: -1
+    text: "✓ Sera"
+- assertVisible:
+    id: "scene3d-mocked-.*-live-ready"
+# Both appearances while live: a theme flip remounts the view on the new
+# background (OD5), so it is drawn again after each flip.
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "57-scene3d-live-sera"
+- extendedWaitUntil:
+    visible:
+      id: "scene3d-mocked-.*-live-ready"
+    timeout: 25000
+# A chip on the FIRST row makes it live; the second returns to its poster.
+- tapOn:
+    id: "scene3d-mocked-.*-chip-base"
+    index: 0
+- extendedWaitUntil:
+    visible:
+      id: "scene3d-mocked-.*-live-ready"
+    timeout: 25000
+- extendedWaitUntil:
+    visible:
+      id: "scene3d-mocked-.*-poster"
+    timeout: 60000
+# A tap outside (the composer) returns it to its poster: no live view anywhere.
+- tapOn:
+    id: "composer-input"
+- hideKeyboard
+- assertNotVisible:
+    id: "scene3d-mocked-.*-live.*"
+- assertNotVisible:
+    id: "jump-latest"
+# The positive control: the same drag on a poster scrolls the transcript.
+- swipe:
+    from:
+      id: "scene3d-mocked-.*-poster"
+      index: -1
+    direction: DOWN
+    duration: 800
+- extendedWaitUntil:
+    visible:
+      id: "jump-latest"
+    timeout: 5000

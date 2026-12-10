@@ -1,23 +1,45 @@
 /**
- * The inline 3D scene (docs/feat/scene3d-phone-viewer.md, Row A): the mono
- * caption `Titolo · 3D`, the poster (4:3) on the conversation background with a
- * glass «Tocca per esplorare» pill and ⤢, then the preset chips (base chip
- * first, exactly one lit: filled + ✓ + bold, never hue alone). A tap on the
- * poster, ⤢ or a chip opens the full screen on that preset; ✕ returns here with
- * that preset lit and its poster asked for.
+ * The inline 3D scene (docs/feat/scene3d-phone-viewer.md Row A,
+ * docs/feat/scene3d-phone-live.md Active A): the mono caption `Titolo · 3D`, the
+ * poster (4:3) on the conversation background with a glass «Tocca per ruotare»
+ * pill and ⤢, then the preset chips (base chip first, exactly one lit: filled +
+ * ✓ + bold, never hue alone).
  *
- * It holds state only (the selected preset, the open full screen, the shown
- * description); `scene3d-row.ts`/`scene3d-display.ts` decide, the service renders.
+ * A tap on the poster or a chip makes the row LIVE in place (same size): the
+ * viewer page over the poster, a hairline frame, «Trascina per ruotare ·
+ * pizzica per lo zoom», ↺ once the user rotated. One live row per app
+ * (`scene3dLive`); a tap outside, a scroll, ⤢ or a failure returns it to its
+ * poster. ⤢ opens the full screen; ✕ returns here with that preset lit.
+ * VoiceOver keeps S2a: activate opens the full screen.
+ *
+ * It holds state only (the selected preset, the open full screen, the live
+ * view's status); `scene3d-live.ts`/`scene3d-row.ts`/`scene3d-display.ts`
+ * decide, the service renders.
  */
-import { type JSX, useEffect, useState, useSyncExternalStore } from "react";
+import {
+  type JSX,
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Image, Pressable, StyleSheet, View } from "react-native";
-import { scene3dA11yEffect, scene3dBlockBody, scene3dUiWords } from "../../scene3d-display.ts";
+import {
+  type Scene3dFullStatus,
+  scene3dA11yEffect,
+  scene3dBlockBody,
+  scene3dUiWords,
+} from "../../scene3d-display.ts";
+import { ownsRowPan, scene3dLive, scene3dLiveChrome, touchStamp } from "../../scene3d-live.ts";
 import { scene3dRenderService } from "../../scene3d-render-expo.ts";
 import type { Scene3dRowView } from "../../scene3d-row.ts";
 import { MONO, type Palette } from "../../theme.ts";
+import { HScrollOwnership } from "../HScrollBlock.tsx";
 import { Text } from "../Text.tsx";
 import { useReduceMotion } from "../chart/ChartAppear.tsx";
 import { Scene3dFullScreen } from "./Scene3dFullScreen.tsx";
+import { Scene3dLiveView } from "./Scene3dLiveView.tsx";
 
 export interface Scene3dBlockProps {
   readonly view: Extract<Scene3dRowView, { kind: "scene" }>;
@@ -40,12 +62,20 @@ export function Scene3dBlock({
   const [open, setOpen] = useState<{ variant: number | null } | null>(null);
   const [describe, setDescribe] = useState(false);
   const reduceMotion = useReduceMotion();
+  const report = useContext(HScrollOwnership);
   const words = scene3dUiWords(locale);
   const key = view.poster.key;
   const state = useSyncExternalStore(
     (listener) => scene3dRenderService.subscribe(key, listener),
     () => scene3dRenderService.state(key),
   );
+  // The live view: the block's id (`scene3d-<callId>`) is unique per session.
+  const id = testID;
+  const live = useSyncExternalStore(scene3dLive.subscribe, () => scene3dLive.state().active === id);
+  const [liveStatus, setLiveStatus] = useState<Scene3dFullStatus>("loading");
+  const [moved, setMoved] = useState(false);
+  const [failedLast, setFailedLast] = useState(false);
+  const [resetTick, setResetTick] = useState(0);
   // The previous preset's poster stays until the new one lands.
   const [shown, setShown] = useState<string | null>(null);
   const body = scene3dBlockBody(state);
@@ -58,72 +88,157 @@ export function Scene3dBlock({
   useEffect(() => {
     if (doneUri !== null) setShown(doneUri);
   }, [doneUri]);
+  // A row that leaves the list (virtualised, session left) is no longer live.
+  useEffect(() => () => scene3dLive.dispatch({ t: "release", id }), [id]);
+  const onStatus = useCallback(
+    (s: Scene3dFullStatus) => {
+      setLiveStatus(s);
+      if (s === "loading") setMoved(false);
+      if (s === "failed") {
+        setFailedLast(true);
+        scene3dLive.dispatch({ t: "release", id });
+      }
+    },
+    [id],
+  );
+  const onMoved = useCallback(() => setMoved(true), []);
+  const activate = () => {
+    setFailedLast(false);
+    setLiveStatus("loading");
+    setMoved(false);
+    scene3dLive.dispatch({ t: "activate", id });
+  };
+  const openFull = () => {
+    scene3dLive.dispatch({ t: "release", id });
+    setOpen({ variant: view.selected });
+  };
 
+  const chrome = scene3dLiveChrome({ live, status: liveStatus, moved, failedLast });
   const height = Math.round((width * 3) / 4);
   const posterUri = body.kind === "poster" ? body.uri : body.kind === "loading" ? shown : null;
+  // One accessible element (iOS hides its children's ids): the id names the
+  // state — `-live`/`-live-ready` while live, else `-poster` only once THIS
+  // preset's poster landed.
+  const stateId = chrome.webView
+    ? liveStatus === "ready"
+      ? `${testID}-live-ready`
+      : `${testID}-live`
+    : `${testID}-${body.kind}`;
+  const pill =
+    chrome.pill === "tap" ? words.tap : chrome.pill === "drag" ? words.hint : words.failed;
   return (
-    <View style={styles.block}>
-      {/* One accessible element (iOS hides its children's ids): the id names the
-          state — `-poster` only once THIS preset's poster landed. */}
-      <Pressable
-        testID={`${testID}-${body.kind}`}
-        accessible
-        accessibilityRole="image"
-        accessibilityLabel={view.a11yLabel}
-        accessibilityActions={view.a11yActions.map((a) => ({ name: a.name, label: a.label }))}
-        onAccessibilityAction={(event) => {
-          const effect = scene3dA11yEffect(
-            event.nativeEvent.actionName,
-            view.a11yActions,
-            view.selected,
-          );
-          if (effect === null) return;
-          if ("describe" in effect) setDescribe((d) => !d);
-          else setOpen({ variant: effect.open });
-        }}
-        onPress={() => setOpen({ variant: view.selected })}
-        style={styles.press}
-      >
-        <Text numberOfLines={1} style={[styles.caption, { color: palette.sec }]}>
-          {view.caption}
-        </Text>
-        <View style={[styles.box, { width, height, backgroundColor: palette.page }]}>
-          {posterUri !== null ? (
-            <>
+    <View
+      style={styles.block}
+      onTouchStart={(e) =>
+        scene3dLive.dispatch({ t: "touchBlock", id, stamp: touchStamp(e.nativeEvent) })
+      }
+    >
+      {/* The scene box tells its row at touch start whether it owns the sideways
+          pan (live: a drag turns the scene, never the row's time swipe). */}
+      <View style={{ width }} onTouchStart={() => report(ownsRowPan(scene3dLive.state(), id))}>
+        <Pressable
+          testID={stateId}
+          accessible
+          accessibilityRole="image"
+          accessibilityLabel={view.a11yLabel}
+          accessibilityActions={view.a11yActions.map((a) => ({ name: a.name, label: a.label }))}
+          onAccessibilityAction={(event) => {
+            const effect = scene3dA11yEffect(
+              event.nativeEvent.actionName,
+              view.a11yActions,
+              view.selected,
+            );
+            if (effect === null) return;
+            if ("describe" in effect) setDescribe((d) => !d);
+            else setOpen({ variant: effect.open });
+          }}
+          disabled={chrome.webView}
+          onPress={activate}
+          style={styles.press}
+        >
+          <Text numberOfLines={1} style={[styles.caption, { color: palette.sec }]}>
+            {view.caption}
+          </Text>
+          <View style={[styles.box, { width, height, backgroundColor: palette.page }]}>
+            {posterUri !== null ? (
               <Image source={{ uri: posterUri }} style={{ width, height }} resizeMode="cover" />
-              <View style={[styles.pill, { backgroundColor: glass(palette) }]} pointerEvents="none">
-                <Text style={[styles.pillText, { color: palette.label }]}>{words.explore}</Text>
+            ) : body.kind === "failed" && !chrome.webView ? (
+              <View style={styles.center}>
+                <Text style={[styles.note, { color: palette.sec }]}>{words.failed}</Text>
+                <Pressable
+                  testID={`${testID}-describe`}
+                  accessibilityRole="button"
+                  onPress={() => setDescribe((d) => !d)}
+                  hitSlop={8}
+                >
+                  <Text style={[styles.note, { color: palette.accent }]}>{words.describe}</Text>
+                </Pressable>
               </View>
-              <Pressable
-                testID={`${testID}-expand`}
-                accessibilityRole="button"
-                accessibilityLabel={words.fullScreen}
-                onPress={() => setOpen({ variant: view.selected })}
-                hitSlop={10}
-                style={[styles.expand, { backgroundColor: glass(palette) }]}
-              >
-                <Text style={[styles.expandText, { color: palette.label }]}>⤢</Text>
-              </Pressable>
-            </>
-          ) : body.kind === "failed" ? (
-            <View style={styles.center}>
-              <Text style={[styles.note, { color: palette.sec }]}>{words.failed}</Text>
-              <Pressable
-                testID={`${testID}-describe`}
-                accessibilityRole="button"
-                onPress={() => setDescribe((d) => !d)}
-                hitSlop={8}
-              >
-                <Text style={[styles.note, { color: palette.accent }]}>{words.describe}</Text>
-              </Pressable>
+            ) : body.kind === "loading" ? (
+              <View style={[styles.center, styles.hairline, { borderColor: palette.sep }]}>
+                <Text style={[styles.note, { color: palette.sec }]}>{words.loading}</Text>
+              </View>
+            ) : null}
+            {chrome.webView ? (
+              <Scene3dLiveView
+                key={view.background}
+                view={view}
+                variant={view.selected}
+                resetTick={resetTick}
+                opacity={chrome.webViewOpacity}
+                testID={`${testID}-live-viewer`}
+                onStatus={onStatus}
+                onMoved={onMoved}
+              />
+            ) : null}
+            {chrome.frame ? (
+              <View pointerEvents="none" style={[styles.frame, { borderColor: palette.label }]} />
+            ) : null}
+          </View>
+        </Pressable>
+        {/* Siblings of the accessible element, over the box (its bottom edge). */}
+        <View pointerEvents="box-none" style={[styles.overlay, { width, height }]}>
+          {posterUri !== null || chrome.webView ? (
+            <View
+              testID={`${testID}-hint`}
+              accessible
+              style={[styles.pill, { backgroundColor: glass(palette) }]}
+              pointerEvents="none"
+            >
+              <Text style={[styles.pillText, { color: palette.label }]}>
+                {chrome.pill === "drag" ? `☝︎ ${pill}` : pill}
+              </Text>
             </View>
-          ) : (
-            <View style={[styles.center, styles.hairline, { borderColor: palette.sep }]}>
-              <Text style={[styles.note, { color: palette.sec }]}>{words.loading}</Text>
-            </View>
-          )}
+          ) : null}
+          {chrome.reset ? (
+            <Pressable
+              testID={`${testID}-live-reset`}
+              accessibilityRole="button"
+              accessibilityLabel={words.reset}
+              onPress={() => {
+                setMoved(false);
+                setResetTick((t) => t + 1);
+              }}
+              hitSlop={10}
+              style={[styles.round, styles.left, { backgroundColor: glass(palette) }]}
+            >
+              <Text style={[styles.expandText, { color: palette.label }]}>↺</Text>
+            </Pressable>
+          ) : null}
+          {posterUri !== null || chrome.webView ? (
+            <Pressable
+              testID={`${testID}-expand`}
+              accessibilityRole="button"
+              accessibilityLabel={words.fullScreen}
+              onPress={openFull}
+              hitSlop={10}
+              style={[styles.round, styles.right, { backgroundColor: glass(palette) }]}
+            >
+              <Text style={[styles.expandText, { color: palette.label }]}>⤢</Text>
+            </Pressable>
+          ) : null}
         </View>
-      </Pressable>
+      </View>
       <View style={styles.chips}>
         {view.chips.map((c) => (
           <Pressable
@@ -131,7 +246,10 @@ export function Scene3dBlock({
             testID={`${testID}-chip-${c.variant ?? "base"}`}
             accessibilityRole="button"
             accessibilityState={{ selected: c.lit }}
-            onPress={() => setOpen({ variant: c.variant })}
+            onPress={() => {
+              if (c.variant !== view.selected) onSelect(c.variant);
+              if (!live) activate();
+            }}
             style={[
               styles.chip,
               { borderColor: palette.sep },
@@ -178,7 +296,7 @@ export function Scene3dBlock({
   );
 }
 
-/** The glass behind the pill and ⤢: the page colour, translucent. */
+/** The glass behind the pill, ↺ and ⤢: the page colour, translucent. */
 function glass(palette: Palette): string {
   return /^#[0-9a-fA-F]{6}$/.test(palette.page) ? `${palette.page}cc` : palette.page;
 }
@@ -193,6 +311,7 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
+  frame: { ...StyleSheet.absoluteFill, borderWidth: StyleSheet.hairlineWidth },
   pill: {
     position: "absolute",
     bottom: 10,
@@ -202,16 +321,18 @@ const styles = StyleSheet.create({
     borderRadius: 14,
   },
   pillText: { fontSize: 13 },
-  expand: {
+  overlay: { position: "absolute", left: 0, bottom: 0 },
+  round: {
     position: "absolute",
     top: 8,
-    right: 8,
     width: 32,
     height: 32,
     borderRadius: 16,
     alignItems: "center",
     justifyContent: "center",
   },
+  left: { left: 8 },
+  right: { right: 8 },
   expandText: { fontSize: 16 },
   chips: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 8 },
   chip: {

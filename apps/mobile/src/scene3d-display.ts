@@ -20,7 +20,7 @@ export function scene3dViewerProps(page: string): ReturnType<typeof htmlViewerPr
 const UI = {
   it: {
     kind: "3D",
-    explore: "Tocca per esplorare",
+    tap: "Tocca per ruotare",
     fullScreen: "Schermo intero",
     loading: "Preparo la scena…",
     failed: "Non riesco a mostrare questa scena",
@@ -37,7 +37,7 @@ const UI = {
   },
   en: {
     kind: "3D",
-    explore: "Tap to explore",
+    tap: "Tap to rotate",
     fullScreen: "Full screen",
     loading: "Preparing the scene…",
     failed: "Can't show this scene",

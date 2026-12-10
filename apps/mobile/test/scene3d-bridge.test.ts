@@ -41,6 +41,14 @@ describe("parseScene3dReply", () => {
     expect(parseScene3dReply(null, PENDING)).toBeNull();
   });
 
+  test("accepts moved (a gesture on the live view) only exactly, with our id", () => {
+    expect(parseScene3dReply({ t: "moved", id: "p1" }, PENDING)).toEqual({ t: "moved", id: "p1" });
+    expect(parseScene3dReply({ t: "moved", id: "p1", dx: 3 }, PENDING)).toBeNull();
+    expect(parseScene3dReply({ t: "moved", id: "p2" }, PENDING)).toBeNull();
+    expect(parseScene3dReply({ t: "moved" }, PENDING)).toBeNull();
+    expect(parseScene3dMessage('{"t":"moved","id":"p1"}', PENDING)?.t).toBe("moved");
+  });
+
   test("drops a code outside the enum", () => {
     expect(parseScene3dReply({ t: "failed", id: "p1", code: "boom" }, PENDING)).toBeNull();
     expect(parseScene3dReply({ t: "failed", id: "p1", code: "<b>x</b>" }, PENDING)).toBeNull();
