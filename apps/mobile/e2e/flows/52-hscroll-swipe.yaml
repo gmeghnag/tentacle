@@ -11,14 +11,10 @@ appId: so.tentacle.app
     id: "computer-${output.computerId}"
 - assertVisible:
     id: "sessions-list"
-- scrollUntilVisible:
-    element:
-      id: "session-${HSCROLL_ID}"
-    direction: DOWN
-- tapOn:
-    id: "session-${HSCROLL_ID}"
-- assertVisible:
-    id: "session-view"
+- runFlow:
+    file: _open-session.yaml
+    env:
+      SESSION_ID: ${HSCROLL_ID}
 - tapOn:
     id: "composer-input"
 - inputText: "HSCROLL52"

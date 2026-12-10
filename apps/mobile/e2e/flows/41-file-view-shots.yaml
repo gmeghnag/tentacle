@@ -13,14 +13,10 @@ appId: so.tentacle.app
     id: "computer-${output.computerId}"
 - assertVisible:
     id: "sessions-list"
-- scrollUntilVisible:
-    element:
-      id: "session-${FILEVIEW_ID}"
-    direction: DOWN
-- tapOn:
-    id: "session-${FILEVIEW_ID}"
-- assertVisible:
-    id: "session-view"
+- runFlow:
+    file: _open-session.yaml
+    env:
+      SESSION_ID: ${FILEVIEW_ID}
 - tapOn:
     id: "composer-input"
 - inputText: "FILEVIEW41"

@@ -61,14 +61,10 @@ appId: so.tentacle.app
 # only ever went through the relay.
 # In the full suite every earlier flow's session sits ABOVE Alpha (newest
 # first), so it is below the fold: scroll to it (docs/fix/mobile-e2e-reds.md).
-- scrollUntilVisible:
-    element:
-      id: "session-${ALPHA_ID}"
-    direction: DOWN
-- tapOn:
-    id: "session-${ALPHA_ID}"
-- assertVisible:
-    id: "session-view"
+- runFlow:
+    file: _open-session.yaml
+    env:
+      SESSION_ID: ${ALPHA_ID}
 - tapOn:
     id: "composer-input"
 - inputText: "relay only"

@@ -33,14 +33,10 @@ appId: so.tentacle.app
     id: "sessions-list"
 # Scrolled to first: earlier flows' sessions sit above it (newest first),
 # so in the full suite it can be below the fold (docs/fix/mobile-e2e-reds.md).
-- scrollUntilVisible:
-    element:
-      id: "session-${SHEETLOCK_ID}"
-    direction: DOWN
-- tapOn:
-    id: "session-${SHEETLOCK_ID}"
-- assertVisible:
-    id: "session-view"
+- runFlow:
+    file: _open-session.yaml
+    env:
+      SESSION_ID: ${SHEETLOCK_ID}
 - extendedWaitUntil:
     visible:
       id: "floating-activity"

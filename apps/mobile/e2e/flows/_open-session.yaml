@@ -1,0 +1,22 @@
+appId: so.tentacle.app
+---
+# `_open-session` (docs/fix/e2e-flaky-flows.md): open the session `${SESSION_ID}`
+# from the sessions list. In the full suite earlier flows' sessions sit above it
+# (newest first), so its row can stop at the bottom edge. Maestro counts such a
+# row 100 % visible and does not scroll, but it lies under the bottom bar with
+# «New session»: the tap lands on the bar and the session never opens (seen:
+# row [0,854][440,920], bar from y≈876, on the 956-pt sim). The scroll CENTRES
+# the row and waits for the list to come to rest. No re-tap: an app that really
+# drops a tap stays red.
+- scrollUntilVisible:
+    element:
+      id: "session-${SESSION_ID}"
+    direction: DOWN
+    centerElement: true
+    waitToSettleTimeoutMs: 1500
+- tapOn:
+    id: "session-${SESSION_ID}"
+- extendedWaitUntil:
+    visible:
+      id: "session-view"
+    timeout: 20000

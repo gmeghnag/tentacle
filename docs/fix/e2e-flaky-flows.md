@@ -143,4 +143,36 @@ Each capture is best-effort: a failed capture writes `failure-capture-error.txt`
 
 ## Execution
 
+*— claude-opus-5-5, 2026-12-10*
+
+**Load-bearing check (re-run).** 65 flows carry the inline block (multiline `rg`, confirmed); `--only` keeps the given order (`run.ts:207-215`); `session-view` unconditional — as planned. The empirical half (a red at the shared open after a scroll) is Step 1 below.
+
+**Step 0 — DONE.** `apps/mobile/e2e/failure-capture.ts` (new): `captureFailure(udid, outDir, deps)` writes `failure-screen.png` (`xcrun simctl io <udid> screenshot`), `failure-hierarchy.json` (`maestro --device <udid> hierarchy`, its stdout) and `failure-app.log` (last 400 lines of `appLogText`). Each child is bounded at 30 s through `runAttempt` (same process-group kill); every failure (throw, timeout, non-zero exit, empty log) goes to `failure-capture-error.txt` and is never thrown. Wired in `run.ts` right after `attempts.push(outcome)`, only for `outcome !== "pass"`, before the next attempt's `terminate`.
+- Drift: a separate module (not inline in `run.ts`), so it is unit-drivable with an injected runner. Android is left out (its loop runs one attempt and no retry; `adb exec-out screencap` not wired). Whether Maestro's `--test-output-dir` already saves a failure screenshot was not checkable without a red (no failed attempt dir survives in `.tentacle/tmp/e2e-mobile/`); the captures were kept — see Step 1 for what a red actually left.
+- Test `apps/mobile/test/e2e-failure-capture.test.ts`, 6 pass: the three files and their argv/paths, the log tail, throw/hang/exit/empty recorded, an unwritable error file still no throw, and the `run.ts` call site (exactly one, under `if (outcome !== "pass")`).
+- Mutations (both red, reverted): error file gated on `errors.length > 99` → «a capture that throws, hangs…» fails; `run.ts` guard `!== "passx"` → the wiring test fails.
+
+**Group C — no named cause, no fix (decision 5).** `bun test` of both `serve-autoaccept-unattended` files `--rerun-each 10`, 8 parallel copies: `8 × 160 pass, 0 fail`; then 24 parallel copies: `24 × 160 pass, 0 fail` (3 840 file runs). The 1012 red did not reproduce; the test file is untouched. (Driver: `.tentacle/tmp/e2e-flaky-flows/unit/stress.ts`, a Bun version of `stress.sh`.)
+
+**Step 1, Group A — cause observed: a LOST tap, under the bottom bar (decision 3).** Pro Max sim (`0B43D716`, the only sim this executor was given). The replayed flows were put back to their base text (`git show HEAD:…`, byte-identical) for the base runs.
+- Base, QA order `56,57,35,07,08`: `GATE FAIL — 4 passed, 1 failed` — `07-prompt FAIL 74 1`, `[Failed] 07-prompt (56s) (Assertion is false: id: session-view is visible)` (here 07, not 08: the row counts differ from QA's run, same step).
+- Evidence (Step 0 captures + Maestro's `commands.json`): `scrollUntilVisible session-${ALPHA_ID}` COMPLETED in **118 ms** — Maestro judged the row 100 % visible and did not scroll. The hierarchy puts the row at `[0,854][440,920]` on a 956-pt screen; the bottom bar with «New session» (`sessions-new` `[267,882][430,922]`) covers that band. The tap at the row's centre (y = 887) landed on the bar; the screen at failure is still the sessions list. Not momentum and not a slow open: the row sits at the bottom edge because of how many rows precede it, which is why one order fails repeatedly (QA 2/2) and the flow passes alone.
+- Branch, same order: `GATE PASS — 5 passed, 0 failed (of 5; 449 s)`. 07's centred scroll took 9 295 ms (it moved the row), then `session-view` within 113 ms of the tap. The other opens cost 123–153 ms (already central) and 08's 1 913 ms.
+- **Mutation** (07's inline block put back, everything else branch): `GATE FAIL — 4 passed, 1 failed` — `07-prompt FAIL 69 1`, same assertion, scroll 128 ms, row again `[0,854][440,920]`. Reverted.
+- 54 order `57,53,54` on the branch: `GATE PASS — 3 passed, 0 failed (of 3; 272 s)`.
+- Drift: 1 base run + 1 mutation run, not 5 + 5. The cause is set by layout (row count → row at the bottom edge), and the mutation reproduced it with the same bounds, so more runs would show the same thing. The 54 order was not run on base.
+- Maestro 2.12.1 itself saves the failing step's screenshot and hierarchy (`<stamp>/<flow>/screenshots/step-NNN-….png`, `screen-hierarchy/step-NNN-….json`), but only when a Maestro step fails. It saves nothing on a harness kill (`timeout`) or on a harness verdict (perf/arc/KEM), and it never saves the app log. Step 0's three captures were therefore all kept.
+
+**Step 1, Group B — not a cascade; no fix (decision 5).** Forced 05 red right after `05-stop-serve.js` (a scratch-only `assertVisible: group-b-forced-failure`, reverted), order `05,12,13`: `05-daemon-down FAIL 68`, `serve was down before 12-pair-declined: restarting it`, `12-pair-declined PASS 41`, `13-pair-expired PASS 36`. 05 dying mid-outage does not break 12. 12's 1012 cause stays unnamed. 05's own 1012 red (92 s) is consistent with the shared open, which 05 now runs through `_open-session` (not proven).
+
+**Group A flow half — applied.** `_open-session.yaml` as designed (`centerElement: true`, `waitToSettleTimeoutMs: 1500`, one `tapOn`, `extendedWaitUntil visible session-view timeout 20000`); Maestro 2.12.1. Converted mechanically (`.tentacle/tmp/e2e-flaky-flows/convert.ts`): **66 files / 67 blocks**, plus `05-daemon-down` by hand. Drift: the 66th file is `90-perf-stream` (its open already used `extendedWaitUntil`, so the planner's `assertVisible` count missed it).
+- Guard mutations (reverted): 07 re-inlined → «no flow opens a session row inline» red, listing `07-prompt.yaml`; `centerElement` removed from the subflow → the shape test red.
+- `e2e-flows.test.ts`: `withOpenInlined` feeds `readFlow` and the compose-session guard; three tests that pinned `id: "session-${X}"` in a flow body now pin `SESSION_ID: ${X}`; new describe «the shared session open»: no inline open (red on base: 66 files listed), the subflow's shape, every call well-formed and ≥ 66 calls. 194 pass across the e2e guard files; Biome clean on the changed TS.
+
+**Full gate on the branch (Pro Max, one sim, every flow):** `GATE PASS — 83 passed, 0 failed, 0 known-bug, 7 quarantined (of 91; 6895 s)`, every flow `tries 1`; the seven flows of Context (05, 12, 48, 36, 54, 50, 08) all green. Drift: one sim, not both. The 402-pt sim was not given to this executor. Cost: an open that has to centre pays 1.5–9 s, and one already central pays ~0.13 s.
+
+**Not done / unverified.** Group B (12) and Group C (unit) have no named cause and no fix. 48/36/50's 1012 reds left no evidence; that they were this same open is inferred (they share the block), not proven. Step 0 does not cover Android. No changelog fragment: the work is harness/test only (the plan's `Changelog: none`; Step 1 found no app race). `apps/mobile/test`: 6 906 pass, 0 fail; Biome clean on the changed TS.
+
+Files: `apps/mobile/e2e/failure-capture.ts` (new), `apps/mobile/e2e/run.ts` (import + the call after `attempts.push`), `apps/mobile/e2e/flows/_open-session.yaml` (new), 67 flow files (66 converted + 05), `apps/mobile/test/e2e-failure-capture.test.ts` (new), `apps/mobile/test/e2e-flows.test.ts`.
+
 ## Review

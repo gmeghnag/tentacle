@@ -17,14 +17,10 @@ appId: so.tentacle.app
 - assertVisible:
     id: "sessions-list"
 # Scrolled to first: earlier flows' sessions sit above it (newest first).
-- scrollUntilVisible:
-    element:
-      id: "session-${ALPHA_ID}"
-    direction: DOWN
-- tapOn:
-    id: "session-${ALPHA_ID}"
-- assertVisible:
-    id: "session-view"
+- runFlow:
+    file: _open-session.yaml
+    env:
+      SESSION_ID: ${ALPHA_ID}
 # 1. A turn IS running, and it waits for the harness: it ends when this flow says.
 - runScript:
     file: "11b-gated-turn.js"

@@ -15,16 +15,10 @@ tags:
     id: "computer-${output.computerId}"
 - assertVisible:
     id: "sessions-list"
-- scrollUntilVisible:
-    element:
-      id: "session-${PERF_ID}"
-    direction: DOWN
-- tapOn:
-    id: "session-${PERF_ID}"
-- extendedWaitUntil:
-    visible:
-      id: "session-view"
-    timeout: 60000
+- runFlow:
+    file: _open-session.yaml
+    env:
+      SESSION_ID: ${PERF_ID}
 - extendedWaitUntil:
     visible:
       id: "floating-activity"

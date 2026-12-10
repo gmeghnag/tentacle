@@ -125,8 +125,24 @@ function assertions(flow: string): readonly Assertion[] {
   return out;
 }
 
+/** The shared session open (docs/fix/e2e-flaky-flows.md): `runFlow` it, never inline it. */
+const OPEN_SESSION = "_open-session.yaml";
+
+/** A `runFlow` of the shared open, with the session id it is given. */
+const OPEN_SESSION_CALL =
+  /- runFlow:\n {4}file: _open-session\.yaml\n {4}env:\n {6}SESSION_ID: (\S+)\n/g;
+
+/** A flow's text with each `runFlow` of the shared open replaced by its steps. */
+function withOpenInlined(text: string): string {
+  const open = readFileSync(join(FLOWS_DIR, OPEN_SESSION), "utf8");
+  const steps = open.slice(open.indexOf("\n---\n") + "\n---\n".length);
+  return text.replace(OPEN_SESSION_CALL, (_call, id: string) =>
+    steps.replaceAll("${SESSION_ID}", id),
+  );
+}
+
 function readFlow(name: string): readonly Assertion[] {
-  return assertions(readFileSync(join(FLOWS_DIR, `${name}.yaml`), "utf8"));
+  return assertions(withOpenInlined(readFileSync(join(FLOWS_DIR, `${name}.yaml`), "utf8")));
 }
 
 /** The `runScript` file names of a flow, in order (indented under `runScript:`). */
@@ -327,7 +343,7 @@ describe("13d's compose flows (docs/feat/mobile-compose.md)", () => {
     // lazily through `COMPOSE_SESSION_VARS`.
     const vars = new Set<string>();
     for (const name of COMPOSE_FLOWS) {
-      const body = readFileSync(join(FLOWS_DIR, `${name}.yaml`), "utf8");
+      const body = withOpenInlined(readFileSync(join(FLOWS_DIR, `${name}.yaml`), "utf8"));
       for (const match of body.matchAll(/session-\$\{([A-Z0-9_]+)\}/g)) {
         vars.add(match[1] as string);
       }
@@ -828,7 +844,7 @@ describe("native sheets S6: the lock gate with a sheet up (S3's L1, run here)", 
 
   test("it is run, on its own session, and it changes the lock setting", () => {
     expect(FLOWS).toContain(LOCK_FLOW);
-    expect(body).toContain('id: "session-${SHEETLOCK_ID}"');
+    expect(body).toContain("SESSION_ID: ${SHEETLOCK_ID}\n");
     const runner = readFileSync(join(import.meta.dir, "..", "e2e", "run.ts"), "utf8");
     expect(runner).toContain('"SHEETLOCK_ID"');
     // `immediately`: with the default delay this flow would assert nothing.
@@ -884,7 +900,7 @@ describe("native sheets S6: the sheet shots flow (Validation's evidence set)", (
 
   test("it is run, on its own session, and it is registered as a shots flow", () => {
     expect(FLOWS).toContain(SHOTS);
-    expect(body).toContain('id: "session-${NATIVESHEETS_ID}"');
+    expect(body).toContain("SESSION_ID: ${NATIVESHEETS_ID}\n");
     const runner = readFileSync(join(import.meta.dir, "..", "e2e", "run.ts"), "utf8");
     expect(runner).toContain('"NATIVESHEETS_ID"');
   });
@@ -1196,7 +1212,7 @@ describe("flow 90: the perf gate (docs/feat/mobile-ui-fluidity-s0.md)", () => {
   test("it runs, tagged known-bug, on a long session of its own", () => {
     expect(FLOWS).toContain(PERF_FLOW);
     expect(parseFlowMeta(PERF_FLOW, flow()).tags).toEqual(["known-bug"]);
-    expect(flow()).toContain('id: "session-${PERF_ID}"');
+    expect(flow()).toContain("SESSION_ID: ${PERF_ID}\n");
     const runner = readFileSync(join(import.meta.dir, "..", "e2e", "run.ts"), "utf8");
     expect(runner).toContain(`"${PERF_FLOW}": "PERF_ID"`);
     expect(runner).toMatch(/PERF_FLOW\s*\?\s*longSessionOf\(endpoint\)/);
@@ -1336,5 +1352,45 @@ describe("the rename field is never tapped (docs/fix/e2e-26-drawer-pro.md)", () 
       "utf8",
     );
     expect(sheet).toMatch(/^\s+autoFocus$/m);
+  });
+});
+
+describe("the shared session open (docs/fix/e2e-flaky-flows.md)", () => {
+  const files = readdirSync(FLOWS_DIR).filter((f) => f.endsWith(".yaml"));
+  /** A tap on a session row straight followed by a `session-view` check. */
+  const INLINE_OPEN =
+    /- tapOn:\n {4}id: "session-\$\{[A-Z0-9_]+\}"\n- (assertVisible:|extendedWaitUntil:\n {4}visible:)\n {4,6}id: "session-view"/;
+
+  test("no flow opens a session row inline: it runs `_open-session`", () => {
+    // An inline open taps a row Maestro counts visible while it sits under the
+    // bottom bar (it then does not scroll), so the tap hits the bar: ~1 red per
+    // full gate on a random flow. Mutation: re-inline one flow's open → red.
+    const inline = files.filter(
+      (f) => f !== OPEN_SESSION && INLINE_OPEN.test(readFileSync(join(FLOWS_DIR, f), "utf8")),
+    );
+    expect(inline).toEqual([]);
+  });
+
+  test("`_open-session` centres the row, waits for the list to settle, and never re-taps", () => {
+    const body = readFileSync(join(FLOWS_DIR, OPEN_SESSION), "utf8");
+    expect(body).toContain("    centerElement: true\n");
+    expect(body).toMatch(/\n {4}waitToSettleTimeoutMs: \d+\n/);
+    expect(body.match(/- tapOn:/g)?.length).toBe(1);
+    expect(body).toMatch(
+      /- extendedWaitUntil:\n {4}visible:\n {6}id: "session-view"\n {4}timeout: 20000\n/,
+    );
+  });
+
+  test("every call passes a SESSION_ID, and the flows that opened a session inline use it", () => {
+    let calls = 0;
+    for (const f of files) {
+      const text = readFileSync(join(FLOWS_DIR, f), "utf8");
+      const named = text.split("file: _open-session.yaml").length - 1;
+      const wellFormed = [...text.matchAll(OPEN_SESSION_CALL)].length;
+      expect({ f, named }).toEqual({ f, named: wellFormed });
+      calls += wellFormed;
+    }
+    // The 65 flows that opened a session inline, and 05-daemon-down.
+    expect(calls).toBeGreaterThanOrEqual(66);
   });
 });
