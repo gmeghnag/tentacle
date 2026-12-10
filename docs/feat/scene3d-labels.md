@@ -454,6 +454,34 @@ modifiers or in inputs. All of these hold.
 *— claude-opus-5-5, 2026-12-10* (same model family as the planner: shared blind
 spots possible)
 
+### Round 2
+
+**Verdict: APPROVE.** Commit `61babe47` addresses both findings.
+
+1. **MEDIUM fixed:** `hoverAt` (`packages/core/src/scene3d/labels.ts:166-182`)
+   checks `prev` first, keeping it while the point is on its pill or within
+   the radius of its anchor, and only then calls `dotAt`. The driver
+   (`driver.ts:717`) now only calls it. Mutation (restore the order: dot
+   first) → the "clustered anchors … no flicker" test FAILS; reverted.
+2. **LOW fixed:** `scene3dLiveChrome.measuresLit` is lit only on the live
+   branch (`apps/mobile/src/scene3d-live.ts:138,150`), and the row's chip
+   reads it (`Scene3dBlock.tsx:326`). Flow 59 now asserts the chip unlit on
+   the poster. Mutation (return `measures` on the poster branch) → the
+   "lit only while live" test FAILS; reverted.
+
+After both reverts `git status` is clean.
+
+**Gate:** touched tests 92 pass / 0 fail (4 files, the renderer freshness
+test included); `bun run lint` clean; `bun run typecheck` clean. Mobile e2e
+`--only 59-scene3d-labels` (app rebuilt, cache key `4ab75fb930b1`):
+`GATE PASS — 1 passed, 0 failed (of 1; 79 s)`.
+
+**Regressions checked:** the full screen still lights the chip from
+`marksUi`, which is right because it is always live. Tapping the chip on a
+poster still turns measures on and activates the row. No new finding.
+
+*— claude-opus-5-5, 2026-12-10*
+
 ### Notes / debt (planned)
 
 - Mockup key caps `R` (reset) and `1–4` (views) on the browser page: not in this
