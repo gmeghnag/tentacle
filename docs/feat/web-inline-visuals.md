@@ -138,3 +138,16 @@ Browser verification (executor, Chrome): screenshots at 1440 and 800 px, light a
 *— (reviewer)*
 
 Debt carried deliberately: chart scrub and full-screen; diagram pinch-zoom/share; image full-size viewer; user-attached images echoed back; Safari/Firefox of the diagram page (same unverified point as scene3d OD1).
+
+### Review round 1
+
+**Verdict: REQUEST-CHANGES** (two MEDIUM, both are unproven or dead paths, not code defects)
+
+1. MEDIUM `apps/web/build/harden.ts:102` — mermaid runs in a srcdoc frame under `style-src 'self' <scene3d style hash>`; the `<style>` mermaid injects is blocked, so text measures with default fonts and labels may clip. Unverified in a browser (Execution admits it). Needs one real Chrome render of a diagram, plus an owner CSP decision if it breaks.
+2. MEDIUM `apps/web/src/visual-web.ts:35` — `artifact/read` is in no web grant (`daemon/src/web-allowlist.ts`), so the inline-image path is dead on the real daemon: the image row is always generic. The journey test pins that. Unit proofs go through a fake reader only. Feature is partial until a follow-up task admits the read.
+3. Live use and the 1440/800 light/dark screenshots are not done (the task stays in `execution`).
+
+Gate here: `bun test apps/web` + diagram-driver test 228 pass / 0 fail; `bun run lint` clean; `bun run typecheck` clean. Privacy grep of the diff: clean. Mutations not re-run (the executor's list is plausible and the tests are specific).
+Attacks tried: frame reply spoofing (accepted only from own `contentWindow` with a string id: holds); hostile SVG (drawn via `<img>` data URI, no `innerHTML`: holds); CSP drift (the driver must be byte-equal to `DIAGRAM_DRIVER`: holds).
+
+*— claude-opus-5-5, 2026-12-10*
