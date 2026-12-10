@@ -1,0 +1,1 @@
+- **Images the model presents now draw inline in the web conversation.** A browser on a chat or read-only link can read the images and files of the one session it was given, and only for as long as the link lives: no other session, no writing. Revoking the link stops a read already in progress too. Before, every image showed as the plain tool line.

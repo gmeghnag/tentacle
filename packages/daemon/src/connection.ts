@@ -830,7 +830,11 @@ export class Connection {
       }
       case Method.ArtifactRead: {
         const { sessionId, sha256, offset } = params as ArtifactReadParams;
-        return this.lookup(sessionId).artifacts.read(sha256, offset);
+        const out = await this.lookup(sessionId).artifacts.read(sha256, offset);
+        // A grant revoked or a detach while the chunk loaded: no bytes leave a
+        // connection that no longer holds the session (docs/fix/web-artifact-read.md).
+        this.lookup(sessionId);
+        return out;
       }
       // A read of the registry: does not attach this connection to anything.
       case Method.SessionList:

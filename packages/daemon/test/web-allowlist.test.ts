@@ -64,6 +64,16 @@ describe("assertWebAllowed", () => {
     expect(WEB_READ_METHODS.has(Method.BlobOpen)).toBe(false);
   });
 
+  test("artifact/read: both scopes, the granted session only (web-artifact-read); list stays denied", () => {
+    const at = { sha256: "a".repeat(64), offset: 0 };
+    for (const principal of [read, chat]) {
+      expect(refused(principal, Method.ArtifactRead, { ...at, sessionId: "s1" })).toBe(false);
+      expect(refused(principal, Method.ArtifactRead, { ...at, sessionId: "s2" })).toBe(true);
+      expect(refused(principal, Method.ArtifactRead, at)).toBe(true);
+      expect(refused(principal, Method.ArtifactList, { sessionId: "s1" })).toBe(true);
+    }
+  });
+
   test("denied by construction, even naming the granted session", () => {
     const denied = [
       Method.ResolvePermission,

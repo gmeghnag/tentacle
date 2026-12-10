@@ -7,11 +7,9 @@
  * no side panel. Cross-cutting rules crossed: the web grant (the real daemon's
  * allowlist), forward-compat (a refused read → the generic row), no persistence.
  *
- * Honest limit, pinned here: today's web grants do NOT admit `artifact/read`
- * (`web-allowlist.ts`), so with the REAL daemon the image row is the generic tool
- * row on both grants; the picture itself is proven by `image-render.test.ts`
- * through the reader's seam. When a grant admits the read, the first test's image
- * assertion flips and this test says so.
+ * Both grants admit `artifact/read` of the granted session
+ * (docs/fix/web-artifact-read.md, owner 2026-12-10), so with the REAL daemon the
+ * presented image is drawn inline too, on a chat grant and on a read grant.
  */
 import { describe, expect, test } from "bun:test";
 import { Agent } from "@tentacle/agent";
@@ -130,7 +128,9 @@ async function pageRows(
     const rows = web.view().transcript.rows;
     for (const r of rows)
       if (r.kind === "tool" && visualKind(r) === "image") reader.request(r.id, r.artifact as never);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    const imageRow = rows.find((r) => r.kind === "tool" && r.name === "present");
+    const imageId = imageRow?.kind === "tool" ? imageRow.id : "";
+    await until(() => reader.state(imageId)?.status !== "loading");
     const markup = rows.map((row) => {
       if (row.kind === "assistant") {
         return renderToStaticMarkup(
@@ -152,10 +152,9 @@ async function pageRows(
       }
       return "";
     });
-    const imageRow = rows.find((r) => r.kind === "tool" && r.name === "present");
-    // The refusal is the daemon's (`Unauthorized`), not a missing artifact: the row HAS its meta.
+    // The row carries its meta, and the real daemon's gate lets the granted session's bytes through.
     expect(imageRow?.kind === "tool" ? imageRow.artifact?.kind : null).toBe("image");
-    expect(reader.state(imageRow?.kind === "tool" ? imageRow.id : "")?.status).toBe("failed");
+    expect(reader.state(imageId)?.status).toBe("done");
     return { rows, markup };
   } finally {
     web.close();
@@ -183,12 +182,13 @@ describe("journey: prose → chart → diagram → scene → image, inside the c
       expect(by[n]).not.toContain("<aside");
       expect(by[n]).not.toContain("lane-wide");
     }
-    // The real daemon's web grants do not admit `artifact/read` today: the image row is the
-    // generic tool row (nothing dropped, nothing blank). Flip this when a grant admits it.
-    expect(by.present).toContain("<details");
+    // The real daemon's web grant admits `artifact/read` of its session: the image is inline too.
+    expect(by.present).toContain("<img");
+    expect(by.present).toContain("lane-prose");
+    expect(by.present).not.toContain("<details");
   });
 
-  test("a read-only grant shows the same page: visuals inline, the image row generic", async () => {
+  test("a read-only grant shows the same page: every visual inline, the image too", async () => {
     const { rows, markup } = await pageRows("read");
     const named = rows.flatMap((r, i) =>
       r.kind === "tool" ? [{ name: r.name, html: markup[i] ?? "" }] : [],
@@ -197,6 +197,8 @@ describe("journey: prose → chart → diagram → scene → image, inside the c
     expect(by.chart).toContain("<svg");
     expect(by.diagram).toContain("vis-diagram");
     expect(by.scene3d).toContain("s3-row");
-    expect(by.present).toContain("<details");
+    expect(by.present).toContain("<img");
+    expect(by.present).toContain("lane-prose");
+    expect(by.present).not.toContain("<details");
   });
 });
