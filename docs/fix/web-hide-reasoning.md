@@ -65,7 +65,20 @@ Run `bun test apps/web/test/thought-view.test.ts`; before done `bun run check`.
 
 ## Execution
 
-*— (executor)*
+*— claude-sonnet-5-5, 2026-12-10*
+
+Load-bearing check re-run: `Session.tsx` `reasoning` case passed `row.text` to `Prose muted` — confirmed.
+
+As built, in order:
+1. `apps/web/test/thought-view.test.ts` (6 tests). RED first: module absent; then, with the module in place, the guard «Session reasoning case never reads row.text» failed on the old `Prose muted` branch (5 pass / 1 fail, assertion on `row.text`).
+2. `apps/web/src/thought-view.ts` — `reasoningRowView(row)` = `∴ Thought` + `thoughtRowView({ms}).subtitle`; reads `ms` only.
+3. `apps/web/src/screens/Session.tsx` — `reasoning` case renders `<div class="row lane-prose muted thought" aria-label>` with the label; no `Prose`, no cache.
+4. `changelog.d/web-hide-reasoning.fixed.md`.
+
+GREEN: `bun test apps/web/test/thought-view.test.ts` → 6 pass, 0 fail. `biome check` on the 3 changed files: clean.
+Mutation: `a11yLabel: v.a11yLabel + row.text` → 5 pass / 1 fail (the «Dante» leak test) → reverted, 6 pass.
+
+Drift/env: the worktree had no root `node_modules/@tentacle` links, so any mobile module importing `@tentacle/core` failed under `bun test` (also `apps/mobile/test/thought-placeholder.test.ts`, untouched by me). I added gitignored symlinks in `node_modules/@tentacle` (env only, no tracked file). Not run (per budget): whole-repo typecheck and `bun run check`; the orchestrator's gate does that. The `.thought` CSS class has no rule; it renders as `muted` only.
 
 ## Review
 

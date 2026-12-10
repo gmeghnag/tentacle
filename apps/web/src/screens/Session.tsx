@@ -17,6 +17,7 @@ import { type Seen, initialSeen, onJump, onLayout, onScroll } from "../follow-do
 import { type TurnStamp, turnSince, turnWords } from "../header-state.ts";
 import { sidebarView } from "../sidebar-view.ts";
 import { S, linkWords } from "../strings.ts";
+import { reasoningRowView } from "../thought-view.ts";
 import { Prose } from "../transcript/Prose.tsx";
 import { AskWaiting, NoticeRow, PendingRow, ToolRow, UserBubble } from "../transcript/Rows.tsx";
 import type { WebSession } from "../web-session.ts";
@@ -160,14 +161,18 @@ export function Session({
                   return (
                     <Prose key={row.key} parsed={cache.get(row.key, row.version, () => row.text)} />
                   );
-                case "reasoning":
-                  return row.text === "" ? null : (
-                    <Prose
+                case "reasoning": {
+                  const v = reasoningRowView(row);
+                  return (
+                    <div
                       key={row.key}
-                      muted
-                      parsed={cache.get(row.key, row.version, () => row.text)}
-                    />
+                      className={`row ${LANE_CLASS.prose} muted thought`}
+                      aria-label={v.a11yLabel}
+                    >
+                      {v.label}
+                    </div>
                   );
+                }
                 case "tool":
                   return <ToolRow key={row.key} row={row} />;
                 case "notice":
