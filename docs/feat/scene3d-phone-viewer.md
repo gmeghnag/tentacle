@@ -491,6 +491,55 @@ the call is an error and only the generic tool row can appear).
 
 ## Review
 
-*(empty — fresh-context, mandatory (L). Attack: the page's input path (NaN or
-oversize segments through a profile, a label with markup, a forged poster
-reply), the two-WebGL-context bound, and drawing-vs-bounds agreement.)*
+*— claude-opus-5-5, 2026-12-10* (fresh context; same model family as the planner, executor was DeepSeek)
+
+**Verdict: REQUEST-CHANGES** — the design holds; the gate is red.
+
+Gate: `bun run typecheck` green · `bun run lint` **1 error** · `bun run test`
+**26467 pass / 24 skip / 14 fail** · touched files 190/190 pass · e2e
+`56-scene3d` on 0B43D716: `GATE PASS — 1 passed, 0 failed (92 s)`. e2e red on
+base not run (no checkout allowed; at base `scene3d` is unregistered).
+
+Findings:
+1. **HIGH** `apps/mobile/src/screens/transcript/TranscriptRow.tsx:19` — the new
+   `PixelRatio` import is not exported by the `react-native` the bun tests load
+   (`SyntaxError: Export named 'PixelRatio' not found`): every test file that
+   imports `TranscriptRow` dies (chart-view, notice-row, context-row-render,
+   message-copy-render, step-thought-marker, artifact-card-render,
+   transcript-row-photos). Use `useWindowDimensions().scale` (already imported).
+2. **MEDIUM** `packages/core/src/tool-groups.ts:23` — `visuals` gained `scene3d`
+   but the expectations were not updated: `config/test/load.test.ts`,
+   `client/test/pending-capabilities.test.ts` (2), `daemon/test/tool-toggles.test.ts`
+   fail (Received +1 line).
+3. **MEDIUM** `packages/tools/src/scene3d.ts:32-34` — the tool description now on
+   the wire contains "hidden", the sentinel `packages/cli/test/models-pod.test.ts:213`
+   asserts never crosses → false positive (no real leak); rename the fixture's
+   hidden model, don't weaken the check.
+4. **MEDIUM** mockup-kit drift: `scripts/test/mockup-kit*.test.ts` — new
+   TranscriptRow styles; run `bun run mockup-kit`.
+5. **MEDIUM** `apps/mobile/test/scene3d-wiring.test.ts:46` — Biome format.
+6. **MEDIUM** `packages/core/scene3d-viewer/driver.ts:98-112` +
+   `apps/mobile/src/scene3d-render-service.ts:230` — the hidden page's `lost`
+   is sticky (no `webglcontextrestored`, no reload), yet `failed{webgl}` is
+   marked `retry: true`: after one context loss (memory pressure / backgrounding)
+   every later poster of that session fails, and the "retry" re-asks the same dead
+   page. Reload the renderer on a `webgl` failure (as on timeout).
+7. **MEDIUM** `apps/mobile/src/ui/scene3d/Scene3dFullScreen.tsx:85-102` — no
+   timeout and no "ready" testID: a page that never answers `show` stays blank
+   forever, and the e2e (`56-scene3d.yaml:53`, `assertNotVisible …-failed` right
+   after open) passes without proving the full screen drew.
+
+Mutations (all killed, tree byte-identical after): `for` filter dropped
+(view 1 fail), cutaway `[]` (view 1 fail), bridge `hasExactly` loosened (bridge 1
+fail), service requeue-once removed (service 1 fail).
+
+Attacks with nothing found: page input path (string-only scene, re-validated,
+size/variant/background sanitised, labels via canvas `fillText`, no `innerHTML`);
+injected script = `JSON.stringify` literal; acceptor (exact keys, strict
+base64, PNG + IHDR ≤ 4096, 4 MiB pre-decode bound); WebGL bound (poster refused
+while `shown`, one full screen per block); privacy scan of the diff clean; no
+protocol/persistence change. `a2a-workflow-tasks`, `e2e-remote`, `profile-flag`
+failed only in the parallel run and pass alone (not attributed).
+
+Executor: solid structure and tests (mutation-proof), but declared done without
+a full `bun run check`.
