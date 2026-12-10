@@ -8,6 +8,9 @@
       "bundleIdentifier": "so.tentacle.app",
       "appleTeamId": "8L24B2DUU2",
       "supportsTablet": false,
+      "config": {
+        "usesNonExemptEncryption": false
+      },
       "entitlements": {
         "keychain-access-groups": [
           "$(AppIdentifierPrefix)so.tentacle.app",

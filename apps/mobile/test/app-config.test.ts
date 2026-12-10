@@ -28,6 +28,8 @@ const appJson = JSON.parse(readFileSync(new URL("../app.json", import.meta.url),
       bundleIdentifier: string;
       appleTeamId?: string;
       supportsTablet?: boolean;
+      config?: { usesNonExemptEncryption?: boolean };
+      infoPlist?: Record<string, unknown>;
       entitlements: Record<string, unknown>;
     };
     plugins: unknown[];
@@ -333,5 +335,18 @@ describe("the iOS floor stays 18.0 with the CryptoKit module (D3)", () => {
     const gates = bridge.match(/guard #available\(iOS 26\.0, \*\) else/g)?.length ?? 0;
     expect(functions).toBe(6);
     expect(gates).toBe(functions);
+  });
+});
+
+describe("export compliance (fix/ios-export-compliance-key)", () => {
+  // The owner's declaration: the app uses ONLY standard encryption (TLS, Apple's
+  // CryptoKit). If a non-standard algorithm is ever added, revisit this flag.
+  test("ios.config.usesNonExemptEncryption is exactly false", () => {
+    // Mutation: delete the block or set true → every build stops at MISSING_EXPORT_COMPLIANCE.
+    expect(appJson.expo.ios.config?.usesNonExemptEncryption).toBe(false);
+  });
+
+  test("infoPlist does not also define ITSAppUsesNonExemptEncryption (single source)", () => {
+    expect(appJson.expo.ios.infoPlist ?? {}).not.toHaveProperty("ITSAppUsesNonExemptEncryption");
   });
 });

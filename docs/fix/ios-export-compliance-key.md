@@ -108,7 +108,29 @@ Red before green (§9), in `apps/mobile/test/app-config.test.ts`:
 
 ## Execution
 
-*— (executor)*
+*— claude-sonnet-5-5, 2026-12-10*
+
+- **Load-bearing check: NOT re-runnable here.** This worktree has no `apps/mobile/node_modules`
+  or `@expo/config-plugins`, so `UsesNonExemptEncryption.js` could not be re-read. The mapping
+  rests on the plan's citation and on Expo's documented `ios.config.usesNonExemptEncryption`.
+  Not contradicted by anything in the code.
+- **Red:** `grep usesNonExemptEncryption apps/mobile/app.json` was empty. The new test failed
+  on the assertion (`Expected: false, Received: undefined`).
+- **Green:** `apps/mobile/app.json:10-12` gets the `ios.config` block. Test types widened
+  and a `describe("export compliance …")` block with 2 tests added in
+  `apps/mobile/test/app-config.test.ts`. Both pass. Biome is clean on both files.
+- **Mutation:** with the value set to `true`, the `=== false` test fails (1 pass, 1 fail).
+  Reverted to `false`.
+- **Drift:** Tests check 3 (real `setUsesNonExemptEncryption` call) was dropped, as the plan
+  allows, because the package is not resolvable. Check 4 (real prebuild + `plutil`) was
+  not run for the same reason. **Unverified:** the Info.plist output. Verify with
+  `bunx expo prebuild --platform ios --no-install` in a scratch copy where deps are installed,
+  then `plutil -p ios/tentacle/Info.plist | grep ITSAppUsesNonExemptEncryption` → `=> 0`.
+  Otherwise the next TestFlight upload confirms it.
+- **Pre-existing failure:** in `app-config.test.ts`, the test "prebuild generates ONLY the
+  notification-service target" fails here on the unresolvable `@bacons/apple-targets`
+  (deps missing). It is not caused by this change.
+- Changelog: `changelog.d/ios-export-compliance-key.fixed.md`.
 
 ## Review
 
