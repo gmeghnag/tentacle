@@ -1,0 +1,1 @@
+- **One-shot runs can see images.** With a vision model, `tentacle -- "<prompt>"` and `--plain` now read an image file the way an interactive session does, instead of passing its bytes as text.

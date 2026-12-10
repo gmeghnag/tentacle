@@ -764,8 +764,9 @@ export interface BuildAgentOptions {
    * The session's tool-image store (docs/feat/image-view.md D1): the SAME object
    * as `attachments`, under its write-capable type. Set (and the model has
    * vision) ⇒ `fs_read` keeps a PDF's pictures and `image_view` is offered.
-   * Only the worker and `serve` forward it — never a pod daemon, a one-shot or
-   * a child: a forgotten hop turns the feature off, never opens a hole.
+   * Only the worker, the one-shot (when its model has vision) and `serve`
+   * forward it — never a pod daemon or a child: a forgotten hop turns the
+   * feature off, never opens a hole.
    */
   readonly toolImages?: ToolImageStore;
   /**

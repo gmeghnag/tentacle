@@ -8,7 +8,9 @@
  *
  * No worker thread (nothing is drawn here) and the agent is built exactly as the
  * one-shot built it before (`buildAgent` with `autoTitle` off: no extra model
- * call), so the model sees the same tools. Nothing here is a second agent loop
+ * call), so the model sees the same tools. Images follow the worker's policy
+ * (`daemonImagePolicy` + the forwarded store): a vision model reads an image
+ * file, a text-only one gets today's tools. Nothing here is a second agent loop
  * or a second session path.
  */
 import type { AgentEvent } from "@tentacle/agent";
@@ -17,6 +19,7 @@ import { PermissionBroker } from "@tentacle/core";
 import { Connection, SessionHost } from "@tentacle/daemon";
 import type { ConnectMcpResult } from "@tentacle/mcp";
 import { createChannelPair } from "@tentacle/transport";
+import { daemonImagePolicy } from "./image-policy.ts";
 import { createLocalRuntime } from "./local-runtime.ts";
 import type { RunUsage } from "./run-usage.ts";
 import { withSubject } from "./say.ts";
@@ -71,6 +74,7 @@ export interface OneshotSession {
 export async function createOneshotSession(options: OneshotOptions): Promise<OneshotSession> {
   const { config, mcp, err, usage } = options;
   let turnError: unknown;
+  const images = daemonImagePolicy(config);
   const [clientEnd, hostEnd] = createChannelPair();
   const host = new SessionHost({
     defaultCwd: config.cwd,
@@ -80,10 +84,13 @@ export async function createOneshotSession(options: OneshotOptions): Promise<One
     onTurnError: (error) => {
       turnError = error;
     },
-    createAgent: () => {
+    ...(images ? { images } : {}),
+    createAgent: (_cwd, ctx) => {
       const wired = buildAgent(
         { ...config, autoTitle: false },
         {
+          ...(ctx.attachments ? { attachments: ctx.attachments } : {}),
+          ...(ctx.toolImages ? { toolImages: ctx.toolImages } : {}),
           // The trace is the chat drawn plain (OD4): a `○` notice, the subject in the sentence.
           log: (line) => err(`○ ${withSubject("Hook", line)}\n`),
           notice: (line) => err(`○ ${line}\n`),

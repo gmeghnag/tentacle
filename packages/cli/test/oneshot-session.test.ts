@@ -6,6 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { deflateSync } from "node:zlib";
 import { loadConfig } from "@tentacle/config";
 import { main } from "../src/index.ts";
 import { agentEventsOnly, createOneshotSession } from "../src/oneshot-session.ts";
@@ -45,7 +46,7 @@ const answerTurn = (): string =>
 let server: ReturnType<typeof Bun.serve>;
 let root: string;
 let dir: string;
-let queue: string[] = [];
+let queue: Array<string | (() => string)> = [];
 let bodies: Array<Record<string, unknown>> = [];
 let delayMs = 0;
 let restoreTerminal: () => void = () => {};
@@ -70,7 +71,9 @@ beforeAll(async () => {
       if (next === undefined) {
         return new Response("boom", { status: 400 });
       }
-      return new Response(next, { headers: { "content-type": "text/event-stream" } });
+      return new Response(typeof next === "function" ? next() : next, {
+        headers: { "content-type": "text/event-stream" },
+      });
     },
   });
   for (const key of ["TENTACLE_CONFIG_DIR", "TENTACLE_MODEL_BASE_URL", "TENTACLE_MODEL"]) {
@@ -377,6 +380,88 @@ describe("a one-shot run is a saved session", () => {
     );
     expect(names.some((n) => n.includes("echo"))).toBe(true);
   }, 30_000); // spawns a real MCP stdio server: > 5 s under the parallel gate (04/12 main gate)
+});
+
+// docs/fix/oneshot-image-input.md: the one-shot's image handling follows the worker's.
+function crc32(bytes: Uint8Array): number {
+  let c = 0xffffffff;
+  for (const x of bytes) {
+    let v = (c ^ x) & 0xff;
+    for (let k = 0; k < 8; k++) {
+      v = v & 1 ? 0xedb88320 ^ (v >>> 1) : v >>> 1;
+    }
+    c = v ^ (c >>> 8);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type: string, data: Uint8Array): Uint8Array {
+  const td = new Uint8Array([...new TextEncoder().encode(type), ...data]);
+  const out = new Uint8Array(12 + data.length);
+  const v = new DataView(out.buffer);
+  v.setUint32(0, data.length);
+  out.set(td, 4);
+  v.setUint32(8 + data.length, crc32(td));
+  return out;
+}
+
+/** A real 4×4 RGB PNG. */
+function tinyPng(): Uint8Array {
+  const ihdr = new Uint8Array(13);
+  new DataView(ihdr.buffer).setUint32(0, 4);
+  new DataView(ihdr.buffer).setUint32(4, 4);
+  ihdr.set([8, 2, 0, 0, 0], 8);
+  return new Uint8Array([
+    ...[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+    ...pngChunk("IHDR", ihdr),
+    ...pngChunk("IDAT", new Uint8Array(deflateSync(new Uint8Array(4 * 13)))),
+    ...pngChunk("IEND", new Uint8Array()),
+  ]);
+}
+
+type Msg = { role: string; content: unknown };
+const lastMessages = (): Msg[] => (bodies.at(-1)?.messages ?? []) as Msg[];
+
+/** Drives fs_read(shot.png) → image_view(ref from the fs_read result) → answer. */
+async function imageRun(images: boolean | undefined): Promise<void> {
+  await writeFile(join(dir, "shot.png"), tinyPng());
+  const refTurn = (): string => {
+    const ref = /ref ([0-9a-f]{12})/.exec(JSON.stringify(lastMessages()))?.[1];
+    return ref === undefined ? answerTurn() : toolTurn("image_view", { ref });
+  };
+  queue = [toolTurn("fs_read", { path: "shot.png" }), refTurn, answerTurn()];
+  const base = await loadConfig();
+  const config = images === undefined ? base : { ...base, images };
+  const session = await createOneshotSession({ config, err: () => {}, usage: new RunUsage() });
+  for await (const _ of session.send("look at shot.png")) {
+    // drain
+  }
+  await session.finish();
+}
+
+describe("a one-shot run and images", () => {
+  test("T1: a vision model reads an image file: fs_read keeps it, image_view sends it", async () => {
+    // Mutations: drop the `images` spread; drop the `toolImages` forward; drop `attachments`.
+    await imageRun(true);
+    expect(JSON.stringify(lastMessages())).toContain('"url":"data:image/png;base64,');
+    expect(bodies).toHaveLength(3);
+    const tool = (bodies[1]?.messages as Msg[]).find((m) => m.role === "tool");
+    expect(String(tool?.content)).toStartWith("[image ");
+  });
+
+  test("T2: a text-only model: no image_view, the plain fs_read", async () => {
+    // Mutation: an unconditional store AND no vision gate in buildAgent → image_view appears.
+    for (const images of [false, undefined]) {
+      bodies = [];
+      await imageRun(images);
+      const tools = (bodies[0]?.tools ?? []) as Array<{
+        function: { name: string; description?: string };
+      }>;
+      expect(tools.map((t) => t.function.name)).not.toContain("image_view");
+      const fsRead = tools.find((t) => t.function.name === "fs_read");
+      expect(fsRead?.function.description ?? "").not.toContain("image_view");
+    }
+  });
 });
 
 // Keep the unused import honest for platforms where chmod is skipped.
