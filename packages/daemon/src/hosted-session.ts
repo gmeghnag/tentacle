@@ -275,14 +275,20 @@ import {
 import type { SessionLiveness } from "./session-reaper.ts";
 import type { ReleaseFacts } from "./session-release.ts";
 import {
+  REFRESH_AT_USER_MESSAGES,
   TITLE_TIMEOUT_MS,
   type TitleState,
   applyGenerated,
+  applyRefreshed,
   applyRename,
   cleanTitle,
+  realUserMessages,
+  refreshInput,
+  refreshPast,
+  refreshRequest,
   renameText,
-  shouldGenerate,
   titleInput,
+  titleJob as titleJobFor,
   titleRequest,
   titleText,
 } from "./session-title.ts";
@@ -1362,6 +1368,12 @@ export class HostedSession implements TitleGateMember {
   private readonly leaveGate: () => void;
   /** Failed title requests in this incarnation (an abort by the slot is not one). */
   private titleFailures = 0;
+  /**
+   * The one-time title refresh is still due (docs/feat/session-title-refresh.md):
+   * set at construction from the history (past the point or compacted → off),
+   * on `/clear`; cleared when the refresh settles. In memory only, by design.
+   */
+  private refreshArmed = true;
   /** The autonomous wake (`SessionWake`); absent = never. */
   private readonly wake: SessionWake | undefined;
   /**
@@ -1514,6 +1526,7 @@ export class HostedSession implements TitleGateMember {
       }
     }
     this.session = session;
+    this.refreshArmed = !refreshPast(session.messages);
     // `browserRegistered` waits for a port (`attachBrowser`): at construction the
     // host may have no browser at all (a pod, a plain daemon), and a session
     // that can never reach the browser must not have to build its agent's tool
@@ -5749,7 +5762,7 @@ export class HostedSession implements TitleGateMember {
    * call was aborted by this turn and waits for exactly this moment (T3).
    */
   private kickTitle(): void {
-    if (!this.closed && this.titleModel && this.title.source === "auto") {
+    if (!this.closed && this.titleModel && (this.title.source === "auto" || this.mayRefresh())) {
       this.wantsTitle = true;
     }
     this.gate.wake();
@@ -5779,13 +5792,33 @@ export class HostedSession implements TitleGateMember {
   }
 
   private mayGenerate(): boolean {
-    return shouldGenerate({
+    return this.dueTitle() !== null;
+  }
+
+  private dueTitle(): "first" | "refresh" | null {
+    return titleJobFor({
       state: this.title,
       messages: this.session.messages,
       failures: this.titleFailures,
       inFlight: this.titleJob !== null,
       closed: this.closed,
+      refreshArmed: this.refreshArmed,
     });
+  }
+
+  /** The one-time refresh is due by the history alone (the wish's trigger). */
+  private mayRefresh(): boolean {
+    return (
+      this.refreshArmed &&
+      titleJobFor({
+        state: this.title,
+        messages: this.session.messages,
+        failures: this.titleFailures,
+        inFlight: false,
+        closed: this.closed,
+        refreshArmed: true,
+      }) === "refresh"
+    );
   }
 
   /** Abort the title request in flight (synchronous). Not a failure: the next quiet moment retries. */
@@ -5806,8 +5839,18 @@ export class HostedSession implements TitleGateMember {
    */
   private async generateTitle(): Promise<void> {
     const model = this.titleModel;
-    const input = titleInput(this.session.messages);
-    if (!model || !input) {
+    const due = this.dueTitle();
+    // A first title that is only now possible, with the conversation already at
+    // the refresh point, IS the refresh: one call, not two (OD3).
+    const refreshing =
+      due === "refresh" ||
+      (due === "first" &&
+        this.refreshArmed &&
+        realUserMessages(this.session.messages).length >= REFRESH_AT_USER_MESSAGES);
+    const refresh = refreshing ? refreshInput(this.session.messages) : null;
+    const first = refreshing ? null : titleInput(this.session.messages);
+    const request = refresh ? refreshRequest(refresh) : first ? titleRequest(first) : null;
+    if (!model || !request) {
       // Nothing to ask with or about (a settings sync took the model away): the
       // wish is dropped here, never left standing first in the gate's queue
       // (Review round 1, F2).
@@ -5837,7 +5880,7 @@ export class HostedSession implements TitleGateMember {
     let gaveWay = false;
     try {
       for await (const event of model.stream({
-        ...titleRequest(input),
+        ...request,
         signal: job.signal,
         onSlot: restartClock,
       })) {
@@ -5889,8 +5932,18 @@ export class HostedSession implements TitleGateMember {
       this.gate.wake();
       return;
     }
-    const next = applyGenerated(this.title, text);
-    if (next === this.title || next.source === "auto") {
+    // A late FIRST title (over `auto`) takes the refresh's input but applies as a first.
+    const next =
+      due === "refresh" ? applyRefreshed(this.title, text) : applyGenerated(this.title, text);
+    if (refreshing) {
+      // Settled with a title (even an equal one): the refresh is done for good.
+      this.refreshArmed = false;
+    }
+    if (
+      next === this.title ||
+      next.source === "auto" ||
+      (refreshing && this.title.source === "model" && next.text === this.title.text)
+    ) {
       this.gate.wake();
       return;
     }
@@ -6094,6 +6147,8 @@ export class HostedSession implements TitleGateMember {
     if (this.title.source !== "user") {
       this.title = { source: "auto" };
     }
+    // The fresh chat gets its own refresh at its third message.
+    this.refreshArmed = true;
     const result = this.session.clearConversation(() => this.historyReplaced("clear"));
     // The session approvals go for everyone, running children included (QB).
     if (this.grants) {
