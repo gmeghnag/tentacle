@@ -434,7 +434,14 @@ export function useSessionLink(host: SessionLinkHost): SessionLinkLayer {
       abortRef.current = controller;
       stoppedHereRef.current = false;
       // No local bubble: its `user_message` (the daemon's prompt) draws it.
-      stateRef.current = startContinuation(stateRef.current, Date.now());
+      // A turn already running at the attach counts from its real start
+      // (docs/fix/detach-open-items.md slice B); a skewed value never shows a
+      // negative timer.
+      const now = Date.now();
+      stateRef.current = startContinuation(
+        stateRef.current,
+        Math.min(activity.startedAt ?? now, now),
+      );
       setScrollOffset(0);
       flushNow();
       void streamTurn(() => activity.events, controller, { foreign: true });

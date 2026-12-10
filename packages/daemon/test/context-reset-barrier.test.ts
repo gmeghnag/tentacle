@@ -199,7 +199,7 @@ describe("context_reset: the daemon's mid-turn barrier", () => {
     expect(barrier?.mandatory).toBe(true);
     if (!barrier || !atBarrier?.since || !before) throw new Error("no barrier");
     // The exact property the client needs: the cut names the turn (not null).
-    expect(atBarrier.turn).toEqual({ turnId: "t1" });
+    expect(atBarrier.turn).toMatchObject({ turnId: "t1" });
     expect(atBarrier.since.seq).toBe(barrier.seq);
     expect(atBarrier.since.epoch).not.toBe(before.epoch);
     expect(atBarrier.messages as ChatMessage[]).toEqual([...FRESH]);
@@ -281,7 +281,7 @@ describe("an in-turn AUTO-compaction's barrier (review round 1 H1)", () => {
       cause: "auto_compact",
     });
     // The cut names the running turn, so a resync can rebuild it…
-    expect(atBarrier?.turn).toEqual({ turnId: "t1" });
+    expect(atBarrier?.turn).toMatchObject({ turnId: "t1" });
     expect(atBarrier?.messages as ChatMessage[]).toEqual([...FRESH]);
     // …and the compacted history is the one persisted, mid-turn.
     expect(captures).toContainEqual({ messages: [...FRESH], turnId: "t1" });

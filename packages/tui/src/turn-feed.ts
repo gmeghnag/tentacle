@@ -20,6 +20,8 @@ export type SessionActivity =
       readonly kind: "turn";
       readonly turnId: string;
       readonly events: AsyncIterable<SessionEvent>;
+      /** When it started, by this client's clock (an attach mid-turn); absent: now. */
+      readonly startedAt?: number;
       /** Stop it, whoever started it. */
       cancel(): void;
     }

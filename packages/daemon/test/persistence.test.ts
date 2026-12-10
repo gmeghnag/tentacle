@@ -309,7 +309,10 @@ describe("daemon persistence: what is written, when", () => {
     const restored = r2.host.restore(record);
     expect(restored.running).toBe(true);
     const page = restored.snapshotPage();
+    // No `elapsedMs`: a resumed turn's start is unknown, never guessed
+    // (docs/fix/detach-open-items.md D3).
     expect(page.turn).toEqual({ turnId: "T1" });
+    expect(page.turn && "elapsedMs" in page.turn).toBe(false);
     expect(shape(page.messages)).toEqual(["user:go", "assistant[c1,c2,c3]", "tool(c1):look ok"]);
     // A retry of the client's prompt joins the running turn (no restart end any more).
     expect(restored.prompt("T1", go)).toEqual({ turnId: "T1" });

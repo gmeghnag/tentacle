@@ -424,4 +424,22 @@ describe("the turn of each update (T-Br)", () => {
     });
     expect(turns(step)).toEqual(["R"]);
   });
+
+  test("a snapshot's `turnStartedAt` reaches the reset untouched; absent stays absent", () => {
+    const resyncing: StreamState = { ...initialStream, phase: "resyncing" };
+    const base = {
+      kind: "snapshot",
+      messages: [],
+      since: { epoch: "e1", seq: 5 },
+      turn: "R",
+      now: 0,
+    };
+    const resetOf = (input: StreamInput) =>
+      reduceStream(resyncing, input).out.find((o) => o.kind === "reset");
+    const aged = resetOf({ ...base, turnStartedAt: 1_234 } as StreamInput);
+    expect(aged && "turnStartedAt" in aged ? aged.turnStartedAt : undefined).toBe(1_234);
+    const plain = resetOf(base as StreamInput);
+    expect(plain).toBeDefined();
+    expect(plain && "turnStartedAt" in plain).toBe(false);
+  });
 });

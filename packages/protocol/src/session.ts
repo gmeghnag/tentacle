@@ -685,7 +685,16 @@ export const SnapshotParamsSchema = z.object({
 export type SnapshotParams = z.infer<typeof SnapshotParamsSchema>;
 
 /** The turn running at the cut (its `turn_start` is at or before `since`). */
-export const SnapshotTurnSchema = z.object({ turnId: TurnIdSchema });
+export const SnapshotTurnSchema = z.object({
+  turnId: TurnIdSchema,
+  /**
+   * How long the turn has been running, by the daemon's clock, when the
+   * snapshot was taken — a duration, so no clock skew between the peers.
+   * Absent when unknown (a turn resumed after a daemon restart). Display only
+   * (docs/fix/detach-open-items.md slice B).
+   */
+  elapsedMs: z.number().int().min(0).optional(),
+});
 export type SnapshotTurn = z.infer<typeof SnapshotTurnSchema>;
 
 // --- the session's queue (docs/feat/queued-broadcast.md) -----------------

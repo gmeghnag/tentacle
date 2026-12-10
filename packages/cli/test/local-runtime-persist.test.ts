@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Agent, type TitleState } from "@tentacle/agent";
@@ -244,4 +244,102 @@ describe("T2 `persist: false`: a daemon-owned uid is never written from here", (
   // is never called), while dropping the FLAG (`saving = true`) turns all
   // three red — so the flag is what stops every write path, and the aside gate
   // stays defence-in-depth for a log nobody expected.
+});
+
+// docs/fix/detach-open-items.md slice A (item 7): `dispose` seals its
+// controllers after its last flush, like `release` and `quit`. A turn the
+// close ends would otherwise read back on the closed peer and raise a false
+// "Session not saved" — while the rows on disk are the same either way.
+class HangSecond implements ModelProvider {
+  readonly id = "hang-second";
+  calls = 0;
+  async *stream(request: ChatRequest): AsyncIterable<StreamEvent> {
+    this.calls++;
+    if (this.calls === 1) {
+      yield { type: "text", delta: "first" };
+      yield { type: "done" };
+      return;
+    }
+    yield { type: "text", delta: "partial" };
+    await new Promise<void>((resolve) => {
+      request.signal?.addEventListener("abort", () => resolve());
+    });
+    throw new Error("aborted");
+  }
+}
+
+const logTypes = async (root: string): Promise<string[]> => {
+  const out: string[] = [];
+  for (const entry of await readdir(root, { recursive: true })) {
+    if (!String(entry).endsWith(".jsonl")) {
+      continue;
+    }
+    for (const line of (await readFile(join(root, String(entry)), "utf8")).split("\n")) {
+      if (line.trim() === "") {
+        continue;
+      }
+      const row = JSON.parse(line) as { type?: string; message?: { role?: string } };
+      out.push(row.message?.role ?? row.type ?? "?");
+    }
+  }
+  return out;
+};
+
+describe("dispose mid-turn (detach-open-items item 7)", () => {
+  test("no 'not saved' notice, and turn one is still on disk", async () => {
+    // Mutation: drop the seal in `dispose` → the closed peer's read-back
+    // reaches `onFlushError` and the notice row goes red.
+    const host = new SessionHost({
+      defaultCwd: dir,
+      createAgent: () => ({
+        agent: new Agent({
+          model: new HangSecond(),
+          tools: new ToolRegistry(),
+          env,
+          systemPrompt: "s",
+        }),
+        permissions: new PermissionBroker(),
+      }),
+    } as ConstructorParameters<typeof SessionHost>[0]);
+    const [daemonCh, clientCh] = createChannelPair();
+    new Connection(daemonCh, host);
+    const notices: string[] = [];
+    const saver = new SessionSaver(new LogSessionStore(join(dir, "laptop")), (text) =>
+      notices.push(noticePlainText(text)),
+    );
+    const runtime = await createLocalRuntime({
+      channel: clientCh,
+      disposeTransport: () => {},
+      permissions: new PermissionBroker(),
+      saver,
+      cwd: dir,
+      model: "m",
+      resume: null,
+    });
+    const ctl = runtime.createSession();
+    await drain(ctl.send("one"));
+    await flushed(ctl);
+    const it = ctl.send("two")[Symbol.asyncIterator]();
+    await it.next(); // the second turn is live
+    const turn = (async () => {
+      try {
+        for (;;) {
+          if ((await it.next()).done) {
+            break;
+          }
+        }
+      } catch {}
+    })();
+    await runtime.dispose();
+    const lines = await saver.drain();
+    await turn;
+    // Any flush the close's turn end triggered has settled before we look.
+    await saver.drain();
+    expect(lines).toEqual([]);
+    expect(notices.filter((n) => n.includes("not saved"))).toEqual([]);
+    const types = await logTypes(join(dir, "laptop"));
+    expect(types).toContain("turn_end");
+    expect(types).toContain("user");
+    expect(types).toContain("assistant");
+  });
 });

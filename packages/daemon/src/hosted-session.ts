@@ -1177,7 +1177,9 @@ export class HostedSession implements TitleGateMember {
   private compacting = false;
   private activeTurnId: string | null = null;
   /** Every turn this session accepted, by client `turnId`, for its lifetime (retries). */
-  private readonly turns = new Map<string, { end?: TurnEnd }>();
+  // `startedAt` (this daemon's clock) only for a turn started HERE: a restored
+  // or resumed turn has no known start, so a snapshot sends no age for it.
+  private readonly turns = new Map<string, { end?: TurnEnd; startedAt?: number }>();
   /**
    * The turns `session/send_now` started (memory only): their end carries
    * `delivered: true`. An unstarted one ends `delivered: false` (`endUnstarted`).
@@ -2935,6 +2937,18 @@ export class HostedSession implements TitleGateMember {
    * the slice before it — same epoch only, `StaleCursor` otherwise. `limit`
    * omitted: everything up to the end, in one page.
    */
+  /**
+   * The snapshot's running turn, with its age when this daemon started it (a
+   * duration: no clock skew for the client to handle). A restored or resumed
+   * turn has no known start → no age (docs/fix/detach-open-items.md D3).
+   */
+  private snapshotTurn(turnId: string): NonNullable<SnapshotResult["turn"]> {
+    const startedAt = this.turns.get(turnId)?.startedAt;
+    return startedAt === undefined
+      ? { turnId }
+      : { turnId, elapsedMs: Math.max(0, Math.round(this.now() - startedAt)) };
+  }
+
   snapshotPage(cursor?: string, limit?: number): SnapshotResult {
     const cut = this.cut;
     let end = cut.length;
@@ -2950,7 +2964,9 @@ export class HostedSession implements TitleGateMember {
       // prefix), so a client may pair them by index (docs/fix/mobile-open-at-end.md).
       times: this.log.timesOf(start, end),
       ...(cursor === undefined ? { since: { epoch: cut.epoch, seq: cut.seq } } : {}),
-      ...(cursor === undefined && cut.turnId !== null ? { turn: { turnId: cut.turnId } } : {}),
+      ...(cursor === undefined && cut.turnId !== null
+        ? { turn: this.snapshotTurn(cut.turnId) }
+        : {}),
       ...(start > 0 ? { cursor: `${cut.epoch}/${start}` } : {}),
       ...(cursor === undefined ? { title: this.wireTitle() } : {}),
       // As of the cut, like the history: later changes are in the replay.
@@ -4173,7 +4189,7 @@ export class HostedSession implements TitleGateMember {
     const controller = new AbortController();
     this.controller = controller;
     this.activeTurnId = turnId;
-    this.turns.set(turnId, {});
+    this.turns.set(turnId, { startedAt: this.now() });
     // D2: ACCEPTED, and keyed to THIS turn (the checks above may still refuse the
     // next call) — the only point where a turn can become the person's own.
     if (own === true) this.ownerTurns.add(turnId);
@@ -4395,7 +4411,7 @@ export class HostedSession implements TitleGateMember {
     const controller = new AbortController();
     this.controller = controller;
     this.activeTurnId = next.turnId;
-    this.turns.set(next.turnId, {});
+    this.turns.set(next.turnId, { startedAt: this.now() });
     this.sendNowTurns.add(next.turnId);
     this.successor = null;
     // A turn start, like `prompt`'s (task 1's `session/list` key).

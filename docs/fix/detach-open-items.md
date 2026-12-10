@@ -256,6 +256,20 @@ exit).
    Clamp `min(startedAt, Date.now())` in that call (a skewed value never shows a
    negative timer). No new view logic beyond that one expression.
 
+**Amendment (executor, 2026-12-10): the snapshot names only a turn AT the
+cut.** D3's "a fresh TUI never attaches by replay" does not hold for a turn
+still in its FIRST model round. The cut moves only at a committed round or a
+barrier (`recordCut`, `hosted-session.ts` ~3017). Until then, a fresh
+`session/open` gets a snapshot with no `turn`, and the turn arrives as the
+REPLAYED `turn_start` (`startForeign` from the update path). The age is then
+unknown and is not guessed: `startedAt` stays absent and the timer counts from
+the attach. Shown by the journey test's second row. A turn that has run long
+enough to matter has almost always committed a tool round, so the slice covers
+the filed case. Covering the first round too would need a new wire fact (an age
+on the replayed `turn_start`, or a `running` member on the snapshot that is
+independent of the cut). That is a design choice for the orchestrator, outside
+the approved shape; it is recorded here and not built.
+
 ### Files
 
 Slice A: `packages/cli/src/local-runtime.ts` (dispose); test
@@ -321,7 +335,98 @@ reachable by the agent, say so and the orchestrator asks the owner.
 
 ## Execution
 
-*— (executor), (date)*
+*— claude-opus-5-5, 2026-12-10*
+
+**Load-bearing check (re-run first): holds.** `seal()` sets `sealed`
+(`local-runtime.ts:1169-1171`); a sealed `flush()` returns before any read
+(`:721-725`); a sealed read error is not reported (`:715`).
+
+**Slice A — DONE.** `packages/cli/src/local-runtime.ts` `dispose`: after
+`await allFlushed()`, every controller is sealed (the same loop as `release`),
+then `closeSessions` as before. Test: `local-runtime-persist.test.ts`, "dispose
+mid-turn (detach-open-items item 7)". It is the repro as a real test: notices
+contain no "not saved", `saver.drain()` is `[]`, and the log still holds
+`user`/`assistant`/`turn_end` of turn one.
+- RED on the unfixed code: `+ "Warning · Session not saved — could not read the
+  history back: peer is closed · …"`. GREEN after the fix.
+- Mutation = the red run (no seal). `local-runtime`, `relay`, `attach-run` and
+  `session-hop` tests: 282 pass.
+
+**Slice B — DONE as approved, with one limit found (Amendment under Design).**
+In dependency order:
+1. `protocol/src/session.ts` `SnapshotTurnSchema.elapsedMs` (optional int ≥ 0).
+   `protocol.json` regenerated with `bun run schema:export`; drift test 22 pass.
+2. `daemon/src/hosted-session.ts`:
+   - the `turns` record gains `startedAt?`, set to `this.now()` at the turn start
+     and at the send-now successor;
+   - NOT at the restored turn (`:1500`) or the resumed turn (`resume`);
+   - a new private `snapshotTurn(turnId)` adds
+     `elapsedMs: max(0, round(now − startedAt))`.
+3. `client`:
+   - `Snap.turnElapsedMs` from the first page;
+   - the snapshot step input gets `turnStartedAt = clock.now() − elapsedMs`;
+   - the reducer passes it to `reset` untouched;
+   - both reset sites (`onReset`, `onContextReset`) pass it to `startForeign`,
+     but only for a turn NOT already tracked (`turnFor(…) ??`);
+   - `startForeign` puts `startedAt` on the raised `turn` activity.
+4. `tui/src/useSessionLink.ts`:
+   `startContinuation(state, Math.min(activity.startedAt ?? now, now))`.
+
+Tests, each RED first:
+- Daemon (`history-cut.test.ts`): injected clock, 90 s → `{turnId, elapsedMs:
+  90000}`; a clock stepped back → `0`. Red: the field was missing.
+- Resumed turn (`persistence.test.ts` B1): asserts there is no `elapsedMs`.
+  Mutation: `startedAt` set on the resumed turn → red (`+ "elapsedMs": 0`).
+- Reducer (`session-reducer.test.ts`): `turnStartedAt` passes through; absent
+  stays absent. Red: `Received: undefined`.
+- Journey (`client/test/turn-age-attach.test.ts`): real `SessionHost` with an
+  injected clock + `Connection`, and two `RemoteClient`s. B's clock runs an hour
+  behind the daemon. A's turn commits one tool round and hangs; the daemon
+  clock moves +90 s; B attaches. Asserts
+  `startedAt === CLIENT_NOW − 90 000`. Red: `Received: undefined`.
+  - Row 2 (a turn still in its first round, so not at the cut) asserts
+    `startedAt` is absent. That is the limit described in the Amendment.
+- Forward compat (`snapshot-times.test.ts`): an older raw daemon sends `turn`
+  without `elapsedMs` → no `startedAt`.
+- TUI (`app-session-link-layer.test.tsx`; the plan named `app.test.tsx`, but
+  this file already raises `turn` activities): `startedAt = now − 90 s` →
+  `Working… 1m 3Xs`. Red: `Working… 0s`. A start in the future → the timer
+  reaches `1s`.
+
+**Mutations (all red, then reverted):**
+- daemon `snapshotTurn` returns `{turnId}` only → journey row 1 red;
+- `onReset`/`onContextReset` drop `out.turnStartedAt` → journey row 1 red;
+- resumed turn given a start → B1 red;
+- the TUI clamp dropped → the future-start row red: the timer stays pinned at
+  `0s`. My first version of that row asserted only `0s`, which passed under the
+  mutation, so it was vacuous: `formatDuration` already floors a negative at 0.
+  I rewrote it to assert that the timer advances.
+- The pre-change hook (always `Date.now()`) is the TUI row's red run.
+
+**Drift from Implementation:**
+- (a) The first-round limit (Amendment).
+- (b) `tui/src/turn-feed.ts` changed too: the TUI's structural copy of
+  `SessionActivity` gained `startedAt?`.
+- (c) `daemon/test/context-reset-barrier.test.ts`: two `toEqual({turnId})` →
+  `toMatchObject`. The turn now carries its age; those tests pin the turn's
+  identity.
+- (d) The TUI test file (above).
+
+No `protocol.d/` note: an optional strip field (AGENTS §7).
+
+**Narrow runs:** every touched file plus `serve-persistence`,
+`context-reset-barrier`, `snapshot-times`, the client test dir and the TUI
+foreign-turn files. All green except
+`client/test/chart-args-roundtrip.test.ts`: it cannot resolve `@tentacle/core`
+from `apps/mobile/src`, because this worktree has no `apps/mobile/node_modules`.
+That is environmental; no mobile file was touched. Biome is clean on every
+changed file. Whole-repo typecheck, lint and test were not run (the
+orchestrator's gate).
+
+**Live use: NOT done.** A real `tentacle attach` to a detached run mid-turn
+needs a container engine. This session could not query podman (permission
+prompt, non-interactive). The task stays `execution` until the owner checks the
+timer once.
 
 ## Review
 

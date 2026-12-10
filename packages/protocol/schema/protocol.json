@@ -8113,6 +8113,10 @@
     "SnapshotTurn": {
       "additionalProperties": true,
       "properties": {
+        "elapsedMs": {
+          "minimum": 0,
+          "type": "integer"
+        },
         "turnId": {
           "$ref": "#/$defs/TurnId"
         }
