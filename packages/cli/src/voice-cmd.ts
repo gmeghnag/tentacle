@@ -17,6 +17,8 @@ import { helperPathCandidates } from "@tentacle/tui";
 import type { VoiceConfig } from "@tentacle/tui";
 import type { Subprocess } from "bun";
 import { EXIT } from "./exit-code.ts";
+import { tildePath } from "./pod-stderr-log.ts";
+import { type Message, type Voice, msg } from "./say.ts";
 import {
   VOICE_BY_HAND,
   type VoiceFacts,
@@ -33,6 +35,8 @@ export interface VoiceCmdDeps {
   readonly config: VoiceConfig;
   readonly out: (text: string) => void;
   readonly err: (text: string) => void;
+  /** The ONE voice (docs/feat/cli-voice-subcommands.md OD1). */
+  readonly say: Voice;
   /** Run the helper with inherited stdio and return its exit code. */
   readonly runHelper: (path: string, args: readonly string[]) => Promise<number>;
   /** Does this path exist? (`existsSync` in production.) */
@@ -95,12 +99,15 @@ function statusArgs(config: VoiceConfig): string[] {
 }
 
 /** The notice a missing helper earns: what the user can DO, never a silent exit. */
-export function helperMissingNotice(searched: readonly string[]): string {
-  return [
-    "[error] the voice helper (tentacle-voice) was not found",
-    `searched: ${searched.join(", ")}`,
-    "install it with: curl -fsSL tentacle.so/install | sh   (from source: bun run voice:build; or set voice.helperPath)",
-  ].join("\n");
+export function helperMissingNotice(searched: readonly string[]): Message {
+  return msg.error("voice.helper_missing", {
+    what: "Voice helper not found",
+    why: [
+      `searched: ${searched.map((p) => tildePath(p)).join(", ")}`,
+      "install: curl -fsSL tentacle.so/install | sh (from source: bun run voice:build, or set voice.helperPath)",
+    ].join("\n"),
+    exit: EXIT.failed,
+  });
 }
 
 /**
@@ -116,20 +123,34 @@ export async function voiceCommand(
   const [verb, ...rest] = positional;
   if (verb !== "setup" && verb !== "status" && verb !== "remove") {
     deps.err(
-      verb === undefined
-        ? `[error] missing argument\nusage: ${VOICE_USAGE}\n`
-        : `[error] unknown argument ${JSON.stringify(verb)}\nusage: ${VOICE_USAGE}\n`,
+      deps.say.error("usage.invalid", {
+        what: verb === undefined ? "Missing argument" : `Unknown argument ${JSON.stringify(verb)}`,
+        usage: VOICE_USAGE,
+        exit: EXIT.usage,
+      }),
     );
     return EXIT.usage;
   }
   // A stray word after the verb is an error, not something to guess at.
   if (verb === "status" && rest.length > 0) {
-    deps.err(`[error] unexpected argument ${JSON.stringify(rest[0])}\nusage: ${VOICE_USAGE}\n`);
+    deps.err(
+      deps.say.error("usage.invalid", {
+        what: `Unexpected argument ${JSON.stringify(rest[0])}`,
+        usage: VOICE_USAGE,
+        exit: EXIT.usage,
+      }),
+    );
     return EXIT.usage;
   }
   if (verb !== "status" && rest.some((word) => word !== "--yes" && word !== "-y")) {
     const bad = rest.find((word) => word !== "--yes" && word !== "-y");
-    deps.err(`[error] unexpected argument ${JSON.stringify(bad)}\nusage: ${VOICE_USAGE}\n`);
+    deps.err(
+      deps.say.error("usage.invalid", {
+        what: `Unexpected argument ${JSON.stringify(bad)}`,
+        usage: VOICE_USAGE,
+        exit: EXIT.usage,
+      }),
+    );
     return EXIT.usage;
   }
   // The confirmation, from EITHER the parser's bools or a literal word: `main`
@@ -176,7 +197,7 @@ export async function voiceCommand(
   const exists = deps.exists ?? existsSync;
   const helper = candidates.find((path) => exists(path));
   if (helper === undefined) {
-    deps.err(`${helperMissingNotice(candidates)}\n`);
+    deps.err(deps.say.render(helperMissingNotice(candidates)));
     return 1;
   }
 

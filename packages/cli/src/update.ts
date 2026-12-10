@@ -11,6 +11,7 @@
 import { constants, existsSync } from "node:fs";
 import { access, chown as fsChown, mkdir, readdir, rm, stat } from "node:fs/promises";
 import { basename, dirname, join, relative } from "node:path";
+import { EXIT } from "./exit-code.ts";
 import { POD_BINARY_TARGETS, configBinPath } from "./pod-binary-build.ts";
 import {
   type FetchLike,
@@ -21,6 +22,8 @@ import {
   fetchSha256Sums,
 } from "./pod-binary-download.ts";
 import type { PodBinaryTarget } from "./pod-binary.ts";
+import { tildePath } from "./pod-stderr-log.ts";
+import { type Voice, whyOf } from "./say.ts";
 import { replaceExecutable, sweepAsides } from "./self-replace.ts";
 import {
   MIN_UPDATE_VERSION,
@@ -50,6 +53,8 @@ export interface UpdateDeps {
    * and the install's own marker. `"dev"` is refused.
    */
   readonly appVersion: string;
+  /** The ONE voice (docs/feat/cli-voice-subcommands.md OD1). */
+  readonly say: Voice;
   /** The running executable (`process.execPath`), the file the CLI update replaces. */
   readonly execPath: string;
   /** `<configDir>`: the pod binaries go in `<configDir>/bin/`. */
@@ -236,12 +241,16 @@ function releaseError(error: unknown, tag: string, repo: string): Error {
 
 /** Run `tentacle update`; returns the process exit code. */
 export async function runUpdate(options: UpdateOptions, deps: UpdateDeps): Promise<number> {
-  const { out, err } = deps;
+  const { out, err, say } = deps;
   if (deps.appVersion === "dev") {
     err(
-      "[update] this tentacle runs from source (version dev): it never overwrites the `bun` executable. Update the checkout instead: git pull && bun install && bun run compile\n",
+      say.error("update.source_build", {
+        what: "Can't update a source checkout",
+        next: "git pull && bun install && bun run compile",
+        exit: EXIT.failed,
+      }),
     );
-    return 1;
+    return EXIT.failed;
   }
   const repo = deps.repo ?? RELEASE_REPO;
   const rename = deps.rename ?? commitDownload;
@@ -337,14 +346,23 @@ export async function runUpdate(options: UpdateOptions, deps: UpdateDeps): Promi
       if (deps.platform === "win32") {
         // D10: no `sudo` on Windows — write access, or a user-dir reinstall.
         err(
-          `[update error] ${installDir} is not writable, so ${deps.execPath} cannot be replaced. Re-run from a terminal with write access to that folder, or reinstall it into your user directory with install.ps1\n`,
+          say.error("update.not_writable", {
+            what: `Couldn't replace ${tildePath(deps.execPath, undefined, deps.platform)}`,
+            why: `${tildePath(installDir, undefined, deps.platform)} is not writable\nrun with write access, or reinstall with install.ps1`,
+            exit: EXIT.failed,
+          }),
         );
-        return 1;
+        return EXIT.failed;
       }
       err(
-        `[update error] ${installDir} is not writable, so ${deps.execPath} cannot be replaced. Re-run with the rights to write there, keeping your config dir:\n  sudo TENTACLE_CONFIG_DIR=${deps.configDir} ${deps.execPath} update${options.version ? ` --version ${targetTag}` : ""}\n`,
+        say.error("update.not_writable", {
+          what: `Couldn't replace ${tildePath(deps.execPath)}`,
+          why: `${tildePath(installDir)} is not writable`,
+          next: `sudo TENTACLE_CONFIG_DIR=${deps.configDir} ${deps.execPath} update${options.version ? ` --version ${targetTag}` : ""}`,
+          exit: EXIT.failed,
+        }),
       );
-      return 1;
+      return EXIT.failed;
     }
     // The dirs this run creates (for the sudo chown below).
     const createdDirs: string[] = [];
@@ -359,8 +377,14 @@ export async function runUpdate(options: UpdateOptions, deps: UpdateDeps): Promi
         }
       }
       if (!(await isWritable(binDir))) {
-        err(`[update error] ${binDir} is not writable; fix its permissions and re-run\n`);
-        return 1;
+        err(
+          say.error("update.not_writable", {
+            what: "Couldn't write the pod binaries",
+            why: `${tildePath(binDir)} is not writable`,
+            exit: EXIT.failed,
+          }),
+        );
+        return EXIT.failed;
       }
     }
 
@@ -456,8 +480,10 @@ export async function runUpdate(options: UpdateOptions, deps: UpdateDeps): Promi
     );
     return 0;
   } catch (error) {
-    err(`[update error] ${error instanceof Error ? error.message : String(error)}\n`);
-    return 1;
+    err(
+      say.error("update.failed", { what: "Couldn't update", ...whyOf(error), exit: EXIT.failed }),
+    );
+    return EXIT.failed;
   } finally {
     for (const temp of staged) {
       await rm(temp, { force: true });

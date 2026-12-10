@@ -46,6 +46,7 @@ export * from "./read-range.ts";
 export * from "./tool-run-groups.ts";
 export * from "./chart/index.ts";
 export * from "./diagram/index.ts";
+export * from "./scene3d/index.ts";
 export * from "./hooks.ts";
 export * from "./image-sniff.ts";
 export * from "./secret-path.ts";

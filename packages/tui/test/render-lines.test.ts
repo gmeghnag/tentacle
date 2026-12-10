@@ -1338,6 +1338,15 @@ describe("toolTitle labels", () => {
     expect(toolTitle(tool("chart", '{"type":"line"}')).subtitle).toBe('{"type":"line"}');
   });
 
+  // docs/feat/scene3d-core.md: a 3D scene's row names the scene, never its JSON.
+  test("scene3d shows its title, and the raw args when it has none", () => {
+    expect(toolTitle(tool("scene3d", '{"v":1,"title":"Balcony","objects":[]}'))).toEqual({
+      label: "Scene",
+      subtitle: "Balcony",
+    });
+    expect(toolTitle(tool("scene3d", '{"v":1}')).subtitle).toBe('{"v":1}');
+  });
+
   // docs/feat/model-diagrams.md D2 (T2.8): the same for a diagram — its source is
   // many lines of Mermaid, and the title is what the user reads above it.
   test("diagram shows its title, and the raw args when it has none", () => {

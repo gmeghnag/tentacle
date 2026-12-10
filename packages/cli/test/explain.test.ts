@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { keyDoc, leafPaths, renderConfigKeysTable } from "@tentacle/config";
 import {
   explain,
-  explainErrorText,
+  explainError,
   promptHint,
   renderExplainJson,
   renderExplainText,
@@ -417,9 +417,15 @@ describe("a multi-word key is a prompt, not a typo (LOW 2 / O1)", () => {
     expect(hint).toBe(
       "to send this as a prompt, use: tentacle -- explain explain how config works",
     );
-    expect(explainErrorText(result, { hint })).toContain(
-      "to send this as a prompt, use: tentacle --",
-    );
+    // The hint is data now: `why` says what it is, `next` is the dim command.
+    const message = explainError(result, { promptWords: ["explain", "explain how config works"] });
+    expect(message).toMatchObject({
+      level: "error",
+      code: "config.unknown_key",
+      why: "to send it as a prompt:",
+      next: "tentacle -- explain explain how config works",
+      exit: 2,
+    });
   });
 
   test("a single misspelt word still gets its suggestions, not the prompt hint", () => {
@@ -480,6 +486,8 @@ describe("explain an unknown key", () => {
   test("a key no close match names says it may belong to a newer version", () => {
     const result = explain("futuristic.widget");
     expect(result.ok).toBe(false);
-    expect(explainErrorText(result)).toContain("not known to this version");
+    const message = explainError(result);
+    expect(message).toMatchObject({ level: "error", code: "config.unknown_key", exit: 2 });
+    expect(message.level === "error" ? message.why : "").toContain("a newer tentacle added");
   });
 });

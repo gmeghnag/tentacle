@@ -35,11 +35,21 @@ type PairCommand = (options: PairCommandOptions) => Promise<number>;
 /** `<repo>/packages/cli/src/pair.ts`, from this file's own location. */
 const PAIR_MODULE = new URL("../../../packages/cli/src/pair.ts", import.meta.url).href;
 
+/** `<repo>/packages/cli/src/say.ts`: the voice `pairCommand` now requires. */
+const SAY_MODULE = new URL("../../../packages/cli/src/say.ts", import.meta.url).href;
+
 let loaded: Promise<PairCommand> | undefined;
 
 /** The real `pairCommand` (loaded once). */
 export function loadPairCommand(): Promise<PairCommand> {
-  loaded ??= import(PAIR_MODULE).then((module: { pairCommand: PairCommand }) => module.pairCommand);
+  loaded ??= Promise.all([import(PAIR_MODULE), import(SAY_MODULE)]).then(
+    ([pair, say]: [
+      { pairCommand: (options: PairCommandOptions & { say: unknown }) => Promise<number> },
+      { createVoice: (options: { colour: boolean }) => unknown },
+    ]) =>
+      (options) =>
+        pair.pairCommand({ ...options, say: say.createVoice({ colour: false }) }),
+  );
   return loaded;
 }
 

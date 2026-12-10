@@ -70,6 +70,8 @@ import {
   originText,
 } from "./config-effective.ts";
 import { EXIT } from "./exit-code.ts";
+import { tildePath } from "./pod-stderr-log.ts";
+import { type Message, type SayCode, msg, whyOf } from "./say.ts";
 
 /** What `stat` says about the config file. */
 export interface FileStat {
@@ -175,10 +177,11 @@ export interface ConfigRunInput {
   readonly show?: (text: string) => void;
 }
 
+/** What a `config` run answers: stdout's data, and the messages `main` renders with the ONE voice (OD2). */
 export interface ConfigRunResult {
   readonly code: number;
   readonly out: string;
-  readonly err: string;
+  readonly messages: readonly Message[];
 }
 
 const MAX_SUGGESTIONS = 3;
@@ -189,6 +192,30 @@ const allPaths = (): readonly string[] => [
 ];
 
 const line = (text: string): string => `${text}\n`;
+
+interface Parts {
+  readonly what: string;
+  readonly why?: string;
+  readonly errno?: string;
+  readonly next?: string;
+}
+
+/** A refusal: nothing happened, exit 1 (a runtime failure) or 2 (the command line was wrong). */
+const refusal = (exit: 1 | 2, id: SayCode, parts: Parts, out = ""): ConfigRunResult => ({
+  code: exit,
+  out,
+  messages: [msg.error(id, { ...parts, exit })],
+});
+
+/** A «no» to a confirm: one grey line, exit 130 (OD3). */
+const declined = (text: string, out = ""): ConfigRunResult => ({
+  code: EXIT.interrupted,
+  out,
+  messages: [msg.info("confirm.declined", text)],
+});
+
+/** `<~path>` in a message. */
+const tp = (path: string): string => tildePath(path);
 
 /** `**`-free mention of a path: the config file as the user wrote it. */
 const shown = (path: string): string => `\`${path}\``;
@@ -212,18 +239,28 @@ interface Target {
 
 const unknownKey = (key: string): ConfigRunResult => {
   const suggestions = nearestKeys(key, allPaths(), MAX_SUGGESTIONS);
-  const hint =
-    suggestions.length === 0
-      ? "run `tentacle explain` to see the top-level keys"
-      : `did you mean ${suggestions.join(", ")}?`;
-  return { code: 1, out: "", err: line(`[error] unknown config key "${key}"`) + line(hint) };
+  return {
+    code: EXIT.usage,
+    out: "",
+    messages: [
+      msg.error("config.unknown_key", {
+        what: `Unknown config key ${key}`,
+        why:
+          suggestions.length === 0
+            ? "the top-level keys:"
+            : `did you mean ${suggestions.join(", ")}?`,
+        ...(suggestions.length === 0 ? { next: "tentacle explain" } : {}),
+        exit: EXIT.usage,
+      }),
+    ],
+  };
 };
 
 /** A key + the target file → its concrete segments and its canonical path. */
 function resolveTarget(key: string, profile: string | undefined): Target | ConfigRunResult {
   const checked = checkSegments(key);
   if (!checked.ok) {
-    return { code: 1, out: "", err: line(`[error] ${checked.error}`) };
+    return refusal(EXIT.usage, "config.bad_key", { what: checked.error });
   }
   const segments =
     profile !== undefined ? ["profiles", profile, ...checked.segments] : [...checked.segments];
@@ -250,23 +287,19 @@ function secretOnArgv(key: string, paths: readonly string[]): ConfigRunResult {
   const leaf = paths[0] ?? key;
   // A key's own command sits beside it (`models.<n>.apiKeyCommand`, models-map).
   const command = leaf.endsWith(".apiKey") ? `${leaf}Command` : "model.apiKeyCommand";
-  return {
-    code: 1,
-    out: "",
-    err:
-      line(
-        `[error] refusing a secret on the command line: ${which} would be visible in your shell history and in \`ps\``,
-      ) +
-      line(`read it from stdin instead:  printf '%s\\n' "$KEY" | tentacle config ${leaf} -`) +
-      line(`or with no value, it is prompted for without echo:  tentacle config ${leaf}`) +
-      line(
-        `better: store a command that prints it — tentacle config ${command} "pass show tentacle" (see \`tentacle explain ${command}\`)`,
-      ),
-  };
+  return refusal(EXIT.usage, "config.secret_on_argv", {
+    what: "Refusing a secret on the command line",
+    why: [
+      `${which} would show in shell history and ps`,
+      `or pipe it: printf '%s\\n' "$KEY" | tentacle config ${leaf} -`,
+      `better: store a command that prints it: tentacle config ${command} "pass show tentacle"`,
+    ].join("\n"),
+    next: `tentacle config ${leaf}`,
+  });
 }
 
 const isRunResult = (value: Target | ConfigRunResult): value is ConfigRunResult =>
-  "code" in value && "err" in value;
+  "code" in value && "messages" in value;
 
 /** The config file's text and stat as READ, or a refusal to read it. */
 type Snapshot =
@@ -300,24 +333,17 @@ function kindOf(
   } catch (error) {
     return {
       ok: false,
-      result: {
-        code: 1,
-        out: "",
-        err: line(
-          `[error] cannot read ${shown(path)}: ${error instanceof Error ? error.message : String(error)} — nothing was changed`,
-        ),
-      },
+      result: refusal(1, "config.unreadable", {
+        what: `Couldn't read ${tp(path)}`,
+        ...whyOf(error),
+      }),
     };
   }
 }
 
 const notRegularFile = (path: string): Snapshot => ({
   ok: false,
-  result: {
-    code: 1,
-    out: "",
-    err: line(`[error] ${shown(path)} is not a regular file — nothing was changed`),
-  },
+  result: refusal(1, "config.not_a_file", { what: `${tp(path)} is not a regular file` }),
 });
 
 /**
@@ -340,13 +366,10 @@ function readSnapshot(fs: ConfigFs, configPath: string): Snapshot {
     } catch (error) {
       return {
         ok: false,
-        result: {
-          code: 1,
-          out: "",
-          err: line(
-            `[error] ${shown(configPath)}: ${error instanceof Error ? error.message : String(error)}`,
-          ),
-        },
+        result: refusal(1, "config.unreadable", {
+          what: `Couldn't read ${tp(configPath)}`,
+          ...whyOf(error),
+        }),
       };
     }
     const targetKind = kindOf(fs, real);
@@ -379,24 +402,17 @@ function readSnapshot(fs: ConfigFs, configPath: string): Snapshot {
     if (stat.kind !== "file") {
       return {
         ok: false,
-        result: {
-          code: 1,
-          out: "",
-          err: line(`[error] ${shown(real)} is not a regular file — nothing was changed`),
-        },
+        result: refusal(1, "config.not_a_file", { what: `${tp(real)} is not a regular file` }),
       };
     }
     text = fs.readText(real);
   } catch (error) {
     return {
       ok: false,
-      result: {
-        code: 1,
-        out: "",
-        err: line(
-          `[error] cannot read ${shown(real)}: ${error instanceof Error ? error.message : String(error)}`,
-        ),
-      },
+      result: refusal(1, "config.unreadable", {
+        what: `Couldn't read ${tp(real)}`,
+        ...whyOf(error),
+      }),
     };
   }
   return {
@@ -433,13 +449,11 @@ function planRefusal(
   extra: { details?: readonly string[]; hint?: string },
   key: string,
 ): ConfigRunResult {
-  const lines = [
-    line(`[error] ${error}`),
-    ...(extra.details ?? []).map((detail) => line(`  ${detail}`)),
-  ];
-  const hint =
-    extra.hint ?? `nothing was changed; check the key's schema with: tentacle explain ${key}`;
-  return { code: 1, out: "", err: lines.join("") + line(hint) };
+  const hint = extra.hint ?? `check the key's schema with: tentacle explain ${key}`;
+  return refusal(1, "config.plan_refused", {
+    what: error,
+    why: [...(extra.details ?? []), hint].join("\n"),
+  });
 }
 
 /**
@@ -463,13 +477,10 @@ function writeOnce(
   } catch (error) {
     return {
       kind: "failed",
-      result: {
-        code: 1,
-        out: "",
-        err: line(
-          `[error] cannot write in ${shown(dirname(real))}: ${error instanceof Error ? error.message : String(error)} — nothing was changed`,
-        ),
-      },
+      result: refusal(1, "config.write_failed", {
+        what: `Couldn't write ${tp(dirname(real))}`,
+        ...whyOf(error),
+      }),
     };
   }
   // The window between our read and this rename is the whole race: re-check
@@ -497,13 +508,10 @@ function writeOnce(
     fs.remove(temp);
     return {
       kind: "failed",
-      result: {
-        code: 1,
-        out: "",
-        err: line(
-          `[error] cannot replace ${shown(real)}: ${error instanceof Error ? error.message : String(error)} — nothing was changed`,
-        ),
-      },
+      result: refusal(1, "config.write_failed", {
+        what: `Couldn't write ${tp(real)}`,
+        ...whyOf(error),
+      }),
     };
   }
   return { kind: "written" };
@@ -535,13 +543,10 @@ async function valueText(
     if (input.readStdin === undefined) {
       return {
         ok: false,
-        result: {
-          code: 1,
-          out: "",
-          err: line(
-            "[error] no value: stdin cannot be read here — pass the value, or `-` for stdin",
-          ),
-        },
+        result: refusal(EXIT.usage, "config.no_stdin", {
+          what: "No value",
+          why: "stdin cannot be read here · pass the value, or - for stdin",
+        }),
       };
     }
     return { ok: true, text: trimOneNewline(await input.readStdin()) };
@@ -594,11 +599,11 @@ const isObjectNode = (node: KeyNode): boolean =>
  * way to LOOK at it is `get` — `unset` deletes the whole section, which is not
  * what "show me this" means. Keeping the `unset` hint for a leaf given `""`.
  */
-const objectNeedsValue = (path: string): ConfigRunResult => ({
-  code: 1,
-  out: "",
-  err: line(`[error] ${path} needs a JSON object value; show it with: tentacle config get ${path}`),
-});
+const objectNeedsValue = (path: string): ConfigRunResult =>
+  refusal(EXIT.usage, "config.needs_object", {
+    what: `${path} needs a JSON object value`,
+    next: `tentacle config get ${path}`,
+  });
 
 const yesAnswer = (answer: string): boolean => /^(y|yes)$/i.test(answer.trim());
 
@@ -651,9 +656,7 @@ async function write(
     if (!raw.ok) {
       // A cancel at the hidden prompt is not an error to explain: 130 is what a
       // Ctrl+C answers everywhere else in the CLI (LOW-7).
-      return "cancelled" in raw && raw.cancelled
-        ? { code: 130, out: "", err: line("cancelled") }
-        : raw.result;
+      return "cancelled" in raw && raw.cancelled ? declined("Not changed") : raw.result;
     }
     emptyValue = raw.text === "";
     // An object given an empty value (`subagents ""`, an empty `-`) is the same
@@ -664,17 +667,15 @@ async function write(
     const typed = typeConfigValue(node, raw.text);
     if (!typed.ok) {
       // The value is NOT echoed: for a secret leaf that would leak it (eval A4).
-      return {
-        code: 1,
-        out: "",
-        err:
-          line(`[error] ${op.key}: ${typed.error}`) +
-          (raw.text === ""
-            ? line(
-                `an empty value is not a setting — to remove the key, use: tentacle config unset ${op.key}`,
-              )
-            : line(`nothing was changed; \`tentacle explain ${op.key}\` shows its type`)),
-      };
+      return refusal(EXIT.usage, "config.bad_value", {
+        what: `${op.key}: ${typed.error}`,
+        ...(raw.text === ""
+          ? {
+              why: "an empty value is not a setting · to remove the key:",
+              next: `tentacle config unset ${op.key}`,
+            }
+          : { next: `tentacle explain ${op.key}` }),
+      });
     }
     editOp = { kind: "set", value: typed.value };
     // HIGH-1: a secret INSIDE an argv value (an object or array holding an
@@ -691,13 +692,7 @@ async function write(
     const parsed = parseConfigText(snapshot.text);
     const exists = parsed.ok ? readPath(parsed.value, target.segments) : { found: false as const };
     if (!exists.found) {
-      return {
-        code: 1,
-        out: "",
-        err: line(
-          `[error] ${op.key} is not set in ${shown(input.configPath)} — nothing was changed`,
-        ),
-      };
+      return refusal(1, "config.not_set", { what: `${op.key} is not set` });
     }
     if (!input.yes && isDestructive(snapshot.text, target.segments)) {
       const what =
@@ -705,17 +700,14 @@ async function write(
           ? "profile"
           : "section";
       if (input.ask === undefined) {
-        return {
-          code: EXIT.usage,
-          out: "",
-          err: line(
-            `[error] unsetting ${op.key} removes a whole ${what} — pass --yes to do it without asking`,
-          ),
-        };
+        return refusal(EXIT.usage, "confirm.needs_yes", {
+          what: `Unsetting ${op.key} removes a whole ${what}`,
+          why: "pass --yes, or run it in a terminal",
+        });
       }
       const answer = await input.ask(`unset ${op.key} (a whole ${what})? [y/N] `);
       if (!yesAnswer(answer)) {
-        return { code: EXIT.interrupted, out: "", err: line("not changed.") };
+        return declined("Not changed");
       }
     }
     editOp = { kind: "delete" };
@@ -742,13 +734,10 @@ async function write(
       try {
         fs.ensureDir(dirname(snapshot.real));
       } catch (error) {
-        return {
-          code: 1,
-          out: "",
-          err: line(
-            `[error] cannot create ${shown(dirname(snapshot.real))}: ${error instanceof Error ? error.message : String(error)}`,
-          ),
-        };
+        return refusal(1, "config.write_failed", {
+          what: `Couldn't create ${tp(dirname(snapshot.real))}`,
+          ...whyOf(error),
+        });
       }
     }
     const written = writeOnce(fs, snapshot.real, plan.text, snapshot.mode, snapshot.stamp);
@@ -762,13 +751,10 @@ async function write(
     // so the plan is rebuilt, not reused), then the honest refusal.
     attempts++;
     if (attempts > 1) {
-      return {
-        code: 1,
-        out: "",
-        err: line(
-          `[error] ${shown(input.configPath)} changed while editing — nothing was changed; try again`,
-        ),
-      };
+      return refusal(1, "config.changed_meanwhile", {
+        what: `${tp(input.configPath)} changed while editing`,
+        why: "try again",
+      });
     }
     snapshot = readSnapshot(fs, input.configPath);
     if (!snapshot.ok) {
@@ -786,7 +772,7 @@ async function write(
     out.push(line(`unset ${where(target)} in ${shown(input.configPath)}`));
   }
   out.push(line(appliesToText(doc)));
-  const err: string[] = [];
+  const messages: Message[] = [];
   const secret = secretOf(target.segments.join("."));
   if (op.kind === "set" && secret !== undefined) {
     const mode = (snapshot.mode & 0o777).toString(8).padStart(4, "0");
@@ -794,14 +780,16 @@ async function write(
     if ((snapshot.mode & 0o077) !== 0) {
       // Warn, never chmod silently (eval A4): the file is the user's, and only
       // the write itself is ours.
-      err.push(
-        line(
-          `[warning] ${shown(input.configPath)} is readable by other users (mode ${mode}); it now holds a secret — chmod 600 it`,
-        ),
+      messages.push(
+        msg.warning("config.world_readable", {
+          what: `${tp(input.configPath)} is readable by other users (mode ${mode})`,
+          why: "it now holds a secret",
+          next: `chmod 600 ${tp(input.configPath)}`,
+        }),
       );
     }
   }
-  return { code: 0, out: out.join(""), err: err.join("") };
+  return { code: 0, out: out.join(""), messages };
 }
 
 /** The effective entry for `key`, built from the file as it was parsed. */
@@ -846,10 +834,10 @@ function effectiveGet(entry: EffectiveEntry, key: string, input: ConfigRunInput)
         value: entry.value ?? entry.text,
         origin: originText(entry.origin),
       })}\n`,
-      err: "",
+      messages: [],
     };
   }
-  return { code: 0, out: line(effectiveLine(entry)), err: "" };
+  return { code: 0, out: line(effectiveLine(entry)), messages: [] };
 }
 
 /** `get`: the value AS STORED, masked when secret; an unset KEY answers with its
@@ -862,7 +850,7 @@ function get(input: ConfigRunInput, op: Extract<ConfigOp, { kind: "get" }>): Con
     return target;
   }
   if (fs.kind(input.configPath) === "missing") {
-    return { code: 1, out: "", err: line(`[error] no config file at ${shown(input.configPath)}`) };
+    return refusal(1, "config.no_file", { what: `No config file at ${tp(input.configPath)}` });
   }
   const snapshot = readSnapshot(fs, input.configPath);
   if (!snapshot.ok) {
@@ -885,14 +873,13 @@ function get(input: ConfigRunInput, op: Extract<ConfigOp, { kind: "get" }>): Con
     const doc = docForKey(target.segments.join("."));
     const fallback =
       doc?.defaultText ?? (doc?.default === undefined ? undefined : JSON.stringify(doc.default()));
-    return {
-      code: 1,
-      out: "",
-      err:
-        line(`[error] ${op.key} is not set in ${shown(input.configPath)}`) +
-        (fallback !== undefined ? line(`default: ${fallback}`) : "") +
-        (effective !== undefined ? line("nothing is set, so there is no effective value") : ""),
-    };
+    return refusal(1, "config.not_set", {
+      what: `${op.key} is not set`,
+      why: [
+        ...(fallback !== undefined ? [`default: ${fallback}`] : []),
+        ...(effective !== undefined ? ["nothing is set, so there is no effective value"] : []),
+      ].join("\n"),
+    });
   }
   // HIGH-2: every form renders the MASKED tree, never `found.value` — an object
   // used to be emitted raw by `--json`, so `get model --json` printed the key.
@@ -901,10 +888,10 @@ function get(input: ConfigRunInput, op: Extract<ConfigOp, { kind: "get" }>): Con
     return {
       code: 0,
       out: `${JSON.stringify({ key: target.segments.join("."), value: masked })}\n`,
-      err: "",
+      messages: [],
     };
   }
-  return { code: 0, out: line(renderStored(masked, target.segments)), err: "" };
+  return { code: 0, out: line(renderStored(masked, target.segments)), messages: [] };
 }
 
 /**
@@ -914,7 +901,11 @@ function get(input: ConfigRunInput, op: Extract<ConfigOp, { kind: "get" }>): Con
 function listSet(input: ConfigRunInput): ConfigRunResult {
   const fs = input.fs ?? nodeConfigFs;
   if (fs.kind(input.configPath) === "missing") {
-    return { code: 0, out: "", err: line(`[error] no config file at ${shown(input.configPath)}`) };
+    return {
+      code: 0,
+      out: "",
+      messages: [msg.info("config.no_file", `No config file at ${tp(input.configPath)}`)],
+    };
   }
   const snapshot = readSnapshot(fs, input.configPath);
   if (!snapshot.ok) {
@@ -930,11 +921,7 @@ function listSet(input: ConfigRunInput): ConfigRunResult {
       : (readPath(parsed.value, ["profiles", input.profile]) as { found: boolean; value?: unknown })
           .value;
   if (input.profile !== undefined && scope === undefined) {
-    return {
-      code: 1,
-      out: "",
-      err: line(`[error] no profile "${input.profile}" in ${shown(input.configPath)}`),
-    };
+    return refusal(1, "config.no_profile", { what: `No profile ${input.profile}` });
   }
   const prefix = input.profile === undefined ? [] : ["profiles", input.profile];
   const lines = flattenStored(scope, prefix);
@@ -943,15 +930,23 @@ function listSet(input: ConfigRunInput): ConfigRunResult {
     const entries = lines.map(
       (entry) => `${JSON.stringify(entry.path)}: ${JSON.stringify(entry.value)}`,
     );
-    return { code: 0, out: entries.length === 0 ? "{}\n" : `{${entries.join(",")}}\n`, err: "" };
+    return {
+      code: 0,
+      out: entries.length === 0 ? "{}\n" : `{${entries.join(",")}}\n`,
+      messages: [],
+    };
   }
   if (lines.length === 0) {
-    return { code: 0, out: "", err: line(`no settings in ${shown(input.configPath)}`) };
+    return {
+      code: 0,
+      out: "",
+      messages: [msg.info("config.no_settings", `No settings in ${tp(input.configPath)}`)],
+    };
   }
   return {
     code: 0,
     out: `${lines.map((entry) => `${entry.path} = ${entry.text}`).join("\n")}\n`,
-    err: "",
+    messages: [],
   };
 }
 
@@ -981,11 +976,7 @@ function listAll(input: ConfigRunInput): ConfigRunResult {
     // refusal, in the same words `--set` uses.
     const defined = readPath(parsed?.value ?? {}, ["profiles", profile]);
     if (!defined.found) {
-      return {
-        code: 1,
-        out: "",
-        err: line(`[error] no profile "${profile}" in ${shown(input.configPath)}`),
-      };
+      return refusal(1, "config.no_profile", { what: `No profile ${profile}` });
     }
   }
   const file = parsed?.value ?? {};
@@ -993,11 +984,9 @@ function listAll(input: ConfigRunInput): ConfigRunResult {
     // A config file is a JSON OBJECT. Saying so is honest; walking a string or an
     // array as if it were settings would invent paths (`0 = "x"`) that the
     // loader will refuse anyway.
-    return {
-      code: 1,
-      out: "",
-      err: line(`[error] ${shown(input.configPath)}: a config file is a JSON object`),
-    };
+    return refusal(1, "config.not_object", {
+      what: `${tp(input.configPath)} is not a JSON object`,
+    });
   }
   const entries = effectiveEntries({
     fileConfig: file as never,
@@ -1012,18 +1001,27 @@ function listAll(input: ConfigRunInput): ConfigRunResult {
         origin: originText(entry.origin),
       }),
     );
-    return { code: 0, out: rows.length === 0 ? "[]\n" : `[${rows.join(",")}]\n`, err: "" };
+    // A JSON array on STDOUT (data). The ratchet's one false positive here
+    // (docs/feat/cli-voice-subcommands.md OD7): it is not a `[tag]`.
+    return { code: 0, out: rows.length === 0 ? "[]\n" : `[${rows.join(",")}]\n`, messages: [] };
   }
-  const missing = present ? "" : line(`[error] no config file at ${shown(input.configPath)}`);
+  const missing: Message[] = present
+    ? []
+    : [
+        msg.info(
+          "config.no_file",
+          `No config file at ${tp(input.configPath)} · showing the defaults`,
+        ),
+      ];
   // Keys a newer tentacle wrote that this version ignores at start (D6): the
   // same two lines the start-up notice prints, never a change to the file.
-  const ignoredNotes = ignoredKeyNotices(ignoredKeysOf(file))
-    .map((notice) => line(`[notice] ${notice}`))
-    .join("");
+  const ignoredNotes = ignoredKeyNotices(ignoredKeysOf(file)).map((notice) =>
+    msg.info("config.ignored_key", notice),
+  );
   return {
     code: 0,
     out: `${entries.map(effectiveLine).join("\n")}\n`,
-    err: missing + ignoredNotes,
+    messages: [...missing, ...ignoredNotes],
   };
 }
 
@@ -1032,7 +1030,7 @@ export async function runConfig(input: ConfigRunInput): Promise<ConfigRunResult>
   const op = input.op;
   switch (op.kind) {
     case "path":
-      return { code: 0, out: line(input.configPath), err: "" };
+      return { code: 0, out: line(input.configPath), messages: [] };
     case "list":
       return op.setOnly ? listSet(input) : listAll(input);
     case "get":
@@ -1041,7 +1039,7 @@ export async function runConfig(input: ConfigRunInput): Promise<ConfigRunResult>
       return migrate(input);
     case "docs":
       // Printed by `main` BEFORE this runs (it reads no file); never reached.
-      return { code: 0, out: "", err: "" };
+      return { code: 0, out: "", messages: [] };
     case "set":
     case "unset":
       return write(op, input);
@@ -1112,17 +1110,13 @@ async function migrate(input: ConfigRunInput): Promise<ConfigRunResult> {
     : undefined;
   const plan = planMigration(snapshot.text, envOf(input), former);
   if (plan.kind === "nothing") {
-    return { code: 0, out: line("nothing to migrate"), err: "" };
+    return { code: 0, out: line("nothing to migrate"), messages: [] };
   }
   if (plan.kind === "refused") {
-    return {
-      code: 1,
-      out: "",
-      err:
-        line(`[error] cannot migrate ${shown(input.configPath)}: ${plan.error}`) +
-        plan.details.map((detail) => line(`  ${detail}`)).join("") +
-        line("nothing was changed"),
-    };
+    return refusal(1, "config.migrate_refused", {
+      what: `Couldn't migrate ${tp(input.configPath)}`,
+      why: [plan.error, ...plan.details].join("\n"),
+    });
   }
   const notes = [
     ...(plan.serverChange !== undefined ? [line(plan.serverChange)] : []),
@@ -1141,18 +1135,17 @@ async function migrate(input: ConfigRunInput): Promise<ConfigRunResult> {
       : []),
   ].join("");
   const preview = maskedDiff(plan.before, plan.after) + notes;
-  const refuse = (reason: string, out = ""): ConfigRunResult => ({
-    code: 1,
-    out,
-    err: line(`[error] ${reason} — nothing was changed`),
-  });
+  const refuse = (what: string, out = "", why?: string): ConfigRunResult =>
+    refusal(1, "config.migrate_refused", { what, ...(why === undefined ? {} : { why }) }, out);
   let shownPreview = preview;
   if (!input.yes) {
     if (input.ask === undefined) {
-      return {
-        ...refuse("there is no terminal to ask on: pass --yes to migrate", preview),
-        code: EXIT.usage,
-      };
+      return refusal(
+        EXIT.usage,
+        "confirm.needs_yes",
+        { what: "Migrating needs confirming", why: "pass --yes, or run it in a terminal" },
+        preview,
+      );
     }
     if (input.show !== undefined) {
       input.show(preview);
@@ -1160,7 +1153,7 @@ async function migrate(input: ConfigRunInput): Promise<ConfigRunResult> {
     }
     const answer = await input.ask("write this? [y/N] ");
     if (!yesAnswer(answer)) {
-      return { code: EXIT.interrupted, out: shownPreview, err: line("not changed.") };
+      return declined("Not changed", shownPreview);
     }
   }
   const backup = join(
@@ -1170,25 +1163,19 @@ async function migrate(input: ConfigRunInput): Promise<ConfigRunResult> {
   try {
     fs.createNew(backup, snapshot.text);
   } catch (error) {
-    return refuse(
-      `cannot make the backup ${shown(backup)}: ${error instanceof Error ? error.message : String(error)}`,
-      shownPreview,
-    );
+    return refuse(`Couldn't make the backup ${tp(backup)}`, shownPreview, whyOf(error).why);
   }
   const written = writeOnce(fs, snapshot.real, plan.text, snapshot.mode, snapshot.stamp);
   if (written.kind !== "written") {
     fs.remove(backup);
     return written.kind === "failed"
       ? written.result
-      : refuse(
-          `${shown(input.configPath)} changed while you were looking; try again`,
-          shownPreview,
-        );
+      : refuse(`${tp(input.configPath)} changed while you were looking`, shownPreview, "try again");
   }
   return {
     code: 0,
     out: `${shownPreview}${line(`migrated ${shown(input.configPath)}; backup: ${shown(backup)}`)}`,
-    err: "",
+    messages: [],
   };
 }
 

@@ -239,6 +239,9 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
     // Who exits on SIGTERM/SIGHUP once a shell command ran (the net that does so
     // is POSIX-only): two cases per signal, one held and one not.
     ["packages/cli/test/signal-owner.test.ts", 4],
+    // (fix/process-tests-parallel-flake): the temp dir is the scratch's /tmp
+    // sibling — a /tmp path; win32 bases it on the OS temp dir (TEMP/TMP: T1).
+    ["packages/cli/test/test-env-guard.test.ts", 1],
     // +1 (fix/windows-test-triage-2): the `sudo` uid:gid hand-back; no sudo on win32.
     ["packages/cli/test/update.test.ts", 1],
     ["packages/cli/test/voice-tui-config.test.ts", 1],
@@ -259,7 +262,8 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
     ["packages/tools/test/heic-convert.test.ts", 2],
     // SIGHUP delivery to a real process (docs/feat/windows-signals.md T5), and a
     // real pty closing under the TUI (docs/fix/apps-down-on-exit.md).
-    ["packages/tui/test/terminal-exit-net.test.ts", 2],
+    // +1 (fix/tui-orphan-spin): a revoked pty with no SIGHUP ends the real TUI.
+    ["packages/tui/test/terminal-exit-net.test.ts", 3],
   ],
 };
 

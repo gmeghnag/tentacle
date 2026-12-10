@@ -17,6 +17,8 @@ import {
   type HooksTrustResult,
 } from "@tentacle/protocol";
 import { EXIT } from "./exit-code.ts";
+import { tildePath } from "./pod-stderr-log.ts";
+import type { Voice } from "./say.ts";
 
 export const TRUST_FILENAME = "hooks-trust.json";
 
@@ -218,18 +220,25 @@ export function hooksTrustCommand(
     readonly out: (line: string) => void;
     /** STDERR: `usage`, the "no stored …" notes. */
     readonly err: (line: string) => void;
+    readonly say: Voice;
   },
 ): number {
-  const { out, err } = io;
+  const { out, err, say } = io;
   if (args.positional[0] !== "trust" || (!args.list && args.revoke === undefined)) {
-    err("usage: tentacle hooks trust --list | --revoke <folder>\n");
+    err(
+      say.error("usage.invalid", {
+        what: "Missing argument",
+        usage: "tentacle hooks trust --list | --revoke <folder>",
+        exit: EXIT.usage,
+      }),
+    );
     return EXIT.usage;
   }
   if (args.list) {
     const entries = store.list();
     // An empty list is an empty stdout; the note is stderr's.
     if (entries.length === 0) {
-      err("no stored project hooks decisions\n");
+      err(say.info("hooks.none", "No stored project hooks decisions"));
     }
     for (const [folder, entry] of entries) {
       out(`${entry.decision}\t${entry.hash.slice(0, 12)}\t${folder}\n`);
@@ -250,8 +259,13 @@ export function hooksTrustCommand(
     out(`revoked: ${folder}\n`);
     return 0;
   }
-  err(`no stored decision for ${folder}\n`);
-  return 1;
+  err(
+    say.error("hooks.not_found", {
+      what: `No stored decision for ${tildePath(folder)}`,
+      exit: EXIT.failed,
+    }),
+  );
+  return EXIT.failed;
 }
 
 /**

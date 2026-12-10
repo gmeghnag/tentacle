@@ -79,7 +79,7 @@ describe("tentacle explain", () => {
     expect(out).toBe("");
     expect(err).toContain("modle");
     expect(err).toContain("model");
-    expect(err.startsWith("[error]")).toBe(true);
+    expect(err.startsWith("Error · Unknown config key modle")).toBe(true);
   });
 
   test("--all is the flat leaf list on STDOUT", async () => {
@@ -145,7 +145,12 @@ describe("tentacle explain", () => {
     // would have sent.
     const { code, err } = await run(["how does X work", "--json"]);
     expect(code).toBe(2);
-    expect(err).toContain("to send this as a prompt, use: tentacle -- explain how does X work");
+    // `--json` is the command's own flag, so the refusal is ONE JSON object (cli-voice-json).
+    expect(JSON.parse(err)).toMatchObject({
+      code: "config.unknown_key",
+      next: "tentacle -- explain how does X work",
+      exit: 2,
+    });
     expect(err).not.toContain("--json\n");
   });
 

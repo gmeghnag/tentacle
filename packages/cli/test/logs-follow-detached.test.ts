@@ -349,7 +349,7 @@ describe("logs -f <run-name>: the pod's watcher", () => {
       // dial (config read, index lookup, the exec bridge) is a lot of real I/O to
       // assume done in 40 ms, and under load it was not — `p.calls` was still empty.
       onErr: (text) => {
-        if (text.includes(`watching ${UID}`)) watching.resolve();
+        if (text.includes(`Watching ${UID.slice(0, 8)}`)) watching.resolve();
       },
     });
     await watching.promise;
@@ -367,7 +367,7 @@ describe("logs -f <run-name>: the pod's watcher", () => {
       .filter((line) => line !== "")
       .map((line) => (JSON.parse(line) as { type: string }).type);
     expect(kinds).toContain("closed");
-    expect(done.err).toContain(`watching ${UID}`);
+    expect(done.err).toContain(`Watching ${UID.slice(0, 8)}`);
     // A follower never touches the workload's life: no create, no delete, no net.
     expect(
       p.calls.filter((call) => ["create", "remove", "removeBestEffort"].includes(call)),
@@ -406,7 +406,7 @@ describe("logs -f <run-name>: the pod's watcher", () => {
     const run = logs([name, "-f", "--json"], {
       hostFor: p.hostFor,
       onErr: (text) => {
-        if (text.includes(`watching ${UID}`)) watching.resolve();
+        if (text.includes(`Watching ${UID.slice(0, 8)}`)) watching.resolve();
       },
     });
     await watching.promise;
@@ -430,7 +430,7 @@ describe("logs -f <run-name>: the pod's watcher", () => {
     expect(done.err).toContain("has ended");
     // No laptop copy of that session exists here, so the read is refused by id
     // (never a dial): the point is which PATH it took.
-    expect(done.err).toContain(UID);
+    expect(done.err).toContain(UID.slice(0, 8));
     expect(done.code).toBe(1);
   });
 
@@ -466,7 +466,7 @@ describe("logs -f <run-name>: the pod's watcher", () => {
     const p = await pod();
     const done = await logs([name, "-f"], { hostFor: p.hostFor });
     expect(done.code).toBe(1);
-    expect(done.err).toContain("none of them is live");
+    expect(done.err).toContain("none of them live");
     expect(p.calls).toEqual([]);
   });
 

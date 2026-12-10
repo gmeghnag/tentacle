@@ -24,6 +24,9 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
   // A chart is shown, never acted on: the row reads `Chart`, the way `Read`/
   // `Edit` are the display names of the fs tools (docs/feat/model-charts.md D3).
   chart: "Chart",
+  // A 3D scene is shown, never acted on: the row reads `Scene`
+  // (docs/feat/scene3d-core.md).
+  scene3d: "Scene",
   // A diagram is shown, never acted on either: the row reads `Diagram`
   // (docs/feat/model-diagrams.md D2).
   diagram: "Diagram",

@@ -815,6 +815,8 @@ function toolSubtitle(
     // reads above it, and the spec itself is many hundred characters
     // (docs/feat/model-charts.md D3). The phone mirrors this case for case.
     case "chart":
+    // A 3D scene's row names the scene, not its JSON (docs/feat/scene3d-core.md).
+    case "scene3d":
     // A diagram's row likewise names it, not its Mermaid source
     // (docs/feat/model-diagrams.md D2).
     case "diagram":

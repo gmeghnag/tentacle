@@ -1,0 +1,406 @@
+{
+  "v": 1,
+  "title": "Balcone 4,20 × 1,30 m",
+  "units": "m",
+  "objects": [
+    {
+      "id": "wall",
+      "type": "box",
+      "size": [4.2, 2.9, 0.15],
+      "at": [0, 1.45, -0.725],
+      "material": "plaster"
+    },
+    {
+      "id": "slab",
+      "type": "box",
+      "size": [4.2, 0.15, 1.3],
+      "at": [0, 0.075, 0],
+      "material": "concrete"
+    },
+    {
+      "id": "glassFront",
+      "type": "box",
+      "size": [4.2, 0.96, 0.02],
+      "at": [0, 0.63, 0.64],
+      "material": "glass"
+    },
+    {
+      "id": "glassLeft",
+      "type": "box",
+      "size": [0.02, 0.96, 1.3],
+      "at": [-2.09, 0.63, 0],
+      "material": "glass"
+    },
+    {
+      "id": "glassRight",
+      "type": "box",
+      "size": [0.02, 0.96, 1.3],
+      "at": [2.09, 0.63, 0],
+      "material": "glass"
+    },
+    {
+      "id": "handFront",
+      "type": "box",
+      "size": [4.2, 0.04, 0.05],
+      "at": [0, 1.13, 0.64],
+      "material": "metal"
+    },
+    {
+      "id": "handLeft",
+      "type": "box",
+      "size": [0.05, 0.04, 1.3],
+      "at": [-2.09, 1.13, 0],
+      "material": "metal"
+    },
+    {
+      "id": "handRight",
+      "type": "box",
+      "size": [0.05, 0.04, 1.3],
+      "at": [2.09, 1.13, 0],
+      "material": "metal"
+    },
+    {
+      "id": "table",
+      "type": "group",
+      "at": [0, 0.15, 0.05],
+      "children": [
+        {
+          "type": "cylinder",
+          "radius": 0.4,
+          "height": 0.03,
+          "at": [0, 0.725, 0],
+          "segments": 48,
+          "material": "wood"
+        },
+        {
+          "type": "cylinder",
+          "radius": 0.03,
+          "height": 0.7,
+          "at": [0, 0.35, 0],
+          "segments": 16,
+          "material": "metal"
+        },
+        {
+          "type": "cylinder",
+          "radius": 0.2,
+          "height": 0.02,
+          "at": [0, 0.01, 0],
+          "segments": 32,
+          "material": "metal"
+        }
+      ]
+    },
+    {
+      "id": "chair1",
+      "type": "group",
+      "at": [-0.65, 0.15, 0.05],
+      "children": [
+        {
+          "type": "box",
+          "size": [0.42, 0.04, 0.42],
+          "at": [0, 0.45, 0],
+          "material": "wood"
+        },
+        {
+          "type": "box",
+          "size": [0.04, 0.4, 0.42],
+          "at": [-0.19, 0.67, 0],
+          "material": "wood"
+        },
+        {
+          "type": "cylinder",
+          "radius": 0.015,
+          "height": 0.43,
+          "at": [0.18, 0.215, 0.18],
+          "segments": 8,
+          "material": "metal"
+        },
+        {
+          "type": "cylinder",
+          "radius": 0.015,
+          "height": 0.43,
+          "at": [0.18, 0.215, -0.18],
+          "segments": 8,
+          "material": "metal"
+        },
+        {
+          "type": "cylinder",
+          "radius": 0.015,
+          "height": 0.43,
+          "at": [-0.18, 0.215, 0.18],
+          "segments": 8,
+          "material": "metal"
+        },
+        {
+          "type": "cylinder",
+          "radius": 0.015,
+          "height": 0.43,
+          "at": [-0.18, 0.215, -0.18],
+          "segments": 8,
+          "material": "metal"
+        }
+      ]
+    },
+    {
+      "id": "chair2",
+      "type": "group",
+      "at": [0.65, 0.15, 0.05],
+      "rotate": [0, 180, 0],
+      "children": [
+        {
+          "type": "box",
+          "size": [0.42, 0.04, 0.42],
+          "at": [0, 0.45, 0],
+          "material": "wood"
+        },
+        {
+          "type": "box",
+          "size": [0.04, 0.4, 0.42],
+          "at": [-0.19, 0.67, 0],
+          "material": "wood"
+        },
+        {
+          "type": "cylinder",
+          "radius": 0.015,
+          "height": 0.43,
+          "at": [0.18, 0.215, 0.18],
+          "segments": 8,
+          "material": "metal"
+        },
+        {
+          "type": "cylinder",
+          "radius": 0.015,
+          "height": 0.43,
+          "at": [0.18, 0.215, -0.18],
+          "segments": 8,
+          "material": "metal"
+        },
+        {
+          "type": "cylinder",
+          "radius": 0.015,
+          "height": 0.43,
+          "at": [-0.18, 0.215, 0.18],
+          "segments": 8,
+          "material": "metal"
+        },
+        {
+          "type": "cylinder",
+          "radius": 0.015,
+          "height": 0.43,
+          "at": [-0.18, 0.215, -0.18],
+          "segments": 8,
+          "material": "metal"
+        }
+      ]
+    },
+    {
+      "id": "vase1",
+      "type": "group",
+      "at": [-1.8, 0.15, -0.4],
+      "children": [
+        {
+          "type": "lathe",
+          "profile": [[0, 0], [0.15, 0], [0.25, 0.5], [0.27, 0.6], [0.24, 0.6]],
+          "segments": 32,
+          "material": "clay"
+        },
+        {
+          "type": "cylinder",
+          "radius": 0.24,
+          "height": 0.02,
+          "at": [0, 0.57, 0],
+          "segments": 32,
+          "material": "soil"
+        },
+        {
+          "type": "sphere",
+          "radius": 0.3,
+          "at": [0, 0.9, 0],
+          "segments": 24,
+          "material": "leaf"
+        }
+      ]
+    },
+    {
+      "id": "vase2",
+      "type": "group",
+      "at": [1.8, 0.15, -0.4],
+      "children": [
+        {
+          "type": "lathe",
+          "profile": [[0, 0], [0.15, 0], [0.25, 0.5], [0.27, 0.6], [0.24, 0.6]],
+          "segments": 32,
+          "material": "clay"
+        },
+        {
+          "type": "cylinder",
+          "radius": 0.24,
+          "height": 0.02,
+          "at": [0, 0.57, 0],
+          "segments": 32,
+          "material": "soil"
+        },
+        {
+          "type": "sphere",
+          "radius": 0.3,
+          "at": [0, 0.9, 0],
+          "segments": 24,
+          "material": "leaf"
+        }
+      ]
+    },
+    {
+      "id": "awning",
+      "type": "group",
+      "hidden": true,
+      "children": [
+        {
+          "type": "cylinder",
+          "radius": 0.06,
+          "height": 4.2,
+          "at": [0, 2.6, -0.58],
+          "rotate": [0, 0, 90],
+          "segments": 16,
+          "material": "metal"
+        },
+        {
+          "type": "box",
+          "size": [4.2, 0.03, 1.5],
+          "at": [0, 2.47, 0.1],
+          "rotate": [10, 0, 0],
+          "material": "canvas"
+        },
+        {
+          "type": "box",
+          "size": [4.2, 0.22, 0.02],
+          "at": [0, 2.27, 0.84],
+          "material": "canvas"
+        }
+      ]
+    }
+  ],
+  "materials": {
+    "plaster": {
+      "color": "#e8e1d4",
+      "roughness": 0.95
+    },
+    "concrete": {
+      "color": "#b9b4ab",
+      "roughness": 0.9
+    },
+    "glass": {
+      "color": "#cfe8f0",
+      "opacity": 0.3,
+      "roughness": 0.1
+    },
+    "metal": {
+      "color": "#555a60",
+      "metalness": 0.8,
+      "roughness": 0.4
+    },
+    "wood": {
+      "color": "#a9743f",
+      "roughness": 0.7
+    },
+    "clay": {
+      "color": "#b5651d",
+      "roughness": 0.85
+    },
+    "soil": {
+      "color": "#3b2a1d"
+    },
+    "leaf": {
+      "color": "#3f7d3a",
+      "roughness": 0.9
+    },
+    "canvas": {
+      "color": "#c0392b",
+      "roughness": 0.9
+    }
+  },
+  "lights": {
+    "preset": "day"
+  },
+  "camera": {
+    "position": [4.2, 2.4, 4.6],
+    "target": [0, 0.8, 0]
+  },
+  "dimensions": [
+    {
+      "from": [-2.1, 0.15, 0.8],
+      "to": [2.1, 0.15, 0.8],
+      "label": "4,20 m"
+    },
+    {
+      "from": [2.25, 0.15, -0.65],
+      "to": [2.25, 0.15, 0.65],
+      "label": "1,30 m"
+    },
+    {
+      "from": [-2.25, 0.15, 0.7],
+      "to": [-2.25, 1.15, 0.7],
+      "label": "Ringhiera 1,00 m"
+    },
+    {
+      "from": [2.3, 0, -0.65],
+      "to": [2.3, 2.6, -0.65],
+      "label": "Tenda a 2,60 m"
+    }
+  ],
+  "labels": [
+    {
+      "at": [0, 1, 0.05],
+      "text": "Tavolino"
+    },
+    {
+      "at": [-1.8, 1.35, -0.4],
+      "text": "Vaso"
+    },
+    {
+      "at": [1.8, 1.35, -0.4],
+      "text": "Vaso"
+    }
+  ],
+  "variants": [
+    {
+      "name": "Sera",
+      "lights": {
+        "preset": "evening",
+        "extra": [
+          {
+            "type": "point",
+            "at": [0, 1.3, 0.05],
+            "color": "#ffb866",
+            "intensity": 4
+          }
+        ]
+      }
+    },
+    {
+      "name": "Tenda aperta",
+      "show": ["awning"]
+    },
+    {
+      "name": "Dall'alto",
+      "camera": {
+        "position": [0, 7, 0.01],
+        "target": [0, 0, 0]
+      }
+    },
+    {
+      "name": "Sera + tenda",
+      "show": ["awning"],
+      "lights": {
+        "preset": "evening",
+        "extra": [
+          {
+            "type": "point",
+            "at": [0, 1.3, 0.05],
+            "color": "#ffb866",
+            "intensity": 4
+          }
+        ]
+      }
+    }
+  ]
+}

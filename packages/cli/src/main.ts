@@ -140,7 +140,7 @@ import {
 import { EXIT, type ExitCode, oneshotExit } from "./exit-code.ts";
 import {
   explain,
-  explainErrorText,
+  explainError,
   promptHint,
   renderExplainJson,
   renderExplainText,
@@ -239,6 +239,7 @@ import {
   type SayCode,
   type Voice,
   createVoice,
+  msg,
   splitWhat,
   whyOf,
   withSubject,
@@ -340,6 +341,7 @@ async function runDeviceCommands(
       term: () => pairStyleOf(io.json),
       out: io.out,
       err: io.err,
+      say: io.say,
       ...(io.ask !== undefined ? { ask: io.ask } : {}),
       // The window is deleted when `pair` is interrupted, not only on success
       // (F2). Ctrl+C is a normal way to stop waiting, so both paths share it.
@@ -378,6 +380,7 @@ async function runDeviceCommands(
       configDir: io.configDir,
       out: io.out,
       err: io.err,
+      say: io.say,
       now: io.now,
     });
   }
@@ -396,6 +399,7 @@ async function runDeviceCommands(
       configDir: io.configDir,
       out: io.out,
       err: io.err,
+      say: io.say,
       now: io.now,
     });
   }
@@ -415,6 +419,7 @@ async function runDeviceCommands(
       configDir: io.configDir,
       out: io.out,
       err: io.err,
+      say: io.say,
       now: io.now,
       // ONE project's entries (Owner Q7): `--project`, else the cwd's project if
       // the word matches there, else a unique computer-wide match.
@@ -427,6 +432,7 @@ async function runDeviceCommands(
       configDir: io.configDir,
       out: io.out,
       err: io.err,
+      say: io.say,
       now: io.now,
       yes: parsed.bools.has("yes"),
       ...(io.ask !== undefined ? { ask: io.ask } : {}),
@@ -895,7 +901,10 @@ function promptWords(args: readonly string[]): readonly string[] {
  * not be a key — no `.` and no `=` in it, and not a top-level key — because then
  * it is a sentence, not a typo'd path (`model.foo=x` gets suggestions instead).
  */
-function configPromptHint(positional: readonly string[], args: readonly string[]): string {
+function configPromptWords(
+  positional: readonly string[],
+  args: readonly string[],
+): readonly string[] | undefined {
   const first = positional[0];
   if (
     first === undefined ||
@@ -904,15 +913,20 @@ function configPromptHint(positional: readonly string[], args: readonly string[]
     first === "unset" ||
     first === "docs"
   ) {
-    return "";
+    return undefined;
   }
   if (first.includes(".") || first.includes("=")) {
-    return "";
+    return undefined;
   }
   if (topLevelKeys().includes(first)) {
-    return "";
+    return undefined;
   }
-  return `\n${promptHint(promptWords(args))}\n`;
+  return promptWords(args);
+}
+
+function configPromptHint(positional: readonly string[], args: readonly string[]): string {
+  const words = configPromptWords(positional, args);
+  return words === undefined ? "" : `\n${promptHint(words)}\n`;
 }
 
 /**
@@ -1335,6 +1349,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         runVersion: spawnVersion,
         out,
         err,
+        say,
       },
     );
   }
@@ -1350,9 +1365,9 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       // one argument, so `parseArgs` saw nothing wrong; the way back is the
       // same line, built from the argv the old build would have sent.
       err(
-        explainErrorText(result, {
-          hint: result.prompt === true ? promptHint(promptWords(args)) : undefined,
-        }),
+        say.render(
+          explainError(result, result.prompt === true ? { promptWords: promptWords(args) } : {}),
+        ),
       );
       return EXIT.usage;
     }
@@ -1390,8 +1405,8 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       const key = parsedConfig.op.key;
       const answer = explain(key, {});
       if (!answer.ok) {
-        err(explainErrorText(answer, { hint: undefined }));
-        return 1;
+        err(say.render(explainError(answer)));
+        return EXIT.usage;
       }
       const json = parsedConfig.json;
       if (key === "providers") {
@@ -1438,11 +1453,22 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     });
     // Q-A: an unknown key whose first word could not be a key path is a SENTENCE
     // (the old build sent it to the model) — say the way back.
-    const unknownHint = result.err.includes('unknown config key "')
-      ? configPromptHint(parsed.positional, args)
-      : "";
+    const sentence = configPromptWords(parsed.positional, args);
     if (result.out !== "") out(result.out);
-    if (result.err !== "") err(`${result.err}${unknownHint}`);
+    for (const m of result.messages) {
+      err(
+        say.render(
+          m.level === "error" && m.code === "config.unknown_key" && sentence !== undefined
+            ? msg.error("config.unknown_key", {
+                what: m.what,
+                why: "to send it as a prompt:",
+                next: `tentacle -- ${sentence.join(" ")}`,
+                exit: EXIT.usage,
+              })
+            : m,
+        ),
+      );
+    }
     return result.code;
   }
 
@@ -1639,6 +1665,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       git: spawnGit,
       out,
       err,
+      say,
     });
   }
 
@@ -1706,6 +1733,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       config: { ...VOICE_DEFAULTS, ...(config.voice ?? {}) },
       out,
       err,
+      say,
       runHelper: runHelperInherited,
       capture: (path, args) => runHelperCaptured(path, args),
       ...(askRemove ? { ask: askRemove } : {}),
@@ -1728,6 +1756,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       cwd: config.cwd,
       out,
       err,
+      say,
       runHelper: runHelperInherited,
       probe: (path) => probeWithHelper(path),
       ...(parsed.bools.has("yes") ? { yes: true } : {}),
@@ -1745,7 +1774,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         list: parsed.bools.has("list"),
         ...(revoke !== undefined ? { revoke } : {}),
       },
-      { out, err },
+      { out, err, say },
     );
   }
 
@@ -1816,6 +1845,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         cwd: config.cwd,
         out,
         err,
+        say,
         ...(io.logsSignal !== undefined ? { signal: io.logsSignal } : {}),
         ...(io.logsSleep !== undefined ? { sleep: io.logsSleep } : {}),
         ...(io.logsDial !== undefined ? { dial: io.logsDial } : {}),
@@ -1900,6 +1930,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       hostFor: (entry) => buildEngineHost(entry.engine, hostOptionsFor(entry)).host,
       out,
       err,
+      say,
       now: Date.now,
       home: homedir(),
       // The dim lines are `err`'s: stderr's colour decision (the same as `info`).
@@ -2120,6 +2151,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
           term: () => pairStyleOf(format.json),
           out,
           err,
+          say,
           ask: io.ask ?? askStdin,
           requireLive: true,
           signal: pairAbort.signal,

@@ -78,7 +78,7 @@ describe("config docs", () => {
   });
 
   test("an unknown key is an error; --profile, --yes and --set are refused", async () => {
-    expect((await cli(["config", "docs", "nope.nothing"])).code).toBe(1);
+    expect((await cli(["config", "docs", "nope.nothing"])).code).toBe(2);
     for (const flag of [["--profile", "x"], ["--yes"], ["--set"]]) {
       const result = await cli(["config", "docs", "model", ...flag]);
       expect(result.code).toBe(2);

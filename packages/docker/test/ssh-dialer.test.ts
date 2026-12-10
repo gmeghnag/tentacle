@@ -354,7 +354,9 @@ describe("sshDialer: process-group kill on close", () => {
     const pidFile = join(dir, `gc-${Math.random().toString(36).slice(2)}.pid`);
     writeFileSync(
       grandchild,
-      `await Bun.write(${JSON.stringify(pidFile)}, String(process.pid));\nsetInterval(() => {}, 1000); // long-lived\n`,
+      // Long-lived, but self-destructs: a run that fails before close() must not
+      // leak it for weeks (the assertion below runs within 15 s, well before 60 s).
+      `await Bun.write(${JSON.stringify(pidFile)}, String(process.pid));\nsetInterval(() => {}, 1000); // long-lived\nsetTimeout(() => process.exit(0), 60_000);\n`,
     );
     // The fake ssh spawns the grandchild (which INHERITS the ssh's process group —
     // not detached), then stays alive, so the group has two members (ssh +
