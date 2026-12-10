@@ -312,3 +312,14 @@ done the full `bun run check` against the clean lint baseline.
 - Not verified: mutation non-vacuity per test (not run in this pass).
 
 *— claude-opus-5-5, 2026-12-10*
+
+### Fix after merge (orchestrator)
+
+The full gate on the merge (the review ran touched files only) was red on
+`packages/agent/test/tool-names-parity.test.ts`: `tools/src/index.ts` re-exported
+`SCENE3D_TOOL_NAME`, and every exported `*_TOOL_NAME` counts as a shipped built-in, while
+D-S1.1 keeps the tool unregistered until S2a. Fix: the index no longer re-exports
+`scene3d.ts` (a comment says S2a exports it with its registration); the tool test imports
+it from `../src/scene3d.ts`. Full `bun run check` on the merge: see the merge commit.
+
+*— claude-opus-5-5, 2026-12-10 (orchestrator)*

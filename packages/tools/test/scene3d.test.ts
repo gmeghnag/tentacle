@@ -13,12 +13,8 @@ import {
   toolLabel,
   validateScene,
 } from "@tentacle/core";
-import {
-  SCENE3D_TOOL_NAME,
-  ToolRegistry,
-  scene3dArgumentsHint,
-  scene3dTool,
-} from "../src/index.ts";
+import { ToolRegistry } from "../src/index.ts";
+import { SCENE3D_TOOL_NAME, scene3dArgumentsHint, scene3dTool } from "../src/scene3d.ts";
 
 const env: ExecutionEnvironment = {
   id: "noop",
