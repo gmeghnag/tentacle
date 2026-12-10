@@ -180,7 +180,13 @@ ring) and a Tab press (grey outline). Pasted before/after in Execution.
 
 ## Execution
 
-*— (empty until executed)*
+*— claude-sonnet-5-5, 2026-12-10*
+
+As built (Implementation order): `apps/web/src/rail-segments.ts` (new, pure), `rail-vars.ts` (`railVars(subline, node)` + `--rail-up-top/-up-h/-down-top`, edge-clamped branch vars), `transcript/Rail.tsx` (∴ row passes `"therefore"`), `styles.css` (`.wv-up/.wv-down` on variables, `.wv-node{z-index:1}`, `:focus:not(:focus-visible)` none + `:focus-visible` 2px `--c-sec` outline), tests `rail-segments.test.ts` (new, 9) and `rail-vars.test.ts` (updated). Fragment `changelog.d/web-rail-polish.fixed.md`.
+
+**Mutations (rail-segments.test.ts):** first attempt left `ROW_GAP=0` and radius `0` green (continuity/edge tests were tautological over the same constants) → added a CSS-pin test tying `ROW_GAP` to the `.transcript` gap and the radii to the `.wv-node`/`.wv-therefore` widths. Now `ROW_GAP=0` → 1 fail, radius 0 → 1 fail, outline `--c-accent` → 1 fail; all reverted. rail-segments + rail-vars: 13 pass.
+
+**Not done / drift:** (1) no red run of the new tests on the old code (written after the code; non-vacuity shown by mutation instead). (2) Headless-Chrome screenshots and measured extents NOT produced: the screenshot matrix and the live check on web.tentacle.so are pending. (3) `rail-render.test.ts` cannot run in this worktree (`Cannot find module '@tentacle/core'`, no node_modules here): left to the gate. (4) Whole-repo typecheck/lint left to the gate; biome is clean on the touched files.
 
 ## Review
 

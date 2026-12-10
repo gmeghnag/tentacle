@@ -1,1 +1,1 @@
-- **Web step rail.** The rail line is continuous between steps and no longer runs across the dots, and the group header no longer shows a blue focus ring after a click (keyboard focus keeps a grey outline).
+- **Web step rail.** The vertical line is now continuous between steps (no gap at row boundaries), stops at each node instead of running across it, and a mouse click on a step or group header no longer shows the browser's blue focus ring (keyboard focus shows a neutral grey outline).
