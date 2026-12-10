@@ -307,7 +307,9 @@ describe("T8g: Enter with chips mid-turn refuses, keeps both, and sends nothing"
     await m.type("first turn"); // runs (and holds)
     await m.paste(PNG_PATH); // a chip can be prepared while it runs
     await m.type("what?"); // refused: a turn runs
-    const frame = m.frame();
+    // The spinner glyph and the elapsed seconds tick with wall time: under the
+    // parallel gate they are not `⠼ … 0s`, so pin them before the exact compare.
+    const frame = m.frame().replace(/[\u2800-\u28ff] Working… \d+s/, "⠼ Working… 0s");
     expect(frame).toContain(
       "tentacle\nm · /tmp/work\n/help for commands\n\n❯ first turn\n\n○ Can't send an attachment while a turn runs\n  ⎿ the message is kept here · stop the turn first\n\n\n\n\n\n\n\n\n\n⠼ Working… 0s · esc/ctrl+c to stop\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n  📎 a.png 29 B\n❯ what?\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
     );
