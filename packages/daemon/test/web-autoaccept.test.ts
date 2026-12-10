@@ -418,7 +418,9 @@ describe("W7: a reload of a suspended web turn", () => {
  */
 describe("A: a browser attachment does not refuse an ask the phone can answer", () => {
   const refusals = (hosted: HostedSession): string[] =>
-    JSON.stringify(hosted.session.messages).match(/client does not support [a-z_]+/g) ?? [];
+    JSON.stringify((hosted as unknown as { session: Session }).session.messages).match(
+      /client does not support [a-z_]+/g,
+    ) ?? [];
   const NON_BLOCKING: string[] = KNOWN_UPDATE_TYPES.filter((t) => !BLOCKING_UPDATE_TYPES.has(t));
   const askScript = () => [
     [call("c1", "askme"), done],
