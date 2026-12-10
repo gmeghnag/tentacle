@@ -46,6 +46,8 @@ export const S = {
   running: "Working…",
   sessionClosed: "This session was closed on the computer.",
   untitled: "Session",
+  newMessages: "New messages",
+  jumpToLatest: "Jump to latest",
   agentsTitle: "Agents in this session",
   disconnect: "Disconnect this browser",
   disconnectFootnote: "Closing the tab erases the keys.",
