@@ -143,7 +143,15 @@ describe("scene3dLiveChrome", () => {
   test("inactive: the poster, the tap pill, no WebView, no frame, no ↺", () => {
     expect(
       scene3dLiveChrome({ live: false, status: "loading", moved: false, failedLast: false }),
-    ).toEqual({ webView: false, webViewOpacity: 0, frame: false, pill: "tap", reset: false });
+    ).toEqual({
+      webView: false,
+      webViewOpacity: 0,
+      frame: false,
+      pill: "tap",
+      reset: false,
+      physics: [],
+      physicsNotice: null,
+    });
   });
   test("live and loading: the WebView is mounted but invisible over the poster", () => {
     const c = scene3dLiveChrome({ live: true, status: "loading", moved: false, failedLast: false });
@@ -171,7 +179,15 @@ describe("scene3dLiveChrome", () => {
   test("a live failure: no WebView, the failed pill, until the next tap", () => {
     expect(
       scene3dLiveChrome({ live: true, status: "failed", moved: true, failedLast: false }),
-    ).toEqual({ webView: false, webViewOpacity: 0, frame: false, pill: "failed", reset: false });
+    ).toEqual({
+      webView: false,
+      webViewOpacity: 0,
+      frame: false,
+      pill: "failed",
+      reset: false,
+      physics: [],
+      physicsNotice: null,
+    });
     expect(
       scene3dLiveChrome({ live: false, status: "loading", moved: false, failedLast: true }).pill,
     ).toBe("failed");
@@ -210,5 +226,47 @@ describe("createScene3dLive", () => {
     store.dispatch({ t: "reset" });
     expect(calls).toBe(1);
     expect(store.state().active).toBeNull();
+  });
+});
+
+describe("physics chrome (docs/feat/scene3d-physics.md OD9)", () => {
+  const chrome = (i: Partial<Parameters<typeof scene3dLiveChrome>[0]>) =>
+    scene3dLiveChrome({ live: true, status: "ready", moved: false, failedLast: false, ...i });
+  const actions = (c: ReturnType<typeof scene3dLiveChrome>) =>
+    c.physics.map((b) => `${b.glyph} ${b.action}`);
+  test("buttons only on a drawn live view, per the page's state", () => {
+    expect(actions(chrome({ physics: "idle" }))).toEqual(["▶ start"]);
+    expect(actions(chrome({ physics: "running" }))).toEqual(["❚❚ pause", "↻ restart"]);
+    expect(actions(chrome({ physics: "paused" }))).toEqual(["▶ start", "↻ restart"]);
+    expect(chrome({ physics: "idle", status: "loading" }).physics).toEqual([]);
+    expect(chrome({ physics: "idle", live: false }).physics).toEqual([]); // a poster: a tap activates first
+    expect(chrome({}).physics).toEqual([]); // a static scene
+  });
+  test("notices: init failed while live, a dropped block always", () => {
+    expect(chrome({ physics: "unavailable" })).toMatchObject({
+      physics: [],
+      physicsNotice: "unavailable",
+    });
+    expect(chrome({ physics: null, live: false, physicsDropped: "newer" }).physicsNotice).toBe(
+      "newer",
+    );
+    expect(chrome({ physics: null, live: false, physicsDropped: "invalid" }).physicsNotice).toBe(
+      "unavailable",
+    );
+    expect(chrome({ physics: "idle" }).physicsNotice).toBeNull();
+  });
+  test("the Italian and English words", () => {
+    expect(scene3dUiWords("it")).toMatchObject({
+      start: "Avvia",
+      pause: "Pausa",
+      restart: "Ricomincia",
+      physicsUnavailable: "Non riesco ad animare questa scena",
+      physicsNewer: "Scena mostrata ferma: aggiorna l'app",
+    });
+    expect(scene3dUiWords("en")).toMatchObject({
+      start: "Start",
+      pause: "Pause",
+      restart: "Restart",
+    });
   });
 });

@@ -55,6 +55,40 @@ describe("`scene3d` is registered in a session-hosting build", () => {
     expect(wired.tools.definitions().some((d) => d.name === SCENE3D_TOOL_NAME)).toBe(true);
   });
 
+  test("its physics format (scene3d_physics) is registered beside it", () => {
+    // Mutation: drop `tools.register(scene3dPhysicsTool)` from `wiring.ts` → not registered.
+    const names = buildAgent(config)
+      .tools.definitions()
+      .map((d) => d.name);
+    expect(names.indexOf("scene3d_physics")).toBe(names.indexOf(SCENE3D_TOOL_NAME) + 1);
+  });
+
+  test("…but a request carries it only once the user asks for motion (owner 10/12)", async () => {
+    // Mutation: drop `offered` from scene3dPhysicsTool → the static request carries it.
+    const sent: string[][] = [];
+    const model: ModelProvider = {
+      id: "rec",
+      async *stream(request: ChatRequest): AsyncIterable<StreamEvent> {
+        sent.push((request.tools ?? []).map((tool) => tool.name));
+        yield { type: "text", delta: "ok" };
+        yield { type: "done" };
+      },
+    };
+    const { agent } = buildAgent(config, { modelOverride: model });
+    const ask = async (text: string): Promise<void> => {
+      for await (const _ of agent.run("s", [{ role: "user", content: text }])) {
+        // drain
+      }
+    };
+    await ask("Disegna in 3D il bagno: 2 × 2,5 m, box doccia in vetro 80 × 80 in un angolo");
+    await ask("Fammi in 3D una palla da basket che rimbalza: la lascio cadere da 2 m");
+    expect(sent[0]).toContain(SCENE3D_TOOL_NAME);
+    expect(sent[0]).not.toContain("scene3d_physics");
+    expect(sent[1]).toContain("scene3d_physics");
+    // Nothing else differs: the static request is the motion one minus the companion.
+    expect(sent[1]?.filter((n) => n !== "scene3d_physics")).toEqual(sent[0] ?? []);
+  });
+
   test("it answers a real call through the wired registry with the summary line", async () => {
     const wired = buildAgent(config);
     const result = await wired.tools.execute(

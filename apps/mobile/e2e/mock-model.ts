@@ -320,6 +320,29 @@ export const SCENE_SPEC = {
   ],
 } as const;
 /**
+ * Flow 58 (docs/feat/scene3d-physics.md): the model calls `scene3d` with a
+ * `physics` block — a ball over a floor and a crate (the floor is a fixed
+ * collider because it is not listed).
+ */
+export const SCENE_PHYSICS_PROMPT = "SCENE58";
+export const SCENE_PHYSICS_SPEC = {
+  v: 1,
+  title: "Palla",
+  materials: { floor: { color: "#c8b89a" }, ball: { color: "#c0392b" } },
+  objects: [
+    { id: "floor", type: "box", size: [3, 0.1, 3], at: [0, 0.05, 0], material: "floor" },
+    { id: "ball", type: "sphere", radius: 0.2, at: [0, 1.5, 0], material: "ball" },
+    { id: "crate", type: "box", size: [0.4, 0.4, 0.4], at: [0.6, 0.3, 0] },
+  ],
+  physics: {
+    v: 1,
+    bodies: [
+      { id: "ball", type: "dynamic", bounce: 0.6 },
+      { id: "crate", type: "dynamic", mass: 2 },
+    ],
+  },
+} as const;
+/**
  * Flow 29 (docs/feat/mobile-tool-rows.md S3): a turn of three rounds that draws
  * the thread of steps. Round 1 thinks, says a line, then runs two `shell` calls
  * (one ok, one failing); round 2 thinks (folded into the next step) and calls a
@@ -911,6 +934,15 @@ function stream(
       }
       if (!followUp && promptLine(prompt, SCENE_PROMPT)) {
         for (const chunk of toolCallFrames(0, mint(), "scene3d", SCENE_SPEC)) {
+          send(chunk);
+        }
+        send(frame({}, "tool_calls"));
+        send(DONE_FRAME);
+        controller.close();
+        return;
+      }
+      if (!followUp && promptLine(prompt, SCENE_PHYSICS_PROMPT)) {
+        for (const chunk of toolCallFrames(0, mint(), "scene3d", SCENE_PHYSICS_SPEC)) {
           send(chunk);
         }
         send(frame({}, "tool_calls"));

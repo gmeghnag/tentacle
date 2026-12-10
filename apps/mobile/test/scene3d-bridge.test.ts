@@ -101,3 +101,28 @@ describe("decodeBase64", () => {
     expect(decodeBase64("abc")).toBeNull();
   });
 });
+
+describe("physics replies (docs/feat/scene3d-physics.md OD7)", () => {
+  const ids = new Set(["l1"]);
+  test("exact keys and a known state only", () => {
+    for (const state of ["idle", "running", "paused", "unavailable"] as const) {
+      expect(parseScene3dReply({ t: "physics", id: "l1", state }, ids)).toEqual({
+        t: "physics",
+        id: "l1",
+        state,
+      });
+    }
+  });
+  test("an extra key, an unknown state, an unknown id or a missing state → null", () => {
+    expect(parseScene3dReply({ t: "physics", id: "l1", state: "idle", x: 1 }, ids)).toBeNull();
+    expect(parseScene3dReply({ t: "physics", id: "l1", state: "flying" }, ids)).toBeNull();
+    expect(parseScene3dReply({ t: "physics", id: "l1", state: ["idle"] }, ids)).toBeNull();
+    expect(parseScene3dReply({ t: "physics", id: "other", state: "idle" }, ids)).toBeNull();
+    expect(parseScene3dReply({ t: "physics", id: "l1" }, ids)).toBeNull();
+    expect(parseScene3dMessage('{"t":"physics","id":"l1","state":"running"}', ids)).toEqual({
+      t: "physics",
+      id: "l1",
+      state: "running",
+    });
+  });
+});

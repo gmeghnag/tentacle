@@ -1249,19 +1249,27 @@ export class Agent {
     this.config.tools.get(toolName)?.mcpServer;
 
   /** The tool list a request built under `caps` advertises (the registry is never mutated). */
-  private projectedTools(caps: SessionCapabilities): readonly ToolDefinition[] {
-    // A tool the host does not OFFER right now (no sensor source seen yet, D2)
-    // is absent from this round's request only; the registry and `/tools` keep it.
+  private projectedTools(
+    caps: SessionCapabilities,
+    conversation: readonly ChatMessage[],
+  ): readonly ToolDefinition[] {
+    // A tool the host does not OFFER right now (no sensor source seen yet, D2;
+    // physics before the user asks for motion) is absent from this round's
+    // request only; the registry and `/tools` keep it.
     return projectTools(
-      this.config.tools.definitions().filter((def) => this.isOffered(def.name)),
+      this.config.tools.definitions().filter((def) => this.isOffered(def.name, conversation)),
       this.serverOf,
       caps,
     );
   }
 
-  /** Whether a registered tool is offered right now (absent `offered` = always). */
-  private isOffered(name: string): boolean {
-    return this.config.tools.get(name)?.offered?.() !== false;
+  /**
+   * Whether a registered tool is offered right now (absent `offered` = always),
+   * for the history a request is built from; no history = the view that does
+   * not depend on the conversation (the system prompt's groups hint).
+   */
+  private isOffered(name: string, conversation?: readonly ChatMessage[]): boolean {
+    return this.config.tools.get(name)?.offered?.(conversation) !== false;
   }
 
   /**
@@ -1410,8 +1418,12 @@ export class Agent {
   }
 
   /** Why a call is refused under the round's `caps`: a hidden server's tool, a disabled built-in or skill; else undefined. */
-  private hiddenCallRefusal(call: ToolCall, caps: SessionCapabilities): ToolResult | undefined {
-    if (!this.isOffered(call.name)) {
+  private hiddenCallRefusal(
+    call: ToolCall,
+    caps: SessionCapabilities,
+    conversation: readonly ChatMessage[],
+  ): ToolResult | undefined {
+    if (!this.isOffered(call.name, conversation)) {
       // A source vanished (revoked phone) or a tool was never offered here (F3/F7):
       // refused before the gate, never run.
       return { content: `${call.name} is not available now`, isError: true };
@@ -2144,7 +2156,7 @@ export class Agent {
       // judged against it, so a toggle while it streams applies from the next
       // round (F1/F2) and rapid toggles coalesce.
       const caps = this.capabilities();
-      const tools = this.projectedTools(caps);
+      const tools = this.projectedTools(caps, messages);
       // A warned provider is told ONCE that sensors carry health data, before
       // the tools first travel (D5/F8). The text is read per round, so a model
       // switch to another warned host raises its own notice (F10).
@@ -2936,7 +2948,7 @@ export class Agent {
     // Between turns, `turnFrom` is the history's length — what the next turn
     // computes, since a turn's opener is a user message (no answer).
     const caps = this.capabilities();
-    const tools = this.projectedTools(caps);
+    const tools = this.projectedTools(caps, messages);
     const sent = this.requestHistory(messages, caps, messages.length);
     // Bounded and silent (`countTokensBounded`): a count that cannot, fails or
     // is slow falls through to the estimate. The window probe (memoised,
@@ -4026,7 +4038,8 @@ export class Agent {
     const input = parseArguments(call.arguments);
     // Hidden in the round's snapshot: the model called it from memory of older
     // history. Refused before the gate — no prompt, never run (F3).
-    const hidden = opts.capabilities && this.hiddenCallRefusal(call, opts.capabilities);
+    const hidden =
+      opts.capabilities && this.hiddenCallRefusal(call, opts.capabilities, ctx.history ?? []);
     if (hidden) {
       return { kind: "done", result: hidden, input };
     }

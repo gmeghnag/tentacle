@@ -89,6 +89,19 @@ describe("scene3dRowView: when the row is a scene", () => {
     expect(v2?.kind === "scene" ? v2.skippedNote : "").toBe("2 objects not shown: update the app");
   });
 
+  test("physics (docs/feat/scene3d-physics.md OD8): a dropped block is drawn static, flagged", () => {
+    const view = (physics: unknown) => {
+      const v = scene3dRowView(row({ args: JSON.stringify({ ...SCENE, physics }) }), OPTS);
+      return v?.kind === "scene" ? v : null;
+    };
+    const id = SCENE.objects.find((o) => "id" in o)?.id ?? "missing";
+    expect(view({ v: 1, bodies: [{ id }] })?.physicsDropped).toBeNull();
+    expect(view({ v: 1, bodies: [{ id }] })?.a11yLabel).toEndWith(", con fisica");
+    expect(view({ v: 2, bodies: [] })?.physicsDropped).toBe("newer");
+    expect(view({ v: 1, bodies: [{ id: "nope" }] })?.physicsDropped).toBe("invalid");
+    expect(scene3dRowView(row(), OPTS)).toMatchObject({ kind: "scene", physicsDropped: null });
+  });
+
   test("the selected preset lights its chip and keys its poster; scheme keys it too", () => {
     const base = scene3dRowView(row(), OPTS);
     const sera = scene3dRowView(row(), { ...OPTS, selected: 0 });

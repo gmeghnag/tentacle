@@ -1,3 +1,4 @@
+import type { Scene3dPhysicsState } from "@tentacle/core";
 /**
  * The inline 3D scene (docs/feat/scene3d-phone-viewer.md Row A,
  * docs/feat/scene3d-phone-live.md Active A): the mono caption `Titolo · 3D`, the
@@ -39,7 +40,7 @@ import { HScrollOwnership } from "../HScrollBlock.tsx";
 import { Text } from "../Text.tsx";
 import { useReduceMotion } from "../chart/ChartAppear.tsx";
 import { Scene3dFullScreen } from "./Scene3dFullScreen.tsx";
-import { Scene3dLiveView } from "./Scene3dLiveView.tsx";
+import { Scene3dLiveView, type Scene3dPhysicsCommand } from "./Scene3dLiveView.tsx";
 
 export interface Scene3dBlockProps {
   readonly view: Extract<Scene3dRowView, { kind: "scene" }>;
@@ -102,10 +103,14 @@ export function Scene3dBlock({
     [id],
   );
   const onMoved = useCallback(() => setMoved(true), []);
+  // Physics (docs/feat/scene3d-physics.md OD9): the page's last state, the last button.
+  const [physics, setPhysics] = useState<Scene3dPhysicsState | null>(null);
+  const [physicsCommand, setPhysicsCommand] = useState<Scene3dPhysicsCommand | null>(null);
   const activate = () => {
     setFailedLast(false);
     setLiveStatus("loading");
     setMoved(false);
+    setPhysics(null); // a new WebView: a new world, `idle` again
     scene3dLive.dispatch({ t: "activate", id });
   };
   const openFull = () => {
@@ -113,7 +118,14 @@ export function Scene3dBlock({
     setOpen({ variant: view.selected });
   };
 
-  const chrome = scene3dLiveChrome({ live, status: liveStatus, moved, failedLast });
+  const chrome = scene3dLiveChrome({
+    live,
+    status: liveStatus,
+    moved,
+    failedLast,
+    physics,
+    physicsDropped: view.physicsDropped ?? undefined,
+  });
   const height = Math.round((width * 3) / 4);
   const posterUri = body.kind === "poster" ? body.uri : body.kind === "loading" ? shown : null;
   // One accessible element (iOS hides its children's ids): the id names the
@@ -189,6 +201,8 @@ export function Scene3dBlock({
                 testID={`${testID}-live-viewer`}
                 onStatus={onStatus}
                 onMoved={onMoved}
+                physicsCommand={physicsCommand}
+                onPhysics={setPhysics}
               />
             ) : null}
             {chrome.frame ? (
@@ -208,6 +222,27 @@ export function Scene3dBlock({
               <Text style={[styles.pillText, { color: palette.label }]}>
                 {chrome.pill === "drag" ? `☝︎ ${pill}` : pill}
               </Text>
+            </View>
+          ) : null}
+          {chrome.physics.length > 0 ? (
+            <View style={[styles.physics, { backgroundColor: glass(palette) }]}>
+              {chrome.physics.map((b) => (
+                <Pressable
+                  key={b.action}
+                  testID={`${testID}-physics-${b.action}`}
+                  accessibilityRole="button"
+                  accessibilityLabel={words[b.action]}
+                  onPress={() =>
+                    setPhysicsCommand((c) => ({ action: b.action, tick: (c?.tick ?? 0) + 1 }))
+                  }
+                  hitSlop={6}
+                  style={styles.physicsButton}
+                >
+                  <Text style={[styles.pillText, { color: palette.label }]}>
+                    {`${b.glyph} ${words[b.action]}`}
+                  </Text>
+                </Pressable>
+              ))}
             </View>
           ) : null}
           {chrome.reset ? (
@@ -270,6 +305,14 @@ export function Scene3dBlock({
           {view.skippedNote}
         </Text>
       )}
+      {chrome.physicsNotice === null ? null : (
+        <Text
+          testID={`${testID}-physics-notice`}
+          style={[styles.note, styles.centerText, { color: palette.sec }]}
+        >
+          {chrome.physicsNotice === "newer" ? words.physicsNewer : words.physicsUnavailable}
+        </Text>
+      )}
       {describe ? (
         <Text
           testID={`${testID}-description`}
@@ -321,6 +364,16 @@ const styles = StyleSheet.create({
     borderRadius: 14,
   },
   pillText: { fontSize: 13 },
+  /** The physics capsule: bottom-left, above the centred hint pill (never over it). */
+  physics: {
+    position: "absolute",
+    left: 8,
+    bottom: 44,
+    flexDirection: "row",
+    borderRadius: 14,
+    paddingHorizontal: 4,
+  },
+  physicsButton: { paddingHorizontal: 8, paddingVertical: 5 },
   overlay: { position: "absolute", left: 0, bottom: 0 },
   round: {
     position: "absolute",

@@ -9,6 +9,7 @@
  */
 import {
   type SceneChip,
+  type ScenePhysicsDropped,
   type SceneSpec,
   canonicalSceneJson,
   sceneA11y,
@@ -76,6 +77,8 @@ export type Scene3dRowView =
       readonly a11yLabel: string;
       readonly a11yActions: Scene3dA11yAction[];
       readonly skippedNote: string | null;
+      /** The client dropped the physics block: drawn static, with a notice (OD8). */
+      readonly physicsDropped: ScenePhysicsDropped | null;
       readonly poster: Scene3dPosterJob;
     };
 
@@ -189,6 +192,7 @@ export function scene3dSceneView(args: string, options: Scene3dRowOptions): Scen
       { name: "describe", label: words.describe },
     ],
     skippedNote: r.skipped > 0 ? words.skipped(r.skipped) : null,
+    physicsDropped: r.physicsDropped ?? null,
     poster: {
       key: scene3dPosterKey({ canonical, scheme, background, variant: selected, width, height }),
       canonical,

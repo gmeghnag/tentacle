@@ -11,10 +11,11 @@ import type { Scene3dA11yAction } from "./scene3d-row.ts";
 /**
  * The ONE set of props for BOTH the hidden poster renderer and the full-screen
  * viewer: our generated page, offline (`artifactCsp` with no network), scripts
- * on (three.js needs them), incognito, no file access.
+ * on (three.js needs them), WebAssembly on for Rapier's bundled wasm (only this
+ * page, docs/feat/scene3d-physics.md OD2), incognito, no file access.
  */
 export function scene3dViewerProps(page: string): ReturnType<typeof htmlViewerProps> {
-  return htmlViewerProps({ body: page, network: false, scripts: true });
+  return htmlViewerProps({ body: page, network: false, scripts: true, wasm: true });
 }
 
 const UI = {
@@ -29,6 +30,11 @@ const UI = {
     reset: "Reimposta vista",
     hint: "Trascina per ruotare · pizzica per lo zoom",
     newer: "Questa scena richiede una versione più recente dell'app",
+    start: "Avvia",
+    pause: "Pausa",
+    restart: "Ricomincia",
+    physicsUnavailable: "Non riesco ad animare questa scena",
+    physicsNewer: "Scena mostrata ferma: aggiorna l'app",
     open: (preset: string) => `Apri: ${preset}`,
     skipped: (n: number) =>
       n === 1
@@ -46,6 +52,11 @@ const UI = {
     reset: "Reset view",
     hint: "Drag to rotate · pinch to zoom",
     newer: "This scene needs a newer version of the app",
+    start: "Start",
+    pause: "Pause",
+    restart: "Restart",
+    physicsUnavailable: "Can't animate this scene",
+    physicsNewer: "Scene shown still: update the app",
     open: (preset: string) => `Open: ${preset}`,
     skipped: (n: number) =>
       n === 1 ? "1 object not shown: update the app" : `${n} objects not shown: update the app`,

@@ -20,6 +20,13 @@
 export interface ArtifactCspOptions {
   /** Allow sub-resources and fetch to reach the network. Default false. */
   readonly network?: boolean;
+  /**
+   * Allow compiling WebAssembly (`'wasm-unsafe-eval'`, never `'unsafe-eval'`):
+   * ONLY our bundled scene3d viewer passes it, for Rapier's inlined wasm
+   * (docs/feat/scene3d-physics.md OD2). Offline only: never with `network`.
+   * Model HTML artifacts never pass it, so their policy is unchanged.
+   */
+  readonly wasm?: boolean;
 }
 
 const OFFLINE: readonly string[] = [
@@ -49,6 +56,12 @@ const ONLINE: readonly string[] = [
 
 /** The policy text (no quotes inside: it lives in `content="…"`). */
 export function artifactCspPolicy(options: ArtifactCspOptions = {}): string {
+  if (options.wasm === true) {
+    if (options.network === true) throw new Error("the wasm policy is offline only");
+    return OFFLINE.map((d) =>
+      d === "script-src 'unsafe-inline'" ? "script-src 'unsafe-inline' 'wasm-unsafe-eval'" : d,
+    ).join("; ");
+  }
   return (options.network === true ? ONLINE : OFFLINE).join("; ");
 }
 

@@ -1093,6 +1093,8 @@ describe("start-up output pinned (docs/feat/context-reset-refresh.md)", () => {
       // docs/feat/scene3d-phone-viewer.md: the 3D scene, registered right after
       // `diagram` (same scope; drawn by the phone).
       "scene3d",
+      // docs/feat/scene3d-physics.md OD1: its physics format, on demand.
+      "scene3d_physics",
     ]);
     expect(JSON.stringify(defs.find((d) => d.name === "skill"))).toBe(
       '{"name":"skill","description":"Load a skill: packaged instructions for a specific kind of task. When the task matches a skill listed under \\"# Skills\\" in the system prompt, call this FIRST with the skill\'s name, then follow the instructions it returns. A skill already loaded in this conversation does not need loading again.","parameters":{"type":"object","properties":{"name":{"type":"string","enum":["alpha","beta"],"description":"The skill to load, from the Skills list"}},"required":["name"],"additionalProperties":false}}',

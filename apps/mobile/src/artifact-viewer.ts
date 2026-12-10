@@ -146,12 +146,17 @@ export interface HtmlViewerOptions {
   /** The per-open "Allow network" (Owner Q5b: never remembered). */
   readonly network: boolean;
   readonly scripts: boolean;
+  /**
+   * `'wasm-unsafe-eval'` (offline only): ONLY the scene3d viewer passes it, for
+   * Rapier's bundled wasm (docs/feat/scene3d-physics.md OD2). Never a model artifact.
+   */
+  readonly wasm?: boolean;
 }
 
 /** The props for an HTML/SVG artifact: CSP-wrapped, network per open. */
 export function htmlViewerProps(options: HtmlViewerOptions): WebViewPropsData {
   return {
-    html: artifactCsp({ network: options.network }) + options.body,
+    html: artifactCsp({ network: options.network, wasm: options.wasm }) + options.body,
     baseUrl: ARTIFACT_BASE_URL,
     javaScriptEnabled: options.scripts,
     incognito: true,

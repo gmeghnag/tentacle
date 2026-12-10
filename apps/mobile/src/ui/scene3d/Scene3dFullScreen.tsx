@@ -8,9 +8,9 @@
  *
  * The page's replies count only through `parseScene3dMessage` with our id.
  */
-import { scene3dRequestScript, sceneChips } from "@tentacle/core";
+import { type Scene3dPhysicsState, scene3dRequestScript, sceneChips } from "@tentacle/core";
 import { type JSX, useEffect, useMemo, useRef, useState } from "react";
-import { Modal, Pressable, StyleSheet, View } from "react-native";
+import { AppState, Modal, Pressable, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import { navigationPredicate, webViewParts } from "../../artifact-viewer.ts";
@@ -22,6 +22,7 @@ import {
   scene3dFullStatus,
   scene3dViewerProps,
 } from "../../scene3d-display.ts";
+import { scene3dLiveChrome } from "../../scene3d-live.ts";
 import { loadScene3dPage } from "../../scene3d-render-expo.ts";
 import type { Scene3dRowView } from "../../scene3d-row.ts";
 import type { Palette } from "../../theme.ts";
@@ -73,6 +74,26 @@ export function Scene3dFullScreen(p: Scene3dFullScreenProps): JSX.Element {
     };
   }, []);
 
+  // Physics (docs/feat/scene3d-physics.md OD9): the page's last state → the same
+  // pure chrome as the inline box (buttons only once drawn).
+  const [physics, setPhysics] = useState<Scene3dPhysicsState | null>(null);
+  const chrome = scene3dLiveChrome({
+    live: true,
+    status,
+    moved: false,
+    failedLast: false,
+    physics,
+    physicsDropped: view.physicsDropped ?? undefined,
+  });
+  // The app leaving the foreground pauses a running world (OD6). `inject` is
+  // defined below; the listener only calls it after render.
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (next) => {
+      if (next !== "active") inject(scene3dRequestScript({ op: "physics", action: "pause" }));
+    });
+    return () => sub.remove();
+  }, []);
+
   const chips = sceneChips(view.spec, variant, view.locale);
   const inject = (script: string) => web.current?.injectJavaScript(script);
   const pick = (v: number | null) => {
@@ -113,6 +134,7 @@ export function Scene3dFullScreen(p: Scene3dFullScreenProps): JSX.Element {
             const reply = parseScene3dMessage(event.nativeEvent.data, new Set([id]));
             if (reply?.t === "ready") note("ready");
             else if (reply?.t === "failed") note("failed");
+            else if (reply?.t === "physics") setPhysics(reply.state);
           }}
           onContentProcessDidTerminate={() => note("failed")}
           onError={() => note("failed")}
@@ -197,6 +219,30 @@ export function Scene3dFullScreen(p: Scene3dFullScreenProps): JSX.Element {
           </Pressable>
         </View>
         <View style={[styles.bottom, { bottom: insets.bottom + 12 }]}>
+          {chrome.physics.length > 0 ? (
+            <View style={[styles.capsule, glass]}>
+              {chrome.physics.map((b) => (
+                <Pressable
+                  key={b.action}
+                  testID={`${testID}-physics-${b.action}`}
+                  accessibilityRole="button"
+                  accessibilityLabel={words[b.action]}
+                  onPress={() => inject(scene3dRequestScript({ op: "physics", action: b.action }))}
+                  hitSlop={4}
+                  style={styles.chip}
+                >
+                  <Text style={[styles.chipText, { color: palette.label }]}>
+                    {`${b.glyph} ${words[b.action]}`}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          ) : null}
+          {chrome.physicsNotice === null ? null : (
+            <Text testID={`${testID}-physics-notice`} style={[styles.hint, { color: palette.sec }]}>
+              {chrome.physicsNotice === "newer" ? words.physicsNewer : words.physicsUnavailable}
+            </Text>
+          )}
           <View style={[styles.capsule, glass]}>
             {chips.map((c) => (
               <Pressable

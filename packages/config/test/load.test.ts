@@ -615,6 +615,7 @@ describe("tools.enabled (docs/feat/tool-toggles.md F1/F2)", () => {
       "fs_multi_edit",
       "present",
       "scene3d",
+      "scene3d_physics",
     ]);
   });
 
@@ -663,6 +664,7 @@ describe("tools.enabled (docs/feat/tool-toggles.md F1/F2)", () => {
       "diagram",
       "present",
       "scene3d",
+      "scene3d_physics",
     ]);
   });
 });

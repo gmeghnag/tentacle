@@ -63,6 +63,7 @@ let preview: typeof import("../src/artifact-preview.ts");
 beforeAll(async () => {
   const { mock } = await import("bun:test");
   mock.module("react-native", () => ({
+    AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
     ActivityIndicator: "ActivityIndicator",
     Image: "Image",
     Modal: "Modal",

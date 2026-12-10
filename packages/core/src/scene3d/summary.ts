@@ -40,6 +40,8 @@ export function summarizeScene(
   const parts = [`${objects} ${objects === 1 ? "object" : "objects"}`];
   if (variants > 0) parts.push(`${variants} ${variants === 1 ? "variant" : "variants"}`);
   if (size) parts.push(`${size.map(fmt).join(" × ")} m`);
+  const bodies = spec.physics?.bodies.filter((b) => b.type === "dynamic").length;
+  if (bodies !== undefined) parts.push(`physics: ${bodies} ${bodies === 1 ? "body" : "bodies"}`);
   let line = `Scene "${spec.title}": ${parts.join(", ")}`;
   if (opts.notes && opts.notes.length > 0) {
     line += `. Notes: ${opts.notes.join("; ")}`;
