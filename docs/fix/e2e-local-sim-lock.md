@@ -86,7 +86,15 @@ Non-vacuity by mutation: make stale-takeover unconditional (test 4 must fail); d
 
 ## Execution
 
-*— (executor)*
+*— claude-sonnet-5-5, 2026-12-10*
+
+- Load-bearing check re-run: `e2e-gate.sh` execs `run.ts`; `udids` computed before any device work; `--shard-of` is `args.shardOf` — holds. `lockOwner` already exported (`remote-plan.ts:163`), no change.
+- Red: tests written first against a stub module → 10/10 failing on assertions. Green: `bun test apps/mobile/test/e2e-sim-lock.test.ts` → 10 pass / 0 fail.
+- Built: `apps/mobile/e2e/sim-lock.ts` (`acquireSimLocks`, `shouldLock`, `lockPath`); `run.ts` wiring right after the `--preflight-only` return (acquire, exit `2` on busy, `process.once("exit", release)`); README «Local simulators» paragraph; 10 tests (the 9 planned + a mkdir-failure test).
+- Mutations: unconditional takeover → tests 2, 4, 5 fail; dropped rollback in `busy()` → test 5 fails; both reverted, 10/10 green.
+- Drift: no `try/finally` around `main` — every exit path ends in `process.exit` (`run.ts` bottom), so the `exit` hook alone releases; a SIGKILL is covered by the stale takeover. Removal-by-owner check also compares the hostname.
+- Not verified: the run.ts wiring at runtime (no simulator gate run; the live repro of two gates was not done), whole-repo typecheck and `bun run check` (left to the orchestrator's gate). Verify: hold a lock dir with a live pid and run `scripts/e2e-gate.sh <udid> --only <flow>` → exit 2 at once.
+- No changelog fragment (harness-only).
 
 ## Review
 

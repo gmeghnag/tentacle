@@ -121,6 +121,12 @@ when the gate's ssh session ends. If a network drop left it behind, the next gat
 exits `2`, names the owner and prints the removal command. Check that nothing is
 running there first. A hand run on that Mac does not take the lock.
 
+**Local simulators.** A run takes `~/.tentacle-e2e/local/<udid>.lock/` for every
+simulator it drives (all of them or none; shard children and `--preflight-only`
+take none). A busy simulator exits `2` at once, naming the holder and the removal
+command (`rm -rf <path>`); nothing waits. A lock whose pid is dead on the same
+host is taken over; one held from another host is never taken over.
+
 **Tags** — in the flow's own header (before `---`), each with its reason line:
 
 ```yaml
