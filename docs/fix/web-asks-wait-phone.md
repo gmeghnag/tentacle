@@ -311,4 +311,13 @@ modes the plan listed); the `dial` helper extended. No protocol / schema / persi
 
 ## Review
 
-*— <model-id>, <YYYY-MM-DD>*
+*— claude-opus-5-5, 2026-12-10* (fresh context; SAME model as the planner — shared blind spots possible; executor was DeepSeek)
+
+**Verdict: APPROVE.** No HIGH/MEDIUM findings.
+
+- **Gate (scoped):** `web-autoaccept` + `push-rules` + `push-hook` 75 pass / 0 fail; `bun run lint` clean; `bun run typecheck` clean. Full `bun run test` not re-run here.
+- **Mutations (all reverted, `git status` clean):** M1 drop the `displayOnly` skip → A1, A2, A6, A7, hook P1 red; M2 `displayOnly` for every principal → A5 red; M3 count only attachments declaring a blocking kind → A3, A5 red.
+- **Premises:** one predicate for all four callers (`hosted-session.ts:1839`, `:1890`, `:2024`, `:2131`) TRUE; flag from the socket principal only (`connection.ts:1582`) TRUE; `resolve_permission` refused for web (A4 exercises it) TRUE.
+- **Attacks tried:** (1) a non-declaring device + browser still refuses (A3/A5): holds. (2) The browser hangs up or cancels while waiting (A6/A7): converges. (3) Another refusal path that ignores `displayOnly`: none, since `attachments.size` is used only for counts/reaper/list. (4) Privacy scan of the diff: no IPs, hosts or paths.
+- **Debt (not a blocker):** the comment at `hosted-session.ts:700` still says "`attachments.size` drives `blockingUnsupported`" (the parenthetical below it corrects this); the turn-end push is still suppressed while a browser is attached (OD3).
+- **Executor:** small, faithful diff; no drift in production code.
