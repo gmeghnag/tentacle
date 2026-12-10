@@ -218,3 +218,24 @@ To close: allow the Chrome headless command for the session, or the owner checks
 **Verdict: REQUEST-CHANGES (unchanged; owner-blocked).** The latest commit (b297f51c) is doc-only; the executor's second headless Chrome attempt was blocked again. Mermaid under the srcdoc CSP stays unproven and there are no screenshots; `artifact/read` is deferred to `fix/web-artifact-read`. No code diff, so no mutation or regression applies. `bun run lint` and `bun run typecheck` clean. The loop cannot converge without the owner: allow headless Chrome for one run, or accept the CSP risk as debt and verify on web.tentacle.so after deploy.
 
 *— claude-opus-5-5, 2026-12-10*
+
+### Review round 3
+
+**Verdict: PASS**
+
+Earlier HIGH/MEDIUM, by evidence:
+1. Mermaid under the srcdoc CSP: **closed.** `8b13002d` adopts mermaid's CSS through CSSOM and draws again, on the web only (`apps/mobile/src/diagram-renderer-page.ts:49-64,92-101`). Renders stay serialised by `queue` (`:115`), so two drawings never share the sheet. Screenshots: `diagram-csp-before.png` is 754×252 with off-centre serif labels; `diagram-csp-after.png` is 814×195, centred, mono, nothing clipped. Mutation: `if (!css) return out` → `return out` makes «web: mermaid's CSS is adopted through CSSOM…» red; reverted, tree clean.
+2. `artifact/read`: the orchestrator says the owner moved it to `fix/web-artifact-read`. The journey test pins the generic image row.
+3. Screenshots: done. I read all four `web-inline-visuals-*.png`. Chart and scene sit inline at the 720 px column (full width at 800), between the prose. The diagram is inline at its natural size. There is no side card, panel or border, and no label is clipped.
+
+Gate (`bun run check`): typecheck 0, lint clean, **26958 pass / 24 skip / 0 fail**.
+
+Nits (not blocking):
+- Swapping `DiagramRow.tsx:59` back to the phone's `ui-monospace` keeps `bun test apps/web` green (227/0). Only the helper is pinned.
+- `fix/web-artifact-read` is not in `TODO.md` yet.
+- The chart's `€10k` axis label overlaps the first point of the series. That layout comes from the phone.
+- Not done yet: Safari/Firefox, and the owner's live use on web.tentacle.so. Until that live use (AGENTS §10), the task stays out of `done`.
+
+Executor: the live check found a second defect (the Safari-only font) and fixed it red→green. The drift is recorded honestly.
+
+*— claude-opus-5-5, 2026-12-10 (same model family as the round-1/3 reviewers; fresh context)*
