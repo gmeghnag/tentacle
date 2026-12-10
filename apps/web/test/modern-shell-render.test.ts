@@ -1,17 +1,15 @@
 /**
  * docs/feat/web-modern-shell.md T7: the server-rendered markup carries the words
- * (never glyph-only): the bar's «waiting on your phone» and per-item aria-labels,
- * and a group summary that names its error.
- * Mutation: drop the `aria-label` on `.fact` or the error clause → red.
+ * (never glyph-only): the bar's «waiting on your phone» and per-item aria-labels.
+ * (The tool group's words moved to rail-render.test.ts.)
+ * Mutation: drop the `aria-label` on `.fact` → red.
  */
 import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { ToolRow } from "../../mobile/src/transcript-rows.ts";
 import { Composer } from "../src/Composer.tsx";
 import { Sidebar } from "../src/Sidebar.tsx";
 import { sidebarView } from "../src/sidebar-view.ts";
-import { ToolGroup } from "../src/transcript/Rows.tsx";
 
 const granted = {
   computerName: "Studio Mac",
@@ -34,16 +32,6 @@ const view = (asks: number) =>
     running: false,
     now: 0,
   });
-const tool = (key: string, status: ToolRow["status"]): ToolRow =>
-  ({
-    kind: "tool",
-    key,
-    id: key,
-    name: "bash",
-    label: "Shell",
-    status,
-    args: "ls",
-  }) as unknown as ToolRow;
 
 describe("modern shell markup", () => {
   test("sidebar: waiting words + an aria-label per rail item", () => {
@@ -59,17 +47,6 @@ describe("modern shell markup", () => {
       createElement(Sidebar, { view: view(0), onDisconnect: () => {} }),
     );
     expect(html).not.toContain("waiting on your phone");
-  });
-  test("group summary names the error in words", () => {
-    const html = renderToStaticMarkup(
-      createElement(ToolGroup, { rows: [tool("a", "ok"), tool("b", "error")] }),
-    );
-    expect(html).toContain("Ran 2 tools · 1 error");
-  });
-  test("tool group sits in the assistant column (start), not right-aligned", () => {
-    const html = renderToStaticMarkup(createElement(ToolGroup, { rows: [tool("a", "ok")] }));
-    expect(html).toContain("row lane-wide");
-    expect(html).not.toMatch(/class="[^"]*\bend\b/);
   });
   test("attach button is a currentColor SVG named Attach, no emoji", () => {
     const html = renderToStaticMarkup(

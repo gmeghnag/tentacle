@@ -24,6 +24,12 @@ import { z } from "zod";
 
 export const done: StreamEvent = { type: "done" };
 export const text = (delta: string): StreamEvent => ({ type: "text", delta });
+export const reasoning = (delta: string): StreamEvent => ({ type: "reasoning", delta });
+/** A described `shell` call (the phone's intent line + `$ command`). */
+export const shellCall = (id: string, command: string, description: string): StreamEvent => ({
+  type: "tool_call",
+  toolCall: { id, name: "shell", arguments: JSON.stringify({ command, description }) },
+});
 export const call = (id: string, name = "askme"): StreamEvent => ({
   type: "tool_call",
   toolCall: { id, name, arguments: "{}" },
@@ -48,6 +54,11 @@ export function serveHost(
   opts: { readonly store?: boolean } = {},
 ) {
   const runs: string[] = [];
+  // A `shell` call whose command says "slow" waits here until `release()` (a call seen running).
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   const extracted: Uint8Array[] = [];
   const model = new Scripted(script);
   const host = new SessionHost({
@@ -80,6 +91,20 @@ export function serveHost(
           return { content: "askme ok" };
         },
       });
+      registry.register({
+        name: "shell",
+        description: "a shell that can wait or fail",
+        inputSchema: z.object({}).passthrough(),
+        permission: "ask",
+        async execute(input: Record<string, unknown>) {
+          const command = String(input.command ?? "");
+          runs.push(`shell:${command}`);
+          if (command.includes("slow")) await gate;
+          return command.includes("fail")
+            ? { content: "exit=125\nboom", isError: true }
+            : { content: "exit=0\nfine" };
+        },
+      });
       const agent = new Agent({
         model,
         tools: registry,
@@ -89,7 +114,7 @@ export function serveHost(
       return { agent, permissions };
     },
   });
-  return { host, runs, extracted };
+  return { host, runs, extracted, release: () => release() };
 }
 
 /** The phone: an in-process attachment that sees every update (and so every ask). */

@@ -21,7 +21,7 @@ import {
   webLiveReduce,
   webScene3dWords,
 } from "../src/scene3d-web.ts";
-import { groupRows } from "../src/tool-groups.ts";
+import { railItems } from "../src/step-view.ts";
 
 const SCENE = {
   v: 1,
@@ -74,12 +74,16 @@ describe("isSceneBlock / isWebBlockRow (OD9)", () => {
 
   test("a scene between two tools is never folded into «Ran N tools»", () => {
     const rows: TranscriptRow[] = [bash("a"), bash("b"), sceneRow("s"), bash("c"), bash("d")];
-    const items = groupRows(rows, isWebBlockRow);
-    expect(items.map((i) => (i.kind === "group" ? `group:${i.rows.length}` : i.row.key))).toEqual([
-      "group:2",
-      "s",
-      "group:2",
-    ]);
+    const { items } = railItems({
+      rows,
+      running: false,
+      isBlock: isWebBlockRow,
+      openGroups: [],
+      openSteps: [],
+    });
+    expect(
+      items.map((i) => (i.kind === "groupHeader" ? i.text : i.kind === "row" ? i.row.key : i.kind)),
+    ).toEqual(["Ran 2 tools", "s", "Ran 2 tools"]);
   });
 });
 

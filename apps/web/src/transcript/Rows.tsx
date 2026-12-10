@@ -6,7 +6,6 @@ import type {
 } from "../../../mobile/src/transcript-rows.ts";
 import { LANE_CLASS } from "../block-lane.ts";
 import { S, TONE_WORDS } from "../strings.ts";
-import { groupWords } from "../tool-groups.ts";
 import type { AskRow } from "../web-asks.ts";
 import { DiffBody } from "./DiffBody.tsx";
 
@@ -66,28 +65,6 @@ export function ToolRow({ row }: { readonly row: ToolRowT }) {
   return (
     <div className={`row ${LANE_CLASS.wide}`}>
       <ToolDetails row={row} />
-    </div>
-  );
-}
-
-/** «Ran 3 tools · 1 error»: a run of tool rows, closed unless one is live (words, never colour alone). */
-export function ToolGroup({ rows }: { readonly rows: readonly ToolRowT[] }) {
-  const words = groupWords(rows);
-  return (
-    <div className={`row ${LANE_CLASS.wide}`}>
-      <details className="tool-group" open={words.open}>
-        <summary>
-          <span className="glyph" aria-hidden="true">
-            {words.errors > 0 ? TONE_WORDS.error.glyph : TONE_WORDS.ok.glyph}
-          </span>
-          <span className="tool-label">{words.summary}</span>
-        </summary>
-        <div className="tool-group-body">
-          {rows.map((row) => (
-            <ToolDetails key={row.key} row={row} />
-          ))}
-        </div>
-      </details>
     </div>
   );
 }

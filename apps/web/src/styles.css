@@ -611,31 +611,216 @@ body,
   background: var(--c-fill);
   border-radius: 18px;
 }
-.tool,
-.tool-group {
+.tool {
   border: none;
   border-radius: 12px;
   background: var(--c-fill);
   padding: 6px 12px;
 }
-.tool-group > summary {
-  display: flex;
-  gap: 8px;
-  align-items: baseline;
-  cursor: pointer;
-}
-.tool-group-body {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin-top: 6px;
-}
-.tool-group .tool {
-  background: var(--c-page);
-}
 .tone-error .glyph,
 .tone-error .tool-word {
   color: var(--c-red);
+}
+
+/* The step rail (docs/feat/web-v2-rail.md): geometry from the --rail-* variables (rail-vars.ts, the phone's
+   numbers); keyframes and the shimmer come from motion-css.ts. Status is always a word, never colour alone. */
+.wv-step {
+  position: relative;
+  padding-left: calc(var(--rail-gutter) + 12px);
+}
+.wv-up,
+.wv-down {
+  position: absolute;
+  left: calc(var(--rail-gutter) / 2 - 0.5px);
+  width: 1px;
+  background: var(--c-sep);
+}
+.wv-up {
+  top: 0;
+  height: var(--rail-ny);
+}
+.wv-down {
+  top: var(--rail-ny);
+  bottom: 0;
+}
+.wv-node {
+  position: absolute;
+  left: calc(var(--rail-gutter) / 2 - 4px);
+  top: calc(var(--rail-ny) - 4px);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--c-sec);
+}
+.wv-node-ok {
+  background: var(--c-green);
+}
+.wv-node-error {
+  background: var(--c-red);
+}
+.wv-node-running {
+  background: var(--c-accent);
+}
+.wv-node-queued {
+  background: var(--c-page);
+  box-shadow: inset 0 0 0 1.5px var(--c-sec);
+}
+.wv-ring-thought {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--c-thought);
+}
+.wv-branch {
+  position: absolute;
+  left: calc(var(--rail-gutter) / 2 - 0.5px);
+  top: var(--rail-branch-top);
+  height: var(--rail-branch-h);
+  width: var(--rail-reach);
+  border-left: 1px solid var(--c-sep);
+  border-bottom: 1px solid var(--c-sep);
+  border-bottom-left-radius: var(--rail-turn);
+}
+.wv-step-btn {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  width: 100%;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.wv-step-btn:disabled,
+.wv-static {
+  opacity: 1;
+  cursor: default;
+}
+.wv-line {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  min-width: 0;
+}
+.wv-intent {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+.wv-italic {
+  font-style: italic;
+  font-weight: 400;
+  color: var(--c-sec);
+}
+.wv-sub {
+  flex: 1 1 0;
+  min-width: 0;
+  color: var(--c-sec);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wv-mono {
+  font-family: var(--mono);
+  font-size: 13px;
+}
+.wv-tail,
+.wv-word,
+.wv-exit {
+  flex: none;
+  color: var(--c-sec);
+  font-size: 13px;
+}
+.wv-word {
+  margin-left: auto;
+}
+.wv-red,
+.wv-exit {
+  color: var(--c-red);
+}
+.wv-subline {
+  min-width: 0;
+}
+.wv-cmd {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--c-sec);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wv-clock {
+  color: var(--c-sec);
+  font-variant-numeric: tabular-nums;
+}
+.wv-thinking {
+  --wv-base: var(--c-sec);
+}
+.wv-body {
+  margin: 0 0 8px;
+}
+.wv-head-row {
+  padding-left: 0;
+}
+.wv-head {
+  display: flex;
+  align-items: center;
+  gap: var(--rail-head-gap);
+  width: 100%;
+  min-height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--c-sec);
+  text-align: left;
+}
+.wv-chev {
+  display: inline-block;
+  flex: none;
+  width: var(--rail-gutter);
+  text-align: center;
+  font-size: 12px;
+  line-height: 1;
+  transition: transform 150ms;
+}
+.wv-therefore {
+  position: absolute;
+  left: calc(var(--rail-gutter) / 2 - 6px);
+  top: calc(var(--rail-ny) - 6px);
+  width: 12px;
+  height: 12px;
+}
+.wv-tdot {
+  position: absolute;
+  width: 3.5px;
+  height: 3.5px;
+  border-radius: 50%;
+  background: var(--c-accent);
+}
+.wv-tdot-top {
+  left: 4.25px;
+  top: 1px;
+}
+.wv-tdot-right {
+  right: 1px;
+  bottom: 1px;
+}
+.wv-tdot-left {
+  left: 1px;
+  bottom: 1px;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-animate] {
+    animation: none !important;
+  }
+  .wv-chev {
+    transition: none;
+  }
 }
 .ask {
   border: 2px dashed var(--c-accent);
