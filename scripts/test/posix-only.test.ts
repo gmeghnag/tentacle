@@ -185,6 +185,8 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
     ["packages/daemon/test/integration.test.ts", 1],
     ["packages/daemon/test/session-reaper.test.ts", 1],
     ["packages/docker/test/ssh-dialer.test.ts", 1],
+    // fix/confinement-emfile T1/T2: the fd-exhausted child runs under `sh -c "ulimit -n 128"`.
+    ["packages/exec/test/confinement-errno.test.ts", 2],
     ["packages/exec/test/confinement.test.ts", 1],
     ["packages/exec/test/process-group.test.ts", 2],
     ["packages/exec/test/read-bytes.test.ts", 1],
@@ -216,6 +218,8 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
     ["packages/cli/test/workspace-io.test.ts", 3],
     ["packages/daemon/test/apps-key.test.ts", 1],
     ["packages/daemon/test/device-store.test.ts", 1],
+    // fix/confinement-emfile T5: an unsearchable dir (`chmod 000` / `0400`).
+    ["packages/exec/test/confinement-errno.test.ts", 1],
     ["packages/exec/test/confinement.test.ts", 9],
   ],
   os: [
