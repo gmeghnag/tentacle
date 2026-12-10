@@ -282,3 +282,16 @@ Not run here: whole-repo typecheck/lint/full suite (the orchestrator's gate). Ma
 ## Review
 
 *— (not started)*
+
+### Review round 1
+
+*— claude-opus-5-5, 2026-12-10* (fresh context; a different model family from the executor's)
+
+**Verdict: PASS (APPROVE-WITH-NITS).** No HIGH/MEDIUM findings.
+
+- Gate (touched files): `scene3d-row`, `os-open`, `app-scene3d`, `app` tests: 217 pass, 0 fail. `bun run lint` is clean and `bun run typecheck` is clean. The full suite and the mobile e2e were not run (the diff touches no mobile code).
+- Mutation: `sceneOpenStep` with the pod confirm disabled → 2 fail; reverted, tree byte-identical.
+- Premises: the standalone page and block, the CSP prefix as the first bytes, the `0700`/`0600` modes, and the no-shell `launch` all hold in the code. Privacy grep of the diff: no IPs, user names, or key paths.
+- Attacks tried: (1) a forged pod scene → the confirm every time, not remembered, nothing written before `y`; (2) invalid, newer, or running args → the generic row, skipped by the chord; (3) a hostile title → sanitized, and the file name is hash-only; (4) no browser or an open failure → converges to `saved <path>`; (5) prune-20 never removes the file just written (it has the newest mtime).
+- Nits (LOW): the pod confirm says «in your browser» even when no browser is available (it then saves only); a pod `y` with no `sceneOpener` gives a notice after the prompt; an overwrite does not re-apply mode `0600`. Manual browser check T6 is still unverified.
+- Executor: stayed in scope and followed the plan.
