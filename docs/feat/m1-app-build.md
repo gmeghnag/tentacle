@@ -347,3 +347,31 @@ On the second Mac, over ssh, `main` e37e6100, `source ~/.tentacle-e2e/env.sh`, `
   `expo run:ios` asks System Events (AppleScript / TCC Automation) before installing/opening on the simulator; an ssh session has no such grant, so it fails AFTER a good build.
 
 **Consequence for the plan:** the build itself needs no host fix. On a remote host the build step must not depend on `expo run:ios`'s simulator launch: build with `xcodebuild` (or `expo run:ios --no-install` / equivalent if it exists) into the content-keyed cache, then install/launch with `xcrun simctl install` / `launch` like the shards already do (`run.ts:221-231`). No TCC grant, no GUI dependency. Red test first: the remote build path never shells out to `osascript`.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-10* (fresh context; reviewed `git diff HEAD~1`, commit `3c343d48`)
+
+**Verdict: REQUEST-CHANGES.** The only thing left is the live proof, and only the orchestrator can run it. The code itself is approved.
+
+1. **HIGH 1 (osascript): FIXED.**
+   - `prepareHost` now passes `via: "xcodebuild"`.
+   - `xcodeBuildAndInstall` builds with `expo prebuild --no-install`, then `pod install`, then plain `xcodebuild` with the same xcconfig, and installs with `simctl install`. It takes exactly one `.app` from the products dir and never guesses.
+   - The default `expo` path in `resolveApp` is unchanged, so local and mixed gates behave as before.
+   - The executor's hand-run on the second Mac shows `BUILD SUCCEEDED`, `install=0` and no osascript process.
+2. **MEDIUM 2: STILL OPEN.** No `--remote-only` gate has run end to end yet. That leaves the `parallel.ts` wiring unproven live: the prepare child's relay, its `app-path:` handed to the shards, the merge and `parent.json`. The executor's session could not pass the remote env, which is a permission block. Needed from the orchestrator: the red/green gate pair in Fix round 1, and at least Validation 3 (cache hit) and 5 (interrupt).
+
+**Mutations** (each reverted; `git status` clean):
+
+| mutation | result |
+|---|---|
+| `prepareHost` `via: "expo"` | the prepare pin went red |
+| `.app` pick → first or a guessed path | "no single .app is 1" went red |
+
+**Gate.**
+- `e2e-sim-arch`, `e2e-remote`, `e2e-shard`, `e2e-preflight`: 173 pass, 0 fail.
+- `bun run lint`: clean.
+- `bun run typecheck`: clean.
+- Privacy scan of the diff: nothing found.
+
+**Low, not blocking.** The "via xcodebuild" check is a source-text pin, not a behavioural test. It would miss a mutation that swaps the bodies of the two branches in `resolveApp`.
