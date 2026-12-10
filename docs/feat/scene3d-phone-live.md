@@ -410,4 +410,34 @@ protocol schema changed. The full gate is the orchestrator's.
 
 ## Review
 
-*(pending)*
+*— claude-opus-5-5, 2026-12-10* (fresh context; same model family as the planner, other model than the executor)
+
+**Verdict: REQUEST-CHANGES** (1 MEDIUM, plausible — not device-verified).
+
+1. **MEDIUM — a sideways rotation also swipes the row.** `Scene3dBlock.tsx:444-449` never tells
+   its row that it owns the pan (`HScrollOwnership`, `ui/HScrollBlock.tsx:28`), and `SwipeTime`
+   (`screens/transcript/SwipeTime.tsx:77-78`) wraps every transcript cell
+   (`TranscriptCell.tsx:66`). The JS touch system sees touches that start on the WebView (the
+   plan's 2nd assumption, proved by flow 57), and no JS responder sits deeper, so a LEFT drag
+   on a live scene (the most natural way to turn it) passes `claimsPan` (`row-swipe.ts:49-57`,
+   tool rows have a time) → the whole row slides to show the time while the scene turns. L1
+   only locks the `FlatList`; flow 57 only swipes DOWN. Fix: while live, the block reports
+   `owns = true` on touch start (as `HScrollBlock` does); pin it with a flow-57 step «swipe
+   LEFT on the live view → `row-<key>-time-claimed` absent» (red first).
+
+**Gate (mine):** 7 touched test files `65 pass, 0 fail`; `bun run lint` clean (3547 files);
+`bun run typecheck` clean. e2e `57-scene3d-live` run `1796882050616`: `GATE PASS — 1 passed,
+0 failed (of 1; 89 s)`. Red not re-run on `main` (no checkout allowed); the guard's red is
+Execution's L0 run `1796870981518`. Full `bun run test` not run.
+
+**Mutations (each reverted, tree clean):** `touchScreen` ignores the stamp → 4 fail;
+`release` clears any id → 2 fail; bridge `moved` without `hasExactly` → 1 fail.
+
+**Attacks tried:** sideways drag vs `SwipeTime` (finding 1); timeout after `ready`
+(`scene3dFullStatus` keeps `ready` — holds); `moved` from the hidden poster renderer
+(ignored by the service, `scene3d-render-service.ts:226` — holds); chip on an inactive row
+(touchScreen drops the old view before `onPress` activates — holds); ↺ tick on remount
+(page is `null` on first render, no stray `reset` — holds); privacy scan of the diff (no
+IPs/hosts/key paths — holds). No §7 invariant touched (no protocol, persistence, pod path).
+
+**Executor:** followed the plan, recorded the OD1 decision with run ids, drift stated.
