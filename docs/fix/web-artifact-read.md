@@ -287,3 +287,32 @@ grant draw the image, phone revoke cuts the page) — owner's daemon via web.ten
 task stays `execution` until the orchestrator gets that from the owner.
 
 ## Review
+
+*— claude-opus-5-5, 2026-12-10* (fresh context; SAME model as the planner — shared blind spots possible; executor was DeepSeek)
+
+**Verdict: APPROVE** — no HIGH/MEDIUM finding. Not `done` until the owner's live use (Execution, Unverified).
+
+**Gate:** `bun run lint` clean; `bun run typecheck` clean; `bun run test` run 1: 26983 pass / 24 skip / 1 fail
+(the parallel runner did not name it), run 2: 26984 pass / 24 skip / 0 fail — a pre-existing flake, not
+attributable to this diff (the new test file passed 3/3 separate runs; it adds no skip). Touched files
++ neighbours (6 files): 53 pass 0 fail. Mobile e2e gate not run: the diff touches no mobile code.
+
+**Premises** (opened): gate pins `sessionId` before dispatch (`web-allowlist.ts:85-90`, `connection.ts:530-532`) TRUE;
+`lookup` = attached on this connection + still the live hosted (`connection.ts:1379-1388`) TRUE; store
+refuses an unlisted sha256 before memory/disk (`artifact-store.ts:209-213`) TRUE; read awaits a disk load
+(`:214`) TRUE; Context repro (base refuses both scopes, -32001) agrees with the RED runs in Execution.
+
+**Mutations** (each applied, run, reverted; `git status` clean after):
+- remove the post-await `lookup` → in-flight case red (7 pass 1 fail).
+- skip the gate's `sessionId` check for `artifact/read` → 3 red (allowlist ×2, "another session" case).
+- drop `Method.ArtifactRead` from the set → journey + new file 1 pass 9 fail.
+
+**Attacks tried:** (1) another session via the gate, and with the gate disabled — still refused by `lookup`
+(UnknownSession): two independent layers. (2) S2's sha256 named under S → `unknown`, never bytes.
+(3) revoke/expiry before and DURING a read — the in-flight chunk becomes an `UnknownSession` error frame
+(the spy records frames even after close, so the assertion is not vacuous). (4) serialization (§7): one
+synchronous `lookup` after the existing await, no lock. (5) relay 256 KiB (`apps/relay/src/server.ts:157`) is
+only the flush cap of a dropped stream's peer, not a per-frame limit — the plan's "unverified" stays for the live use.
+(6) privacy scan of the diff: no owner IP/user/host/key path.
+
+**Executor behaviour:** followed the plan without drift, recorded RED on base and all three planned mutations honestly.
