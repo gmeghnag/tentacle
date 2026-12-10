@@ -159,7 +159,23 @@ does, the wiring is pinned from the source text.
 
 ## Execution
 
-*— (not started)*
+*— claude-sonnet-5-5, 2026-12-10*
+
+**Load-bearing check:** re-read `scanner.tsx:197-205` (frame/camera/center absolute, edges 0) and the old `ConnectBrowserScreen` placement (last child of the `ScrollView`). Holds.
+
+**As built (in order):**
+1. `apps/mobile/src/scanner-layout.ts` (new, pure): `scannerOverlayVisible`, `overlayCancelTop`.
+2. `apps/mobile/test/scanner-layout.test.ts` (new). **RED first** on the old code: 2 pass / 2 fail, both on assertions (placement: `QrScanner` inside the `ScrollView`; overlay file absent → `""` lacks `position: "absolute"`). Not an import error.
+3. `apps/mobile/src/ui/ScannerOverlay.tsx` (new): absolute full-screen `palette.camera` view, children, Cancel `GlassButton` at `overlayCancelTop(insets.top)` wired to `stop`.
+4. `ConnectBrowserScreen.tsx`: root `<View style={styles.root}>` (`flex: 1`); `QrScanner` moved out of the `ScrollView` into `<ScannerOverlay testID="connect-browser-scanner" closeTestID="connect-browser-scan-close" stop={camera.stop}>`, guarded by `scannerOverlayVisible(camera.scanning, state.name)`. **GREEN:** 4 pass / 0 fail.
+5. `apps/mobile/e2e/flows/51-connect-browser-scanner.yaml` (new; `_pair` → Settings → Connect a browser → Scan → shot light+dark → Cancel → Scan visible). Number 51 shares a prefix with `51-desktop-*` (different names; a `mv` was refused by the sandbox).
+6. `changelog.d/scanner-preview-layout.fixed.md`.
+
+**Mutation:** moved `</ScrollView>` after the overlay (QrScanner back inside the ScrollView) → 3 pass / 1 fail. It first passed wrongly because the test used `indexOf("</ScrollView>")`; changed to `lastIndexOf`, which is the correct end of the ScrollView range, and the mutant is then caught. Reverted; 4 pass.
+
+**Drift:** none in design. Lint on the 4 changed files: clean.
+
+**Unverified / blocked:** the simulator gate did NOT run: `scripts/e2e-gate.sh … --only 51-connect-browser-scanner` fails at once with `Cannot find module '@tentacle/client'` (this worktree has no workspace links / `apps/mobile/node_modules`). The same cause makes `tsc -p apps/mobile` report ~17k unrelated errors here (no `react-native`, `expo-camera`), so the mobile typecheck of the new files is unproven. Needs `bun install` (or the gate in a prepared worktree). Screenshots (light/dark) are therefore not taken; the e2e flow is unexecuted. Real iPhone camera: owner confirms on the next TestFlight build.
 
 ## Review
 

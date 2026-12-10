@@ -1,0 +1,37 @@
+appId: so.tentacle.app
+---
+# 51 (docs/fix/scanner-preview-layout.md): «Connect a browser» camera fills the
+# WHOLE screen (a full-screen overlay, outside the ScrollView), with a Cancel.
+# The simulator has no camera, so the preview is a black frame: enough for layout.
+# Screenshots in light and dark (`_shot`) are the evidence; Cancel returns to Scan.
+- runFlow: _pair.yaml
+- assertVisible:
+    id: "computers-list"
+- tapOn:
+    id: "open-settings"
+- scrollUntilVisible:
+    element:
+      id: "settings-connect-browser"
+    direction: DOWN
+- tapOn:
+    id: "settings-connect-browser"
+- assertVisible:
+    id: "connect-browser"
+- tapOn:
+    id: "connect-browser-scan"
+- extendedWaitUntil:
+    visible:
+      id: "connect-browser-scanner"
+    timeout: 10000
+- assertVisible:
+    id: "connect-browser-scan-close"
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "51-connect-browser-scanner"
+- tapOn:
+    id: "connect-browser-scan-close"
+- assertNotVisible:
+    id: "connect-browser-scanner"
+- assertVisible:
+    id: "connect-browser-scan"
