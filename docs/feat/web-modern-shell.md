@@ -117,4 +117,15 @@ As built, in order:
 
 ## Review
 
-*— (not started)*
+**Verdict: APPROVE-WITH-NITS.**
+
+Gate (web scope): `bun test apps/web/test` 151 pass / 0 fail; `bun run lint` clean; `bun run typecheck` clean. No mobile e2e (apps/web only). Privacy grep of the diff: clean.
+
+Nits (no HIGH/MEDIUM):
+1. `Rows.tsx` ToolGroup summary glyph is ✓ whenever no member errored, including while members run or are denied (the word says "Running"/"denied", the glyph says done). The word is present, so it is not colour-only, but the glyph misleads.
+2. `header-state.ts:32` `linkGlyph` sits between the `turnWords` doc comment and its function; the comment is orphaned.
+3. Visual 1440/800 px screenshots remain unverified (Execution says so).
+
+Attacks tried: group key stability (first member key, ok); order/count preservation (T2 ok); rail a11y words (title + visually hidden text, ok); privacy (clean). Mutation runs were not repeated by me.
+
+*— claude-opus-5-5, 2026-12-10*
