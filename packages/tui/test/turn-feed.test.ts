@@ -1,13 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import { warning } from "@tentacle/core";
+import { CLEARED_ELSEWHERE_NOTICE, CLEARED_NOTICE } from "../src/clear-command.ts";
 import { autoApproves, ownRequest } from "../src/permission-ui.ts";
-import type { DisplayItem } from "../src/state.ts";
+import { type DisplayItem, TURN_LOST_NOTICE } from "../src/state.ts";
 import {
   type SessionActivity,
   WARM_THRESHOLD,
   closedNotice,
   commitWarmed,
   historyAction,
+  historyNotice,
   lostSlot,
   needsWarm,
   nextStep,
@@ -66,6 +68,21 @@ describe("historyAction (C6, owner QR1)", () => {
   test("a context reset keeps the transcript and APPENDS the new history (context-reset decision 9)", () => {
     expect(historyAction({ reason: "context_reset", ownCompaction: false })).toBe("append");
     expect(historyAction({ reason: "context_reset", ownCompaction: true })).toBe("append");
+  });
+});
+
+describe("historyNotice (docs/fix/silent-turn-end.md)", () => {
+  test("a replace after a lost turn says so; a clear says it cleared; any other replace says nothing", () => {
+    expect(historyNotice({ reason: null, lostTurn: true, ownClear: false })).toBe(TURN_LOST_NOTICE);
+    // The owner's text, whole, as a warning (no `RpcError:` prefix, no detail).
+    expect(TURN_LOST_NOTICE).toEqual(warning("Daemon lost: turn interrupted. Type to continue."));
+    expect(historyNotice({ reason: "clear", lostTurn: false, ownClear: true })).toBe(
+      CLEARED_NOTICE,
+    );
+    expect(historyNotice({ reason: "clear", lostTurn: false, ownClear: false })).toBe(
+      CLEARED_ELSEWHERE_NOTICE,
+    );
+    expect(historyNotice({ reason: null, lostTurn: false, ownClear: false })).toBeNull();
   });
 });
 

@@ -6,8 +6,9 @@
  */
 import type { ChatMessage, Notice } from "@tentacle/core";
 import { compactionOf, compactionSeparatorText, info, warning } from "@tentacle/core";
+import { CLEARED_ELSEWHERE_NOTICE, CLEARED_NOTICE } from "./clear-command.ts";
 import { SendNowErrorCode, errorCode } from "./send-now.ts";
-import type { DisplayItem, SessionEvent } from "./state.ts";
+import { type DisplayItem, type SessionEvent, TURN_LOST_NOTICE } from "./state.ts";
 
 /**
  * The session's activity as the controller reports it (structurally
@@ -32,6 +33,8 @@ export type SessionActivity =
       readonly kind: "history";
       readonly messages: readonly ChatMessage[];
       readonly reason: "compact" | "context_reset" | "clear" | null;
+      /** It follows a turn the daemon lost (docs/fix/silent-turn-end.md). */
+      readonly lostTurn?: true;
     }
   /** A job or sub-agent ended: not the TUI's feed (`jobs.onExit` draws it). */
   | { readonly kind: "job_end"; readonly exit: unknown }
@@ -92,6 +95,27 @@ export function historyAction(input: {
     return "append";
   }
   return input.ownCompaction ? "none" : "separator";
+}
+
+/**
+ * The notice pushed AFTER a history replaced the transcript (pushed before, the
+ * replace would wipe it). A daemon loss that cut a turn in flight says so —
+ * the failed turn's row went with the replace (docs/fix/silent-turn-end.md);
+ * a `/clear` says it cleared (own or another device's: docs/fix/connect-functest-batch.md
+ * item E); any other replace says nothing.
+ */
+export function historyNotice(input: {
+  readonly reason: "compact" | "context_reset" | "clear" | null;
+  readonly lostTurn: boolean;
+  readonly ownClear: boolean;
+}): Notice | null {
+  if (input.lostTurn) {
+    return TURN_LOST_NOTICE;
+  }
+  if (input.reason === "clear") {
+    return input.ownClear ? CLEARED_NOTICE : CLEARED_ELSEWHERE_NOTICE;
+  }
+  return null;
 }
 
 /**

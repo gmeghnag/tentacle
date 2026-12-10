@@ -277,7 +277,67 @@ Each test goes red on `main` first (§9). Use `until` from
 
 ## Execution
 
-*— pending*
+*— claude-opus-5-5, 2026-12-10*
+
+**Load-bearing check re-run first: holds.** `session-reducer.ts:409-414` still pushes
+`turn_lost` then `reset`; `remote-client.ts` `deliver` calls `listener.output` per output in
+order; `remote-session.ts` `output` routes both synchronously. The Repro, re-run on this
+branch's base (15d05690) before any edit, gives the same idle frame with no line about the
+cut and `notices === []`.
+
+**As built, in the plan's order:**
+1. `client/src/mapping.ts:50-51` — optional `lostTurn?: true` on `history_reset`.
+2. `client/src/remote-session.ts` — `lostTurn?: true` on the `history` activity (`:276-281`);
+   private `lostInFlight` (`:459-464`); set right before each `this.fail(...)` of the
+   `turn_lost` case (foreign `:2717`, active/sent `:2733`); read and cleared at the top of
+   `onReset` (`:2835-2836`, before the `context_reset` early return); spread on the
+   `history` raise (`:2868`) and the in-turn `history_reset` push (`:2886`).
+3. `tui/src/state.ts` — `TURN_LOST_NOTICE` (`:509-515`); the mirror type (`:919-924`); the
+   `history_reset` branch appends `noticeItemOf(TURN_LOST_NOTICE)` after `resetHistory`
+   when `lostTurn` (`:1011-1014`).
+4. `tui/src/turn-feed.ts` — mirror type (`:36-37`); `historyNotice` (`:100-120`). It now
+   value-imports `TURN_LOST_NOTICE` from `state.ts` and the two clear notices from
+   `clear-command.ts` (no cycle: neither imports `turn-feed.ts`).
+5. `tui/src/useSessionLink.ts:405-413` — the replace's `.then` calls `historyNotice`; the
+   now-unused `clear-command.ts` import is dropped.
+6. `changelog.d/silent-turn-end.fixed.md` (the plan's bullet).
+
+**Drift from the plan:** none in production code. In the end-to-end test, two pacing
+details the plan did not name: (a) before typing it waits (`until`) for Ink's `readable`
+stdin listener, the observable "keys are read" condition; (b) a fixed 50 ms between the
+typed text and Enter — input pacing as in `clear-resume.test.tsx` `type()`, not a sync
+point (every assertion still polls with `until`). Observed: an Enter written right after
+the text was already on screen cleared the input and started NO turn (no user row, model
+never called). Out of scope here and **unverified as a product bug** (it may be the test
+stdin delivering both in one read); verify by typing a prompt and Enter in one write into a
+real pty.
+
+**Tests (red → green):**
+- `client/test/reattach.test.ts` "a recreate that lost a turn in flight marks its history
+  `lostTurn`; a later idle recreate does not" — red with the field never emitted (the
+  `main` behaviour: `const lostTurn = false`): `Expected [true] / Received [undefined]`
+  at `:580`. Green after.
+- `tui/test/turn-feed.test.ts` "historyNotice …" — four cases + the exact notice.
+- `tui/test/state.test.ts` "history_reset after a lost turn appends one 'turn
+  interrupted' warning …" — reset items unchanged, plus exactly one `warn` item.
+- `tui/test/silent-turn-end.test.tsx` — the Repro's shape over the real stack: the notice
+  appears, no `RpcError`, it sits below `Ran 1 command`, once, prompt idle. Red with the
+  client field disabled (`main`-equivalent): `until: timed out … includes(NOTICE)`.
+
+**Mutations (each reverted, then green again):**
+| mutation | test | result |
+|---|---|---|
+| `onReset` never emits `lostTurn` (`main`-equivalent) | reattach | red: `[true]` vs `[undefined]` |
+| `onReset` does not clear `lostInFlight` | reattach (2nd, idle recreate) | red: `[undefined]` vs `[true]` at `:585` |
+| `pushNotice` in the replace's `.then` disabled | silent-turn-end.test.tsx | red: `until: timed out … includes(NOTICE)` |
+| client field disabled | silent-turn-end.test.tsx | red: same |
+| `historyNotice` ignores `lostTurn` | turn-feed | red: `toBe` |
+| `history_reset` branch ignores `lostTurn` | state | red: `toEqual` |
+
+**Narrow gate:** 21 covering files (reattach, reattach.e2e, clear-race, send-now,
+context-reset, foreign-turns, snapshot-times, and the TUI app/clear/state/turn-feed/
+send-now/session-link files plus the new one): `457 pass, 0 fail`. `biome check` on the 9
+changed files: clean. Full `bun run check` is the orchestrator's gate.
 
 ## Review
 

@@ -548,6 +548,44 @@ describe("re-attach: commands across a drop", () => {
     client.close();
   });
 
+  test("a recreate that lost a turn in flight marks its history `lostTurn`; a later idle recreate does not (docs/fix/silent-turn-end.md)", async () => {
+    // Mutations: drop the `lostTurn` spread on the `history` raise → the first
+    // assertion fails; stop clearing `lostInFlight` in `onReset` → the second
+    // (idle) recreate carries it too.
+    const runs = { n: 0 };
+    const modelA = new GatedModel([
+      [t("one"), done],
+      [t("a"), { kind: "gate" }, done],
+    ]);
+    const target = new Target(makeHost(modelA, runs));
+    const client = new RemoteClient(target.connect(), new PermissionBroker(), undefined, {
+      channelFactory: async () => target.connect(),
+      random: () => 0,
+    });
+    await client.initialize();
+    const session = client.newSession(undefined, "S");
+    const histories: { lostTurn?: true }[] = [];
+    session.watch((activity) => {
+      if (activity.kind === "history") histories.push(activity);
+    });
+    await drain(session.send("first"));
+    await session.snapshot();
+    const turn = drain(session.send("second")).catch((e: Error) => e);
+    await until(() => modelA.waiting);
+    const before = histories.length;
+    target.host = makeHost(new GatedModel([]), runs);
+    target.last?.close();
+    expect(String(await turn)).toMatch(/lost the session/);
+    await until(() => histories.length > before);
+    expect(histories.slice(before).map((h) => h.lostTurn)).toEqual([true]);
+    // A second daemon loss while idle: nothing was in flight, nothing is said.
+    target.host = makeHost(new GatedModel([]), runs);
+    target.last?.close();
+    await until(() => histories.length > before + 1);
+    expect(histories.slice(before + 1).map((h) => h.lostTurn)).toEqual([undefined]);
+    client.close();
+  });
+
   test("R7 a SHARED session the daemon no longer has after a drop is closed for this client: told, never recreated from its copy", async () => {
     // docs/fix/detach-live.md fix round 7 (owner Q5=a). Mutation: drop the
     // `shared` check in `openOn` → the session is recreated from this copy.

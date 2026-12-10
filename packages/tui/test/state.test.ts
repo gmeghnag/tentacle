@@ -386,6 +386,24 @@ describe("reconnect events (docs/feat/client-reattach.md)", () => {
     expect(resetHistory(initialState, history).items.at(-1)).toMatchObject({ status: "ok" });
   });
 
+  test("history_reset after a lost turn appends one 'turn interrupted' warning below the reset; without lostTurn nothing (docs/fix/silent-turn-end.md)", () => {
+    // Mutation: drop the `lostTurn` branch → the reset items alone.
+    const before = fold(startTurn(initialState, "hi", 1), [{ type: "text", delta: "let me l" }]);
+    const plainReset = applySessionEvent(before, { type: "history_reset", messages: history }, 2);
+    const lost = applySessionEvent(
+      before,
+      { type: "history_reset", messages: history, lostTurn: true },
+      2,
+    );
+    expect(lost.items.slice(0, -1)).toEqual(plainReset.items);
+    expect(lost.items.length).toBe(plainReset.items.length + 1);
+    expect(lost.items.at(-1)).toMatchObject({
+      kind: "notice",
+      level: "warn",
+      text: "Daemon lost: turn interrupted. Type to continue.",
+    });
+  });
+
   test("a spill rides the live tool_result and a resync's history_reset (docs/feat/tui-spill-note.md)", () => {
     // Mutation (red, verified): drop the spill spread in applyEvent → the live assertion fails.
     const spill = {

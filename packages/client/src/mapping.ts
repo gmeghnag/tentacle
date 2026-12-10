@@ -47,6 +47,8 @@ export type SessionEvent =
        * Display-only: the TUI ignores it, nothing is written to disk (§7).
        */
       readonly times?: readonly number[];
+      /** The reset follows a turn the daemon lost (docs/fix/silent-turn-end.md). */
+      readonly lostTurn?: true;
     }
   /**
    * The turn's prompt, re-delivered after a reset (or another device's, on a
