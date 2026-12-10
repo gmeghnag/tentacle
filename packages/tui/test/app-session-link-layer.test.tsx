@@ -270,6 +270,46 @@ describe("S9b: onActivity executes the pure decision, on the live latches (H3)",
     r.app.unmount();
   });
 
+  test("a turn already running for 90 s at the attach shows its age, not 0s (detach-open-items B)", async () => {
+    // Mutation: the hook ignores `activity.startedAt` (always `Date.now()`) →
+    // the spinner reads `0s` and this row goes red.
+    const r = mount();
+    await delay(60);
+    const s = stream();
+    r.raise({
+      kind: "turn",
+      turnId: "other",
+      events: s.events,
+      startedAt: Date.now() - 90_000,
+      cancel: () => {},
+    });
+    await until(() => strip(r.app.lastFrame()).includes("Working…"));
+    expect(strip(r.app.lastFrame())).toMatch(/Working… 1m 3\ds/);
+    s.end();
+    r.app.unmount();
+  });
+
+  test("a turn raised with a start in the FUTURE (a skewed value) counts from now, never frozen", async () => {
+    // Mutation: drop the `Math.min(…, now)` clamp → the start stays 10 min
+    // ahead, the timer is pinned at `0s` (`formatDuration` floors a negative)
+    // and never reaches `1s`.
+    const r = mount();
+    await delay(60);
+    const s = stream();
+    r.raise({
+      kind: "turn",
+      turnId: "other",
+      events: s.events,
+      startedAt: Date.now() + 600_000,
+      cancel: () => {},
+    });
+    await until(() => strip(r.app.lastFrame()).includes("Working…"));
+    await until(() => strip(r.app.lastFrame()).includes("Working… 1s"), 3000);
+    expect(strip(r.app.lastFrame())).toContain("Working… 1s");
+    s.end();
+    r.app.unmount();
+  });
+
   test("an activity raised MID-TURN is HELD, and reaches the frame only at the settle", async () => {
     // Mutation: the hold arm writes a hook-private array instead of `heldRef`
     // (or drops the push) → the held activity is lost, never drained.

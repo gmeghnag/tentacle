@@ -126,7 +126,11 @@ const SCRIPT: StreamEvent[][] = [
 
 const jobsOf = new WeakMap<HostedSession, FakeJobs>();
 
-function makeHosted(ringBytes?: number, seed?: readonly ChatMessage[]): HostedSession {
+function makeHosted(
+  ringBytes?: number,
+  seed?: readonly ChatMessage[],
+  now?: () => number,
+): HostedSession {
   const jobs = new FakeJobs();
   const agent = new Agent({
     model: new TimedProvider(SCRIPT),
@@ -135,7 +139,7 @@ function makeHosted(ringBytes?: number, seed?: readonly ChatMessage[]): HostedSe
     jobs,
   });
   const session = new Session(agent, "s1", seed ? { messages: seed } : {});
-  const hosted = new HostedSession("s1", session, new PermissionBroker(), jobs, {}, ringBytes);
+  const hosted = new HostedSession("s1", session, new PermissionBroker(), jobs, {}, ringBytes, now);
   jobsOf.set(hosted, jobs);
   return hosted;
 }
@@ -480,6 +484,32 @@ describe("history cut: ring pin, barrier, cursors", () => {
     const older = hosted.snapshotPage(hosted.snapshotPage(undefined, 1).cursor, 1);
     expect(older.since).toBeUndefined();
     expect(older.turn).toBeUndefined();
+  });
+
+  test("`turn.elapsedMs` is the running turn's age by the daemon's clock (detach-open-items B)", async () => {
+    const T0 = 1_000_000;
+    const clock = { now: T0 };
+    const hosted = makeHosted(undefined, undefined, () => clock.now);
+    const seen: unknown[] = [];
+    hosted.attach(
+      sinkTo((p) => {
+        if (p.update.type === "tool_call" && seen.length === 0) {
+          clock.now = T0 + 90_000;
+          seen.push(hosted.snapshotPage().turn);
+          // A clock stepped back never yields a negative age.
+          clock.now = T0 - 5;
+          seen.push(hosted.snapshotPage().turn);
+        }
+      }),
+    );
+    hosted.prompt("t1", [{ type: "text", text: "go" }]);
+    await idle(hosted);
+    expect(seen).toEqual([
+      { turnId: "t1", elapsedMs: 90_000 },
+      { turnId: "t1", elapsedMs: 0 },
+    ]);
+    // No turn running → no `turn` at all.
+    expect(hosted.snapshotPage().turn).toBeUndefined();
   });
 
   test("paging: newest page first, chronological inside, joined == one-shot", async () => {

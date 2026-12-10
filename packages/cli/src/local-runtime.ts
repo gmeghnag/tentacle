@@ -1683,6 +1683,12 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
     dispose: async () => {
       // A quit right after a turn must not close the session under its save.
       await allFlushed();
+      // The runtime ends here: a turn the close ends cannot be read back on the
+      // closed peer, and that is no failed save (FAIL 39's rule, as `release`
+      // and `quit` do) — sealing changes no written row, only the false notice.
+      for (const controller of controllers) {
+        controller.seal();
+      }
       // The worker owns the fetches that take its apps offline: it must not be
       // terminated before the daemon's bounded close reply.
       await client.closeSessions(deps.appsOnExit ? APPS_EXIT_WAIT_MS : undefined);

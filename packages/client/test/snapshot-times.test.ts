@@ -193,4 +193,14 @@ describe("snapshot times (slice B)", () => {
     expect(first?.type === "history_reset" && first.times).toBeUndefined();
     r.close();
   });
+
+  test("a mid-turn attach from a daemon that sends no `turn.elapsedMs`: the turn has no `startedAt`", async () => {
+    // docs/fix/detach-open-items.md slice B, forward compat: an older daemon
+    // (or an unknown age) → the TUI counts from the attach, as before.
+    const r = await attach([{ texts: ["a"] }], "t1");
+    const turn = r.activities.find((a) => a.kind === "turn");
+    expect(turn?.kind).toBe("turn");
+    expect(turn?.kind === "turn" && "startedAt" in turn).toBe(false);
+    r.close();
+  });
 });

@@ -937,6 +937,8 @@ interface Snap {
   readonly messages: readonly ChatMessage[];
   readonly since?: HistoryCut;
   readonly turn?: string;
+  /** The running turn's age at the cut, by the daemon (absent: unknown or an older daemon). */
+  readonly turnElapsedMs?: number;
   readonly title?: SessionTitle;
   /** The queue at the cut (absent: an older daemon does not report it). */
   readonly queued?: QueueState;
@@ -5051,13 +5053,18 @@ export class RemoteClient {
     if (snapshotWorkflows && this.daemonWakes) {
       this.workflowsChanged(entry, snapshotWorkflows);
     }
+    const now = this.clock.now();
     this.step(entry, {
       kind: "snapshot",
       messages: snap.messages,
       ...(snap.times ? { times: snap.times } : {}),
       since: snap.since,
       turn: snap.turn ?? null,
-      now: this.clock.now(),
+      // The daemon's DURATION on this client's clock, at receipt: no skew.
+      ...(snap.turn !== undefined && snap.turnElapsedMs !== undefined
+        ? { turnStartedAt: now - snap.turnElapsedMs }
+        : {}),
+      now,
     });
   }
 
@@ -5453,6 +5460,7 @@ export class RemoteClient {
       ...(aligned && times.length === pages.length ? { times: times.reverse().flat() } : {}),
       ...(first?.since ? { since: first.since } : {}),
       ...(first?.turn ? { turn: first.turn.turnId } : {}),
+      ...(first?.turn?.elapsedMs !== undefined ? { turnElapsedMs: first.turn.elapsedMs } : {}),
       ...(first?.title ? { title: first.title } : {}),
       ...(first?.queued ? { queued: first.queued } : {}),
       ...(first?.subagents ? { subagents: first.subagents } : {}),

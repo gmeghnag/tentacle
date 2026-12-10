@@ -135,6 +135,12 @@ export type StreamInput =
       readonly times?: readonly number[];
       readonly since: HistoryCut;
       readonly turn: string | null;
+      /**
+       * When `turn` started, by THIS client's clock (the snapshot's `elapsedMs`
+       * taken at receipt); absent when the daemon does not know it.
+       * Display-only, passed through untouched like `times`.
+       */
+      readonly turnStartedAt?: number;
       readonly now: number;
     }
   | { readonly kind: "link_down" }
@@ -156,6 +162,8 @@ export type StreamOutput =
       /** As the snapshot's `times`: index-aligned with `messages`, display-only. */
       readonly times?: readonly number[];
       readonly turn: string | null;
+      /** As the snapshot's `turnStartedAt`: display-only. */
+      readonly turnStartedAt?: number;
       readonly keepRequests: readonly string[];
     }
   | {
@@ -396,6 +404,7 @@ export function reduceStream(state: StreamState, input: StreamInput): StreamStep
         messages: input.messages,
         ...(input.times ? { times: input.times } : {}),
         turn: input.turn,
+        ...(input.turnStartedAt !== undefined ? { turnStartedAt: input.turnStartedAt } : {}),
         keepRequests,
       });
       s.drain(state.buffer, input.now);

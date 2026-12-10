@@ -252,6 +252,12 @@ export type SessionActivity =
       readonly kind: "turn";
       readonly turnId: string;
       readonly events: AsyncIterable<SessionEvent>;
+      /**
+       * When it started, by THIS client's clock: only for a turn already
+       * running at a reset the daemon knows the age of (an attach mid-turn).
+       * Absent: count from now (docs/fix/detach-open-items.md slice B).
+       */
+      readonly startedAt?: number;
       /** Stop it (`session/cancel{turnId}`): whoever started it. */
       cancel(): void;
     }
@@ -2771,6 +2777,7 @@ export class RemoteSession implements SessionStreamListener {
     prompt: string,
     attachments?: readonly AttachmentRef[],
     schedule?: ScheduledRef,
+    startedAt?: number,
   ): ActiveTurn {
     const turn: ActiveTurn = {
       turnId,
@@ -2807,6 +2814,7 @@ export class RemoteSession implements SessionStreamListener {
       kind: "turn",
       turnId,
       events: turn.queue,
+      ...(startedAt !== undefined ? { startedAt } : {}),
       cancel: () => {
         if (this.id) this.client.cancel(this.id, turnId);
       },
@@ -2854,7 +2862,9 @@ export class RemoteSession implements SessionStreamListener {
     if (out.turn !== null) {
       // A resumed turn after a daemon restart, or one running when we
       // attached, streams no `turn_start`: the reset names it.
-      turn = this.turnFor(out.turn) ?? this.startForeign(out.turn, "");
+      turn =
+        this.turnFor(out.turn) ??
+        this.startForeign(out.turn, "", undefined, undefined, out.turnStartedAt);
     } else if (!compacted && this.active && !this.active.ended) {
       turn = this.active; // an own prompt not started at the cut (today's reset)
     }
@@ -2946,7 +2956,9 @@ export class RemoteSession implements SessionStreamListener {
       this.closeWithoutOutcome(shown);
     }
     if (out.turn !== null && out.turn !== resetIn) {
-      const running = this.turnFor(out.turn) ?? this.startForeign(out.turn, "");
+      const running =
+        this.turnFor(out.turn) ??
+        this.startForeign(out.turn, "", undefined, undefined, out.turnStartedAt);
       running.started = true; // running at the cut: its prompt is in the snapshot
     }
   }
