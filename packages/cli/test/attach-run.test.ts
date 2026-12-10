@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -28,6 +28,13 @@ import {
 } from "../src/run-state.ts";
 import { openTuiSessions } from "../src/tui-sessions.ts";
 import { plain } from "./support/notice-plain.ts";
+
+// The rig probes liveness with the REAL `laptopProc` (no /proc on macOS: one
+// synchronous `ps` per probe). A quit path makes ~29 of them (≈380 ms alone,
+// measured for H15); under the parallel gate, with every core spawning, each `ps`
+// slows ~10× and the default 5 s cut a passing test (docs/fix/attach-run-ps-budget.md).
+// The work is bounded, so the budget is sized to it — never a sleep.
+setDefaultTimeout(30_000);
 
 const UID = "66666666-6666-4666-8666-666666666666";
 const entry: KeptEntry = {
