@@ -399,3 +399,45 @@ agent capabilities + daemon tool-toggles + core scene3d-canonical **1128 pass 0 
 - thumb: job canonical = raw `JSON.stringify(raw)` → «re-validated canonical bytes» fails.
 
 ## Review
+
+*— claude-opus-5-5, 2026-12-10* (fresh context; same model family as the plan author, different from the executor, DeepSeek)
+
+**Verdict: REQUEST-CHANGES** (2 MEDIUM, both in the OD3 port stack).
+
+**Findings**
+1. **MEDIUM — a reloaded page re-attaches on TOP of the stack, so the covered session renderer can take the gallery's tiles back.**
+   `scene3d-render-service.ts:160-167` (timeout) / `:264-273` (`webgl`) drop the page and `reload()` it;
+   `Scene3dPosterRenderer.tsx` `reload` → new WebView → `onLoadEnd` → `attach` → `ports.push` (`scene3d-render-service.ts:246-247`).
+   Scenario: a transcript poster is in flight on the session page, the gallery opens, the covered page does not answer
+   (the very case OD3 says it designs out) → timeout → reload → the session page is now ABOVE the gallery's → every
+   tile job goes to the off-window page, times out, reloads, re-attaches on top again: tiles never draw.
+   Repro (scratch `.tentacle/tmp/scene3d-gallery/stack.test.ts`, a port that re-attaches on reload like the component):
+   `inject order: [session:"row", session:"tile1"]` — the tile went to the session page, not the gallery's.
+   Fix idea: a reloaded page re-attaches in its OLD slot (attach returns a handle whose re-attach replaces the entry in place).
+2. **MEDIUM — `terminated()` / `unavailable()` are not per page, so the stack reloads or wipes the WRONG one.**
+   `scene3d-render-service.ts:287-303` takes `active()` as the killed page; the component calls it from EACH WebView's
+   `onContentProcessDidTerminate` (`Scene3dPosterRenderer.tsx`, `onContentProcessDidTerminate`). iOS kills an off-window
+   page's process first, i.e. the covered session page: the service reloads the GALLERY's page, and the dead session
+   entry stays in the stack → after the gallery closes the queue goes to a dead page and each transcript poster waits
+   out the timeout. Repro (same file, test B): `reloaded: ["gallery"]` for the session page's termination.
+   Same class: `unavailable()` (`:305-309`, `ports.length = 0`) from the gallery page's `onError` drops the session's
+   port too, and nothing re-attaches it (no reload) → transcript posters fail until the session screen remounts.
+   Fix idea: route terminated/unavailable through the attach handle (per entry), with a regression test per path.
+
+**Gate:** touched files 158 pass / 0 fail (11 files); `bun run lint` clean; `bun run typecheck` clean;
+`bun run test` 26618 pass / 24 skip / 0 fail (a first run under machine load showed 24 fails + 11 errors, a re-run 0;
+the diff adds no skip). Mobile e2e not run (the defects are WebView-lifecycle timing a sim flow does not exercise).
+
+**Mutation (all reverted, `git status` clean):** tools present `JSON.stringify(spec)` → «CANONICAL bytes» fails;
+thumb cap `<` → «up to the 64 KiB cap» fails; detach without `activate()` → «detaching the top moves the in-flight
+AND the pending jobs» fails. Non-vacuous.
+
+**Premises:** load-bearing (client kind, no wire change) TRUE — `ARTIFACT_KINDS` only, no `protocol.d/`, json-schema
+test green; P7 seams forced by `tsc` TRUE; P8 FALSE as recorded by the executor (S3 unmerged → T1 only, documented).
+
+**Attacks tried:** (a) wrong-page reload/terminate under the stack → findings 1–2; (b) pod-forged bytes → re-validated
+in `client` mode in both `scene3dThumbJob` and `scene3dSceneView`, >64 KiB never fetched — holds; (c) present failure
+→ note, `Scene "` prefix kept, not `isError` — holds; (d) privacy scan of the diff (IPs, user/host names, key paths) — none.
+
+**Executor:** honest about the P8 drift; tests are real and mutation-backed; the stack tests cover only `detach`, not
+the reload/terminate paths a real page takes.
