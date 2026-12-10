@@ -495,7 +495,7 @@ describe("built-in tool switches (disabledTools)", () => {
       },
     };
   }
-  const VISUALS = ["chart", "diagram", "present"];
+  const VISUALS = ["chart", "diagram", "scene3d", "present"];
 
   test("a config-seeded set keeps those tools out of EVERY model request; skill stays", async () => {
     const ran: string[] = [];

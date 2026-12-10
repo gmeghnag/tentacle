@@ -1,0 +1,109 @@
+appId: so.tentacle.app
+---
+# 56 (docs/feat/scene3d-phone-viewer.md): the model draws a 3D scene in the
+# conversation. `SCENE56` makes the mock model call `scene3d` (mock-model.ts
+# `SCENE_SPEC`). The row is the scene's poster (`scene3d-<callId>-poster`) —
+# only present once the hidden renderer's WebGL drew it and the acceptor took
+# the PNG (the plan's load-bearing assumption) — never the generic tool row.
+# A chip opens the full screen on that preset; ✕ returns with it lit; a cold
+# relaunch redraws the poster from history.
+- runFlow: _pair.yaml
+- tapOn:
+    id: "computer-${output.computerId}"
+- assertVisible:
+    id: "sessions-list"
+- scrollUntilVisible:
+    element:
+      id: "session-${SCENE_ID}"
+    direction: DOWN
+- tapOn:
+    id: "session-${SCENE_ID}"
+- assertVisible:
+    id: "session-view"
+- tapOn:
+    id: "composer-input"
+- inputText: "SCENE56"
+- hideKeyboard
+- tapOn:
+    id: "composer-send"
+- extendedWaitUntil:
+    visible:
+      id: "scene3d-mocked-.*-poster"
+    timeout: 60000
+- assertNotVisible:
+    id: "tool-mocked-.*"
+- assertVisible:
+    id: "scene3d-mocked-.*-chip-base"
+    # The simulator's language decides the base chip's word (it: Base, else Default).
+    text: "✓ (Base|Default)"
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "56-scene3d-row"
+# A chip opens the full screen on that preset: «Sera» lit, the viewer drawn.
+- tapOn:
+    id: "scene3d-mocked-.*-chip-0"
+- extendedWaitUntil:
+    visible:
+      id: "scene3d-mocked-.*-full-close"
+    timeout: 15000
+- assertVisible:
+    id: "scene3d-mocked-.*-full-chip-0"
+    text: "✓ Sera"
+# `-full-ready` exists only once the page drew its first frame (its `ready`);
+# a silent page turns `-full-failed` at 20 s instead (scene3dFullStatus).
+- extendedWaitUntil:
+    visible:
+      id: "scene3d-mocked-.*-full-ready"
+    timeout: 25000
+- assertNotVisible:
+    id: "scene3d-mocked-.*-full-failed"
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "56-scene3d-full-sera"
+- tapOn:
+    id: "scene3d-mocked-.*-full-reset"
+- assertNotVisible:
+    id: "scene3d-mocked-.*-full-failed"
+- tapOn:
+    id: "scene3d-mocked-.*-full-close"
+# Back on the row: «Sera» lit, and its own poster drawn.
+- extendedWaitUntil:
+    visible:
+      id: "scene3d-mocked-.*-chip-0"
+      text: "✓ Sera"
+    timeout: 15000
+- extendedWaitUntil:
+    visible:
+      id: "scene3d-mocked-.*-poster"
+    timeout: 60000
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "56-scene3d-row-sera"
+# Reopen: a cold launch, so the row comes from history, not the live stream.
+- launchApp
+- runFlow: _unlock.yaml
+- extendedWaitUntil:
+    visible:
+      id: "computer-${output.computerId}"
+    timeout: 30000
+- tapOn:
+    id: "computer-${output.computerId}"
+- assertVisible:
+    id: "sessions-list"
+- scrollUntilVisible:
+    element:
+      id: "session-${SCENE_ID}"
+    direction: DOWN
+- tapOn:
+    id: "session-${SCENE_ID}"
+- extendedWaitUntil:
+    visible:
+      id: "scene3d-mocked-.*-poster"
+    timeout: 60000
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "56-scene3d-reopened"

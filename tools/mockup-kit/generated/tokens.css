@@ -662,6 +662,11 @@
   --m-header-dot-k-size: 6;
   --m-transcript-row-row-padding-horizontal: 16px;
   --m-transcript-row-row-padding-vertical: 7px;
+  --m-transcript-row-scene3d-newer-padding-vertical: 8px;
+  --m-transcript-row-scene3d-newer-gap: 6px;
+  --m-transcript-row-scene3d-caption-font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  --m-transcript-row-scene3d-caption-font-size: 12px;
+  --m-transcript-row-scene3d-note-font-size: 13px;
   --m-transcript-row-fired-body-padding-top: 2px;
   --m-transcript-row-fired-body-padding-bottom: 7px;
   --m-transcript-row-card-gap: 8px;

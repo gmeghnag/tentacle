@@ -260,11 +260,11 @@ describe("session/set_capability{kind: tool}", () => {
     await hosted.persisted();
     const record = store.durable.get(hosted.id);
     if (!record) throw new Error("nothing durable");
-    expect(record.capabilities?.disabledTools).toEqual(["chart", "diagram"]);
+    expect(record.capabilities?.disabledTools).toEqual(["chart", "diagram", "scene3d"]);
     // A restarted daemon whose config now switches `fs_write` off too.
     const restarted = daemon(["fs_write"], store);
     const restored = restarted.host.restore(record);
-    expect(restored.capabilities().disabledTools).toEqual(["chart", "diagram"]);
+    expect(restored.capabilities().disabledTools).toEqual(["chart", "diagram", "scene3d"]);
   });
 
   test("a serve restart keeps the browser tools OFF when the host's config has them off (B4 fix round 1)", async () => {

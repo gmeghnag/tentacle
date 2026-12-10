@@ -48,6 +48,7 @@ describe("noteFlip: last wins per key, the key moves to the end", () => {
       "chart",
       "diagram",
       "present",
+      "scene3d",
     ]);
   });
 });
@@ -56,11 +57,11 @@ describe("previewCapabilities: the state the open's sets will leave", () => {
   test("a group expands to its members; a member after its group gives a partial group", () => {
     const group = previewCapabilities(EMPTY, [off("tool", "visuals")]);
     expect(group.refused).toEqual([]);
-    expect(group.caps.disabledTools).toEqual(["chart", "diagram", "present"]);
+    expect(group.caps.disabledTools).toEqual(["chart", "diagram", "present", "scene3d"]);
     const partial = previewCapabilities(EMPTY, [off("tool", "visuals"), on("tool", "chart")]);
-    // `visuals` covers diagram/present (+ chart); turning chart back on leaves
-    // the rest off — exactly what the two live presses would leave.
-    expect(partial.caps.disabledTools).toEqual(["diagram", "present"]);
+    // `visuals` covers diagram/present/scene3d (+ chart); turning chart back on
+    // leaves the rest off — exactly what the two live presses would leave.
+    expect(partial.caps.disabledTools).toEqual(["diagram", "present", "scene3d"]);
   });
 
   test("a flip the agent's table refuses is returned, never applied", () => {

@@ -9,7 +9,7 @@
     "bun": ">=1.4.5"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit && tsc -p apps/mobile --noEmit && tsc -p apps/relay --noEmit && tsc -p apps/apps-host --noEmit && tsc -p apps/web --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p apps/mobile --noEmit && tsc -p apps/relay --noEmit && tsc -p apps/apps-host --noEmit && tsc -p apps/web --noEmit && tsc -p packages/core/scene3d-viewer --noEmit",
     "web:dev": "bun run --cwd apps/web dev",
     "web:build": "bun scripts/web-build.ts",
     "pq:wasm": "bun scripts/awslc-wasm.ts",

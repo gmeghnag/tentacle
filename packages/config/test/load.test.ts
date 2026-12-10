@@ -609,7 +609,13 @@ describe("tools.enabled (docs/feat/tool-toggles.md F1/F2)", () => {
 
   test("resolves to the sorted disabled names", async () => {
     await write({ tools: { enabled: { visuals: false, fs_multi_edit: false } } });
-    expect((await load()).disabledTools).toEqual(["chart", "diagram", "fs_multi_edit", "present"]);
+    expect((await load()).disabledTools).toEqual([
+      "chart",
+      "diagram",
+      "fs_multi_edit",
+      "present",
+      "scene3d",
+    ]);
   });
 
   test("unset → nothing disabled", async () => {
@@ -656,6 +662,7 @@ describe("tools.enabled (docs/feat/tool-toggles.md F1/F2)", () => {
       "agent_task",
       "diagram",
       "present",
+      "scene3d",
     ]);
   });
 });

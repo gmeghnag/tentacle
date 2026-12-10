@@ -255,6 +255,71 @@ export const CHART_SPEC = {
   ],
 } as const;
 /**
+ * Flow 56 (docs/feat/scene3d-phone-viewer.md): the model calls `scene3d` with
+ * `SCENE_SPEC` — a small room with two `wall`s (cutaway), measures tied to their
+ * objects (`for`) and three presets.
+ */
+export const SCENE_PROMPT = "SCENE56";
+export const SCENE_SPEC = {
+  v: 1,
+  title: "Stanza",
+  materials: {
+    floor: { color: "#c8b89a", roughness: 0.9 },
+    wall: { color: "#e8e4dc" },
+    wood: { color: "#8a5a3b" },
+    canvas: { color: "#3f7f8f" },
+  },
+  objects: [
+    { id: "floor", type: "box", size: [4, 0.1, 3], at: [0, 0.05, 0], material: "floor" },
+    {
+      id: "front",
+      type: "box",
+      size: [4, 2.6, 0.1],
+      at: [0, 1.4, 1.5],
+      wall: true,
+      material: "wall",
+    },
+    {
+      id: "back",
+      type: "box",
+      size: [4, 2.6, 0.1],
+      at: [0, 1.4, -1.5],
+      wall: true,
+      material: "wall",
+    },
+    {
+      id: "side",
+      type: "box",
+      size: [0.1, 2.6, 3],
+      at: [-2, 1.4, 0],
+      wall: true,
+      material: "wall",
+    },
+    { id: "table", type: "box", size: [1.4, 0.75, 0.8], at: [0.3, 0.475, 0], material: "wood" },
+    { id: "lamp", type: "cylinder", radius: 0.12, height: 0.4, at: [0.6, 1.05, 0.1] },
+    {
+      id: "awning",
+      type: "box",
+      size: [4, 0.05, 1],
+      at: [0, 2.8, 2],
+      hidden: true,
+      material: "canvas",
+    },
+  ],
+  dimensions: [
+    { from: [-2, 0.12, 1.7], to: [2, 0.12, 1.7], label: "4 m" },
+    { from: [-0.4, 0.9, 0.5], to: [1, 0.9, 0.5], label: "1,4 m", for: "table" },
+    { from: [-2, 2.9, 2.6], to: [2, 2.9, 2.6], label: "tenda 4 m", for: "awning" },
+  ],
+  labels: [{ at: [0.3, 1.4, 0], text: "Tavolo", for: "table" }],
+  camera: { position: [3.5, 2.6, 4.5], target: [0, 1, 0] },
+  variants: [
+    { name: "Sera", lights: { preset: "evening" } },
+    { name: "Tenda", show: ["awning"], hide: ["lamp"] },
+    { name: "Dall'alto", camera: { position: [0, 8, 0.01], target: [0, 0, 0] } },
+  ],
+} as const;
+/**
  * Flow 29 (docs/feat/mobile-tool-rows.md S3): a turn of three rounds that draws
  * the thread of steps. Round 1 thinks, says a line, then runs two `shell` calls
  * (one ok, one failing); round 2 thinks (folded into the next step) and calls a
@@ -837,6 +902,15 @@ function stream(
       }
       if (!followUp && promptLine(prompt, CHART_PROMPT)) {
         for (const chunk of toolCallFrames(0, mint(), "chart", CHART_SPEC)) {
+          send(chunk);
+        }
+        send(frame({}, "tool_calls"));
+        send(DONE_FRAME);
+        controller.close();
+        return;
+      }
+      if (!followUp && promptLine(prompt, SCENE_PROMPT)) {
+        for (const chunk of toolCallFrames(0, mint(), "scene3d", SCENE_SPEC)) {
           send(chunk);
         }
         send(frame({}, "tool_calls"));

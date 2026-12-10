@@ -44,7 +44,7 @@ afterAll(() => {
 const MAIN_KEY = "fake-main-key";
 const FAST_KEY = "fake-fast-key";
 const CLAUDE_KEY = "fake-claude-key";
-const HIDDEN_KEY = "fake-hidden-key";
+const HIDDEN_KEY = "fake-unpublished-key";
 const MAIN_ID = "main-model-id";
 
 const LAPTOP = {
@@ -63,7 +63,11 @@ const LAPTOP = {
       apiKey: CLAUDE_KEY,
       description: "Strong.",
     },
-    hidden: { baseURL: "http://hidden.example/v1", model: "hidden-id", apiKey: HIDDEN_KEY },
+    unpublished: {
+      baseURL: "http://unpublished.example/v1",
+      model: "unpublished-id",
+      apiKey: HIDDEN_KEY,
+    },
   },
   subagents: {
     execution: "sequential",
@@ -207,7 +211,7 @@ describe("a sub-agent in a pod runs on the laptop's named model", () => {
       HIDDEN_KEY,
       "fast.example",
       "claude.example",
-      "hidden",
+      "unpublished",
       "fast-id",
       "claude-id",
       "fake-pod-key",
@@ -396,9 +400,9 @@ describe("a HOSTILE pod against the real laptop gate (raw frames)", () => {
     test(`${method}: an entry the laptop has but did not publish: refused, no provider built`, async () => {
       const pod = await hostile();
       const before = pod.f.built.length;
-      const { error } = await pod.call(method, { request, model: "hidden" });
+      const { error } = await pod.call(method, { request, model: "unpublished" });
       expect(error?.code).toBe(JsonRpcErrorCode.InvalidRequest);
-      expect(error?.message).toBe('model "hidden" is not published by this laptop');
+      expect(error?.message).toBe('model "unpublished" is not published by this laptop');
       expect(pod.f.built.length).toBe(before);
       expect(pod.mainSeen).toEqual([]);
       pod.client.close();
@@ -448,7 +452,7 @@ describe("a HOSTILE pod against the real laptop gate (raw frames)", () => {
   test("a flood of unpublished and spoofed names: all refused, no provider built, main untouched", async () => {
     const pod = await hostile();
     const before = pod.f.built.length;
-    const names = ["hidden", MAIN_ID, "main", "__proto__", "fast-id", "claude-id"];
+    const names = ["unpublished", MAIN_ID, "main", "__proto__", "fast-id", "claude-id"];
     const frames = await Promise.all(
       Array.from({ length: 120 }, (_, i) =>
         pod.call(i % 2 === 0 ? Method.ModelStream : Method.ModelStreamChunked, {

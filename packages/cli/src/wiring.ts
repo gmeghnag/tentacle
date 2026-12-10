@@ -136,6 +136,7 @@ import {
   diagramTool,
   followingPresent,
   presentTool,
+  scene3dTool,
   sensorsNoticeText,
   shellTool,
   subagentExtraTools,
@@ -1574,6 +1575,10 @@ export function buildAgent(config: TentacleConfig, options: BuildAgentOptions = 
   // the source rides the call's arguments; mermaid parses it daemon-side, loaded
   // on first use. Same scope as `chart`: every session-hosting build, never a child.
   tools.register(diagramTool);
+  // The model's 3D scene (docs/feat/scene3d-phone-viewer.md): chart's path — the
+  // scene rides the call's arguments; same scope: every session-hosting build,
+  // never a child.
+  tools.register(scene3dTool);
   // Session hop (docs/feat/session-hop.md D9): the model's ONE way to ask for
   // its session to move. It has no daemon-side effect at all — the laptop watches
   // the turn's events and asks the owner at its end — so `serve`, one-shot and

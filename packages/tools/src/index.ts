@@ -17,8 +17,9 @@ export * from "./concurrency.ts";
 export * from "./search.ts";
 export * from "./search-tool.ts";
 export * from "./chart.ts";
-// scene3d (feat/scene3d-core) is exported with its registration in S2a (D-S1.1):
-// an exported *_TOOL_NAME counts as a shipped built-in (tool-names-parity.test.ts).
+// The model's 3D scene (docs/feat/scene3d-core.md; registered with its first
+// client, the phone, in docs/feat/scene3d-phone-viewer.md).
+export * from "./scene3d.ts";
 // The model's Mermaid diagram (docs/feat/model-diagrams.md D2). Mermaid itself is
 // imported lazily, on the first parse — never through this index.
 export * from "./diagram.ts";

@@ -46,6 +46,7 @@ import {
   DIAGRAM_TOOL_NAME,
   MOVE_SESSION_TOOL_NAME,
   PRESENT_TOOL_NAME,
+  SCENE3D_TOOL_NAME,
   SCHEDULE_CONTROL_TOOL_NAME,
   SCHEDULE_CREATE_TOOL_NAME,
   SENSOR_TOOL_NAMES,
@@ -536,6 +537,8 @@ export function createSubagentRunner(deps: SubagentDeps): {
         tool.name === CHART_TOOL_NAME ||
         // A diagram likewise (docs/feat/model-diagrams.md D2, P6).
         tool.name === DIAGRAM_TOOL_NAME ||
+        // A 3D scene likewise (docs/feat/scene3d-phone-viewer.md).
+        tool.name === SCENE3D_TOOL_NAME ||
         // A child has no tool-image store (it is built without `attachments`),
         // so its markers carry no ref to view (docs/feat/image-view.md D9).
         tool.name === IMAGE_VIEW_TOOL_NAME ||
@@ -813,6 +816,7 @@ export function createSubagentRunner(deps: SubagentDeps): {
         toolName === PRESENT_TOOL_NAME ||
         toolName === CHART_TOOL_NAME ||
         toolName === DIAGRAM_TOOL_NAME ||
+        toolName === SCENE3D_TOOL_NAME ||
         toolName === WORKFLOW_TOOL_NAME ||
         toolName === APP_PUBLISH_TOOL ||
         toolName === APP_UNPUBLISH_TOOL ||

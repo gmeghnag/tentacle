@@ -48,8 +48,17 @@ import {
   noticeOfRow,
 } from "../../notice-group.ts";
 import { ROW_FALLBACK_TEXT } from "../../row-guard.ts";
+import { SCENE3D_TOOL, scene3dRowView } from "../../scene3d-row.ts";
 import { type FiredRow, firedRowView } from "../../schedule-view.ts";
-import { DENSE_FONT_SCALE, type Palette, isDark, radius, space, typography } from "../../theme.ts";
+import {
+  DENSE_FONT_SCALE,
+  MONO,
+  type Palette,
+  isDark,
+  radius,
+  space,
+  typography,
+} from "../../theme.ts";
 import { type ThumbnailState, thumbnailFor } from "../../thumbnails.ts";
 import {
   type StepCell,
@@ -69,6 +78,7 @@ import { StepBody, StepNode } from "../../ui/StepNode.tsx";
 import { Text } from "../../ui/Text.tsx";
 import { ChartBlock } from "../../ui/chart/ChartBlock.tsx";
 import { DiagramBlock } from "../../ui/diagram/DiagramBlock.tsx";
+import { Scene3dBlock } from "../../ui/scene3d/Scene3dBlock.tsx";
 import { DiffView } from "./DiffView.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { MediaViewer } from "./MediaViewer.tsx";
@@ -789,6 +799,53 @@ function DiagramRowView(props: RowProps): JSX.Element {
 }
 
 /**
+ * A `scene3d` call (docs/feat/scene3d-phone-viewer.md): the scene's poster takes
+ * the row's place, like a diagram. A call that is running, failed, refused after
+ * a reopen, or does not re-validate is the generic tool row (`scene3dRowView` →
+ * `null`); a newer spec version is its caption + an update line. The preset the
+ * row shows is kept in memory only.
+ */
+function Scene3dRowView(props: RowProps): JSX.Element {
+  const tool = props.row as Extract<Row, { kind: "tool" }>;
+  const screen = useWindowDimensions();
+  const [selected, setSelected] = useState<number | null>(null);
+  const width = screen.width - 2 * space.inset;
+  const locale = deviceLocale();
+  const view = scene3dRowView(tool, {
+    palette: props.palette,
+    width,
+    pixelRatio: screen.scale,
+    locale,
+    selected,
+  });
+  if (view === null) {
+    return <ToolRowView {...props} />;
+  }
+  if (view.kind === "newer") {
+    return (
+      <Shell row={tool}>
+        <View testID={`scene3d-${tool.id}-newer`} style={styles.scene3dNewer}>
+          <Text style={[styles.scene3dCaption, { color: props.palette.sec }]}>{view.caption}</Text>
+          <Text style={[styles.scene3dNote, { color: props.palette.sec }]}>{view.message}</Text>
+        </View>
+      </Shell>
+    );
+  }
+  return (
+    <Shell row={tool}>
+      <Scene3dBlock
+        view={view}
+        palette={props.palette}
+        width={width}
+        locale={locale}
+        testID={`scene3d-${tool.id}`}
+        onSelect={setSelected}
+      />
+    </Shell>
+  );
+}
+
+/**
  * A tool call: one `StepNode` on the thread (its cell from the screen's
  * `stepLayout`), the command, result, diff and reply in its open body — never
  * the folded reasoning (owner 21/11, docs/fix/mobile-running-row.md);
@@ -1325,6 +1382,7 @@ export function TranscriptRow(props: RowProps): JSX.Element | null {
     case "tool":
       if (props.row.name === CHART_TOOL) return <ChartRowView {...props} />;
       if (props.row.name === DIAGRAM_TOOL) return <DiagramRowView {...props} />;
+      if (props.row.name === SCENE3D_TOOL) return <Scene3dRowView {...props} />;
       return <ToolRowView {...props} />;
     case "notice":
       return <NoticeRowView {...props} />;
@@ -1337,6 +1395,10 @@ export function TranscriptRow(props: RowProps): JSX.Element | null {
 
 const styles = StyleSheet.create({
   row: { paddingHorizontal: space.inset, paddingVertical: space.transcript / 2 },
+  // A scene of a newer spec version (scene3d-phone-viewer): caption + update line.
+  scene3dNewer: { paddingVertical: 8, alignItems: "center", gap: 6 },
+  scene3dCaption: { fontFamily: MONO, fontSize: 12, textAlign: "center" },
+  scene3dNote: { fontSize: 13, textAlign: "center" },
   // A fired wake's prompt, opened under its node (scheduled-fire-row).
   firedBody: { paddingTop: 2, paddingBottom: space.transcript / 2 },
   // The artifact card (docs/feat/mobile-file-preview-cards.md, variant A): the
