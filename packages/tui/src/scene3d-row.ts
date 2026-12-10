@@ -41,6 +41,8 @@ export interface SceneRowView {
   readonly objects: number;
   readonly variants: number;
   readonly size: readonly [number, number, number] | null;
+  /** The scene animates in the browser (a kept physics block): the `· physics` token. */
+  readonly physics: boolean;
 }
 
 /** The call's view AND the canonical scene the browser gets (never the raw args). */
@@ -112,6 +114,9 @@ export function sceneRowLine(view: SceneRowView, cols: number, state: SceneRowSt
   if (width < HINT_MIN_COLS) {
     return assemble(title, [], width) ?? GLYPH;
   }
+  // `3D · physics` for a scene that animates (docs/feat/scene3d-physics.md, TUI A):
+  // never dropped by the fitting, like `3D`.
+  const kind = view.physics ? ["3D", "physics"] : ["3D"];
   const objects = `${view.objects} ${view.objects === 1 ? "object" : "objects"}`;
   const variants =
     view.variants > 0
@@ -132,7 +137,7 @@ export function sceneRowLine(view: SceneRowView, cols: number, state: SceneRowSt
   const hints = hintSaved !== undefined ? [hintSaved] : [hintIdle, hintShort];
   for (const hint of hints) {
     for (const d of detailSets) {
-      const line = assemble(title, ["3D", ...d, hint], width);
+      const line = assemble(title, [...kind, ...d, hint], width);
       if (line !== null) {
         return line;
       }
@@ -142,10 +147,10 @@ export function sceneRowLine(view: SceneRowView, cols: number, state: SceneRowSt
     // The path does not fit beside the head: keep the copyable path whole on a
     // second row (a path is atomic — only its row may exceed `cols`).
     const first =
-      assemble(title, ["3D", ...details, hintShort], width) ?? assemble(title, [], width);
+      assemble(title, [...kind, ...details, hintShort], width) ?? assemble(title, [], width);
     return `${first ?? GLYPH}\n${hintSaved}`;
   }
-  return assemble(title, ["3D", hintShort], width) ?? assemble(title, [], width) ?? GLYPH;
+  return assemble(title, [...kind, hintShort], width) ?? assemble(title, [], width) ?? GLYPH;
 }
 
 const num = (n: number): string => String(Number(n.toFixed(2)));
@@ -183,6 +188,7 @@ export function scenePayload(rawArgs: string): ScenePayload | undefined {
       objects: summary.objects,
       variants: summary.variants,
       size: summary.size,
+      physics: validated.spec.physics !== undefined,
     },
     canonical: canonicalSceneJson(validated.spec),
   };
@@ -266,9 +272,22 @@ export function sceneHtml(input: {
     variant: null,
     locale: input.locale,
     background: input.background,
-    words: { reset: "Reset view" },
+    words: {
+      reset: "Reset view",
+      start: "Start",
+      pause: "Pause",
+      restart: "Restart",
+      unavailable: "Can't animate this scene",
+      newer: "Scene shown still: update the app",
+    },
   });
-  return artifactCsp({ network: false }) + input.page.slice(0, at) + block + input.page.slice(at);
+  // `wasm`: Rapier's bundled wasm, our page only (docs/feat/scene3d-physics.md OD2).
+  return (
+    artifactCsp({ network: false, wasm: true }) +
+    input.page.slice(0, at) +
+    block +
+    input.page.slice(at)
+  );
 }
 
 /**

@@ -55,6 +55,14 @@ describe("`scene3d` is registered in a session-hosting build", () => {
     expect(wired.tools.definitions().some((d) => d.name === SCENE3D_TOOL_NAME)).toBe(true);
   });
 
+  test("its physics format (scene3d_physics) is offered beside it", () => {
+    // Mutation: drop `tools.register(scene3dPhysicsTool)` from `wiring.ts` → not offered.
+    const names = buildAgent(config)
+      .tools.definitions()
+      .map((d) => d.name);
+    expect(names.indexOf("scene3d_physics")).toBe(names.indexOf(SCENE3D_TOOL_NAME) + 1);
+  });
+
   test("it answers a real call through the wired registry with the summary line", async () => {
     const wired = buildAgent(config);
     const result = await wired.tools.execute(

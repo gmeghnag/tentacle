@@ -186,6 +186,7 @@ const WORDS = {
     objects: "oggetti",
     by: "per",
     metres: "metri",
+    physics: "con fisica",
   },
   en: {
     base: "Default",
@@ -194,6 +195,7 @@ const WORDS = {
     objects: "objects",
     by: "by",
     metres: "metres",
+    physics: "with physics",
   },
 } as const;
 
@@ -234,5 +236,6 @@ export function sceneA11y(spec: SceneSpec, summary: SceneSummary, locale: SceneL
   if (summary.size) {
     parts.push(`${summary.size.map((n) => speakNumber(n, locale)).join(` ${w.by} `)} ${w.metres}`);
   }
+  if (spec.physics !== undefined) parts.push(w.physics);
   return parts.join(", ");
 }

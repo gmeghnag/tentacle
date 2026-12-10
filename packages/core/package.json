@@ -12,6 +12,7 @@
     "zod": "3.23.8"
   },
   "devDependencies": {
+    "@dimforge/rapier3d-compat": "0.19.3",
     "@types/three": "0.187.0",
     "three": "0.187.0"
   }

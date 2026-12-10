@@ -44,6 +44,16 @@ describe("the generated asset", () => {
     expect(committed.startsWith("<!-- tentacle scene3d viewer · three ")).toBe(true);
     expect(committed).toContain(SCENE3D_GLOBAL);
   });
+
+  test("carries Rapier's Apache-2.0 notice at the exact pin, and stays within 4 MiB", () => {
+    const pin = core.devDependencies["@dimforge/rapier3d-compat"] ?? "missing";
+    expect(pin).toMatch(/^\d+\.\d+\.\d+$/); // exact, never a range
+    expect(committed).toContain(
+      `<!-- Rapier ${pin}, @dimforge/rapier3d-compat (bundled, minified; Apache-2.0):`,
+    );
+    expect(committed).toContain("Copyright 2020 Dimforge EURL");
+    expect(Buffer.byteLength(committed) <= 4 * 1024 * 1024).toBe(true);
+  });
 });
 
 describe("the page contract", () => {
@@ -74,7 +84,14 @@ describe("the page contract", () => {
       variant: 1,
       locale: "it",
       background: "#ffffff",
-      words: { reset: "Reimposta vista" },
+      words: {
+        reset: "Reimposta vista",
+        start: "Avvia",
+        pause: "Pausa",
+        restart: "Ricomincia",
+        unavailable: "u",
+        newer: "n",
+      },
     });
     expect(b.startsWith(`<script type="application/json" id="${SCENE3D_STANDALONE_ID}">`)).toBe(
       true,
@@ -85,12 +102,21 @@ describe("the page contract", () => {
   });
 
   test("refuses a bundle with a script tag, a bad version or sha, a comment-ending notice", () => {
-    const ok = { js: "1", threeVersion: "0.187.0", sha: SHA, license: "MIT" };
+    const ok = {
+      js: "1",
+      threeVersion: "0.187.0",
+      sha: SHA,
+      license: "MIT",
+      rapierVersion: "0.19.3",
+      rapierLicense: "Apache",
+    };
     expect(() => scene3dPage(ok)).not.toThrow();
     expect(() => scene3dPage({ ...ok, js: "a='</script>'" })).toThrow();
     expect(() => scene3dPage({ ...ok, threeVersion: "1 -->" })).toThrow();
+    expect(() => scene3dPage({ ...ok, rapierVersion: "1 -->" })).toThrow();
     expect(() => scene3dPage({ ...ok, sha: "xyz" })).toThrow();
     expect(() => scene3dPage({ ...ok, license: "a -- b" })).toThrow();
+    expect(() => scene3dPage({ ...ok, rapierLicense: "a -- b" })).toThrow();
   });
 
   test("an unknown page has the 'unknown' stamp", () => {

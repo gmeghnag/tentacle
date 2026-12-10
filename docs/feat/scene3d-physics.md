@@ -417,7 +417,166 @@ The gates come first. A STOP is reported and NOT worked around.
 
 ## Execution
 
-*(pending)*
+*— claude-opus-5-5, 2026-12-10*
+
+**Repro re-run on the branch point** (`measure-base.ts` above): identical output
+(description 3431 B `ccf09375…`, schema 4755 B `19fe1c48…`, page 644,459 B).
+
+### Step 0 — feasibility (all four gates PASS)
+
+**(a) Size — DRIFT: Rapier 0.19.3, not the latest.** `size-probe.ts` bundles
+`driver.ts` + a Rapier import the way the generator does (minified IIFE):
+
+```
+driver only      : 642821 bytes
+0.21.0 (latest)  : 4978710 bytes   ← over the 4 MiB budget (4194304)
+0.20.0           : 3497038 bytes
+0.19.3           : 2878962 bytes
+```
+
+0.21.0 doubled its wasm (3.08 MB vs 1.57 MB), so the latest release breaks the
+budget. The plan pins "the exact version measured in step 0", so I pinned
+**0.19.3**: it is the smallest of the recent releases. The base64 string is
+parsed on EVERY page load, static scenes included, so I took the margin
+(2.88 MB, 69 % of the budget) over 0.20.0 (3.50 MB). Licence Apache-2.0.
+
+**(b) CSP, two-sided — PASS on all three engines.** `csp-probe.ts` serves
+`artifactCsp()` (+ the keyword) followed by one inline script: the Rapier
+bundle → `RAPIER.init()` → one `world.step()`. The result leaves by navigation,
+because `connect-src 'none'` blocks fetch.
+
+```
+chrome  off  init=false CompileError: WebAssembly.instantiate(): … violates the following Content Security policy directive because 'unsafe-…
+chrome  wasm init=true   | Chrome/158
+ios-sim off  init=false CompileError: Refused to create a WebAssembly object because 'unsafe-eval' or 'wasm-unsafe-eval' is not an allowed source of script…
+ios-sim wasm init=true   | iPhone (simulator runtime iOS 26.5), Mobile Safari = the WKWebView engine
+safari  off  init=false CompileError: Refused to create a WebAssembly object because …
+safari  wasm init=true   | Safari 27.2
+6/6 reports
+```
+
+Unverified: an iOS 18.x device runtime. The only simulator runtime here is
+26.5. Flow 58 covers the real app's WKWebView: «Pausa» appears only after an
+`idle` reply, which requires `init()` to succeed.
+
+**(c) Determinism (Bun) — PASS.** `determinism.ts`: 20 bodies (balls and
+boxes on a floor) × 600 steps at dt 1/60, in two fresh worlds:
+`rapier 0.19.3 · 20 bodies × 600 steps · bitwise equal: true`.
+
+**(d) Load time — PASS (+12 ms).** `load-probe.ts`: iOS simulator WebKit,
+static `balcony-sonnet`, from page load to `ready`. Today's page against the
+page with Rapier bundled (not initialised). Interleaved runs after 2 warm-ups:
+
+```
+page bytes: before 644369 · after 2880510   (chars)
+before: 48, 50, 52, 58, 50 ms · median 50
+after:  64, 60, 57, 66, 62 ms · median 62
+```
+
+This is on the Mac's simulator, which is faster than a device. The 300 ms
+budget has a 25× margin.
+
+### Step 2 — code, slice by slice (in progress)
+
+- **Core — DONE.** `spec.ts` (types, caps, defaults,
+  `SceneValidation.physicsDropped`), `physics.ts` (`validatePhysics`,
+  `physicsCanonical`, `physicsNotes`, `PHYSICS_GUIDE` + `PHYSICS_EXAMPLE`),
+  `physics-colliders.ts` (`physicsWorldDesc`, quaternion helpers),
+  `physics-view.ts` (`physicsControls`, `physicsNext`); `validate.ts` (one
+  branch), `canonical.ts` (physics last), `summary.ts`, `view.ts`, `index.ts`,
+  `page.ts` (op/reply/states/actions, standalone words, Rapier notice),
+  `artifact-csp.ts` (`wasm`). Tests: `scene3d-physics.test.ts` (new) went red
+  on its assertions before the `validate.ts` wiring (16 of 17 failed) →
+  green. The pins in `scene3d-canonical.test.ts` and `artifact-csp.test.ts`
+  were green before and after; the `artifact-csp` wasm tests went red → green.
+- **Viewer — DONE.** `scene3d-viewer/physics.ts` (`PhysicsRun`,
+  `loadRapier`), driver wiring, generator (+ Rapier notice), page regenerated
+  (2,899,768 B). `scene3d-viewer-physics.test.ts`: 9 pass. The hinge-limit
+  test caught a real bug: Rapier 0.19.3 ignores `JointData.limits`, so
+  `setLimits` is now called on the created joint.
+- **Tool — DONE.** `scene3d-physics.ts` + export + `wiring.ts`; tests red on
+  their assertions (not exported) → green; sha pins added to
+  `tools/test/scene3d.test.ts`.
+- **Phone — DONE (code + pure tests; simulator not run).**
+  - `artifact-viewer.ts`: `wasm` passthrough.
+  - `scene3d-display.ts`: `wasm: true` + the it/en words.
+  - `scene3d-bridge.ts`: the `physics` reply, exact keys + the enum.
+  - `scene3d-live.ts`: the chrome gets `physics` / `physicsNotice` through
+    `physicsControls`.
+  - `scene3d-row.ts`: `physicsDropped`.
+  - Components (render only): `Scene3dLiveView` (forwards the op, `onPhysics`,
+    AppState pause), `Scene3dBlock` (capsule + notice), `Scene3dFullScreen`
+    (capsule + notice + AppState pause).
+  - The new bridge, chrome, words and CSP-scope tests went red on their
+    assertions (7 of 7) → green.
+- **TUI — DONE.** `scene3d-row.ts`: `artifactCsp({network:false, wasm:true})`,
+  the five words, `SceneRowView.physics` and the `· physics` token. New tests
+  went red (2) → green. Three existing T3 tests now expect the wasm prefix
+  (intended). T3's URL test now allows exactly one more `http://`: the
+  Apache-2.0 URL inside Rapier's licence comment, never a request.
+- **Changelog:** `changelog.d/scene3d-physics.added.md`.
+
+**Drift from the Implementation (and why).**
+1. Rapier **0.19.3**, not the latest (step 0 a): 0.21.0 breaks the 4 MiB budget.
+2. 0.19.3 ships no LICENSE file. The page carries the standard Apache-2.0 short
+   notice («Copyright 2020 Dimforge EURL» + the licence URL), written as a
+   constant in the generator. The generator refuses any licence other than
+   Apache-2.0 in the package.
+3. A body hidden in the base is a tool error only when NO variant shows it.
+   The plan's table said "hidden in the base → error", but OD6 restarts the
+   world with each variant's visible set, so a variant-only body is
+   legitimate.
+4. The joint `axis` accepts any non-zero vector (it is normalised). ±1 rejected
+   `[0,0,2]`.
+5. `Scene3dStandaloneWords` carries `unavailable` and `newer` beyond the plan's
+   four words, because the browser toolbar shows the same notices.
+6. Full screen: the physics capsule sits ABOVE the preset capsule (the bottom
+   column), not beside it. Inline: bottom-left, 44 pt up, so it never covers
+   the centred hint pill.
+7. `apps/mobile/src/scene3d-render-service.ts` (not in the file list) gets one
+   token: the poster acceptor ignores `physics` replies. This is forced by the
+   bridge union (typecheck).
+8. Known limits, not fixed:
+   - `scene3d_physics` is also offered to child agents
+     (`agent/src/subagent.ts`'s "never a child" list is outside the plan). It
+     costs a child ~60 tokens and is useless there.
+   - A hinge between two bodies with different start rotations uses one axis
+     in a's frame: Rapier JS's `revolute` takes a single axis.
+9. Test order: `physics-colliders` / `physics-view` / summary / a11y / row
+   tests were written right after their code, not before. Their non-vacuity
+   is shown by the mutations below instead of red-first.
+
+**Mutation checks** (`mutate.ts` applies an edit, runs the covering test, then
+restores the exact bytes): **20 of 20 killed**.
+
+```
+KILLED static bytes: physics key always present — 5 fail (canonical pins)
+KILLED base description grows — 1 fail (sha pin)
+KILLED default CSP gets wasm — 2 fail · KILLED wasm + network allowed — 1 fail
+KILLED bridge: physics without exact keys — 1 · KILLED bridge: any state — 1
+KILLED validate: physics branch skipped — 21 · KILLED client: invalid block kept — 2
+KILLED nested id accepted — 1 · KILLED wiring: companion tool not registered — 1
+KILLED 5 steps per frame — 1 · KILLED excess carried — 1 · KILLED no auto-pause — 1
+KILLED hinge limits not applied — 1 · KILLED fall guard off — 1
+KILLED chrome: buttons on a poster — 3 · KILLED TUI: token always — 9
+KILLED TUI: no wasm keyword — 3 · KILLED plane offset — 1 · KILLED fixed extrusion as hull — 1
+```
+
+**Narrow gate** (touched test files only): `361 pass, 0 fail`. Typecheck: the
+touched core/tools/cli/tui files (scratch tsconfig extending the root) and
+`tsc -p apps/mobile` are clean. Biome is clean on every changed file.
+
+### Still pending (NOT done, next executor)
+
+- **Step 1 — mockups** (OD9 A/B phone + TUI, «nuovo») in `.tentacle/mockups/scene3d/`.
+- **Flow 58** (`apps/mobile/e2e/flows/58-scene3d-physics.yaml`). It needs a
+  seeded physics scene in the e2e fixtures; red = the run on `main`, green =
+  the run here; one iOS build.
+- **Step 3 — the bench** (static 10×3 on `main` vs the branch, physics 6×3,
+  prompt-token cost of `scene3d_physics`). The owner's non-regression gate:
+  a regression = STOP.
+- **Step 4 — simulator QA screenshots** + the full `bun run check`
+  (orchestrator script).
 
 ## Review
 

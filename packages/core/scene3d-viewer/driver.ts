@@ -8,7 +8,8 @@
  * Every scene is a JSON string, parsed and re-validated here before drawing.
  * Text is canvas `fillText` into sprites (never DOM from the model); the
  * standalone toolbar uses `textContent` only. Rendering is on demand — no idle
- * animation loop.
+ * animation loop; a requestAnimationFrame loop runs ONLY while a physics world
+ * is `running` (docs/feat/scene3d-physics.md OD6).
  */
 import {
   AmbientLight,
@@ -37,15 +38,22 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { sceneBounds } from "../src/scene3d/geometry.ts";
 import {
   SCENE3D_GLOBAL,
+  SCENE3D_PHYSICS_ACTIONS,
   SCENE3D_POSTER_MAX,
   SCENE3D_POSTER_MIN,
   SCENE3D_STANDALONE_ID,
   type Scene3dFailCode,
+  type Scene3dPhysicsAction,
+  type Scene3dPhysicsState,
   type Scene3dReply,
+  type Scene3dStandaloneWords,
 } from "../src/scene3d/page.ts";
+import { physicsWorldDesc } from "../src/scene3d/physics-colliders.ts";
+import { physicsControls } from "../src/scene3d/physics-view.ts";
 import {
   SCENE3D_FOV_DEG,
   type SceneObject,
+  type ScenePhysicsDropped,
   type SceneSpec,
   type Vec3,
 } from "../src/scene3d/spec.ts";
@@ -60,6 +68,7 @@ import {
   variantIndex,
 } from "../src/scene3d/view.ts";
 import { geometryFor } from "./geometry-three.ts";
+import { PhysicsRun, type Rapier, loadRapier } from "./physics.ts";
 
 type Bridge = { postMessage(data: string): void };
 const bridge = (): Bridge | undefined =>
@@ -81,7 +90,7 @@ const okId = (x: unknown): x is string => typeof x === "string" && x.length > 0 
 const variantArg = (x: unknown): number | null =>
   typeof x === "number" && Number.isInteger(x) && x >= 0 ? x : null;
 
-function parseScene(raw: unknown): SceneSpec {
+function parseSceneFull(raw: unknown): { spec: SceneSpec; dropped?: ScenePhysicsDropped } {
   if (typeof raw !== "string" || raw.length > 65536 * 2) throw new Fail("invalid");
   let data: unknown;
   try {
@@ -91,8 +100,10 @@ function parseScene(raw: unknown): SceneSpec {
   }
   const r = validateScene(data, { mode: "client" });
   if (!r.ok) throw new Fail("invalid");
-  return r.spec;
+  return { spec: r.spec, dropped: r.physicsDropped };
 }
+
+const parseScene = (raw: unknown): SceneSpec => parseSceneFull(raw).spec;
 
 let renderer: WebGLRenderer | null = null;
 let lost = false;
@@ -107,6 +118,7 @@ function getRenderer(): WebGLRenderer {
   renderer.outputColorSpace = SRGBColorSpace;
   renderer.domElement.addEventListener("webglcontextlost", (e) => {
     e.preventDefault();
+    pausePhysics();
     lost = true;
     if (shown !== null) post({ t: "failed", id: shown.id, code: "webgl" });
   });
@@ -236,6 +248,8 @@ interface Built {
   /** Wall nodes by id, with whether they are shown before any cut. */
   walls: Map<string, { node: Object3D; shown: boolean }>;
   radius: number;
+  /** Top-level nodes by `spec.objects` index (the meshes physics moves). */
+  tops: (Object3D | undefined)[];
 }
 
 const DEG = Math.PI / 180;
@@ -253,8 +267,9 @@ function buildScene(spec: SceneSpec, view: SceneView, background: string): Built
   addLights(scene, view, centre, radius);
   const walls: Built["walls"] = new Map();
   const cut = new Set(view.cutaway);
-  const add = (list: readonly SceneObject[], parent: Object3D): void => {
-    for (const o of list) {
+  const tops: Built["tops"] = [];
+  const add = (list: readonly SceneObject[], parent: Object3D, top = false): void => {
+    for (const [i, o] of list.entries()) {
       let node: Object3D;
       if (o.type === "group") {
         node = new Group();
@@ -272,11 +287,12 @@ function buildScene(spec: SceneSpec, view: SceneView, background: string): Built
       const shown = objectShown(o, view.visible);
       node.visible = shown && !(o.id !== undefined && cut.has(o.id));
       if (o.wall === true && o.id !== undefined) walls.set(o.id, { node, shown });
+      if (top) tops[i] = node;
       parent.add(node);
     }
   };
   const root = new Group();
-  add(spec.objects, root);
+  add(spec.objects, root, true);
   scene.add(root);
   const dark = !isLight(background);
   const textH = radius * 0.07;
@@ -300,7 +316,7 @@ function buildScene(spec: SceneSpec, view: SceneView, background: string): Built
     s.position.set(...l.at);
     scene.add(s);
   }
-  return { scene, walls, radius };
+  return { scene, walls, radius, tops };
 }
 
 function dispose(scene: Scene): void {
@@ -370,8 +386,115 @@ interface Shown {
   view: SceneView;
   built: Built;
   render(): void;
+  /** The physics run (null: a static scene, Rapier still loading, or unavailable). */
+  run: PhysicsRun | null;
+  /** The last state posted (null: a static scene). */
+  physics: Scene3dPhysicsState | null;
 }
 let shown: Shown | null = null;
+
+// ── physics (docs/feat/scene3d-physics.md OD6/OD7) ────────────────────────────
+
+let rapier: Rapier | null = null;
+let frame: number | null = null;
+let lastT: number | null = null;
+
+/** Post `physics` ONLY on a change (never per frame); refresh the toolbar. */
+function setPhysics(s: Shown, state: Scene3dPhysicsState): void {
+  if (s.physics === state) return;
+  s.physics = state;
+  post({ t: "physics", id: s.id, state });
+  toolbarRefresh?.();
+}
+
+/** Meshes ← the world (after a step, a restart, or a rebuild by ↺/resize). */
+function syncMeshes(s: Shown): void {
+  if (s.run === null) return;
+  for (const p of s.run.poses()) {
+    const node = s.built.tops[p.index];
+    if (node === undefined) continue;
+    node.position.set(...p.position);
+    node.quaternion.set(...p.quaternion);
+    if (p.gone) node.visible = false;
+  }
+}
+
+/** A fresh world for the current view (show, variant switch): idle at t = 0. */
+function newRun(s: Shown): void {
+  s.run?.free();
+  s.run = null;
+  if (rapier === null) return;
+  const desc = physicsWorldDesc(s.spec, s.view.visible);
+  if (desc === null) return;
+  s.run = new PhysicsRun(rapier, desc);
+  setPhysics(s, "idle");
+}
+
+function startPhysics(s: Shown): void {
+  loadRapier().then(
+    (R) => {
+      if (shown !== s) return;
+      rapier = R;
+      try {
+        newRun(s);
+      } catch {
+        setPhysics(s, "unavailable");
+      }
+    },
+    () => {
+      if (shown === s) setPhysics(s, "unavailable");
+    },
+  );
+}
+
+function loop(t: number): void {
+  frame = null;
+  const s = shown;
+  if (s === null || s.run === null || s.run.state !== "running" || lost) {
+    lastT = null;
+    return;
+  }
+  const dt = lastT === null ? 0 : (t - lastT) / 1000;
+  lastT = t;
+  s.run.advance(dt);
+  syncMeshes(s);
+  s.render();
+  if (s.run.state !== "running") {
+    lastT = null;
+    setPhysics(s, s.run.state); // auto-pause after 30 s
+    return;
+  }
+  frame = requestAnimationFrame(loop);
+}
+
+function physicsAction(action: unknown): void {
+  const s = shown;
+  if (
+    s === null ||
+    s.run === null ||
+    !(SCENE3D_PHYSICS_ACTIONS as readonly unknown[]).includes(action)
+  )
+    return;
+  s.run.act(action as Scene3dPhysicsAction);
+  if (action === "restart") {
+    syncMeshes(s);
+    s.render();
+  }
+  if (s.run.state === "running" && frame === null) {
+    lastT = null;
+    frame = requestAnimationFrame(loop);
+  }
+  setPhysics(s, s.run.state);
+}
+
+/** Pause a running world (page hidden, context lost): never runs unseen. */
+function pausePhysics(): void {
+  const s = shown;
+  if (s?.run?.state === "running") physicsAction("pause");
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") pausePhysics();
+});
 
 function applyView(s: Shown): void {
   const r = getRenderer();
@@ -412,7 +535,9 @@ function show(id: string, spec: SceneSpec, variant: number | null, background: s
     camera,
     controls,
     view: sceneView(spec, null, { aspect: 1 }),
-    built: { scene: new Scene(), walls: new Map(), radius: 1 },
+    built: { scene: new Scene(), walls: new Map(), radius: 1, tops: [] },
+    run: null,
+    physics: null,
     render: () => {
       if (lost) return;
       recut(s);
@@ -438,6 +563,7 @@ function show(id: string, spec: SceneSpec, variant: number | null, background: s
   });
   window.addEventListener("resize", () => {
     applyView(s);
+    syncMeshes(s); // a rebuild draws t = 0: put the meshes back where the world is
     s.render();
   });
   applyView(s);
@@ -453,7 +579,10 @@ function showRequest(req: Record<string, unknown>): void {
     post({ t: "ready", id });
   } catch (e) {
     post({ t: "failed", id, code: e instanceof Fail ? e.code : "render" });
+    return;
   }
+  const s = shown as Shown | null; // set by show() (TS narrowed it to null above)
+  if (s !== null && s.spec.physics !== undefined) startPhysics(s); // lazy: only a SHOWN physics scene
 }
 
 function setVariant(variant: number | null): void {
@@ -461,14 +590,17 @@ function setVariant(variant: number | null): void {
   if (s === null) return;
   s.variant = variantIndex(s.spec, variant);
   applyView(s); // a cut, never animated (OD6)
+  if (s.run !== null) newRun(s); // a new visible set: restart to idle at t = 0
   s.render();
   toolbarRefresh?.();
 }
 
+/** ↺: the camera only; a running world keeps running (meshes re-synced after the rebuild). */
 function reset(): void {
   const s = shown;
   if (s === null) return;
   applyView(s);
+  syncMeshes(s);
   s.render();
 }
 
@@ -479,6 +611,7 @@ function reset(): void {
   else if (r.op === "show") showRequest(r);
   else if (r.op === "variant") setVariant(variantArg(r.variant));
   else if (r.op === "reset") reset();
+  else if (r.op === "physics") physicsAction(r.action);
 };
 
 // ── standalone mode (the TUI's browser) ───────────────────────────────────────
@@ -507,11 +640,22 @@ function standalone(): void {
   }
   const locale = data.locale === "it" ? "it" : "en";
   const words = (data.words ?? {}) as Record<string, unknown>;
-  const resetWord = typeof words.reset === "string" ? words.reset : "Reset view";
+  const word = (k: keyof Scene3dStandaloneWords, fallback: string): string =>
+    typeof words[k] === "string" ? (words[k] as string) : fallback;
+  const resetWord = word("reset", "Reset view");
+  const actionWord: Record<Scene3dPhysicsAction, string> = {
+    start: word("start", "Start"),
+    pause: word("pause", "Pause"),
+    restart: word("restart", "Restart"),
+  };
+  const noticeWord = { unavailable: word("unavailable", "—"), newer: word("newer", "—") };
   const background = bg(data.background);
   let spec: SceneSpec;
+  let dropped: ScenePhysicsDropped | undefined;
   try {
-    spec = parseScene(data.scene);
+    const parsed = parseSceneFull(data.scene);
+    spec = parsed.spec;
+    dropped = parsed.dropped;
     show("standalone", spec, variantArg(data.variant), background);
   } catch {
     document.body.appendChild(el("p", "font:16px system-ui;padding:24px", "—"));
@@ -544,8 +688,22 @@ function standalone(): void {
     );
     rb.addEventListener("click", reset);
     bar.appendChild(rb);
+    const controls = physicsControls(s.physics, dropped);
+    for (const c of controls.buttons) {
+      const pb = el(
+        "button",
+        "font:inherit;color:inherit;border:1px solid currentColor;border-radius:14px;padding:4px 12px;background:transparent",
+        `${c.glyph} ${actionWord[c.action]}`,
+      );
+      pb.addEventListener("click", () => physicsAction(c.action));
+      bar.appendChild(pb);
+    }
+    if (controls.notice !== null) {
+      bar.appendChild(el("span", "flex-basis:100%;opacity:0.6", noticeWord[controls.notice]));
+    }
   };
   toolbarRefresh();
+  if (spec.physics !== undefined && shown !== null) startPhysics(shown);
 }
 
 if (document.readyState === "loading") {

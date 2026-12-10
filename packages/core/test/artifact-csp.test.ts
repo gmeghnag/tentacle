@@ -67,3 +67,37 @@ describe("artifactCsp — the ONE policy the Mac and the phone wrap artifacts in
     expect(artifactCspPolicy({ network: true })).not.toContain('"');
   });
 });
+
+describe("the `wasm` option (docs/feat/scene3d-physics.md OD2): only the scene3d viewer", () => {
+  const OFFLINE =
+    "default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; font-src data:; script-src 'unsafe-inline'; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'";
+  const ONLINE =
+    "default-src 'none'; img-src * data: blob:; style-src * 'unsafe-inline'; font-src * data:; script-src * 'unsafe-inline'; connect-src *; media-src * data: blob:; frame-src 'none'; form-action 'none'; base-uri 'none'";
+
+  test("pins: the default and network policies are byte-identical to before S5", () => {
+    expect(artifactCspPolicy()).toBe(OFFLINE);
+    expect(artifactCspPolicy({})).toBe(OFFLINE);
+    expect(artifactCspPolicy({ wasm: false })).toBe(OFFLINE);
+    expect(artifactCspPolicy({ network: true })).toBe(ONLINE);
+    expect(artifactCsp()).toBe(
+      `<!doctype html><meta http-equiv="Content-Security-Policy" content="${OFFLINE}">`,
+    );
+  });
+
+  test("wasm: the offline policy + 'wasm-unsafe-eval' on script-src, nothing else", () => {
+    const policy = artifactCspPolicy({ wasm: true });
+    expect(policy).toBe(
+      OFFLINE.replace(
+        "script-src 'unsafe-inline'",
+        "script-src 'unsafe-inline' 'wasm-unsafe-eval'",
+      ),
+    );
+    const d = directives(policy);
+    expect(d.get("connect-src")).toBe("'none'");
+    expect(policy).not.toMatch(/'unsafe-eval'/);
+  });
+
+  test("wasm is never combined with network (an offline-only keyword)", () => {
+    expect(() => artifactCspPolicy({ wasm: true, network: true })).toThrow();
+  });
+});

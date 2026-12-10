@@ -15,6 +15,7 @@
  */
 import { sceneSpecBytes } from "./canonical.ts";
 import { distanceToBox, objectBounds } from "./geometry.ts";
+import { validatePhysics } from "./physics.ts";
 import {
   SCENE3D_CAPS as CAP,
   SCENE3D_PRESETS,
@@ -26,6 +27,7 @@ import {
   type SceneLights,
   type SceneMaterial,
   type SceneObject,
+  type ScenePhysicsDropped,
   type SceneSpec,
   type SceneValidation,
   type SceneValidationMode,
@@ -732,6 +734,16 @@ export function validateScene(
   // ── room without walls flagged ─────────────────────────────────────────────
   wallNote(spec, notes);
 
+  // ── physics (S5): the ONE entry point; absent → today's path, unchanged ────
+  let physicsDropped: ScenePhysicsDropped | undefined;
+  if (raw.physics !== undefined) {
+    const p = validatePhysics(raw.physics, spec, strict);
+    errors.push(...p.errors);
+    notes.push(...p.notes);
+    if (p.physics !== undefined) spec.physics = p.physics;
+    physicsDropped = p.dropped;
+  }
+
   // ── cap on the canonical bytes ─────────────────────────────────────────────
   const bytes = sceneSpecBytes(spec);
   if (bytes > CAP.maxBytes) {
@@ -742,7 +754,9 @@ export function validateScene(
   if (errors.length > 0) {
     return { ok: false, errors };
   }
-  return { ok: true, spec, notes, skipped };
+  return physicsDropped === undefined
+    ? { ok: true, spec, notes, skipped }
+    : { ok: true, spec, notes, skipped, physicsDropped };
 }
 
 /** A variant that is the union of two or more others (by overrides or by name). */

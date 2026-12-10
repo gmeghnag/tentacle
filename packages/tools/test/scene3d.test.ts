@@ -6,6 +6,7 @@
  * the bench's rules.
  */
 import { describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import {
   type ArtifactPresentInput,
   type ExecutionEnvironment,
@@ -183,5 +184,22 @@ describe("arguments hint", () => {
     expect(bad.content).toContain("NaN/Infinity are not JSON");
     const plain = await reg.execute(SCENE3D_TOOL_NAME, "{not json", ctx());
     expect(plain.content).toBe("invalid JSON arguments for scene3d");
+  });
+});
+
+describe("the base surface is byte-identical across S5 (docs/feat/scene3d-physics.md)", () => {
+  // Owner constraint 2: the physics format is loaded on demand (scene3d_physics),
+  // never in the base description or schema. Measured on the branch point.
+  const sha = (s: string): string => createHash("sha256").update(s).digest("hex");
+  test("description: 3431 bytes, pinned sha256", () => {
+    expect(Buffer.byteLength(scene3dTool.description)).toBe(3431);
+    expect(sha(scene3dTool.description)).toBe(
+      "ccf093752c3e658c730abb254f5bc4ae49a9e7b097699bddd6077cefe106e6f7",
+    );
+  });
+  test("JSON schema: 4755 bytes, pinned sha256", () => {
+    const s = JSON.stringify(scene3dTool.jsonSchema);
+    expect(Buffer.byteLength(s)).toBe(4755);
+    expect(sha(s)).toBe("19fe1c481fda53762bd7202f56ac8291500b189e09e7d2d8105b8795e2a6060a");
   });
 });

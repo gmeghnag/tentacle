@@ -8,9 +8,13 @@
  *
  * It reports its status and each gesture start up; `Scene3dBlock` decides.
  */
-import { scene3dRequestScript } from "@tentacle/core";
+import {
+  type Scene3dPhysicsAction,
+  type Scene3dPhysicsState,
+  scene3dRequestScript,
+} from "@tentacle/core";
 import { type JSX, useEffect, useMemo, useRef, useState } from "react";
-import { StyleSheet, View } from "react-native";
+import { AppState, StyleSheet, View } from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import { navigationPredicate, webViewParts } from "../../artifact-viewer.ts";
 import { parseScene3dMessage } from "../../scene3d-bridge.ts";
@@ -34,6 +38,15 @@ export interface Scene3dLiveViewProps {
   readonly onStatus: (status: Scene3dFullStatus) => void;
   /** The user started a gesture on the drawn scene. */
   readonly onMoved: () => void;
+  /** A physics button: each new `tick` is one `{op:"physics"}` (docs/feat/scene3d-physics.md OD7). */
+  readonly physicsCommand?: Scene3dPhysicsCommand | null;
+  /** The page's physics state, on each change. */
+  readonly onPhysics?: (state: Scene3dPhysicsState) => void;
+}
+
+export interface Scene3dPhysicsCommand {
+  readonly action: Scene3dPhysicsAction;
+  readonly tick: number;
 }
 
 let seq = 0;
@@ -87,6 +100,21 @@ export function Scene3dLiveView(p: Scene3dLiveViewProps): JSX.Element | null {
     if (p.resetTick > 0) inject(scene3dRequestScript({ op: "reset" }));
   }, [p.resetTick]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `inject` reads a ref; only the command drives this
+  useEffect(() => {
+    if (p.physicsCommand)
+      inject(scene3dRequestScript({ op: "physics", action: p.physicsCommand.action }));
+  }, [p.physicsCommand]);
+
+  // The app leaving the foreground pauses a running world (OD6): never runs unseen.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `inject` reads a ref
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (next) => {
+      if (next !== "active") inject(scene3dRequestScript({ op: "physics", action: "pause" }));
+    });
+    return () => sub.remove();
+  }, []);
+
   if (page === null || status === "failed") return null;
   const data = scene3dViewerProps(page);
   const { source, flags } = webViewParts(data);
@@ -118,6 +146,7 @@ export function Scene3dLiveView(p: Scene3dLiveViewProps): JSX.Element | null {
           if (reply?.t === "ready") note("ready");
           else if (reply?.t === "failed") note("failed");
           else if (reply?.t === "moved") p.onMoved();
+          else if (reply?.t === "physics") p.onPhysics?.(reply.state);
         }}
         onContentProcessDidTerminate={() => note("failed")}
         onError={() => note("failed")}

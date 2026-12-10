@@ -112,6 +112,72 @@ export interface SceneVariant {
   camera?: SceneCamera;
 }
 
+// ── physics (docs/feat/scene3d-physics.md, S5): an OPTIONAL top-level block ──
+
+/** The physics block's own format version (independent of the scene's `v`). */
+export const SCENE3D_PHYSICS_VERSION = 1;
+
+/** One source of truth for the physics limits (validator, guide text). */
+export const SCENE3D_PHYSICS_CAPS = {
+  maxBodies: 200,
+  maxJoints: 20,
+  maxGravity: 50,
+  maxMass: 10000,
+  maxSpeed: 50,
+  maxSpin: 3600,
+  maxFriction: 2,
+} as const;
+
+/** Physics defaults (OD4): an unlisted visible object is a `fixed` collider. */
+export const SCENE3D_PHYSICS_DEFAULTS = {
+  gravity: [0, -9.81, 0] as Vec3,
+  bounce: 0.3,
+  friction: 0.6,
+  /** kg/m³, when `mass` is absent. */
+  density: 500,
+} as const;
+
+export const SCENE3D_BODY_TYPES = ["dynamic", "fixed", "none"] as const;
+export type SceneBodyType = (typeof SCENE3D_BODY_TYPES)[number];
+
+export const SCENE3D_JOINT_TYPES = ["hinge", "ball", "fixed"] as const;
+export type SceneJointType = (typeof SCENE3D_JOINT_TYPES)[number];
+
+export interface SceneBody {
+  /** A TOP-LEVEL object id. */
+  id: string;
+  type: SceneBodyType;
+  /** kg (dynamic only); else density 500 kg/m³. */
+  mass?: number;
+  /** m/s at t = 0 (dynamic only). */
+  velocity?: Vec3;
+  /** deg/s at t = 0 (dynamic only). */
+  spin?: Vec3;
+  bounce?: number;
+  friction?: number;
+}
+
+export interface SceneJoint {
+  type: SceneJointType;
+  /** A dynamic body's id. */
+  a: string;
+  /** A body or any collider object's id; absent = jointed to the world. */
+  b?: string;
+  /** World point at t = 0. */
+  anchor: Vec3;
+  /** Hinge axis (world, t = 0); default [0,1,0]. */
+  axis?: Vec3;
+  /** Hinge limits in degrees, min < max. */
+  limits?: Vec2;
+}
+
+export interface ScenePhysics {
+  v: 1;
+  gravity?: Vec3;
+  bodies: SceneBody[];
+  joints?: SceneJoint[];
+}
+
 export interface SceneSpec {
   v: 1;
   title: string;
@@ -123,10 +189,22 @@ export interface SceneSpec {
   dimensions?: SceneDimension[];
   labels?: SceneLabel[];
   variants?: SceneVariant[];
+  /** Absent for a static scene (its canonical bytes are unchanged). */
+  physics?: ScenePhysics;
 }
 
+/** Why a client drew a physics scene static (OD8). */
+export type ScenePhysicsDropped = "newer" | "invalid";
+
 export type SceneValidation =
-  | { ok: true; spec: SceneSpec; notes: string[]; skipped: number }
+  | {
+      ok: true;
+      spec: SceneSpec;
+      notes: string[];
+      skipped: number;
+      /** Client mode only: the physics block was dropped, the scene is drawn static. */
+      physicsDropped?: ScenePhysicsDropped;
+    }
   | { ok: false; errors: string[]; reason?: "newer" };
 
 export type SceneValidationMode = "tool" | "client";

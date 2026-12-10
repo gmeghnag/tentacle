@@ -1,5 +1,6 @@
 /** scene3d canonical form + summary line. */
 import { describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -63,6 +64,43 @@ describe("canonical", () => {
     expect(sceneSpecBytes(s)).toBe(new TextEncoder().encode(canonicalSceneJson(s)).length);
     expect(sceneSpecBytes(s)).toBeGreaterThan(canonicalSceneJson(s).length);
   });
+});
+
+describe("static scenes are byte-identical across S5 (physics is optional)", () => {
+  // sha256 of the canonical bytes and the validation shape, measured BEFORE physics
+  // existed (docs/feat/scene3d-physics.md, owner constraint 1).
+  const PINS: Record<string, { sha: string; notes: number }> = {
+    "balcony-qwen4.json": {
+      sha: "51d6835524f7d66cc773b1de0c3b06a1a0bd835c98b2dd73921da82d7ed7f6fd",
+      notes: 1,
+    },
+    "balcony-sonnet.json": {
+      sha: "8b9b57b430eab2066628b7da11b76a3789bf4cceb0908ee8ab9f27541d8ac628",
+      notes: 1,
+    },
+    "staircase-qwen4.json": {
+      sha: "30c2f3614adf03e0e5a1df558f0b36bca7629ecf215d9ed8a4c13fe95cdaa15f",
+      notes: 0,
+    },
+    "vases-qwen4.json": {
+      sha: "7d586e4642e08336cc8c2b8d457cc77bb253e28090547c1a0b421a14117940f6",
+      notes: 0,
+    },
+  };
+  for (const [f, pin] of Object.entries(PINS)) {
+    test(f, () => {
+      for (const mode of ["tool", "client"] as const) {
+        const r = validateScene(fixture(f), { mode });
+        if (!r.ok) throw new Error(r.errors.join("\n"));
+        const sha = createHash("sha256").update(canonicalSceneJson(r.spec)).digest("hex");
+        expect(sha).toBe(pin.sha);
+        expect(r.notes.length).toBe(pin.notes);
+        expect(Object.keys(r).sort()).toEqual(["notes", "ok", "skipped", "spec"]);
+        expect(r.skipped).toBe(0);
+        expect("physics" in r.spec).toBe(false);
+      }
+    });
+  }
 });
 
 describe("summary", () => {

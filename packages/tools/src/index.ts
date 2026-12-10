@@ -20,6 +20,8 @@ export * from "./chart.ts";
 // The model's 3D scene (docs/feat/scene3d-core.md; registered with its first
 // client, the phone, in docs/feat/scene3d-phone-viewer.md).
 export * from "./scene3d.ts";
+// Its physics format, on demand (docs/feat/scene3d-physics.md OD1).
+export * from "./scene3d-physics.ts";
 // The model's Mermaid diagram (docs/feat/model-diagrams.md D2). Mermaid itself is
 // imported lazily, on the first parse — never through this index.
 export * from "./diagram.ts";

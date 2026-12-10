@@ -9,6 +9,13 @@
  * `nativeEvent` — React's bubbling order — so the root keeps the view live only
  * for the stamp it just saw inside, and drops it for any other touch.
  */
+import {
+  type PhysicsButton,
+  type PhysicsControls,
+  type Scene3dPhysicsState,
+  type ScenePhysicsDropped,
+  physicsControls,
+} from "@tentacle/core";
 import type { Scene3dFullStatus } from "./scene3d-display.ts";
 
 export interface Scene3dLiveState {
@@ -91,6 +98,10 @@ export interface Scene3dLiveChrome {
   readonly pill: "tap" | "drag" | "failed";
   /** ↺ «Reimposta vista»: only after the user rotated a drawn view. */
   readonly reset: boolean;
+  /** The physics capsule (docs/feat/scene3d-physics.md OD9): only on a drawn live view. */
+  readonly physics: PhysicsButton[];
+  /** A grey line under the box: physics could not run, or a newer format. */
+  readonly physicsNotice: PhysicsControls["notice"];
 }
 
 /** What the scene box shows (the poster is always under it). */
@@ -99,15 +110,22 @@ export function scene3dLiveChrome(i: {
   readonly status: Scene3dFullStatus;
   readonly moved: boolean;
   readonly failedLast: boolean;
+  /** The page's last `physics` reply (null: none yet, a static scene, or not live). */
+  readonly physics?: Scene3dPhysicsState | null;
+  /** The row's client validation dropped the block (`physicsDropped`). */
+  readonly physicsDropped?: ScenePhysicsDropped;
 }): Scene3dLiveChrome {
+  const drawn = i.live && i.status === "ready";
+  const p = physicsControls(drawn ? (i.physics ?? null) : null, i.physicsDropped);
+  const physics = { physics: p.buttons, physicsNotice: p.notice };
   if (i.live && i.status !== "failed") {
-    const ready = i.status === "ready";
     return {
       webView: true,
-      webViewOpacity: ready ? 1 : 0,
+      webViewOpacity: drawn ? 1 : 0,
       frame: true,
       pill: "drag",
-      reset: ready && i.moved,
+      reset: drawn && i.moved,
+      ...physics,
     };
   }
   const failed = i.live || i.failedLast;
@@ -117,6 +135,7 @@ export function scene3dLiveChrome(i: {
     frame: false,
     pill: failed ? "failed" : "tap",
     reset: false,
+    ...physics,
   };
 }
 

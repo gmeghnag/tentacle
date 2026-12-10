@@ -5,7 +5,12 @@
  * we are waiting for, and — for a poster — is a real, bounded PNG. Anything else
  * is dropped (the request then times out into the failure state).
  */
-import { SCENE3D_FAIL_CODES, type Scene3dFailCode } from "@tentacle/core";
+import {
+  SCENE3D_FAIL_CODES,
+  SCENE3D_PHYSICS_STATES,
+  type Scene3dFailCode,
+  type Scene3dPhysicsState,
+} from "@tentacle/core";
 
 /** A poster's decoded cap: 4 MiB. */
 export const SCENE3D_POSTER_MAX_BYTES = 4 * 1024 * 1024;
@@ -21,7 +26,9 @@ export type Scene3dAccepted =
   | { readonly t: "poster"; readonly id: string; readonly png: string; readonly bytes: Uint8Array }
   | { readonly t: "ready"; readonly id: string }
   | { readonly t: "moved"; readonly id: string }
-  | { readonly t: "failed"; readonly id: string; readonly code: Scene3dFailCode };
+  | { readonly t: "failed"; readonly id: string; readonly code: Scene3dFailCode }
+  /** A shown physics scene's run state, on each change (docs/feat/scene3d-physics.md OD7). */
+  | { readonly t: "physics"; readonly id: string; readonly state: Scene3dPhysicsState };
 
 /** Strict base64 → bytes, or null (bad alphabet, bad length, misplaced padding). */
 export function decodeBase64(text: string): Uint8Array | null {
@@ -83,6 +90,11 @@ export function parseScene3dReply(
       return hasExactly(o, ["t", "id", "code"]) &&
         (SCENE3D_FAIL_CODES as readonly unknown[]).includes(o.code)
         ? { t: "failed", id, code: o.code as Scene3dFailCode }
+        : null;
+    case "physics":
+      return hasExactly(o, ["t", "id", "state"]) &&
+        (SCENE3D_PHYSICS_STATES as readonly unknown[]).includes(o.state)
+        ? { t: "physics", id, state: o.state as Scene3dPhysicsState }
         : null;
     case "poster": {
       if (!hasExactly(o, ["t", "id", "png"]) || typeof o.png !== "string") return null;

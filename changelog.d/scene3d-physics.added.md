@@ -1,0 +1,1 @@
+- **3D scenes can move.** A scene can now have physics: things fall, bounce, roll and swing on hinges. Press «Avvia», «Pausa» or «Ricomincia» in the live scene, in full screen, or in the browser page the TUI opens. It runs offline with Rapier, inside the bundled viewer. The model gets the physics format only when it asks for it, so static scenes cost the same tokens as before.

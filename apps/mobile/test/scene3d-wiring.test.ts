@@ -11,8 +11,8 @@
  *    hidden poster renderer (at most two WebGL contexts: it + one full screen).
  */
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { join, relative } from "node:path";
 import { scene3dViewerProps } from "../src/scene3d-display.ts";
 
 const SRC = join(import.meta.dir, "..", "src");
@@ -46,11 +46,42 @@ describe("scene3d WebViews", () => {
     expect(html.endsWith("<html>PAGE</html>")).toBe(true);
     expect(html.startsWith('<!doctype html><meta http-equiv="Content-Security-Policy"')).toBe(true);
     expect(p.html).toContain("connect-src 'none'");
+    // docs/feat/scene3d-physics.md OD2: + 'wasm-unsafe-eval' (Rapier), never 'unsafe-eval'.
+    expect(p.html).toContain("script-src 'unsafe-inline' 'wasm-unsafe-eval';");
+    expect(p.html).not.toContain("'unsafe-eval'");
     expect(code("scene3d-display.ts")).toContain(
-      "return htmlViewerProps({ body: page, network: false, scripts: true });",
+      "return htmlViewerProps({ body: page, network: false, scripts: true, wasm: true });",
     );
     for (const file of [RENDERER, FULL, LIVE])
       expect(code(file)).toContain("scene3dViewerProps(page)");
+  });
+
+  test("only the two scene3d viewer callers pass `wasm` (every other policy unchanged)", () => {
+    const ROOT = join(import.meta.dir, "..", "..", "..");
+    const hits: string[] = [];
+    const walk = (dir: string): void => {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        const p = join(dir, e.name);
+        if (e.isDirectory() && e.name !== "node_modules") walk(p);
+        else if (/\.tsx?$/.test(e.name)) {
+          const text = readFileSync(p, "utf8").replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
+          if (/\bwasm:\s*(true|options\.wasm)/.test(text)) hits.push(relative(ROOT, p));
+        }
+      }
+    };
+    walk(join(ROOT, "apps/mobile/src"));
+    for (const pkg of readdirSync(join(ROOT, "packages"))) {
+      const src = join(ROOT, "packages", pkg, "src");
+      if (existsSync(src)) walk(src);
+    }
+    expect(hits.sort()).toEqual([
+      "apps/mobile/src/artifact-viewer.ts", // the passthrough
+      "apps/mobile/src/scene3d-display.ts",
+      "packages/tui/src/scene3d-row.ts",
+    ]);
+    expect(code("artifact-viewer.ts")).toContain(
+      "artifactCsp({ network: options.network, wasm: options.wasm })",
+    );
   });
 
   test("each WebView spreads the flags, uses the predicate, overrides nothing", () => {

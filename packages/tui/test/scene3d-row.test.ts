@@ -43,6 +43,7 @@ const VIEW = {
   objects: SUMMARY.objects,
   variants: SUMMARY.variants,
   size: SUMMARY.size,
+  physics: false,
 };
 const CANONICAL = canonicalSceneJson(VALIDATED.spec);
 const IDLE = { kind: "idle" } as const;
@@ -141,7 +142,13 @@ describe("T1 — sceneRowLine: one row, exact at every width", () => {
   });
 
   test("1 object is singular", () => {
-    const one = { title: "Sedia", objects: 1, variants: 0, size: [0.5, 1, 0.5] as const };
+    const one = {
+      title: "Sedia",
+      objects: 1,
+      variants: 0,
+      size: [0.5, 1, 0.5] as const,
+      physics: false,
+    };
     expect(sceneRowLine(one, 120, IDLE)).toContain("1 object ·");
     expect(sceneRowLine(one, 120, IDLE)).not.toContain("objects");
   });
@@ -213,8 +220,8 @@ describe("T3 — sceneHtml: the committed page + our CSP, nothing else", () => {
     background: "#111111",
   });
 
-  test("the CSP prefix is the file's FIRST bytes, network off", () => {
-    expect(html.startsWith(artifactCsp({ network: false }))).toBe(true);
+  test("the CSP prefix is the file's FIRST bytes, network off, wasm on (scene3d-physics OD2)", () => {
+    expect(html.startsWith(artifactCsp({ network: false, wasm: true }))).toBe(true);
   });
 
   test("the page is the committed one, with exactly one data block inserted", () => {
@@ -241,7 +248,7 @@ describe("T3 — sceneHtml: the committed page + our CSP, nothing else", () => {
     expect(data.variant).toBeNull();
     expect(data.words.reset).toBe("Reset view");
     // Our own insertion is the block: the rest is the page, byte for byte.
-    expect(html.slice(artifactCsp({ network: false }).length).replace(block, "")).toBe(
+    expect(html.slice(artifactCsp({ network: false, wasm: true }).length).replace(block, "")).toBe(
       SCENE3D_PAGE,
     );
   });
@@ -279,13 +286,19 @@ describe("T3 — sceneHtml: the committed page + our CSP, nothing else", () => {
   });
 
   test("no URL or sub-resource introduced by us", () => {
-    const pageOnly = html.slice(artifactCsp({ network: false }).length);
+    const pageOnly = html.slice(artifactCsp({ network: false, wasm: true }).length);
     expect(pageOnly).not.toContain("<link");
     expect(pageOnly).not.toContain("<img");
     expect(pageOnly).not.toContain("@import");
     expect(pageOnly).not.toContain("https://");
-    // The one http:// is three's XHTML namespace, never a request.
-    expect(pageOnly.match(/http:\/\//g) ?? []).toHaveLength(1);
+    // The http:// strings: three's XHTML namespace and, inside Rapier's licence
+    // comment, the Apache-2.0 URL (docs/feat/scene3d-physics.md) — never a request.
+    expect(pageOnly.match(/http:\/\/[^\s"')]*/g)?.sort() ?? []).toEqual([
+      "http://www.apache.org/licenses/LICENSE-2.0",
+      "http://www.w3.org/1999/xhtml",
+    ]);
+    const comment = pageOnly.slice(0, pageOnly.indexOf("<html>"));
+    expect(comment).toContain("http://www.apache.org/licenses/LICENSE-2.0");
   });
 
   test("a page without the viewer header is refused before anything is written", () => {
@@ -348,5 +361,36 @@ describe("scenePayload + sceneOpenStep", () => {
       // The pod asks even where no browser exists: the decision is the ask.
       expect(sceneOpenStep("pod", false, "Balcony")).toEqual(pod);
     }
+  });
+});
+
+describe("physics (docs/feat/scene3d-physics.md, TUI A)", () => {
+  const withPhysics = (physics: unknown) => JSON.stringify({ ...SPEC, physics });
+  const firstId = (SPEC.objects as { id?: string }[]).find((o) => o.id !== undefined)?.id ?? "x";
+  test("the row carries `· physics` only for a scene that will animate", () => {
+    const view = scenePayload(withPhysics({ v: 1, bodies: [{ id: firstId }] }))?.view;
+    expect(view?.physics).toBe(true);
+    if (view === undefined) return;
+    expect(sceneRowLine(view, 200, IDLE)).toContain(" · 3D · physics · ");
+    expect(sceneRowLine(VIEW, 200, IDLE)).not.toContain("physics");
+    expect(scenePayload(RAW)?.view.physics).toBe(false);
+    // A dropped block (newer / invalid) is drawn still: no token.
+    expect(scenePayload(withPhysics({ v: 2, bodies: [] }))?.view.physics).toBe(false);
+    expect(scenePayload(withPhysics({ v: 1, bodies: [{ id: "nope" }] }))?.view.physics).toBe(false);
+  });
+  test("the page: the offline CSP + 'wasm-unsafe-eval' first, and the toolbar's words", () => {
+    const html = sceneHtml({
+      page: SCENE3D_PAGE,
+      scene: CANONICAL,
+      locale: "en",
+      background: "#ffffff",
+    });
+    const csp = artifactCsp({ network: false, wasm: true });
+    expect(html.startsWith(csp)).toBe(true);
+    expect(csp).toContain("script-src 'unsafe-inline' 'wasm-unsafe-eval';");
+    expect(csp).toContain("connect-src 'none'");
+    expect(html).toContain(
+      '"words":{"reset":"Reset view","start":"Start","pause":"Pause","restart":"Restart","unavailable":"Can\'t animate this scene","newer":"Scene shown still: update the app"}',
+    );
   });
 });
