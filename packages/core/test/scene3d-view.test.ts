@@ -44,11 +44,14 @@ const ROOM = (camera?: { position: Vec3; target: Vec3 }): SceneSpec =>
     ],
   });
 
+/** Build a Vec3 from a per-axis function. */
+const v3 = (g: (i: 0 | 1 | 2) => number): Vec3 => [g(0), g(1), g(2)];
+
 /** Project a world point with a look-at camera; true when inside the frustum. */
 function inFrustum(cam: { position: Vec3; target: Vec3 }, p: Vec3, aspect: number): boolean {
-  const f = [0, 1, 2].map((i) => (cam.target[i] ?? 0) - (cam.position[i] ?? 0)) as Vec3;
+  const f = v3((i) => cam.target[i] - cam.position[i]);
   const fl = Math.hypot(...f);
-  const fw = f.map((x) => x / fl) as Vec3;
+  const fw = v3((i) => f[i] / fl);
   let up: Vec3 = [0, 1, 0];
   if (Math.abs(fw[1]) > 0.999) up = [0, 0, -1];
   const cross = (a: Vec3, b: Vec3): Vec3 => [
@@ -58,9 +61,9 @@ function inFrustum(cam: { position: Vec3; target: Vec3 }, p: Vec3, aspect: numbe
   ];
   const r0 = cross(fw, up);
   const rl = Math.hypot(...r0);
-  const right = r0.map((x) => x / rl) as Vec3;
+  const right = v3((i) => r0[i] / rl);
   const u = cross(right, fw);
-  const d = [0, 1, 2].map((i) => (p[i] ?? 0) - (cam.position[i] ?? 0)) as Vec3;
+  const d = v3((i) => p[i] - cam.position[i]);
   const dot = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   const z = dot(d, fw);
   if (z <= 0) return false;
