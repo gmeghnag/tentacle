@@ -144,3 +144,15 @@ Red before green (§9), on the property's assertion, not an import error:
 ## Review
 
 *— (reviewer)*
+
+## Review
+
+**Verdict: APPROVE** (no HIGH/MEDIUM findings)
+
+Gate: `device-accept` + `relay-link` tests 35 pass / 0 fail; `bun run lint` clean; `bun run typecheck` clean. I did not run the full `bun run check`.
+Mutation: replacing `revokedIds.has(id) ? "revoked" : "unknown"` with `"unknown"` fails the revoked test; reverted, tree clean.
+Attacks tried: (1) the id appears only as an 8-char prefix, and the test asserts the full id is absent. (2) The rate-limit map and `revokedIds` are both capped at 256 and the test pins the cap. (3) `refusalOf` is read-only and works with a broken store (`unavailable`). (4) A pq-id mismatch reads `mismatch`. (5) The relay route emits the same line after `relay-open`. (6) No owner IP, user or host name, or key path in the diff.
+Low note: `revoked` is lost after a restart (documented in the changelog).
+Premises: the `authorize` refusal path and the settle error handler match the diff. The executor stayed in scope.
+
+*— claude-opus-5-5, 2026-12-10*
