@@ -33,7 +33,7 @@ import {
 } from "../../../mobile/src/scene3d-render-service.ts";
 import { type Scene3dRowView, scene3dRowView } from "../../../mobile/src/scene3d-row.ts";
 import type { ToolRow as ToolRowT } from "../../../mobile/src/transcript-rows.ts";
-import { LANE_CLASS } from "../block-lane.ts";
+import { LANE_CLASS, VISUAL_LANE } from "../block-lane.ts";
 import {
   type WebScene3dLive,
   type WebScene3dLiveEvent,
@@ -41,14 +41,18 @@ import {
   type WebScene3dWords,
   frameData,
   frameReply,
-  isSceneBlock,
   liveUpdates,
   memoLoad,
   overlayKey,
   rowOptions,
   visibilityRequest,
+  visualKind,
   webScene3dWords,
 } from "../scene3d-web.ts";
+import type { ImageReader } from "../visual-web.ts";
+import { ChartRow } from "./ChartRow.tsx";
+import { DiagramRow } from "./DiagramRow.tsx";
+import { ImageRow } from "./ImageRow.tsx";
 import { ToolDetails, ToolRow } from "./Rows.tsx";
 
 type SceneView = Extract<Scene3dRowView, { kind: "scene" }>;
@@ -64,15 +68,51 @@ const post = (frame: HTMLIFrameElement | null, req: Scene3dRequest): void => {
   frame?.contentWindow?.postMessage(JSON.stringify(req), "*");
 };
 
-/** A tool row: the scene row when the call draws as a scene, else the generic row. */
+/**
+ * A tool row: the visual it draws as (chart, diagram, scene, image — all inline,
+ * in the prose column; `visualKind` decides), else the generic row.
+ */
 export function TranscriptTool(p: {
   readonly row: ToolRowT;
   readonly live: WebScene3dLive;
   readonly onLive: (e: WebScene3dLiveEvent) => void;
   readonly dark: boolean;
   readonly locale: string;
+  /** Presented-image reads; `null`/absent → an image row stays the generic row. */
+  readonly images?: ImageReader | null;
+  /** The column's width before the first measure (tests). */
+  readonly columnWidth?: number;
 }) {
-  return isSceneBlock(p.row) ? <Scene3dRow {...p} /> : <ToolRow row={p.row} />;
+  switch (visualKind(p.row)) {
+    case "chart":
+      return (
+        <ChartRow
+          row={p.row}
+          dark={p.dark}
+          locale={p.locale}
+          {...(p.columnWidth === undefined ? {} : { columnWidth: p.columnWidth })}
+        />
+      );
+    case "diagram":
+      return (
+        <DiagramRow
+          row={p.row}
+          dark={p.dark}
+          locale={p.locale}
+          {...(p.columnWidth === undefined ? {} : { columnWidth: p.columnWidth })}
+        />
+      );
+    case "scene":
+      return <Scene3dRow {...p} />;
+    case "image":
+      return p.images === undefined || p.images === null ? (
+        <ToolRow row={p.row} />
+      ) : (
+        <ImageRow row={p.row} images={p.images} locale={p.locale} />
+      );
+    case null:
+      return <ToolRow row={p.row} />;
+  }
 }
 
 function Scene3dRow(p: {
@@ -88,7 +128,7 @@ function Scene3dRow(p: {
   if (view === null) return <ToolRow row={p.row} />;
   if (view.kind === "newer") {
     return (
-      <div className={`row ${LANE_CLASS.wide} s3-row`}>
+      <div className={`row ${LANE_CLASS[VISUAL_LANE]} s3-row`}>
         <div className="s3-caption">{view.caption}</div>
         <div className="s3-hintline">{view.message}</div>
       </div>
@@ -175,7 +215,7 @@ function SceneBlock({
   const posterUri = body.kind === "poster" ? body.uri : body.kind === "loading" ? shown : null;
   const failed = body.kind === "failed" && !chrome.webView;
   return (
-    <div className={`row ${LANE_CLASS.wide} s3-row`}>
+    <div className={`row ${LANE_CLASS[VISUAL_LANE]} s3-row`}>
       <div className="s3-caption">{view.caption}</div>
       <div className="s3-box" data-live={chrome.frame ? "" : undefined}>
         <button

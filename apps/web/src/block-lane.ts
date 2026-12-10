@@ -23,12 +23,20 @@ export interface RowLane {
   readonly align: "start" | "end";
 }
 
-export function rowLane(row: { readonly kind: LaneKind }): RowLane {
+/**
+ * Where every visual (chart, diagram, 3D scene, image) sits: the PROSE column,
+ * at the shared left edge (docs/feat/web-inline-visuals.md OD1) — in the
+ * conversation, at its reading width, never a wider surface beside it.
+ */
+export const VISUAL_LANE: Lane = "prose";
+
+export function rowLane(row: { readonly kind: LaneKind; readonly visual?: boolean }): RowLane {
   switch (row.kind) {
     case "user":
     case "pending":
       return { lane: "wide", align: "end" };
     case "tool":
+      return { lane: row.visual === true ? VISUAL_LANE : "wide", align: "start" };
     case "ask":
       return { lane: "wide", align: "start" };
     case "assistant":

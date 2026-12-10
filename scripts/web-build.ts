@@ -19,7 +19,14 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join, relative, resolve } from "node:path";
-import { buildDigest, harden, scene3dCspHashes, webCsp } from "../apps/web/build/harden.ts";
+import { RENDERER_PAGE_PATH } from "../apps/mobile/src/diagram-renderer-page.ts";
+import {
+  buildDigest,
+  diagramCspHashes,
+  harden,
+  scene3dCspHashes,
+  webCsp,
+} from "../apps/web/build/harden.ts";
 import { SCENE3D_RENDERER_PATH } from "../packages/core/src/scene3d/page.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
@@ -55,7 +62,11 @@ async function buildInto(outDir: string): Promise<string> {
   const indexPath = join(outDir, "index.html");
   const before = filesOf(outDir);
   // The scene3d frame's two hashes, from the SAME committed page the lazy chunk embeds.
-  const csp = webCsp(scene3dCspHashes(readFileSync(join(ROOT, SCENE3D_RENDERER_PATH), "utf8")));
+  // …and the diagram page's two scripts (docs/feat/web-inline-visuals.md OD3).
+  const csp = webCsp(
+    scene3dCspHashes(readFileSync(join(ROOT, SCENE3D_RENDERER_PATH), "utf8")),
+    diagramCspHashes(readFileSync(join(ROOT, RENDERER_PAGE_PATH), "utf8")),
+  );
   const html = harden({ html: readFileSync(indexPath, "utf8"), files: before, csp });
   writeFileSync(indexPath, html);
   const digest = buildDigest(filesOf(outDir));

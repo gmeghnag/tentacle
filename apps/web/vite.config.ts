@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { type Plugin, defineConfig } from "vite";
 import { SCENE3D_RENDERER_PATH } from "../../packages/core/src/scene3d/page.ts";
+import { RENDERER_PAGE_PATH } from "../mobile/src/diagram-renderer-page.ts";
 import { forbidNative } from "./build/forbid-native.ts";
 import { PQ_WASM_VIRTUAL_ID, pqWasmSource } from "./build/pq-wasm-source.ts";
 import { laneCss } from "./src/block-lane.ts";
@@ -49,6 +50,24 @@ function scene3dPage(): Plugin {
   };
 }
 
+/**
+ * `virtual:diagram-page`: the committed mermaid renderer page as a string
+ * (docs/feat/web-inline-visuals.md OD3), a lazy chunk like the scene3d page;
+ * `scripts/web-build.ts` hashes the same file into the CSP.
+ */
+function diagramPage(): Plugin {
+  const id = "virtual:diagram-page";
+  const resolved = `\0${id}`;
+  return {
+    name: "tentacle-diagram-page",
+    resolveId: (source) => (source === id ? resolved : null),
+    load: (loaded) =>
+      loaded === resolved
+        ? `export default ${JSON.stringify(readFileSync(repo(RENDERER_PAGE_PATH), "utf8"))};`
+        : null,
+  };
+}
+
 /** `virtual:lanes.css`: the lane classes generated from `block-lane.ts`. */
 function lanesCss(): Plugin {
   const id = "virtual:lanes.css";
@@ -63,7 +82,7 @@ function lanesCss(): Plugin {
 export default defineConfig({
   root: fileURLToPath(new URL(".", import.meta.url)),
   base: "/",
-  plugins: [forbidNative(), lanesCss(), pqWasm(), scene3dPage(), react()],
+  plugins: [forbidNative(), lanesCss(), pqWasm(), scene3dPage(), diagramPage(), react()],
   resolve: {
     alias: [
       { find: "@tentacle/client/web-link", replacement: pkg("client/src/web-link.ts") },

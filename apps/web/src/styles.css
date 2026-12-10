@@ -912,15 +912,15 @@ body,
 }
 
 /*
- * scene3d rows (docs/feat/web-scene3d-view.md): the phone's row, capped at the
- * mockup's 600px, left-aligned. Tokens only; the box is 4:3, the glass buttons
+ * scene3d rows (docs/feat/web-scene3d-view.md): the phone's row, in the prose
+ * column (docs/feat/web-inline-visuals.md OD1/OD5; its lane class sets the
+ * width, no cap of its own). Tokens only; the box is 4:3, the glass buttons
  * round. No inline style: the frame's visibility is a data attribute.
  */
 .s3-row {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-width: 600px;
 }
 .s3-caption {
   font: 12px / 1.4 var(--mono);
@@ -1105,4 +1105,150 @@ body,
   display: flex;
   justify-content: center;
   padding: 0 16px;
+}
+
+/*
+ * Inline visuals (docs/feat/web-inline-visuals.md): charts, diagrams and images
+ * sit IN the conversation, in the prose column (their lane class), with no
+ * border, background or radius. Tokens only; no inline style (the CSP).
+ */
+.vis-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  margin-bottom: 8px;
+}
+.vis-caption {
+  font: 12px / 1.4 var(--mono);
+  color: var(--c-sec);
+}
+.vis-hero {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  font: 600 28px / 1.2 var(--mono);
+}
+.vis-hero-unit {
+  font: 400 14px / 1.2 var(--mono);
+  color: var(--c-sec);
+}
+.vis-pill {
+  font: 12px / 1.4 var(--mono);
+  color: var(--c-sec);
+  background: var(--c-fill);
+  padding: 1px 8px;
+  border-radius: 999px;
+}
+.vis-context {
+  font: 12px / 1.4 var(--mono);
+  color: var(--c-sec);
+}
+.vis-tabs {
+  display: flex;
+  gap: 12px;
+}
+.vis-tab {
+  font: 12px / 1.4 var(--mono);
+  color: var(--c-sec);
+  background: none;
+  border: 0;
+  border-bottom: 1px solid transparent;
+  padding: 0;
+  cursor: pointer;
+}
+.vis-tab[aria-selected="true"] {
+  color: var(--fg);
+  border-bottom-color: var(--fg);
+}
+.vis-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font: 12px / 1.4 var(--mono);
+}
+.vis-legend li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.vis-legend-value {
+  color: var(--c-sec);
+}
+.vis-svg {
+  display: block;
+  max-width: 100%;
+  font-family: var(--mono);
+}
+.vis-diagram-box {
+  position: relative;
+  overflow: hidden;
+}
+.vis-diagram-box[data-clipped]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 56px;
+  background: linear-gradient(to bottom, transparent, var(--c-page));
+  pointer-events: none;
+}
+.vis-diagram-img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  object-fit: contain;
+  object-position: top left;
+}
+.vis-diagram-box[data-clipped] .vis-diagram-img {
+  height: 420px;
+  width: auto;
+}
+.vis-more {
+  align-self: flex-start;
+  font: 12px / 1.4 var(--mono);
+  color: var(--c-accent);
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.vis-placeholder,
+.vis-note {
+  font: 12px / 1.4 var(--mono);
+  color: var(--c-sec);
+}
+.vis-placeholder {
+  min-height: 120px;
+  display: flex;
+  align-items: center;
+}
+.vis-source {
+  margin: 0;
+  padding: 8px 0;
+  overflow-x: auto;
+  font: 12px / 1.5 var(--mono);
+  background: var(--c-code);
+}
+.vis-image {
+  display: block;
+  max-width: 100%;
+  max-height: 520px;
+  object-fit: contain;
+  object-position: top left;
+}
+.vis-renderer {
+  position: fixed;
+  left: -9999px;
+  top: 0;
+  width: 1024px;
+  height: 768px;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
 }

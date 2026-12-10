@@ -22,11 +22,13 @@ import { isSceneBlock, isWebBlockRow, webLiveReduce } from "../scene3d-web.ts";
 import { sidebarView } from "../sidebar-view.ts";
 import { railItems } from "../step-view.ts";
 import { S, linkWords } from "../strings.ts";
+import { DiagramRenderHost } from "../transcript/DiagramRow.tsx";
 import { Prose } from "../transcript/Prose.tsx";
 import { RailTranscript } from "../transcript/Rail.tsx";
 import { AskWaiting, NoticeRow, PendingRow, UserBubble } from "../transcript/Rows.tsx";
 import { Scene3dPosterHost, TranscriptTool } from "../transcript/Scene3dRow.tsx";
 import { usePrefersReducedMotion } from "../transcript/use-reduce-motion.ts";
+import { createImageReader, isDiagramBlock } from "../visual-web.ts";
 import type { WebSession } from "../web-session.ts";
 
 const DARK = "(prefers-color-scheme: dark)";
@@ -51,6 +53,8 @@ export function Session({
 }) {
   const view = useSyncExternalStore(session.subscribe, session.view);
   const cache = useMemo(() => createParseCache(), []);
+  // Presented images (docs/feat/web-inline-visuals.md OD4): read once each, through this session.
+  const images = useMemo(() => createImageReader((meta) => session.readArtifact(meta)), [session]);
   // scene3d (docs/feat/web-scene3d-view.md): one live scene per page, the scheme, the locale.
   const [live, onLive] = useReducer(webLiveReduce, null);
   const dark = useSyncExternalStore(subscribeDark, isDarkNow, () => false);
@@ -180,6 +184,7 @@ export function Session({
             onLive={onLive}
             dark={dark}
             locale={locale}
+            images={images}
           />
         );
       case "notice":
@@ -192,6 +197,7 @@ export function Session({
   return (
     <div className="session">
       {t.rows.some((r) => r.kind === "tool" && isSceneBlock(r)) ? <Scene3dPosterHost /> : null}
+      {t.rows.some((r) => r.kind === "tool" && isDiagramBlock(r)) ? <DiagramRenderHost /> : null}
       <Sidebar view={side} onDisconnect={onDisconnect} />
       <div className="conversation">
         <header className="header">

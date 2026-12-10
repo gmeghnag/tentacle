@@ -13,6 +13,7 @@
 import { createHash } from "node:crypto";
 import { scene3dPageInfo } from "@tentacle/core";
 import { WEB_MAILBOX_RELAY_URL } from "@tentacle/protocol";
+import { DIAGRAM_DRIVER } from "../../mobile/src/diagram-renderer-page.ts";
 
 /** The CSP sources that admit the scene3d page's ONE inline script and ONE inline style. */
 export interface Scene3dCspHashes {
@@ -45,6 +46,39 @@ export function scene3dCspHashes(page: string): Scene3dCspHashes {
   };
 }
 
+/** The diagram renderer page's script sources: the mermaid bundle and the driver; it has no `<style>`. */
+export interface DiagramCspHashes {
+  /** `'sha256-…'` of each of the page's two inline `<script>` bodies, in page order. */
+  readonly scripts: readonly [string, string];
+}
+
+/**
+ * The diagram renderer page's hash sources (docs/feat/web-inline-visuals.md OD3):
+ * like the scene3d page it runs in a sandboxed `srcdoc` frame that inherits this
+ * page's CSP, so each inline script is admitted by its exact sha256. The page is
+ * `rendererPage`'s: the mermaid bundle, then THE driver (`DIAGRAM_DRIVER`, which
+ * must be byte-equal, so a hand-edited driver fails here); no `<style>`.
+ */
+export function diagramCspHashes(page: string): DiagramCspHashes {
+  const opens = page.match(/<script\b/gi) ?? [];
+  const closes = page.match(/<\/script\b/gi) ?? [];
+  if (opens.length !== 2 || closes.length !== 2) {
+    fail(`the diagram page has ${opens.length} <script> elements, not two`);
+  }
+  if (/<style\b/i.test(page)) fail("the diagram page has a <style> element");
+  const bodies = [...page.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1] ?? "");
+  const [lib, driver] = bodies;
+  if (lib === undefined || driver === undefined || bodies.length !== 2) {
+    fail("the diagram page's scripts are not bare elements");
+  }
+  if (driver !== DIAGRAM_DRIVER) {
+    fail("the diagram page's driver is not DIAGRAM_DRIVER (regenerate the page)");
+  }
+  const of = (body: string) =>
+    `'sha256-${createHash("sha256").update(body, "utf8").digest("base64")}'`;
+  return { scripts: [of(lib), of(driver)] };
+}
+
 /** The text of the page's ONE bare `<tag>…</tag>` element (fails on 0 or ≥2 of the tag). */
 function onlyElement(page: string, tag: "script" | "style"): string {
   const opens = page.match(new RegExp(`<${tag}\\b`, "gi")) ?? [];
@@ -65,10 +99,10 @@ function onlyElement(page: string, tag: "script" | "style"): string {
  * only, never JS `eval`. The scene3d page's two exact hashes (`scene3dCspHashes`).
  * The Caddy header repeats this (`deploy/Caddyfile.web`), pinned equal by a test.
  */
-export function webCsp(hashes: Scene3dCspHashes): string {
+export function webCsp(hashes: Scene3dCspHashes, diagram: DiagramCspHashes): string {
   return [
     "default-src 'none'",
-    `script-src 'self' 'wasm-unsafe-eval' ${hashes.script}`,
+    `script-src 'self' 'wasm-unsafe-eval' ${hashes.script} ${diagram.scripts.join(" ")}`,
     `style-src 'self' ${hashes.style}`,
     "img-src 'self' data:",
     `connect-src ${WEB_MAILBOX_RELAY_URL}`,

@@ -96,7 +96,42 @@ Browser verification (executor, Chrome): screenshots at 1440 and 800 px, light a
 
 ## Execution
 
-*— (executor)*
+*— claude-sonnet-5-5, 2026-12-10*
+
+**Load-bearing check (re-run first): holds.** `bun test apps/web/test/forbid-native.test.ts` 2 pass; the `chart-row` / `diagram-row` / `chart-layout*` / `diagram-*` modules import no React Native.
+
+**Repro (feature missing, before any edit).** On the branch's base, `TranscriptTool` sent every non-scene tool row to `ToolRow` (`transcript/Scene3dRow.tsx`), a `<details class="tool …">`. The red evidence is by mutation (below): with `visualKind` forced to `null`, the same tests that now pass fail (`chart-render` 4 red, journey 2 red, `visual-web` 1 red) — i.e. the pre-feature behaviour is the generic `<details>` row, no `<svg>`.
+
+**As built, in order.**
+1. `apps/mobile/src/diagram-renderer-page.ts`: the driver (OD3) — `bridge = window.ReactNativeWebView || parent.postMessage`, and, only without the RN bridge, a `message` listener (source must be `window.parent`, JSON with string `id`/`source` and `variables`). Page regenerated (`bun run apps/mobile/scripts/gen-diagram-renderer.ts`). Test `apps/mobile/test/diagram-driver-web.test.ts` (RN path untouched; web path).
+2. CSP: `build/harden.ts` `diagramCspHashes`, `webCsp(scene3d, diagram)`; `scripts/web-build.ts`, `vite.config.ts` (`virtual:diagram-page`), `virtual.d.ts`, `deploy/Caddyfile.web` (line pasted from the pinned test); `harden.test.ts` extended.
+3. `block-lane.ts` (`VISUAL_LANE`, `rowLane({visual})`), `scene3d-web.ts` (720, `visualKind`, `isWebBlockRow`), `visual-web.ts` (pure: image meta/cap/sniff/data URI, `createImageReader`, quantiser, `requestOfScript`, `svgDataUri`, words).
+4. Rows: `transcript/ChartRow.tsx`, `DiagramRow.tsx` (+ `DiagramRenderHost`), `ImageRow.tsx`, `use-column-width.ts`; `Scene3dRow.tsx` (`TranscriptTool` dispatches by `visualKind`; scene lane class); `Session.tsx` (host + reader); `web-session.ts` (`readArtifact` on `WebSession`); `styles.css` (`.vis-*`, `.s3-row` max-width removed).
+5. Tests: `visual-web`, `chart-render`, `diagram-render`, `image-render`, `web-inline-visuals-journey`, `block-lane`/`scene3d-web`/`scene3d-render`/`harden` extended; fixtures in `test/support/visual-fixtures.ts`. `changelog.d/web-inline-visuals.changed.md`.
+
+**Drift from the Implementation (and why).**
+- **The diagram page has TWO inline `<script>`s (mermaid, driver) and NO `<style>`**, not «ONE script and ONE style» (the plan's OD3 wording was wrong). `pageCspHashes` is therefore not a generalisation of the scene3d one: `diagramCspHashes` hashes both scripts, requires exactly two bare scripts, no `<style>`, and the second to be byte-equal to `DIAGRAM_DRIVER` (the hand-edit guard; the first is pinned by the existing mobile asset test). The CSP gains THREE script hashes in total (scene3d 1, diagram 2), no style hash.
+- **`artifact/read` is NOT in `WEB_READ_METHODS` / `WEB_CHAT_METHODS`** (`daemon/src/web-allowlist.ts:25-47`): every web grant's image read is refused with `Unauthorized`, so on the real daemon the image row is the generic tool row today. Per the plan I added no method to any grant. The inline-image path is built and unit-proven through the reader's seam (`image-render.test.ts`), and the journey pins today's reality (image row generic on `chat` and `read`); it flips the day a grant admits the read. **Owner decision needed** (see Review hand-off): admit `artifact/read` (scoped to the granted session) in the web allowlist — a permission-surface change, so a separate task.
+- A reconnect does not retry a failed image read (failure is remembered per reader, i.e. per page session); the plan's «re-reads once on reconnect» is not built.
+- `DiagramRow` exports its page service (`diagramRenderService`) as the test seam, like the phone's.
+
+**Mutations (each red, then reverted green).**
+- `visualKind` never matches chart → `chart-render` 4 red, journey 2 red, `visual-web` 1 red.
+- image sniff skipped → `visual-web` + `image-render` 2 red; cap `>` → `>=` → `visual-web` cap test red.
+- `VISUAL_LANE = "wide"` → `block-lane` + `visual-web` + `chart-render` + journey 4 red.
+- chart width ignored (fixed 600) → viewBox test red.
+- `WEB_SCENE3D_WIDTH = 600` → `scene3d-web`/`scene3d-render` 3 red.
+- diagram hashes dropped from `webCsp` → `harden` 3 red.
+- driver always uses `parent.postMessage` → `diagram-renderer-page` (5 + asset) and `diagram-driver-web` red.
+
+**Verified.** `bun test apps/web` + the three `apps/mobile` diagram test files: 248 pass / 0 fail. `tsc --noEmit -p apps/web` clean. `biome check` on the changed paths clean.
+
+**Environment note.** This worktree had no `apps/mobile/node_modules`, so every `apps/web` test importing a phone module (e.g. the pre-existing `scene3d-web.test.ts`) failed to resolve `@tentacle/core`, `@noble/hashes`, `highlight.js`, `marked`, `zod`. I added gitignored symlinks under `apps/mobile/node_modules` (to the web app's / root `.bun` store) to run the tests. They are not tracked. `tsc -p apps/mobile` cannot be judged here (mobile's own deps absent).
+
+**NOT verified (the task stays in `execution`).**
+- **Browser verification and screenshots (1440/800 × light/dark) were not done**: no browser is reachable from this non-interactive session. The orchestrator/owner must do the one live use and add the shots to `docs/feat/web-inline-visuals/`.
+- **Mermaid under the page's CSP is unproven in a real browser.** The sandboxed `srcdoc` frame inherits `style-src 'self' <scene3d style hash>`; mermaid injects `<style>` and style attributes while laying out, which that CSP blocks. If labels mis-measure, the fix is a style hash/`'unsafe-inline'` decision (a CSP change → owner). Foreign-object labels inside an `<img>` SVG (Safari/Firefox) is the same unverified point as scene3d OD1.
+- `bun run check` was not run (the orchestrator's gate does); `protocol.json` untouched (no schema changed).
 
 ## Review
 

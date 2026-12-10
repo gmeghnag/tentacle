@@ -9,4 +9,9 @@ declare module "virtual:scene3d-page" {
   const page: string;
   export default page;
 }
+/** The committed mermaid renderer page, a LAZY chunk (`vite.config.ts`; only `import()` it). */
+declare module "virtual:diagram-page" {
+  const page: string;
+  export default page;
+}
 declare module "*.css";

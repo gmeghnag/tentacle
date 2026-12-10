@@ -41,7 +41,8 @@ export function svgViewBoxSize(svg: string): { width: number; height: number } |
  * (the same pattern as {@link svgViewBoxSize}).
  */
 export const DIAGRAM_DRIVER = `(function () {
-  var bridge = window.ReactNativeWebView;
+  var native = window.ReactNativeWebView;
+  var bridge = native || { postMessage: function (m) { window.parent.postMessage(m, "*"); } };
   var VIEWBOX = new RegExp(${JSON.stringify(VIEWBOX.source)}, "i");
   var queue = Promise.resolve();
   var seq = 0;
@@ -89,6 +90,17 @@ export const DIAGRAM_DRIVER = `(function () {
   window[${JSON.stringify(RENDERER_GLOBAL)}] = function (req) {
     queue = queue.then(function () { return draw(req); }, function () { return draw(req); });
   };
+  if (!native && window.addEventListener) {
+    // The web host (docs/feat/web-inline-visuals.md OD3): a sandboxed frame is asked by postMessage from its parent only.
+    window.addEventListener("message", function (e) {
+      if (e.source !== window.parent) return;
+      var req;
+      try { req = JSON.parse(e.data); } catch (err) { return; }
+      if (req && typeof req.id === "string" && typeof req.source === "string" && req.variables) {
+        window[${JSON.stringify(RENDERER_GLOBAL)}](req);
+      }
+    });
+  }
 })();`;
 
 /** What the app asks the renderer for: an id it will accept the answer of. */

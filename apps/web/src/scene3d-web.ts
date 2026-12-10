@@ -13,17 +13,19 @@ import {
   marksKey,
 } from "@tentacle/core";
 import { chartLang } from "../../mobile/src/chart-hero.ts";
+import { chartRowSpec } from "../../mobile/src/chart-row.ts";
 import { type Scene3dAccepted, parseScene3dMessage } from "../../mobile/src/scene3d-bridge.ts";
 import { type Scene3dUiWords, scene3dUiWords } from "../../mobile/src/scene3d-display.ts";
 import { type Scene3dRowOptions, scene3dRowView } from "../../mobile/src/scene3d-row.ts";
 import { darkPalette, lightPalette } from "../../mobile/src/theme.ts";
 import { isBlockRow } from "../../mobile/src/tool-steps.ts";
 import type { ToolRow } from "../../mobile/src/transcript-rows.ts";
+import { isDiagramBlock, isImageBlock } from "./visual-web.ts";
 
-/** The poster's CSS width (the mockup's `--wm-scene`); the box is `max-width` this, so a resize never re-renders. */
-export const WEB_SCENE3D_WIDTH = 600;
+/** The poster's CSS width: the prose column's (docs/feat/web-inline-visuals.md OD5); the box is `max-width` this, so a resize never re-renders. */
+export const WEB_SCENE3D_WIDTH = 720;
 
-/** The row options: the scheme's palette, 600 CSS px × the device ratio (clamped by the row), the locale, the preset. */
+/** The row options: the scheme's palette, 720 CSS px × the device ratio (clamped by the row), the locale, the preset. */
 export function rowOptions(
   dark: boolean,
   pixelRatio: number,
@@ -44,9 +46,20 @@ export function isSceneBlock(row: ToolRow): boolean {
   return scene3dRowView(row, rowOptions(false, 1, "en", null)) !== null;
 }
 
-/** The web's block predicate for `groupRows`: the phone's blocks, plus scenes. */
+/** The web's block predicate for `groupRows`: the phone's blocks, plus scenes, diagrams and images. */
 export function isWebBlockRow(row: ToolRow): boolean {
-  return isBlockRow(row) || isSceneBlock(row);
+  return isBlockRow(row) || isSceneBlock(row) || isDiagramBlock(row) || isImageBlock(row);
+}
+
+/** Which visual a tool row draws as inline (docs/feat/web-inline-visuals.md); `null` → the generic row. */
+export type VisualKind = "chart" | "diagram" | "scene" | "image";
+
+export function visualKind(row: ToolRow): VisualKind | null {
+  if (chartRowSpec(row) !== null) return "chart";
+  if (isDiagramBlock(row)) return "diagram";
+  if (isSceneBlock(row)) return "scene";
+  if (isImageBlock(row)) return "image";
+  return null;
 }
 
 /** Which ONE scene is live (OD7): in its row, or in the full-window overlay. */
