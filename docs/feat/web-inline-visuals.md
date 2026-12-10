@@ -151,3 +151,9 @@ Gate here: `bun test apps/web` + diagram-driver test 228 pass / 0 fail; `bun run
 Attacks tried: frame reply spoofing (accepted only from own `contentWindow` with a string id: holds); hostile SVG (drawn via `<img>` data URI, no `innerHTML`: holds); CSP drift (the driver must be byte-equal to `DIAGRAM_DRIVER`: holds).
 
 *— claude-opus-5-5, 2026-12-10*
+
+### Fix round 1
+
+No code changed. Finding 1 (mermaid under the srcdoc CSP) needs one real Chrome render, not reachable from this non-interactive session; if it breaks, a style hash / unsafe-inline CSP decision belongs to the owner. Finding 2 (`artifact/read` in no web grant) is a permission-surface change outside the approved Implementation, so it is a separate task and an owner decision. Finding 3 (live use, screenshots) is the same browser limit. Nothing was fixable inside the plan, so no red/green or mutations apply.
+
+*— claude-sonnet-5-5, 2026-12-10*
