@@ -15,7 +15,7 @@
  * the Linux tools only as the fallback when it is missing or unrunnable (D8).
  */
 import { mkdtempSync, rmSync } from "node:fs";
-import { writeFile as fsWriteFile } from "node:fs/promises";
+import { writeFile as fsWriteFile, mkdir, readdir, stat, unlink } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { posix, win32 } from "node:path";
 import { type ArtifactWrap, type OpenPlan, wrapArtifactBytes } from "./artifact-open.ts";
@@ -131,6 +131,8 @@ const osOpener = (platform: string): string =>
 
 /** `<hex8>.<ext>`: what `openPlan` produces, and nothing else may be written. */
 const PLAN_FILE_RE = /^[0-9a-f]{8}\.[a-z]{2,4}$/;
+/** Our scene name (`sceneFileName`), re-checked here before any write. */
+const SCENE_FILE_RE = /^scene-[0-9a-f]{16}\.html$/;
 /** A saved name: one segment, no leading dot, the `saveName` alphabet. */
 const SAVE_NAME_RE = /^[A-Za-z0-9 _-][A-Za-z0-9 ._-]*\.[a-z]{2,4}$/;
 const SAVE_ATTEMPTS = 100;
@@ -309,6 +311,148 @@ export function createArtifactOpener(over: Partial<OsOpenDeps> = {}): ArtifactOp
         }
       }
       throw new Error(`too many copies of ${request.name} in Downloads`);
+    },
+  };
+}
+
+/** The OS side of `Ctrl+X Ctrl+O` on a 3D scene (docs/feat/scene3d-tui-browser.md). */
+export interface SceneOpener {
+  /** Write the page under the cache dir (never the workspace) and resolve its path. */
+  write(name: string, html: string): Promise<string>;
+  /** Hand ONE file path to the OS opener. Rejects on any failure. */
+  open(path: string): Promise<void>;
+  /** SSH, no display, or a platform with no opener ⇒ false: write only. */
+  browserAvailable(): boolean;
+}
+
+/** The scene opener's extra seams: the cache root, its pruning, and the env. */
+export interface SceneOpenDeps extends OsOpenDeps {
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly home: () => string;
+  readonly mkdir: (
+    path: string,
+    opts: { readonly recursive: true; readonly mode: number },
+  ) => Promise<void>;
+  readonly readdir: (path: string) => Promise<string[]>;
+  readonly stat: (path: string) => Promise<{ readonly mtimeMs: number }>;
+  readonly unlink: (path: string) => Promise<void>;
+}
+
+const sceneOpenDeps = (): SceneOpenDeps => ({
+  ...osOpenDeps(),
+  env: process.env,
+  home: homedir,
+  mkdir: (path, opts) => mkdir(path, opts).then(() => undefined),
+  readdir: (path) => readdir(path),
+  stat: async (path) => stat(path),
+  unlink: (path) => unlink(path),
+});
+
+/** The cache keeps at most this many scene pages (newest by mtime). */
+const SCENE_KEEP = 20;
+
+/**
+ * Prune the scene dir to its newest {@link SCENE_KEEP} files. Best-effort: a
+ * failed read or unlink never blocks the open (`write` swallows the error).
+ */
+async function pruneScenes(deps: SceneOpenDeps, dir: string): Promise<void> {
+  const names = (await deps.readdir(dir)).filter((n) => SCENE_FILE_RE.test(n));
+  if (names.length <= SCENE_KEEP) {
+    return;
+  }
+  const live: { name: string; mtimeMs: number }[] = [];
+  for (const name of names) {
+    try {
+      live.push({
+        name,
+        mtimeMs: (await deps.stat(pathOf(deps.platform).join(dir, name))).mtimeMs,
+      });
+    } catch {
+      // Gone between the read and the stat: nothing to prune.
+    }
+  }
+  live.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  for (const stale of live.slice(SCENE_KEEP)) {
+    try {
+      await deps.unlink(pathOf(deps.platform).join(dir, stale.name));
+    } catch {
+      // Best-effort: the cache is bounded on the next write.
+    }
+  }
+}
+
+/**
+ * The scene opener: a self-contained page in `<cache root>/tentacle/scene3d/`
+ * (an ABSOLUTE `XDG_CACHE_HOME`, else `<home>/.cache`; a relative base is
+ * ignored), `0700`/`0600`, pruned to the newest 20. An unwritable cache falls
+ * back to a per-process temp dir — never the cwd/workspace. Nothing is removed
+ * at exit: an ssh/phone path must stay valid after the TUI quits.
+ */
+export function createSceneOpener(over: Partial<SceneOpenDeps> = {}): SceneOpener {
+  const deps = { ...sceneOpenDeps(), ...over };
+  const path = pathOf(deps.platform);
+  let tempDir: string | null = null;
+  const tempFallback = (): string => {
+    if (tempDir === null) {
+      tempDir = deps.mkdtemp(path.join(deps.tmpdir(), "tentacle-scene3d-"));
+    }
+    return tempDir;
+  };
+  const cacheRoot = (): string | null => {
+    const xdg = deps.env.XDG_CACHE_HOME;
+    if (xdg !== undefined && path.isAbsolute(xdg)) {
+      return path.join(xdg, "tentacle", "scene3d");
+    }
+    const home = deps.home();
+    if (home !== "" && path.isAbsolute(home)) {
+      return path.join(home, ".cache", "tentacle", "scene3d");
+    }
+    return null;
+  };
+  const writeIn = (dir: string, name: string, bytes: Uint8Array): Promise<void> =>
+    deps.writeFile(path.join(dir, name), bytes, { mode: 0o600, flag: "w" });
+
+  return {
+    async write(name, html) {
+      if (!SCENE_FILE_RE.test(name)) {
+        throw new Error("not a scene file name");
+      }
+      const bytes = new TextEncoder().encode(html);
+      const root = cacheRoot();
+      if (root !== null) {
+        try {
+          await deps.mkdir(root, { recursive: true, mode: 0o700 });
+          await writeIn(root, name, bytes);
+          await pruneScenes(deps, root);
+          return path.join(root, name);
+        } catch {
+          // Read-only HOME, an unwritable cache: fall back to the temp dir.
+        }
+      }
+      const dir = tempFallback();
+      await writeIn(dir, name, bytes);
+      return path.join(dir, name);
+    },
+
+    open(target) {
+      return launch(deps, { file: target });
+    },
+
+    browserAvailable() {
+      const { env } = deps;
+      if (env.SSH_CONNECTION !== undefined || env.SSH_TTY !== undefined) {
+        return false;
+      }
+      if (deps.platform === "darwin" || deps.platform === "win32") {
+        return true;
+      }
+      if (deps.wsl()) {
+        return true;
+      }
+      return (
+        (env.DISPLAY !== undefined && env.DISPLAY !== "") ||
+        (env.WAYLAND_DISPLAY !== undefined && env.WAYLAND_DISPLAY !== "")
+      );
     },
   };
 }

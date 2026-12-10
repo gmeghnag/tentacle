@@ -1,0 +1,1 @@
+- **3D scenes in the terminal.** A `scene3d` call shows as one row; `Ctrl+X Ctrl+O` opens the scene, rotatable, in your browser (offline).

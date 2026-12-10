@@ -29,7 +29,7 @@
     "packages/tui/src/components/Thinking.tsx": "c9f80123d32ad706b7c96d858b822d9336d15d2d",
     "packages/tui/src/shimmer.ts": "96515bf4852e36f0cf9ca27a3f665d00e37f076c",
     "packages/tui/src/spinner.ts": "abdf05f86853566e55794918c7b51a4778308c7b",
-    "packages/tui/src/theme.ts": "879c86bb13e3418e7e6888c27e435efdf89cc2d1"
+    "packages/tui/src/theme.ts": "18c3d8f8063e10a6edd951acce9a1c008ff4e42f"
   },
   "timings": {
     "ACTIVITY_CLOCK_TICK": 1000,

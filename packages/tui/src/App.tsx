@@ -37,9 +37,24 @@ import {
   artifactOfCall,
   artifactOpenError,
   artifactStep,
-  newestArtifact,
 } from "./artifact-open.ts";
 import { NO_ARTIFACT_OPENER, joinKnownArtifacts } from "./artifacts-panel.ts";
+import { SCENE3D_PAGE } from "./scene3d-page.ts";
+import {
+  NO_SCENE_OPENER,
+  type SceneConfirm,
+  type SceneOpenStep,
+  newestOpenable,
+  sceneFileName,
+  sceneHtml,
+  sceneOpenError,
+  sceneOpenStep,
+  scenePayload,
+} from "./scene3d-row.ts";
+import { SCENE_PAGE_BACKGROUND } from "./theme.ts";
+
+/** The one confirm slot: an artifact open, or a pod-originated scene's open. */
+type OpenConfirm = ArtifactConfirm | SceneConfirm;
 import { type AttachDraft, EMPTY_DRAFT, removeLastChip, uploadDone } from "./attach-draft.ts";
 import { type AttachedImage, type FileProbe, nodeFileProbe } from "./attach-files.ts";
 import {
@@ -271,6 +286,7 @@ export function App({
   localCwd = defaultLocalCwd(),
   saveFile = (path, content) => Bun.write(path, content).then(() => undefined),
   artifactOpener,
+  sceneOpener,
   linkOpener,
   initialItems,
   initialPrompt,
@@ -342,6 +358,9 @@ export function App({
   // daemon id, so it survives re-renders and new messages; sorted, so it is a
   // cheap layout cache key. (The click recogniser's state lives in `useMouse`.)
   const [expandedIds, setExpandedIds] = useState<readonly string[]>([]);
+  // Scene pages written for a call while no browser could open them
+  // (docs/feat/scene3d-tui-browser.md): callId → path, an in-memory hint only.
+  const [sceneSaved, setSceneSaved] = useState<ReadonlyMap<string, string>>(() => new Map());
   // The ONE blink clock of running tool calls (docs/feat/tui-tool-blink.md).
   // `blink.ts` owns the whole rule — when the clock runs, when it restarts ON,
   // what a tick renders; the App only relays a timer into `advanceBlink` and
@@ -534,9 +553,9 @@ export function App({
   // The artifact open confirm (docs/feat/model-artifacts.md D8: a pod's bytes,
   // or a page with the network): the line and what `y` opens, or null. The ref
   // is the truth for the key handler; the state renders. Never remembered.
-  const [artifactConfirm, setArtifactConfirmState] = useState<ArtifactConfirm | null>(null);
-  const artifactConfirmRef = useRef<ArtifactConfirm | null>(null);
-  const setArtifactConfirm = useCallback((next: ArtifactConfirm | null) => {
+  const [artifactConfirm, setArtifactConfirmState] = useState<OpenConfirm | null>(null);
+  const artifactConfirmRef = useRef<OpenConfirm | null>(null);
+  const setArtifactConfirm = useCallback((next: OpenConfirm | null) => {
     artifactConfirmRef.current = next;
     setArtifactConfirmState(next);
   }, []);
@@ -714,6 +733,7 @@ export function App({
     width: 80,
     spillInPod: shownInPod,
     chartGlyphs,
+    sceneSaved,
   });
   const lastUserRef = useRef<string | null>(null);
   const prevRowsRef = useRef(0);
@@ -1014,6 +1034,7 @@ export function App({
         spillInPod: shownInPod,
         expandedIds,
         chartGlyphs,
+        sceneSaved,
       };
       runChunked(items.length, (from, budgetMs) => warmRowsChunk(items, opts, from, budgetMs), {
         isStale: () => warmGenRef.current !== gen,
@@ -1026,7 +1047,7 @@ export function App({
       stdout.off?.("resize", onResize);
       warmGenRef.current += 1; // cancel any in-flight warm on unmount/resubscribe
     };
-  }, [stdout, size.columns, expandAll, shownInPod, expandedIds, chartGlyphs]);
+  }, [stdout, size.columns, expandAll, shownInPod, expandedIds, chartGlyphs, sceneSaved]);
 
   // Reset the palette selection whenever the typed text changes.
   // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on field.value
@@ -1238,6 +1259,7 @@ export function App({
     blinkPhase: blinkPhase(blinkClock, blink),
     expandedIds,
     chartGlyphs,
+    sceneSaved,
   });
   // ARM the ONE blink clock: `blink.running` is the whole gate (the turn runs AND
   // a call is unanswered), so an idle transcript has no timer at all and a dead
@@ -1265,6 +1287,7 @@ export function App({
     spillInPod: shownInPod,
     expandedIds,
     chartGlyphs,
+    sceneSaved,
   };
   // Once the transcript is quiet, fill the cache for the OTHER Ctrl+O view in
   // small chunks (idle-warm.ts) so the first toggle is a hit. Any change to the
@@ -1295,6 +1318,7 @@ export function App({
           spillInPod: shownInPod,
           expandedIds,
           chartGlyphs,
+          sceneSaved,
         },
         running: idleRunning,
         busy: idleBusy,
@@ -1302,7 +1326,17 @@ export function App({
       { onError: (error) => warmErrorRef.current(error) },
     );
     return idleWarmCancelRef.current;
-  }, [idleItems, idleRunning, idleBusy, expandAll, columns, shownInPod, expandedIds, chartGlyphs]);
+  }, [
+    idleItems,
+    idleRunning,
+    idleBusy,
+    expandAll,
+    columns,
+    shownInPod,
+    expandedIds,
+    chartGlyphs,
+    sceneSaved,
+  ]);
   const total = layout.total;
   const win = windowFor(total, viewport, scrollOffset);
   const visible = sliceLaid(layout.laid, win.start, win.end);
@@ -2396,6 +2430,75 @@ export function App({
   openArtifactRef.current = (artifact) =>
     runArtifact(artifact, artifactStep(artifact, artifactOrigin, "open"));
 
+  /**
+   * `Ctrl+X Ctrl+O` on a scene (docs/feat/scene3d-tui-browser.md): assemble OUR
+   * committed page + the re-validated canonical scene, write it in the cache dir,
+   * open it. No browser ⇒ the row says where the file is (the phone can open it).
+   * `confirm` (pod-supplied args, AGENTS §7) fills the shared confirm slot;
+   * `open`/`save-only` run now. The model never writes HTML and the data block
+   * never reaches a browser unvalidated.
+   */
+  const runScene = (callId: string, args: string, step: SceneOpenStep): void => {
+    if (step.kind === "confirm") {
+      setArtifactConfirm({ kind: "scene", text: step.text, callId, args });
+      return;
+    }
+    if (sceneOpener === undefined) {
+      pushNotice(NO_SCENE_OPENER);
+      return;
+    }
+    const payload = scenePayload(args);
+    if (payload === undefined) {
+      pushNotice(warning("Couldn't open the scene · this build can't draw its spec"));
+      return;
+    }
+    const opener = sceneOpener;
+    let html: string;
+    let name: string;
+    try {
+      html = sceneHtml({
+        page: SCENE3D_PAGE,
+        scene: payload.canonical,
+        locale: "en",
+        background: SCENE_PAGE_BACKGROUND,
+      });
+      name = sceneFileName(payload.canonical, SCENE3D_PAGE);
+    } catch (error: unknown) {
+      pushNotice(warning(sceneOpenError("write", error)));
+      return;
+    }
+    void (async () => {
+      let path: string;
+      try {
+        path = await opener.write(name, html);
+      } catch (error: unknown) {
+        pushNotice(warning(sceneOpenError("write", error)));
+        return;
+      }
+      if (step.kind === "open") {
+        try {
+          await opener.open(path);
+          return;
+        } catch (error: unknown) {
+          // A missing/broken OS opener converges to the saved state, exactly as
+          // `browserAvailable() === false` does: the row keeps a copyable path.
+          const why = error instanceof Error ? error.message : String(error);
+          pushNotice(
+            warning(
+              `Couldn't open the browser · the scene is saved at ${path} · ${why.slice(0, 160)}`,
+            ),
+          );
+        }
+      }
+      setSceneSaved((prev) => {
+        const next = new Map(prev);
+        next.set(callId, path);
+        return next;
+      });
+      pushNotice(info(`Scene saved to ${path} · open it on the phone`));
+    })();
+  };
+
   // --- /pair (docs/feat/remote-access-pair.md S1) --------------------------
   // The SAS question's resolver and the run handle live here (below
   // `frameLayout`, which only needs the STATE, declared above it). NOTHING here
@@ -2596,12 +2699,26 @@ export function App({
     openArtifact: (artifact, intent) =>
       runArtifact(artifact, artifactStep(artifact, artifactOrigin, intent ?? "open")),
     openNewestArtifact: () => {
-      const newest = newestArtifact(stateRef.current.items);
+      const newest = newestOpenable(stateRef.current.items);
       if (newest === undefined) {
         pushNotice(info(NO_ARTIFACT_IN_TRANSCRIPT));
         return;
       }
-      runArtifact(newest, artifactStep(newest, artifactOrigin, "open"));
+      if (newest.kind === "artifact") {
+        runArtifact(newest.meta, artifactStep(newest.meta, artifactOrigin, "open"));
+        return;
+      }
+      const available = sceneOpener?.browserAvailable() ?? false;
+      const payload = scenePayload(newest.args);
+      if (payload === undefined) {
+        pushNotice(info(NO_ARTIFACT_IN_TRANSCRIPT));
+        return;
+      }
+      runScene(
+        newest.callId,
+        newest.args,
+        sceneOpenStep(artifactOrigin, available, payload.view.title),
+      );
     },
     // Enter on a CHART artifact in `/artifacts` (docs/feat/model-charts.md C8):
     // its bytes ARE the spec, so the panel draws them expanded instead of
@@ -2640,9 +2757,16 @@ export function App({
     answerArtifactConfirm: (yes) => {
       const asked = artifactConfirmRef.current;
       setArtifactConfirm(null);
-      if (yes && asked !== null) {
-        runArtifact(asked.meta, { kind: "open", plan: asked.plan });
+      if (!yes || asked === null) {
+        return;
       }
+      if (!("meta" in asked)) {
+        // A scene's y: the confirm IS the gate, so execute now (no second ask).
+        const available = sceneOpener?.browserAvailable() ?? false;
+        runScene(asked.callId, asked.args, available ? { kind: "open" } : { kind: "save-only" });
+        return;
+      }
+      runArtifact(asked.meta, { kind: "open", plan: asked.plan });
     },
     setSchedulesState,
     workflowDetail: fetchWorkflowStep,

@@ -44,6 +44,7 @@ import { GUTTER, type MascotCell, headerView } from "./mascot.ts";
 import { messageRows } from "./message-row.ts";
 import { DENIED_LABEL, denialReplyLines } from "./permission-reply.ts";
 import { highlightRead, pathOfArgs, readBodyText } from "./read-highlight.ts";
+import { sceneRowLine, sceneRowView } from "./scene3d-row.ts";
 import { firedRowLines, isFiredWake } from "./schedule-view.ts";
 import {
   DOLLAR_HANG,
@@ -121,6 +122,13 @@ export interface RenderOptions {
    * the row-cache key.
    */
   readonly chartGlyphs?: ChartGlyphs;
+  /**
+   * The scenes this App wrote (callId → cache path; docs/feat/scene3d-tui-browser.md):
+   * the row says `saved <path>` instead of the chord hint. In memory only, so a
+   * resume starts idle again (the file may still exist; `^X^O` rewrites it).
+   * The path IS part of the per-item cache key: the layout runs every frame.
+   */
+  readonly sceneSaved?: ReadonlyMap<string, string>;
 }
 
 const DEFAULT_THRESHOLD = 8;
@@ -1020,6 +1028,50 @@ function diagramRow(
   return shown;
 }
 
+/**
+ * A `scene3d` call's ONE row (docs/feat/scene3d-tui-browser.md): `● Scene …`,
+ * drawn from its own (re-validated) arguments, or `undefined` for every other
+ * call and for a scene this build cannot draw — the generic row is the honest
+ * fallback, never a crash. Memoised per (item, width, saved path) like
+ * {@link chartRow}: the layout runs every frame.
+ */
+const sceneCache = new WeakMap<ToolItem, Map<string, readonly string[] | null>>();
+
+function sceneRow(
+  tool: ToolItem,
+  width: number,
+  opts: RenderOptions,
+): readonly string[] | undefined {
+  if (tool.name !== "scene3d") {
+    return undefined;
+  }
+  const path = opts.sceneSaved?.get(tool.id);
+  const key = `${width}|${path ?? ""}`;
+  let slots = sceneCache.get(tool);
+  if (!slots) {
+    slots = new Map();
+    sceneCache.set(tool, slots);
+  } else {
+    const hit = slots.get(key);
+    if (hit !== undefined) {
+      return hit ?? undefined;
+    }
+  }
+  const view = sceneRowView(tool);
+  if (view === undefined) {
+    slots.set(key, null);
+    return undefined;
+  }
+  const lines = sceneRowLine(
+    view,
+    width,
+    path === undefined ? { kind: "idle" } : { kind: "saved", path },
+  );
+  const shown = lines.split("\n");
+  slots.set(key, shown);
+  return shown;
+}
+
 /** The options a group's CURRENT step is drawn with: collapsed, whatever the transcript's. */
 function collapsedOpts(opts: RenderOptions): RenderOptions {
   return { ...opts, expandAll: false, expandedIds: [] };
@@ -1064,6 +1116,12 @@ function toolLines(tool: ToolItem, opts: RenderOptions): string[] {
   const diagram = diagramRow(tool, cols, opts);
   if (diagram !== undefined) {
     return [...diagram];
+  }
+  // A 3D scene draws its own ONE row (docs/feat/scene3d-tui-browser.md): part of
+  // the reply like a chart, not a tool block. Row 0 is the row a click toggles.
+  const scene = sceneRow(tool, cols, opts);
+  if (scene !== undefined) {
+    return [...scene];
   }
   // A background job's LAUNCH has its own shape too, and it decides the row
   // BEFORE the `shell` one (job-rows-s3 D10): the job's name titles the row, the
@@ -1713,6 +1771,8 @@ interface RowCacheEntry {
   readonly width: number;
   readonly threshold: number;
   readonly preview: number;
+  /** The scene path a `scene3d` row was drawn with (`sceneSaved`), when any. */
+  readonly scenePath?: string;
   collapsed?: readonly string[];
   expanded?: readonly string[];
   command?: readonly string[];
@@ -1823,9 +1883,11 @@ function itemRows(item: ShownItem, opts: RenderOptions): readonly string[] {
         ? "command"
         : "collapsed";
   let entry = rowCache.get(item);
+  const scenePath = item.kind === "tool" ? opts.sceneSaved?.get(item.id) : undefined;
   if (
     entry &&
     entry.width === width &&
+    entry.scenePath === scenePath &&
     (!(expandMatters || item.kind === "group") ||
       (entry.threshold === threshold && entry.preview === preview))
   ) {
@@ -1834,7 +1896,7 @@ function itemRows(item: ShownItem, opts: RenderOptions): readonly string[] {
       return withPhase(item, hit, opts);
     }
   } else {
-    entry = { width, threshold, preview };
+    entry = { width, threshold, preview, ...(scenePath === undefined ? {} : { scenePath }) };
     rowCache.set(item, entry);
   }
   const lines = itemLines(item, opts);
