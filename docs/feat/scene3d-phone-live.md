@@ -470,3 +470,17 @@ Execution's L0 run `1796870981518`. Full `bun run test` not run.
 IPs/hosts/key paths — holds). No §7 invariant touched (no protocol, persistence, pod path).
 
 **Executor:** followed the plan, recorded the OD1 decision with run ids, drift stated.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-10*
+
+**Verdict: PASS.** MEDIUM 1 is fixed (`d12501d8`). The scene box reports
+`ownsRowPan` through `HScrollOwnership` (`Scene3dBlock.tsx:65,138`). `SwipeTime` resets the
+flag in its capture phase (`SwipeTime.tsx:109-114`) before this bubbling report, so ownership
+holds for that touch only. The chips stay outside the box, so a swipe on them still reveals
+the time. e2e red→green checked from the run summaries: `1796882354736` `GATE FAIL — 0 passed,
+1 failed` and `1796882627917` `GATE PASS — 1 passed, 0 failed (of 1; 94 s)`. Mutation
+`ownsRowPan` → always false: 1 fail; reverted, tree clean. 7 touched files `67 pass, 0 fail`;
+`bun run lint` and `bun run typecheck` clean. No new HIGH/MEDIUM. Full `bun run test` is
+left to the merge gate.
