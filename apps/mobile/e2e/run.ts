@@ -2657,6 +2657,9 @@ export const FLOWS: readonly string[] = [
   // docs/feat/scene3d-physics.md: a live physics scene runs, pauses and
   // restarts inline and full screen — on a session of its own.
   "58-scene3d-physics",
+  // docs/feat/scene3d-labels.md: the Measures chip, the labels toggle and the
+  // full screen ↔ row hand-over of both — on a session of its own.
+  "59-scene3d-labels",
   // docs/fix/mobile-hscroll-vs-time-swipe.md: a sideways swipe inside a wide
   // table or code block scrolls the block; on plain text it reveals the time —
   // on a session of its own.
@@ -2841,6 +2844,7 @@ const COMPOSE_SESSION_VARS: Readonly<Record<string, string>> = {
   "56-scene3d": "SCENE_ID",
   "57-scene3d-live": "SCENE2_ID",
   "58-scene3d-physics": "SCENE3_ID",
+  "59-scene3d-labels": "SCENE4_ID",
   "52-hscroll-swipe": "HSCROLL_ID",
   "53-tool-group": "TOOLGROUP_ID",
   "33-hub": "HUB_ID",

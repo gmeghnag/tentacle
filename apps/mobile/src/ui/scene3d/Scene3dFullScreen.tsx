@@ -8,7 +8,15 @@
  *
  * The page's replies count only through `parseScene3dMessage` with our id.
  */
-import { type Scene3dPhysicsState, scene3dRequestScript, sceneChips } from "@tentacle/core";
+import {
+  type Scene3dMarks,
+  type Scene3dPhysicsState,
+  markControls,
+  scene3dRequestScript,
+  sceneChips,
+  sceneMarkCounts,
+  toggleMarks,
+} from "@tentacle/core";
 import { type JSX, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, Modal, Pressable, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -28,16 +36,19 @@ import type { Scene3dRowView } from "../../scene3d-row.ts";
 import type { Palette } from "../../theme.ts";
 import { Text } from "../Text.tsx";
 import { FULL_SCREEN_ORIENTATIONS, FULL_SCREEN_PRESENTATION } from "../chart/ChartFullScreen.tsx";
+import { Scene3dLabelsToggle, Scene3dMeasuresChip } from "./Scene3dMarksControls.tsx";
 
 export interface Scene3dFullScreenProps {
   readonly view: Extract<Scene3dRowView, { kind: "scene" }>;
   readonly variant: number | null;
+  /** The row's labels / measures (docs/feat/scene3d-labels.md). */
+  readonly marks: Scene3dMarks;
   readonly words: Scene3dUiWords;
   readonly palette: Palette;
   readonly reduceMotion: boolean;
   readonly testID: string;
-  /** Back to the row, with the preset the user left lit. */
-  readonly onClose: (variant: number | null) => void;
+  /** Back to the row, with the preset and the marks the user left. */
+  readonly onClose: (variant: number | null, marks: Scene3dMarks) => void;
 }
 
 let seq = 0;
@@ -50,6 +61,11 @@ export function Scene3dFullScreen(p: Scene3dFullScreenProps): JSX.Element {
   const note = (event: "ready" | "failed" | "timeout") =>
     setStatus((s) => scene3dFullStatus(s, event));
   const [variant, setVariant] = useState<number | null>(p.variant);
+  const [marks, setMarks] = useState<Scene3dMarks>(p.marks);
+  // `show` on a (re)load draws the marks as they are now (a theme flip remounts the page).
+  const marksNow = useRef(marks);
+  marksNow.current = marks;
+  const marksUi = markControls(sceneMarkCounts(view.spec), marks);
   const [describe, setDescribe] = useState(false);
   const web = useRef<WebView<object> | null>(null);
   const id = useMemo(() => {
@@ -84,6 +100,7 @@ export function Scene3dFullScreen(p: Scene3dFullScreenProps): JSX.Element {
     failedLast: false,
     physics,
     physicsDropped: view.physicsDropped ?? undefined,
+    hasLabels: marksUi.labels !== null,
   });
   // The app leaving the foreground pauses a running world (OD6). `inject` is
   // defined below; the listener only calls it after render.
@@ -100,7 +117,12 @@ export function Scene3dFullScreen(p: Scene3dFullScreenProps): JSX.Element {
     setVariant(v);
     inject(scene3dRequestScript({ op: "variant", variant: v }));
   };
-  const close = () => p.onClose(variant);
+  const toggle = (which: "labels" | "measures") => {
+    const next = toggleMarks(marks, which);
+    setMarks(next);
+    inject(scene3dRequestScript({ op: "marks", marks: next }));
+  };
+  const close = () => p.onClose(variant, marks);
 
   let body: JSX.Element | null = null;
   if (page !== null && status !== "failed") {
@@ -127,6 +149,7 @@ export function Scene3dFullScreen(p: Scene3dFullScreenProps): JSX.Element {
                 scene: view.canonical,
                 variant: p.variant,
                 background: view.background,
+                marks: marksNow.current,
               }),
             )
           }
@@ -207,6 +230,17 @@ export function Scene3dFullScreen(p: Scene3dFullScreenProps): JSX.Element {
               {view.title}
             </Text>
           </View>
+          {chrome.labels && marksUi.labels !== null ? (
+            <Scene3dLabelsToggle
+              control={marksUi.labels}
+              words={words}
+              palette={palette}
+              background={glass.backgroundColor}
+              testID={`${testID}-labels`}
+              style={styles.labels}
+              onPress={() => toggle("labels")}
+            />
+          ) : null}
           <Pressable
             testID={`${testID}-reset`}
             accessibilityRole="button"
@@ -261,6 +295,15 @@ export function Scene3dFullScreen(p: Scene3dFullScreenProps): JSX.Element {
                 </Text>
               </Pressable>
             ))}
+            {marksUi.measures !== null ? (
+              <Scene3dMeasuresChip
+                lit={marksUi.measures.lit}
+                words={words}
+                palette={palette}
+                testID={`${testID}-chip-measures`}
+                onPress={() => toggle("measures")}
+              />
+            ) : null}
           </View>
           <Text style={[styles.hint, { color: palette.sec }]}>{words.hint}</Text>
         </View>
@@ -293,6 +336,8 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   glyph: { fontSize: 17 },
+  /** The labels toggle: the round buttons' height. */
+  labels: { height: 36, minWidth: 36, borderRadius: 18 },
   titlePill: {
     flex: 1,
     borderRadius: 18,

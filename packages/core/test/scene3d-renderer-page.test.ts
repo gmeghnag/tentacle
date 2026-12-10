@@ -65,6 +65,7 @@ describe("the page contract", () => {
       scene,
       variant: null,
       background: "#fff",
+      marks: { labels: true, measures: false },
     });
     expect(s.startsWith(`window["${SCENE3D_GLOBAL}"](`)).toBe(true);
     expect(s.endsWith(");true;")).toBe(true);
@@ -75,7 +76,15 @@ describe("the page contract", () => {
       scene,
       variant: null,
       background: "#fff",
+      marks: { labels: true, measures: false },
     });
+  });
+
+  test("a marks request is one call with a JSON literal", () => {
+    const s = scene3dRequestScript({ op: "marks", marks: { labels: false, measures: true } });
+    expect(s).toBe(
+      `window["${SCENE3D_GLOBAL}"]({"op":"marks","marks":{"labels":false,"measures":true}});true;`,
+    );
   });
 
   test("the standalone block cannot be closed by its content", () => {
@@ -91,6 +100,10 @@ describe("the page contract", () => {
         restart: "Ricomincia",
         unavailable: "u",
         newer: "n",
+        labelsOn: "Etichette sì",
+        labelsOff: "Etichette no",
+        measures: "Misure",
+        keysHint: "L etichette · M misure",
       },
     });
     expect(b.startsWith(`<script type="application/json" id="${SCENE3D_STANDALONE_ID}">`)).toBe(

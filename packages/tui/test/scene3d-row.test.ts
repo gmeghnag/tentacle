@@ -291,11 +291,13 @@ describe("T3 — sceneHtml: the committed page + our CSP, nothing else", () => {
     expect(pageOnly).not.toContain("<img");
     expect(pageOnly).not.toContain("@import");
     expect(pageOnly).not.toContain("https://");
-    // The http:// strings: three's XHTML namespace and, inside Rapier's licence
+    // The http:// strings: three's XHTML namespace, the toolbar glyphs' SVG
+    // namespace (docs/feat/scene3d-labels.md) and, inside Rapier's licence
     // comment, the Apache-2.0 URL (docs/feat/scene3d-physics.md) — never a request.
     expect(pageOnly.match(/http:\/\/[^\s"')]*/g)?.sort() ?? []).toEqual([
       "http://www.apache.org/licenses/LICENSE-2.0",
       "http://www.w3.org/1999/xhtml",
+      "http://www.w3.org/2000/svg",
     ]);
     const comment = pageOnly.slice(0, pageOnly.indexOf("<html>"));
     expect(comment).toContain("http://www.apache.org/licenses/LICENSE-2.0");
@@ -390,7 +392,7 @@ describe("physics (docs/feat/scene3d-physics.md, TUI A)", () => {
     expect(csp).toContain("script-src 'unsafe-inline' 'wasm-unsafe-eval';");
     expect(csp).toContain("connect-src 'none'");
     expect(html).toContain(
-      '"words":{"reset":"Reset view","start":"Start","pause":"Pause","restart":"Restart","unavailable":"Can\'t animate this scene","newer":"Scene shown still: update the app"}',
+      '"words":{"reset":"Reset view","start":"Start","pause":"Pause","restart":"Restart","unavailable":"Can\'t animate this scene","newer":"Scene shown still: update the app","labelsOn":"Labels on","labelsOff":"Labels off","measures":"Measures","keysHint":"L labels · M measures"}',
     );
   });
 });

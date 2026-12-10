@@ -1,4 +1,11 @@
-import type { Scene3dPhysicsState } from "@tentacle/core";
+import {
+  SCENE3D_MARKS_DEFAULT,
+  type Scene3dMarks,
+  type Scene3dPhysicsState,
+  markControls,
+  sceneMarkCounts,
+  toggleMarks,
+} from "@tentacle/core";
 /**
  * The inline 3D scene (docs/feat/scene3d-phone-viewer.md Row A,
  * docs/feat/scene3d-phone-live.md Active A): the mono caption `Titolo · 3D`, the
@@ -41,6 +48,7 @@ import { Text } from "../Text.tsx";
 import { useReduceMotion } from "../chart/ChartAppear.tsx";
 import { Scene3dFullScreen } from "./Scene3dFullScreen.tsx";
 import { Scene3dLiveView, type Scene3dPhysicsCommand } from "./Scene3dLiveView.tsx";
+import { Scene3dLabelsToggle, Scene3dMeasuresChip } from "./Scene3dMarksControls.tsx";
 
 export interface Scene3dBlockProps {
   readonly view: Extract<Scene3dRowView, { kind: "scene" }>;
@@ -61,6 +69,9 @@ export function Scene3dBlock({
   onSelect,
 }: Scene3dBlockProps): JSX.Element {
   const [open, setOpen] = useState<{ variant: number | null } | null>(null);
+  // Labels / measures drawn: per row, like the preset, never persisted (D4).
+  const [marks, setMarks] = useState<Scene3dMarks>(SCENE3D_MARKS_DEFAULT);
+  const marksUi = markControls(sceneMarkCounts(view.spec), marks);
   const [describe, setDescribe] = useState(false);
   const reduceMotion = useReduceMotion();
   const report = useContext(HScrollOwnership);
@@ -125,6 +136,7 @@ export function Scene3dBlock({
     failedLast,
     physics,
     physicsDropped: view.physicsDropped ?? undefined,
+    hasLabels: marksUi.labels !== null,
   });
   const height = Math.round((width * 3) / 4);
   const posterUri = body.kind === "poster" ? body.uri : body.kind === "loading" ? shown : null;
@@ -196,6 +208,7 @@ export function Scene3dBlock({
                 key={view.background}
                 view={view}
                 variant={view.selected}
+                marks={marks}
                 resetTick={resetTick}
                 opacity={chrome.webViewOpacity}
                 testID={`${testID}-live-viewer`}
@@ -260,6 +273,17 @@ export function Scene3dBlock({
               <Text style={[styles.expandText, { color: palette.label }]}>↺</Text>
             </Pressable>
           ) : null}
+          {chrome.labels && marksUi.labels !== null ? (
+            <Scene3dLabelsToggle
+              control={marksUi.labels}
+              words={words}
+              palette={palette}
+              background={glass(palette)}
+              testID={`${testID}-labels`}
+              style={styles.labels}
+              onPress={() => setMarks((m) => toggleMarks(m, "labels"))}
+            />
+          ) : null}
           {posterUri !== null || chrome.webView ? (
             <Pressable
               testID={`${testID}-expand`}
@@ -296,6 +320,19 @@ export function Scene3dBlock({
             </Text>
           </Pressable>
         ))}
+        {marksUi.measures !== null ? (
+          <Scene3dMeasuresChip
+            lit={marksUi.measures.lit}
+            words={words}
+            palette={palette}
+            testID={`${testID}-chip-measures`}
+            onPress={() => {
+              // On a poster (always drawn without measures, D2) it turns them on, like a preset chip.
+              setMarks((m) => (live ? toggleMarks(m, "measures") : { ...m, measures: true }));
+              if (!live) activate();
+            }}
+          />
+        ) : null}
       </View>
       {view.skippedNote === null ? null : (
         <Text
@@ -325,12 +362,14 @@ export function Scene3dBlock({
         <Scene3dFullScreen
           view={view}
           variant={open.variant}
+          marks={marks}
           words={words}
           palette={palette}
           reduceMotion={reduceMotion !== false}
           testID={`${testID}-full`}
-          onClose={(variant) => {
+          onClose={(variant, closedMarks) => {
             setOpen(null);
+            setMarks(closedMarks);
             if (variant !== view.selected) onSelect(variant);
           }}
         />
@@ -386,6 +425,8 @@ const styles = StyleSheet.create({
   },
   left: { left: 8 },
   right: { right: 8 },
+  /** The labels toggle: left of ⤢ (32 pt + 8 pt gap). */
+  labels: { position: "absolute", top: 8, right: 48 },
   expandText: { fontSize: 16 },
   chips: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 8 },
   chip: {

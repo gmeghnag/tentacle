@@ -151,6 +151,7 @@ describe("scene3dLiveChrome", () => {
       reset: false,
       physics: [],
       physicsNotice: null,
+      labels: false,
     });
   });
   test("live and loading: the WebView is mounted but invisible over the poster", () => {
@@ -187,6 +188,7 @@ describe("scene3dLiveChrome", () => {
       reset: false,
       physics: [],
       physicsNotice: null,
+      labels: false,
     });
     expect(
       scene3dLiveChrome({ live: false, status: "loading", moved: false, failedLast: true }).pill,
@@ -194,6 +196,35 @@ describe("scene3dLiveChrome", () => {
     expect(
       scene3dLiveChrome({ live: true, status: "loading", moved: false, failedLast: true }).pill,
     ).toBe("drag");
+  });
+  test("the labels toggle: only on a drawn live view of a scene that has labels (D6)", () => {
+    const c = (i: Partial<Parameters<typeof scene3dLiveChrome>[0]>) =>
+      scene3dLiveChrome({ live: true, status: "ready", moved: false, failedLast: false, ...i })
+        .labels;
+    expect(c({ hasLabels: true })).toBe(true);
+    expect(c({ hasLabels: true, moved: true })).toBe(true);
+    expect(c({ hasLabels: false })).toBe(false);
+    expect(c({})).toBe(false);
+    expect(c({ hasLabels: true, status: "loading" })).toBe(false);
+    expect(c({ hasLabels: true, status: "failed" })).toBe(false);
+    expect(c({ hasLabels: true, live: false })).toBe(false);
+  });
+});
+
+describe("marks words (docs/feat/scene3d-labels.md)", () => {
+  test("both tables carry the labels toggle and the Measures chip", () => {
+    const en = scene3dUiWords("en-US");
+    const it = scene3dUiWords("it-IT");
+    expect([en.labelsOn, en.labelsOff, en.measures]).toEqual([
+      "Labels on",
+      "Labels off",
+      "Measures",
+    ]);
+    expect([it.labelsOn, it.labelsOff, it.measures]).toEqual([
+      "Etichette sì",
+      "Etichette no",
+      "Misure",
+    ]);
   });
 });
 

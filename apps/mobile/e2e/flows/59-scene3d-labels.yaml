@@ -1,0 +1,132 @@
+appId: so.tentacle.app
+---
+# 59 (docs/feat/scene3d-labels.md): labels declutter, the «Measures» chip and
+# the labels toggle. `SCENE59` makes the mock model call `scene3d` with a small
+# board under six labels and two measures (mock-model.ts `SCENE_LABELS_SPEC`).
+# The poster shows no toggle (live only) and the chip unlit; a tap on the chip
+# turns measures on AND makes the row live (like a preset chip); the labels
+# toggle hides them and says «Labels off» (shape + word); ⤢ full screen keeps
+# both; ✕ hands them back to the row.
+- runFlow: _pair.yaml
+- tapOn:
+    id: "computer-${output.computerId}"
+- assertVisible:
+    id: "sessions-list"
+- scrollUntilVisible:
+    element:
+      id: "session-${SCENE4_ID}"
+    direction: DOWN
+- tapOn:
+    id: "session-${SCENE4_ID}"
+- assertVisible:
+    id: "session-view"
+- tapOn:
+    id: "composer-input"
+- inputText: "SCENE59"
+- hideKeyboard
+- tapOn:
+    id: "composer-send"
+- extendedWaitUntil:
+    visible:
+      id: "scene3d-mocked-.*-poster"
+    timeout: 60000
+# A poster: the Measures chip is there, unlit; no labels toggle until live.
+- assertVisible:
+    id: "scene3d-mocked-.*-chip-measures"
+    selected: false
+- assertNotVisible:
+    id: "scene3d-mocked-.*-labels"
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "59-scene3d-labels-poster"
+# The chip turns measures on and makes the row live.
+- tapOn:
+    id: "scene3d-mocked-.*-chip-measures"
+- extendedWaitUntil:
+    visible:
+      id: "scene3d-mocked-.*-live-ready"
+    timeout: 25000
+- assertVisible:
+    id: "scene3d-mocked-.*-chip-measures"
+    selected: true
+- assertVisible:
+    id: "scene3d-mocked-.*-labels"
+    selected: true
+- assertVisible:
+    id: "scene3d-mocked-.*-labels"
+    text: "(Labels on|Etichette sì)"
+- takeScreenshot: 59-scene3d-labels-live-measures-light
+# The labels toggle: off, the struck icon AND the word (the word is inside the
+# accessible button, so its id is hidden on iOS: the button's text says it, the
+# screenshot shows it).
+- tapOn:
+    id: "scene3d-mocked-.*-labels"
+- assertVisible:
+    id: "scene3d-mocked-.*-labels"
+    selected: false
+    text: "(Labels off|Etichette no)"
+- assertVisible:
+    id: "scene3d-mocked-.*-live-ready"
+- takeScreenshot: 59-scene3d-labels-live-off-light
+# ⤢ full screen keeps both states.
+- tapOn:
+    id: "scene3d-mocked-.*-expand"
+- extendedWaitUntil:
+    visible:
+      id: "scene3d-mocked-.*-full-ready"
+    timeout: 25000
+- assertVisible:
+    id: "scene3d-mocked-.*-full-chip-measures"
+    selected: true
+- assertVisible:
+    id: "scene3d-mocked-.*-full-labels"
+    selected: false
+    text: "(Labels off|Etichette no)"
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "59-scene3d-labels-full-off"
+- extendedWaitUntil:
+    visible:
+      id: "scene3d-mocked-.*-full-ready"
+    timeout: 25000
+# Labels back on in full screen, then ✕: the row keeps what full screen left.
+- tapOn:
+    id: "scene3d-mocked-.*-full-labels"
+- assertVisible:
+    id: "scene3d-mocked-.*-full-labels"
+    selected: true
+    text: "(Labels on|Etichette sì)"
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "59-scene3d-labels-full-on"
+- extendedWaitUntil:
+    visible:
+      id: "scene3d-mocked-.*-full-ready"
+    timeout: 25000
+- tapOn:
+    id: "scene3d-mocked-.*-full-close"
+- assertNotVisible:
+    id: "scene3d-mocked-.*-full-ready"
+- assertVisible:
+    id: "scene3d-mocked-.*-chip-measures"
+    selected: true
+# The row is a poster again (⤢ released it); a tap makes it live with the marks kept.
+- tapOn:
+    id: "scene3d-mocked-.*-poster"
+- extendedWaitUntil:
+    visible:
+      id: "scene3d-mocked-.*-live-ready"
+    timeout: 25000
+- assertVisible:
+    id: "scene3d-mocked-.*-labels"
+    selected: true
+- assertVisible:
+    id: "scene3d-mocked-.*-chip-measures"
+    selected: true
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "59-scene3d-labels-live-on"

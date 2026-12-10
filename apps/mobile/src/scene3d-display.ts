@@ -35,6 +35,9 @@ const UI = {
     restart: "Ricomincia",
     physicsUnavailable: "Non riesco ad animare questa scena",
     physicsNewer: "Scena mostrata ferma: aggiorna l'app",
+    labelsOn: "Etichette sì",
+    labelsOff: "Etichette no",
+    measures: "Misure",
     open: (preset: string) => `Apri: ${preset}`,
     skipped: (n: number) =>
       n === 1
@@ -57,6 +60,9 @@ const UI = {
     restart: "Restart",
     physicsUnavailable: "Can't animate this scene",
     physicsNewer: "Scene shown still: update the app",
+    labelsOn: "Labels on",
+    labelsOff: "Labels off",
+    measures: "Measures",
     open: (preset: string) => `Open: ${preset}`,
     skipped: (n: number) =>
       n === 1 ? "1 object not shown: update the app" : `${n} objects not shown: update the app`,

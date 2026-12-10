@@ -277,7 +277,99 @@ wrong mode, on the assertion, not an import error — stub the export first).
 
 ## Execution
 
-*— pending*
+*— claude-opus-5-5, 2026-12-10*
+
+**Load-bearing check re-run (holds).** `page.ts:15` one generated asset; the
+freshness test (`scene3d-renderer-page.test.ts:27`) went red after the driver
+change and green only after `bun run scripts/gen-scene3d-renderer.ts`; posters are
+under `scene3dPosterPath(stamp, …)` (`scene3d-cache.ts:38-40`); `rg Scene3dRequest
+packages/protocol` → nothing. Repro re-run on the base: only the two unconditional
+loops (`driver.ts:300,314`), no `marks` op, no `keydown`.
+
+**As built, in plan order.**
+
+1. `packages/core/src/scene3d/labels.ts` (new, exported through
+   `scene3d/index.ts`): `Scene3dMarks`, `SCENE3D_MARKS_DEFAULT`, `parseMarks`,
+   `toggleMarks`, `marksKey`, `markControls`, `declutterLabels`, `dotAt`, plus
+   `labelRect` (the pill rect, shared by the declutter, the hover test and the
+   property test) and `sceneMarkCounts(spec)` (the spec-level counts D6 needs,
+   one place for the page and both phone screens).
+2. `page.ts`: `show.marks`, `{op:"marks"}`, the 4 standalone words.
+3. `driver.ts`: measures in one `dims` group; per label a pill (`center` 0.5/-0.35:
+   it sits above its anchor in screen space), a filled anchor dot and a hollow
+   ring, all `depthTest:false`; `applyMarks` projects the anchors (distance ahead
+   of the camera as depth, the pill's pixel size from fov/zoom), runs
+   `declutterLabels`, sets visibility — called in `render()` and once for
+   posters with the default marks (D2). `Shown` holds `marks`, `focus`, `hover`,
+   `layout`; `applyView` clears focus/hover (variant, reset, resize). Tap
+   (< 6 px, < 500 ms) → `dotAt` r 22 px; mouse hover r 12 px, kept while on the
+   pill/anchor, cleared on `pointerleave`. Standalone toolbar: «Measures» chip
+   after the presets (✓ + ruler + bold/fill when lit, `M` cap), «Labels on/off»
+   (tag / struck tag + word + `L` cap) left of ↺, the hint row
+   «L labels · M measures»; `keydown` ignores Ctrl/Meta/Alt, repeats and
+   input/textarea/select/contentEditable targets.
+4. Page regenerated (`bun run scripts/gen-scene3d-renderer.ts`).
+5. `packages/tui/src/scene3d-row.ts`: the 4 words.
+6. `Icon.tsx`: `tag`, `tag.slash`, `ruler`.
+7. `scene3d-display.ts` words (en/it); `scene3d-live.ts`: chrome `labels`
+   (input `hasLabels`).
+8. Phone: `Scene3dLiveView` (`marks` prop → `show.marks`, later changes →
+   `{op:"marks"}`, value-keyed like the variant); `Scene3dBlock` (row state,
+   toggle at `right: 48` left of ⤢, chip after the presets; on a poster the chip
+   turns measures on AND activates); `Scene3dFullScreen` (toggle before ↺, chip
+   in the capsule, `onClose(variant, marks)`).
+9. e2e: `SCENE_LABELS_SPEC` / `SCENE59` (a 6.86 × 5.34 board, 6 labels, 2
+   measures, 3 presets; validates `ok skipped=0`), flow
+   `59-scene3d-labels.yaml`, `run.ts` list + `SCENE4_ID`.
+10. `docs/eval/scene3d.md` owner decision appended; 11. changelog fragment.
+
+**Drift from the plan (and why).**
+
+- New render-only `apps/mobile/src/ui/scene3d/Scene3dMarksControls.tsx`: the
+  toggle and the chip are drawn by both the row and the full screen — one
+  renderer instead of two copies.
+- `apps/mobile/src/screens/artifacts/ArtifactViewerModal.tsx`: a 4th caller of
+  `Scene3dFullScreen` the plan did not list; it passes `SCENE3D_MARKS_DEFAULT`.
+- `packages/tui/test/scene3d-row.test.ts` «no URL» test: the page now contains
+  `http://www.w3.org/2000/svg` (the toolbar glyphs' SVG namespace, never fetched);
+  added to the allowed list with a comment.
+- e2e: the «Labels off» word is a child of the accessible toggle, so its id is
+  hidden on iOS; the flow asserts the toggle's text (its label is the word) and
+  the screenshots show it.
+- `bun install` was needed in this worktree (no `apps/mobile/node_modules`).
+
+**Red → green (pasted).**
+
+- `scene3d-labels.test.ts` on the stub: `5 pass / 13 fail` (assertions) →
+  implemented: `18 pass / 0 fail` (19 with `sceneMarkCounts`).
+- `scene3d-renderer-page.test.ts` after the driver change: `(fail) the generated
+  asset > is a fresh build …` → regenerated: pass.
+- `scene3d-row.test.ts` (words): `(fail) … the toolbar's words` → pass.
+- `scene3d-live.test.ts`: `(fail) the labels toggle …`, `(fail) marks words …`
+  → `25 pass / 0 fail`.
+- Final narrow run (8 files): `196 pass / 0 fail`. `tsc -p apps/mobile`,
+  `tsc -p packages/core`, `tsc -p packages/core/scene3d-viewer`: clean. Biome on
+  every touched file: clean.
+
+**Mutations (each reverted, suite green again).**
+
+- Depth sort reversed (`db - da`): 6 fail (overlap, out-of-range focus,
+  all-overlap, 3 `dotAt`).
+- Overlap test disabled (`&& false`): 8 fail, including the property test.
+- Chrome `labels: drawn` → `i.live`: `(fail) the labels toggle …`.
+
+**Not verified.**
+
+- Mobile e2e flow 59: NOT RUN — both attempts exited 2, `simulator 0B43D716… is
+  in use by … pid=88207` (another run's lock; not removed). Verify:
+  `scripts/e2e-gate.sh 0B43D716-9670-421A-BE51-9162004F2963 --only
+  59-scene3d-labels` once the simulator is free; its red counterpart is the
+  same flow on the base (no `-chip-measures`).
+- Browser page visual gate: headless Chrome needed an approval this run did not
+  have. Ready in `.tentacle/tmp/scene3d-labels/`: `b59-{light,dark}.html`
+  (default) and `b59-{light,dark}-lm.html` (L and M pressed) — open in Chrome.
+- Simulator screenshots light/dark (inline, full screen, the Arduino-like scene)
+  come from flow 59's `_shot` steps: pending with the flow.
 
 ## Review
 
