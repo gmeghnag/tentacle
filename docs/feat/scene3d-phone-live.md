@@ -408,6 +408,35 @@ scroll guard's mutation is the L0 e2e run above.
 `tsc -p apps/mobile` clean; `biome check` on the 18 changed files clean. No
 protocol schema changed. The full gate is the orchestrator's.
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-10*
+
+**MEDIUM 1 (a sideways rotation also swipes the row) — FIXED.** The scene box
+now tells its row at touch start that it owns the pan while live, through the
+same `HScrollOwnership` context `HScrollBlock` uses:
+`src/scene3d-live.ts:79` `ownsRowPan(s, id)` = `s.active === id` (pure);
+`src/ui/scene3d/Scene3dBlock.tsx:65,138` reads the context and reports it from
+the scene box's `onTouchStart` (caption + box + overlay; the chips keep the
+row's swipe). `SwipeTime` resets the flag in its capture phase, so the report
+lands for that touch only.
+
+- **e2e red → green.** Flow 57 gains «swipe LEFT on `-live-ready` → ↺
+  reappears → `row-.*-time-claimed` absent». Red on the unfixed branch, run
+  `1796882354736`: `GATE FAIL — 0 passed, 1 failed` at «Assertion is false: id:
+  row-.*-time-claimed is not visible» (↺ had already appeared: the scene turned
+  AND the row slid). Green with the fix (app rebuilt), run `1796882627917`:
+  `GATE PASS — 1 passed, 0 failed (of 1; 94 s)`.
+- **Unit + wiring.** `scene3d-live.test.ts` «ownsRowPan» (2 tests: only the
+  live id owns; an exit gives the pan back); `scene3d-wiring.test.ts` pins the
+  context read and the `onTouchStart` report.
+- **Mutations (each reverted):** M4 `ownsRowPan` → `s.active !== null` (any live
+  block owns) → 1 fail; M5 → `true` → 2 fails. Dropping the report altogether is
+  the unfixed code, i.e. the e2e red above.
+- **Checks (narrow):** `scene3d-live`, `scene3d-wiring`, `swipe-time-wiring`,
+  `artifact-viewers-wiring`, `diagram-wiring`: `58 pass, 0 fail`; `tsc -p
+  apps/mobile` clean; `biome check` on the 4 changed TS files clean.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-10* (fresh context; same model family as the planner, other model than the executor)

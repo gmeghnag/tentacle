@@ -70,6 +70,16 @@ export function listScrollEnabled(s: Scene3dLiveState, lock: boolean = SCENE3D_L
   return !(lock && s.active !== null);
 }
 
+/**
+ * Does a touch starting on block `id`'s scene box own the row's sideways pan?
+ * Only while that block is live: a drag there turns the scene, so the row's
+ * time swipe (`SwipeTime`, told through `HScrollOwnership`) must not take it.
+ * A poster gives the pan back to the row.
+ */
+export function ownsRowPan(s: Scene3dLiveState, id: string): boolean {
+  return s.active === id;
+}
+
 export interface Scene3dLiveChrome {
   /** Mount the live WebView. */
   readonly webView: boolean;

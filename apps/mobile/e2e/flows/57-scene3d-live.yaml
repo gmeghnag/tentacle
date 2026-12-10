@@ -89,6 +89,22 @@ appId: so.tentacle.app
     id: "scene3d-mocked-.*-live-reset"
 - assertVisible:
     id: "scene3d-mocked-.*-live-ready"
+# A sideways drag on the live view turns the scene (↺ again) and is NOT the
+# row's time swipe: the live block owns the pan (`HScrollOwnership`), so no
+# `row-<key>-time-claimed` mark (Review round 1, MEDIUM 1).
+- swipe:
+    from:
+      id: "scene3d-mocked-.*-live-ready"
+    direction: LEFT
+    duration: 800
+- extendedWaitUntil:
+    visible:
+      id: "scene3d-mocked-.*-live-reset"
+    timeout: 5000
+- assertNotVisible:
+    id: "row-.*-time-claimed"
+- assertVisible:
+    id: "scene3d-mocked-.*-live-ready"
 # A preset chip on the live row switches in place: still live, «Sera» lit.
 - tapOn:
     id: "scene3d-mocked-.*-chip-0"

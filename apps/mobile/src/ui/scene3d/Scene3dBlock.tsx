@@ -16,7 +16,14 @@
  * view's status); `scene3d-live.ts`/`scene3d-row.ts`/`scene3d-display.ts`
  * decide, the service renders.
  */
-import { type JSX, useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import {
+  type JSX,
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Image, Pressable, StyleSheet, View } from "react-native";
 import {
   type Scene3dFullStatus,
@@ -24,10 +31,11 @@ import {
   scene3dBlockBody,
   scene3dUiWords,
 } from "../../scene3d-display.ts";
-import { scene3dLive, scene3dLiveChrome, touchStamp } from "../../scene3d-live.ts";
+import { ownsRowPan, scene3dLive, scene3dLiveChrome, touchStamp } from "../../scene3d-live.ts";
 import { scene3dRenderService } from "../../scene3d-render-expo.ts";
 import type { Scene3dRowView } from "../../scene3d-row.ts";
 import { MONO, type Palette } from "../../theme.ts";
+import { HScrollOwnership } from "../HScrollBlock.tsx";
 import { Text } from "../Text.tsx";
 import { useReduceMotion } from "../chart/ChartAppear.tsx";
 import { Scene3dFullScreen } from "./Scene3dFullScreen.tsx";
@@ -54,6 +62,7 @@ export function Scene3dBlock({
   const [open, setOpen] = useState<{ variant: number | null } | null>(null);
   const [describe, setDescribe] = useState(false);
   const reduceMotion = useReduceMotion();
+  const report = useContext(HScrollOwnership);
   const words = scene3dUiWords(locale);
   const key = view.poster.key;
   const state = useSyncExternalStore(
@@ -124,7 +133,9 @@ export function Scene3dBlock({
         scene3dLive.dispatch({ t: "touchBlock", id, stamp: touchStamp(e.nativeEvent) })
       }
     >
-      <View style={{ width }}>
+      {/* The scene box tells its row at touch start whether it owns the sideways
+          pan (live: a drag turns the scene, never the row's time swipe). */}
+      <View style={{ width }} onTouchStart={() => report(ownsRowPan(scene3dLive.state(), id))}>
         <Pressable
           testID={stateId}
           accessible

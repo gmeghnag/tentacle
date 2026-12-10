@@ -8,6 +8,7 @@ import {
   createScene3dLive,
   listScrollEnabled,
   liveReduce,
+  ownsRowPan,
   scene3dLiveChrome,
   touchStamp,
 } from "../src/scene3d-live.ts";
@@ -120,6 +121,21 @@ describe("listScrollEnabled", () => {
     ] as const) {
       expect(listScrollEnabled(liveReduce(live, e), true)).toBe(true);
     }
+  });
+});
+
+describe("ownsRowPan (Review round 1, MEDIUM 1)", () => {
+  test("only the LIVE block owns its row's sideways pan", () => {
+    const live = run([{ t: "activate", id: "a" }]);
+    expect(ownsRowPan(live, "a")).toBe(true);
+    // Another row's poster, and every poster when nothing is live: the row's time swipe.
+    expect(ownsRowPan(live, "b")).toBe(false);
+    expect(ownsRowPan(SCENE3D_LIVE_IDLE, "a")).toBe(false);
+  });
+  test("after an exit the poster gives the pan back", () => {
+    const live = run([{ t: "activate", id: "a" }]);
+    expect(ownsRowPan(liveReduce(live, { t: "scrollBegin" }), "a")).toBe(false);
+    expect(ownsRowPan(liveReduce(live, { t: "release", id: "a" }), "a")).toBe(false);
   });
 });
 

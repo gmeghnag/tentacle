@@ -96,6 +96,9 @@ describe("scene3d WebViews", () => {
     expect(block).toContain(
       'useEffect(() => () => scene3dLive.dispatch({ t: "release", id }), [id]);',
     );
+    // A live scene owns its row's sideways pan (Review round 1, MEDIUM 1; flow 57).
+    expect(block).toContain("const report = useContext(HScrollOwnership);");
+    expect(block).toContain("onTouchStart={() => report(ownsRowPan(scene3dLive.state(), id))}");
     // A theme flip remounts both interactive pages on the new background (OD5).
     expect(block).toContain("key={view.background}");
     expect(code(FULL)).toContain("key={view.background}");
