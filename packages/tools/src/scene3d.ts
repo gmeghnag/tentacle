@@ -3,17 +3,24 @@
  * declarative JSON — a room, a balcony, furniture, a staircase.
  *
  * Like `chart`, the spec IS the call's arguments, so a client draws from the
- * row it already has and nothing here touches the wire, an artifact or a
- * protocol bump. The tool's job is the model's feedback: validate (every error
- * with its fix), then ONE summary line. Not registered by the runtime yet (S2a
- * registers it together with the first renderer, D-S1.1), and it does not
- * present an artifact (S4, D-S1.2).
+ * row it already has and nothing here touches the wire or a protocol bump. The
+ * tool's job is the model's feedback: validate (every error with its fix), then
+ * ONE summary line. A valid scene is ALSO presented as a `scene3d` artifact —
+ * its canonical JSON — so the gallery keeps it after compaction
+ * (docs/feat/scene3d-gallery.md); a failed present is a note, never an error.
  *
  * `permission: "none"`: a scene is showing, never acting (AGENTS §7 — a pod can
  * forge the arguments; a client re-validates in `client` mode before drawing).
  */
 import type { Tool, ToolContext, ToolResult } from "@tentacle/core";
-import { SCENE3D_JSON_SCHEMA, summarizeScene, validateScene } from "@tentacle/core";
+import {
+  SCENE3D_JSON_SCHEMA,
+  SCENE3D_MIME_TYPE,
+  type SceneSpec,
+  canonicalSceneJson,
+  summarizeScene,
+  validateScene,
+} from "@tentacle/core";
 import { z } from "zod";
 
 export const SCENE3D_TOOL_NAME = "scene3d";
@@ -50,11 +57,40 @@ export const scene3dTool: Tool<Record<string, unknown>> = {
   permission: "none",
   // Touches no resource: two scenes never conflict.
   concurrency: () => [],
-  async execute(input: Record<string, unknown>, _ctx: ToolContext): Promise<ToolResult> {
+  async execute(input: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
     const validation = validateScene(input, { mode: "tool" });
     if (!validation.ok) {
       return { content: validation.errors.join("\n"), isError: true };
     }
-    return { content: summarizeScene(validation.spec, { notes: validation.notes }).line };
+    const note = await presentScene(validation.spec, ctx);
+    const notes = note === undefined ? validation.notes : [...validation.notes, note];
+    return { content: summarizeScene(validation.spec, { notes }).line };
   },
 };
+
+/**
+ * The artifact registration (the `presentChart` shape): `undefined` when there is
+ * no store (a sub-agent, a one-shot, an older daemon) or when it accepted the
+ * scene, else the note the model reads. CANONICAL bytes, never the model's text:
+ * they are what a client re-validates. Never throws — a store failure may not
+ * cost the model its scene.
+ */
+async function presentScene(spec: SceneSpec, ctx: ToolContext): Promise<string | undefined> {
+  const sink = ctx.artifacts;
+  if (sink === undefined) {
+    return undefined;
+  }
+  try {
+    await sink.present({
+      title: spec.title,
+      bytes: new TextEncoder().encode(canonicalSceneJson(spec)),
+      mimeType: SCENE3D_MIME_TYPE,
+      kind: "scene3d",
+      callId: ctx.toolCallId ?? SCENE3D_TOOL_NAME,
+    });
+    return undefined;
+  } catch (error) {
+    const why = error instanceof Error ? error.message : String(error);
+    return `not added to the gallery (the scene is still shown): ${why}`;
+  }
+}

@@ -48,8 +48,9 @@ export const MAX_ARTIFACT_LIST = 500;
  * temp file gets, whether a kind may ever be handed to an OS opener. The wire's
  * `kind` is a free string; `artifactKindOf` is the only place it is narrowed.
  *
- * `"chart"` is a CLIENT kind, not a wire one (docs/feat/model-charts.md D3/C8):
- * the `chart` tool presents its canonical spec JSON under it, so the gallery can
+ * `"chart"` and `"scene3d"` are CLIENT kinds, not wire ones
+ * (docs/feat/model-charts.md D3/C8, docs/feat/scene3d-gallery.md): the `chart` /
+ * `scene3d` tool presents its canonical spec JSON under it, so the gallery can
  * filter and thumbnail it, and a build whose list predates it files the artifact
  * as `other` — the same narrow, no special case, no protocol version.
  */
@@ -61,6 +62,7 @@ export const ARTIFACT_KINDS = [
   "markdown",
   "text",
   "chart",
+  "scene3d",
   "other",
 ] as const;
 export type ArtifactKind = (typeof ARTIFACT_KINDS)[number];

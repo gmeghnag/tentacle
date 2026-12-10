@@ -11,11 +11,28 @@ import type { ArtifactKind } from "@tentacle/protocol";
  * decision — the rows, the order, the days, the unseen count — is
  * `artifact-gallery.ts`'s; every card's words are `@tentacle/core`'s; the list ↔
  * grid look, its sizes and each kind's symbol are `gallery-layout.ts`'s, and a
- * chart tile's drawing is `chart-thumb.ts`'s (docs/feat/mobile-gallery-polish.md).
+ * chart tile's drawing is `chart-thumb.ts`'s (docs/feat/mobile-gallery-polish.md);
+ * a scene tile's poster job is `scene3d-thumb.ts`'s (docs/feat/scene3d-gallery.md).
  * What is here is the mapping to elements and the two seen marks.
  */
-import { type JSX, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FlatList, Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
+import {
+  type JSX,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import {
+  FlatList,
+  Image,
+  PixelRatio,
+  Pressable,
+  StyleSheet,
+  View,
+  useWindowDimensions,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { AppLogField } from "../app-log.ts";
 import { ARTIFACT_FEEDS, type ArtifactSnapshot } from "../artifact-feed.ts";
@@ -57,12 +74,16 @@ import {
 } from "../gallery-layout.ts";
 import { GALLERY_SETTINGS } from "../gallery-settings-expo.ts";
 import { OFFLINE } from "../phone-wording.ts";
+import { scene3dRenderService } from "../scene3d-render-expo.ts";
+import type { Scene3dPosterJob } from "../scene3d-render-service.ts";
+import { scene3dThumbJob, scene3dThumbMetas, wantsScene3dThumbnail } from "../scene3d-thumb.ts";
 import { DENSE_FONT_SCALE, type Palette, radius, space, typography } from "../theme.ts";
 import { Icon } from "../ui/Icon.tsx";
 import { ScreenHeader } from "../ui/ScreenHeader.tsx";
 import { Text } from "../ui/Text.tsx";
 import { ChartThumbnail } from "../ui/chart/ChartThumbnail.tsx";
 import { useChartLabels } from "../ui/chart/useChartLabels.ts";
+import { Scene3dPosterRenderer } from "../ui/scene3d/Scene3dPosterRenderer.tsx";
 import { ArtifactViewerModal, type ReadBytes } from "./artifacts/ArtifactViewerModal.tsx";
 
 /** The list tile's box (the tile is a fixed square: a thumbnail never moves the row). */
@@ -196,6 +217,44 @@ export function ArtifactGalleryScreen(props: ArtifactGalleryScreenProps): JSX.El
       );
     }
   }, [snapshot.list, readBytes, palette, scheme, window.fontScale]);
+
+  // A scene's tile (docs/feat/scene3d-gallery.md): its poster job, by look, box,
+  // scheme and sha256 — the base preset drawn at the tile's own box. Only the 32
+  // newest scenes (`scene3dThumbMetas`: the poster LRU's size); the rest keep
+  // the symbol. The job's bytes are re-validated in `scene3dThumbJob`.
+  const [posters, setPosters] = useState<ReadonlyMap<string, Scene3dPosterJob>>(() => new Map());
+  const posterBox = layout === "grid" ? gridBox : LIST_BOX;
+  const posterKey = (sha256: string) =>
+    `${layout}:${posterBox.width}x${posterBox.height}:${scheme}:${sha256}`;
+  const posterInFlight = useRef(new Set<string>());
+  useEffect(() => {
+    const box = { width: posterBox.width, height: posterBox.height };
+    for (const meta of scene3dThumbMetas(snapshot.list)) {
+      const key = `${layout}:${box.width}x${box.height}:${scheme}:${meta.sha256}`;
+      if (posterInFlight.current.has(key)) continue;
+      posterInFlight.current.add(key);
+      void readBytes(meta).then(
+        (bytes) => {
+          const job = scene3dThumbJob(meta, bytes, {
+            box,
+            pixelRatio: PixelRatio.get(),
+            palette,
+            background: palette.code,
+          });
+          // Not a scene this build draws (forged, newer): the tile keeps the cube.
+          if (job !== null) setPosters((prev) => new Map(prev).set(key, job));
+        },
+        () => {
+          // Unreadable (the session screen is gone): the cube, and the viewer
+          // says what went wrong when opened.
+        },
+      );
+    }
+  }, [snapshot.list, readBytes, palette, scheme, layout, posterBox.width, posterBox.height]);
+  // The gallery's OWN hidden renderer, only while it lists a scene: the session
+  // screen's is covered by this one (an off-window page), and the service's
+  // port stack hands the queue back to it when this screen leaves.
+  const drawsScenes = snapshot.list.some(wantsScene3dThumbnail);
 
   useEffect(() => {
     const off = feed.subscribe(setSnapshot);
@@ -343,6 +402,7 @@ export function ArtifactGalleryScreen(props: ArtifactGalleryScreenProps): JSX.El
                           <GalleryTile
                             item={item}
                             geometry={thumbs.get(thumbKey(item.newest.sha256))}
+                            poster={posters.get(posterKey(item.newest.sha256))}
                             box={gridBox}
                             palette={palette}
                           />
@@ -391,6 +451,7 @@ export function ArtifactGalleryScreen(props: ArtifactGalleryScreenProps): JSX.El
                       <GalleryTile
                         item={item}
                         geometry={thumbs.get(thumbKey(item.newest.sha256))}
+                        poster={posters.get(posterKey(item.newest.sha256))}
                         box={LIST_BOX}
                         palette={palette}
                       />
@@ -433,6 +494,7 @@ export function ArtifactGalleryScreen(props: ArtifactGalleryScreenProps): JSX.El
           </Text>
         </View>
       )}
+      {drawsScenes ? <Scene3dPosterRenderer /> : null}
       {open === null ? null : (
         <ArtifactViewerModal
           palette={palette}
@@ -463,10 +525,15 @@ export function ArtifactGalleryScreen(props: ArtifactGalleryScreenProps): JSX.El
 function GalleryTile(props: {
   readonly item: GalleryItem;
   readonly geometry: ChartThumbGeometry | undefined;
+  /** A scene's poster job (`scene3dThumbJob`); absent → the symbol. */
+  readonly poster: Scene3dPosterJob | undefined;
   readonly box: TileBox;
   readonly palette: Palette;
 }): JSX.Element {
-  const { item, geometry, box, palette } = props;
+  const { item, geometry, poster, box, palette } = props;
+  if (poster !== undefined) {
+    return <ScenePosterTile item={item} job={poster} box={box} palette={palette} />;
+  }
   const thumb = geometry === undefined ? null : chartThumbAt(geometry, box);
   return thumb === null ? (
     <Icon
@@ -479,6 +546,43 @@ function GalleryTile(props: {
     // The drawn tile (C8): the marks alone, from the artifact's own spec bytes,
     // re-validated by `chartThumbView` inside `chartThumbGeometry`.
     <ChartThumbnail thumb={thumb} testID={`artifact-gallery-thumb-${item.key}`} />
+  );
+}
+
+/**
+ * A scene's tile: its poster filling the art box once the service drew it, else
+ * the `cube` symbol (loading, failed — never a blank box, never a spinner in a
+ * small tile). The `Scene3dBlock` pattern: subscribe by key, ask on mount.
+ */
+function ScenePosterTile(props: {
+  readonly item: GalleryItem;
+  readonly job: Scene3dPosterJob;
+  readonly box: TileBox;
+  readonly palette: Palette;
+}): JSX.Element {
+  const { item, job, box, palette } = props;
+  const state = useSyncExternalStore(
+    (listener) => scene3dRenderService.subscribe(job.key, listener),
+    () => scene3dRenderService.state(job.key),
+  );
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the job's key is its identity
+  useEffect(() => {
+    scene3dRenderService.request(job);
+  }, [job.key]);
+  return state?.status === "done" ? (
+    <Image
+      testID={`artifact-gallery-thumb-${item.key}`}
+      source={{ uri: state.uri }}
+      style={{ width: box.width, height: box.height }}
+      accessibilityIgnoresInvertColors
+    />
+  ) : (
+    <Icon
+      name={kindSymbol(item.card.kind)}
+      color={palette.sec}
+      size={kindSymbolSize(Math.min(box.width, box.height))}
+      weight="light"
+    />
   );
 }
 

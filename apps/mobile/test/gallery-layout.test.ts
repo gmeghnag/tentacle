@@ -75,6 +75,10 @@ describe("kind symbols (a tile with no drawn thumbnail)", () => {
     expect(kindSymbol("chart")).toBe("chart.bar.xaxis");
   });
 
+  test("a scene with no poster (loading, failed, invalid, newer) shows the cube", () => {
+    expect(kindSymbol("scene3d")).toBe("cube");
+  });
+
   test("the symbol is about half its tile, bounded", () => {
     expect(kindSymbolSize(LIST_TILE)).toBe(22);
     expect(kindSymbolSize(132)).toBe(32);

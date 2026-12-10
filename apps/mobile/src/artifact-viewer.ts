@@ -25,7 +25,15 @@ import { type ArtifactKind, type ArtifactMeta, artifactKindOf } from "@tentacle/
 export const ARTIFACT_BASE_URL = "about:blank";
 
 /** Which viewer renders an artifact. `none` = only Share/save (kind `other`). */
-export type ViewerKind = "image" | "webview" | "pdf" | "markdown" | "text" | "chart" | "none";
+export type ViewerKind =
+  | "image"
+  | "webview"
+  | "pdf"
+  | "markdown"
+  | "text"
+  | "chart"
+  | "scene3d"
+  | "none";
 
 export interface ViewerChoice {
   readonly kind: ViewerKind;
@@ -56,6 +64,9 @@ const VIEWER: Readonly<Record<ArtifactKind, ViewerKind>> = {
   // full-screen chart a `chart` transcript row opens (docs/feat/model-charts.md
   // D6/C8) — not `none` (which would only Share the JSON) and not `text`.
   chart: "chart",
+  // A scene opens as the SAME full screen a `scene3d` row opens
+  // (docs/feat/scene3d-gallery.md OD5): its bytes are the canonical scene.
+  scene3d: "scene3d",
   other: "none",
 };
 

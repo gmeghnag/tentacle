@@ -136,4 +136,11 @@ describe("viewerBody", () => {
     expect(viewerBody(textReady, "webview", { kind: "share" })).toBe("share");
     expect(viewerBody(textReady, "chart", { kind: "viewer", viewer: "chart" })).toBe("chart");
   });
+
+  test("a ready scene3d read is the scene body; a Share target still wins", () => {
+    const scene = { kind: "viewer", viewer: "scene3d" } as const;
+    expect(viewerBody(textReady, "scene3d", scene)).toBe("scene3d");
+    expect(viewerBody(textReady, "scene3d", { kind: "share" })).toBe("share");
+    expect(viewerBody({ kind: "loading" }, "scene3d", scene)).toBe("loading");
+  });
 });

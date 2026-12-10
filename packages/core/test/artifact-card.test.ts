@@ -98,6 +98,20 @@ describe("artifactCard — the one view-model both frontends render (D7)", () =>
     }
   });
 
+  test("a scene3d card: its own glyph, `3D scene · N KB`, and it OPENS (scene3d-gallery)", () => {
+    const scene = artifactCard(
+      meta({ kind: "scene3d", mimeType: "application/vnd.tentacle.scene3d+json", size: 5_000 }),
+    );
+    expect(scene.kind).toBe("scene3d");
+    expect(scene.line2).toBe("3D scene · 5 KB");
+    expect(scene.action).toBe("open");
+    expect([...scene.glyph].length).toBe(1);
+    expect(/\p{Emoji}/u.test(scene.glyph)).toBe(false);
+    for (const kind of ["image", "svg", "html", "pdf", "markdown", "text", "chart", "other"]) {
+      expect(scene.glyph).not.toBe(artifactCard(meta({ kind })).glyph);
+    }
+  });
+
   test("a chart card: its own glyph, `Chart · N KB`, and it OPENS (T8.1/C8)", () => {
     const chart = artifactCard(
       meta({ kind: "chart", mimeType: "application/vnd.tentacle.chart+json", size: 12_000 }),
