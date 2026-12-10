@@ -4,6 +4,7 @@
  * Mutation: map `table` to `prose` → red.
  */
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import type { MdBlock } from "../../mobile/src/markdown.ts";
 import {
   type LaneKind,
@@ -71,5 +72,17 @@ describe("block lanes", () => {
     expect(prose ?? "").toContain("margin-right: auto");
     // Specific enough to beat `.row { margin: 0 auto }` whatever the stylesheet order.
     expect(prose ?? "").toContain(".row.lane-prose");
+  });
+
+  test("the wide lane is a .row rule, so stylesheet order cannot shrink it", () => {
+    expect(laneCss()).toContain(".row.lane-wide { max-width: 1040px; width: 100%; }");
+  });
+
+  test("no bare `.row` rule in styles.css sets max-width", () => {
+    const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
+    for (const m of css.matchAll(/(^|\})\s*([^{}]+)\{([^{}]*)\}/g)) {
+      const sels = (m[2] ?? "").split(",").map((x) => x.trim());
+      if (sels.includes(".row")) expect(m[3]).not.toContain("max-width");
+    }
   });
 });

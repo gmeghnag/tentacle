@@ -70,7 +70,21 @@ Gate before done: `bun test apps/web`, `bun run typecheck`, `bun run lint`, `bun
 
 ## Execution
 
-*— (pending)*
+*— claude-sonnet-5-5, 2026-12-10*
+
+As built, per the plan, no drift except one small addition:
+- `block-lane.ts`: `laneCss()` also emits `.row.lane-wide`; plain `.lane-wide` kept.
+- `styles.css`: `.row` loses `max-width: 760px` (keeps `width:100%`).
+- `Composer.tsx`: `PaperclipIcon` SVG replaces 📎; enabled `title` uses new `S.attachTitle`. **Drift:** the chips `<ul aria-label>` also moved to `S.attachTitle`, so its accessible name does not shrink to «Attach».
+- `strings.ts`: `attachLabel: "Attach"`, `attachTitle: "Attach photos or PDFs"`.
+- Worktree had no workspace links (`@tentacle/core` unresolved); `bun install --frozen-lockfile` fixed it (node_modules only).
+
+**Red before green** (before the src edits): block-lane 2 fails (`.row.lane-wide` missing; bare `.row` had `max-width: 760px`), modern-shell attach test failed on `aria-label="Attach"` (received the 📎 button). The ToolGroup-start test is green on both (the plan's load-bearing assumption: markup was already start-aligned; the bug is CSS-only).
+
+**Mutations:** `.row.lane-wide` → `.xrow.lane-wide`: test 1 red; re-adding `max-width: 760px` to `.row`: test 2 red; both reverted, 12/12 green.
+
+**Checks:** `bun test` block-lane + modern-shell-render + web-attachments: 19 pass, 0 fail; `tsc --noEmit -p apps/web` clean; biome clean on touched files.
+**Unverified:** manual screenshots (1440/800 px, light/dark) not taken here; verify on web.tentacle.so after deploy. Full gate left to the orchestrator script.
 
 ## Review
 
