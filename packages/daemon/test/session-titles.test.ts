@@ -1090,6 +1090,137 @@ describe("a decline never strands the queue (docs/feat/auto-title-default.md, fi
   });
 });
 
+/** One more prompt, awaited to its end. */
+async function turnOn(hosted: HostedSession, id: string, text: string): Promise<void> {
+  hosted.prompt(id, go(text));
+  await until(() => !hosted.running);
+}
+
+describe("refresh at the third message (docs/feat/session-title-refresh.md)", () => {
+  test("R1 journey: greeting, then a topic → at the 3rd message every client gets the refreshed model title; a 4th turn asks nothing", async () => {
+    const store = new MemStore();
+    const title = new TitleModel([{ text: "Saluto" }, { text: "Fix login bug" }]);
+    const r = rig(title, { store });
+    const a = sink();
+    const b = sink();
+    const { hosted } = r.host.open({ sessionId: "s1", create: true }, a.attachment);
+    r.host.open({ sessionId: "s1" }, b.attachment);
+    await turnOn(hosted, "t1", "ciao");
+    await until(() => a.titles().length === 1);
+    await turnOn(hosted, "t2", "il login non funziona");
+    await tick(10);
+    expect(title.calls).toBe(1);
+    await turnOn(hosted, "t3", "guarda auth.ts");
+    await until(() => a.titles().length === 2);
+    expect(title.calls).toBe(2);
+    const content = title.requests[1]?.messages.at(-1)?.content ?? "";
+    for (const t of ["ciao", "il login non funziona", "guarda auth.ts"]) {
+      expect(content).toContain(t);
+    }
+    const last = { type: "session_title", title: "Fix login bug", source: "model" };
+    expect(a.titles().at(-1)).toEqual(last as never);
+    await until(() => b.titles().length === 2);
+    expect(b.titles()).toEqual(a.titles());
+    expect(hosted.summary(CWD).title).toBe("Fix login bug");
+    expect(titleOf(hosted)).toEqual({ text: "Fix login bug", source: "model" });
+    await turnOn(hosted, "t4", "grazie");
+    await tick(10);
+    expect(title.calls).toBe(2);
+    // R2: persisted, and a reloaded session (past the point) never refreshes again.
+    await until(() => JSON.stringify(store.durable.get("s1")?.title).includes("Fix login bug"));
+    const record = store.durable.get("s1");
+    if (!record) throw new Error("no record");
+    const never = new TitleModel([{ text: "never" }]);
+    const next = rig(never, { store: new MemStore() });
+    const back = next.host.restore(record);
+    expect(titleOf(back)).toEqual({ text: "Fix login bug", source: "model" });
+    await turnOn(back, "t5", "ancora");
+    await tick(20);
+    expect(never.calls).toBe(0);
+  });
+
+  test("R3 a rename while the refresh call hangs: the user title stays, the refreshed text appears nowhere", async () => {
+    const store = new MemStore();
+    const title = new TitleModel([{ text: "Saluto" }, { hang: true, ignoreAbort: true }]);
+    const r = rig(title, { store });
+    const a = sink();
+    const hosted = await firstExchange(r, a);
+    await until(() => a.titles().length === 1);
+    await turnOn(hosted, "t2", "due");
+    await turnOn(hosted, "t3", "tre");
+    await until(() => title.calls === 2);
+    renameOf(r.host)?.call(r.host, "s1", "Mine");
+    title.release("Refreshed");
+    await tick(10);
+    expect(a.titles().at(-1)).toEqual({
+      type: "session_title",
+      title: "Mine",
+      source: "user",
+    } as never);
+    expect(titleOf(hosted)).toEqual({ text: "Mine", source: "user" });
+    expect(JSON.stringify(a.updates)).not.toContain("Refreshed");
+    await until(() => JSON.stringify(store.durable.get("s1")?.title).includes("Mine"));
+    expect(JSON.stringify([...store.durable.values()])).not.toContain("Refreshed");
+  });
+
+  test("R4 a refresh failure keeps the first model title, is reported, retried once at the next turn end", async () => {
+    const title = new TitleModel([{ text: "Saluto" }, { throws: "boom" }, { text: "Topic title" }]);
+    const r = rig(title);
+    const a = sink();
+    const hosted = await firstExchange(r, a);
+    await until(() => a.titles().length === 1);
+    await turnOn(hosted, "t2", "due");
+    await turnOn(hosted, "t3", "tre");
+    await until(() => r.titleErrors.length === 1);
+    expect(r.titleErrors[0]?.message).toBe("title generation failed: boom");
+    expect(titleOf(hosted)).toEqual({ text: "Saluto", source: "model" });
+    await turnOn(hosted, "t4", "quattro");
+    await until(() => a.titles().length === 2);
+    expect(titleOf(hosted)).toEqual({ text: "Topic title", source: "model" });
+    expect(title.calls).toBe(3);
+  });
+
+  test("R5 a late first title (aborted until the 3rd message) is the refresh: one call, then none", async () => {
+    const title = new TitleModel([{ hang: true }, { hang: true }, { text: "Topic title" }]);
+    const r = rig(title);
+    const a = sink();
+    const hosted = await firstExchange(r, a);
+    await until(() => title.calls === 1);
+    hosted.prompt("t2", go("due"));
+    await until(() => !hosted.running);
+    await until(() => title.calls === 2);
+    hosted.prompt("t3", go("tre"));
+    await until(() => !hosted.running);
+    await until(() => a.titles().length === 1);
+    const content = title.requests[2]?.messages.at(-1)?.content ?? "";
+    expect(content).toContain("<user_messages>");
+    expect(content).toContain("tre");
+    await turnOn(hosted, "t4", "quattro");
+    await tick(10);
+    expect(title.calls).toBe(3);
+  });
+
+  test("R6 /clear after a refresh: the new chat gets its first title, then its own refresh", async () => {
+    const title = new TitleModel([{ text: "A1" }, { text: "A2" }, { text: "B1" }, { text: "B2" }]);
+    const r = rig(title);
+    const a = sink();
+    const hosted = await firstExchange(r, a);
+    await until(() => a.titles().length === 1);
+    await turnOn(hosted, "t2", "due");
+    await turnOn(hosted, "t3", "tre");
+    await until(() => a.titles().length === 2);
+    hosted.clear();
+    await turnOn(hosted, "n1", "nuova");
+    await until(() => a.titles().length === 3);
+    expect(titleOf(hosted)).toEqual({ text: "B1", source: "model" });
+    await turnOn(hosted, "n2", "due");
+    await turnOn(hosted, "n3", "tre");
+    await until(() => a.titles().length === 4);
+    expect(titleOf(hosted)).toEqual({ text: "B2", source: "model" });
+    expect(title.calls).toBe(4);
+  });
+});
+
 // Kept for the M-run notes: the session class itself is constructed by the host.
 void Session;
 void HostedSession;

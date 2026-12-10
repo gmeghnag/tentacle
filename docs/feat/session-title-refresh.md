@@ -226,7 +226,22 @@ safely.
 
 ## Execution
 
-*(empty — executor)*
+*— claude-sonnet-5-5, 2026-12-10*
+
+As built, in order:
+1. Pure module `session-title.ts`: constants, `realUserMessages`, `refreshPast`, `titleJob`, `refreshInput`, `refreshRequest`, `applyRefreshed` (`shouldGenerate` kept untouched).
+2. Tests RED before wiring: R1/R3/R4/R5/R6 failed on assertions/timeouts (5 fail) with the pure module present but `HostedSession` unwired; the pure tests P1–P4 were written after the module (module-first, so not red-first; they are mutation-checked below).
+3. `hosted-session.ts`: `refreshArmed` field (init from `refreshPast(session.messages)` after `this.session = session`, re-armed on `/clear`), `kickTitle` wishes on `auto` or a due refresh (`mayRefresh`), `mayGenerate`/`dueTitle` via `titleJob`, `generateTitle` picks input/request by kind, disarms when a refresh settles with a title, skips `setTitle` for an equal refreshed text.
+4. Fragment `changelog.d/session-title-refresh.changed.md`.
+
+Drift:
+- Pure tests are in a NEW file `packages/daemon/test/session-title-refresh.test.ts` (not appended to `session-title.test.ts`; same content as the plan's P1–P4).
+- A late FIRST title (OD3) takes the refresh INPUT but applies with `applyGenerated` (over `auto`), not `applyRefreshed` (which leaves `auto` unchanged). Found by existing test F2 failing; fixed.
+- R2 is folded into R1 (record via `store.durable`, then `restore` → no title call on a past-the-point reload). The `session/log` read assertion of the journey is NOT made (the persisted `title` is checked through the store's decoded record instead).
+
+Mutations (run): `titleJob` refresh branch off → R1, R4, R6, P1 fail. `applyRefreshed` without the `user` guard → P4 fails, **R3 still passes**: a rename aborts the call, and `generateTitle` returns on the aborted signal before applying, so the guard is defense in depth that only the pure test pins.
+
+Gate (narrow, as instructed): session-titles + session-title-refresh + session-title + compaction-fact: 58 pass, 0 fail; biome clean on the 4 touched files; tsc on the touched files clean (repo-wide pre-existing errors unrelated). No protocol change. Live use on the phone: not reachable by the agent — task stays in execution for the owner.
 
 ## Review
 
