@@ -331,6 +331,28 @@ Round 2 approved the code. Its one open item is **MEDIUM 2**, the live remote-on
   4. Validation 7 (a bad udid, then an unreachable host: both exit 2).
   5. Validation 4 and 6.
 
+### Live validation (10/12)
+
+*— claude-opus-5-5, 2026-12-10* (validator; ssh to the second Mac allowed by the owner 10/12; R1 = its iPhone 17 Pro Max sim, R2 = its iPhone 17 Pro sim, both booted)
+
+**Before step 1: merge of `main`.** The worktree held a half-done `git merge main` (`fb1ea600`) with one conflict in `apps/mobile/e2e/run.ts`: this branch's `--prepare` child return vs `main`'s new local sim lock (`docs/fix/e2e-local-sim-lock.md`). Resolved by keeping both, prepare first. The prepare child runs under its parent's host lock, like a shard child, so it returns before the local lock. `bun test apps/mobile/test`, `tsc`, `biome check apps/mobile/e2e` were green, and the merge was committed (`6762f447`). No other code was changed.
+
+**How the evidence was taken.** Every gate ran through a wrapper that samples local `ps` every 0.5 s for `xcodebuild` / `simctl boot|install|launch` / `maestro` / `expo run`. It marks a hit OURS only if the process descends from the gate's pid (steps 3–7). Step 2 had no ancestry yet; see its note.
+
+| step | result | evidence |
+|---|---|---|
+| 1 `bun run check` | **PASS** (2nd run) | 1st run: typecheck + lint clean, tests 26554 pass / 24 skip / **1 fail**: `packages/cli/test/serve-autoaccept-unattended.test.ts` timed out waiting for `permission_request` (8 s). The branch does not touch that file; it passed 3/3 alone. 2nd full run rc 0: 26555 pass, 24 skip (opt-in), 0 fail, lint 3518 files clean, 1:21 wall. |
+| 2 remote-only, `--only 01-shell,20-lock-immediately,90-perf-stream` | **PASS** | rc 0, wall 964 s (cold, which includes the aws-lc build, Swift 60/60, xcodebuild). `[prepare]` lines show `app: built …` then `app: cached a61a7336c286`. `GATE PASS — 2 passed, 0 failed (of 3)`. `parent.json`: `"appHost": "remote"`, both shards `remote: true`. Screenshots, maestro logs and junit were fetched locally into `<run>/sim-<R1>/ios26/…` (10 png). Local `xcodebuild`/`simctl boot` count before = after = 0. The sampler saw only another worktree's local gate (scene3d-phone-viewer, its run.ts parent). It also saw two exited `(xcodebuild)` zombies with no args, which can't be attributed after the fact; steps 3–7, cold build included (step 5), had 0 OURS. |
+| 3 same command again | **PASS** | rc 0, wall 420 s. `app: cached a61a7336c286 (built in run prepare)`, `app-path: …/e2e-app-cache/…/tentacle.app`, no `xcodebuild` line anywhere in the log. `GATE PASS — 2 passed (of 3)`. 0 OURS. |
+| 4 `90-perf-stream` ×3 on the second Mac | **PASS** | Budget: gap ≤ 250 ms, settle ≤ 1500 ms, ≤ 11 renders/s, ≥ 4 streaming fans. Run A (step 2): gap 33 ms, settle 732/736/729/733, 0.0 r/s, 4 fans. Run B (step 3): gap n/a (0 jank lines), settle 735/737/734/733, r/s n/a, 4 fans. Run C (dedicated `--only 90-perf-stream`, rc 0, 420 s): gap 37 ms, settle 716/737/712/715, 0.0 r/s, 4 fans. The step-6 run adds a 4th sample: settle 713–735, 0 jank lines. Every sample is well inside the budget. The gate also says `90-perf-stream` is a known-bug that now passes (drop the tag), which is out of scope here. |
+| 5 SIGINT the parent during the remote build | **PASS** | Run with `--no-app-cache --only 01-shell`. Remote `xcodebuild -workspace …` and clang children were seen at 03:37:42. At 03:38:13, SIGINT went to the local `bun run.ts` parent only. rc **3**, wall 70 s, `remote prepare failed (exit 255): gate exit 3`. 5 s later on the second Mac: no `xcodebuild` / `run.ts` / `maestro` / checkout-path process (the only match was a system `wallpaperexportd`, which hit the `expo` pattern and was there before), and `~/.tentacle-e2e/` holds only `env.sh`, so the lock is gone. 0 OURS. |
+| 6 full remote-only gate, 2 remote sims | **FAIL (1 flake)** | rc **1**, wall **4394 s** (sum of flow time 7545 s; split history was thin: 57 s / 314 s). `GATE FAIL — 77 passed, 1 failed, 0 known-bug, 7 quarantined (of 86; 7545 s)`. App: `cached a61a7336c286`. The one fail was `27-activity` on R2, `Assertion is false: "read", id: activity-mark-sent-.* is visible`, 148 s, tries 1. Isolated rerun (`--only 27-activity`, remote-only): **rc 0, PASS, 239 s**. It does not reproduce, and the branch changes no app source or flow, so it is a timing flake of that flow and not a remote-only defect. 0 OURS. |
+| 7 bad udid / unreachable host | **PASS** | Bad udid (a well-formed, nonexistent one): rc **2**, 4 s, `remote preflight failed (exit 2): simulator … is not an available iOS 18/26 device`. The lock was released afterwards (`env.sh` only). Unreachable host (TEST-NET address): rc **2**, 10 s, `remote lock failed …: Operation timed out`. 0 OURS in both, and local `xcodebuild`/`simctl boot` count before = after = 0. |
+
+**Not run:** the red half of Fix round 2's red/green pair (`prepareHost` mutated to `via: "expo"`, run live). The brief limited this session to steps 1–7 with no product-code edits. The live green above, plus Round 2's unit mutation, cover it. It can be verified with one `--remote-only --no-app-cache --only 01-shell` run on that mutation, which should fail at `osascript`.
+
+**MEDIUM 2 (no end-to-end `--remote-only` gate):** closed by steps 2, 3, 5 and 7. The prepare relay, `app-path:` hand-off to the shards, merge and `parent.json` all work live.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-10* (fresh context; same model family as the planner, executor DeepSeek)
