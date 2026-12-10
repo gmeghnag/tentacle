@@ -522,6 +522,22 @@ describe("McpClient — part-3 review fixes", () => {
     expect(error).toBeInstanceOf(McpHandshakeClosedError);
   });
 
+  test("a synchronous send failure after an error-answered probe is a McpHandshakeClosedError", async () => {
+    const t = eraTransport((method) => {
+      if (method === "initialize") {
+        throw new Error("EPIPE: broken pipe, write");
+      }
+      return { error: { code: -32600, message: "not initialized" } };
+    });
+    const client = new McpClient(t.transport);
+    const error = await client.initialize().then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(McpHandshakeClosedError);
+    expect(client.isClosed).toBe(true);
+  });
+
   test("legacyOnly: a close is a plain failure, never another respawn signal", async () => {
     const t = eraTransport(() => {
       queueMicrotask(() => t.closeNow("process exited"));

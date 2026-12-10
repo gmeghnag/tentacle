@@ -102,7 +102,17 @@ Gate before done: `bun run check` (typecheck, lint, test), compared with the cle
 
 ## Execution
 
-*— (executor)*
+*— claude-sonnet-5-5, 2026-12-10*
+
+- Load-bearing check: `http-transport.ts` `send` (:416-440) only does `void post(message)` — no recoverable synchronous throw. Stdio `send` throws only from the pipe write. Holds.
+- **Drift:** client-level catch chosen, not transport-level. Reason: Test 1 uses a fake transport that throws from `send` without firing `onClose`; a transport-level fix cannot be tested at client level (the plan's "tests hold for both" is wrong for it). Accepted edge: a `JSON.stringify` error (cyclic params) in `send` now also closes the client; a caller bug, not a pipe fault.
+- `packages/mcp/src/client.ts` `request`: `try { transport.send } catch → handleClose(message)`.
+- Tests (red first: both failed before the fix, green after): `client.test.ts` «a synchronous send failure after an error-answered probe is a McpHandshakeClosedError»; `connect.test.ts` «a send that throws EPIPE right after the probe error reply is respawned once» (asserts `errors {}`, tool listed, `createTransport` ×2).
+- `noise-channel.test.ts`: `heldInDecaps` `ticks()` → `until(counts.decaps === 1)`; «verdict it cannot read» `ticks()` → `settle(ini, res)`.
+- Evidence: `conc.ts 100 noise-channel.test.ts` before: 44 fails (plan) → after: 0/100. `conc.ts 20 connect.test.ts` before 4/20 → after 0/20 twice.
+- Mutations: `catch { throw error }` → `connect`/`client` new tests fail (40/40 for the connect one); `until(decaps === 2)` → both decaps tests time out with `until: timed out waiting for …decaps === 2`. Both reverted.
+- Unverified: at `conc.ts 40` (heavier load than the plan's runs) `exit-on-unknown` and `reply-then-exit` real-process tests still hit the 5 s test timeout on this machine (9–12/40, also with the fix reverted): saturation of 40 parallel bun+subprocess runs, not the EPIPE race. Check: rerun at 20×.
+- Lint on the 4 changed files clean; `bun test packages/mcp packages/transport/test/noise-channel.test.ts`: 211 pass, 0 fail. Full gate left to the script.
 
 ## Review
 

@@ -1731,7 +1731,7 @@ describe("authorize's verdict carries the peer's cap (docs/feat/device-pairing.m
           random: rng(51),
         }),
       );
-      await ticks();
+      await settle(ini, res);
       expect(kindOf(ini)).toBe("denied");
       expect(kindOf(res)).toBe("denied");
     }
@@ -2084,7 +2084,7 @@ describe("the injected KEM backend is the one that runs", () => {
         timer: fakeTimer(),
       }),
     );
-    await ticks();
+    await until(() => client.counts.decaps === 1);
     expect(client.counts.decaps).toBe(1);
     expect(ini.state).toBe("pending");
     expect(raw.sent()).toBe(1);

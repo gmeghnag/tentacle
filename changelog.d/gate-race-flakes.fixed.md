@@ -1,0 +1,1 @@
+- **A stdio MCP server that exits right after answering the protocol probe is respawned, instead of failing with "EPIPE: broken pipe".** A write to a server whose pipe is already gone now counts as the connection closing, so the legacy respawn happens even when the exit is observed after the write.
