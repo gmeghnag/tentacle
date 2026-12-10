@@ -71,6 +71,24 @@ describe("say — text, no colour", () => {
     const line = tty.log("usage.invalid", "session.open", { id: "abcd1234", n: 2 }, at);
     expect(line).toBe("07:05:03 session.open id=abcd1234 n=2\n");
   });
+
+  test('log: a value with a space, = or ", or an empty one, is quoted (OD2)', () => {
+    const at = new Date(2026, 11, 9, 7, 5, 3);
+    const line = plain.log(
+      "daemon.log",
+      "turn-error",
+      { why: "could not connect", title: "", a: "b=c", q: 'say "hi"', id: "abcd1234" },
+      at,
+    );
+    expect(line).toBe(
+      '07:05:03 turn-error why="could not connect" title="" a="b=c" q="say \\"hi\\"" id=abcd1234\n',
+    );
+    // A newline is a space (one event, one line), so the value is quoted; no fields, no trailing space.
+    expect(plain.log("daemon.log", "x", { why: "two\nlines" }, at)).toBe(
+      '07:05:03 x why="two lines"\n',
+    );
+    expect(plain.log("daemon.log", "listening", {}, at)).toBe("07:05:03 listening\n");
+  });
 });
 
 describe("say — colour", () => {
@@ -243,6 +261,30 @@ describe("SAY_CODES", () => {
       "logs.closed",
       "logs.overflow",
       "logs.evicted",
+      "daemon.log",
+      "relay.log",
+      "pod.log",
+      "daemon.local_session",
+      "daemon.no_session",
+      "run.phase",
+      "run.daemon_stopped",
+      "run.stays_up",
+      "attach.moved",
+      "run.failed",
+      "attach.not_listed",
+      "engine.setup_failed",
+      "run.detach_failed",
+      "run.relay_slow",
+      "attach.waiting",
+      "attach.session_ended",
+      "run.not_removed",
+      "run.removed",
+      "daemon.stop_failed",
+      "daemon.none",
+      "attach.deprecated",
+      "turn.failed",
+      "run.usage",
+      "logs.no_usage",
     ]);
   });
 });

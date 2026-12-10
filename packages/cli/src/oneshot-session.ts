@@ -19,6 +19,7 @@ import type { ConnectMcpResult } from "@tentacle/mcp";
 import { createChannelPair } from "@tentacle/transport";
 import { createLocalRuntime } from "./local-runtime.ts";
 import type { RunUsage } from "./run-usage.ts";
+import { withSubject } from "./say.ts";
 import { laptopSessionStore, sessionStoreDir } from "./session-dirs.ts";
 import { SessionSaver } from "./session-saver.ts";
 import { APP_VERSION } from "./version.ts";
@@ -83,8 +84,9 @@ export async function createOneshotSession(options: OneshotOptions): Promise<One
       const wired = buildAgent(
         { ...config, autoTitle: false },
         {
-          log: (line) => err(`[hook] ${line}\n`),
-          notice: (line) => err(`[context] ${line}\n`),
+          // The trace is the chat drawn plain (OD4): a `○` notice, the subject in the sentence.
+          log: (line) => err(`○ ${withSubject("Hook", line)}\n`),
+          notice: (line) => err(`○ ${line}\n`),
         },
       );
       const connected = mcp?.();

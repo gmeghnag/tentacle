@@ -107,7 +107,7 @@ describe("resolvePodBinary", () => {
       });
       expect(Buffer.from(bytes).toString()).toBe("CACHED-BYTES");
       expect(built).toHaveLength(0);
-      expect(logs.some((l) => l.includes("using cache"))).toBe(true);
+      expect(logs.some((l) => l.includes("Pod binary · cached"))).toBe(true);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -131,7 +131,7 @@ describe("resolvePodBinary", () => {
       expect(Buffer.from(bytes).toString()).toBe("STABLE-BYTES");
       expect(built).toHaveLength(0); // not built
       expect(existsSync(join(dir, "cache"))).toBe(false); // repo cache untouched
-      expect(logs.some((l) => l.includes(stable))).toBe(true);
+      expect(logs.some((l) => l.includes("Pod binary · installed"))).toBe(true);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

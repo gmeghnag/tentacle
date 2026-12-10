@@ -217,7 +217,7 @@ describe("tentacle daemon stop", () => {
   posixOnly("os")("no daemon for this folder ⇒ exit 0, nothing signalled", async () => {
     const { code, err } = await run(["daemon", "stop"]);
     expect(code).toBe(0);
-    expect(err).toContain("no tentacle daemon runs for");
+    expect(err).toContain("No tentacle daemon runs for");
   });
 
   test("`--path <missing>` is refused before anything", async () => {

@@ -9,6 +9,7 @@ import { DESKTOP_HELPER_PROTOCOL, offerVerdict } from "@tentacle/tools";
 import { isYes, padColumns } from "./cli-text.ts";
 import type { ProbeReport } from "./desktop-cmd.ts";
 import { EXIT } from "./exit-code.ts";
+import { type Voice, createVoice } from "./say.ts";
 
 export type Health = "ready" | "missing" | "absent" | "unsupported" | "broken";
 
@@ -245,6 +246,8 @@ export const BROWSER_BY_HAND = [
 export interface RemoveIo {
   readonly out: (t: string) => void;
   readonly err: (t: string) => void;
+  /** The voice of the `err` lines. Default: no colour. */
+  readonly voice?: Voice;
   /** Delete one path (injected). */
   readonly remove: (path: string) => void;
   readonly yes?: boolean;
@@ -266,7 +269,13 @@ export async function runRemove(label: string, plan: RemovePlan, io: RemoveIo): 
   io.out(`${label}: will remove\n${plan.paths.map((p) => `  ${p}\n`).join("")}`);
   if (io.yes !== true) {
     if (io.ask === undefined) {
-      io.err("[error] `remove` needs a terminal to confirm it (or --yes)\n");
+      io.err(
+        (io.voice ?? createVoice({ colour: false })).error("confirm.needs_yes", {
+          what: `Couldn't remove ${label}`,
+          why: "`remove` needs a terminal to confirm it (or --yes)",
+          exit: EXIT.usage,
+        }),
+      );
       return EXIT.usage;
     }
     const answer = await io.ask("Remove these? [y/N] ");

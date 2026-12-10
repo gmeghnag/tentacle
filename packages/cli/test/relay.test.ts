@@ -391,7 +391,9 @@ describe("runRelay (docs/feat/detached-relay.md R11)", () => {
     const attach: typeof attachEngineRuntime = (config, deps) => {
       seen.daemonLogPath = deps.daemonLogPath;
       seen.interactive = deps.interactive;
-      deps.log('[laptop rpc] refused a model call from the pod: model "hidden" is not published');
+      deps.log(
+        '12:00:00 laptop-rpc why="refused a model call from the pod: model \\"hidden\\" is not published"',
+      );
       return pod.attach(config, deps);
     };
     const { dir, start } = rig();
@@ -400,7 +402,7 @@ describe("runRelay (docs/feat/detached-relay.md R11)", () => {
     expect(await afterGrace(exit)).toBe(0);
     expect(seen).toEqual({ daemonLogPath: undefined, interactive: false });
     expect(readFileSync(relayLogPath(dir), "utf8")).toContain(
-      '[laptop rpc] refused a model call from the pod: model "hidden" is not published',
+      'laptop-rpc why="refused a model call from the pod: model \\"hidden\\" is not published"',
     );
   });
 
@@ -1860,7 +1862,7 @@ describe("the hand-over: the relay's side (docs/feat/detached-handover.md, Phase
     q.runQuit.closeForAll();
     await viewQ.quit();
     await viewO.quitting();
-    expect(outO.join("")).toBe("[container] box: session closed by another terminal\n");
+    expect(outO.join("")).toBe("box · session closed by another terminal\n");
     await tick(50);
     expect(await o.sessions.saver.drain()).toEqual([]); // no false "not saved" on O
     expect(viewO.log).toContain("closed");
@@ -1890,7 +1892,7 @@ describe("the hand-over: the relay's side (docs/feat/detached-handover.md, Phase
     await viewA.quit();
     expect(r.calls.filter((x) => x.startsWith("remove"))).toEqual([]);
     expect(existsSync(r.dir)).toBe(true);
-    expect(outA.join("")).toContain("not removed: another terminal is on another session");
+    expect(outA.join("")).toContain("not removed\n  ⎿ another terminal is on another session");
     await c.finish(true);
     expect(outC.join("")).not.toMatch(NOT_SAVED);
     expect(r.calls.filter((x) => x.startsWith("remove"))).toEqual(["remove:box"]);
@@ -2066,7 +2068,9 @@ describe("relayMain", () => {
   test("no spec in the env: exit 1, said on stderr", async () => {
     const err: string[] = [];
     expect(await relayMain({}, (t) => err.push(t))).toBe(1);
-    expect(err.join("")).toContain(RELAY_SPEC_ENV);
+    expect(err.join("")).toMatch(
+      new RegExp(`^\\d\\d:\\d\\d:\\d\\d relay-no-spec env=${RELAY_SPEC_ENV}\\n$`),
+    );
   });
 
   test("an unreadable spec, a missing kept entry: exit 1, never a throw", async () => {
@@ -2075,6 +2079,7 @@ describe("relayMain", () => {
       await relayMain({ [RELAY_SPEC_ENV]: "/nonexistent/spec.json" }, (t) => err.push(t)),
     ).toBe(1);
     expect(err.join("")).toContain("/nonexistent/spec.json");
+    expect(err.join("")).toMatch(/^\d\d:\d\d:\d\d relay-error why="[^\n]*"\n$/);
   });
 
   test("the spec is read once and unlinked", async () => {
@@ -2095,7 +2100,8 @@ describe("relayMain", () => {
         process.env.TENTACLE_CONFIG_DIR = saved;
       }
     }
-    expect(err.join("")).toContain("kept entry ffffffffffffffff not found");
+    expect(err.join("")).toContain(" relay-entry-missing stem=ffffffffffffffff\n");
+    expect(err.join("")).not.toMatch(/^\[[a-z]/m);
     expect(await Bun.file(path).exists()).toBe(false);
     // Assigning `undefined` stores the string "undefined": the suite's later
     // tests would then scaffold a config dir named so in the cwd.
@@ -2137,9 +2143,9 @@ describe("relayMain", () => {
       },
       subagents: { selectableModels: ["claude"] },
     });
-    expect(err).toContain("kept entry ffffffffffffffff not found");
+    expect(err).toContain(" relay-entry-missing stem=ffffffffffffffff\n");
     expect(err).toContain(
-      '[relay] models.claude.apiKeyCommand exited with code 7 — "claude" is unavailable to this detached run until a terminal attaches\n',
+      ' model-key-unavailable name=claude why="models.claude.apiKeyCommand exited with code 7"\n',
     );
     expect(err).not.toContain("pinentry");
     expect(existsSync(marker)).toBe(true);
@@ -2158,7 +2164,7 @@ describe("relayMain", () => {
         },
       },
     });
-    expect(err).toContain("kept entry ffffffffffffffff not found");
+    expect(err).toContain(" relay-entry-missing stem=ffffffffffffffff\n");
     expect(err).not.toContain("models.claude");
     expect(existsSync(marker)).toBe(false);
   });
@@ -2322,7 +2328,7 @@ describe("launchRelay", () => {
       expect(await launch(dir, { spawnRelay: () => ({ exited: () => true }) }, out)).toBe(1);
       const said = out.join("");
       expect(said).toContain("tentacle attach box");
-      expect(said).toContain(`delete ${ownerPath(dir)} to run under this name`);
+      expect(said).toContain(`to run under this name, delete ${ownerPath(dir)}`);
       expect(said).not.toContain("tentacle rm");
     }
   });

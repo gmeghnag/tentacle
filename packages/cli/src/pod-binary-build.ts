@@ -340,7 +340,7 @@ export async function resolvePodBinary(
   // 1) An explicit prebuilt binary wins — the primary "I build it myself" knob.
   const override = process.env.TENTACLE_POD_BIN;
   if (override) {
-    log(`[pod-binary] using TENTACLE_POD_BIN → ${override}\n`);
+    log(`Pod binary · TENTACLE_POD_BIN ${override}\n`);
     return new Uint8Array(readFileSync(override));
   }
   // 2r) A release build (D1/D2): only <configDir>/bin, and only at exactly this
@@ -353,7 +353,7 @@ export async function resolvePodBinary(
       throw new PodBinaryError(problem ?? "no config dir");
     }
     const stable = configBinPath(options.configDir, target);
-    log(`[pod-binary] using ${stable} (${appVersion})\n`);
+    log(`Pod binary · ${appVersion}\n`);
     return new Uint8Array(readFileSync(stable));
   }
   // From source ("dev"), unchanged:
@@ -363,7 +363,7 @@ export async function resolvePodBinary(
   if (options.configDir) {
     const stable = configBinPath(options.configDir, target);
     if (existsSync(stable)) {
-      log(`[pod-binary] using ${stable}\n`);
+      log("Pod binary · installed\n");
       return new Uint8Array(readFileSync(stable));
     }
   }
@@ -373,7 +373,7 @@ export async function resolvePodBinary(
   const cacheDir = options.cacheDir ?? podBinCacheDir();
   const outfile = resolve(cacheDir, `tentacle-${target}`);
   if (!existsSync(outfile)) {
-    log(`[pod-binary] no cache for ${target}; building → ${outfile}\n`);
+    log(`Pod binary · building ${target} → ${outfile}\n`);
     // `dist/pod-bin/` may not exist yet.
     mkdirSync(cacheDir, { recursive: true });
     const ok = await build(outfile, target);
@@ -382,9 +382,9 @@ export async function resolvePodBinary(
         `failed to build the ${target} tentacle binary — run \`TARGET=${target} bun run compile\`, then put it at <configDir>/bin/tentacle-${target} (or point TENTACLE_POD_BIN at it)`,
       );
     }
-    log(`[pod-binary] built ${target} → ${outfile}\n`);
+    log("Pod binary · built\n");
   } else {
-    log(`[pod-binary] using cache ${outfile}\n`);
+    log("Pod binary · cached\n");
   }
   return new Uint8Array(readFileSync(outfile));
 }

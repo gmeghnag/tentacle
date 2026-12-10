@@ -892,7 +892,7 @@ describe("H4 nothing is written raw while Ink owns the terminal (D6, P8, M4)", (
     // transcript row. Mutation: drop `logTerm` → the spinner paints into
     // `notices` (as `[2K…`) and this fails.
     expect(SINK_JUNK.test([...r.statuses, ...r.notices].join("\n"))).toBe(false);
-    expect(r.notices.join("\n")).toContain("daemon stopped unexpectedly");
+    expect(r.notices.join("\n")).toContain("stopped unexpectedly");
   });
 });
 
@@ -1528,10 +1528,10 @@ describe("slice 2: a hop paints ONE live line, never a phase per notice", () => 
     );
     expect(built.kind).toBe("built");
     // One summary at most in the transcript: nothing a clean attach says is a notice.
-    expect(r.notices.filter((n) => /attaching|injecting|transfer|verifying/.test(n))).toEqual([]);
+    expect(r.notices.filter((n) => /attaching|injecting|transfer|verifying/i.test(n))).toEqual([]);
     // The row DID see them: the line is updated in place, not dropped.
     expect(r.statuses.join("\n")).toContain("attaching");
-    expect(r.statuses.some((s) => s.includes("[container]"))).toBe(true);
+    expect(r.statuses.some((s) => s.startsWith("Attaching to mine in "))).toBe(true);
     if (built.kind === "built") {
       await built.built.runtime.dispose();
     }

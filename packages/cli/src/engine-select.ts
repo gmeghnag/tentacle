@@ -53,6 +53,7 @@ import { type DockerClientLike, dockerEngineHost } from "./engine-docker.ts";
 import type { EngineHost, EngineKind } from "./engine-host.ts";
 import { type PodCluster, kubeEngineHost } from "./engine-k8s.ts";
 import type { KeptEntry } from "./kept.ts";
+import { type Voice, createVoice } from "./say.ts";
 import {
   type CaseFs,
   type HideEntry,
@@ -209,12 +210,17 @@ export function attachCommand(
   return `tentacle attach --engine ${kind}${scope}${bin} ${name}`;
 }
 
-/** The pre-runtime failure line (host setup): k8s keeps its historical wording. */
-export function setupFailureLine(kind: EngineKind, error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error);
-  return kind === "kubernetes"
-    ? `[pod] cluster auth failed: ${message}\n`
-    : `[container] failed: ${message}\n`;
+/** The pre-runtime failure (host setup): k8s says it is the cluster's auth. */
+export function setupFailureLine(
+  kind: EngineKind,
+  error: unknown,
+  say: Voice = createVoice({ colour: false }),
+): string {
+  return say.error("engine.setup_failed", {
+    what: kind === "kubernetes" ? "Couldn't authenticate to the cluster" : `Couldn't reach ${kind}`,
+    why: error instanceof Error ? error.message : String(error),
+    exit: 1,
+  });
 }
 
 export interface EngineHostOptions {

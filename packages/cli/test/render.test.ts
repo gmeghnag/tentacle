@@ -32,13 +32,13 @@ describe("render", () => {
   test("tool_start shows the tool and arguments", () => {
     expect(
       render({ type: "tool_start", id: "1", name: "shell", arguments: '{"command":"ls"}' }),
-    ).toBe('\n[tool] shell {"command":"ls"}\n');
+    ).toBe('\n● Bash {"command":"ls"}\n');
   });
 
   test("tool_result marks ok vs error and shows the first line", () => {
     expect(
       render({ type: "tool_result", id: "1", name: "shell", result: { content: "exit=0\nmore" } }),
-    ).toBe("[result:ok] exit=0\n");
+    ).toBe("  ⎿ exit=0\n");
     expect(
       render({
         type: "tool_result",
@@ -46,7 +46,7 @@ describe("render", () => {
         name: "shell",
         result: { content: "boom", isError: true },
       }),
-    ).toBe("[result:error] boom\n");
+    ).toBe("  ⎿ failed · boom\n");
   });
 
   test("a hook block shows the hook line and its reason only; a modify adds a line (H1)", () => {
@@ -61,7 +61,7 @@ describe("render", () => {
           hook: { action: "blocked", name: "no-rm", reason: "nope" },
         },
       }),
-    ).toBe("[hook] no-rm blocked Bash\nnope\n");
+    ).toBe("  ⎿ Hook no-rm blocked it\nnope\n");
     expect(
       render({
         type: "tool_result",
@@ -69,7 +69,7 @@ describe("render", () => {
         name: "shell",
         result: { content: "ok", hook: { action: "modified", name: "fmt" } },
       }),
-    ).toBe("[hook] fmt modified Bash input\n[result:ok] ok\n");
+    ).toBe("  ⎿ Hook fmt changed the input\n  ⎿ ok\n");
   });
 
   test("a context reset prints the separator, not the new history", () => {
@@ -91,7 +91,7 @@ describe("render", () => {
   test("turn_end reports non-normal stops", () => {
     expect(render({ type: "turn_end", reason: "end_turn" })).toBe("\n");
     expect(render({ type: "turn_end", reason: "max_iterations" })).toBe(
-      "\n[stopped: max_iterations]\n",
+      "\n○ Warning · Stopped · the round limit was reached\n",
     );
   });
 });
@@ -122,8 +122,8 @@ describe("AnswerSplit", () => {
       { type: "turn_end", reason: "end_turn" },
     ]);
     expect(out).toBe("Let me look.\nIt is 42.\n");
-    expect(err).toContain("[tool] shell {}");
-    expect(err).toContain("[result:ok] ok");
+    expect(err).toContain("● Bash {}");
+    expect(err).toContain("  ⎿ ok");
     expect(err).not.toContain("tokens");
     expect(err).toContain("└─ explore: d");
     expect(err).not.toContain("42");
@@ -154,14 +154,14 @@ describe("AnswerSplit", () => {
 
   test("a privacy_notice is shown on stderr with its kind (docs/feat/mobile-sensors-tools.md D5)", () => {
     expect(render({ type: "privacy_notice", text: "Sensor data goes to the model." })).toBe(
-      "\n[privacy] Sensor data goes to the model.\n",
+      "\n○ Sensor data goes to the model.\n",
     );
     const shown = run([
       { type: "privacy_notice", text: "Sensor data goes to the model." },
       { type: "turn_end", reason: "end_turn" },
     ]);
     expect(shown.out).toBe("");
-    expect(shown.err).toContain("[privacy] Sensor data goes to the model.");
+    expect(shown.err).toContain("○ Sensor data goes to the model.");
   });
 
   test("history_repaired is noticed once per AnswerSplit (one-shot CLI: one line per run)", () => {
@@ -183,7 +183,7 @@ describe("AnswerSplit", () => {
       { type: "turn_end", reason: "max_iterations" },
     ]);
     expect(stopped.out).toBe("partial\n");
-    expect(stopped.err).toBe("[stopped: max_iterations]\n");
+    expect(stopped.err).toBe("○ Warning · Stopped · the round limit was reached\n");
   });
 
   test("answer parts with no trace between them are never split", () => {
@@ -200,8 +200,8 @@ describe("AnswerSplit", () => {
   test("an error goes on its own screen line: after a mid-line answer, and none at a line start", () => {
     const mid = new AnswerSplit(true);
     mid.push({ type: "text", delta: "Hello wor" });
-    expect(mid.error("boom")).toBe("\n[error] boom\n");
-    expect(new AnswerSplit().error("boom")).toBe("[error] boom\n");
+    expect(mid.error("boom")).toBe("\nError · Couldn't finish the turn\n  ⎿ boom\n");
+    expect(new AnswerSplit().error("boom")).toBe("Error · Couldn't finish the turn\n  ⎿ boom\n");
   });
 
   test("stdout redirected: stderr has no leading or trailing blank line, stdout is the exact answer", () => {
@@ -214,12 +214,12 @@ describe("AnswerSplit", () => {
       { type: "turn_end", reason: "end_turn" },
     ]);
     expect(out).toBe("ciao\n");
-    expect(err).toBe("[tool] shell {}\n[result:ok] ok\n");
+    expect(err).toBe("● Bash {}\n  ⎿ ok\n");
     const first = run([
       { type: "tool_start", id: "1", name: "shell", arguments: "{}" },
       { type: "turn_end", reason: "end_turn" },
     ]);
-    expect(first.err).toBe("[tool] shell {}\n");
+    expect(first.err).toBe("● Bash {}\n");
   });
 
   test("one terminal: a trace never glues to a mid-line answer, and no blank line at a line start", () => {
@@ -238,12 +238,12 @@ describe("AnswerSplit", () => {
         { type: "tool_start", id: "1", name: "shell", arguments: "{}" },
         { type: "turn_end", reason: "end_turn" },
       ]),
-    ).toBe("Let me look.\n[tool] shell {}\n");
+    ).toBe("Let me look.\n● Bash {}\n");
     expect(
       screen([
         { type: "text", delta: "Line.\n" },
         { type: "tool_start", id: "1", name: "shell", arguments: "{}" },
       ]),
-    ).toBe("Line.\n[tool] shell {}\n");
+    ).toBe("Line.\n● Bash {}\n");
   });
 });

@@ -261,7 +261,7 @@ describe("logsCommand: the file it reads", () => {
     expect(run.code).toBe(0);
     expect(run.out).toContain("round  model  msgs  input  output  cached");
     expect(run.out).toContain("total");
-    expect(run.out).toContain("2 round(s), 260 in / 16 out");
+    expect(run.out).not.toContain("round(s)"); // OD5: the total row says it
     // The table REPLACES the event stream.
     expect(run.out).not.toContain("turn end t1");
     const json = await logs([id, "--usage", "--json"]);
@@ -282,7 +282,8 @@ describe("logsCommand: the file it reads", () => {
     await writeLaptop(id, sampleLog("n"));
     const run = await logs([id, "--usage"]);
     expect(run.code).toBe(0);
-    expect(run.out).toContain("no token usage was recorded");
+    expect(run.out).toBe("");
+    expect(run.err).toContain("No token usage recorded");
     expect(run.out).not.toContain("total");
   });
 

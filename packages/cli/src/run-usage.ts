@@ -17,7 +17,7 @@
  */
 import type { AgentEvent } from "@tentacle/agent";
 import type { KnownLogEntry } from "@tentacle/protocol";
-import { type UsageRow, usageRows, usageTotals } from "./usage-report.ts";
+import { type UsageRow, usageRows, usageSummary, usageTotals } from "./usage-report.ts";
 
 export class RunUsage {
   private readonly rows: UsageRow[] = [];
@@ -64,31 +64,19 @@ export class RunUsage {
     }
   }
 
-  /** The summary line (no `\n`), `wallMs` being what the user waited. */
+  /**
+   * The summary text (no `\n`; the caller writes it as `say.info`), `wallMs`
+   * being what the user waited: `Usage · rounds=… wall=1.5s` (OD5).
+   */
   line(wallMs: number): string {
-    const wall = `wall=${(wallMs / 1000).toFixed(1)}s`;
     const t = usageTotals(this.logRows.length > 0 ? this.logRows : this.rows);
-    const parts: string[] = [`rounds=${t.rounds}`];
-    if (t.rounds === 0) {
-      parts.push("(the provider reported no usage)", wall);
-    } else {
-      parts.push(
-        `prompt=${t.promptTokens}`,
-        `cached=${t.cachedRows === 0 ? "—" : t.cachedPromptTokens}`,
-        `completion=${t.completionTokens}`,
-        wall,
-      );
-      if (t.cachedRows > 0 && t.cachedRows < t.rounds) {
-        parts.push(`cachedRounds=${t.cachedRows}/${t.rounds}`);
-      }
-    }
-    if (this.subagentRounds > 0) {
-      parts.push(
-        `subagentRounds=${this.subagentRounds}`,
-        `subagentPrompt=${this.subagentPrompt}`,
-        `subagentCompletion=${this.subagentCompletion}`,
-      );
-    }
-    return `[usage] ${parts.join(" ")}`;
+    return `Usage · ${usageSummary(t, {
+      wallMs,
+      subagent: {
+        rounds: this.subagentRounds,
+        prompt: this.subagentPrompt,
+        completion: this.subagentCompletion,
+      },
+    })}`;
   }
 }

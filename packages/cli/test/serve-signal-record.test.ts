@@ -64,7 +64,7 @@ describe("a signalled serve removes its record", () => {
           }),
         );
         // The signal handlers are installed before the listening line is printed.
-        await untilAsync(async () => log.includes("daemon listening on"), 75_000);
+        await untilAsync(async () => log.includes(" listening url="), 75_000);
         expect(names(daemons)).toEqual([`${child.pid}.json`]);
         child.kill(signal);
         const code = await child.exited;

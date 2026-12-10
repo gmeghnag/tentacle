@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import type { KnownLogEntry } from "@tentacle/protocol";
-import { formatUsage, usageReport, usageRows, usageTotals } from "../src/usage-report.ts";
+import {
+  formatUsage,
+  usageReport,
+  usageRows,
+  usageSummary,
+  usageTotals,
+} from "../src/usage-report.ts";
 
 // docs/feat/token-usage-log.md: `tentacle logs --usage`'s deciding — the rows,
 // the totals and the plain-text table. Each test names the mutation that turns
@@ -107,34 +113,51 @@ describe("formatUsage", () => {
     ]);
     const out = formatUsage(report);
     const lines = out.trimEnd().split("\n");
-    // header + 2 rows + total + the summary line
-    expect(lines).toHaveLength(5);
+    // header + 2 rows + total: the `total` row says the sums (OD5: no prose line under it)
+    expect(lines).toHaveLength(4);
     expect(lines[0]).toBe("round  model  msgs  input  output  cached  model s");
     expect(lines[1]).toBe("   r0     m1     2    100       7      90        —");
     // The second row reported neither a model nor a cache split: `—`, never 0.
     // (No anchor precedes the first usage entry: no model time; the second anchors on it.)
     expect(lines[2]).toBe("final      —     6    160       9       —      0.0");
     expect(lines[3]).toBe("total      —     —    260      16      90      0.0");
-    expect(out).toContain("2 round(s), 260 in / 16 out");
-    expect(out).toContain("90 of the input served from cache (over 1 round(s))");
+    expect(out).not.toContain("[usage]");
   });
 
-  test("no cache split anywhere: a `—` total and a line that says so", () => {
+  test("no cache split anywhere: a `—` total", () => {
     // Mutation: print `0` instead of `—` → the reader believes a full miss was measured.
     const out = formatUsage(
       usageReport([usage({ round: 0, promptTokens: 4, completionTokens: 1 })]),
     );
-    expect(out).toContain("the provider reported no cache split");
-    expect(out).not.toContain("served from cache (over");
-    expect(out.trimEnd().split("\n").at(-2)).toBe(
+    expect(out.trimEnd().split("\n").at(-1)).toBe(
       "total      —     —      4       1       —        —",
     );
   });
 
-  test("an empty report says nothing was recorded, and exits happily", () => {
+  test("an empty report draws no table (the caller says so on stderr)", () => {
     // Mutation: return the table with a 0/0 total → a run that measured nothing reads as free.
-    expect(formatUsage(usageReport([other({})]))).toBe(
-      "[usage] no token usage was recorded in this session's current segment\n",
+    expect(formatUsage(usageReport([other({})]))).toBe("");
+  });
+
+  test("usageSummary (OD5): the k=v keys scripts grep; `not reported` with no rounds", () => {
+    const t = {
+      rounds: 3,
+      promptTokens: 1200,
+      completionTokens: 300,
+      cachedPromptTokens: 800,
+      cachedRows: 3,
+    };
+    expect(usageSummary(t, { wallMs: 1500 })).toBe(
+      "rounds=3 prompt=1200 cached=800 completion=300 wall=1.5s",
     );
+    const none = {
+      rounds: 0,
+      promptTokens: 0,
+      completionTokens: 0,
+      cachedPromptTokens: 0,
+      cachedRows: 0,
+    };
+    expect(usageSummary(none, { wallMs: 1500 })).toBe("not reported · wall=1.5s");
+    expect(usageSummary(none)).toBe("not reported");
   });
 });

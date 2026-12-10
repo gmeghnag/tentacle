@@ -132,16 +132,16 @@ describe("runRepl error placement", () => {
   test("an error after streamed text starts on its own line (never glued)", async () => {
     // Mutation: no lead newline -> glued to the text.
     const r = await errorOut("Hello wor");
-    expect(r.screen).toContain("Hello wor\n[error] ");
+    expect(r.screen).toContain("Hello wor\nError · Couldn't finish the turn");
     // The partial answer is stdout's; the error is stderr's.
     expect(r.out).toBe("Hello wor");
-    expect(r.err).toContain("[error] ");
+    expect(r.err).toContain("Error · Couldn't finish the turn");
   });
 
   test("an error with nothing written yet adds no blank line", async () => {
     // Mutation: always a lead newline -> a blank line before the error.
     const r = await errorOut("");
-    expect(r.screen).toContain("to quit.\n[error] ");
+    expect(r.screen).toContain("to quit.\nError · Couldn't finish the turn");
     expect(r.out).toBe("");
   });
 });

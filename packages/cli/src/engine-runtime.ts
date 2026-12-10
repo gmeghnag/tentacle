@@ -94,7 +94,7 @@ import {
   residentStopCommand,
   residentStopVerdict,
 } from "./pod-resident.ts";
-import { markStillUp, openDaemonLog, recordFailure, tildePath } from "./pod-stderr-log.ts";
+import { logLine, markStillUp, openDaemonLog, recordFailure, tildePath } from "./pod-stderr-log.ts";
 import { type Voice, createVoice, msg } from "./say.ts";
 import type { SessionSaver } from "./session-saver.ts";
 import { StatusLine } from "./status-line.ts";
@@ -255,12 +255,19 @@ function statusLineFor(
 }
 
 /**
- * The ONE line a failed run/attach prints in place of the old stderr dump:
- * `[container] <name>: daemon stopped unexpectedly · log: ~/…/daemon.log`.
+ * The ONE report a failed run/attach prints in place of the old stderr dump:
+ * `Error · The agent daemon in <name> stopped unexpectedly` / `  ⎿ log ~/…/daemon.log`.
  */
-export function quitReport(noun: string, name: string, logPath: string | undefined): string {
-  const where = logPath === undefined ? "" : ` · log: ${tildePath(logPath)}`;
-  return `[${noun}] ${name}: daemon stopped unexpectedly${where}\n`;
+export function quitReport(
+  name: string,
+  logPath: string | undefined,
+  say: Voice = createVoice({ colour: false }),
+): string {
+  return say.error("run.daemon_stopped", {
+    what: `The agent daemon in ${name} stopped unexpectedly`,
+    ...(logPath === undefined ? {} : { why: `log ${tildePath(logPath)}` }),
+    exit: 1,
+  });
 }
 
 /** `startEngineRuntime`'s deps (`run`). */
@@ -646,11 +653,12 @@ async function provisionNamed(
   // (the `log` sink), so transcripts stay readable.
   const status = statusLineFor(deps);
   const info = deps.info ?? deps.log;
+  const say = deps.voice ?? createVoice({ colour: false });
   const phase = (text: string): void => {
     if (status) {
       status.set(text);
     } else {
-      info(`${text}\n`);
+      info(say.progress("run.phase", text));
     }
   };
 
@@ -663,7 +671,7 @@ async function provisionNamed(
   // Short on purpose (round 4): no socket path / discovery note, no hidden-paths
   // list (the y/N prompt said it); the engine's place goes to the run's log file.
   const mounted = workspace ? ` — workspace ${workspace.target} (rw)` : "";
-  phase(`[${host.noun}] creating ${name} (image ${deps.image})${mounted}…`);
+  phase(`Creating ${name} (image ${deps.image})${mounted}…`);
   try {
     // Errors arrive translated (e.g. a missing k8s namespace → actionable).
     await host.create(name, deps.image, {
@@ -687,9 +695,10 @@ async function provisionNamed(
     try {
       forgetKept = deps.recordKept(name);
     } catch (error) {
-      notRecorded = `[${host.noun}] warning: ${name} is not in \`tentacle ps\` (could not record it: ${
-        error instanceof Error ? error.message : String(error)
-      }) — remove it yourself when done\n`;
+      notRecorded = say.warning("run.not_recorded", {
+        what: `${name} is not in tentacle ps`,
+        why: `could not record it: ${error instanceof Error ? error.message : String(error)} — remove it yourself when done`,
+      });
     }
   }
   // ONE short line (docs/feat/run-prompt.md): `attach <name>` finds the engine
@@ -698,7 +707,7 @@ async function provisionNamed(
   const attachText = notRecorded && resumeHint ? resumeHint(name) : `tentacle attach ${name}`;
   // docs/feat/cli-voice.md D6: a grey fact, then the command alone, last.
   const keptLine = resumeHint
-    ? (deps.voice ?? createVoice({ colour: false })).render([
+    ? say.render([
         msg.info(
           "run.kept",
           `${name} still running${deps.removedAtEnd ? " · removed when the run ends" : ""}`,
@@ -740,7 +749,12 @@ async function provisionNamed(
       // No relay will ever run to remove it: a leftover, listed in `ps` (Q2).
       if (deps.removedAtEnd && error !== undefined) {
         logKept(
-          `[${host.noun}] ${name} stays up: the run never started · ${attachText} · tentacle rm ${name}\n`,
+          say.error("run.stays_up", {
+            what: `Couldn't start the run in ${name}`,
+            why: `${name} stays up · to look: ${attachText}`,
+            next: `tentacle rm ${name}`,
+            exit: 1,
+          }),
         );
       } else if (error !== undefined && !notRecorded) {
         // A kept workload the failure leaves up: the one `failed:` line says how
@@ -779,12 +793,12 @@ async function provisionNamed(
   };
 
   try {
-    phase(`[${host.noun}] waiting for ${name} to become ready…`);
+    phase(`Waiting for ${name}…`);
     await host.waitForReady(name);
     // Where the binary can go, and whether the image already ships THIS
     // laptop's: ONE exec, before any upload. Any failure here throws → the
     // workload is deleted below (or kept, said).
-    const prefix = `[${host.noun} ${name}]`;
+    const prefix = `${host.noun} ${name}:`;
     const expected = await expectedPodBinary(config, deps.appVersion);
     const { parsed, run: placeRun } = await probePlacement(host, name, container, {
       candidates,
@@ -802,7 +816,7 @@ async function provisionNamed(
       const reused = untrustedText(choice.found.stdout.trim().split("\n")[0] ?? "") || "tentacle";
       if (!status) {
         info(
-          `[${host.noun}] ${reused} found in ${name} (the image's); starting the agent daemon\n`,
+          say.info("run.phase", `${reused} found in ${name} (the image's) · starting the agent`),
         );
       }
       return ready(choice.found.path);
@@ -840,7 +854,7 @@ async function provisionNamed(
     // Piped only: in interactive mode the TUI opening IS the confirmation, so
     // no final log line (the status line was already cleared by `finish()`).
     if (!status) {
-      info(`[${host.noun}] ${version} ready in ${name}; starting the agent daemon\n`);
+      info(say.info("run.phase", `${version} ready in ${name} · starting the agent`));
     }
     return ready(binPath);
   } catch (error) {
@@ -908,7 +922,7 @@ export async function startEngineRuntime(
         // Safe here: `dispose()` runs after the TUI has unmounted (left the
         // alt-screen). A failed run says so in one line; a normal quit says nothing.
         if (fault.faulted()) {
-          (deps.info ?? deps.log)(quitReport(host.noun, name, stderr.path));
+          (deps.info ?? deps.log)(quitReport(name, stderr.path, deps.voice));
         }
         removeUnlessKept();
       },
@@ -925,7 +939,7 @@ export async function startEngineRuntime(
       // Laptop-side RPC errors (incl. a local model failure, which the pod only
       // sees opaque) join the log file. They are NOT a failure of the run: the
       // TUI showed the turn's error already.
-      onPeerError: (error) => stderr.onStderr(`[laptop rpc] ${error.message}\n`),
+      onPeerError: (error) => stderr.onStderr(logLine("laptop-rpc", { why: error.message })),
       ...(deps.notify ? { notify: deps.notify } : {}),
     });
     fault.watch(runtime);
@@ -967,11 +981,13 @@ export interface EngineAttachRuntimeDeps {
   readonly resume: SessionRecord | null;
   readonly log: (line: string) => void;
   /**
-   * Where the INFORMATIONAL lines go (the phases, the exit line): the caller
-   * greys them on a terminal. Errors, warnings and the stderr block always go
+   * Where the INFORMATIONAL lines go (the phases, the exit line), already
+   * rendered by {@link voice}. Errors, warnings and the stderr block always go
    * to `log`. Absent: they go to `log` too.
    */
   readonly info?: (line: string) => void;
+  /** The voice of the phase and exit lines (docs/feat/cli-voice.md). Default: no colour. */
+  readonly voice?: Voice;
   /**
    * The terminal `log` writes to (docs/fix/cli-output-streams.md): the startup
    * spinner runs only on a terminal, cut to its width. Default: stderr's.
@@ -1034,15 +1050,16 @@ export async function attachEngineRuntime(
   // Same single-line (TTY) / one-line-per-phase (piped) contract as `run`.
   const status = statusLineFor(deps);
   const info = deps.info ?? deps.log;
+  const say = deps.voice ?? createVoice({ colour: false });
   const phase = (text: string): void => {
     if (status) {
       status.set(text);
     } else {
-      info(`${text}\n`);
+      info(say.progress("run.phase", text));
     }
   };
 
-  phase(`[${host.noun}] attaching to ${name} in ${host.where}…`);
+  phase(`Attaching to ${name} in ${host.where}…`);
   let state: WorkloadState;
   try {
     // A missing workload arrives as an actionable error (wrong name / namespace);
@@ -1076,7 +1093,7 @@ export async function attachEngineRuntime(
   if (moved) {
     deps.notify?.(warning(moved));
     if (!status) {
-      deps.log(`[${host.noun}] ${moved}\n`);
+      deps.log(say.warning("attach.moved", { what: moved }));
     }
   }
 
@@ -1084,7 +1101,7 @@ export async function attachEngineRuntime(
   // wait — `exec` is an attach, not a create, so we do not sit for the full
   // create-flow default.
   if (state.kind === "starting") {
-    phase(`[${host.noun}] waiting for ${name} to become ready…`);
+    phase(`Waiting for ${name}…`);
     try {
       await host.waitForReady(name, { timeoutMs: 60_000 });
     } catch (error) {
@@ -1154,7 +1171,7 @@ export async function attachEngineRuntime(
       // A wrong container surfaces here (the first exec) — translate it.
       throw host.execError(error, { name, container });
     }
-    const prefix = `[${host.noun} ${name}]`;
+    const prefix = `${host.noun} ${name}:`;
     let binPath: string;
     let probe: { readonly exitCode: number | null; readonly stdout: string };
     let found: string;
@@ -1340,7 +1357,10 @@ export async function attachEngineRuntime(
     // Piped only: the TUI opening IS the confirmation in interactive mode.
     if (!status) {
       info(
-        `[${host.noun}] ${version} attached to ${name}; the agent daemon is starting (closing the TUI detaches — the ${host.noun} stays up)\n`,
+        say.info(
+          "run.phase",
+          `${version} attached to ${name} · closing the TUI detaches, the ${host.noun} stays up`,
+        ),
       );
     }
     const target: EngineExecTarget = {
@@ -1377,7 +1397,7 @@ export async function attachEngineRuntime(
         // Safe after the TUI has unmounted (left the alt-screen): a failed attach
         // says so in one line, like `run`; a normal quit says nothing.
         if (fault.faulted()) {
-          info(quitReport(host.noun, name, stderr.path));
+          info(quitReport(name, stderr.path, say));
         }
       },
       permissions: deps.permissions,
@@ -1398,9 +1418,9 @@ export async function attachEngineRuntime(
       onPeerError: (error) =>
         stderr.path === undefined && deps.interactive === false
           ? error instanceof ModelNameRefusedError
-            ? deps.log(`[laptop rpc] ${error.message}`)
+            ? deps.log(logLine("laptop-rpc", { why: error.message }).trimEnd())
             : undefined
-          : stderr.onStderr(`[laptop rpc] ${error.message}\n`),
+          : stderr.onStderr(logLine("laptop-rpc", { why: error.message })),
       ...(deps.notify ? { notify: deps.notify } : {}),
       ...(deps.interactive !== undefined ? { interactive: deps.interactive } : {}),
       ...(deps.sessionId !== undefined ? { sessionId: deps.sessionId } : {}),

@@ -134,7 +134,7 @@ describe("k8s host: byte-identical messages", () => {
         ...commonDeps((l) => logs.push(l)),
       }),
     ).rejects.toThrow(/^namespace "dev" does not exist in this cluster/);
-    expect(logs).toEqual(["[pod] creating p1 (image img:1)…\n"]);
+    expect(logs).toEqual(["Creating p1 (image img:1)…\n"]);
     // Nothing was created → no exit net, no delete.
     expect(kube.calls).toEqual(["create:p1:dev"]);
   });
@@ -150,7 +150,7 @@ describe("k8s host: byte-identical messages", () => {
         ...commonDeps((l) => logs.push(l)),
       }),
     ).rejects.toThrow(/^pod "p" is Failed; cannot attach to a terminated pod$/);
-    expect(logs).toEqual(["[pod] attaching to p in namespace dev…\n"]);
+    expect(logs).toEqual(["Attaching to p in namespace dev…\n"]);
     expect(kube.calls).toEqual(["get:p"]);
   });
 
@@ -168,10 +168,7 @@ describe("k8s host: byte-identical messages", () => {
         ...commonDeps((l) => logs.push(l)),
       }),
     ).rejects.toThrow(/^boom$/);
-    expect(logs).toEqual([
-      "[pod] attaching to p in namespace dev…\n",
-      "[pod] waiting for p to become ready…\n",
-    ]);
+    expect(logs).toEqual(["Attaching to p in namespace dev…\n", "Waiting for p…\n"]);
     expect(kube.calls).toEqual(["get:p", "ready:p:60000"]);
   });
 });

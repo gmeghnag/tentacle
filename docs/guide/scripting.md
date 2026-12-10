@@ -194,3 +194,27 @@ Codes are append-only: a rename or removal is a breaking change, listed under `c
 | `logs.closed` | the watched session closed |
 | `logs.overflow` | the watch overflowed; the stream is incomplete |
 | `logs.evicted` | the watch was evicted: too many watchers |
+| `daemon.log` | a line of `tentacle daemon`'s log: `HH:MM:SS <event> k=v` (the JSON form has `at` and `fields`); the MCP add command is a `command` |
+| `relay.log` | a line of a detached run's relay log (`relay.log`) |
+| `pod.log` | a line of a pod daemon's log, or a laptop note in a run's `daemon.log` |
+| `daemon.local_session` | the daemon was asked to host a local session: it never does; expose it from a TUI |
+| `daemon.no_session` | the daemon was asked to host a session that does not exist |
+| `run.phase` | a step of starting or attaching a pod or container (creating, waiting, ready) |
+| `run.daemon_stopped` | the agent daemon in the pod or container stopped unexpectedly; `why` names its log |
+| `run.stays_up` | a `run --detach --rm` never started; its workload stays (`next` removes it) |
+| `attach.moved` | the workload's folder is not this one: the attach goes on |
+| `run.failed` | a pod or container did not start; `next` removes a workload left up |
+| `attach.not_listed` | no run of that name in `tentacle ps`, and no such workload |
+| `engine.setup_failed` | the engine could not be reached (or the cluster refused the credentials) |
+| `run.detach_failed` | a detached run did not start; its workload stays |
+| `run.relay_slow` | a detached run's relay has not started yet; its log says more |
+| `attach.waiting` | the attach waits: another terminal is taking the run over, or closing it |
+| `attach.session_ended` | the run's session ended (closed by another terminal, ended in the workload, deleted) |
+| `run.not_removed` | the workload stays after the quit (`next` removes it) |
+| `run.removed` | the workload was removed at the quit (or nothing was there to remove) |
+| `daemon.stop_failed` | `daemon stop` did not stop the daemon |
+| `daemon.none` | `daemon stop` found no daemon for this folder |
+| `attach.deprecated` | `tentacle connect` is an old name: use `tentacle attach` |
+| `turn.failed` | a one-shot's turn failed mid-run (it exits 1); `why` says what |
+| `run.usage` | a one-shot's spend: `Usage · rounds= prompt= cached= completion= wall=` |
+| `logs.no_usage` | `logs --usage`: the session recorded no token usage (stdout is empty) |

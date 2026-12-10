@@ -76,12 +76,12 @@ describe("attachCommand / setupFailureLine", () => {
     expect(attachCommand("podman", "c2")).toBe("tentacle attach --engine podman c2");
   });
 
-  test("k8s keeps its historical auth-failure line; docker/podman say failed", () => {
+  test("k8s says it is the cluster's auth; docker/podman say the engine was not reached", () => {
     expect(setupFailureLine("kubernetes", new Error("no kubeconfig"))).toBe(
-      "[pod] cluster auth failed: no kubeconfig\n",
+      "Error · Couldn't authenticate to the cluster\n  ⎿ no kubeconfig\n",
     );
     expect(setupFailureLine("podman", new Error("no Podman socket found"))).toBe(
-      "[container] failed: no Podman socket found\n",
+      "Error · Couldn't reach podman\n  ⎿ no Podman socket found\n",
     );
   });
 });

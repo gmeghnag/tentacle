@@ -155,6 +155,30 @@ export const SAY_CODES = [
   "logs.closed",
   "logs.overflow",
   "logs.evicted",
+  "daemon.log",
+  "relay.log",
+  "pod.log",
+  "daemon.local_session",
+  "daemon.no_session",
+  "run.phase",
+  "run.daemon_stopped",
+  "run.stays_up",
+  "attach.moved",
+  "run.failed",
+  "attach.not_listed",
+  "engine.setup_failed",
+  "run.detach_failed",
+  "run.relay_slow",
+  "attach.waiting",
+  "attach.session_ended",
+  "run.not_removed",
+  "run.removed",
+  "daemon.stop_failed",
+  "daemon.none",
+  "attach.deprecated",
+  "turn.failed",
+  "run.usage",
+  "logs.no_usage",
 ] as const;
 export type SayCode = (typeof SAY_CODES)[number];
 
@@ -246,6 +270,12 @@ function lines(text: string): string[] {
     .split("\n")
     .map((line) => line.replace(/\t/g, " ").replace(CONTROLS, "").trim())
     .filter((line) => line !== "");
+}
+
+/** OD2: a log value in JSON quotes when empty or holding a space, `=` or `"`, so a line splits on spaces. */
+function logValue(value: string | number): string {
+  const shown = field(String(value));
+  return shown === "" || /[\s="]/.test(shown) ? JSON.stringify(shown) : shown;
 }
 
 function two(n: number): string {
@@ -350,7 +380,7 @@ export function createVoice(opts: { colour: boolean; format?: "text" | "json" })
         return `${dim(field(m.command))}\n`;
       case "log": {
         const at = `${two(m.at.getHours())}:${two(m.at.getMinutes())}:${two(m.at.getSeconds())}`;
-        const pairs = Object.entries(m.fields).map(([k, v]) => ` ${field(k)}=${field(String(v))}`);
+        const pairs = Object.entries(m.fields).map(([k, v]) => ` ${field(k)}=${logValue(v)}`);
         return `${at} ${field(m.event)}${pairs.join("")}\n`;
       }
     }
