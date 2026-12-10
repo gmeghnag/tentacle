@@ -434,4 +434,34 @@ and it is not readable from here.
 
 ## Review
 
-*(empty: a mandatory fresh-context review, Size L.)*
+*— claude-opus-5-5, 2026-12-10* (fresh context; same model as the planner, a different model (deepseek) executed)
+
+**Verdict: REQUEST-CHANGES**
+
+1. **HIGH: the gate is red.** `packages/cli/src/render.ts:110` (`stoppedLine`) bakes the literal
+   `` `○ Warning · Stopped · …` ``. `packages/tui/test/notice-typed.test.ts:225-231` forbids a
+   «Warning ·» literal outside `core/src/notice.ts`, so it fails deterministically (also when run
+   alone). Fix: build the line from core (`noticePlainText(warning(...))`), the way the `[empty turn]`
+   row already does. Re-run `bun run check`.
+2. *(low, no block)* `failedLine` is reused for `attach` failures (`main.ts:3299`), so an attach that
+   fails prints `Error · Couldn't start the <noun>`. A `run --detach --rm` that never starts prints two
+   `Error ·` blocks (`engine-runtime.ts:752` `run.stays_up` + `failedLine`). Stale `[usage]`/`[daemon]`
+   comments remain at `run-usage.ts:5`, `pod-stderr-log.ts:22-23`, `oneshot-session.ts:49`, `render.ts:277,284`.
+
+**Gate** (`bun run check`): typecheck ✓, lint ✓ (0/0), tests 26499 pass · 24 skip · 2 fail. The fails are
+(1) above, and `agent/test/harness-worktree.test.ts`, a timeout under load that passes alone (package not
+touched by this diff). No skip was added by the diff. `bun test packages/cli/test`: 4012 pass, 0 fail.
+
+**Mutations** (reverted, `git status` clean): OD2 quoting removed → `say.test.ts` OD2 and
+`output-streams.test.ts` daemon frame fail. `failed · ` dropped from an error result → `render.test.ts`
+fails. Both non-vacuous.
+
+**Attacks tried:** (a) remaining readers of the old tags in `scripts/`, `apps/`, `packages/*/src`: none
+(only stale comments), so the load-bearing assumption holds in-repo. F8 (the bench harness outside the
+repo) stays the orchestrator's pre-merge grep. (b) §7 Ink / untrusted pod text: no new writer; pod text
+still goes through `untrustedText`, and `say` strips controls. (c) `--json` daemon: every line is a
+`daemon.log` object, nothing reaches `cli.text` (test + reading `main.ts:2118-2153`). (d) Voice wiring:
+`workloadDeps`, `joinRun`, attach and relay all get main's `say`. (e) Privacy grep of the diff: clean.
+
+**Executor:** the diff follows the plan closely and the tests are honest, but it reported done without
+a green full gate (finding 1 shows only in the TUI package's scan).
