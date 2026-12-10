@@ -15,6 +15,10 @@ export interface SidebarFact {
   readonly label: string;
   readonly value: string;
   readonly mono: boolean;
+  /** The rail's icon (≤ 800 px) — drawn with the word in `aria-label`/`title`. */
+  readonly glyph: string;
+  /** The rail's word for this fact (never glyph-only). */
+  readonly short: string;
 }
 
 export interface SidebarAgent {
@@ -28,6 +32,8 @@ export interface SidebarAgent {
 
 export interface SidebarView {
   readonly facts: readonly SidebarFact[];
+  /** «1 waiting on your phone»; null when no ask waits. */
+  readonly waiting: { readonly count: number; readonly words: string } | null;
   /** null when the session has no sub-agents: the group is not drawn at all. */
   readonly agents: readonly SidebarAgent[] | null;
 }
@@ -56,18 +62,29 @@ export function sidebarView(input: {
   readonly now: number;
 }): SidebarView {
   const { granted } = input;
+  const fact = (label: string, value: string, glyph: string, mono = false): SidebarFact => ({
+    label,
+    value,
+    mono,
+    glyph,
+    short: label,
+  });
   const facts: SidebarFact[] = [
-    { label: "Session", value: input.title, mono: false },
-    { label: "Computer", value: granted.computerName, mono: false },
+    fact("Session", input.title, "▤"),
+    fact("Computer", granted.computerName, "▭"),
     ...(granted.projectLabel !== undefined
-      ? [{ label: "Project", value: granted.projectLabel, mono: true }]
+      ? [fact("Project", granted.projectLabel, "▣", true)]
       : []),
-    { label: "Permissions", value: granted.scope === "chat" ? "Chat" : "Read only", mono: false },
-    { label: "Approvals", value: "on your phone", mono: false },
-    { label: "Expires", value: expiresFact(granted.expiresAt, input.now), mono: false },
+    fact("Permissions", granted.scope === "chat" ? "Chat" : "Read only", "⚿"),
+    fact("Approvals", "on your phone", "📱"),
+    fact("Expires", expiresFact(granted.expiresAt, input.now), "◷"),
   ];
+  const waiting =
+    input.asks.length > 0
+      ? { count: input.asks.length, words: `${input.asks.length} waiting on your phone` }
+      : null;
   if (input.subagents.length === 0) {
-    return { facts, agents: null };
+    return { facts, waiting, agents: null };
   }
   const mainAsks = input.asks.filter((a) => a.origin === "main").length;
   const main: SidebarAgent = {
@@ -91,5 +108,5 @@ export function sidebarView(input: {
       status: `${row.state} · ${plural(row.toolUses, "tool use", "tool uses")}`,
     }),
   );
-  return { facts, agents: [main, ...children] };
+  return { facts, waiting, agents: [main, ...children] };
 }

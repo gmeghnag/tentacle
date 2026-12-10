@@ -97,7 +97,23 @@ Gate: `bun run check` (typecheck includes `tsc -p apps/web`, `package.json:12`);
 
 ## Execution
 
-*— (not started)*
+*— claude-sonnet-5-5, 2026-12-10*
+
+**Load-bearing check:** passed. `follow-dom.ts:onLayout` (`:38-47`) reads only measured `content`/`viewport` numbers; no scroll code added.
+**Repro (feat):** `rg -n "Ran [0-9]+ tool|@media \(max-width" apps/web/src` → no match before the change.
+**Env note:** the worktree had only the CI-filtered install (no `apps/mobile/node_modules`), so web tests importing the phone's modules failed to resolve `@tentacle/core`; ran `bun install --frozen-lockfile` (node_modules only).
+
+As built, in order:
+1. Red: `tokens.test.ts` failed (`--c-page=null`); `tool-groups.test.ts` failed (module missing). Then `tool-groups.ts` (`groupRows`, `groupWords`) and the `--c-*` tokens in `styles.css` (light + dark): both green.
+2. `sidebar-view.ts`: `waiting`, per-fact `glyph`/`short`; `header-state.ts`: `linkGlyph`. Tests T5/T6 were written after the code (not shown red; checked by the mutation below instead).
+3. `Rows.tsx`: `ToolGroup` (`<details open={words.open}>`, the manual toggle wins until `open` changes) and `ToolDetails` split out of `ToolRow`; `Session.tsx` maps `groupRows(t.rows, isBlockRow)` and shows `linkGlyph` + word; `Sidebar.tsx` renders glyph + label + the waiting item; `styles.css` (centred 760 px column, phone palette, group, composer buttons, `@media (max-width: 800px)` rail).
+4. T7 `modern-shell-render.test.ts` (react-dom/server).
+
+**Drift:** (a) `Composer.tsx` untouched — its existing classes (`.slot`, `.paperclip`) are restyled in CSS only. (b) Rail items carry `title` (not `aria-label` + `role="group"`: Biome `useSemanticElements` rejects it); in the rail the text is visually hidden (clip), not `display:none`, so screen readers still read every word; the waiting item is an `<output>`. T7 asserts `title`. (c) Row `Row` is the phone's union type (`TranscriptRow` does not exist).
+
+**Mutations (run, reverted):** drop the error clause in `groupWords` → 2 fail (`groupWords > errors are words`, T7 group summary); one hex in `--c-accent` → `tokens > light` fails; drop the fact label attribute → T7 sidebar fails.
+**Checks:** `bun test apps/web/test` 151 pass / 0 fail; `tsc -p apps/web` clean; `biome check apps/web` clean; `bun run web:build` OK.
+**Unverified:** the visual screenshots at 1440/800 px, light/dark (no browser harness in the package; `.tentacle/tmp/web-modern-shell/` has none). Verify by serving the built web and comparing to `B.inline.html`.
 
 ## Review
 
