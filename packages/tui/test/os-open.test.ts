@@ -10,8 +10,10 @@ import { artifactCsp } from "@tentacle/core";
 import {
   type OsOpenDeps,
   QUIET_STDIO,
+  type SceneOpenDeps,
   createArtifactOpener,
   createLinkOpener,
+  createSceneOpener,
   osOpenDeps,
   wslPath,
 } from "../src/os-open.ts";
@@ -621,5 +623,206 @@ describe("the production WSL seams (review round 1, finding 3)", () => {
       });
     };
     await expect(wslPath("/T/x.html", run)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+});
+
+// --- T5: the scene opener (docs/feat/scene3d-tui-browser.md) ------------------
+interface SceneFake {
+  readonly deps: SceneOpenDeps;
+  readonly files: Map<string, { bytes: Uint8Array; mode: number; flag: string }>;
+  readonly dirs: { path: string; mode: number }[];
+  readonly spawns: { argv: readonly string[]; opts: unknown }[];
+  readonly unlinked: string[];
+  readonly temps: string[];
+  readonly exits: (() => void)[];
+  readonly mtimes: Map<string, number>;
+  readonly names: Map<string, Set<string>>;
+  add(dir: string, name: string, mtimeMs: number): void;
+}
+
+function sceneFake(
+  over: Partial<SceneOpenDeps> = {},
+  opts: { readonly unwritableCache?: boolean } = {},
+): SceneFake {
+  const f = fake();
+  const files = new Map<string, { bytes: Uint8Array; mode: number; flag: string }>();
+  const dirs: { path: string; mode: number }[] = [];
+  const spawns: { argv: readonly string[]; opts: unknown }[] = [];
+  const unlinked: string[] = [];
+  const temps: string[] = [];
+  const exits: (() => void)[] = [];
+  const mtimes = new Map<string, number>();
+  const names = new Map<string, Set<string>>();
+  const unwritable = (path: string): boolean =>
+    opts.unwritableCache === true && path.startsWith("/CACHE");
+  const join = (a: string, b: string): string => `${a.replace(/\/$/, "")}/${b}`;
+  const deps: SceneOpenDeps = {
+    ...f.deps,
+    env: {},
+    home: () => "/home/u",
+    mkdir: async (path, o) => {
+      if (unwritable(path)) {
+        throw Object.assign(new Error("read-only"), { code: "EACCES" });
+      }
+      dirs.push({ path, mode: o.mode });
+    },
+    writeFile: async (path, bytes, o) => {
+      if (unwritable(path)) {
+        throw Object.assign(new Error("read-only"), { code: "EACCES" });
+      }
+      files.set(path, { bytes, mode: o.mode, flag: o.flag });
+      const slash = path.lastIndexOf("/");
+      const dir = path.slice(0, slash);
+      const name = path.slice(slash + 1);
+      if (!names.has(dir)) {
+        names.set(dir, new Set());
+      }
+      names.get(dir)?.add(name);
+      mtimes.set(path, mtimes.size);
+    },
+    readdir: async (path) => [...(names.get(path) ?? [])],
+    stat: async (path) => ({ mtimeMs: mtimes.get(path) ?? 0 }),
+    unlink: async (path) => {
+      unlinked.push(path);
+      names
+        .get(path.slice(0, path.lastIndexOf("/")))
+        ?.delete(path.slice(path.lastIndexOf("/") + 1));
+    },
+    spawn: (argv, o) => {
+      spawns.push({ argv, opts: o });
+      return f.deps.spawn(argv, o);
+    },
+    tmpdir: () => "/T",
+    mkdtemp: (prefix) => {
+      const dir = `${prefix}${temps.length}`;
+      temps.push(dir);
+      return dir;
+    },
+    onExit: (fn) => exits.push(fn),
+    ...over,
+  };
+  return {
+    deps,
+    files,
+    dirs,
+    spawns,
+    unlinked,
+    temps,
+    exits,
+    mtimes,
+    names,
+    add(dir, name, mtimeMs) {
+      if (!names.has(dir)) {
+        names.set(dir, new Set());
+      }
+      names.get(dir)?.add(name);
+      mtimes.set(join(dir, name), mtimeMs);
+    },
+  };
+}
+
+const SCENE_NAME = "scene-0123456789abcdef.html";
+
+describe("T5 — createSceneOpener: the cache file", () => {
+  test("writes under $XDG_CACHE_HOME/tentacle/scene3d, 0700/0600, never the cwd", async () => {
+    const f = sceneFake({ env: { XDG_CACHE_HOME: "/CACHE" } });
+    const path = await createSceneOpener(f.deps).write(SCENE_NAME, "<html></html>");
+    expect(path).toBe(`/CACHE/tentacle/scene3d/${SCENE_NAME}`);
+    expect(f.dirs).toEqual([{ path: "/CACHE/tentacle/scene3d", mode: 0o700 }]);
+    const written = f.files.get(path);
+    expect(written?.mode).toBe(0o600);
+    expect(written?.flag).toBe("w");
+    expect(path.startsWith(process.cwd())).toBe(false);
+  });
+
+  test("a relative XDG_CACHE_HOME is ignored: home's .cache is used", async () => {
+    const f = sceneFake({ env: { XDG_CACHE_HOME: "cache" } });
+    expect(await createSceneOpener(f.deps).write(SCENE_NAME, "x")).toBe(
+      `/home/u/.cache/tentacle/scene3d/${SCENE_NAME}`,
+    );
+  });
+
+  test("an unwritable cache falls back to the per-process temp dir, never the workspace", async () => {
+    const f = sceneFake({ env: { XDG_CACHE_HOME: "/CACHE" } }, { unwritableCache: true });
+    const path = await createSceneOpener(f.deps).write(SCENE_NAME, "x");
+    expect(path).toBe(`/T/tentacle-scene3d-0/${SCENE_NAME}`);
+    expect(path.startsWith(process.cwd())).toBe(false);
+  });
+
+  test("a name outside the scene shape is refused before any write", async () => {
+    const f = sceneFake();
+    const opener = createSceneOpener(f.deps);
+    for (const name of ["../x.html", "scene-XYZ.html", "plan.html", "scene-0123456789abcde.html"]) {
+      await expect(opener.write(name, "x")).rejects.toThrow(/not a scene file name/);
+    }
+    expect(f.files.size).toBe(0);
+    expect(f.dirs).toHaveLength(0);
+  });
+
+  test("nothing is removed at exit: an ssh/phone path outlives the TUI", async () => {
+    const f = sceneFake();
+    await createSceneOpener(f.deps).write(SCENE_NAME, "x");
+    expect(f.exits).toHaveLength(0);
+  });
+
+  test("pruning keeps the newest 20 pages", async () => {
+    const f = sceneFake({ env: { XDG_CACHE_HOME: "/CACHE" } });
+    const dir = "/CACHE/tentacle/scene3d";
+    for (let n = 0; n < 21; n++) {
+      f.add(dir, `scene-${n.toString(16).padStart(16, "0")}.html`, n);
+    }
+    await createSceneOpener(f.deps).write(SCENE_NAME, "x");
+    // 22 candidates, keep 20: the two oldest are unlinked.
+    expect(f.unlinked).toHaveLength(2);
+    expect(f.unlinked).toContain(`${dir}/scene-0000000000000000.html`);
+    expect(f.unlinked).toContain(`${dir}/scene-0000000000000001.html`);
+  });
+});
+
+describe("T5 — createSceneOpener: open + browserAvailable", () => {
+  test("`open <path>` is ONE argv spawn on macOS, quiet stdio", async () => {
+    const f = sceneFake();
+    await createSceneOpener(f.deps).open("/CACHE/tentacle/scene3d/x.html");
+    expect(f.spawns).toHaveLength(1);
+    expect(f.spawns[0]?.argv).toEqual(["open", "/CACHE/tentacle/scene3d/x.html"]);
+    expect(f.spawns[0]?.opts).toEqual(QUIET_STDIO);
+  });
+
+  test("xdg-open elsewhere, through the same launch", async () => {
+    const f = sceneFake({ platform: "linux", env: { DISPLAY: ":0" } });
+    await createSceneOpener(f.deps).open("/x.html");
+    expect(f.spawns[0]?.argv).toEqual(["xdg-open", "/x.html"]);
+  });
+
+  test("a missing opener rejects with ENOENT (the App's no-browser path)", async () => {
+    const f = sceneFake({ env: {} });
+    const opener = createSceneOpener({
+      ...f.deps,
+      spawn: () => {
+        throw Object.assign(new Error("no open"), { code: "ENOENT" });
+      },
+    });
+    await expect(opener.open("/x.html")).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  test("SSH, a bare Linux server, and a display are read from the environment", () => {
+    const darwin = sceneFake();
+    expect(createSceneOpener(darwin.deps).browserAvailable()).toBe(true);
+    expect(
+      createSceneOpener(sceneFake({ env: { SSH_CONNECTION: "1 2 3 4" } }).deps).browserAvailable(),
+    ).toBe(false);
+    expect(
+      createSceneOpener(sceneFake({ env: { SSH_TTY: "/dev/pts/1" } }).deps).browserAvailable(),
+    ).toBe(false);
+    const linux = (env: Record<string, string | undefined>): boolean =>
+      createSceneOpener(sceneFake({ platform: "linux", env }).deps).browserAvailable();
+    expect(linux({})).toBe(false);
+    expect(linux({ DISPLAY: ":0" })).toBe(true);
+    expect(linux({ WAYLAND_DISPLAY: "wayland-0" })).toBe(true);
+    expect(
+      createSceneOpener(
+        sceneFake({ platform: "linux", wsl: () => true, env: {} }).deps,
+      ).browserAvailable(),
+    ).toBe(true);
   });
 });

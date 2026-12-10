@@ -817,3 +817,13 @@ describe("frameLines (a pipe read is not a line)", () => {
     expect(flushLines(new Uint8Array(0))).toEqual([]);
   });
 });
+
+describe("remote-only split (docs/feat/m1-app-build.md)", () => {
+  // Remote-only passes no `hosts`: every shard is on the one build host, so the
+  // perf flow may land anywhere — and must land somewhere, never dropped.
+  test("without hosts the perf flow's group is placed on some shard", () => {
+    const order = ["a", "90-perf-stream", "b"];
+    const shards = splitShards([["a"], ["90-perf-stream"], ["b"]], new Map(), 2, order);
+    expect(shards.flat().sort()).toEqual(["90-perf-stream", "a", "b"]);
+  });
+});

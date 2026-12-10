@@ -83,6 +83,7 @@ export type ViewerBody =
   | "failed"
   | "share"
   | "chart"
+  | "scene3d"
   | "too-big"
   | "image"
   | "pdf"

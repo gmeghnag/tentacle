@@ -87,6 +87,19 @@ describe("T6b.1 — file names never carry model input", () => {
     // No wrap: a spec is data, not a page (the CSP prefix would corrupt it).
     expect(openPlan(chart, "local").wrap).toBeNull();
   });
+
+  test("a scene3d artifact saves as its canonical scene JSON (docs/feat/scene3d-gallery.md T1)", () => {
+    const scene = meta({
+      kind: "scene3d",
+      mimeType: "application/vnd.tentacle.scene3d+json",
+      title: "Balcone",
+    });
+    expect(saveName(scene)).toBe("Balcone.json");
+    expect(openPlan(scene, "local").file).toBe("ab12cd34.json");
+    expect(openPlan(scene, "local").wrap).toBeNull();
+    // A pod's scene is never opened without the laptop's confirm.
+    expect(openPlan(scene, "pod").kind).toBe("confirm");
+  });
 });
 
 describe("T6b.2 — `other` is save-only, never opened", () => {

@@ -18,6 +18,11 @@ export interface RemoteConfig {
   readonly dir: string;
   /** How much slower a remote simulator is than a local one. */
   readonly slowdown: number;
+  /**
+   * `--remote-only` (E2E_REMOTE_ONLY=1): no local simulator, and the second Mac
+   * also runs the Swift suite and builds the app (docs/feat/m1-app-build.md).
+   */
+  readonly remoteOnly: boolean;
 }
 
 type Env = Record<string, string | undefined>;
@@ -48,15 +53,19 @@ export function parseRemote(
   env: Env,
   home: string,
 ): RemoteConfig | undefined {
-  // A shard child inherits the env: it must never recurse into a remote.
-  if (argv.includes("--shard-of")) {
+  // A shard or prepare child inherits the env: it must never recurse into a remote.
+  if (argv.includes("--shard-of") || argv.includes("--prepare")) {
     return undefined;
   }
   const host = flagValue(argv, "--remote-host") ?? (env.E2E_REMOTE_HOST || undefined);
   const udidFlag = flagValue(argv, "--remote-udid");
+  const remoteOnly = argv.includes("--remote-only") || env.E2E_REMOTE_ONLY === "1";
   if (host === undefined) {
     if (udidFlag !== undefined) {
       throw new Error("--remote-udid needs a remote host (--remote-host or E2E_REMOTE_HOST)");
+    }
+    if (remoteOnly) {
+      throw new Error("--remote-only (E2E_REMOTE_ONLY) needs a remote host (E2E_REMOTE_HOST)");
     }
     return undefined;
   }
@@ -77,11 +86,15 @@ export function parseRemote(
     throw new Error("--hold (E2E_HOLD) is a single-simulator form: it takes no remote host");
   }
   const localList = flagValue(argv, "--udid") ?? env.E2E_SIM_UDID ?? "";
-  if (localList === "") {
+  // Remote-only builds there: a local udid next to it is a mistake, never ignored.
+  if (remoteOnly && localList !== "") {
+    throw new Error("--remote-only takes no local simulator (drop --udid / E2E_SIM_UDID)");
+  }
+  if (!remoteOnly && localList === "") {
     throw new Error("a remote host still needs a local simulator (this Mac builds the app)");
   }
   const labels = new Set<string>();
-  for (const udid of [...parseUdids(localList), ...udids]) {
+  for (const udid of [...(localList === "" ? [] : parseUdids(localList)), ...udids]) {
     const label = shardLabel(udid);
     if (labels.has(label)) {
       throw new Error(`two simulators share the same label ${label} (${udid})`);
@@ -104,7 +117,14 @@ export function parseRemote(
   if (sshKey !== undefined && /\s/.test(sshKey)) {
     throw new Error("E2E_REMOTE_SSH_KEY must not contain whitespace");
   }
-  return { host, udids, ...(sshKey === undefined ? {} : { sshKey }), dir, slowdown };
+  return {
+    host,
+    udids,
+    ...(sshKey === undefined ? {} : { sshKey }),
+    dir,
+    slowdown,
+    remoteOnly,
+  };
 }
 
 export function shellQuote(value: string): string {
@@ -285,15 +305,109 @@ export function shardRunArgs(options: {
   ];
 }
 
-export function preflightArgs(dir: string, udids: readonly string[], only?: IosMajor): string[] {
+export function preflightArgs(
+  dir: string,
+  udids: readonly string[],
+  only: IosMajor | undefined,
+  /** False when that host builds the app (remote-only): it needs CocoaPods. */
+  prebuilt: boolean,
+): string[] {
   return [
     dir,
     "--preflight-only",
-    "--prebuilt",
+    ...(prebuilt ? ["--prebuilt"] : []),
     "--udid",
     udids.join(","),
     ...(only === undefined ? [] : ["--ios", String(only)]),
   ];
+}
+
+/** The remote prepare child's run dir (build logs), ABSOLUTE like a shard's. */
+export function remotePrepareDir(dir: string, runId: number): string {
+  return `${remoteShardOf(dir, runId)}/prepare`;
+}
+
+/** The remote prepare child: Swift suite, boot, build or cache hit, one `app-path:`. */
+export function prepareArgs(options: {
+  dir: string;
+  udid: string;
+  runId: number;
+  only: IosMajor | undefined;
+  noAppCache: boolean;
+}): string[] {
+  return [
+    options.dir,
+    "--prepare",
+    remotePrepareDir(options.dir, options.runId),
+    "--udid",
+    options.udid,
+    ...(options.only === undefined ? [] : ["--ios", String(options.only)]),
+    ...(options.noAppCache ? ["--no-app-cache"] : []),
+  ];
+}
+
+/** The line a prepare child prints last when its app is installed. */
+export const APP_PATH_PREFIX = "app-path: ";
+
+/** The app the prepare child reported: its LAST `app-path:` line, whole lines only. */
+export function parseAppPath(output: string): string | undefined {
+  const lines = output.split("\n").filter((line) => line.startsWith(APP_PATH_PREFIX));
+  return lines.at(-1)?.slice(APP_PATH_PREFIX.length);
+}
+
+/** Absolute and plain: a shard hands it to the remote shell as `--app`. */
+const SAFE_APP = /^\/[\w./-]+\.app$/;
+
+/**
+ * What a prepare child's end means here. A lost connection or a kill (255,
+ * `null`) is 3: the build did not finish, and with no local simulator there is
+ * nothing to fall back to. A finished one without a usable app is 1 (as the
+ * local path's "no .app path"); any other code keeps its meaning.
+ */
+export function prepareCode(code: number | null, appPath: string | undefined): number {
+  if (code === null || code === 255) {
+    return 3;
+  }
+  if (code === 0 && (appPath === undefined || !SAFE_APP.test(appPath))) {
+    return 1;
+  }
+  return code;
+}
+
+/** Where each step of a parallel gate runs — the ONE place its mode is decided. */
+export interface GateSteps {
+  /** The local device check and `missingPrerequisites`. */
+  readonly localChecks: boolean;
+  readonly swift: "local" | "remote";
+  /** "local+copy": built here, rsynced to the remote (the mixed form). */
+  readonly app: "local" | "local+copy" | "remote";
+  /** No `hosts` for the split: the perf flow may land on any shard. */
+  readonly perfAnywhere: boolean;
+  /** The remote preflight skips CocoaPods (it does not build). */
+  readonly preflightPrebuilt: boolean;
+}
+
+export function gateSteps(options: { local: number; remote?: RemoteConfig }): GateSteps {
+  const { local, remote } = options;
+  if (remote?.remoteOnly === true) {
+    if (local > 0) {
+      throw new Error("--remote-only takes no local simulator");
+    }
+    return {
+      localChecks: false,
+      swift: "remote",
+      app: "remote",
+      perfAnywhere: true,
+      preflightPrebuilt: false,
+    };
+  }
+  return {
+    localChecks: true,
+    swift: "local",
+    app: remote === undefined ? "local" : "local+copy",
+    perfAnywhere: remote === undefined,
+    preflightPrebuilt: true,
+  };
 }
 
 /** Resolved on THIS host: the env does not cross ssh. */

@@ -22,7 +22,8 @@ import labels from "../../../apps/browser-extension/src/labels.js" with { type: 
 import ops from "../../../apps/browser-extension/src/ops.js" with { type: "text" };
 // @ts-expect-error see above
 import page from "../../../apps/browser-extension/src/page.js" with { type: "text" };
-// @ts-expect-error see above
+// The `*.html` module declaration (packages/tui/src/scene3d-assets.d.ts) types
+// this import, so no `@ts-expect-error` here.
 import popupHtml from "../../../apps/browser-extension/src/popup.html" with { type: "text" };
 // @ts-expect-error see above
 import popup from "../../../apps/browser-extension/src/popup.js" with { type: "text" };

@@ -48,6 +48,7 @@ const GLYPH: Readonly<Record<ArtifactKind, string>> = {
   markdown: "¶",
   text: "≡",
   chart: "◱",
+  scene3d: "◰",
   other: "▢",
 };
 
@@ -58,6 +59,7 @@ const KIND_LABEL: Readonly<Record<Exclude<ArtifactKind, "image" | "other">, stri
   markdown: "Markdown",
   text: "Text",
   chart: "Chart",
+  scene3d: "3D scene",
 };
 
 const MIME_LABEL: Readonly<Record<string, string>> = {

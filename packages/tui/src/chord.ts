@@ -19,7 +19,7 @@ export const idleChord: ChordState = { armedAt: null };
 
 /**
  * `consumed`: the key was the chord's own (swallow it). `pass`: handle the key
- * as usual. `openArtifact`: `Ctrl+X Ctrl+O` opens the newest artifact
+ * as usual. `openArtifact`: `Ctrl+X Ctrl+O` opens the newest openable (artifact or 3D scene)
  * (docs/feat/model-artifacts.md D8) — a bare `Ctrl+O` stays the expand toggle.
  */
 export type ChordAction = "sendNow" | "openArtifact" | "consumed" | "pass";

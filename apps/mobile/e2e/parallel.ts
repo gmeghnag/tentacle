@@ -18,13 +18,14 @@ import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { $ } from "bun";
 import { type FlowResult, type Verdict, deviceChoice, summaryText, verdictOf } from "./gate.ts";
 import { type IosMajor, missingText } from "./preflight.ts";
 import {
+  type GateSteps,
   RUN_SCRIPT,
   type RemoteConfig,
   flowTimeoutOf,
+  gateSteps,
   rebaseResults,
   remoteAppDir,
   remoteChildCode,
@@ -32,11 +33,12 @@ import {
   shardRunArgs,
   sshArgv,
 } from "./remote-plan.ts";
-import { type RemoteSession, copyApp, fetchShard, openRemote } from "./remote.ts";
+import { type RemoteSession, copyApp, fetchShard, openRemote, prepareRemote } from "./remote.ts";
 import {
   FLOWS,
   REPO,
   RUNS_DIR,
+  bootSimulator as boot,
   flowMetas,
   missingPrerequisites,
   resolveApp,
@@ -100,38 +102,44 @@ export async function runParallel(
   const started = Date.now();
   const runId = started;
   const parentDir = join(RUNS_DIR, String(runId));
+  // Where each step runs (docs/feat/m1-app-build.md): remote-only has no local
+  // simulator, so nothing below touches this Mac's Xcode or simulators.
+  const steps = gateSteps({ local: udids.length, remote: options.remote });
   const firstUdid = udids[0];
-  if (firstUdid === undefined) {
-    console.error("e2e:mobile: no simulator: give a udid, or a comma-separated list");
-    return 2;
-  }
-  // Every simulator must be usable BEFORE anything is built or spawned: an
-  // unknown UDID then costs a second, not a Release build (D2.1).
-  const devicesJson = await simctlDevices();
-  const majors: IosMajor[] = [];
-  for (const udid of udids) {
-    const choice = deviceChoice(devicesJson, udid, options.only);
-    if (choice.kind !== "device") {
-      // A UDID was given, so `majors` (no UDID) cannot happen; `unknown` is the
-      // real case, and its message is the report.
-      console.error(
-        choice.kind === "unknown" ? choice.message : `e2e:mobile: ${udid} is not a device`,
-      );
+  let devicesJson = "";
+  if (steps.localChecks) {
+    if (firstUdid === undefined) {
+      console.error("e2e:mobile: no simulator: give a udid, or a comma-separated list");
       return 2;
     }
-    majors.push(choice.major);
+    // Every simulator must be usable BEFORE anything is built or spawned: an
+    // unknown UDID then costs a second, not a Release build (D2.1).
+    devicesJson = await simctlDevices();
+    const majors: IosMajor[] = [];
+    for (const udid of udids) {
+      const choice = deviceChoice(devicesJson, udid, options.only);
+      if (choice.kind !== "device") {
+        // A UDID was given, so `majors` (no UDID) cannot happen; `unknown` is the
+        // real case, and its message is the report.
+        console.error(
+          choice.kind === "unknown" ? choice.message : `e2e:mobile: ${udid} is not a device`,
+        );
+        return 2;
+      }
+      majors.push(choice.major);
+    }
+    // Every prerequisite ONCE here, before the build: the same probes and the same
+    // per-major runtime rule as the single path (`missingPrerequisites`), so a
+    // missing Maestro or runtime costs a second, not a 10–15 min Release build
+    // ending in two children's exit 2 (D2.1, review round 1 M3). The devices'
+    // majors, deduped: one runtime check per major, one probe for all of them.
+    const missing = await missingPrerequisites(majors);
+    if (missing.length > 0) {
+      console.error(missingText(missing));
+      return 2;
+    }
   }
-  // Every prerequisite ONCE here, before the build: the same probes and the same
-  // per-major runtime rule as the single path (`missingPrerequisites`), so a
-  // missing Maestro or runtime costs a second, not a 10–15 min Release build
-  // ending in two children's exit 2 (D2.1, review round 1 M3). The devices'
-  // majors, deduped: one runtime check per major, one probe for all of them.
-  const missing = await missingPrerequisites(majors);
-  if (missing.length > 0) {
-    console.error(missingText(missing));
-    return 2;
-  }
-  const context = { started, runId, parentDir, firstUdid, devicesJson };
+  const context = { started, runId, parentDir, firstUdid, devicesJson, steps };
   if (options.remote === undefined) {
     return gateRun(udids, options, context, undefined);
   }
@@ -144,6 +152,7 @@ export async function runParallel(
       runId,
       parentDir,
       only: options.only,
+      prebuilt: steps.preflightPrebuilt,
     });
   } catch (error) {
     console.error(`e2e:mobile: ${error instanceof Error ? error.message : String(error)}`);
@@ -164,44 +173,73 @@ async function gateRun(
     started: number;
     runId: number;
     parentDir: string;
-    firstUdid: string;
+    firstUdid: string | undefined;
     devicesJson: string;
+    steps: GateSteps;
   },
   remote: RemoteRun | undefined,
 ): Promise<number> {
-  const { started, runId, parentDir, firstUdid, devicesJson } = context;
+  const { started, runId, parentDir, firstUdid, devicesJson, steps } = context;
   const allUdids = [...udids, ...(remote?.config.udids ?? [])];
-  // The Swift suite ONCE, here: two children running `swift test` would fight
-  // over SwiftPM's `.build` lock, and it tests native sources, not a simulator.
-  const swift = await runSwiftTests();
-  if (swift !== 0) {
-    console.error(`test:swift failed (${swift})`);
-    return 2;
-  }
-  await mkdir(parentDir, { recursive: true });
-  console.log(`e2e:mobile run ${runId} on ${allUdids.length} simulators`);
+  let appSource: string;
+  if (steps.app === "remote") {
+    // Remote-only: the second Mac runs the Swift suite and builds (or reuses its
+    // cached build) in ONE prepare child; its shards install that very path.
+    const firstRemote = remote?.config.udids[0];
+    if (remote === undefined || firstRemote === undefined) {
+      console.error("e2e:mobile: --remote-only needs a remote simulator");
+      return 2;
+    }
+    await mkdir(parentDir, { recursive: true });
+    console.log(`e2e:mobile run ${runId} on ${allUdids.length} remote simulators`);
+    const prepared = await prepareRemote(remote.config, remote.dir, firstRemote, {
+      runId,
+      only: options.only,
+      noAppCache: options.noAppCache,
+      parentDir,
+    });
+    if (prepared.code !== 0 || prepared.appPath === undefined) {
+      console.error(`remote build/install failed (exit ${prepared.code})`);
+      return prepared.code === 0 ? 1 : prepared.code;
+    }
+    appSource = prepared.appPath;
+  } else {
+    if (firstUdid === undefined) {
+      console.error("e2e:mobile: no simulator: give a udid, or a comma-separated list");
+      return 2;
+    }
+    // The Swift suite ONCE, here: two children running `swift test` would fight
+    // over SwiftPM's `.build` lock, and it tests native sources, not a simulator.
+    const swift = await runSwiftTests();
+    if (swift !== 0) {
+      console.error(`test:swift failed (${swift})`);
+      return 2;
+    }
+    await mkdir(parentDir, { recursive: true });
+    console.log(`e2e:mobile run ${runId} on ${allUdids.length} simulators`);
 
-  // The app ONCE, on the first simulator: installing needs it booted, and every
-  // child boots its own later (D5).
-  await boot(firstUdid);
-  const resolved = await resolveApp({
-    device: firstUdid,
-    runDir: parentDir,
-    major: deviceMajor(devicesJson, firstUdid),
-    app: remote === undefined ? undefined : options.app,
-    noAppCache: options.noAppCache,
-  });
-  if (resolved.code !== 0) {
-    console.error(`build/install failed (exit ${resolved.code})`);
-    return resolved.code;
-  }
-  const appSource = resolved.appPath;
-  if (appSource === undefined) {
-    console.error("build/install produced no .app path");
-    return 1;
-  }
-  if (remote !== undefined && !(await copyApp(remote.config, remote.dir, appSource))) {
-    return 3;
+    // The app ONCE, on the first simulator: installing needs it booted, and every
+    // child boots its own later (D5).
+    await boot(firstUdid);
+    const resolved = await resolveApp({
+      device: firstUdid,
+      runDir: parentDir,
+      major: deviceMajor(devicesJson, firstUdid),
+      app: remote === undefined ? undefined : options.app,
+      noAppCache: options.noAppCache,
+    });
+    if (resolved.code !== 0) {
+      console.error(`build/install failed (exit ${resolved.code})`);
+      return resolved.code;
+    }
+    if (resolved.appPath === undefined) {
+      console.error("build/install produced no .app path");
+      return 1;
+    }
+    appSource = resolved.appPath;
+    if (remote !== undefined && !(await copyApp(remote.config, remote.dir, appSource))) {
+      return 3;
+    }
   }
 
   // The split. Quarantined flows never reach a child: the parent reports them
@@ -223,7 +261,9 @@ async function gateRun(
     durations,
     allUdids.length,
     options.flows,
-    remote === undefined
+    // Remote-only: every shard is on the one build host, so plain LPT is exact
+    // and the perf flow is measured where the app was built (decision 3).
+    remote === undefined || steps.perfAnywhere
       ? undefined
       : allUdids.map((_, at) =>
           at < udids.length
@@ -242,6 +282,7 @@ async function gateRun(
     runId,
     udids: allUdids,
     appSource,
+    ...(steps.app === "remote" ? { appHost: "remote" } : {}),
     shards: shards.map((shard) => ({
       label: shard.label,
       udid: shard.udid,
@@ -264,6 +305,12 @@ async function gateRun(
     runId,
     parentDir,
     appSource,
+    remoteApp:
+      remote === undefined
+        ? undefined
+        : steps.app === "remote"
+          ? appSource
+          : remoteAppDir(remote.dir),
     options,
     remote,
   });
@@ -322,12 +369,6 @@ async function gateRun(
   return parallelExitCode(codes, verdict);
 }
 
-/** Boot a simulator and wait for it, the same two commands the single path runs. */
-async function boot(udid: string): Promise<void> {
-  await $`xcrun simctl boot ${udid}`.quiet().nothrow();
-  await $`xcrun simctl bootstatus ${udid} -b`.quiet().nothrow();
-}
-
 /** The iOS major of a validated device (it was already accepted by `deviceChoice`). */
 function deviceMajor(devicesJson: string, udid: string): IosMajor {
   const choice = deviceChoice(devicesJson, udid, undefined);
@@ -381,11 +422,13 @@ async function runChildren(
     runId: number;
     parentDir: string;
     appSource: string;
+    /** The app a remote shard installs: the copied one, or the remote's own build. */
+    remoteApp: string | undefined;
     options: ParallelOptions;
     remote: RemoteRun | undefined;
   },
 ): Promise<readonly (number | null)[]> {
-  const { runId, parentDir, appSource, options, remote } = context;
+  const { runId, parentDir, appSource, remoteApp, options, remote } = context;
   return Promise.all(
     shards.map(async (shard) => {
       const args = [
@@ -415,7 +458,7 @@ async function runChildren(
               shardRunArgs({
                 dir: over.dir,
                 udid: shard.udid,
-                app: remoteAppDir(over.dir),
+                app: remoteApp ?? remoteAppDir(over.dir),
                 flows: shard.flows,
                 runId,
                 flowTimeoutS: flowTimeoutOf(options.flowTimeoutS, process.env),

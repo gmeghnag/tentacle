@@ -71,6 +71,8 @@ const KIND_EXT: Readonly<Record<Exclude<ArtifactKind, "image" | "other">, string
   // (`canonicalChartJson`, docs/feat/model-charts.md D3/C8): the copy a person
   // keeps is the data the tool takes back, never a `.bin` or a prose `.txt`.
   chart: "json",
+  // Likewise a scene's: `canonicalSceneJson` (docs/feat/scene3d-gallery.md T1).
+  scene3d: "json",
 };
 
 /** A saved `other`: a known archive/data type keeps its extension, else `.bin`. */

@@ -135,6 +135,30 @@ describe("openArtifactGallery is the ONE entry (D9)", () => {
     }
   });
 
+  test("a scene3d artifact OPENS as the scene's full screen, and the gallery draws its poster (docs/feat/scene3d-gallery.md)", () => {
+    const viewer = read("src", "screens", "artifacts", "ArtifactViewerModal.tsx");
+    // OD5: the SAME full screen a scene row opens, from the READY read's text,
+    // re-validated by the pure `scene3dSceneView` (never the raw bytes drawn).
+    expect(viewer).toContain('body === "scene3d"');
+    expect(viewer).toContain("scene3dSceneView(text, {");
+    expect(viewer).toMatch(/<RowGuard[\s\S]*?<Scene3dFullScreen[\s\S]*?view=\{sceneView\}/);
+    expect(viewer).toContain('sceneView?.kind === "newer" ? sceneView.message : sceneWords.failed');
+    const gallery = read("src", "screens", "ArtifactGallery.tsx");
+    // The tile's job is the pure module's (cap, decode, re-validation, key).
+    expect(gallery).toContain("scene3dThumbMetas(snapshot.list)");
+    expect(gallery).toContain("scene3dThumbJob(meta, bytes, {");
+    expect(gallery).toContain("scene3dRenderService.request(job)");
+    // OD3: the gallery mounts its OWN hidden renderer, and ONLY while it lists a
+    // scene (a second WebGL page is not free).
+    expect(gallery).toContain("const drawsScenes = snapshot.list.some(wantsScene3dThumbnail);");
+    expect(gallery).toContain("{drawsScenes ? <Scene3dPosterRenderer /> : null}");
+    expect(gallery.match(/<Scene3dPosterRenderer \/>/g)?.length).toBe(1);
+    // Both looks hand the tile its poster job.
+    expect(
+      gallery.match(/poster=\{posters\.get\(posterKey\(item\.newest\.sha256\)\)\}/g)?.length,
+    ).toBe(2);
+  });
+
   test("a chart artifact OPENS as the full-screen chart, and the gallery draws it (T8.1/C8)", () => {
     const viewer = read("src", "screens", "artifacts", "ArtifactViewerModal.tsx");
     // D6: "opening a chart artifact opens the same full-screen chart" — the SAME

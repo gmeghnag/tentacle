@@ -4,6 +4,7 @@ import { createScene3dCache, scene3dPosterPath } from "../src/scene3d-cache.ts";
 import {
   type Scene3dFileStore,
   type Scene3dPosterJob,
+  type Scene3dRenderService,
   type Scene3dRendererPort,
   createScene3dRenderService,
 } from "../src/scene3d-render-service.ts";
@@ -192,18 +193,19 @@ describe("scene3d render service", () => {
   test("content process killed: requeued once on the reloaded page, then failed", async () => {
     const t = fakeTimers();
     const s = createScene3dRenderService({ cache: createScene3dCache(), timers: t.timers });
+    const slot = s.open();
     const p1 = fakePort();
-    s.attach(p1.port, "stamp");
+    slot.attach(p1.port, "stamp");
     s.request(job("a"));
     await flush();
-    s.terminated();
+    slot.terminated();
     expect(p1.reloads()).toBe(1);
     expect(s.state("a")).toEqual({ status: "rendering" });
     const p2 = fakePort();
-    s.attach(p2.port, "stamp");
+    slot.attach(p2.port, "stamp");
     await flush();
     expect(p2.injected.map((r) => r.scene)).toEqual([job("a").canonical]);
-    s.terminated();
+    slot.terminated();
     expect(s.state("a")).toEqual({ status: "failed", retry: true });
     expect(t.count()).toBe(0);
   });
@@ -211,10 +213,11 @@ describe("scene3d render service", () => {
   test("unavailable page: every pending poster fails, and new requests too until a page attaches", async () => {
     const t = fakeTimers();
     const s = createScene3dRenderService({ cache: createScene3dCache(), timers: t.timers });
+    const slot = s.open();
     s.request(job("a"));
     s.request(job("b"));
     expect(s.state("a")).toEqual({ status: "rendering" });
-    s.unavailable();
+    slot.unavailable();
     expect(s.state("a")).toEqual({ status: "failed", retry: true });
     expect(s.state("b")).toEqual({ status: "failed", retry: true });
     s.request(job("c"));
@@ -265,5 +268,245 @@ describe("scene3d render service", () => {
     s.receive(JSON.stringify({ t: "poster", id: p.injected[0]?.id, png: PNG }));
     await flush();
     expect(s.state("a")).toEqual({ status: "done", uri: PNG });
+  });
+});
+
+describe("a STACK of renderers: the gallery's over the session's (docs/feat/scene3d-gallery.md)", () => {
+  const reply = (id: unknown) => JSON.stringify({ t: "poster", id, png: PNG });
+
+  test("detaching the top moves the in-flight AND the pending jobs onto the lower port", async () => {
+    const t = fakeTimers();
+    const s = createScene3dRenderService({ cache: createScene3dCache(), timers: t.timers });
+    const low = fakePort();
+    const top = fakePort();
+    s.attach(low.port, "stamp");
+    const detachTop = s.attach(top.port, "stamp");
+    s.request(job("a"));
+    s.request(job("b"));
+    await flush();
+    expect(top.injected.map((r) => r.scene)).toEqual([job("a").canonical]);
+    expect(low.injected).toEqual([]);
+    detachTop();
+    await flush();
+    expect(low.injected.map((r) => r.scene)).toEqual([job("a").canonical]);
+    s.receive(reply(low.injected[0]?.id));
+    await flush();
+    expect(s.state("a")).toEqual({ status: "done", uri: PNG });
+    expect(low.injected.map((r) => r.scene)).toEqual([job("a").canonical, job("b").canonical]);
+    s.receive(reply(low.injected[1]?.id));
+    await flush();
+    expect(s.state("b")).toEqual({ status: "done", uri: PNG });
+  });
+
+  test("a request made with no page goes to the lower port's file lookup once the top leaves", async () => {
+    const t = fakeTimers();
+    const f = memFiles({ [scene3dPosterPath("low", "a")]: "file://cached-a" });
+    const s = createScene3dRenderService({
+      cache: createScene3dCache(),
+      files: f.store,
+      timers: t.timers,
+    });
+    const low = fakePort();
+    const top = fakePort();
+    s.attach(low.port, "low");
+    const detachTop = s.attach(top.port, "top");
+    detachTop();
+    s.request(job("a"));
+    s.request(job("b"));
+    await flush();
+    expect(s.state("a")).toEqual({ status: "done", uri: "file://cached-a" });
+    expect(low.injected.map((r) => r.scene)).toEqual([job("b").canonical]);
+  });
+
+  test("detaching the lower while the top is active changes nothing", async () => {
+    const t = fakeTimers();
+    const s = createScene3dRenderService({ cache: createScene3dCache(), timers: t.timers });
+    const low = fakePort();
+    const top = fakePort();
+    const detachLow = s.attach(low.port, "stamp");
+    s.attach(top.port, "stamp");
+    s.request(job("a"));
+    await flush();
+    detachLow();
+    await flush();
+    expect(top.injected).toHaveLength(1);
+    expect(s.state("a")).toEqual({ status: "rendering" });
+    s.receive(reply(top.injected[0]?.id));
+    await flush();
+    expect(s.state("a")).toEqual({ status: "done", uri: PNG });
+    expect(low.injected).toEqual([]);
+  });
+
+  test("a timeout on the top removes it: that page reloads, the queue moves down", async () => {
+    const t = fakeTimers();
+    const s = createScene3dRenderService({ cache: createScene3dCache(), timers: t.timers });
+    const low = fakePort();
+    const top = fakePort();
+    s.attach(low.port, "stamp");
+    s.attach(top.port, "stamp");
+    s.request(job("a"));
+    s.request(job("b"));
+    await flush();
+    t.fire();
+    await flush();
+    expect(s.state("a")).toEqual({ status: "failed", retry: true });
+    expect(top.reloads()).toBe(1);
+    expect(low.reloads()).toBe(0);
+    expect(low.injected.map((r) => r.scene)).toEqual([job("b").canonical]);
+  });
+
+  test("a job in flight on the lower port times out on THAT port, not the top", async () => {
+    const t = fakeTimers();
+    const s = createScene3dRenderService({ cache: createScene3dCache(), timers: t.timers });
+    const low = fakePort();
+    const top = fakePort();
+    s.attach(low.port, "stamp");
+    s.request(job("a"));
+    s.request(job("b"));
+    await flush();
+    s.attach(top.port, "stamp");
+    await flush();
+    expect(top.injected).toEqual([]); // one in flight, on the lower
+    t.fire();
+    await flush();
+    expect(low.reloads()).toBe(1);
+    expect(top.reloads()).toBe(0);
+    expect(top.injected.map((r) => r.scene)).toEqual([job("b").canonical]);
+  });
+
+  test("a stale detach (twice, or after a re-attach) is a no-op", async () => {
+    const t = fakeTimers();
+    const s = createScene3dRenderService({ cache: createScene3dCache(), timers: t.timers });
+    const low = fakePort();
+    const top = fakePort();
+    s.attach(low.port, "stamp");
+    const detachTop = s.attach(top.port, "stamp");
+    detachTop();
+    const again = fakePort();
+    s.attach(again.port, "stamp");
+    detachTop();
+    s.request(job("a"));
+    await flush();
+    expect(again.injected).toHaveLength(1);
+    expect(low.injected).toEqual([]);
+  });
+});
+
+/**
+ * A mounted renderer, as `Scene3dPosterRenderer` drives its slot: one slot at
+ * mount; a reload asked by the service loads a fresh page, which attaches again
+ * (`onLoadEnd`) through the SAME slot.
+ */
+function mounted(s: Scene3dRenderService) {
+  const slot = s.open();
+  const page = fakePort();
+  const port: Scene3dRendererPort = {
+    inject: (script) => page.port.inject(script),
+    reload() {
+      page.port.reload();
+      queueMicrotask(() => slot.attach(port, "stamp"));
+    },
+  };
+  slot.attach(port, "stamp");
+  return { slot, injected: page.injected, reloads: page.reloads };
+}
+
+describe("each renderer keeps its slot: page events touch only that page (fix round 1)", () => {
+  const reply = (id: unknown) => JSON.stringify({ t: "poster", id, png: PNG });
+  const scenes = (r: { injected: Record<string, unknown>[] }) => r.injected.map((x) => x.scene);
+
+  test("a covered page that times out reloads into ITS slot: the gallery's tiles stay on the gallery's page", async () => {
+    const t = fakeTimers();
+    const s = createScene3dRenderService({ cache: createScene3dCache(), timers: t.timers });
+    const session = mounted(s);
+    s.request(job("row")); // a transcript poster in flight on the session page
+    await flush();
+    const gallery = mounted(s); // the gallery opens over it
+    t.fire(); // the covered session page never answers
+    await flush();
+    expect(session.reloads()).toBe(1);
+    expect(gallery.reloads()).toBe(0);
+    s.request(job("tile"));
+    await flush();
+    expect(scenes(gallery)).toEqual([job("tile").canonical]);
+    expect(scenes(session)).toEqual([job("row").canonical]);
+    s.receive(reply(gallery.injected[0]?.id));
+    await flush();
+    expect(s.state("tile")).toEqual({ status: "done", uri: PNG });
+    gallery.slot.close(); // back to the session: its reloaded page is asked again
+    s.request(job("row"));
+    await flush();
+    expect(scenes(session)).toEqual([job("row").canonical, job("row").canonical]);
+  });
+
+  test("a covered page's webgl failure reloads into ITS slot, under the gallery's", async () => {
+    const t = fakeTimers();
+    const s = createScene3dRenderService({ cache: createScene3dCache(), timers: t.timers });
+    const session = mounted(s);
+    s.request(job("row"));
+    await flush();
+    const gallery = mounted(s);
+    s.receive(JSON.stringify({ t: "failed", id: session.injected[0]?.id, code: "webgl" }));
+    await flush();
+    expect(session.reloads()).toBe(1);
+    s.request(job("tile"));
+    await flush();
+    expect(scenes(gallery)).toEqual([job("tile").canonical]);
+    expect(scenes(session)).toEqual([job("row").canonical]);
+  });
+
+  test("the covered page's process killed: THAT page reloads, the gallery's job is untouched", async () => {
+    const t = fakeTimers();
+    const s = createScene3dRenderService({ cache: createScene3dCache(), timers: t.timers });
+    const session = mounted(s);
+    const gallery = mounted(s);
+    s.request(job("tile"));
+    await flush();
+    session.slot.terminated();
+    await flush();
+    expect(session.reloads()).toBe(1);
+    expect(gallery.reloads()).toBe(0);
+    expect(s.state("tile")).toEqual({ status: "rendering" });
+    s.receive(reply(gallery.injected[0]?.id));
+    await flush();
+    expect(s.state("tile")).toEqual({ status: "done", uri: PNG });
+    gallery.slot.close();
+    s.request(job("row"));
+    await flush();
+    expect(scenes(session)).toEqual([job("row").canonical]);
+    expect(t.count()).toBe(1); // in flight on a live page, not waiting out a dead one
+  });
+
+  test("the gallery's page unavailable: its job moves to the session page, nothing fails", async () => {
+    const t = fakeTimers();
+    const s = createScene3dRenderService({ cache: createScene3dCache(), timers: t.timers });
+    const session = mounted(s);
+    const gallery = mounted(s);
+    s.request(job("tile"));
+    await flush();
+    gallery.slot.unavailable();
+    await flush();
+    expect(s.state("tile")).toEqual({ status: "rendering" });
+    expect(scenes(session)).toEqual([job("tile").canonical]);
+    s.request(job("row"));
+    expect(s.state("row")).toEqual({ status: "rendering" });
+    s.receive(reply(session.injected[0]?.id));
+    await flush();
+    expect(scenes(session)).toEqual([job("tile").canonical, job("row").canonical]);
+  });
+
+  test("a page that loads after its renderer left is never asked; close twice is a no-op", async () => {
+    const t = fakeTimers();
+    const s = createScene3dRenderService({ cache: createScene3dCache(), timers: t.timers });
+    const session = mounted(s);
+    const late = s.open();
+    late.close();
+    late.close();
+    const p = fakePort();
+    late.attach(p.port, "stamp");
+    s.request(job("a"));
+    await flush();
+    expect(p.injected).toEqual([]);
+    expect(scenes(session)).toEqual([job("a").canonical]);
   });
 });

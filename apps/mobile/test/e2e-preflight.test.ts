@@ -366,3 +366,47 @@ describe("firstDevice against the real simctl shapes", () => {
     expect(firstDevice(json, 26)).toBe("0FA4B51F-A0E3-421B-BE66-CE29EF45213D");
   });
 });
+
+describe("remote-only (docs/feat/m1-app-build.md)", () => {
+  test("the host is locked and checked before its prepare, the prepare before the split", () => {
+    const parallel = readFileSync(join(import.meta.dir, "..", "e2e", "parallel.ts"), "utf8");
+    const opened = parallel.indexOf("openRemote(");
+    const prepared = parallel.indexOf("prepareRemote(");
+    expect(opened).toBeGreaterThan(-1);
+    expect(prepared).toBeGreaterThan(opened);
+    expect(parallel.indexOf("splitShards(")).toBeGreaterThan(prepared);
+  });
+
+  test("--prepare: one udid, an absolute dir, and no child/build-skipping flag", () => {
+    expect(parseArgs(["--prepare", "/r/7/prepare", "--udid", "A"])).toEqual({
+      prepare: "/r/7/prepare",
+      udid: "A",
+    });
+    expect(() => parseArgs(["--prepare", "/r/p"])).toThrow("exactly one --udid");
+    expect(() => parseArgs(["--prepare", "/r/p", "--udid", "A,B"])).toThrow("exactly one --udid");
+    expect(() => parseArgs(["--prepare", "r/p", "--udid", "A"])).toThrow("absolute");
+    expect(() => parseArgs(["--prepare", "--udid", "A"])).toThrow("--prepare needs");
+    for (const flag of [
+      ["--shard-of", "/p/1"],
+      ["--app", "/x.app"],
+      ["--prebuilt", "--app", "/x.app"],
+      ["--preflight-only"],
+    ]) {
+      expect(() => parseArgs(["--prepare", "/r/p", "--udid", "A", ...flag])).toThrow(
+        "--prepare takes no",
+      );
+    }
+  });
+
+  test("--remote-only is iOS only, and never a child's flag", () => {
+    expect(parseArgs(["--remote-only", "--only", "01-shell"])).toEqual({
+      flows: "01-shell",
+      remoteOnly: true,
+    });
+    expect(() => parseArgs(["--remote-only", "--platform", "android"])).toThrow("android");
+    expect(() => parseArgs(["--remote-only", "--preflight-only"])).toThrow("--remote-only");
+    expect(() => parseArgs(["--remote-only", "--prepare", "/r/p", "--udid", "A"])).toThrow(
+      "--remote-only",
+    );
+  });
+});
