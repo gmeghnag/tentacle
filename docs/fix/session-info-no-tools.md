@@ -106,4 +106,12 @@ Load-bearing check re-run: `ToolsSheet.tsx` draws `tools-${band.key}-switch`, an
 
 ## Review
 
-*— (not started)*
+**Verdict: APPROVE.** No HIGH/MEDIUM findings.
+
+- Gate (narrow): `bun test` session-info*, session-screen-info, e2e-*, band-notes: 605 pass / 0 fail. `bun run lint` clean; `bun run typecheck` clean.
+- Device: `--only 34-hub-tools` GATE PASS (1/1, 59 s; switch OFF→ON proof through the `HUBITEM_ID` session); `--only 25-session-info` GATE PASS (1/1, 68 s).
+- Attacks: (1) `HUBITEM_ID` reaches the runScript env and the session has `demo`: proven by the green run; (2) dangling refs to removed shots / `25-session-capabilities`: only the Tools flow and its test use them; (3) privacy: the diff has no IPs, hosts or key paths.
+- Not re-run: full `bun run check`, my own mutation (the executor's mutation result is accepted).
+- Same model family as the executor (shared blind spots possible); change is contained, S.
+
+*— claude-opus-5-5, 2026-12-10*
