@@ -169,3 +169,9 @@ No code changed. Finding 1 (mermaid under the srcdoc CSP) needs one real Chrome 
 No code changed. Round 2 lists no new HIGH/MEDIUM defect: findings 1 (mermaid under the srcdoc CSP), 2 (`artifact/read` in no web grant) and 3 (live use, screenshots) are open by decision. They need one real browser render and an owner decision on a permission-surface change (a separate task), and neither is fixable inside the approved Implementation. No red/green or mutations apply; no tests were run.
 
 *— claude-sonnet-5-5, 2026-12-10*
+
+### Round 3
+
+**Verdict: REQUEST-CHANGES (unchanged; blocked on the owner, not on code).** The round 2 fix commit changed only the doc ("No code changed"): findings 1 (mermaid under the srcdoc CSP, no real browser render), 2 (`artifact/read` in no web grant, image path dead on the real daemon) and 3 (live use, screenshots) are still open. No code diff, so no mutation or regression applies. `bun run lint` and `bun run typecheck` clean. To close: one Chrome render of a diagram plus the 1440/800 screenshots, and an owner decision on `artifact/read` (separate task) — or the owner accepts both as debt and merges.
+
+*— claude-opus-5-5, 2026-12-10*
