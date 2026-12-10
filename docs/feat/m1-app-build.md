@@ -429,3 +429,47 @@ On the second Mac, over ssh, `main` e37e6100, `source ~/.tentacle-e2e/env.sh`, `
 - **Privacy:** the new text has no host, user or key path in it.
 - **MEDIUM 2 is still open.** No `--remote-only` gate has run end to end. The executor did the pre-checks: ssh works, the lock is free, two sims are booted. It was refused permission to pass the remote env, and it rightly did not try to get around that.
 - **Needed from the orchestrator:** a session allowed to pass the three remote env vars (host, ssh key, sim udids) runs the green/red pair from Fix round 2, then Validation 3, 5 and 7. Another executor round cannot close this.
+
+### Review round 4
+
+**Verdict: PASS**
+
+*— claude-opus-5-5, 2026-12-10* (fresh context. Same model family as the planner, the validator and rounds 1–3; the executor was DeepSeek. Shared blind spots are possible. Reviewed `f33e177b` against the raw artefacts in the worktree's gitignored `.tentacle/tmp/m1-live/` and `.tentacle/tmp/e2e-mobile/`, not against the doc's prose.)
+
+**MEDIUM 2: CLOSED by evidence.** Each claim was re-checked against the run's own files:
+
+| step | what the artefact shows |
+|---|---|
+| 2 | `step2.meta`: rc=0, wall 964 s, local `xcodebuild`/`simctl boot` count 0 → 0. Log: `app: built …` and `app-path:`, both `[prepare]`. `summary.txt`: `GATE PASS — 2 passed (of 3)`. `parent.json`: `appHost: "remote"`, both shards `remote: true`. 10 png fetched locally. |
+| 3 | rc=0. `app: cached a61a7336c286 (built in run prepare)`. No `xcodebuild` or `osascript` anywhere in the log. |
+| 4 | The three `perf.txt` files match the doc exactly: gaps 33 / n/a / 37 ms, settle 712–737 ms, 0.0 r/s, 4 fans. All are inside `perf-budget.ts`. |
+| 5 | `step5.evidence`: remote `xcodebuild -workspace …` and clang were running at 03:37:42, under the `--prepare` child. The host lock owner was `pid=26558`, the same pid that got the SIGINT. Then rc=3 and `remote prepare failed (exit 255): gate exit 3`. Afterwards the remote had no matching process (only `wallpaperexportd`, a false hit on the pattern) and `~/.tentacle-e2e/` held only `env.sh`. |
+| 6 | `GATE FAIL — 77 passed, 1 failed … (of 86)`, rc=1. The one fail was `27-activity`. Its isolated rerun passed (rc=0). |
+| 7 | rc=2 in 4 s (preflight: the udid is not available), and rc=2 in 10 s (ssh timed out). Local count 0 → 0 in both. |
+
+**No local Xcode work.** Every `*.watch` file has 0 OURS. The two arg-less `(xcodebuild)` zombies seen in step 2 can't be attributed. But `parallel.ts`, `remote.ts` and `remote-plan.ts` contain no `xcodebuild`, `xcrun` or `simctl` call site (grep). The step-5 cold build, sampled with ancestry, has 0 OURS.
+
+**The live red half.** It is covered by the orchestrator's Step 0: `expo run:ios` over ssh hits the `osascript` error and exits 1. The unit mutation `via: "expo"` (round 2) covers the switch. Closed.
+
+**Gate (re-run here).** `bun run check` rc 0: typecheck clean; lint 3518 files, no fixes; **26555 pass, 24 skip, 0 fail** (26579 tests, 1858 files). The 24 skips are the same as the validator's (opt-in).
+
+**Privacy.** I scanned every `+` line of `git diff main...HEAD` for IPs, user and host names, key paths and udids: none. The doc uses `user@host`, `AAAA-1`, R1/R2 and "the second Mac". The real values exist only in the gitignored `.tentacle/tmp/m1-live/*.sh` scratch files.
+
+**Earlier findings.** HIGH 1 (osascript) was fixed in round 2 and is now proven live by steps 2 and 5. MEDIUM 2 is closed above. The round-2 LOW (the `via` check is a source-text pin) still stands and does not block.
+
+**LOW, not blocking:**
+1. The full gate (step 6) never went green in one run. The `27-activity` "read" mark flaked once and passed alone, and the branch touches no flow or app source.
+2. Step 6's wall time was 4395 s, against 7545 s of summed flow time. That is a thin split history; it will balance as remote durations accumulate.
+3. Doc precision: the step-6b "239 s" is flow time; its wall time was 393 s.
+4. Step 7a/7b left an empty local run dir.
+5. An interrupt leaves the remote `prepare/` logs in place (already listed as Debt).
+
+**Attacks tried:**
+- A `--prepare` with a comma-separated udid is refused in `parseArgs` (`run.ts:254`).
+- A prepare child is never remote-only and returns before the local sim lock (`run.ts:619-638`).
+- The step-5 SIGINT pid was matched to the remote lock owner.
+- The perf numbers were re-read from `perf.txt`.
+
+None found a defect.
+
+**Validator.** Honest. It stated the flake, the zombies it could not attribute and the red half it did not run, and kept the raw artefacts.
