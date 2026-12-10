@@ -182,3 +182,9 @@ No production code changed. `bun run web:build` succeeded; I built a harness (sc
 To finish: allow `/Applications/Google Chrome.app/.../Google Chrome --headless=new` for this session, then re-run the harness (`h.html?s=light|dark`, 900×500, `--virtual-time-budget`).
 
 *— claude-sonnet-5-5, 2026-12-10*
+
+### Round 2 (after fix round 3)
+
+**Verdict: REQUEST-CHANGES (unchanged).** The latest commit (b94a31f7) is doc-only. The headless Chrome run was denied to the executor, so mermaid under the srcdoc CSP is still unproven and there are no screenshots; `artifact/read` is deferred to `fix/web-artifact-read`. No code diff, so no mutation or regression applies. `bun run lint` and `bun run typecheck` clean. To close: a session with Chrome headless allowed (harness `h.html?s=light|dark`, 900×500) or the owner's check on web.tentacle.so, plus the screenshots.
+
+*— claude-opus-5-5, 2026-12-10*
