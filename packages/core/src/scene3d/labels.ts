@@ -155,3 +155,28 @@ export function dotAt(
   }
   return best;
 }
+
+/**
+ * The mouse-hover decision (the browser page): the label `prev` stays hovered
+ * while the point is still on its pill (grown by `pad`) or within `radius` of
+ * its anchor; otherwise the `dot` under the point (`dotAt`), else null.
+ * `prev` is checked FIRST: hovering it demotes a nearer clustered label to a
+ * dot whose anchor may also be under the mouse, and checking that dot first
+ * would swap the two on every move (the flicker).
+ */
+export function hoverAt(
+  items: readonly LabelBox[],
+  modes: readonly LabelMode[],
+  prev: number | null,
+  x: number,
+  y: number,
+  opts: { radius: number; pad: number },
+): number | null {
+  const b = prev === null ? undefined : items[prev];
+  if (prev !== null && b !== undefined && modes[prev] !== "off") {
+    const r = labelRect(b, opts.pad);
+    const onPill = x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1;
+    if (onPill || Math.hypot(x - b.x, y - b.y) <= opts.radius) return prev;
+  }
+  return dotAt(items, modes, x, y, opts.radius);
+}

@@ -44,7 +44,7 @@ import {
   type Scene3dMarks,
   declutterLabels,
   dotAt,
-  labelRect,
+  hoverAt,
   markControls,
   marksKey,
   parseMarks,
@@ -714,18 +714,10 @@ function watchLabelPointer(s: Shown, canvas: HTMLCanvasElement): void {
   canvas.addEventListener("pointermove", (e) => {
     if (shown !== s || e.pointerType !== "mouse" || e.buttons !== 0 || !s.marks.labels) return;
     const p = at(e);
-    let hover = dotAt(s.layout.items, s.layout.modes, p.x, p.y, HOVER_RADIUS);
-    if (hover === null && s.hover !== null) {
-      // keep the hovered label while the mouse is on its pill or its anchor
-      const b = s.layout.items[s.hover];
-      const r = b === undefined ? null : labelRect(b, LABEL_PAD);
-      const on =
-        b !== undefined &&
-        r !== null &&
-        ((p.x >= r.x0 && p.x <= r.x1 && p.y >= r.y0 && p.y <= r.y1) ||
-          Math.hypot(p.x - b.x, p.y - b.y) <= HOVER_RADIUS);
-      if (on) hover = s.hover;
-    }
+    const hover = hoverAt(s.layout.items, s.layout.modes, s.hover, p.x, p.y, {
+      radius: HOVER_RADIUS,
+      pad: LABEL_PAD,
+    });
     if (hover === s.hover) return;
     s.hover = hover;
     s.render();

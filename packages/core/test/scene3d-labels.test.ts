@@ -4,6 +4,7 @@ import {
   SCENE3D_MARKS_DEFAULT,
   declutterLabels,
   dotAt,
+  hoverAt,
   labelRect,
   markControls,
   marksKey,
@@ -117,6 +118,44 @@ describe("dotAt", () => {
     expect(m).toEqual(["full", "dot", "dot"]);
     expect(dotAt(xs, m, 107, 100, 12)).toBe(2);
     expect(dotAt(xs, m, 101, 100, 12)).toBe(1);
+  });
+});
+
+describe("hoverAt", () => {
+  const ho = { radius: 12, pad: 4 };
+
+  test("clustered anchors: the hovered label stays while the mouse jitters (no flicker)", () => {
+    // 0 nearer, 1 farther, anchors 8 px apart: both within the radius of a point between them
+    const items = [box(100, 100, 5, 60, 16), box(108, 100, 6, 60, 16)];
+    let hover: number | null = null;
+    let modes = declutterLabels(items, { focus: null, pad: 4 });
+    expect(modes).toEqual(["full", "dot"]);
+    const seen: (number | null)[] = [];
+    for (let step = 0; step < 6; step++) {
+      const next = hoverAt(items, modes, hover, 104 + (step % 2) * 0.5, 100, ho);
+      if (next !== hover) {
+        hover = next;
+        modes = declutterLabels(items, { focus: hover, pad: 4 });
+      }
+      seen.push(hover);
+    }
+    expect(seen).toEqual([1, 1, 1, 1, 1, 1]);
+    expect(modes).toEqual(["dot", "full"]);
+  });
+
+  test("off the hovered label's pill and anchor: the dot under the mouse, else null", () => {
+    const items = [box(100, 100, 5, 60, 16), box(108, 100, 6, 60, 16), box(300, 300, 7, 60, 16)];
+    const modes = declutterLabels(items, { focus: 1, pad: 4 });
+    expect(modes).toEqual(["dot", "full", "full"]);
+    // on the hovered pill, far from its anchor: kept
+    expect(hoverAt(items, modes, 1, 135, 90, ho)).toBe(1);
+    // nowhere near any label: cleared
+    expect(hoverAt(items, modes, 1, 200, 200, ho)).toBeNull();
+    // no previous hover: the dot under the point
+    expect(hoverAt(items, modes, null, 101, 100, ho)).toBe(0);
+    // a previous hover that is now off screen is not kept
+    const off = [{ ...box(100, 100, 5, 60, 16), onScreen: false }];
+    expect(hoverAt(off, ["off"], 0, 100, 100, ho)).toBeNull();
   });
 });
 

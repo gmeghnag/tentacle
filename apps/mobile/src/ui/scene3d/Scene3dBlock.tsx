@@ -137,6 +137,7 @@ export function Scene3dBlock({
     physics,
     physicsDropped: view.physicsDropped ?? undefined,
     hasLabels: marksUi.labels !== null,
+    measures: marks.measures,
   });
   const height = Math.round((width * 3) / 4);
   const posterUri = body.kind === "poster" ? body.uri : body.kind === "loading" ? shown : null;
@@ -322,7 +323,7 @@ export function Scene3dBlock({
         ))}
         {marksUi.measures !== null ? (
           <Scene3dMeasuresChip
-            lit={marksUi.measures.lit}
+            lit={chrome.measuresLit}
             words={words}
             palette={palette}
             testID={`${testID}-chip-measures`}

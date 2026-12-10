@@ -110,10 +110,11 @@ appId: so.tentacle.app
     id: "scene3d-mocked-.*-full-close"
 - assertNotVisible:
     id: "scene3d-mocked-.*-full-ready"
+# The row is a poster again (⤢ released it): the poster draws no measures (D2), so the chip is unlit.
 - assertVisible:
     id: "scene3d-mocked-.*-chip-measures"
-    selected: true
-# The row is a poster again (⤢ released it); a tap makes it live with the marks kept.
+    selected: false
+# A tap makes it live with the marks kept: the chip lit again.
 - tapOn:
     id: "scene3d-mocked-.*-poster"
 - extendedWaitUntil:

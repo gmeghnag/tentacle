@@ -152,6 +152,7 @@ describe("scene3dLiveChrome", () => {
       physics: [],
       physicsNotice: null,
       labels: false,
+      measuresLit: false,
     });
   });
   test("live and loading: the WebView is mounted but invisible over the poster", () => {
@@ -189,6 +190,7 @@ describe("scene3dLiveChrome", () => {
       physics: [],
       physicsNotice: null,
       labels: false,
+      measuresLit: false,
     });
     expect(
       scene3dLiveChrome({ live: false, status: "loading", moved: false, failedLast: true }).pill,
@@ -208,6 +210,19 @@ describe("scene3dLiveChrome", () => {
     expect(c({ hasLabels: true, status: "loading" })).toBe(false);
     expect(c({ hasLabels: true, status: "failed" })).toBe(false);
     expect(c({ hasLabels: true, live: false })).toBe(false);
+  });
+
+  test("the Measures chip is lit only while the row is live: a poster draws no measures (D2)", () => {
+    const c = (i: Partial<Parameters<typeof scene3dLiveChrome>[0]>) =>
+      scene3dLiveChrome({ live: true, status: "ready", moved: false, failedLast: false, ...i })
+        .measuresLit;
+    expect(c({ measures: true })).toBe(true);
+    expect(c({ measures: true, status: "loading" })).toBe(true);
+    expect(c({ measures: false })).toBe(false);
+    expect(c({})).toBe(false);
+    // another row went live: this one is a poster again, its marks kept
+    expect(c({ measures: true, live: false })).toBe(false);
+    expect(c({ measures: true, status: "failed" })).toBe(false);
   });
 });
 

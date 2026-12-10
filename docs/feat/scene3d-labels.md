@@ -371,6 +371,44 @@ loops (`driver.ts:300,314`), no `marks` op, no `keydown`.
 - Simulator screenshots light/dark (inline, full screen, the Arduino-like scene)
   come from flow 59's `_shot` steps: pending with the flow.
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-10*
+
+1. **MEDIUM hover flicker → FIXED.** The hover decision moved out of the page
+   into the pure `hoverAt(items, modes, prev, x, y, {radius, pad})`
+   (`packages/core/src/scene3d/labels.ts`, after `dotAt`): `prev` is kept FIRST
+   while the point is on its pill (grown by `pad`) or within `radius` of its
+   anchor (and not `off`), else `dotAt`. `driver.ts` `watchLabelPointer` calls
+   it (the inline block and the `labelRect` import are gone); page regenerated
+   (`bun run scripts/gen-scene3d-renderer.ts`; freshness test green).
+   Red: `hoverAt` first written with the driver's old order (`dotAt` first) +
+   the new test `hoverAt > clustered anchors …` (anchors 8 px apart, mouse
+   jittering between them) → `(fail)`, received `[1, 0, 1, 0, 1, 0]`, expected
+   `[1, 1, 1, 1, 1, 1]`. Fixed order → `scene3d-labels.test.ts` 21 pass / 0 fail.
+2. **LOW lit chip on a poster → FIXED.** `scene3dLiveChrome` gains
+   `measuresLit` (input `measures`): `marks.measures` while live (not failed),
+   always `false` on a poster (D2). `Scene3dBlock` lights the chip from it (the
+   full screen is always live: unchanged). Red: stub `measuresLit =
+   i.measures === true` in both branches (the old behaviour) → `(fail) … the
+   Measures chip is lit only while the row is live …` (expected false, received
+   true). Fixed → `scene3d-live.test.ts` 26 pass / 0 fail. Flow 59 had pinned
+   the bug (after ✕ the poster asserted the chip `selected: true`): now
+   `selected: false`, and lit again once the row is live.
+
+**Mutations (each reverted, green again):** `hoverAt` pill-keep disabled
+(`onPill && false`) → `(fail) hoverAt > off the hovered label's pill …`;
+`hoverAt` without the `off` guard → same test fails; `measuresLit: false` in
+the live branch → `(fail) … the Measures chip is lit only while the row is live`.
+
+**Evidence.** `bun test` of `scene3d-labels`, `scene3d-renderer-page`,
+`scene3d-live`: 56 pass / 0 fail. Biome on the 6 touched files: clean.
+`tsc -p apps/mobile`, `tsc -p packages/core`, `tsc -p
+packages/core/scene3d-viewer`: clean. `scripts/e2e-gate.sh 0B43D716… --only
+59-scene3d-labels` → `GATE PASS — 1 passed, 0 failed, 0 known-bug, 0
+quarantined (of 1; 79 s)`. Not run: the edited flow on the pre-fix code (it
+would need a rebuild of the base); its red is the unit test above.
+
 ## Review
 
 **Verdict: REQUEST-CHANGES** (one MEDIUM).
