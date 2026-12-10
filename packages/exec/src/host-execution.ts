@@ -105,9 +105,11 @@ export interface HostExecutionConfig {
   readonly beforeInPlaceOpen?: (realPath: string) => void | Promise<void>;
   /**
    * TEST SEAM ONLY: stands in for the kernel's `realpath(2)` when a path is
-   * resolved (default `fs.realpathSync` with its failure swallowed). A test uses
-   * it to return the name an OS can give for a hard link that is not the one
-   * asked about (see `realEntryPath`).
+   * resolved (default `canonicalRealpath`); it may throw like the kernel. Its
+   * failure is classified as the kernel's is: `ENOENT`/`ENOTDIR` → the path
+   * unchanged (lexical), anything else → refused (`PathResolveError`). A test
+   * uses it to return the name an OS can give for a hard link that is not the
+   * one asked about (see `realEntryPath`), or to inject an errno.
    */
   readonly realpath?: (path: string) => string;
   /**
@@ -183,12 +185,67 @@ export function canonicalRealpath(p: string): string {
   return realpathSync(p);
 }
 
-/** Realpath `p` if it exists, else return it unchanged (normalized by caller). */
-function safeRealpath(p: string): string {
+/**
+ * Thrown when a confinement check cannot tell where a path is: the filesystem
+ * failed with an errno that does NOT mean "it does not exist" (`EMFILE`,
+ * `EACCES`, `EIO`, …). A lexical answer would be unsound there — the name can
+ * hide a symlink — so the op is refused (docs/fix/confinement-emfile.md).
+ */
+export class PathResolveError extends Error {
+  override readonly name = "PathResolveError";
+  readonly path: string;
+  readonly code: string | undefined;
+  constructor(path: string, code: string | undefined) {
+    super(`could not tell where ${path} is (${code ?? "unknown error"})`);
+    this.path = path;
+    this.code = code;
+  }
+}
+
+/**
+ * Whether a resolve failure says the path does not exist — the ONLY case a
+ * lexical answer is sound (nothing there to follow): a missing component
+ * (`ENOENT`) or a non-directory prefix (`ENOTDIR`).
+ */
+function isAbsent(error: unknown): boolean {
+  const code = errnoOf(error);
+  return code === "ENOENT" || code === "ENOTDIR";
+}
+
+/**
+ * `kernel(p)`, or `p` unchanged when `p` does not exist (normalized by caller);
+ * any other failure is a `PathResolveError`, never a lexical answer.
+ */
+function resolverOf(kernel: (path: string) => string): (path: string) => string {
+  return (p) => {
+    try {
+      return kernel(p);
+    } catch (error) {
+      if (isAbsent(error)) {
+        return p;
+      }
+      throw new PathResolveError(p, errnoOf(error));
+    }
+  };
+}
+
+/** Realpath `p` if it exists, `p` if it does not; a `PathResolveError` if it cannot tell. */
+const safeRealpath = resolverOf(canonicalRealpath);
+
+/** The one refusal text for a path a confinement check could not resolve (model-actionable). */
+function unresolvedText(error: PathResolveError, path: string): string {
+  return `refused: cannot resolve ${error.path} (${error.code ?? "unknown error"}) — try again: ${path}`;
+}
+
+/** `check()`, a `PathResolveError` surfaced as the write refusal naming the errno. */
+function writeChecked<T>(path: string, check: () => T): T {
   try {
-    return canonicalRealpath(p);
-  } catch {
-    return p;
+    return check();
+  } catch (error) {
+    if (error instanceof PathResolveError) {
+      throw new WorkspaceWriteError(unresolvedText(error, path), error.code);
+    }
+    throw error;
   }
 }
 
@@ -216,7 +273,10 @@ function realEntryPath(path: string, resolvePath: (path: string) => string): str
     let st: ReturnType<typeof lstatSync>;
     try {
       st = lstatSync(at);
-    } catch {
+    } catch (error) {
+      if (!isAbsent(error)) {
+        throw new PathResolveError(at, errnoOf(error));
+      }
       return resolvePath(at);
     }
     if (!st.isSymbolicLink()) {
@@ -228,7 +288,10 @@ function realEntryPath(path: string, resolvePath: (path: string) => string): str
     let dest: string;
     try {
       dest = readlinkSync(at);
-    } catch {
+    } catch (error) {
+      if (!isAbsent(error)) {
+        throw new PathResolveError(at, errnoOf(error));
+      }
       return resolvePath(at);
     }
     at = resolve(resolvePath(dirname(at)), dest);
@@ -236,13 +299,20 @@ function realEntryPath(path: string, resolvePath: (path: string) => string): str
   return resolvePath(at);
 }
 
-/** Whether `p` exists as a directory entry — a dangling symlink counts (no follow). */
+/**
+ * Whether `p` exists as a directory entry — a dangling symlink counts (no
+ * follow). `false` only when the errno says it does not exist; any other
+ * failure is a `PathResolveError` (it may exist: "missing" would be lexical).
+ */
 function entryExists(p: string): boolean {
   try {
     lstatSync(p);
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    if (isAbsent(error)) {
+      return false;
+    }
+    throw new PathResolveError(p, errnoOf(error));
   }
 }
 
@@ -338,8 +408,17 @@ function writableRootsOf(
     }
     // Canonicalised like a target: a dir that does not exist yet still gets its
     // existing ancestors realpath'd (`/var/…` → `/private/var/…` on macOS).
-    const resolved = realTarget(resolve(dir), resolvePath);
-    const real = resolved.ok ? resolved.path : undefined;
+    // A dir it cannot resolve (`PathResolveError`) is dropped like a dangling
+    // link: not writable, but start-up goes on (docs/fix/confinement-emfile.md D3).
+    let resolved: RealTarget | undefined;
+    try {
+      resolved = realTarget(resolve(dir), resolvePath);
+    } catch (error) {
+      if (!(error instanceof PathResolveError)) {
+        throw error;
+      }
+    }
+    const real = resolved?.ok ? resolved.path : undefined;
     if (real === undefined || dirname(real) === real) {
       dropped.push(dir);
       continue;
@@ -394,7 +473,9 @@ export class HostExecution implements ExecutionEnvironment {
     this.beforeRename = config?.beforeRename;
     this.beforeInPlaceOpen = config?.beforeInPlaceOpen;
     this.beforeRead = config?.beforeRead;
-    this.resolvePath = config?.realpath ?? safeRealpath;
+    // The seam stands in for the KERNEL and is always wrapped: no seam can
+    // bypass the absent-vs-unresolvable classification.
+    this.resolvePath = config?.realpath ? resolverOf(config.realpath) : safeRealpath;
     this.shell = config?.shell ?? hostShell();
     this.posixShellOverride = config?.posixShell;
     this.defaultCwd = resolve(config?.cwd ?? process.cwd());
@@ -709,7 +790,15 @@ export class HostExecution implements ExecutionEnvironment {
    * inside `root` (only), not secret-looking (judged workspace-relative).
    */
   private confineRead(abs: string, path: string): string {
-    const target = realTarget(abs, this.resolvePath);
+    let target: RealTarget;
+    try {
+      target = realTarget(abs, this.resolvePath);
+    } catch (error) {
+      if (error instanceof PathResolveError) {
+        throw new WorkspaceReadError("unresolvable", unresolvedText(error, path));
+      }
+      throw error;
+    }
     if (!target.ok) {
       throw new WorkspaceReadError(
         "unresolvable",
@@ -772,7 +861,7 @@ export class HostExecution implements ExecutionEnvironment {
    */
   async placeFile(path: string, bytes: Uint8Array): Promise<"written" | "same" | "taken"> {
     const target = this.confineWrite(path);
-    if (entryExists(target)) {
+    if (writeChecked(path, () => entryExists(target))) {
       try {
         const { bytes: there } = await this.readConfinedBytes(path, {
           maxBytes: bytes.length + 1,
@@ -795,7 +884,7 @@ export class HostExecution implements ExecutionEnvironment {
       throw new WorkspaceWriteError(`refused: not a regular file: ${path}`);
     }
     const parent = dirname(target);
-    if (!entryExists(root)) {
+    if (!writeChecked(path, () => entryExists(root))) {
       // A configured writable dir that does not exist yet (its realpath'd
       // ancestors were pinned at construction; if it is later created as a
       // link outward, `confineWrite` resolves through it and refuses).
@@ -1049,7 +1138,7 @@ export class HostExecution implements ExecutionEnvironment {
   /** The checked REAL write path, or throw if it escapes the workspace root and every writable dir. */
   private confineWrite(path: string): string {
     const abs = resolve(this.defaultCwd, path);
-    const target = realTarget(abs, this.resolvePath);
+    const target = writeChecked(path, () => realTarget(abs, this.resolvePath));
     if (!target.ok) {
       throw new WorkspaceWriteError(
         target.loop

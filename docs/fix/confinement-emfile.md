@@ -268,4 +268,57 @@ whether T1/T2 are red there; the ubuntu CI leg runs them either way).
 
 ## Execution
 
+*— claude-opus-5-5, 2026-12-10*
+
+**Load-bearing check re-run (holds).** `realpathSync`/`lstatSync` on
+`/repo/sub` → `ENOENT`; on `/etc/hosts/x` and `/etc/hosts/x/y` → `ENOTDIR`.
+Repro re-run on the unchanged code: still `OUTSIDE BYTES` 3/3 and the three
+over-refusals (identical to Context).
+
+**As built** (`packages/exec/src/host-execution.ts`), in plan order:
+- `PathResolveError` (`:194`), `isAbsent` (`:210`), `resolverOf` (`:219`),
+  `safeRealpath = resolverOf(canonicalRealpath)` (`:233`).
+- `realEntryPath`: `lstat`/`readlink` catches fall back only when absent, else
+  `PathResolveError`. `entryExists` (`:307`): `false` only when absent.
+- Seam: `this.resolvePath = config?.realpath ? resolverOf(config.realpath) :
+  safeRealpath` (`:478`); seam doc comment updated.
+- Surfacing: `unresolvedText` + `writeChecked` (`:241`) map to
+  `WorkspaceWriteError(…, code)` in `confineWrite` (`:1141`), `placeFile`
+  (`:864`), `writeContents` (`:887`); `confineRead` →
+  `WorkspaceReadError("unresolvable", …)`. Root: propagates (D2).
+  `writableRootsOf`: dropped and reported (D3). No retry (D1), no lstat seam (D4).
+- Tests: `packages/exec/test/confinement-errno.test.ts` (T1–T5, 10 cases),
+  fixture `packages/exec/test/fixtures/emfile-confine.ts`, pins in
+  `scripts/test/posix-only.test.ts` (bin +2, mode +1; sorted before
+  `confinement.test.ts`). Fragment `changelog.d/confinement-emfile.security.md`.
+
+**Red → green.** On the buggy code: 9 fail / 1 pass (T4, green by design) — T1
+`Expected: not "OUTSIDE BYTES"`; T2 `Expected: "EMFILE" Received: undefined`;
+T3 raw `seam EMFILE` etc. escaping untyped (ENOENT/ENOTDIR rows too: the seam
+was unwrapped); T5 raw `open` error. After: 10/10. Repro after the fix:
+`{"probe":"realpath EMFILE","name":"WorkspaceReadError","reason":"unresolvable"}`
+×3; writes → `WorkspaceWriteError code EMFILE "refused: cannot resolve <tmp>/… (EMFILE) — try again: …"`.
+
+**Mutations (§9), each reverted:**
+- `isAbsent` → always `true`: T1, T2, T3 ×4, T5 red (7 fail, 3 pass = T3
+  ENOENT/ENOTDIR + T4).
+- `entryExists` swallows again (`return false`): with T5 as planned (`chmod
+  000`) it stayed GREEN on macOS — `realpath` of a `000` dir fails `EACCES`
+  itself, so the next resolve catches it. **Drift:** T5 now also runs a `0400`
+  dir (readable, not searchable: the dir resolves, `lstat` of its entry does
+  not) → this mutation goes red (1 fail).
+- Seam unwrapped (`config?.realpath ?? safeRealpath`): T3 ×6 red.
+
+**Covering files green:** `packages/exec/test/` (all), `cli/test/wiring.test.ts`,
+`cli/test/model-proxy.test.ts`, `scripts/test/posix-only.test.ts`: 332 pass,
+7 skip (pre-existing opt-in/platform), 0 fail. `tsc -p packages/exec` clean;
+`biome check` on the 4 changed files clean. Full gate: left to the script.
+
+**Debt (not changed, fail-closed):** `realTarget`'s dangling test
+(`entryExists(existing) && !existsSync(existing)`) still reads any `stat`
+failure as "dangling" — refused, but with a dangling-link message if `stat`
+ever failed for another errno (`stat` takes no fd, so not the EMFILE path).
+`placeFile` maps a refused re-read to `taken` (no write). Linux red/green of
+T1/T2 unverified here (see Context's Unverified line).
+
 ## Review
