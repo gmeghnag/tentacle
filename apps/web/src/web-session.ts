@@ -236,7 +236,13 @@ export async function startWebSession(input: StartInput): Promise<WebSession | n
   }
 
   const listeners = new Set<() => void>();
+  // `view` is React's `getSnapshot` (Session.tsx): it must return the SAME
+  // object until the store changes, or React re-renders until error #185 and
+  // unmounts the page (docs/fix/web-blank-after-pair.md). Every change emits,
+  // and `emit` drops the snapshot BEFORE notifying, so a listener reads fresh.
+  let snapshot: WebSessionView | null = null;
   const emit = (): void => {
+    snapshot = null;
     for (const listener of [...listeners]) listener();
   };
   let subagents: readonly SubagentRow[] = [];
@@ -448,24 +454,29 @@ export async function startWebSession(input: StartInput): Promise<WebSession | n
       .catch(() => {});
   };
 
-  return {
-    view: () => ({
-      transcript,
-      asks: asks.rows(),
-      compose: composeView(compose, {
-        link: link.state === "up",
-        turn: running(),
-        sendNow: running() && compose.local.some((r) => r.state === "queued"),
-        unqueue: true,
-      }),
-      link,
-      title,
-      subagents,
-      giveBack,
-      notice,
-      chips,
-      attach: attachState(),
+  const build = (): WebSessionView => ({
+    transcript,
+    asks: asks.rows(),
+    compose: composeView(compose, {
+      link: link.state === "up",
+      turn: running(),
+      sendNow: running() && compose.local.some((r) => r.state === "queued"),
+      unqueue: true,
     }),
+    link,
+    title,
+    subagents,
+    giveBack,
+    notice,
+    chips,
+    attach: attachState(),
+  });
+
+  return {
+    view: () => {
+      if (snapshot === null) snapshot = build();
+      return snapshot;
+    },
     subscribe(listener) {
       listeners.add(listener);
       return () => {
@@ -575,6 +586,7 @@ export async function startWebSession(input: StartInput): Promise<WebSession | n
       uploads.clear();
       bytesOf.clear();
       chips = [];
+      snapshot = null;
       client.close();
     },
   };
