@@ -39,7 +39,7 @@ import type { ChartGlyphs } from "./chart-lines.ts";
 import type { HopNamespace, HopSpec } from "./hop-command.ts";
 import type { LinkFeed } from "./link-status.ts";
 import type { McpServerView } from "./mcp-panel.ts";
-import type { ArtifactOpener, LinkOpener } from "./os-open.ts";
+import type { ArtifactOpener, LinkOpener, SceneOpener } from "./os-open.ts";
 import type { PairWindowView } from "./pair-view.ts";
 import type { DocumentMode } from "./pdf-attach.ts";
 import type { AutoAcceptFeed, AutoAcceptSharedFeed } from "./permission-ui.ts";
@@ -923,6 +923,12 @@ export interface AppProps {
    * App says opening is not available here, and nothing is read or opened.
    */
   readonly artifactOpener?: ArtifactOpener;
+  /**
+   * The OS side of `Ctrl+X Ctrl+O` on a 3D scene (docs/feat/scene3d-tui-browser.md):
+   * write the self-contained page to the cache dir and open it. `startTui`
+   * passes `createSceneOpener()`. Absent → the App says opening is not available.
+   */
+  readonly sceneOpener?: SceneOpener;
   /**
    * A click on an http(s) URL in the transcript (docs/feat/tui-clickable-links.md):
    * `startTui` passes `createLinkOpener()`. Absent → the App says there is none.

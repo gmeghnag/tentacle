@@ -318,7 +318,7 @@ camera, same lights; only the terminal's preview is a wireframe.
 | **S0** | HTML mockups (phone inline/active/full screen/variants; TUI row) per `docs/MOCKUP-BRIEF.md` + a **format bench**: 10 prompts (balcony, room, shelf, staircase…) × Qwen4-35B and a strong model, first-try validity, validity after one retry, tokens | S | contained |
 | **S1** | `packages/core/src/scene3d/` (spec, validator with fixes, canonical, summary, limits) + `packages/tools/src/scene3d.ts` + label; old clients see the generic row | M | contained |
 | **S2** | Phone: `gen-scene3d-renderer.ts` (bundled three.js page), viewer props via `htmlViewerProps({scripts:true, network:false})`, inline tap-to-activate view + variant chips + full screen + poster cache, one live view | L → split S2a (full screen + variants, inline poster) / S2b (inline live) | cross-module |
-| **S3** | TUI: braille wireframe row + `^X^O` browser open with the same page | M | contained |
+| **S3** | TUI: braille wireframe row + `^X^O` browser open with the same page — shipped: row + browser open | M | contained |
 | **S4** | Client artifact kind `scene3d` + gallery thumbnail (the poster) | S | cross-module |
 | **S5** | Physics (Rapier) — its own promotion after S2 has shipped and been used | L | cross-module |
 

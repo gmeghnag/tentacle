@@ -262,7 +262,22 @@ In dependency order (no protocol/daemon/client change):
 
 ## Execution
 
-*— (not started)*
+*— claude-sonnet-5-5, 2026-12-10* (resumed after a stopped DeepSeek run; its working-tree edits were reviewed and kept)
+
+As built, in plan order: `scene3d-page.ts` (+ `scene3d-assets.d.ts` for the `.html` text import), `scene3d-row.ts` (`sceneRowView`, `sceneRowLine`, `newestOpenable`, `sceneOpenStep`, `sceneHtml`, `sceneFileName`, plus `scenePayload`, `sceneOpenError`, `NO_SCENE_OPENER`), `os-open.ts` (`createSceneOpener`), `render-lines.ts` (`sceneRow`, `RenderOptions.sceneSaved`, row-cache key), `App.tsx` (`runScene`, shared confirm slot `OpenConfirm`, `sceneSaved` state, chord → `newestOpenable`), `run.tsx` (injects `createSceneOpener()`), `chord.ts` (comment), changelog fragment, eval D6 row S3.
+
+Drift: the opener is injected in `packages/tui/src/run.tsx` (not `packages/cli`); the added helpers above. No protocol change ⇒ no `protocol.d/` note.
+
+Tests: `scene3d-row.test.ts` (T1–T4), `os-open.test.ts` (T5), `app-scene3d.test.tsx` (T6a–d). `bun test` of those + `app.test.tsx`: 217 pass, 0 fail; `biome check packages/tui` clean.
+
+Mutations (each applied, run on the three scene files, reverted; all caught):
+- M1 drop CSP prefix → 3 fail (T3 ×2, T6a)
+- M2 title/JSON in file name → 4 fail (T4 ×3, T6a)
+- M3 write under cwd → 3 fail (T5 ×3)
+- M4 skip pod confirm → 2 fail (T6c, `sceneOpenStep`)
+- M5 chord ignores scenes → 4 fail (T6a/b/c, T2)
+
+Not run here: whole-repo typecheck/lint/full suite (the orchestrator's gate). Manual T6 (open the written file for the balcony scene in a real browser: drawn, rotates, chips, no network) is **unverified** — needs a person with a browser. Red-on-main for T1–T6 holds trivially (modules absent on main).
 
 ## Review
 
