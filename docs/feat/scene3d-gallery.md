@@ -493,3 +493,22 @@ in `client` mode in both `scene3dThumbJob` and `scene3dSceneView`, >64 KiB never
 
 **Executor:** honest about the P8 drift; tests are real and mutation-backed; the stack tests cover only `detach`, not
 the reload/terminate paths a real page takes.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-10* (fresh context, reviewing `7678bd03`)
+
+**Verdict: APPROVE.** Both round-1 MEDIUMs are fixed by per-renderer slots (`scene3d-render-service.ts` `open()`:
+mount-order slots, a reload re-attaches in its own slot, `terminated`/`unavailable`/`close` act on that slot only).
+- Round-1 repro rewritten on slots (scratch `.tentacle/tmp/scene3d-gallery/slots.test.ts`): timeout of the covered
+  page → `["session:row","gallery:tile1"]` (tile stays on the gallery's page); session page killed → `reloaded:
+  ["session"]`, and after the gallery closes rows go to the session page; gallery page unavailable → session keeps
+  serving, nothing fails. 3/3 pass.
+- **Mutation (all reverted, `git status` clean):** re-attach moves the slot to the top → 2 new tests fail (timeout,
+  `webgl`); `terminated` reloads `active()` instead of its slot → «covered page's process killed» fails; `unavailable`
+  unloads every slot → «gallery's page unavailable» fails.
+- **Gate:** `bun test apps/mobile/test` 6832 pass / 0 fail; `bun run lint` clean; `bun run typecheck` clean.
+- **Regression attacks:** stale attach after close (guarded by `slots.includes`), `terminated` on an unloaded slot
+  (no-op), inFlight carrying its own port + stamp (the poster path uses the stamp it was asked with) — all hold.
+  LOW, not blocking: tile jobs asked before the gallery's page has loaded still go to the covered session page (as
+  in round 1); a stall there leaves those tiles on the cube until the gallery is reopened.
