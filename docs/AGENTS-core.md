@@ -56,11 +56,13 @@ This is a digest; AGENTS.md is the source of truth and wins on any conflict. Rea
 
 ## §8 Planning a change
 - Verify every assumption against source with `file:line`; name the one load-bearing assumption and prove it first. Prefer reuse-existing-seams; list exact files in dependency order (protocol -> daemon -> client -> cli -> tui); enumerate failure modes (error, disconnect, race, empty, version skew) with how state converges; no silent drops. If a step contradicts the code: STOP and fix the plan. Open §8 when writing a plan.
+- Journey: a feature spanning >1 client/principal (web, phone, TUI, daemon, pod) names its core user journey(s) in the plan, naming the cross-cutting rules each crosses (forward-compat fallback, permission routing, auto-accept), and adds one journey test per journey (real daemon + each client faked at its real boundary with its real `initialize` capabilities), RED before merge. Full text: AGENTS.md §8.
 
 ## §9 Writing tests
 - Red before green (mandatory); prove the exact property; confirm non-vacuity by mutation (break the code, test must fail, revert).
 - Test failure modes (error, reject, race, ordering, empty, boundary), not only happy path.
 - Use existing seams/fakes (injected fetch, `FakeWS`, fake spawner, `SpyBroker`, mock API server), assert the behavioural contract at the boundary.
+- Journey tests: a slice's unit tests prove the slice, a journey test proves the product (whole cross-client path, user-visible end state, fails if a cross-cutting rule breaks it). Full text: AGENTS.md §9.
 - Never use a fixed sleep as a sync point: poll the condition with a throwing timeout (`until`/`untilAsync` in `packages/client/test/support/fakes.ts`).
 - Never probe-then-reuse a loopback port: a must-stay-closed port is `127.0.0.1:1`; a port to rebind is picked outside the ephemeral range (macOS 49152-65535, Linux 32768-60999), bound for real, retry on `EADDRINUSE`.
 
@@ -69,5 +71,6 @@ This is a digest; AGENTS.md is the source of truth and wins on any conflict. Rea
 - Metadata line at the top: `Type · Size (S/M/L, no XL: split) · Blast (contained/cross-module/load-bearing) · Suited`. Load-bearing or L => stronger model executes and Review is mandatory fresh-context.
 - Sections: Context, Implementation (plan, approved first; assumption · preconditions · design · files · failure modes · tests), Execution (as-built + drift), Review (adversarial, never a rubber stamp). Each signed `*— <model-id>, <date>*`.
 - User-visible change => `changelog.d/<slug>.<category>.md` (one bullet; categories added|changed|deprecated|removed|fixed|security); never edit `CHANGELOG.md`.
+- Review also checks the journey test runs across the slices merged so far (non-vacuous by mutation) and the change against cross-cutting rules (forward-compat fallbacks, permission routing, auto-accept), not only the diff. Live use: a user-facing feature is not `done` until one real use of its core journey on the real target is recorded in Execution (else it stays `execution`, the orchestrator asks the owner). Full text: AGENTS.md §10.
 - Merge is the orchestrator's: `git merge`, then `bun run protocol:bump` and full `bun run check`.
 - Docs/index-only edits (TODO.md, eval docs, typos) are committed directly to `main` (still only on OK); a task's own doc rides its branch; substantive changes to AGENTS.md rules are a `feat`. Open §10 for carve-out or routing details.

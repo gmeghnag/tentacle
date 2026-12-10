@@ -78,6 +78,8 @@ and, for each, how state converges. A silent drop is a bug; design it out.
 Red-before-green for a fix (§9); the exact property each test pins, with the
 fakes/seams to use.
 
+Core journey test(s), per AGENTS §8 (feature spanning more than one client).
+
 ## Execution
 
 *— <model-id>, <YYYY-MM-DD>*
@@ -85,6 +87,8 @@ fakes/seams to use.
 The as-built log: what was actually done, in order, and **any drift from
 Implementation** (and why). Honest facts — the gate result (`bun run check`),
 what was skipped — not a re-narration of the plan.
+
+Live use on the real target (user-facing features): date, what was done, result.
 
 ## Review
 

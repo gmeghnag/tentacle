@@ -405,6 +405,15 @@ Writing it:
   only when it improves the design (pre-public, §7 protocol rule). List the exact files
   with the smallest diff, in dependency order (protocol → daemon → client → cli →
   tui). Identify the shared source of truth and wire both ends.
+- **Core user journey.** A feature that spans more than one client/principal
+  (web, phone, TUI, daemon, pod) names its CORE USER JOURNEY(S) in the plan (one
+  sentence each: *who does what on which client → what the other principal sees →
+  the effect*) and adds ONE end-to-end journey test of each to the gate (§9): the
+  real daemon + each client as a fake at its real boundary (its real `initialize`
+  capabilities, its real channel), written RED before the feature is merged and
+  kept running across every slice merged so far. Name the cross-cutting rules the
+  journey crosses (forward-compat fallback, permission routing/single broker,
+  auto-accept, persistence ownership) — each is a place two correct rules can collide.
 - **Enumerate the failure modes**, not just the happy path: error, disconnect,
   race, empty input, version skew. For each, say how state converges. A silent
   drop is a bug — design it out or surface it.
@@ -443,6 +452,11 @@ nothing.
 - Repo style: double quotes, trailing commas, **no `!` non-null assertions**
   (assert conditionally, like the existing tests). Iterate on the single relevant
   file; full suite only before done.
+- **Journey tests.** A slice's unit tests prove the slice; a journey test proves
+  the product. It drives the user's whole path across clients (e.g. web asks →
+  phone approves → tool runs), asserts the user-visible end state, and fails if
+  any cross-cutting rule (blocking-update fallback, permission routing,
+  auto-accept) breaks it. Use the existing fakes/seams; never a fixed sleep.
 - **Two things that only break under concurrency** (the gate is parallel, §6;
   both classes were real failures): never use a fixed sleep as a
   synchronisation point — poll the very condition the next assertion reads,
@@ -499,7 +513,12 @@ lifecycle. It is mandatory.
      (`bun run check`, §4), red-team the Implementation's failure modes, confirm
      test non-vacuity (§9). Ideally in a **fresh context** (a subagent or
      `/code-review`) to avoid self-approval. State what holds, what does not, and
-     how the implementing model behaved.
+     how the implementing model behaved. The reviewer also (a) checks the journey
+     test (§8) exists and runs the journey across the slices merged so far, not
+     only this slice — red on the pre-feature code, non-vacuous by mutation (§9);
+     (b) checks the change against the cross-cutting rules it can interact with —
+     forward-compat fallbacks (§7 protocol), permission routing (single broker),
+     auto-accept — not only the diff.
 - **Size every task on two independent axes** (they are not the same — a
   one-line change in a load-bearing path is small but dangerous; a pile of
   isolated new code is large but safe):
@@ -527,6 +546,11 @@ lifecycle. It is mandatory.
   → Review → merge. An **`eval`** is just Context + a Review verdict, committed
   straight to `main` (no branch, no merge); its Implementation/Execution stay
   empty until it is promoted (which opens the code branch).
+- **Live use before done.** A user-facing feature is not `done` until ONE real
+  end-to-end use of its core journey on the real target (the owner's device / the
+  deployed site) is recorded in Execution (date, what was done, result). Not
+  reachable by the agent ⇒ say so; the task stays in `execution` and the
+  orchestrator asks the owner. Rule files, docs and pure-internal code are exempt.
 - **Merge step (the orchestrator's, every merge):** `git merge` the branch, then
   run **`bun run protocol:bump`** and a full `bun run check` on the result. That
   one command applies any `protocol.d/` notes (assigning `PROTOCOL_VERSION`

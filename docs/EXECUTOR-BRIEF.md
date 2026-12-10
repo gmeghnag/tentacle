@@ -34,6 +34,8 @@ report** — the task may be stale or wrong.
 - For a fix: write the regression test and show it **RED on the buggy code
   first** (§9), then make it green. A test green on both proves nothing; it must
   be red **on the assertion of the property**, not on an import/compile error.
+- If the plan names a core journey (AGENTS §8), write its journey test and show
+  it RED first; run it with every slice.
 - Follow the Implementation's order; run the **narrow** test file per slice (§4),
   not the whole suite.
 
@@ -41,6 +43,9 @@ report** — the task may be stale or wrong.
 - Fill the task doc's **Execution** section honestly: the as-built, in order,
   and **any drift from the Implementation (and why)**. Facts, not a re-narration
   of the plan.
+- Journey test green; for a user-facing feature, the live use on the real target
+  recorded in Execution (or the stated reason it could not be reached — then the
+  task stays `execution`).
 - Run the task's own acceptance checks (grep-guards, specific tests it names)
   **and** `bun run check` (typecheck → lint → test). It must be **green**,
   compared to the lint baseline in AGENTS §6. If it is not, you are not done.
