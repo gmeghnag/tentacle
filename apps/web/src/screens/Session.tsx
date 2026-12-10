@@ -10,6 +10,8 @@ import {
 } from "react";
 import { jumpPill, jumpPillText } from "../../../mobile/src/follow.ts";
 import { createParseCache } from "../../../mobile/src/markdown.ts";
+import { toggleOpen } from "../../../mobile/src/tool-steps.ts";
+import type { Row } from "../../../mobile/src/transcript-rows.ts";
 import { Composer } from "../Composer.tsx";
 import { Sidebar } from "../Sidebar.tsx";
 import { bubbleLines } from "../attach-flow.ts";
@@ -18,12 +20,13 @@ import { type Seen, initialSeen, onJump, onLayout, onScroll } from "../follow-do
 import { type TurnStamp, linkGlyph, turnSince, turnWords } from "../header-state.ts";
 import { isSceneBlock, isWebBlockRow, webLiveReduce } from "../scene3d-web.ts";
 import { sidebarView } from "../sidebar-view.ts";
+import { railItems } from "../step-view.ts";
 import { S, linkWords } from "../strings.ts";
-import { reasoningRowView } from "../thought-view.ts";
-import { groupRows } from "../tool-groups.ts";
 import { Prose } from "../transcript/Prose.tsx";
-import { AskWaiting, NoticeRow, PendingRow, ToolGroup, UserBubble } from "../transcript/Rows.tsx";
+import { RailTranscript } from "../transcript/Rail.tsx";
+import { AskWaiting, NoticeRow, PendingRow, UserBubble } from "../transcript/Rows.tsx";
 import { Scene3dPosterHost, TranscriptTool } from "../transcript/Scene3dRow.tsx";
+import { usePrefersReducedMotion } from "../transcript/use-reduce-motion.ts";
 import type { WebSession } from "../web-session.ts";
 
 const DARK = "(prefers-color-scheme: dark)";
@@ -52,6 +55,10 @@ export function Session({
   const [live, onLive] = useReducer(webLiveReduce, null);
   const dark = useSyncExternalStore(subscribeDark, isDarkNow, () => false);
   const locale = typeof navigator === "undefined" ? "en" : navigator.language;
+  const reduce = usePrefersReducedMotion();
+  // The rail's open sets live here, so a re-render never loses them: group headers and step bodies.
+  const [openGroups, setOpenGroups] = useState<readonly string[]>([]);
+  const [openSteps, setOpenSteps] = useState<readonly string[]>([]);
   const stamp = useRef<TurnStamp | null>(null);
   const t = view.transcript;
   const title = view.title ?? granted.projectLabel ?? S.untitled;
@@ -151,6 +158,37 @@ export function Session({
       ro.observe(child);
     }
   });
+  const rail = railItems({
+    rows: t.rows,
+    running: t.turn !== null,
+    isBlock: isWebBlockRow,
+    openGroups,
+    openSteps,
+  });
+  const renderRow = (row: Row) => {
+    switch (row.kind) {
+      case "user":
+        return <UserBubble key={row.key} text={row.text} lines={bubbleLines(row)} />;
+      case "assistant":
+        return <Prose key={row.key} parsed={cache.get(row.key, row.version, () => row.text)} />;
+      case "tool":
+        return (
+          <TranscriptTool
+            key={row.key}
+            row={row}
+            live={live}
+            onLive={onLive}
+            dark={dark}
+            locale={locale}
+          />
+        );
+      case "notice":
+        return <NoticeRow key={row.key} row={row} />;
+      default:
+        // reasoning and context rows are the rail's own (`railItems`); nothing else reaches here.
+        return null;
+    }
+  };
   return (
     <div className="session">
       {t.rows.some((r) => r.kind === "tool" && isSceneBlock(r)) ? <Scene3dPosterHost /> : null}
@@ -173,58 +211,17 @@ export function Session({
         </header>
         <div className="transcript-wrap">
           <main className="transcript" ref={scroller} onScroll={onScrolled}>
-            {groupRows(t.rows, isWebBlockRow).map((item) => {
-              if (item.kind === "group") {
-                return <ToolGroup key={item.key} rows={item.rows} />;
-              }
-              const row = item.row;
-              switch (row.kind) {
-                case "user":
-                  return <UserBubble key={row.key} text={row.text} lines={bubbleLines(row)} />;
-                case "assistant":
-                  return (
-                    <Prose key={row.key} parsed={cache.get(row.key, row.version, () => row.text)} />
-                  );
-                case "reasoning": {
-                  const v = reasoningRowView(row);
-                  return (
-                    <div
-                      key={row.key}
-                      className={`row ${LANE_CLASS.prose} muted thought`}
-                      aria-label={v.a11yLabel}
-                    >
-                      {v.label}
-                    </div>
-                  );
-                }
-                case "tool":
-                  return (
-                    <TranscriptTool
-                      key={row.key}
-                      row={row}
-                      live={live}
-                      onLive={onLive}
-                      dark={dark}
-                      locale={locale}
-                    />
-                  );
-                case "notice":
-                  return <NoticeRow key={row.key} row={row} />;
-                case "context":
-                  return (
-                    <div key={row.key} className={`row ${LANE_CLASS.prose} notice`}>
-                      {row.event === "compact" ? "⇣ Context compacted" : "↻ Context reset"}
-                      {row.figures !== undefined ? ` · ${row.figures}` : ""}
-                    </div>
-                  );
-              }
-            })}
+            <RailTranscript
+              rail={rail}
+              now={now}
+              reduce={reduce}
+              onToggleGroup={(key) => setOpenGroups((ids) => toggleOpen(ids, key))}
+              onToggleStep={(key) => setOpenSteps((ids) => toggleOpen(ids, key))}
+              renderRow={renderRow}
+            />
             {view.asks.map((ask) => (
               <AskWaiting key={ask.id} ask={ask} />
             ))}
-            {t.turn !== null ? (
-              <div className={`row ${LANE_CLASS.prose} muted`}>◌ {S.running}</div>
-            ) : null}
             {view.compose.pending.map((bubble) => (
               <PendingRow
                 key={bubble.id}

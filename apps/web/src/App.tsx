@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { PageDriver } from "./link-driver.ts";
+import { motionCss } from "./motion-css.ts";
 import { Centered, Detecting, Ended, Linking, Unsupported } from "./screens/Screens.tsx";
 import { Session } from "./screens/Session.tsx";
 import { S } from "./strings.ts";
@@ -14,7 +15,19 @@ function useNow(): number {
   return now;
 }
 
+/** The phone's curves as keyframes, rendered once (docs/feat/web-v2-rail.md D4). */
+const MOTION = motionCss();
+
 export function App({ driver }: { readonly driver: PageDriver }) {
+  return (
+    <>
+      <style>{MOTION}</style>
+      <Pages driver={driver} />
+    </>
+  );
+}
+
+function Pages({ driver }: { readonly driver: PageDriver }) {
   const state = useSyncExternalStore(driver.subscribe, driver.state);
   const now = useNow();
   switch (state.kind) {

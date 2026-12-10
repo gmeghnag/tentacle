@@ -99,7 +99,40 @@ Red before green (§9): each test is first shown failing against the current tre
 
 ## Execution
 
-*— (empty until the executor starts)*
+*— claude-sonnet-5-5, 2026-12-10*
+
+**Load-bearing check: PASSED.** `apps/web/test/phone-modules.test.ts` imports `tool-steps`, `step-rail`, `step-blink`, `thinking-motion` from the web graph: green, and `tsc -p apps/web` is clean. Environment note: the worktree needed a full `bun install --frozen-lockfile` (CI's `--filter '!@tentacle/mobile'` leaves `apps/mobile` without its `@tentacle/core` link, so even the existing `thought-view` test failed to resolve before it).
+
+**As built** (all under `apps/web/`):
+- `src/rail-vars.ts`, `src/motion-css.ts`, `src/step-view.ts` (new, pure) · `src/transcript/Rail.tsx`, `use-reduce-motion.ts` (new) · `Session.tsx` iterates `RailTranscript`; `App.tsx` renders `motionCss()` once as `<style>`; `styles.css` rail CSS (the `.tool-group*` rules are gone); `Rows.tsx` loses `ToolGroup`.
+- Deleted `tool-groups.ts`, `thought-view.ts` and their tests (replaced by `step-view`).
+- Tests: `rail-vars`, `motion-css`, `step-view`, `rail-render` (markup + the core user journey on the real `SessionHost` fake with a gated, failing, described `shell` call and the phone answering the ask), `phone-modules`. `test/support/daemon.ts` gained a `shell` tool, `release()`, `reasoning`, `shellCall`.
+- Changelog fragment `changelog.d/web-v2-rail.changed.md` was already there; kept.
+
+**Drift from Implementation:**
+1. `breatheCurve` lives in `thinking-motion.ts`, not `motion.ts` (plan said motion) — import fixed.
+2. Group open key is the phone's `groupKey` = `group:<first row key>`, and step bodies use a SECOND open set (row keys): one set would collide, a group's key being its first member's.
+3. The phone's collapsed header shows the live step under it, it does not auto-open (the plan's «phase opens the live group» was wrong): `groupCellView` followed as is.
+4. Header words stay «Ran 1 command» while a call runs (phone: mobile-tool-group-header D2).
+5. **Step 8 (permission ring): fallback taken.** `AskRow.id` is a request UUID, not the call id (journey run: ask id ≠ call id `c1`), so `askedCallId` is `undefined`; the ask stays the plain `AskWaiting` row. Adding a call id to the web's asks is a follow-up.
+6. Tick: no new hook; the session's existing 1 s `now` feeds the clocks. Blink phase is taken from the wall clock when the dot mounts (`phaseDelay(Date.now(), …)`), not per render.
+7. The mockup's ✕ is not ported (owner 10/12): error = red dot + words (`exit 125` on the `$` line, `failed`, «1 error»).
+
+**Red before green — honest note:** the new unit tests were written against modules that did not exist yet, so their red-before-code state is an import failure, not an assertion; the property-level evidence is the mutations below. The journey is red on the pre-feature tree by construction (old DOM: boxed `<details>` «Ran N tools», static `◌ Running`, no rail).
+
+**Mutations (each shown red, then reverted):**
+- `GROUP_HEAD_GAP` 10 → 3: `rail-vars` red (`Expected >= 8, Received 3`).
+- `STEP_BLINK_CURVE` input 0.499 → 0.4 (phone file, reverted): `motion-css` red.
+- `runningDotLook(reduce)` → `(false)` in `Rail.tsx`: `rail-render` Reduce Motion test red.
+- `isBlock` replaced by `() => false` in `railItems`: `step-view` chart test and `scene3d-web` OD9 test red.
+- Orphan thought label set from the reasoning text: `step-view` «only its duration» red.
+
+**Gate (narrow, per the owner's budget):** `bun test apps/web/test` 189 pass / 0 fail; `tsc --noEmit -p apps/web` clean; `biome check apps/web` clean. The full gate is the orchestrator's.
+
+**Unverified / debt:**
+- **Live use not done:** no browser in this environment, so no screenshots (1440/800 × light/dark) and no check of the chevron air against the 20:58 screenshot (CSS: box 10 px on the rail axis, gap 10 px). The task stays in `execution` until the owner (or a run with a browser) checks it; also scroll-follow when a group opens.
+- The phone's `FileBody` is not ported (file steps fall back to `DiffBody` / the plain result).
+- A live shimmer's bright band uses `--c-accent`; the look vs the mockup is unchecked by eye.
 
 ## Review
 
