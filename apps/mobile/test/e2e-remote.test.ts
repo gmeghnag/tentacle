@@ -14,15 +14,20 @@ import {
   RUN_SCRIPT,
   type RemoteConfig,
   flowTimeoutOf,
+  gateSteps,
   gitSshCommand,
   lockOwner,
+  parseAppPath,
   parseRemote,
   preflightArgs,
+  prepareArgs,
+  prepareCode,
   pushArgv,
   rebaseResults,
   remoteAppDir,
   remoteChildCode,
   remoteCommand,
+  remotePrepareDir,
   remoteShardOf,
   rsyncArgv,
   shardRunArgs,
@@ -30,7 +35,7 @@ import {
   sshArgv,
   sshOptions,
 } from "../e2e/remote-plan.ts";
-import { fetchShard, snapshotCommit } from "../e2e/remote.ts";
+import { fetchShard, prepareRemote, snapshotCommit } from "../e2e/remote.ts";
 
 const temps: string[] = [];
 const procs: ChildProcess[] = [];
@@ -98,6 +103,7 @@ const CONFIG: RemoteConfig = {
   sshKey: "/home/u/.ssh/key",
   dir: "tentacle-e2e",
   slowdown: 1,
+  remoteOnly: false,
 };
 
 describe("parseRemote", () => {
@@ -112,6 +118,7 @@ describe("parseRemote", () => {
       udids: ["BBBB-2222"],
       dir: "tentacle-e2e",
       slowdown: 1,
+      remoteOnly: false,
     });
   });
 
@@ -129,6 +136,7 @@ describe("parseRemote", () => {
       sshKey: join("/home/u", ".ssh/k"),
       dir: "x/y",
       slowdown: 1.5,
+      remoteOnly: false,
     });
   });
 
@@ -140,6 +148,23 @@ describe("parseRemote", () => {
     expect(parseRemote([...LOCAL, "--shard-of", "/p/1"], ENV, "/h")).toBeUndefined();
   });
 
+  test("a prepare child never gets a remote either", () => {
+    expect(parseRemote([...LOCAL, "--prepare", "/p/1/prepare"], ENV, "/h")).toBeUndefined();
+  });
+
+  test("--remote-only / E2E_REMOTE_ONLY=1: a host and NO local simulator", () => {
+    const want = {
+      host: HOST,
+      udids: ["BBBB-2222"],
+      dir: "tentacle-e2e",
+      slowdown: 1,
+      remoteOnly: true,
+    };
+    expect(parseRemote(["--remote-only"], ENV, "/h")).toEqual(want);
+    expect(parseRemote([], { ...ENV, E2E_REMOTE_ONLY: "1" }, "/h")).toEqual(want);
+    expect(parseRemote([], { ...ENV, E2E_SIM_UDID: "", E2E_REMOTE_ONLY: "1" }, "/h")).toEqual(want);
+  });
+
   const bad: [string, string[], Record<string, string>, string][] = [
     ["--remote-udid without a host", [...LOCAL, "--remote-udid", "B"], {}, "needs a remote host"],
     ["a host without a udid", LOCAL, { E2E_REMOTE_HOST: HOST }, "needs a remote simulator"],
@@ -147,7 +172,17 @@ describe("parseRemote", () => {
     ["--remote-udid without a value", [...LOCAL, "--remote-udid"], ENV, "needs a value"],
     ["--hold", [...LOCAL, "--hold"], ENV, "--hold"],
     ["E2E_HOLD", LOCAL, { ...ENV, E2E_HOLD: "1" }, "--hold"],
-    ["no local udid", [], ENV, "local simulator"],
+    ["no local udid", [], ENV, "still needs a local simulator"],
+    ["--remote-only with --udid", ["--remote-only", ...LOCAL], ENV, "takes no local simulator"],
+    [
+      "--remote-only with E2E_SIM_UDID",
+      ["--remote-only"],
+      { ...ENV, E2E_SIM_UDID: "AAAA" },
+      "takes no local simulator",
+    ],
+    ["E2E_REMOTE_ONLY with --udid", LOCAL, { ...ENV, E2E_REMOTE_ONLY: "1" }, "takes no local"],
+    ["--remote-only without a host", ["--remote-only"], {}, "needs a remote host"],
+    ["E2E_REMOTE_ONLY without a host", [], { E2E_REMOTE_ONLY: "1" }, "needs a remote host"],
     ["a udid in both lists", ["--udid", "BBBB-2222"], ENV, "same label"],
     ["two with one label", ["--udid", "BBBB2222-9"], ENV, "same label"],
     ["a host starting with -", LOCAL, { ...ENV, E2E_REMOTE_HOST: "-oProxy=x" }, "host"],
@@ -258,7 +293,7 @@ describe("argv and paths", () => {
   });
 
   test("the preflight argv", () => {
-    expect(preflightArgs("/d", ["A", "B"], 26)).toEqual([
+    expect(preflightArgs("/d", ["A", "B"], 26, true)).toEqual([
       "/d",
       "--preflight-only",
       "--prebuilt",
@@ -267,6 +302,30 @@ describe("argv and paths", () => {
       "--ios",
       "26",
     ]);
+    // Remote-only: that host builds, so it needs CocoaPods (no `--prebuilt`).
+    expect(preflightArgs("/d", ["A"], undefined, false)).toEqual([
+      "/d",
+      "--preflight-only",
+      "--udid",
+      "A",
+    ]);
+  });
+
+  test("the prepare argv (docs/feat/m1-app-build.md): absolute, never prebuilt", () => {
+    expect(remotePrepareDir("/d", 7)).toBe("/d/.tentacle/tmp/e2e-mobile/7/prepare");
+    expect(prepareArgs({ dir: "/d", udid: "B1", runId: 7, only: 26, noAppCache: true })).toEqual([
+      "/d",
+      "--prepare",
+      "/d/.tentacle/tmp/e2e-mobile/7/prepare",
+      "--udid",
+      "B1",
+      "--ios",
+      "26",
+      "--no-app-cache",
+    ]);
+    expect(
+      prepareArgs({ dir: "/d", udid: "B1", runId: 7, only: undefined, noAppCache: false }),
+    ).toEqual(["/d", "--prepare", "/d/.tentacle/tmp/e2e-mobile/7/prepare", "--udid", "B1"]);
   });
 
   test("the flow timeout: the flag, else the env (it does not cross ssh)", () => {
@@ -588,5 +647,153 @@ describe("fetchShard (fake ssh and rsync on PATH)", () => {
 
   test("a failed fetch keeps the remote dir", async () => {
     expect(await sshCalls(0, 23)).toEqual({ fetched: false, ssh: "" });
+  });
+});
+
+describe("remote-only: the pure decisions (docs/feat/m1-app-build.md)", () => {
+  test("gateSteps: local-only and mixed are today's steps; remote-only does all there", () => {
+    expect(gateSteps({ local: 2 })).toEqual({
+      localChecks: true,
+      swift: "local",
+      app: "local",
+      perfAnywhere: true,
+      preflightPrebuilt: true,
+    });
+    expect(gateSteps({ local: 1, remote: CONFIG })).toEqual({
+      localChecks: true,
+      swift: "local",
+      app: "local+copy",
+      perfAnywhere: false,
+      preflightPrebuilt: true,
+    });
+    expect(gateSteps({ local: 0, remote: { ...CONFIG, remoteOnly: true } })).toEqual({
+      localChecks: false,
+      swift: "remote",
+      app: "remote",
+      perfAnywhere: true,
+      preflightPrebuilt: false,
+    });
+    expect(() => gateSteps({ local: 1, remote: { ...CONFIG, remoteOnly: true } })).toThrow(
+      "no local simulator",
+    );
+  });
+
+  test("prepareCode: only a finished build with a plain absolute .app goes on", () => {
+    expect(prepareCode(0, "/r/Build/Products/Release-iphonesimulator/tentacle.app")).toBe(0);
+    expect(prepareCode(0, undefined)).toBe(1);
+    for (const bad of ["x.app", "r/x.app", "/r/x y.app", "/r/$(id).app", "/r/a;b.app", "/r/x"]) {
+      expect({ bad, code: prepareCode(0, bad) }).toEqual({ bad, code: 1 });
+    }
+    // Lost or killed mid-build: the build did not finish (red), never a fallback.
+    expect(prepareCode(255, "/r/x.app")).toBe(3);
+    expect(prepareCode(null, "/r/x.app")).toBe(3);
+    expect(prepareCode(2, undefined)).toBe(2);
+    expect(prepareCode(65, undefined)).toBe(65);
+    expect(prepareCode(1, "/r/x.app")).toBe(1);
+  });
+
+  test("parseAppPath: the last app-path line wins, only on its own line", () => {
+    expect(parseAppPath("a\napp-path: /a.app\nb\napp-path: /b.app\nc\n")).toBe("/b.app");
+    expect(parseAppPath("x app-path: /a.app\n")).toBeUndefined();
+    expect(parseAppPath("")).toBeUndefined();
+    expect(parseAppPath("app-path: /a.app")).toBe("/a.app");
+  });
+});
+
+describe("prepareRemote (fake ssh and rsync on PATH)", () => {
+  async function prepared(exit: number, printPath = true) {
+    const bin = temp();
+    const sshLog = join(bin, "ssh.log");
+    const rsyncLog = join(bin, "rsync.log");
+    const printed = printPath ? "echo 'app-path: /r/x.app'\n" : "";
+    writeFileSync(
+      join(bin, "ssh"),
+      `#!/bin/sh\necho "$@" >> '${sshLog}'\necho building\n${printed}exit ${exit}\n`,
+      { mode: 0o755 },
+    );
+    writeFileSync(join(bin, "rsync"), `#!/bin/sh\necho "$@" >> '${rsyncLog}'\n`, { mode: 0o755 });
+    const parentDir = temp();
+    const lines: string[] = [];
+    const log = console.log;
+    console.log = (...parts: unknown[]) => {
+      lines.push(parts.map(String).join(" "));
+    };
+    const path = process.env.PATH;
+    process.env.PATH = `${bin}:${path}`;
+    try {
+      const result = await prepareRemote(CONFIG, "/r", "BBBB-2222", {
+        runId: 7,
+        only: undefined,
+        noAppCache: false,
+        parentDir,
+      });
+      const read = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "");
+      return { result, lines, ssh: read(sshLog), rsync: read(rsyncLog), parentDir };
+    } finally {
+      process.env.PATH = path;
+      console.log = log;
+    }
+  }
+
+  posixOnly("bin")("a finished build: its app path, relayed lines, no log fetch", async () => {
+    const got = await prepared(0);
+    expect(got.result).toEqual({ code: 0, appPath: "/r/x.app" });
+    expect(got.lines).toContain("building  [prepare]");
+    expect(got.ssh).toContain("'--prepare' '/r/.tentacle/tmp/e2e-mobile/7/prepare'");
+    expect(got.ssh).not.toContain("prebuilt");
+    expect(got.rsync).toBe("");
+  });
+
+  posixOnly("bin")("a failed build keeps its code and fetches the remote logs", async () => {
+    const got = await prepared(65, false);
+    expect(got.result).toEqual({ code: 65, appPath: undefined });
+    expect(got.rsync).toContain("/r/.tentacle/tmp/e2e-mobile/7/prepare/");
+    expect(got.rsync).toContain(`${join(got.parentDir, "prepare")}/`);
+  });
+
+  posixOnly("bin")("a lost connection is 3; a build with no app path is 1", async () => {
+    const lost = await prepared(255);
+    expect(lost.result).toEqual({ code: 3, appPath: undefined });
+    expect(lost.rsync).toContain("/prepare/");
+    expect((await prepared(0, false)).result).toEqual({ code: 1, appPath: undefined });
+  });
+});
+
+describe("scripts/e2e-gate.sh (a real sh, a fake bun that prints its argv)", () => {
+  function gate(args: readonly string[], extra: Record<string, string> = {}) {
+    const bin = temp();
+    writeFileSync(join(bin, "bun"), `#!/bin/sh\nprintf '[%s]' "$@"\n`, { mode: 0o755 });
+    const script = join(import.meta.dir, "..", "..", "..", "scripts", "e2e-gate.sh");
+    const ran = spawnSync("sh", [script, ...args], {
+      // Empty means unset to the script (`${X:-}`): the caller's own udid never leaks in.
+      env: {
+        ...process.env,
+        PATH: `${bin}:/usr/bin:/bin`,
+        E2E_SIM_UDID: "",
+        E2E_REMOTE_ONLY: "",
+        ...extra,
+      },
+    });
+    return { code: ran.status, out: ran.stdout.toString(), err: ran.stderr.toString() };
+  }
+
+  posixOnly("bin")("--remote-only reaches run.ts with its args and no --udid", () => {
+    expect(gate(["--remote-only", "--only", "01-shell"])).toEqual({
+      code: 0,
+      out: "[apps/mobile/e2e/run.ts][--remote-only][--only][01-shell]",
+      err: "",
+    });
+  });
+
+  posixOnly("bin")("E2E_REMOTE_ONLY=1 with no arg: no --udid either", () => {
+    expect(gate([], { E2E_REMOTE_ONLY: "1" }).out).toBe("[apps/mobile/e2e/run.ts]");
+  });
+
+  posixOnly("bin")("a udid is unchanged; no arg and no env is the usage", () => {
+    expect(gate(["U1", "--only", "x"]).out).toBe("[apps/mobile/e2e/run.ts][--udid][U1][--only][x]");
+    expect(gate([], { E2E_SIM_UDID: "U2" }).out).toBe("[apps/mobile/e2e/run.ts][--udid][U2]");
+    const usage = gate([]);
+    expect(usage.code).toBe(2);
+    expect(usage.err).toContain("--remote-only");
   });
 });
