@@ -315,6 +315,17 @@ Iterate with `bun test packages/cli/test/oneshot-session.test.ts`; before done,
 
 ## Execution
 
+*— claude-sonnet-5-5, 2026-12-10*
+
+1. Load-bearing check re-run (repro on the branch): RED as in Context (`image_view offered: false`, 2 requests, no image part, raw PNG bytes).
+2. Tests first (`oneshot-session.test.ts`): `queue` now accepts functions; real-PNG builder; `imageRun` helper; T1, T2. T1 RED on the unchanged code on the `image_url` assertion (`Expected to contain "url":"data:image/png;base64,"`); T2 green on both by design.
+3. Fix: `oneshot-session.ts` — `daemonImagePolicy(config)` spread into the host, `createAgent: (_cwd, ctx)` forwards `ctx.attachments` / `ctx.toolImages`; header line; `wiring.ts` comment (`toolImages` doc) updated. No drift from Design.
+4. Green: `oneshot-session.test.ts` 14 pass; with `image-view-wiring.test.ts` 24 pass. Biome clean on the touched files; `tsc --noEmit` shows no error in them. Changelog fragment `changelog.d/oneshot-image-input.fixed.md`.
+5. Mutations (each reverted): (a) drop `images` spread → T1 red; (b) drop `toolImages` forward → T1 red; (c) drop `attachments` forward → T1 red (it is load-bearing: the provider cannot read the ref); T2 mutation (unconditional store + no vision gate in `wiring.ts`) → T2 red (`image_view` offered).
+6. Not run: full gate (the orchestrator's script). Unverified: resuming a one-shot session with image refs in the TUI (plan left it open).
+
+## Review
+
 *— <model-id>, <date>*
 
 ## Review
