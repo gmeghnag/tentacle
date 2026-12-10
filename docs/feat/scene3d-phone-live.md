@@ -496,3 +496,33 @@ the time. e2e red→green checked from the run summaries: `1796882354736` `GATE 
 `ownsRowPan` → always false: 1 fail; reverted, tree clean. 7 touched files `67 pass, 0 fail`;
 `bun run lint` and `bun run typecheck` clean. No new HIGH/MEDIUM. Full `bun run test` is
 left to the merge gate.
+
+### Review round 3 (merge resolution)
+
+**Verdict: PASS**
+
+Scope: merge `5efa8bea` (main `603e7d39`, scene3d-gallery, into this branch). Three files
+changed on both sides since the base `611c3890`. In each, the result is main's version plus
+this branch's lines, and nothing else (`git diff 5efa8bea^2 5efa8bea`):
+- `apps/mobile/src/scene3d-render-service.ts`, the only hand-resolved hunk: `receive()` keeps
+  main's multi-renderer destructure `{ job, timer, entry, port, stamp }`, which the gallery
+  needs for `reload(entry, port)` and `scene3dPosterPath(stamp, …)`. It also keeps the branch's
+  `reply.t === "moved"` drop, so a live page's `moved` can no longer end a poster job. Nothing
+  was lost from either side.
+- `apps/mobile/test/scene3d-render-service.test.ts`: main's gallery tests plus the branch's
+  `moved/ready` test.
+- `apps/mobile/e2e/run.ts`: main's harness plus `57-scene3d-live` in `FLOWS` and
+  `COMPOSE_SESSION_VARS`.
+
+Both behaviours share one service API (`subscribe`/`state`/`request`). `Scene3dBlock.tsx` and
+`ArtifactGallery.tsx` call the same signatures, and the live view runs in its own WebView
+(`Scene3dLiveView`), not on a poster slot.
+
+Results: `bun test apps/mobile/test/scene3d* artifact-gallery-wiring` gave 87 pass, 0 fail.
+The full `apps/mobile/test/` run gave 6881 pass, 0 fail. `bunx tsc -p apps/mobile` and
+`bun run lint` were clean.
+
+Not verified: on-device pixels of the gallery tile and the live view after the merge. The e2e
+flows `56-scene3d` and `57-scene3d-live` and the gallery flow at the merge gate cover them.
+
+*— claude-opus-5-5, 2026-12-10*
