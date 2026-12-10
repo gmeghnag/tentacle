@@ -42,7 +42,7 @@ const PRUNED: NoticeEvent = {
 describe("cli render: the turn notices", () => {
   test("a cut reply says so, in the shared wording", () => {
     const out = render(LIVE);
-    expect(out).toContain("[truncated]");
+    expect(out).not.toContain("[truncated]");
     expect(out).toContain(describeNotice(LIVE, { answered: true }).full);
     expect(out).toContain("Reply cut · asking it to continue");
   });
@@ -55,13 +55,13 @@ describe("cli render: the turn notices", () => {
 
   test("the ladder's trim has its own tag and the figures", () => {
     const out = render(PRUNED);
-    expect(out).toContain("[context]");
+    expect(out).not.toContain("[context]");
     expect(out).toContain("Context trimmed · 118k → 92k tokens");
   });
 
   test("an empty turn says so, in the shared wording", () => {
     const out = render({ type: "empty_turn" });
-    expect(out).toContain("[empty turn]");
+    expect(out).not.toContain("[empty turn]");
     expect(out).toContain(noticePlainText(emptyTurnNotice()));
   });
 
@@ -79,13 +79,13 @@ describe("cli AnswerSplit: the notice is once per FACT, and honest", () => {
       const chunk = split.push(LIVE);
       return `${chunk.out}${chunk.err}`;
     };
-    expect(cut()).toContain("[truncated]");
+    expect(cut()).toContain("asking it to continue");
     // The second round of the SAME turn, same fact: quiet.
     expect(cut()).toBe("");
     const end = split.push({ type: "turn_end", reason: "end_turn" });
     expect(`${end.out}${end.err}`).toBe("");
     // A new turn says it again.
-    expect(cut()).toContain("[truncated]");
+    expect(cut()).toContain("asking it to continue");
   });
 
   test("the owner's case: a re-ask that is ALSO cut gets its own line, and never promises another (Review MEDIUM-2)", () => {
@@ -96,7 +96,7 @@ describe("cli AnswerSplit: the notice is once per FACT, and honest", () => {
     const first = split.push(LIVE);
     expect(first.err).toContain("asking it to continue");
     const second = split.push(CUT);
-    expect(second.err).toContain("[truncated]");
+    expect(second.err).toContain("Reply cut");
     expect(second.err).toContain("this answer is incomplete");
     expect(second.err).not.toContain("asking it to continue");
     // And a THIRD with the same fact as the second is a repeat again.

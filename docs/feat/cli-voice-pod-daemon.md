@@ -348,7 +348,89 @@ clean: 0/0).
 
 ## Execution
 
-*(empty: the executor fills it.)*
+*— claude-opus-5-5, 2026-12-10*
+
+**Load-bearing check re-run: holds.** The rg from Implementation finds only
+`docs/guide/running.md:20` (prose, updated). `apps/mobile/test/session-store.test.ts:450`
+`[tool]` is an array, not a tag. Repro 2 on the base gives the Context's output exactly.
+
+**As built, in plan order:**
+1. `say.ts`: `logValue` quotes a value that is empty or has whitespace, `=` or `"` (OD2).
+   23 new codes, each with a row in `docs/guide/scripting.md`, and the pinned list in `say.test.ts`.
+2. **Slice 1 (log frame).** `main.ts` daemon branch: every line is `say.log("daemon.log", …)`.
+   The MCP add hint is `say.command` (OD3). The stdio branch uses `pod.log`.
+   `config-notices.ts`: `asLogLine` became `asLogEvent` (`warning`/`notice` + text).
+   `launch-flags.ts`: `session-open id= title=`, `session-none cwd=`, and two `say.error`s
+   (`daemon.local_session`, `daemon.no_session`). `pod-resident.ts`: the resident log is framed and
+   goes to an injectable `ResidentIO.err`. `renamedServe` is a voice error. `relay.ts` `relayMain`:
+   `relay-no-spec`, `model-key-unavailable`, `relay-entry-missing`, `relay-error`.
+   `pod-stderr-log.ts`: `logLine()` writes `laptop-rpc` / `laptop-failed`.
+3. **Slice 2 (terminal lines).** Engine phases are `say.progress`/`say.info`: `Creating box (image …)…`,
+   `Waiting for box…`, `Attaching to box in …`, `Injecting tentacle ▕…▏`, `Pod binary · cached`.
+   Errors are `say.error`: `quitReport`, `failedLine`, `notListedLine`, `setupFailureLine`,
+   `launchRelay`, `attach-run` (`refuse`), `daemon-stop` (`refuse`), and `setup-status-view`.
+   Warnings are `say.warning`: not recorded, attach moved, not saved, not removed, relay slow, and
+   `connect` deprecated. `styleInfo` and its tests are removed (OD6); main's `info` writes as is.
+   `voice: say` is now wired into the attach, relay-launch, join and daemon-stop deps.
+4. **Slice 3.** `render.ts` follows the OD4 table (`stoppedLine` is shared with `AnswerSplit`).
+   `errorLine` is `Error · Couldn't finish the turn`. In `oneshot-session.ts`, `○ Hook …` and `○ …`.
+   `usage-report.ts` `usageSummary()` is the one builder (OD5). `RunUsage.line` returns
+   `Usage · …`, and main writes it with `say.info("run.usage")`. `formatUsage` has no prose line,
+   and its empty table is `""`. `logs --usage` with no rows writes `logs.no_usage` on stderr,
+   nothing on stdout, exit 0.
+5. Ratchet BASELINE is at the plan's end state (config-run 1, daemon-log 2, hop-turn 1,
+   pair-addresses 1, serve 1). Each slice showed «lower the baseline» red before its lowering.
+   `changelog.d/cli-voice-pod-daemon.changed.md` holds the plan's text.
+
+**After (repro 2 on this branch):**
+```
+01:49:30 relay-ready 3f2a91c0
+01:49:30 notice text="notice line"
+01:49:30 turn-error why="could not connect to the model"
+01:49:30 listening url=ws://127.0.0.1:1
+01:49:30 warning text="No model is reachable — \"home\" (127.0.0.1:11434) does not answer and …"
+```
+Repro 1 lists only the end-state literals plus two doc comments (`engine-select.ts:99`,
+`engine-host.ts:182`).
+
+**Red → green.** The tests were rewritten to the new text after each slice's code. Red is shown
+two ways: the Context's repro output (the old shape), and the mutations below, each run on the
+property's assertion.
+
+**Mutations (each killed, then reverted):**
+- M1 `say.ts` `logValue` returns the value bare → `say.test.ts` «quoted (OD2)» fails (1 fail).
+- M2 `main.ts` `onAudit` back to `` `[daemon] ${line}` `` → `output-streams.test.ts` «serve (D2)» fails
+  (both tests: frame and `--json`).
+- M3 `render.ts` renders a failed result like an ok one (no `failed · `) → `render.test.ts`
+  «tool_result marks ok vs error» fails.
+- M4 `pod-resident.ts` resident error back to `[daemon] …` → `pod-resident.test.ts` «the time,
+  the event, no tag» fails.
+
+**Gate (narrow, mine):** 33 touched or covering test files: 876 pass, 0 fail. `biome check`
+over `packages/cli/src`, `packages/cli/test` and `docs`: clean. `tsc -p packages/cli`, filtered to
+the touched files: no errors left. It found one in `launch-flags.ts` (a union spread), now fixed.
+The rest of that output is path-resolution noise from the package-only config, which existed before.
+The full gate is the orchestrator's.
+
+**Drift from Implementation:**
+- `resolveDaemonSession` still returns rendered `lines: string[]`, not `Message[]`. A new optional
+  `at` parameter pins the time. The plan said `Message[]`; lines kept the diff small, and the
+  contract is the same.
+- `session-none` logs `cwd` as given. There is no `~` form: `scope.cwd` is not home-relative
+  everywhere.
+- Error messages from `pod-binary.ts` and `engine-runtime.ts` keep `failed to inject tentacle`.
+  Only the prefix changes, from `[pod x]` to `pod x:`. The plan's `Couldn't place tentacle in box`
+  would have reworded the messages that 4 tests pin. The `what` word comes from `failedLine`
+  (`Couldn't start the pod`).
+- `pod-binary(-build).ts` lines are plain text, with no voice. They print only on a piped stream,
+  which is never coloured, so the text is the same as `say.info`'s.
+- The `[relay] … unavailable … until a terminal attaches` text became `model-key-unavailable
+  name= why=`. The «until a terminal attaches» part was dropped (rule: superfluous); a comment
+  keeps it.
+- `setupFailureLine` for docker/podman says `Couldn't reach <kind>`.
+
+**Unverified:** F8, the external bench harness grep. It is the orchestrator's merge precondition,
+and it is not readable from here.
 
 ## Review
 

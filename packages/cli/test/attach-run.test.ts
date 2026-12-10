@@ -258,7 +258,7 @@ describe("H13 joinRun → finish: one recorded order (docs/feat/detached-handove
     ]);
     expect(existsSync(r.dir)).toBe(false); // the run dir, the lock with it
     expect(readKept(r.index).entries).toEqual([]);
-    expect(r.out.join("")).toContain("removed box");
+    expect(r.out.join("")).toContain("Removed box");
   });
 
   test("R6 the last TUI's net asks the runtime's save check (a SIGTERM / SIGHUP / crash mid-turn keeps it)", async () => {
@@ -331,7 +331,7 @@ describe("H13 joinRun → finish: one recorded order (docs/feat/detached-handove
     const r = await rig({ gone: true, readFails: "file unreadable" });
     const result = await joinRun(r.deps());
     expect(result.kind).toBe("exit");
-    expect(r.out.join("")).toContain("failed: file unreadable");
+    expect(r.out.join("")).toContain("⎿ file unreadable");
     expect(r.calls).not.toContain("openSeeded");
     expect(r.calls.at(-1)).toBe("release");
   });
@@ -340,7 +340,7 @@ describe("H13 joinRun → finish: one recorded order (docs/feat/detached-handove
     const r = await rig({ gone: true, seedFails: "link down" });
     const result = await joinRun(r.deps());
     expect(result.kind).toBe("exit");
-    expect(r.out.join("")).toContain("failed: link down");
+    expect(r.out.join("")).toContain("⎿ link down");
     expect(r.calls).toEqual([
       "describe",
       "attach(presence=1)",
@@ -419,7 +419,7 @@ describe("H13 joinRun → finish: one recorded order (docs/feat/detached-handove
     expect(read.kind === "owner" && read.owner.detail).toBe(
       "not removed: engine down — tentacle rm box",
     );
-    expect(r.out.join("")).toContain("not removed: engine down — tentacle rm box");
+    expect(r.out.join("")).toContain("not removed\n  ⎿ engine down\ntentacle rm box");
     expect(r.calls.at(-1)).toBe("disarm");
     expect(r.held()).toBe(false);
     expect(existsSync(r.dir)).toBe(true);
@@ -452,7 +452,7 @@ describe("D11/D12 a `/quit` that closes the session for all (docs/fix/detach-liv
       "disarm",
     ]);
     expect(existsSync(r.dir)).toBe(false);
-    expect(r.out.join("")).toContain("removed box");
+    expect(r.out.join("")).toContain("Removed box");
   });
 
   test("D10 `/clear` moves a TUI's presence: not counted on the run's session; the last quit, on the fresh one, removes", async () => {
@@ -474,7 +474,7 @@ describe("D11/D12 a `/quit` that closes the session for all (docs/fix/detach-liv
       "disarm",
     ]);
     expect(r.out.join("")).toContain(
-      "box not removed: another terminal is on another session — tentacle rm box",
+      "Warning · box not removed\n  ⎿ another terminal is on another session\ntentacle rm box",
     );
     expect(r.held()).toBe(false);
     // The `/clear`ed one, alone now: `use` read for ITS session, then the delete.
@@ -495,7 +495,7 @@ describe("D11/D12 a `/quit` that closes the session for all (docs/fix/detach-liv
     await joined.finish(true);
     expect(r.calls.some((c) => c.startsWith("remove"))).toBe(false);
     expect(r.out.join("")).toContain(
-      "box not removed: another terminal did not leave the session — tentacle rm box",
+      "Warning · box not removed\n  ⎿ another terminal did not leave the session\ntentacle rm box",
     );
     expect(r.held()).toBe(false);
     expect(r.presence()).toHaveLength(1); // the hung one's; mine is gone
@@ -521,7 +521,7 @@ describe("D11/D12 a `/quit` that closes the session for all (docs/fix/detach-liv
     r.calls.length = 0;
     await joined.finish(true);
     expect(r.calls).toEqual(["disarm", "release"]);
-    expect(r.out.join("")).toBe("[container] box: the session ended in the container\n");
+    expect(r.out.join("")).toBe("box · the session ended in the container\n");
   });
 
   test("D12 closed by another terminal: no quit, no record, no delete; disarmed, released, the line", async () => {
@@ -537,7 +537,7 @@ describe("D11/D12 a `/quit` that closes the session for all (docs/fix/detach-liv
     expect(r.held()).toBe(false);
     const read = readOwner(r.dir);
     expect(read.kind === "owner" && read.owner.state).toBe("attached");
-    expect(r.out.join("")).toBe("[container] box: session closed by another terminal\n");
+    expect(r.out.join("")).toBe("box · session closed by another terminal\n");
   });
 
   test("D12 a `closed` that is this TUI's own close (it confirmed first): the closer's path, not O's", async () => {
@@ -557,7 +557,7 @@ describe("D11/D12 a `/quit` that closes the session for all (docs/fix/detach-liv
     const joined = await r.join();
     joined.runQuit.closedElsewhere("deleted");
     await joined.finish(true);
-    expect(r.out.join("")).toBe("[container] box: session deleted\n");
+    expect(r.out.join("")).toBe("box · session deleted\n");
   });
 
   /** What `tentacle ps` says of the run, nobody attached any more. */
@@ -854,7 +854,7 @@ describe("H18 DR-8 and H20", () => {
     const gone = await joinRun(r.deps());
     expect(gone).toEqual({ kind: "exit", code: 1 });
     expect(r.out.join("")).toContain(
-      `box: the container no longer exists — session ${UID} cannot be re-attached; its transcript is kept on this laptop`,
+      `⎿ the container no longer exists — session ${UID} cannot be re-attached; its transcript is kept on this laptop`,
     );
     expect(r.calls).toEqual(["describe"]);
     expect(r.presence()).toEqual([]);
@@ -1107,7 +1107,7 @@ describe("H35 the rm=true delete depends on a CONFIRMED last save", () => {
     await joined.finish(true);
     expect(r.calls.some((c) => c.startsWith("remove"))).toBe(false);
     expect(r.out.join("")).toContain(
-      "not removed: the last save was not confirmed — tentacle rm box",
+      "not removed\n  ⎿ the last save was not confirmed\ntentacle rm box",
     );
     expect(r.calls.at(-1)).toBe("disarm");
     expect(r.held()).toBe(false);
@@ -1120,7 +1120,7 @@ describe("H35 the rm=true delete depends on a CONFIRMED last save", () => {
     const joined = await r.join();
     await joined.finish(true);
     expect(r.calls.some((c) => c.startsWith("remove"))).toBe(false);
-    expect(r.out.join("")).toContain("not removed: the last save was not confirmed");
+    expect(r.out.join("")).toContain("not removed\n  ⎿ the last save was not confirmed");
   });
 
   test("rm=false: a save not confirmed changes nothing (no delete to hold)", async () => {
@@ -1139,7 +1139,7 @@ describe("H35 the rm=true delete depends on a CONFIRMED last save", () => {
     const text = r.out.join("");
     expect(text).toContain("the last save was not confirmed");
     expect(text).toContain("the session is still in the container");
-    expect(text).toContain("`tentacle attach box` reopens it");
+    expect(text).toContain("\ntentacle attach box\n");
     // A rm=false detach deletes nothing: never the removal wording.
     expect(text).not.toContain("not removed");
     expect(text).not.toContain("tentacle rm");
@@ -1156,9 +1156,9 @@ describe("H35 the rm=true delete depends on a CONFIRMED last save", () => {
     const joined = await r.join();
     await joined.finish(true);
     const text = r.out.join("");
-    expect(text).toContain("not removed: the last save was not confirmed");
+    expect(text).toContain("not removed\n  ⎿ the last save was not confirmed");
     expect(text).toContain("the session is still in the container");
-    expect(text).toContain("`tentacle attach box` reopens it");
+    expect(text).toContain("\ntentacle attach box\n");
     expect(text).toContain("tentacle rm box");
   });
 
@@ -1169,7 +1169,7 @@ describe("H35 the rm=true delete depends on a CONFIRMED last save", () => {
     await joined.finish(true);
     const text = r.out.join("");
     expect(text).toContain(
-      "box: the last save was not confirmed — the session ended, but its last save did not reach this laptop",
+      "box · the last save was not confirmed\n  ⎿ the session ended, but its last save did not reach this laptop",
     );
     expect(text).not.toContain("still in the container");
     expect(r.calls.some((c) => c.startsWith("remove"))).toBe(false);
@@ -1223,7 +1223,7 @@ describe("H37 the last quit and a lock holder", () => {
     expect(r.calls.some((c) => c.startsWith("remove"))).toBe(false);
     expect(r.calls).toContain("disarm");
     expect(r.out.join("")).toContain(
-      "box not removed: another terminal is on another session — tentacle rm box",
+      "Warning · box not removed\n  ⎿ another terminal is on another session\ntentacle rm box",
     );
     expect(r.out.join("")).not.toContain("closing the run");
     expect(lockHolder(r.dir, laptopProc)).not.toBeNull(); // still the relay's
@@ -1312,7 +1312,7 @@ describe("H37 the last quit and a lock holder", () => {
     relay.release();
     expect(r.calls).not.toContain("stop");
     expect(r.out.join("")).toContain(
-      "box not removed: another terminal is on another session — tentacle rm box",
+      "Warning · box not removed\n  ⎿ another terminal is on another session\ntentacle rm box",
     );
     expect(r.out.join("")).not.toContain("did not leave the session");
   });
@@ -1355,7 +1355,7 @@ describe("the rows with no test (review finding 7)", () => {
     const lock = acquireResidentLock(r.dir, laptopProc);
     const result = await joinRun(r.deps({ closingWaitMs: 30 }));
     expect(result).toEqual({ kind: "exit", code: 1 });
-    expect(r.out.join("")).toContain("box: the run is still closing; retry in a moment");
+    expect(r.out.join("")).toContain("⎿ the run is still closing — retry in a moment");
     expect(r.presence()).toEqual([]);
     expect(r.calls).toEqual([]);
     lock.release();
@@ -1367,7 +1367,9 @@ describe("the rows with no test (review finding 7)", () => {
     writeFileSync(attachDirOf(r.dir), "in the way");
     const result = await joinRun(r.deps());
     expect(result).toEqual({ kind: "exit", code: 1 });
-    expect(r.out.join("")).toContain("box: could not register this terminal on the run");
+    expect(r.out.join("")).toContain(
+      "Couldn't attach to box\n  ⎿ could not register this terminal on the run",
+    );
     expect(r.calls).toEqual([]);
   });
 

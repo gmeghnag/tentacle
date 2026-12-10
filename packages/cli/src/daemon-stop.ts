@@ -25,6 +25,7 @@ import { EXIT } from "./exit-code.ts";
 import { projectRecordOf } from "./pair.ts";
 import { listDaemonSessions } from "./ps-cmd.ts";
 import { type DaemonFact, faultState } from "./ps-view.ts";
+import { type Voice, createVoice } from "./say.ts";
 import { lockHolderOf } from "./serve-start.ts";
 import { daemonStoreDir } from "./serve.ts";
 import { untrustedText } from "./untrusted-text.ts";
@@ -132,6 +133,8 @@ export interface DaemonStopDeps {
   readonly cwd: string;
   readonly out: (text: string) => void;
   readonly err: (text: string) => void;
+  /** The voice of the `err` lines (docs/feat/cli-voice.md). Default: no colour. */
+  readonly voice?: Voice;
   readonly dim: (text: string) => string;
   readonly now?: () => number;
   readonly alive?: (pid: number) => boolean;
@@ -164,10 +167,21 @@ export async function daemonStopCommand(
   deps: DaemonStopDeps,
 ): Promise<number> {
   const platform = deps.platform ?? process.platform;
+  const say = deps.voice ?? createVoice({ colour: false });
+  const refuse = (why: string, exit: 1 | 2 | 130 = 1, next?: string): number => {
+    deps.err(
+      say.error(exit === EXIT.interrupted ? "confirm.declined" : "daemon.stop_failed", {
+        what: "Couldn't stop the daemon",
+        why,
+        ...(next === undefined ? {} : { next }),
+        exit,
+      }),
+    );
+    return exit;
+  };
   if (platform === "win32") {
     // SIGTERM is not wired there: a kill would skip the session writes (§7).
-    deps.err("[daemon stop] not available on Windows yet\n");
-    return 1;
+    return refuse("not available on Windows yet");
   }
   const now = deps.now ?? Date.now;
   const alive = deps.alive ?? processAlive;
@@ -189,12 +203,11 @@ export async function daemonStopCommand(
     alive,
   });
   if (plan.kind === "none") {
-    deps.err(`[daemon stop] no tentacle daemon runs for ${untrustedText(deps.cwd)}\n`);
+    deps.err(say.info("daemon.none", `No tentacle daemon runs for ${untrustedText(deps.cwd)}`));
     return 0;
   }
   if (plan.kind === "refused") {
-    deps.err(`[daemon stop] ${untrustedText(plan.text)}\n`);
-    return 1;
+    return refuse(untrustedText(plan.text));
   }
   const { record } = plan;
   // A running turn is CUT by a stop and only closed at the next start: confirm it.
@@ -207,17 +220,17 @@ export async function daemonStopCommand(
         ? `a turn is running on session ${untrustedText(risk.sessionId)}`
         : `cannot tell whether a turn is running (${risk.why})`;
     if (deps.ask === undefined) {
-      deps.err(
-        `[daemon stop] refused: ${why} — pass --yes to cut it (a cut turn is closed at the next start)\n`,
+      return refuse(
+        `${why} — a cut turn is closed at the next start`,
+        EXIT.usage,
+        "tentacle daemon stop --yes",
       );
-      return EXIT.usage;
     }
     const answer = await deps.ask(
       "stop it anyway? the running turn is cut and closed at the next start [y/N] ",
     );
     if (!isYes(answer)) {
-      deps.err("[daemon stop] refused: nothing was signalled\n");
-      return EXIT.interrupted;
+      return refuse("you declined: nothing was signalled", EXIT.interrupted);
     }
   }
   const kill = deps.kill ?? ((pid: number, signal: NodeJS.Signals) => process.kill(pid, signal));
@@ -226,10 +239,9 @@ export async function daemonStopCommand(
   } catch (error) {
     // ESRCH: it went between the record read and the signal — that is a stop.
     if ((error as { code?: unknown }).code !== "ESRCH") {
-      deps.err(
-        `[daemon stop] could not signal pid ${record.pid}: ${untrustedText((error as Error).message)}\n`,
+      return refuse(
+        `could not signal pid ${record.pid}: ${untrustedText((error as Error).message)}`,
       );
-      return 1;
     }
   }
   // ONE signal: the daemon stops cleanly, then the pid disappears.
@@ -239,7 +251,12 @@ export async function daemonStopCommand(
   }
   if (alive(record.pid)) {
     deps.err(
-      `[daemon stop] still stopping (pid ${record.pid}): its session writes may be landing — check: tentacle ps\n`,
+      say.error("daemon.stop_failed", {
+        what: `The daemon is still stopping (pid ${record.pid})`,
+        why: "its session writes may be landing",
+        next: "tentacle ps",
+        exit: 1,
+      }),
     );
     return 1;
   }

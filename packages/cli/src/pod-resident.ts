@@ -52,6 +52,7 @@ import {
   streamChannel,
 } from "@tentacle/transport";
 import type { ParsedFlags } from "./flags.ts";
+import { type Voice, createVoice } from "./say.ts";
 import { type PodDaemonOptions, podSessionHost } from "./serve.ts";
 import { untrustedText } from "./untrusted-text.ts";
 
@@ -777,14 +778,21 @@ export const POD_DAEMON_MODES = [
  * The one-line refusal of the old command name: `args` is `serve` with no pod
  * mode. It never repeats the arguments (they may carry `--token`).
  */
-export function renamedServe(args: readonly string[]): string | undefined {
+export function renamedServe(
+  args: readonly string[],
+  say: Voice = createVoice({ colour: false }),
+): string | undefined {
   if (
     args[0] !== POD_DAEMON_SUBCOMMAND ||
     POD_DAEMON_MODES.some((mode) => args.includes(`--${mode}`))
   ) {
     return undefined;
   }
-  return "[error] `tentacle serve` is now `tentacle daemon` (same flags)";
+  return say.error("usage.invalid", {
+    what: "`tentacle serve` is now `tentacle daemon`",
+    why: "same flags",
+    exit: 2,
+  });
 }
 
 /**
@@ -795,6 +803,8 @@ export function renamedServe(args: readonly string[]): string | undefined {
  */
 export interface ResidentIO {
   readonly out: (text: string) => void;
+  /** The pod daemon's log (stderr): one `HH:MM:SS <event>` line per call (eval Q4). */
+  readonly err?: (text: string) => void;
 }
 
 /** The process's own stdout: what a real `tentacle serve --resident-status` needs. */
@@ -811,11 +821,12 @@ export async function runResidentMode(
   config: TentacleConfig,
   parsed: Pick<ParsedFlags, "flags" | "bools">,
   io: ResidentIO = processResidentIO,
+  say: Voice = createVoice({ colour: false }),
 ): Promise<number> {
   const { flags, bools } = parsed;
-  const log = (line: string): void => {
-    process.stderr.write(`[daemon] ${line}\n`);
-  };
+  const err = io.err ?? ((text: string): void => void process.stderr.write(text));
+  // The pod daemon's log (OD1): its own line is the event, framed with the time.
+  const log = (line: string): void => err(say.log("pod.log", line, {}, new Date()));
   try {
     const stateDir = residentStateDir();
     const socket = flags.get("socket");
@@ -854,7 +865,8 @@ export async function runResidentMode(
     await handle.done;
     return 0;
   } catch (error) {
-    log(`resident error: ${error instanceof Error ? error.message : String(error)}`);
+    const why = error instanceof Error ? error.message : String(error);
+    err(say.log("pod.log", "resident-error", { why }, new Date()));
     return 1;
   }
 }

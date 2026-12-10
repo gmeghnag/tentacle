@@ -802,7 +802,7 @@ describe("startPodRuntime", () => {
   });
 
   // docs/feat/run-prompt.md round 2: the daemon's stderr is for a failed or
-  // abnormal run only — a normal quit prints none of it ("[daemon] bridge: no
+  // abnormal run only — a normal quit prints none of it ("12:00:00 bridge: no
   // resident … starting one" is routine).
   describe("daemon stderr on exit", () => {
     const hostWithStderr = (kube: PodCluster) => {
@@ -844,8 +844,8 @@ describe("startPodRuntime", () => {
         info: (line) => logs.push(line),
         daemonLogPath: () => logPath,
       });
-    const quitLine = (noun: string, name: string, path: string) =>
-      `[${noun}] ${name}: daemon stopped unexpectedly · log: ${path}\n`;
+    const quitLine = (_noun: string, name: string, path: string) =>
+      `Error · The agent daemon in ${name} stopped unexpectedly\n  ⎿ log ${path}\n`;
 
     test("a normal quit: the daemon's stderr goes to the file only; nothing about it on the terminal", async () => {
       // Mutation: print the buffered stderr at dispose → the terminal gets it.
@@ -854,7 +854,7 @@ describe("startPodRuntime", () => {
       const logs: string[] = [];
       const logPath = freshLog();
       const runtime = await start(host, logs, logPath);
-      emit.stderr("[daemon] bridge: no resident → starting one\n");
+      emit.stderr("12:00:00 bridge: no resident → starting one\n");
       await runtime.dispose();
       expect(logs.join("")).not.toContain("daemon stderr");
       expect(logs.join("")).not.toContain("bridge: no resident");
@@ -873,11 +873,11 @@ describe("startPodRuntime", () => {
       // A laptop-side RPC error (a local model failure reaches the client this way).
       emit.frame(JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { nope: 1 } }));
       await new Promise((r) => setTimeout(r, 30));
-      expect(readFileSync(logPath, "utf8")).toContain("[laptop rpc]");
+      expect(readFileSync(logPath, "utf8")).toMatch(/^\d\d:\d\d:\d\d laptop-rpc why=/m);
       await runtime.dispose();
       expect(logs.join("")).not.toContain("unexpectedly");
       expect(logs.join("")).not.toContain("daemon stderr");
-      expect(logs.join("")).not.toContain("[laptop rpc]");
+      expect(logs.join("")).not.toContain("laptop-rpc");
     });
 
     test("a link that dropped (the daemon died): ONE line with the log path, no dump", async () => {
@@ -938,7 +938,7 @@ describe("startPodRuntime", () => {
       const logs: string[] = [];
       const logPath = freshLog();
       const runtime = await attach(host, logs, logPath);
-      emit.stderr("[daemon] bridge: no resident → starting one\n");
+      emit.stderr("12:00:00 bridge: no resident → starting one\n");
       await runtime.dispose();
       expect(logs.join("")).not.toContain("daemon stderr");
       expect(logs.join("")).not.toContain("bridge: no resident");
@@ -1069,9 +1069,13 @@ describe("startPodRuntime", () => {
         info: (line) => infos.push(line),
       });
       expect(logs).toContain("box still running\ntentacle attach box\n");
-      expect(infos.join("")).toContain("[pod] creating box (image img)");
-      expect(infos.join("")).toContain("[pod] waiting for box to become ready");
-      expect(logs.join("")).toContain("[pod] warning: box is not in `tentacle ps`");
+      expect(infos.join("")).toContain("Creating box (image img)");
+      expect(infos.join("")).toContain("Waiting for box…");
+      expect(logs.join("")).toContain(
+        "Warning · box is not in tentacle ps\n  ⎿ could not record it: disk full",
+      );
+      // The boundary: no engine line is a `[tag]` any more (feat/cli-voice-pod-daemon).
+      expect([...logs, ...infos].join("")).not.toMatch(/^\[[a-z]/m);
       expect(infos.join("")).not.toContain("still running");
       expect(infos.join("")).not.toContain("warning");
     });
@@ -1353,7 +1357,7 @@ describe("startPodRuntime", () => {
     const failed: string[] = [];
     await expect(provision(broken, failed, "bad")).rejects.toThrow(/Exec format error/);
     expect(failed).toContain(
-      "[pod] bad stays up: the run never started · tentacle attach bad · tentacle rm bad\n",
+      "Error · Couldn't start the run in bad\n  ⎿ bad stays up · to look: tentacle attach bad\ntentacle rm bad\n",
     );
     expect(failed.join("")).not.toContain("removed when");
     expect(broken.calls.some((c) => c.startsWith("delete:"))).toBe(false);
@@ -1436,7 +1440,7 @@ describe("startPodRuntime", () => {
     });
     runtime.dispose();
     expect(logs).toContain(
-      "[pod] warning: k2 is not in `tentacle ps` (could not record it: EACCES) — remove it yourself when done\n",
+      "Warning · k2 is not in tentacle ps\n  ⎿ could not record it: EACCES — remove it yourself when done\n",
     );
   });
 
@@ -1988,7 +1992,7 @@ describe("pod binary version check (D1/D2: offline, before any cluster mutation)
           },
         },
       });
-      expect(lines.join("\n")).toContain("attaching to mypod");
+      expect(lines.join("\n")).toContain("Attaching to mypod");
       expect(logs).toEqual([]);
       // The interactive contract prints no success line ("the TUI opening IS the
       // confirmation"); `finish()` is called on the success path.
@@ -2308,7 +2312,7 @@ describe("pod binary version check (D1/D2: offline, before any cluster mutation)
         );
         expect(error).toBeInstanceOf(StaleBuildError);
         expect(failedLine("pod", error)).toBe(
-          "[pod] mypod runs an older tentacle build than this one · tentacle rm mypod, then run again\n",
+          "Error · Couldn't start the pod\n  ⎿ mypod runs an older tentacle build than this one · tentacle rm mypod, then run again\n",
         );
         expect(kube.calls.some((c) => c.includes("head -c"))).toBe(false);
         expect(kube.calls.some((c) => c.includes("--resident-stop"))).toBe(false);
@@ -2793,7 +2797,7 @@ describe("pod binary version check (D1/D2: offline, before any cluster mutation)
         notify: (text) => notices.push(noticePlainText(text)),
       });
       const warning =
-        "Warning · Couldn't update tentacle in the container — [pod mypod] no install dir in the pod is writable and exec-able (/usr/local/bin: write · /root/.local/bin: write · /tmp/tentacle-0/bin: write) — pass --bin-dir <a writable, exec-able dir> — continuing with the container's tentacle 0.2.0 (a protocol mismatch is still refused). To replace it: re-run \"tentacle attach\" with --bin-dir <a writable directory, e.g. /tmp>, or install tentacle 0.3.0 in the container image";
+        "Warning · Couldn't update tentacle in the container — pod mypod: no install dir in the pod is writable and exec-able (/usr/local/bin: write · /root/.local/bin: write · /tmp/tentacle-0/bin: write) — pass --bin-dir <a writable, exec-able dir> — continuing with the container's tentacle 0.2.0 (a protocol mismatch is still refused). To replace it: re-run \"tentacle attach\" with --bin-dir <a writable directory, e.g. /tmp>, or install tentacle 0.3.0 in the container image";
       expect(notices).toEqual([warning]);
       expect(logs).toContain(`${warning}\n`);
       // The container's own tentacle: no dir could take ours, so nothing was
@@ -2821,7 +2825,7 @@ describe("pod binary version check (D1/D2: offline, before any cluster mutation)
         notify: (text) => notices.push(noticePlainText(text)),
       });
       expect(notices).toEqual([
-        "Warning · Couldn't update tentacle in the container — [pod mypod] no install dir in the pod is writable and exec-able (/usr/local/bin: write · /root/.local/bin: write · /tmp/tentacle-0/bin: write) — pass --bin-dir <a writable, exec-able dir> — continuing with the container's tentacle 0.2.0 (a protocol mismatch is still refused). To replace it: re-run \"tentacle attach\" with --bin-dir <a writable directory, e.g. /tmp>, or install tentacle 0.3.0 in the container image",
+        "Warning · Couldn't update tentacle in the container — pod mypod: no install dir in the pod is writable and exec-able (/usr/local/bin: write · /root/.local/bin: write · /tmp/tentacle-0/bin: write) — pass --bin-dir <a writable, exec-able dir> — continuing with the container's tentacle 0.2.0 (a protocol mismatch is still refused). To replace it: re-run \"tentacle attach\" with --bin-dir <a writable directory, e.g. /tmp>, or install tentacle 0.3.0 in the container image",
       ]);
       expect(kube.calls).toContain("exec:mypod:-:tentacle serve --bridge --model-proxy");
       runtime.dispose();
@@ -3396,7 +3400,7 @@ describe("named models at the production sites (run, attach/relay)", () => {
     expect(
       lines.filter((l) =>
         l.includes(
-          '[laptop rpc] refused a model call from the pod: model "hidden" is not published',
+          'laptop-rpc why="refused a model call from the pod: model \\"hidden\\" is not published',
         ),
       ),
     ).toHaveLength(1);
@@ -3443,10 +3447,11 @@ describe("named models at the production sites (run, attach/relay)", () => {
       }
       await link.requestModelStream(ask, undefined, "hidden").catch(() => {});
       await new Promise((r) => setTimeout(r, 20));
-      const rpc = lines.filter((l) => l.includes("[laptop rpc]"));
-      expect(rpc).toEqual([
-        '[laptop rpc] refused a model call from the pod: model "hidden" is not published by this laptop',
-      ]);
+      const rpc = lines.filter((l) => l.includes(" laptop-rpc "));
+      expect(rpc).toHaveLength(1);
+      expect(rpc[0]).toMatch(
+        /^\d\d:\d\d:\d\d laptop-rpc why="refused a model call from the pod: model \\"hidden\\" is not published by this laptop"$/,
+      );
       expect(lines.join("\n")).not.toContain("sk-ECHOED");
       a.dispose();
     } finally {
@@ -3464,7 +3469,7 @@ describe("named models at the production sites (run, attach/relay)", () => {
     await (c.link() as unknown as Named)
       .requestModelStream(ask, undefined, "hidden")
       .catch(() => {});
-    expect(lines.some((l) => l.includes("[laptop rpc]"))).toBe(false);
+    expect(lines.some((l) => l.includes("laptop-rpc"))).toBe(false);
     a.dispose();
   });
 });

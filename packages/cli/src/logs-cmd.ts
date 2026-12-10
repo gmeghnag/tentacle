@@ -1183,6 +1183,11 @@ export async function logsCommand(opts: LogsOptions, deps: LogsDeps): Promise<nu
   if (opts.usage === true) {
     // docs/feat/token-usage-log.md: what each model round cost, in the order it ran.
     const report = usageReport(found.read.entries);
+    if (!opts.json && report.rows.length === 0) {
+      // F9: nothing on stdout (no table), a fact on stderr, exit 0.
+      deps.err(deps.say.info("logs.no_usage", "No token usage recorded"));
+      return 0;
+    }
     deps.out(opts.json ? `${jsonLine(report)}\n` : formatUsage(report));
     return 0;
   }

@@ -10,6 +10,7 @@ import { homedir } from "node:os";
 import { dirname } from "node:path";
 import { tildeForm } from "@tentacle/core";
 import { RefusalError, StaleBuildError, type WorkloadNotFoundError } from "./engine-host.ts";
+import { type LogFields, type Voice, createVoice } from "./say.ts";
 import { untrustedText } from "./untrusted-text.ts";
 
 /** The most the file keeps: the TAIL of what the pod daemon wrote to its stderr. */
@@ -102,6 +103,19 @@ export function tildePath(
   return tildeForm(path, home, platform);
 }
 
+/**
+ * A laptop note in the run's log file, in the daemons' log frame
+ * (`HH:MM:SS <event> k=v`, eval Q4): the laptop's own lines next to the pod's.
+ */
+export function logLine(
+  event: string,
+  fields: LogFields,
+  say: Voice = createVoice({ colour: false }),
+  at: Date = new Date(),
+): string {
+  return say.log("pod.log", event, fields, at);
+}
+
 const SHORT_CAUSE_MAX = 120;
 
 function firstLine(message: string): string {
@@ -130,7 +144,7 @@ export function recordFailure(error: unknown, log: DaemonLog): unknown {
   if (!(error instanceof Error) || log.path === undefined) {
     return error;
   }
-  log.onStderr(`[tentacle] failed: ${error.message}\n`);
+  log.onStderr(logLine("laptop-failed", { why: error.message }));
   Object.defineProperty(error, "logPath", { value: log.path, enumerable: false });
   return error;
 }
@@ -142,30 +156,50 @@ export function failureLogPath(error: unknown): string | undefined {
 }
 
 /**
- * `[container] failed: <short cause> · log: ~/…/daemon.log\n` — the ONE line a
+ * `Error · Couldn't start the container` / `  ⎿ <short cause> · log ~/…/daemon.log`
+ * (+ dim `tentacle rm <name>` when a kept workload is left up) — the ONE report a
  * failed startup prints; the log part only when the failure was recorded.
  */
-export function failedLine(noun: string, error: unknown, home: string = homedir()): string {
+export function failedLine(
+  noun: string,
+  error: unknown,
+  home: string = homedir(),
+  say: Voice = createVoice({ colour: false }),
+): string {
+  const up = stillUpName(error);
+  const what =
+    up === undefined ? `Couldn't start the ${noun}` : `Couldn't start ${untrustedText(up)}`;
   if (error instanceof StaleBuildError) {
-    return `[${noun}] ${untrustedText(error.message)}\n`;
+    return say.error("run.failed", { what, why: untrustedText(error.message), exit: 1 });
   }
   const path = failureLogPath(error);
-  const where = path === undefined ? "" : ` · log: ${tildePath(path, home)}`;
-  const up = stillUpName(error);
-  const left = up === undefined ? "" : ` · still up: tentacle rm ${untrustedText(up)}`;
+  const where = path === undefined ? "" : ` · log ${tildePath(path, home)}`;
   // The cause can carry pod-supplied text: sanitised before it reaches the terminal.
   // A refusal is short and complete at the source: never cut mid-hint.
   const text = error instanceof Error ? error.message : String(error);
   const cause = untrustedText(error instanceof RefusalError ? firstLine(text) : shortCause(text));
-  return `[${noun}] failed: ${cause}${where}${left}\n`;
+  return say.error("run.failed", {
+    what,
+    why: `${cause}${where}`,
+    ...(up === undefined ? {} : { next: `tentacle rm ${untrustedText(up)}` }),
+    exit: 1,
+  });
 }
 
 /**
  * `attach <name>` where `<name>` is not in `tentacle ps` and the engine has no
- * such workload either: ONE line, no `failed:`, no log, never cut.
+ * such workload either: one error, no `failed:`, no log, never cut.
  */
-export function notListedLine(name: string, error: WorkloadNotFoundError): string {
-  return `[error] ${untrustedText(name)}: not in tentacle ps, and no ${error.noun} with that name ${untrustedText(error.place)}\n`;
+export function notListedLine(
+  name: string,
+  error: WorkloadNotFoundError,
+  say: Voice = createVoice({ colour: false }),
+): string {
+  return say.error("attach.not_listed", {
+    what: `Couldn't attach to ${untrustedText(name)}`,
+    why: `not in tentacle ps, and no ${error.noun} with that name ${untrustedText(error.place)}`,
+    exit: 1,
+  });
 }
 
 /**

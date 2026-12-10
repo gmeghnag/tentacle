@@ -418,7 +418,7 @@ describe("run on a Docker engine (startEngineRuntime + dockerEngineHost)", () =>
       `runexec:c1:${POD_BIN_PATH} --version`,
       `exec:c1:${POD_BIN_PATH} serve --bridge --model-proxy`,
     ]);
-    expect(logs[0]).toBe("[container] creating c1 (image ubuntu:24.04)…\n");
+    expect(logs[0]).toBe("Creating c1 (image ubuntu:24.04)…\n");
     // The exit net was armed once, and fires the detached remover for c1.
     expect(listeners).toHaveLength(1);
     listeners[0]?.();
@@ -602,7 +602,7 @@ describe("run on a Docker engine (startEngineRuntime + dockerEngineHost)", () =>
       }),
     );
     // The real exit code (126) is shown; the decision only tests `!== 0`.
-    expect(String(error)).toMatch(/\[container c1\] tentacle --version failed \(exit 126\)/);
+    expect(String(error)).toMatch(/container c1: tentacle --version failed \(exit 126\)/);
     expect(client.calls.at(-1)).toBe("remove:c1");
     expect(client.calls.some((c) => c.includes("serve --bridge"))).toBe(false);
   });
@@ -640,7 +640,7 @@ describe("attach on a Docker engine (attachEngineRuntime + dockerEngineHost)", (
       `exec:users-box:${POD_BIN_PATH} serve --bridge --model-proxy`,
     ]);
     expect(logs[0]).toBe(
-      '[container] attaching to users-box in unix:///var/run/docker.sock (context "default")…\n',
+      'Attaching to users-box in unix:///var/run/docker.sock (context "default")…\n',
     );
     expect(logs.at(-1)).toContain("the container stays up");
     runtime.dispose();
@@ -657,7 +657,7 @@ describe("attach on a Docker engine (attachEngineRuntime + dockerEngineHost)", (
     ];
     const { net, run } = attach(client, "att-fail");
     const { listeners, error } = await run;
-    expect(String(error)).toMatch(/\[container users-box\] failed to inject tentacle.*Read-only/);
+    expect(String(error)).toMatch(/container users-box: failed to inject tentacle.*Read-only/);
     expect(listeners).toHaveLength(0);
     neverOwned(client, net);
   });
@@ -885,7 +885,7 @@ describe("the workspace mount on a Docker engine (slice D)", () => {
       "1000:1001",
     );
     // The phase line names the workspace.
-    expect(logs[0]).toBe("[container] creating w1 (image img) — workspace /work (rw)…\n");
+    expect(logs[0]).toBe("Creating w1 (image img) — workspace /work (rw)…\n");
     // The daemon exec: the workspace dir + the laptop user. One-shot execs
     // (probe, injection, verify) never carry a user or a working dir.
     expect(client.execTargets[0]).toMatchObject({ workingDir: "/work", user: "1000:1001" });
@@ -1116,9 +1116,7 @@ describe("the workspace mount on a Docker engine (slice D)", () => {
     });
     const warning = "Warning · This container mounts /elsewhere/repo; you are in /work.";
     expect(notices).toContain(warning);
-    expect(logs).toContain(
-      "[container] This container mounts /elsewhere/repo; you are in /work.\n",
-    );
+    expect(logs).toContain("Warning · This container mounts /elsewhere/repo; you are in /work.\n");
     runtime.dispose();
   });
 

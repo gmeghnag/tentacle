@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { TentacleConfig } from "@tentacle/config";
 import {
-  asLogLine,
+  asLogEvent,
   asNotice,
   configNotices,
   noModelNotice,
@@ -65,6 +65,7 @@ describe("the no-model warning (S3-C)", () => {
     const notices = configNotices({ ...base, autoTitle: false, model: "" } as never);
     // Typed, so the TUI draws a warning and a daemon's log says the word.
     expect(notices.map(asNotice).map((n) => n.level)).toContain("warning");
-    expect(notices.map(asLogLine).join("\n")).toContain("Warning · No model is reachable — ");
+    const logged = notices.map(asLogEvent).find((n) => n.event === "warning");
+    expect(logged?.text).toStartWith("No model is reachable — ");
   });
 });

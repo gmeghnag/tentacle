@@ -34,19 +34,19 @@ describe("RunUsage (B5)", () => {
   test("sums every round, the forced final report included; full cache split", () => {
     const u = run([usage(100, 10, 80), usage(200, 20, 150), usage(50, 5, 40, true)]);
     expect(u.line(134_249)).toBe(
-      "[usage] rounds=3 prompt=350 cached=270 completion=35 wall=134.2s",
+      "Usage · rounds=3 prompt=350 cached=270 completion=35 wall=134.2s",
     );
   });
 
   test("no round reported a cache split → cached=—, never 0", () => {
     expect(run([usage(100, 10), usage(100, 10)]).line(1000)).toBe(
-      "[usage] rounds=2 prompt=200 cached=— completion=20 wall=1.0s",
+      "Usage · rounds=2 prompt=200 cached=— completion=20 wall=1.0s",
     );
   });
 
   test("some rounds reported it → the sum plus cachedRounds=k/n", () => {
     expect(run([usage(100, 10, 50), usage(100, 10), usage(100, 10, 30)]).line(2500)).toBe(
-      "[usage] rounds=3 prompt=300 cached=80 completion=30 wall=2.5s cachedRounds=2/3",
+      "Usage · rounds=3 prompt=300 cached=80 completion=30 wall=2.5s cachedRounds=2/3",
     );
   });
 
@@ -58,13 +58,13 @@ describe("RunUsage (B5)", () => {
       { type: "text", delta: "x" },
     ];
     expect(run(events).line(0)).toBe(
-      "[usage] rounds=1 prompt=100 cached=0 completion=10 wall=0.0s subagentRounds=2 subagentPrompt=100 subagentCompletion=10",
+      "Usage · rounds=1 prompt=100 cached=0 completion=10 wall=0.0s subagentRounds=2 subagentPrompt=100 subagentCompletion=10",
     );
   });
 
   test("no usage event at all → the provider reported none", () => {
     expect(run([{ type: "text", delta: "hi" }]).line(3000)).toBe(
-      "[usage] rounds=0 (the provider reported no usage) wall=3.0s",
+      "Usage · not reported · wall=3.0s",
     );
   });
 });
@@ -87,7 +87,7 @@ describe("RunUsage.pushLog (docs/feat/oneshot-session-log.md)", () => {
     // Mutation: always total `this.rows` → cached=— instead of 60.
     const u = run([usage(100, 10)]);
     u.pushLog([logEntry("a/1", 100, 10, 60)]);
-    expect(u.line(1000)).toBe("[usage] rounds=1 prompt=100 cached=60 completion=10 wall=1.0s");
+    expect(u.line(1000)).toBe("Usage · rounds=1 prompt=100 cached=60 completion=10 wall=1.0s");
   });
 
   test("the same entry presented twice counts once", () => {

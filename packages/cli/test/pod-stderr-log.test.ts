@@ -154,32 +154,37 @@ describe("failures: one short line, the whole cause in the log", () => {
     expect(recordFailure("plain", log)).toBe("plain");
   });
 
-  test("failedLine: `[noun] failed: <short> · log: <~path>`; no log part without a path", () => {
+  test("failedLine: `Error · Couldn't start …` / `⎿ <short> · log <~path>`; no log part without a path", () => {
     const home = "/home/u";
     const withLog = Object.assign(new Error("boom\nmore"), { logPath: "/home/u/d/daemon.log" });
     expect(failedLine("container", withLog, home)).toBe(
-      "[container] failed: boom · log: ~/d/daemon.log\n",
+      "Error · Couldn't start the container\n  ⎿ boom · log ~/d/daemon.log\n",
     );
-    expect(failedLine("pod", new Error("nope"), home)).toBe("[pod] failed: nope\n");
-    expect(failedLine("pod", "just a string", home)).toBe("[pod] failed: just a string\n");
-    // A kept workload left up by the failure: the one line says how to remove it.
+    expect(failedLine("pod", new Error("nope"), home)).toBe(
+      "Error · Couldn't start the pod\n  ⎿ nope\n",
+    );
+    expect(failedLine("pod", "just a string", home)).toBe(
+      "Error · Couldn't start the pod\n  ⎿ just a string\n",
+    );
+    // A kept workload left up by the failure: the command to remove it, alone, last.
     const up = Object.defineProperty(withLog, "stillUp", { value: "box" });
     expect(failedLine("container", up, home)).toBe(
-      "[container] failed: boom · log: ~/d/daemon.log · still up: tentacle rm box\n",
+      "Error · Couldn't start box\n  ⎿ boom · log ~/d/daemon.log\ntentacle rm box\n",
     );
     expect(failedLine("pod", markStillUp(new Error("x"), "p1"), home)).toBe(
-      "[pod] failed: x · still up: tentacle rm p1\n",
+      "Error · Couldn't start p1\n  ⎿ x\ntentacle rm p1\n",
     );
+    expect(failedLine("pod", new Error("x"), home)).not.toMatch(/^\[[a-z]/m);
   });
 
-  test("a StaleBuildError is ONE line: no `failed:`, no log path (docs/fix/stale-pod-binary.md)", () => {
-    // Mutation: drop the `StaleBuildError` branch in `failedLine` → `failed:` and the log path appear.
+  test("a StaleBuildError says its own sentence: no log path (docs/fix/stale-pod-binary.md)", () => {
+    // Mutation: drop the `StaleBuildError` branch in `failedLine` → the log path appears.
     const error = new StaleBuildError(
       "ciao runs an older tentacle build than this one · tentacle rm ciao, then run again",
     );
     Object.defineProperty(error, "logPath", { value: "/home/u/.tentacle/x/daemon.log" });
     expect(failedLine("container", error, "/home/u")).toBe(
-      "[container] ciao runs an older tentacle build than this one · tentacle rm ciao, then run again\n",
+      "Error · Couldn't start the container\n  ⎿ ciao runs an older tentacle build than this one · tentacle rm ciao, then run again\n",
     );
   });
 
@@ -188,21 +193,23 @@ describe("failures: one short line, the whole cause in the log", () => {
     const message =
       "a container name must be specified for pod dns-default-4kqw9, choose one of: [dns kube-rbac-proxy] · pass --container <c>";
     expect(message.length).toBeGreaterThan(120);
-    expect(failedLine("pod", new RefusalError(message))).toBe(`[pod] failed: ${message}\n`);
+    expect(failedLine("pod", new RefusalError(message))).toBe(
+      `Error · Couldn't start the pod\n  ⎿ ${message}\n`,
+    );
     // Any other error of that length is still cut.
     expect(failedLine("pod", new Error(message)).endsWith("…\n")).toBe(true);
     // Pod-supplied text in a refusal is still sanitised.
     expect(failedLine("pod", new RefusalError("bad \u001b[31mname"))).not.toContain("\u001b");
   });
 
-  test("notListedLine: ONE line, no `failed:`, no log, no cut", () => {
+  test("notListedLine: one error, no `failed:`, no log, no cut", () => {
     const k8s = new WorkloadNotFoundError("gone", "pod", "in openshift-dns");
     expect(notListedLine("nome-che-non-esiste", k8s)).toBe(
-      "[error] nome-che-non-esiste: not in tentacle ps, and no pod with that name in openshift-dns\n",
+      "Error · Couldn't attach to nome-che-non-esiste\n  ⎿ not in tentacle ps, and no pod with that name in openshift-dns\n",
     );
     const docker = new WorkloadNotFoundError("gone", "container", "on docker");
     expect(notListedLine("box", docker)).toBe(
-      "[error] box: not in tentacle ps, and no container with that name on docker\n",
+      "Error · Couldn't attach to box\n  ⎿ not in tentacle ps, and no container with that name on docker\n",
     );
   });
 });

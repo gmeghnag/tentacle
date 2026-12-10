@@ -9,7 +9,7 @@ import {
   ignoredKeyNotices,
   titleConfigNotice,
 } from "@tentacle/config";
-import { type Notice, info, noticePlainText, warning } from "@tentacle/core";
+import { type Notice, info, warning } from "@tentacle/core";
 
 /** A start-up line: plain text, or a typed notice when it is a warning (docs/fix/notice-typed.md). */
 export type ConfigNotice = string | Notice;
@@ -18,9 +18,17 @@ export type ConfigNotice = string | Notice;
 export const asNotice = (line: ConfigNotice): Notice =>
   typeof line === "string" ? info(line) : line;
 
-/** For a sink that draws no rows (a daemon's log). */
-export const asLogLine = (line: ConfigNotice): string =>
-  typeof line === "string" ? line : noticePlainText(line);
+/**
+ * For a sink that draws no rows (a daemon's log, `HH:MM:SS <event> text=…`):
+ * a warning's word becomes the event, the rest is `notice`.
+ */
+export const asLogEvent = (line: ConfigNotice): { event: "notice" | "warning"; text: string } =>
+  typeof line === "string"
+    ? { event: "notice", text: line }
+    : {
+        event: line.level === "warning" ? "warning" : "notice",
+        text: line.detail ? `${line.text} — ${line.detail}` : line.text,
+      };
 
 /** docs/feat/model-providers.md D6. */
 export const OLD_SHAPE_NOTICE = "○ This config uses the old format · tentacle config migrate";

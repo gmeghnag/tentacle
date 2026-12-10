@@ -82,6 +82,7 @@ import {
   writeOwner,
   writeSpec,
 } from "./run-state.ts";
+import { type LogFields, type Voice, createVoice } from "./say.ts";
 import { openTuiSessions } from "./tui-sessions.ts";
 import { untrustedText } from "./untrusted-text.ts";
 import { APP_VERSION } from "./version.ts";
@@ -776,10 +777,15 @@ export async function runRelay(deps: RelayDeps): Promise<number> {
 export async function relayMain(
   env: NodeJS.ProcessEnv = process.env,
   writeErr: (text: string) => void = (text) => void process.stderr.write(text),
+  say: Voice = createVoice({ colour: false }),
 ): Promise<number> {
+  // stderr is `relay.log`: the daemons' log frame, `HH:MM:SS <event> k=v` (eval Q4).
+  const log = (event: string, fields: LogFields): void =>
+    writeErr(say.log("relay.log", event, fields, new Date()));
   const path = env[RELAY_SPEC_ENV];
   if (!path) {
-    writeErr(`[relay] ${RELAY_SPEC_ENV} is not set: this is not a command to run by hand\n`);
+    // Not a command to run by hand: the launcher sets it.
+    log("relay-no-spec", { env: RELAY_SPEC_ENV });
     return 1;
   }
   try {
@@ -792,22 +798,20 @@ export async function relayMain(
       // the published entries' commands, bounded; one that fails costs only
       // that entry (docs/feat/models-map-pod.md D6). stderr is `relay.log`.
       modelKeysNoTerminal: {
-        report: (name, line) =>
-          writeErr(
-            `[relay] ${line} — ${JSON.stringify(name)} is unavailable to this detached run until a terminal attaches\n`,
-          ),
+        // Unavailable to this detached run until a terminal attaches.
+        report: (name, line) => log("model-key-unavailable", { name, why: line }),
       },
       ...(spec.profile !== undefined ? { profile: spec.profile } : {}),
     });
     const kept = readKept(keptDir(config.configDir));
     const entry = kept.entries.find((e) => runStem(e.entry) === spec.stem)?.entry;
     if (!entry) {
-      writeErr(`[relay] kept entry ${spec.stem} not found\n`);
+      log("relay-entry-missing", { stem: spec.stem });
       return 1;
     }
     return await runRelay({ config, spec, entry });
   } catch (error) {
-    writeErr(`[relay] ${error instanceof Error ? error.message : String(error)}\n`);
+    log("relay-error", { why: error instanceof Error ? error.message : String(error) });
     return 1;
   }
 }
@@ -846,8 +850,10 @@ export function spawnRelayProcess(specFile: string, cwd: string, dir: string): R
 
 export interface LaunchDeps {
   readonly write: (text: string) => void;
-  /** `[noun]` of the lines. */
+  /** The workload's kind in words (`pod`, `container`). */
   readonly noun: string;
+  /** The voice of the lines (docs/feat/cli-voice.md). Default: no colour. */
+  readonly voice?: Voice;
   readonly name: string;
   /** `tentacle attach …` for this workload. */
   readonly attachHint: string;
@@ -865,19 +871,27 @@ export interface LaunchDeps {
  */
 export async function launchRelay(dir: string, spec: RelaySpec, deps: LaunchDeps): Promise<number> {
   const { write, noun, name } = deps;
+  const say = deps.voice ?? createVoice({ colour: false });
   const now = deps.now ?? Date.now;
   const logPath = relayLogPath(dir);
-  const failed = (): number => {
-    write(`[${noun}] ${name}: the detached run did not start\n`);
-    for (const line of logTail(dir)) {
-      write(`  ${line}\n`);
-    }
+  const failed = (cause?: string): number => {
     // `rm` leaves the run dir, so it would not lift this refusal.
     const wayOut =
       readOwner(dir).kind === "unknown"
-        ? `, or delete ${ownerPath(dir)} to run under this name`
-        : `, or \`tentacle rm ${name}\``;
-    write(`[${noun}] ${name} stays up: \`${deps.attachHint}\`${wayOut} (log: ${logPath})\n`);
+        ? `to run under this name, delete ${ownerPath(dir)}`
+        : `to remove it: tentacle rm ${name}`;
+    write(
+      say.error("run.detach_failed", {
+        what: `Couldn't start the detached run in ${name}`,
+        why: [
+          ...(cause === undefined ? [] : [cause]),
+          ...logTail(dir),
+          `the ${noun} stays up · ${wayOut} · log ${logPath}`,
+        ].join("\n"),
+        ...(deps.attachHint === "" ? {} : { next: deps.attachHint }),
+        exit: 1,
+      }),
+    );
     return 1;
   };
   let child: RelayChild;
@@ -885,10 +899,7 @@ export async function launchRelay(dir: string, spec: RelaySpec, deps: LaunchDeps
     const specFile = writeSpec(ensureRunDir(dir), spec);
     child = (deps.spawnRelay ?? spawnRelayProcess)(specFile, spec.cwd, dir);
   } catch (error) {
-    write(
-      `[${noun}] ${name}: ${untrustedText(error instanceof Error ? error.message : String(error))}\n`,
-    );
-    return failed();
+    return failed(untrustedText(error instanceof Error ? error.message : String(error)));
   }
   const deadline = now() + (deps.timeoutMs ?? LAUNCH_TIMEOUT_MS);
   while (now() < deadline) {
@@ -908,6 +919,11 @@ export async function launchRelay(dir: string, spec: RelaySpec, deps: LaunchDeps
     }
     await new Promise((resolve) => setTimeout(resolve, deps.pollMs ?? 100));
   }
-  write(`[${noun}] ${name}: the relay has not started yet, see ${logPath}\n`);
+  write(
+    say.warning("run.relay_slow", {
+      what: `The relay of ${name} has not started yet`,
+      why: `log ${logPath}`,
+    }),
+  );
   return 0;
 }

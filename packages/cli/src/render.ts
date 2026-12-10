@@ -13,7 +13,18 @@ import {
   noticePlainText,
   toolLabel,
 } from "@tentacle/core";
+import { type Voice, createVoice } from "./say.ts";
 
+/** OD4: a stopped turn's reason, in words (the chat's interrupted row for Ctrl+C). */
+const STOPPED: Readonly<Record<string, string>> = {
+  max_iterations: "the round limit was reached",
+  max_token_budget: "the token budget was spent",
+};
+
+/**
+ * The one-shot / `--plain` trace speaks the chat's vocabulary drawn plain
+ * (docs/feat/cli-voice-pod-daemon.md OD4): `● tool`, `  ⎿ result`, `○` notices.
+ */
 export function render(event: AgentEvent): string {
   switch (event.type) {
     case "text":
@@ -22,20 +33,21 @@ export function render(event: AgentEvent): string {
       // Hidden by default in F1; a verbose mode will surface it later.
       return "";
     case "tool_start":
-      return `\n[tool] ${event.name} ${event.arguments}\n`;
+      return `\n● ${toolLabel(event.name)} ${event.arguments}\n`;
     case "tool_result": {
       // H1: a hook's intervention, as in the TUI; a block shows only its reason.
       const hook = event.result.hook;
       if (hook?.action === "blocked") {
         const reason = hook.reason ? `${hook.reason.replace(/\n+$/, "")}\n` : "";
-        return `[hook] ${hook.name} blocked ${toolLabel(event.name)}\n${reason}`;
+        return `  ⎿ Hook ${hook.name} blocked it\n${reason}`;
       }
-      const note = hook ? `[hook] ${hook.name} modified ${toolLabel(event.name)} input\n` : "";
+      const note = hook ? `  ⎿ Hook ${hook.name} changed the input\n` : "";
       const details = event.result.details;
       if (details?.kind === "diff") {
-        return `${note}[diff] ${details.path} (+${details.added} -${details.removed})\n`;
+        return `${note}  ⎿ ${details.path} +${details.added} -${details.removed}\n`;
       }
-      return `${note}[result:${event.result.isError ? "error" : "ok"}] ${firstLine(event.result.content)}\n`;
+      // A failed result keeps a WORD (Q5 forbids only a new glyph): this stream is often colourless.
+      return `${note}  ⎿ ${event.result.isError ? "failed · " : ""}${firstLine(event.result.content)}\n`;
     }
     case "usage":
       return "";
@@ -49,8 +61,8 @@ export function render(event: AgentEvent): string {
     case "subagent_end":
       return `  └─ done (${event.toolUses} tool ${event.toolUses === 1 ? "use" : "uses"})\n`;
     case "background_exit": {
-      const code = event.exitCode !== null ? ` (exit=${event.exitCode})` : "";
-      return `\n[background] job ${event.jobId} ${event.status}${code}: ${event.command}\n`;
+      const code = event.exitCode !== null ? ` · exit ${event.exitCode}` : "";
+      return `\n○ Job ${event.jobId} ${event.status}${code} · ${event.command}\n`;
     }
     case "steer":
       return `\n› ${event.text}\n`;
@@ -72,7 +84,7 @@ export function render(event: AgentEvent): string {
     case "privacy_notice":
       // A system privacy notice (docs/feat/mobile-sensors-tools.md D5): the word
       // says WHAT it is, as in the TUI.
-      return `\n[privacy] ${event.text}\n`;
+      return `\n○ ${event.text}\n`;
     case "turn_notice":
       // A partial answer is never presented as a complete one. `AnswerSplit`
       // owns the per-turn dedupe and the "was anything shown?" fact, so this
@@ -81,26 +93,32 @@ export function render(event: AgentEvent): string {
     case "empty_turn":
       // The turn produced nothing: on stderr with the rest of the trace, so
       // stdout stays clean data while the user still learns why.
-      return `\n[empty turn] ${noticePlainText(emptyTurnNotice())}\n`;
+      return `\n${noticePlainText(emptyTurnNotice())}\n`;
     case "history_repaired":
       // Once per session: the model was sent a repaired copy, the saved
       // session is unchanged (docs/feat/history-validity-invariant.md).
       return `\n${describeRepairs(event)}\n`;
     case "turn_end":
-      return event.reason === "end_turn" ? "\n" : `\n[stopped: ${event.reason}]\n`;
+      return event.reason === "end_turn" ? "\n" : `\n${stoppedLine(event.reason)}`;
   }
+}
+
+/** A turn that did not end by itself: the chat's interrupted row, or a warning naming why. */
+export function stoppedLine(reason: string): string {
+  return reason === "cancelled"
+    ? "○ Stopped · you pressed Ctrl+C\n"
+    : `○ Warning · Stopped · ${STOPPED[reason] ?? reason}\n`;
 }
 
 /**
  * The trace line for a `turn_notice`, with the ONE fact the renderer cannot
  * know: whether this turn's answer already reached stdout
  * (docs/feat/context-turn-notice.md). The words come from core's
- * `describeNotice`, the same source the TUI and the phone fold — the tag only
- * separates the notice's family on a trace stream.
+ * `describeNotice`, the same source the TUI and the phone fold; its words
+ * already name the family (no tag, OD4).
  */
 export function turnNoticeLine(event: TurnNotice, answered: boolean): string {
-  const tag = event.cause === "context_full" ? "[context]" : "[truncated]";
-  return `\n${tag} ${describeNotice(event, { answered }).full}\n`;
+  return `\n${describeNotice(event, { answered }).full}\n`;
 }
 
 /**
@@ -112,11 +130,21 @@ export function atLineStartAfter(was: boolean, chunk: string): boolean {
 }
 
 /**
- * The `[error]` line for a failure mid-stream: on its own line, never glued to
- * streamed text, and no blank line when the cursor is already at a line start.
+ * The failure mid-stream, the one shell error of the run (it exits 1, Q2):
+ * `Error · Couldn't finish the turn` / `  ⎿ <detail>`, on its own line, never
+ * glued to streamed text, and no blank line when the cursor is already at a line start.
  */
-export function errorLine(error: unknown, atLineStart: boolean): string {
-  return `${atLineStart ? "" : "\n"}[error] ${errorDetail(error)}\n`;
+export function errorLine(
+  error: unknown,
+  atLineStart: boolean,
+  say: Voice = createVoice({ colour: false }),
+): string {
+  const failed = say.error("turn.failed", {
+    what: "Couldn't finish the turn",
+    why: errorDetail(error),
+    exit: 1,
+  });
+  return `${atLineStart ? "" : "\n"}${failed}`;
 }
 
 /** What one event writes to each stream: `out` (stdout, the answer), `err` (stderr, the trace). */
@@ -128,8 +156,8 @@ export interface SplitChunk {
 /**
  * A run's events split between the two streams (docs/fix/cli-output-streams.md
  * D5), for the one-shot and the plain REPL: the ANSWER — the model's text — on
- * stdout, everything else (`[tool]`, `[result]`, tokens, `[hook]`, `[diff]`,
- * subagent lines, `[stopped]`, `[error]`) on stderr, always. Pure: `push` says
+ * stdout, everything else (`● tool`, `⎿ result`, tokens, hooks, diffs,
+ * subagent lines, `○ Stopped`, `Error ·`) on stderr, always. Pure: `push` says
  * what to write (`out` first, then `err`); one instance per turn.
  *
  * stdout stays clean data: two answer parts separated by a trace never glue
@@ -191,7 +219,7 @@ export class AnswerSplit {
       }
     } else if (event.type === "turn_end") {
       out = this.outCursorAtLineStart ? "" : "\n";
-      err = event.reason === "end_turn" ? "" : `[stopped: ${event.reason}]\n`;
+      err = event.reason === "end_turn" ? "" : stoppedLine(event.reason);
       this.turnNoticed = null;
       this.turnAnswered = false;
     } else {

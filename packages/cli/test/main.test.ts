@@ -153,8 +153,8 @@ describe("cli main (end-to-end)", () => {
 
     expect(code).toBe(0);
     // docs/fix/cli-output-streams.md D5: the answer alone on stdout, the trace on stderr.
-    expect(trace).toContain("[tool] fs_write");
-    expect(trace).toContain("[diff] out.txt");
+    expect(trace).toContain("● Write ");
+    expect(trace).toContain("  ⎿ out.txt +");
     expect(out.join("")).toBe("Done. File written.\n");
     expect(await readFile(join(dir, "out.txt"), "utf8")).toBe("hello from agent");
   });
@@ -519,9 +519,7 @@ describe("cli main: --engine", () => {
         "debian:stable-slim",
       ]);
       expect(code).toBe(1);
-      expect(text).toContain(
-        "[container] failed: Docker engine socket not found at /nonexistent/tentacle-test.sock",
-      );
+      expect(text).toContain("⎿ Docker engine socket not found at /nonexistent/tentacle-test.sock");
     });
   });
 
@@ -529,17 +527,15 @@ describe("cli main: --engine", () => {
     await withEnv(unreachable, async () => {
       const { code, text } = await run(["attach", "--engine", "docker", "box"]);
       expect(code).toBe(1);
-      expect(text).toContain(
-        "[container] attaching to box in unix:///nonexistent/tentacle-test.sock",
-      );
-      expect(text).toContain("[container] failed: Docker engine socket not found");
+      expect(text).toContain("Attaching to box in unix:///nonexistent/tentacle-test.sock");
+      expect(text).toContain("⎿ Docker engine socket not found");
     });
   });
 
   test("TENTACLE_ENGINE selects the engine; the flag beats it", async () => {
     await withEnv({ ...unreachable, TENTACLE_ENGINE: "docker" }, async () => {
       const viaEnv = await run(["run", "--image", "x"]);
-      expect(viaEnv.text).toContain("[container] failed: Docker engine socket not found");
+      expect(viaEnv.text).toContain("⎿ Docker engine socket not found");
       const flagWins = await run([
         "run",
         "--engine",
@@ -551,8 +547,8 @@ describe("cli main: --engine", () => {
         "--name",
         "p1",
       ]);
-      expect(flagWins.text).toContain("[pod] creating p1 (image x)");
-      expect(flagWins.text).not.toContain("[container]");
+      expect(flagWins.text).toContain("Creating p1 (image x)");
+      expect(flagWins.text).not.toContain("Docker engine socket");
     });
   });
 
@@ -904,7 +900,7 @@ describe("cli main: --engine", () => {
         expect(removed).toEqual([]);
         expect(labels[0]).toMatchObject({ "tentacle.kept": "true" });
         const text = out.join("");
-        expect(text).toContain("box stays up: the run never started · tentacle attach");
+        expect(text).toContain("box stays up · to look: tentacle attach");
         expect(text).not.toContain("kept box");
         expect(text).not.toContain("undefined");
         expect(readKept(join(dir, "config", "kept")).entries.map((e) => e.entry.name)).toEqual([
@@ -1001,7 +997,7 @@ describe("cli main: --engine", () => {
         expect(armed).toEqual([]);
         // Round 4: no `still running` before a failure — one `failed:` line.
         expect(out.join("")).not.toContain("still running");
-        expect(out.join("")).toContain("[container] failed: not ready");
+        expect(out.join("")).toContain("⎿ not ready");
       });
       rmSync(join(dir, "config", "kept"), { recursive: true, force: true });
     });
@@ -1277,10 +1273,10 @@ describe("cli main: --engine", () => {
           });
           const r = await interactive([...base], { startFails: err });
           expect(r.text).toBe(
-            "[container] failed: tentacle crashed (exit 134) · log: ~/.config/tentacle/logs/box/daemon.log\n",
+            "Error · Couldn't start the container\n  ⎿ tentacle crashed (exit 134) · log ~/.config/tentacle/logs/box/daemon.log\n",
           );
           const long = await interactive([...base], { startFails: new Error("x".repeat(500)) });
-          expect(long.text).toBe(`[container] failed: ${"x".repeat(119)}…\n`);
+          expect(long.text).toBe(`Error · Couldn't start the container\n  ⎿ ${"x".repeat(119)}…\n`);
         });
       });
 
@@ -1366,28 +1362,23 @@ describe("cli main: --engine", () => {
         });
       });
 
-      test("grey is by explicit marking: `info` lines are grey on a coloured terminal; every `log` line (errors, refusals, warnings) is written unchanged; plain without colour", async () => {
+      test("one grey (OD6): `info` and `log` lines are written as the voice rendered them; main adds no ESC[90m of its own", async () => {
         // Mutation: grey every `write` → the `log` lines below turn grey.
         await withEnv(unreachable, async () => {
-          const info = ["[container] box still running · tentacle attach box\n"];
-          // The lines the wording classifier used to grey by mistake (review of round 2).
+          // Mutation: restore `styleInfo` in main's `info` → the info line gains ESC[90m.
+          const info = ["\x1b[2mbox still running\x1b[22m\n"];
           const plain = [
-            "[container] box: the detached run did not start\n",
-            "[container] box: the relay has not started yet, see /x/relay.log\n",
-            "[container] box: container not found\n",
-            "[container] box: the container was removed — nothing was removed\n",
-            "[container] failed: boom\n",
+            "Error · Couldn't start the detached run in box\n",
+            "Warning · The relay of box has not started yet\n",
             "Warning · no mount\n",
           ];
           const on = await interactive([...base], { colour: true, info, log: plain });
-          expect(on.text).toContain("\x1b[90m[container] box still running");
-          for (const line of plain) {
+          for (const line of [...info, ...plain]) {
             expect(on.text).toContain(line);
           }
-          expect(on.text.split("\x1b[90m")).toHaveLength(2); // exactly the one info line
+          expect(on.text).not.toContain("\x1b[90m");
           const off = await interactive([...base], { colour: false, info, log: plain });
-          expect(off.text).not.toContain("\x1b[");
-          expect(off.text).toContain(info[0] ?? "?");
+          expect(off.text).not.toContain("\x1b[90m");
         });
       });
 
@@ -1540,7 +1531,7 @@ describe("cli main: --engine", () => {
         const piped = await run(["attach", "box"]);
         expect(piped.code).toBe(1);
         expect(piped.text).toContain("needs a terminal");
-        expect(piped.text).not.toContain("attaching to box in");
+        expect(piped.text).not.toContain("Attaching to box in");
       });
       rmSync(keptIndexDir(join(dir, "config")), { recursive: true, force: true });
     });
@@ -1555,7 +1546,7 @@ describe("cli main: --engine", () => {
           out: (t) => strayStdout.push(t),
           terminal: { stdin: true, stdout: true },
         });
-        expect(out.join("")).toContain("attaching to box");
+        expect(out.join("")).toContain("Attaching to box");
         setup(live());
         const other = await run(["attach", "--engine", "podman", "box"]);
         expect(other.text).not.toContain("a detached run owns it");
@@ -1734,9 +1725,10 @@ describe("cli main: --engine", () => {
           out
             .join("")
             .split("\n")
-            .filter((l) => l.startsWith("[error]")),
+            .filter((l) => l.startsWith("Error ·") || l.startsWith("  ⎿")),
         ).toEqual([
-          "[error] nome-che-non-esiste: not in tentacle ps, and no pod with that name in openshift-dns",
+          "Error · Couldn't attach to nome-che-non-esiste",
+          "  ⎿ not in tentacle ps, and no pod with that name in openshift-dns",
         ]);
         expect(out.join("")).not.toContain("failed:");
         expect(out.join("")).not.toContain("log:");
@@ -2047,7 +2039,7 @@ describe("cli main: --engine", () => {
           "99999999-9999-4999-8999-999999999999",
         ]);
         expect(other.seen.runtimeBroker).toBeUndefined();
-        expect(other.text).toContain("attaching to box");
+        expect(other.text).toContain("Attaching to box");
       });
       rmSync(keptIndexDir(join(dir, "config")), { recursive: true, force: true });
     });
@@ -2186,11 +2178,11 @@ describe("cli main: --engine", () => {
       await withEnv({ ...unreachable, DOCKER_HOST: "unix:///nonexistent/three.sock" }, async () => {
         const r = await attached(explicit);
         expect(r.seen.runtimeBroker).toBeUndefined();
-        expect(r.text).toContain("attaching to box in unix:///nonexistent/three.sock");
+        expect(r.text).toContain("Attaching to box in unix:///nonexistent/three.sock");
         const bare = await attached(["attach", "box"]);
         expect(bare.code).toBe(2);
         expect(bare.seen.runtimeBroker).toBeUndefined();
-        expect(bare.text).not.toContain("attaching to box");
+        expect(bare.text).not.toContain("Attaching to box");
       });
       clean();
     });
@@ -2206,7 +2198,7 @@ describe("cli main: --engine", () => {
       await withEnv(unreachable, async () => {
         const r = await attached(["attach", "box"]);
         expect(r.seen.runtimeBroker).toBeUndefined();
-        expect(r.text).toContain("attaching to box");
+        expect(r.text).toContain("Attaching to box");
       });
       clean();
     });
@@ -2594,7 +2586,7 @@ describe("cli main: --engine", () => {
         });
         expect(code).toBe(1);
         const text = out.join("");
-        expect(text).toContain("[container] failed: container box gone");
+        expect(text).toContain("⎿ container box gone");
         expect(text).not.toContain("not in tentacle ps");
         expect(text).not.toContain("log:");
       });
@@ -2786,21 +2778,19 @@ describe("cli main: --engine", () => {
         // On a coloured terminal: the info lines are grey, the failure is not.
         const grey = await run(["attach", "box"], true);
         expect(grey.text).not.toContain("resolved"); // round 6: the line is gone
-        expect(grey.text).toContain("\x1b[90m[container] attaching to box in");
-        expect(grey.text).toContain("[container] failed: Docker engine socket not found");
-        expect(grey.text).not.toContain("\x1b[90m[container] failed");
+        expect(grey.text).toContain("\x1b[2mAttaching to box in");
+        expect(grey.text).toContain("⎿ Docker engine socket not found");
+        expect(grey.text).not.toContain("\x1b[90m");
         const plainText = (await run(["attach", "box"], false)).text;
         expect(plainText).not.toContain("\x1b[");
         const resolved = await run(["attach", "box"]);
         expect(resolved.code).toBe(1);
         expect(resolved.text).not.toContain("resolved");
-        expect(resolved.text).toContain(
-          "[container] attaching to box in unix:///nonexistent/kept.sock",
-        );
+        expect(resolved.text).toContain("Attaching to box in unix:///nonexistent/kept.sock");
         const explicit = await run(["attach", "--engine", "docker", "box"]);
         expect(explicit.text).not.toContain("resolved");
         expect(explicit.text).toContain(
-          "[container] attaching to box in unix:///nonexistent/tentacle-test.sock",
+          "Attaching to box in unix:///nonexistent/tentacle-test.sock",
         );
       });
       clear();
@@ -3323,7 +3313,7 @@ describe("the local TUI's stop signal takes the apps offline (docs/fix/apps-down
 });
 
 describe("cli main: `tentacle daemon` is the command (docs/feat/serve-to-daemon.md D1)", () => {
-  const HINT = "[error] `tentacle serve` is now `tentacle daemon` (same flags)\n";
+  const HINT = "Error · `tentacle serve` is now `tentacle daemon`\n  ⎿ same flags\n";
 
   async function runIn(configDir: string, args: string[]) {
     const saved = process.env.TENTACLE_CONFIG_DIR;
