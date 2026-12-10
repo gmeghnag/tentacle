@@ -596,4 +596,48 @@ an environment step, no code): `index-*.js` 1,310.50 kB (gzip 455.35), `style-*.
 
 ## Review
 
-*— (reviewer), date*
+*— claude-opus-5-5, 2026-12-10* (fresh context; same model family as the planner, a
+different model from the executor (DeepSeek), so the planner's blind spots may survive)
+
+**Verdict: APPROVE-WITH-NITS** (no HIGH/MEDIUM).
+
+**Gate (re-run here):** `bun run test` 26,895 pass / 24 skip / 0 fail (the diff adds no
+skip); `bun run lint` clean; `bun run typecheck` clean. Touched files: 82/82 pass.
+Phone: `scripts/e2e-gate.sh <sim> --only 58-scene3d-physics` → `GATE PASS — 1 passed,
+0 failed` (74 s). This shows no regression. It is not a red/green pair: the phone's
+behaviour is meant to stay the same.
+
+**Mutations (each reverted; `git status` clean afterwards):**
+- `frameInbound` without the source check: T1 fails (1 test).
+- `frameData` without the source check: T5 fails (1 test).
+- `scene3dCspHashes` without the header-sha check: T4 fails (1 test).
+
+**Premises:**
+- TRUE: the strict acceptor, the port seam, the optional `files`, the `check()` memo
+  (`scene3d-row.ts:100-115`, so it is cheap to call `isSceneBlock` four times per
+  render), and the no-persist rule.
+- The CSP hash premise: the page has 0 CR and 0 NUL bytes, so the browser's
+  normalisation leaves the hashed text unchanged. It has no `style=`/`innerHTML`;
+  `.cssText` is CSSOM, which CSP allows.
+- Executor's Chrome live check: poster, `ready`, physics `running` under the Caddy
+  header.
+
+**Attacks tried:**
+1. A forged or foreign `postMessage`, either way. Refused by the source checks plus the
+   strict acceptor with pending ids. Holds.
+2. The hash also admits the bundle in the parent app. It needs an HTML injection that
+   already exists. The bundle's listener does nothing at top level
+   (`framingParent` → null). Negligible.
+3. Esc collision with the composer's stop: the composer's Esc applies only to the
+   focused textarea, and clicking ⤢ moves focus. Holds.
+4. Privacy scan of the added lines: no IPs, hosts, users or key paths.
+
+**Nits (LOW):**
+- `Scene3dRow.tsx` `FullOverlay`: the dialog is non-modal and the window `keydown` does
+  not check the target. If the user tabs into the composer behind it, L/M are swallowed.
+- Safari/Firefox remain unverified (load-bearing assumption, OD1). The full web app path
+  (poster → live → overlay) was not driven end to end.
+- A failed lazy chunk leaves posters failed until the host remounts (documented).
+
+**Executor:** followed the plan. Drift is documented and honest, and limits are stated
+plainly.
