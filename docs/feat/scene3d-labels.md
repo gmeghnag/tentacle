@@ -373,7 +373,48 @@ loops (`driver.ts:300,314`), no `marks` op, no `keydown`.
 
 ## Review
 
-*— pending*
+**Verdict: REQUEST-CHANGES** (one MEDIUM).
+
+1. **MEDIUM: browser hover flickers between clustered labels.** In
+   `packages/core/scene3d-viewer/driver.ts:717-729`, `dotAt` runs BEFORE the
+   "keep the hovered label" check. Hovering dot A promotes A to `full` and
+   demotes the nearer B to a dot. If B's anchor is within `HOVER_RADIUS`
+   (12 px) of the mouse, the next `pointermove` switches hover to B, then back
+   to A, and so on: the label swaps on every mouse move. That is exactly the
+   clustered case (pins 2.54 mm apart) the feature is for. Repro
+   (`.tentacle/tmp/scene3d-labels/hover.ts`): the driver's hover logic over
+   the pure fns, anchors 8 px apart, mouse jittering between them, gives
+   `hover=1,0,1,0,1,0` (modes alternating `dot,full` / `full,dot`). The cause
+   is a §7 slip: this branching hover decision lives in the page, untested.
+   Fix: move it into `labels.ts` as a pure `hoverAt(items, modes, prev, x, y)`
+   that keeps `prev` while the point is still on its pill or anchor, and pin
+   it with a test.
+2. LOW: once the row goes back to a poster (another row went live), the
+   «Measures» chip stays lit (✓) while the poster, which always has the
+   default look (D2), draws no measures (`Scene3dBlock.tsx:331`).
+
+**Gate:** touched tests 89 pass / 0 fail (4 files); `bun run lint` clean;
+`bun run typecheck` clean. Mobile e2e `--only 59-scene3d-labels` on
+0B43D716: the first run was `GATE FAIL — 0 passed, 1 failed` from an infra
+error (Maestro `DeviceUnreachableException`, 9 s, no assertion reached); the
+retry was `GATE PASS — 1 passed, 0 failed (of 1; 80 s)`. Red: flow 59 and its
+`SCENE59` / testIDs do not exist on `main`, so it is red by construction. It
+was not run on main (no checkout allowed). The screenshot
+`live-measures-light` shows decluttered pills, a ring, both measures and a lit
+chip.
+
+**Mutation** (`labels.ts`, reverted, `git status` clean): reversing the depth
+sort → 6/19 fail; disabling the overlap test → 8/19 fail.
+
+**Attacks tried:** every `show` sender passes `marks` (a required field, so
+`tsc` enforces it, and `apps/web` is covered too). Nothing private in the diff
+(IP / user / host / key-path grep). The poster gets `setSize` before
+`applyMarks`. A marks change before `onLoadEnd` reaches the page through
+`wantedMarks`. The focus is cleared on rebuild. Keys are ignored with
+modifiers or in inputs. All of these hold.
+
+*— claude-opus-5-5, 2026-12-10* (same model family as the planner: shared blind
+spots possible)
 
 ### Notes / debt (planned)
 
