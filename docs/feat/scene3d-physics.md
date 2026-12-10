@@ -841,3 +841,54 @@ to produce; run it after finding 2.
 **How the executor behaved:** solid pure/viewer split with good mutation discipline. But it
 validated with a narrow gate only and missed the full-suite break (finding 1). Execution
 lists the pending steps honestly.
+
+### Round 2 — REQUEST-CHANGES
+
+*— claude-opus-5-5, 2026-12-10* (same fresh-context reviewer as round 1)
+
+**Gate (re-run here):** `bun run typecheck` clean · `bun run lint` clean (3564 files) ·
+`bun run test` **26791 pass · 24 skip · 0 fail**.
+
+**Round-1 findings**
+- F1 (the RN mocks): FIXED. The full suite is green.
+- F3 (↻ visibility): FIXED (`scene3d-viewer/physics.ts` `applyPose`). Mutation: drop
+  `node.visible = fell` → the test «a fallen body is hidden, and ↻ restart draws it again»
+  FAILS. Reverted.
+- F2 (acceptance gates): mostly done.
+  - Flow 58 exists, with a red/green pair pasted by the executor. The red is a
+    `wasm: false` mutation, not a run on main.
+  - The bench ran under the owner's 10/12 protocol.
+  - Still open, as orchestrator chores: the mockup inline and the simulator QA screenshots.
+- New offer gating (`agent.ts` `isOffered(name, conversation)`). Mutation: drop
+  `conversation` in `hiddenCallRefusal` → the agent-capabilities test FAILS. Reverted, and
+  `git status` is empty.
+
+**Findings**
+
+1. **MEDIUM — common motion requests never offer the tool, and the validator then points at
+   a refused tool.** `packages/core/src/scene3d/motion-request.ts:17-61` has no
+   move/animate stem. A scratch probe gives `false` for each of «fai muovere la palla in 3D»,
+   «una palla 3D che si muove», «animala», «make it move in 3D» and «animate the 3D scene».
+   (A false hit like «drop me a 3D model of the kitchen» → `true` is harmless: it costs
+   ~100 tokens.) If the model writes a `physics` block anyway, the tool-mode error ends with
+   `PHYSICS_POINTER` (`packages/core/src/scene3d/physics.ts:33`, «call it, then retry»). That
+   call is refused «scene3d_physics is not available now» (`agent.ts:1426`), so the model
+   wastes a round in a dead end and the scene ends static.
+   - Fix: add `muov…`/`mov(e|es|ing)`/`anim…` stems, with test rows in `MOTION`.
+   - And/or: offer the tool once a `scene3d` result in the history carries the pointer.
+
+**Attacks tried:**
+- (a) A call judged on a different history than the request: both use the turn's
+  `messages` (`agent.ts:2159`, `ctx.history` `:1930`). Holds.
+- (b) The system-prompt groups hint (`isOffered(name)` with no history): it never names the
+  tool. Holds.
+- (c) Static-scene requests are byte-identical to main (bench: 0/90 offered, equal
+  `prompt_tokens`). Holds.
+- (d) Privacy scan of the round's diff. Clean.
+- (e) The e2e flow 58, re-run by me: NOT RUN. The simulator `0B43D716` was locked by another
+  live run (pid 15718), and I did not take the lock over. The executor's pasted GATE
+  PASS/FAIL pair is the only e2e evidence.
+
+**How the executor behaved:** it fixed both findings with mutation-checked tests and an
+honest Drift note. It then added an owner-decided agent-loop change (offer gating) in the
+same round; that change is sound, but its word list is narrow.
