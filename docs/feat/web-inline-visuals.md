@@ -1,0 +1,105 @@
+# feat/web-inline-visuals — Charts, diagrams, 3D scenes and images inline in the web conversation
+
+> **Status:** implementation (APPROVED 2026-12-10, owner delegated the details)
+> **Branch:** `feat/web-inline-visuals`
+> **Type:** feat · **Size:** M · **Blast:** contained (apps/web; the phone's pure modules are imported unchanged, plus ONE additive line in the diagram page's driver — OD3) · **Suited:** Opus; standard in-context Review (no §7 invariant touched: no pod→laptop capability, no wire/persistence change; the CSP gains two exact hashes, scene3d's OD2 precedent)
+> **Changelog:** `changelog.d/web-inline-visuals.changed.md` — «Charts, diagrams, 3D scenes and images now appear inside the web conversation, at the column width where the tool result arrived — no card, no side panel — like on the phone.»
+
+## Context
+
+*— claude-sonnet-5-5, 2026-12-10*
+
+Owner 2026-12-10 21:00: «tutta la parte visual, grafici, 3D, charts ecc. deve stare nel centro della conversazione dentro la pagina, e non in una card a parte — proprio integrati nella conversazione, come succede oggi su mobile».
+
+State on `main` (verified):
+- Only scene3d draws on the web: `renderRow` (`apps/web/src/screens/Session.tsx:174-185`) sends every tool row to `TranscriptTool`, which picks the scene row for scenes and `ToolRow` (a bordered `<details>`, `transcript/Rows.tsx:70-101`) for everything else (`transcript/Scene3dRow.tsx:63-74`). A `chart` or `diagram` call, and a presented image, therefore show as a collapsed «chart ✓» tool line — the text, not the picture.
+- The scene row itself is not inline at the column width: `.s3-row` is `max-width: 600px`, left-aligned inside the 1040 px wide lane (`styles.css:919-924`, `scene3d-web.ts:22` `WEB_SCENE3D_WIDTH = 600`), so it reads as a small block beside empty space.
+- The phone already does all of it, as pure modules: a chart takes the row's place with only its title (`apps/mobile/src/chart-row.ts:1-10`, `chartRowView` `:80-`, `TranscriptRow.tsx:744-768`), a diagram likewise (`diagram-row.ts:1-17`, `TranscriptRow.tsx:775-`), a scene via `scene3dRowView`. Presented artifacts carry `ArtifactMeta` (kind `image`, `packages/protocol/src/artifact.ts:57-58`) and are read with `artifact/read` (`RemoteClient.readArtifact`, `packages/client/src/remote-client.ts:3543`).
+- The web already groups chart rows as blocks (`isBlockRow` = artifact or `chartRowSpec`, `mobile/src/tool-steps.ts:1299-1301`; `isWebBlockRow` adds scenes, `scene3d-web.ts:48-50`), so they are never folded into «Ran N tools» — only their drawing is missing.
+
+**Repro (feature missing):** `bun test apps/web/test/scene3d-render.test.ts` shows the scene row only; rendering a `chart` tool row through `TranscriptTool` (`renderToStaticMarkup`) yields the generic `<details class="tool …">` and no `<svg>` (to be pasted by the executor, with the date, in Execution). The mockup `.tentacle/mockups/web-v2/A.inline.html` is not in this worktree (`.tentacle/` is gitignored); the executor takes it from the main checkout, and the doc's screenshots replace it.
+
+## Implementation
+
+*— claude-sonnet-5-5, 2026-12-10*
+
+### Load-bearing assumption
+
+**The phone's pure view-models are reusable on the web unchanged, so the web adds only elements, not decisions.** Proved: `apps/web` already imports `chartLang` (`scene3d-web.ts:16`), `scene3dRowView`, `isBlockRow` and `theme.ts` palettes from `apps/mobile/src` (`scene3d-web.ts:16-23`); `chartRowView(tool, {width, fontScale, locale, palette, labels})` returns a `ChartLayout` of plain shapes (`chart-row.ts:80-`, cache `:60-`) and `diagramRowView` a validated source + render key (`diagram-row.ts:101-`); neither needs a React Native import in the `*-row.ts` / `chart-layout*.ts` / `diagram-*.ts` modules (the `forbid-native` build rule, `apps/web/test/forbid-native.test.ts`, is the test that decides this, and runs in the gate). The one place a phone module IS native-shaped is the diagram page's driver, which posts through `window.ReactNativeWebView` (`diagram-renderer-page.ts:43-47`): OD3.
+
+### Preconditions
+
+- Lanes: `rowLane` (`block-lane.ts:25-40`) puts tools in the wide lane (≤ 1040 px, `WIDE_MAX_PX`); prose is ≤ 720 px with the SAME left edge (`laneCss`, `block-lane.ts:67-71`). Components map a lane to a class (`LANE_CLASS`).
+- Grouping needs nothing new: charts are already blocks; a diagram and an image row must be added to `isWebBlockRow` (`scene3d-web.ts:48`) so a run of tools is not folded around them (as for scenes, OD9 of web-scene3d-view).
+- CSP: `default-src 'none'`, `img-src 'self' data:`, scripts only `'self'` + `'wasm-unsafe-eval'` + the scene3d page's exact hash (`apps/web/build/harden.ts:68-78`); the Caddy header repeats it and a test pins them equal (`apps/web/test/harden.test.ts:86-93`). `img-src data:` already admits an SVG/PNG data URI: an `<img>` runs no script.
+- `sha256Bytes` is set on the web client (`web-session.ts:143`), so `RemoteSession.readArtifact(meta)` works in the browser and verifies the bytes against `meta` (`remote-session.ts:1087`).
+- Read-only grants: whether `artifact/read` is inside a web grant's allowed methods is NOT verified here; the executor checks it first (daemon grant scope). Either answer is safe — a refused read renders the generic row (Failure modes); this task adds no method to any grant.
+
+### Design
+
+**OD1 — One lane for every visual: the PROSE column (≤ 720 px, the shared left edge). Recommended, taken.** «Nel centro della conversazione, al column width»: the conversation reads at ≤ 720 px; a 1040 px chart under 720 px of text looks like a different surface, and a 600 px left block (today's scene) looks like a stray. `block-lane.ts` gets `VISUAL_LANE: Lane = "prose"` and `rowLane` returns it for a visual tool row; `.s3-row`'s own `max-width: 600px` is deleted (`styles.css:923`). Below 800 px the column is the window minus its padding, so the same CSS gives full width. Rows have NO border, background or radius (the scene box keeps only its poster and glass buttons; the existing `.s3-box` background is the page colour).
+
+**OD2 — Charts: the phone's layout drawn as inline `<svg>`. Recommended, taken.** `transcript/ChartRow.tsx` (dumb) renders `chartRowView` output: caption (title only, owner rule `chart-row.ts:4-8`), hero, the SVG of the `ChartLayout` (paths, dots, texts, legend), tokens from `chartTokensFor`. Width = the column's measured width (a `ResizeObserver` quantised to 8 px so a resize never re-lays-out per pixel; `fontScale: 1`), the layout cache (`chart-row.ts:60-`) handles repeats. Chart typography is mono, as on the phone. `Grafico | Tabella` toggle uses `tableView` (`chart-interact.ts:57`); the table reuses the web's `Table`. Colours come from the phone's `paintColor`/`textColor` (`chart-row.ts:73,78`) — never hue alone (owner colour-blind rule; the layout already carries glyph/dash per series, `SeriesGlyph`'s data). A spec that does not re-validate, or an `error`/`denied` call, stays the generic row (`chartRowView === null`). Deliberately out (debt): scrub, tap-to-full-screen, appear animation.
+
+**OD3 — Diagrams: the mermaid page in ONE hidden sandboxed frame, drawn as an inert `<img>`. Recommended, taken.** Same shape as the scene3d poster host (`Scene3dRow.tsx` `Scene3dPosterHost`): `transcript/DiagramRow.tsx` + a `DiagramRenderHost` (mounted once a drawing diagram row exists) holding `virtual:diagram-page` (a lazy chunk like `virtual:scene3d-page`, `vite.config.ts:35-48`) in `<iframe sandbox="allow-scripts" srcdoc>` and speaking to the phone's `createDiagramRenderService` (`diagram-render-service.ts:92`, memory cache only — the web persists nothing, `no-persist.test.ts`). The result SVG is shown as `<img src="data:image/svg+xml;…">`: scripts never run in an `<img>`, so a hostile SVG is inert (the phone's «scripts off» display, `diagram-display.ts:1-8`), and no `innerHTML` is used. Mermaid runs `securityLevel: "strict"` (`diagram-renderer-page.ts:62`). Box: `diagramInlineBox(render, columnWidth)` (never upscales, cap `DIAGRAM_INLINE_MAX_HEIGHT` 420, `diagram-display.ts:15,28`); a clipped diagram fades its bottom and a click «Show all» expands it IN PLACE (no overlay). A failed render shows the source in a `<pre>` (T6.2, `diagram-display.ts:60-64`); running/failed/forged → generic row (`diagramRowView === null`).
+  - **Page + CSP.** The renderer page is already a committed generated file (`apps/mobile/assets/diagram/renderer.html`, header names mermaid 11.17.2). `harden.ts` generalises `scene3dCspHashes` to `pageCspHashes(page)` (still ONE bare `<script>` and ONE `<style>`, still fails on a hand-edited page) and `webCsp` takes both pages' exact hashes (`script-src 'self' 'wasm-unsafe-eval' <scene3d> <diagram>`; never `'unsafe-inline'`/`'unsafe-eval'`); `deploy/Caddyfile.web` repeats the line, pinned equal by the existing test.
+  - **Bridge.** The page's driver posts via `window.ReactNativeWebView.postMessage` and is called through `window.__tentacleDiagram` (`diagram-renderer-page.ts:43-47,92-93`). The hash forbids a host shim, so the driver gets ONE additive change: `bridge = window.ReactNativeWebView || { postMessage: (m) => parent.postMessage(m, "*") }` and a `message` listener that calls the global with the parsed request when there is no RN bridge; the page is regenerated (`apps/mobile/scripts`' generator), and a phone test pins that the RN path is byte-identical in behaviour. The host accepts a reply ONLY from its own frame's `contentWindow` with its request id (`frameReply` pattern, `scene3d-web.ts`).
+
+**OD4 — Images: presented image artifacts, inline, from `artifact/read`. Recommended, taken.** A tool row whose `artifact` meta is kind `image` (`artifactKindOf`, `artifact.ts:109`) and `png|jpeg|gif|webp` by SNIFFED BYTES (never the MIME the daemon says; the same `sniffImageType` the web attachments use) is read once (`RemoteSession.readArtifact(meta)`, verified against `meta`), turned into a `data:` URI and drawn as `<img>` at the column width, `max-height: 520px; object-fit: contain`, alt = the artifact title. Cap: 8 MiB of bytes (bigger → generic row, which keeps the download-less card text). `svg`/`html`/`pdf` artifacts are NOT inline (an SVG/HTML artifact is untrusted markup: stays the generic row). One read per `callId` (memory map, dropped with the page). The user's OWN attached images keep their `[image: name]` line in the bubble (no bytes come back from the daemon; nothing to draw).
+
+**OD5 — Scene3d: the same viewer, widened to the column.** `WEB_SCENE3D_WIDTH` 600 → 720 so the poster is crisp at the column's full width (`scene3d-web.ts:22`, a new poster cache key, memory only); the box keeps 4:3 with `max-height: 70vh`; chips and glass buttons unchanged; the `⤢` full-window overlay stays (it is the viewer's own feature, not a card).
+
+**Core user journey (AGENTS §8).** The model calls `chart` (and `diagram`, `scene3d`, presents an image) in a turn on the daemon → the web client (browser grant over the relay) receives the tool updates → the page draws each visual in the column where the call sits, between the surrounding prose; the phone attached to the same session shows the same rows. Cross-cutting rules crossed: the web grant (read-only vs chat — an image read refused), the CSP (no inline script), forward-compat (an unknown artifact kind → generic row), no persistence (caches in memory). One journey test in OD-Tests below.
+
+### Files
+
+In dependency order (all `apps/web` unless noted):
+1. `block-lane.ts` — `VISUAL_LANE`, `rowLane` for visual rows; `laneCss` unchanged in shape.
+2. `scene3d-web.ts` — `WEB_SCENE3D_WIDTH = 720`; `isWebBlockRow` also true for drawn diagrams and inline images (`isVisualRow`, pure: chart / diagram / scene / image → kind, `null` → generic).
+3. `apps/mobile/src/diagram-renderer-page.ts` + generated `apps/mobile/assets/diagram/renderer.html` — the additive web bridge (OD3). The only non-web file.
+4. `build/harden.ts`, `deploy/Caddyfile.web`, `vite.config.ts` (`virtual:diagram-page`), `src/virtual.d.ts`, `scripts/web-build.ts` — second page's hashes.
+5. `src/visual-web.ts` (pure): `visualOf(row)` dispatch, column-width quantiser, image cap/sniff decision, diagram frame-reply acceptor, words.
+6. `src/transcript/ChartRow.tsx`, `DiagramRow.tsx` (+ `DiagramRenderHost`), `ImageRow.tsx`; `Scene3dRow.tsx` (`TranscriptTool` dispatches through `visualOf`; lane class swap).
+7. `src/screens/Session.tsx` — mount `DiagramRenderHost` like `Scene3dPosterHost` (`:194`).
+8. `src/styles.css` — `.vis-*` rules; delete `.s3-row` `max-width`; `@media (max-width: 800px)` already shrinks the column.
+9. `docs/feat/web-inline-visuals.md` (screenshots 1440/800 × light/dark), `changelog.d/web-inline-visuals.changed.md`.
+
+### Failure modes
+
+- **Spec forged / invalid / call failed or denied** → `*RowView === null` → the generic `ToolRow` with its text (never a blank row, never a silent drop).
+- **Chart width 0 before layout** → `chartRowView` returns `null` for width ≤ 0 (`chart-row.ts:85`): the row renders its caption only until the first measure, then the chart (no flash of the generic row — the caption keeps the height reserved).
+- **Mermaid page fails to load / times out** (`DIAGRAM_RENDER_TIMEOUT_MS` 8 s, `diagram-render-service.ts:25`) → the source in a `<pre>` under the caption (phone's T6.2); the next row retries the lazy import (`memoLoad`).
+- **Hostile SVG from mermaid** → shown through `<img>`, inert; the frame is opaque-origin, replies accepted only from its own window with the request id.
+- **Image: read refused (`artifact/read` outside the grant, `ArtifactUnavailable`, unknown kind from a newer daemon, over 8 MiB, bytes that sniff as non-image/SVG)** → generic row with the card text; one read per call, a failure is remembered for the page's life (no retry storm).
+- **Disconnect mid-read / resync** → the read promise rejects → generic row; a reconnect re-renders the row from the same `callId` and re-reads once.
+- **Resize / theme flip** → chart re-lays-out through the layout cache key (width+scheme); diagram re-renders under a new render key (`diagramCacheKey`); images unaffected (CSS).
+- **Reduce Motion / dark** → no new animation is added; palettes come from the phone's light/dark tokens.
+- **Version skew** → no wire change; an older daemon sends no `artifact` meta → no image row; an unknown artifact kind → `artifactKindOf` = `"other"` → generic.
+- **CSP drift** → the generated page edited by hand fails the build (`pageCspHashes`) and `harden.test.ts`.
+
+### Tests
+
+Red on the current tree first (`TranscriptTool` renders `<details>` for chart/diagram/image rows; `.s3-row` is 600 px), green after; non-vacuity by mutation per line below. All with `renderToStaticMarkup` / pure unit tests; fakes: the existing `FakeWS`/daemon support in `apps/web/test/support/`.
+
+- `visual-web.test.ts` (pure): `visualOf` classifies chart/diagram/scene/image/other; forged args, `error`/`denied`/running → `null`; image: sniffed type wins over claimed MIME, svg/html/oversize → `null`, cap boundary 8 MiB exact; width quantiser; frame-reply acceptor accepts only own window + id.
+- `block-lane.test.ts`: every visual row is the prose lane, same left edge as prose (mutation: return `wide` → red).
+- `chart-render.test.ts`: a `chart` tool row → an `<svg>` with the layout's marks, the title as caption, NO `<details>`, no border class; invalid spec → generic row; width ≥ 360 and ≤ 720 → svg `viewBox` width equals the column width (mutation: ignore width → red).
+- `diagram-render.test.ts`: settled call → caption + placeholder until the (fake) renderer slot answers, then `<img src="data:image/svg+xml…">`, never `innerHTML`, no `<iframe>` inside the row; a failed render shows the source; a running call stays the generic row.
+- `image-render.test.ts`: a fake `readArtifact` → `<img data:image/png…>` with `alt`, one read per call id across re-renders; refused read / SVG artifact → generic row.
+- `scene3d-render.test.ts` (extend): poster requested at 720, `.s3-row` has no `max-width: 600px` (read from the CSS text), box ratio 4:3.
+- `harden.test.ts` (extend): CSP has both pages' exact hashes, no `'unsafe-inline'`, Caddy line equal (existing test); a hand-edited diagram page throws.
+- `apps/mobile` (diagram driver): the RN path is unchanged — with `window.ReactNativeWebView` set, replies go through it and `parent.postMessage` is never called; without it, through `parent.postMessage` (jsdom-free: the driver is a string run in a stub `window`).
+- **Journey test `web-inline-visuals-journey.test.ts`** (real daemon support + the web client at its real boundary, `initialize` as the web declares it): a turn emits `chart`, `diagram`, `scene3d` and a presented PNG; the page's rendered rows, in order and interleaved with the assistant prose, contain an `<svg>`, a diagram `<img>`, a scene row, an image `<img>` — none inside a `<details>`, none in a panel/aside, all in the prose lane class; a second run with a read-only grant that refuses `artifact/read` shows the image row as the generic tool row and everything else unchanged. RED before the feature, kept running on later slices.
+- Gate: `bun test apps/web` while iterating; before done `bun run check`.
+
+Browser verification (executor, Chrome): screenshots at 1440 and 800 px, light and dark, of a conversation with prose → chart → diagram → scene → image, pasted as files under `docs/feat/web-inline-visuals/` and listed in Execution; the 800 px shots show full-width rows, the 1440 px ones the 720 px column with the shared left edge.
+
+## Execution
+
+*— (executor)*
+
+## Review
+
+*— (reviewer)*
+
+Debt carried deliberately: chart scrub and full-screen; diagram pinch-zoom/share; image full-size viewer; user-attached images echoed back; Safari/Firefox of the diagram page (same unverified point as scene3d OD1).
