@@ -1,0 +1,91 @@
+# fix/web-no-blue-focus — No blue focus outline anywhere on web.tentacle.so
+
+> **Status:** implementation (APPROVED, delegated by the owner 11/12)
+> **Branch:** `fix/web-no-blue-focus`
+> **Size:** S · **Blast:** contained · **Suited:** a weaker model may execute; standard in-context Review
+> **Changelog:** `changelog.d/web-no-blue-focus.fixed.md`
+
+## Context
+
+*— claude-sonnet-5-5, 2026-12-11*
+
+Owner 11/12 00:01: «togli i contorni blu anche da altri componenti di web.tentacle.so qualora ci fossero». `fix/web-rail-polish` removed the blue ring from the step-group header only (`apps/web/src/styles.css:783-792`, pinned by `apps/web/test/rail-segments.test.ts:115-123`). The owner's earlier photo showed a blue outline around the composer «Message tentacle».
+
+**Sweep result (apps/web, source-verified):**
+- `styles.css` has NO other `outline`/`:focus` rule: the only hits are `.paperclip-wrap:focus-within .paperclip-why` (a tooltip, `:546`, not a ring) and the `.wv-head`/`.wv-step-btn` block (`:783-792`). So every other control gets the browser default focus ring (`auto`, the system blue).
+- Focusable elements: `<textarea>` and hidden `<input>` (`Composer.tsx:134,146`), composer/slot buttons (`Composer.tsx:93,115,169`), sidebar items (`Sidebar.tsx:63`), `button`s in `Rows.tsx:53`, `Rail.tsx:78,153`, `CodeBlock.tsx:51`, `ChartRow.tsx:252`, `DiagramRow.tsx:92`, `Screens.tsx:70,88`, `Session.tsx:251`, the eight scene3d buttons (`Scene3dRow.tsx:221-492`), links (`Prose.tsx:41`), `<summary>` (`Rows.tsx:79`). The global `button {…}` rule (`styles.css:80`) sets no outline.
+- The composer textarea (`styles.css:481`, overridden `:852`) has `border: none` and no outline rule, so the blue ring is Chrome's default `:focus-visible` outline, which Chrome shows on **mouse click** for text fields.
+- Both iframes (`DiagramRow.tsx:149`, `Scene3dRow.tsx:674`) are `tabIndex={-1}`; the scene3d viewer page (`apps/mobile/assets/scene3d/renderer.html`, shared with mobile and CSP-hashed) contains no `outline`/`:focus`/button/input, so it needs no change. Not touched.
+- Blue as a ring/border: the accent `--c-accent` (`:27`, `:63`) is not used in any outline (existing test `rail-segments.test.ts:122`). `box-shadow` rings at `:667,:671` use `--c-sec`/`--c-thought` (not blue, not focus).
+
+**Repro:** headless Chrome screenshot of the composer after click and after Tab on current `main` (shows the system blue ring) — executor pastes the commands + the observed pixels here before editing.
+
+## Implementation
+
+*— claude-sonnet-5-5, 2026-12-11*
+
+**APPROVED** (owner delegated details; nothing here weakens an AGENTS §7 trust rule — pure web CSS + a tiny presentation-only listener).
+
+### Load-bearing assumption
+
+Chrome applies `:focus-visible` to a text field on mouse click (so CSS `:focus:not(:focus-visible)` alone cannot hide the composer ring), whereas for buttons/links it does not. Proven empirically in the red screenshot step (§Tests), not from reading: click the textarea in headless Chrome, capture, expect the ring.
+
+### Preconditions
+
+- The neutral indicator already exists: `outline: 2px solid var(--c-sec); outline-offset: -2px` (`styles.css:788-792`), `--c-sec` = `#636366` light / `#a0a3a8` dark (`:12`, `:48`) — grey in both schemes, and an outline is a shape (not colour alone).
+- `apps/web` has the Vitest-style `bun test` CSS-pin pattern reading `styles.css` as text (`rail-segments.test.ts:115-123`); no DOM needed.
+
+### Design
+
+1. **One global rule block** at the end of `styles.css` (replaces the per-component block at `:783-792`, which becomes redundant and is removed):
+   ```css
+   :focus:not(:focus-visible) { outline: none; }
+   :focus-visible { outline: 2px solid var(--c-sec); outline-offset: 2px; }
+   textarea:focus-visible, input:focus-visible { outline: none; }
+   html[data-input="key"] textarea:focus-visible,
+   html[data-input="key"] input:focus-visible { outline: 2px solid var(--c-sec); outline-offset: 2px; }
+   * { -webkit-tap-highlight-color: transparent; }
+   ```
+   Rail header/step buttons keep `outline-offset: -2px` (inside their clipped row) via a small override. `:focus-visible` keyboard ring = same grey as rail-polish; never blue.
+2. **Text-field modality.** Because Chrome shows `:focus-visible` on a click in a text field, the grey ring is gated on keyboard use: a pure module `apps/web/src/input-modality.ts` (`modalityAfter(event kind): "key" | "pointer"` — `keydown` of Tab/arrows → `key`; `pointerdown` → `pointer`) and ~4 lines in `main.tsx` set `document.documentElement.dataset.input`. Logic pure + unit-tested (AGENTS §7 pure-module rule); the listener only writes the attribute.
+3. No per-component blue ring remains (none existed besides browser default). `--c-accent` stays for text/fills only.
+
+### Files
+
+1. `apps/web/src/styles.css` — add the global block; drop `:783-792` (folded in).
+2. `apps/web/src/input-modality.ts` — new, pure.
+3. `apps/web/src/main.tsx` — attach `keydown`/`pointerdown` listeners (capture, passive).
+4. `apps/web/test/focus-style.test.ts` — new (static scan + modality unit).
+5. `apps/web/test/rail-segments.test.ts:115-123` — retarget the pin to the global rule.
+6. `changelog.d/web-no-blue-focus.fixed.md` — `- **No blue outline on the web app.** Clicking the message box or any button no longer draws a blue ring; keyboard focus shows a thin grey outline.`
+
+### Failure modes
+
+- Keyboard-only user Tabs into the composer: `data-input="key"` set by the Tab keydown → grey ring (also the caret). Before any key/pointer event the attribute is absent → no ring on text fields until first keyboard use (acceptable; first Tab sets it before focus moves).
+- Mouse user then presses Tab: switches to `key`, ring shows — correct. Touch: `pointerdown` → `pointer`, no ring.
+- Windows forced-colors mode: outlines are system-coloured there by design; the rule uses real `outline` (not `box-shadow`) so it survives. Not blue by our choice.
+- Clipped parents (`overflow:hidden` rows): outline-offset `2px` could clip; rail keeps `-2px`; the screenshots check composer/sidebar/chips.
+- The scene3d/diagram iframes are `tabIndex=-1`: no ring; the viewer page is not edited (CSP-hashed, shared with mobile).
+
+### Tests
+
+Red before green (§9):
+1. `focus-style.test.ts` **static scan** (red on current `main`): over `styles.css` and every inline `style`/`<style>` token in `apps/web/src/**/*.ts(x)`, fail on any `outline`, `box-shadow` or `border` declaration inside a `:focus*` selector that mentions `--c-accent`, `#0e7490`, `#22d3ee`, `blue`, `Highlight`, `-webkit-focus-ring-color`, `outline: auto`, or `accent-color` ≠ neutral; and assert the global `:focus:not(:focus-visible)` and `:focus-visible` rules exist with `var(--c-sec)`. Red now: no global rule exists.
+2. `input-modality` unit: Tab keydown → `key`; pointerdown → `pointer`; non-nav key (a letter typed in the composer) leaves the modality unchanged.
+3. Mutation: change the grey token to `--c-accent` → test 1 fails; remove the global `:focus:not(:focus-visible)` → fails; revert.
+4. **Screenshots** (`.tentacle/tmp/web-no-blue-focus/`, headless Chrome from `/Applications/Google Chrome.app`, built web served locally, `--force-dark-mode` and default): composer focused by click, and by Tab, light + dark. Before: blue on click; after: none on click, grey on Tab. Paste the commands and the crops/pixel check into Execution (gitignored).
+
+No journey test: a single-client, CSS-only change (no cross-principal path, no §7 rule crossed).
+
+#### Orchestrator decisions
+
+- Keyboard indicator for text fields: **(A, chosen)** modality attribute + grey ring only on keyboard use · (B) no ring ever on text fields, caret only (simpler, weaker for keyboard users) · (C) ring on click too (rejected: the owner's complaint).
+- Offset: **2px outward** globally, `-2px` inside clipped rail rows · single `-2px` everywhere (clips in the sidebar list).
+
+## Execution
+
+*— (executor)*
+
+## Review
+
+*— (reviewer)*
