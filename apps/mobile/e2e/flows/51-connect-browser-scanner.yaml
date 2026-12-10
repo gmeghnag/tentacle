@@ -7,6 +7,8 @@ appId: so.tentacle.app
 - runFlow: _pair.yaml
 - assertVisible:
     id: "computers-list"
+- assertVisible:
+    id: "computer-${output.computerId}"
 - tapOn:
     id: "open-settings"
 - scrollUntilVisible:
