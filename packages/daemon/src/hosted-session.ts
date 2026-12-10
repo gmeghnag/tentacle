@@ -360,6 +360,14 @@ export interface Attachment {
    */
   readonly deviceId?: string;
   /**
+   * This client is never asked (docs/fix/web-asks-wait-phone.md): it does not
+   * count as an attached client for a BLOCKING update, so with only such
+   * clients attached an ask waits for one that can answer, exactly as with
+   * nobody attached. Set by `Connection` from its own principal (a browser,
+   * `kind === "web"`), never from a frame's claim.
+   */
+  readonly displayOnly?: true;
+  /**
    * Its client's IANA time zone (`initialize` `clientCapabilities.timeZone`,
    * docs/fix/prompt-current-date.md): the clock the model's `[Fri … CET]` stamp
    * is rendered in. Read by `attach` into the session's sticky zone, so a wake
@@ -696,6 +704,8 @@ export type PushHookEvent =
  * the turn-end push it exists to send and deny asks nobody is holding
  * (AGENTS §7 one session path; `watchers.ts` keeps followers apart for the same
  * reason). It answers nothing, records nothing, and cannot become a model link.
+ * (A browser IS an attachment, for replay and `attached`, but `displayOnly`:
+ * it never counts for `blockingUnsupported` either — docs/fix/web-asks-wait-phone.md.)
  *
  * Synchronous and O(1), called from inside `emit` and inside the steering
  * no-await window (`finishTurn`): the implementation must defer its own I/O.
@@ -2072,17 +2082,19 @@ export class HostedSession implements TitleGateMember {
    * Why a BLOCKING update `type` cannot be answered — some client is attached
    * and none declared it — or undefined (one can, or none is attached: then
    * the ask waits for a client, the owner's exception; a cancel settles it).
+   * A `displayOnly` attachment (a browser) is never asked, so it does not count:
+   * with only browsers attached the ask waits for the phone
+   * (docs/fix/web-asks-wait-phone.md).
    */
   private blockingUnsupported(type: SessionUpdate["type"]): string | undefined {
-    if (!BLOCKING_UPDATE_TYPES.has(type) || this.attachments.size === 0) {
-      return undefined;
-    }
+    if (!BLOCKING_UPDATE_TYPES.has(type)) return undefined;
+    let counted = false;
     for (const attachment of this.attachments) {
-      if (clientSupportsUpdate(attachment.updates, type)) {
-        return undefined;
-      }
+      if (attachment.displayOnly) continue;
+      if (clientSupportsUpdate(attachment.updates, type)) return undefined;
+      counted = true;
     }
-    return `client does not support ${type}; update tentacle`;
+    return counted ? `client does not support ${type}; update tentacle` : undefined;
   }
 
   /**

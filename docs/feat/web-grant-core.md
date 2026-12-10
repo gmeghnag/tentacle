@@ -172,8 +172,11 @@ a pure function in `packages/daemon/src/web-allowlist.ts`:
   input").
 - `initialize`: for a web principal, blocking kinds are removed from its
   declared `updates`, so a browser never counts as a client that can answer
-  an ask (asks reach it as display; the no-client fallback still fires when
-  only the browser is attached).
+  an ask (asks reach it as display). Its attachment is also `displayOnly`, so
+  it does not count for the no-client fallback either: with only the browser
+  attached the ask WAITS for the phone (corrected by
+  `docs/fix/web-asks-wait-phone.md`; the earlier "the fallback still fires"
+  contradicted eval D1).
 
 **5. `HostedSession` — untrusted turns are never auto-answered.**
 - `untrustedTurns: Set<string>` (memory) and `untrustedChain: boolean`.
@@ -241,7 +244,7 @@ Dependency order (no protocol change — S3 adds `device/web_grant…`):
 | Revoke races a handshake | The verdict is captured (`device-accept.ts:157-160`); the registered handle is closed by the next tick or by `revokeWebGrant` directly. |
 | Daemon restart | All grants gone (memory); the browser is denied. A resumed web turn keeps its mark (v7), its re-asks go to the phone. |
 | Browser sends a privileged method / another session id / `reopen` | `Unauthorized`, nothing recorded, connection stays. |
-| Browser declares `permission_request` | Stripped: it never suppresses the no-client fallback, never receives a mandatory ask. |
+| Browser declares `permission_request` | Stripped: it never receives a mandatory ask. Being `displayOnly`, it never counts for the no-client fallback (neither suppresses nor triggers it): an ask with only the browser attached waits for the phone (`docs/fix/web-asks-wait-phone.md`). |
 | Browser steers into the phone's auto-accepted turn | That turn is marked: its remaining asks go to the phone. |
 | Web turn spawns a detached child / background job | Child asks carry the spawn turn (marked, never pruned); the wake chain is marked until a person's turn. |
 | Older build reads a v7 sidecar (downgrade) | Refuses that session loudly, files untouched (the v2–v5 precedent). |
