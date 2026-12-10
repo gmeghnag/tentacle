@@ -419,7 +419,15 @@ export class McpClient {
       }
       signal?.addEventListener("abort", onAbort, { once: true });
       this.pending.set(id, { resolve: ok, reject: fail });
-      this.transport.send({ jsonrpc: "2.0", id, method, params: this.withMeta(params) });
+      try {
+        this.transport.send({ jsonrpc: "2.0", id, method, params: this.withMeta(params) });
+      } catch (error) {
+        // A write that throws means the pipe is gone (a stdio server that exited
+        // right after its last reply, before its exit event was observed): treat
+        // it as a close, so the handshake reports `McpHandshakeClosedError` and
+        // the caller may respawn. The pending call is rejected by `handleClose`.
+        this.handleClose(error instanceof Error ? error.message : String(error));
+      }
     });
   }
 

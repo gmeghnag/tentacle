@@ -179,6 +179,46 @@ describe("connectMcpServers — respawn policy", () => {
     };
   }
 
+  test("a send that throws EPIPE right after the probe error reply is respawned once", async () => {
+    let created = 0;
+    const result = await connectMcpServers(
+      { s: { command: "x" } },
+      {
+        createTransport: () => {
+          created++;
+          if (created > 1) {
+            return okTransport("echo");
+          }
+          let onMessage: ((m: unknown) => void) | undefined;
+          return {
+            send(message) {
+              const m = message as { id?: unknown; method?: string };
+              if (m.method === "initialize") {
+                throw new Error("EPIPE: broken pipe, write");
+              }
+              const id = m.id;
+              queueMicrotask(() =>
+                onMessage?.({ jsonrpc: "2.0", id, error: { code: -32600, message: "no" } }),
+              );
+            },
+            onMessage(l) {
+              onMessage = l;
+            },
+            onClose() {},
+            close() {},
+          };
+        },
+      },
+    );
+    try {
+      expect(result.errors).toEqual({});
+      expect(result.connections[0]?.toolNames).toEqual(["echo"]);
+      expect(created).toBe(2);
+    } finally {
+      result.dispose();
+    }
+  });
+
   test("stdio: respawned exactly once, the second spawn never probes", async () => {
     const spawned: string[][] = [];
     const result = await connectMcpServers(
