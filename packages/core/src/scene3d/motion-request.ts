@@ -12,6 +12,7 @@
  * only in a 3D conversation, never in a coding session's "git push".
  */
 import type { ChatMessage } from "../model.ts";
+import { PHYSICS_POINTER } from "./physics.ts";
 
 const MOTION_WORDS = [
   // Italian
@@ -35,6 +36,10 @@ const MOTION_WORDS = [
   "scivol(?:a|ano|are|ando|ata|ato)",
   "precipit\\p{L}*",
   "in movimento",
+  "moviment[oi]",
+  "muov\\p{L}*",
+  // not "animale" (an animal): only the verb and "animazione"
+  "anim(?:a|ala|alo|ali|are|arla|arlo|arle|arli|ata|ato|ate|ati|ando|azione|azioni)",
   "lasci(?:a|o|ata|ato|are)?\\s+(?:cadere|andare)",
   // English and both
   "physics",
@@ -58,6 +63,8 @@ const MOTION_WORDS = [
   "knock(?:s|ed|ing)?",
   "thrown?",
   "in motion",
+  "mov(?:e|es|ing)",
+  "animat\\p{L}*",
 ];
 
 const WORD = (alternatives: readonly string[]): RegExp =>
@@ -78,17 +85,27 @@ export function asksForMotion(text: string): boolean {
  * Order-free and derived from the history alone, so the tool stays offered
  * once asked (one change of the tool list, not one per turn) and a reload
  * gives the same answer. Assistant text, tool results and the system prompt
- * never count: the physics guide itself is full of motion words.
+ * never count for motion words: the physics guide itself is full of them.
+ * One exception, so the validator's pointer is never a dead end: a `scene3d`
+ * result that carries `PHYSICS_POINTER` (the model wrote a physics block the
+ * word list missed) brings the tool in.
  */
 export function conversationAsksForMotion(messages: readonly ChatMessage[]): boolean {
   let motion = false;
   let threeD = false;
+  const sceneCalls = new Set<string>();
   for (const m of messages) {
     if (m.role === "user") {
       motion ||= asksForMotion(m.content);
       threeD ||= THREE_D.test(m.content);
     } else if (m.role === "assistant") {
-      threeD ||= m.toolCalls?.some((c) => c.name === SCENE3D_TOOL) === true;
+      for (const c of m.toolCalls ?? []) {
+        if (c.name !== SCENE3D_TOOL) continue;
+        threeD = true;
+        sceneCalls.add(c.id);
+      }
+    } else if (m.role === "tool" && m.toolCallId !== undefined && sceneCalls.has(m.toolCallId)) {
+      if (m.content.includes(PHYSICS_POINTER)) return true;
     }
     if (motion && threeD) return true;
   }

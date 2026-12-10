@@ -792,6 +792,55 @@ of the changed files: clean, except the scratch config's two missing ambient
 `.d.ts` (`marked-terminal`, `renderer.html`), which have nothing to do with
 this change.
 
+### Fix round 2
+
+*— claude-opus-5-5, 2026-12-10*
+
+Round 2's one finding (MEDIUM: plain move/animate requests never offer the tool,
+and the validator's pointer then leads to a refused tool). The review offered two
+fixes, «and/or». Both are done, both in `packages/core/src/scene3d/motion-request.ts`:
+- **Stems.** Italian `moviment[oi]`, `muov\p{L}*`, and the verb forms of
+  `anim…` plus `animazione/i`. The list leaves out `animale`, so «un animale in 3D»
+  is not a hit. English `mov(e|es|ing)` and `animat\p{L}*`.
+  - `moved` is left out on purpose: «I moved the sofa» is not a motion request.
+  - The lookbehind keeps `removed` from matching.
+- **Pointer fallback.** `conversationAsksForMotion` also returns true when a `tool`
+  result answers a `scene3d` call (matched by `toolCallId`) and contains
+  `PHYSICS_POINTER`. Then the «call it, then retry» pointer always reaches an
+  offered tool, even for a wording the list misses.
+  - The same text in another tool's result (say, a file read of `physics.ts`)
+    does not count.
+
+Tests (`packages/core/test/scene3d-motion-request.test.ts`):
+- MOTION gains the review's five prompts plus two more.
+- The negative list gains «disegna in 3D un animale» and «removed the lamp».
+- A new case covers the pointer: a scene3d result → offered; the same text after
+  an `fs_read` → not offered; a scene3d result without the pointer → not offered.
+- The S0 static prompts stay all-false.
+
+Red on the pre-fix code (asserting the property):
+```
+(fail) asksForMotion > every motion prompt does      "text": "fai muovere la palla in 3D"
+(fail) conversationAsksForMotion > a scene3d result carrying the physics pointer brings the tool in (never a dead end)
+ 7 pass / 2 fail
+```
+Green after: 9 pass / 0 fail. Each mutation ran from a scratch script
+(`.tentacle/tmp/scene3d-physics/mutate-r2.ts`), which applied it, ran the test and
+restored the file. Every mutation went red:
+```
+M1 drop the muov stem                   → (fail) every motion prompt does
+M2 any tool result counts (no id check) → (fail) a scene3d result carrying the physics pointer …
+M3 the pointer never counts             → (fail) a scene3d result carrying the physics pointer …
+M4 the anim stem also accepts «animale» → (fail) a word only CONTAINING a stem is not motion
+restored                                → 9 pass / 0 fail
+```
+Narrow runs, all 0 fail:
+- `scene3d-motion-request` and core `scene3d-physics`: 39 pass.
+- agent `capabilities`, tools `scene3d-physics`/`scene3d`, cli `scene3d-wiring`: 51 pass.
+
+Biome is clean on both changed files. The e2e is not re-run: no mobile file changed.
+Full gate: the orchestrator's script.
+
 ## Review
 
 ### Round 1 — REQUEST-CHANGES

@@ -6,6 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import type { ChatMessage } from "../src/model.ts";
 import { asksForMotion, conversationAsksForMotion } from "../src/scene3d/motion-request.ts";
+import { PHYSICS_POINTER } from "../src/scene3d/physics.ts";
 
 // The S0 bench prompts (static scenes): none may bring the physics tool in.
 const STATIC = [
@@ -37,6 +38,14 @@ const MOTION = [
   "Simulate gravity on these boxes",
   "ora falla cadere",
   "aggiungi la gravità",
+  // Review round 2, F1: plain move/animate requests.
+  "fai muovere la palla in 3D",
+  "una palla 3D che si muove",
+  "animala",
+  "make it move in 3D",
+  "animate the 3D scene",
+  "a 3D car moving along the road",
+  "rendi la scena animata",
 ];
 
 describe("asksForMotion", () => {
@@ -56,6 +65,8 @@ describe("asksForMotion", () => {
       "the rollout plan",
       "uno scaffale ribaltabile? no: fisso",
       "a drop-down menu",
+      "disegna in 3D un animale",
+      "removed the lamp",
     ]) {
       expect({ text, motion: asksForMotion(text) }).toEqual({ text, motion: false });
     }
@@ -107,6 +118,32 @@ describe("conversationAsksForMotion", () => {
         msg("assistant", "the ball falls and bounces"),
         msg("tool", "physics: bodies fall under gravity"),
       ]),
+    ).toBe(false);
+  });
+
+  test("a scene3d result carrying the physics pointer brings the tool in (never a dead end)", () => {
+    const call = (id: string, name: string): ChatMessage => ({
+      role: "assistant",
+      content: "",
+      toolCalls: [{ id, name, arguments: "{}" }],
+    });
+    const result = (toolCallId: string, content: string): ChatMessage => ({
+      role: "tool",
+      content,
+      toolCallId,
+    });
+    const failed = `physics.bodies[0]: unknown id\n${PHYSICS_POINTER}`;
+    const room = msg("user", "una stanza in 3D");
+    expect(conversationAsksForMotion([room, call("c1", "scene3d"), result("c1", failed)])).toBe(
+      true,
+    );
+    // The same text in another tool's result (a file read of the source) never counts.
+    expect(conversationAsksForMotion([room, call("c2", "fs_read"), result("c2", failed)])).toBe(
+      false,
+    );
+    // A scene3d result without the pointer does not either.
+    expect(
+      conversationAsksForMotion([room, call("c3", "scene3d"), result("c3", "objects[0]: bad")]),
     ).toBe(false);
   });
 
