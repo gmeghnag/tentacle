@@ -179,4 +179,12 @@ does, the wiring is pinned from the source text.
 
 ## Review
 
-*— (not started)*
+*— claude-opus-5-5, 2026-12-10* (fresh context; Anthropic model, not the executor's family)
+
+**Verdict: APPROVE.** No HIGH/MEDIUM findings.
+
+- Gate: `bun test apps/mobile/test/scanner-layout.test.ts` 4 pass / 0 fail; `bun run lint` clean; `bun run typecheck` clean.
+- E2E: `scripts/e2e-gate.sh <sim> --only 51-connect-browser-scanner` → `GATE PASS — 1 passed, 0 failed` (flow asserts overlay + Cancel, screenshot, Cancel returns to Scan). Red on main is structural: the testIDs `connect-browser-scanner` / `connect-browser-scan-close` do not exist there.
+- Premises: scanner.tsx absolute frame, `camera.stop` (scanner.tsx:122), overlay root now a flex:1 View outside the ScrollView — TRUE.
+- Attacks: (1) camera mount error / Cancel / scanned → all unmount via `scannerOverlayVisible`; holds. (2) Privacy: no IPs/hosts/key paths in the diff; holds. (3) Wiring test non-vacuity by reasoning (old code has QrScanner inside the ScrollView range → assertion fails); not mutated on disk, per no-edit rule.
+- Nit: the wiring test is source-text pinned, so it checks placement only, not rendered layout (screenshots cover that).
