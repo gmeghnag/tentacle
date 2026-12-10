@@ -42,7 +42,6 @@ import { NO_ARTIFACT_OPENER, joinKnownArtifacts } from "./artifacts-panel.ts";
 import { SCENE3D_PAGE } from "./scene3d-page.ts";
 import {
   NO_SCENE_OPENER,
-  SCENE_BACKGROUND,
   type SceneConfirm,
   type SceneOpenStep,
   newestOpenable,
@@ -52,6 +51,7 @@ import {
   sceneOpenStep,
   scenePayload,
 } from "./scene3d-row.ts";
+import { SCENE_PAGE_BACKGROUND } from "./theme.ts";
 
 /** The one confirm slot: an artifact open, or a pod-originated scene's open. */
 type OpenConfirm = ArtifactConfirm | SceneConfirm;
@@ -2449,7 +2449,7 @@ export function App({
     }
     const payload = scenePayload(args);
     if (payload === undefined) {
-      pushNotice(warning("Couldn't open the scene: this build can't draw its spec."));
+      pushNotice(warning("Couldn't open the scene · this build can't draw its spec"));
       return;
     }
     const opener = sceneOpener;
@@ -2460,7 +2460,7 @@ export function App({
         page: SCENE3D_PAGE,
         scene: payload.canonical,
         locale: "en",
-        background: SCENE_BACKGROUND,
+        background: SCENE_PAGE_BACKGROUND,
       });
       name = sceneFileName(payload.canonical, SCENE3D_PAGE);
     } catch (error: unknown) {
@@ -2484,7 +2484,9 @@ export function App({
           // `browserAvailable() === false` does: the row keeps a copyable path.
           const why = error instanceof Error ? error.message : String(error);
           pushNotice(
-            warning(`Scene saved to ${path} — the browser didn't open: ${why.slice(0, 160)}`),
+            warning(
+              `Couldn't open the browser · the scene is saved at ${path} · ${why.slice(0, 160)}`,
+            ),
           );
         }
       }
@@ -2493,7 +2495,7 @@ export function App({
         next.set(callId, path);
         return next;
       });
-      pushNotice(info(`Scene saved to ${path} — open it on the phone.`));
+      pushNotice(info(`Scene saved to ${path} · open it on the phone`));
     })();
   };
 

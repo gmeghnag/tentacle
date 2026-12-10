@@ -35,8 +35,6 @@ const GLYPH = "●";
 export const SCENE_HINT_IDLE = "^X^O open in browser";
 /** Below this the line carries only `● Scene <title>`. */
 const HINT_MIN_COLS = 24;
-/** The conversation background the standalone page draws on (a dark terminal). */
-export const SCENE_BACKGROUND = "#111111";
 
 export interface SceneRowView {
   readonly title: string;
@@ -291,5 +289,5 @@ export function sceneFileName(canonicalJson: string, page: string): string {
 export function sceneOpenError(what: "write" | "open", error: unknown): string {
   const why = error instanceof Error ? error.message : String(error);
   const verb = what === "write" ? "save the scene file" : "open the scene";
-  return `Couldn't ${verb}: ${why.slice(0, 200)}`;
+  return `Couldn't ${verb} · ${why.slice(0, 200)}`;
 }

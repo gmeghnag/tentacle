@@ -329,6 +329,14 @@ const LIGHT: Tokens = {
 
 export const tokens: Readonly<Record<ThemeMode, Tokens>> = { dark: DARK, light: LIGHT };
 
+/**
+ * The background of the standalone 3D-scene page the browser opens
+ * (docs/feat/scene3d-tui-browser.md S3). NOT a terminal colour: it is a page
+ * in a browser, so it is mode-independent. It lives here only because this is
+ * the one TUI file allowed to name a colour (`theme-no-stray.test.ts`).
+ */
+export const SCENE_PAGE_BACKGROUND = "#111111";
+
 /** The stylers a message row is dressed with. */
 export interface MessageStyle {
   readonly bg: (s: string) => string;

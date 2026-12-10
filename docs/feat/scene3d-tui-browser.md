@@ -279,6 +279,49 @@ Mutations (each applied, run on the three scene files, reverted; all caught):
 
 Not run here: whole-repo typecheck/lint/full suite (the orchestrator's gate). Manual T6 (open the written file for the balcony scene in a real browser: drawn, rotates, chips, no network) is **unverified** — needs a person with a browser. Red-on-main for T1–T6 holds trivially (modules absent on main).
 
+### Fix round 1
+
+*— Claude Code agent 2.1.332, 2026-12-10* (the harness exposes no model id; executor of round 1)
+
+Two repo scans failed deterministically on this branch; both reproduced first, on the
+committed tree, before any edit (`bun test` of the two files):
+
+```
+packages/tui/test/notice-wording.test.ts:93
++ "packages/tui/src/App.tsx:2452 Couldn't open the scene: this build can't draw its spec."
++ "packages/tui/src/App.tsx:2487 Scene saved to ${path} — the browser didn't open: ${why.slice(0, 160)}"
++ "packages/tui/src/App.tsx:2496 Scene saved to ${path} — open it on the phone."
+packages/tui/test/theme-no-stray.test.ts:54
++ "scene3d-row.ts:39: export const SCENE_BACKGROUND = \"#111111\";"
+```
+
+Fixes (docs/eval/notices-audit.md §3):
+- `theme.ts:338` — `SCENE_PAGE_BACKGROUND = "#111111"` now lives in the one file
+  allowed to name a colour (the TUI token table; `CHART_PALETTE`/`MASCOT` precedent).
+  It is the BROWSER page's background, not a terminal token, so it is a module
+  constant, not a `Tokens` key; `scene3d-row.ts` no longer exports it and
+  `App.tsx:54,2463` reads it from theme.
+- `App.tsx:2452` — «Couldn't open the scene · this build can't draw its spec» (rule 5
+  shape: «Couldn't <verb> · <reason>», no full stop).
+- `App.tsx:2488` — «Couldn't open the browser · the scene is saved at <path> · <why>»
+  (replaces the em dash and the `saved… didn't open` pair; still converges to
+  `saved <path>`, and the path is kept).
+- `App.tsx:2498` — «Scene saved to <path> · open it on the phone».
+- `scene3d-row.ts:292` — `sceneOpenError` also joins with «·», rule 5, same defect
+  class (the scan does not flag it; changed for consistency).
+
+Mutations (each applied, run, restored byte-identical — sha256 `86380eb9…4933`):
+- M6 put `background: "#111111"` back in `App.tsx` → `theme-no-stray` fails
+  (`App.tsx:2463: background: "#111111"`), 6 pass / 1 fail.
+- M7 put the em dash and full stop back on the saved notice → `notice-wording` fails
+  (`App.tsx:2498 Scene saved to ${path} — open it on the phone.`), 5 pass / 1 fail.
+
+Verification: `notice-wording`, `theme-no-stray`, `theme`, `scene3d-row`,
+`app-scene3d`, `os-open`, `render-lines`, `app.test.tsx` → 386 pass, 0 fail;
+`biome check` on the three changed files clean. `tsc -p packages/tui` reports only
+the pre-existing `@tentacle/protocol` path-mapping errors (every file, not just
+these); the whole-repo gate is the orchestrator's.
+
 ## Review
 
 *— (not started)*
