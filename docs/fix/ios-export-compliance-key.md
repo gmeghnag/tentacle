@@ -135,3 +135,9 @@ Red before green (§9), in `apps/mobile/test/app-config.test.ts`:
 ## Review
 
 *— (reviewer)*
+
+### Round 1
+
+No HIGH/MEDIUM findings. `app-config.test.ts` 21 pass, lint clean, typecheck clean. The diff is `app.json` +3 lines, 2 tests and a changelog fragment, with no §7 invariant touched and no private data. The Expo key mapping (`ios.config.usesNonExemptEncryption` to `ITSAppUsesNonExemptEncryption`) is the documented Expo behavior. It is not re-verified here (`@expo/config-plugins` is not installed), and the prebuild plist check remains unrun (low). The next TestFlight upload confirms it. I did not run the e2e gate: the change is an Info.plist key only, with no runtime path.
+
+*— claude-opus-5-5, 2026-12-10*
