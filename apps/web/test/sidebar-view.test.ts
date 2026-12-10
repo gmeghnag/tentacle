@@ -37,6 +37,26 @@ const ask = (origin: "main" | "other"): AskRow => ({
 });
 const base = { granted, title: "Fix the build", subagents: [], asks: [], running: false, now: 0 };
 
+describe("sidebarView — modern shell (T5)", () => {
+  test("waiting: null with 0 asks, a counted phrase with 1 and 2", () => {
+    expect(sidebarView(base).waiting).toBeNull();
+    expect(sidebarView({ ...base, asks: [ask("main")] }).waiting).toEqual({
+      count: 1,
+      words: "1 waiting on your phone",
+    });
+    expect(sidebarView({ ...base, asks: [ask("main"), ask("other")] }).waiting).toEqual({
+      count: 2,
+      words: "2 waiting on your phone",
+    });
+  });
+  test("every fact has a glyph and a non-empty word for the rail", () => {
+    for (const f of sidebarView(base).facts) {
+      expect(f.glyph).not.toBe("");
+      expect(f.short).not.toBe("");
+    }
+  });
+});
+
 describe("sidebarView", () => {
   test("no sub-agents → agents is null (the group is not drawn)", () => {
     expect(sidebarView(base).agents).toBeNull();
@@ -57,6 +77,8 @@ describe("sidebarView", () => {
       label: "Project",
       value: "~/project",
       mono: true,
+      glyph: "▣",
+      short: "Project",
     });
     expect(facts.find((f) => f.label === "Approvals")?.value).toBe("on your phone");
     expect(facts.find((f) => f.label === "Permissions")?.value).toBe("Chat");

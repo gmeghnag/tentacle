@@ -9,17 +9,26 @@ import {
 } from "react";
 import { jumpPill, jumpPillText } from "../../../mobile/src/follow.ts";
 import { createParseCache } from "../../../mobile/src/markdown.ts";
+import { isBlockRow } from "../../../mobile/src/tool-steps.ts";
 import { Composer } from "../Composer.tsx";
 import { Sidebar } from "../Sidebar.tsx";
 import { bubbleLines } from "../attach-flow.ts";
 import { LANE_CLASS } from "../block-lane.ts";
 import { type Seen, initialSeen, onJump, onLayout, onScroll } from "../follow-dom.ts";
-import { type TurnStamp, turnSince, turnWords } from "../header-state.ts";
+import { type TurnStamp, linkGlyph, turnSince, turnWords } from "../header-state.ts";
 import { sidebarView } from "../sidebar-view.ts";
 import { S, linkWords } from "../strings.ts";
 import { reasoningRowView } from "../thought-view.ts";
+import { groupRows } from "../tool-groups.ts";
 import { Prose } from "../transcript/Prose.tsx";
-import { AskWaiting, NoticeRow, PendingRow, ToolRow, UserBubble } from "../transcript/Rows.tsx";
+import {
+  AskWaiting,
+  NoticeRow,
+  PendingRow,
+  ToolGroup,
+  ToolRow,
+  UserBubble,
+} from "../transcript/Rows.tsx";
 import type { WebSession } from "../web-session.ts";
 
 export function Session({
@@ -149,11 +158,17 @@ export function Session({
             </span>
           ) : null}
           <span className="header-fill" />
-          <span className="header-link">{linkWords(view.link)}</span>
+          <span className="header-link">
+            <span aria-hidden="true">{linkGlyph(view.link.state)}</span> {linkWords(view.link)}
+          </span>
         </header>
         <div className="transcript-wrap">
           <main className="transcript" ref={scroller} onScroll={onScrolled}>
-            {t.rows.map((row) => {
+            {groupRows(t.rows, isBlockRow).map((item) => {
+              if (item.kind === "group") {
+                return <ToolGroup key={item.key} rows={item.rows} />;
+              }
+              const row = item.row;
               switch (row.kind) {
                 case "user":
                   return <UserBubble key={row.key} text={row.text} lines={bubbleLines(row)} />;

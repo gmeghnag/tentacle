@@ -1,6 +1,16 @@
 /** docs/feat/web-chat-polish.md Tests §6: the header's turn state, in words. */
 import { describe, expect, test } from "bun:test";
-import { turnSince, turnWords } from "../src/header-state.ts";
+import { linkGlyph, turnSince, turnWords } from "../src/header-state.ts";
+import { linkWords } from "../src/strings.ts";
+
+describe("link glyph (T6)", () => {
+  test("each state has a distinct glyph and keeps its word", () => {
+    const states = ["up", "reconnecting", "stopped"] as const;
+    expect(new Set(states.map((s) => linkGlyph(s))).size).toBe(3);
+    expect(linkWords({ state: "up" })).toBe("Connected");
+    expect(linkWords({ state: "stopped" } as never)).toBe("Disconnected");
+  });
+});
 
 describe("header turn state", () => {
   test("running → «Working · 2 min 14 s» from the first sight of the turn", () => {

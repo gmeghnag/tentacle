@@ -20,6 +20,17 @@
   --c-add-text: #14612a;
   --c-del-bg: #fce8ea;
   --c-del-text: #9f1020;
+  /* web-modern-shell: mirrored from apps/mobile/src/theme.ts (lightPalette); apps/web/test/tokens.test.ts pins them. */
+  --c-page: #ffffff;
+  --c-fill: #efeff4;
+  --c-tint: #e0f4f8;
+  --c-accent: #0e7490;
+  --c-green: #1e7b34;
+  --c-orange: #b33000;
+  --c-red: #c4001a;
+  --c-warn-bg: #fff1dc;
+  --c-warn-text: #7a3300;
+  --c-thought: #a9a9b0;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
   font-size: 15px;
@@ -45,6 +56,17 @@
     --c-add-text: #7ee2a0;
     --c-del-bg: #34141a;
     --c-del-text: #ffa3a8;
+    /* darkPalette of apps/mobile/src/theme.ts */
+    --c-page: #1e1f21;
+    --c-fill: #313236;
+    --c-tint: #0b2e36;
+    --c-accent: #22d3ee;
+    --c-green: #30d158;
+    --c-orange: #ff9f0a;
+    --c-red: #ff6d65;
+    --c-warn-bg: #3a2a0c;
+    --c-warn-text: #ffd08a;
+    --c-thought: #5d6166;
   }
 }
 * {
@@ -530,4 +552,177 @@ button[aria-disabled="true"] {
 }
 .slot-up {
   border-color: var(--accent);
+}
+
+/* web-modern-shell (variant B): phone look. Later rules win; no meaning by colour alone. */
+body,
+.conversation {
+  background: var(--c-page);
+}
+.sidebar {
+  width: 240px;
+  padding: 16px 14px;
+}
+.fact {
+  border-bottom: none;
+  padding: 6px 0;
+}
+.fact dt {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.rail-glyph {
+  display: none;
+}
+.waiting {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--c-warn-bg);
+  color: var(--c-warn-text);
+  font-size: 14px;
+}
+.waiting-badge {
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--c-warn-text);
+  color: var(--c-warn-bg);
+  font-size: 12px;
+  text-align: center;
+  display: none;
+}
+.header {
+  padding: 0 24px;
+  border-bottom-color: var(--c-sep);
+}
+.transcript {
+  padding: 20px 24px 24px;
+  gap: 8px;
+}
+.row {
+  width: 100%;
+  max-width: 760px;
+}
+.bubble {
+  background: var(--c-fill);
+  border-radius: 18px;
+}
+.tool,
+.tool-group {
+  border: none;
+  border-radius: 12px;
+  background: var(--c-fill);
+  padding: 6px 12px;
+}
+.tool-group > summary {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  cursor: pointer;
+}
+.tool-group-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+}
+.tool-group .tool {
+  background: var(--c-page);
+}
+.tone-error .glyph,
+.tone-error .tool-word {
+  color: var(--c-red);
+}
+.ask {
+  border: 2px dashed var(--c-accent);
+  border-radius: 14px;
+  background: var(--c-tint);
+}
+.jump-pill {
+  color: var(--c-accent);
+  background: var(--c-tint);
+  border-color: var(--c-accent);
+  padding: 6px 14px;
+}
+.composer,
+.chips {
+  width: 100%;
+  max-width: 808px;
+}
+.composer textarea {
+  border-radius: 18px;
+  background: var(--c-fill);
+  border: none;
+  padding: 10px 14px;
+}
+.composer .slot,
+.composer .paperclip {
+  min-width: 40px;
+  height: 40px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: var(--c-tint);
+  color: var(--c-accent);
+}
+.composer .slot-stop {
+  background: var(--c-warn-bg);
+  color: var(--c-warn-text);
+}
+
+/* ≤ 800 px: the bar becomes a 56 px icon rail; each item keeps its word in aria-label/title. */
+@media (max-width: 800px) {
+  .sidebar {
+    width: 56px;
+    padding: 12px 6px;
+    align-items: center;
+    overflow-x: hidden;
+  }
+  .side-brand,
+  .side-caption,
+  .agents,
+  .side-foot {
+    display: none;
+  }
+  /* Visually hidden, still read aloud: the rail keeps every word. */
+  .fact dd,
+  .fact-label,
+  .waiting-words,
+  .disconnect-word {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .rail-glyph {
+    display: inline-block;
+    width: auto;
+    font-size: 18px;
+  }
+  .waiting-badge {
+    display: inline-block;
+  }
+  .waiting {
+    padding: 6px;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .disconnect {
+    border: none;
+    padding: 8px 0;
+    text-align: center;
+  }
+  .header {
+    padding: 0 12px;
+  }
+  .transcript {
+    padding: 16px 12px 20px;
+  }
 }

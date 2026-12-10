@@ -30,6 +30,18 @@ function elapsed(ms: number): string {
 }
 
 /** `Working · 2 min 14 s` · `Waiting for your phone` (a turn runs and an ask waits) · `` (idle). */
+/** The link's SHAPE, shown next to its word (never glyph-only): `●` up, `◌` reconnecting, `○` stopped. */
+export function linkGlyph(state: "up" | "reconnecting" | "stopped"): string {
+  switch (state) {
+    case "up":
+      return "●";
+    case "reconnecting":
+      return "◌";
+    case "stopped":
+      return "○";
+  }
+}
+
 export function turnWords(input: {
   readonly running: boolean;
   readonly asks: number;
