@@ -108,3 +108,13 @@ after Shift+Tab back to textarea: t fv=true outline=solid 2px rgb(99, 99, 102)
 ## Review
 
 *— (reviewer)*
+
+### Round 1
+
+*— claude-opus-5-5, 2026-12-11*
+
+Verdict: REQUEST-CHANGES. Gate: focus-style + rail-segments 17 pass; lint clean; typecheck clean. Mobile e2e not applicable (web CSS only). No privacy leaks in the diff.
+
+- MEDIUM `apps/web/src/input-modality.ts:5-14`: arrows/Home/End/PageUp/PageDown count as "key" modality. A mouse user who clicks the composer and then moves the caret with ←/→/Home/End gets the grey ring on the textarea while typing. That is the ring the owner asked to remove, and it is not keyboard navigation. Fix: only `Tab` should switch to `key` (arrows move focus only on non-text widgets, which already get `:focus-visible` from the browser), or ignore nav keys when `event.target` is a text field.
+- The tests pin this behaviour (`focus-style.test.ts` "Tab and arrows → key"), so they would need updating.
+- Unverified (from Execution): the real built app was never viewed, so the 2px outward outline in clipped sidebar/chip containers is unchecked.
