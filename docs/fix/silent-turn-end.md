@@ -341,4 +341,42 @@ changed files: clean. Full `bun run check` is the orchestrator's gate.
 
 ## Review
 
-*— pending*
+*— claude-opus-5-5, 2026-12-10* (fresh context; same model as the plan's author, a different model from the executor)
+
+**Verdict: REQUEST-CHANGES.**
+
+1. **HIGH: the gate is red.** `packages/tui/src/state.ts:514`, `TURN_LOST_NOTICE`, breaks
+   `packages/tui/test/notice-wording.test.ts` (two deterministic fails: it ends with a full
+   stop, and it contains the machinery noun "daemon"). `ALLOW` there works per file, so one
+   line in `state.ts` can't be exempted. The owner-approved text conflicts with the owner's
+   writing rules (docs/eval/notices-audit.md §3), so the owner has to choose: (a) reword, e.g.
+   `Connection lost: turn interrupted, type to continue` (recommended), or (b) add a
+   per-line exemption to the wording test. The executor only ran a narrow gate, so this was
+   missed.
+
+**Gate:** `bun run test`: 26524 pass, 24 skip, 3–6 fail. Two of the fails are #1. The others
+are 5 s timeouts under load in cli main, mcp and discovery. They change between runs and pass
+in isolation, and they aren't caused by this diff. `bun run lint`: clean. `bun run typecheck`:
+clean. The touched files: 182 pass.
+
+**Mutations** (all reverted; `git status` clean afterwards). Not clearing `lostInFlight` in
+`onReset` turned the reattach test red. `historyNotice` ignoring `lostTurn` turned the
+turn-feed test and the e2e test red. Dropping the `state.ts` `lostTurn` branch turned the state
+test red.
+
+**Premises:** `session-reducer.ts:409-414` (turn_lost → reset) TRUE. `deliver` in order TRUE.
+`onReset` clears the flag at the top TRUE. The held history is drained after `failTurn`
+TRUE (the e2e test confirms it).
+
+**Attacks tried:**
+- A second `turn_lost` emitter, `remote-client.ts:4985` (a racing device recreated first).
+  It is followed by an ASYNC resync, not a synchronous reset, so the load-bearing assumption
+  is incomplete. The next reset is still that resync, so the notice is correct (low).
+- D3, a send-now waiting behind a lost turn: `settleSendNow` runs in the run's `finally`, after
+  `failTurn`, so the notice lands below the reset. Holds.
+- The `!lost.sent` early return after an earlier sent turn was failed: the flag stays set.
+  Holds.
+- Privacy scan of the diff: clean.
+
+**Executor:** production code matches the plan exactly, and the tests are non-vacuous. The
+executor skipped the full gate, which is where #1 shows up.
