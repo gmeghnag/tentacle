@@ -91,7 +91,12 @@ describe("the scene is also an artifact (docs/feat/scene3d-gallery.md)", () => {
   test("a valid call presents ONCE: kind, mime, callId, title, CANONICAL bytes", async () => {
     const { calls, artifacts } = spy();
     // Key order and spacing differ from the canonical form on purpose.
-    const raw = { title: "Balcony", v: 1, ...SCENE };
+    const raw = {
+      title: SCENE.title,
+      variants: SCENE.variants,
+      v: SCENE.v,
+      objects: SCENE.objects,
+    };
     const result = await scene3dTool.execute(raw, ctx({ artifacts }));
     expect(result.isError).toBeUndefined();
     expect(calls.length).toBe(1);
