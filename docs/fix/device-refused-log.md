@@ -121,7 +121,25 @@ Red before green (§9), on the property's assertion, not an import error:
 
 ## Execution
 
-*— (executor)*
+*— claude-sonnet-5-5, 2026-12-10*
+
+**Load-bearing check:** held. `authorize` closure (`device-accept.ts:~211`) is the one refusal site for relay and direct route; the id derives from `remoteStatic` there.
+
+**Repro / red:** before the change, the two new `device-accept.test.ts` e2e tests failed on the assertion (`Received: ["device-denied"]`, and `["device-pq-mismatch cfa570c6","device-denied"]`); the authority-level tests failed too (no `refusalOf`).
+
+**As built:**
+- `device-authority.ts`: `DeviceRefusal` type, `revokedIds` (cap 256, filled in `adopt` where `removed` is collected), `refusalOf` (read-only), `auditRefusal` (one line per `<id8> <reason>` per 60 s via injected `now`, map cap 256), `refusalTrackedCount` (test hook).
+- `device-accept.ts`: `authorize` stores `refused` on a false verdict; the rejection branch emits it through `auditRefusal` for `denied`, else the old `e2e-violation <kind>` (a `denied` with no captured refusal still falls back to bare `device-denied`).
+- Tests: `device-accept.test.ts` (unknown, mismatch, revoked/unknown, unavailable, rate limit + bound, id8-only), `relay-link.test.ts` (same line after `relay-open`).
+- `changelog.d/device-refused-log.fixed.md`; `docs/feat/device-pairing.md:426` vocabulary.
+
+**Drift:** none in design. The existing `device-pq-mismatch <id8>` line is kept next to the new `device-refused … mismatch`. A web-grant pq mismatch reads `unknown` (its key is not in the registry).
+
+**Mutations (run, then reverted):** `refusalOf` always `unknown` → the revoked test fails (1 fail); rate limit disabled → the rate-limit test fails (1 fail).
+
+**Gate (narrow):** device-accept, device-authority, relay-link, ws-device-route: 89 pass, 0 fail. Biome clean on the 4 changed files. `tsc --noEmit` shows no errors in `packages/daemon` (pre-existing `BufferSource` errors in `packages/transport`, unrelated). No schema change. Full gate left to the script.
+
+## Review
 
 ## Review
 

@@ -35,6 +35,7 @@ import {
   type DeviceAllow,
   type DeviceAuthority,
   type DeviceClose,
+  type DeviceRefusal,
   WEB_LIVE_PREFIX,
 } from "./device-authority.ts";
 import { adoptLegacy, hasLivePairing, touchSeen } from "./device-store.ts";
@@ -163,6 +164,7 @@ export function acceptDevice(channel: ByteCarrier, deps: AcceptDeviceDeps): Devi
   // every message 1 and a revoke could land between the two calls, so the
   // decision is captured rather than asked for again.
   let admitted: DeviceAllow | undefined;
+  let refused: DeviceRefusal | undefined;
   // Set only for a pairing connection: its window watcher's stopper.
   let stopWatcher: (() => void) | undefined;
   // The teardown's work is IDEMPOTENT (clearing an already-cleared stopper,
@@ -211,6 +213,7 @@ export function acceptDevice(channel: ByteCarrier, deps: AcceptDeviceDeps): Devi
         authorize: (remoteStatic, remotePqId) => {
           const verdict = authority.authorize(remoteStatic, remotePqId);
           if (verdict !== false) admitted = verdict;
+          else refused = authority.refusalOf(remoteStatic);
           return verdict as AuthorizeVerdict;
         },
         onViolation: (error) => deps.onAudit?.(violationAudit(error)),
@@ -366,9 +369,13 @@ export function acceptDevice(channel: ByteCarrier, deps: AcceptDeviceDeps): Devi
         },
         (error: { kind?: string }) => {
           settle();
-          deps.onAudit?.(
-            error.kind === "denied" ? "device-denied" : `e2e-violation ${String(error.kind)}`,
-          );
+          if (error.kind === "denied" && refused !== undefined) {
+            authority.auditRefusal(refused);
+          } else {
+            deps.onAudit?.(
+              error.kind === "denied" ? "device-denied" : `e2e-violation ${String(error.kind)}`,
+            );
+          }
         },
       );
     },

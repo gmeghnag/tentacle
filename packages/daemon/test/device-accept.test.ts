@@ -7,7 +7,7 @@
  * exactly-once settle that frees the caller's handshake slot (F14).
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PROTOCOL_VERSION } from "@tentacle/protocol";
@@ -25,10 +25,12 @@ import { DeviceAuthority } from "../src/device-authority.ts";
 import {
   addDevice,
   closePairing,
+  deviceIdOf,
   loadOrCreateIdentity,
   openPairing,
   readIdentity,
   readSeen,
+  removeDevices,
 } from "../src/device-store.ts";
 import type { DeviceIdentity } from "../src/device-store.ts";
 import { SessionHost } from "../src/session-host.ts";
@@ -226,8 +228,31 @@ describe("acceptDevice builds a real Connection on a plain channel", () => {
     await tick();
     expect(h.built()).toBe(0);
     expect(h.settled()).toBe(1);
-    expect(h.audit).toContain("device-denied");
+    const id8 = deviceIdOf(publicKeyOf(key(9))).slice(0, 8);
+    expect(h.audit).toContain(`device-refused ${id8} unknown`);
+    expect(h.audit).not.toContain("device-denied");
+    // Nothing but the 8-char id prefix is logged.
+    expect(h.audit.some((l) => l.includes(deviceIdOf(publicKeyOf(key(9)))))).toBe(false);
     expect(readSeen(configDir).size).toBe(0);
+  });
+
+  test("a known id with another pinned ML-DSA fingerprint is refused as mismatch", async () => {
+    const configDir = store();
+    const identity = readIdentity(configDir);
+    if (!identity.ok) throw new Error(identity.reason);
+    const added = addDevice(configDir, {
+      pqId: new Uint8Array(32).fill(0x55),
+      project: TEST_PROJECT,
+      publicKey: publicKeyOf(key(2)),
+      name: "iPhone",
+      now: 2_000,
+    });
+    if (!added.ok) throw new Error(added.reason);
+    const h = acceptOn(configDir);
+    const denied = await connect(h.phone, key(2), identity.identity).catch((e) => e);
+    expect((denied as NoiseError).kind).toBe("denied");
+    await tick();
+    expect(h.audit).toContain(`device-refused ${added.device.id.slice(0, 8)} mismatch`);
   });
 
   test("a replayed message 1 builds nothing and records nothing (F4/P2)", async () => {
@@ -433,5 +458,75 @@ describe("every outcome settles exactly once (the caller's slot)", () => {
     closePairing(configDir, opened.session.sid);
     await tick(60);
     expect(h.audit.filter((line) => line === "pairing-closed")).toHaveLength(0);
+  });
+});
+
+describe("refusal audit: device-refused <id8> <reason>", () => {
+  function clocked(configDir: string, audit: string[]) {
+    let t = 10_000;
+    const authority = new DeviceAuthority({
+      project: TEST_PROJECT,
+      configDir,
+      pollIntervalMs: 1_000_000,
+      now: () => t,
+      onAudit: (line) => audit.push(line),
+    });
+    authorities.push(authority);
+    return {
+      authority,
+      advance: (ms: number) => {
+        t += ms;
+      },
+    };
+  }
+
+  test("a key removed while this process ran is `revoked`; a stranger is `unknown`", () => {
+    const configDir = store();
+    const added = addDevice(configDir, {
+      pqId: TEST_PQ_ID,
+      project: TEST_PROJECT,
+      publicKey: publicKeyOf(key(2)),
+      name: "iPhone",
+      now: 2_000,
+    });
+    if (!added.ok) throw new Error(added.reason);
+    const { authority } = clocked(configDir, []);
+    expect(authority.authorize(publicKeyOf(key(2)), TEST_PQ_ID)).not.toBe(false);
+    removeDevices(configDir, [added.device.id]);
+    expect(authority.authorize(publicKeyOf(key(2)), TEST_PQ_ID)).toBe(false);
+    expect(authority.refusalOf(publicKeyOf(key(2)))).toEqual({
+      id: added.device.id,
+      reason: "revoked",
+    });
+    expect(authority.refusalOf(publicKeyOf(key(9))).reason).toBe("unknown");
+  });
+
+  test("a broken store is `unavailable`, the id still derived", () => {
+    const configDir = store();
+    const { authority } = clocked(configDir, []);
+    writeFileSync(join(configDir, "devices", "registry.json"), "{ broken");
+    expect(authority.authorize(publicKeyOf(key(9)), TEST_PQ_ID)).toBe(false);
+    expect(authority.refusalOf(publicKeyOf(key(9)))).toEqual({
+      id: deviceIdOf(publicKeyOf(key(9))),
+      reason: "unavailable",
+    });
+  });
+
+  test("one line per id+reason per 60 s; the map stays bounded", () => {
+    const audit: string[] = [];
+    const { authority, advance } = clocked(store(), audit);
+    const refusal = { id: "a".repeat(64), reason: "unknown" } as const;
+    authority.auditRefusal(refusal);
+    advance(59_000);
+    authority.auditRefusal(refusal);
+    expect(audit).toEqual(["device-refused aaaaaaaa unknown"]);
+    advance(1_001);
+    authority.auditRefusal(refusal);
+    expect(audit).toHaveLength(2);
+    for (let i = 0; i < 300; i += 1) {
+      const id = `${i.toString(16).padStart(8, "0")}${"0".repeat(56)}`;
+      authority.auditRefusal({ id, reason: "unknown" });
+    }
+    expect(authority.refusalTrackedCount()).toBeLessThanOrEqual(256);
   });
 });
