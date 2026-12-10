@@ -8,6 +8,8 @@
  * until someone decides otherwise here. Uploads (docs/feat/web-attachments.md
  * OD1): `blob/open` on the granted session, chat scope, plus its `blob/close`
  * notification — nothing else; the bytes then reach only that session's store.
+ * Artifacts (docs/fix/web-artifact-read.md, owner 2026-12-10): `artifact/read`
+ * of the granted session, both scopes — never `artifact/list`, never a write.
  */
 import { Method, Notification } from "@tentacle/protocol";
 import { DomainErrorCode, RpcError } from "@tentacle/transport";
@@ -21,7 +23,13 @@ export interface WebPrincipal {
   readonly scope: WebGrantScope;
 }
 
-/** Read scope: follow the granted session, nothing that changes it. */
+/**
+ * Read scope: follow the granted session, nothing that changes it.
+ * `artifact/read` (owner 2026-12-10) reads the artifacts of the granted session
+ * only: its `sessionId` is pinned by the generic check in `assertWebAllowed`, and
+ * the bytes come only from that session's own store (an unlisted sha256 is
+ * refused there), on a connection that still holds the session.
+ */
 export const WEB_READ_METHODS: ReadonlySet<string> = new Set([
   Method.Open,
   Method.Detach,
@@ -30,6 +38,7 @@ export const WEB_READ_METHODS: ReadonlySet<string> = new Set([
   Method.Watch,
   Method.WatchNext,
   Method.Unwatch,
+  Method.ArtifactRead,
 ]);
 
 /**

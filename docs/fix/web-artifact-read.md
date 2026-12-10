@@ -236,4 +236,54 @@ the agent ⇒ the orchestrator asks the owner.
 
 ## Execution
 
+*— claude-opus-5-5, 2026-12-10*
+
+**Load-bearing check / repro re-run** on the base (`881e18fc`, src untouched): the Context
+repro prints `chat refused: -32001 …` / `read refused: -32001 …` — reproduces. `bun install`
+in the worktree first (the `marked` note above): environment only.
+
+**As built, in the plan's order** (no drift in design or files):
+1. `apps/web/test/web-inline-visuals-journey.test.ts` — both tests flipped (`<img`,
+   `lane-prose`, no `<details`, `reader.state(id).status === "done"`), header and inline
+   comments updated, the fixed `setTimeout(20)` replaced by
+   `until(() => reader.state(imageId)?.status !== "loading")`. RED on base:
+   `Expected: "done" Received: "failed"` ×2 (0 pass, 2 fail).
+2. `packages/daemon/test/web-allowlist.test.ts` — new case (both scopes: S passes; S2 /
+   no `sessionId` → `Unauthorized`; `artifact/list` still `Unauthorized`). RED on base
+   (`Expected: false Received: true`, 9 pass 1 fail).
+3. `packages/daemon/test/web-artifact-read.test.ts` — NEW, cases 1–7 as planned (1 runs
+   for `read` and `chat`). Harness: real `SessionHost` + `Connection`, a real
+   `DeviceAuthority` + `WebGrantStore` (principal = the authority's own `web` verdict),
+   handle `{connection.close(); channel.close()}` registered under `web:<grantId>`, a
+   spied daemon end (frames sent; ids of inbound `artifact/read`). Turn end is polled
+   with `untilAsync` on `artifact/list` (trusted client), no fixed sleep. RED on base:
+   1 pass (case 2, holds today — asserted on the exact code), 7 fail (`-32001` where
+   `-32020` expected; the in-flight case timed out since the read never reached the store).
+4. `packages/daemon/src/web-allowlist.ts:26-42` — `Method.ArtifactRead` in
+   `WEB_READ_METHODS`, header + set comments. After this alone: 19 pass, 1 fail — case 7,
+   the result frame carrying `data` left the daemon after the revoke (the plan's gap,
+   now proven on the in-memory pair).
+5. `packages/daemon/src/connection.ts:831-838` — decision 3's post-await `lookup`.
+   All green: the 6 files (the three above + `artifact-connection`, `web-blob`,
+   `device-authority-web`) 53 pass 0 fail; other artifact-read tests
+   (`client/artifacts`, `cli/artifacts-durable`, `daemon/artifact-manifest`,
+   `client/read-window`, `mobile/session-screen-artifacts`) 56 pass 0 fail.
+6. `changelog.d/web-artifact-read.fixed.md`. No protocol change, no `protocol.d/` note,
+   `protocol.json` untouched.
+
+**Mutations** (each applied, run, reverted; final diff re-checked):
+- drop `Method.ArtifactRead` from the set → journey 2/2 red, web-artifact-read 1 pass 9 fail
+  (cases 1 ×2, 3–7).
+- drop the gate's `sessionId` check → case 2 red: `Expected: -32001 Received: -32003`
+  (`UnknownSession`), as the plan predicted.
+- remove the post-await `lookup` → case 7 red (`[true]` expected, `[false]`: a `result.data`
+  frame for the in-flight id).
+
+Lint: `biome check` on the 5 changed TS files — clean. Full gate left to the orchestrator's
+script (owner budget rule).
+
+**Unverified:** the ~350 KB chunk over the relay mailbox path and the live use (chat + read
+grant draw the image, phone revoke cuts the page) — owner's daemon via web.tentacle.so; the
+task stays `execution` until the orchestrator gets that from the owner.
+
 ## Review
