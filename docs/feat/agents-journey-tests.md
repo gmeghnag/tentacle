@@ -79,7 +79,14 @@ Docs-only: "red before green" is a grep-guard acceptance check, recorded in Exec
 
 ## Execution
 
-*— (pending)*
+*— claude-sonnet-5-5, 2026-12-10*
+
+- Load-bearing check re-run: `rg` of `scripts packages apps` for AGENTS-core/BRIEF/TASK-TEMPLATE → no matches, so nothing parses these files. Holds.
+- RED (pre-edit): `grep -c -i "journey"` was 0 for the briefs and TASK-TEMPLATE; AGENTS.md and AGENTS-core.md had 1 unrelated hit each ("No narrative of the journey"), so the GREEN check uses "journey test" instead (drift from the plan's bare "journey" grep, no other drift).
+- Edits, in the plan's order: AGENTS.md §8 (core user journey bullet), §9 (journey tests bullet), §10 Review item 4 (a)/(b), §10 "Live use before done"; docs/AGENTS-core.md §8/§9/§10; docs/EXECUTOR-BRIEF.md (while working + before done); docs/REVIEWER-BRIEF.md (Verify); docs/TASK-TEMPLATE.md (Tests + Execution lines).
+- GREEN: "journey test" counts AGENTS.md 2, core 3, executor 2, reviewer 1, template 1; "live use" ≥1 in all five; "cross-cutting" AGENTS.md 5, core 3, reviewer 2.
+- Non-vacuity: `git show HEAD:docs/REVIEWER-BRIEF.md | grep -c -i "journey\|live use\|cross-cutting"` → 0 (the pre-edit file fails the grep; the edit alone makes it pass).
+- Gate: not run (Markdown only, per the owner's budget the script runs it). No changelog fragment (internal rules), no `protocol.d/` note. Live use: exempt (rule files).
 
 ## Review
 

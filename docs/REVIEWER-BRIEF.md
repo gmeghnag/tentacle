@@ -40,6 +40,11 @@ verify every claim against the code.
   "Ignored" needs a reason.
 - **Prior art:** grep `docs/eval`, `docs/fix`, `TODO.md`, `docs/library-bugs.md`
   for the touched files/symbols — an open item on the same path is a constraint.
+- **Journey / live use:** the journey test exists and runs the journey across the
+  slices merged so far (mutation: break a cross-cutting rule in the journey, it
+  must fail); check the change against cross-cutting rules (forward-compat
+  fallbacks, permission routing, auto-accept); check Execution records the live
+  use. The verdict covers it.
 - **One end-to-end trace** of changed behaviour through the real code path (a
   scratchpad script), not unit tests alone. **Scope:** the diff is only this task.
 
