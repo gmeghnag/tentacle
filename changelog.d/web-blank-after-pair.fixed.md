@@ -1,0 +1,1 @@
+- **The web page no longer goes blank once a browser is connected.** After the phone confirmed «Connect a browser», web.tentacle.so rendered an empty page instead of the chat; it now opens the conversation.

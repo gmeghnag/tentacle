@@ -205,4 +205,49 @@ describe("the page over a real web-principal Connection", () => {
     expect(second.host.get("S") !== undefined).toBe(false);
     web.close();
   });
+
+  // docs/fix/web-blank-after-pair.md T1: `view` is React's `getSnapshot`
+  // (Session.tsx), so it must return the SAME object until the store emits.
+  // Mutations: no invalidation in `emit` → (b) red; invalidating after the
+  // listeners run → (c) red.
+  test("view() is one stable snapshot per notification, fresh inside the notification", async () => {
+    const { host } = serveHost([[text("hello"), done]]);
+    phoneOn(host);
+    const web = await startWebSession({
+      channelFactory: webDialer(() => host, newSpy()),
+      sessionId: "S",
+      version: "0",
+      onEnded: () => {},
+    });
+    expect(web).not.toBeNull();
+    if (web === null) return;
+
+    // (a) Stable between store changes.
+    const a = web.view();
+    expect(web.view()).toBe(a);
+
+    // (c, sync) `a` is cached; `send` emits synchronously. The listener's read
+    // inside that FIRST notification must already be a new snapshot (React's
+    // `handleStoreChange` compares exactly this), and it is the one kept.
+    const seen: ReturnType<WebSession["view"]>[] = [];
+    const off = web.subscribe(() => seen.push(web.view()));
+    web.send("hi");
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen[0]).not.toBe(a);
+    expect(web.view()).toBe(seen[seen.length - 1] ?? a);
+
+    // (b) A change gives a new snapshot, itself stable.
+    await until(() => lastAssistant(web) === "hello" && web.view().transcript.turn === null);
+    expect(web.view()).not.toBe(a);
+    expect(web.view()).toBe(web.view());
+
+    // (c) The snapshot read inside the last notification is the finished turn.
+    const last = seen[seen.length - 1];
+    expect(last?.transcript.turn).toBeNull();
+    const rows = last?.transcript.rows.filter((r) => r.kind === "assistant") ?? [];
+    const lastRow = rows[rows.length - 1];
+    expect(lastRow?.kind === "assistant" ? lastRow.text : "").toBe("hello");
+    off();
+    web.close();
+  });
 });

@@ -285,7 +285,78 @@ lint baseline.
 
 ## Execution
 
-*— (executor), (date)*
+*— claude-opus-5-5, 2026-12-10*
+
+**Load-bearing check re-run: holds.** Every write to a value `view()` reads is
+followed by `emit` at the cited `web-session.ts` sites. The asks store's `rows`
+writes call `changed()` (`web-asks.ts:68-69,74-75`), and `changed()` is wired to
+`emit` (`web-session.ts:250`).
+
+**Repro on the base (`4b0f1126`), before any edit:** the same as Context.
+`view() === view(): false`, then 54 renders + #185 (production), and 54 renders +
+"Maximum update depth exceeded" (development). **On the fix, the same script,
+uncached arm** (`session.view` passed straight in, as `Session.tsx` does):
+
+```
+view() === view(): true
+NODE_ENV: production renders: 1
+errors: none
+view() === view(): true
+NODE_ENV: development renders: 1
+errors: none
+```
+
+**As built (Design 1-4, no drift in production code):**
+`apps/web/src/web-session.ts`. `let snapshot` + the invalidation at the top of
+`emit` (`:243-247`). `const build` = the old literal, unchanged
+(`:457-473`). `view` is the block-body memo (`:476-479`). `close()` drops the
+snapshot (`:589`).
+
+**Tests, red first:**
+- T1 (`apps/web/test/web-session.test.ts:209-252`): red on the base at (a), `:227`
+  (`expect(web.view()).toBe(a)`), green after.
+- T2 (`apps/web/test/session-snapshot-react.test.ts`, new): red on the base at
+  `:115` with "Maximum update depth exceeded" in `errors`, green after.
+
+**Drift in the tests (both found by running them):**
+1. **T1(c) as planned was vacuous against mutation (ii).** The plan's (c) read the
+   last `seen` entry after the turn. With one listener that reads `view()` inside
+   every notification, a null *after* the loop still runs before the next emit, so
+   no stale read ever happens: 7/7 green under (ii). A stale read needs a `view()`
+   between two emits (React's render), then an emit whose listener reads. Added
+   (c, sync) instead: cache `a`, `send("hi")` (it emits synchronously), then
+   `seen[0]` must not be `a` and `web.view()` must be the last `seen`. The plan's
+   end-of-turn (c) is kept.
+2. **T2 runs every React step inside `act`** (`IS_REACT_ACT_ENVIRONMENT`, restored
+   with the other globals). The plan's version (real Scheduler, `until` on the first
+   render) left React's passive-effect callback on the Scheduler after the test. That
+   callback reads `window.event`, so once `afterEach` restored `window` it threw
+   `ReferenceError: window is not defined` in the *next* file of a serial run.
+   Leaving `window` set instead is not safe: `packages/agent/src/agent-defs.ts` and
+   `packages/cli/src/connect.ts` check `typeof window`. Under `act`, store updates
+   are flushed at the end of each step, so `renders` counts flushes, not
+   notifications. The bound (≤ 10) and the no-error assertion still pin the bug (M0
+   below). `act` rethrows a render error, so the test records it in `errors`.
+
+**Mutations (§9), each reverted after:**
+
+| Mutation | Result |
+|---|---|
+| M0: `view` returns `build()` every call (the bug) | T2 red `:115` "Maximum update depth exceeded"; T1 red `:227` |
+| M1 / (i): no `snapshot = null` in `emit` | T1 red at `:236` (view stuck at `a`; before drift 1, the `until` at `:240` timed out). The 4 older tests in the file go red too |
+| M2 / (ii): `snapshot = null` after the listener loop | T1 red `:236` (`seen[0]` is the stale `a`). Plan's (c) alone: green (drift 1). T2: green (`act` batches) |
+
+**Checks run here:** `bun test apps/web/test/web-session.test.ts
+apps/web/test/session-snapshot-react.test.ts` → 7 pass, 0 fail.
+`bunx tsc -p apps/web --noEmit` → clean (its include covers `test/`). `bunx biome
+check` on the 3 changed files → clean. The full gate is the orchestrator's script.
+
+**D3 follow-up (proposal for Review, not a TODO edit):** a root `onUncaughtError` →
+«something went wrong · Start again» screen, so any future render crash shows a
+message, not a blank page. It is new UI, so it needs mockups first.
+
+**Not verified here:** the deployed bundle. After merge: `bun run web:build`, deploy,
+and check that `https://web.tentacle.so/BUILD-SHA256` matches (Context).
 
 ## Review
 
