@@ -4,4 +4,9 @@ declare module "virtual:lanes.css";
 declare module "virtual:pq-wasm" {
   export function pqWasmBytes(): Uint8Array;
 }
+/** The committed scene3d viewer page, a LAZY chunk (`vite.config.ts`; only `import()` it). */
+declare module "virtual:scene3d-page" {
+  const page: string;
+  export default page;
+}
 declare module "*.css";

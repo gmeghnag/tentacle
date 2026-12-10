@@ -2,15 +2,17 @@
 # NOT deployed: deploying the web app is the owner's call. Serves
 # `apps/web/dist` (from `bun run web:build`) with the same policy as the
 # built page's CSP meta, plus the headers a meta cannot carry. The CSP below
-# MUST equal `CSP` in build/harden.ts + `; frame-ancestors 'none'`
-# (pinned by apps/web/test/harden.test.ts).
+# MUST equal `webCsp(scene3dCspHashes(<the committed scene3d page>))` in
+# build/harden.ts + `; frame-ancestors 'none'` (pinned by
+# apps/web/test/harden.test.ts, which prints the line to paste when the page is
+# regenerated).
 web.tentacle.so {
 	root * /srv/tentacle-web
 	file_server
 	encode zstd gzip
 
 	header {
-		Content-Security-Policy "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; connect-src wss://relay.tentacle.so; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+		Content-Security-Policy "default-src 'none'; script-src 'self' 'wasm-unsafe-eval' 'sha256-3G1iT961T3zcTFEfRSIwP8lvPalzZOUwe29H8BXOmKU='; style-src 'self' 'sha256-bXwxCpWXT9idy8obhvbM4cn8pNz7njEySln3RqW5mnk='; img-src 'self' data:; connect-src wss://relay.tentacle.so; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 		Referrer-Policy "no-referrer"
 		X-Content-Type-Options "nosniff"
 		Cross-Origin-Opener-Policy "same-origin"

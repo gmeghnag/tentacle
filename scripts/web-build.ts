@@ -19,7 +19,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join, relative, resolve } from "node:path";
-import { buildDigest, harden } from "../apps/web/build/harden.ts";
+import { buildDigest, harden, scene3dCspHashes, webCsp } from "../apps/web/build/harden.ts";
+import { SCENE3D_RENDERER_PATH } from "../packages/core/src/scene3d/page.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
 const APP = join(ROOT, "apps/web");
@@ -53,7 +54,9 @@ async function buildInto(outDir: string): Promise<string> {
   }
   const indexPath = join(outDir, "index.html");
   const before = filesOf(outDir);
-  const html = harden({ html: readFileSync(indexPath, "utf8"), files: before });
+  // The scene3d frame's two hashes, from the SAME committed page the lazy chunk embeds.
+  const csp = webCsp(scene3dCspHashes(readFileSync(join(ROOT, SCENE3D_RENDERER_PATH), "utf8")));
+  const html = harden({ html: readFileSync(indexPath, "utf8"), files: before, csp });
   writeFileSync(indexPath, html);
   const digest = buildDigest(filesOf(outDir));
   writeFileSync(join(outDir, "BUILD-SHA256"), `${digest}\n`);

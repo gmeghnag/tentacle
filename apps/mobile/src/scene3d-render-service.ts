@@ -1,7 +1,7 @@
 /**
  * The phone's scene3d poster service (docs/feat/scene3d-phone-viewer.md): which
  * poster the ONE hidden renderer is asked for, when, and what its answer may
- * change. Pure — the WebView is a port (`inject`, `reload`), the persistent copy
+ * change. Pure — the renderer page is a port (`send`, `reload`), the persistent copy
  * is a port, the clock is a port; `Scene3dPosterRenderer.tsx` and
  * `scene3d-render-expo.ts` supply them. The diagram service's pattern.
  *
@@ -24,7 +24,7 @@
  *   again in its OWN slot (never over a later renderer), and a kill or an
  *   unavailable page is reported by the slot of the page it happened to.
  */
-import { scene3dRequestScript } from "@tentacle/core";
+import type { Scene3dRequest } from "@tentacle/core";
 import { parseScene3dMessage } from "./scene3d-bridge.ts";
 import { type Scene3dCache, scene3dPosterPath } from "./scene3d-cache.ts";
 
@@ -47,7 +47,8 @@ export interface Scene3dPosterJob {
 }
 
 export interface Scene3dRendererPort {
-  inject(script: string): void;
+  /** Hand the page one request (the phone injects a script, the web posts a message). */
+  send(req: Scene3dRequest): void;
   /** Throw the page away and load it again; it attaches anew when loaded. */
   reload(): void;
 }
@@ -196,17 +197,15 @@ export function createScene3dRenderService(
       reload(entry, port);
     }, timeoutMs);
     inFlight = { id, job, timer, entry, port, stamp };
-    port.inject(
-      scene3dRequestScript({
-        op: "poster",
-        id,
-        scene: job.canonical,
-        variant: job.variant,
-        width: job.width,
-        height: job.height,
-        background: job.background,
-      }),
-    );
+    port.send({
+      op: "poster",
+      id,
+      scene: job.canonical,
+      variant: job.variant,
+      width: job.width,
+      height: job.height,
+      background: job.background,
+    });
   };
 
   const lookup = (job: Scene3dPosterJob, pageStamp: string) => {

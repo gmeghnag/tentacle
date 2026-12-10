@@ -726,3 +726,199 @@ body,
     padding: 16px 12px 20px;
   }
 }
+
+/*
+ * scene3d rows (docs/feat/web-scene3d-view.md): the phone's row, capped at the
+ * mockup's 600px, left-aligned. Tokens only; the box is 4:3, the glass buttons
+ * round. No inline style: the frame's visibility is a data attribute.
+ */
+.s3-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 600px;
+}
+.s3-caption {
+  font: 12px / 1.4 var(--mono);
+  color: var(--c-sec);
+}
+.s3-box {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  background: var(--c-page);
+}
+.s3-box[data-live]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 1.5px solid var(--fg);
+  opacity: 0.55;
+  pointer-events: none;
+}
+.s3-view {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  color: inherit;
+}
+.s3-view:disabled {
+  cursor: default;
+}
+.s3-poster {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.s3-note,
+.s3-hintline {
+  color: var(--c-sec);
+  font-size: 13px;
+}
+.s3-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  opacity: 0;
+}
+.s3-frame[data-shown] {
+  opacity: 1;
+}
+.s3-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  border-radius: 999px;
+  padding: 2px 12px;
+  background: color-mix(in srgb, var(--c-page) 80%, transparent);
+  border: 1px solid var(--c-sep);
+  color: var(--fg);
+  font-size: 13px;
+  pointer-events: none;
+}
+.s3-glass {
+  position: absolute;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--c-page) 80%, transparent);
+  border: 1px solid var(--c-sep);
+  color: var(--fg);
+  font-size: 16px;
+  cursor: pointer;
+}
+.s3-tl {
+  top: 8px;
+  left: 8px;
+}
+.s3-tr {
+  top: 8px;
+  right: 8px;
+}
+.s3-capsule {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--c-page) 80%, transparent);
+  border: 1px solid var(--c-sep);
+}
+.s3-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.s3-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--c-sep);
+  background: transparent;
+  color: var(--fg);
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.s3-chip[data-on] {
+  background: var(--c-fill);
+  border-color: var(--fg);
+  font-weight: 600;
+}
+.s3-capsule .s3-chip {
+  border-color: transparent;
+}
+/* The ONE poster renderer: never seen, never touched (the poster's size is the page's canvas). */
+.s3-renderer {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  width: 64px;
+  height: 64px;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.s3-full {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: var(--fg);
+  background: var(--c-page);
+}
+.s3-full-box {
+  position: absolute;
+  inset: 0;
+  aspect-ratio: auto;
+  height: 100%;
+}
+.s3-fullbar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+}
+.s3-fullbar .s3-glass {
+  position: static;
+}
+.s3-fullfoot {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 56px;
+  display: flex;
+  justify-content: center;
+  padding: 0 16px;
+}

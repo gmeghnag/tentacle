@@ -36,6 +36,7 @@ import {
   WebGLRenderer,
 } from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { frameInbound, frameOutbound } from "../src/scene3d/frame-bridge.ts";
 import { sceneBounds } from "../src/scene3d/geometry.ts";
 import {
   type LabelBox,
@@ -85,12 +86,9 @@ import {
 import { geometryFor } from "./geometry-three.ts";
 import { PhysicsRun, type Rapier, applyPose, loadRapier } from "./physics.ts";
 
-type Bridge = { postMessage(data: string): void };
-const bridge = (): Bridge | undefined =>
-  (window as unknown as { ReactNativeWebView?: Bridge }).ReactNativeWebView;
-
+/** The phone's bridge, else the framing parent (the web app), else nothing (the TUI tab). */
 function post(msg: Scene3dReply): void {
-  bridge()?.postMessage(JSON.stringify(msg));
+  frameOutbound(window)?.(JSON.stringify(msg));
 }
 
 class Fail extends Error {
@@ -837,7 +835,7 @@ function reset(): void {
   s.render();
 }
 
-(window as unknown as Record<string, unknown>)[SCENE3D_GLOBAL] = (req: unknown): void => {
+function dispatch(req: unknown): void {
   if (typeof req !== "object" || req === null) return;
   const r = req as Record<string, unknown>;
   if (r.op === "poster") poster(r);
@@ -846,7 +844,15 @@ function reset(): void {
   else if (r.op === "reset") reset();
   else if (r.op === "marks") setMarks(parseMarks(r.marks));
   else if (r.op === "physics") physicsAction(r.action);
-};
+}
+
+(window as unknown as Record<string, unknown>)[SCENE3D_GLOBAL] = dispatch;
+
+// The web app's sandboxed frame (OD3): requests arrive as messages from the parent only.
+window.addEventListener("message", (e) => {
+  const req = frameInbound(e, window);
+  if (req !== null) dispatch(req);
+});
 
 // ── standalone mode (the TUI's browser) ───────────────────────────────────────
 
