@@ -14,23 +14,30 @@ import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import { navigationPredicate, webViewParts } from "../../artifact-viewer.ts";
 import { scene3dViewerProps } from "../../scene3d-display.ts";
 import { loadScene3dPage, scene3dRenderService } from "../../scene3d-render-expo.ts";
+import type { Scene3dRendererSlot } from "../../scene3d-render-service.ts";
 
 export function Scene3dPosterRenderer(): JSX.Element | null {
   const [page, setPage] = useState<string | null>(null);
   const [generation, setGeneration] = useState(0);
   const view = useRef<WebView<object> | null>(null);
-  const detach = useRef<(() => void) | null>(null);
+  // This renderer's place in the stack, taken at mount (over the renderers
+  // mounted before it) and kept across its page's reloads: a reloaded page
+  // never lands over a later renderer, and a kill or an error is reported for
+  // THIS page (docs/feat/scene3d-gallery.md, fix round 1).
+  const slot = useRef<Scene3dRendererSlot | null>(null);
 
   useEffect(() => {
     let live = true;
+    const mine = scene3dRenderService.open();
+    slot.current = mine;
     loadScene3dPage().then(
       (html) => live && setPage(html),
-      () => live && scene3dRenderService.unavailable(),
+      () => live && mine.unavailable(),
     );
     return () => {
       live = false;
-      detach.current?.();
-      detach.current = null;
+      slot.current = null;
+      mine.close();
     };
   }, []);
 
@@ -39,18 +46,13 @@ export function Scene3dPosterRenderer(): JSX.Element | null {
   const { source, flags } = webViewParts(data);
   const allow = navigationPredicate(data);
   const stamp = scene3dPageStamp(page);
-  const reload = () => {
-    detach.current?.();
-    detach.current = null;
-    setGeneration((n) => n + 1);
-  };
-  const attach = () => {
-    detach.current?.();
-    detach.current = scene3dRenderService.attach(
+  // Asked by the service only, once it has taken the page out of the slot.
+  const reload = () => setGeneration((n) => n + 1);
+  const attach = () =>
+    slot.current?.attach(
       { inject: (script) => view.current?.injectJavaScript(script), reload },
       stamp,
     );
-  };
   return (
     <View
       style={styles.hidden}
@@ -67,8 +69,8 @@ export function Scene3dPosterRenderer(): JSX.Element | null {
         onMessage={(event: WebViewMessageEvent) =>
           scene3dRenderService.receive(event.nativeEvent.data)
         }
-        onContentProcessDidTerminate={() => scene3dRenderService.terminated()}
-        onError={() => scene3dRenderService.unavailable()}
+        onContentProcessDidTerminate={() => slot.current?.terminated()}
+        onError={() => slot.current?.unavailable()}
         source={source}
         {...flags}
         originWhitelist={[...flags.originWhitelist]}

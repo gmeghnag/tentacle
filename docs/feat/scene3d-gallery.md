@@ -398,6 +398,58 @@ agent capabilities + daemon tool-toggles + core scene3d-canonical **1128 pass 0 
 - thumb: cap `<` instead of `<=` → «up to the 64 KiB cap» fails.
 - thumb: job canonical = raw `JSON.stringify(raw)` → «re-validated canonical bytes» fails.
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-10*
+
+**Root cause (both MEDIUMs):** the service knew pages, not renderers: a reloaded page
+re-attached as a NEW entry on top, and `terminated()` / `unavailable()` had no page identity
+(they hit `active()` / every port).
+
+**Fix:** a renderer SLOT per mounted renderer (`scene3d-render-service.ts`):
+- `open()` → `Scene3dRendererSlot { attach, terminated, unavailable, close }`; slots in mount
+  order; the active page = the topmost slot with a loaded page. A timeout / `webgl` / kill
+  empties the slot (`unload`, in-flight job → queue head) and reloads it; the fresh page
+  `attach`es into the SAME slot, so it never lands over a later renderer (finding 1).
+- `terminated` requeues only a job in flight on ITS page and reloads ITS page; `unavailable`
+  empties only its slot — the queue moves to the page below, and only with no loaded page
+  left does it fail everything + `down` (finding 2). The global `terminated()` /
+  `unavailable()` are removed; `attach(port, stamp)` stays as `open()` + `attach`.
+- `Scene3dPosterRenderer.tsx`: opens its slot at mount, closes it at unmount; `onLoadEnd` →
+  `slot.attach`, `onContentProcessDidTerminate` → `slot.terminated`, `onError` /
+  load failure → `slot.unavailable`; `reload` only bumps the generation. This also clears
+  the Execution's «Known debt» (that debt was finding 1).
+
+**Red (base code `621b2e40`, the Review's repro `.tentacle/tmp/scene3d-gallery/stack.test.ts`,
+a port that re-attaches on reload like the component):**
+```
+A: Received: "session:…\"title\\\":\\\"tile1\\\"…"   (the gallery's tile went to the session page)
+B: reloaded: [ "gallery" ]                            (the session page was killed)
+ 0 pass  2 fail
+```
+The new tests use `open()`, absent on the base code, so the repro above is the property-level
+red; each fix is pinned by a mutation below.
+
+**Green:** `scene3d-render-service.test.ts` +5 tests (`mounted()` = the component's slot
+use): covered page times out → reloads into its slot, tiles stay on the gallery's page and
+return to the session page on close; same for `webgl`; covered page killed → THAT page
+reloads, gallery job untouched, no dead page left; gallery page unavailable → its job moves
+down, nothing fails; late attach after close ignored. The kill / unavailable tests moved to
+the slot API. `scene3d-render-service` + `scene3d-wiring` + `artifact-gallery-wiring`:
+**35 pass 0 fail**; `biome check` (3 files) clean; `tsc -p apps/mobile` clean.
+
+**Mutations (each reverted, 35 pass after):**
+- M1 `slot.attach` moves the slot to the top (the old push) → «times out reloads into ITS
+  slot» and «webgl … into ITS slot» fail (2 fail).
+- M2 `terminated` reloads `active()` instead of its slot → «covered page's process killed»
+  fails.
+- M3 `unavailable` empties every slot → «gallery's page unavailable … nothing fails» fails.
+
+**Mobile e2e (smoke of the rewired component, not a red/green: the stack bugs are WebView
+lifecycle timing a sim flow cannot trigger):** `scripts/e2e-gate.sh <Pro Max sim> --only
+56-scene3d` → `GATE PASS — 1 passed, 0 failed, 0 known-bug, 0 quarantined (of 1; 93 s)`.
+Full suite / typecheck / lint: left to the orchestrator's gate.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-10* (fresh context; same model family as the plan author, different from the executor, DeepSeek)

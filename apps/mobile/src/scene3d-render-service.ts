@@ -17,10 +17,12 @@
  *   fail it;
  * - the page asset unavailable: every pending poster fails (never an endless
  *   loader), and so does every request until a page attaches;
- * - pages STACK (docs/feat/scene3d-gallery.md): the last attached is asked; a
- *   page that leaves (detach, timeout, `webgl`, killed) hands its in-flight job
- *   and the queue to the page below. A timeout or `webgl` reloads the page that
- *   was asked, wherever it sits in the stack.
+ * - renderers STACK (docs/feat/scene3d-gallery.md): each mounted renderer
+ *   opens a SLOT, in mount order; the topmost slot with a loaded page is asked.
+ *   A page that goes away (timeout, `webgl`, killed, unavailable, unmount) hands
+ *   its in-flight job and the queue to the page below. A reloaded page attaches
+ *   again in its OWN slot (never over a later renderer), and a kill or an
+ *   unavailable page is reported by the slot of the page it happened to.
  */
 import { scene3dRequestScript } from "@tentacle/core";
 import { parseScene3dMessage } from "./scene3d-bridge.ts";
@@ -73,20 +75,30 @@ export interface Scene3dRenderService {
   /** Ask for a poster (idempotent while rendering or done; retries a retryable failure). */
   request(job: Scene3dPosterJob): void;
   subscribe(key: string, listener: () => void): () => void;
-  /** The page loaded (`stamp` = its build): it may be asked. Returns the detach. */
+  /** A renderer mounted: its slot, over every slot opened before it. */
+  open(): Scene3dRendererSlot;
+  /** `open()` + `attach` of one page; the returned detach closes the slot. */
   attach(port: Scene3dRendererPort, stamp: string): () => void;
   /** The renderer's `onMessage` data, verbatim (untrusted). */
   receive(data: string): void;
-  /** The page's content process was killed (iOS memory pressure). */
-  terminated(): void;
-  /** The page asset could not be loaded. */
-  unavailable(): void;
 }
 
-/** One attached page and its build stamp. */
+/** One renderer's place in the stack; it outlives its page's reloads. */
+export interface Scene3dRendererSlot {
+  /** Its page loaded (`stamp` = its build): it may be asked — again after a reload, in the same place. */
+  attach(port: Scene3dRendererPort, stamp: string): void;
+  /** Its page's content process was killed (iOS memory pressure). */
+  terminated(): void;
+  /** Its page asset could not be loaded. */
+  unavailable(): void;
+  /** The renderer unmounted: the slot leaves the stack (idempotent). */
+  close(): void;
+}
+
+/** A slot: its loaded page (null while loading, reloading or unavailable). */
 interface Entry {
-  readonly port: Scene3dRendererPort;
-  readonly stamp: string;
+  port: Scene3dRendererPort | null;
+  stamp: string;
 }
 
 const realTimers: Scene3dTimers = {
@@ -107,27 +119,45 @@ export function createScene3dRenderService(
   const queue: Scene3dPosterJob[] = [];
   const requeued = new Set<string>();
   /**
-   * Attached pages, the last one active: the gallery's renderer goes over the
-   * session screen's and, when it leaves, the queue goes back down
-   * (docs/feat/scene3d-gallery.md, design 4).
+   * Renderer slots in mount order, the topmost LOADED one active: the gallery's
+   * renderer goes over the session screen's and, when its page is away, the
+   * queue goes back down (docs/feat/scene3d-gallery.md, design 4).
    */
-  const ports: Entry[] = [];
+  const slots: Entry[] = [];
   let down = false;
-  let inFlight: { id: string; job: Scene3dPosterJob; timer: unknown; entry: Entry } | null = null;
+  let inFlight: {
+    id: string;
+    job: Scene3dPosterJob;
+    timer: unknown;
+    entry: Entry;
+    port: Scene3dRendererPort;
+    stamp: string;
+  } | null = null;
   let seq = 0;
 
-  const active = (): Entry | null => ports[ports.length - 1] ?? null;
+  const active = (): Entry | null => {
+    for (let i = slots.length - 1; i >= 0; i -= 1) {
+      const entry = slots[i];
+      if (entry !== undefined && entry.port !== null) return entry;
+    }
+    return null;
+  };
 
-  /** Take a page off the stack; a job in flight on it goes back to the queue's head. */
-  const drop = (entry: Entry) => {
-    const at = ports.indexOf(entry);
-    if (at < 0) return;
-    ports.splice(at, 1);
+  /** A slot's page goes away (the slot keeps its place); a job in flight on it goes back to the queue's head. */
+  const unload = (entry: Entry) => {
+    entry.port = null;
     if (inFlight !== null && inFlight.entry === entry) {
       timers.clear(inFlight.timer);
       queue.unshift(inFlight.job);
       inFlight = null;
     }
+  };
+
+  /** The page that failed is reloaded; it attaches again in its own slot. */
+  const reload = (entry: Entry, port: Scene3dRendererPort) => {
+    unload(entry);
+    port.reload();
+    activate();
   };
 
   /** The active page may have changed: what waited for a page is looked up, the queue moves. */
@@ -152,7 +182,8 @@ export function createScene3dRenderService(
 
   const pump = () => {
     const entry = active();
-    if (entry === null || inFlight !== null) return;
+    if (entry === null || entry.port === null || inFlight !== null) return;
+    const { port, stamp } = entry;
     const job = queue.shift();
     if (job === undefined) return;
     seq += 1;
@@ -162,12 +193,10 @@ export function createScene3dRenderService(
       inFlight = null;
       set(job.key, { status: "failed", retry: true });
       // The page that did not answer is the one asked, wherever it now is.
-      drop(entry);
-      entry.port.reload();
-      activate();
+      reload(entry, port);
     }, timeoutMs);
-    inFlight = { id, job, timer, entry };
-    entry.port.inject(
+    inFlight = { id, job, timer, entry, port, stamp };
+    port.inject(
       scene3dRequestScript({
         op: "poster",
         id,
@@ -242,23 +271,19 @@ export function createScene3dRenderService(
       };
     },
 
-    attach(next, pageStamp) {
-      const entry: Entry = { port: next, stamp: pageStamp };
-      ports.push(entry);
-      down = false;
-      activate();
-      return () => {
-        // A stale detach (the entry already dropped) finds nothing.
-        drop(entry);
-        activate();
-      };
+    open,
+
+    attach(port, pageStamp) {
+      const slot = open();
+      slot.attach(port, pageStamp);
+      return slot.close;
     },
 
     receive(data) {
       if (inFlight === null) return;
       const reply = parseScene3dMessage(data, new Set([inFlight.id]));
       if (reply === null || reply.t === "ready") return;
-      const { job, timer, entry } = inFlight;
+      const { job, timer, entry, port, stamp } = inFlight;
       timers.clear(timer);
       inFlight = null;
       if (reply.t === "failed") {
@@ -267,9 +292,7 @@ export function createScene3dRenderService(
           // The page's lost context never comes back: reload it (as on a
           // timeout); the queue goes to the page below, or waits for the fresh
           // page's attach.
-          drop(entry);
-          entry.port.reload();
-          activate();
+          reload(entry, port);
           return;
         }
       } else if (files === undefined) {
@@ -277,35 +300,59 @@ export function createScene3dRenderService(
       } else {
         const fallback = reply.png;
         files
-          .write(scene3dPosterPath(entry.stamp, job.key), reply.bytes)
+          .write(scene3dPosterPath(stamp, job.key), reply.bytes)
           .catch(() => fallback)
           .then((uri) => done(job.key, uri));
       }
       pump();
     },
-
-    terminated() {
-      const lost = active();
-      if (inFlight !== null) {
-        const { job, timer } = inFlight;
-        timers.clear(timer);
-        inFlight = null;
-        if (requeued.has(job.key)) set(job.key, { status: "failed", retry: true });
-        else {
-          requeued.add(job.key);
-          queue.unshift(job);
-        }
-      }
-      if (lost === null) return;
-      drop(lost);
-      lost.port.reload();
-      activate();
-    },
-
-    unavailable() {
-      down = true;
-      ports.length = 0;
-      failAll();
-    },
   };
+
+  function open(): Scene3dRendererSlot {
+    const entry: Entry = { port: null, stamp: "" };
+    slots.push(entry);
+    return {
+      attach(port, pageStamp) {
+        if (!slots.includes(entry)) return; // a page loaded after its renderer left
+        entry.port = port;
+        entry.stamp = pageStamp;
+        down = false;
+        activate();
+      },
+
+      terminated() {
+        if (inFlight !== null && inFlight.entry === entry) {
+          const { job, timer } = inFlight;
+          timers.clear(timer);
+          inFlight = null;
+          if (requeued.has(job.key)) set(job.key, { status: "failed", retry: true });
+          else {
+            requeued.add(job.key);
+            queue.unshift(job);
+          }
+        }
+        const port = entry.port;
+        if (port !== null) reload(entry, port);
+      },
+
+      unavailable() {
+        if (!slots.includes(entry)) return;
+        unload(entry);
+        if (active() !== null) {
+          activate();
+          return;
+        }
+        down = true;
+        failAll();
+      },
+
+      close() {
+        const at = slots.indexOf(entry);
+        if (at < 0) return;
+        unload(entry);
+        slots.splice(at, 1);
+        activate();
+      },
+    };
+  }
 }
