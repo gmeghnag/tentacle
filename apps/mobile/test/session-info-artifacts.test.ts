@@ -63,7 +63,8 @@ describe("the artifacts section", () => {
     const view = sessionInfoView(facts({ artifacts: artifacts() }));
     const ids = view.sections.map((s) => s.id);
     expect(ids.indexOf("artifacts")).toBeGreaterThan(ids.indexOf("session"));
-    expect(ids.indexOf("artifacts")).toBeLessThan(ids.indexOf("mcp"));
+    expect(ids[ids.length - 1]).toBe("artifacts");
+    expect(ids).not.toContain("mcp");
   });
 
   test("not attached: `not-open`, with the words that say why", () => {

@@ -44,6 +44,24 @@ appId: so.tentacle.app
     timeout: 15000
 - assertVisible:
     id: "tools-mcp:demo"
+# docs/feat/session-capabilities.md S5 (P1), moved here from Session info (docs/
+# fix/session-info-no-tools.md): the `demo` server's trailing switch hides it from
+# the model for THIS session. The daemon truth is read after each tap; it is
+# turned back on, so a re-run starts with everything visible.
+- tapOn:
+    id: "tools-mcp:demo-switch"
+- waitForAnimationToEnd
+- runScript:
+    file: "25-session-capabilities.js"
+    env:
+      EXPECT: "off"
+- tapOn:
+    id: "tools-mcp:demo-switch"
+- waitForAnimationToEnd
+- runScript:
+    file: "25-session-capabilities.js"
+    env:
+      EXPECT: "on"
 # docs/fix/mobile-builtin-bg-reload.md: background with the sheet open, come
 # back, and Built-in is listed. A SMOKE check only: the rows from before the
 # resume can satisfy the wait before the refresh lands, so the proof is

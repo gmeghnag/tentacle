@@ -86,7 +86,23 @@ Gate: `bun test apps/mobile/test/session-info*.test.ts apps/mobile/test/session-
 
 ## Execution
 
-*— (not started)*
+*— claude-sonnet-5-5, 2026-12-10*
+
+Load-bearing check re-run: `ToolsSheet.tsx` draws `tools-${band.key}-switch`, and `capabilityKey("mcp","demo")` is `mcp:demo`, so the Tools row's switch is `tools-mcp:demo-switch`. It holds. `rg '"mcp"|"skills"' apps/mobile/src` finds no reveal of the two ids.
+
+**Red (before the change):** `bun test session-info.test.ts session-info-artifacts.test.ts` with the new assertions gave 4 fail, on the property (`["model","session","mcp","skills"]` received, `mcp` present).
+
+**As built, in order:**
+1. `session-info.ts` (`sessionInfoView`): dropped `mcpSection`/`skillsSection` from `sections`. `SectionId` and the builders are kept: the Tools sheet reuses them. `SessionInfoSheet.tsx` is untouched, because retry/expand/switch props are still used by the other sections.
+2. Tests: `session-info.test.ts` (two sections; no phase brings mcp/skills back; the `section()` helper calls `mcpSection`/`skillsSection` directly); `session-info-artifacts.test.ts` (artifacts is last, no `mcp`); `session-screen-info.test.ts` (assertions moved to `toolsView(info.tools, …)`, which keeps the "switch reaches the daemon" check at the screen boundary); `e2e-flows.test.ts` (the 25 rows removed from lows/firsts/notAtM); `e2e-session-capabilities.test.ts` (reads `34-hub-tools.yaml` and `ToolsSheet.tsx`).
+3. e2e: `25-session-info.yaml` loses the MCP/skills assertions, the two shots and the switch block (the flow still renames). `34-hub-tools.yaml` gets the tap → OFF → tap → ON block on `tools-mcp:demo-switch`. `25-session-capabilities.js` now reads `HUBITEM_ID` (the Tools flow's session).
+4. Changelog fragment `changelog.d/session-info-no-tools.changed.md`.
+
+**Drift:** plan item 5 (a characterization test for the `toolsView` empty footnote) not added; the existing Tools tests cover the segment. Plan item 3's e2e step moved as designed.
+
+**Mutation:** re-adding `mcpSection(facts)` to `sessionInfoView` → 4 fail (two-sections, offline, no-phase, artifacts-last). Reverted.
+
+**Narrow tests:** `session-info*.test.ts`, `session-screen-info.test.ts`, `e2e-flows.test.ts`, `e2e-session-capabilities.test.ts`: all pass. `tsc -p apps/mobile` clean; biome clean on the touched files.
 
 ## Review
 

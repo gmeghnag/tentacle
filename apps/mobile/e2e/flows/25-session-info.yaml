@@ -1,10 +1,9 @@
 appId: so.tentacle.app
 ---
 # 25 (docs/feat/mobile-session-info.md): the "…" menu's Session info sheet. It
-# opens ALWAYS (a read, not an action on the computer), pulls four facts over the
-# one client stack, and shows them: the daemon's model, the session's context,
-# the computer's MCP servers (one connected with tools, one failed) and the
-# skills (`/e2e-demo`).
+# opens ALWAYS (a read, not an action on the computer), pulls its facts over the
+# one client stack, and shows them: the daemon's model and the session's context.
+# (MCP servers and skills moved to the Tools sheet, flow 34-hub-tools.)
 #
 # Assertions are by testID only (plan P9: RN's new architecture exposes no text),
 # and the flow ENDS on daemon truth: `25-session-info.js` reads the rename the
@@ -49,62 +48,8 @@ appId: so.tentacle.app
     file: _shot.yaml
     env:
       SHOT: "25-session-info-top"
-# Since docs/feat/mobile-native-sheets.md S4 this is a native `formSheet` that
-# opens at the MIDDLE detent: the MCP band is below its fold. Asserted, so the
-# expand below is a real detent change and not a sheet that was already large.
-- assertNotVisible:
-    id: "session-info-mcp-demo"
-# A slow drag on the ONE scroller (F8) takes the sheet to LARGE; then the MCP
-# band is on screen. That is the person's way to the band, and it is the scroll.
-- runFlow: _sheet-expand.yaml
-- assertVisible:
-    id: "session-info-sheet"
-# The four sections' own facts: the working server with its tools, the failing
-# one with its state word, and the user-scope skill.
-- scrollUntilVisible:
-    element:
-      id: "session-info-mcp-demo"
-    direction: DOWN
-- assertVisible:
-    id: "session-info-mcp-demo"
-- assertVisible:
-    id: "session-info-mcp-broken"
-# Below the fold since the Scheduled wakes section (cron S6) grew the sheet: the
-# scroll IS the visibility assertion (docs/fix/mobile-e2e-reds.md). At L the
-# screen's centre is inside the sheet, so this scrolls the content.
-- scrollUntilVisible:
-    element:
-      id: "session-info-skills-/e2e-demo"
-    direction: DOWN
-- runFlow:
-    file: _shot.yaml
-    env:
-      SHOT: "25-session-info-skills"
-# docs/feat/session-capabilities.md S5 (P1): the `demo` server's trailing switch
-# hides it from the model for THIS session. The daemon truth is read after each
-# tap; it is turned back on, so a re-run starts with everything visible.
-- scrollUntilVisible:
-    element:
-      id: "session-info-mcp-demo-switch"
-    direction: UP
-- tapOn:
-    id: "session-info-mcp-demo-switch"
-- waitForAnimationToEnd
-- runScript:
-    file: "25-session-capabilities.js"
-    env:
-      EXPECT: "off"
-- runFlow:
-    file: _shot.yaml
-    env:
-      SHOT: "25-session-info-switch-off"
-- tapOn:
-    id: "session-info-mcp-demo-switch"
-- waitForAnimationToEnd
-- runScript:
-    file: "25-session-capabilities.js"
-    env:
-      EXPECT: "on"
+# MCP servers and skills are NOT in this sheet any more: the Tools button lists
+# them and owns their switches (flow 34-hub-tools).
 # Owner decision 5: tapping the TITLE renames the session, through the existing
 # `session/rename`. The flow types a name the daemon will store VERBATIM, then
 # renames it back, so a re-run starts from the same title.
