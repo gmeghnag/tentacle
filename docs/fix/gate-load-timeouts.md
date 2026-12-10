@@ -137,4 +137,12 @@ Load-bearing check (cost bounded: one `sh -c`, ~7 execs; one key-command spawn) 
 
 ## Review
 
-*— (reviewer)*
+Verdict: PASS. Fresh-context pass over `git diff main...HEAD`.
+
+- Diff = two `setDefaultTimeout(30_000)` calls in test files + this doc; no product code, no §7 invariant, no wire/persistence change. No IP, user, host or key path in the diff (grep clean).
+- Touched tests: 36 pass, 0 fail. `bun run lint` clean; `bun run typecheck` clean.
+- Bounded-cost claim holds (one `sh -c`, one key-command spawn); a real hang still fails, at 30 s.
+- Not verified by me: the 40x red/green (Execution reports it; mutation = removing the line, trivially the old code). The models-pod half has no local red, accepted on gate evidence, as the doc says. Mobile e2e not applicable (test-only).
+- No HIGH/MEDIUM findings.
+
+*— claude-opus-5-5, 2026-12-10*
