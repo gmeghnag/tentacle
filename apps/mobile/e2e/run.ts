@@ -91,6 +91,7 @@ import {
   seedValues,
   shardLabel,
 } from "./shard.ts";
+import { acquireSimLocks, shouldLock } from "./sim-lock.ts";
 
 export const REPO = join(import.meta.dir, "..", "..", "..");
 export const RUNS_DIR = join(REPO, ".tentacle", "tmp", "e2e-mobile");
@@ -634,6 +635,16 @@ async function main(): Promise<number> {
   }
   if (args.prepare !== undefined && udid !== undefined) {
     return prepareHost(args.prepare, udid, args.only, args.noAppCache === true);
+  }
+  // One driver per local simulator (docs/fix/e2e-local-sim-lock.md). Every exit
+  // goes through `process.exit` (bottom of this file), so the exit hook releases.
+  if (shouldLock({ android, shardOf: args.shardOf, udids })) {
+    const locked = acquireSimLocks(udids, { home: homedir() });
+    if (!locked.ok) {
+      console.error(locked.message);
+      return 2;
+    }
+    process.once("exit", locked.release);
   }
   // docs/feat/pq-native-android.md A13: ONE emulator, the Release APK, its own
   // flow — and no iOS step (no simulator, no CocoaPods, no Swift suite).

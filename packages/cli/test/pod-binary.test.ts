@@ -303,7 +303,7 @@ describe("injectAgentBinary", () => {
     // logs mention the arch and the transfer; the version is returned (the
     // caller folds it into its final line — it is not logged here anymore).
     expect(logs.some((l) => l.includes("x64"))).toBe(true);
-    expect(logs.some((l) => l.includes("injecting tentacle"))).toBe(true);
+    expect(logs.some((l) => l.includes("Injecting tentacle"))).toBe(true);
     expect(result).toBe("tentacle 1.2.3");
   });
 
@@ -542,7 +542,7 @@ describe("injectAgentBinary", () => {
         log: (l) => logs.push(l),
       }),
     );
-    const progressLines = logs.filter((l) => l.includes("transfer "));
+    const progressLines = logs.filter((l) => l.includes("Transfer "));
     // onProgress fires once per 256 KB chunk: 20%, 50%, 70%, 100%.
     expect(progressLines).toHaveLength(4);
     expect(logs.some((l) => l.includes("100%"))).toBe(true);
@@ -567,8 +567,8 @@ describe("injectAgentBinary", () => {
     expect(result).toBe("tentacle 1.2.3");
     // The phase sequence: resolve → transfer (with the bar) → verify. The
     // transfer line is repainted per chunk (25/50/75/100%); the LAST one is 100%.
-    expect(statuses[0]).toContain("resolving bun-linux-x64 binary…");
-    const transfers = statuses.filter((s) => s.includes("injecting tentacle ▓"));
+    expect(statuses[0]).toContain("Resolving the bun-linux-x64 binary…");
+    const transfers = statuses.filter((s) => s.includes("Injecting tentacle ▓"));
     expect(transfers.length).toBeGreaterThan(1);
     const last = transfers[transfers.length - 1];
     if (last === undefined) {
@@ -576,6 +576,6 @@ describe("injectAgentBinary", () => {
     }
     expect(last).toContain("100%");
     expect(last).toContain(`${(total / 1048576).toFixed(1)} MB`);
-    expect(statuses.at(-1)).toContain("verifying…");
+    expect(statuses.at(-1)).toContain("Verifying…");
   });
 });

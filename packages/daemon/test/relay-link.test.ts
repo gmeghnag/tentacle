@@ -850,6 +850,12 @@ describe("a key that is not in the registry gets no session (F5/F6, unchanged de
     expect(failure).toBeInstanceOf(NoiseError);
     expect((failure as NoiseError).kind).toBe("denied");
     expect(h.authority.liveCount()).toBe(0);
+    // The same explicit refusal line as the direct route, after `relay-open`.
+    const id8 = deviceIdOf(publicKeyOf(key(9))).slice(0, 8);
+    await waitFor(() => h.audit.includes(`device-refused ${id8} unknown`), "the refusal line");
+    expect(h.audit.indexOf("relay-open")).toBeLessThan(
+      h.audit.indexOf(`device-refused ${id8} unknown`),
+    );
   });
 });
 

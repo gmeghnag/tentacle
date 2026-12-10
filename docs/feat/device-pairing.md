@@ -423,7 +423,7 @@ touches `serve.ts`, `ws-server.ts`, `connection.ts`, protocol).
 | `packages/transport/src/noise-channel.ts` | `authorize` may return `boolean \| { allow: true; maxMessageBytes: number }`; the cap applies to the `Secured` built at `:441` |
 | `packages/daemon/src/device-authority.ts` (new) | the authority above (stat-refresh, fresh pairing read, poll, close-on-revoke/reset) |
 | `packages/daemon/src/handshake-limit.ts` (new, pure) | per-IP token bucket + concurrent-handshake cap, injectable clock |
-| `packages/daemon/src/ws-server.ts` | `devices?` option, `/e2e` route, Origin/token exemption on it only, per-device socket map, audit lines (`device-open <id8>`, `device-denied <fp8>`, `pairing-open`, `device-revoked <id8> closed=<n>`, `e2e-violation <kind>`), bind rule |
+| `packages/daemon/src/ws-server.ts` | `devices?` option, `/e2e` route, Origin/token exemption on it only, per-device socket map, audit lines (`device-open <id8>`, `device-refused <id8> <reason>`, `pairing-open`, `device-revoked <id8> closed=<n>`, `e2e-violation <kind>`), bind rule |
 | `packages/daemon/src/connection.ts` | `principal` option + the pairing method gate (`device/pair` itself lands in 9c) |
 | `packages/cli/src/serve.ts` | `startDaemon`/`listen`: load-or-create identity, build `DeviceAuthority`, pass `devices`; write/remove `daemons/<pid>.json` |
 | tests: `transport/test/noise-channel.test.ts` (+cases), `daemon/test/device-authority.test.ts`, `daemon/test/ws-device-route.test.ts` (real loopback, like the Repro), `cli/test/serve-devices.test.ts` | new / extended |

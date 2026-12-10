@@ -122,9 +122,11 @@ export async function resolveDaemonSession(
   scope: ResumeScope,
   pick: SessionPick | undefined,
   voice: Voice = createVoice({ colour: false }),
+  at: Date = new Date(),
 ): Promise<DaemonSession> {
-  // The resume messages in this run's voice (this file's own lines are a later task's).
+  // The resume messages in this run's voice; this file's own lines are the daemon's log (eval Q4).
   const plainText = (m: Parameters<Voice["render"]>[0]): string => voice.render(m);
+  const none = (): string => voice.log("daemon.log", "session-none", { cwd: scope.cwd }, at);
   let noneToPick = false;
   const daemonOnly: SessionPick | undefined =
     "pick" in select && pick
@@ -146,20 +148,20 @@ export async function resolveDaemonSession(
   );
   if (resolved.fatal) return { exit: fatalExit(resolved), lines: resolved.messages.map(plainText) };
   if (resolved.cancelled) {
-    return noneToPick
-      ? { lines: [`[daemon] no daemon session to resume in ${scope.cwd}\n`] }
-      : { exit: EXIT.interrupted, lines: [] };
+    return noneToPick ? { lines: [none()] } : { exit: EXIT.interrupted, lines: [] };
   }
   if (resolved.hosted !== undefined) {
     const id = resolved.hosted;
     const summary = await store.summarize(id);
-    const title =
-      summary.status === "ok" ? ` · ${untrustedText(recordTitleText(summary.summary))}` : "";
+    const fields: Record<string, string> = { id: shortSessionId(id) };
+    if (summary.status === "ok") {
+      fields.title = untrustedText(recordTitleText(summary.summary));
+    }
     return {
       reopen: id,
       lines: [
         ...resolved.messages.map(plainText),
-        `[daemon] hosting session ${shortSessionId(id)}${title}\n`,
+        voice.log("daemon.log", "session-open", fields, at),
       ],
     };
   }
@@ -168,15 +170,29 @@ export async function resolveDaemonSession(
     return {
       exit: 1,
       lines: [
-        `[error] session ${short} is a local session — a daemon never takes a session a terminal may still have open; expose it from a TUI: tentacle --resume ${short} --remote-control\n`,
+        voice.error("daemon.local_session", {
+          what: `Couldn't host session ${short}`,
+          why: "it is a local session — a daemon never takes a session a terminal may still have open; expose it from a TUI",
+          next: `tentacle --resume ${short} --remote-control`,
+          exit: 1,
+        }),
       ],
     };
   }
   if ("id" in select) {
     // The user named THAT session: an unknown id is not "start with nothing".
-    return { exit: 1, lines: [`[error] no session "${select.id}" in ${scope.cwd}\n`] };
+    return {
+      exit: 1,
+      lines: [
+        voice.error("daemon.no_session", {
+          what: `Couldn't host session ${JSON.stringify(select.id)}`,
+          why: `no such session in ${scope.cwd}`,
+          exit: 1,
+        }),
+      ],
+    };
   }
-  return { lines: [`[daemon] no session to continue in ${scope.cwd}\n`] };
+  return { lines: [none()] };
 }
 
 /** `--path <dir>` resolved and checked: a directory, or one of OD8's refusals. */

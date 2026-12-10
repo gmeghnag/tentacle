@@ -70,7 +70,7 @@ import {
 } from "./attach-route.ts";
 import { type Joined, joinRun } from "./attach-run.ts";
 import { parseConfigArgs } from "./config-args.ts";
-import { asLogLine, asNotice, configNotices } from "./config-notices.ts";
+import { asLogEvent, asNotice, configNotices } from "./config-notices.ts";
 import { runConfig } from "./config-run.ts";
 import {
   CONFIG_FILENAME,
@@ -232,7 +232,7 @@ import {
   runDirFor,
   runStem,
 } from "./run-state.ts";
-import { localAutoAccept, styleInfo } from "./run-ui.ts";
+import { localAutoAccept } from "./run-ui.ts";
 import { RunUsage } from "./run-usage.ts";
 import {
   type ErrorExit,
@@ -955,11 +955,11 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   const err = format.json ? (text: string) => rawErr(jsonLines(text)) : rawErr;
   const errTerm = io.err || format.json ? NOT_A_TERMINAL : termOf(process.stderr);
   const outTty = io.outTty ?? (!io.out && process.stdout.isTTY === true);
-  // Informational `[pod]`/`[container]` lines go through `info`: grey on a
-  // stderr that takes colour. Grey is by explicit marking — a plain `err`
-  // (errors, refusals, warnings) is never styled; `out` (data) never is.
+  // Informational engine/pod lines go through `info`, already rendered by the
+  // voice (`say.info`/`say.progress`: dim on a stderr that takes colour, OD6);
+  // `out` (data) is never styled.
   const colour = format.json ? false : (io.colour ?? errTerm.colour);
-  const info = (text: string): void => err(styleInfo(text, colour));
+  const info = (text: string): void => err(text);
   // The ONE voice of everything said outside the chat (docs/feat/cli-voice.md).
   const say = createVoice({ colour, format: format.json ? "json" : "text" });
   if (format.warning !== undefined) err(say.render(format.warning));
@@ -1046,14 +1046,14 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   }
   // The relay of a detached run (`relay.ts`): its spec comes through the env.
   if (args[0] === RELAY_SUBCOMMAND) {
-    return relayMain(process.env, err);
+    return relayMain(process.env, err, say);
   }
 
   // `tentacle serve` was renamed to `daemon`; only a pod's daemon still uses the
   // word. Refused here: before `--help`, config, scaffold or key commands.
-  const renamed = renamedServe(args);
+  const renamed = renamedServe(args, say);
   if (renamed !== undefined) {
-    err(`${renamed}\n`);
+    err(renamed);
     return 2;
   }
 
@@ -1063,9 +1063,9 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   // write, before Ink owns the terminal — AGENTS §7), and the word is rewritten
   // so the rest of `main` never knows: same arguments, same router. It never
   // echoes the arguments (a `--pair` line may carry a token). Gone next minor.
-  const connectDeprecated = renamedConnect(args);
+  const connectDeprecated = renamedConnect(args, say);
   if (connectDeprecated !== undefined) {
-    err(`${connectDeprecated}\n`);
+    err(connectDeprecated);
     // `--pair` / `--forget` moved to `tentacle pair` (D2): the alias follows
     // them there, so a copied line still does what it says (`pair` takes the
     // line as a POSITIONAL; `connect` had no positional for it).
@@ -1790,6 +1790,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         cwd: config.cwd,
         out,
         err,
+        voice: say,
         dim: (text) => dimIf(text, colour),
         ...(askStop ? { ask: askStop } : {}),
       },
@@ -2002,17 +2003,25 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       // Its data line (the one-shot commands' JSON answer) is DATA: the same
       // sink as every other non-TUI command, so an injected `out` is honoured
       // (a direct `process.stdout.write` escaped it and reached fd 1).
-      return runResidentMode(config, parsed, { out });
+      return runResidentMode(config, parsed, { out, err }, say);
     }
     if (bools.has("stdio")) {
       try {
-        await startStdioDaemon(config, (line) => process.stderr.write(`[daemon] ${line}\n`), {
-          modelProxy: bools.has("model-proxy"),
-        });
+        // The pod daemon's log (eval Q4, OD1): its own line is the event.
+        await startStdioDaemon(
+          config,
+          (line) => process.stderr.write(say.log("pod.log", line, {}, new Date())),
+          { modelProxy: bools.has("model-proxy") },
+        );
         return 0;
       } catch (error) {
         process.stderr.write(
-          `[daemon] stdio error: ${error instanceof Error ? error.message : String(error)}\n`,
+          say.log(
+            "pod.log",
+            "stdio-error",
+            { why: error instanceof Error ? error.message : String(error) },
+            new Date(),
+          ),
         );
         return 1;
       }
@@ -2105,9 +2114,11 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         ...(mcp ? { mcp } : {}),
         ...(tls ? { tls } : {}),
         ...(reopen !== undefined ? { reopen } : {}),
-        onAudit: (line) => err(`[daemon] ${line}\n`),
-        onError: (error) => err(`[daemon] error: ${error.message}\n`),
-        onNotice: (line) => err(`[daemon] ${line}\n`),
+        // The daemon's log (eval Q4): `HH:MM:SS <event> k=v`; an audit line is the event (OD1).
+        onAudit: (line) => err(say.log("daemon.log", line, {}, new Date())),
+        onError: (error) =>
+          err(say.log("daemon.log", "turn-error", { why: error.message }, new Date())),
+        onNotice: (line) => err(say.log("daemon.log", "notice", { text: line }, new Date())),
       });
       // First Ctrl+C (or SIGTERM / SIGHUP): stop, let the session writes land,
       // release the store lock. A second one exits at once. Installed before the
@@ -2118,24 +2129,27 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         pairAbort.abort();
         return server.stop();
       });
-      err(`daemon listening on ${server.url}\n`);
+      err(say.log("daemon.log", "listening", { url: server.url }, new Date()));
       if (a2a) {
-        err(
-          `A2A on ${server.url.replace(/^ws/, "http").replace(/\/+$/, "")}/a2a (${describeA2A(a2a)})\n`,
-        );
+        const a2aUrl = `${server.url.replace(/^ws/, "http").replace(/\/+$/, "")}/a2a`;
+        err(say.log("daemon.log", "a2a", { url: a2aUrl, access: describeA2A(a2a) }, new Date()));
       }
       if (mcp) {
         const httpUrl = hintUrl(server.url.replace(/^ws/, "http").replace(/\/+$/, ""));
-        err(`MCP on ${httpUrl}/mcp (${describeMcp(mcp)})\n  ${mcpAddHint(httpUrl)}\n`);
+        const mcpUrl = `${httpUrl}/mcp`;
+        err(say.log("daemon.log", "mcp", { url: mcpUrl, access: describeMcp(mcp) }, new Date()));
+        // The one thing to act on: the add command, alone and dim (OD3).
+        err(say.command("daemon.log", mcpAddHint(httpUrl)));
       }
       // `serve`'s own config decides its titles; no Ink here, so its log line.
       for (const notice of configNotices(config)) {
-        err(`[daemon] ${asLogLine(notice)}\n`);
+        const { event, text } = asLogEvent(notice);
+        err(say.log("daemon.log", event, { text }, new Date()));
       }
       // A daemon whose own model is unset fails every turn (docs/fix/connect-model-error-drops-connection.md, (d)).
       const modelNotice = serveModelNotice(config);
       if (modelNotice) {
-        err(`[daemon] ${modelNotice}\n`);
+        err(say.log("daemon.log", "warning", { text: modelNotice }, new Date()));
       }
       // `daemon --pair` (OD9): pair in-process on the LIVE path — this daemon's
       // own record (`requireLive`: never the offline path, whose lock this very
@@ -2230,7 +2244,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         allowInsecureTcp: bools.has("insecure-docker-tcp"),
       });
     } catch (error) {
-      err(setupFailureLine(kind, error));
+      err(setupFailureLine(kind, error, say));
       return null;
     }
   };
@@ -2719,7 +2733,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
           },
         });
       } catch (error) {
-        err(failedLine(noun, error));
+        err(failedLine(noun, error, undefined, say));
         return 1;
       }
       if (recorded === null) {
@@ -2748,6 +2762,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         {
           write: err,
           noun,
+          voice: say,
           name: workload.name,
           attachHint: workloadDeps.resumeHint?.(workload.name) ?? "",
           ...(io.spawnRelay ? { spawnRelay: io.spawnRelay } : {}),
@@ -2789,7 +2804,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         notify: (notice) => sessions.notices.notify(notice),
       });
     } catch (error) {
-      err(failedLine(noun, error));
+      err(failedLine(noun, error, undefined, say));
       return 1;
     }
     // `--auto-accept[=true]` without `--detach`: the TUI's own auto-accept, ON
@@ -3097,6 +3112,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         cwd: config.cwd,
         write: err,
         info,
+        voice: say,
         procOf: laptopProc,
         openSessions: () =>
           openTuiSessions(
@@ -3120,7 +3136,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
           try {
             return buildEngineHost(run.entry.engine, hostOptionsFor(run.entry)).host;
           } catch (error) {
-            err(setupFailureLine(run.entry.engine, error));
+            err(setupFailureLine(run.entry.engine, error, say));
             return null;
           }
         },
@@ -3141,6 +3157,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
             log: err,
             logTerm: errTerm,
             info,
+            voice: say,
             daemonLogPath: () => join(run.dir, "daemon.log"),
             notify: (notice) => sessions.notices.notify(notice),
           });
@@ -3243,7 +3260,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       try {
         built = buildEngineHost(engine, hostOptionsFor(keptEntry));
       } catch (error) {
-        err(setupFailureLine(engine, error));
+        err(setupFailureLine(engine, error, say));
         built = null;
       }
     } else {
@@ -3267,6 +3284,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         log: err,
         logTerm: errTerm,
         info,
+        voice: say,
         daemonLogPath: (workload: string) =>
           keptEntry
             ? join(runDirFor(config.configDir, keptEntry), "daemon.log")
@@ -3277,8 +3295,8 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       // A name that is neither in `ps` nor on the engine: one plain line.
       err(
         !keptEntry && error instanceof WorkloadNotFoundError
-          ? notListedLine(name, error)
-          : failedLine(noun, error),
+          ? notListedLine(name, error, say)
+          : failedLine(noun, error, undefined, say),
       );
       return 1;
     }
@@ -3748,7 +3766,9 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     });
   } catch (error) {
     // The session never existed: no "not saved" line, but the spend line still ends the run.
-    err(`${new AnswerSplit(false).error(error)}${runUsage.line(Date.now() - startedAt)}\n`);
+    err(
+      `${new AnswerSplit(false).error(error)}${say.info("run.usage", runUsage.line(Date.now() - startedAt))}`,
+    );
     return 1;
   }
   err(say.command("resume.way_back", `tentacle --resume ${oneshot.uid}`));
@@ -3796,7 +3816,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     // B5: every exit path (success, model error, cancel) ends with the spend.
     // The `[error]` line already ended stderr's line; otherwise the trailer
     // keeps the lines off a mid-line answer or trace.
-    const summary = `${notSaved.join("")}${runUsage.line(Date.now() - startedAt)}\n`;
+    const summary = `${notSaved.join("")}${say.info("run.usage", runUsage.line(Date.now() - startedAt))}`;
     err(failed ? summary : split.trailer(summary));
     mcp.dispose();
   }

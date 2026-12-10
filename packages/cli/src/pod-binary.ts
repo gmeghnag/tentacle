@@ -281,8 +281,9 @@ export async function injectAgentBinary(deps: PodBinaryDeps): Promise<string> {
   // status line (`onStatus`); piped mode logs one line per phase.
   const onStatus = deps.onStatus;
   const emit: (line: string) => void = onStatus ?? ((line) => deps.log(`${line}\n`));
-  // `[pod X]` / `[container X]` on errors; the phase lines carry just `[X]`.
-  const prefix = `[${deps.noun ?? "pod"} ${deps.name}]`;
+  // `pod X:` / `container X:` on errors (the workload in words); the phase
+  // lines name none (the create line did).
+  const prefix = `${deps.noun ?? "pod"} ${deps.name}:`;
 
   // The probe is invisible: its result is folded into the resolve phase (the
   // target encodes the arch), so probe + resolve read as one line. A musl /
@@ -293,11 +294,11 @@ export async function injectAgentBinary(deps: PodBinaryDeps): Promise<string> {
     throw unsupported;
   }
   const target = archToTarget(probe.arch);
-  emit(`[${deps.name}] resolving ${target} binary…`);
+  emit(`Resolving the ${target} binary…`);
   const bytes = await deps.resolveBinary(target);
   const n = bytes.length;
   if (!onStatus) {
-    deps.log(`[${deps.name}] injecting tentacle (${(n / 1048576).toFixed(1)} MB)\n`);
+    deps.log(`Injecting tentacle (${(n / 1048576).toFixed(1)} MB)\n`);
   }
 
   // 1) Stream the raw binary. `head -c N` reads exactly N bytes and exits, so
@@ -310,7 +311,7 @@ export async function injectAgentBinary(deps: PodBinaryDeps): Promise<string> {
     : new TransferProgress({
         total: n,
         write: deps.log,
-        prefix: `[${deps.name}] transfer `,
+        prefix: "Transfer ",
       });
 
   // `mkdir -p` first: minimal images (busybox, scratch-based) have no
@@ -334,7 +335,7 @@ export async function injectAgentBinary(deps: PodBinaryDeps): Promise<string> {
     timeoutMs: transferTimeoutMs(n),
     onProgress: (written) => {
       if (onStatus) {
-        emit(`[${deps.name}] injecting tentacle ${renderBar(written, n)}`);
+        emit(`Injecting tentacle ${renderBar(written, n)}`);
       } else {
         pipedProgress?.update(written);
       }
@@ -372,7 +373,7 @@ export async function injectAgentBinary(deps: PodBinaryDeps): Promise<string> {
   }
 
   // 2) Verify it actually runs (wrong arch / bad libc / missing deps surface here).
-  emit(`[${deps.name}] verifying…`);
+  emit("Verifying…");
   const version = await deps.host.runExec(
     { name: deps.name, container: deps.container, command: [binPath, "--version"] },
     undefined,

@@ -9,28 +9,11 @@ const SRC = join(import.meta.dir, "..", "src");
 
 /** Files still carrying tags (model-facing, or a later task's: eval «Proposed tasks» 3–4). */
 const BASELINE: Readonly<Record<string, number>> = {
-  "attach-route.ts": 1,
-  "attach-run.ts": 21,
   "config-run.ts": 1, // a JSON array written to stdout (data), not a tag (cli-voice-subcommands OD7)
-  "daemon-log.ts": 2,
-  "daemon-stop.ts": 7,
-  "engine-runtime.ts": 16, // the pod/engine log (task 4); the kept exit line is migrated
-  "engine-select.ts": 2,
+  "daemon-log.ts": 2, // an ISO stamp in daemon-errors.log (a multi-day file), not a tag
   "hop-turn.ts": 1, // model-facing
-  "launch-flags.ts": 5,
-  "main.ts": 7, // the `[daemon]` log lines only (feat/cli-voice-pod-daemon, eval Q4)
-  "oneshot-session.ts": 2,
   "pair-addresses.ts": 1, // an IPv6 `[host]` in a URL, not a tag (cli-voice-subcommands OD7)
-  "pod-binary-build.ts": 6,
-  "pod-binary.ts": 6,
-  "pod-resident.ts": 2,
-  "pod-stderr-log.ts": 4,
-  "relay.ts": 8,
-  "render.ts": 7, // the one-shot trace (task 4)
-  "run-usage.ts": 1,
   "serve.ts": 1,
-  "setup-status-view.ts": 1,
-  "usage-report.ts": 3,
 };
 
 const TAG = [

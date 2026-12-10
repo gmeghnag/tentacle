@@ -191,10 +191,12 @@ describe("resolveDaemonSession", () => {
 
   test("--continue, the newest is daemon-owned → reopen it, one hosting line", async () => {
     const s = await store("c-hosted", { hosted: 50, local: 1 });
-    const r = await resolveDaemonSession({ latest: true }, s, scope, undefined);
+    const at = new Date(2026, 11, 10, 9, 8, 7);
+    const r = await resolveDaemonSession({ latest: true }, s, scope, undefined, undefined, at);
+    // The daemon's log frame (eval Q4): time, event, k=v; no `[daemon]` tag.
     expect(r).toEqual({
       reopen: HOSTED,
-      lines: ["[daemon] hosting session ab12cd · title ab12\n"],
+      lines: ['09:08:07 session-open id=ab12cd title="title ab12"\n'],
     });
   });
 
@@ -203,15 +205,17 @@ describe("resolveDaemonSession", () => {
     const s = await store("c-local", { hosted: 1, local: 50 });
     const r = await resolveDaemonSession({ latest: true }, s, scope, undefined);
     expect("exit" in r ? r.exit : -1).toBe(1);
+    expect(r.lines.join("")).toStartWith("Error · Couldn't host session cd34ef\n");
     expect(r.lines.join("")).toContain("is a local session");
     expect(r.lines.join("")).toContain("tentacle --resume cd34ef --remote-control");
   });
 
   test("--continue with nothing → starts with none, one line", async () => {
     const s = await store("c-none", {});
-    expect(await resolveDaemonSession({ latest: true }, s, scope, undefined)).toEqual({
-      lines: ["[daemon] no session to continue in /w\n"],
-    });
+    const at = new Date(2026, 11, 10, 9, 8, 7);
+    expect(
+      await resolveDaemonSession({ latest: true }, s, scope, undefined, undefined, at),
+    ).toEqual({ lines: ["09:08:07 session-none cwd=/w\n"] });
   });
 
   test("--resume <id>: daemon-owned → reopen; unknown → refused", async () => {

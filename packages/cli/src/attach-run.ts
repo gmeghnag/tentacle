@@ -52,6 +52,7 @@ import {
   writeOwner,
   writePresence,
 } from "./run-state.ts";
+import { type Voice, createVoice } from "./say.ts";
 import { type SharedAutoAccept, openSharedAutoAccept } from "./shared-auto-accept.ts";
 import type { TuiSessions } from "./tui-sessions.ts";
 import { untrustedText } from "./untrusted-text.ts";
@@ -90,8 +91,10 @@ export interface JoinDeps {
   readonly cwd: string;
   /** Lines before Ink mounts and after it unmounted only (AGENTS §7). */
   readonly write: (text: string) => void;
-  /** Informational lines (waiting, closing, removed): grey on a terminal. Absent: `write`. */
+  /** Informational lines (waiting, closing, removed), rendered by {@link voice}. Absent: `write`. */
   readonly info?: (text: string) => void;
+  /** The voice of every line (docs/feat/cli-voice.md). Default: no colour. */
+  readonly voice?: Voice;
   readonly procOf: ProcOf;
   /** This process (tests: another). */
   readonly pid?: number;
@@ -248,7 +251,10 @@ async function prepareHandover(
         if (!toldBusy) {
           toldBusy = true;
           (deps.info ?? deps.write)(
-            `[${deps.noun}] ${untrustedText(deps.name)}: another terminal is taking this run over; waiting…\n`,
+            (deps.voice ?? createVoice({ colour: false })).info(
+              "attach.waiting",
+              `${untrustedText(deps.name)} · another terminal is taking this run over; waiting…`,
+            ),
           );
         }
         await sleep(times.busyPollMs);
@@ -304,14 +310,26 @@ export async function joinRun(deps: JoinDeps): Promise<JoinResult> {
   const now = deps.now ?? Date.now;
   const lockOf = deps.lockOf ?? ((d: string) => lockHolder(d, deps.procOf));
   const shown = untrustedText(name);
+  const say = deps.voice ?? createVoice({ colour: false });
+  /** The attach did not happen (exit 1): `Error · Couldn't attach to <name>` / `⎿ <why>`. */
+  const refuse = (why: string): JoinResult => {
+    write(say.error("attach.failed", { what: `Couldn't attach to ${shown}`, why, exit: 1 }));
+    return { kind: "exit", code: 1 };
+  };
+  /** The workload stays (a warning: the quit itself happened). */
+  const notRemoved = (why: string): string =>
+    say.warning("run.not_removed", {
+      what: `${shown} not removed`,
+      why,
+      next: `tentacle rm ${name}`,
+    });
   // 2. Presence, THEN the lock (see the module doc).
   let presence: string;
   try {
     // Its body: the session this TUI is on (A4), the run's until a `/clear`.
     presence = writePresence(dir, pid, deps.procOf, plan.sessionId);
   } catch (error) {
-    write(`[error] ${shown}: could not register this terminal on the run: ${message(error)}\n`);
-    return { kind: "exit", code: 1 };
+    return refuse(`could not register this terminal on the run: ${message(error)}`);
   }
   const leave = (): void => removePresence(presence);
   const fresh = readOwner(dir);
@@ -320,14 +338,13 @@ export async function joinRun(deps: JoinDeps): Promise<JoinResult> {
     // A TUI deleting the workload: wait for it to go. A relay draining after its
     // hand-over is no wait: the session is the TUIs' already, this is a join (Q3).
     leave();
-    (deps.info ?? write)(`[${noun}] ${shown}: the run is closing; waiting…\n`);
+    (deps.info ?? write)(say.info("attach.waiting", `${shown} · the run is closing; waiting…`));
     const deadline = now() + (deps.closingWaitMs ?? RM_STOP_GRACE_MS);
     while (lockOf(dir) !== null && now() < deadline) {
       await new Promise((r) => setTimeout(r, CLOSING_POLL_MS));
     }
     if (lockOf(dir) !== null) {
-      write(`[error] ${shown}: the run is still closing; retry in a moment\n`);
-      return { kind: "exit", code: 1 };
+      return refuse("the run is still closing — retry in a moment");
     }
     return { kind: "closing" };
   }
@@ -351,10 +368,9 @@ export async function joinRun(deps: JoinDeps): Promise<JoinResult> {
   }
   if (gone) {
     leave();
-    write(
-      `[error] ${shown}: the ${noun} no longer exists — session ${untrustedText(plan.sessionId)} cannot be re-attached; its transcript is kept on this laptop\n`,
+    return refuse(
+      `the ${noun} no longer exists — session ${untrustedText(plan.sessionId)} cannot be re-attached; its transcript is kept on this laptop`,
     );
-    return { kind: "exit", code: 1 };
   }
   // 5. ONE broker for the runtime and the TUI (AGENTS §7).
   const permissions = new PermissionBroker(undefined, { holdUntilSet: true });
@@ -363,8 +379,7 @@ export async function joinRun(deps: JoinDeps): Promise<JoinResult> {
     runtime = await deps.attach(host, sessions, permissions);
   } catch (error) {
     leave();
-    write(`[${noun}] failed: ${message(error)}\n`);
-    return { kind: "exit", code: 1 };
+    return refuse(message(error));
   }
   // 6. A live relay: `prepare` (it freezes BEFORE this client opens, D5).
   let conn: ControlConn | null = null;
@@ -377,8 +392,7 @@ export async function joinRun(deps: JoinDeps): Promise<JoinResult> {
       await runtime.release();
       leave();
       if (prepared.kind === "refuse") {
-        write(`[error] ${deps.relayRefusal?.() ?? `${shown}: a detached run owns it`}\n`);
-        return { kind: "exit", code: 1 };
+        return refuse(deps.relayRefusal?.() ?? "a detached run owns it");
       }
       return { kind: "closing" };
     }
@@ -401,16 +415,14 @@ export async function joinRun(deps: JoinDeps): Promise<JoinResult> {
     conn?.close(); // the relay aborts
     await runtime.release();
     leave();
-    write(`[${noun}] failed: ${message(error)}\n`);
-    return { kind: "exit", code: 1 };
+    return refuse(message(error));
   }
   if (!attached && conn !== null) {
     // The relay has not opened its session yet: never seed it under the relay.
     conn.close();
     await runtime.release();
     leave();
-    write(`[error] ${shown}: the detached run is still starting; retry in a moment\n`);
-    return { kind: "exit", code: 1 };
+    return refuse("the detached run is still starting — retry in a moment");
   }
   // 8. `commit`: irrevocable on the relay's side; its last save is done at the ack.
   let wakePending = false;
@@ -423,10 +435,9 @@ export async function joinRun(deps: JoinDeps): Promise<JoinResult> {
     if (!acked && lockOf(dir) !== null) {
       await runtime.release();
       leave();
-      write(
-        `[error] ${shown}: the hand-over did not complete; the detached run still owns it — retry in a moment\n`,
+      return refuse(
+        "the hand-over did not complete; the detached run still owns it — retry in a moment",
       );
-      return { kind: "exit", code: 1 };
     }
     // No ack and its lock is dead: the relay died, this client is the owner.
   }
@@ -444,8 +455,7 @@ export async function joinRun(deps: JoinDeps): Promise<JoinResult> {
     } catch (error) {
       await runtime.release();
       leave();
-      write(`[${noun}] failed: ${message(error)}\n`);
-      return { kind: "exit", code: 1 };
+      return refuse(message(error));
     }
   }
   if (!attached && seeded.resume === null) {
@@ -598,12 +608,15 @@ export async function joinRun(deps: JoinDeps): Promise<JoinResult> {
       leave();
       lastOut();
       write(
-        closedBy === "closed"
-          ? `[${noun}] ${shown}: session closed by another terminal\n`
-          : closedBy === "gone"
-            ? // Gone while the link was down: no terminal is known to have closed it (Q10).
-              `[${noun}] ${shown}: the session ended in the ${noun}\n`
-            : `[${noun}] ${shown}: session deleted\n`,
+        say.info(
+          "attach.session_ended",
+          closedBy === "closed"
+            ? `${shown} · session closed by another terminal`
+            : closedBy === "gone"
+              ? // Gone while the link was down: no terminal is known to have closed it (Q10).
+                `${shown} · the session ended in the ${noun}`
+              : `${shown} · session deleted`,
+        ),
       );
       return;
     }
@@ -680,16 +693,22 @@ export async function joinRun(deps: JoinDeps): Promise<JoinResult> {
     const unsaved = await sessions.saver.drain();
     const saved = quit.saved && unsaved.length === 0;
     if (lost && existsSync(dir)) {
-      write(`[${noun}] ${shown}: another terminal is closing the run\n`);
+      write(say.info("attach.session_ended", `${shown} · another terminal is closing the run`));
     }
     // R2: never a silent detach. An unconfirmed save is said with `--rm` AND
     // without; "still in the workload" only when the daemon kept it.
     if (!saved) {
       const where =
         quit.sessionsKept > 0
-          ? `the session is still in the ${noun}: \`tentacle attach ${name}\` reopens it`
+          ? `the session is still in the ${noun}`
           : "the session ended, but its last save did not reach this laptop";
-      write(`[${noun}] ${shown}: ${UNSAVED_NOTE} — ${where}\n`);
+      write(
+        say.warning("session.not_saved", {
+          what: `${shown} · ${UNSAVED_NOTE}`,
+          why: where,
+          ...(quit.sessionsKept > 0 ? { next: `tentacle attach ${name}` } : {}),
+        }),
+      );
     }
     // 9. The ONE decision.
     const decided: QuitPlan =
@@ -706,7 +725,7 @@ export async function joinRun(deps: JoinDeps): Promise<JoinResult> {
     if (decided.kind === "stay") {
       if (decided.why !== undefined) {
         const detail = `not removed: ${decided.why} — tentacle rm ${name}`;
-        write(`[${noun}] ${shown} ${detail}\n`);
+        write(notRemoved(decided.why));
         writeRecord("idle", detail);
       } else if (!saved) {
         // No `--rm`: no delete to hold, and `quitPlan` gives no `why`: the
@@ -732,19 +751,27 @@ export async function joinRun(deps: JoinDeps): Promise<JoinResult> {
       removal.forgetError === undefined;
     if (removal.kind === "unreachable" || removal.kind === "failed") {
       const detail = `not removed: ${removal.reason} — tentacle rm ${name}`;
-      write(`[${noun}] ${shown} ${detail}\n`);
+      write(notRemoved(removal.reason));
       writeRecord("idle", detail);
     } else if (removal.forgetError !== undefined) {
       // The workload's fate and its index entry are two facts (relay.ts).
       const detail = `${removalFate(removal.kind)}, but its entry in the kept index stayed: ${removal.forgetError} — tentacle rm ${name}`;
-      write(`[${noun}] ${shown} ${detail}\n`);
+      write(
+        say.warning("run.not_removed", {
+          what: `${shown} · ${removalFate(removal.kind)}`,
+          why: `its entry in the kept index stayed: ${removal.forgetError}`,
+          next: `tentacle rm ${name}`,
+        }),
+      );
       writeRecord("idle", detail);
     } else if (removal.kind === "removed") {
-      (deps.info ?? write)(`[${noun}] removed ${shown}\n`);
+      (deps.info ?? write)(say.info("run.removed", `Removed ${shown}`));
     } else if (removal.kind !== "gone") {
       // `other`: the name now holds another tentacle workload (R3). Nothing was
       // deleted; the stale entry went with the run.
-      write(`[${noun}] ${shown}: ${removalFate(removal.kind)} — nothing was removed\n`);
+      write(
+        say.info("run.removed", `${shown} · ${removalFate(removal.kind)} · nothing was removed`),
+      );
     }
     // 10. The net LAST (§7); a completed removal takes the run dir — the lock
     // and my presence with it; else they go now.

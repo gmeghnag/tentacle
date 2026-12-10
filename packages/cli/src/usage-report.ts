@@ -203,7 +203,8 @@ function toolSummary(tools: readonly ToolRow[]): string[] {
 export function formatUsage(report: UsageReport): string {
   const { rows, totals } = report;
   if (rows.length === 0) {
-    return "[usage] no token usage was recorded in this session's current segment\n";
+    // Nothing to tabulate: the caller says so on stderr (`logs.no_usage`), stdout stays empty.
+    return "";
   }
   const cells = rows.map((row) => ({
     round: roundLabel(row),
@@ -253,14 +254,48 @@ export function formatUsage(report: UsageReport): string {
     cached: totals.cachedRows === 0 ? "—" : String(totals.cachedPromptTokens),
     modelS: rows.some((r) => r.modelMs !== undefined) ? seconds(totals.modelMs) : "—",
   };
-  const out = [
-    line(header),
-    ...cells.map(line),
-    line(total),
-    ...toolSummary(report.tools),
-    totals.cachedRows === 0
-      ? `[usage] ${totals.rounds} round(s), ${totals.promptTokens} in / ${totals.completionTokens} out (the provider reported no cache split)\n`
-      : `[usage] ${totals.rounds} round(s), ${totals.promptTokens} in / ${totals.completionTokens} out, ${totals.cachedPromptTokens} of the input served from cache (over ${totals.cachedRows} round(s))\n`,
-  ];
-  return out.join("\n");
+  const out = [line(header), ...cells.map(line), line(total), ...toolSummary(report.tools)];
+  // The `total` row already says the sums (OD5: no prose line under it).
+  return `${out.join("\n")}\n`;
+}
+
+/** Sub-agent spend, added to a one-shot's summary when any ran. */
+export interface SubagentSpend {
+  readonly rounds: number;
+  readonly prompt: number;
+  readonly completion: number;
+}
+
+/**
+ * OD5: the ONE usage summary, `k=v` with the keys scripts grep (`rounds=
+ * prompt= cached= completion=`), framed by its caller (`Usage · …`). No usage
+ * reported: `not reported`, with the wall time all the same.
+ */
+export function usageSummary(
+  t: UsageTotals,
+  extra: { readonly wallMs?: number; readonly subagent?: SubagentSpend } = {},
+): string {
+  const wall = extra.wallMs === undefined ? [] : [`wall=${(extra.wallMs / 1000).toFixed(1)}s`];
+  const parts: string[] =
+    t.rounds === 0
+      ? ["not reported ·", ...wall]
+      : [
+          `rounds=${t.rounds}`,
+          `prompt=${t.promptTokens}`,
+          `cached=${t.cachedRows === 0 ? "—" : t.cachedPromptTokens}`,
+          `completion=${t.completionTokens}`,
+          ...wall,
+          ...(t.cachedRows > 0 && t.cachedRows < t.rounds
+            ? [`cachedRounds=${t.cachedRows}/${t.rounds}`]
+            : []),
+        ];
+  const sub = extra.subagent;
+  if (sub !== undefined && sub.rounds > 0) {
+    parts.push(
+      `subagentRounds=${sub.rounds}`,
+      `subagentPrompt=${sub.prompt}`,
+      `subagentCompletion=${sub.completion}`,
+    );
+  }
+  return parts.join(" ").replace(/ ·$/, "");
 }

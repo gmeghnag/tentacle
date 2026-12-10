@@ -15,6 +15,7 @@ import type { DaemonRecord } from "@tentacle/daemon";
 import { formatMount } from "./kept.ts";
 import { isIdArg, isPathArg, shellFolder } from "./ps-how.ts";
 import type { PsSession } from "./ps-view.ts";
+import { type Voice, createVoice } from "./say.ts";
 import { pickDaemon } from "./serve-pick.ts";
 import { untrustedText } from "./untrusted-text.ts";
 
@@ -326,11 +327,17 @@ function noDaemonHere(idx: AttachIndexes): string {
  * deprecation line on stderr, then it RUNS as `attach` with the same arguments.
  * The line never repeats the arguments (a `--pair` line may carry a token).
  */
-export function renamedConnect(args: readonly string[]): string | undefined {
+export function renamedConnect(
+  args: readonly string[],
+  say: Voice = createVoice({ colour: false }),
+): string | undefined {
   if (args[0] !== "connect") {
     return undefined;
   }
-  return "[deprecated] `tentacle connect` is now `tentacle attach` (same arguments; `--pair` / `--forget` moved to `tentacle pair`) — `connect` goes away in the next minor";
+  return say.warning("attach.deprecated", {
+    what: "`tentacle connect` is now `tentacle attach`",
+    why: "same arguments; `--pair` / `--forget` moved to `tentacle pair` · `connect` goes away in the next minor",
+  });
 }
 
 /**

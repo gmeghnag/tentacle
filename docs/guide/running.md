@@ -16,8 +16,8 @@ subcommand, so a one-shot prompt that starts with one needs `--` first:
 
 **`run`: in a new Kubernetes pod or Docker/Podman container.** tentacle
 creates it, copies itself in (the pod binaries from [Install](../../INSTALL.md)), and
-by default leaves it up on exit (also on Ctrl+C), printing one line,
-`[container] <name> still running · tentacle attach <name>` (`[pod]` on Kubernetes),
+by default leaves it up on exit (also on Ctrl+C), printing two lines,
+`<name> still running` and then `tentacle attach <name>` (both dim), the command alone on its line,
 to come back — printed once the TUI opens, never before a setup failure.
 Informational status lines are dim grey on a terminal (not with `NO_COLOR`).
 The pod daemon's own stderr is never printed: it goes to `daemon.log` in the run's

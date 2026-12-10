@@ -187,7 +187,7 @@ describe("daemonStopCommand (the IO around the plan)", () => {
     const r = rig({ candidates: () => [] });
     expect(await daemonStopCommand({}, r.deps)).toBe(0);
     expect(r.killed).toEqual([]);
-    expect(r.err.join("")).toContain(`no tentacle daemon runs for ${CWD}`);
+    expect(r.err.join("")).toContain(`No tentacle daemon runs for ${CWD}`);
   });
 
   test("an unproven pid ⇒ exit 1, no signal at all", async () => {
@@ -245,7 +245,7 @@ describe("daemonStopCommand (the IO around the plan)", () => {
     ).toBe(130);
     expect(no.killed).toEqual([]);
     expect(asked[0]).toContain("stop it anyway?");
-    expect(no.err.join("")).toContain("refused: nothing was signalled");
+    expect(no.err.join("")).toContain("you declined: nothing was signalled");
 
     const yes = rig({ list: listed });
     expect(await daemonStopCommand({}, { ...yes.deps, ask: async () => "y" })).toBe(0);
@@ -274,7 +274,7 @@ describe("daemonStopCommand (the IO around the plan)", () => {
     expect(await daemonStopCommand({}, r.deps)).toBe(2);
     expect(r.killed).toEqual([]);
     expect(r.err.join("")).toContain(
-      "cannot tell whether a turn is running (not responding) — pass --yes to cut it",
+      "cannot tell whether a turn is running (not responding) — a cut turn is closed at the next start\ntentacle daemon stop --yes",
     );
   });
 

@@ -160,8 +160,10 @@ describe("one-shot (D5): the answer alone on stdout, the trace on stderr", () =>
     }
     expect(r.code).toBe(0);
     expect(r.out).toBe("The answer is 42.\n");
-    expect(r.err).toContain("[tool] fs_write");
-    expect(r.err).toContain("[diff] a.txt");
+    // OD4: the trace is the chat drawn plain; no `[tag]` line is left.
+    expect(r.err).toContain("● Write ");
+    expect(r.err).toContain("  ⎿ a.txt +");
+    expect(r.err).not.toMatch(/^\[[a-z]/m);
     expect(r.err).not.toContain("The answer");
   });
 
@@ -179,7 +181,7 @@ describe("one-shot (D5): the answer alone on stdout, the trace on stderr", () =>
     expect(r.code).toBe(0);
     expect(r.out).toBe("The answer is 42.\n");
     expect(r.err).toMatch(
-      /(^|\n)\[usage\] rounds=2 prompt=300 cached=210 completion=30 wall=\d+\.\ds\n$/,
+      /(^|\n)Usage · rounds=2 prompt=300 cached=210 completion=30 wall=\d+\.\ds\n$/,
     );
   });
 
@@ -196,7 +198,7 @@ describe("one-shot (D5): the answer alone on stdout, the trace on stderr", () =>
     expect(r.code).toBe(1);
     expect(r.out).toBe("");
     expect(r.err).toMatch(
-      /\[error\] [^\n]*\n\[usage\] rounds=0 \(the provider reported no usage\) wall=\d+\.\ds\n$/,
+      /Error · Couldn't finish the turn\n {2}⎿ [^\n]*\n(?: {4}[^\n]*\n)*Usage · not reported · wall=\d+\.\ds\n$/,
     );
   }, 20000);
 });
@@ -269,15 +271,15 @@ describe("ps (data on stdout only)", () => {
 });
 
 describe("serve (D2): every line is a log, on stderr", () => {
-  test("listening, audit, notice and error lines: stdout empty", async () => {
+  const runDaemon = async (args: string[]) => {
     let stop = (): void => {};
     const settled = (): boolean => stop !== noop;
     const noop = stop;
-    const done = capture(["daemon"], {
+    const done = capture(args, {
       startDaemon: async (_config, options) => {
-        options.onAudit?.("audit line");
+        options.onAudit?.("relay-ready 3f2a91c0");
         options.onNotice?.("notice line");
-        options.onError?.(new Error("boom"));
+        options.onError?.(new Error("boom\nsecond line"));
         queueMicrotask(() => {
           stop = () => void process.emit("SIGINT");
         });
@@ -294,12 +296,40 @@ describe("serve (D2): every line is a log, on stderr", () => {
     } finally {
       stop();
     }
-    const r = await done;
+    return await done;
+  };
+
+  test("listening, audit, notice and error lines: stdout empty, one frame (eval Q4)", async () => {
+    const r = await runDaemon(["daemon", "--mcp-token", "tok"]);
     expect(r.code).toBe(0);
     expect(r.out).toBe("");
-    expect(r.err).toContain("daemon listening on ws://127.0.0.1:1");
-    expect(r.err).toContain("[daemon] audit line");
-    expect(r.err).toContain("[daemon] error: boom");
+    const lines = r.err.split("\n").filter((l) => l !== "");
+    // Every line is `HH:MM:SS <event>[ k=v…]`, except the one dim command to act on (OD3).
+    const hint = lines.filter((l) => !/^\d\d:\d\d:\d\d [a-z][a-z0-9-]*( |$)/.test(l));
+    expect(hint).toHaveLength(1);
+    expect(hint[0]).toStartWith("claude mcp add");
+    expect(r.err).not.toContain("[daemon]");
+    expect(r.err).toMatch(/^\d\d:\d\d:\d\d listening url=ws:\/\/127\.0\.0\.1:1$/m);
+    expect(r.err).toMatch(/^\d\d:\d\d:\d\d relay-ready 3f2a91c0$/m);
+    expect(r.err).toMatch(/^\d\d:\d\d:\d\d notice text="notice line"$/m);
+    // A multi-line message stays one line (F2).
+    expect(r.err).toMatch(/^\d\d:\d\d:\d\d turn-error why="boom second line"$/m);
+    expect(r.err).toMatch(/^\d\d:\d\d:\d\d mcp url=\S+\/mcp access="[^"]+"$/m);
+  });
+
+  test("--json: every line is an object, a log line with `at`, nothing is cli.text (F3)", async () => {
+    const r = await runDaemon(["--json", "daemon", "--mcp-token", "tok"]);
+    expect(r.code).toBe(0);
+    const objs = r.err
+      .split("\n")
+      .filter((l) => l !== "")
+      .map((l) => JSON.parse(l) as { level: string; code: string; at?: string });
+    expect(objs.some((o) => o.code === "cli.text")).toBe(false);
+    for (const o of objs.filter((o) => o.level !== "command")) {
+      expect(o).toMatchObject({ level: "log", code: "daemon.log" });
+      expect(typeof o.at).toBe("string");
+    }
+    expect(objs.filter((o) => o.level === "command")).toHaveLength(1);
   });
 });
 
@@ -366,7 +396,7 @@ describe("run --detach (D1): the name on stdout only when stdout is not a termin
       const failed = await detached(false, true);
       expect(failed.code).toBe(1);
       expect(failed.out).toBe("");
-      expect(failed.err).toContain("the detached run did not start");
+      expect(failed.err).toContain("Couldn't start the detached run in");
     } finally {
       await rm(join(dir, "config", "kept"), { recursive: true, force: true });
       await rm(join(dir, "config", "runs"), { recursive: true, force: true });
@@ -375,21 +405,22 @@ describe("run --detach (D1): the name on stdout only when stdout is not a termin
 });
 
 describe("colour follows stderr (the stream the styled lines are written to)", () => {
-  test("`info` lines are grey on stderr when `colour` is on; stdout never carries escapes", async () => {
-    // Mutation: style `info` by the stdout's facts → `colour:false` still grey, or out grey.
+  test("`info` lines are dim on stderr when `colour` is on (the voice main hands the engine); stdout never carries escapes", async () => {
+    // Mutation: build the engine's voice from the stdout's facts → `colour:false` still dim, or out dim.
     const run = (colour: boolean) =>
       capture([...["run", "--engine", "docker", "--no-mount", "--image", "x"], "--name", "box"], {
         colour,
         startEngineRuntime: async (_config, deps) => {
-          deps.info?.("[container] creating box\n");
+          deps.info?.(deps.voice?.progress("run.phase", "Creating box…") ?? "no voice\n");
           throw new Error("stop here");
         },
       });
     const on = await run(true);
-    expect(on.err).toContain("\x1b[90m[container] creating box\x1b[39m\n");
+    expect(on.err).toContain("\x1b[2mCreating box…\x1b[22m\n");
+    expect(on.err).not.toContain("\x1b[90m"); // one grey (OD6)
     expect(on.out).toBe("");
     const off = await run(false);
-    expect(off.err).toContain("[container] creating box\n");
+    expect(off.err).toContain("Creating box…\n");
     expect(off.err).not.toContain("\x1b[");
   });
 });
@@ -433,7 +464,7 @@ describe("the startup spinner follows the terminal `log` writes to (stderr)", ()
       const r = await provision();
       expect(r.code).toBe(1);
       expect(r.err).not.toContain(HIDE_CURSOR);
-      expect(r.err).toMatch(/\[container\] creating \S+ \(image x\)/);
+      expect(r.err).toMatch(/Creating \S+ \(image x\)/);
       expect(r.out).toBe("");
     } finally {
       if (real) {

@@ -189,7 +189,7 @@ describe("a one-shot run is a saved session", () => {
     const r = await run(["--", "go"]);
     expect(r.code).toBe(1);
     expect(r.out).toBe("");
-    expect(r.err).toContain("[error] model request failed with status 400");
+    expect(r.err).toContain("⎿ model request failed with status 400");
     expect(r.err).not.toContain("ModelRequestError");
     expect(r.err).not.toContain("TurnFailedError");
     const uid = uidOf(r.err);
@@ -197,7 +197,7 @@ describe("a one-shot run is a saved session", () => {
     const end = entries.filter((e) => e.type === "turn_end").at(-1);
     expect(end?.stopReason).toBe("error");
     expect(entries.some((e) => e.message?.role === "user")).toBe(true);
-    expect(r.err.trimEnd().split("\n").at(-1)).toContain("[usage] rounds=0");
+    expect(r.err.trimEnd().split("\n").at(-1)).toContain("Usage · not reported");
   });
 
   test("5: the request offers exactly today's tools, and no title request is sent", async () => {
@@ -237,7 +237,7 @@ describe("a one-shot run is a saved session", () => {
     expect(r.code).toBe(0);
     expect(r.out).toBe("done 42\n");
     expect(r.err.match(/Warning · Session \S+ not saved/g)?.length).toBe(1);
-    expect(r.err.trimEnd().split("\n").at(-1)).toContain("[usage] rounds=1");
+    expect(r.err.trimEnd().split("\n").at(-1)).toContain("Usage · rounds=1");
   });
 
   test("7: Ctrl+C mid-turn: saved, and the turn closed as cancelled", async () => {
@@ -347,7 +347,7 @@ describe("a one-shot run is a saved session", () => {
     ];
     const r = await run(["--", "go"]);
     expect(r.code).toBe(0);
-    expect(r.err.match(/\[background\] job /g)?.length ?? 0).toBe(1);
+    expect(r.err.match(/○ Job /g)?.length ?? 0).toBe(1);
   });
 
   test("10: an MCP tool is in the first request", async () => {

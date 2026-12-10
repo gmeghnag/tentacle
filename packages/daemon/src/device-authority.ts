@@ -225,6 +225,17 @@ const EMPTY: Snapshot = {
   broken: false,
 };
 
+/** Why a key was refused (the audit line's reason). */
+export type DeviceRefusalReason = "revoked" | "unknown" | "mismatch" | "unavailable";
+export interface DeviceRefusal {
+  readonly id: string;
+  readonly reason: DeviceRefusalReason;
+}
+/** Bound of the revoked-id set and of the refusal rate-limit map. */
+const REFUSAL_CAP = 256;
+/** One refusal line per id+reason per this long. */
+const REFUSAL_REPEAT_MS = 60_000;
+
 export class DeviceAuthority {
   private readonly store: string;
   /** This serve's project (§2): the scope of every verdict. */
@@ -246,6 +257,14 @@ export class DeviceAuthority {
   private readonly held = new Set<string>();
   /** Ids that left, waiting for the next poll to report them. */
   private readonly removed = new Set<string>();
+  /**
+   * Ids that left the registry during THIS process's lifetime, newest last
+   * (cap 256, oldest dropped): what tells `revoked` from `unknown` in the
+   * refusal line. In memory only: after a restart a revoked key reads `unknown`.
+   */
+  private readonly revokedIds = new Set<string>();
+  /** `<id8> <reason>` -> last line time, for the refusal rate limit (bounded). */
+  private readonly refusalSeen = new Map<string, number>();
   /** A read failure is worth ONE line per fault, not one per handshake (F14). */
   private readonly reported = new Set<"registry" | "identity">();
   /** One audit line per refused entry and reason (a replayed message 1 must not flood the log). */
@@ -362,6 +381,46 @@ export class DeviceAuthority {
       return { kind: "pairing", allow: true, maxMessageBytes: PAIRING_MAX_MESSAGE_BYTES };
     }
     return false;
+  }
+
+  /**
+   * Why `authorize` just refused `remoteStatic`: for ONE audit line, never a
+   * decision. Read-only (no store write, no audit); the id is derived from the
+   * key, so it works even when the store is broken. `revoked` is known only for
+   * a key that left the registry while this process ran.
+   */
+  refusalOf(remoteStatic: Uint8Array): DeviceRefusal {
+    const id = deviceIdOf(remoteStatic);
+    const snapshot = this.snapshot;
+    if (this.stopped || snapshot.broken || snapshot.identity === undefined) {
+      return { id, reason: "unavailable" };
+    }
+    if (snapshot.devices.has(id) || snapshot.adoptable.has(id)) {
+      return { id, reason: "mismatch" };
+    }
+    return { id, reason: this.revokedIds.has(id) ? "revoked" : "unknown" };
+  }
+
+  /** The refusal line `device-refused <id8> <reason>`, once per id+reason per minute. */
+  auditRefusal(refusal: DeviceRefusal): void {
+    const key = `${refusal.id.slice(0, 8)} ${refusal.reason}`;
+    const at = this.now();
+    const last = this.refusalSeen.get(key);
+    if (last !== undefined && at - last < REFUSAL_REPEAT_MS) {
+      return;
+    }
+    this.refusalSeen.delete(key);
+    this.refusalSeen.set(key, at);
+    if (this.refusalSeen.size > REFUSAL_CAP) {
+      const oldest = this.refusalSeen.keys().next().value;
+      if (oldest !== undefined) this.refusalSeen.delete(oldest);
+    }
+    this.onAudit?.(`device-refused ${key}`);
+  }
+
+  /** How many refusal keys the rate limit holds (a test's bound check). */
+  refusalTrackedCount(): number {
+    return this.refusalSeen.size;
   }
 
   /**
@@ -543,6 +602,12 @@ export class DeviceAuthority {
       if (reset || !(next.broken || next.devices.has(id) || next.adoptable.has(id))) {
         this.held.delete(id);
         this.removed.add(id);
+        this.revokedIds.delete(id);
+        this.revokedIds.add(id);
+        if (this.revokedIds.size > REFUSAL_CAP) {
+          const oldest = this.revokedIds.values().next().value;
+          if (oldest !== undefined) this.revokedIds.delete(oldest);
+        }
       }
     }
     for (const id of [...next.devices, ...next.adoptable]) {
