@@ -404,3 +404,21 @@ TRUE (the e2e test confirms it).
 
 **Executor:** production code matches the plan exactly, and the tests are non-vacuous. The
 executor skipped the full gate, which is where #1 shows up.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-10* (fresh context; same model as the plan's author, a different model from the executor)
+
+**Verdict: PASS.**
+
+- **#1 FIXED** (`bd4e1855`). `TURN_LOST_NOTICE` (`packages/tui/src/state.ts:514-516`) is
+  now `Connection lost: turn interrupted, type to continue`, the Review's option (a). The
+  same string was updated in the 3 tests and the changelog fragment.
+- **Mutation:** with the old text put back in `state.ts`, 4 tests fail: 2 in the wording
+  test, `historyNotice`, and the state test. Reverted afterwards; `git status` is clean.
+- **Gate:** `bun run test` gives 26527 pass, 24 skip, 0 fail. `bun run lint`: clean.
+  `bun run typecheck`: clean.
+- **Regressions:** none. The diff changes only text.
+- **Low, for the owner:** the shown text no longer matches the text the owner approved on
+  2026-11-07 (Execution says so). The owner should confirm the new wording before release.
+  Reverting is a one-line change.
