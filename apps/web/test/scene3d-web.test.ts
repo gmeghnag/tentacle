@@ -88,7 +88,7 @@ describe("isSceneBlock / isWebBlockRow (OD9)", () => {
 });
 
 describe("rowOptions (OD6)", () => {
-  test("600 CSS px × the device ratio, 4:3, the scheme's palette, the locale", () => {
+  test("720 CSS px (the prose column) × the device ratio, 4:3, the scheme's palette, the locale", () => {
     const o = rowOptions(true, 2, "it-IT", null);
     expect(o).toEqual({
       palette: darkPalette,
@@ -97,9 +97,9 @@ describe("rowOptions (OD6)", () => {
       locale: "it-IT",
       selected: null,
     });
-    expect(WEB_SCENE3D_WIDTH).toBe(600);
+    expect(WEB_SCENE3D_WIDTH).toBe(720);
     const v = scene3dRowView(sceneRow("s"), o);
-    expect(v?.kind === "scene" ? [v.poster.width, v.poster.height] : null).toEqual([1200, 900]);
+    expect(v?.kind === "scene" ? [v.poster.width, v.poster.height] : null).toEqual([1440, 1080]);
     expect(rowOptions(false, 1, "en", 0).palette).toBe(lightPalette);
   });
 
@@ -108,9 +108,9 @@ describe("rowOptions (OD6)", () => {
       const v = scene3dRowView(sceneRow("s"), rowOptions(false, dpr, "en", null));
       return v?.kind === "scene" ? v.poster.width : null;
     };
-    expect(at(5)).toBe(1800);
-    expect(at(Number.NaN)).toBe(600);
-    expect(at(0)).toBe(600);
+    expect(at(5)).toBe(2048);
+    expect(at(Number.NaN)).toBe(720);
+    expect(at(0)).toBe(720);
   });
 });
 

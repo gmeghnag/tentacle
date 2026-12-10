@@ -27,6 +27,7 @@ import { secureChannelFactory } from "@tentacle/client/secure-channel";
 import type { WebLinkCode, WebLinkGranted } from "@tentacle/client/web-link";
 import { PermissionBroker } from "@tentacle/core";
 import {
+  type ArtifactMeta,
   type AttachmentRef,
   type DocumentContent,
   DomainErrorCode,
@@ -186,6 +187,8 @@ export interface WebSession {
   attach(files: readonly AttachFile[]): Promise<void>;
   /** Remove a chip; an upload still running is aborted. */
   removeChip(key: string): void;
+  /** One presented artifact's bytes, verified against `meta` (`artifact/read`); rejects when refused or gone. */
+  readArtifact(meta: ArtifactMeta): Promise<Uint8Array>;
   close(): void;
 }
 
@@ -579,6 +582,7 @@ export async function startWebSession(input: StartInput): Promise<WebSession | n
     },
     attach,
     removeChip,
+    readArtifact: (meta) => session.readArtifact(meta),
     close() {
       ended = true;
       own?.control.abort();

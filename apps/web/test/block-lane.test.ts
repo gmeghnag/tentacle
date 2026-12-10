@@ -7,8 +7,10 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { MdBlock } from "../../mobile/src/markdown.ts";
 import {
+  LANE_CLASS,
   type LaneKind,
   PROSE_MAX_PX,
+  VISUAL_LANE,
   WIDE_MAX_PX,
   laneCss,
   mdBlockLane,
@@ -35,6 +37,13 @@ describe("block lanes", () => {
     for (const [kind, lane, align] of cases) {
       expect({ kind, ...rowLane({ kind }) }).toEqual({ kind, lane: lane as never, align });
     }
+  });
+
+  test("a visual tool row (chart, diagram, scene, image) is the PROSE lane: same left edge as prose", () => {
+    expect(VISUAL_LANE).toBe("prose");
+    expect(rowLane({ kind: "tool", visual: true })).toEqual({ lane: "prose", align: "start" });
+    expect(rowLane({ kind: "tool", visual: false })).toEqual({ lane: "wide", align: "start" });
+    expect(LANE_CLASS[VISUAL_LANE]).toBe("lane-prose");
   });
 
   test("every markdown block kind maps to its lane", () => {

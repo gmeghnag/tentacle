@@ -9,7 +9,9 @@ import { join } from "node:path";
 import { summarizeScene, validateScene } from "@tentacle/core";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { scene3dRowView } from "../../mobile/src/scene3d-row.ts";
 import type { ToolRow } from "../../mobile/src/transcript-rows.ts";
+import { rowOptions } from "../src/scene3d-web.ts";
 import { TranscriptTool } from "../src/transcript/Scene3dRow.tsx";
 
 const SCENE = {
@@ -68,6 +70,30 @@ describe("the scene row (server markup)", () => {
     expect(out).toContain("Balcone · 3D");
     expect(out).toContain("Questa scena richiede una versione più recente");
     expect(out).not.toContain("s3-view");
+  });
+});
+
+describe("the scene row sits in the prose column (docs/feat/web-inline-visuals.md OD1/OD5)", () => {
+  const css = readFileSync(join(import.meta.dir, "..", "src", "styles.css"), "utf8");
+  const rule = (selector: string): string =>
+    css.match(new RegExp(`${selector.replace(".", "\\.")}\\s*\\{[^}]*\\}`))?.[0] ?? "";
+
+  test("the row carries the prose lane class, not the wide one", () => {
+    const out = html(row());
+    expect(out).toContain("lane-prose");
+    expect(out).not.toContain("lane-wide");
+  });
+
+  test(".s3-row has no max-width of its own (the lane sets the width) and the box stays 4:3", () => {
+    expect(rule(".s3-row")).not.toBe("");
+    expect(rule(".s3-row")).not.toContain("max-width");
+    expect(css).not.toContain("max-width: 600px");
+    expect(rule(".s3-box")).toContain("aspect-ratio: 4 / 3");
+  });
+
+  test("the poster is asked at the column's 720 px", () => {
+    const v = scene3dRowView(row(), rowOptions(false, 1, "en", null));
+    expect(v?.kind === "scene" ? v.poster.width : null).toBe(720);
   });
 });
 

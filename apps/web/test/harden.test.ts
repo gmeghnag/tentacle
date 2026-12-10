@@ -8,12 +8,23 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SCENE3D_RENDERER_PATH, scene3dPageInfo } from "@tentacle/core";
-import { buildDigest, harden, scene3dCspHashes, sriOf, webCsp } from "../build/harden.ts";
+import { RENDERER_PAGE_PATH } from "../../mobile/src/diagram-renderer-page.ts";
+import {
+  buildDigest,
+  diagramCspHashes,
+  harden,
+  scene3dCspHashes,
+  sriOf,
+  webCsp,
+} from "../build/harden.ts";
 
 const ROOT = join(import.meta.dir, "..", "..", "..");
 const page = readFileSync(join(ROOT, SCENE3D_RENDERER_PATH), "utf8");
 const hashes = scene3dCspHashes(page);
-const CSP = webCsp(hashes);
+const diagramPage = readFileSync(join(ROOT, RENDERER_PAGE_PATH), "utf8");
+const dHashes = diagramCspHashes(diagramPage);
+const CSP = webCsp(hashes, dHashes);
+const DSCRIPTS = dHashes.scripts.join(" ");
 const b64sha = (s: string) => createHash("sha256").update(s, "utf8").digest("base64");
 
 const enc = (s: string) => new TextEncoder().encode(s);
@@ -68,17 +79,41 @@ describe("the scene3d page's CSP hashes (docs/feat/web-scene3d-view.md OD2)", ()
   });
 });
 
+describe("the diagram page's CSP hashes (docs/feat/web-inline-visuals.md OD3)", () => {
+  const bodies = [...diagramPage.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1] ?? "");
+
+  test("one exact hash per inline script (mermaid, driver), no style hash", () => {
+    expect(bodies.length).toBe(2);
+    expect(dHashes.scripts).toEqual([
+      `'sha256-${b64sha(bodies[0] ?? "")}'`,
+      `'sha256-${b64sha(bodies[1] ?? "")}'`,
+    ]);
+  });
+
+  test("a hand-edited driver, a third script or a style element fails", () => {
+    expect(() =>
+      diagramCspHashes(diagramPage.replace("(function () {", "(function () { void 0;")),
+    ).toThrow(/driver/);
+    expect(() =>
+      diagramCspHashes(diagramPage.replace("</body>", "<script>1</script></body>")),
+    ).toThrow(/not two/);
+    expect(() =>
+      diagramCspHashes(diagramPage.replace("</head>", "<style>a{}</style></head>")),
+    ).toThrow(/style/);
+  });
+});
+
 describe("harden", () => {
   test("the policy is the plan's, with the official relay as the only connect-src", () => {
     expect(CSP).toBe(
-      `default-src 'none'; script-src 'self' 'wasm-unsafe-eval' ${hashes.script}; style-src 'self' ${hashes.style}; img-src 'self' data:; connect-src wss://relay.tentacle.so; base-uri 'none'; form-action 'none'`,
+      `default-src 'none'; script-src 'self' 'wasm-unsafe-eval' ${hashes.script} ${DSCRIPTS}; style-src 'self' ${hashes.style}; img-src 'self' data:; connect-src wss://relay.tentacle.so; base-uri 'none'; form-action 'none'`,
     );
   });
 
   test("'wasm-unsafe-eval' only in script-src (WebAssembly compile), never JS eval or unsafe-inline", () => {
     const directives = CSP.split("; ");
     expect(directives.filter((d) => d.includes("'wasm-unsafe-eval'"))).toEqual([
-      `script-src 'self' 'wasm-unsafe-eval' ${hashes.script}`,
+      `script-src 'self' 'wasm-unsafe-eval' ${hashes.script} ${DSCRIPTS}`,
     ]);
     expect(CSP.includes("'unsafe-eval'")).toBe(false);
     expect(CSP.includes("'unsafe-inline'")).toBe(false);

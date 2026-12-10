@@ -1,0 +1,1 @@
+- **Charts, diagrams and 3D scenes now appear inside the web conversation.** They are drawn at the reading width where the tool result arrived — no card, no side panel — like on the phone; a chart is an SVG, a diagram an inert image, a 3D scene as wide as the text. A chart or diagram that cannot be drawn stays the plain tool line.
