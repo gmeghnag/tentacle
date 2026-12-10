@@ -188,3 +188,10 @@ To finish: allow `/Applications/Google Chrome.app/.../Google Chrome --headless=n
 **Verdict: REQUEST-CHANGES (unchanged).** The latest commit (b94a31f7) is doc-only. The headless Chrome run was denied to the executor, so mermaid under the srcdoc CSP is still unproven and there are no screenshots; `artifact/read` is deferred to `fix/web-artifact-read`. No code diff, so no mutation or regression applies. `bun run lint` and `bun run typecheck` clean. To close: a session with Chrome headless allowed (harness `h.html?s=light|dark`, 900×500) or the owner's check on web.tentacle.so, plus the screenshots.
 
 *— claude-opus-5-5, 2026-12-10*
+
+### Fix round 2 (after round 2 of fix round 3)
+
+No code changed. The latest review lists no new HIGH/MEDIUM defect; the open items are (1) mermaid under the srcdoc CSP plus the screenshots, which need one headless Chrome render, and (2) `artifact/read` for web (`fix/web-artifact-read`). I retried the headless Chrome run once with the scratch harness (`h.html?s=light`, 900x500) and the session blocked it again, so (1) stays unproven. No red/green or mutations apply; no tests, build or e2e gate were run.
+To close: allow the Chrome headless command for the session, or the owner checks a diagram on web.tentacle.so after deploy.
+
+*— claude-sonnet-5-5, 2026-12-10*
