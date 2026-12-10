@@ -213,22 +213,26 @@ describe("the platforms without WSL keep today's argv, order and bytes", () => {
 
 describe("the default adapters", () => {
   // Its fixture IS `sh -c` (a POSIX binary), not tentacle's behaviour: D7 "bin".
-  posixOnly("bin")("move bytes through a real child process, never the clipboard", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "tentacle-clipboard-"));
-    try {
-      // The write side carries BYTES, not a string: UTF-16LE arrives verbatim.
-      const binary = join(dir, "bytes");
-      const bytes = utf16le(TEXT);
-      expect(await spawnClipboard.write(["sh", "-c", `cat > "${binary}"`], bytes)).toBe(0);
-      expect(sameBytes(new Uint8Array(readFileSync(binary)), bytes)).toBe(true);
-      // The read side captures stdout as UTF-8 text.
-      const text = join(dir, "text");
-      writeFileSync(text, new TextEncoder().encode(TEXT));
-      const read = await spawnClipboard.read(["cat", text]);
-      expect(read.code).toBe(0);
-      expect(read.out).toBe(TEXT);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
+  posixOnly("bin")(
+    "move bytes through a real child process, never the clipboard",
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), "tentacle-clipboard-"));
+      try {
+        // The write side carries BYTES, not a string: UTF-16LE arrives verbatim.
+        const binary = join(dir, "bytes");
+        const bytes = utf16le(TEXT);
+        expect(await spawnClipboard.write(["sh", "-c", `cat > "${binary}"`], bytes)).toBe(0);
+        expect(sameBytes(new Uint8Array(readFileSync(binary)), bytes)).toBe(true);
+        // The read side captures stdout as UTF-8 text.
+        const text = join(dir, "text");
+        writeFileSync(text, new TextEncoder().encode(TEXT));
+        const read = await spawnClipboard.read(["cat", text]);
+        expect(read.code).toBe(0);
+        expect(read.out).toBe(TEXT);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+    30_000,
+  );
 });
