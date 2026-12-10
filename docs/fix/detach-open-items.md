@@ -430,4 +430,51 @@ timer once.
 
 ## Review
 
-*— (reviewer), (date)*
+*— claude-opus-5-5, 2026-12-10* (fresh context; same model family as the
+planner, a different model from the executor)
+
+**Verdict: APPROVE** (no HIGH/MEDIUM). Live use is still owed (Execution says
+NOT done): the task stays `execution` until the owner checks the timer once.
+
+**Gate:** touched files 209 pass / 0 fail; `bun run lint` clean; `bun run
+typecheck` clean. Full `bun run test`: run 1 had 2 fails, run 2 had 1 fail
+(`diagram-wiring.test.ts`, mermaid under parallel load; it passes alone and is
+untouched by this diff), run 3 had 26924 pass / 24 skip / 0 fail.
+
+**Mutations** (each reverted; tree byte-identical, `git status` clean):
+- daemon `snapshotTurn` always sends `{ turnId }` → the journey row and the
+  history-cut row go red;
+- `useSessionLink` ignores `startedAt` → the 90 s TUI row goes red;
+- `dispose` without the seal → the persist row goes red.
+
+**Premises checked:** `seal`/`flush` sealed early return and the suppressed
+error (`local-runtime.ts:715,722`) TRUE. `release` uses the same shape (`:1702`)
+TRUE. `turns.set` sites TRUE: 4192/4414 are stamped; 1502/1768 (restored and
+resumed) and 4452 (unstarted end) are not. The client default clock is
+`Date.now` (`remote-client.ts:611`), the same domain as the hook's `Date.now()`
+TRUE. No detached-run net reads `saveConfirmed` after `dispose`: `attach-run.ts`
+only calls `release`/`quit`; `main.ts:2490` disposes only without `finish` TRUE.
+
+**Attacks tried:**
+1. *`allFlushed` timeout (3 s) then seal.* An in-flight read that fails later
+   is now silent. That error was a true failure before. But `dispose` runs in
+   teardown after Ink has unmounted, so its notice had nowhere visible to go.
+   `release` has shipped the same behaviour. Low risk, no finding.
+2. *A turn this client already tracks* (reconnect): `turnFor(...) ??` keeps its
+   start. Holds.
+3. *Skew or a lying pod:* the age is a duration, converted with the receiver's
+   clock. The hook clamps it to `now` (pinned by the future-start row). It is
+   display only, with no effect on the laptop (§7 "a pod is not trusted").
+   Holds.
+4. *Forward compat:* the new field is optional in a strip schema, and the
+   absent-field row is pinned in `snapshot-times.test.ts`. No `protocol.d/`
+   note is needed. Holds.
+5. *Privacy scan of the diff* (IPs, user/host names, key paths): none.
+
+**Known limit (recorded by the executor, not a defect of this diff):** a turn
+still in its FIRST model round is not at the cut, so the timer counts from the
+attach. Covering it needs a new wire fact: an orchestrator design choice.
+
+**Executor behaviour:** stayed within the plan. The one drift (the first-round
+limit) was found, pinned by a test, and recorded honestly instead of being
+forced. The changelog states the limit.
