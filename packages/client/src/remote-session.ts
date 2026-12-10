@@ -273,6 +273,12 @@ export type SessionActivity =
        */
       readonly times?: readonly number[];
       readonly reason: "compact" | "context_reset" | "clear" | null;
+      /**
+       * This history follows a turn in flight that the daemon lost (a recreate
+       * after a daemon loss): the frontend says the turn was interrupted, since
+       * the replace wipes the failed turn's row (docs/fix/silent-turn-end.md).
+       */
+      readonly lostTurn?: true;
     }
   /**
    * A background job or sub-agent ended (not turn-scoped), pod strings gated.
@@ -450,6 +456,12 @@ export class RemoteSession implements SessionStreamListener {
     /** An in-turn AUTO-compaction (`context_reset`), not the model's own reset. */
     readonly autoCompaction?: true;
   } | null = null;
+  /**
+   * `turn_lost` failed a turn in flight: the reset the reducer pushes right
+   * after it says so (`lostTurn`). Read and cleared by every `onReset`, so it
+   * never marks a later, unrelated reset (docs/fix/silent-turn-end.md).
+   */
+  private lostInFlight = false;
   /** The session ended daemon-side (`session_closed`): a later send is refused clearly. */
   private remoteClosed = false;
   /** …and it was THIS client's own runtime-level close (`RemoteClient.closingByMe`). */
@@ -2702,6 +2714,7 @@ export class RemoteSession implements SessionStreamListener {
         this.streaming = null;
         // A foreign turn died with the daemon's session too.
         if (this.foreign && !this.foreign.ended) {
+          this.lostInFlight = true;
           this.fail(
             this.foreign,
             new RpcError(
@@ -2717,6 +2730,7 @@ export class RemoteSession implements SessionStreamListener {
             // not lost — it goes to the recreated session (`sessionCall`).
             return;
           }
+          this.lostInFlight = true;
           this.fail(
             lost,
             new RpcError(
@@ -2818,6 +2832,8 @@ export class RemoteSession implements SessionStreamListener {
   private onReset(out: Extract<StreamOutput, { kind: "reset" }>): void {
     const replaced = this.replaced;
     this.replaced = null;
+    const lostTurn = this.lostInFlight;
+    this.lostInFlight = false;
     if (replaced?.reason === "context_reset") {
       this.onContextReset(out, replaced.turnId, replaced.autoCompaction === true);
       return;
@@ -2849,6 +2865,7 @@ export class RemoteSession implements SessionStreamListener {
         messages: out.messages,
         ...(out.times ? { times: out.times } : {}),
         reason: replaced !== null ? replaced.reason : null,
+        ...(lostTurn ? { lostTurn: true as const } : {}),
       });
       return;
     }
@@ -2866,6 +2883,7 @@ export class RemoteSession implements SessionStreamListener {
       type: "history_reset",
       messages: out.messages,
       ...(out.times ? { times: out.times } : {}),
+      ...(lostTurn ? { lostTurn: true as const } : {}),
     });
   }
 

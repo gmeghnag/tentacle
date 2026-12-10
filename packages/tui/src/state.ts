@@ -506,6 +506,15 @@ function updateTool(
 /** A failed turn's headline; its reason is the detail. */
 const TURN_FAILED_HEADLINE = "The model returned an error";
 
+/**
+ * A daemon loss cut the turn in flight and the session was restored from its
+ * history: said once, under the restored transcript (the replace wiped the
+ * failed turn's row — docs/fix/silent-turn-end.md, owner's text).
+ */
+export const TURN_LOST_NOTICE: Notice = warning(
+  "Connection lost: turn interrupted, type to continue",
+);
+
 /** End a turn abnormally (e.g. a model/network error), surfacing a message. */
 export function failTurn(stateIn: DisplayState, message: string, _now: number): DisplayState {
   const state = settleReask(stateIn, false);
@@ -909,7 +918,12 @@ export function applyEvent(state: DisplayState, event: AgentEvent, now: number):
  */
 export type SessionEvent =
   | AgentEvent
-  | { readonly type: "history_reset"; readonly messages: readonly ChatMessage[] }
+  | {
+      readonly type: "history_reset";
+      readonly messages: readonly ChatMessage[];
+      /** The reset follows a turn the daemon lost (docs/fix/silent-turn-end.md). */
+      readonly lostTurn?: true;
+    }
   | {
       readonly type: "user_message";
       readonly text: string;
@@ -996,7 +1010,10 @@ export function applySessionEvent(
   now: number,
 ): DisplayState {
   if (event.type === "history_reset") {
-    return resetHistory(state, event.messages);
+    const reset = resetHistory(state, event.messages);
+    return event.lostTurn
+      ? { ...reset, items: append(reset.items, noticeItemOf(TURN_LOST_NOTICE)) }
+      : reset;
   }
   if (event.type === "user_message") {
     return {

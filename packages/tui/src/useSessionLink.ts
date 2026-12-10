@@ -55,7 +55,6 @@ import { type MutableRefObject, useCallback, useRef } from "react";
 import type { SessionController, SessionDirectory } from "./app-types.ts";
 import { noteSent, resetDock } from "./background-focus.ts";
 import type { CapsView } from "./capability-toggles.ts";
-import { CLEARED_ELSEWHERE_NOTICE, CLEARED_NOTICE } from "./clear-command.ts";
 import type { QuitConfirmFacts } from "./commands.ts";
 import { type DaemonQueue, handBackRows, takeAll } from "./queued.ts";
 import type { QueuedRows } from "./queued.ts";
@@ -79,6 +78,7 @@ import {
   closedNotice,
   compactionSeparatorOf,
   historyAction,
+  historyNotice,
   nextStep,
 } from "./turn-feed.ts";
 import type { DockLayer } from "./useDock.ts";
@@ -402,12 +402,15 @@ export function useSessionLink(host: SessionLinkHost): SessionLinkLayer {
             return ownClear && action === "replace" ? appendCommandEcho(next, "/clear") : next;
           }).then(() => {
             setScrollOffset(0);
-            if (cleared) {
-              // After the replace: it would wipe a notice pushed before it. This
-              // TUI's own `/clear` said nothing at all under `connect` — the
-              // cleared transcript just vanished (docs/fix/connect-functest-batch.md
-              // item E); another device's clear already has its own words.
-              pushNotice(ownClear ? CLEARED_NOTICE : CLEARED_ELSEWHERE_NOTICE);
+            // After the replace: it would wipe a notice pushed before it (a
+            // `/clear`'s, or a daemon loss that cut the turn in flight).
+            const notice = historyNotice({
+              reason: activity.reason,
+              lostTurn: activity.lostTurn === true,
+              ownClear,
+            });
+            if (notice) {
+              pushNotice(notice);
             }
             flushNow();
             drainHeld();
