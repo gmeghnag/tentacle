@@ -8,6 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ToolRow } from "../../mobile/src/transcript-rows.ts";
+import { Composer } from "../src/Composer.tsx";
 import { Sidebar } from "../src/Sidebar.tsx";
 import { sidebarView } from "../src/sidebar-view.ts";
 import { ToolGroup } from "../src/transcript/Rows.tsx";
@@ -64,5 +65,31 @@ describe("modern shell markup", () => {
       createElement(ToolGroup, { rows: [tool("a", "ok"), tool("b", "error")] }),
     );
     expect(html).toContain("Ran 2 tools · 1 error");
+  });
+  test("tool group sits in the assistant column (start), not right-aligned", () => {
+    const html = renderToStaticMarkup(createElement(ToolGroup, { rows: [tool("a", "ok")] }));
+    expect(html).toContain("row lane-wide");
+    expect(html).not.toMatch(/class="[^"]*\bend\b/);
+  });
+  test("attach button is a currentColor SVG named Attach, no emoji", () => {
+    const html = renderToStaticMarkup(
+      createElement(Composer, {
+        link: "up",
+        turn: null,
+        ended: false,
+        giveBack: { seq: 0, text: "" },
+        chips: [],
+        attach: { kind: "on" },
+        onSend: () => {},
+        onQueue: () => {},
+        onStop: () => {},
+        onAttach: () => {},
+        onRemoveChip: () => {},
+      }),
+    );
+    expect(html).toContain('aria-label="Attach"');
+    expect(html).toContain("<svg");
+    expect(html).toContain('stroke="currentColor"');
+    expect(html).not.toContain("📎");
   });
 });

@@ -606,7 +606,6 @@ body,
 }
 .row {
   width: 100%;
-  max-width: 760px;
 }
 .bubble {
   background: var(--c-fill);

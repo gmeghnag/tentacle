@@ -24,6 +24,26 @@ export interface ComposerProps {
   readonly onRemoveChip: (key: string) => void;
 }
 
+/** Thin-stroke line paperclip; `currentColor` follows the theme (presentation only). */
+function PaperclipIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      focusable="false"
+      viewBox="0 0 24 24"
+      width="20"
+      height="20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.75"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+    </svg>
+  );
+}
+
 export function Composer(props: ComposerProps) {
   const [text, setText] = useState("");
   const picker = useRef<HTMLInputElement>(null);
@@ -61,7 +81,7 @@ export function Composer(props: ComposerProps) {
   return (
     <>
       {props.chips.length > 0 ? (
-        <ul className="chips lane-wide" aria-label={S.attachLabel}>
+        <ul className="chips lane-wide" aria-label={S.attachTitle}>
           {props.chips.map((chip) => (
             <li key={chip.key} className={`chip chip-${chip.state}`}>
               {chip.state === "uploading" ? (
@@ -98,13 +118,13 @@ export function Composer(props: ComposerProps) {
             aria-disabled={on ? undefined : "true"}
             aria-label={S.attachLabel}
             aria-describedby={on ? undefined : "paperclip-why"}
-            title={props.attach.kind === "off" ? props.attach.reason : S.attachLabel}
+            title={props.attach.kind === "off" ? props.attach.reason : S.attachTitle}
             onClick={(e) => {
               e.preventDefault();
               if (on) picker.current?.click();
             }}
           >
-            📎
+            <PaperclipIcon />
           </button>
           {props.attach.kind === "off" ? (
             <span id="paperclip-why" role="tooltip" className="paperclip-why">
