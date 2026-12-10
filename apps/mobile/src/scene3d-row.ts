@@ -116,13 +116,34 @@ function check(args: string): Checked | null {
   return out;
 }
 
+/**
+ * The page colour a scene is drawn on: the palette's, through a HEX guard (it
+ * reaches the WebView's page), else black/white for the scheme.
+ */
+export function scene3dBackground(palette: Palette, scheme: ChartScheme): string {
+  return HEX.test(palette.page)
+    ? palette.page.toLowerCase()
+    : scheme === "dark"
+      ? "#000000"
+      : "#ffffff";
+}
+
 /** Everything the scene row draws, or null (the generic tool row). */
 export function scene3dRowView(
   tool: Scene3dToolRow,
   options: Scene3dRowOptions,
 ): Scene3dRowView | null {
   if (!drawsAsScene(tool)) return null;
-  const c = check(tool.args);
+  return scene3dSceneView(tool.args, options);
+}
+
+/**
+ * The scene's view from its JSON alone — no tool status, no result line (the
+ * artifact viewer has only the bytes: docs/feat/scene3d-gallery.md). Null when
+ * the text is not JSON or does not re-validate here (a pod can forge it).
+ */
+export function scene3dSceneView(args: string, options: Scene3dRowOptions): Scene3dRowView | null {
+  const c = check(args);
   if (c === null) return null;
   const { r, raw } = c;
   const words = scene3dUiWords(options.locale);
@@ -138,11 +159,7 @@ export function scene3dRowView(
   const locale = chartLang(options.locale);
   const selected = variantIndex(spec, options.selected);
   const scheme = chartScheme(options.palette);
-  const background = HEX.test(options.palette.page)
-    ? options.palette.page.toLowerCase()
-    : scheme === "dark"
-      ? "#000000"
-      : "#ffffff";
+  const background = scene3dBackground(options.palette, scheme);
   const ratio =
     Number.isFinite(options.pixelRatio) && options.pixelRatio > 0 ? options.pixelRatio : 1;
   const width = Math.max(16, Math.min(2048, Math.round(options.width * Math.min(ratio, 3))));

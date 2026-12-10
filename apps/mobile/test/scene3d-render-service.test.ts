@@ -253,3 +253,124 @@ describe("scene3d render service", () => {
     expect(s.state("a")).toEqual({ status: "done", uri: PNG });
   });
 });
+
+describe("a STACK of renderers: the gallery's over the session's (docs/feat/scene3d-gallery.md)", () => {
+  const reply = (id: unknown) => JSON.stringify({ t: "poster", id, png: PNG });
+
+  test("detaching the top moves the in-flight AND the pending jobs onto the lower port", async () => {
+    const t = fakeTimers();
+    const s = createScene3dRenderService({ cache: createScene3dCache(), timers: t.timers });
+    const low = fakePort();
+    const top = fakePort();
+    s.attach(low.port, "stamp");
+    const detachTop = s.attach(top.port, "stamp");
+    s.request(job("a"));
+    s.request(job("b"));
+    await flush();
+    expect(top.injected.map((r) => r.scene)).toEqual([job("a").canonical]);
+    expect(low.injected).toEqual([]);
+    detachTop();
+    await flush();
+    expect(low.injected.map((r) => r.scene)).toEqual([job("a").canonical]);
+    s.receive(reply(low.injected[0]?.id));
+    await flush();
+    expect(s.state("a")).toEqual({ status: "done", uri: PNG });
+    expect(low.injected.map((r) => r.scene)).toEqual([job("a").canonical, job("b").canonical]);
+    s.receive(reply(low.injected[1]?.id));
+    await flush();
+    expect(s.state("b")).toEqual({ status: "done", uri: PNG });
+  });
+
+  test("a request made with no page goes to the lower port's file lookup once the top leaves", async () => {
+    const t = fakeTimers();
+    const f = memFiles({ [scene3dPosterPath("low", "a")]: "file://cached-a" });
+    const s = createScene3dRenderService({
+      cache: createScene3dCache(),
+      files: f.store,
+      timers: t.timers,
+    });
+    const low = fakePort();
+    const top = fakePort();
+    s.attach(low.port, "low");
+    const detachTop = s.attach(top.port, "top");
+    detachTop();
+    s.request(job("a"));
+    s.request(job("b"));
+    await flush();
+    expect(s.state("a")).toEqual({ status: "done", uri: "file://cached-a" });
+    expect(low.injected.map((r) => r.scene)).toEqual([job("b").canonical]);
+  });
+
+  test("detaching the lower while the top is active changes nothing", async () => {
+    const t = fakeTimers();
+    const s = createScene3dRenderService({ cache: createScene3dCache(), timers: t.timers });
+    const low = fakePort();
+    const top = fakePort();
+    const detachLow = s.attach(low.port, "stamp");
+    s.attach(top.port, "stamp");
+    s.request(job("a"));
+    await flush();
+    detachLow();
+    await flush();
+    expect(top.injected).toHaveLength(1);
+    expect(s.state("a")).toEqual({ status: "rendering" });
+    s.receive(reply(top.injected[0]?.id));
+    await flush();
+    expect(s.state("a")).toEqual({ status: "done", uri: PNG });
+    expect(low.injected).toEqual([]);
+  });
+
+  test("a timeout on the top removes it: that page reloads, the queue moves down", async () => {
+    const t = fakeTimers();
+    const s = createScene3dRenderService({ cache: createScene3dCache(), timers: t.timers });
+    const low = fakePort();
+    const top = fakePort();
+    s.attach(low.port, "stamp");
+    s.attach(top.port, "stamp");
+    s.request(job("a"));
+    s.request(job("b"));
+    await flush();
+    t.fire();
+    await flush();
+    expect(s.state("a")).toEqual({ status: "failed", retry: true });
+    expect(top.reloads()).toBe(1);
+    expect(low.reloads()).toBe(0);
+    expect(low.injected.map((r) => r.scene)).toEqual([job("b").canonical]);
+  });
+
+  test("a job in flight on the lower port times out on THAT port, not the top", async () => {
+    const t = fakeTimers();
+    const s = createScene3dRenderService({ cache: createScene3dCache(), timers: t.timers });
+    const low = fakePort();
+    const top = fakePort();
+    s.attach(low.port, "stamp");
+    s.request(job("a"));
+    s.request(job("b"));
+    await flush();
+    s.attach(top.port, "stamp");
+    await flush();
+    expect(top.injected).toEqual([]); // one in flight, on the lower
+    t.fire();
+    await flush();
+    expect(low.reloads()).toBe(1);
+    expect(top.reloads()).toBe(0);
+    expect(top.injected.map((r) => r.scene)).toEqual([job("b").canonical]);
+  });
+
+  test("a stale detach (twice, or after a re-attach) is a no-op", async () => {
+    const t = fakeTimers();
+    const s = createScene3dRenderService({ cache: createScene3dCache(), timers: t.timers });
+    const low = fakePort();
+    const top = fakePort();
+    s.attach(low.port, "stamp");
+    const detachTop = s.attach(top.port, "stamp");
+    detachTop();
+    const again = fakePort();
+    s.attach(again.port, "stamp");
+    detachTop();
+    s.request(job("a"));
+    await flush();
+    expect(again.injected).toHaveLength(1);
+    expect(low.injected).toEqual([]);
+  });
+});

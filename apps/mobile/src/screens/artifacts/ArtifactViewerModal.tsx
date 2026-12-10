@@ -15,17 +15,20 @@ import type { ArtifactMeta } from "@tentacle/protocol";
  * (`<sanitized title>.<ext>`), never the 64-hex content hash.
  */
 import { type JSX, useEffect, useState } from "react";
-import { ActivityIndicator, StyleSheet, View } from "react-native";
+import { ActivityIndicator, PixelRatio, StyleSheet, View, useWindowDimensions } from "react-native";
 import type { AppLogField } from "../../app-log.ts";
 import { ARTIFACT_CACHE } from "../../artifact-cache-expo.ts";
 import { openTarget, viewerBody, viewerText } from "../../artifact-open.ts";
 import { viewerFor, viewerSubtitle } from "../../artifact-viewer.ts";
 import type { LabelMode } from "../../chart-layout-kit.ts";
 import { ROW_FALLBACK_TEXT, rowErrorFields } from "../../row-guard.ts";
+import { scene3dUiWords } from "../../scene3d-display.ts";
+import { scene3dSceneView } from "../../scene3d-row.ts";
 import { type Palette, typography } from "../../theme.ts";
 import { Text } from "../../ui/Text.tsx";
 import { useReduceMotion } from "../../ui/chart/ChartAppear.tsx";
 import { ChartFullScreen } from "../../ui/chart/ChartFullScreen.tsx";
+import { Scene3dFullScreen } from "../../ui/scene3d/Scene3dFullScreen.tsx";
 import { RowGuard } from "../transcript/RowGuard.tsx";
 import { HtmlViewer } from "./HtmlViewer.tsx";
 import { ImageViewer } from "./ImageViewer.tsx";
@@ -84,6 +87,7 @@ export function ArtifactViewerModal(props: ArtifactViewerModalProps): JSX.Elemen
   // Reduce Motion is the app's ONE hook (C7); `null` (not read yet) animates, as
   // the chart components' own default does.
   const reduceMotion = useReduceMotion();
+  const window = useWindowDimensions();
   const card = artifactCard(meta);
   const choice = viewerFor(meta);
   const target = openTarget(card);
@@ -150,6 +154,17 @@ export function ArtifactViewerModal(props: ArtifactViewerModalProps): JSX.Elemen
   const note = ready?.note ?? null;
   const text = ready?.text ?? "";
   const fileUri = ready?.fileUri ?? "";
+  const sceneWords = scene3dUiWords(deviceLocale());
+  const sceneView =
+    body === "scene3d"
+      ? scene3dSceneView(text, {
+          palette,
+          width: window.width,
+          pixelRatio: PixelRatio.get(),
+          locale: deviceLocale(),
+          selected: null,
+        })
+      : null;
 
   return (
     <View style={[styles.root, { backgroundColor: palette.bg }]} testID="artifact-viewer">
@@ -219,6 +234,47 @@ export function ArtifactViewerModal(props: ArtifactViewerModalProps): JSX.Elemen
             onClose={props.onClose}
           />
         </RowGuard>
+      ) : body === "scene3d" ? (
+        // OD5 (docs/feat/scene3d-gallery.md): opening a scene artifact opens the
+        // SAME full screen a scene row's tap does, on the base preset. The bytes
+        // are the canonical scene; `scene3dSceneView` re-validates them (a pod
+        // can forge them): a newer spec says so, anything else undrawable says
+        // the row's `failed` words — never half a scene. Guarded like the chart.
+        sceneView?.kind === "scene" ? (
+          <RowGuard
+            resetKey={text}
+            fallback={
+              <View style={styles.center}>
+                <Text
+                  testID="artifact-scene3d-error"
+                  style={[typography.subhead, { color: palette.sec }]}
+                >
+                  {ROW_FALLBACK_TEXT}
+                </Text>
+              </View>
+            }
+            onError={(error) => props.onRenderError?.(rowErrorFields("artifact-scene3d", error))}
+          >
+            <Scene3dFullScreen
+              view={sceneView}
+              variant={null}
+              words={sceneWords}
+              palette={palette}
+              reduceMotion={reduceMotion === true}
+              testID="artifact-scene3d"
+              onClose={() => props.onClose()}
+            />
+          </RowGuard>
+        ) : (
+          <View style={styles.center}>
+            <Text
+              testID="artifact-scene3d-error"
+              style={[typography.subhead, { color: palette.sec }]}
+            >
+              {sceneView?.kind === "newer" ? sceneView.message : sceneWords.failed}
+            </Text>
+          </View>
+        )
       ) : body === "too-big" ? (
         // A file kind whose bytes are not on disk: too big for the cache. The
         // note says what it is and why there is nothing to render or share.

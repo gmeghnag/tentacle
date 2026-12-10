@@ -199,6 +199,13 @@ today leaves `port = null` and later requests wait forever).
   artifact = the SAME full screen a scene row's tap opens (chart precedent D6/C8).
 
 **6. TUI (after S3 merged).**
+> **Plan fix (executor, 2026-12-10):** P8 failed at execution — `feat/scene3d-tui-browser`
+> holds only its plan (`723b7589`), not merged; `newestOpenable` / `runScene` /
+> `sceneRowView` do not exist. So S4 ships **T1 only** (forced by `tsc`: `KIND_EXT`
+> is a `Record` over the kinds). Until S3 lands, a `scene3d` artifact on the Mac
+> behaves like a chart's before its viewer: listed, saved/opened as its `.json`
+> (pod ⇒ confirm, `openPlan`). **T2 and T3 move to S3** (S3 executes after this
+> merges and must add them; they are listed here unchanged as S3's input).
 - T1 `KIND_EXT.scene3d = "json"` (a SAVED copy is the canonical scene, the chart rule).
 - T2 `newestOpenable` (S3, `packages/tui/src/scene3d-row.ts`): a `scene3d` tool row is
   a SCENE even when it carries an artifact detail (P5) — the row and its artifact
@@ -314,5 +321,81 @@ starred ones.
   the client list in the protocol package (load-bearing assumption). Not edited here.
 
 ## Execution
+
+*— claude-opus-5-5, 2026-12-10*
+
+**Load-bearing check re-run:** holds — `ArtifactMetaSchema.kind` is `z.string().min(1).max(32)`
+(`artifact.ts:87`), `grep -c '"chart"' packages/protocol/schema/protocol.json` → `0`, the
+store keeps `kind: input.kind` (`artifact-store.ts:185`). No schema change → no
+`protocol.json` regen, no `protocol.d/` note.
+
+**P8 failed → TUI T2/T3 STOPPED** (plan fixed in Design 6): S3 is a plan only
+(`git log main..feat/scene3d-tui-browser` = `723b7589 docs(...): plan`), not merged.
+
+**Repro (before any edit):** the Context repro, unchanged output (`presented: 0`,
+`artifactKindOf({kind:"scene3d"}): other`).
+
+As built, in plan order:
+1. **protocol** `ARTIFACT_KINDS` += `"scene3d"` before `other`, comment names both client kinds.
+2. **core** `GLYPH.scene3d = "◰"`, `KIND_LABEL.scene3d = "3D scene"`.
+3. **tools** `scene3dTool.execute` → `presentScene` (the `presentChart` shape, canonical
+   bytes, `callId ?? "scene3d"`); a throwing sink → note via `summarizeScene(..., { notes })`.
+   The S1 test «no artifact is presented» is replaced by the S4 contract tests.
+4. **phone** `scene3d-row.ts`: `scene3dBackground` + `scene3dSceneView` extracted
+   (`scene3d-row.test.ts` 7/7 unchanged). `scene3d-thumb.ts` (new): `wantsScene3dThumbnail`,
+   `scene3dThumbJob`, plus **`scene3dThumbMetas`** (drift, below). Render service: a port
+   stack. Viewer/open/layout/Icon seams. Gallery: own `<Scene3dPosterRenderer />` while it
+   lists a scene, `ScenePosterTile` (poster `<Image>` or `cube`). Viewer modal: `scene3d`
+   body → `Scene3dFullScreen` in a `RowGuard`, `newer` / `failed` words otherwise.
+5. **TUI** T1 only: `KIND_EXT.scene3d = "json"`.
+6. `changelog.d/scene3d-gallery.added.md`.
+
+**Drift from Implementation (and why):**
+- **D1 `scene3dThumbMetas(list, max = 32)`** (pure, tested): «the 32 newest» = newest
+  VERSION per `artifactId`, by `createdAt` — a decision, so it lives in the module, not the
+  component (§7).
+- **D2 The poster key also carries the box** (`${layout}:${w}x${h}:${scheme}:${sha}`), not
+  only `${layout}:${scheme}:${sha}`: a rotation changes the grid box.
+- **D3 The in-flight job remembers its page**: a timeout or `webgl` drops and reloads the
+  page that was ASKED (wherever it sits), not «the active entry» — with a stack the
+  active page may be a newer one (pinned by «a job in flight on the lower port times out
+  on THAT port»). `terminated()` (no page identity in the callback) keeps the active one.
+- **D4 Changelog text** drops «opens it in the browser» on the Mac: that is S3's viewer
+  (unmerged); the fragment says the panel lists it and saves/opens its `.json`.
+- **D5** The wiring test went into `artifact-gallery-wiring.test.ts` (where the chart's
+  open/thumbnail wiring is pinned), not `artifact-viewers-wiring.test.ts`.
+- **D6** `bun install` in this worktree (mobile deps were absent; tree unchanged after).
+- **Not done:** step 0 mockup (`galleria.inline.html`, gitignored; OD4 already chosen
+  by delegation) and the simulator sweep («Device, not a gate»): **tile pixels are
+  unverified** — verify on the iPhone 17 Pro sim: gallery list + grid, light/dark, a fresh
+  scene tile arrives, open → full screen, back → transcript posters still render.
+
+**Known debt:** `Scene3dPosterRenderer` hands the service a new port object per
+attach, so a LOWER renderer that reloads (its own timeout/webgl while the gallery is
+open) re-attaches on TOP; the gallery's tiles then go to the covered page until it
+fails (retryable, symbol) or the gallery closes. Converges, never hangs; a fix needs a
+renderer identity in `attach` (component change, out of this plan).
+
+**Red → green (narrow files):**
+
+| Test file | Red (before code) | Green |
+|---|---|---|
+| `protocol/test/artifact.test.ts` + `core/test/artifact-card.test.ts` | 3 fail (list, scene3d kind, card) | 32 pass |
+| `tools/test/scene3d.test.ts` | 3 fail (presents once, callId fallback, sink note) | 13 pass |
+| `mobile/test/scene3d-render-service.test.ts` | 4 fail (hand-off, waiting lookup, timeout moves down, in-flight on lower) | 15 pass |
+| `mobile/test/scene3d-thumb.test.ts` | module missing | 8 pass |
+| `mobile/test/{artifact-viewer,artifact-open,gallery-layout}.test.ts` | 3 fail (viewer, cube, distinct symbols) | 46 pass |
+| `tui/test/artifact-open.test.ts` | 1 fail (`.json` save name) | 26 pass (+ render-lines: 176) |
+
+Wider narrow runs: mobile artifact/gallery/scene3d/icon tests **346 pass 0 fail**; tools +
+agent capabilities + daemon tool-toggles + core scene3d-canonical **1128 pass 0 fail**;
+`tsc -p apps/mobile` clean; `biome check` on every changed path clean.
+
+**Mutations (each reverted, suite green after):**
+- tools: present `JSON.stringify(spec)` instead of `canonicalSceneJson(spec)` → «presents ONCE … CANONICAL bytes» fails.
+- service M1: detach without `activate()` → «detaching the top moves the in-flight AND the pending jobs» fails.
+- service M2: timeout reloads the ACTIVE page → «a job in flight on the lower port times out on THAT port» fails.
+- thumb: cap `<` instead of `<=` → «up to the 64 KiB cap» fails.
+- thumb: job canonical = raw `JSON.stringify(raw)` → «re-validated canonical bytes» fails.
 
 ## Review

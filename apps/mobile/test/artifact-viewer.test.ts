@@ -78,6 +78,15 @@ describe("viewerFor", () => {
     expect(viewerText(viewerFor(meta("chart")).kind, new TextEncoder().encode("{}"))).toBe("{}");
   });
 
+  test("`scene3d` is its OWN viewer: the scene's full screen (docs/feat/scene3d-gallery.md)", () => {
+    expect(viewerFor(meta("scene3d"))).toEqual({
+      kind: "scene3d",
+      scripts: false,
+      canRunScripts: false,
+    });
+    expect(viewerText("scene3d", new TextEncoder().encode("{}"))).toBe("{}");
+  });
+
   /**
    * Owner Q5's pre-decided FALLBACK (S8+S9 Review finding 2): the escape suite
    * that would justify scripts-on has not run, and CSP does not govern

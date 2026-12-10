@@ -162,7 +162,34 @@ describe("the free `artifact` field on tool_call_update (T1.2, T1.3)", () => {
 
 describe("artifactKindOf — ONE pure mapping over the closed kind set (T1.4)", () => {
   test("the closed set every client branches on", () => {
-    expect(kinds).toEqual(["image", "svg", "html", "pdf", "markdown", "text", "chart", "other"]);
+    expect(kinds).toEqual([
+      "image",
+      "svg",
+      "html",
+      "pdf",
+      "markdown",
+      "text",
+      "chart",
+      "scene3d",
+      "other",
+    ]);
+  });
+
+  test("`scene3d` joins the CLIENT set only, like `chart` (scene3d-gallery)", () => {
+    // The scene3d tool presents its canonical scene JSON under it
+    // (docs/feat/scene3d-gallery.md): client data, no schema field, no version.
+    expect(artifactKindOf?.({ kind: "scene3d" })).toBe("scene3d");
+    expect(artifactKindOf?.({ kind: "Scene3d" })).toBe("other");
+    expect(
+      parses(
+        MetaSchema,
+        meta({ kind: "scene3d", mimeType: "application/vnd.tentacle.scene3d+json" }),
+      ),
+    ).toBe(true);
+    for (const kind of ["image", "svg", "html", "pdf", "markdown", "text", "chart", "other"]) {
+      expect(kinds).toContain(kind);
+      expect(artifactKindOf?.({ kind })).toBe(kind);
+    }
   });
 
   test("`chart` joins the CLIENT set only: the wire kind stays free (T8.1)", () => {

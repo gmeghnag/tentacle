@@ -64,6 +64,7 @@ const KIND_SYMBOL: Readonly<Record<ArtifactKind, IconName>> = {
   markdown: "doc.text",
   text: "doc.plaintext",
   chart: "chart.bar.xaxis",
+  scene3d: "cube",
   other: "doc",
 };
 

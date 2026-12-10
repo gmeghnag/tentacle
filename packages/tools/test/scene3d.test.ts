@@ -1,14 +1,18 @@
 /**
  * The `scene3d` tool (docs/feat/scene3d-core.md, S1): the result line is the
  * shared summary, every error comes back at once with `isError`, the tool is a
- * pure-data one (no artifact, no permission), and the model-facing text carries
+ * pure-data one (no permission; a valid scene is also presented as a `scene3d`
+ * artifact, docs/feat/scene3d-gallery.md), and the model-facing text carries
  * the bench's rules.
  */
 import { describe, expect, test } from "bun:test";
 import {
+  type ArtifactPresentInput,
   type ExecutionEnvironment,
   SCENE3D_JSON_SCHEMA,
+  SCENE3D_MIME_TYPE,
   type ToolContext,
+  canonicalSceneJson,
   summarizeScene,
   toolLabel,
   validateScene,
@@ -70,17 +74,66 @@ describe("result", () => {
     expect(result.isError).toBe(true);
     expect(result.content).toContain("extra: unknown top-level key");
   });
-  test("no artifact is presented (S4): a sink spy stays untouched", async () => {
-    const calls: unknown[] = [];
+});
+
+describe("the scene is also an artifact (docs/feat/scene3d-gallery.md)", () => {
+  const spy = (fail?: Error) => {
+    const calls: ArtifactPresentInput[] = [];
     const artifacts = {
-      present: (i: unknown) => {
+      present: (i: ArtifactPresentInput) => {
         calls.push(i);
-        return Promise.reject(new Error("must not be called"));
+        return fail ? Promise.reject(fail) : Promise.resolve({} as never);
       },
     };
-    const result = await scene3dTool.execute(SCENE, ctx({ artifacts } as Partial<ToolContext>));
+    return { calls, artifacts };
+  };
+
+  test("a valid call presents ONCE: kind, mime, callId, title, CANONICAL bytes", async () => {
+    const { calls, artifacts } = spy();
+    // Key order and spacing differ from the canonical form on purpose.
+    const raw = { title: "Balcony", v: 1, ...SCENE };
+    const result = await scene3dTool.execute(raw, ctx({ artifacts }));
     expect(result.isError).toBeUndefined();
+    expect(calls.length).toBe(1);
+    const call = calls[0];
+    const v = validateScene(raw, { mode: "tool" });
+    expect(v.ok).toBe(true);
+    if (call === undefined || !v.ok) return;
+    expect(call.kind).toBe("scene3d");
+    expect(call.mimeType).toBe(SCENE3D_MIME_TYPE);
+    expect(call.callId).toBe("c1");
+    expect(call.title).toBe("Balcony");
+    expect(new TextDecoder().decode(call.bytes)).toBe(canonicalSceneJson(v.spec));
+    expect(result.content).toBe(summarizeScene(v.spec, { notes: v.notes }).line);
+  });
+
+  test("no toolCallId: the callId falls back to the tool name", async () => {
+    const { calls, artifacts } = spy();
+    await scene3dTool.execute(SCENE, ctx({ artifacts, toolCallId: undefined }));
+    expect(calls[0]?.callId).toBe(SCENE3D_TOOL_NAME);
+  });
+
+  test("an invalid call presents nothing", async () => {
+    const { calls, artifacts } = spy();
+    const result = await scene3dTool.execute({ ...SCENE, extra: 1 }, ctx({ artifacts }));
+    expect(result.isError).toBe(true);
     expect(calls).toEqual([]);
+  });
+
+  test("a throwing sink is a NOTE, never isError: the row still draws", async () => {
+    const { calls, artifacts } = spy(new Error("store full"));
+    const result = await scene3dTool.execute(SCENE, ctx({ artifacts }));
+    expect(calls.length).toBe(1);
+    expect(result.isError).toBeUndefined();
+    expect(result.content).toStartWith('Scene "Balcony": ');
+    expect(result.content).toContain(
+      "Notes: not added to the gallery (the scene is still shown): store full",
+    );
+  });
+
+  test("no sink (one-shot, older daemon): today's line exactly", async () => {
+    const result = await scene3dTool.execute(SCENE, ctx());
+    expect(result.content).toBe('Scene "Balcony": 2 objects, 1 variant, 4.2 × 0.15 × 1.3 m');
   });
 });
 
