@@ -67,8 +67,18 @@ export function testScratchBase(platform: string): string {
 }
 
 /**
+ * The temp dir that goes with a scratch HOME: a SIBLING (`<scratch>-tmp`), never
+ * inside it — product code treats "outside the home" as the tmp fallback (e.g.
+ * the tool-output spill for a session whose cwd is the home), so a temp dir under
+ * HOME would make that fallback land in the home.
+ */
+export function testTmpDir(scratch: string): string {
+  return `${scratch}-tmp`;
+}
+
+/**
  * `scratch` is the caller's own empty dir (the preload creates it under
- * `testScratchBase` with a `tmp` sub-dir, and removes it after the file).
+ * `testScratchBase`, plus its `testTmpDir`, and removes both after the file).
  */
 export function applyTestEnvGuard(
   env: Env,
@@ -118,10 +128,10 @@ export function applyTestEnvGuard(
   // `mkdtemp(join(tmpdir(), …))`, and so every child's script and cwd, lands in
   // the private scratch, never in the shared system temp dir.
   if (platform === "win32") {
-    env.TEMP = join(scratch, "tmp");
-    env.TMP = join(scratch, "tmp");
+    env.TEMP = testTmpDir(scratch);
+    env.TMP = testTmpDir(scratch);
   } else {
-    env.TMPDIR = join(scratch, "tmp");
+    env.TMPDIR = testTmpDir(scratch);
   }
   env.WT_SESSION = "tentacle-test-guard";
   env.XDG_CONFIG_HOME = join(scratch, "config");

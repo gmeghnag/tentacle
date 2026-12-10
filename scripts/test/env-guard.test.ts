@@ -8,7 +8,7 @@ import { describe, expect, test } from "bun:test";
  */
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { resolveEngineEndpoint } from "../../packages/docker/src/engine-endpoint.ts";
 import { NONEXISTENT, applyTestEnvGuard, guardedEngineUrl } from "../test-env-guard.ts";
 
@@ -99,7 +99,6 @@ describe("the guard's scratch is removed after its file", () => {
     if (process.env.TENTACLE_DOCKER_TESTS !== "1") expect(existsSync(seen.home)).toBe(false);
     expect(seen.tmp).toContain("tentacle-test-home-");
     expect(existsSync(seen.tmp)).toBe(false);
-    expect(existsSync(dirname(seen.tmp))).toBe(false);
   }, 60_000);
 });
 

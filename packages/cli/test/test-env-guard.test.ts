@@ -8,6 +8,7 @@ import {
   applyTestEnvGuard,
   testScratchBase,
 } from "../../../scripts/test-env-guard.ts";
+import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import { UNICODE_GLYPHS, glyphSet } from "../../tui/src/glyphs.ts";
 
 const SHELL = {
@@ -106,15 +107,15 @@ describe("applyTestEnvGuard", () => {
   test("redirects the temp dir into the scratch, on every platform and opt-in", () => {
     const posix: Record<string, string | undefined> = { ...SHELL };
     applyTestEnvGuard(posix, "/scratch", "linux");
-    expect(posix.TMPDIR).toBe("/scratch/tmp");
+    expect(posix.TMPDIR).toBe("/scratch-tmp");
     const win: Record<string, string | undefined> = { ...SHELL };
     applyTestEnvGuard(win, "/scratch", "win32");
-    expect(win.TEMP).toBe(join("/scratch", "tmp"));
-    expect(win.TMP).toBe(join("/scratch", "tmp"));
+    expect(win.TEMP).toBe("/scratch-tmp");
+    expect(win.TMP).toBe("/scratch-tmp");
     // The live-docker opt-in keeps the docker env and HOME, never the system temp dir.
     const live: Record<string, string | undefined> = { ...SHELL, TENTACLE_DOCKER_TESTS: "1" };
     applyTestEnvGuard(live, "/scratch", "darwin");
-    expect(live.TMPDIR).toBe("/scratch/tmp");
+    expect(live.TMPDIR).toBe("/scratch-tmp");
     expect(live.HOME).toBe("/Users/real");
   });
 
@@ -148,12 +149,14 @@ describe("the preload is active in this process", () => {
 
   // T2 — the exact property that kills the flake: this process's temp dir (what
   // every test's `mkdtemp(join(tmpdir(), …))` and so every child's script/cwd
-  // derive from) is the private scratch under /tmp, not the system temp dir.
-  test("tmpdir() is the scratch's own tmp under /tmp, never the system temp dir", () => {
-    if (process.platform === "win32") return;
+  // derive from) is the private scratch's sibling under /tmp, not the system temp
+  // dir — and it is NOT inside HOME (the product's "outside the home" fallback).
+  posixOnly("os")("tmpdir() is the scratch's sibling under /tmp, never the system temp dir", () => {
     if (process.env.TENTACLE_DOCKER_TESTS === "1") return;
     const tmp = realpathSync(tmpdir());
+    const home = realpathSync(process.env.HOME ?? "");
     expect(tmp).toStartWith(`${realpathSync("/tmp")}/tentacle-test-home-`);
-    expect(tmp).toBe(realpathSync(join(process.env.HOME ?? "", "tmp")));
+    expect(tmp).toBe(`${home}-tmp`);
+    expect(tmp.startsWith(`${home}/`)).toBe(false);
   });
 });
