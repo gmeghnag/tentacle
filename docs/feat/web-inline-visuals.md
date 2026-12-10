@@ -175,3 +175,10 @@ No code changed. Round 2 lists no new HIGH/MEDIUM defect: findings 1 (mermaid un
 **Verdict: REQUEST-CHANGES (unchanged; blocked on the owner, not on code).** The round 2 fix commit changed only the doc ("No code changed"): findings 1 (mermaid under the srcdoc CSP, no real browser render), 2 (`artifact/read` in no web grant, image path dead on the real daemon) and 3 (live use, screenshots) are still open. No code diff, so no mutation or regression applies. `bun run lint` and `bun run typecheck` clean. To close: one Chrome render of a diagram plus the 1440/800 screenshots, and an owner decision on `artifact/read` (separate task) — or the owner accepts both as debt and merges.
 
 *— claude-opus-5-5, 2026-12-10*
+
+### Fix round 3 (orchestrator findings: live Chrome check)
+
+No production code changed. `bun run web:build` succeeded; I built a harness (scratch, not in the repo) that serves the built `dist` with its real CSP meta and posts a real diagram request (`diagramThemeVariables`, light/dark) to the real `diagram` page in a `sandbox="allow-scripts"` `srcdoc` frame. **The headless Chrome launch was denied by the session's permission layer** (the binary is outside the allowed directories and needs interactive approval), so there are NO screenshots and mermaid under the CSP is still unproven. Finding 2 (`artifact/read` for web) stays out of scope: separate task `fix/web-artifact-read`; the journey test keeps asserting the generic image row. Live use = the screenshots (still to take) + the owner's check on web.tentacle.so after deploy.
+To finish: allow `/Applications/Google Chrome.app/.../Google Chrome --headless=new` for this session, then re-run the harness (`h.html?s=light|dark`, 900×500, `--virtual-time-budget`).
+
+*— claude-sonnet-5-5, 2026-12-10*
