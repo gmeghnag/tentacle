@@ -6,7 +6,9 @@ import { describe, expect, test } from "bun:test";
  * resolvable (a drive path is not `/`-absolute), so the guard would fail every
  * CLI test at resolve time instead of at the dial.
  */
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { resolveEngineEndpoint } from "../../packages/docker/src/engine-endpoint.ts";
 import { NONEXISTENT, applyTestEnvGuard, guardedEngineUrl } from "../test-env-guard.ts";
 
@@ -70,6 +72,34 @@ describe("the guard's CI mode", () => {
     expect(guarded.CONTINUOUS_INTEGRATION).toBeUndefined();
     expect(guarded.GITHUB_ACTIONS).toBe("true");
   });
+});
+
+// docs/fix/process-tests-parallel-flake.md T3: the preload's scratch (HOME and
+// the temp dir every test's `mkdtemp` lands in) is REMOVED after its file, under
+// the parallel gate's own runner. Leaking one per file per run is what grew the
+// system temp dir to 2.4 M entries and made every Bun child boot for a minute.
+describe("the guard's scratch is removed after its file", () => {
+  test("a file's tmpdir() and HOME exist while it runs and are gone after", async () => {
+    const proc = Bun.spawn(
+      ["bun", "run", "test", "--", "./scripts/test/fixtures/env-guard/scratch.fixture.ts"],
+      { cwd: join(import.meta.dir, "..", ".."), stdout: "pipe", stderr: "pipe" },
+    );
+    const [out, err] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+    ]);
+    const code = await proc.exited;
+    const line = `${out}\n${err}`.split("\n").find((l) => l.includes("SCRATCH-SEEN "));
+    expect(line).toBeDefined();
+    expect(code).toBe(0);
+    const seen = JSON.parse((line ?? "").slice((line ?? "").indexOf("{"))) as {
+      tmp: string;
+      home: string;
+    };
+    if (process.env.TENTACLE_DOCKER_TESTS !== "1") expect(existsSync(seen.home)).toBe(false);
+    expect(seen.tmp).toContain("tentacle-test-home-");
+    expect(existsSync(seen.tmp)).toBe(false);
+  }, 60_000);
 });
 
 // Bun stores an assignment of `undefined` to an env name as the STRING
