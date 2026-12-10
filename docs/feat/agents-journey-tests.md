@@ -90,4 +90,14 @@ Docs-only: "red before green" is a grep-guard acceptance check, recorded in Exec
 
 ## Review
 
-*— (pending; mandatory fresh context — AGENTS.md rules change)*
+*— claude-opus-5-5, 2026-12-10*
+
+**Verdict: APPROVE.** Markdown-only diff (6 files); no HIGH/MEDIUM findings.
+
+- Gate: `bun run lint` clean (3585 files); `bun run typecheck` clean. Tests not run (nothing parses these files; the plan's assumption holds).
+- Privacy: no IPs, user/host names or key paths in the added lines (grep 0).
+- Premises: AGENTS.md:186 single broker, :313 blocking, :394 §8, :498 Review item all TRUE on main.
+- Consistency: the four rule files carry the same journey / live use / cross-cutting text; "AGENTS.md wins" stays; the fresh-context rule is unchanged; §7 is untouched.
+- Attacks: (1) rule too heavy: scoped to more than one client; (2) live use unreachable: the task stays `execution`, no silent done; (3) core drift: wording mirrors AGENTS.md. Nothing found.
+- Nit: Execution says the gate was not run; the reviewer ran lint and typecheck.
+- Executor (same model family as the plan author, so shared blind spots are possible) stayed in scope.
