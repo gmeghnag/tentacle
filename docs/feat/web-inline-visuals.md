@@ -157,3 +157,9 @@ Attacks tried: frame reply spoofing (accepted only from own `contentWindow` with
 No code changed. Finding 1 (mermaid under the srcdoc CSP) needs one real Chrome render, not reachable from this non-interactive session; if it breaks, a style hash / unsafe-inline CSP decision belongs to the owner. Finding 2 (`artifact/read` in no web grant) is a permission-surface change outside the approved Implementation, so it is a separate task and an owner decision. Finding 3 (live use, screenshots) is the same browser limit. Nothing was fixable inside the plan, so no red/green or mutations apply.
 
 *— claude-sonnet-5-5, 2026-12-10*
+
+### Round 2
+
+**Verdict: REQUEST-CHANGES (unchanged; nothing left for the executor to code).** Round 1's fix commit changed no code: findings 1 (mermaid under the srcdoc CSP, unverified in a browser), 2 (`artifact/read` in no web grant, image path dead on the real daemon) and 3 (live use, screenshots) are open by decision, not fixed. The latest commit only raises a timeout in `packages/tui/test/clipboard.test.ts` (16 pass); no regression, no mutation applicable. `bun run lint` and `bun run typecheck` clean. To close: one real Chrome render of a diagram plus the screenshots, and an owner decision on `artifact/read` (separate task).
+
+*— claude-opus-5-5, 2026-12-10*
