@@ -338,3 +338,12 @@ these); the whole-repo gate is the orchestrator's.
 - Attacks tried: (1) a forged pod scene → the confirm every time, not remembered, nothing written before `y`; (2) invalid, newer, or running args → the generic row, skipped by the chord; (3) a hostile title → sanitized, and the file name is hash-only; (4) no browser or an open failure → converges to `saved <path>`; (5) prune-20 never removes the file just written (it has the newest mtime).
 - Nits (LOW): the pod confirm says «in your browser» even when no browser is available (it then saves only); a pod `y` with no `sceneOpener` gives a notice after the prompt; an overwrite does not re-apply mode `0600`. Manual browser check T6 is still unverified.
 - Executor: stayed in scope and followed the plan.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-10*
+
+**Verdict: PASS.** The diff (`612cd794`) fixes two repo-scan failures: notice wording and the stray colour moved into `theme.ts`. Behaviour is unchanged.
+- Gate: scene3d/os-open/theme-no-stray tests 99 pass, `notice-wording` 6 pass, 0 fail; lint and typecheck clean.
+- Mutation: `SCENE_PAGE_BACKGROUND` changed to `#111112` → no test fails (tests pass the background in explicitly, so the App-level value is unpinned) — LOW. Reverted, tree clean.
+- Round 1 nits (confirm text with no browser, mode `0600` on overwrite, pod `y` with no opener) were not addressed; they are LOW and still stand. The new notice strings have no test asserting them (the repo scan only checks their shape) — LOW.
