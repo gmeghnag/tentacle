@@ -68,7 +68,8 @@ test("a daemon lost mid-turn: the restored transcript ends with the owner's 'tur
   // Round 1 runs a shell call; in round 2 the model hangs (the daemon dies there).
   const modelA = new GatedModel([[shell, done], [{ kind: "gate" }]]);
   let host = makeHost(modelA);
-  let last: DuplexChannel | null = null;
+  // Assigned in `connect()`: the cast keeps TS from narrowing `last` to `null`.
+  let last = null as DuplexChannel | null;
   const connect = (): DuplexChannel => {
     const [daemonCh, clientCh] = createChannelPair();
     new Connection(daemonCh, host);

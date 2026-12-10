@@ -395,7 +395,7 @@ describe("reconnect events (docs/feat/client-reattach.md)", () => {
       { type: "history_reset", messages: history, lostTurn: true },
       2,
     );
-    expect(lost.items.slice(0, -1)).toEqual(plainReset.items);
+    expect(lost.items.slice(0, -1)).toEqual([...plainReset.items]);
     expect(lost.items.length).toBe(plainReset.items.length + 1);
     expect(lost.items.at(-1)).toMatchObject({
       kind: "notice",
