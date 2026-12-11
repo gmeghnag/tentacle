@@ -329,4 +329,29 @@ the session protocol and `outcomes`/`loading` are absent-tolerant fields.
 
 ## Review
 
-*— pending*
+*— claude-opus-5-5, 2026-12-11* (fresh context; same model as the planner, different from the executor)
+
+**Verdict: REQUEST-CHANGES** (1 MEDIUM).
+
+1. **MEDIUM — a refused act is reported as done when any navigation coincides.**
+   `apps/browser-extension/src/ops.js:281` treats ANY error reply as «acted» once
+   the watcher saw a navigation (`!replied.ok && !w.navigated`). The plan (Design 2)
+   limits this to Chrome's «message port closed». Repro (scratch, ops fake): the page
+   answers `expect` refusal «the target changed … nothing was done» while a meta-refresh
+   / auto-reload fires `onTabUpdated(loading)` → op returns
+   `{ok:true, outcomes:[{kind:"navigated",…}]}`, and `browser.ts:893-906` prints
+   «clicked X … navigated to …» (and `browser_type` «submitted its form»). A loud
+   refusal becomes a silent false success. Fix: only count a port-closed/receiver-gone
+   error as acted (match the message), keep every other error as the page's refusal;
+   add a test with a refusal + concurrent navigation (red now).
+
+**Gate:** touched files 158 pass / 0 fail; `bun run lint` clean; `bun run typecheck`
+clean. Full `bun run test` not run by this review.
+**Mutations (reverted, tree clean):** port-closed guard → `if (!replied.ok)`: T3
+red. Click `return refused` removed: T1 + 2 B5 tests red. Non-vacuous.
+**Attacks with no finding:** gate ordering / single broker (no ask moved; T1 pins
+it); privacy scan of the diff (no IP/host/user/key path); old-extension wording
+(no `outcomes` → today's text); watcher cleanup (`finally w.stop()` on every path).
+**Unverified:** SPA `pushState` clicks — if Chrome sends a `url` change with no later
+`complete`, every such click waits the full 8 s and says «still loading»; check in the
+live run. Live use not yet recorded (stays `execution`).
