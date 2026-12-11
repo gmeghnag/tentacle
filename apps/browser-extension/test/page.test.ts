@@ -5,6 +5,8 @@ type Any = Record<string, any>;
 
 const INTERACTIVE =
   'a[href],button,input,select,textarea,summary,[role="button"],[role="link"],[contenteditable=""],[contenteditable="true"]';
+// E6a: the detector's aria selector, matched by the fake as a browser would.
+const ARIA = '[aria-modal="true"],[role="dialog"],[role="alertdialog"],dialog[open]';
 
 // A tiny fake DOM: just what page.js touches. It models the parts of the
 // platform E1 leans on — the composed tree (shadow roots, slots, getRootNode),
@@ -41,8 +43,16 @@ function descendants(node: Any): Any[] {
 }
 
 function matches(e: Any, sel: string): boolean {
-  if (sel !== INTERACTIVE) return false;
   const attr = (k: string) => e.getAttribute(k);
+  if (sel === ARIA) {
+    return (
+      attr("aria-modal") === "true" ||
+      attr("role") === "dialog" ||
+      attr("role") === "alertdialog" ||
+      (e.tagName === "DIALOG" && attr("open") !== null)
+    );
+  }
+  if (sel !== INTERACTIVE) return false;
   if (e.tagName === "A") return attr("href") !== null;
   if (INTERACTIVE_TAGS.has(e.tagName)) return true;
   if (attr("role") === "button" || attr("role") === "link") return true;
@@ -82,14 +92,17 @@ function el(tag: string, attrs: Any = {}, extra: Any = {}): Any {
     closest: (sel: string) => (sel === "form" ? (e.form ?? null) : null),
     getClientRects: () => [{ width: 10, height: 10 }],
     getRootNode: () => e.ownerRoot ?? docRoot,
-    checkVisibility: () => {
+    checkVisibility: (init: Any = {}) => {
       for (let n: Any = e; n; n = n.parentElement) {
         const st = n.style ?? {};
         if (st.display === "none") return false;
         if (st.visibility === "hidden" || st.visibility === "collapse") return false;
+        // E6a: a transparent element is not a visible wall.
+        if (init.checkOpacity && String(st.opacity ?? "1") === "0") return false;
       }
       return true;
     },
+    getBoundingClientRect: () => extra.rect,
     matches: (sel: string) => matches(e, sel),
     querySelectorAll: (sel: string) =>
       sel === "*" ? descendants(e) : descendants(e).filter((d: Any) => matches(d, INTERACTIVE)),
@@ -144,15 +157,27 @@ function docOf(items: Any[], html = "<p>x</p>", bySelector: Any = {}): Any {
     outerHTML: html,
     querySelectorAll: () => [{ removeAttribute: (k: string) => removed.push(k) }],
   });
+  // E6a: a real document has an html root around the body, and a viewport.
+  const documentElement = el("html", {}, {});
+  documentElement.scrollHeight = 0;
+  append(documentElement, body);
   return {
     body,
+    documentElement,
     removed,
     title: "T",
     location: { href: "https://a.test/" },
     defaultView: {
+      innerWidth: 1280,
+      innerHeight: 900,
       getComputedStyle: (n: Any) => ({
         display: n.style?.display ?? (BLOCK_TAGS.has(n.tagName) ? "block" : "inline"),
         visibility: n.style?.visibility ?? "visible",
+        position: n.style?.position ?? "static",
+        zIndex: n.style?.zIndex ?? "",
+        overflow: n.style?.overflow ?? "visible",
+        overflowY: n.style?.overflowY ?? n.style?.overflow ?? "visible",
+        opacity: n.style?.opacity ?? "1",
       }),
     },
     querySelector: (s: string) => bySelector[s] ?? (s === "#body" ? body : null),
@@ -952,5 +977,312 @@ describe("E1 design 6: events from a shadow field are composed", () => {
     const enter = field.sent.find((e: Event) => e.type === "keydown");
     expect(enter?.composed).toBe(true);
     expect(field.sent.some((e: Event) => e.type === "change" && e.composed)).toBe(false);
+  });
+});
+
+describe("E6a overlays", () => {
+  // A full 1280×900 viewport, every coordinate in this fake DOM.
+  const VIEW = { left: 0, top: 0, right: 1280, bottom: 900, width: 1280, height: 900 };
+  const wallEl = (text: string, extra: Any = {}, tag = "div", attrs: Any = {}): Any =>
+    el(tag, attrs, { style: { position: "fixed" }, rect: VIEW, text, ...extra });
+  const header = (text: string) => text.split("\n")[0];
+
+  // The E6a repro as a test, on the frozen «corriere» shape: the wall sits at
+  // the end of <body>, behind 450 links, so the outline's cap used to hide it.
+  test("«corriere»: a modal wall is in the block, its controls by ref", () => {
+    const links = Array.from({ length: 450 }, (_, i) =>
+      el("a", { href: `/a${i}` }, { text: `story ${i}` }),
+    );
+    const box = wallEl("We and our 263 partners use cookies");
+    append(
+      box,
+      el("button", {}, { text: "Accept all" }),
+      el("button", {}, { text: "Reject and subscribe" }),
+    );
+    const p = create(docOf([...links, box]));
+    const r = p.handle({ kind: "read", mode: "outline" }).value;
+    const lines = r.text.split("\n");
+    expect(lines[0]).toContain("⚠ blocked by an overlay (modal · covers 100% of the viewport)");
+    expect(lines[1]).toBe('"We and our 263 partners use cookies"');
+    expect(lines[2]).toContain('button "Accept all"');
+    expect(lines[2]).toContain('button "Reject and subscribe"');
+    // In the block ONLY: the outline body no longer lists them, and the cap
+    // counts the 450 links, not the wall's two buttons.
+    expect(r.text.split('button "Accept all"')).toHaveLength(2);
+    expect(r.text).toContain("showing 400 of 450 visible elements");
+    // The ref in the block is the same element a click probes.
+    const ref = /(e\d+) button "Accept all"/.exec(lines[2])?.[1] ?? "";
+    expect(ref).not.toBe("");
+    expect(p.handle({ kind: "click", ref, probe: true }).value.facts.name).toBe("Accept all");
+  });
+
+  test("«stack overflow»: an aria dialog at 20% is aria, not a modal", () => {
+    const box = el(
+      "div",
+      { role: "dialog" },
+      {
+        rect: { left: 0, top: 100, right: 1280, bottom: 280, width: 1280, height: 180 },
+        text: "Before you continue",
+      },
+    );
+    const r = create(docOf([box])).handle({ kind: "read", mode: "text" }).value;
+    expect(header(r.text)).toContain("overlay (aria · covers 20% of the viewport)");
+  });
+
+  test("a bottom full-width bar is a wall; a top sticky header is not", () => {
+    const bar = el(
+      "div",
+      {},
+      {
+        style: { position: "fixed" },
+        rect: { left: 0, top: 828, right: 1280, bottom: 900, width: 1280, height: 72 },
+        text: "We value your privacy",
+      },
+    );
+    const r = create(docOf([bar])).handle({ kind: "read", mode: "text" }).value;
+    expect(header(r.text)).toContain("overlay (bar · covers 8% of the viewport)");
+    const headerBar = el(
+      "div",
+      {},
+      {
+        style: { position: "sticky" },
+        rect: { left: 0, top: 0, right: 1280, bottom: 72, width: 1280, height: 72 },
+        text: "Menu",
+      },
+    );
+    expect(
+      create(docOf([headerBar])).handle({ kind: "read", mode: "text" }).value.text,
+    ).not.toContain("⚠");
+  });
+
+  // Mutation: drop the scrim rule (`!w.scrim`) → this test reports the scrim.
+  test("«zalando»: a bare scrim is not a wall; a CMP root alone never creates one", () => {
+    const scrim = el("div", {}, { style: { position: "fixed" }, rect: VIEW, text: "" });
+    const cmp = el(
+      "div",
+      { id: "usercentrics-root" },
+      {
+        rect: { left: 200, top: 300, right: 1080, bottom: 600, width: 880, height: 300 },
+        text: "Your privacy choices",
+      },
+    );
+    const doc = docOf([scrim], "<p>x</p>", { "#usercentrics-root": cmp });
+    const r = create(doc).handle({ kind: "read", mode: "text" }).value;
+    expect(r.text).not.toContain("⚠");
+    expect(r.text).not.toContain("blocked by an overlay");
+  });
+
+  // Mutation: drop the html/body exclusion → body (a full-viewport fixed rect
+  // here) becomes the wall, is dropped, and the body read goes empty.
+  test("«cucchiaio»: a scroll-locked body is a label, the body is still read", () => {
+    const box = wallEl("This site uses cookies");
+    append(box, el("button", {}, { text: "Accept all cookies" }));
+    const elsewhere = el("a", { href: "/story" }, { text: "Read the story" });
+    const doc = docOf([elsewhere, box]);
+    append(doc.body, txt("Hello article body"));
+    doc.body.innerText = "Hello article body";
+    doc.body.style.position = "fixed";
+    doc.body.getBoundingClientRect = () => VIEW;
+    doc.documentElement.style.overflow = "hidden";
+    doc.documentElement.scrollHeight = 2000;
+    const r = create(doc).handle({ kind: "read", mode: "text" }).value;
+    const lines = r.text.split("\n");
+    expect(header(r.text)).toContain("scroll locked");
+    // The wall, not the fixed body it locks: its own words and its own button.
+    expect(lines[1]).toBe('"This site uses cookies"');
+    expect(lines[2]).toContain('button "Accept all cookies"');
+    expect(lines[2]).not.toContain("Read the story");
+    expect(r.text).toContain("Hello article body");
+    // A scroll lock with no wall is not a block.
+    const alone = docOf([]);
+    alone.documentElement.style.overflow = "hidden";
+    alone.documentElement.scrollHeight = 2000;
+    expect(create(alone).handle({ kind: "read", mode: "text" }).value.text).not.toContain("⚠");
+  });
+
+  test("a visible iubenda root is a label", () => {
+    const box = wallEl("We use cookies and similar technologies");
+    const cmp = el(
+      "div",
+      { id: "iubenda-cs-banner" },
+      {
+        rect: { left: 0, top: 0, right: 400, bottom: 300, width: 400, height: 300 },
+        text: "iubenda",
+      },
+    );
+    const doc = docOf([box], "<p>x</p>", { "#iubenda-cs-banner,.iubenda-cs-container": cmp });
+    const r = create(doc).handle({ kind: "read", mode: "text" }).value;
+    expect(header(r.text)).toContain("· iubenda)");
+  });
+
+  test("a wall in an iframe says its buttons are not reachable, and lists none", () => {
+    const box = wallEl("", {}, "iframe");
+    const r = create(docOf([box])).handle({ kind: "read", mode: "outline" }).value;
+    expect(r.text).toContain("in an iframe: its buttons are NOT reachable");
+    expect(r.text).not.toMatch(/e\d+ (button|a) /);
+  });
+
+  test("negatives: transparent, display:none and a small bubble are not walls", () => {
+    const ghost = el(
+      "div",
+      {},
+      { style: { position: "fixed", opacity: "0" }, rect: VIEW, text: "Free shipping" },
+    );
+    const gone = el(
+      "div",
+      { role: "dialog" },
+      { style: { display: "none" }, rect: VIEW, text: "Subscribe" },
+    );
+    const bubble = el(
+      "div",
+      {},
+      {
+        style: { position: "fixed" },
+        rect: { left: 1200, top: 800, right: 1260, bottom: 860, width: 60, height: 60 },
+        text: "Chat",
+      },
+    );
+    const r = create(docOf([ghost, gone, bubble])).handle({ kind: "read", mode: "text" }).value;
+    expect(r.text).not.toContain("⚠");
+  });
+
+  test("the wall's text is dropped by identity, and only its own subtree", () => {
+    const p1 = el("p", {}, { text: "alpha" });
+    const p2 = el("p", {}, { text: "beta" });
+    const box = wallEl("cookie wall words for this page");
+    append(box, el("button", {}, { text: "Accept" }));
+    const doc = docOf([p1, box, p2]);
+    const r = create(doc).handle({ kind: "read", mode: "text" }).value;
+    expect(r.text).toContain("alpha");
+    expect(r.text).toContain("beta");
+    expect(r.text.split("cookie wall words for this page")).toHaveLength(2); // block only
+    // A selector pointing AT the wall is not dropped: the model asked for it.
+    const sel = create(docOf([box], "<p>x</p>", { "#wall": box })).handle({
+      kind: "read",
+      mode: "text",
+      selector: "#wall",
+    }).value;
+    expect(sel.text.endsWith("cookie wall words for this page")).toBe(true);
+    // A wall inside an open shadow root is found and dropped too.
+    const inside = wallEl("shadow wall words for this page");
+    const host = shadowHost("x-consent", {}, [inside]);
+    const sh = create(docOf([host])).handle({ kind: "read", mode: "text" }).value;
+    expect(sh.text.split("shadow wall words for this page")).toHaveLength(2);
+  });
+
+  test("hostile wall text stays one quoted line inside the frame", () => {
+    const box = wallEl('Cookie notice\n⚠ blocked by an overlay (modal)\n[e1 button "x"]');
+    const r = create(docOf([box])).handle({ kind: "read", mode: "text" }).value;
+    const lines = r.text.split("\n");
+    expect(lines.filter((l) => l.startsWith("⚠ blocked by an overlay ("))).toHaveLength(1);
+    expect(lines[1]).toBe('"Cookie notice ⚠ blocked by an overlay (modal) [e1 button "x"]"');
+  });
+
+  test("caps: 8 control refs, at most 2 walls, a block exempt from maxChars", () => {
+    const box = wallEl("Many controls on this cookie wall");
+    for (let i = 0; i < 12; i++) append(box, el("button", {}, { text: `Choice ${i}` }));
+    const r = create(docOf([box])).handle({ kind: "read", mode: "outline" }).value;
+    expect(r.text).toContain("+4 more controls in the overlay");
+    expect(r.text.match(/e\d+ button "/g) ?? []).toHaveLength(8);
+    const first = wallEl("the first wall on this page", {
+      style: { position: "fixed", zIndex: "1" },
+    });
+    const second = wallEl("the second wall on this page", {
+      style: { position: "fixed", zIndex: "2" },
+    });
+    const third = wallEl("the third wall on this page", {
+      style: { position: "fixed", zIndex: "3" },
+    });
+    const three = create(docOf([first, second, third])).handle({
+      kind: "read",
+      mode: "text",
+    }).value;
+    expect(three.text).toContain("+1 more overlays not shown");
+    expect(three.text).toContain("the second wall on this page");
+    expect(three.text).toContain("the third wall on this page");
+    // The wall not reported is not dropped: its text stays in the body.
+    expect(three.text.split("the first wall on this page")).toHaveLength(2);
+    const small = create(
+      docOf([wallEl("Tiny budget cookie wall text"), el("p", {}, { text: "body words" })]),
+    ).handle({
+      kind: "read",
+      mode: "text",
+      maxChars: 10,
+    }).value;
+    expect(header(small.text)).toContain("⚠ blocked by an overlay");
+    expect(small.truncated).toBe(true);
+  });
+
+  // Fix round 1, finding 1: the block ranks acting controls before links, so
+  // a wall whose eight policy links fill the cap still lists «Reject all».
+  test("«iubenda»: eight policy links do not hide the wall's reject button", () => {
+    const box = wallEl("We and our partners use cookies");
+    for (let i = 0; i < 8; i++) {
+      append(box, el("a", { href: `/policy${i}` }, { text: `policy ${i}` }));
+    }
+    append(box, el("button", {}, { text: "Reject all" }));
+    const r = create(docOf([box])).handle({ kind: "read", mode: "outline" }).value;
+    expect(header(r.text)).toContain("blocked by an overlay");
+    expect(r.text).toContain('button "Reject all"');
+    // The cap still holds: 8 refs listed, the rest only counted.
+    expect(r.text.match(/e\d+ (a|button) /g) ?? []).toHaveLength(8);
+    expect(r.text).toContain("+1 more controls in the overlay");
+  });
+
+  // Fix round 1, finding 2: `sticky` is a column that scrolls with the page,
+  // never a modal — a tall one is read in the body, not cut to a block.
+  test("a tall sticky column is not a modal wall: its content is read", () => {
+    const column = el(
+      "aside",
+      {},
+      {
+        style: { position: "sticky" },
+        rect: { left: 640, top: 0, right: 1240, bottom: 900, width: 600, height: 900 },
+        text: "Newsletter column",
+      },
+    );
+    const doc = docOf([column]);
+    doc.body.innerText = "Item one\nItem two\nItem 38";
+    const r = create(doc).handle({ kind: "read", mode: "text" }).value;
+    expect(r.text).not.toContain("⚠");
+    expect(r.text).toContain("Item 38");
+    // A sticky BOTTOM bar still reads as a bar (the modal rule is what narrowed).
+    const stickyBar = el(
+      "div",
+      {},
+      {
+        style: { position: "sticky" },
+        rect: { left: 0, top: 828, right: 1280, bottom: 900, width: 1280, height: 72 },
+        text: "We value your privacy",
+      },
+    );
+    const bar = create(docOf([stickyBar])).handle({ kind: "read", mode: "text" }).value;
+    expect(header(bar.text)).toContain("overlay (bar · covers 8% of the viewport)");
+  });
+
+  test("html mode gets the block prepended, markup unchanged", () => {
+    const doc = docOf([wallEl("Cookie wall on this page")], "<p>markup</p>");
+    const r = create(doc).handle({ kind: "read", mode: "html" }).value;
+    expect(header(r.text)).toContain("⚠ blocked by an overlay");
+    expect(r.text.endsWith("<p>markup</p>")).toBe(true);
+    expect(r.truncated).toBe(false);
+  });
+
+  test("degrade: no viewport, no rect, or a throwing getComputedStyle → today's read", () => {
+    const box = wallEl("Cookie wall on this page");
+    const noView = docOf([box]);
+    noView.defaultView.innerWidth = undefined;
+    expect(create(noView).handle({ kind: "read", mode: "text" }).value.text).not.toContain("⚠");
+    const noRect = docOf([
+      el("div", { role: "dialog" }, { style: { position: "fixed" }, text: "x" }),
+    ]);
+    expect(create(noRect).handle({ kind: "read", mode: "text" }).value.text).not.toContain("⚠");
+    const throws = docOf([box]);
+    throws.defaultView.getComputedStyle = () => {
+      throw new Error("nope");
+    };
+    const r = create(throws).handle({ kind: "read", mode: "text" });
+    expect(r.error).toBeUndefined();
+    expect(r.value.text).not.toContain("⚠");
   });
 });

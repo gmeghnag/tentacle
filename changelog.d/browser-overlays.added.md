@@ -1,0 +1,1 @@
+- **The browser tools say when a cookie or subscription wall covers the page.** Every read starts with a short «blocked by an overlay» note: the wall's first words and its buttons, clickable by ref. Accept, reject and subscribe buttons always ask you first.
