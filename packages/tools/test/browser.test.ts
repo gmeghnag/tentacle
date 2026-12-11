@@ -117,6 +117,18 @@ describe("browser tools: the group and its default", () => {
 });
 
 describe("browser tools: masking and framing (D2, §4)", () => {
+  test("read: a placeholder selector is no selector; a real one passes through", async () => {
+    const { backend, ops } = fakeBackend(() => ({ url: "https://a.test/", title: "T", text: "x" }));
+    const { exec } = tools(backend);
+    for (const selector of ["undefined", "null", "  ", "", " undefined "]) {
+      await exec("browser_read", { tab: 4, selector });
+      expect(ops.at(-1)).toMatchObject({ op: "read" });
+      expect(ops.at(-1)).not.toHaveProperty("selector");
+    }
+    await exec("browser_read", { tab: 4, selector: "body" });
+    expect(ops.at(-1)).toMatchObject({ op: "read", selector: "body" });
+  });
+
   test("read: framed, URL params masked, the injected text net applied, the session's uid on the op", async () => {
     const { backend, ops } = fakeBackend(() => ({
       url: `https://a.test/p?access_token=${SECRET}`,

@@ -1286,3 +1286,47 @@ describe("E6a overlays", () => {
     expect(r.value.text).not.toContain("⚠");
   });
 });
+
+describe("page logic: a read without a selector", () => {
+  const NO_BODY = "the page has no body yet — read it again in a moment";
+
+  /** A document whose `body` property is null (still queryable when `found`). */
+  function bodyless(found: boolean, readyState = "complete"): Any {
+    const d = docOf([el("button", {}, { text: "Buy now" })]);
+    const body = d.body;
+    d.body = null;
+    d.readyState = readyState;
+    d.querySelector = (s: string) => (found && s === "body" ? body : null);
+    return d;
+  }
+
+  test("a null `body` falls back to querySelector, in text and outline mode", () => {
+    const p = create(bodyless(true));
+    expect(p.handle({ kind: "read" }).value?.text).toContain("hello world");
+    expect(p.handle({ kind: "read", mode: "outline" }).value?.text).toBe('e1 button "Buy now"');
+  });
+
+  test("no body while loading: says so, never «undefined»", () => {
+    const r = create(bodyless(false, "loading")).handle({ kind: "read" });
+    expect(r.error).toBe(NO_BODY);
+  });
+
+  test("a loaded document with no body reads the document element", () => {
+    const d = bodyless(false);
+    d.documentElement.innerText = "svg words";
+    const r = create(d).handle({ kind: "read" });
+    expect(r.error).toBeUndefined();
+    expect(r.value.text).toContain("svg words");
+  });
+
+  test("no body and no document element: the same message", () => {
+    const d = bodyless(false);
+    d.documentElement = null;
+    expect(create(d).handle({ kind: "read" }).error).toBe(NO_BODY);
+  });
+
+  test("a selector that matches nothing is still named", () => {
+    const r = create(docOf([])).handle({ kind: "read", selector: ".x" });
+    expect(r.error).toBe("nothing matches .x");
+  });
+});
