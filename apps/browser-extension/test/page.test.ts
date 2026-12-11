@@ -884,6 +884,42 @@ describe("E1 design 7: a result cap is flagged, a cut label says …", () => {
     expect(last.text.endsWith("…")).toBe(true);
   });
 
+  // E3 (docs/feat/browser-action-outcomes.md design 3): the hook reports a
+  // dialog BEFORE it blocks, and the page still gets its real answer.
+  // Mutation: drop the wrapper → no event; skip `original` → no answer.
+  test("the MAIN-world hook reports alert/confirm/prompt, capped, then runs the original", async () => {
+    const src = await Bun.file(new URL("../src/console-hook.js", import.meta.url)).text();
+    const seen: Any[] = [];
+    const fakeConsole: Any = { log() {}, info() {}, warn() {}, error() {}, debug() {} };
+    class FakeEvent {
+      type: string;
+      detail: Any;
+      constructor(type: string, init: Any = {}) {
+        this.type = type;
+        this.detail = init.detail;
+      }
+    }
+    const world: Any = { alert: () => undefined, confirm: () => true, prompt: () => "42" };
+    new Function("console", "document", "addEventListener", "CustomEvent", "globalThis", src)(
+      fakeConsole,
+      {
+        dispatchEvent: (ev: Any) => {
+          seen.push({ ev: ev.type, ...JSON.parse(String(ev.detail)) });
+          return true;
+        },
+      },
+      () => {},
+      FakeEvent,
+      world,
+    );
+    expect(world.confirm("Delete it?")).toBe(true);
+    expect(world.prompt("y".repeat(500))).toBe("42");
+    const dialogs = seen.filter((e) => e.ev === "__tentacle_dialog");
+    expect(dialogs[0]).toEqual({ ev: "__tentacle_dialog", type: "confirm", text: "Delete it?" });
+    expect(dialogs[1]?.type).toBe("prompt");
+    expect(dialogs[1]?.text).toHaveLength(200);
+  });
+
   test("console text/stack keep 2000/4000 and end in …", () => {
     const log = (globalThis as Any).__tentacleCreateLog();
     log.push({ level: "error", text: "x".repeat(5000), stack: "s".repeat(9000) });

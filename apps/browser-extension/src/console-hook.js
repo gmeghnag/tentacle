@@ -44,5 +44,20 @@
     emit("exception", e.message, e.error?.stack ?? `${e.filename}:${e.lineno}:${e.colno}`),
   );
   addEventListener("unhandledrejection", (e) => emit("rejection", fmt(e.reason), e.reason?.stack));
+  // E3: a modal dialog blocks the page (its reply to an act never comes), so
+  // say it opened BEFORE it blocks. Page data, like the rest: the daemon frames it.
+  for (const type of ["alert", "confirm", "prompt"]) {
+    const original = globalThis[type];
+    if (typeof original !== "function") continue;
+    globalThis[type] = function (...args) {
+      try {
+        const detail = JSON.stringify({ type, text: cut(String(args[0] ?? ""), 200) });
+        document.dispatchEvent(new CustomEvent("__tentacle_dialog", { detail }));
+      } catch {
+        // never break the page
+      }
+      return original.apply(this, args);
+    };
+  }
   emit("hook", "");
 })();

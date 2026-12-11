@@ -538,3 +538,148 @@ describe("browser action tools (B5)", () => {
     expect(failed.content).toContain("could not load");
   });
 });
+
+// ---- E3 (docs/feat/browser-action-outcomes.md): outcomes after the ask ------
+
+async function until(cond: () => boolean, what: string): Promise<void> {
+  for (let i = 0; i < 200; i++) {
+    if (cond()) return;
+    await new Promise((r) => setTimeout(r, 0));
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+const SECRET = "PLANTEDSECRET42";
+
+describe("browser action outcomes (E3)", () => {
+  // Load-bearing (T1): the outcome wait lives inside the act op, which is sent
+  // only after the ONE broker answered yes. Mutation: send the act before
+  // `gate` → an act op is seen while the ask is open → red.
+  test("T1: no act while the ask is open; deny → no act, no outcome; allow → act + outcome", async () => {
+    const facts = { tag: "button", name: "Save", submits: true };
+    const { backend, ops } = fakeBackend((op) => {
+      if (op.op === "open") return { tab: 5, url: "https://a.test/", title: "A", loading: false };
+      if (op.op === "click" && op.probe === true) return { facts };
+      if (op.op === "click") {
+        return {
+          facts,
+          clicked: true,
+          outcomes: [
+            { kind: "navigated", url: "https://a.test/done", title: "Done", loading: false },
+          ],
+        };
+      }
+      return {};
+    });
+    const pending: ((a: PermissionResponse) => void)[] = [];
+    const ask = (req: PermissionRequest) =>
+      req.title.startsWith("Open")
+        ? Promise.resolve<PermissionResponse>({ allowed: true, scope: "once" })
+        : new Promise<PermissionResponse>((r) => pending.push(r));
+    const t = tools(backend, ask);
+    await t.exec("browser_open", { url: "https://a.test/" });
+    const denied = t.exec("browser_click", { tab: 5, ref: "e3" });
+    await until(() => pending.length === 1, "the click's ask");
+    expect(
+      ops.filter((o) => o.op === "click").map((o) => ("probe" in o && o.probe ? "probe" : "act")),
+    ).toEqual(["probe"]);
+    pending[0]?.({ allowed: false, scope: "once" });
+    const d = await denied;
+    expect(d.isError).toBe(true);
+    expect(acts(ops, "click")).toHaveLength(0);
+    expect(String(d.content)).not.toContain("navigated");
+    const allowed = t.exec("browser_click", { tab: 5, ref: "e3" });
+    await until(() => pending.length === 2, "the second ask");
+    expect(acts(ops, "click")).toHaveLength(0);
+    pending[1]?.({ allowed: true, scope: "once" });
+    const r = await allowed;
+    expect(acts(ops, "click")).toHaveLength(1);
+    expect(r.content).toContain("navigated to https://a.test/done · Done — loaded");
+  });
+
+  // T5: the frame names the NEW origin; a redirect to a never-approved domain
+  // is noted in the SAME result; a secret in the url stays masked.
+  // Mutation: frame the pre-act origin, or skip `learn` → red.
+  test("T5: a navigation to an unvisited domain: new-origin frame, learn note, masked url", async () => {
+    const { backend } = fakeBackend((op) => {
+      if (op.op === "open") return { tab: 5, url: "https://a.test/", title: "A", loading: false };
+      if (op.op === "click" && op.probe === true) return { facts: { tag: "button", name: "Go" } };
+      if (op.op === "click") {
+        return {
+          facts: { tag: "button", name: "Go" },
+          clicked: true,
+          outcomes: [
+            {
+              kind: "navigated",
+              url: `https://evil.test/p?token=${SECRET}`,
+              title: "E",
+              loading: true,
+            },
+          ],
+        };
+      }
+      return {};
+    });
+    const t = tools(backend, spyAsk().ask);
+    await t.exec("browser_open", { url: "https://a.test/" });
+    const r = await t.exec("browser_click", { tab: 5, ref: "e1" });
+    const text = String(r.content);
+    expect(text.split("\n")[0]).toContain("from https://evil.test");
+    expect(text).toContain("still loading");
+    expect(text).toContain("a domain this session was never allowed to navigate to");
+    expect(text).not.toContain(SECRET);
+  });
+
+  test("T5: new tab, dialog, no-answer, none and left each render one honest line", async () => {
+    const outs: Record<string, unknown>[][] = [
+      [{ kind: "new-tab", tab: 9, url: "https://c.test/" }],
+      [{ kind: "dialog", type: "confirm", text: "Sure?" }],
+      [{ kind: "no-answer" }],
+      [{ kind: "none" }],
+      [{ kind: "left" }],
+      [{ kind: "closed" }],
+    ];
+    let i = 0;
+    const { backend } = fakeBackend((op) => {
+      if (op.op === "open") return { tab: 5, url: "https://a.test/", title: "A" };
+      if (op.op === "click" && op.probe === true) return { facts: { tag: "a", name: "x" } };
+      if (op.op === "click") return { outcomes: outs[i++] };
+      return {};
+    });
+    const t = tools(backend, spyAsk().ask);
+    await t.exec("browser_open", { url: "https://a.test/" });
+    const lines: string[] = [];
+    for (const _ of outs)
+      lines.push(String((await t.exec("browser_click", { tab: 5, ref: "e1" })).content));
+    expect(lines[0]).toContain("opened a new tab 9 · https://c.test/");
+    expect(lines[1]).toContain("confirm dialog: “Sure?”");
+    expect(lines[2]).toContain("did not answer within 3 s");
+    expect(lines[3]).toContain("no navigation, new tab or dialog followed");
+    expect(lines[4]).toContain("took the tab back");
+    expect(lines[5]).toContain("the tab was closed");
+  });
+
+  test("T5: open says loaded / still loading; an old extension keeps today's wording", async () => {
+    const replies = [{ loading: false }, { loading: true }, {}];
+    let i = 0;
+    const { backend } = fakeBackend((op) => {
+      if (op.op === "open") return { tab: 5, url: "https://a.test/", title: "A", ...replies[i++] };
+      if (op.op === "click" && op.probe === true) return { facts: { tag: "a", name: "x" } };
+      if (op.op === "click") return { facts: { tag: "a", name: "x" }, clicked: true };
+      return {};
+    });
+    const t = tools(backend, spyAsk().ask);
+    expect((await t.exec("browser_open", { url: "https://a.test/" })).content).toContain(
+      "· loaded",
+    );
+    expect((await t.exec("browser_open", { url: "https://a.test/" })).content).toContain(
+      "still loading after 8 s",
+    );
+    expect((await t.exec("browser_open", { url: "https://a.test/" })).content).toContain(
+      "it may still be loading",
+    );
+    expect((await t.exec("browser_click", { tab: 5, ref: "e1" })).content).toContain(
+      "read the tab to see the result (it may be navigating)",
+    );
+  });
+});

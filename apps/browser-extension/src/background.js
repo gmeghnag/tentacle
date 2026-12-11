@@ -48,14 +48,19 @@ chrome.runtime.onStartup.addListener(connect);
 chrome.runtime.onInstalled.addListener(connect);
 chrome.tabs.onRemoved.addListener((tab) => ops.onTabRemoved(tab));
 chrome.tabs.onUpdated.addListener((tab, info) => ops.onTabUpdated(tab, info));
+chrome.tabs.onCreated.addListener((tab) => ops.onTabCreated(tab));
 chrome.debugger.onEvent.addListener((s, m, p) => ops.onDebuggerEvent(s, m, p));
 chrome.debugger.onDetach.addListener((s, r) => ops.onDebuggerDetach(s, r));
 chrome.webRequest.onCompleted.addListener((d) => ops.onWebRequest(d), { urls: ["<all_urls>"] });
 
-// The popup asks which sessions exist and hands a tab over.
-chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
+// The popup asks which sessions exist and hands a tab over; a page reports a
+// dialog (E3: only from its own tab id, and ops keeps only a session tab's).
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (msg?.target !== "tentacle-bg") return false;
-  if (msg.kind === "sessions") reply({ sessions: ops.listSessions(), linked: port !== null });
+  if (msg.kind === "dialog") {
+    if (typeof sender?.tab?.id === "number") ops.onDialog(sender.tab.id, msg);
+  } else if (msg.kind === "sessions")
+    reply({ sessions: ops.listSessions(), linked: port !== null });
   else if (msg.kind === "handover") {
     // Async (the tab joins the session's group first): keep the channel open.
     void ops.handover(msg.sessionUid, msg.tab).then((ok) => reply({ ok }));

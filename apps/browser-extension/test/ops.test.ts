@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { DEBUGGER_IDLE_MS, createOps } from "../src/ops.js";
+import {
+  ACT_LOAD_MS,
+  ACT_REPLY_MS,
+  DEBUGGER_IDLE_MS,
+  OPEN_LOAD_MS,
+  SETTLE_MS,
+  createOps,
+} from "../src/ops.js";
 
 type Any = Record<string, unknown>;
 
@@ -7,6 +14,9 @@ function setup(tabsInfo: Record<number, Any> = {}) {
   const sent: Any[] = [];
   const calls: string[] = [];
   const timers: { fn: () => void; ms: number; id: number }[] = [];
+  const armed: number[] = []; // every timer ever set (ms), for «no wait happened»
+  // E3: a tab Chrome creates/navigates reaches `complete` unless a test says not.
+  const ctl = { autoComplete: true };
   let nextTab = 100;
   const chrome = {
     tabs: {
@@ -15,13 +25,24 @@ function setup(tabsInfo: Record<number, Any> = {}) {
         return tabsInfo[id];
       },
       create: async (o: Any) => {
-        const t = { id: nextTab++, url: o.url, title: "T" };
+        const t = {
+          id: nextTab++,
+          url: o.url,
+          title: "T",
+          status: ctl.autoComplete ? "complete" : "loading",
+        };
         tabsInfo[t.id] = t;
         calls.push(`create ${o.url}`);
         return t;
       },
       update: async (id: number, o: Any) => {
         calls.push(`update ${id} ${o.url}`);
+        if (ctl.autoComplete) {
+          queueMicrotask(() => {
+            ops.onTabUpdated(id, { status: "loading", url: o.url });
+            ops.onTabUpdated(id, { status: "complete" });
+          });
+        }
         return { id, url: o.url, title: "T" };
       },
       group: async (o: Any) => {
@@ -69,6 +90,7 @@ function setup(tabsInfo: Record<number, Any> = {}) {
     send: (m: Any) => sent.push(m),
     setTimer: ((fn: () => void, ms: number) => {
       timers.push({ fn, ms, id: ++tid });
+      armed.push(ms);
       return tid;
     }) as never,
     clearTimer: ((id: number) => {
@@ -76,7 +98,7 @@ function setup(tabsInfo: Record<number, Any> = {}) {
       if (i >= 0) timers.splice(i, 1);
     }) as never,
   });
-  return { ops, sent, calls, timers, tabsInfo, chrome: chrome as Any, scaled };
+  return { ops, sent, calls, timers, armed, ctl, tabsInfo, chrome: chrome as Any, scaled };
 }
 
 const claim = (ops: ReturnType<typeof setup>["ops"]) =>
@@ -507,5 +529,273 @@ describe("browser extension ops: read-only tools (B4)", () => {
       ok: true,
       result: { binary: false, size: 2, text: "hi", truncated: false },
     });
+  });
+});
+
+// ---- E3 (docs/feat/browser-action-outcomes.md): outcomes + open waits for load --
+
+type S = ReturnType<typeof setup>;
+/** Poll a condition the fakes reach through microtasks; throws instead of hanging. */
+async function until(cond: () => boolean, what: string): Promise<void> {
+  for (let i = 0; i < 200; i++) {
+    if (cond()) return;
+    await new Promise((r) => setTimeout(r, 0));
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+const waiting = (s: S, ms: number) => until(() => s.timers.some((t) => t.ms === ms), `${ms} ms`);
+function fire(s: S, ms: number): void {
+  const t = s.timers.find((x) => x.ms === ms);
+  if (t === undefined) throw new Error(`no ${ms} ms timer`);
+  s.timers.splice(s.timers.indexOf(t), 1);
+  t.fn();
+}
+/** T6: every exit path leaves no timer and no watcher behind. */
+function noLeak(s: S): void {
+  expect(s.timers).toEqual([]);
+  expect(s.ops.watching()).toBe(0);
+}
+const act = (s: S, tab: number, extra: Any = {}) =>
+  s.ops.handle({ op: "click", sessionUid: "s1", tab, ref: "e1", expect: { tag: "a" }, ...extra });
+const reply = (s: S, fn: (id: number, m: Any) => Promise<unknown>) => {
+  (s.chrome.tabs as Any).sendMessage = fn;
+};
+const clicked = async () => ({ value: { facts: { tag: "a" }, clicked: true } });
+
+describe("browser extension ops — action outcomes (E3)", () => {
+  test("T6: the waits are bounded well under the hub's 30 s per-op timeout", () => {
+    expect(OPEN_LOAD_MS + ACT_REPLY_MS + SETTLE_MS + ACT_LOAD_MS).toBeLessThan(30_000);
+    expect(ACT_REPLY_MS + SETTLE_MS + ACT_LOAD_MS).toBeLessThanOrEqual(12_000);
+    expect(OPEN_LOAD_MS).toBeLessThanOrEqual(12_000);
+  });
+
+  // Mutation: reply right after create/update → resolves before `complete`.
+  test("T2: open resolves only at `complete`, with the tab's FINAL url and title", async () => {
+    const s = setup();
+    s.ctl.autoComplete = false;
+    await claim(s.ops);
+    let done = false;
+    const p = s.ops.handle({ op: "open", sessionUid: "s1", url: "https://a.test/" }).then((r) => {
+      done = true;
+      return r;
+    });
+    await waiting(s, OPEN_LOAD_MS);
+    expect(done).toBe(false);
+    s.tabsInfo[100] = { id: 100, url: "https://a.test/final", title: "Final", status: "complete" };
+    s.ops.onTabUpdated(100, { status: "loading", url: "https://a.test/final" });
+    s.ops.onTabUpdated(100, { status: "complete" });
+    expect(await p).toEqual({
+      ok: true,
+      result: { tab: 100, url: "https://a.test/final", title: "Final", loading: false },
+    });
+    noLeak(s);
+  });
+
+  test("T2: open of a tab that is already `complete` when created does not wait", async () => {
+    const s = setup();
+    await claim(s.ops);
+    const r = await s.ops.handle({ op: "open", sessionUid: "s1", url: "https://a.test/" });
+    expect(r).toMatchObject({ ok: true, result: { tab: 100, loading: false } });
+    noLeak(s);
+  });
+
+  test("T2: open navigating an existing tab waits for its load", async () => {
+    const s = setup({ 5: { id: 5, url: "https://a.test/" } });
+    await claim(s.ops);
+    const r = await s.ops.handle({ op: "open", sessionUid: "s1", url: "https://b.test/", tab: 5 });
+    expect(r).toMatchObject({ ok: true, result: { tab: 5, loading: false } });
+    noLeak(s);
+  });
+
+  test("T2: a page that never completes resolves at the cap, honestly `loading`", async () => {
+    const s = setup();
+    s.ctl.autoComplete = false;
+    await claim(s.ops);
+    const p = s.ops.handle({ op: "open", sessionUid: "s1", url: "https://slow.test/" });
+    await waiting(s, OPEN_LOAD_MS);
+    fire(s, OPEN_LOAD_MS);
+    expect(await p).toMatchObject({ ok: true, result: { tab: 100, loading: true } });
+    noLeak(s);
+  });
+
+  test("T3: a click that navigates reports the new url once it loaded", async () => {
+    const s = setup({ 5: { id: 5, url: "https://a.test/" } });
+    reply(s, clicked);
+    const p = act(s, 5);
+    await waiting(s, SETTLE_MS);
+    s.ops.onTabUpdated(5, { status: "loading", url: "https://b.test/x" });
+    await waiting(s, ACT_LOAD_MS);
+    s.tabsInfo[5] = { id: 5, url: "https://b.test/x", title: "B" };
+    s.ops.onTabUpdated(5, { status: "complete" });
+    expect(await p).toEqual({
+      ok: true,
+      result: {
+        facts: { tag: "a" },
+        clicked: true,
+        outcomes: [{ kind: "navigated", url: "https://b.test/x", title: "B", loading: false }],
+      },
+    });
+    noLeak(s);
+  });
+
+  test("T3: a navigation that never completes is reported `loading` at the cap", async () => {
+    const s = setup({ 5: { id: 5, url: "https://a.test/" } });
+    reply(s, clicked);
+    const p = act(s, 5);
+    await waiting(s, SETTLE_MS);
+    s.ops.onTabUpdated(5, { status: "loading" });
+    await waiting(s, ACT_LOAD_MS);
+    fire(s, ACT_LOAD_MS);
+    expect(await p).toMatchObject({
+      ok: true,
+      result: { outcomes: [{ kind: "navigated", url: "https://a.test/", loading: true }] },
+    });
+    noLeak(s);
+  });
+
+  test("T3: nothing follows within the settle window → `none`", async () => {
+    const s = setup({ 5: { id: 5, url: "https://a.test/" } });
+    reply(s, clicked);
+    const p = act(s, 5);
+    await waiting(s, SETTLE_MS);
+    fire(s, SETTLE_MS);
+    expect(await p).toMatchObject({ ok: true, result: { outcomes: [{ kind: "none" }] } });
+    noLeak(s);
+  });
+
+  test("T3: the page opens a new tab → reported (not adopted), other openers ignored", async () => {
+    const s = setup({ 5: { id: 5, url: "https://a.test/" } });
+    await claim(s.ops);
+    reply(s, clicked);
+    const p = act(s, 5);
+    await waiting(s, SETTLE_MS);
+    s.ops.onTabCreated({ id: 8, openerTabId: 6, pendingUrl: "https://other.test/" });
+    s.ops.onTabCreated({ id: 9, openerTabId: 5, pendingUrl: "https://c.test/" });
+    expect(await p).toMatchObject({
+      ok: true,
+      result: { outcomes: [{ kind: "new-tab", tab: 9, url: "https://c.test/" }] },
+    });
+    const listed = await s.ops.handle({ op: "tabs", sessionUid: "s1" });
+    expect(JSON.stringify(listed)).not.toContain("c.test");
+    noLeak(s);
+  });
+
+  // The page unloads before its reply: Chrome closes the port. Seen navigating = acted.
+  test("T3: «message port closed» with an observed navigation counts as acted", async () => {
+    const s = setup({ 5: { id: 5, url: "https://a.test/" } });
+    reply(s, async () => {
+      s.ops.onTabUpdated(5, { status: "loading", url: "https://b.test/" });
+      throw new Error("The message port closed before a response was received.");
+    });
+    const p = act(s, 5);
+    await waiting(s, ACT_LOAD_MS);
+    s.tabsInfo[5] = { id: 5, url: "https://b.test/", title: "B" };
+    s.ops.onTabUpdated(5, { status: "complete" });
+    expect(await p).toMatchObject({
+      ok: true,
+      result: { outcomes: [{ kind: "navigated", url: "https://b.test/", loading: false }] },
+    });
+    noLeak(s);
+  });
+
+  test("T3: a port error with no navigation stays the page's error; an `expect` refusal waits for nothing", async () => {
+    const s = setup({ 5: { id: 5, url: "https://a.test/" } });
+    reply(s, async () => {
+      throw new Error("The message port closed before a response was received.");
+    });
+    expect(await act(s, 5)).toMatchObject({ ok: false, error: expect.stringContaining("port") });
+    reply(s, async () => ({ error: "the target changed since it was checked" }));
+    expect(await act(s, 5)).toEqual({
+      ok: false,
+      error: "the target changed since it was checked",
+    });
+    expect(s.armed.filter((ms) => ms === SETTLE_MS || ms === ACT_LOAD_MS)).toEqual([]);
+    noLeak(s);
+  });
+
+  // Review R1 MEDIUM: a page refusal stays a refusal even when a navigation
+  // (meta-refresh, auto-reload) happens to coincide — only a port-closed error
+  // with a navigation counts as acted.
+  test("T3: an `expect` refusal with a concurrent navigation stays the refusal", async () => {
+    const s = setup({ 5: { id: 5, url: "https://a.test/" } });
+    reply(s, async () => {
+      s.ops.onTabUpdated(5, { status: "loading", url: "https://a.test/again" });
+      return { error: "the target changed since it was checked — nothing was done" };
+    });
+    expect(await act(s, 5)).toEqual({
+      ok: false,
+      error: "the target changed since it was checked — nothing was done",
+    });
+    expect(s.armed.filter((ms) => ms === SETTLE_MS || ms === ACT_LOAD_MS)).toEqual([]);
+    noLeak(s);
+  });
+
+  test("T3: the probe never waits and never watches", async () => {
+    const s = setup({ 5: { id: 5, url: "https://a.test/" } });
+    reply(s, async () => ({ value: { facts: { tag: "a" } } }));
+    expect(await act(s, 5, { probe: true, expect: undefined })).toEqual({
+      ok: true,
+      result: { facts: { tag: "a" } },
+    });
+    expect(s.armed).toEqual([]);
+    noLeak(s);
+  });
+
+  test("T3: the tab closed during the wait → `closed`", async () => {
+    const s = setup({ 5: { id: 5, url: "https://a.test/" } });
+    reply(s, clicked);
+    const p = act(s, 5);
+    await waiting(s, SETTLE_MS);
+    s.ops.onTabRemoved(5);
+    expect(await p).toMatchObject({ ok: true, result: { outcomes: [{ kind: "closed" }] } });
+    noLeak(s);
+  });
+
+  test("T3: the user drags the tab out mid-navigation → `left`, and no url of it", async () => {
+    const s = setup();
+    await claim(s.ops);
+    await s.ops.handle({ op: "open", sessionUid: "s1", url: "https://a.test/" });
+    reply(s, clicked);
+    const p = act(s, 100);
+    await waiting(s, SETTLE_MS);
+    s.ops.onTabUpdated(100, { status: "loading", url: "https://private.test/inbox" });
+    await waiting(s, ACT_LOAD_MS);
+    s.ops.onTabUpdated(100, { groupId: 99 });
+    const r = await p;
+    expect(r).toMatchObject({ ok: true, result: { outcomes: [{ kind: "left" }] } });
+    expect(JSON.stringify(r)).not.toContain("private.test");
+    noLeak(s);
+  });
+
+  test("T4: a reply blocked (modal dialog) → `no-answer` at the reply cap, not the hub's 30 s", async () => {
+    const s = setup({ 5: { id: 5, url: "https://a.test/" } });
+    reply(s, () => new Promise(() => {}));
+    const p = act(s, 5);
+    await waiting(s, ACT_REPLY_MS);
+    fire(s, ACT_REPLY_MS);
+    expect(await p).toEqual({ ok: true, result: { outcomes: [{ kind: "no-answer" }] } });
+    noLeak(s);
+  });
+
+  test("T4: the page's dialog hook → `dialog` with capped text; a non-session tab's is ignored", async () => {
+    const s = setup({ 5: { id: 5, url: "https://a.test/" } });
+    await claim(s.ops);
+    await s.ops.handle({ op: "open", sessionUid: "s1", url: "https://a.test/" });
+    reply(s, () => new Promise(() => {}));
+    const p = act(s, 100);
+    await waiting(s, ACT_REPLY_MS);
+    s.ops.onDialog(5, { type: "alert", text: "not ours" });
+    s.ops.onDialog(100, { type: "confirm", text: "x".repeat(500) });
+    expect(await p).toEqual({
+      ok: true,
+      result: { outcomes: [{ kind: "dialog", type: "confirm", text: "x".repeat(200) }] },
+    });
+    noLeak(s);
+    const q = act(s, 5);
+    await waiting(s, ACT_REPLY_MS);
+    s.ops.onDialog(5, { type: "alert", text: "not ours" });
+    fire(s, ACT_REPLY_MS);
+    expect(await q).toEqual({ ok: true, result: { outcomes: [{ kind: "no-answer" }] } });
+    noLeak(s);
   });
 });
