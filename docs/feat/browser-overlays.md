@@ -323,3 +323,16 @@ tests stay green (88 pass across `page.test.ts` + `ops.test.ts`).
 **Attacks that found nothing:** trust — the block rides `text` below `untrustedFrame`, wall text is collapsed to one line, clicks keep the facts re-check + broker ask; selector read rooted at/inside the wall is not dropped (`page.js:689`); `maxChars` smaller than the block keeps the block and sets `truncated`; privacy grep of the diff (no IP, user name, host or key path).
 
 **Executor:** followed the plan and its design closely; the two findings are plan-level gaps carried faithfully into code.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-11*
+
+**Verdict: APPROVE-WITH-NITS.** Both round-1 findings fixed (`970fae52`).
+
+1. Controls past the cap — fixed: acting controls are ranked before links (`page.js:478-500`). Mutation (back to DOM order) → «iubenda» test red. My round-1 repro now lists `e1 button "Reject all"` first.
+2. Sticky column — fixed: `modal` needs `fixed`; sticky only counts as `bar` (`page.js:412-436`). Mutations: sticky allowed as modal → red; sticky dropped from bar → red.
+
+Nit (LOW, not blocking): a wall with more than 8 ACTING controls (a preference centre with many toggles) still hides the extra controls from both the block and the outline; only a count remains.
+
+Gate on this diff: `page.test.ts` + `classify.test.ts` 76/76, `bun run typecheck` ✓, `bun run lint` ✓ (3612 files, clean). Tree clean after the mutations.
