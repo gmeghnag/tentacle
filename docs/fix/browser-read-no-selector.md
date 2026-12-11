@@ -190,4 +190,19 @@ No journey test: no new cross-client path.
 
 ## Review
 
-Not started.
+*— claude-opus-5-5, 2026-12-11*
+
+**Verdict: APPROVE.** No HIGH or MEDIUM findings, privacy included.
+
+- **Gate:** the two touched test files, 84 pass / 0 fail; `bun run lint` and
+  `bun run typecheck` clean. The full suite was not run (review brief).
+- **Mutations (all caught, then reverted):** no `querySelector` fallback; no
+  loading guard; `""` dropped from the placeholder list; no `trim`.
+- **Premises:** the selector is added to the op only when defined: TRUE. The
+  extension passes the op through (`ops.js:86`): TRUE.
+- **Attacks:** (1) a real selector dropped by the normalisation: only the three
+  exact placeholders match. (2) XML root without `innerText`: `textIn` falls back
+  to `textContent`. (3) XML with a nested `<body>`: only that element is read
+  (checked with a fake document); too narrow a case to count. (4) §7: no wire,
+  persistence or permission change.
+- **Open:** live use is still pending (Execution), so the task is not `done`.
