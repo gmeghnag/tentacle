@@ -1213,6 +1213,53 @@ describe("E6a overlays", () => {
     expect(small.truncated).toBe(true);
   });
 
+  // Fix round 1, finding 1: the block ranks acting controls before links, so
+  // a wall whose eight policy links fill the cap still lists «Reject all».
+  test("«iubenda»: eight policy links do not hide the wall's reject button", () => {
+    const box = wallEl("We and our partners use cookies");
+    for (let i = 0; i < 8; i++) {
+      append(box, el("a", { href: `/policy${i}` }, { text: `policy ${i}` }));
+    }
+    append(box, el("button", {}, { text: "Reject all" }));
+    const r = create(docOf([box])).handle({ kind: "read", mode: "outline" }).value;
+    expect(header(r.text)).toContain("blocked by an overlay");
+    expect(r.text).toContain('button "Reject all"');
+    // The cap still holds: 8 refs listed, the rest only counted.
+    expect(r.text.match(/e\d+ (a|button) /g) ?? []).toHaveLength(8);
+    expect(r.text).toContain("+1 more controls in the overlay");
+  });
+
+  // Fix round 1, finding 2: `sticky` is a column that scrolls with the page,
+  // never a modal — a tall one is read in the body, not cut to a block.
+  test("a tall sticky column is not a modal wall: its content is read", () => {
+    const column = el(
+      "aside",
+      {},
+      {
+        style: { position: "sticky" },
+        rect: { left: 640, top: 0, right: 1240, bottom: 900, width: 600, height: 900 },
+        text: "Newsletter column",
+      },
+    );
+    const doc = docOf([column]);
+    doc.body.innerText = "Item one\nItem two\nItem 38";
+    const r = create(doc).handle({ kind: "read", mode: "text" }).value;
+    expect(r.text).not.toContain("⚠");
+    expect(r.text).toContain("Item 38");
+    // A sticky BOTTOM bar still reads as a bar (the modal rule is what narrowed).
+    const stickyBar = el(
+      "div",
+      {},
+      {
+        style: { position: "sticky" },
+        rect: { left: 0, top: 828, right: 1280, bottom: 900, width: 1280, height: 72 },
+        text: "We value your privacy",
+      },
+    );
+    const bar = create(docOf([stickyBar])).handle({ kind: "read", mode: "text" }).value;
+    expect(header(bar.text)).toContain("overlay (bar · covers 8% of the viewport)");
+  });
+
   test("html mode gets the block prepended, markup unchanged", () => {
     const doc = docOf([wallEl("Cookie wall on this page")], "<p>markup</p>");
     const r = create(doc).handle({ kind: "read", mode: "html" }).value;

@@ -409,21 +409,29 @@
         if (OVERLAY_SKIP.has(String(el.tagName || "").toUpperCase())) continue;
         const style = styleOf(el);
         const position = style?.position;
-        const fixed = position === "fixed" || position === "sticky";
+        // Fix round 1: `sticky` is a column that scrolls with the page, not a
+        // modal — only `fixed` can cover (a sticky bottom bar is still a bar).
+        const fixed = position === "fixed";
+        const sticky = position === "sticky";
         let aria = false;
         try {
           aria = el.matches?.(ARIA_WALL) === true;
         } catch {
           aria = false;
         }
-        if (!fixed && !aria) continue;
+        if (!fixed && !sticky && !aria) continue;
         if (!wallShown(el, style)) continue;
         const rect = el.getBoundingClientRect?.();
         if (!rect) continue;
         const cover = coverOf(rect, vw, vh);
         let kind = "";
         if (fixed && cover >= 0.4) kind = "modal";
-        else if (fixed && cover >= 0.05 && rect.width >= 0.9 * vw && rect.bottom >= vh - 2)
+        else if (
+          (fixed || sticky) &&
+          cover >= 0.05 &&
+          rect.width >= 0.9 * vw &&
+          rect.bottom >= vh - 2
+        )
           kind = "bar";
         else if (aria && cover >= 0.05) kind = "aria";
         if (kind === "") continue;
@@ -467,6 +475,11 @@
       }
     }
 
+    /** A link, as opposed to a control that acts (a button, a select…). */
+    function isLinkControl(el) {
+      return String(el.tagName || "").toUpperCase() === "A" || el.getAttribute?.("role") === "link";
+    }
+
     /** The header + quoted text + button refs of one wall, as lines. */
     function overlayLines(wall, labels, walk) {
       const bits = [wall.kind, `covers ${wall.cover}% of the viewport`, ...labels];
@@ -476,9 +489,15 @@
         `"${clip(wall.text, OVERLAY_TEXT)}"`,
       ];
       if (wall.iframe) return lines;
+      // Fix round 1: the cap must not eat the ACTIONS. A privacy wall opens with
+      // policy links (often more than the cap); rank every acting control before
+      // every link, so «Reject all» is listed even behind eight of them.
+      const acts = [];
+      const links = [];
+      for (const el of wallControls(wall.el)) (isLinkControl(el) ? links : acts).push(el);
       const controls = [];
       let more = 0;
-      for (const el of wallControls(wall.el)) {
+      for (const el of [...acts, ...links]) {
         if (controls.length >= OVERLAY_BUTTONS) {
           more++;
           continue;

@@ -281,6 +281,32 @@ profile. The owner opens a real cookie-wall site with the rebuilt extension
 (`tentacle browser setup`, reload), asks for a read, and checks the block and
 that «accept»/«reject» asks.
 
+### Fix round 1
+
+*— claude-code, 2026-12-11*
+
+Both Review findings fixed in `apps/browser-extension/src/page.js`:
+
+1. **MEDIUM — controls past the cap are unreachable.** `overlayLines` now
+   collects a wall's controls as acting controls vs links (`isLinkControl`) and
+   ranks every acting control before every link before applying
+   `OVERLAY_BUTTONS`; the cap and its `+N more controls` count are unchanged.
+   An 8-policy-link wall now lists its «Reject all» button.
+2. **MEDIUM — a tall sticky column is a modal.** `detectedWalls` splits
+   `fixed` from `sticky`: only `position: fixed` can be `modal`; `sticky`
+   remains a candidate for `bar` (and for `aria` by its own selector), so a
+   600×900 sticky `<aside>` is neither blocked nor dropped.
+
+Regression tests in `apps/browser-extension/test/page.test.ts` (E6a):
+«iubenda» (8 links + Reject all: the button is listed, cap still 8 refs and
+`+1 more`) and the tall sticky column (no `⚠`, body text read; a sticky bottom
+bar still `bar`). Both RED on the buggy code, green after:
+`bun test apps/browser-extension/test/page.test.ts` 61 pass / 0 fail.
+
+Mutations (§9), each reverted: link-before-act ordering restored → «iubenda»
+red; `fixed = fixed || sticky` restored → sticky-column red. Other page/ops
+tests stay green (88 pass across `page.test.ts` + `ops.test.ts`).
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-11* (fresh context; same model family as the planner, different from the executor — deepseek)
