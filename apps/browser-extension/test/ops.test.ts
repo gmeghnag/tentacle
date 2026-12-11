@@ -713,6 +713,23 @@ describe("browser extension ops — action outcomes (E3)", () => {
     noLeak(s);
   });
 
+  // Review R1 MEDIUM: a page refusal stays a refusal even when a navigation
+  // (meta-refresh, auto-reload) happens to coincide — only a port-closed error
+  // with a navigation counts as acted.
+  test("T3: an `expect` refusal with a concurrent navigation stays the refusal", async () => {
+    const s = setup({ 5: { id: 5, url: "https://a.test/" } });
+    reply(s, async () => {
+      s.ops.onTabUpdated(5, { status: "loading", url: "https://a.test/again" });
+      return { error: "the target changed since it was checked — nothing was done" };
+    });
+    expect(await act(s, 5)).toEqual({
+      ok: false,
+      error: "the target changed since it was checked — nothing was done",
+    });
+    expect(s.armed.filter((ms) => ms === SETTLE_MS || ms === ACT_LOAD_MS)).toEqual([]);
+    noLeak(s);
+  });
+
   test("T3: the probe never waits and never watches", async () => {
     const s = setup({ 5: { id: 5, url: "https://a.test/" } });
     reply(s, async () => ({ value: { facts: { tag: "a" } } }));

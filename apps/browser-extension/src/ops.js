@@ -29,6 +29,9 @@ const NO_RECEIVER = /Receiving end does not exist|Could not establish connection
 
 /** Chrome's wording for a tab that shows its own error/warning page (no content script can run). */
 const ERROR_PAGE = /showing error page/i;
+
+/** Chrome's wording when the page unloads before it replies: the act may have run. */
+const PORT_CLOSED = /message port closed/i;
 const ERROR_PAGE_MESSAGE =
   "this tab shows a Chrome error or warning page (e.g. an untrusted certificate or a network error), not the site — tentacle cannot read or act on it; ask the user to open the site in that tab (or trust the certificate) and try again";
 
@@ -277,8 +280,12 @@ export function createOps({
         if (!w.dialog && !gone(w)) return ok({ outcomes: [{ kind: "no-answer" }] });
         return ok({ outcomes: await outcomesOf(op.tab, w) });
       }
-      // An error the watcher cannot explain is the page's refusal: nothing acted.
-      if (!replied.ok && !w.navigated && !gone(w)) return replied;
+      // An error reply is the page's refusal (nothing acted), whatever the tab
+      // did meanwhile — except Chrome's «port closed» while the tab navigated
+      // or went away: the page unloaded before it could answer.
+      if (!replied.ok && !(PORT_CLOSED.test(replied.error) && (w.navigated || gone(w)))) {
+        return replied;
+      }
       await until(
         w,
         (x) => x.navigated || x.newTabs.length > 0 || x.dialog !== undefined || gone(x),

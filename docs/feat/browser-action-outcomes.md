@@ -327,6 +327,33 @@ row «dialog IPC from a blocked renderer» stays UNVERIFIED until that live run
 (`no-answer` covers it either way). No `protocol.d/` note: the hub link is not
 the session protocol and `outcomes`/`loading` are absent-tolerant fields.
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-11*
+
+**R1 MEDIUM (refusal + coincident navigation reported as done): FIXED.**
+`ops.js:34` adds `PORT_CLOSED = /message port closed/i`; `ops.js:286` now
+returns ANY error reply as the page's refusal unless it is Chrome's «port
+closed» AND the tab navigated or went away (Design 2's exact rule). New test
+`ops.test.ts` «an `expect` refusal with a concurrent navigation stays the
+refusal»: the page fires `onTabUpdated(loading)` then answers a refusal.
+**Red** on the old line: `toEqual` got `{ok:true, outcomes:[navigated]}`
+(5 s, it waited `ACT_LOAD_MS`). **Green**: `bun test apps/browser-extension/test
+packages/tools/test/browser-actions.test.ts packages/tools/test/browser-outcome-journey.test.ts`
+→ 159 pass / 0 fail; `bunx biome check` on both files clean.
+
+**Mutations** (applied by hand, reverted, file re-verified 44/44):
+
+```
+KILLED  PORT_CLOSED match bypassed (true || …)   → new refusal test red
+KILLED  navigated clause dropped (false || gone) → T3 «port closed + navigation = acted» red
+```
+
+Dropped while writing it: a «refusal while the tab is closed» test — it
+exercises the pre-existing no-reply branch (the close wakes the wait before
+the reply lands; a closed tab cannot reply in Chrome), not this finding.
+The SPA `pushState` question and live use stay as the Review states.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-11* (fresh context; same model as the planner, different from the executor)
