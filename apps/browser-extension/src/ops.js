@@ -6,6 +6,17 @@
 import { groupLabel } from "./labels.js";
 export const DEBUGGER_IDLE_MS = 10 * 60 * 1000;
 
+// E3 (docs/feat/browser-action-outcomes.md D2): every wait is bounded, the act
+// path in total ≤ 12 s, well under the hub's 30 s per-op timeout.
+/** `open`: wait for the tab's `status: "complete"` (≈ window load, D1). */
+export const OPEN_LOAD_MS = 8000;
+/** An act: the page's reply (a modal dialog blocks it). */
+export const ACT_REPLY_MS = 3000;
+/** After an act: time for a navigation / new tab / dialog to start (measured 193–446 ms). */
+export const SETTLE_MS = 700;
+/** After a navigation started: wait for `complete`. */
+export const ACT_LOAD_MS = 8000;
+
 export function isTouchable(url) {
   return typeof url === "string" && /^https?:\/\//i.test(url);
 }
@@ -123,20 +134,183 @@ export function createOps({
     tabSession.set(tabId, session);
   }
 
+  // ---- E3: one tab watcher (docs/feat/browser-action-outcomes.md) -------------
+  // Armed only inside an op the daemon sends AFTER its ask was answered yes, so
+  // a wait here never sits in front of an ask. Every exit clears its timer and
+  // leaves `watchers` (T6).
+
+  const watchers = new Map(); // tabId -> Set<watcher>
+
+  function watch(tab) {
+    const w = {
+      navigated: false,
+      complete: false,
+      closed: false,
+      left: false,
+      newTabs: [],
+      dialog: undefined,
+      wake: () => {},
+    };
+    if (!watchers.has(tab)) watchers.set(tab, new Set());
+    watchers.get(tab).add(w);
+    w.stop = () => {
+      const set = watchers.get(tab);
+      set?.delete(w);
+      if (set?.size === 0) watchers.delete(tab);
+    };
+    return w;
+  }
+
+  function notify(tab, change) {
+    for (const w of watchers.get(tab) ?? []) {
+      change(w);
+      w.wake();
+    }
+  }
+
+  /** Resolve `true` once `cond(w)` holds (re-checked on every event), `false` at `ms`. */
+  function until(w, cond, ms) {
+    if (cond(w)) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      const timer = setTimer(() => {
+        w.wake = () => {};
+        resolve(false);
+      }, ms);
+      w.wake = () => {
+        if (!cond(w)) return;
+        clearTimer(timer);
+        w.wake = () => {};
+        resolve(true);
+      };
+    });
+  }
+
+  const gone = (w) => w.closed || w.left;
+
+  async function finalTab(tab) {
+    try {
+      return await chrome.tabs.get(tab);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** The tab's final url/title; a tab gone meanwhile has none. */
+  async function finalOf(tab) {
+    const t = await finalTab(tab);
+    return t && { url: t.url ?? t.pendingUrl ?? "", title: t.title ?? "" };
+  }
+
   async function open(op) {
     if (!isTouchable(op.url)) return fail("only http(s) pages can be opened");
     const s = sessions.get(op.sessionUid);
     if (!s) return fail("this session has not claimed the browser");
     let tab;
-    if (op.tab !== undefined) {
-      tab = await chrome.tabs.update(op.tab, { url: op.url });
-    } else {
-      tab = await chrome.tabs.create({ url: op.url, active: false });
-      await group(op.sessionUid, tab.id);
-      // Its first `loading` may have fired before the tab was ours.
-      void hookConsole(tab.id);
+    let w;
+    try {
+      if (op.tab !== undefined) {
+        // Armed first: the navigation's events may come before `update` resolves.
+        w = watch(op.tab);
+        tab = await chrome.tabs.update(op.tab, { url: op.url });
+      } else {
+        tab = await chrome.tabs.create({ url: op.url, active: false });
+        w = watch(tab.id);
+        // A fresh tab: its `complete` may have fired before the watcher existed.
+        w.navigated = true;
+        w.complete = (await finalTab(tab.id))?.status === "complete";
+        await group(op.sessionUid, tab.id);
+        // Its first `loading` may have fired before the tab was ours.
+        void hookConsole(tab.id);
+      }
+      const loaded = await until(w, (x) => (x.navigated && x.complete) || gone(x), OPEN_LOAD_MS);
+      const end = await finalOf(tab.id);
+      return ok({
+        tab: tab.id,
+        url: end?.url || tab.pendingUrl || tab.url || op.url,
+        title: end?.title ?? tab.title ?? "",
+        loading: !loaded || !w.complete,
+      });
+    } finally {
+      w?.stop();
     }
-    return ok({ tab: tab.id, url: tab.pendingUrl ?? tab.url ?? op.url, title: tab.title ?? "" });
+  }
+
+  /** What the act led to, in the order it matters to the model. */
+  async function outcomesOf(tab, w) {
+    if (w.left) return [{ kind: "left" }]; // the user's tab again: nothing of it
+    if (w.closed) return [{ kind: "closed" }];
+    const out = [];
+    if (w.navigated) {
+      const end = await finalOf(tab);
+      if (end === undefined) out.push({ kind: "closed" });
+      else out.push({ kind: "navigated", url: end.url, title: end.title, loading: !w.complete });
+    }
+    for (const t of w.newTabs) out.push({ kind: "new-tab", ...t });
+    if (w.dialog) out.push({ kind: "dialog", ...w.dialog });
+    return out.length > 0 ? out : [{ kind: "none" }];
+  }
+
+  /**
+   * `click` / `type` act (never the probe): the watcher is armed BEFORE the
+   * message, the reply raced with `ACT_REPLY_MS`, then a navigation, new tab or
+   * dialog gets `SETTLE_MS` to start and a navigation `ACT_LOAD_MS` to load. A
+   * refused act (an error reply, nothing seen) waits for nothing.
+   */
+  async function act(op) {
+    const msg = { kind: op.op, ...op };
+    if (op.probe) return pageOp(op.tab, msg);
+    const w = watch(op.tab);
+    try {
+      let replied;
+      const answer = pageOp(op.tab, msg).then((r) => {
+        replied = r;
+        w.wake();
+      });
+      void answer;
+      await until(
+        w,
+        (x) => replied !== undefined || x.dialog !== undefined || gone(x),
+        ACT_REPLY_MS,
+      );
+      if (replied === undefined) {
+        // No reply: a modal dialog blocks the page (seen by the hook, or not).
+        if (!w.dialog && !gone(w)) return ok({ outcomes: [{ kind: "no-answer" }] });
+        return ok({ outcomes: await outcomesOf(op.tab, w) });
+      }
+      // An error the watcher cannot explain is the page's refusal: nothing acted.
+      if (!replied.ok && !w.navigated && !gone(w)) return replied;
+      await until(
+        w,
+        (x) => x.navigated || x.newTabs.length > 0 || x.dialog !== undefined || gone(x),
+        SETTLE_MS,
+      );
+      if (w.navigated && !w.complete && !gone(w)) {
+        await until(w, (x) => x.complete || gone(x), ACT_LOAD_MS);
+      }
+      const value = replied.ok ? replied.result : {};
+      return ok({ ...value, outcomes: await outcomesOf(op.tab, w) });
+    } finally {
+      w.stop();
+    }
+  }
+
+  function onTabCreated(t) {
+    const opener = t?.openerTabId;
+    if (opener === undefined || !watchers.has(opener)) return;
+    const entry = { tab: t.id, url: t.pendingUrl ?? t.url ?? "" };
+    notify(opener, (w) => w.newTabs.push(entry));
+  }
+
+  /** The MAIN hook's dialog report, honoured only from a tab a session owns. */
+  function onDialog(tab, d) {
+    if (!tabSession.has(tab)) return;
+    const dialog = {
+      type: ["alert", "confirm", "prompt"].includes(d?.type) ? d.type : "alert",
+      text: String(d?.text ?? "").slice(0, 200),
+    };
+    notify(tab, (w) => {
+      w.dialog = dialog;
+    });
   }
 
   // ---- console: a MAIN-world hook, injected ONLY into owned tabs -----------------
@@ -170,6 +344,17 @@ export function createOps({
       }
     }
     if (info?.status === "loading" && tabSession.has(tab)) void hookConsole(tab);
+    if (info?.url !== undefined || info?.status === "loading") {
+      notify(tab, (w) => {
+        w.navigated = true;
+        w.complete = false;
+      });
+    }
+    if (info?.status === "complete") {
+      notify(tab, (w) => {
+        if (w.navigated) w.complete = true;
+      });
+    }
   }
 
   async function consoleOp(op) {
@@ -367,9 +552,15 @@ export function createOps({
     sessions.get(session)?.tabs.delete(tab);
     void detach(tab);
     send({ event: "tab_closed", tab });
+    notify(tab, (w) => {
+      if (!w.closed) w.left = true;
+    });
   }
 
   function onTabRemoved(tab) {
+    notify(tab, (w) => {
+      w.closed = true;
+    });
     takeBack(tab);
   }
 
@@ -450,9 +641,8 @@ export function createOps({
         case "read":
           return await pageOp(msg.tab, { kind: "read", ...msg });
         case "click":
-          return await pageOp(msg.tab, { kind: "click", ...msg });
         case "type":
-          return await pageOp(msg.tab, { kind: "type", ...msg });
+          return await act(msg);
         case "scroll":
           return await pageOp(msg.tab, { kind: "scroll", ...msg });
         case "close":
@@ -482,7 +672,11 @@ export function createOps({
     onWebRequest,
     onTabRemoved,
     onTabUpdated,
+    onTabCreated,
+    onDialog,
     handover,
     listSessions,
+    /** Live watchers (tests: every exit path must leave none). */
+    watching: () => watchers.size,
   };
 }

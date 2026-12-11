@@ -76,6 +76,9 @@ export const BROWSER_TOOL_NAMES: readonly string[] = [
 const CLOSED_TAB = /not one of this session's tabs|the user closed this tab/;
 /** An extension older than an op this build sends (version skew, not a page error). */
 const UNKNOWN_OP = /unknown (page )?op /;
+/** E3 words only: the extension's caps (ops.js `OPEN_LOAD_MS`/`ACT_LOAD_MS`, `ACT_REPLY_MS`). */
+const OUTCOME_LOAD_S = 8;
+const OUTCOME_REPLY_S = 3;
 
 /** The most text one result inlines (the spill transform handles the rest). */
 export const BROWSER_TEXT_MAX = 64 * 1024;
@@ -481,7 +484,7 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
   type OpenInput = { readonly url: string; readonly tab?: number };
   const createOpenTool = (ask: PermissionRequester | undefined): Tool<OpenInput> => ({
     name: BROWSER_OPEN_TOOL_NAME,
-    description: `Open an http(s) URL in this session's tab group of the user's Chrome (in the background), or navigate one of its tabs (\`tab\`). Starts Chrome if it is not running. The page loads with the user's own logins. ${NOT_FROM_USER}`,
+    description: `Open an http(s) URL in this session's tab group of the user's Chrome (in the background), or navigate one of its tabs (\`tab\`). Starts Chrome if it is not running. The page loads with the user's own logins; the result comes once it has loaded (up to 8 s) with its final URL and title. ${NOT_FROM_USER}`,
     inputSchema: z.object({
       url: z
         .string()
@@ -521,13 +524,21 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
             ...(tab !== undefined ? { tab } : {}),
           };
           const r = obj(await withChrome(() => call(s, op)));
+          // E3: the extension waited for the load and returns the FINAL url, so
+          // a redirect at open is `learn`ed (and flagged) right here.
           const url = str(r.url) || input.url;
           const note = learn(s, r.tab, url, input.url);
           markOwn(s, r.tab);
+          const state =
+            r.loading === false
+              ? " · loaded\nread it with browser_read"
+              : r.loading === true
+                ? ` · still loading after ${OUTCOME_LOAD_S} s — read it with browser_read, and again if it looks incomplete`
+                : "\nread it with browser_read; it may still be loading"; // an older extension
           return {
             content: clean(
               s,
-              `${untrustedFrame(originOf(url))}\nopened tab ${String(r.tab)} · ${url}${str(r.title) ? ` · ${str(r.title)}` : ""}\nread it with browser_read; it may still be loading${note ? `\n${note}` : ""}`,
+              `${untrustedFrame(originOf(url))}\nopened tab ${String(r.tab)} · ${url}${str(r.title) ? ` · ${str(r.title)}` : ""}${state}${note ? `\n${note}` : ""}`,
             ),
           };
         };
@@ -788,6 +799,58 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
     );
   }
 
+  /**
+   * E3: what the act led to, as the extension watched it AFTER the ask was
+   * answered (an older extension sends no `outcomes` → `undefined`, today's
+   * wording). Page data: the caller frames it under `where` (the FINAL origin
+   * after a navigation) and `clean`s it. A navigation is `learn`ed, so a
+   * redirect to a never-approved domain is noted in this same result.
+   */
+  function outcomeOf(
+    s: string,
+    tab: number,
+    reply: Record<string, unknown>,
+  ): { where?: string; text: string } | undefined {
+    if (!Array.isArray(reply.outcomes)) return undefined;
+    const lines: string[] = [];
+    let where: string | undefined;
+    for (const raw of reply.outcomes) {
+      const o = obj(raw);
+      if (o.kind === "navigated") {
+        const url = str(o.url);
+        where = originOf(url);
+        const state =
+          o.loading === true
+            ? `still loading after ${OUTCOME_LOAD_S} s — read it again if it looks incomplete`
+            : "loaded";
+        lines.push(`navigated to ${url}${str(o.title) ? ` · ${str(o.title)}` : ""} — ${state}`);
+        const note = learn(s, tab, url);
+        if (note) lines.push(note);
+      } else if (o.kind === "new-tab") {
+        lines.push(
+          `the page opened a new tab ${String(o.tab)} · ${str(o.url)} — not one of this session's tabs (the user can hand it over)`,
+        );
+      } else if (o.kind === "dialog") {
+        lines.push(
+          `the page opened a ${str(o.type)} dialog: “${str(o.text)}” — it blocks the page until the user answers it in Chrome`,
+        );
+      } else if (o.kind === "no-answer") {
+        lines.push(
+          `the page did not answer within ${OUTCOME_REPLY_S} s — it may be showing a dialog the user must close in Chrome; read the tab to check`,
+        );
+      } else if (o.kind === "closed") {
+        lines.push("the tab was closed");
+      } else if (o.kind === "left") {
+        lines.push("the user took the tab back (out of the session's group): it is theirs again");
+      } else if (o.kind === "none") {
+        lines.push(
+          "no navigation, new tab or dialog followed — the page may have changed in place; read it to see",
+        );
+      }
+    }
+    return { ...(where !== undefined ? { where } : {}), text: lines.join("\n") };
+  }
+
   type ClickInput = {
     readonly tab: number;
     readonly ref?: string;
@@ -796,7 +859,7 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
   };
   const createClickTool = (ask: PermissionRequester | undefined): Tool<ClickInput> => ({
     name: BROWSER_CLICK_TOOL_NAME,
-    description: `Click an element of one of this session's tabs: \`ref\` from browser_read's outline (e12), or page coordinates \`x\`,\`y\`. A form submit, destructive or payment wording, a link to a new domain, or the first action on a tab the user handed over asks the user first. ${NOT_FROM_USER}`,
+    description: `Click an element of one of this session's tabs: \`ref\` from browser_read's outline (e12), or page coordinates \`x\`,\`y\`. A form submit, destructive or payment wording, a link to a new domain, or the first action on a tab the user handed over asks the user first. The result says what followed: a navigation (the new URL, once loaded), a new tab, a dialog, or nothing. ${NOT_FROM_USER}`,
     inputSchema: z
       .object({
         tab: tabField,
@@ -830,14 +893,16 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
           const where = whereOf(s, tab);
           const refused = await gate(ctx, s, verdict, `Click “${label(facts)}” on ${where}`, ask);
           if (refused !== undefined) return refused;
-          const other = actedOnOther(s, where, facts, obj(await call(s, { ...op, expect: facts })));
+          const r = obj(await call(s, { ...op, expect: facts }));
+          const other = actedOnOther(s, where, facts, r);
           if (other !== undefined) return other;
           visit(s, facts.href);
           if (facts.submits === true) visit(s, facts.formAction);
+          const out = outcomeOf(s, tab, r);
           return {
             content: clean(
               s,
-              `${untrustedFrame(where)}\nclicked ${label(facts)} on tab ${tab}\nread the tab to see the result (it may be navigating)`,
+              `${untrustedFrame(out?.where ?? where)}\nclicked ${label(facts)} on tab ${tab}\n${out?.text ?? "read the tab to see the result (it may be navigating)"}`,
             ),
           };
         }),
@@ -852,7 +917,7 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
   };
   const createTypeTool = (ask: PermissionRequester | undefined): Tool<TypeInput> => ({
     name: BROWSER_TYPE_TOOL_NAME,
-    description: `Type text into a field of one of this session's tabs (\`ref\` from browser_read's outline), replacing its value; \`submit\` submits its form. Typing into a password / card / one-time-code field, submitting, or the first action on a handed-over tab asks the user first. ${NOT_FROM_USER}`,
+    description: `Type text into a field of one of this session's tabs (\`ref\` from browser_read's outline), replacing its value; \`submit\` submits its form. Typing into a password / card / one-time-code field, submitting, or the first action on a handed-over tab asks the user first. The result says what followed (a navigation with its new URL, a new tab, a dialog, or nothing). ${NOT_FROM_USER}`,
     inputSchema: z.object({
       tab: tabField,
       ref: z.string().max(64),
@@ -892,10 +957,19 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
           const other = actedOnOther(s, where, facts, r);
           if (other !== undefined) return other;
           if (input.submit === true) visit(s, facts.formAction);
+          const out = outcomeOf(s, tab, r);
+          // No `typed` = the page never answered (E3 `no-answer`): say nothing of it.
+          const typed = r.typed !== undefined ? `: ${str(r.typed)}` : "";
+          const after =
+            out !== undefined
+              ? `${input.submit === true ? "\nsubmitted its form" : ""}\n${out.text}`
+              : input.submit === true
+                ? "\nsubmitted its form — read the tab to see the result"
+                : "";
           return {
             content: clean(
               s,
-              `${untrustedFrame(where)}\ntyped into ${label(facts)} on tab ${tab}: ${str(r.typed)}${input.submit === true ? "\nsubmitted its form — read the tab to see the result" : ""}`,
+              `${untrustedFrame(out?.where ?? where)}\ntyped into ${label(facts)} on tab ${tab}${typed}${after}`,
             ),
           };
         }),

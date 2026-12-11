@@ -241,7 +241,91 @@ a dialog page → `dialog`/`no-answer`, not a 30 s timeout.
 
 ## Execution
 
-*— pending*
+*— claude-opus-5-5, 2026-12-11*
+
+**Load-bearing check, re-run first: HOLDS.** `gate()` awaits the broker and the
+callers return its refusal before any act call (open, click, type, reopen —
+`browser.ts` `gate`, `createOpenTool`, `createClickTool`, `createTypeTool`,
+`onTab`); `rg "Fetch\.|requestPaused" apps/browser-extension/src packages/*/src`
+→ no hits. The hub passes an op's `result` through untouched
+(`cli/src/browser-host.ts:274-288`), so `outcomes` reaches the daemon with no
+schema change. Pinned by T1 (an unanswered ask: only the probe was sent).
+
+**As built, in order.**
+1. Extension `ops.js`: constants `OPEN_LOAD_MS/ACT_REPLY_MS/SETTLE_MS/ACT_LOAD_MS`
+   (`:12-19`); one watcher per act (`watch` `:144`, `until`, `notify`) fed by
+   `onTabUpdated` (url / `loading` → navigated, `complete` after it → loaded),
+   `onTabCreated` (`:297`, `openerTabId`), `onTabRemoved` (→ `closed`),
+   `takeBack` (→ `left` unless closed) and `onDialog` (`:305`, only a session
+   tab's, type whitelisted, text ≤ 200). `open` (`:204`) waits for `complete`
+   up to the cap and replies the FINAL url/title + `loading`; `act` (`:259`)
+   is the click/type path (probe unchanged). `watching()` (`:680`) exposes the
+   live watcher count for T6.
+2. `console-hook.js:44-58`: `alert/confirm/prompt` wrappers emit
+   `__tentacle_dialog` then call the original. `page.js:881` forwards it to the
+   worker; `background.js:51` wires `tabs.onCreated`, `:60` routes `dialog`
+   with `sender.tab.id`.
+3. `manifest.json` 0.3.1 → 0.4.0.
+4. `browser.ts`: `outcomeOf` (`:809`) renders each outcome, `learn`s a
+   navigation; click (`:901`) / type (`:960`) frame under the FINAL origin;
+   open (`:533`) says `loaded` / `still loading after 8 s`; an extension
+   without `outcomes`/`loading` keeps today's wording. Descriptions of
+   open/click/type say what the result carries.
+5. Tests + changelog fragment.
+
+**Drift from Implementation (all minor).**
+- One field `outcomes: [...]` instead of `outcome` + `outcomes[]` (the plan
+  allowed both; one shape is simpler for both ends).
+- `open` of a NEW tab checks `chrome.tabs.get(id).status` right after
+  `create`: its `complete` can fire before the watcher exists (an existing tab
+  is watched BEFORE `update`).
+- `left`/`closed` win over a navigation seen before (no url of a tab that is
+  the user's again, or gone).
+- A `no-answer` act reply has no `typed`: `browser_type` then omits the typed
+  echo instead of printing an empty one.
+- Extra test (not listed): `page.test.ts` — the hook reports a capped dialog
+  and still returns the page's real answer.
+- Known debt kept: `left` does not mark the tab handed-over daemon-side; a
+  later call on it may hit the pre-existing reopen path (`onTab`), as a
+  drag-out already did before this change (not E3 scope).
+
+**Red before green.** `ops.test.ts` E3 block on today's `ops.js` (constants
+added first so the failure is on assertions, not the import): **15 fail**
+(`timed out waiting for 8000/700/3000 ms` = no wait/outcome exists;
+`toMatchObject` on `loading`). `browser-actions.test.ts` E3 block on today's
+`browser.ts`: **4 fail** on `toContain` (T1's on «navigated to …», T5 ×3).
+Journey on today's `browser.ts`: **1 fail** on `toContain("· loaded")`.
+
+**Green.** `bun test apps/browser-extension/test packages/tools/test/browser-actions.test.ts
+packages/tools/test/browser-outcome-journey.test.ts packages/tools/test/browser.test.ts
+packages/tools/test/browser-switches.test.ts packages/cli/test/browser-install.test.ts`
+→ **212 pass, 0 fail**. `bunx biome check` on every changed file → clean.
+
+**Mutations** (scratch runner in `.tentacle/tmp/browser-action-outcomes/`,
+apply → run the named file → restore byte-identical, verified):
+
+```
+KILLED   T1 act before gate (click) (3 fail)
+KILLED   T2 open does not wait (2 fail)
+KILLED   T3 port-closed+navigation = error (1 fail)
+KILLED   T3 left reports the url (1 fail)
+KILLED   T4 no reply cap (2 fail)
+KILLED   T4 dialog from any tab (1 fail)
+KILLED   T6 watcher leak (10 fail)
+KILLED   T5 frame = pre-act origin (1 fail)
+KILLED   T5 no learn on navigation (2 fail)
+KILLED   Journey: click ignores outcomes (1 fail)
+KILLED   Hook: original not called (1 fail)
+```
+
+**Not done here (needs the owner / orchestrator).** Full gate (`bun run check`)
+is the orchestrator's script. Live use on the owner's Chrome (open a news site
+→ immediate read has `<body>`; click a link → new URL in the result; a dialog
+page → `dialog`/`no-answer`, not 30 s) and the Review's before/after on a real
+agent task are NOT recorded: the task stays `execution` until they are. The
+row «dialog IPC from a blocked renderer» stays UNVERIFIED until that live run
+(`no-answer` covers it either way). No `protocol.d/` note: the hub link is not
+the session protocol and `outcomes`/`loading` are absent-tolerant fields.
 
 ## Review
 

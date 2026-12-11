@@ -877,6 +877,21 @@
           // not ours
         }
       });
+      // E3: the hook saw a dialog open; tell the worker before it blocks us.
+      globalThis.document.addEventListener("__tentacle_dialog", (e) => {
+        try {
+          const d = JSON.parse(String(e.detail));
+          const sent = chrome.runtime.sendMessage({
+            target: "tentacle-bg",
+            kind: "dialog",
+            type: String(d.type),
+            text: String(d.text ?? ""),
+          });
+          sent?.catch?.(() => {});
+        } catch {
+          // not ours
+        }
+      });
       globalThis.addEventListener("error", (e) => {
         if (!log.hooked) {
           log.push({ level: "exception", text: e.message, stack: `${e.filename}:${e.lineno}` });
