@@ -276,7 +276,9 @@ found, 0/15 false positives**. Content kept behind the wall (lines of body text
 Slowest outline read over the set (detector + outline): 20 ms. Harness:
 `.tentacle/tmp/browser-overlays/frozen-regression.ts`.
 
-**Live use:** PENDING for the owner — the agent cannot drive the owner's Chrome
+**Live use (2026-12-11 16:12, owner's Chrome, extension 0.3.0, assistant daemon + local Qwen): PASS** — corriere.it read shows `⚠ blocked by an overlay (modal · covers 100% of the viewport)`, the wall text and its buttons as refs (ACCETTA E CONTINUA, PREFERENZE, Rifiuta e abbonati…); nothing clicked. Found alongside: a read with NO selector fails `nothing matches undefined` on that page (selector `body` works) → fix/browser-read-no-selector.
+
+(was) **Live use:** PENDING for the owner — the agent cannot drive the owner's Chrome
 profile. The owner opens a real cookie-wall site with the rebuilt extension
 (`tentacle browser setup`, reload), asks for a read, and checks the block and
 that «accept»/«reject» asks.
