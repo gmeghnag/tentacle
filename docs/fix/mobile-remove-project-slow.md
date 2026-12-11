@@ -249,3 +249,32 @@ re-read, the row shows until the next read.
 **Live use:** pending (owner: remove an offline / pair-again row on the iPhone).
 
 ## Review
+
+*— claude-opus-5-5, 2026-12-11* (signature as assigned by the spawn brief; the
+session reports its model as claude-sonnet-5-5, the same family as the planner,
+so shared blind spots are possible)
+
+**Verdict: APPROVE.** No HIGH or MEDIUM finding.
+
+**Gate:** `bun test apps/mobile/test` 6929 pass, 0 fail (touched files 46 pass);
+`bun run lint` and `bun run typecheck` clean. Full `bun run test` not run.
+Simulator, run `1796985487756`: `16-remove-computer PASS`, `GATE PASS — 1 passed,
+0 failed`. No red run on the base: no flow changed, and flow 16 removes the last
+record, so it does not show this fix.
+
+**Premises:** `release` drops the entry before its first await TRUE; every row
+paint goes through `visible` TRUE; a landed probe clears `error` TRUE; the
+network wait on removal is gone TRUE. The device symptom was not reproduced.
+
+**Mutations** (each reverted, tree clean): `startRead` without pruning, without
+forgetting settled ids, and `run` without the failure repaint: each RED.
+
+**Attacks tried** (nothing above low): stale dial rejecting its old callers, or
+double close via `release` / `closeAll` (none); re-dial during the delete (a
+window of Keychain milliseconds, shorter than before); failure after a new read
+had pruned the row (the re-read restores it); tap read racing the removal
+(superseded); un-awaited close on re-pair (old and new client stay apart);
+`removeError` is cleared only by the next removal (low, needs a Keychain
+failure). Scope is this task only.
+
+**Still open:** live use on the iPhone, so the task stays in `execution`.
