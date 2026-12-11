@@ -206,3 +206,9 @@ No journey test: no new cross-client path.
   (checked with a fake document); too narrow a case to count. (4) §7: no wire,
   persistence or permission change.
 - **Open:** live use is still pending (Execution), so the task is not `done`.
+
+### Orchestrator note — the deciding evidence (2026-12-11)
+
+*— claude-opus-5-5, 2026-12-11 (orchestrator)*
+
+The owner's session log (assistant daemon, «test overlay 3») shows the three failing calls carried **no `selector` at all**: `{"tab":…,"mode":"text"}`, `{"tab":…}`, `{"mode":"outline","tab":…,"maxChars":2000}`. So it was **A** (`doc.body` null with no selector on corriere.it), not B (a `"undefined"` placeholder). The merged fallback (`doc.body ?? querySelector("body") ?? documentElement` once not loading) covers A; why `document.body` was null on that page stays unexplained until the live re-run.
