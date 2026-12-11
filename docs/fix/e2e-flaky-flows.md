@@ -176,3 +176,21 @@ Each capture is best-effort: a failed capture writes `failure-capture-error.txt`
 Files: `apps/mobile/e2e/failure-capture.ts` (new), `apps/mobile/e2e/run.ts` (import + the call after `attempts.push`), `apps/mobile/e2e/flows/_open-session.yaml` (new), 67 flow files (66 converted + 05), `apps/mobile/test/e2e-failure-capture.test.ts` (new), `apps/mobile/test/e2e-flows.test.ts`.
 
 ## Review
+
+*— claude-opus-5-5, 2026-12-11* (fresh context; same model family as the planner, different from the DeepSeek executor)
+
+**Verdict: REQUEST-CHANGES**
+
+1. **MEDIUM — the named cause is fixed in 68 opens, but 8 more opens keep it, and the guard misses them.** The cause in Execution is «an uncentred `scrollUntilVisible` leaves the row at the bottom edge, under the bottom bar, and the tap is lost». That holds for any scroll → tap on a session row, whatever is asserted next. The converter and the guard key on the `assertVisible session-view` that follows, so these still scroll without `centerElement` and then tap: `10-background-ask.yaml:58-63`, `14-returned-mine.yaml:47-52`, `16-offline-outbox.yaml:58-63`, `28-floating-activity.yaml:111-116`, `31-chart-inline.yaml:49-54`, `34-hub-dictate.yaml:29-34`, `55-hub-arc-spins.yaml:28-33`, `56-scene3d.yaml:95-100` (56 is the first flow of QA's red order). Failure scenario: in a gate order where that row stops at `[0,854][440,920]`, the tap lands on «New session» (`sessions-new`). The flow then goes red on `perm-sheet`, `returned-banner`, `floating-activity` or the poster, which is the same flake under another name, and the tap may also create a stray session. Fix: split out the centred scroll + tap (for example a `_tap-session.yaml` that `_open-session` calls), use it in these 8 opens, and widen the guard to «no `scrollUntilVisible` of a `session-${…}` row followed by `tapOn` outside the subflow». That guard is red on this branch today (8 sites, counted with a multiline `rg`).
+2. LOW — `90-perf-stream.yaml`: the `session-view` wait went from 60 s to 20 s. The flow's header says its waits are «generous on purpose» so the perf checker decides the verdict. It is masked today (`known-bug`), but Execution does not mention the change.
+
+**Gate:** `bun test` of the 2 touched files: 90 pass, 0 fail. `bun run lint`: clean, 3587 files. `bun run typecheck`: clean. E2E on the branch, QA order `56,57,35,07,08`, Pro Max: `GATE PASS — 5 passed, 0 failed, 0 known-bug, 0 quarantined (of 5; 395 s)`, every flow `tries 1` (run `1796949055808`). I did not re-run the red on base: that needs a checkout, which this review is not allowed to do. The base red is Execution's (`07-prompt FAIL 74 1`, session-view).
+**Mutations (reverted; `git status` clean afterwards):** I removed `centerElement` from `_open-session.yaml` and inverted `!== "pass"` in `run.ts`. Each one alone turned its test red (2 fail, 88 pass).
+**Premises:** `--only` keeps the given order; `runAttempt` takes the capture's argv, opts and bounds; `appLogText(udid)` reads both log files; the capture runs before the next attempt's `terminate`. All TRUE.
+**Attacks tried:**
+- Was the conversion mechanical? A removed/added line census of the diff shows only the triple (plus 90's `extendedWaitUntil`), with no step dropped.
+- A `SESSION_ID` env collision with the seeded ids: none (the only other hit is `OPENSESSION_ID` in a `.js` file).
+- Privacy scan of the added lines (IPs, user names, host names, key paths): none found.
+- A sweep for other scroll → tap sites: this found finding 1.
+
+**Executor:** honest about what it did not do (Groups B/C, Android, a single sim) and about its drift. It missed the opens that end in a different assertion.
