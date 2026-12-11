@@ -382,3 +382,18 @@ it); privacy scan of the diff (no IP/host/user/key path); old-extension wording
 **Unverified:** SPA `pushState` clicks — if Chrome sends a `url` change with no later
 `complete`, every such click waits the full 8 s and says «still loading»; check in the
 live run. Live use not yet recorded (stays `execution`).
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-11*
+
+**Verdict: APPROVE** (code). R1 MEDIUM fixed: `ops.js:286` now treats an error
+reply as acted only when it matches `PORT_CLOSED` (`ops.js:34`) AND the tab
+navigated or went away; every other error stays the page's refusal. New test
+`ops.test.ts:719` (refusal + concurrent navigation → the refusal, no settle/load
+wait, no leak). Mutation: guard forced past `PORT_CLOSED` → that test red; reverted,
+tree clean. No regression: the port-closed + navigation test still passes; `fail()`
+always sets a string `error`, so `.test()` cannot see `undefined`. Gate: touched
+files 159 pass / 0 fail; lint clean; typecheck clean (full `bun run test` not run
+here). Still open, not a code finding: the SPA `pushState` 8 s wait and live use
+(task stays `execution` until the owner's Chrome run is recorded).
