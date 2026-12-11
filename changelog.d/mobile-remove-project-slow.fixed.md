@@ -1,0 +1,1 @@
+- **«Remove from this iPhone» removes the row at once.** A removed computer used to stay on the list for seconds or minutes, most visibly one that was offline or needed pairing again; if the removal fails, the row comes back with an error.

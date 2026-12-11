@@ -88,7 +88,7 @@ describe("an unpair drops the computer's cache and its feeds", () => {
     expect(memory).toContain("feeds: ARTIFACT_FEEDS,");
     // And the removal itself is the step that applies it (never a second,
     // hand-rolled teardown that could forget one of them).
-    expect(body("onRemove={async (row) => {")).toContain("withForgottenRecord(MEMORY, row.id");
+    expect(body("onRemove={async (row) => {")).toContain("removeComputer(MEMORY, row.id");
   });
 
   test("the feeds also go when the session's own screen ends", () => {

@@ -62,7 +62,9 @@ export async function forgetComputer<Link>(
 ): Promise<void> {
   // The link goes first: a socket to a computer whose key changed must not
   // outlive the record it was dialled from (detach only, never `session/close`).
-  await memory.links.release(id);
+  // Never awaited: `release` drops the entry before its first await, so the next
+  // `get` dials afresh, and a dial still in flight may take forever.
+  void memory.links.release(id).catch(() => {});
   memory.diagnoses.delete(id);
   memory.records.delete(id);
   // The artifacts that came FROM this computer are not this app's to keep once
@@ -90,4 +92,22 @@ export async function withForgottenRecord<Link, R>(
   // fail the pairing (the extension then shows placeholders, which is safe).
   await memory.pushDirectory?.().catch(() => undefined);
   return then();
+}
+
+/**
+ * Remove: forget, delete the record, THEN rewrite the push directory, so the
+ * extension never keeps a removed computer's pinned key. The rewrite also runs
+ * after a half-done delete; its own failure never fails the removal.
+ */
+export async function removeComputer<Link>(
+  memory: ComputerMemory<Link>,
+  id: string,
+  remove: () => Promise<unknown>,
+): Promise<void> {
+  await forgetComputer(memory, id);
+  try {
+    await remove();
+  } finally {
+    await memory.pushDirectory?.().catch(() => undefined);
+  }
 }
