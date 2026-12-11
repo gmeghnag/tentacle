@@ -194,4 +194,58 @@ never caught this). If two records cannot be set up, say so in Execution.
 
 ## Execution
 
+*— claude-sonnet-5-5, 2026-12-11*
+
+**Load-bearing check** (`.tentacle/tmp/mobile-remove-project-slow/load-bearing.ts`:
+`get`, un-awaited `release`, `get` over a never-resolving `open`): holds.
+
+```
+dials after un-awaited release + get: 2
+```
+
+**As built**, in the plan's order. The worktree had no packages:
+`bun install --frozen-lockfile` first.
+
+- `link-registry.ts`: `open(id, wanted)`.
+- `computer-memory.ts`: the release is not awaited; new `removeComputer`.
+- `computer-removal.ts` (new): `createRemovals` (`run` / `visible` / `startRead`).
+- `App.tsx`: `LINKS.open` checks `wanted()`; `ComputersRoute` paints through
+  `visible`, its confirmation calls `run`, banner `removeError ?? error`;
+  `onRemove` calls `removeComputer`, then `reload()`.
+
+No design drift.
+
+**Red first** (module stubbed, on the assertions): registry + removal run
+`19 pass, 8 fail` (2 `wanted`, 6 removal); `computer-memory` `11 pass, 5 fail`;
+the two wiring-guard files `9 pass, 5 fail`. Green after: `bun test
+apps/mobile/test` `6929 pass, 0 fail`; `tsc -p apps/mobile` clean; Biome clean on
+the changed files.
+
+**Mutations** (each reverted):
+
+| Mutation | Red |
+|---|---|
+| `await memory.links.release(id)` | «forgetComputer settles while the dial is still in flight» (run with `-t`: the whole file hangs on the never-landing dial) |
+| `paint` without `visible` | «every paint of the Computers rows filters …» |
+| `if (false)` for `if (!wanted())` | «a dial that lands unwanted closes itself …» |
+| drop `hidden.add(id)` | all 6 `createRemovals` tests |
+
+**Simulator.** The plan's two-record check was NOT run: the harness has one
+`serve`, so a flow can pair one record only. That a list keeping other rows drops
+the removed one is therefore proven by the unit and source tests only. Flow 16
+has no red on the base commit either (it removes the last record). It passes
+here (`scripts/e2e-gate.sh <udid> --only 16-remove-computer`, run
+`1796984668889`):
+
+```
+16-remove-computer  PASS    60       1
+GATE PASS — 1 passed, 0 failed, 0 known-bug, 0 quarantined (of 1; 60 s)
+```
+
+**Left over:** a tap on ANOTHER row during the delete itself starts a read that
+may still list the removed record; if its probe lands after the removal's own
+re-read, the row shows until the next read.
+
+**Live use:** pending (owner: remove an offline / pair-again row on the iPhone).
+
 ## Review

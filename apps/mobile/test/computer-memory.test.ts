@@ -10,7 +10,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { ChannelError } from "@tentacle/client";
-import { forgetComputer, withForgottenRecord } from "../src/computer-memory.ts";
+import { forgetComputer, removeComputer, withForgottenRecord } from "../src/computer-memory.ts";
 import { createLinkDiagnoser } from "../src/link-diagnosis.ts";
 import { createLinkRegistry } from "../src/link-registry.ts";
 
@@ -52,6 +52,9 @@ function app(record: { id: string; deviceKey: string }) {
     memory: { links, diagnoses, records },
   };
 }
+
+/** Let every pending microtask run; no clock involved beyond one macrotask. */
+const macrotask = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
 /** The computer revoked this phone: an authenticated verdict the row shows. */
 const revoke = (diagnoser: ReturnType<typeof createLinkDiagnoser>): void => {
@@ -95,7 +98,9 @@ describe("forgetComputer", () => {
 
     await forgetComputer(a.memory, store.id);
 
-    // The old link is CLOSED (detach, never `session/close`), never leaked.
+    // The old link is CLOSED (detach, never `session/close`), never leaked —
+    // in the background, so one macrotask later.
+    await macrotask();
     expect(a.closed).toEqual(["OLD-KEY"]);
     // And the next read dials the record that is actually stored now.
     const second = await a.links.get(store.id);
@@ -243,5 +248,85 @@ describe("the push directory follows the store (N4)", () => {
   test("a memory without the hook is unchanged (every other caller)", async () => {
     const a = app({ id: "c1", deviceKey: "KEY" });
     expect(await withForgottenRecord(a.memory, "c1", async () => 1)).toBe(1);
+  });
+});
+
+// docs/fix/mobile-remove-project-slow.md: removal is local, so it never waits for
+// a computer that may not answer.
+describe("removal completes without waiting on the network", () => {
+  /** A memory whose dial never lands. */
+  function dialling() {
+    const links = createLinkRegistry<Link>({
+      open: () => new Promise<Link>(() => {}),
+      close: async () => {},
+    });
+    void links.get("c1");
+    return { links, diagnoses: new Map(), records: new Map() };
+  }
+
+  test("forgetComputer settles while the dial is still in flight (mutation: await release → red)", async () => {
+    let settled = false;
+    void forgetComputer(dialling(), "c1").then(() => {
+      settled = true;
+    });
+    await macrotask();
+    expect(settled).toBe(true);
+  });
+
+  test("a close that rejects is ignored", async () => {
+    const links = createLinkRegistry<Link>({
+      open: async (id) => ({ id, deviceKey: "KEY" }),
+      close: async () => {
+        throw new Error("socket already gone");
+      },
+    });
+    await links.get("c1");
+    await forgetComputer({ links, diagnoses: new Map(), records: new Map() }, "c1");
+    await macrotask();
+  });
+
+  test("removeComputer removes while the dial is pending, THEN rewrites the push directory", async () => {
+    const steps: string[] = [];
+    const memory = {
+      ...dialling(),
+      pushDirectory: async () => {
+        steps.push("pushDirectory");
+      },
+    };
+    void removeComputer(memory, "c1", async () => {
+      steps.push("remove");
+    });
+    await macrotask();
+    expect(steps).toEqual(["remove", "pushDirectory"]);
+  });
+
+  test("a rejecting remove rejects, and the directory is still rewritten", async () => {
+    const steps: string[] = [];
+    const memory = {
+      ...dialling(),
+      pushDirectory: async () => {
+        steps.push("pushDirectory");
+      },
+    };
+    await expect(
+      removeComputer(memory, "c1", async () => {
+        throw new Error("keychain locked");
+      }),
+    ).rejects.toThrow("keychain locked");
+    expect(steps).toEqual(["pushDirectory"]);
+  });
+
+  test("a failing rewrite never fails the removal", async () => {
+    let removed = false;
+    const memory = {
+      ...dialling(),
+      pushDirectory: async () => {
+        throw new Error("keychain locked");
+      },
+    };
+    await removeComputer(memory, "c1", async () => {
+      removed = true;
+    });
+    expect(removed).toBe(true);
   });
 });

@@ -26,8 +26,12 @@ interface Entry<T> {
 }
 
 export interface LinkRegistryOptions<T> {
-  /** Dial a computer; one call per computer per lifetime. */
-  readonly open: (id: string) => Promise<T>;
+  /**
+   * Dial a computer; one call per computer per lifetime. `wanted()` turns false
+   * once the entry is released: a dial that lands then closes itself and has no
+   * side effects.
+   */
+  readonly open: (id: string, wanted: () => boolean) => Promise<T>;
   readonly close: (link: T) => Promise<void>;
 }
 
@@ -49,7 +53,8 @@ export function createLinkRegistry<T>(options: LinkRegistryOptions<T>): LinkRegi
       const entry: Entry<T> = { state: "opening", promise: Promise.resolve(undefined as T) };
       // Built before use so the entry is in the map while it opens: a second
       // caller during the dial joins this promise rather than dialling again.
-      const promise = options.open(id).then(
+      const wanted = (): boolean => entries.get(id) === entry;
+      const promise = options.open(id, wanted).then(
         (link) => {
           entry.state = "open";
           return link;

@@ -127,3 +127,39 @@ describe("createLinkRegistry", () => {
     expect(h.closed).toEqual(["dev"]);
   });
 });
+
+// docs/fix/mobile-remove-project-slow.md Design 4: a dial that lands after its
+// entry was released must be able to tell, so it has no side effects.
+describe("a dial can ask whether it is still wanted", () => {
+  function wantedHarness() {
+    const asks: Array<(() => boolean) | undefined> = [];
+    const registry = createLinkRegistry<FakeLink>({
+      open: (_id, wanted?: () => boolean) => {
+        asks.push(wanted);
+        return new Promise<FakeLink>(() => {});
+      },
+      close: async () => {},
+    });
+    return { registry, asks };
+  }
+
+  test("true while dialling, false after release, and the next get dials afresh", () => {
+    const h = wantedHarness();
+    void h.registry.get("dev");
+    expect(h.asks[0]?.()).toBe(true);
+    void h.registry.release("dev"); // never awaited: the dial is still in flight
+    expect(h.asks[0]?.()).toBe(false);
+    void h.registry.get("dev");
+    expect(h.asks).toHaveLength(2);
+    expect(h.asks[1]?.()).toBe(true);
+    // The old dial stays unwanted even though the id is listed again.
+    expect(h.asks[0]?.()).toBe(false);
+  });
+
+  test("false after closeAll", () => {
+    const h = wantedHarness();
+    void h.registry.get("dev");
+    void h.registry.closeAll();
+    expect(h.asks[0]?.()).toBe(false);
+  });
+});

@@ -78,7 +78,13 @@ import { CHART_SETTINGS } from "./src/chart-settings-expo.ts";
 import type { ChartSettings } from "./src/chart-settings-store.ts";
 import type { ComposeHandle, PickedPhoto } from "./src/compose-controller.ts";
 import { composeHandleOf, foldingOutboxSession } from "./src/compose-handle.ts";
-import { type ComputerMemory, forgetComputer, withForgottenRecord } from "./src/computer-memory.ts";
+import {
+  type ComputerMemory,
+  forgetComputer,
+  removeComputer,
+  withForgottenRecord,
+} from "./src/computer-memory.ts";
+import { createRemovals } from "./src/computer-removal.ts";
 import type { ComputerRecordLike, ComputerRow } from "./src/computer-rows.ts";
 import {
   type ComputerEntry,
@@ -850,7 +856,7 @@ function adaptPick(
 }
 
 const LINKS = createLinkRegistry<ComputerLink>({
-  open: async (id) => {
+  open: async (id, wanted) => {
     // Read the record WITH its key from the store, every time: the key lives
     // only there (`computer-store.ts`), never in memory longer than a dial.
     const record = await SOURCE.get(id);
@@ -867,6 +873,11 @@ const LINKS = createLinkRegistry<ComputerLink>({
       log: APP_LOG,
       onAnswered: (address) => KEYCHAIN_STORE.setLastAddress(id, address),
     });
+    // Removed or re-paired while dialling: close it before anything learns of it.
+    if (!wanted()) {
+      void link.close().catch(() => {});
+      throw new Error(`computer ${id} was forgotten while dialling`);
+    }
     // A link dialled while the app is already in the background starts held:
     // iOS would suspend it anyway, and a socket opened now would be a ghost
     // attachment for the daemon (docs/feat/mobile-session-view.md 12a.4).
@@ -1327,6 +1338,10 @@ function ComputersRoute({
   const [pairHint, setPairHint] = useState<string | undefined>(undefined);
   /** Bumped to re-probe now (a tap on a stopped row, the 15 s timer, the app's return). */
   const [tick, setTick] = useState(0);
+  /** Rows being removed: gone from every paint from the tap on. */
+  const removals = useRef(createRemovals());
+  /** Its own state: every landed probe clears `error`. */
+  const [removeError, setRemoveError] = useState<string | undefined>(undefined);
   /** The last read's inputs: what a tap repaints from while its probe runs. */
   const inputsRef = useRef<SectionInputs | undefined>(undefined);
   /**
@@ -1352,7 +1367,12 @@ function ComputersRoute({
   const paint = useCallback((): void => {
     const inputs = inputsRef.current;
     if (inputs !== undefined) {
-      setSections(sectionsOf(inputs, tapping.current === undefined ? [] : [tapping.current.id]));
+      setSections(
+        sectionsOf(
+          removals.current.visible(inputs),
+          tapping.current === undefined ? [] : [tapping.current.id],
+        ),
+      );
     }
   }, []);
   /**
@@ -1369,6 +1389,9 @@ function ComputersRoute({
     useCallback(() => {
       let live = true;
       let timer: ReturnType<typeof setTimeout> | undefined;
+      if (inputsRef.current !== undefined) {
+        inputsRef.current = removals.current.startRead(inputsRef.current);
+      }
       // The records are drawn BEFORE the probes land, as `checking`: the screen
       // never sits empty and, once a row exists, it never claims a computer it
       // has not asked yet does not answer (docs/fix/mobile-project-first-tap.md).
@@ -1378,7 +1401,7 @@ function ComputersRoute({
         if (live && inputsRef.current === undefined) {
           inputsRef.current = { records, observations: [] };
           if (!painted.current) {
-            setSections(sectionsOf({ records, observations: [] }));
+            setSections(sectionsOf(removals.current.visible({ records, observations: [] })));
           }
         }
       };
@@ -1437,7 +1460,7 @@ function ComputersRoute({
           painted.current = true;
           paint();
           setError(undefined);
-          const built = sectionsOf(inputsRef.current ?? inputs);
+          const built = sectionsOf(removals.current.visible(inputsRef.current ?? inputs));
           // §6 Live behaviour (Owner Q12): a stopped / unreachable project is
           // re-dialled every 15 s while this screen is in front; "Paired just
           // now" fades after its 4 s.
@@ -1574,7 +1597,7 @@ function ComputersRoute({
     <ComputersScreen
       palette={palette}
       sections={sections}
-      error={error}
+      error={removeError ?? error}
       onOpen={(row) => {
         // Every ask bumps the generation: a wait from an earlier tap is stale from
         // here on, so it cannot navigate under this one (Review round 1).
@@ -1636,7 +1659,16 @@ function ComputersRoute({
       }}
       onRemoveConfirmed={(row) => {
         setRemoving(undefined);
-        void onRemove(row);
+        supersede();
+        setRemoveError(undefined);
+        void removals.current.run(row.id, {
+          repaint: paint,
+          remove: () => onRemove(row),
+          reread: () => setTick((n) => n + 1),
+          failed: (caught) => {
+            setRemoveError(`Couldn't remove “${row.label}” — ${errorText(caught)}`);
+          },
+        });
       }}
     />
   );
@@ -3834,16 +3866,15 @@ function AppShell({ theme }: { readonly theme: Theme }): JSX.Element {
                   navigation.navigate("Pair", { again: row.id, againName: row.label });
                 }}
                 onRemove={async (row) => {
-                  // Every in-memory fact goes first: a socket to a computer being
-                  // forgotten must not outlive the record (detach only, never
-                  // `session/close`).
-                  const left = await withForgottenRecord(MEMORY, row.id, async () => {
+                  // Every in-memory fact goes first (detach only, never
+                  // `session/close`), none of it waiting on the computer.
+                  await removeComputer(MEMORY, row.id, async () => {
                     // P9: a removed computer keeps no push state either — its
                     // registration is gone from the daemon with it.
                     PUSH.forget(row.id);
                     await SOURCE.remove(row.id);
-                    return reload();
                   });
+                  const left = await reload();
                   // The LAST removal resets the stack to `Pair` (nothing is left
                   // to show on `Computers`).
                   if (left !== undefined && left.length === 0) {
