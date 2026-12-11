@@ -1,0 +1,14 @@
+appId: so.tentacle.app
+---
+# `_open-session` (docs/fix/e2e-flaky-flows.md): open the session `${SESSION_ID}`
+# from the sessions list. `_tap-session` centres its row before the one tap (a
+# row at the bottom edge lies under the bottom bar, and an uncentred tap lands on
+# «New session»); this waits for the session view it opens.
+- runFlow:
+    file: _tap-session.yaml
+    env:
+      SESSION_ID: ${SESSION_ID}
+- extendedWaitUntil:
+    visible:
+      id: "session-view"
+    timeout: 20000

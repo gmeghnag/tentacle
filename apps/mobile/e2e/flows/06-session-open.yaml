@@ -15,14 +15,10 @@ appId: so.tentacle.app
     id: "sessions-list"
 # Scrolled to first: earlier flows' sessions sit above it (newest first),
 # so in the full suite it can be below the fold (docs/fix/mobile-e2e-reds.md).
-- scrollUntilVisible:
-    element:
-      id: "session-${ALPHA_ID}"
-    direction: DOWN
-- tapOn:
-    id: "session-${ALPHA_ID}"
-- assertVisible:
-    id: "session-view"
+- runFlow:
+    file: _open-session.yaml
+    env:
+      SESSION_ID: ${ALPHA_ID}
 # Alpha's seeded turn is two rows (the prompt and the mock's answer): a history
 # row proves the attach fetched the daemon's transcript, not just the frame.
 - assertVisible:

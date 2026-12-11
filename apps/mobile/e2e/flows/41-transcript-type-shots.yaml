@@ -14,14 +14,10 @@ appId: so.tentacle.app
     id: "computer-${output.computerId}"
 - assertVisible:
     id: "sessions-list"
-- scrollUntilVisible:
-    element:
-      id: "session-${TRANSCRIPT_ID}"
-    direction: DOWN
-- tapOn:
-    id: "session-${TRANSCRIPT_ID}"
-- assertVisible:
-    id: "session-view"
+- runFlow:
+    file: _open-session.yaml
+    env:
+      SESSION_ID: ${TRANSCRIPT_ID}
 # --- the steps: prose, a Bash step, a Thought row ---------------------------
 - tapOn:
     id: "composer-input"

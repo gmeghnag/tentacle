@@ -19,14 +19,10 @@ appId: so.tentacle.app
     id: "computer-${output.computerId}"
 - assertVisible:
     id: "sessions-list"
-- scrollUntilVisible:
-    element:
-      id: "session-${TOOLGROUP_ID}"
-    direction: DOWN
-- tapOn:
-    id: "session-${TOOLGROUP_ID}"
-- assertVisible:
-    id: "session-view"
+- runFlow:
+    file: _open-session.yaml
+    env:
+      SESSION_ID: ${TOOLGROUP_ID}
 - tapOn:
     id: "composer-input"
 - inputText: "TOOLGROUP53"

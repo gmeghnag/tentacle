@@ -39,6 +39,7 @@ import {
 import { ARC_FLOW, ARC_PAIRS, arcDiffs, arcPassed, arcReportText } from "./arc-check.ts";
 import { desktopOps, setDesktopHelper } from "./desktop-fixture.ts";
 import { type ProbeListener, escapeFixture, startProbeListener } from "./escape-probes.ts";
+import { captureFailure } from "./failure-capture.ts";
 import {
   type AttemptStatus,
   type DeviceChoice,
@@ -1482,6 +1483,15 @@ async function main(): Promise<number> {
             outcome = "fail";
           }
           attempts.push(outcome);
+          // The evidence of a red attempt, while the app is still up (the next
+          // attempt terminates it): docs/fix/e2e-flaky-flows.md Step 0.
+          if (outcome !== "pass") {
+            await captureFailure(device, outDir, {
+              run: (argv, opts) => runAttempt(argv, { ...opts, cwd: REPO, env: maestroEnv() }),
+              appLog: () => appLogText(device),
+              write: (path, text) => writeFile(path, text),
+            });
+          }
           const mark = outcome === "pass" ? "✓" : "✗";
           const retry = attempts.length > 1 ? " (retry)" : "";
           const line = `${mark} ${flow} (iOS ${major})${retry} ${outcome}`;

@@ -10,14 +10,10 @@ appId: so.tentacle.app
     id: "computer-${output.computerId}"
 - assertVisible:
     id: "sessions-list"
-- scrollUntilVisible:
-    element:
-      id: "session-${LANDING_ID}"
-    direction: DOWN
-- tapOn:
-    id: "session-${LANDING_ID}"
-- assertVisible:
-    id: "session-view"
+- runFlow:
+    file: _open-session.yaml
+    env:
+      SESSION_ID: ${LANDING_ID}
 - extendedWaitUntil:
     visible:
       id: "floating-activity"

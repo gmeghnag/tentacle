@@ -93,14 +93,10 @@ appId: so.tentacle.app
     id: "computer-${output.computerId}"
 # Scrolled to first: earlier flows' sessions sit above it (newest first),
 # so in the full suite it can be below the fold (docs/fix/mobile-e2e-reds.md).
-- scrollUntilVisible:
-    element:
-      id: "session-${HUB_ID}"
-    direction: DOWN
-- tapOn:
-    id: "session-${HUB_ID}"
-- assertVisible:
-    id: "session-view"
+- runFlow:
+    file: _open-session.yaml
+    env:
+      SESSION_ID: ${HUB_ID}
 # Zero activity: the hub is up anyway, with its glyph.
 - extendedWaitUntil:
     visible:
