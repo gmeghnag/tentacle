@@ -224,3 +224,18 @@ The red-before-green for this mechanism is still Execution's base red (`07-promp
 - A sweep for other scroll → tap sites: this found finding 1.
 
 **Executor:** honest about what it did not do (Groups B/C, Android, a single sim) and about its drift. It missed the opens that end in a different assertion.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-11* (reviewed `git diff HEAD~1`, commit `1c83acd5`)
+
+**Verdict: PASS**
+
+- **Finding 1: fixed.** The new `_tap-session.yaml` does the centred scroll and settle wait, then taps once. `_open-session` now runs it and then waits for `session-view`. All 8 flows from round 1 call `_tap-session`. The guard «no flow taps a session row itself» checks every `tapOn` of a `session-${…}` id outside `_tap-session`, not only those followed by `session-view`.
+- **Finding 2: fixed.** `90-perf-stream` runs `_tap-session` and keeps its own 60 s `session-view` wait. A test pins that wait.
+- **Mutations (all reverted; `git status` clean afterwards):** each of these turned its own test red, 3 fail / 84 pass together:
+  - 10's tap re-inlined;
+  - `centerElement` removed from `_tap-session`;
+  - 90's wait set to 20 s.
+- **Gate:** the 2 touched test files pass 93/93. `bun run lint` is clean (3587 files) and `bun run typecheck` is clean. E2E, Pro Max, order `56,57,35,07,08,10,14`: `GATE PASS — 7 passed, 0 failed, 0 known-bug, 0 quarantined (of 7; 589 s)`, every flow `tries 1` (run `1796966466206`). This run exercises the nested `runFlow` env (`_open-session` → `_tap-session`) and the direct `_tap-session` callers.
+- **Regressions:** none found. The diff only swaps the 8 inline scroll → tap blocks for the subflow, and each flow's own assertion after the tap is unchanged. The privacy scan of the added lines is clean.
