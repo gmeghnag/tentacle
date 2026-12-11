@@ -1,0 +1,1 @@
+- **Reading a browser tab without a selector no longer fails with «nothing matches undefined».** A placeholder selector (`"undefined"`, `"null"`, blank) now means the whole page, and a page with no body yet says so. Reload the browser extension (0.3.1) to get the whole fix.

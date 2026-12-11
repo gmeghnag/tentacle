@@ -696,9 +696,19 @@
           return { error: selectorError(msg.selector, e) };
         }
       } else {
-        root = doc.body;
+        // `body` may be null while parsing (an explicit error then, not an empty
+        // read) or in a loaded document with none (XML, SVG).
+        root =
+          doc.body ??
+          doc.querySelector("body") ??
+          (doc.readyState === "loading" ? null : doc.documentElement);
       }
-      if (!root) return { error: `nothing matches ${msg.selector}` };
+      if (!root) {
+        const why = msg.selector
+          ? `nothing matches ${msg.selector}`
+          : "the page has no body yet — read it again in a moment";
+        return { error: why };
+      }
       // The wall is found first: its block comes FIRST (exempt from `maxChars`),
       // and the walls it reports are dropped from the body by identity. A wall
       // that is the read's own root (or holds it) is reported, never dropped.

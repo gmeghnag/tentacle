@@ -152,14 +152,41 @@ No journey test: no new cross-client path.
 
 ## Execution
 
-Not started. Step 0, if the session log of the 16:12 test is available to
-whoever executes or to the owner: record the `selector` value of the failing
-`browser_read` calls (the value only). `"undefined"` confirms B; absent means A
-happened and its trigger is still unexplained — record that here.
+*— claude-sonnet-5-5, 2026-12-11*
 
-Live use (owner): update the daemon and restart it, reload the extension
-(0.3.1), re-run the corriere.it read without a selector in text and outline
-mode.
+- **Step 0 not done:** the 16:12 session log is the owner's data, outside this
+  worktree. Whether A or B happened is still unconfirmed.
+- **Load-bearing check: holds.** `browser.ts:570` (before the change) added
+  `selector` only when `input.selector !== undefined`; it is the only production
+  sender of a `read` op, and `ops.js:451` passes it through.
+- **Red first** (reproduces the message; used instead of re-running the Repro
+  script): 5 new tests failed, the page ones with `nothing matches undefined`,
+  the tool one on `not.toHaveProperty("selector")` (value `"undefined"`). The
+  missing-selector guard was green.
+- **As built:** the four planned files, per decisions 1–3. No drift in
+  production code. No schema change.
+- **Test correction after the first green run:** two page tests asserted child
+  text, but the fake's text mode reads `innerText`. The assertions now read the
+  body's and the document element's `innerText`; mutations M1 and M3 below show
+  they still bite.
+- **Mutations** (each applied by hand, then reverted):
+
+  | Mutation | Failing tests |
+  |---|---|
+  | M1 no `querySelector("body")` fallback | null-`body` fallback |
+  | M2 no `loading` guard | no body while loading |
+  | M3 no `documentElement` fallback | loaded document with no body |
+  | M4 old message without selector | while loading; no document element |
+  | M5 no `trim()` | placeholder selector |
+  | M6 selector not normalised | placeholder selector |
+
+- **Narrow run:** `apps/browser-extension`, `packages/browser`,
+  `packages/tools/test/browser*`: 233 pass, 0 fail; biome clean on the changed
+  files. Full gate: run by the orchestrator.
+- **Live use: not done** (not reachable by the agent), so the task stays in
+  execution. Owner: update the daemon and restart it, reload the extension
+  (0.3.1), re-run the corriere.it read without a selector in text and outline
+  mode.
 
 ## Review
 

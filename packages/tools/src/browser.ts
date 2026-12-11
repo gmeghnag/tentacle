@@ -561,13 +561,17 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
     execute: (input, ctx) =>
       run(ctx, (s) =>
         onTab(ctx, s, input.tab, ask, async (tab) => {
+          // A model may send a placeholder for «no selector»; never a real CSS one.
+          const selector = ["", "undefined", "null"].includes(input.selector?.trim() ?? "")
+            ? undefined
+            : input.selector;
           const r = obj(
             await call(s, {
               op: "read",
               sessionUid: s,
               tab,
               mode: input.mode ?? "text",
-              ...(input.selector !== undefined ? { selector: input.selector } : {}),
+              ...(selector !== undefined ? { selector } : {}),
               maxChars: input.maxChars ?? 20_000,
             }),
           );
