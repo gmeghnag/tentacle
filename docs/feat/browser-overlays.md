@@ -206,7 +206,80 @@ Non-vacuity (§9): mutate the scrim rule and the html/body exclusion; cases 4 an
 
 ## Execution
 
-*— pending*
+*— claude-opus-5-5, 2026-12-11*
+
+Load-bearing check re-run first (holds): `read`'s `text` reaches the model below
+`untrustedFrame` (`packages/tools/src/browser.ts:578`), the worker forwards the
+read as-is (`apps/browser-extension/src/ops.js:450`), `read` builds text in one
+place (`page.js`), and a click goes `classifyAction` → `gate` → the one broker
+(`browser.ts:820-827`, `:394`). No tool/daemon/protocol/schema change.
+
+Implemented in the plan's order:
+
+1. `apps/browser-extension/src/page.js` — `detectedWalls()` (geometry or aria,
+   outermost composed candidates, scrim filtered, ranked), `overlayLabels()`
+   (scroll lock + CMP roots), `wallControls()` / `overlayLines()` /
+   `overlayBlock()`, `allWalk` + `composedParent`/`composedContains`, a per-read
+   `newWalk(dropped)` and `textOf(el, walk, dropped)` so a reported wall is
+   dropped by identity from `text`, the outline (skipped, not counted) and never
+   from `html`; `read` prepends the block first and exempt from `maxChars`.
+2. `apps/browser-extension/test/page.test.ts` — fake DOM extended (viewport,
+   `position`/`zIndex`/`overflow`/`opacity`, `getBoundingClientRect` from
+   `extra.rect`, the ARIA selector, `checkVisibility({checkOpacity})`, an `html`
+   root around `body`); new `describe("E6a overlays")` with the 13 plan cases.
+3. `packages/browser/src/classify.ts` — consent words in `DESTRUCTIVE` (soft ask,
+   EN/IT/FR/DE/ES), subscription words in `DESTRUCTIVE` + `PAYMENT` (hard,
+   `hardWhy: "payment"`); `unsubscribe` stays soft via the existing look-behind.
+4. `packages/browser/test/classify.test.ts` — the consent/subscribe cases.
+5. `apps/browser-extension/manifest.json` — `0.3.0` (D6).
+6. `changelog.d/browser-overlays.added.md` (D7).
+
+**Drift from the Implementation (and why):**
+
+- The detector walks the PAGE (`doc.documentElement ?? doc.body`), not the read
+  root: design 3 wants the block on a `selector` read too, and fix 1 (html/body
+  are never candidates) is only meaningful at page level. Dropping still uses the
+  read root; a wall that IS the read root or CONTAINS it is reported, never
+  dropped (`composedContains(root, wall) && !composedContains(wall, root)`).
+- The fake `docOf` now nests `body` under an `html` root (a real document has
+  one, and the scroll-lock label reads `documentElement`); existing cases pass
+  unchanged.
+- Test fixtures' wall texts are > 20 chars (`scrim` = cover ≥ 0.9 AND text < 20):
+  a 13-char fixture is a scrim by the tuned rule, so the fixtures were lengthened,
+  not the rule.
+- The plan's own repro (no `getBoundingClientRect`) now degrades to today's read,
+  which is the required missing-API behaviour; `.tentacle/tmp/browser-overlays/
+  repro-after.ts` (same fake + rects) prints the block:
+
+```
+--- outline: truncated=true
+⚠ blocked by an overlay (modal · covers 100% of the viewport)
+"We and our 263 partners use cookies"
+e1 button "Accept all" e2 button "Reject and subscribe"
+```
+
+**Evidence.** `bun test apps/browser-extension/test/page.test.ts` 59 pass; the
+same file against `HEAD`'s `page.js`: 10 of the 13 new cases RED (the three pins —
+negatives, Zalando scrim, degrade — green on both, as stated).
+`packages/browser/test/classify.test.ts`: new cases RED before the lexicon (13
+pass/2 fail), green after (15 pass). Mutations (§9): scrim rule removed →
+«zalando» red; `html`/`body` exclusion removed → «cucchiaio» red (it reports the
+fixed body instead of the wall); drop-by-identity removed → the identity case
+red; each reverted and green.
+
+**Frozen EU set** (local, not committed): the real `page.js` in headless Chrome
+on the 38 `.mhtml` fixtures, truth from `walls-report.ts` — **23/23 overlays
+found, 0/15 false positives**. Content kept behind the wall (lines of body text
+≥ 25 chars present in the full text read, vs the eval's v2): Il Fatto 248/250
+(v2 106/245) · El País 251/267 (59/248) · MediaWorld 178/180 (77/175) · Il Sole
+48/49 (21/46) · Stack Overflow 70/87 (28/68) · INPS 77/77 (21/75) — no collapse.
+Slowest outline read over the set (detector + outline): 20 ms. Harness:
+`.tentacle/tmp/browser-overlays/frozen-regression.ts`.
+
+**Live use:** PENDING for the owner — the agent cannot drive the owner's Chrome
+profile. The owner opens a real cookie-wall site with the rebuilt extension
+(`tentacle browser setup`, reload), asks for a read, and checks the block and
+that «accept»/«reject» asks.
 
 ## Review
 

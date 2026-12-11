@@ -5,6 +5,25 @@
 (() => {
   const MAX_DEFAULT = 20000;
   const OUTLINE_MAX = 400;
+  // E6a (docs/feat/browser-overlays.md): the overlay block is a read state of
+  // its own. Geometry or aria finds a wall — never its words; the text and the
+  // buttons are copied only once it is found. A label never creates a block.
+  const OVERLAY_MAX = 2;
+  const OVERLAY_TEXT = 160;
+  const OVERLAY_BUTTONS = 8;
+  const OVERLAY_SKIP = new Set(["SCRIPT", "STYLE", "HEAD", "META", "LINK", "BODY", "HTML"]);
+  const ARIA_WALL = '[aria-modal="true"],[role="dialog"],[role="alertdialog"],dialog[open]';
+  const CMP_ROOTS = {
+    onetrust: "#onetrust-consent-sdk",
+    didomi: "#didomi-host",
+    iubenda: "#iubenda-cs-banner,.iubenda-cs-container",
+    quantcast: "#qc-cmp2-container",
+    sourcepoint: "[id^=sp_message_container],iframe[id^=sp_message_iframe]",
+    usercentrics: "#usercentrics-root",
+    cookiebot: "#CybotCookiebotDialog",
+    trustarc: "#truste-consent-track",
+    cmpbox: "#cmpbox",
+  };
   const INTERACTIVE =
     'a[href],button,input,select,textarea,summary,[role="button"],[role="link"],[contenteditable=""],[contenteditable="true"]';
 
@@ -147,13 +166,39 @@
       }
     }
 
-    /** Per-read memo: does this subtree need the flat-tree walk (a shadow root or a slot)? */
-    function newWalk() {
+    /** Every element of the composed tree, interactive or not (E6a's detector). */
+    function* allWalk(tree) {
+      for (const el of tree.querySelectorAll?.("*") ?? []) {
+        yield el;
+        if (el.shadowRoot) yield* allWalk(el.shadowRoot);
+      }
+    }
+
+    /** The parent in the composed tree: a shadow root has no parentElement, its host does. */
+    function composedParent(node) {
+      return node.parentElement ?? node.getRootNode?.()?.host ?? null;
+    }
+
+    /** `maybeParent` is `el` or one of its composed ancestors (crosses a shadow root). */
+    function composedContains(maybeParent, el) {
+      for (let node = el, i = 0; node && i < 10000; i++) {
+        if (node === maybeParent) return true;
+        node = composedParent(node);
+      }
+      return false;
+    }
+
+    /**
+     * Per-read memo: does this subtree need the flat-tree walk (a shadow root, a
+     * slot, or a dropped overlay wall the body must skip by identity)?
+     */
+    function newWalk(dropped) {
       const memo = new WeakMap();
       function needsWalk(el) {
         const known = memo.get(el);
         if (known !== undefined) return known;
         let need = Boolean(el.shadowRoot) || String(el.tagName || "").toUpperCase() === "SLOT";
+        if (!need && dropped) need = dropped.some((wall) => composedContains(el, wall));
         if (!need) {
           for (const child of el.children ?? []) {
             if (needsWalk(child)) {
@@ -180,9 +225,10 @@
       return Array.from(node.childNodes ?? []);
     }
 
-    function flatText(node, owner, needsWalk, protect) {
+    function flatText(node, owner, needsWalk, protect, dropped) {
       let out = "";
-      for (const child of flatChildren(node)) out += childText(child, owner, needsWalk, protect);
+      for (const child of flatChildren(node))
+        out += childText(child, owner, needsWalk, protect, dropped);
       return out;
     }
 
@@ -197,7 +243,7 @@
      * display stay right on a page that has one unrelated shadow root
      * (Review 2 — a hand-built `textContent` walk degraded the whole page).
      */
-    function childText(node, owner, needsWalk, protect) {
+    function childText(node, owner, needsWalk, protect, dropped) {
       if (node?.nodeType === 3) {
         // A bare text node is governed by the element it sits in (its host, in a shadow tree).
         if (hiddenByVisibility(owner)) return "";
@@ -210,6 +256,8 @@
           .replace(/\s+/g, " ");
       }
       if (typeof node?.tagName !== "string") return "";
+      // A reported overlay wall is in the block, not in the body (E6a design 4).
+      if (dropped?.includes(node)) return "";
       const tag = String(node.tagName).toUpperCase();
       // `innerText`'s own line break, on a path that is walked by hand.
       if (tag === "BR") return "\n";
@@ -224,7 +272,7 @@
         return "";
       }
       const inner = needsWalk(node)
-        ? flatText(node, node, needsWalk, protect)
+        ? flatText(node, node, needsWalk, protect, dropped)
         : protect(textIn(node));
       // A host's shadow text is not in its `innerText`, so it is always a
       // boundary: padded, or the next sibling's text is glued onto it
@@ -268,11 +316,14 @@
       };
     }
 
-    /** Today's `innerText`, or the composed flat-tree text when a boundary is inside. */
-    function textOf(el, needsWalk) {
+    /**
+     * Today's `innerText`, or the composed flat-tree text when a boundary is
+     * inside. `dropped` walls read as "" (their text is in the overlay block).
+     */
+    function textOf(el, needsWalk, dropped) {
       if (!needsWalk(el) && styleOf(el)?.display !== "contents") return textIn(el);
       const { protect, restore } = newProtector();
-      return restore(tidy(flatText(el, el, needsWalk, protect)));
+      return restore(tidy(flatText(el, el, needsWalk, protect, dropped)));
     }
 
     /**
@@ -289,6 +340,170 @@
         el.getAttribute?.("name") ||
         "";
       return String(label).replace(/\s+/g, " ").trim();
+    }
+
+    // ---- E6a: overlays as a first-class read state ----------------------------
+    // Found by geometry or aria (never by text), reported in the block, and
+    // dropped from the body by identity. Every helper degrades to "no wall"
+    // when the API it wants is absent: a read must never throw.
+
+    /** Visible to the user: rendered, and not a fully transparent element. */
+    function wallShown(el, style) {
+      if (!isVisible(el)) return false;
+      if (typeof el.checkVisibility === "function") {
+        try {
+          return el.checkVisibility({ checkOpacity: true }) !== false;
+        } catch {
+          // keep the geometric answer
+        }
+      }
+      return String(style?.opacity ?? "1") !== "0";
+    }
+
+    /** The part of the viewport a rect covers, 0..1. */
+    function coverOf(rect, vw, vh) {
+      const ix = Math.max(0, Math.min(rect.right, vw) - Math.max(rect.left, 0));
+      const iy = Math.max(0, Math.min(rect.bottom, vh) - Math.max(rect.top, 0));
+      return (ix * iy) / (vw * vh);
+    }
+
+    /** The page-level labels of a wall: a scroll lock, and known CMP roots. */
+    function overlayLabels(vh) {
+      const labels = [];
+      const htmlStyle = styleOf(doc.documentElement);
+      const bodyStyle = styleOf(doc.body);
+      const locked =
+        htmlStyle?.overflow === "hidden" ||
+        htmlStyle?.overflowY === "hidden" ||
+        bodyStyle?.overflow === "hidden" ||
+        bodyStyle?.overflowY === "hidden" ||
+        bodyStyle?.position === "fixed";
+      if (locked && Number(doc.documentElement?.scrollHeight ?? 0) > vh * 1.3) {
+        labels.push("scroll locked");
+      }
+      for (const [name, sel] of Object.entries(CMP_ROOTS)) {
+        let el = null;
+        try {
+          el = doc.querySelector?.(sel) ?? null;
+        } catch {
+          el = null;
+        }
+        if (!el || !isVisible(el)) continue;
+        const rect = el.getBoundingClientRect?.();
+        if (!rect || !(rect.width > 0) || !(rect.height > 0)) continue;
+        labels.push(name);
+      }
+      return labels;
+    }
+
+    /** The walls of the PAGE (not of the read's root): a selector read is blocked too. */
+    function detectedWalls() {
+      const tree = doc.documentElement ?? doc.body;
+      const vw = Number(doc.defaultView?.innerWidth ?? 0);
+      const vh = Number(doc.defaultView?.innerHeight ?? 0);
+      if (!tree || !(vw > 0) || !(vh > 0)) return { walls: [], labels: [] };
+      const walk = newWalk();
+      const cands = [];
+      for (const el of allWalk(tree)) {
+        // html/body are never the wall: a scroll lock sets body{position:fixed}.
+        if (OVERLAY_SKIP.has(String(el.tagName || "").toUpperCase())) continue;
+        const style = styleOf(el);
+        const position = style?.position;
+        const fixed = position === "fixed" || position === "sticky";
+        let aria = false;
+        try {
+          aria = el.matches?.(ARIA_WALL) === true;
+        } catch {
+          aria = false;
+        }
+        if (!fixed && !aria) continue;
+        if (!wallShown(el, style)) continue;
+        const rect = el.getBoundingClientRect?.();
+        if (!rect) continue;
+        const cover = coverOf(rect, vw, vh);
+        let kind = "";
+        if (fixed && cover >= 0.4) kind = "modal";
+        else if (fixed && cover >= 0.05 && rect.width >= 0.9 * vw && rect.bottom >= vh - 2)
+          kind = "bar";
+        else if (aria && cover >= 0.05) kind = "aria";
+        if (kind === "") continue;
+        const text = String(textOf(el, walk)).replace(/\s+/g, " ").trim();
+        const iframe =
+          String(el.tagName || "").toUpperCase() === "IFRAME" ||
+          Boolean(el.querySelector?.("iframe"));
+        cands.push({
+          el,
+          kind,
+          cover: Math.round(cover * 100),
+          z: Number.parseInt(style?.zIndex ?? "", 10) || 0,
+          text,
+          iframe,
+          // A bare scrim (no text, no iframe) is a signal, not a wall — fix 2
+          // of the eval (the Zalando false positive).
+          scrim: cover >= 0.9 && text.length < 20 && !iframe,
+        });
+      }
+      // Outermost only: a candidate inside another is the same wall.
+      const outer = cands.filter(
+        (a) => !cands.some((b) => b !== a && composedContains(b.el, a.el)),
+      );
+      const rank = { modal: 3, aria: 2, bar: 1 };
+      const walls = outer
+        .filter((w) => !w.scrim)
+        .sort((a, b) => rank[b.kind] - rank[a.kind] || b.cover - a.cover || b.z - a.z);
+      return { walls, labels: overlayLabels(vh) };
+    }
+
+    /** The controls listed in a wall's block line (the outline's own filters). */
+    function* wallControls(wall) {
+      for (const tree of wall.shadowRoot ? [wall.shadowRoot, wall] : [wall]) {
+        for (const el of treeWalk(tree)) {
+          if (el === wall) continue;
+          if (el.hidden || el.getAttribute?.("aria-hidden") === "true") continue;
+          if (el.getAttribute?.("type") === "hidden") continue;
+          if (!isVisible(el)) continue;
+          yield el;
+        }
+      }
+    }
+
+    /** The header + quoted text + button refs of one wall, as lines. */
+    function overlayLines(wall, labels, walk) {
+      const bits = [wall.kind, `covers ${wall.cover}% of the viewport`, ...labels];
+      if (wall.iframe) bits.push("in an iframe: its buttons are NOT reachable");
+      const lines = [
+        `⚠ blocked by an overlay (${bits.join(" · ")})`,
+        `"${clip(wall.text, OVERLAY_TEXT)}"`,
+      ];
+      if (wall.iframe) return lines;
+      const controls = [];
+      let more = 0;
+      for (const el of wallControls(wall.el)) {
+        if (controls.length >= OVERLAY_BUTTONS) {
+          more++;
+          continue;
+        }
+        const type = el.getAttribute?.("type");
+        controls.push(
+          `${refOf(el)} ${tagOf(el)}${type ? `[${type}]` : ""} "${clip(ownName(el, walk), 60)}"`,
+        );
+      }
+      if (controls.length > 0) {
+        lines.push(
+          `${controls.join(" ")}${more > 0 ? ` +${more} more controls in the overlay` : ""}`,
+        );
+      }
+      return lines;
+    }
+
+    /** The block prepended to every read, FIRST and exempt from `maxChars`. */
+    function overlayBlock(walls, labels, total) {
+      if (walls.length === 0) return "";
+      const walk = newWalk();
+      const lines = [];
+      for (const wall of walls) lines.push(...overlayLines(wall, labels, walk));
+      if (total > walls.length) lines.push(`+${total - walls.length} more overlays not shown`);
+      return `${lines.join("\n")}\n`;
     }
 
     /**
@@ -404,7 +619,7 @@
       return { error: "click needs a ref or x,y" };
     }
 
-    function outline(root) {
+    function outline(root, dropped) {
       const lines = [];
       const walk = newWalk();
       let total = 0;
@@ -413,6 +628,8 @@
         for (const el of treeWalk(tree)) {
           if (el.hidden || el.getAttribute?.("aria-hidden") === "true") continue;
           if (el.getAttribute?.("type") === "hidden") continue;
+          // A dropped wall's controls are in the block: not listed, not counted.
+          if (dropped?.some((wall) => wall !== el && composedContains(wall, el))) continue;
           if (!isVisible(el)) continue;
           total++;
           // Walk on past the cap to count what is missing (E2 pages it).
@@ -463,18 +680,33 @@
         root = doc.body;
       }
       if (!root) return { error: `nothing matches ${msg.selector}` };
+      // The wall is found first: its block comes FIRST (exempt from `maxChars`),
+      // and the walls it reports are dropped from the body by identity. A wall
+      // that is the read's own root (or holds it) is reported, never dropped.
+      const det = detectedWalls();
+      const reported = det.walls.slice(0, OVERLAY_MAX);
+      const dropped = reported
+        .filter((wall) => composedContains(root, wall.el) && !composedContains(wall.el, root))
+        .map((wall) => wall.el);
+      const block = overlayBlock(reported, det.labels, det.walls.length);
+      const budget = Math.max(0, max - block.length);
       let text;
       let capped = false;
       if (msg.mode === "outline") {
-        const o = outline(root);
+        const o = outline(root, dropped);
         text = o.text;
         capped = o.capped;
       } else if (msg.mode === "html") text = html(root);
-      else text = textOf(root, newWalk());
+      else text = textOf(root, newWalk(dropped), dropped);
       // `truncated` is for result caps only (a cut label says `…` in place).
-      const truncated = capped || text.length > max;
+      const truncated = capped || text.length > budget;
       return {
-        value: { url: doc.location?.href, title: doc.title, text: text.slice(0, max), truncated },
+        value: {
+          url: doc.location?.href,
+          title: doc.title,
+          text: block + text.slice(0, budget),
+          truncated,
+        },
       };
     }
 

@@ -176,3 +176,75 @@ describe("classifyAction", () => {
     expect(v.hard).toBe(false);
   });
 });
+
+// E6a (docs/feat/browser-overlays.md D3): a consent wall's wording asks — soft,
+// except a subscription, which is payment-hard. Mutation: drop the consent words
+// from DESTRUCTIVE → every row below goes red.
+describe("E6a overlay lexicon", () => {
+  test("consent wording asks, not hard, in EN/IT/FR/DE/ES", () => {
+    for (const name of [
+      "Accept all",
+      "Accepting cookies",
+      "I agree",
+      "Consent settings",
+      "Reject",
+      "Decline",
+      "Refuse",
+      "Accetta tutto",
+      "Accetto",
+      "Accettare",
+      "Acconsento",
+      "Rifiuta",
+      "Rifiuto",
+      "Rifiutare",
+      "Accepter",
+      "Acceptez",
+      "Refuser",
+      "Refusez",
+      "Akzeptieren",
+      "Zustimmen",
+      "Einverstanden",
+      "Ablehnen",
+      "Aceptar",
+      "Acepto",
+      "Rechazar",
+    ]) {
+      const v = classifyAction({ ...base, kind: "click", facts: { tag: "button", name } });
+      expect({ name, ask: v.ask, hard: v.hard }).toEqual({ name, ask: true, hard: false });
+    }
+    // A whole word only: the new words do not hit inside another word.
+    for (const name of ["Acceptance criteria", "Abbonato dal 2010", "Rejection sampling"]) {
+      expect(classifyAction({ ...base, kind: "click", facts: { tag: "button", name } }).ask).toBe(
+        false,
+      );
+    }
+  });
+  test("subscription wording is a hard payment ask; unsubscribe stays soft", () => {
+    for (const name of [
+      "Subscribe",
+      "Abbonati",
+      "Abbonarsi",
+      "Abbonamento",
+      "Abonner",
+      "Abonnez",
+      "Abonnieren",
+      "Pur-Abo",
+      "Suscribir",
+      "Suscribirse",
+      "Suscríbete",
+      "RIFIUTA E ABBONATI",
+    ]) {
+      const v = classifyAction({ ...base, kind: "click", facts: { tag: "button", name } });
+      expect({ name, ask: v.ask, hard: v.hard, why: v.hardWhy }).toEqual({
+        name,
+        ask: true,
+        hard: true,
+        why: "payment",
+      });
+    }
+    // `unsubscribe` is looked past by the «subscribe» look-behind: still soft.
+    expect(
+      classifyAction({ ...base, kind: "click", facts: { tag: "button", name: "Unsubscribe" } }),
+    ).toMatchObject({ ask: true, hard: false });
+  });
+});
