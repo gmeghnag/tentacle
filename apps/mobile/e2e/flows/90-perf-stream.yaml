@@ -16,9 +16,13 @@ tags:
 - assertVisible:
     id: "sessions-list"
 - runFlow:
-    file: _open-session.yaml
+    file: _tap-session.yaml
     env:
       SESSION_ID: ${PERF_ID}
+- extendedWaitUntil:
+    visible:
+      id: "session-view"
+    timeout: 60000
 - extendedWaitUntil:
     visible:
       id: "floating-activity"

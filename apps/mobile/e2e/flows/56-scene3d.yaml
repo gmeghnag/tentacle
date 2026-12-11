@@ -92,12 +92,10 @@ appId: so.tentacle.app
     id: "computer-${output.computerId}"
 - assertVisible:
     id: "sessions-list"
-- scrollUntilVisible:
-    element:
-      id: "session-${SCENE_ID}"
-    direction: DOWN
-- tapOn:
-    id: "session-${SCENE_ID}"
+- runFlow:
+    file: _tap-session.yaml
+    env:
+      SESSION_ID: ${SCENE_ID}
 - extendedWaitUntil:
     visible:
       id: "scene3d-mocked-.*-poster"

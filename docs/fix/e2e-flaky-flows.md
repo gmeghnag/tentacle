@@ -175,6 +175,36 @@ Each capture is best-effort: a failed capture writes `failure-capture-error.txt`
 
 Files: `apps/mobile/e2e/failure-capture.ts` (new), `apps/mobile/e2e/run.ts` (import + the call after `attempts.push`), `apps/mobile/e2e/flows/_open-session.yaml` (new), 67 flow files (66 converted + 05), `apps/mobile/test/e2e-failure-capture.test.ts` (new), `apps/mobile/test/e2e-flows.test.ts`.
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-11*
+
+**Review 1 (MEDIUM): fixed. Eight flows still scrolled to a row and tapped it without centring it.**
+- New `apps/mobile/e2e/flows/_tap-session.yaml` does the centred scroll (`centerElement: true`, `waitToSettleTimeoutMs: 1500`) and then one `tapOn`.
+- `_open-session.yaml` now runs `_tap-session` (with `SESSION_ID: ${SESSION_ID}`) and then waits for `session-view` (20 s). It no longer taps a row itself.
+- These 8 flows now call `_tap-session` instead of scrolling and tapping inline: `10-background-ask`, `14-returned-mine`, `16-offline-outbox`, `28-floating-activity`, `31-chart-inline`, `34-hub-dictate`, `55-hub-arc-spins` and `56-scene3d`. The conversion was mechanical (`.tentacle/tmp/e2e-flaky-flows/fix1-flows.ts`), and each block had to match exactly once.
+- `05-daemon-down` is unchanged: it scrolls and then only asserts, with no tap.
+
+**Guard (`e2e-flows.test.ts`, describe «the shared session open»).**
+- It now flags any `tapOn` of a `session-${…}` row outside `_tap-session`, whatever the flow checks after the tap.
+- New tests pin the shape of `_tap-session` and the shape of `_open-session` (no tap, exactly one `_tap-session` run, then the 20 s wait).
+- A new test checks that every `_tap-session` call is well formed and that there are at least 9 calls.
+- `withOpenInlined` expands both subflows, so `readFlow` sees the same steps as before.
+- **Red** on the fix-round base (round 1 tests, flows not yet converted): 4 fail. The new guard listed 9 files: the 8 flows plus `_open-session.yaml`.
+- **Green** after the conversion: 87 pass, 0 fail. Across all `apps/mobile/test/e2e-*`: 385 pass, 0 fail (23 files). Biome is clean.
+
+**Review 1 (LOW): fixed. `90-perf-stream` had lost its 60 s wait.** The flow now runs `_tap-session` and then its own `extendedWaitUntil session-view timeout: 60000`, which restores the wait from before this task. The flow-90 test pins this.
+
+**Mutations** (`.tentacle/tmp/e2e-flaky-flows/fix1-mutate.ts`; each one was applied, run, then reverted, with a byte-identical check):
+- `10-background-ask` with its inline scroll and tap put back → `86 pass, 1 fail`: «no flow taps a session row itself».
+- `centerElement` removed from `_tap-session` → `86 pass, 1 fail`: «`_tap-session` centres the row…».
+- 90's wait set to 20000 → `86 pass, 1 fail`: «flow 90 … on a long session of its own».
+
+**E2E on the Pro Max sim.** Order: QA's `56,57,35,07,08`, then the 8 converted flows (run `1796949771611`):
+`GATE PASS — 12 passed, 0 failed, 0 known-bug, 0 quarantined (of 12; 1020 s)`, every flow `tries 1`.
+This also shows that Maestro 2.12.1 accepts the nested `runFlow` with `SESSION_ID: ${SESSION_ID}`: the 07/08 opens go through it.
+The red-before-green for this mechanism is still Execution's base red (`07-prompt FAIL 74 1`, row `[0,854][440,920]`). I did not find a gate order that puts one of the 8 rows at the bottom edge on base, so the 8 sites have no e2e red of their own. Their red is the guard's, and the mutation above confirms it.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-11* (fresh context; same model family as the planner, different from the DeepSeek executor)
