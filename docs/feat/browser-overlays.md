@@ -283,4 +283,17 @@ that «accept»/«reject» asks.
 
 ## Review
 
-*— pending*
+*— claude-opus-5-5, 2026-12-11* (fresh context; same model family as the planner, different from the executor — deepseek)
+
+**Verdict: REQUEST-CHANGES** (2 MEDIUM, no HIGH).
+
+1. **MEDIUM — a dropped wall's controls past the 8th are unreachable.** `page.js:632` skips EVERY control inside a dropped wall from the outline, while `overlayLines` (`page.js:479-492`) lists only 8 and says `+N more`, with no way back (no selector given). Repro (scratch, fake DOM): a modal whose text has 8 policy links before its «Reject all» button → the block lists `e1…e8 a "policy …" +1 more controls in the overlay`; «Reject all» is in neither the block nor the body. That is the common iubenda/Didomi shape (links in the text precede the buttons). Fix direction: rank buttons before links in the block, or keep the uncapped controls in the outline body.
+2. **MEDIUM — a tall `position: sticky` column is a «modal» and its content is cut to 160 chars.** `page.js:412` treats sticky as fixed and `:425` makes any ≥ 40% cover a modal; the drop (`page.js:689`) then removes it from the body. Repro: a sticky `<aside>` 600×900 (47%) with ~760 chars → `⚠ blocked by an overlay (modal · covers 47%)`, 8 of 40 items kept. The plan's «nothing is lost silently» (Failure modes) is false: block text is clipped at 160, controls at 8. A faithful port of the eval (its own caveat: no sticky negatives); fix direction: `modal` from `fixed` only (sticky only for `bar`), plus a sticky-column negative test.
+
+**Gate:** `bun run check` — typecheck ✓, lint ✓, test run 1: 27027 pass / 24 skip / 1 fail (`packages/tui/test/queue.test.tsx` steering, unrelated, not in the diff); run 2: 27028 pass / 24 skip / 0 fail. Touched files: `page.test.ts` 59/59, `classify.test.ts` 15/15.
+
+**Mutations (each reverted, tree clean by `git status`):** scrim rule off → «zalando» red; BODY/HTML exclusion removed → «cucchiaio» red; text drop by identity off → «dropped by identity» red. Non-vacuous.
+
+**Attacks that found nothing:** trust — the block rides `text` below `untrustedFrame`, wall text is collapsed to one line, clicks keep the facts re-check + broker ask; selector read rooted at/inside the wall is not dropped (`page.js:689`); `maxChars` smaller than the block keeps the block and sets `truncated`; privacy grep of the diff (no IP, user name, host or key path).
+
+**Executor:** followed the plan and its design closely; the two findings are plan-level gaps carried faithfully into code.
