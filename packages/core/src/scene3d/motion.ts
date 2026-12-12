@@ -132,6 +132,11 @@ export function validateMotion(raw: unknown, spec: SceneSpec, strict: boolean): 
     if (strict) return { errors: [...errors, MOTION_POINTER], notes: [] };
     return { errors: [], notes: [], dropped: "invalid" };
   };
+  if (strict && typeof raw === "string") {
+    // Same class and words as objects/variants (docs/fix/scene3d-stringified-objects.md).
+    err('motion: arrived as a string — send the object itself ({"v":1,"parts":[…]}), not "{…}"');
+    return done(undefined);
+  }
   if (!isObj(raw)) {
     err('motion: an object like {"v":1,"parts":[{"id":"fan","spin":{…}}]}');
     return done(undefined);

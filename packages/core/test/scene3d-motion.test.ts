@@ -121,6 +121,11 @@ describe("validator (tool mode)", () => {
 
   const cases: [string, unknown, string][] = [
     ["not an object", 3, "motion: an object like"],
+    [
+      "sent as a string (the stringified-objects class)",
+      '{"v":1,"parts":[]}',
+      "motion: arrived as a string — send the object itself",
+    ],
     ["wrong v", { v: 2, parts: [FAN] }, "motion.v: must be 1"],
     ["no parts", { v: 1, parts: [] }, "motion.parts: a non-empty array"],
     ["too many parts", { v: 1, parts: Array.from({ length: 65 }, () => FAN) }, "the cap is 64"],
