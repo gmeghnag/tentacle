@@ -25,6 +25,9 @@ def main() -> int:
         print("ERROR usage: run.py -- <script.py> <out.png>")
         return 2
     script, png = (os.path.abspath(p) for p in argv)
+    # A PNG left by a previous try must not pass for this run's render.
+    if os.path.isfile(png):
+        os.remove(png)
     try:
         runpy.run_path(script, run_name="__main__")
         if not os.path.isfile(png):

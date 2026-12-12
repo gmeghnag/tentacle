@@ -5,7 +5,8 @@
  * asks for an always-allow rule.
  */
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadPackage } from "../src/packages.ts";
 import { scanSkills } from "../src/skills-scan.ts";
@@ -52,6 +53,45 @@ describe("extras/blender package", () => {
       .filter((line) => /always[- ]allow/i.test(line))
       .filter((line) => !/\b(never|do not|don't)\b/i.test(line));
     expect(asks).toEqual([]);
+  });
+
+  test("run.py re-renders on a re-run instead of reporting the previous PNG", () => {
+    // A fake `bpy` (no Blender in the gate): render() writes "fresh" to the
+    // scene's filepath, images.load() reports a fixed size.
+    const dir = mkdtempSync(join(tmpdir(), "blender-run-"));
+    try {
+      writeFileSync(
+        join(dir, "bpy.py"),
+        [
+          "import types",
+          "_scene = types.SimpleNamespace(render=types.SimpleNamespace(filepath='', image_settings=types.SimpleNamespace(file_format='')))",
+          "context = types.SimpleNamespace(scene=_scene)",
+          "def _render(write_still=False):",
+          "    open(_scene.render.filepath, 'w').write('fresh')",
+          "ops = types.SimpleNamespace(render=types.SimpleNamespace(render=_render))",
+          "class _Images:",
+          "    def load(self, path, check_existing=False):",
+          "        return types.SimpleNamespace(size=(4, 3))",
+          "    def remove(self, image):",
+          "        pass",
+          "data = types.SimpleNamespace(images=_Images())",
+          "",
+        ].join("\n"),
+      );
+      // The scene script sets up the scene only; run.py must render it.
+      writeFileSync(join(dir, "scene.py"), "x = 1\n");
+      const png = join(dir, "x.png");
+      writeFileSync(png, "stale"); // the previous try's render
+      const run = Bun.spawnSync(
+        ["python3", join(PACKAGE_DIR, "skills", "blender", "run.py"), "--", "scene.py", "x.png"],
+        { cwd: dir, env: { ...process.env, PYTHONPATH: dir } },
+      );
+      expect(run.stdout.toString().trim()).toBe("OK x.png 4x3");
+      expect(run.exitCode).toBe(0);
+      expect(readFileSync(png, "utf8")).toBe("fresh");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("the notes stay small enough to read in one go", () => {

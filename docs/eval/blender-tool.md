@@ -1,9 +1,9 @@
 # eval/blender-tool — How tentacle lets a model build 3D scenes and renders with Blender
 
-> **Status:** review (verdict: promote option (b), an installable `blender` package, as `feat/blender-skill`)
-> **Branch:** none (an `eval`, committed directly to `main`, AGENTS §10)
-> **Type:** eval · **Size:** S (the recommended slice) · **Blast:** cross-module · **Suited:** Qwen executes S1 (contained) + standard Review; Opus for any later sandbox slice
-> **Changelog:** none for the eval. The promoted `feat/blender-skill` adds `changelog.d/blender-skill.added.md`.
+> **Status:** execution (promoted: option (b), an installable `blender` package; one slug, `blender-tool`). Live use on the owner's Mac still pending.
+> **Branch:** `eval/blender-tool` today. The promotion's `git mv` to `docs/feat/blender-tool.md` and the branch name `feat/blender-tool` are the orchestrator's step (the fix round may not move refs or the path the chain reads).
+> **Type:** feat · **Size:** S · **Blast:** contained · **Suited:** Qwen executes + standard Review
+> **Changelog:** `changelog.d/blender-tool.added.md`
 
 ## Context
 
@@ -170,7 +170,7 @@ A skill shipped in a package reaches the model with no core change. The chain:
 4. `extras/blender/skills/blender/run.py` (new, optional)
 5. `packages/config/test/extras-blender.test.ts` (new)
 6. `README.md`: one line under extensions (how to install it)
-7. `changelog.d/blender-skill.added.md` (new)
+7. `changelog.d/blender-tool.added.md` (new; slug unified to `blender-tool` in fix round 1)
 
 ### Failure modes
 
@@ -231,6 +231,21 @@ As built, in order:
   3. Check the PNG card on the phone.
   4. Run `blender -b --factory-startup -P extras/blender/skills/blender/run.py -- render/x.py render/x.png` once.
 - The task stays `execution` until this is done.
+
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-12*
+
+1. **Stale PNG (Review MEDIUM 1): fixed.** `run.py:28-30` deletes an existing output PNG before running the scene script. A PNG left by the previous try can no longer pass for this run's render.
+   - New T1 test: `run.py re-renders on a re-run instead of reporting the previous PNG` (`packages/config/test/extras-blender.test.ts`). It runs the real `run.py` under `python3` with a fake `bpy` module on `PYTHONPATH`, because no Blender runs in the gate. In the fake, `render()` writes `fresh` to the scene filepath. The test pre-seeds `x.png` with `stale`, and the scene script does not render.
+   - **Red** on the old code: `Expected: "fresh" / Received: "stale"`, `4 pass 1 fail`.
+   - **Green** after the fix: `5 pass 0 fail`.
+   - **Mutation:** the guard `if os.path.isfile(png):` → `if False:` gives `Received: "stale"`, `4 pass 1 fail`. After the revert it is `5 pass` again.
+   - `biome check` on the test is clean.
+2. **Bookkeeping (Review MEDIUM 2): partly fixed.** There is now one slug, `blender-tool`. It is the slug of the chain, the worktree, this doc and the fragment `changelog.d/blender-tool.added.md`.
+   - The header now says Type feat · Size S · Blast contained · Status execution.
+   - The Files list names `blender-tool.added.md`.
+   - **Left to the orchestrator:** the `git mv` to `docs/feat/blender-tool.md` and the `feat/blender-tool` branch name. This round may not move refs, and the chain reads this path.
 
 ## Review
 
