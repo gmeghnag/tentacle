@@ -1,0 +1,96 @@
+/**
+ * docs/fix/scene3d-stringified-objects.md: the model sometimes sends `objects`
+ * as a JSON string (that may also hold the rest of the scene). The pure decode
+ * recovers it, says so in a note, and never touches anything else.
+ */
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { SCENE3D_CAPS, decodeStringifiedFields, validateScene } from "../src/scene3d/index.ts";
+
+const FIX = join(import.meta.dir, "fixtures/scene3d/stringified");
+const swallowing = JSON.parse(readFileSync(join(FIX, "swallowing.json"), "utf8")) as Record<
+  string,
+  unknown
+>;
+
+const box = { id: "b", type: "box", size: [1, 1, 1], at: [0, 0.5, 0], material: "m" };
+
+describe("decodeStringifiedFields", () => {
+  test("a string that swallowed the rest of the scene is re-wrapped and merged", () => {
+    const d = decodeStringifiedFields(swallowing);
+    expect(Array.isArray(d.input.objects)).toBe(true);
+    expect((d.input.objects as unknown[]).length).toBe(2);
+    expect(Object.keys(d.input).sort()).toEqual(
+      ["lights", "materials", "objects", "title", "units", "v", "variants"].sort(),
+    );
+    expect(d.input.title).toBe("Desk");
+    expect(d.notes.length).toBe(1);
+    expect(d.notes[0]).toContain("arrived as a string");
+    const r = validateScene(d.input, { mode: "tool" });
+    expect(r.ok).toBe(true);
+  });
+
+  test("a plain stringified array is decoded with a note", () => {
+    const d = decodeStringifiedFields({ v: 1, objects: JSON.stringify([box]) });
+    expect(d.input.objects).toEqual([box]);
+    expect(d.notes[0]).toContain("send the array itself");
+  });
+
+  test("an unparseable string is left unchanged, no note", () => {
+    const input = { v: 1, objects: '[{"id":"b", "type":' };
+    const d = decodeStringifiedFields(input);
+    expect(d.input.objects).toBe(input.objects);
+    expect(d.notes).toEqual([]);
+  });
+
+  test("a string that parses to a non-array is left unchanged", () => {
+    for (const s of ["{}", "5", '"x"', "null"]) {
+      const input = { v: 1, objects: s };
+      const d = decodeStringifiedFields(input);
+      expect(d.input.objects).toBe(s);
+      expect(d.notes).toEqual([]);
+    }
+  });
+
+  test("a key the outer input already has blocks the re-wrap", () => {
+    const input = {
+      v: 1,
+      materials: { m: { color: "#fff" } },
+      objects: `[${JSON.stringify(box)}],"materials":{"m":{"color":"#000"}}}`,
+    };
+    const d = decodeStringifiedFields(input);
+    expect(d.input.objects).toBe(input.objects);
+    expect(d.notes).toEqual([]);
+  });
+
+  test("a wrong-typed objects inside the re-wrap is unrecoverable", () => {
+    const d = decodeStringifiedFields({ v: 1, objects: '5,"title":"x"}' });
+    expect(typeof d.input.objects).toBe("string");
+  });
+
+  test("an oversized string is never parsed", () => {
+    const big = `[${JSON.stringify(box)}${`,${JSON.stringify(box)}`.repeat(SCENE3D_CAPS.maxBytes / 20)}]`;
+    expect(big.length).toBeGreaterThan(SCENE3D_CAPS.maxBytes);
+    const d = decodeStringifiedFields({ v: 1, objects: big });
+    expect(d.input.objects).toBe(big);
+    expect(d.notes).toEqual([]);
+  });
+
+  test("a stringified variants array is decoded; a junk one is left alone", () => {
+    const variants = [{ name: "A", show: ["b"] }];
+    const d = decodeStringifiedFields({ v: 1, objects: [box], variants: JSON.stringify(variants) });
+    expect(d.input.variants).toEqual(variants);
+    expect(d.notes[0]).toContain("variants");
+    const junk = decodeStringifiedFields({ v: 1, objects: [box], variants: "nope" });
+    expect(junk.input.variants).toBe("nope");
+    expect(junk.notes).toEqual([]);
+  });
+
+  test("arrays and objects are never touched", () => {
+    const input = { v: 1, objects: [box], variants: [{ name: "A" }] };
+    const d = decodeStringifiedFields(input);
+    expect(d.input).toBe(input);
+    expect(d.notes).toEqual([]);
+  });
+});

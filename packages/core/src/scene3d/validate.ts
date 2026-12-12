@@ -223,6 +223,10 @@ export function validateScene(
     depth: number,
     parentHidden: boolean,
   ): SceneObject[] => {
+    if (strict && path === "objects" && typeof list === "string") {
+      err(stringifiedMessage("objects", '[{…},…], not "[{…}]"'));
+      return [];
+    }
     if (!Array.isArray(list) || list.length === 0) {
       err(`${path}: a non-empty array of objects`);
       return [];
@@ -658,7 +662,9 @@ export function validateScene(
 
   // ── variants ───────────────────────────────────────────────────────────────
   if (raw.variants !== undefined) {
-    if (!Array.isArray(raw.variants) || raw.variants.length > CAP.maxVariants) {
+    if (strict && typeof raw.variants === "string") {
+      err(stringifiedMessage("variants", '[{"name":…},…], not "[{…}]"'));
+    } else if (!Array.isArray(raw.variants) || raw.variants.length > CAP.maxVariants) {
       err(`variants: an array of at most ${CAP.maxVariants}`);
     } else {
       const names = new Set<string>();
@@ -757,6 +763,11 @@ export function validateScene(
   return physicsDropped === undefined
     ? { ok: true, spec, notes, skipped }
     : { ok: true, spec, notes, skipped, physicsDropped };
+}
+
+/** Tool mode only: the model sent a field as a JSON string (docs/fix/scene3d-stringified-objects.md). */
+function stringifiedMessage(field: string, shape: string): string {
+  return `${field}: arrived as a string — send the array itself (${shape}), and keep title, materials, lights, camera, variants… as top-level fields beside it, never inside the string`;
 }
 
 /** A variant that is the union of two or more others (by overrides or by name). */

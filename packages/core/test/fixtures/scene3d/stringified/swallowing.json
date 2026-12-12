@@ -1,0 +1,6 @@
+{
+  "v": 1,
+  "title": "Desk",
+  "units": "m",
+  "objects": "[{\"id\":\"desk_top\",\"type\":\"box\",\"size\":[1.4,0.03,0.7],\"at\":[0,0.725,0],\"material\":\"wood\"},{\"id\":\"leg1\",\"type\":\"box\",\"size\":[0.05,0.71,0.05],\"at\":[-0.65,0.355,-0.3],\"material\":\"metal\"}],\"materials\":{\"wood\":{\"color\":\"#8b5a2b\"},\"metal\":{\"color\":\"#555555\",\"metalness\":0.8}},\"lights\":{\"preset\":\"day\"},\"variants\":[{\"name\":\"Top view\",\"camera\":{\"position\":[0,6,0.01],\"target\":[0,0,0]}}]}"
+}

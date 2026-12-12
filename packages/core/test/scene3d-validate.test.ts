@@ -411,3 +411,32 @@ describe("S0 fix list", () => {
     expect(notesOf(room(true))).toEqual([]);
   });
 });
+
+describe("a stringified objects / variants (docs/fix/scene3d-stringified-objects.md)", () => {
+  const asString = (): Any => ({ ...base(), objects: JSON.stringify(base().objects) });
+
+  test("tool mode says exactly what happened and what to resend", () => {
+    const line = errorsOf(asString()).find((e) => e.startsWith("objects:"));
+    expect(line).toContain("arrived as a string");
+    expect(line).toContain("top-level");
+  });
+
+  test("tool mode: variants as a string gets its own message", () => {
+    const errs = errorsOf({ ...base(), variants: JSON.stringify([{ name: "A" }]) });
+    const line = errs.find((e) => e.startsWith("variants:"));
+    expect(line).toContain("arrived as a string");
+    expect(line).toContain("top-level");
+  });
+
+  test("client mode keeps the generic line (a viewer never explains or repairs)", () => {
+    expect(errorsOf(asString(), "client")).toContain("objects: a non-empty array of objects");
+    expect(errorsOf({ ...base(), variants: "[]" }, "client")).toContain(
+      "variants: an array of at most 12",
+    );
+  });
+
+  test("a group's children as a string keep the generic line", () => {
+    const g = { ...base(), objects: [{ type: "group", children: "[]" }] };
+    expect(errorsOf(g).join("\n")).toContain("children: a non-empty array of objects");
+  });
+});

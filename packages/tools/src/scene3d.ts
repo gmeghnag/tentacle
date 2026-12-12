@@ -18,6 +18,7 @@ import {
   SCENE3D_MIME_TYPE,
   type SceneSpec,
   canonicalSceneJson,
+  decodeStringifiedFields,
   summarizeScene,
   validateScene,
 } from "@tentacle/core";
@@ -58,12 +59,15 @@ export const scene3dTool: Tool<Record<string, unknown>> = {
   // Touches no resource: two scenes never conflict.
   concurrency: () => [],
   async execute(input: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
-    const validation = validateScene(input, { mode: "tool" });
+    // A field the model sent as a JSON string is recovered and SAID so; the
+    // artifact is the canonical re-serialization either way.
+    const decoded = decodeStringifiedFields(input);
+    const validation = validateScene(decoded.input, { mode: "tool" });
     if (!validation.ok) {
-      return { content: validation.errors.join("\n"), isError: true };
+      return { content: [...decoded.notes, ...validation.errors].join("\n"), isError: true };
     }
     const note = await presentScene(validation.spec, ctx);
-    const notes = note === undefined ? validation.notes : [...validation.notes, note];
+    const notes = [...decoded.notes, ...validation.notes, ...(note === undefined ? [] : [note])];
     return { content: summarizeScene(validation.spec, { notes }).line };
   },
 };

@@ -100,7 +100,18 @@ Red before green (the executor shows each failing on the unfixed code on its ass
 
 ## Execution
 
-*— (executor)*
+*— claude-sonnet-5-5, 2026-12-12*
+
+- **Load-bearing check re-run:** `rewrap.ts` → `{ n: 19, parsed: 19, valid: 19 }` (holds).
+- **As built (plan order):**
+  1. `packages/core/src/scene3d/destring.ts` (new, pure) + export in `index.ts`. Stub first (returns input), tests RED on assertions (3 of 9: swallowing, plain array, variants), then implemented → 9/9.
+  2. `validate.ts`: `stringifiedMessage()` helper; tool-mode message for `path === "objects"` string and `raw.variants` string; client mode and group `children` keep the generic line. Tests RED (2) → green.
+  3. `packages/tools/src/scene3d.ts`: `decodeStringifiedFields` before `validateScene`; notes on success, decode notes prefixed to errors on failure. Tool test RED (swallowing call was an error) → green.
+  4. Fixture `packages/core/test/fixtures/scene3d/stringified/swallowing.json` (a trimmed real shape: keys `v,title,units,objects`, string = rest of the body; built, not copied from raw samples). Changelog fragment `changelog.d/scene3d-stringified-objects.fixed.md`.
+- **Drift:** fixture lives under `packages/core/test/fixtures/scene3d/` (the existing fixtures dir), not repo-root `fixtures/`. Description/schema sha pins pass unchanged.
+- **Mutations (pasted):** (1) decode returns input unchanged → 4 FAIL (tool swallowing + 3 destring); (2) `strict &&` → `false &&` in both validate sites → 3 FAIL (tool unrecoverable + 2 validate messages). Both reverted; 74/74 green on the three touched test files.
+- **Not done:** the sequential live bench (`bench-static.ts before|repair`) needs the model endpoint; not run. Verify by running it sequentially once the endpoint is idle.
+- **Gate:** only touched files tested/linted (biome clean after `--write`); full gate left to the script.
 
 ## Review
 

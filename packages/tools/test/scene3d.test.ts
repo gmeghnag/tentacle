@@ -203,3 +203,62 @@ describe("the base surface is byte-identical across S5 (docs/feat/scene3d-physic
     expect(sha(s)).toBe("19fe1c481fda53762bd7202f56ac8291500b189e09e7d2d8105b8795e2a6060a");
   });
 });
+
+describe("a stringified objects (docs/fix/scene3d-stringified-objects.md)", () => {
+  const intended = {
+    v: 1,
+    title: "Desk",
+    units: "m",
+    objects: [
+      { id: "top", type: "box", size: [1.4, 0.03, 0.7], at: [0, 0.725, 0], material: "wood" },
+    ],
+    materials: { wood: { color: "#8b5a2b" } },
+    lights: { preset: "day" },
+  };
+  // the model closed the string late: it holds the rest of the object body
+  const swallowing = (): Record<string, unknown> => ({
+    v: 1,
+    title: "Desk",
+    units: "m",
+    objects: JSON.stringify({
+      objects: intended.objects,
+      materials: intended.materials,
+      lights: intended.lights,
+    }).replace(/^\{"objects":/, ""),
+  });
+
+  test("a swallowing call is recovered: not an error, the note is on the line, bytes are canonical", async () => {
+    const calls: ArtifactPresentInput[] = [];
+    const artifacts = {
+      present: (i: ArtifactPresentInput) => {
+        calls.push(i);
+        return Promise.resolve({} as never);
+      },
+    };
+    const result = await scene3dTool.execute(swallowing(), ctx({ artifacts }));
+    expect(result.isError).toBeUndefined();
+    expect(result.content).toContain("arrived as a string");
+    const v = validateScene(intended, { mode: "tool" });
+    expect(v.ok).toBe(true);
+    const call = calls[0];
+    if (call === undefined || !v.ok) return;
+    expect(calls.length).toBe(1);
+    expect(new TextDecoder().decode(call.bytes)).toBe(canonicalSceneJson(v.spec));
+  });
+
+  test("an unrecoverable string is an error with the precise text", async () => {
+    const result = await scene3dTool.execute({ v: 1, title: "D", objects: '[{"id":"a",' }, ctx());
+    expect(result.isError).toBe(true);
+    expect(result.content).toContain("arrived as a string");
+    expect(result.content).toContain("top-level");
+  });
+
+  test("a decoded scene with another error carries the decode note too", async () => {
+    const s = swallowing();
+    s.bogus = 1;
+    const result = await scene3dTool.execute(s, ctx());
+    expect(result.isError).toBe(true);
+    expect(result.content).toContain("arrived as a string");
+    expect(result.content).toContain("bogus");
+  });
+});
