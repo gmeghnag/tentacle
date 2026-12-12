@@ -3,7 +3,7 @@
 > **Status:** implementation (APPROVED — logic; the entry/badge visual waits on the owner's mockup pick, Execution step 0)
 > **Branch:** `feat/mobile-demo-mode`
 > **Size:** M · **Blast:** cross-module · **Suited:** Opus plan, Sonnet exec, mandatory fresh-context review (red-team: no network, no persistence)
-> **Changelog:** `changelog.d/mobile-demo-mode.added.md`
+> **Changelog:** `changelog.d/mobile-demo-mode.added.md` (HELD until Design 6/7 land — fix round 1)
 
 ## Context
 
@@ -322,6 +322,32 @@ connection, computer-store, bundle-node-free → **87 pass, 0 fail**.
   and exit. T5's full app-level half (try → turn → exit → zero store writes)
   lands with it.
 - Maestro `61-demo.yaml` + simulator screenshots; live use on the owner's iPhone.
+
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-12*
+
+**Review r1 MEDIUM (changelog announces an unreachable feature) — PARTIAL.**
+The part an executor can close is closed: the branch no longer ships a
+changelog line for a button that does not exist. The rest (Design 6 wiring,
+Design 7 entry/badge/exit, `61-demo.yaml`, T5 app half, live use) stays
+blocked on the owner's mockup pick (OD7); Design 6 alone would still leave no
+entry point, and its exit/badge are visual.
+
+1. `changelog.d/mobile-demo-mode.added.md` removed (held). Re-add it with
+   Design 7, text unchanged:
+   `- **Try the demo on the iPhone app.** With no computer paired, «Try the demo» opens a scripted demo computer that runs in the app itself: a session with history, a live turn with a permission ask, and a chart. Nothing is stored and nothing leaves the phone; the demo is badged «Demo» and exiting returns to pairing.`
+2. Guard test `apps/mobile/test/demo-scope.test.ts` («the changelog announces
+   the demo only once the app reaches it»): if the fragment exists, `App.tsx`
+   must reference `openDemoComputer` and `ComputersScreen.tsx`/`PairScreen.tsx`
+   must carry `"demo-try"`. Vacuous (returns) without the fragment, by design.
+
+**Red → green:** with the fragment present (the r1 tree) →
+`expect(app.includes("openDemoComputer")).toBe(true)` «Received: false»,
+3 pass / 1 fail; fragment removed → 4 pass / 0 fail. **Mutation:** re-adding
+the fragment before the wiring is exactly the red run above (reverted).
+`bunx biome check` on the test file: clean. E2E simulator gate not run: no
+demo flow exists yet.
 
 ## Review
 

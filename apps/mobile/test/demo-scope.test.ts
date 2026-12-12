@@ -3,6 +3,8 @@
  * (the reserved id is never written to the Keychain).
  */
 import { describe, expect, test } from "bun:test";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { type SecureKV, createComputerStore } from "../src/computer-store.ts";
 import { DEMO_COMPUTER_ID, isDemo, linkEffects } from "../src/demo/demo-scope.ts";
 import { TEST_COMPUTER_PQ_ID, TEST_PQ_KEY } from "./support/phone-pq.ts";
@@ -74,5 +76,21 @@ describe("computer-store refuses the reserved id (T5, Design 5)", () => {
     await expect(store.setPush(DEMO_COMPUTER_ID, undefined)).rejects.toThrow(/demo/i);
     expect(kv.writes).toEqual([]);
     expect(await store.list()).toEqual([]);
+  });
+});
+
+describe("the changelog announces the demo only once the app reaches it (review r1)", () => {
+  const root = join(import.meta.dir, "..", "..", "..");
+  const fragment = join(root, "changelog.d", "mobile-demo-mode.added.md");
+
+  test("a «Try the demo» fragment ⇒ App.tsx opens the demo link and a screen has `demo-try`", () => {
+    // Mutation: re-add the fragment before Design 6/7 are wired → red.
+    if (!existsSync(fragment)) return;
+    const app = readFileSync(join(root, "apps", "mobile", "App.tsx"), "utf8");
+    const screens = ["ComputersScreen.tsx", "PairScreen.tsx"].map((f) =>
+      readFileSync(join(root, "apps", "mobile", "src", "screens", f), "utf8"),
+    );
+    expect(app.includes("openDemoComputer")).toBe(true);
+    expect(screens.some((s) => s.includes('"demo-try"'))).toBe(true);
   });
 });
