@@ -366,4 +366,32 @@ undecided). Changelog: `changelog.d/session-video.added.md` (SV1 + SV3).
 
 ## Review
 
-*(pending — fresh-context review of this plan before SV1)*
+*— claude-opus-5-5, 2026-12-12* (fresh context; same model family as the planner, not as the executor)
+
+**Verdict: REQUEST-CHANGES.**
+
+**Gate** (`bun run check`): typecheck ✓, lint ✓ (0/0), tests **27300 pass · 24 skip · 2 fail**. Both
+failures come from this branch:
+1. **HIGH: the web player breaks a pinned owner rule.** `apps/web/src/transcript/MediaRow.tsx:47`
+   calls `URL.createObjectURL`. web-attachments OD12 forbids object URLs in `apps/web/src`
+   (`docs/feat/web-attachments.md:86`), and `apps/web/test/no-persist.test.ts:13` pins that rule →
+   red. Decision 5 rests on a premise that is false. A decision is needed: either a `data:` URL plus
+   `media-src data:` (OD12 holds), or the owner amends OD12.
+2. **HIGH: the web journey never runs.** `apps/web/test/media-row.test.ts:151` calls
+   `startWebSession` but never opens session "S" first: `phoneOn(host)` is missing (the pattern is at
+   `web-inline-visuals-journey.test.ts:110`). So `web === null` → fail. Execution's "the gate runs
+   it" was never checked, and the dependencies are present in this worktree now.
+3. **MEDIUM: UTF-16LE text is sniffed as audio.** `packages/core/src/media-sniff.ts:213`
+   (`isMpegFrame`): a UTF-16LE file with a BOM (`FF FE`) passes as an MPEG frame. Scratch run:
+   `"hello world\r\n"` → `audio/mpeg`, where `main` gives `other`. Effects: the TUI opens text as
+   `.mp3` in the OS player (a local session does not ask) and the phone shares `.mp3`. Fix: require
+   a second frame sync, or exclude `FF FE`, and add a test.
+4. **MEDIUM: the Execution signature looks wrong.** The Execution section is signed
+   `claude-opus-5-5`, but the commit that wrote it is labelled deepseek (`77a7ce0e4`). §10 requires
+   the signature to name the model that wrote the section.
+
+**Mutation:** dropping `video` from the card's dimensions branch → `artifact-card` and the phone
+journey both go red; reverted, and the tree is clean. **Attacks that found nothing:** a hostile or
+truncated box tree (bounded, no throw); a privacy scan of the diff (clean); TUI pod opens still go
+through the existing confirm. **Not run:** the simulator e2e. SV2 is stopped, so there is no new
+mobile UI or flow (only table entries).
