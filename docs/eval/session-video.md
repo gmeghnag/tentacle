@@ -427,3 +427,22 @@ journey both go red; reverted, and the tree is clean. **Attacks that found nothi
 truncated box tree (bounded, no throw); a privacy scan of the diff (clean); TUI pod opens still go
 through the existing confirm. **Not run:** the simulator e2e. SV2 is stopped, so there is no new
 mobile UI or flow (only table entries).
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-12*
+
+**Verdict: REQUEST-CHANGES (a one-line doc fix).** Typecheck ✓, lint ✓ (0/0). Tests: the first
+run had 5 `KubeClient` fails. `packages/k8s` is not touched by this branch and passes alone
+(119/0), so that was a parallel-run flake. The rerun was **27303 pass · 24 skip · 0 fail**.
+1. **Object URL (OD12): FIXED.** The player now uses a `data:` URI with `media-src data:`, and
+   `no-persist` is green.
+2. **Web journey: FIXED.** Mutation: commenting out `phoneOn` → the journey fails; reverted.
+3. **UTF-16LE sniffed as audio: FIXED.** Mutation: dropping `layer !== 0x03` → the new
+   UTF-16LE test fails; reverted, and the tree is clean.
+4. **MEDIUM, signature: NOT fixed, it recurs.** The `### Fix round 1` section is signed
+   `claude-opus-5-5`, but the commit that wrote it is labelled deepseek (`351a48755`). It should
+   name the model that wrote it.
+
+**Low, unverified:** WebKit's playback of a several-MB video from a `data:` URI (Safari, seeking)
+has not been checked in a browser. Execution item 5 already leaves that browser check open.
