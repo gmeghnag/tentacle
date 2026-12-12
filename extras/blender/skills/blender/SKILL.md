@@ -68,8 +68,11 @@ the build into parts (several shorter scripts, or fewer details per part).
 
 ## 6. Present
 
-Show the final PNG with `present` (any workspace file, max 20 MiB; it shows on
-every client). Mention the script path so the user can re-run it.
+**Always end by calling the `present` tool on the final PNG** — `image_view`
+only shows it to YOU, never to the user; without `present` the user (on the
+phone, the web or the TUI) sees no image at all. `present` takes any workspace
+file (max 20 MiB) and shows it on every client. Then mention the script path so
+the user can re-run it.
 
 ## 7. Optional: .glb
 
