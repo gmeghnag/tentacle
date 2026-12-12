@@ -179,3 +179,15 @@ Spawned as executor of this task. Nothing was built, because this is an `eval`: 
 **Verdict: GO for the App Store, after one code slice (demo mode) and a block of metadata.** The pipeline is done and proven (16 valid builds, production push delivered on TestFlight, privacy manifests and export compliance pass validation, no Live Activity shipped, no background modes). Missing: reviewer access (the only real blocker → demo mode), every ASC listing field (version string, category, age rating, description, keywords, screenshots, review notes, privacy URL), an iPhone section in the privacy policy, publication of the support page, two app.json cleanups, and the owner's DSA / account decisions.
 
 What holds: each ✅ is backed by a Repro line or a `file:line`. What is weaker: the live tentacle.so pages and the current guideline wording were not fetched in this session (marked inline); the support-page state comes from the ops doc dated 2026-11-30. Self-review only (an eval with no code); the slices get fresh-context reviews per AGENTS §10.
+
+## Review
+
+*— claude-opus-5-5, 2026-12-12* (fresh-context adversarial review of `git diff main...HEAD`)
+
+**Verdict: PASS.** The diff is this one Markdown file: no code, no protocol, no persistence, so no §7 invariant is touched and nothing to mutate. Gate: `bun run lint` clean (3634 files), `bun run typecheck` exit 0; no e2e run (no app change). Privacy scan of the diff (IPs, user/host names, `/Users/`, key ids/paths, team id): nothing found.
+
+Citations checked against the tree and they match: `app.json:10,11-13,22,76,80-84`, `push-env.ts:20-28`, `pair.ts:134`, `pairing-flow.ts:166-169`, `artifact-viewer.ts:157-169`, `ios-app-release.md:10-33`, `mobile-app.md:176-178`, `TODO.md:41,668`. No `live-activity-*` module is imported from `src`/`App.tsx`. The mobile app uses `@tentacle/client`, so a demo `DuplexChannel` behind `RemoteClient` is a plausible single-session-path design.
+
+- **MEDIUM — the decisions contradict the ops runbook, and no slice fixes that.** D1 rejects the hosted demo daemon, but `docs/ops/ios-app-release.md:18` (row 10) still calls it «recommended». D3 says the CLI ships *after* Apple approves, but the same doc's «Rule» (`:22-24`) and runbook step 5 (`:31`) say «the same day». Failure: the next release follows the runbook, publishes a protocol-bumping CLI the same day as it submits, and App Store users get `VersionMismatch` for the whole review window. Fix: add an ops-doc update (rows 8/10, the Rule, step 5) to the slice table, or make it as a docs carve-out commit with this eval.
+- low: Execution is signed `claude-opus-5-5` but commit 4f5496aea says «exec (deepseek)». One of the two attributions is wrong, and that defeats the §10 drift tracking.
+- low: «Script reuses the e2e fixtures (`apps/mobile/e2e/fixtures/`, the mock model's replies)». That folder holds workflow/artifact fixtures (`demo-note.yaml`, `run-view-*.yaml`, `escape.html`), not model replies. The demo slice's plan must find its script source on its own.
