@@ -298,3 +298,15 @@ Each test is written RED first on this branch's base. The fakes are the ones alr
 - privacy grep of the diff is clean.
 
 **Executor:** followed the plan closely. Tests are real and non-vacuous. It missed the dialog-blocked page path, which the code base had already handled once.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-12* — **Verdict: APPROVE.** Both findings are fixed (commit 1cb157443).
+
+- **#1 fixed.** `measure` now races `pageOp` against `VIEW_REPLY_MS` (2 s). It uses the injected `setTimer`/`clearTimer` (production defaults are `setTimeout`/`clearTimeout`, `ops.js:71-72`) and clears its timer in `finally`. When the first measure fails, the shot skips the second one, so the worst case is one 2 s wait, not two. The picture is kept.
+  - Mutation: drop the race → the new ops test times out (red).
+  - Mutation: drop the single-wait guard → red.
+- **#2 fixed.** `staleShot` marks the tab's latest shot unusable. It is called BEFORE the scroll call, so a scroll that fails or times out also invalidates the shot. A shot of another tab is unaffected, and the new coords test asserts both.
+  - Mutation: drop the call → red.
+- **Gate:** touched tests 272 pass, 0 fail. `bun run lint` is clean. `bun run typecheck` is clean. All mutations were reverted and `git status` was clean.
+- **Remaining residual (accepted, not blocking):** a click or type that itself scrolls an inner panel is not invalidated. Every action is still classified on the real facts under the mapped point.
