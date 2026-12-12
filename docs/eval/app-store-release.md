@@ -164,7 +164,13 @@ No code here. The demo slice carries: red-first unit tests of the scripted peer 
 
 ## Execution
 
-*(empty — an eval; each slice above gets its own doc and branch)*
+*— claude-opus-5-5, 2026-12-12*
+
+Spawned as executor of this task. Nothing was built, because this is an `eval`: the Implementation lists **Files: none**, and each slice in the Design table gets its own doc and branch (AGENTS §10). Building a slice here would be production code outside the approved Implementation.
+
+- **Load-bearing check, re-run** (same read-only script, GET only, 2026-12-12): it **holds**. `BUILD` 16/15/14 are still `processingState: "VALID"` with `usesNonExemptEncryption: false`. Both `VERSION` records (`IOS` and `MAC_OS`) are still `1.0` / `PREPARE_FOR_SUBMISSION`, with `BUILD none` and `VLOC desc 0 kw 0 support false`. `PRERELEASE` is still `1.0.0`. This matches the Repro, so no checklist item has changed.
+- **Not done, on purpose:** no changelog fragment (the header says «Changelog: none»; each slice carries its own), no `protocol.d/` note, no tests and no e2e run (no code here). `TODO.md` was not touched.
+- **Next:** the orchestrator queues `fix/store-build-config` and `feat/mobile-demo-mode` as their own tasks and commits this doc to `main` (the eval carve-out). The branch `eval/app-store-release` holds only this doc.
 
 ## Review
 
