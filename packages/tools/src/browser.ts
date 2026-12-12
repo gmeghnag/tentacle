@@ -400,6 +400,15 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
   const shotsBy = new Map<string, Map<number, Shot>>();
   const shotSeq = new Map<string, number>();
   const shots = (s: string) => mapOf(shotsBy, s, () => new Map<number, Shot>());
+  /**
+   * The tab's latest shot stops mapping x,y (kept, with why): our own scroll may
+   * move an inner panel the page's view check (window scroll) cannot see.
+   */
+  const staleShot = (s: string, tab: number, why: string): void => {
+    const shot = shots(s).get(tab);
+    if (shot === undefined) return;
+    shots(s).set(tab, { id: shot.id, imgW: shot.imgW, imgH: shot.imgH, unusable: why });
+  };
   /** This tab is the session's own: a closed one may be reopened. */
   const markOwn = (s: string, tab: unknown): void => {
     if (typeof tab !== "number") return;
@@ -1150,6 +1159,8 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
             ...(input.pages !== undefined ? { pages: input.pages } : {}),
             ...(input.ref !== undefined ? { ref: input.ref } : {}),
           };
+          // Before the call: a failed or timed-out scroll may still have moved it.
+          staleShot(s, tab, `browser_scroll moved tab ${tab} since: take a new browser_shot`);
           let r: Record<string, unknown>;
           try {
             r = obj(await call(s, op));

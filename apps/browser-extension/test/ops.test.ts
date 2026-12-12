@@ -5,6 +5,7 @@ import {
   DEBUGGER_IDLE_MS,
   OPEN_LOAD_MS,
   SETTLE_MS,
+  VIEW_REPLY_MS,
   createOps,
 } from "../src/ops.js";
 
@@ -499,6 +500,36 @@ describe("browser extension ops: read-only tools (B4)", () => {
     };
     const b = (await broken.ops.handle({ op: "shot", sessionUid: "s1", tab: 5 })) as Any;
     expect(b).toMatchObject({ ok: true, result: { data: "QUJD@full", view: null } });
+  });
+
+  // Review round 1 #1: a page blocked by a dialog never answers the view measure;
+  // the shot is bounded (not the hub's 30 s) and the picture still goes.
+  test("shot of a page that never answers: view null at VIEW_REPLY_MS, picture kept", async () => {
+    const s = setup({ 5: { id: 5, url: "https://a.test/", active: true, windowId: 2 } });
+    (s.chrome.tabs as Any).captureVisibleTab = async (w: number) => {
+      s.calls.push(`capture ${w}`);
+      return "data:image/jpeg;base64,QUJD";
+    };
+    let asked = 0;
+    reply(s, () => {
+      asked += 1;
+      return new Promise(() => {});
+    });
+    const p = s.ops.handle({ op: "shot", sessionUid: "s1", tab: 5 });
+    await waiting(s, VIEW_REPLY_MS);
+    fire(s, VIEW_REPLY_MS);
+    const r = (await p) as Any;
+    expect(r).toMatchObject({ ok: true, result: { data: "QUJD@full", view: null } });
+    expect(String((r.result as Any).viewNote)).toContain("did not answer");
+    // No second wait after a failed first measure: one bound, not two.
+    expect(asked).toBe(1);
+    expect(s.calls).toContain("capture 2");
+    noLeak(s);
+    // A page that answers leaves no timer behind.
+    const q = setup({ 5: { id: 5, url: "https://a.test/", active: true, windowId: 2 } });
+    (q.chrome.tabs as Any).captureVisibleTab = async () => "data:image/jpeg;base64,QUJD";
+    await q.ops.handle({ op: "shot", sessionUid: "s1", tab: 5 });
+    noLeak(q);
   });
 
   // A new tab that has not committed has `url: ""`; `??` did not fall back on it.

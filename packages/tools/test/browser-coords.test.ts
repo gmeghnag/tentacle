@@ -293,6 +293,25 @@ describe("screenshot-space clicks: refusals send no click op", () => {
     expect(r.isError).toBeUndefined();
     expect(clicks(h.ops).every((o) => o.x === undefined && o.view === undefined)).toBe(true);
   });
+
+  // Review round 1 #2: an inner-panel scroll leaves window.scrollY alone, so the
+  // page's view check cannot see it — the daemon's own browser_scroll must.
+  test("a browser_scroll of the tab invalidates its shot; another tab's does not", async () => {
+    const h = hub({ w: 768, h: 361 }, viewOf(1919, 902));
+    const t = tools(h.backend);
+    await t.exec("browser_shot", { tab: 5 });
+    await t.exec("browser_shot", { tab: 6 });
+    await t.exec("browser_scroll", { tab: 5, ref: "e7" });
+    const r = await t.exec("browser_click", { tab: 5, x: 608, y: 337 });
+    expect(r.isError).toBe(true);
+    expect(r.content).toContain("s1");
+    expect(r.content).toContain("browser_scroll");
+    expect(r.content).toContain("take a new browser_shot");
+    expect(clicks(h.ops).filter((o) => o.tab === 5)).toHaveLength(0);
+    const other = await t.exec("browser_click", { tab: 6, x: 608, y: 337 });
+    expect(other.isError).toBeUndefined();
+    expect(clicks(h.ops).filter((o) => o.tab === 6)).toHaveLength(2);
+  });
 });
 
 describe("scroll hint, navigated line, outline cursor", () => {

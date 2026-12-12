@@ -12,6 +12,8 @@ export const DEBUGGER_IDLE_MS = 10 * 60 * 1000;
 export const OPEN_LOAD_MS = 8000;
 /** An act: the page's reply (a modal dialog blocks it). */
 export const ACT_REPLY_MS = 3000;
+/** A shot's view measure: a page blocked by a dialog never answers (the picture still goes). */
+export const VIEW_REPLY_MS = 2000;
 /** After an act: time for a navigation / new tab / dialog to start (measured 193–446 ms). */
 export const SETTLE_MS = 700;
 /** After a navigation started: wait for `complete`. */
@@ -380,13 +382,30 @@ export function createOps({
 
   // ---- screenshot: the visible tab without the debugger; a background one with it --
 
-  /** The page's view (docs/fix/browser-click-coords.md), or an error string; never throws. */
+  /**
+   * The page's view (docs/fix/browser-click-coords.md), or an error string;
+   * never throws, and never waits past `VIEW_REPLY_MS` (a dialog blocks the page).
+   */
   async function measure(tab) {
+    let timer;
+    const late = new Promise((resolve) => {
+      timer = setTimer(
+        () => resolve(`the page did not answer in ${VIEW_REPLY_MS} ms`),
+        VIEW_REPLY_MS,
+      );
+    });
+    const answer = (async () => {
+      try {
+        const r = await pageOp(tab, { kind: "view" });
+        return r.ok && r.result && typeof r.result === "object" ? r.result : String(r.error);
+      } catch (e) {
+        return String(e?.message ?? e);
+      }
+    })();
     try {
-      const r = await pageOp(tab, { kind: "view" });
-      return r.ok && r.result && typeof r.result === "object" ? r.result : String(r.error);
-    } catch (e) {
-      return String(e?.message ?? e);
+      return await Promise.race([answer, late]);
+    } finally {
+      clearTimer(timer);
     }
   }
 
@@ -433,7 +452,8 @@ export function createOps({
       touch(op.tab);
     }
     if (typeof data !== "string" || data === "") return fail("Chrome returned no picture");
-    const after = await measure(op.tab);
+    // A failed first measure is no mapping already: never wait a second time.
+    const after = typeof before === "string" ? before : await measure(op.tab);
     return ok({
       mimeType: "image/jpeg",
       data: await scale(data, op.maxEdge),

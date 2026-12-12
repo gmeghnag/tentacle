@@ -247,6 +247,31 @@ Each test is written RED first on this branch's base. The fakes are the ones alr
 
 **Unverified:** the live use on the real target (extension 0.5.0 on the owner's Chrome) is still owed by the orchestrator, as listed above. It covers a smooth-scroll page, a click by shot pixels, and the paged homepage outline.
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-12*
+
+1. **MEDIUM #1 (shot hangs on a page that doesn't answer): FIXED.**
+   - `apps/browser-extension/src/ops.js`: new `VIEW_REPLY_MS = 2000`.
+   - `measure` races `pageOp` against a `setTimer` bound and clears the timer in `finally`. On timeout it returns «the page did not answer in 2000 ms», which `viewOf` turns into `view: null` + `viewNote`.
+   - `shot` skips the second measure when the first one failed, so the worst case is one bound, not two.
+   - Test: `ops.test.ts` «shot of a page that never answers…». It covers a `sendMessage` that never resolves: the picture is kept, `view: null`, the page is asked once, and no timer or watcher is left behind (also on the answering path).
+   - Red on the buggy code: `timed out waiting for 2000 ms`, because no bound is armed and the shot hangs.
+2. **MEDIUM #2 (an inner-panel scroll does not invalidate the shot): FIXED.**
+   - `packages/tools/src/browser.ts`: `staleShot(s, tab, why)` replaces the tab's shot with an `unusable` entry that keeps the same id. `browser_scroll` calls it before it sends the op, because a scroll that failed or timed out may still have moved the page.
+   - A later x,y click is refused: `x,y cannot be used with screenshot s1 (browser_scroll moved tab 5 since: take a new browser_shot) — or pass a ref`.
+   - Clicks and types are not invalidated. `page.js` scrolls only in `scroll` (`scrollIntoView` at `:943`; `click` calls only `el.click()`). A page's own handler moving the layout is the case the description already discloses.
+   - Test: `browser-coords.test.ts` «a browser_scroll of the tab invalidates its shot; another tab's does not».
+   - Red on the buggy code: `expect(r.isError).toBe(true)`, received `undefined`.
+
+**Mutations (each reverted, diff re-checked):**
+- `measure` without `clearTimer` → the never-answers test **fails** (a timer leaks).
+- `shot` always measures twice → the never-answers test **fails** (it hangs on a second bound, 5 s timeout).
+- `staleShot` invalidates every tab of the session → the scroll test **fails** (tab 6 is refused).
+- No `staleShot` call → the scroll test **fails** (this is the red run above).
+
+**Green:** `bun test apps/browser-extension/test/ packages/tools/test/browser{,-coords,-actions,-outcome-journey,-switches}.test.ts packages/browser/test packages/cli/test/browser-host.test.ts` → `307 pass, 0 fail`. `bunx biome check` on the 4 changed files is clean. The full gate is run by the orchestrator's script.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-12* (fresh context; same model family as the planner, different from the executor, DeepSeek)
