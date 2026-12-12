@@ -1,6 +1,6 @@
 # eval/blender-tool — How tentacle lets a model build 3D scenes and renders with Blender
 
-> **Status:** execution (promoted: option (b), an installable `blender` package; one slug, `blender-tool`). Live use on the owner's Mac still pending.
+> **Status:** execution (promoted: option (b), an installable `blender` package; one slug, `blender-tool`). Live use on the owner's Mac done 2026-12-12 (see Execution); the phone PNG-card check is pending.
 > **Branch:** `eval/blender-tool` today. The promotion's `git mv` to `docs/feat/blender-tool.md` and the branch name `feat/blender-tool` are the orchestrator's step (the fix round may not move refs or the path the chain reads).
 > **Type:** feat · **Size:** S · **Blast:** contained · **Suited:** Qwen executes + standard Review
 > **Changelog:** `changelog.d/blender-tool.added.md`
@@ -246,6 +246,50 @@ As built, in order:
    - The header now says Type feat · Size S · Blast contained · Status execution.
    - The Files list names `blender-tool.added.md`.
    - **Left to the orchestrator:** the `git mv` to `docs/feat/blender-tool.md` and the `feat/blender-tool` branch name. This round may not move refs, and the chain reads this path.
+
+### Live use (2026-12-12)
+
+*— claude-sonnet-5-5, 2026-12-12*
+
+Blender 5.3.1 at `/Applications/Blender.app`, default model (Qwen4), scratch dir `.tentacle/tmp/blender-live/` (gitignored; PNGs kept there).
+
+1. `tentacle package install <worktree>/extras/blender` → `installed blender 0.1.0 → ~/.config/tentacle/packages/blender · skills: blender`.
+2. One-shot sessions `tentacle -- "<prompt>"`, stdin from `/dev/null`. **No flag was needed:** in one-shot mode the `shell`, `fs_write` and `fs_edit` calls ran with no approval prompt (no `--auto-accept`, which belongs to `run`).
+
+| prompt | skill loaded | `run.py` used | rounds | tokens (prompt / completion) | wall | PNG |
+|---|---|---|---|---|---|---|
+| (a) cup on a saucer | yes (`Skill {"name":"blender"}` first call) | yes | 16 | 442k / 7.2k | 38 s | `cup/render/cup.png` 1024×768 |
+| (b) V8 engine | yes | no (ran the script directly with `--python-exit-code 1`) | 16 | 456k / 8.6k | 33 s | `v8/render/v8.png` 1024×768 |
+
+- **Fix tries:** the cup took 2 correction passes (floating handle, coffee reflecting the sky). The V8 hit one traceback and fixed it with `Edit`/`MultiEdit`. Both made a failed `fs_edit` call first (`invalid arguments`: an `edits` array) and then retried with the plain form.
+- **`present` was never called.** The model looked at the PNG with `fs_read` + `image_view` and described the file path. Step 6 of the skill ("Present") is not followed by Qwen4 in one-shot. **To decide:** make step 6 more imperative, or accept `image_view` as the result in a one-shot.
+- **Quality.** Cup: clean white ceramic, saucer, handle attached, dark coffee, readable. V8: recognisable block, one visible bank with 4 pistons, red intake manifold, exhaust pipes and a flywheel. It is a display-engine look, not detailed.
+- **`run.py` ran for real** (cup, and the animation below): the `OK <png> <w>x<h>` line was parsed by the model.
+
+Verdict: **PASS** for the core journey on the owner's Mac. The phone PNG-card check was not done (no phone reachable, and `present` was not called).
+
+### Animation
+
+*— claude-sonnet-5-5, 2026-12-12*
+
+Question (owner): is it always possible to animate with Blender? **Yes for rigid motion and keyframes; the output format decides what a client can show.**
+
+**(i) V8 animation, plain prompt, no hint.** «anima il V8: l'albero motore gira e i pistoni salgono e scendono, 48 frame» (given the V8 script path, since each one-shot starts empty). Result: 26 rounds, 942k / 14k tokens, 120 s wall, `anim1/render/`.
+- The model **did not use drivers.** It solved the slider-crank per frame in Python (`pose(theta, frame)`: pin position, piston `s = pd + sqrt(L² − perp²)`, rod orientation) and keyframed crank rotation, piston and rod locations on all 48 frames, then set LINEAR interpolation through the channel bag from `notes-5x.md`.
+- It rendered 48 frames at 800×600, Cycles 24 samples + denoise, and assembled `v8.mp4` (72 KB, 24 fps) with `ffmpeg`.
+- **Pistons visibly move.** Frames 1, 7, 13 (`anim1/strip.png`): the piston heads change depth in the cylinders, and the pixel difference to frame 1 is 0.33–0.69 grey levels on average over the image (bounding box covers the whole engine). The model itself checked frames 1, 25, 37.
+- **The DRIVERS hint was therefore not needed and was not added to `notes-5x.md`.** Rule: do not add a hint the first attempt does not need.
+
+**(ii) Output options (measured)**
+
+| output | cost | notes |
+|---|---|---|
+| frame sequence PNG | 48 frames in ~87 s (≈1.8 s/frame, 800×600, 24 samples, CPU) · 26 MB | the shell timeout (120 s) is tight: pass `timeout` ≥ 300 (the model did) |
+| MP4 | + `ffmpeg` (present on this Mac) · 72 KB | not a Blender output here: `ffmpeg` is an extra dependency; Blender 5 can write FFMPEG video itself with `image_settings.media_type = "VIDEO"` (not tried) |
+| glTF with animation | export 0.3 s · `v8_keys.glb` 653 KB (static `v8_static.glb` 630 KB) | 17 animations, 48 samples each; keyframes export as they are |
+| drivers → glTF | `bpy.ops.nla.bake(frame_start=1, frame_end=48, only_selected=True, visual_keying=True, bake_types={"OBJECT"})` turns a driver-driven piston into a real action; exported `drv.glb` 4.3 KB with 3 channels × 48 samples | works. Without the bake the driver is not exported. Constraints bake the same way |
+
+**Could our scene3d viewer play a glTF animation later?** Not today, and it is a feature, not a tweak. Missing: (1) the viewer takes primitives only (`apps/mobile/src/scene3d-*.ts`), with no glTF loader and no artifact kind for `.glb` (already noted in Review); (2) no animation clock or mixer, and no play/pause/scrub UI; (3) procedural materials are lost in glTF, so only PBR basics survive; (4) a 650 KB file per animated scene has to travel over the relay. The cheap path for now is an MP4 or a frame-strip PNG through `present`. No code was written for this.
 
 ## Review
 
