@@ -11,6 +11,8 @@
 import {
   SCENE3D_MARKS_DEFAULT,
   type Scene3dMarks,
+  type Scene3dMotionSpeed,
+  type Scene3dPhysicsAction,
   type Scene3dPhysicsState,
   type Scene3dRequest,
   markControls,
@@ -26,7 +28,12 @@ import {
   scene3dBlockBody,
   scene3dFullStatus,
 } from "../../../mobile/src/scene3d-display.ts";
-import { type Scene3dLiveChrome, scene3dLiveChrome } from "../../../mobile/src/scene3d-live.ts";
+import {
+  type Scene3dLiveChrome,
+  motionResync,
+  motionStartRequests,
+  scene3dLiveChrome,
+} from "../../../mobile/src/scene3d-live.ts";
 import {
   type Scene3dRendererSlot,
   createScene3dRenderService,
@@ -54,9 +61,40 @@ import { ChartRow } from "./ChartRow.tsx";
 import { DiagramRow } from "./DiagramRow.tsx";
 import { ImageRow } from "./ImageRow.tsx";
 import { ToolDetails, ToolRow } from "./Rows.tsx";
+import { usePrefersReducedMotion } from "./use-reduce-motion.ts";
 
 type SceneView = Extract<Scene3dRowView, { kind: "scene" }>;
-type Command = { readonly req: Scene3dRequest; readonly tick: number };
+/** One tick's requests, posted in order (a Reduce Motion start is speed THEN start). */
+type Command = { readonly reqs: readonly Scene3dRequest[]; readonly tick: number };
+/** A motion scene's speed, held by the row (docs/feat/scene3d-motion-phone.md OD3/OD4). */
+type Motion = { readonly speed: Scene3dMotionSpeed; readonly started: boolean };
+const MOTION_REST: Motion = { speed: "normal", started: false };
+
+/**
+ * The run's press handlers, shared by the row and the overlay: ▶ on a motion
+ * scene goes through `motionStartRequests` (Reduce Motion: «Lento» first), a
+ * chip sends its speed; both record it on the row.
+ */
+function motionHandlers(
+  isMotion: boolean,
+  motion: Motion,
+  reduceMotion: boolean,
+  send: (...reqs: Scene3dRequest[]) => void,
+  onMotion: (m: Motion) => void,
+) {
+  return {
+    onPhysics: (action: Scene3dPhysicsAction) => {
+      if (!(isMotion && action === "start")) return send({ op: "physics", action });
+      const r = motionStartRequests({ ...motion, reduceMotion });
+      send(...r.requests);
+      onMotion({ speed: r.speed, started: true });
+    },
+    onSpeed: (speed: Scene3dMotionSpeed) => {
+      send(motionResync(speed));
+      onMotion({ speed, started: true });
+    },
+  };
+}
 
 /** The page's posters: the phone's service, memory only (no `files`: nothing persists on the web). */
 const service = createScene3dRenderService({ cache: createScene3dCache() });
@@ -201,7 +239,12 @@ function SceneBlock({
     [key, onLive],
   );
   const onMoved = useCallback(() => setMoved(true), []);
-  const send = (req: Scene3dRequest) => setCommand((c) => ({ req, tick: (c?.tick ?? 0) + 1 }));
+  const send = (...reqs: Scene3dRequest[]) =>
+    setCommand((c) => ({ reqs, tick: (c?.tick ?? 0) + 1 }));
+  const [motion, setMotion] = useState<Motion>(MOTION_REST);
+  const reduceMotion = usePrefersReducedMotion();
+  const isMotion = view.spec.motion !== undefined;
+  const run = motionHandlers(isMotion, motion, reduceMotion, send, setMotion);
   const chrome = scene3dLiveChrome({
     live: isLive,
     status,
@@ -211,6 +254,10 @@ function SceneBlock({
     physicsDropped: view.physicsDropped ?? undefined,
     hasLabels: marksUi.labels !== null,
     measures: marks.measures,
+    spec: view.spec,
+    speed: motion.speed,
+    locale: view.locale,
+    motionDropped: view.motionDropped ?? undefined,
   });
   const posterUri = body.kind === "poster" ? body.uri : body.kind === "loading" ? shown : null;
   const failed = body.kind === "failed" && !chrome.webView;
@@ -240,20 +287,22 @@ function SceneBlock({
             variant={view.selected}
             marks={marks}
             command={command}
+            speed={isMotion ? motion.speed : undefined}
             onStatus={onStatus}
             onMoved={onMoved}
             onPhysics={setPhysics}
           />
         ) : null}
         {posterUri !== null || chrome.webView ? (
-          <Controls
+          <Scene3dControls
             chrome={chrome}
             words={words}
             onReset={() => {
               setMoved(false);
               send({ op: "reset" });
             }}
-            onPhysics={(action) => send({ op: "physics", action })}
+            onPhysics={run.onPhysics}
+            onSpeed={run.onSpeed}
             onExpand={() => onLive({ t: "expand", key })}
           />
         ) : null}
@@ -280,6 +329,10 @@ function SceneBlock({
         <div className="s3-hintline">
           {chrome.physicsNotice === "newer" ? words.physicsNewer : words.physicsUnavailable}
         </div>
+      ) : chrome.motionCaption !== null ? (
+        <div className="s3-hintline" data-testid="s3-motion-caption">
+          {chrome.motionCaption}
+        </div>
       ) : null}
       {failed ? <ToolDetails row={row} /> : null}
       {isFull ? (
@@ -288,6 +341,9 @@ function SceneBlock({
           words={words}
           marks={marks}
           onMarks={setMarks}
+          motion={motion}
+          onMotion={setMotion}
+          reduceMotion={reduceMotion}
           onSelect={onSelect}
           onClose={() => onLive({ t: "close" })}
         />
@@ -296,18 +352,23 @@ function SceneBlock({
   );
 }
 
-/** ↺ (top left, after a rotation), ⤢ (top right), the pill, the physics capsule. */
-function Controls({
+/**
+ * ↺ (top left, after a rotation), ⤢ (top right), the pill, the run capsule (a
+ * motion scene's speed chips under a hairline, OD5). Exported for the SSR test.
+ */
+export function Scene3dControls({
   chrome,
   words,
   onReset,
   onPhysics,
+  onSpeed,
   onExpand,
 }: {
   readonly chrome: Scene3dLiveChrome;
   readonly words: WebScene3dWords;
   readonly onReset: () => void;
-  readonly onPhysics: (action: Scene3dLiveChrome["physics"][number]["action"]) => void;
+  readonly onPhysics: (action: Scene3dPhysicsAction) => void;
+  readonly onSpeed?: (speed: Scene3dMotionSpeed) => void;
   readonly onExpand?: () => void;
 }) {
   const pill =
@@ -339,19 +400,40 @@ function Controls({
           ⤢
         </button>
       ) : null}
-      {chrome.physics.length > 0 ? (
-        <div className="s3-capsule">
-          {chrome.physics.map((b) => (
-            <button
-              key={b.action}
-              type="button"
-              className="s3-chip"
-              aria-label={words[b.action]}
-              onClick={() => onPhysics(b.action)}
-            >
-              {`${b.glyph} ${words[b.action]}`}
-            </button>
-          ))}
+      {chrome.physics.length > 0 || chrome.speeds.length > 0 ? (
+        <div className="s3-capsule" data-motion={chrome.speeds.length > 0 ? "" : undefined}>
+          <div className="s3-caprow">
+            {chrome.physics.map((b) => (
+              <button
+                key={b.action}
+                type="button"
+                className="s3-chip"
+                aria-label={words[b.action]}
+                onClick={() => onPhysics(b.action)}
+              >
+                {`${b.glyph} ${words[b.action]}`}
+              </button>
+            ))}
+          </div>
+          {chrome.speeds.length > 0 ? (
+            <>
+              <hr className="s3-hair" />
+              <div className="s3-caprow">
+                {chrome.speeds.map((s) => (
+                  <button
+                    key={s.speed}
+                    type="button"
+                    className="s3-chip"
+                    data-on={s.lit ? "" : undefined}
+                    aria-pressed={s.lit}
+                    onClick={() => onSpeed?.(s.speed)}
+                  >
+                    {s.lit ? `✓ ${s.label}` : s.label}
+                  </button>
+                ))}
+              </div>
+            </>
+          ) : null}
         </div>
       ) : null}
     </>
@@ -423,6 +505,9 @@ function FullOverlay({
   words,
   marks,
   onMarks,
+  motion,
+  onMotion,
+  reduceMotion,
   onSelect,
   onClose,
 }: {
@@ -430,6 +515,10 @@ function FullOverlay({
   readonly words: WebScene3dWords;
   readonly marks: Scene3dMarks;
   readonly onMarks: (update: (m: Scene3dMarks) => Scene3dMarks) => void;
+  /** The row's speed: the overlay is a new frame, resynced on its first reply (OD3). */
+  readonly motion: Motion;
+  readonly onMotion: (m: Motion) => void;
+  readonly reduceMotion: boolean;
   readonly onSelect: (variant: number | null) => void;
   readonly onClose: () => void;
 }) {
@@ -437,7 +526,10 @@ function FullOverlay({
   const [moved, setMoved] = useState(false);
   const [physics, setPhysics] = useState<Scene3dPhysicsState | null>(null);
   const [command, setCommand] = useState<Command | null>(null);
-  const send = (req: Scene3dRequest) => setCommand((c) => ({ req, tick: (c?.tick ?? 0) + 1 }));
+  const send = (...reqs: Scene3dRequest[]) =>
+    setCommand((c) => ({ reqs, tick: (c?.tick ?? 0) + 1 }));
+  const isMotion = view.spec.motion !== undefined;
+  const run = motionHandlers(isMotion, motion, reduceMotion, send, onMotion);
   const marksUi = markControls(sceneMarkCounts(view.spec), marks);
   const hasLabels = marksUi.labels !== null;
   const hasMeasures = marksUi.measures !== null;
@@ -462,6 +554,10 @@ function FullOverlay({
     physicsDropped: view.physicsDropped ?? undefined,
     hasLabels,
     measures: marks.measures,
+    spec: view.spec,
+    speed: motion.speed,
+    locale: view.locale,
+    motionDropped: view.motionDropped ?? undefined,
   });
   return (
     <dialog open className="s3-full" aria-label={view.title}>
@@ -472,19 +568,21 @@ function FullOverlay({
             variant={view.selected}
             marks={marks}
             command={command}
+            speed={isMotion ? motion.speed : undefined}
             onStatus={setStatus}
             onMoved={onMoved}
             onPhysics={setPhysics}
           />
         ) : null}
-        <Controls
+        <Scene3dControls
           chrome={chrome}
           words={words}
           onReset={() => {
             setMoved(false);
             send({ op: "reset" });
           }}
-          onPhysics={(action) => send({ op: "physics", action })}
+          onPhysics={run.onPhysics}
+          onSpeed={run.onSpeed}
         />
       </div>
       <div className="s3-fullbar">
@@ -500,6 +598,9 @@ function FullOverlay({
         </button>
       </div>
       <div className="s3-fullfoot">
+        {chrome.physicsNotice === null && chrome.motionCaption !== null ? (
+          <div className="s3-hintline">{chrome.motionCaption}</div>
+        ) : null}
         <Chips
           view={view}
           words={words}
@@ -530,6 +631,7 @@ function LiveFrame({
   variant,
   marks,
   command,
+  speed,
   onStatus,
   onMoved,
   onPhysics,
@@ -538,6 +640,8 @@ function LiveFrame({
   readonly variant: number | null;
   readonly marks: Scene3dMarks;
   readonly command: Command | null;
+  /** A motion scene's speed: re-sent on this frame's first `physics` reply (a new page is at «normal»). */
+  readonly speed?: Scene3dMotionSpeed;
   readonly onStatus: (s: Scene3dFullStatus) => void;
   readonly onMoved: () => void;
   readonly onPhysics: (s: Scene3dPhysicsState) => void;
@@ -553,6 +657,9 @@ function LiveFrame({
   const shown = useRef<WebScene3dShown | null>(null);
   const want = useRef<WebScene3dShown>({ variant, marks });
   want.current = { variant, marks };
+  const speedNow = useRef(speed);
+  speedNow.current = speed;
+  const speedSynced = useRef(false);
 
   useEffect(() => {
     let alive = true;
@@ -581,7 +688,7 @@ function LiveFrame({
   }, [variant, marks.labels, marks.measures]);
 
   useEffect(() => {
-    if (command !== null) post(frame.current, command.req);
+    for (const req of command?.reqs ?? []) post(frame.current, req);
   }, [command]);
 
   // The tab hidden pauses a running world (OD10).
@@ -600,7 +707,12 @@ function LiveFrame({
       if (reply?.t === "ready") setStatus((s) => scene3dFullStatus(s, "ready"));
       else if (reply?.t === "failed") setStatus((s) => scene3dFullStatus(s, "failed"));
       else if (reply?.t === "moved") onMoved();
-      else if (reply?.t === "physics") onPhysics(reply.state);
+      else if (reply?.t === "physics") {
+        const s = speedNow.current;
+        if (!speedSynced.current && s !== undefined) post(frame.current, motionResync(s));
+        speedSynced.current = true;
+        onPhysics(reply.state);
+      }
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
@@ -617,6 +729,7 @@ function LiveFrame({
       title={view.title}
       onLoad={() => {
         shown.current = want.current;
+        speedSynced.current = false;
         post(frame.current, {
           op: "show",
           id,

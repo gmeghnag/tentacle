@@ -9,10 +9,12 @@ import { join } from "node:path";
 import { summarizeScene, validateScene } from "@tentacle/core";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { SCENE_MOTION_SPEC } from "../../mobile/e2e/mock-model.ts";
+import { type Scene3dLiveChrome, scene3dLiveChrome } from "../../mobile/src/scene3d-live.ts";
 import { scene3dRowView } from "../../mobile/src/scene3d-row.ts";
 import type { ToolRow } from "../../mobile/src/transcript-rows.ts";
-import { rowOptions } from "../src/scene3d-web.ts";
-import { TranscriptTool } from "../src/transcript/Scene3dRow.tsx";
+import { rowOptions, webScene3dWords } from "../src/scene3d-web.ts";
+import { Scene3dControls, TranscriptTool } from "../src/transcript/Scene3dRow.tsx";
 
 const SCENE = {
   v: 1,
@@ -70,6 +72,58 @@ describe("the scene row (server markup)", () => {
     expect(out).toContain("Balcone · 3D");
     expect(out).toContain("Questa scena richiede una versione più recente");
     expect(out).not.toContain("s3-view");
+  });
+});
+
+describe("a motion scene's run capsule (docs/feat/scene3d-motion-phone.md OD5/OD6)", () => {
+  const spec = (raw: unknown) => {
+    const r = validateScene(raw, { mode: "client" });
+    if (!r.ok) throw new Error("not a scene");
+    return r.spec;
+  };
+  const controls = (chrome: Scene3dLiveChrome, locale = "it-IT") =>
+    renderToStaticMarkup(
+      createElement(Scene3dControls, {
+        chrome,
+        words: webScene3dWords(locale),
+        onReset: () => {},
+        onPhysics: () => {},
+        onSpeed: () => {},
+      }),
+    );
+  const base = { live: true, status: "ready", moved: false, failedLast: false } as const;
+
+  test("idle: ▶ Avvia, a hairline, three aria-pressed chips with ✓ Normale pressed", () => {
+    const chrome = scene3dLiveChrome({
+      ...base,
+      physics: "idle",
+      spec: spec(SCENE_MOTION_SPEC),
+      speed: "normal",
+      locale: "it",
+    });
+    const out = controls(chrome);
+    expect(out).toContain("▶ Avvia");
+    expect(out).not.toContain("Pausa");
+    expect(out).toContain('class="s3-hair"');
+    expect(out.match(/<button[^>]*aria-pressed="(true|false)"/g)?.length).toBe(3);
+    expect(out).toMatch(/<button[^>]*aria-pressed="true"[^>]*>✓ Normale<\/button>/);
+    expect(out).toMatch(/<button[^>]*aria-pressed="false"[^>]*>Lento<\/button>/);
+    expect(chrome.motionCaption).toBe("al rallentatore 1/25 · 3000 giri/min reali");
+  });
+
+  test("a physics scene keeps its one-row capsule (no chips, no hairline)", () => {
+    const out = controls(scene3dLiveChrome({ ...base, physics: "idle" }));
+    expect(out).toContain("▶ Avvia");
+    expect(out).not.toContain("s3-hair");
+    expect(out).not.toContain("aria-pressed");
+    expect(out).not.toContain("data-motion");
+  });
+
+  test("the row of a motion scene: a static poster, no capsule before activation", () => {
+    const out = html(row({ args: JSON.stringify(SCENE_MOTION_SPEC) }), "it-IT");
+    expect(out).toContain("V8 · 3D");
+    expect(out).not.toContain("s3-capsule");
+    expect(out).not.toContain("al rallentatore");
   });
 });
 

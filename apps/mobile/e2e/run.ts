@@ -2670,6 +2670,9 @@ export const FLOWS: readonly string[] = [
   // docs/feat/scene3d-labels.md: the Measures chip, the labels toggle and the
   // full screen ↔ row hand-over of both — on a session of its own.
   "59-scene3d-labels",
+  // docs/feat/scene3d-motion-phone.md: a motion scene's speed chips + caption
+  // inline, the speed following into full screen — on a session of its own.
+  "61-scene3d-motion",
   // docs/fix/mobile-hscroll-vs-time-swipe.md: a sideways swipe inside a wide
   // table or code block scrolls the block; on plain text it reveals the time —
   // on a session of its own.
@@ -2858,6 +2861,7 @@ const COMPOSE_SESSION_VARS: Readonly<Record<string, string>> = {
   "57-scene3d-live": "SCENE2_ID",
   "58-scene3d-physics": "SCENE3_ID",
   "59-scene3d-labels": "SCENE4_ID",
+  "61-scene3d-motion": "SCENE5_ID",
   "52-hscroll-swipe": "HSCROLL_ID",
   // docs/feat/sessions-swipe.md: archived, unarchived and deleted by the flow.
   "60-sessions-swipe": "SWIPE_ID",

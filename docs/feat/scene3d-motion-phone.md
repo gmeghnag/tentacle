@@ -279,4 +279,126 @@ Red before green on the assertion; non-vacuity by mutation (AGENTS §9).
 
 ## Execution
 
+*— claude-opus-5-5, 2026-12-12*
+
+**Load-bearing check re-run (holds).** `rg 'op: "speed"|motionControls|motionFirstSpeed|scene3dLiveChrome' apps/`
+→ `scene3dLiveChrome` only in `apps/mobile/src/scene3d-live.ts:112` and its callers
+(`Scene3dBlock.tsx`, `Scene3dFullScreen.tsx`, web `Scene3dRow.tsx:29/205/456`). No
+`op: "speed"`, `motionControls` or `motionFirstSpeed` in any host. The capability
+was missing, as the Repro says.
+
+**As built, in plan order:**
+1. `apps/mobile/src/scene3d-row.ts`: `motionDropped` on the scene view (`r.motionDropped ?? null`).
+2. `apps/mobile/src/scene3d-live.ts`:
+   - `scene3dLiveChrome` takes `spec`, `speed`, `locale` and `motionDropped`, and returns
+     `speeds` and `motionCaption`.
+   - The motion path (`motionControls`) runs only when the spec has `motion`, or when
+     motion was dropped and no physics owns the scene. Motion + physics → physics
+     wins, so its buttons stay (tested).
+   - New helpers: `motionStartRequests`, `motionSpeedStep` (clamps) and `motionResync`.
+3. `scene3d-display.ts`: `slower`/`faster` («Più lento/Più veloce» · «Slower/Faster»).
+4. `Scene3dLiveView.tsx`: a `speed` prop. It is sent on the first `physics` reply of
+   each load (`motionResync`) and on every change after that. The speed effect is
+   declared BEFORE the command effect, so a Reduce Motion start sends speed, then start.
+5. NEW `ui/scene3d/Scene3dMotionControls.tsx`, render only, shared by the row and the
+   full screen:
+   - `Scene3dRunCapsule`: run buttons / hairline / chips. The chips are `-speed-<s>`,
+     `accessibilityState.selected`, ✓ + bold + `palette.fill`.
+   - `Scene3dMotionCaption`: `-motion-caption`.
+   - `Scene3dBlock.tsx` holds `{speed, started}` and passes it to the full screen
+     (`motion`/`onMotion`).
+   - `Scene3dFullScreen.tsx`: the caption sits above the capsule at the bottom; the
+     page is resynced on its first reply.
+6. Web `Scene3dRow.tsx`:
+   - `Command` now carries `reqs[]`, so a Reduce Motion start posts speed + start in
+     one tick. A single-request state would have dropped the first one under
+     batching.
+   - `motionHandlers` is shared by the row and the overlay.
+   - `LiveFrame` resyncs on its first reply.
+   - Chips are `<button aria-pressed data-on>` under an `<hr class="s3-hair">`.
+   - The caption is in the notice slot inline and in the overlay foot.
+   - `Controls` is exported as `Scene3dControls` for the SSR test. CSS:
+     `.s3-capsule[data-motion]`, `.s3-caprow`, `.s3-hair`.
+7. `e2e/mock-model.ts`:
+   - `SCENE61` → `SCENE_MOTION_SPEC`: the core test's V8, 3000 rpm, 1/25 at «Normale».
+   - Flow `61-scene3d-motion.yaml`, registered in `e2e/run.ts` (list + `SCENE5_ID`
+     session).
+8. `changelog.d/scene3d-motion-phone.added.md`.
+
+**Drift (and why):**
+- **OD6 adjustable.** The `adjustable` role (`increment`/`decrement` «Più veloce/Più
+  lento», value = the lit word) is on the CAPTION line, not on the chip row. On iOS an
+  accessible container hides its children: the chips would lose their own focus and
+  their testIDs, which flow 61 needs. The chips stay separate buttons with `selected`.
+  - Consequence: in real time (caption null) there is no adjustable element. The chips
+    still work.
+- **Full screen has more callers than the plan listed.** `ArtifactViewerModal.tsx`
+  also opens `Scene3dFullScreen`. So `motion`/`onMotion` are OPTIONAL: the full screen
+  keeps its own copy, which starts at «normal»/not started when opened alone. The
+  modal file is unchanged.
+- **OD5 «beside the preset capsule»:** the capsules are stacked (caption, run capsule,
+  presets, hint), not side by side. The V8 has no presets. Side by side would not
+  fit 360 pt next to a two-row capsule.
+- **Phone start:**
+  - The inline block applies `motionStartRequests(...).speed` through the live view's
+    speed prop. Effect order sends it first.
+  - The full screen and the web post `r.requests` literally.
+- `e2e/run.ts` (flow registry) was not in the plan's file list. It is required to run
+  a flow.
+
+**Tests (red → green):**
+- `apps/mobile/test/scene3d-live.test.ts`, 10 new tests: idle, the chip/caption,
+  English, no reply/poster/loading, dropped invalid/newer, motion+physics, a physics
+  scene unchanged, `motionStartRequests`, `motionSpeedStep`/`motionResync`, the words,
+  and the seed is tool-valid and ≤ 64 KiB.
+  - Red with shape-only stubs: `29 pass / 7 fail`. Five new tests failed on assertions.
+    Two old whole-object `toEqual`s failed on the new fields and were updated with
+    `speeds: [], motionCaption: null`.
+  - Green: `36 pass / 0 fail`.
+- `apps/mobile/test/scene3d-row.test.ts`: `motionDropped` null/newer/invalid; the a11y
+  label has «in movimento» and «rallentato 25 volte». `9 pass`.
+- `apps/web/test/scene3d-render.test.ts`, 3 new tests:
+  - Motion capsule SSR: ▶ Avvia, `s3-hair`, 3 `aria-pressed` buttons, `✓ Normale` pressed.
+  - A physics capsule is unchanged.
+  - A motion row poster has no capsule.
+  - `11 pass`.
+- Narrow sweep: `bun test apps/web/test/scene3d apps/mobile/test/scene3d` → `127 pass / 0 fail`.
+  `e2e-flows.test.ts` → `87 pass`.
+- `tsc -p apps/mobile` and `tsc -p apps/web` are clean. `biome check` on the changed
+  files: no fixes left.
+
+**Mutations (each reverted):**
+- (a) Core `motion-view.ts` `lit: s === "normal"` → `(fail) … the caption follows the
+  chip; English words`, 35/1.
+- (b) Drop `{op:"speed"}` from `motionStartRequests` → `(fail) … motionStartRequests
+  (OD4)`, 35/1.
+- (c) Row `motionDropped: null` → `(fail) … motion …: the drop is carried`
+  (`Expected "newer" Received null`), 8/1.
+- (d) Web capsule never draws the speeds → `(fail) … idle: ▶ Avvia, a hairline, three
+  aria-pressed chips`, 10/1.
+
+**e2e (simulator, iOS 26):**
+- Green: `61-scene3d-motion PASS 98 s 1 try` — `GATE PASS — 1 passed, 0 failed, 0
+  known-bug, 0 quarantined (of 1; 98 s)`.
+- Red (mutation: `Scene3dRunCapsule` never draws the chip row, then reverted):
+  `61-scene3d-motion FAIL 80 s 1 try` — `GATE FAIL — 0 passed, 1 failed, 0 known-bug, 0
+  quarantined (of 1; 80 s)`, at
+  `Assertion is false: id: scene3d-mocked-.*-speed-normal, selected is visible`. A
+  run on the base commit was not built: it has no `SCENE61` seed, so no poster ever
+  appears.
+
+**By eye vs `crops/ma-0..3.png`** (shots `61-scene3d-motion-{idle,full}-{light,dark}`,
+`-running`):
+- Two rows in one capsule with a hairline.
+- The lit chip is ✓ + bold + fill (`✓ Fast`).
+- The caption is grey under the box («slowed 1/6 · 3000 rpm real»).
+- Full screen: the caption above the capsule at the bottom.
+- Two deviations seen:
+  - The inline glass is very faint on a white page. This is the existing physics
+    capsule glass, unchanged.
+  - iOS draws ▶ as the emoji ▶️ in full screen. The glyph is the existing physics one.
+
+**Live use:** not reachable by the agent (owner's phone). The task stays in `execution`
+until the owner runs the V8 journey on the phone.
+
 ## Review

@@ -10,6 +10,7 @@
  */
 import {
   type Scene3dMarks,
+  type Scene3dMotionSpeed,
   type Scene3dPhysicsAction,
   type Scene3dPhysicsState,
   scene3dRequestScript,
@@ -25,6 +26,7 @@ import {
   scene3dFullStatus,
   scene3dViewerProps,
 } from "../../scene3d-display.ts";
+import { motionResync } from "../../scene3d-live.ts";
 import { loadScene3dPage } from "../../scene3d-render-expo.ts";
 import type { Scene3dRowView } from "../../scene3d-row.ts";
 
@@ -45,6 +47,12 @@ export interface Scene3dLiveViewProps {
   readonly physicsCommand?: Scene3dPhysicsCommand | null;
   /** The page's physics state, on each change. */
   readonly onPhysics?: (state: Scene3dPhysicsState) => void;
+  /**
+   * A motion scene's speed, held by the row (docs/feat/scene3d-motion-phone.md
+   * OD3): sent on the page's first `physics` reply (a new page starts at
+   * «normal») and on every change. Undefined: not a motion scene, never sent.
+   */
+  readonly speed?: Scene3dMotionSpeed;
 }
 
 export interface Scene3dPhysicsCommand {
@@ -75,6 +83,10 @@ export function Scene3dLiveView(p: Scene3dLiveViewProps): JSX.Element | null {
   const shownMarks = useRef<string | undefined>(undefined);
   const wantedMarks = useRef(p.marks);
   wantedMarks.current = p.marks;
+  // The speed: sent once the page answered `physics` (its run exists), then on each change.
+  const speed = useRef(p.speed);
+  speed.current = p.speed;
+  const speedSynced = useRef(false);
 
   useEffect(() => {
     let live = true;
@@ -115,6 +127,14 @@ export function Scene3dLiveView(p: Scene3dLiveViewProps): JSX.Element | null {
     if (p.resetTick > 0) inject(scene3dRequestScript({ op: "reset" }));
   }, [p.resetTick]);
 
+  // Declared BEFORE the command's effect: a speed set in the same render as a
+  // start (Reduce Motion's first «Avvia», OD4) reaches the page first.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `inject` reads a ref; only the speed drives this
+  useEffect(() => {
+    if (p.speed !== undefined && speedSynced.current)
+      inject(scene3dRequestScript(motionResync(p.speed)));
+  }, [p.speed]);
+
   // biome-ignore lint/correctness/useExhaustiveDependencies: `inject` reads a ref; only the command drives this
   useEffect(() => {
     if (p.physicsCommand)
@@ -148,6 +168,7 @@ export function Scene3dLiveView(p: Scene3dLiveViewProps): JSX.Element | null {
           shownVariant.current = wanted.current;
           const marks = wantedMarks.current;
           shownMarks.current = `${marks.labels}/${marks.measures}`;
+          speedSynced.current = false;
           inject(
             scene3dRequestScript({
               op: "show",
@@ -164,7 +185,13 @@ export function Scene3dLiveView(p: Scene3dLiveViewProps): JSX.Element | null {
           if (reply?.t === "ready") note("ready");
           else if (reply?.t === "failed") note("failed");
           else if (reply?.t === "moved") p.onMoved();
-          else if (reply?.t === "physics") p.onPhysics?.(reply.state);
+          else if (reply?.t === "physics") {
+            if (!speedSynced.current && speed.current !== undefined) {
+              inject(scene3dRequestScript(motionResync(speed.current)));
+            }
+            speedSynced.current = true;
+            p.onPhysics?.(reply.state);
+          }
         }}
         onContentProcessDidTerminate={() => note("failed")}
         onError={() => note("failed")}
