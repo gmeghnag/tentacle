@@ -252,3 +252,26 @@ As built, in order:
 4. **Sandboxing is deferred.** The macOS `sandbox-exec` route works with Metal only if a profile is proven. A container loses the Mac GPU.
 
 **Self-assessment.** This is a static plus one empirical check (the prefix repro). The bench numbers are taken from REPORT.md as given, not re-run.
+
+## Review
+
+*— claude-opus-5-5, 2026-12-12* (fresh context; same model family as the planner, a different one from the executor)
+
+**Verdict: REQUEST-CHANGES.**
+
+**Findings**
+
+1. **MEDIUM — `run.py` reports a stale PNG as success** (`extras/blender/skills/blender/run.py:31`). The fallback render runs only `if not os.path.isfile(png)`. In the fix loop (SKILL.md §5) the PNG from the previous try already exists, so a scene script that relies on `run.py` to render is never re-rendered after an `fs_edit`: `run.py` prints `OK render/x.png …` on the OLD image, the model views it, sees no change, and burns its 2 tries (or "presents" a wrong render). Fix: delete `png` before `runpy.run_path`, or render when its mtime predates the run.
+2. **MEDIUM — task bookkeeping contradicts AGENTS §10** (`docs/eval/blender-tool.md:3-6`). Code is on branch `eval/blender-tool`, while the doc still says "an `eval`, … Branch: none" and stays in `docs/eval/`. The approved promotion (Review: "promote (b) as `feat/blender-skill`") requires `git mv` to `docs/feat/<slug>.md` and a `feat/<slug>` branch; the changelog fragment is `blender-tool.added.md` while the plan names `blender-skill.added.md`. Pick one slug and make branch/doc/fragment/metadata (Type feat, Blast contained) agree.
+
+**Gate (touched scope):** `bun test packages/config/test/extras-blender.test.ts` 4 pass / 0 fail; `bun run lint` clean; `bun run typecheck` clean. Full `bun test --parallel` not re-run (the diff adds no source code, only one test file).
+
+**Mutation (§9):** manifest name `blender`→`blendr` ⇒ 1 fail; appending "Ask the user to always-allow blender." to SKILL.md ⇒ 1 fail. Both restored; `git status` clean.
+
+**Premises:** package skill scan, `image_view` ref from `fs_read` (`image-file.ts:46-48`), shell default 120 s (`builtins.ts:570`), `present` byte cap (`present.ts:104`) — TRUE.
+
+**Attacks tried:** privacy scan of the diff (no IP, user, host or key path) — nothing; always-allow wording — guarded by T1, non-vacuous; §7 trust — scripts still go through `shell` behind the single broker, no core change, pod gets no laptop package — holds; `run.py` exit status via `os._exit` without `--python-exit-code` — correct; stale output on re-run — finding 1.
+
+**Unverified:** `run.py` and the 5.x API notes never ran against a real Blender (Execution says so honestly); live use on the owner's Mac is still required before done.
+
+**Executor behaviour:** scope kept to the plan's files, honest about the missing live run; missed the re-run path of its own helper and the promotion bookkeeping.
