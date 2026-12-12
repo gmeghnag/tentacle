@@ -455,6 +455,28 @@ the 5 mockup-state screenshots come from flow 60's `_shot` steps (rest, open,
 archived, delete confirm) — the RUNNING swipe state is not shot (flow 60's
 session is idle). TUI parity: follow-up (D6).
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-12*
+
+- **Review 1 (MEDIUM) — `unarchive` bypassed the detached cap: FIXED.**
+  `SessionHost.unarchive` (`packages/daemon/src/session-host.ts`) now runs
+  `admit()` (live cap + detached cap: evict the idle detached session idle
+  longest, else `TooManySessions`) before `revive`; a refusal leaves the
+  record archived. `open{reopen}` is unchanged (it attaches at once).
+  Tests (`packages/daemon/test/session-unarchive.test.ts`, rig gains
+  `maxDetachedSessions` and a never-ending `Hang` model): (a) cap 1, an idle
+  detached B → unarchive A archives B, A is the only detached live session;
+  (b) cap 1, B busy and detached → `TooManySessions`, A still archived, B live.
+  RED on the pre-fix code: (a) `Received + 1` extra detached id; (b)
+  `Expected: -32006, Received: undefined`. GREEN after. Mutation (comment out
+  the `admit()` call) → both fail (`7 pass / 2 fail`), reverted → green.
+- **LOW (journey «survives a sweep» step vacuous on `touch()`)** — not taken
+  (LOW; F6 stays pinned by the unit test).
+- Narrow run: `session-unarchive`, `persistence`, `web-allowlist` →
+  139 pass / 0 fail; `session-reaper` + `session-unarchive` → 31 / 0. Biome on
+  both changed files clean. No e2e run (daemon-only change).
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-12* (fresh context; same model family as the plan author, different from the executor)

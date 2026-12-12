@@ -1598,7 +1598,8 @@ export class SessionHost {
    * written at once, without the archive stamp, so a restart keeps it live.
    * Resolves true iff this call revived it; false when it is already live.
    * Deleted → `SessionDeleted`; unknown (or no persister: no archive) →
-   * `UnknownSession`; the live cap → `TooManySessions`, still archived.
+   * `UnknownSession`; the live cap, or the detached cap with every detached
+   * session busy → `TooManySessions`, still archived.
    */
   async unarchive(id: string): Promise<boolean> {
     const settled = (): boolean | undefined => {
@@ -1627,6 +1628,10 @@ export class SessionHost {
     if (!entry) {
       throw new RpcError(DomainErrorCode.UnknownSession, `unknown session: ${id}`);
     }
+    // It comes back DETACHED, so the detached cap applies too (unlike a reopen,
+    // which attaches at once): evict the idle one idle longest, else
+    // `TooManySessions` and it stays archived (owner Q1).
+    this.admit();
     this.revive(entry, prepared).touch();
     return true;
   }

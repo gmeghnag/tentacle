@@ -29,10 +29,18 @@ class Quiet implements ModelProvider {
   }
 }
 
-const factory = () => {
+/** A turn that never ends: its session stays busy. */
+class Hang implements ModelProvider {
+  readonly id = "hang";
+  async *stream(): AsyncIterable<StreamEvent> {
+    await new Promise<never>(() => {});
+  }
+}
+
+const factory = (model: ModelProvider) => {
   const permissions = new PermissionBroker();
   const agent = new Agent({
-    model: new Quiet(),
+    model,
     tools: new ToolRegistry(),
     env: {} as ExecutionEnvironment,
     requestPermission: (req, options) => permissions.request(req, options),
@@ -40,7 +48,14 @@ const factory = () => {
   return { agent, permissions };
 };
 
-function rig(opts: { maxSessions?: number; persist?: boolean } = {}) {
+function rig(
+  opts: {
+    maxSessions?: number;
+    maxDetachedSessions?: number;
+    persist?: boolean;
+    hang?: boolean;
+  } = {},
+) {
   const clock = { t: 1_000 };
   const store = new SpyDaemonStore();
   const persister =
@@ -52,7 +67,10 @@ function rig(opts: { maxSessions?: number; persist?: boolean } = {}) {
     now: () => clock.t,
     ...(persister ? { persister } : {}),
     ...(opts.maxSessions !== undefined ? { maxSessions: opts.maxSessions } : {}),
-    createAgent: factory,
+    ...(opts.maxDetachedSessions !== undefined
+      ? { maxDetachedSessions: opts.maxDetachedSessions }
+      : {}),
+    createAgent: () => factory(opts.hang ? new Hang() : new Quiet()),
   });
   return { host, store, clock };
 }
@@ -156,6 +174,37 @@ describe("SessionHost.unarchive", () => {
     r.host.open({ create: true }, { send: () => {} });
     expect(await code(r.host.unarchive(id))).toBe(DomainErrorCode.TooManySessions);
     expect(row(r, id)?.archived).toBe(true);
+  });
+
+  test("★ at the detached cap: the idle detached session idle longest is archived to make room", async () => {
+    // Mutation: `unarchive` skips the detached-cap admission → 2 detached live sessions.
+    const r = rig({ maxDetachedSessions: 1 });
+    const id = await archivedSession(r);
+    const attachment = { send: () => {} };
+    const { hosted: other } = r.host.open({ create: true }, attachment);
+    other.detach(attachment);
+    r.clock.t += 1_000;
+    expect(await r.host.unarchive(id)).toBe(true);
+    const detached = r.host.list({}).sessions.filter((s) => !s.archived && s.attached === 0);
+    expect(detached.map((s) => s.sessionId)).toEqual([id]);
+    expect(row(r, other.id)?.archived).toBe(true);
+  });
+
+  test("★ at the detached cap, every detached session busy: TooManySessions, still archived", async () => {
+    // Mutation: `unarchive` skips the detached-cap admission → it revives past the cap.
+    const r = rig({ maxDetachedSessions: 1, hang: true });
+    const id = await archivedSession(r);
+    const attachment = { send: () => {} };
+    const { hosted: busy } = r.host.open({ create: true }, attachment);
+    busy.prompt("t1", [{ type: "text", text: "go" }]);
+    for (let i = 0; i < 50 && !busy.liveness().busy; i++) {
+      await Promise.resolve();
+    }
+    expect(busy.liveness().busy).toBe(true);
+    busy.detach(attachment);
+    expect(await code(r.host.unarchive(id))).toBe(DomainErrorCode.TooManySessions);
+    expect(row(r, id)?.archived).toBe(true);
+    expect(r.host.get(busy.id)).toBeDefined();
   });
 
   test("a host that keeps no archive (pod daemon, worker): UnknownSession", async () => {
