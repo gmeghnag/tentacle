@@ -89,9 +89,11 @@ describe("MotionRun", () => {
     const crankIdx = 1;
     const p1 = 2;
     const at0 = motionPoses(example, 0);
-    const pick = (i: number) => run.poses().find((p) => p.index === i)?.position;
-    expect(pick(crankIdx)).toEqual(at0.find((p) => p.index === crankIdx)?.position);
-    expect(pick(p1)).toEqual(at0.find((p) => p.index === p1)?.position);
+    const pick = (i: number): unknown => run.poses().find((p) => p.index === i)?.position ?? null;
+    const rest = (i: number): unknown => at0.find((p) => p.index === i)?.position ?? null;
+    expect(rest(crankIdx)).not.toBeNull();
+    expect(pick(crankIdx)).toEqual(rest(crankIdx));
+    expect(pick(p1)).toEqual(rest(p1));
   });
 });
 
