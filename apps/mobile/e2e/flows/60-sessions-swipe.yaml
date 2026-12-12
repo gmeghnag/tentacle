@@ -32,6 +32,9 @@ appId: so.tentacle.app
     id: "session-${SWIPE_ID}-archive"
 - assertVisible:
     id: "session-${SWIPE_ID}-delete"
+# The swiped row keeps its title and status line (narrowed, not slid away).
+- assertVisible:
+    id: "session-${SWIPE_ID}-line"
 - runFlow:
     file: _shot.yaml
     env:
@@ -73,6 +76,8 @@ appId: so.tentacle.app
     duration: 500
 - assertVisible:
     id: "session-${SWIPE_ID}-unarchive"
+- assertVisible:
+    id: "session-${SWIPE_ID}-line"
 - runFlow:
     file: _shot.yaml
     env:

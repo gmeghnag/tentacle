@@ -12,7 +12,8 @@
  *    section (so the separator is drawn at each row's TOP, `first` suppressing it);
  *    the hairline is `sep` on the grouped ground and `sepSheet` on a sheet
  *    (`onSheet`, which every band in Session info passes);
- *  - the label NEVER truncates: it wraps at large sizes and is never line-capped,
+ *  - the label NEVER truncates by default (a caller whose label is content, not
+ *    a setting name, may cap it with `titleLines`: session titles): it wraps at large sizes and is never line-capped,
  *    because a truncated setting name is a bug, not a look. "Never truncated" is
  *    not "never shrinks": the label column FILLS the row (`flex: 1`) so a long
  *    title grows the row's HEIGHT. A column that refuses to shrink would push a
@@ -52,6 +53,8 @@ import { Text } from "./Text.tsx";
 export interface RowProps {
   readonly palette: Palette;
   readonly title: string;
+  /** Cap the title at this many lines, tail-ellipsised; absent: never cut (content titles only). */
+  readonly titleLines?: number;
   /** A description under the label (Design 4: "Auto-accept") — never truncated. */
   readonly subtitle?: string;
   /** Cap the subtitle at this many lines, tail-ellipsised; absent: never cut. */
@@ -110,6 +113,7 @@ export interface RowProps {
 export function Row({
   palette,
   title,
+  titleLines,
   subtitle,
   subtitleMono = false,
   subtitleLines,
@@ -247,6 +251,7 @@ export function Row({
       >
         <Text
           maxFontSizeMultiplier={DENSE_FONT_SCALE}
+          numberOfLines={titleLines}
           style={[typography.body, { color: titleColor, fontWeight: titleWeight }]}
         >
           {title}

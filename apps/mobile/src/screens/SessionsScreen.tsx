@@ -35,7 +35,7 @@ import type { ProjectNewSessionView } from "../project-new-session.ts";
 import { archivedView, groupSessions, sessionLine, sessionMeta } from "../session-groups.ts";
 import type { viewModel } from "../session-list-controller.ts";
 import type { SessionRow } from "../session-list.ts";
-import { type SwipeState, swipeReduce } from "../swipe-row.ts";
+import { type SwipeState, swipeReduce, swipeShowsChevron } from "../swipe-row.ts";
 import { DENSE_FONT_SCALE, type Palette, radius, size, space, typography } from "../theme.ts";
 import { ActionSheet } from "../ui/ActionSheet.tsx";
 import { BandSection } from "../ui/BandSection.tsx";
@@ -176,6 +176,7 @@ export function SessionsScreen({
           first={first}
           minHeight={size.rowSession}
           title={row.title}
+          titleLines={1}
           titleWeight="600"
           dimmed={row.archived}
           accessibilityLabel={`${row.title}, ${sessionMeta(row)}`}
@@ -188,16 +189,19 @@ export function SessionsScreen({
           }}
           // A tap while a row is swiped open only closes it (the iOS rule).
           onPress={() => (swipe.open === null ? onOpen(row) : dismissSwipe())}
-          chevron
+          chevron={swipeShowsChevron(swipe.open, row.sessionId)}
         >
-          <View style={styles.meta}>
+          <View style={styles.meta} testID={`session-${row.sessionId}-line`}>
             {row.archived ? null : (
               <StatusDot palette={palette} tone={row.running ? "running" : "offline"} size={7} />
             )}
             {!row.archived && row.attached > 0 ? (
               <Icon name="terminal" color={palette.sec} size={12} />
             ) : null}
-            <Text numberOfLines={1} style={[typography.footnote, { color: palette.sec }]}>
+            <Text
+              numberOfLines={1}
+              style={[typography.footnote, styles.metaText, { color: palette.sec }]}
+            >
               {sessionLine(row)}
             </Text>
           </View>
@@ -482,6 +486,7 @@ const styles = StyleSheet.create({
   // id a flow asserts.
   section: { gap: 0 },
   meta: { flexDirection: "row", alignItems: "center", gap: 6 },
+  metaText: { flexShrink: 1 },
   // The 44 pt pill (mockup `Sessions`: radius 22), on the page margin.
   search: {
     flexDirection: "row",

@@ -1,0 +1,1 @@
+- **A swiped session row keeps its title.** Swiping a row in Sessions left now shows its title and status line, cut with «…», beside Delete and Archive. Before, the text slid off-screen and only a chevron was left.

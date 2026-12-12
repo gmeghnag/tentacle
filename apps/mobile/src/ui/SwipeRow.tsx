@@ -4,7 +4,8 @@
  * background, a hairline between. Render only (AGENTS §7): which pan is ours,
  * how far the row travels and where it snaps are `swipe-row.ts`'s; which
  * actions, `swipeActions`. RN `PanResponder` + `Animated` — no new native
- * dependency. The gesture never fires an action: only a tap on one does.
+ * dependency. The row is NARROWED (a right margin the width of the actions),
+ * not translated, so its title keeps the left inset and ellipsizes. The gesture never fires an action: only a tap on one does.
  */
 import { type JSX, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Animated, PanResponder, Pressable, StyleSheet, View } from "react-native";
@@ -15,6 +16,8 @@ import {
   swipeClaims,
   swipeOffset,
   swipeRelease,
+  swipeReveal,
+  swipeRevealTo,
 } from "../swipe-row.ts";
 import { DENSE_FONT_SCALE, type Palette, typography } from "../theme.ts";
 import { Icon } from "./Icon.tsx";
@@ -48,7 +51,7 @@ export function SwipeRow({
   busy = false,
   children,
 }: SwipeRowProps): JSX.Element {
-  const offset = useRef(new Animated.Value(0)).current;
+  const reveal = useRef(new Animated.Value(0)).current;
   const openRef = useRef(open);
   openRef.current = open;
   const settledRef = useRef(onSettled);
@@ -56,14 +59,14 @@ export function SwipeRow({
   // The actions exist only while they can be seen: open, or mid-drag.
   const [dragging, setDragging] = useState(false);
   const snap = (to: boolean): void => {
-    Animated.timing(offset, {
-      toValue: to ? -SWIPE_ACTIONS_WIDTH : 0,
+    Animated.timing(reveal, {
+      toValue: swipeRevealTo(to),
       duration: SNAP_MS,
-      useNativeDriver: true,
+      useNativeDriver: false,
     }).start();
   };
   // The screen closed it (another row opened, a scroll, a tap): follow.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `snap` only reads the stable `offset`.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `snap` only reads the stable `reveal`.
   useEffect(() => {
     snap(open);
   }, [open]);
@@ -72,27 +75,28 @@ export function SwipeRow({
       PanResponder.create({
         onMoveShouldSetPanResponder: (_event, g) => swipeClaims(g.dx, g.dy, openRef.current),
         onPanResponderGrant: () => setDragging(true),
-        onPanResponderMove: (_event, g) => offset.setValue(swipeOffset(g.dx, openRef.current)),
+        onPanResponderMove: (_event, g) =>
+          reveal.setValue(swipeReveal(swipeOffset(g.dx, openRef.current))),
         onPanResponderRelease: (_event, g) => {
           const next = swipeRelease(g.dx, g.vx, openRef.current).open;
           setDragging(false);
-          Animated.timing(offset, {
-            toValue: next ? -SWIPE_ACTIONS_WIDTH : 0,
+          Animated.timing(reveal, {
+            toValue: swipeRevealTo(next),
             duration: SNAP_MS,
-            useNativeDriver: true,
+            useNativeDriver: false,
           }).start();
           settledRef.current(next);
         },
         onPanResponderTerminate: () => {
           setDragging(false);
-          Animated.timing(offset, {
-            toValue: openRef.current ? -SWIPE_ACTIONS_WIDTH : 0,
+          Animated.timing(reveal, {
+            toValue: swipeRevealTo(openRef.current),
             duration: SNAP_MS,
-            useNativeDriver: true,
+            useNativeDriver: false,
           }).start();
         },
       }),
-    [offset],
+    [reveal],
   );
   return (
     <View style={styles.root}>
@@ -134,10 +138,7 @@ export function SwipeRow({
           })}
         </View>
       ) : null}
-      <Animated.View
-        {...pan.panHandlers}
-        style={{ backgroundColor: ground, transform: [{ translateX: offset }] }}
-      >
+      <Animated.View {...pan.panHandlers} style={{ backgroundColor: ground, marginRight: reveal }}>
         {children}
       </Animated.View>
     </View>

@@ -148,11 +148,12 @@ describe("S3 · the E2 `Row` (Design 4)", () => {
     // Yoga, 390 pt row, 80-char title, chevron right edge 396).
     expect(row).not.toMatch(/numberOfLines=\{2\}/);
     expect(row).not.toMatch(/flexShrink: 0/);
-    // The label's own <Text> carries no line cap at all (the value's `{1}` is its
-    // ellipsis, and it renders exactly once — pinned by the test below).
+    // The label's own <Text> carries no FIXED line cap: its only cap is the
+    // opt-in `titleLines` prop (absent ⇒ `numberOfLines={undefined}`, never cut).
     const labelText = row.slice(row.indexOf("{title}") - 400, row.indexOf("{title}"));
     expect(labelText).toContain("maxFontSizeMultiplier");
-    expect(labelText).not.toContain("numberOfLines");
+    expect(labelText).not.toMatch(/numberOfLines=\{\d/);
+    expect(labelText).toContain("numberOfLines={titleLines}");
     // The value's ellipsis is decided by the pure helper, per kind.
     expect(row).toMatch(/valueEllipsis\(/);
     expect(row).toMatch(/ellipsizeMode=/);
