@@ -61,7 +61,21 @@ const IMAGE_EXT: Readonly<Record<string, string>> = {
   "image/heic": "heic",
 };
 
-const KIND_EXT: Readonly<Record<Exclude<ArtifactKind, "image" | "other">, string>> = {
+/**
+ * Video/audio we hand to the OS default app (QuickTime, Music…), by the mime
+ * the daemon SNIFFED from the bytes; any other media type is save-only.
+ */
+const MEDIA_EXT: Readonly<Record<string, string>> = {
+  "video/mp4": "mp4",
+  "video/quicktime": "mov",
+  "audio/mp4": "m4a",
+  "audio/mpeg": "mp3",
+  "audio/wav": "wav",
+};
+
+const KIND_EXT: Readonly<
+  Record<Exclude<ArtifactKind, "image" | "video" | "audio" | "other">, string>
+> = {
   html: "html",
   svg: "html",
   pdf: "pdf",
@@ -93,6 +107,9 @@ function openExt(meta: ArtifactMeta): string | null {
   }
   if (kind === "image") {
     return IMAGE_EXT[meta.mimeType] ?? null;
+  }
+  if (kind === "video" || kind === "audio") {
+    return MEDIA_EXT[meta.mimeType] ?? null;
   }
   return KIND_EXT[kind];
 }

@@ -1179,6 +1179,15 @@ export function ArtifactCardBody({
           ]}
         >
           <BandContent fill={view.band.fill} symbol={view.symbol} palette={palette} width={width} />
+          {view.playBadge ? (
+            // A video's poster (docs/feat/session-video.md SV2): a still frame with
+            // a play glyph — the tap opens the viewer; nothing plays here.
+            <View testID="artifact-card-play" style={styles.playBadgeWrap}>
+              <View style={styles.playBadge}>
+                <Icon name="play.fill" color="#ffffff" size={20} weight="regular" />
+              </View>
+            </View>
+          ) : null}
         </View>
       )}
       <View style={styles.cardMeta}>
@@ -1427,6 +1436,24 @@ const styles = StyleSheet.create({
   bandCenter: { flex: 1, alignItems: "center", justifyContent: "center" },
   loadingSymbol: { opacity: 0.5 },
   bandCover: { width: "100%", height: "100%" },
+  playBadgeWrap: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  // Neutral translucent disc: legible on a light or a dark frame (no hue).
+  playBadge: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(0,0,0,0.45)",
+  },
   bandLines: { paddingVertical: 12, paddingHorizontal: 14, gap: 2 },
   lineHeading: { fontSize: 13, lineHeight: 18, fontWeight: "600" },
   cardMeta: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 40 },

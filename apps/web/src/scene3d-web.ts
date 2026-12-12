@@ -20,7 +20,7 @@ import { type Scene3dRowOptions, scene3dRowView } from "../../mobile/src/scene3d
 import { darkPalette, lightPalette } from "../../mobile/src/theme.ts";
 import { isBlockRow } from "../../mobile/src/tool-steps.ts";
 import type { ToolRow } from "../../mobile/src/transcript-rows.ts";
-import { isDiagramBlock, isImageBlock } from "./visual-web.ts";
+import { isDiagramBlock, isImageBlock, isMediaBlock } from "./visual-web.ts";
 
 /** The poster's CSS width: the prose column's (docs/feat/web-inline-visuals.md OD5); the box is `max-width` this, so a resize never re-renders. */
 export const WEB_SCENE3D_WIDTH = 720;
@@ -46,19 +46,26 @@ export function isSceneBlock(row: ToolRow): boolean {
   return scene3dRowView(row, rowOptions(false, 1, "en", null)) !== null;
 }
 
-/** The web's block predicate for `groupRows`: the phone's blocks, plus scenes, diagrams and images. */
+/** The web's block predicate for `groupRows`: the phone's blocks, plus scenes, diagrams, images and media. */
 export function isWebBlockRow(row: ToolRow): boolean {
-  return isBlockRow(row) || isSceneBlock(row) || isDiagramBlock(row) || isImageBlock(row);
+  return (
+    isBlockRow(row) ||
+    isSceneBlock(row) ||
+    isDiagramBlock(row) ||
+    isImageBlock(row) ||
+    isMediaBlock(row)
+  );
 }
 
 /** Which visual a tool row draws as inline (docs/feat/web-inline-visuals.md); `null` → the generic row. */
-export type VisualKind = "chart" | "diagram" | "scene" | "image";
+export type VisualKind = "chart" | "diagram" | "scene" | "image" | "media";
 
 export function visualKind(row: ToolRow): VisualKind | null {
   if (chartRowSpec(row) !== null) return "chart";
   if (isDiagramBlock(row)) return "diagram";
   if (isSceneBlock(row)) return "scene";
   if (isImageBlock(row)) return "image";
+  if (isMediaBlock(row)) return "media";
   return null;
 }
 

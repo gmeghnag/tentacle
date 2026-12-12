@@ -693,6 +693,11 @@
           "minimum": 0,
           "type": "integer"
         },
+        "durationMs": {
+          "exclusiveMinimum": 0,
+          "maximum": 86400000,
+          "type": "integer"
+        },
         "height": {
           "exclusiveMinimum": 0,
           "maximum": 65535,

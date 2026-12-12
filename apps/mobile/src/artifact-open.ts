@@ -33,12 +33,13 @@ export function openTarget(card: ArtifactCardView): OpenTarget {
 
 /**
  * The artifact's bytes as text, when its viewer reads text — `null` for the two
- * whose viewer wants the FILE (an image's pixels, a PDF's pages). Decoding is the
+ * whose viewer wants the FILE (an image's pixels, a PDF's pages, a video's or an
+ * audio clip's stream). Decoding is the
  * platform's UTF-8 (`TextDecoder`), never a hand-rolled one: a pod page with an
  * emoji must render the same text the daemon stored.
  */
 export function viewerText(kind: ViewerKind, bytes: Uint8Array): string | null {
-  if (kind === "image" || kind === "pdf" || kind === "none") {
+  if (kind === "image" || kind === "pdf" || kind === "media" || kind === "none") {
     return null;
   }
   return new TextDecoder().decode(bytes);
@@ -76,7 +77,7 @@ export function tooBigNote(meta: ArtifactMeta): string {
 /**
  * What the viewer modal's body renders, decided from the read's phase
  * (docs/fix/mobile-qa-sweep.md): the component only maps this to elements.
- * `too-big` is a FILE kind (image, PDF) whose bytes the cache could not keep.
+ * `too-big` is a FILE kind (image, PDF, video/audio) whose bytes the cache could not keep.
  */
 export type ViewerBody =
   | "loading"
@@ -87,6 +88,7 @@ export type ViewerBody =
   | "too-big"
   | "image"
   | "pdf"
+  | "media"
   | "webview"
   | "markdown"
   | "text";
@@ -109,7 +111,7 @@ export function viewerBody(phase: ViewerPhase, viewer: ViewerKind, target: OpenT
   }
   // Only a FILE kind is rendered from the cache: a text kind (html, svg,
   // markdown, text) has no file by design, so `""` there is not "too big".
-  if ((viewer === "image" || viewer === "pdf") && phase.fileUri === "") {
+  if ((viewer === "image" || viewer === "pdf" || viewer === "media") && phase.fileUri === "") {
     return "too-big";
   }
   return viewer;

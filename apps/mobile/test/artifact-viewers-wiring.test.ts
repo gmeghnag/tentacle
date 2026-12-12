@@ -49,7 +49,7 @@ describe("artifact viewers: the WebView isolation is the pure module's", () => {
     for (const file of [
       "ImageViewer.tsx",
       "HtmlViewer.tsx",
-      "PdfViewer.tsx",
+      "FileViewer.tsx",
       "MarkdownViewer.tsx",
       "OtherSheet.tsx",
       "ViewerHeader.tsx",
@@ -59,7 +59,7 @@ describe("artifact viewers: the WebView isolation is the pure module's", () => {
   });
 
   test("each WebView spreads the flags, uses the predicate, overrides nothing", () => {
-    const sites = ["HtmlViewer.tsx", "PdfViewer.tsx"].flatMap((f) => webViews(source(f)));
+    const sites = ["HtmlViewer.tsx", "FileViewer.tsx"].flatMap((f) => webViews(source(f)));
     expect(sites.length).toBe(2);
     for (const site of sites) {
       expect(site).toContain("source={source}");
@@ -79,8 +79,8 @@ describe("artifact viewers: the WebView isolation is the pure module's", () => {
     expect(source("HtmlViewer.tsx")).toContain(
       "htmlViewerProps({ body, network, scripts: scripts && runScripts })",
     );
-    expect(source("PdfViewer.tsx")).toContain("pdfViewerProps(fileUri)");
-    for (const f of ["HtmlViewer.tsx", "PdfViewer.tsx"]) {
+    expect(source("FileViewer.tsx")).toContain("fileViewerProps(fileUri)");
+    for (const f of ["HtmlViewer.tsx", "FileViewer.tsx"]) {
       expect(source(f)).toContain("navigationPredicate(data)");
       expect(source(f)).toContain("webViewParts(data)");
     }
@@ -164,8 +164,8 @@ describe("react-native-webview: pinned and contained", () => {
       .sort();
     expect(importers).toEqual([
       "screens/DesktopLiveView.tsx",
+      "screens/artifacts/FileViewer.tsx",
       "screens/artifacts/HtmlViewer.tsx",
-      "screens/artifacts/PdfViewer.tsx",
       "ui/diagram/DiagramRenderer.tsx",
       "ui/diagram/DiagramView.tsx",
       // docs/feat/scene3d-phone-viewer.md: the poster renderer + the full screen,

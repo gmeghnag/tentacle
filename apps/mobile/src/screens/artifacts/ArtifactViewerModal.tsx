@@ -30,11 +30,11 @@ import { useReduceMotion } from "../../ui/chart/ChartAppear.tsx";
 import { ChartFullScreen } from "../../ui/chart/ChartFullScreen.tsx";
 import { Scene3dFullScreen } from "../../ui/scene3d/Scene3dFullScreen.tsx";
 import { RowGuard } from "../transcript/RowGuard.tsx";
+import { FileViewer } from "./FileViewer.tsx";
 import { HtmlViewer } from "./HtmlViewer.tsx";
 import { ImageViewer } from "./ImageViewer.tsx";
 import { MarkdownViewer } from "./MarkdownViewer.tsx";
 import { OtherSheet } from "./OtherSheet.tsx";
-import { PdfViewer } from "./PdfViewer.tsx";
 import { ViewerHeader } from "./ViewerHeader.tsx";
 
 /** How the bytes arrive: the session screen's own reader (never a second session). */
@@ -45,7 +45,7 @@ export type ReadBytes = (
 
 interface Ready {
   readonly kind: "ready";
-  /** `file:` uri of the verified copy (image/pdf), or the decoded text's kinds. */
+  /** `file:` uri of the verified copy (image/pdf/video/audio), or the decoded text's kinds. */
   readonly fileUri: string;
   readonly text: string | null;
   /** The cache's one-line note (`tooBigNote`), or `null` when the file fits. */
@@ -103,7 +103,7 @@ export function ArtifactViewerModal(props: ArtifactViewerModalProps): JSX.Elemen
         }
         const text = viewerText(choice.kind, bytes);
         if (text === null) {
-          // A file kind (image, PDF): the viewer wants a URI, so the verified
+          // A file kind (image, PDF, video, audio): the viewer wants a URI, so the verified
           // copy is kept through the cache STORE — which is what applies the
           // 200 MB LRU, never evicts this version while it is on screen, and
           // says so when the file cannot fit at all. `artifact-cache-store.ts`.
@@ -291,7 +291,13 @@ export function ArtifactViewerModal(props: ArtifactViewerModalProps): JSX.Elemen
       ) : body === "image" ? (
         <ImageViewer fileUri={fileUri} title={card.title} />
       ) : body === "pdf" ? (
-        <PdfViewer fileUri={fileUri} />
+        <FileViewer fileUri={fileUri} testID="artifact-pdf-viewer" />
+      ) : body === "media" ? (
+        // SV2 (docs/feat/session-video.md): the verified `.mp4`/`.m4a` copy in the
+        // same isolated file viewer. It plays on open — the tap on the card that
+        // opened it is the gesture (decision 2 as amended); the transcript row
+        // only ever holds the still poster.
+        <FileViewer fileUri={fileUri} testID="artifact-media-viewer" />
       ) : body === "webview" ? (
         <HtmlViewer palette={palette} body={text} scripts={choice.canRunScripts} />
       ) : (

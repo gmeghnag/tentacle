@@ -110,6 +110,25 @@ describe("ArtifactMetaSchema (T1.1)", () => {
     expect(parses(MetaSchema, meta({ height: 65535 }))).toBe(true);
   });
 
+  test("`durationMs` (video/audio) is a positive whole ms, at most 24 h", () => {
+    const max = constants.MAX_ARTIFACT_DURATION_MS as number | undefined;
+    expect(max).toBe(24 * 60 * 60 * 1000);
+    const video = meta({ kind: "video", mimeType: "video/mp4", width: 800, height: 600 });
+    expect(MetaSchema?.parse({ ...video, durationMs: 2000 }).durationMs).toBe(2000);
+    for (const durationMs of [0, -1, 1.5, (max ?? 0) + 1]) {
+      expect(parses(MetaSchema, { ...video, durationMs })).toBe(false);
+    }
+  });
+
+  test("an OLDER peer's schema drops `durationMs` and still parses the meta", () => {
+    const older = P.ArtifactMetaSchema.omit({ durationMs: true });
+    const parsed = older.safeParse(
+      meta({ kind: "video", mimeType: "video/mp4", durationMs: 2000 }),
+    );
+    expect(parsed.success).toBe(true);
+    expect(parsed.success && Object.hasOwn(row(parsed.data), "durationMs")).toBe(false);
+  });
+
   test("unknown fields are stripped, never refused (the forward-compat rule)", () => {
     const parsed = MetaSchema?.safeParse(meta({ evicted: true }));
     expect(parsed?.success && Object.hasOwn(row(parsed.data), "evicted")).toBe(false);
@@ -171,8 +190,21 @@ describe("artifactKindOf — ONE pure mapping over the closed kind set (T1.4)", 
       "text",
       "chart",
       "scene3d",
+      "video",
+      "audio",
       "other",
     ]);
+  });
+
+  test("`video`/`audio` (session-video SV1): known here, `other` on an older build", () => {
+    expect(artifactKindOf?.({ kind: "video" })).toBe("video");
+    expect(artifactKindOf?.({ kind: "audio" })).toBe("audio");
+    // An older build's list predates them: the same `includes` narrow files a
+    // video as `other` (saved/shared), never rendered.
+    const older = (kinds ?? []).filter((k) => k !== "video" && k !== "audio");
+    const olderKindOf = (k: string) => (older.includes(k) ? k : "other");
+    expect(olderKindOf("video")).toBe("other");
+    expect(olderKindOf("audio")).toBe("other");
   });
 
   test("`scene3d` joins the CLIENT set only, like `chart` (scene3d-gallery)", () => {

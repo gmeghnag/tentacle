@@ -56,10 +56,11 @@ import {
   visualKind,
   webScene3dWords,
 } from "../scene3d-web.ts";
-import type { ImageReader } from "../visual-web.ts";
+import type { ImageReader, MediaReader } from "../visual-web.ts";
 import { ChartRow } from "./ChartRow.tsx";
 import { DiagramRow } from "./DiagramRow.tsx";
 import { ImageRow } from "./ImageRow.tsx";
+import { MediaRow } from "./MediaRow.tsx";
 import { ToolDetails, ToolRow } from "./Rows.tsx";
 import { usePrefersReducedMotion } from "./use-reduce-motion.ts";
 
@@ -118,6 +119,8 @@ export function TranscriptTool(p: {
   readonly locale: string;
   /** Presented-image reads; `null`/absent → an image row stays the generic row. */
   readonly images?: ImageReader | null;
+  /** Presented video/audio reads; `null`/absent → a media row stays the generic row. */
+  readonly media?: MediaReader | null;
   /** The column's width before the first measure (tests). */
   readonly columnWidth?: number;
 }) {
@@ -147,6 +150,12 @@ export function TranscriptTool(p: {
         <ToolRow row={p.row} />
       ) : (
         <ImageRow row={p.row} images={p.images} locale={p.locale} />
+      );
+    case "media":
+      return p.media === undefined || p.media === null ? (
+        <ToolRow row={p.row} />
+      ) : (
+        <MediaRow row={p.row} media={p.media} locale={p.locale} />
       );
     case null:
       return <ToolRow row={p.row} />;

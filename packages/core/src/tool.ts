@@ -58,6 +58,8 @@ export interface ArtifactPresentInput {
   readonly id?: string;
   readonly width?: number;
   readonly height?: number;
+  /** Video/audio: the sniffed duration, in whole ms. */
+  readonly durationMs?: number;
 }
 
 /**

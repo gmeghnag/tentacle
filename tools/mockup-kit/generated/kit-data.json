@@ -6,7 +6,7 @@
     "apps/mobile/src/screens/PermissionSheet.tsx": "cd1ca8f0cd55e860ad0abd37dc5bf45cae143350",
     "apps/mobile/src/screens/SessionsDrawer.tsx": "32084b81ebf112ae65e1d2c347ed4feeb04e0296",
     "apps/mobile/src/screens/transcript/Markdown.tsx": "b936958e2c1ee5ddc734f5949a2c3891862ccc93",
-    "apps/mobile/src/screens/transcript/TranscriptRow.tsx": "b1b4273c342cfa9f285e5e5a9a9aa5bd77ce9cc8",
+    "apps/mobile/src/screens/transcript/TranscriptRow.tsx": "bb6383a49f9da90e295ff748e1147f73e190a842",
     "apps/mobile/src/step-rail.ts": "59a2fdf9b75cf7cb409339a207443c6c3190849f",
     "apps/mobile/src/theme-beta.ts": "c92c3760cdb40afa20e49dcd25bbb1f9ee4ac0c3",
     "apps/mobile/src/theme.ts": "086c89be7a3fc9c8a148fe9964fac668ecaf2802",
@@ -1508,6 +1508,23 @@
         "bandCover": {
           "width": "100%",
           "height": "100%"
+        },
+        "playBadgeWrap": {
+          "position": "absolute",
+          "top": 0,
+          "right": 0,
+          "bottom": 0,
+          "left": 0,
+          "alignItems": "center",
+          "justifyContent": "center"
+        },
+        "playBadge": {
+          "width": 44,
+          "height": 44,
+          "borderRadius": 22,
+          "alignItems": "center",
+          "justifyContent": "center",
+          "backgroundColor": "rgba(0,0,0,0.45)"
         },
         "bandLines": {
           "paddingVertical": 12,

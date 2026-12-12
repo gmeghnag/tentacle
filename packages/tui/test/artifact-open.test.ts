@@ -287,3 +287,45 @@ describe("the chord's target: the newest artifact in the transcript", () => {
     expect(newestArtifact([tool("1")])).toBeUndefined();
   });
 });
+
+describe("video/audio (session-video SV1): our extension, OS default app, pod asks", () => {
+  const v8 = meta({
+    kind: "video",
+    mimeType: "video/mp4",
+    title: "V8 animation",
+    source: "render/v8.mp4",
+  });
+
+  test("save names the copy by the SNIFFED mime, never .bin", () => {
+    expect(saveName(v8)).toBe("v8.mp4");
+    expect(saveName(meta({ kind: "video", mimeType: "video/quicktime", title: "clip" }))).toBe(
+      "clip.mov",
+    );
+    expect(saveName(meta({ kind: "audio", mimeType: "audio/mp4", title: "a.command" }))).toBe(
+      "a.m4a",
+    );
+    expect(saveName(meta({ kind: "audio", mimeType: "audio/mpeg", title: "song" }))).toBe(
+      "song.mp3",
+    );
+    expect(saveName(meta({ kind: "audio", mimeType: "audio/wav", title: "take" }))).toBe(
+      "take.wav",
+    );
+  });
+
+  test("^X^O opens a local video in its default app; a pod one asks first", () => {
+    expect(artifactStep(v8, "local", "open")).toEqual({
+      kind: "open",
+      plan: { kind: "open", file: "ab12cd34.mp4", wrap: null, network: false },
+    });
+    const pod = artifactStep(v8, "pod", "open");
+    expect(pod.kind).toBe("confirm");
+    expect(pod.kind === "confirm" ? pod.text : "").toContain("its default app");
+    expect(pod.kind === "confirm" ? pod.plan.file : null).toBe("ab12cd34.mp4");
+  });
+
+  test("a media mime this build does not map is save-only (never opened)", () => {
+    const odd = meta({ kind: "video", mimeType: "video/x-matroska", title: "x.command" });
+    expect(openPlan(odd, "local").kind).toBe("save-only");
+    expect(saveName(odd)).toBe("x.bin");
+  });
+});
