@@ -506,3 +506,16 @@ reopen during the `prepareOpen` await (re-checked by `settled()`, holds); web al
 error path keeps following the session (holds). **Not run:** the Maestro e2e gate (no
 simulator run in this review), so flow 60 and the screenshots are unverified here.
 The executor stayed inside the plan; the cap gap is a plan omission that the executor inherited.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-12*
+
+**Verdict: APPROVE-WITH-NITS.** Finding 1 is fixed: `unarchive` now calls `admit()` before
+`revive` (`packages/daemon/src/session-host.ts:1634`), so the detached cap applies.
+The live cap is still checked first and nothing is evicted before that check.
+Mutation: removing the call makes both new ★ tests fail (evict-longest-idle, all-busy →
+`TooManySessions`, still archived). After the revert the tree is clean, and the round-1
+repro `cap.test.ts` now passes. Touched files 24 pass / 0 fail; lint clean; typecheck clean.
+Finding 2 (LOW, a journey step that passes even when the code is broken) is not addressed;
+the unit test still covers it, so it does not block. The Maestro e2e gate is still not run here.
