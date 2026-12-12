@@ -294,3 +294,37 @@ spec + tool + one renderer per client; V3–V4 open MCP without running third
 party code. A single `visual{kind,spec}` tool is rejected: same token bytes,
 and the nested-spec shape is what Qwen gets wrong. Unverified: the MCP Apps
 details above (no web access this run) — re-check the spec before V5.
+
+## Review (V1–V4 code, branch `eval/visual-api`)
+
+*— claude-opus-5-5, 2026-12-12* (fresh context, but the SAME model as the planner — shared blind spots possible; executor was DeepSeek)
+
+**Verdict: REQUEST-CHANGES.**
+
+1. **HIGH — an MCP image/visual never reaches the row; the model is told it was "shown to the user".**
+   `mcp/src/tool-adapter.ts:105-110` returns `{content, isError}` with no `details`, and the
+   row's card comes ONLY from `result.details.kind === "artifact"` (`daemon/src/mapping.ts:366`).
+   The fallback joins also fire only for `present` rows (`tui/src/artifacts-panel.ts:123-126`,
+   `apps/mobile/src/artifact-join.ts:89`). Trace (`.tentacle/tmp/visual-api/trace.ts`, the real
+   adapter + `eventToUpdate`): `presented: 2 (callId c1)`, model text `[image shown to the user: …] ×2`,
+   `tool_call_update.artifact: undefined`. Execution's premise "the generic row already shows ANY
+   row's attached artifact card … which is how V3/V4 artifacts appear" is FALSE. Also: `details`
+   carries ONE artifact and `byCall` is one meta per callId, so up to 8 images per call cannot all
+   reach one row even once wired — the design must say how (one card per row + gallery, or a list).
+   The changelog ("shown to you … shows like its own") overclaims accordingly.
+2. **MEDIUM — gate red:** `scripts/test/mockup-kit.test.ts:351` drift — `TranscriptRow.tsx` changed,
+   `bun run mockup-kit` not re-run. `bun run test`: 27224 pass · 24 skip · **1 fail**.
+3. **MEDIUM — the V3 journey test (plan §Tests, AGENTS §8) is missing**; it would have caught 1.
+
+**Gate:** lint clean; typecheck clean; touched files 189 + 79 (mobile) pass. E2E not run (V2 phone
+dispatch is behaviour-neutral by reading; run `--only` a chart/diagram flow after the fix).
+**Mutations:** drop `VISUAL_DRAW_TOOLS` at `subagent.ts:811` ⇒ 2 fails; disable the pre-decode cap
+(`visual-result.ts:779`) ⇒ 1 fail; reverted, tree clean.
+**Attacks with no finding:** lying mime (sniff decides, SVG ⇒ `svg`); 28 MiB base64 (bounded before
+decoding); invalid/unknown/`v:2` `_meta` (nothing presented); pod trust (same `ArtifactSink` as
+`present`, no new pod→laptop capability, no wire field ⇒ no `protocol.d/` note needed); privacy scan of
+the diff (no IP/user/host/key path).
+**Holds:** V1 table + derived lists are literal-equal and pinned to the tool constants; V2 registries are
+pure and fall back to the generic row.
+**Executor:** honest about the missing journey test and the V4 drift, but built V3's user-visible claim on
+an unverified premise.
