@@ -561,6 +561,79 @@ errors under a scratch tsconfig. The full gate is the orchestrator's script.
 
 Lint: `bunx biome check` on the 7 changed files → clean (one auto-format).
 
+### Rebase on main + S1 bench gate
+
+*— claude-opus-5-5, 2026-12-12*
+
+**Rebase** onto `main` 48ffac5c (`fix/scene3d-stringified-objects` merged). There were two conflicts,
+both in generated files:
+- `apps/mobile/assets/scene3d/renderer.html`: regenerated with `bun run scripts/gen-scene3d-renderer.ts`.
+- `apps/web/deploy/Caddyfile.web:15`: the page-script hash, set to the value
+  `apps/web/test/harden.test.ts` computes.
+
+Neither was hand-merged.
+
+**Error path kept consistent with the base fix** (commit ad084e48). The base fix names a
+stringified `objects`/`variants` («arrived as a string — send the array itself»). A
+stringified `motion` now gets the same class of error, not the generic «an object like …»:
+- The new message: `motion: arrived as a string — send the object itself ({"v":1,"parts":[…]}), not "{…}"`.
+- It is in tool mode only (`packages/core/src/scene3d/motion.ts`, `validateMotion`).
+- Red: the new case in `scene3d-motion.test.ts` failed (1 fail). Green: 38 pass.
+
+A `motion` key swallowed inside a stringified `objects` is already recovered by the base
+`decodeStringifiedFields`, which runs before `validateScene` in the real tool. The renderer and
+the CSP hash were regenerated again after this change.
+
+**Gate:** `bun run check` → typecheck clean, `biome check` 3625 files clean, **27147 pass, 24 skip, 0 fail**.
+
+**S1 bench gate: PASS.** The harness is `.tentacle/tmp/scene3d-motion/gate/bench.ts`, adapted
+from the eval's `bench.ts` and the run2.ts protocol of scene3d-physics:
+- Fixed temperature 0.7, one retry; a guide call is not a try.
+- One request at a time to the gab profile's `Integral-Inference/Qwen4-35B-A3B-NVFP4`.
+- The surfaces are the REAL ones. The main arm imports the repo-root checkout (`main` 48ffac5c):
+  `scene3dTool` + `scene3dPhysicsTool`, each sent only when its `offered()` says so.
+- The branch arm (this worktree, ad084e48) adds `scene3dMotionTool`, also behind its own
+  `offered()`.
+- A scene3d call is judged by the real `execute`, so the error text the model reads is the
+  shipped one, destring notes included.
+- Motion plausibility is the eval's checks run on the real `motionPoses`. Physics plausibility
+  is the 10 s Rapier check.
+- Before the run, a dry check confirmed that each arm resolves its own tree: main's tool
+  rejects `motion: unknown top-level key`, the branch's accepts it.
+
+| run | first try | after retry | offered | guide called | key | plausible | prompt tokens (1st call) |
+|---|---|---|---|---|---|---|---|
+| static, main (n = 90) | 87/90 | 90/90 | 0/90 | — | — | — | mean 3113 |
+| static, branch (n = 90) | 87/90 | 89/90 | **0/90** | — | — | — | mean 3113, **identical per prompt × run** |
+| motion, branch (6 × 3) | 16/18 | **18/18** | 18/18 | motion 18 | motion 18 | **18/18** | mean 3319 |
+| physics, branch (6 × 3) | 16/18 | **18/18** | 18/18 | physics **16**, motion 2 | physics 16, motion 2 | 9/18 (sim) | mean 3308 |
+
+- **Static:** the Newcombe 95 % interval on branch − main, first try, is 0.0 pp, CI [−6.4, +6.4].
+  After the retry it is −1.1 pp, CI [−6.0, +3.1]. Both contain 0, so the branch is not worse
+  beyond noise (the physics criterion).
+- By construction the two static arms send byte-identical requests: no static prompt opens
+  either gate, and `prompt_tokens` are equal on every pair.
+- Main's first-try fails: an unknown material ×2 and no tool call ×1. The branch's first-try
+  fails: a stringified `objects` ×1 (base fix message), an unknown material ×1 and no tool
+  call ×1.
+- The branch's one row that failed both tries (shed r1) was the stringified `objects`, then
+  a `holes` profile error. Both are base-format errors, with no motion involvement.
+- **Motion:** 18/18 against the ≥ 15/18 target, and 18/18 plausible against ≥ 12/18. Every V8
+  run (v8 + v8loose, 6/6) has 8 pistons and 8 rods, banks 90° apart, and phases 90° apart in
+  each bank. The v8 runs also have throw 43 mm, rod 150 mm and 3000 rpm.
+- The 2 first-try fails were mono r1 (the rod listed as a separate moving part; fixed by the
+  error's own text) and fan r2 (a made-up top-level `motors` key). Both passed on the retry.
+- **Physics:** 16/18 call `scene3d_physics` and produce a physics scene, against the ≥ 15/18
+  target. All 18/18 are valid. The 2 that call `scene3d_motion` are the push-door (door r1,
+  r2): that routing was already noted in the eval Review and accepted.
+- The 9/18 sim plausibility is not a gate criterion and is not caused by this diff. The physics
+  guide is byte-equal on main and the branch (checked), and the base physics bench had 12/18.
+  The failures are the model's scenes (stacks ×3 and a ball below the floor, a domino,
+  pendulum or door that never moves).
+
+Raw results: `gate/results-{static,motion,physics}.json`, `gate/*.log` (gitignored).
+No prompt or guide tuning was needed.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-12*
