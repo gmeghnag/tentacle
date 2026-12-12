@@ -32,6 +32,7 @@ import {
   denyAll,
   shellIntent,
   toolLabel,
+  visualDrawTools,
 } from "@tentacle/core";
 import {
   AGENT_CONTROL_TOOL_NAME,
@@ -40,13 +41,9 @@ import {
   AGENT_NOTIFY_TOOL_NAME,
   AGENT_STATUS_TOOL_NAME,
   BROWSER_TOOL_NAMES,
-  CHART_TOOL_NAME,
   CONTEXT_RESET_TOOL_NAME,
   DESKTOP_TOOL_NAMES,
-  DIAGRAM_TOOL_NAME,
   MOVE_SESSION_TOOL_NAME,
-  PRESENT_TOOL_NAME,
-  SCENE3D_TOOL_NAME,
   SCHEDULE_CONTROL_TOOL_NAME,
   SCHEDULE_CREATE_TOOL_NAME,
   SENSOR_TOOL_NAMES,
@@ -62,6 +59,9 @@ import type { HookRunner } from "./hooks.ts";
 import type { ResultTransform } from "./result-pipeline.ts";
 import { classOf, isReadClass } from "./round-plan.ts";
 import { SessionGrants } from "./session-grants.ts";
+
+/** The visuals' drawing tools, never given to a child (docs/eval/visual-api.md V1). */
+const VISUAL_DRAW_TOOLS: readonly string[] = visualDrawTools();
 
 /** A kind of sub-agent: its system prompt and the tools it may use. */
 export interface AgentType {
@@ -528,17 +528,12 @@ export function createSubagentRunner(deps: SubagentDeps): {
         tool.name === spawnToolName ||
         tool.name === CONTEXT_RESET_TOOL_NAME ||
         tool.name === MOVE_SESSION_TOOL_NAME ||
-        // `present` shows the USER an artifact: a child's output is its report
-        // to the parent, one origin per card (docs/feat/model-artifacts.md Q13).
-        tool.name === PRESENT_TOOL_NAME ||
-        // A chart is drawn in the USER's transcript, and a child's steps are not
-        // rows there: the parent can chart the report it is given
-        // (docs/feat/model-charts.md D3, Owner Q7).
-        tool.name === CHART_TOOL_NAME ||
-        // A diagram likewise (docs/feat/model-diagrams.md D2, P6).
-        tool.name === DIAGRAM_TOOL_NAME ||
-        // A 3D scene likewise (docs/feat/scene3d-phone-viewer.md).
-        tool.name === SCENE3D_TOOL_NAME ||
+        // A visual (chart, diagram, 3D scene, `present`) is drawn in the USER's
+        // transcript, and a child's steps are not rows there: a child's output
+        // is its report to the parent, which can draw it (model-artifacts.md
+        // Q13, model-charts.md D3/Q7, model-diagrams.md D2, scene3d-phone-viewer).
+        // ONE table: docs/eval/visual-api.md V1.
+        VISUAL_DRAW_TOOLS.includes(tool.name) ||
         // A child has no tool-image store (it is built without `attachments`),
         // so its markers carry no ref to view (docs/feat/image-view.md D9).
         tool.name === IMAGE_VIEW_TOOL_NAME ||
@@ -813,10 +808,7 @@ export function createSubagentRunner(deps: SubagentDeps): {
         toolName === spawnToolName ||
         toolName === CONTEXT_RESET_TOOL_NAME ||
         toolName === MOVE_SESSION_TOOL_NAME ||
-        toolName === PRESENT_TOOL_NAME ||
-        toolName === CHART_TOOL_NAME ||
-        toolName === DIAGRAM_TOOL_NAME ||
-        toolName === SCENE3D_TOOL_NAME ||
+        VISUAL_DRAW_TOOLS.includes(toolName) ||
         toolName === WORKFLOW_TOOL_NAME ||
         toolName === APP_PUBLISH_TOOL ||
         toolName === APP_UNPUBLISH_TOOL ||

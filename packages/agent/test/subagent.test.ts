@@ -16,12 +16,15 @@ import {
   CONTEXT_RESET_TOOL_NAME,
   PRESENT_TOOL_NAME,
   ToolRegistry,
+  chartTool,
   createAgentControlTool,
   createAgentNotifyTool,
   createContextResetTool,
   createTaskTool,
+  diagramTool,
   fsReadTool,
   presentTool,
+  scene3dTool,
   shellTool,
 } from "@tentacle/tools";
 import { z } from "zod";
@@ -344,6 +347,38 @@ describe("createSubagentRunner", () => {
     await run({ description: "d", prompt: "go", type: "general" });
     expect(offered[0]?.length).toBeGreaterThan(0);
     expect(offered[0]).not.toContain(PRESENT_TOOL_NAME);
+    expect(readOnlyType("reader")).toBe(true);
+  });
+
+  // docs/eval/visual-api.md V1: every drawing tool of the ONE visuals table is
+  // withheld from a child, and naming it keeps a type read-only.
+  test("a child is never offered a chart, diagram or 3D scene", async () => {
+    const { env } = recordingEnv();
+    const offered: string[][] = [];
+    const model: ModelProvider = {
+      id: "rec",
+      async *stream(request) {
+        offered.push((request.tools ?? []).map((t) => t.name));
+        yield { type: "text", delta: "report" };
+        yield { type: "done" };
+      },
+    };
+    const visuals = ["chart", "diagram", "scene3d"];
+    const reader = {
+      name: "reader",
+      description: "r",
+      prompt: "p",
+      tools: ["fs_read", ...visuals],
+    };
+    const { run, readOnlyType } = createSubagentRunner({
+      model,
+      env,
+      tools: fullRegistry().register(chartTool).register(diagramTool).register(scene3dTool),
+      types: [...BUILTIN_AGENT_TYPES, reader],
+    });
+    await run({ description: "d", prompt: "go", type: "general" });
+    expect(offered[0]?.length).toBeGreaterThan(0);
+    for (const name of visuals) expect(offered[0]).not.toContain(name);
     expect(readOnlyType("reader")).toBe(true);
   });
 

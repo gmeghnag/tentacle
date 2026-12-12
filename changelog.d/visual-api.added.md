@@ -1,0 +1,1 @@
+- **MCP tools can show images and charts.** An image an MCP server returns is now shown to you as an artifact (its type checked from its bytes, never the server's claim; up to 8 per call), and a server can attach a chart or 3D scene as `_meta["so.tentacle/visual"] = {kind, v: 1, spec}`, which tentacle validates and shows like its own — no third-party code runs.

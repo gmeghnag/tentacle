@@ -227,6 +227,61 @@ MCP tools are built). V4: `mcp/src/tool-adapter.ts`, `core/src/visual-kinds.ts`
 2. Allow the view to call its server's tools back, each call asking on the
    broker (never auto-accept, never remembered for pod-supplied input)?
 
+## Execution
+
+*— claude-opus-5-5, 2026-12-12*
+
+Executed V1–V4 on this branch (one fragment `changelog.d/visual-api.added.md`).
+Load-bearing check re-run first: `ArtifactMetaSchema.kind` is a free string and
+`artifactKindOf` narrows unknown ⇒ `"other"` (`protocol/src/artifact.ts:84,104-108`) — holds.
+No wire field added, no `protocol.d/` note, `protocol.json` untouched.
+
+- **V1 DONE.** `packages/core/src/visual-kinds.ts` (`VISUAL_KINDS` + `visualGroupTools`
+  / `visualDrawTools` / `visualTitledTools` / `visualKindOfTool` / `visualKindOfArtifact`
+  / `inlineVisualOf`). Derived: `tool-groups.ts` `visuals`, `subagent.ts` (both
+  never-to-a-child sites → `VISUAL_DRAW_TOOLS`), `tui/tool-group-items.ts` `SOLO_NAMES`,
+  `mobile/tool-summary.ts` `SUMMARISED_TOOLS`. Format tools (`scene3d_physics/motion`) stay
+  in the group but are NOT withheld from a child — as before (plan said `childAllowed:false`
+  for all; that would have been a behaviour change). Tests: `core/test/visual-kinds.test.ts`
+  (literal equality), `tools/test/visual-kinds-names.test.ts` (pinned to the tool constants),
+  new `subagent.test.ts` case (chart/diagram/scene3d never offered to a child; before only
+  `present` was pinned). Mutation — `chart` removed from the table ⇒ 6 fails (incl.
+  `projectToolGroups > agent_task and a chart are never members`) + the new subagent case fails.
+- **V2 DONE (TUI, phone); web unchanged (drift).** TUI `tui/src/visual-registry.ts` +
+  one `INLINE_RENDERERS` `Record` dispatch in `render-lines.ts` (replaces 3 blocks). Phone
+  `mobile/src/visual-registry.ts` + `INLINE_VIEWS` in `TranscriptRow.tsx`. Web already had
+  ONE pure resolution (`visualKind`, `web/src/scene3d-web.ts:57`) and one switch
+  (`Scene3dRow.tsx:86`), so no web file changed. Resolution is by tool NAME only; the
+  generic row already shows ANY row's attached artifact card (TUI `artifactBody` via the
+  callId join in `artifacts-panel.ts:174-183`; phone `ToolRowView` `tool.artifact`), which is
+  how V3/V4 artifacts appear. Mutation — `chart: diagramRow` in `INLINE_RENDERERS` ⇒ 10+
+  fails in `chart-lines`/`app` tests; frames otherwise identical (321 TUI visual tests green).
+- **V3 DONE (unit); journey test NOT written.** `mcp/src/visual-result.ts`
+  `presentMcpImages` (sniffed via `classifyArtifact`; only `image`/`svg` presented; cap
+  checked before decoding; ≤ 8 per call + one note; no store / store failure ⇒ note, never an
+  error) + `flattenMcpResult(result, imageLines)`. Tests `mcp/test/visual-result.test.ts`.
+  RED = the old path (mutation: `imageLines = []`) ⇒ 7/8 fail; mutation "no sniff gate" ⇒
+  the html-claimed-png test fails.
+- **V4 DONE (daemon side).** `core/src/visual-spec.ts` `visualArtifactOf({kind, v, spec})`
+  (chart, scene3d through OUR validators, canonical bytes) + `presentMcpVisualSpec` reading
+  `result._meta["so.tentacle/visual"]`. Mutation "skip validation" ⇒ the invalid-spec test fails.
+  **Plan contradicted the code:** "clients render it through the V2 registry from the artifact
+  bytes" — no client draws a TRANSCRIPT row from artifact bytes (TUI/phone renderers draw from
+  `tool.args`; web needs `fix/web-artifact-read`). As built, an MCP chart/scene appears as its
+  artifact card (gallery thumbnail, panel/opener), not inline in the row. Inline-from-bytes is
+  a follow-up.
+  *For extension authors:* return `_meta: {"so.tentacle/visual": {"kind": "chart"|"scene3d",
+  "v": 1, "spec": <the chart/scene3d tool's own args>}}`; an invalid spec draws nothing and the
+  model is told why.
+
+**Not done / unverified.**
+- V3 core journey test (pod session → daemon → phone + TUI fakes, laptop store empty): not
+  written. Pod persistence relies on `present`'s own sink (unchanged).
+- `apps/mobile` tests do not run in this worktree (no `apps/mobile/node_modules`:
+  `Cannot find module '@tentacle/core'`), so `mobile/test/visual-registry.test.ts` and
+  `tool-summary.test.ts` are unrun here — the gate must run them.
+- No live use on a real device.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-12*

@@ -8,7 +8,7 @@
  * bundle never imports `@tentacle/tui` (plan P8); the rule is mirrored here and
  * pinned to the TUI's by `test/tool-summary.test.ts`'s parity cases.
  */
-import { argsLine, scheduleSubtitle, servedReadRange } from "@tentacle/core";
+import { argsLine, scheduleSubtitle, servedReadRange, visualTitledTools } from "@tentacle/core";
 import { stripAnsi } from "./ansi.ts";
 import { formatClock } from "./clock.ts";
 import type { SubProgress, ToolRow } from "./transcript-rows.ts";
@@ -60,16 +60,11 @@ export const SUMMARISED_TOOLS: readonly string[] = [
   "agent_message",
   "agent_status",
   "skill",
-  // A chart's row names the chart, never its spec — and a chart the phone does
-  // not draw as a chart (an error, a spec it cannot re-validate; `chart-row.ts`)
-  // falls back to this generic row, where the title is the honest line.
-  "chart",
-  // A 3D scene's row names the scene, never its JSON (docs/feat/scene3d-core.md)
-  // — the TUI's case, name for name.
-  "scene3d",
-  // A diagram's row likewise names the diagram, never its Mermaid source
-  // (docs/feat/model-diagrams.md D2) — the TUI's case, name for name.
-  "diagram",
+  // A visual's row (chart, diagram, 3D scene) names it, never its spec — and a
+  // visual the phone does not draw (an error, a spec it cannot re-validate)
+  // falls back to this generic row, where the title is the honest line. From
+  // the ONE table (docs/eval/visual-api.md V1) — the TUI's cases, name for name.
+  ...visualTitledTools(),
   // The model looks at a kept picture: its ref, never the raw args
   // (docs/feat/image-view.md D10).
   "image_view",

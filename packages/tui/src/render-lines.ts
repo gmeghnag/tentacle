@@ -72,6 +72,7 @@ import { dashedRule, theme, themeMode } from "./theme.ts";
 import { EXPAND_HINT, fitSubtitle, isExpanded } from "./tool-expand.ts";
 import type { ShownItem, ToolGroupItem } from "./tool-group-items.ts";
 import { queuedRow } from "./tool-phase-view.ts";
+import { type TuiInlineVisual, tuiInlineVisualOf } from "./visual-registry.ts";
 import { type WordOp, changeRatio, diffWords } from "./word-diff.ts";
 
 export interface RenderOptions {
@@ -1100,28 +1101,33 @@ function groupLines(group: ToolGroupItem, opts: RenderOptions): string[] {
   return [theme.subtle(`${glyph} ${fitSubtitle(text, cols - stringWidth(glyph) - 1)}`)];
 }
 
+/**
+ * The TUI's inline renderer per visual (docs/eval/visual-api.md V2): a new
+ * inline visual is one entry here (the `Record` makes a missing one a type
+ * error). Each returns `undefined` for a call it cannot draw ⇒ the generic row.
+ */
+const INLINE_RENDERERS: Readonly<
+  Record<
+    TuiInlineVisual,
+    (tool: ToolItem, width: number, opts: RenderOptions) => readonly string[] | undefined
+  >
+> = { chart: chartRow, diagram: diagramRow, scene3d: sceneRow };
+
 function toolLines(tool: ToolItem, opts: RenderOptions): string[] {
   const cols = Math.max(1, Math.floor(opts.width ?? DEFAULT_WIDTH));
   // A chart draws ITSELF in the row's place: no bullet, no `● Chart …` header, no
   // body connector — the chart is part of the reply, not a tool block (owner
   // requirement, docs/feat/model-charts.md D5). Its caption is its first row, so
   // it is also the row a click toggles (`tool-hit.ts`: a header is row 0).
-  const chart = chartRow(tool, cols, opts);
-  if (chart !== undefined) {
-    return [...chart];
-  }
   // A diagram draws itself in the row's place too, for the same reason: it is
   // part of the reply, not a tool block. Its caption (the title · type) is row
-  // 0, so it is the row a click toggles.
-  const diagram = diagramRow(tool, cols, opts);
-  if (diagram !== undefined) {
-    return [...diagram];
-  }
-  // A 3D scene draws its own ONE row (docs/feat/scene3d-tui-browser.md): part of
-  // the reply like a chart, not a tool block. Row 0 is the row a click toggles.
-  const scene = sceneRow(tool, cols, opts);
-  if (scene !== undefined) {
-    return [...scene];
+  // 0, so it is the row a click toggles. A 3D scene draws its own ONE row
+  // (docs/feat/scene3d-tui-browser.md). ONE dispatch through the visuals
+  // registry (docs/eval/visual-api.md V2); `undefined` ⇒ the generic row.
+  const visual = tuiInlineVisualOf(tool);
+  const drawn = visual === undefined ? undefined : INLINE_RENDERERS[visual](tool, cols, opts);
+  if (drawn !== undefined) {
+    return [...drawn];
   }
   // A background job's LAUNCH has its own shape too, and it decides the row
   // BEFORE the `shell` one (job-rows-s3 D10): the job's name titles the row, the
