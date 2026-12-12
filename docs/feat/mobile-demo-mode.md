@@ -391,3 +391,25 @@ not re-run the executor's 4 mutations.
 
 **Executor:** reported the scope it had not built honestly («Not done (round
 2)»), and documented its drift.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-12*
+
+**Verdict: PASS** for the logic slice (Design 1–5). The task stays in
+execution: Design 6/7, `61-demo.yaml`, the app half of T5 and live use still
+wait on the owner's pick between mockup A and B (OD7).
+
+- **r1 MEDIUM is fixed.** The fragment is removed, so the branch no longer
+  announces a feature that cannot be reached. A guard in `demo-scope.test.ts`
+  fails if the fragment comes back before `App.tsx` references
+  `openDemoComputer` and a screen carries `"demo-try"`.
+- **Mutation:** re-adding the fragment from the r1 commit gives 3 pass / 1 fail.
+  Removed again, and `git status` is clean.
+- **Gate (scoped):** the 6 touched test files give 88 pass / 0 fail.
+  `bun run lint` and `bun run typecheck` are clean.
+- **Regressions:** none. The diff is a test-only addition plus the deleted
+  fragment.
+- **Low (not blocking):** the guard only checks that the strings are present,
+  not that the button actually opens the demo. The Maestro journey is the real
+  check for that.
