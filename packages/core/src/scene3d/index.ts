@@ -12,3 +12,4 @@ export * from "./physics-view.ts";
 export * from "./motion-request.ts";
 export * from "./labels.ts";
 export * from "./frame-bridge.ts";
+export * from "./destring.ts";

@@ -1,0 +1,1 @@
+- **scene3d: a stringified `objects` is recovered.** When the model sends `objects` as a JSON string (often one that swallowed materials, lights and variants too), the scene is now decoded and the result says so; when it cannot be decoded, the error says exactly what to resend instead of the generic "non-empty array".
