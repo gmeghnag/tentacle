@@ -457,4 +457,30 @@ session is idle). TUI parity: follow-up (D6).
 
 ## Review
 
-*— (pending)*
+*— claude-opus-5-5, 2026-12-12* (fresh context; same model family as the plan author, different from the executor)
+
+**Verdict: REQUEST-CHANGES**
+
+1. **MEDIUM — `session/unarchive` bypasses the detached cap.** `revive`
+   (`packages/daemon/src/session-host.ts:1566`) runs only `admitLive`; `open{reopen}`
+   could skip the detached cap because it attaches at once, but `unarchive`
+   (`:1630`) leaves the session DETACHED. Repro (`.tentacle/tmp/sessions-swipe/cap.test.ts`):
+   `maxDetachedSessions: 1`, B detached, unarchive A → 2 detached live sessions
+   (`Expected <= 1, Received 2`). `serve` defaults to 16 (`DEFAULT_MAX_DETACHED_SESSIONS`),
+   so a phone can push past owner decision Q1's bound. Fix: run the detached-cap admission
+   (evict the longest-idle idle session, else `TooManySessions`, record still archived) in
+   `unarchive`, with a test.
+2. LOW — the journey's «survives a sweep» step (`apps/mobile/test/sessions-swipe-journey.test.ts:145`)
+   stays green when `touch()`'s activity stamp is removed: the cut turn already restores
+   with activity = now. Only the unit test pins F6.
+
+**Gate:** lint clean; typecheck clean; touched files 232 pass / 0 fail; full `bun run test`
+27186 pass / 1 fail / 24 skip on the first run, then 0 fail on two reruns (a one-off flake;
+the failing test was not identified). **Mutations:** dropping `touch()`'s stamp → 2 unit
+tests fail; removing the strict offline guard → the client test fails; both reverted
+(`git status` clean). **Attacks tried:** detached cap (finding 1); concurrent delete or
+reopen during the `prepareOpen` await (re-checked by `settled()`, holds); web allowlist
+(not added, tested, holds); `leaveComputer` exit path (still close-free, holds); the strict
+error path keeps following the session (holds). **Not run:** the Maestro e2e gate (no
+simulator run in this review), so flow 60 and the screenshots are unverified here.
+The executor stayed inside the plan; the cap gap is a plan omission that the executor inherited.
