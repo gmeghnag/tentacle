@@ -1,0 +1,77 @@
+appId: so.tentacle.app
+---
+# 62 (docs/eval/session-video.md SV2): a presented MP4 is a still POSTER in the
+# transcript (a QuickLook frame + a play glyph, never a player); a tap opens the
+# isolated file viewer, which plays it (decision 2 as amended: the tap is the
+# gesture); the header's Share hands over a real `.mp4`. Shot light and dark.
+- runFlow: _pair.yaml
+- tapOn:
+    id: "computer-${output.computerId}"
+- assertVisible:
+    id: "sessions-list"
+- runFlow:
+    file: _open-session.yaml
+    env:
+      SESSION_ID: ${VIDEO_ID}
+- extendedWaitUntil:
+    visible:
+      id: "floating-activity"
+    timeout: 30000
+- runScript:
+    file: "62-video-laptop.js"
+- extendedWaitUntil:
+    visible:
+      id: "artifact-card-v8"
+    timeout: 30000
+# The poster was made on the phone (QuickLook ran on the cached `.mp4`): the
+# play glyph is drawn only over a ready picture.
+- extendedWaitUntil:
+    visible:
+      id: "artifact-card-play"
+    timeout: 30000
+# The card is ONE accessible button: its VoiceOver label is what iOS exposes.
+- assertVisible:
+    text: "Video, 2 seconds, V8 animation. Double-tap to open."
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "62-video-poster"
+- tapOn:
+    id: "artifact-card-v8"
+- extendedWaitUntil:
+    visible:
+      id: "artifact-media-viewer"
+    timeout: 30000
+# It plays on open (decision 2 as amended: the tap on the card is the gesture).
+# On an iPhone WebKit hands the media document to the SYSTEM full-screen player
+# (native controls: close, volume, ±10 s, speed, scrubber).
+- extendedWaitUntil:
+    visible:
+      text: "Media"
+    timeout: 15000
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "62-video-playing"
+# Its controls hide while it plays; the system's own dismiss gesture (a swipe
+# down) returns to the viewer, whose header keeps close and Share.
+- swipe:
+    start: 50%, 35%
+    end: 50%, 95%
+    duration: 400
+- waitForAnimationToEnd
+- extendedWaitUntil:
+    visible:
+      id: "artifact-viewer-header"
+    timeout: 10000
+- takeScreenshot: 62-video-viewer-light
+- tapOn:
+    id: "artifact-viewer-share"
+# The share sheet names the file's type: a real MPEG-4 `.mp4`, never `.bin`.
+- extendedWaitUntil:
+    visible:
+      text: ".*(MPEG-4|\\.mp4).*"
+    timeout: 15000
+- assertNotVisible:
+    text: ".*\\.bin.*"
+- takeScreenshot: 62-video-share-light

@@ -678,6 +678,14 @@
   --m-transcript-row-loading-symbol-opacity: 0.5;
   --m-transcript-row-band-cover-width: 100%;
   --m-transcript-row-band-cover-height: 100%;
+  --m-transcript-row-play-badge-wrap-top: 0;
+  --m-transcript-row-play-badge-wrap-right: 0;
+  --m-transcript-row-play-badge-wrap-bottom: 0;
+  --m-transcript-row-play-badge-wrap-left: 0;
+  --m-transcript-row-play-badge-width: 44px;
+  --m-transcript-row-play-badge-height: 44px;
+  --m-transcript-row-play-badge-border-radius: 22px;
+  --m-transcript-row-play-badge-background-color: rgba(0, 0, 0, 0.45);
   --m-transcript-row-band-lines-padding-vertical: 12px;
   --m-transcript-row-band-lines-padding-horizontal: 14px;
   --m-transcript-row-band-lines-gap: 2px;

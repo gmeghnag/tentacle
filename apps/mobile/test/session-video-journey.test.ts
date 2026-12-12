@@ -27,7 +27,9 @@ import { createChannelPair } from "@tentacle/transport";
 import { MP4 } from "../../../packages/core/test/support/mp4-fixture.ts";
 import { ArtifactBudget, ArtifactStore } from "../../../packages/daemon/src/artifact-store.ts";
 import { artifactFileExt } from "../src/artifact-cache-store.ts";
-import { openTarget, viewerBody } from "../src/artifact-open.ts";
+import { openTarget, viewerBody, viewerText } from "../src/artifact-open.ts";
+import { previewCardView, previewSource, wantsPreview } from "../src/artifact-preview.ts";
+import { fileViewerProps, navigationPredicate } from "../src/artifact-viewer.ts";
 
 const CWD = "/tmp/session-video-journey";
 
@@ -111,16 +113,27 @@ describe("journey: a presented MP4 reaches the phone as a video it can play/shar
     const bytes = await phone.readArtifact(sessionId, meta);
     expect(Array.from(bytes)).toEqual(Array.from(MP4));
 
-    // The tap: the card opens (not Share-only), the cache names it `.mp4`.
+    // The transcript row (SV2): a still poster from the meta alone — a QuickLook
+    // frame in a band shaped 800×600, never a player.
+    expect(previewSource(meta)).toBe("page");
+    expect(wantsPreview(meta)).toBe(true);
+    expect(previewCardView(meta, { kind: "loading" }, 358).band?.height).toBe(240);
+
+    // The tap: the card opens the isolated FILE viewer on the verified `.mp4`
+    // copy (decision 2 as amended: the tap is the gesture), and Share is a `.mp4`.
     const card = artifactCard(meta);
     expect(card.line2).toBe(`Video · 0:02 · 800×600 · ${MP4.length} B`);
     const target = openTarget(card);
-    expect(target).toEqual({ kind: "viewer", viewer: "none" });
+    expect(target).toEqual({ kind: "viewer", viewer: "media" });
     const viewer = target.kind === "viewer" ? target.viewer : "none";
+    expect(viewerText(viewer, bytes)).toBeNull();
     expect(
       viewerBody({ kind: "ready", fileUri: "file:///c/x.mp4", text: null }, viewer, target),
-    ).toBe("share");
+    ).toBe("media");
     expect(artifactFileExt(meta)).toBe("mp4");
+    const props = fileViewerProps("file:///c/x.mp4");
+    expect(props.javaScriptEnabled).toBe(false);
+    expect(navigationPredicate(props)("file:///c/other.mp4")).toBe(false);
 
     // Forward compat: a build whose kind list predates `video` files it as
     // `other` — the card action is `save`, the tap is Share.

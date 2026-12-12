@@ -41,7 +41,9 @@ export const PAGE_ASPECT = 1.5;
 /**
  * Where a card's preview comes from: the image's own file, a QuickLook page,
  * lines the app draws, or nothing (a chart has its own row; `other` is shared,
- * never rendered).
+ * never rendered). A video's is a QuickLook FRAME (docs/eval/session-video.md
+ * SV2): a still poster, never a player — nothing plays in the transcript.
+ * Audio has no picture: its symbol.
  */
 export type PreviewSource = "image" | "page" | "lines" | "none";
 
@@ -52,6 +54,7 @@ export function previewSource(meta: ArtifactMeta): PreviewSource {
     case "pdf":
     case "html":
     case "svg":
+    case "video":
       return "page";
     case "markdown":
     case "text":
@@ -75,12 +78,18 @@ export function previewSymbol(kind: ArtifactKind): IconName {
   return kindSymbol(kind);
 }
 
+/** A poster or a photo: the picture covers a band shaped by the meta's size. */
+function framed(meta: ArtifactMeta): boolean {
+  return previewSource(meta) === "image" || artifactKindOf(meta) === "video";
+}
+
 /**
  * The band's height, from the META alone — so it never changes when the bytes
- * arrive: an image's from its declared size (clamped), everything else fixed.
+ * arrive: an image's or a video's from its declared size (clamped), everything
+ * else fixed.
  */
 export function bandHeight(meta: ArtifactMeta, width: number): number {
-  if (previewSource(meta) === "image" && meta.width && meta.height) {
+  if (framed(meta) && meta.width && meta.height) {
     const natural = Math.round((width * meta.height) / meta.width);
     return Math.min(IMAGE_BAND_MAX, Math.max(IMAGE_BAND_MIN, natural));
   }
@@ -226,6 +235,11 @@ export interface PreviewCardView {
   readonly band: { readonly height: number; readonly fill: BandFill } | null;
   /** Gone: the title and symbol step back; the words "no longer available" say why. */
   readonly dim: boolean;
+  /**
+   * A video's poster is drawn: the band carries a play glyph, so a still frame
+   * reads as "tap to play" (the kind is also WRITTEN in line 2). Never a player.
+   */
+  readonly playBadge: boolean;
   /** `chevron` opens, `share` shares (`other`), `null` nothing to do. */
   readonly trailing: "chevron" | "share" | null;
   readonly disabled: boolean;
@@ -237,7 +251,7 @@ function readyFill(meta: ArtifactMeta, preview: ArtifactPreview, width: number):
     const kind = artifactKindOf(meta) === "markdown" ? "markdown" : "text";
     return { kind: "lines", lines: previewLines(kind, preview.text) };
   }
-  if (previewSource(meta) === "image") {
+  if (framed(meta)) {
     return { kind: "picture", uri: preview.uri, align: "cover" };
   }
   // A page: drawn at the band's width, cut at its bottom. Without a size, the
@@ -269,15 +283,24 @@ export function previewCardView(
     ...(pages === undefined ? {} : { pages }),
   });
   const symbol = previewSymbol(card.kind);
-  const a11yLabel = `${card.title}, ${card.line2}`;
+  const a11yLabel = mediaA11yLabel(meta) ?? `${card.title}, ${card.line2}`;
   if (status.kind === "gone") {
-    return { card, symbol, band: null, dim: true, trailing: null, disabled: true, a11yLabel };
+    return {
+      card,
+      symbol,
+      band: null,
+      playBadge: false,
+      dim: true,
+      trailing: null,
+      disabled: true,
+      a11yLabel: `${card.title}, ${card.line2}`,
+    };
   }
   const trailing: PreviewCardView["trailing"] =
     card.action === "save" ? "share" : card.action === "open" ? "chevron" : null;
   const base = { card, symbol, dim: false, trailing, disabled: trailing === null, a11yLabel };
   if (previewSource(meta) === "none") {
-    return { ...base, band: null };
+    return { ...base, band: null, playBadge: false };
   }
   const height = bandHeight(meta, width);
   const fill: BandFill =
@@ -286,5 +309,38 @@ export function previewCardView(
       : status.kind === "failed"
         ? { kind: "symbol" }
         : readyFill(meta, status.preview, width);
-  return { ...base, band: { height, fill } };
+  const playBadge = artifactKindOf(meta) === "video" && fill.kind === "picture";
+  return { ...base, band: { height, fill }, playBadge };
+}
+
+function plural(n: number, one: string): string {
+  return `${n} ${one}${n === 1 ? "" : "s"}`;
+}
+
+/** «2 seconds», «3 minutes 10 seconds», «1 hour 2 minutes» — VoiceOver words. */
+function durationWords(ms: number): string {
+  const total = Math.max(0, Math.round(ms / 1000));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const parts: string[] = [];
+  if (h > 0) parts.push(plural(h, "hour"));
+  if (m > 0) parts.push(plural(m, "minute"));
+  if (s > 0 || parts.length === 0) parts.push(plural(s, "second"));
+  return parts.join(" ");
+}
+
+/**
+ * A video's or an audio clip's VoiceOver label (docs/eval/session-video.md SV2):
+ * what it is, how long, its title, and what a double-tap does — the poster is
+ * a picture VoiceOver cannot describe. `null` for every other kind.
+ */
+export function mediaA11yLabel(meta: ArtifactMeta): string | null {
+  const kind = artifactKindOf(meta);
+  if (kind !== "video" && kind !== "audio") {
+    return null;
+  }
+  const what = kind === "video" ? "Video" : "Audio";
+  const long = meta.durationMs === undefined ? "" : `${durationWords(meta.durationMs)}, `;
+  return `${what}, ${long}${artifactCard(meta).title}. Double-tap to open.`;
 }

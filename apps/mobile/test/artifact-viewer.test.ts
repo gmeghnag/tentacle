@@ -11,10 +11,10 @@ import { viewerText } from "../src/artifact-open.ts";
 import {
   ARTIFACT_BASE_URL,
   allowNavigation,
+  fileViewerProps,
   htmlViewerProps,
   navigationPredicate,
   networkBarLabel,
-  pdfViewerProps,
   scriptsBarLabel,
   viewerFor,
   viewerSubtitle,
@@ -193,9 +193,9 @@ describe("htmlViewerProps", () => {
   });
 });
 
-describe("pdfViewerProps", () => {
+describe("fileViewerProps", () => {
   test("a verified cached file uri, scripts OFF, the same isolation", () => {
-    const props = pdfViewerProps("file:///cache/artifacts/mbp/abc.pdf");
+    const props = fileViewerProps("file:///cache/artifacts/mbp/abc.pdf");
     expect(props.uri).toBe("file:///cache/artifacts/mbp/abc.pdf");
     expect(props.html).toBeUndefined();
     expect(props.javaScriptEnabled).toBe(false);
@@ -253,7 +253,7 @@ describe("S8: every navigation reaches the predicate", () => {
     expect(htmlViewerProps({ body: "x", network: false, scripts: true }).originWhitelist).toEqual([
       "*",
     ]);
-    expect(pdfViewerProps("file:///c/a.pdf").originWhitelist).toEqual(["*"]);
+    expect(fileViewerProps("file:///c/a.pdf").originWhitelist).toEqual(["*"]);
   });
 
   test("an html viewer may sit only on about:blank (network on or off)", () => {
@@ -269,7 +269,7 @@ describe("S8: every navigation reaches the predicate", () => {
 
   test("a pdf viewer may load exactly its own cached file, nothing else", () => {
     const uri = "file:///cache/artifacts/c1/ab12";
-    const allow = navigationPredicate(pdfViewerProps(uri));
+    const allow = navigationPredicate(fileViewerProps(uri));
     expect(allow(uri)).toBe(true);
     const refused = [ARTIFACT_BASE_URL, `${uri}x`, "file:///cache/artifacts/c1/other"];
     for (const url of [...refused, "https://e.x", "sms:1", undefined]) {
@@ -304,7 +304,7 @@ describe("S8: webViewParts (what the component spreads)", () => {
   });
 
   test("pdf: the file uri alone (no about:blank base), scripts off", () => {
-    const { source, flags } = webViewParts(pdfViewerProps("file:///c/a"));
+    const { source, flags } = webViewParts(fileViewerProps("file:///c/a"));
     expect(source).toEqual({ uri: "file:///c/a" });
     expect(flags.javaScriptEnabled).toBe(false);
   });

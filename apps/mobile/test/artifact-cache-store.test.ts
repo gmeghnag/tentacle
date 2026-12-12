@@ -22,7 +22,7 @@ import {
   createArtifactCache,
 } from "../src/artifact-cache-store.ts";
 import { ARTIFACT_CACHE_BYTES } from "../src/artifact-cache.ts";
-import { pdfViewerProps } from "../src/artifact-viewer.ts";
+import { fileViewerProps } from "../src/artifact-viewer.ts";
 
 const MB = 1024 * 1024;
 /** A real 64-hex content hash (the store only plans over version names). */
@@ -180,7 +180,7 @@ describe("the kept file carries its TYPE's extension", () => {
     expect(put.uri).toBe(`file:///cache/${cachePath("c1", sha("a"), "pdf")}`);
     expect(put.uri?.endsWith(".pdf")).toBe(true);
     // The viewer that loads it by uri is the PDF one, on THIS file.
-    expect(pdfViewerProps(put.uri ?? "").uri).toBe(put.uri ?? "");
+    expect(fileViewerProps(put.uri ?? "").uri).toBe(put.uri ?? "");
   });
 
   test("cachePath takes the extension without changing the identity (the hash)", () => {

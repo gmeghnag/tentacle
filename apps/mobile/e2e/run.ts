@@ -778,6 +778,14 @@ async function main(): Promise<number> {
     await writeFile(join(runDir, "project", "q3-report.pdf"), reportPdf());
     await writeFile(join(runDir, "project", "hero.png"), pngFixture(1280, 720));
   }
+  // Flow 62's workspace file (docs/eval/session-video.md SV2): the 2 s, 800×600
+  // H.264 render the blender skill makes, presented by `path`.
+  await writeFile(
+    join(runDir, "project", "v8.mp4"),
+    new Uint8Array(
+      await readFile(join(REPO, "apps", "mobile", "e2e", "fixtures", "v8-render.mp4")),
+    ),
+  );
   await mkdir(join(runDir, ".tentacle", "workflows"), { recursive: true });
   await writeFile(
     join(runDir, ".tentacle", "workflows", "demo-note.yaml"),
@@ -2754,6 +2762,9 @@ export const FLOWS: readonly string[] = [
   // docs/feat/mobile-file-preview-cards.md: the transcript's preview cards (a
   // PDF page, an image, markdown lines, an HTML page), light and dark.
   "36-preview-cards",
+  // docs/eval/session-video.md SV2: a presented MP4 is a still poster in the
+  // transcript; a tap plays it in the isolated file viewer; Share is a `.mp4`.
+  "62-video-artifact",
   // docs/fix/mobile-running-row.md: the live running row (a described shell's
   // sentence, the blinking node, the Thinking footer) under its group header,
   // with the defaults (Figtree + petrol, Show commands ON) and Show commands
@@ -2888,6 +2899,7 @@ const COMPOSE_SESSION_VARS: Readonly<Record<string, string>> = {
   // docs/feat/mobile-beta-defaults.md: the default look's chat + gallery.
   "36-theme-beta-shots": "THEMEBETA_ID",
   "36-preview-cards": "PREVIEW_ID",
+  "62-video-artifact": "VIDEO_ID",
   "38-running-row": "RUNROW_ID",
   "90-perf-stream": "PERF_ID",
   "55-hub-arc-spins": "ARC_ID",

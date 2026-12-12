@@ -416,6 +416,94 @@ Simulator e2e not run: no mobile file changed in this round.
 2. **Low (WebKit `data:` playback) — not fixed, still open** as Execution item 5 says: it
    needs a real Safari/iOS check by the owner.
 
+### SV2 — phone viewer (decision A)
+
+*— claude-opus-5-5, 2026-12-12* (on `eval/session-video`, as the orchestrator assigned; the doc amendment is commit `42834c55c`)
+
+**As built.**
+- `artifact-viewer.ts`: `ViewerKind` += `media`; `video`/`audio` → `media`
+  (scripts off, no Run-scripts tap). `pdfViewerProps` → `fileViewerProps`,
+  unchanged: the one `file:` uri, no `allowingReadAccessToURL`, no bridge,
+  `mediaPlaybackRequiresUserAction: true`. The predicate allows only that uri.
+- `artifact-open.ts`: `viewerText(media)` → `null` (it reads the file).
+  `ViewerBody` += `media`. A media kind with no kept copy → `too-big`.
+- `PdfViewer.tsx` → `FileViewer.tsx` (`git mv`), with a `testID` prop:
+  `artifact-pdf-viewer` / `artifact-media-viewer`. `ArtifactViewerModal` renders
+  `media` with it.
+- `artifact-preview.ts`:
+  - `previewSource(video)` → `page`, a QuickLook frame through the existing preview
+    port (no change there). Audio → `none`, so it shows its symbol.
+  - The band is shaped by the meta's width/height and clamped like an image; the
+    picture is `cover`.
+  - New `playBadge` (true only over a ready video picture).
+  - New `mediaA11yLabel`, e.g. «Video, 2 seconds, V8 animation. Double-tap to open.»
+- `TranscriptRow.tsx` draws the badge as a neutral translucent disc with `play.fill`.
+  The row holds a still picture and never a player.
+- Flow `62-video-artifact.yaml` + `62-video-laptop.js`. `run.ts` writes
+  `project/v8.mp4` from the new fixture `e2e/fixtures/v8-render.mp4` (the 72 KB
+  blender render) and registers the flow with its own session (`VIDEO_ID`).
+- `tools/mockup-kit/generated` was regenerated for the new styles; the drift
+  test asked for it.
+- The changelog bullet was extended.
+
+**iOS simulator** (iPhone 17 Pro, iOS 26.5, flow 62: `GATE PASS — 1 passed … 57 s`).
+Shots are in `.tentacle/tmp/session-video/sv2-shots/`:
+- `62-video-poster-{light,dark}.png`: the transcript card shows the render's
+  first frame in a 4:3 band with the play disc, and the line
+  `Video · 0:02 · 800×600 · 72 KB`. VoiceOver reads the label above; the flow
+  asserts it.
+- `62-video-playing-{light,dark}.png`: the tap opens the viewer and the clip
+  **plays on open** (decision A confirmed on iOS). On an iPhone, WebKit hands the
+  top-level media document to the **system full-screen player**: ✕, volume,
+  ±10 s, speed, scrubber.
+- `62-video-viewer-light.png`: after the system player is dismissed, the viewer
+  header shows close · title · `Video · 0:02 · …` · Share.
+- `62-video-share-light.png`: Share's sheet reads «V8 animation · **Video** · 72 KB»
+  and offers **Save Video**. iOS typed it as a movie, so it is the real `.mp4`
+  (a `.bin` would be a document without Save Video). The flow asserts the
+  `MPEG-4|.mp4` text and that there is no `.bin`.
+
+**Drift from the Implementation.**
+1. *The system full-screen player, not an in-viewer player.* I tried
+   `allowsInlineMediaPlayback: true` on the file props; it does not keep the video
+   inline, because WebKit's synthesized `<video>` has no `playsinline`. I reverted
+   it (no dead flag). Keeping it inline would need the option-B wrapper page,
+   which the orchestrator did not choose. The user still sees native controls,
+   and Share is one swipe away.
+2. *Flow 62, not 61.* 61 is taken on `main` (`61-scene3d-motion`).
+3. *The plan's «play() without a gesture refused» test was dropped* per decision A.
+   The row-is-a-still-poster property is pinned instead.
+
+**Red → green.**
+- `video-viewer.test.ts` RED on the pre-SV2 code: `Export named 'mediaA11yLabel'
+  not found` (nothing of SV2 existed). Then 10/10 green.
+- The journey (`session-video-journey.test.ts`) now asserts
+  `viewer: "media"`, body `media`, poster `page`, band 240.
+- Mutation (each reverted; the tree diff was checked):
+
+| Mutation | Result |
+|---|---|
+| M1 `previewSource(video)` → `none` | 3 fail |
+| M2 viewer `video` → `none` | 3 fail |
+| M3 badge while loading | 1 fail |
+| M4 scripts on in the file viewer | 2 fail |
+
+**Narrow runs:** 8 viewer/preview/open/cache/wiring files, 110 pass / 0 fail.
+The e2e harness unit tests (flows/shard/desktop) give 152 / 0. `tsc -p apps/mobile`
+is clean. Biome on `apps/mobile` is clean.
+
+**Gate** (`bun run check`): typecheck ✓ · lint ✓ (3657 files, 0/0) · tests **27313 pass · 24 skip · 0 fail**.
+The first run failed typecheck on `run.ts` (a `Buffer` passed to `writeFile`). It is now
+`new Uint8Array(…)`: a type-only change made after the simulator runs, with identical bytes.
+
+**Unverified.**
+- A real iPhone: the device's full-screen player, AirPlay, and a several-MB clip's
+  time to first frame over the relay.
+- QuickLook's poster for HEVC/MOV. Only H.264 was run.
+- Audio in the viewer: the same path, but not run on the simulator.
+- Cosmetic: right after the system player is dismissed, the viewer body briefly
+  shows a small frame, WebKit's media document (`62-video-viewer-light.png`).
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-12* (fresh context; same model family as the planner, not as the executor)

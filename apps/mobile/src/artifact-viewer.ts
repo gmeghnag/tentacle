@@ -33,6 +33,8 @@ export type ViewerKind =
   | "text"
   | "chart"
   | "scene3d"
+  /** A video or audio file: the PDF's isolated file viewer (docs/eval/session-video.md SV2). */
+  | "media"
   | "none";
 
 export interface ViewerChoice {
@@ -67,9 +69,11 @@ const VIEWER: Readonly<Record<ArtifactKind, ViewerKind>> = {
   // A scene opens as the SAME full screen a `scene3d` row opens
   // (docs/feat/scene3d-gallery.md OD5): its bytes are the canonical scene.
   scene3d: "scene3d",
-  // SV1 (docs/eval/session-video.md): a real `.mp4`/`.m4a` behind Share.
-  video: "none",
-  audio: "none",
+  // SV2 (docs/eval/session-video.md): the verified `.mp4`/`.m4a` copy in the
+  // PDF's isolated file viewer; WebKit draws its native controls. Decision 2 as
+  // amended: the viewer the user tapped open plays on open (the tap is the gesture).
+  video: "media",
+  audio: "media",
   other: "none",
 };
 
@@ -105,7 +109,8 @@ export function allowNavigation(url: string | undefined): boolean {
 /**
  * The props the isolated WebView gets, as data (the component spreads them).
  * Two variants: an HTML/SVG artifact (inline `source.html`, CSP-prefixed) and a
- * PDF (a `file:` uri of the verified cached copy, scripts off).
+ * FILE — a PDF, a video, an audio clip (a `file:` uri of the verified cached copy,
+ * scripts off).
  *
  * The flags are the isolation itself — each one closes a documented escape
  * (T8's fixture list):
@@ -123,7 +128,7 @@ export function allowNavigation(url: string | undefined): boolean {
 export interface WebViewPropsData {
   /** Inline html (html/svg only) with the CSP prefix as its first bytes. */
   readonly html?: string;
-  /** A `file:` uri of the verified cached copy (pdf only). */
+  /** A `file:` uri of the verified cached copy (a file kind: pdf, video, audio). */
   readonly uri?: string;
   readonly baseUrl: string;
   readonly javaScriptEnabled: boolean;
@@ -173,8 +178,18 @@ export function htmlViewerProps(options: HtmlViewerOptions): WebViewPropsData {
   };
 }
 
-/** The props for a PDF: the platform renders it; scripts never run. */
-export function pdfViewerProps(uri: string): WebViewPropsData {
+/**
+ * The props for a FILE kind (PDF, video, audio): the platform renders it —
+ * PDFKit's pages, AVFoundation's player with native controls — and scripts never
+ * run. iOS grants read access to that ONE file (`allowingReadAccessToURL` unset).
+ * `mediaPlaybackRequiresUserAction` stays on: a top-level media document still
+ * plays on load (WebKit exempts it), which decision 2 accepts because the user's
+ * tap on the card opened this viewer; it keeps any media a PDF embeds inert. On
+ * an iPhone that document plays in the SYSTEM full-screen player (its ✕ returns
+ * to this viewer and its Share); `allowsInlineMediaPlayback` does not change it —
+ * WebKit's synthesized `<video>` has no `playsinline` (SV2 simulator run).
+ */
+export function fileViewerProps(uri: string): WebViewPropsData {
   return {
     uri,
     baseUrl: ARTIFACT_BASE_URL,
@@ -193,7 +208,7 @@ export function pdfViewerProps(uri: string): WebViewPropsData {
 /**
  * The predicate a viewer's `onShouldStartLoadWithRequest` applies: the viewer
  * may load exactly its OWN initial source — `about:blank` for inline html, the
- * cached file's uri for a PDF — and nothing else, ever (S8: a PDF's first load
+ * cached file's uri for a file kind — and nothing else, ever (S8: a PDF's first load
  * is its `file:` uri, which `allowNavigation` alone would refuse).
  */
 export function navigationPredicate(props: WebViewPropsData): (url: string | undefined) => boolean {
@@ -203,7 +218,7 @@ export function navigationPredicate(props: WebViewPropsData): (url: string | und
 
 /**
  * The props data split into the WebView's `source` and its flags (the component
- * spreads `flags` verbatim). Inline html keeps its `about:blank` base; a PDF is
+ * spreads `flags` verbatim). Inline html keeps its `about:blank` base; a file is
  * its file uri alone (`allowingReadAccessToURL` stays unset, so iOS grants read
  * access to that ONE file, `RNCWebViewImpl.m` `loadFileURL`).
  */
