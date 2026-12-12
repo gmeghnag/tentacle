@@ -2,7 +2,7 @@
  * docs/eval/session-video.md SV3 — the pure half of a presented video/audio on
  * the web: which rows play inline, the 5 MiB read-with-the-row cap, the download
  * name, and the reader (one read per call id, the bytes re-sniffed against the
- * meta, a `Blob` typed by it). The markup and the real-daemon journey are
+ * meta, a `data:` URI typed by it). The markup and the real-daemon journey are
  * `media-row.test.ts`.
  * Mutation: drop the re-sniff → the «mislabelled bytes» test is red.
  */
@@ -58,7 +58,7 @@ describe("which rows play inline", () => {
 });
 
 describe("the media reader", () => {
-  test("one read per call id; done → a Blob of exactly the bytes, typed by the meta", async () => {
+  test("one read per call id; done → a data: URI of exactly the bytes, typed by the meta", async () => {
     let reads = 0;
     const reader = createMediaReader(async () => {
       reads += 1;
@@ -72,8 +72,7 @@ describe("the media reader", () => {
     const state = reader.state("v1");
     expect(state?.status).toBe("done");
     if (state?.status === "done") {
-      expect(state.blob.type).toBe("video/mp4");
-      expect(new Uint8Array(await state.blob.arrayBuffer())).toEqual(MP4);
+      expect(state.src).toBe(`data:video/mp4;base64,${Buffer.from(MP4).toString("base64")}`);
     }
   });
 

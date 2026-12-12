@@ -156,8 +156,8 @@ built as 0′ first (it stands alone if the owner stops there).
    `video` still has Share in the viewer.
 4. **Audio in the same slices** (same sniff, same viewer; WebKit renders an audio
    document with native controls): it is nearly free.
-5. **Web: `<video controls preload="metadata" playsinline>` on a `blob:` URL of the
-   sha-verified bytes**, opened on tap above 5 MiB; CSP gains `media-src blob:` only.
+5. **Web: `<video controls preload="metadata" playsinline>` on a `data:` URI of the
+   sha-verified bytes**, opened on tap above 5 MiB; CSP gains `media-src data:` only (fix round 1: an object URL breaks web-attachments OD12).
 6. **No remote URL anywhere:** every player plays the client's own verified copy.
 
 No choice weakens an AGENTS §7 trust rule: the bytes are the same sha-checked
@@ -233,7 +233,7 @@ but a black box until tapped, more code, and a wider read grant. Recommendation:
 **SV3 `feat/video-web` (S).** `mediaMetaOf(row)` beside `imageMetaOf`; a block with
 `<video>`/`<audio controls preload="metadata">` on `URL.createObjectURL` of the
 verified bytes, revoked on unmount; ≤ 5 MiB read with the row, larger on tap;
-download link with the mime extension; Caddyfile CSP += `media-src blob:`.
+download link with the mime extension; Caddyfile CSP += `media-src data:`.
 
 ### Files
 
@@ -290,7 +290,7 @@ Red before green on each slice (§9); the repro above is SV1's red.
 
 ## Execution
 
-*— claude-opus-5-5, 2026-12-12* (all three slices on `eval/session-video`, as the orchestrator assigned)
+*— deepseek (the exec commit `77a7ce0e4` is labelled deepseek; this line first said `claude-opus-5-5`, corrected in fix round 1), 2026-12-12* (all three slices on `eval/session-video`, as the orchestrator assigned)
 
 **Load-bearing check (re-run first): holds.** The repro above, on the base commit,
 printed the same lines (`other application/octet-stream`, `.bin`, TUI notice); the
@@ -363,6 +363,38 @@ changed packages files clean; `apps/web` project: no error in the changed files;
 without it the web `<video>` fails and falls back to the download link). Live use on a
 real device: not reached (SV1 needs a TUI/phone session with a real render; SV2 is
 undecided). Changelog: `changelog.d/session-video.added.md` (SV1 + SV3).
+
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-12* (findings of Review round 1)
+
+1. **HIGH OD12 (object URL) — FIXED, decision 5 amended: `data:` URI, OD12 holds.**
+   `createMediaReader` now holds `{ status: "done", src }`, a `data:<meta mime>;base64,…`
+   of the re-sniffed bytes (`visual-web.ts`, shared `dataUri` with `imageDataUri`);
+   `MediaRow.tsx` plays `src` directly (no `createObjectURL`/revoke effect). CSP
+   `media-src blob:` → `media-src data:` in `build/harden.ts`, `deploy/Caddyfile.web`
+   and `harden.test.ts`. Cost: ≤ 5 MiB auto-read → ~6.7 MB string in memory per row
+   (bigger files only on click). Red: `no-persist.test.ts` → `transcript/MediaRow.tsx:
+   createObjectURL`; green after.
+2. **HIGH web journey never ran — FIXED.** `media-row.test.ts` opens session "S" with
+   `phoneOn(daemon)` before `startWebSession` (the `web-inline-visuals-journey` pattern).
+   Red: `error: the web session did not start`; green: 5/0. It now also asserts the
+   exact `data:` URI of the presented MP4.
+3. **MEDIUM UTF-16LE → audio/mpeg — FIXED.** `isMpegFrame` refuses Layer I (MPEG-1
+   Layer I is `FF FE`/`FF FF`; `FF FE` is the UTF-16LE BOM). New test «UTF-16LE text
+   with a BOM stays text»: red (`Received: {kind:"audio",mimeType:"audio/mpeg"}`), then
+   green. Trade-off: a real Layer I (`.mp1`) stream is now `other` (a file), not audio.
+4. **MEDIUM signature — FIXED.** The Execution line above now names deepseek, from the
+   exec commit's label (`77a7ce0e4`); the exact deepseek model id is not recorded there.
+
+**Mutations (each reverted, diff checked).** Drop `layer !== 0x03` → media-sniff
+15/**1 fail**. The reader's `dataUri` given `application/octet-stream` → media-web +
+media-row 8/**2 fail**. (The pre-fix code is itself the mutation for 1 and 2: red above.)
+
+**Narrow run:** media-sniff, artifact-kind, no-persist, media-row, media-web, harden:
+49 pass / 0 fail. Biome on the 9 changed files: clean. `tsc -p apps/web`: no error.
+Simulator e2e not run: no mobile file changed in this round.
+**Still owner:** deploying the Caddyfile (now `media-src data:`).
 
 ## Review
 

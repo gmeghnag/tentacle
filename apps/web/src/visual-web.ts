@@ -76,11 +76,15 @@ export function imageDataUri(bytes: Uint8Array): string | null {
   if (bytes.length === 0 || bytes.length > IMAGE_MAX_BYTES) return null;
   const sniffed = sniffImageType(bytes);
   if (sniffed.kind !== "image" || !INLINE_IMAGE_MIMES.includes(sniffed.mimeType)) return null;
+  return dataUri(sniffed.mimeType, bytes);
+}
+
+function dataUri(mimeType: string, bytes: Uint8Array): string {
   let binary = "";
   for (let i = 0; i < bytes.length; i += CHUNK) {
     binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
   }
-  return `data:${sniffed.mimeType};base64,${btoa(binary)}`;
+  return `data:${mimeType};base64,${btoa(binary)}`;
 }
 
 /**
@@ -203,7 +207,7 @@ export function mediaDownloadName(meta: ArtifactMeta): string {
 /** What a media row shows once asked (absent = not read yet): reading, the bytes, or «could not». */
 export type MediaState =
   | { readonly status: "loading" }
-  | { readonly status: "done"; readonly blob: Blob }
+  | { readonly status: "done"; readonly src: string }
   | { readonly status: "failed" };
 
 export interface MediaReader {
@@ -217,7 +221,8 @@ export interface MediaReader {
  * Presented media, read once each: `read` is `RemoteSession.readArtifact` (bytes
  * verified against `meta`); the bytes are sniffed AGAIN here and must be the
  * type the meta claims, so the `<video>` only ever gets what the card says.
- * The `Blob` is held; the row makes (and revokes) its own `blob:` URL.
+ * Held as a `data:` URI of the verified bytes, in this JS map only: no object
+ * URL (web-attachments OD12, pinned by `no-persist.test.ts`; CSP `media-src data:`).
  */
 export function createMediaReader(read: (meta: ArtifactMeta) => Promise<Uint8Array>): MediaReader {
   const states = new Map<string, MediaState>();
@@ -243,9 +248,7 @@ export function createMediaReader(read: (meta: ArtifactMeta) => Promise<Uint8Arr
           const ok = sniffMedia(bytes)?.mimeType === meta.mimeType;
           set(
             key,
-            ok
-              ? { status: "done", blob: new Blob([bytes], { type: meta.mimeType }) }
-              : { status: "failed" },
+            ok ? { status: "done", src: dataUri(meta.mimeType, bytes) } : { status: "failed" },
           );
         },
         () => set(key, { status: "failed" }),

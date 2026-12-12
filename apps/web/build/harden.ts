@@ -105,9 +105,9 @@ export function webCsp(hashes: Scene3dCspHashes, diagram: DiagramCspHashes): str
     `script-src 'self' 'wasm-unsafe-eval' ${hashes.script} ${diagram.scripts.join(" ")}`,
     `style-src 'self' ${hashes.style}`,
     "img-src 'self' data:",
-    // A presented video/audio plays from the page's OWN blob: URL of the
-    // sha-verified bytes (docs/eval/session-video.md SV3) — never a remote URL.
-    "media-src blob:",
+    // A presented video/audio plays from a data: URI of the page's own
+    // sha-verified bytes (docs/eval/session-video.md SV3; no object URL, OD12) — never a remote URL.
+    "media-src data:",
     `connect-src ${WEB_MAILBOX_RELAY_URL}`,
     "base-uri 'none'",
     "form-action 'none'",

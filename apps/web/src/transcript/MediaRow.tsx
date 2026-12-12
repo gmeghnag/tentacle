@@ -1,7 +1,7 @@
 /**
  * A presented video/audio played inline (docs/eval/session-video.md SV3): the
- * sha-verified bytes, read once through the session (`MediaReader`), on a
- * `blob:` URL this row makes and revokes on unmount (CSP `media-src blob:`).
+ * sha-verified bytes, read once through the session (`MediaReader`), played
+ * from the reader's `data:` URI (CSP `media-src data:`; no object URL, OD12).
  * Native controls, `preload="metadata"`, never autoplay. A file the page
  * cannot play keeps its download link. A dumb renderer: `visual-web.ts`
  * decides the type, the read and the words.
@@ -36,21 +36,11 @@ export function MediaRow({
     () => media.state(key),
     () => media.state(key),
   );
-  const blob = state?.status === "done" ? state.blob : null;
-  const [url, setUrl] = useState<string | null>(null);
+  const url = state?.status === "done" ? state.src : null;
   const [unplayable, setUnplayable] = useState(false);
   useEffect(() => {
     if (meta !== null && mediaAutoRead(meta)) media.request(key, meta);
   }, [media, key, meta]);
-  useEffect(() => {
-    if (blob === null) return;
-    const made = URL.createObjectURL(blob);
-    setUrl(made);
-    return () => {
-      URL.revokeObjectURL(made);
-      setUrl(null);
-    };
-  }, [blob]);
   if (meta === null) return <ToolRow row={row} />;
   const words = mediaWords(locale, meta);
   const video = mediaElementOf(meta) === "video";

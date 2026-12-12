@@ -55,7 +55,7 @@ export function Session({
   const cache = useMemo(() => createParseCache(), []);
   // Presented images (docs/feat/web-inline-visuals.md OD4): read once each, through this session.
   const images = useMemo(() => createImageReader((meta) => session.readArtifact(meta)), [session]);
-  // Presented video/audio (docs/eval/session-video.md SV3): the same read, played from a blob: URL.
+  // Presented video/audio (docs/eval/session-video.md SV3): the same read, played from a data: URI.
   const media = useMemo(() => createMediaReader((meta) => session.readArtifact(meta)), [session]);
   // scene3d (docs/feat/web-scene3d-view.md): one live scene per page, the scheme, the locale.
   const [live, onLive] = useReducer(webLiveReduce, null);

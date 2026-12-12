@@ -106,13 +106,13 @@ describe("the diagram page's CSP hashes (docs/feat/web-inline-visuals.md OD3)", 
 describe("harden", () => {
   test("the policy is the plan's, with the official relay as the only connect-src", () => {
     expect(CSP).toBe(
-      `default-src 'none'; script-src 'self' 'wasm-unsafe-eval' ${hashes.script} ${DSCRIPTS}; style-src 'self' ${hashes.style}; img-src 'self' data:; media-src blob:; connect-src wss://relay.tentacle.so; base-uri 'none'; form-action 'none'`,
+      `default-src 'none'; script-src 'self' 'wasm-unsafe-eval' ${hashes.script} ${DSCRIPTS}; style-src 'self' ${hashes.style}; img-src 'self' data:; media-src data:; connect-src wss://relay.tentacle.so; base-uri 'none'; form-action 'none'`,
     );
   });
 
-  test("media plays ONLY from the page's own blob: URLs (session-video SV3): no remote media", () => {
+  test("media plays ONLY from the page's own data: URIs (session-video SV3): no remote media", () => {
     const media = CSP.split("; ").filter((d) => d.startsWith("media-src"));
-    expect(media).toEqual(["media-src blob:"]);
+    expect(media).toEqual(["media-src data:"]);
   });
 
   test("'wasm-unsafe-eval' only in script-src (WebAssembly compile), never JS eval or unsafe-inline", () => {

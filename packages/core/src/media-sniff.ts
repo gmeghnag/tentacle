@@ -209,7 +209,11 @@ function sniffIsoBmff(b: Uint8Array): MediaSniff | undefined {
   };
 }
 
-/** An MPEG audio frame header (layer I–III), not AAC/ADTS and not a reserved value. */
+/**
+ * An MPEG audio frame header (layer II–III), not AAC/ADTS and not a reserved
+ * value. Layer I (`FF FE`/`FF FF` with MPEG-1) is refused: `FF FE` is the
+ * UTF-16LE byte-order mark, so a text file must never pass as an `.mp3`.
+ */
 function isMpegFrame(b: Uint8Array): boolean {
   const b1 = b[1] ?? 0;
   const b2 = b[2] ?? 0;
@@ -218,7 +222,7 @@ function isMpegFrame(b: Uint8Array): boolean {
   const layer = (b1 >> 1) & 0x03;
   const bitrate = (b2 >> 4) & 0x0f;
   const rate = (b2 >> 2) & 0x03;
-  return version !== 0x01 && layer !== 0x00 && bitrate !== 0x0f && rate !== 0x03;
+  return version !== 0x01 && layer !== 0x00 && layer !== 0x03 && bitrate !== 0x0f && rate !== 0x03;
 }
 
 /** `RIFF…WAVE`: the duration from `fmt ` byte rate and the `data` chunk size. */

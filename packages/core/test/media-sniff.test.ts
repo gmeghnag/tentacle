@@ -162,6 +162,14 @@ describe("sniffMedia — MP3 and WAV", () => {
     expect(sniffMedia(new Uint8Array([0xff, 0xfb, 0xf0, 0x64, ...zeros(8)]))).toBeUndefined();
   });
 
+  test("UTF-16LE text with a BOM (FF FE) stays text, never audio/mpeg", () => {
+    const utf16 = new Uint8Array([0xff, 0xfe, ...Buffer.from("hello world\r\n", "utf16le")]);
+    expect(sniffMedia(utf16)).toBeUndefined();
+    expect(classifyArtifact(utf16, { path: "notes.txt" }).kind).not.toBe("audio");
+    const ffff = new Uint8Array([0xff, 0xff, 0x68, 0x00, ...zeros(8)]);
+    expect(sniffMedia(ffff)).toBeUndefined();
+  });
+
   test("RIFF/WAVE is audio/wav, its duration from the byte rate and the data size", () => {
     const fmt = [...ascii("fmt "), ...le32(16), 1, 0, 2, 0, ...le32(44100), ...le32(176400)];
     const wav = new Uint8Array([

@@ -26,7 +26,7 @@ import { isWebBlockRow, visualKind } from "../src/scene3d-web.ts";
 import { TranscriptTool } from "../src/transcript/Scene3dRow.tsx";
 import { type MediaReader, createMediaReader, mediaMetaOf } from "../src/visual-web.ts";
 import { startWebSession } from "../src/web-session.ts";
-import { done, newSpy, text, webDialer } from "./support/daemon.ts";
+import { done, newSpy, phoneOn, text, webDialer } from "./support/daemon.ts";
 import { imageRow, meta } from "./support/visual-fixtures.ts";
 
 const video = (over: Partial<ArtifactMeta> = {}): ArtifactMeta =>
@@ -148,6 +148,7 @@ function host(): SessionHost {
 describe("journey: a presented MP4 plays in the web conversation", () => {
   test("the real daemon's video row is a media block; its reader holds exactly the bytes", async () => {
     const daemon = host();
+    phoneOn(daemon); // session "S" exists before the page opens it (as web-inline-visuals-journey)
     const web = await startWebSession({
       channelFactory: webDialer(() => daemon, newSpy(), "chat"),
       sessionId: "S",
@@ -177,7 +178,7 @@ describe("journey: a presented MP4 plays in the web conversation", () => {
       const state = reader.state(row.id);
       expect(state?.status).toBe("done");
       if (state?.status === "done") {
-        expect(new Uint8Array(await state.blob.arrayBuffer())).toEqual(MP4);
+        expect(state.src).toBe(`data:video/mp4;base64,${Buffer.from(MP4).toString("base64")}`);
       }
       expect(html(row, reader)).toContain("lane-prose");
     } finally {
