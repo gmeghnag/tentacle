@@ -49,6 +49,7 @@ describe("noteFlip: last wins per key, the key moves to the end", () => {
       "diagram",
       "present",
       "scene3d",
+      "scene3d_motion",
       "scene3d_physics",
     ]);
   });
@@ -63,6 +64,7 @@ describe("previewCapabilities: the state the open's sets will leave", () => {
       "diagram",
       "present",
       "scene3d",
+      "scene3d_motion",
       "scene3d_physics",
     ]);
     const partial = previewCapabilities(EMPTY, [off("tool", "visuals"), on("tool", "chart")]);
@@ -72,6 +74,7 @@ describe("previewCapabilities: the state the open's sets will leave", () => {
       "diagram",
       "present",
       "scene3d",
+      "scene3d_motion",
       "scene3d_physics",
     ]);
   });

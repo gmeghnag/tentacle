@@ -538,6 +538,29 @@ errors under a scratch tsconfig. The full gate is the orchestrator's script.
 - Poster/rendered frames are not checked by eye (the driver's poster path is DOM-only;
   `motionRestPoses` = the run's t = 0 poses is tested). Live use is S3 (phone).
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-12*
+
+1. **HIGH tool-name parity — FIXED.** `packages/core/src/tool-groups.ts:23`: `scene3d_motion`
+   joins `visuals` (after `scene3d_physics`), so `visuals: false` disables it too and
+   `disabledTools: ["scene3d_motion"]` is a known name. Pinned lists updated:
+   `config/test/tool-groups.test.ts` (2), `config/test/load.test.ts` (2),
+   `daemon/test/tool-toggles.test.ts` (2), `client/test/pending-capabilities.test.ts` (3),
+   `agent/test/capabilities.test.ts` (1). Red: `tool-names-parity.test.ts` 1 fail
+   (`- "scene3d_motion"` missing from `BUILTIN_TOOL_NAMES`). Green: those files + `cli/test/wiring`,
+   `cli/test/scene3d-wiring`, `tools/test/scene3d-motion` 160 pass / 0 fail. Mutation: drop
+   the group entry, keep the tests → 9 fail; restored → 102 pass / 0 fail.
+2. **HIGH web CSP drift — FIXED.** `apps/web/deploy/Caddyfile.web:15`: the page script hash
+   `3G1i…` → `ZYPW…` (the line the test computes). Red: `harden.test.ts` 1 fail (Caddy ≠ CSP).
+   Green: `apps/web/test` 244 pass / 0 fail. The red run IS the mutation (the old hash).
+3. **MEDIUM bench gate — NOT FIXED (owner).** Still needs the owner's live Qwen endpoint
+   (see «Not done» above).
+4. **MEDIUM promotion/branch — NOT FIXED (orchestrator).** `git mv` to `docs/feat/` and the
+   `feat/…` branch are the orchestrator's (this executor may not checkout/commit).
+
+Lint: `bunx biome check` on the 7 changed files → clean (one auto-format).
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-12*

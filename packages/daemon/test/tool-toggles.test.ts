@@ -264,6 +264,7 @@ describe("session/set_capability{kind: tool}", () => {
       "chart",
       "diagram",
       "scene3d",
+      "scene3d_motion",
       "scene3d_physics",
     ]);
     // A restarted daemon whose config now switches `fs_write` off too.
@@ -273,6 +274,7 @@ describe("session/set_capability{kind: tool}", () => {
       "chart",
       "diagram",
       "scene3d",
+      "scene3d_motion",
       "scene3d_physics",
     ]);
   });

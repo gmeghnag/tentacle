@@ -330,7 +330,14 @@ describe("built-in tool switches (docs/feat/tool-toggles.md D2)", () => {
 
   test("a group is ONE op: every member off at once, and back on at once", () => {
     const a = applyCapabilityOp(caps(), op("tool", "visuals", false));
-    expect(a.disabledTools).toEqual(["chart", "diagram", "present", "scene3d", "scene3d_physics"]);
+    expect(a.disabledTools).toEqual([
+      "chart",
+      "diagram",
+      "present",
+      "scene3d",
+      "scene3d_motion",
+      "scene3d_physics",
+    ]);
     expect(a.disabledMcp).toEqual([]);
     const b = applyCapabilityOp(a, op("tool", "visuals", true));
     expect(b.disabledTools).toEqual([]);
