@@ -40,6 +40,9 @@ export { ARTIFACT_ID_RE };
 /** Largest artifact version, in raw bytes (owner Q3). One version = one snapshot. */
 export const MAX_ARTIFACT_BYTES = 20 * 1024 * 1024;
 
+/** Longest video/audio duration a meta carries (`durationMs`): 24 h. */
+export const MAX_ARTIFACT_DURATION_MS = 24 * 60 * 60 * 1000;
+
 /** Most metas one `artifact/list` answers (older versions included); see `truncated`. */
 export const MAX_ARTIFACT_LIST = 500;
 
@@ -63,6 +66,10 @@ export const ARTIFACT_KINDS = [
   "text",
   "chart",
   "scene3d",
+  // A container sniffed daemon-side (MP4/MOV/M4A, MP3, WAV:
+  // docs/eval/session-video.md). An older build narrows both to `other`.
+  "video",
+  "audio",
   "other",
 ] as const;
 export type ArtifactKind = (typeof ARTIFACT_KINDS)[number];
@@ -98,6 +105,11 @@ export const ArtifactMetaSchema = z.object({
   /** Images: the dimensions sniffed daemon-side, so a card can say `1280×720`. */
   width: z.number().int().positive().max(65535).optional(),
   height: z.number().int().positive().max(65535).optional(),
+  /**
+   * Video/audio: the container's duration in whole ms, sniffed daemon-side (at
+   * most 24 h). Display only; an older peer's strip parse drops it.
+   */
+  durationMs: z.number().int().positive().max(MAX_ARTIFACT_DURATION_MS).optional(),
 });
 export type ArtifactMeta = z.infer<typeof ArtifactMetaSchema>;
 

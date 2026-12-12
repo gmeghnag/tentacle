@@ -7,7 +7,7 @@
  * `diagram-display.ts`) decide everything else, unchanged; the `.tsx` rows only
  * map these to elements.
  */
-import { sniffImageType } from "@tentacle/core";
+import { formatArtifactSize, sniffImageType, sniffMedia } from "@tentacle/core";
 import { type ArtifactMeta, artifactKindOf } from "@tentacle/protocol";
 import { chartLang } from "../../mobile/src/chart-hero.ts";
 import {
@@ -150,6 +150,119 @@ export function createImageReader(read: (meta: ArtifactMeta) => Promise<Uint8Arr
   };
 }
 
+/**
+ * A presented video/audio up to this size is read WITH its row; a larger one
+ * waits for a click (docs/eval/session-video.md SV3: the phone's poster cap).
+ */
+export const MEDIA_AUTO_BYTES = 5 * 1024 * 1024;
+
+/** The media types played inline (`<video>`/`<audio>`), with the download's extension. */
+const INLINE_MEDIA_EXT: Readonly<Record<string, string>> = {
+  "video/mp4": "mp4",
+  "video/quicktime": "mov",
+  "audio/mp4": "m4a",
+  "audio/mpeg": "mp3",
+  "audio/wav": "wav",
+};
+
+/**
+ * The presented video/audio this row may play: a `video`/`audio` artifact of a
+ * finished call whose sniffed type the page knows. `null` → the generic row.
+ */
+export function mediaMetaOf(row: ToolRow): ArtifactMeta | null {
+  const meta = row.artifact;
+  if (meta === undefined || row.status === "error" || row.status === "denied") return null;
+  return playable(meta) ? meta : null;
+}
+
+function playable(meta: ArtifactMeta): boolean {
+  const kind = artifactKindOf(meta);
+  return (kind === "video" || kind === "audio") && INLINE_MEDIA_EXT[meta.mimeType] !== undefined;
+}
+
+/** A media row: a block of its own, never folded into «Ran N tools». */
+export function isMediaBlock(row: ToolRow): boolean {
+  return mediaMetaOf(row) !== null;
+}
+
+/** Which element plays it: a `<video>` or an `<audio>`. */
+export function mediaElementOf(meta: ArtifactMeta): "video" | "audio" {
+  return artifactKindOf(meta) === "video" ? "video" : "audio";
+}
+
+/** Read with the row (≤ `MEDIA_AUTO_BYTES`), or only on a click. */
+export function mediaAutoRead(meta: ArtifactMeta): boolean {
+  return meta.size <= MEDIA_AUTO_BYTES;
+}
+
+/** The download's name: the artifact's slug (never a model path) + the type's extension. */
+export function mediaDownloadName(meta: ArtifactMeta): string {
+  return `${meta.artifactId}.${INLINE_MEDIA_EXT[meta.mimeType] ?? "bin"}`;
+}
+
+/** What a media row shows once asked (absent = not read yet): reading, the bytes, or «could not». */
+export type MediaState =
+  | { readonly status: "loading" }
+  | { readonly status: "done"; readonly blob: Blob }
+  | { readonly status: "failed" };
+
+export interface MediaReader {
+  state(key: string): MediaState | undefined;
+  /** One read per key for the reader's life (no retry storm), like `ImageReader`. */
+  request(key: string, meta: ArtifactMeta): void;
+  subscribe(key: string, listener: () => void): () => void;
+}
+
+/**
+ * Presented media, read once each: `read` is `RemoteSession.readArtifact` (bytes
+ * verified against `meta`); the bytes are sniffed AGAIN here and must be the
+ * type the meta claims, so the `<video>` only ever gets what the card says.
+ * The `Blob` is held; the row makes (and revokes) its own `blob:` URL.
+ */
+export function createMediaReader(read: (meta: ArtifactMeta) => Promise<Uint8Array>): MediaReader {
+  const states = new Map<string, MediaState>();
+  const listeners = new Map<string, Set<() => void>>();
+  const set = (key: string, state: MediaState) => {
+    states.set(key, state);
+    for (const l of listeners.get(key) ?? []) l();
+  };
+  return {
+    state: (key) => states.get(key),
+    request(key, meta) {
+      if (states.has(key) || !playable(meta)) return;
+      set(key, { status: "loading" });
+      let pending: Promise<Uint8Array>;
+      try {
+        pending = read(meta);
+      } catch {
+        set(key, { status: "failed" });
+        return;
+      }
+      pending.then(
+        (bytes) => {
+          const ok = sniffMedia(bytes)?.mimeType === meta.mimeType;
+          set(
+            key,
+            ok
+              ? { status: "done", blob: new Blob([bytes], { type: meta.mimeType }) }
+              : { status: "failed" },
+          );
+        },
+        () => set(key, { status: "failed" }),
+      );
+    },
+    subscribe(key, listener) {
+      const group = listeners.get(key) ?? new Set<() => void>();
+      group.add(listener);
+      listeners.set(key, group);
+      return () => {
+        group.delete(listener);
+        if (group.size === 0) listeners.delete(key);
+      };
+    },
+  };
+}
+
 /** The measured column width, in whole steps of 8 px (a resize never re-lays-out per pixel); 0 until measured. */
 export function quantizeWidth(px: number): number {
   return Number.isFinite(px) && px > 0 ? Math.floor(px / 8) * 8 : 0;
@@ -188,4 +301,32 @@ const WORDS = {
 
 export function visualWords(locale: string): VisualWords {
   return WORDS[chartLang(locale)];
+}
+
+export interface MediaWords {
+  /** The click that reads a large file: `Load video · 12.3 MB`. */
+  readonly load: string;
+  readonly download: string;
+  /** The `<video>` refused the bytes (codec, or a CSP not deployed): the file stays. */
+  readonly unplayable: string;
+  readonly failed: string;
+}
+
+/** A media row's words, from its card (`Video`/`Audio` and the size, `@tentacle/core`). */
+export function mediaWords(locale: string, meta: ArtifactMeta): MediaWords {
+  const size = formatArtifactSize(meta.size);
+  const video = mediaElementOf(meta) === "video";
+  return chartLang(locale) === "it"
+    ? {
+        load: `Carica ${video ? "video" : "audio"} · ${size}`,
+        download: "Scarica",
+        unplayable: "Non si riproduce qui",
+        failed: "Non letto",
+      }
+    : {
+        load: `Load ${video ? "video" : "audio"} · ${size}`,
+        download: "Download",
+        unplayable: "Can't play here",
+        failed: "Couldn't read it",
+      };
 }

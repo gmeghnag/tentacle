@@ -49,6 +49,8 @@ const GLYPH: Readonly<Record<ArtifactKind, string>> = {
   text: "≡",
   chart: "◱",
   scene3d: "◰",
+  video: "▶",
+  audio: "♪",
   other: "▢",
 };
 
@@ -60,6 +62,8 @@ const KIND_LABEL: Readonly<Record<Exclude<ArtifactKind, "image" | "other">, stri
   text: "Text",
   chart: "Chart",
   scene3d: "3D scene",
+  video: "Video",
+  audio: "Audio",
 };
 
 const MIME_LABEL: Readonly<Record<string, string>> = {
@@ -82,6 +86,19 @@ export function formatArtifactSize(bytes: number): string {
     return `${kb} KB`;
   }
   return `${(bytes / 1_000_000).toFixed(1)} MB`;
+}
+
+/**
+ * A video/audio duration the way a player shows it: `0:02`, `3:10`, `1:02:03`.
+ * Whole seconds, rounded, never `0:00` for a clip that has any length.
+ */
+export function formatArtifactDuration(ms: number): string {
+  const total = Math.max(1, Math.round(ms / 1000));
+  const s = total % 60;
+  const m = Math.floor(total / 60) % 60;
+  const h = Math.floor(total / 3600);
+  const ss = String(s).padStart(2, "0");
+  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
 }
 
 /** An `other` label from the source's extension (display only: 1–5 alphanumerics), else `File`. */
@@ -114,7 +131,15 @@ export function artifactCard(
   if (kind === "pdf" && pages !== undefined && Number.isInteger(pages) && pages > 0) {
     parts.push(pages === 1 ? "1 page" : `${pages} pages`);
   }
-  if (kind === "image" && meta.width !== undefined && meta.height !== undefined) {
+  const media = kind === "video" || kind === "audio";
+  if (media && meta.durationMs !== undefined && meta.durationMs > 0) {
+    parts.push(formatArtifactDuration(meta.durationMs));
+  }
+  if (
+    (kind === "image" || kind === "video") &&
+    meta.width !== undefined &&
+    meta.height !== undefined
+  ) {
     parts.push(`${meta.width}×${meta.height}`);
   }
   parts.push(formatArtifactSize(meta.size));

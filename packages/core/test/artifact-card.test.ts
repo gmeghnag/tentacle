@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ArtifactMeta } from "@tentacle/protocol";
-import { artifactCard, formatArtifactSize } from "../src/artifact-card.ts";
+import { artifactCard, formatArtifactDuration, formatArtifactSize } from "../src/artifact-card.ts";
 
 const SHA = "a".repeat(64);
 
@@ -144,5 +144,44 @@ describe("artifactCard — a PDF's page count (docs/feat/mobile-file-preview-car
     const pdf = meta({ kind: "pdf", mimeType: "application/pdf", size: 1000 });
     expect(artifactCard(pdf, { pages: 0 }).line2).toBe("PDF · 1 KB");
     expect(artifactCard(pdf, { pages: 2.5 }).line2).toBe("PDF · 1 KB");
+  });
+});
+
+describe("artifactCard — video/audio (session-video SV1)", () => {
+  test("a video says Video · duration · size; an audio Audio · duration; both open", () => {
+    const video = artifactCard(
+      meta({
+        kind: "video",
+        mimeType: "video/mp4",
+        size: 72_283,
+        width: 800,
+        height: 600,
+        durationMs: 2000,
+      }),
+    );
+    expect(video.line2).toBe("Video · 0:02 · 800×600 · 72 KB");
+    expect(video.action).toBe("open");
+    const audio = artifactCard(
+      meta({ kind: "audio", mimeType: "audio/mp4", size: 4_100_000, durationMs: 190_000 }),
+    );
+    expect(audio.line2).toBe("Audio · 3:10 · 4.1 MB");
+    expect(audio.action).toBe("open");
+    expect(audio.glyph).not.toBe(video.glyph);
+  });
+
+  test("no duration or dims → just the type and size; an over-1-h clip shows hours", () => {
+    expect(artifactCard(meta({ kind: "video", mimeType: "video/mp4", size: 5000 })).line2).toBe(
+      "Video · 5 KB",
+    );
+    expect(formatArtifactDuration(400)).toBe("0:01");
+    expect(formatArtifactDuration(59_600)).toBe("1:00");
+    expect(formatArtifactDuration(3_723_000)).toBe("1:02:03");
+  });
+
+  test("an audio never shows dimensions, even if a meta carries them", () => {
+    const line = artifactCard(
+      meta({ kind: "audio", mimeType: "audio/mpeg", size: 2000, width: 10, height: 10 }),
+    ).line2;
+    expect(line).toBe("Audio · 2 KB");
   });
 });

@@ -215,6 +215,21 @@ native controls carry VoiceOver. Maestro flow `61-video-artifact.yaml` (pattern 
 `36-preview-cards.yaml`): present → poster visible → tap → viewer → play →
 screenshot; Share present.
 
+**SV2 plan fix — PENDING the orchestrator's decision (executor, 2026-12-12).** The
+first step's WebKit probe (macOS WKWebView, the PDF viewer's flags) found that a
+top-level `file:` MP4 **autoplays** — with `mediaTypesRequiringUserActionForPlayback
+= .all`, scripts off, and no `play()` call (WebKit's main-frame media document is
+exempt). That contradicts decision 2 ("no autoplay ever") and the planned
+"`play()` without a gesture refused" test. Options: **(A)** keep the top-level file
+(one-file read access, PDF isolation verbatim) and amend decision 2 to "nothing
+plays in the transcript; the viewer the user tapped open plays on open" — the tap
+is the gesture, D10 still holds; **(B)** the fallback page: our fixed script-free
+`<video controls preload="metadata">` file next to the cached copy, loaded with read
+access to that DIRECTORY (WebKit needs the page itself readable, so "read access =
+the cache file" is not feasible as written) — no autoplay (probed: `paused`, t=0),
+but a black box until tapped, more code, and a wider read grant. Recommendation:
+**A** (iOS must still be confirmed by the simulator step). Evidence in Execution.
+
 **SV3 `feat/video-web` (S).** `mediaMetaOf(row)` beside `imageMetaOf`; a block with
 `<video>`/`<audio controls preload="metadata">` on `URL.createObjectURL` of the
 verified bytes, revoked on unmount; ≤ 5 MiB read with the row, larger on tap;
@@ -275,7 +290,79 @@ Red before green on each slice (§9); the repro above is SV1's red.
 
 ## Execution
 
-*(empty — eval; filled per slice once promoted)*
+*— claude-opus-5-5, 2026-12-12* (all three slices on `eval/session-video`, as the orchestrator assigned)
+
+**Load-bearing check (re-run first): holds.** The repro above, on the base commit,
+printed the same lines (`other application/octet-stream`, `.bin`, TUI notice); the
+prototype sniff gave `video/mp4 800×600 2000 ms` (0.25 ms).
+
+**SV1 — DONE.** `packages/core/src/media-sniff.ts` (new: bounded ISO-BMFF walk —
+`moov/trak/mdia`, `mvhd`/`tkhd`/`hdlr`, ≤ 4096 boxes, depth ≤ 6, 64-bit sizes, no
+throw; `RIFF…WAVE` duration; `ID3`/MPEG frame, ADTS excluded) wired into
+`classifyArtifact` after PDF (`artifact-kind.ts`); `ARTIFACT_KINDS` += `video`,
+`audio`; `ArtifactMetaSchema.durationMs` + `MAX_ARTIFACT_DURATION_MS`
+(`protocol/src/artifact.ts`); carried by `ArtifactPresentInput` (`core/src/tool.ts`),
+`ArtifactStore.present`, `present`. Card: `Video · 0:02 · 800×600 · 72 KB`, action
+`open` (`formatArtifactDuration`). TUI `MEDIA_EXT` (open + save `.mp4/.mov/.m4a/.mp3/.wav`;
+an unmapped media mime stays save-only). Phone: `MIME_EXT` media entries, viewer
+`none` (the modal caches the verified `.mp4` and shows the Share sheet), gallery
+symbols `play.fill`/`waveform`. `protocol.json` regenerated (+5 lines, additive).
+Repro after: `video video/mp4` · `phone ext mp4` · TUI `open aaaaaaaa.mp4` · save `v8.mp4`.
+
+**SV2 — STOPPED at its first step** (the plan's own stop rule): WebKit probe
+(`.tentacle/tmp/session-video/wk-play.swift`, `wk-wrap.swift`, macOS WKWebView):
+```
+top-level file: MP4   first-frame-ready after 479 ms: {"rs":4,"w":800,"h":600,"d":2,"paused":false,...}
+no play() call        t1 @650 ms: {"rs":4,...,"paused":false,"t":0.437}  t2 @2224 ms: {"paused":true,"t":2}
+wrapper page          t1 @641 ms: {"rs":1,"w":800,"h":600,"d":2,"paused":true,"t":0}
+```
+The video autoplays → contradicts decision 2; see "SV2 plan fix" in Design. No SV2
+code written; simulator/Maestro not run (it would test a design not yet decided).
+
+**SV3 — DONE (deploy pending).** `apps/web/src/visual-web.ts`: `mediaMetaOf`,
+`isMediaBlock`, `mediaAutoRead` (≤ 5 MiB), `mediaDownloadName` (slug + type ext),
+`mediaElementOf`, `mediaWords`, `createMediaReader` (one read per key; bytes
+re-sniffed and must equal the meta's mime; held as a typed `Blob`).
+`transcript/MediaRow.tsx` (dumb: `blob:` URL made/revoked in an effect, `<video
+controls playsInline preload="metadata">`/`<audio>`, `onError` → download only,
+large file → «Carica video · N MB»); wired in `scene3d-web.ts` (`visualKind` "media",
+block row), `Scene3dRow.tsx`, `screens/Session.tsx`; `styles.css`. CSP `media-src
+blob:` in `build/harden.ts` AND `deploy/Caddyfile.web`.
+
+**Drift from Implementation (and why).**
+1. A generic brand (`isom`) whose tracks are all sound → `audio/mp4` (an
+   audio-only `.mp4` is not a video); `qt  ` → `video/quicktime`.
+2. The web CSP lives in two pinned places (`harden.ts` meta + Caddy header, equal by
+   `harden.test.ts`); the plan named only the Caddyfile.
+3. The journey builds the phone's `RemoteClient` with the app's `clientInfo` and a
+   binary sha256 instead of importing `APP_CLIENT_OPTIONS`: `connection.ts` pulls
+   native deps (`@noble/hashes`) this worktree lacks (no `apps/mobile/node_modules`).
+4. The web tests are split: `media-web.test.ts` (pure) and `media-row.test.ts` (SSR
+   markup + the real-daemon web journey). The latter (like the existing
+   `image-render`/`web-inline-visuals-journey`) does not run in this worktree
+   (`highlight.js`, mobile deps missing) — **unverified here; the gate runs it.**
+5. Not covered by a test: the `<video>` element itself and the revoke on unmount
+   (SSR runs no effects; the web tests have no DOM). Verify in a browser.
+
+**Red → green.** `media-sniff.test.ts` before wiring `classifyArtifact`: 10 pass /
+**5 fail** (exactly the `classifyArtifact` assertions) → 15/0. `harden.test.ts`
+before the CSP: 12 / **2 fail** → 14/0. The repro is SV1's end-to-end red.
+
+**Mutations (each reverted).** M1 drop the `tkhd` read → media-sniff 10/**5 fail**
+(dims). M2 unwire `sniffMedia` in `classifyArtifact` → phone journey **fail**.
+M3 the store drops `durationMs` → journey **fail** (`-"durationMs": 2000`).
+M4 web reader skips the re-sniff → media-web **fail** («mislabelled bytes»).
+
+**Tests run (narrow).** Root env: 9 files, 151 pass / 0 fail. Mobile/web with a scratch
+tsconfig (paths for the subpath imports): journey + cache-store + gallery + viewer +
+media-web, 60 / 0. Changelog tests 21/0. Lint: changed files clean. Narrow typecheck:
+changed packages files clean; `apps/web` project: no error in the changed files;
+`apps/mobile` project cannot type-check here (no expo install) — the gate's run.
+
+**Not done / owner.** Deploy of `Caddyfile.web` to web.tentacle.so (outward-facing:
+without it the web `<video>` fails and falls back to the download link). Live use on a
+real device: not reached (SV1 needs a TUI/phone session with a real render; SV2 is
+undecided). Changelog: `changelog.d/session-video.added.md` (SV1 + SV3).
 
 ## Review
 

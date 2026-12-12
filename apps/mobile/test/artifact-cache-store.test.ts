@@ -273,6 +273,14 @@ describe("shareCopy: a named copy for the share sheet", () => {
     );
   });
 
+  test("a sniffed video/audio is shared as .mp4/.mov/.m4a/.mp3/.wav, never .bin (session-video)", () => {
+    expect(artifactFileExt(meta({ kind: "video", mimeType: "video/mp4" }))).toBe("mp4");
+    expect(artifactFileExt(meta({ kind: "video", mimeType: "video/quicktime" }))).toBe("mov");
+    expect(artifactFileExt(meta({ kind: "audio", mimeType: "audio/mp4" }))).toBe("m4a");
+    expect(artifactFileExt(meta({ kind: "audio", mimeType: "audio/mpeg" }))).toBe("mp3");
+    expect(artifactFileExt(meta({ kind: "audio", mimeType: "audio/wav" }))).toBe("wav");
+  });
+
   test("the name keeps the title's own real extension when it has one", () => {
     const disk = files();
     const cache = createArtifactCache({ files: disk.port, now: () => disk.tick() });

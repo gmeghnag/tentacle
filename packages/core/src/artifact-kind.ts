@@ -12,6 +12,7 @@
  */
 import type { ArtifactKind } from "@tentacle/protocol";
 import { sniffImageType } from "./image-sniff.ts";
+import { sniffMedia } from "./media-sniff.ts";
 
 /** The kinds a caller may ask for explicitly (generated `content`). */
 export type ArtifactTextKind = "html" | "markdown" | "svg" | "text";
@@ -21,6 +22,8 @@ export interface ArtifactClassification {
   readonly mimeType: string;
   readonly width?: number;
   readonly height?: number;
+  /** Video/audio: the container's duration, in whole ms. */
+  readonly durationMs?: number;
 }
 
 /** Largest image side the wire carries (`ArtifactMetaSchema` width/height). */
@@ -201,7 +204,8 @@ function textKind(text: string, path: string | undefined): ArtifactTextKind {
 }
 
 /**
- * Classify a version's bytes. Order: image / PDF magic → binary (`other`) →
+ * Classify a version's bytes. Order: image / PDF magic → video/audio container
+ * (`sniffMedia`) → binary (`other`) →
  * the caller's text `kind` hint → text sniff (`<svg`, `<!doctype html`) →
  * extension (`.md`, `.html`, `.svg`) → `text`. HEIC is `other`: not every
  * viewer renders it.
@@ -220,6 +224,11 @@ export function classifyArtifact(
   }
   if (String.fromCharCode(...bytes.subarray(0, 5)) === "%PDF-") {
     return { kind: "pdf", mimeType: "application/pdf" };
+  }
+  // A container sniff (MP4/MOV/M4A, MP3, WAV): bounded, never throws.
+  const media = sniffMedia(bytes);
+  if (media) {
+    return media;
   }
   // A known archive signature is binary even when its first bytes decode as
   // UTF-8 (`PK\x03\x04` does): checked before the text path.

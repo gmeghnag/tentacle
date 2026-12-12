@@ -1248,6 +1248,34 @@ body,
   object-fit: contain;
   object-position: top left;
 }
+.vis-video {
+  display: block;
+  max-width: 100%;
+  max-height: 520px;
+  background: var(--c-code);
+}
+.vis-audio {
+  display: block;
+  width: min(100%, 480px);
+}
+.vis-media-bar {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  padding-top: 4px;
+  font: 12px / 1.4 var(--mono);
+  color: var(--c-sec);
+}
+.vis-media-bar a,
+.vis-media-bar button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  text-decoration: underline;
+  cursor: pointer;
+}
 .vis-renderer {
   position: fixed;
   left: -9999px;

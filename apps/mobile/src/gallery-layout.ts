@@ -65,6 +65,8 @@ const KIND_SYMBOL: Readonly<Record<ArtifactKind, IconName>> = {
   text: "doc.plaintext",
   chart: "chart.bar.xaxis",
   scene3d: "cube",
+  video: "play.fill",
+  audio: "waveform",
   other: "doc",
 };
 

@@ -128,6 +128,7 @@ export const presentTool: Tool<PresentInput> = {
         ...(input.id !== undefined ? { id: input.id } : {}),
         ...(sniffed.width !== undefined ? { width: sniffed.width } : {}),
         ...(sniffed.height !== undefined ? { height: sniffed.height } : {}),
+        ...(sniffed.durationMs !== undefined ? { durationMs: sniffed.durationMs } : {}),
       });
       return {
         content: `Presented ${JSON.stringify(input.title)} to the user as artifact ${meta.artifactId} v${meta.version} (${meta.kind}, ${formatArtifactSize(meta.size)}). They open it from the card in the transcript.`,

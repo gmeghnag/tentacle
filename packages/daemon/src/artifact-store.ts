@@ -189,6 +189,7 @@ export class ArtifactStore implements ArtifactSink, Holder {
       ...(source !== undefined ? { source } : {}),
       ...(input.width !== undefined ? { width: input.width } : {}),
       ...(input.height !== undefined ? { height: input.height } : {}),
+      ...(input.durationMs !== undefined ? { durationMs: input.durationMs } : {}),
     };
     const parsed = ArtifactMetaSchema.safeParse(candidate);
     if (!parsed.success) {

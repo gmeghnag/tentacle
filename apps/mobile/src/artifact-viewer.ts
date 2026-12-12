@@ -67,6 +67,9 @@ const VIEWER: Readonly<Record<ArtifactKind, ViewerKind>> = {
   // A scene opens as the SAME full screen a `scene3d` row opens
   // (docs/feat/scene3d-gallery.md OD5): its bytes are the canonical scene.
   scene3d: "scene3d",
+  // SV1 (docs/eval/session-video.md): a real `.mp4`/`.m4a` behind Share.
+  video: "none",
+  audio: "none",
   other: "none",
 };
 

@@ -54,6 +54,7 @@ export * from "./platform/paths.ts";
 export * from "./platform/fs-atomic.ts";
 export * from "./platform/signals.ts";
 export * from "./artifact-kind.ts";
+export * from "./media-sniff.ts";
 export * from "./artifact-card.ts";
 export * from "./artifact-csp.ts";
 export * from "./pdf-text.ts";
