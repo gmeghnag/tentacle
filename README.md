@@ -113,6 +113,7 @@ Threat model and how to report a vulnerability: [SECURITY.md](SECURITY.md).
 | Features: tools, permissions, MCP, sub-agents, skills, voice | [docs/guide/features.md](docs/guide/features.md) |
 | Scripting: `--json` messages, stable codes, exit codes | [docs/guide/scripting.md](docs/guide/scripting.md) |
 | Hooks and packages | [docs/guide/hooks-and-packages.md](docs/guide/hooks-and-packages.md) · reference: [docs/extensions.md](docs/extensions.md) |
+| Blender renders (optional package, your own Blender 5.x): `tentacle package install ./extras/blender` | [extras/blender/skills/blender/SKILL.md](extras/blender/skills/blender/SKILL.md) |
 | Architecture and design records | [ARCHITECTURE.md](ARCHITECTURE.md) |
 | Building, testing, releasing | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | What changed | [CHANGELOG.md](CHANGELOG.md) |
