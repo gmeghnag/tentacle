@@ -109,7 +109,7 @@ describe("journey: a presented MP4 reaches the phone as a video it can play/shar
 
     // The bytes the phone plays are its own verified copy.
     const bytes = await phone.readArtifact(sessionId, meta);
-    expect(Buffer.from(bytes).equals(Buffer.from(MP4))).toBe(true);
+    expect(Array.from(bytes)).toEqual(Array.from(MP4));
 
     // The tap: the card opens (not Share-only), the cache names it `.mp4`.
     const card = artifactCard(meta);
