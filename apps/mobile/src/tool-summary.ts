@@ -63,7 +63,7 @@ export const SUMMARISED_TOOLS: readonly string[] = [
   // A visual's row (chart, diagram, 3D scene) names it, never its spec — and a
   // visual the phone does not draw (an error, a spec it cannot re-validate)
   // falls back to this generic row, where the title is the honest line. From
-  // the ONE table (docs/eval/visual-api.md V1) — the TUI's cases, name for name.
+  // the ONE table (docs/feat/visual-api.md V1) — the TUI's cases, name for name.
   ...visualTitledTools(),
   // The model looks at a kept picture: its ref, never the raw args
   // (docs/feat/image-view.md D10).

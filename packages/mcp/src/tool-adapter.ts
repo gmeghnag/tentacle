@@ -23,7 +23,7 @@ const EMPTY_OBJECT_SCHEMA: Record<string, unknown> = {
 /**
  * Flatten an MCP tool result's content blocks into plain text. `imageLines` are
  * what `presentMcpImages` told the model about the result's images
- * (docs/eval/visual-api.md V3): they follow the text, and the images they cover
+ * (docs/feat/visual-api.md V3): they follow the text, and the images they cover
  * are no longer listed as dropped content.
  */
 export function flattenMcpResult(

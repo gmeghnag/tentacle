@@ -1,5 +1,5 @@
 /**
- * Which inline renderer a tool row is drawn by (docs/eval/visual-api.md V2):
+ * Which inline renderer a tool row is drawn by (docs/feat/visual-api.md V2):
  * ONE pure resolution, so `render-lines.ts` dispatches through one table
  * instead of a hand-kept `if (tool.name === …)` per visual.
  *

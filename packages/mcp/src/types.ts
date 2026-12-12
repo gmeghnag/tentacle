@@ -69,7 +69,7 @@ export interface McpContentBlock {
 export interface McpCallResult {
   readonly content?: readonly McpContentBlock[];
   readonly isError?: boolean;
-  /** Server metadata; `so.tentacle/visual` carries a visual spec (docs/eval/visual-api.md V4). */
+  /** Server metadata; `so.tentacle/visual` carries a visual spec (docs/feat/visual-api.md V4). */
   readonly _meta?: unknown;
 }
 

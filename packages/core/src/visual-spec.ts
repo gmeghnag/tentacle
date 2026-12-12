@@ -1,5 +1,5 @@
 /**
- * The validator hook of the visuals table (docs/eval/visual-api.md V4): a spec
+ * The validator hook of the visuals table (docs/feat/visual-api.md V4): a spec
  * that did NOT come from our own tool (an MCP server's
  * `_meta["so.tentacle/visual"]`) is run through OUR validator and, if valid,
  * becomes the canonical artifact the built-in tool itself would present. Third

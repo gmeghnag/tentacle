@@ -1,5 +1,5 @@
 /**
- * The ONE table of the session's built-in visuals (docs/eval/visual-api.md V1):
+ * The ONE table of the session's built-in visuals (docs/feat/visual-api.md V1):
  * every per-client name list a visual must join derives from it, so a new
  * visual is one entry here plus its renderers — never a hunt through the lists
  * (the `visuals` tool group, the never-to-a-child rule, the TUI's solo rows,

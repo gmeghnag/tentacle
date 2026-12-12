@@ -1364,7 +1364,7 @@ export function RowFallback({ palette }: { readonly palette: Palette }): JSX.Ele
 }
 
 /**
- * The phone's inline view per visual (docs/eval/visual-api.md V2): a new inline
+ * The phone's inline view per visual (docs/feat/visual-api.md V2): a new inline
  * visual is one entry here (the `Record` makes a missing one a type error).
  */
 const INLINE_VIEWS: Readonly<Record<PhoneInlineVisual, (props: RowProps) => JSX.Element | null>> = {
@@ -1391,7 +1391,7 @@ export function TranscriptRow(props: RowProps): JSX.Element | null {
     case "reasoning":
       return <ReasoningRowView {...props} />;
     case "tool": {
-      // ONE resolution (docs/eval/visual-api.md V2); `undefined` ⇒ the generic row.
+      // ONE resolution (docs/feat/visual-api.md V2); `undefined` ⇒ the generic row.
       const visual = phoneInlineVisualOf(props.row);
       const View = visual === undefined ? ToolRowView : INLINE_VIEWS[visual];
       return <View {...props} />;

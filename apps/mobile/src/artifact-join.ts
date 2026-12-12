@@ -84,7 +84,7 @@ export function phaseOfError(error: unknown): ArtifactPhase {
 
 /**
  * Will a mount's join change anything? A card-less `present` row, or a card-less
- * MCP row (an MCP image is presented as an artifact, docs/eval/visual-api.md V3),
+ * MCP row (an MCP image is presented as an artifact, docs/feat/visual-api.md V3),
  * is the only thing the list can fill, so a session with neither (or a fresh
  * live one) asks the daemon nothing (the TUI's `needsArtifactJoin`).
  */

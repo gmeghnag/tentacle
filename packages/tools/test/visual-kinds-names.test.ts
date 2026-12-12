@@ -1,5 +1,5 @@
 /**
- * docs/eval/visual-api.md V1: the core `VISUAL_KINDS` table names the tools by
+ * docs/feat/visual-api.md V1: the core `VISUAL_KINDS` table names the tools by
  * string (core never imports `@tentacle/tools`), so pin it to the tools' own
  * constants here — a renamed tool fails this file, not a client at runtime.
  */

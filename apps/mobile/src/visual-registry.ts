@@ -1,6 +1,6 @@
 /**
  * Which inline view a phone (and web) tool row is drawn by
- * (docs/eval/visual-api.md V2): ONE pure resolution over the core visuals
+ * (docs/feat/visual-api.md V2): ONE pure resolution over the core visuals
  * table (V1), so `TranscriptRow` maps a kind to its component instead of a
  * hand-kept `if (row.name === …)` per visual.
  *

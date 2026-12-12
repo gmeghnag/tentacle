@@ -1,5 +1,5 @@
 /**
- * MCP `image` content → artifacts the user sees (docs/eval/visual-api.md V3).
+ * MCP `image` content → artifacts the user sees (docs/feat/visual-api.md V3).
  *
  * The bytes are presented through the SAME `ArtifactSink` `present` uses, so
  * origin, persistence and the client's sha check are exactly `present`'s (a pod

@@ -1,5 +1,5 @@
 /**
- * docs/eval/visual-api.md V1: every name list a visual joins DERIVES from the
+ * docs/feat/visual-api.md V1: every name list a visual joins DERIVES from the
  * one `VISUAL_KINDS` table, and each derived list equals the literal it
  * replaced — so the move is behaviour-neutral, and dropping a visual from the
  * table drops it from every list at once.

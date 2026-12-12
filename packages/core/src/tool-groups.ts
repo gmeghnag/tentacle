@@ -22,7 +22,7 @@ export const TOOL_GROUPS: Readonly<Record<string, readonly string[]>> = {
   ],
   shell: ["shell", "shell_output", "shell_kill"],
   schedule: ["schedule_create", "schedule_control"],
-  // Derived from the ONE visuals table (docs/eval/visual-api.md V1).
+  // Derived from the ONE visuals table (docs/feat/visual-api.md V1).
   visuals: visualGroupTools(),
   context_reset: ["context_reset"],
   move_session: ["move_session"],

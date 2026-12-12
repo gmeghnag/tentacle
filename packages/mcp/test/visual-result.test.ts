@@ -1,5 +1,5 @@
 /**
- * docs/eval/visual-api.md V3: an MCP `image` block reaches the user as an
+ * docs/feat/visual-api.md V3: an MCP `image` block reaches the user as an
  * artifact through `present`'s sink, its type SNIFFED (never the server's
  * claim); the model is told what was shown. RED on the old `flattenMcpResult`
  * (which dropped every image as `[non-text MCP content: image]`).

@@ -1,5 +1,5 @@
 /**
- * CORE USER JOURNEY (AGENTS §8) of docs/eval/visual-api.md V3: the model calls
+ * CORE USER JOURNEY (AGENTS §8) of docs/feat/visual-api.md V3: the model calls
  * an MCP tool whose server answers with an image → the real daemon
  * (`SessionHost` + `Connection`, built with NO persister: the pod daemon's
  * shape) presents it through the session's own artifact store → the TUI (a real

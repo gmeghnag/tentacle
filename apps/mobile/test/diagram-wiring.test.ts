@@ -149,7 +149,7 @@ describe("diagram WebViews: one renderer with a bridge, an inert display", () =>
 
   test("the transcript branches diagram calls; the session screen mounts one renderer", () => {
     const row = code("screens/transcript/TranscriptRow.tsx");
-    // One registry dispatch (docs/eval/visual-api.md V2), not a per-tool `if`.
+    // One registry dispatch (docs/feat/visual-api.md V2), not a per-tool `if`.
     expect(row).toContain("  diagram: DiagramRowView,\n");
     expect(row).toContain("const visual = phoneInlineVisualOf(props.row);");
     expect(row).toContain("if (view === null) {\n    return <ToolRowView {...props} />;");

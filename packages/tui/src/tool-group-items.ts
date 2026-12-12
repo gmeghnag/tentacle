@@ -50,7 +50,7 @@ export interface GroupProjectOptions {
 }
 
 // Names that draw THEMSELVES in the reply (a block) or own a panel: always a row of their own.
-// The visuals come from the ONE table (docs/eval/visual-api.md V1).
+// The visuals come from the ONE table (docs/feat/visual-api.md V1).
 const SOLO_NAMES: ReadonlySet<string> = new Set(["agent_task", ...visualDrawTools()]);
 
 function inputOf(item: DisplayItem, askedCallId: string | undefined): GroupInput {

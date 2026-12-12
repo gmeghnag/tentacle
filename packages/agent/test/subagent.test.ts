@@ -350,7 +350,7 @@ describe("createSubagentRunner", () => {
     expect(readOnlyType("reader")).toBe(true);
   });
 
-  // docs/eval/visual-api.md V1: every drawing tool of the ONE visuals table is
+  // docs/feat/visual-api.md V1: every drawing tool of the ONE visuals table is
   // withheld from a child, and naming it keeps a type read-only.
   test("a child is never offered a chart, diagram or 3D scene", async () => {
     const { env } = recordingEnv();

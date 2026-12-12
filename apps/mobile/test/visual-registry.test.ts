@@ -1,5 +1,5 @@
 /**
- * docs/eval/visual-api.md V2 (phone): one pure resolution of a tool row's
+ * docs/feat/visual-api.md V2 (phone): one pure resolution of a tool row's
  * inline view; an unknown / MCP / `present` row ⇒ the generic tool row (which
  * shows an attached artifact's card).
  */

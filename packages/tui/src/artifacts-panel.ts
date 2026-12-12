@@ -119,7 +119,7 @@ const MCP_TOOL_PREFIX = "mcp__";
 
 /**
  * Does this transcript have a `present` row — or an MCP row, whose image is
- * presented as an artifact (docs/eval/visual-api.md V3) — still waiting for its
+ * presented as an artifact (docs/feat/visual-api.md V3) — still waiting for its
  * card? The mount join asks the daemon ONLY then (docs/feat/model-artifacts.md
  * D8): a fresh or card-less session makes no `artifact/list` call at all, so the
  * resume path costs nothing where it can change nothing.

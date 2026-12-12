@@ -1,5 +1,5 @@
 /**
- * docs/eval/visual-api.md V2 (TUI): one pure resolution of a row's inline
+ * docs/feat/visual-api.md V2 (TUI): one pure resolution of a row's inline
  * renderer. The rendering itself is pinned unchanged by `chart-lines`,
  * `diagram-lines` and `scene3d-row` tests; this file pins the resolution and
  * the fallback (an unknown / MCP / `present` row ⇒ the generic row).

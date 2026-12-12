@@ -145,7 +145,7 @@ describe("scene3d WebViews", () => {
 
   test("the transcript branches scene3d calls; the session screen mounts one renderer", () => {
     const row = code("screens/transcript/TranscriptRow.tsx");
-    // One registry dispatch (docs/eval/visual-api.md V2), not a per-tool `if`.
+    // One registry dispatch (docs/feat/visual-api.md V2), not a per-tool `if`.
     expect(row).toContain("  scene3d: Scene3dRowView,\n");
     expect(row).toContain("const visual = phoneInlineVisualOf(props.row);");
     expect(row).toContain("const view = scene3dRowView(tool, {");

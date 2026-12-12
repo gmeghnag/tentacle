@@ -60,7 +60,7 @@ import type { ResultTransform } from "./result-pipeline.ts";
 import { classOf, isReadClass } from "./round-plan.ts";
 import { SessionGrants } from "./session-grants.ts";
 
-/** The visuals' drawing tools, never given to a child (docs/eval/visual-api.md V1). */
+/** The visuals' drawing tools, never given to a child (docs/feat/visual-api.md V1). */
 const VISUAL_DRAW_TOOLS: readonly string[] = visualDrawTools();
 
 /** A kind of sub-agent: its system prompt and the tools it may use. */
@@ -532,7 +532,7 @@ export function createSubagentRunner(deps: SubagentDeps): {
         // transcript, and a child's steps are not rows there: a child's output
         // is its report to the parent, which can draw it (model-artifacts.md
         // Q13, model-charts.md D3/Q7, model-diagrams.md D2, scene3d-phone-viewer).
-        // ONE table: docs/eval/visual-api.md V1.
+        // ONE table: docs/feat/visual-api.md V1.
         VISUAL_DRAW_TOOLS.includes(tool.name) ||
         // A child has no tool-image store (it is built without `attachments`),
         // so its markers carry no ref to view (docs/feat/image-view.md D9).

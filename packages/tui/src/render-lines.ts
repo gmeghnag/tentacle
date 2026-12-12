@@ -1102,7 +1102,7 @@ function groupLines(group: ToolGroupItem, opts: RenderOptions): string[] {
 }
 
 /**
- * The TUI's inline renderer per visual (docs/eval/visual-api.md V2): a new
+ * The TUI's inline renderer per visual (docs/feat/visual-api.md V2): a new
  * inline visual is one entry here (the `Record` makes a missing one a type
  * error). Each returns `undefined` for a call it cannot draw ⇒ the generic row.
  */
@@ -1123,7 +1123,7 @@ function toolLines(tool: ToolItem, opts: RenderOptions): string[] {
   // part of the reply, not a tool block. Its caption (the title · type) is row
   // 0, so it is the row a click toggles. A 3D scene draws its own ONE row
   // (docs/feat/scene3d-tui-browser.md). ONE dispatch through the visuals
-  // registry (docs/eval/visual-api.md V2); `undefined` ⇒ the generic row.
+  // registry (docs/feat/visual-api.md V2); `undefined` ⇒ the generic row.
   const visual = tuiInlineVisualOf(tool);
   const drawn = visual === undefined ? undefined : INLINE_RENDERERS[visual](tool, cols, opts);
   if (drawn !== undefined) {

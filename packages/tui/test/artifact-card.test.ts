@@ -191,7 +191,7 @@ describe("S6a: a resumed transcript joins its cards from the daemon's list", () 
     expect(toolOf(items).detail).toEqual({ kind: "artifact", artifact: m });
   });
 
-  test("a card-less MCP row asks for the list too (docs/eval/visual-api.md V3)", () => {
+  test("a card-less MCP row asks for the list too (docs/feat/visual-api.md V3)", () => {
     const mcpRow = (detail?: ToolItem["detail"]): ToolItem => ({
       kind: "tool",
       id: "c3",
