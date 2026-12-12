@@ -325,4 +325,43 @@ connection, computer-store, bundle-node-free → **87 pass, 0 fail**.
 
 ## Review
 
-*— pending (mandatory fresh-context; red-team F1/F2: the demo can never reach a real computer/relay or persist)*
+*— claude-opus-5-5, 2026-12-12* (fresh context; the same model family as the
+planner, not the executor, which was deepseek)
+
+**Verdict: REQUEST-CHANGES**: the branch cannot be merged yet. The logic slice
+(Design 1–5) holds, but the feature is not built yet.
+
+1. **MEDIUM: the feature cannot be reached, yet the branch ships its
+   changelog.** `changelog.d/mobile-demo-mode.added.md:1` announces «Try the
+   demo». Design 6/7 are still missing (no `App.tsx` branch in `LINKS.open`, no
+   `linkEffects` call sites, no entry/badge/exit). So are the Maestro journey
+   `61-demo.yaml` (§8/§10), T5's app-level half and live use. Failure: if this is
+   merged now, the next release notes describe a button that does not exist.
+   Nothing in the app calls `openDemoComputer`, `linkEffects` or `isDemo`
+   (only the store guard does). The remaining step needs the owner's mockup
+   pick (OD7).
+
+**Gate (scoped):** the 6 touched test files: 87 pass / 0 fail. `bun run lint`:
+clean. `bun run typecheck`: clean. Full `bun run test` and the e2e simulator
+gate were not run. No demo flow exists to run, and the `linkOver` refactor of
+`openComputer` is covered by `connection.test.ts`.
+
+**Mutation:** dropping `refuseDemo` from `setLastAddress` makes
+`demo-scope.test.ts` fail (1 fail). Reverted, and `git status` is clean. I did
+not re-run the executor's 4 mutations.
+
+**Attacks tried:**
+- **F1 (network):** `openDemoComputer` has no socket dependencies. A redial is
+  `world.dial()` (in memory), and a dial after close rejects. Holds.
+- **F2 (store):** every store writer refuses the id. `isDemo` is an exact match,
+  so a project-style id `tentacle-demo.<hex>` would not be refused. This is
+  low: no demo path creates one.
+- **§7 one session path:** `linkOver` is the single place `RemoteClient` is
+  built, and `APP_CLIENT_OPTIONS` is unchanged. Holds.
+- **§7 blocking:** the peer sends `permission_request` as mandatory only to a
+  client that declared it, and otherwise skips the ask (F5). Holds.
+- **Privacy:** no owner IP, user name, host name or key path appears in the
+  diff. `/Users/demo/…` is a placeholder.
+
+**Executor:** reported the scope it had not built honestly («Not done (round
+2)»), and documented its drift.
