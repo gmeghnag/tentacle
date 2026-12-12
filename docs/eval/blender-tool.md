@@ -196,7 +196,41 @@ A skill shipped in a package reaches the model with no core change. The chain:
 
 ## Execution
 
-*— (empty until the eval is promoted to `feat/blender-skill`)*
+*— claude-opus-5-5, 2026-12-12*
+
+**Load-bearing check, re-run: holds.** `skillRoots` appends package roots as user scope (`packages/config/src/skills-scan.ts:74-76`), `load.ts:763-765` derives them from `join(p.dir, "skills")`, and `loadPackage` (`packages.ts:177`) checks the manifest name against the dir name. **Repro (feat):** `ls extras` → `No such file or directory` before this task.
+
+As built, in order:
+
+1. **T1, red first.** `packages/config/test/extras-blender.test.ts` is 4 tests. They use the real `loadPackage(dir, "blender")`, `scanSkills` and `splitFrontmatter`. They check: a valid package; exactly one model-invocable skill `blender` that lists `notes-5x.md` and `run.py`; a body ≤ 8k that names `present`, `image_view`, `fs_read`, `fs_write`, `fs_edit` and `--version`; and every always-allow line is a negation. A fourth test keeps the notes ≤ 8k. Before the files existed: `0 pass, 4 fail` (the first failed with `package rejected: no tentacle-package.json`).
+2. **The package** `extras/blender/`:
+   - `tentacle-package.json`;
+   - `skills/blender/SKILL.md` (body ≈ 3.2k chars): locate, write, run, look, fix, present, optional `.glb`;
+   - `notes-5x.md` (2.7k): layered actions and channel bags, engine names, denoise, Principled input renames, auto-smooth, `use_clamp_overlap`, the compositor node group, glTF;
+   - `run.py`: runs the script with `runpy`, renders a still if the script did not, prints `OK <png> <w>x<h>` or `ERROR` plus a 12-line traceback tail, and exits non-zero through `os._exit`.
+   After this step T1 was `4 pass`.
+3. **Mutation checks** (edited in place, then reverted by the same sed; T1 green again after each, 4/4):
+   - manifest `"name": "blendr"` → `3 pass 1 fail` (`name "blendr" ≠ directory "blender"`);
+   - SKILL.md `Never ask the user for an always-allow` → `Ask the user for an always-allow` → `3 pass 1 fail` (`expect(received).toEqual(expected)` on the always-allow filter).
+4. `README.md`: one row in the Documentation table (the install command). `changelog.d/blender-tool.added.md`.
+5. Narrow tests: `extras-blender`, `packages`, `changelog`, `changelog-guard`, `coverage-badges` → 62 pass, 0 fail. `biome check` on the changed TS/JSON is clean.
+
+**Drift from Implementation:**
+
+- **Slug.** The fragment is `blender-tool.added.md`, not `blender-skill`: the executor brief names the task `feat/blender-tool`.
+- **Doc location.** This doc stays at `docs/eval/`. The `git mv` to `docs/feat/` is the promotion, and that is the orchestrator's step.
+- **T1 checks more than planned.** It also checks the skill's file list and the notes size.
+- **`run.py` does not use `--python-exit-code`.** It exits with `os._exit`, so the shell sees the failure. SKILL.md still uses `--python-exit-code 1` for direct runs.
+
+**Not verified:**
+
+- **Live use was not reached.** This agent's sandbox blocks access to `/Applications`, so no Blender ran here. That means `run.py` is unexecuted, and the `notes-5x.md` API facts are from the executor's knowledge, not the bench: the channel-bag helper `anim_utils.action_get_channelbag_for_slot`, `scene.compositing_node_group`, and `BLENDER_EEVEE` as the 5.x name.
+- **How to verify, on the owner's Mac:**
+  1. `tentacle package install ./extras/blender`.
+  2. Ask for the cup and the V8 animation.
+  3. Check the PNG card on the phone.
+  4. Run `blender -b --factory-startup -P extras/blender/skills/blender/run.py -- render/x.py render/x.png` once.
+- The task stays `execution` until this is done.
 
 ## Review
 
