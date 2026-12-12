@@ -134,7 +134,7 @@ describe("browser action tools (B5)", () => {
       return {};
     });
     const t = tools(backend, spyAsk().ask);
-    const r = await t.exec("browser_click", { tab: 5, x: 1, y: 2 });
+    const r = await t.exec("browser_click", { tab: 5, ref: "e1" });
     expect(r.isError).toBe(true);
     expect(String(r.content)).toContain("NOT the one checked");
   });

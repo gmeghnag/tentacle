@@ -192,7 +192,60 @@ Each test is written RED first on this branch's base. The fakes are the ones alr
 
 ## Execution
 
-*— pending*
+*— claude-opus-5-5, 2026-12-12*
+
+**Load-bearing check (re-run first): HOLDS.** `shoot` stores one variant (`variants: { high }`) and `putTool` aliases `low` to it (`attachment-store.ts:465-466`); `inspectImageFile` refuses (never rescales) an image over `maxEdge` (`core/src/image-file.ts:261`); both capture paths are unclipped (`ops.js` `captureVisibleTab` / `Page.captureScreenshot` with no `clip`).
+
+**Red first** (before any production edit):
+- `packages/tools/test/browser-coords.test.ts` (new): `13 fail / 1 pass` (the pass is the ref-click control).
+- `apps/browser-extension/test/page.test.ts`, 10 new tests: `10 fail`.
+- `apps/browser-extension/test/ops.test.ts`, 2 new tests: `2 fail`.
+
+**As built, in dependency order:**
+1. `packages/browser/src/link-schema.ts`: new `ShotView` (`doc,w,h,sx,sy`, optional `shot` id); `read.cursor?` (≤128); `click.view?`.
+2. `apps/browser-extension/src/page.js`:
+   - a per-instance `nonce`;
+   - `kind: "view"`;
+   - `resolve` refuses x,y with no `view`, and checks the view (navigated / resized / scrolled ±1 px) BEFORE `elementFromPoint`;
+   - stale-ref wording: an empty ref map → «previous page», otherwise → «gone»;
+   - `behavior: "instant"` on `scrollIntoView`, `scrollingElement.scrollTo` and the window fallback (now an options object);
+   - `outline()` pages by offset, 400 lines and budget (one header-room reserve of 200 chars; at least one line). `read` returns `outline: {from,to,total,next?}` and no longer slices the outline text.
+3. `apps/browser-extension/src/ops.js`:
+   - `touchable` uses `url || pendingUrl`, with «still loading» for a loading tab with no URL or `about:blank`;
+   - `shot` measures `view` before and after the capture. Equal → `view`; different → `view: null` + «the page moved during the capture»; a failed measure → `view: null` + note. The picture never fails because of it.
+4. `apps/browser-extension/manifest.json`: 0.5.0. No test pins the version.
+5. `packages/tools/src/browser.ts`:
+   - pure `fitShot` / `mapShotPoint` / `toCss` at module level;
+   - per-session `shotsBy` + `shotSeq`;
+   - the `shoot` text (`screenshot sN of tab T · W×H px (viewport …, ×k, DPR d) · browser_click x,y are pixels of THIS image`, or `coordinates unavailable for this shot (<reason>) — click by ref`);
+   - click `shot?`, mapping before the probe, refusals, and the `at (x,y) in sN → CSS (cx,cy)` result;
+   - the scroll hint, the `refs from before are gone` suffix, and read `cursor` (with the old-extension note and the «outline only» note);
+   - the descriptions.
+6. `packages/cli/src/browser-host.ts`: unchanged. It forwards the `HubOp.safeParse` output, so the schema fields are enough.
+7. `docs/eval/browser-efficiency.md` (the E2 row) and `changelog.d/browser-click-coords.fixed.md`. No `@tentacle/protocol` change, so `protocol.json` is untouched and there is no `protocol.d/` note.
+
+**Drift from Implementation (and why):**
+- **Matrix tolerance.** The plan's «±1 CSS px» cannot hold once one image pixel spans more than 2 CSS px (e.g. 2560 CSS px into a 768-px image gives ×3.33). The test asserts the exact property instead: the mapped point is within `max(1, k/2 + 0.5)` of P, i.e. inside the CSS cell of the image pixel holding P. The REPORT case is pinned exactly at (1520,843), as the plan's own result-line example gives.
+- **Scroll hint.** «already at top/bottom» needs `maxY > 0`. With `maxY 0` (atTop and atBottom both true) the page itself never scrolls, which is the inner-scroller signal, so the «pass a ref» hint stays. The existing test `scroll: an inner-scroller page…` relies on this.
+- **Unusable shot.** It is not cleared but stored with its reason, so a later click says WHY x,y can't be used (e.g. the F1 «update the extension»).
+- **Outline header.** It appears only when more elements remain or a cursor was given. A short outline with no cursor is byte-identical to before, so existing outputs keep their shape. The old-extension check (F1) reads the reply's new `outline` object, not the header text.
+- **Existing tests updated to the new contract** (no behaviour they protected was dropped):
+  - the x,y page tests now pass a `view`;
+  - «stale»/«unknown» became «gone»;
+  - the old cap header became the cursor header;
+  - `scrollIntoView` now carries `behavior`;
+  - the active-tab shot now carries `view` and two `msg 5 view` calls;
+  - the shot text is `s1 … 1×1 px`;
+  - `browser-actions` «acted on other» uses a ref (an unmapped x,y is now refused).
+
+**Mutations (§9), each reverted:**
+- `toCss(x, 1, …)` (kx := 1) → `browser-coords`: REPORT case + matrix **fail** (2 fail / 12 pass).
+- Drop `behavior: "instant"` from `scrollingElement.scrollTo` → page: `scrollTo is instant` **fails**.
+- `url || pendingUrl` → `??` → ops: `a loading tab is not called a browser page` **fails**.
+
+**Green:** `bun test apps/browser-extension/test/ packages/tools/test/browser{,-coords,-actions,-outcome-journey,-switches}.test.ts packages/browser/test packages/cli/test/browser-host.test.ts` → `305 pass, 0 fail`. `bunx biome check` on the changed files is clean. `tsc --noEmit` reports no errors in the touched files. The full gate is the orchestrator's.
+
+**Unverified:** the live use on the real target (extension 0.5.0 on the owner's Chrome) is still owed by the orchestrator, as listed above. It covers a smooth-scroll page, a click by shot pixels, and the paged homepage outline.
 
 ## Review
 

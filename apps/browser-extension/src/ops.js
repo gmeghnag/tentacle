@@ -86,7 +86,12 @@ export function createOps({
     } catch {
       return { error: "the user closed this tab" };
     }
-    if (!isTouchable(t.url ?? t.pendingUrl)) {
+    // `||`: a new tab that has not committed has `url: ""`, its target in `pendingUrl`.
+    const url = t.url || t.pendingUrl;
+    if (!isTouchable(url)) {
+      if (t.status === "loading" && (!url || url === "about:blank")) {
+        return { error: "this tab is still loading — read it again in a moment" };
+      }
       return { error: "this page cannot be read (browser or extension page)" };
     }
     return { tab: t };
@@ -375,9 +380,35 @@ export function createOps({
 
   // ---- screenshot: the visible tab without the debugger; a background one with it --
 
+  /** The page's view (docs/fix/browser-click-coords.md), or an error string; never throws. */
+  async function measure(tab) {
+    try {
+      const r = await pageOp(tab, { kind: "view" });
+      return r.ok && r.result && typeof r.result === "object" ? r.result : String(r.error);
+    } catch (e) {
+      return String(e?.message ?? e);
+    }
+  }
+
+  /**
+   * The view a shot's pixels map to: measured before AND after the capture,
+   * kept only when both agree (a page that moved meanwhile is no mapping).
+   */
+  function viewOf(before, after) {
+    if (typeof before === "string" || typeof after === "string") {
+      const why = typeof before === "string" ? before : after;
+      return { view: null, viewNote: `the page could not be measured (${why.slice(0, 80)})` };
+    }
+    if (JSON.stringify(before) !== JSON.stringify(after)) {
+      return { view: null, viewNote: "the page moved during the capture" };
+    }
+    return { view: before };
+  }
+
   async function shot(op) {
     const g = await touchable(op.tab);
     if (g.error) return fail(g.error);
+    const before = await measure(op.tab);
     let data;
     let via;
     if (g.tab.active) {
@@ -402,7 +433,13 @@ export function createOps({
       touch(op.tab);
     }
     if (typeof data !== "string" || data === "") return fail("Chrome returned no picture");
-    return ok({ mimeType: "image/jpeg", data: await scale(data, op.maxEdge), via });
+    const after = await measure(op.tab);
+    return ok({
+      mimeType: "image/jpeg",
+      data: await scale(data, op.maxEdge),
+      via,
+      ...viewOf(before, after),
+    });
   }
 
   // ---- one response body (full tier only) ---------------------------------------
