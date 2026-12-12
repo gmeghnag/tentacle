@@ -579,3 +579,21 @@ and how to fix it. Type: fix · Size: S · Blast: contained · Suited: Sonnet.
 
 How the planner behaved: one prototype iteration (v1 → v2 error text) driven by
 the bench's own failures; both runs are reported.
+
+## Review
+
+*— claude-opus-5-5, 2026-12-12* (fresh context; the S1+S2 code on this branch, `git diff main...HEAD`)
+
+**Verdict: REQUEST-CHANGES** — the gate is red (2 fails, both from this diff).
+
+1. **HIGH: `bun run test` red, tool-name parity.** `packages/agent/test/tool-names-parity.test.ts:21`: the exported `SCENE3D_MOTION_TOOL_NAME` is missing from `BUILTIN_TOOL_NAMES` (`@tentacle/config`, fed by `packages/core/src/tool-groups.ts:23`, where `visuals` lists `scene3d_physics` but not `scene3d_motion`). What goes wrong: with the `visuals` group off, `scene3d` is disabled but `scene3d_motion` is still offered when the gate fires. A model can then load a format it cannot use, and `disabledTools: ["scene3d_motion"]` is not a known name. Fix: add it to `visuals` and update the pinned lists (`capabilities.test.ts:333`, `tool-groups.test.ts`, `load.test.ts`, `tool-toggles.test.ts`, `pending-capabilities.test.ts`).
+2. **HIGH: `bun run test` red, web CSP drift.** `apps/web/test/harden.test.ts:122`: the regenerated renderer changed the bundled script's sha256, but the web Caddy header still carries the old hash (`3G1i…`, the computed one is `ZYPW…`). What goes wrong: once deployed, the web's CSP blocks the scene3d page script, and EVERY 3D scene on the web (static ones too) fails to render. `apps/web` is not in this diff, so `main` is green here.
+3. **MEDIUM: the plan's merge gate was not run.** The S1 bench gate (Implementation › Tests: static n = 90 per arm, motion ≥ 15/18, physics still ≥ 15/18) is listed as "not run" in Execution. It is a pre-merge condition and needs the owner's live endpoint.
+4. **MEDIUM (process, AGENTS §10):** code is on `eval/scene3d-motion`, and the doc is still in `docs/eval/`. Promotion means `git mv` to `docs/feat/` plus a `feat/…` branch. S1 and S2 are bundled on one branch, against the plan's one-slice-per-branch.
+
+**Gate:** touched files 120 pass / 0 fail. Full `bun run test`: 27128 pass, 24 skip, **2 fail** (above). `bun run lint` clean; `bun run typecheck` clean. The mobile e2e gate was not run: no `apps/mobile` change except the regenerated asset (S3 not started).
+**Mutation (§9), each reverted, tree byte-identical (`git status` empty):** crank pin `qAxis(u,-th)` → the V8 property test fails. `MotionRun` restart not resetting `t` → the restart-bitwise test fails. Dropping the `gir…` word → the gate test fails.
+**Premises checked:** the base description and schema shas are still pinned (green). Canonical order is motion LAST (`canonical.ts:146`). The one validator entry (`validate.ts:750`) is TRUE. `syncMeshes`/`newRun` reuse is TRUE (`driver.ts:596-620`).
+**Attacks tried:** follow loop A↔B → error + client `invalid` (holds). Geared over the cap (20000 rpm × 2) → error (holds). Rod = crank, or rod = another piston → error (holds). `v:2` → client `newer` (holds). Motion + physics → tool error (holds). Client: physics kept, motion dropped; the standalone toolbar then shows the `invalid` notice over a working physics scene (`driver.ts:983`). This needs hand-written input, so it is low. End-to-end trace of `MOTION_EXAMPLE`: tool → canonical → client round-trip is byte-equal; rod error 2.8e-17; k = 1/10.
+**§7:** no protocol, persistence or broker change. The scene stays bounded data under client-mode validation. Before S3 the phone shows the physics capsule for a motion scene, with no speed control (accepted interim).
+**Executor:** the code is clean, pure modules follow the §7 split, and the tests are non-vacuous. It reported the bench gate as not run honestly, but it called the gate "the orchestrator's script" and did not run the full suite, which would have caught #1 and #2.
