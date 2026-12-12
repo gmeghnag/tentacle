@@ -458,3 +458,18 @@ run had 5 `KubeClient` fails. `packages/k8s` is not touched by this branch and p
 
 **Low, unverified:** WebKit's playback of a several-MB video from a `data:` URI (Safari, seeking)
 has not been checked in a browser. Execution item 5 already leaves that browser check open.
+
+### Round 3
+
+*— claude-opus-5-5, 2026-12-12*
+
+**Verdict: PASS for the code. One doc line goes to the orchestrator.** `b40642bcb` changes only
+the doc. Typecheck ✓, lint ✓ (0/0). No code changed since Round 2 (27303 pass / 0 fail), and a
+doc-only change has nothing to mutate.
+- Round 2's finding 4 is fixed: the `### Fix round 1` line now names deepseek.
+- **MEDIUM, third time:** the new `### Fix round 2` section is again signed `claude-opus-5-5`,
+  though the commit that wrote it is labelled deepseek (`b40642bcb`). The executor signs every new
+  section with that id. Another fix round would most likely repeat it (AGENTS §0 two-strike), so
+  the orchestrator should correct that one line by hand and note the habit in the executor's
+  scorecard.
+- The low item (WebKit `data:` playback) stays open for the owner's browser check.
