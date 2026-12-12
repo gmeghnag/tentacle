@@ -1,6 +1,6 @@
 # feat/browser-action-outcomes — actions return their outcome; `open` waits for load (E3)
 
-> **Status:** implementation (APPROVED — orchestrator, delegated by the owner 2026-12-11)
+> **Status:** done (merged 05290624; live use PASS 2026-12-12)
 > **Branch:** `feat/browser-action-outcomes`
 > **Size:** M · **Blast:** load-bearing · **Suited:** Opus plans + executes; MANDATORY fresh-context Review red-teaming the gate ordering and the single broker (AGENTS §7), with a before/after on a real agent task
 > **Changelog:** `changelog.d/browser-action-outcomes.changed.md`
@@ -353,6 +353,15 @@ Dropped while writing it: a «refusal while the tab is closed» test — it
 exercises the pre-existing no-reply branch (the close wakes the wait before
 the reply lands; a closed tab cannot reply in Chrome), not this finding.
 The SPA `pushState` question and live use stay as the Review states.
+
+### Live use (2026-12-12)
+
+*— claude-opus-5-5, 2026-12-12 (orchestrator)*
+
+Owner's Chrome, extension 0.4.0 (installed by `tentacle browser setup` and reloaded by the owner; the first real run earlier that day still had 0.3.1, so E3's extension half was not live then), daemon 0.14.0+ccd3a72f, model Qwen4 (assistant profile), via the daemon MCP `session_start`; the owner approved the open on the phone. Tool results quoted by the model:
+`browser_open` → `opened tab … · https://www.ilmessaggero.it/ · Il Messaggero · loaded`;
+`browser_click e22` (first headline) → `clicked Sarà Sanremo, le pagelle dei look… on tab …` + `navigated to https://www.ilmessaggero.it/schede/sara_sanremo_pagelle_look_…-9945803.html · Sarà Sanremo, pagelle look: … · loaded`.
+**PASS:** open waits for load; a click reports the navigation, the final URL and the load in the same result.
 
 ## Review
 
