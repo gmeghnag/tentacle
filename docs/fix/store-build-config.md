@@ -74,7 +74,16 @@ Red first (on current `main`, before touching `app.json`): the three new/changed
 
 ## Execution
 
-*— (executor)*
+*— claude-sonnet-5-5, 2026-12-12*
+
+- Load-bearing greps re-run: `NSSupportsLiveActivities` only in `app.json` + tests; no `src/`/`modules/`/`targets/` reader; `mode` read nowhere in JS. Holds.
+- Red (tests edited first, `app.json` untouched): `Received: true` (flag), `Expected "1.0.0" / Received undefined`, `Expected "production" / Received "development"` ×2 (app-config + pairing-guards) — value assertions, not import errors.
+- Green: `app.json` — flag removed, mode `production`, `"version": "1.0.0"` after slug. `bun test app-config pairing-guards`: 34 pass, 1 fail.
+- The 1 fail ("prebuild generates ONLY the notification-service target") is environmental: `@bacons/apple-targets` cannot be resolved because `apps/mobile/node_modules` is not installed in this worktree; it fails identically before my edits (seen in the red run). Not caused by this change.
+- Mutation: the red run above is the mutation of the old values (flag `true`, mode `development`, version absent), each turning exactly its test red; reverting to the new values is green.
+- Biome on the 3 touched files: clean.
+- Prebuild/`expo config` NOT run (mobile deps not installed): "config pinned by tests; prebuild not run". E2E simulator gate not run (no native change that the JS tests don't pin; no upload).
+- Changelog: none, as the plan states. No drift from Implementation.
 
 ## Review
 

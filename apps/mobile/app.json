@@ -2,6 +2,7 @@
   "expo": {
     "name": "tentacle",
     "slug": "tentacle",
+    "version": "1.0.0",
     "scheme": "tentacle",
     "userInterfaceStyle": "automatic",
     "ios": {
@@ -19,7 +20,6 @@
         "com.apple.developer.usernotifications.time-sensitive": true
       },
       "infoPlist": {
-        "NSSupportsLiveActivities": true,
         "NSLocalNetworkUsageDescription": "tentacle connects to your computers on the local network",
         "NSAppTransportSecurity": {
           "NSAllowsLocalNetworking": true
@@ -73,7 +73,7 @@
       [
         "expo-notifications",
         {
-          "mode": "development",
+          "mode": "production",
           "enableBackgroundRemoteNotifications": false
         }
       ],
