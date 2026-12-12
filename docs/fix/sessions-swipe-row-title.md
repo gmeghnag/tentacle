@@ -160,3 +160,33 @@ Journey test: this is a single client, not cross-principal (AGENTS §8). Flow 60
 **Unverified:** the «…» on a long title was not seen on screen (the seeded titles are short); it follows from `numberOfLines={1}`. JS-driven margin animation jank was not measured.
 
 ## Review
+
+*— claude-opus-5-5, 2026-12-12* (fresh context; same family as the planner, a different model from the executor)
+
+**Verdict: APPROVE-WITH-NITS.** No HIGH or MEDIUM findings.
+
+**Gate (re-run by the reviewer):**
+- Touched tests (`row-title-lines`, `sessions-swipe`, `sessions-swipe-wiring`, `band-wiring`, `e2e-flows`, `row-a11y`): 143 pass, 0 fail.
+- `bun run lint`: clean. `bun run typecheck`: clean.
+- e2e `--only 60-sessions-swipe`: `GATE PASS — 1 passed, 0 failed (of 1; 103 s)`, run `1797080169988`.
+- The full `bun run test` was not run in this pass.
+
+**Mutations (each reverted, then the tree was clean and the tests green):**
+- `Row.tsx:254` set to `numberOfLines={undefined}`: «titleLines: 1» went red.
+- `swipeReveal` without the `max(0, …)`: «never negative» went red.
+- The executor's two mutations (title hard-capped; chevron always shown) were not re-run.
+
+**Premises:**
+- TRUE: `SwipeRow` is used only by `SessionsScreen`.
+- TRUE: `titleLines` is passed only there. The other `Row` users pass no `titleLines`, so their titles are unchanged.
+- TRUE: the `swipeOffset` clamp, and the actions are still absolute and right-aligned.
+
+**Attacks tried:**
+1. A cancelled drag: `onPanResponderTerminate` snaps the row back to `swipeRevealTo(openRef)`. Holds.
+2. Another row opens: the `open` effect snaps this one back, and the chevron returns. Holds.
+3. Privacy grep of the diff (owner paths, host names, IPs, key files): nothing found.
+4. §7 «logic in pure modules»: the three helpers are pure and tested. Holds.
+
+**Nits:**
+- The e2e `-line` check was not shown red on `main`. The reviewer cannot check out `main`, and on `main` the testID is simply missing, so a red there would not prove the off-screen bug anyway. The evidence is the shot.
+- In `sessions-swipe-wiring.test.ts:25`, the first regex alternative never matches the formatted source. Only `flexShrink: 1` carries the check.
