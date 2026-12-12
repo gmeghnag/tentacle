@@ -12,6 +12,7 @@ import type { Tool } from "@tentacle/core";
 import { z } from "zod";
 import type { McpClient } from "./client.ts";
 import type { McpCallResult, McpReadOnlyTools, McpToolDef } from "./types.ts";
+import { presentMcpImages, presentMcpVisualSpec } from "./visual-result.ts";
 
 const EMPTY_OBJECT_SCHEMA: Record<string, unknown> = {
   type: "object",
@@ -19,8 +20,16 @@ const EMPTY_OBJECT_SCHEMA: Record<string, unknown> = {
   additionalProperties: true,
 };
 
-/** Flatten an MCP tool result's content blocks into plain text. */
-export function flattenMcpResult(result: McpCallResult): string {
+/**
+ * Flatten an MCP tool result's content blocks into plain text. `imageLines` are
+ * what `presentMcpImages` told the model about the result's images
+ * (docs/feat/visual-api.md V3): they follow the text, and the images they cover
+ * are no longer listed as dropped content.
+ */
+export function flattenMcpResult(
+  result: McpCallResult,
+  imageLines: readonly string[] = [],
+): string {
   const blocks = result.content ?? [];
   const text = blocks
     .filter((b) => b.type === "text")
@@ -28,13 +37,20 @@ export function flattenMcpResult(result: McpCallResult): string {
     .join("\n")
     .trim();
   if (text !== "") {
-    return text;
+    return [text, ...imageLines].join("\n");
   }
-  const otherKinds = [...new Set(blocks.map((b) => b.type).filter((t) => t !== "text"))];
-  if (otherKinds.length > 0) {
-    return `[non-text MCP content: ${otherKinds.join(", ")}]`;
-  }
-  return "(no output)";
+  const otherKinds = [
+    ...new Set(
+      blocks
+        .map((b) => b.type)
+        .filter((t) => t !== "text" && !(t === "image" && imageLines.length > 0)),
+    ),
+  ];
+  const lines = [
+    ...imageLines,
+    ...(otherKinds.length > 0 ? [`[non-text MCP content: ${otherKinds.join(", ")}]`] : []),
+  ];
+  return lines.length > 0 ? lines.join("\n") : "(no output)";
 }
 
 export function mcpToolName(server: string, tool: string): string {
@@ -86,7 +102,23 @@ export function mcpToolToTool(
         // Thread the turn's abort signal so a cancelled turn (or a wedged
         // server hitting the client timeout) doesn't hang on this call.
         const result = await client.callTool(def.name, input, { signal: ctx.signal });
-        return { content: flattenMcpResult(result), isError: Boolean(result.isError) };
+        // Images reach the user as artifacts, through `present`'s own sink (V3).
+        const { lines, shown } = await presentMcpImages(result.content ?? [], tool.name, ctx);
+        // A tentacle visual spec in `_meta`, re-validated by OUR validator (V4).
+        const spec = await presentMcpVisualSpec(result._meta, tool.name, ctx);
+        if (spec !== undefined) {
+          lines.push(spec.line);
+          if (spec.shown !== undefined) shown.push(spec.shown);
+        }
+        // The row's card comes ONLY from `details` (`daemon/src/mapping.ts`), as
+        // for `present`: one card per row, the LAST presented (a resumed join
+        // keeps one meta per call id too); every one is in the gallery.
+        const card = shown.at(-1);
+        return {
+          content: flattenMcpResult(result, lines),
+          isError: Boolean(result.isError),
+          ...(card !== undefined ? { details: { kind: "artifact" as const, artifact: card } } : {}),
+        };
       } catch (error) {
         return { content: `MCP call failed: ${String(error)}`, isError: true };
       }

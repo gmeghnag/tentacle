@@ -63,6 +63,13 @@ describe("needsArtifactJoin", () => {
     ).toBe(false);
     expect(needsArtifactJoin([tool("Read", "c2")])).toBe(false);
   });
+
+  test("a card-less MCP row asks too (its image is an artifact, docs/feat/visual-api.md V3)", () => {
+    expect(needsArtifactJoin([tool("mcp__srv__snap", "c3")])).toBe(true);
+    expect(
+      needsArtifactJoin([tool("mcp__srv__snap", "c3", { artifact: meta({ artifactId: "a" }) })]),
+    ).toBe(false);
+  });
 });
 
 describe("joinRows", () => {

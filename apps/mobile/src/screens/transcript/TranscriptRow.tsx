@@ -24,9 +24,9 @@ import {
   previewStatus,
 } from "../../artifact-preview.ts";
 import type { LabelMode } from "../../chart-layout-kit.ts";
-import { CHART_TOOL, chartRowView } from "../../chart-row.ts";
+import { chartRowView } from "../../chart-row.ts";
 import { CHEVRON_BOX, chevronTurn } from "../../chevron.ts";
-import { DIAGRAM_TOOL, diagramRowView } from "../../diagram-row.ts";
+import { diagramRowView } from "../../diagram-row.ts";
 import type { DiagramStyle } from "../../diagram-settings-store.ts";
 import { diffView } from "../../diff-view.ts";
 import { type Parsed, parse } from "../../markdown.ts";
@@ -48,7 +48,7 @@ import {
   noticeOfRow,
 } from "../../notice-group.ts";
 import { ROW_FALLBACK_TEXT } from "../../row-guard.ts";
-import { SCENE3D_TOOL, scene3dRowView } from "../../scene3d-row.ts";
+import { scene3dRowView } from "../../scene3d-row.ts";
 import { type FiredRow, firedRowView } from "../../schedule-view.ts";
 import {
   DENSE_FONT_SCALE,
@@ -79,6 +79,7 @@ import { Text } from "../../ui/Text.tsx";
 import { ChartBlock } from "../../ui/chart/ChartBlock.tsx";
 import { DiagramBlock } from "../../ui/diagram/DiagramBlock.tsx";
 import { Scene3dBlock } from "../../ui/scene3d/Scene3dBlock.tsx";
+import { type PhoneInlineVisual, phoneInlineVisualOf } from "../../visual-registry.ts";
 import { DiffView } from "./DiffView.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { MediaViewer } from "./MediaViewer.tsx";
@@ -1362,6 +1363,16 @@ export function RowFallback({ palette }: { readonly palette: Palette }): JSX.Ele
   );
 }
 
+/**
+ * The phone's inline view per visual (docs/feat/visual-api.md V2): a new inline
+ * visual is one entry here (the `Record` makes a missing one a type error).
+ */
+const INLINE_VIEWS: Readonly<Record<PhoneInlineVisual, (props: RowProps) => JSX.Element | null>> = {
+  chart: ChartRowView,
+  diagram: DiagramRowView,
+  scene3d: Scene3dRowView,
+};
+
 /** One row, by kind. A missing kind renders nothing (never a crash on new data). */
 export function TranscriptRow(props: RowProps): JSX.Element | null {
   switch (props.row.kind) {
@@ -1379,11 +1390,12 @@ export function TranscriptRow(props: RowProps): JSX.Element | null {
       return <AssistantRowView {...props} />;
     case "reasoning":
       return <ReasoningRowView {...props} />;
-    case "tool":
-      if (props.row.name === CHART_TOOL) return <ChartRowView {...props} />;
-      if (props.row.name === DIAGRAM_TOOL) return <DiagramRowView {...props} />;
-      if (props.row.name === SCENE3D_TOOL) return <Scene3dRowView {...props} />;
-      return <ToolRowView {...props} />;
+    case "tool": {
+      // ONE resolution (docs/feat/visual-api.md V2); `undefined` ⇒ the generic row.
+      const visual = phoneInlineVisualOf(props.row);
+      const View = visual === undefined ? ToolRowView : INLINE_VIEWS[visual];
+      return <View {...props} />;
+    }
     case "notice":
       return <NoticeRowView {...props} />;
     case "context":
