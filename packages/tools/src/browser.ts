@@ -23,6 +23,7 @@ import {
   type NetFilter,
   type NetRecord,
   type Redactor,
+  type ShotView,
   classifyAction,
   createRedactor,
   isSensitiveField,
@@ -79,6 +80,105 @@ const UNKNOWN_OP = /unknown (page )?op /;
 /** E3 words only: the extension's caps (ops.js `OPEN_LOAD_MS`/`ACT_LOAD_MS`, `ACT_REPLY_MS`). */
 const OUTCOME_LOAD_S = 8;
 const OUTCOME_REPLY_S = 3;
+
+// ---- screenshot space (docs/fix/browser-click-coords.md D1/D2) ---------------
+// The model clicks at pixels of the image it saw. Both the image size and the
+// page's viewport are MEASURED per shot, so the mapping holds at any device
+// pixel ratio or zoom; a shot whose numbers do not agree refuses coordinates.
+
+/** The most the x and y scale factors of one shot may differ (relative). */
+const SHOT_RATIO_TOLERANCE = 0.03;
+
+/** The latest screenshot of a tab: its id, image size, and the mapping (or why none). */
+type ShotFit =
+  | { readonly kx: number; readonly ky: number; readonly view: ShotView; readonly dpr?: number }
+  | { readonly unusable: string };
+type Shot = { readonly id: string; readonly imgW: number; readonly imgH: number } & ShotFit;
+
+const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+
+/** The mapping of one shot from the extension's measured `view` and the image size. */
+function fitShot(reply: Record<string, unknown>, imgW: number, imgH: number): ShotFit {
+  if (!("view" in reply) || reply.view === undefined) {
+    return {
+      unusable:
+        "this browser extension does not measure the page — update it (`tentacle browser setup`) and reload it",
+    };
+  }
+  if (reply.view === null || typeof reply.view !== "object") {
+    const why = typeof reply.viewNote === "string" ? reply.viewNote : "the page was not measured";
+    return { unusable: `${why.slice(0, 120)}: take a new browser_shot` };
+  }
+  const v = reply.view as Record<string, unknown>;
+  if (
+    typeof v.doc !== "string" ||
+    v.doc === "" ||
+    !finite(v.w) ||
+    !finite(v.h) ||
+    !finite(v.sx) ||
+    !finite(v.sy) ||
+    v.w <= 0 ||
+    v.h <= 0
+  ) {
+    return { unusable: "the page's measurements are unreadable" };
+  }
+  if (finite(v.vv) && Math.abs(v.vv - 1) > 0.001) {
+    return {
+      unusable: `the page is pinch-zoomed (×${round2(v.vv)}): reset the zoom, then take a new browser_shot`,
+    };
+  }
+  const kx = v.w / imgW;
+  const ky = v.h / imgH;
+  if (Math.abs(kx - ky) / Math.max(kx, ky) > SHOT_RATIO_TOLERANCE) {
+    return {
+      unusable: `the image does not match the viewport's shape (×${round2(kx)} wide, ×${round2(ky)} high)`,
+    };
+  }
+  const view: ShotView = { doc: v.doc.slice(0, 64), w: v.w, h: v.h, sx: v.sx, sy: v.sy };
+  return { kx, ky, view, ...(finite(v.dpr) ? { dpr: v.dpr } : {}) };
+}
+
+const round2 = (n: number): number => Math.round(n * 100) / 100;
+
+/** Image pixel → CSS pixel: the pixel's centre, scaled, clamped into the viewport. */
+function toCss(p: number, k: number, size: number): number {
+  return Math.max(0, Math.min(size - 1, Math.round((p + 0.5) * k - 0.5)));
+}
+
+/** The CSS point for `x,y` of the tab's latest shot, or the refusal to return. */
+function mapShotPoint(
+  shot: Shot | undefined,
+  tab: number,
+  input: { readonly x: number; readonly y: number; readonly shot?: string },
+): { x: number; y: number; view: ShotView; id: string } | { refused: string } {
+  if (shot === undefined) {
+    return {
+      refused: `x,y are pixels of a browser_shot image — take one of tab ${tab} first, or pass a \`ref\` from browser_read's outline`,
+    };
+  }
+  if (input.shot !== undefined && input.shot !== shot.id) {
+    return {
+      refused: `screenshot ${input.shot} is not the latest of tab ${tab} (${shot.id} is): x,y must be pixels of the latest one — use ${shot.id}'s pixels or take a new browser_shot`,
+    };
+  }
+  if ("unusable" in shot) {
+    return {
+      refused: `x,y cannot be used with screenshot ${shot.id} (${shot.unusable}) — or pass a \`ref\` from browser_read's outline`,
+    };
+  }
+  const { x, y } = input;
+  if (x < 0 || y < 0 || x >= shot.imgW || y >= shot.imgH) {
+    return {
+      refused: `(${x},${y}) is outside screenshot ${shot.id}, which is ${shot.imgW}×${shot.imgH} px`,
+    };
+  }
+  return {
+    x: toCss(x, shot.kx, shot.view.w),
+    y: toCss(y, shot.ky, shot.view.h),
+    view: { ...shot.view, shot: shot.id },
+    id: shot.id,
+  };
+}
 
 /** The most text one result inlines (the spill transform handles the rest). */
 export const BROWSER_TEXT_MAX = 64 * 1024;
@@ -296,6 +396,19 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
   const visited = (s: string) => mapOf(visitedBy, s, () => new Set<string>());
   const own = (s: string) => mapOf(ownBy, s, () => new Set<number>());
   const handed = (s: string) => mapOf(handedBy, s, () => new Set<number>());
+  /** Each tab's latest screenshot (memory only: a restart says «take one first», F6). */
+  const shotsBy = new Map<string, Map<number, Shot>>();
+  const shotSeq = new Map<string, number>();
+  const shots = (s: string) => mapOf(shotsBy, s, () => new Map<number, Shot>());
+  /**
+   * The tab's latest shot stops mapping x,y (kept, with why): our own scroll may
+   * move an inner panel the page's view check (window scroll) cannot see.
+   */
+  const staleShot = (s: string, tab: number, why: string): void => {
+    const shot = shots(s).get(tab);
+    if (shot === undefined) return;
+    shots(s).set(tab, { id: shot.id, imgW: shot.imgW, imgH: shot.imgH, unusable: why });
+  };
   /** This tab is the session's own: a closed one may be reopened. */
   const markOwn = (s: string, tab: unknown): void => {
     if (typeof tab !== "number") return;
@@ -553,10 +666,11 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
     readonly mode?: "text" | "outline" | "html";
     readonly selector?: string;
     readonly maxChars?: number;
+    readonly cursor?: string;
   };
   const createReadTool = (ask: PermissionRequester | undefined): Tool<ReadInput> => ({
     name: BROWSER_READ_TOOL_NAME,
-    description: `Read one of this session's tabs: "text" (visible text, default), "outline" (interactive elements with refs like e12), or "html" (bounded markup). A CSS \`selector\` narrows to one element. Password field values are never read. ${NOT_FROM_USER}`,
+    description: `Read one of this session's tabs: "text" (visible text, default), "outline" (interactive elements with refs like e12), or "html" (bounded markup). A CSS \`selector\` narrows to one element. A long outline comes in pages: its first line says which elements it shows and gives the \`cursor\` for the next page (outline only). Refs are per page: a navigation or reload makes them stale. Password field values are never read. ${NOT_FROM_USER}`,
     inputSchema: z.object({
       tab: tabField,
       mode: z.enum(["text", "outline", "html"]).optional(),
@@ -566,6 +680,11 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
         .describe("CSS selector (not Playwright: no >>, nth=, text=)")
         .optional(),
       maxChars: z.number().int().positive().max(BROWSER_TEXT_MAX).optional(),
+      cursor: z
+        .string()
+        .max(128)
+        .describe("outline mode: the cursor from the previous page's first line")
+        .optional(),
     }) as z.ZodType<ReadInput>,
     permission: "none",
     concurrency: tabKey("read"),
@@ -576,19 +695,31 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
           const selector = ["", "undefined", "null"].includes(input.selector?.trim() ?? "")
             ? undefined
             : input.selector;
+          const mode = input.mode ?? "text";
+          const paged = input.cursor !== undefined && mode === "outline";
           const r = obj(
             await call(s, {
               op: "read",
               sessionUid: s,
               tab,
-              mode: input.mode ?? "text",
+              mode,
               ...(selector !== undefined ? { selector } : {}),
               maxChars: input.maxChars ?? 20_000,
+              ...(paged ? { cursor: input.cursor } : {}),
             }),
           );
           const url = str(r.url);
           const note = learn(s, tab, url);
-          const head = `${str(r.title)} · ${url}${r.truncated === true ? " · truncated (raise maxChars or use a selector)" : ""}${note ? `\n${note}` : ""}`;
+          // F1: an extension older than the cursor ignores it and sends page one.
+          const pages =
+            input.cursor === undefined
+              ? ""
+              : !paged
+                ? "\nnote: `cursor` pages the outline only — ignored in this mode"
+                : typeof r.outline !== "object" || r.outline === null
+                  ? "\nnote: this browser extension cannot page the outline — update it (`tentacle browser setup`) and reload it; this is the first page again"
+                  : "";
+          const head = `${str(r.title)} · ${url}${r.truncated === true ? " · truncated (raise maxChars or use a selector)" : ""}${note ? `\n${note}` : ""}${pages}`;
           return {
             content: clean(s, `${untrustedFrame(originOf(url))}\n${head}\n\n${str(r.text)}`),
           };
@@ -823,7 +954,9 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
           o.loading === true
             ? `still loading after ${OUTCOME_LOAD_S} s — read it again if it looks incomplete`
             : "loaded";
-        lines.push(`navigated to ${url}${str(o.title) ? ` · ${str(o.title)}` : ""} — ${state}`);
+        lines.push(
+          `navigated to ${url}${str(o.title) ? ` · ${str(o.title)}` : ""} — ${state} · refs from before are gone`,
+        );
         const note = learn(s, tab, url);
         if (note) lines.push(note);
       } else if (o.kind === "new-tab") {
@@ -856,16 +989,18 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
     readonly ref?: string;
     readonly x?: number;
     readonly y?: number;
+    readonly shot?: string;
   };
   const createClickTool = (ask: PermissionRequester | undefined): Tool<ClickInput> => ({
     name: BROWSER_CLICK_TOOL_NAME,
-    description: `Click an element of one of this session's tabs: \`ref\` from browser_read's outline (e12), or page coordinates \`x\`,\`y\`. A form submit, destructive or payment wording, a link to a new domain, or the first action on a tab the user handed over asks the user first. The result says what followed: a navigation (the new URL, once loaded), a new tab, a dialog, or nothing. ${NOT_FROM_USER}`,
+    description: `Click an element of one of this session's tabs: \`ref\` from browser_read's outline (e12, preferred), or \`x\`,\`y\` = pixels of the latest browser_shot image of that tab (optionally \`shot\` = its id, e.g. "s3") — not CSS pixels. A scroll, resize or navigation since that shot invalidates them (a layout change without one is not detected: the result names what was clicked). A form submit, destructive or payment wording, a link to a new domain, or the first action on a tab the user handed over asks the user first. The result says what followed: a navigation (the new URL, once loaded), a new tab, a dialog, or nothing. ${NOT_FROM_USER}`,
     inputSchema: z
       .object({
         tab: tabField,
         ref: z.string().max(64).optional(),
         x: z.number().optional(),
         y: z.number().optional(),
+        shot: z.string().max(16).describe("the browser_shot id x,y belong to (s3)").optional(),
       })
       .refine((i) => i.ref !== undefined || (i.x !== undefined && i.y !== undefined), {
         message: "give `ref` (from browser_read's outline) or both `x` and `y`",
@@ -875,13 +1010,26 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
     execute: (input, ctx) =>
       run(ctx, (s) =>
         onTab(ctx, s, input.tab, ask, async (tab) => {
+          // x,y are screenshot pixels: mapped BEFORE the probe, so the facts
+          // the classifier sees are those of the element under the mapped point.
+          let point: { x: number; y: number; view: ShotView } | undefined;
+          let at = "";
+          if (input.ref === undefined && input.x !== undefined && input.y !== undefined) {
+            const m = mapShotPoint(shots(s).get(tab), tab, {
+              x: input.x,
+              y: input.y,
+              ...(input.shot !== undefined ? { shot: input.shot } : {}),
+            });
+            if ("refused" in m) return fail(m.refused);
+            point = { x: m.x, y: m.y, view: m.view };
+            at = ` at (${input.x},${input.y}) in ${m.id} → CSS (${m.x},${m.y})`;
+          }
           const op: Extract<HubOp, { op: "click" }> = {
             op: "click",
             sessionUid: s,
             tab,
             ...(input.ref !== undefined ? { ref: input.ref } : {}),
-            ...(input.x !== undefined ? { x: input.x } : {}),
-            ...(input.y !== undefined ? { y: input.y } : {}),
+            ...(point !== undefined ? point : {}),
           };
           const { facts, handedOver } = await probe(s, op);
           const verdict = classifyAction({
@@ -902,7 +1050,7 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
           return {
             content: clean(
               s,
-              `${untrustedFrame(out?.where ?? where)}\nclicked ${label(facts)} on tab ${tab}\n${out?.text ?? "read the tab to see the result (it may be navigating)"}`,
+              `${untrustedFrame(out?.where ?? where)}\nclicked ${label(facts)}${at} on tab ${tab}\n${out?.text ?? "read the tab to see the result (it may be navigating)"}`,
             ),
           };
         }),
@@ -1011,6 +1159,8 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
             ...(input.pages !== undefined ? { pages: input.pages } : {}),
             ...(input.ref !== undefined ? { ref: input.ref } : {}),
           };
+          // Before the call: a failed or timed-out scroll may still have moved it.
+          staleShot(s, tab, `browser_scroll moved tab ${tab} since: take a new browser_shot`);
           let r: Record<string, unknown>;
           try {
             r = obj(await call(s, op));
@@ -1030,10 +1180,19 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
             .filter((x) => x !== "")
             .join(" · ");
           // Honest: an inner-scroller app scrolls its own container, not the page.
+          // A page that has a range and is already at the end asked for is not
+          // stuck: it is there (maxY 0 = the page itself never scrolls).
+          const to = input.to ?? "down";
+          const atEnd =
+            maxY > 0 &&
+            (((to === "up" || to === "top") && r.atTop === true) ||
+              ((to === "down" || to === "bottom") && r.atBottom === true));
           const stuck =
-            moved === 0 && input.ref === undefined
-              ? "\nthe page did not move — on a page that scrolls an inner panel, pass a `ref` from browser_read's outline (inside that panel)"
-              : "";
+            moved !== 0 || input.ref !== undefined
+              ? ""
+              : atEnd
+                ? `\nalready at ${to === "up" || to === "top" ? "top" : "bottom"}: nothing further that way`
+                : "\nthe page did not move — on a page that scrolls an inner panel, pass a `ref` from browser_read's outline (inside that panel)";
           const where = whereOf(s, tab);
           return {
             content: clean(
@@ -1139,7 +1298,7 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
   ): Tool<{ tab: number; detail?: "low" | "high" }> {
     return {
       name: BROWSER_SHOT_TOOL_NAME,
-      description: `A screenshot of one of this session's tabs, returned as an image you see directly. "low" (default, ≤ ${TOOL_IMAGE_LOW_EDGE} px) for layout; "high" for small text. A tab that is not the visible one is captured through Chrome's debugger (its debugging bar shows). Screenshots cannot be masked. ${NOT_FROM_USER}`,
+      description: `A screenshot of one of this session's tabs, returned as an image you see directly. "low" (default, ≤ ${TOOL_IMAGE_LOW_EDGE} px) for layout; "high" for small text. A tab that is not the visible one is captured through Chrome's debugger (its debugging bar shows). Screenshots cannot be masked. Each shot has an id (s3): browser_click \`x\`,\`y\` are pixels of the tab's latest shot image, not CSS pixels; a scroll, resize or navigation since that shot invalidates them. ${NOT_FROM_USER}`,
       inputSchema: z.object({
         tab: tabField,
         detail: z.enum(["low", "high"]).optional(),
@@ -1181,8 +1340,18 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
       });
       if ("refused" in put) return fail(`the screenshot was not kept: ${put.refused}`);
       const via = r.via === "debugger" ? " · via the debugger (Chrome's debugging bar shows)" : "";
+      // D2: this is now the tab's latest shot; x,y of a click are ITS pixels.
+      const n = (shotSeq.get(s) ?? 0) + 1;
+      shotSeq.set(s, n);
+      const id = `s${n}`;
+      const fit = fitShot(r, info.width, info.height);
+      shots(s).set(tab, { id, imgW: info.width, imgH: info.height, ...fit });
+      const coords =
+        "unusable" in fit
+          ? ` · coordinates unavailable for this shot (${fit.unusable}) — click by ref`
+          : ` (viewport ${fit.view.w}×${fit.view.h} CSS px, ×${round2(fit.kx)}${fit.dpr !== undefined ? `, DPR ${round2(fit.dpr)}` : ""}) · browser_click x,y are pixels of THIS image`;
       return {
-        content: `${untrustedFrame(`tab ${tab}`)}\nscreenshot of tab ${tab} · ${info.width}×${info.height}${via}`,
+        content: `${untrustedFrame(`tab ${tab}`)}\nscreenshot ${id} of tab ${tab} · ${info.width}×${info.height} px${coords}${via}`,
         image: put.high.ref,
       };
     }

@@ -5,6 +5,7 @@ import {
   DEBUGGER_IDLE_MS,
   OPEN_LOAD_MS,
   SETTLE_MS,
+  VIEW_REPLY_MS,
   createOps,
 } from "../src/ops.js";
 
@@ -436,9 +437,11 @@ describe("browser extension ops: read-only tools (B4)", () => {
     const r = await s.ops.handle({ op: "shot", sessionUid: "s1", tab: 5, maxEdge: 768 });
     expect(r).toEqual({
       ok: true,
-      result: { mimeType: "image/jpeg", data: "QUJD@768", via: "visible" },
+      // The fake page answers every message `{ok: 1}`: that is its measured view.
+      result: { mimeType: "image/jpeg", data: "QUJD@768", via: "visible", view: { ok: 1 } },
     });
-    expect(s.calls).toEqual(["capture 2"]);
+    // The view is measured around the capture, never through the debugger.
+    expect(s.calls).toEqual(["msg 5 view", "capture 2", "msg 5 view"]);
   });
 
   test("shot of a BACKGROUND tab attaches the debugger on demand (Page.captureScreenshot)", async () => {
@@ -461,6 +464,90 @@ describe("browser extension ops: read-only tools (B4)", () => {
       ok: false,
     });
     expect(s.calls).toEqual([]);
+  });
+
+  // docs/fix/browser-click-coords.md: the page's view is measured before AND
+  // after the capture; it is sent only when both agree, and never fails the picture.
+  test("shot measures the view twice: equal → view; different → null + note; failing → null", async () => {
+    const tab = { 5: { id: 5, url: "https://a.test/", active: true, windowId: 2 } };
+    const capture = async () => "data:image/jpeg;base64,QUJD";
+    const view = { doc: "n", w: 1919, h: 902, sx: 0, sy: 0, dpr: 1, vv: 1 };
+    const same = setup(tab);
+    (same.chrome.tabs as Any).captureVisibleTab = capture;
+    (same.chrome.tabs as Any).sendMessage = async (_id: number, m: Any) =>
+      m.kind === "view" ? { value: { ...view } } : { value: {} };
+    expect(await same.ops.handle({ op: "shot", sessionUid: "s1", tab: 5 })).toMatchObject({
+      ok: true,
+      result: { data: "QUJD@full", view },
+    });
+    const moved = setup(tab);
+    (moved.chrome.tabs as Any).captureVisibleTab = capture;
+    let sy = 0;
+    (moved.chrome.tabs as Any).sendMessage = async () => {
+      sy += 300;
+      return { value: { ...view, sy } };
+    };
+    const r = (await moved.ops.handle({ op: "shot", sessionUid: "s1", tab: 5 })) as Any;
+    expect(r).toMatchObject({ ok: true, result: { view: null } });
+    expect(String((r.result as Any).viewNote)).toContain("moved during the capture");
+    const broken = setup(tab);
+    (broken.chrome.tabs as Any).captureVisibleTab = capture;
+    (broken.chrome.tabs as Any).sendMessage = async () => {
+      throw new Error("Could not establish connection");
+    };
+    (broken.chrome.scripting as Any).executeScript = async () => {
+      throw new Error("no scripting here");
+    };
+    const b = (await broken.ops.handle({ op: "shot", sessionUid: "s1", tab: 5 })) as Any;
+    expect(b).toMatchObject({ ok: true, result: { data: "QUJD@full", view: null } });
+  });
+
+  // Review round 1 #1: a page blocked by a dialog never answers the view measure;
+  // the shot is bounded (not the hub's 30 s) and the picture still goes.
+  test("shot of a page that never answers: view null at VIEW_REPLY_MS, picture kept", async () => {
+    const s = setup({ 5: { id: 5, url: "https://a.test/", active: true, windowId: 2 } });
+    (s.chrome.tabs as Any).captureVisibleTab = async (w: number) => {
+      s.calls.push(`capture ${w}`);
+      return "data:image/jpeg;base64,QUJD";
+    };
+    let asked = 0;
+    reply(s, () => {
+      asked += 1;
+      return new Promise(() => {});
+    });
+    const p = s.ops.handle({ op: "shot", sessionUid: "s1", tab: 5 });
+    await waiting(s, VIEW_REPLY_MS);
+    fire(s, VIEW_REPLY_MS);
+    const r = (await p) as Any;
+    expect(r).toMatchObject({ ok: true, result: { data: "QUJD@full", view: null } });
+    expect(String((r.result as Any).viewNote)).toContain("did not answer");
+    // No second wait after a failed first measure: one bound, not two.
+    expect(asked).toBe(1);
+    expect(s.calls).toContain("capture 2");
+    noLeak(s);
+    // A page that answers leaves no timer behind.
+    const q = setup({ 5: { id: 5, url: "https://a.test/", active: true, windowId: 2 } });
+    (q.chrome.tabs as Any).captureVisibleTab = async () => "data:image/jpeg;base64,QUJD";
+    await q.ops.handle({ op: "shot", sessionUid: "s1", tab: 5 });
+    noLeak(q);
+  });
+
+  // A new tab that has not committed has `url: ""`; `??` did not fall back on it.
+  test("a loading tab is not called a browser page", async () => {
+    const s = setup({
+      5: { id: 5, url: "", pendingUrl: "https://a.test/", status: "loading" },
+      6: { id: 6, url: "", status: "loading" },
+      7: { id: 7, url: "chrome://settings/", status: "complete" },
+    });
+    expect(await s.ops.handle({ op: "read", sessionUid: "s1", tab: 5, mode: "text" })).toEqual({
+      ok: true,
+      result: { ok: 1 },
+    });
+    const six = (await s.ops.handle({ op: "read", sessionUid: "s1", tab: 6, mode: "text" })) as Any;
+    expect(six.ok).toBe(false);
+    expect(String(six.error)).toContain("still loading");
+    const seven = (await s.ops.handle({ op: "read", sessionUid: "s1", tab: 7 })) as Any;
+    expect(String(seven.error)).toContain("browser or extension page");
   });
 
   test("console injects the MAIN-world hook, then reads the page's ring", async () => {

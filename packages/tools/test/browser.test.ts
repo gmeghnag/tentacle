@@ -322,7 +322,8 @@ describe("browser tools: shots (image store) and failure modes", () => {
     expect(r.isError).toBeUndefined();
     expect(r.image?.id).toBe("ab".repeat(32));
     expect(puts[0]).toMatchObject({ mimeType: "image/png", label: "browser tab 3" });
-    expect(r.content).toContain("1×1 · via the debugger");
+    expect(r.content).toContain("screenshot s1 of tab 3 · 1×1 px");
+    expect(r.content).toContain("via the debugger");
     // `low` (the default) asks the browser for ≤ 768 px.
     expect(ops.find((o) => o.op === "shot")).toMatchObject({ tab: 3, maxEdge: 768 });
   });

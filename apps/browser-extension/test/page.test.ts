@@ -249,7 +249,8 @@ describe("page logic", () => {
     d.elementFromPoint = () => {
       throw new Error("boom from the page");
     };
-    const r = create(d).handle({ kind: "click", x: 1, y: 1 });
+    const p = create(d);
+    const r = p.handle({ kind: "click", x: 1, y: 1, view: p.handle({ kind: "view" }).value });
     expect(r.error).toContain("boom from the page");
   });
 
@@ -270,8 +271,8 @@ describe("page logic", () => {
     expect(p.handle({ kind: "click", ref: "e1" }).value.clicked).toBe(true);
     expect(b.clicked).toBe(1);
     b.isConnected = false;
-    expect(p.handle({ kind: "click", ref: "e1" }).error).toContain("stale");
-    expect(p.handle({ kind: "click", ref: "e99" }).error).toContain("unknown");
+    expect(p.handle({ kind: "click", ref: "e1" }).error).toContain("gone");
+    expect(p.handle({ kind: "click", ref: "e99" }).error).toContain("gone");
   });
 
   // Review B5 finding 2 (probe/act TOCTOU). Mutation: ignore `expect` in
@@ -282,10 +283,11 @@ describe("page logic", () => {
     const items = [search, buy];
     const d = docOf(items);
     const p = create(d);
-    const approved = p.handle({ kind: "click", x: 1, y: 1, probe: true }).value.facts;
+    const view = p.handle({ kind: "view" }).value;
+    const approved = p.handle({ kind: "click", x: 1, y: 1, view, probe: true }).value.facts;
     // A reflow while the ask was open: the point now hits «Buy now».
     d.elementFromPoint = () => buy;
-    const r = p.handle({ kind: "click", x: 1, y: 1, expect: approved });
+    const r = p.handle({ kind: "click", x: 1, y: 1, view, expect: approved });
     expect(r.error).toContain("changed");
     expect(buy.clicked).toBe(0);
     // Page JS rewrites a link's href during the ask (ref path).
@@ -468,14 +470,14 @@ describe("E1 design 3: the cap is honest", () => {
     const r = p.handle({ kind: "read", mode: "outline" }).value;
     const lines = r.text.split("\n");
     expect(lines).toHaveLength(401);
-    expect(lines[0]).toBe(
-      "[outline capped: showing 400 of 450 visible elements; narrow with `selector`]",
+    expect(lines[0]).toMatch(
+      /^\[outline: elements 1–400 of 450; 50 more — pass cursor "[a-z0-9]+\.[a-z0-9]+\.400"\]$/,
     );
     expect(r.truncated).toBe(true);
     // A small `maxChars` cannot take the flag away: it is the first line.
     const small = p.handle({ kind: "read", mode: "outline", maxChars: 120 }).value;
     expect(small.truncated).toBe(true);
-    expect(small.text.split("\n")[0]).toContain("outline capped");
+    expect(small.text.split("\n")[0]).toContain("more — pass cursor");
   });
 
   test("exactly 400 → no cap line, not truncated; 450 of which 100 hidden → no cap", () => {
@@ -507,7 +509,7 @@ describe("E1 load-bearing: an open shadow root's control is a first-class ref", 
     expect(p.handle({ kind: "click", ref }).value.clicked).toBe(true);
     expect(inner.clicked).toBe(1);
     inner.isConnected = false;
-    expect(p.handle({ kind: "click", ref }).error).toContain("stale");
+    expect(p.handle({ kind: "click", ref }).error).toContain("gone");
   });
 
   // Review 5: nothing pinned a host's shadow content as an outline root either.
@@ -994,9 +996,9 @@ describe("browser-act: page scroll", () => {
     const p = create(d);
     const ref = refOfLine(outlineOf(p), "far down");
     const r = p.handle({ kind: "scroll", ref }).value;
-    expect(into).toEqual({ block: "center", inline: "nearest" });
+    expect(into).toEqual({ block: "center", inline: "nearest", behavior: "instant" });
     expect(r).toMatchObject({ y: 0, maxY: max, moved: 0, atTop: true });
-    expect(p.handle({ kind: "scroll", ref: "e999" }).error).toContain("unknown");
+    expect(p.handle({ kind: "scroll", ref: "e999" }).error).toContain("gone");
   });
 });
 
@@ -1045,7 +1047,7 @@ describe("E6a overlays", () => {
     // In the block ONLY: the outline body no longer lists them, and the cap
     // counts the 450 links, not the wall's two buttons.
     expect(r.text.split('button "Accept all"')).toHaveLength(2);
-    expect(r.text).toContain("showing 400 of 450 visible elements");
+    expect(r.text).toContain("elements 1–400 of 450");
     // The ref in the block is the same element a click probes.
     const ref = /(e\d+) button "Accept all"/.exec(lines[2])?.[1] ?? "";
     expect(ref).not.toBe("");
@@ -1364,5 +1366,185 @@ describe("page logic: a read without a selector", () => {
   test("a selector that matches nothing is still named", () => {
     const r = create(docOf([])).handle({ kind: "read", selector: ".x" });
     expect(r.error).toBe("nothing matches .x");
+  });
+});
+
+// docs/fix/browser-click-coords.md: a coordinate click carries the view
+// measured at its screenshot; scrolls are instant; stale refs say why; the
+// outline pages with a cursor.
+describe("browser-click-coords: the view check (D3)", () => {
+  function viewed(items: Any[]) {
+    const d = docOf(items);
+    let hits = 0;
+    d.elementFromPoint = () => {
+      hits++;
+      return items[0] ?? null;
+    };
+    const p = create(d);
+    const view = p.handle({ kind: "view" }).value;
+    return { d, p, view, hits: () => hits };
+  }
+
+  test("view reports the document nonce, viewport, scroll, DPR and pinch scale", () => {
+    const { view } = viewed([]);
+    expect(view).toMatchObject({ w: 1280, h: 900, sx: 0, sy: 0, dpr: 1, vv: 1 });
+    expect(typeof view.doc).toBe("string");
+    expect(view.doc.length).toBeGreaterThan(3);
+    // Another document (a new content-script instance) has another nonce.
+    expect(create(docOf([])).handle({ kind: "view" }).value.doc).not.toBe(view.doc);
+  });
+
+  test("equal view → clicks; scrolled / resized / navigated → refused before elementFromPoint", () => {
+    const b = el("button", {}, { text: "Close ad" });
+    const { d, p, view, hits } = viewed([b]);
+    const at = { kind: "click", x: 5, y: 5 };
+    d.defaultView.scrollY = 400;
+    const scrolled = p.handle({ ...at, view: { ...view, shot: "s3" } });
+    expect(scrolled.error).toContain("scrolled");
+    expect(scrolled.error).toContain("s3");
+    d.defaultView.scrollY = 0;
+    expect(p.handle({ ...at, view: { ...view, w: 1000 } }).error).toContain("resized");
+    expect(p.handle({ ...at, view: { ...view, doc: "other" } }).error).toContain("navigated");
+    expect(p.handle(at).error).toContain("ref");
+    expect(hits()).toBe(0);
+    expect(b.clicked).toBe(0);
+    // ±1 px of scroll is the same view (sub-pixel scroll positions).
+    d.defaultView.scrollY = 0.6;
+    expect(p.handle({ ...at, view }).value.clicked).toBe(true);
+    expect(b.clicked).toBe(1);
+  });
+});
+
+describe("browser-click-coords: instant scroll (D4)", () => {
+  /** A smooth-scroll page: a scroll applies at once ONLY with behavior "instant". */
+  function smooth() {
+    const d = docOf([el("button", {}, { text: "ok" })]);
+    const later: (() => void)[] = [];
+    const se: Any = { scrollTop: 0, scrollHeight: 5000 };
+    const apply = (o: Any, set: () => void) => {
+      if (o?.behavior === "instant") set();
+      else later.push(set);
+    };
+    se.scrollTo = (o: Any) =>
+      apply(o, () => {
+        se.scrollTop = Math.max(0, Math.min(4400, Number(o.top ?? 0)));
+      });
+    d.scrollingElement = se;
+    d.defaultView.innerHeight = 600;
+    return { d, se, later, apply };
+  }
+
+  test("scrollTo is instant: `moved` is the step on the FIRST call", () => {
+    const { d } = smooth();
+    expect(create(d).handle({ kind: "scroll" }).value).toMatchObject({ y: 600, moved: 600 });
+  });
+
+  test("the window fallback is instant too", () => {
+    const { d, se, apply } = smooth();
+    se.scrollTo = undefined;
+    d.defaultView.scrollTo = (o: Any) =>
+      apply(o, () => {
+        se.scrollTop = Number(o?.top ?? 0);
+      });
+    expect(create(d).handle({ kind: "scroll", pages: 2 }).value).toMatchObject({ moved: 1200 });
+  });
+
+  test("scrollIntoView is instant", () => {
+    const { d, se, apply } = smooth();
+    const target = el("button", {}, { text: "far" });
+    target.scrollIntoView = (o: Any) =>
+      apply(o, () => {
+        se.scrollTop = 2000;
+      });
+    append(d.body, target);
+    const p = create(d);
+    const ref = refOfLine(outlineOf(p), "far");
+    expect(p.handle({ kind: "scroll", ref }).value).toMatchObject({ y: 2000, moved: 2000 });
+  });
+});
+
+describe("browser-click-coords: stale refs say why", () => {
+  test("an empty ref map is a previous page; a removed element is gone", () => {
+    const b = el("button", {}, { text: "x" });
+    const fresh = create(docOf([b]));
+    expect(fresh.handle({ kind: "click", ref: "e5" }).error).toContain("previous page");
+    const p = create(docOf([b]));
+    p.handle({ kind: "read", mode: "outline" });
+    b.isConnected = false;
+    const gone = p.handle({ kind: "click", ref: "e1" }).error;
+    expect(gone).toContain("gone");
+    expect(gone).not.toContain("previous page");
+  });
+});
+
+describe("browser-click-coords: outline pages (D5)", () => {
+  const many = (n: number): Any[] =>
+    Array.from({ length: n }, (_, i) => el("button", {}, { text: `b${i}` }));
+  const read = (p: { handle: (m: Any) => Any }, extra: Any = {}) =>
+    p.handle({ kind: "read", mode: "outline", ...extra });
+  const cursorOf = (text: string): string | undefined =>
+    /pass cursor "([^"]+)"/.exec(text.split("\n")[0] ?? "")?.[1];
+  const refLines = (text: string) => text.split("\n").filter((l) => /^e\d+ /.test(l));
+  const nameOf = (line: string | undefined) => String(line ?? "").split('"')[1];
+
+  test("950 buttons: 3 pages; following the cursors yields every element once, in order", () => {
+    const p = create(docOf(many(950)));
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    let pages = 0;
+    do {
+      const r = read(p, cursor ? { cursor } : {}).value;
+      pages++;
+      const lines = refLines(r.text);
+      if (pages === 1) {
+        expect(lines).toHaveLength(400);
+        expect(r.text.split("\n")[0]).toContain("elements 1–400 of 950");
+      }
+      seen.push(...lines.map(nameOf));
+      cursor = cursorOf(r.text);
+      expect(pages).toBeLessThan(10);
+    } while (cursor);
+    expect(pages).toBe(3);
+    expect(seen).toEqual(Array.from({ length: 950 }, (_, i) => `b${i}`));
+  });
+
+  test("a small maxChars stops the page early; the next page starts at the first unshown", () => {
+    const p = create(docOf(many(50)));
+    const first = read(p, { maxChars: 400 }).value;
+    expect(first.truncated).toBe(true);
+    const shown = refLines(first.text);
+    expect(shown.length).toBeGreaterThan(0);
+    expect(shown.length).toBeLessThan(50);
+    expect(first.text.length).toBeLessThanOrEqual(400);
+    const cursor = cursorOf(first.text);
+    expect(cursor).toBeDefined();
+    const second = refLines(read(p, { cursor, maxChars: 400 }).value.text);
+    expect(nameOf(second[0])).toBe(`b${shown.length}`);
+  });
+
+  test("a cursor from another page, another selector, or past the end is refused plainly", () => {
+    const p = create(docOf(many(450)));
+    const cursor = cursorOf(read(p).value.text);
+    expect(cursor).toBeDefined();
+    const other = create(docOf(many(450)));
+    expect(read(other, { cursor }).error).toContain("previous page");
+    expect(read(p, { cursor, selector: "#body" }).error).toContain("another selector");
+    const [nonce, sel] = String(cursor).split(".");
+    expect(read(p, { cursor: `${nonce}.${sel}.9999` }).error).toContain("shrank");
+    const end = read(p, { cursor: `${nonce}.${sel}.450` }).value.text;
+    expect(end).toContain("no more elements (450)");
+  });
+
+  test("one line longer than the budget still advances the cursor", () => {
+    const p = create(docOf(many(3)));
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    for (let i = 0; i < 5; i++) {
+      const r = read(p, { maxChars: 5, ...(cursor ? { cursor } : {}) }).value;
+      seen.push(...refLines(r.text).map(nameOf));
+      cursor = cursorOf(r.text);
+      if (!cursor) break;
+    }
+    expect(seen).toEqual(["b0", "b1", "b2"]);
   });
 });

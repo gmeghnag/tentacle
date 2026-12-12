@@ -83,6 +83,11 @@
     const refs = new Map(); // ref -> element
     const ids = new WeakMap(); // element -> ref
     let next = 1;
+    // One instance per document (the guard at the bottom): this names the
+    // document a screenshot's view and an outline cursor belong to.
+    const nonce =
+      globalThis.crypto?.randomUUID?.().replaceAll("-", "").slice(0, 12) ??
+      Math.random().toString(36).slice(2, 14);
 
     function refOf(el) {
       let r = ids.get(el);
@@ -623,25 +628,104 @@
       };
     }
 
+    /** What the daemon maps a screenshot's pixels with (docs/fix/browser-click-coords.md). */
+    function view() {
+      const v = doc.defaultView;
+      return {
+        doc: nonce,
+        w: Number(v?.innerWidth ?? 0),
+        h: Number(v?.innerHeight ?? 0),
+        sx: Number(v?.scrollX ?? 0),
+        sy: Number(v?.scrollY ?? 0),
+        dpr: Number(v?.devicePixelRatio ?? 1),
+        vv: Number(v?.visualViewport?.scale ?? 1),
+      };
+    }
+
+    /** Why the view of a screenshot is no longer this one (D3), or "" when it still is. */
+    function viewChanged(shot) {
+      const now = view();
+      const since = `since ${shot.shot ? `screenshot ${shot.shot}` : "that screenshot"}`;
+      const retry = "take a new browser_shot or pass a ref";
+      if (shot.doc !== now.doc) return `the page navigated or reloaded ${since}: ${retry}`;
+      if (shot.w !== now.w || shot.h !== now.h) return `the page was resized ${since}: ${retry}`;
+      if (Math.abs(shot.sx - now.sx) > 1 || Math.abs(shot.sy - now.sy) > 1) {
+        return `the page scrolled ${since}: ${retry}`;
+      }
+      return "";
+    }
+
     function resolve(msg) {
       if (msg.ref !== undefined) {
         const el = refs.get(msg.ref);
+        if (!el && refs.size === 0) {
+          return {
+            error: `ref ${msg.ref} is from a previous page (it navigated or reloaded): refs are per page — read the outline again`,
+          };
+        }
         if (!el || el.isConnected === false) {
-          return { error: `unknown or stale ref ${msg.ref}: read the outline again` };
+          return {
+            error: `ref ${msg.ref} is gone (the element was removed or the page changed): read the outline again`,
+          };
         }
         return { el };
       }
       if (typeof msg.x === "number" && typeof msg.y === "number") {
+        // x,y are only ever sent mapped from a screenshot, with its view.
+        if (typeof msg.view !== "object" || msg.view === null) {
+          return { error: "x,y need the view of a browser_shot (update tentacle): pass a ref" };
+        }
+        const why = viewChanged(msg.view);
+        if (why) return { error: why };
         const el = doc.elementFromPoint?.(msg.x, msg.y);
         return el ? { el } : { error: "nothing at those coordinates" };
       }
       return { error: "click needs a ref or x,y" };
     }
 
-    function outline(root, dropped) {
+    /** A short stable hash of the selector a cursor was made for ("" = the body). */
+    function selHash(selector) {
+      let h = 5381;
+      for (const c of String(selector ?? "")) h = ((h * 33) ^ c.charCodeAt(0)) >>> 0;
+      return h.toString(36);
+    }
+
+    /** `<nonce>.<selhash>.<offset>` → the offset, or the refusal (D5). */
+    function cursorOffset(cursor, selector) {
+      const parts = String(cursor).split(".");
+      const offset = Number(parts[2]);
+      if (parts.length !== 3 || !Number.isInteger(offset) || offset < 0) {
+        return { error: "not an outline cursor: read the outline without cursor" };
+      }
+      if (parts[0] !== nonce) {
+        return {
+          error:
+            "that cursor is from a previous page (it navigated): read the outline without cursor",
+        };
+      }
+      if (parts[1] !== selHash(selector)) {
+        return {
+          error: "that cursor belongs to another selector: pass the same selector, or no cursor",
+        };
+      }
+      return { offset };
+    }
+
+    /** Room kept for the page header, so it never pushes the page past `maxChars`. */
+    const OUTLINE_HEADER_ROOM = 200;
+
+    /**
+     * One page of the outline: skip `offset` listed elements, then list until
+     * OUTLINE_MAX lines or `budget` chars (at least one line, so a cursor always
+     * advances), counting on to the total. The header comes FIRST.
+     */
+    function outline(root, dropped, { offset = 0, budget = Number.POSITIVE_INFINITY, paged }) {
       const lines = [];
       const walk = newWalk();
+      const room = budget - OUTLINE_HEADER_ROOM;
+      let used = 0;
       let total = 0;
+      let full = false;
       // A selector pointing at a host reads its shadow content too.
       for (const tree of root.shadowRoot ? [root.shadowRoot, root] : [root]) {
         for (const el of treeWalk(tree)) {
@@ -651,21 +735,39 @@
           if (dropped?.some((wall) => wall !== el && composedContains(wall, el))) continue;
           if (!isVisible(el)) continue;
           total++;
-          // Walk on past the cap to count what is missing (E2 pages it).
-          if (lines.length >= OUTLINE_MAX) continue;
+          // Walk on past the page to count what is left.
+          if (total <= offset || full) continue;
           const type = el.getAttribute?.("type");
-          lines.push(
-            `${refOf(el)} ${tagOf(el)}${type ? `[${type}]` : ""} "${clip(ownName(el, walk), 80)}"`,
-          );
+          const line = `${refOf(el)} ${tagOf(el)}${type ? `[${type}]` : ""} "${clip(ownName(el, walk), 80)}"`;
+          if (lines.length > 0 && used + line.length + 1 > room) {
+            full = true;
+            continue;
+          }
+          lines.push(line);
+          used += line.length + 1;
+          if (lines.length >= OUTLINE_MAX) full = true;
         }
       }
-      if (total > OUTLINE_MAX) {
-        // FIRST, so `maxChars` cannot take the flag away.
-        lines.unshift(
-          `[outline capped: showing ${OUTLINE_MAX} of ${total} visible elements; narrow with \`selector\`]`,
-        );
+      const end = offset + lines.length;
+      const more = total - end;
+      const page = {
+        from: lines.length > 0 ? offset + 1 : offset,
+        to: end,
+        total,
+        ...(more > 0 ? { next: `${nonce}.${paged.sel}.${end}` } : {}),
+      };
+      let header = "";
+      if (lines.length === 0 && paged.cursor) {
+        header = `[outline: no more elements (${total})]`;
+      } else if (more > 0) {
+        header = `[outline: elements ${page.from}–${end} of ${total}; ${more} more — pass cursor "${page.next}"]`;
+      } else if (paged.cursor) {
+        header = `[outline: elements ${page.from}–${end} of ${total}]`;
       }
-      return { text: lines.join("\n"), capped: total > OUTLINE_MAX };
+      // Between pages a same-document change can shift elements (refs stay valid).
+      if (header && paged.cursor) header += " (if the page changed, elements may shift)";
+      if (header) lines.unshift(header);
+      return { text: lines.join("\n"), more: more > 0, page };
     }
 
     function html(root) {
@@ -719,22 +821,39 @@
         .map((wall) => wall.el);
       const block = overlayBlock(reported, det.labels, det.walls.length);
       const budget = Math.max(0, max - block.length);
-      let text;
-      let capped = false;
       if (msg.mode === "outline") {
-        const o = outline(root, dropped);
-        text = o.text;
-        capped = o.capped;
-      } else if (msg.mode === "html") text = html(root);
-      else text = textOf(root, newWalk(dropped), dropped);
+        // D5: the walk honours the budget itself, so nothing is cut and lost.
+        let offset = 0;
+        if (msg.cursor !== undefined) {
+          const c = cursorOffset(msg.cursor, msg.selector);
+          if (c.error) return c;
+          offset = c.offset;
+        }
+        const paged = { sel: selHash(msg.selector), cursor: msg.cursor !== undefined };
+        const o = outline(root, dropped, { offset, budget, paged });
+        if (o.page.total < offset) {
+          return {
+            error: "the page shrank since that cursor: read the outline again without cursor",
+          };
+        }
+        return {
+          value: {
+            url: doc.location?.href,
+            title: doc.title,
+            text: block + o.text,
+            truncated: o.more,
+            outline: o.page,
+          },
+        };
+      }
+      const text = msg.mode === "html" ? html(root) : textOf(root, newWalk(dropped), dropped);
       // `truncated` is for result caps only (a cut label says `…` in place).
-      const truncated = capped || text.length > budget;
       return {
         value: {
           url: doc.location?.href,
           title: doc.title,
           text: block + text.slice(0, budget),
-          truncated,
+          truncated: text.length > budget,
         },
       };
     }
@@ -819,7 +938,9 @@
         if (typeof r.el.scrollIntoView !== "function") {
           return { error: "this page cannot scroll to an element" };
         }
-        r.el.scrollIntoView({ block: "center", inline: "nearest" });
+        // `instant` overrides CSS `scroll-behavior: smooth` (even !important):
+        // the position read right after is the real one (D4).
+        r.el.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
       } else {
         const se = doc.scrollingElement;
         const view = doc.defaultView;
@@ -835,8 +956,8 @@
                 ? before.y - step
                 : before.y + step;
         const top = Math.max(0, Math.min(before.max, want));
-        if (typeof se?.scrollTo === "function") se.scrollTo({ top });
-        else if (typeof view?.scrollTo === "function") view.scrollTo(0, top);
+        if (typeof se?.scrollTo === "function") se.scrollTo({ top, behavior: "instant" });
+        else if (typeof view?.scrollTo === "function") view.scrollTo({ top, behavior: "instant" });
         else return { error: "this page has nothing to scroll" };
       }
       const after = scrollState();
@@ -857,6 +978,7 @@
           if (msg.kind === "type") return type(msg);
           if (msg.kind === "scroll") return scroll(msg);
           if (msg.kind === "console") return { value: log.list(msg.cursor ?? 0) };
+          if (msg.kind === "view") return { value: view() };
           return { error: `unknown page op ${msg.kind}` };
         } catch (e) {
           return { error: String(e?.message ?? e) };

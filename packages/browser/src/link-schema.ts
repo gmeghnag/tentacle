@@ -82,6 +82,22 @@ export const ElementFacts = z.object({
 });
 export type ElementFacts = z.infer<typeof ElementFacts>;
 
+/**
+ * The page's view when a screenshot was taken (docs/fix/browser-click-coords.md
+ * D3): the document's nonce, the CSS viewport size and the scroll position.
+ * A coordinate click carries it, and the page refuses it if any changed.
+ */
+export const ShotView = z.object({
+  doc: z.string().max(64),
+  w: z.number(),
+  h: z.number(),
+  sx: z.number(),
+  sy: z.number(),
+  /** The screenshot's id (`s3`), only for the page's refusal wording. */
+  shot: z.string().max(16).optional(),
+});
+export type ShotView = z.infer<typeof ShotView>;
+
 export const HubHello = z.object({
   version: z.literal(BROWSER_LINK_VERSION),
   daemonId: z.string().min(1),
@@ -107,14 +123,19 @@ export const HubOp = z.discriminatedUnion("op", [
     mode: z.enum(["text", "outline", "html"]),
     selector: z.string().optional(),
     maxChars: z.number().int().positive().optional(),
+    /** Outline mode: the page's opaque `next` token (docs/fix/browser-click-coords.md D5). */
+    cursor: z.string().max(128).optional(),
   }),
   z.object({
     op: z.literal("click"),
     sessionUid: z.string(),
     tab: TabId,
     ref: z.string().optional(),
+    /** CSS viewport pixels, mapped by the daemon from a screenshot's pixels. */
     x: z.number().optional(),
     y: z.number().optional(),
+    /** The view measured at that screenshot: the page refuses x,y if it moved since (D3). */
+    view: ShotView.optional(),
     /** Resolve the target and report its facts WITHOUT acting (the classifier runs first, §5). */
     probe: z.boolean().optional(),
     /** The act: the probe's facts the user approved; the page refuses if the target no longer matches. */
