@@ -145,11 +145,15 @@ built as 0′ first (it stands alone if the owner stops there).
 
 1. **Both, via the isolated WebView** — not `expo-video` (no native module, no new
    build for the player; the PDF viewer's isolation is reused as is).
-2. **Poster in the row, play in the viewer; no player in the transcript row.** No
-   autoplay ever, muted or not (D10 "nothing opens by itself", `present.ts:5-6`;
-   `mediaPlaybackRequiresUserAction: true`, `artifact-viewer.ts:131`). So Reduce
-   Motion has nothing to gate and long transcripts hold thumbnails only. A muted
-   inline loop for short clips is left as debt (Review), reopened only on the owner's ask.
+2. **Poster in the row, play in the viewer; no player in the transcript row.**
+   **Nothing plays in the transcript; the viewer the user tapped open plays on
+   open** — the tap is the gesture (amended 2026-12-12 by the orchestrator, option A
+   of «SV2 plan fix»: WebKit plays a top-level `file:` media document on load even
+   with `mediaTypesRequiringUserActionForPlayback = .all`). The transcript row holds
+   a still poster only, never a player, so D10 "nothing opens by itself"
+   (`present.ts:5-6`) holds: no muted autoplay, nothing for Reduce Motion to gate,
+   and long transcripts hold thumbnails only. A muted inline loop for short clips
+   is left as debt (Review), reopened only on the owner's ask.
 3. **Container sniff, not codec gating:** `ftyp` brands → `video` (mp4/m4v/mov) or
    `audio` (`M4A `), plus `ID3`/MPEG-frame → `audio/mpeg`, `RIFF…WAVE` →
    `audio/wav`. WebM/MKV/AVI stay `other` (a file). An undecodable codec inside a
@@ -211,11 +215,11 @@ files). Web: nothing yet.
 `ViewerKind` += `media`: `PdfViewer` generalised to `FileViewer` (same props
 function renamed `fileViewerProps`, scripts off, tap to play, predicate = that one
 uri). Accessibility label `Video, 2 seconds, <title>. Double-tap to open.`; the
-native controls carry VoiceOver. Maestro flow `61-video-artifact.yaml` (pattern of
+native controls carry VoiceOver. Maestro flow `62-video-artifact.yaml` (pattern of
 `36-preview-cards.yaml`): present → poster visible → tap → viewer → play →
 screenshot; Share present.
 
-**SV2 plan fix — PENDING the orchestrator's decision (executor, 2026-12-12).** The
+**SV2 plan fix — DECIDED: option A (orchestrator, 2026-12-12; decision 2 amended above).** The
 first step's WebKit probe (macOS WKWebView, the PDF viewer's flags) found that a
 top-level `file:` MP4 **autoplays** — with `mediaTypesRequiringUserActionForPlayback
 = .all`, scripts off, and no `play()` call (WebKit's main-frame media document is
@@ -229,6 +233,9 @@ access to that DIRECTORY (WebKit needs the page itself readable, so "read access
 the cache file" is not feasible as written) — no autoplay (probed: `paused`, t=0),
 but a black box until tapped, more code, and a wider read grant. Recommendation:
 **A** (iOS must still be confirmed by the simulator step). Evidence in Execution.
+**Decided A:** the top-level file stays (one-file read access, the PDF isolation
+verbatim); the planned "`play()` without a gesture refused" test is dropped, and SV2
+instead pins that the transcript row is a still poster with no player.
 
 **SV3 `feat/video-web` (S).** `mediaMetaOf(row)` beside `imageMetaOf`; a block with
 `<video>`/`<audio controls preload="metadata">` on `URL.createObjectURL` of the
@@ -245,7 +252,7 @@ SV1: `packages/protocol/src/artifact.ts` · `packages/core/src/artifact-kind.ts`
 `artifact-viewer.ts`, `gallery-layout.ts` (table entries) · `changelog.d/session-video.added.md`.
 SV2: `apps/mobile/src/artifact-preview.ts`, `artifact-viewer.ts`,
 `screens/artifacts/PdfViewer.tsx` → `FileViewer.tsx`, `ArtifactViewerModal.tsx`,
-`apps/mobile/e2e/flows/61-video-artifact.yaml`. SV3: `apps/web/src/visual-web.ts`,
+`apps/mobile/e2e/flows/62-video-artifact.yaml` (61 is taken on `main`). SV3: `apps/web/src/visual-web.ts`,
 its block component, `apps/web/deploy/Caddyfile.web`.
 
 ### Failure modes
@@ -280,8 +287,9 @@ Red before green on each slice (§9); the repro above is SV1's red.
 - SV1 forward-compat: a meta with `durationMs` parses on today's schema
   (dropped), and a `video` kind narrows to `other` (`artifactKindOf`).
 - SV2: `artifact-viewer.test.ts` (`media` → file props, scripts off, predicate
-  only that uri, `mediaPlaybackRequiresUserAction: true`); the WebKit probe
-  (first frame, `play()` without a gesture refused); Maestro flow 61 with
+  only that uri, `mediaPlaybackRequiresUserAction: true`); the transcript row is a
+  still poster (no player; decision 2 as amended); the WebKit probe (first frame);
+  Maestro flow 62 (61 is taken on `main`) with
   screenshots; measure time-to-first-frame over the relay (72 KB and a 5 MiB clip).
 - **Journey (SV1+SV2):** the real daemon presents a fixture MP4 → a fake phone
   client (its real `initialize`) lists a meta with kind `video`, reads it, sha
@@ -398,7 +406,7 @@ Simulator e2e not run: no mobile file changed in this round.
 
 ### Fix round 2
 
-*— claude-opus-5-5, 2026-12-12* (findings of Review round 2)
+*— deepseek (tentacle --profile deepseek; the commit `b40642bcb` is labelled deepseek; this line first said `claude-opus-5-5`, corrected by the orchestrator after Review round 3), 2026-12-12* (findings of Review round 2)
 
 1. **MEDIUM signature (Fix round 1) — FIXED.** The `### Fix round 1` line now names deepseek
    (`tentacle --profile deepseek`, the convention of the other docs), from the label of the
