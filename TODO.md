@@ -666,4 +666,6 @@ wired in order: redact → dedup → tabulate → (summarize | spill).
 - [ ] **Mascot follow-ups**: dark-mode README variant (`<picture>`), small-size
       icon (16–32 px). See
       `docs/feat/mascot.md` (Review).
-- [ ] **eval/app-store-release** — TestFlight builds already ship. ONLY open: verify the App Store checklist item by item (account type, EU DSA trader status, production APNs, review notes); nothing redone blindly. (narrowed by the owner 07/12; full text in docs/TODO-done.md)
+- [x] **eval/app-store-release** (verdict 0affbe59: GO after demo mode + metadata; owner decisions: EU DSA trader status, personal vs organisation account) — TestFlight builds already ship. ONLY open: verify the App Store checklist item by item (account type, EU DSA trader status, production APNs, review notes); nothing redone blindly. (narrowed by the owner 07/12; full text in docs/TODO-done.md)
+- [ ] **fix/store-build-config** (owner 2026-12-12 «ok», eval app-store-release D4): drop NSSupportsLiveActivities, expo-notifications mode production, explicit version 1.0.0, pinned by app-config.test.ts. Type: fix · Size: S · Blast: contained · Suited: Sonnet.
+- [ ] **feat/mobile-demo-mode** (owner 2026-12-12 «ok», eval app-store-release D1): «Try the demo» — a scripted in-process peer behind an in-memory DuplexChannel driving the same RemoteClient stack; never persisted, never networked, badged «Demo»; Maestro flow. Type: feat · Size: M · Blast: cross-module · Suited: Opus plan + fresh-context review.
