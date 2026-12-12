@@ -87,4 +87,13 @@ Red first (on current `main`, before touching `app.json`): the three new/changed
 
 ## Review
 
-*— (reviewer)*
+**Verdict: APPROVE.** No HIGH/MEDIUM findings.
+
+- Gate (narrow): `app-config` + `pairing-guards` 35 pass / 0 fail (the earlier env failure is gone). `bun run lint` clean; `bun run typecheck` clean. Full suite not re-run (the diff is app.json + 2 test files).
+- The diff matches Implementation: flag removed, mode `production`, `version` `1.0.0`. The other pins (`FrequentUpdates` absent, target scope, entitlements) are untouched.
+- Premises TRUE: no JS reads `mode` or `NSSupportsLiveActivities`. `push-env.ts` and `push-expo.ts` read the signed `aps-environment`; the e2e files mention it only in comments.
+- Attacks: (1) stale pins elsewhere in `apps/mobile`: none found. (2) dev/simulator push depending on `mode`: none, the runtime reads the signature. (3) flag re-added as `false`: `toBeUndefined()` catches it.
+- Not verified: mutation not re-run (Execution's red run of value assertions covers it); prebuild/plist output and the simulator gate were not run.
+- Executor: on plan, honest about the env failure.
+
+*— claude-opus-5-5, 2026-12-12*
