@@ -13,6 +13,10 @@
  *   leftward fling; else closed.
  * - **At most one row open** (F13): opening another closes the first; a scroll
  *   or a tap elsewhere closes it (F14).
+ * - **The row is narrowed, not translated**: the actions' width is taken from
+ *   the row's right margin (`swipeReveal`, `swipeRevealTo`), so the title keeps
+ *   its left inset and is cut with «…»; the chevron hides on the open row
+ *   (`swipeShowsChevron`).
  * - **The gesture never fires an action**: `release` decides open/closed only.
  *   An action runs from a TAP on it, which also closes the row.
  */
@@ -37,6 +41,21 @@ export function swipeClaims(dx: number, dy: number, isOpen: boolean): boolean {
 export function swipeOffset(dx: number, isOpen: boolean, width = SWIPE_ACTIONS_WIDTH): number {
   const at = (isOpen ? -width : 0) + dx;
   return Math.max(-width, Math.min(0, at));
+}
+
+/** The width given to the actions (≥ 0) for a row `offset` (≤ 0), clamped to `[0, width]`. */
+export function swipeReveal(offset: number, width = SWIPE_ACTIONS_WIDTH): number {
+  return Math.max(0, Math.min(width, -offset));
+}
+
+/** The width the actions rest at: all of it when open, none when closed. */
+export function swipeRevealTo(open: boolean, width = SWIPE_ACTIONS_WIDTH): number {
+  return open ? width : 0;
+}
+
+/** The row shows its chevron unless it is the swiped-open one. */
+export function swipeShowsChevron(openId: string | null, id: string): boolean {
+  return openId !== id;
 }
 
 /**

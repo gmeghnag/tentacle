@@ -210,3 +210,23 @@ describe("swipe-row (Design 7)", () => {
     expect(swipeReduce(s, { type: "action", id: "a" }).open).toBe("b");
   });
 });
+
+describe("the swipe reveals by narrowing (docs/fix/sessions-swipe-row-title.md)", () => {
+  test("swipeReveal is the actions' width at full travel, never negative", async () => {
+    const { swipeReveal } = await import("../src/swipe-row.ts");
+    expect(swipeReveal(swipeOffset(-1000, false))).toBe(SWIPE_ACTIONS_WIDTH);
+    expect(swipeReveal(0)).toBe(0);
+    expect(swipeReveal(10)).toBe(0);
+  });
+  test("swipeRevealTo: open → the width, closed → 0", async () => {
+    const { swipeRevealTo } = await import("../src/swipe-row.ts");
+    expect(swipeRevealTo(true)).toBe(SWIPE_ACTIONS_WIDTH);
+    expect(swipeRevealTo(false)).toBe(0);
+  });
+  test("* swipeShowsChevron hides it only on the open row", async () => {
+    const { swipeShowsChevron } = await import("../src/swipe-row.ts");
+    expect(swipeShowsChevron("a", "a")).toBe(false);
+    expect(swipeShowsChevron("b", "a")).toBe(true);
+    expect(swipeShowsChevron(null, "a")).toBe(true);
+  });
+});

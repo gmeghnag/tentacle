@@ -125,4 +125,38 @@ Journey test: this is a single client, not cross-principal (AGENTS §8). Flow 60
 
 ## Execution
 
+*— claude-sonnet-5-5, 2026-12-12*
+
+**Load-bearing check:** held. The title `<Text>` in `Row.tsx` had no `numberOfLines`, and `subtitleLines` is the pattern copied. No drift from the Implementation.
+
+**Setup:** the worktree had no `node_modules`, so every mobile test failed on import (even `row-a11y`). I ran `bun install --frozen-lockfile`. No tracked file changed.
+
+**Red (before the code):** `row-title-lines`, the three new helper tests and `sessions-swipe-wiring` gave 7 fails: «`swipeReveal` is not a function» and the like for the helpers, and `expected 1, received undefined` for `titleLines: 1`. The e2e `-line` check was not run on the old build; the evidence is the old shot (flow 60, chevron only) against the new one.
+
+**Built (in order):**
+1. `swipe-row.ts`: `swipeReveal`, `swipeRevealTo`, `swipeShowsChevron`.
+2. `Row.tsx`: the `titleLines` prop, and the header comment amended.
+3. `SwipeRow.tsx`: `translateX` replaced by `marginRight: reveal`, with `useNativeDriver: false` on the three timings.
+4. `SessionsScreen.tsx`: `titleLines={1}`, `chevron={swipeShowsChevron(...)}`, the meta `flexShrink: 1` (`styles.metaText`) and the `session-<id>-line` testID.
+5. Tests: `row-title-lines.test.ts` (new), `sessions-swipe-wiring.test.ts` (new), and the helper tests added to `sessions-swipe.test.ts`.
+6. Flow 60: `assertVisible session-${SWIPE_ID}-line` after the open and archived swipes.
+7. `changelog.d/sessions-swipe-row-title.fixed.md`.
+
+**Green:**
+- The 5 touched files (the 3 above plus `e2e-flows` and `row-a11y`): 123 pass, 0 fail.
+- `tsc -p apps/mobile` is clean.
+- `biome` is clean on the changed files after `--write`.
+
+**Mutations (both red, then reverted and green):**
+- `numberOfLines={1}` hard-coded on the title: «absent» and «subtitleLines» go red.
+- `swipeShowsChevron` always `true`: its test goes red.
+
+**e2e:** `scripts/e2e-gate.sh <sim> --only 60-sessions-swipe` gave `GATE PASS — 1 passed, 0 failed (108 s)`.
+- Run: `.tentacle/tmp/e2e-mobile/1797079252564/`.
+- Shots: `.../ios26/60-sessions-swipe/2026-12-12_134631/60-sessions-swipe/takeScreenshot/60-sessions-swipe-{open,archived}-{dark,light}.png`.
+- Checked by eye, open-dark: «compose» and «just now» keep the left inset, there is no chevron, Delete and Archive are on the right, and the other rows are unchanged. I did not look at the other three shots.
+- The shots were not copied into `.tentacle/mockups`.
+
+**Unverified:** the «…» on a long title was not seen on screen (the seeded titles are short); it follows from `numberOfLines={1}`. JS-driven margin animation jank was not measured.
+
 ## Review
