@@ -117,7 +117,9 @@ Proven:
 - **OD4 — Demo state is in memory only and dies on exit or app kill.** No
   «resume demo»: a relaunch shows the pairing screen again.
 - **OD5 — Artifact = a chart** (rendered natively, no WebView dependency on
-  the network; bytes served by the peer's `blob/open` over byte frames), plus
+  the network; bytes served by the peer's `artifact/read` — corrected in
+  Execution: `blob/open` is the UPLOAD path, `RemoteClient.readArtifact` reads
+  with `artifact/read`, `remote-client.ts:3704`), plus
   one image. scene3d is optional (stretch) — it needs the render WebView; add it
   only if the chart path is green.
 - **OD6 — Dictation:** the composer's mic is the real on-device dictation
@@ -142,7 +144,7 @@ Proven:
    (records `clientCapabilities.updates`), `session/list`, `session/open`,
    `session/snapshot`/`session/log` (as the client needs for attach — the
    executor confirms which with the red test), `session/prompt`,
-   `session/resolve_permission`, `session/cancel`, `artifact/list`, `blob/open`;
+   `session/resolve_permission`, `session/cancel`, `artifact/list`, `artifact/read`;
    everything else → `MethodNotFound`. Timers injected (tests drive time).
    It imports nothing that can do I/O (`fetch`, `WebSocket`, `expo-*`).
 3. **`connection.ts`: extract the link construction.** `linkOver(channelFactory, opts)`
@@ -226,7 +228,7 @@ non-vacuity by mutation where noted.
 - **T2 core journey (unit, real `RemoteClient`)** — `openDemoComputer()` →
   `initialize` → `session/list` → `open` → `prompt` → updates stream → a
   `permission_request` reaches the link's broker → allow →
-  `tool_call` with `artifact` → `artifact/list` + `blob/open` returns the
+  `tool_call` with `artifact` → `artifact/list` + `artifact/read` returns the
   chart bytes → turn end. Deny variant. Uses injected clock, `until` from
   `packages/client/test/support/fakes.ts`, no sleeps.
 - **T3 no network** — with `globalThis.WebSocket` and `fetch` replaced by
@@ -250,11 +252,76 @@ non-vacuity by mutation where noted.
 
 ## Execution
 
-*— pending*
+*— claude-opus-5-5, 2026-12-12 (round 1: logic slices; UI/wiring open)*
 
-Step 0: mockups A/B (docs/MOCKUP-BRIEF.md) → STOP for the owner's pick. Then
-T1–T6 red → modules → wiring → Maestro → `bun run check`. Live use: the demo
-on the owner's iPhone (TestFlight build) recorded here.
+**Load-bearing check re-run** (holds): `openComputer` builds the client at
+`connection.ts` over `gate.dial` only; `LINKS.open` is the one registry
+(`App.tsx:858`); `createChannelPair` is exported from `@tentacle/transport`.
+**Repro** re-run: `rg -il "try the demo|demo-mode|DEMO_COMPUTER" apps/mobile/src apps/mobile/App.tsx | wc -l` → `0`.
+(The worktree had no `node_modules`; `bun install --frozen-lockfile` first.)
+
+As built, in order:
+1. `src/demo/demo-scope.ts` — `DEMO_COMPUTER_ID = "tentacle-demo"`, `isDemo`,
+   `linkEffects` (Design 4).
+2. `src/computer-store.ts` — `refuseDemo(id)` first in `add`, `setPush`,
+   `setAddresses`, `setLastAddress`, `setProject` (Design 5): a loud rejection.
+3. `src/demo/demo-script.ts` — pure data: history (2 turns, markdown + `fs_read`
+   card), tour turn (`fs_read` → `fs_write` ask → allowed: result + `chart` tool
+   + chart artifact + text / denied: refusal), later-prompt reply, cancel.
+4. `src/demo/demo-peer.ts` — `createDemoWorld({ sha256, clock })`: every
+   `dial()` is a fresh `createChannelPair()` + `RpcPeer` over the SAME state, so
+   a redial re-attaches. Handles `initialize` (records `updates`),
+   `session/list`, `session/open` (`create` makes an empty session; re-raises a
+   pending ask to a re-attaching client), `session/snapshot`, `session/prompt`,
+   `session/enqueue`, `session/resolve_permission` (+ `permission_resolved`),
+   `session/detach`, `artifact/list`, `artifact/read`, notification
+   `session/cancel`; else `MethodNotFound`. Update class per `UPDATE_CLASS`;
+   blocking ask only to a declaring client, else the denied branch (F5).
+5. `src/connection.ts` — extracted `linkOver(dial, opts)` (the ONE
+   `RemoteClient` + broker + gate + `initialize` site); `openComputer` calls it;
+   new `openDemoComputer({ world?, clock?, log? })` (no socket deps; `close`
+   = `leaveComputer` then `world.close()`).
+6. Tests: `test/demo-scope.test.ts` (T4, store half of T5),
+   `test/demo-script.test.ts` (T1), `test/demo-link.test.ts` (T2 allow + deny +
+   later reply, F5, T3 with `WebSocket`/`fetch` throwing + suspend/resume
+   redial, T6 exit mid-ask and mid-stream).
+
+**Drift from Implementation:**
+- `blob/open` → `artifact/read`: `blob/open` is the upload path; the client reads
+  artifacts with `artifact/read` (`remote-client.ts:3704`). Plan text corrected.
+- The phone starts turns with `session/prompt` (`RemoteClient.prompt`), not
+  only `enqueue`; both are served. `session/log` is not served — the attach
+  path used `session/snapshot` (`resync: true`) and T2 passed without it.
+- OD5's «plus one image» is not scripted (chart only); add if the owner wants it.
+- Peer API is `createDemoWorld` (state + `dial`) rather than
+  `createDemoPeer(channel, …)`: a redial needs a fresh channel to the same state.
+- Store guard covers `setPush` too (every writer).
+
+**Red → green:** T4/T5-store red on the property before the guard
+(`expect(store.add(demo…)).rejects` → «Received promise that resolved»), green
+after. T1/T2/T3/T6 target new modules (red = absent); non-vacuity by mutation:
+
+| Mutation | Test | Result |
+|---|---|---|
+| denied `turn_end` `stopReason: "done"` | T1 | red (1 fail) |
+| demo factory calls `fetch` before `world.dial()` | T3 | red (1 fail) |
+| drop `world.close()` from the demo link's `close` | T6 | red (1 fail) |
+| always raise the ask (drop `askable` fallback) | F5 | red (timeout, 1 fail) |
+
+All reverted. Narrow run: `bun test` of demo-link, demo-script, demo-scope,
+connection, computer-store, bundle-node-free → **87 pass, 0 fail**.
+`tsc -p apps/mobile` clean; `biome check` on changed files clean.
+
+**Not done (round 2):**
+- Step 0 mockups A/B and the owner's pick (OD7) — still the gate for Design 7.
+- Design 6 App wiring: `LINKS.open` branch to `openDemoComputer()` before
+  `SOURCE.get`, `linkEffects` at `setLastAddress`/`PUSH.sync`/`foldDiscovery`,
+  memory outbox (`outboxOf`, `App.tsx:614`, needs an in-memory `OutboxFs`) and
+  memory artifact cache (`ARTIFACT_CACHE` is a module global used by
+  `artifact-thumbnail.ts:35`, needs a per-id memory branch), `demoActive` flag
+  and exit. T5's full app-level half (try → turn → exit → zero store writes)
+  lands with it.
+- Maestro `61-demo.yaml` + simulator screenshots; live use on the owner's iPhone.
 
 ## Review
 

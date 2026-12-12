@@ -1,0 +1,1 @@
+- **Try the demo on the iPhone app.** With no computer paired, «Try the demo» opens a scripted demo computer that runs in the app itself: a session with history, a live turn with a permission ask, and a chart. Nothing is stored and nothing leaves the phone; the demo is badged «Demo» and exiting returns to pairing.
