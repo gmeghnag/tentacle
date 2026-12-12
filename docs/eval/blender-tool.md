@@ -290,3 +290,15 @@ As built, in order:
 **Unverified:** `run.py` and the 5.x API notes never ran against a real Blender (Execution says so honestly); live use on the owner's Mac is still required before done.
 
 **Executor behaviour:** scope kept to the plan's files, honest about the missing live run; missed the re-run path of its own helper and the promotion bookkeeping.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-12* (fresh context; reviewed `git diff HEAD~1`)
+
+**Verdict: APPROVE-WITH-NITS.**
+
+- **Finding 1 (stale PNG): fixed.** `run.py:28-30` deletes the output before running the scene script. Mutation: guard → `if False:` ⇒ `Received: "stale"`, 4 pass / 1 fail. Restored ⇒ 5 pass / 0 fail. `git status` was clean after the restore. The test runs the real `run.py` under `python3` with a fake `bpy`. The `python3` dependency has a precedent in the gate (`packages/agent/test/hooks.test.ts`).
+- **Finding 2 (bookkeeping): resolved as far as this round can go.** There is now one slug, `blender-tool`, for the doc, the fragment and the Files list, and the metadata says feat / S / contained. The orchestrator still has to do the `git mv` to `docs/feat/blender-tool.md` and rename the branch to `feat/blender-tool` before merge.
+- **Nit:** the `### Fix round 1` section is signed `claude-opus-5-5`, but its commit (`1a8a301a9`) is labelled as deepseek's. §10 signatures must name the model that wrote the section. Correct it.
+- **Regressions:** none found. `bun run lint` and `bun run typecheck` are clean. The touched test file gives 5 pass / 0 fail.
+- **Still open:** live use on the owner's Mac. `run.py` and the 5.x notes have never run against a real Blender.
