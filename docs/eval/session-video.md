@@ -366,7 +366,7 @@ undecided). Changelog: `changelog.d/session-video.added.md` (SV1 + SV3).
 
 ### Fix round 1
 
-*— claude-opus-5-5, 2026-12-12* (findings of Review round 1)
+*— deepseek (tentacle --profile deepseek; the commit `351a48755` is labelled deepseek; this line first said `claude-opus-5-5`, corrected in fix round 2), 2026-12-12* (findings of Review round 1)
 
 1. **HIGH OD12 (object URL) — FIXED, decision 5 amended: `data:` URI, OD12 holds.**
    `createMediaReader` now holds `{ status: "done", src }`, a `data:<meta mime>;base64,…`
@@ -395,6 +395,18 @@ media-row 8/**2 fail**. (The pre-fix code is itself the mutation for 1 and 2: re
 49 pass / 0 fail. Biome on the 9 changed files: clean. `tsc -p apps/web`: no error.
 Simulator e2e not run: no mobile file changed in this round.
 **Still owner:** deploying the Caddyfile (now `media-src data:`).
+
+### Fix round 2
+
+*— claude-opus-5-5, 2026-12-12* (findings of Review round 2)
+
+1. **MEDIUM signature (Fix round 1) — FIXED.** The `### Fix round 1` line now names deepseek
+   (`tentacle --profile deepseek`, the convention of the other docs), from the label of the
+   commit that wrote it (`351a48755`). The exact deepseek model id is not recorded there.
+   No code changed in this round, so there is no red/green test and no mutation; the check
+   is `rg -n 'Fix round 1' -A 2 docs/eval/session-video.md`.
+2. **Low (WebKit `data:` playback) — not fixed, still open** as Execution item 5 says: it
+   needs a real Safari/iOS check by the owner.
 
 ## Review
 
