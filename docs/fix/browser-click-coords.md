@@ -249,4 +249,27 @@ Each test is written RED first on this branch's base. The fakes are the ones alr
 
 ## Review
 
-*— pending*
+*— claude-opus-5-5, 2026-12-12* (fresh context; same model family as the planner, different from the executor, DeepSeek)
+
+**Verdict: REQUEST-CHANGES** (2 MEDIUM).
+
+1. **MEDIUM — `shot` now hangs on a page that doesn't answer.** `apps/browser-extension/src/ops.js:384` (`measure`, used at `:411` before the capture and `:436` after it) awaits `pageOp` with no time limit. A page blocked by a JS `alert`/`confirm` never answers (this repo already knows it: `act` races the page's reply against `ACT_REPLY_MS` for that reason, `ops.js:13,284`), and neither does a page stuck in a long task. `browser_shot` then waits for the hub's 30 s `opTimeoutMs` (`cli/src/browser-host.ts:225`) and fails with «the browser did not answer in time», so the picture is lost. That breaks the plan's own rule «the picture is never failed because of it». On `main`, `shot` never messaged the page. Repro in `.tentacle/tmp/browser-click-coords/dialog.test.ts` (a `sendMessage` that never resolves): `RESULT "HUNG after 2s"`. Fix: race each `measure` against a short bound (about the size of `ACT_REPLY_MS`), and on timeout return `view: null` + `viewNote`. Add a test for it.
+2. **MEDIUM — the tool's own inner-panel scroll does not invalidate the shot.** The transform is set only at `packages/tools/src/browser.ts:1337` and is never cleared. The page-side check (`page.js` `viewChanged`) compares only `window.scrollX/Y`. Scenario: `browser_shot` → `browser_scroll{ref}` on an app whose page never scrolls (`scrollIntoView` moves only the inner panel, window scrollY stays 0) → `browser_click x,y` from the old shot passes the check and clicks a different element than the one the model saw. The descriptions promise «a scroll … invalidates them», and the load-bearing assumption promises «never a misaimed click». The classifier still sees the real facts, so trust is intact; this is a misaim, the very bug class this task fixes. Fix: the daemon drops `shots(s)` for the tab after its own `browser_scroll` (and arguably after click/type outcomes), and a test covers it.
+
+**Gate:** `bun run test` → 27226 pass, 24 skip, 0 fail (1917 files). `bun run lint` is clean. `bun run typecheck` is clean. Touched files: 270 pass.
+**Mutations** (all reverted; `git status` clean):
+- mapping `kx`→1: 2 coords tests red;
+- `||`→`??`: loading test red;
+- scroll without `instant`: scroll test red;
+- view check disabled: D3 test red;
+- outline budget check disabled: maxChars-paging test red.
+
+**Premises checked TRUE:** `HubOp.safeParse` in the host passes `view`/`cursor` (`browser-host.ts:414`, `ShotView` fields match what the daemon sends). `act`/`read` forward the whole op to the page (`ops.js:268,686`). There is no `@tentacle/protocol` change, so no `protocol.d/` note is needed.
+**Attacks that found nothing:**
+- stale or other-tab `shot` id is refused;
+- a failed or refused shot keeps the previous transform, but the page's view check still guards it;
+- the outline header (~170 chars) fits in `OUTLINE_HEADER_ROOM`;
+- the cursor parse is safe (no `.` in the nonce or hash);
+- privacy grep of the diff is clean.
+
+**Executor:** followed the plan closely. Tests are real and non-vacuous. It missed the dialog-blocked page path, which the code base had already handled once.
