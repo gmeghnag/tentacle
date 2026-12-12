@@ -1,6 +1,6 @@
 # eval/blender-tool — How tentacle lets a model build 3D scenes and renders with Blender
 
-> **Status:** execution (promoted: option (b), an installable `blender` package; one slug, `blender-tool`). Live use on the owner's Mac done 2026-12-12 (see Execution); the phone PNG-card check is pending.
+> **Status:** done (live use PASS 2026-12-12) — was: execution (promoted: option (b), an installable `blender` package; one slug, `blender-tool`). Live use on the owner's Mac done 2026-12-12 (see Execution); the phone PNG-card check is pending.
 > **Branch:** `eval/blender-tool` today. The promotion's `git mv` to `docs/feat/blender-tool.md` and the branch name `feat/blender-tool` are the orchestrator's step (the fix round may not move refs or the path the chain reads).
 > **Type:** feat · **Size:** S · **Blast:** contained · **Suited:** Qwen executes + standard Review
 > **Changelog:** `changelog.d/blender-tool.added.md`
@@ -290,6 +290,10 @@ Question (owner): is it always possible to animate with Blender? **Yes for rigid
 | drivers → glTF | `bpy.ops.nla.bake(frame_start=1, frame_end=48, only_selected=True, visual_keying=True, bake_types={"OBJECT"})` turns a driver-driven piston into a real action; exported `drv.glb` 4.3 KB with 3 channels × 48 samples | works. Without the bake the driver is not exported. Constraints bake the same way |
 
 **Could our scene3d viewer play a glTF animation later?** Not today, and it is a feature, not a tweak. Missing: (1) the viewer takes primitives only (`apps/mobile/src/scene3d-*.ts`), with no glTF loader and no artifact kind for `.glb` (already noted in Review); (2) no animation clock or mixer, and no play/pause/scrub UI; (3) procedural materials are lost in glTF, so only PBR basics survive; (4) a 650 KB file per animated scene has to travel over the relay. The cheap path for now is an MP4 or a frame-strip PNG through `present`. No code was written for this.
+
+### Live use on the phone path (2026-12-12, orchestrator)
+
+After the `present` fix (c698d2833), the installed package in the owner's assistant daemon (profile gab, Qwen4, temperature 0.6), started via the daemon MCP: «Fammi in Blender due ingranaggi di metallo che si incastrano e mostrami il render.» → 3 × `image_view` while refining, then `present` `render/ingranaggi.png` (16-tooth steel + 24-tooth brass, meshing, studio light; 832 KB). **PASS**: the render reaches the chat (session `mcp-default-8e608743…`).
 
 ## Review
 
