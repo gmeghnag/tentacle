@@ -21,6 +21,9 @@ import type { Row } from "./transcript-rows.ts";
 /** The `present` tool's name as the wire sends it (`@tentacle/tools`' name). */
 export const PRESENT_TOOL_NAME = "present";
 
+/** Every MCP tool's wire name starts so (`@tentacle/mcp`'s `mcpToolName`). */
+const MCP_TOOL_PREFIX = "mcp__";
+
 /**
  * What this screen knows about the session's artifacts. `loading` is the first
  * state (nothing asked yet) — never `ready` with an empty list, which would claim
@@ -80,13 +83,17 @@ export function phaseOfError(error: unknown): ArtifactPhase {
 }
 
 /**
- * Will a mount's join change anything? A card-less `present` row is the only
- * thing the list can fill, so a session with none (or a fresh live one) asks the
- * daemon nothing (the TUI's `needsArtifactJoin`).
+ * Will a mount's join change anything? A card-less `present` row, or a card-less
+ * MCP row (an MCP image is presented as an artifact, docs/eval/visual-api.md V3),
+ * is the only thing the list can fill, so a session with neither (or a fresh
+ * live one) asks the daemon nothing (the TUI's `needsArtifactJoin`).
  */
 export function needsArtifactJoin(rows: readonly Row[]): boolean {
   return rows.some(
-    (row) => row.kind === "tool" && row.name === PRESENT_TOOL_NAME && row.artifact === undefined,
+    (row) =>
+      row.kind === "tool" &&
+      (row.name === PRESENT_TOOL_NAME || row.name.startsWith(MCP_TOOL_PREFIX)) &&
+      row.artifact === undefined,
   );
 }
 

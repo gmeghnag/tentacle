@@ -114,15 +114,22 @@ export function artifactsByCall(artifacts: readonly ArtifactMeta[]): Map<string,
  */
 const PRESENT_TOOL_NAME = "present";
 
+/** Every MCP tool's wire name starts so (`@tentacle/mcp`'s `mcpToolName`). */
+const MCP_TOOL_PREFIX = "mcp__";
+
 /**
- * Does this transcript have a `present` row still waiting for its card? The
- * mount join asks the daemon ONLY then (docs/feat/model-artifacts.md D8): a
- * fresh or card-less session makes no `artifact/list` call at all, so the
+ * Does this transcript have a `present` row — or an MCP row, whose image is
+ * presented as an artifact (docs/eval/visual-api.md V3) — still waiting for its
+ * card? The mount join asks the daemon ONLY then (docs/feat/model-artifacts.md
+ * D8): a fresh or card-less session makes no `artifact/list` call at all, so the
  * resume path costs nothing where it can change nothing.
  */
 export function needsArtifactJoin(items: readonly DisplayItem[]): boolean {
   return items.some(
-    (item) => item.kind === "tool" && item.name === PRESENT_TOOL_NAME && item.detail === undefined,
+    (item) =>
+      item.kind === "tool" &&
+      (item.name === PRESENT_TOOL_NAME || item.name.startsWith(MCP_TOOL_PREFIX)) &&
+      item.detail === undefined,
   );
 }
 

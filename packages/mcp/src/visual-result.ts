@@ -11,6 +11,7 @@
  * note, the tool's text result is unchanged.
  */
 import {
+  type ArtifactSink,
   MAX_ARTIFACT_BYTES,
   type ToolContext,
   VISUAL_META_KEY,
@@ -22,6 +23,19 @@ import type { McpContentBlock } from "./types.ts";
 /** Most images one MCP call presents; the rest are counted in one note. */
 export const MCP_IMAGES_PER_CALL = 8;
 
+/** What the store answered for one presented artifact (the row's card). */
+export type PresentedMeta = Awaited<ReturnType<ArtifactSink["present"]>>;
+
+/**
+ * What one MCP result presented: the lines the model reads, and the metas the
+ * store answered, IN ORDER. The caller puts the last one on the tool result's
+ * `details` — the only place a row's card comes from (`daemon/src/mapping.ts`).
+ */
+export interface McpPresented {
+  readonly lines: string[];
+  readonly shown: PresentedMeta[];
+}
+
 /**
  * V4: a result's `_meta["so.tentacle/visual"] = {kind, v, spec}` → the
  * canonical artifact of that kind, through OUR validator (`visualArtifactOf`).
@@ -32,29 +46,29 @@ export async function presentMcpVisualSpec(
   meta: unknown,
   toolName: string,
   ctx: Pick<ToolContext, "artifacts" | "toolCallId">,
-): Promise<string | undefined> {
+): Promise<{ readonly line: string; readonly shown?: PresentedMeta } | undefined> {
   if (typeof meta !== "object" || meta === null || !Object.hasOwn(meta, VISUAL_META_KEY)) {
     return undefined;
   }
   const visual = visualArtifactOf((meta as Record<string, unknown>)[VISUAL_META_KEY]);
   if (!visual.ok) {
-    return `[visual not shown: ${visual.error.slice(0, 300)}]`;
+    return { line: `[visual not shown: ${visual.error.slice(0, 300)}]` };
   }
   if (ctx.artifacts === undefined) {
-    return `[${visual.kind} not shown: no artifact store here]`;
+    return { line: `[${visual.kind} not shown: no artifact store here]` };
   }
   try {
-    await ctx.artifacts.present({
+    const shown = await ctx.artifacts.present({
       title: visual.title,
       bytes: visual.bytes,
       mimeType: visual.mimeType,
       kind: visual.kind,
       callId: ctx.toolCallId ?? toolName,
     });
-    return `[${visual.kind} shown to the user: ${visual.title}]`;
+    return { line: `[${visual.kind} shown to the user: ${visual.title}]`, shown };
   } catch (error) {
     const why = error instanceof Error ? error.message : String(error);
-    return `[${visual.kind} not shown: ${why}]`;
+    return { line: `[${visual.kind} not shown: ${why}]` };
   }
 }
 
@@ -66,26 +80,27 @@ function titleOf(toolName: string, index: number, count: number): string {
 
 /**
  * Present the `image` blocks of one MCP result; returns the lines the model
- * reads about them (one per image, plus one for the over-cap rest). No image
- * blocks ⇒ `[]`.
+ * reads about them (one per image, plus one for the over-cap rest) and the
+ * metas the store answered. No image blocks ⇒ nothing.
  */
 export async function presentMcpImages(
   blocks: readonly McpContentBlock[],
   toolName: string,
   ctx: Pick<ToolContext, "artifacts" | "toolCallId">,
-): Promise<string[]> {
+): Promise<McpPresented> {
   const images = blocks.filter((b) => b.type === "image");
   if (images.length === 0) {
-    return [];
+    return { lines: [], shown: [] };
   }
   const sink = ctx.artifacts;
   if (sink === undefined) {
-    return [`[${images.length} image(s) not shown: no artifact store here]`];
+    return { lines: [`[${images.length} image(s) not shown: no artifact store here]`], shown: [] };
   }
-  const shown = images.slice(0, MCP_IMAGES_PER_CALL);
+  const capped = images.slice(0, MCP_IMAGES_PER_CALL);
   const lines: string[] = [];
-  for (const [i, block] of shown.entries()) {
-    const title = titleOf(toolName, i, shown.length);
+  const shown: PresentedMeta[] = [];
+  for (const [i, block] of capped.entries()) {
+    const title = titleOf(toolName, i, capped.length);
     const data = typeof block.data === "string" ? block.data : "";
     // Bounded BEFORE decoding: a hostile 2 GiB string is never materialised.
     if (Math.floor((data.length * 3) / 4) > MAX_ARTIFACT_BYTES) {
@@ -103,7 +118,7 @@ export async function presentMcpImages(
       continue;
     }
     try {
-      await sink.present({
+      const meta = await sink.present({
         title,
         bytes,
         mimeType: sniffed.mimeType,
@@ -112,15 +127,16 @@ export async function presentMcpImages(
         ...(sniffed.width !== undefined ? { width: sniffed.width } : {}),
         ...(sniffed.height !== undefined ? { height: sniffed.height } : {}),
       });
+      shown.push(meta);
       lines.push(`[image shown to the user: ${title}]`);
     } catch (error) {
       const why = error instanceof Error ? error.message : String(error);
       lines.push(`[image not shown: ${title} (${why})]`);
     }
   }
-  const rest = images.length - shown.length;
+  const rest = images.length - capped.length;
   if (rest > 0) {
     lines.push(`[${rest} more image(s) not shown: at most ${MCP_IMAGES_PER_CALL} per call]`);
   }
-  return lines;
+  return { lines, shown };
 }

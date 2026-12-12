@@ -282,6 +282,59 @@ No wire field added, no `protocol.d/` note, `protocol.json` untouched.
   `tool-summary.test.ts` are unrun here — the gate must run them.
 - No live use on a real device.
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-12* (fixes for "Review (V1–V4 code)")
+
+1. **HIGH, FIXED — the presented artifact now reaches the ROW.** `mcp/src/visual-result.ts`:
+   `presentMcpImages` returns `{lines, shown}` and `presentMcpVisualSpec` `{line, shown?}`
+   (the store's metas, in order). `mcp/src/tool-adapter.ts` `execute` puts the LAST one on
+   `details: {kind: "artifact", artifact}` — the only source of a row's card
+   (`daemon/src/mapping.ts` `eventToUpdate`), exactly as `present` does. **Several images in
+   one call: one card per row, the last presented** (an image + a `_meta` chart ⇒ the chart);
+   all are in the daemon store, so the TUI `/artifacts` panel and the phone gallery
+   (both read `artifact/list`) list every one. The last, not the first, because a resumed
+   join keeps one meta per call id (`artifactsByCall`, latest wins), so live and resumed rows
+   agree. **Resume:** `needsArtifactJoin` (TUI `tui/src/artifacts-panel.ts`, phone
+   `apps/mobile/src/artifact-join.ts`) now also fires for a card-less `mcp__*` row, so a
+   reloaded MCP row gets its card back from `artifact/list` (`joinKnownArtifacts` already
+   joins any tool row by call id). Cost (deliberate): a session with a card-less MCP row
+   (e.g. a text-only MCP result) makes one `artifact/list` per history landing.
+   Changelog fragment reworded to what is actually shown (row card + gallery; a `_meta`
+   chart/scene is a card, not inline).
+   - RED (fix reverted: no `details`): `visual-result.test.ts` 3 fail ("the presented
+     artifact reaches the ROW"); journey `Expected: "image" Received: undefined`.
+     `needsArtifactJoin` MCP cases: TUI `artifact-card.test.ts` 1 fail, phone
+     `artifact-join.test.ts` 1 fail. All green after.
+2. **MEDIUM, FIXED — mockup-kit drift.** `bun run mockup-kit` re-run
+   (`tools/mockup-kit/generated/kit-data.json`, 1 line). RED = the review's gate run
+   (`scripts/test/mockup-kit.test.ts:351`, 1 fail); now `mockup-kit.test.ts` 42 pass.
+3. **MEDIUM, FIXED — V3 journey test.** `packages/client/test/mcp-visual-journey.test.ts`:
+   the real `SessionHost` + `Connection` with no persister (the pod daemon's shape) runs an
+   agent whose model calls `mcp__shots__snap`; a fake MCP client returns text + a PNG claimed
+   as jpeg. TUI = a real `RemoteClient` (`initialize`, `newSession().send`) folded by the
+   TUI's own `applyEvent` and rendered by `itemLines`; phone = a second attachment on the
+   session, its updates through the client's `updateToEvent` into the phone's `apply`.
+   Asserts: the model's text, the TUI row's card (`image`, sniffed `image/png`, callId),
+   its rendered `PNG` card line, the phone row's `artifact` = the same id, and
+   `artifact/list` = exactly that artifact. Drift from the plan: "laptop store holds
+   nothing" is shown structurally (no persister, the client has no store), not by
+   reading a laptop directory.
+
+**Mutations (each reverted, tree back to the fix):**
+- adapter never sets `details` ⇒ 3 unit + the journey fail;
+- card = `shown.at(0)` (first, not last) ⇒ 2 unit fail ("several images", "image AND chart");
+- phone `transcript.ts` ignores `details.kind === "artifact"` ⇒ journey fails on the phone
+  assertion (`Expected: "a1" Received: undefined`).
+
+**Checks run here:** touched tests 214 pass / 0 fail (`mcp/test`, the journey,
+`tui/test/artifact-card.test.ts`, `mobile/test/artifact-join.test.ts`,
+`scripts/test/mockup-kit.test.ts`); `biome check` on every changed file clean;
+`tsc -p packages/client` / `-p packages/mcp` show no error in a changed file (the
+per-package configs' pre-existing noise in `transport/pq-bun.ts`, `tui/markdown.ts` is
+unrelated). Full gate: the orchestrator's script. **Not run:** mobile e2e (the phone change
+here is one join predicate, covered by its unit test); live use on a device.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-12*

@@ -134,6 +134,70 @@ describe("MCP image content → artifacts (V3)", () => {
   test("a result without images is unchanged", async () => {
     const out = await run({ content: [{ type: "audio", data: "x" }] }, {});
     expect(out.content).toBe("[non-text MCP content: audio]");
+    expect(out.details).toBeUndefined();
+  });
+});
+
+/**
+ * Review round 1 finding 1: the ROW's card comes only from
+ * `result.details.kind === "artifact"` (`daemon/src/mapping.ts`), so an MCP
+ * result that presented something must carry it there, exactly as `present`
+ * does. One card per row: the LAST presented (a resumed transcript's join keeps
+ * one meta per call id too); every presented artifact is in the gallery.
+ */
+describe("the presented artifact reaches the ROW (details)", () => {
+  test("one image ⇒ `details` = its meta", async () => {
+    const sink = spySink();
+    const out = await run(
+      { content: [{ type: "image", data: b64(PNG) }] },
+      { artifacts: sink.artifacts },
+    );
+    expect(out.details).toEqual({ kind: "artifact", artifact: { artifactId: "a1" } } as never);
+  });
+
+  test("several images ⇒ the row's card is the last presented; all are presented", async () => {
+    const sink = spySink();
+    const html = b64("<!doctype html><html></html>");
+    const out = await run(
+      {
+        content: [
+          { type: "image", data: b64(PNG) },
+          { type: "image", data: b64(PNG) },
+          { type: "image", data: html },
+        ],
+      },
+      { artifacts: sink.artifacts },
+    );
+    expect(sink.presented).toHaveLength(2);
+    expect(out.details).toEqual({ kind: "artifact", artifact: { artifactId: "a2" } } as never);
+  });
+
+  test("an image AND a `_meta` chart ⇒ the chart (presented last) is the row's card", async () => {
+    const sink = spySink();
+    const out = await run(
+      {
+        content: [{ type: "image", data: b64(PNG) }],
+        _meta: { [VISUAL_META_KEY]: { kind: "chart", v: 1, spec: CHART } },
+      },
+      { artifacts: sink.artifacts },
+    );
+    expect(sink.presented.map((p) => p.kind)).toEqual(["image", "chart"]);
+    expect(out.details).toEqual({ kind: "artifact", artifact: { artifactId: "a2" } } as never);
+  });
+
+  test("nothing presented (store failure / no store / not an image) ⇒ no `details`", async () => {
+    const failed = await run(
+      { content: [{ type: "image", data: b64(PNG) }] },
+      { artifacts: spySink(true).artifacts },
+    );
+    expect(failed.details).toBeUndefined();
+    const none = await run({ content: [{ type: "image", data: b64(PNG) }] }, {});
+    expect(none.details).toBeUndefined();
+    const html = await run(
+      { content: [{ type: "image", data: b64("<html></html>") }] },
+      { artifacts: spySink().artifacts },
+    );
+    expect(html.details).toBeUndefined();
   });
 });
 

@@ -16,7 +16,7 @@ import { describe, expect, test } from "bun:test";
 import type { ChatMessage } from "@tentacle/core";
 import type { ArtifactMeta } from "@tentacle/protocol";
 import stringWidth from "string-width";
-import { artifactsByCall, withArtifactDetails } from "../src/artifacts-panel.ts";
+import { artifactsByCall, needsArtifactJoin, withArtifactDetails } from "../src/artifacts-panel.ts";
 import { itemLines } from "../src/render-lines.ts";
 import { messagesToItems } from "../src/resume.ts";
 import type { ToolItem } from "../src/state.ts";
@@ -189,6 +189,20 @@ describe("S6a: a resumed transcript joins its cards from the daemon's list", () 
     const m = meta();
     const items = messagesToItems(HISTORY, new Map([["c1", m]]));
     expect(toolOf(items).detail).toEqual({ kind: "artifact", artifact: m });
+  });
+
+  test("a card-less MCP row asks for the list too (docs/eval/visual-api.md V3)", () => {
+    const mcpRow = (detail?: ToolItem["detail"]): ToolItem => ({
+      kind: "tool",
+      id: "c3",
+      name: "mcp__srv__snap",
+      args: "",
+      status: "ok",
+      ...(detail !== undefined ? { detail } : {}),
+    });
+    expect(needsArtifactJoin([mcpRow()])).toBe(true);
+    expect(needsArtifactJoin([mcpRow({ kind: "artifact", artifact: meta() })])).toBe(false);
+    expect(needsArtifactJoin([{ ...mcpRow(), name: "Read" }])).toBe(false);
   });
 
   test("a call the list does not name keeps its plain row (never a guessed card)", () => {

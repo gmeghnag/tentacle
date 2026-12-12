@@ -103,11 +103,22 @@ export function mcpToolToTool(
         // server hitting the client timeout) doesn't hang on this call.
         const result = await client.callTool(def.name, input, { signal: ctx.signal });
         // Images reach the user as artifacts, through `present`'s own sink (V3).
-        const imageLines = await presentMcpImages(result.content ?? [], tool.name, ctx);
+        const { lines, shown } = await presentMcpImages(result.content ?? [], tool.name, ctx);
         // A tentacle visual spec in `_meta`, re-validated by OUR validator (V4).
         const spec = await presentMcpVisualSpec(result._meta, tool.name, ctx);
-        if (spec !== undefined) imageLines.push(spec);
-        return { content: flattenMcpResult(result, imageLines), isError: Boolean(result.isError) };
+        if (spec !== undefined) {
+          lines.push(spec.line);
+          if (spec.shown !== undefined) shown.push(spec.shown);
+        }
+        // The row's card comes ONLY from `details` (`daemon/src/mapping.ts`), as
+        // for `present`: one card per row, the LAST presented (a resumed join
+        // keeps one meta per call id too); every one is in the gallery.
+        const card = shown.at(-1);
+        return {
+          content: flattenMcpResult(result, lines),
+          isError: Boolean(result.isError),
+          ...(card !== undefined ? { details: { kind: "artifact" as const, artifact: card } } : {}),
+        };
       } catch (error) {
         return { content: `MCP call failed: ${String(error)}`, isError: true };
       }
