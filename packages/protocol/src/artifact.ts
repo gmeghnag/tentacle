@@ -67,7 +67,7 @@ export const ARTIFACT_KINDS = [
   "chart",
   "scene3d",
   // A container sniffed daemon-side (MP4/MOV/M4A, MP3, WAV:
-  // docs/eval/session-video.md). An older build narrows both to `other`.
+  // docs/feat/session-video.md). An older build narrows both to `other`.
   "video",
   "audio",
   "other",

@@ -1,5 +1,5 @@
 /**
- * docs/eval/session-video.md SV3 — the pure half of a presented video/audio on
+ * docs/feat/session-video.md SV3 — the pure half of a presented video/audio on
  * the web: which rows play inline, the 5 MiB read-with-the-row cap, the download
  * name, and the reader (one read per call id, the bytes re-sniffed against the
  * meta, a `data:` URI typed by it). The markup and the real-daemon journey are

@@ -156,7 +156,7 @@ export function createImageReader(read: (meta: ArtifactMeta) => Promise<Uint8Arr
 
 /**
  * A presented video/audio up to this size is read WITH its row; a larger one
- * waits for a click (docs/eval/session-video.md SV3: the phone's poster cap).
+ * waits for a click (docs/feat/session-video.md SV3: the phone's poster cap).
  */
 export const MEDIA_AUTO_BYTES = 5 * 1024 * 1024;
 

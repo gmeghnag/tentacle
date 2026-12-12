@@ -41,7 +41,7 @@ export const PAGE_ASPECT = 1.5;
 /**
  * Where a card's preview comes from: the image's own file, a QuickLook page,
  * lines the app draws, or nothing (a chart has its own row; `other` is shared,
- * never rendered). A video's is a QuickLook FRAME (docs/eval/session-video.md
+ * never rendered). A video's is a QuickLook FRAME (docs/feat/session-video.md
  * SV2): a still poster, never a player — nothing plays in the transcript.
  * Audio has no picture: its symbol.
  */
@@ -331,7 +331,7 @@ function durationWords(ms: number): string {
 }
 
 /**
- * A video's or an audio clip's VoiceOver label (docs/eval/session-video.md SV2):
+ * A video's or an audio clip's VoiceOver label (docs/feat/session-video.md SV2):
  * what it is, how long, its title, and what a double-tap does — the poster is
  * a picture VoiceOver cannot describe. `null` for every other kind.
  */

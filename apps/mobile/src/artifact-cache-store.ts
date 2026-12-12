@@ -113,7 +113,7 @@ const MIME_EXT: Readonly<Record<string, string>> = {
   "text/html": "html",
   "text/markdown": "md",
   "text/plain": "txt",
-  // Sniffed daemon-side (docs/eval/session-video.md): a shared `.mp4` plays
+  // Sniffed daemon-side (docs/feat/session-video.md): a shared `.mp4` plays
   // in Photos/Files, a `.bin` does not.
   "video/mp4": "mp4",
   "video/quicktime": "mov",

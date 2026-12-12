@@ -1,6 +1,6 @@
 appId: so.tentacle.app
 ---
-# 62 (docs/eval/session-video.md SV2): a presented MP4 is a still POSTER in the
+# 62 (docs/feat/session-video.md SV2): a presented MP4 is a still POSTER in the
 # transcript (a QuickLook frame + a play glyph, never a player); a tap opens the
 # isolated file viewer, which plays it (decision 2 as amended: the tap is the
 # gesture); the header's Share hands over a real `.mp4`. Shot light and dark.

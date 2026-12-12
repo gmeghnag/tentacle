@@ -1,5 +1,5 @@
 /**
- * SV2 of docs/eval/session-video.md: a presented video is a still POSTER in the
+ * SV2 of docs/feat/session-video.md: a presented video is a still POSTER in the
  * transcript and plays in the isolated file viewer the user tapped open
  * (decision 2 as amended, option A: the tap is the gesture; nothing plays in the
  * transcript). Audio rides the same viewer and keeps its symbol in the row.

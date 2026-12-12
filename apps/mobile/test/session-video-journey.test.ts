@@ -1,5 +1,5 @@
 /**
- * CORE USER JOURNEY (AGENTS §8) of docs/eval/session-video.md: the model
+ * CORE USER JOURNEY (AGENTS §8) of docs/feat/session-video.md: the model
  * `present`s the MP4 a render produced → the real daemon (`SessionHost` +
  * `Connection`) sniffs it into a `video` artifact → the phone (a `RemoteClient`
  * with the app's `clientInfo`, its real `initialize`) lists

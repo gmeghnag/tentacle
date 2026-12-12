@@ -1,6 +1,6 @@
 /**
  * Synthetic ISO-BMFF (MP4) bytes for the video-artifact tests
- * (docs/eval/session-video.md): just the boxes `sniffMedia` reads.
+ * (docs/feat/session-video.md): just the boxes `sniffMedia` reads.
  */
 export const be32 = (n: number) => [(n >>> 24) & 0xff, (n >> 16) & 0xff, (n >> 8) & 0xff, n & 0xff];
 export const ascii = (s: string) => [...s].map((c) => c.charCodeAt(0));

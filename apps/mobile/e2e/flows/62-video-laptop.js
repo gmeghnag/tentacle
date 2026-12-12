@@ -1,5 +1,5 @@
 /**
- * Flow 62's world (docs/eval/session-video.md SV2): the LAPTOP runs one turn on
+ * Flow 62's world (docs/feat/session-video.md SV2): the LAPTOP runs one turn on
  * this flow's session that presents the blender render (`project/v8.mp4`, a
  * workspace file `run.ts` writes), so the phone draws one video card.
  */

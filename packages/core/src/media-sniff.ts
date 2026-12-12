@@ -1,6 +1,6 @@
 /**
  * Is a presented artifact a VIDEO or an AUDIO file, from its bytes alone
- * (docs/eval/session-video.md SV1)? A container sniff, never codec gating: an
+ * (docs/feat/session-video.md SV1)? A container sniff, never codec gating: an
  * ISO-BMFF `ftyp` (MP4/M4V/MOV/M4A), an MP3 (`ID3` or an MPEG audio frame), a
  * `RIFF…WAVE`. WebM/MKV/AVI are not recognised: they stay `other` (a file).
  *

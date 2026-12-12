@@ -33,7 +33,7 @@ export type ViewerKind =
   | "text"
   | "chart"
   | "scene3d"
-  /** A video or audio file: the PDF's isolated file viewer (docs/eval/session-video.md SV2). */
+  /** A video or audio file: the PDF's isolated file viewer (docs/feat/session-video.md SV2). */
   | "media"
   | "none";
 
@@ -69,7 +69,7 @@ const VIEWER: Readonly<Record<ArtifactKind, ViewerKind>> = {
   // A scene opens as the SAME full screen a `scene3d` row opens
   // (docs/feat/scene3d-gallery.md OD5): its bytes are the canonical scene.
   scene3d: "scene3d",
-  // SV2 (docs/eval/session-video.md): the verified `.mp4`/`.m4a` copy in the
+  // SV2 (docs/feat/session-video.md): the verified `.mp4`/`.m4a` copy in the
   // PDF's isolated file viewer; WebKit draws its native controls. Decision 2 as
   // amended: the viewer the user tapped open plays on open (the tap is the gesture).
   video: "media",

@@ -106,7 +106,7 @@ export function webCsp(hashes: Scene3dCspHashes, diagram: DiagramCspHashes): str
     `style-src 'self' ${hashes.style}`,
     "img-src 'self' data:",
     // A presented video/audio plays from a data: URI of the page's own
-    // sha-verified bytes (docs/eval/session-video.md SV3; no object URL, OD12) — never a remote URL.
+    // sha-verified bytes (docs/feat/session-video.md SV3; no object URL, OD12) — never a remote URL.
     "media-src data:",
     `connect-src ${WEB_MAILBOX_RELAY_URL}`,
     "base-uri 'none'",

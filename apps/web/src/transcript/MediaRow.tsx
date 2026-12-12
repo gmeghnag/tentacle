@@ -1,5 +1,5 @@
 /**
- * A presented video/audio played inline (docs/eval/session-video.md SV3): the
+ * A presented video/audio played inline (docs/feat/session-video.md SV3): the
  * sha-verified bytes, read once through the session (`MediaReader`), played
  * from the reader's `data:` URI (CSP `media-src data:`; no object URL, OD12).
  * Native controls, `preload="metadata"`, never autoplay. A file the page

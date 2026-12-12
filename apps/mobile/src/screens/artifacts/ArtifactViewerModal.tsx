@@ -293,7 +293,7 @@ export function ArtifactViewerModal(props: ArtifactViewerModalProps): JSX.Elemen
       ) : body === "pdf" ? (
         <FileViewer fileUri={fileUri} testID="artifact-pdf-viewer" />
       ) : body === "media" ? (
-        // SV2 (docs/eval/session-video.md): the verified `.mp4`/`.m4a` copy in the
+        // SV2 (docs/feat/session-video.md): the verified `.mp4`/`.m4a` copy in the
         // same isolated file viewer. It plays on open — the tap on the card that
         // opened it is the gesture (decision 2 as amended); the transcript row
         // only ever holds the still poster.

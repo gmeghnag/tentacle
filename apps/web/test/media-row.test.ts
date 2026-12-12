@@ -1,5 +1,5 @@
 /**
- * docs/eval/session-video.md SV3 — a presented video/audio's ROW on the web
+ * docs/feat/session-video.md SV3 — a presented video/audio's ROW on the web
  * (the pure half is `media-web.test.ts`): a prose-lane block, never autoplay,
  * a large file behind a click, an unplayable type the generic row.
  * The journey (AGENTS §8): the real daemon presents an MP4 → the page's own

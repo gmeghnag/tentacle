@@ -778,7 +778,7 @@ async function main(): Promise<number> {
     await writeFile(join(runDir, "project", "q3-report.pdf"), reportPdf());
     await writeFile(join(runDir, "project", "hero.png"), pngFixture(1280, 720));
   }
-  // Flow 62's workspace file (docs/eval/session-video.md SV2): the 2 s, 800×600
+  // Flow 62's workspace file (docs/feat/session-video.md SV2): the 2 s, 800×600
   // H.264 render the blender skill makes, presented by `path`.
   await writeFile(
     join(runDir, "project", "v8.mp4"),
@@ -2762,7 +2762,7 @@ export const FLOWS: readonly string[] = [
   // docs/feat/mobile-file-preview-cards.md: the transcript's preview cards (a
   // PDF page, an image, markdown lines, an HTML page), light and dark.
   "36-preview-cards",
-  // docs/eval/session-video.md SV2: a presented MP4 is a still poster in the
+  // docs/feat/session-video.md SV2: a presented MP4 is a still poster in the
   // transcript; a tap plays it in the isolated file viewer; Share is a `.mp4`.
   "62-video-artifact",
   // docs/fix/mobile-running-row.md: the live running row (a described shell's

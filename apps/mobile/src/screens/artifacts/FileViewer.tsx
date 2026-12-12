@@ -1,5 +1,5 @@
 /**
- * The FILE viewer (docs/feat/model-artifacts.md D9; docs/eval/session-video.md
+ * The FILE viewer (docs/feat/model-artifacts.md D9; docs/feat/session-video.md
  * SV2): the same isolated WebView, pointed at the verified cached file, scripts
  * OFF — WKWebView renders a PDF natively (continuous scroll) and a video or an
  * audio clip with the platform's own player controls (VoiceOver, AirPlay,

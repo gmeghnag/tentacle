@@ -412,7 +412,7 @@ Simulator e2e not run: no mobile file changed in this round.
    (`tentacle --profile deepseek`, the convention of the other docs), from the label of the
    commit that wrote it (`351a48755`). The exact deepseek model id is not recorded there.
    No code changed in this round, so there is no red/green test and no mutation; the check
-   is `rg -n 'Fix round 1' -A 2 docs/eval/session-video.md`.
+   is `rg -n 'Fix round 1' -A 2 docs/feat/session-video.md`.
 2. **Low (WebKit `data:` playback) — not fixed, still open** as Execution item 5 says: it
    needs a real Safari/iOS check by the owner.
 

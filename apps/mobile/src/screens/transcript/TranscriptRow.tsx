@@ -1180,7 +1180,7 @@ export function ArtifactCardBody({
         >
           <BandContent fill={view.band.fill} symbol={view.symbol} palette={palette} width={width} />
           {view.playBadge ? (
-            // A video's poster (docs/eval/session-video.md SV2): a still frame with
+            // A video's poster (docs/feat/session-video.md SV2): a still frame with
             // a play glyph — the tap opens the viewer; nothing plays here.
             <View testID="artifact-card-play" style={styles.playBadgeWrap}>
               <View style={styles.playBadge}>
