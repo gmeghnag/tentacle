@@ -21,6 +21,7 @@
  *   (a downgraded app must not erase a newer app's computers); a read error is
  *   a rejection too. Only a missing index means "no computers".
  */
+import { isDemo } from "./demo/demo-scope.ts";
 import { sha256Hex } from "./hash.ts";
 
 /** The Keychain surface, injected (`expo-secure-store` in the app). */
@@ -438,6 +439,16 @@ export function createComputerStore(deps: ComputerStoreDeps): ComputerStore {
   }
   const write = (key: string, value: string): Promise<void> =>
     kv.set(key, value, { keychainAccessible });
+  /**
+   * The demo computer lives in memory only (docs/feat/mobile-demo-mode.md
+   * Design 5): a write under its reserved id is a missed `linkEffects` site,
+   * refused loudly rather than quietly persisted.
+   */
+  const refuseDemo = (id: string): void => {
+    if (isDemo(id)) {
+      throw new Error(`the demo computer is never stored (${id})`);
+    }
+  };
 
   /** The index, or `[]` when the keychain has none. A read error/unknown `v` REJECTS. */
   async function readIndex(): Promise<readonly string[]> {
@@ -508,6 +519,7 @@ export function createComputerStore(deps: ComputerStoreDeps): ComputerStore {
 
     add(computer: PqPairedComputer, deviceKey: string, pqKey: StoredPqKey): Promise<void> {
       return serialise(async () => {
+        refuseDemo(computer.id);
         // Never write a v2 record that would list as `repair` (a malformed field).
         if (needsRepair(pqFieldsOf({ computerPqId: computer.computerPqId, pqKey }))) {
           throw new StoreUnreadable(`${computerKeyOf(computer.id)}: malformed post-quantum key`);
@@ -565,6 +577,7 @@ export function createComputerStore(deps: ComputerStoreDeps): ComputerStore {
 
     setPush(id: string, value: PushRegistrationRecord | undefined): Promise<void> {
       return serialise(async () => {
+        refuseDemo(id);
         const ids = await readIndex();
         // The item is rewritten WHOLE (SecureStore has no partial write), so a
         // push registration can only be written for a computer this app still
@@ -587,6 +600,7 @@ export function createComputerStore(deps: ComputerStoreDeps): ComputerStore {
 
     setAddresses(id: string, addresses: readonly string[]): Promise<void> {
       return serialise(async () => {
+        refuseDemo(id);
         const ids = await readIndex();
         if (!ids.includes(id) || addresses.length === 0) {
           return; // never an orphan item, never a record with nothing to dial
@@ -608,6 +622,7 @@ export function createComputerStore(deps: ComputerStoreDeps): ComputerStore {
 
     setLastAddress(id: string, lastAddress: string): Promise<void> {
       return serialise(async () => {
+        refuseDemo(id);
         const ids = await readIndex();
         if (!ids.includes(id)) return;
         const stored = await read(id);
@@ -621,6 +636,7 @@ export function createComputerStore(deps: ComputerStoreDeps): ComputerStore {
 
     setProject(id: string, project: RecordProject): Promise<void> {
       return serialise(async () => {
+        refuseDemo(id);
         const ids = await readIndex();
         // Same rule as `setPush`: the item is rewritten whole, so only for a
         // listed id, and an unreadable item is never "repaired" by this write.
