@@ -1,6 +1,6 @@
 # fix/browser-click-coords — Clicks in screenshot space, instant scroll, loading tab, stale refs, outline pages
 
-> **Status:** implementation (APPROVED)
+> **Status:** done (merged 9280966e4; live use PASS 2026-12-12)
 > **Branch:** `fix/browser-click-coords`
 > **Size:** M · **Blast:** cross-module · **Suited:** Opus executes; standard Review, fresh context preferred (the click path feeds the action classifier)
 > **Changelog:** `changelog.d/browser-click-coords.fixed.md`
@@ -271,6 +271,17 @@ Each test is written RED first on this branch's base. The fakes are the ones alr
 - No `staleShot` call → the scroll test **fails** (this is the red run above).
 
 **Green:** `bun test apps/browser-extension/test/ packages/tools/test/browser{,-coords,-actions,-outcome-journey,-switches}.test.ts packages/browser/test packages/cli/test/browser-host.test.ts` → `307 pass, 0 fail`. `bunx biome check` on the 4 changed files is clean. The full gate is run by the orchestrator's script.
+
+### Live use (2026-12-12)
+
+*— claude-opus-5-5, 2026-12-12 (orchestrator)*
+
+Owner's Chrome, extension 0.5.0 (setup + reload by the owner), daemon 0.14.0+6c9cce8f, Qwen4 (temperature 0.6), via the daemon MCP; the owner approved the open on the phone. Tool results quoted by the model, on ilmessaggero.it:
+- scroll: `scrolled tab … to 958/27455 (3%)` (moved, on the smooth-scroll page that failed before);
+- shot: `screenshot s1 … 768×383 px (viewport 1920×958 CSS px, ×2.5, DPR 2) · browser_click x,y are pixels of THIS image`;
+- click by coordinates: `clicked Esplode fabbrica in Serbia… at (185,225) in s1 → CSS (463,564)` + `navigated to https://www.ilmessaggero.it/mondo/serbia_maxi_esplosione_…-9946498.html … loaded · refs from before are gone`;
+- outline pagination: `[outline: elements 1–375 of 781; 406 more — pass cursor "…375"]` → page 2 `elements 376–680 of 781; 101 more — pass cursor "…680"`.
+**PASS:** screenshot-space clicks land on the headline the model saw (per-shot scale derived, ×2.5 here), scroll moves, stale refs worded, pagination works.
 
 ## Review
 
