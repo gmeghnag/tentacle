@@ -16,6 +16,7 @@ const row = (over: Partial<SessionRow> & { sessionId: string }): SessionRow => (
   wakes: 0,
   asks: 0,
   workflows: 0,
+  jobs: 0,
   archived: false,
   running: false,
   attached: 0,

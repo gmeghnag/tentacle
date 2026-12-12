@@ -69,7 +69,10 @@ describe("S2 · App.tsx wires the controller to the two client calls", () => {
   test("pin and delete go to the ROW's computer through the link registry", () => {
     expect(app).toContain("createDrawerRowActions({");
     expect(app).toContain("link.client.pinSession(sessionId, pinned)");
-    expect(app).toContain("link.client.deleteSession(sessionId)");
+    // STRICT (docs/feat/sessions-swipe.md D5): an offline Delete fails at once —
+    // `deleteSession` resolved a silent no-op while the link was down.
+    expect(app).toContain("link.client.removeSession(sessionId)");
+    expect(app).not.toContain("link.client.deleteSession(");
   });
 
   test("the re-read is the listed computer's controller, never a local guess", () => {
@@ -88,5 +91,34 @@ describe("S2 · App.tsx wires the controller to the two client calls", () => {
     expect(onRowAction).toContain('kind === "delete"');
     expect(onRowAction).toContain("setDeleteTarget(row)");
     expect(onRowAction).toContain("rowActions.pin(listed,");
+  });
+});
+
+describe("sessions-swipe · the Sessions screen gets the same controller kind", () => {
+  const screen = readFileSync(join(APP, "src", "screens", "SessionsScreen.tsx"), "utf8");
+  const calls = /const ROW_ACTION_CALLS[\s\S]*?\n {2}\};/.exec(app)?.[0] ?? "";
+
+  test("ONE set of strict client calls, spread into both controllers", () => {
+    expect(calls).toContain("link.client.archiveSession(sessionId)");
+    expect(calls).toContain("link.client.unarchiveSession(sessionId)");
+    expect(calls).toContain("link.client.removeSession(sessionId)");
+    // Never the lenient pair (they resolve while offline).
+    expect(calls).not.toContain("closeSession(");
+    expect(app.split("...ROW_ACTION_CALLS,").length - 1).toBe(2);
+  });
+
+  test("the screen's actions go to THIS list's computer through the controller", () => {
+    expect(app).toContain("rowActions.archive(computerId, { id: row.sessionId })");
+    expect(app).toContain("rowActions.unarchive(computerId, { id: row.sessionId })");
+    expect(app).toContain("rowActions.confirmDelete(computerId, { id: row.sessionId })");
+  });
+
+  test("the screen draws the pure modules' words, never its own", () => {
+    expect(screen).toContain("swipeActions(row)");
+    expect(screen).toContain("deleteConfirm(confirming.row, { isOpen: false })");
+    expect(screen).toContain("archiveConfirm(confirming.row)");
+    expect(screen).toContain("archivedView(groups, { open: archivedOpen, query })");
+    expect(screen).toContain('testID="section-archived-toggle"');
+    expect(screen).not.toContain('label: "Archive"');
   });
 });

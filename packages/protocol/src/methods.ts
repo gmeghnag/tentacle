@@ -158,6 +158,8 @@ import {
   SnapshotResultSchema,
   SubagentMessageParamsSchema,
   SubagentMessageResultSchema,
+  UnarchiveParamsSchema,
+  UnarchiveResultSchema,
   UnqueueParamsSchema,
   UnqueueResultSchema,
   UpdateSettingsParamsSchema,
@@ -204,6 +206,12 @@ export const Method = {
   Close: "session/close",
   Detach: "session/detach",
   SessionDelete: "session/delete",
+  /**
+   * Bring an ARCHIVED session back live and detached, without attaching
+   * (docs/feat/sessions-swipe.md D3). Additive: an older daemon answers
+   * `MethodNotFound`.
+   */
+  Unarchive: "session/unarchive",
   /**
    * Hand a session back to the laptop that opened it
    * (docs/feat/remote-access-u0c.md): the daemon writes its last log entries
@@ -494,6 +502,7 @@ export const RequestSchemas: Readonly<Record<MethodName, RequestSchema>> = {
   [Method.Close]: { params: CloseParamsSchema, result: CloseResultSchema },
   [Method.Detach]: { params: DetachParamsSchema, result: DetachResultSchema },
   [Method.SessionDelete]: { params: DeleteParamsSchema, result: DeleteResultSchema },
+  [Method.Unarchive]: { params: UnarchiveParamsSchema, result: UnarchiveResultSchema },
   [Method.Release]: { params: ReleaseParamsSchema, result: ReleaseResultSchema },
   [Method.Prompt]: { params: PromptParamsSchema, result: PromptResultSchema },
   [Method.Compact]: { params: CompactParamsSchema, result: CompactResultSchema },

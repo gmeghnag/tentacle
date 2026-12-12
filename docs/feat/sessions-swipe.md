@@ -1,6 +1,6 @@
 # feat/sessions-swipe — Swipe a session row to Archive / Delete; Archived collapsed
 
-> **Status:** implementation (APPROVED — orchestrator-delegated, see «Orchestrator decisions»)
+> **Status:** execution (S1–S3 built; awaiting Review and the owner's live use)
 > **Branch:** `feat/sessions-swipe`
 > **Size:** M · **Blast:** cross-module · **Suited:** Opus executes; Review fresh-context (the daemon slice S1 touches the archive/reload lifecycle of AGENTS §7 «Persistence»)
 > **Changelog:** `changelog.d/sessions-swipe.added.md`
@@ -333,7 +333,127 @@ property's assertion), non-vacuity by mutation for the starred ones.
 
 ## Execution
 
-*— (pending)*
+*— claude-opus-5-5, 2026-12-12*
+
+**Load-bearing check re-run (holds):** `session.ts:2426-2431` still says
+`session/close` = abort + stop jobs + kept ARCHIVED on `serve`;
+`SessionHost.close` = `this.archive(id).closed`; `connection.ts`'s
+«no `session/close` is ever sent» is the exit path (`leaveComputer`). Repro on
+the base: `grep -c "PanResponder\|Unarchive\|archiveSession" SessionsScreen.tsx`
+→ `0`; `grep … unarchive packages/protocol/src packages/client/src | wc -l` →
+`0`; flow 02 asserted `session-${BRAVO_ID}` right after `section-archived`.
+
+**S1 wire (done).**
+- protocol: `UnarchiveParamsSchema`/`UnarchiveResultSchema`
+  (`session.ts`, after `CloseResult`), `Method.Unarchive = "session/unarchive"` +
+  `RequestSchemas` (`methods.ts`); `protocol.json` regenerated
+  (`bun run schema:export`), fixture added in `json-schema.test.ts`. Additive: no
+  `protocol.d/` note.
+- daemon: `SessionHost.revive(entry, prepared)` — the reopen branch of `open`
+  factored out (admitLive → out of the archive → `restore` with auto-accept
+  OFF, pin, rename, reclaim) — used by `open{reopen}` (then `attach`) and by the
+  new `SessionHost.unarchive(id)` (`prepareOpen{reopen}`, re-checks
+  deleted/live/archived after the await, `revive(...).touch()`).
+  `HostedSession.touch()` stamps `lastDetachAt = lastActiveAt = now` and
+  `persist()`s (a state without `archivedAt`). `Connection` dispatches
+  `Method.Unarchive` → `{ unarchived }`; not added to the web allowlist.
+- client: `archiveSession` / `removeSession` = `endSession(…, strict=true)`
+  (reject «not connected to the daemon» while down before touching anything;
+  on a daemon error `closing` is reset and the error rethrown);
+  `unarchiveSession` in the `mcpStatus` shape. `closeSession`/`deleteSession`
+  unchanged.
+
+**S2 phone pure (done).** `drawer-row-actions.ts`: deps `archive`/`unarchive`,
+methods `archive`/`unarchive` through the same `run()`; error text by code
+(`MethodNotFound` per action, `TooManySessions` → «Too many live sessions on
+this computer. Archive one first.»); `SessionDeleted` is a success for
+unarchive too (F9). `drawer-row-menu.ts`: `swipeActions`, `archiveConfirm`.
+`session-groups.ts`: `archivedView`. `session-list.ts`: `jobs` on `SessionRow`.
+New `swipe-row.ts` (`swipeClaims`/`swipeOffset`/`swipeRelease`/`swipeReduce`).
+`connection.ts`: comment clauses only.
+
+**S3 phone UI (done, e2e below).** New `ui/SwipeRow.tsx`; `Row.tsx` gained
+optional `accessibilityActions`/`onAccessibilityAction` (VoiceOver rotor);
+`Icon.tsx` gained `tray.and.arrow.up`; `SessionsScreen.tsx`: rows in `SwipeRow`,
+«Archived · n» toggle row (`section-archived-toggle`, chevron right/down),
+one confirmation `ActionSheet` (`sessions-delete-confirm` /
+`sessions-archive-confirm` / `sessions-confirm-cancel`), the action error
+banner (`sessions-action-error`), a scroll or a row tap closes an open row.
+`App.tsx`: module-level `ROW_ACTION_CALLS` (pin, remove → `removeSession`,
+archive, unarchive) spread into BOTH the drawer's controller and a new one in
+`SessionsRoute`. Flow 02 updated (collapsed → toggle → row); new flow
+`60-sessions-swipe.yaml`, registered in `run.ts` (`FLOWS` + `SWIPE_ID`).
+`AGENTS.md` §7: «`session/open{reopen}` or `session/unarchive`».
+Fragment `changelog.d/sessions-swipe.added.md`.
+
+**Drift from Implementation (and why).**
+1. Icons are SF Symbol names (`trash`, `archivebox`, `tray.and.arrow.up`) and
+   «Stop & archive» is `archivebox` + a `badge: "stop.fill"` field — the
+   `Icon` seam only draws SF Symbols, so the plan's `archive-box(-up/+stop)`
+   names became these.
+2. Unarchive uses `admitLive` only (the reopen rule), not the detached cap's
+   `admit` (which may ARCHIVE another idle detached session to make room — a
+   surprising side effect of one person's Unarchive). A detached session past
+   `maxDetachedSessions` is then handled by the normal sweep/admission.
+3. `apps/mobile/test/e2e-flows.test.ts`'s «no flow taps a session row itself»
+   regex matched `session-${ID}-archive` (an action, not the row); tightened
+   to the row id only (`"session-\$\{…\}"\n`). A row tap is still caught.
+4. The Archived toggle state lives in the screen (`useState`), not a
+   controller; the decision itself is the pure `archivedView`.
+5. The journey's «pending ask withdrawn» leg is not driven (no ask tool in the
+   rig): it covers the running turn stopped by ONE close on another device's
+   attached session. The withdrawal itself is `session_closed` → the existing
+   router path, unchanged.
+6. The worktree had no `apps/mobile` install; `bun install --frozen-lockfile`
+   was run (lockfile unchanged) to run the mobile tests.
+
+**Red → green.** Every new test file was red before its slice (pasted counts):
+`unarchive.test.ts` 0 pass / 2 fail; `session-unarchive.test.ts` 0 / 7;
+the client, controller and swipe tests failed on the absent API, the wiring
+test on `link.client.deleteSession(` (base) vs `removeSession` — then green:
+15 touched files, **309 pass / 0 fail**; `tsc -p apps/mobile` clean; biome
+clean on every changed file.
+
+**Mutations (each red, then reverted):**
+| target | mutation | red |
+|---|---|---|
+| `HostedSession.touch` | drop the stamp | TTL test + restart test |
+| `HostedSession.touch` | drop `persist()` | restart test |
+| `archiveSession` | `strict=false` | S1 offline, S2 refusal |
+| `endSession` | drop `strict ||` | S2 refusal |
+| `archivedView` | `open ?? true` | collapsed-by-default |
+| `archivedView` | `open ?? false` | archived-only search |
+| `swipeRelease` | `width / 2` | snap ⅓ |
+| `archiveConfirm` | jobs clause off | «each loss is said» |
+| `archiveConfirm` | running clause off | running swipe + confirm |
+| journey | dispatch not wired to `host.unarchive` | journey red |
+| journey | `archiveSession` as `ifLast` | journey red (laptop attached → only detached) |
+
+(The journey is NOT red on dropping `touch()`: its session was archived
+mid-turn, and `restoredActivity` already stamps `now` for a cut turn; the
+idle case is pinned by `session-unarchive.test.ts`.)
+
+**Simulator gate (iOS 26, this branch), run 1797073749050:**
+
+```
+flow               result  seconds  tries
+02-session-list    PASS    48       1
+60-sessions-swipe  PASS    105      1
+GATE PASS — 2 passed, 0 failed, 0 known-bug, 0 quarantined (of 2; 153 s)
+```
+
+Shots (`60-sessions-swipe-{rest,open,archived,delete-confirm}-{light,dark}`)
+are in that run's results dir under `.tentacle/tmp/e2e-mobile/`. The e2e RED
+run on the base was NOT made: it needs a build of the base commit (another
+worktree; no checkout allowed here). On the base both flows are red by
+construction — flow 02's `section-archived-toggle` and flow 60's
+`session-<id>-archive` testIDs do not exist there.
+
+**Not done here:** live use on the owner's iPhone (not reachable by the
+agent — the task stays `execution` until the orchestrator asks the owner);
+the 5 mockup-state screenshots come from flow 60's `_shot` steps (rest, open,
+archived, delete confirm) — the RUNNING swipe state is not shot (flow 60's
+session is idle). TUI parity: follow-up (D6).
 
 ## Review
 

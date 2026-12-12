@@ -36,6 +36,8 @@ export type IconName =
   | "wifi.slash"
   | "clock"
   | "archivebox"
+  /** A session row's «Unarchive» swipe action (docs/feat/sessions-swipe.md). */
+  | "tray.and.arrow.up"
   | "square.and.pencil"
   | "bolt.fill"
   | "magnifyingglass"

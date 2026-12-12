@@ -205,6 +205,11 @@ export interface SessionRow {
   /** Pending asks / live workflow runs the daemon reports; 0 when absent (an older daemon). */
   readonly asks: number;
   readonly workflows: number;
+  /**
+   * Running background jobs the daemon reports; 0 when absent. An Archive
+   * stops them, so its confirmation says so (docs/feat/sessions-swipe.md D4).
+   */
+  readonly jobs: number;
   readonly archived: boolean;
   /** A turn runs now (the Running section, `session-groups.ts`). */
   readonly running: boolean;
@@ -294,6 +299,7 @@ export function rows(
       wakes: entry.schedules ?? 0,
       asks: (entry as WithFlags).asks ?? 0,
       workflows: (entry as WithFlags).workflows ?? 0,
+      jobs: entry.jobs ?? 0,
       archived: entry.archived,
       running: entry.running,
       attached: entry.attached,
@@ -329,6 +335,7 @@ export function rows(
       wakes: entry.schedules ?? 0,
       asks: (entry as WithFlags).asks ?? 0,
       workflows: (entry as WithFlags).workflows ?? 0,
+      jobs: entry.jobs ?? 0,
       archived: entry.archived,
       running: entry.running,
       attached: entry.attached,

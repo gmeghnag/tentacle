@@ -123,7 +123,7 @@ import {
   newSessionPill,
 } from "./src/drawer-new-session.ts";
 import { createDrawerRename } from "./src/drawer-rename.ts";
-import { createDrawerRowActions } from "./src/drawer-row-actions.ts";
+import { type DrawerRowActionsDeps, createDrawerRowActions } from "./src/drawer-row-actions.ts";
 import type { ActivityButtonMode } from "./src/floating-button.ts";
 import { loadFigtree } from "./src/fonts-expo.ts";
 import { foregroundAction } from "./src/foreground-gate.ts";
@@ -911,6 +911,33 @@ const LINKS = createLinkRegistry<ComputerLink>({
     return link.close();
   },
 });
+
+/**
+ * A row action's client calls, ONE set for the drawer and the Sessions screen
+ * (docs/feat/sessions-swipe.md D5): to the ROW's computer, all STRICT — never
+ * queued, an offline tap fails at once (never a silent no-op). Archive is a
+ * person's explicit `session/close` (D1), never the app's exit path.
+ */
+const ROW_ACTION_CALLS: Pick<DrawerRowActionsDeps, "pin" | "remove" | "archive" | "unarchive"> = {
+  pin: async (computerId, sessionId, pinned) => {
+    const link = await LINKS.get(computerId);
+    // The daemon's state after applying (a SET): the list re-read is still
+    // the authority, so the answer is not applied locally.
+    return await link.client.pinSession(sessionId, pinned);
+  },
+  remove: async (computerId, sessionId) => {
+    const link = await LINKS.get(computerId);
+    await link.client.removeSession(sessionId);
+  },
+  archive: async (computerId, sessionId) => {
+    const link = await LINKS.get(computerId);
+    return await link.client.archiveSession(sessionId);
+  },
+  unarchive: async (computerId, sessionId) => {
+    const link = await LINKS.get(computerId);
+    return await link.client.unarchiveSession(sessionId);
+  },
+};
 
 /**
  * New session on a computer — the one create behind the drawer's pill and the
@@ -1781,6 +1808,27 @@ function SessionsRoute({
     return () => subscription.remove();
   }, [controller]);
 
+  // The swipe's Archive / Unarchive / Delete (docs/feat/sessions-swipe.md): the
+  // drawer's controller kind over the SAME strict calls; a success re-reads
+  // THIS list. Built once per computer (a re-created one would drop an
+  // in-flight action); nothing here navigates (F11).
+  const rowActions = useMemo(
+    () =>
+      createDrawerRowActions({
+        ...ROW_ACTION_CALLS,
+        reread: () => void controller.refresh(),
+        navigate: () => {},
+        currentId: () => null,
+        nextAfterCurrent: () => null,
+      }),
+    [controller],
+  );
+  const [rowActionState, setRowActionState] = useState(() => rowActions.state());
+  useEffect(() => {
+    setRowActionState(rowActions.state());
+    return rowActions.subscribe(() => setRowActionState(rowActions.state()));
+  }, [rowActions]);
+
   const newSession = projectNewSessionView(snapshot, freshState);
   const startNewSession = (): void => {
     switch (projectNewSessionTap(newSession)) {
@@ -1808,6 +1856,11 @@ function SessionsRoute({
       onLoadMore={() => void controller.more()}
       onRetry={() => void controller.refresh()}
       onOpen={onOpen}
+      rowActions={rowActionState}
+      onArchive={(row) => void rowActions.archive(computerId, { id: row.sessionId })}
+      onUnarchive={(row) => void rowActions.unarchive(computerId, { id: row.sessionId })}
+      onDelete={(row) => void rowActions.confirmDelete(computerId, { id: row.sessionId })}
+      onDismissActionError={() => rowActions.dismiss()}
       {...(onBack === undefined ? {} : { onBack })}
       {...(focusSearch === undefined ? {} : { focusSearch })}
     />
@@ -1940,16 +1993,7 @@ function SessionDrawerHost({
   const rowActions = useMemo(
     () =>
       createDrawerRowActions({
-        pin: async (computerId, sessionId, pinned) => {
-          const link = await LINKS.get(computerId);
-          // The daemon's state after applying (a SET): the list re-read below is
-          // still the authority, so the answer is not applied locally.
-          return await link.client.pinSession(sessionId, pinned);
-        },
-        remove: async (computerId, sessionId) => {
-          const link = await LINKS.get(computerId);
-          await link.client.deleteSession(sessionId);
-        },
+        ...ROW_ACTION_CALLS,
         // That computer's list, never a local guess — and only while the drawer
         // still lists it (a switch already replaced the controller).
         reread: (computerId) => {

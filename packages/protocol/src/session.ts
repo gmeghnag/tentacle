@@ -2447,6 +2447,26 @@ export type CloseParams = z.infer<typeof CloseParamsSchema>;
 export const CloseResultSchema = z.object({ closed: z.boolean().optional() });
 export type CloseResult = z.infer<typeof CloseResultSchema>;
 
+// --- session/unarchive --------------------------------------------------
+// A person's explicit «Unarchive» of an ARCHIVED session (docs/feat/sessions-swipe.md
+// D3): reload it LIVE and DETACHED, without attaching this connection (no
+// history crosses the wire). Its idle clock starts now and its state is
+// written without the archive stamp at once (a restart keeps it live); the
+// normal idle TTL applies from there. The reopen rules apply: the live cap
+// (`TooManySessions`, still archived), auto-accept OFF, pin and rename kept.
+// `unarchived` (result): true only when THIS request revived an archived
+// session; false when it was already live. A deleted id is `SessionDeleted`;
+// an unknown one (or a daemon that keeps no archive: a pod, the in-process
+// worker) is `UnknownSession`. Additive: an older daemon answers `MethodNotFound`.
+
+export const UnarchiveParamsSchema = z.object({
+  sessionId: SessionIdSchema,
+});
+export type UnarchiveParams = z.infer<typeof UnarchiveParamsSchema>;
+
+export const UnarchiveResultSchema = z.object({ unarchived: z.boolean() });
+export type UnarchiveResult = z.infer<typeof UnarchiveResultSchema>;
+
 // --- session/detach -----------------------------------------------------
 // Stop receiving this session's updates on this connection; the session keeps
 // running (turn, jobs, pending asks, queue) for any client, and counts as

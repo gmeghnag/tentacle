@@ -172,8 +172,9 @@ export interface ComputerLink {
   resume(): void;
   /**
    * Closes the socket and every wait on it — and DETACHES, never ends: no
-   * `session/close` is ever sent (decision 4, Hazard 3). The sessions outlive
-   * this app.
+   * `session/close` is ever sent on leaving (decision 4, Hazard 3). The
+   * sessions outlive this app. A person's explicit Archive of one row is
+   * `session/close` (docs/feat/sessions-swipe.md D1) — never this path.
    */
   close(): Promise<void>;
 }
@@ -276,6 +277,8 @@ export function createLinkBroker(): PermissionBroker {
  * `close()` drops the socket, which the daemon takes as a DETACH — the session
  * keeps running for every device (decision 4). `closeSessions()` here was
  * Hazard 3: as the last attached client, leaving the app ENDED the session.
+ * (A person's explicit Archive of one row is `session/close`, sent only from
+ * that tap — docs/feat/sessions-swipe.md D1 — never from this exit path.)
  * Exported so the exit path has ONE implementation, which the link test drives.
  */
 export async function leaveComputer(client: RemoteClient): Promise<void> {
