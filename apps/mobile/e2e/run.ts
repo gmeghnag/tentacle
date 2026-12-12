@@ -2703,6 +2703,9 @@ export const FLOWS: readonly string[] = [
   // docs/feat/mobile-project-new-session.md: New session from a project's session
   // list. It needs no seeded session.
   "47-project-new-session",
+  // docs/feat/sessions-swipe.md: swipe → Archive (collapsed under «Archived · n»)
+  // → Unarchive → Delete, on a session of its own.
+  "60-sessions-swipe",
   // docs/feat/mobile-mascot-scenes.md: tentacle's random scene on new empty sessions, light + dark (visual).
   "40-mascot-shots",
   // docs/feat/mobile-file-view.md: the coloured file bodies (Write, Read of an
@@ -2856,6 +2859,8 @@ const COMPOSE_SESSION_VARS: Readonly<Record<string, string>> = {
   "58-scene3d-physics": "SCENE3_ID",
   "59-scene3d-labels": "SCENE4_ID",
   "52-hscroll-swipe": "HSCROLL_ID",
+  // docs/feat/sessions-swipe.md: archived, unarchived and deleted by the flow.
+  "60-sessions-swipe": "SWIPE_ID",
   "53-tool-group": "TOOLGROUP_ID",
   "33-hub": "HUB_ID",
   // docs/feat/mobile-e2e-gate.md: ONE variable, a fresh session per flow.

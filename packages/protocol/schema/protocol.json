@@ -8676,6 +8676,26 @@
       "type": "object",
       "x-event-class": "mandatory"
     },
+    "UnarchiveParams": {
+      "additionalProperties": true,
+      "properties": {
+        "sessionId": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": ["sessionId"],
+      "type": "object"
+    },
+    "UnarchiveResult": {
+      "additionalProperties": true,
+      "properties": {
+        "unarchived": {
+          "type": "boolean"
+        }
+      },
+      "required": ["unarchived"],
+      "type": "object"
+    },
     "UnknownSessionUpdate": {
       "additionalProperties": true,
       "description": "An update type this client does not know. Client rule: a frame whose `type` is a known SessionUpdate tag but that fails its member is malformed (error); otherwise skip it unless the frame's `mandatory` is true (error: the daemon is newer than this client).",
@@ -10890,6 +10910,14 @@
       },
       "result": {
         "$ref": "#/$defs/SessionToolsResult"
+      }
+    },
+    "session/unarchive": {
+      "params": {
+        "$ref": "#/$defs/UnarchiveParams"
+      },
+      "result": {
+        "$ref": "#/$defs/UnarchiveResult"
       }
     },
     "session/unqueue": {

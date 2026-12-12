@@ -2398,6 +2398,17 @@ export class HostedSession implements TitleGateMember {
   }
 
   /**
+   * A person brought this session back (`session/unarchive`): its idle clock
+   * starts NOW — the reaper counts from here like from a detach — and a
+   * restart must see it (a capture only, like a detach's).
+   */
+  touch(): void {
+    this.lastDetachAt = this.now();
+    this.lastActiveAt = this.lastDetachAt;
+    this.persist();
+  }
+
+  /**
    * `persisted()`, plus whether the latest write LANDED (`SessionPersister.lastWriteLanded`).
    * No persister → `true`: nothing on this daemon is ever made durable.
    */

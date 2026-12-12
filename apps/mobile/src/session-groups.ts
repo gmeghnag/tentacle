@@ -51,6 +51,31 @@ export function groupSessions(sections: SessionSections, query: string): Session
   };
 }
 
+/** The Sessions screen's «Archived · n» row and, when shown, its rows. */
+export interface ArchivedView {
+  readonly count: number;
+  /** null = collapsed (or nothing archived): only the toggle row is drawn. */
+  readonly rows: readonly SessionRow[] | null;
+}
+
+/**
+ * Archived is COLLAPSED unless the person opened it (docs/feat/sessions-swipe.md
+ * Design 6, the drawer's rule `drawer-list.ts`). `open` is the person's own
+ * toggle — undefined until they touch it. Untouched, it opens by itself while a
+ * search matches ONLY archived rows: else the screen would show a lone
+ * collapsed «Archived · n» with every match hidden behind it.
+ */
+export function archivedView(
+  groups: SessionGroups,
+  options: { readonly open: boolean | undefined; readonly query: string },
+): ArchivedView {
+  const count = groups.archived.length;
+  const others = groups.pinned.length + groups.running.length + groups.idle.length;
+  const onlyArchivedMatch = options.query.trim() !== "" && count > 0 && others === 0;
+  const shown = options.open ?? onlyArchivedMatch;
+  return { count, rows: shown && count > 0 ? groups.archived : null };
+}
+
 /** The line under a row's title: state, who is attached, armed wakes, and how long ago. */
 export function sessionMeta(row: SessionRow): string {
   const state = row.archived ? "Archived" : row.running ? "Running" : "Idle";

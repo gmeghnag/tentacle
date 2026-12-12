@@ -1,0 +1,113 @@
+appId: so.tentacle.app
+---
+# 60 (docs/feat/sessions-swipe.md): a session row swiped LEFT reveals Delete +
+# Archive; Archive moves it under «Archived · n», COLLAPSED (the row is not
+# visible until the toggle opens it); swiped there it offers Unarchive, which
+# brings it back to the active list; swiped again, Delete asks first and removes
+# it. On its own session (`SWIPE_ID`), against the real `serve`. By testID only
+# (React Native exposes no text to XCUITest — see flow 02). The confirmation's
+# WORDS are pinned by `sessions-swipe.test.ts`; here, that it asks.
+- runFlow: _pair.yaml
+- tapOn:
+    id: "computer-${output.computerId}"
+- assertVisible:
+    id: "sessions-list"
+- scrollUntilVisible:
+    element:
+      id: "session-${SWIPE_ID}"
+    direction: DOWN
+    centerElement: true
+    waitToSettleTimeoutMs: 1500
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "60-sessions-swipe-rest"
+# 1. Swipe → Delete + Archive; nothing fires from the gesture.
+- swipe:
+    from:
+      id: "session-${SWIPE_ID}"
+    direction: LEFT
+    duration: 500
+- assertVisible:
+    id: "session-${SWIPE_ID}-archive"
+- assertVisible:
+    id: "session-${SWIPE_ID}-delete"
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "60-sessions-swipe-open"
+- tapOn:
+    id: "session-${SWIPE_ID}-archive"
+# Asked only when the archive would destroy something (another device on it).
+- runFlow:
+    when:
+      visible:
+        id: "sessions-archive-confirm"
+    commands:
+      - tapOn:
+          id: "sessions-archive-confirm"
+# 2. Archived, collapsed: the row is gone until the toggle opens it.
+- extendedWaitUntil:
+    notVisible:
+      id: "session-${SWIPE_ID}"
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: "section-archived-toggle"
+    direction: DOWN
+    centerElement: true
+    waitToSettleTimeoutMs: 1500
+- tapOn:
+    id: "section-archived-toggle"
+- scrollUntilVisible:
+    element:
+      id: "session-${SWIPE_ID}"
+    direction: DOWN
+    centerElement: true
+    waitToSettleTimeoutMs: 1500
+# 3. Archived row: Unarchive + Delete.
+- swipe:
+    from:
+      id: "session-${SWIPE_ID}"
+    direction: LEFT
+    duration: 500
+- assertVisible:
+    id: "session-${SWIPE_ID}-unarchive"
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "60-sessions-swipe-archived"
+- tapOn:
+    id: "session-${SWIPE_ID}-unarchive"
+- extendedWaitUntil:
+    visible:
+      id: "section-active"
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: "session-${SWIPE_ID}"
+    direction: UP
+    centerElement: true
+    waitToSettleTimeoutMs: 1500
+# 4. Delete asks first, then the row is gone.
+- swipe:
+    from:
+      id: "session-${SWIPE_ID}"
+    direction: LEFT
+    duration: 500
+- assertNotVisible:
+    id: "session-${SWIPE_ID}-unarchive"
+- tapOn:
+    id: "session-${SWIPE_ID}-delete"
+- assertVisible:
+    id: "sessions-delete-confirm"
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "60-sessions-swipe-delete-confirm"
+- tapOn:
+    id: "sessions-delete-confirm"
+- extendedWaitUntil:
+    notVisible:
+      id: "session-${SWIPE_ID}"
+    timeout: 10000

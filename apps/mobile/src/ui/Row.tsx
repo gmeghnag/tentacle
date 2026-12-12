@@ -97,6 +97,12 @@ export interface RowProps {
   readonly accessibilityLabel?: string;
   readonly accessibilityHint?: string;
   readonly titleWeight?: "400" | "600";
+  /**
+   * VoiceOver's actions rotor (docs/feat/sessions-swipe.md): what a swipe offers,
+   * reachable without the gesture. `name` is what `onAccessibilityAction` gets.
+   */
+  readonly accessibilityActions?: readonly { readonly name: string; readonly label: string }[];
+  readonly onAccessibilityAction?: (name: string) => void;
   /** Extra content under the label block (a status line with its own testID). */
   readonly children?: ReactNode;
 }
@@ -128,6 +134,8 @@ export function Row({
   accessibilityLabel,
   accessibilityHint,
   titleWeight = "400",
+  accessibilityActions,
+  onAccessibilityAction,
   children,
 }: RowProps): JSX.Element {
   // Dynamic Type: past the cap the value drops under the label (F10); a row with
@@ -179,6 +187,13 @@ export function Row({
       accessibilityRole={onPress === undefined ? undefined : "button"}
       accessibilityLabel={accessibilityLabel}
       accessibilityHint={accessibilityHint}
+      {...(accessibilityActions === undefined
+        ? {}
+        : {
+            accessibilityActions: [...accessibilityActions],
+            onAccessibilityAction: (event: { nativeEvent: { actionName: string } }) =>
+              onAccessibilityAction?.(event.nativeEvent.actionName),
+          })}
       onPress={onPress}
       onLongPress={onLongPress}
       disabled={onPress === undefined && onLongPress === undefined}

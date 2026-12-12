@@ -1391,7 +1391,9 @@ describe("the shared session open (docs/fix/e2e-flaky-flows.md)", () => {
     // Any scroll → tap on a session row loses the tap when the row stops under
     // the bottom bar, whatever the flow checks next (perm-sheet, a banner…), so
     // only `_tap-session` taps a row. Mutation: re-inline one flow's tap → red.
-    const ROW_TAP = /- tapOn:\n {4}id: "session-\$\{/;
+    // The ROW's id only: a revealed swipe action (`session-${ID}-archive`,
+    // docs/feat/sessions-swipe.md) is not a row tap.
+    const ROW_TAP = /- tapOn:\n {4}id: "session-\$\{[A-Z0-9_.a-zA-Z]+\}"\n/;
     const tapping = files.filter(
       (f) => f !== TAP_SESSION && ROW_TAP.test(readFileSync(join(FLOWS_DIR, f), "utf8")),
     );

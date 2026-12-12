@@ -33,8 +33,15 @@ export interface DrawerRowActionsState {
 export interface DrawerRowActionsDeps {
   /** `link.client.pinSession(id, pinned)` on that computer; resolves the state after applying. */
   readonly pin: (computerId: string, sessionId: string, pinned: boolean) => Promise<boolean>;
-  /** `link.client.deleteSession(id)` on that computer. */
+  /**
+   * `link.client.removeSession(id)` on that computer: STRICT — rejects while the
+   * link is down (docs/feat/sessions-swipe.md D5), never resolves a silent no-op.
+   */
   readonly remove: (computerId: string, sessionId: string) => Promise<void>;
+  /** `link.client.archiveSession(id)` (`session/close`, strict) on that computer. */
+  readonly archive: (computerId: string, sessionId: string) => Promise<boolean>;
+  /** `link.client.unarchiveSession(id)` (`session/unarchive`, strict) on that computer. */
+  readonly unarchive: (computerId: string, sessionId: string) => Promise<boolean>;
   /** The daemon applied it: re-read that computer's list (never a local guess). */
   readonly reread: (computerId: string) => void;
   /**
@@ -58,24 +65,54 @@ export interface DrawerRowActionsController {
    * elsewhere (`SessionDeleted`) is a SUCCESS — the list is re-read either way.
    */
   confirmDelete(computerId: string, row: { readonly id: string }): Promise<void>;
+  /**
+   * A Sessions row's Archive / Stop & archive (docs/feat/sessions-swipe.md D1/D2):
+   * ONE `session/close`. Archiving the open session does not navigate (the
+   * session view shows it ended, as for another device's close).
+   */
+  archive(computerId: string, row: { readonly id: string }): Promise<void>;
+  /** An archived row's Unarchive: `session/unarchive`; deleted elsewhere is a success (F9). */
+  unarchive(computerId: string, row: { readonly id: string }): Promise<void>;
   /** The banner's dismiss, and the start of a new action (a stale error never lingers). */
   dismiss(): void;
 }
 
 const PIN_TOO_OLD = "Update tentacle on this computer to pin sessions.";
 const DELETE_TOO_OLD = "Update tentacle on this computer to delete sessions.";
+const UNARCHIVE_TOO_OLD = "Update tentacle on this computer to unarchive sessions.";
 const NOT_CONNECTED = "Not connected to this computer. Try again when it is back.";
+const TOO_MANY = "Too many live sessions on this computer. Archive one first.";
+
+export type RowAction = "pin" | "delete" | "archive" | "unarchive";
+
+const TOO_OLD: Readonly<Record<RowAction, string>> = {
+  pin: PIN_TOO_OLD,
+  delete: DELETE_TOO_OLD,
+  archive: "Update tentacle on this computer to archive sessions.",
+  unarchive: UNARCHIVE_TOO_OLD,
+};
+
+const FAILED: Readonly<Record<RowAction, string>> = {
+  pin: "Couldn't pin the session.",
+  delete: "Couldn't delete the session.",
+  archive: "Couldn't archive the session.",
+  unarchive: "Couldn't unarchive the session.",
+};
 
 /**
- * What a failed pin or delete says. Decided by error CLASS and CODE only —
- * never by message text, which a pod daemon chooses (AGENTS §7 "a pod is not
+ * What a failed row action says. Decided by error CLASS and CODE only — never
+ * by message text, which a pod daemon chooses (AGENTS §7 "a pod is not
  * trusted"). `MethodNotFound` gets its own sentence (an older daemon: Rename and
- * the rest still work), a dead link another, anything else keeps the daemon's
- * own words when it gave usable ones.
+ * the rest still work), `TooManySessions` another (an unarchive past the live
+ * cap), a dead link another, anything else keeps the daemon's own words when
+ * it gave usable ones.
  */
-export function rowActionErrorText(error: unknown, action: "pin" | "delete"): string {
+export function rowActionErrorText(error: unknown, action: RowAction): string {
   if (error instanceof RpcError && error.code === JsonRpcErrorCode.MethodNotFound) {
-    return action === "pin" ? PIN_TOO_OLD : DELETE_TOO_OLD;
+    return TOO_OLD[action];
+  }
+  if (error instanceof RpcError && error.code === DomainErrorCode.TooManySessions) {
+    return TOO_MANY;
   }
   const message = error instanceof Error ? error.message : "";
   // The client's own "not connected to the daemon" (RemoteClient rejects with it
@@ -86,7 +123,7 @@ export function rowActionErrorText(error: unknown, action: "pin" | "delete"): st
   if (message !== "") {
     return message;
   }
-  return action === "pin" ? "Couldn't pin the session." : "Couldn't delete the session.";
+  return FAILED[action];
 }
 
 /** `SessionDeleted` on a delete: the session is already gone — the intended outcome. */
@@ -116,7 +153,7 @@ export function createDrawerRowActions(deps: DrawerRowActionsDeps): DrawerRowAct
   async function run(
     sessionId: string,
     computerId: string,
-    action: "pin" | "delete",
+    action: RowAction,
     call: () => Promise<void>,
     afterSuccess: () => void,
   ): Promise<void> {
@@ -129,7 +166,7 @@ export function createDrawerRowActions(deps: DrawerRowActionsDeps): DrawerRowAct
     try {
       await call();
     } catch (error) {
-      if (action === "delete" && isAlreadyDeleted(error)) {
+      if ((action === "delete" || action === "unarchive") && isAlreadyDeleted(error)) {
         // Deleted elsewhere: the intended state, so it is a success.
         setBusy(sessionId, false);
         emit();
@@ -183,6 +220,28 @@ export function createDrawerRowActions(deps: DrawerRowActionsDeps): DrawerRowAct
             deps.navigate(deps.nextAfterCurrent());
           }
         },
+      );
+    },
+    async archive(computerId, row) {
+      await run(
+        row.id,
+        computerId,
+        "archive",
+        async () => {
+          await deps.archive(computerId, row.id);
+        },
+        () => undefined,
+      );
+    },
+    async unarchive(computerId, row) {
+      await run(
+        row.id,
+        computerId,
+        "unarchive",
+        async () => {
+          await deps.unarchive(computerId, row.id);
+        },
+        () => undefined,
       );
     },
     dismiss() {

@@ -128,6 +128,7 @@ import {
   type Sha256,
   type SnapshotResult,
   type SubagentRow,
+  type UnarchiveResult,
   type UnqueueResult,
   type UpdateSettingsResult,
   type VoiceTurn,
@@ -2750,12 +2751,56 @@ export class RemoteClient {
     return this.endSession(Method.Detach, sessionId).then(() => undefined);
   }
 
-  /** Resolves true only when the daemon answered `closed: true` (a close it ended). */
+  /**
+   * A person's explicit «Archive» of one session (docs/feat/sessions-swipe.md
+   * D1/D5): `session/close`, STRICT — unlike `closeSession` it rejects with
+   * «not connected to the daemon» while the link is down (nothing sent,
+   * nothing queued, never retried) and propagates the daemon's error. Resolves
+   * the daemon's `closed` (false: it was already archived or gone).
+   */
+  archiveSession(sessionId: string): Promise<boolean> {
+    return this.endSession(Method.Close, sessionId, false, true);
+  }
+
+  /**
+   * `session/delete`, STRICT (docs/feat/sessions-swipe.md D5): `deleteSession`'s
+   * bookkeeping, but an offline tap rejects at once and a daemon error propagates.
+   */
+  removeSession(sessionId: string): Promise<void> {
+    return this.endSession(Method.SessionDelete, sessionId, false, true).then(() => undefined);
+  }
+
+  /**
+   * `session/unarchive` (docs/feat/sessions-swipe.md D3): bring an ARCHIVED
+   * session back live and detached — this client does not attach. Strict like
+   * `mcpStatus`: rejects while the link is down (never queued, never retried);
+   * an older daemon rejects with `MethodNotFound`. Resolves the daemon's
+   * `unarchived` (false: it was already live).
+   */
+  unarchiveSession(sessionId: string): Promise<boolean> {
+    if (!this.up && this.channelFactory) {
+      return Promise.reject(new Error("not connected to the daemon"));
+    }
+    return this.call(this.peer, Method.Unarchive, { sessionId }).then(
+      (result) => (result as UnarchiveResult).unarchived,
+    );
+  }
+
+  /**
+   * Resolves true only when the daemon answered `closed: true` (a close it ended).
+   * `strict` (a person's explicit act): rejects while the link is down without
+   * touching anything, and a daemon error propagates (the session stays
+   * followed) instead of resolving false.
+   */
   private endSession(
     method: typeof Method.Close | typeof Method.SessionDelete | typeof Method.Detach,
     sessionId: string,
     ifLast = false,
+    strict = false,
   ): Promise<boolean> {
+    if (strict && !this.up && this.channelFactory) {
+      return Promise.reject(new Error("not connected to the daemon"));
+    }
     const entry = this.sessions.get(sessionId);
     // Routed until the daemon answers: the turn it cancels ends in the stream
     // (`turn_end`, `session_closed`), and those frames precede the response.
@@ -2788,9 +2833,10 @@ export class RemoteClient {
       },
       (error: unknown) => {
         if (
-          method === Method.Detach &&
-          error instanceof RpcError &&
-          error.code === JsonRpcErrorCode.MethodNotFound
+          strict ||
+          (method === Method.Detach &&
+            error instanceof RpcError &&
+            error.code === JsonRpcErrorCode.MethodNotFound)
         ) {
           // An older daemon: nothing changed — keep following the session.
           if (entry && this.sessions.get(sessionId) === entry) {

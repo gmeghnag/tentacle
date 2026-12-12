@@ -82,6 +82,8 @@ describe("assertWebAllowed", () => {
       Method.SessionList,
       Method.Close,
       Method.SessionDelete,
+      // docs/feat/sessions-swipe.md F15: not on the allowlist.
+      "session/unarchive",
       Method.Compact,
       Method.Reclaim,
       "session/answer_question",

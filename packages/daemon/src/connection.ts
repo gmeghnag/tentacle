@@ -118,6 +118,8 @@ import {
   type SnapshotResult,
   type SubagentMessageParams,
   type SubagentMessageResult,
+  type UnarchiveParams,
+  type UnarchiveResult,
   type UnqueueParams,
   type UnqueueResult,
   type UnwatchParams,
@@ -552,6 +554,12 @@ export class Connection {
         return this.detachSession(params as DetachParams);
       case Method.SessionDelete:
         return this.deleteSession(params as DeleteParams);
+      case Method.Unarchive:
+        // A person's explicit act (docs/feat/sessions-swipe.md D3): live and
+        // DETACHED — this connection is not attached, no history is sent.
+        return this.host
+          .unarchive((params as UnarchiveParams).sessionId)
+          .then((unarchived): UnarchiveResult => ({ unarchived }));
       case Method.Release:
         return this.releaseSession(params as ReleaseParams);
       case Method.Prompt:

@@ -16,7 +16,7 @@ import {
 } from "../src/drawer-row-actions.ts";
 
 interface Sent {
-  readonly kind: "pin" | "delete";
+  readonly kind: "pin" | "delete" | "archive" | "unarchive";
   readonly computerId: string;
   readonly sessionId: string;
   readonly pinned?: boolean;
@@ -24,7 +24,12 @@ interface Sent {
 
 function harness(
   over: Partial<DrawerRowActionsDeps> = {},
-  answers: { pin?: () => Promise<boolean>; remove?: () => Promise<void> } = {},
+  answers: {
+    pin?: () => Promise<boolean>;
+    remove?: () => Promise<void>;
+    archive?: () => Promise<boolean>;
+    unarchive?: () => Promise<boolean>;
+  } = {},
 ) {
   const sent: Sent[] = [];
   const reread: string[] = [];
@@ -37,6 +42,14 @@ function harness(
     remove: (computerId, sessionId) => {
       sent.push({ kind: "delete", computerId, sessionId });
       return answers.remove?.() ?? Promise.resolve();
+    },
+    archive: (computerId, sessionId) => {
+      sent.push({ kind: "archive", computerId, sessionId });
+      return answers.archive?.() ?? Promise.resolve(true);
+    },
+    unarchive: (computerId, sessionId) => {
+      sent.push({ kind: "unarchive", computerId, sessionId });
+      return answers.unarchive?.() ?? Promise.resolve(true);
     },
     reread: (computerId) => reread.push(computerId),
     navigate: (nextRowId) => navigated.push(nextRowId),
@@ -290,5 +303,98 @@ describe("row actions: the banner", () => {
   test("rowActionErrorText falls back on its own wording for a message-less failure", () => {
     expect(rowActionErrorText(new Error(""), "pin")).toBe("Couldn't pin the session.");
     expect(rowActionErrorText(undefined, "delete")).toBe("Couldn't delete the session.");
+  });
+});
+
+describe("row actions: archive / unarchive (docs/feat/sessions-swipe.md)", () => {
+  test("archive goes to the ROW's computer, re-reads that list, never navigates", async () => {
+    const { actions, sent, reread, navigated } = harness();
+    // Even the OPEN session (F11): the session view shows it ended; no navigation.
+    await actions.archive("computer-b", { id: "open-1" });
+    expect(sent).toEqual([{ kind: "archive", computerId: "computer-b", sessionId: "open-1" }]);
+    expect(reread).toEqual(["computer-b"]);
+    expect(navigated).toEqual([]);
+    expect(actions.state().error).toBeNull();
+  });
+
+  test("unarchive goes to the row's computer and re-reads it", async () => {
+    const { actions, sent, reread } = harness();
+    await actions.unarchive("computer-a", { id: "s9" });
+    expect(sent).toEqual([{ kind: "unarchive", computerId: "computer-a", sessionId: "s9" }]);
+    expect(reread).toEqual(["computer-a"]);
+  });
+
+  test("F1 offline: the banner says so, nothing re-read, the row unchanged", async () => {
+    const offline = () => Promise.reject(new Error("not connected to the daemon"));
+    const { actions, reread } = harness({}, { archive: offline, unarchive: offline });
+    await actions.archive("a", { id: "s1" });
+    expect(actions.state().error).toBe(
+      "Not connected to this computer. Try again when it is back.",
+    );
+    await actions.unarchive("a", { id: "s2" });
+    expect(actions.state().error).toBe(
+      "Not connected to this computer. Try again when it is back.",
+    );
+    expect(reread).toEqual([]);
+    expect(actions.state().busy.size).toBe(0);
+  });
+
+  test("F4 an older daemon's MethodNotFound on unarchive → its own sentence", async () => {
+    const { actions } = harness(
+      {},
+      { unarchive: () => Promise.reject(new RpcError(JsonRpcErrorCode.MethodNotFound, "x")) },
+    );
+    await actions.unarchive("a", { id: "s1" });
+    expect(actions.state().error).toBe("Update tentacle on this computer to unarchive sessions.");
+  });
+
+  test("F5 past the live cap: TooManySessions by CODE, not by text", async () => {
+    const { actions, reread } = harness(
+      {},
+      {
+        unarchive: () =>
+          Promise.reject(new RpcError(DomainErrorCode.TooManySessions, "daemon words")),
+      },
+    );
+    await actions.unarchive("a", { id: "s1" });
+    expect(actions.state().error).toBe(
+      "Too many live sessions on this computer. Archive one first.",
+    );
+    expect(reread).toEqual([]);
+  });
+
+  test("F9 unarchive of a row deleted elsewhere is a success: re-read, no banner", async () => {
+    const { actions, reread } = harness(
+      {},
+      { unarchive: () => Promise.reject(new RpcError(DomainErrorCode.SessionDeleted, "gone")) },
+    );
+    await actions.unarchive("a", { id: "s1" });
+    expect(actions.state().error).toBeNull();
+    expect(reread).toEqual(["a"]);
+  });
+
+  test("F3 any other refusal keeps the daemon's words; F12 a second tap sends nothing", async () => {
+    let release = (): void => {};
+    const gate = new Promise<boolean>((resolve) => {
+      release = () => resolve(true);
+    });
+    const { actions, sent } = harness({}, { archive: () => gate });
+    const first = actions.archive("a", { id: "s1" });
+    await actions.archive("a", { id: "s1" });
+    await actions.unarchive("a", { id: "s1" });
+    expect(sent.length).toBe(1);
+    release();
+    await first;
+    const refused = harness(
+      {},
+      { archive: () => Promise.reject(new RpcError(DomainErrorCode.Unauthorized, "nope")) },
+    );
+    await refused.actions.archive("a", { id: "s1" });
+    expect(refused.actions.state().error).toBe("nope");
+  });
+
+  test("message-less failures have their own words", () => {
+    expect(rowActionErrorText(undefined, "archive")).toBe("Couldn't archive the session.");
+    expect(rowActionErrorText(undefined, "unarchive")).toBe("Couldn't unarchive the session.");
   });
 });

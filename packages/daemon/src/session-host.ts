@@ -1497,31 +1497,9 @@ export class SessionHost {
           `session ${entry.id} was ended and is archived: reopen it to resume it`,
         );
       }
-      const record = (prepared?.id === entry.id ? prepared : undefined) ?? entry.record;
-      if (!record) {
-        // Only a caller that skipped `prepareOpen`.
-        throw new RpcError(
-          DomainErrorCode.UnknownSession,
-          `archived session not loaded: ${entry.id}`,
-        );
-      }
-      // A reopen BUILDS a live session: the live cap applies (refused → still
-      // archived, untouched). It is attached at once, so the detached cap does not.
-      this.admitLive();
       // One step: out of the archive, live, attached (the restart path, mid-life).
-      this.archived.delete(entry.id);
-      // A rename (or a reclaim) of the archived session wins over the record it was read from.
-      // A reopen of an ARCHIVED session starts auto-accept OFF (owner Q3): an old
-      // switch must not silently come back on, so the record's value is dropped here.
-      // Its pin is the ENTRY's (a `session/pin` may have changed it after the
-      // record was read): a reopen keeps it.
-      const hosted = this.restore(
-        withPin(
-          { ...withoutReclaimed(record, entry.reclaimed), autoAccept: undefined },
-          entry.pinnedAt,
-        ),
-        entry.renamed,
-      );
+      // It is attached at once, so the detached cap does not apply.
+      const hosted = this.revive(entry, prepared);
       const { resync, epoch } = hosted.attach(attachment, params.since);
       return { hosted, created: false, resync, epoch };
     }
@@ -1578,6 +1556,84 @@ export class SessionHost {
     }
     const { epoch } = host.attach(attachment);
     return { hosted: host, created: true, resync: false, epoch };
+  }
+
+  /**
+   * The reopen of an ARCHIVED entry, shared by `open{reopen}` and `unarchive`:
+   * synchronous, so it is one step (out of the archive, live). The caller
+   * attaches, or not.
+   */
+  private revive(entry: ArchivedEntry, prepared?: DaemonSessionRecord): HostedSession {
+    const record = (prepared?.id === entry.id ? prepared : undefined) ?? entry.record;
+    if (!record) {
+      // Only a caller that skipped `prepareOpen`.
+      throw new RpcError(
+        DomainErrorCode.UnknownSession,
+        `archived session not loaded: ${entry.id}`,
+      );
+    }
+    // A reopen BUILDS a live session: the live cap applies (refused → still
+    // archived, untouched).
+    this.admitLive();
+    this.archived.delete(entry.id);
+    // A rename (or a reclaim) of the archived session wins over the record it was read from.
+    // A reopen of an ARCHIVED session starts auto-accept OFF (owner Q3): an old
+    // switch must not silently come back on, so the record's value is dropped here.
+    // Its pin is the ENTRY's (a `session/pin` may have changed it after the
+    // record was read): a reopen keeps it.
+    return this.restore(
+      withPin(
+        { ...withoutReclaimed(record, entry.reclaimed), autoAccept: undefined },
+        entry.pinnedAt,
+      ),
+      entry.renamed,
+    );
+  }
+
+  /**
+   * `session/unarchive` (docs/feat/sessions-swipe.md D3): a person brings an
+   * ARCHIVED session back LIVE and DETACHED — the reopen rules (`revive`)
+   * without an attach. Its idle clock starts NOW (its restored one is the
+   * archive's: the next sweep would archive it again) and that state is
+   * written at once, without the archive stamp, so a restart keeps it live.
+   * Resolves true iff this call revived it; false when it is already live.
+   * Deleted → `SessionDeleted`; unknown (or no persister: no archive) →
+   * `UnknownSession`; the live cap, or the detached cap with every detached
+   * session busy → `TooManySessions`, still archived.
+   */
+  async unarchive(id: string): Promise<boolean> {
+    const settled = (): boolean | undefined => {
+      if (this.deleted.has(id)) {
+        throw new RpcError(DomainErrorCode.SessionDeleted, `session ${id} was deleted`);
+      }
+      if (this.sessions.has(id)) {
+        return false;
+      }
+      if (!this.opts.persister || !this.archived.has(id)) {
+        throw new RpcError(DomainErrorCode.UnknownSession, `unknown session: ${id}`);
+      }
+      return undefined;
+    };
+    const before = settled();
+    if (before !== undefined) {
+      return before;
+    }
+    const prepared = await this.prepareOpen({ sessionId: id, reopen: true });
+    // The read awaited: a delete, a reopen or a load failure may have landed meanwhile.
+    const after = settled();
+    if (after !== undefined) {
+      return after;
+    }
+    const entry = this.archived.get(id);
+    if (!entry) {
+      throw new RpcError(DomainErrorCode.UnknownSession, `unknown session: ${id}`);
+    }
+    // It comes back DETACHED, so the detached cap applies too (unlike a reopen,
+    // which attaches at once): evict the idle one idle longest, else
+    // `TooManySessions` and it stays archived (owner Q1).
+    this.admit();
+    this.revive(entry, prepared).touch();
+    return true;
   }
 
   /**

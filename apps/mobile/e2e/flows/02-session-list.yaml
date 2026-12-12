@@ -18,5 +18,10 @@ appId: so.tentacle.app
     id: "session-${CHARLIE_ID}"
 - assertVisible:
     id: "section-archived"
+# Archived is collapsed until tapped (docs/feat/sessions-swipe.md Design 6).
+- assertNotVisible:
+    id: "session-${BRAVO_ID}"
+- tapOn:
+    id: "section-archived-toggle"
 - assertVisible:
     id: "session-${BRAVO_ID}"

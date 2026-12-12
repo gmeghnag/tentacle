@@ -245,7 +245,7 @@ daemon`; pod daemons keep the internal `serve --stdio` word.
   never started); any other turn cut short is closed honestly. A `serve`
   session that ends (`session/close`, the idle TTL, the detached cap) is kept
   ARCHIVED (its sidecar stamped `archivedAt`, indexed from the sidecar and the log's first line only, reloaded
-  only by an explicit `session/open{reopen}` — a reconnect never revives it)
+  only by an explicit `session/open{reopen}` or `session/unarchive` — a reconnect never revives it)
   until `session/delete`; nothing is ever purged automatically. `connect`
   keeps no laptop copy — the `serve` daemon's log is the truth; `--resume`
   and `/sessions` read `session/list`, and quitting only detaches. Design:
