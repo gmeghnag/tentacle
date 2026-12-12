@@ -402,3 +402,97 @@ was missing, as the Repro says.
 until the owner runs the V8 journey on the phone.
 
 ## Review
+
+### Review round 1
+
+*— claude-opus-5-5, 2026-12-12* (fresh context. This is the same model that wrote the
+plan, so the two may share blind spots. The executor was DeepSeek, so execution and
+review come from different models.)
+
+**Verdict: APPROVE-WITH-NITS.** No HIGH/MEDIUM finding. The task stays in `execution`
+until the owner's live use on the phone (Execution says so).
+
+**Gate (re-run here, narrow + static):**
+- `bun test apps/mobile/test/scene3d-live.test.ts apps/mobile/test/scene3d-row.test.ts apps/web/test/scene3d-render.test.ts` → `56 pass / 0 fail`.
+- `bun test apps/web/test` → `247 pass / 0 fail`.
+- `bun run lint` → `Checked 3635 files … No fixes applied.` `bun run typecheck` → clean.
+- Full `bun run test`: not run here (the orchestrator's script gate runs it).
+- e2e, sim 0B43D716 (Pro Max): `61-scene3d-motion PASS 97 s 1 try` —
+  `GATE PASS — 1 passed, 0 failed, 0 known-bug, 0 quarantined (of 1; 97 s)` (run 1797091853412).
+- Physics regression check (the capsule markup changed for physics scenes too):
+  `58-scene3d-physics PASS 73 s 1 try` — `GATE PASS — 1 passed, 0 failed, 0 known-bug, 0 quarantined (of 1; 73 s)` (run 1797092095676).
+- Red e2e: no run on `main`. It has no `SCENE61` seed, so the flow cannot pass there.
+  The executor's red run by mutation (chip row removed → `GATE FAIL … speed-normal,
+  selected is visible`) is accepted as the red.
+
+**Premise table:**
+| Premise | Verdict |
+|---|---|
+| Web imports the phone's `scene3dLiveChrome` (one seam) | TRUE (`Scene3dRow.tsx:31-36`) |
+| `motionControls` returns no chips with no reply or a dropped block | TRUE (`motion-view.ts:76-78`) |
+| The page's `setSpeed` applies at once to a running `MotionRun`, sends no reply, and holds across a new run | TRUE (`driver.ts:574-583`, `:610`) |
+| A new page starts at «normal» | TRUE (`driver.ts:574`, a module global) |
+| motion + physics → the client keeps physics, `motionDropped:"invalid"`, `spec.motion` absent | TRUE (`validate.ts:758-767`) |
+| Web: one live frame per scene (row OR overlay); closing the overlay remounts the row frame | TRUE (`scene3d-web.ts:84-87`), so the web `LiveFrame` needs no speed-change effect |
+
+**Mutations (each reverted; `git diff --stat` empty after):**
+- `scene3dLiveChrome` motion branch forced off → 3 fails (idle, caption, dropped). Killed.
+- The web `LiveFrame` first-reply resync deleted → `247 pass / 0 fail`. **Survived** (finding 1).
+- The executor's (a)–(d) and the e2e chip-row mutation are recorded in Execution; not re-run.
+
+**Findings:**
+1. (LOW, coverage) The OD3 resync is not truly tested. The property: a NEW page gets
+   the row's speed on its first `physics` reply.
+   - The only test is that `motionResync("fast")` returns `{op:"speed"}`
+     (`apps/mobile/test/scene3d-live.test.ts`). That is a correlate, not the property.
+   - Deleting the call in web `Scene3dRow.tsx:712` breaks no unit test and no e2e
+     step. By reading, the same holds for the phone's `Scene3dLiveView.tsx:190` and
+     `Scene3dFullScreen.tsx:210`.
+   - Flow 61 asserts the HOST's lit chip, not the page's speed.
+   - Failure: after a regression, the row shows «✓ Veloce» while the page runs at
+     «Normale», with no error.
+   - Traced by hand in all three hosts: correct today.
+   - Fix later: make the page's speed observable (e.g. echo it in the `physics`
+     reply; that is a page change), or add a DOM harness for `LiveFrame`.
+2. (LOW) `Scene3dBlock` passes `reduceMotion === true` to the inline start but
+   `reduceMotion !== false` to the full screen (`Scene3dBlock.tsx:142` vs `:403`).
+   While `useReduceMotion()` is still `null`, a first ▶ in full screen forces «Lento»
+   and inline does not. The window is about a frame, and the full-screen prop
+   predates this task.
+3. (LOW) The plan's 360 pt failure mode ("the e2e shot on the smallest simulator")
+   was checked only on the 440 pt Pro Max. The widths add up (≈200 pt for the chips
+   row), so clipping is unlikely, but it is not shown.
+
+**Attacks tried:**
+- Reduce Motion start ordering → holds.
+  - Phone inline: the speed effect is declared before the command effect.
+    `speedSynced` is already true, because ▶ only exists after a reply.
+  - Web: speed and start go in one `Command{reqs}` tick.
+- Full screen ↔ row hand-over → holds.
+  - The full screen calls `onMotion` → the row's state → the inline
+    `Scene3dLiveView` speed effect re-sends.
+  - The `ArtifactViewerModal` path (no `motion`) keeps a local copy.
+- WebView reload / process kill → holds. `speedSynced` is reset in
+  `onLoadEnd`/`onLoad`, and the resync reads the latest speed from a ref.
+- A motion + physics scene or a physics-dropped scene → the physics path, no chips
+  (tested) → holds.
+- A physics scene's chrome is byte-identical (`toEqual` before/after) → holds.
+- §7 → nothing to red-team.
+  - No protocol, persistence, broker, pod or terminal path is touched.
+  - The only page message is S2's existing `{op:"speed"}`, host → page.
+  - Renderer and CSP untouched: no `scene3d-viewer/` or `page.ts` in the diff.
+- Privacy: no IP, user name, host name or key path in the diff.
+
+**Journey:** one principal per client, as the plan argues. Flow 61 is the phone
+journey and runs green. **Live use:** not recorded (owner's phone), so the task stays
+in `execution`.
+
+**Executor behaviour:**
+- Followed the plan's order.
+- Reported every drift honestly:
+  - the adjustable role moved to the caption, with the iOS reason;
+  - the extra `ArtifactViewerModal` caller;
+  - the stacked capsules;
+  - `run.ts`.
+- Showed red runs and four mutations.
+- The one weak spot is finding 1, and the plan itself specified that test weakly.
