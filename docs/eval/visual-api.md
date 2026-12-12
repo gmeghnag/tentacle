@@ -381,3 +381,26 @@ the diff (no IP/user/host/key path).
 pure and fall back to the generic row.
 **Executor:** honest about the missing journey test and the V4 drift, but built V3's user-visible claim on
 an unverified premise.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-12* (diff `a15c4430e`, `git diff HEAD~1`)
+
+**Verdict: APPROVE.** All three findings are fixed and checked by mutation:
+
+1. **Fixed.** `mcp/src/tool-adapter.ts:116-121` puts the LAST presented meta on `details`, so the daemon
+   mapping now emits the row's card. The TUI and phone joins also cover card-less `mcp__*` rows
+   (`tui/src/artifacts-panel.ts:127-134`, `apps/mobile/src/artifact-join.ts:91-98`). Resume matches live:
+   `artifactsByCall` keeps the last of equal versions (`artifacts-panel.ts:103`). Changelog corrected.
+   Mutation: `details` dropped ⇒ journey + 3 unit tests fail. TUI join prefix broken ⇒ 1 fail. Phone join
+   prefix broken ⇒ 1 fail.
+2. **Fixed.** `kit-data.json` regenerated. `bun run test`: **27232 pass · 24 skip · 0 fail**.
+3. **Fixed.** `client/test/mcp-visual-journey.test.ts` runs the real `SessionHost`/`Connection` (no
+   persister), a real `RemoteClient`, the TUI reducer + renderer and the phone transcript via `updateToEvent`.
+   It fails on the round-1 behaviour (mutation 1).
+
+Lint clean, typecheck clean, tree byte-identical after the mutations. **Regression attack:** card-less MCP
+rows now keep `needsArtifactJoin` true. `onLearned` does not re-enter `joinCards`, so there is no loop. The
+cost is one extra `artifact/list` per history rebuild (`useTurnDriver.ts:661-666`, `useSessionLink.ts:686`),
+off the streaming path: LOW, not blocking. Not run: the simulator e2e gate (the phone dispatch is
+behaviour-neutral; the card uses the existing `ToolRowView`) and live use on a device.
