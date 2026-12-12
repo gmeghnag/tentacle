@@ -136,6 +136,7 @@ import {
   diagramTool,
   followingPresent,
   presentTool,
+  scene3dMotionTool,
   scene3dPhysicsTool,
   scene3dTool,
   sensorsNoticeText,
@@ -1584,6 +1585,8 @@ export function buildAgent(config: TentacleConfig, options: BuildAgentOptions = 
   // Its physics format, loaded on demand (docs/feat/scene3d-physics.md OD1): the
   // base scene3d description/schema stay byte-identical; same scope as scene3d.
   tools.register(scene3dPhysicsTool);
+  // Its motion format (mechanisms), on demand with physics (docs/eval/scene3d-motion.md OD3).
+  tools.register(scene3dMotionTool);
   // Session hop (docs/feat/session-hop.md D9): the model's ONE way to ask for
   // its session to move. It has no daemon-side effect at all — the laptop watches
   // the turn's events and asks the owner at its end — so `serve`, one-shot and

@@ -22,6 +22,8 @@ export * from "./chart.ts";
 export * from "./scene3d.ts";
 // Its physics format, on demand (docs/feat/scene3d-physics.md OD1).
 export * from "./scene3d-physics.ts";
+// Its motion format (mechanisms), on demand (docs/eval/scene3d-motion.md OD3).
+export * from "./scene3d-motion.ts";
 // The model's Mermaid diagram (docs/feat/model-diagrams.md D2). Mermaid itself is
 // imported lazily, on the first parse — never through this index.
 export * from "./diagram.ts";

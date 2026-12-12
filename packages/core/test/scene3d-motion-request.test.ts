@@ -6,6 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import type { ChatMessage } from "../src/model.ts";
 import { asksForMotion, conversationAsksForMotion } from "../src/scene3d/motion-request.ts";
+import { MOTION_POINTER } from "../src/scene3d/motion.ts";
 import { PHYSICS_POINTER } from "../src/scene3d/physics.ts";
 
 // The S0 bench prompts (static scenes): none may bring the physics tool in.
@@ -145,6 +146,48 @@ describe("conversationAsksForMotion", () => {
     expect(
       conversationAsksForMotion([room, call("c3", "scene3d"), result("c3", "objects[0]: bad")]),
     ).toBe(false);
+  });
+
+  // docs/eval/scene3d-motion.md: mechanism words open the same gate.
+  test("mechanism requests in a 3D conversation bring the tools in", () => {
+    for (const text of [
+      "due ingranaggi che girano in 3D",
+      "a 3D fan at 120 rpm",
+      "un ventilatore 3D a 120 giri al minuto",
+      "in 3D un albero motore a 3000 giri/min",
+      "a spinning 3D wheel",
+    ]) {
+      expect({ text, offered: conversationAsksForMotion([msg("user", text)]) }).toEqual({
+        text,
+        offered: true,
+      });
+    }
+  });
+
+  test("the spiral staircase («ruotano di 27°») and «git push» never do", () => {
+    // Mutation: add "ruot\\p{L}*" to MOTION_WORDS → the spiral prompt opens the gate.
+    const spiral = STATIC.find((s) => s.includes("ruotano")) ?? "";
+    expect(spiral).not.toBe("");
+    expect(conversationAsksForMotion([msg("user", spiral)])).toBe(false);
+    expect(conversationAsksForMotion([msg("user", "git push in 3D")])).toBe(true); // push = physics
+    expect(conversationAsksForMotion([msg("user", "git push, the firmware turns at 3000")])).toBe(
+      false,
+    );
+    expect(conversationAsksForMotion([msg("user", "il server gira lento")])).toBe(false);
+  });
+
+  test("a scene3d result carrying the motion pointer brings the tools in", () => {
+    const tool: ChatMessage = {
+      role: "tool",
+      content: `motion.v: bad\n${MOTION_POINTER}`,
+      toolCallId: "m1",
+    };
+    const call: ChatMessage = {
+      role: "assistant",
+      content: "",
+      toolCalls: [{ id: "m1", name: "scene3d", arguments: "{}" }],
+    };
+    expect(conversationAsksForMotion([msg("user", "una stanza in 3D"), call, tool])).toBe(true);
   });
 
   test("an empty conversation does not", () => {

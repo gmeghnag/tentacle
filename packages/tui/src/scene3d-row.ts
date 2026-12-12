@@ -43,6 +43,8 @@ export interface SceneRowView {
   readonly size: readonly [number, number, number] | null;
   /** The scene animates in the browser (a kept physics block): the `· physics` token. */
   readonly physics: boolean;
+  /** Moving mechanisms (a kept motion block, docs/eval/scene3d-motion.md): the `· motion` token. */
+  readonly motion: boolean;
 }
 
 /** The call's view AND the canonical scene the browser gets (never the raw args). */
@@ -116,7 +118,7 @@ export function sceneRowLine(view: SceneRowView, cols: number, state: SceneRowSt
   }
   // `3D · physics` for a scene that animates (docs/feat/scene3d-physics.md, TUI A):
   // never dropped by the fitting, like `3D`.
-  const kind = view.physics ? ["3D", "physics"] : ["3D"];
+  const kind = view.physics ? ["3D", "physics"] : view.motion ? ["3D", "motion"] : ["3D"];
   const objects = `${view.objects} ${view.objects === 1 ? "object" : "objects"}`;
   const variants =
     view.variants > 0
@@ -189,6 +191,7 @@ export function scenePayload(rawArgs: string): ScenePayload | undefined {
       variants: summary.variants,
       size: summary.size,
       physics: validated.spec.physics !== undefined,
+      motion: validated.spec.motion !== undefined,
     },
     canonical: canonicalSceneJson(validated.spec),
   };

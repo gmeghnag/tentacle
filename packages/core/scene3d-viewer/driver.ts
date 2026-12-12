@@ -52,22 +52,25 @@ import {
   sceneMarkCounts,
   toggleMarks,
 } from "../src/scene3d/labels.ts";
+import { MOTION_SPEED_WORDS, motionControls, motionNextSpeed } from "../src/scene3d/motion-view.ts";
 import {
   SCENE3D_GLOBAL,
+  SCENE3D_MOTION_SPEEDS,
   SCENE3D_PHYSICS_ACTIONS,
   SCENE3D_POSTER_MAX,
   SCENE3D_POSTER_MIN,
   SCENE3D_STANDALONE_ID,
   type Scene3dFailCode,
+  type Scene3dMotionSpeed,
   type Scene3dPhysicsAction,
   type Scene3dPhysicsState,
   type Scene3dReply,
   type Scene3dStandaloneWords,
 } from "../src/scene3d/page.ts";
 import { physicsWorldDesc } from "../src/scene3d/physics-colliders.ts";
-import { physicsControls } from "../src/scene3d/physics-view.ts";
 import {
   SCENE3D_FOV_DEG,
+  type SceneMotionDropped,
   type SceneObject,
   type ScenePhysicsDropped,
   type SceneSpec,
@@ -84,6 +87,7 @@ import {
   variantIndex,
 } from "../src/scene3d/view.ts";
 import { geometryFor } from "./geometry-three.ts";
+import { MotionRun, motionRestPoses } from "./motion.ts";
 import { PhysicsRun, type Rapier, applyPose, loadRapier } from "./physics.ts";
 
 /** The phone's bridge, else the framing parent (the web app), else nothing (the TUI tab). */
@@ -103,7 +107,11 @@ const okId = (x: unknown): x is string => typeof x === "string" && x.length > 0 
 const variantArg = (x: unknown): number | null =>
   typeof x === "number" && Number.isInteger(x) && x >= 0 ? x : null;
 
-function parseSceneFull(raw: unknown): { spec: SceneSpec; dropped?: ScenePhysicsDropped } {
+function parseSceneFull(raw: unknown): {
+  spec: SceneSpec;
+  dropped?: ScenePhysicsDropped;
+  motionDropped?: SceneMotionDropped;
+} {
   if (typeof raw !== "string" || raw.length > 65536 * 2) throw new Fail("invalid");
   let data: unknown;
   try {
@@ -113,7 +121,7 @@ function parseSceneFull(raw: unknown): { spec: SceneSpec; dropped?: ScenePhysics
   }
   const r = validateScene(data, { mode: "client" });
   if (!r.ok) throw new Fail("invalid");
-  return { spec: r.spec, dropped: r.physicsDropped };
+  return { spec: r.spec, dropped: r.physicsDropped, motionDropped: r.motionDropped };
 }
 
 const parseScene = (raw: unknown): SceneSpec => parseSceneFull(raw).spec;
@@ -516,6 +524,11 @@ function poster(req: Record<string, unknown>): void {
     r.setSize(w, h, false);
     const view = sceneView(spec, variantArg(req.variant), { aspect: w / h });
     const built = buildScene(spec, view, bg(req.background));
+    // A motion scene's poster is its t = 0 pose: pistons and rods on the crank.
+    for (const p of motionRestPoses(spec)) {
+      const node = built.tops[p.index];
+      if (node !== undefined) applyPose(node, p);
+    }
     const camera = new PerspectiveCamera(SCENE3D_FOV_DEG, w / h);
     placeCamera(camera, view);
     applyMarks(built, SCENE3D_MARKS_DEFAULT, null, camera, r); // a poster is always the default look (D2)
@@ -541,7 +554,7 @@ interface Shown {
   built: Built;
   render(): void;
   /** The physics run (null: a static scene, Rapier still loading, or unavailable). */
-  run: PhysicsRun | null;
+  run: PhysicsRun | MotionRun | null;
   /** The last state posted (null: a static scene). */
   physics: Scene3dPhysicsState | null;
   /** Which marks are drawn (kept across variant / reset / resize). */
@@ -557,6 +570,17 @@ let shown: Shown | null = null;
 // ── physics (docs/feat/scene3d-physics.md OD6/OD7) ────────────────────────────
 
 let rapier: Rapier | null = null;
+/** A motion scene's selected speed (kept across a variant switch's new run). */
+let motionSpeed: Scene3dMotionSpeed = "normal";
+
+/** `{op:"speed"}`: a motion run's time scale; no reply (the host has the spec). */
+function setSpeed(speed: unknown): void {
+  if (!(SCENE3D_MOTION_SPEEDS as readonly unknown[]).includes(speed)) return;
+  motionSpeed = speed as Scene3dMotionSpeed;
+  const s = shown;
+  if (s?.run instanceof MotionRun) s.run.speed = motionSpeed;
+  toolbarRefresh?.();
+}
 let frame: number | null = null;
 let lastT: number | null = null;
 
@@ -581,6 +605,13 @@ function syncMeshes(s: Shown): void {
 function newRun(s: Shown): void {
   s.run?.free();
   s.run = null;
+  if (s.spec.motion !== undefined) {
+    // Kinematic (docs/eval/scene3d-motion.md): no Rapier, never `unavailable`.
+    s.run = new MotionRun(s.spec, s.view.visible, motionSpeed);
+    syncMeshes(s);
+    setPhysics(s, "idle");
+    return;
+  }
   if (rapier === null) return;
   const desc = physicsWorldDesc(s.spec, s.view.visible);
   if (desc === null) return;
@@ -813,7 +844,15 @@ function showRequest(req: Record<string, unknown>): void {
     return;
   }
   const s = shown as Shown | null; // set by show() (TS narrowed it to null above)
-  if (s !== null && s.spec.physics !== undefined) startPhysics(s); // lazy: only a SHOWN physics scene
+  if (s !== null && s.spec.physics !== undefined)
+    startPhysics(s); // lazy: only a SHOWN physics scene
+  else if (s !== null && s.spec.motion !== undefined) startMotion(s);
+}
+
+/** A shown motion scene: idle at its t = 0 pose (never auto-started). */
+function startMotion(s: Shown): void {
+  newRun(s);
+  s.render();
 }
 
 function setVariant(variant: number | null): void {
@@ -844,6 +883,7 @@ function dispatch(req: unknown): void {
   else if (r.op === "reset") reset();
   else if (r.op === "marks") setMarks(parseMarks(r.marks));
   else if (r.op === "physics") physicsAction(r.action);
+  else if (r.op === "speed") setSpeed(r.speed);
 }
 
 (window as unknown as Record<string, unknown>)[SCENE3D_GLOBAL] = dispatch;
@@ -940,7 +980,7 @@ function standalone(): void {
   try {
     const parsed = parseSceneFull(data.scene);
     spec = parsed.spec;
-    dropped = parsed.dropped;
+    dropped = parsed.dropped ?? parsed.motionDropped;
     show("standalone", spec, variantArg(data.variant), background, { ...SCENE3D_MARKS_DEFAULT });
   } catch {
     document.body.appendChild(el("p", "font:16px system-ui;padding:24px", "—"));
@@ -1001,7 +1041,7 @@ function standalone(): void {
     );
     rb.addEventListener("click", reset);
     bar.appendChild(rb);
-    const controls = physicsControls(s.physics, dropped);
+    const controls = motionControls(spec, s.physics, motionSpeed, locale, dropped);
     for (const c of controls.buttons) {
       const pb = el(
         "button",
@@ -1010,6 +1050,20 @@ function standalone(): void {
       );
       pb.addEventListener("click", () => physicsAction(c.action));
       bar.appendChild(pb);
+    }
+    // A motion scene: ONE cycling «Speed: Normal» button (the TUI page), then the caption.
+    const lit = controls.speeds.find((c) => c.lit);
+    if (lit !== undefined) {
+      const sb = el(
+        "button",
+        "font:inherit;color:inherit;border:1px solid currentColor;border-radius:14px;padding:4px 12px;background:transparent",
+        `${MOTION_SPEED_WORDS[locale].speed}: ${lit.label}`,
+      );
+      sb.addEventListener("click", () => setSpeed(motionNextSpeed(motionSpeed)));
+      bar.appendChild(sb);
+    }
+    if (controls.caption !== null) {
+      bar.appendChild(el("span", "flex-basis:100%;opacity:0.6;font-size:12px", controls.caption));
     }
     if (controls.notice !== null) {
       bar.appendChild(el("span", "flex-basis:100%;opacity:0.6", noticeWord[controls.notice]));
@@ -1030,6 +1084,7 @@ function standalone(): void {
     setMarks(toggleMarks(s.marks, which));
   });
   if (spec.physics !== undefined && shown !== null) startPhysics(shown);
+  else if (spec.motion !== undefined && shown !== null) startMotion(shown);
 }
 
 if (document.readyState === "loading") {

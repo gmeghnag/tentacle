@@ -12,6 +12,7 @@
  * only in a 3D conversation, never in a coding session's "git push".
  */
 import type { ChatMessage } from "../model.ts";
+import { MOTION_POINTER } from "./motion.ts";
 import { PHYSICS_POINTER } from "./physics.ts";
 
 const MOTION_WORDS = [
@@ -41,6 +42,12 @@ const MOTION_WORDS = [
   // not "animale" (an animal): only the verb and "animazione"
   "anim(?:a|ala|alo|ali|are|arla|arlo|arle|arli|ata|ato|ate|ati|ando|azione|azioni)",
   "lasci(?:a|o|ata|ato|are)?\\s+(?:cadere|andare)",
+  // mechanisms (docs/eval/scene3d-motion.md): not "ruota/ruotano", which a
+  // static spiral staircase uses («ruotano di 27°»)
+  "gir(?:a|ano|are|ando|ino)",
+  "giri al minuto",
+  "giri/min",
+  "rpm",
   // English and both
   "physics",
   "gravity",
@@ -65,6 +72,8 @@ const MOTION_WORDS = [
   "in motion",
   "mov(?:e|es|ing)",
   "animat\\p{L}*",
+  "spinning",
+  "rotating",
 ];
 
 const WORD = (alternatives: readonly string[]): RegExp =>
@@ -105,7 +114,7 @@ export function conversationAsksForMotion(messages: readonly ChatMessage[]): boo
         sceneCalls.add(c.id);
       }
     } else if (m.role === "tool" && m.toolCallId !== undefined && sceneCalls.has(m.toolCallId)) {
-      if (m.content.includes(PHYSICS_POINTER)) return true;
+      if (m.content.includes(PHYSICS_POINTER) || m.content.includes(MOTION_POINTER)) return true;
     }
     if (motion && threeD) return true;
   }

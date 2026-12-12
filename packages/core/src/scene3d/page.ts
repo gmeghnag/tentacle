@@ -56,7 +56,17 @@ export type Scene3dRequest =
   | { op: "marks"; marks: Scene3dMarks }
   | { op: "reset" }
   /** A shown physics scene (docs/feat/scene3d-physics.md OD7). */
-  | { op: "physics"; action: Scene3dPhysicsAction };
+  | { op: "physics"; action: Scene3dPhysicsAction }
+  /**
+   * A shown MOTION scene's speed (docs/eval/scene3d-motion.md OD4): no reply,
+   * the host computes the caption from the spec. A motion run uses the
+   * `physics` request/reply above for start/pause/restart.
+   */
+  | { op: "speed"; speed: Scene3dMotionSpeed };
+
+/** The speed chips of a motion scene: ¼, 1 and 4 × the comfortable time scale. */
+export const SCENE3D_MOTION_SPEEDS = ["slow", "normal", "fast"] as const;
+export type Scene3dMotionSpeed = (typeof SCENE3D_MOTION_SPEEDS)[number];
 
 /** The physics run of a shown scene. `unavailable`: wasm blocked or init failed (static). */
 export const SCENE3D_PHYSICS_STATES = ["idle", "running", "paused", "unavailable"] as const;

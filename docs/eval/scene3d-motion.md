@@ -445,7 +445,98 @@ Red before green on the assertion; non-vacuity by mutation (AGENTS §9).
 
 ## Execution
 
-*(empty until the eval is promoted to the S1 feat)*
+*— claude-opus-5-5, 2026-12-12*
+
+Executed on the branch the orchestrator gave (`eval/scene3d-motion`), S1 + S2 in one
+pass; S3 not started. The doc stays at `docs/eval/` (the `git mv` to `feat/` is the
+orchestrator's call: it renames the path the chain reads).
+
+**Load-bearing check (re-run first): holds.** `bun .tentacle/tmp/scene3d-motion/selftest.ts`
+→ `stroke 0.060000 expected 0.06 rod length max error 2.78e-17`, `V8 poses: 6.5 µs/frame`.
+The seam is as the plan says: `syncMeshes` writes `run.poses()` by `spec.objects` index
+through `applyPose` (`driver.ts`), so `MotionRun` drops in without Rapier.
+
+**S1 — core + tool + gate: DONE except the bench gate (item 8).**
+- `spec.ts`: `SCENE3D_MOTION_VERSION`, `SCENE3D_MOTION_CAPS`, `SceneSpin/Swing/Slide/Piston`,
+  `SceneMotion`, `SceneSpec.motion?`, `SceneMotionDropped`, `motionDropped?`.
+- `scene3d/motion.ts` (new): `validateMotion` (tool: every error + its fix, nested id
+  names its parent, `MOTION_POINTER` last; client: strip / `invalid` / `newer`),
+  `motionPoses(spec, t, frozen?)`, `pistonState`, `motionFastestRpm`, `motionTimeScale`,
+  the crank-pin NOTE, `motionCanonical`, `MOTION_EXAMPLE` + `MOTION_GUIDE`.
+- `validate.ts`: `"motion"` in `TOP`; ONE branch after physics; motion + physics → tool
+  error, client keeps physics and drops motion (`invalid`). `canonical.ts`: motion LAST.
+- `summary.ts` («motion: N parts»), `view.ts` `sceneA11y` («in movimento, 3000 giri al
+  minuto, rallentato 25 volte»), `index.ts`.
+- `motion-request.ts`: `gir(a|ano|are|ando|ino)`, `giri al minuto`, `giri/min`, `rpm`,
+  `spinning`, `rotating`; `MOTION_POINTER` opens the gate like `PHYSICS_POINTER`.
+- `tools/src/scene3d-motion.ts` (new), `tools/src/index.ts`, `cli/src/wiring.ts`
+  (registered right after `scene3d_physics`).
+
+**S2 — viewer + standalone toolbar + TUI: DONE.**
+- `page.ts`: `{op:"speed", speed}` + `SCENE3D_MOTION_SPEEDS`; no new reply.
+- `scene3d/motion-view.ts` (new): `motionControls(spec, state, speed, locale, dropped?)`
+  (the physics buttons + chips + caption), `motionSpeedScale`, `motionFirstSpeed`
+  (Reduce Motion → slow), `motionNextSpeed`, `motionCaption`, `MOTION_SPEED_WORDS`.
+- `scene3d-viewer/motion.ts` (new): `MotionRun` (same shape as `PhysicsRun`),
+  `motionRestPoses`. `driver.ts`: `newRun` builds a `MotionRun` for a motion scene (no
+  Rapier, never `unavailable`); `poster()` applies the t = 0 poses; `show`/standalone
+  start it idle; `{op:"speed"}`; standalone toolbar «Speed: Normal» cycling button +
+  caption. Renderer regenerated (`bun run scripts/gen-scene3d-renderer.ts`, 2 924 809
+  chars, no new dependency).
+- `tui/src/scene3d-row.ts`: `3D · motion` token. `changelog.d/scene3d-motion.added.md`.
+
+**S3 — phone + web + e2e: NOT STARTED** (next code task: the phone/web hosts must
+show the run controls when `spec.motion` is set, send `{op:"speed"}`, and the e2e flow).
+
+**Drift from the plan (and why).**
+1. `MOTION_SCALES` adds 1/200: with the plan's list the 20 000 rpm cap ran at 200 rpm
+   on screen (20°/frame), against «never > 12°/frame».
+2. «Veloce» = min(1, 4k), capped at real time only. Capping it at 12°/frame too would make
+   «Veloce» equal «Normale» for every fast mechanism (k is already at that limit); 4k
+   is 48°/frame, well under the 180° aliasing limit.
+3. No new standalone words: the speed words come from `MOTION_SPEED_WORDS` by the page's
+   existing `locale`.
+4. Caps add `maxRatio: 100`, and a geared part's effective rpm must stay ≤ 20 000.
+   Numbers are rounded to 4 decimals at validation, so the tool's spec and a client's
+   re-parse of the canonical bytes are the same.
+5. A rod of a frozen (hidden) crank stays at t = 0, like its piston.
+
+**Red / green.** Red = base behaviour reinstated as a mutation (an archive extraction of
+HEAD was not permitted here): with `"motion"` removed from `TOP` and the branch
+disabled, `scene3d-motion.test.ts` → `0 pass 37 fail`, errors
+`motion: unknown top-level key — valid keys: …, physics`. Green after:
+
+```
+bun test packages/core/test/scene3d-*.test.ts packages/tui/test/scene3d-row.test.ts \
+  packages/tools/test/scene3d{,-motion,-physics}.test.ts packages/cli/test/{scene3d-wiring,wiring}.test.ts
+ 332 pass
+ 0 fail
+```
+The base pins hold (description + schema sha in `tools/test/scene3d.test.ts`, the physics
+description, the canonical fixtures).
+
+**Mutations (each reverted, then green again).**
+| Mutation | Result |
+|---|---|
+| crank pin turned by −θ (`qAxis(u, -th)`) | V8 property (rod length) fails |
+| drop `gir…` and `rpm` from the gate words | «mechanism requests … bring the tools in» fails |
+| drop `tools.register(scene3dMotionTool)` | registration + request-tools tests fail (2) |
+| `MotionRun` restart keeps `t` | «restart → t = 0 poses, bitwise» fails |
+| auto-pause threshold ×1e9 | «auto-pause after 60 s» fails |
+| drop the `view.motion` branch of the TUI row | «`· motion` token» fails |
+
+Lint: `bunx biome check` on every changed file → clean. Narrow typecheck:
+`tsc --noEmit -p packages/core/scene3d-viewer` clean; the test, tool and cli files have no
+errors under a scratch tsconfig. The full gate is the orchestrator's script.
+
+**Not done / unverified.**
+- **Bench gate (S1 item 8) not run:** it needs the gab profile's live Qwen endpoint and
+  hours of calls (static n = 90 per arm × 2, motion and physics 18 each), beyond one
+  foreground run. To verify: point `.tentacle/tmp/scene3d-motion/bench.ts` at
+  `@tentacle/core`'s `validateMotion`/`MOTION_GUIDE` and `@tentacle/tools`' `scene3dMotionTool`
+  in place of the prototype, then run it.
+- Poster/rendered frames are not checked by eye (the driver's poster path is DOM-only;
+  `motionRestPoses` = the run's t = 0 poses is tested). Live use is S3 (phone).
 
 ## Review
 

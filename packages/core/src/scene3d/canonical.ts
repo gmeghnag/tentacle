@@ -5,6 +5,7 @@
  * 64 KiB cap is measured on it (a pretty-printed file whose canonical form fits
  * is accepted).
  */
+import { motionCanonical } from "./motion.ts";
 import { physicsCanonical } from "./physics.ts";
 import type {
   SceneCamera,
@@ -142,6 +143,7 @@ export function canonicalSceneJson(spec: SceneSpec): string {
   put(r, "variants", spec.variants?.map(variant));
   // LAST, and absent for a static scene: its bytes (and poster keys) are unchanged.
   put(r, "physics", spec.physics && physicsCanonical(spec.physics));
+  put(r, "motion", spec.motion && motionCanonical(spec.motion));
   return JSON.stringify(r);
 }
 

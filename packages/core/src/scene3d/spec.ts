@@ -178,6 +178,73 @@ export interface ScenePhysics {
   joints?: SceneJoint[];
 }
 
+// ── motion (docs/eval/scene3d-motion.md, OD2): an OPTIONAL top-level block ──
+
+/** The motion block's own format version (independent of the scene's `v`). */
+export const SCENE3D_MOTION_VERSION = 1;
+
+/** One source of truth for the motion limits (validator, guide text). */
+export const SCENE3D_MOTION_CAPS = {
+  maxParts: 64,
+  maxRpm: 20000,
+  maxRatio: 100,
+  minSeconds: 0.2,
+  maxSeconds: 120,
+  maxFollowDepth: 4,
+} as const;
+
+/** Turns for ever about `axis` through `pivot`: `rpm` (drives itself) XOR `follow` + `ratio`. */
+export interface SceneSpin {
+  pivot: Vec3;
+  axis: Vec3;
+  rpm?: number;
+  follow?: string;
+  ratio?: number;
+  /** Degrees added at t = 0. */
+  phase?: number;
+}
+
+/** Cosine back and forth between `from` and `to` degrees; `seconds` = one full cycle. */
+export interface SceneSwing {
+  pivot: Vec3;
+  axis: Vec3;
+  from: number;
+  to: number;
+  seconds: number;
+}
+
+/** Cosine back and forth along `dir` between `from` and `to` metres. */
+export interface SceneSlide {
+  dir: Vec3;
+  from: number;
+  to: number;
+  seconds: number;
+}
+
+/** A slider-crank: placed by the solver on the `crank` spin (angles in degrees from straight up). */
+export interface ScenePiston {
+  crank: string;
+  throw: number;
+  length: number;
+  bank: number;
+  phase: number;
+  rod?: string;
+}
+
+export interface SceneMotionPart {
+  /** A TOP-LEVEL object id. Exactly one of the four verbs. */
+  id: string;
+  spin?: SceneSpin;
+  swing?: SceneSwing;
+  slide?: SceneSlide;
+  piston?: ScenePiston;
+}
+
+export interface SceneMotion {
+  v: 1;
+  parts: SceneMotionPart[];
+}
+
 export interface SceneSpec {
   v: 1;
   title: string;
@@ -191,10 +258,14 @@ export interface SceneSpec {
   variants?: SceneVariant[];
   /** Absent for a static scene (its canonical bytes are unchanged). */
   physics?: ScenePhysics;
+  /** Absent unless the scene has moving mechanisms (exclusive with `physics` in v1). */
+  motion?: SceneMotion;
 }
 
 /** Why a client drew a physics scene static (OD8). */
 export type ScenePhysicsDropped = "newer" | "invalid";
+/** Why a client drew a motion scene static (same words as physics). */
+export type SceneMotionDropped = ScenePhysicsDropped;
 
 export type SceneValidation =
   | {
@@ -204,6 +275,8 @@ export type SceneValidation =
       skipped: number;
       /** Client mode only: the physics block was dropped, the scene is drawn static. */
       physicsDropped?: ScenePhysicsDropped;
+      /** Client mode only: the motion block was dropped, the scene is drawn static. */
+      motionDropped?: SceneMotionDropped;
     }
   | { ok: false; errors: string[]; reason?: "newer" };
 
