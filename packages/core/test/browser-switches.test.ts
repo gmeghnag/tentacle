@@ -9,6 +9,7 @@ import {
   applyCapabilityOp,
   autoApproves,
   browserAutoAnswers,
+  browserConfigAnswers,
   browserHardWords,
   browserSwitchesOf,
   browserToolsEnabled,
@@ -118,5 +119,40 @@ describe("browserHardWords", () => {
   ])("%p → %p", (reason, want) => {
     // Mutation: return the raw string → the unknown/empty rows fail.
     expect(browserHardWords(reason as string | null | undefined)).toBe(want as string | null);
+  });
+});
+
+// docs/feat/browser-auto-approve.md D3: the config rule's one predicate.
+describe("browserConfigAnswers", () => {
+  const req = (extra: Partial<PermissionRequest> = {}): PermissionRequest => ({
+    kind: "browser_action",
+    tool: BROWSER_ACTION_TOOL,
+    level: "ask",
+    title: "Open",
+    input: {},
+    ...extra,
+  });
+  test.each<[string, PermissionRequest, boolean]>([
+    ["flagged browser ask", req({ browserConfigAuto: true }), true],
+    ["unflagged browser ask", req(), false],
+    [
+      "flagged but hard (belt and braces)",
+      req({ browserConfigAuto: true, browserHard: "payment" }),
+      false,
+    ],
+    ["flagged but another kind", req({ kind: "tool", browserConfigAuto: true }), false],
+    [
+      "flagged with no kind",
+      { tool: "browser_open", level: "ask", title: "x", input: {}, browserConfigAuto: true },
+      false,
+    ],
+    ["the switch's slack only", req({ browserAuto: true }), false],
+  ])("%s", (_name, r, want) => {
+    // Mutation: drop the `browserHard` / `kind` conjunct → a row flips.
+    expect(browserConfigAnswers(r)).toBe(want);
+  });
+
+  test("the session's auto-accept never answers a config-flagged browser ask", () => {
+    expect(autoApproves(req({ browserConfigAuto: true }), true)).toBe(false);
   });
 });

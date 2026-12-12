@@ -1646,6 +1646,11 @@ export function buildAgent(config: TentacleConfig, options: BuildAgentOptions = 
       // B5: an acting tool asks `browser_action` through the session's ONE
       // broker — the same one the agent's gate uses (AGENTS §7 single broker).
       ask: (req, opts) => permissions.request(req, opts),
+      // The HOST's (profile-applied) `browser.autoApprove`
+      // (docs/feat/browser-auto-approve.md D3): marks covered asks only.
+      ...(config.browser?.autoApprove !== undefined
+        ? { autoApprove: config.browser.autoApprove }
+        : {}),
     })) {
       tools.register(tool);
     }

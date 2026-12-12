@@ -22,7 +22,7 @@ describe("classifyAction", () => {
       kind: "click",
       facts: { tag: "button", submits: true, name: "Go" },
     });
-    expect(v).toEqual({ ask: true, hard: false, reasons: ["submits a form"] });
+    expect(v).toEqual({ ask: true, hard: false, autoNeed: "forms", reasons: ["submits a form"] });
   });
   test("lexicon EN and IT", () => {
     for (const name of [

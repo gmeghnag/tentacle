@@ -199,4 +199,95 @@ All red first on current code (the property assertion, not an import error).
 
 ## Execution
 
+*— claude-opus-5-5, 2026-12-13*
+
+**Load-bearing check re-run: holds.** `permission.ts:110-118` (`browserAuto`
+laptop-internal), `permission-map.ts:143-148` (browser fields field by field,
+no slack), `permission-router.ts:186-197` (only `kind` + string `browserHard`
+for a browser ask). New guards pin the new flag on both rebuild points.
+
+**Repro after** (same script as Context):
+```
+config accepts browser.autoApprove: true
+open new domain verdict: {"ask":true,"hard":false,"autoNeed":"navigation","reasons":["navigates to a new domain (example.org)"]}
+```
+
+**As built, in order:**
+1. `browser/src/classify.ts` — `autoNeed`, `AutoNeed`, `BrowserAutoApprove`,
+   `autoApproveCovers`; `always` set by password/card typing, ANY
+   `DESTRUCTIVE_RE` hit, handed-over first action; `forms` by any submit.
+   RED shown first on a stub (6 property fails), then green.
+   `classify.test.ts:25` updated (its full-verdict `toEqual` now carries `autoNeed: "forms"`).
+2. `core/src/permission.ts` — `PermissionRequest.browserConfigAuto`,
+   `PermissionResponse.autoApproved`, `browserConfigAnswers` (incl. the
+   `browserHard === undefined` conjunct).
+3. `daemon/src/hosted-session.ts` — `autoAnswers`: config branch after the
+   untrusted-turn rule, before the switch; `PendingAsk.autoBy`, set only in
+   `autoAnswer` when `browserConfigAnswers`; `settle` → `registerAsk` resolve
+   → both response mappings via `withAutoBy` (label only on an approval).
+4. `tools/src/browser.ts` — `BrowserImageLimits.autoApprove`; gate adds
+   `browserConfigAuto` iff `!hard && autoApproveCovers(level, autoNeed)`; note
+   `note: <title> auto-approved by config browser.autoApprove (<reasons>)`
+   (masked strings) only when the answer has `autoApproved`.
+5. `cli/src/wiring.ts` — passes `config.browser?.autoApprove`.
+6. Config: `schema.ts` (`browser` section, `.strict()`), `resolve.ts`,
+   `load.ts` pass-through, `key-docs.ts` (section + leaf, `carried: "no"`,
+   `default: off`, details name the always-ask set), `profile-session.ts`
+   (`browser: "session"` + in `SESSION_CONFIG_KEYS`, so `/profile` applies it
+   from the next agent build), `docs/guide/configuration.md` regenerated
+   (`bun run docs:config`), `key-docs.test.ts` T2b list + `browser.autoApprove`.
+7. `changelog.d/browser-auto-approve.added.md`.
+
+**Drift from Implementation (and why):**
+- **Gate signature unchanged; no five-site edit.** Instead of `gate` returning
+  `{refused}|{note?}` and five call sites prepending, `gate` pushes the note
+  into a per-call `WeakMap<ToolContext, string[]>` and the shared `run`
+  wrapper prepends it to whatever the call returns (also an error after an
+  approved action). Same contract (note iff config answered), smaller diff,
+  and the nested reopen-then-act case gets both notes.
+- **Level carried per build by a wrapped asker.** `tools(limits)` wraps
+  `limits.ask` (only when the level is not `off`) and maps that wrapper →
+  level in a `WeakMap`, so the nine tool factories keep their `ask` signature.
+  `off`/unset passes the broker's own asker unchanged (request byte-identical).
+- **Profile scope:** the plan said «per profile for free»; a LIVE `/profile`
+  switch also needed `browser` in `PROFILE_KEY_SCOPE` (compile-time
+  exhaustive) and `SESSION_CONFIG_KEYS`. Added as `session`.
+- Extra journey case J5: the `actions: auto` switch's answer is never labelled
+  as config.
+
+**Tests (all touched files green: 954 + 124 cli config/profile, 0 fail):**
+`browser/test/classify-auto-approve.test.ts` (17-row table × 3 levels, hard ⇒
+no need), `core/test/browser-switches.test.ts` (`browserConfigAnswers` truth
+table), `tools/test/browser-auto-approve.test.ts` (off ≡ today, mark per level,
+note iff `autoApproved`, per-call note, no asker → refused),
+`daemon/test/browser-auto-approve.test.ts` (journey J1–J5: real
+`SessionHost`/`HostedSession`, real browser toolset, fake hub, in-process
+attachment), pod guards in `client/test/browser-action-permission.test.ts` and
+`daemon/test/permission-map-browser-hard.test.ts` (green on old code by
+design: they pin the existing allowlists against the new field name),
+`config/test/browser-auto-approve.test.ts`.
+
+**Mutations (each applied, test run, reverted):**
+| Mutation | Result |
+|---|---|
+| classifier: handed-over not in always set | 2 fail (classify-auto-approve) |
+| core: drop `browserHard` conjunct | 1 fail (core) · J4 fail (daemon) |
+| daemon: drop config branch of `autoAnswers` (= pre-feature daemon) | J1 fail |
+| daemon: config rule before the untrusted-turn rule | J3 fail |
+| daemon: `autoBy` on every auto-answer | J5 fail |
+| tools: mark every non-hard ask | 10 fail |
+| tools: note on every approval | 2 fail |
+
+Lint: `biome check` on every changed file clean. Typecheck: no error in any
+touched file (pre-existing, unrelated errors in this worktree: `apps/mobile`
+missing deps, `agent` a2a `URL`/`RequestInfo`, `cli/test/serve-mcp-e2e`).
+No protocol change (no wire field, no update kind) → no `protocol.d/` note,
+`protocol.json` untouched. Full gate: left to the orchestrator's script.
+
+**Live use:** not reachable by the agent (needs the owner's Chrome with the
+extension). Stays `execution` until the owner sets
+`"browser": { "autoApprove": "navigation+forms" }`, asks the model to open a
+new site and submit a search form, and sees the allow-once rows + the note,
+while a «Delete» click still asks.
+
 ## Review

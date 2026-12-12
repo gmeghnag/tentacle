@@ -117,6 +117,17 @@ export interface PermissionRequest {
    */
   readonly browserAuto?: true;
   /**
+   * Slack (laptop-internal, never on the wire): the host's config
+   * `browser.autoApprove` covers this `browser_action`
+   * (docs/feat/browser-auto-approve.md D3) — a new-domain navigation, or a
+   * form submit under `navigation+forms`; never the «always ask» set. Set ONLY
+   * by the browser tools' gate, from the HOST's config; the hosting daemon
+   * answers it allow-once (`browserConfigAnswers`). `autoApproves` ignores it;
+   * `toPermissionRequest` never yields it and the daemon's outbound map never
+   * emits it, so a pod can never set it (AGENTS §7).
+   */
+  readonly browserConfigAuto?: true;
+  /**
    * Display only (docs/feat/browser-ask-switch.md D1): WHY this
    * `browser_action` always asks — `"payment"` (a payment-word click) or
    * `"secret"` (typing into a password / card field), any other string a newer
@@ -312,6 +323,14 @@ export interface PermissionResponse {
    * (`permission-ui.ts`), and only on the branch that skipped the dialog.
    */
   readonly auto?: true;
+  /**
+   * Answered by a CONFIG rule, not by a human (process-internal, never on the
+   * wire): the hosting daemon's `browser.autoApprove` answered this
+   * `browser_action` allow-once (docs/feat/browser-auto-approve.md D4). Set
+   * only on the response of an ask the daemon itself auto-answered by config,
+   * so the tool's «auto-approved by config» note never labels a person's answer.
+   */
+  readonly autoApproved?: "browser.autoApprove";
 }
 
 /**
@@ -571,6 +590,18 @@ export function browserAutoAnswers(req: PermissionRequest, caps: SessionCapabili
     req.kind === "browser_action" &&
     req.browserAuto === true &&
     browserSwitchesOf(caps).actions === "auto"
+  );
+}
+
+/**
+ * Whether the host's config `browser.autoApprove` answers `req`
+ * (docs/feat/browser-auto-approve.md D3): a `browser_action` the gate marked
+ * covered (`browserConfigAuto`). Belt and braces: a request carrying
+ * `browserHard` is never answered by config, even if a gate bug set the flag.
+ */
+export function browserConfigAnswers(req: PermissionRequest): boolean {
+  return (
+    req.kind === "browser_action" && req.browserConfigAuto === true && req.browserHard === undefined
   );
 }
 

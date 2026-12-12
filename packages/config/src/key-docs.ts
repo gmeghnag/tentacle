@@ -1688,6 +1688,25 @@ const FILE_KEYS: Readonly<Record<string, KeyDoc>> = {
       "Unset: off — a compaction or a `context_reset` rewrites `<uid>.jsonl`, so the history it replaced is not kept (`--resume` shows the current context either way). On, the replaced segments stay in the file. A LAPTOP-ONLY setting: never carried to a pod.",
     example: "true",
   },
+  browser: {
+    summary: "The browser tools: which of their asks the host's config answers without you.",
+    kind: "section",
+    scope: "both",
+    carried: "no",
+  },
+  "browser.autoApprove": {
+    summary:
+      "Auto-approve the browser tools' navigation to a new domain (`navigation`), and form submits too (`navigation+forms`).",
+    kind: "leaf",
+    type: "enum",
+    values: ["off", "navigation", "navigation+forms"],
+    scope: "both",
+    carried: "no",
+    default: () => "off",
+    details:
+      "Unset: `off` — every consequential browser action asks. `navigation` answers allow-once an open, a link or a redirect to a domain this session never visited; `navigation+forms` also a form submit (a submit click, `browser_type` with `submit`). ALWAYS asked, whatever the value: typing into a password / payment / one-time-code field, a control with destructive, payment or consent wording (delete, send, pay, accept…), and the first action on a tab you handed over. Each auto-approval still shows its allow-once row on every surface and is noted in the tool result. A turn started from the web always asks. Settable per profile; a setting of this host — never carried to a pod.",
+    example: '"navigation"',
+  },
   voice: {
     summary: "Voice dictation in the local TUI on the Mac: speak instead of typing.",
     kind: "section",

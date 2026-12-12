@@ -417,6 +417,8 @@ export interface TentacleConfig {
   readonly beta?: ResolvedConfig["beta"];
   /** The laptop's session-log settings (file or profile); absent = defaults (`keepSuperseded` false). */
   readonly sessions?: ResolvedConfig["sessions"];
+  /** The browser tools' settings (file or profile); absent = `autoApprove` off. HOST-ONLY. */
+  readonly browser?: ResolvedConfig["browser"];
   /** Voice dictation (file or profile); absent = the defaults in `voice-session.ts`. */
   readonly voice?: ResolvedConfig["voice"];
   /** The mobile relay's settings (file or profile); absent = enabled, `DEFAULT_RELAY_URL`. */
@@ -1447,6 +1449,7 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Tenta
     ...(resolved.tui !== undefined ? { tui: resolved.tui } : {}),
     ...(resolved.beta !== undefined ? { beta: resolved.beta } : {}),
     ...(resolved.sessions !== undefined ? { sessions: resolved.sessions } : {}),
+    ...(resolved.browser !== undefined ? { browser: resolved.browser } : {}),
     ...(resolved.voice !== undefined ? { voice: resolved.voice } : {}),
     ...(resolved.relay !== undefined ? { relay: resolved.relay } : {}),
     ...(resolved.push !== undefined ? { push: resolved.push } : {}),

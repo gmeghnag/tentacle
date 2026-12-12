@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { BROWSER_ACTION_TOOL, autoApproves, onceOnlyAsk } from "@tentacle/core";
+import {
+  BROWSER_ACTION_TOOL,
+  autoApproves,
+  browserConfigAnswers,
+  onceOnlyAsk,
+} from "@tentacle/core";
 import type { PermissionRequestUpdate } from "@tentacle/protocol";
 import { toPermissionRequest } from "../src/permission-router.ts";
 
@@ -58,5 +63,21 @@ describe("browser_action on the client", () => {
     expect(req.kind).toBeUndefined();
     expect(autoApproves(req, true)).toBe(true);
     expect(onceOnlyAsk(req)).toBe(false);
+  });
+});
+
+// docs/feat/browser-auto-approve.md (load-bearing assumption): the config
+// rule's flag is laptop-internal — a pod planting it on the wire gets the
+// laptop's prompt, never a config auto-answer.
+describe("browserConfigAuto never comes off the wire", () => {
+  test("planted by a pod, the rebuilt request lacks it", () => {
+    // Mutation: spread the update into the request in `toPermissionRequest` → it survives.
+    const planted = {
+      ...update(BROWSER_ACTION_TOOL),
+      browserConfigAuto: true,
+    } as PermissionRequestUpdate;
+    const req = toPermissionRequest(planted);
+    expect("browserConfigAuto" in req).toBe(false);
+    expect(browserConfigAnswers(req)).toBe(false);
   });
 });
