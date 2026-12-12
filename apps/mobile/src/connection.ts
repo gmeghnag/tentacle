@@ -43,7 +43,6 @@ import { MLDSA_PUBLIC_KEY_BYTES, type PqKem } from "@tentacle/transport/pq-nativ
 import { type AppLog, type AppLogField, createAppLog, errorShape } from "./app-log.ts";
 import { RepairNeeded, needsRepair } from "./computer-store.ts";
 import type { StoredComputer } from "./computers.ts";
-import { type DemoClock, type DemoWorld, createDemoWorld } from "./demo/demo-peer.ts";
 import { createForegroundGate } from "./foreground-gate.ts";
 import { sha256Hex } from "./hash.ts";
 import { phoneHooksTrust } from "./hooks-trust.ts";
@@ -509,43 +508,6 @@ export async function openComputer(
     return channel;
   };
 
-  return linkOver(dial, {
-    log,
-    diagnosis,
-    address: () => current,
-    // The name this phone PAIRED under (see the `hostLabel` note in `linkOver`).
-    hostLabel: () => computer.thisDeviceName,
-    onError: deps.onError,
-    onInit: () => phase("dial-init", {}),
-  });
-}
-
-/** What a link needs besides its channel factory (`linkOver`). */
-export interface LinkOverOptions {
-  readonly log: AppLog;
-  readonly diagnosis: LinkDiagnoser;
-  /** Which address the link is dialling (reported by `ComputerLink.address`). */
-  readonly address: () => string;
-  /** This phone's own label for the daemon's `askedOn`/`by` stamps; `undefined` → none sent. */
-  readonly hostLabel: () => string | undefined;
-  readonly onError?: (error: Error) => void;
-  /** After `initialize` answered (the real link's `dial-init` timing). */
-  readonly onInit?: () => void;
-}
-
-/**
- * The ONE place a `ComputerLink` is built (docs/feat/mobile-demo-mode.md
- * Design 3): the `RemoteClient` with `APP_CLIENT_OPTIONS`, its ONE broker, the
- * foreground gate and `initialize`, over whatever channel factory the caller
- * dials — the network race for a paired computer (`openComputer`), the
- * in-memory demo peer for the demo (`openDemoComputer`). A second construction
- * site could quietly forget an option (AGENTS §7: one session path).
- */
-export async function linkOver(
-  dial: () => Promise<DuplexChannel>,
-  opts: LinkOverOptions,
-): Promise<ComputerLink> {
-  const { log } = opts;
   // The gate wraps the ONE factory the client dials with: `suspend` closes the
   // live socket and holds the redial, `resume` releases it (12a.4). The client
   // then takes its ordinary drop + redial + re-attach path — no new recovery
@@ -568,7 +530,7 @@ export async function linkOver(
     // the label matches on both ends (a record an older build wrote has none,
     // and then this phone simply sends no label). `node:os` is NOT how this is
     // read: the phone has no such module (Review round 1, HIGH 2).
-    hostLabel: opts.hostLabel,
+    hostLabel: () => computer.thisDeviceName,
     // …and the handshake that carries it. The daemon reads `host` from
     // `initialize` alone (picked once, `connection.ts:627`), so without a
     // `clientInfo` the seam above never reaches the wire — D7's phone half. The
@@ -581,19 +543,19 @@ export async function linkOver(
       // P4/F16: a client error message is daemon text (an endpoint body, a frame,
       // a pod's own model name) — the CLASS and the code go in, the text does not.
       log.log("error", "client-error", clientErrorFields(error));
-      opts.onError?.(error);
+      deps.onError?.(error);
     },
   });
   try {
     const init = await client.initialize();
-    opts.onInit?.();
+    phase("dial-init", {});
     return {
       client,
       permissions: broker,
       init,
       onStatus: (listener) => client.onLinkStatus(listener),
-      diagnosis: opts.diagnosis,
-      address: opts.address,
+      diagnosis,
+      address: () => current,
       suspend: () => gate.suspend(),
       resume: () => {
         const was = gate.isSuspended;
@@ -610,51 +572,4 @@ export async function linkOver(
     client.close();
     throw error;
   }
-}
-
-export interface OpenDemoDeps {
-  readonly log?: AppLog;
-  /** The demo peer's timers (tests drive them; default: the real ones). */
-  readonly clock?: DemoClock;
-  /** Built here when absent; injected by tests that inspect it. */
-  readonly world?: DemoWorld;
-}
-
-/**
- * The demo computer's link (docs/feat/mobile-demo-mode.md Design 3, F1): the
- * SAME `linkOver` as a paired computer, over an in-memory channel to the
- * scripted peer. It takes no `WebSocket`, no `kem`, no signers — the network is
- * not in scope — and every redial (`redialNow`, a resume) is `world.dial()`
- * again, a fresh in-memory channel to the same state. Closing it ends the demo:
- * the peer's timers and state go with it (OD4).
- */
-export async function openDemoComputer(deps: OpenDemoDeps = {}): Promise<ComputerLink> {
-  const world =
-    deps.world ??
-    createDemoWorld({
-      sha256: sha256Hex,
-      ...(deps.clock === undefined ? {} : { clock: deps.clock }),
-    });
-  let link: ComputerLink;
-  try {
-    link = await linkOver(() => world.dial(), {
-      log: deps.log ?? fallbackLog(),
-      diagnosis: createLinkDiagnoser(),
-      address: () => "demo",
-      hostLabel: () => undefined,
-    });
-  } catch (error) {
-    world.close();
-    throw error;
-  }
-  return {
-    ...link,
-    close: async () => {
-      try {
-        await link.close();
-      } finally {
-        world.close();
-      }
-    },
-  };
 }
