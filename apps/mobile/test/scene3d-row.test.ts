@@ -1,6 +1,7 @@
 /** The scene3d row decision (docs/feat/scene3d-phone-viewer.md): the diagram row's rules + newer/skipped. */
 import { describe, expect, test } from "bun:test";
 import { SCENE3D_VERSION, summarizeScene, validateScene } from "@tentacle/core";
+import { SCENE_MOTION_SPEC } from "../e2e/mock-model.ts";
 import { type Scene3dToolRow, scene3dRowView } from "../src/scene3d-row.ts";
 import { darkPalette, lightPalette } from "../src/theme.ts";
 
@@ -100,6 +101,25 @@ describe("scene3dRowView: when the row is a scene", () => {
     expect(view({ v: 2, bodies: [] })?.physicsDropped).toBe("newer");
     expect(view({ v: 1, bodies: [{ id: "nope" }] })?.physicsDropped).toBe("invalid");
     expect(scene3dRowView(row(), OPTS)).toMatchObject({ kind: "scene", physicsDropped: null });
+  });
+
+  test("motion (docs/feat/scene3d-motion-phone.md): the drop is carried; VoiceOver says it moves", () => {
+    const view = (raw: object) => {
+      const v = scene3dRowView(row({ args: JSON.stringify(raw), output: line(SCENE) }), OPTS);
+      return v?.kind === "scene" ? v : null;
+    };
+    const v8 = view(SCENE_MOTION_SPEC);
+    expect(v8?.motionDropped).toBeNull();
+    expect(v8?.a11yLabel).toContain("in movimento");
+    expect(v8?.a11yLabel).toContain("rallentato 25 volte");
+    expect(view({ ...SCENE_MOTION_SPEC, motion: { v: 2, parts: [] } })?.motionDropped).toBe(
+      "newer",
+    );
+    expect(
+      view({ ...SCENE, motion: { v: 1, parts: [{ id: "nope", spin: { rpm: 1 } }] } })
+        ?.motionDropped,
+    ).toBe("invalid");
+    expect(scene3dRowView(row(), OPTS)).toMatchObject({ kind: "scene", motionDropped: null });
   });
 
   test("the selected preset lights its chip and keys its poster; scheme keys it too", () => {

@@ -392,6 +392,34 @@ export const SCENE_PHYSICS_SPEC = {
   },
 } as const;
 /**
+ * Flow 61 (docs/feat/scene3d-motion-phone.md OD7): the model calls `scene3d`
+ * with a `motion` block — a cross-plane V8 (crank along z at 3000 rpm, banks
+ * ±45°, throws 0/90/270/180), the core test's fixture: slowed 1/25 at «Normale».
+ */
+export const SCENE_MOTION_PROMPT = "SCENE61";
+export const SCENE_MOTION_SPEC = ((): Record<string, unknown> => {
+  const objects: Record<string, unknown>[] = [
+    { id: "crank", type: "cylinder", radius: 0.02, height: 0.5, rotate: [90, 0, 0] },
+  ];
+  const parts: Record<string, unknown>[] = [
+    { id: "crank", spin: { pivot: [0, 0, 0], axis: [0, 0, 1], rpm: 3000 } },
+  ];
+  let n = 0;
+  for (const [k, phase] of [0, 90, 270, 180].entries()) {
+    for (const bank of [-45, 45]) {
+      n++;
+      const z = -0.2 + k * 0.1 + (bank > 0 ? 0.02 : 0);
+      objects.push({ id: `p${n}`, type: "cylinder", radius: 0.045, height: 0.05, at: [0, 0.2, z] });
+      objects.push({ id: `r${n}`, type: "box", size: [0.02, 0.15, 0.01], at: [0, 0.1, z] });
+      parts.push({
+        id: `p${n}`,
+        piston: { crank: "crank", throw: 0.043, length: 0.15, bank, phase, rod: `r${n}` },
+      });
+    }
+  }
+  return { v: 1, title: "V8", objects, motion: { v: 1, parts } };
+})();
+/**
  * Flow 29 (docs/feat/mobile-tool-rows.md S3): a turn of three rounds that draws
  * the thread of steps. Round 1 thinks, says a line, then runs two `shell` calls
  * (one ok, one failing); round 2 thinks (folded into the next step) and calls a
@@ -1001,6 +1029,15 @@ function stream(
       }
       if (!followUp && promptLine(prompt, SCENE_PHYSICS_PROMPT)) {
         for (const chunk of toolCallFrames(0, mint(), "scene3d", SCENE_PHYSICS_SPEC)) {
+          send(chunk);
+        }
+        send(frame({}, "tool_calls"));
+        send(DONE_FRAME);
+        controller.close();
+        return;
+      }
+      if (!followUp && promptLine(prompt, SCENE_MOTION_PROMPT)) {
+        for (const chunk of toolCallFrames(0, mint(), "scene3d", SCENE_MOTION_SPEC)) {
           send(chunk);
         }
         send(frame({}, "tool_calls"));

@@ -10,7 +10,10 @@
  */
 import {
   type Scene3dMarks,
+  type Scene3dMotionSpeed,
+  type Scene3dPhysicsAction,
   type Scene3dPhysicsState,
+  type Scene3dRequest,
   markControls,
   scene3dRequestScript,
   sceneChips,
@@ -30,13 +33,19 @@ import {
   scene3dFullStatus,
   scene3dViewerProps,
 } from "../../scene3d-display.ts";
-import { scene3dLiveChrome } from "../../scene3d-live.ts";
+import {
+  motionResync,
+  motionSpeedStep,
+  motionStartRequests,
+  scene3dLiveChrome,
+} from "../../scene3d-live.ts";
 import { loadScene3dPage } from "../../scene3d-render-expo.ts";
 import type { Scene3dRowView } from "../../scene3d-row.ts";
 import type { Palette } from "../../theme.ts";
 import { Text } from "../Text.tsx";
 import { FULL_SCREEN_ORIENTATIONS, FULL_SCREEN_PRESENTATION } from "../chart/ChartFullScreen.tsx";
 import { Scene3dLabelsToggle, Scene3dMeasuresChip } from "./Scene3dMarksControls.tsx";
+import { Scene3dMotionCaption, Scene3dRunCapsule } from "./Scene3dMotionControls.tsx";
 
 export interface Scene3dFullScreenProps {
   readonly view: Extract<Scene3dRowView, { kind: "scene" }>;
@@ -46,9 +55,21 @@ export interface Scene3dFullScreenProps {
   readonly words: Scene3dUiWords;
   readonly palette: Palette;
   readonly reduceMotion: boolean;
+  /**
+   * The row's motion speed and whether it started (docs/feat/scene3d-motion-phone.md
+   * OD3): it opens with them and reports each change back. Absent (an artifact
+   * opened alone): «normal», not started.
+   */
+  readonly motion?: Scene3dMotionState;
+  readonly onMotion?: (motion: Scene3dMotionState) => void;
   readonly testID: string;
   /** Back to the row, with the preset and the marks the user left. */
   readonly onClose: (variant: number | null, marks: Scene3dMarks) => void;
+}
+
+export interface Scene3dMotionState {
+  readonly speed: Scene3dMotionSpeed;
+  readonly started: boolean;
 }
 
 let seq = 0;
@@ -93,6 +114,13 @@ export function Scene3dFullScreen(p: Scene3dFullScreenProps): JSX.Element {
   // Physics (docs/feat/scene3d-physics.md OD9): the page's last state → the same
   // pure chrome as the inline box (buttons only once drawn).
   const [physics, setPhysics] = useState<Scene3dPhysicsState | null>(null);
+  const [motion, setMotionHere] = useState<Scene3dMotionState>(
+    p.motion ?? { speed: "normal", started: false },
+  );
+  const setMotion = (m: Scene3dMotionState) => {
+    setMotionHere(m);
+    p.onMotion?.(m);
+  };
   const chrome = scene3dLiveChrome({
     live: true,
     status,
@@ -101,7 +129,16 @@ export function Scene3dFullScreen(p: Scene3dFullScreenProps): JSX.Element {
     physics,
     physicsDropped: view.physicsDropped ?? undefined,
     hasLabels: marksUi.labels !== null,
+    spec: view.spec,
+    speed: motion.speed,
+    locale: view.locale,
+    motionDropped: view.motionDropped ?? undefined,
   });
+  const isMotion = view.spec.motion !== undefined;
+  // This page is a new WebView at «normal»: its first `physics` reply re-sends the row's speed.
+  const motionNow = useRef(motion);
+  motionNow.current = motion;
+  const speedSynced = useRef(false);
   // The app leaving the foreground pauses a running world (OD6). `inject` is
   // defined below; the listener only calls it after render.
   useEffect(() => {
@@ -122,6 +159,17 @@ export function Scene3dFullScreen(p: Scene3dFullScreenProps): JSX.Element {
     setMarks(next);
     inject(scene3dRequestScript({ op: "marks", marks: next }));
   };
+  const send = (req: Scene3dRequest) => inject(scene3dRequestScript(req));
+  const runAction = (action: Scene3dPhysicsAction) => {
+    if (!(isMotion && action === "start")) return send({ op: "physics", action });
+    const r = motionStartRequests({ ...motion, reduceMotion: p.reduceMotion });
+    for (const req of r.requests) send(req);
+    setMotion({ speed: r.speed, started: true });
+  };
+  const pickSpeed = (speed: Scene3dMotionSpeed) => {
+    send(motionResync(speed));
+    setMotion({ speed, started: true });
+  };
   const close = () => p.onClose(variant, marks);
 
   let body: JSX.Element | null = null;
@@ -141,7 +189,8 @@ export function Scene3dFullScreen(p: Scene3dFullScreenProps): JSX.Element {
           ref={web}
           testID={`${testID}-viewer`}
           style={[styles.fill, { backgroundColor: palette.page }]}
-          onLoadEnd={() =>
+          onLoadEnd={() => {
+            speedSynced.current = false;
             inject(
               scene3dRequestScript({
                 op: "show",
@@ -151,13 +200,17 @@ export function Scene3dFullScreen(p: Scene3dFullScreenProps): JSX.Element {
                 background: view.background,
                 marks: marksNow.current,
               }),
-            )
-          }
+            );
+          }}
           onMessage={(event: WebViewMessageEvent) => {
             const reply = parseScene3dMessage(event.nativeEvent.data, new Set([id]));
             if (reply?.t === "ready") note("ready");
             else if (reply?.t === "failed") note("failed");
-            else if (reply?.t === "physics") setPhysics(reply.state);
+            else if (reply?.t === "physics") {
+              if (isMotion && !speedSynced.current) send(motionResync(motionNow.current.speed));
+              speedSynced.current = true;
+              setPhysics(reply.state);
+            }
           }}
           onContentProcessDidTerminate={() => note("failed")}
           onError={() => note("failed")}
@@ -253,25 +306,27 @@ export function Scene3dFullScreen(p: Scene3dFullScreenProps): JSX.Element {
           </Pressable>
         </View>
         <View style={[styles.bottom, { bottom: insets.bottom + 12 }]}>
-          {chrome.physics.length > 0 ? (
-            <View style={[styles.capsule, glass]}>
-              {chrome.physics.map((b) => (
-                <Pressable
-                  key={b.action}
-                  testID={`${testID}-physics-${b.action}`}
-                  accessibilityRole="button"
-                  accessibilityLabel={words[b.action]}
-                  onPress={() => inject(scene3dRequestScript({ op: "physics", action: b.action }))}
-                  hitSlop={4}
-                  style={styles.chip}
-                >
-                  <Text style={[styles.chipText, { color: palette.label }]}>
-                    {`${b.glyph} ${words[b.action]}`}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-          ) : null}
+          {chrome.physicsNotice !== null || chrome.motionCaption === null ? null : (
+            <Scene3dMotionCaption
+              caption={chrome.motionCaption}
+              speeds={chrome.speeds}
+              words={words}
+              palette={palette}
+              testID={`${testID}-motion-caption`}
+              onStep={(step) => pickSpeed(motionSpeedStep(motion.speed, step))}
+            />
+          )}
+          <Scene3dRunCapsule
+            buttons={chrome.physics}
+            speeds={chrome.speeds}
+            words={words}
+            palette={palette}
+            background={glass.backgroundColor}
+            testID={testID}
+            large
+            onAction={runAction}
+            onSpeed={pickSpeed}
+          />
           {chrome.physicsNotice === null ? null : (
             <Text testID={`${testID}-physics-notice`} style={[styles.hint, { color: palette.sec }]}>
               {chrome.physicsNotice === "newer" ? words.physicsNewer : words.physicsUnavailable}

@@ -1,0 +1,126 @@
+appId: so.tentacle.app
+---
+# 61 (docs/feat/scene3d-motion-phone.md): a scene with a `motion` block gets the
+# speed chips and the slow-motion caption. `SCENE61` makes the mock model call
+# `scene3d` with a cross-plane V8 at 3000 rpm (mock-model.ts `SCENE_MOTION_SPEC`).
+# A poster has no capsule; live and idle: ▶ only + «Normale» lit + the 1/25
+# caption. ▶ runs it (❚❚ ↻); «Veloce» changes the caption to 1/6. Full screen is
+# a new page: «Veloce» is still lit there (the row holds the speed, OD3) and the
+# capsule is at the bottom; ↻ returns it to ▶ only.
+- runFlow: _pair.yaml
+- tapOn:
+    id: "computer-${output.computerId}"
+- assertVisible:
+    id: "sessions-list"
+- runFlow:
+    file: _open-session.yaml
+    env:
+      SESSION_ID: ${SCENE5_ID}
+- tapOn:
+    id: "composer-input"
+- inputText: "SCENE61"
+- hideKeyboard
+- tapOn:
+    id: "composer-send"
+- extendedWaitUntil:
+    visible:
+      id: "scene3d-mocked-.*-poster"
+    timeout: 60000
+# A poster never shows the capsule (OD2).
+- assertNotVisible:
+    id: "scene3d-mocked-.*-physics-.*"
+- assertNotVisible:
+    id: "scene3d-mocked-.*-speed-.*"
+- tapOn:
+    id: "scene3d-mocked-.*-poster"
+- extendedWaitUntil:
+    visible:
+      id: "scene3d-mocked-.*-live-ready"
+    timeout: 25000
+- extendedWaitUntil:
+    visible:
+      id: "scene3d-mocked-.*-physics-start"
+    timeout: 15000
+- assertNotVisible:
+    id: "scene3d-mocked-.*-physics-pause"
+- assertVisible:
+    id: "scene3d-mocked-.*-speed-normal"
+    selected: true
+- assertVisible:
+    id: "scene3d-mocked-.*-speed-slow"
+    selected: false
+- assertVisible:
+    id: "scene3d-mocked-.*-motion-caption"
+    text: "(al rallentatore 1/25 · 3000 giri/min reali|slowed 1/25 · 3000 rpm real)"
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "61-scene3d-motion-idle"
+# The theme flip remounted the page: wait for it again.
+- extendedWaitUntil:
+    visible:
+      id: "scene3d-mocked-.*-physics-start"
+    timeout: 25000
+- tapOn:
+    id: "scene3d-mocked-.*-physics-start"
+- extendedWaitUntil:
+    visible:
+      id: "scene3d-mocked-.*-physics-pause"
+    timeout: 5000
+- assertVisible:
+    id: "scene3d-mocked-.*-physics-restart"
+- tapOn:
+    id: "scene3d-mocked-.*-speed-fast"
+- extendedWaitUntil:
+    visible:
+      id: "scene3d-mocked-.*-motion-caption"
+      text: "(al rallentatore 1/6 · 3000 giri/min reali|slowed 1/6 · 3000 rpm real)"
+    timeout: 5000
+- assertVisible:
+    id: "scene3d-mocked-.*-speed-fast"
+    selected: true
+- takeScreenshot: 61-scene3d-motion-running
+# Full screen: a new page, the row's speed still lit (OD3).
+- tapOn:
+    id: "scene3d-mocked-.*-expand"
+- extendedWaitUntil:
+    visible:
+      id: "scene3d-mocked-.*-full-ready"
+    timeout: 25000
+- extendedWaitUntil:
+    visible:
+      id: "scene3d-mocked-.*-full-physics-start"
+    timeout: 15000
+- assertVisible:
+    id: "scene3d-mocked-.*-full-speed-fast"
+    selected: true
+- assertVisible:
+    id: "scene3d-mocked-.*-full-motion-caption"
+    text: "(al rallentatore 1/6 · 3000 giri/min reali|slowed 1/6 · 3000 rpm real)"
+- tapOn:
+    id: "scene3d-mocked-.*-full-physics-start"
+- extendedWaitUntil:
+    visible:
+      id: "scene3d-mocked-.*-full-physics-restart"
+    timeout: 5000
+# ↻ Ricomincia: back to t = 0, idle — ▶ only.
+- tapOn:
+    id: "scene3d-mocked-.*-full-physics-restart"
+- extendedWaitUntil:
+    visible:
+      id: "scene3d-mocked-.*-full-physics-start"
+    timeout: 5000
+- assertNotVisible:
+    id: "scene3d-mocked-.*-full-physics-pause"
+- assertNotVisible:
+    id: "scene3d-mocked-.*-full-physics-restart"
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "61-scene3d-motion-full"
+- tapOn:
+    id: "scene3d-mocked-.*-full-close"
+- extendedWaitUntil:
+    visible:
+      id: "scene3d-mocked-.*-(poster|live-ready)"
+    timeout: 15000

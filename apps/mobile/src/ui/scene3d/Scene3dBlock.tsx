@@ -1,6 +1,8 @@
 import {
   SCENE3D_MARKS_DEFAULT,
   type Scene3dMarks,
+  type Scene3dMotionSpeed,
+  type Scene3dPhysicsAction,
   type Scene3dPhysicsState,
   markControls,
   sceneMarkCounts,
@@ -39,7 +41,14 @@ import {
   scene3dBlockBody,
   scene3dUiWords,
 } from "../../scene3d-display.ts";
-import { ownsRowPan, scene3dLive, scene3dLiveChrome, touchStamp } from "../../scene3d-live.ts";
+import {
+  motionSpeedStep,
+  motionStartRequests,
+  ownsRowPan,
+  scene3dLive,
+  scene3dLiveChrome,
+  touchStamp,
+} from "../../scene3d-live.ts";
 import { scene3dRenderService } from "../../scene3d-render-expo.ts";
 import type { Scene3dRowView } from "../../scene3d-row.ts";
 import { MONO, type Palette } from "../../theme.ts";
@@ -49,6 +58,7 @@ import { useReduceMotion } from "../chart/ChartAppear.tsx";
 import { Scene3dFullScreen } from "./Scene3dFullScreen.tsx";
 import { Scene3dLiveView, type Scene3dPhysicsCommand } from "./Scene3dLiveView.tsx";
 import { Scene3dLabelsToggle, Scene3dMeasuresChip } from "./Scene3dMarksControls.tsx";
+import { Scene3dMotionCaption, Scene3dRunCapsule } from "./Scene3dMotionControls.tsx";
 
 export interface Scene3dBlockProps {
   readonly view: Extract<Scene3dRowView, { kind: "scene" }>;
@@ -117,6 +127,24 @@ export function Scene3dBlock({
   // Physics (docs/feat/scene3d-physics.md OD9): the page's last state, the last button.
   const [physics, setPhysics] = useState<Scene3dPhysicsState | null>(null);
   const [physicsCommand, setPhysicsCommand] = useState<Scene3dPhysicsCommand | null>(null);
+  // Motion (docs/feat/scene3d-motion-phone.md OD3/OD4): the speed lives on the
+  // row, so it follows into full screen and back; `started` = the row already
+  // started once or the user picked a speed (Reduce Motion never forces it then).
+  const [motion, setMotion] = useState<{ speed: Scene3dMotionSpeed; started: boolean }>({
+    speed: "normal",
+    started: false,
+  });
+  const isMotion = view.spec.motion !== undefined;
+  const runAction = (action: Scene3dPhysicsAction) => {
+    if (isMotion && action === "start") {
+      // Its `{op:"speed"}` reaches the page first: the live view's speed effect
+      // is declared before its command effect.
+      const r = motionStartRequests({ ...motion, reduceMotion: reduceMotion === true });
+      setMotion({ speed: r.speed, started: true });
+    }
+    setPhysicsCommand((c) => ({ action, tick: (c?.tick ?? 0) + 1 }));
+  };
+  const pickSpeed = (speed: Scene3dMotionSpeed) => setMotion({ speed, started: true });
   const activate = () => {
     setFailedLast(false);
     setLiveStatus("loading");
@@ -138,6 +166,10 @@ export function Scene3dBlock({
     physicsDropped: view.physicsDropped ?? undefined,
     hasLabels: marksUi.labels !== null,
     measures: marks.measures,
+    spec: view.spec,
+    speed: motion.speed,
+    locale: view.locale,
+    motionDropped: view.motionDropped ?? undefined,
   });
   const height = Math.round((width * 3) / 4);
   const posterUri = body.kind === "poster" ? body.uri : body.kind === "loading" ? shown : null;
@@ -217,6 +249,7 @@ export function Scene3dBlock({
                 onMoved={onMoved}
                 physicsCommand={physicsCommand}
                 onPhysics={setPhysics}
+                speed={isMotion ? motion.speed : undefined}
               />
             ) : null}
             {chrome.frame ? (
@@ -238,27 +271,17 @@ export function Scene3dBlock({
               </Text>
             </View>
           ) : null}
-          {chrome.physics.length > 0 ? (
-            <View style={[styles.physics, { backgroundColor: glass(palette) }]}>
-              {chrome.physics.map((b) => (
-                <Pressable
-                  key={b.action}
-                  testID={`${testID}-physics-${b.action}`}
-                  accessibilityRole="button"
-                  accessibilityLabel={words[b.action]}
-                  onPress={() =>
-                    setPhysicsCommand((c) => ({ action: b.action, tick: (c?.tick ?? 0) + 1 }))
-                  }
-                  hitSlop={6}
-                  style={styles.physicsButton}
-                >
-                  <Text style={[styles.pillText, { color: palette.label }]}>
-                    {`${b.glyph} ${words[b.action]}`}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-          ) : null}
+          <Scene3dRunCapsule
+            buttons={chrome.physics}
+            speeds={chrome.speeds}
+            words={words}
+            palette={palette}
+            background={glass(palette)}
+            testID={testID}
+            style={styles.physics}
+            onAction={runAction}
+            onSpeed={pickSpeed}
+          />
           {chrome.reset ? (
             <Pressable
               testID={`${testID}-live-reset`}
@@ -351,6 +374,17 @@ export function Scene3dBlock({
           {chrome.physicsNotice === "newer" ? words.physicsNewer : words.physicsUnavailable}
         </Text>
       )}
+      {chrome.physicsNotice !== null || chrome.motionCaption === null ? null : (
+        <Scene3dMotionCaption
+          caption={chrome.motionCaption}
+          speeds={chrome.speeds}
+          words={words}
+          palette={palette}
+          testID={`${testID}-motion-caption`}
+          style={styles.centerText}
+          onStep={(step) => pickSpeed(motionSpeedStep(motion.speed, step))}
+        />
+      )}
       {describe ? (
         <Text
           testID={`${testID}-description`}
@@ -367,6 +401,8 @@ export function Scene3dBlock({
           words={words}
           palette={palette}
           reduceMotion={reduceMotion !== false}
+          motion={motion}
+          onMotion={setMotion}
           testID={`${testID}-full`}
           onClose={(variant, closedMarks) => {
             setOpen(null);
@@ -404,16 +440,8 @@ const styles = StyleSheet.create({
     borderRadius: 14,
   },
   pillText: { fontSize: 13 },
-  /** The physics capsule: bottom-left, above the centred hint pill (never over it). */
-  physics: {
-    position: "absolute",
-    left: 8,
-    bottom: 44,
-    flexDirection: "row",
-    borderRadius: 14,
-    paddingHorizontal: 4,
-  },
-  physicsButton: { paddingHorizontal: 8, paddingVertical: 5 },
+  /** The run capsule: bottom-left, above the centred hint pill (never over it). */
+  physics: { position: "absolute", left: 8, bottom: 44 },
   overlay: { position: "absolute", left: 0, bottom: 0 },
   round: {
     position: "absolute",

@@ -10,10 +10,18 @@
  * for the stamp it just saw inside, and drops it for any other touch.
  */
 import {
+  type MotionSpeedChip,
   type PhysicsButton,
   type PhysicsControls,
+  SCENE3D_MOTION_SPEEDS,
+  type Scene3dMotionSpeed,
   type Scene3dPhysicsState,
+  type Scene3dRequest,
+  type SceneMotionDropped,
   type ScenePhysicsDropped,
+  type SceneSpec,
+  motionControls,
+  motionFirstSpeed,
   physicsControls,
 } from "@tentacle/core";
 import type { Scene3dFullStatus } from "./scene3d-display.ts";
@@ -106,6 +114,13 @@ export interface Scene3dLiveChrome {
   readonly labels: boolean;
   /** The «Measures» chip lit: measures on AND a live view (a poster never draws them, D2). */
   readonly measuresLit: boolean;
+  /**
+   * A motion scene's speed chips (docs/feat/scene3d-motion-phone.md OD1/OD2):
+   * exactly when the run buttons show; `lit` = the selected one.
+   */
+  readonly speeds: MotionSpeedChip[];
+  /** «al rallentatore 1/25 · 3000 giri/min reali»; null in real time or with no chips. */
+  readonly motionCaption: string | null;
 }
 
 /** What the scene box shows (the poster is always under it). */
@@ -122,10 +137,33 @@ export function scene3dLiveChrome(i: {
   readonly hasLabels?: boolean;
   /** The row's marks have measures on. */
   readonly measures?: boolean;
+  /** The shown scene: a `motion` block gets the speed chips and the caption. */
+  readonly spec?: SceneSpec;
+  /** The row's selected speed (default «normal»). */
+  readonly speed?: Scene3dMotionSpeed;
+  readonly locale?: "it" | "en";
+  /** The row's client validation dropped the motion block (`motionDropped`). */
+  readonly motionDropped?: SceneMotionDropped;
 }): Scene3dLiveChrome {
   const drawn = i.live && i.status === "ready";
-  const p = physicsControls(drawn ? (i.physics ?? null) : null, i.physicsDropped);
-  const physics = { physics: p.buttons, physicsNotice: p.notice };
+  const state = drawn ? (i.physics ?? null) : null;
+  // A motion scene, or one whose motion block was dropped — unless physics owns
+  // it (motion + physics → physics wins, motion dropped: the physics run stays).
+  const motion =
+    i.spec !== undefined &&
+    i.physicsDropped === undefined &&
+    (i.spec.motion !== undefined ||
+      (i.motionDropped !== undefined && i.spec.physics === undefined));
+  const m =
+    motion && i.spec !== undefined
+      ? motionControls(i.spec, state, i.speed ?? "normal", i.locale ?? "it", i.motionDropped)
+      : { ...physicsControls(state, i.physicsDropped), speeds: [], caption: null };
+  const physics = {
+    physics: m.buttons,
+    physicsNotice: m.notice,
+    speeds: m.speeds,
+    motionCaption: m.caption,
+  };
   if (i.live && i.status !== "failed") {
     return {
       webView: true,
@@ -149,6 +187,34 @@ export function scene3dLiveChrome(i: {
     labels: false,
     measuresLit: false,
   };
+}
+
+/**
+ * What a press of ▶ «Avvia» sends (OD4): with Reduce Motion on, the row's
+ * FIRST start runs at «Lento» (`motionFirstSpeed`), its `{op:"speed"}` sent
+ * BEFORE the start. `started`: the row already started once, or the user
+ * picked a speed — then the speed is never forced.
+ */
+export function motionStartRequests(i: {
+  readonly speed: Scene3dMotionSpeed;
+  readonly started: boolean;
+  readonly reduceMotion: boolean;
+}): { speed: Scene3dMotionSpeed; requests: Scene3dRequest[] } {
+  const start: Scene3dRequest = { op: "physics", action: "start" };
+  if (i.started || !i.reduceMotion) return { speed: i.speed, requests: [start] };
+  const speed = motionFirstSpeed(true);
+  return { speed, requests: [{ op: "speed", speed }, start] };
+}
+
+/** The chip row's VoiceOver increment/decrement (OD6): clamps, never wraps. */
+export function motionSpeedStep(speed: Scene3dMotionSpeed, step: 1 | -1): Scene3dMotionSpeed {
+  const i = SCENE3D_MOTION_SPEEDS.indexOf(speed) + step;
+  return SCENE3D_MOTION_SPEEDS[Math.max(0, Math.min(SCENE3D_MOTION_SPEEDS.length - 1, i))] ?? speed;
+}
+
+/** A new WebView starts at the page's «normal»: its first `physics` reply re-sends the row's speed (OD3). */
+export function motionResync(speed: Scene3dMotionSpeed): Scene3dRequest {
+  return { op: "speed", speed };
 }
 
 export interface Scene3dLiveStore {

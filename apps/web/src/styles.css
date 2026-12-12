@@ -1059,6 +1059,23 @@ body,
 .s3-capsule .s3-chip {
   border-color: transparent;
 }
+/* A motion scene's capsule (docs/feat/scene3d-motion-phone.md OD5): run buttons, a hairline, the speed chips. */
+.s3-capsule[data-motion] {
+  flex-direction: column;
+  align-items: center;
+  border-radius: 14px;
+}
+.s3-caprow {
+  display: flex;
+  gap: 4px;
+}
+.s3-hair {
+  align-self: stretch;
+  height: 1px;
+  margin: 0;
+  border: 0;
+  background: var(--c-sep);
+}
 /* The ONE poster renderer: never seen, never touched (the poster's size is the page's canvas). */
 .s3-renderer {
   position: fixed;

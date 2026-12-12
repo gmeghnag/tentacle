@@ -1,5 +1,7 @@
 /** The inline live scene's state (docs/feat/scene3d-phone-live.md): one live view, tap outside / scroll / release deactivate. */
 import { describe, expect, test } from "bun:test";
+import { type SceneSpec, validateScene } from "@tentacle/core";
+import { SCENE_MOTION_SPEC, SCENE_PHYSICS_SPEC } from "../e2e/mock-model.ts";
 import { scene3dUiWords } from "../src/scene3d-display.ts";
 import {
   SCENE3D_LIVE_IDLE,
@@ -8,6 +10,9 @@ import {
   createScene3dLive,
   listScrollEnabled,
   liveReduce,
+  motionResync,
+  motionSpeedStep,
+  motionStartRequests,
   ownsRowPan,
   scene3dLiveChrome,
   touchStamp,
@@ -153,6 +158,8 @@ describe("scene3dLiveChrome", () => {
       physicsNotice: null,
       labels: false,
       measuresLit: false,
+      speeds: [],
+      motionCaption: null,
     });
   });
   test("live and loading: the WebView is mounted but invisible over the poster", () => {
@@ -191,6 +198,8 @@ describe("scene3dLiveChrome", () => {
       physicsNotice: null,
       labels: false,
       measuresLit: false,
+      speeds: [],
+      motionCaption: null,
     });
     expect(
       scene3dLiveChrome({ live: false, status: "loading", moved: false, failedLast: true }).pill,
@@ -314,5 +323,133 @@ describe("physics chrome (docs/feat/scene3d-physics.md OD9)", () => {
       pause: "Pause",
       restart: "Restart",
     });
+  });
+});
+
+describe("motion chrome (docs/feat/scene3d-motion-phone.md OD1-OD6)", () => {
+  const spec = (raw: unknown): SceneSpec => {
+    const r = validateScene(raw, { mode: "client" });
+    if (!r.ok) throw new Error("not a scene");
+    return r.spec;
+  };
+  const V8 = spec(SCENE_MOTION_SPEC);
+  const chrome = (i: Partial<Parameters<typeof scene3dLiveChrome>[0]>) =>
+    scene3dLiveChrome({
+      live: true,
+      status: "ready",
+      moved: false,
+      failedLast: false,
+      spec: V8,
+      speed: "normal",
+      locale: "it",
+      ...i,
+    });
+  const chips = (c: ReturnType<typeof scene3dLiveChrome>) =>
+    c.speeds.map((s) => `${s.lit ? "✓ " : ""}${s.label}`);
+
+  test("the e2e seed (OD7) is a tool-mode-valid scene under 64 KiB", () => {
+    expect(validateScene(SCENE_MOTION_SPEC, { mode: "tool" }).ok).toBe(true);
+    expect(JSON.stringify(SCENE_MOTION_SPEC).length).toBeLessThanOrEqual(64 * 1024);
+  });
+
+  test("idle: ▶ only, three chips with the given speed lit, the 1/25 caption", () => {
+    const c = chrome({ physics: "idle" });
+    expect(c.physics.map((b) => b.action)).toEqual(["start"]);
+    expect(chips(c)).toEqual(["Lento", "✓ Normale", "Veloce"]);
+    expect(c.motionCaption).toBe("al rallentatore 1/25 · 3000 giri/min reali");
+    expect(c.physicsNotice).toBeNull();
+    expect(chrome({ physics: "running" }).physics.map((b) => b.action)).toEqual([
+      "pause",
+      "restart",
+    ]);
+    expect(chrome({ physics: "paused" }).physics.map((b) => b.action)).toEqual([
+      "start",
+      "restart",
+    ]);
+  });
+
+  test("the caption follows the chip; English words", () => {
+    const slow = chrome({ physics: "running", speed: "slow" });
+    expect(chips(slow)).toEqual(["✓ Lento", "Normale", "Veloce"]);
+    expect(slow.motionCaption).toBe("al rallentatore 1/100 · 3000 giri/min reali");
+    const fast = chrome({ physics: "paused", speed: "fast", locale: "en" });
+    expect(chips(fast)).toEqual(["Slow", "Normal", "✓ Fast"]);
+    expect(fast.motionCaption).toBe("slowed 1/6 · 3000 rpm real");
+  });
+
+  test("no chips and no caption before the first reply, on a poster, while loading", () => {
+    for (const c of [
+      chrome({ physics: null }),
+      chrome({ physics: "idle", live: false }),
+      chrome({ physics: "idle", status: "loading" }),
+    ]) {
+      expect(c.speeds).toEqual([]);
+      expect(c.motionCaption).toBeNull();
+      expect(c.physics).toEqual([]);
+    }
+  });
+
+  test("a dropped motion block: the notice, no chips, no buttons", () => {
+    const bare = spec({ ...SCENE_MOTION_SPEC, motion: undefined });
+    for (const [motionDropped, notice] of [
+      ["invalid", "unavailable"],
+      ["newer", "newer"],
+    ] as const) {
+      const c = chrome({ spec: bare, motionDropped, physics: null });
+      expect(c).toMatchObject({ physics: [], speeds: [], motionCaption: null });
+      expect(c.physicsNotice).toBe(notice);
+    }
+  });
+
+  test("motion + physics on one scene: physics wins, its buttons stay (no motion notice)", () => {
+    const ball = spec(SCENE_PHYSICS_SPEC);
+    const c = chrome({ spec: ball, motionDropped: "invalid", physics: "idle" });
+    expect(c.physics.map((b) => b.action)).toEqual(["start"]);
+    expect(c.physicsNotice).toBeNull();
+    expect(c.speeds).toEqual([]);
+  });
+
+  test("a physics scene's chrome is unchanged (no speeds, no caption)", () => {
+    const ball = spec(SCENE_PHYSICS_SPEC);
+    const base = { live: true, status: "ready", moved: false, failedLast: false } as const;
+    const before = scene3dLiveChrome({ ...base, physics: "idle" });
+    const after = scene3dLiveChrome({ ...base, physics: "idle", spec: ball, speed: "fast" });
+    expect(after).toEqual(before);
+    expect(before).toMatchObject({ speeds: [], motionCaption: null });
+  });
+
+  test("motionStartRequests (OD4): Reduce Motion slows the FIRST start only", () => {
+    const start = { op: "physics", action: "start" } as const;
+    expect(motionStartRequests({ speed: "normal", started: false, reduceMotion: true })).toEqual({
+      speed: "slow",
+      requests: [{ op: "speed", speed: "slow" }, start],
+    });
+    expect(motionStartRequests({ speed: "normal", started: true, reduceMotion: true })).toEqual({
+      speed: "normal",
+      requests: [start],
+    });
+    // The user picked «Veloce» (the host marks the row started): never forced.
+    expect(motionStartRequests({ speed: "fast", started: true, reduceMotion: true })).toEqual({
+      speed: "fast",
+      requests: [start],
+    });
+    expect(motionStartRequests({ speed: "normal", started: false, reduceMotion: false })).toEqual({
+      speed: "normal",
+      requests: [start],
+    });
+  });
+
+  test("motionSpeedStep (OD6) clamps at both ends; motionResync re-sends the speed", () => {
+    expect(motionSpeedStep("slow", -1)).toBe("slow");
+    expect(motionSpeedStep("slow", 1)).toBe("normal");
+    expect(motionSpeedStep("normal", 1)).toBe("fast");
+    expect(motionSpeedStep("fast", 1)).toBe("fast");
+    expect(motionSpeedStep("fast", -1)).toBe("normal");
+    expect(motionResync("fast")).toEqual({ op: "speed", speed: "fast" });
+  });
+
+  test("the a11y words", () => {
+    expect(scene3dUiWords("it")).toMatchObject({ slower: "Più lento", faster: "Più veloce" });
+    expect(scene3dUiWords("en")).toMatchObject({ slower: "Slower", faster: "Faster" });
   });
 });
