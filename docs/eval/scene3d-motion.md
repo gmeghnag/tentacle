@@ -620,3 +620,15 @@ the bench's own failures; both runs are reported.
 **Attacks tried:** follow loop A↔B → error + client `invalid` (holds). Geared over the cap (20000 rpm × 2) → error (holds). Rod = crank, or rod = another piston → error (holds). `v:2` → client `newer` (holds). Motion + physics → tool error (holds). Client: physics kept, motion dropped; the standalone toolbar then shows the `invalid` notice over a working physics scene (`driver.ts:983`). This needs hand-written input, so it is low. End-to-end trace of `MOTION_EXAMPLE`: tool → canonical → client round-trip is byte-equal; rod error 2.8e-17; k = 1/10.
 **§7:** no protocol, persistence or broker change. The scene stays bounded data under client-mode validation. Before S3 the phone shows the physics capsule for a motion scene, with no speed control (accepted interim).
 **Executor:** the code is clean, pure modules follow the §7 split, and the tests are non-vacuous. It reported the bench gate as not run honestly, but it called the gate "the orchestrator's script" and did not run the full suite, which would have caught #1 and #2.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-12* (fresh context; `git diff HEAD~1`, commit a3c23ba2)
+
+**Verdict: PASS (code).** Both HIGH findings are fixed. The two MEDIUMs need a person and are not code defects.
+- #1 FIXED: `scene3d_motion` is in `visuals` (`packages/core/src/tool-groups.ts:23`). Mutation (entry dropped) → 4 fail: tool-names parity, tool-groups ×2, capabilities. Restored.
+- #2 FIXED: `apps/web/deploy/Caddyfile.web:15` now carries the computed hash `ZYPW…`. Mutation (old hash `3G1i…`) → `harden.test.ts` fails. Restored.
+- Tree byte-identical after both mutations (`git status` empty).
+- Gate: `bun run test` 27130 pass, 24 skip, **0 fail**; `bun run lint` clean; `bun run typecheck` 0 errors.
+- Regressions on the diff: only the group list and the pinned test arrays changed. No other consumer of `visuals` in mobile, web or TUI source.
+- Still open, for the owner and orchestrator before merge: #3, the S1 bench gate (needs the live Qwen endpoint); #4, promotion (`git mv` to `docs/feat/` plus a `feat/…` branch).
