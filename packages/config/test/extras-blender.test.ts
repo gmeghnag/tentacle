@@ -1,5 +1,5 @@
 /**
- * The in-tree `extras/blender` package (docs/eval/blender-tool.md, T1): it is
+ * The in-tree `extras/blender` package (docs/feat/blender-tool.md, T1): it is
  * a valid package whose one skill reaches the model through the real package
  * load + skill scan, stays small, teaches the look-and-present loop and never
  * asks for an always-allow rule.
