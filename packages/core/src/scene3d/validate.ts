@@ -15,6 +15,7 @@
  */
 import { sceneSpecBytes } from "./canonical.ts";
 import { distanceToBox, objectBounds } from "./geometry.ts";
+import { validateMotion } from "./motion.ts";
 import { validatePhysics } from "./physics.ts";
 import {
   SCENE3D_CAPS as CAP,
@@ -26,6 +27,7 @@ import {
   type SceneLabel,
   type SceneLights,
   type SceneMaterial,
+  type SceneMotionDropped,
   type SceneObject,
   type ScenePhysicsDropped,
   type SceneSpec,
@@ -68,6 +70,7 @@ const TOP = [
   "labels",
   "variants",
   "physics",
+  "motion",
 ];
 
 type Obj = Record<string, unknown>;
@@ -750,6 +753,27 @@ export function validateScene(
     physicsDropped = p.dropped;
   }
 
+  // ── motion: the ONE entry point; absent → today's path, unchanged ──────────
+  let motionDropped: SceneMotionDropped | undefined;
+  if (raw.motion !== undefined) {
+    if (raw.physics !== undefined) {
+      // v1: exclusive. The model gets the fix; a client keeps physics, drops motion.
+      if (strict) {
+        err(
+          "motion: a scene has motion OR physics, keep one — motion for mechanisms that move by themselves at a set speed, physics for things that fall or collide",
+        );
+      } else {
+        motionDropped = "invalid";
+      }
+    } else {
+      const m = validateMotion(raw.motion, spec, strict);
+      errors.push(...m.errors);
+      notes.push(...m.notes);
+      if (m.motion !== undefined) spec.motion = m.motion;
+      motionDropped = m.dropped;
+    }
+  }
+
   // ── cap on the canonical bytes ─────────────────────────────────────────────
   const bytes = sceneSpecBytes(spec);
   if (bytes > CAP.maxBytes) {
@@ -760,9 +784,10 @@ export function validateScene(
   if (errors.length > 0) {
     return { ok: false, errors };
   }
-  return physicsDropped === undefined
-    ? { ok: true, spec, notes, skipped }
-    : { ok: true, spec, notes, skipped, physicsDropped };
+  const ok: Extract<SceneValidation, { ok: true }> = { ok: true, spec, notes, skipped };
+  if (physicsDropped !== undefined) ok.physicsDropped = physicsDropped;
+  if (motionDropped !== undefined) ok.motionDropped = motionDropped;
+  return ok;
 }
 
 /** Tool mode only: the model sent a field as a JSON string (docs/fix/scene3d-stringified-objects.md). */

@@ -8,6 +8,7 @@
  * the camera are cut (`cutawayWalls`).
  */
 import { cutawayWalls, fitCamera, visibleIds } from "./geometry.ts";
+import { motionFastestRpm, motionTimeScale } from "./motion.ts";
 import type {
   Scene3dPreset,
   SceneDimension,
@@ -187,6 +188,9 @@ const WORDS = {
     by: "per",
     metres: "metri",
     physics: "con fisica",
+    motion: "in movimento",
+    rpm: "giri al minuto",
+    slowed: (n: number) => `rallentato ${n} volte`,
   },
   en: {
     base: "Default",
@@ -196,6 +200,9 @@ const WORDS = {
     by: "by",
     metres: "metres",
     physics: "with physics",
+    motion: "in motion",
+    rpm: "rpm",
+    slowed: (n: number) => `slowed ${n} times`,
   },
 } as const;
 
@@ -237,5 +244,12 @@ export function sceneA11y(spec: SceneSpec, summary: SceneSummary, locale: SceneL
     parts.push(`${summary.size.map((n) => speakNumber(n, locale)).join(` ${w.by} `)} ${w.metres}`);
   }
   if (spec.physics !== undefined) parts.push(w.physics);
+  if (spec.motion !== undefined) {
+    parts.push(w.motion);
+    const rpm = motionFastestRpm(spec.motion);
+    if (rpm > 0) parts.push(`${speakNumber(rpm, locale)} ${w.rpm}`);
+    const k = motionTimeScale(spec);
+    if (k < 1) parts.push(w.slowed(Math.round(1 / k)));
+  }
   return parts.join(", ");
 }

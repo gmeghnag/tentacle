@@ -9,6 +9,8 @@ export * from "./page.ts";
 export * from "./physics.ts";
 export * from "./physics-colliders.ts";
 export * from "./physics-view.ts";
+export * from "./motion.ts";
+export * from "./motion-view.ts";
 export * from "./motion-request.ts";
 export * from "./labels.ts";
 export * from "./frame-bridge.ts";

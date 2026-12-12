@@ -20,7 +20,7 @@ export const TOOL_GROUPS: Readonly<Record<string, readonly string[]>> = {
   ],
   shell: ["shell", "shell_output", "shell_kill"],
   schedule: ["schedule_create", "schedule_control"],
-  visuals: ["chart", "diagram", "scene3d", "scene3d_physics", "present"],
+  visuals: ["chart", "diagram", "scene3d", "scene3d_physics", "scene3d_motion", "present"],
   context_reset: ["context_reset"],
   move_session: ["move_session"],
   workload_shell: ["workload_shell"],

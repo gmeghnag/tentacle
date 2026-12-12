@@ -63,6 +63,14 @@ describe("`scene3d` is registered in a session-hosting build", () => {
     expect(names.indexOf("scene3d_physics")).toBe(names.indexOf(SCENE3D_TOOL_NAME) + 1);
   });
 
+  test("its motion format (scene3d_motion) is registered right after physics", () => {
+    // Mutation: drop `tools.register(scene3dMotionTool)` from `wiring.ts` → not registered.
+    const names = buildAgent(config)
+      .tools.definitions()
+      .map((d) => d.name);
+    expect(names.indexOf("scene3d_motion")).toBe(names.indexOf("scene3d_physics") + 1);
+  });
+
   test("…but a request carries it only once the user asks for motion (owner 10/12)", async () => {
     // Mutation: drop `offered` from scene3dPhysicsTool → the static request carries it.
     const sent: string[][] = [];
@@ -84,9 +92,12 @@ describe("`scene3d` is registered in a session-hosting build", () => {
     await ask("Fammi in 3D una palla da basket che rimbalza: la lascio cadere da 2 m");
     expect(sent[0]).toContain(SCENE3D_TOOL_NAME);
     expect(sent[0]).not.toContain("scene3d_physics");
+    expect(sent[0]).not.toContain("scene3d_motion");
     expect(sent[1]).toContain("scene3d_physics");
-    // Nothing else differs: the static request is the motion one minus the companion.
-    expect(sent[1]?.filter((n) => n !== "scene3d_physics")).toEqual(sent[0] ?? []);
+    expect(sent[1]).toContain("scene3d_motion");
+    // Nothing else differs: the static request is the motion one minus the companions.
+    const companions = ["scene3d_physics", "scene3d_motion"];
+    expect(sent[1]?.filter((n) => !companions.includes(n))).toEqual(sent[0] ?? []);
   });
 
   test("it answers a real call through the wired registry with the summary line", async () => {

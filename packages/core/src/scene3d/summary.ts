@@ -42,6 +42,8 @@ export function summarizeScene(
   if (size) parts.push(`${size.map(fmt).join(" × ")} m`);
   const bodies = spec.physics?.bodies.filter((b) => b.type === "dynamic").length;
   if (bodies !== undefined) parts.push(`physics: ${bodies} ${bodies === 1 ? "body" : "bodies"}`);
+  const moving = spec.motion?.parts.length;
+  if (moving !== undefined) parts.push(`motion: ${moving} ${moving === 1 ? "part" : "parts"}`);
   let line = `Scene "${spec.title}": ${parts.join(", ")}`;
   if (opts.notes && opts.notes.length > 0) {
     line += `. Notes: ${opts.notes.join("; ")}`;

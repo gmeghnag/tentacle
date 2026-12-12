@@ -22,6 +22,7 @@ describe("tool groups", () => {
       "diagram",
       "scene3d",
       "scene3d_physics",
+      "scene3d_motion",
       "present",
     ]);
     expect(expandToolName("shell")).toEqual(["shell", "shell_output", "shell_kill"]);
@@ -57,6 +58,7 @@ describe("disabledToolsOf", () => {
       "fs_multi_edit",
       "present",
       "scene3d",
+      "scene3d_motion",
       "scene3d_physics",
     ]);
   });

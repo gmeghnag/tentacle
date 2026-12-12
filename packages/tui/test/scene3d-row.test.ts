@@ -44,6 +44,7 @@ const VIEW = {
   variants: SUMMARY.variants,
   size: SUMMARY.size,
   physics: false,
+  motion: false,
 };
 const CANONICAL = canonicalSceneJson(VALIDATED.spec);
 const IDLE = { kind: "idle" } as const;
@@ -148,6 +149,7 @@ describe("T1 — sceneRowLine: one row, exact at every width", () => {
       variants: 0,
       size: [0.5, 1, 0.5] as const,
       physics: false,
+      motion: false,
     };
     expect(sceneRowLine(one, 120, IDLE)).toContain("1 object ·");
     expect(sceneRowLine(one, 120, IDLE)).not.toContain("objects");
@@ -363,6 +365,24 @@ describe("scenePayload + sceneOpenStep", () => {
       // The pod asks even where no browser exists: the decision is the ask.
       expect(sceneOpenStep("pod", false, "Balcony")).toEqual(pod);
     }
+  });
+});
+
+describe("motion (docs/eval/scene3d-motion.md): the `· motion` token", () => {
+  const firstId = (SPEC.objects as { id?: string }[]).find((o) => o.id !== undefined)?.id ?? "x";
+  const withMotion = (motion: unknown) => JSON.stringify({ ...SPEC, motion });
+  const spin = { id: firstId, spin: { pivot: [0, 0, 0], axis: [0, 1, 0], rpm: 30 } };
+  test("only a scene with a kept motion block carries it", () => {
+    // Mutation: drop `view.motion ?` from sceneRowLine → no token.
+    const view = scenePayload(withMotion({ v: 1, parts: [spin] }))?.view;
+    expect(view?.motion).toBe(true);
+    if (view === undefined) return;
+    expect(sceneRowLine(view, 200, IDLE)).toContain(" · 3D · motion · ");
+    expect(sceneRowLine(VIEW, 200, IDLE)).not.toContain("motion");
+    expect(scenePayload(RAW)?.view.motion).toBe(false);
+    // A dropped block (newer / invalid) is drawn still: no token.
+    expect(scenePayload(withMotion({ v: 2, parts: [spin] }))?.view.motion).toBe(false);
+    expect(scenePayload(withMotion({ v: 1, parts: [{ id: "nope" }] }))?.view.motion).toBe(false);
   });
 });
 
