@@ -135,7 +135,7 @@ describe("the push entitlements and plugin are in app.json (P9: a plist entry is
     // app reads the signature at runtime — `push-expo.ts` via `push-env.ts` —
     // and never infers it from the bundle mode
     // (docs/fix/mobile-push-not-registered.md).
-    expect(plugin?.[1].mode).toBe("development");
+    expect(plugin?.[1].mode).toBe("production");
   });
 
   test("the shared keychain access group and the Time Sensitive entitlement are declared", () => {

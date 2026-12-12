@@ -24,6 +24,7 @@ import { fileURLToPath } from "node:url";
 
 const appJson = JSON.parse(readFileSync(new URL("../app.json", import.meta.url), "utf8")) as {
   expo: {
+    version?: string;
     ios: {
       bundleIdentifier: string;
       appleTeamId?: string;
@@ -185,11 +186,12 @@ describe("the Notification Service Extension target (N5)", () => {
  * real-device checklist (D5) covers the rendering.
  */
 describe("Live Activities: the app's declaration and the widget target (L10)", () => {
-  test("NSSupportsLiveActivities is on, and the FrequentPushes variant is not", () => {
-    // Mutation: drop the key → iOS never starts an activity, and every push is
-    // silently ignored with no error anywhere (the feature is simply absent).
+  test("NSSupportsLiveActivities is NOT declared (no Live Activity ships yet), nor the FrequentPushes variant", () => {
+    // The widget target is not generated (match: notification-service), so the
+    // flag would half-announce a feature. feat/live-activity-widget re-adds it
+    // together with the widget and flips this test. Mutation: re-add → red.
     const infoPlist = (appJson.expo.ios as { infoPlist?: Record<string, unknown> }).infoPlist ?? {};
-    expect(infoPlist.NSSupportsLiveActivities).toBe(true);
+    expect(infoPlist.NSSupportsLiveActivities).toBeUndefined();
     // `FrequentPushes` raises the system's update budget; the plan's cadence
     // (Owner Q4) fits the normal one, and claiming it without need is a review
     // flag at Apple's side, so it must stay ABSENT until L0/L12 proves it needed.
@@ -348,5 +350,18 @@ describe("export compliance (fix/ios-export-compliance-key)", () => {
 
   test("infoPlist does not also define ITSAppUsesNonExemptEncryption (single source)", () => {
     expect(appJson.expo.ios.infoPlist ?? {}).not.toHaveProperty("ITSAppUsesNonExemptEncryption");
+  });
+});
+
+describe("store build config (fix/store-build-config)", () => {
+  test("the marketing version is stated: exactly 1.0.0", () => {
+    expect(appJson.expo.version).toBe("1.0.0");
+  });
+
+  test("the expo-notifications plugin requests the production aps-environment", () => {
+    const entry = appJson.expo.plugins.find(
+      (p) => Array.isArray(p) && p[0] === "expo-notifications",
+    ) as readonly [string, { readonly mode?: string }] | undefined;
+    expect(entry?.[1].mode).toBe("production");
   });
 });
