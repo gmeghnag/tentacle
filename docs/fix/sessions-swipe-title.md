@@ -68,9 +68,17 @@ Journey test: single client, not cross-principal — flow 60 is the journey and 
 
 ## Execution
 
-*— (executor)*
+*— claude-sonnet-5-5, 2026-12-12*
 
-Not started.
+**STOPPED at the load-bearing check; no code edited.**
+
+The plan's assumption («the row's title is already a one-line, ellipsizing label») does not hold:
+
+- `src/ui/Row.tsx:164` (cited as the title's `numberOfLines={1}`) is the **value** text (`valueText`), not the title.
+- The title `<Text>` (`Row.tsx:248-253`) has **no `numberOfLines`**: it wraps. This is deliberate: the Row header comment (`Row.tsx:14-19`) says «the label NEVER truncates: it wraps … a truncated setting name is a bug». Only the subtitle takes `subtitleLines` (`:258`).
+- Consequence: narrowing the row by `marginRight` makes a long session title wrap onto more lines and the row grow taller, not ellipsize as in mockup B («Andamento azioni Nvidia …»). Design step 2 therefore does not yield the B look.
+
+Decision needed (plan fix, then re-approve): add an opt-in `Row` prop, e.g. `titleLines?: number` (passed as `numberOfLines`, with `ellipsizeMode="tail"`), and have `SessionsScreen` pass `titleLines={1}`. This changes `Row.tsx`, a shared component, so Blast moves from contained to cross-module (the prop is opt-in and the default is unchanged). The plan's Files and Tests then need a Row test for the default (wraps) against `titleLines` (capped). Alternative: accept the wrapping title while revealed. The row would grow taller on swipe, a layout jump, so not recommended.
 
 ## Review
 
