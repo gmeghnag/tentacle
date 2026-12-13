@@ -402,3 +402,23 @@ other provider-construction path exists. TRUE.
 
 **Executor.** It followed the plan closely. It did not run the full gate, and
 that missed finding 1.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-13*
+
+**Verdict: APPROVE.**
+
+1. **Fixed.** `explain.test.ts` now expects 22 sub-keys for `model` and 21 for
+   `models`; both counts are correct. These tests were red on round-1 code and
+   are green now.
+2. **Fixed.** Three tests in `models-providers.test.ts` now cover the five keys:
+   the configured provider, `forEntry` and `forId` (including the bare case,
+   where the keys stay absent). Mutation check: I removed each of the three
+   `pickSamplingExtra` copy sites in `cli/src/model-provider.ts`. Each removal
+   turned exactly one of those tests red, a different test for each site. I
+   reverted and `git status` is empty.
+
+**Gate.** `bun run test` gives 27442 pass, 24 skip, 0 fail (24 skips, the same
+as in round 1). `bun run lint` and `bun run typecheck` are clean. The fix diff
+changes test files and this doc only, with no source change, so no regressions.
