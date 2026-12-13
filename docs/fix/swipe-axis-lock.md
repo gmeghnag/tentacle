@@ -293,6 +293,23 @@ Red first, on the property's assertion (AGENTS §4/§9); confirm non-vacuity by 
   `GATE PASS — 1 passed (60-sessions-swipe PASS 154 s)`.
 - Live use on the owner's iPhone stays pending after merge (AGENTS §10).
 
+### Gate follow-up (3 red pins, fixed on the same branch)
+
+- **`e2e-flows.test.ts` — "no flow taps a session row itself"**: flow 60 closed its open rows with
+  two direct `tapOn: session-${ALPHA_ID|SWIPE_ID}`. Both now run `_tap-session.yaml` (the single
+  sanctioned row tap: centred scroll + settle, docs/fix/e2e-flaky-flows.md); the preceding
+  `scrollUntilVisible` for `SWIPE_ID` now also centres, so the shared tap does not need to move it.
+- **`e2e-shard.test.ts` — ALPHA's group**: flow 60 reads `${ALPHA_ID}` by design (0b's
+  top-border shot is on the IDLE band's last row), so it correctly joins ALPHA's shard group; both
+  expected sets gained `"60-sessions-swipe"`.
+- **`scene3d-wiring.test.ts` — the live view pin**: the list is now gated by both rules, so the pin
+  reads `scrollEnabled={listScrollEnabled(scene3dLiveState) && listMayScroll(axis.lock)}` — the
+  scene3d gate is still asserted, the axis lock is added.
+
+All three files: **157 pass, 0 fail** (`bun test apps/mobile/test/e2e-flows.test.ts
+apps/mobile/test/e2e-shard.test.ts apps/mobile/test/scene3d-wiring.test.ts`); `biome check` clean on
+the two touched TS files.
+
 ## Review
 
 *— (reviewer), (date)*

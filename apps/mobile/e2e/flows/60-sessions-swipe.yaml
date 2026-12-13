@@ -46,14 +46,17 @@ appId: so.tentacle.app
     env:
       SHOT: "60-sessions-swipe-top-border"
 # A tap on an open row closes it (F13): ALPHA is not this flow's session.
-- tapOn:
-    id: "session-${ALPHA_ID}"
+- runFlow:
+    file: _tap-session.yaml
+    env:
+      SESSION_ID: ${ALPHA_ID}
 - assertNotVisible:
     id: "session-${ALPHA_ID}-delete"
 - scrollUntilVisible:
     element:
       id: "session-${SWIPE_ID}"
     direction: UP
+    centerElement: true
     waitToSettleTimeoutMs: 1500
 # 1. Swipe → Delete + Archive; nothing fires from the gesture.
 - swipe:
@@ -77,8 +80,10 @@ appId: so.tentacle.app
 # 1c. A row swipe with a little vertical drift is still the row's: the list
 # cannot scroll while a row holds the lock, so the drift never steals it
 # (finding 2, cause (a)). Close the open row first (a tap, F13), then re-swipe.
-- tapOn:
-    id: "session-${SWIPE_ID}"
+- runFlow:
+    file: _tap-session.yaml
+    env:
+      SESSION_ID: ${SWIPE_ID}
 - assertNotVisible:
     id: "session-${SWIPE_ID}-delete"
 - swipe:

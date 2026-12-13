@@ -186,6 +186,7 @@ describe("flowGroups", () => {
         "22-relay-only",
         "26-drawer",
         "54-turn-error",
+        "60-sessions-swipe",
       ]),
     );
   });
@@ -211,6 +212,7 @@ describe("flowGroups", () => {
         "22-relay-only",
         "26-drawer",
         "54-turn-error",
+        "60-sessions-swipe",
         "99-charlie-only",
       ]),
     );
