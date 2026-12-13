@@ -43,9 +43,6 @@
     "awslc:android": "bun run scripts/awslc-android.ts",
     "test:android": "bun run scripts/android-pq-gate.ts"
   },
-  "overrides": {
-    "expo-modules-core": "58.0.30"
-  },
   "dependencies": {
     "react-devtools-core": "file:./stubs/react-devtools-core"
   },
@@ -54,5 +51,8 @@
     "@types/bun": "1.1.14",
     "@types/react": "18.3.12",
     "typescript": "5.7.2"
+  },
+  "patchedDependencies": {
+    "expo-modules-core@58.0.24": "patches/expo-modules-core@58.0.24.patch"
   }
 }
