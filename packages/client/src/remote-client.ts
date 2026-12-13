@@ -2914,11 +2914,13 @@ export class RemoteClient {
    * Is this session attached (live) on THIS client right now? What the
    * notification path asks before attaching, so it never attaches (or
    * detaches) a session a screen is already showing (docs/feat/mobile-notifications.md
-   * Design 4/F19).
+   * Design 4/F19). A screen attaches through `attachSession`, so its entry
+   * carries `attach`: that is no reason to call it detached
+   * (docs/fix/browser-ask-banner.md — the path detached the screen's session).
    */
   isAttached(sessionId: string): boolean {
     const entry = this.sessions.get(sessionId);
-    return entry?.everLive === true && !entry.closing && entry.attach === undefined;
+    return entry?.everLive === true && !entry.closing;
   }
 
   /**

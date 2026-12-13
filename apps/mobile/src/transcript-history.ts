@@ -207,7 +207,12 @@ export function historyRows(
           name: call.name,
           label: toolLabel(call.name),
           args: call.arguments,
-          status: "ok", // historical: the call already ran
+          // Not known to have run until its result is in this history: a call
+          // without one is IN FLIGHT at the snapshot's cut (waiting for its ask,
+          // or running) — never drawn finished (docs/fix/browser-ask-banner.md).
+          // `queued` is unsettled, so the replayed phase still moves it; its
+          // result (below) settles it.
+          status: "queued",
           ...at,
         });
       }

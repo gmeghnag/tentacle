@@ -766,3 +766,45 @@ describe("the person's lease minutes are the laptop's to send (d4c)", () => {
     r.close();
   });
 });
+
+describe("a SCREEN's session is attached (docs/fix/browser-ask-banner.md)", () => {
+  // The notification path asks `isAttached` so it never attaches over, nor
+  // DETACHES, the session a screen shows (mobile-notifications F19). Every
+  // screen attaches through `attachSession`, so a predicate that excludes
+  // those entries made the path detach the screen's own session: its ask was
+  // withdrawn and its stream stopped (no card, no banner, a frozen «Thinking»).
+  // Mutation: restore `&& entry.attach === undefined` → red.
+  test("a live attachSession entry is attached", async () => {
+    const r = await rig({ commands: ["open the site"] });
+    await r.open("S");
+    await r.attach("S");
+    expect(r.client.isAttached("S")).toBe(true);
+    r.close();
+  });
+
+  test("the notification answer path over a live screen leaves it live and its ask held", async () => {
+    const r = await rig({ commands: ["open the site"] });
+    await r.open("S");
+    await r.attach("S");
+    await r.prompt("S", "t1");
+    await flush();
+    expect(r.asked).toEqual(["open the site"]);
+    // `notification-answer.ts`'s own sequence, with an answer that does NOT
+    // land (the request is unknown to the daemon): attach only if not
+    // attached, answer, detach only what it attached.
+    let attachedHere = false;
+    if (!r.client.isAttached("S")) {
+      await r.attach("S");
+      attachedHere = true;
+    }
+    await r.client.answerPermission("S", "not-a-request", { allowed: true, scope: "once" });
+    if (attachedHere) {
+      await r.client.detachSession("S");
+    }
+    await flush();
+    expect(r.client.liveSessionIds()).toContain("S");
+    expect(r.aborted).toEqual([]);
+    expect(r.client.pendingPermissionsOf("S")).toHaveLength(1);
+    r.close();
+  });
+});

@@ -180,9 +180,11 @@ function totalMs(rows: readonly ReasoningRow[]): number | undefined {
  * so the model is about to answer). Streaming text or a running tool is its own
  * signal.
  */
-function isThinking(rows: readonly Row[], running: boolean): boolean {
+function isThinking(rows: readonly Row[], running: boolean, askedCallId?: string): boolean {
   const last = rows.at(-1);
-  if (!running || last === undefined) {
+  // A turn blocked on the person's answer is not thinking
+  // (docs/fix/browser-ask-banner.md): «Thinking» there told them it ran.
+  if (!running || last === undefined || askedCallId !== undefined) {
     return false;
   }
   if (last.kind === "reasoning" || last.kind === "user" || last.kind === "context") {
@@ -292,7 +294,7 @@ export function stepLayout(
    */
   askedCallId?: string,
 ): StepLayout {
-  const thinking = isThinking(rows, running);
+  const thinking = isThinking(rows, running, askedCallId);
   const merged = mergedResetCalls(rows);
   const cells = new Map<string, StepCell>();
   // Nodes per run, in order; a run ends at any row that is not a step/thought/
