@@ -117,7 +117,9 @@ gains `autoNeed?: "navigation" | "forms"`: the LEAST level that covers ALL its
 reasons, absent when any reason is in the «always ask» set. Reasons are
 categorised where they are pushed:
 - new-domain navigation → `navigation`;
-- `submits a form` (click on `submits`, `type{submit:true}`) → `forms`;
+- `submits a form` (click on `submits`) → `forms`; `type{submit:true}` (an
+  Enter-submit, whose submitter's wording the probe cannot see) → always
+  (fix round 1);
 - password/payment typing, destructive/payment/consent wording (ANY
   `DESTRUCTIVE_RE` hit, not only `hard` ones), first action on a handed-over tab → always.
 So a submit whose form action is a new domain needs `forms`; a submit button
@@ -287,8 +289,28 @@ No protocol change (no wire field, no update kind) → no `protocol.d/` note,
 **Live use:** not reachable by the agent (needs the owner's Chrome with the
 extension). Stays `execution` until the owner sets
 `"browser": { "autoApprove": "navigation+forms" }`, asks the model to open a
-new site and submit a search form, and sees the allow-once rows + the note,
-while a «Delete» click still asks.
+new site and submit a search form by clicking its button, and sees the
+allow-once rows + the note, while a «Delete» click and an Enter-submit still ask.
+
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-13*
+
+- **Review r1 MEDIUM (Enter-submit bypasses the wording rule) — FIXED.**
+  `packages/browser/src/classify.ts` (the `type && submit` branch): an
+  Enter-submit now sets `always` instead of `forms`. Root cause: the probe's
+  `ElementFacts` (`link-schema.ts:70`) carry no name for the form's submitter,
+  so no wording check can vet what Enter fires; the reviewer's second option
+  (keep `type{submit}` out of `forms`) is the only sound one without a new
+  probe field. **Drift from D2:** `type{submit:true}` → always (Design list
+  amended). Docs follow: `key-docs.ts` details, the changelog fragment.
+- Tests: `classify-auto-approve.test.ts` «type submit» → `always`, new case
+  «Enter-submit in a message composer»; `tools/test/browser-auto-approve.test.ts`
+  «a type with submit» → never marked. RED before the fix (3 fail: those
+  three), green after (171 pass across the 14 browser/tools/core/daemon/client
+  files covering `autoNeed`, plus config 48 pass).
+- Mutation: `always = true` → `forms = true` in that branch → the same 3 RED;
+  reverted, green.
 
 ## Review
 

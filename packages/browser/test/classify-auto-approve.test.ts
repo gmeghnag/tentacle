@@ -28,10 +28,17 @@ const CASES: Array<[string, ActionInput, Want]> = [
     { kind: "click", facts: { tag: "button", name: "Go", submits: true }, visited },
     "forms",
   ],
+  // An Enter-submit fires a submitter the probe cannot name (a «Send» in a
+  // composer, a «Delete» under a type-the-name box): it always asks (Review r1).
   [
     "type submit",
     { kind: "type", facts: { tag: "input", type: "search" }, submit: true, visited },
-    "forms",
+    "always",
+  ],
+  [
+    "Enter-submit in a message composer",
+    { kind: "type", facts: { tag: "textarea", name: "Message" }, submit: true, visited },
+    "always",
   ],
   [
     "submit to new-domain action",

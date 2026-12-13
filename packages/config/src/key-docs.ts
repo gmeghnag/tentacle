@@ -1704,7 +1704,7 @@ const FILE_KEYS: Readonly<Record<string, KeyDoc>> = {
     carried: "no",
     default: () => "off",
     details:
-      "Unset: `off` — every consequential browser action asks. `navigation` answers allow-once an open, a link or a redirect to a domain this session never visited; `navigation+forms` also a form submit (a submit click, `browser_type` with `submit`). ALWAYS asked, whatever the value: typing into a password / payment / one-time-code field, a control with destructive, payment or consent wording (delete, send, pay, accept…), and the first action on a tab you handed over. Each auto-approval still shows its allow-once row on every surface and is noted in the tool result. A turn started from the web always asks. Settable per profile; a setting of this host — never carried to a pod.",
+      "Unset: `off` — every consequential browser action asks. `navigation` answers allow-once an open, a link or a redirect to a domain this session never visited; `navigation+forms` also a form submit by a submit-control click. ALWAYS asked, whatever the value: typing into a password / payment / one-time-code field, `browser_type` with `submit` (an Enter-submit: its button's wording is unseen), a control with destructive, payment or consent wording (delete, send, pay, accept…), and the first action on a tab you handed over. Each auto-approval still shows its allow-once row on every surface and is noted in the tool result. A turn started from the web always asks. Settable per profile; a setting of this host — never carried to a pod.",
     example: '"navigation"',
   },
   voice: {

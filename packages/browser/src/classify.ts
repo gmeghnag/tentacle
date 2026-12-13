@@ -231,7 +231,10 @@ export function classifyAction(a: ActionInput): ActionVerdict {
   }
   if (a.kind === "type" && a.submit) {
     reasons.push("submits a form");
-    forms = true;
+    // An Enter-submit fires the form's submitter, whose wording the probe
+    // cannot see (a «Send» in a composer, a «Delete» under a type-the-name
+    // box), so the wording rule cannot vet it: it is always asked.
+    always = true;
   }
   if (a.kind === "click") {
     if (f?.submits) {

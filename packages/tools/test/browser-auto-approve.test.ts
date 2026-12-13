@@ -108,7 +108,7 @@ describe("the mark follows the level and the verdict", () => {
   // [action, marked under `navigation`, marked under `navigation+forms`]
   const WANT: Record<string, [boolean, boolean]> = {
     "a submit click": [false, true],
-    "a type with submit": [false, true],
+    "a type with submit": [false, false],
     "a Delete click": [false, false],
     "a submit named Send": [false, false],
     "a payment click": [false, false],
