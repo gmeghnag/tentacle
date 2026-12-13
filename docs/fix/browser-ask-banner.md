@@ -1,9 +1,9 @@
-# fix/browser-ask-banner — the ask's hand row missing after reopening the app on a browser ask
+# fix/browser-ask-banner — a pending ask lost or drawn as done after coming back to the app
 
-> **Status:** context (Implementation NOT approved: the simulator repro is still missing, see Owner questions)
+> **Status:** execution (Implementation APPROVED under the orchestrator's delegation; live use on the owner's iPhone pending)
 > **Branch:** `fix/browser-ask-banner`
-> **Size:** S–M · **Blast:** cross-module · **Suited:** Opus executes; standard Review (fresh context if the fix touches the sheet stack in `SessionScreen.tsx`)
-> **Changelog:** `changelog.d/browser-ask-banner.fixed.md` (once the root cause is known)
+> **Size:** S–M · **Blast:** cross-module · **Suited:** Opus executes; standard Review in a fresh context
+> **Changelog:** `changelog.d/browser-ask-banner.fixed.md`
 
 Type: fix · Size: S–M · Blast: cross-module · Suited: Opus
 
@@ -11,162 +11,159 @@ Type: fix · Size: S–M · Blast: cross-module · Suited: Opus
 
 *— claude-opus-5-5, 2026-12-13*
 
-**Report (owner, 2026-12-13):** «quando il browser chiede di aprire il browser non
-vedo il banner in alto con la manina». Characterized with the owner: the app was
-closed or in the background when the browser tool's ask arrived (a
-`browser_action` ask: open/navigate to a new domain); the owner opened the app
-from there; the row with the hand did not show. The owner does not remember
-whether a shell ask behaves the same in that situation.
+**Report (owner, 2026-12-13).** A browser `browser_open` ask (a new domain) was
+raised while the app was in the background; the owner opened the app by tapping
+the notification. In the session the hand row had shown earlier (owner
+screenshots, «Open https://www.messenger.com · Main agent · Review»). After
+leaving and coming back the phone showed NO ask card and NO hand banner, the
+`browser_open` row had a GREEN (done) dot, and a «Thinking» row followed it. The
+daemon still had the ask PENDING (the session's state sidecar lists one pending
+`browser_action` for that call; the log has `call_started` and no result; the
+model was idle). The owner believed it had been approved.
 
-**Which surface has the hand.** `AskSlim` draws `hand.raised`
-(`apps/mobile/src/ui/AskSlim.tsx:40`). It is used in two places:
-- the banner under the session header, `AskBanner` (`apps/mobile/src/ui/AskBanner.tsx:22`,
-  mounted at `apps/mobile/src/screens/session/HeaderPane.tsx:191`), shown ONLY for a
-  PARKED ask: `askBanner` returns `null` unless `state.parked`
-  (`apps/mobile/src/ask-park.ts:80`);
-- the ask sheet's peek detent (`apps/mobile/src/screens/PermissionSheet.tsx:102`,
-  `askSurface(0) === "slim"`, `ask-park.ts:125`). A new ask opens at the card
-  detent (1), not the peek (`SessionScreen.tsx:1654`, `createAskDetentFeed(initial = 1)`).
+**Evidence (2026-12-13).**
 
-So by design an ask that is NOT parked shows as the sheet (the card with
-Allow/Deny), never as the hand banner. "No banner" alone is expected for an ask
-the person never swiped away; it is a bug only if NOTHING showed (neither the sheet
-nor the banner), or if the ask had been parked before and came back unparked.
+1. *The ask kind is not the cause.* The phone's sheet, banner and surface rules
+   behave identically for a shell ask and a `browser_action` ask (scratch repro
+   through `createPermissionSheet` + `askPresented`/`askBanner`; same output for
+   both kinds). The push is built with no kind test
+   (`packages/daemon/src/push-notifier.ts:305-324`, `:576-578`).
+2. *Daemon + client keep the ask across a reconnect, for both a gate ask and a
+   mid-execution ask like the browser's* (scratch client test, real
+   `SessionHost` + `RemoteClient`, a tool that asks INSIDE `execute` through the
+   session broker as `browser.ts:523` does): after a link drop + redial the
+   router still holds it; a fresh client (cold start) is re-offered it.
+3. *Simulator (iOS 26, Release build, `E2E_HOLD` rig, EDIT ask).* A1 foreground:
+   card + «waiting for you». A2 Home for 70 s then back (no relaunch) and A4
+   killed → cold start → session: the card comes back, BUT the waiting row is
+   followed by **«Thinking»** (frames `A2-after-resume.png`, `A4-cold-start.png`,
+   `before-fix-cold.png`). Parked (swipe down): the hand banner shows and
+   «Thinking» is still there — Maestro `assertNotVisible "Thinking.*"` FAILED on
+   the pre-fix build (`before-fix-parked`). A real `browser_action` ask cannot be
+   raised in the e2e rig (no browser there); its mid-execution shape is covered by
+   point 2.
+4. *The ask and the live stream are lost on the notification path* (client
+   test, red on the pre-fix code): `RemoteClient.isAttached` returns `false` for a
+   LIVE session a screen attached (`remote-client.ts:2921`: `entry.attach ===
+   undefined`, and every screen attaches through `attachSession`, which sets
+   `attach` for ever, `remote-client.ts:1752`; `remote-session.ts:938`). The
+   notification answer path (`apps/mobile/src/notification-answer.ts:206-241`)
+   therefore attaches over the screen's session and then DETACHES it: the router
+   withdraws its ask (`sessionClosed`) and the screen stops receiving updates.
+   Shown: after that sequence `liveSessionIds()` is `[]` and the prompt was
+   withdrawn — exactly "no card, no banner, frozen view", whatever the answer did.
 
-**What is ruled out (empirical + source), 2026-12-13:**
+**Root causes.**
 
-1. *The phone's ask path does not depend on the kind.* Scratch repro through the
-   real sheet controller (`createPermissionSheet`) and the pure surface rules
-   (`askPresented`, `askBanner`, `askSurface`), shell vs `browser_action`, a fresh
-   ask and a re-delivered parked one (`wasParked`):
+- **R1 (done dot + «Thinking»).** A snapshot draws every call in the history as
+  finished: `historyRows` sets `status: "ok"` on each assistant call
+  (`apps/mobile/src/transcript-history.ts:210`, "the call already ran"), so a call
+  in flight at the cut (its result not yet in the history) is green; a settled row
+  never moves again (`nextToolStatus`, `transcript.ts:265`), and `isThinking`
+  reads "last tool finished" as thinking (`tool-steps.ts:183-204`) — even with an
+  ask pending for that very call.
+- **R2 (ask + stream lost).** `isAttached` excludes the screens' sessions (point
+  4), breaking mobile-notifications F19 ("never attach over, or detach, the
+  screen's session").
 
-   ```ts
-   // .tentacle/tmp/browser-ask-banner/repro.test.ts (run with `bun test <file>` from the worktree)
-   import { expect, test } from "bun:test";
-   import { BROWSER_ACTION_TOOL, type PermissionRequest } from "@tentacle/core";
-   import { askBanner, askPresented, askSurface } from "<worktree>/apps/mobile/src/ask-park.ts";
-   import { createPermissionSheet } from "<worktree>/apps/mobile/src/permission-sheet.ts";
-   const shell: PermissionRequest = { tool: "shell", level: "ask", title: "Run a command",
-     detail: "ls", input: { command: "ls" }, reply: { maxChars: 2000 } };
-   const browser: PermissionRequest = { kind: "browser_action", tool: BROWSER_ACTION_TOOL,
-     level: "ask", title: "Open example.com", detail: "a new domain", input: {}, browserAuto: true };
-   for (const [name, req] of [["shell", shell], ["browser_action", browser]] as const) {
-     for (const parkedBefore of [false, true]) {
-       test(`${name} · wasParked=${parkedBefore}`, async () => {
-         const sheet = createPermissionSheet({ now: () => 1000, wasParked: () => parkedBefore });
-         void sheet.requester(req, { requestId: "r1", signal: new AbortController().signal });
-         await Promise.resolve();
-         const v = sheet.view();
-         const asking = v.kind === "asking";
-         const parked = v.kind === "asking" && v.parked;
-         console.log(JSON.stringify({ name, parkedBefore, kind: v.kind, parked,
-           sheetPresented: askPresented({ asking, parked, drawerOpen: false, presentable: true }),
-           peekSurface: askSurface(0), banner: askBanner(v, sheet.queued, { kind: "main" }) }));
-         expect(asking).toBe(true);
-       });
-     }
-   }
-   ```
-
-   Output:
-
-   ```
-   {"name":"shell","parkedBefore":false,"kind":"asking","parked":false,"sheetPresented":true,"peekSurface":"slim","banner":null}
-   {"name":"shell","parkedBefore":true,"kind":"asking","parked":true,"sheetPresented":false,"peekSurface":"slim","banner":{"title":"Run a command","originShort":"Main agent","more":0}}
-   {"name":"browser_action","parkedBefore":false,"kind":"asking","parked":false,"sheetPresented":true,"peekSurface":"slim","banner":null}
-   {"name":"browser_action","parkedBefore":true,"kind":"asking","parked":true,"sheetPresented":false,"peekSurface":"slim","banner":{"title":"Open example.com","originShort":"Main agent","more":0}}
-    4 pass
-   ```
-
-   Identical for both kinds. The client maps the kind only from the tool name
-   (`packages/client/src/permission-router.ts:192`); the only kind branch on the
-   phone's ask is the switch row (`apps/mobile/src/ask-card.ts:80`), which draws no
-   surface decision.
-2. *The push is sent for a `browser_action` ask as for any other.* The notifier
-   feeds the rules on every `permission_request` update, with no kind test
-   (`packages/daemon/src/push-notifier.ts:576-578`), and builds the ask payload
-   from the held update's tool, title and offered options, again with no kind test
-   (`push-notifier.ts:305-324`). The rules carry no kind at all
-   (`packages/daemon/src/push-rules.ts:122`). Not confirmed on a device.
-3. *The tool raises it through the single broker like any ask:* `gate` calls the
-   session's one requester with `kind: "browser_action"`, `origin: "call"`
-   (`packages/tools/src/browser.ts:523-545`). The daemon answers it itself only
-   when the session's browser switch is on and the ask is not hard
-   (`packages/daemon/src/hosted-session.ts:2208`) — then no ask is shown anywhere,
-   by design.
-
-**Not yet reproduced:** the simulator matrix (AGENTS §1). In this chain both
-`xcrun simctl …` and `scripts/e2e-gate.sh <sim> --only …` stopped at a permission
-prompt nobody could answer, so no frame was captured. The e2e harness also has no
-`browser_action` trigger: the mock model never calls a browser tool
-(`apps/mobile/e2e/mock-model.ts`, no `browser_open`), and the real tool needs Chrome
-plus the extension. Because 1–3 show the phone, the push and the broker do not
-depend on the kind, the next repro does not need a browser ask: the same matrix
-with the existing `EDIT` ask (flow 10's `10-laptop-edit.js`) decides whether the
-bug is about the SITUATION (resume / cold start from a push), which is where every
-remaining hypothesis lives.
-
-**Repro to run next (executor, on the simulator from the task brief):**
-
-| # | ask | situation | frames to capture |
-|---|-----|-----------|-------------------|
-| A1 | `EDIT` (laptop-raised, flow 10) | app foreground, in the session | `perm-sheet` up at the card |
-| A2 | same | sheet up → Home → back **without** relaunch (`xcrun simctl launch` on the running app) | sheet re-presented? banner? nothing? |
-| A3 | same | sheet swiped down (parked) → Home → back | `ask-banner` visible? |
-| A4 | same | app killed → ask raised → open from the push (or cold launch + `_unlock` + open the session) | sheet / banner / nothing |
-| A5 | same | another screen (sessions list / another session) when it arrives | what shows, and after opening the session |
-
-Hypotheses, each falsified by one row:
-- **H1 (resume, A2):** backgrounding drains the sheet as a PLANNED pop
-  (`SessionScreen.tsx:1766-1771`, `sheetHidden` = not `active`,
-  `apps/mobile/src/sheet-plan.ts:885`), so the ask stays not-parked; on return,
-  if the re-push does not happen, neither the sheet nor the banner is drawn.
-- **H2 (cold start, A4):** the session opens under the lock / before it is in
-  front; the push is skipped while `!inFront` (`SessionScreen.tsx:1787`) and must
-  be retried when it comes in front (the effect lists `inFront`, :1808 — check it
-  actually changes).
-- **H3 (expectation only):** everything works and the owner saw the card, not the
-  banner — then the fix is a decision (show the hand row when an ask arrives while
-  away?), which is the owner's.
-
-### Owner questions
-
-1. When you opened the app on that browser ask, did you see the ask card coming
-   up from the bottom (with Allow / Deny), or nothing at all? (The hand row only
-   shows for an ask you had swiped down; a new ask opens as the card.)
-2. Did you open the app by tapping the notification, or from its icon?
-
-### Orchestrator decisions
-
-- None taken: AGENTS §1 forbids a fix before a repro, and the simulator steps need
-  a permission this chain does not have. The orchestrator (or an executor with
-  simulator access) runs the matrix above; the plan is written from its frames.
+Which exact path the owner's phone took is not recorded on the phone side
+(no app log reached us); R2 is the only reproduced mechanism that loses the card,
+the banner AND the live updates together, and R1 explains the green dot and
+«Thinking» on every re-attach.
 
 ## Implementation
 
 *— claude-opus-5-5, 2026-12-13*
 
-**Not approved — blocked on the repro.** Every layer that could depend on the
-ask's kind has been shown not to (Context 1–3), so the root cause is in the
-resume / cold-start presentation path or in the expectation. The plan's shape once
-A1–A5 name the failing row:
+**APPROVED** (orchestrator delegation, 2026-12-13). No AGENTS §7 trust rule is
+weakened: no broker, protocol, persistence or pod path changes.
 
-- **Load-bearing assumption:** the failing row is kind-independent (reproduces
-  with the `EDIT` ask). If it reproduces ONLY with a `browser_action` ask, stop
-  and re-plan: then a browser-only difference exists outside the modules above.
-- **Design (H1/H2):** the decision "an asking, unparked ask on a session in front
-  and active must be presented — else parked and bannered" moves into a pure
-  function in `apps/mobile/src/ask-park.ts` (AGENTS §7: logic in pure modules),
-  read by `SessionScreen.tsx`'s loop; a component change is render-only.
-- **Design (H3):** owner decision; no code before it.
-- **Tests:** a red-first unit test on the pure function for the failing situation
-  (`apps/mobile/test/ask-park.test.ts`), plus an e2e step in
-  `apps/mobile/e2e/flows/10-background-ask.yaml` asserting `perm-sheet` or
-  `ask-banner` after the return, with a screenshot before/after.
-- **Failure modes to cover:** the ask settled elsewhere while away (nothing
-  shown, no stale banner); two asks queued (banner `+1`); the lock covering the
-  session at return; a re-delivered ask with a park note (opens parked).
+### Load-bearing assumption
+
+A call with no result in a snapshot's history is in flight: the daemon closes a
+turn cut short with a result for every call before a client can read it (a
+reloaded turn is closed honestly; a cancelled call gets a synthetic result,
+`packages/agent/src/agent.ts:3134-3147`), so "no result" means "not run yet / still
+running", never "ran". Verified by the e2e flow 10 history (the waiting call has
+no result) and the owner's log (`call_started`, no result).
+
+### Preconditions
+
+- The replay after the cut re-sends a `tool_phase` for a call that reaches it
+  (`agent.ts:3307`, `:3457`), and `nextToolStatus` moves an unsettled row
+  (`transcript.ts:264-269`).
+- `stepLayout` already receives the asked call (`askedCallId`,
+  `tool-steps.ts:284-293`, fed by `session-store.ts:223-229`).
+- The notification path attaches/detaches only when `isAttached` is false
+  (`notification-answer.ts:206-241`).
+
+### Design
+
+- **D1** `historyRows`: a call whose result is not in the history is `queued`
+  (unsettled, a hollow dot), not `ok`; its result, when present, sets the status
+  as before.
+- **D2** `isThinking`: false while an ask is pending for a call (`askedCallId`
+  set) — a turn blocked on the person is never «Thinking».
+- **D3** `isAttached`: `everLive && !closing` — a screen's `attachSession` entry
+  counts as attached, so the notification path neither attaches over it nor
+  detaches it.
+
+### Files
+
+`packages/client/src/remote-client.ts` (D3) · `apps/mobile/src/transcript-history.ts`
+(D1) · `apps/mobile/src/tool-steps.ts` (D2) · tests below ·
+`apps/mobile/e2e/flows/10-background-ask.yaml` · changelog fragment.
+
+### Failure modes
+
+- A truncated old history with an unanswered call in an IDLE session: the row
+  shows a hollow `queued` dot instead of a false green one — honest, no
+  «Thinking» (the turn is not running).
+- The notification path now finds a screen's session attached: it answers on
+  that live entry and does not detach it (F19 as designed); a session no screen
+  shows is still attached and detached by the path itself.
+- An ask with no call id (`pending`): D2 does not apply (no `askedCallId`); the
+  layout is unchanged for it.
+
+### Tests
+
+- `apps/mobile/test/transcript.test.ts` «a call still in flight at the snapshot…»
+  (D1; red before: `Received: "ok"`).
+- `apps/mobile/test/tool-steps.test.ts` «no «Thinking» while the turn waits on an
+  ask» (D2; red before).
+- `packages/client/test/remote-client-answer.test.ts` «a SCREEN's session is
+  attached» (D3; red before: `isAttached` false, `liveSessionIds` `[]`).
+- e2e `10-background-ask`: after the cold re-open, park the ask → `ask-banner`
+  visible and no «Thinking» (red on the pre-fix build, Context point 3).
 
 ## Execution
+
+*— claude-opus-5-5, 2026-12-13*
+
+- Red first: the three unit/client tests failed on the pre-fix code (3 mobile
+  fails, 2 client fails), then green after D1–D3 (172 pass in the three files).
+- e2e step first written as `assertNotVisible id: thinking-footer` — VACUOUS (the
+  «Thinking» here is the group's slot, and the sheet hides the transcript from
+  Maestro): replaced by park → `ask-banner` → `assertNotVisible text
+  "Thinking.*"`, shown FAILING on the pre-fix build before the fix.
+- Simulator: 0FA4B51F was held by another chain's gate, so a free iOS 26
+  simulator was used (same build path and xcconfig).
+- Owner UI decision (binding, 2026-12-13): while a turn waits on an ask NOTHING
+  replaces «Thinking» — no new row; only the hand banner and the existing
+  «waiting for you» beside the tool row. D2 matches: it only turns «Thinking»
+  off (`tool-steps.ts` `isThinking`), it adds no row.
+- `tools/mockup-kit/generated/kit-data.json` regenerated (`bun run mockup-kit`):
+  only the source hash of `tool-steps.ts` changed (the drift test pins it).
+- e2e (fixed Release build, free iOS 26 simulator): `10-background-ask` pass
+  (the new park → `ask-banner` → no «Thinking» step included), `08-permission`
+  pass.
+- Gate results (`bun run check`, 2026-12-13): typecheck clean; lint
+  `Checked 3658 files`, 0 errors / 0 warnings; tests **27334 pass · 24 skip ·
+  0 fail** (27358 across 1929 files). The skips all come from the opt-in-guarded
+  files (`TENTACLE_K8S_SERVER` / `TENTACLE_DOCKER_TESTS` / `TENTACLE_SLOW_TESTS` /
+  `TENTACLE_DESKTOP_HELPER`); no unconditional skip exists.
+
+Live use on the owner's iPhone: pending (a waiting browser ask, leave, come back
+from the notification, and from the notification's Allow).
 
 ## Review

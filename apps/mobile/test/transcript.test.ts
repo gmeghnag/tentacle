@@ -1050,3 +1050,43 @@ describe("an in-turn auto-compaction (docs/feat/context-recovery-ladder.md)", ()
     );
   });
 });
+
+describe("a call still in flight at the snapshot is never drawn as finished (docs/fix/browser-ask-banner.md)", () => {
+  // The cut of a running turn holds the assistant's call but not its result:
+  // the call is waiting for its ask or running. Drawn `ok`, the phone showed a
+  // green dot and «Thinking» while the turn waited on the person.
+  // Mutation: restore `status: "ok"` for every call → red.
+  const inFlight: readonly ChatMessage[] = [
+    { role: "user", content: "open the site" },
+    {
+      role: "assistant",
+      content: "",
+      toolCalls: [{ id: "c1", name: "browser_open", arguments: '{"url":"https://example.com"}' }],
+    },
+  ];
+
+  test("a call with no result in the history is not `ok`, and is not settled", () => {
+    const state = fold([{ type: "history", messages: inFlight, reason: null }]);
+    const tool = state.rows.find((row): row is ToolRow => row.kind === "tool");
+    expect(tool?.status).toBe("queued");
+    // Not settled: the replayed phase can still move it.
+    const moved = apply(state, { type: "tool_phase", id: "c1", phase: "running" });
+    expect(moved.rows.find((row): row is ToolRow => row.kind === "tool")?.status).toBe("running");
+  });
+
+  test("while the turn runs, the in-flight call is not followed by «Thinking»", () => {
+    const state = fold([{ type: "history", messages: inFlight, reason: null }]);
+    expect(stepLayout(state.rows, true).tail).toBeNull();
+  });
+
+  test("the same call WITH its result stays `ok`", () => {
+    const state = fold([
+      {
+        type: "history",
+        messages: [...inFlight, { role: "tool", toolCallId: "c1", content: "opened" }],
+        reason: null,
+      },
+    ]);
+    expect(state.rows.find((row): row is ToolRow => row.kind === "tool")?.status).toBe("ok");
+  });
+});

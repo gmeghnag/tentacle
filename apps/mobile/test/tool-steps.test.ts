@@ -969,3 +969,20 @@ describe("tool groups: a run of calls is one group row (docs/feat/tool-group.md)
     expect(groupCellView(first, true).live).toBeNull();
   });
 });
+
+describe("no «Thinking» while the turn waits on an ask (docs/fix/browser-ask-banner.md)", () => {
+  // Mutation: drop the `askedCallId` check in `isThinking` → red.
+  test("an ask pending for the last call: the footer is off, whatever that row's status", () => {
+    expect(groupedLayout([user("u"), tool("t1", "ok")], true, () => false, "t1").tail).toBeNull();
+    expect(
+      groupedLayout([user("u"), tool("t1", "queued")], true, () => false, "t1").tail,
+    ).toBeNull();
+  });
+
+  test("no ask: a finished last call still shows the footer (unchanged)", () => {
+    expect(groupedLayout([user("u"), tool("t1", "ok")], true).tail).toEqual({
+      thought: "",
+      up: false,
+    });
+  });
+});

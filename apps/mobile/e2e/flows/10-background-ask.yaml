@@ -63,6 +63,27 @@ appId: so.tentacle.app
     visible:
       id: "perm-sheet"
     timeout: 30000
+# docs/fix/browser-ask-banner.md: the re-attach draws the waiting call from the
+# snapshot; it must not read as finished, and a turn waiting on this ask is not
+# «Thinking» (before the fix: «Thinking» under the waiting row). The sheet hides
+# the transcript from the accessibility tree, so the ask is PARKED first — which
+# also proves the hand banner is there for it.
+- swipe:
+    start: 50%, 55%
+    end: 50%, 98%
+- extendedWaitUntil:
+    visible:
+      id: "ask-banner"
+    timeout: 10000
+- assertNotVisible:
+    text: "Thinking.*"
+- takeScreenshot: 10-reopened-ask-parked
+- tapOn:
+    id: "ask-banner"
+- extendedWaitUntil:
+    visible:
+      id: "perm-sheet"
+    timeout: 10000
 - tapOn:
     id: "perm-allow_once"
 - extendedWaitUntil:
