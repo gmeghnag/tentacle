@@ -74,6 +74,8 @@ describe("serve: the daemon wakes a detached session on a job exit (its own auto
     saved.TENTACLE_CONFIG_DIR = process.env.TENTACLE_CONFIG_DIR;
     process.env.TENTACLE_CONFIG_DIR = join(dir, "config"); // never the user's config
     server = Bun.serve({
+      // Bound to the address dialed: a dual-stack `port: 0` is stealable on macOS (AGENTS §9).
+      hostname: "127.0.0.1",
       port: 0,
       async fetch(req) {
         // The server-window probe (`GET /props`, `/v1/models`): no window here.
@@ -258,6 +260,8 @@ describe("T3: connect's TUI auto-accepts the session's own wake turn", () => {
     saved.TENTACLE_CONFIG_DIR = process.env.TENTACLE_CONFIG_DIR;
     process.env.TENTACLE_CONFIG_DIR = join(dir, "config");
     server = Bun.serve({
+      // Bound to the address dialed: a dual-stack `port: 0` is stealable on macOS (AGENTS §9).
+      hostname: "127.0.0.1",
       port: 0,
       async fetch(req) {
         if (req.method === "GET") {

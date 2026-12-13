@@ -273,6 +273,12 @@ export class PermissionRouter {
    */
   request(sessionId: string, update: AskUpdate, turnId: string | null = null): RouterAction[] {
     const id = update.requestId;
+    // An ask the host answers itself in this same tick (docs/fix/ask-flash.md):
+    // no approval UI — it would only flash. Not marked resolved: its own
+    // `permission_resolved`, which follows at once, does that.
+    if (update.type === "permission_request" && update.autoAnswer !== undefined) {
+      return [];
+    }
     if (
       is(this.current, sessionId, id) ||
       this.queue.some((e) => is(e, sessionId, id)) ||

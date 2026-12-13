@@ -139,6 +139,16 @@ export const PermissionRequestUpdateSchema = z.object({
    * unparseable (the surface picks the words, `browserHardWords`).
    */
   browserHard: z.string().optional(),
+  /**
+   * This host answers this ask ITSELF, in the same tick it streams it
+   * (docs/fix/ask-flash.md): a client draws no approval UI for it, and the
+   * `permission_resolved` that follows at once is the record. The rule that
+   * answers (`browser.autoApprove`, `browser.auto`, `autoAccept`): display and
+   * diagnostics only — a client acts on presence. No enum and no `.max()`, as
+   * `agent`: this update is blocking, so an unknown value must never make it
+   * unparseable. It can only SUPPRESS a prompt, never answer one (AGENTS §7).
+   */
+  autoAnswer: z.string().optional(),
 });
 export type PermissionRequestUpdate = z.infer<typeof PermissionRequestUpdateSchema>;
 

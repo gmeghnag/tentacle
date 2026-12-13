@@ -92,7 +92,7 @@ class PromptModel implements ModelProvider {
 }
 
 /** One in-process `serve`-shaped daemon: it persists, so a closed session is ARCHIVED (kept), not gone. */
-function daemon() {
+function daemon(o: { readonly answersAutoAccept?: boolean } = {}) {
   const model = new PromptModel();
   const written: string[] = [];
   const env = {
@@ -105,6 +105,7 @@ function daemon() {
   } as unknown as ExecutionEnvironment;
   const host = new SessionHost({
     defaultCwd: CWD,
+    ...(o.answersAutoAccept === true ? { answersAutoAccept: true } : {}),
     persister: new SessionPersister({
       store: new SpyDaemonStore(),
       cwd: CWD,
@@ -444,5 +445,46 @@ describe("the phone's session link over a real daemon", () => {
     expect((await entryOf(phone.client, sid))?.archived).toBe(false);
     await phone.controller.leave(sid);
     phone.client.close();
+  });
+});
+
+// docs/fix/ask-flash.md M1: an ask the trusted daemon answers itself (the
+// session's auto-accept) never reaches the phone's sheet — the broker's
+// requester IS the sheet — while a person's ask still does.
+describe("a host-answered ask draws no sheet on the phone (docs/fix/ask-flash.md M1)", () => {
+  async function sheetCalls(autoAccept: boolean): Promise<{ calls: number; written: string[] }> {
+    const d = daemon({ answersAutoAccept: true });
+    const laptop = await dial(d, new PermissionBroker(() => new Promise(() => {})));
+    const broker = createLinkBroker();
+    let calls = 0;
+    broker.setRequester(async (): Promise<PermissionResponse> => {
+      calls += 1;
+      return { allowed: true };
+    });
+    const phone = await phoneOf(d, broker);
+    await laptop.client.initialize();
+    await phone.client.initialize();
+    const sid = await seeded(laptop);
+    expect((await phone.controller.open(sid)).ok).toBe(true);
+    d.host.get(sid)?.setAutoAccept(autoAccept, "phone");
+    await runTurn(laptop, sid, "ask").done;
+    await sleep(50);
+    await phone.controller.leave(sid);
+    laptop.client.close();
+    phone.client.close();
+    return { calls, written: d.written };
+  }
+
+  test("auto-accept on: the tool runs and the sheet is never asked", async () => {
+    // Mutation: drop the router's marked-ask skip → the sheet is asked once.
+    const r = await sheetCalls(true);
+    expect(r.written).toEqual([WRITE_PATH]);
+    expect(r.calls).toBe(0);
+  });
+
+  test("auto-accept off: the sheet is asked (a person's ask is always shown)", async () => {
+    const r = await sheetCalls(false);
+    expect(r.written).toEqual([WRITE_PATH]);
+    expect(r.calls).toBe(1);
   });
 });

@@ -402,6 +402,20 @@ function askTypeOf(req: PermissionRequest): AskUpdate["type"] {
   return req.kind === "question" ? "question_request" : "permission_request";
 }
 
+/** The rule under which this host answers an ask itself (docs/fix/ask-flash.md). */
+type AutoRule = "browser.autoApprove" | "browser.auto" | "autoAccept";
+
+/**
+ * The update as streamed: a permission request this host answers itself in
+ * the same tick carries `autoAnswer: <rule>`, so no client draws an approval
+ * that closes at once (docs/fix/ask-flash.md). A question is never auto-answered.
+ */
+function markAutoAnswer(update: AskUpdate, rule: AutoRule | undefined): AskUpdate {
+  return rule !== undefined && update.type === "permission_request"
+    ? { ...update, autoAnswer: rule }
+    : update;
+}
+
 /**
  * The gate's response, labelled with the config rule that answered it
  * (docs/feat/browser-auto-approve.md D4) — only an approval, only when the
@@ -1931,12 +1945,14 @@ export class HostedSession implements TitleGateMember {
         }
       }
       ask.shown = true;
+      // Read ONCE, marked on the wire and handed to the answer (docs/fix/ask-flash.md).
+      const rule = this.answerableRule(ask);
       try {
-        this.emit(update);
+        this.emit(markAutoAnswer(update, rule));
       } catch (error) {
         this.reportTurnError(error);
       }
-      this.autoAnswer(requestId);
+      this.autoAnswer(requestId, rule);
     });
     return decided.then(async ({ outcome, reason, message, leaseMinutes, autoBy }) => {
       // `settle` already took this ask out of `asks`: write the record without
@@ -2081,12 +2097,14 @@ export class HostedSession implements TitleGateMember {
     if (ask) {
       ask.shown = true;
     }
+    // Read ONCE, marked on the wire and handed to the answer (docs/fix/ask-flash.md).
+    const rule = ask ? this.answerableRule(ask) : undefined;
     try {
-      this.emit(update);
+      this.emit(markAutoAnswer(update, rule));
     } catch (error) {
       this.reportTurnError(error);
     }
-    this.autoAnswer(requestId);
+    this.autoAnswer(requestId, rule);
     return decided.then(({ outcome, reason, message, leaseMinutes, autoBy }) => {
       if (outcome.outcome === "cancelled" && options.withdraw?.aborted) {
         return DISMISSED;
@@ -2219,34 +2237,48 @@ export class HostedSession implements TitleGateMember {
   }
 
   private autoAnswers(req: PermissionRequest, turnId: string | undefined): boolean {
+    return this.autoRule(req, turnId) !== undefined;
+  }
+
+  /**
+   * The rule under which this host answers `ask` itself, or undefined: a
+   * person must. Read once, right before the emit, and HANDED to `autoAnswer`
+   * (docs/fix/ask-flash.md): the marker on the wire and the answer can never
+   * disagree, so a marked ask is always answered in that same tick.
+   */
+  private answerableRule(ask: PendingAsk): AutoRule | undefined {
+    return ask.offered.has("allow_once") ? this.autoRule(ask.req, ask.turnId) : undefined;
+  }
+
+  private autoRule(req: PermissionRequest, turnId: string | undefined): AutoRule | undefined {
     // A browser's turn (docs/feat/web-grant-core.md §5) is never answered as
     // the computer — FIRST, before browser AUTO mode too (orchestrator
     // decision 1): its asks wait for a person's client, the phone (eval D1).
     if (turnId !== undefined && this.untrustedTurns.has(turnId)) {
-      return false;
+      return undefined;
     }
     // The host's config `browser.autoApprove` (docs/feat/browser-auto-approve.md
     // D3): after the untrusted-turn rule, before the switch, so `autoAnswer`
     // names the rule that really answered. The flag is laptop-internal (only
     // this host's own browser gate sets it), never read off the wire.
     if (browserConfigAnswers(req)) {
-      return true;
+      return "browser.autoApprove";
     }
     // The session's browser AUTO mode (docs/feat/browser-inspect.md B5b): its
     // own rule, on the LIVE switch, gated on neither `answersAutoAccept` nor the
     // session's auto-accept — the worker hosts browser sessions too, and only a
     // laptop host has the browser at all (no port → the switch cannot be set).
     if (browserAutoAnswers(req, this.caps)) {
-      return true;
+      return "browser.auto";
     }
-    return (
-      this.answersAutoAccept &&
+    return this.answersAutoAccept &&
       this.autoAccept &&
       autoApproves(
         req,
         ownRequest(turnId, () => true),
       )
-    );
+      ? "autoAccept"
+      : undefined;
   }
 
   /**
@@ -2258,17 +2290,23 @@ export class HostedSession implements TitleGateMember {
    * so every attached client sees the same request/resolved pair a client's own
    * auto-answer produces. Synchronous (AGENTS §7): `resolvePermission` settles
    * end to end in this tick.
+   *
+   * `rule`: the one the emit site read and MARKED the request with
+   * (docs/fix/ask-flash.md) — used, never re-evaluated, so a marked ask is
+   * always answered. Absent (the sweeps, whose asks were shown unmarked): the
+   * rule is read here, on the live state.
    */
-  private autoAnswer(requestId: string): void {
+  private autoAnswer(requestId: string, rule?: AutoRule): void {
     const ask = this.asks.get(requestId);
     if (!ask || !ask.shown || !ask.offered.has("allow_once")) {
       return;
     }
-    if (!this.autoAnswers(ask.req, ask.turnId)) {
+    const by = rule ?? this.autoRule(ask.req, ask.turnId);
+    if (by === undefined) {
       return;
     }
-    // Which rule answered (D4): `autoAnswers` checks the config rule first.
-    if (browserConfigAnswers(ask.req)) {
+    // Which rule answered (D4): `autoRule` checks the config rule first.
+    if (by === "browser.autoApprove") {
       ask.autoBy = "browser.autoApprove";
     }
     this.resolvePermission(requestId, "allow_once");

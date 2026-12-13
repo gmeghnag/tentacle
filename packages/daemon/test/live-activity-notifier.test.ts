@@ -1068,3 +1068,36 @@ describe("the three device methods", () => {
     expect(error?.code).toBe(-32601);
   });
 });
+
+describe("ask-flash: an ask the host answers itself never reaches the lock screen", () => {
+  const marked = (): PushHookEvent => {
+    const event = ask();
+    return event.type === "update"
+      ? update({ ...event.update, autoAnswer: "browser.auto" })
+      : event;
+  };
+  const resolved = (): PushHookEvent =>
+    update({ type: "permission_resolved", requestId: "req-1", optionId: "allow_once" });
+
+  test("a marked ask + its resolution start nothing and update nothing", async () => {
+    // The bug (docs/fix/ask-flash.md, review round 1): a config-answered browser
+    // step set the activity to "asking", STARTED one on a phone with none, then
+    // flipped it back to "running" in the same tick: two pushes and a flicker.
+    const { instance, deliveries, advance } = notifier();
+    instance.onPushEvent(SESSION, turnStart(), { clients: 0, devices: [] });
+    advance(1);
+    instance.onPushEvent(SESSION, marked(), { clients: 0, devices: [] });
+    instance.onPushEvent(SESSION, resolved(), { clients: 0, devices: [] });
+    await flush();
+    expect(deliveries).toHaveLength(0);
+  });
+
+  test("control: the same ask unmarked starts the activity at once", async () => {
+    const { instance, deliveries, advance } = notifier();
+    instance.onPushEvent(SESSION, turnStart(), { clients: 0, devices: [] });
+    advance(1);
+    instance.onPushEvent(SESSION, ask(), { clients: 0, devices: [] });
+    await flush();
+    expect(deliveries.map((d) => d.event)).toEqual(["start"]);
+  });
+});
