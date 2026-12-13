@@ -311,3 +311,46 @@ fails R1/M1/journey, dropping the push skip fails P1, emitting unmarked fails D1
   browser open and confirm that no sheet flashes.
 
 ## Review
+
+*— claude-opus-5-5, 2026-12-13*
+
+**Verdict: REQUEST-CHANGES** (one MEDIUM; the core fix holds).
+
+Gate (narrow + static): the 6 touched test files, 97 pass / 0 fail; `bun run lint` clean
+(3663 files); `bun run typecheck` clean. Simulator e2e not run: the branch adds no flow
+(Execution records why), and there is nothing new to run.
+
+Non-vacuity by mutation (each reverted, tree clean afterwards):
+- `autoAnswer` re-evaluates instead of using the handed `rule` → D2 fails ("auto-accept
+  flipped OFF while the marked ask is being emitted — it is still answered").
+- Router skip disabled + push skip disabled → R1, M1 (phone sheet), the journey test and P1 all fail.
+
+What holds: the load-bearing assumption. `rule` is read once, right before the emit, and
+handed to `autoAnswer`, whose early returns (`!ask`, `!shown`, no `allow_once`) cannot
+trip for an ask `answerableRule` marked in the same tick. The single broker is untouched.
+The marker can only suppress a prompt, never produce an answer, so a hostile pod gains
+nothing it lacks today (§7 pod not trusted). The protocol change is an additive optional
+string on a blocking update, with no enum, so no `protocol.d/` note is needed. No owner
+data is in the diff.
+
+**MEDIUM: the Live Activity still flashes "asking" on the phone, and can START one.**
+`packages/daemon/src/live-activity-notifier.ts:681` forwards every `permission_request`,
+marked or not, to `live-activity-rules.ts:557`. That code sets `kind = "asking"` with
+Approve/Deny options, pushes an immediate, uncoalesced APNs update, and starts a NEW
+activity on any enabled device that has none ("an ask never waits for the 20 s
+threshold"). The `permission_resolved` arrives in the same tick and sends a second update
+back to "running". So under `browser.autoApprove`, every config-answered browser step
+still sends two APNs pushes and an asking/running flicker to the lock screen and Dynamic
+Island, and can start an unwanted Live Activity. This is the same defect on the same
+device, through the one consumer decision 4 did not cover, and the changelog's claim
+("no longer opens … on the phone") overstates the fix. Fix: skip a marked
+`permission_request` in the live-activity notifier as `push-notifier.ts:576` does, with a
+P1-style test (a marked ask + resolved → no commands; unmarked → asking).
+
+Low (not blocking): `a2a/executor.ts:544` and `mcp/tools.ts:1041` also track a marked ask
+for one tick. That is an A2A `input-required` status publish and an MCP `wake`, a flash
+for an external peer. Consider the same skip when fixing the above.
+
+Implementing-model behaviour: the plan was followed. Drift (e2e substituted by M1) is
+recorded honestly. The tests are well aimed at the exact property, and D2 is a real
+mutation-killing test.
