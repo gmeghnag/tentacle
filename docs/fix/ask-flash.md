@@ -380,3 +380,28 @@ for an external peer. Consider the same skip when fixing the above.
 Implementing-model behaviour: the plan was followed. Drift (e2e substituted by M1) is
 recorded honestly. The tests are well aimed at the exact property, and D2 is a real
 mutation-killing test.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-13*
+
+**Verdict: PASS.**
+
+**MEDIUM (Live Activity): fixed.** `live-activity-notifier.ts:682` now skips a marked
+`permission_request`. The `permission_resolved` that follows matches no shown ask, so it
+updates nothing (`live-activity-rules.ts` compares `requestId`).
+
+The test `live-activity-notifier.test.ts` "ask-flash: …" checks two cases:
+- A marked ask plus its resolution produce 0 deliveries.
+- An unmarked ask still produces `start` (the control).
+
+Mutation: with the skip disabled, the marked-ask test fails (34 pass / 1 fail). After
+reverting, the tree is clean.
+
+Regressions:
+- live-activity, ask-flash and push-notifier tests: 75 pass / 0 fail.
+- `bun run lint`: clean.
+- `bun run typecheck`: 0 errors.
+
+Still open (low, not blocking): the a2a and MCP consumers can still show a host-answered
+ask as waiting for one tick.
