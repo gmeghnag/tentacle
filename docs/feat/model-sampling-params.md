@@ -332,3 +332,48 @@ clean (0 errors, 0 warnings). No protocol change, no `protocol.d/` note.
 is a follow-up, outside this branch's gate.
 
 ## Review
+
+*— claude-opus-5-5, 2026-12-13* (fresh context; same model as the planner,
+different from the executor)
+
+**Verdict: REQUEST-CHANGES.**
+
+1. **HIGH: the gate is red.** `bun run test`: 27439 pass, 24 skip, **3 fail**,
+   all in `packages/cli/test/explain.test.ts:25,67,305`. They pin `model` at
+   `17 sub-keys`, and the five new schema keys make it 22. Fix: bump the pins
+   to 22 and update the comment at `:23`.
+2. **MEDIUM: the config → provider hop in the CLI is untested.** The three
+   `pickSamplingExtra` copy sites (`packages/cli/src/model-provider.ts:178,203,514`)
+   have no test. Delete any one of them and the main model, the `forId` entry or
+   the single provider silently sends none of the five keys, and every test still
+   passes. The `topP` precedent is `packages/cli/test/models-providers.test.ts:381`
+   ("forEntry passes the entry's temperature/topP/reasoningEffort"). Extend that
+   test, and its main-model sibling (`:365`), to the five keys.
+
+**Gate.** `bun run lint` clean. `bun run typecheck` clean. Touched files: 86/86
+pass (6 files). Full suite: see 1.
+
+**Mutation (reverted, tree byte-identical, `git status` empty).** Each mutation
+turned a test red:
+- Drop `presencePenalty` from the `withMainEntry` destructure → red.
+- Remove the OpenAI `!dropSampling.extra` gate on `top_k` → red.
+- Disable the notice wiring in `configNotices` → red.
+- Remove the Anthropic `countTokens` `top_k` strip → red.
+
+**Premises.** Checked by grep: every site that carries `topP` now also carries
+the five keys. That covers schema ×2, resolve, load, models (inherit, drop, take),
+providers ×2, select-provider, both `buildPayload`s and the CLI create sites. No
+other provider-construction path exists. TRUE.
+
+**Attacks tried.**
+- (a) Privacy scan of the added lines: no IP, user, host or key path.
+- (b) Retry interplay. An unnamed 400 drops `extra` for the retry and latches
+  nothing. A `wantOff`-only 400 leaves `extra` as it was. A body naming `top_k`
+  latches only the group. All hold.
+- (c) §7. No wire schema touched (`ChatRequest` fields are in-process only).
+  Nothing is persisted. The notice goes through `configNotices`, with no raw
+  terminal write. Holds.
+- (d) Anthropic + penalties: never in the body, and one notice. Holds.
+
+**Executor.** It followed the plan closely. It did not run the full gate, and
+that missed finding 1.
