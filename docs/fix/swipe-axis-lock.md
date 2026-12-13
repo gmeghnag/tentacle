@@ -210,7 +210,88 @@ Red first, on the property's assertion (AGENTS §4/§9); confirm non-vacuity by 
 
 ## Execution
 
-*— (executor), (date)*
+*— glm-5.3, 2026-12-13*
+
+### As built, in order
+
+0. **Load-bearing check against the live tree first.** Both rows can read the lock at gesture time
+   from a ref (`axisRef.current.read()`) — `SwipeRow.tsx` and `SwipeTime.tsx` were already ref-based
+   for `open`/`hasTime`, so the lock rides the same channel; `SessionScreen` already gated its list
+   with `scrollEnabled`, the precedent `SessionsScreen` lacked; and both lists do emit
+   `onScrollBeginDrag`/`onScrollEndDrag`, so `listDrag`/`fingerUp` had a source on both screens.
+1. `apps/mobile/src/axis-lock.ts` (new, pure): `AxisLock`, `AxisEvent`, `axisReduce` (first claimant
+   wins; `fingerUp`/`touchStart` reset), `rowMayClaim`, `listMayScroll`.
+2. `apps/mobile/src/ui/AxisLock.tsx` (new): `AxisLockContext` with an inert default (a row outside a
+   provider behaves as today), `useAxisLock()`, `useAxisLockState()`.
+3. `apps/mobile/src/swipe-row.ts`: `SWIPE_SCROLL_CLOSE = 40`, `swipeClaims(dx, dy, isOpen,
+   rowMay = true)`, `SwipeState.openedAt`, `settled` now carries `y`, new `scrolled { y }` that
+   closes only when `|y - openedAt| > 40`; `dismiss`/`action` clear `openedAt`.
+4. `apps/mobile/src/row-swipe.ts`: `claimsPan(delta, hasTime, blockOwns, rowMay = true)`.
+5. `apps/mobile/src/ui/SwipeRow.tsx`: `first?: boolean` — the actions view draws the row's own top
+   hairline (`styles.separator`, `palette.sep`) absolutely when `!first`; lock wiring
+   (`rowMayClaim(axisRef.current.read())`, `rowClaim` at grant, `fingerUp` on release/terminate,
+   `onPanResponderTerminationRequest: () => false`, `fingerUp` on unmount).
+6. `apps/mobile/src/screens/transcript/SwipeTime.tsx`: the same wire, plus a `held` state whose
+   `row-<key>-time-held` mark is set on RELEASE only (a mid-swipe steal leaves it absent) and reset
+   on the first finger's touch start.
+7. `apps/mobile/src/screens/SessionsScreen.tsx`: provider; `scrollEnabled={listMayScroll(axis.lock)}`;
+   `onScroll` composes `compact.onScroll` with `scrolled { y }` off a `scrollY` ref;
+   `onScrollBeginDrag` → `listDrag` (the old `dismissSwipe` there is gone, kept for the row tap);
+   `onScrollEndDrag` → `fingerUp`; `onTouchStart` → `touchStart`; `first={first}` into `SwipeRow`;
+   `onSettled` sends `y: scrollY.current`; `swipe` starts `{ open: null, openedAt: null }`.
+8. `apps/mobile/src/screens/SessionScreen.tsx`: provider, `scrollEnabled={listScrollEnabled(scene3dLiveState)
+   && listMayScroll(axis.lock)}`, `listDrag`/`fingerUp` added to the handlers it already had.
+9. Tests: new `test/axis-lock.test.ts`; `sessions-swipe.test.ts`, `row-swipe.test.ts`,
+   `sessions-swipe-wiring.test.ts`, `swipe-time-wiring.test.ts` updated — **73 pass** on the branch
+   (`bun test apps/mobile/test/axis-lock.test.ts …`, the five touched files).
+10. E2E: flow 52's text-row drift step, and flow 60's 0b (hairline shot), 1c (drift), 1d
+    (small scroll), 1e (big scroll).
+
+### Evidence
+
+- **RED, on the base code** (the fix reverted, the tests kept): run `1797155226309` → `GATE FAIL`,
+  flow 52 failed on `row-r5-time-held` (claimed, so it was set — the steal); run `1797155847086` →
+  `GATE FAIL`, flow 60 failed on the drift step's `-delete` assert (the drift handed the gesture to
+  the list). Cause (b) of finding 2 was **not reached red** in e2e: 1c failed first and the flow
+  stops there. It is certain from source (`SwipeRow` closed on ANY list scroll before, and
+  `sessions-swipe.test.ts`'s `scrolled` cases pin the 40 pt arithmetic), and 1d is green on the fix.
+- **GREEN**: run `1797156424361` → `GATE PASS — 2 passed` (52 PASS 71 s, 60 PASS 144 s).
+- **Mutations** (each one turned the named test red, then reverted; tree re-green after): a
+  last-wins `axisReduce`; both `rowMay` guards dropped; the threshold moved off 40; `Math.abs`
+  removed from the `scrolled` distance; `SwipeTime` termination back to `true`; the hairline
+  suppressed; `SwipeRow` ignoring the lock; the transcript list not gated; `scrolled` replaced by
+  `dismiss`. 10/10 red.
+- **The hairline shot, on the device**: `60-sessions-swipe-top-border-light.png` of run
+  `1797157392087` (sim 0B43D716, 402×874 pt) shows an OPEN row — ALPHA, the IDLE band's last —
+  with `Delete | Archive` revealed and the separator running edge to edge over the actions; the
+  earlier `-rest`/`-open` shots show the band's first row drawing none, as designed.
+- `bunx tsc -p apps/mobile --noEmit` and `bunx biome check` clean on every touched file; the full
+  `bun run check` is the orchestrator's gate.
+
+### Drift from Implementation
+
+- **(a) `useAxisLockState` returns `{ value, lock }`, not a boolean.** The rendered bit wants the
+  plain value (`scrollEnabled={listMayScroll(axis.lock)}` is read at render, from the mirrored
+  state) while the rows and the handlers want the live state (`axisRef.current.read()`); returning
+  only a boolean would have left the handler path re-deriving it from a stale render. The pins read
+  `listMayScroll(axis.lock)` accordingly.
+- **(b) The hairline e2e shot is on a NON-first row.** The design put it after the flow's own
+  swipe, where it caught the band's FIRST row — which draws no hairline by design (the band's edge
+  closes it), so the shot could not show the property. It now swipes ALPHA (`session-${ALPHA_ID}`,
+  the IDLE band's last row, `first === false` from `renderRow(rows.map((row, index) =>
+  renderRow(row, index === 0)))`), shoots, taps to close, and scrolls back to the flow's own row.
+- **(c) Two pins updated for the new shapes**: `swipe-time-wiring.test.ts`'s settle pin (the
+  `settled` event now carries `y`), and `row-swipe`'s `claimsPan({ … }, true, blockOwns.current,)`
+  call sites (the fourth argument).
+- **(d) Flow 52's drift coordinates are 30 %, not 50 %**: the transcript content is top-aligned, so
+  50 % of the screen is past the last bubble and the swipe hit nothing.
+- **(e) Flow 60's 0b went through one broken version** (kept here as the fact it is): a percent
+  swipe (`85 %, 35 % → 25 %, 35 %`) with `assertVisible: "Archive"`. It failed — `["Archive" is
+  not visible]`, run `1797156989262` — because React Native exposes no TEXT to XCUITest (flow 02's
+  own rule) and the action's label is not stable anyway (`Stop & archive` for a running session).
+  Replaced with a testID-based swipe on a known non-first row; run `1797157392087` →
+  `GATE PASS — 1 passed (60-sessions-swipe PASS 154 s)`.
+- Live use on the owner's iPhone stays pending after merge (AGENTS §10).
 
 ## Review
 

@@ -69,6 +69,18 @@ describe("a block that can still scroll owns the pan", () => {
   });
 });
 
+describe("the list's axis lock (fix/swipe-axis-lock)", () => {
+  test("★ a list that already scrolls refuses the row's pan", () => {
+    // Mutation: drop `!rowMay` in `claimsPan` → both false cases become true.
+    expect(claimsPan({ dx: -40, dy: 2 }, true, false, false)).toBe(false);
+    expect(claimsPan({ dx: -400, dy: 0 }, true, false, false)).toBe(false);
+    // Present/absent changes nothing: the 3-arg call is the unlocked row.
+    expect(claimsPan({ dx: -40, dy: 2 }, true, false, true)).toBe(true);
+    expect(claimsPan({ dx: -40, dy: 2 }, true, false)).toBe(true);
+    expect(claimsPan({ dx: -40, dy: 2 }, false, false, false)).toBe(false);
+  });
+});
+
 describe("revealOffset: resistance, capped, monotone", () => {
   test("no move (or a rightward one) reveals nothing", () => {
     expect(revealOffset(0)).toBe(0);

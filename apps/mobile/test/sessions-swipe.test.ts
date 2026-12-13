@@ -10,6 +10,7 @@ import { archivedView, groupSessions } from "../src/session-groups.ts";
 import type { SessionRow } from "../src/session-list.ts";
 import {
   SWIPE_ACTIONS_WIDTH,
+  SWIPE_SCROLL_CLOSE,
   swipeClaims,
   swipeOffset,
   swipeReduce,
@@ -171,6 +172,16 @@ describe("swipe-row (Design 7)", () => {
     expect(swipeClaims(-5, 0, false)).toBe(false); // under the claim slop
   });
 
+  test("★ the list's lock refuses the row (fix/swipe-axis-lock)", () => {
+    // Mutation: drop `!rowMay` in `swipeClaims` → both become true.
+    expect(swipeClaims(-30, 2, false, false)).toBe(false);
+    expect(swipeClaims(30, 2, true, false)).toBe(false);
+    // The default (a row outside a provider, or its own lock) is unchanged.
+    expect(swipeClaims(-30, 2, false)).toBe(true);
+    expect(swipeClaims(-30, 2, false, true)).toBe(true);
+    expect(swipeClaims(-5, 0, false, false)).toBe(false); // the slop still applies
+  });
+
   test("the row never travels past its actions (no full-swipe)", () => {
     expect(swipeOffset(-1000, false)).toBe(-SWIPE_ACTIONS_WIDTH);
     expect(swipeOffset(-30, false)).toBe(-30);
@@ -199,15 +210,42 @@ describe("swipe-row (Design 7)", () => {
   });
 
   test("F13 at most one row open; a scroll / tap elsewhere / an action closes it", () => {
-    let s = swipeReduce({ open: null }, { type: "settled", id: "a", open: true });
+    let s = swipeReduce(
+      { open: null, openedAt: null },
+      { type: "settled", id: "a", open: true, y: 0 },
+    );
     expect(s.open).toBe("a");
-    s = swipeReduce(s, { type: "settled", id: "b", open: true });
+    s = swipeReduce(s, { type: "settled", id: "b", open: true, y: 0 });
     expect(s.open).toBe("b");
     // A late close of the row that is no longer open changes nothing.
-    expect(swipeReduce(s, { type: "settled", id: "a", open: false }).open).toBe("b");
+    expect(swipeReduce(s, { type: "settled", id: "a", open: false, y: 0 }).open).toBe("b");
     expect(swipeReduce(s, { type: "dismiss" }).open).toBeNull();
     expect(swipeReduce(s, { type: "action", id: "b" }).open).toBeNull();
     expect(swipeReduce(s, { type: "action", id: "a" }).open).toBe("b");
+  });
+
+  test("★ a real scroll closes the open row, a small one does not (fix/swipe-axis-lock)", () => {
+    // Mutation: `>` → `>=` closes at 40; drop the abs() misses the upward scroll.
+    const open = swipeReduce(
+      { open: null, openedAt: null },
+      { type: "settled", id: "a", open: true, y: 100 },
+    );
+    expect(open).toEqual({ open: "a", openedAt: 100 });
+    // Under the threshold, either way, it stays open.
+    expect(swipeReduce(open, { type: "scrolled", y: 139 }).open).toBe("a");
+    expect(swipeReduce(open, { type: "scrolled", y: 140 }).open).toBe("a");
+    expect(swipeReduce(open, { type: "scrolled", y: 61 }).open).toBe("a");
+    // Past it (down or UP, pull-to-refresh's negative y included) it closes.
+    expect(swipeReduce(open, { type: "scrolled", y: 141 }).open).toBeNull();
+    expect(swipeReduce(open, { type: "scrolled", y: 59 }).open).toBeNull();
+    expect(swipeReduce(open, { type: "scrolled", y: -1 }).open).toBeNull();
+    // Nothing open: a scroll is identity.
+    const closed = { open: null, openedAt: null };
+    expect(swipeReduce(closed, { type: "scrolled", y: 900 })).toBe(closed);
+  });
+
+  test("★ the threshold is 40 pt (registered as the owner's «~40 pt»)", () => {
+    expect(SWIPE_SCROLL_CLOSE).toBe(40);
   });
 });
 

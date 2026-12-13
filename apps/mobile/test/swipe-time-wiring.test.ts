@@ -24,14 +24,27 @@ describe("SwipeTime: the gesture is the pure module's, the wiring is safe", () =
     expect(src).not.toContain("onStartShouldSetPanResponder");
   });
 
-  test("the offset comes from `revealOffset`, and a native gesture may take over", () => {
+  test("the offset comes from `revealOffset`, and the row HOLDS the pan once claimed", () => {
     expect(src).toContain("revealOffset(g.dx)");
-    expect(src).toMatch(/onPanResponderTerminationRequest: \(\) => true/);
+    // fix/swipe-axis-lock: the old YES existed because a scroll starting first
+    // left a row stuck off-axis. The list can no longer scroll while the row
+    // holds the lock, so a translation is not ours to hand back; a FORCED
+    // termination still fires `onPanResponderTerminate` (settle + fingerUp).
+    expect(src).toMatch(/onPanResponderTerminationRequest: \(\) => false/);
+  });
+
+  test("the claim is the lock's to grant, and a release records it (fix/swipe-axis-lock)", () => {
+    expect(src).toMatch(/claimsPan\([^;]{0,160}rowMayClaim\(/);
+    expect(src).toMatch(/[^A-Za-z]dispatch\(\{ type: "rowClaim" \}\)/);
+    expect(src).toMatch(/[^A-Za-z]dispatch\(\{ type: "fingerUp" \}\)/);
+    // Set on RELEASE only: a forced terminate must not claim it held.
+    expect(src).toContain("`row-${row.key}-time-held`");
+    expect(src).toMatch(/onPanResponderRelease: \(\) => \{[\s\S]{0,400}setHeld\(true\)/);
   });
 
   test("BOTH release and terminate spring back (a takeover must never leave a stuck row)", () => {
-    expect(src).toMatch(/onPanResponderRelease: settle/);
-    expect(src).toMatch(/onPanResponderTerminate: settle/);
+    expect(src).toMatch(/onPanResponderRelease: \(\) => \{[\s\S]{0,200}settle\(\)/);
+    expect(src).toMatch(/onPanResponderTerminate: \(\) => \{[\s\S]{0,200}settle\(\)/);
     expect(src).toMatch(/Animated\.spring\([\s\S]{0,120}useNativeDriver: true/);
   });
 
@@ -94,7 +107,7 @@ describe("a sideways block owns the pan (docs/fix/mobile-hscroll-vs-time-swipe.m
   const src = read("screens", "transcript", "SwipeTime.tsx");
 
   test("`claimsPan` reads the block's report", () => {
-    expect(src).toMatch(/claimsPan\([^;]{0,120}blockOwns\.current\)/);
+    expect(src).toMatch(/claimsPan\([\s\S]{0,240}blockOwns\.current,/);
     expect(src).toMatch(/blockOwns\.current \|\|= owns/);
   });
 

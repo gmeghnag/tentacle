@@ -15,9 +15,13 @@
  * - a sideways block that can still scroll left **owns the pan**: it reports it
  *   at touch start (`HScrollBlock`), by touch events, so the responder stays
  *   move-only; at its end, or when its content fits, the row takes it;
- * - `onPanResponderTerminationRequest` says YES: if the list takes the gesture
- *   (a scroll that starts first, a cell being recycled), we spring back rather
- *   than hold a stuck offset;
+ * - the screen's axis lock decides WHO owns the touch (`axis-lock.ts`, the same
+ *   one the list reads, docs/fix/swipe-axis-lock.md): the row claims only while
+ *   the list is not already scrolling, takes the lock on the grant, gives it
+ *   back on release or terminate, and holds the pan
+ *   (`onPanResponderTerminationRequest: false`) while it has it — the list is
+ *   switched off meanwhile, so nothing legitimate asks. A forced termination
+ *   (touches cancelled, the cell recycled) still settles and frees the lock;
  * - the row's layout is untouched: `translateX` is a transform and the label is
  *   absolutely positioned INSIDE the frame at its right edge (`right: 0`), so
  *   neither extends the content height (`follow.ts`'s `contentGrew` never fires
@@ -30,11 +34,13 @@
  * The label has no `Date`/`Intl` of its own: `timeLabel(item.at)` is computed by
  * the caller (which already reads the row), so this component stays a renderer.
  */
-import { type JSX, useCallback, useMemo, useRef, useState } from "react";
+import { type JSX, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Animated, PanResponder, StyleSheet, View } from "react-native";
+import { rowMayClaim } from "../../axis-lock.ts";
 import { REVEAL, claimsPan, revealOffset } from "../../row-swipe.ts";
 import { type Palette, typography } from "../../theme.ts";
 import type { Row } from "../../transcript-rows.ts";
+import { useAxisLock } from "../../ui/AxisLock.tsx";
 import { HScrollOwnership } from "../../ui/HScrollBlock.tsx";
 import { Text } from "../../ui/Text.tsx";
 
@@ -49,6 +55,16 @@ export interface SwipeTimeProps {
 export function SwipeTime({ row, palette, label, children }: SwipeTimeProps): JSX.Element {
   /** The row took the last pan: drives the inert mark a flow reads. */
   const [claimed, setClaimed] = useState(false);
+  /**
+   * The row held the pan to a RELEASE: a second mark, so a flow can tell «the
+   * swipe completed» from «it was granted and then stolen» (the old bug).
+   */
+  const [held, setHeld] = useState(false);
+  const axis = useAxisLock();
+  const axisRef = useRef(axis);
+  axisRef.current = axis;
+  /** Does this row hold the lock right now? (gives it back on unmount) */
+  const holding = useRef(false);
   const translateX = useRef(new Animated.Value(0)).current;
   /**
    * The label as the responder reads it: a `PanResponder` is created once (its
@@ -75,18 +91,46 @@ export function SwipeTime({ row, palette, label, children }: SwipeTimeProps): JS
     return PanResponder.create({
       // MOVE-only: a touch that never travels is the row's own (taps, selection).
       onMoveShouldSetPanResponder: (_event, g) =>
-        claimsPan({ dx: g.dx, dy: g.dy }, latest.current.hasTime, blockOwns.current),
-      onPanResponderGrant: () => setClaimed(true),
+        claimsPan(
+          { dx: g.dx, dy: g.dy },
+          latest.current.hasTime,
+          blockOwns.current,
+          rowMayClaim(axisRef.current.read()),
+        ),
+      onPanResponderGrant: () => {
+        holding.current = true;
+        axisRef.current.dispatch({ type: "rowClaim" });
+        setClaimed(true);
+      },
       onPanResponderMove: (_event, g) => {
         translateX.setValue(revealOffset(g.dx));
       },
-      // A native scroll (or anything else) may take the gesture: we let it, and
-      // come back to rest. Refusing here is what leaves a row stuck off-axis.
-      onPanResponderTerminationRequest: () => true,
-      onPanResponderRelease: settle,
-      onPanResponderTerminate: settle,
+      // The list is off while this row holds the lock, so nothing legitimate may
+      // take the gesture: refusing is what keeps a drifting swipe a swipe. A
+      // forced termination still fires `onPanResponderTerminate` below.
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderRelease: () => {
+        settle();
+        setHeld(true);
+        holding.current = false;
+        axisRef.current.dispatch({ type: "fingerUp" });
+      },
+      onPanResponderTerminate: () => {
+        settle();
+        holding.current = false;
+        axisRef.current.dispatch({ type: "fingerUp" });
+      },
     });
   }, [translateX]);
+  // A row unmounted mid-drag (its cell recycled) must not leave the list locked.
+  useEffect(
+    () => () => {
+      if (holding.current) {
+        axisRef.current.dispatch({ type: "fingerUp" });
+      }
+    },
+    [],
+  );
 
   return (
     <View style={styles.frame}>
@@ -111,6 +155,7 @@ export function SwipeTime({ row, palette, label, children }: SwipeTimeProps): JS
           if (event.nativeEvent.touches.length <= 1) {
             blockOwns.current = false;
             setClaimed(false);
+            setHeld(false);
           }
         }}
       >
@@ -121,6 +166,16 @@ export function SwipeTime({ row, palette, label, children }: SwipeTimeProps): JS
       {claimed ? (
         <View
           testID={`row-${row.key}-time-claimed`}
+          accessible
+          pointerEvents="none"
+          style={styles.mark}
+        />
+      ) : null}
+      {/* Set on RELEASE only: a swipe that was granted and then terminated
+          leaves it absent, which is what the drift flow asserts. */}
+      {held ? (
+        <View
+          testID={`row-${row.key}-time-held`}
           accessible
           pointerEvents="none"
           style={styles.mark}

@@ -21,9 +21,10 @@
  * `session-<id>-delete`, `section-archived-toggle`, `sessions-delete-confirm`,
  * `sessions-archive-confirm`, `sessions-confirm-cancel`, `sessions-action-error`.
  */
-import { type JSX, type ReactNode, useState } from "react";
+import { type JSX, type ReactNode, useRef, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { listMayScroll } from "../axis-lock.ts";
 import type { DrawerRowActionsState } from "../drawer-row-actions.ts";
 import {
   type SwipeAction,
@@ -38,6 +39,7 @@ import type { SessionRow } from "../session-list.ts";
 import { type SwipeState, swipeReduce, swipeShowsChevron } from "../swipe-row.ts";
 import { DENSE_FONT_SCALE, type Palette, radius, size, space, typography } from "../theme.ts";
 import { ActionSheet } from "../ui/ActionSheet.tsx";
+import { AxisLockContext, useAxisLockState } from "../ui/AxisLock.tsx";
 import { BandSection } from "../ui/BandSection.tsx";
 import { Banner } from "../ui/Banner.tsx";
 import { CompactBar, useCompactTitle } from "../ui/CompactBar.tsx";
@@ -137,9 +139,14 @@ export function SessionsScreen({
   // The person's own Archived toggle: undefined until touched (`archivedView`).
   const [archivedOpen, setArchivedOpen] = useState<boolean | undefined>(undefined);
   const archived = archivedView(groups, { open: archivedOpen, query });
-  const [swipe, setSwipe] = useState<SwipeState>({ open: null });
+  const [swipe, setSwipe] = useState<SwipeState>({ open: null, openedAt: null });
   const [confirming, setConfirming] = useState<Confirming | null>(null);
   const dismissSwipe = (): void => setSwipe((s) => swipeReduce(s, { type: "dismiss" }));
+  // One axis at a time (docs/fix/swipe-axis-lock.md): the rows and the list
+  // share this lock, and `listScrollable` is its only rendered bit.
+  const axis = useAxisLockState();
+  /** The list's last offset: where it was when a row opened (F14's threshold). */
+  const scrollY = useRef(0);
 
   /** A TAP on a revealed action (or VoiceOver's rotor): the row closes, then the action. */
   const act = (row: SessionRow, action: SwipeAction): void => {
@@ -162,11 +169,14 @@ export function SessionsScreen({
         key={row.sessionId}
         palette={palette}
         ground={palette.band}
+        first={first}
         actions={actions}
         open={swipe.open === row.sessionId}
         busy={rowActions.busy.has(row.sessionId)}
         onSettled={(open) =>
-          setSwipe((s) => swipeReduce(s, { type: "settled", id: row.sessionId, open }))
+          setSwipe((s) =>
+            swipeReduce(s, { type: "settled", id: row.sessionId, open, y: scrollY.current }),
+          )
         }
         onAction={(action) => act(row, action)}
       >
@@ -219,258 +229,274 @@ export function SessionsScreen({
   const anyRows = view.sections.active.length + view.sections.archived.length > 0;
   const compact = useCompactTitle();
   return (
-    <View style={[styles.root, { backgroundColor: palette.bg }]}>
-      <ScrollView
-        testID="sessions-list"
-        style={{ backgroundColor: palette.bg }}
-        contentContainerStyle={styles.content}
-        onScroll={compact.onScroll}
-        // A scroll closes a swiped row (F14).
-        onScrollBeginDrag={dismissSwipe}
-        scrollEventThrottle={compact.scrollEventThrottle}
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="on-drag"
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={onRefresh}
-            tintColor={palette.accent}
-          />
-        }
-      >
-        <ScreenHeader
-          palette={palette}
-          title={title}
-          left={
-            onBack === undefined ? undefined : (
-              <HeaderIcon
-                palette={palette}
-                testID="sessions-back"
-                icon="chevron.left"
-                accessibilityLabel="Back"
-                onPress={onBack}
-              />
-            )
+    <AxisLockContext.Provider value={axis.value}>
+      <View style={[styles.root, { backgroundColor: palette.bg }]}>
+        <ScrollView
+          testID="sessions-list"
+          style={{ backgroundColor: palette.bg }}
+          contentContainerStyle={styles.content}
+          scrollEnabled={listMayScroll(axis.lock)}
+          onScroll={(event) => {
+            compact.onScroll(event);
+            // An open row closes only on a REAL scroll since it opened (F14).
+            const y = event.nativeEvent.contentOffset.y;
+            scrollY.current = y;
+            setSwipe((s) => swipeReduce(s, { type: "scrolled", y }));
+          }}
+          // The axis lock: a finger-driven scroll owns the touch until it ends.
+          onScrollBeginDrag={() => axis.value.dispatch({ type: "listDrag" })}
+          onScrollEndDrag={() => axis.value.dispatch({ type: "fingerUp" })}
+          onTouchStart={(event) => {
+            // A new FIRST finger: clears any lock a lost release left behind.
+            if (event.nativeEvent.touches.length <= 1) {
+              axis.value.dispatch({ type: "touchStart" });
+            }
+          }}
+          scrollEventThrottle={compact.scrollEventThrottle}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={onRefresh}
+              tintColor={palette.accent}
+            />
           }
-        />
-        <View style={styles.body}>
-          {anyRows ? (
-            <View style={[styles.search, { backgroundColor: palette.fill }]}>
-              <Icon name="magnifyingglass" color={palette.sec} size={15} />
-              <TextInput
-                testID="sessions-search"
-                value={query}
-                onChangeText={setQuery}
-                placeholder="Search sessions"
-                placeholderTextColor={palette.sec}
-                style={[typography.body, styles.searchInput, { color: palette.label }]}
-                autoCorrect={false}
-                autoCapitalize="none"
-                clearButtonMode="while-editing"
-                returnKeyType="search"
-                autoFocus={focusSearch === true}
-                accessibilityLabel="Search sessions"
-              />
-            </View>
-          ) : null}
-          {view.stale ? (
-            <Banner
-              palette={palette}
-              testID="sessions-stale"
-              tone="warn"
-              icon="wifi.slash"
-              title="Reconnecting…"
-              body={view.error ?? "Showing the last list this phone saw."}
-            />
-          ) : null}
-          {rowActions.error === null ? null : (
-            <Banner
-              palette={palette}
-              tone="error"
-              icon="exclamationmark.triangle"
-              body={rowActions.error}
-              bodyTestID="sessions-action-error"
-              action={{
-                label: "Dismiss",
-                onPress: onDismissActionError,
-                testID: "sessions-action-dismiss",
-              }}
-            />
-          )}
-          {nothingYet ? (
-            <EmptyState
-              palette={palette}
-              loading
-              testID="sessions-loading"
-              title="Loading sessions…"
-            />
-          ) : null}
-          {view.status === "failed" ? (
-            <Banner
-              palette={palette}
-              tone="error"
-              icon="exclamationmark.triangle"
-              title="Couldn't load the sessions"
-              body={view.error ?? "Something went wrong"}
-              bodyTestID="sessions-error"
-              action={{ label: "Retry", onPress: onRetry, testID: "sessions-retry" }}
-            />
-          ) : null}
-          {view.empty ? (
-            <EmptyState
-              palette={palette}
-              testID="sessions-empty"
-              icon="terminal"
-              title="No sessions yet"
-              body="Start one with New session."
-            />
-          ) : null}
-          {groups.noMatch ? (
-            <EmptyState
-              palette={palette}
-              testID="sessions-no-match"
-              icon="magnifyingglass"
-              title="No matches"
-              body={`Nothing called “${query.trim()}”.`}
-            />
-          ) : null}
-          {groups.running.length + groups.idle.length > 0 || groups.pinned.length > 0 ? (
-            <View testID="section-active" style={styles.sections}>
-              <Section
-                testID="section-pinned"
-                title="Pinned"
-                rows={groups.pinned}
+        >
+          <ScreenHeader
+            palette={palette}
+            title={title}
+            left={
+              onBack === undefined ? undefined : (
+                <HeaderIcon
+                  palette={palette}
+                  testID="sessions-back"
+                  icon="chevron.left"
+                  accessibilityLabel="Back"
+                  onPress={onBack}
+                />
+              )
+            }
+          />
+          <View style={styles.body}>
+            {anyRows ? (
+              <View style={[styles.search, { backgroundColor: palette.fill }]}>
+                <Icon name="magnifyingglass" color={palette.sec} size={15} />
+                <TextInput
+                  testID="sessions-search"
+                  value={query}
+                  onChangeText={setQuery}
+                  placeholder="Search sessions"
+                  placeholderTextColor={palette.sec}
+                  style={[typography.body, styles.searchInput, { color: palette.label }]}
+                  autoCorrect={false}
+                  autoCapitalize="none"
+                  clearButtonMode="while-editing"
+                  returnKeyType="search"
+                  autoFocus={focusSearch === true}
+                  accessibilityLabel="Search sessions"
+                />
+              </View>
+            ) : null}
+            {view.stale ? (
+              <Banner
                 palette={palette}
-                renderRow={renderRow}
+                testID="sessions-stale"
+                tone="warn"
+                icon="wifi.slash"
+                title="Reconnecting…"
+                body={view.error ?? "Showing the last list this phone saw."}
               />
-              <Section
-                title="Running"
-                rows={groups.running}
+            ) : null}
+            {rowActions.error === null ? null : (
+              <Banner
                 palette={palette}
-                renderRow={renderRow}
+                tone="error"
+                icon="exclamationmark.triangle"
+                body={rowActions.error}
+                bodyTestID="sessions-action-error"
+                action={{
+                  label: "Dismiss",
+                  onPress: onDismissActionError,
+                  testID: "sessions-action-dismiss",
+                }}
               />
-              <Section title="Idle" rows={groups.idle} palette={palette} renderRow={renderRow} />
-            </View>
-          ) : null}
-          {archived.count === 0 ? null : (
-            // «Archived · n», collapsed until tapped (Design 6): the drawer's rule.
-            <View testID="section-archived" style={styles.section}>
+            )}
+            {nothingYet ? (
+              <EmptyState
+                palette={palette}
+                loading
+                testID="sessions-loading"
+                title="Loading sessions…"
+              />
+            ) : null}
+            {view.status === "failed" ? (
+              <Banner
+                palette={palette}
+                tone="error"
+                icon="exclamationmark.triangle"
+                title="Couldn't load the sessions"
+                body={view.error ?? "Something went wrong"}
+                bodyTestID="sessions-error"
+                action={{ label: "Retry", onPress: onRetry, testID: "sessions-retry" }}
+              />
+            ) : null}
+            {view.empty ? (
+              <EmptyState
+                palette={palette}
+                testID="sessions-empty"
+                icon="terminal"
+                title="No sessions yet"
+                body="Start one with New session."
+              />
+            ) : null}
+            {groups.noMatch ? (
+              <EmptyState
+                palette={palette}
+                testID="sessions-no-match"
+                icon="magnifyingglass"
+                title="No matches"
+                body={`Nothing called “${query.trim()}”.`}
+              />
+            ) : null}
+            {groups.running.length + groups.idle.length > 0 || groups.pinned.length > 0 ? (
+              <View testID="section-active" style={styles.sections}>
+                <Section
+                  testID="section-pinned"
+                  title="Pinned"
+                  rows={groups.pinned}
+                  palette={palette}
+                  renderRow={renderRow}
+                />
+                <Section
+                  title="Running"
+                  rows={groups.running}
+                  palette={palette}
+                  renderRow={renderRow}
+                />
+                <Section title="Idle" rows={groups.idle} palette={palette} renderRow={renderRow} />
+              </View>
+            ) : null}
+            {archived.count === 0 ? null : (
+              // «Archived · n», collapsed until tapped (Design 6): the drawer's rule.
+              <View testID="section-archived" style={styles.section}>
+                <BandSection palette={palette}>
+                  <Row
+                    testID="section-archived-toggle"
+                    palette={palette}
+                    first
+                    minHeight={size.rowAction}
+                    icon="archivebox"
+                    title={`Archived · ${archived.count}`}
+                    accessibilityLabel={`Archived, ${archived.count}, ${archived.rows === null ? "collapsed" : "expanded"}`}
+                    onPress={() => {
+                      dismissSwipe();
+                      setArchivedOpen(archived.rows === null);
+                    }}
+                    trailing={
+                      <Icon
+                        name={archived.rows === null ? "chevron.right" : "chevron.down"}
+                        color={palette.sec}
+                        size={14}
+                      />
+                    }
+                  />
+                  {archived.rows?.map((row) => renderRow(row, false))}
+                </BandSection>
+              </View>
+            )}
+            {view.canLoadMore ? (
               <BandSection palette={palette}>
                 <Row
-                  testID="section-archived-toggle"
+                  testID="sessions-more"
                   palette={palette}
                   first
                   minHeight={size.rowAction}
-                  icon="archivebox"
-                  title={`Archived · ${archived.count}`}
-                  accessibilityLabel={`Archived, ${archived.count}, ${archived.rows === null ? "collapsed" : "expanded"}`}
-                  onPress={() => {
-                    dismissSwipe();
-                    setArchivedOpen(archived.rows === null);
-                  }}
-                  trailing={
-                    <Icon
-                      name={archived.rows === null ? "chevron.right" : "chevron.down"}
-                      color={palette.sec}
-                      size={14}
-                    />
-                  }
+                  tone="accent"
+                  title="Load more"
+                  onPress={onLoadMore}
                 />
-                {archived.rows?.map((row) => renderRow(row, false))}
               </BandSection>
-            </View>
-          )}
-          {view.canLoadMore ? (
-            <BandSection palette={palette}>
-              <Row
-                testID="sessions-more"
-                palette={palette}
-                first
-                minHeight={size.rowAction}
-                tone="accent"
-                title="Load more"
-                onPress={onLoadMore}
-              />
-            </BandSection>
-          ) : null}
-        </View>
-      </ScrollView>
-      {newSession.error === null ? null : (
-        <Pressable
-          testID="sessions-new-error"
-          accessibilityRole="button"
-          accessibilityHint="Dismisses this message"
-          onPress={onNewSessionDismiss}
-          style={styles.newError}
-        >
-          <Text style={[typography.footnote, { color: palette.red }]}>{newSession.error}</Text>
-        </Pressable>
-      )}
-      {/* The drawer's footer, same metrics (D1). */}
-      <View
-        testID="sessions-new-bar"
-        style={[
-          styles.newBar,
-          { borderTopColor: palette.sepChat, paddingBottom: Math.max(insets.bottom, 10) },
-        ]}
-      >
-        {newSession.reason === null ? null : (
-          <Text
-            testID="sessions-new-reason"
-            maxFontSizeMultiplier={DENSE_FONT_SCALE}
-            style={[typography.footnote, styles.newReason, { color: palette.sec }]}
+            ) : null}
+          </View>
+        </ScrollView>
+        {newSession.error === null ? null : (
+          <Pressable
+            testID="sessions-new-error"
+            accessibilityRole="button"
+            accessibilityHint="Dismisses this message"
+            onPress={onNewSessionDismiss}
+            style={styles.newError}
           >
-            {newSession.reason}
-          </Text>
+            <Text style={[typography.footnote, { color: palette.red }]}>{newSession.error}</Text>
+          </Pressable>
         )}
-        <View style={styles.newGap} />
-        <PillButton
+        {/* The drawer's footer, same metrics (D1). */}
+        <View
+          testID="sessions-new-bar"
+          style={[
+            styles.newBar,
+            { borderTopColor: palette.sepChat, paddingBottom: Math.max(insets.bottom, 10) },
+          ]}
+        >
+          {newSession.reason === null ? null : (
+            <Text
+              testID="sessions-new-reason"
+              maxFontSizeMultiplier={DENSE_FONT_SCALE}
+              style={[typography.footnote, styles.newReason, { color: palette.sec }]}
+            >
+              {newSession.reason}
+            </Text>
+          )}
+          <View style={styles.newGap} />
+          <PillButton
+            palette={palette}
+            testID="sessions-new"
+            label="New session"
+            icon="plus"
+            height={40}
+            disabled={!newSession.enabled}
+            busy={newSession.busy}
+            accessibilityLabel={newSession.accessibilityLabel}
+            onPress={onNewSession}
+          />
+        </View>
+        <ActionSheet
           palette={palette}
-          testID="sessions-new"
-          label="New session"
-          icon="plus"
-          height={40}
-          disabled={!newSession.enabled}
-          busy={newSession.busy}
-          accessibilityLabel={newSession.accessibilityLabel}
-          onPress={onNewSession}
-        />
-      </View>
-      <ActionSheet
-        palette={palette}
-        visible={confirming !== null && confirmSheet !== null}
-        testID="sessions-confirm-sheet"
-        {...(confirmSheet === null
-          ? {}
-          : { title: confirmSheet.title, message: confirmSheet.message })}
-        actions={
-          confirming === null || confirmSheet === null
-            ? []
-            : [
-                {
-                  label: confirmSheet.confirmLabel,
-                  testID:
-                    confirming.kind === "delete"
-                      ? "sessions-delete-confirm"
-                      : "sessions-archive-confirm",
-                  destructive: true,
-                  onPress: () => {
-                    const { row, kind } = confirming;
-                    setConfirming(null);
-                    if (kind === "delete") {
-                      onDelete(row);
-                    } else {
-                      onArchive(row);
-                    }
+          visible={confirming !== null && confirmSheet !== null}
+          testID="sessions-confirm-sheet"
+          {...(confirmSheet === null
+            ? {}
+            : { title: confirmSheet.title, message: confirmSheet.message })}
+          actions={
+            confirming === null || confirmSheet === null
+              ? []
+              : [
+                  {
+                    label: confirmSheet.confirmLabel,
+                    testID:
+                      confirming.kind === "delete"
+                        ? "sessions-delete-confirm"
+                        : "sessions-archive-confirm",
+                    destructive: true,
+                    onPress: () => {
+                      const { row, kind } = confirming;
+                      setConfirming(null);
+                      if (kind === "delete") {
+                        onDelete(row);
+                      } else {
+                        onArchive(row);
+                      }
+                    },
                   },
-                },
-              ]
-        }
-        cancelTestID="sessions-confirm-cancel"
-        onCancel={() => setConfirming(null)}
-      />
-      <CompactBar palette={palette} title={title} shown={compact.shown} />
-    </View>
+                ]
+          }
+          cancelTestID="sessions-confirm-cancel"
+          onCancel={() => setConfirming(null)}
+        />
+        <CompactBar palette={palette} title={title} shown={compact.shown} />
+      </View>
+    </AxisLockContext.Provider>
   );
 }
 

@@ -59,6 +59,21 @@ appId: so.tentacle.app
     duration: 600
 - assertVisible:
     id: "row-r4-time-claimed"
+# 4. Drift (fix/swipe-axis-lock): the same swipe with ~3 % vertical travel still
+# holds to the END — `time-held` is set on RELEASE only, so a mid-swipe steal
+# (or a list that scrolled) leaves it absent.
+- swipe:
+    start: "85%, 30%"
+    end: "25%, 33%"
+    duration: 500
+- assertVisible:
+    id: "row-r5-time-claimed"
+- assertVisible:
+    id: "row-r5-time-held"
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "52-hscroll-swipe-drift"
 - runFlow:
     file: _shot.yaml
     env:
