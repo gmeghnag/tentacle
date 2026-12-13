@@ -45,13 +45,16 @@ export function canScrollOn({ offset, viewport, content }: ScrollMetrics): boole
  * `RATIO` times its vertical component, on a row that actually has a time.
  * `hasTime` false → never, so a row with nothing to show does not move at all.
  * `blockOwns` → never: the touch started in a block that could still scroll.
+ * `rowMay` false → never: the list is already scrolling (the axis lock,
+ * `axis-lock.ts` — one iOS pan cannot serve both).
  */
 export function claimsPan(
   delta: { readonly dx: number; readonly dy: number },
   hasTime: boolean,
   blockOwns: boolean,
+  rowMay = true,
 ): boolean {
-  if (blockOwns || !hasTime || delta.dx >= -SLOP) {
+  if (!rowMay || blockOwns || !hasTime || delta.dx >= -SLOP) {
     return false;
   }
   return Math.abs(delta.dx) >= RATIO * Math.abs(delta.dy);

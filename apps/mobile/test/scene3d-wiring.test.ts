@@ -121,7 +121,9 @@ describe("scene3d WebViews", () => {
 
   test("the live view: one per app, every exit wired (docs/feat/scene3d-phone-live.md)", () => {
     const screen = code("screens/SessionScreen.tsx");
-    expect(screen).toContain("scrollEnabled={listScrollEnabled(scene3dLiveState)}");
+    expect(screen).toContain(
+      "scrollEnabled={listScrollEnabled(scene3dLiveState) && listMayScroll(axis.lock)}",
+    );
     expect(screen).toContain(
       'scene3dLive.dispatch({ t: "touchScreen", stamp: touchStamp(e.nativeEvent) })',
     );

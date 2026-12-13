@@ -202,9 +202,12 @@ leaving; a person's explicit Archive of one row is `session/close`
    hidden). The toggle state lives in the screen's controller, not the row.
 7. **Swipe state** `swipe-row.ts` (pure): which row is open (at most one), the
    snap decision from `(dx, vx, actionsWidth)` — open past ⅓ of the actions'
-   width or a leftward fling, else closed; a right swipe / tap elsewhere /
-   scroll closes; **an action never fires from the gesture** (variant B).
-   Reuses `swipeIsHorizontal` to not steal vertical scroll.
+   width or a leftward fling, else closed; a right swipe / tap elsewhere
+   closes; a scroll of MORE than 40 pt since the row opened closes it, a smaller
+   one does not (fix/swipe-axis-lock); **an action never fires from the gesture**
+   (variant B). Reuses `swipeIsHorizontal` to not steal vertical scroll, and
+   consults the screen's axis lock (`axis-lock.ts`) so a list already scrolling
+   is never stolen.
 
 **Phone UI (S3).** `ui/SwipeRow.tsx` (PanResponder + Animated, no new native
 dep) renders the actions of (5) as outline `Icon`s with the word under them on
@@ -285,7 +288,7 @@ In dependency order:
 | F11 | Archive the session open on this phone | phone gets `session_closed{closed}` as for another device's close; no navigation |
 | F12 | Double tap / two actions | per-row busy (`drawer-row-actions.ts:122-124`): the second sends nothing |
 | F13 | Two rows swiped | `swipe-row.ts` keeps one open; opening another closes the first |
-| F14 | Vertical scroll vs swipe | `swipeIsHorizontal` gate; a scroll closes an open row |
+| F14 | Vertical scroll vs swipe | `swipeIsHorizontal` gate; a scroll closes an open row only after moving MORE than 40 pt since it opened (fix/swipe-axis-lock — a smaller scroll, and a slightly drifting swipe, leave it open; one axis at a time, `axis-lock.ts`) |
 | F15 | Web / pairing principal calls `session/unarchive` | denied by allowlist / pairing gate (unchanged code) |
 | F16 | Pod daemon / in-process worker | no archive there; `session/unarchive` → `UnknownSession` |
 
@@ -378,7 +381,8 @@ optional `accessibilityActions`/`onAccessibilityAction` (VoiceOver rotor);
 «Archived · n» toggle row (`section-archived-toggle`, chevron right/down),
 one confirmation `ActionSheet` (`sessions-delete-confirm` /
 `sessions-archive-confirm` / `sessions-confirm-cancel`), the action error
-banner (`sessions-action-error`), a scroll or a row tap closes an open row.
+banner (`sessions-action-error`), a row tap closes an open row (a scroll only
+past 40 pt — fix/swipe-axis-lock).
 `App.tsx`: module-level `ROW_ACTION_CALLS` (pin, remove → `removeSession`,
 archive, unarchive) spread into BOTH the drawer's controller and a new one in
 `SessionsRoute`. Flow 02 updated (collapsed → toggle → row); new flow

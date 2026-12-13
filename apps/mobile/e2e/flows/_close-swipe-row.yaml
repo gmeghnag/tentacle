@@ -1,0 +1,11 @@
+appId: so.tentacle.app
+---
+# `_close-swipe-row` (fix/swipe-axis-lock, review finding 1): close an OPEN
+# swipe row with ONE tap on the row itself (F13). Unlike `_tap-session` it does
+# NOT scroll: on this branch a scroll of more than 40 pt closes the row (F14),
+# so the tap that followed would land on a CLOSED row and OPEN the session
+# instead (seen: flow 60 entered ALPHA's transcript). Only for a row the caller
+# has already centred and can see; a row under the bottom bar still needs
+# `_tap-session`, which scrolls first.
+- tapOn:
+    id: "session-${SESSION_ID}"

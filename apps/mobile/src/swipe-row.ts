@@ -11,8 +11,12 @@
  *   full-swipe shortcut (variant B): a long swipe only opens the row.
  * - **Where it snaps** on release: open past ⅓ of the actions' width or on a
  *   leftward fling; else closed.
- * - **At most one row open** (F13): opening another closes the first; a scroll
- *   or a tap elsewhere closes it (F14).
+ * - **At most one row open** (F13): opening another closes the first; a tap
+ *   elsewhere closes it (F14). A SCROLL closes it only when the list has moved
+ *   more than `SWIPE_SCROLL_CLOSE` since the row opened — a small one does not
+ *   (docs/fix/swipe-axis-lock.md).
+ * - **One axis at a time**: the row claims only while the screen's axis lock is
+ *   free (`rowMay`, `axis-lock.ts`), so a list already scrolling is never stolen.
  * - **The row is narrowed, not translated**: the actions' width is taken from
  *   the row's right margin (`swipeReveal`, `swipeRevealTo`), so the title keeps
  *   its left inset and is cut with «…»; the chevron hides on the open row
@@ -28,10 +32,20 @@ export const SWIPE_ACTION_WIDTH = 76;
 export const SWIPE_ACTIONS_WIDTH = 2 * SWIPE_ACTION_WIDTH;
 /** A release this fast (pt/ms) leftward opens, rightward closes, whatever the distance. */
 export const SWIPE_FLING = 0.5;
+/**
+ * How far the list may move (pt) with a row open before the row closes (F14,
+ * owner's «~40 pt»): half a `size.rowSession` row. Strictly MORE than this
+ * closes, so a 40 pt scroll does not (docs/fix/swipe-axis-lock.md).
+ */
+export const SWIPE_SCROLL_CLOSE = 40;
 
-/** Does this row claim the pan? `isOpen`: this row's actions are showing. */
-export function swipeClaims(dx: number, dy: number, isOpen: boolean): boolean {
-  if (!swipeIsHorizontal(dx, dy)) {
+/**
+ * Does this row claim the pan? `isOpen`: this row's actions are showing.
+ * `rowMay` false → never: the list is already scrolling, and one iOS pan cannot
+ * serve both (the screen's axis lock, `axis-lock.ts`).
+ */
+export function swipeClaims(dx: number, dy: number, isOpen: boolean, rowMay = true): boolean {
+  if (!rowMay || !swipeIsHorizontal(dx, dy)) {
     return false;
   }
   return dx < 0 || isOpen;
@@ -77,16 +91,20 @@ export function swipeRelease(
   return { open: -swipeOffset(dx, isOpen, width) > width / 3 };
 }
 
-/** Which row is open on the screen: at most one. */
+/** Which row is open on the screen: at most one, and where the list was when it opened. */
 export interface SwipeState {
   readonly open: string | null;
+  /** The list's `contentOffset.y` when it settled open (null while none is). */
+  readonly openedAt: number | null;
 }
 
 export type SwipeEvent =
-  /** A release settled a row open or closed. */
-  | { readonly type: "settled"; readonly id: string; readonly open: boolean }
-  /** The list scrolled, or a tap landed outside the open row. */
+  /** A release settled a row open or closed (`y`: the list's offset at that moment). */
+  | { readonly type: "settled"; readonly id: string; readonly open: boolean; readonly y: number }
+  /** A tap landed outside the open row. */
   | { readonly type: "dismiss" }
+  /** The list scrolled to `y`: a REAL move closes the open row (F14, `SWIPE_SCROLL_CLOSE`). */
+  | { readonly type: "scrolled"; readonly y: number }
   /** One of the open row's actions was tapped: the row closes (the action runs elsewhere). */
   | { readonly type: "action"; readonly id: string };
 
@@ -95,12 +113,24 @@ export function swipeReduce(state: SwipeState, event: SwipeEvent): SwipeState {
     case "settled":
       if (event.open) {
         // Opening one row closes any other (F13).
-        return state.open === event.id ? state : { open: event.id };
+        return state.open === event.id && state.openedAt === event.y
+          ? state
+          : { open: event.id, openedAt: event.y };
       }
-      return state.open === event.id ? { open: null } : state;
+      return state.open === event.id ? { open: null, openedAt: null } : state;
     case "dismiss":
-      return state.open === null ? state : { open: null };
+      return state.open === null ? state : { open: null, openedAt: null };
+    case "scrolled":
+      // A small scroll (a touch's own jitter, a bounce) keeps the row; only a
+      // real move since it opened closes it — up or down.
+      if (state.open === null) {
+        return state;
+      }
+      if (state.openedAt !== null && Math.abs(event.y - state.openedAt) <= SWIPE_SCROLL_CLOSE) {
+        return state;
+      }
+      return { open: null, openedAt: null };
     case "action":
-      return state.open === event.id ? { open: null } : state;
+      return state.open === event.id ? { open: null, openedAt: null } : state;
   }
 }

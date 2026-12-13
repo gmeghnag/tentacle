@@ -139,6 +139,16 @@ const TAP_SESSION = "_tap-session.yaml";
 const TAP_SESSION_CALL =
   /- runFlow:\n {4}file: _tap-session\.yaml\n {4}env:\n {6}SESSION_ID: (\S+)\n/g;
 
+/**
+ * The shared tap that CLOSES an open swipe row (fix/swipe-axis-lock, review
+ * finding 1): one tap, no scroll, so it cannot close the row first (F14).
+ */
+const CLOSE_ROW = "_close-swipe-row.yaml";
+
+/** A `runFlow` of the shared close, with the session id it is given. */
+const CLOSE_ROW_CALL =
+  /- runFlow:\n {4}file: _close-swipe-row\.yaml\n {4}env:\n {6}SESSION_ID: (\S+)\n/g;
+
 /** A subflow's steps (after its `---`), with `${SESSION_ID}` set to `id`. */
 function subflowSteps(file: string, id: string): string {
   const body = readFileSync(join(FLOWS_DIR, file), "utf8");
@@ -1395,7 +1405,10 @@ describe("the shared session open (docs/fix/e2e-flaky-flows.md)", () => {
     // docs/feat/sessions-swipe.md) is not a row tap.
     const ROW_TAP = /- tapOn:\n {4}id: "session-\$\{[A-Z0-9_.a-zA-Z]+\}"\n/;
     const tapping = files.filter(
-      (f) => f !== TAP_SESSION && ROW_TAP.test(readFileSync(join(FLOWS_DIR, f), "utf8")),
+      (f) =>
+        f !== TAP_SESSION &&
+        f !== CLOSE_ROW &&
+        ROW_TAP.test(readFileSync(join(FLOWS_DIR, f), "utf8")),
     );
     expect(tapping).toEqual([]);
   });
@@ -1405,6 +1418,34 @@ describe("the shared session open (docs/fix/e2e-flaky-flows.md)", () => {
     expect(body).toContain("    centerElement: true\n");
     expect(body).toMatch(/\n {4}waitToSettleTimeoutMs: \d+\n/);
     expect(body.match(/- tapOn:/g)?.length).toBe(1);
+  });
+
+  test("`_close-swipe-row` is ONE tap and NEVER scrolls (a scroll would close the row)", () => {
+    // Review finding 1: `_tap-session` scrolls before it taps, and a scroll of
+    // more than 40 pt closes the open row (F14) — the tap then OPENS the
+    // session instead of closing the row. Mutation: add a scroll → red.
+    const body = readFileSync(join(FLOWS_DIR, CLOSE_ROW), "utf8");
+    expect(body.match(/- tapOn:/g)?.length).toBe(1);
+    expect(body).not.toContain("scrollUntilVisible");
+    expect(body).toContain('id: "session-${SESSION_ID}"');
+  });
+
+  test("every `_close-swipe-row` call passes a SESSION_ID", () => {
+    for (const f of files) {
+      const text = readFileSync(join(FLOWS_DIR, f), "utf8");
+      const named = text.split(`file: ${CLOSE_ROW}`).length - 1;
+      const wellFormed = [...text.matchAll(CLOSE_ROW_CALL)].length;
+      expect({ f, named }).toEqual({ f, named: wellFormed });
+    }
+  });
+
+  test("flow 60 closes its open rows with `_close-swipe-row`, never `_tap-session`", () => {
+    // Its two closes are taps on a row that is ALREADY open: `_tap-session`
+    // would scroll (>40 pt) and close it first, then the tap would OPEN it.
+    // Mutation: put one of them back to `_tap-session` → red.
+    const body = readFileSync(join(FLOWS_DIR, "60-sessions-swipe.yaml"), "utf8");
+    expect(body).not.toContain("file: _tap-session.yaml");
+    expect(body.match(/file: _close-swipe-row\.yaml/g)?.length).toBe(2);
   });
 
   test("`_open-session` runs `_tap-session` once, then waits for the session view", () => {

@@ -65,6 +65,7 @@ import type { AppLogField } from "../app-log.ts";
 import { ARTIFACT_SEEN } from "../artifact-seen-expo.ts";
 import { seenFor } from "../artifact-seen-store.ts";
 import { ASK_DETENT, ASK_PARKS, askPresented, parkKey } from "../ask-park.ts";
+import { listMayScroll } from "../axis-lock.ts";
 import { CHART_SETTINGS } from "../chart-settings-expo.ts";
 import type { ChartSettings } from "../chart-settings-store.ts";
 import { composeRowsMoved } from "../compose-motion.ts";
@@ -200,6 +201,7 @@ import { type ListItem, isOpen, listData, toggleOpen } from "../tool-steps.ts";
 import { type ToolsSegmentId, toolsSummary } from "../tools-view.ts";
 import { type CellEnv, cellDataOf } from "../transcript-cell.ts";
 import type { Row } from "../transcript-rows.ts";
+import { AxisLockContext, useAxisLockState } from "../ui/AxisLock.tsx";
 import { EmptyState } from "../ui/EmptyState.tsx";
 import { useAccessibilityFlags } from "../ui/FloatingActivity.tsx";
 import { Icon } from "../ui/Icon.tsx";
@@ -552,6 +554,9 @@ export function SessionScreen({
   // end, padding included — bug 3); the screen only reports the list's native
   // sizes and scroll metrics (a DRAG is the person's) and performs the scroll.
   const list = useRef<FlatList<ListItem>>(null);
+  // One axis at a time (docs/fix/swipe-axis-lock.md): SwipeTime rows and this
+  // list share it; `listScrollable` is its only rendered bit.
+  const axis = useAxisLockState();
   // The sticky step row's decision, re-run on every scroll event (assigned below,
   // once the rows and the open state exist) and the key it currently shows.
   const recomputeSticky = useRef<() => void>(() => undefined);
@@ -2067,251 +2072,264 @@ export function SessionScreen({
     closeActivity,
   };
   return (
-    <View
-      ref={frame}
-      style={[styles.screen, { backgroundColor: palette.page }]}
-      onLayout={measureTop}
-      // After bubbling: a touch the live scene block did not see first is «outside».
-      onTouchStart={(e) =>
-        scene3dLive.dispatch({ t: "touchScreen", stamp: touchStamp(e.nativeEvent) })
-      }
-    >
-      {/* The ONE hidden mermaid renderer of this screen (model-diagrams D6). */}
-      <DiagramRenderer />
-      {/* The ONE hidden scene3d poster renderer of this screen (scene3d-phone-viewer). */}
-      <Scene3dPosterRenderer />
-      <KeyboardAvoidingView
-        testID="session-view"
-        style={styles.screen}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-        keyboardVerticalOffset={offsetTop}
+    <AxisLockContext.Provider value={axis.value}>
+      <View
+        ref={frame}
+        style={[styles.screen, { backgroundColor: palette.page }]}
+        onLayout={measureTop}
+        // After bubbling: a touch the live scene block did not see first is «outside».
+        onTouchStart={(e) =>
+          scene3dLive.dispatch({ t: "touchScreen", stamp: touchStamp(e.nativeEvent) })
+        }
       >
-        <HeaderPane
-          store={store}
-          palette={palette}
-          actions={paneActions}
-          hasDrawer={onOpenDrawer !== undefined}
-          pillShown={pillShown}
-          pillLabel={activityVm.badgeLabel}
-          pillRunning={activityVm.count > 0}
-          pillA11y={activityVm.accessibilityLabel}
-        />
-        <View
+        {/* The ONE hidden mermaid renderer of this screen (model-diagrams D6). */}
+        <DiagramRenderer />
+        {/* The ONE hidden scene3d poster renderer of this screen (scene3d-phone-viewer). */}
+        <Scene3dPosterRenderer />
+        <KeyboardAvoidingView
+          testID="session-view"
           style={styles.screen}
-          onLayout={(event) => {
-            const { width, height } = event.nativeEvent.layout;
-            setBand({ width, height });
-          }}
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+          keyboardVerticalOffset={offsetTop}
         >
-          {/* Item 1 (docs/fix/mobile-open-at-end.md): the list is laid out and
+          <HeaderPane
+            store={store}
+            palette={palette}
+            actions={paneActions}
+            hasDrawer={onOpenDrawer !== undefined}
+            pillShown={pillShown}
+            pillLabel={activityVm.badgeLabel}
+            pillRunning={activityVm.count > 0}
+            pillA11y={activityVm.accessibilityLabel}
+          />
+          <View
+            style={styles.screen}
+            onLayout={(event) => {
+              const { width, height } = event.nativeEvent.layout;
+              setBand({ width, height });
+            }}
+          >
+            {/* Item 1 (docs/fix/mobile-open-at-end.md): the list is laid out and
               scrolled to its end HIDDEN, and shown once the end stops moving —
               so a long history is never seen scrolling through. */}
-          <View style={settling ? styles.hidden : styles.screen}>
-            <FlatList
-              ref={list}
-              CellRendererComponent={MeasuredCell}
-              testID="transcript"
-              strictMode
-              data={data}
-              maxToRenderPerBatch={landingBatch(settling)}
-              keyExtractor={(item: ListItem) => item.key}
-              renderItem={renderCell}
-              extraData={cellEnv}
-              // The live "Thinking…" node, the compaction slot and the pending
-              // bubbles, under the rows so their keys never shift.
-              ListFooterComponent={tailFooter}
-              onViewableItemsChanged={onViewable}
-              viewabilityConfig={{ itemVisiblePercentThreshold: 10 }}
-              contentContainerStyle={
-                data.length === 0
-                  ? styles.emptyList
-                  : [
-                      styles.list,
-                      // Row 17: the list's end clears a hub resting at the bottom.
-                      {
-                        paddingBottom: listEndPadding({
-                          mode: activitySettings.mode,
-                          position: activitySettings.position,
-                          bounds: band,
-                          enabled: listEndOn(activitySettings),
-                        }),
-                      },
-                    ]
-              }
-              keyboardDismissMode="interactive"
-              keyboardShouldPersistTaps="handled"
-              scrollEnabled={listScrollEnabled(scene3dLiveState)}
-              onScroll={onScroll}
-              scrollEventThrottle={32}
-              onScrollBeginDrag={() => {
-                dragging.current = true;
-                scrollEvent("begin");
-                scene3dLive.dispatch({ t: "scrollBegin" });
-              }}
-              // Pull-to-refresh (item 3): the owner's own recovery — re-read the
-              // session from the daemon. The look is the chrome's, the decision is
-              // `controller.resync()`'s (never a second session path).
-              refreshControl={
-                <RefreshControl
-                  refreshing={rowsSlice.refreshing}
-                  onRefresh={() => {
-                    // A re-attach lands silently at the end (item 1): never a second
-                    // visible scroll through the transcript.
-                    landing.current = reattachLanding(followRef.current.following);
-                    void controller.resync();
-                  }}
-                  tintColor={palette.sec}
-                />
-              }
-              onScrollEndDrag={() => {
-                dragging.current = false;
-                scrollEvent("end");
-              }}
-              onMomentumScrollBegin={() => {
-                dragging.current = true;
-                scrollEvent("begin");
-              }}
-              onMomentumScrollEnd={() => {
-                dragging.current = false;
-                scrollEvent("end");
-              }}
-              onContentSizeChange={onContentSize}
-              onLayout={onListLayout}
-              onScrollToIndexFailed={(info) => {
-                // "Show in chat" on a row not rendered yet (no `getItemLayout`):
-                // jump near it by the average row, then try once more.
-                list.current?.scrollToOffset({
-                  offset: info.averageItemLength * info.index,
-                  animated: false,
-                });
-                if (showRetry.current) {
-                  showRetry.current = false;
-                  setTimeout(() => {
-                    list.current?.scrollToIndex({
-                      index: info.index,
-                      animated: true,
-                      viewPosition: 0.2,
-                    });
-                  }, 50);
+            <View style={settling ? styles.hidden : styles.screen}>
+              <FlatList
+                ref={list}
+                CellRendererComponent={MeasuredCell}
+                testID="transcript"
+                strictMode
+                data={data}
+                maxToRenderPerBatch={landingBatch(settling)}
+                keyExtractor={(item: ListItem) => item.key}
+                renderItem={renderCell}
+                extraData={cellEnv}
+                // The live "Thinking…" node, the compaction slot and the pending
+                // bubbles, under the rows so their keys never shift.
+                ListFooterComponent={tailFooter}
+                onViewableItemsChanged={onViewable}
+                viewabilityConfig={{ itemVisiblePercentThreshold: 10 }}
+                contentContainerStyle={
+                  data.length === 0
+                    ? styles.emptyList
+                    : [
+                        styles.list,
+                        // Row 17: the list's end clears a hub resting at the bottom.
+                        {
+                          paddingBottom: listEndPadding({
+                            mode: activitySettings.mode,
+                            position: activitySettings.position,
+                            bounds: band,
+                            enabled: listEndOn(activitySettings),
+                          }),
+                        },
+                      ]
                 }
-              }}
-              ListEmptyComponent={
-                // minHeight: with the mascot the empty view has no child while open, and a
-                // 0-height view is "not visible" to XCUITest (flow 34-hub-new asserts it).
-                <View testID="transcript-empty" style={{ minHeight: 1 }}>
-                  {rowsSlice.status.phase === "opening" ? (
-                    <EmptyState palette={palette} loading title="Opening the session…" />
-                  ) : null}
-                </View>
-              }
-            />
-            <StickyHost ref={stickyHost} palette={palette} onCollapse={collapseSticky} />
-          </View>
-          {/* tentacle's entrance (docs/feat/mobile-mascot-scenes.md): one scene per
+                keyboardDismissMode="interactive"
+                keyboardShouldPersistTaps="handled"
+                scrollEnabled={listScrollEnabled(scene3dLiveState) && listMayScroll(axis.lock)}
+                onScroll={onScroll}
+                scrollEventThrottle={32}
+                onTouchStart={(event) => {
+                  // A new FIRST finger clears any lock a lost release left
+                  // behind (the Sessions list does the same): otherwise a
+                  // leaked `list` lock keeps the time swipe dead until remount.
+                  if (event.nativeEvent.touches.length <= 1) {
+                    axis.value.dispatch({ type: "touchStart" });
+                  }
+                }}
+                onScrollBeginDrag={() => {
+                  dragging.current = true;
+                  scrollEvent("begin");
+                  scene3dLive.dispatch({ t: "scrollBegin" });
+                  // One axis at a time (docs/fix/swipe-axis-lock.md).
+                  axis.value.dispatch({ type: "listDrag" });
+                }}
+                // Pull-to-refresh (item 3): the owner's own recovery — re-read the
+                // session from the daemon. The look is the chrome's, the decision is
+                // `controller.resync()`'s (never a second session path).
+                refreshControl={
+                  <RefreshControl
+                    refreshing={rowsSlice.refreshing}
+                    onRefresh={() => {
+                      // A re-attach lands silently at the end (item 1): never a second
+                      // visible scroll through the transcript.
+                      landing.current = reattachLanding(followRef.current.following);
+                      void controller.resync();
+                    }}
+                    tintColor={palette.sec}
+                  />
+                }
+                onScrollEndDrag={() => {
+                  dragging.current = false;
+                  scrollEvent("end");
+                  axis.value.dispatch({ type: "fingerUp" });
+                }}
+                onMomentumScrollBegin={() => {
+                  dragging.current = true;
+                  scrollEvent("begin");
+                }}
+                onMomentumScrollEnd={() => {
+                  dragging.current = false;
+                  scrollEvent("end");
+                }}
+                onContentSizeChange={onContentSize}
+                onLayout={onListLayout}
+                onScrollToIndexFailed={(info) => {
+                  // "Show in chat" on a row not rendered yet (no `getItemLayout`):
+                  // jump near it by the average row, then try once more.
+                  list.current?.scrollToOffset({
+                    offset: info.averageItemLength * info.index,
+                    animated: false,
+                  });
+                  if (showRetry.current) {
+                    showRetry.current = false;
+                    setTimeout(() => {
+                      list.current?.scrollToIndex({
+                        index: info.index,
+                        animated: true,
+                        viewPosition: 0.2,
+                      });
+                    }, 50);
+                  }
+                }}
+                ListEmptyComponent={
+                  // minHeight: with the mascot the empty view has no child while open, and a
+                  // 0-height view is "not visible" to XCUITest (flow 34-hub-new asserts it).
+                  <View testID="transcript-empty" style={{ minHeight: 1 }}>
+                    {rowsSlice.status.phase === "opening" ? (
+                      <EmptyState palette={palette} loading title="Opening the session…" />
+                    ) : null}
+                  </View>
+                }
+              />
+              <StickyHost ref={stickyHost} palette={palette} onCollapse={collapseSticky} />
+            </View>
+            {/* tentacle's entrance (docs/feat/mobile-mascot-scenes.md): one scene per
               EMPTY session, drawn OVER the (transparent) empty transcript. The
               band's own edges clip it — behind the header above, behind the
               composer below — and it unmounts the moment a row arrives (owner
               decision 5). */}
-          {showsScene({ phase: rowsSlice.status.phase, rowCount: data.length }) && !settling ? (
-            <MascotSceneLayer
-              geometry={band ?? { width: 0, height: 0 }}
-              reduceMotion={a11yFlags.reduceMotion}
-              eyeFade={palette.label}
-            />
-          ) : null}
-          {jumpPill(follow) ? (
-            <Pressable
-              testID="jump-latest"
-              accessibilityRole="button"
-              accessibilityLabel="Jump to latest"
-              onPress={onJump}
-              hitSlop={4}
-              style={[
-                styles.jump,
-                jumpText === null && styles.jumpIcon,
-                {
-                  // fix/qa-2611: above a hub resting at the centre, never under it.
-                  bottom: jumpBottom({
-                    mode: activitySettings.mode,
-                    position: activitySettings.position,
-                    bounds: band,
-                  }),
-                  backgroundColor: palette.glass,
-                  borderColor: palette.glassBorder,
-                  shadowOpacity: palette.shadowOpacity,
-                },
-              ]}
-            >
-              <Icon name="arrow.down" color={palette.accent} size={14} weight="bold" />
-              {jumpText !== null ? (
-                <Text style={[typography.footnote, { color: palette.accent, fontWeight: "600" }]}>
-                  {jumpText}
-                </Text>
-              ) : null}
-            </Pressable>
-          ) : null}
-          {activitySettings.mode === "floating" ? (
-            <HubPane
-              store={store}
-              palette={palette}
-              actions={paneActions}
-              bounds={band}
-              position={activitySettings.position}
-              shown={floatShown}
-              scroll={scrollDim}
-              count={buttonBadge(hubBadgeInput)?.n ?? null}
-              pulse={pulseSeq}
-              accessibilityLabel={hubA11yLabel(hubBadgeInput)}
-              voiceOver={a11yFlags.voiceOver}
-              reduceMotion={a11yFlags.reduceMotion}
-              reduceTransparency={a11yFlags.reduceTransparency}
-              opacity={activitySettings.opacity}
-              fanItems={hub.fan}
-              allItems={hub.all}
-            />
-          ) : null}
-        </View>
-        <ComposerPane
-          store={store}
-          palette={palette}
-          actions={paneActions}
-          voiceState={voiceState}
-          voiceSettings={voiceSettings}
-          deviceLocales={deviceLocales}
-          copyFlash={copyFlash}
-          hubNotice={hubNotice}
-          steerFocus={steerFocus}
-          focusComposer={focusComposer}
-          bottomPadding={bottomPadding}
-        />
-        <SheetsPane
-          store={store}
-          palette={palette}
-          actions={paneActions}
-          owner={owner}
-          deciding={deciding}
-          infoPage={infoPage}
-          expanded={expanded}
-          toolsSegment={toolsSegment}
-          toolsQuery={toolsQuery}
-          toolsExpanded={toolsExpanded}
-          askDetent={askDetent}
-          yields={yields}
-          hubMenuOpen={hubMenu !== null}
-          hubMenuItems={hubMenuItems}
-          menuOpen={menuOpen}
-          menu={menu}
-          selectText={selectText}
-          activityOpen={activityOpen}
-          activityInput={activityInput}
-          detailInput={detailInput}
-          activityFocus={activityFocus}
-          arm={arm}
-          canShow={showIndex !== null}
-          reduceMotion={a11yFlags.reduceMotion}
-        />
-      </KeyboardAvoidingView>
-    </View>
+            {showsScene({ phase: rowsSlice.status.phase, rowCount: data.length }) && !settling ? (
+              <MascotSceneLayer
+                geometry={band ?? { width: 0, height: 0 }}
+                reduceMotion={a11yFlags.reduceMotion}
+                eyeFade={palette.label}
+              />
+            ) : null}
+            {jumpPill(follow) ? (
+              <Pressable
+                testID="jump-latest"
+                accessibilityRole="button"
+                accessibilityLabel="Jump to latest"
+                onPress={onJump}
+                hitSlop={4}
+                style={[
+                  styles.jump,
+                  jumpText === null && styles.jumpIcon,
+                  {
+                    // fix/qa-2611: above a hub resting at the centre, never under it.
+                    bottom: jumpBottom({
+                      mode: activitySettings.mode,
+                      position: activitySettings.position,
+                      bounds: band,
+                    }),
+                    backgroundColor: palette.glass,
+                    borderColor: palette.glassBorder,
+                    shadowOpacity: palette.shadowOpacity,
+                  },
+                ]}
+              >
+                <Icon name="arrow.down" color={palette.accent} size={14} weight="bold" />
+                {jumpText !== null ? (
+                  <Text style={[typography.footnote, { color: palette.accent, fontWeight: "600" }]}>
+                    {jumpText}
+                  </Text>
+                ) : null}
+              </Pressable>
+            ) : null}
+            {activitySettings.mode === "floating" ? (
+              <HubPane
+                store={store}
+                palette={palette}
+                actions={paneActions}
+                bounds={band}
+                position={activitySettings.position}
+                shown={floatShown}
+                scroll={scrollDim}
+                count={buttonBadge(hubBadgeInput)?.n ?? null}
+                pulse={pulseSeq}
+                accessibilityLabel={hubA11yLabel(hubBadgeInput)}
+                voiceOver={a11yFlags.voiceOver}
+                reduceMotion={a11yFlags.reduceMotion}
+                reduceTransparency={a11yFlags.reduceTransparency}
+                opacity={activitySettings.opacity}
+                fanItems={hub.fan}
+                allItems={hub.all}
+              />
+            ) : null}
+          </View>
+          <ComposerPane
+            store={store}
+            palette={palette}
+            actions={paneActions}
+            voiceState={voiceState}
+            voiceSettings={voiceSettings}
+            deviceLocales={deviceLocales}
+            copyFlash={copyFlash}
+            hubNotice={hubNotice}
+            steerFocus={steerFocus}
+            focusComposer={focusComposer}
+            bottomPadding={bottomPadding}
+          />
+          <SheetsPane
+            store={store}
+            palette={palette}
+            actions={paneActions}
+            owner={owner}
+            deciding={deciding}
+            infoPage={infoPage}
+            expanded={expanded}
+            toolsSegment={toolsSegment}
+            toolsQuery={toolsQuery}
+            toolsExpanded={toolsExpanded}
+            askDetent={askDetent}
+            yields={yields}
+            hubMenuOpen={hubMenu !== null}
+            hubMenuItems={hubMenuItems}
+            menuOpen={menuOpen}
+            menu={menu}
+            selectText={selectText}
+            activityOpen={activityOpen}
+            activityInput={activityInput}
+            detailInput={detailInput}
+            activityFocus={activityFocus}
+            arm={arm}
+            canShow={showIndex !== null}
+            reduceMotion={a11yFlags.reduceMotion}
+          />
+        </KeyboardAvoidingView>
+      </View>
+    </AxisLockContext.Provider>
   );
 }
 

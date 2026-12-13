@@ -22,6 +22,44 @@ appId: so.tentacle.app
     file: _shot.yaml
     env:
       SHOT: "60-sessions-swipe-rest"
+# 0b (fix/swipe-axis-lock, finding 1): the actions carry the row's own top
+# hairline, so the separator runs edge to edge. Shot on ALPHA — the IDLE band's
+# LAST row — because the band's FIRST row draws none by design (the band's edge
+# closes it), so it cannot show this. By testID throughout: React Native exposes
+# no text to XCUITest (flow 02), and Archive's label is not even stable
+# (a running session offers "Stop & archive").
+- scrollUntilVisible:
+    element:
+      id: "session-${ALPHA_ID}"
+    direction: DOWN
+    centerElement: true
+    waitToSettleTimeoutMs: 1500
+- swipe:
+    from:
+      id: "session-${ALPHA_ID}"
+    direction: LEFT
+    duration: 500
+- assertVisible:
+    id: "session-${ALPHA_ID}-archive"
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "60-sessions-swipe-top-border"
+# A tap on an open row closes it (F13): ALPHA is not this flow's session. It
+# must be a tap WITHOUT a scroll: `_tap-session`'s centring scroll would close
+# the row first (F14), and the tap would then OPEN it (review finding 1).
+- runFlow:
+    file: _close-swipe-row.yaml
+    env:
+      SESSION_ID: ${ALPHA_ID}
+- assertNotVisible:
+    id: "session-${ALPHA_ID}-delete"
+- scrollUntilVisible:
+    element:
+      id: "session-${SWIPE_ID}"
+    direction: UP
+    centerElement: true
+    waitToSettleTimeoutMs: 1500
 # 1. Swipe → Delete + Archive; nothing fires from the gesture.
 - swipe:
     from:
@@ -39,6 +77,73 @@ appId: so.tentacle.app
     file: _shot.yaml
     env:
       SHOT: "60-sessions-swipe-open"
+# 1b (fix/swipe-axis-lock): the hairline runs over the actions too — ONE line,
+# edge to edge (shot in 0b above, on a non-first row).
+# 1c. A row swipe with a little vertical drift is still the row's: the list
+# cannot scroll while a row holds the lock, so the drift never steals it
+# (finding 2, cause (a)). Close the open row first (a tap, F13; no scroll —
+# see the ALPHA close above), then re-swipe.
+- runFlow:
+    file: _close-swipe-row.yaml
+    env:
+      SESSION_ID: ${SWIPE_ID}
+- assertNotVisible:
+    id: "session-${SWIPE_ID}-delete"
+- swipe:
+    start: "85%, 29%"
+    end: "25%, 32%"
+    duration: 500
+- assertVisible:
+    id: "session-${SWIPE_ID}-delete"
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "60-sessions-swipe-drift"
+# 1d. A SMALL scroll (well under 40 pt) keeps the open row (finding 2, cause (b)).
+- swipe:
+    start: "50%, 70%"
+    end: "50%, 67%"
+    duration: 400
+- assertVisible:
+    id: "session-${SWIPE_ID}-delete"
+- assertVisible:
+    id: "session-${SWIPE_ID}-archive"
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "60-sessions-swipe-small-scroll"
+# 1e. A REAL scroll (over 40 pt) closes it.
+- swipe:
+    start: "50%, 75%"
+    end: "50%, 40%"
+    duration: 500
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "60-sessions-swipe-big-scroll"
+# Scroll back so the closed row is on screen again: the row must be VISIBLE and
+# closed, not merely scrolled out of the frame.
+- swipe:
+    start: "50%, 40%"
+    end: "50%, 75%"
+    duration: 500
+- scrollUntilVisible:
+    element:
+      id: "session-${SWIPE_ID}"
+    direction: UP
+    centerElement: true
+    waitToSettleTimeoutMs: 1500
+- assertVisible:
+    id: "session-${SWIPE_ID}-line"
+- assertNotVisible:
+    id: "session-${SWIPE_ID}-delete"
+- swipe:
+    from:
+      id: "session-${SWIPE_ID}"
+    direction: LEFT
+    duration: 500
+- assertVisible:
+    id: "session-${SWIPE_ID}-archive"
 - tapOn:
     id: "session-${SWIPE_ID}-archive"
 # Asked only when the archive would destroy something (another device on it).
