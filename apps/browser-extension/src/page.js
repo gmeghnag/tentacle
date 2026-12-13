@@ -956,7 +956,18 @@
           : String(text ?? "").slice(0, 200);
       // Step 0: a key-listening widget needs a focused field whose content is
       // SELECTED (so the trusted keys replace it), and says whether it landed.
-      if (msg.phase === "focus") return { value: { facts: f, focused: focusForTyping(el) } };
+      if (msg.phase === "focus") {
+        // A newline is only a key where the field can hold one: on a plain
+        // input Enter would submit the form (Review round 1).
+        const tag = String(el.tagName || "").toUpperCase();
+        return {
+          value: {
+            facts: f,
+            focused: focusForTyping(el),
+            multiline: el.isContentEditable === true || tag === "TEXTAREA",
+          },
+        };
+      }
       if (msg.phase === "check") {
         return {
           value: {

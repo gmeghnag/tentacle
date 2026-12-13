@@ -99,7 +99,10 @@ export function typePlan({
   attachable = true,
   declined = false,
   focused = true,
+  multiline = false,
 }) {
+  // `multiline` is the target's own fact (the focus phase's reply): a textarea
+  // or a contentEditable can hold a newline, a plain input cannot.
   const why = declined
     ? "the debugging bar was cancelled on this tab"
     : !attachable
@@ -109,7 +112,19 @@ export function typePlan({
         : undefined;
   if (why !== undefined) return { via: "value", why };
 
-  const cps = codePoints(text);
+  const raw = codePoints(text);
+  // In a single-line field Enter is an implicit form SUBMIT (Review round 1,
+  // HIGH): a `\n` the model merely put in `text` must never press it — only
+  // `submit` does. Normalise CRLF on a multiline target, drop it otherwise.
+  const cps = multiline
+    ? codePoints(
+        String(text ?? "")
+          .replace(/\r\n/g, "\n")
+          .replace(/\r/g, "\n"),
+      )
+    : raw.filter((ch) => ch !== "\n" && ch !== "\r");
+  // A CRLF shortened by the normalisation was NOT dropped: nothing is said.
+  const droppedBreaks = multiline ? 0 : raw.length - cps.length;
   const head = cps.length > KEYS_MAX ? cps.slice(0, cps.length - KEYS_TAIL).join("") : "";
   const tail = cps.length > KEYS_MAX ? cps.slice(-KEYS_TAIL) : cps;
   const commands = [];
@@ -120,7 +135,12 @@ export function typePlan({
     commands.push(...(ch === "\n" ? ENTER_EVENTS : keyEvents(ch)));
   }
   if (submit) commands.push(...ENTER_EVENTS);
-  return { via: "keys", ...(cps.length > KEYS_MAX ? { bulk: true } : {}), commands };
+  return {
+    via: "keys",
+    ...(cps.length > KEYS_MAX ? { bulk: true } : {}),
+    ...(droppedBreaks > 0 ? { droppedBreaks } : {}),
+    commands,
+  };
 }
 
 /** What one key pair adds to the page's reply budget (a widget may parse per key). */

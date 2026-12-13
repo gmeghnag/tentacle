@@ -1030,10 +1030,14 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
   function howTyped(r: Record<string, unknown>): string {
     const via = str(r.via);
     if (via === "keys") {
-      if (str(r.interrupted) !== "") return ` (as keystrokes — ${str(r.interrupted)})`;
+      const dropped =
+        typeof r.droppedBreaks === "number" && r.droppedBreaks > 0
+          ? "; a line break was dropped: a single-line field cannot hold one"
+          : "";
+      if (str(r.interrupted) !== "") return ` (as keystrokes — ${str(r.interrupted)}${dropped})`;
       return r.bulk === true
-        ? " (as keystrokes; a long text: its first part was set directly)"
-        : " (as keystrokes)";
+        ? ` (as keystrokes; a long text: its first part was set directly${dropped})`
+        : ` (as keystrokes${dropped})`;
     }
     if (via === "value") {
       const why = str(r.why);

@@ -1624,9 +1624,26 @@ describe("type target refusal (Finding 1) and its phases", () => {
     outline(p);
     const r = p.handle({ kind: "type", ref: "e1", text: "Roma Termini", phase: "focus" }).value;
     expect(r.focused).toBe(true);
+    // Review round 1, HIGH: a single-line field cannot take a newline; the
+    // focus reply must say so, or ops would press Enter (a form submit).
+    expect(r.multiline).toBe(false);
     expect(selected).toBe(1);
     expect(field.value).toBe("old"); // focus never writes
     expect(r.facts).toMatchObject({ tag: "input" });
+  });
+
+  test("phase focus says `multiline` for a textarea or a contentEditable", () => {
+    const area = el("textarea", {}, { value: "" });
+    const ce = el("div", { contenteditable: "true" }, { text: "old" });
+    ce.isContentEditable = true;
+    const p = create(docOf([area, ce]));
+    outline(p);
+    expect(p.handle({ kind: "type", ref: "e1", text: "x", phase: "focus" }).value.multiline).toBe(
+      true,
+    );
+    expect(p.handle({ kind: "type", ref: "e2", text: "x", phase: "focus" }).value.multiline).toBe(
+      true,
+    );
   });
 
   test("phase focus reports `focused: false` when another element holds focus", () => {

@@ -317,6 +317,41 @@ directory build) + bench daemon + `repro.ts` v2 on the branch — the execution 
 orchestrator re-runs it and the executor need not launch Chrome (this machine's Chrome carries no
 branch extension). Live use on the owner's Chrome still needs the extension reload after merge.
 
+### Fix round 1
+
+*— claude-code_2-1-332_agent, 2026-12-13*
+
+Review round 1's HIGH and MEDIUM, red first (each run on the unchanged code, failure on the intended
+assertion):
+
+- 7 red: `no newline drop` (typing ×2), `no multiline` (page ×2 + ops ×1), the navigation read-back
+  (ops ×1), the dropped-break wording (tools ×1).
+
+**HIGH — a `\n` submitted a single-line form.** `page.js` `type()`'s `focus` reply now reports
+`multiline` (a `textarea`, or `el.isContentEditable`); `typing.js` `typePlan` takes it: on a
+multiline target CRLF/CR is normalised and `\n` is Enter as before, on a single-line target every
+`\n`/`\r` is DROPPED (counted in `droppedBreaks`, never a key) — only an explicit `submit` presses
+Enter. `ops.js` passes the reply's `multiline` and puts `droppedBreaks` in the result;
+`packages/tools/src/browser.ts` `howTyped` says it («a line break was dropped: a single-line field
+cannot hold one»), never silently. The drop happens before the head/tail split, so a long text's
+newlines go too.
+**MEDIUM — a navigating submit read back as an error.** `ops.js` `typeTrusted`: a failing `check`
+after the keys were sent returns the keys result (`facts` from the focus reply, `via:"keys"`,
+`landed` absent = unknown, `interrupted`/`bulk`/`droppedBreaks` kept) instead of the check's error;
+`act()` then reports the watcher's outcomes (the navigation) — no resubmit bait.
+
+Mutations, each reverted immediately, tree clean after:
+
+- drop the single-line filter (`: raw`) → 3 fail (typing ×2, ops ×1).
+- `if (!check.ok) return check;` → the navigation test fails.
+- `multiline: focus.result?.multiline === false` → the single/multiline ops test fails (wiring).
+- `multiline: tag === "NEVER"` in `page.js` → the page focus test fails.
+- a CRLF on a multiline target (normalised, not dropped) is pinned: no `droppedBreaks`, one Enter.
+
+Gate: `bun test apps/browser-extension/test/{typing,page,ops}.test.ts packages/tools/test/browser-actions.test.ts`
+→ 186 pass / 0 fail; `bunx biome check` on the 8 changed files clean. Full `bun run check` is the
+orchestrator's run.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-13* (fresh context; same model family as the plan author, not the executor)

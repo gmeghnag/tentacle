@@ -41,8 +41,8 @@ describe("typing plan (docs/fix/browser-type-real-input.md)", () => {
     expect(keys(plan)).toEqual(["keyDown:a", "keyUp:a", "keyDown:😀", "keyUp:😀"]);
   });
 
-  test('a newline is Enter (a key), never a key named "\\n"', () => {
-    const plan = typePlan({ text: "a\nb" });
+  test('in a textarea a newline is Enter (a key), never a key named "\\n"', () => {
+    const plan = typePlan({ text: "a\nb", multiline: true });
     expect(keys(plan)).toEqual([
       "keyDown:a",
       "keyUp:a",
@@ -52,6 +52,32 @@ describe("typing plan (docs/fix/browser-type-real-input.md)", () => {
       "keyDown:b",
       "keyUp:b",
     ]);
+    // A CRLF is ONE line break there, and nothing was dropped.
+    const crlf = typePlan({ text: "a\r\nb", multiline: true });
+    expect(keys(crlf).filter((k) => k === "char:Enter")).toHaveLength(1);
+    expect("droppedBreaks" in crlf).toBe(false);
+  });
+
+  // Review round 1, HIGH: Enter on a single-line field is an implicit form
+  // submit. A `\n` the model put in `text` must never submit on its own.
+  test("a newline in a single-line field is DROPPED, never Enter (that submits the form)", () => {
+    const plan = typePlan({ text: "a\nb" });
+    expect(plan).toMatchObject({ via: "keys", droppedBreaks: 1 });
+    expect(keys(plan)).toEqual(["keyDown:a", "keyUp:a", "keyDown:b", "keyUp:b"]);
+    expect(keys(plan)).not.toContain("rawKeyDown:Enter");
+    // A CRLF is two breaks, both dropped; \r never becomes a key of its own either.
+    const crlf = typePlan({ text: "a\r\nb" });
+    expect(crlf).toMatchObject({ droppedBreaks: 2 });
+    expect(keys(crlf)).toEqual(["keyDown:a", "keyUp:a", "keyDown:b", "keyUp:b"]);
+    // `submit` is the ONLY way Enter is pressed on such a field: exactly once.
+    const submitting = typePlan({ text: "a\nb", submit: true });
+    expect(keys(submitting).filter((k) => k === "char:Enter")).toHaveLength(1);
+  });
+
+  test("a long text's newlines are dropped before the head/tail split (single-line)", () => {
+    const plan = typePlan({ text: `${"x".repeat(KEYS_MAX)}\n` });
+    expect(plan).toMatchObject({ via: "keys", droppedBreaks: 1 });
+    expect(plan.commands.some((c) => c.params.key === "Enter")).toBe(false);
   });
 
   test("text over KEYS_MAX: one insertText head, KEYS_TAIL pairs as keys, bulk:true", () => {

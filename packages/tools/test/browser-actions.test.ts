@@ -730,4 +730,13 @@ describe("browser_type says how the text got in", () => {
     expect(cut.content).toContain("interrupted (debugger cancelled)");
     expect(cut.content).not.toContain("value set directly");
   });
+
+  // Review round 1, HIGH: a line break in a single-line field is dropped (Enter
+  // there would submit the form), and the result must say so, never silently.
+  test("a dropped line break is said in the same line", async () => {
+    const dropped = await typed({ via: "keys", landed: true, droppedBreaks: 1 });
+    expect(dropped.content).toContain("a line break was dropped");
+    const plain = await typed({ via: "keys", landed: true });
+    expect(plain.content).not.toContain("line break");
+  });
 });

@@ -974,6 +974,67 @@ describe("browser extension ops — trusted typing", () => {
     ]);
   });
 
+  // Review round 1, HIGH: Enter on a plain <input> is an implicit form submit
+  // with no ask, so a `\n` in `text` must never become Enter there; the focus
+  // phase reports the field's kind.
+  test("a newline presses Enter only in a multiline field; a single-line one drops it", async () => {
+    const single = setup();
+    await opened(single);
+    single.ctl.reply = typingPage();
+    const a = await finish(single, typeOp(single, { tab: 100, text: "a\nb" }));
+    expect(a.ok).toBe(true);
+    expect(a.result.droppedBreaks).toBe(1);
+    expect(single.cmds.map((c) => `${c.params.type}:${c.params.key}`)).toEqual([
+      "keyDown:a",
+      "keyUp:a",
+      "keyDown:b",
+      "keyUp:b",
+    ]);
+
+    const multi = setup();
+    await opened(multi);
+    multi.ctl.reply = typingPage({ multiline: true });
+    const b = await finish(multi, typeOp(multi, { tab: 100, text: "a\nb" }));
+    expect(b.result.via).toBe("keys");
+    expect("droppedBreaks" in b.result).toBe(false);
+    expect(multi.cmds.map((c) => `${c.params.type}:${c.params.key}`)).toContain("char:Enter");
+  });
+
+  // Review round 1, MEDIUM: a submit that NAVIGATES unloads the page the check
+  // would read back. The keys were sent, so an error would make the model
+  // resubmit a form that already went through.
+  test("the read-back cannot run on the NEW page: the keys result stands, outcomes tell", async () => {
+    const s = setup();
+    await opened(s);
+    let checks = 0;
+    s.ctl.reply = (_id, m) => {
+      if (m.kind !== "type") return undefined;
+      if (m.phase === "focus") return { value: { facts: FACTS, focused: true } };
+      if (m.phase === "check") {
+        if (checks++ > 0) return { error: "no element matches e1" };
+        // The Enter submitted: another document, no receiver, then no such ref.
+        s.tabsInfo[100] = {
+          id: 100,
+          url: "https://next.test/",
+          title: "Next",
+          status: "complete",
+        };
+        s.ops.onTabUpdated(100, { status: "loading", url: "https://next.test/" });
+        s.ops.onTabUpdated(100, { status: "complete" });
+        throw new Error("Could not establish connection. Receiving end does not exist.");
+      }
+      return { value: { facts: FACTS, typed: m.text } };
+    };
+    const r = await typeOp(s, { tab: 100, text: "Roma", submit: true });
+    expect(r.ok).toBe(true);
+    expect(r.result.via).toBe("keys");
+    expect("landed" in r.result).toBe(false);
+    expect(r.result.outcomes).toEqual([
+      { kind: "navigated", url: "https://next.test/", title: "Next", loading: false },
+    ]);
+    noLeak(s);
+  });
+
   test("a traced tab keeps its debugger attached: no attach, no detach", async () => {
     const s = setup();
     await opened(s);

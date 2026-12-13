@@ -344,7 +344,9 @@ export function createOps({
       attachable,
       declined: declined.has(op.tab),
       focused,
+      multiline: focus.result?.multiline === true,
     });
+    const breaks = plan.droppedBreaks === undefined ? {} : { droppedBreaks: plan.droppedBreaks };
     if (plan.via === "value") {
       const r = await pageOf("value");
       if (!r.ok) return r;
@@ -364,13 +366,26 @@ export function createOps({
       if (!wasAttached && !tracing.has(op.tab)) await detach(op.tab);
     }
     const check = await pageOf("check");
-    if (!check.ok) return check;
+    if (!check.ok) {
+      // A submit's Enter may have NAVIGATED: the read-back cannot run on the new
+      // page (Review round 1, MEDIUM). The keys were sent, so an error would make
+      // the model resubmit a form that already went through — say how it typed
+      // (landed unknown) and let the watcher's outcomes say where it ended up.
+      return ok({
+        facts: focus.result?.facts,
+        via: "keys",
+        ...(plan.bulk === true ? { bulk: true } : {}),
+        ...(interrupted !== undefined ? { interrupted } : {}),
+        ...breaks,
+      });
+    }
     return ok({
       ...check.result,
       landed: interrupted === undefined && check.result?.landed === true,
       via: "keys",
       ...(plan.bulk === true ? { bulk: true } : {}),
       ...(interrupted !== undefined ? { interrupted } : {}),
+      ...breaks,
     });
   }
 
