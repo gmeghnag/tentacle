@@ -291,3 +291,31 @@ new site and submit a search form, and sees the allow-once rows + the note,
 while a «Delete» click still asks.
 
 ## Review
+
+**Verdict: REQUEST-CHANGES** (round 1)
+
+*— claude-opus-5-5, 2026-12-13* (fresh context; same model family as the plan author, different from the executor)
+
+**Findings**
+1. **MEDIUM — the «always ask» wording rule is bypassed by an Enter-submit.**
+   `packages/browser/src/classify.ts:232-235` marks `type{submit:true}` as
+   `forms` without any `DESTRUCTIVE_RE` check (the wording test runs only for
+   `click`, `:236-248`). Under `navigation+forms` the model types a message
+   into a chat/e-mail composer, or the repo name into a «type the name to
+   delete» box, with `submit: true` → `autoNeed: "forms"` → answered by config,
+   while `key-docs.ts` (browser.autoApprove details) promises «send»/«delete»
+   always ask. Fix: under `type{submit}`, run the wording check on the field's
+   (and, if the probe can name it, the form submitter's) label, or keep
+   `type{submit}` out of `forms` entirely; add the case to the classify table.
+
+**Gate:** `bun run test` 27381 pass · 24 skip · 0 fail (no skip added by the diff);
+`bun run lint` clean; `bun run typecheck` clean; touched files 130/130.
+
+**Mutations (all RED, reverted, tree clean):** config check moved before the
+untrusted-turn rule → J3 red; `browserHard` conjunct dropped → core + J4 red;
+handed-over not `always` → classify red; note on any allow → tools note tests red.
+
+**Attacks tried:** pod-planted `browserConfigAuto` (both rebuild points drop it,
+tested) — holds; web-principal turn — holds; `allow_once` not offered →
+`autoAnswer` returns before labelling — holds; person's allow mislabelled —
+holds (`autoBy` only set in `autoAnswer`); privacy grep of the diff — nothing.
