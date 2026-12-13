@@ -312,4 +312,29 @@ the two touched TS files.
 
 ## Review
 
-*— (reviewer), (date)*
+*— claude-opus-5-5, 2026-12-13* (fresh context; same model family as the plan's author, not the executor)
+
+**Verdict: REQUEST-CHANGES**
+
+1. **HIGH — flow 60 is RED at HEAD, deterministically.** `apps/mobile/e2e/flows/60-sessions-swipe.yaml:48-56`
+   (step 0b): after ALPHA's actions are opened, `_tap-session ALPHA` is supposed to close the row (F13),
+   but it OPENS the Alpha session (failure shot: Alpha's transcript), so the next
+   `scrollUntilVisible session-${SWIPE_ID}` fails. My run `1797158803882` → `GATE FAIL — 0 passed,
+   1 failed` («No visible element found: id: session-…»); the executor's own runs `1797158222828` and
+   `1797158462366` fail identically. The last green (`1797157392087`) predates step 0b. Likely cause:
+   `_tap-session` scrolls before it taps (`centerElement`). On this branch a scroll of more than 40 pt
+   closes the row (F14, `swipe-row.ts:129`), so the tap lands on a closed row and `onOpen` runs
+   (`SessionsScreen.tsx:201`). Fix: put the row tap in the flow itself (`tapOn id`, no scroll), or
+   assert that the row is closed after the scroll. Then re-run until the gate shows `GATE PASS`.
+2. LOW — the transcript list has no `touchStart` reset (`SessionScreen.tsx:2149-2178`). The plan's
+   self-healing failure mode is wired only on Sessions. If the lock leaks to `list`, the time swipe
+   stays dead until the screen remounts. The unmount cleanup covers the `row` case.
+
+**Gate:** touched files: 143 pass / 0 fail (7 files); `bun run lint` clean; `bun run typecheck` clean.
+Full `bun test` not re-run (this review blocks on the e2e).
+**Mutation** (reverted, tree clean afterwards): rowClaim last-wins; threshold `<=`→`<`; transcript
+`&& listMayScroll` dropped; hairline removed. Each one turned a named test red (5 fails in total).
+**Attacks tried:** a `setSwipe` per scroll when no row is open → identity, so no re-render (holds); a
+leaked `row` lock → the unmount cleanup and the Sessions `touchStart` clear it (holds);
+`settled` identity including `openedAt` (holds); a privacy scan of the diff (clean).
+**Executor:** wiring matches the plan; it committed with flow 60 red after its last two runs.
