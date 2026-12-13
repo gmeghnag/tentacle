@@ -1,0 +1,217 @@
+# fix/swipe-axis-lock — Swipe actions keep their top border, and a swipe and a scroll no longer cancel each other
+
+> **Status:** implementation (APPROVED — orchestrator, owner-delegated)
+> **Branch:** `fix/swipe-axis-lock`
+> **Type:** fix · **Size:** M · **Blast:** cross-module · **Suited:** Sonnet executes + standard Review (contained to `apps/mobile`, no protocol/persistence/IO path; two screens share the new lock)
+> **Changelog:** `changelog.d/swipe-axis-lock.fixed.md`
+
+## Context
+
+*— claude-opus-5-5, 2026-12-13*
+
+The owner, on his iPhone (build 17, Sessions screen of the assistant computer), 2026-12-13:
+«1. Manca il contorno in alto al delete/archivia 2. Se faccio swipe per il delete/archivia e per
+sbaglio (legittimo in quanto sensibilissimo) scrollo poco in alto i bottoni delete/archivia
+spariscono; lo stesso comportamento capitava anche con lo swipe per mostrare l'orario di invio di
+un messaggio — si possono disaccoppiare i due trigger/comportamenti, altrimenti ne perde la UX».
+He approved the three changes below («Sì grazie»).
+
+Evidence (owner screenshots, gitignored scratch):
+- `.tentacle/tmp/swipe-axis-lock/owner-1-no-top-border.png` — row «MCP: Blender: ingranaggi»
+  swiped open: the hairline above it stops at x≈565 px where the actions start; there is no top
+  border over Delete/Archive.
+- `.tentacle/tmp/swipe-axis-lock/owner-2-scrolled-actions-gone.png` — after a small accidental
+  scroll: the list moved (scroll indicator visible), the actions are gone.
+
+What the code says (the hypotheses the repro must confirm, AGENTS §1–2):
+1. **Top border.** `Row` draws its separator as an absolute hairline at its OWN top
+   (`apps/mobile/src/ui/Row.tsx:10-12`, `:211-215`, style `:291`). `SwipeRow` NARROWS the row with
+   `marginRight: reveal` (`src/ui/SwipeRow.tsx:141`), so the hairline ends where the actions
+   begin; the actions view (`SwipeRow.tsx:104`, style `:150-157`) draws no top hairline. Layout
+   bug, constant magnitude (exactly the actions' width, 152 pt).
+2. **Actions vanish on a small scroll — cause (b) is certain from source:**
+   `SessionsScreen.tsx:228-229` wires `onScrollBeginDrag={dismissSwipe}` — ANY finger-driven scroll,
+   however short, dispatches `dismiss` (`swipe-row.ts:89`, `:101-102`) → the open row closes. This
+   is F14 as designed (`docs/feat/sessions-swipe.md:288`).
+   **Cause (a), mid-swipe steal, is unproven:** neither `SwipeRow` (no
+   `onPanResponderTerminationRequest`, `SwipeRow.tsx:75-98`) nor `SwipeTime` (which says YES on
+   purpose, `SwipeTime.tsx:83-85`, pinned by `test/swipe-time-wiring.test.ts:29`) keeps the
+   gesture once claimed, and neither list is told a row swipe is live. Whether iOS actually steals
+   it when the finger drifts is to be characterized on the simulator (Execution step 0), not
+   argued. The transcript swipe-to-time has no "open" state (it springs back on release,
+   `SwipeTime.tsx:67-87`), so on the transcript only (a) can apply.
+3. **Reverse coupling:** a row claims a pan on `swipeIsHorizontal` / `claimsPan` alone
+   (`swipe-row.ts:33-38`, `row-swipe.ts:49-58`); nothing says "the list is already scrolling".
+
+**Repro:** to be produced by the executor in Execution step 0 (simulator 0FA4B51F, 402 pt wide,
+build with `XCODE_XCCONFIG_FILE=apps/mobile/e2e/sim-arch.xcconfig`): the three new e2e steps of
+§Tests run on the UNCHANGED code, with screenshots + pass/fail pasted here. Expected on current
+code: small-scroll-keeps-open RED (cause b); drift steps record whether (a) happens.
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-13*
+
+**APPROVED** (orchestrator, owner-delegated 2026-12-13). No choice below weakens an AGENTS §7
+trust rule (UI-only, `apps/mobile`).
+
+### Load-bearing assumption
+
+**A row's claim decision and the list's scroll can both read one synchronous, shared lock.**
+Proof the seams exist: a row's `onMoveShouldSetPanResponder` already reads live state through a
+ref, not a re-render (`SwipeRow.tsx:55-56,76`; `SwipeTime.tsx:58-59,77-78`); a transcript list's
+scroll is already switched off by a pure rule while another gesture owns the touch
+(`SessionScreen.tsx:2143` `scrollEnabled={listScrollEnabled(scene3dLiveState)}`,
+`src/scene3d-live.ts:84-86`) — the same mechanism this fix reuses; a list drag is already
+observable on both screens (`SessionsScreen.tsx:229`, `SessionScreen.tsx:2146-2150`,
+`:2166-2169`). Not provable statically: that `scrollEnabled=false` set at the row's grant lands
+before UIKit's pan begins — Execution step 0/the drift e2e decides it (see Failure modes).
+
+### Preconditions
+
+- Logic in pure modules, components render (AGENTS §7): `swipe-row.ts` and `row-swipe.ts` already
+  own the claim rules (`swipe-row.ts:1-22`, `row-swipe.ts:1-17`); the `.tsx` files are pinned
+  from source because they are unimportable under bun (`test/sessions-swipe-wiring.test.ts:1-11`).
+- At most one open row, closed by a tap elsewhere / another row opening — F13, unchanged
+  (`swipe-row.ts:93-105`; row tap closes, `SessionsScreen.tsx:191`).
+- `HScrollBlock` uses only `canScrollOn`/`ScrollMetrics` from `row-swipe.ts`
+  (`src/ui/HScrollBlock.tsx:25`); `claimsPan`'s existing 3 arguments keep their meaning, so flow
+  52-hscroll-swipe is untouched.
+- The Sessions list already receives every scroll offset (`CompactBar.tsx:69-73`, throttle 16 ms,
+  wired at `SessionsScreen.tsx:227,230`).
+
+### Design
+
+**A. Top border (SwipeRow only).** `SwipeRow` takes `first?: boolean` (passed from
+`SessionsScreen.tsx:176`'s `first`). When `!first`, the actions view draws the same hairline as
+`Row`: absolute, `top: 0`, full actions width, `height: StyleSheet.hairlineWidth`,
+`backgroundColor: palette.sep` (the row is on the grouped band, `ground={palette.band}`,
+`SessionsScreen.tsx:164`, so `sep`, not `sepSheet`). Joined to the row's own hairline it reads as
+one line edge to edge (mockup B, `.tentacle/mockups/sessions-swipe/`).
+
+**B. Axis lock — one new pure module `src/axis-lock.ts`, shared by both screens.**
+```ts
+export type AxisLock = "none" | "row" | "list";
+export type AxisEvent =
+  | { type: "rowClaim" }     // a row was granted a horizontal pan
+  | { type: "listDrag" }     // the list's finger-driven scroll began (onScrollBeginDrag)
+  | { type: "fingerUp" }     // row release/terminate, list onScrollEndDrag
+  | { type: "touchStart" };  // a new first finger on the list: reset (self-healing)
+export function axisReduce(lock: AxisLock, e: AxisEvent): AxisLock; // FIRST claimant wins:
+//   none+rowClaim→row, none+listDrag→list, row+listDrag→row, list+rowClaim→list,
+//   fingerUp/touchStart→none
+export function rowMayClaim(lock: AxisLock): boolean;  // lock !== "list"
+export function listMayScroll(lock: AxisLock): boolean; // lock !== "row"
+```
+- `swipeClaims(dx, dy, isOpen, rowMay = true)` and `claimsPan(delta, hasTime, blockOwns, rowMay = true)`
+  gain one trailing parameter (default keeps every existing caller and test valid): `false` → never claim.
+- Wiring (components only wire): a tiny context `src/ui/AxisLock.tsx`
+  (`AxisLockContext = { read(): AxisLock; dispatch(e: AxisEvent): void }`, default = always
+  `"none"`, no-op dispatch, so any row outside a provider behaves exactly as today). Each screen
+  holds the lock in a ref (read synchronously by `onMoveShouldSetPanResponder`) and mirrors only
+  `listMayScroll(lock)` into a state for `scrollEnabled`:
+  - **SessionsScreen:** `<ScrollView scrollEnabled={listMayScroll(...)} onScrollBeginDrag →
+    listDrag, onScrollEndDrag → fingerUp, onTouchStart (touches.length ≤ 1) → touchStart>`.
+  - **SessionScreen (transcript):** `scrollEnabled={listScrollEnabled(scene3dLiveState) &&
+    listMayScroll(...)}`; add `listDrag` to the existing `onScrollBeginDrag` (`:2146`) and
+    `fingerUp` to the existing `onScrollEndDrag` (`:2166`) — leave `dragging`/`scrollEvent`
+    as they are.
+  - **SwipeRow / SwipeTime:** claim with `rowMayClaim(ctx.read())`; `onPanResponderGrant` →
+    `rowClaim`; release and terminate → `fingerUp`; `onPanResponderTerminationRequest: () =>
+    false` (we hold the responder only while claimed; a FORCED termination — cell recycled,
+    touches cancelled — still fires `onPanResponderTerminate`, which still settles). This reverses
+    `SwipeTime.tsx:83-85`'s YES: its reason ("a scroll that starts first leaves a row stuck
+    off-axis") no longer holds because the list cannot scroll while the row holds the lock. The
+    comment and the pin `test/swipe-time-wiring.test.ts:29` change with it.
+  - SessionScreen re-renders on claim/release only (twice per swipe), never per move.
+
+**C. F14: an open row closes only on a real scroll.** In `swipe-row.ts`:
+- `SWIPE_SCROLL_CLOSE = 40` (pt, ≈ half a `size.rowSession` row).
+- `SwipeState` gains `openedAt: number | null` (the list's y when the row opened);
+  `settled{open:true}` carries `y`; new event `{ type: "scrolled"; y: number }` closes the open row
+  only when `|y − openedAt| > SWIPE_SCROLL_CLOSE` (so 40 keeps it open, 41 closes; up or down,
+  pull-to-refresh's negative y included). `dismiss` (tap elsewhere) and F13 unchanged.
+- SessionsScreen keeps the last `contentOffset.y` in a ref (its `onScroll` composes
+  `compact.onScroll` and dispatches `scrolled`); `onScrollBeginDrag={dismissSwipe}` is removed.
+- `docs/feat/sessions-swipe.md:288` (and the summaries at `:206` and `:381`) say: a scroll of
+  more than 40 pt since the row opened closes it, a smaller one does not (fix/swipe-axis-lock).
+
+#### Orchestrator decisions
+
+1. **Shared `axis-lock.ts` vs a lock per module** → shared (one rule, two screens; recommended).
+2. **How the claimed row stops the list** → BOTH `scrollEnabled=false` while the lock is `row`
+   (the mechanism that actually stops UIKit, precedent `SessionScreen.tsx:2143`) AND
+   termination request `false` (JS-side negotiation). Recommended; the owner's own example.
+3. **F14 threshold** → 40 pt, strictly greater closes (owner's «~40 pt»).
+4. **Self-healing reset** → `touchStart` on the list clears any leaked lock (recommended over a
+   timer).
+
+### Files
+
+1. `apps/mobile/src/axis-lock.ts` (new, pure) + `src/swipe-row.ts` (`rowMay` param, `openedAt`,
+   `scrolled`, `SWIPE_SCROLL_CLOSE`) + `src/row-swipe.ts` (`rowMay` param).
+2. `apps/mobile/src/ui/AxisLock.tsx` (new: context + default only).
+3. `apps/mobile/src/ui/SwipeRow.tsx` (top hairline, `first`, lock wiring, termination false).
+4. `apps/mobile/src/screens/transcript/SwipeTime.tsx` (lock wiring, termination false, a
+   `row-<key>-time-held` inert mark set on RELEASE only, not on terminate — see Tests).
+5. `apps/mobile/src/screens/SessionsScreen.tsx` (provider, scrollEnabled, scroll y → `scrolled`,
+   drop `onScrollBeginDrag={dismissSwipe}`, pass `first`).
+6. `apps/mobile/src/screens/SessionScreen.tsx` (provider, scrollEnabled `&&`, two dispatches).
+7. Tests (below); `apps/mobile/e2e/flows/60-sessions-swipe.yaml` + the time-swipe flow.
+8. `docs/feat/sessions-swipe.md` (F14), `changelog.d/swipe-axis-lock.fixed.md`.
+
+### Failure modes
+
+- **Lock leaks** (row unmounted mid-drag, or `fingerUp` lost) → list unscrollable. Converges:
+  the next first-finger `touchStart` on the list resets to `none`; SwipeRow/SwipeTime also
+  dispatch `fingerUp` from an unmount cleanup if they hold the claim. Unit-tested.
+- **Race: UIKit's pan begins before `scrollEnabled=false` lands** → a few points of scroll after
+  the claim. Then `listDrag` arrives while lock = `row` and is ignored (first wins); on Sessions,
+  C's 40 pt threshold keeps the row open anyway. If the drift e2e stays RED after B, STOP and
+  report (no new native dependency: sessions-swipe rule) — do not stack heuristics.
+- **List momentum then a new touch** → `onScrollBeginDrag`/`onScrollEndDrag` bracket the finger
+  only; momentum does not hold the lock, so a horizontal swipe after a fling can claim.
+- **Pull-to-refresh** negative y counts as scroll distance (abs); a refresh while a row is open
+  keeps it unless > 40 pt.
+- **Rows outside a provider** (any future reuse): default context = today's behaviour.
+- **Horizontal blocks (flow 52)**: `blockOwns` still wins first in `claimsPan`; the list lock is
+  only consulted for rows.
+- **Back-swipe / alerts** force-cancel touches → `onPanResponderTerminate` → settle + `fingerUp`.
+
+### Tests
+
+Red first, on the property's assertion (AGENTS §4/§9); confirm non-vacuity by mutation.
+- `test/axis-lock.test.ts` (new): first claimant wins both ways (`row`+`listDrag` stays `row`;
+  `list`+`rowClaim` stays `list`); `fingerUp`/`touchStart` reset; `rowMayClaim`/`listMayScroll`.
+- `test/sessions-swipe.test.ts`: `swipeClaims(-30, 2, false, false)` → false (and the default 3-arg
+  call unchanged); `scrolled` at 39 pt and 40 pt keeps open, 41 pt closes, −41 pt closes;
+  `scrolled` with nothing open is identity; `dismiss` still closes (existing `:208`).
+- `test/row-swipe.test.ts`: `claimsPan({dx:-40,dy:2}, true, false, false)` → false; 3-arg calls
+  unchanged.
+- Wiring pins (`test/sessions-swipe-wiring.test.ts`, `test/swipe-time-wiring.test.ts`): actions
+  view has a top hairline when `!first`; both rows set `onPanResponderTerminationRequest: () =>
+  false` and pass `rowMayClaim(`; SessionsScreen no longer has `onScrollBeginDrag={dismissSwipe}`
+  and passes `scrollEnabled={listMayScroll(`; SessionScreen `scrollEnabled` contains
+  `listMayScroll(`. (`:29`'s `=> true` pin is replaced, with the reason above.)
+- **E2E** (simulator 0FA4B51F, 402 pt): in `60-sessions-swipe.yaml` after the first open, before
+  Archive, using `scrollUntilVisible … centerElement: true` so the row sits at ≈50 % height:
+  (1) re-swipe a closed row with drift — `swipe: start: "85%, 50%", end: "25%, 53%"` → actions
+  visible; (2) small scroll on the list (`start: "50%, 70%", end: "50%, 67%"`, < 40 pt) → actions
+  still visible; (3) big scroll (`"50%, 75%"` → `"50%, 40%"`) → actions not visible; shots
+  `60-sessions-swipe-top-border`, `-drift`, `-small-scroll`, `-big-scroll`. (3) requires a list
+  taller than the screen — the flow's environment must have enough sessions; if not, (3) is
+  skipped with a stated reason, never weakened. Transcript: in the time-swipe flow (52's text
+  row `r5`), a LEFT swipe with drift (`start/end` with ~3 % vertical) → `row-r5-time-held`
+  visible (set on release only, so a mid-swipe steal leaves it absent — that is what makes it
+  red on the old code if (a) happens; `-time-claimed` alone cannot, it is set at grant).
+  Flow 52 and 57 stay green.
+- Before/after screenshots pasted into Execution. Full `bun run check` before Review.
+- Live use on the owner's iPhone stays pending after merge (AGENTS §10).
+
+## Execution
+
+*— (executor), (date)*
+
+## Review
+
+*— (reviewer), (date)*
