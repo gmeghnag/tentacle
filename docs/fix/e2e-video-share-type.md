@@ -104,3 +104,14 @@ Not in scope: flow 60-sessions-swipe failed once in the full gate and passed alo
 (`[Passed] 60-sessions-swipe (1m 40s)`) — a load flake, left as is.
 
 ## Review
+
+### Round 1
+
+*— claude-opus-5-5, 2026-12-13*
+
+Verdict: PASS. Diff is test-only (one Maestro step + comment, plus this doc); no §7 invariant touched.
+- Green re-run here: `GATE PASS — 1 passed, 0 failed, 0 known-bug, 0 quarantined (of 1; 60 s)` (62-video-artifact, iOS 26, run 1797142057831).
+- Red on main: documented in Execution (2/2 runs, `".*(MPEG-4|\.mp4).*" is visible` false); not re-run.
+- Non-vacuity: mutation B (share copy as `.bin` → red at «Save Video») is recorded in Execution; not re-run by me. `assertNotVisible .bin` kept.
+- Privacy grep of the diff: no IPs, user/host names or key paths. No HIGH/MEDIUM findings.
+- Residual risk (low): «Save Video» is an iOS-26 English label; an OS/locale change turns the flow red, not silently green.
