@@ -364,6 +364,11 @@ describe("S5a sampling defaults reach the factory", () => {
             temperature: 0.3,
             topP: 0.9,
             reasoningEffort: "off",
+            topK: 20,
+            minP: 0.05,
+            presencePenalty: 1.5,
+            frequencyPenalty: 0.7,
+            repetitionPenalty: 1.1,
           }),
         },
       },
@@ -376,6 +381,11 @@ describe("S5a sampling defaults reach the factory", () => {
     expect(made.temperature).toBe(0.3);
     expect(made.topP).toBe(0.9);
     expect(made.reasoningEffort).toBe("off");
+    expect(made.topK).toBe(20);
+    expect(made.minP).toBe(0.05);
+    expect(made.presencePenalty).toBe(1.5);
+    expect(made.frequencyPenalty).toBe(0.7);
+    expect(made.repetitionPenalty).toBe(1.1);
   });
 
   test("forEntry passes the entry's temperature/topP/reasoningEffort", () => {
@@ -391,6 +401,11 @@ describe("S5a sampling defaults reach the factory", () => {
           temperature: 0.2,
           topP: 0.9,
           reasoningEffort: "low",
+          topK: 20,
+          minP: 0.05,
+          presencePenalty: 1.5,
+          frequencyPenalty: 0.7,
+          repetitionPenalty: 1.1,
         }),
       },
     };
@@ -399,18 +414,38 @@ describe("S5a sampling defaults reach the factory", () => {
     expect(made.temperature).toBe(0.2);
     expect(made.topP).toBe(0.9);
     expect(made.reasoningEffort).toBe("low");
+    expect(made.topK).toBe(20);
+    expect(made.minP).toBe(0.05);
+    expect(made.presencePenalty).toBe(1.5);
+    expect(made.frequencyPenalty).toBe(0.7);
+    expect(made.repetitionPenalty).toBe(1.1);
   });
 
   test("forId passes the main model's values, and an unset one stays absent", () => {
     const f = spyFactory();
     createModelProviders(
-      { ...config, temperature: 0.3, topP: 0.8, reasoningEffort: "high" },
+      {
+        ...config,
+        temperature: 0.3,
+        topP: 0.8,
+        reasoningEffort: "high",
+        topK: 20,
+        minP: 0.05,
+        presencePenalty: 1.5,
+        frequencyPenalty: 0.7,
+        repetitionPenalty: 1.1,
+      },
       f.create,
     ).forId("gpt-x");
     const made = madeOnce(f);
     expect(made.temperature).toBe(0.3);
     expect(made.topP).toBe(0.8);
     expect(made.reasoningEffort).toBe("high");
+    expect(made.topK).toBe(20);
+    expect(made.minP).toBe(0.05);
+    expect(made.presencePenalty).toBe(1.5);
+    expect(made.frequencyPenalty).toBe(0.7);
+    expect(made.repetitionPenalty).toBe(1.1);
 
     const bare = spyFactory();
     createModelProviders(config, bare.create).forId("gpt-y");
@@ -418,5 +453,10 @@ describe("S5a sampling defaults reach the factory", () => {
     expect("temperature" in plain).toBe(false);
     expect("topP" in plain).toBe(false);
     expect("reasoningEffort" in plain).toBe(false);
+    expect("topK" in plain).toBe(false);
+    expect("minP" in plain).toBe(false);
+    expect("presencePenalty" in plain).toBe(false);
+    expect("frequencyPenalty" in plain).toBe(false);
+    expect("repetitionPenalty" in plain).toBe(false);
   });
 });

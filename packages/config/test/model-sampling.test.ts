@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CONFIG_FILENAME } from "../src/defaults.ts";
 import { loadConfig } from "../src/load.ts";
+import { withMainEntry } from "../src/models.ts";
 import { FileConfigSchema } from "../src/schema.ts";
 
 let dir: string;
@@ -161,5 +162,116 @@ describe("the START model takes its entry's sampling values (withMainEntry)", ()
     // Unset on the entry, so it inherits the main value (like `maxTokens`).
     expect(cfg.topP).toBe(0.9);
     expect(cfg.reasoningEffort).toBe("low");
+  });
+});
+
+describe("the five extra sampling keys (docs/feat/model-sampling-params.md)", () => {
+  test("boundaries parse on `model`, `models.*` and `providers.*.models.*`", () => {
+    const atBounds = {
+      topK: 1,
+      minP: 0,
+      presencePenalty: -2,
+      frequencyPenalty: 2,
+      repetitionPenalty: 0.5,
+    };
+    expect(FileConfigSchema.safeParse({ model: atBounds }).success).toBe(true);
+    expect(FileConfigSchema.safeParse({ model: atBounds, models: { a: atBounds } }).success).toBe(
+      true,
+    );
+    expect(
+      FileConfigSchema.safeParse({
+        model: "qwen",
+        providers: {
+          home: {
+            baseURL: "http://127.0.0.1:11434/v1",
+            models: { qwen: { id: "q", ...atBounds } },
+          },
+        },
+      }).success,
+    ).toBe(true);
+  });
+
+  test("out of range and a non-integer topK are refused", () => {
+    for (const model of [
+      { topK: 0 },
+      { topK: 2.5 },
+      { minP: 1.5 },
+      { minP: -0.1 },
+      { presencePenalty: -3 },
+      { presencePenalty: 2.1 },
+      { frequencyPenalty: -3 },
+      { frequencyPenalty: 2.1 },
+      { repetitionPenalty: 0 },
+      { repetitionPenalty: -1 },
+    ]) {
+      expect(FileConfigSchema.safeParse({ model }).success).toBe(false);
+    }
+  });
+
+  test("an old-shape entry inherits the main values; a new-shape alias inherits none", async () => {
+    const cfg = await load({
+      model: {
+        baseURL: "http://file/v1",
+        model: "m",
+        topK: 20,
+        minP: 0.05,
+        presencePenalty: 1.5,
+        frequencyPenalty: 0.5,
+        repetitionPenalty: 1.1,
+      },
+      models: {
+        own: { topK: 40 },
+        inherited: { model: "x" },
+      },
+    });
+    expect(cfg.models.own?.topK).toBe(40);
+    expect(cfg.models.own?.minP).toBe(0.05);
+    expect(cfg.models.inherited?.presencePenalty).toBe(1.5);
+    expect(cfg.models.inherited?.repetitionPenalty).toBe(1.1);
+
+    const aliased = await load({
+      providers: {
+        home: {
+          baseURL: "http://127.0.0.1:11434/v1",
+          models: {
+            qwen: { id: "qwen3:8b", topK: 20, presencePenalty: 1.5 },
+            plain: { id: "qwen3:32b" },
+          },
+        },
+      },
+      model: "qwen",
+    });
+    expect(aliased.models.qwen?.topK).toBe(20);
+    expect(aliased.models.qwen?.presencePenalty).toBe(1.5);
+    expect(aliased.models.plain?.topK).toBeUndefined();
+    expect(aliased.models.plain?.presencePenalty).toBeUndefined();
+    // The start model (the alias) carries its own values.
+    expect(aliased.topK).toBe(20);
+    expect(aliased.presencePenalty).toBe(1.5);
+  });
+
+  test("withMainEntry takes the entry's values and drops the main model's", async () => {
+    const cfg = await load({
+      model: "qwen",
+      providers: {
+        home: {
+          baseURL: "http://127.0.0.1:11434/v1",
+          models: {
+            qwen: { id: "qwen3:8b", topK: 20, minP: 0.05, presencePenalty: 1.5 },
+            other: { id: "qwen3:32b", topK: 40 },
+          },
+        },
+      },
+    });
+    expect(cfg.minP).toBe(0.05);
+    const switched = withMainEntry(cfg, "other");
+    expect(switched.mainEntry).toBe("other");
+    expect(switched.topK).toBe(40);
+    // A new-shape alias inherits nothing: the main model's penalties never
+    // reach another model.
+    expect(switched.minP).toBeUndefined();
+    expect(switched.presencePenalty).toBeUndefined();
+    expect(switched.frequencyPenalty).toBeUndefined();
+    expect(switched.repetitionPenalty).toBeUndefined();
   });
 });

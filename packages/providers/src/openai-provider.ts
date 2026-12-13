@@ -93,6 +93,16 @@ export interface OpenAIProviderConfig {
   readonly temperature?: number;
   /** `top_p` when the request sets none; unset → omitted (server default). */
   readonly topP?: number;
+  /** `top_k` when the request sets none (docs/feat/model-sampling-params.md); unset → omitted. */
+  readonly topK?: number;
+  /** `min_p` when the request sets none; unset → omitted (server default). */
+  readonly minP?: number;
+  /** `presence_penalty` when the request sets none; unset → omitted (server default). */
+  readonly presencePenalty?: number;
+  /** `frequency_penalty` when the request sets none; unset → omitted (server default). */
+  readonly frequencyPenalty?: number;
+  /** `repetition_penalty` when the request sets none; unset → omitted (server default). */
+  readonly repetitionPenalty?: number;
   /**
    * `reasoning_effort` when the request sets none (model-providers S5a);
    * `"off"` sends the two do-not-reason switches instead.
@@ -510,8 +520,17 @@ export class OpenAIProvider implements ModelProvider {
     // for the retry but is not remembered (the review's silent-drop fix).
     const sendsTopP = (request.topP ?? this.config.topP) !== undefined;
     const sendsEffort = (request.reasoningEffort ?? this.config.reasoningEffort) !== undefined;
+    // The non-standard group (top_k/min_p/repetition_penalty): ONE flag, since
+    // the same kind of server refuses them together.
+    const sendsExtra = [
+      request.topK ?? this.config.topK,
+      request.minP ?? this.config.minP,
+      request.repetitionPenalty ?? this.config.repetitionPenalty,
+    ].some((value) => value !== undefined);
     const willSample =
-      (!this.samplingRefused.topP && sendsTopP) || (!this.samplingRefused.effort && sendsEffort);
+      (!this.samplingRefused.topP && sendsTopP) ||
+      (!this.samplingRefused.effort && sendsEffort) ||
+      (!this.samplingRefused.extra && sendsExtra);
     let dropSampling = this.samplingRefused;
     if (res.status === 400 && (wantOff || willSample)) {
       const named = willSample ? namesSamplingFields(await safeText(res)) : NO_NAMED_SAMPLING;
@@ -526,6 +545,9 @@ export class OpenAIProvider implements ModelProvider {
         effort:
           this.samplingRefused.effort ||
           (sendsEffort && !this.samplingRefused.effort && (named.effort || !named.any)),
+        extra:
+          this.samplingRefused.extra ||
+          (sendsExtra && !this.samplingRefused.extra && (named.extra || !named.any)),
       };
       res = await this.post(headers, request, images, false, echoing, dropSampling);
       if (wasOff) {
@@ -535,6 +557,7 @@ export class OpenAIProvider implements ModelProvider {
         this.samplingRefused = {
           topP: this.samplingRefused.topP || (sendsTopP && named.topP),
           effort: this.samplingRefused.effort || (sendsEffort && named.effort),
+          extra: this.samplingRefused.extra || (sendsExtra && named.extra),
         };
       }
     }
@@ -769,11 +792,12 @@ export function echoFloor(messages: readonly ChatMessage[], tools?: ChatRequest[
   return 0;
 }
 
-/** Which of `top_p`/`reasoning_effort` a 400 body names (S5a). */
+/** Which of `top_p`/`reasoning_effort`/the non-standard group a 400 body names (S5a). */
 function namesSamplingFields(body: string): NamedSamplingFields {
   const topP = /\btop_p\b/.test(body);
   const effort = /\breasoning_effort\b/.test(body);
-  return { topP, effort, any: topP || effort };
+  const extra = /\b(top_k|min_p|repetition_penalty)\b/.test(body);
+  return { topP, effort, extra, any: topP || effort || extra };
 }
 
 function buildPayload(
@@ -785,7 +809,17 @@ function buildPayload(
   /** This provider's id when the history's own reasoning is echoed (D3), else unset. */
   echoSource?: string,
   /** The model entry's configured sampling defaults (model-providers S5a). */
-  defaults: Pick<OpenAIProviderConfig, "temperature" | "topP" | "reasoningEffort"> = {},
+  defaults: Pick<
+    OpenAIProviderConfig,
+    | "temperature"
+    | "topP"
+    | "reasoningEffort"
+    | "topK"
+    | "minP"
+    | "presencePenalty"
+    | "frequencyPenalty"
+    | "repetitionPenalty"
+  > = {},
   /** Omit the sampling fields the server refused once (S5a). */
   dropSampling: SamplingDrop = NO_SAMPLING_DROP,
 ): Record<string, unknown> {
@@ -821,6 +855,29 @@ function buildPayload(
   const topP = req.topP ?? defaults.topP;
   if (topP !== undefined && !dropSampling.topP) {
     payload.top_p = topP;
+  }
+  // The non-standard group (docs/feat/model-sampling-params.md): a server may
+  // not know these, so a 400 naming one of them drops the group for a retry.
+  const topK = req.topK ?? defaults.topK;
+  if (topK !== undefined && !dropSampling.extra) {
+    payload.top_k = topK;
+  }
+  const minP = req.minP ?? defaults.minP;
+  if (minP !== undefined && !dropSampling.extra) {
+    payload.min_p = minP;
+  }
+  const repetitionPenalty = req.repetitionPenalty ?? defaults.repetitionPenalty;
+  if (repetitionPenalty !== undefined && !dropSampling.extra) {
+    payload.repetition_penalty = repetitionPenalty;
+  }
+  // The two penalties are standard OpenAI fields: always sent when set.
+  const presencePenalty = req.presencePenalty ?? defaults.presencePenalty;
+  if (presencePenalty !== undefined) {
+    payload.presence_penalty = presencePenalty;
+  }
+  const frequencyPenalty = req.frequencyPenalty ?? defaults.frequencyPenalty;
+  if (frequencyPenalty !== undefined) {
+    payload.frequency_penalty = frequencyPenalty;
   }
   const maxTokens = req.maxTokens ?? defaultMaxTokens;
   if (maxTokens !== undefined) {

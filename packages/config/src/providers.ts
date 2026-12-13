@@ -437,6 +437,14 @@ function lowerAlias(provider: ProviderConfig, model: ProviderModelConfig): Model
     // provider, exactly like its window and cap.
     ...(model.temperature !== undefined ? { temperature: model.temperature } : {}),
     ...(model.topP !== undefined ? { topP: model.topP } : {}),
+    // The extra sampling knobs, likewise the model's only (docs/feat/model-sampling-params.md).
+    ...(model.topK !== undefined ? { topK: model.topK } : {}),
+    ...(model.minP !== undefined ? { minP: model.minP } : {}),
+    ...(model.presencePenalty !== undefined ? { presencePenalty: model.presencePenalty } : {}),
+    ...(model.frequencyPenalty !== undefined ? { frequencyPenalty: model.frequencyPenalty } : {}),
+    ...(model.repetitionPenalty !== undefined
+      ? { repetitionPenalty: model.repetitionPenalty }
+      : {}),
     ...(model.reasoningEffort !== undefined ? { reasoningEffort: model.reasoningEffort } : {}),
     ...(model.description !== undefined ? { description: model.description } : {}),
     ...(provider.apiKey !== undefined ? { apiKey: provider.apiKey } : {}),
@@ -572,6 +580,17 @@ export function lowerProviders(
             ...(mainModel.maxTokens !== undefined ? { maxTokens: mainModel.maxTokens } : {}),
             ...(mainModel.temperature !== undefined ? { temperature: mainModel.temperature } : {}),
             ...(mainModel.topP !== undefined ? { topP: mainModel.topP } : {}),
+            ...(mainModel.topK !== undefined ? { topK: mainModel.topK } : {}),
+            ...(mainModel.minP !== undefined ? { minP: mainModel.minP } : {}),
+            ...(mainModel.presencePenalty !== undefined
+              ? { presencePenalty: mainModel.presencePenalty }
+              : {}),
+            ...(mainModel.frequencyPenalty !== undefined
+              ? { frequencyPenalty: mainModel.frequencyPenalty }
+              : {}),
+            ...(mainModel.repetitionPenalty !== undefined
+              ? { repetitionPenalty: mainModel.repetitionPenalty }
+              : {}),
             ...(mainModel.reasoningEffort !== undefined
               ? { reasoningEffort: mainModel.reasoningEffort }
               : {}),

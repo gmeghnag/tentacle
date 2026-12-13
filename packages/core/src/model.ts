@@ -318,6 +318,17 @@ export interface ChatRequest {
    */
   readonly topP?: number;
   /**
+   * Extra sampling knobs (docs/feat/model-sampling-params.md), provider
+   * defaults like `topP`: the request's value wins, neither set sends nothing.
+   * In-process only — NOT on the wire (`WireChatRequestSchema`), so a pod
+   * session uses the laptop provider's own config.
+   */
+  readonly topK?: number;
+  readonly minP?: number;
+  readonly presencePenalty?: number;
+  readonly frequencyPenalty?: number;
+  readonly repetitionPenalty?: number;
+  /**
    * How hard a reasoning model thinks (model-providers S5a). `"off"` sends the
    * provider's do-not-reason switches; `reasoning: "off"` (a voice turn) still
    * wins over any level here.

@@ -12,6 +12,7 @@ import {
   type TentacleConfig,
   addressLabel,
   isLocalURL,
+  pickSamplingExtra,
   pickSubagentModel,
 } from "@tentacle/config";
 import type { ModelProvider } from "@tentacle/core";
@@ -96,6 +97,11 @@ export function createModelProviders(
     | "maxTokens"
     | "temperature"
     | "topP"
+    | "topK"
+    | "minP"
+    | "presencePenalty"
+    | "frequencyPenalty"
+    | "repetitionPenalty"
     | "reasoningEffort"
     | "maxImageBytes"
     | "images"
@@ -169,6 +175,7 @@ export function createModelProviders(
         ...(entry.maxTokens !== undefined ? { maxTokens: entry.maxTokens } : {}),
         ...(entry.temperature !== undefined ? { temperature: entry.temperature } : {}),
         ...(entry.topP !== undefined ? { topP: entry.topP } : {}),
+        ...pickSamplingExtra(entry),
         ...(entry.reasoningEffort !== undefined ? { reasoningEffort: entry.reasoningEffort } : {}),
         ...(entry.maxImageBytes !== undefined ? { maxImageBytes: entry.maxImageBytes } : {}),
         ...(entry.images !== undefined ? { images: entry.images } : {}),
@@ -193,6 +200,7 @@ export function createModelProviders(
         ...(config.reasoningEffort !== undefined
           ? { reasoningEffort: config.reasoningEffort }
           : {}),
+        ...pickSamplingExtra(config),
         ...(config.maxImageBytes !== undefined ? { maxImageBytes: config.maxImageBytes } : {}),
         ...(config.images !== undefined ? { images: config.images } : {}),
         onRetry,
@@ -475,6 +483,11 @@ export function configuredModelProvider(
     | "maxTokens"
     | "temperature"
     | "topP"
+    | "topK"
+    | "minP"
+    | "presencePenalty"
+    | "frequencyPenalty"
+    | "repetitionPenalty"
     | "reasoningEffort"
     | "maxImageBytes"
     | "images"
@@ -498,6 +511,7 @@ export function configuredModelProvider(
     ...(config.temperature !== undefined ? { temperature: config.temperature } : {}),
     ...(config.topP !== undefined ? { topP: config.topP } : {}),
     ...(config.reasoningEffort !== undefined ? { reasoningEffort: config.reasoningEffort } : {}),
+    ...pickSamplingExtra(config),
     ...(config.maxImageBytes !== undefined ? { maxImageBytes: config.maxImageBytes } : {}),
     ...(config.images !== undefined ? { images: config.images } : {}),
     onRetry: (info) => logModelRetry(config.configDir, info),

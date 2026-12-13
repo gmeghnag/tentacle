@@ -87,6 +87,8 @@ export interface AnthropicProviderConfig {
   readonly temperature?: number;
   /** `top_p` when the request sets none; unset → omitted. */
   readonly topP?: number;
+  /** `top_k` when the request sets none (docs/feat/model-sampling-params.md); unset → omitted. */
+  readonly topK?: number;
   /**
    * `output_config.effort` when the request sets none (model-providers S5a).
    * `"off"` asks for no reasoning: this provider asks for none anyway, so it
@@ -179,6 +181,7 @@ export class AnthropicProvider implements ModelProvider {
       stream: _s,
       temperature: _t,
       top_p: _p,
+      top_k: _k,
       output_config: _o,
       ...body
     } = buildPayload(this.config.model, request, this.config.maxTokens, options, this.id);
@@ -246,10 +249,14 @@ export class AnthropicProvider implements ModelProvider {
     // latched when the retry succeeds; an unnamed 400 drops both for the retry
     // but is not remembered (the review's silent-drop fix).
     const sendsTopP = (request.topP ?? this.config.topP) !== undefined;
+    // `top_k`: the ONE non-standard group member this wire takes.
+    const sendsExtra = (request.topK ?? this.config.topK) !== undefined;
     const effort = request.reasoningEffort ?? this.config.reasoningEffort;
     const sendsEffort = effort !== undefined && effort !== "off";
     const willSample =
-      (!this.samplingRefused.topP && sendsTopP) || (!this.samplingRefused.effort && sendsEffort);
+      (!this.samplingRefused.topP && sendsTopP) ||
+      (!this.samplingRefused.effort && sendsEffort) ||
+      (!this.samplingRefused.extra && sendsExtra);
     if (res.status === 400 && willSample) {
       const named = namesSamplingFields(await safeText(res));
       const drop: SamplingDrop = {
@@ -259,6 +266,9 @@ export class AnthropicProvider implements ModelProvider {
         effort:
           this.samplingRefused.effort ||
           (sendsEffort && !this.samplingRefused.effort && (named.effort || !named.any)),
+        extra:
+          this.samplingRefused.extra ||
+          (sendsExtra && !this.samplingRefused.extra && (named.extra || !named.any)),
       };
       const plain = build(drop);
       applyCacheControl(plain);
@@ -271,6 +281,7 @@ export class AnthropicProvider implements ModelProvider {
         this.samplingRefused = {
           topP: this.samplingRefused.topP || (sendsTopP && named.topP),
           effort: this.samplingRefused.effort || (sendsEffort && named.effort),
+          extra: this.samplingRefused.extra || (sendsExtra && named.extra),
         };
       }
     }
@@ -621,7 +632,7 @@ export function buildPayload(
   /** The provider's `id`: only reasoning it produced is sent back (D5). None ⇒ none sent. */
   echoSource?: string,
   /** The model entry's configured sampling defaults (model-providers S5a). */
-  defaults: Pick<AnthropicProviderConfig, "temperature" | "topP" | "reasoningEffort"> = {},
+  defaults: Pick<AnthropicProviderConfig, "temperature" | "topP" | "reasoningEffort" | "topK"> = {},
   /** Omit the sampling fields the server refused once (S5a). */
   dropSampling: SamplingDrop = NO_SAMPLING_DROP,
 ): Record<string, unknown> {
@@ -729,6 +740,12 @@ export function buildPayload(
   if (topP !== undefined && !dropSampling.topP) {
     payload.top_p = topP;
   }
+  // `top_k` is the only extra sampling knob this wire takes
+  // (docs/feat/model-sampling-params.md); the penalties are never read here.
+  const topK = req.topK ?? defaults.topK;
+  if (topK !== undefined && !dropSampling.extra) {
+    payload.top_k = topK;
+  }
   // `off` asks for no reasoning, which this provider never requests anyway.
   const effort = req.reasoningEffort ?? defaults.reasoningEffort;
   if (effort !== undefined && effort !== "off" && !dropSampling.effort) {
@@ -753,11 +770,12 @@ function ownReasoningBlocks(
   return record.body.format === "anthropic" ? record.body.blocks : [];
 }
 
-/** Which of `top_p`/`output_config` a 400 body names (S5a). */
+/** Which of `top_p`/`output_config`/`top_k` a 400 body names (S5a). */
 function namesSamplingFields(body: string): NamedSamplingFields {
   const topP = /\btop_p\b/.test(body);
   const effort = /\boutput_config\b|\beffort\b/.test(body);
-  return { topP, effort, any: topP || effort };
+  const extra = /\btop_k\b/.test(body);
+  return { topP, effort, extra, any: topP || effort || extra };
 }
 
 function payloadMaxTokens(req: ChatRequest, defaultMaxTokens?: number): number {

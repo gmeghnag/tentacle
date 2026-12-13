@@ -14,6 +14,67 @@ import { type Notice, info, warning } from "@tentacle/core";
 /** A start-up line: plain text, or a typed notice when it is a warning (docs/fix/notice-typed.md). */
 export type ConfigNotice = string | Notice;
 
+/** The sampling keys an Anthropic model never takes (docs/feat/model-sampling-params.md). */
+const ANTHROPIC_IGNORED_SAMPLING = [
+  "minP",
+  "presencePenalty",
+  "frequencyPenalty",
+  "repetitionPenalty",
+] as const;
+
+/**
+ * One start-up warning when an Anthropic model is configured with sampling it
+ * never receives: the keys are not on that wire, so the drop is SAID once, not
+ * repeated per request. `undefined` when nothing is ignored.
+ */
+export function ignoredSamplingNotice(
+  config: Partial<
+    Pick<
+      TentacleConfig,
+      | "provider"
+      | "topK"
+      | "minP"
+      | "presencePenalty"
+      | "frequencyPenalty"
+      | "repetitionPenalty"
+      | "models"
+    >
+  >,
+): Notice | undefined {
+  const labels: string[] = [];
+  const keys = new Set<string>();
+  const note = (
+    label: string,
+    src: Partial<
+      Pick<TentacleConfig, "minP" | "presencePenalty" | "frequencyPenalty" | "repetitionPenalty">
+    >,
+  ): void => {
+    const set = ANTHROPIC_IGNORED_SAMPLING.filter((key) => src[key] !== undefined);
+    if (set.length === 0) {
+      return;
+    }
+    labels.push(label);
+    for (const key of set) {
+      keys.add(key);
+    }
+  };
+  if (config.provider === "anthropic") {
+    note("the main model", config);
+  }
+  for (const [name, entry] of Object.entries(config.models ?? {})) {
+    if (entry.provider === "anthropic") {
+      note(name, entry);
+    }
+  }
+  if (labels.length === 0) {
+    return undefined;
+  }
+  return warning(
+    "Some sampling settings are not sent",
+    `${labels.join(", ")}: ${[...keys].join(", ")} — an Anthropic model takes only topK`,
+  );
+}
+
 /** For the TUI's rows. */
 export const asNotice = (line: ConfigNotice): Notice =>
   typeof line === "string" ? info(line) : line;
@@ -83,6 +144,12 @@ export function configNotices(
         | "mainProviderAnswer"
         | "providers"
         | "model"
+        | "provider"
+        | "minP"
+        | "presencePenalty"
+        | "frequencyPenalty"
+        | "repetitionPenalty"
+        | "models"
         | "namedProvider"
         | "mainProviderModels"
       >
@@ -103,6 +170,9 @@ export function configNotices(
   return [
     ...(title !== null ? [title] : []),
     ...(noModel !== undefined ? [noModel] : []),
+    ...(ignoredSamplingNotice(config) !== undefined
+      ? [ignoredSamplingNotice(config) as Notice]
+      : []),
     ...(providerChoseNotice(config) !== undefined ? [providerChoseNotice(config) as string] : []),
     ...(config.oldShape ? [OLD_SHAPE_NOTICE] : []),
     ...ignoredKeyNotices(config.ignoredConfigKeys ?? []),
