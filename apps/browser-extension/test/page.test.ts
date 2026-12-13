@@ -1548,3 +1548,136 @@ describe("browser-click-coords: outline pages (D5)", () => {
     expect(seen).toEqual(["b0", "b1", "b2"]);
   });
 });
+
+// ---- trusted typing: target refusal + the focus/check phases -------------------
+// docs/fix/browser-type-real-input.md. Finding 1: today's type() wrote into a
+// readonly, 0x0 template input and reported success; a widget's autocomplete
+// needs a focused, selected field (Step 0: trusted keys open it, a value does not).
+
+describe("type target refusal (Finding 1) and its phases", () => {
+  const outline = (p: Any) => p.handle({ kind: "read", mode: "outline" }).value;
+
+  test("readonly, disabled and 0x0 inputs are refused on the probe AND the act", () => {
+    const readonly = el("input", { type: "text" }, { value: "", readOnly: true });
+    const disabled = el("input", { type: "text" }, { value: "", disabled: true });
+    const p = create(docOf([readonly, disabled]));
+    outline(p);
+    for (const ref of ["e1", "e2"]) {
+      const probe = p.handle({ kind: "type", ref, text: "hi", probe: true });
+      expect(probe.error).toContain("nothing typed");
+      const act = p.handle({ kind: "type", ref, text: "hi" });
+      expect(act.error).toContain("nothing typed");
+    }
+    expect(readonly.value).toBe("");
+    expect(disabled.value).toBe("");
+    expect(readonly.events).toEqual([]);
+    expect(p.handle({ kind: "type", ref: "e1", text: "hi", probe: true }).error).toContain(
+      "read-only",
+    );
+    expect(p.handle({ kind: "type", ref: "e2", text: "hi", probe: true }).error).toContain(
+      "disabled",
+    );
+  });
+
+  // The trenitalia shape: a 0x0 hidden template next to the real combobox.
+  test("a 0x0 field is refused, saying to read again; the visible twin is accepted", () => {
+    const hidden = el("input", { type: "@@typeInput" }, { value: "" });
+    const real = el("input", { role: "combobox" }, { value: "" });
+    const p = create(docOf([hidden, real]));
+    outline(p);
+    // The template collapses after the read (a widget's clone): same ref, now 0x0.
+    hidden.getClientRects = () => [];
+    hidden.getBoundingClientRect = () => ({ width: 0, height: 0 });
+    const refused = p.handle({ kind: "type", ref: "e1", text: "Roma Termini" });
+    expect(refused.error).toContain("not visible");
+    expect(refused.error).toContain("read the tab again");
+    expect(hidden.value).toBe("");
+    expect(hidden.events).toEqual([]);
+    expect(p.handle({ kind: "type", ref: "e2", text: "Roma Termini" }).value.typed).toBe(
+      "Roma Termini",
+    );
+    expect(real.value).toBe("Roma Termini");
+  });
+
+  test("a contentEditable is not refused for having no `value` (readOnly is for inputs)", () => {
+    const ce = el("div", { contenteditable: "true" }, { text: "old" });
+    ce.isContentEditable = true;
+    const p = create(docOf([ce]));
+    outline(p);
+    expect(p.handle({ kind: "type", ref: "e1", text: "new" }).value.typed).toBe("new");
+    expect(ce.textContent).toBe("new");
+  });
+
+  // Step 0's precondition: the whole current content is selected, so inserted
+  // text REPLACES it, and the field must really hold focus.
+  test("phase focus selects the existing content and reports `focused`", () => {
+    const field = el("input", { type: "text" }, { value: "old" });
+    const d = docOf([field]);
+    let selected = 0;
+    field.focus = () => {
+      d.activeElement = field;
+    };
+    field.select = () => {
+      selected++;
+    };
+    const p = create(d);
+    outline(p);
+    const r = p.handle({ kind: "type", ref: "e1", text: "Roma Termini", phase: "focus" }).value;
+    expect(r.focused).toBe(true);
+    expect(selected).toBe(1);
+    expect(field.value).toBe("old"); // focus never writes
+    expect(r.facts).toMatchObject({ tag: "input" });
+  });
+
+  test("phase focus reports `focused: false` when another element holds focus", () => {
+    const field = el("input", { type: "text" }, { value: "" });
+    const other = el("button", {}, { text: "Elsewhere" });
+    const d = docOf([field, other]);
+    field.focus = () => {}; // an overlay keeps focus: activeElement stays elsewhere
+    d.activeElement = other;
+    const p = create(d);
+    outline(p);
+    expect(p.handle({ kind: "type", ref: "e1", text: "x", phase: "focus" }).value.focused).toBe(
+      false,
+    );
+  });
+
+  test("phase focus walks a shadow root to find the deep active element", () => {
+    const field = el("input", { type: "text" }, { value: "" });
+    const host = shadowHost("x-field", {}, [field]);
+    const d = docOf([host]);
+    field.focus = () => {
+      d.activeElement = host;
+      (host.shadowRoot as Any).activeElement = field;
+    };
+    (host.shadowRoot as Any).activeElement = null;
+    const p = create(d);
+    outline(p);
+    expect(p.handle({ kind: "type", ref: "e1", text: "x", phase: "focus" }).value.focused).toBe(
+      true,
+    );
+  });
+
+  test("phase check reports `landed` and masks a password; a widget's reformat is not retried", () => {
+    const pw = el("input", { type: "password" }, { value: "s3cret" });
+    const date = el("input", { type: "text" }, { value: "13/12/2026" });
+    const p = create(docOf([pw, date]));
+    outline(p);
+    const checked = p.handle({ kind: "type", ref: "e1", text: "s3cret", phase: "check" }).value;
+    expect(checked.typed).toBe("••••••");
+    expect(checked.landed).toBe(true);
+    const reformatted = p.handle({ kind: "type", ref: "e2", text: "13/12/26", phase: "check" });
+    expect(reformatted.value.landed).toBe(false);
+    expect(date.value).toBe("13/12/2026");
+  });
+
+  test("phase value is today's body: value + composed input / change, submit", () => {
+    const field = el("input", { type: "text" }, { value: "" });
+    const p = create(docOf([field]));
+    outline(p);
+    const r = p.handle({ kind: "type", ref: "e1", text: "hi", phase: "value" });
+    expect(field.value).toBe("hi");
+    expect(field.events).toEqual(["input", "change"]);
+    expect(r.value.typed).toBe("hi");
+  });
+});

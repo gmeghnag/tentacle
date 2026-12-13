@@ -14,10 +14,16 @@ type Any = Record<string, unknown>;
 function setup(tabsInfo: Record<number, Any> = {}) {
   const sent: Any[] = [];
   const calls: string[] = [];
+  const cmds: { tab: number; method: string; params: Any }[] = [];
   const timers: { fn: () => void; ms: number; id: number }[] = [];
   const armed: number[] = []; // every timer ever set (ms), for «no wait happened»
   // E3: a tab Chrome creates/navigates reaches `complete` unless a test says not.
-  const ctl = { autoComplete: true };
+  const ctl = {
+    autoComplete: true,
+    attachThrows: false,
+    // A test's per-message page reply (the trusted-typing phases need real ones).
+    reply: undefined as undefined | ((id: number, m: Any) => Any | undefined),
+  };
   let nextTab = 100;
   const chrome = {
     tabs: {
@@ -57,8 +63,8 @@ function setup(tabsInfo: Record<number, Any> = {}) {
         calls.push(`ungroup ${id}`);
       },
       sendMessage: async (id: number, m: Any) => {
-        calls.push(`msg ${id} ${m.kind}`);
-        return { value: { ok: 1 } };
+        calls.push(`msg ${id} ${m.kind}${m.phase ? ` ${m.phase}` : ""}`);
+        return ctl.reply?.(id, m) ?? { value: { ok: 1 } };
       },
     },
     tabGroups: {
@@ -70,12 +76,14 @@ function setup(tabsInfo: Record<number, Any> = {}) {
     debugger: {
       attach: async (t: Any) => {
         calls.push(`attach ${t.tabId}`);
+        if (ctl.attachThrows) throw new Error("Another debugger is already attached");
       },
       detach: async (t: Any) => {
         calls.push(`detach ${t.tabId}`);
       },
-      sendCommand: async (t: Any, m: string) => {
+      sendCommand: async (t: Any, m: string, params: Any) => {
         calls.push(`cmd ${t.tabId} ${m}`);
+        cmds.push({ tab: t.tabId, method: m, params });
       },
     },
   };
@@ -99,7 +107,7 @@ function setup(tabsInfo: Record<number, Any> = {}) {
       if (i >= 0) timers.splice(i, 1);
     }) as never,
   });
-  return { ops, sent, calls, timers, armed, ctl, tabsInfo, chrome: chrome as Any, scaled };
+  return { ops, sent, calls, cmds, timers, armed, ctl, tabsInfo, chrome: chrome as Any, scaled };
 }
 
 const claim = (ops: ReturnType<typeof setup>["ops"]) =>
@@ -884,5 +892,214 @@ describe("browser extension ops — action outcomes (E3)", () => {
     fire(s, ACT_REPLY_MS);
     expect(await q).toEqual({ ok: true, result: { outcomes: [{ kind: "no-answer" }] } });
     noLeak(s);
+  });
+});
+
+// ---- trusted typing (docs/fix/browser-type-real-input.md) ----------------------
+// Step 0: the value-set path never opens a key-listening autocomplete; per-char
+// CDP keys do. The plan lives in typing.js; these tests pin what ops sends.
+
+describe("browser extension ops — trusted typing", () => {
+  const FACTS = { tag: "input", name: "Stazione di partenza" };
+  /** The page as a real content script answers a type's three phases. */
+  const typingPage =
+    (over: Any = {}) =>
+    (_id: number, m: Any): Any | undefined => {
+      if (m.kind !== "type") return undefined;
+      if (m.phase === "focus") return { value: { facts: FACTS, focused: true, ...over } };
+      if (m.phase === "check") return { value: { facts: FACTS, typed: m.text, landed: true } };
+      return { value: { facts: FACTS, typed: m.text } };
+    };
+  const typeOp = (s: S, extra: Any = {}) =>
+    s.ops.handle({
+      op: "type",
+      sessionUid: "s1",
+      tab: 5,
+      ref: "e1",
+      text: "Roma Termini",
+      expect: { tag: "input" },
+      ...extra,
+    });
+  /** Await the act past its SETTLE_MS gate, then let it finish. */
+  const finish = async (s: S, p: Promise<Any>) => {
+    await waiting(s, SETTLE_MS);
+    fire(s, SETTLE_MS);
+    return await p;
+  };
+  const opened = async (s: S) => {
+    await claim(s.ops);
+    await s.ops.handle({ op: "open", sessionUid: "s1", url: "https://a.test/" });
+  };
+
+  // RED before the fix: only `msg 100 type`, no debugger, no key event.
+  test("types with per-char key events: focus, attach, keys, check, detach", async () => {
+    const s = setup();
+    await opened(s);
+    s.ctl.reply = typingPage();
+    const r = await finish(s, typeOp(s, { tab: 100 }));
+    expect(r.ok).toBe(true);
+    expect(r.result.via).toBe("keys");
+    expect(r.result.landed).toBe(true);
+    const events = s.cmds.map((c) => `${c.params.type}:${c.params.key}`);
+    expect(events).toEqual([..."Roma Termini"].flatMap((ch) => [`keyDown:${ch}`, `keyUp:${ch}`]));
+    expect(s.cmds.some((c) => c.method === "Input.insertText")).toBe(false);
+    // The three phases, in order, and no Network.enable (it types, it does not trace).
+    expect(s.calls.filter((c) => c.startsWith("msg 100 type"))).toEqual([
+      "msg 100 type focus",
+      "msg 100 type check",
+    ]);
+    expect(s.calls).not.toContain("cmd 100 Network.enable");
+    // The infobar shows only for the type: detach right after, before the check.
+    expect(s.calls).toContain("attach 100");
+    expect(s.calls.indexOf("detach 100")).toBeGreaterThan(
+      s.calls.indexOf("cmd 100 Input.dispatchKeyEvent"),
+    );
+    expect(s.calls.lastIndexOf("msg 100 type check")).toBeGreaterThan(
+      s.calls.indexOf("detach 100"),
+    );
+    expect(r.result.outcomes).toEqual([{ kind: "none" }]);
+    noLeak(s);
+  });
+
+  test("submit sends the real Enter events after the text", async () => {
+    const s = setup();
+    await opened(s);
+    s.ctl.reply = typingPage();
+    const r = await finish(s, typeOp(s, { tab: 100, text: "hi", submit: true }));
+    expect(r.ok).toBe(true);
+    expect(s.cmds.slice(-3).map((c) => `${c.params.type}:${c.params.key}`)).toEqual([
+      "rawKeyDown:Enter",
+      "char:Enter",
+      "keyUp:Enter",
+    ]);
+  });
+
+  test("a traced tab keeps its debugger attached: no attach, no detach", async () => {
+    const s = setup();
+    await opened(s);
+    expect(
+      await s.ops.handle({ op: "net", action: "start", sessionUid: "s1", tab: 100 }),
+    ).toMatchObject({ ok: true });
+    s.calls.length = 0;
+    s.ctl.reply = typingPage();
+    const r = await finish(s, typeOp(s, { tab: 100 }));
+    expect(r.result.via).toBe("keys");
+    expect(s.calls).not.toContain("attach 100");
+    expect(s.calls).not.toContain("detach 100");
+    expect(s.calls).toContain("cmd 100 Input.dispatchKeyEvent");
+  });
+
+  // Another debugger attached → no trusted input; say why, and still type.
+  test("the debugger cannot attach: falls back to the value path, with the reason", async () => {
+    const s = setup();
+    await opened(s);
+    s.ctl.attachThrows = true;
+    s.ctl.reply = typingPage();
+    const r = await finish(s, typeOp(s, { tab: 100 }));
+    expect(r.ok).toBe(true);
+    expect(r.result.via).toBe("value");
+    expect(r.result.why).toContain("cannot attach");
+    expect(s.cmds).toEqual([]);
+    expect(s.calls).toContain("msg 100 type value");
+    expect(s.calls).not.toContain("detach 100");
+    noLeak(s);
+  });
+
+  // U1: Cancel on the debugging bar is a revocation — never re-attach silently.
+  test("after the user cancels the bar, the next type sets the value; release forgets it", async () => {
+    const s = setup();
+    await opened(s);
+    await s.ops.handle({ op: "net", action: "start", sessionUid: "s1", tab: 100 });
+    s.ops.onDebuggerDetach({ tabId: 100 }, "canceled_by_user");
+    s.calls.length = 0;
+    s.cmds.length = 0;
+    s.ctl.reply = typingPage();
+    const r = await finish(s, typeOp(s, { tab: 100 }));
+    expect(r.result).toMatchObject({ via: "value" });
+    expect(r.result.why).toContain("cancelled");
+    expect(s.calls).not.toContain("attach 100");
+    expect(s.cmds).toEqual([]);
+    // Released: the next session may use the input debugger again.
+    await s.ops.handle({ op: "release", sessionUid: "s1" });
+    await s.ops.handle({ op: "claim", sessionUid: "s1", title: "demo" });
+    await s.ops.handle({ op: "handover", sessionUid: "s1", tab: 100 });
+    s.calls.length = 0;
+    await finish(s, typeOp(s, { tab: 100 }));
+    expect(s.calls).toContain("attach 100");
+  });
+
+  // A field that did not take focus: keys would land on another element.
+  test("not focused: NO CDP command is sent, the value path runs", async () => {
+    const s = setup();
+    await opened(s);
+    s.ctl.reply = typingPage({ focused: false });
+    const r = await finish(s, typeOp(s, { tab: 100 }));
+    expect(r.result).toMatchObject({ via: "value" });
+    expect(r.result.why).toContain("focus");
+    expect(s.cmds).toEqual([]);
+    expect(s.calls).not.toContain("attach 100");
+  });
+
+  test("the focus phase's refusal (readonly, gone) is returned as-is: nothing typed", async () => {
+    const s = setup();
+    await opened(s);
+    s.ctl.reply = (_id, m) =>
+      m.kind === "type" && m.phase === "focus"
+        ? { error: "that field is read-only: nothing typed" }
+        : { value: { facts: FACTS, typed: m.text } };
+    const r = await typeOp(s, { tab: 100 });
+    expect(r).toEqual({ ok: false, error: "that field is read-only: nothing typed" });
+    expect(s.calls).not.toContain("msg 100 type value");
+    expect(s.cmds).toEqual([]);
+    noLeak(s);
+  });
+
+  test("a long text goes as one insertText head + a key tail, bulk in the result", async () => {
+    const s = setup();
+    await opened(s);
+    s.ctl.reply = typingPage();
+    const r = await finish(s, typeOp(s, { tab: 100, text: "x".repeat(300) }));
+    expect(r.result.bulk).toBe(true);
+    expect(s.cmds.filter((c) => c.method === "Input.insertText")).toHaveLength(1);
+    expect(s.cmds.length).toBe(1 + 16 * 2);
+  });
+
+  // A widget rewrites its field after the keys (autocomplete, date mask): the
+  // check reads the result back, so the approved-facts guard must not fire.
+  test("the check phase carries no `expect`: a widget rewriting its field is not a refusal", async () => {
+    const s = setup();
+    await opened(s);
+    const seen: Any[] = [];
+    s.ctl.reply = (_id, m) => {
+      seen.push(m);
+      return m.phase === "check"
+        ? {
+            value: {
+              facts: { tag: "input", name: "Roma Termini — station" },
+              typed: "Roma Termini",
+              landed: true,
+            },
+          }
+        : { value: { facts: FACTS, focused: true } };
+    };
+    const r = await finish(s, typeOp(s, { tab: 100 }));
+    expect(r.ok).toBe(true);
+    expect(r.result.via).toBe("keys");
+    expect(seen.find((m) => m.phase === "check")?.expect).toBeUndefined();
+    expect(seen.find((m) => m.phase === "focus")?.expect).toEqual({ tag: "input" });
+  });
+
+  // Non-vacuity: with typePlan forced to `value` this test fails (no key events).
+  test("the value path is today's body: one page message, `typed` masked as before", async () => {
+    const s = setup();
+    await opened(s);
+    s.ctl.attachThrows = true;
+    s.ctl.reply = (id, m) =>
+      m.kind === "type" && m.phase === "value"
+        ? { value: { facts: { tag: "input", type: "password" }, typed: "••••" } }
+        : { value: { facts: FACTS, focused: true } };
+    const r = await finish(s, typeOp(s, { tab: 100, text: "s3cret" }));
+    expect(r.result).toMatchObject({ via: "value", typed: "••••" });
+    expect(JSON.stringify(r)).not.toContain("s3cret");
   });
 });

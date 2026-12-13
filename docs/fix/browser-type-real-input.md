@@ -248,7 +248,74 @@ Red first (each shown failing on current `main`):
 
 ## Execution
 
-*— pending*
+*— deepseek-v4.1-flash, 2026-12-13*
+
+**Load-bearing check, re-run first** (bench Chrome for Testing, `.tentacle/tmp/browser-type-real-input/repro.ts`,
+raw CDP, on `main`'s code): `old` → `{"value":"Roma Termini","expanded":null,"options":[],"romaNodes":[]}`;
+`keys` → `{"value":"Roma Termini","expanded":null,"options":["Roma Termini"],"romaNodes":[]}`.
+The Step 0 hypothesis holds: the value path never opens the list, per-char keys do.
+
+**As built**, in the plan's order.
+
+1. `apps/browser-extension/src/typing.js` (new, pure): `typePlan({text,submit,attachable,declined,focused})`
+   → `{via:"keys", bulk?, commands}` or `{via:"value", why}`; `keyEvents(ch)` (keyDown with
+   `text`+`unmodifiedText`, then keyUp), `ENTER_EVENTS` (rawKeyDown/char/keyUp), `DELETE_EVENTS`
+   (empty text clears the selection), `KEYS_MAX=256`, `KEYS_TAIL=16`, and `typeBudgetMs(text, base)`
+   = `base + 10 ms × key pairs` (the act's reply budget for a type). `why` precedence: declined →
+   not attachable → not focused.
+2. `apps/browser-extension/src/page.js`: `typeRefusal` (disabled / readOnly / 0×0-or-no-rect),
+   `focusForTyping` (+ `deepActive`, through open shadow roots; selects inputs, a range for
+   contentEditable), `fieldText`; `type()` runs the refusal right after `resolve()` and BEFORE the
+   probe return, and gains `phase` `focus` / `check` / `value`. No `phase` = `value` = today's body.
+3. `apps/browser-extension/src/ops.js`: `declined` set (fed by `onDebuggerDetach canceled_by_user`,
+   cleared on `release` / `takeBack`); `attach(tab, {network})` (a type attaches without
+   `Network.enable`); `typeTrusted(op)` (focus → keys → check, detach in a `finally` before the
+   check); `act(op, perform)` so the watcher's reply budget covers the whole perform.
+4. `packages/tools/src/browser.ts`: `howTyped(r)` appended to the `typed` line — `(as keystrokes)`,
+   `(as keystrokes; a long text: …)`, `(as keystrokes — interrupted …)`, or
+   `(value set directly — the page may not react: <why>)`; no `via` (an older extension) → today's
+   text.
+5. `manifest.json` 0.5.0 → 0.5.1, `package.json` 0.14.0 → 0.14.1 (`bun install --frozen-lockfile`
+   still passes, lock untouched); `changelog.d/browser-type-real-input.fixed.md`.
+
+**Drift from the Implementation** (and why).
+
+- `typeBudgetMs` lives in `typing.js` (the plan's own arithmetic is a pure decision) rather than a
+  literal in `ops.js`; `typePlan` is built AFTER the focus probe and the attach attempt, so a tab
+  that will not take keys is never attached (the plan's U1/intent, cheaper than a second plan).
+- A CDP command failing mid-type replies `via:"keys"`, `landed:false`,
+  `interrupted:"interrupted (debugger cancelled): part of the text may already be there"` and never
+  retypes — the plan's failure mode, surfaced instead of a silent `landed:false`.
+- `phase:"check"` masks a password's `typed` with the same helper as the value path (the plan named
+  the mask for the password case; reusing the path's `shown()` is the same code, not a new rule).
+- The `check` reply's `landed` also drops to `false` when the type was interrupted.
+- The `check` phase is sent WITHOUT `expect`: after the keys a widget rewrites its own field
+  (autocomplete text, a date mask), and the probe's approved-facts guard would refuse a type that
+  already succeeded. The guard still runs on the action (`focus` / `value`). Test + mutation:
+  re-attaching `expect` to the check → the test fails.
+
+**Evidence.** Every slice was RED first on its property (10 ops assertions, 6 page assertions, 2 tools
+assertions; `typing.test.ts` is a new module, so its red is the missing import — the real reds are the
+three above, run on unchanged code). Mutations, each reverted immediately (§9):
+
+- `typePlan` forced to `{via:"value"}` → 4 ops tests fail (keys order, submit, traced tab, bulk).
+- `readOnly` line dropped from `typeRefusal` → the page refusal test fails.
+- the detach-after-type removed → the keys/detach ops test fails.
+- `howTyped(r)` dropped from the result → both tools tests fail.
+- `expect` put back on the check phase → the read-back test fails.
+
+Real-page probe of the refusal (same bench Chrome, `refusal.ts`): `#partenzaTab` and `#arrivoTab` on
+trenitalia are `readOnly:true`, `getClientRects().length:0`, box `[0,0]` — both predicates of
+`typeRefusal` fire, so the hidden twin the model used to target is refused.
+
+`bun test apps/browser-extension/test packages/tools/test/browser-actions.test.ts` → 200 pass, 0
+fail. `bunx biome check` on the 8 changed files → clean. Full `bun run check` is the orchestrator's
+gate run (not run here).
+
+**Not done here.** The plan's live bullet: the branch's extension loaded into the bench Chrome (a
+directory build) + bench daemon + `repro.ts` v2 on the branch — the execution note says the
+orchestrator re-runs it and the executor need not launch Chrome (this machine's Chrome carries no
+branch extension). Live use on the owner's Chrome still needs the extension reload after merge.
 
 ## Review
 

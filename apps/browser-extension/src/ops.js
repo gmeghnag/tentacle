@@ -4,6 +4,7 @@
 // not touch (extension pages, chrome://, non-http(s)), and it reports facts —
 // the decision to ask is the daemon's (docs/feat/browser-inspect.md §5).
 import { groupLabel } from "./labels.js";
+import { typeBudgetMs, typePlan } from "./typing.js";
 export const DEBUGGER_IDLE_MS = 10 * 60 * 1000;
 
 // E3 (docs/feat/browser-action-outcomes.md D2): every wait is bounded, the act
@@ -76,6 +77,7 @@ export function createOps({
   const tabSession = new Map(); // tabId -> sessionUid
   const attached = new Map(); // tabId -> idle timer
   const tracing = new Set(); // tabIds the session asked to trace
+  const declined = new Set(); // tabIds whose user cancelled the debugging bar (U1)
   const handed = new Set(); // tabIds the user handed over (closing releases, never closes)
 
   const fail = (error) => ({ ok: false, error });
@@ -266,22 +268,23 @@ export function createOps({
    * dialog gets `SETTLE_MS` to start and a navigation `ACT_LOAD_MS` to load. A
    * refused act (an error reply, nothing seen) waits for nothing.
    */
-  async function act(op) {
+  async function act(op, perform) {
     const msg = { kind: op.op, ...op };
     if (op.probe) return pageOp(op.tab, msg);
     const w = watch(op.tab);
     try {
       let replied;
-      const answer = pageOp(op.tab, msg).then((r) => {
+      const landed = (r) => {
         replied = r;
         w.wake();
-      });
-      void answer;
-      await until(
-        w,
-        (x) => replied !== undefined || x.dialog !== undefined || gone(x),
-        ACT_REPLY_MS,
+      };
+      const answer = (perform ? perform(op) : pageOp(op.tab, msg)).then(landed, (e) =>
+        landed(fail(e?.message ?? String(e))),
       );
+      void answer;
+      // A type is focus → keys → check: the whole perform gets its own budget.
+      const replyMs = op.op === "type" ? typeBudgetMs(op.text, ACT_REPLY_MS) : ACT_REPLY_MS;
+      await until(w, (x) => replied !== undefined || x.dialog !== undefined || gone(x), replyMs);
       if (replied === undefined) {
         // No reply: a modal dialog blocks the page (seen by the hook, or not).
         if (!w.dialog && !gone(w)) return ok({ outcomes: [{ kind: "no-answer" }] });
@@ -306,6 +309,69 @@ export function createOps({
     } finally {
       w.stop();
     }
+  }
+
+  /**
+   * `browser_type`, the trusted path (docs/fix/browser-type-real-input.md):
+   * focus → per-char CDP keys → check, inside `act()`'s watcher window. The
+   * decisions are `typing.js`'s; this only executes the plan, and falls back to
+   * today's value path (said, with the reason) when keys cannot go there.
+   */
+  async function typeTrusted(op) {
+    const pageOf = (phase) => {
+      // The check is a READ-BACK: a widget rewriting its own field after the keys
+      // is not the "target changed" refusal (that guard is for the action).
+      if (phase === "check")
+        return pageOp(op.tab, { ...op, kind: "type", phase, expect: undefined });
+      return pageOp(op.tab, { kind: "type", ...op, phase });
+    };
+    const focus = await pageOf("focus");
+    if (!focus.ok) return focus;
+    const focused = focus.result?.focused === true;
+    const wasAttached = attached.has(op.tab);
+    let attachable = !declined.has(op.tab);
+    if (attachable && focused && !wasAttached) {
+      try {
+        // No Network.enable: this attach exists only for the keystrokes below.
+        await attach(op.tab, { network: false });
+      } catch {
+        attachable = false;
+      }
+    }
+    const plan = typePlan({
+      text: op.text,
+      submit: op.submit === true,
+      attachable,
+      declined: declined.has(op.tab),
+      focused,
+    });
+    if (plan.via === "value") {
+      const r = await pageOf("value");
+      if (!r.ok) return r;
+      return ok({ ...r.result, via: "value", why: plan.why });
+    }
+    let interrupted;
+    try {
+      for (const c of plan.commands) {
+        await chrome.debugger.sendCommand({ tabId: op.tab }, c.method, c.params);
+      }
+    } catch {
+      // Cancel mid-type: part of the text may be there — never retype it.
+      interrupted = "interrupted (debugger cancelled): part of the text may already be there";
+    } finally {
+      // The infobar shows only for the type (Q4): detach, unless the tab was
+      // ours already or a trace started meanwhile.
+      if (!wasAttached && !tracing.has(op.tab)) await detach(op.tab);
+    }
+    const check = await pageOf("check");
+    if (!check.ok) return check;
+    return ok({
+      ...check.result,
+      landed: interrupted === undefined && check.result?.landed === true,
+      via: "keys",
+      ...(plan.bulk === true ? { bulk: true } : {}),
+      ...(interrupted !== undefined ? { interrupted } : {}),
+    });
   }
 
   function onTabCreated(t) {
@@ -524,13 +590,15 @@ export function createOps({
     );
   }
 
-  async function attach(tab) {
+  async function attach(tab, { network = true } = {}) {
     if (attached.has(tab)) return;
     await chrome.debugger.attach({ tabId: tab }, "1.3");
     attached.set(
       tab,
       setTimer(() => void detach(tab), DEBUGGER_IDLE_MS),
     );
+    // A type attaches only for its keystrokes: no Network traffic wanted.
+    if (!network) return;
     await chrome.debugger.sendCommand({ tabId: tab }, "Network.enable", {
       maxResourceBufferSize: 10 * 1024 * 1024,
       maxTotalBufferSize: 100 * 1024 * 1024,
@@ -581,6 +649,9 @@ export function createOps({
     attached.delete(tab);
     if (reason === "canceled_by_user") {
       tracing.delete(tab);
+      // U1: the user refused the debugging bar on THIS tab — typing there must
+      // never re-attach silently (docs/fix/browser-type-real-input.md).
+      declined.add(tab);
       send({ event: "detached", tab, reason: "canceled_by_user" });
       return;
     }
@@ -613,6 +684,7 @@ export function createOps({
     tabSession.delete(tab);
     handed.delete(tab);
     tracing.delete(tab);
+    declined.delete(tab);
     sessions.get(session)?.tabs.delete(tab);
     void detach(tab);
     send({ event: "tab_closed", tab });
@@ -682,6 +754,7 @@ export function createOps({
     for (const tab of s.tabs) {
       tracing.delete(tab);
       tabSession.delete(tab);
+      declined.delete(tab);
       await detach(tab);
     }
     sessions.delete(op.sessionUid);
@@ -706,7 +779,7 @@ export function createOps({
           return await pageOp(msg.tab, { kind: "read", ...msg });
         case "click":
         case "type":
-          return await act(msg);
+          return await act(msg, msg.op === "type" ? typeTrusted : undefined);
         case "scroll":
           return await pageOp(msg.tab, { kind: "scroll", ...msg });
         case "close":
