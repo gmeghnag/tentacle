@@ -1,6 +1,6 @@
 # fix/browser-type-real-input — browser_type types like a user (trusted input)
 
-> **Status:** implementation (plan approved, gated on Step 0 — the load-bearing repro is NOT yet run)
+> **Status:** implementation (plan APPROVED; Step 0 run by the orchestrator 2026-12-13 — hypothesis holds; plan revised to per-char keys + a target refusal)
 > **Branch:** `fix/browser-type-real-input`
 > **Type:** fix · **Size:** M · **Blast:** cross-module · **Suited:** DeepSeek executes + fresh-context Review
 > **Changelog:** `changelog.d/browser-type-real-input.fixed.md`
@@ -30,14 +30,12 @@ and daemon are never touched). Do not depend on the stopped `browser-keys-fields
 files). Keep password masking, contentEditable, shadow DOM. The daemon's permission/ask flow for
 `browser_type` is untouched (`packages/tools/src/browser.ts` decides before it calls the extension).
 
-**Repro (Step 0 — to be run by the executor before any edit).** The planner's sandbox refused to launch
-the bench Chrome (twice: direct and via script), so the load-bearing assumption below is **unproven**.
-The script, `.tentacle/tmp/browser-type-real-input/repro.ts`, drives the bench Chrome for Testing over raw
-CDP (launch: the bench `chrome.sh` binary + `--user-data-dir=<bench chromium-udd>
---remote-debugging-port=9333`, nothing else). It opens trenitalia.com/it.html, accepts the cookie
-banner, finds the input whose placeholder matches /stazione di partenza/i, types «Roma Termini» by
-ONE variant, waits 3 s and dumps `{ value, aria-expanded, visible [role=option]/listbox items,
-visible leaf nodes containing "Roma Termini" other than the input }`:
+**Repro (Step 0 — run by the orchestrator, 2026-12-13 20:50).** Bench Chrome for Testing 156 with its
+own user-data-dir, CDP on 127.0.0.1:9333 (the owner's Chrome and daemon untouched). Script
+`.tentacle/tmp/browser-type-real-input/repro.ts` (gitignored; core below). It opens
+trenitalia.com/it.html, accepts the cookie banner, finds the departure-station input, types «Roma
+Termini» by ONE variant, waits 3 s and dumps `{ value, aria-expanded, visible [role=option]/listbox
+items, visible leaf nodes containing "Roma Termini" other than the input }`:
 
 - `old` — page.js's exact body, in an ISOLATED world (`Page.createIsolatedWorld`, as the content script runs);
 - `insertText` — focus + select, then CDP `Input.insertText`;
@@ -45,8 +43,10 @@ visible leaf nodes containing "Roma Termini" other than the input }`:
 - `exec` — isolated world: focus + `document.execCommand("insertText")` (data point only).
 
 ```ts
-// core of repro.ts (full file in .tentacle/tmp/browser-type-real-input/)
-const FIND = `[...document.querySelectorAll('input')].find(i => /stazione di partenza/i.test(i.placeholder || i.getAttribute('aria-label') || ''))`;
+// core of repro.ts — v2: only the VISIBLE, writable match (see Finding 1)
+const FIND = `[...document.querySelectorAll('input')].find(i =>
+  /stazione di partenza/i.test(i.placeholder || i.getAttribute('aria-label') || '')
+  && !i.readOnly && i.getBoundingClientRect().width > 0)`;
 if (variant === "old") await evalIso(`(() => { const el = ${FIND}; el.focus?.(); el.value = "Roma Termini";
   el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
   el.dispatchEvent(new Event("change", { bubbles: true })); })()`);
@@ -63,23 +63,40 @@ else {
 await sleep(3000); // then dump value / aria-expanded / visible options / "Roma Termini" nodes
 ```
 
-**Step 0 gate:** `old` must show NO suggestion (red), and `insertText` or `keys` must show station
-options (e.g. «Roma Termini» as a visible option). Paste all four outputs here with the date. If
-neither `insertText` nor `keys` opens the list, **STOP and report**: the cause is elsewhere (the
-read/outline side), a different fix.
+**Finding 1 — a second bug (repro v1, `repro-v1.ts`, took the FIRST placeholder match).** The page has
+FOUR inputs matching «stazione di partenza/arrivo»: hidden template inputs `#partenzaTab` /
+`#arrivoTab` (`readonly`, `tabindex=-1`, `type="@@typeInput"`, 0×0) and the real visible `#partenza` /
+`#arrivo` (`role=combobox`, `autocomplete=off`). On the hidden readonly one, `old` WROTE «Roma Termini»
+into a readonly, invisible input and would have reported success; every trusted variant correctly left
+it empty. Today's `type()` (`page.js:888-917`) checks neither `readOnly`/`disabled` nor visibility (no
+`readOnly` test anywhere in `apps/browser-extension/src/`) → `browser_type` must REFUSE such a target.
+
+**Finding 2 — the load-bearing result (repro v2, visible `#partenza`), options 3 s after typing:**
+
+| variant | suggestion options | verdict |
+|---|---|---|
+| `old` (today's `type()`) | `[]` | red — no suggestions |
+| `exec` (`execCommand`) | `[]` | no |
+| `insertText` | `["-"]` | list opens, never filled |
+| `keys` (per-char `dispatchKeyEvent`) | `["Roma Termini"]` | ✅ |
+
+⇒ The hypothesis holds: trusted per-char keys open AND fill the autocomplete; `Input.insertText` alone
+is not sufficient; today's path is red. The fix's primary path is `keys`.
 
 ## Implementation
 
 *— claude-opus-5-5, 2026-12-13*
 
-**APPROVED** (owner delegated the details, 2026-12-13) — **gated on Step 0** above. No choice below
-weakens an AGENTS §7 trust rule (it is extension-local; nothing new is auto-approved).
+**APPROVED** (owner delegated the details, 2026-12-13; revised after Step 0 the same day). No choice
+below weakens an AGENTS §7 trust rule: it is extension-local, nothing new is auto-approved, and the new
+refusal only removes a silent wrong success.
 
 ### Load-bearing assumption
 
-On trenitalia.com the station autocomplete opens for trusted input delivered by
-`chrome.debugger` (`Input.insertText` and/or `Input.dispatchKeyEvent`) into the focused field, and does
-NOT open for today's `type()` (`page.js:888-917`). Proven only by Step 0; unproven at plan time.
+On trenitalia.com the station autocomplete opens and fills for trusted per-char keys delivered by
+`chrome.debugger` (`Input.dispatchKeyEvent` keyDown(text)/keyUp) into the focused field, and does NOT
+for today's `type()` (`page.js:888-917`). **PROVEN** by Step 0 (Context, Finding 2): `keys` →
+`["Roma Termini"]`, `old` → `[]`, `insertText` → `["-"]`.
 
 ### Preconditions
 
@@ -113,13 +130,31 @@ NOT open for today's `type()` (`page.js:888-917`). Proven only by Step 0; unprov
 2. **insert (trusted)** — in `ops.js`, `withInputDebugger(tab, fn)`: if the tab is already attached,
    reuse it (`touch`); else attach WITHOUT `Network.enable` and **detach right after** the type (unless
    tracing started meanwhile), so the infobar shows only for the duration of the type. Commands:
-   `Input.insertText { text }` (one trusted beforeinput/input, IME-like, works for any script/emoji),
-   bracketed by one `Input.dispatchKeyEvent` keyDown/keyUp pair of the LAST character so key-listening
-   autocompletes fire (`keys` variant decides whether per-char keys are needed — see decision 2).
+   per CODE POINT of `text` (surrogate pairs/emoji stay whole), `Input.dispatchKeyEvent`
+   `{ type:"keyDown", key:ch, text:ch, unmodifiedText:ch }` then `{ type:"keyUp", key:ch }` — the exact
+   shape Step 0 proved. A `\n` in a textarea → the Enter events below. Long text: up to
+   `KEYS_MAX = 256` code points go as keys; a longer text sends its head with ONE `Input.insertText`
+   and its last `KEYS_TAIL = 16` code points as keys (key-listening widgets still fire; a 64 KB `text`,
+   `packages/tools/src/browser.ts:1109`, stays bounded; facts say `bulk: true`).
    Empty `text` → `Input.dispatchKeyEvent` Delete on the selection (clears). `submit` → a real Enter:
    `rawKeyDown`/`char`/`keyUp` with `key:"Enter"`, `code:"Enter"`, `windowsVirtualKeyCode:13`, `text:"\r"`.
 3. **check** — page message `{ kind: "type", phase: "check" }`: reports `facts` and the masked `typed`
-   (unchanged masking), plus `landed` = the field's current value/text equals `text`.
+   (unchanged masking), plus `landed` = the field's current value/text equals `text` (a widget that
+   reformats, e.g. a masked date, gives `landed:false` — reported, never retried).
+
+**Target refusal (Finding 1).** In `page.js` `type()`, right after `resolve()` and BEFORE the `probe`
+return (`:893`) — so the daemon's probe (`browser.ts:929`) fails and no ask is raised — a helper
+`typeRefusal(el)` refuses: `el.disabled` → «that field is disabled: nothing typed»; `el.readOnly` on a
+non-contentEditable → «that field is read-only: nothing typed»; no layout box (`getClientRects().length
+=== 0` or a 0×0 `getBoundingClientRect()`) → «that field is not visible (0×0, likely a hidden
+template): nothing typed — read the tab again and pick the visible one». It guards BOTH paths (the old
+value path is the one that wrote into the hidden readonly input).
+
+**Timing.** `act()` races only the page reply against `ACT_REPLY_MS = 3000` (`ops.js:14`, `:280-284`).
+For `type` the raced promise becomes the whole perform (focus → keys → check), budget
+`ACT_REPLY_MS + 10 ms × key pairs` (≤ 272 pairs → < 6 s, inside the hub's 30 s op timeout). A dialog
+opened by a keydown blocks the page: the watcher sees it and `act()` returns that outcome as today;
+the perform's pending CDP calls are abandoned and its `finally` still detaches.
 
 **Fallback** (the old value-set path, `phase: "value"` = today's body verbatim) when: the debugger
 cannot attach (another debugger/DevTools attached, policy, API missing), the user cancelled the
@@ -138,19 +173,24 @@ modules"); `ops.js` only executes the plan.
    get `isTrusted` key + input events like a user. Rejected: native-setter + synthetic KeyboardEvents
    (still untrusted); `execCommand("insertText")` as primary (no key events; measured in Step 0 only
    as a data point).
-2. **insertText vs per-char keys.** Rec (chosen): `Input.insertText` + one keyDown/keyUp pair; if Step 0
-   shows `insertText` alone does NOT open the list but `keys` does, switch to per-char
-   `dispatchKeyEvent` (keyDown with `text` + keyUp, no delay) and record the drift in Execution.
+2. **insertText vs per-char keys.** Decided by Step 0: per-char `dispatchKeyEvent` (keyDown with `text`
+   + keyUp, no delay) is primary — `insertText` opened the list but never filled it. Rec (chosen):
+   `insertText` only for the head of a text longer than `KEYS_MAX`; the tail always as keys.
 3. **Infobar policy.** Rec (chosen): attach for the type and detach right after unless the tab was
    already attached or is traced — extends Q4's on-demand use to typing with the shortest exposure.
    A user's Cancel on the infobar is honoured (fallback, said in the result), never re-attached silently.
-4. **Version:** `manifest.json` `0.5.0` → `0.5.1`; `apps/browser-extension/package.json` `0.14.0` → `0.14.1`.
+4. **Target refusal.** Rec (chosen): refuse a readonly/disabled/invisible target at the probe, for both
+   paths, with an error telling the model to read again. Rejected: silently retargeting another
+   matching element (the ref/x,y is what the ask showed the user; switching it bypasses that).
+5. **Version:** `manifest.json` `0.5.0` → `0.5.1`; `apps/browser-extension/package.json` `0.14.0` → `0.14.1`.
 
 ### Files
 
 1. `apps/browser-extension/src/typing.js` (new, pure): `typePlan({ text, submit, attachable, declined, focused })`
-   → `{ via, why?, commands: [{ method, params }] }`; `ENTER_EVENTS`, `DELETE_EVENTS`.
-2. `apps/browser-extension/src/page.js`: `type()` gains `phase` `focus` / `check` / `value` (value = today's body).
+   → `{ via, why?, bulk?, commands: [{ method, params }] }`; `keyEvents(ch)`, `ENTER_EVENTS`,
+   `DELETE_EVENTS`, `KEYS_MAX`, `KEYS_TAIL`.
+2. `apps/browser-extension/src/page.js`: `type()` gains `typeRefusal(el)` before the probe return and
+   `phase` `focus` / `check` / `value` (value = today's body).
 3. `apps/browser-extension/src/ops.js`: `act()` takes a perform step; `typeTrusted(op)`;
    `attach(tab, { network })`; `declined` set fed by `onDebuggerDetach`; detach-after-type.
 4. `packages/tools/src/browser.ts` (~`:1146-1157`): print `via` (and `why`); unknown/absent `via` →
@@ -170,7 +210,11 @@ modules"); `ops.js` only executes the plan.
   caught, the detach runs in `finally`.
 - **Element changed between probe and act** → `changed()` refusal at the focus phase, nothing typed (as today).
 - **Empty text** → clears via Delete; `landed` checks `""`.
-- **Password** → text goes only to `Input.insertText`; never in logs/events (`onDebuggerEvent` forwards
+- **Hidden / readonly / disabled target** (trenitalia's `#partenzaTab`) → refused at the probe, nothing
+  typed, no ask raised (today: a silent wrong success).
+- **Non-BMP / accented text** → one key pair per code point; `landed:false` if a widget dropped any.
+- **Very long text** → head by `insertText`, tail by keys; bounded time; `bulk:true` in facts.
+- **Password** → text goes only to `Input.dispatchKeyEvent`/`insertText`; never in logs/events (`onDebuggerEvent` forwards
   only traced tabs' Network events, `ops.js:571-575`); reply masked as today.
 - **Hub's 30 s per-op timeout** → attach + insert + detach is sub-second; stays inside `ACT_REPLY_MS`
   budget accounting of `act()`.
@@ -181,19 +225,25 @@ modules"); `ops.js` only executes the plan.
 
 Red first (each shown failing on current `main`):
 
-- `apps/browser-extension/test/typing.test.ts` (new): plan for attachable+focused → `Input.insertText`
-  with the exact text + key pair; `submit` → Enter rawKeyDown/char/keyUp; empty text → Delete;
+- `apps/browser-extension/test/typing.test.ts` (new): attachable+focused «Roma Termini» → exactly 12
+  keyDown(text)/keyUp pairs in order and NO `Input.insertText`; an emoji = one pair; text over
+  `KEYS_MAX` → one `insertText` head + `KEYS_TAIL` pairs, `bulk:true`; `submit` → Enter rawKeyDown/char/keyUp; empty text → Delete;
   `declined` / not attachable / not focused → `via:"value"` with the reason; never a CDP command when not focused.
-- `ops.test.ts`: a `type` act sends `cmd <tab> Input.insertText` (red today: only `msg`); attach then
+- `ops.test.ts`: a `type` act sends `cmd <tab> Input.dispatchKeyEvent` per char (red today: only `msg`); attach then
   detach when the tab was not attached, no detach when traced; attach throws → page `phase:"value"`,
   `via:"value"`; after `canceled_by_user` no `attach` on the next type; submit sends the Enter events.
-- `page.test.ts`: `phase:"focus"` selects existing content and reports `focused` (incl. an element in a
+- `page.test.ts`: readonly, disabled and 0×0 inputs → the refusal error on the PROBE and on the act,
+  value untouched (red today: the value is written); a visible writable twin is accepted.
+  `phase:"focus"` selects existing content and reports `focused` (incl. an element in a
   shadow root); `phase:"check"` masks a password; `phase:"value"` = today's behaviour.
 - `packages/tools` browser test: the `via` wording, and today's text when `via` is absent.
-- Non-vacuity: mutate `typePlan` to always return `value` → the ops test must fail.
+- Non-vacuity: mutate `typePlan` to always return `value` → the ops test must fail; drop the
+  `readOnly` check in `typeRefusal` → the page refusal test must fail.
 - **Live (recorded in Execution):** Step 0 repro before; after, the branch's extension loaded into the
   bench Chrome (`chrome.sh` with an ext dir built from the branch) + bench daemon: `browser_type` «Roma
-  Termini» on trenitalia → `browser_read` shows the station options. Live use on the owner's Chrome
+  Termini» on trenitalia → `browser_read` shows the station options. The orchestrator re-runs
+  `repro.ts` (v2) against the branch build (the executor need not launch Chrome); typing into the
+  hidden `#partenzaTab` ref must return the refusal. Live use on the owner's Chrome
   stays pending after merge (needs an extension reload by the owner).
 
 ## Execution
