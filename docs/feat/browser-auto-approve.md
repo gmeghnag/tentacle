@@ -1,6 +1,6 @@
 # feat/browser-auto-approve — config key that auto-approves browser navigation (and form submits)
 
-> **Status:** implementation (APPROVED — orchestrator decisions below, owner-delegated 2026-12-13)
+> **Status:** done (merged 89b784f4b; live use PASS 2026-12-13)
 > **Branch:** `feat/browser-auto-approve`
 > Type: feat · **Size:** M · **Blast:** load-bearing (permission routing, single broker) · **Suited:** Opus executes + mandatory fresh-context Review red-teaming the «always ask» set
 > **Changelog:** `changelog.d/browser-auto-approve.added.md`
@@ -311,6 +311,12 @@ allow-once rows + the note, while a «Delete» click and an Enter-submit still a
   files covering `autoNeed`, plus config 48 pass).
 - Mutation: `always = true` → `forms = true` in that branch → the same 3 RED;
   reverted, green.
+
+### Live use (2026-12-13)
+
+*— claude-opus-5-5, 2026-12-13 (orchestrator)*
+
+Owner's OK in advance («accendila quando hai fatto»): profile gab `"browser": { "autoApprove": "navigation+forms" }` (config backup `config.jsonc.bak-1213-autoapprove`), assistant daemon 0.14.0+28b105a3. Via the daemon MCP: `browser_open https://it.wikipedia.org` → no ask on the phone; result `note: Open https://it.wikipedia.org auto-approved by config browser.autoApprove (navigates to a new domain (wikipedia.org))` + `opened tab … · Wikipedia, l'enciclopedia libera · loaded`. **PASS.**
 
 ## Review
 
