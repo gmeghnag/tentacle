@@ -310,6 +310,32 @@ fails R1/M1/journey, dropping the push skip fails P1, emitting unmarked fails D1
   `browser.autoApprove: "navigation+forms"`, watch a session on the phone during a
   browser open and confirm that no sheet flashes.
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-13*
+
+**MEDIUM (Live Activity flashes "asking", can start one): FIXED.**
+`packages/daemon/src/live-activity-notifier.ts` `translate`, `permission_request`
+case: a marked request (`autoAnswer !== undefined`) returns `[]`, the same way
+`push-notifier.ts` skips it. Its `permission_resolved` then matches no shown ask
+(`live-activity-rules.ts:597`) and sends nothing.
+
+Test: `packages/daemon/test/live-activity-notifier.test.ts`, describe «ask-flash».
+A marked ask and its resolution, with no phone attached: 0 deliveries. Control: the
+same ask unmarked: `["start"]`.
+```
+RED (test only):  (fail) … a marked ask + its resolution start nothing and update nothing
+                  Expected length: 0, Received length: 2      → 34 pass 1 fail
+GREEN:            35 pass 0 fail
+Mutation (skip → `autoAnswer === "MUTATED"`): same test fails, 34 pass 1 fail; reverted → 35 pass
+Covering files (live-activity-notifier, ask-flash, push-notifier): 75 pass 0 fail
+```
+Biome is clean on both files.
+
+**Low (A2A `input-required` / MCP `wake` for one tick): not changed.** The finding was
+non-blocking, and the round's scope is HIGH/MEDIUM only, with no production change outside it.
+It stays open for the owner/orchestrator.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-13*

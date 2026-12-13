@@ -679,6 +679,12 @@ export function createLiveActivityNotifier(
           tool: update.title,
         });
       case "permission_request":
+        if (update.autoAnswer !== undefined) {
+          // The host answers it itself, in this tick (docs/fix/ask-flash.md):
+          // nobody is asked, so the activity never shows "asking" and no ask
+          // starts one. Its `permission_resolved` then matches no shown ask.
+          return [];
+        }
         return rules.apply({
           type: "permission_request",
           sessionId,
