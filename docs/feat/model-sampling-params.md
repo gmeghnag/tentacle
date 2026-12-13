@@ -331,6 +331,31 @@ clean (0 errors, 0 warnings). No protocol change, no `protocol.d/` note.
 **Unverified.** The real Qwen anti-loop bench (`topK: 20, presencePenalty: 1.5`)
 is a follow-up, outside this branch's gate.
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-13*
+
+1. **HIGH — gate red (`explain.test.ts` pins).** Bumped all four `model`
+   pins to 22 and the `models` pin to 21 in
+   `packages/cli/test/explain.test.ts:23-30,65-68,305` (comments updated;
+   `models` sits nested under `model`, so 16→21 was hidden behind the first
+   failing assertion). RED before: `bun test packages/cli/test/explain.test.ts`
+   → `3 fail` (`:25`, `:67`, `:305`). Green after: `44 pass, 0 fail`.
+2. **MEDIUM — CLI config → provider hop untested.** Extended the three
+   S5a tests in `packages/cli/test/models-providers.test.ts` (configuredModelProvider,
+   `forEntry`, `forId`) with all five keys, plus the unset-absent asserts in
+   `forId`. No production edit; the test file was shown non-vacuous by
+   mutation of each copy site in `packages/cli/src/model-provider.ts`
+   (`:178`, `:203`, `:514`), one at a time, each reverted (tree byte-identical,
+   `git status` only the two test files):
+
+   - Drop `...pickSamplingExtra(entry)` → `(fail) forEntry passes the entry's …` (23 pass, 1 fail).
+   - Disable the `forId` copy → `(fail) forId passes the main model's values …` (23 pass, 1 fail).
+   - Disable the `configuredModelProvider` copy → `(fail) configuredModelProvider: an alias start …` (23 pass, 1 fail).
+
+Combined narrow run: `68 pass, 0 fail` (the two files). `bunx biome check` on
+both: clean. Gate not run here by design (the orchestrator's script runs it).
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-13* (fresh context; same model as the planner,
