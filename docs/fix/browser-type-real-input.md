@@ -319,4 +319,28 @@ branch extension). Live use on the owner's Chrome still needs the extension relo
 
 ## Review
 
-*— pending*
+*— claude-opus-5-5, 2026-12-13* (fresh context; same model family as the plan author, not the executor)
+
+**Verdict: REQUEST-CHANGES**
+
+1. **HIGH — a `\n` in `text` submits a form with no ask.** `typing.js:119-121` maps every `\n` to
+   `ENTER_EVENTS` for ANY target, not only a textarea (the plan said textarea). Typing `"foo\n"` into
+   a plain `<input>` (verdict: no `submit`, so `classify.ts:232` never adds «submits a form» and no ask
+   is raised) now fires a trusted Enter → implicit form submission, possibly a cross-domain POST.
+   Before: the value setter stripped the newline, nothing submitted. Fix: Enter only for a
+   textarea/contentEditable (the focus phase can report the kind), else drop/refuse `\n`/`\r`; a test.
+2. **MEDIUM — `submit` that navigates can return an error.** `ops.js:363-364`: the `check` read-back
+   runs AFTER the trusted Enter. If the page has already navigated, `pageOp` hits `NO_RECEIVER`
+   (`ops.js:116-120`), injects page.js into the NEW page, and `resolve(ref)` fails → a non-port-closed
+   error → `act()` returns it (`ops.js:295`) although the form WAS submitted; the model may resubmit.
+   The old path replied before the submit. Fix: on a check failure after keys were sent, return the
+   keys result (landed unknown) and let the watcher's outcomes speak; a test with navigation.
+
+Gate (touched files): 200 pass / 0 fail (`apps/browser-extension/test`, `browser-actions.test.ts`);
+`bun run lint` clean; `bun run typecheck` clean. Full `bun run test` not run.
+Mutation: `typePlan` always `value` → ops.test 5 fail; drop `readOnly` refusal → page.test 1 fail;
+both reverted, tree byte-identical.
+Attacks with no finding: password leak (keys only to CDP, reply masked); `declined` set/cleared on
+cancel/release; detach-after-type skips traced/pre-attached tabs; privacy scan of the diff (only a
+loopback port). Nit: `typeRefusal`'s `Array.isArray(getClientRects())` is always false on a real
+`DOMRectList` (the 0×0 rect check still covers `display:none`).
