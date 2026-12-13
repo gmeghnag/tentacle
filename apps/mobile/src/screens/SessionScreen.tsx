@@ -2149,6 +2149,14 @@ export function SessionScreen({
                 scrollEnabled={listScrollEnabled(scene3dLiveState) && listMayScroll(axis.lock)}
                 onScroll={onScroll}
                 scrollEventThrottle={32}
+                onTouchStart={(event) => {
+                  // A new FIRST finger clears any lock a lost release left
+                  // behind (the Sessions list does the same): otherwise a
+                  // leaked `list` lock keeps the time swipe dead until remount.
+                  if (event.nativeEvent.touches.length <= 1) {
+                    axis.value.dispatch({ type: "touchStart" });
+                  }
+                }}
                 onScrollBeginDrag={() => {
                   dragging.current = true;
                   scrollEvent("begin");

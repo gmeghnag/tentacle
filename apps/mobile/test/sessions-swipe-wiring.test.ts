@@ -64,6 +64,7 @@ describe("a swipe and a scroll never run together (fix/swipe-axis-lock, finding 
     expect(sessionScreen).toMatch(/<AxisLockContext\.Provider/);
     expect(sessionScreen).toMatch(/[^A-Za-z]dispatch\(\{ type: "listDrag" \}\)/);
     expect(sessionScreen).toMatch(/[^A-Za-z]dispatch\(\{ type: "fingerUp" \}\)/);
+    expect(sessionScreen).toMatch(/onTouchStart=\{[\s\S]{0,420}touchStart/);
   });
 });
 

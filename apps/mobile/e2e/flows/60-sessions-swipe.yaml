@@ -45,9 +45,11 @@ appId: so.tentacle.app
     file: _shot.yaml
     env:
       SHOT: "60-sessions-swipe-top-border"
-# A tap on an open row closes it (F13): ALPHA is not this flow's session.
+# A tap on an open row closes it (F13): ALPHA is not this flow's session. It
+# must be a tap WITHOUT a scroll: `_tap-session`'s centring scroll would close
+# the row first (F14), and the tap would then OPEN it (review finding 1).
 - runFlow:
-    file: _tap-session.yaml
+    file: _close-swipe-row.yaml
     env:
       SESSION_ID: ${ALPHA_ID}
 - assertNotVisible:
@@ -79,9 +81,10 @@ appId: so.tentacle.app
 # edge to edge (shot in 0b above, on a non-first row).
 # 1c. A row swipe with a little vertical drift is still the row's: the list
 # cannot scroll while a row holds the lock, so the drift never steals it
-# (finding 2, cause (a)). Close the open row first (a tap, F13), then re-swipe.
+# (finding 2, cause (a)). Close the open row first (a tap, F13; no scroll —
+# see the ALPHA close above), then re-swipe.
 - runFlow:
-    file: _tap-session.yaml
+    file: _close-swipe-row.yaml
     env:
       SESSION_ID: ${SWIPE_ID}
 - assertNotVisible:

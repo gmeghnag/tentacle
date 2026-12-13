@@ -310,6 +310,41 @@ All three files: **157 pass, 0 fail** (`bun test apps/mobile/test/e2e-flows.test
 apps/mobile/test/e2e-shard.test.ts apps/mobile/test/scene3d-wiring.test.ts`); `biome check` clean on
 the two touched TS files.
 
+### Fix round 1
+
+*— deepseek-ai/DeepSeek-V4.1-Flash-1017, 2026-12-13*
+
+**Finding 1 (HIGH) — FIXED.** Root cause: flow 60 closed an open row through `_tap-session`, whose
+`scrollUntilVisible` scrolls > 40 pt before the tap; on this branch that scroll closes the row
+(F14), so the tap landed on a CLOSED row and opened the session (the review's shot: ALPHA's
+transcript). The close tap must not scroll.
+- `apps/mobile/e2e/flows/_close-swipe-row.yaml` (new): one `tapOn`, NO scroll, with the reason;
+  `60-sessions-swipe.yaml:52,87` now run it for both closes (ALPHA in 0b, `SWIPE_ID` in 1c).
+  It is only for a row the caller has already centred; a row under the bottom bar still needs
+  `_tap-session`.
+- Pins (`apps/mobile/test/e2e-flows.test.ts`): `CLOSE_ROW`/`CLOSE_ROW_CALL`; the inline-row-tap
+  rule exempts the helper; new pins that it is ONE tap and never scrolls, that every call carries
+  a SESSION_ID, and that flow 60 uses it (never `_tap-session`) exactly twice.
+
+**Finding 2 (LOW) — FIXED.** `SessionScreen.tsx:2152-2159`: the transcript list now gets the same
+first-finger `touchStart` reset the Sessions list has, so a leaked `list` lock no longer keeps the
+time swipe dead until remount. Pinned in `sessions-swipe-wiring.test.ts:67`.
+
+**Red before green.** RED at HEAD: review run `1797158803882` → `GATE FAIL — 0 passed, 1 failed`
+(flow 60, «No visible element found»), same as the executor's `1797158222828`/`1797158462366`.
+GREEN after: run `1797159239694` → `60-sessions-swipe PASS 165 s`,
+`GATE PASS — 1 passed, 0 failed (of 1; 165 s)`; flow 52 re-run on the same app cache,
+`1797159718379` → `52-hscroll-swipe PASS 75 s`, `GATE PASS — 1 passed, 0 failed (of 1; 75 s)`.
+
+**Mutations** (each red, then reverted; `bun test` on the touched file): (1) a `scrollUntilVisible`
+added back to `_close-swipe-row.yaml` → «ONE tap and NEVER scrolls» red; (2) flow 60's ALPHA close
+back to `_tap-session` → «flow 60 closes its open rows…» red; (3) the transcript `onTouchStart`
+removed → «the transcript's list is gated…» red.
+
+**Checks:** `bun test apps/mobile/test/e2e-flows.test.ts apps/mobile/test/sessions-swipe-wiring.test.ts`
+→ 100 pass / 0 fail; `e2e-shard.test.ts` → 63 pass / 0 fail; `bunx biome check` clean on the
+touched files; `bunx tsc -p apps/mobile --noEmit` clean. Full gate is the orchestrator's.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-13* (fresh context; same model family as the plan's author, not the executor)
