@@ -67,10 +67,13 @@ appId: so.tentacle.app
 - takeScreenshot: 62-video-viewer-light
 - tapOn:
     id: "artifact-viewer-share"
-# The share sheet names the file's type: a real MPEG-4 `.mp4`, never `.bin`.
+# The share sheet types the file as a movie: iOS 26 shows «<title> · Video ·
+# <size>» (never the file name or «MPEG-4») and offers «Save Video» only for a
+# movie type — a `.bin` is a plain document without it
+# (docs/fix/e2e-video-share-type.md).
 - extendedWaitUntil:
     visible:
-      text: ".*(MPEG-4|\\.mp4).*"
+      text: "Save Video"
     timeout: 15000
 - assertNotVisible:
     text: ".*\\.bin.*"
