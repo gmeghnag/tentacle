@@ -573,6 +573,12 @@ export function createPushNotifier(options: PushNotifierOptions): PushNotifier {
           return;
         }
         const update = event.update;
+        if (update.type === "permission_request" && update.autoAnswer !== undefined) {
+          // The host answers it itself, in this tick (docs/fix/ask-flash.md):
+          // nobody is asked, so nobody is pushed — whatever the grace. Its
+          // `permission_resolved` then finds no tracked ask (`NONE`).
+          return;
+        }
         if (update.type === "permission_request" || update.type === "question_request") {
           asks.set(update.requestId, event);
           consume(rules.apply({ type: "ask", sessionId, requestId: update.requestId, attached }));

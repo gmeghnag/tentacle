@@ -513,3 +513,31 @@ describe("PermissionRouter.heldIds", () => {
     expect(r.heldIds("S")).toEqual([]);
   });
 });
+
+// docs/fix/ask-flash.md R1: an ask the HOST answers itself in the same tick
+// (`autoAnswer` set) draws no approval UI; its `permission_resolved` follows.
+describe("a host-answered ask (docs/fix/ask-flash.md R1)", () => {
+  test("a marked request is not prompted, and its resolved is a no-op", () => {
+    // Mutation: drop the marked-ask skip in `request` → a `prompt` is returned.
+    const r = new PermissionRouter();
+    expect(show(r.request("S", req("r1", { autoAnswer: "browser.autoApprove" })))).toEqual([]);
+    expect(show(r.resolved("S", "r1"))).toEqual([]);
+    // A replay of the marked request after its resolution is not prompted either.
+    expect(show(r.request("S", req("r1", { autoAnswer: "browser.autoApprove" })))).toEqual([]);
+    expect(r.heldIds("S")).toEqual([]);
+  });
+
+  test("a marked request neither displaces nor queues behind a person's ask", () => {
+    const r = new PermissionRouter();
+    expect(show(r.request("S", req("p1")))).toEqual(["prompt S/p1"]);
+    expect(show(r.request("S", req("r2", { autoAnswer: "autoAccept" })))).toEqual([]);
+    expect(show(r.resolved("S", "r2"))).toEqual([]);
+    expect(show(r.request("S", req("p2")))).toEqual([]);
+    expect(show(r.resolved("S", "p1"))).toEqual(["abort S/p1", "prompt S/p2"]);
+  });
+
+  test("an unmarked request is still prompted", () => {
+    const r = new PermissionRouter();
+    expect(show(r.request("S", req("u1")))).toEqual(["prompt S/u1"]);
+  });
+});

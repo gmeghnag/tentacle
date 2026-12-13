@@ -1087,3 +1087,38 @@ describe("a remote agent's question (docs/feat/a2a-client.md C6)", () => {
     r.notifier.stop();
   });
 });
+
+// docs/fix/ask-flash.md P1: an ask the host answers itself (`autoAnswer` set) is
+// never pushed, even with grace 0; a person's ask still is.
+describe("a host-answered ask is never pushed (docs/fix/ask-flash.md P1)", () => {
+  const resolvedOf = (requestId: string): PushWatchedUpdate => ({
+    type: "permission_resolved",
+    requestId,
+    outcome: { outcome: "selected", optionId: "allow_once" },
+  });
+
+  test("grace 0: a marked ask and its resolution send nothing", async () => {
+    // Mutation: drop the marked-ask skip in `onPushEvent` → an ask push goes out.
+    const r = rig({ graceMs: 0, registrations: [DEVICE_A] });
+    r.allow(DEVICE_A);
+    const marked = { ...askUpdate("r1"), autoAnswer: "browser.autoApprove" };
+    r.notifier.onPushEvent("S", { type: "update", update: marked }, NOBODY);
+    r.notifier.onPushEvent("S", { type: "update", update: resolvedOf("r1") }, NOBODY);
+    await settled();
+    r.clock.advance(60_000);
+    r.timers.fire();
+    await settled();
+    expect(r.deliveries).toEqual([]);
+    r.notifier.stop();
+  });
+
+  test("grace 0: an unmarked ask is still pushed", async () => {
+    const r = rig({ graceMs: 0, registrations: [DEVICE_A] });
+    r.allow(DEVICE_A);
+    r.notifier.onPushEvent("S", { type: "update", update: askUpdate("r2") }, NOBODY);
+    await settled();
+    expect(r.deliveries).toHaveLength(1);
+    expect(open(r.deliveries[0] as PushDelivery).kind).toBe("ask");
+    r.notifier.stop();
+  });
+});

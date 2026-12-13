@@ -230,4 +230,84 @@ Red before green. Each test must fail on the current code on its property assert
 
 ## Execution
 
+*— claude-opus-5-5, 2026-12-13*
+
+**Load-bearing check (re-run first): holds.** Both emit sites call `emit` then
+`autoAnswer` with no `await` between them. `autoAnswer` → `resolvePermission` →
+`settle` is synchronous and emits `permission_resolved` before it wakes the gate.
+
+**As built, in order:**
+
+1. Tests first, all RED on the base on their property assertion (output below).
+2. `packages/protocol/src/permission.ts`: `autoAnswer: z.string().optional()` on
+   `PermissionRequestUpdateSchema`. `protocol.json` regenerated (`bun run protocol:bump`, no notes).
+3. `packages/daemon/src/hosted-session.ts`:
+   - `type AutoRule` + `markAutoAnswer(update, rule)` (marks only a `permission_request`).
+   - `autoRule()` keeps the old order; `autoAnswers` = `autoRule(...) !== undefined`.
+   - `answerableRule(ask)` = `allow_once` offered ? `autoRule` : undefined.
+   - Both emit sites read `rule` once, emit the marked update and call
+     `autoAnswer(requestId, rule)`.
+   - `autoAnswer(requestId, rule?)` uses the handed rule. Only the sweeps, with no
+     argument, read the live rule. `autoBy` is set only for `browser.autoApprove`.
+4. `packages/client/src/permission-router.ts` `request`: a marked request returns `[]`.
+5. `packages/daemon/src/push-notifier.ts` `onPushEvent`: a marked request returns
+   early. It is not tracked and no `ask` rule is applied.
+6. `changelog.d/ask-flash.fixed.md`.
+
+**Tests** (in the files below):
+- `packages/daemon/test/ask-flash.test.ts`: D1, D2 (switch + auto-accept), D2
+  load-bearing (auto-accept flipped OFF from inside the emit listener: the marked
+  ask is still resolved), D3 ×4 (password, `hard`, web turn, auto-accept off:
+  unmarked and pending), journey (real `RemoteClient` on a real `Connection`: the
+  broker's requester is never called, the open runs, the D4 note is kept).
+- `packages/client/test/permission-router.test.ts`: R1 ×3.
+- `packages/daemon/test/push-notifier.test.ts`: P1 ×2, grace 0.
+- `apps/mobile/test/session-link.test.ts`: M1 ×2. A real daemon with
+  `answersAutoAccept`, and the phone's own `createLinkBroker()` with a requester
+  (the sheet). With auto-accept on, 0 calls; with it off, 1 call. `daemon()` gained an
+  optional `answersAutoAccept`.
+
+**RED on the base** (tests written, no production change):
+```
+ask-flash.test.ts   (fail) D1 … (fail) D2 every rule marks [Expected "browser.auto", Received undefined]
+                    (fail) D2 load-bearing [Expected length: 1, Received length: 0]
+                    (fail) journey [asked: + "Open https://other.test"]   → 4 pass 4 fail (D3 guards pass)
+permission-router   (fail) R1 a marked request is not prompted …         → 37 pass 1 fail
+push-notifier       (fail) P1 grace 0: a marked ask … send nothing        → 31 pass 1 fail
+session-link        (fail) M1 auto-accept on … [Expected: 0, Received: 1] → 8 pass 1 fail
+```
+**GREEN:** all touched or covering files (ask-flash, push-notifier,
+permission-router, session-link, browser-auto-approve,
+serve-autoaccept-unattended, push-hook, protocol json-schema): `146 pass, 0 fail`.
+
+**Mutation (the plan's target):** `autoAnswer` re-evaluates
+(`const by = this.autoRule(...)`, the handed `rule` ignored). Result:
+`(fail) D2 load-bearing … 7 pass 1 fail`. Reverted. The other targets are each
+the fix itself, and the RED run above is their mutation: dropping the router skip
+fails R1/M1/journey, dropping the push skip fails P1, emitting unmarked fails D1.
+
+**Drift from Implementation:**
+- P1 lives in `push-notifier.test.ts` (the notifier's own unit rig, grace
+  configurable), not `push-hook.test.ts`. The hook test stops before the
+  notifier.
+- R1's «marked request neither displaces nor queues behind a person's ask» is a
+  guard. It is green on the base too, because a queued id is filtered by its
+  `resolved`.
+- The background emit site (`awaitBackgroundDecision`) is changed the same way,
+  but no test drives a marked BACKGROUND ask. Unverified: a sub-agent's
+  config-answered browser ask. To verify, use a spawned child under
+  `navigation+forms` and expect a marked request plus resolved.
+- `apps/mobile` deps were not installed in this worktree. I ran
+  `bun install --frozen-lockfile` (the lockfile is unchanged).
+- **Simulator e2e: NOT done.** On `serve`, auto-accept is shared by every session
+  (`packages/cli/src/serve.ts:1095` `sharedAutoAccept: true`). A gate flow that
+  toggles it would auto-answer the asks of the other permission flows (08/08b/08c/09/10
+  expect the sheet), and a mid-flow failure would leave it on. The browser
+  path needs the extension, which the simulator gate does not have. Doing it safely
+  needs e2e infrastructure: its own daemon or a guaranteed reset. That is beyond
+  this fix. M1 drives the phone's real broker and link over a real daemon instead.
+- **Live use:** not reachable by the agent. Owner: with
+  `browser.autoApprove: "navigation+forms"`, watch a session on the phone during a
+  browser open and confirm that no sheet flashes.
+
 ## Review
