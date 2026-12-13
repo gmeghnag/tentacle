@@ -341,3 +341,16 @@ handed-over not `always` → classify red; note on any allow → tools note test
 tested) — holds; web-principal turn — holds; `allow_once` not offered →
 `autoAnswer` returns before labelling — holds; person's allow mislabelled —
 holds (`autoBy` only set in `autoAnswer`); privacy grep of the diff — nothing.
+
+### Round 2
+
+**Verdict: APPROVE**
+
+*— claude-opus-5-5, 2026-12-13*
+
+- Finding 1 (Enter-submit bypass): FIXED — `classify.ts:232-238` makes
+  `type{submit}` always-ask; key-docs and changelog updated. Mutation
+  (back to `forms = true`) → 3 red (classify «type submit», «Enter-submit in a
+  message composer», tools «a type with submit»); reverted, tree clean.
+- Regressions: click-submit still `forms` (tests green); gate
+  `bun run test` 27382 pass · 24 skip · 0 fail; lint clean; typecheck clean.
