@@ -178,3 +178,33 @@ describe("createModelProvider — connection resilience", () => {
     }
   });
 });
+
+describe("createModelProvider — the extra sampling options (docs/feat/model-sampling-params.md)", () => {
+  test("all five reach the built OpenAI provider's body", async () => {
+    let body: Record<string, unknown> = {};
+    const fakeFetch = (async (_url: unknown, init?: RequestInit) => {
+      body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      return new Response("data: [DONE]\n\n");
+    }) as unknown as typeof fetch;
+    const p = createModelProvider({
+      baseURL: "http://h/v1",
+      model: "m",
+      topK: 20,
+      minP: 0.05,
+      presencePenalty: 1.5,
+      frequencyPenalty: 0.5,
+      repetitionPenalty: 1.1,
+      fetch: fakeFetch,
+    });
+    for await (const _ of p.stream({ messages: [{ role: "user", content: "hi" }] })) {
+      // drain
+    }
+    expect(body).toMatchObject({
+      top_k: 20,
+      min_p: 0.05,
+      presence_penalty: 1.5,
+      frequency_penalty: 0.5,
+      repetition_penalty: 1.1,
+    });
+  });
+});

@@ -26,6 +26,7 @@ import { type ProjectHooks, discoverProjectHooks } from "./hooks-scan.ts";
 import {
   type PublishedModels,
   type ResolvedModel,
+  pickSamplingExtra,
   publishedModelNames,
   withMainEntry,
 } from "./models.ts";
@@ -284,6 +285,16 @@ export interface TentacleConfig {
   readonly temperature?: number;
   /** `model.topP`: nucleus sampling, 0–1. Unset sends nothing. */
   readonly topP?: number;
+  /** `model.topK` (docs/feat/model-sampling-params.md): `top_k`, ≥ 1. Unset sends nothing. */
+  readonly topK?: number;
+  /** `model.minP`: `min_p`, 0–1. Unset sends nothing. */
+  readonly minP?: number;
+  /** `model.presencePenalty`: `presence_penalty`, −2–2. Unset sends nothing. */
+  readonly presencePenalty?: number;
+  /** `model.frequencyPenalty`: `frequency_penalty`, −2–2. Unset sends nothing. */
+  readonly frequencyPenalty?: number;
+  /** `model.repetitionPenalty`: `repetition_penalty`, > 0. Unset sends nothing. */
+  readonly repetitionPenalty?: number;
   /** `model.reasoningEffort`: how hard a reasoning model thinks. Unset sends nothing. */
   readonly reasoningEffort?: "off" | "low" | "medium" | "high";
   /**
@@ -1403,6 +1414,7 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Tenta
     ...(resolved.maxTokens !== undefined ? { maxTokens: resolved.maxTokens } : {}),
     ...(resolved.temperature !== undefined ? { temperature: resolved.temperature } : {}),
     ...(resolved.topP !== undefined ? { topP: resolved.topP } : {}),
+    ...pickSamplingExtra(resolved),
     ...(resolved.reasoningEffort !== undefined
       ? { reasoningEffort: resolved.reasoningEffort }
       : {}),

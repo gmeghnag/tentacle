@@ -96,6 +96,16 @@ export const ModelConfigSchema = z
     temperature: z.number().min(0).max(2).optional(),
     /** Nucleus sampling (`top_p` on the wire), 0–1. Unset sends nothing. */
     topP: z.number().min(0).max(1).optional(),
+    /** Top-k sampling (`top_k` on the wire), an integer ≥ 1. Unset sends nothing. */
+    topK: z.number().int().min(1).optional(),
+    /** Min-p sampling (`min_p` on the wire), 0–1. Unset sends nothing. */
+    minP: z.number().min(0).max(1).optional(),
+    /** `presence_penalty` on the wire, −2–2. Unset sends nothing. */
+    presencePenalty: z.number().min(-2).max(2).optional(),
+    /** `frequency_penalty` on the wire, −2–2. Unset sends nothing. */
+    frequencyPenalty: z.number().min(-2).max(2).optional(),
+    /** `repetition_penalty` on the wire, > 0. Unset sends nothing. */
+    repetitionPenalty: z.number().positive().optional(),
     /**
      * How hard a reasoning model thinks (`reasoning_effort` on an
      * OpenAI-compatible wire, `output_config.effort` on Anthropic). `off`
@@ -382,6 +392,16 @@ export const ProviderModelSchema = z
     temperature: z.number().min(0).max(2).optional(),
     /** Nucleus sampling (`top_p`), 0–1; unset sends nothing. */
     topP: z.number().min(0).max(1).optional(),
+    /** Top-k sampling (`top_k`), an integer ≥ 1; unset sends nothing. */
+    topK: z.number().int().min(1).optional(),
+    /** Min-p sampling (`min_p`), 0–1; unset sends nothing. */
+    minP: z.number().min(0).max(1).optional(),
+    /** `presence_penalty`, −2–2; unset sends nothing. */
+    presencePenalty: z.number().min(-2).max(2).optional(),
+    /** `frequency_penalty`, −2–2; unset sends nothing. */
+    frequencyPenalty: z.number().min(-2).max(2).optional(),
+    /** `repetition_penalty`, > 0; unset sends nothing. */
+    repetitionPenalty: z.number().positive().optional(),
     /** Reasoning effort (`off` does not reason); unset sends nothing. */
     reasoningEffort: z.enum(["off", "low", "medium", "high"]).optional(),
     maxImageBytes: z.number().int().positive().optional(),

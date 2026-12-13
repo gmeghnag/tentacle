@@ -32,6 +32,16 @@ export interface CreateModelProviderOptions {
   readonly temperature?: number;
   /** Nucleus sampling when the request sets none (`model.topP`). */
   readonly topP?: number;
+  /** Top-k sampling when the request sets none (`model.topK`, docs/feat/model-sampling-params.md). */
+  readonly topK?: number;
+  /** Min-p sampling when the request sets none (`model.minP`). */
+  readonly minP?: number;
+  /** Presence penalty when the request sets none (`model.presencePenalty`). */
+  readonly presencePenalty?: number;
+  /** Frequency penalty when the request sets none (`model.frequencyPenalty`). */
+  readonly frequencyPenalty?: number;
+  /** Repetition penalty when the request sets none (`model.repetitionPenalty`). */
+  readonly repetitionPenalty?: number;
   /** Reasoning effort when the request sets none (`model.reasoningEffort`). */
   readonly reasoningEffort?: "off" | "low" | "medium" | "high";
   /** Injectable fetch, for tests. */
@@ -81,6 +91,15 @@ export function createModelProvider(options: CreateModelProviderOptions): Retryi
     ...(options.maxTokens !== undefined ? { maxTokens: options.maxTokens } : {}),
     ...(options.temperature !== undefined ? { temperature: options.temperature } : {}),
     ...(options.topP !== undefined ? { topP: options.topP } : {}),
+    ...(options.topK !== undefined ? { topK: options.topK } : {}),
+    ...(options.minP !== undefined ? { minP: options.minP } : {}),
+    ...(options.presencePenalty !== undefined ? { presencePenalty: options.presencePenalty } : {}),
+    ...(options.frequencyPenalty !== undefined
+      ? { frequencyPenalty: options.frequencyPenalty }
+      : {}),
+    ...(options.repetitionPenalty !== undefined
+      ? { repetitionPenalty: options.repetitionPenalty }
+      : {}),
     ...(options.reasoningEffort !== undefined ? { reasoningEffort: options.reasoningEffort } : {}),
     ...(options.images !== undefined ? { images: options.images } : {}),
     ...(options.maxImageBytes !== undefined ? { maxImageBytes: options.maxImageBytes } : {}),

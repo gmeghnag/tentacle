@@ -57,7 +57,7 @@ import {
   DEFAULT_WORKLOAD_SHELL_TOOL,
   defaultWritableDirs,
 } from "./defaults.ts";
-import { type ResolvedModel, resolveModelEntry } from "./models.ts";
+import { type ResolvedModel, pickSamplingExtra, resolveModelEntry } from "./models.ts";
 import type { LoweredProvider, LoweredProviders } from "./providers.ts";
 import type { FileConfig, HookSpecConfig, McpServerConfig, MountConfig } from "./schema.ts";
 import { type SkillInfo, renderSkillsCatalog } from "./skills.ts";
@@ -209,6 +209,16 @@ export interface ResolvedConfig {
   readonly temperature?: number;
   /** `model.topP`: nucleus sampling, 0–1; unset sends nothing. */
   readonly topP?: number;
+  /** `model.topK` (docs/feat/model-sampling-params.md): `top_k`, ≥ 1; unset sends nothing. */
+  readonly topK?: number;
+  /** `model.minP`: `min_p`, 0–1; unset sends nothing. */
+  readonly minP?: number;
+  /** `model.presencePenalty`: `presence_penalty`, −2–2; unset sends nothing. */
+  readonly presencePenalty?: number;
+  /** `model.frequencyPenalty`: `frequency_penalty`, −2–2; unset sends nothing. */
+  readonly frequencyPenalty?: number;
+  /** `model.repetitionPenalty`: `repetition_penalty`, > 0; unset sends nothing. */
+  readonly repetitionPenalty?: number;
   /** `model.reasoningEffort`: how hard a reasoning model thinks; unset sends nothing. */
   readonly reasoningEffort?: "off" | "low" | "medium" | "high";
   /**
@@ -751,6 +761,7 @@ export function resolveConfig(ctx: ResolveContext): ResolvedConfig {
   // env form and no default — unset sends nothing.
   const temperature = model.temperature;
   const topP = model.topP;
+  const samplingExtra = pickSamplingExtra(model);
   const reasoningEffort = model.reasoningEffort;
   // File-only, like `maxImageBytes`: whether this model takes images at all.
   // The effective value (with the provider's default) is `imageLimits()`.
@@ -1007,6 +1018,7 @@ export function resolveConfig(ctx: ResolveContext): ResolvedConfig {
     ...(maxTokens.value !== undefined ? { maxTokens: maxTokens.value } : {}),
     ...(temperature !== undefined ? { temperature } : {}),
     ...(topP !== undefined ? { topP } : {}),
+    ...samplingExtra,
     ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
     ...(maxImageBytes !== undefined ? { maxImageBytes } : {}),
     ...(images !== undefined ? { images } : {}),
@@ -1081,6 +1093,7 @@ export function resolveConfig(ctx: ResolveContext): ResolvedConfig {
     ...(maxTokens.value !== undefined ? { maxTokens: maxTokens.value } : {}),
     ...(temperature !== undefined ? { temperature } : {}),
     ...(topP !== undefined ? { topP } : {}),
+    ...samplingExtra,
     ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
     ...(maxImageBytes !== undefined ? { maxImageBytes } : {}),
     ...(images !== undefined ? { images } : {}),

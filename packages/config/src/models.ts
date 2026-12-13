@@ -17,8 +17,37 @@ import { CONNECTION_KEYS, applyProfile } from "./profile.ts";
 import { type LoweredProvider, isLocalURL } from "./providers.ts";
 import type { FileConfig, ModelEntryConfig } from "./schema.ts";
 
+/** The extra per-model sampling knobs (docs/feat/model-sampling-params.md). */
+export interface SamplingExtra {
+  readonly topK?: number;
+  readonly minP?: number;
+  readonly presencePenalty?: number;
+  readonly frequencyPenalty?: number;
+  readonly repetitionPenalty?: number;
+}
+
+/** The five keys, in one place (schemas, docs and copy sites agree). */
+export const SAMPLING_EXTRA_KEYS = [
+  "topK",
+  "minP",
+  "presencePenalty",
+  "frequencyPenalty",
+  "repetitionPenalty",
+] as const;
+
+/** Only the values that are set: a copy site spreads this, so unset sends nothing. */
+export function pickSamplingExtra(src: SamplingExtra): SamplingExtra {
+  return {
+    ...(src.topK !== undefined ? { topK: src.topK } : {}),
+    ...(src.minP !== undefined ? { minP: src.minP } : {}),
+    ...(src.presencePenalty !== undefined ? { presencePenalty: src.presencePenalty } : {}),
+    ...(src.frequencyPenalty !== undefined ? { frequencyPenalty: src.frequencyPenalty } : {}),
+    ...(src.repetitionPenalty !== undefined ? { repetitionPenalty: src.repetitionPenalty } : {}),
+  };
+}
+
 /** The main model's effective values, as `resolveConfig` resolved them. */
-export interface MainModel {
+export interface MainModel extends SamplingExtra {
   readonly provider: "openai" | "anthropic";
   readonly baseURL: string;
   readonly model: string;
@@ -37,7 +66,7 @@ export interface MainModel {
 }
 
 /** A `models` entry, resolved. Holds the key in memory only: never printed, never carried. */
-export interface ResolvedModel {
+export interface ResolvedModel extends SamplingExtra {
   readonly provider: "openai" | "anthropic";
   readonly baseURL: string;
   readonly model: string;
@@ -94,6 +123,17 @@ export function resolveModelEntry(
   const maxTokens = inheritLimits ? (entry.maxTokens ?? main.maxTokens) : entry.maxTokens;
   const temperature = inheritLimits ? (entry.temperature ?? main.temperature) : entry.temperature;
   const topP = inheritLimits ? (entry.topP ?? main.topP) : entry.topP;
+  const samplingExtra = pickSamplingExtra(
+    inheritLimits
+      ? {
+          topK: entry.topK ?? main.topK,
+          minP: entry.minP ?? main.minP,
+          presencePenalty: entry.presencePenalty ?? main.presencePenalty,
+          frequencyPenalty: entry.frequencyPenalty ?? main.frequencyPenalty,
+          repetitionPenalty: entry.repetitionPenalty ?? main.repetitionPenalty,
+        }
+      : entry,
+  );
   const reasoningEffort = inheritLimits
     ? (entry.reasoningEffort ?? main.reasoningEffort)
     : entry.reasoningEffort;
@@ -112,6 +152,7 @@ export function resolveModelEntry(
     ...(maxTokens !== undefined ? { maxTokens } : {}),
     ...(temperature !== undefined ? { temperature } : {}),
     ...(topP !== undefined ? { topP } : {}),
+    ...samplingExtra,
     ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
     ...(maxImageBytes !== undefined ? { maxImageBytes } : {}),
     ...(images !== undefined ? { images } : {}),
@@ -253,7 +294,7 @@ export interface CatalogueProvider {
 }
 
 /** The main-model fields of a config (`withMainEntry`). */
-interface MainModelFields {
+interface MainModelFields extends SamplingExtra {
   readonly provider: "openai" | "anthropic";
   readonly baseURL: string;
   readonly model: string;
@@ -296,6 +337,11 @@ export function withMainEntry<C extends MainModelFields>(config: C, name: string
     images: _images,
     temperature: _temperature,
     topP: _topP,
+    topK: _topK,
+    minP: _minP,
+    presencePenalty: _presencePenalty,
+    frequencyPenalty: _frequencyPenalty,
+    repetitionPenalty: _repetitionPenalty,
     reasoningEffort: _reasoningEffort,
     titleModel,
     ...rest
@@ -310,6 +356,7 @@ export function withMainEntry<C extends MainModelFields>(config: C, name: string
     ...(entry.maxTokens !== undefined ? { maxTokens: entry.maxTokens } : {}),
     ...(entry.temperature !== undefined ? { temperature: entry.temperature } : {}),
     ...(entry.topP !== undefined ? { topP: entry.topP } : {}),
+    ...pickSamplingExtra(entry),
     ...(entry.reasoningEffort !== undefined ? { reasoningEffort: entry.reasoningEffort } : {}),
     ...(entry.maxImageBytes !== undefined ? { maxImageBytes: entry.maxImageBytes } : {}),
     ...(entry.images !== undefined ? { images: entry.images } : {}),

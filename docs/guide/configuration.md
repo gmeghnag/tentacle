@@ -81,17 +81,22 @@ file, and keeps a model server already answering on 8080.
 | `model.autoTitle` | — | — | The old-shape spelling of the top-level `autoTitle`; still read. |
 | `model.baseURL` | `TENTACLE_MODEL_BASE_URL` | `http://localhost:8080/v1` (openai) or `https://api.anthropic.com/v1` (anthropic) | The endpoint, including its API version. |
 | `model.contextWindow` | `TENTACLE_CONTEXT_WINDOW` | 128000 | The context window in tokens: the fill meter and the model's context line. |
+| `model.frequencyPenalty` | — | — | Frequency penalty (`frequency_penalty` on the wire), −2–2; unset sends nothing. |
 | `model.imageDetail` | — | — | The old-shape spelling of the top-level `imageDetail`; still read. |
 | `model.imageTokens` | — | — | Tokens one image costs the context estimate (prune and the meter). |
 | `model.images` | — | — | Whether this model takes images at all (an attached screenshot reaches it). |
 | `model.input` | — | — | What this model takes in: `["text"]`, or `["text", "image"]` for a vision model. |
 | `model.maxImageBytes` | — | — | Raw bytes one image may have on this model's wire (its own limit). |
 | `model.maxTokens` | `TENTACLE_MAX_TOKENS` | omitted for openai (the server decides); `64000` for anthropic | Max output tokens per response (`max_tokens` on the wire). |
+| `model.minP` | — | — | Min-p sampling (`min_p` on the wire), 0–1; unset sends nothing. |
 | `model.model` | `TENTACLE_MODEL` | "default" | The model id sent to the endpoint (`--model <id>` beats it, for that command). |
+| `model.presencePenalty` | — | — | Presence penalty (`presence_penalty` on the wire), −2–2; unset sends nothing. |
 | `model.provider` | `TENTACLE_PROVIDER` | "openai" | The API flavour: `openai` (chat/completions) or `anthropic` (Messages). |
 | `model.reasoningEffort` | — | — | How hard a reasoning model thinks; unset sends nothing. |
+| `model.repetitionPenalty` | — | — | Repetition penalty (`repetition_penalty` on the wire), > 0; unset sends nothing. |
 | `model.temperature` | — | — | Sampling temperature on the wire, 0–2; unset sends nothing. |
 | `model.titleModel` | — | — | The old-shape spelling of the top-level `titleModel`; still read. |
+| `model.topK` | — | — | Top-k sampling (`top_k` on the wire), an integer ≥ 1; unset sends nothing. |
 | `model.topP` | — | — | Nucleus sampling (`top_p`) on the wire, 0–1; unset sends nothing. |
 | `models.*.apiKey` | — | — | A literal API key for this entry — stored in plaintext (prefer `apiKeyCommand`). |
 | `models.*.apiKeyCommand` | — | — | A shell command whose stdout is this entry's key; run at startup. |
@@ -99,15 +104,20 @@ file, and keeps a model server already answering on 8080.
 | `models.*.baseURL` | — | — | The endpoint; unset with no other connection key: `model`'s. |
 | `models.*.contextWindow` | — | — | This model's context window in tokens; unset: `model`'s. |
 | `models.*.description` | — | — | When to pick this model — shown to the agent when it is selectable. |
+| `models.*.frequencyPenalty` | — | — | Frequency penalty (`frequency_penalty`) for this model; unset: `model`'s. |
 | `models.*.images` | — | — | Whether this model takes images at all; unset: `model`'s. |
 | `models.*.input` | — | — | What this entry takes in; unset: `model`'s. |
 | `models.*.maxImageBytes` | — | — | Raw bytes one image may have on this model's wire; unset: `model`'s. |
 | `models.*.maxTokens` | — | — | Max output tokens per response; unset: `model`'s. |
+| `models.*.minP` | — | — | Min-p sampling (`min_p`) for this model; unset: `model`'s. |
 | `models.*.model` | — | — | The model id sent to the endpoint; unset: `model`'s. |
+| `models.*.presencePenalty` | — | — | Presence penalty (`presence_penalty`) for this model; unset: `model`'s. |
 | `models.*.provider` | — | — | The API flavour; setting it (or any connection key) inherits no endpoint or key from `model`. |
 | `models.*.reasoningEffort` | — | — | Reasoning effort for this model; unset: `model`'s. |
+| `models.*.repetitionPenalty` | — | — | Repetition penalty (`repetition_penalty`) for this model; unset: `model`'s. |
 | `models.*.temperature` | — | — | Sampling temperature for this model; unset: `model`'s. |
 | `models.*.titleModel` | — | — | Accepted for the shape of `model`; has no effect inside an entry. |
+| `models.*.topK` | — | — | Top-k sampling (`top_k`) for this model; unset: `model`'s. |
 | `models.*.topP` | — | — | Nucleus sampling (`top_p`) for this model; unset: `model`'s. |
 | `mount.hide` | — | — | The paths to hide — this list REPLACES the default one. |
 | `mount.hideExtra` | — | — | Extra paths to hide, ADDED to the default list. |
@@ -126,14 +136,19 @@ file, and keeps a model server already answering on 8080.
 | `providers.*.maxTokens` | — | — | Max output tokens per response for this server's models. |
 | `providers.*.models.*.contextWindow` | — | — | This model's context window in tokens; unset: its provider's, then the default. |
 | `providers.*.models.*.description` | — | — | When to pick this model — shown to the agent when it is selectable. |
+| `providers.*.models.*.frequencyPenalty` | — | — | Frequency penalty (`frequency_penalty`) for this model, −2–2; unset sends nothing. |
 | `providers.*.models.*.id` | — | — | The id this server itself uses for the model (`claude-sonnet-5-5`). |
 | `providers.*.models.*.imageTokens` | — | — | Tokens one image costs this model's context estimate. |
 | `providers.*.models.*.images` | — | — | Whether this model takes images at all. |
 | `providers.*.models.*.input` | — | — | What this model takes in; unset: its provider's. |
 | `providers.*.models.*.maxImageBytes` | — | — | Raw bytes one image may have on this model's wire. |
 | `providers.*.models.*.maxTokens` | — | — | Max output tokens per response for this model. |
+| `providers.*.models.*.minP` | — | — | Min-p sampling (`min_p`) for this model, 0–1; unset sends nothing. |
+| `providers.*.models.*.presencePenalty` | — | — | Presence penalty (`presence_penalty`) for this model, −2–2; unset sends nothing. |
 | `providers.*.models.*.reasoningEffort` | — | — | Reasoning effort for this model; unset sends nothing. |
+| `providers.*.models.*.repetitionPenalty` | — | — | Repetition penalty (`repetition_penalty`) for this model, > 0; unset sends nothing. |
 | `providers.*.models.*.temperature` | — | — | Sampling temperature for this model, 0–2; unset sends nothing. |
+| `providers.*.models.*.topK` | — | — | Top-k sampling (`top_k`) for this model, an integer ≥ 1; unset sends nothing. |
 | `providers.*.models.*.topP` | — | — | Nucleus sampling (`top_p`) for this model, 0–1; unset sends nothing. |
 | `providers.*.provider` | — | — | The API flavour of this server: `openai` (chat/completions) or `anthropic`. |
 | `providers.*.sensorsWarning` | — | — | Show the health-data notice when this provider's model is offered the sensors tools. |

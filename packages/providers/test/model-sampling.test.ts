@@ -12,6 +12,7 @@ import { describe, expect, test } from "bun:test";
 import type { ChatRequest } from "@tentacle/core";
 import { AnthropicProvider } from "../src/anthropic-provider.ts";
 import { OpenAIProvider } from "../src/openai-provider.ts";
+import { createModelProvider } from "../src/select-provider.ts";
 
 type Body = Record<string, unknown>;
 
@@ -323,5 +324,172 @@ describe("S5a the Anthropic wire carries the configured defaults", () => {
     expect(fake.bodies).toHaveLength(4);
     expect(fake.bodies[2]?.top_p).toBe(0.8);
     expect(fake.bodies[2]?.output_config).toEqual({ effort: "low" });
+  });
+});
+
+/**
+ * docs/feat/model-sampling-params.md: the five extra keys travel like `top_p`.
+ * The three non-standard ones (`top_k`, `min_p`, `repetition_penalty`) share
+ * ONE retry flag on OpenAI; an Anthropic model takes only `top_k`.
+ *
+ * Mutations that must turn these red: remove `!dropSampling.extra` → the
+ * remembered-retry test sees the group again; drop `?? defaults.topK` → the
+ * default test sees no field.
+ */
+describe("the five extra sampling keys on the wire", () => {
+  test("OpenAI: each lands with its wire name, unset sends none", async () => {
+    const all = endpoint(OPENAI_SSE);
+    const provider = new OpenAIProvider({
+      baseURL: "http://x/v1",
+      model: "m",
+      topK: 20,
+      minP: 0.05,
+      presencePenalty: 1.5,
+      frequencyPenalty: 0.5,
+      repetitionPenalty: 1.1,
+      fetch: all.fetchImpl,
+    });
+    await drain(provider);
+    expect(all.bodies[0]).toMatchObject({
+      top_k: 20,
+      min_p: 0.05,
+      presence_penalty: 1.5,
+      frequency_penalty: 0.5,
+      repetition_penalty: 1.1,
+    });
+
+    const none = endpoint(OPENAI_SSE);
+    const bare = new OpenAIProvider({
+      baseURL: "http://x/v1",
+      model: "m",
+      fetch: none.fetchImpl,
+    });
+    await drain(bare);
+    for (const key of [
+      "top_k",
+      "min_p",
+      "presence_penalty",
+      "frequency_penalty",
+      "repetition_penalty",
+    ]) {
+      expect(key in (none.bodies[0] ?? {})).toBe(false);
+    }
+  });
+
+  test("OpenAI: the request's value wins over the default", async () => {
+    const fake = endpoint(OPENAI_SSE);
+    const provider = new OpenAIProvider({
+      baseURL: "http://x/v1",
+      model: "m",
+      topK: 20,
+      presencePenalty: 1.5,
+      fetch: fake.fetchImpl,
+    });
+    for await (const _ of provider.stream({
+      ...plain,
+      topK: 50,
+      presencePenalty: 0.25,
+    })) {
+      // drain
+    }
+    expect(fake.bodies[0]?.top_k).toBe(50);
+    expect(fake.bodies[0]?.presence_penalty).toBe(0.25);
+  });
+
+  test("OpenAI: a 400 naming top_k costs ONE retry without the group, latching it", async () => {
+    const fake = endpoint(
+      OPENAI_SSE,
+      (body) => (body.top_k !== undefined ? 400 : 200),
+      () => '{"error":{"message":"unknown field top_k"}}',
+    );
+    const provider = new OpenAIProvider({
+      baseURL: "http://x/v1",
+      model: "m",
+      topK: 20,
+      minP: 0.05,
+      presencePenalty: 1.5,
+      frequencyPenalty: 0.5,
+      repetitionPenalty: 1.1,
+      topP: 0.9,
+      fetch: fake.fetchImpl,
+    });
+    await drain(provider);
+    expect(fake.bodies).toHaveLength(2);
+    const retried = fake.bodies[1] ?? {};
+    for (const key of ["top_k", "min_p", "repetition_penalty"]) {
+      expect(key in retried).toBe(false);
+    }
+    // The standard pair and `top_p` are kept.
+    expect(retried.presence_penalty).toBe(1.5);
+    expect(retried.frequency_penalty).toBe(0.5);
+    expect(retried.top_p).toBe(0.9);
+    // Remembered: the next turn omits the group with no second 400.
+    await drain(provider);
+    expect(fake.bodies).toHaveLength(3);
+    expect("top_k" in (fake.bodies[2] ?? {})).toBe(false);
+    expect(fake.bodies[2]?.presence_penalty).toBe(1.5);
+  });
+
+  test("Anthropic: top_k is carried, the four others are NEVER in the body", async () => {
+    const fake = endpoint(ANTHROPIC_SSE);
+    const provider = createModelProvider({
+      provider: "anthropic",
+      baseURL: "http://x/v1",
+      model: "m",
+      apiKey: "k",
+      topK: 20,
+      minP: 0.05,
+      presencePenalty: 1.5,
+      frequencyPenalty: 0.5,
+      repetitionPenalty: 1.1,
+      fetch: fake.fetchImpl,
+    });
+    await drain(provider);
+    expect(fake.bodies[0]?.top_k).toBe(20);
+    for (const key of ["min_p", "presence_penalty", "frequency_penalty", "repetition_penalty"]) {
+      expect(key in (fake.bodies[0] ?? {})).toBe(false);
+    }
+  });
+
+  test("Anthropic: a 400 naming top_k drops only it, latched", async () => {
+    const fake = endpoint(
+      ANTHROPIC_SSE,
+      (body) => (body.top_k !== undefined ? 400 : 200),
+      () => "top_k: unsupported",
+    );
+    const provider = new AnthropicProvider({
+      baseURL: "http://x/v1",
+      model: "m",
+      apiKey: "k",
+      topK: 20,
+      topP: 0.8,
+      fetch: fake.fetchImpl,
+    });
+    await drain(provider);
+    expect(fake.bodies).toHaveLength(2);
+    expect("top_k" in (fake.bodies[1] ?? {})).toBe(false);
+    expect(fake.bodies[1]?.top_p).toBe(0.8);
+    await drain(provider);
+    expect(fake.bodies).toHaveLength(3);
+    expect("top_k" in (fake.bodies[2] ?? {})).toBe(false);
+  });
+
+  test("Anthropic countTokens: the body has no top_k", async () => {
+    let body: Body = {};
+    const fake = (async (_url: unknown, init?: { body?: unknown }) => {
+      body = JSON.parse(String(init?.body)) as Body;
+      return new Response(JSON.stringify({ input_tokens: 3 }), {
+        headers: { "content-type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+    const provider = new AnthropicProvider({
+      baseURL: "http://x/v1",
+      model: "m",
+      apiKey: "k",
+      topK: 20,
+      fetch: fake,
+    });
+    await provider.countTokens({ ...plain, topK: 20 });
+    expect("top_k" in body).toBe(false);
   });
 });

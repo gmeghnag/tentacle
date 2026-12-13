@@ -242,4 +242,93 @@ pod-originated changes, and nothing new is written raw to the terminal.
 
 ## Execution
 
+*— deepseek-v4.1-flash, 2026-12-13*
+
+**Load-bearing check (re-run first).** `.tentacle/tmp/model-sampling-params/repro.ts`:
+
+```
+{"topK":20,"presencePenalty":1.5} → error: Unrecognized key(s) in object: 'topK', 'presencePenalty'
+{"temperature":3} → error: Number must be less than or equal to 2
+```
+
+Holds: the schema is strict (the capability is missing), and an invalid value is
+a load-time error. Every hop in the assumption was checked against source before
+editing (schema → `resolve.ts`/`load.ts`/`providers.ts` → `model-provider.ts` →
+`select-provider.ts` → `buildPayload`); all matched the plan.
+
+**As built**, in the plan's order:
+
+1. `packages/core/src/model.ts` — five optional `ChatRequest` fields, documented
+   in-process only (not in `WireChatRequestSchema`).
+2. `packages/config/src/schema.ts` — the five in `ModelConfigSchema` and
+   `ProviderModelSchema` with the plan's bounds.
+3. `packages/config/src/models.ts` — `SamplingExtra`, `SAMPLING_EXTRA_KEYS`,
+   `pickSamplingExtra`; `ResolvedModel`/`MainModelFields` extend it;
+   `resolveModelEntry` inherits them (old shape) and `withMainEntry` drops the
+   main values and takes the entry's.
+4. `resolve.ts`, `load.ts`, `providers.ts` carry the five (`pickSamplingExtra`
+   where the module can import it; `providers.ts` spreads explicitly to avoid a
+   `models.ts` ↔ `providers.ts` cycle).
+5. `key-docs.ts` — 15 entries; `bun run docs:config` regenerated
+   `docs/guide/configuration.md`.
+6. `sampling-fields.ts` — `extra` on `SamplingDrop`/`NamedSamplingFields` and in
+   the three constants.
+7. `select-provider.ts` — options + config spread.
+8. `openai-provider.ts` — config fields; `buildPayload` defaults Pick and the
+   five body fields (`top_k`/`min_p`/`repetition_penalty` gated by
+   `!dropSampling.extra`); `sendsExtra`/`willSample`/drop/latch in the retry;
+   `namesSamplingFields` names the group.
+9. `anthropic-provider.ts` — `topK` config field; `top_k` in `buildPayload`
+   (gated), retry and `namesSamplingFields`; `countTokens` strips `top_k`.
+10. `cli/src/model-provider.ts` — two `Pick` lists + `pickSamplingExtra` at the
+    three construction sites.
+11. `cli/src/config-notices.ts` — `ignoredSamplingNotice`, wired into
+    `configNotices` after the no-model line (ONE typed warning).
+12. `changelog.d/model-sampling-params.added.md`.
+
+**Drift from Implementation (one).** The `withMainEntry` test uses a new-shape
+alias as the switched-to entry, not an old-shape entry with its own connection:
+`resolveModelEntry` inherits sampling from the main model for ANY old-shape
+entry regardless of its connection (existing semantic, pinned by the S5a test),
+so an old-shape entry without the key cannot prove the drop. A new-shape alias
+inherits nothing, which is exactly the failure mode (a penalty tuned for one
+model must not reach another). The drop itself was mutation-checked (below).
+
+**Tests** (all green):
+
+- `packages/config/test/model-sampling.test.ts` — bounds on all three levels,
+  out-of-range/non-integer refusal, old-shape inheritance, new-shape alias
+  inherits nothing, `withMainEntry` drop.
+- `packages/providers/test/model-sampling.test.ts` — OpenAI five wire names,
+  unset absent, request wins, 400 naming `top_k` → one retry without the group
+  (keeping `top_p`/penalties) then latched; Anthropic `top_k` only, 400 latches
+  `top_k`, `countTokens` no `top_k`.
+- `packages/providers/test/select-provider.test.ts` — the five options reach the
+  built provider's body.
+- `packages/cli/test/sampling-notice.test.ts` — one warning for an Anthropic
+  main model, one notice naming two Anthropic entries, none for OpenAI
+  penalties or Anthropic `topK` only.
+
+Narrow runs: 41 tests (four touched files) green; then the whole
+`packages/config/test` + `packages/providers/test` dirs (1050 tests) green; the
+adjacent config/cli pinning files (`key-docs`, `readme-config-table`,
+`model-main-entry`, `models`, `resolve`, `load`, `providers`, `config-keys`,
+`config-migrate`, `no-model-notice`) 227 tests green.
+
+**Mutation checks (plan's targets, pasted):**
+
+- Drop `...pickSamplingExtra(entry)` from `withMainEntry` →
+  `(fail) … withMainEntry takes the entry's values and drops the main model's`
+  (10 pass, 1 fail). Restored.
+- Remove `&& !dropSampling.extra` from the `top_k` gate →
+  `(fail) … OpenAI: a 400 naming top_k costs ONE retry without the group, latching it`
+  (18 pass, 1 fail). Restored.
+
+**Gate.** Not run here by design: the orchestrator's script runs the full
+typecheck/lint/test after this agent. `bunx biome check` on all changed files is
+clean (0 errors, 0 warnings). No protocol change, no `protocol.d/` note.
+
+**Unverified.** The real Qwen anti-loop bench (`topK: 20, presencePenalty: 1.5`)
+is a follow-up, outside this branch's gate.
+
 ## Review
