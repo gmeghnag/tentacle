@@ -1021,6 +1021,31 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
     return { ...(where !== undefined ? { where } : {}), text: lines.join("\n") };
   }
 
+  /**
+   * docs/fix/browser-type-real-input.md: HOW the text got in. Trusted keystrokes
+   * react like a user's (a widget's autocomplete opens); a value set directly
+   * does not, so the model must know. An older extension sends no `via`: then
+   * nothing is said (today's text).
+   */
+  function howTyped(r: Record<string, unknown>): string {
+    const via = str(r.via);
+    if (via === "keys") {
+      const dropped =
+        typeof r.droppedBreaks === "number" && r.droppedBreaks > 0
+          ? "; a line break was dropped: a single-line field cannot hold one"
+          : "";
+      if (str(r.interrupted) !== "") return ` (as keystrokes — ${str(r.interrupted)}${dropped})`;
+      return r.bulk === true
+        ? ` (as keystrokes; a long text: its first part was set directly${dropped})`
+        : ` (as keystrokes${dropped})`;
+    }
+    if (via === "value") {
+      const why = str(r.why);
+      return ` (value set directly — the page may not react${why !== "" ? `: ${why}` : ""})`;
+    }
+    return "";
+  }
+
   type ClickInput = {
     readonly tab: number;
     readonly ref?: string;
@@ -1144,7 +1169,7 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
           if (input.submit === true) visit(s, facts.formAction);
           const out = outcomeOf(s, tab, r);
           // No `typed` = the page never answered (E3 `no-answer`): say nothing of it.
-          const typed = r.typed !== undefined ? `: ${str(r.typed)}` : "";
+          const typed = r.typed !== undefined ? `: ${str(r.typed)}${howTyped(r)}` : "";
           const after =
             out !== undefined
               ? `${input.submit === true ? "\nsubmitted its form" : ""}\n${out.text}`

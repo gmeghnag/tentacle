@@ -683,3 +683,60 @@ describe("browser action outcomes (E3)", () => {
     );
   });
 });
+
+// docs/fix/browser-type-real-input.md: the result says HOW the text got in —
+// trusted keystrokes, or a value set directly (the page may not react). An
+// older extension sends no `via`: today's wording, nothing invented.
+describe("browser_type says how the text got in", () => {
+  const FACTS = { tag: "input", name: "Stazione di partenza" };
+  const typed = async (reply: Record<string, unknown>) => {
+    const { backend } = fakeBackend((op) => {
+      if (op.op === "open") return { tab: 5, url: "https://a.test/", title: "A" };
+      if (op.op === "type" && op.probe === true) return { facts: FACTS };
+      if (op.op === "type") return { facts: FACTS, typed: "Roma Termini", ...reply };
+      return {};
+    });
+    const t = tools(backend, spyAsk().ask);
+    await t.exec("browser_open", { url: "https://a.test/" });
+    return await t.exec("browser_type", { tab: 5, ref: "e1", text: "Roma Termini" });
+  };
+
+  test("keystrokes, a value set directly (with the reason) and an old extension's silence", async () => {
+    const keys = await typed({ via: "keys", landed: true });
+    expect(keys.isError).toBeUndefined();
+    expect(keys.content).toContain("typed into Stazione di partenza");
+    expect(keys.content).toContain("(as keystrokes)");
+    expect(keys.content).not.toContain("value set directly");
+
+    const value = await typed({ via: "value", why: "the debugger cannot attach to this tab" });
+    expect(value.content).toContain("(value set directly — the page may not react");
+    expect(value.content).toContain("cannot attach");
+    expect(value.content).not.toContain("as keystrokes");
+
+    const old = await typed({});
+    expect(old.content).toContain("typed into Stazione di partenza on tab 5: Roma Termini");
+    expect(old.content).not.toContain("as keystrokes");
+    expect(old.content).not.toContain("value set directly");
+  });
+
+  test("a long text, or one a Cancel interrupted, is said in the same line", async () => {
+    const bulk = await typed({ via: "keys", bulk: true, landed: true });
+    expect(bulk.content).toContain("long text");
+    const cut = await typed({
+      via: "keys",
+      landed: false,
+      interrupted: "interrupted (debugger cancelled)",
+    });
+    expect(cut.content).toContain("interrupted (debugger cancelled)");
+    expect(cut.content).not.toContain("value set directly");
+  });
+
+  // Review round 1, HIGH: a line break in a single-line field is dropped (Enter
+  // there would submit the form), and the result must say so, never silently.
+  test("a dropped line break is said in the same line", async () => {
+    const dropped = await typed({ via: "keys", landed: true, droppedBreaks: 1 });
+    expect(dropped.content).toContain("a line break was dropped");
+    const plain = await typed({ via: "keys", landed: true });
+    expect(plain.content).not.toContain("line break");
+  });
+});

@@ -885,14 +885,98 @@
       return { value: { facts: f, clicked: true } };
     }
 
+    /** Why this target must not be typed into (Finding 1), or "" when it can. */
+    function typeRefusal(el) {
+      if (el.disabled) return "that field is disabled: nothing typed";
+      if (el.readOnly && !el.isContentEditable) return "that field is read-only: nothing typed";
+      const rects = el.getClientRects?.();
+      const rect = el.getBoundingClientRect?.();
+      const noRects = Array.isArray(rects) && rects.length === 0;
+      const collapsed = rect ? rect.width === 0 && rect.height === 0 : false;
+      if (!noRects && !collapsed) return "";
+      return "that field is not visible (0×0, likely a hidden template): nothing typed — read the tab again and pick the visible one";
+    }
+
+    /** The document's active element, through open shadow roots (a component's field). */
+    function deepActive() {
+      let a = doc.activeElement ?? null;
+      for (let i = 0; a?.shadowRoot?.activeElement && i < 50; i++) {
+        a = a.shadowRoot.activeElement;
+      }
+      return a;
+    }
+
+    /** Focus `el` and select its whole content, so trusted keys REPLACE it. */
+    function focusForTyping(el) {
+      try {
+        el.focus?.();
+      } catch {
+        // not focusable: `focused` below says so
+      }
+      try {
+        if (el.isContentEditable) {
+          const sel = doc.defaultView?.getSelection?.();
+          const range = doc.createRange?.();
+          if (sel && range) {
+            range.selectNodeContents(el);
+            sel.removeAllRanges();
+            sel.addRange(range);
+          }
+        } else {
+          el.select?.();
+        }
+      } catch {
+        // a number/email input throws from select(): the caret is enough
+      }
+      return deepActive() === el;
+    }
+
+    /** What the field holds now, compared with what was typed (`landed`). */
+    function fieldText(el) {
+      if (el.isContentEditable) return String(el.textContent ?? "");
+      return "value" in el ? String(el.value ?? "") : "";
+    }
+
     function type(msg) {
       const r = resolve(msg);
       if (r.error) return r;
       const el = r.el;
       const f = facts(el);
+      // Finding 1 (docs/fix/browser-type-real-input.md): a readonly, disabled or
+      // 0x0 target (a hidden template input) was written into and reported as a
+      // success. Refuse BEFORE the probe, so the daemon raises no ask.
+      const refused = typeRefusal(el);
+      if (refused !== "") return { error: refused };
       if (msg.probe) return { value: { facts: f } };
       const moved = changed(msg, f);
       if (moved) return moved;
+      const shown = (text) =>
+        isPassword(el)
+          ? "•".repeat(Math.min(String(text ?? "").length, 12))
+          : String(text ?? "").slice(0, 200);
+      // Step 0: a key-listening widget needs a focused field whose content is
+      // SELECTED (so the trusted keys replace it), and says whether it landed.
+      if (msg.phase === "focus") {
+        // A newline is only a key where the field can hold one: on a plain
+        // input Enter would submit the form (Review round 1).
+        const tag = String(el.tagName || "").toUpperCase();
+        return {
+          value: {
+            facts: f,
+            focused: focusForTyping(el),
+            multiline: el.isContentEditable === true || tag === "TEXTAREA",
+          },
+        };
+      }
+      if (msg.phase === "check") {
+        return {
+          value: {
+            facts: f,
+            typed: shown(msg.text),
+            landed: fieldText(el) === String(msg.text ?? ""),
+          },
+        };
+      }
       if (el.isContentEditable) {
         el.textContent = msg.text;
       } else if ("value" in el) {
@@ -912,10 +996,7 @@
             new KeyboardEvent("keydown", { key: "Enter", bubbles: true, composed: true }),
           );
       }
-      const shown = isPassword(el)
-        ? "•".repeat(Math.min(msg.text.length, 12))
-        : msg.text.slice(0, 200);
-      return { value: { facts: f, typed: shown } };
+      return { value: { facts: f, typed: shown(msg.text) } };
     }
 
     /** The page's vertical position and its range, from whichever API it has. */
