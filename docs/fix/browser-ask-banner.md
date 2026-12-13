@@ -167,3 +167,41 @@ Live use on the owner's iPhone: pending (a waiting browser ask, leave, come back
 from the notification, and from the notification's Allow).
 
 ## Review
+
+*— claude-opus-5-5, 2026-12-13* (fresh context; SAME model as the executor — shared blind spots possible)
+
+**Verdict: APPROVE.** No HIGH/MEDIUM findings.
+
+**Gate:** `bun run test` 27334 pass · 24 skip (opt-in) · 0 fail (27358 / 1929 files);
+typecheck clean; lint 3658 files, 0 issues. Touched files: 172 pass. e2e
+`10-background-ask` on 0B43D716 (this branch): `GATE PASS — 1 passed, 0 failed`
+(run 1797130274279). The red e2e run on the pre-fix build is the executor's
+(Execution); not re-run here (no checkout of main allowed in this worktree).
+
+**Mutations (each reverted, `git status` clean after):** D3 restore `&& entry.attach
+=== undefined` → 2 fails; D1 `status: "ok"` → 2 fails; D2 drop the `askedCallId`
+check → 1 fail.
+
+**Premises:** `isAttached` excluded `attach` entries (main `remote-client.ts:2921`) TRUE;
+`attachSession` sets `entry.attach` (`:1752`) TRUE; the notification path's only
+`isAttached` caller is `notification-answer.ts:206` TRUE; `askedCallId` = the
+`asking` sheet's callId, also while parked (`session-store.ts:303`,
+`permission-sheet.ts:880`) TRUE; a cancelled call gets a synthetic result
+(`agent.ts:3136-3147`) TRUE.
+
+**Attacks tried:** (1) other `isAttached`/`attach` readers — `recover`/`openOn`
+key on `everLive` first, `liveSessionIds` already used `everLive && !closing`;
+the `entry.attach` exclusion has no stated reason in `docs/feat/mobile-notifications.md`
+— nothing found. (2) Owner UI decision — D2 only nulls `tail`; no row added; the
+group slot's `"thinking"` phase can't be reached for the asked call (`solo`), and
+D1 makes later unrun calls `queued` (phase `"tool"`) — holds. (3) A `queued`
+history row in an idle session — `isLiveStatus` is gated on `running`/`turnStart`,
+`liveRow` on `running`: no spinner, hollow dot only — holds. (4) Privacy scan of
+the diff (IPs, paths, names) — clean. (5) Single broker / protocol / persistence —
+untouched.
+
+**Note (low):** `packages/tui/src/resume.ts:146` keeps the same "the call already
+ran" `ok`; harmless there (laptop loads close cut turns), not in scope.
+
+**Executor:** followed red-first, caught and replaced its own vacuous e2e step,
+honest about the substitute simulator. Live use on the owner's iPhone still pending.
