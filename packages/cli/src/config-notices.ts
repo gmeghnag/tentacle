@@ -31,7 +31,13 @@ export function ignoredSamplingNotice(
   config: Partial<
     Pick<
       TentacleConfig,
-      "provider" | "minP" | "presencePenalty" | "frequencyPenalty" | "repetitionPenalty" | "models"
+      | "provider"
+      | "topK"
+      | "minP"
+      | "presencePenalty"
+      | "frequencyPenalty"
+      | "repetitionPenalty"
+      | "models"
     >
   >,
 ): Notice | undefined {
