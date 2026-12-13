@@ -166,8 +166,36 @@ export type ActionVerdict = {
    * card field, `payment` for a payment-word click. No decision reads it.
    */
   hardWhy?: "payment" | "secret";
+  /**
+   * The LEAST `browser.autoApprove` level that covers ALL of this ask's
+   * reasons (docs/feat/browser-auto-approve.md D2): `navigation` for a
+   * new-domain navigation, `forms` once it also (or only) submits a form.
+   * Absent when any reason is in the «always ask» set — password / payment
+   * typing, any destructive / payment / consent wording, the first action on a
+   * handed-over tab — so `hard` implies absent. Absent when nothing asks.
+   */
+  autoNeed?: AutoNeed;
   reasons: string[];
 };
+
+export type AutoNeed = "navigation" | "forms";
+
+/** `browser.autoApprove` (docs/feat/browser-auto-approve.md D1); unset = `"off"`. */
+export type BrowserAutoApprove = "off" | "navigation" | "navigation+forms";
+
+/**
+ * Whether the configured level answers an ask needing `need`: `off` (or unset)
+ * covers nothing, `navigation` covers navigation, `navigation+forms` both. An
+ * absent need (the «always ask» set) is covered by no level.
+ */
+export function autoApproveCovers(
+  level: BrowserAutoApprove | undefined,
+  need: AutoNeed | undefined,
+): boolean {
+  if (need === undefined) return false;
+  if (level === "navigation+forms") return true;
+  return level === "navigation" && need === "navigation";
+}
 
 export function isSensitiveField(f: ElementFacts | undefined): boolean {
   if (!f) return false;
@@ -188,6 +216,10 @@ export function classifyAction(a: ActionInput): ActionVerdict {
   const reasons: string[] = [];
   let hard = false;
   let hardWhy: "payment" | "secret" | undefined;
+  // browser.autoApprove (D2): a reason in the «always ask» set clears any
+  // need; a form submit raises it to `forms`.
+  let always = false;
+  let forms = false;
   const f = a.facts;
   const name = f?.name ?? "";
 
@@ -195,12 +227,23 @@ export function classifyAction(a: ActionInput): ActionVerdict {
     reasons.push("typing into a password / payment field");
     hard = true;
     hardWhy = "secret";
+    always = true;
   }
-  if (a.kind === "type" && a.submit) reasons.push("submits a form");
+  if (a.kind === "type" && a.submit) {
+    reasons.push("submits a form");
+    // An Enter-submit fires the form's submitter, whose wording the probe
+    // cannot see (a «Send» in a composer, a «Delete» under a type-the-name
+    // box), so the wording rule cannot vet it: it is always asked.
+    always = true;
+  }
   if (a.kind === "click") {
-    if (f?.submits) reasons.push("submits a form");
+    if (f?.submits) {
+      reasons.push("submits a form");
+      forms = true;
+    }
     if (DESTRUCTIVE_RE.test(name)) {
       reasons.push(`control named “${name}” (destructive / payment wording)`);
+      always = true;
       if (PAYMENT_RE.test(name)) {
         hard = true;
         hardWhy = "payment";
@@ -214,7 +257,19 @@ export function classifyAction(a: ActionInput): ActionVerdict {
   for (const target of new Set(targets.map((t) => (t ? registrableDomain(t) : "")))) {
     if (target && !a.visited.has(target)) reasons.push(`navigates to a new domain (${target})`);
   }
-  if (a.firstOnHandedOver) reasons.push("first action on a tab the user handed over");
+  if (a.firstOnHandedOver) {
+    reasons.push("first action on a tab the user handed over");
+    always = true;
+  }
 
-  return { ask: reasons.length > 0, hard, ...(hardWhy ? { hardWhy } : {}), reasons };
+  const ask = reasons.length > 0;
+  const autoNeed: AutoNeed | undefined =
+    !ask || always || hard ? undefined : forms ? "forms" : "navigation";
+  return {
+    ask,
+    hard,
+    ...(hardWhy ? { hardWhy } : {}),
+    ...(autoNeed ? { autoNeed } : {}),
+    reasons,
+  };
 }

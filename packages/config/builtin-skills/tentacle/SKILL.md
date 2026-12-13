@@ -15,7 +15,6 @@ Answer from this file and the commands below; do not guess flags.
   literal in a file.
 - A command that changes settings, removes a workload or revokes a device needs
   the user's OK first.
-- `tentacle --help` lists every flag.
 
 ## Commands
 
@@ -90,8 +89,7 @@ A user skill also runs as `/<skill-name>`.
 ## Settings
 
 `tentacle config list --set` lists what is set; `config set <key> <value>` writes
-one; `config path` shows the file. `--profile <name>` selects a profile. The
-top-level keys:
+one; `--profile <name>` selects a profile. The top-level keys:
 
 <!-- generated:config-sections -->
 - `model`: The run's model: an alias (`"sonnet"`) or the old settings object.
@@ -127,6 +125,7 @@ top-level keys:
 - `tui`: The TUI's own display settings.
 - `beta`: Opt-in display features still being tried; off unless set.
 - `sessions`: The laptop's session logs: what they keep of a history that was replaced.
+- `browser`: The browser tools: which of their asks the host's config answers without you.
 - `voice`: Voice dictation in the local TUI on the Mac: speak instead of typing.
 - `relay`: The mobile relay a daemon with paired devices dials out to.
 - `push`: Push notifications for the paired phones, through the mobile relay.
@@ -151,8 +150,7 @@ tentacle attach <name>                          # come back
 tentacle rm <name>                              # remove it
 ```
 
-`run` keeps the pod or container on exit and prints the `attach` line; `--rm`
-removes it instead. With Docker or Podman the current folder is mounted
+`run` keeps the workload on exit and prints the `attach` line; `--rm` removes it. With Docker or Podman the current folder is mounted
 (`--no-mount` opts out). `attach` also joins a workload tentacle did
 not create (name its engine with `--engine`).
 

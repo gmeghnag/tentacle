@@ -16,6 +16,7 @@
  */
 import {
   type ActionVerdict,
+  type BrowserAutoApprove,
   type ElementFacts,
   type HubOp,
   IDENTITY_REDACTOR,
@@ -24,6 +25,7 @@ import {
   type NetRecord,
   type Redactor,
   type ShotView,
+  autoApproveCovers,
   classifyAction,
   createRedactor,
   isSensitiveField,
@@ -210,6 +212,13 @@ export interface BrowserImageLimits {
    * needs an ask is refused, never done.
    */
   readonly ask?: PermissionRequester;
+  /**
+   * The HOST's config `browser.autoApprove` for this build's profile
+   * (docs/feat/browser-auto-approve.md D3); unset = `"off"`. The gate still
+   * asks through `ask`, marking a covered ask `browserConfigAuto` for the
+   * hosting daemon to answer allow-once; `off` leaves the request unchanged.
+   */
+  readonly autoApprove?: BrowserAutoApprove;
 }
 
 /** One tab as `browser/status` lists it (B5b): masked, query-less, capped. */
@@ -354,17 +363,31 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
     );
   }
 
+  /** This call's «auto-approved by config» notes (docs/feat/browser-auto-approve.md D4). */
+  const autoNotes = new WeakMap<ToolContext, string[]>();
+  /** Each build's asker → its profile's `browser.autoApprove` (set in `tools(limits)`). */
+  const autoLevels = new WeakMap<PermissionRequester, BrowserAutoApprove>();
+
   const run = async (
     ctx: ToolContext,
     body: (session: string) => Promise<ToolResult>,
   ): Promise<ToolResult> => {
     // Read the switch LIVE, once per call (a mid-turn flip reaches the next call).
     modes.set(ctx.sessionId, ctx.browserSecrets?.() ?? "masked");
+    autoNotes.delete(ctx);
+    let result: ToolResult;
     try {
-      return await body(ctx.sessionId);
+      result = await body(ctx.sessionId);
     } catch (e) {
-      return fail(net(ctx.sessionId, redactor(ctx.sessionId).url(errorOf(e))));
+      result = fail(net(ctx.sessionId, redactor(ctx.sessionId).url(errorOf(e))));
     }
+    // An ask the config answered (D4) is said first in the result, so the
+    // model and the transcript see it was approved by config, not by a person.
+    const notes = autoNotes.get(ctx);
+    autoNotes.delete(ctx);
+    return notes === undefined
+      ? result
+      : { ...result, content: `${notes.join("\n")}\n${result.content}` };
   };
 
   // ---- per-session memory (B5): last URL per tab, aliases, visited domains ----
@@ -536,6 +559,12 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
         ...(verdict.hard
           ? { browserHard: verdict.hardWhy ?? "other" }
           : { browserAuto: true as const }),
+        // The host's config `browser.autoApprove` covers this verdict
+        // (docs/feat/browser-auto-approve.md D3): the SAME ask, marked for the
+        // hosting daemon to answer. `off` / unset / the «always ask» set → no key.
+        ...(!verdict.hard && autoApproveCovers(autoLevels.get(ask), verdict.autoNeed)
+          ? { browserConfigAuto: true as const }
+          : {}),
       },
       {
         ...(ctx.toolCallId !== undefined ? { toolCallId: ctx.toolCallId } : {}),
@@ -543,7 +572,15 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
         signal: ctx.signal,
       },
     );
-    if (answer.allowed) return undefined;
+    if (answer.allowed) {
+      // Only the daemon's own config answer carries this (never a person's).
+      if (answer.autoApproved === "browser.autoApprove") {
+        const notes = autoNotes.get(ctx) ?? [];
+        notes.push(`note: ${what} auto-approved by config browser.autoApprove (${why})`);
+        autoNotes.set(ctx, notes);
+      }
+      return undefined;
+    }
     if (answer.reason !== undefined) {
       return fail(`not done: no one could be asked (${answer.reason})`);
     }
@@ -1235,16 +1272,23 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
 
   return {
     tools(limits) {
+      // A level other than `off`: one asker for THIS build, carrying its
+      // (profile's) level for `gate`. `off` / unset: the broker's own asker.
+      const level = limits.autoApprove ?? "off";
+      const base = limits.ask;
+      const ask: PermissionRequester | undefined =
+        base === undefined || level === "off" ? base : (req, options) => base(req, options);
+      if (ask !== undefined && ask !== base) autoLevels.set(ask, level);
       return [
         tabsTool,
-        createOpenTool(limits.ask),
-        createReadTool(limits.ask),
-        createShotTool(limits),
-        createNetTool(limits.ask),
-        createConsoleTool(limits.ask),
-        createClickTool(limits.ask),
-        createTypeTool(limits.ask),
-        createScrollTool(limits.ask),
+        createOpenTool(ask),
+        createReadTool(ask),
+        createShotTool({ ...limits, ...(ask !== undefined ? { ask } : {}) }),
+        createNetTool(ask),
+        createConsoleTool(ask),
+        createClickTool(ask),
+        createTypeTool(ask),
+        createScrollTool(ask),
         closeTool,
       ];
     },

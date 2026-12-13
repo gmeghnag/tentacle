@@ -42,3 +42,12 @@ describe("browserHard on the wire", () => {
     expect("browserHard" in plain).toBe(false);
   });
 });
+
+describe("browserConfigAuto is never on the wire (docs/feat/browser-auto-approve.md)", () => {
+  test("a config-flagged browser ask's update lacks the flag", () => {
+    // Mutation: spread the request into the update → `"browserConfigAuto" in` turns true.
+    const flagged = wire(ask({ browserAuto: true, browserConfigAuto: true }));
+    expect("browserConfigAuto" in flagged).toBe(false);
+    expect(JSON.stringify(flagged)).not.toContain("browserConfigAuto");
+  });
+});

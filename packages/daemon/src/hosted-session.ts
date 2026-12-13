@@ -100,6 +100,7 @@ import {
   attachmentLabel,
   autoApproves,
   browserAutoAnswers,
+  browserConfigAnswers,
   checkAttachmentRefs,
   daemonWakeGate,
   failureWhy,
@@ -401,6 +402,20 @@ function askTypeOf(req: PermissionRequest): AskUpdate["type"] {
   return req.kind === "question" ? "question_request" : "permission_request";
 }
 
+/**
+ * The gate's response, labelled with the config rule that answered it
+ * (docs/feat/browser-auto-approve.md D4) — only an approval, only when the
+ * daemon's own `autoAnswer` settled it. Laptop-internal: never on the wire.
+ */
+function withAutoBy(
+  response: PermissionResponse,
+  autoBy: "browser.autoApprove" | undefined,
+): PermissionResponse {
+  return autoBy !== undefined && response.allowed
+    ? { ...response, autoApproved: autoBy }
+    : response;
+}
+
 /** A permission request waiting for its first answer (keyed by its nonce). */
 interface PendingAsk {
   /** The request as it was streamed: what a fresh watcher's `state.pending` repeats. */
@@ -435,6 +450,12 @@ interface PendingAsk {
   /** Streamed to the clients yet (only once its record is durable). */
   shown: boolean;
   /**
+   * The CONFIG rule that answered it (docs/feat/browser-auto-approve.md D4),
+   * set by `autoAnswer` right before its own `resolvePermission` and by
+   * nothing else, so a person's answer is never labelled auto-approved.
+   */
+  autoBy?: "browser.autoApprove";
+  /**
    * Resolve the gate's wait with this outcome (detaches the abort listener);
    * `reason`: nobody could answer (the gate tells the model why); `message`:
    * the person's reply with a refusal; `leaseMinutes`: the lease duration they
@@ -445,6 +466,7 @@ interface PendingAsk {
     reason?: string,
     message?: string,
     leaseMinutes?: number,
+    autoBy?: "browser.autoApprove",
   ) => void;
 }
 
@@ -1916,7 +1938,7 @@ export class HostedSession implements TitleGateMember {
       }
       this.autoAnswer(requestId);
     });
-    return decided.then(async ({ outcome, reason, message, leaseMinutes }) => {
+    return decided.then(async ({ outcome, reason, message, leaseMinutes, autoBy }) => {
       // `settle` already took this ask out of `asks`: write the record without
       // it. And without ANY carried entry: an answered ask means the resumed
       // group has begun (its head may run now), so a record still saying
@@ -1946,7 +1968,7 @@ export class HostedSession implements TitleGateMember {
       }
       // A message only ever comes with a reject, and a duration only with the
       // lease's own option (`resolvePermission` checked both).
-      const response = outcomeToResponse(outcome, leaseMinutes);
+      const response = withAutoBy(outcomeToResponse(outcome, leaseMinutes), autoBy);
       return message !== undefined ? { ...response, message } : response;
     });
   }
@@ -1970,6 +1992,7 @@ export class HostedSession implements TitleGateMember {
     reason?: string;
     message?: string;
     leaseMinutes?: number;
+    autoBy?: "browser.autoApprove";
   }> {
     return new Promise((resolve) => {
       const onAbort = (): void => this.settle(requestId, { outcome: "cancelled" });
@@ -1994,13 +2017,14 @@ export class HostedSession implements TitleGateMember {
         record,
         ...(reoffer ? { reoffer } : {}),
         shown: false,
-        settle: (outcome, reason, message, leaseMinutes) => {
+        settle: (outcome, reason, message, leaseMinutes, autoBy) => {
           signal.removeEventListener("abort", onAbort);
           resolve({
             outcome,
             ...(reason !== undefined ? { reason } : {}),
             ...(message !== undefined ? { message } : {}),
             ...(leaseMinutes !== undefined ? { leaseMinutes } : {}),
+            ...(autoBy !== undefined ? { autoBy } : {}),
           });
         },
       });
@@ -2063,14 +2087,14 @@ export class HostedSession implements TitleGateMember {
       this.reportTurnError(error);
     }
     this.autoAnswer(requestId);
-    return decided.then(({ outcome, reason, message, leaseMinutes }) => {
+    return decided.then(({ outcome, reason, message, leaseMinutes, autoBy }) => {
       if (outcome.outcome === "cancelled" && options.withdraw?.aborted) {
         return DISMISSED;
       }
       if (reason !== undefined) {
         return { allowed: false, reason };
       }
-      const response = outcomeToResponse(outcome, leaseMinutes);
+      const response = withAutoBy(outcomeToResponse(outcome, leaseMinutes), autoBy);
       return message !== undefined ? { ...response, message } : response;
     });
   }
@@ -2201,6 +2225,13 @@ export class HostedSession implements TitleGateMember {
     if (turnId !== undefined && this.untrustedTurns.has(turnId)) {
       return false;
     }
+    // The host's config `browser.autoApprove` (docs/feat/browser-auto-approve.md
+    // D3): after the untrusted-turn rule, before the switch, so `autoAnswer`
+    // names the rule that really answered. The flag is laptop-internal (only
+    // this host's own browser gate sets it), never read off the wire.
+    if (browserConfigAnswers(req)) {
+      return true;
+    }
     // The session's browser AUTO mode (docs/feat/browser-inspect.md B5b): its
     // own rule, on the LIVE switch, gated on neither `answersAutoAccept` nor the
     // session's auto-accept — the worker hosts browser sessions too, and only a
@@ -2235,6 +2266,10 @@ export class HostedSession implements TitleGateMember {
     }
     if (!this.autoAnswers(ask.req, ask.turnId)) {
       return;
+    }
+    // Which rule answered (D4): `autoAnswers` checks the config rule first.
+    if (browserConfigAnswers(ask.req)) {
+      ask.autoBy = "browser.autoApprove";
     }
     this.resolvePermission(requestId, "allow_once");
   }
@@ -2352,7 +2387,7 @@ export class HostedSession implements TitleGateMember {
       }
     } finally {
       // The text and the duration never ride `permission_resolved`: only the gate gets them.
-      ask.settle(outcome, reason, message, leaseMinutes);
+      ask.settle(outcome, reason, message, leaseMinutes, ask.autoBy);
     }
   }
 

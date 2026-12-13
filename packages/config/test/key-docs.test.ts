@@ -346,9 +346,11 @@ describe("T2b: the defaults `resolveConfig` does not apply are exactly the CLI's
     // which the TUI reads once at mount: a local input device, not a runtime knob.
     // `tui.chartGlyphs` is the same shape as `tui.theme`: a display setting of
     // this laptop, defaulted where the TUI is launched (`braille`); so is
-    // `beta.compactShell` (false).
+    // `beta.compactShell` (false). `browser.autoApprove` defaults in the browser
+    // tools' gate (`off`: no ask is marked), docs/feat/browser-auto-approve.md.
     expect(cliDefaults).toEqual([
       "beta.compactShell",
+      "browser.autoApprove",
       "detach.keepAwake",
       "engine",
       "rm",
