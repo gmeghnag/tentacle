@@ -373,3 +373,26 @@ Full `bun test` not re-run (this review blocks on the e2e).
 leaked `row` lock → the unmount cleanup and the Sessions `touchStart` clear it (holds);
 `settled` identity including `openedAt` (holds); a privacy scan of the diff (clean).
 **Executor:** wiring matches the plan; it committed with flow 60 red after its last two runs.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-13* (review of `29044a0ce`, `git diff HEAD~1`)
+
+**Verdict: APPROVE**
+
+1. **Finding 1 — fixed.** Flow 60 now closes both open rows with `_close-swipe-row.yaml`, which taps
+   once and does not scroll. Red: run `1797158803882` at `ede6b3c58` → `GATE FAIL — 0 passed,
+   1 failed`. Green: run `1797160579827` at HEAD → `GATE PASS — 1 passed (60-sessions-swipe PASS
+   160 s)`. Mutation: putting `_tap-session.yaml` back at the first close turns the test «flow 60
+   closes its open rows with `_close-swipe-row`» red.
+2. **Finding 2 — fixed.** `SessionScreen.tsx:2152-2159` adds `onTouchStart` → `touchStart` (first finger
+   only). Mutation: making the dispatch a no-op turns the wiring pin in
+   `sessions-swipe-wiring.test.ts` red.
+3. **Regressions:** flow 52 runs on the changed transcript list, so I re-ran it: run `1797160902139` →
+   `GATE PASS (52-hscroll-swipe PASS 70 s)`. The row-tap guard in `e2e-flows.test.ts` now also
+   exempts `_close-swipe-row.yaml`, and new tests pin that file (one tap, no scroll, every call passes
+   a `SESSION_ID`). Accepted.
+
+**Gate:** 7 touched test files: 226 pass / 0 fail. `bun run lint`: clean. `bun run typecheck`: clean.
+Both mutations were reverted, and `git status` is clean. The full `bun run test` was not run in this
+round.
