@@ -1,0 +1,233 @@
+# fix/ask-flash — no approval UI for an ask the host answers itself
+
+> **Status:** implementation
+> **Branch:** `fix/ask-flash`
+> **Size:** M · **Blast:** load-bearing (permission routing) · **Suited:** Opus executes + mandatory fresh-context Review
+> **Changelog:** `changelog.d/ask-flash.fixed.md`
+
+## Context
+
+*— claude-opus-5-5, 2026-12-13*
+
+Owner, 2026-12-13: «ogni tanto guardando la sessione mi si apriva il bottom
+sheet di approvazione e si chiudeva subito da solo». It started the day
+`browser.autoApprove: "navigation+forms"` was turned on in the owner's profile
+(docs/feat/browser-auto-approve.md), and happens on every browser step the
+config answers.
+
+Cause (verified): every ask, including one the daemon answers itself, is
+first streamed to clients as a plain `permission_request` and only then answered.
+`awaitDecision` sets `ask.shown = true; this.emit(update)` and then
+`this.autoAnswer(requestId)` (`packages/daemon/src/hosted-session.ts:1933-1939`);
+the background path does the same (`:2081-2089`). `autoAnswer` resolves
+synchronously through `resolvePermission` → `settle` → `permission_resolved`
+(`:2262-2275`, `:2371-2387`). So each client gets a request it cannot tell apart
+from one a person must answer, followed right away by its resolution. Every
+client hands it to `PermissionRouter.request` → a `prompt` action
+(`packages/client/src/remote-client.ts:5236-5239`, `:5854-5885`) → the ONE
+broker's requester. On the phone that requester is the approval sheet
+(`apps/mobile/src/connection.ts:270`). On the web it is the «Waiting for approval
+on your phone» row (`apps/web/src/web-asks.ts:49-80`). In the TUI it is the
+dialog. Then `permission_resolved` → `abort` closes it (`permission-router.ts:291-301`).
+The result is a flash on every surface. The same happens for the session's browser AUTO
+switch and for a trusted daemon's auto-accept: all three rules go through
+`autoAnswers` (`hosted-session.ts:2221-2250`).
+
+Constraint: the auto-approval must stay recorded and visible
+(browser-auto-approve D4: the request/resolved pair on the wire, and the tool
+result's `auto-approved by config browser.autoApprove` note). An ask a PERSON
+must answer must always be shown.
+
+**Repro** (2026-12-13, current `main` = branch base): the existing journey test
+already shows the defect. In `packages/daemon/test/browser-auto-approve.test.ts:203-206`
+J1 asserts that the two config-answered asks reach the client as ordinary
+`permission_request`s (3 asked, the first 2 resolved `allow_once`). Nothing on
+them tells a client that the host is answering.
+
+```
+$ bun test packages/daemon/test/browser-auto-approve.test.ts
+ 5 pass
+ 0 fail
+ 26 expect() calls
+Ran 5 tests across 1 file. [189.00ms]
+```
+
+The red tests below turn this into a failing assertion.
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-13*
+
+**APPROVED** (owner delegated the details, 2026-12-13; no §7 trust rule weakened, see Failure modes).
+
+#### Orchestrator decisions
+
+1. **Additive marker on the request + client router skip (chosen)** rather than
+   "the host does not stream an ask it settles in the same tick". Reasons:
+   - The marker keeps D4's request/resolved pair on the wire. Replay, push
+     bookkeeping and the session reducer stay unchanged, and `settle`'s "resolved only if shown" rule
+     (`hosted-session.ts:2384-2387`) is untouched.
+   - Not streaming it would leave no wire record of the auto-approval at all, and it
+     would change the shown/settle contract that the OD5 and sweep paths
+     (`:4640-4645`, `:4797-4801`) rely on.
+   - The client-side decision sits in ONE shared module (`PermissionRouter`),
+     which all three clients already use. The phone's presentation code (where
+     fix/browser-ask-banner works) is not touched.
+2. **Field `autoAnswer?: string`, no enum** on `PermissionRequestUpdateSchema`.
+   `permission_request` is a *blocking* update, so an unknown value must never
+   make it unparseable (the same rule as `agent`/`askedOn`/`hard`,
+   `packages/protocol/src/permission.ts:93-138`). The daemon sends
+   `"browser.autoApprove"` (config), `"browser.auto"` (the session's AUTO
+   switch) or `"autoAccept"`. Clients act on presence only. The value is display/diagnostic.
+3. **No `protocol.d/` note.** The change is additive: a new optional field, and no existing field
+   changes meaning ("fields are free", AGENTS §7). Version skew degrades to
+   today's behaviour (see Failure modes).
+4. **Push: filter explicitly in the notifier**, without relying on the grace.
+   `graceSeconds` is configurable (`packages/cli/src/serve.ts:437-438,510`), and
+   with grace 0 the rules push at once (`push-rules.ts:637-641`).
+5. **Simulator e2e uses the session auto-accept path** if the e2e daemon has no
+   browser gate. It is the same marker code: `autoRule` covers all three rules. The substitution is recorded
+   as drift in Execution.
+
+### Load-bearing assumption
+
+**The marker is set iff the host answers that ask in the SAME synchronous tick
+as the emit.** If it were set on an ask nobody answers, a person's ask would be
+hidden and wait forever. Proof of the current shape: emit and `autoAnswer` are
+consecutive with no `await` (`hosted-session.ts:1933-1939`, `:2082-2089`), and
+`autoAnswer` → `resolvePermission` → `settle` is synchronous end to end
+(`:2259-2260` doc, `:2294-2334`, `:2371-2392`). `autoAnswer` answers only if
+`ask.shown && ask.offered.has("allow_once") && autoAnswers(...)` (`:2264-2269`).
+The marker must therefore be computed by the SAME predicate, on the same live
+state, in the same tick, and then *used* by the answer rather than re-evaluated
+(design step 2).
+
+### Preconditions
+
+- All client approval UIs are fed only by `PermissionRouter` `prompt` actions.
+  The TUI, phone and web all build `RemoteClient` with the one broker
+  (`remote-client.ts:5236-5239` routes every `permission_request`/`question_request` to
+  `router.request`; phone broker `apps/mobile/src/connection.ts:270`; web
+  requester `apps/web/src/web-asks.ts:49`, `apps/web/src/web-session.ts:256`).
+  `remote-session.ts:3035` and `:3155` leave asks to the router. No mobile/web
+  source reads `permission_request` directly except push code (`apps/mobile/src/push-*.ts`).
+- The router dedupes by id and closes on `resolved`
+  (`permission-router.ts:274-305`). A `resolved` for an id it never queued is a
+  no-op apart from the `resolvedIds` mark (`:292-304`).
+- Push: `push-notifier.ts:576-585` maps `permission_request` → rules `ask`, and
+  `permission_resolved` → `ask_settled`. `ask_settled` for an untracked id returns
+  `NONE` (`push-rules.ts:649-652`).
+- `question_request` is never auto-answered: `autoAnswer` needs an offered
+  `allow_once` (`:2264`), and a question's options are internal (`:2309-2313`). The
+  marker therefore exists only on `permission_request`.
+- Single broker (§7): unchanged. No new broker, and the router stays the only
+  path to it.
+
+### Design
+
+1. **Protocol** (`packages/protocol/src/permission.ts`): add
+   `autoAnswer: z.string().optional()` to `PermissionRequestUpdateSchema`, with a doc
+   comment. It means "this host answers this ask itself, in the same tick; draw no approval
+   UI. The `permission_resolved` that follows is the record." The class stays
+   `blocking` (`updates.ts:660`). Regenerate `protocol.json` locally with
+   `bun run protocol:bump`, as at merge (no notes, schema refresh only).
+2. **Daemon** (`hosted-session.ts`):
+   - Split `autoAnswers` into `autoRule(req, turnId): AutoRule | undefined`, which returns
+     `"browser.autoApprove" | "browser.auto" | "autoAccept"` in the existing
+     order: the untrusted-turn rule first, then config, then the switch, then auto-accept. Keep
+     `autoAnswers = autoRule(...) !== undefined`, so OD5/recheck callers are
+     unchanged.
+   - Add `answerableRule(ask)` = `ask.offered.has("allow_once") ? autoRule(ask.req, ask.turnId) : undefined`.
+   - In both emit sites (`:1933-1939`, `:2081-2089`), compute `rule` right before
+     the emit. Emit `rule !== undefined ? { ...update, autoAnswer: rule } : update`.
+     Then call `autoAnswer(requestId, rule)`.
+   - `autoAnswer(requestId, rule?)`: when given a `rule`, it answers WITHOUT
+     re-evaluating, so a marked ask is always answered. It still sets
+     `ask.autoBy` only for `"browser.autoApprove"` (D4 note unchanged). With no
+     argument (the sweeps at `:4645`, `:4801`, whose asks were shown to people
+     unmarked), the behaviour is unchanged.
+   - `ask.update`/`reoffer` keep the unmarked object. A marked ask is settled
+     before any re-offer can happen, and the replay ring holds the emitted (marked)
+     frame.
+3. **Client router** (`packages/client/src/permission-router.ts:274`): in
+   `request`, an update with `type === "permission_request" && autoAnswer !== undefined`
+   is not queued and returns `[]`. It is not marked resolved either: the real
+   `permission_resolved` does that. No prompt means no sheet on the phone,
+   no dialog in the TUI, and no «waiting» row on the web. Nothing else in the client changes. The reducer's
+   `pending` bookkeeping (`session-reducer.ts:322-330`) still pairs it off.
+4. **Push** (`packages/daemon/src/push-notifier.ts:576`): a marked
+   `permission_request` does not call `rules.apply({type:"ask"})` and is not stored in
+   `asks`. Its `permission_resolved` then hits the untracked-id `NONE`.
+5. **Phone / web / TUI**: no presentation code changes. They inherit the change from the
+   router (minimal overlap with fix/browser-ask-banner). The visible record stays
+   the tool result's note (browser.autoApprove) plus the wire pair.
+
+### Files
+
+1. `packages/protocol/src/permission.ts` (field), `packages/protocol/schema/protocol.json` (regenerated)
+2. `packages/daemon/src/hosted-session.ts` (`autoRule`, both emit sites, `autoAnswer(rule?)`)
+3. `packages/daemon/src/push-notifier.ts` (skip marked asks)
+4. `packages/client/src/permission-router.ts` (`request` skip)
+5. Tests (below). `changelog.d/ask-flash.fixed.md`.
+
+### Failure modes
+
+- **Marker on an ask nobody answers** (a person's ask hidden). Design step 2
+  rules this out: `rule` is computed once and the answer uses it in the same tick.
+  Test D2 pins it. A person's ask (rule undefined: no `allow_once`, an untrusted
+  turn, auto-accept off, a `hard` browser ask) is emitted unmarked (D3).
+- **`autoAccept` toggled between raise and emit.** `rule` is read at emit time
+  and is the same value the answer uses. The OD5 re-check (`:1926-1932`) is unchanged.
+- **The emit throws** (`reportTurnError`): `autoAnswer` still runs, as today. Clients that missed the
+  frame miss its resolved frame too.
+- **Replay / re-attach:** the ring re-sends the marked request and then the resolved one. The router
+  skips the request again, and the reducer pairs them off. A snapshot never holds it pending, because it is settled in
+  the tick.
+- **Version skew:** an older client ignores the field and flashes as today (no
+  regression). A newer client with an older daemon sees no field, so the sheet is unchanged.
+- **Hostile pod daemon sets the marker** (§7 pod not trusted): the marker can
+  only SUPPRESS a prompt. It never produces an answer. An unanswered ask never
+  allows anything, so the worst case is the pod hanging its own turn, which a pod
+  can already do. Laptop-side effects keep their own laptop gate. No §7 trust rule is weakened.
+- **Push with grace 0:** handled by decision 4 (test P1).
+
+### Tests
+
+Red before green. Each test must fail on the current code on its property assertion.
+
+- **D1** `packages/daemon/test/ask-flash.test.ts` (reuse the `rig`/`client`
+  helpers' shape from `browser-auto-approve.test.ts`): with config
+  `navigation+forms`, a new-domain open makes every streamed `permission_request`
+  for it carry `autoAnswer: "browser.autoApprove"`. The next frame for that id is its
+  `permission_resolved allow_once`, with no client-visible pending ask in between. RED:
+  the field is absent.
+- **D2** (the load-bearing property): every marked `permission_request` is followed by
+  its `permission_resolved` before any other frame, across all three rules
+  (config, the `actions: auto` switch, and a trusted daemon's auto-accept from
+  `serve-autoaccept-unattended.test.ts`). Mutation check: answer by re-evaluating
+  and flip `autoAccept` inside the emit listener. The test must fail.
+- **D3**: a password field, a `hard` ask, an untrusted (web) turn and auto-accept off each
+  produce an UNMARKED request that stays pending. This pins "a person's ask is always shown".
+- **R1** `packages/client/test/permission-router.test.ts`: a marked request
+  returns `[]` (no `prompt`), and its later `resolved` returns `[]`. An unmarked request is
+  still prompted. RED: a `prompt` is returned.
+- **M1** phone (`apps/mobile/test/`): drive the phone's `createLinkBroker()` +
+  `RemoteClient` (the connection path) with a marked request followed by resolved. The broker's requester (the
+  sheet) is never called. It is called for an unmarked one. RED on the current code.
+- **P1** `packages/daemon/test/push-hook.test.ts` pattern, grace 0: a marked
+  ask sends no push, and an unmarked one still does. RED with grace 0.
+- **Journey** (cross-client, §8): extend D1 with a real `RemoteClient` attached through
+  the daemon's real channel and capabilities. A browser open under config runs, the client's
+  broker requester is never called, and the tool result still carries the
+  auto-approved note (D4 kept).
+- **E2E (simulator)**: sim 0FA4B51F or a free one, built with
+  `XCODE_XCCONFIG_FILE=…/apps/mobile/e2e/sim-arch.xcconfig`. Add a flow modelled on
+  `08-permission.yaml` where an auto-approved ask runs (browser open under config,
+  or auto-accept per decision 5). Assert `permission-sheet` is never visible
+  while the tool runs and its row completes. Take screenshots before, during and after. Catching
+  a flash on `main` in Maestro is timing-bound: red-first proof is M1/D1, and the e2e is
+  evidence. If the e2e cannot show a red flash on the base, record that instead of spinning on it (§0).
+
+## Execution
+
+## Review
