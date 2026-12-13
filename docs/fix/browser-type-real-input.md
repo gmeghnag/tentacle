@@ -379,3 +379,19 @@ Attacks with no finding: password leak (keys only to CDP, reply masked); `declin
 cancel/release; detach-after-type skips traced/pre-attached tabs; privacy scan of the diff (only a
 loopback port). Nit: `typeRefusal`'s `Array.isArray(getClientRects())` is always false on a real
 `DOMRectList` (the 0×0 rect check still covers `display:none`).
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-13*
+
+**Verdict: APPROVE-WITH-NITS.** Both round-1 findings are fixed; mutation confirms the new tests are not vacuous.
+- HIGH (newline) fixed: `typing.js:117-127` drops `\n`/`\r` unless the focus phase reports
+  `multiline` (`page.js:967`, textarea/contentEditable); it is said via `droppedBreaks` (`browser.ts`).
+  Mutation: no filter → typing.test 2 fail + ops.test 1 fail; `multiline` always true → page.test 1 fail.
+- MEDIUM (submit then navigate) fixed: `ops.js:369-380` returns the keys result when the check
+  read-back fails. Mutation: `return check` → ops.test «read-back cannot run on the NEW page» fails.
+- `browser-extension-assets.ts` now ships `src/typing.js` (without it, the installed extension could not load `typing.js`).
+- Nit: the check-failure reply has no `typed`, so the daemon omits the `(as keystrokes)` wording
+  (`browser.ts` prints `typed` only when present); the outcomes still say what happened.
+- Gate: extension + tools browser + cli tests 4230 pass / 14 skip / 0 fail; lint clean; typecheck clean.
+  Mutations reverted, `git status` clean. Full `bun run test` not run.
