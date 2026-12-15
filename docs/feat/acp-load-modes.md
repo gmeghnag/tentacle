@@ -447,6 +447,57 @@ ask to the new client, which declines it (the pre-existing F2 path). L3 therefor
 uses a running turn, never a paused ask. Gating a foreign ask on the client that
 raised it would be its own task.
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-15*
+
+**R1 (HIGH) — the answer now carries the model picker.** `hold` reads the CACHED
+catalogue with `await` before it returns (`acp.ts:546-560`), so
+`session/new`/`resume`/`load` answer `{modes, configOptions}` with the `model`
+row already in it; a failed read is one stderr line and the answer carries no
+model row, as before. `refreshModels` (`acp.ts:626`) now takes the state that was
+ANSWERED and re-reads only with `wait: true`, comparing the fresh list with that
+string — never with the cache — and it is started only when the cached read
+succeeded (one stderr line per failure, not two).
+
+**R2 (MEDIUM) — the model path is now covered end to end, and the test found a
+second defect.** The rig's fake daemon gains a `ModelSwitch` over its catalogue
+(`acp-rig.ts:105,289`); without one a hosted session's `models()`/`set_model` is
+`switchingUnavailable`, which is why the success path was untestable. With it,
+`v2e C1b` (`acp-sessions.test.ts:728`) drives `set_config_option{model:"qwen"}`
+and asserts the answer's `currentValue` **and** `host.models(hosted).active`.
+That assertion was RED for a real reason: `currentModelValue` ignored
+`models.active` and reported the START (`"default"`) for a session switched to an
+entry, contradicting the Design ("`currentValue` follows `active` /
+`activeTarget`"). Fixed in `acp-map.ts:193-206` (activeTarget → active →
+startTarget → start entry/`default`), pinned at the pure level too
+(`acp-map.test.ts:847`).
+
+Red before green, all on the assertion:
+
+```
+(fail) v2e C0: … Expected ["mode","model"], Received ["mode"]
+(fail) v2e C1b: … Expected "qwen", Received "default"
+(fail) currentValue follows the ACTIVE entry: … Expected "fast", Received "acme/m1"
+```
+
+Mutations (each reverted; the 4 acp files then 89 pass, 0 fail):
+
+```
+# R1: drop the awaited cached read in `hold`
+- Expected - 1   + Received + 0          (fail) v2e C0
+# R2: restore `const target = models.activeTarget ?? models.startTarget;`
+Expected: "fast"  Received: "acme/m1"    (fail) currentValue follows the ACTIVE entry
+Expected: "qwen"  Received: "default"    (fail) v2e C1b
+```
+
+The `answered`-vs-cache comparison itself has no separate mutation-killer: once
+the answer is built from the cached read the two strings agree, so only the
+"answer carries it" property is observable — that is what C0 pins.
+
+Gate here: `bun test` on the 4 acp files → 89 pass, 0 fail; `bunx biome check` on
+the 5 touched files → clean. The full `bun run check` is the orchestrator's.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-15* (fresh context; same model family as the planner, a different model from the executor)

@@ -699,3 +699,49 @@ test("v2e C1: the model option refuses a boolean and a value no list carries (-3
   expect(rig.frames.slice(before).some((f) => f.method === "session/update")).toBe(false);
   expect(await rig.close()).toBe(0);
 }, 20000);
+
+/** The rig daemon's `/model` catalogue: the start model plus one switchable entry. */
+const rigCatalogue = {
+  start: { model: "main-id", contextWindow: 1000 },
+  entries: [{ name: "qwen", model: "qwen-id", contextWindow: 2000 }],
+};
+
+test("v2e C0: the ANSWER carries the daemon's model picker, on a cold and a warm cache", async () => {
+  const rig = await startAcpRig(() => new Scripted([[done]]), { models: rigCatalogue });
+  await rig.send(initialize());
+  await rig.reply(1);
+  const idsOf = (result: Record<string, unknown> | undefined): string[] =>
+    ((result?.configOptions ?? []) as { id: string }[]).map((option) => option.id);
+  await rig.send(newSession(2, rig.dir));
+  const first = await rig.reply(2);
+  // Mutation: answer BEFORE the cached list is read and compare the fresh list
+  // with the CACHE (`void refreshModels`, Review round 1) → the answer carries
+  // only ["mode"], and a warm cache sends no update either → red here.
+  expect(idsOf(first.result)).toEqual(["mode", "model"]);
+  // The second session finds the cache already warm: same answer, no update needed.
+  await rig.send(newSession(3, rig.dir));
+  const second = await rig.reply(3);
+  expect(idsOf(second.result)).toEqual(["mode", "model"]);
+  expect(await rig.close()).toBe(0);
+}, 20000);
+
+test("v2e C1b: set_config_option{model} switches the daemon's session and answers it", async () => {
+  const rig = await startAcpRig(() => new Scripted([[done]]), { models: rigCatalogue });
+  await rig.send(initialize());
+  await rig.reply(1);
+  await rig.send(newSession(2, rig.dir));
+  const uid = String((await rig.reply(2)).result?.sessionId);
+  await rig.send(setConfig(3, uid, "model", "qwen"));
+  const reply = await rig.reply(3);
+  const options = (reply.result?.configOptions ?? []) as { id: string; currentValue: string }[];
+  // Mutation: drop the `models.active` branch of `currentModelValue` → the answer
+  // says "default" while the session runs on qwen → red here.
+  expect(options.find((option) => option.id === "model")?.currentValue).toBe("qwen");
+  const hosted = rig.host.get(uid);
+  if (hosted === undefined) {
+    throw new Error("the switch opened no daemon session");
+  }
+  // Mutation: drop the rig's `modelSwitch` → the open refuses switching (-32603) → red.
+  expect((await rig.host.models(hosted)).active).toBe("qwen");
+  expect(await rig.close()).toBe(0);
+}, 20000);

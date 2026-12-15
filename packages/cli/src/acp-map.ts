@@ -189,11 +189,18 @@ export function configOptions(
   return options;
 }
 
-/** The value `models` is actually on: the discovered pick, the start's entry, else `default`. */
+/** The value `models` is actually on: the discovered pick, the active entry, else the start. */
 function currentModelValue(models: ModelsResult): string {
-  const target = models.activeTarget ?? models.startTarget;
+  const target = models.activeTarget;
   if (target !== undefined) {
     return `${target.provider}/${target.id}`;
+  }
+  // An entry the session switched to (`set_model`) is a listed value by name.
+  if (models.active !== null) {
+    return models.active;
+  }
+  if (models.startTarget !== undefined) {
+    return `${models.startTarget.provider}/${models.startTarget.id}`;
   }
   return models.start.entry ?? DEFAULT_MODEL_VALUE;
 }

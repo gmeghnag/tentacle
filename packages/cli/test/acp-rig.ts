@@ -20,7 +20,13 @@ import {
   PermissionBroker,
   type StreamEvent,
 } from "@tentacle/core";
-import { Connection, type ImagePolicy, type ModelsCatalogue, SessionHost } from "@tentacle/daemon";
+import {
+  Connection,
+  type ImagePolicy,
+  type ModelSwitch,
+  type ModelsCatalogue,
+  SessionHost,
+} from "@tentacle/daemon";
 import { ToolRegistry, fsWriteTool } from "@tentacle/tools";
 import { type DuplexChannel, createChannelPair } from "@tentacle/transport";
 import { acpMain } from "../src/acp.ts";
@@ -89,6 +95,33 @@ export class Scripted implements ModelProvider {
       yield event;
     }
   }
+}
+
+/**
+ * The daemon's `/model` switch over the rig's catalogue (v2e): without it a
+ * hosted session's `models()`/`set_model` is `switchingUnavailable`, so the
+ * model option's success path could never be exercised (Review round 1).
+ */
+function catalogueSwitch(catalogue: ModelsCatalogue): ModelSwitch {
+  let active: string | null = null;
+  return {
+    current: () => active,
+    select: (pick) => {
+      if (pick === null) {
+        active = null;
+        return { model: catalogue.start.model, contextWindow: catalogue.start.contextWindow };
+      }
+      if (typeof pick !== "string") {
+        throw new Error("the rig's catalogue lists no discovered pick");
+      }
+      const entry = catalogue.entries.find((candidate) => candidate.name === pick);
+      if (entry === undefined) {
+        throw new Error(`no models entry ${JSON.stringify(pick)}`);
+      }
+      active = pick;
+      return { model: entry.model, contextWindow: entry.contextWindow };
+    },
+  };
 }
 
 /** The daemon's OWN broker: a single-broker break would let it answer. */
@@ -253,6 +286,7 @@ export async function startAcpRig(
         ...(ctx.attachments === undefined ? {} : { attachments: ctx.attachments }),
       }),
       permissions: spy,
+      ...(options.models === undefined ? {} : { modelSwitch: catalogueSwitch(options.models) }),
     }),
   });
   return wireEditor({

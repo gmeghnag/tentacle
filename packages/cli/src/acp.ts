@@ -543,10 +543,26 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
     for (const line of placed.lines) {
       await notify(uid, outOfTurn(line, session.state));
     }
-    // OD5: the list answers from the cache; a background wait then updates once.
-    void refreshModels(session).catch((error: unknown) => {
-      deps.err(`tentacle acp: the model list could not be read (${errorText(error, "unknown")})`);
-    });
+    // OD5: the answer carries the CACHED list, read HERE so the editor is TOLD
+    // what the session offers — comparing the fresh list with the cache alone
+    // hid it on every warm cache (Review round 1). A background wait then sends
+    // ONE update, against what was ANSWERED, never against the cache.
+    let answered: string | undefined;
+    if (place.kind !== "local") {
+      try {
+        session.models = await session.controller.models();
+      } catch (error) {
+        deps.err(`tentacle acp: the model list could not be read (${errorText(error, "unknown")})`);
+      }
+      answered = JSON.stringify(
+        configOptions(session.controller.autoAccept.current(), session.models),
+      );
+    }
+    if (answered !== undefined) {
+      void refreshModels(session, answered).catch((error: unknown) => {
+        deps.err(`tentacle acp: the model list could not be read (${errorText(error, "unknown")})`);
+      });
+    }
     return session;
   };
 
@@ -602,20 +618,20 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
     });
   };
 
-  /** OD5: a daemon's model catalogue, cached then refreshed once — never a failure of the call. */
-  const refreshModels = async (session: Session): Promise<void> => {
+  /**
+   * OD5: a daemon's model catalogue, refreshed once behind the answer — one
+   * update only when it differs from what the editor was TOLD (`answered`), so a
+   * warm cache still delivers the picker the answer could not carry.
+   */
+  const refreshModels = async (session: Session, answered: string): Promise<void> => {
     if (place.kind === "local") {
       // OD4: the local place advertises no model option.
       return;
     }
-    session.models = await session.controller.models();
-    const before = JSON.stringify(
-      configOptions(session.controller.autoAccept.current(), session.models),
-    );
     const fresh = await session.controller.models({ wait: true });
     const after = configOptions(session.controller.autoAccept.current(), fresh);
     session.models = fresh;
-    if (JSON.stringify(after) === before) {
+    if (JSON.stringify(after) === answered) {
       return;
     }
     await notify(session.uid, { sessionUpdate: "config_option_update", configOptions: after });

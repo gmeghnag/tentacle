@@ -844,6 +844,29 @@ test("v2e: a selected model value the list does not carry is ADDED, never unlist
   expect(model.options[0]?.options?.map((o) => o.value)).toContain("acme/gone");
 });
 
+test("v2e: currentValue follows the ACTIVE entry, not the start (Review round 1)", () => {
+  // Switched to an entry, on a session whose start is a discovered id: the
+  // active entry wins (the design: currentValue follows `active`/`activeTarget`).
+  const models = {
+    ...catalogue,
+    active: "fast",
+    activeTarget: undefined,
+    startTarget: { provider: "acme", id: "m1" },
+  } as ModelsResult;
+  const model = configOptions(false, models)[1] as { currentValue: string };
+  expect(model.currentValue).toBe("fast");
+  // A null active keeps the start (the entry it names), as before.
+  const startEntry = {
+    ...catalogue,
+    active: null,
+    activeTarget: undefined,
+    start: { model: "gpt-x", contextWindow: 128000, entry: "fast" },
+  } as ModelsResult;
+  expect((configOptions(false, startEntry)[1] as { currentValue: string }).currentValue).toBe(
+    "fast",
+  );
+});
+
 test("v2e: modelPickOf maps every listed shape, and nothing else", () => {
   expect(modelPickOf("default", catalogue)).toBeNull();
   expect(modelPickOf("fast", catalogue)).toBe("fast");
