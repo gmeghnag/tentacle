@@ -15,7 +15,7 @@ export const GRANT_A = `ab12${"0".repeat(28)}`;
 export const GRANT_B = `ab12${"1".repeat(28)}`;
 export const GRANT_C = `cd34${"0".repeat(28)}`;
 
-export function listing(grantId: string, label = "Firefox"): WebGrantListing {
+export function listing(grantId: string, label = "Firefox", autoAccept = false): WebGrantListing {
   return {
     grantId,
     label,
@@ -26,6 +26,7 @@ export function listing(grantId: string, label = "Firefox"): WebGrantListing {
     expiresAt: NOW + 3_600_000,
     connected: true,
     mine: false,
+    autoAccept,
   };
 }
 
