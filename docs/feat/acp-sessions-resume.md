@@ -445,6 +445,50 @@ orchestrator's at merge)
   on the owner's machine — **not reachable by the agent**; the task stays in
   Execution until the owner does it.
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-15*
+
+Addresses the latest Review's HIGH #1 and MEDIUM #2/#3. LOW #4 left as the
+reviewer filed it (see below).
+
+1. **HIGH #1 — close during the editor's own turn now answers its prompt**
+   (`packages/cli/src/acp.ts:121-150, 511-523`). `closeSession` aborts its own
+   turn, then waits (bounded, `awaitTurnEnd`, `TURN_END_WAIT_MS = 5000`) for
+   that turn to end before `dropSession` + `detachSession`; the detach seals the
+   controller, so it must not run under the turn it just cancelled. Red before
+   green: the new `close during this editor's own turn` test (rig: `new` →
+   `prompt` (fs_write) → ask → `session/close`) failed with `timed out waiting
+   for the response to 3` (only `$/cancel_request` and the close's `{}` on the
+   wire) and passes in 600 ms after the fix. It also pins the ask withdrawal
+   (`$/cancel_request.params.requestId === ask.id`) and that the session is
+   detached, never archived.
+2. **MEDIUM #2 — F11 against a foreign turn is pinned** (new test `F11 against
+   a foreign turn`, `acp-sessions.test.ts`). The editor's `session/prompt`
+   during the phone's turn must be the ADAPTER's refusal: `-32603` whose
+   message contains "in this session" (the daemon's later `TurnInProgress` says
+   `"a turn is already running"`, which is what a mutation without `foreign`
+   produces). A bounded (150 ms) race pins that it is answered at once.
+3. **MEDIUM #3 — persistence ownership is asserted.** The rig now builds its
+   runtime with `persist: false` (production `daemon-dial.ts:172`) and its
+   saver records every `write` (`AcpRig.writes`); the journey asserts
+   `rig.writes` is empty after the turn and the close.
+4. **LOW #4 — not changed.** A failing `detachSession` still drops/seals the
+   session before it rejects, so "the session stays followed" remains drift in
+   the text; pre-public and non-blocking per the Review. The text is left
+   unedited so the next reviewer sees it against the code, not a claim.
+
+**Mutations (each applied, shown red, reverted; tree byte-clean after):**
+drop the `awaitTurnEnd` call ⇒ close-during-turn red (`timed out waiting for
+the response to 3`); F11 guard without `|| session.foreign !== undefined` ⇒
+foreign test red (`Received: "a turn is already running"`); drop `persist:
+false` from the rig ⇒ journey red at `expect(rig.writes).toEqual([])`.
+
+**Gate (narrow, the orchestrator runs the full one):** `bun test` over
+`acp-sessions`, `acp-journey`, `acp-main`, `acp-start`, `acp-map` — **28 pass,
+0 fail** (1.3 s); `bunx biome check` on the 3 changed files — clean. No
+production file outside `packages/cli/src/acp.ts` changed.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-15* (fresh context; same model family as the plan's author, the executor was deepseek)

@@ -126,6 +126,8 @@ export interface AcpRig {
   readonly frames: Frame[];
   readonly errors: string[];
   readonly spy: SpyBroker;
+  /** Every session id this editor's saver was asked to WRITE (production asks for none). */
+  readonly writes: string[];
   /** The editor writes one NDJSON frame. */
   send(frame: object): Promise<void>;
   /** Poll the very condition the next assertion reads (AGENTS §9: no sleeps). */
@@ -242,7 +244,14 @@ async function wireEditor({
 }: WireDeps): Promise<AcpRig> {
   const [daemonCh, clientCh] = createChannelPair();
   const connection = new Connection(daemonCh, host);
-  const saverTarget = { write: async () => {}, remove: async () => {} };
+  /** The save calls the runtime made: `persist: false` must keep this empty. */
+  const writes: string[] = [];
+  const saverTarget = {
+    write: async (update: { readonly id: string }) => {
+      writes.push(update.id);
+    },
+    remove: async () => {},
+  };
   const saver =
     saveGate === undefined
       ? new SessionSaver(saverTarget, () => {})
@@ -307,6 +316,8 @@ async function wireEditor({
         // ONE broker (AGENTS §7): the dial seam hands the runtime the adapter's own.
         permissions: deps.permissions,
         saver,
+        // Production (`daemon-dial.ts`): the daemon owns the session file.
+        persist: false,
         cwd: dir,
         model: "m",
         resume: null,
@@ -321,6 +332,7 @@ async function wireEditor({
     frames,
     errors,
     spy,
+    writes,
     restart: () => wireEditor({ dir, host, spy, tools, modelOf, saveGate, onSaveDrain }),
     async send(frame) {
       await editorIn.write(new TextEncoder().encode(`${JSON.stringify(frame)}\n`));

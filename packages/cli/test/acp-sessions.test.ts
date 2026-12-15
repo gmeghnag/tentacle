@@ -139,6 +139,9 @@ test("journey: a TUI/phone session is listed, resumed without replay, continued,
   expect(after?.attached).toBe(1);
 
   expect(await rig.close()).toBe(0);
+  // Persistence ownership (AGENTS §7): the daemon owns the file, so the
+  // adapter's saver is NEVER asked to write one (production `persist: false`).
+  expect(rig.writes).toEqual([]);
   await phone.close();
 }, 20000);
 
@@ -353,4 +356,85 @@ test("a foreign turn while attached: its tool_call is announced before its ask (
   expect(rig.spy.asked.length).toBe(1);
   expect(await rig.close()).toBe(0);
   await phone.close();
+}, 20000);
+
+test("F11 against a foreign turn: the editor's prompt is refused at once, never queued behind it", async () => {
+  const rig = await startAcpRig(
+    () =>
+      new Scripted([
+        [text("phone here"), done],
+        [writeCall("tc1"), done],
+        [text("done by the phone"), done],
+      ]),
+  );
+  const phone = await secondClient(rig.host);
+  const uid = crypto.randomUUID();
+  const controller = phone.client.newSession(undefined, uid);
+  for await (const _ of controller.send("first")) {
+    // consume
+  }
+
+  await rig.send(initialize());
+  await rig.reply(1);
+  await rig.send(resume(2, uid, rig.dir));
+  expect((await rig.reply(2)).result).toEqual({});
+
+  // The phone's turn runs on the daemon; the editor's own prompt must be
+  // REFUSED NOW (F11), not accepted and parked until the foreign turn ends.
+  const sending = (async () => {
+    for await (const _ of controller.send("write hello.txt")) {
+      // consume
+    }
+  })();
+  const ask = await rig.frameOf("session/request_permission");
+  await rig.send(prompt(9, uid, "mine too"));
+  const refused = await Promise.race([
+    rig.reply(9).then(
+      (frame) => frame,
+      () => null,
+    ),
+    new Promise<Frame | null>((resolve) => setTimeout(() => resolve(null), 150)),
+  ]);
+  expect(refused?.error?.code).toBe(-32603);
+  // The ADAPTER's own refusal (F11), not the daemon's later `TurnInProgress`:
+  // the wording is this module's, and the reply arrives without a turn queued.
+  expect(refused?.error?.message).toContain("in this session");
+
+  await rig.send(allowOnce(ask.id));
+  await sending;
+  expect(await rig.close()).toBe(0);
+  await phone.close();
+}, 20000);
+
+test("close during this editor's own turn: the turn is cancelled and its prompt answers", async () => {
+  const rig = await startAcpRig(
+    () =>
+      new Scripted([
+        [writeCall("tc1"), done],
+        [text("done"), done],
+      ]),
+  );
+  await rig.send(initialize());
+  await rig.reply(1);
+  await rig.send(newSession(2, rig.dir));
+  const uid = String((await rig.reply(2)).result?.sessionId);
+  await rig.send(prompt(3, uid, "write hello.txt"));
+  const ask = await rig.frameOf("session/request_permission");
+
+  // Close WHILE this editor's own turn is suspended on its ask: the turn is
+  // cancelled, and the editor's pending `session/prompt` must still answer
+  // (the detach may not seal the controller under its own turn).
+  await rig.send(close(4, uid));
+  expect((await rig.reply(4)).result).toEqual({});
+  expect((await rig.reply(3)).result).toMatchObject({ stopReason: "cancelled" });
+  // The ask was withdrawn, and the session detached — never ended.
+  expect(
+    rig.frames.find(
+      (f) =>
+        f.method === "$/cancel_request" &&
+        (f.params as { requestId?: unknown } | undefined)?.requestId === ask.id,
+    ),
+  ).toBeDefined();
+  expect(rig.host.list({}).sessions.find((s) => s.sessionId === uid)?.archived).toBe(false);
+  expect(await rig.close()).toBe(0);
 }, 20000);

@@ -118,6 +118,37 @@ const errorText = (error: unknown, fallback: string): string =>
 /** Read through a function: the signal may abort while a handler awaits (no narrowing). */
 const abortedNow = (signal: AbortSignal | undefined): boolean => signal?.aborted === true;
 
+/** How long `session/close` waits for its own cancelled turn to end (bounded). */
+const TURN_END_WAIT_MS = 5000;
+
+/**
+ * Resolve when this turn ENDS (its `session/prompt` returned), or after `ms`.
+ * The waiters are called after every event, so the end is the only resolution.
+ */
+function awaitTurnEnd(turn: Turn, ms: number): Promise<void> {
+  return new Promise<void>((resolve) => {
+    if (turn.ended) {
+      resolve();
+      return;
+    }
+    const done = (): void => {
+      if (!turn.ended) {
+        return;
+      }
+      turn.waiters.delete(done);
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      turn.waiters.delete(done);
+      resolve();
+    }, ms);
+    turn.waiters.add(done);
+    // The turn may have ended between the check above and this add.
+    done();
+  });
+}
+
 /** The one line a session's place is told (`session/new`, `session/resume`), untrusted-safe. */
 function sessionInfoLine(config: TentacleConfig, mcpServers: readonly unknown[]): string {
   const where = untrustedText(config.cwd);
@@ -480,7 +511,15 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
       throw new RequestError(-32602, `unknown session ${untrustedText(params.sessionId)}`);
     }
     // OD3: cancel only THIS editor's own turn; another device's belongs to that device.
-    session.turn?.abort.abort();
+    const own = session.turn;
+    own?.abort.abort();
+    // The detach below SEALS the controller: it may not run before the
+    // cancelled turn reached its `turn_end`, or the editor's pending
+    // `session/prompt` would never answer. Bounded: a silent daemon must not
+    // hang the close.
+    if (own !== undefined) {
+      await awaitTurnEnd(own, TURN_END_WAIT_MS);
+    }
     dropSession(session);
     // A detach, never `session/close` daemon-side (eval F13, D3 (a)).
     await session.runtime.detachSession(session.uid);
