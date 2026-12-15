@@ -1,0 +1,296 @@
+# fix/model-switch-in-pod — `/model` and `/profile` work in a container session
+
+> **Status:** implementation (APPROVED)
+> **Branch:** `fix/model-switch-in-pod`
+> **Size:** M · **Blast:** load-bearing (AGENTS §7 "model stays on the laptop" + "pod is not trusted"; the `model/stream` serving gate) · **Suited:** strong model executes + mandatory fresh-context Review (Opus)
+> **Changelog:** `changelog.d/model-switch-in-pod.changed.md`
+
+## Context
+
+*— claude-opus-5-5, 2026-12-15*
+
+In every container/pod session (`run` / `attach`, docker / podman / k8s) `/model`
+and `/profile` are refused. The refusal is a planner decision (model-switch.md
+D7, 2026-11-27) the owner never approved. **Owner decision 2026-12-15** («Si»,
+unowned-decisions audit #1): in a pod session `/model` and profile switching must
+work exactly like on a PC. The §7 rule that stays: the model key and endpoint
+never leave the laptop, the pod reaches the model only through `model/stream`
+(`ProxyModelProvider`), and a pod-originated request never selects a laptop
+model by itself.
+
+Where the refusal lives today:
+- client, local, nothing sent: `packages/client/src/remote-session.ts:122-123`
+  (the two strings), used at `:1629-1631`, `:1640-1642` (`models`/`setModel`)
+  and `:1660-1662`, `:1671-1673` (`profiles`/`setProfile`), gated on
+  `daemonWakes` (false for a pod client, `:492`, `:504`).
+- daemon: `switchingUnavailable` (`packages/daemon/src/session-host.ts:796-797`),
+  thrown when the host has no catalogue / the session has no switch
+  (`:2351`, `:2393`, `:2480`, `:2504`, `:2524`, `:2542`). A pod daemon's host
+  has no `models` option (`podSessionHost`, `packages/cli/src/serve.ts:1727-1760`)
+  and its tunnelled agent gets no switch (`buildAgent` over a `modelOverride`,
+  `packages/cli/src/wiring.ts:1019-1026`, `:1221`).
+
+**Repro** (2026-12-15, this branch = `main` 957e1ca99): the refusal is pinned
+by existing tests, which pass today:
+
+```
+$ bun test packages/client/test/set-model.test.ts packages/client/test/profiles.test.ts
+ 13 pass
+ 0 fail
+```
+
+`set-model.test.ts:76-86` ("a daemon the client does not trust (a pod) —
+rejects locally and sends nothing"): `session.setModel("haiku")` and
+`session.models()` reject with «model switching is not available in a
+container session»; `profiles.test.ts:80` the same for «profiles can't be
+switched in a container session». These two tests are inverted by this task.
+
+Out of scope (separate audit items, untouched): **D3 / audit #7** (the switch is
+not persisted across `--resume`); **D6 / OD14 / audit #10** (`run --model
+<alias>` refused). See Notes/debt.
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-15*
+
+### Load-bearing assumption
+
+**The laptop alone decides which provider answers a pod's main-model call, at
+one function: `RemoteClient.servingModel`** (`packages/client/src/remote-client.ts:5670-5709`),
+used by `onModelStream` (`:5557`), `onModelStreamChunked` (`:5724`) and
+count-tokens (`:5534`). Today it returns the fixed `this.modelProvider`
+(`:1208`, set once in the constructor `:1302-1304`) for an unnamed call, and a
+named call only if this laptop published the name (`namedModels.resolve`,
+`:5682`; built from `publishedModelNames`, `packages/cli/src/engine-runtime.ts:144-164`,
+`packages/config/src/models.ts:558-561`). So putting a per-session laptop
+selection behind that one function switches what the pod gets without the pod
+ever naming a model. Verified by reading; the journey test proves it.
+
+Second fact it leans on: `model/stream` carries **no session id** today
+(`ModelStreamParamsSchema`, `packages/protocol/src/model.ts:161-169`; the pod
+sends `{request, purpose?, model?}`, `packages/daemon/src/connection.ts:459-471`),
+and a pod daemon hosts several sessions on the same model link (the most
+recently attached model-serving connection, `serve.ts:1720-1726`;
+`AgentContext.modelLink`, `session-host.ts:161-167`). A per-session switch
+therefore needs the session id on the frame (Design, D2).
+
+### Preconditions
+
+- Pod tunnel shape: the pod agent's main model is `tunnelFor()` →
+  `ready().requestModelStream(request, purpose, name)` (`serve.ts:1657-1690`);
+  named tunnels serve sub-agent entries the laptop published (`:1675-1685`).
+- Laptop wiring: `run` and `attach` build the pod client with
+  `...laptopModels(config)` (`engine-runtime.ts:902`, `:1377`) →
+  `createLocalRuntime` → `new RemoteClient(channel, permissions, modelProvider, {…namedModels, titleModelProvider})`
+  (`local-runtime.ts:1391-1421`). The reconnect path reuses the same client
+  (`channelFactory`), so a laptop-held selection survives a redial.
+- The PC switch already exists and is reusable as-is: `createModelSwitch(config, base, providers, facts)`
+  (`packages/cli/src/model-provider.ts:230-300`) — a delegating provider whose
+  `select` throws BEFORE the target moves (missing key, unknown entry). The
+  catalogue is `modelCatalogue(config)` (names, ids, windows — never a URL or
+  key, model-switch.md Design); discovery groups come from `modelDiscoveryFor(config)`
+  + the pure `modelGroups` the daemon uses (`session-host.ts:2353-2371`).
+- The pod's context window is ALREADY a laptop-carried setting: `contextWindow`
+  is a `CARRIED` key (`packages/cli/src/carried-settings.ts:45`), applied by the
+  pod at open/`session/update_settings` (`applyCarried`, `:317`); the pod
+  rebuilds the session's agent at idle with `SessionHost.updateSettings`
+  (`session-host.ts:2435-2470`: `assertIdle` → build → `swapAgent`, one
+  synchronous stretch, conversation kept). The client side is
+  `RemoteClient.updateSettings(sessionId)` (`remote-client.ts:2520-2535`), which
+  today always sends `this.carried.settings`.
+- Profiles on the laptop: `createProfileSwitch(startConfig)` (`packages/cli/src/profile-switch.ts:52-120`)
+  folds a profile's session fields (`sessionOverlay`, `packages/config/src/profile-session.ts:92-162`,
+  `SESSION_CONFIG_KEYS`) from the start-time copy; reusable on the laptop.
+- §7 single broker / one session path: nothing here adds a prompt or a second
+  send path — `RemoteSession.setModel`/`setProfile` stay the only entry points,
+  called by the TUI's `/model`/`/profile` (and the phone, which reaches the same
+  `RemoteSession` methods through the runtime).
+
+### Design
+
+**Principle.** For a pod session the switch is decided and applied ON THE
+LAPTOP: the laptop holds, per pod session, a `LiveModelSwitch` over its OWN
+catalogue; `servingModel` answers that session's main-model calls from it. The
+pod learns only the new context window (for context sizing), through the
+existing carried-settings path. The pod can name a session id, never a model.
+
+#### Orchestrator decisions
+
+1. **D1 — laptop-side, per-session selection (recommended; chosen).** A new
+   client option `podModels?: PodModelSwitches` (cli-implemented, injected only
+   by `run`/`attach`, i.e. only next to a `modelProvider`):
+   `catalogue(sessionId?)`, `prepare(sessionId, pick) → {model, contextWindow}`
+   (validates and builds the target; throws, changing nothing, on an unknown
+   name or a missing key), `commit(sessionId, pick)`, `provider(sessionId) → ModelProvider | undefined`.
+   Implemented with ONE `createModelSwitch(config, base, createModelProviders(config), facts)`
+   per session id, created lazily on the first `prepare`. Rejected
+   alternatives: (a) one selection per laptop link — a pod hosts several
+   sessions on one link, so a switch in one would silently move the others
+   (not "like a PC", where it is per session); (b) the pod holds the switch and
+   calls named tunnels — that is the pod selecting a laptop model, refused by
+   the owner's brief and §7.
+2. **D2 — `model/stream`, `model/streamChunked`, `model/countTokens` params gain
+   `sessionId?: SessionId`**, stamped by the pod daemon from the session that
+   owns the call (`HostedSession.modelLink()` returns a link that adds
+   `sessionId: hosted.id`; `session-host.ts:2595` and the other `modelLink:`
+   sites `:918`, `:953`, `:988`, `:2222`). The laptop uses it ONLY to look up a
+   selection the laptop itself committed; an unknown/absent id → the start
+   model (today's behaviour). A pod that lies about the id can at most route a
+   turn of one of its sessions to a model the USER picked for another session
+   of the same pod, on the same laptop client — never to an entry nobody
+   picked. Not a §7 weakening: today the pod already chooses, per call, among
+   the laptop's published names (`servingModel` `:5679-5693`); this set is
+   strictly smaller-or-equal in trust (user-picked). Because a laptop now
+   RELIES on the id for correctness (an older pod that omits it would silently
+   get the start model after a switch), write **`protocol.d/model-switch-in-pod.md`**
+   (meaning change → bump at merge, a mixed pair fails at `initialize`). Do not
+   edit `PROTOCOL_VERSION`.
+3. **D3 — the pod learns the window through `session/update_settings`**, not a
+   new method: the laptop sends its carried settings with `contextWindow`
+   replaced by the pick's window (`RemoteClient.updateSettings(sessionId, settings?)`
+   gains the optional override). The pod's `assertIdle` gives the PC's D2
+   («a turn is running — switch the model after it ends») atomically. The
+   laptop tracks the per-session settings it sent, so its own sync is not
+   reported as a drift (`ownSettingsIds`, `remote-client.ts:2526`, and the
+   drift notice in `cli/src/settings-view.ts:234`).
+4. **D4 — order: pod first, then laptop commit.** `RemoteSession.setModel` for
+   a pod: `ensureOpen` → `podModels.prepare` (local validation, nothing sent on
+   failure) → `updateSettings(id, {...carried, contextWindow})` → on
+   `applied: true`, `podModels.commit` → return `SetModelResult`
+   `{active, model, contextWindow}` built on the laptop. A pod refusal (turn
+   running, disconnect) leaves the laptop selection unchanged. `models()` for
+   a pod is answered LOCALLY from `podModels.catalogue(id)` (same
+   `ModelsResult` shape, `active` from the session's switch), nothing sent.
+5. **D5 — profiles: same path.** `profiles()` answered locally from a laptop
+   `createProfileSwitch(config)`; `setProfile(name)`: `prepare(name)` on the
+   laptop → the folded config `P` → `updateSettings(id, carriedSettings(P))`
+   → on success commit the session's laptop switch to `P`'s main model
+   (`configuredModelProvider(P, P.model)` + `createModelSwitch(P, …)`, i.e. the
+   session's switch is REPLACED by one over `P`). The profile's key/endpoint
+   stay on the laptop. Fields of a profile that cannot reach a pod session are
+   NOT refused: they keep the run's start value and the `/profile` notice
+   lists them («kept from the run's start in a container session: …»).
+   Which fields, see Owner questions Q1 (non-blocking: this default applies
+   unless the owner says otherwise).
+6. **D6 — remove the user-facing refusals.** `MODEL_SWITCH_UNTRUSTED` and
+   `PROFILES_UNTRUSTED` (`remote-session.ts:122-123`) and their four guards go;
+   a pod client WITHOUT `podModels` (none today: every pod client serves the
+   model) answers with the generic «switching isn't available on this runtime»
+   the TUI already has (model-switch.md Design, TUI). The daemon's
+   `switchingUnavailable` (`session-host.ts:796`) is no longer on any user
+   path: the laptop never sends `session/models`/`set_model`/`profiles`/`set_profile`
+   to a pod. It is **kept** as the pod daemon's answer to a raw caller — a pod
+   has no laptop catalogue and must never select by itself (§7); its comment
+   is reworded from "D7" to that reason. (The orchestrator's brief listed it
+   under "remove"; removing it would need a pod-side catalogue, which is the
+   thing §7 forbids. Flagged for Review.)
+7. **D7 — sub-agents and titles, PC parity.** A sub-agent on the MAIN model
+   follows the switch (same session id on its calls — model-switch.md D8). A
+   named entry is unaffected. Titles keep the laptop's start title provider
+   (`titleModelProvider`, fixed per client) — listed in Q1 for profiles.
+
+#### Owner questions
+
+- **Q1 (non-blocking, default chosen).** These profile fields are in
+  `SESSION_CONFIG_KEYS` (`profile-session.ts:92-142`) but cannot reach a pod
+  session today, because the pod reads its own or the laptop fixes them at the
+  run's start: `disabledTools`/`toolsEnabled` (seeded once at open,
+  `baseDisabledTools`), `skills`/`builtinSkillsEnabled`/`skillDiagnostics` (the
+  pod scans its own skills; only `skillsEnabled` is carried), `agentsMdContent`/`agentsPath`
+  (the pod reads its own AGENTS.md; only `agentsMdEnabled` is carried),
+  `systemPrompt`/`promptIdentity`/`systemPromptEnvironment`, `browser` (the
+  laptop's browser link), `images`/`maxImageBytes`/`imageTokens` (the laptop's
+  `localImages`, fixed at start), `titleModel`/`titleAlias` (the laptop's title
+  provider, fixed per client). **Default:** apply the model + every carried key,
+  and name the rest in the notice — no refusal. Alternative: carry some of them
+  (a follow-up task each). Owner to confirm or pick.
+
+### Files
+
+1. `packages/protocol/src/model.ts` — `sessionId?` on `ModelStreamParams`,
+   the chunked params and count-tokens params; `bun run schema:export`.
+   `protocol.d/model-switch-in-pod.md` (D2).
+2. `packages/daemon/src/session-host.ts` (+ `connection.ts:459-490` signatures) —
+   the session-stamped model link (D2); reword the `:795` comment (D6).
+3. `packages/client/src/remote-client.ts` — `podModels` option;
+   `servingModel(method, purpose, name, sessionId)` consults
+   `podModels.provider(sessionId)` for an UNNAMED, non-title call;
+   `updateSettings(sessionId, settings?)` + per-session expected settings.
+4. `packages/client/src/remote-session.ts` — drop `:122-123` and the four
+   guards; pod branch of `models`/`setModel`/`profiles`/`setProfile` (D4/D5).
+5. `packages/cli/src/engine-runtime.ts` (`laptopModels`, `:127-175`) — build
+   `podModels` (per-session `createModelSwitch` + a laptop `createProfileSwitch`
+   + `modelDiscoveryFor(config)`); `local-runtime.ts:1391-1421` passes it.
+6. `packages/tui` — only if the `/profile` notice needs the "kept from start"
+   line (pure module, not the component).
+7. `docs/feat/model-switch.md` D7 (`:153-156`) + Scope line `:24-25`: mark
+   «**Superseded by the owner 2026-12-15** (audit #1) → docs/fix/model-switch-in-pod.md».
+8. `changelog.d/model-switch-in-pod.changed.md`: «- **`/model` and `/profile`
+   work in container sessions.** In `run`/`attach` (docker, podman, k8s) the
+   switch is applied on your machine; the model key never enters the container.»
+
+### Failure modes
+
+- **Turn running in the pod** → pod's `assertIdle` refuses `update_settings`;
+  laptop never commits; TUI shows the existing TurnInProgress notice.
+- **Disconnect mid-switch** (`once` call, result unknown) → laptop does not
+  commit; the pod may hold the new window with the old model. Converges: the
+  laptop's expected settings ≠ the session report → the existing drift notice
+  offers `/settings sync`; the user re-runs `/model` (idempotent by value).
+- **Missing key / unknown entry** → `prepare` throws locally, nothing sent.
+- **New laptop client** (re-attach in a new process, detached-run hand-over)
+  → no selection: start model (PC D3 parity, audit #7); the pod's window may
+  still be the switched one → the drift notice surfaces it. No silent drift.
+- **Forged frames from the pod**: `model/stream` naming an unpublished entry
+  → refused as today; a `session/set_model`/`set_profile` sent by the pod TO
+  the laptop → `MethodNotFound` (the client handles no such method); a forged
+  `sessionId` → only a user-committed selection or the start model.
+- **Version skew** → the D2 bump: `VersionMismatch` at `initialize` (and
+  run/attach replace the pod binary on skew, `serve.ts` identity comment).
+- **Window shrink** → PC D9 notice (`switchedNotice`) unchanged.
+- **Sub-agent mid-flight on the main model** → follows from its next call (D7).
+
+### Tests
+
+Red first on `main` for each (the two existing "pod refuses" tests are the
+pinned old behaviour; invert them).
+
+- `packages/client/test/set-model.test.ts` / `profiles.test.ts`: the pod block
+  becomes "a pod session switches on the laptop": `models()` sends nothing to
+  the pod; `setModel("b")` sends exactly `[Open, UpdateSettings]` with
+  `contextWindow` = entry b's; a pod refusal (TurnInProgress) leaves `provider(id)`
+  on the start model; unknown name / missing key → rejects, nothing sent.
+- `packages/client/test/named-models.test.ts` (pattern: `createChannelPair` +
+  spy providers): with a committed selection for session S, an unnamed
+  `model/stream{sessionId:S}` runs b; `{sessionId:T}` and no id run main; a
+  title call runs the title provider; a pod `session/set_model` request to the
+  client → `MethodNotFound`, spies untouched.
+- **Journey (cli, `packages/cli/test/model-switch-pod-journey.test.ts`)**: the
+  REAL `podSessionHost(config, …, {modelProxy:true})` behind a channel pair,
+  the real client built from `laptopModels(config, spyFactory)` with two
+  entries; user: prompt → main spy; `/model b` (via `RemoteSession.setModel`)
+  → next prompt's `model/stream` hits spy b only, and the pod's settings
+  report says b's window; a second pod session keeps main; a pod-forged switch
+  (the pod connection sends `session/set_model` to the laptop, and a
+  `model/stream` naming entry b unpublished) is refused and spy b's call count
+  does not move. Cross-cutting rules crossed: §7 model-on-laptop, pod not
+  trusted, single broker (no prompt added).
+- **Mutation** (record in Execution): (1) `servingModel` ignores `podModels` →
+  journey red; (2) the laptop takes the selection from a frame field the pod
+  sends (e.g. honours an unpublished `model`) → forged-request test red;
+  (3) commit before the pod's answer → the TurnInProgress test red.
+
+## Execution
+
+*— (executor), YYYY-MM-DD*
+
+## Review
+
+*— (reviewer), YYYY-MM-DD*
+
+## Notes/debt
+
+- D3 / audit #7 (switch not persisted on resume) and D6 / OD14 / audit #10
+  (`run --model <alias>` refused) are untouched; both remain separate items.
+- A detached run's relay that serves the model starts each attach on the start
+  model (no laptop persistence of the pick) — same as audit #7.
