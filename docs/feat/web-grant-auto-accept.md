@@ -438,6 +438,25 @@ Implemented A + C. `scripts/mockup-kit.ts inline` fails in this worktree
 
 ## Review
 
-*(pending — mandatory fresh-context review: load-bearing)*
-</content>
-</invoke>
+*— claude-opus-5-5, 2026-12-15* (fresh context; same model family as the planner, not the executor)
+
+**Verdict: REQUEST-CHANGES**
+
+1. **MEDIUM: after a restart the empty-set guard stops working once a grant joins the set** (`packages/daemon/src/hosted-session.ts:2282-2288`, guard at `:2327`). A restored mark is seeded as `new Set()`, and `size === 0` is the only thing standing for "a grant that died in the restart". `taint` then adds a new grant to that same set. So if a re-minted, flagged browser `g2` steers the resumed turn `T1` of the dead `g1`, `T1` becomes `{g2}` and its asks are auto-answered. That breaks decisions 3 and 7. Probe (a temporary test in `web-autoaccept.test.ts`, since removed): `autoAnswers(ask,"T1")` before the steer = `false`, after `enqueue(…,["g2"])` = **`true`**. The chain has the same hole: a restored `chain:true` has an empty `chainGrants`, so a flagged browser's turn makes a later wake `[g2]`. Fix: seed the restored sets, and `chainGrants` when `chain` is restored, with a never-live sentinel id. Add T5b (the steer) and a chain variant.
+2. **MEDIUM: the gate is red on lint.** `packages/daemon/test/browser-auto-approve.test.ts:266` fails the formatter (`biome check --write` fixes it). Typecheck is green.
+3. **Nit:** this doc ended with stray `</content></invoke>` tool text; it is removed by this edit.
+
+**Gate:** the 14 touched test files give 152 pass, 0 fail. `bun run lint` fails with 1 error (#2). `bun run typecheck` passes. I did not run the full `bun run test` or the simulator gate.
+
+**Mutations (all reverted; tree clean):**
+- Never return early on a flag check (answer any marked turn): 10 red, including the journey and T1/T6/T8.
+- Drop the empty-set guard: T5 and W7 red.
+- Behave like `main` (never answer a marked turn): the journey, T2, T6 and T7 red.
+
+**Attacks that found nothing:**
+- A browser calling the set method is refused by the allowlist (web-grant-rpc 156).
+- Human-only kinds go through `autoApproves`, and the hooks precheck for `web` is unchanged (`connection.ts:1980`).
+- A revoked, expired or idle grant reads as not live.
+- An older daemon strips the flag, and the phone shows a notice.
+
+**Executor:** plan followed in order, with tests that each name the mutation that turns them red. It left a lint error and the doc artefact.
