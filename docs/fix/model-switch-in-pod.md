@@ -494,6 +494,29 @@ title routing.
 
 *— claude-opus-5-5, 2026-12-15*
 
+### Round 2
+
+**Verdict: APPROVE.** Commits `9856ba511` (the fixes) and `7c27c2fea` (the `registry.test.ts` probe).
+
+- **F1 fixed.** `/settings` view and sync use `settingsInForce()` (`local-runtime.ts:1202,1211,1223`).
+  `updateSettings` without an override sends what was last applied (`remote-client.ts:2568`), and
+  the recreate sends the same (`:5085`). The round-1 repro is now green (pod window stays 32768 after the sync).
+  Mutation: the sync sends the start copy → 2 tests fail (settings-apply-runtime, set-model).
+  Mutation: the recreate spreads `this.carried` → 1 test fails (session-settings).
+- **F2 fixed.** A refusal, an `applied:false` or an error rolls `sentSettings` back to the previous value
+  (`remote-client.ts:2578-2617`). A lost call that did land now differs from the report, so the notice shows it.
+  Mutation: no rollback → 2 set-model tests fail.
+- **F3 fixed.** `kept` is in the committed result (`pod-model-switch.ts:238`). A journey test now
+  covers `/profile` through the real module. Mutation: drop `kept` → the journey test fails.
+- **Regression check.** `modelLink()` now returns a stamping wrapper. No production code compares it
+  by identity (grep), and `registry.test.ts` now checks which client's wire answered instead.
+- **Gate.** 7 touched files: 98 pass / 0 fail. Lint and typecheck are clean. Every mutation was
+  reverted, and `git status` is clean.
+- **LOW, not blocking.** The "another terminal synced" notice (`changedNotice`) and the never-live
+  open (`remote-client.ts:4752`) still use the start copy. They are cosmetic or unreachable after a pod switch.
+
+*— claude-opus-5-5, 2026-12-15*
+
 ## Notes/debt
 
 - D3 / audit #7 (switch not persisted on resume) and D6 / OD14 / audit #10
