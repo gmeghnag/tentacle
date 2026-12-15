@@ -67,6 +67,7 @@ import { documentRowText } from "./pdf-attach.ts";
 import type { PermissionController } from "./permission-ui.ts";
 import {
   addRow,
+  forgetChips,
   handOff,
   markAcked,
   onReject,
@@ -75,7 +76,7 @@ import {
   takeAll,
   takeForSendNow,
 } from "./queued.ts";
-import type { QueuedRows } from "./queued.ts";
+import type { ChipMemory, QueuedRows } from "./queued.ts";
 import type { RenderOptions } from "./render-lines.ts";
 import { warmRowsChunk } from "./render-lines.ts";
 import { runChunked } from "./run-chunked.ts";
@@ -265,6 +266,8 @@ export interface TurnHost {
   readonly stateRef: MutableRefObject<DisplayState>;
   /** The queued/steering rows: the ref is the truth, `setRows` renders it. */
   readonly rowsRef: MutableRefObject<QueuedRows>;
+  /** The chips of queued rows by id, outliving the turn end (review round 2/3). */
+  readonly chipMemoryRef: MutableRefObject<ChipMemory>;
   readonly setRows: (f: (rows: QueuedRows) => QueuedRows) => void;
   /** A warmed commit's progress label (the frame reads `loading`). */
   readonly setLoading: (next: { done: number; total: number } | null) => void;
@@ -421,6 +424,7 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
     sessionRef,
     stateRef,
     rowsRef,
+    chipMemoryRef,
     setRows,
     setLoading,
     warmingRef,
@@ -688,6 +692,11 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
           // A queued message was just injected — drop it from the pending list.
           if (event.type === "steer") {
             const { id } = event;
+            // Delivered: its bytes are no longer a way back to the input.
+            const delivered = id ?? rowsRef.current[0]?.id;
+            if (delivered !== undefined) {
+              chipMemoryRef.current = forgetChips(chipMemoryRef.current, [delivered]);
+            }
             setRows((rows) => onSteer(rows, id));
           }
           const pending = sendNowRef.current;
@@ -863,6 +872,7 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
     },
     [
       abortRef,
+      chipMemoryRef,
       clearAfterTurnRef,
       clearingRef,
       commitHistory,
@@ -1125,6 +1135,11 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
       return true;
     }
     const taken = takeForSendNow(rowsRef.current);
+    // The send-now owns them: a row it took never comes back to the memory.
+    chipMemoryRef.current = forgetChips(
+      chipMemoryRef.current,
+      taken.messages.map((m) => m.id),
+    );
     setRows(() => taken.rows);
     for (const m of taken.messages) {
       ownedIdsRef.current.add(m.id);
@@ -1250,6 +1265,7 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
     noticeFallback,
     permission.answer,
     permission.pending,
+    chipMemoryRef,
     pushNotice,
     restoreInput,
     restoreChips,

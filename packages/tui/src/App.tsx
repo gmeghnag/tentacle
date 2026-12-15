@@ -144,6 +144,7 @@ import {
   type DaemonQueue,
   type QueuedRows,
   afterUnqueue,
+  forgetChips,
   handBackRows,
   pullBackTarget,
   rememberChips,
@@ -1879,6 +1880,7 @@ export function App({
       sessionRef,
       stateRef,
       rowsRef,
+      chipMemoryRef,
       setRows,
       setLoading,
       warmingRef,
@@ -1962,6 +1964,7 @@ export function App({
     sessionRef,
     stateRef,
     rowsRef,
+    chipMemoryRef,
     setRows,
     setScrollOffset,
     setExpandAll,
@@ -2889,6 +2892,8 @@ export function App({
           setRows(() => res.rows);
           const back = res.text;
           if (back !== null) {
+            // Taken back: its chips are in the composer, the memory needs none.
+            chipMemoryRef.current = forgetChips(chipMemoryRef.current, [id]);
             field.update((draft) => withRestored(draft, back));
             restoreChips(res.chips.images);
             restoreDocuments(res.chips.documents);

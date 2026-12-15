@@ -414,3 +414,22 @@ Gate: 11 touched/covering files → 176 pass / 0 fail. `bun run lint` is clean; 
 2. **MEDIUM (new in this diff): the chip memory never forgets a delivered steer, and it holds the image BYTES.** `rememberChips` adds on every `setRows` (`App.tsx:390`). The only removal is a hand-back (`App.tsx:1679`). The steer echo (`onSteer`), `onTurnEnd`, ↑ unqueue, send-now hand-off and a session switch leave the entry. `AttachedImage.bytes` can be up to 15 MiB × 5 per steer (`attach-files.ts:73`), so a daily-driver TUI that steers with screenshots grows without bound for the life of the process. Fix: delete the id when it is delivered (`steer` echo / `onSteer`), unqueued, or sent by a send-now, and clear the map on a session switch. Add a unit test that a delivered id leaves the memory.
 3. **MEDIUM, unchanged:** the journey test is daemon-only; there is no e2e gate line and no live use, so the task stays in `execution`.
 4. **Regressions: none.** The mobile `composer.test.ts` change matches the intended behaviour (photos + running turn → `queue`). Touched/covering files → 159 pass / 0 fail. `bun run lint` is clean; `bun run typecheck` is clean.
+### Fix round 3
+
+*— deepseek, 2026-12-15*
+
+**Load-bearing check re-run** (`.tentacle/tmp/attachments-mid-turn/repro.ts`, recreated — the tmp dir was cleared): holds. `running + chip -> {"kind":"steer",…,"images":[{"ref":{"id":"aaaa…","name":"shot.png"}}]}` and `enqueue keeps attachments -> true`.
+
+1. **Round-3 MEDIUM FIXED — the chip memory forgot nothing (a leak of the image BYTES).** Pure `forgetChips(memory, ids)` (`queued.ts:37`, no-op on an empty id list, a copy otherwise) drops an id at each site where its chips can no longer come back:
+   - a delivered steer: the driver's `steer` echo (`useTurnDriver.ts:693-701`, `id ?? rowsRef.current[0]?.id` for an older daemon's id-less echo);
+   - a send-now: the ids `takeForSendNow` took (`useTurnDriver.ts:1131-1135`);
+   - ↑ unqueue: the removed id (`App.tsx:2893-2896`, after its chips are restored from the row);
+   - a session switch: every entry (`useSessionLink.ts`, `swapSession` — the old session's chips are back in the input or unreachable).
+   `chipMemoryRef` is passed into both hooks as a host field (the `rowsRef` precedent), so the memory stays the App's one ref.
+   Tests: `queued-chips.test.ts` — "a delivered id leaves the memory; another row's chips stay" (and a returned row for that id gets none) and "nothing to forget answers the same map (and all ids drop the whole memory)". `attach-app.test.tsx` — the real order at the seam: enqueue a chip steer, the `steer` echo delivers it, the turn ends, THEN a returned row for that id arrives → `❯ what?` back, NO `a.png`.
+   Mutations: driver forget call removed (`void chipMemoryRef`) → the App test RED (33 pass / 1 fail); `forgetChips` made a no-op → 2 RED. Both reverted.
+2. **Client leg (part of round-3 finding 3, partially closed).** `updateToEvent` keeps a steer's `attachments`/`media`, so a second client (the phone/web path) sees the refs, and a text-only steer carries neither field. `client/test/mapping.test.ts` (+2). Mutation: the mapping spreads `[]` instead of the refs → RED. Reverted.
+3. **Round-3 MEDIUM finding 3 (journey/live use) STILL PARTIAL — unchanged.** No TUI-plus-phone-fake journey and no live use. The simulator gate was NOT retried: two earlier runs already failed to BUILD (`swift-frontend` crash, xcodebuild exit 65, a toolchain failure with no GATE line), so a third attempt is the loop AGENTS §0 forbids. The task therefore stays in `execution`; the owner's live use (TUI on the Mac + the phone) is its remaining exit.
+
+Checks: 8 touched/covering files → 147 pass / 0 fail (`tui`: attach-app, queued-chips, returned, hand-back-rows, send-now, queued; `client`: mapping; `daemon`: attachments-mid-turn) plus the two hook structure files → 21 pass. `biome check` on the changed files → clean. Full `bun run check` not run (the orchestrator's gate).
+

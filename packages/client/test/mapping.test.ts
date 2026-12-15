@@ -414,3 +414,35 @@ describe("updateToEvent: history_repaired (docs/feat/history-validity-invariant.
     });
   });
 });
+
+describe("attachments-mid-turn: a steer's refs reach a second client (docs/feat/attachments-mid-turn.md D3)", () => {
+  const names = new Map<string, string>();
+  const ref = { id: "a".repeat(64), mimeType: "image/png", size: 3, name: "shot.png" };
+
+  test("updateToEvent keeps the steer's attachments/media (never stripped)", () => {
+    const event = updateToEvent(
+      {
+        type: "steer",
+        text: "what is this?",
+        id: "q1",
+        attachments: [ref],
+        media: [ref],
+      },
+      names,
+    );
+    expect(event).toEqual({
+      type: "steer",
+      text: "what is this?",
+      id: "q1",
+      attachments: [ref],
+      media: [ref],
+    });
+  });
+
+  test("a text-only steer carries neither field (an older daemon's frame)", () => {
+    expect(updateToEvent({ type: "steer", text: "x" }, names)).toEqual({
+      type: "steer",
+      text: "x",
+    });
+  });
+});

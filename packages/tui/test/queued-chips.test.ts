@@ -11,7 +11,9 @@ import {
   addRow,
   afterUnqueue,
   chipsOf,
+  forgetChips,
   handBackRows,
+  rememberChips,
   takeAll,
 } from "../src/queued.ts";
 import {
@@ -106,5 +108,26 @@ describe("chips survive the turn end (review round 2 finding 1)", () => {
       images: [],
       documents: [],
     });
+  });
+});
+
+describe("the chip memory forgets a row that can never come back (review round 3 finding 2)", () => {
+  const memory = rememberChips(new Map(), rows());
+  test("a delivered id leaves the memory; another row's chips stay", () => {
+    const two = rememberChips(memory, addRow([], "later", "r2", { images: [image] }));
+    expect(two.size).toBe(2);
+    const after = forgetChips(two, ["r1"]);
+    expect(after.has("r1")).toBe(false);
+    expect(after.has("r2")).toBe(true);
+    // and a returned row for the delivered id can no longer be given chips
+    const back = [{ id: "r1", text: "look", cause: "cancelled" as const }];
+    expect(handBackRows([], back, false, new Set(), after).chips).toEqual({
+      images: [],
+      documents: [],
+    });
+  });
+  test("nothing to forget answers the same map (and all ids drop the whole memory)", () => {
+    expect(forgetChips(memory, [])).toBe(memory);
+    expect(forgetChips(memory, ["r1"]).size).toBe(0);
   });
 });

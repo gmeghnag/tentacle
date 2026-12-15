@@ -924,3 +924,52 @@ describe("attachments-mid-turn review 2: a returned steer after the turn end kee
     m.unmount();
   });
 });
+
+describe("attachments-mid-turn review 3: a delivered steer's chip is forgotten", () => {
+  test("steer echo, turn end, then a returned row for that id: NO chip comes back", async () => {
+    const calls: string[] = [];
+    const released: (() => void)[] = [];
+    type Back = { id: string; text: string; cause: "cancelled" }[];
+    const listeners: ((back: Back) => void)[] = [];
+    const session = {
+      ...inertSession(),
+      send() {
+        return (async function* (): AsyncIterable<SessionEvent> {
+          await new Promise<void>((resolve) => released.push(resolve));
+          yield { type: "steer", text: "what?", id: calls[0] ?? "" } as SessionEvent;
+          yield { type: "turn_end", reason: "end_turn" as never };
+        })();
+      },
+      enqueue: async (_t: string, id?: string) => {
+        calls.push(id ?? "");
+      },
+      imageInput: () => ({ kind: "upload" as const, maxBytes: 4 * 1024 * 1024 }),
+      attachImage: async (bytes: Uint8Array, meta: { mimeType: string; name?: string }) => ({
+        id: "b".repeat(64),
+        mimeType: meta.mimeType,
+        size: bytes.length,
+        ...(meta.name !== undefined ? { name: meta.name } : {}),
+      }),
+      onReturned: (l: (back: Back) => void) => {
+        listeners.push(l);
+        return () => {};
+      },
+    } as unknown as SessionController;
+    const m = mount(session, { files: { [PNG_PATH]: PNG } });
+    await delay(30);
+    await m.type("first turn");
+    await m.paste(PNG_PATH);
+    await m.type("what?");
+    await delay(60);
+    expect(calls).toHaveLength(1);
+    for (const r of released.splice(0)) r(); // the steer is delivered, then the turn ends
+    await delay(120);
+    expect(m.frame()).not.toContain("[image: a.png]");
+    // A delivered row can never come back; if one did, its chips are gone too.
+    for (const l of listeners) l([{ id: calls[0] ?? "", text: "what?", cause: "cancelled" }]);
+    await delay(60);
+    expect(m.frame()).toContain("❯ what?");
+    expect(m.frame()).not.toContain("a.png");
+    m.unmount();
+  });
+});

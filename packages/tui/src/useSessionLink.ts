@@ -58,7 +58,7 @@ import { noteSent, resetDock } from "./background-focus.ts";
 import type { CapsView } from "./capability-toggles.ts";
 import type { QuitConfirmFacts } from "./commands.ts";
 import { type DaemonQueue, handBackRows, takeAll } from "./queued.ts";
-import type { QueuedRows } from "./queued.ts";
+import type { ChipMemory, QueuedRows } from "./queued.ts";
 import type { ScheduleDockRow } from "./schedule-view.ts";
 import { openFailedNotice, stayingNotice, switchRefusedNotice } from "./sessions-panel.ts";
 import type { SkillsSync } from "./skills-sync.ts";
@@ -102,6 +102,8 @@ export interface SessionLinkHost {
   readonly stateRef: MutableRefObject<DisplayState>;
   /** The queued/steering rows: the ref is the truth, `setRows` renders them. */
   readonly rowsRef: MutableRefObject<QueuedRows>;
+  /** The chips of queued rows by id (a swap drops them: another session's). */
+  readonly chipMemoryRef: MutableRefObject<ChipMemory>;
   readonly setRows: (f: (rows: QueuedRows) => QueuedRows) => void;
   readonly setScrollOffset: (offset: number) => void;
   /** A replaced history is a new chat: nothing of the old stays expanded. */
@@ -247,6 +249,7 @@ export function useSessionLink(host: SessionLinkHost): SessionLinkLayer {
     sessionRef,
     stateRef,
     rowsRef,
+    chipMemoryRef,
     setRows,
     setScrollOffset,
     setExpandAll,
@@ -686,6 +689,9 @@ export function useSessionLink(host: SessionLinkHost): SessionLinkLayer {
         restoreDocuments(taken.chips.documents);
         setRows(() => []);
       }
+      // The old session's chip memory never belongs to the new one (they are
+      // back in the input above, or unreachable): drop every entry.
+      chipMemoryRef.current = new Map();
       // Whatever the new view holds NOW is joined against the new session's list
       // (a kept transcript: its `present` rows have no card either). The history
       // its eager open brings joins at its own commit.
@@ -695,6 +701,7 @@ export function useSessionLink(host: SessionLinkHost): SessionLinkLayer {
     [
       clearAfterTurnRef,
       clearingRef,
+      chipMemoryRef,
       fallbackNoticedRef,
       flushNow,
       forgetArtifacts,

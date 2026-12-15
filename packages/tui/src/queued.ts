@@ -33,6 +33,17 @@ export type ChipMemory = ReadonlyMap<
   { readonly images: readonly AttachedImage[]; readonly documents: readonly AttachedDocument[] }
 >;
 
+/**
+ * `memory` minus `ids` — a steer that was delivered, unqueued or taken by a
+ * send-now keeps no chip behind: the memory holds the image BYTES, so a row
+ * that can never come back must not be kept for the life of the process.
+ */
+export function forgetChips(memory: ChipMemory, ids: readonly string[]): ChipMemory {
+  if (ids.length === 0 || memory.size === 0) return memory;
+  const gone = new Set(ids);
+  return new Map([...memory].filter(([id]) => !gone.has(id)));
+}
+
 /** `memory` plus the chips of `rows` (a pure copy; rows without chips add nothing). */
 export function rememberChips(memory: ChipMemory, rows: QueuedRows): ChipMemory {
   const next = new Map(memory);
