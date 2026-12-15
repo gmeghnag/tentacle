@@ -1,0 +1,240 @@
+# feat/acp-load-modes — `session/load` with replay, auto-accept as a mode, the model as a config option (v2e)
+
+> **Status:** implementation (APPROVED, owner delegated 2026-12-15)
+> **Branch:** `feat/acp-load-modes`
+> **Size:** M · **Blast:** cross-module · **Suited:** a strong executor (the auto-accept check sits in the ACP permission requester, the single-broker path of AGENTS §7) · fresh-context Review that red-teams that requester
+> **Changelog:** `changelog.d/acp-load-modes.added.md`
+
+## Context
+
+*— claude-opus-5-5, 2026-12-15*
+
+This is slice v2e of the approved ACP adapter. The design source is `docs/eval/acp-adapter.md`: Option B, phasing row v2e, F1–F18 and D1–D5 taken as the recommendations. The owner approved it on 2026-12-15 («completiamo anche il lavoro su acp v1 e acp v2»). This doc cites the eval and does not edit it.
+
+Today `tentacle acp` cannot do three things an ACP editor offers:
+
+1. **`session/load`.** The adapter advertises `loadSession: false` (`packages/cli/src/acp-map.ts:98-99`, pinned by `packages/cli/test/acp-map.test.ts:37`). It registers no `session/load` handler (`packages/cli/src/acp.ts:650-657`). An editor can only `resume`, and by ACP rule a resume MUST NOT replay the history (`acp.ts:376-379` drops the attach's `history`). So a thread reopened from the editor's history shows an empty transcript, even though the session continues.
+2. **Modes.** There is no `session/set_mode` handler and no `modes` field in any response. Auto-accept already exists as a session switch shared by the TUI and the phone (`docs/feat/session-auto-accept.md`), but an ACP editor cannot see it or change it.
+3. **A model picker.** There is no `session/set_config_option` handler. The `/model` seams exist on the controller (`packages/cli/src/local-runtime.ts:414,426,428`: `autoAccept`, `models`, `setModel`), but the editor cannot reach them.
+
+The SDK we pin (2.12.1) has all three methods as stable: `methods.agent.session.load`, `.setMode` and `.setConfigOption` (`packages/cli/node_modules/@agentclientprotocol/sdk/dist/v1/stable/methods.d.ts:15-21`). It also has the update kinds `current_mode_update` and `config_option_update` (`…/dist/v1/schema/types.gen.d.ts:2455-2500`).
+
+**Spike B.** `.tentacle/tmp/acp-adapter/zed-capture.jsonl` does not exist. The permission design therefore stays the eval's default: "match", with the full `ToolCallUpdate` inline as a fallback (F1/F15). That is v1a's design, and this slice does not change it. These Zed behaviours are **unverified**:
+- whether Zed calls `session/load` or `session/resume` from its history (Spike B scenario `history / resume`);
+- whether it renders the `modes` picker or the `configOptions` picker;
+- whether it renders `current_mode_update` / `config_option_update` sent outside a prompt.
+
+Windows stdio stays unverified, as the eval says.
+
+**Repro** (the capability is missing; from `packages/cli/src/acp-map.ts`, 2026-12-15):
+```
+$ rg -n "loadSession|setMode|setConfigOption|set_config_option" packages/cli/src/acp*.ts
+packages/cli/src/acp-map.ts:99:      loadSession: false,
+```
+No handler exists for load, set_mode or set_config_option. An editor calling one gets the SDK's `MethodNotFound`.
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-15*
+
+### Load-bearing assumption
+
+**On load, the adapter has the session's whole history in hand before it answers `session/load`, and can send it as ordered `session/update` frames ahead of the response.** This holds in both places.
+
+- **Daemon place.**
+  - `RemoteClient.attachSession` resolves only once the session is live: "its full history arrives as the listener's first `reset`" (`packages/client/src/remote-client.ts:1840-1843`). It awaits `whenLive` (`:1886-1889`).
+  - That reset is raised in one of two forms:
+    - a `history` activity when no turn runs (`packages/client/src/remote-session.ts:2927-2936`);
+    - a `turn` activity whose queue starts with `history_reset{messages}` when a turn runs at the attach (`:2954-2965`).
+  - It is buffered until a watcher binds. `watch()` delivers what was buffered synchronously, in order (`:856-860`).
+  - `attachTo` awaits `controller.open()` before it returns (`packages/cli/src/local-runtime.ts:1803-1831`). So when `place.resume` returns, the history is already buffered.
+- **Local place.** `resume` reads the laptop record, and `record.messages` is the whole validated history (`packages/cli/src/acp-local.ts:198-206`; `packages/agent/src/session-store.ts:15-30`). The in-process session is seeded lazily and raises no `history` activity (`local-runtime.ts:1568,1733-1734`). So the local place hands the messages over directly.
+- **Ordering.** `notify` awaits its turn on the one ordered outbound queue (`acp.ts:225-226`). The SDK writes the handler's response after the handler resolves. So every replay frame precedes the `session/load` response.
+
+The executor proves the daemon half FIRST. A rig test runs `place.resume` and then `watch`, and asserts that the first activity is a `history` (or a `turn` with a leading `history_reset`) carrying the TUI's messages. If that fails, STOP and fix this plan.
+
+### Preconditions
+
+- **One session path (§7).** No daemon, protocol or agent-loop change, so there is no `protocol.d/` note.
+  - Load reuses v1b's `place.resume` → `attachTo(id, null, {reopen: true})` (`acp.ts:837-858`).
+  - Modes reuse the controller's `autoAccept` link (`local-runtime.ts:414`, `packages/client/src/auto-accept-link.ts:43-67`).
+  - The model option reuses `models()` / `setModel()` (`remote-session.ts:1647-1688`).
+- **Auto-accept is already a trusted, shared switch on the daemon place.**
+  - The daemon dial passes `sharedAutoAccept: true` and `daemonWakes: true` (`packages/cli/src/daemon-dial.ts:203-204`).
+  - The `serve` host answers asks itself when the switch is on (`answersAutoAccept`, `packages/cli/src/serve.ts:1119`; `packages/daemon/src/hosted-session.ts:2368-2374`), using the shared rule `autoApproves`.
+  - `autoApproves` never auto-answers `hooks_trust`, `workflow_approve`, `browser_action`, `question`, `agent_add`, `app_publish`, `container_*`, `desktop_action`, or a non-`hopAuto` `session_hop` (`packages/core/src/permission.ts:546-577`).
+  - So the editor flipping the switch is the same act as the TUI's toggle. It weakens no §7 trust rule, and there is no owner question.
+- **The local place has no shared switch.**
+  - `createInProcessRuntime` passes neither trust bit (`packages/cli/src/in-process-runtime.ts:82-95`). The link keeps a local in-memory value, and `set` sends nothing (`auto-accept-link.ts:47-51`).
+  - The client-side rule is the TUI's own: `ownRequest(turnId, autoAcceptsTurn)` + `autoApproves` → `{allowed: true, scope: "once"}` (`packages/tui/src/permission-ui.ts:796-808`; the relay copies it at `packages/cli/src/relay-policy.ts:65`).
+- **Model switching is daemon-place only.** `models` / `setModel` throw `SWITCHING_UNAVAILABLE` unless `daemonWakes` is set or the session is a pod session (`remote-session.ts:130,1651-1653,1667-1669`), and the in-process runtime sets neither.
+- **A switch opens a fresh session first.** `setModel` calls `ensureOpen` when there is no id yet (`remote-session.ts:1670-1672`). The shared auto-accept `set` needs an open id (`remote-client.ts:5178-5186`). `openSeeded` is memoized, and the first `send` awaits the same open (`remote-session.ts:975-993`).
+- **Single broker (§7).** The auto-accept check goes INSIDE the existing requester (`acp.ts:290-334`). It is not a second broker, and the broker still holds `holdUntilSet`.
+
+### Design
+
+**Pure, in `acp-map.ts` (table-tested):**
+
+- **`agentInfo`.** `loadSession: true` in both places (`acp-map.ts:99`).
+- **`historyUpdates(messages, state): SessionUpdate[]`.** The replay. It synthesizes the live `AgentEvent`s and runs them through `eventToUpdates`, so a replayed call looks exactly like a live one (one mapping, `acp-map.ts:565`). Per message:
+  - `system`: skipped.
+  - `user`: `user_message_chunk` with its text. Attachments add a text marker such as `[1 image]`, because the replay has no bytes.
+  - `assistant`:
+    - `reasoning` with an openai `text`: `agent_thought_chunk`. An Anthropic block set is not replayed (opaque).
+    - `content`: `agent_message_chunk`.
+    - Each `toolCalls[i]`: `tool_start{id, name, arguments}`.
+  - `tool`: `tool_result{id: toolCallId, name (from the call), result: {content, isError}}`.
+  - Replayed calls enter `state.announced`, so a paused ask of the replayed turn stays bound to its call (F1).
+- **`modeState(on): SessionModeState`.** `availableModes` = `[{id: "default", name: "Ask"}, {id: "auto-accept", name: "Auto-accept"}]` (OD1). `modeOf(id)` returns `boolean | undefined`.
+- **`configOptions(on, models | undefined): SessionConfigOption[]`.**
+  - `{id: "mode", category: "mode", type: "select"}` (OD2).
+  - `{id: "model", category: "model", type: "select"}`, only when a catalogue exists. Its options come from the catalogue:
+    - `default` = the start model;
+    - each `entries[].name`;
+    - each `groups[]` as a `SessionConfigSelectGroup` with `<provider>/<id>` values.
+  - `currentValue` follows `active` / `activeTarget`. An active pick missing from the list is added, never shown as another row.
+  - `modelPickOf(value, models)` resolves a value BY LOOKUP in the catalogue, never by splitting the string. The result is `null` / entry name / `{provider, id}`, or `undefined` for a value the catalogue does not list.
+
+**Wiring, in `acp.ts`:**
+
+- **`session/load`.**
+  1. `configFor(cwd)`.
+  2. A held id gives an InvalidParams error (OD3).
+  3. `place.resume(…)` (`missing` gives `sessionNotFound`).
+  4. `hold(placed, …, {replay: true})`.
+  5. Answer `{modes, configOptions}`.
+- **`hold` with `replay`.**
+  - The `Session` carries a one-shot `replay` deferred.
+  - In `pumpActivity`, the first `history` activity — or the first `history_reset` event of a `turn` activity — while `replay` is pending is sent as `historyUpdates`, and then the deferred is resolved. That turn activity's remaining events keep streaming as today's foreign turn.
+  - Local: `PlacedSession.history` (new, optional, set only by `acp-local.ts` resume) is replayed directly.
+  - `hold` awaits the replay, bounded by `REPLAY_WAIT_MS` (5000, like `TURN_END_WAIT_MS` at `acp.ts:144`), and only then sends its place line. The transcript comes first.
+  - Every later `history` activity is still dropped, as today (Notes/debt).
+- **Responses carry state.** `session/new`, `session/resume` and `session/load` answer `modes` + `configOptions`. On a resume, v1b's `{}` becomes this. The model list is taken from `models()` without `wait` (cache, no blocking). Then a background `models({wait: true})` sends one `config_option_update` if its options differ.
+- **`session/set_mode`.**
+  1. Look up the session (unknown → `-32602`) and `modeOf(modeId)` (unknown → `-32602`).
+  2. Daemon place, `opened()` false: `await controller.openSeeded()` first.
+  3. `controller.autoAccept.set(on)`, awaiting the promise when one is returned. A rejection gives `-32603` with the daemon's text (`untrustedText`).
+  4. Answer `{}`. The editor learns the value through `onChange` (below).
+- **`session/set_config_option`.**
+  - `configId: "mode"` takes the same path as `set_mode`.
+  - `configId: "model"`:
+    - A boolean value → `-32602`.
+    - `modelPickOf` → `undefined` gives `-32602`.
+    - `controller.setModel(pick)`: a rejection gives `-32603` with the daemon's text.
+    - Answer `{configOptions}`, rebuilt from a fresh `models()`.
+  - Any other id → `-32602`.
+- **Live mode changes.** In `hold`, `controller.autoAccept.onChange(on => …)` sends `current_mode_update{currentModeId}` + `config_option_update`. This covers another device's toggle and the link's first confirmation. The unsubscribe joins `dropSession` with `unwatch`.
+- **Auto-accept in the requester** (`acp.ts:290`). After the session lookup and before `awaitAnnounce`, it auto-answers when:
+  - `controller.autoAccept.current()` is on, AND
+  - `autoApproves(request, ownRequest(options?.turnId, (t) => controller.autoAcceptsTurn(t)))` holds.
+
+  The answer is `{allowed: true, scope: "once"}`, and no editor request is sent. On the daemon place the daemon normally answers first, so this is the TUI's same belt-and-braces check. On the local place it is the only one.
+
+#### Orchestrator decisions
+
+- **OD1 — mode ids.** `default` ("Ask") and `auto-accept` ("Auto-accept"). There are only two modes because tentacle has one switch. A plan/read-only mode does not exist, so none is invented.
+- **OD2 — modes in both shapes.** Send `modes` (Zed's long-standing picker) AND a `mode` config option, so a client that prefers `configOptions` still shows it. `set_mode` and `set_config_option{mode}` reach the one switch. Recommended because the SDK carries both with no precedence rule in its types. Whether Zed shows two pickers is unverified (Spike B).
+- **OD3 — load of a session this process already holds.** It is refused with `-32602` "already open in this editor". The alternative, detaching and re-attaching to replay, adds a race against this editor's own turn for a case Zed is not known to produce. Revisit with Spike B `history / resume`.
+- **OD4 — local place, model option.** Not advertised. `set_config_option{model}` gives `-32602` "model switching isn't available with --local". Widening the in-process runtime's trust bits (`daemonWakes`) changes wake-turn semantics, which is out of scope (Notes/debt).
+- **OD5 — model list latency.** Answer from the cache and then update. A `wait: true` at `session/new` would block the editor on provider discovery.
+
+### Files
+
+Dependency order:
+1. `packages/cli/src/acp-map.ts` — `loadSession: true`; `historyUpdates`, `modeState`, `modeOf`, `configOptions`, `modelPickOf`.
+2. `packages/cli/src/acp-local.ts` — `PlacedSession.history?` set by `resume`.
+3. `packages/cli/src/acp.ts` — the load handler; `hold({replay})`; the replay in `pumpActivity`; set_mode / set_config_option; `onChange`; state in the new/resume answers; the requester's auto-accept check.
+4. `packages/cli/test/acp-rig.ts` — the rig must MIRROR production, or the mode tests are vacuous. The runtime gets `sharedAutoAccept: true`, `daemonWakes: true` and `daemonKind: "serve"` (as `daemon-dial.ts:195-206`). The `SessionHost` gets `answersAutoAccept: true` (as `serve.ts:1119`) and an optional `models` catalogue (`session-host.ts:607`).
+5. Tests: `acp-map.test.ts`, `acp-sessions.test.ts`, `acp-journey.test.ts`, `acp-local.test.ts`.
+6. `changelog.d/acp-load-modes.added.md`.
+
+### Failure modes
+
+| # | Case | Convergence |
+|---|---|---|
+| L1 | Load of an unknown, deleted or archived-gone id | `sessionNotFound`, as resume (`acp.ts:479-481`); nothing is held |
+| L2 | Load of a held id | `-32602` (OD3); the held session is untouched |
+| L3 | Load while another client's turn runs | The leading `history_reset` is replayed. The load answers. The turn keeps streaming under F12 |
+| L4 | No history arrives within `REPLAY_WAIT_MS` (link loss mid-attach) | The load still answers. A stderr line plus one out-of-turn line ("the history could not be replayed") reach the editor. Never a hang, never silent |
+| L5 | `cwd` of another project | F10, the same `configFor` / place path as resume |
+| L6 | A huge history | One frame per chunk, tool output capped as live (`DIFF_TEXT_CAP`, spill already truncated) |
+| L7 | EOF during the replay | The SDK closes; the hold's teardown detaches as F13; the daemon keeps the session |
+| M1 | Unknown `modeId` / `configId` / session | `-32602`; nothing changes |
+| M2 | The shared `set` is rejected (link down) | `-32603` with the reason. The link's value is re-sent as `current_mode_update`, so the editor converges to the truth |
+| M3 | Another device toggles | `onChange` → `current_mode_update` + `config_option_update` |
+| M4 | Auto-accept and an excluded kind (`hooks_trust`, `app_publish`, `desktop_action`, …) | Still reaches the editor (D2: `hooks_trust` is declined as today) |
+| M5 | Local place: a foreign or no-turn ask | `ownRequest` is false, so the ask is asked, never auto-answered |
+| M6 | set_mode on a fresh daemon session | `openSeeded` first. The session then exists daemon-side; ACP already promised it at `session/new` |
+| C1 | Unknown model value, or a boolean | `-32602`; nothing is sent |
+| C2 | Daemon refuses the switch (mid-turn, a refused pick) | `-32603` with its text; the options are unchanged |
+| C3 | Discovery fails or stays `asking` | The cached list stands; no update; one stderr line |
+| C4 | `--local` | No model option (OD4) |
+| V | Version skew | None: no wire change. The SDK methods are stable in 2.12.1 |
+
+### Tests
+
+Red before green: each test below is written first and shown failing on today's code by its assertion, not by an import error. Non-vacuity is shown by mutation where noted.
+
+- **`acp-map.test.ts`.**
+  - `loadSession` is `true`. The pin at `:37` flips red first.
+  - `historyUpdates` table:
+    - user with and without attachments;
+    - assistant text + openai reasoning + two tool calls;
+    - tool results, ok and `isError` → `failed`;
+    - `system` skipped;
+    - Anthropic reasoning skipped;
+    - replayed ids land in `announced`.
+  - `modeState` / `modeOf`.
+  - `configOptions`:
+    - entries + groups + start;
+    - the active discovered pick marked;
+    - an active pick not listed is added.
+  - `modelPickOf` round-trips every listed value; an unlisted one → `undefined`.
+- **`acp-sessions.test.ts`.**
+  - **JOURNEY v2e (core):** a session started by `secondClient` (the TUI/phone stand-in) with two turns, one of them a tool call. The editor runs `session/load`. Assert:
+    - every replayed update (user chunk, agent chunk, `tool_call`, `tool_call_update` completed) arrives BEFORE the load response, in history order;
+    - then a prompt continues the same session.
+
+    Mutation: drop the replay → red.
+  - The v1b "resumed without replay" journey (`:68`) stays green. A resume and a load are told apart.
+  - L1, L2, L3. L3 reuses the paused-ask pattern (`:269`): the replayed call is announced, and the ask binds to it.
+- **`acp-journey.test.ts`.**
+  - **JOURNEY modes:** `session/new` answers `modes.currentModeId: "default"`. `set_mode auto-accept`, then a `fs_write` prompt. Assert:
+    - no `session/request_permission` reaches the editor;
+    - the file is written;
+    - `secondClient` sees auto-accept ON.
+
+    Then `set_mode default`, and the next write asks the editor. Two mutations:
+    - remove the requester's check AND the rig host's `answersAutoAccept` → red;
+    - the rig without `sharedAutoAccept` → red. This proves the rig mirrors production.
+  - Another client toggles → `current_mode_update`.
+  - M1, M2 (a link failure via the rig's channel close).
+  - **Model:** the rig host's `models` catalogue with one entry. `set_config_option{model: <entry>}` → the response's `currentValue` is the entry, and the daemon session's `models().active` equals it. An unknown value → `-32602`, with nothing sent.
+- **`acp-local.test.ts`.**
+  - Load of a laptop session replays from the file before the response.
+  - Auto-accept on the local place answers this editor's own ask with no editor request, and an excluded kind is still asked.
+  - No `model` option.
+- **Gate.** `bun run check` green against the clean lint baseline.
+
+**Core journey** (AGENTS §8):
+- **Who / what:** a person opens a thread from Zed's history that was started in the TUI or on the phone.
+- **What they see:** Zed shows the whole conversation. They switch to Auto-accept, and the next edit runs without a dialog; the phone shows auto-accept ON.
+- **Cross-cutting rules crossed:**
+  - the shared auto-accept and its `autoApproves` exclusions;
+  - permission routing through the single broker;
+  - persistence: a load only reads, and the daemon place writes nothing.
+
+## Notes/debt
+
+- **A later history replace is not re-sent after a load** (a compaction or `/clear` elsewhere). ACP has no "replace transcript" update. Today's drop stays (`acp.ts:377-379`).
+- **Another device's `/model` switch is not pushed live.** The editor sees it at its next set, load or resume.
+- **`--local` model switching** needs a trust-bit decision on the in-process runtime (OD4). It would be its own task, if wanted.
+- **Unverified until Spike B:** Zed's load vs resume, its pickers, and its out-of-prompt mode updates. Windows stdio is also unverified.
+
+## Execution
+
+*— pending*
+
+## Review
+
+*— pending*
