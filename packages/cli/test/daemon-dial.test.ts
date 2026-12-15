@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { ChannelError, type PermissionBroker } from "@tentacle/client";
-import { PermissionBroker as Broker } from "@tentacle/core";
+import { ChannelError } from "@tentacle/client";
+import { PermissionBroker as Broker, type PermissionBroker } from "@tentacle/core";
 import type { DaemonRecord } from "@tentacle/daemon";
 import type { TentacleConfig } from "../src/config.ts";
 import { type DaemonDialDeps, dialProjectDaemon } from "../src/daemon-dial.ts";
