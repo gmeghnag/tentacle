@@ -257,6 +257,57 @@ async function wireEditor({
       ? new SessionSaver(saverTarget, () => {})
       : new GatedSaver(saverTarget, saveGate, onSaveDrain);
 
+  const editor = fakeEditor((stdio) =>
+    acpMain({
+      ...stdio,
+      version: "1.2.3",
+      loadConfig: async () => ({ cwd: dir, contextWindow: 1000 }) as unknown as TentacleConfig,
+      dial: async (deps) => ({
+        kind: "built",
+        runtime: await createLocalRuntime({
+          channel: clientCh,
+          disposeTransport: () => connection.close(),
+          // ONE broker (AGENTS §7): the dial seam hands the runtime the adapter's own.
+          permissions: deps.permissions,
+          saver,
+          // Production (`daemon-dial.ts`): the daemon owns the session file.
+          persist: false,
+          cwd: dir,
+          model: "m",
+          resume: null,
+        }),
+      }),
+    }),
+  );
+  return {
+    ...editor,
+    dir,
+    host,
+    spy,
+    writes,
+    restart: () => wireEditor({ dir, host, spy, tools, modelOf, saveGate, onSaveDrain }),
+  };
+}
+
+/** The editor's side of one `tentacle acp` process: raw NDJSON frames over an in-memory stdio pair. */
+export interface FakeEditor {
+  readonly frames: Frame[];
+  readonly errors: string[];
+  send(frame: object): Promise<void>;
+  waitFor<T>(check: () => T | undefined, what: string | (() => string)): Promise<T>;
+  reply(id: number, what?: string): Promise<Frame>;
+  frameOf(method: string): Promise<Frame>;
+  close(): Promise<number>;
+}
+
+/** Run one `acpMain` (given its stdio and `err`) behind a fake editor. */
+export function fakeEditor(
+  start: (stdio: {
+    readonly stdin: ReadableStream<Uint8Array>;
+    readonly stdout: WritableStream<Uint8Array>;
+    readonly err: (line: string) => void;
+  }) => Promise<number>,
+): FakeEditor {
   const toAgent = new TransformStream<Uint8Array, Uint8Array>();
   const toEditor = new TransformStream<Uint8Array, Uint8Array>();
   const editorIn = toAgent.writable.getWriter();
@@ -302,38 +353,16 @@ async function wireEditor({
       tick();
     });
 
-  const running = acpMain({
+  const running = start({
     stdin: toAgent.readable,
     stdout: toEditor.writable,
     err: (line) => errors.push(line),
-    version: "1.2.3",
-    loadConfig: async () => ({ cwd: dir, contextWindow: 1000 }) as unknown as TentacleConfig,
-    dial: async (deps) => ({
-      kind: "built",
-      runtime: await createLocalRuntime({
-        channel: clientCh,
-        disposeTransport: () => connection.close(),
-        // ONE broker (AGENTS §7): the dial seam hands the runtime the adapter's own.
-        permissions: deps.permissions,
-        saver,
-        // Production (`daemon-dial.ts`): the daemon owns the session file.
-        persist: false,
-        cwd: dir,
-        model: "m",
-        resume: null,
-      }),
-    }),
   });
 
   const dump = (): string => `frames: ${JSON.stringify(frames)}; errors: ${errors.join(" | ")}`;
   return {
-    dir,
-    host,
     frames,
     errors,
-    spy,
-    writes,
-    restart: () => wireEditor({ dir, host, spy, tools, modelOf, saveGate, onSaveDrain }),
     async send(frame) {
       await editorIn.write(new TextEncoder().encode(`${JSON.stringify(frame)}\n`));
     },

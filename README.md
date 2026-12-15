@@ -80,6 +80,8 @@ In a local session, `/remote-control` lets a paired phone or `tentacle attach` f
 
 Every file write, shell command and network call still asks you first, in the editor's own permission prompt.
 
+With `"args": ["acp", "--local"]` there is no background service: each session runs in the editor's own `tentacle` process and is saved on this computer (resume it later from the editor, `tentacle --resume <uid>` or `/sessions`), and the MCP servers the editor configures are attached to it.
+
 ## Security
 
 Everything that travels between your devices is protected by hybrid post-quantum

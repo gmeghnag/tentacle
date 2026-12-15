@@ -37,7 +37,7 @@ Answer from this file and the commands below; do not guess flags.
 - `tentacle desktop setup [--yes] | status | remove [--yes]`
 - `tentacle browser setup [--yes] | status | remove [--yes]`
 - `tentacle status`
-- `tentacle acp`
+- `tentacle acp [--local]`
 - `tentacle logs [<uid>|<run-name>] [--tail N] [--only ask,error,tool] [--json] [--summary] [--usage] [-f|--follow] [--connect ws(s)://host:port [--token T] [--ca-cert FILE|--insecure-skip-tls-verify]]`
 - `tentacle [-i] [--resume [uid]|--continue] [--model <id>] [--profile <name>] [--path <dir>] [--remote-control] [--pair]`
 <!-- /generated:cli-commands -->
@@ -196,7 +196,7 @@ tentacle daemon --mcp-token-command <cmd>
 claude mcp add --transport http tentacle http://127.0.0.1:4000/mcp --header "Authorization: Bearer <token>"
 ```
 
-`daemon` prints the registration line. The owner is asked first;
+`daemon` prints that line. The owner is asked first;
 `--mcp-asks both` also lets the caller answer tool asks. For A2A use the
 `tentacle-a2a` skill; for workflows use `tentacle-workflows` (if off, the user
 turns one on with `/skills` or `tentacle config set skills.builtin.<name> true`).

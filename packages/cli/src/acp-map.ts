@@ -13,6 +13,7 @@ import type {
   ContentBlock,
   InitializeRequest,
   InitializeResponse,
+  NewSessionRequest,
   PermissionOption,
   RequestPermissionRequest,
   RequestPermissionResponse,
@@ -25,6 +26,7 @@ import type {
 } from "@agentclientprotocol/sdk";
 import type { AgentEvent, AgentStopReason } from "@tentacle/agent";
 import type { BackgroundExitNotice, EndReason } from "@tentacle/client";
+import type { McpServerConfig } from "@tentacle/config";
 import { DISMISSED, type PermissionRequest, type PermissionResponse } from "@tentacle/core";
 import type { SessionListEntry } from "@tentacle/protocol";
 import { untrustedText } from "./untrusted-text.ts";
@@ -51,7 +53,7 @@ export function newMapState(notices: boolean, contextWindow?: number): MapState 
 }
 
 /** The `initialize` answer: no config read, no dial (F7). */
-export function agentInfo(version: string): InitializeResponse {
+export function agentInfo(version: string, place: AcpPlaceKind = "daemon"): InitializeResponse {
   return {
     protocolVersion: ACP_PROTOCOL_VERSION,
     agentCapabilities: {
@@ -59,10 +61,93 @@ export function agentInfo(version: string): InitializeResponse {
       loadSession: false,
       sessionCapabilities: { list: {}, resume: {}, close: {} },
       promptCapabilities: { image: false, audio: false, embeddedContext: true },
+      // acp-in-process (F16): only the local place attaches the editor's MCP
+      // servers — stdio always, http too; tentacle has no SSE transport.
+      ...(place === "local" ? { mcpCapabilities: { http: true, sse: false } } : {}),
     },
-    // No authentication: this process reaches a model only through the daemon.
+    // No authentication: the model is reached through the config's own keys.
     authMethods: [],
     agentInfo: { name: "tentacle", version },
+  };
+}
+
+/** Where `tentacle acp` runs its sessions: the project's daemon, or this process (`--local`). */
+export type AcpPlaceKind = "daemon" | "local";
+
+/** An ACP `session/new`'s `mcpServers` entry, as the SDK validated it. */
+export type AcpMcpServer = NewSessionRequest["mcpServers"][number];
+
+export interface McpServersOf {
+  /** The editor's servers in tentacle's config shape, by name. */
+  readonly servers: Record<string, McpServerConfig>;
+  /** Every entry not attached, and why (never dropped in silence). */
+  readonly refused: readonly { readonly name: string; readonly why: string }[];
+}
+
+const pairsOf = (
+  pairs: readonly { readonly name: string; readonly value: string }[],
+): Record<string, string> => Object.fromEntries(pairs.map((pair) => [pair.name, pair.value]));
+
+/**
+ * F16/OD5: the editor's MCP servers in the config's shape. `sse` is refused
+ * (no SSE transport); so is a name the config already uses (the config wins)
+ * or one the editor sent twice. Unknown ACP fields are not carried.
+ */
+export function mcpServersOf(
+  editor: readonly AcpMcpServer[],
+  configured: Readonly<Record<string, unknown>>,
+): McpServersOf {
+  const servers: Record<string, McpServerConfig> = {};
+  const refused: { name: string; why: string }[] = [];
+  for (const entry of editor) {
+    const name = entry.name;
+    if (Object.hasOwn(configured, name)) {
+      refused.push({ name, why: "the config already has an MCP server of this name" });
+      continue;
+    }
+    if (Object.hasOwn(servers, name)) {
+      refused.push({ name, why: "the editor sent this name twice" });
+      continue;
+    }
+    if ("type" in entry && entry.type === "sse") {
+      refused.push({ name, why: "SSE MCP servers are not supported" });
+      continue;
+    }
+    if ("type" in entry && entry.type === "http") {
+      servers[name] = {
+        type: "http",
+        url: entry.url,
+        ...(entry.headers.length === 0 ? {} : { headers: pairsOf(entry.headers) }),
+      };
+      continue;
+    }
+    if ("command" in entry) {
+      servers[name] = {
+        type: "stdio",
+        command: entry.command,
+        ...(entry.args.length === 0 ? {} : { args: [...entry.args] }),
+        ...(entry.env.length === 0 ? {} : { env: pairsOf(entry.env) }),
+      };
+      continue;
+    }
+    refused.push({ name, why: "an MCP server of an unknown kind" });
+  }
+  return { servers, refused };
+}
+
+/** One laptop session file's summary as ACP's `SessionInfo` (untrusted-safe, ISO time). */
+export function localSessionInfoOf(summary: {
+  readonly id: string;
+  readonly cwd: string;
+  readonly updatedAt: number;
+  readonly title: string | { readonly text: string };
+}): SessionInfo {
+  const title = typeof summary.title === "string" ? summary.title : summary.title.text;
+  return {
+    sessionId: summary.id,
+    cwd: untrustedText(summary.cwd),
+    ...(title === "" ? {} : { title: untrustedText(title) }),
+    updatedAt: new Date(summary.updatedAt).toISOString(),
   };
 }
 
