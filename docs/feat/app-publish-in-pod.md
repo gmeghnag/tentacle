@@ -372,6 +372,22 @@ red evidence). Narrow green after: `pod-apps`, `pod-apps-journey`, `apps-hosts`
 
 **Still open:** the live use on a real pod (AGENTS §10) — unchanged.
 
+### Fix round 1 (fix phase: post-merge gate)
+
+*— deepseek, 2026-12-15*
+
+**Finding (orchestrator, HIGH):** after `main` was merged (`a7af2718d`), `bun run check` is red in `pod-apps-journey.test.ts:389` (T7 relay: expected «no one to ask», got «publishing apps is not available in this session»).
+
+**State at HEAD:** already fixed by `53a4221c8` (the entry above): `HostedSession.modelLink()` (`hosted-session.ts:3023-3041`) forwards `requestAppsPublish`/`requestAppsUnpublish` from the serving link; without it, `appsProxyLinkOf` (`session-host.ts:770`) sees no `requestAppsPublish`, the pod's proxy tool gets a `null` link and answers `UNAVAILABLE`. That message is the one reported. No code change this round; the reported gate run predates `53a4221c8`.
+
+**Behaviour confirmed right per the doc:** O10 (`interactive: false` ⇒ refuse without asking, `pod-apps.ts` `noOne`) and O4 (the laptop guards per request). A relay asks nothing, uploads nothing, and the model reads «not published: no one to ask on the laptop» — the test's expectation, unchanged.
+
+**Mutation (re-verified on HEAD, pasted):** removing the `requestAppsPublish` forwarding from `hosted-session.ts` → `pod-apps-journey` **6 fail**, T7 at `:389` exactly as the orchestrator reported (`Expected to contain: "no one to ask"`, `Received: "publishing apps is not available in this session"`); reverted, `git status` clean.
+
+**Narrow runs after revert (green):** `pod-apps-journey` 12 pass (×3, serial and `--parallel`), `pod-apps` + `model-switch-pod-journey` 32 pass, `session-host-models` + `model-proxy` + `relay` + `serve-relay` 166 pass. `bunx biome check` on `hosted-session.ts` / `pod-apps-journey.test.ts`: clean.
+
+**Still open:** the live use on a real pod (AGENTS §10) — unchanged.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-15* (fresh context; a different model family from the executor, but the same model that wrote the plan)
