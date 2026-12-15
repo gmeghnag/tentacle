@@ -176,6 +176,30 @@ describe("T4: the session's auto-accept across two terminals", () => {
     app.unmount();
   });
 
+  test("another device switching it OFF says nothing; a later ON is news once", async () => {
+    // D12 amended 2026-12-15 (docs/fix/auto-accept-news-device.md): the asks
+    // simply come back, so an OFF is not a transcript line. Mutation: let
+    // `autoAcceptNotice` render OFF again → the first assertion fails.
+    const session = sharedFeed(true, false);
+    const permissions = new PermissionBroker();
+    const app = await mount(session, permissions);
+    session.receive(true, "iPhone");
+    await delay(60);
+    expect(app.lastFrame() ?? "").toContain("Auto-accept on · from iPhone");
+    session.receive(false, "iPhone");
+    await delay(60);
+    expect(app.lastFrame() ?? "").not.toContain("Auto-accept off");
+    // The switch still followed the daemon.
+    expect(app.lastFrame() ?? "").not.toContain("auto-accept on");
+    session.receive(true, "iPhone");
+    await delay(60);
+    const frame = app.lastFrame() ?? "";
+    expect(frame).toContain("auto-accept on");
+    // ON, OFF, ON: the second ON is news again (never zero notices).
+    expect(frame).toContain("Auto-accept on · from iPhone");
+    app.unmount();
+  });
+
   test("the setter's label is sanitized before it reaches the transcript (§7, pod text)", async () => {
     const session = sharedFeed(true, false);
     const permissions = new PermissionBroker();

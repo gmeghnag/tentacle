@@ -375,8 +375,10 @@ export const ClientInfoSchema = z.object({
    * laptop's hostname when its daemon shares auto-accept, or the phone's own
    * name. Sent ONLY to a daemon the client trusts (`sharedAutoAccept`) — never
    * to a pod, which would learn the laptop's hostname for nothing. The daemon
-   * echoes it as an ask's `askedOn` and as an `auto_accept` update's `by`;
-   * display only, never a decision, and untrusted text wherever it is shown.
+   * echoes it as an ask's `askedOn`; an `auto_accept` update's `by` comes from
+   * the AUTHENTICATED principal instead (a device's registry name, a loopback
+   * peer's computer name — docs/fix/auto-accept-news-device.md); display only,
+   * never a decision, and untrusted text wherever it is shown.
    */
   host: z.string().min(1).max(64).optional(),
 });

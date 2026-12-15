@@ -288,3 +288,39 @@ describe("T3: the client's shared auto-accept", () => {
     pod.close();
   });
 });
+
+describe("D12: another device's flip is an UPDATE, with its name", () => {
+  test("the notification is source `update` and `lastBy` already names the setter", async () => {
+    // docs/fix/auto-accept-news-device.md: a surface's "another device flipped
+    // it" rule reads the SOURCE and the label in that one notification. The
+    // routing feed (`packages/cli/src/session-auto-accept.ts`) treats a
+    // `snapshot` as not-news (an attach is nobody pressing the switch), so an
+    // `auto_accept` update applied AS a snapshot announces nothing.
+    // Mutation: also call `autoAcceptSnapshot(update.on)` in `output()`'s
+    // `auto_accept` branch before `autoAcceptChanged` → the change arrives as
+    // `snapshot` with no label, and this test goes red.
+    const d = daemon(true);
+    const other = await connect(d, true, {
+      hostLabel: () => "their-mac",
+      clientInfo: { name: "tentacle", version: "1.0.0" },
+    });
+    const me = await connect(d, true);
+    const so = other.newSession(undefined, "S");
+    const sm = me.newSession(undefined, "S");
+    await drain(so.send("hi"));
+    await drain(sm.send("hi"));
+    const seen: { on: boolean; source: string; by?: string }[] = [];
+    sm.autoAccept.onChange((on, source) => {
+      seen.push({
+        on,
+        source,
+        ...(sm.autoAccept.lastBy() !== undefined ? { by: sm.autoAccept.lastBy() } : {}),
+      });
+    });
+    await so.autoAccept.set(true);
+    for (let i = 0; i < 200 && sm.autoAccept.current() !== true; i++) await Promise.resolve();
+    expect(seen).toEqual([{ on: true, source: "update", by: "their-mac" }]);
+    other.close();
+    me.close();
+  });
+});

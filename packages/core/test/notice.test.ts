@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   NOTICE_CONNECTOR,
   NOTICE_GLYPH,
+  autoAcceptNotice,
   info,
   noticeHeadline,
   noticePlainText,
@@ -34,5 +35,14 @@ describe("notice (docs/fix/notice-typed.md)", () => {
   test("one glyph for every system line, one connector for the reason", () => {
     expect(NOTICE_GLYPH).toBe("○");
     expect(NOTICE_CONNECTOR).toBe("⎿");
+  });
+
+  // D12 amended 2026-12-15 (docs/fix/auto-accept-news-device.md): only ON is news.
+  test("auto-accept news: ON names the device, OFF is never a notice", () => {
+    expect(autoAcceptNotice(true, "iPhone")).toStrictEqual(info("Auto-accept on · from iPhone"));
+    expect(autoAcceptNotice(false, "iPhone")).toBeUndefined();
+    // A daemon that knew no name (an older one, a nameless principal).
+    expect(autoAcceptNotice(true, undefined)?.text).toBe("Auto-accept on · from another device");
+    expect(autoAcceptNotice(true, "   ")?.text).toBe("Auto-accept on · from another device");
   });
 });

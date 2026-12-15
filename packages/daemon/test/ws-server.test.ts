@@ -4,7 +4,12 @@ import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Agent } from "@tentacle/agent";
-import { type ChatRequest, PermissionBroker, type StreamEvent } from "@tentacle/core";
+import {
+  type ChatRequest,
+  type ExecutionEnvironment,
+  PermissionBroker,
+  type StreamEvent,
+} from "@tentacle/core";
 import { MAX_BYTES_FRAME, PROTOCOL_VERSION } from "@tentacle/protocol";
 import { ToolRegistry } from "@tentacle/tools";
 import { DeviceAuthority } from "../src/device-authority.ts";
@@ -556,5 +561,80 @@ describe("WsEnd closes a socket whose frame Bun dropped (fix/windows-ws-backpres
     await Promise.resolve();
     expect(f.sent).toHaveLength(0);
     expect(f.closes).toHaveLength(0);
+  });
+});
+
+// docs/fix/auto-accept-news-device.md: a token peer ON THIS COMPUTER is named by
+// the computer (vouched by the transport), never by the host it declares.
+describe("the plain route's auto-accept setter name", () => {
+  test("a loopback client declaring another host is named by computerName", async () => {
+    // Mutation: ignore `computerName` (today's rule: the declared host) → «spoof».
+    const quiet = {
+      id: "quiet",
+      async *stream() {
+        yield { type: "done" as const };
+      },
+    };
+    const host = new SessionHost({
+      defaultCwd: "/tmp/ws-setter-name",
+      sharedAutoAccept: true,
+      createAgent: () => {
+        const permissions = new PermissionBroker();
+        return {
+          agent: new Agent({
+            model: quiet,
+            tools: new ToolRegistry(),
+            env: {} as ExecutionEnvironment,
+            requestPermission: (r, o) => permissions.request(r, o),
+          }),
+          permissions,
+        };
+      },
+    });
+    const server = startWsServer({
+      host: "127.0.0.1",
+      port: 0,
+      sessionHost: host,
+      computerName: () => "MacBook",
+    });
+    const ws = new WebSocket(server.url);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        ws.onopen = () => resolve();
+        ws.onerror = () => reject(new Error("the socket never opened"));
+      });
+      const updates: { type: string; on?: boolean; by?: string }[] = [];
+      const answers = new Map<number, (frame: { id: number }) => void>();
+      ws.onmessage = (event) => {
+        const frame = JSON.parse(String(event.data));
+        if (frame.method === "session/update") {
+          updates.push(frame.params.update);
+          return;
+        }
+        answers.get(frame.id)?.(frame);
+        answers.delete(frame.id);
+      };
+      const request = (id: number, method: string, params: unknown) =>
+        new Promise<{ id: number }>((resolve) => {
+          answers.set(id, resolve);
+          ws.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+        });
+      await request(1, "initialize", {
+        protocolVersion: PROTOCOL_VERSION,
+        clientCapabilities: {},
+        clientInfo: { name: "tentacle", version: "1.0.0", host: "spoof" },
+      });
+      await request(2, "session/open", { sessionId: "S", create: true });
+      await request(3, "session/set_auto_accept", { sessionId: "S", on: true });
+      const deadline = Date.now() + 3_000;
+      while (!updates.some((u) => u.type === "auto_accept")) {
+        if (Date.now() > deadline) throw new Error("no auto_accept update");
+        await new Promise((r) => setTimeout(r, 1));
+      }
+      expect(updates.find((u) => u.type === "auto_accept")?.by).toBe("MacBook");
+    } finally {
+      ws.close();
+      server.stop();
+    }
   });
 });

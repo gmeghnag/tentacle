@@ -21,6 +21,7 @@ import { describePeer } from "./external/peer.ts";
 import type { ExternalRoute } from "./external/route.ts";
 import { type HandshakeLimitOptions, HandshakeLimiter } from "./handshake-limit.ts";
 import type { SessionHost } from "./session-host.ts";
+import { isLoopbackAddress } from "./setter-name.ts";
 
 export interface WsServerOptions {
   readonly host: string;
@@ -35,6 +36,12 @@ export interface WsServerOptions {
   readonly onError?: (error: Error) => void;
   /** One line per connection open/close/auth-failure, for the operator. */
   readonly onAudit?: (line: string) => void;
+  /**
+   * This computer's own name (`DeviceAuthority.computerName`, else `hostname()`):
+   * what a LOOPBACK token client's auto-accept flip is named by. Absent → such a
+   * peer falls back to the host it declared, as before.
+   */
+  readonly computerName?: () => string | undefined;
   /** One wrong pairing code on this route's legs (the review budget; see `AcceptDeviceDeps`). */
   readonly onWrongPairingCode?: () => void;
   /**
@@ -218,6 +225,12 @@ interface SocketData {
    * not change how the local CLI connects).
    */
   route?: "plain" | "device";
+  /**
+   * This PLAIN route peer is on this computer (a loopback address): the upgrade
+   * vouched for it, so its auto-accept flips are named by `computerName`
+   * instead of the host it declared (docs/fix/auto-accept-news-device.md).
+   */
+  local?: boolean;
   /** The device route's teardown (unregister from the authority's live map). */
   release?: () => void;
 }
@@ -464,7 +477,10 @@ export function startWsServer(options: WsServerOptions): RunningServer {
         options.onAudit?.(`auth-failure ${new URL(req.url).pathname} ${describePeer(req, srv)}`);
         return new Response("unauthorized", { status: 401 });
       }
-      if (srv.upgrade(req, { data: { channel: null, route: "plain" } })) {
+      // On THIS computer? Only then does the daemon vouch for the name a token
+      // client's auto-accept flip carries (`docs/fix/auto-accept-news-device.md`).
+      const local = isLoopbackAddress(srv.requestIP(req)?.address ?? "");
+      if (srv.upgrade(req, { data: { channel: null, route: "plain", local } })) {
         return undefined;
       }
       return new Response("expected a websocket upgrade", { status: 426 });
@@ -480,10 +496,12 @@ export function startWsServer(options: WsServerOptions): RunningServer {
         }
         const channel: WsChannel = new WsEnd(ws);
         ws.data.channel = channel;
+        const peerName = ws.data.local === true ? options.computerName?.() : undefined;
         connections.set(
           ws,
           new Connection(channel, options.sessionHost, options.onError, {
             maxFrameBytes: options.maxFrameBytes ?? DEFAULT_MAX_FRAME_BYTES,
+            ...(peerName !== undefined ? { peerName } : {}),
             ...(options.hooksTrustPrecheck
               ? { hooksTrustPrecheck: options.hooksTrustPrecheck }
               : {}),

@@ -81,6 +81,18 @@ The result is bounded to 64 characters; `clientInfo.name` (a program name) is ne
 
 **Clients: only ON is news.** Core `autoAcceptNotice(on, who)` becomes `Notice | undefined`: `undefined` when `on` is false; ON keeps `Auto-accept on · from ${who}` with «another device» only for a missing/blank `who`. ONE rule, in the shared pure module; the phone (`auto-accept-news.ts`) and the TUI (`App.tsx`) just skip `undefined`. Their own-flip/snapshot bookkeeping (`seen`, `autoAcceptSeenRef`) still advances on an OFF, so a later remote ON is still detected.
 
+**Drift found during execution (client half — plan amended).** Verified:
+`RemoteClient.output()`'s `auto_accept` branch calls `autoAcceptSnapshot(update.on)`
+BEFORE `autoAcceptChanged(update.on, update.by)` (`remote-client.ts:5554-5559`).
+The link applies the first as source `snapshot` (the TUI feed treats a snapshot as
+not-news) and the second as an `update` whose value did not move — so it notifies
+nobody. A real foreign flip therefore announces NOTHING on the TUI today (the
+journey test's J1 was red on this, not on the name), while the phone (its own
+`on === was` rule, reading the update directly) is unaffected. `autoAcceptSnapshot`
+is documented as "the daemon's snapshot on an open/re-attach"; the `receive` path
+already clears a matching `pendingSet`. Fix: drop that one call — `auto_accept` is
+always an update, carrying its label in the same notification.
+
 **«another device» remains only when the principal truly has no name:** (1) an older daemon that sends no `by`; (2) a non-loopback `--token` client that declares no `host` (an older or third-party client); (3) a `Connection` built with neither a transport name nor a declared host (test seams; the in-process worker serves one TUI, whose flips are its own). A paired device always has one.
 
 #### Orchestrator decisions
@@ -103,9 +115,11 @@ In dependency order:
 6. `packages/daemon/src/connection.ts` — device principal `name?`, option `peerName?`, `setterName` via `setterNameOf` at `initialize`.
 7. `packages/daemon/src/ws-server.ts` — `SocketData.local`, option `computerName?: () => string | undefined`, `peerName` for a loopback plain connection.
 8. `packages/cli/src/serve.ts` — pass `computerName` to `startWsServer` (`:1404`).
-9. `apps/mobile/src/auto-accept-news.ts`, `packages/tui/src/App.tsx` — skip an `undefined` notice.
-10. `docs/feat/notices-wording.md` — D12 row (`:26`) amended: «auto-accept switched ON from another device: shown on BOTH surfaces, naming the device (resolved by the daemon from the authenticated principal); switched OFF: not shown (owner 2026-12-15, `docs/fix/auto-accept-news-device.md`); MCP/skill/tool toggles: not shown.»
-11. `changelog.d/auto-accept-news-device.changed.md`.
+9. `packages/client/src/remote-client.ts` — the `auto_accept` branch drops its
+   `autoAcceptSnapshot` call (drift above): an update stays an update, label included.
+10. `apps/mobile/src/auto-accept-news.ts`, `packages/tui/src/App.tsx` — skip an `undefined` notice.
+11. `docs/feat/notices-wording.md` — D12 row (`:26`) amended: «auto-accept switched ON from another device: shown on BOTH surfaces, naming the device (resolved by the daemon from the authenticated principal); switched OFF: not shown (owner 2026-12-15, `docs/fix/auto-accept-news-device.md`); MCP/skill/tool toggles: not shown.»
+10. `changelog.d/auto-accept-news-device.changed.md`.
 
 ### Failure modes
 
@@ -115,7 +129,7 @@ In dependency order:
 - **Version skew:** older daemon + new client → declared `by` as before, OFF hidden by the new client. New daemon + older client → right name; the older client still announces OFF (its own code). Converges at the next update of either side; nothing is decided by `by`.
 - **Registry unreadable / identity missing:** no device is admitted at all (`authorize` returns false, `device-authority.ts:346-347`); `computerName` falls back to `hostname()`.
 - **Legacy adoptable device:** name from its legacy entry (the `names` map covers `adoptable`).
-- **Races:** ON then OFF quickly → one ON notice, OFF silent; ON, OFF, ON → two ON notices (one per change to on), never zero. The client's `seen` advances on OFF too.
+- **Races:** ON then OFF quickly → one ON notice, OFF silent; ON, OFF, ON → two ON notices (one per change to on), never zero. The client's `seen` advances on OFF too. A foreign `auto_accept` must reach a surface as ONE `update` notification (drift above), never as a silent snapshot.
 - **Empty/hostile name:** registry names are validated single lines ≤ 64; surfaces keep `oneLine`/`sanitizeDisplay`; a blank `by` reads «another device».
 
 ### Tests
@@ -126,7 +140,8 @@ Red before green on the asserted property (not an import error), each on current
 3. Connection-level (`packages/daemon/test/`, the `dial` shape of `web-grant-auto-accept-journey.test.ts:114-142`): device principal `{ id, name: "iPhone" }` declaring `host: "MacBook"` sets ON → every attachment's `auto_accept.by === "iPhone"` (red today: «MacBook»). **Spoof test.**
 4. `ws-server` test: a loopback token client declaring `host: "spoof"` → `by` = the injected `computerName` (red today). Port: `port: 0` bound for real, never probe-then-reuse (§9).
 5. Core: `autoAcceptNotice(false, "x") === undefined` (red); `autoAcceptNotice(true, "iPhone").text === "Auto-accept on · from iPhone"`; blank → «another device».
-6. Phone `apps/mobile/test/auto-accept-news.test.ts`: remote OFF → no notice (red); remote ON with `lastBy` «MacBook» → «Auto-accept on · from MacBook»; own flip → none; snapshot → none; OFF then ON remote → one notice.
+6. Phone `apps/mobile/test/auto-accept-news.test.ts`: remote OFF → no notice (red); remote ON with `lastBy` «MacBook» → «Auto-accept on · from MacBook»; own flip → none; snapshot → none; OFF then ON remote → one notice. (Not runnable in this workspace: `apps/mobile` is excluded from the install — CI does the same.)
+7. Client `packages/client/test/session-auto-accept.test.ts`: another client's flip reaches `onChange` as source `update` WITH `lastBy` set in that same notification (red today: source `snapshot`, no name — the drift above).
 7. TUI `packages/tui/test/session-auto-accept.test.tsx` (frames, `ink-testing-library`): remote ON → frame contains «Auto-accept on · from iPhone»; remote OFF → frame never contains «Auto-accept off» (red); own Shift+Tab → none.
 
 **Core journeys** (AGENTS §8), one test file `packages/daemon/test/auto-accept-news-device-journey.test.ts`: real `SessionHost` (`sharedAutoAccept`), real `DeviceAuthority` over a scratch config dir (identity «MacBook», registry device «iPhone», as `web-grant-auto-accept-journey.test.ts:187-200`), the phone's principal from the real `principalOf(authority.authorize(…))`, the TUI as a token `Connection` with `peerName` = `authority.computerName()`; both clients are real `RemoteClient`s with `sharedAutoAccept: true` (the client fakes of `packages/client/test/session-auto-accept.test.ts`), each surface's notice computed by its real pure module (`watchAutoAccept` for the phone; the TUI feed + `autoAcceptNotice`).
@@ -136,5 +151,93 @@ Red before green on the asserted property (not an import error), each on current
 Cross-cutting rules crossed: auto-accept sharing (trust bit, own-echo rule), permission routing untouched (`by` decides nothing), forward-compat (`auto_accept` stays `display`). Red on current code (J1 reads «MacBook», J3 announces OFF); non-vacuity by mutation: make `setterNameOf` return the declared host → J1 and test 3 fail.
 
 ## Execution
+
+As built, in the Implementation's dependency order. Reproduced first
+(`.tentacle/tmp/auto-accept-news-device/repro.ts`, mobile part trimmed —
+`apps/mobile` is not installed here): all three reported defects, i.e. a phone
+declaring `host: "MacBook"` produced `by: "MacBook"`, a no-host local TUI
+produced `by: "tentacle"`, and «Auto-accept off» was announced.
+
+1. `packages/protocol/src/updates.ts`, `session.ts` — comments only, where `by`
+   comes from (authenticated principal). No schema change, no
+   `protocol.json` regeneration, `PROTOCOL_VERSION` untouched.
+2. `packages/core/src/notice.ts:54` — `autoAcceptNotice(on, who)` is now
+   `Notice | undefined` (OFF ⇒ `undefined`). One rule, both surfaces.
+3. `packages/daemon/src/setter-name.ts` (new, pure) — `setterNameOf`
+   (`:38`) and `isLoopbackAddress` (`:57`).
+4. `packages/daemon/src/device-authority.ts` — `Snapshot.names` (`:233`),
+   device verdict `name` (`:385`, `:396`), `computerName()` (`:507`).
+5. `packages/daemon/src/device-accept.ts:51` — exported `principalOf(verdict)`
+   carrying `name`; the pairing path (`:301`) uses it.
+6. `packages/daemon/src/connection.ts` — device principal `name?`,
+   `ConnectionOptions.peerName` (`:233`), `setterName` computed once at
+   `initialize` via `setterNameOf` (`:1466`), used at both setter call sites
+   (`:680`, `:687`).
+7. `packages/daemon/src/ws-server.ts` — `SocketData.local` stamped from
+   `isLoopbackAddress(requestIP)` on the plain upgrade (`:482-483`), option
+   `computerName` (`:44`), `peerName` for a loopback plain connection
+   (`:499-504`).
+8. `packages/cli/src/serve.ts:1410` — `computerName: () => devices?.computerName() ?? hostname()`.
+9. `packages/client/src/remote-client.ts` — the `auto_accept` branch
+   (`:5561`) no longer calls `autoAcceptSnapshot` (drift below).
+10. `packages/tui/src/App.tsx:972-973` — an `undefined` notice renders nothing.
+11. `apps/mobile/src/auto-accept-news.ts:39-42` — same skip; the phone's rule
+    (`on === was`) unchanged.
+12. `docs/feat/notices-wording.md` D12 row amended;
+    `changelog.d/auto-accept-news-device.changed.md` added.
+
+**Drift (recorded in Implementation): the client half.** Taken as amended. With
+the `autoAcceptSnapshot` call in place the link applied the flip as source
+`snapshot` and the following `update` moved no value, so a foreign flip reached
+no surface; dropping that one call was the whole fix. Evidence: restoring the
+call made `packages/client/test/session-auto-accept.test.ts` read source
+`snapshot` with no `lastBy`, and J1 read «MacBook» (the name half) — i.e. the
+journey was red on ordering, not on the name. `autoAcceptSnapshot` stays for
+the `open`/re-attach snapshot (`:5023`), which is what it documents.
+
+**Tests.** New: `setter-name.test.ts`, `auto-accept-device-name.test.ts`
+(spoof), `auto-accept-news-device-journey.test.ts` (J1/J2/J3, real
+`DeviceAuthority` over a scratch dir, real `principalOf`, real `RemoteClient`s,
+real `routingAutoAccept` feed). Updated: core `notice.test.ts`, TUI
+`session-auto-accept.test.tsx`, client `session-auto-accept.test.ts`,
+`device-authority.test.ts`, `project-pairing.test.ts`, `ws-server.test.ts`,
+daemon `session-auto-accept.test.ts` (its helper now declares
+`clientInfo.host`, as an old client does).
+
+**Red before green** (each shown by mutation on the finished code):
+- `autoAcceptNotice` forced back to always-`Notice` → core test red
+  («Auto-accept off · from iPhone») and the TUI frame test red.
+- the `autoAcceptSnapshot` call restored in `remote-client.ts` → client test
+  red (source `snapshot`, no `by`) and J1 red.
+- `setterNameOf` returning the declared host for a device → 4 fails (J1, two
+  `setter-name` cases, the spoof test).
+- `ws-server`'s `peerName` forced to `undefined` → 1 fail (loopback
+  `computerName` test).
+
+**Green, targeted runs only** (full `bun run check` is the orchestrator's):
+setter-name + spoof + journey + ws-server 34 pass / 1 skip / 0 fail; the seven
+touched daemon files 97 pass / 1 skip / 0 fail; cli `session-auto-accept` +
+`shared-auto-accept` + `serve-devices` + `serve-autoaccept-unattended` + TUI
+`auto-accept-feed` + `auto-accept-hint-render` + `notice-wording` 42 pass;
+client 8; core 5; TUI `session-auto-accept` 7. `biome check` on the 23 changed
+files, clean (it also caught three `env: {}` literals that needed
+`as ExecutionEnvironment`, and a `toBe(undefined)`).
+
+**PARTIAL:** item 10's phone test (`apps/mobile/test/auto-accept-news.test.ts`)
+is updated but **cannot run here** — CI installs with
+`--filter '!@tentacle/mobile'`, same as this workspace; the mobile half of the
+journey is therefore exercised at the module's boundary only through its own
+rule, never executed. **Not verified here:** `bun run typecheck` at the root
+(the orchestrator runs it). Per-package `tsc -p packages/daemon` is noisy with
+pre-existing failures (missing `@tentacle/browser`/`config` paths, `--jsx` not
+set, so `RoutingAutoAccept` collapses); the only errors it reports in the
+touched files are that same collapse class, and the root tsconfig sets
+`jsx: react-jsx`, where it resolves.
+
+**Left not done, deliberately:** `askedOn` still echoes the declared
+`clientInfo.host` (same spoof class, different feature — debt item 6, for the
+orchestrator to propose). `Review` below is left to the reviewer.
+
+*— claude-sonnet-4-5, 2026-12-15*
 
 ## Review

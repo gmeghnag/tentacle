@@ -58,6 +58,12 @@ export type DeviceAllow =
   | {
       readonly kind: "device";
       readonly id: string;
+      /**
+       * The registry entry's name (docs/fix/auto-accept-news-device.md): the
+       * device that switched auto-accept on is NAMED from here, never from what
+       * the client declared. Validated at pairing, unique per project.
+       */
+      readonly name: string;
       readonly allow: true;
       readonly maxMessageBytes: number;
       /**
@@ -220,6 +226,12 @@ interface Snapshot {
    */
   readonly devices: ReadonlySet<string>;
   /**
+   * Each listed entry's name, by id, for `devices` AND `adoptable`
+   * (docs/fix/auto-accept-news-device.md): what an `auto_accept` update names
+   * as `by`. Validated single lines, unique per project.
+   */
+  readonly names: ReadonlyMap<string, string>;
+  /**
    * Each listed entry's ML-DSA-65 fingerprint (registry v3, O6), by id, for
    * `devices` AND `adoptable`; `undefined` = a v1/v2 entry, "re-pair needed".
    */
@@ -246,6 +258,7 @@ function idOf(identity: DeviceIdentity | undefined): string | undefined {
 
 const EMPTY: Snapshot = {
   devices: new Set(),
+  names: new Map(),
   pqIds: new Map(),
   adoptable: new Set(),
   identity: undefined,
@@ -366,7 +379,13 @@ export class DeviceAuthority {
       }
     }
     if (snapshot.devices.has(id)) {
-      return { kind: "device", id, allow: true, maxMessageBytes: DEVICE_MAX_MESSAGE_BYTES };
+      return {
+        kind: "device",
+        id,
+        name: snapshot.names.get(id) ?? "",
+        allow: true,
+        maxMessageBytes: DEVICE_MAX_MESSAGE_BYTES,
+      };
     }
     if (snapshot.adoptable.has(id)) {
       // A legacy key no project holds yet (§3). Nothing is WRITTEN here (P1):
@@ -374,6 +393,7 @@ export class DeviceAuthority {
       return {
         kind: "device",
         id,
+        name: snapshot.names.get(id) ?? "",
         allow: true,
         maxMessageBytes: DEVICE_MAX_MESSAGE_BYTES,
         adopt: true,
@@ -476,6 +496,17 @@ export class DeviceAuthority {
     // direct port is gone), and adoption needs a completed handshake — so every
     // serve stays reachable for it until one project adopts it (Q3).
     return this.snapshot.devices.size > 0 || this.snapshot.adoptable.size > 0 || this.hasWindow();
+  }
+
+  /**
+   * This computer's own name: the pairing identity's (`tentacle pair --name`,
+   * else `hostname()`), the same name the phone shows for it. What a loopback
+   * TUI's auto-accept flip is named by (`docs/fix/auto-accept-news-device.md`).
+   * `undefined` when the identity is unreadable — the caller falls back.
+   */
+  computerName(): string | undefined {
+    this.refreshIfChanged();
+    return this.snapshot.identity?.name;
   }
 
   /**
@@ -714,6 +745,7 @@ export class DeviceAuthority {
       // human fixes it or runs `devices reset` (F14).
       return {
         devices: new Set(),
+        names: new Map(),
         pqIds: new Map(),
         adoptable: new Set(),
         identity: identityValue,
@@ -728,9 +760,11 @@ export class DeviceAuthority {
     const adoptions = readAdoptions(this.store);
     const devices = new Set<string>();
     const adoptable = new Set<string>();
+    const names = new Map<string, string>();
     const pqIds = new Map<string, Uint8Array | undefined>();
     for (const device of registry.registry.devices) {
       pqIds.set(device.id, device.pqId);
+      names.set(device.id, device.name);
       if (device.project !== undefined) {
         if (device.project.key === mine) devices.add(device.id);
         continue;
@@ -744,6 +778,7 @@ export class DeviceAuthority {
     }
     return {
       devices,
+      names,
       pqIds,
       adoptable,
       identity: identityValue,

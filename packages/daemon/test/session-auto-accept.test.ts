@@ -68,7 +68,10 @@ function daemon(shared = true) {
     });
     await client.request("initialize", {
       ...INIT,
-      clientInfo: { name, version: "1.0.0" },
+      // The label an `auto_accept` names comes from the DECLARED host of a
+      // token peer with no transport name (docs/fix/auto-accept-news-device.md);
+      // the program name alone is never used.
+      clientInfo: { name, version: "1.0.0", host: name },
     });
     const open = (params: Record<string, unknown>) =>
       client.request("session/open", params) as Promise<OpenResult>;
