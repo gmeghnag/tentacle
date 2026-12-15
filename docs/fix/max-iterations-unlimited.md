@@ -428,3 +428,19 @@ went red ("falls back to built-in defaults", "an Agent built without maxIteratio
 Reviewer: same model family as the planner (fresh context only).
 
 *— claude-opus-5-5, 2026-12-15*
+
+### Round 2
+
+**Verdict: APPROVE-WITH-NITS.** Both round-1 findings are fixed, and the full gate is green.
+
+- **Item 1 is fixed.** `permission-workflow-origin.test.ts:75` and `:153` now set `maxIterations: 1`. The file passes in 1.5 s.
+  - Mutation: I removed both caps. `bun test <file>` hung again (no summary after 30 s). I then restored them.
+- **Item 2 is fixed.** `SKILL.md:107` was regenerated and T8 passes.
+  - Mutation: I put back the old summary. T8 went red. I then reverted.
+- **Gate.** `bun run lint`: clean. `bun run typecheck`: clean.
+  - `bun run test`: 27478 pass, 24 skip, 0 fail, 53.9 s. The suite now finishes.
+  - The skip count is not compared to main here. In round 1 the cli/tui batch already had 23 skips, and this diff adds no skip.
+- `git status` is clean after the mutations.
+- **Nit, not blocking.** The fix commit also rewords hand-written prose outside any generated block (`SKILL.md:44-45`: "prefix a one-shot prompt with `tentacle -- <prompt>`"). This is out of scope for this task, and it reads less clearly than main's wording. I suggest reverting it.
+
+*— claude-opus-5-5, 2026-12-15*
