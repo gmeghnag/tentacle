@@ -517,7 +517,7 @@ trusted"). Do them in order. `docs/fix/steering-over-rpc.md` goes right after 1.
 - [ ] **Output voice — one voice outside the chat** (owner 2026-12-09, all six questions answered + JSON output + «always drop superfluous information»). **Eval:** `docs/eval/output-surfaces-audit.md` «Owner decisions». Queued, two lanes: `feat/cli-voice` → `feat/cli-voice-json` → `fix/exit-codes` → `feat/cli-voice-subcommands` → `feat/cli-voice-pod-daemon`; `fix/phone-wording` → `fix/error-detail-clean`. Dropped (owner Q5): `fix/tool-fail-glyph`. Type: feat · Size: L (split) · Blast: cross-module · Suited: opus (cli-voice, pod-daemon) / sonnet.
 - [ ] **Web client — chat from any browser, phone-approved** (owner 2026-12-08): path B (the paired phone scans the browser's QR, the daemon issues a scoped, short-lived grant). **Eval:** `docs/eval/web-client.md`. Type: eval · Size: L (to split) · Blast: load-bearing · Suited: opus.
 
-- [ ] **Tentacle is not usable from ACP editors (Zed)**: our wire is
+- [ ] **Tentacle is not usable from ACP editors (Zed)** — APPROVED by the owner 2026-12-15 (v1 + v2; v3/--connect not approved), queued as acp-adapter-daemon → acp-sessions-resume → acp-in-process → acp-diffs → acp-images → acp-subagents → acp-load-modes: our wire is
       ACP-shaped but not ACP-compatible, and there is no `tentacle acp`. Proposal:
       an adapter frontend over `createLocalRuntime` (no wire change).
       **Eval:** `docs/eval/acp-adapter.md`. Type: eval → feat · Size: M (v1) ·
