@@ -177,7 +177,7 @@ const claimFromPayload = (
     sid: session.sid,
     project: PROJECT_KEY,
     deviceKey,
-    name: "iPhone di Gabriel",
+    name: "iPhone",
   });
   if (!claimed.ok) throw new Error(`the claim did not land: ${claimed.reason}`);
   return () => undefined;
@@ -205,13 +205,13 @@ describe("the offline happy path", () => {
       ask: async () => "y",
       phone: (payload) => claimFromPayload(configDir, payload, deviceKey),
     });
-    expect(run.out.join("")).toContain("Paired 'iPhone di Gabriel'");
+    expect(run.out.join("")).toContain("Paired 'iPhone'");
     expect(run.code).toBe(0);
     // The registry entry names THIS project's key — the key a daemon started
     // later computes from its own `cwd` and admits the phone with.
     const registry = readRegistry(configDir);
     if (!registry.ok) throw new Error(registry.reason);
-    const entry = registry.registry.devices.find((d) => d.name === "iPhone di Gabriel");
+    const entry = registry.registry.devices.find((d) => d.name === "iPhone");
     expect(entry?.project?.key).toBe(PROJECT_KEY);
     expect(entry?.project?.cwd).toBe(resolve(PROJECT_DIR));
     // The payload's ONE address is the relay's, and it is the id the store's own
@@ -384,11 +384,11 @@ describe("inside a container, pair behaves as on a PC (owner 2026-12-15)", () =>
       }),
     );
     expect(run.code).toBe(0);
-    expect(run.out.join("")).toContain("Paired 'iPhone di Gabriel'");
+    expect(run.out.join("")).toContain("Paired 'iPhone'");
     expect(existsSync(join(configDir, "devices"))).toBe(true);
     const registry = readRegistry(configDir);
     if (!registry.ok) throw new Error(registry.reason);
-    const entry = registry.registry.devices.find((d) => d.name === "iPhone di Gabriel");
+    const entry = registry.registry.devices.find((d) => d.name === "iPhone");
     expect(entry?.project?.key).toBe(PROJECT_KEY);
     expect(responder.started).toHaveLength(1);
     expect(responder.stops()).toBe(1);
@@ -418,7 +418,7 @@ describe("inside a container, pair behaves as on a PC (owner 2026-12-15)", () =>
     expect(onPc.code).toBe(0);
     expect(inContainer.code).toBe(onPc.code);
     expect(inContainer.err).toEqual(onPc.err);
-    expect(inContainer.out.join("")).toContain("Paired 'iPhone di Gabriel'");
+    expect(inContainer.out.join("")).toContain("Paired 'iPhone'");
   });
 
   test("the decline and the no-terminal refusal are unchanged inside a container", async () => {

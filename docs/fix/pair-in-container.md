@@ -188,7 +188,7 @@ restores it in `finally` the way the current `:388-413` test does.
 1. **Offline path proceeds** (copy the happy-path test,
    `pair-offline.test.ts:200-233`). Expect:
    - `code` 0;
-   - `Paired 'iPhone di Gabriel'` in the output;
+   - `Paired 'iPhone'` in the output;
    - the identity exists (`existsSync(join(configDir, "devices"))`);
    - the registry entry names `PROJECT_KEY`;
    - `responder.started` has length 1;
@@ -290,6 +290,29 @@ it must print the QR and the compare code, and a phone's claim must be answered
 by the `[y/N]` prompt. The user-facing behaviour is proven at unit level and by
 the two-path tests above; the owner's single real run is still owed.
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-15*
+
+**F1 (HIGH, privacy) — FIXED.** The fixture's device name (`packages/cli/test/pair-offline.test.ts:180`)
+and the three new container-path assertions (`:387,391,421`, plus the pre-existing happy-path pair)
+now use the repo's neutral `"iPhone"`; Implementation Tests 1 too. Red before green, as a grep guard
+over every file the diff touches:
+
+```
+$ git show HEAD:packages/cli/test/pair-offline.test.ts | rg -c "iPhone di Gabriel"   # 6
+$ git show HEAD:docs/fix/pair-in-container.md        | rg -c "iPhone di Gabriel"   # 2
+$ rg -c "iPhone di Gabriel" packages/cli/test/pair-offline.test.ts docs/fix/pair-in-container.md
+$ echo $?   # 1  (no match)
+```
+
+Mutation: re-adding the name to the fixture line → `rg -c` prints `1` again (guard red); reverted,
+`rc=1`. No behaviour change: `bun test packages/cli/test/pair-offline.test.ts
+packages/cli/test/pair.test.ts` → `47 pass, 0 fail` before and after; `bunx biome check` on the test
+file clean. The ≈35 pre-existing hits on `main` in 12 other files (`packages/*/test`, a few
+`docs/`) are a repo-wide sweep the orchestrator owns; this branch adds none (no line it touches
+contains the name).
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-15* (fresh context; same model family as the plan author, different from the executor)
@@ -297,7 +320,7 @@ the two-path tests above; the owner's single real run is still owed.
 **Verdict: REQUEST-CHANGES** (one privacy finding; the code change itself holds).
 
 1. **HIGH (privacy)** — `packages/cli/test/pair-offline.test.ts:387,391,421` (fixture `:180`) and this doc
-   (Implementation, Tests 1) add new occurrences of the owner's first name (`'iPhone di Gabriel'`).
+   (Implementation, Tests 1) add new occurrences of the owner's first name in a device name.
    Pre-existing fixture (≈40 hits on `main`), but the diff writes more. Fix: use a neutral device name
    in the new lines (the fixture's source too, or leave a repo-wide sweep to the orchestrator).
 
