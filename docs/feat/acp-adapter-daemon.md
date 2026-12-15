@@ -370,6 +370,83 @@ production code written; the tree is back to `300403184`.**
   red/green test and no mutation to run. The task stays blocked at Files step 7
   until the owner picks (a), (b) or (c).
 
+### Execution — round 4 (steps 1–4; steps 5–8 still gated by step 7's STOP)
+
+*— claude-opus-5-5, 2026-12-15*
+
+**Load-bearing check re-run: HOLDS.** `daemonTarget`
+(`packages/cli/src/hop-targets.ts:322-450`) was exactly the plan's pick →
+ensure → dial → `createLocalRuntime` → `explainVersionMismatch` → detaching
+rollback shape, and `acp` is still absent from `SUBCOMMANDS`
+(`packages/cli/src/flags.ts:795-810`), so the capability is missing.
+
+**Step 7 re-probed — the STOP condition still fires, and `overrides` cannot
+avoid it.** Adding the SDK `2.12.1` exact plus a root
+`"overrides": {"@agentclientprotocol/sdk": {"zod": "4.6.7"}}` makes Bun 1.4.5
+record the override in the lock (`bun.lock:328-331`,
+`@agentclientprotocol/sdk/zod: ["zod@4.6.7", …]`, line 1821) — yet the isolated
+linker still links the SDK's **peer** to the *dependent's* own zod:
+`node_modules/.bun/@agentclientprotocol+sdk@2.12.1+…/node_modules/zod ->
+../../zod@3.23.8/node_modules/zod` (re-checked after deleting that bundle dir
+and re-installing, so it is not stale state). `zod@3.23.8`'s `exports` map is
+`[".", "./package.json", "./locales/*"]` — no `./v4` — and the SDK's
+`peerDependencies.zod` is `^3.25.76 || ^4.0.0`. So Bun cannot give the SDK
+zod 4 while the cli keeps zod 3.23.8: the plan's own STOP holds. The dependency
+edit was reverted (`bun.lock` has 0 `agentclientprotocol` hits; both
+`package.json`s restored; `bun install` → "no changes").
+
+*New fact for the owner's (a)/(b)/(c) choice:* the cli's own zod is used by
+two files only (`packages/cli/src/connect-store.ts:36`,
+`packages/cli/src/hop-proposal.ts:16`), and zod ≥ 3.25.76 keeps the classic v3
+API at the package root (adding the `zod/v4` subpath besides) — so option (a)
+needs no source change in the cli. It is still the owner's call (this plan
+forbids it), so steps 5–8 were not started.
+
+**Steps 1–4 as built** (each red first, then green, then mutation-checked):
+
+1. `packages/core/src/permission.ts:387-391` — `sessionId?: string` on
+   `PermissionRequestOptions` (process-internal routing, like `signal`/`turnId`;
+   documented as such).
+2. `packages/client/src/remote-client.ts:5887` — the requester passes
+   `sessionId: action.sessionId`. Red first: `seen[0]?.sessionId` was
+   `undefined` in `packages/client/test/foreign-turns.test.ts:784`; green after.
+   Mutation: dropping the line reproduces that red (it *was* the red run).
+3. `packages/cli/src/local-runtime.ts:395-396, 1191` — `onTitle` on
+   `PersistingController` plus the one-line pass-through. Test
+   `persistingController forwards onTitle to the inner session`
+   (`packages/cli/test/local-runtime.test.ts`, red first on `listeners.size`):
+   the controller's OWN save subscription is one of the two listeners the inner
+   session sees, so the test asserts the forwarded notice and that `off()`
+   removes exactly it. Mutation: `onTitle: () => () => {}` → red, reverted.
+4. `packages/cli/src/daemon-dial.ts` (new, 196 lines) — `dialProjectDaemon`
+   returns `{kind:"built", runtime}` | `{kind:"failed", reason}`; the reason is
+   prefix-free, so the hop re-adds its own `not moved: ` and prints byte-identical
+   text. `ensureDaemon` bakes that prefix into ITS notices
+   (`packages/cli/src/serve-start.ts:264,301,313,324,332,344,352`), hence one
+   `reasonOf` strip, documented in the module. `interactive` is an optional
+   pass-through (absent ⇒ the runtime's default; acp will pass `false`).
+   `daemonTarget` (`hop-targets.ts:304-344`) is now the call + the prefix + the
+   hop's `built` shape and detaching rollback; `untrustedNotice` and
+   `daemonRecordsOf` moved with the body, and the now-unused imports left.
+
+**Behaviour-neutrality evidence (the plan's proof):**
+`bun test packages/cli/test/session-hop-targets.test.ts` → 45 pass, 0 fail;
+`bun test packages/cli/test/remote-control-hop.test.ts` → 24 pass, 0 fail,
+both files unchanged. `bun test packages/cli/test/local-runtime.test.ts` → 83
+pass. New `packages/cli/test/daemon-dial.test.ts` (5 tests) pins what only a
+non-hop caller can see — the UNPREFIXED reasons (records unreadable, no daemon,
+a failed start, a 401) and that the start is handed the caller's `relay`.
+Mutation: `reason: reasonOf(started.notice)` → `started.notice` (the strip
+dropped) → that test red; reverted. The 401 case uses a live record
+(`pid: process.pid`) so the pick is `found` and the dial really is attempted.
+
+**Still unverified / not done:** steps 5–8 (`acp-map.ts`, `acp.ts`, the
+flags/`main` dispatch, the dependency, the journey test, README, changelog
+fragment) — blocked on the owner's (a)/(b)/(c); no changelog fragment is written
+because nothing user-visible ships in this round. Typecheck was not run
+whole-repo here (the orchestrator's gate owns it); changed files are Biome-clean
+(`bunx biome check` on all nine).
+
 ## Review
 
 *(not started — fresh-context, mandatory: load-bearing)*

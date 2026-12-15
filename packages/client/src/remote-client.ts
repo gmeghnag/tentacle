@@ -5883,6 +5883,8 @@ export class RemoteClient {
         this.permissions
           .request(action.request, {
             signal: controller.signal,
+            // Which session asked: one broker, many sessions (acp-adapter-daemon F2).
+            sessionId: action.sessionId,
             ...(action.turnId !== undefined ? { turnId: action.turnId } : {}),
             // The row the phone draws as `waiting for you` (mobile-tool-group-live D5).
             ...(action.toolCallId !== undefined ? { toolCallId: action.toolCallId } : {}),

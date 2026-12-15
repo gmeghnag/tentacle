@@ -392,6 +392,8 @@ export interface PersistingController extends SessionController {
   capabilities: RemoteSession["capabilities"];
   /** `RemoteSession.onCapabilities`: the switches' snapshots and changes (the `/mcp` / `/skills` rows). */
   onCapabilities: RemoteSession["onCapabilities"];
+  /** `RemoteSession.onTitle`: the daemon's title changes, idle or mid-turn (a frontend's `session_info_update`). */
+  onTitle: RemoteSession["onTitle"];
   /** `RemoteSession.setCapability`: Space in `/mcp` / `/skills` (S4). */
   setCapability: RemoteSession["setCapability"];
   /** `RemoteSession.models`: `/model`'s list (docs/feat/model-switch.md). */
@@ -1184,6 +1186,9 @@ export function persistingController(
     // The `/mcp` / `/skills` switches (S4). A change is saved by the
     // subscription above (`capsSeen`): nothing to flush here.
     onCapabilities: (listener) => inner.onCapabilities(listener),
+    // The title the daemon chose, idle or mid-turn: nothing to save here (the
+    // daemon owns it) — the acp frontend draws it (acp-adapter-daemon D3).
+    onTitle: (listener) => inner.onTitle(listener),
     setCapability: (kind, name, enabled) => inner.setCapability(kind, name, enabled),
     models: () => inner.models(),
     setModel: (name) => inner.setModel(name),
