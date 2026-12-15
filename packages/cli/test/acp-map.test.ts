@@ -8,6 +8,9 @@ import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_IMAGE_BYTES } from "@tentacle/protocol
 import {
   activityLine,
   agentInfo,
+  childSessionId,
+  childStopReason,
+  childUpdates,
   diffBlocks,
   eventToUpdates,
   kindOf,
@@ -21,7 +24,9 @@ import {
   permissionRequest,
   promptParts,
   sessionInfoOf,
+  settleChildren,
   stopReasonOf,
+  subagentsAdvertised,
 } from "../src/acp-map.ts";
 
 test("agentInfo advertises v1 with no load, images yes, audio no", () => {
@@ -525,4 +530,243 @@ test("the diff's path is sanitised like every daemon-sourced string", () => {
   const out = eventToUpdates(diffResult(MOD, "a\u001b[31m.ts"), newMapState(false, undefined));
   const first = contentOf(out[0])[0] as { path: string };
   expect(first.path).not.toContain("\u001b");
+});
+
+// ---------------------------------------------------------------------------
+// v2d — sub-agents as ACP child sessions (only for a client that declared
+// `subagents`; the flag off is pinned by the tests above).
+// ---------------------------------------------------------------------------
+test("v2d: a declared client's child is announced, then referenced by a session block", () => {
+  const state = newMapState(false, undefined, true, "s1");
+  expect(
+    eventToUpdates(
+      { type: "subagent_start", id: "c1", agentType: "explore", description: "find x" },
+      state,
+    ),
+  ).toEqual([
+    {
+      sessionUpdate: "subagent_update",
+      sessionId: "s1.sa.c1",
+      title: "explore",
+      description: "find x",
+      state: { state: "running" },
+    },
+    {
+      sessionUpdate: "tool_call_update",
+      toolCallId: "c1",
+      content: [{ type: "session", sessionId: "s1.sa.c1" }],
+    },
+  ]);
+});
+
+const startEvent = {
+  type: "subagent_start",
+  id: "c1",
+  agentType: "explore",
+  description: "find x",
+} as const;
+
+test("v2d: the capability is declared-only (never a null/absent one)", () => {
+  expect(subagentsAdvertised(undefined)).toBe(false);
+  expect(subagentsAdvertised({})).toBe(false);
+  expect(subagentsAdvertised({ subagents: null })).toBe(false);
+  expect(subagentsAdvertised({ subagents: {} })).toBe(true);
+});
+
+test("v2d off: the four sub-agent events keep today's v1 shapes, byte for byte", () => {
+  const state = newMapState(false);
+  expect(eventToUpdates(startEvent, state)).toEqual([]);
+  expect(eventToUpdates({ type: "subagent_tool", id: "c1", label: "fs_read a.ts" }, state)).toEqual(
+    [
+      {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "c1",
+        status: "in_progress",
+        content: [{ type: "content", content: { type: "text", text: "fs_read a.ts" } }],
+      },
+    ],
+  );
+  expect(
+    eventToUpdates({ type: "subagent_end", id: "c1", toolUses: 1, stopReason: "end_turn" }, state),
+  ).toEqual([
+    {
+      sessionUpdate: "tool_call_update",
+      toolCallId: "c1",
+      content: [
+        {
+          type: "content",
+          content: { type: "text", text: "sub-agent ended (end_turn) · 1 tool use" },
+        },
+      ],
+    },
+  ]);
+  expect(childUpdates({ type: "subagent_tool", id: "c1", label: "x" }, state)).toEqual([]);
+  expect(settleChildren(state, "end_turn")).toEqual([]);
+  expect(state.children.size).toBe(0);
+});
+
+test("v2d: the parent call turns in_progress while the label goes to the child session", () => {
+  const state = newMapState(false, undefined, true, "s1");
+  eventToUpdates(startEvent, state);
+  const tool = { type: "subagent_tool", id: "c1", label: "fs_read a.ts" } as const;
+  expect(eventToUpdates(tool, state)).toEqual([
+    { sessionUpdate: "tool_call_update", toolCallId: "c1", status: "in_progress" },
+  ]);
+  expect(childUpdates(tool, state)).toEqual([
+    {
+      sessionId: "s1.sa.c1",
+      update: {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "fs_read a.ts\n" },
+      },
+    },
+  ]);
+});
+
+test("v2d: every child stop reason maps to ACP's own vocabulary", () => {
+  expect(childStopReason("end_turn")).toBe("end_turn");
+  expect(childStopReason("cancelled")).toBe("cancelled");
+  expect(childStopReason("max_iterations")).toBe("max_turn_requests");
+  expect(childStopReason("max_token_budget")).toBe("max_tokens");
+  expect(childStopReason("error")).toEqual({ stopReason: "error" });
+  expect(childStopReason("weird")).toBe("weird");
+
+  for (const reason of ["end_turn", "cancelled", "max_iterations", "max_token_budget", "error"]) {
+    const state = newMapState(false, undefined, true, "s1");
+    eventToUpdates(startEvent, state);
+    const out = eventToUpdates(
+      { type: "subagent_end", id: "c1", toolUses: 2, stopReason: reason },
+      state,
+    );
+    expect(out[0]).toMatchObject({
+      sessionUpdate: "subagent_update",
+      sessionId: "s1.sa.c1",
+      state: { state: "idle", stopReason: childStopReason(reason) },
+    });
+    // The v1 summary line stays on the parent call, untouched.
+    expect(out[1]).toMatchObject({ sessionUpdate: "tool_call_update", toolCallId: "c1" });
+    expect(JSON.stringify(out[1])).toContain(`sub-agent ended (${reason}) · 2 tool uses`);
+  }
+});
+
+test("v2d: a child moved to the background stays running until its own exit", () => {
+  const state = newMapState(false, undefined, true, "s1");
+  eventToUpdates(startEvent, state);
+  expect(
+    eventToUpdates(
+      { type: "subagent_end", id: "c1", toolUses: 1, stopReason: "end_turn", agentId: "sa-1" },
+      state,
+    ),
+  ).toHaveLength(1);
+  expect(state.children.get("c1")?.background).toBe("sa-1");
+  expect(state.byAgentId.get("sa-1")).toBe("c1");
+  // A settled foreground child would be idled here; a backgrounded one is not.
+  expect(settleChildren(state, "cancelled")).toEqual([]);
+
+  const exit = eventToUpdates(
+    {
+      type: "background_exit",
+      jobId: "sa-1",
+      command: "",
+      status: "done",
+      exitCode: 0,
+      agent: { stopReason: "end_turn", toolUses: 1 },
+    },
+    state,
+  );
+  expect(exit[0]).toMatchObject({
+    sessionUpdate: "subagent_update",
+    sessionId: "s1.sa.c1",
+    state: { state: "idle", stopReason: "end_turn" },
+  });
+  // F12: the out-of-turn line is kept (a message without `notices`).
+  expect(exit[1]).toMatchObject({ sessionUpdate: "agent_message_chunk" });
+  expect(state.byAgentId.has("sa-1")).toBe(false);
+});
+
+test("v2d: an end/exit for an unknown id is the v1 line only, never a throw", () => {
+  const state = newMapState(false, undefined, true, "s1");
+  expect(
+    eventToUpdates(
+      { type: "subagent_end", id: "ghost", toolUses: 0, stopReason: "end_turn" },
+      state,
+    ),
+  ).toHaveLength(1);
+  expect(
+    eventToUpdates(
+      { type: "background_exit", jobId: "sa-9", command: "", status: "done", exitCode: 0 },
+      state,
+    ),
+  ).toHaveLength(1);
+  expect(childUpdates({ type: "subagent_tool", id: "ghost", label: "x" }, state)).toEqual([]);
+});
+
+test("v2d: a duplicate start is an upsert with the same child id", () => {
+  const state = newMapState(false, undefined, true, "s1");
+  eventToUpdates(startEvent, state);
+  const second = eventToUpdates(startEvent, state);
+  expect(second).toHaveLength(2);
+  expect(second[0]).toMatchObject({ sessionUpdate: "subagent_update", sessionId: "s1.sa.c1" });
+  expect(state.children.size).toBe(1);
+});
+
+test("v2d: hostile agentType/description/label are made one line before the wire", () => {
+  const state = newMapState(false, undefined, true, "s1");
+  const out = eventToUpdates(
+    {
+      type: "subagent_start",
+      id: "c1",
+      agentType: "explore\n\u001b[31mevil",
+      description: "find \u202ex",
+    },
+    state,
+  );
+  const update = out[0] as { title?: string; description?: string };
+  expect(update.title).not.toContain("\n");
+  expect(update.title).not.toContain("\u001b");
+  expect(update.description).not.toContain("\u202e");
+  const child = childUpdates({ type: "subagent_tool", id: "c1", label: "a\nb\u001b" }, state);
+  const text = (child[0]?.update as { content?: { text?: string } }).content?.text ?? "";
+  expect(text).toBe("a b\n");
+});
+
+test("v2d: the child map is bounded at 64, evicting the oldest settled child", () => {
+  const state = newMapState(false, undefined, true, "s1");
+  for (let i = 1; i <= 64; i++) {
+    eventToUpdates({ ...startEvent, id: `c${i}` }, state);
+  }
+  expect(state.children.size).toBe(64);
+  eventToUpdates({ type: "subagent_end", id: "c1", toolUses: 0, stopReason: "end_turn" }, state);
+  eventToUpdates({ ...startEvent, id: "c65" }, state);
+  expect(state.children.size).toBe(64);
+  expect(state.children.has("c1")).toBe(false);
+  expect(state.children.has("c65")).toBe(true);
+});
+
+test("v2d: a child id can never be mistaken for a tentacle uid and is never announced", () => {
+  const uid = crypto.randomUUID();
+  const state = newMapState(false, undefined, true, uid);
+  eventToUpdates(startEvent, state);
+  const child = childSessionId(state, "c1");
+  expect(child).toBe(`${uid}.sa.c1`);
+  expect(child).not.toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+  expect(state.announced.has(child)).toBe(false);
+});
+
+test("v2d: settleChildren idles only the open foreground children, once", () => {
+  const state = newMapState(false, undefined, true, "s1");
+  eventToUpdates({ ...startEvent, id: "c1" }, state);
+  eventToUpdates({ ...startEvent, id: "c2" }, state);
+  // c2 moved to the background: the turn's end must not idle it.
+  eventToUpdates(
+    { type: "subagent_end", id: "c2", toolUses: 0, stopReason: "end_turn", agentId: "sa-2" },
+    state,
+  );
+  const settled = settleChildren(state, "cancelled");
+  expect(settled).toHaveLength(1);
+  expect(settled[0]).toMatchObject({
+    sessionId: "s1.sa.c1",
+    update: { sessionUpdate: "subagent_update", state: { state: "idle", stopReason: "cancelled" } },
+  });
+  expect(settleChildren(state, "cancelled")).toEqual([]);
 });

@@ -45,6 +45,16 @@ import { untrustedText } from "./untrusted-text.ts";
 /** ACP's stable v1 protocol version (the SDK's own `PROTOCOL_VERSION`). */
 export const ACP_PROTOCOL_VERSION = 1;
 
+/** One `agent_task` call's ACP child session (v2d): a progress view, never a transcript. */
+export interface ChildSession {
+  /** The child's ACP session id (`<parent uid>.sa.<call id>`), never a tentacle uid. */
+  readonly sessionId: string;
+  /** The `sa-N` it became once it MOVED to the background (undefined while foreground). */
+  background?: string;
+  /** Its foreground work is still running: `settleChildren` closes it at the turn's end. */
+  open: boolean;
+}
+
 /** What the pump remembers between events of ONE turn (F1 and `usage_update`). */
 export interface MapState {
   /** Every `tool_call` announced this turn, by id: an ask cites one as its "inline" update. */
@@ -53,12 +63,29 @@ export interface MapState {
   readonly notices: boolean;
   /** The session's context window, when the laptop knows it (`usage_update.size`). */
   readonly contextWindow?: number;
+  /** The client declared `subagents` (v2d): a child session may be announced. */
+  readonly subagents: boolean;
+  /** Each `agent_task` call's child session, by the parent tool-call id. */
+  readonly children: Map<string, ChildSession>;
+  /** A backgrounded child's `sa-N` → its parent `agent_task` call id. */
+  readonly byAgentId: Map<string, string>;
+  /** The parent session uid the child ids are built from (never sent to the daemon). */
+  readonly parentUid: string;
 }
 
-export function newMapState(notices: boolean, contextWindow?: number): MapState {
+export function newMapState(
+  notices: boolean,
+  contextWindow?: number,
+  subagents = false,
+  parentUid = "parent",
+): MapState {
   return {
     announced: new Map(),
     notices,
+    subagents,
+    children: new Map(),
+    byAgentId: new Map(),
+    parentUid,
     ...(contextWindow === undefined ? {} : { contextWindow }),
   };
 }
@@ -168,6 +195,13 @@ export function localSessionInfoOf(summary: {
 /** F12: only a client that declared `session.notices` may be sent one. */
 export function noticesAdvertised(capabilities: InitializeRequest["clientCapabilities"]): boolean {
   return capabilities?.session?.notices !== undefined && capabilities.session.notices !== null;
+}
+
+/** v2d: only a client that declared `subagents` may be sent a child session. */
+export function subagentsAdvertised(
+  capabilities: InitializeRequest["clientCapabilities"],
+): boolean {
+  return capabilities?.subagents !== undefined && capabilities.subagents !== null;
 }
 
 /** One daemon `session/list` entry as ACP's own `SessionInfo` (untrusted-safe, ISO time). */
@@ -399,6 +433,131 @@ export function toolTitle(name: string, args: unknown): string {
   return where === undefined ? name : `${name} ${where}`;
 }
 
+/** A child map never grows past this many calls (a long session's map stays bounded). */
+export const CHILD_MAP_LIMIT = 64;
+
+/** The ACP session id of one `agent_task` call's child: deterministic, never a tentacle uid. */
+export function childSessionId(state: MapState, callId: string): string {
+  return `${state.parentUid}.sa.${callId}`;
+}
+
+/** The oldest settled child is evicted at the cap; with none settled, the oldest outright. */
+function evictChild(state: MapState): void {
+  let settled: string | undefined;
+  for (const [callId, child] of state.children) {
+    if (!child.open) {
+      settled = callId;
+      break;
+    }
+  }
+  const callId = settled ?? state.children.keys().next().value;
+  if (callId === undefined) {
+    return;
+  }
+  const child = state.children.get(callId);
+  if (child?.background !== undefined) {
+    state.byAgentId.delete(child.background);
+  }
+  state.children.delete(callId);
+}
+
+/** The child entry for a call, reused on a replay (an upsert, never a second id). */
+function openChild(state: MapState, callId: string): ChildSession {
+  const known = state.children.get(callId);
+  if (known !== undefined) {
+    known.open = true;
+    return known;
+  }
+  if (state.children.size >= CHILD_MAP_LIMIT) {
+    evictChild(state);
+  }
+  const child: ChildSession = { sessionId: childSessionId(state, callId), open: true };
+  state.children.set(callId, child);
+  return child;
+}
+
+/** A sub-agent's stop reason in ACP's vocabulary (no error body: the event carries none). */
+export function childStopReason(reason: string): string | { readonly stopReason: "error" } {
+  switch (reason) {
+    case "end_turn":
+      return "end_turn";
+    case "cancelled":
+      return "cancelled";
+    case "max_iterations":
+      return "max_turn_requests";
+    case "max_token_budget":
+      return "max_tokens";
+    case "error":
+      return { stopReason: "error" };
+    default:
+      return untrustedText(reason);
+  }
+}
+
+/** The child's idle snapshot at the end of its foreground work. */
+function idleChild(child: ChildSession, stop: string): SessionUpdate {
+  return {
+    sessionUpdate: "subagent_update",
+    sessionId: child.sessionId,
+    state: { state: "idle", stopReason: childStopReason(stop) },
+  } as SessionUpdate;
+}
+
+/** The summary line a child's end shows, on the parent call and (v2d) in the child session. */
+const endSummary = (event: Extract<AgentEvent, { type: "subagent_end" }>): string =>
+  `sub-agent ended (${event.stopReason}) · ${event.toolUses} tool use${event.toolUses === 1 ? "" : "s"}`;
+
+/** One update addressed to a child session (v2d): the caller sends it after the parent list. */
+export interface ChildUpdate {
+  readonly sessionId: string;
+  readonly update: SessionUpdate;
+}
+
+/**
+ * v2d: the updates addressed to a CHILD session. The events carry only a
+ * label, never a call id/status/result, so the child's progress is a message
+ * chunk — a progress view, not a transcript.
+ */
+export function childUpdates(event: AgentEvent, state: MapState): ChildUpdate[] {
+  if (!state.subagents || (event.type !== "subagent_tool" && event.type !== "subagent_end")) {
+    return [];
+  }
+  const child = state.children.get(event.id);
+  if (child === undefined) {
+    return [];
+  }
+  const update: SessionUpdate =
+    event.type === "subagent_tool"
+      ? {
+          sessionUpdate: "agent_message_chunk",
+          // One line, then a break so consecutive labels never run together.
+          content: { type: "text", text: `${untrustedText(event.label)}\n` },
+        }
+      : { sessionUpdate: "agent_message_chunk", content: textBlock(endSummary(event)) };
+  return [{ sessionId: child.sessionId, update }];
+}
+
+/**
+ * v2d: at the turn's end every foreground child still open is settled idle
+ * with the turn's stop reason — a cancelled turn or a cut stream never leaves
+ * a "running" child on screen. A backgrounded child stays running until its
+ * `background_exit`.
+ */
+export function settleChildren(state: MapState, stop: string): ChildUpdate[] {
+  if (!state.subagents) {
+    return [];
+  }
+  const settled: ChildUpdate[] = [];
+  for (const child of state.children.values()) {
+    if (!child.open || child.background !== undefined) {
+      continue;
+    }
+    child.open = false;
+    settled.push({ sessionId: child.sessionId, update: idleChild(child, stop) });
+  }
+  return settled;
+}
+
 /**
  * One agent event → the ACP updates it becomes (possibly none). The caller
  * (`acp.ts`) owns ordering; this owns shapes.
@@ -466,31 +625,64 @@ export function eventToUpdates(event: AgentEvent, state: MapState): SessionUpdat
         },
       ];
     }
+    case "subagent_start": {
+      if (!state.subagents) {
+        return [];
+      }
+      const child = openChild(state, event.id);
+      return [
+        {
+          sessionUpdate: "subagent_update",
+          sessionId: child.sessionId,
+          title: untrustedText(event.agentType),
+          description: untrustedText(event.description),
+          state: { state: "running" },
+        } as SessionUpdate,
+        {
+          sessionUpdate: "tool_call_update",
+          toolCallId: event.id,
+          content: [{ type: "session", sessionId: child.sessionId }],
+        },
+      ];
+    }
     case "subagent_tool":
-      // v2d: no `subagent_update`; the child's rows ride the parent call's id.
-      return [
-        {
-          sessionUpdate: "tool_call_update",
-          toolCallId: event.id,
-          status: "in_progress",
-          content: [{ type: "content", content: textBlock(event.label) }],
-        },
-      ];
-    case "subagent_end":
-      return [
-        {
-          sessionUpdate: "tool_call_update",
-          toolCallId: event.id,
-          content: [
+      // v2d: the label goes to the child session (`childUpdates`); the parent
+      // call only turns in_progress. Without the capability it rides the parent.
+      return state.subagents
+        ? [{ sessionUpdate: "tool_call_update", toolCallId: event.id, status: "in_progress" }]
+        : [
             {
-              type: "content",
-              content: textBlock(
-                `sub-agent ended (${event.stopReason}) · ${event.toolUses} tool use${event.toolUses === 1 ? "" : "s"}`,
-              ),
+              sessionUpdate: "tool_call_update",
+              toolCallId: event.id,
+              status: "in_progress",
+              content: [{ type: "content", content: textBlock(event.label) }],
             },
-          ],
-        },
-      ];
+          ];
+    case "subagent_end": {
+      const summary: SessionUpdate = {
+        sessionUpdate: "tool_call_update",
+        toolCallId: event.id,
+        content: [
+          {
+            type: "content",
+            content: textBlock(endSummary(event)),
+          },
+        ],
+      };
+      const child = state.subagents ? state.children.get(event.id) : undefined;
+      if (child === undefined) {
+        return [summary];
+      }
+      if (event.agentId !== undefined) {
+        // The child MOVED to the background: its foreground work is over but
+        // the child is not idle, and its exit arrives later (background_exit).
+        child.background = event.agentId;
+        state.byAgentId.set(event.agentId, event.id);
+        return [summary];
+      }
+      child.open = false;
+      return [idleChild(child, event.stopReason), summary];
+    }
     case "usage":
       return state.contextWindow === undefined
         ? []
@@ -501,15 +693,27 @@ export function eventToUpdates(event: AgentEvent, state: MapState): SessionUpdat
               size: state.contextWindow,
             },
           ];
-    case "background_exit":
-      return [
-        outOfTurn(
-          event.agent === undefined
-            ? `background job ${event.jobId} exited (${event.status}${event.exitCode === null ? "" : ` · code ${event.exitCode}`})`
-            : `sub-agent ${event.jobId} finished (${event.agent.stopReason})`,
-          state,
-        ),
-      ];
+    case "background_exit": {
+      const line = outOfTurn(
+        event.agent === undefined
+          ? `background job ${event.jobId} exited (${event.status}${event.exitCode === null ? "" : ` · code ${event.exitCode}`})`
+          : `sub-agent ${event.jobId} finished (${event.agent.stopReason})`,
+        state,
+      );
+      if (!state.subagents || event.agent === undefined) {
+        return [line];
+      }
+      const callId = state.byAgentId.get(event.jobId);
+      const child = callId === undefined ? undefined : state.children.get(callId);
+      if (child === undefined || callId === undefined) {
+        return [line];
+      }
+      state.byAgentId.delete(event.jobId);
+      child.background = undefined;
+      child.open = false;
+      // F12's out-of-turn line is kept; the child's idle snapshot precedes it.
+      return [idleChild(child, event.agent.stopReason), line];
+    }
     case "context_note":
       return [{ sessionUpdate: "agent_message_chunk", content: textBlock(event.text) }];
     case "privacy_notice":
@@ -518,7 +722,6 @@ export function eventToUpdates(event: AgentEvent, state: MapState): SessionUpdat
     case "turn_end":
     case "steer":
     case "empty_turn":
-    case "subagent_start":
     case "subagent_usage":
     case "history_commit":
     case "history_repaired":

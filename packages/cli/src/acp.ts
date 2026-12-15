@@ -30,7 +30,7 @@ import {
   methods,
   ndJsonStream,
 } from "@agentclientprotocol/sdk";
-import type { AgentStopReason } from "@tentacle/agent";
+import type { AgentEvent, AgentStopReason } from "@tentacle/agent";
 import { ImagesUnavailableError, type SessionActivity } from "@tentacle/client";
 import {
   PermissionBroker as Broker,
@@ -57,6 +57,7 @@ import {
   type PromptImage,
   activityLine,
   agentInfo,
+  childUpdates,
   eventToUpdates,
   newMapState,
   noticesAdvertised,
@@ -65,7 +66,9 @@ import {
   permissionRequest,
   promptParts,
   sessionInfoOf,
+  settleChildren,
   stopReasonOf,
+  subagentsAdvertised,
 } from "./acp-map.ts";
 import type { TentacleConfig } from "./config.ts";
 import { loadConfig as loadConfigOf } from "./config.ts";
@@ -203,6 +206,7 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
   const sessions = new Map<string, Session>();
   let client: AgentContext | null = null;
   let notices = false;
+  let subagents = false;
   let nextAsk = 0;
   // ONE ordered outbound queue (design 4): every frame this process sends is
   // initiated after the previous one was written, and never waits on an answer.
@@ -220,6 +224,22 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
   };
   const notify = (sessionId: string, update: SessionUpdate): Promise<void> =>
     enqueue(() => currentClient().notify(methods.client.session.update, { sessionId, update }));
+  /** v2d: the parent list first, then the child's own updates (spec MUST). */
+  const pumpUpdates = async (session: Session, event: AgentEvent): Promise<void> => {
+    for (const update of eventToUpdates(event, session.state)) {
+      await notify(session.uid, update);
+    }
+    for (const addressed of childUpdates(event, session.state)) {
+      await notify(addressed.sessionId, addressed.update);
+    }
+  };
+  /** Settle every open child at the turn's end; a lost editor must not lock the turn. */
+  const settle = (session: Session, stop: AgentStopReason): Promise<void> =>
+    (async () => {
+      for (const addressed of settleChildren(session.state, stop)) {
+        await notify(addressed.sessionId, addressed.update);
+      }
+    })().catch(() => undefined);
   /**
    * Send a REQUEST in order without blocking the queue on its answer: the frame
    * is initiated inside the chain (so it follows the frames already written),
@@ -371,20 +391,20 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
       session.uid,
       outOfTurn("a turn started on another client is running", session.state),
     );
+    let stop: AgentStopReason = "end_turn";
     try {
       for await (const event of activity.events) {
         if (sessions.get(session.uid) !== session) {
           break;
         }
-        if (
-          event.type !== "turn_end" &&
+        if (event.type === "turn_end") {
+          stop = event.reason;
+        } else if (
           event.type !== "history_reset" &&
           event.type !== "user_message" &&
           event.type !== "unsupported"
         ) {
-          for (const update of eventToUpdates(event, session.state)) {
-            await notify(session.uid, update);
-          }
+          await pumpUpdates(session, event);
         }
         for (const waiter of [...turn.waiters]) {
           waiter();
@@ -395,6 +415,7 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
       for (const waiter of [...turn.waiters]) {
         waiter();
       }
+      await settle(session, stop);
       if (session.foreign === turn) {
         session.foreign = undefined;
       }
@@ -421,7 +442,7 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
       uid,
       controller: placed.controller,
       close: placed.close,
-      state: newMapState(notices, config.contextWindow),
+      state: newMapState(notices, config.contextWindow, subagents, uid),
     };
     sessions.set(uid, session);
     watchSession(session);
@@ -591,9 +612,7 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
           event.type !== "user_message" &&
           event.type !== "unsupported"
         ) {
-          for (const update of eventToUpdates(event, session.state)) {
-            await notify(session.uid, update);
-          }
+          await pumpUpdates(session, event);
         }
         for (const waiter of [...turn.waiters]) {
           waiter();
@@ -612,6 +631,7 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
       for (const waiter of [...turn.waiters]) {
         waiter();
       }
+      await settle(session, stop);
       session.turn = undefined;
     }
     return { stopReason: stopReasonOf(stop) };
@@ -624,6 +644,7 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
     .onRequest(methods.agent.initialize, ({ params }) => {
       // F7: no config read, no dial, no model — the answer is a constant.
       notices = noticesAdvertised(params.clientCapabilities);
+      subagents = subagentsAdvertised(params.clientCapabilities);
       return agentInfo(deps.version, place.kind);
     })
     .onRequest(methods.agent.session.new, ({ params }) => newSession(params))
