@@ -35,6 +35,7 @@ export {
   type CatalogueProvider as ModelCatalogueProvider,
   type DiscoveryRow,
   modelGroups,
+  startTargetOf,
 } from "./model-groups.ts";
 export * from "./session-reaper.ts";
 export * from "./persisted-session.ts";

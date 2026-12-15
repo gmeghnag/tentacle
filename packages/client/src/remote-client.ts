@@ -42,6 +42,9 @@ import {
   type AppRow,
   type AppSyncResult,
   type AppUnpublishResult,
+  type AppsProxyResult,
+  type AppsPublishParams,
+  type AppsUnpublishParams,
   type ArtifactListResult,
   type ArtifactMeta,
   type ArtifactReadResult,
@@ -625,8 +628,57 @@ export interface NamedModels {
   resolve(name: string): ModelProvider | "unavailable" | undefined;
 }
 
+/** What a container session's `/model` switch resolved to (docs/fix/model-switch-in-pod.md D1). */
+export interface PodSwitchTarget {
+  /** The model id the next turn goes to, and its window. */
+  readonly model: string;
+  readonly contextWindow: number;
+  /** The settings to send with `session/update_settings` (carried keys + the pick's window). */
+  readonly settings: SessionSettings;
+}
+
+/** A container session's `/profile` target (D5). */
+export interface PodProfileTarget extends PodSwitchTarget {
+  /** Fields this profile cannot reach a pod session: kept from the run's start. */
+  readonly kept: readonly string[];
+}
+
+/**
+ * A container session's `/model` and `/profile`, decided and applied ON THIS
+ * LAPTOP (docs/fix/model-switch-in-pod.md D1): `run`/`attach` inject it beside
+ * the model provider; nothing else does. The pod learns only the window, and a
+ * model name never reaches this interface (AGENTS §7: the pod cannot select).
+ */
+export interface PodModelSwitches {
+  catalogue(sessionId: string | undefined, wait: boolean): Promise<ModelsResult>;
+  prepare(sessionId: string, pick: ModelPick): Promise<PodSwitchTarget>;
+  commit(sessionId: string, pick: ModelPick): SetModelResult;
+  provider(sessionId: string | undefined): ModelProvider | undefined;
+  profiles(sessionId: string | undefined, wait: boolean): Promise<ProfilesResult>;
+  prepareProfile(sessionId: string, name: string | null): Promise<PodProfileTarget>;
+  commitProfile(sessionId: string, name: string | null): SetProfileResult;
+}
+
 /** Refused names reported to the laptop's log, so a hostile pod cannot flood it. */
 const MAX_REFUSED_NAMES_LOGGED = 16;
+
+/**
+ * What serves a pod's publish requests on the laptop (docs/feat/app-publish-in-pod.md).
+ * The pod's params are untrusted input; the handler decides, the client only
+ * guards (unknown / closing session, one in flight per session).
+ */
+export interface AppsProxyHandler {
+  publish(params: AppsPublishParams, signal?: AbortSignal): Promise<AppsProxyResult>;
+  unpublish(params: AppsUnpublishParams, signal?: AbortSignal): Promise<AppsProxyResult>;
+  /** The laptop owns this session's apps (its own publisher made them). */
+  owns(sessionId: string): boolean;
+  /** The user's own Stop / Republish / stop-sync from `/apps`: a laptop action, no ask. */
+  stop(sessionId: string, app: string): Promise<AppUnpublishResult>;
+  republish(sessionId: string, app: string): Promise<AppRepublishResult>;
+  stopSync(sessionId: string, app: string): Promise<AppSyncResult>;
+  /** The session ended on this client: take its apps offline. */
+  sessionEnded(sessionId: string): void;
+}
 
 export interface RemoteClientOptions {
   readonly onError?: (error: Error) => void;
@@ -648,6 +700,14 @@ export interface RemoteClientOptions {
     params: HooksTrustParams,
     signal?: AbortSignal,
   ) => Promise<HooksTrustResult>;
+  /**
+   * Serves a POD session's `apps/publish` / `apps/unpublish`
+   * (docs/feat/app-publish-in-pod.md): the laptop re-checks, asks its owner on
+   * the ONE broker and uploads with its own key. Present → `initialize` declares
+   * `clientCapabilities.appsProxy`. Absent → the pod is never offered the tool,
+   * and a request anyway answers `MethodNotFound`.
+   */
+  readonly appsProxy?: AppsProxyHandler;
   /** Who this client is, sent in `initialize` (a daemon words a version skew with it). */
   readonly clientInfo?: ClientInfo;
   /** Where the daemon runs (default `serve`): picks the advice for a daemon too old to give its own. */
@@ -719,6 +779,8 @@ export interface RemoteClientOptions {
    * never sent: `connect` and the worker do not carry anything.
    */
   readonly sessionSettings?: SessionSettings;
+  /** A container session's `/model` and `/profile`, decided on this laptop (D1). */
+  readonly podModels?: PodModelSwitches;
   /**
    * This laptop's `tools.enabled` off set (docs/feat/tool-toggles.md D5),
    * unioned into every session this client CREATES (`OpenParams.capabilities`):
@@ -1211,6 +1273,14 @@ export class RemoteClient {
   private readonly laptopTexts = new Map<string, string>();
   private readonly titleModelProvider?: ModelProvider;
   private readonly namedModels?: NamedModels;
+  /**
+   * A container session's `/model` + `/profile` (docs/fix/model-switch-in-pod.md
+   * D1): absent on every runtime but `run`/`attach`. Public — `RemoteSession`
+   * drives it.
+   */
+  readonly podModels?: PodModelSwitches;
+  /** The settings this client last sent per session, so its own pick is not read as drift (D3). */
+  private readonly sentSettings = new Map<string, SessionSettings>();
   /** The refused names already told to `onError` (bounded). */
   private readonly refusalsLogged = new Set<string>();
   /** `{ settings }`, or nothing: spread into each frame that may create a session. */
@@ -1239,6 +1309,9 @@ export class RemoteClient {
   private readonly clock: Clock;
   private readonly random: () => number;
   private readonly hooksTrust?: RemoteClientOptions["hooksTrust"];
+  private readonly appsProxy?: AppsProxyHandler;
+  /** Sessions with an `apps/publish` or `apps/unpublish` in flight (at most one each). */
+  private readonly appsAsking = new Set<string>();
   private readonly clientInfo?: ClientInfo;
   private readonly daemonKind: DaemonKind;
   /** The daemon wakes on its own (`serve`, trusted): `RemoteSession.autoAcceptsTurn` reads it. */
@@ -1314,6 +1387,9 @@ export class RemoteClient {
     if (options.hooksTrust) {
       this.hooksTrust = options.hooksTrust;
     }
+    if (options.appsProxy) {
+      this.appsProxy = options.appsProxy;
+    }
     if (options.clientInfo) {
       this.clientInfo = options.clientInfo;
     }
@@ -1333,6 +1409,9 @@ export class RemoteClient {
     }
     if (options.namedModels) {
       this.namedModels = options.namedModels;
+    }
+    if (options.podModels) {
+      this.podModels = options.podModels;
     }
     this.carried = options.sessionSettings ? { settings: options.sessionSettings } : {};
     this.baseDisabledTools = options.baseDisabledTools ?? [];
@@ -1927,6 +2006,8 @@ export class RemoteClient {
    * becomes one. The caller must hold the trust bit.
    */
   unpublishApp(sessionId: string, app: string): Promise<AppUnpublishResult> {
+    // A pod session whose apps THIS laptop published: its own action, no ask.
+    if (this.appsProxy?.owns(sessionId)) return this.appsProxy.stop(sessionId, app);
     return this.sessionCall(sessionId, Method.AppUnpublish, { sessionId, app }, "once").then(
       (result) => result as AppUnpublishResult,
       (error: unknown): AppUnpublishResult => {
@@ -1945,6 +2026,7 @@ export class RemoteClient {
    * becomes one.
    */
   republishApp(sessionId: string, app: string): Promise<AppRepublishResult> {
+    if (this.appsProxy?.owns(sessionId)) return this.appsProxy.republish(sessionId, app);
     return this.sessionCall(sessionId, Method.AppRepublish, { sessionId, app }, "once").then(
       (result) => result as AppRepublishResult,
       (error: unknown): AppRepublishResult => {
@@ -1958,6 +2040,7 @@ export class RemoteClient {
 
   /** `session/app_sync`: stop keeping an app updated; a refusal is a result. */
   stopAppSync(sessionId: string, app: string): Promise<AppSyncResult> {
+    if (this.appsProxy?.owns(sessionId)) return this.appsProxy.stopSync(sessionId, app);
     const params = { sessionId, app, sync: false as const };
     return this.sessionCall(sessionId, Method.AppSync, params, "once").then(
       (result) => result as AppSyncResult,
@@ -2518,13 +2601,33 @@ export class RemoteClient {
    * sending nothing, when this client carries nothing (`connect`, the worker).
    * An older daemon → `MethodNotFound`, worded.
    */
-  updateSettings(sessionId: string): Promise<UpdateSettingsResult> {
-    const settings = this.carried.settings;
+  updateSettings(
+    sessionId: string,
+    settingsOverride?: SessionSettings,
+  ): Promise<UpdateSettingsResult> {
+    const settings = settingsOverride ?? this.settingsFor(sessionId).settings;
     if (!settings) {
       return Promise.reject(new Error("this client carries no settings to apply"));
     }
     const id = crypto.randomUUID();
     this.ownSettingsIds.add(id);
+    // Recorded before the call, so the sync it triggers compares against it (D3).
+    // Rolled back unless the pod took it: an expected setting the pod never
+    // applied would hide the drift (a dropped call may still have landed — then
+    // the report differs from this and the notice surfaces it).
+    const previous = this.sentSettings.get(sessionId);
+    this.sentSettings.set(sessionId, settings);
+    const rollback = (): void => {
+      // A later call may have recorded its own in the meantime: keep that one.
+      if (this.sentSettings.get(sessionId) !== settings) {
+        return;
+      }
+      if (previous === undefined) {
+        this.sentSettings.delete(sessionId);
+      } else {
+        this.sentSettings.set(sessionId, previous);
+      }
+    };
     return this.sessionCall(
       sessionId,
       Method.UpdateSettings,
@@ -2541,10 +2644,12 @@ export class RemoteClient {
         }
         if (!result.applied) {
           this.ownSettingsIds.delete(id); // nothing was emitted
+          rollback();
         }
         return result;
       },
       (error: unknown) => {
+        rollback();
         // The daemon's own refusal: no update will carry this id.
         if (error instanceof RpcError && REFUSALS.has(error.code)) {
           this.ownSettingsIds.delete(id);
@@ -2558,6 +2663,17 @@ export class RemoteClient {
         throw error;
       },
     );
+  }
+
+  /** The settings this client last applied to `sessionId` (a pod switch's window included). */
+  settingsSentTo(sessionId: string): SessionSettings | undefined {
+    return this.sentSettings.get(sessionId);
+  }
+
+  /** What a session this client re-creates should be built with: what it last applied, else what it carries. */
+  private settingsFor(sessionId: string): { readonly settings?: SessionSettings } {
+    const settings = this.sentSettings.get(sessionId) ?? this.carried.settings;
+    return settings === undefined ? {} : { settings };
   }
 
   /**
@@ -2830,7 +2946,10 @@ export class RemoteClient {
     const ending = this.call(this.peer, method, params).then(
       (result) => {
         forget();
-        return (result as { closed?: unknown } | undefined)?.closed === true;
+        const closed = (result as { closed?: unknown } | undefined)?.closed === true;
+        // The session ended: the apps this laptop published for it go offline.
+        if (closed) this.appsProxy?.sessionEnded(sessionId);
+        return closed;
       },
       (error: unknown) => {
         if (
@@ -4139,6 +4258,55 @@ export class RemoteClient {
     }
   }
 
+  /**
+   * `apps/publish` / `apps/unpublish` from a pod (docs/feat/app-publish-in-pod.md):
+   * a session this client did not open (or is closing), or one with a request
+   * already in flight, is refused — a pod cannot spam prompts. The handler
+   * decides (it asks the owner); nothing the pod sent stands in for the answer.
+   */
+  private async onAppsProxy(
+    op: "publish",
+    params: AppsPublishParams,
+    signal?: AbortSignal,
+  ): Promise<AppsProxyResult>;
+  private async onAppsProxy(
+    op: "unpublish",
+    params: AppsUnpublishParams,
+    signal?: AbortSignal,
+  ): Promise<AppsProxyResult>;
+  private async onAppsProxy(
+    op: "publish" | "unpublish",
+    params: AppsPublishParams | AppsUnpublishParams,
+    signal?: AbortSignal,
+  ): Promise<AppsProxyResult> {
+    const entry = this.sessions.get(params.sessionId);
+    if (!this.appsProxy || !entry || entry.closing) {
+      return { ok: false, text: "not published: this session is not open here" };
+    }
+    if (this.appsAsking.has(params.sessionId)) {
+      return { ok: false, text: "not published: another publish request is still being decided" };
+    }
+    this.appsAsking.add(params.sessionId);
+    try {
+      return op === "publish"
+        ? await this.appsProxy.publish(params as AppsPublishParams, signal)
+        : await this.appsProxy.unpublish(params as AppsUnpublishParams, signal);
+    } finally {
+      this.appsAsking.delete(params.sessionId);
+    }
+  }
+
+  /** Rows made by the LAPTOP's own publisher for a pod session (trusted, unlike the pod's `apps`). */
+  localAppsChanged(sessionId: string, rows: readonly AppRow[]): void {
+    const entry = this.sessions.get(sessionId);
+    if (entry) this.appsChanged(entry, rows);
+  }
+
+  /** The laptop's publisher owns this session's apps (the `/apps` actions route to it). */
+  appsOwned(sessionId: string): boolean {
+    return this.appsProxy?.owns(sessionId) === true;
+  }
+
   // --- generations -------------------------------------------------------
 
   private makePeer(raw: DuplexChannel, gen: number): RpcPeer {
@@ -4202,6 +4370,13 @@ export class RemoteClient {
         if (method === Method.HooksTrust) {
           return this.onHooksTrust(params as HooksTrustParams, context?.signal);
         }
+        // Without a handler this laptop never declared `appsProxy`: an unknown method.
+        if (this.appsProxy && method === Method.AppsPublish) {
+          return this.onAppsProxy("publish", params as AppsPublishParams, context?.signal);
+        }
+        if (this.appsProxy && method === Method.AppsUnpublish) {
+          return this.onAppsProxy("unpublish", params as AppsUnpublishParams, context?.signal);
+        }
         throw new RpcError(JsonRpcErrorCode.MethodNotFound, `unexpected request: ${method}`);
       },
       // A `session/update` whose ENVELOPE failed the schema (no `seq`, a
@@ -4262,6 +4437,9 @@ export class RemoteClient {
         // (docs/feat/session-hop.md D8/D9, H5 review finding 1). Absent → never
         // offered, which is what a `run`/`attach` TUI (no `hop` prop) needs.
         ...(this.hop ? { hop: true } : {}),
+        // This laptop serves a pod session's `apps/publish` (its own publisher,
+        // `apps.enabled`, the one broker): the pod offers the tool only then.
+        ...(this.appsProxy ? { appsProxy: true } : {}),
       },
       ...(this.clientInfo ? { clientInfo: this.wireClientInfo(this.clientInfo) } : {}),
     }).then(
@@ -5012,8 +5190,9 @@ export class RemoteClient {
         ...(messages.length > 0 ? { messages, ...this.logBaseOf(entry) } : { create: true }),
         // Our copy of its chosen title: a recreate is never regenerated over a rename.
         ...(entry.title ? { title: entry.title } : {}),
-        // Nothing was persisted: the laptop that recreates it decides.
-        ...this.carried,
+        // Nothing was persisted: the laptop that recreates it decides, with
+        // the window this session last applied (a pod switch's), not the start's.
+        ...this.settingsFor(entry.id),
         ...this.takeSeedAutoAccept(),
         // The switches it had (docs/feat/session-capabilities.md S3b): a lost
         // worker never turns everything back on.
@@ -5540,7 +5719,12 @@ export class RemoteClient {
     params: ModelCountTokensParams,
     signal?: AbortSignal,
   ): Promise<ModelCountTokensResult> {
-    const model = this.servingModel(Method.ModelCountTokens, undefined);
+    const model = this.servingModel(
+      Method.ModelCountTokens,
+      undefined,
+      undefined,
+      params.sessionId,
+    );
     // The same 2 s cap as the daemon's own count (`countTokensBounded`): a hung
     // endpoint never holds the pod's request, nor `servingCall`, nor a quit.
     const tokens = await countTokensBounded(
@@ -5563,7 +5747,12 @@ export class RemoteClient {
   ): Promise<ModelStreamResult> {
     // A named call has the main model's exposure: no laptop-side limit and the
     // request as sent (owner Q1 (c), docs/feat/models-map-pod.md F7).
-    const model = this.servingModel(Method.ModelStream, params.purpose, params.model);
+    const model = this.servingModel(
+      Method.ModelStream,
+      params.purpose,
+      params.model,
+      params.sessionId,
+    );
     const events: WireStreamEvent[] = [];
     try {
       // The link's signal too: a dead pod must leave the local line (S3-B).
@@ -5675,11 +5864,15 @@ export class RemoteClient {
    * published it (`namedModels`, from its own config): this is the gate on what
    * a pod can reach; whatever the pod daemon checks first is UX (AGENTS §7).
    * The laptop decides, never the pod.
+   *
+   * `sessionId` is the session whose turn it is (the pod daemon stamps it, D2):
+   * a committed switch on that session is served ahead of the run's own model.
    */
   private servingModel(
     method: string,
     purpose: ModelPurpose | undefined,
     name?: string,
+    sessionId?: string,
   ): ModelProvider {
     if (!this.modelProvider) {
       throw new RpcError(JsonRpcErrorCode.MethodNotFound, `no local model to serve ${method}`);
@@ -5701,7 +5894,8 @@ export class RemoteClient {
       return served;
     }
     if (purpose !== "title") {
-      return this.modelProvider;
+      // The session's OWN laptop-held switch (a committed pick), never a pod-supplied name.
+      return this.podModels?.provider(sessionId) ?? this.modelProvider;
     }
     if (!this.titleModelProvider) {
       throw new RpcError(
@@ -5730,7 +5924,12 @@ export class RemoteClient {
     params: ModelStreamChunkedParams,
     context: RequestContext,
   ): Promise<ModelStreamChunkedResult> {
-    const model = this.servingModel(Method.ModelStreamChunked, params.purpose, params.model);
+    const model = this.servingModel(
+      Method.ModelStreamChunked,
+      params.purpose,
+      params.model,
+      params.sessionId,
+    );
     const signal = context.signal;
     const id = String(context.id);
     // Coalesce into batches (see MODEL_STREAM_COALESCE_MS): one frame per

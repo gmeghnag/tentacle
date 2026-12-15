@@ -522,7 +522,7 @@ const settingsShape = {
     })
     .strict()
     .optional(),
-  /** Maximum model/tool iterations per turn. */
+  /** Maximum model/tool iterations per turn; a positive integer, or -1 (unlimited, the default). */
   maxIterations: z
     .number()
     .int()

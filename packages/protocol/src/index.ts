@@ -35,6 +35,7 @@ export * from "./mcp.ts";
 export * from "./skills.ts";
 export * from "./tools.ts";
 export * from "./hooks.ts";
+export * from "./apps-proxy.ts";
 export * from "./daemon.ts";
 export * from "./relay.ts";
 export * from "./apps-host.ts";

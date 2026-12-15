@@ -6,6 +6,11 @@
  */
 import type { z } from "zod";
 import {
+  AppsProxyResultSchema,
+  AppsPublishParamsSchema,
+  AppsUnpublishParamsSchema,
+} from "./apps-proxy.ts";
+import {
   ArtifactListParamsSchema,
   ArtifactListResultSchema,
   ArtifactReadParamsSchema,
@@ -351,6 +356,10 @@ export const Method = {
   DaemonDiscover: "daemon/discover",
   /** Daemon → client: may this session run the project's hooks? */
   HooksTrust: "hooks/trust",
+  /** Pod → laptop: publish an app of this session (the laptop asks and uploads). */
+  AppsPublish: "apps/publish",
+  /** Pod → laptop: take one of this session's apps offline (the laptop asks). */
+  AppsUnpublish: "apps/unpublish",
   /**
    * A READ-ONLY follower of a live session, for `tentacle logs -f`
    * (docs/feat/logs-cmd.md, sub-task 2): needs no `open`, attaches nothing.
@@ -608,6 +617,8 @@ export const RequestSchemas: Readonly<Record<MethodName, RequestSchema>> = {
     result: DaemonDiscoverySchema,
   },
   [Method.HooksTrust]: { params: HooksTrustParamsSchema, result: HooksTrustResultSchema },
+  [Method.AppsPublish]: { params: AppsPublishParamsSchema, result: AppsProxyResultSchema },
+  [Method.AppsUnpublish]: { params: AppsUnpublishParamsSchema, result: AppsProxyResultSchema },
   [Method.Watch]: { params: WatchParamsSchema, result: WatchResultSchema },
   [Method.WatchNext]: { params: WatchNextParamsSchema, result: WatchNextResultSchema },
   [Method.Unwatch]: { params: UnwatchParamsSchema, result: UnwatchResultSchema },

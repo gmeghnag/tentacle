@@ -22,6 +22,7 @@ import type {
   BackgroundJob,
   ExecOptions,
   ExecutionEnvironment,
+  ForegroundRun,
   JobController,
   JobMeta,
   JobOutput,
@@ -129,15 +130,31 @@ class Job {
   killed = false;
   /** Both streams, in ARRIVAL order (owner A): one buffer, one cursor, one tail. */
   readonly output = new OutputBuffer();
+  /** Minted at launch, or at promotion for a foreground run (never before). */
+  id = "";
+  /** The slug the registry minted from `meta.requestedName` (D2): display only. */
+  name: string | undefined;
+  /** True once the job is in the registry's map (a hidden foreground run is not). */
+  registered = false;
+  /** The one `onExit` this job gets, so a promotion after the leader exited fires it once. */
+  exitNotified = false;
+  /**
+   * A hidden foreground run's separate PER-STREAM accumulators, so a run that
+   * ends in the foreground yields exec's exact stdout-then-stderr text (D2,
+   * decision 4). Dropped at promotion, where the arrival-order buffer takes over.
+   */
+  accumulators: { stdout: string; stderr: string } | undefined = { stdout: "", stderr: "" };
+  /** Set synchronously when `done` settles: `promote` must then refuse. */
+  completed = false;
+  /** The launching call's labels; handed to every snapshot, never stored twice. */
+  meta: JobMeta | undefined;
   constructor(
-    readonly id: string,
     readonly command: string,
     readonly pid?: number,
-    /** The launching call's labels; handed to every snapshot, never stored twice. */
-    readonly meta?: JobMeta,
-    /** The slug the registry minted from `meta.requestedName` (D2): display only. */
-    readonly name?: string,
-  ) {}
+    meta?: JobMeta,
+  ) {
+    this.meta = meta;
+  }
 
   snapshot(): BackgroundJob {
     return {
@@ -170,6 +187,12 @@ export class BackgroundJobs implements JobController {
    * backgrounded (`cmd &`) can outlive it, and the handle still reaches it.
    */
   private readonly handles = new Map<string, () => boolean>();
+  /**
+   * Foreground runs started by `startForeground` and not promoted yet: never in
+   * `list()`, no observers, killed by `dispose()`. The map holds each run's
+   * kill unit (the whole tree, like a job's).
+   */
+  private readonly hidden = new Map<Job, () => boolean>();
   private seq = 0;
   private disposed = false;
 
@@ -184,7 +207,13 @@ export class BackgroundJobs implements JobController {
     // The name is minted HERE, synchronously with the id, so two concurrent
     // launches can never race for one slug (`core`'s rule, one namespace).
     const name = assignName(meta?.requestedName, this.names);
-    const job = new Job(id, command, handle.pid, meta, name);
+    const job = new Job(command, handle.pid, meta);
+    job.id = id;
+    job.name = name;
+    job.registered = true;
+    // A launched job reads the arrival-order buffer only; exec's exact text is
+    // not its contract (`shell_output` is).
+    job.accumulators = undefined;
     this.jobs.set(id, job);
     this.handles.set(id, () => handle.kill());
 
@@ -192,32 +221,65 @@ export class BackgroundJobs implements JobController {
     // own (see the module comment) AND an `onOutput` observer sees every chunk
     // of either stream. Each pump keeps its own decoder: a multi-byte character
     // split across chunks of one stream is still reassembled.
-    const append = (s: string): void => {
-      job.output.append(s);
-      for (const listener of this.outputListeners) {
-        try {
-          listener(id);
-        } catch {
-          // ignored: a broken observer must never stop a pump
-        }
-      }
-    };
-    void this.pump(handle.stdout, append);
-    void this.pump(handle.stderr, append);
+    void this.pump(handle.stdout, (s) => this.appendTo(job, s, "stdout"));
+    void this.pump(handle.stderr, (s) => this.appendTo(job, s, "stderr"));
     handle.exited.then((code) => this.finish(job, code)).catch(() => this.finish(job, null));
 
-    const started = job.snapshot();
-    // Announced AFTER the job is in the map, so a listener that calls `list()`
-    // already sees it. A throwing sink must never fail `shell{run_in_background}`.
-    for (const listener of this.startListeners) {
-      try {
-        listener(started);
-      } catch {
-        // ignored: a broken observer is not the tool's problem
-      }
-    }
+    this.announceStart(job);
+    return job.snapshot();
+  }
 
-    return started;
+  /**
+   * The foreground counterpart of `start` (docs/fix/shell-timeout-to-job.md
+   * D1): the SAME spawn and pumps, so the run's bytes live in the job buffer
+   * from the first one and `promote` can hand the process over with no gap, no
+   * duplicate and no restart. Nothing is registered until that promotion.
+   */
+  startForeground(command: string, options?: ExecOptions, meta?: JobMeta): ForegroundRun {
+    if (!this.env.spawnBackground) {
+      throw new Error("background execution is not supported by this environment");
+    }
+    const handle = this.env.spawnBackground(command, options);
+    const run = new Job(command, handle.pid, meta);
+    this.hidden.set(run, () => handle.kill());
+
+    const pumps = [
+      this.pump(handle.stdout, (s) => this.appendTo(run, s, "stdout")),
+      this.pump(handle.stderr, (s) => this.appendTo(run, s, "stderr")),
+    ];
+    const exited = handle.exited.then(
+      (code) => {
+        this.finish(run, code);
+        return code;
+      },
+      () => {
+        this.finish(run, null);
+        return null;
+      },
+    );
+
+    const done = (async () => {
+      const code = await exited;
+      // exec's end condition: the leader exited AND both pipes reached EOF.
+      await Promise.all(pumps);
+      run.completed = true;
+      this.hidden.delete(run);
+      const accum = run.accumulators;
+      return { stdout: accum?.stdout ?? "", stderr: accum?.stderr ?? "", exitCode: code };
+    })();
+
+    return {
+      ...(run.pid !== undefined ? { pid: run.pid } : {}),
+      done,
+      promote: (promoteMeta) => this.promote(run, promoteMeta),
+      kill: () => {
+        if (run.completed) {
+          return false;
+        }
+        run.killed = true;
+        return handle.kill();
+      },
+    };
   }
 
   read(id: string): JobOutput | undefined {
@@ -268,6 +330,11 @@ export class BackgroundJobs implements JobController {
     for (const id of this.jobs.keys()) {
       this.kill(id);
     }
+    // A foreground run is still ours: a session ending must not leak it.
+    for (const [run, kill] of this.hidden) {
+      run.killed = true;
+      kill();
+    }
   }
 
   onStart(listener: (job: BackgroundJob) => void): () => void {
@@ -289,6 +356,71 @@ export class BackgroundJobs implements JobController {
     return () => {
       this.outputListeners.delete(listener);
     };
+  }
+
+  private appendTo(job: Job, chunk: string, stream: "stdout" | "stderr"): void {
+    job.output.append(chunk);
+    if (job.accumulators !== undefined) {
+      job.accumulators[stream] += chunk;
+    }
+    // A hidden run has no id, is not in `list()` and never notifies a client.
+    if (!job.registered) {
+      return;
+    }
+    for (const listener of this.outputListeners) {
+      try {
+        listener(job.id);
+      } catch {
+        // ignored: a broken observer must never stop a pump
+      }
+    }
+  }
+
+  /**
+   * Register a foreground run as the next background job (D2): mint id and name,
+   * switch it to the shared arrival-order buffer, fire `onStart`, and fire the
+   * `onExit` it may already have earned while hidden (a `cmd &` grandchild
+   * holding the pipes means the leader can exit before the promotion).
+   */
+  private promote(run: Job, meta?: JobMeta): { job: BackgroundJob; output: string } | undefined {
+    if (run.completed || run.killed || run.registered || this.disposed) {
+      return undefined;
+    }
+    if (meta !== undefined) {
+      run.meta = meta;
+    }
+    const id = `bg-${++this.seq}`;
+    run.id = id;
+    run.name = assignName(run.meta?.requestedName, this.names);
+    run.registered = true;
+    // The buffer is the job's stream from now on; the accumulators would
+    // duplicate every later byte.
+    run.accumulators = undefined;
+    this.jobs.set(id, run);
+    const kill = this.hidden.get(run);
+    if (kill !== undefined) {
+      this.handles.set(id, kill);
+      this.hidden.delete(run);
+    }
+    const output = run.output.readNew();
+    this.announceStart(run);
+    if (run.status !== "running") {
+      this.notifyExit(run);
+    }
+    return { job: run.snapshot(), output };
+  }
+
+  /** Fire `onStart` AFTER the job is in the map, so a listener already sees it. */
+  private announceStart(job: Job): void {
+    // A throwing sink must never fail `shell{run_in_background}`.
+    const snapshot = job.snapshot();
+    for (const listener of this.startListeners) {
+      try {
+        listener(snapshot);
+      } catch {
+        // ignored: a broken observer is not the tool's problem
+      }
+    }
   }
 
   private async pump(
@@ -318,6 +450,15 @@ export class BackgroundJobs implements JobController {
     }
     job.exitCode = code;
     job.status = job.killed ? "killed" : "exited";
+    this.notifyExit(job);
+  }
+
+  /** A hidden run has no listeners; the first exit after its promotion is the one fired. */
+  private notifyExit(job: Job): void {
+    if (!job.registered || job.exitNotified) {
+      return;
+    }
+    job.exitNotified = true;
     const snapshot = job.snapshot();
     for (const listener of this.listeners) {
       listener(snapshot);

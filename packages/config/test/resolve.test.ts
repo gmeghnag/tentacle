@@ -31,6 +31,9 @@ describe("resolveConfig precedence", () => {
     expect(c.model).toBe(DEFAULT_MODEL);
     expect(c.cwd).toBe("/launch");
     expect(c.maxIterations).toBe(DEFAULT_MAX_ITERATIONS);
+    // An unset cap is unlimited (owner 2026-12-15): not the old implicit 16.
+    expect(c.maxIterations).toBe(-1);
+    expect(c.sources.maxIterations).toBe("default");
     expect(c.contextWindow).toBe(DEFAULT_CONTEXT_WINDOW);
     expect(c.systemPrompt).toBe(DEFAULT_SYSTEM_PROMPT);
     expect(c.sources.baseURL).toBe("default");

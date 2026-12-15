@@ -304,6 +304,14 @@ export const ClientCapabilitiesSchema = z.object({
    */
   hop: z.boolean().optional(),
   /**
+   * This client can serve a pod session's `apps/publish` / `apps/unpublish`: it
+   * has a publisher (its own key), `apps.enabled`, and a broker prompt to raise
+   * (docs/feat/app-publish-in-pod.md O3/O4). A pod daemon offers `app_publish`
+   * only to a session whose creating client says so. Absent = no tool, the safe
+   * direction, and an older daemon simply drops it.
+   */
+  appsProxy: z.boolean().optional(),
+  /**
    * This client's IANA time zone (docs/fix/prompt-current-date.md): the one the
    * daemon renders the model's `[Fri 2026-11-20 13:42 CET]` stamp in, so the
    * model reads the LAPTOP's clock, never a pod's UTC. A bounded free string,
@@ -2334,6 +2342,12 @@ export const SetProfileResultSchema = z.object({
   contextWindow: z.number().int().nonnegative(),
   /** Process-level settings the chosen profile sets differently (need a restart). */
   restart: z.array(z.string().min(1).max(64)).max(32),
+  /**
+   * Fields this switch could NOT take (a container session's own profile keys,
+   * docs/fix/model-switch-in-pod.md D5): they keep the run's start value. Absent
+   * on a daemon that applies the whole profile.
+   */
+  kept: z.array(z.string().min(1).max(64)).max(32).optional(),
 });
 export type SetProfileResult = z.infer<typeof SetProfileResultSchema>;
 

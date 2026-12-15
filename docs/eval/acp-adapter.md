@@ -1,6 +1,6 @@
 # eval/acp-adapter — Make tentacle usable from ACP editors (Zed) via a `tentacle acp` adapter
 
-> **Status:** eval (Context + Review; Implementation/Execution empty until promoted)
+> **Status:** APPROVED by the owner 2026-12-15 («completiamo anche il lavoro su acp v1 e acp v2»): Option B, v1 (v1a+v1b) and v2 (v2a–v2e); D1–D5 = the recommendations (D1 a, D2 a, D3 a, D4 yes, D5 yes) unless the owner says otherwise. Spike B (the real Zed capture, owner steps in `.tentacle/tmp/acp-adapter/OWNER-STEPS.md`) still gates v1a's permission design. v3 (pod place) and `--connect` are NOT approved. Slices run as their own feat branches: acp-adapter-daemon (v1a) → acp-sessions-resume (v1b) → acp-in-process (v2a) → acp-diffs (v2b) → acp-images (v2c) → acp-subagents (v2d) → acp-load-modes (v2e); this doc stays their shared design source.
 > **Branch:** none — an `eval` is committed directly to `main` (AGENTS §10)
 > **Type:** eval · **Size:** v1 = M, split v1a M + v1b S · **Blast:** load-bearing (the single broker and the permission path, stdout-is-the-channel, a new runtime dependency) · **Suited:** a strong model executes; fresh-context Review is mandatory.
 

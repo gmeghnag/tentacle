@@ -266,3 +266,15 @@ test("a publish ask offers «Publish once» or «No», never «always»", () => 
   expect(options.map((o) => o.label)).toEqual(["Publish once", "No"]);
   expect(options.some((o) => o.response.scope === "session")).toBe(false);
 });
+
+test("a pod's request to take a page offline asks «Stop once» or «No»", () => {
+  const options = buildPermissionChoices({
+    kind: "app_publish",
+    tool: "app_unpublish",
+    level: "ask",
+    title: "Take the public page https://a.example/ offline?",
+    input: { op: "unpublish", app: "a" },
+  });
+  expect(options.map((o) => o.label)).toEqual(["Stop once", "No"]);
+  expect(options[0]?.response).toEqual({ allowed: true, scope: "once" });
+});

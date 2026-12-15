@@ -346,6 +346,12 @@ export interface Attachment {
    */
   readonly hop?: true;
   /**
+   * Its client declared `appsProxy` (docs/feat/app-publish-in-pod.md O4): it can
+   * serve this pod session's `apps/publish`. Read from the CREATING attachment,
+   * like `hop`.
+   */
+  readonly appsProxy?: true;
+  /**
    * Its connection, when that connection serves the model (the pod
    * reverse-tunnel): the session's model calls may go through it (`modelLink`).
    */
@@ -1160,6 +1166,11 @@ export class HostedSession implements TitleGateMember {
    * the tool — and a settings sync must keep that (`updateSettings` reads it).
    */
   hop = false;
+  /**
+   * The client that CREATED this session declared `appsProxy`: the pod's agent
+   * may be offered the proxy publish tools (a settings sync keeps that).
+   */
+  appsProxy = false;
   /**
    * The session's auto-accept (docs/feat/session-auto-accept.md D3): the state
    * every attached client follows, so the switch is the SESSION's and a
@@ -3020,7 +3031,10 @@ export class HostedSession implements TitleGateMember {
    * Where this session's next model call goes: the most recently attached
    * client that serves the model (a re-attach moves a client to "most recent",
    * so the newest owner takes new calls — the hand-over), or `null` when none
-   * is attached. Looked up per call, never cached.
+   * is attached. Looked up per call, never cached. The link STAMPS this
+   * session's id on every call, so the laptop can serve it from the selection
+   * IT committed for this session (docs/fix/model-switch-in-pod.md D2) — the
+   * pod names a session, never a model.
    */
   modelLink(): ModelLink | null {
     let link: ModelLink | null = null;
@@ -3029,7 +3043,33 @@ export class HostedSession implements TitleGateMember {
         link = attachment.model;
       }
     }
-    return link;
+    if (link === null) {
+      return null;
+    }
+    const served = link;
+    const id = this.id;
+    const count = served.requestModelCountTokens;
+    // The pod's app publisher (docs/feat/app-publish-in-pod.md) rides the same
+    // link: forwarded as is, since `appsProxyLinkOf` already stamps the session.
+    const publish = served.requestAppsPublish;
+    const unpublish = served.requestAppsUnpublish;
+    return {
+      requestModelStream: (request, purpose, model) =>
+        served.requestModelStream(request, purpose, model, id),
+      requestModelStreamChunked: (request, handlers, purpose, model) =>
+        served.requestModelStreamChunked(request, handlers, purpose, model, id),
+      ...(count !== undefined
+        ? {
+            requestModelCountTokens: (request, signal) => count.call(served, request, signal, id),
+          }
+        : {}),
+      ...(publish !== undefined
+        ? { requestAppsPublish: (params, signal) => publish.call(served, params, signal) }
+        : {}),
+      ...(unpublish !== undefined
+        ? { requestAppsUnpublish: (params, signal) => unpublish.call(served, params, signal) }
+        : {}),
+    };
   }
 
   /** Stop delivering to `attachment` (its connection went away). The session lives on. */

@@ -72,6 +72,7 @@ function rig(agentId?: string) {
     },
     tools: new ToolRegistry().register(asker),
     env,
+    maxIterations: 1,
     requestPermission: (req, options) => permissions.request(req, options),
   });
   const hosted = new HostedSession("s1", new Session(agent), permissions);
@@ -149,6 +150,7 @@ function rigNoWorkflow() {
     },
     tools: new ToolRegistry().register(asker),
     env,
+    maxIterations: 1,
     requestPermission: (req, options) => permissions.request(req, options),
   });
   const hosted = new HostedSession("s1", new Session(agent), permissions);
