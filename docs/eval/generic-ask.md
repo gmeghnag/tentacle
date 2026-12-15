@@ -515,6 +515,7 @@ mutation: mark the option `quick` → the lock-screen fake must refuse it.
    - *Recommendation: A.* It separates in space AND in time, with a gesture
      that cannot happen by inertia. B is faster but puts the risky button next
      to «Don't share».
+   - **Owner 2026-12-15: A.** With one condition: the risk sentence is never a fixed text. The daemon builds `danger.risk` from the facts it has just inspected on THAT container, one clause per fact that holds. Examples: «può raggiungere la tua rete locale» only if its network routes out (not `none`/`internal`); «gira con privilegi sul computer» only for privileged, `host` PID/IPC/UTS or the risky CapAdd; «ha accesso a dispositivi» only for `Devices`. The mockup's «raggiunge la tua rete di casa» was a sample. A test pins each clause to its fact, and a fact that does not hold must never produce its clause. Only the client's three fixed lines are constant (they are always true).
 2. **One wording everywhere: the TUI changes «Yes / No» to the daemon's «Allow
    once / Deny» (and «Publish once / Don't publish»…).**
    - *Recommendation: yes.* One vocabulary is the point. The words live in one
