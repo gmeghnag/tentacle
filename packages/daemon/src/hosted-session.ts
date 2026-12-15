@@ -1123,6 +1123,17 @@ export function untilAborted(done: Promise<unknown>, signal: AbortSignal): Promi
   });
 }
 
+/**
+ * The grant id a mark RESTORED from disk is seeded with (docs/feat/
+ * web-grant-auto-accept.md decisions 3/7): no grant survives a restart, so a
+ * resumed turn — and a chain a restart carried — is never answerable. A
+ * sentinel, not an empty set, because a live grant may JOIN the mark later (a
+ * steer into the resumed turn, a wake added to the chain) and `size === 0`
+ * would stop standing for "died in the restart". `autoRule` refuses it before
+ * any lookup, so it is never live by construction.
+ */
+const RESTORED_MARK_GRANT = "\u0000restored";
+
 export class HostedSession implements TitleGateMember {
   readonly id: string;
   /**
@@ -1212,8 +1223,9 @@ export class HostedSession implements TitleGateMember {
    * only if every one of them is a live, flagged grant. Marked at ACCEPTANCE,
    * like `ownerTurns`, but never dropped at turn end: a detached child's later
    * ask carries its spawn turn. Dies with the session; the OPEN turn's mark is
-   * persisted (sidecar v7) as an EMPTY set — no grant survives a restart — so a
-   * resumed web turn is never auto-answered.
+   * persisted (sidecar v7) WITHOUT its grants — a reload seeds it with
+   * `RESTORED_MARK_GRANT`, never live — so a resumed web turn is never
+   * auto-answered.
    */
   private readonly untrustedTurns = new Map<string, Set<string>>();
   /**
@@ -1626,13 +1638,16 @@ export class HostedSession implements TitleGateMember {
     this.autoAccept = restored?.autoAccept === true;
     this.pinnedAt = restored?.pinnedAt;
     // Before the resumed turn runs (below): its re-asks stay a person's.
-    // A restored mark seeds an EMPTY grant set: no grant survives a restart
-    // (docs/feat/web-grant-auto-accept.md decision 3), so a resumed web turn
-    // re-asks and waits for a person.
+    // A restored mark is seeded with a NEVER-LIVE grant: no grant survives a
+    // restart (docs/feat/web-grant-auto-accept.md decisions 3/7), so a resumed
+    // web turn re-asks and waits for a person — and keeps waiting when a live
+    // grant later joins the mark (a steer into it). The same for a carried
+    // chain: a wake after it inherits the sentinel through `chainGrants`.
     for (const turnId of restored?.untrusted?.turns ?? []) {
-      this.untrustedTurns.set(turnId, new Set());
+      this.untrustedTurns.set(turnId, new Set([RESTORED_MARK_GRANT]));
     }
     this.untrustedChain = restored?.untrusted?.chain === true;
+    if (this.untrustedChain) this.chainGrants.add(RESTORED_MARK_GRANT);
     // The switches a restart reloads (before the log's first segment, which
     // states them again: `logSegmentFacts`). A reload CONTINUES the session, so
     // the RECORD wins (docs/feat/tool-toggles.md Q4) — and "no entry" means
@@ -2322,11 +2337,15 @@ export class HostedSession implements TitleGateMember {
     // laptop rules: the flag is permission to follow the session's
     // auto-accept, not an auto-accept of its own. Read live at each
     // evaluation, never cached, so a switch-off/revoke/expiry applies to the
-    // NEXT ask. A mark restored from disk holds an empty set → a person.
+    // NEXT ask. A restored mark carries RESTORED_MARK_GRANT (never live), which
+    // keeps it human even after a live grant joins it (a steer).
     const grants = turnId !== undefined ? this.untrustedTurns.get(turnId) : undefined;
     if (grants !== undefined) {
       if (grants.size === 0) return undefined;
       for (const grantId of grants) {
+        // The sentinel is refused HERE, not left to the store's lookup: a
+        // restored mark is a person's whatever the lookup would say.
+        if (grantId === RESTORED_MARK_GRANT) return undefined;
         if (!this.webGrantAutoAccept(grantId)) return undefined;
       }
     }

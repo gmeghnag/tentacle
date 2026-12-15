@@ -436,6 +436,48 @@ Implemented A + C. `scripts/mockup-kit.ts inline` fails in this worktree
 
 *— executor (GLM 5.3), 2026-12-15*
 
+### Fix round 1
+
+Review round 1's two findings, both fixed; the nit was already gone.
+
+1. **MEDIUM (restored mark vs. a joining grant) — FIXED.**
+   `packages/daemon/src/hosted-session.ts:1135` adds `RESTORED_MARK_GRANT`
+   (`"\u0000restored"`); the constructor seeds a restored turn's set with it
+   (`:1647`) and, when the chain is restored, adds it to `chainGrants` (`:1650`);
+   `autoRule` refuses it BEFORE the store lookup (`:2348`), so it is never live
+   whatever the lookup would say. A steer or a wake that joins the mark
+   therefore cannot revive it. (Having the lookup decide was not enough: the
+   tests' fakes answer `true` for any id, which is also the honest shape of a
+   future store bug.)
+2. **MEDIUM (lint red) — FIXED.** `biome check --write` on
+   `packages/daemon/test/browser-auto-approve.test.ts` (formatting only).
+
+**Tests added** (`web-autoaccept.test.ts`, T1-T8 describe): **T5b** a live,
+flagged grant steering the resumed turn leaves `autoAnswers(baseAsk, "T1")`
+false and the tool unrun; **T5c** a carried `chain` stays tainted after a live
+flagged browser turn — the wake's ask is not auto-answered.
+
+**Red before green** (pre-fix shape restored in place, then reverted —
+`new Set()`, no chain sentinel):
+`(fail) T5b … Expected: false / Received: true` and
+`(fail) T5c … + "askme"`, `2 pass 1 fail` (`-t "T5"`).
+
+**Mutations** (one at a time, reverted; `bun test … -t "T5"`):
+- M1 `new Set()` again (keep the chain sentinel + refusal) → T5b red (the
+  probe), T5/T5c pass: `2 pass 1 fail`.
+- M2 drop `chainGrants.add(RESTORED_MARK_GRANT)` → T5c red (`+ "askme"`),
+  `2 pass 1 fail`.
+- M3 drop the sentinel refusal, keep both seeds → T5, T5b, T5c red,
+  `0 pass 3 fail`.
+
+**Gate (narrow, mine):** `web-autoaccept` 23, `browser-auto-approve` +
+`web-grant-auto-accept-journey` + `web-grant-rpc` + `daemon-state-untrusted` —
+**45 pass / 0 fail** together; `bunx biome check` on the three touched files
+clean. The full gate (`bun run check`) and the simulator gate are run by the
+orchestrator's script, not here.
+
+*— GLM 5.3, 2026-12-15*
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-15* (fresh context; same model family as the planner, not the executor)

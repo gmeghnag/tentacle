@@ -540,6 +540,97 @@ describe("T1-T8: a browser grant's auto-accept flag", () => {
     expect(second.runs).toEqual([]);
   });
 
+  test("T5b a live flagged grant STEERING the resumed turn does not revive it", async () => {
+    // Mutation: seed a restored mark with an empty set (the shape before fix
+    // round 1) instead of the never-live sentinel → red (the steer adds `g2`
+    // to that same set, and the lookup below says every grant is ON).
+    const store = new SpyDaemonStore();
+    const first = rig([[call("c1", "askme"), done]], { store, grants: () => false });
+    const phone = client();
+    const { hosted } = first.host.open({ sessionId: "S", create: true }, phone.attachment);
+    hosted.setAutoAccept(true, "phone");
+    hosted.prompt("T1", go, undefined, undefined, undefined, undefined, undefined, undefined, [
+      "g1",
+    ]);
+    await until(() => phone.asks.length === 1);
+    await hosted.persisted();
+    const record = store.durable.get(hosted.id);
+    if (!record) throw new Error("nothing durable");
+    expect(record.untrusted).toEqual({ turns: ["T1"], chain: true });
+
+    // The restarted daemon's lookup says EVERY grant is live and flagged.
+    const second = rig([[call("c1", "askme"), done]], {
+      store: new SpyDaemonStore(),
+      grants: () => true,
+    });
+    const restored = second.host.restore(record);
+    await settle(10);
+    expect(restored.running).toBe(true);
+    const web2 = await dial(second.host, WEB2);
+    await web2.peer.request("session/enqueue", {
+      sessionId: "S",
+      id: "s1",
+      turnId: "T1",
+      text: "also do x",
+    });
+    await settle(10);
+    // The exact property: the steer joined the mark, it is still a person's.
+    expect(priv(restored).autoAnswers(baseAsk, "T1")).toBe(false);
+    await settle(10);
+    expect(second.runs).toEqual([]);
+    expect(restored.running).toBe(true);
+  });
+
+  test("T5c a carried chain stays tainted after a live flagged browser turn", async () => {
+    // Mutation: seed a restored `chain` without the sentinel in `chainGrants`
+    // → red (a later wake is marked with `g2` alone and is auto-answered).
+    const store = new SpyDaemonStore();
+    const first = rig(
+      [
+        [call("c1", "askme"), done],
+        [text("end"), done],
+      ],
+      {
+        store,
+        grants: () => false,
+      },
+    );
+    const phone = client();
+    const { hosted } = first.host.open({ sessionId: "S", create: true }, phone.attachment);
+    hosted.setAutoAccept(true, "phone");
+    hosted.prompt("T1", go, undefined, undefined, undefined, undefined, undefined, undefined, [
+      "g1",
+    ]);
+    await until(() => phone.asks.length === 1);
+    hosted.resolvePermission(phone.asks[0]?.requestId ?? "", "allow_once");
+    await until(() => !hosted.running);
+    await hosted.persisted();
+    const record = store.durable.get(hosted.id);
+    if (!record) throw new Error("nothing durable");
+    // The turn ended, the chain it tainted is what the sidecar keeps.
+    expect(record.untrusted).toEqual({ turns: [], chain: true });
+
+    const second = rig(
+      [
+        [text("hi"), done],
+        [call("c1", "askme"), done],
+        [text("end"), done],
+      ],
+      { store: new SpyDaemonStore(), grants: () => true },
+    );
+    const restored = second.host.restore(record);
+    await settle(10);
+    expect(restored.running).toBe(false);
+    const web2 = await dial(second.host, WEB2);
+    await web2.peer.request("session/prompt", { sessionId: "S", turnId: "t2", content: go });
+    await until(() => !restored.running);
+    // A wake after that browser's turn inherits the chain — and the sentinel.
+    priv(restored).fireSchedule({ id: "j1", spec: "every 1h", prompt: "tick", fires: 1 }, []);
+    await settle(30);
+    expect(second.runs).toEqual([]);
+    expect(restored.running).toBe(true);
+  });
+
   test("T6 switching OFF mid-turn: the first ask is answered, the next one of the SAME turn waits", async () => {
     // Mutation: cache the flag on the turn (read once in `markOrigin`) → red
     // (the second ask is answered too).
