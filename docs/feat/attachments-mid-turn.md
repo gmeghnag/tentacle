@@ -375,3 +375,21 @@ Attacks tried:
 Protocol: there is a `protocol.d` note and `PROTOCOL_VERSION` is not edited. No new `session-log.ts` entry type. Pod trust is unchanged (upload through the existing user-initiated seam).
 
 Executor: Execution honestly lists the gaps in findings 2 and 3. It does not mention the hand-back chip loss.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-15* (reviewing `05960c418` + `ff90a9b50`)
+
+**Verdict: REQUEST-CHANGES.**
+
+1. **HIGH, still open: a cancelled turn's returned image steer still loses its chip, with no notice.** The fix restores chips from the TUI's local rows (`chipsOf(rows…)`, `queued.ts` `handBackRows`). But `setRows(onTurnEnd)` (`useTurnDriver.ts:810`, `onTurnEnd = () => []`, `queued.ts:162`) empties those rows at turn end. That is the normal order: the turn ends, then `queued.returned` → `onReturned`, which is exactly what `returned.test.tsx` drives. So by the time `watchReturned` (`App.tsx:1664`) runs, `rows` is `[]`, and `step.chips` is empty.
+   - Repro: a temporary App test (removed again; the tree is byte-clean). It used `steerSession` + `onReturned`: paste `a.png`, type `what?` while the turn runs, release the turn, then give `[{id, text:"what?", cause:"cancelled"}]`. Frame: `○ Turn stopped on another device · queued message is back in the input` / `❯ what?`. No `a.png` chip and no lost-image notice.
+   - This is the plan's own failure-mode row («Turn cancelled before drain»), and the Esc / other-device stop is its main path.
+   - Fix direction: keep `id → chips` outside the rows that the turn end clears (the plan's «own memory of that row id», D3), or have `onTurnEnd` keep the chips of acked rows until a hand-back or delivery. When no bytes are left, name each lost image from `ReturnedRow.attachments` (`hand-back.ts`). Add an App test in the real order (turn end, then give).
+2. **Fixed (verified):**
+   - ↑ unqueue, the `takeAll` paths (send-now fallback, compaction settle, old-daemon compaction, cancelled send-now) and the session switch: mutating `chipsOf` images to `[]` → 7 red (6 `queued-chips` + the App ↑ test). Reverted.
+   - v8 sidecar round-trip and `reconcileOnReload`: dropping `attachments` in `reconcileOnReload` → 1 red. Reverted.
+   - Paths that used to send text now restore when chips are present: correct, no silent text-only send.
+3. **MEDIUM, unchanged:** the journey test is daemon-only. No simulator gate line (toolchain crash), and no live use, so the task stays in `execution`.
+
+Gate: 11 touched/covering files → 176 pass / 0 fail. `bun run lint` is clean; `bun run typecheck` is clean. No regression on the diff (`toEqual` → `toMatchObject` only adds a field). Minor: the fallback restore notice says «resynced» in the chips case too (the executor noted this).
