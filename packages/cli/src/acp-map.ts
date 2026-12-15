@@ -17,7 +17,11 @@ import type {
   PermissionOption,
   RequestPermissionRequest,
   RequestPermissionResponse,
+  SessionConfigOption,
+  SessionConfigSelectOption,
+  SessionConfigSelectOptions,
   SessionInfo,
+  SessionModeState,
   SessionUpdate,
   StopReason,
   ToolCallLocation,
@@ -28,6 +32,7 @@ import type { AgentEvent, AgentStopReason } from "@tentacle/agent";
 import type { BackgroundExitNotice, EndReason } from "@tentacle/client";
 import type { McpServerConfig } from "@tentacle/config";
 import {
+  type ChatMessage,
   DISMISSED,
   type PermissionRequest,
   type PermissionResponse,
@@ -37,6 +42,7 @@ import {
   IMAGE_MIME_TYPES,
   MAX_ATTACHMENTS_PER_MESSAGE,
   MAX_IMAGE_BYTES,
+  type ModelsResult,
   type SessionListEntry,
   isKnownImageType,
 } from "@tentacle/protocol";
@@ -95,8 +101,9 @@ export function agentInfo(version: string, place: AcpPlaceKind = "daemon"): Init
   return {
     protocolVersion: ACP_PROTOCOL_VERSION,
     agentCapabilities: {
-      // v1b: list, resume and close; `load` (with replay) stays v2e.
-      loadSession: false,
+      // v1b: list, resume and close; v2e: load, with a replay (this SDK
+      // declares `load` through `loadSession` alone — no session capability).
+      loadSession: true,
       sessionCapabilities: { list: {}, resume: {}, close: {} },
       // acp-images: an editor's pasted image rides the blob/`attachment` path
       // the TUI already uses; a session whose model has no vision refuses it
@@ -114,6 +121,167 @@ export function agentInfo(version: string, place: AcpPlaceKind = "daemon"): Init
 
 /** Where `tentacle acp` runs its sessions: the project's daemon, or this process (`--local`). */
 export type AcpPlaceKind = "daemon" | "local";
+
+/** The mode ids (OD1): tentacle has one switch, so exactly two, and no invented plan mode. */
+export const ACP_MODE_DEFAULT = "default";
+export const ACP_MODE_AUTO_ACCEPT = "auto-accept";
+
+/** `modes` on a `session/new`, `session/load` or `session/resume` answer. */
+export function modeState(on: boolean): SessionModeState {
+  return {
+    currentModeId: on ? ACP_MODE_AUTO_ACCEPT : ACP_MODE_DEFAULT,
+    availableModes: [
+      { id: ACP_MODE_DEFAULT, name: "Ask", description: "every tool call is asked" },
+      {
+        id: ACP_MODE_AUTO_ACCEPT,
+        name: "Auto-accept",
+        description: "tool calls the session may auto-accept run without asking",
+      },
+    ],
+  };
+}
+
+/** An ACP mode id → the switch's value; `undefined` = unknown (the caller answers `-32602`). */
+export function modeOf(modeId: string): boolean | undefined {
+  if (modeId === ACP_MODE_DEFAULT) {
+    return false;
+  }
+  if (modeId === ACP_MODE_AUTO_ACCEPT) {
+    return true;
+  }
+  return undefined;
+}
+
+/** The `configOptions` ids: the same switch, and the model a daemon place may switch. */
+export const MODE_CONFIG_ID = "mode";
+export const MODEL_CONFIG_ID = "model";
+/** `set_config_option{model}`'s value for the run's start model (`/model default`). */
+export const DEFAULT_MODEL_VALUE = "default";
+
+/** A model switch as `setModel` takes it: the start, an entry's name, or a discovered pick. */
+export type ModelPick = string | { readonly provider: string; readonly id: string } | null;
+
+/**
+ * OD2: the switch in BOTH shapes — ACP `modes` and a `mode` config option — over
+ * one value. `models` undefined: the local place advertises no model option
+ * (OD4), so its editor cannot ask for one it cannot honour.
+ */
+export function configOptions(
+  autoAccept: boolean,
+  models: ModelsResult | null | undefined,
+): SessionConfigOption[] {
+  const options: SessionConfigOption[] = [
+    {
+      id: MODE_CONFIG_ID,
+      name: "Mode",
+      category: "mode",
+      type: "select",
+      currentValue: autoAccept ? ACP_MODE_AUTO_ACCEPT : ACP_MODE_DEFAULT,
+      options: [
+        { value: ACP_MODE_DEFAULT, name: "Ask" },
+        { value: ACP_MODE_AUTO_ACCEPT, name: "Auto-accept" },
+      ],
+    },
+  ];
+  if (models !== null && models !== undefined) {
+    options.push(modelOption(models));
+  }
+  return options;
+}
+
+/** The value `models` is actually on: the discovered pick, the active entry, else the start. */
+function currentModelValue(models: ModelsResult): string {
+  const target = models.activeTarget;
+  if (target !== undefined) {
+    return `${target.provider}/${target.id}`;
+  }
+  // An entry the session switched to (`set_model`) is a listed value by name.
+  if (models.active !== null) {
+    return models.active;
+  }
+  if (models.startTarget !== undefined) {
+    return `${models.startTarget.provider}/${models.startTarget.id}`;
+  }
+  return models.start.entry ?? DEFAULT_MODEL_VALUE;
+}
+
+/**
+ * The `model` option: `default` (the start model), the config's entries, then
+ * the catalogue's groups. A selected value the list does not carry is ADDED,
+ * so the editor never renders a current value no row names.
+ */
+function modelOption(models: ModelsResult): SessionConfigOption {
+  const current = currentModelValue(models);
+  const configured: SessionConfigSelectOption[] = [
+    {
+      value: DEFAULT_MODEL_VALUE,
+      name: `Default (${untrustedText(models.start.entry ?? models.start.model)})`,
+    },
+    ...models.entries.map((entry) => ({ value: entry.name, name: untrustedText(entry.name) })),
+  ];
+  const groups = models.groups ?? [];
+  const rows: Array<{ readonly value: string }> =
+    groups.length === 0
+      ? configured
+      : groups.flatMap((group) =>
+          group.models.map((row) => ({ value: `${group.provider}/${row.id}` })),
+        );
+  const missing = [...configured.map((o) => o.value), ...rows.map((r) => r.value)].includes(current)
+    ? []
+    : [{ value: current, name: untrustedText(current) }];
+  let options: SessionConfigSelectOptions;
+  if (groups.length === 0) {
+    options = [...configured, ...missing];
+  } else {
+    options = [
+      { group: "configured", name: "Configured", options: [...configured, ...missing] },
+      ...groups.map((group) => ({
+        group: untrustedText(group.provider),
+        name: untrustedText(group.provider),
+        options: group.models.map((row) => ({
+          value: `${group.provider}/${row.id}`,
+          name: untrustedText(row.alias === undefined ? row.id : `${row.alias} (${row.id})`),
+          ...(row.description === undefined ? {} : { description: untrustedText(row.description) }),
+        })),
+      })),
+    ];
+  }
+  return {
+    id: MODEL_CONFIG_ID,
+    name: "Model",
+    category: "model",
+    type: "select",
+    currentValue: current,
+    options,
+  };
+}
+
+/**
+ * A `set_config_option{model}` value → `setModel`'s argument. `undefined` = not
+ * a value this session's list carries (the caller answers `-32602`).
+ */
+export function modelPickOf(
+  value: string,
+  models: ModelsResult | null | undefined,
+): ModelPick | undefined {
+  if (value === DEFAULT_MODEL_VALUE) {
+    return null;
+  }
+  if (models === null || models === undefined) {
+    return undefined;
+  }
+  if (models.entries.some((entry) => entry.name === value)) {
+    return value;
+  }
+  for (const group of models.groups ?? []) {
+    for (const row of group.models) {
+      if (`${group.provider}/${row.id}` === value) {
+        return { provider: group.provider, id: row.id };
+      }
+    }
+  }
+  return undefined;
+}
 
 /** An ACP `session/new`'s `mcpServers` entry, as the SDK validated it. */
 export type AcpMcpServer = NewSessionRequest["mcpServers"][number];
@@ -733,6 +901,72 @@ export function eventToUpdates(event: AgentEvent, state: MapState): SessionUpdat
     default:
       return [];
   }
+}
+
+/** A stored assistant message's thinking, as replayable text (`openai` only). */
+function reasoningText(message: ChatMessage): string {
+  const body = message.reasoning?.body;
+  return body !== undefined && body.format === "openai" ? body.text : "";
+}
+
+/** How many images a replayed user message carried, as its one marker line. */
+function attachmentMarker(message: ChatMessage): string {
+  const images = message.attachments?.length ?? 0;
+  return images === 0 ? "" : `\n[${images} image${images === 1 ? "" : "s"} attached]`;
+}
+
+/**
+ * `session/load`'s replay (v2e): the whole stored transcript, in order — each
+ * message rebuilt as the events the live turn would have raised, then shaped
+ * by the SAME table (`eventToUpdates`), so a replayed call and a live one are
+ * one shape. A `system` message is skipped (the model's own scaffolding), and
+ * an attachment is its marker: the replay carries no bytes.
+ */
+export function historyUpdates(messages: readonly ChatMessage[], state: MapState): SessionUpdate[] {
+  const updates: SessionUpdate[] = [];
+  const names = new Map<string, string>();
+  const add = (event: AgentEvent): void => {
+    updates.push(...eventToUpdates(event, state));
+  };
+  for (const message of messages) {
+    if (message.role === "system") {
+      continue;
+    }
+    if (message.role === "user") {
+      updates.push({
+        sessionUpdate: "user_message_chunk",
+        content: textBlock(`${message.content}${attachmentMarker(message)}`),
+      });
+      continue;
+    }
+    if (message.role === "assistant") {
+      const thinking = reasoningText(message);
+      if (thinking !== "") {
+        add({ type: "reasoning", delta: thinking });
+      }
+      if (message.content !== "") {
+        add({ type: "text", delta: message.content });
+      }
+      for (const call of message.toolCalls ?? []) {
+        names.set(call.id, call.name);
+        add({ type: "tool_start", id: call.id, name: call.name, arguments: call.arguments });
+      }
+      continue;
+    }
+    // A tool message: its result, under the call the transcript announced.
+    if (message.toolCallId !== undefined) {
+      add({
+        type: "tool_result",
+        id: message.toolCallId,
+        name: names.get(message.toolCallId) ?? "tool",
+        result: {
+          content: message.content,
+          ...(message.isError === true ? { isError: true } : {}),
+        },
+      });
+    }
+  }
+  return updates;
 }
 
 /** Why the turn stopped, in ACP's vocabulary. */

@@ -20,12 +20,22 @@ import {
   PermissionBroker,
   type StreamEvent,
 } from "@tentacle/core";
-import { Connection, type ImagePolicy, SessionHost } from "@tentacle/daemon";
+import {
+  Connection,
+  type ImagePolicy,
+  type ModelSwitch,
+  type ModelsCatalogue,
+  SessionHost,
+} from "@tentacle/daemon";
 import { ToolRegistry, fsWriteTool } from "@tentacle/tools";
 import { type DuplexChannel, createChannelPair } from "@tentacle/transport";
 import { acpMain } from "../src/acp.ts";
 import type { TentacleConfig } from "../src/config.ts";
-import { createLocalRuntime } from "../src/local-runtime.ts";
+import {
+  type LocalRuntime,
+  type PersistingController,
+  createLocalRuntime,
+} from "../src/local-runtime.ts";
 import { SessionSaver } from "../src/session-saver.ts";
 
 /** One model round: its events, optionally held behind a gate. */
@@ -85,6 +95,33 @@ export class Scripted implements ModelProvider {
       yield event;
     }
   }
+}
+
+/**
+ * The daemon's `/model` switch over the rig's catalogue (v2e): without it a
+ * hosted session's `models()`/`set_model` is `switchingUnavailable`, so the
+ * model option's success path could never be exercised (Review round 1).
+ */
+function catalogueSwitch(catalogue: ModelsCatalogue): ModelSwitch {
+  let active: string | null = null;
+  return {
+    current: () => active,
+    select: (pick) => {
+      if (pick === null) {
+        active = null;
+        return { model: catalogue.start.model, contextWindow: catalogue.start.contextWindow };
+      }
+      if (typeof pick !== "string") {
+        throw new Error("the rig's catalogue lists no discovered pick");
+      }
+      const entry = catalogue.entries.find((candidate) => candidate.name === pick);
+      if (entry === undefined) {
+        throw new Error(`no models entry ${JSON.stringify(pick)}`);
+      }
+      active = pick;
+      return { model: entry.model, contextWindow: entry.contextWindow };
+    },
+  };
 }
 
 /** The daemon's OWN broker: a single-broker break would let it answer. */
@@ -148,9 +185,9 @@ export interface AcpRig {
   /** The editor writes one NDJSON frame. */
   send(frame: object): Promise<void>;
   /** Poll the very condition the next assertion reads (AGENTS §9: no sleeps). */
-  waitFor<T>(check: () => T | undefined, what: string | (() => string)): Promise<T>;
+  waitFor<T>(check: () => T | undefined, what: string | (() => string), ms?: number): Promise<T>;
   /** The response frame for one request id. */
-  reply(id: number, what?: string): Promise<Frame>;
+  reply(id: number, what?: string, ms?: number): Promise<Frame>;
   /** The first frame with this method (an update or an ask). */
   frameOf(method: string): Promise<Frame>;
   /** Close the editor's stdin; the adapter must detach and exit 0. */
@@ -160,7 +197,11 @@ export interface AcpRig {
 }
 
 /** A second client of the same daemon (the phone / the TUI), with its real `initialize`. */
-export async function secondClient(host: SessionHost): Promise<{
+export async function secondClient(
+  host: SessionHost,
+  /** Unset: it ASKS a person (a held ask). `new PermissionBroker()`: it answers its own. */
+  permissions: PermissionBroker = new PermissionBroker(undefined, { holdUntilSet: true }),
+): Promise<{
   readonly client: RemoteClient;
   /** Open one session and run one turn through it; the daemon's uid. */
   runTurn(body: string): Promise<string>;
@@ -170,12 +211,9 @@ export async function secondClient(host: SessionHost): Promise<{
   const connection = new Connection(daemonCh, host);
   // A real TUI/phone ASKS a person: its broker HOLDS an ask (the default
   // `allowAll` would auto-answer, and the editor would never see its own ask).
-  const client = new RemoteClient(
-    clientCh,
-    new PermissionBroker(undefined, { holdUntilSet: true }),
-    undefined,
-    { clientInfo: { name: "tentacle", version: "1.2.3" } },
-  );
+  const client = new RemoteClient(clientCh, permissions, undefined, {
+    clientInfo: { name: "tentacle", version: "1.2.3" },
+  });
   await client.initialize();
   return {
     client,
@@ -208,11 +246,19 @@ export async function startAcpRig(
     readonly onSaveDrain?: () => void;
     /** What this daemon does with image prompts (acp-images); unset = off. */
     readonly images?: ImagePolicy;
+    /** The daemon's `/model` catalogue (v2e): unset = it lists none. */
+    readonly models?: ModelsCatalogue;
     /**
      * Holds the FIRST `blob/open` call until its `hold` resolves (acp-images:
      * the deterministic "cancel during the upload" step — never a sleep).
      */
     readonly uploadGate?: { readonly hold: Promise<void>; readonly entered: () => void };
+    /**
+     * v2e L4: the daemon's history never reaches the watcher (the load's replay
+     * wait must bound). Wrapped here, on the RUNTIME: the wire carries it as a
+     * paged `session/log` read, not one frame, so this is the honest cut.
+     */
+    readonly dropHistory?: boolean;
   } = {},
 ): Promise<AcpRig> {
   // A factory gives each SESSION its own script: a shared instance queues every
@@ -226,6 +272,11 @@ export async function startAcpRig(
   const host = new SessionHost({
     defaultCwd: dir,
     ...(options.images === undefined ? {} : { images: options.images }),
+    // Production `serve` (v2e): the switch is SHARED (an OpenResult carries it,
+    // and `session/set_auto_accept` lands) and `/model` is answered.
+    sharedAutoAccept: true,
+    answersAutoAccept: true,
+    ...(options.models === undefined ? {} : { models: () => options.models as ModelsCatalogue }),
     createAgent: (_cwd, ctx) => ({
       agent: new Agent({
         model: modelOf(),
@@ -235,6 +286,7 @@ export async function startAcpRig(
         ...(ctx.attachments === undefined ? {} : { attachments: ctx.attachments }),
       }),
       permissions: spy,
+      ...(options.models === undefined ? {} : { modelSwitch: catalogueSwitch(options.models) }),
     }),
   });
   return wireEditor({
@@ -247,6 +299,8 @@ export async function startAcpRig(
     onSaveDrain: options.onSaveDrain,
     images: options.images,
     uploadGate: options.uploadGate,
+    models: options.models,
+    dropHistory: options.dropHistory,
   });
 }
 
@@ -260,6 +314,8 @@ interface WireDeps {
   readonly onSaveDrain?: () => void;
   readonly images?: ImagePolicy;
   readonly uploadGate?: { readonly hold: Promise<void>; readonly entered: () => void };
+  readonly models?: ModelsCatalogue;
+  readonly dropHistory?: boolean;
 }
 
 /**
@@ -298,8 +354,7 @@ function countBlobOpen(channel: DuplexChannel, into: string[]): DuplexChannel {
   };
 }
 
-/** One `tentacle acp` PROCESS on an existing daemon: its own channel pair and stdio pair. */
-async function wireEditor({
+/** One `tentacle acp` PROCESS on an existing daemon: its own channel pair and stdio pair. */ async function wireEditor({
   dir,
   host,
   spy,
@@ -309,6 +364,8 @@ async function wireEditor({
   onSaveDrain,
   images,
   uploadGate,
+  models,
+  dropHistory,
 }: WireDeps): Promise<AcpRig> {
   const [daemonCh, clientCh] = createChannelPair();
   const connection = new Connection(daemonCh, host);
@@ -335,9 +392,8 @@ async function wireEditor({
       ...stdio,
       version: "1.2.3",
       loadConfig: async () => ({ cwd: dir, contextWindow: 1000 }) as unknown as TentacleConfig,
-      dial: async (deps) => ({
-        kind: "built",
-        runtime: await createLocalRuntime({
+      dial: async (deps) => {
+        const runtime = await createLocalRuntime({
           channel,
           disposeTransport: () => connection.close(),
           // ONE broker (AGENTS §7): the dial seam hands the runtime the adapter's own.
@@ -348,8 +404,17 @@ async function wireEditor({
           cwd: dir,
           model: "m",
           resume: null,
-        }),
-      }),
+          // Production (`daemon-dial.ts`): a `serve` daemon owns this session's
+          // switch and its model, and both are SHARED (v2e).
+          daemonKind: "serve",
+          sharedAutoAccept: true,
+          daemonWakes: true,
+        });
+        return {
+          kind: "built",
+          runtime: dropHistory === true ? withoutHistory(runtime) : runtime,
+        };
+      },
     }),
   );
   return {
@@ -360,7 +425,19 @@ async function wireEditor({
     writes,
     blobOpens,
     restart: () =>
-      wireEditor({ dir, host, spy, tools, modelOf, saveGate, onSaveDrain, images, uploadGate }),
+      wireEditor({
+        dir,
+        host,
+        spy,
+        tools,
+        modelOf,
+        saveGate,
+        onSaveDrain,
+        images,
+        uploadGate,
+        models,
+        dropHistory,
+      }),
   };
 }
 
@@ -369,10 +446,43 @@ export interface FakeEditor {
   readonly frames: Frame[];
   readonly errors: string[];
   send(frame: object): Promise<void>;
-  waitFor<T>(check: () => T | undefined, what: string | (() => string)): Promise<T>;
-  reply(id: number, what?: string): Promise<Frame>;
+  waitFor<T>(check: () => T | undefined, what: string | (() => string), ms?: number): Promise<T>;
+  reply(id: number, what?: string, ms?: number): Promise<Frame>;
   frameOf(method: string): Promise<Frame>;
   close(): Promise<number>;
+}
+
+/**
+ * v2e L4's cut: the daemon's history never reaches the watcher. A runtime whose
+ * `createSession` hands out a controller that FILTERS the `history` activity —
+ * the adapter's replay wait must then bound itself (the real one arrives on
+ * `session/log`, read through the client, so there is no single frame to drop).
+ */
+function withoutHistory(runtime: LocalRuntime): LocalRuntime {
+  const controllerOf = (controller: PersistingController): PersistingController =>
+    new Proxy(controller, {
+      get(target, prop) {
+        if (prop === "watch") {
+          return (listener: (activity: { readonly kind: string }) => void): (() => void) =>
+            target.watch((activity) => {
+              if (activity.kind !== "history") {
+                listener(activity);
+              }
+            });
+        }
+        const value = Reflect.get(target, prop, target) as unknown;
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+  return new Proxy(runtime, {
+    get(target, prop) {
+      if (prop === "createSession") {
+        return () => controllerOf(target.createSession());
+      }
+      const value = Reflect.get(target, prop, target) as unknown;
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
 }
 
 /** Run one `acpMain` (given its stdio and `err`) behind a fake editor. */
@@ -409,12 +519,16 @@ export function fakeEditor(
     }
   })();
 
-  const waitFor = <T>(check: () => T | undefined, what: string | (() => string)): Promise<T> =>
+  const waitFor = <T>(
+    check: () => T | undefined,
+    what: string | (() => string),
+    ms = 5000,
+  ): Promise<T> =>
     new Promise<T>((resolve, reject) => {
       const timer = setTimeout(
         () =>
           reject(new Error(`timed out waiting for ${typeof what === "function" ? what() : what}`)),
-        5000,
+        ms,
       );
       const tick = (): void => {
         const value = check();
@@ -442,10 +556,11 @@ export function fakeEditor(
       await editorIn.write(new TextEncoder().encode(`${JSON.stringify(frame)}\n`));
     },
     waitFor,
-    reply: (id, what = `the response to ${id}`) =>
+    reply: (id, what = `the response to ${id}`, ms = 5000) =>
       waitFor(
         () => frames.find((f) => f.id === id),
         () => `${what} (${dump()})`,
+        ms,
       ),
     frameOf: (method) =>
       waitFor(

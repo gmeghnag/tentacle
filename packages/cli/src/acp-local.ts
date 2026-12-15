@@ -7,6 +7,7 @@
  * TUI's worker saves them. WIRING ONLY: the shapes are `acp-map.ts`'s.
  */
 import {
+  type ChatMessage,
   type ModelProvider,
   type Notice,
   type PermissionBroker,
@@ -34,6 +35,8 @@ export interface PlacedSession {
   readonly lines: readonly string[];
   /** End this editor's hold on the session (a detach, or — local — its end). */
   close(): Promise<void>;
+  /** `session/load` only (v2e): the resume's whole transcript, replayed by `acp.ts`. */
+  readonly history?: readonly ChatMessage[];
 }
 
 export interface LocalPlaceDeps {
@@ -135,6 +138,7 @@ export function localPlace(deps: LocalPlaceDeps): LocalPlace {
     config: TentacleConfig,
     editor: readonly AcpMcpServer[],
     resume: Awaited<ReturnType<typeof readSessionRecord>>,
+    history?: readonly ChatMessage[],
   ): Promise<PlacedSession> => {
     const { mcp, lines } = await connect(config, editor);
     let runtime: LocalRuntime;
@@ -177,7 +181,7 @@ export function localPlace(deps: LocalPlaceDeps): LocalPlace {
       return closing;
     };
     live.add(close);
-    return { controller, lines, close };
+    return { controller, lines, close, ...(history === undefined ? {} : { history }) };
   };
 
   return {
@@ -203,7 +207,7 @@ export function localPlace(deps: LocalPlaceDeps): LocalPlace {
         { root: sessionsRoot(config.configDir), cwd: config.cwd },
         id,
       );
-      return record === null ? null : build(config, editor, record);
+      return record === null ? null : build(config, editor, record, record.messages);
     },
 
     async release() {

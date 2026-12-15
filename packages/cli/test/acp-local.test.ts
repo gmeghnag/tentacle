@@ -114,6 +114,37 @@ const linesOf = (editor: FakeEditor, sessionId: string): string[] =>
     .filter((f) => f.method === "session/update" && f.params?.sessionId === sessionId)
     .map((f) => (f.params?.update as { content?: { text?: string } }).content?.text ?? "");
 
+/** The wire index of the first update whose text contains `needle`. */
+const indexOfChunk = (editor: FakeEditor, needle: string): number =>
+  editor.frames.findIndex((f) =>
+    ((f.params?.update as { content?: { text?: string } })?.content?.text ?? "").includes(needle),
+  );
+
+/** The wire index of a response, by request id. */
+const indexOfReply = (editor: FakeEditor, id: number): number =>
+  editor.frames.findIndex((f) => f.id === id && f.result !== undefined);
+
+const load = (id: number, sessionId: string): object => ({
+  jsonrpc: "2.0",
+  id,
+  method: "session/load",
+  params: { sessionId, cwd: project, mcpServers: [] },
+});
+
+const setMode = (id: number, sessionId: string, modeId: string): object => ({
+  jsonrpc: "2.0",
+  id,
+  method: "session/set_mode",
+  params: { sessionId, modeId },
+});
+
+const setConfig = (id: number, sessionId: string, configId: string, value: unknown): object => ({
+  jsonrpc: "2.0",
+  id,
+  method: "session/set_config_option",
+  params: { sessionId, configId, value },
+});
+
 test("initialize: --local advertises the editor's MCP (http, no sse)", async () => {
   const editor = startLocal(() => new Scripted([[done]]));
   await editor.send(initialize());
@@ -166,7 +197,10 @@ test("JOURNEY: ask → approve in the editor → file written → EOF → saved 
     method: "session/resume",
     params: { sessionId, cwd: project, mcpServers: [] },
   });
-  expect((await b.reply(3)).result).toEqual({});
+  expect((await b.reply(3)).result).toMatchObject({
+    modes: { currentModeId: "default" },
+    configOptions: [{ id: "mode" }],
+  });
   // No replayed chunk of turn 1 (only the place line).
   expect(linesOf(b, sessionId).join("\n")).not.toContain("written");
   await b.send(prompt(4, sessionId, "and now?"));
@@ -175,6 +209,74 @@ test("JOURNEY: ask → approve in the editor → file written → EOF → saved 
   expect(seen).toContain("write out.txt");
   expect(seen).toContain("written");
   expect(await b.close()).toBe(0);
+}, 20000);
+
+test("v2e: --local session/load replays the FILE's transcript, and only then answers", async () => {
+  // Process A leaves a saved session: one turn, two messages on disk.
+  const a = startLocal(() => new Scripted([[text("the answer"), done]]));
+  const sessionId = await open(a);
+  await a.send(prompt(3, sessionId, "first question"));
+  expect((await a.reply(3)).result?.stopReason).toBe("end_turn");
+  expect(await a.close()).toBe(0);
+
+  const b = startLocal(() => new Scripted([[done]]));
+  await b.send(initialize());
+  await b.reply(1);
+  await b.send(load(2, sessionId));
+  const reply = await b.reply(2);
+  // Mutation: `resume` in `acp-local.ts` passes no `record.messages` → nothing to
+  // replay → the load waits its 5 s and says so → red here.
+  const lines = linesOf(b, sessionId);
+  expect(lines.join("\n")).toContain("first question");
+  expect(lines.join("\n")).toContain("the answer");
+  expect(indexOfChunk(b, "first question")).toBeLessThan(indexOfReply(b, 2));
+  expect(indexOfChunk(b, "the answer")).toBeLessThan(indexOfReply(b, 2));
+  expect(b.errors.join("\n")).not.toContain("did not arrive to replay");
+  // ACP's load answer carries the state (no sessionId: the editor named it).
+  expect(reply.result).toMatchObject({
+    modes: { currentModeId: "default" },
+    configOptions: [{ id: "mode" }],
+  });
+  expect(await b.close()).toBe(0);
+}, 20000);
+
+test("v2e: auto-accept in --local answers THIS editor's own ask — no dialog, the file written", async () => {
+  const editor = startLocal(
+    () =>
+      new Scripted([
+        [writeCall("c1", "auto.txt", "no dialog"), done],
+        [text("written"), done],
+      ]),
+  );
+  const sessionId = await open(editor);
+  await editor.send(setMode(3, sessionId, "auto-accept"));
+  expect((await editor.reply(3)).result).toEqual({});
+  await editor.send(prompt(4, sessionId, "write auto.txt"));
+  expect((await editor.reply(4)).result).toMatchObject({ stopReason: "end_turn" });
+  // Mutation: drop the `autoApproves` check from the requester in `acp.ts` → the
+  // ask reaches the editor (a `session/request_permission` frame) → red here.
+  expect(editor.frames.some((f) => f.method === "session/request_permission")).toBe(false);
+  expect(await readFile(join(project, "auto.txt"), "utf8")).toBe("no dialog");
+  expect(await editor.close()).toBe(0);
+}, 20000);
+
+test("v2e: --local advertises no `model` option, and setting one is refused", async () => {
+  const editor = startLocal(() => new Scripted([[done]]));
+  const sessionId = await open(editor);
+  const answer = editor.frames.find((f) => f.id === 2);
+  const ids = ((answer?.result?.configOptions ?? []) as { id: string }[]).map((o) => o.id);
+  // OD4: the in-process place switches no model, so the editor is offered none.
+  // Mutation: drop the `place.kind === "local"` return in `refreshModels` → a
+  // catalogue row appears (a switch that cannot work) → red here.
+  expect(ids).toEqual(["mode"]);
+  // …and nothing even asked the runtime for one (the guard, not a caught error).
+  expect(editor.errors.join("\n")).not.toContain("model");
+  await editor.send(setConfig(3, sessionId, "model", "other"));
+  const refused = await editor.reply(3);
+  // Mutation: drop the local guard in `setConfigOption` → -32603 (or a switch) → red.
+  expect(refused.error?.code).toBe(-32602);
+  expect(refused.error?.message).toContain("--local");
+  expect(await editor.close()).toBe(0);
 }, 20000);
 
 const record = (id: string, updatedAt: number): SessionRecord => ({

@@ -26,6 +26,7 @@ import {
   newSession,
   prompt,
   promptWith,
+  secondClient,
   startAcpRig,
   text,
   writeCall,
@@ -595,4 +596,91 @@ test("v2d: a cancelled turn settles the open child idle/cancelled; a child id is
   await rig.send(prompt(5, parent, "again"));
   expect((await rig.reply(5)).result).toMatchObject({ stopReason: "end_turn" });
   expect(await rig.close()).toBe(0);
+}, 20000);
+
+/**
+ * v2e J1 — the core journey of `session/load` + the `auto-accept` MODE, across
+ * principals: the person starts a session on the phone → the editor loads it
+ * (the WHOLE transcript, before it answers) → they switch the mode to
+ * auto-accept → an edit runs with no dialog → a SECOND adapter process loading
+ * the same session sees `auto-accept`, because the switch is the daemon's.
+ */
+test("v2e J1: phone starts → editor loads the transcript → set_mode auto-accept → no dialog → another device sees it", async () => {
+  const rig = await startAcpRig(
+    new Scripted([
+      [text("first answer"), done],
+      [writeCall("c1", "hello.txt", "written with no dialog"), done],
+      [text("edited"), done],
+    ]),
+  );
+  // The phone (the TUI) starts the session and its first turn.
+  const phone = await secondClient(rig.host);
+  const uid = crypto.randomUUID();
+  const controller = phone.client.newSession(undefined, uid);
+  const runOnce = async (body: string): Promise<void> => {
+    for await (const _ of controller.send(body)) {
+      // consume
+    }
+  };
+  await runOnce("please write hello.txt");
+
+  // The editor loads it: the transcript arrives BEFORE the answer.
+  await rig.send(initialize());
+  await rig.reply(1);
+  await rig.send({
+    jsonrpc: "2.0",
+    id: 2,
+    method: "session/load",
+    params: { sessionId: uid, cwd: rig.dir, mcpServers: [] },
+  });
+  const loaded = await rig.reply(2);
+  const texts = rig.frames
+    .filter((f) => f.method === "session/update")
+    .map((f) => (f.params?.update as { content?: { text?: string } }).content?.text ?? "")
+    .filter((t) => t !== "");
+  expect(texts).toContain("please write hello.txt");
+  expect(texts).toContain("first answer");
+  expect(loaded.result).toMatchObject({
+    modes: { currentModeId: "default" },
+    configOptions: [{ id: "mode", currentValue: "default" }],
+  });
+
+  // The person switches the mode in the editor; the daemon's ONE switch moves.
+  await rig.send({
+    jsonrpc: "2.0",
+    id: 3,
+    method: "session/set_mode",
+    params: { sessionId: uid, modeId: "auto-accept" },
+  });
+  expect((await rig.reply(3)).result).toEqual({});
+
+  // An edit now runs with NO dialog: no ask frame reaches the editor.
+  await rig.send(prompt(4, uid, "now write it"));
+  expect((await rig.reply(4)).result).toMatchObject({ stopReason: "end_turn" });
+  // Mutation: drop the `autoApproves` check from the requester (or the daemon's
+  // shared switch) → a `session/request_permission` frame → red here.
+  expect(rig.frames.some((f) => f.method === "session/request_permission")).toBe(false);
+  expect(await readFile(join(rig.dir, "hello.txt"), "utf8")).toBe("written with no dialog");
+
+  // A SECOND adapter process loads the same session: the mode is the daemon's,
+  // so it is `auto-accept` there too (the person's choice outlived the editor).
+  const second = await rig.restart();
+  await second.send(initialize());
+  await second.reply(1);
+  await second.send({
+    jsonrpc: "2.0",
+    id: 2,
+    method: "session/load",
+    params: { sessionId: uid, cwd: rig.dir, mcpServers: [] },
+  });
+  const seen = await second.reply(2);
+  // Mutation: answer the load from a per-editor copy of the mode → "default" → red.
+  expect(seen.result).toMatchObject({
+    modes: { currentModeId: "auto-accept" },
+    configOptions: [{ id: "mode", currentValue: "auto-accept" }],
+  });
+  expect(await second.close()).toBe(0);
+
+  expect(await rig.close()).toBe(0);
+  await phone.close();
 }, 20000);
