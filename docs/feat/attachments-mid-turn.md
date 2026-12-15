@@ -403,3 +403,14 @@ Executor: Execution honestly lists the gaps in findings 2 and 3. It does not men
 3. **MEDIUM, unchanged:** the journey test is daemon-only. No simulator gate line (toolchain crash), and no live use, so the task stays in `execution`.
 
 Gate: 11 touched/covering files → 176 pass / 0 fail. `bun run lint` is clean; `bun run typecheck` is clean. No regression on the diff (`toEqual` → `toMatchObject` only adds a field). Minor: the fallback restore notice says «resynced» in the chips case too (the executor noted this).
+
+### Round 3
+
+*— claude-opus-5-5, 2026-12-15* (reviewing `44c7a2ab2` + `05227fc69`)
+
+**Verdict: REQUEST-CHANGES** (one small MEDIUM; the HIGH is fixed).
+
+1. **Round-2 HIGH: FIXED (verified).** `chipMemoryRef` (`App.tsx:385`) keeps each steer's chips by row id past `onTurnEnd`. `handBackRows` reads it when the rows are already empty (`queued.ts`). The new App test drives the real order (turn end, then `onReturned`) and asserts `❯ what?` + `a.png`. Mutation: dropping the `chipMemoryRef.current` argument at `App.tsx:1676` → that App test red; reverted, tree clean. A restored id is not given twice (unit test).
+2. **MEDIUM (new in this diff): the chip memory never forgets a delivered steer, and it holds the image BYTES.** `rememberChips` adds on every `setRows` (`App.tsx:390`). The only removal is a hand-back (`App.tsx:1679`). The steer echo (`onSteer`), `onTurnEnd`, ↑ unqueue, send-now hand-off and a session switch leave the entry. `AttachedImage.bytes` can be up to 15 MiB × 5 per steer (`attach-files.ts:73`), so a daily-driver TUI that steers with screenshots grows without bound for the life of the process. Fix: delete the id when it is delivered (`steer` echo / `onSteer`), unqueued, or sent by a send-now, and clear the map on a session switch. Add a unit test that a delivered id leaves the memory.
+3. **MEDIUM, unchanged:** the journey test is daemon-only; there is no e2e gate line and no live use, so the task stays in `execution`.
+4. **Regressions: none.** The mobile `composer.test.ts` change matches the intended behaviour (photos + running turn → `queue`). Touched/covering files → 159 pass / 0 fail. `bun run lint` is clean; `bun run typecheck` is clean.
