@@ -449,4 +449,46 @@ raised it would be its own task.
 
 ## Review
 
-*— pending*
+*— claude-opus-5-5, 2026-12-15* (fresh context; same model family as the planner, a different model from the executor)
+
+**Verdict: REQUEST-CHANGES.**
+
+1. **HIGH — the `model` option never reaches the editor.** `hold` starts
+   `refreshModels` with `void` as its last step (`packages/cli/src/acp.ts:547`), and
+   `newSession`/`resumeSession`/`loadSession` build the answer through `stateOf` right
+   after (`acp.ts:706,728,753`). `controller.models()` is an RPC
+   (`remote-session.ts:1655`), so `session.models` is still `undefined` when the answer is
+   built, and the answer carries only `mode`. `refreshModels` then compares the fresh list
+   with the CACHED list (`acp.ts:606-621`), not with what the editor was told. When the two
+   are equal (an entries-only config, or any later session once discovery is warm), no
+   `config_option_update` is sent, so the editor never gets a model picker. Repro
+   (`.tentacle/tmp/acp-load-modes/models.test.ts`, the rig with
+   `models: {start, entries:[qwen]}`): the answer's ids were `["mode"]`, and after 1.5 s there
+   were `config_option_update count: 0`. Fix: compare against what was ANSWERED (the
+   answer had no models), or await the cached read inside `hold` before answering.
+2. **MEDIUM — no test covers the model path end to end.** The planned test
+   (`set_config_option{model}` → `currentValue`, and the daemon's `models().active`) is
+   missing (Execution §4). The rig already accepts `models`, so at least "the answer or the
+   first update carries a `model` option" was testable, and it would have caught 1.
+
+**Gate:** the touched files `acp-map`/`acp-sessions`/`acp-journey`/`acp-local` give 86 pass,
+0 fail. `bun run lint` is clean. `bun run typecheck` is clean. I did not run the full
+`bun run test`.
+
+**Mutations** (each reverted; `git status` is clean afterwards):
+- Dropping the history replay in `pumpActivity` turns J1 and L1 red.
+- Disabling the requester's auto-accept check turns only the `--local` test red. The
+  daemon-place M4 test stays green, because the rig daemon answers first
+  (`answersAutoAccept`). Its comment claims it goes red, which is wrong but harmless, since
+  `--local` pins the check.
+
+**Attacks that found nothing:**
+- The requester check uses the `autoApproves` + `ownRequest` rule (the TUI's rule) inside
+  the one requester, so there is no second broker.
+- A foreign ask is not auto-answered.
+- The rollback on a rejected `set` behaves like the TUI's link.
+- There is no `protocol.d/` change, and none is needed.
+- The privacy grep of the diff is clean.
+
+**Executor:** reported its PARTIAL areas and its drift honestly, but did not notice that the
+model option is never shown.
