@@ -378,3 +378,13 @@ Findings:
 2. Open decision (owner): (a) bump the cli's `zod` to ≥3.25.76 — the smallest change, and inside the peer range; (b) a new `packages/acp` package; (c) no SDK. The reviewer leans (a) if the dep-audit eval allows it, else (b).
 
 Attacks tried: privacy grep (IPs, home paths, user/host names, key files) — none; lock/package residue — none; the zod-link claim checked against the real link — confirmed.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-15* (fresh context; same model family as planner and executor)
+
+**Verdict: REQUEST-CHANGES — still nothing to merge; blocked on the owner's zod choice.**
+
+- Finding 1 (signature): **resolved.** The chain's run record for the exec step (`20261215-022416-exec-r0`) shows `modelUsage: claude-opus-5-5`, so the Execution signature is honest. The `(deepseek)` in commits `82bcbd1bd`/`ee0046c2f` is the chain script's label, as the Fix-round note records. No mutation applies (doc-only diff).
+- Finding 2 (zod (a)/(b)/(c)): still open; it is the owner's decision, and the fixer was right not to take it.
+- Regressions: `git diff HEAD~1` adds 18 doc lines only; no code/lock/package change; the `<account>` placeholder keeps the account name out of the repo. `bun run lint` clean (3669 files), `bun run typecheck` clean.
