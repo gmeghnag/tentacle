@@ -101,14 +101,28 @@ const MIN = 60_000;
 class SchedSeam {
   now = Date.UTC(2026, 11, 15, 9, 0);
   readonly armed: { fn: () => void; ms: number }[] = [];
+  private readonly live = new Set<{ fn: () => void; ms: number }>();
   readonly setTimeout = (fn: () => void, ms: number): unknown => {
     const handle = { fn, ms };
     this.armed.push(handle);
+    this.live.add(handle);
     return handle;
   };
-  readonly clearTimeout = (): void => {};
+  readonly clearTimeout = (handle: unknown): void => {
+    this.live.delete(handle as { fn: () => void; ms: number });
+  };
   advance(ms: number): void {
     this.now += ms;
+  }
+  /** The timers armed RIGHT NOW: a HELD (or empty) session arms none. */
+  liveTimers(): number {
+    return this.live.size;
+  }
+  /** Run the armed timer(s), as the event loop would — the TIMER, not a hand call. */
+  fire(): void {
+    const due = [...this.live];
+    this.live.clear();
+    for (const handle of due) handle.fn();
   }
 }
 
@@ -154,7 +168,7 @@ function serve(
   persist: boolean,
   tools?: ToolRegistry,
   maxSessions?: number,
-  opts: { readonly sched?: SchedSeam; readonly shares?: boolean } = {},
+  opts: { readonly sched?: SchedSeam; readonly shares?: boolean; readonly worker?: boolean } = {},
 ) {
   const sched = opts.sched;
   const persister = persist
@@ -178,6 +192,9 @@ function serve(
         }),
     // A `serve` host shares the session's auto-accept (session-host.ts:891).
     ...(opts.shares === true ? { sharedAutoAccept: true } : {}),
+    // A WORKER stand-in takes a hopped-in table (`session/open{schedules}`), as
+    // the real worker does; the real daemon target does not (D5's trust bit).
+    ...(opts.worker === true ? { acceptsSchedulesSeed: true as const } : {}),
     createAgent: () => {
       const permissions = new PermissionBroker();
       return {
@@ -441,13 +458,13 @@ async function setup(
   }
   const initialModel = new Reply("reply-A");
   const hosts = { sched: opts.sched, shares: opts.shares === true };
-  const oldDaemon = serve(initialModel, false, undefined, undefined, hosts);
+  const oldDaemon = serve(initialModel, false, undefined, undefined, { ...hosts, worker: true });
   const targetModel = opts.targetModel ?? new Reply("reply-B");
   // The scripted one, when no `targetModel` replaced it: T3 reads what it saw.
   const scripted = targetModel instanceof Reply ? targetModel : null;
   const target = serve(targetModel, true, opts.targetTools, opts.targetMax, hosts);
   const localModel = new Reply("reply-C");
-  const localDaemon = serve(localModel, false, undefined, undefined, hosts);
+  const localDaemon = serve(localModel, false, undefined, undefined, { ...hosts, worker: true });
 
   const runtimeOn = async (
     dial: () => Promise<DuplexChannel>,
@@ -821,7 +838,11 @@ describe("D4/D5 the wakes and the auto-accept travel WITH the session", () => {
     ).toEqual([[slot, 0]]);
 
     sched.advance(10 * MIN);
-    worker.checkSchedules();
+    // The timer itself is armed again, not merely `held` off: the take-back
+    // must leave the wakes LIVE (mutation: drop `armSchedules()` in
+    // `hold(false)` → no live timer, red).
+    expect(sched.liveTimers()).toBe(1);
+    sched.fire();
     await untilAsync(async () => firedIn(rig.initialModel.seen).length === 1);
     expect(
       worker

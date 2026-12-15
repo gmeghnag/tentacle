@@ -13,6 +13,7 @@ import {
   type StreamEvent,
 } from "@tentacle/core";
 import {
+  JsonRpcErrorCode,
   type KnownSessionUpdateParams,
   type OpenResult,
   PROTOCOL_VERSION,
@@ -128,6 +129,8 @@ interface RigOptions {
   readonly clock?: { now: number };
   /** The host's `schedules.*` limits (S4); absent = the defaults. */
   readonly limits?: ScheduleLimits;
+  /** The in-process worker: it takes `session/open{schedules}` (hop carry, D5). */
+  readonly acceptsSchedulesSeed?: true;
 }
 
 function rig(opts: RigOptions = {}) {
@@ -152,6 +155,7 @@ function rig(opts: RigOptions = {}) {
         }
       : {}),
     onTurnError: (error) => errors.push(error),
+    ...(opts.acceptsSchedulesSeed ? { acceptsSchedulesSeed: true as const } : {}),
     createAgent: (_cwd, context) => {
       contexts.push(context);
       const permissions = context.reuse?.permissions ?? new PermissionBroker();
@@ -694,6 +698,75 @@ describe("the state file's v3 (D6, owner Q8)", () => {
     for (const schedules of bad) {
       const parsed = parse({ ...file, schedules });
       expect(parsed.ok ? "loaded" : parsed.reason).toBe('"schedules" is malformed');
+    }
+  });
+});
+
+describe("a hopped-in table is the WORKER's seed, validated (hop-carry-schedules)", () => {
+  const wake = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+    id: "sc-1",
+    kind: "every",
+    spec: "every 10m",
+    intervalMs: 10 * MIN,
+    prompt: "check CI",
+    createdAt: T0,
+    expiresAt: T0 + 7 * 24 * 60 * MIN,
+    nextAt: T0 + 10 * MIN,
+    fires: 0,
+    failures: 0,
+    createdBy: "owner",
+    ...over,
+  });
+  const codeOf = async (run: () => Promise<unknown>): Promise<number | undefined> => {
+    try {
+      await run();
+      return undefined;
+    } catch (error) {
+      return (error as { code?: number }).code;
+    }
+  };
+
+  test("a daemon host (no worker bit) IGNORES it: no table, no timer", async () => {
+    // Mutation: the ungated `if (params.schedules !== undefined) seedSchedules(..)`
+    // → the plain daemon arms a client-supplied table (red).
+    const r = rig();
+    const a = await r.connect();
+    await a.open({ create: true, schedules: [wake()] });
+    expect(r.hosted().scheduleLink()?.list()).toEqual([]);
+    expect(r.timers.live()).toEqual([]);
+  });
+
+  test("the worker takes it, at the carried slot", async () => {
+    const r = rig({ acceptsSchedulesSeed: true });
+    const a = await r.connect();
+    await a.open({ create: true, schedules: [wake()] });
+    expect(
+      r
+        .hosted()
+        .scheduleLink()
+        ?.list()
+        .map((job) => [job.nextAt, job.fires]),
+    ).toEqual([[T0 + 10 * MIN, 0]]);
+    expect(r.timers.live().length).toBe(1);
+  });
+
+  test("an id, a cap or a too-fast interval the tool would refuse → InvalidParams, nothing created", async () => {
+    // Mutation: seeding without `parseScheduleRecords` → every row below opens a
+    // session and arms the table (red on the first one).
+    const bad: Record<string, unknown>[][] = [
+      [wake({ id: "wake-1" })],
+      [wake(), wake()],
+      [wake({ intervalMs: 1_000 })],
+      Array.from({ length: 11 }, (_, i) => wake({ id: `sc-${i + 1}` })),
+    ];
+    for (const schedules of bad) {
+      const r = rig({ acceptsSchedulesSeed: true });
+      const a = await r.connect();
+      expect(await codeOf(() => a.open({ create: true, schedules }))).toBe(
+        JsonRpcErrorCode.InvalidParams,
+      );
+      expect(r.host.get("S")).toBeUndefined();
+      expect(r.timers.live()).toEqual([]);
     }
   });
 });

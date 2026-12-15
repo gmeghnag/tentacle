@@ -16,20 +16,22 @@ import {
   type WorkflowDriver,
   recordTitleText,
 } from "@tentacle/agent";
-import type {
-  AgentJobs,
-  AppsLink,
-  AppsProxyLink,
-  ArtifactSink,
-  AttachmentSource,
-  ChatMessage,
-  JobController,
-  ModelProvider,
-  PermissionBroker,
-  PreviewResolver,
-  PreviewsLink,
-  ScheduleLink,
-  ToolImageStore,
+import {
+  type AgentJobs,
+  type AppsLink,
+  type AppsProxyLink,
+  type ArtifactSink,
+  type AttachmentSource,
+  type ChatMessage,
+  DEFAULT_SCHEDULE_LIMITS,
+  type JobController,
+  type ModelProvider,
+  type PermissionBroker,
+  type PreviewResolver,
+  type PreviewsLink,
+  type ScheduleLink,
+  type ScheduledJob,
+  type ToolImageStore,
 } from "@tentacle/core";
 import {
   APPS_CLOSE_WAIT_MS,
@@ -102,6 +104,7 @@ import {
   modelGroups,
   startTargetOf,
 } from "./model-groups.ts";
+import { parseScheduleRecords } from "./schedules-view.ts";
 
 export type { BrowserHostPort } from "./hosted-session.ts";
 import type { DesktopPort } from "./desktop-port.ts";
@@ -521,6 +524,16 @@ export interface SessionHostOptions extends TurnErrorPolicy {
    * its own records; a pod publishes nothing.
    */
   readonly acceptsAppsSeed?: true;
+  /**
+   * A TRUST bit: `session/open{schedules}` seeds the SCHEDULED WAKES of a
+   * session it creates, carried by a hand-over (docs/feat/hop-carry-schedules.md
+   * D5). Set by the in-process WORKER alone — the same host the table lives on,
+   * so the carried slots are its own. Any other host ignores them: a `serve`
+   * arms a claim's carry from its OWN record, and a pod schedules nothing.
+   * Validated on the way in against the host's own create limits, never trusted
+   * as a table (a client can write any `session/open` frame).
+   */
+  readonly acceptsSchedulesSeed?: true;
   /**
    * A TRUST bit: this daemon ANSWERS an auto-accepted ask itself, so a session
    * with auto-accept on keeps running with nobody attached
@@ -1561,6 +1574,25 @@ export class SessionHost {
     if (params.sessionId !== undefined && params.create !== true && !seeded) {
       throw new RpcError(DomainErrorCode.UnknownSession, `unknown session: ${params.sessionId}`);
     }
+    // The wakes a hand-over carried in (docs/feat/hop-carry-schedules.md D5):
+    // only the in-process worker takes them, and they are a TABLE, not a
+    // payload — the wire schema checks types only, so ids, kind-specific fields
+    // and the host's create caps are checked here, BEFORE anything is created.
+    // Refused, never trimmed: a half table would be a silent loss (D6).
+    let carried: ScheduledJob[] | undefined;
+    if (this.opts.acceptsSchedulesSeed && params.schedules !== undefined) {
+      const parsed = parseScheduleRecords(params.schedules, {
+        workflowTargets: true,
+        limits: this.opts.schedules?.limits ?? DEFAULT_SCHEDULE_LIMITS,
+      });
+      if (parsed === null) {
+        throw new RpcError(
+          JsonRpcErrorCode.InvalidParams,
+          'session/open: "schedules" is not a table this host would create',
+        );
+      }
+      carried = parsed;
+    }
     this.admit();
     const id = params.sessionId ?? crypto.randomUUID();
     // `title` and `settings` count only for a session this open creates (a live
@@ -1595,11 +1627,10 @@ export class SessionHost {
     if (this.opts.acceptsAppsSeed && params.apps !== undefined) {
       host.seedApps(params.apps);
     }
-    // The wakes a hand-over carried in (docs/feat/hop-carry-schedules.md D5):
-    // only a session this open CREATES takes them, exactly like `autoAccept`.
-    // A host that never schedules ignores them (`seedSchedules` is a no-op).
-    if (params.schedules !== undefined) {
-      host.seedSchedules(params.schedules);
+    // The wakes this open CREATES (the worker's carried table, validated
+    // above): armed at the SAME `nextAt`, exactly like a reload's restore.
+    if (carried !== undefined) {
+      host.seedSchedules(carried);
     }
     const { epoch } = host.attach(attachment);
     return { hosted: host, created: true, resync: false, epoch };

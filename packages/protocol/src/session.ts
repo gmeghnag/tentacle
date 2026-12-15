@@ -2190,8 +2190,10 @@ export const OpenParamsSchema = z.object({
    * The scheduled wakes of a session this open CREATES from the laptop's copy
    * (docs/feat/hop-carry-schedules.md D5): they came with the hand-over, from
    * the ownership marker that carried them, and re-arm at the SAME `nextAt`
-   * (an overdue slot fires once, like a restart's catch-up). Ignored by an
-   * attach and by any host that does not schedule (a pod).
+   * (an overdue slot fires once, like a restart's catch-up). Honoured by the
+   * in-process WORKER alone (its own table, validated against its own create
+   * limits); every other host ignores it — a `serve` arms a claim's carry from
+   * its own record, and a pod is never sent one.
    */
   schedules: z.array(ScheduledJobSchema).optional(),
   /**

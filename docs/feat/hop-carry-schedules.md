@@ -378,6 +378,47 @@ watching it fire — plus the owner's full `bun run check`; and this carries the
 table between the laptop and a `serve` daemon only (a pod keeps nothing, by
 design).
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-15*
+
+1. **MEDIUM (Review 1) — FIXED.** `OpenParams.schedules` is the worker's seed
+   only, and validated. `SessionHostOptions.acceptsSchedulesSeed` (a TRUST bit
+   next to `acceptsAppsSeed`, set by `cli/src/worker.ts:253` alone) gates it; a
+   `serve` daemon and every other host ignore the param
+   (`session-host.ts:536`, `:1582-1594`). Before anything is created, the table goes
+   through `parseScheduleRecords(..., {workflowTargets: true, limits})`
+   (`schedules-view.ts:174-186`, `:219-224`, `:263-265` — the new optional
+   `limits` refuses more than `maxJobs` jobs and an `every` faster than
+   `minIntervalMs`; the host's own `schedules.*` limits, defaults otherwise);
+   `null` → `InvalidParams`, no session (`session-host.ts:1587-1593`). Pinned
+   by `daemon/test/schedules.test.ts` «a hopped-in table is the WORKER's seed,
+   validated»: a plain daemon arms no table (was armed), the worker arms the
+   carried slot, and an unprefixed id / a duplicate id / `intervalMs: 1000` /
+   11 jobs are each `InvalidParams` with nothing created.
+2. **MEDIUM (Review 2) — FIXED.** `hold(false)`'s re-arm is pinned by the
+   TIMER, not by `held`: `remote-control-hop.test.ts`'s `SchedSeam` now tracks
+   LIVE timers (`clearTimeout` removes one) and `fire()` runs them as the event
+   loop would; the take-back row asserts `liveTimers() === 1` after the failed
+   hop and fires that timer (`:844-845`). The rig's worker stand-ins
+   (`oldDaemon`, `localDaemon`) declare `acceptsSchedulesSeed` as the real
+   worker does — without it the fix-1 gate made the hop-back rows red, which is
+   the gate working, not a regression.
+
+Mutations (each RED, then reverted; tree clean):
+- hold(false) without `armSchedules()` → the take-back row, `liveTimers` (1 ≠ 0).
+- the seed ungated (`params.schedules !== undefined`) → the plain-daemon row.
+- the seed without `parseScheduleRecords` → the invalid-table row.
+- the seed's `limits` arg dropped → the same invalid-table row (caps/interval).
+
+Gate here (narrow files only, AGENTS §4): `daemon/test/{schedules,release-adopt,
+session-release,session-owner}.test.ts` → 74 pass / 0 fail;
+`cli/test/{remote-control-hop,resume-hosted,apps-resume,local-runtime}.test.ts`
+→ 124 pass / 0 fail; `protocol/test/json-schema.test.ts` → 22 pass / 0 fail;
+`bunx biome check` on the 5 changed TS files → clean; `tsc --noEmit -p
+packages/{daemon,cli}` → 0 errors in touched files (pre-existing baseline
+noise elsewhere unchanged). The orchestrator runs the full `bun run check`.
+
 ## Review
 
 **Verdict: REQUEST-CHANGES.**
