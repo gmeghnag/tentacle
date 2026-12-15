@@ -246,3 +246,30 @@ orchestrator to propose). `Review` below is left to the reviewer.
 *— claude-sonnet-4-5, 2026-12-15*
 
 ## Review
+
+*— claude-opus-5-5, 2026-12-15* (fresh context; same family as the planner, different from the DeepSeek executor)
+
+**Verdict: APPROVE.** No HIGH/MEDIUM findings. Scope: `git diff main...HEAD`.
+
+**Gate:** `bun run test` 27803 pass / 24 skip / 0 fail (1959 files; the diff adds no `.skip`/`skipIf`); touched files 135 pass / 1 skip; `apps/mobile/test/auto-accept-news.test.ts` 5/5 (it does run here); `bun run lint` clean; `bun run typecheck` clean. Mobile simulator gate not run: no e2e flow covers auto-accept (`apps/mobile/e2e/flows`), and the mobile change only skips an `undefined` notice, which the unit test covers.
+
+**Premises (TRUE):** `by` came from `clientInfo.host ?? name` at `initialize` (diff of `connection.ts`). The registry name sits in the same `read()` loop (`device-authority.ts:765-768`). Web and pairing principals cannot reach the setter. The drift is real: `sync` applied the value as `snapshot` and `receive` then saw no change (`auto-accept-link.ts:111-119,178-194`). The TUI feed treats a `snapshot` as its own fact (`cli/src/session-auto-accept.ts:150-152`).
+
+**Mutations** (each reverted; `git status` clean afterwards):
+1. `setterNameOf` device → declared host: 4 tests fail (setter-name ×2, spoof test, journey).
+2. `ws-server` `local = false`: the loopback `computerName` test fails.
+3. Restore the `autoAcceptSnapshot` call in `remote-client`: client D12 test and journey fail.
+4. `autoAcceptNotice` announces OFF again: core, TUI T4 and journey fail.
+5. `principalOf` drops `name`: journey fails.
+
+**Attacks tried:**
+- (a) A phone declares another host → registry name used. Holds.
+- (b) Dropping `sync` on an update loses a pending set or the confirmation → no. The confirmation still comes from the open snapshot (`remote-client.ts:5023`); a pending set is re-sent by `recovered()`/`sync`; `receive` clears a matching one. Holds.
+- (c) Other `Connection` sites (`in-process-runtime`, `worker`, `pod-resident`, stdio, `external/session-driver`) → token with no `peerName` → declared host or `undefined`. Pods do not share auto-accept, so it is display only. Holds.
+- (d) Loopback forms: `::1`, `::ffff:127.x`, 127/8 accepted; `127.0.0.999` rejected; the long form of `::1` falls back to the declared host. Display only.
+- (e) Privacy scan of the diff: only RFC 5737 / test IPs and the generic names «MacBook»/«iPhone».
+
+**Open (not code):**
+- Live use on the owner's phone + TUI is not recorded in Execution (§10), so the task stays `execution` until the owner runs it.
+- Nits: Files lists «10.» twice and Tests lists «7.» twice.
+- Executor behaviour: it found and documented the real client drift instead of forcing the plan; scoped and honest.
