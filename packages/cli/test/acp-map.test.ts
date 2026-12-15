@@ -4,6 +4,7 @@ import { expect, test } from "bun:test";
  * both directions. Pure — no SDK connection, no daemon, no clock.
  */
 import { DISMISSED } from "@tentacle/core";
+import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_IMAGE_BYTES } from "@tentacle/protocol";
 import {
   activityLine,
   agentInfo,
@@ -18,12 +19,12 @@ import {
   outOfTurn,
   permissionOutcome,
   permissionRequest,
-  promptText,
+  promptParts,
   sessionInfoOf,
   stopReasonOf,
 } from "../src/acp-map.ts";
 
-test("agentInfo advertises v1 with no load and no image/audio", () => {
+test("agentInfo advertises v1 with no load, images yes, audio no", () => {
   const info = agentInfo("1.2.3");
   expect(info.protocolVersion).toBe(1);
   expect(info.agentInfo?.name).toBe("tentacle");
@@ -36,7 +37,7 @@ test("agentInfo advertises v1 with no load and no image/audio", () => {
     close: {},
   });
   expect(info.agentCapabilities?.promptCapabilities).toEqual({
-    image: false,
+    image: true,
     audio: false,
     embeddedContext: true,
   });
@@ -46,6 +47,8 @@ test("agentInfo advertises v1 with no load and no image/audio", () => {
 test("agentInfo per place (acp-in-process): only --local advertises the editor's MCP", () => {
   expect(agentInfo("1", "daemon").agentCapabilities?.mcpCapabilities).toBeUndefined();
   expect(agentInfo("1").agentCapabilities?.mcpCapabilities).toBeUndefined();
+  // The image capability does not depend on the place.
+  expect(agentInfo("1", "local").agentCapabilities?.promptCapabilities?.image).toBe(true);
   expect(agentInfo("1", "local").agentCapabilities?.mcpCapabilities).toEqual({
     http: true,
     sse: false,
@@ -118,32 +121,100 @@ test("notices are only sent to a client that declared them (F12)", () => {
   expect(noticesAdvertised({ session: { notices: {} } })).toBe(true);
 });
 
-test("promptText flattens text and an embedded resource, refusing image/audio", () => {
-  expect(promptText([{ type: "text", text: "hello" }])).toEqual({ ok: true, text: "hello" });
+test("promptParts flattens text and an embedded resource, keeping a prompt's images", () => {
+  expect(promptParts([{ type: "text", text: "hello" }])).toEqual({
+    ok: true,
+    text: "hello",
+    images: [],
+  });
   expect(
-    promptText([
+    promptParts([
       { type: "text", text: "look:" },
       {
         type: "resource",
         resource: { uri: "file:///a.md", text: "# a", mimeType: "text/markdown" },
       },
     ]),
-  ).toEqual({ ok: true, text: "look:\n# a" });
+  ).toEqual({ ok: true, text: "look:\n# a", images: [] });
   // A leading `/name` is the skill, and it is not part of the words.
-  expect(promptText([{ type: "text", text: "/review the diff" }])).toEqual({
+  expect(promptParts([{ type: "text", text: "/review the diff" }])).toEqual({
     ok: true,
     text: "the diff",
     skill: "review",
+    images: [],
   });
-  expect(promptText([{ type: "image", mimeType: "image/png", data: "AAA" }])).toEqual({
+  expect(promptParts([])).toEqual({ ok: false, what: "an empty prompt" });
+});
+
+// acp-images: an `image` block's bytes, checked in the pure module — a refusal
+// costs the daemon zero frames (mutation: drop the mime check or the size
+// estimate → the matching case below turns green-but-wrong/red).
+test("promptParts decodes an image and keeps the text beside it", () => {
+  const parsed = promptParts([
+    { type: "text", text: "what is this?" },
+    { type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" },
+  ]);
+  if (!parsed.ok) {
+    throw new Error(`refused: ${parsed.what}`);
+  }
+  expect(parsed.text).toBe("what is this?");
+  expect(parsed.images).toHaveLength(1);
+  expect(parsed.images[0]?.mimeType).toBe("image/png");
+  expect([...(parsed.images[0]?.bytes ?? [])]).toEqual([...Buffer.from("iVBORw0KGgo=", "base64")]);
+  expect(parsed.images[0]?.bytes).toHaveLength(8);
+});
+
+test("promptParts accepts an image-only prompt (no empty text block is invented)", () => {
+  expect(
+    promptParts([{ type: "image", mimeType: "image/jpeg", data: "iVBORw0KGgo=" }]),
+  ).toMatchObject({ ok: true, text: "" });
+});
+
+test("promptParts refuses a bad image by name, and an audio/binary block as before", () => {
+  const bad = (block: object): string => {
+    const parsed = promptParts([block as never]);
+    return parsed.ok ? "" : parsed.what;
+  };
+  // An unsupported type names itself and what is supported.
+  expect(bad({ type: "image", mimeType: "image/bmp", data: "iVBORw0KGgo=" })).toContain(
+    "an image of type image/bmp; supported: image/png, image/jpeg, image/gif, image/webp",
+  );
+  // Not base64: a bad alphabet, and a length that is not whole 4-character groups.
+  expect(bad({ type: "image", mimeType: "image/png", data: "AA*A" })).toContain("not base64");
+  expect(bad({ type: "image", mimeType: "image/png", data: "iVBORw0KGgo" })).toContain(
+    "not base64",
+  );
+  // No bytes at all is not an empty prompt: it names the image.
+  expect(bad({ type: "image", mimeType: "image/png", data: "" })).toContain(
+    "an empty image/png image",
+  );
+  // The size comes from the base64 LENGTH, before any decode.
+  const huge = "A".repeat(Math.ceil(((MAX_IMAGE_BYTES + 3) * 4) / 3 / 4) * 4);
+  expect(bad({ type: "image", mimeType: "image/png", data: huge })).toContain(
+    "over the 15 MB limit",
+  );
+  // One image too many: refused as a count, naming the cap.
+  const six = Array.from({ length: MAX_ATTACHMENTS_PER_MESSAGE + 1 }, () => ({
+    type: "image" as const,
+    mimeType: "image/png",
+    data: "iVBORw0KGgo=",
+  }));
+  expect(promptParts(six)).toEqual({
     ok: false,
-    what: "an image block",
+    what: "6 images (at most 5 per prompt)",
   });
-  expect(promptText([{ type: "audio", mimeType: "audio/wav", data: "AAA" }])).toEqual({
+  expect(promptParts([{ type: "audio", mimeType: "audio/wav", data: "AAA" }])).toEqual({
     ok: false,
     what: "an audio block",
   });
-  expect(promptText([])).toEqual({ ok: false, what: "an empty prompt" });
+  expect(
+    promptParts([
+      {
+        type: "resource",
+        resource: { uri: "file:///a.png", blob: "AAA", mimeType: "image/png" },
+      },
+    ]),
+  ).toEqual({ ok: false, what: "a binary resource" });
 });
 
 test("kindOf maps the built-in tool names and defaults to other", () => {

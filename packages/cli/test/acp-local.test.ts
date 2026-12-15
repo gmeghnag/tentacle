@@ -6,6 +6,7 @@
  * Each test names the mutation that turns it red (AGENTS §9).
  */
 import { afterAll, beforeEach, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -414,5 +415,45 @@ test("editor MCP: sse, a config name clash and a failing server are one line eac
   // The config's own server won the clash.
   expect(toolNames(model)).toContain("mcp__mine__cfgtool");
   expect(toolNames(model)).not.toContain("mcp__mine__editorminetool");
+  expect(await editor.close()).toBe(0);
+}, 20000);
+
+// acp-images: the same pasted screenshot in the `--local` place. This test
+// config's own model has images OFF (the default provider), so it turns them on
+// the way a user does (`model.images true`): the prompt's image is then an
+// ordinary blob upload to the in-process host, and the model reads it from the
+// session's store. Mutation: drop `attachments` from the `send` call in
+// `acp.ts` → the model sees no ref → red here.
+test("acp-images: an image prompt in --local reaches the in-process model", async () => {
+  const model = new Scripted([[text("a cat"), done]]);
+  const editor = startLocal(() => model, { config: { images: true } });
+  const sessionId = await open(editor);
+  const bytes = Buffer.from("iVBORw0KGgo=", "base64");
+  await editor.send({
+    jsonrpc: "2.0",
+    id: 3,
+    method: "session/prompt",
+    params: {
+      sessionId,
+      prompt: [
+        { type: "text", text: "what is this?" },
+        { type: "image", mimeType: "image/png", data: bytes.toString("base64") },
+      ],
+    },
+  });
+  const reply = await editor.reply(3);
+  expect(reply).toMatchObject({ result: { stopReason: "end_turn" } });
+
+  // Read BEFORE the editor closes: `close()` disposes the in-process host and
+  // its per-session store, so a ref no longer resolves after it (that order is
+  // the test's, never the product's — a live TUI reads while the session lives).
+  const request = model.seen[0];
+  const user = [...(request?.messages ?? [])].reverse().find((m) => m.role === "user");
+  const ref = user?.attachments?.[0];
+  expect(ref?.id).toBe(createHash("sha256").update(Uint8Array.from(bytes)).digest("hex"));
+  if (ref === undefined) {
+    throw new Error("the in-process model's user message carries no image ref");
+  }
+  expect([...((await request?.attachments?.read(ref)) ?? [])]).toEqual([...bytes]);
   expect(await editor.close()).toBe(0);
 }, 20000);
