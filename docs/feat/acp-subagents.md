@@ -175,6 +175,16 @@ pre-existing unrelated `@tentacle/protocol` path noise); full gate is the orches
 
 ## Review
 
-*— (reviewer), (date)*
+*— claude-opus-5-5, 2026-12-15*
 
-Empty until reviewed.
+**Verdict: APPROVE-WITH-NITS.** No HIGH/MEDIUM findings.
+
+Gate: acp tests 76 pass / 0 fail; `bun run lint` clean; `bun run typecheck` clean. Privacy grep of the diff (IPs, user/host names, key paths): nothing.
+
+Mutations (each reverted via `git show HEAD:…`; tree clean): dropping `settle` fails 1 test; gating on `notices` fails 1 more; removing the background guard in `settleChildren` fails tests; unsanitised child label fails a test. The "child list before parent list" ordering mutation was NOT run (the harness denied the script), so that non-vacuity is unverified.
+
+Nits: (1) `evictChild` at the 64 cap with no settled child evicts an open one, so its later end is unknown and it stays "running" (only past 64 concurrent calls). (2) The session closing with a backgrounded child leaves no idle sent (the plan accepts this). (3) Live use in a real editor is unverified (Zed).
+
+Attacks tried: capability-flag-off byte parity (holds); permission routing stays on the parent, no broker change (holds); a hostile label/agentType goes through `untrustedText` (holds); a duplicate start is an upsert (holds); a background exit for an unknown id keeps the v1 line (holds).
+
+Executor (deepseek): the plan was followed, no drift found.
