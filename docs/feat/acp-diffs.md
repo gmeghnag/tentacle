@@ -114,6 +114,14 @@ Unverified: how Zed renders a diff block that holds only a hunk region (Spike B 
 
 ## Review
 
-*— (reviewer, to be signed)*
+*— claude-opus-5-5, 2026-12-15* (fresh context; different family from the executor)
 
-Not started.
+**Verdict: APPROVE-WITH-NITS.** Touched tests 31 pass / 0 fail, `bun run lint` clean, `bun run typecheck` clean (full `bun run check` not re-run). Mutation: disabling the no-newline strip fails `diffBlocks: no-newline-at-EOF...`; tree restored (git status clean).
+
+1. (nit) The diff block `path` is the tool's relative argument; ACP docs ask for an absolute path. Same as existing `locationsOf`; check against Zed.
+2. (nit) Fragment-only `oldText` per hunk: Zed render unverified (the plan says so). The text block is always kept.
+3. (nit) The size cap counts UTF-16 chars, not bytes.
+
+Attacks tried: malformed headers/short hunks (`[]`, text only); a `+++` content line (bounded by counts); cap overflow (diff omitted, text kept); the journey checks permission routing (one ask). No privacy leaks. No §7 invariant touched.
+
+Executor: followed the plan.
