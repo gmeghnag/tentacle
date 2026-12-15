@@ -4,10 +4,15 @@
  * supported version in a string (`"1"`, `"1.0"` — docs/fix/scene3d-version-string.md).
  * Seen in the wild: the model closes the string late, so it holds the rest of
  * the object body too
- * (`[…],"materials":{…},"lights":…}`). Pure, never throws, one level only; it
- * only runs in the tool path, a viewer never repairs a stored scene.
+ * (`[…],"materials":{…},"lights":…}`). Pure, never throws, one level only.
+ *
+ * The repair runs in the tool AND in every row, through `validateSceneCall`, so
+ * a row draws exactly the scene the tool accepted (docs/fix/scene3d-repaired-scene-rows.md).
+ * It never accepts anything wider than these two repairs: the result still goes
+ * through full `client`-mode validation (a pod can forge the args).
  */
-import { SCENE3D_CAPS } from "./spec.ts";
+import { SCENE3D_CAPS, type SceneValidation } from "./spec.ts";
+import { validateScene } from "./validate.ts";
 
 export interface DestringResult {
   input: Record<string, unknown>;
@@ -83,4 +88,16 @@ export function decodeStringifiedFields(input: Record<string, unknown>): Destrin
   }
 
   return { input: out, notes };
+}
+
+/**
+ * The scene a ROW derives for a call's raw, stored arguments: the tool's own
+ * repair first (`decodeStringifiedFields`), then strict `client` validation.
+ * `raw` that is not a plain object is validated as is, exactly as before. Pure
+ * and deterministic in the args alone, so the row's scene is the tool's.
+ */
+export function validateSceneCall(raw: unknown): SceneValidation {
+  return validateScene(isRecord(raw) ? decodeStringifiedFields(raw).input : raw, {
+    mode: "client",
+  });
 }

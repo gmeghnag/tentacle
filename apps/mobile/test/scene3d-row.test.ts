@@ -1,5 +1,7 @@
 /** The scene3d row decision (docs/feat/scene3d-phone-viewer.md): the diagram row's rules + newer/skipped. */
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { SCENE3D_VERSION, summarizeScene, validateScene } from "@tentacle/core";
 import { SCENE_MOTION_SPEC } from "../e2e/mock-model.ts";
 import { type Scene3dToolRow, scene3dRowView } from "../src/scene3d-row.ts";
@@ -27,6 +29,43 @@ const row = (over: Partial<Scene3dToolRow> = {}): Scene3dToolRow => ({
   ...over,
 });
 const OPTS = { palette: lightPalette, width: 360, pixelRatio: 3, locale: "it-IT", selected: null };
+
+/**
+ * docs/fix/scene3d-repaired-scene-rows.md: the tool repaired the call and said
+ * so; the phone row derives the same scene from the stored raw args.
+ */
+describe("a scene the tool repaired still draws", () => {
+  const DIR = join(import.meta.dir, "../../../packages/core/test/fixtures/scene3d/stringified");
+  const repairedArgs = (file: string): string => readFileSync(join(DIR, file), "utf8");
+  const settled = (args: string, title: string): Scene3dToolRow =>
+    row({ args, output: `Scene "${title}": 1 object` });
+
+  test("both repaired fixtures draw, as the canonical `v`:1 scene", () => {
+    const version = scene3dRowView(settled(repairedArgs("string-version.json"), "Block"), OPTS);
+    expect(version?.kind).toBe("scene");
+    if (version?.kind !== "scene") return;
+    expect(version.title).toBe("Block");
+    expect(version.caption).toBe("Block · 3D");
+    expect((JSON.parse(version.canonical) as { v?: unknown }).v).toBe(1);
+
+    const swallowing = scene3dRowView(settled(repairedArgs("swallowing.json"), "Desk"), OPTS);
+    expect(swallowing?.kind).toBe("scene");
+    if (swallowing?.kind !== "scene") return;
+    expect(swallowing.title).toBe("Desk");
+    expect(swallowing.chips.map((c) => c.label)).toEqual(["Base", "Top view"]);
+  });
+
+  test("a scene that stays invalid after the repair → the generic row", () => {
+    const broken = JSON.stringify({
+      v: "1",
+      title: "B",
+      units: "m",
+      objects: [{ id: "b", type: "box" }],
+      materials: { m: { color: "#888888" } },
+    });
+    expect(scene3dRowView(settled(broken, "B"), OPTS)).toBeNull();
+  });
+});
 
 describe("scene3dRowView: when the row is a scene", () => {
   test("a settled call with the summary output draws as a scene", () => {

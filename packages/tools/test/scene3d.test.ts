@@ -19,6 +19,7 @@ import {
   summarizeScene,
   toolLabel,
   validateScene,
+  validateSceneCall,
 } from "@tentacle/core";
 import { ToolRegistry } from "../src/index.ts";
 import { SCENE3D_TOOL_NAME, scene3dArgumentsHint, scene3dTool } from "../src/scene3d.ts";
@@ -142,6 +143,26 @@ describe("the scene is also an artifact (docs/feat/scene3d-gallery.md)", () => {
   test("no sink (one-shot, older daemon): today's line exactly", async () => {
     const result = await scene3dTool.execute(SCENE, ctx());
     expect(result.content).toBe('Scene "Balcony": 2 objects, 1 variant, 4.2 × 0.15 × 1.3 m');
+  });
+
+  /**
+   * docs/fix/scene3d-repaired-scene-rows.md, the load-bearing property: a row
+   * derives the scene from the stored raw args with the SAME repair, so the
+   * bytes it would hand a viewer are exactly the ones the tool presented.
+   */
+  test("a repaired call: the row's scene IS the presented bytes", async () => {
+    const dir = join(import.meta.dir, "../../core/test/fixtures/scene3d/stringified");
+    for (const file of ["string-version.json", "swallowing.json"]) {
+      const raw = JSON.parse(readFileSync(join(dir, file), "utf8")) as Record<string, unknown>;
+      const { calls, artifacts } = spy();
+      const result = await scene3dTool.execute(raw, ctx({ artifacts }));
+      expect(result.isError).toBeUndefined();
+      const derived = validateSceneCall(raw);
+      expect(derived.ok).toBe(true);
+      const call = calls[0];
+      if (!derived.ok || call === undefined) continue;
+      expect(canonicalSceneJson(derived.spec)).toBe(new TextDecoder().decode(call.bytes));
+    }
   });
 });
 

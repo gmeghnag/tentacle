@@ -3,6 +3,8 @@
  * Mutation: let the live reducer keep the previous key on a click → red.
  */
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { SCENE3D_MARKS_DEFAULT, summarizeScene, validateScene } from "@tentacle/core";
 import { scene3dRowView } from "../../mobile/src/scene3d-row.ts";
 import { darkPalette, lightPalette } from "../../mobile/src/theme.ts";
@@ -70,6 +72,20 @@ describe("isSceneBlock / isWebBlockRow (OD9)", () => {
     expect(isSceneBlock(sceneRow("s", { args: '{"v":1,"title":"x","objects":"no"}' }))).toBe(false);
     expect(isSceneBlock(sceneRow("s", { args: "not json" }))).toBe(false);
     expect(isSceneBlock(bash("b"))).toBe(false);
+  });
+
+  test("a scene the tool repaired is a block too (docs/fix/scene3d-repaired-scene-rows.md)", () => {
+    const args = readFileSync(
+      join(
+        import.meta.dir,
+        "../../../packages/core/test/fixtures/scene3d/stringified/string-version.json",
+      ),
+      "utf8",
+    );
+    const repaired = sceneRow("r", { args, output: 'Scene "Block": 1 object' });
+    expect(isSceneBlock(repaired)).toBe(true);
+    expect(isWebBlockRow(repaired)).toBe(true);
+    expect(scene3dRowView(repaired, rowOptions(false, 1, "en", null))?.kind).toBe("scene");
   });
 
   test("a scene between two tools is never folded into «Ran N tools»", () => {

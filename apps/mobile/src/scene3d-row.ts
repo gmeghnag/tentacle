@@ -16,7 +16,7 @@ import {
   sceneA11y,
   sceneChips,
   summarizeScene,
-  validateScene,
+  validateSceneCall,
   variantIndex,
 } from "@tentacle/core";
 import { chartLang } from "./chart-hero.ts";
@@ -99,7 +99,7 @@ const clean = (title: string): string => title.replace(CONTROLS, " ").trim();
  * Validations already done, by the call's args: a row re-renders on every
  * transcript update and the args are up to 64 KiB. Bounded; oldest first.
  */
-type Checked = { r: ReturnType<typeof validateScene>; raw: unknown; canonical: string | null };
+type Checked = { r: ReturnType<typeof validateSceneCall>; raw: unknown; canonical: string | null };
 const checked = new Map<string, Checked>();
 const CHECKED_MAX = 16;
 
@@ -112,7 +112,7 @@ function check(args: string): Checked | null {
   } catch {
     return null;
   }
-  const r = validateScene(raw, { mode: "client" });
+  const r = validateSceneCall(raw);
   const out = { r, raw, canonical: r.ok ? canonicalSceneJson(r.spec) : null };
   checked.set(args, out);
   if (checked.size > CHECKED_MAX) {

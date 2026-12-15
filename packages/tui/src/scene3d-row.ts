@@ -21,7 +21,7 @@ import {
   scene3dStandaloneBlock,
   summarizeScene,
   unavailableHere,
-  validateScene,
+  validateSceneCall,
 } from "@tentacle/core";
 import type { ArtifactMeta } from "@tentacle/protocol";
 import stringWidth from "string-width";
@@ -179,7 +179,7 @@ export function scenePayload(rawArgs: string): ScenePayload | undefined {
   } catch {
     return undefined;
   }
-  const validated = validateScene(raw, { mode: "client" });
+  const validated = validateSceneCall(raw);
   if (!validated.ok) {
     return undefined;
   }

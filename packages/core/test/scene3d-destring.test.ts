@@ -6,7 +6,13 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { SCENE3D_CAPS, decodeStringifiedFields, validateScene } from "../src/scene3d/index.ts";
+import {
+  SCENE3D_CAPS,
+  canonicalSceneJson,
+  decodeStringifiedFields,
+  validateScene,
+  validateSceneCall,
+} from "../src/scene3d/index.ts";
 
 const FIX = join(import.meta.dir, "fixtures/scene3d/stringified");
 const swallowing = JSON.parse(readFileSync(join(FIX, "swallowing.json"), "utf8")) as Record<
@@ -139,5 +145,59 @@ describe("decodeStringifiedFields", () => {
     const d = decodeStringifiedFields(input);
     expect(d.input).toBe(input);
     expect(d.notes).toEqual([]);
+  });
+});
+
+/**
+ * docs/fix/scene3d-repaired-scene-rows.md: the rows derive their scene from the
+ * stored raw args with the SAME repair the tool applies, so a call the tool
+ * accepted after a repair is never a plain row. The result is still validated in
+ * `client` mode: nothing wider than the two repairs is accepted.
+ */
+describe("validateSceneCall", () => {
+  const FIXTURES = join(import.meta.dir, "fixtures/scene3d/stringified");
+  const fixture = (file: string): Record<string, unknown> =>
+    JSON.parse(readFileSync(join(FIXTURES, file), "utf8")) as Record<string, unknown>;
+
+  test("both repaired fixtures validate, with the canonical `v`:1", () => {
+    for (const [file, title] of [
+      ["string-version.json", "Block"],
+      ["swallowing.json", "Desk"],
+    ] as const) {
+      const r = validateSceneCall(fixture(file));
+      expect(r.ok).toBe(true);
+      if (!r.ok) continue;
+      expect(r.spec.title).toBe(title);
+      expect((JSON.parse(canonicalSceneJson(r.spec)) as { v?: unknown }).v).toBe(1);
+    }
+  });
+
+  test("client mode stays strict: a version the repair does not cover is refused, not newer", () => {
+    for (const v of ["2", "2.0", " 1", "01", "1.5"]) {
+      const r = validateSceneCall({ ...fixture("string-version.json"), v });
+      expect(r.ok).toBe(false);
+      if (r.ok) continue;
+      expect(r.reason).toBeUndefined();
+    }
+  });
+
+  test("a scene that stays invalid after the repair is refused", () => {
+    const r = validateSceneCall({
+      v: "1",
+      title: "Block",
+      units: "m",
+      objects: [{ id: "b", type: "box" }],
+      materials: { m: { color: "#888888" } },
+    });
+    expect(r.ok).toBe(false);
+  });
+
+  test("non-object arguments are validated as is and never throw", () => {
+    for (const raw of [[], "x", 42, null, undefined, true]) {
+      const r = validateSceneCall(raw);
+      expect(r.ok).toBe(false);
+      if (r.ok) continue;
+      expect(r.errors.length).toBeGreaterThan(0);
+    }
   });
 });

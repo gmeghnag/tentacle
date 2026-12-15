@@ -239,7 +239,77 @@ No journey test: single-principal rendering fix, no cross-client flow (§8).
 
 ## Execution
 
-*— <model-id>, <date>*
+*— deepseek, 2026-12-16*
+
+**Load-bearing check re-run first** (`.tentacle/tmp/scene3d-repaired-scene-rows/repro.ts`,
+`bun repro.ts <checkout>` — run against the main checkout at the same code, this
+worktree's `apps/mobile` had no workspace links): identical to the Repro above —
+tool `isError: false` on both fixtures, client validation refused, TUI row `NONE`,
+phone row `null`, and `repaired+client: ok | canonical === tool artifact: true`
+for both. The assumption holds; proceeded.
+
+**As built, in order.**
+
+1. `packages/core/src/scene3d/destring.ts` — added `validateSceneCall(raw)`
+   (`:99`): a plain object goes through `decodeStringifiedFields` then
+   `validateScene(…, { mode: "client" })`; anything else is validated as is.
+   Imports `SceneValidation` (type) from `./spec.ts` and `validateScene` from
+   `./validate.ts` — no cycle (`validate.ts` imports neither). Header comment
+   revised per OD3: the repair runs in the tool AND in every row; nothing wider
+   than the two repairs is accepted.
+2. `packages/tui/src/scene3d-row.ts:182` — `scenePayload` now calls
+   `validateSceneCall(raw)`; `validateScene` dropped from the import. The `^X^O`
+   page needs no change: it goes through the same `scenePayload`.
+3. `apps/mobile/src/scene3d-row.ts:115` — `check()` calls `validateSceneCall(raw)`;
+   the `Checked` type (`:102`) now reads `ReturnType<typeof validateSceneCall>`
+   (same `SceneValidation` type — `validateScene` was no longer imported, so the
+   old spelling would not compile). Web needs no change: it renders the phone's
+   `scene3dRowView`.
+4. Tests (red first, then green): `packages/tui/test/scene3d-row.test.ts`,
+   `apps/mobile/test/scene3d-row.test.ts`, `apps/web/test/scene3d-web.test.ts`
+   (both fixtures draw; a scene invalid after the repair stays the generic row),
+   `packages/core/test/scene3d-destring.test.ts` (`validateSceneCall`: both
+   fixtures, unrepairable versions refused without `reason: "newer"`,
+   invalid-after-repair, non-objects never throw) and
+   `packages/tools/test/scene3d.test.ts` (the one-truth property: the row's
+   canonical bytes ARE the artifact the tool presented, for both fixtures).
+5. `changelog.d/scene3d-repaired-scene-rows.fixed.md`.
+
+**Drift from the Implementation.** Two, both small:
+- The one-truth (`canonical === tool artifact`) case lives in
+  `packages/tools/test/scene3d.test.ts` instead of the core test: it needs the
+  tool and its `artifacts.present` spy, and the core test package never imports
+  `@tentacle/tools` (only `@tentacle/core`), so the core test would have needed a
+  cross-package relative import and a second module instance. The property is the
+  same; the core test still covers `validateSceneCall` itself.
+- The `Checked` type spelling in the phone row (above): type-only, same type.
+
+**Red before green.** On the base code the three row cases failed on the
+assertion (`expected "Block", received undefined` / `expected true, received
+false` / phone `undefined`), 1 fail each in the TUI, phone and web files.
+
+**Mutation checks** (both pasted from the run):
+
+- Helper skips the repair (`validateSceneCall` → `validateScene(raw, client)`):
+  `103 pass / 5 fail` — the core, TUI, phone, web AND tools cases all red
+  (`both repaired fixtures validate…`, `a scene the tool repaired still draws…`
+  ×2, `a scene the tool repaired is a block too…`, `a repaired call: the row's
+  scene IS the presented bytes`).
+- Rows bypass the helper (both rows back to `validateScene(raw, client)`, helper
+  intact): `66 pass / 3 fail` — only the three row cases red, core + tools green.
+  Reverted; both files restored.
+
+**Narrow runs** (all green): `packages/core/test/scene3d{,-destring}.test.ts`,
+`packages/tui/test/scene3d-row.test.ts`, `packages/tui/test/app-scene3d.test.tsx`,
+`packages/tools/test/scene3d{,-physics,-motion}.test.ts` → 90 pass; phone/web
+`scene3d-row/thumb/wiring/web/render` → 56 pass. `biome check` on the 8 changed
+files: clean.
+
+**Unverified here:** the whole-repo gate (`bun run check`) is the orchestrator's;
+`tsc -p apps/mobile` / `tsc -p apps/web` were not run locally (the gate runs
+them). Live use: rendering already validated by the pure-row tests + the repro
+against the real tool; no device run done (a rendering fix with no wire change —
+verify by opening an old session holding a repaired call on the phone/web/TUI).
 
 ## Review
 
