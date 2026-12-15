@@ -68,6 +68,7 @@ import type { PermissionController } from "./permission-ui.ts";
 import {
   addRow,
   forgetChips,
+  forgetUnacked,
   handOff,
   markAcked,
   onReject,
@@ -488,6 +489,9 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
   // The ids a send-now ever took: a late enqueue refusal of one says nothing.
   // READ by `submit` only, so it is the driver's own (nothing outside writes it).
   const ownedIdsRef = useRef(new Set<string>());
+  // Enqueues that have not settled: the turn end keeps their chips (the daemon
+  // may accept one after it, and then it is the next turn's leftover).
+  const enqueuePendingRef = useRef(new Set<string>());
   // A send-now of ours took the compaction's rows: its settle must not send them.
   const compactionOwnedRef = useRef(false);
   /** No turn streams any more: show the TUI idle (a send-now kept it running). */
@@ -812,11 +816,23 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
         // new turn then runs daemon-side unobserved, as any turn after a quit.
         if (exitPendingRef.current) {
           sendNowRef.current = null;
+          chipMemoryRef.current = forgetUnacked(
+            chipMemoryRef.current,
+            rowsRef.current,
+            enqueuePendingRef.current,
+          );
           setRows(onTurnEnd);
           flushNow();
           exit();
         } else if (!(pending && settleSendNow(pending))) {
-          setRows(onTurnEnd); // the turn is over; nothing stays queued
+          // The turn is over; nothing stays queued, and only a row the daemon
+          // accepted (or is still deciding on) can come back (review 3, finding 2).
+          chipMemoryRef.current = forgetUnacked(
+            chipMemoryRef.current,
+            rowsRef.current,
+            enqueuePendingRef.current,
+          );
+          setRows(onTurnEnd);
           flushNow();
           // The model proposed a move and this turn is now over: the owner is
           // asked, ONCE, through the single broker (D9/H5). A yes arrives as an
@@ -959,6 +975,7 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
             ...(opts.documentChips !== undefined ? { documentChips: opts.documentChips } : {}),
           }),
         );
+        enqueuePendingRef.current.add(id);
         try {
           await session.enqueue(
             text,
@@ -966,12 +983,17 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
             undefined,
             blocks.length > 0 ? (blocks as MessageAttachmentBlocks) : undefined,
           );
+          enqueuePendingRef.current.delete(id);
           setRows((rows) => markAcked(rows, id));
         } catch (error) {
+          enqueuePendingRef.current.delete(id);
           const res = onReject(rowsRef.current, id, ownedIdsRef.current);
           if (res.notify) {
             setRows(() => res.rows);
           }
+          // Never queued: the daemon cannot hand it back, and the chips are
+          // back in the composer (review 3, finding 2).
+          chipMemoryRef.current = forgetChips(chipMemoryRef.current, [id]);
           // Text AND chips come back (never the text-only drop): Enter retries.
           restoreChips(opts.images);
           restoreDocuments(opts.documentChips);
@@ -1100,6 +1122,7 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
       stateRef,
       stoppedHereRef,
       streamTurn,
+      chipMemoryRef,
       wakeRef,
       hopTurn,
       // OD6: the hop's wake line states the auto-accept mode, so `run` must be

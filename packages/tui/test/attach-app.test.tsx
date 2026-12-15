@@ -973,3 +973,80 @@ describe("attachments-mid-turn review 3: a delivered steer's chip is forgotten",
     m.unmount();
   });
 });
+
+/** The `onReturned` seam: the rows the daemon gave back land on every listener. */
+function returnedSeam(session: SessionController): {
+  readonly session: SessionController;
+  readonly give: (back: { id: string; text: string; cause: "cancelled" }[]) => void;
+} {
+  type Back = { id: string; text: string; cause: "cancelled" }[];
+  const listeners: ((back: Back) => void)[] = [];
+  const withReturned = {
+    ...session,
+    onReturned: (l: (back: Back) => void) => {
+      listeners.push(l);
+      return () => {};
+    },
+  } as unknown as SessionController;
+  return {
+    session: withReturned,
+    give: (back) => {
+      for (const l of listeners) l(back);
+    },
+  };
+}
+
+describe("attachments-mid-turn fix 1: a refused enqueue leaves no chip behind", () => {
+  test("refused while a turn runs, then a returned row for that id → ONE chip, never two", async () => {
+    const calls: string[] = [];
+    const refused = steerSession(async (_t, id) => {
+      calls.push(id ?? "");
+      throw new Error("no turn is running");
+    });
+    const seam = returnedSeam(refused.session);
+    const m = mount(seam.session, { files: { [PNG_PATH]: PNG } });
+    await delay(30);
+    await m.type("first turn");
+    await m.paste(PNG_PATH);
+    await m.type("what?");
+    await delay(60);
+    expect(m.frame()).toContain("Message not queued");
+    for (const r of refused.released.splice(0)) r(); // the turn ends
+    await delay(120);
+    seam.give([{ id: calls[0] ?? "", text: "what?", cause: "cancelled" }]);
+    await delay(60);
+    const frame = m.frame();
+    expect(frame).toContain("❯ what?");
+    // The composer holds the one chip the refusal gave back: the memory kept no
+    // copy, so the returned row cannot hand the same image back twice.
+    expect(frame.split("a.png").length - 1).toBe(1);
+    m.unmount();
+  });
+});
+
+describe("attachments-mid-turn fix 1: the turn end keeps only what can still come back", () => {
+  test("an enqueue still in flight at the turn end keeps its chip for the returned row", async () => {
+    const calls: string[] = [];
+    const held = steerSession((_t, id) => {
+      calls.push(id ?? "");
+      return new Promise<void>(() => {}); // never settles: the daemon is still deciding
+    });
+    const seam = returnedSeam(held.session);
+    const m = mount(seam.session, { files: { [PNG_PATH]: PNG } });
+    await delay(30);
+    await m.type("first turn");
+    await m.paste(PNG_PATH);
+    await m.type("what?");
+    await delay(60);
+    expect(m.frame()).toContain("[image: a.png]"); // the queued row, with its chip
+    for (const r of held.released.splice(0)) r(); // the turn ends
+    await delay(120);
+    expect(m.frame()).not.toContain("[image: a.png]");
+    seam.give([{ id: calls[0] ?? "", text: "what?", cause: "cancelled" }]);
+    await delay(60);
+    const frame = m.frame();
+    expect(frame).toContain("❯ what?");
+    expect(frame).toContain("a.png"); // its chips survived the turn end
+    m.unmount();
+  });
+});

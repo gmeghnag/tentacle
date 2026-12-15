@@ -433,3 +433,51 @@ Gate: 11 touched/covering files → 176 pass / 0 fail. `bun run lint` is clean; 
 
 Checks: 8 touched/covering files → 147 pass / 0 fail (`tui`: attach-app, queued-chips, returned, hand-back-rows, send-now, queued; `client`: mapping; `daemon`: attachments-mid-turn) plus the two hook structure files → 21 pass. `biome check` on the changed files → clean. Full `bun run check` not run (the orchestrator's gate).
 
+### Fix round 1
+
+*— claude (exact build id not exposed by this harness), 2026-12-15*
+
+1. **Round-3 MEDIUM (the chip memory) — CLOSED, and the turn end now closes it by rule.**
+   At HEAD the delivery sites were already there and were re-verified by reading them:
+   the steer echo (`useTurnDriver.ts:702`), ↑ unqueue (`App.tsx:2896`), the send-now
+   hand-off (`useTurnDriver.ts:1161`), a session switch (`useSessionLink.ts:694`).
+   What was still unbounded: a row that never comes back and never hit one of those —
+   the turn end itself. Added:
+   - `forgetUnacked(memory, rows, pending)` (`queued.ts:56`): at the turn end keep only
+     an id whose row the daemon ACCEPTED (`queued.returned` can name it) or whose
+     enqueue is still in flight; everything else can never come back. Called at both
+     turn-end sites (`useTurnDriver.ts:819`, `:830`), with `enqueuePendingRef`
+     (`:494`) filled around the enqueue.
+   - a refused enqueue forgets its id (`useTurnDriver.ts:996`) — the row is gone and
+     the chips are back in the composer from the closure, never from the memory.
+   Tests: `queued-chips.test.ts` «the turn end keeps only a row the daemon accepted or
+   is still deciding on»; `attach-app.test.tsx` «a refused enqueue leaves no chip
+   behind» (the returned row for that id must not hand the same image back twice:
+   `a.png` ×1) and «an enqueue still in flight at the turn end keeps its chip».
+   Mutations (each reverted): the echo's `forgetChips` + `forgetUnacked` made a no-op
+   → the DELIVERED-steer App test RED (35 pass / 1 fail: `a.png` comes back) — that is
+   the requested red for «the memory is empty after a delivered steer»; `forgetUnacked`
+   ignoring `pending` → 2 RED (the in-flight App test + its unit test); the refusal's
+   `forgetChips` removed → still green, because the turn-end sweep also covers it (two
+   guards, either alone keeps the memory bounded).
+2. **Round-3 MEDIUM (journey) — CLOSED.** New
+   `packages/client/test/attachments-mid-turn-journey.test.ts` (AGENTS §8 J1): a real
+   `SessionHost` + `Connection` + `RemoteClient` (the TUI, its real `initialize`), a
+   second real `RemoteClient` as the phone (its own channel and capabilities) whose
+   frames go through the client's own `updateToEvent` into the phone transcript, and a
+   skew client that declares NO `updates` (an older display client). It drives: a
+   blocking tool call → the TUI uploads a PNG (`attachImage`) and steers it → the
+   model's next round carries the ref; the TUI's own event stream and the phone's
+   mapping both carry `attachments: [ref]`, and the phone's transcript shows the text;
+   the skew client still receives the steer (display class) — never a silent skip.
+   Mutation: the steer branch of `client/src/mapping.ts` dropping `attachments`/`media`
+   → the journey RED at its TUI-leg assertion (0 pass / 1 fail).
+3. **e2e / live use: not attempted, unchanged.** Two earlier simulator runs already
+   failed to BUILD (`swift-frontend` crash) — a third is the loop AGENTS §0 forbids,
+   and the owner's live use is still the task's exit. The task stays in `execution`.
+
+Checks: 14 touched/covering files → 223 pass / 0 fail (the tui chip/queue/structure
+files, `client`: mapping + the new journey, `daemon`: attachments-mid-turn);
+`biome check` on the 6 changed files → clean. Full `bun run check` not run (the
+orchestrator's gate).
+

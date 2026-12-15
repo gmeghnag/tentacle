@@ -12,6 +12,7 @@ import {
   afterUnqueue,
   chipsOf,
   forgetChips,
+  forgetUnacked,
   handBackRows,
   rememberChips,
   takeAll,
@@ -129,5 +130,15 @@ describe("the chip memory forgets a row that can never come back (review round 3
   test("nothing to forget answers the same map (and all ids drop the whole memory)", () => {
     expect(forgetChips(memory, [])).toBe(memory);
     expect(forgetChips(memory, ["r1"]).size).toBe(0);
+  });
+  test("the turn end keeps only a row the daemon accepted or is still deciding on", () => {
+    const two = rememberChips(memory, addRow([], "later", "r2", { images: [image] }));
+    const [first] = rows();
+    const rowsNow = first === undefined ? [] : [{ ...first, acked: true as const }];
+    // r1 acked (it can be `returned`), r2 in flight (it may be accepted after the turn)
+    const kept = forgetUnacked(two, rowsNow, new Set(["r2"]));
+    expect([...kept.keys()].sort()).toEqual(["r1", "r2"]);
+    // nothing pending and nothing acked: the memory is empty (nothing can come back)
+    expect(forgetUnacked(two, [], new Set()).size).toBe(0);
   });
 });

@@ -44,6 +44,27 @@ export function forgetChips(memory: ChipMemory, ids: readonly string[]): ChipMem
   return new Map([...memory].filter(([id]) => !gone.has(id)));
 }
 
+/**
+ * The turn end's own cleanup (review round 3 finding 2): once a turn is over,
+ * the only row that can still come back to the input is one the daemon
+ * ACCEPTED (`queued.returned` names it) — or one whose enqueue is still in
+ * flight (`pending`: it may be accepted after this turn ended, and then it is
+ * that turn's leftover). Everything else (a row typed during a compaction, a
+ * refused enqueue that has not answered yet) keeps nothing: its own path hands
+ * its chips back. `rows` is read BEFORE `onTurnEnd` empties them.
+ */
+export function forgetUnacked(
+  memory: ChipMemory,
+  rows: QueuedRows,
+  pending: ReadonlySet<string>,
+): ChipMemory {
+  const keep = new Set([...pending, ...rows.filter((r) => r.acked === true).map((r) => r.id)]);
+  return forgetChips(
+    memory,
+    [...memory.keys()].filter((id) => !keep.has(id)),
+  );
+}
+
 /** `memory` plus the chips of `rows` (a pure copy; rows without chips add nothing). */
 export function rememberChips(memory: ChipMemory, rows: QueuedRows): ChipMemory {
   const next = new Map(memory);
