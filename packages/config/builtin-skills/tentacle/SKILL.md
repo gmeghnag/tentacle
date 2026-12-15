@@ -13,8 +13,8 @@ Answer from this file and the commands below; do not guess flags.
 - Never read or print a credential key. Give tokens to tentacle through a
   command (`--token-command`, `tokenCommand`, `apiKeyCommand`), never as a
   literal in a file.
-- A command that changes settings, removes a workload or revokes a device needs
-  the user's OK first.
+- Changing settings, removing a workload or revoking a device needs the
+  user's OK first.
 
 ## Commands
 
