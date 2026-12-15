@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { ChannelError } from "@tentacle/client";
 import { PermissionBroker as Broker, type PermissionBroker } from "@tentacle/core";
-import type { DaemonRecord } from "@tentacle/daemon";
+import { Connection, type DaemonRecord, SessionHost } from "@tentacle/daemon";
+import { createChannelPair } from "@tentacle/transport";
 import type { TentacleConfig } from "../src/config.ts";
 import { type DaemonDialDeps, dialProjectDaemon } from "../src/daemon-dial.ts";
-import { DAEMON_TOKEN_REFUSAL } from "../src/serve-pick.ts";
+import { envRemoteToken } from "../src/flags.ts";
+import { DAEMON_TOKEN_MISMATCH, DAEMON_TOKEN_REFUSAL } from "../src/serve-pick.ts";
 import type { SessionSaver } from "../src/session-saver.ts";
 
 /**
@@ -44,6 +46,14 @@ function deps(over: Partial<DaemonDialDeps> = {}): {
     },
   };
 }
+
+describe("envRemoteToken (the ONE token rule connect, daemon and the hop share)", () => {
+  test("the non-empty TENTACLE_REMOTE_TOKEN, else undefined", () => {
+    expect(envRemoteToken({ TENTACLE_REMOTE_TOKEN: "t0ken" })).toBe("t0ken");
+    expect(envRemoteToken({ TENTACLE_REMOTE_TOKEN: "" })).toBeUndefined();
+    expect(envRemoteToken({})).toBeUndefined();
+  });
+});
 
 describe("dialProjectDaemon", () => {
   test("unreadable daemon records: one reason, WITHOUT the hop's prefix", async () => {
@@ -100,7 +110,10 @@ describe("dialProjectDaemon", () => {
   });
 
   test("the start is handed the caller's relay choice", async () => {
-    const starts: Array<{ readonly relay?: boolean }> = [];
+    const starts: Array<{
+      readonly relay?: boolean;
+      readonly status?: (line: string) => void;
+    }> = [];
     const rig = deps({
       relay: false,
       daemonRecords: async () => [],
@@ -114,6 +127,116 @@ describe("dialProjectDaemon", () => {
     });
     await dialProjectDaemon(rig.deps);
     expect(starts.map((s) => s.relay)).toEqual([false]);
+    // OD4 reversed: the start's progress goes to the hop's ONE status row.
+    // Mutation: `ensure({ config, relay })` (drop `status`) → red.
+    expect(typeof starts[0]?.status).toBe("function");
+  });
+
+  test("a 401 with a token presented: the mismatch wording, never the token text", async () => {
+    // OD2 reversed (docs/fix/remote-control-start.md D2): a daemon that wants a
+    // DIFFERENT token is refused — never stripped, restarted or aligned — and the
+    // refusal names the variable, never the secret. Mutation: interpolate the
+    // token (or answer with the no-token wording) → red.
+    const live: DaemonRecord = {
+      pid: process.pid,
+      host: "127.0.0.1",
+      port: 4100,
+      tls: false,
+      cwd: config.cwd,
+      startedAt: 1_000,
+    };
+    const rig = deps({
+      token: "t0ken",
+      daemonRecords: async () => [live],
+      dialDaemon: () => async () => {
+        throw new ChannelError("unauthorized", "the daemon answered 401 to the token t0ken");
+      },
+    });
+    const result = await dialProjectDaemon(rig.deps);
+    const reason = result.kind === "failed" ? result.reason : "";
+    expect(reason).toBe(DAEMON_TOKEN_MISMATCH);
+    expect(reason).not.toContain("t0ken");
+    for (const line of [...rig.statuses, ...rig.notices]) {
+      expect(line).not.toContain("t0ken");
+    }
+  });
+
+  test("the hop presents the env token on the dial: the daemon now answers initialize", async () => {
+    // OD2 reversed: `connect` presents this token through the same factory, so
+    // the hop does too. A real in-memory daemon answers `initialize`; the dial
+    // only hands its channel over when it was given the token. Mutation: dial
+    // with no options (`daemon-dial.ts`'s old line) → a 401, `failed`.
+    const live: DaemonRecord = {
+      pid: process.pid,
+      host: "127.0.0.1",
+      port: 4100,
+      tls: false,
+      cwd: config.cwd,
+      startedAt: 1_000,
+    };
+    const [daemonCh, clientCh] = createChannelPair();
+    const connection = new Connection(
+      daemonCh,
+      new SessionHost({
+        defaultCwd: config.cwd,
+        createAgent: () => {
+          throw new Error("no session is opened in this test");
+        },
+      }),
+    );
+    const presented: Array<string | undefined> = [];
+    try {
+      const rig = deps({
+        token: "t0ken",
+        daemonRecords: async () => [live],
+        dialDaemon: (_url, options) => async () => {
+          presented.push(options.token);
+          if (options.token !== "t0ken") {
+            throw new ChannelError("unauthorized", "the daemon answered 401");
+          }
+          return clientCh;
+        },
+      });
+      const result = await dialProjectDaemon(rig.deps);
+      expect(result.kind).toBe("built");
+      expect(presented).toEqual(["t0ken"]);
+    } finally {
+      connection.close();
+    }
+  });
+
+  test("no token dep: the environment's TENTACLE_REMOTE_TOKEN is presented", async () => {
+    // The daemon child inherits this same variable (serve-start), so the two
+    // cannot disagree. Mutation: `deps.token` alone (no env fallback) → red.
+    const key = "TENTACLE_REMOTE_TOKEN";
+    const previous = process.env[key];
+    process.env[key] = "env-t0ken";
+    const live: DaemonRecord = {
+      pid: process.pid,
+      host: "127.0.0.1",
+      port: 4100,
+      tls: false,
+      cwd: config.cwd,
+      startedAt: 1_000,
+    };
+    const presented: Array<string | undefined> = [];
+    try {
+      const rig = deps({
+        daemonRecords: async () => [live],
+        dialDaemon: (_url, options) => async () => {
+          presented.push(options.token);
+          throw new ChannelError("unauthorized", "the token reached the dial");
+        },
+      });
+      await dialProjectDaemon(rig.deps);
+      expect(presented).toEqual(["env-t0ken"]);
+    } finally {
+      if (previous === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = previous;
+      }
+    }
   });
 
   test("a 401 on the dial: the ONE token wording, unprefixed", async () => {

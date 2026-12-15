@@ -735,6 +735,13 @@ export async function startDaemon(
   // project. Errors, name clashes and a server's stderr become startup-fact
   // notices (this process has no Ink, so its stderr is safe to write to).
   // Never inherited: a chatty server cannot scribble over `connect`'s TUI.
+  // A start's phase line BEFORE the hub exists (OD4 reversed): a slow hub build
+  // is then progress on a hop's wait, not silence — and `onNotice` is where a
+  // startup fact goes.
+  const mcpServerCount = Object.keys(config.mcpServers ?? {}).length;
+  if (mcpServerCount > 0) {
+    options.onNotice?.(`starting: building the MCP hub (${mcpServerCount} servers)`);
+  }
   const mcpHub = createMcpHub(config.mcpServers, {
     ...(options.onNotice
       ? {
@@ -1189,6 +1196,11 @@ async function reloadedHost(
   // the live sessions, however many are kept. A legacy `<uid>.json` is not
   // listed (owner: no conversion).
   const { logs, orphanStates } = await store.daemonFiles();
+  // A start's phase line (OD4 reversed): a big store takes time to reload, and
+  // that time is progress on a hop's wait, not silence.
+  if (logs.length > 0) {
+    notice(`starting: reloading ${logs.length} sessions`);
+  }
   for (const id of orphanStates) {
     // A state file with no log: a removal cut short between the two (FM 25).
     await store.removeState(id).catch((error) => options.onError?.(error as Error));

@@ -19,6 +19,14 @@ import { projectRecordOf } from "./pair.ts";
 export const DAEMON_TOKEN_REFUSAL =
   "the daemon requires a token — start it on loopback without --token, or attach it by URL with tentacle attach ws://…";
 
+/**
+ * OD2 reversed (docs/fix/remote-control-start.md D2): a running daemon that wants
+ * a DIFFERENT token is refused — never stripped, restarted or aligned — and this
+ * line names the VARIABLE, never the secret.
+ */
+export const DAEMON_TOKEN_MISMATCH =
+  "the daemon requires a different token than TENTACLE_REMOTE_TOKEN — set the daemon's token in TENTACLE_REMOTE_TOKEN, or stop it: tentacle daemon stop";
+
 /** D8: a `wss` loopback daemon, whose certificate the laptop does not know. */
 export const DAEMON_TLS_REFUSAL =
   "the daemon serves TLS — remote control dials plain loopback only; attach it with tentacle attach ws://… (its --ca-cert decides trust)";
