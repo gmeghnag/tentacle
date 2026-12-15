@@ -292,7 +292,16 @@ stays in `execution` until the owner (or a Linux machine) does this.
 
 ## Review
 
-*— (empty until reviewed)*
+**Verdict: APPROVE** (no HIGH/MEDIUM findings).
+
+- Gate (touched scope): `bun test packages/cli/test/browser-install.test.ts` 27 pass / 0 fail; `bun run lint` clean; `bun run typecheck` clean. Full suite not re-run (diff is one CLI module + its test).
+- Mutations (reverted, tree clean afterwards): dropping `xdgOnly` handling → 1 fail (CHROME_CONFIG_HOME/Brave test); dropping the Edge Dev row → 5 fails. Both non-vacuous.
+- Premises: `browserTargets` is the single source for install/uninstall/status, so rows are enough — TRUE (diff consumers unchanged). No §7 invariant touched. Diff has no owner IP/user/host/key-path.
+- Attacks tried: Brave under `CHROME_CONFIG_HOME` (covered, found nothing); relative/empty XDG falls back to `~/.config` (shared helper, unchanged logic); generic «none found» head on macOS/Windows (gated on `registryKey`, Windows keeps old wording); Windows status hint «start Chrome by hand» preserved.
+- Not verified: live use on a real Linux machine (task correctly stays in `execution`); the browser directory names were taken from the doc's cited sources, not re-fetched.
+- Same model family as the planner (shared blind spots possible); executor (deepseek) stayed in scope.
+
+*— claude-opus-5-5, 2026-12-15*
 
 ## Notes/debt
 
