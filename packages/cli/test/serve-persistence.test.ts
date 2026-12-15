@@ -528,10 +528,11 @@ describe("serve persistence (end to end, real disk)", () => {
         log: logFor("client-shaped"),
         state: stateFor("client-shaped", { format: "tentacle.daemon-session" }),
       },
-      // 7: past this build's DAEMON_STATE_VERSIONS {1, 2, 3, 4, 5, 6} — 2 is the
-      // image-refs version, 3 the scheduled-wakes one (docs/feat/cron-tool.md D6),
-      // 4 workflow schedules, 5 session apps, 6 the ownership marker.
-      newer: { log: logFor("newer"), state: stateFor("newer", { schemaVersion: 9 }) },
+      // 10: past this build's DAEMON_STATE_VERSIONS {1…9} — 2 is the image-refs
+      // version, 3 the scheduled-wakes one (docs/feat/cron-tool.md D6),
+      // 4 workflow schedules, 5 session apps, 6 the ownership marker, 9 its
+      // hand-over carry (docs/feat/hop-carry-schedules.md D2).
+      newer: { log: logFor("newer"), state: stateFor("newer", { schemaVersion: 10 }) },
       "newer-log": { log: logFor("newer-log", { schemaVersion: 2 }), state: stateFor("newer-log") },
       foreign: { log: logFor("foreign", { cwd: "/another/project" }), state: stateFor("foreign") },
       "corrupt-log": {
@@ -553,7 +554,7 @@ describe("serve persistence (end to end, real disk)", () => {
       expect(skipped).toHaveLength(6);
       const about = (id: string) => skipped.find((l) => l.includes(`${sep}${id}.jsonl`));
       expect(about("newer")).toMatch(
-        /state file schemaVersion 9 is not 1 or 2 or 3 or 4 or 5 or 6 or 7 or 8/,
+        /state file schemaVersion 10 is not 1 or 2 or 3 or 4 or 5 or 6 or 7 or 8 or 9/,
       );
       expect(about("newer-log")).toMatch(/session log schemaVersion 2 is not 1/);
       expect(about("foreign")).toMatch(/another project/);
