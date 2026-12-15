@@ -1069,7 +1069,7 @@ export const USAGE: Readonly<Record<Exclude<CliMode, "prompt" | "empty">, string
   desktop: "tentacle desktop setup [--yes] | status | remove [--yes]",
   browser: "tentacle browser setup [--yes] | status | remove [--yes]",
   status: "tentacle status",
-  acp: "tentacle acp (an ACP editor's agent: stdio only, no flags in v1)",
+  acp: "tentacle acp",
   logs: "tentacle logs [<uid>|<run-name>] [--tail N] [--only ask,error,tool] [--json] [--summary] [--usage] [-f|--follow] [--connect ws(s)://host:port [--token T] [--ca-cert FILE|--insecure-skip-tls-verify]]",
   tui: "tentacle [-i] [--resume [uid]|--continue] [--model <id>] [--profile <name>] [--path <dir>] [--remote-control] [--pair]",
 };

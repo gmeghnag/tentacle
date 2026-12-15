@@ -140,7 +140,7 @@ describe("desktop-control d4c: only the laptop's own paths trust its desktop", (
   // `engine-runtime.ts` (or add a fourth file) → red.
   test("no pod / relay path names hostDesktop: the three laptop sites and no others", async () => {
     const dir = join(import.meta.dir, "..", "src");
-    const allowed = new Set(["connect.ts", "local-runtime.ts", "hop-targets.ts"]);
+    const allowed = new Set(["connect.ts", "local-runtime.ts", "daemon-dial.ts"]);
     const named: string[] = [];
     for (const entry of await readdir(dir, { withFileTypes: true })) {
       if (!entry.isFile() || !entry.name.endsWith(".ts")) {

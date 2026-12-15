@@ -37,12 +37,13 @@ Answer from this file and the commands below; do not guess flags.
 - `tentacle desktop setup [--yes] | status | remove [--yes]`
 - `tentacle browser setup [--yes] | status | remove [--yes]`
 - `tentacle status`
+- `tentacle acp`
 - `tentacle logs [<uid>|<run-name>] [--tail N] [--only ask,error,tool] [--json] [--summary] [--usage] [-f|--follow] [--connect ws(s)://host:port [--token T] [--ca-cert FILE|--insecure-skip-tls-verify]]`
 - `tentacle [-i] [--resume [uid]|--continue] [--model <id>] [--profile <name>] [--path <dir>] [--remote-control] [--pair]`
 <!-- /generated:cli-commands -->
 
-A first word that names a subcommand is that subcommand: send a one-shot prompt
-that starts with one as `tentacle -- <prompt>`.
+A first word that names a subcommand is that subcommand: prefix a one-shot
+prompt with `tentacle -- <prompt>`.
 
 ## TUI slash commands
 
