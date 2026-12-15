@@ -334,4 +334,33 @@ the phone) recorded in Execution, else the task stays in `execution`.
 
 ## Review
 
-*— pending*
+*— claude-opus-5-5, 2026-12-15* (fresh context; same model as the plan's author, different from the executor)
+
+**Verdict: REQUEST-CHANGES.**
+
+Findings:
+
+1. **HIGH: the TUI drops a steer's images without telling the user whenever a queued row comes back** (plan D3 and the failure-mode row «Turn cancelled before drain»). The daemon returns the row with its refs (`queue-view.ts`, test `attachments-mid-turn.test.ts:262`). But every TUI restore path rebuilds only the text, and the row's `blocks`/`labels` are discarded:
+   - `handBackRows` (`packages/tui/src/queued.ts:266-281`, called from `App.tsx:1664`)
+   - `takeAll` (`queued.ts:285`), used by the send-now fallback (`useTurnDriver.ts:600`), compaction settle (`send-now.ts:161,178`) and `afterCompactionUnsupported` (`send-now.ts:224`)
+   - the ↑ unqueue path (`App.tsx:2870`, `afterUnqueue`)
+
+   Scenario: Enter with a screenshot chip while a turn runs → the steer is queued → Esc/cancel before the drain (or ↑ on the row) → the input gets the text back, the chip is gone, and there is no «lost image» notice. Re-sending sends no image. The send-now fallback (`runRef.current(text, {fallback:true})`) also sends the joined text without the rows' blocks.
+2. **MEDIUM: no v8 sidecar round-trip or `serve` reload test.** `parseStateFile` with `turn.steeringExtra`, the resume re-enqueue (`hosted-session.ts:1818`) and `reconcileOnReload` (`persisted-session.ts:645`) are untested. Only `sidecarOf`'s version is. This is load-bearing persistence (§7), and the plan's T3/J1 reload leg was not done.
+3. **MEDIUM: J1 is daemon-only.** There is no TUI client and no phone-fake client with real `initialize` (§8 journey). No live use and no simulator e2e were run, so the task stays in `execution`.
+
+Gate (touched files): 360 pass / 0 fail across 11 files, including `apps/web/test/web-attachments.test.ts`, which does run here. `bun run lint` is clean and `bun run typecheck` is clean. I did not run the full `bun run check` or the e2e simulator gate.
+
+Mutation: removing `attachments`/`media` from `steerMessage` (`agent.ts`) → 4 red (agent T2 ×2, daemon T3/J1 ×2). Reverted; `git status` is clean.
+
+Attacks tried:
+- Retry of an accepted document-steer id: answered by `knownEnqueue` before extraction. Holds.
+- Send-now with more than 5 images: refused before the cancel. Holds (test :339).
+- An older-build sidecar carrying `steeringExtra` or returned refs: refused loudly (`turnProblem` / `returnedRows`). Holds.
+- Empty text without attachments: `InvalidParams` on enqueue and on send-now. Holds.
+- `RemoteSession.mine` keeps the typed text, so a returned document row does not restore the extracted `<file>` text. Holds.
+- Writer-side chip restore: fails (finding 1).
+
+Protocol: there is a `protocol.d` note and `PROTOCOL_VERSION` is not edited. No new `session-log.ts` entry type. Pod trust is unchanged (upload through the existing user-initiated seam).
+
+Executor: Execution honestly lists the gaps in findings 2 and 3. It does not mention the hand-back chip loss.
