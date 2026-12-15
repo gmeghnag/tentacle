@@ -233,7 +233,219 @@ Red before green: each test below is written first and shown failing on today's 
 
 ## Execution
 
-*— pending*
+*— claude-opus-5-5, 2026-12-15*
+
+As-built, in the plan's dependency order.
+
+### 0. The load-bearing assumption, measured first
+
+Assumption (Implementation): *on the daemon place, the attach's whole history is
+already buffered on the controller when `attachTo` resolves*, so the deferred can
+be set before `watch()` and the replay then needs no extra RPC.
+
+Repro `.tentacle/tmp/acp-load-modes/probe.ts` (TUI/phone starts a session and runs
+one turn on a real in-memory `SessionHost`; a second `createLocalRuntime` with
+production's dial bits then `attachTo`s it and reads the first `watch` activity):
+
+```ts
+const opened = await runtime.attachTo(uid!, null, { reopen: true });
+const controller = runtime.createSession();
+const activities: any[] = [];
+controller.watch((a) => activities.push(a));
+const first = activities[0]; // history | turn | undefined
+```
+
+```
+$ bun .tentacle/tmp/acp-load-modes/probe.ts
+uid: 1a0f… tui messages: (no accessor)
+attachTo: { kind: "attached", … }
+activities right after watch(): 1
+RESULT: history, messages: 2 [["user","first question"],["assistant","hello from the TUI"]]
+```
+
+The history is delivered **synchronously into `watch()`**: one activity, the whole
+committed transcript. The assumption holds; no `session/snapshot` call was added.
+
+### 1. `acp-map.ts` — the pure layer (DONE)
+
+`loadSession: true`; `modeState` / `modeOf`, `configOptions(autoAccept, models)`,
+`modelPickOf`, `historyUpdates(messages, state)` (which replays through the SAME
+`eventToUpdates` the live pump uses), and the constants `ACP_MODE_DEFAULT` /
+`ACP_MODE_AUTO_ACCEPT`, `MODEL_CONFIG_ID` / `MODE_CONFIG_ID`,
+`DEFAULT_MODEL_VALUE`. Pinned by `acp-map.test.ts` (46 tests): the capability pin
+was red first (`loadSession` was `false`), then the modes, `configOptions`
+(groups, the active pick, an unlisted active value added), `modelPickOf`, and the
+replay table (user + attachments, assistant text + reasoning + tool calls, tool
+results ok/`isError`, `system` skipped, ids landing in `announced`).
+
+### 2. `session/load` with replay (DONE)
+
+`acp-local.ts`: `PlacedSession.history`, set by `resume` from
+`record.messages`. `acp.ts`: a `Session` carries `replay?: Replay`;
+`hold(placed, config, mcp, {replay})` installs the deferred **before**
+`watchSession`, replays `placed.history` (local, from the file) or bounded-waits
+(`REPLAY_WAIT_MS = 5000`) for the attach's own history; a late history is dropped,
+a missing one produces one stderr line plus the out-of-turn line
+"the history could not be replayed". The load handler refuses a session this
+process holds (-32602) and a missing one with `sessionNotFound`.
+
+`acp-sessions.test.ts`: **L1** (the whole transcript, before the answer — the
+answer itself carries `{modes, configOptions}` and no `sessionId`), **L2** (a held
+id refused, nothing sent), **L3** (a load while another client's turn runs: the
+turn's own `history_reset` is the replay), **L4** (a history that never arrives:
+one stderr line, one line, then the answer — never a hang).
+
+L3 needed one correction after the first run: with the running turn's FIRST round
+still uncommitted, the daemon's cut names no turn and the attach arrives as a
+plain `history` activity — so the turn branch was not exercised at all (the
+mutation below passed). L3 now lets that turn commit a tool call first (its second
+round is the held one), which puts the attach through the turn queue.
+
+Mutations, each shown red (reverted after):
+
+```
+# drop the turn branch's history_reset replay
+error: timed out waiting for the response to 2 (frames: [initialize, "a turn
+started on another client is running"])   (fail) … [5024.03ms]
+```
+
+### 3. Auto-accept as a mode (DONE, one proof substituted — see Drift (e))
+
+`session/set_mode` and `set_config_option{id:"mode"}` both land on the ONE switch
+(`applyMode`: `openSeeded()` for a lazy daemon session, then `autoAccept.set`, a
+rejection → -32603). `watchAutoAccept` turns any change into
+`current_mode_update` + `config_option_update`. The adapter's own requester
+answers **before** it puts a frame on the wire when the switch is on and
+`autoApproves(request, ownRequest(turnId, autoAcceptsTurn))` holds, so the
+excluded kinds and another client's turns are still asked.
+
+Tests: **M1** (set_mode on a lazy session opens it daemon-side, and the write that
+follows produces NO `session/request_permission` frame), **M2** (an unknown mode
+id is -32602 and nothing is opened), **M3** (set_config_option{mode} answers the
+new `configOptions`), `acp-local.test.ts` **auto-accept** (this editor's own ask
+answered, the file written, no dialog).
+
+Mutations:
+
+```
+# drop the requester's autoApproves check
+(fail) v2e: auto-accept in --local answers THIS editor's own ask …
+frames: [… {"id":0,"method":"session/request_permission", … "fs_write auto.txt"}]
+```
+
+```
+# answer the load from a per-editor copy of the mode (stateOf -> false)
+-     "currentModeId": "auto-accept",
++     "currentModeId": "default",
+(fail) v2e J1: …
+```
+
+### 4. The model as a config option (PARTIAL)
+
+`configOptions` adds the `model` row only when a catalogue is present;
+`set_config_option{id:"model"}` refuses -32602 for a boolean, for a value no list
+carries, and for the local place (`model switching isn't available with --local`),
+otherwise `setModel(pick)` then a fresh `models()` answers `{configOptions}`.
+`refreshModels` (cached read, then `wait:true`, one update if it changed, a
+rejection as one stderr line) is never called on the local place.
+
+Covered: the pure mapping (`acp-map.test.ts`), **C1** (a boolean and an unlisted
+value: -32602, nothing sent), `acp-local` **no `model` option** (the answer carries
+only `mode`, the runtime is never even asked, and setting one is -32602).
+
+**NOT covered:** a successful `set_config_option{model}` against a daemon. The
+rig's in-memory `SessionHost` has no model switch, so `setModel` throws
+`switchingUnavailable` ("model switching is not available in this session") —
+wiring a fake `ModelSwitch` + discovery into `SessionHost` is a rig seam of its
+own. The handler's happy path is therefore unit-covered only.
+
+Mutations:
+
+```
+# drop the modelPickOf(...) === undefined guard
+Received: -32603        (fail) v2e C1: …        # expected -32602
+# drop the `place.kind === "local"` guard in refreshModels
+Received: "tentacle acp: the model list could not be read (switching isn't
+available on this runtime)"   (fail) v2e: --local advertises no `model` option
+# drop the local guard in setConfigOption's model path
+error: expect(received).toContain(expected)     (fail) the same test
+```
+
+### 5. `--local` (DONE)
+
+`acp-local.test.ts`: **load replays the FILE's transcript before the answer**
+(mutation: `resume` passing no `record.messages` → the 5 s bound, red);
+**auto-accept** (above); **no model option** (above). The existing JOURNEY's
+resume assertion was updated to the new answer shape
+(`{modes, configOptions}` instead of `{}`).
+
+### 6. The journey and the artefacts (DONE)
+
+**J1** (`acp-journey.test.ts`): the phone starts a session and a turn → the editor
+`session/load`s it (the transcript arrives before the answer) → `set_mode
+auto-accept` → a write runs with no dialog and the file lands → **a second
+`tentacle acp` process (`rig.restart()`) loads the same session and its
+`modes.currentModeId` is `auto-accept`**. That last step is the "another device
+sees it" proof: the switch is the daemon's, and a fresh attach reads it out of
+`OpenResult.autoAccept`.
+
+Writing it exposed a **rig** gap: `SessionHost({answersAutoAccept: true})` alone
+does not share the switch (it only lets the daemon auto-answer), so `set_mode` was
+local-only and never sent. The rig's fake daemon now passes `sharedAutoAccept:
+true`, as production `serve` does (`serve.ts:1113`).
+
+`changelog.d/acp-load-modes.added.md` (one bullet; `CHANGELOG.md` and `TODO.md`
+untouched).
+
+### Gate
+
+Per the executor brief, only the touched files were run (the full `bun run check`
+is the orchestrator's, on the merge): `bun test packages/cli/test/acp-journey.test.ts
+packages/cli/test/acp-sessions.test.ts packages/cli/test/acp-local.test.ts
+packages/cli/test/acp-map.test.ts` → **86 pass, 0 fail**;
+`bunx biome check` on the 8 touched files → clean;
+`bunx tsc --noEmit -p packages/cli | rg acp` → no acp error (only the
+pre-existing `tui`/jsx noise of that project file).
+
+### Drift from the Implementation
+
+- **(a) The SDK's `SessionCapabilities` has no `load` member.** There is no
+  `sessionCapabilities.load` to declare; `loadSession: true` alone is the v1
+  declaration (phase 1 of the capability object). The pin asserts exactly that.
+- **(b) The model option with provider groups.** The SDK's select `options` array
+  is homogeneous (rows XOR groups), so the flat configured rows cannot sit beside
+  provider groups. When groups exist, the configured rows (default, the config's
+  entries, an unlisted active value) become a **"Configured" group** in front of
+  them.
+- **(c) L4's cut, in the rig.** "The rig channel drops the history update" is
+  impossible: the history is a paged `session/log` read, not one frame. The rig
+  instead drops it at the runtime's controller watch (`dropHistory`), which is the
+  honest place for that cut.
+- **(d) "An excluded kind is still asked" is not producible through the rig.** No
+  tool raises `hooks_trust`, `app_publish` or `desktop_action` from an ACP prompt,
+  so M4 is pinned by core's `autoApproves` unit tests instead of here. Not covered
+  in this slice's tests.
+- **(e) The "another device sees it" assertion is a second adapter, not
+  `secondClient`.** The Implementation's journey bullet asserted that the phone's
+  client shows auto-accept ON. A `RemoteClient` applies an `auto_accept` update
+  only when it declared `sharedAutoAccept`, and even with it the rig's phone never
+  surfaced the change (the assertion timed out); rather than widen the phone
+  fake, the proof is the second adapter process reading `OpenResult.autoAccept`
+  from the daemon (J1).
+- **(f) A boolean config value never reaches the handler.** The pinned SDK's own
+  params schema rejects `set_config_option{value: true}` as `Invalid params`, so
+  the handler's `typeof` guard is the same answer one layer down (C1 asserts the
+  code, not the sentence).
+- **(g) A rig addition the plan did not name:** `secondClient(host, permissions?)`
+  — L3's phone must answer its own write, or the turn pauses on an ask (the
+  pending-ask path, not the running-turn one L3 needs).
+
+### Left open (R)
+
+A load or resume **mid-turn while another device's ask is PENDING** re-offers that
+ask to the new client, which declines it (the pre-existing F2 path). L3 therefore
+uses a running turn, never a paused ask. Gating a foreign ask on the client that
+raised it would be its own task.
 
 ## Review
 

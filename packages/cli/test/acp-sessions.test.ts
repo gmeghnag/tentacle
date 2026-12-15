@@ -14,6 +14,7 @@
  * asked to write).
  */
 import { expect, test } from "bun:test";
+import { PermissionBroker } from "@tentacle/core";
 import {
   type Frame,
   GatedSaver,
@@ -103,7 +104,10 @@ test("journey: a TUI/phone session is listed, resumed without replay, continued,
 
   // Resume: {} and NO replay of the earlier turn.
   await rig.send(resume(3, uid, rig.dir));
-  expect((await rig.reply(3)).result).toEqual({});
+  expect((await rig.reply(3)).result).toMatchObject({
+    modes: { currentModeId: "default" },
+    configOptions: [{ id: "mode" }],
+  });
   // No replay: no update carries the earlier turn's text (the one line is the
   // place notice, not a conversation chunk).
   const texts = updates(rig)
@@ -171,7 +175,10 @@ test("restart (OD1): a new adapter process resumes the session the previous one 
   await second.send(list(2, second.dir));
   expect(sessionsOf(await second.reply(2)).map((s) => s.sessionId)).toContain(uid);
   await second.send(resume(3, uid, second.dir));
-  expect((await second.reply(3)).result).toEqual({});
+  expect((await second.reply(3)).result).toMatchObject({
+    modes: { currentModeId: "default" },
+    configOptions: [{ id: "mode" }],
+  });
   await second.send(prompt(4, uid, "again"));
   expect((await second.reply(4)).result).toMatchObject({ stopReason: "end_turn" });
   // The same live session's agent: the earlier exchange is in its context.
@@ -220,7 +227,10 @@ test("open chain: a resume and a new racing each get their own uid", async () =>
   ]);
   expect(early).toBe(false);
   release();
-  expect((await rig.reply(2)).result).toEqual({});
+  expect((await rig.reply(2)).result).toMatchObject({
+    modes: { currentModeId: "default" },
+    configOptions: [{ id: "mode" }],
+  });
   const created = String((await rig.reply(3)).result?.sessionId);
   expect(created).not.toBe(target);
   expect(rig.host.list({}).sessions.map((s) => s.sessionId)).toContain(target);
@@ -245,7 +255,10 @@ test("failure modes: unknown resume, held resume, unknown close, a session ended
   await rig.reply(7);
   expect(rig.host.list({}).sessions.find((s) => s.sessionId === uid)?.attached).toBe(1);
   await rig.send(resume(4, uid, rig.dir));
-  expect((await rig.reply(4)).result).toEqual({});
+  expect((await rig.reply(4)).result).toMatchObject({
+    modes: { currentModeId: "default" },
+    configOptions: [{ id: "mode" }],
+  });
   expect(rig.host.list({}).sessions.find((s) => s.sessionId === uid)?.attached).toBe(1);
 
   // Unknown close.
@@ -292,7 +305,10 @@ test("a resume during another client's paused ask: the turn is announced, the as
   await rig.send(initialize(1));
   await rig.reply(1);
   await rig.send(resume(2, uid, rig.dir));
-  expect((await rig.reply(2)).result).toEqual({});
+  expect((await rig.reply(2)).result).toMatchObject({
+    modes: { currentModeId: "default" },
+    configOptions: [{ id: "mode" }],
+  });
   // The turn is announced…
   await rig.waitFor(
     () =>
@@ -335,7 +351,10 @@ test("a foreign turn while attached: its tool_call is announced before its ask (
   await rig.send(initialize());
   await rig.reply(1);
   await rig.send(resume(2, uid, rig.dir));
-  expect((await rig.reply(2)).result).toEqual({});
+  expect((await rig.reply(2)).result).toMatchObject({
+    modes: { currentModeId: "default" },
+    configOptions: [{ id: "mode" }],
+  });
 
   // The phone starts a turn NOW: the adapter is attached, so the ask reaches it.
   const sending = (async () => {
@@ -377,7 +396,10 @@ test("F11 against a foreign turn: the editor's prompt is refused at once, never 
   await rig.send(initialize());
   await rig.reply(1);
   await rig.send(resume(2, uid, rig.dir));
-  expect((await rig.reply(2)).result).toEqual({});
+  expect((await rig.reply(2)).result).toMatchObject({
+    modes: { currentModeId: "default" },
+    configOptions: [{ id: "mode" }],
+  });
 
   // The phone's turn runs on the daemon; the editor's own prompt must be
   // REFUSED NOW (F11), not accepted and parked until the foreign turn ends.
@@ -436,5 +458,244 @@ test("close during this editor's own turn: the turn is cancelled and its prompt 
     ),
   ).toBeDefined();
   expect(rig.host.list({}).sessions.find((s) => s.sessionId === uid)?.archived).toBe(false);
+  expect(await rig.close()).toBe(0);
+}, 20000);
+
+// ---- v2e: `session/load` replays, and auto-accept as a MODE ----
+
+const load = (id: number, sessionId: string, cwd: string): object => ({
+  jsonrpc: "2.0",
+  id,
+  method: "session/load",
+  params: { sessionId, cwd, mcpServers: [] },
+});
+
+const setMode = (id: number, sessionId: string, modeId: string): object => ({
+  jsonrpc: "2.0",
+  id,
+  method: "session/set_mode",
+  params: { sessionId, modeId },
+});
+
+const setConfig = (id: number, sessionId: string, configId: string, value: unknown): object => ({
+  jsonrpc: "2.0",
+  id,
+  method: "session/set_config_option",
+  params: { sessionId, configId, value },
+});
+
+/** Every text frame's contents, in wire order (a replay's chunks + the place line). */
+const textsOf = (rig: { frames: Frame[] }, from = 0): string[] =>
+  rig.frames
+    .slice(from)
+    .filter((f) => f.method === "session/update")
+    .map((f) => (f.params?.update as { content?: { text?: string } }).content?.text ?? "")
+    .filter((t) => t !== "");
+
+/** The wire index of a response, by request id. */
+const indexOfReply = (rig: { frames: Frame[] }, id: number): number =>
+  rig.frames.findIndex((f) => f.id === id && f.result !== undefined);
+
+const indexOfText = (rig: { frames: Frame[] }, needle: string): number =>
+  rig.frames.findIndex((f) => {
+    const update = f.params?.update as { content?: { text?: string } } | undefined;
+    return f.method === "session/update" && (update?.content?.text ?? "").includes(needle);
+  });
+
+test("v2e L1: session/load replays the WHOLE transcript, and only then answers", async () => {
+  const rig = await startAcpRig(() => new Scripted([[text("the answer"), done]]));
+  const phone = await secondClient(rig.host);
+  const uid = await phone.runTurn("first question");
+
+  await rig.send(initialize());
+  await rig.reply(1);
+  await rig.send(load(2, uid, rig.dir));
+  const reply = await rig.reply(2);
+
+  // Mutation: drop the `historyUpdates` call in `pumpActivity`'s history branch
+  // → no `first question` chunk → red here (and the place line comes first).
+  const transcripts = textsOf(rig);
+  expect(transcripts).toContain("first question");
+  expect(transcripts).toContain("the answer");
+  // ACP's load answer carries the state, never a second id (the editor named it).
+  expect(reply.result).toMatchObject({
+    modes: { currentModeId: "default" },
+    configOptions: [{ id: "mode" }],
+  });
+  // The transcript is BEFORE the answer: the editor never shows an empty thread.
+  expect(indexOfText(rig, "first question")).toBeLessThan(indexOfReply(rig, 2));
+  expect(indexOfText(rig, "the answer")).toBeLessThan(indexOfReply(rig, 2));
+  expect(await rig.close()).toBe(0);
+  await phone.close();
+}, 20000);
+
+test("v2e L2: a load of a session THIS process already holds is refused, untouched", async () => {
+  const rig = await startAcpRig(() => new Scripted([[text("hi"), done]]));
+  await rig.send(initialize());
+  await rig.reply(1);
+  await rig.send(newSession(2, rig.dir));
+  const uid = String((await rig.reply(2)).result?.sessionId);
+  await rig.send(prompt(3, uid, "hello"));
+  await rig.reply(3);
+  const before = rig.frames.length;
+
+  await rig.send(load(4, uid, rig.dir));
+  const refused = await rig.reply(4);
+  expect(refused.error?.code).toBe(-32602);
+  expect(refused.error?.message).toContain("already open in this editor");
+  // Mutation: drop the `sessions.has` guard → a second attach replays into a
+  // session this process already holds → a transcript chunk appears → red here.
+  expect(textsOf({ frames: rig.frames.slice(before) })).toEqual([]);
+  expect(await rig.close()).toBe(0);
+}, 20000);
+
+test("v2e L3: a load while another client's turn runs replays the turn's own history first", async () => {
+  // The phone's turn is RUNNING (its model round is held), not paused on an ask:
+  // a pending ask would be re-offered to this new client and answered here. Its
+  // FIRST round committed (a tool call), so the daemon's cut NAMES the running
+  // turn — the attach comes as the turn's own `history_reset`, not a separate
+  // `history` activity (that is L3's cut exactly).
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const scripts: Scripted[] = [];
+  const rig = await startAcpRig(() => {
+    const scripted = new Scripted([
+      [text("prior answer"), done],
+      [writeCall("c1"), done],
+      { events: [text("slow answer"), done], gate },
+    ]);
+    scripts.push(scripted);
+    return scripted;
+  });
+  // This phone answers its own write (an ask would pause the turn mid-round).
+  const phone = await secondClient(rig.host, new PermissionBroker());
+  const uid = crypto.randomUUID();
+  const controller = phone.client.newSession(undefined, uid);
+  const runOnce = async (body: string): Promise<void> => {
+    for await (const _ of controller.send(body)) {
+      // consume
+    }
+  };
+  await runOnce("prior question");
+  const sending = runOnce("second question");
+  await rig.waitFor(() => (scripts[0]?.seen.length === 3 ? true : undefined), "the running round");
+
+  await rig.send(initialize());
+  await rig.reply(1);
+  await rig.send(load(2, uid, rig.dir));
+  // Mutation: drop the turn branch's `history_reset` replay → the wait times out
+  // (5 s) and the editor gets "the history could not be replayed" → red here.
+  const reply = await rig.reply(2);
+  expect(reply.result).toMatchObject({ modes: { currentModeId: "default" } });
+  expect(textsOf(rig)).toContain("prior question");
+  expect(textsOf(rig)).toContain("prior answer");
+  expect(textsOf(rig).join("\n")).not.toContain("could not be replayed");
+  expect(indexOfText(rig, "prior answer")).toBeLessThan(indexOfReply(rig, 2));
+  expect(rig.errors.join("\n")).not.toContain("could not be replayed");
+
+  release();
+  await sending;
+  // The live turn's own update reaches the editor as it ends (the cut was past).
+  await rig.waitFor(
+    () => (textsOf(rig).includes("slow answer") ? true : undefined),
+    "the live turn's text",
+  );
+  expect(await rig.close()).toBe(0);
+  await phone.close();
+}, 20000);
+
+test("v2e L4: a history that never arrives is bounded - one stderr line, one line, then the answer", async () => {
+  const rig = await startAcpRig(() => new Scripted([[text("hi"), done]]), { dropHistory: true });
+  const phone = await secondClient(rig.host);
+  const uid = await phone.runTurn("first");
+  await rig.send(initialize());
+  await rig.reply(1);
+  await rig.send(load(2, uid, rig.dir));
+  // Mutation: make the replay wait unbounded (`await replay.wait`) → no reply → red.
+  const reply = await rig.reply(2, "the bounded load answer", 9000);
+  expect(reply.result).toMatchObject({ modes: { currentModeId: "default" } });
+  expect(textsOf(rig)).toContain("the history could not be replayed");
+  expect(rig.errors.join("\n")).toContain("history did not arrive to replay");
+  expect(await rig.close()).toBe(0);
+  await phone.close();
+}, 20000);
+
+test("v2e M1: set_mode opens a lazy session first, and the daemon's switch follows", async () => {
+  const rig = await startAcpRig(
+    () =>
+      new Scripted([
+        [writeCall("c1"), done],
+        [text("ok"), done],
+      ]),
+  );
+  await rig.send(initialize());
+  await rig.reply(1);
+  await rig.send(newSession(2, rig.dir));
+  const uid = String((await rig.reply(2)).result?.sessionId);
+  // A `session/new` is lazy: nothing is open daemon-side yet.
+  expect(rig.host.list({}).sessions.find((s) => s.sessionId === uid)).toBeUndefined();
+
+  await rig.send(setMode(3, uid, "auto-accept"));
+  expect((await rig.reply(3)).result).toEqual({});
+  // Mutation: drop the `openSeeded()` step → the set has no session to land on
+  // (rejected -32603) → red here.
+  expect(rig.host.list({}).sessions.find((s) => s.sessionId === uid)?.attached).toBe(1);
+
+  // M4: the adapter's OWN requester answers this editor's ask — no frame at all.
+  // Mutation: drop the `autoApproves` check from the requester → the ask reaches
+  // the editor (a `session/request_permission` frame) → red here.
+  await rig.send(prompt(4, uid, "write hello.txt"));
+  expect((await rig.reply(4)).result).toMatchObject({ stopReason: "end_turn" });
+  expect(rig.frames.some((f) => f.method === "session/request_permission")).toBe(false);
+  expect(await rig.close()).toBe(0);
+}, 20000);
+
+test("v2e M2: an unknown mode id is -32602 and nothing is sent", async () => {
+  const rig = await startAcpRig(() => new Scripted([[done]]));
+  await rig.send(initialize());
+  await rig.reply(1);
+  await rig.send(newSession(2, rig.dir));
+  const uid = String((await rig.reply(2)).result?.sessionId);
+  await rig.send(setMode(3, uid, "plan"));
+  expect((await rig.reply(3)).error?.code).toBe(-32602);
+  // Mutation: make `modeOf` fall back to false → the set lands → red here.
+  expect(rig.host.list({}).sessions.find((s) => s.sessionId === uid)).toBeUndefined();
+  expect(await rig.close()).toBe(0);
+}, 20000);
+
+test("v2e M3: set_config_option{mode} reaches the one switch", async () => {
+  const rig = await startAcpRig(() => new Scripted([[done]]));
+  await rig.send(initialize());
+  await rig.reply(1);
+  await rig.send(newSession(2, rig.dir));
+  const uid = String((await rig.reply(2)).result?.sessionId);
+  await rig.send(setConfig(3, uid, "mode", "auto-accept"));
+  const reply = await rig.reply(3);
+  const options = reply.result?.configOptions as { id: string; currentValue: string }[];
+  expect(options.find((o) => o.id === "mode")?.currentValue).toBe("auto-accept");
+  expect(await rig.close()).toBe(0);
+}, 20000);
+
+test("v2e C1: the model option refuses a boolean and a value no list carries (-32602)", async () => {
+  const rig = await startAcpRig(() => new Scripted([[done]]));
+  await rig.send(initialize());
+  await rig.reply(1);
+  await rig.send(newSession(2, rig.dir));
+  const uid = String((await rig.reply(2)).result?.sessionId);
+  const before = rig.frames.length;
+  // A boolean: the pinned SDK's own params schema refuses it before the handler
+  // (the handler's `typeof` guard is the same answer one layer down).
+  await rig.send(setConfig(3, uid, "model", true));
+  expect((await rig.reply(3)).error?.code).toBe(-32602);
+  await rig.send(setConfig(4, uid, "model", "no-such-model"));
+  const unknown = await rig.reply(4);
+  // Mutation: drop the `modelPickOf(...) === undefined` guard → an unlisted value
+  // reaches `setModel` → -32603 (or a switch) → red here.
+  expect(unknown.error?.code).toBe(-32602);
+  expect(unknown.error?.message).toContain("unknown model");
+  // Nothing was sent: the session is still the daemon's, unopened (lazy).
+  expect(rig.frames.slice(before).some((f) => f.method === "session/update")).toBe(false);
   expect(await rig.close()).toBe(0);
 }, 20000);

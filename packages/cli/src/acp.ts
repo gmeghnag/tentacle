@@ -18,6 +18,8 @@ import {
   type CloseSessionResponse,
   type ListSessionsRequest,
   type ListSessionsResponse,
+  type LoadSessionRequest,
+  type LoadSessionResponse,
   type NewSessionRequest,
   type NewSessionResponse,
   type PromptResponse,
@@ -25,7 +27,13 @@ import {
   type RequestPermissionResponse,
   type ResumeSessionRequest,
   type ResumeSessionResponse,
+  type SessionConfigOption,
+  type SessionModeState,
   type SessionUpdate,
+  type SetSessionConfigOptionRequest,
+  type SetSessionConfigOptionResponse,
+  type SetSessionModeRequest,
+  type SetSessionModeResponse,
   agent,
   methods,
   ndJsonStream,
@@ -40,10 +48,12 @@ import {
   type PermissionBroker,
   type PermissionRequester,
   type PermissionResponse,
+  autoApproves,
   formatBytes,
   noticePlainText,
+  ownRequest,
 } from "@tentacle/core";
-import type { AttachmentRef } from "@tentacle/protocol";
+import type { AttachmentRef, ModelsResult } from "@tentacle/protocol";
 import {
   type LocalPlace,
   type LocalPlaceDeps,
@@ -53,12 +63,19 @@ import {
 import {
   type AcpMcpServer,
   type AcpPlaceKind,
+  MODEL_CONFIG_ID,
+  MODE_CONFIG_ID,
   type MapState,
   type PromptImage,
   activityLine,
   agentInfo,
   childUpdates,
+  configOptions,
   eventToUpdates,
+  historyUpdates,
+  modeOf,
+  modeState,
+  modelPickOf,
   newMapState,
   noticesAdvertised,
   outOfTurn,
@@ -99,6 +116,12 @@ interface Session {
   foreign?: Turn;
   /** Stop following this session's activities (ACP `close`, `closed`, EOF). */
   unwatch?: () => void;
+  /** `session/load` only: the attach's transcript is still to be replayed (v2e). */
+  replay?: Replay;
+  /** The model catalogue last read here (the `model` config option; absent = none). */
+  models?: ModelsResult;
+  /** Stop following the switch's changes (ACP `close`, `closed`, EOF). */
+  unwatchAutoAccept?: () => void;
 }
 
 export interface AcpMainDeps {
@@ -142,6 +165,33 @@ const abortedNow = (signal: AbortSignal | undefined): boolean => signal?.aborted
 
 /** How long `session/close` waits for its own cancelled turn to end (bounded). */
 const TURN_END_WAIT_MS = 5000;
+/** How long a `session/load` waits for the attach's transcript (like `TURN_END_WAIT_MS`). */
+const REPLAY_WAIT_MS = 5000;
+
+/** A one-shot promise `pumpActivity` resolves once the attach's transcript was sent. */
+interface Replay {
+  readonly wait: Promise<void>;
+  settle: () => void;
+}
+
+function replayDeferred(): Replay {
+  let settle: () => void = () => {};
+  const wait = new Promise<void>((resolve) => {
+    settle = resolve;
+  });
+  return { wait, settle };
+}
+
+/** Wait for the replayed transcript, bounded: a silent daemon must not hang a load. */
+function awaitReplay(replay: Replay, ms: number): Promise<void> {
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    void replay.wait.then(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+}
 
 /**
  * Resolve when this turn ENDS (its `session/prompt` returned), or after `ms`.
@@ -301,6 +351,19 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
     if (abortedNow(options?.signal)) {
       return DISMISSED;
     }
+    // v2e: the switch, decided HERE through the ONE rule every surface shares
+    // (`autoApproves`, AGENTS §7). On the daemon place the daemon normally
+    // answers first — this is the editor's same belt-and-braces check; on the
+    // local place it is the only decision.
+    if (
+      session.controller.autoAccept.current() &&
+      autoApproves(
+        request,
+        ownRequest(options?.turnId, (turnId) => session.controller.autoAcceptsTurn(turnId)),
+      )
+    ) {
+      return { allowed: true, scope: "once" };
+    }
     const frame = permissionRequest(
       session.uid,
       request,
@@ -362,6 +425,7 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
 
   const dropSession = (session: Session): void => {
     session.unwatch?.();
+    session.unwatchAutoAccept?.();
     if (sessions.get(session.uid) === session) {
       sessions.delete(session.uid);
     }
@@ -375,6 +439,16 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
    */
   const pumpActivity = async (session: Session, activity: SessionActivity): Promise<void> => {
     if (activity.kind === "history") {
+      // v2e: the attach's transcript, replayed once — a `session/load` only.
+      // A resume still answers none (v1b), and every later history is dropped.
+      const replay = session.replay;
+      if (replay !== undefined) {
+        session.replay = undefined;
+        for (const update of historyUpdates(activity.messages, session.state)) {
+          await notify(session.uid, update);
+        }
+        replay.settle();
+      }
       return;
     }
     if (activity.kind === "job_end" || activity.kind === "closed") {
@@ -399,11 +473,18 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
         }
         if (event.type === "turn_end") {
           stop = event.reason;
-        } else if (
-          event.type !== "history_reset" &&
-          event.type !== "user_message" &&
-          event.type !== "unsupported"
-        ) {
+        } else if (event.type === "history_reset") {
+          // A turn already running at a `session/load`'s attach: its queue
+          // starts with the history, which IS the replay (L3).
+          const replay = session.replay;
+          if (replay !== undefined) {
+            session.replay = undefined;
+            for (const update of historyUpdates(event.messages, session.state)) {
+              await notify(session.uid, update);
+            }
+            replay.settle();
+          }
+        } else if (event.type !== "user_message" && event.type !== "unsupported") {
           await pumpUpdates(session, event);
         }
         for (const waiter of [...turn.waiters]) {
@@ -436,29 +517,193 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
     placed: PlacedSession,
     config: TentacleConfig,
     editorMcp: readonly unknown[],
-  ): Promise<string> => {
+    opts: { readonly replay?: boolean } = {},
+  ): Promise<Session> => {
     const uid = uidOf(placed.controller);
+    const replay =
+      opts.replay === true && placed.history === undefined ? replayDeferred() : undefined;
     const session: Session = {
       uid,
       controller: placed.controller,
       close: placed.close,
       state: newMapState(notices, config.contextWindow, subagents, uid),
+      ...(replay === undefined ? {} : { replay }),
     };
     sessions.set(uid, session);
+    // The deferred is in place BEFORE the watch: an idle attach delivers its
+    // buffered history synchronously.
     watchSession(session);
+    watchAutoAccept(session);
+    if (opts.replay === true) {
+      await replayInto(session, placed.history);
+    }
     // F12/F16: one line about this session's place, through the notice rule;
-    // no replay on a resume (the history activity is dropped).
+    // the transcript comes first (v2e), and a resume still replays nothing.
     await notify(uid, outOfTurn(sessionInfoLine(place.kind, config, editorMcp), session.state));
     for (const line of placed.lines) {
       await notify(uid, outOfTurn(line, session.state));
     }
-    return uid;
+    // OD5: the list answers from the cache; a background wait then updates once.
+    void refreshModels(session).catch((error: unknown) => {
+      deps.err(`tentacle acp: the model list could not be read (${errorText(error, "unknown")})`);
+    });
+    return session;
+  };
+
+  /** The state every `new`/`load`/`resume` answer carries (v2e). */
+  const stateOf = (
+    session: Session,
+  ): {
+    readonly modes: SessionModeState;
+    readonly configOptions: SessionConfigOption[];
+  } => {
+    const on = session.controller.autoAccept.current();
+    return { modes: modeState(on), configOptions: configOptions(on, session.models) };
+  };
+
+  /** v2e: the transcript, before `hold` says the place (L1: the file, then the response). */
+  const replayInto = async (session: Session, history: PlacedSession["history"]): Promise<void> => {
+    if (history !== undefined) {
+      for (const update of historyUpdates(history, session.state)) {
+        await notify(session.uid, update);
+      }
+      return;
+    }
+    const replay = session.replay;
+    if (replay === undefined) {
+      return;
+    }
+    await awaitReplay(replay, REPLAY_WAIT_MS);
+    if (session.replay !== replay) {
+      return;
+    }
+    // L4: never a silent empty transcript.
+    session.replay = undefined;
+    deps.err("tentacle acp: the session's history did not arrive to replay");
+    await notify(session.uid, outOfTurn("the history could not be replayed", session.state));
+  };
+
+  /** v2e: another device's toggle (or the link's first confirmation) reaches the editor. */
+  const watchAutoAccept = (session: Session): void => {
+    session.unwatchAutoAccept?.();
+    session.unwatchAutoAccept = session.controller.autoAccept.onChange((on) => {
+      void (async () => {
+        await notify(session.uid, {
+          sessionUpdate: "current_mode_update",
+          currentModeId: modeState(on).currentModeId,
+        });
+        await notify(session.uid, {
+          sessionUpdate: "config_option_update",
+          configOptions: configOptions(on, session.models),
+        });
+      })().catch((error: unknown) => {
+        deps.err(`tentacle acp: the mode update was not sent (${errorText(error, "unknown")})`);
+      });
+    });
+  };
+
+  /** OD5: a daemon's model catalogue, cached then refreshed once — never a failure of the call. */
+  const refreshModels = async (session: Session): Promise<void> => {
+    if (place.kind === "local") {
+      // OD4: the local place advertises no model option.
+      return;
+    }
+    session.models = await session.controller.models();
+    const before = JSON.stringify(
+      configOptions(session.controller.autoAccept.current(), session.models),
+    );
+    const fresh = await session.controller.models({ wait: true });
+    const after = configOptions(session.controller.autoAccept.current(), fresh);
+    session.models = fresh;
+    if (JSON.stringify(after) === before) {
+      return;
+    }
+    await notify(session.uid, { sessionUpdate: "config_option_update", configOptions: after });
+  };
+
+  /** `session/set_mode` / `set_config_option{mode}`: the ONE switch, then the editor's onChange. */
+  const applyMode = async (session: Session, on: boolean): Promise<void> => {
+    // A daemon place may not have opened its session yet (the lazy open).
+    if (!session.controller.opened()) {
+      await session.controller.openSeeded();
+    }
+    try {
+      const pending = session.controller.autoAccept.set(on);
+      if (pending !== undefined) {
+        await pending;
+      }
+    } catch (error) {
+      throw new RequestError(-32603, untrustedText(errorText(error, "the mode could not be set")));
+    }
+  };
+
+  const setMode = async (params: SetSessionModeRequest): Promise<SetSessionModeResponse> => {
+    const session = sessions.get(params.sessionId);
+    if (session === undefined) {
+      throw new RequestError(-32602, `unknown session ${untrustedText(params.sessionId)}`);
+    }
+    const on = modeOf(params.modeId);
+    if (on === undefined) {
+      throw new RequestError(-32602, `unknown mode ${untrustedText(params.modeId)}`);
+    }
+    await applyMode(session, on);
+    return {};
+  };
+
+  const setConfigOption = async (
+    params: SetSessionConfigOptionRequest,
+  ): Promise<SetSessionConfigOptionResponse> => {
+    const session = sessions.get(params.sessionId);
+    if (session === undefined) {
+      throw new RequestError(-32602, `unknown session ${untrustedText(params.sessionId)}`);
+    }
+    if (params.configId === MODE_CONFIG_ID) {
+      const on = typeof params.value === "string" ? modeOf(params.value) : undefined;
+      if (on === undefined) {
+        throw new RequestError(-32602, `unknown mode ${untrustedText(String(params.value))}`);
+      }
+      await applyMode(session, on);
+      return {
+        configOptions: configOptions(session.controller.autoAccept.current(), session.models),
+      };
+    }
+    if (params.configId === MODEL_CONFIG_ID) {
+      if (place.kind === "local") {
+        // OD4: widening the in-process runtime's trust bits is its own task.
+        throw new RequestError(-32602, "model switching isn't available with --local");
+      }
+      if (typeof params.value !== "string") {
+        throw new RequestError(-32602, "the model option takes a model value, not a boolean");
+      }
+      const pick = modelPickOf(params.value, session.models);
+      if (pick === undefined) {
+        throw new RequestError(-32602, `unknown model ${untrustedText(params.value)}`);
+      }
+      try {
+        await session.controller.setModel(pick);
+      } catch (error) {
+        throw new RequestError(
+          -32603,
+          untrustedText(errorText(error, "the model could not be switched")),
+        );
+      }
+      try {
+        session.models = await session.controller.models();
+      } catch {
+        // The list stays the last one read: the switch itself landed.
+      }
+      return {
+        configOptions: configOptions(session.controller.autoAccept.current(), session.models),
+      };
+    }
+    throw new RequestError(-32602, `unknown config option ${untrustedText(params.configId)}`);
   };
 
   const newSession = async (params: NewSessionRequest): Promise<NewSessionResponse> => {
     const config = await configFor(params.cwd);
     const placed = await place.open(config, params.mcpServers);
-    return { sessionId: await hold(placed, config, params.mcpServers) };
+    const session = await hold(placed, config, params.mcpServers);
+    return { sessionId: session.uid, ...stateOf(session) };
   };
 
   const listSessions = async (params: ListSessionsRequest): Promise<ListSessionsResponse> => {
@@ -469,7 +714,8 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
   const resumeSession = async (params: ResumeSessionRequest): Promise<ResumeSessionResponse> => {
     // A session this process already holds needs no second attach.
     if (sessions.has(params.sessionId)) {
-      return {};
+      const held = sessions.get(params.sessionId);
+      return held === undefined ? {} : stateOf(held);
     }
     const config = await configFor(params.cwd);
     const placed = await place.resume(config, params.sessionId, params.mcpServers ?? []);
@@ -479,8 +725,32 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
     if (placed === "missing") {
       throw RequestError.sessionNotFound(params.sessionId);
     }
-    await hold(placed, config, params.mcpServers ?? []);
-    return {};
+    return stateOf(await hold(placed, config, params.mcpServers ?? []));
+  };
+
+  /**
+   * v2e `session/load`: the transcript first, then the answer. Refused for a
+   * session this editor already holds (OD3): a hand-off would race its own turn.
+   */
+  const loadSession = async (params: LoadSessionRequest): Promise<LoadSessionResponse> => {
+    const alreadyOpen = (): RequestError =>
+      new RequestError(
+        -32602,
+        untrustedText(`session ${params.sessionId} is already open in this editor`),
+      );
+    if (sessions.has(params.sessionId)) {
+      throw alreadyOpen();
+    }
+    const config = await configFor(params.cwd);
+    const placed = await place.resume(config, params.sessionId, params.mcpServers ?? []);
+    if (placed === "held") {
+      throw alreadyOpen();
+    }
+    if (placed === "missing") {
+      throw RequestError.sessionNotFound(params.sessionId);
+    }
+    const session = await hold(placed, config, params.mcpServers ?? [], { replay: true });
+    return stateOf(session);
   };
 
   const closeSession = async (params: CloseSessionRequest): Promise<CloseSessionResponse> => {
@@ -650,6 +920,9 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
     .onRequest(methods.agent.session.new, ({ params }) => newSession(params))
     .onRequest(methods.agent.session.list, ({ params }) => listSessions(params))
     .onRequest(methods.agent.session.resume, ({ params }) => resumeSession(params))
+    .onRequest(methods.agent.session.load, ({ params }) => loadSession(params))
+    .onRequest(methods.agent.session.setMode, ({ params }) => setMode(params))
+    .onRequest(methods.agent.session.setConfigOption, ({ params }) => setConfigOption(params))
     .onRequest(methods.agent.session.close, ({ params }) => closeSession(params))
     .onRequest(methods.agent.session.prompt, ({ params, signal }) => prompt(params, signal))
     .onNotification(methods.agent.session.cancel, ({ params }) => {

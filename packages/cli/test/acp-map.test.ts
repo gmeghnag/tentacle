@@ -4,19 +4,28 @@ import { expect, test } from "bun:test";
  * both directions. Pure — no SDK connection, no daemon, no clock.
  */
 import { DISMISSED } from "@tentacle/core";
-import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_IMAGE_BYTES } from "@tentacle/protocol";
+import {
+  MAX_ATTACHMENTS_PER_MESSAGE,
+  MAX_IMAGE_BYTES,
+  type ModelsResult,
+} from "@tentacle/protocol";
 import {
   activityLine,
   agentInfo,
   childSessionId,
   childStopReason,
   childUpdates,
+  configOptions,
   diffBlocks,
   eventToUpdates,
+  historyUpdates,
   kindOf,
   localSessionInfoOf,
   locationsOf,
   mcpServersOf,
+  modeOf,
+  modeState,
+  modelPickOf,
   newMapState,
   noticesAdvertised,
   outOfTurn,
@@ -29,13 +38,15 @@ import {
   subagentsAdvertised,
 } from "../src/acp-map.ts";
 
-test("agentInfo advertises v1 with no load, images yes, audio no", () => {
+test("agentInfo advertises v1 with load, images yes, audio no", () => {
   const info = agentInfo("1.2.3");
   expect(info.protocolVersion).toBe(1);
   expect(info.agentInfo?.name).toBe("tentacle");
   expect(info.agentInfo?.version).toBe("1.2.3");
-  expect(info.agentCapabilities?.loadSession).toBe(false);
-  // v1b: list/resume/close, each `{}` = supported. `load` (replay) stays off (v2e).
+  // v2e: `session/load` replays the transcript before its answer (this SDK
+  // declares it through `loadSession`; it has no `load` session capability).
+  expect(info.agentCapabilities?.loadSession).toBe(true);
+  // v1b: list/resume/close, each `{}` = supported.
   expect(info.agentCapabilities?.sessionCapabilities).toEqual({
     list: {},
     resume: {},
@@ -769,4 +780,126 @@ test("v2d: settleChildren idles only the open foreground children, once", () => 
     update: { sessionUpdate: "subagent_update", state: { state: "idle", stopReason: "cancelled" } },
   });
   expect(settleChildren(state, "cancelled")).toEqual([]);
+});
+
+test("v2e: the switch is two modes (OD1) and back", () => {
+  expect(modeState(false)).toMatchObject({
+    currentModeId: "default",
+    availableModes: [{ id: "default" }, { id: "auto-accept" }],
+  });
+  expect(modeState(true).currentModeId).toBe("auto-accept");
+  expect(modeOf("default")).toBe(false);
+  expect(modeOf("auto-accept")).toBe(true);
+  expect(modeOf("plan")).toBeUndefined();
+});
+
+const catalogue = {
+  start: { model: "gpt-x", contextWindow: 128000 },
+  entries: [{ name: "fast", model: "gpt-x", contextWindow: 32000 }],
+  active: null,
+  groups: [
+    {
+      state: "ok" as const,
+      provider: "acme",
+      local: false as const,
+      models: [{ id: "m1" }, { id: "m2", alias: "big" }],
+    },
+  ],
+  activeTarget: { provider: "acme", id: "m1" },
+} satisfies ModelsResult;
+
+test("v2e OD2: configOptions carries the switch and (daemon only) the model", () => {
+  const daemon = configOptions(true, catalogue);
+  expect(daemon[0]).toMatchObject({
+    id: "mode",
+    category: "mode",
+    type: "select",
+    currentValue: "auto-accept",
+  });
+  const model = daemon[1] as {
+    id: string;
+    currentValue: string;
+    options: readonly { group?: string; value?: string; options?: readonly { value: string }[] }[];
+  };
+  expect(model.id).toBe("model");
+  // currentValue follows activeTarget.
+  expect(model.currentValue).toBe("acme/m1");
+  const configured = model.options[0]?.options ?? [];
+  expect(configured.map((o) => o.value)).toEqual(["default", "fast"]);
+  expect(model.options[1]).toMatchObject({
+    group: "acme",
+    options: [{ value: "acme/m1" }, { value: "acme/m2", name: "big (m2)" }],
+  });
+  // OD4: the local place advertises no model option.
+  expect(configOptions(false, undefined).map((o) => o.id)).toEqual(["mode"]);
+});
+
+test("v2e: a selected model value the list does not carry is ADDED, never unlisted", () => {
+  const models = { ...catalogue, activeTarget: { provider: "acme", id: "gone" } } as ModelsResult;
+  const model = configOptions(false, models)[1] as {
+    currentValue: string;
+    options: readonly { options?: readonly { value: string }[] }[];
+  };
+  expect(model.currentValue).toBe("acme/gone");
+  expect(model.options[0]?.options?.map((o) => o.value)).toContain("acme/gone");
+});
+
+test("v2e: modelPickOf maps every listed shape, and nothing else", () => {
+  expect(modelPickOf("default", catalogue)).toBeNull();
+  expect(modelPickOf("fast", catalogue)).toBe("fast");
+  expect(modelPickOf("acme/m2", catalogue)).toEqual({ provider: "acme", id: "m2" });
+  expect(modelPickOf("other/m2", catalogue)).toBeUndefined();
+  expect(modelPickOf("default", undefined)).toBeNull();
+  expect(modelPickOf("fast", undefined)).toBeUndefined();
+});
+
+test("v2e: the replay is the same table as the live turn - one shape", () => {
+  const state = newMapState(false);
+  const updates = historyUpdates(
+    [
+      { role: "system", content: "the scaffold" },
+      {
+        role: "user",
+        content: "hello",
+        attachments: [{ id: "a1", mimeType: "image/png", size: 3 }],
+      },
+      {
+        role: "assistant",
+        content: "checking",
+        reasoning: {
+          source: "openai",
+          body: { format: "openai", field: "reasoning", text: "think" },
+        },
+        toolCalls: [{ id: "c1", name: "fs_read", arguments: '{"path":"a.ts"}' }],
+      },
+      { role: "tool", content: "the file", toolCallId: "c1" },
+      {
+        role: "assistant",
+        content: "",
+        toolCalls: [{ id: "c2", name: "fs_write", arguments: "{}" }],
+      },
+      { role: "tool", content: "boom", toolCallId: "c2", isError: true },
+    ],
+    state,
+  );
+  expect(updates.map((u) => (u as { sessionUpdate: string }).sessionUpdate)).toEqual([
+    "user_message_chunk",
+    "agent_thought_chunk",
+    "agent_message_chunk",
+    "tool_call",
+    "tool_call_update",
+    "tool_call",
+    "tool_call_update",
+  ]);
+  const user = updates[0] as { content: { text: string } };
+  expect(user.content.text).toContain("hello");
+  expect(user.content.text).toContain("[1 image attached]");
+  const call = updates[3] as { sessionUpdate: string; toolCallId: string; name: string };
+  expect(call.toolCallId).toBe("c1");
+  expect(call.name).toBe("fs_read");
+  // The replay's own calls are announced: an ask that cites one finds it.
+  expect(state.announced.has("c1")).toBe(true);
+  const failed = updates[6] as { status: string; rawOutput?: { tool?: string; isError?: boolean } };
+  expect(failed.status).toBe("failed");
+  expect(failed.rawOutput).toMatchObject({ tool: "fs_write", isError: true });
 });
