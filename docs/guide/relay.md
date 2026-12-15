@@ -34,8 +34,7 @@ device entry a daemon would, and the same `relay.json` — so any daemon started
 there later accepts the phone with no extra step, and the phone lists the project
 (offline) until one runs. The QR carries the relay address only: a daemon's LAN
 address does not exist yet, and the phone refreshes its addresses
-(`daemon/discover`) once one does. `pair` refuses inside a container or pod: trust
-is the computer's, not a build sandbox's.
+(`daemon/discover`) once one does.
 
 **Phone:** scan the QR code `tentacle pair` shows (or paste its text in the app),
 compare the 6-digit code on both screens and confirm on the computer.

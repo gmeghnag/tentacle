@@ -53,7 +53,7 @@ import { relayIdOf } from "@tentacle/transport/relay-id";
 import { startRelay } from "../../../apps/relay/src/server.ts";
 import { PQ_CLAIM, TEST_PQ } from "../../daemon/test/support/pq.ts";
 import type { InterfaceEntry } from "../src/pair-addresses.ts";
-import { PAIR_POLL_MS, WORKLOAD_REFUSAL, pairCommand } from "../src/pair.ts";
+import { PAIR_POLL_MS, pairCommand } from "../src/pair.ts";
 import { readRelaySecret } from "../src/relay-secret.ts";
 import { createVoice } from "../src/say.ts";
 import { relaySectionOf } from "../src/serve-relay.ts";
@@ -120,9 +120,6 @@ async function runOffline(input: {
   readonly phone?: (payload: string) => void;
   readonly relay?: { readonly enabled?: boolean; readonly url?: string };
   readonly ttlMs?: number;
-  readonly workload?: boolean;
-  /** Use the REAL detector (no injected `workload`): the wiring, not the branch. */
-  readonly realDetector?: boolean;
   readonly extraAddresses?: readonly string[];
   /** Runs INSIDE the window (the first wait): where the lock must already be held. */
   readonly duringWindow?: () => void;
@@ -135,7 +132,6 @@ async function runOffline(input: {
     configDir: input.configDir,
     projectDir: PROJECT_DIR,
     interfaces: LAN,
-    ...(input.realDetector === true ? {} : { workload: input.workload ?? false }),
     responder: input.responder.factory,
     ...(input.storeDir !== undefined ? { storeDir: input.storeDir } : {}),
     ...(input.relay !== undefined ? { relay: input.relay } : {}),
@@ -181,7 +177,7 @@ const claimFromPayload = (
     sid: session.sid,
     project: PROJECT_KEY,
     deviceKey,
-    name: "iPhone di Gabriel",
+    name: "iPhone",
   });
   if (!claimed.ok) throw new Error(`the claim did not land: ${claimed.reason}`);
   return () => undefined;
@@ -209,13 +205,13 @@ describe("the offline happy path", () => {
       ask: async () => "y",
       phone: (payload) => claimFromPayload(configDir, payload, deviceKey),
     });
-    expect(run.out.join("")).toContain("Paired 'iPhone di Gabriel'");
+    expect(run.out.join("")).toContain("Paired 'iPhone'");
     expect(run.code).toBe(0);
     // The registry entry names THIS project's key — the key a daemon started
     // later computes from its own `cwd` and admits the phone with.
     const registry = readRegistry(configDir);
     if (!registry.ok) throw new Error(registry.reason);
-    const entry = registry.registry.devices.find((d) => d.name === "iPhone di Gabriel");
+    const entry = registry.registry.devices.find((d) => d.name === "iPhone");
     expect(entry?.project?.key).toBe(PROJECT_KEY);
     expect(entry?.project?.cwd).toBe(resolve(PROJECT_DIR));
     // The payload's ONE address is the relay's, and it is the id the store's own
@@ -357,58 +353,103 @@ describe("refusals write nothing", () => {
   });
 });
 
-describe("inside a workload (OD5)", () => {
-  test("refused with no daemon running, and NO identity is created", async () => {
-    const configDir = newDir();
-    const run = await runOffline({ configDir, responder: spyResponder(), workload: true });
-    expect(run.code).toBe(1);
-    expect(run.err.join("")).toContain(WORKLOAD_REFUSAL);
-    // Before the identity exists: a pod must never mint a computer key.
-    expect(existsSync(join(configDir, "devices"))).toBe(false);
-    expect(pairingFiles(configDir)).toEqual([]);
-  });
-
-  test("refused on the LIVE path too (a record present does not change it)", async () => {
-    const configDir = newDir();
-    writeDaemonRecord(configDir, {
-      pid: process.pid,
-      host: "0.0.0.0",
-      port: 4000,
-      tls: false,
-      cwd: PROJECT_DIR,
-      startedAt: 1,
-    });
-    const responder = spyResponder();
-    const run = await runOffline({ configDir, responder, workload: true });
-    expect(run.code).toBe(1);
-    expect(run.err.join("")).toContain(WORKLOAD_REFUSAL);
-    expect(pairingFiles(configDir)).toEqual([]);
-    expect(responder.started).toEqual([]);
-  });
-  test("the DEFAULT detector is wired: a pod's env refuses with no injection", async () => {
-    // Mutation: `options.workload ?? false` -> this run takes the offline path
-    // and blocks in the window instead of refusing.
-    const configDir = newDir();
+/**
+ * The owner's decision (2026-12-15): inside a container `pair` behaves exactly
+ * as on a PC — no refusal, no warning, the same `[y/N]` gate. The container is
+ * faked with `KUBERNETES_SERVICE_HOST`, the only marker an unprivileged test can
+ * set (OD3); `/.dockerenv` and `/run/.containerenv` are covered structurally,
+ * because after the fix no code reads them.
+ */
+describe("inside a container, pair behaves as on a PC (owner 2026-12-15)", () => {
+  /** Run `body` as a container would. An EMPTY value is "not a pod" (biome: no `delete`). */
+  async function asContainer<T>(body: () => Promise<T>): Promise<T> {
     const previous = process.env.KUBERNETES_SERVICE_HOST;
     process.env.KUBERNETES_SERVICE_HOST = "10.0.0.1";
     try {
-      const run = await runOffline({
+      return await body();
+    } finally {
+      process.env.KUBERNETES_SERVICE_HOST = previous === undefined ? "" : previous;
+    }
+  }
+
+  test("the offline path pairs, and nothing says container or pod", async () => {
+    const configDir = newDir();
+    const responder = spyResponder();
+    const run = await asContainer(() =>
+      runOffline({
+        configDir,
+        responder,
+        ask: async () => "y",
+        phone: (payload) => claimFromPayload(configDir, payload, key32(21)),
+      }),
+    );
+    expect(run.code).toBe(0);
+    expect(run.out.join("")).toContain("Paired 'iPhone'");
+    expect(existsSync(join(configDir, "devices"))).toBe(true);
+    const registry = readRegistry(configDir);
+    if (!registry.ok) throw new Error(registry.reason);
+    const entry = registry.registry.devices.find((d) => d.name === "iPhone");
+    expect(entry?.project?.key).toBe(PROJECT_KEY);
+    expect(responder.started).toHaveLength(1);
+    expect(responder.stops()).toBe(1);
+    // The owner's "no warning at all": nothing says container or pod.
+    expect([...run.out, ...run.err].join("")).not.toMatch(/\b(container|pod)\b/i);
+  });
+
+  test("the live path ends exactly as it does on a PC (same code, same stderr)", async () => {
+    const live = async (configDir: string, fill: number) => {
+      writeDaemonRecord(configDir, {
+        pid: process.pid,
+        host: "0.0.0.0",
+        port: 4000,
+        tls: false,
+        cwd: PROJECT_DIR,
+        startedAt: 1,
+      });
+      return runOffline({
         configDir,
         responder: spyResponder(),
-        realDetector: true,
+        ask: async () => "y",
+        phone: (payload) => claimFromPayload(configDir, payload, key32(fill)),
       });
-      expect(run.code).toBe(1);
-      expect(run.err.join("")).toContain(WORKLOAD_REFUSAL);
-      expect(existsSync(join(configDir, "devices"))).toBe(false);
-    } finally {
-      if (previous === undefined) {
-        // An EMPTY value is "not a pod" to the rule, so no delete is needed
-        // (biome's `noDelete`: an unset var is not this test's to restore).
-        process.env.KUBERNETES_SERVICE_HOST = "";
-      } else {
-        process.env.KUBERNETES_SERVICE_HOST = previous;
-      }
-    }
+    };
+    const onPc = await live(newDir(), 22);
+    const inContainer = await asContainer(() => live(newDir(), 23));
+    expect(onPc.code).toBe(0);
+    expect(inContainer.code).toBe(onPc.code);
+    expect(inContainer.err).toEqual(onPc.err);
+    expect(inContainer.out.join("")).toContain("Paired 'iPhone'");
+  });
+
+  test("the decline and the no-terminal refusal are unchanged inside a container", async () => {
+    const declinedDir = newDir();
+    const declined = await asContainer(() =>
+      runOffline({
+        configDir: declinedDir,
+        responder: spyResponder(),
+        ask: async () => "n",
+        phone: (payload) => claimFromPayload(declinedDir, payload, key32(24)),
+      }),
+    );
+    expect(declined.code).toBe(130);
+    const declinedRegistry = readRegistry(declinedDir);
+    if (!declinedRegistry.ok) throw new Error(declinedRegistry.reason);
+    expect(declinedRegistry.registry.devices).toEqual([]);
+
+    // No `ask` at all — a container without a TTY: a claim is never auto-accepted.
+    const silentDir = newDir();
+    const silent = await asContainer(() =>
+      runOffline({
+        configDir: silentDir,
+        responder: spyResponder(),
+        phone: (payload) => claimFromPayload(silentDir, payload, key32(25)),
+      }),
+    );
+    expect(silent.code).toBe(1);
+    expect(silent.err.join("")).toContain("no terminal to confirm it");
+    const silentRegistry = readRegistry(silentDir);
+    if (!silentRegistry.ok) throw new Error(silentRegistry.reason);
+    expect(silentRegistry.registry.devices).toEqual([]);
   });
 });
 
@@ -602,7 +643,6 @@ describe("the REAL responder: `pair`'s teardown and the phone's answer", () => {
         configDir,
         projectDir: PROJECT_DIR,
         interfaces: LAN,
-        workload: false,
         relay: { url: relay.url },
         // NO `responder`: the real pairing-only one, exactly as in production.
         ask: async () => "y",
