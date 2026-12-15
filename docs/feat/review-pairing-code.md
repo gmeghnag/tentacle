@@ -422,3 +422,33 @@ writes the session.
   own line, which a normal daemon never reaches).
 
 ## Review
+
+### Round 1
+
+*— claude-opus-5-5, 2026-12-15* (fresh context; same model family as the planner, different from the DeepSeek executor)
+
+**Verdict: REQUEST-CHANGES**
+
+**Findings**
+
+1. **HIGH — runner hot-loops and starves the daemon's event loop** (`packages/cli/src/review-pairing-run.ts:265-291`). When `pairCommand` returns early with an error, the `while` loop calls it again at once, with no backoff and no stop. The early returns include `pair.ts:524` (identity unreadable), `:587` (no address), `:602` (`requireLive`: record unreadable) and `:648` (`openPairing` failed, e.g. disk full). `computerPq` is memoized, so each pass only resolves microtasks. The daemon then serves nothing, its SIGTERM handler never runs, and stderr floods (the container log fills the disk). Repro `.tentacle/tmp/review-pairing-code/hotloop.ts`: with an injected `pair` that fails, and again with the REAL `pairCommand` and no daemon record, neither a 50 ms timer nor a 3 s watchdog fired; both were killed at the time limit. Fix: on a non-zero return that took no slot, wait before retrying (abortable, a few seconds, one log line), or stop the runner and log `review-pairing-closed`. Add a test where the timer must fire.
+
+**Gate (touched files):** 240 pass / 0 fail (5 files: 99, plus `main.test.ts`: 141). `bun run lint` clean; `bun run typecheck` clean. The full `bun run test` was not run.
+
+**Mutations (all reverted; `git status` clean afterwards):**
+- review branch disabled in `answerClaim` → `pair.test` (a) fails, and the journey fails at about 5.3 s;
+- `onWrongCode` fired on `used` instead of `invalid_code` → `ws-device-route` seam test fails;
+- cap check relaxed to `max + 1` → `reserve` (N+1) test fails.
+
+**Attacks tried:**
+- Hot loop on an early `pairCommand` failure: **found** (#1).
+- Wrong-code budget overshoot under parallel guesses: the window file stays until `pair` notices the abort, so a few extra guesses get through. Negligible at 50 bits; not a finding.
+- `--pair` with `--pair-code-file`, an orphan `--pair-until`, a pod daemon given the flags: all refused (tests pass).
+- Restart with another code, date or limit: refused. A state that is closed (used or burnt): the daemon starts with no window.
+- Privacy scan of the diff: `203.0.113.8` is the TEST-NET documentation range. "iPhone di Gabriel" is an existing fixture used in 13 files on main. The runbook uses generic hosts and `/run/secrets/…`. Nothing to flag.
+
+**What holds:**
+- The auto-accept is reachable only with a `review` grant.
+- The order (slot reserved, registry, decision) fails closed.
+- A normal daemon passes no hook.
+- The journey test is non-vacuous.
