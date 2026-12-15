@@ -509,3 +509,16 @@ production file outside `packages/cli/src/acp.ts` changed.
 **Gate:** `bun run test` 27642 pass / 24 skip / 0 fail. Touched files: 102 + 51 pass. `bun run lint` clean. `bun run typecheck` clean. Not compared against `main`'s skip count.
 
 **Executor:** the as-built follows the plan closely, and the pinned limit (an ask pending at the attach is not replayed) is honest. But a planned failure mode was claimed without a test, and it is the one that breaks.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-15* (fresh context, same reviewer as round 1; diff `HEAD~1` = `e21c1813e`)
+
+**Verdict: APPROVE-WITH-NITS.**
+
+- **#1 HIGH fixed.** `closeSession` now awaits the cancelled turn's end, bounded at 5 s (`awaitTurnEnd`, `acp.ts:128-150, 514-522`). `turn.ended` is set in `prompt`'s `finally` (`acp.ts:581`), so the wait resolves on the real end. Mutation `await` → `void` makes "close during this editor's own turn" red (prompt timeout) ✓.
+- **#2 MEDIUM fixed.** The new test "F11 against a foreign turn" is red with `session.foreign` removed from the check ✓.
+- **#3 MEDIUM fixed.** The rig now passes `persist: false` and records `writes`, and the journey asserts `[]`. Mutation `saving = true` in `local-runtime.ts` makes the journey red ✓.
+- **Nit (low).** The F11 test races the reply against a fixed 150 ms timer (`acp-sessions.test.ts`). It can only fail falsely under load, never pass vacuously, but AGENTS §9 prefers polling. Round 1's #4 (drop before a failed detach) is unchanged; low, pre-public.
+- **Regressions:** none found. A close with no own turn does not wait. A daemon that never ends the turn delays the close by at most 5 s, then detaches as before.
+- **Gate:** `bun run test` 27644 pass / 24 skip / 0 fail. `bun run lint` and `bun run typecheck` clean. All mutations reverted, `git status` clean.
