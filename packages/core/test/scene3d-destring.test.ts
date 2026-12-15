@@ -87,6 +87,53 @@ describe("decodeStringifiedFields", () => {
     expect(junk.notes).toEqual([]);
   });
 
+  describe("a version sent as a string (docs/fix/scene3d-version-string.md)", () => {
+    const scene = (v: unknown): Record<string, unknown> => ({
+      v,
+      title: "Block",
+      units: "m",
+      objects: [box],
+      materials: { m: { color: "#888888" } },
+    });
+
+    test('"1", "1.0" and "1.000" become the number 1, with a note; the input is not mutated', () => {
+      for (const s of ["1", "1.0", "1.000"]) {
+        const input = scene(s);
+        const d = decodeStringifiedFields(input);
+        expect(d.input.v).toBe(1);
+        expect(d.input).not.toBe(input);
+        expect(input.v).toBe(s);
+        expect(d.notes.length).toBe(1);
+        expect(d.notes[0]).toContain(`arrived as the string "${s}"`);
+        expect(d.notes[0]).toContain("number 1");
+        expect(validateScene(d.input, { mode: "tool" }).ok).toBe(true);
+      }
+    });
+
+    test("anything else is left unchanged, with no note", () => {
+      for (const v of ["2", "2.0", "one", "1.5", " 1", "01", "1e0", "", 1, 2, null, [1], {}]) {
+        const input = scene(v);
+        const d = decodeStringifiedFields(input);
+        expect(d.input.v).toBe(v);
+        expect(d.notes).toEqual([]);
+        expect(d.input).toBe(input);
+      }
+    });
+
+    test("with a stringified objects both repairs apply and the notes accumulate", () => {
+      const d = decodeStringifiedFields({
+        v: "1",
+        title: "B",
+        materials: { m: { color: "#888888" } },
+        objects: JSON.stringify([box]),
+      });
+      expect(d.input.v).toBe(1);
+      expect(d.input.objects).toEqual([box]);
+      expect(d.notes.length).toBe(2);
+      expect(validateScene(d.input, { mode: "tool" }).ok).toBe(true);
+    });
+  });
+
   test("arrays and objects are never touched", () => {
     const input = { v: 1, objects: [box], variants: [{ name: "A" }] };
     const d = decodeStringifiedFields(input);

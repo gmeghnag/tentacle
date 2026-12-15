@@ -1,7 +1,9 @@
 /**
  * Recovers a scene3d call whose `objects` (or `variants`) arrived as a JSON
- * STRING (docs/fix/scene3d-stringified-objects.md). Seen in the wild: the model
- * closes the string late, so it holds the rest of the object body too
+ * STRING (docs/fix/scene3d-stringified-objects.md), or whose `v` arrived as the
+ * supported version in a string (`"1"`, `"1.0"` — docs/fix/scene3d-version-string.md).
+ * Seen in the wild: the model closes the string late, so it holds the rest of
+ * the object body too
  * (`[…],"materials":{…},"lights":…}`). Pure, never throws, one level only; it
  * only runs in the tool path, a viewer never repairs a stored scene.
  */
@@ -34,6 +36,15 @@ export function decodeStringifiedFields(input: Record<string, unknown>): Destrin
     }
     out[key] = value;
   };
+
+  // Only the supported version, in a string: nothing wider (`"2"`, `"1.5"`,
+  // `" 1"`, `"01"` are left to the validator's clear error).
+  if (typeof input.v === "string" && /^1(\.0+)?$/.test(input.v)) {
+    set("v", 1);
+    notes.push(
+      `v arrived as the string "${input.v}" and was normalised to the number 1 — send "v":1 (a number) next time`,
+    );
+  }
 
   const objects = input.objects;
   if (typeof objects === "string" && objects.length <= SCENE3D_CAPS.maxBytes) {
