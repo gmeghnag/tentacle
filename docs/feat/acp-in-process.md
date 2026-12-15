@@ -1,6 +1,6 @@
 # feat/acp-in-process — `tentacle acp --local`: an ACP editor session in this process, saved on the laptop (v2a)
 
-> **Status:** implementation (APPROVED, see below)
+> **Status:** execution (built; live use in Zed pending, see Execution)
 > **Branch:** `feat/acp-in-process`
 > **Size:** M · **Blast:** load-bearing · **Suited:** strong model executes (it touches persistence ownership, the single broker and the `createOneshotSession` seam) + mandatory fresh-context Review
 > **Changelog:** `changelog.d/acp-in-process.added.md`
@@ -26,7 +26,7 @@ The pieces already exist. The one-shot run is an in-process stack: channel pair 
 $ HOME=<scratch> bun packages/cli/src/main.ts acp --local </dev/null; echo "exit=$?"
 ```
 
-Expected on `main`: the strict-args usage refusal and exit 2 (`EXIT.usage`). The planner could not run it, because the sandbox refused the command. The executor pastes the observed output here. The journey test below is also red on `main` (the `local` place does not exist).
+Expected on `main`: the strict-args usage refusal and exit 2 (`EXIT.usage`). The planner could not run it, because the sandbox refused the command. Observed by the executor, through the spawned `acp-main.test.ts` row: exit 2, stderr `Error · unknown option --local\nusage: tentacle acp`. The journey test below is also red on `main` (the `local` place does not exist).
 
 ## Implementation
 
@@ -134,9 +134,52 @@ No protocol, daemon or agent-loop change, so no `protocol.d/` note. No on-disk f
 
 ## Execution
 
-*(empty: executor)*
+*— claude-opus-5-5, 2026-12-15*
 
-Unverified at plan time, to be recorded here: Zed's rendering of every update and ask (Spike B not run); Windows stdio (the Windows test PC); the compiled-binary `--local` handshake (re-run eval F7 on the `scripts/build.ts` output).
+**Repro (before any edit, on `ff7707b26`).** The sandbox refused a bare shell run, so the repro is the new dispatch rows in `acp-main.test.ts`, run on the unchanged code: `acp --local` → exit 2, stderr `Error · unknown option --local\nusage: tentacle acp`. `acp --local --bogus` → the same refusal (names `--local`). Both RED, as Context expected.
+
+**Load-bearing check.** The persistence half was re-proved as a failing test first: the journey's `<uid>.jsonl` assertion (`acp-local.test.ts`) is red with `persist: false` in the factory (M2) and red with no local place (M3).
+
+**As built (dependency order):**
+1. `packages/cli/src/in-process-runtime.ts` (new): `createInProcessRuntime`, moved verbatim from `oneshot-session.ts` (host, `Connection`, `createLocalRuntime`), with `permissions`, `autoTitle`, `resume`, `sessionId`, `hooksTrustStore`, `onTurnError` as parameters. `oneshot-session.ts` calls it with today's values (allow-all broker, `autoTitle: false`, no trust store). `oneshot-session.test.ts` (14) and `main.test.ts` (138) pass unchanged.
+2. `acp-map.ts`: `agentInfo(version, place)` (`local` adds `mcpCapabilities {http: true, sse: false}`), `AcpPlaceKind`, `mcpServersOf`, `localSessionInfoOf`.
+3. `acp-local.ts` (new): `localPlace`. One in-process stack per session over THE broker; one `SessionSaver` per project dir (notifier → stderr); per-session MCP (`config ∪ editor`, `onStderr` → stderr, each refusal and failure one line); `fileTrustStore` + `interactive: false`; `autoTitle` from the config; close = bounded flush → `dispose` → MCP dispose; `release` = close all, then `drain`, each line → stderr.
+4. `acp.ts`: the `AcpPlace` seam (`open` / `list` / `resume` / `release`, plus a per-session `close`). `daemonPlace` holds the moved v1a/v1b code unchanged (dial, `serializedOpen`, `attachTo{reopen}`, detach, release). `localPlaceOf` adapts `localPlace`. `deps.place` / `deps.local` select it. The requester, queue, pump, prompt and cancel are untouched. `loadConfig` drops `podDaemon` only for `local`. `sessionInfoLine` has a `local` wording.
+5. `flags.ts` (`acp: { bools: { local } }`, usage `tentacle acp [--local]`) and `main.ts` (`place: parsed.bools.has("local") ? "local" : "daemon"`).
+6. Tests: `acp-local.test.ts` (new, 7), 3 rows in `acp-map.test.ts`, 3 in `acp-main.test.ts`. `acp-rig.ts`: its stdio/frame half extracted as `fakeEditor` (the daemon rig uses it unchanged).
+7. README paragraph and `changelog.d/acp-in-process.added.md`.
+
+**Drift from Implementation (and why):**
+- **Precondition wrong — the laptop list already filters by owner.** `LogSessionStore.scan()` in the laptop view skips a daemon-owned id by its sidecar (`packages/daemon/src/session-log-store.ts:1740-1742`). The planned `ownerOf` filter was redundant: mutation M6 (removing it) stayed green. It was dropped. The ownership test is pinned instead by M6′ (the store built without the laptop view → red).
+- `createInProcessRuntime` returns the `LocalRuntime` only, with no `disposeHost`. `SessionHost` has no host-wide teardown, and `runtime.dispose()` already closes the sessions and the transport.
+- Test seams: `local.model` (scripted model → `buildAgent`'s `modelOverride`) and `local.saveTarget` (a store that rejects) instead of a "store root" seam. The root comes from the loaded config's `configDir`.
+- `localPlaceOf` holds a `claimed` set, so two racing `session/resume` of one id build one stack (the local counterpart of v1b's chain; not in the plan).
+- At EOF, `--local` first aborts each own turn and waits for its end (bounded, `TURN_END_WAIT_MS`), then calls `release`. A daemon EOF is unchanged (it only detaches).
+- `mcpServersOf` also refuses a name the editor sent twice. `localSessionInfoOf` leaves out an empty title.
+- `uidOf`'s error now says "the session has no id" (it was "the daemon session…"). No test cites it.
+- A title with a control character cannot be put in a log fixture: the log refuses it as a "malformed title entry". So the stripping is pinned in the `localSessionInfoOf` unit row.
+
+**Mutations (each run, then reverted; `git diff packages/config` empty after M8):**
+
+| # | Mutation | Result |
+|---|---|---|
+| M1 | `acp-local.ts` passes `new PermissionBroker()` (allow-all) to the factory | RED: journey times out waiting for `session/request_permission` (the write ran unasked) |
+| M2 | `persist: false` in `createInProcessRuntime` | RED: journey, `ENOENT` on the sessions dir |
+| M3 | the place selector never picks `local` (= `main`) | RED: 2/2 (no `mcpCapabilities`; journey) |
+| M4 | connect only `config.mcpServers` | RED: both MCP tests |
+| M5 | drop the `refused` lines | RED: the sse/clash/failing test |
+| M6 | drop the `ownerOf` filter | GREEN → the filter was redundant, removed (see drift) |
+| M6′ | `new LogSessionStore` instead of `laptopSessionStore` | RED: the ownership test |
+| M7 | drop the drain's lines in `release` | RED: the failed-save test (after it was tightened to the drain's own `Session <short>` line; the first version passed on the live notice alone) |
+| M8 | `stdin: "inherit"` in `@tentacle/config`'s `defaultRunner` | RED: F-K, no answer to `session/new` + `session/list` (`cat` ate the frames). Bun's default (`ignore`) is safe and now pinned |
+
+**Narrow runs (final):** `acp-local`, `acp-main`, `acp-map`, `acp-journey`, `acp-sessions`, `acp-start`, `oneshot-session`: 55 pass, 0 fail. `main.test.ts`: 138 pass. `biome check` on the 13 changed files: clean. `tsc -p packages/cli` shows no error in the changed files (its other errors are pre-existing, outside this diff). The full gate is the orchestrator's.
+
+**Unverified:**
+- **Live use (not reachable by the agent):** `tentacle acp --local` from Zed on the owner's machine (journey: ask → approve → file → quit → resume). Until it is recorded, the task stays in `execution`.
+- How Zed renders the updates and asks (Spike B not run).
+- Windows stdio (the Windows test PC).
+- The compiled-binary `--local` handshake: re-run eval F7 on the `scripts/build.ts` output.
 
 ## Review
 

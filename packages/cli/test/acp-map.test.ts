@@ -9,7 +9,9 @@ import {
   agentInfo,
   eventToUpdates,
   kindOf,
+  localSessionInfoOf,
   locationsOf,
+  mcpServersOf,
   newMapState,
   noticesAdvertised,
   outOfTurn,
@@ -38,6 +40,75 @@ test("agentInfo advertises v1 with no load and no image/audio", () => {
     embeddedContext: true,
   });
   expect(info.authMethods).toEqual([]);
+});
+
+test("agentInfo per place (acp-in-process): only --local advertises the editor's MCP", () => {
+  expect(agentInfo("1", "daemon").agentCapabilities?.mcpCapabilities).toBeUndefined();
+  expect(agentInfo("1").agentCapabilities?.mcpCapabilities).toBeUndefined();
+  expect(agentInfo("1", "local").agentCapabilities?.mcpCapabilities).toEqual({
+    http: true,
+    sse: false,
+  });
+});
+
+test("mcpServersOf: ACP's arrays become records; sse, a config clash and a repeat are refused", () => {
+  const mapped = mcpServersOf(
+    [
+      {
+        name: "files",
+        command: "fs-mcp",
+        args: ["--root", "."],
+        env: [{ name: "TOKEN", value: "t" }],
+        // An unknown ACP field is not carried into the config shape.
+        _meta: { extra: 1 },
+      },
+      { name: "bare", command: "bare-mcp", args: [], env: [] },
+      {
+        type: "http",
+        name: "web",
+        url: "https://mcp.example/mcp",
+        headers: [{ name: "Authorization", value: "Bearer x" }],
+      },
+      { type: "sse", name: "old", url: "https://mcp.example/sse", headers: [] },
+      { name: "mine", command: "editor-mine", args: [], env: [] },
+      { name: "bare", command: "again", args: [], env: [] },
+    ],
+    { mine: { type: "stdio", command: "cfg" } },
+  );
+  expect(mapped.servers).toEqual({
+    files: { type: "stdio", command: "fs-mcp", args: ["--root", "."], env: { TOKEN: "t" } },
+    bare: { type: "stdio", command: "bare-mcp" },
+    web: {
+      type: "http",
+      url: "https://mcp.example/mcp",
+      headers: { Authorization: "Bearer x" },
+    },
+  });
+  expect(mapped.refused.map((r) => r.name)).toEqual(["old", "mine", "bare"]);
+  expect(mapped.refused[0]?.why).toContain("SSE");
+  expect(mapped.refused[1]?.why).toContain("config");
+  expect(mcpServersOf([], {})).toEqual({ servers: {}, refused: [] });
+});
+
+test("localSessionInfoOf: ISO time, a chosen or derived title, control characters stripped", () => {
+  const info = localSessionInfoOf({
+    id: "u1",
+    cwd: "/w\u001b[2J",
+    updatedAt: 0,
+    title: { text: "fix\u0007 the bug" },
+  });
+  expect(info.sessionId).toBe("u1");
+  expect(info.updatedAt).toBe("1970-01-01T00:00:00.000Z");
+  expect(info.title).not.toContain("\u0007");
+  expect(info.title).toContain("the bug");
+  expect(info.cwd).not.toContain("\u001b");
+  expect(localSessionInfoOf({ id: "u2", cwd: "/w", updatedAt: 0, title: "derived" }).title).toBe(
+    "derived",
+  );
+  // An empty title is left out (ACP's `title` is optional), never sent as "".
+  expect("title" in localSessionInfoOf({ id: "u3", cwd: "/w", updatedAt: 0, title: "" })).toBe(
+    false,
+  );
 });
 
 test("notices are only sent to a client that declared them (F12)", () => {

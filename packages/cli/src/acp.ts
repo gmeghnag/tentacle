@@ -5,9 +5,12 @@
  * ONE `PermissionBroker` (which the runtime and the editor's asks share,
  * AGENTS §7), and pumps events.
  *
- * No daemon, protocol or agent-loop change: the runtime is exactly what
+ * No daemon, protocol or agent-loop change. The sessions run in one of two
+ * places (`AcpPlace`): the project's daemon — the runtime is exactly what
  * `/remote-control`'s hop builds (`createLocalRuntime` over the daemon's
- * WebSocket, `persist: false` — the daemon owns the session file).
+ * WebSocket, `persist: false` — the daemon owns the session file) — or, with
+ * `--local`, this process (`acp-local.ts`: the one-shot's in-process stack,
+ * saved on the laptop; docs/feat/acp-in-process.md).
  */
 import {
   type AgentContext,
@@ -39,6 +42,14 @@ import {
   noticePlainText,
 } from "@tentacle/core";
 import {
+  type LocalPlace,
+  type LocalPlaceDeps,
+  type PlacedSession,
+  localPlace,
+} from "./acp-local.ts";
+import {
+  type AcpMcpServer,
+  type AcpPlaceKind,
   type MapState,
   activityLine,
   agentInfo,
@@ -72,8 +83,8 @@ interface Session {
   /** The tentacle uid, which IS the ACP `sessionId` (OD1). */
   readonly uid: string;
   readonly controller: PersistingController;
-  /** The runtime that dialled this session's daemon (its `detachSession` on close). */
-  readonly runtime: LocalRuntime;
+  /** End this editor's hold: a daemon detach, or (local) the session's end (its place's). */
+  readonly close: () => Promise<void>;
   readonly state: MapState;
   /** This editor's own running turn. */
   turn?: Turn;
@@ -102,6 +113,10 @@ export interface AcpMainDeps {
   readonly saver?: SessionSaver;
   /** Test seam: the cwd a `session/list` with no `cwd` of its own lists (production `process.cwd()`). */
   readonly cwd?: string;
+  /** Where the sessions run (acp-in-process): the daemon (default) or this process (`--local`). */
+  readonly place?: AcpPlaceKind;
+  /** Test seams of the local place (MCP transport, model, save target). */
+  readonly local?: Omit<LocalPlaceDeps, "permissions" | "err">;
 }
 
 /** A saver that cannot save: this frontend writes nothing — the daemon owns the file. */
@@ -150,8 +165,16 @@ function awaitTurnEnd(turn: Turn, ms: number): Promise<void> {
 }
 
 /** The one line a session's place is told (`session/new`, `session/resume`), untrusted-safe. */
-function sessionInfoLine(config: TentacleConfig, mcpServers: readonly unknown[]): string {
+function sessionInfoLine(
+  place: AcpPlaceKind,
+  config: TentacleConfig,
+  mcpServers: readonly unknown[],
+): string {
   const where = untrustedText(config.cwd);
+  if (place === "local") {
+    // F16: the editor's MCP servers ARE attached here (a failed one has its own line).
+    return `tentacle runs this session in ${where} · in this editor's process, saved on this computer`;
+  }
   const mcp =
     mcpServers.length === 0
       ? ""
@@ -161,19 +184,19 @@ function sessionInfoLine(config: TentacleConfig, mcpServers: readonly unknown[])
 
 /**
  * Serve ACP on stdio until the editor closes the stream, then DETACH every
- * session (F13: `release`, never a close — a `serve` daemon outlives us).
+ * session (F13: `release`, never a close — a `serve` daemon outlives us), or —
+ * `--local` — end each one after its last save (the file stays).
  */
 export async function acpMain(deps: AcpMainDeps): Promise<number> {
   const permissions = deps.permissions ?? new Broker(undefined, { holdUntilSet: true });
   const saver = deps.saver ?? unsavingSaver();
-  const dial = deps.dial ?? dialProjectDaemon;
   const loadConfig =
     deps.loadConfig ??
     ((input: { readonly cwd: string }) =>
-      loadConfigOf({ cwd: input.cwd, scaffold: false, podDaemon: true }));
+      // Local: the model runs HERE, so its key commands must run (no `podDaemon`).
+      loadConfigOf({ cwd: input.cwd, scaffold: false, podDaemon: deps.place !== "local" }));
 
   const sessions = new Map<string, Session>();
-  const runtimes = new Map<string, Promise<DaemonDial>>();
   let client: AgentContext | null = null;
   let notices = false;
   let nextAsk = 0;
@@ -286,45 +309,6 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
   };
   permissions.setRequester(requester);
 
-  const dialFor = (config: TentacleConfig): Promise<DaemonDial> => {
-    const key = config.cwd;
-    const known = runtimes.get(key);
-    if (known !== undefined) {
-      return known;
-    }
-    const started = dial({
-      config,
-      permissions,
-      saver,
-      relay: false,
-      // F8/F10: no daemon runs for this folder -> start one, detached and
-      // local-only (`--no-relay`) as the hop does; without it the dial refuses.
-      ensureDaemon: deps.ensureDaemon ?? startProjectDaemon,
-      // D2 (a): a project-hooks trust ask is declined with a notice, never a prompt.
-      interactive: false,
-      status: (line) => deps.err(untrustedText(line)),
-      notify: (notice: Notice) => deps.err(untrustedText(noticePlainText(notice))),
-    });
-    runtimes.set(key, started);
-    return started;
-  };
-
-  const openChains = new Map<string, Promise<unknown>>();
-  /**
-   * ONE local open at a time per dialled runtime: `attachTo` keeps a single
-   * slot, so a racing `session/new` could take a resumed controller. This
-   * serializes only the local opens — never a prompt or an RPC handler (§7).
-   */
-  const serializedOpen = <T>(key: string, run: () => Promise<T>): Promise<T> => {
-    const previous = openChains.get(key) ?? Promise.resolve();
-    const next = previous.then(run, run);
-    openChains.set(
-      key,
-      next.catch(() => undefined),
-    );
-    return next;
-  };
-
   const configFor = async (cwd: string): Promise<TentacleConfig> => {
     try {
       return await loadConfig({ cwd });
@@ -336,21 +320,18 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
     }
   };
 
-  const runtimeFor = async (config: TentacleConfig): Promise<LocalRuntime> => {
-    const dialed = await dialFor(config);
-    if (dialed.kind === "failed") {
-      // A later call may retry: the refusal is not cached.
-      runtimes.delete(config.cwd);
-      throw new RequestError(-32603, untrustedText(dialed.reason));
-    }
-    return dialed.runtime;
-  };
+  const place: AcpPlace =
+    deps.place === "local"
+      ? localPlaceOf(localPlace({ ...deps.local, permissions, err: deps.err }), (uid) =>
+          sessions.has(uid),
+        )
+      : daemonPlace({ deps, permissions, saver, held: (uid) => sessions.has(uid) });
 
   /** OD1: the controller's uid IS the ACP session id; every real one has it at creation. */
   const uidOf = (controller: PersistingController): string => {
     const uid = controller.sessionId;
     if (uid === null) {
-      throw new RequestError(-32603, "the daemon session has no id");
+      throw new RequestError(-32603, "the session has no id");
     }
     return uid;
   };
@@ -425,41 +406,39 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
     });
   };
 
-  const newSession = async (params: NewSessionRequest): Promise<NewSessionResponse> => {
-    const config = await configFor(params.cwd);
-    const runtime = await runtimeFor(config);
-    const controller = await serializedOpen(config.cwd, async () => runtime.createSession());
-    const uid = uidOf(controller);
+  /** Hold one opened session: watched, told its place line and its MCP lines. */
+  const hold = async (
+    placed: PlacedSession,
+    config: TentacleConfig,
+    editorMcp: readonly unknown[],
+  ): Promise<string> => {
+    const uid = uidOf(placed.controller);
     const session: Session = {
       uid,
-      controller,
-      runtime,
+      controller: placed.controller,
+      close: placed.close,
       state: newMapState(notices, config.contextWindow),
     };
     sessions.set(uid, session);
     watchSession(session);
-    // F12/F16: one line about this session's place, through the notice rule.
-    await notify(uid, outOfTurn(sessionInfoLine(config, params.mcpServers), session.state));
-    return { sessionId: uid };
+    // F12/F16: one line about this session's place, through the notice rule;
+    // no replay on a resume (the history activity is dropped).
+    await notify(uid, outOfTurn(sessionInfoLine(place.kind, config, editorMcp), session.state));
+    for (const line of placed.lines) {
+      await notify(uid, outOfTurn(line, session.state));
+    }
+    return uid;
+  };
+
+  const newSession = async (params: NewSessionRequest): Promise<NewSessionResponse> => {
+    const config = await configFor(params.cwd);
+    const placed = await place.open(config, params.mcpServers);
+    return { sessionId: await hold(placed, config, params.mcpServers) };
   };
 
   const listSessions = async (params: ListSessionsRequest): Promise<ListSessionsResponse> => {
-    const cwd = params.cwd ?? deps.cwd ?? process.cwd();
-    const config = await configFor(cwd);
-    const runtime = await runtimeFor(config);
-    let page: Awaited<ReturnType<LocalRuntime["sessionList"]>>;
-    try {
-      page = await runtime.sessionList(params.cursor == null ? {} : { cursor: params.cursor });
-    } catch (error) {
-      throw new RequestError(
-        -32603,
-        untrustedText(errorText(error, "could not list the daemon's sessions")),
-      );
-    }
-    return {
-      sessions: page.sessions.map(sessionInfoOf),
-      ...(page.cursor === undefined ? {} : { nextCursor: page.cursor }),
-    };
+    const config = await configFor(params.cwd ?? deps.cwd ?? process.cwd());
+    return place.list(config, params.cursor ?? undefined);
   };
 
   const resumeSession = async (params: ResumeSessionRequest): Promise<ResumeSessionResponse> => {
@@ -468,40 +447,14 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
       return {};
     }
     const config = await configFor(params.cwd);
-    const runtime = await runtimeFor(config);
-    let opened: PersistingController | null | false;
-    try {
-      opened = await serializedOpen(config.cwd, async () => {
-        // Re-checked INSIDE the chain: two racing resumes of one id attach once.
-        if (sessions.has(params.sessionId)) {
-          return null;
-        }
-        const attached = await runtime.attachTo(params.sessionId, null, { reopen: true });
-        return attached ? runtime.createSession() : false;
-      });
-    } catch (error) {
-      throw new RequestError(
-        -32603,
-        untrustedText(errorText(error, "could not resume the session")),
-      );
-    }
-    if (opened === null) {
+    const placed = await place.resume(config, params.sessionId, params.mcpServers ?? []);
+    if (placed === "held") {
       return {};
     }
-    if (opened === false) {
+    if (placed === "missing") {
       throw RequestError.sessionNotFound(params.sessionId);
     }
-    const uid = uidOf(opened);
-    const session: Session = {
-      uid,
-      controller: opened,
-      runtime,
-      state: newMapState(notices, config.contextWindow),
-    };
-    sessions.set(uid, session);
-    watchSession(session);
-    // Same one-line place notice as `session/new`; no replay (the history activity is dropped).
-    await notify(uid, outOfTurn(sessionInfoLine(config, params.mcpServers ?? []), session.state));
+    await hold(placed, config, params.mcpServers ?? []);
     return {};
   };
 
@@ -521,8 +474,9 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
       await awaitTurnEnd(own, TURN_END_WAIT_MS);
     }
     dropSession(session);
-    // A detach, never `session/close` daemon-side (eval F13, D3 (a)).
-    await session.runtime.detachSession(session.uid);
+    // Daemon: a detach, never `session/close` daemon-side (eval F13, D3 (a)).
+    // Local: the session ends here; its file stays (acp-in-process OD4).
+    await session.close();
     return {};
   };
 
@@ -594,7 +548,7 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
     .onRequest(methods.agent.initialize, ({ params }) => {
       // F7: no config read, no dial, no model — the answer is a constant.
       notices = noticesAdvertised(params.clientCapabilities);
-      return agentInfo(deps.version);
+      return agentInfo(deps.version, place.kind);
     })
     .onRequest(methods.agent.session.new, ({ params }) => newSession(params))
     .onRequest(methods.agent.session.list, ({ params }) => listSessions(params))
@@ -607,11 +561,212 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
 
   const connection = app.connect(ndJsonStream(deps.stdout, deps.stdin));
   await connection.closed;
-  // F13: detach — the daemon keeps the sessions and the file.
-  for (const dialed of await Promise.all([...runtimes.values()])) {
-    if (dialed.kind === "built") {
-      await dialed.runtime.release();
-    }
+  if (place.kind === "local") {
+    // F13, local: the sessions end with this process — each own turn is
+    // cancelled and reaches its end (bounded) before the place saves and closes.
+    await Promise.all(
+      [...sessions.values()].map(async (session) => {
+        const own = session.turn;
+        own?.abort.abort();
+        if (own !== undefined) {
+          await awaitTurnEnd(own, TURN_END_WAIT_MS);
+        }
+      }),
+    );
   }
+  // F13: daemon — detach (the daemon keeps the sessions and the file); local —
+  // close every session after its last save, then report what did not land.
+  await place.release();
   return 0;
+}
+
+/** Where `acpMain` runs its sessions: the five calls that differ by place. */
+interface AcpPlace {
+  readonly kind: AcpPlaceKind;
+  open(config: TentacleConfig, editorMcp: readonly AcpMcpServer[]): Promise<PlacedSession>;
+  list(config: TentacleConfig, cursor: string | undefined): Promise<ListSessionsResponse>;
+  /** `held`: already this process's (answer `{}`); `missing`: `sessionNotFound`. */
+  resume(
+    config: TentacleConfig,
+    id: string,
+    editorMcp: readonly AcpMcpServer[],
+  ): Promise<PlacedSession | "held" | "missing">;
+  release(): Promise<void>;
+}
+
+/** `--local` (acp-in-process): `acp-local.ts`'s place, its sessions one page, ids held once. */
+function localPlaceOf(local: LocalPlace, held: (uid: string) => boolean): AcpPlace {
+  /** Ids an open or resume of THIS process is building or holds: two resumes build once. */
+  const claimed = new Set<string>();
+  const claim = (placed: PlacedSession): PlacedSession => {
+    const uid = placed.controller.sessionId;
+    if (uid === null) {
+      return placed;
+    }
+    claimed.add(uid);
+    return {
+      ...placed,
+      close: async () => {
+        await placed.close();
+        claimed.delete(uid);
+      },
+    };
+  };
+  return {
+    kind: "local",
+    open: async (config, editorMcp) => claim(await local.open(config, editorMcp)),
+    // ONE page: a laptop directory is listed whole (no `nextCursor`).
+    list: async (config) => ({ sessions: await local.list(config) }),
+    resume: async (config, id, editorMcp) => {
+      if (held(id) || claimed.has(id)) {
+        return "held";
+      }
+      claimed.add(id);
+      let placed: PlacedSession | null;
+      try {
+        placed = await local.resume(config, id, editorMcp);
+      } catch (error) {
+        claimed.delete(id);
+        throw new RequestError(
+          -32603,
+          untrustedText(errorText(error, "could not resume the session")),
+        );
+      }
+      if (placed === null) {
+        claimed.delete(id);
+        return "missing";
+      }
+      return claim(placed);
+    },
+    release: () => local.release(),
+  };
+}
+
+/** The project's `serve` daemon (v1a/v1b, D3 (a)): the code before acp-in-process, moved. */
+function daemonPlace(input: {
+  readonly deps: AcpMainDeps;
+  readonly permissions: PermissionBroker;
+  readonly saver: SessionSaver;
+  readonly held: (uid: string) => boolean;
+}): AcpPlace {
+  const { deps, permissions, saver } = input;
+  const dial = deps.dial ?? dialProjectDaemon;
+  const runtimes = new Map<string, Promise<DaemonDial>>();
+
+  const dialFor = (config: TentacleConfig): Promise<DaemonDial> => {
+    const key = config.cwd;
+    const known = runtimes.get(key);
+    if (known !== undefined) {
+      return known;
+    }
+    const started = dial({
+      config,
+      permissions,
+      saver,
+      relay: false,
+      // F8/F10: no daemon runs for this folder -> start one, detached and
+      // local-only (`--no-relay`) as the hop does; without it the dial refuses.
+      ensureDaemon: deps.ensureDaemon ?? startProjectDaemon,
+      // D2 (a): a project-hooks trust ask is declined with a notice, never a prompt.
+      interactive: false,
+      status: (line) => deps.err(untrustedText(line)),
+      notify: (notice: Notice) => deps.err(untrustedText(noticePlainText(notice))),
+    });
+    runtimes.set(key, started);
+    return started;
+  };
+
+  const openChains = new Map<string, Promise<unknown>>();
+  /**
+   * ONE local open at a time per dialled runtime: `attachTo` keeps a single
+   * slot, so a racing `session/new` could take a resumed controller. This
+   * serializes only the local opens — never a prompt or an RPC handler (§7).
+   */
+  const serializedOpen = <T>(key: string, run: () => Promise<T>): Promise<T> => {
+    const previous = openChains.get(key) ?? Promise.resolve();
+    const next = previous.then(run, run);
+    openChains.set(
+      key,
+      next.catch(() => undefined),
+    );
+    return next;
+  };
+
+  const runtimeFor = async (config: TentacleConfig): Promise<LocalRuntime> => {
+    const dialed = await dialFor(config);
+    if (dialed.kind === "failed") {
+      // A later call may retry: the refusal is not cached.
+      runtimes.delete(config.cwd);
+      throw new RequestError(-32603, untrustedText(dialed.reason));
+    }
+    return dialed.runtime;
+  };
+
+  /** A detach, never `session/close` daemon-side (eval F13, D3 (a)). */
+  const placed = (runtime: LocalRuntime, controller: PersistingController): PlacedSession => ({
+    controller,
+    lines: [],
+    close: async () => {
+      const uid = controller.sessionId;
+      if (uid !== null) {
+        await runtime.detachSession(uid);
+      }
+    },
+  });
+
+  return {
+    kind: "daemon",
+    async open(config) {
+      const runtime = await runtimeFor(config);
+      const controller = await serializedOpen(config.cwd, async () => runtime.createSession());
+      return placed(runtime, controller);
+    },
+    async list(config, cursor) {
+      const runtime = await runtimeFor(config);
+      let page: Awaited<ReturnType<LocalRuntime["sessionList"]>>;
+      try {
+        page = await runtime.sessionList(cursor === undefined ? {} : { cursor });
+      } catch (error) {
+        throw new RequestError(
+          -32603,
+          untrustedText(errorText(error, "could not list the daemon's sessions")),
+        );
+      }
+      return {
+        sessions: page.sessions.map(sessionInfoOf),
+        ...(page.cursor === undefined ? {} : { nextCursor: page.cursor }),
+      };
+    },
+    async resume(config, id) {
+      const runtime = await runtimeFor(config);
+      let opened: PersistingController | null | false;
+      try {
+        opened = await serializedOpen(config.cwd, async () => {
+          // Re-checked INSIDE the chain: two racing resumes of one id attach once.
+          if (input.held(id)) {
+            return null;
+          }
+          const attached = await runtime.attachTo(id, null, { reopen: true });
+          return attached ? runtime.createSession() : false;
+        });
+      } catch (error) {
+        throw new RequestError(
+          -32603,
+          untrustedText(errorText(error, "could not resume the session")),
+        );
+      }
+      if (opened === null) {
+        return "held";
+      }
+      return opened === false ? "missing" : placed(runtime, opened);
+    },
+    async release() {
+      // F13: detach — the daemon keeps the sessions and the file.
+      for (const dialed of await Promise.all([...runtimes.values()])) {
+        if (dialed.kind === "built") {
+          await dialed.runtime.release();
+        }
+      }
+    },
+  };
 }

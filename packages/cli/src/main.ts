@@ -1137,7 +1137,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     parsed = result;
   }
   // `tentacle acp` (acp-adapter-daemon): an editor owns stdio, so this runs
-  // right after its (flag-less) arguments are validated — before the config,
+  // right after its arguments (`--local` only) are validated — before the config,
   // the model, the terminal or Ink. `out` is never handed to it: `acp.ts` owns
   // the ONE stdout writer on this path (AGENTS §7, F6).
   if (mode === "acp") {
@@ -1150,6 +1150,8 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       }),
       err: (line) => rawErr(`${line}\n`),
       version: APP_VERSION,
+      // acp-in-process OD2: an explicit choice, never a fallback.
+      place: parsed.bools.has("local") ? "local" : "daemon",
     });
   }
   // The launch flags (docs/feat/remote-access-pair.md OD8/OD9): every refusal

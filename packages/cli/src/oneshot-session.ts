@@ -16,17 +16,11 @@
 import type { AgentEvent } from "@tentacle/agent";
 import type { TentacleConfig } from "@tentacle/config";
 import { PermissionBroker } from "@tentacle/core";
-import { Connection, SessionHost } from "@tentacle/daemon";
 import type { ConnectMcpResult } from "@tentacle/mcp";
-import { createChannelPair } from "@tentacle/transport";
-import { daemonImagePolicy } from "./image-policy.ts";
-import { createLocalRuntime } from "./local-runtime.ts";
+import { createInProcessRuntime } from "./in-process-runtime.ts";
 import type { RunUsage } from "./run-usage.ts";
-import { withSubject } from "./say.ts";
 import { laptopSessionStore, sessionStoreDir } from "./session-dirs.ts";
 import { SessionSaver } from "./session-saver.ts";
-import { APP_VERSION } from "./version.ts";
-import { buildAgent, registerMcpTools, workerSessionBuild } from "./wiring.ts";
 
 /**
  * Only the agent's own events reach the renderer: the client-only ones
@@ -74,37 +68,6 @@ export interface OneshotSession {
 export async function createOneshotSession(options: OneshotOptions): Promise<OneshotSession> {
   const { config, mcp, err, usage } = options;
   let turnError: unknown;
-  const images = daemonImagePolicy(config);
-  const [clientEnd, hostEnd] = createChannelPair();
-  const host = new SessionHost({
-    defaultCwd: config.cwd,
-    identity: { tentacle: APP_VERSION, kind: "worker" },
-    // The real failure reaches `onTurnError`; the client only sees a wrapper.
-    exposeTurnErrors: true,
-    onTurnError: (error) => {
-      turnError = error;
-    },
-    ...(images ? { images } : {}),
-    createAgent: (_cwd, ctx) => {
-      const wired = buildAgent(
-        { ...config, autoTitle: false },
-        {
-          ...(ctx.attachments ? { attachments: ctx.attachments } : {}),
-          ...(ctx.toolImages ? { toolImages: ctx.toolImages } : {}),
-          // The trace is the chat drawn plain (OD4): a `○` notice, the subject in the sentence.
-          log: (line) => err(`○ ${withSubject("Hook", line)}\n`),
-          notice: (line) => err(`○ ${line}\n`),
-        },
-      );
-      const connected = mcp?.();
-      if (connected !== undefined) {
-        registerMcpTools(connected, wired.tools);
-      }
-      return workerSessionBuild(wired);
-    },
-  });
-  new Connection(hostEnd, host, () => {}, { exposeInternalErrors: true });
-
   const store = laptopSessionStore(sessionStoreDir(config.configDir, config.cwd), {
     keepSuperseded: config.sessions?.keepSuperseded === true,
   });
@@ -118,19 +81,21 @@ export async function createOneshotSession(options: OneshotOptions): Promise<One
   // A failed save is reported by `drain` at the end, once: no live notices.
   const saver = new SessionSaver(target, () => {});
   const uid = crypto.randomUUID();
-  const runtime = await createLocalRuntime({
-    channel: clientEnd,
-    disposeTransport: () => hostEnd.close(),
+  const runtime = await createInProcessRuntime({
+    config,
+    ...(mcp ? { mcp } : {}),
+    err,
+    onTurnError: (error) => {
+      turnError = error;
+    },
     // The ONE broker of this run (§7): today's one-shot approves everything, so
     // does the daemon side's default; no hooks trust store → project hooks stay declined.
     permissions: new PermissionBroker(),
     saver,
-    cwd: config.cwd,
-    model: config.model,
     resume: null,
-    interactive: false,
-    modelScope: "laptop",
     sessionId: uid,
+    // No extra model call (the one-shot's title is never shown).
+    autoTitle: false,
   });
   const controller = runtime.createSession();
   // Over the RPC path a job's exit is NOT in the turn's stream (it is the
