@@ -248,6 +248,8 @@ test("JOURNEY: a pasted screenshot reaches the daemon's model, and the reply str
   const user = [...(request?.messages ?? [])].reverse().find((m) => m.role === "user");
   expect(user?.attachments).toEqual([{ id, mimeType: "image/png", size: bytes.length }]);
   expect(JSON.stringify(user)).toContain("what is this?");
+  // Exactly one upload (the counter the cap test relies on does count).
+  expect(rig.blobOpens).toHaveLength(1);
   // ... and the source the provider reads through returns exactly those bytes.
   const ref = user?.attachments?.[0];
   if (ref === undefined) {
@@ -281,6 +283,36 @@ test("acp-images: a daemon with no images refuses the prompt by reason, and no t
   expect(refused.result).toBeUndefined();
   expect(refused.error?.code).toBe(-32602);
   expect(refused.error?.message).toContain("images");
+  expect(model.seen).toHaveLength(0);
+  // The turn slot was never taken: the session takes an ordinary prompt next.
+  await rig.send(prompt(4, sessionId, "hello"));
+  expect((await rig.reply(4)).result).toMatchObject({ stopReason: "end_turn" });
+  expect(await rig.close()).toBe(0);
+}, 20000);
+
+// OD2's pre-flight: the WHOLE prompt is checked before one frame. The 2nd image
+// over this daemon's own cap refuses the prompt with the cap, so image 1 is
+// never uploaded (no orphan blob in the session's store).
+test("acp-images: an image over the daemon's cap refuses the prompt before any blob", async () => {
+  const model = new Scripted([[text("never"), done]]);
+  const rig = await startAcpRig(model, { images: { source: "store", maxBytes: 64 } });
+  await rig.send(initialize());
+  await rig.reply(1);
+  await rig.send(newSession(2, rig.dir));
+  const sessionId = String((await rig.reply(2)).result?.sessionId);
+
+  await rig.send(
+    promptWith(3, sessionId, [
+      { type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" },
+      { type: "image", mimeType: "image/png", data: Buffer.alloc(65).toString("base64") },
+    ]),
+  );
+  const refused = await rig.reply(3);
+  expect(refused.result).toBeUndefined();
+  expect(refused.error?.code).toBe(-32602);
+  expect(refused.error?.message).toContain("over the 64 B limit");
+  // Zero frames: the first image's blob was never sent, so nothing is orphaned.
+  expect(rig.blobOpens).toHaveLength(0);
   expect(model.seen).toHaveLength(0);
   // The turn slot was never taken: the session takes an ordinary prompt next.
   await rig.send(prompt(4, sessionId, "hello"));

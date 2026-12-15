@@ -143,6 +143,8 @@ export interface AcpRig {
   readonly spy: SpyBroker;
   /** Every session id this editor's saver was asked to WRITE (production asks for none). */
   readonly writes: string[];
+  /** Every `blob/open` this editor sent (acp-images: a pre-flight refusal sends none). */
+  readonly blobOpens: string[];
   /** The editor writes one NDJSON frame. */
   send(frame: object): Promise<void>;
   /** Poll the very condition the next assertion reads (AGENTS §9: no sleeps). */
@@ -283,6 +285,19 @@ function gateBlobOpen(
   };
 }
 
+/** Tally every `blob/open` the editor sends, forwarding it unchanged. */
+function countBlobOpen(channel: DuplexChannel, into: string[]): DuplexChannel {
+  return {
+    ...channel,
+    send(data: string) {
+      if (data.includes('"blob/open"')) {
+        into.push(data);
+      }
+      channel.send(data);
+    },
+  };
+}
+
 /** One `tentacle acp` PROCESS on an existing daemon: its own channel pair and stdio pair. */
 async function wireEditor({
   dir,
@@ -297,7 +312,11 @@ async function wireEditor({
 }: WireDeps): Promise<AcpRig> {
   const [daemonCh, clientCh] = createChannelPair();
   const connection = new Connection(daemonCh, host);
-  const channel = uploadGate === undefined ? clientCh : gateBlobOpen(clientCh, uploadGate);
+  const blobOpens: string[] = [];
+  const channel = countBlobOpen(
+    uploadGate === undefined ? clientCh : gateBlobOpen(clientCh, uploadGate),
+    blobOpens,
+  );
   /** The save calls the runtime made: `persist: false` must keep this empty. */
   const writes: string[] = [];
   const saverTarget = {
@@ -339,6 +358,7 @@ async function wireEditor({
     host,
     spy,
     writes,
+    blobOpens,
     restart: () =>
       wireEditor({ dir, host, spy, tools, modelOf, saveGate, onSaveDrain, images, uploadGate }),
   };

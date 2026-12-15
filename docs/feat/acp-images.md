@@ -293,6 +293,32 @@ PC). (3) Live use in a real editor — not reachable from this agent: paste a
 screenshot in Zed's agent panel on a build of this branch and confirm the reply
 names it (that is the owner's one real end-to-end use, §10).
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-15*
+
+**Finding 1 (MEDIUM, test-only) — FIXED.** The OD2 per-mode cap pre-flight is
+now pinned. `packages/cli/test/acp-rig.ts` gained a `countBlobOpen` channel
+wrapper (`:293-305`) that tallies every `blob/open` the editor sends (forwarded
+unchanged, composed with the existing `uploadGate`), exposed as
+`AcpRig.blobOpens`; the successful core journey now also asserts
+`blobOpens` is exactly 1, so the counter itself is proved non-vacuous.
+New test `packages/cli/test/acp-journey.test.ts:270` — rig with
+`images: {source: "store", maxBytes: 64}`, one 8 B image then one 65 B image:
+asserts `-32602` containing "over the 64 B limit", `blobOpens` empty, the model
+saw nothing, and the turn slot is free (an ordinary prompt then ends `end_turn`).
+
+**Mutation (reverted; loop restored, `git status` shows only the two test
+files).** `if (false && image.bytes.length > mode.maxBytes)` in
+`packages/cli/src/acp.ts:509` → the new test fails at
+`expect(rig.blobOpens).toHaveLength(0)` with `Expected length: 0 / Received
+length: 1` — exactly the orphan blob image 1 would leave, which is the property
+OD2 promises. Green again with the loop.
+
+**Tests run.** `bun test acp-journey acp-local acp-map` → 46 pass / 0 fail;
+`bunx biome check` on the two touched test files (+`acp.ts`, restored) clean.
+No production code changed. Full `bun run check` is the orchestrator's gate.
+
 ## Review
 
 **Verdict: REQUEST-CHANGES** (one MEDIUM, test-only; the code holds).
