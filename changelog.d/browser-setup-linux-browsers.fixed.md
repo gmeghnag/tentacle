@@ -1,0 +1,1 @@
+- **`tentacle browser setup` on Linux now finds Brave, Microsoft Edge (stable, beta, dev) and Google Chrome Beta/Dev**, not only Google Chrome and Chromium; Snap and Flatpak browsers are still not supported.

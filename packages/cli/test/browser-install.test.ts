@@ -237,11 +237,30 @@ describe("cli main: the hidden browser-host subcommand", () => {
 });
 
 // Linux (docs/fix/browser-install-linux.md): the per-user host manifests live
-// under the browser's user data directory — <config home>/google-chrome or
-// <config home>/chromium — config home being ~/.config by default. Paths are
-// spelled out literally here: this file pins the contract, it does not echo it.
-const BROWSER_DIR_NAMES = { "google-chrome": "Google Chrome", chromium: "Chromium" } as const;
-const LINUX_BROWSERS = ["google-chrome", "chromium"] as const;
+// under the browser's user data directory — <config home>/<browser> — config
+// home being ~/.config by default. Every Chromium-family browser that reads that
+// layout is served (fix/browser-setup-linux-browsers). Paths are spelled out
+// literally here: this file pins the contract, it does not echo it.
+const BROWSER_DIR_NAMES = {
+  "google-chrome": "Google Chrome",
+  chromium: "Chromium",
+  "google-chrome-beta": "Google Chrome Beta",
+  "google-chrome-unstable": "Google Chrome Dev",
+  "BraveSoftware/Brave-Browser": "Brave",
+  "microsoft-edge": "Microsoft Edge",
+  "microsoft-edge-beta": "Microsoft Edge Beta",
+  "microsoft-edge-dev": "Microsoft Edge Dev",
+} as const;
+const LINUX_BROWSERS = [
+  "google-chrome",
+  "chromium",
+  "google-chrome-beta",
+  "google-chrome-unstable",
+  "BraveSoftware/Brave-Browser",
+  "microsoft-edge",
+  "microsoft-edge-beta",
+  "microsoft-edge-dev",
+] as const;
 
 function linux(extra: Record<string, unknown> = {}) {
   return { ...env, platform: "linux" as const, env: {}, ...extra };
@@ -271,10 +290,11 @@ function manifestBody(): unknown {
 }
 
 describe("tentacle browser install on Linux (docs/fix/browser-install-linux.md)", () => {
-  test("both browsers present → one manifest each, nothing under Library", () => {
+  test("every browser present → one manifest each, nothing under Library", () => {
     const cfg = join(env.home, ".config");
     makeBrowserDirs(cfg, LINUX_BROWSERS);
     const out = installBrowser(linux()).join("\n");
+    expect(out.match(/host manifest \(/gu) ?? []).toHaveLength(LINUX_BROWSERS.length);
     for (const b of LINUX_BROWSERS) {
       const p = manifestOf(cfg, b);
       expect(existsSync(p)).toBe(true);
@@ -285,32 +305,42 @@ describe("tentacle browser install on Linux (docs/fix/browser-install-linux.md)"
     expect(existsSync(join(env.home, "Library"))).toBe(false);
   });
 
-  test("one browser only → only its manifest; the other dir is NOT created and is reported skipped", () => {
+  // Each browser ALONE powers a working install — that is the fix: a home with
+  // only Brave (or Edge, or Chrome Beta) must not throw.
+  test("each browser alone → its manifest; every other dir is NOT created and is skipped", () => {
     for (const present of LINUX_BROWSERS) {
-      const home = join(root, `only-${present}`);
+      const home = join(root, `only-${present.replaceAll("/", "-")}`);
       const cfg = join(home, ".config");
       makeBrowserDirs(cfg, [present]);
       const out = installBrowser(linux({ home })).join("\n");
-      const absent = present === "google-chrome" ? "chromium" : "google-chrome";
       expect(existsSync(manifestOf(cfg, present))).toBe(true);
-      expect(existsSync(browserDirOf(cfg, absent))).toBe(false);
+      expect(JSON.parse(readFileSync(manifestOf(cfg, present), "utf8"))).toEqual(manifestBody());
       expect(out).toContain(
-        `${BROWSER_DIR_NAMES[absent]}: not found (no ${browserDirOf(cfg, absent)}) — skipped`,
+        `host manifest (${BROWSER_DIR_NAMES[present]}): ${manifestOf(cfg, present)}`,
       );
-      expect(out).not.toContain(`host manifest (${BROWSER_DIR_NAMES[absent]})`);
+      expect(out.match(/host manifest \(/gu) ?? []).toHaveLength(1);
+      for (const absent of LINUX_BROWSERS.filter((b) => b !== present)) {
+        expect(existsSync(browserDirOf(cfg, absent))).toBe(false);
+        expect(out).toContain(
+          `${BROWSER_DIR_NAMES[absent]}: not found (no ${browserDirOf(cfg, absent)}) — skipped`,
+        );
+      }
       expect(existsSync(join(home, "Library"))).toBe(false);
     }
   });
 
-  test("neither browser → exit 1, both dirs named, nothing written at all", async () => {
+  test("no browser at all → exit 1, all eight dirs named, nothing written at all", async () => {
     const err: string[] = [];
     const out: string[] = [];
     const io = { out: (t: string) => out.push(t), err: (t: string) => err.push(t) };
     expect(await browserCommand(["setup"], linux(), io)).toBe(1);
     const e = err.join("");
     const cfg = join(env.home, ".config");
-    expect(e).toContain(browserDirOf(cfg, "google-chrome"));
-    expect(e).toContain(browserDirOf(cfg, "chromium"));
+    // The old head («no Google Chrome or Chromium found») is false for a list
+    // that is the whole Chromium family (decision 3).
+    expect(e).toContain("no supported browser found");
+    expect(e).not.toContain("no Google Chrome or Chromium found");
+    for (const b of LINUX_BROWSERS) expect(e).toContain(browserDirOf(cfg, b));
     expect(e).toContain("Snap and Flatpak");
     expect(e).toContain("start the browser once");
     expect(out.join("")).toBe("");
@@ -427,7 +457,8 @@ describe("tentacle browser install on Linux (docs/fix/browser-install-linux.md)"
     expect(existsSync(manifestPath(env.home))).toBe(true);
     const [first, second] = await statusBrowser(linux());
     expect(first).toContain("native host: not installed");
-    expect(first).toContain("no Google Chrome or Chromium found");
+    expect(first).toContain("no supported browser found");
+    expect(first).not.toContain("no Google Chrome or Chromium found");
     expect(first).toContain(browserDirOf(join(env.home, ".config"), "google-chrome"));
     // It must not send the user to an install that would fail.
     expect(first).not.toContain("run `tentacle browser setup`");
@@ -440,7 +471,8 @@ describe("tentacle browser install on Linux (docs/fix/browser-install-linux.md)"
     makeBrowserDirs(cfg, LINUX_BROWSERS);
     installBrowser(linux());
     const removed = uninstallBrowser(linux());
-    expect(removed).toHaveLength(4);
+    // Eight manifests + the wrapper + the extension.
+    expect(removed).toHaveLength(LINUX_BROWSERS.length + 2);
     for (const b of LINUX_BROWSERS) {
       expect(removed).toContain(manifestOf(cfg, b));
       expect(existsSync(manifestOf(cfg, b))).toBe(false);
@@ -452,6 +484,38 @@ describe("tentacle browser install on Linux (docs/fix/browser-install-linux.md)"
     expect(uninstallBrowser(linux())).toEqual([]);
   });
 
+  test("Brave alone: setup → installed; uninstall removes the Brave manifest", async () => {
+    const cfg = join(env.home, ".config");
+    const brave = "BraveSoftware/Brave-Browser";
+    makeBrowserDirs(cfg, [brave]);
+    installBrowser(linux());
+    expect(existsSync(manifestOf(cfg, brave))).toBe(true);
+    expect((await statusBrowser(linux()))[0]).toBe("native host: installed");
+    const removed = uninstallBrowser(linux());
+    expect(removed).toContain(manifestOf(cfg, brave));
+    expect(existsSync(manifestOf(cfg, brave))).toBe(false);
+    // The browser's own directory is the browser's, not ours.
+    expect(existsSync(browserDirOf(cfg, brave))).toBe(true);
+    expect((await statusBrowser(linux()))[0]).toContain("not installed");
+  });
+
+  // CHROME_CONFIG_HOME is Chrome's own: Brave reads $XDG_CONFIG_HOME only
+  // (brave-core chromium_src/chrome/common/chrome_paths_linux.cc), so it must be
+  // found under the XDG home whatever the Chrome family's variable says.
+  test("CHROME_CONFIG_HOME moves the Chrome family's home, never Brave's", () => {
+    const cch = join(root, "cch-brave");
+    const xdg = join(root, "xdg-brave");
+    const brave = "BraveSoftware/Brave-Browser";
+    makeBrowserDirs(xdg, [brave]);
+    const out = installBrowser(
+      linux({ env: { CHROME_CONFIG_HOME: cch, XDG_CONFIG_HOME: xdg } }),
+    ).join("\n");
+    expect(existsSync(manifestOf(xdg, brave))).toBe(true);
+    expect(out).toContain(`host manifest (Brave): ${manifestOf(xdg, brave)}`);
+    // Chrome is looked for under CHROME_CONFIG_HOME (which holds nothing here).
+    expect(out).toContain(`Google Chrome: not found (no ${browserDirOf(cch, "google-chrome")})`);
+  });
+
   test("a managed-Chrome policy is a macOS note only: no «managed» line on Linux", async () => {
     writeFileSync(env.managedPolicyPath ?? "", "x");
     expect((await statusBrowser(env)).join("\n")).toContain("managed by an organization");
@@ -460,8 +524,9 @@ describe("tentacle browser install on Linux (docs/fix/browser-install-linux.md)"
 
   test("«start it by hand» is said on Linux (install + not-running status), never on macOS", async () => {
     makeBrowserDirs(join(env.home, ".config"), LINUX_BROWSERS);
-    expect(installBrowser(linux()).join("\n")).toContain("start Chrome or Chromium by hand");
-    expect((await statusBrowser(linux()))[1]).toContain("by hand");
+    expect(installBrowser(linux()).join("\n")).toContain("start your browser by hand");
+    expect(installBrowser(linux()).join("\n")).not.toContain("Chrome or Chromium");
+    expect((await statusBrowser(linux()))[1]).toContain("start your browser by hand");
     expect(installBrowser(env).join("\n")).not.toContain("by hand");
     expect((await statusBrowser(env))[1]).not.toContain("by hand");
   });

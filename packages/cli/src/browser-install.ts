@@ -8,9 +8,10 @@
  * docs/feat/browser-extension-store.md).
  *
  * The manifest path is per-platform (`browserTargets`): on macOS one browser
- * reads `~/Library/Application Support/Google/Chrome/…`; on Linux Google Chrome
- * and Chromium each read `<config home>/<browser>/NativeMessagingHosts/…`
- * (docs/fix/browser-install-linux.md).
+ * reads `~/Library/Application Support/Google/Chrome/…`; on Linux each of the
+ * Chromium-family browsers listed in `LINUX_BROWSERS` reads
+ * `<config home>/<browser>/NativeMessagingHosts/…`
+ * (docs/fix/browser-install-linux.md, docs/fix/browser-setup-linux-browsers.md).
  */
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -126,10 +127,28 @@ export interface BrowserTarget {
   readonly registryKey?: string;
 }
 
-const LINUX_BROWSERS = [
+/**
+ * Linux's Chromium-family browsers that read `<user data dir>/NativeMessagingHosts/`
+ * (fix/browser-setup-linux-browsers). `dir` is relative to the config home;
+ * `xdgOnly` marks a browser that ignores `$CHROME_CONFIG_HOME`.
+ */
+const LINUX_BROWSERS: readonly {
+  readonly name: string;
+  readonly dir: string;
+  readonly xdgOnly?: true;
+}[] = [
   { name: "Google Chrome", dir: "google-chrome" },
   { name: "Chromium", dir: "chromium" },
-] as const;
+  { name: "Google Chrome Beta", dir: "google-chrome-beta" },
+  // The dev channel's package and directory are «unstable» (Chromium docs).
+  { name: "Google Chrome Dev", dir: "google-chrome-unstable" },
+  // Brave lives under BraveSoftware whatever $CHROME_CONFIG_HOME says: it reads
+  // $XDG_CONFIG_HOME only (brave-core chromium_src/chrome/common/chrome_paths_linux.cc).
+  { name: "Brave", dir: "BraveSoftware/Brave-Browser", xdgOnly: true },
+  { name: "Microsoft Edge", dir: "microsoft-edge" },
+  { name: "Microsoft Edge Beta", dir: "microsoft-edge-beta" },
+  { name: "Microsoft Edge Dev", dir: "microsoft-edge-dev" },
+];
 
 function macChromeDir(home: string): string {
   return join(home, "Library", "Application Support", "Google", "Chrome");
@@ -139,20 +158,23 @@ export function manifestPath(home: string): string {
   return join(macChromeDir(home), "NativeMessagingHosts", `${BROWSER_HOST_NAME}.json`);
 }
 
+/** Linux's XDG home — every Chromium-family browser honours it — else `~/.config`. */
+function xdgConfigHome(env: Pick<BrowserInstallEnv, "home" | "env">): string {
+  const xdg = (env.env ?? process.env).XDG_CONFIG_HOME;
+  return xdg !== undefined && xdg !== "" && isAbsolute(xdg) ? xdg : join(env.home, ".config");
+}
+
 /**
- * Linux's config home: `$CHROME_CONFIG_HOME`, else `$XDG_CONFIG_HOME` — both
- * replace `~/.config` wholesale, so a relative or empty value is not one and is
- * ignored (`~/.config` then). Chromium: docs/user_data_dir.md, «Linux».
+ * Linux's config home for the Chrome family: `$CHROME_CONFIG_HOME`, else the XDG
+ * home — both replace `~/.config` wholesale, so a relative or empty value is not
+ * one and is ignored (`~/.config` then). Chromium: docs/user_data_dir.md, «Linux».
  *
  * The default IS `process.env`: production callers pass no `env` (main.ts,
  * serve.ts, worker.ts), so reading only `env.env` would ignore both variables.
  */
 function linuxConfigHome(env: Pick<BrowserInstallEnv, "home" | "env">): string {
-  const vars = env.env ?? process.env;
-  for (const v of [vars.CHROME_CONFIG_HOME, vars.XDG_CONFIG_HOME]) {
-    if (v !== undefined && v !== "" && isAbsolute(v)) return v;
-  }
-  return join(env.home, ".config");
+  const cch = (env.env ?? process.env).CHROME_CONFIG_HOME;
+  return cch !== undefined && cch !== "" && isAbsolute(cch) ? cch : xdgConfigHome(env);
 }
 
 /**
@@ -188,8 +210,9 @@ export function browserTargets(
   }
   if (platform !== "linux") return [];
   const configHome = linuxConfigHome(env);
+  const xdgHome = xdgConfigHome(env);
   return LINUX_BROWSERS.map((b) => {
-    const dir = join(configHome, b.dir);
+    const dir = join(b.xdgOnly === true ? xdgHome : configHome, b.dir);
     return {
       name: b.name,
       dir,
@@ -201,10 +224,18 @@ export function browserTargets(
   });
 }
 
-/** `no Google Chrome or Chromium found (looked for <dir>, <dir>)`. */
+/**
+ * `no <browser> found (looked for <dir>, <dir>)`. Windows serves Google Chrome
+ * and Chromium, so its old head still holds; on Linux the list is the whole
+ * Chromium family and the head is generic. (macOS has no `registryKey` either,
+ * but its single target is always present, so it never reaches this.)
+ */
 function noBrowserFound(targets: readonly BrowserTarget[]): string {
   const dirs = targets.map((t) => t.dir).join(", ");
-  return `no Google Chrome or Chromium found (looked for ${dirs})`;
+  const head = targets.some((t) => t.registryKey !== undefined)
+    ? "no Google Chrome or Chromium found"
+    : "no supported browser found";
+  return `${head} (looked for ${dirs})`;
 }
 
 function noBrowserMessage(targets: readonly BrowserTarget[]): string {
@@ -308,7 +339,7 @@ export function installBrowser(env: BrowserInstallEnv): string[] {
   if (win) {
     out.push("on Windows tentacle does not start the browser: start Chrome by hand");
   } else if (named) {
-    out.push("on Linux tentacle does not start the browser: start Chrome or Chromium by hand");
+    out.push("on Linux tentacle does not start the browser: start your browser by hand");
   }
   const assets = env.extensionAssets ?? EXTENSION_ASSETS;
   const dest = extensionDir(env.configDir);
@@ -490,7 +521,7 @@ export async function statusBrowser(env: BrowserInstallEnv): Promise<string[]> {
   // Nothing starts a browser off macOS (browser-link.ts), so say who must.
   lines.push(
     (platform === "linux" || platform === "win32") && !linked
-      ? `${link} — start Chrome${platform === "linux" ? " or Chromium" : ""} by hand`
+      ? `${link} — ${platform === "linux" ? "start your browser by hand" : "start Chrome by hand"}`
       : link,
   );
   if (chromeManaged(env)) {

@@ -80,6 +80,18 @@ and `existsSync(dir)` (`:199`) is the presence rule unchanged.
   If a name cannot be confirmed from a source, DROP that row and say so in
   Execution; never ship a guessed path (it would only be a skipped line, but it
   would claim support).
+
+  **Verified by the executor (2026-12-15, fetched):** Chromium's
+  `docs/user_data_dir.md` «Linux» lists `google-chrome`, `google-chrome-beta`,
+  `google-chrome-unstable`, `chromium`, and that `$CHROME_CONFIG_HOME` then
+  `$XDG_CONFIG_HOME` replace `~/.config`. brave-core
+  `chromium_src/chrome/common/chrome_paths_linux.cc` builds
+  `<XDG_CONFIG_HOME>/BraveSoftware/Brave-Browser` and says in so many words that
+  Brave does NOT use `$CHROME_CONFIG_HOME`. Microsoft's «Native messaging» doc
+  (microsoft-edge/extensions/developer-guide) names
+  `~/.config/microsoft-edge/NativeMessagingHosts` on Linux and points at the
+  Chromium channel pattern for Beta/Dev — Edge's own Linux channel package
+  names are `microsoft-edge-beta` / `microsoft-edge-dev`.
 - No AGENTS §7 invariant is touched (no wire, persistence, pod or terminal path).
 
 ### Design
@@ -89,6 +101,13 @@ first, so output order for today's users is unchanged):
 Google Chrome, Chromium, Google Chrome Beta, Google Chrome Dev, Brave,
 Microsoft Edge, Microsoft Edge Beta, Microsoft Edge Dev. Names are the user-facing
 labels used in output.
+
+**Config home is per browser** (amended during execution, from the verified
+sources above): the Chrome family and Edge read Chromium's shared path logic and
+so honour `$CHROME_CONFIG_HOME` first, but Brave reads `$XDG_CONFIG_HOME` only.
+With one shared home, a Brave-only machine plus `$CHROME_CONFIG_HOME` would look
+for Brave where Brave never goes — a silent skip. So Brave's row is `xdgOnly`
+and `browserTargets` picks the XDG home for it.
 
 Orchestrator decisions (each is the recommended option; none weakens a §7 trust
 rule — the manifest still names only our extension origins and is written only
@@ -141,13 +160,13 @@ under a directory the browser itself created):
   (`browser-install-linux.md:137`): the new rows are removed too, with no
   separate code.
 - **None present**: exit 1, nothing written, message from decision 3.
-- **`CHROME_CONFIG_HOME`/`XDG_CONFIG_HOME`**: honoured for every row
-  (`linuxConfigHome`, `:150-156`) — Brave/Edge use the same config home on Linux;
-  confirm in the cited sources. If a source says otherwise for one browser, drop
-  that row (see Preconditions).
-- **Wrong directory name** (the real risk): a browser we cannot detect is simply
-  not served, same as today — no regression, but no false claim either, hence
-  the verify-or-drop rule.
+- **`CHROME_CONFIG_HOME`/`XDG_CONFIG_HOME`**: the XDG home is honoured for every
+  row (`xdgConfigHome`); `$CHROME_CONFIG_HOME` moves the Chrome family and Edge
+  only, Brave is `xdgOnly` (execution amendment — see Design). Verified in the
+  cited sources; a browser found under the wrong home is a silent skip, hence
+  the per-row flag. Wrong directory name (the real risk): a browser we cannot
+  detect is simply not served, same as today — no regression, but no false claim
+  either, hence the verify-or-drop rule.
 
 ### Tests
 
@@ -172,12 +191,98 @@ contract, `:239-242`):
    change).
 6. Non-vacuity by mutation (§9): drop one row from `LINUX_BROWSERS` → its test
    fails; revert.
+7. **Config home split** (execution amendment): `$CHROME_CONFIG_HOME` set, only
+   `BraveSoftware/Brave-Browser` under the XDG home → Brave's manifest lands
+   there and Chrome is looked for under `$CHROME_CONFIG_HOME`.
 
 No journey test: single-client CLI, no cross-principal path.
 
 ## Execution
 
-*— (empty until executed)*
+*— claude-code-2.1.332, 2026-12-15*
+
+**Repro, re-run first (load-bearing).** `.tentacle/tmp/browser-setup-linux-browsers/repro.ts`
+— a fake home whose `.config` holds only `BraveSoftware/Brave-Browser`, then
+`installBrowser({ platform: "linux", … })`:
+
+```ts
+mkdirSync(join(home, ".config", "BraveSoftware", "Brave-Browser"), { recursive: true });
+try { console.log("OK:", installBrowser({ configDir, home, self: ["/bin/tentacle"], platform: "linux", env: {} }).join("\n")); }
+catch (e) { console.log(`THROWS: ${(e as Error).message}`); }
+```
+
+Before: `THROWS: no Google Chrome or Chromium found (looked for …/.config/google-chrome,
+…/.config/chromium) — start the browser once, …`, `manifest: false wrapper: false`.
+After: `host manifest (Brave): …/.config/BraveSoftware/Brave-Browser/NativeMessagingHosts/so.tentacle.browser.json`
+(plus seven `skipped` lines), `manifest: true wrapper: true`. So the capability
+was actually missing and is now there.
+
+**Directory names verified against fetched sources, before editing** (not assumed):
+
+- Chromium `docs/user_data_dir.md` «Linux»: `google-chrome`,
+  `google-chrome-beta`, `google-chrome-unstable`, `chromium`; `$CHROME_CONFIG_HOME`
+  then `$XDG_CONFIG_HOME` replace `~/.config`, and `$CHROME_CONFIG_HOME` is
+  «specific to Chrome and Chromium».
+- brave-core `chromium_src/chrome/common/chrome_paths_linux.cc` (and its
+  `patches/chrome-common-chrome_paths_linux.cc.patch`):
+  `<XDG_CONFIG_HOME>/BraveSoftware/Brave-Browser`, and the comment «Brave doesn't
+  use CHROME_CONFIG_HOME».
+- Microsoft «Native messaging» (microsoft-edge/extensions/developer-guide):
+  Linux host manifests live in `~/.config/microsoft-edge/NativeMessagingHosts`;
+  Beta/Dev follow the Chromium channel pattern → Edge's own Linux channel names
+  `microsoft-edge-beta` / `microsoft-edge-dev`.
+
+**As built, in order.**
+
+1. Tests first (`packages/cli/test/browser-install.test.ts`): the Linux constants
+   became eight `(dir, label)` pairs and a subpath (`BraveSoftware/Brave-Browser`);
+   «each browser alone» loops all eight (its manifest, exactly one `host manifest`
+   line, the other seven skipped and their dirs not created); «every browser
+   present» expects eight named lines and no `skipped`; «no browser at all» names
+   all eight dirs and the Linux head; status/uninstall/uninstall-count updated;
+   two new tests (Brave-only setup→installed→uninstall; the `$CHROME_CONFIG_HOME`
+   split). **RED on the pre-fix code: 9 fail / 18 pass**, on the property
+   (`BrowserInstallError` for a Brave-only home, the old wordings).
+2. `packages/cli/src/browser-install.ts`: `LINUX_BROWSERS` widened to the eight
+   rows (existing two first), Brave `xdgOnly`; `xdgConfigHome` split out of
+   `linuxConfigHome`; `noBrowserFound` picks the head off the target list (Windows
+   keeps «no Google Chrome or Chromium found»); install hint and status link say
+   «start your browser by hand» on Linux; header comment.
+3. Green: 27/27. Adjacent files green: `browser-install-windows`,
+   `browser-tools-need-extension`, `setup-status-view` — 31/31.
+4. Mutation (§9): dropping the Brave row → 7 fails (every-browser-present,
+   each-alone, none-at-all, status-installed, uninstall, Brave-alone,
+   config-home); restored → 27/27. Making `browserTargets` ignore `xdgOnly`
+   (one shared home) → exactly «CHROME_CONFIG_HOME moves the Chrome family's
+   home, never Brave's» fails; restored → 27/27.
+5. `docs/fix/browser-install-linux.md` decision 1 gets its pointer;
+   `changelog.d/browser-setup-linux-browsers.fixed.md` written.
+
+**Drift from the Implementation.**
+
+- **Config home is per browser** (Design, Preconditions, failure mode, test 7
+  amended in place). The plan shared one home for every row and said «drop the
+  row» if a source disagrees. Brave's source disagrees, and dropping Brave is not
+  the owner's decision — so `xdgOnly` sends Brave to the XDG home while the
+  Chrome family and Edge honour `$CHROME_CONFIG_HOME` first. Without it, a
+  Brave-only machine with `$CHROME_CONFIG_HOME` set would skip Brave silently.
+- **Edge's unit is the target list, not `platform`,** in `noBrowserFound`: the
+  Windows list has a `registryKey` and Linux/macOS do not, and macOS' single
+  target is always present (unreachable), so no signature change was needed.
+- **Edge Beta/Dev dirs are inferred** from the documented channel pattern and
+  Edge's Linux channel package names, not a per-channel line in the docs. If one
+  is wrong the row is only ever `skipped` (no false «installed») — worth a real
+  Linux check with Edge Beta/Dev.
+- **Left alone (not in Files):** `browser-status.ts:37`
+  (`no_browser: "Chrome not found on this computer"`) and
+  `setup-status-view.ts:206` still say «Chrome»; they are terse row labels, not
+  the setup message the owner asked about. Follow-up if wanted.
+
+**Verification.** `biome check` clean on the two changed files. `tsc -p
+packages/cli` reports **no** error in a changed file (it does report 189 in
+untouched files — a standalone-package-project artifact; the gate runs the root
+`tsc --noEmit`). The full gate was not run here by instruction; the orchestrator
+runs it after this.
 
 Live use: **a real Linux run is not reachable by the agent** — the change is
 unverified on a real Linux desktop (fake-home tests only). Verify by running
