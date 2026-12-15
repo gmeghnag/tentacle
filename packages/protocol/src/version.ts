@@ -170,4 +170,9 @@
 // model after a `/model` switch on the laptop — a silent wrong model instead of a
 // clean refusal. The note therefore raises `PROTOCOL_VERSION`, so a mixed pair
 // fails with `VersionMismatch` at `initialize`.
-export const PROTOCOL_VERSION = 38 as const;
+// 39: session/enqueue and session/send_now messages gain `attachments` (the prompt's
+// attachment/document blocks) and `text` may be "" when they are present; queue
+// rows and the steer update carry display attachments/media. An older peer would
+// strip the field silently and send or show the message without its images, so a
+// mixed pair must fail at initialize with VersionMismatch.
+export const PROTOCOL_VERSION = 39 as const;
