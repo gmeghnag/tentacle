@@ -31,16 +31,19 @@ import {
   ndJsonStream,
 } from "@agentclientprotocol/sdk";
 import type { AgentStopReason } from "@tentacle/agent";
-import type { SessionActivity } from "@tentacle/client";
+import { ImagesUnavailableError, type SessionActivity } from "@tentacle/client";
 import {
   PermissionBroker as Broker,
   DISMISSED,
+  InvalidAttachmentError,
   type Notice,
   type PermissionBroker,
   type PermissionRequester,
   type PermissionResponse,
+  formatBytes,
   noticePlainText,
 } from "@tentacle/core";
+import type { AttachmentRef } from "@tentacle/protocol";
 import {
   type LocalPlace,
   type LocalPlaceDeps,
@@ -51,6 +54,7 @@ import {
   type AcpMcpServer,
   type AcpPlaceKind,
   type MapState,
+  type PromptImage,
   activityLine,
   agentInfo,
   eventToUpdates,
@@ -59,7 +63,7 @@ import {
   outOfTurn,
   permissionOutcome,
   permissionRequest,
-  promptText,
+  promptParts,
   sessionInfoOf,
   stopReasonOf,
 } from "./acp-map.ts";
@@ -480,10 +484,68 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
     return {};
   };
 
+  /**
+   * acp-images: a prompt's images, checked and then attached one after the
+   * other. The whole prompt is checked BEFORE one frame (OD2), so a refusal
+   * never leaves an orphan blob in the session's store. `cancelled` = the
+   * editor cancelled during the upload: no turn may start, and the blobs
+   * already sent stay unnamed, as a cancelled TUI attach leaves them.
+   */
+  const uploadImages = async (
+    session: Session,
+    images: readonly PromptImage[],
+    turn: Turn,
+  ): Promise<readonly AttachmentRef[] | "cancelled"> => {
+    if (images.length === 0) {
+      return [];
+    }
+    const mode = session.controller.imageInput();
+    if (mode.kind === "off") {
+      // The daemon's own sentence (a model without vision, or a daemon older
+      // than the capability): a user reads it, and nothing is uploaded.
+      throw new RequestError(-32602, untrustedText(mode.reason));
+    }
+    for (const image of images) {
+      if (image.bytes.length > mode.maxBytes) {
+        throw new RequestError(
+          -32602,
+          `image ${image.mimeType} is ${formatBytes(image.bytes.length)}, over the ${formatBytes(mode.maxBytes)} limit`,
+        );
+      }
+    }
+    const refs: AttachmentRef[] = [];
+    try {
+      for (const image of images) {
+        refs.push(
+          await session.controller.attachImage(
+            image.bytes,
+            { mimeType: image.mimeType },
+            { signal: turn.abort.signal },
+          ),
+        );
+      }
+    } catch (error) {
+      if (
+        error instanceof ImagesUnavailableError ||
+        error instanceof RangeError ||
+        error instanceof InvalidAttachmentError
+      ) {
+        throw new RequestError(-32602, untrustedText(errorText(error, "the image was refused")));
+      }
+      if (abortedNow(turn.abort.signal)) {
+        return "cancelled";
+      }
+      // The link dropped mid-upload: the turn slot is cleared in `finally`, and
+      // the next prompt redials (F9).
+      throw new RequestError(-32603, untrustedText(errorText(error, "the image upload failed")));
+    }
+    return refs;
+  };
+
   const prompt = async (
     params: {
       readonly sessionId: string;
-      readonly prompt: readonly Parameters<typeof promptText>[0][number][];
+      readonly prompt: readonly Parameters<typeof promptParts>[0][number][];
     },
     signal: AbortSignal,
   ): Promise<PromptResponse> => {
@@ -496,9 +558,9 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
       // client's turn is not ours to join.
       throw new RequestError(-32603, "a turn is already running in this session");
     }
-    const text = promptText(params.prompt);
-    if (!text.ok) {
-      throw new RequestError(-32602, `the prompt carries ${text.what}`);
+    const parts = promptParts(params.prompt);
+    if (!parts.ok) {
+      throw new RequestError(-32602, `the prompt carries ${parts.what}`);
     }
     const turn: Turn = { abort: new AbortController(), waiters: new Set(), ended: false };
     session.turn = turn;
@@ -508,11 +570,20 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
     signal.addEventListener("abort", onAbort, { once: true });
     let stop: AgentStopReason = "end_turn";
     try {
-      for await (const event of session.controller.send(
-        text.text,
-        turn.abort.signal,
-        text.skill === undefined ? undefined : { skill: text.skill },
-      )) {
+      const attachments = await uploadImages(session, parts.images, turn);
+      if (attachments === "cancelled") {
+        // acp-images: a cancel during the upload is the editor's own prompt
+        // ending — ACP answers it `cancelled`, and nothing reached the daemon.
+        return { stopReason: "cancelled" };
+      }
+      const opts =
+        parts.skill === undefined && attachments.length === 0
+          ? undefined
+          : {
+              ...(parts.skill === undefined ? {} : { skill: parts.skill }),
+              ...(attachments.length === 0 ? {} : { attachments }),
+            };
+      for await (const event of session.controller.send(parts.text, turn.abort.signal, opts)) {
         if (event.type === "turn_end") {
           stop = event.reason;
         } else if (
@@ -529,6 +600,11 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
         }
       }
     } catch (error) {
+      // A refusal this module raised (`-32602`, naming the image or the reason)
+      // is already the answer: never re-wrapped as a turn failure.
+      if (error instanceof RequestError) {
+        throw error;
+      }
       throw new RequestError(-32603, untrustedText(errorText(error, "the turn failed")));
     } finally {
       signal.removeEventListener("abort", onAbort);

@@ -9,8 +9,10 @@
  * F1 (the ask follows its own `tool_call`).
  */
 import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { MAX_IMAGE_BYTES } from "@tentacle/protocol";
 import { ToolRegistry, fsEditTool } from "@tentacle/tools";
 import {
   type Frame,
@@ -21,6 +23,7 @@ import {
   initialize,
   newSession,
   prompt,
+  promptWith,
   startAcpRig,
   text,
   writeCall,
@@ -203,4 +206,125 @@ test("an edit through the daemon arrives as a diff block, then the text block", 
   });
   expect(content[content.length - 1]?.type).toBe("content");
   expect(rig.spy.asked.length).toBe(1);
+}, 20000);
+
+// ---------------------------------------------------------------------------
+// acp-images — the CORE USER JOURNEY: in an editor the user pastes a
+// screenshot and asks "what is this?" → the daemon's model receives that image
+// → the reply streams back. The editor's image rides the SAME blob upload +
+// `attachment` ref the TUI uses (no new seam, no wire change).
+// Mutation: drop `attachments` from the `send` call in `acp.ts` → the model's
+// request carries no ref (and its source is never read) → red below.
+// ---------------------------------------------------------------------------
+test("JOURNEY: a pasted screenshot reaches the daemon's model, and the reply streams back", async () => {
+  const model = new Scripted([[text("a small chart"), done]]);
+  const rig = await startAcpRig(model, {
+    images: { source: "store", maxBytes: MAX_IMAGE_BYTES },
+  });
+  const bytes = Buffer.from("iVBORw0KGgo=", "base64");
+  const id = createHash("sha256").update(Uint8Array.from(bytes)).digest("hex");
+
+  await rig.send(initialize());
+  // The editor pastes only because the agent says it takes images (acp-images).
+  expect((await rig.reply(1)).result?.agentCapabilities).toMatchObject({
+    promptCapabilities: { image: true },
+  });
+  await rig.send(newSession(2, rig.dir));
+  const sessionId = String((await rig.reply(2)).result?.sessionId);
+
+  await rig.send(
+    promptWith(3, sessionId, [
+      { type: "text", text: "what is this?" },
+      { type: "image", mimeType: "image/png", data: bytes.toString("base64") },
+    ]),
+  );
+  expect((await rig.reply(3)).result).toMatchObject({ stopReason: "end_turn" });
+  expect(await rig.close()).toBe(0);
+
+  // The model's request carries the words AND one ref, content-addressed from
+  // the editor's own bytes (never a daemon answer, never the editor's `uri`).
+  expect(model.seen).toHaveLength(1);
+  const request = model.seen[0];
+  const user = [...(request?.messages ?? [])].reverse().find((m) => m.role === "user");
+  expect(user?.attachments).toEqual([{ id, mimeType: "image/png", size: bytes.length }]);
+  expect(JSON.stringify(user)).toContain("what is this?");
+  // ... and the source the provider reads through returns exactly those bytes.
+  const ref = user?.attachments?.[0];
+  if (ref === undefined) {
+    throw new Error("the model's user message carries no image ref");
+  }
+  const read = await request?.attachments?.read(ref);
+  expect([...(read ?? [])]).toEqual([...bytes]);
+  // The reply streamed back to the editor.
+  const updates = rig.frames
+    .filter((f) => f.method === "session/update")
+    .map((f) => f.params?.update);
+  expect(JSON.stringify(updates)).toContain("a small chart");
+}, 20000);
+
+// The forward-compat fallback this feature crosses: the agent advertises
+// `image: true` statically (F7: `initialize` is answered before any dial), so a
+// daemon whose model has no vision must refuse at prompt time with its OWN
+// reason — never a silent drop, never a turn.
+test("acp-images: a daemon with no images refuses the prompt by reason, and no turn starts", async () => {
+  const model = new Scripted([[text("never"), done]]);
+  const rig = await startAcpRig(model);
+  await rig.send(initialize());
+  await rig.reply(1);
+  await rig.send(newSession(2, rig.dir));
+  const sessionId = String((await rig.reply(2)).result?.sessionId);
+
+  await rig.send(
+    promptWith(3, sessionId, [{ type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" }]),
+  );
+  const refused = await rig.reply(3);
+  expect(refused.result).toBeUndefined();
+  expect(refused.error?.code).toBe(-32602);
+  expect(refused.error?.message).toContain("images");
+  expect(model.seen).toHaveLength(0);
+  // The turn slot was never taken: the session takes an ordinary prompt next.
+  await rig.send(prompt(4, sessionId, "hello"));
+  expect((await rig.reply(4)).result).toMatchObject({ stopReason: "end_turn" });
+  expect(await rig.close()).toBe(0);
+}, 20000);
+
+// ACP: a cancelled prompt answers `cancelled`, and an abort DURING the upload
+// starts no daemon turn at all. The upload is held on the channel (never a
+// sleep), and a later frame's answer proves the cancel was dispatched first.
+test("acp-images: a cancel during the upload answers cancelled and starts no turn", async () => {
+  const model = new Scripted([[text("never"), done]]);
+  let entered = (): void => {};
+  const held = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  let release = (): void => {};
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const rig = await startAcpRig(model, {
+    images: { source: "store", maxBytes: MAX_IMAGE_BYTES },
+    uploadGate: { hold, entered: () => entered() },
+  });
+  await rig.send(initialize());
+  await rig.reply(1);
+  await rig.send(newSession(2, rig.dir));
+  const sessionId = String((await rig.reply(2)).result?.sessionId);
+
+  await rig.send(
+    promptWith(3, sessionId, [
+      { type: "text", text: "what is this?" },
+      { type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" },
+    ]),
+  );
+  await held;
+  await rig.send({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId } });
+  // Frames are dispatched in arrival order: this answer proves the adapter has
+  // already run the cancel (and aborted the turn) before the upload is freed.
+  await rig.send(prompt(4, sessionId, "during the upload"));
+  expect((await rig.reply(4)).error?.code).toBe(-32603);
+  release();
+
+  expect((await rig.reply(3)).result).toMatchObject({ stopReason: "cancelled" });
+  expect(model.seen).toHaveLength(0);
+  expect(await rig.close()).toBe(0);
 }, 20000);

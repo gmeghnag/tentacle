@@ -209,7 +209,89 @@ check: drop `attachments` from the `send` call, and the journey test must fail.
 
 ## Execution
 
-*— pending*
+*— deepseek-v4.1, 2026-12-15*
+
+**Load-bearing check (re-run first, worktree off `main` 97120e038).**
+`.tentacle/tmp/acp-images/repro.ts` printed exactly the Context's output —
+`{"image":false,…}` and `{"ok":false,"what":"an image block"}` — so the
+capability is genuinely missing; the plan's load-bearing assumption
+(`SessionController.attachImage`/`imageInput`/`send{attachments}` already exist
+and the lazy open is the session's) held as written: no new seam was added.
+
+**As built, in dependency order.**
+
+1. `packages/cli/src/acp-map.ts` — `promptText` became `promptParts(blocks)`
+   (`:279`): `{ok, text, skill?, images[]}` / `{ok:false, what}`. Each
+   `image` block is checked in the plan's order — `isKnownImageType` naming the
+   type and the supported list, non-empty strict base64, then the size
+   estimated from the base64 LENGTH — and the count is checked after the loop;
+   the empty-prompt rule is now "blank text and no image". `uri` is ignored and
+   no `name` is sent (OD4). `agentInfo` advertises `image: true` in both places
+   (`:77`).
+2. `packages/cli/src/acp.ts` — `uploadImages` (`:494-542`) does the pre-flight
+   (`imageInput()` `off` → `-32602` with the daemon's reason; any image over
+   `mode.maxBytes` → `-32602` naming size and cap) BEFORE one frame, then
+   attaches each image and maps `ImagesUnavailableError`/`RangeError`/
+   `InvalidAttachmentError` → `-32602`, an abort → `cancelled`, anything else →
+   `-32603`. `prompt` (`:545+`) parses the prompt before taking the turn slot,
+   sets `session.turn` and the abort hook first, and sends
+   `{skill?, attachments}` (image-only prompts send `""` + refs).
+3. `packages/cli/test/acp-rig.ts` — `images?: ImagePolicy` reaches `SessionHost`,
+   `ctx.attachments` reaches the `Agent`, plus `promptWith` (arbitrary blocks)
+   and an `uploadGate` that holds the first `blob/open` on the channel until the
+   test frees it.
+4. Tests: `acp-map.test.ts` (7 new/updated pure cases),
+   `acp-journey.test.ts` (the core journey + the no-images fallback + cancel
+   during the upload), `acp-local.test.ts` (the `--local` place).
+5. `changelog.d/acp-images.added.md`.
+
+**Drift from the Implementation (and why).**
+
+- The strict-base64 check is a linear character scan, not a pattern: the
+  plan's shape ("alphabet + padding, length % 4 == 0") is kept, but a
+  group-repeating regexp returns **false** for a 20 MB valid line in this engine
+  (measured: length 20971524 → `false`, same pattern → `true` at 1000 chars), so
+  the over-cap estimate would have been reported as "not base64". The scan keeps
+  the property and is linear.
+- `--local`: the test config's own model has images OFF, and the plan allowed
+  either outcome; the test turns them on the way a user does
+  (`config: {images: true}`) and asserts the positive path (ref + bytes read
+  from the in-process store). The `off` path is proved in the journey test.
+- The `--local` test reads the ref BEFORE `editor.close()`: `close()` disposes
+  the in-process host and its store, so a ref stops resolving after it. That is
+  the test's ordering, not a product change.
+- The cancel test needs no product seam: the rig holds the `blob/open` frame,
+  and the sync point is a later `session/prompt` answered
+  `-32603 a turn is already running` (frames dispatch in arrival order, so that
+  answer proves the cancel ran first). No sleep.
+
+**Mutation checks (each red, then reverted).**
+
+| Mutation | Result |
+|---|---|
+| drop `attachments` from the `send` options (the plan's target) | JOURNEY + `--local` both fail (`2 fail`) |
+| `image: false` in `agentInfo` | JOURNEY + 2 map cases fail (`3 fail`) |
+| skip the `isKnownImageType` check | map refusal case fails (`1 fail`) |
+| drop the aborted → `cancelled` mapping | the cancel test fails (`1 fail`) |
+
+**Tests run.** `bun test packages/cli/test/acp-map.test.ts
+packages/cli/test/acp-journey.test.ts packages/cli/test/acp-local.test.ts` →
+45 pass / 0 fail. `bunx biome check` on the 6 changed files: clean. Full
+`bun run check` is the orchestrator's gate, not run here (per the executor
+brief).
+
+**No wire/on-disk change:** no schema edit, so `protocol.json` was not
+regenerated and no `protocol.d/` note is needed; nothing about persistence
+changed (the same `blob/open` + ref path the TUI uses).
+
+**Unverified.** (1) Zed's real image block shape — Spike B
+(`.tentacle/tmp/acp-adapter/zed-capture.jsonl`) still does not exist; the spec's
+`image` block is implemented, and a binary `resource` stays refused (OD3), so if
+Zed sends images that way it is a one-line follow-up in `promptParts`.
+(2) Windows stdio with a large base64 line: not run here (needs the Windows test
+PC). (3) Live use in a real editor — not reachable from this agent: paste a
+screenshot in Zed's agent panel on a build of this branch and confirm the reply
+names it (that is the owner's one real end-to-end use, §10).
 
 ## Review
 

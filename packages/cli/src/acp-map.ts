@@ -27,8 +27,19 @@ import type {
 import type { AgentEvent, AgentStopReason } from "@tentacle/agent";
 import type { BackgroundExitNotice, EndReason } from "@tentacle/client";
 import type { McpServerConfig } from "@tentacle/config";
-import { DISMISSED, type PermissionRequest, type PermissionResponse } from "@tentacle/core";
-import type { SessionListEntry } from "@tentacle/protocol";
+import {
+  DISMISSED,
+  type PermissionRequest,
+  type PermissionResponse,
+  formatBytes,
+} from "@tentacle/core";
+import {
+  IMAGE_MIME_TYPES,
+  MAX_ATTACHMENTS_PER_MESSAGE,
+  MAX_IMAGE_BYTES,
+  type SessionListEntry,
+  isKnownImageType,
+} from "@tentacle/protocol";
 import { untrustedText } from "./untrusted-text.ts";
 
 /** ACP's stable v1 protocol version (the SDK's own `PROTOCOL_VERSION`). */
@@ -60,7 +71,10 @@ export function agentInfo(version: string, place: AcpPlaceKind = "daemon"): Init
       // v1b: list, resume and close; `load` (with replay) stays v2e.
       loadSession: false,
       sessionCapabilities: { list: {}, resume: {}, close: {} },
-      promptCapabilities: { image: false, audio: false, embeddedContext: true },
+      // acp-images: an editor's pasted image rides the blob/`attachment` path
+      // the TUI already uses; a session whose model has no vision refuses it
+      // at prompt time with the daemon's reason (never silently).
+      promptCapabilities: { image: true, audio: false, embeddedContext: true },
       // acp-in-process (F16): only the local place attaches the editor's MCP
       // servers — stdio always, http too; tentacle has no SSE transport.
       ...(place === "local" ? { mcpCapabilities: { http: true, sse: false } } : {}),
@@ -190,18 +204,81 @@ export function activityLine(
   }
 }
 
-export type PromptText =
-  | { readonly ok: true; readonly text: string; readonly skill?: string }
-  /** The prompt cannot be flattened; `what` names the content block. */
+/** One image a prompt carries: the bytes an entry point attaches, never a URI. */
+export interface PromptImage {
+  readonly mimeType: string;
+  readonly bytes: Uint8Array;
+}
+
+export type PromptParts =
+  | {
+      readonly ok: true;
+      readonly text: string;
+      readonly skill?: string;
+      readonly images: readonly PromptImage[];
+    }
+  /** The prompt cannot be flattened; `what` names the block and why. */
   | { readonly ok: false; readonly what: string };
 
+/** Strict base64: the alphabet, `=` padding only at the end, whole 4-character groups. */
+function isBase64(data: string): boolean {
+  if (data.length === 0 || data.length % 4 !== 0) {
+    return false;
+  }
+  const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
+  // A linear scan, not a backtracking pattern: an editor pastes multi-megabyte
+  // lines, and a group-repeating regexp fails on them in this engine.
+  for (let i = 0; i < data.length - padding; i++) {
+    const c = data.charCodeAt(i);
+    const ok =
+      (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 43 || c === 47;
+    if (!ok) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** One `image` block's bytes, or why it cannot be taken (`what` names it). */
+function imageOf(
+  block: Extract<ContentBlock, { type: "image" }>,
+): { readonly image: PromptImage } | { readonly what: string } {
+  const type = untrustedText(block.mimeType);
+  if (!isKnownImageType(block.mimeType)) {
+    return { what: `an image of type ${type}; supported: ${IMAGE_MIME_TYPES.join(", ")}` };
+  }
+  const data = block.data;
+  if (data === "") {
+    return { what: `an empty ${type} image` };
+  }
+  if (!isBase64(data)) {
+    return { what: `${type} image data that is not base64` };
+  }
+  // The size is known from the base64 length: a 20 MB image is refused before
+  // its bytes are ever decoded (or uploaded).
+  const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
+  const size = (data.length / 4) * 3 - padding;
+  if (size > MAX_IMAGE_BYTES) {
+    return {
+      what: `an image of ${formatBytes(size)}, over the ${formatBytes(MAX_IMAGE_BYTES)} limit`,
+    };
+  }
+  return {
+    image: { mimeType: block.mimeType, bytes: new Uint8Array(Buffer.from(data, "base64")) },
+  };
+}
+
 /**
- * The text a prompt block list becomes (F14): text as it is, an embedded
- * `resource`'s text appended, a leading `/name` turned into `{skill}`. An
- * image, audio or binary resource block is refused by name — never dropped.
+ * What a prompt block list becomes (F14, acp-images): text as it is, an embedded
+ * `resource`'s text appended, a leading `/name` turned into `{skill}`, and every
+ * `image` block's bytes (checked here, so a refusal costs no frame). An audio or
+ * binary resource block is refused by name — never dropped. `uri` is ignored and
+ * no `name` is taken from the editor, so no editor string reaches a stored
+ * record; the ref is labelled by its mime.
  */
-export function promptText(blocks: readonly ContentBlock[]): PromptText {
+export function promptParts(blocks: readonly ContentBlock[]): PromptParts {
   const parts: string[] = [];
+  const images: PromptImage[] = [];
   for (const block of blocks) {
     if (block.type === "text") {
       parts.push(block.text);
@@ -215,20 +292,34 @@ export function promptText(blocks: readonly ContentBlock[]): PromptText {
     } else if (block.type === "resource_link") {
       // The link names a file the daemon can read itself: keep the reference.
       parts.push(`${block.name ?? block.uri} (${block.uri})`);
+    } else if (block.type === "image") {
+      const checked = imageOf(block);
+      if ("what" in checked) {
+        return { ok: false, what: checked.what };
+      }
+      images.push(checked.image);
     } else {
-      const article = block.type === "image" || block.type === "audio" ? "an" : "a";
+      const article = block.type === "audio" ? "an" : "a";
       return { ok: false, what: `${article} ${block.type} block` };
     }
+  }
+  if (images.length > MAX_ATTACHMENTS_PER_MESSAGE) {
+    return {
+      ok: false,
+      what: `${images.length} images (at most ${MAX_ATTACHMENTS_PER_MESSAGE} per prompt)`,
+    };
   }
   const raw = parts.join("\n");
   const skill = /^\/([A-Za-z0-9_-]+)(?:\s|$)/.exec(raw);
   if (skill === null) {
-    return raw.trim() === "" ? { ok: false, what: "an empty prompt" } : { ok: true, text: raw };
+    return raw.trim() === "" && images.length === 0
+      ? { ok: false, what: "an empty prompt" }
+      : { ok: true, text: raw, images };
   }
   const text = raw.slice(skill[0].length);
   return text.trim() === ""
-    ? { ok: true, text: raw, skill: skill[1] }
-    : { ok: true, text, skill: skill[1] };
+    ? { ok: true, text: raw, skill: skill[1], images }
+    : { ok: true, text, skill: skill[1], images };
 }
 
 const KINDS: Readonly<Record<string, ToolKind>> = {

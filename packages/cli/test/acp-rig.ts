@@ -20,9 +20,9 @@ import {
   PermissionBroker,
   type StreamEvent,
 } from "@tentacle/core";
-import { Connection, SessionHost } from "@tentacle/daemon";
+import { Connection, type ImagePolicy, SessionHost } from "@tentacle/daemon";
 import { ToolRegistry, fsWriteTool } from "@tentacle/tools";
-import { createChannelPair } from "@tentacle/transport";
+import { type DuplexChannel, createChannelPair } from "@tentacle/transport";
 import { acpMain } from "../src/acp.ts";
 import type { TentacleConfig } from "../src/config.ts";
 import { createLocalRuntime } from "../src/local-runtime.ts";
@@ -204,6 +204,13 @@ export async function startAcpRig(
     readonly saveGate?: Promise<void>;
     /** Called when a `drain()` starts: the moment an open is inside its write. */
     readonly onSaveDrain?: () => void;
+    /** What this daemon does with image prompts (acp-images); unset = off. */
+    readonly images?: ImagePolicy;
+    /**
+     * Holds the FIRST `blob/open` call until its `hold` resolves (acp-images:
+     * the deterministic "cancel during the upload" step — never a sleep).
+     */
+    readonly uploadGate?: { readonly hold: Promise<void>; readonly entered: () => void };
   } = {},
 ): Promise<AcpRig> {
   // A factory gives each SESSION its own script: a shared instance queues every
@@ -216,12 +223,14 @@ export async function startAcpRig(
   const tools = options.tools ?? new ToolRegistry().register(fsWriteTool);
   const host = new SessionHost({
     defaultCwd: dir,
-    createAgent: () => ({
+    ...(options.images === undefined ? {} : { images: options.images }),
+    createAgent: (_cwd, ctx) => ({
       agent: new Agent({
         model: modelOf(),
         tools,
         env,
         requestPermission: (request, opts) => spy.request(request, opts),
+        ...(ctx.attachments === undefined ? {} : { attachments: ctx.attachments }),
       }),
       permissions: spy,
     }),
@@ -234,6 +243,8 @@ export async function startAcpRig(
     modelOf,
     saveGate: options.saveGate,
     onSaveDrain: options.onSaveDrain,
+    images: options.images,
+    uploadGate: options.uploadGate,
   });
 }
 
@@ -245,6 +256,31 @@ interface WireDeps {
   readonly modelOf: () => ModelProvider;
   readonly saveGate?: Promise<void>;
   readonly onSaveDrain?: () => void;
+  readonly images?: ImagePolicy;
+  readonly uploadGate?: { readonly hold: Promise<void>; readonly entered: () => void };
+}
+
+/**
+ * A channel whose first `blob/open` call waits for `gate.hold`: the upload is
+ * in flight (and the editor cancels) at a point the test chooses, not a sleep.
+ */
+function gateBlobOpen(
+  channel: DuplexChannel,
+  gate: { readonly hold: Promise<void>; readonly entered: () => void },
+): DuplexChannel {
+  let held = false;
+  return {
+    ...channel,
+    send(data: string) {
+      if (!held && data.includes('"blob/open"')) {
+        held = true;
+        gate.entered();
+        void gate.hold.then(() => channel.send(data));
+        return;
+      }
+      channel.send(data);
+    },
+  };
 }
 
 /** One `tentacle acp` PROCESS on an existing daemon: its own channel pair and stdio pair. */
@@ -256,9 +292,12 @@ async function wireEditor({
   modelOf,
   saveGate,
   onSaveDrain,
+  images,
+  uploadGate,
 }: WireDeps): Promise<AcpRig> {
   const [daemonCh, clientCh] = createChannelPair();
   const connection = new Connection(daemonCh, host);
+  const channel = uploadGate === undefined ? clientCh : gateBlobOpen(clientCh, uploadGate);
   /** The save calls the runtime made: `persist: false` must keep this empty. */
   const writes: string[] = [];
   const saverTarget = {
@@ -280,7 +319,7 @@ async function wireEditor({
       dial: async (deps) => ({
         kind: "built",
         runtime: await createLocalRuntime({
-          channel: clientCh,
+          channel,
           disposeTransport: () => connection.close(),
           // ONE broker (AGENTS §7): the dial seam hands the runtime the adapter's own.
           permissions: deps.permissions,
@@ -300,7 +339,8 @@ async function wireEditor({
     host,
     spy,
     writes,
-    restart: () => wireEditor({ dir, host, spy, tools, modelOf, saveGate, onSaveDrain }),
+    restart: () =>
+      wireEditor({ dir, host, spy, tools, modelOf, saveGate, onSaveDrain, images, uploadGate }),
   };
 }
 
@@ -423,6 +463,14 @@ export const prompt = (id: number, sessionId: string, body: string): object => (
   id,
   method: "session/prompt",
   params: { sessionId, prompt: [{ type: "text", text: body }] },
+});
+
+/** A `session/prompt` whose blocks are given as they are (acp-images: text + image). */
+export const promptWith = (id: number, sessionId: string, blocks: readonly object[]): object => ({
+  jsonrpc: "2.0",
+  id,
+  method: "session/prompt",
+  params: { sessionId, prompt: blocks },
 });
 
 export const allowOnce = (askId: number | undefined): object => ({
