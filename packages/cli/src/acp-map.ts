@@ -347,13 +347,24 @@ export function eventToUpdates(event: AgentEvent, state: MapState): SessionUpdat
       return event.phase === "running"
         ? [{ sessionUpdate: "tool_call_update", toolCallId: event.id, status: "in_progress" }]
         : [];
-    case "tool_result":
+    case "tool_result": {
+      const details = event.result.details;
+      let diffs: DiffBlock[] = [];
+      let text = event.result.content;
+      if (details?.kind === "diff") {
+        diffs = diffBlocks(details.path, details.patch);
+        const size = diffs.reduce((n, b) => n + (b.oldText?.length ?? 0) + b.newText.length, 0);
+        if (size > DIFF_TEXT_CAP) {
+          diffs = [];
+          text = `${text}\ndiff omitted (${Math.ceil(size / 1024)} KiB)`;
+        }
+      }
       return [
         {
           sessionUpdate: "tool_call_update",
           toolCallId: event.id,
           status: event.result.isError === true ? "failed" : "completed",
-          content: [{ type: "content", content: textBlock(event.result.content) }],
+          content: [...diffs, { type: "content", content: textBlock(text) }],
           // The output already travelled in `content`; the raw field carries the
           // facts a client may key off, never a second copy of the text.
           rawOutput: {
@@ -363,6 +374,7 @@ export function eventToUpdates(event: AgentEvent, state: MapState): SessionUpdat
           },
         },
       ];
+    }
     case "subagent_tool":
       // v2d: no `subagent_update`; the child's rows ride the parent call's id.
       return [
@@ -486,4 +498,78 @@ export function permissionRequest(
       rawInput: { tool: request.tool, input: request.input },
     } as ToolCallUpdate);
   return { sessionId, toolCall, options: [...PERMISSION_OPTIONS] };
+}
+
+/** An ACP `diff` content block (the SDK's `ToolCallContent` variant). */
+export interface DiffBlock {
+  readonly type: "diff";
+  readonly path: string;
+  readonly oldText?: string;
+  readonly newText: string;
+}
+
+/** Old+new text a result may carry as diff blocks; beyond it the diff is omitted (frame size). */
+export const DIFF_TEXT_CAP = 256 * 1024;
+
+const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
+
+/**
+ * A unified diff's hunks → one ACP diff block each (the hunk's region, context
+ * included: the patch holds nothing outside it). Strict: any line it cannot
+ * place yields `[]` (never a partial block), so the caller keeps the text result.
+ */
+export function diffBlocks(path: string, patch: string): DiffBlock[] {
+  const lines = patch.split("\n");
+  if (lines[lines.length - 1] === "") lines.pop();
+  const safePath = untrustedText(path);
+  const blocks: DiffBlock[] = [];
+  let i = 0;
+  while (i < lines.length && !(lines[i] ?? "").startsWith("@@")) i++;
+  while (i < lines.length) {
+    const head = HUNK.exec(lines[i] ?? "");
+    if (head === null) return [];
+    i++;
+    const oldCount = head[2] === undefined ? 1 : Number(head[2]);
+    const newCount = head[4] === undefined ? 1 : Number(head[4]);
+    let oldSeen = 0;
+    let newSeen = 0;
+    let oldText = "";
+    let newText = "";
+    let last: "both" | "old" | "new" | undefined;
+    while (oldSeen < oldCount || newSeen < newCount) {
+      const line = lines[i];
+      if (line === undefined) return [];
+      const body = `${line.slice(1)}\n`;
+      if (line.startsWith(" ")) {
+        oldText += body;
+        newText += body;
+        oldSeen++;
+        newSeen++;
+        last = "both";
+      } else if (line.startsWith("-")) {
+        oldText += body;
+        oldSeen++;
+        last = "old";
+      } else if (line.startsWith("+")) {
+        newText += body;
+        newSeen++;
+        last = "new";
+      } else return [];
+      i++;
+      if (oldSeen > oldCount || newSeen > newCount) return [];
+      while ((lines[i] ?? "").startsWith("\\")) {
+        if (last === undefined) return [];
+        if (last !== "new") oldText = oldText.replace(/\n$/, "");
+        if (last !== "old") newText = newText.replace(/\n$/, "");
+        i++;
+      }
+    }
+    blocks.push({
+      type: "diff",
+      path: safePath,
+      ...(oldCount === 0 ? {} : { oldText }),
+      newText,
+    });
+  }
+  return blocks;
 }

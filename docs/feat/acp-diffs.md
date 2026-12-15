@@ -96,9 +96,21 @@ Non-vacuity by mutation (§9): break the `-`/`+` side assignment (swap old/new),
 
 ## Execution
 
-*— (executor, to be signed)*
+*— claude-sonnet-5-5, 2026-12-15*
 
-Not started.
+Load-bearing check re-run: holds (`AgentEvent.tool_result.result.details` is `{kind:"diff", path, patch}`; SDK `oldText?: string | null` confirmed in the installed SDK types).
+
+As built, in order:
+1. Red: tests + a stub `diffBlocks` returning `[]` → 9 fail on assertions (`acp-map.test.ts`: 17 pass / 9 fail).
+2. `packages/cli/src/acp-map.ts`: `DiffBlock`, `DIFF_TEXT_CAP` (256 KiB), `diffBlocks` (strict, count-bounded, `[]` on anything unplaceable, `path` via `untrustedText`) and the `tool_result` wiring (diff blocks first, text block last; over the cap: no blocks and `diff omitted (N KiB)` appended to the text). Green: 26 pass.
+3. Journey row in `acp-journey.test.ts` (+ `editCall` in `acp-rig.ts`, rig given `fsEditTool` through its existing `tools` option): the ask is approved, the edit lands on disk, the last `tool_call_update` has the diff block then the text block, one ask on the single broker. Red with the wiring removed, green with it (journey file: 5 pass).
+4. `changelog.d/acp-diffs.added.md`.
+
+Mutations (each on `acp-map.test.ts`, then reverted; final state 26/26): swap old/new side of `-` lines → 7 fail; count bound `||`→`&&` → 5 fail; drop the no-newline strip → 1 fail (EOF-marker row); remove the wiring → 2 fail (and the journey).
+
+Drift: none from the Design. The journey needs `fsEditTool` registered in the rig (default is `fsWriteTool` only).
+
+Unverified: how Zed renders a diff block that holds only a hunk region (Spike B capture absent; verify in the owner's Zed run). Windows stdio not runnable here. Live use not done, so the task stays in `execution`.
 
 ## Review
 

@@ -9,13 +9,15 @@
  * F1 (the ask follows its own `tool_call`).
  */
 import { expect, test } from "bun:test";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { ToolRegistry, fsEditTool } from "@tentacle/tools";
 import {
   type Frame,
   Scripted,
   allowOnce,
   done,
+  editCall,
   initialize,
   newSession,
   prompt,
@@ -165,4 +167,40 @@ test("F3: a cancelled outcome ends the turn as cancelled", async () => {
   const ended = await rig.reply(3);
   expect(ended.result).toMatchObject({ stopReason: "cancelled" });
   expect(await rig.close()).toBe(0);
+}, 20000);
+
+// acp-diffs: an edit reaches the editor as a native diff block, after the ask
+// the person approved, with the text line still following it.
+test("an edit through the daemon arrives as a diff block, then the text block", async () => {
+  const rig = await startAcpRig(
+    new Scripted([
+      [editCall("tc1", "e.txt", "beta", "BETA"), done],
+      [text("edited"), done],
+    ]),
+    { tools: new ToolRegistry().register(fsEditTool) },
+  );
+  await writeFile(join(rig.dir, "e.txt"), "alpha\nbeta\ngamma\n");
+  await rig.send(initialize());
+  await rig.reply(1);
+  await rig.send(newSession(2, rig.dir));
+  const sessionId = String((await rig.reply(2)).result?.sessionId);
+  await rig.send(prompt(3, sessionId, "edit e.txt"));
+  const ask = await rig.frameOf("session/request_permission");
+  await rig.send(allowOnce(ask.id));
+  expect((await rig.reply(3)).result).toMatchObject({ stopReason: "end_turn" });
+  expect(await rig.close()).toBe(0);
+
+  expect(await readFile(join(rig.dir, "e.txt"), "utf8")).toBe("alpha\nBETA\ngamma\n");
+  const results = rig.frames
+    .map((f) => f.params?.update as { sessionUpdate?: string; content?: { type: string }[] })
+    .filter((u) => u?.sessionUpdate === "tool_call_update" && u.content !== undefined);
+  const content = results[results.length - 1]?.content ?? [];
+  expect(content[0]).toMatchObject({
+    type: "diff",
+    path: "e.txt",
+    oldText: "alpha\nbeta\ngamma\n",
+    newText: "alpha\nBETA\ngamma\n",
+  });
+  expect(content[content.length - 1]?.type).toBe("content");
+  expect(rig.spy.asked.length).toBe(1);
 }, 20000);
