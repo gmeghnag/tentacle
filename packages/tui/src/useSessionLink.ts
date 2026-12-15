@@ -53,6 +53,7 @@ import { type Notice, type WakeModel, info, wakeStep } from "@tentacle/core";
 import type { AppRow, PreviewRow } from "@tentacle/protocol";
 import { type MutableRefObject, useCallback, useRef } from "react";
 import type { SessionController, SessionDirectory } from "./app-types.ts";
+import type { AttachedDocument, AttachedImage } from "./attach-files.ts";
 import { noteSent, resetDock } from "./background-focus.ts";
 import type { CapsView } from "./capability-toggles.ts";
 import type { QuitConfirmFacts } from "./commands.ts";
@@ -176,6 +177,9 @@ export interface SessionLinkHost {
   /** A compaction's grey rule (S3); `pushNotice` cannot draw one. */
   readonly pushSeparator: (text: string) => void;
   readonly restoreInput: (text: string, why: Notice) => void;
+  /** A restored queued row's chips come back with its text. */
+  readonly restoreChips: (chips: readonly AttachedImage[] | undefined) => void;
+  readonly restoreDocuments: (documents: readonly AttachedDocument[] | undefined) => void;
   readonly setCompacting: (on: boolean) => void;
 
   // --- the session's own views (a follow resets each for the new one)
@@ -285,6 +289,8 @@ export function useSessionLink(host: SessionLinkHost): SessionLinkLayer {
     pushNotice,
     pushSeparator,
     restoreInput,
+    restoreChips,
+    restoreDocuments,
     setCompacting,
     skillsSync,
     setContextOpen,
@@ -674,10 +680,10 @@ export function useSessionLink(host: SessionLinkHost): SessionLinkLayer {
       // new one: back to the input field, visibly (never sent by itself).
       setCompacting(false);
       if (rowsRef.current.length > 0) {
-        restoreInput(
-          takeAll(rowsRef.current).text,
-          info("Your queued messages are back in the input"),
-        );
+        const taken = takeAll(rowsRef.current);
+        restoreInput(taken.text, info("Your queued messages are back in the input"));
+        restoreChips(taken.chips.images);
+        restoreDocuments(taken.chips.documents);
         setRows(() => []);
       }
       // Whatever the new view holds NOW is joined against the new session's list
@@ -697,6 +703,8 @@ export function useSessionLink(host: SessionLinkHost): SessionLinkLayer {
       ownClearsRef,
       ownCompactionsRef,
       restoreInput,
+      restoreChips,
+      restoreDocuments,
       rowsRef,
       sendNowUnsupportedRef,
       sessionRef,

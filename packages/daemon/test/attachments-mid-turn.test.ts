@@ -24,7 +24,9 @@ import {
   DAEMON_STATE_VERSION_QUEUED_MEDIA,
   sidecarOf,
 } from "../src/daemon-state-file.ts";
+import { parseStateFile } from "../src/daemon-state-file.ts";
 import { Connection, type ImagePolicy, SessionHost } from "../src/index.ts";
+import { reconcileOnReload } from "../src/persisted-session.ts";
 import { uploadBlob } from "./support/upload-blob.ts";
 
 const env = {
@@ -306,6 +308,66 @@ describe("T3: the sidecar is v8 only when a queued row carries refs", () => {
         .schemaVersion,
     ).toBe(DAEMON_STATE_VERSION_QUEUED_MEDIA);
     expect(sidecarOf(base({ turn: turn([]) })).schemaVersion).toBe(DAEMON_STATE_VERSION_NO_MEDIA);
+  });
+});
+
+describe("T3 (review 1): the v8 sidecar round-trips and a reload gives the refs back", () => {
+  const ref = refFor("png", "shot.png");
+  const record = (over: Record<string, unknown>) =>
+    ({
+      id: "S",
+      logHead: { seq: 1, id: "x" },
+      logged: [],
+      messages: [{ role: "user", content: "go" }],
+      lastActiveAt: 1,
+      updatedAt: 1,
+      title: "",
+      turns: [{ turnId: "T" }],
+      enqueueIds: ["q1"],
+      returned: [],
+      loadNotes: [],
+      ...over,
+    }) as never;
+  const turn = {
+    turnId: "T",
+    steering: ["look", "plain"],
+    steeringIds: ["q1", "q2"],
+    steeringExtra: [{ attachments: [ref] }, {}],
+  };
+
+  test("sidecarOf → JSON → parseStateFile keeps turn.steeringExtra (v8)", () => {
+    const text = JSON.stringify(sidecarOf(record({ turn })));
+    const parsed = parseStateFile(text, "S");
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok && parsed.value.kind === "unit" && parsed.value.sidecar.turn) {
+      expect(parsed.value.sidecar.schemaVersion).toBe(DAEMON_STATE_VERSION_QUEUED_MEDIA);
+      expect(parsed.value.sidecar.turn.steeringExtra).toEqual([{ attachments: [ref] }, {}]);
+    } else {
+      throw new Error("not a daemon state with a turn");
+    }
+  });
+
+  test("a returned row with refs round-trips too", () => {
+    const returned = [{ id: "q9", text: "", attachments: [ref], cause: "ended" as const }];
+    const parsed = parseStateFile(JSON.stringify(sidecarOf(record({ returned }))), "S");
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok && parsed.value.kind === "unit") {
+      expect(parsed.value.sidecar.returned).toEqual(returned);
+    }
+  });
+
+  test("an older version stamp with steeringExtra is refused, never half-loaded", () => {
+    const side = JSON.parse(JSON.stringify(sidecarOf(record({ turn }))));
+    side.schemaVersion = DAEMON_STATE_VERSION_NO_MEDIA;
+    expect(parseStateFile(JSON.stringify(side), "S").ok).toBe(false);
+  });
+
+  test("reconcileOnReload of a cut turn hands the undrained steers back WITH their refs", () => {
+    const out = reconcileOnReload(record({ turn }));
+    const q1 = out.returned.find((r) => r.id === "q1");
+    expect(q1).toEqual({ id: "q1", text: "look", attachments: [ref], cause: "ended" });
+    const q2 = out.returned.find((r) => r.id === "q2");
+    expect(q2).toEqual({ id: "q2", text: "plain", cause: "ended" });
   });
 });
 

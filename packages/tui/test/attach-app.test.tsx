@@ -354,6 +354,32 @@ describe("attachments-mid-turn T5: Enter with a chip while a turn runs queues a 
   });
 });
 
+describe("attachments-mid-turn review 1: a queued steer's chip comes back with its text", () => {
+  test("↑ on the empty input takes the row back: text AND the chip (never a silent drop)", async () => {
+    const { session, released } = steerSession(async () => {});
+    const withUnqueue: SessionController = {
+      ...session,
+      unqueue: async (ids) => ({ removed: [...ids], delivered: [] }),
+    };
+    const m = mount(withUnqueue, { files: { [PNG_PATH]: PNG } });
+    await delay(30);
+    await m.type("first turn");
+    await m.paste(PNG_PATH);
+    await m.type("what?");
+    await delay(60);
+    expect(m.frame()).toContain("[image: a.png]"); // the queued row
+    await m.press("\x1b[A");
+    await delay(60);
+    const frame = m.frame();
+    expect(frame).toContain("❯ what?"); // the text is back
+    expect(frame).toContain("a.png"); // and the chip with it
+    expect(frame).not.toContain("[image: a.png]"); // the queued row is gone
+    for (const r of released.splice(0)) r();
+    await delay(120);
+    m.unmount();
+  });
+});
+
 describe("T8h: an upload failure restores the text, keeps the chip and says why", () => {
   test("a rejected upload → the sentence, no bubble, the chip still there", async () => {
     const session = fakeSession({

@@ -1,5 +1,6 @@
 import { type Notice, info, needsNewer } from "@tentacle/core";
 import type { MessageAttachmentBlocks } from "@tentacle/protocol";
+import type { AttachedDocument, AttachedImage } from "./attach-files.ts";
 /**
  * The messages the user queued while a turn runs (steering), shown above the
  * input until the agent injects them. Pure. Each row keeps the id it was
@@ -21,6 +22,20 @@ export interface QueuedRow {
   readonly blocks?: MessageAttachmentBlocks;
   /** `[image: name]` labels shown under the text. */
   readonly labels?: readonly string[];
+  /** The chips behind `blocks` (bytes kept): a row that comes back gives them back with its text. */
+  readonly images?: readonly AttachedImage[];
+  readonly documentChips?: readonly AttachedDocument[];
+}
+
+/** The chips of `rows` (in order), for a restore: nothing is dropped silently. */
+export function chipsOf(rows: QueuedRows): {
+  readonly images: readonly AttachedImage[];
+  readonly documents: readonly AttachedDocument[];
+} {
+  return {
+    images: rows.flatMap((r) => r.images ?? []),
+    documents: rows.flatMap((r) => r.documentChips ?? []),
+  };
 }
 
 /** The daemon's queue as it reports it (structurally the protocol's `QueueState`). */
@@ -53,7 +68,12 @@ export function addRow(
   rows: QueuedRows,
   text: string,
   id: string,
-  extra: { readonly blocks?: MessageAttachmentBlocks; readonly labels?: readonly string[] } = {},
+  extra: {
+    readonly blocks?: MessageAttachmentBlocks;
+    readonly labels?: readonly string[];
+    readonly images?: readonly AttachedImage[];
+    readonly documentChips?: readonly AttachedDocument[];
+  } = {},
 ): QueuedRows {
   return [...rows, { id, text, state: "queued", ...extra }];
 }
@@ -209,11 +229,19 @@ export function afterUnqueue(
   rows: QueuedRows,
   target: QueuedMessage,
   answer: UnqueueAnswer,
-): { readonly rows: QueuedRows; readonly text: string | null; readonly notice: Notice | null } {
+): {
+  readonly rows: QueuedRows;
+  readonly text: string | null;
+  readonly notice: Notice | null;
+  /** The row's chips, to put back with its text. */
+  readonly chips: ReturnType<typeof chipsOf>;
+} {
+  const none = { images: [], documents: [] };
   if (answer === "unsupported") {
     return {
       rows,
       text: null,
+      chips: none,
       notice: info(needsNewer("taking back queued messages")),
     };
   }
@@ -221,9 +249,14 @@ export function afterUnqueue(
     // The text comes back even when the row is already gone locally (the turn's
     // end can clear rows before this answer lands): the daemon dropped it, so
     // this is its only way back. One answer per id is the caller's job (review R2-1).
-    return { rows: dropIds(rows, [target.id]), text: target.text, notice: null };
+    return {
+      rows: dropIds(rows, [target.id]),
+      text: target.text,
+      chips: chipsOf(rows.filter((r) => r.id === target.id)),
+      notice: null,
+    };
   }
-  return { rows, text: null, notice: info("Already sent · can't take it back") };
+  return { rows, text: null, chips: none, notice: info("Already sent · can't take it back") };
 }
 
 /** The rows minus `ids` (the ones the daemon gave back). */
@@ -268,10 +301,17 @@ export function handBackRows(
   back: readonly { readonly id: string; readonly text: string; readonly cause: ReturnedCause }[],
   stoppedHere: boolean,
   restored: ReadonlySet<string> = new Set(),
-): { readonly rows: QueuedRows; readonly text: string; readonly notice: Notice | null } {
+): {
+  readonly rows: QueuedRows;
+  readonly text: string;
+  readonly notice: Notice | null;
+  readonly chips: ReturnType<typeof chipsOf>;
+} {
   const give = back.filter((r) => !restored.has(r.id));
   const first = give[0];
+  const ids = new Set(give.map((r) => r.id));
   return {
+    chips: chipsOf(rows.filter((r) => ids.has(r.id))),
     rows: dropIds(
       rows,
       back.map((r) => r.id),
@@ -282,6 +322,10 @@ export function handBackRows(
 }
 
 /** Every remaining text, in order, and no row left (a fallback send, or a full restore). */
-export function takeAll(rows: QueuedRows): { readonly rows: QueuedRows; readonly text: string } {
-  return { rows: [], text: join(rows) };
+export function takeAll(rows: QueuedRows): {
+  readonly rows: QueuedRows;
+  readonly text: string;
+  readonly chips: ReturnType<typeof chipsOf>;
+} {
+  return { rows: [], text: join(rows), chips: chipsOf(rows) };
 }

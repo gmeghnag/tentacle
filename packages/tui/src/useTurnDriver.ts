@@ -597,9 +597,13 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
         return true;
       }
       sendNowRef.current = null;
-      const { text } = takeAll(rowsRef.current);
+      const { text, chips } = takeAll(rowsRef.current);
       setRows(() => []);
-      const step = afterOldTurn({ text, resetSeen: p.resetSeen });
+      const step = afterOldTurn({
+        text,
+        resetSeen: p.resetSeen,
+        hasChips: chips.images.length + chips.documents.length > 0,
+      });
       if (step === "send") {
         wakeRef.current = wakeStep(wakeRef.current, { type: "turn_started" });
         runRef.current?.(text, { fallback: true });
@@ -613,10 +617,22 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
             "your queued messages are back in the input · check them before sending",
           ),
         );
+        restoreChips(chips.images);
+        restoreDocuments(chips.documents);
       }
       return false;
     },
-    [restoreInput, rowsRef, runRef, sendNowRef, setRows, stateRef, wakeRef],
+    [
+      restoreInput,
+      restoreChips,
+      restoreDocuments,
+      rowsRef,
+      runRef,
+      sendNowRef,
+      setRows,
+      stateRef,
+      wakeRef,
+    ],
   );
 
   /**
@@ -754,6 +770,8 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
             Date.now(),
           );
           restoreInput(failed.text, failed.notice);
+          restoreChips(failed.chips.images);
+          restoreDocuments(failed.chips.documents);
         } else {
           stateRef.current = failTurn(
             stateRef.current,
@@ -927,6 +945,8 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
           addRow(rows, text, id, {
             ...(blocks.length > 0 ? { blocks: blocks as MessageAttachmentBlocks } : {}),
             labels,
+            ...(opts.images !== undefined ? { images: opts.images } : {}),
+            ...(opts.documentChips !== undefined ? { documentChips: opts.documentChips } : {}),
           }),
         );
         try {
@@ -1176,6 +1196,10 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
           if (after.send !== null) {
             wakeRef.current = wakeStep(wakeRef.current, { type: "turn_started" }); // its turn flushes the job exits at its start
             void runRef.current?.(after.send, { fallback: true });
+          } else if (after.restore !== null) {
+            restoreInput(after.restore, info("Your queued messages are back in the input"));
+            restoreChips(after.chips.images);
+            restoreDocuments(after.chips.documents);
           } else {
             wakeIfPending(); // while still compacting, `run` defers it again
           }
@@ -1228,6 +1252,8 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
     permission.pending,
     pushNotice,
     restoreInput,
+    restoreChips,
+    restoreDocuments,
     rowsRef,
     runRef,
     sendNowRef,
@@ -1300,6 +1326,8 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
       if (out.restore !== null) {
         setRows(() => []);
         restoreInput(out.restore, info("Your queued messages are back in the input"));
+        restoreChips(out.chips.images);
+        restoreDocuments(out.chips.documents);
       }
       wakeIfPending(); // a wake deferred during the compaction
     };
@@ -1343,6 +1371,8 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
     pushNotice,
     pushSeparator,
     restoreInput,
+    restoreChips,
+    restoreDocuments,
     rowsRef,
     run,
     sessionRef,

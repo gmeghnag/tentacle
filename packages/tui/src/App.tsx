@@ -1671,10 +1671,12 @@ export function App({
           setRows(() => step.rows);
           if (step.notice !== null) {
             restoreInput(step.text, step.notice);
+            restoreChips(step.chips.images);
+            restoreDocuments(step.chips.documents);
           }
         }) ?? null;
     },
-    [restoreInput, setRows],
+    [restoreInput, restoreChips, restoreDocuments, setRows],
   );
   useEffect(() => {
     watchReturned(sessionRef.current);
@@ -1995,6 +1997,8 @@ export function App({
     pushNotice,
     pushSeparator,
     restoreInput,
+    restoreChips,
+    restoreDocuments,
     setCompacting,
     skillsSync,
     setContextOpen,
@@ -2873,7 +2877,11 @@ export function App({
           const res = afterUnqueue(rowsRef.current, { id, text }, answer);
           setRows(() => res.rows);
           const back = res.text;
-          if (back !== null) field.update((draft) => withRestored(draft, back));
+          if (back !== null) {
+            field.update((draft) => withRestored(draft, back));
+            restoreChips(res.chips.images);
+            restoreDocuments(res.chips.documents);
+          }
           if (res.notice !== null) pushNotice(res.notice);
         },
         (error: unknown) => {

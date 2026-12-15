@@ -332,6 +332,17 @@ the phone) recorded in Execution, else the task stays in `execution`.
 
 **Not verified by execution (environment):** `apps/web/test/*` and `apps/mobile/test/compose-controller.test.ts` / `session-view.test.ts` cannot load in this worktree (`Cannot find module '@tentacle/core'` from `apps/mobile/src`; same failure on an untouched web test, so it is pre-existing: `apps/mobile` has no `node_modules`). The web T7 test and the controller's queue-with-chips branch are therefore written but unrun here. No live use (TUI on the Mac, the phone) and no e2e simulator run was done.
 
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-12-15*
+
+1. **HIGH, FIXED — a returned queued steer lost its chips.** `QueuedRow` now keeps its `images` / `documentChips` (`useTurnDriver.ts` steer branch → `addRow`); `chipsOf` (`queued.ts`) and a `chips` field on `handBackRows`, `afterUnqueue`, `takeAll`, `onCompactionSettled`, `afterCompactionUnsupported`, `onSuccessorError` feed `restoreChips` / `restoreDocuments` at every restore site (`App.tsx` hand-back and ↑, `useTurnDriver.ts` send-now fallback / compaction / cancelled send-now, `useSessionLink.ts` switch). A path that used to SEND the joined text (fallback after the old turn, compaction settle, old-daemon compaction send-now) now RESTORES text + chips when chips are held, because those sends carry no refs. Tests: `queued-chips.test.ts` (8) and an App test in `attach-app.test.tsx` (↑ restores the chip). Mutations: `chipsOf` images → `[]` → 6 red; `restoreChips` removed from the ↑ path in `App.tsx` → the App test red. Seven exact `toEqual`s in `queued.test.ts`, `send-now.test.ts`, `hand-back-rows.test.ts` became `toMatchObject` (a new field).
+   Known wording gap: the send-now fallback's restore notice says «transcript was resynced» also in the chips case.
+2. **MEDIUM, FIXED — v8 sidecar round-trip.** `attachments-mid-turn.test.ts`: `sidecarOf → JSON → parseStateFile` keeps `turn.steeringExtra` and a returned row's refs; a v1 stamp with `steeringExtra` is refused; `reconcileOnReload` of a cut turn returns the refs. Mutation: `reconcileOnReload` drops `attachments` → red. The real `serve` restart leg (a daemon process reload) is still not driven end to end.
+3. **MEDIUM, PARTIAL — journey / live use.** Not done. The simulator gate (`--only 12-steer`, the existing steer flow) could not build: `swift-frontend` crashed compiling the ExpoModulesCore pod (`build-ios26.log` of run 1797300913328; a toolchain failure, not a flow failure), so there is NO GATE line. There is still no photo-picker flow, no TUI-plus-phone-fake journey and no live use. The task stays in `execution`.
+
+Checks run: the 10 touched/covering test files → 170 pass / 0 fail; `biome check` on the changed files → clean. Full gate not run (the script's job).
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-15* (fresh context; same model as the plan's author, different from the executor)
