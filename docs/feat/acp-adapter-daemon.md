@@ -344,3 +344,19 @@ production code written; the tree is back to `300403184`.**
 ## Review
 
 *(not started — fresh-context, mandatory: load-bearing)*
+
+### Round 1 — fresh context
+
+*— claude-opus-5-5, 2026-12-15* (same model family as the planner: shared blind spots possible)
+
+**Verdict: REQUEST-CHANGES — nothing to merge; the STOP is correct, an owner decision is needed.**
+
+`git diff main...HEAD` touches only this doc: no code, tests, changelog or lock change. Gate: `bun run lint` clean (3669 files), `bun run typecheck` clean; no test files touched, so no mutation run was possible.
+
+Premises checked: `acp` absent from `SUBCOMMANDS` (`packages/cli/src/flags.ts:792-810`) TRUE; `bun.lock`/`packages/cli/package.json` carry 0 `agentclientprotocol` hits (revert done, tree clean) TRUE; the leftover install dir in `node_modules/.bun` links the SDK's peer `zod` (`^3.25.76 || ^4.0.0`) to `zod@3.23.8`, which has no `v4` export TRUE. So Files step 7's STOP condition really fired.
+
+Findings:
+1. MEDIUM — the Execution section is signed `claude-opus-5-5` while its commit (`82bcbd1bd`) says `exec (deepseek)`. AGENTS §10 needs an honest signature, and this is a load-bearing task. Fix the signature to match the model that ran.
+2. Open decision (owner): (a) bump the cli's `zod` to ≥3.25.76 — the smallest change, and inside the peer range; (b) a new `packages/acp` package; (c) no SDK. The reviewer leans (a) if the dep-audit eval allows it, else (b).
+
+Attacks tried: privacy grep (IPs, home paths, user/host names, key files) — none; lock/package residue — none; the zod-link claim checked against the real link — confirmed.
