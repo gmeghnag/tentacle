@@ -21,8 +21,10 @@ another provider's reasoning skipped, the entry's window / maxTokens / images
 applied, status-bar label + ctx meter updated, a notice `Model: <old> → <new>`.
 (2) `--model <x>` accepts a `models` entry NAME as well as a raw id (an entry
 name wins), so `tentacle --model haiku` starts on that entry's connection.
-Scope: local worker sessions and `connect` → `serve`. Phone and pods out of
-scope (a pod session refuses clearly). Keys never leave the host that owns them.
+Scope: local worker sessions and `connect` → `serve`. Phone out of scope.
+Pods: «**Superseded by the owner 2026-12-15** (audit #1) →
+`docs/fix/model-switch-in-pod.md`» — a container session's switch now works,
+applied on the laptop. Keys never leave the host that owns them.
 
 **Repro (feat: the capability is missing), 2026-11-27, on `main` = dc05e5a3:**
 ```
@@ -153,7 +155,10 @@ for a demo-day change. Swapping the provider touches no broker at all.
 7. **D7 — pods**: refused locally (`daemonWakes` false → nothing sent: «model
    switching is not available in a container session») AND daemon-side (a host
    with no catalogue / a session with no switch refuses). The laptop keeps
-   serving only what it published.
+   serving only what it published. «**Superseded by the owner 2026-12-15**
+   (audit #1) → `docs/fix/model-switch-in-pod.md`»: `run`/`attach` now carry a
+   laptop-side switch (`RemoteClientOptions.podModels`), so the pod still never
+   selects — the pick is applied on the laptop.
 8. **D8 — a running background sub-agent on the MAIN model follows the switch**
    from its next request (it holds the same provider). A child on its own entry
    is unaffected. Documented, not prevented.

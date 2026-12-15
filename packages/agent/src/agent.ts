@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { SkillInfo } from "@tentacle/config";
+import { DEFAULT_MAX_ITERATIONS, type SkillInfo } from "@tentacle/config";
 /**
  * The agent loop.
  *
@@ -36,6 +36,7 @@ import {
   HeuristicTokenCounter,
   IMAGE_VIEW_TOOL_NAME,
   type JobController,
+  type MessageMedia,
   type ModelProvider,
   type ModelStopReason,
   ModelStreamCutError,
@@ -368,6 +369,43 @@ function toolMessage(callId: string, result: ToolResult, durationMs?: number): C
   };
 }
 
+/**
+ * A user message queued mid-turn (docs/feat/attachments-mid-turn.md): its text
+ * plus the refs / files it carries, exactly as a prompt's message does.
+ */
+export interface SteerItem {
+  readonly text: string;
+  readonly attachments?: readonly AttachmentRef[];
+  readonly media?: readonly MessageMedia[];
+}
+
+export function asSteerItem(steer: string | SteerItem): SteerItem {
+  return typeof steer === "string" ? { text: steer } : steer;
+}
+
+/** The history message of a drained steer — the shape `Session.send` pushes for a prompt. */
+function steerMessage(item: SteerItem): ChatMessage {
+  return {
+    role: "user",
+    content: item.text,
+    ...(item.attachments !== undefined && item.attachments.length > 0
+      ? { attachments: [...item.attachments] }
+      : {}),
+    ...(item.media !== undefined && item.media.length > 0 ? { media: [...item.media] } : {}),
+  };
+}
+
+function steerEvent(item: SteerItem): AgentEvent {
+  return {
+    type: "steer",
+    text: item.text,
+    ...(item.attachments !== undefined && item.attachments.length > 0
+      ? { attachments: item.attachments }
+      : {}),
+    ...(item.media !== undefined && item.media.length > 0 ? { media: item.media } : {}),
+  };
+}
+
 function imageCheck(ref: AttachmentRef): { ref: AttachmentRef } | { error: string } {
   try {
     checkAttachmentRefs([ref]);
@@ -605,7 +643,14 @@ export type AgentEvent =
     }
   // A user message queued mid-turn ("steering") was injected into the loop.
   // `id`: its enqueue id — set by the daemon (the loop knows only texts).
-  | { readonly type: "steer"; readonly text: string; readonly id?: string }
+  | {
+      readonly type: "steer";
+      readonly text: string;
+      readonly id?: string;
+      /** The steer's refs / files (docs/feat/attachments-mid-turn.md): display, as on its message. */
+      readonly attachments?: readonly AttachmentRef[];
+      readonly media?: readonly MessageMedia[];
+    }
   // The loop itself added a user-role message to the history (the empty-round
   // nudge, a background-job note, a hook's note): emitted right after the
   // push, so every history message has an event and a replay can rebuild it.
@@ -720,7 +765,7 @@ export interface AgentConfig {
    * system head, no block. Absent = none.
    */
   readonly environment?: PromptEnvironment;
-  /** Max tool-call rounds before giving up. Default 16. */
+  /** Max tool-call rounds before giving up. Absent or `-1` = unlimited; a positive value caps the rounds. */
   readonly maxIterations?: number;
   /**
    * Token budget for this whole conversation: `promptTokens + completionTokens`
@@ -1852,7 +1897,7 @@ export class Agent {
     messages: ChatMessage[],
     sessionId: string,
     signal?: AbortSignal,
-    drainSteering?: () => readonly string[],
+    drainSteering?: () => readonly (string | SteerItem)[],
     opts: RunOptions = {},
   ): AsyncGenerator<AgentEvent> {
     // One id per turn, minted here and nowhere else: the desktop control lease
@@ -1871,7 +1916,7 @@ export class Agent {
     messages: ChatMessage[],
     sessionId: string,
     signal: AbortSignal | undefined,
-    drainSteering: (() => readonly string[]) | undefined,
+    drainSteering: (() => readonly (string | SteerItem)[]) | undefined,
     opts: RunOptions,
     turnId: string,
   ): AsyncGenerator<AgentEvent> {
@@ -1887,7 +1932,7 @@ export class Agent {
     }
     // A negative limit means "unlimited" (the loop only ends on end_turn /
     // cancel / error); otherwise cap the number of model/tool rounds.
-    const configured = this.config.maxIterations ?? 16;
+    const configured = this.config.maxIterations ?? DEFAULT_MAX_ITERATIONS;
     const maxIterations = configured < 0 ? Number.POSITIVE_INFINITY : configured;
     // The same for the conversation's token budget: a negative limit is
     // unlimited, so the extra loop condition is always false.
@@ -1904,8 +1949,8 @@ export class Agent {
       this.resetsThisMessage = 0;
       this.config.agentJobs?.userMessage();
     }
-    const drain = (): readonly string[] => {
-      const texts = drainSteering?.() ?? [];
+    const drain = (): readonly SteerItem[] => {
+      const texts = (drainSteering?.() ?? []).map(asSteerItem);
       if (texts.length > 0) {
         this.resetsThisMessage = 0;
         this.config.agentJobs?.userMessage();
@@ -2013,9 +2058,9 @@ export class Agent {
         yield { type: "turn_end", reason: "end_turn" };
         return;
       }
-      for (const text of early) {
-        messages.push({ role: "user", content: text });
-        yield { type: "steer", text };
+      for (const item of early) {
+        messages.push(steerMessage(item));
+        yield steerEvent(item);
       }
     }
     this.notesFlushedMidTurn = false;
@@ -2051,8 +2096,8 @@ export class Agent {
         // (the user's next message starts a turn that runs it). Same no-await
         // invariant as the late-steer drain: nothing awaits from here to `turn_end`.
         for (const steer of drain()) {
-          messages.push({ role: "user", content: steer });
-          yield { type: "steer", text: steer };
+          messages.push(steerMessage(steer));
+          yield steerEvent(steer);
         }
         yield { type: "turn_end", reason: "end_turn" };
         return;
@@ -2135,9 +2180,9 @@ export class Agent {
       }
 
       // Inject any user messages queued since the last boundary (steering).
-      for (const text of drain()) {
-        messages.push({ role: "user", content: text });
-        yield { type: "steer", text };
+      for (const item of drain()) {
+        messages.push(steerMessage(item));
+        yield steerEvent(item);
       }
       // A child's note, and a SUB-AGENT's exit, that arrived while this turn ran
       // are delivered HERE, at the round boundary, in the same turn
@@ -2556,9 +2601,9 @@ export class Agent {
         const late = drain();
         const lateNotes = this.flushMidTurn(messages);
         if (late.length > 0 || lateNotes.length > 0) {
-          for (const text of late) {
-            messages.push({ role: "user", content: text });
-            yield { type: "steer", text };
+          for (const item of late) {
+            messages.push(steerMessage(item));
+            yield steerEvent(item);
           }
           if (lateNotes.length > 0) {
             this.notesFlushedMidTurn = true;
@@ -2662,9 +2707,9 @@ export class Agent {
     if (!signal?.aborted) {
       // Anything queued during the last allowed round is injected first, so the
       // final report can address it (no round is left to run it otherwise).
-      for (const text of drain()) {
-        messages.push({ role: "user", content: text });
-        yield { type: "steer", text };
+      for (const item of drain()) {
+        messages.push(steerMessage(item));
+        yield steerEvent(item);
       }
       // That drain may have carried a voice steer, so this report is part of a
       // voice turn: consume the mark here too. This is the ONE request the loop
@@ -2773,9 +2818,9 @@ export class Agent {
       // accepted and then dropped by the next send's reset. Same no-await
       // invariant as the late-steer drain above: nothing awaits from here to
       // `turn_end`.
-      for (const text of drain()) {
-        messages.push({ role: "user", content: text });
-        yield { type: "steer", text };
+      for (const item of drain()) {
+        messages.push(steerMessage(item));
+        yield steerEvent(item);
       }
     }
 

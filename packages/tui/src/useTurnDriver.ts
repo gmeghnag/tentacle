@@ -7,7 +7,7 @@ import {
   wakeStep,
   warning,
 } from "@tentacle/core";
-import type { DocumentContent } from "@tentacle/protocol";
+import type { DocumentContent, MessageAttachmentBlocks } from "@tentacle/protocol";
 /**
  * The TURN DRIVER (docs/feat/app-decomposition.md S9a): how one turn of the
  * session is started, streamed into the transcript, stopped, handed over to a
@@ -67,6 +67,8 @@ import { documentRowText } from "./pdf-attach.ts";
 import type { PermissionController } from "./permission-ui.ts";
 import {
   addRow,
+  forgetChips,
+  forgetUnacked,
   handOff,
   markAcked,
   onReject,
@@ -75,7 +77,7 @@ import {
   takeAll,
   takeForSendNow,
 } from "./queued.ts";
-import type { QueuedRows } from "./queued.ts";
+import type { ChipMemory, QueuedRows } from "./queued.ts";
 import type { RenderOptions } from "./render-lines.ts";
 import { warmRowsChunk } from "./render-lines.ts";
 import { runChunked } from "./run-chunked.ts";
@@ -231,6 +233,7 @@ export type RunTurn = (
     attachments?: readonly AttachmentRef[];
     /** The chips whose refs those are: their `[image: …]` rows and a restore. */
     images?: readonly AttachedImage[];
+    steer?: boolean;
   },
 ) => Promise<void>;
 
@@ -264,6 +267,8 @@ export interface TurnHost {
   readonly stateRef: MutableRefObject<DisplayState>;
   /** The queued/steering rows: the ref is the truth, `setRows` renders it. */
   readonly rowsRef: MutableRefObject<QueuedRows>;
+  /** The chips of queued rows by id, outliving the turn end (review round 2/3). */
+  readonly chipMemoryRef: MutableRefObject<ChipMemory>;
   readonly setRows: (f: (rows: QueuedRows) => QueuedRows) => void;
   /** A warmed commit's progress label (the frame reads `loading`). */
   readonly setLoading: (next: { done: number; total: number } | null) => void;
@@ -353,6 +358,7 @@ export interface TurnHost {
     text: string,
     chips: readonly AttachedImage[],
     documents?: readonly AttachedDocument[],
+    steer?: boolean,
   ) => void;
   readonly submitToTarget: (value: string) => boolean;
   readonly restoreChips: (chips: readonly AttachedImage[] | undefined) => void;
@@ -419,6 +425,7 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
     sessionRef,
     stateRef,
     rowsRef,
+    chipMemoryRef,
     setRows,
     setLoading,
     warmingRef,
@@ -482,6 +489,9 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
   // The ids a send-now ever took: a late enqueue refusal of one says nothing.
   // READ by `submit` only, so it is the driver's own (nothing outside writes it).
   const ownedIdsRef = useRef(new Set<string>());
+  // Enqueues that have not settled: the turn end keeps their chips (the daemon
+  // may accept one after it, and then it is the next turn's leftover).
+  const enqueuePendingRef = useRef(new Set<string>());
   // A send-now of ours took the compaction's rows: its settle must not send them.
   const compactionOwnedRef = useRef(false);
   /** No turn streams any more: show the TUI idle (a send-now kept it running). */
@@ -595,9 +605,13 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
         return true;
       }
       sendNowRef.current = null;
-      const { text } = takeAll(rowsRef.current);
+      const { text, chips } = takeAll(rowsRef.current);
       setRows(() => []);
-      const step = afterOldTurn({ text, resetSeen: p.resetSeen });
+      const step = afterOldTurn({
+        text,
+        resetSeen: p.resetSeen,
+        hasChips: chips.images.length + chips.documents.length > 0,
+      });
       if (step === "send") {
         wakeRef.current = wakeStep(wakeRef.current, { type: "turn_started" });
         runRef.current?.(text, { fallback: true });
@@ -611,10 +625,22 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
             "your queued messages are back in the input · check them before sending",
           ),
         );
+        restoreChips(chips.images);
+        restoreDocuments(chips.documents);
       }
       return false;
     },
-    [restoreInput, rowsRef, runRef, sendNowRef, setRows, stateRef, wakeRef],
+    [
+      restoreInput,
+      restoreChips,
+      restoreDocuments,
+      rowsRef,
+      runRef,
+      sendNowRef,
+      setRows,
+      stateRef,
+      wakeRef,
+    ],
   );
 
   /**
@@ -670,6 +696,11 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
           // A queued message was just injected — drop it from the pending list.
           if (event.type === "steer") {
             const { id } = event;
+            // Delivered: its bytes are no longer a way back to the input.
+            const delivered = id ?? rowsRef.current[0]?.id;
+            if (delivered !== undefined) {
+              chipMemoryRef.current = forgetChips(chipMemoryRef.current, [delivered]);
+            }
             setRows((rows) => onSteer(rows, id));
           }
           const pending = sendNowRef.current;
@@ -752,6 +783,8 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
             Date.now(),
           );
           restoreInput(failed.text, failed.notice);
+          restoreChips(failed.chips.images);
+          restoreDocuments(failed.chips.documents);
         } else {
           stateRef.current = failTurn(
             stateRef.current,
@@ -783,11 +816,23 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
         // new turn then runs daemon-side unobserved, as any turn after a quit.
         if (exitPendingRef.current) {
           sendNowRef.current = null;
+          chipMemoryRef.current = forgetUnacked(
+            chipMemoryRef.current,
+            rowsRef.current,
+            enqueuePendingRef.current,
+          );
           setRows(onTurnEnd);
           flushNow();
           exit();
         } else if (!(pending && settleSendNow(pending))) {
-          setRows(onTurnEnd); // the turn is over; nothing stays queued
+          // The turn is over; nothing stays queued, and only a row the daemon
+          // accepted (or is still deciding on) can come back (review 3, finding 2).
+          chipMemoryRef.current = forgetUnacked(
+            chipMemoryRef.current,
+            rowsRef.current,
+            enqueuePendingRef.current,
+          );
+          setRows(onTurnEnd);
           flushNow();
           // The model proposed a move and this turn is now over: the owner is
           // asked, ONCE, through the single broker (D9/H5). A yes arrives as an
@@ -843,6 +888,7 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
     },
     [
       abortRef,
+      chipMemoryRef,
       clearAfterTurnRef,
       clearingRef,
       commitHistory,
@@ -900,10 +946,60 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
          * instead of a user bubble, so the frame says why a turn started by itself.
          */
         hopWake?: boolean;
+        /** Queue it as a steer if the turn still runs (docs/feat/attachments-mid-turn.md). */
+        steer?: boolean;
       },
     ) => {
       const session = sessionRef.current;
       if (!session) {
+        return;
+      }
+      // A steer with attachments (docs/feat/attachments-mid-turn.md): the upload
+      // is done; if the turn still runs, the text and the blocks are QUEUED like a
+      // text steer. A turn that ended meanwhile falls through: a normal prompt.
+      if (opts?.steer === true && stateRef.current.running && session.enqueue) {
+        const id = crypto.randomUUID();
+        const blocks = [
+          ...(opts.attachments ?? []).map((ref) => ({ type: "attachment" as const, ref })),
+          ...(opts.documents ?? []),
+        ];
+        const labels = [
+          ...(opts.images ?? []).map((chip) => imageRowText(chip.ref)),
+          ...(opts.documentChips ?? []).map((chip) => documentRowText(chip.name)),
+        ];
+        setRows((rows) =>
+          addRow(rows, text, id, {
+            ...(blocks.length > 0 ? { blocks: blocks as MessageAttachmentBlocks } : {}),
+            labels,
+            ...(opts.images !== undefined ? { images: opts.images } : {}),
+            ...(opts.documentChips !== undefined ? { documentChips: opts.documentChips } : {}),
+          }),
+        );
+        enqueuePendingRef.current.add(id);
+        try {
+          await session.enqueue(
+            text,
+            id,
+            undefined,
+            blocks.length > 0 ? (blocks as MessageAttachmentBlocks) : undefined,
+          );
+          enqueuePendingRef.current.delete(id);
+          setRows((rows) => markAcked(rows, id));
+        } catch (error) {
+          enqueuePendingRef.current.delete(id);
+          const res = onReject(rowsRef.current, id, ownedIdsRef.current);
+          if (res.notify) {
+            setRows(() => res.rows);
+          }
+          // Never queued: the daemon cannot hand it back, and the chips are
+          // back in the composer (review 3, finding 2).
+          chipMemoryRef.current = forgetChips(chipMemoryRef.current, [id]);
+          // Text AND chips come back (never the text-only drop): Enter retries.
+          restoreChips(opts.images);
+          restoreDocuments(opts.documentChips);
+          const reason = error instanceof Error ? error.message : String(error);
+          restoreInput(text, warning("Message not queued", reason));
+        }
         return;
       }
       // A continuation turn has no user input (an autonomous wake reacting to a
@@ -1010,6 +1106,11 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
     },
     [
       abortRef,
+      restoreChips,
+      restoreDocuments,
+      restoreInput,
+      rowsRef,
+      setRows,
       clearCompacted,
       compactingRef,
       flushNow,
@@ -1021,6 +1122,7 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
       stateRef,
       stoppedHereRef,
       streamTurn,
+      chipMemoryRef,
       wakeRef,
       hopTurn,
       // OD6: the hop's wake line states the auto-accept mode, so `run` must be
@@ -1056,6 +1158,11 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
       return true;
     }
     const taken = takeForSendNow(rowsRef.current);
+    // The send-now owns them: a row it took never comes back to the memory.
+    chipMemoryRef.current = forgetChips(
+      chipMemoryRef.current,
+      taken.messages.map((m) => m.id),
+    );
     setRows(() => taken.rows);
     for (const m of taken.messages) {
       ownedIdsRef.current.add(m.id);
@@ -1127,6 +1234,10 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
           if (after.send !== null) {
             wakeRef.current = wakeStep(wakeRef.current, { type: "turn_started" }); // its turn flushes the job exits at its start
             void runRef.current?.(after.send, { fallback: true });
+          } else if (after.restore !== null) {
+            restoreInput(after.restore, info("Your queued messages are back in the input"));
+            restoreChips(after.chips.images);
+            restoreDocuments(after.chips.documents);
           } else {
             wakeIfPending(); // while still compacting, `run` defers it again
           }
@@ -1177,8 +1288,11 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
     noticeFallback,
     permission.answer,
     permission.pending,
+    chipMemoryRef,
     pushNotice,
     restoreInput,
+    restoreChips,
+    restoreDocuments,
     rowsRef,
     runRef,
     sendNowRef,
@@ -1251,6 +1365,8 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
       if (out.restore !== null) {
         setRows(() => []);
         restoreInput(out.restore, info("Your queued messages are back in the input"));
+        restoreChips(out.chips.images);
+        restoreDocuments(out.chips.documents);
       }
       wakeIfPending(); // a wake deferred during the compaction
     };
@@ -1294,6 +1410,8 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
     pushNotice,
     pushSeparator,
     restoreInput,
+    restoreChips,
+    restoreDocuments,
     rowsRef,
     run,
     sessionRef,
@@ -1339,7 +1457,7 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
       // The notice promised exactly ONE Enter; this is it (a refusal above keeps
       // it, since the text stayed put). Round 2, R2-1.
       probedTextRef.current = null;
-      if (plan.kind === "send") {
+      if (plan.kind === "send" || plan.kind === "steer") {
         field.reset();
         historyRef.current = pushHistory(historyRef.current, plan.text);
         histIndexRef.current = historyRef.current.length;
@@ -1349,7 +1467,7 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
           restoreInput(plan.text, refusedPrompt);
           return;
         }
-        sendWithImages(plan.text, plan.images, plan.documents);
+        sendWithImages(plan.text, plan.images, plan.documents, plan.kind === "steer");
         return;
       }
       if (plan.kind === "convert") {

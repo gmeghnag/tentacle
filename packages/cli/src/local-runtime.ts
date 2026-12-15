@@ -26,6 +26,7 @@ import {
   LAPTOP_IMAGE_BYTES,
   type LinkStatus,
   type NamedModels,
+  type PodModelSwitches,
   type ReadBack,
   RemoteClient,
   type RemoteSession,
@@ -44,15 +45,17 @@ import {
   info,
   warning,
 } from "@tentacle/core";
-import { forkWrite, forkableMessages } from "@tentacle/daemon";
+import { type AppsService, forkWrite, forkableMessages } from "@tentacle/daemon";
 import { applyGroupMessage } from "@tentacle/exec";
 import {
+  APPS_CLOSE_WAIT_MS,
   APPS_EXIT_WAIT_MS,
   type ArtifactListResult,
   type ArtifactMeta,
   type DocumentContent,
   DomainErrorCode,
   type McpServerStatus,
+  type MessageAttachmentBlocks,
   type SessionSettings,
   type SessionTitle,
 } from "@tentacle/protocol";
@@ -71,6 +74,7 @@ import {
   restoreImages,
   restoreNotice,
 } from "./laptop-blobs.ts";
+import { createPodAppsProxy } from "./pod-apps.ts";
 import { tildePath } from "./pod-stderr-log.ts";
 import { type OwnUse, type ResidentUse, ownUseOf, residentUseOf } from "./relay-state.ts";
 import { type Message, type Voice, createVoice, msg } from "./say.ts";
@@ -359,7 +363,7 @@ export interface PersistingController extends SessionController {
   /** `RemoteSession.documentsInput`: what this session may do with a PDF right now. */
   documentsInput: RemoteSession["documentsInput"];
   /** `RemoteSession.enqueue`: `id` is the caller's key for the text (a `sendNow` cites it). */
-  enqueue(text: string, id?: string): Promise<void>;
+  enqueue: RemoteSession["enqueue"];
   /** `RemoteSession.unqueue`: take queued rows back (docs/feat/queue-unqueue.md). */
   unqueue: RemoteSession["unqueue"];
   /** `RemoteSession.sendNow`; the new turn is saved once it settles, like `send`'s. */
@@ -991,8 +995,8 @@ export function persistingController(
     },
     // Propagate the inner Promise (don't swallow it) so the TUI can reconcile
     // its optimistic entry on a delivery failure.
-    enqueue(text, id) {
-      return inner.enqueue(text, id);
+    enqueue(text, id, voice, attachments) {
+      return inner.enqueue(text, id, voice, attachments);
     },
     // Nothing to save: the daemon's next `queued` (and the next round's save) carry it.
     unqueue(ids) {
@@ -1203,7 +1207,7 @@ export function persistingController(
     ...(carried
       ? {
           settings: () =>
-            settingsCommandLines(carried.mine, {
+            settingsCommandLines(inner.settingsInForce() ?? carried.mine, {
               ...inner.settingsState(),
               ...(carried.unconfirmed === true ? { unconfirmed: true } : {}),
             }),
@@ -1212,7 +1216,7 @@ export function persistingController(
             try {
               const result = await inner.applySettings();
               if (result === null) {
-                return settingsCommandLines(carried.mine, {
+                return settingsCommandLines(inner.settingsInForce() ?? carried.mine, {
                   open: false,
                   ...(carried.unconfirmed === true ? { unconfirmed: true } : {}),
                 });
@@ -1224,7 +1228,7 @@ export function persistingController(
                 }
                 flush();
               }
-              return syncedLines(carried.mine, result);
+              return syncedLines(inner.settingsInForce() ?? carried.mine, result);
             } catch (error) {
               return [updateFailureLine(error)];
             }
@@ -1296,6 +1300,12 @@ export interface LocalRuntimeDeps {
   /** The entries this laptop published to a pod; absent → every name is refused. */
   readonly namedModels?: NamedModels;
   /**
+   * A container session's `/model` and `/profile`, held on this laptop
+   * (docs/fix/model-switch-in-pod.md D1): `run`/`attach` pass it beside the
+   * model provider; nothing else does.
+   */
+  readonly podModels?: PodModelSwitches;
+  /**
    * What this laptop carries into a pod (`run`/`attach`, docs/feat/config-carry.md).
    * Absent → nothing is sent: the local worker gets the config at bootstrap.
    */
@@ -1361,6 +1371,13 @@ export interface LocalRuntimeDeps {
    */
   readonly hooksTrustStore?: HooksTrustStore;
   /**
+   * This LAPTOP's apps publisher (`appsServiceOf`, only with ITS `apps.enabled`):
+   * a pod session (`modelProvider` set) may then publish apps through us
+   * (docs/feat/app-publish-in-pod.md). Ignored without a `modelProvider`: a
+   * daemon that runs its own model publishes with its OWN key (`serve`, worker).
+   */
+  readonly podApps?: AppsService;
+  /**
    * Non-fatal errors of the laptop-side peer (a stray/malformed daemon frame, a
    * local model failure the daemon only sees as opaque). Route to a buffered
    * sink — never a raw terminal write while Ink owns it (AGENTS §7).
@@ -1393,7 +1410,32 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
     ...(deps.hooksTrustStore && !deps.modelProvider ? { store: deps.hooksTrustStore } : {}),
     ...(deps.notify ? { notify: deps.notify } : {}),
   });
+  // A pod session publishes THROUGH this laptop (docs/feat/app-publish-in-pod.md):
+  // the laptop's publisher, its key, and an ask on THE broker every time. Only
+  // beside a model provider (a pod), only with the laptop's own `apps.enabled`.
+  // `client` is read lazily: the proxy is built before the client it serves.
+  const podClient: { current?: RemoteClient } = {};
+  const podApps =
+    deps.podApps && deps.modelProvider
+      ? createPodAppsProxy({
+          service: deps.podApps,
+          ask: (request, options) => deps.permissions.request(request, options),
+          interactive: deps.interactive ?? true,
+          artifacts: {
+            list: async (id) => {
+              if (!podClient.current) throw new Error("not connected");
+              return podClient.current.listArtifacts(id);
+            },
+            read: async (id, meta) => {
+              if (!podClient.current) throw new Error("not connected");
+              return podClient.current.readArtifact(id, meta);
+            },
+          },
+          onRows: (id, rows) => podClient.current?.localAppsChanged(id, rows),
+        })
+      : undefined;
   const client = new RemoteClient(deps.channel, deps.permissions, deps.modelProvider, {
+    ...(podApps ? { appsProxy: podApps } : {}),
     ...(deps.onPeerError ? { onError: deps.onPeerError } : {}),
     ...(deps.channelFactory ? { channelFactory: deps.channelFactory } : {}),
     ...(deps.clock ? { clock: deps.clock } : {}),
@@ -1411,6 +1453,7 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
     ...(deps.hop ? { hop: true as const } : {}),
     ...(deps.titleModelProvider ? { titleModelProvider: deps.titleModelProvider } : {}),
     ...(deps.namedModels ? { namedModels: deps.namedModels } : {}),
+    ...(deps.podModels ? { podModels: deps.podModels } : {}),
     ...(deps.sessionSettings ? { sessionSettings: deps.sessionSettings } : {}),
     ...(deps.baseDisabledTools && deps.baseDisabledTools.length > 0
       ? { baseDisabledTools: deps.baseDisabledTools }
@@ -1439,6 +1482,7 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
     // `session/log` checkpoints (docs/feat/session-log.md): the daemon hashes the same way.
     sha256: (text) => createHash("sha256").update(text).digest("hex"),
   });
+  podClient.current = client;
   await client.initialize();
   // A pod's report of what it did with them: through `notify`, never a raw write.
   // Another terminal's sync is told the same way (docs/feat/session-settings-apply.md).
@@ -1446,7 +1490,12 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
   if (deps.sessionSettings && deps.notify) {
     const mine = deps.sessionSettings;
     const notify = deps.notify;
-    const notifier = createSettingsNotifier(mine, notify);
+    const notifier = createSettingsNotifier(
+      // A pod session's own `/model` sent its window: compare against that, not
+      // the run's start value (docs/fix/model-switch-in-pod.md D3).
+      (sessionId) => client.settingsSentTo(sessionId) ?? mine,
+      notify,
+    );
     forgetDrift = notifier.forget;
     client.onSessionSettings(notifier);
     client.onSessionSettingsChanged(({ sessionId, previous, report }) => {
@@ -1697,6 +1746,9 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
       // The worker owns the fetches that take its apps offline: it must not be
       // terminated before the daemon's bounded close reply.
       await client.closeSessions(deps.appsOnExit ? APPS_EXIT_WAIT_MS : undefined);
+      // The pages THIS laptop published for a pod session go offline with the
+      // process that holds their lease (O9), bounded, before the link closes.
+      await podApps?.takeOffline(APPS_CLOSE_WAIT_MS);
       client.close();
       deps.disposeTransport();
     },
@@ -1709,6 +1761,7 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
         controller.seal();
       }
       await detachAll();
+      await podApps?.takeOffline(APPS_CLOSE_WAIT_MS);
       client.close();
       deps.disposeTransport();
     },

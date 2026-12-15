@@ -198,18 +198,14 @@ describe("submitPlan", () => {
     expect(plan).toMatchObject({ kind: "send", text: "" });
   });
 
-  test("chips while a turn runs: refuse, kept (decision 7) — never a silent enqueue", () => {
-    const plan = submitPlan({
-      ...base,
-      text: "what?",
-      draft: draftWith(chipOf("a.png")),
-      running: true,
-    });
-    expect(plan.kind).toBe("refuse");
-    if (plan.kind === "refuse")
-      expect(plain(plan.notice)).toContain(
-        "Can't send an attachment while a turn runs — the message is kept here · stop the turn first",
-      );
+  test("chips while a turn runs: a steer plan carrying them (attachments-mid-turn, was refuse)", () => {
+    const chip = chipOf("a.png");
+    const plan = submitPlan({ ...base, text: "what?", draft: draftWith(chip), running: true });
+    expect(plan).toEqual({ kind: "steer", text: "what?", images: [chip], documents: [] });
+    // image-only too
+    expect(submitPlan({ ...base, text: "", draft: draftWith(chip), running: true }).kind).toBe(
+      "steer",
+    );
   });
 
   test("chips during a /compact, or with a child open: refuse too", () => {

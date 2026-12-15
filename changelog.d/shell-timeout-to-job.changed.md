@@ -1,0 +1,1 @@
+- **A long shell command is no longer killed at 2 minutes.** Past the default limit it moves to the background and keeps running, with a job id to follow (`shell_output`); an explicit `timeout` still kills.

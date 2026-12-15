@@ -1,0 +1,1 @@
+- **Publish apps from `run`/`attach` sessions.** A pod or container session can now publish an HTML page it showed you as a session app: the request comes to your laptop, which checks the page, asks you every time (create, update and stop; never «keep updated»), and uploads it with the laptop's own key — the key never enters the workload.

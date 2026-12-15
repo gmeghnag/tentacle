@@ -194,7 +194,7 @@ module under `apps/mobile/src/`; screens map a view-model to elements.
 | up | idle | text and/or photos | ready | **Send** → `send(text, {turnId, attachments})` | — |
 | up | running (own or foreign) | text | none | **Queue** (steer) → `enqueue(text, id)` | **Send now** iff own queue non-empty or field non-empty (TUI semantics) |
 | up | running | empty | none | **■ Stop** (12c) | Send now iff own queue non-empty |
-| up | running | any | ≥ 1 | Queue **disabled**, notice "photos go with the next prompt" (P4, Owner Q2) | Stop |
+| up | running | any | ≥ 1 | Queue (superseded 2026-12-15, feat/attachments-mid-turn: was disabled with the notice "photos go with the next prompt"; photos now ride the steer) | Stop |
 | down | any | text/photos | any | **Send later** → outbox item `waiting` | — |
 | any | any | photos uploading | — | Send shows progress; the item is created at once and goes out when its uploads complete | — |
 

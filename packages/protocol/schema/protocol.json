@@ -632,6 +632,54 @@
       "properties": {},
       "type": "object"
     },
+    "AppsProxyResult": {
+      "additionalProperties": true,
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "text": {
+          "maxLength": 2000,
+          "type": "string"
+        }
+      },
+      "required": ["ok", "text"],
+      "type": "object"
+    },
+    "AppsPublishParams": {
+      "additionalProperties": true,
+      "properties": {
+        "artifact": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "version": {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": ["artifact", "sessionId"],
+      "type": "object"
+    },
+    "AppsUnpublishParams": {
+      "additionalProperties": true,
+      "properties": {
+        "app": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": ["app", "sessionId"],
+      "type": "object"
+    },
     "AppsUpdate": {
       "additionalProperties": true,
       "properties": {
@@ -1299,6 +1347,9 @@
     "ClientCapabilities": {
       "additionalProperties": true,
       "properties": {
+        "appsProxy": {
+          "type": "boolean"
+        },
         "hop": {
           "type": "boolean"
         },
@@ -2340,6 +2391,9 @@
     "EnqueueParams": {
       "additionalProperties": true,
       "properties": {
+        "attachments": {
+          "$ref": "#/$defs/MessageAttachmentBlocks"
+        },
         "id": {
           "maxLength": 128,
           "minLength": 1,
@@ -2349,7 +2403,6 @@
           "$ref": "#/$defs/SessionId"
         },
         "text": {
-          "minLength": 1,
           "type": "string"
         },
         "turnId": {
@@ -4030,6 +4083,21 @@
       "required": ["servers"],
       "type": "object"
     },
+    "MessageAttachmentBlocks": {
+      "items": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/AttachmentContent"
+          },
+          {
+            "$ref": "#/$defs/DocumentContent"
+          }
+        ]
+      },
+      "maxItems": 5,
+      "minItems": 1,
+      "type": "array"
+    },
     "MessageMedia": {
       "additionalProperties": true,
       "properties": {
@@ -4356,6 +4424,9 @@
       "properties": {
         "request": {
           "$ref": "#/$defs/WireChatRequest"
+        },
+        "sessionId": {
+          "$ref": "#/$defs/ModelSessionId"
         }
       },
       "required": ["request"],
@@ -4405,6 +4476,10 @@
         }
       ]
     },
+    "ModelSessionId": {
+      "minLength": 1,
+      "type": "string"
+    },
     "ModelStreamChunkedParams": {
       "additionalProperties": true,
       "properties": {
@@ -4416,6 +4491,9 @@
         },
         "request": {
           "$ref": "#/$defs/WireChatRequest"
+        },
+        "sessionId": {
+          "$ref": "#/$defs/ModelSessionId"
         }
       },
       "required": ["request"],
@@ -4443,6 +4521,9 @@
         },
         "request": {
           "$ref": "#/$defs/WireChatRequest"
+        },
+        "sessionId": {
+          "$ref": "#/$defs/ModelSessionId"
         }
       },
       "required": ["request"],
@@ -5804,13 +5885,22 @@
     "QueuedEntry": {
       "additionalProperties": true,
       "properties": {
+        "attachments": {
+          "$ref": "#/$defs/Attachments"
+        },
         "id": {
           "maxLength": 128,
           "minLength": 1,
           "type": "string"
         },
+        "media": {
+          "items": {
+            "$ref": "#/$defs/MessageMedia"
+          },
+          "maxItems": 5,
+          "type": "array"
+        },
         "text": {
-          "minLength": 1,
           "type": "string"
         }
       },
@@ -6513,6 +6603,9 @@
     "ReturnedEntry": {
       "additionalProperties": true,
       "properties": {
+        "attachments": {
+          "$ref": "#/$defs/Attachments"
+        },
         "cause": {
           "$ref": "#/$defs/ReturnCause"
         },
@@ -6521,8 +6614,14 @@
           "minLength": 1,
           "type": "string"
         },
+        "media": {
+          "items": {
+            "$ref": "#/$defs/MessageMedia"
+          },
+          "maxItems": 5,
+          "type": "array"
+        },
         "text": {
-          "minLength": 1,
           "type": "string"
         }
       },
@@ -6760,13 +6859,15 @@
     "SendNowMessage": {
       "additionalProperties": true,
       "properties": {
+        "attachments": {
+          "$ref": "#/$defs/MessageAttachmentBlocks"
+        },
         "id": {
           "maxLength": 128,
           "minLength": 1,
           "type": "string"
         },
         "text": {
-          "minLength": 1,
           "type": "string"
         }
       },
@@ -7941,6 +8042,15 @@
           "minimum": 0,
           "type": "integer"
         },
+        "kept": {
+          "items": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 32,
+          "type": "array"
+        },
         "model": {
           "type": "string"
         },
@@ -8135,9 +8245,23 @@
     "Steer": {
       "additionalProperties": true,
       "properties": {
+        "attachments": {
+          "items": {
+            "$ref": "#/$defs/AttachmentRef"
+          },
+          "maxItems": 5,
+          "type": "array"
+        },
         "id": {
           "minLength": 1,
           "type": "string"
+        },
+        "media": {
+          "items": {
+            "$ref": "#/$defs/MessageMedia"
+          },
+          "maxItems": 5,
+          "type": "array"
         },
         "text": {
           "type": "string"
@@ -10368,6 +10492,22 @@
     "VersionMismatch": -32002
   },
   "methods": {
+    "apps/publish": {
+      "params": {
+        "$ref": "#/$defs/AppsPublishParams"
+      },
+      "result": {
+        "$ref": "#/$defs/AppsProxyResult"
+      }
+    },
+    "apps/unpublish": {
+      "params": {
+        "$ref": "#/$defs/AppsUnpublishParams"
+      },
+      "result": {
+        "$ref": "#/$defs/AppsProxyResult"
+      }
+    },
     "artifact/list": {
       "params": {
         "$ref": "#/$defs/ArtifactListParams"
@@ -11086,5 +11226,5 @@
     }
   },
   "title": "tentacle wire protocol",
-  "x-protocol-version": 37
+  "x-protocol-version": 39
 }

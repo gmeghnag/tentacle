@@ -6,13 +6,7 @@
  * Pure: the screen maps this value to elements, nothing is decided there.
  */
 import { describe, expect, test } from "bun:test";
-import {
-  type ComposerInput,
-  PHOTOS_NEXT_PROMPT,
-  composerAction,
-  sendNowOffered,
-  sendSlot,
-} from "../src/composer.ts";
+import { type ComposerInput, composerAction, sendNowOffered, sendSlot } from "../src/composer.ts";
 import type { TurnRow } from "../src/transcript-rows.ts";
 
 const OWN: TurnRow = { kind: "turn", key: "r1", turnId: "t-own", own: true };
@@ -49,16 +43,13 @@ describe("D1: with the link UP", () => {
     });
   });
 
-  test("a turn runs + photos → Queue is DISABLED with the notice (P4: steers are text-only)", () => {
-    // Mutation: allow `queue` with photos → red.
+  test("a turn runs + photos → Queue (a steer carries its photos; was none/photos)", () => {
+    // Mutation: back to none/photos → red.
     expect(composerAction(input({ turn: OWN, text: "typed", photos: 1 }))).toEqual({
-      kind: "none",
-      why: "photos",
+      kind: "queue",
+      text: "typed",
     });
-    expect(composerAction(input({ turn: OWN, photos: 2 }))).toEqual({
-      kind: "none",
-      why: "photos",
-    });
+    expect(composerAction(input({ turn: OWN, photos: 2 }))).toEqual({ kind: "queue", text: "" });
   });
 
   test("a turn runs + an empty field + no photos → Stop for that turn", () => {
@@ -192,11 +183,5 @@ describe("the send slot (D4, owner Q5)", () => {
         expect((over.text ?? "").trim()).toBe("");
       }
     }
-  });
-});
-
-describe("the photo notice (D1 row 4)", () => {
-  test("it says what happens to the chips, not why the protocol forbids it", () => {
-    expect(PHOTOS_NEXT_PROMPT).toContain("next prompt");
   });
 });

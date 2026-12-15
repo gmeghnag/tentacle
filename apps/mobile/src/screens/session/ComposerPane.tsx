@@ -216,14 +216,6 @@ export const ComposerPane = memo(function ComposerPane({
         focusKey={steerFocus}
         bottomPadding={bottomPadding}
       />
-      {view.composer.photosNotice === null ? null : (
-        <Text
-          testID="composer-photos-notice"
-          style={[typography.footnote, styles.notice, { color: palette.sec }]}
-        >
-          {view.composer.photosNotice}
-        </Text>
-      )}
     </>
   );
 });

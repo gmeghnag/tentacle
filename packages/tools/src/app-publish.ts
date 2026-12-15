@@ -9,6 +9,7 @@ import {
   APP_PUBLISH_TOOL,
   APP_UNPUBLISH_TOOL,
   type AppsLink,
+  type AppsProxyLink,
   type PermissionRequest,
   type PermissionRequester,
   type PermissionResponse,
@@ -231,6 +232,64 @@ export function createAppUnpublishTool(link: AppPublishDeps["link"]): Tool<Unpub
       return {
         content: `Stopped ${line(input.app, 64)}${result.reason ? ` (${result.reason})` : ""}`,
       };
+    },
+  };
+}
+
+/** Why a proxied request got no answer, in words for the model. */
+function noAnswer(error: unknown): ToolResult {
+  const why = line(error instanceof Error ? error.message : String(error), 200);
+  return {
+    content: `publishing failed: the laptop did not answer (${why})`,
+    isError: true,
+  };
+}
+
+/**
+ * `app_publish` in a POD (docs/feat/app-publish-in-pod.md): the same tool to the
+ * model, but it only FORWARDS the request to the laptop, which re-checks it, asks
+ * its owner on its own broker and uploads with its own key. It asks nobody here
+ * (a pod-side ask is UX, never security — AGENTS §7).
+ */
+export function createAppPublishProxyTool(link: () => AppsProxyLink | null): Tool<PublishInput> {
+  const host = createAppPublishTool({ link: () => null, ask: async () => ({ allowed: false }) });
+  return {
+    ...host,
+    async execute(input, ctx): Promise<ToolResult> {
+      const proxy = link();
+      if (!proxy) return UNAVAILABLE;
+      try {
+        const result = await proxy.publish(
+          {
+            artifact: input.artifact,
+            ...(input.version !== undefined ? { version: input.version } : {}),
+          },
+          ctx.signal,
+        );
+        return result.ok ? { content: result.text } : { content: result.text, isError: true };
+      } catch (error) {
+        return noAnswer(error);
+      }
+    },
+  };
+}
+
+/** `app_unpublish` in a pod: forwarded; the LAPTOP asks before taking a page offline. */
+export function createAppUnpublishProxyTool(
+  link: () => AppsProxyLink | null,
+): Tool<UnpublishInput> {
+  const host = createAppUnpublishTool(() => null);
+  return {
+    ...host,
+    async execute(input, ctx): Promise<ToolResult> {
+      const proxy = link();
+      if (!proxy) return UNAVAILABLE;
+      try {
+        const result = await proxy.unpublish(input.app, ctx.signal);
+        return result.ok ? { content: result.text } : { content: result.text, isError: true };
+      } catch (error) {
+        return noAnswer(error);
+      }
     },
   };
 }

@@ -663,6 +663,17 @@ const FIXTURES: Record<string, Json[]> = {
     },
   ],
   "methods/hooks~1trust/result": [{ trusted: true }, { trusted: false }],
+  // A pod publishes through the laptop (docs/feat/app-publish-in-pod.md).
+  "methods/apps~1publish/params": [
+    { sessionId: "s1", artifact: "page" },
+    { sessionId: "s1", artifact: "page", version: 2 },
+  ],
+  "methods/apps~1publish/result": [
+    { ok: true, text: "Published" },
+    { ok: false, text: "not published: the user declined" },
+  ],
+  "methods/apps~1unpublish/params": [{ sessionId: "s1", app: "abc" }],
+  "methods/apps~1unpublish/result": [{ ok: true, text: "Stopped abc" }],
   // Byte-frame uploads (docs/feat/blob-upload.md): open/probe, one ack per
   // chunk (with its refusal triple), close.
   "methods/blob~1open/params": [{ sessionId: "s1", id: "a".repeat(64), size: 4 }],

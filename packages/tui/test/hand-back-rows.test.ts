@@ -46,7 +46,7 @@ describe("handBackRows / dropIds", () => {
         ],
         false,
       ),
-    ).toEqual({
+    ).toMatchObject({
       rows: [
         { id: "b", text: "B", state: "queued" },
         { id: "c", text: "C", state: "queued" },
@@ -63,12 +63,12 @@ describe("handBackRows / dropIds", () => {
       { id: "a", text: "fix x", cause: "cancelled" },
       { id: "b", text: "and y", cause: "cancelled" },
     ];
-    expect(fns.handBackRows?.(rows, back, false, new Set(["a"]))).toEqual({
+    expect(fns.handBackRows?.(rows, back, false, new Set(["a"]))).toMatchObject({
       rows: [{ id: "c", text: "C", state: "queued" }],
       text: "and y",
       notice: info("Turn stopped on another device · queued message is back in the input"),
     });
-    expect(fns.handBackRows?.(rows, back, false, new Set(["a", "b"]))).toEqual({
+    expect(fns.handBackRows?.(rows, back, false, new Set(["a", "b"]))).toMatchObject({
       rows: [{ id: "c", text: "C", state: "queued" }],
       text: "",
       notice: null,

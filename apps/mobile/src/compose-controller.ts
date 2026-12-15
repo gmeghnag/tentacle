@@ -1023,6 +1023,31 @@ export function createCompose(deps: ComposeDeps): Compose {
         // relaunch's `run` decides it (13b's `decide`: bound to its own turn → one
         // injection under one key, or the sheet). The ACT itself is the handle's
         // own turn-bound `steer` (`RemoteClient.enqueue`), unchanged.
+        if (ready) {
+          // Photos / files ride the steer (docs/feat/attachments-mid-turn.md): the
+          // outbox item carries them, and the driver uploads them one at a time
+          // BEFORE the enqueue — the prompt path's own uploads.
+          const taken = takeField();
+          const steerItem = await deps.driver.enqueue(handle.port, {
+            computerId: deps.computerId,
+            sessionId: deps.sessionId,
+            kind: "steer",
+            steerTurnId: turnId,
+            text: taken.text,
+            photos: photosOf(taken.taken),
+            documents: documentsOf(taken.taken),
+            basis: await basis(),
+          });
+          state = enqueueStarted(state, steerItem.enqueueId, taken.text);
+          deps.trace?.({ kind: "compose", act: "enqueue", row: steerItem.enqueueId });
+          await persistOwn();
+          refresh();
+          await deps.driver.steerNow(steerItem, handle.port);
+          state = enqueueAcked(state, steerItem.enqueueId);
+          await persistOwn();
+          refresh();
+          return;
+        }
         // The field is cleared in the SAME synchronous step as the read above
         // (F4, D1): a second tap finds it empty, so no `await` may come first.
         deps.setDraft("");

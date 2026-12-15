@@ -11,13 +11,25 @@ import type {
   QueuedEntry,
   ReturnCause,
   ReturnedEntry,
-  SendNowMessage,
   TurnEnd,
 } from "@tentacle/protocol";
 
+/**
+ * A row as the view streams it: its writer's key and text, plus the DISPLAY
+ * refs / files it carries (docs/feat/attachments-mid-turn.md D3).
+ */
+const rowOf = (r: QueuedEntry): QueuedEntry => ({
+  id: r.id,
+  text: r.text,
+  ...(r.attachments !== undefined && r.attachments.length > 0
+    ? { attachments: r.attachments }
+    : {}),
+  ...(r.media !== undefined && r.media.length > 0 ? { media: r.media } : {}),
+});
+
 /** What the view needs of a reserved send-now (`HostedSession`'s `Successor`). */
 export interface ReservedTurn {
-  readonly messages: readonly SendNowMessage[];
+  readonly messages: readonly QueuedEntry[];
   readonly steers: readonly QueuedEntry[];
   /** A cancel (or a close) landed first: it ends unstarted, its sender restores its rows. */
   readonly cancelled: boolean;
@@ -49,17 +61,17 @@ const live = (next: ReservedTurn | null): boolean => next !== null && !next.canc
  */
 export function queueView(input: QueueInput): QueueState {
   const next = input.successor;
-  const returned = input.returned.map((r) => ({ id: r.id, text: r.text, cause: r.cause }));
+  const returned = input.returned.map((r) => ({ ...rowOf(r), cause: r.cause }));
   if (next !== null && live(next)) {
     const own = new Set(next.messages.map((m) => m.id));
     const entries = [
       ...next.messages.filter((m) => !input.isDelivered(m.id)),
       ...input.queue.filter((r) => !own.has(r.id)),
       ...next.steers,
-    ].map((r) => ({ id: r.id, text: r.text }));
+    ].map(rowOf);
     return { entries, returned };
   }
-  const entries = input.turnRunning ? input.queue.map((r) => ({ id: r.id, text: r.text })) : [];
+  const entries = input.turnRunning ? input.queue.map(rowOf) : [];
   return { entries, returned };
 }
 
@@ -92,14 +104,27 @@ export function returnCause(closed: boolean, stopReason: TurnEnd["stopReason"]):
   return stopReason === "cancelled" ? "cancelled" : "failed";
 }
 
-const sameRows = (
-  a: readonly { readonly id: string; readonly text: string; readonly cause?: string }[],
-  b: readonly { readonly id: string; readonly text: string; readonly cause?: string }[],
-): boolean =>
+interface Row {
+  readonly id: string;
+  readonly text: string;
+  readonly cause?: string;
+  readonly attachments?: readonly { readonly id: string }[];
+  readonly media?: readonly unknown[];
+}
+
+const sameRows = (a: readonly Row[], b: readonly Row[]): boolean =>
   a.length === b.length &&
   a.every((r, i) => {
     const s = b[i];
-    return s !== undefined && r.id === s.id && r.text === s.text && r.cause === s.cause;
+    return (
+      s !== undefined &&
+      r.id === s.id &&
+      r.text === s.text &&
+      r.cause === s.cause &&
+      (r.attachments ?? []).map((x) => x.id).join() ===
+        (s.attachments ?? []).map((x) => x.id).join() &&
+      (r.media ?? []).length === (s.media ?? []).length
+    );
   });
 
 /** Same rows, texts and causes, in the same order: nothing to stream. */

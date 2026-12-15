@@ -378,8 +378,12 @@ export function buildPermissionChoices(
   // Publishing a public page (docs/feat/session-apps-publish.md D3): this one
   // publish or not — no "always" exists.
   if (req.kind === "app_publish") {
+    // A pod's request to take a page OFFLINE (docs/feat/app-publish-in-pod.md O5):
+    // the same kind (never auto-accepted, once-only), a different verb.
+    const input = req.input as { readonly op?: unknown } | null | undefined;
+    const label = input?.op === "unpublish" ? "Stop once" : "Publish once";
     return [
-      { label: "Publish once", response: { allowed: true, scope: "once" } },
+      { label, response: { allowed: true, scope: "once" } },
       // A FIRST publish only (docs/fix/apps-down-on-exit.md S4): never
       // pre-selected, and no quick key picks it.
       ...(req.appSync === true

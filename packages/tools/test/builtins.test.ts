@@ -325,13 +325,13 @@ describe("built-in tools", () => {
     expect(def?.description).toContain("Always give `description`");
   });
 
-  test("job-rows-s3: shell advertises an optional `name`, tied to run_in_background", () => {
+  test("job-rows-s3: shell advertises an optional `name`, tied to a background job", () => {
     const [def] = new ToolRegistry().register(shellTool).definitions();
     const params = def?.parameters as {
       properties?: Record<string, { description?: string }>;
       required?: string[];
     };
-    expect(params.properties?.name?.description).toContain("run_in_background");
+    expect(params.properties?.name?.description).toContain("background");
     expect(params.properties?.name?.description).toContain("slug");
     expect(params.required ?? []).not.toContain("name");
   });

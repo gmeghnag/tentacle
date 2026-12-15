@@ -469,13 +469,18 @@ export function settingsNotices(
  * Sends each notice once per session and text, since a reconnect opens the
  * session again. `forget(sessionId)`: the session's settings changed (a sync,
  * docs/feat/session-settings-apply.md), so a later drift is news again.
+ *
+ * `mine` may be read PER SESSION: a container session's `/model` sends its own
+ * window (docs/fix/model-switch-in-pod.md D3), and the notice must compare
+ * against what was actually sent, not the run's start value.
  */
 export function createSettingsNotifier(
-  mine: SessionSettings,
+  mine: SessionSettings | ((sessionId: string) => SessionSettings),
   notify: (notice: Notice) => void,
 ): ((notice: { readonly sessionId: string; readonly report: SessionSettingsReport }) => void) & {
   forget(sessionId: string): void;
 } {
+  const mineFor = typeof mine === "function" ? mine : () => mine;
   const said = new Set<string>();
   const notice = ({
     sessionId,
@@ -484,7 +489,7 @@ export function createSettingsNotifier(
     readonly sessionId: string;
     readonly report: SessionSettingsReport;
   }): void => {
-    for (const { text, hint } of settingsNotices(mine, report)) {
+    for (const { text, hint } of settingsNotices(mineFor(sessionId), report)) {
       const key = `${sessionId}\n${text}`;
       if (!said.has(key)) {
         said.add(key);

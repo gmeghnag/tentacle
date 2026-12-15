@@ -20,7 +20,11 @@ import {
   AttachmentsSchema,
   MAX_ATTACHMENTS_PER_MESSAGE,
 } from "./attachment.ts";
-import { ContentBlockSchema, PromptContentBlockSchema } from "./content.ts";
+import {
+  ContentBlockSchema,
+  MessageAttachmentBlocksSchema,
+  PromptContentBlockSchema,
+} from "./content.ts";
 import { DesktopLeaseStateSchema } from "./desktop.ts";
 import { ModelNameSchema, ReasoningRecordSchema } from "./model.ts";
 import { PermissionReplyTextSchema } from "./permission-reply.ts";
@@ -299,6 +303,14 @@ export const ClientCapabilitiesSchema = z.object({
    * and an older daemon simply drops it.
    */
   hop: z.boolean().optional(),
+  /**
+   * This client can serve a pod session's `apps/publish` / `apps/unpublish`: it
+   * has a publisher (its own key), `apps.enabled`, and a broker prompt to raise
+   * (docs/feat/app-publish-in-pod.md O3/O4). A pod daemon offers `app_publish`
+   * only to a session whose creating client says so. Absent = no tool, the safe
+   * direction, and an older daemon simply drops it.
+   */
+  appsProxy: z.boolean().optional(),
   /**
    * This client's IANA time zone (docs/fix/prompt-current-date.md): the one the
    * daemon renders the model's `[Fri 2026-11-20 13:42 CET]` stamp in, so the
@@ -715,10 +727,16 @@ export type SnapshotTurn = z.infer<typeof SnapshotTurnSchema>;
 // `session/unqueue` of it, or a send-now that carries it in its prompt.
 // Nothing else removes one: no expiry.
 
-/** One queued row: its writer's key and text. */
+/**
+ * One queued row: its writer's key and text. `attachments` / `media` are DISPLAY
+ * refs (docs/feat/attachments-mid-turn.md D3) so another device shows
+ * `[image: name]`; `text` is `""` for an image-only row.
+ */
 export const QueuedEntrySchema = z.object({
   id: z.string().min(1).max(128),
-  text: z.string().min(1),
+  text: z.string(),
+  attachments: AttachmentsSchema.optional(),
+  media: z.array(MessageMediaSchema).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
 });
 export type QueuedEntry = z.infer<typeof QueuedEntrySchema>;
 
@@ -734,7 +752,9 @@ export type ReturnCause = z.infer<typeof ReturnCauseSchema>;
 /** A row back with its writer, until a `session/reclaim` of it. */
 export const ReturnedEntrySchema = z.object({
   id: z.string().min(1).max(128),
-  text: z.string().min(1),
+  text: z.string(),
+  attachments: AttachmentsSchema.optional(),
+  media: z.array(MessageMediaSchema).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
   cause: ReturnCauseSchema,
 });
 export type ReturnedEntry = z.infer<typeof ReturnedEntrySchema>;
@@ -2322,6 +2342,12 @@ export const SetProfileResultSchema = z.object({
   contextWindow: z.number().int().nonnegative(),
   /** Process-level settings the chosen profile sets differently (need a restart). */
   restart: z.array(z.string().min(1).max(64)).max(32),
+  /**
+   * Fields this switch could NOT take (a container session's own profile keys,
+   * docs/fix/model-switch-in-pod.md D5): they keep the run's start value. Absent
+   * on a daemon that applies the whole profile.
+   */
+  kept: z.array(z.string().min(1).max(64)).max(32).optional(),
 });
 export type SetProfileResult = z.infer<typeof SetProfileResultSchema>;
 
@@ -2680,7 +2706,14 @@ export const EnqueueParamsSchema = z.object({
   sessionId: SessionIdSchema,
   id: z.string().min(1).max(128),
   turnId: TurnIdSchema,
-  text: z.string().min(1),
+  /** `""` only when `attachments` is present (an image-only steer). */
+  text: z.string(),
+  /**
+   * Images / documents of this message, the SAME blocks `session/prompt`
+   * carries (docs/feat/attachments-mid-turn.md D2). Must never be stripped by
+   * an older peer: the protocol bump keeps one out.
+   */
+  attachments: MessageAttachmentBlocksSchema.optional(),
   /**
    * A voice-mode steer (see `VoiceTurnSchema`): it marks the REST of its turn a
    * voice turn, with the steer's own `reasoning` — the reasoning-off window
@@ -2727,7 +2760,10 @@ export type SendNowTarget = z.infer<typeof SendNowTargetSchema>;
 export const SendNowMessageSchema = z.object({
   /** The client's enqueue key (`session/enqueue` `id`); a fresh one if never enqueued. */
   id: z.string().min(1).max(128),
-  text: z.string().min(1),
+  /** `""` only when `attachments` is present. */
+  text: z.string(),
+  /** As on `session/enqueue` (docs/feat/attachments-mid-turn.md D4: merged into the new prompt). */
+  attachments: MessageAttachmentBlocksSchema.optional(),
 });
 export type SendNowMessage = z.infer<typeof SendNowMessageSchema>;
 

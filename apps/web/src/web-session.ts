@@ -31,6 +31,7 @@ import {
   type AttachmentRef,
   type DocumentContent,
   DomainErrorCode,
+  type MessageAttachmentBlocks,
   type QueueState,
   type SubagentRow,
 } from "@tentacle/protocol";
@@ -540,21 +541,46 @@ export async function startWebSession(input: StartInput): Promise<WebSession | n
     },
     queue(text) {
       if (ended || !running()) return;
+      // Photos / files ride the steer like text (docs/feat/attachments-mid-turn.md):
+      // the ready chips are taken in this call (a double Queue cannot repeat them).
+      if (chips.some((c) => c.state === "uploading")) return;
+      const sent = chips.filter((c) => c.state === "ready");
+      if (text.trim() === "" && sent.length === 0) return;
+      const take = takeChips(chips);
+      chips = take.chips;
+      const { documents } = splitTaken(take.taken);
+      const refs: AttachmentRef[] = sent.flatMap((c) => {
+        const ref = chipRef(c);
+        return ref === null ? [] : [ref];
+      });
+      const blocks = [
+        ...refs.map((ref) => ({ type: "attachment" as const, ref })),
+        ...documents.map((d) => d.block),
+      ];
       const id = newId();
       compose = queued(compose, text, id);
       emit();
-      session.enqueue(text, id).then(
-        () => {
-          compose = acked(compose, id);
-          emit();
-        },
-        () => {
-          const r = rejected(compose, id);
-          compose = r.state;
-          give(r.text);
-          emit();
-        },
-      );
+      session
+        .enqueue(
+          text,
+          id,
+          undefined,
+          blocks.length > 0 ? (blocks as MessageAttachmentBlocks) : undefined,
+        )
+        .then(
+          () => {
+            compose = acked(compose, id);
+            emit();
+          },
+          (error: unknown) => {
+            const r = rejected(compose, id);
+            compose = r.state;
+            give(r.text);
+            // The chips come back with the text, as a refused send's do.
+            if (sent.length > 0) giveChipsBack(sent, error);
+            emit();
+          },
+        );
     },
     stop() {
       const turn = transcript.turn;

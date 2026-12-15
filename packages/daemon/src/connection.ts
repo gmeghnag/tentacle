@@ -18,8 +18,12 @@ import {
   type AppSyncParams,
   type AppUnpublishParams,
   type AppsOfflineParams,
+  type AppsProxyResult,
+  type AppsPublishParams,
+  type AppsUnpublishParams,
   type ArtifactListParams,
   type ArtifactReadParams,
+  type AttachmentRef,
   BLOCKING_UPDATE_TYPES,
   type BlobCloseParams,
   type BlobOpenParams,
@@ -65,6 +69,7 @@ import {
   KNOWN_UPDATE_TYPES,
   type LogParams,
   type McpStatusResult,
+  type MessageMedia,
   Method,
   type ModelCountTokensResult,
   type ModelPurpose,
@@ -88,6 +93,7 @@ import {
   type ProfilesParams,
   type PromptParams,
   type PromptResult,
+  type QueuedEntry,
   type ReclaimParams,
   type ReclaimResult,
   type ReleaseParams,
@@ -166,7 +172,13 @@ import type { WebGrantIssuer } from "./device-authority.ts";
 import type { Attachment, HostedSession } from "./hosted-session.ts";
 import { type PairHandler, pairingRefusedError } from "./pairing-handler.ts";
 import { type PreviewDial, PreviewTunnels, dialLoopback } from "./preview-tunnels.ts";
-import { hasDocuments, resolvePromptDocuments } from "./prompt-documents.ts";
+import {
+  type ResolvedSteer,
+  hasDocuments,
+  resolvePromptDocuments,
+  resolveSteer,
+  splitSteer,
+} from "./prompt-documents.ts";
 import type { SessionHost } from "./session-host.ts";
 import { versionMismatch } from "./version-mismatch.ts";
 import { type WebPrincipal, assertWebAllowed, webNotificationAllowed } from "./web-allowlist.ts";
@@ -269,7 +281,9 @@ export type ConnectionPrincipal =
 
 /** The two tunnel requests of a model-serving connection (the pod reverse-tunnel). */
 export type ModelLink = Pick<Connection, "requestModelStream" | "requestModelStreamChunked"> &
-  Partial<Pick<Connection, "requestModelCountTokens">>;
+  Partial<
+    Pick<Connection, "requestModelCountTokens" | "requestAppsPublish" | "requestAppsUnpublish">
+  >;
 
 /** One session this connection opened. */
 interface Attached {
@@ -328,6 +342,8 @@ export class Connection {
    * TUI never lets the model propose a move nobody is asked about.
    */
   private hop = false;
+  /** This connection's client declared `appsProxy` (docs/feat/app-publish-in-pod.md O4). */
+  private appsProxy = false;
   /**
    * The label `auto_accept` carries as `by`: this connection's declared host
    * (slice 6) or else its `clientInfo.name`, read once at `initialize` — never
@@ -455,17 +471,22 @@ export class Connection {
    * `purpose` marks a non-turn call (a title): the CLIENT picks its model.
    * `model`: a name the laptop published (docs/feat/models-map-pod.md); the
    * laptop decides whether to serve it, this side only asks.
+   * `sessionId`: the session the call belongs to (`HostedSession.modelLink`
+   * stamps it), so the laptop can serve it from that session's own switch
+   * (docs/fix/model-switch-in-pod.md D2).
    */
   requestModelStream(
     request: WireChatRequest,
     purpose?: ModelPurpose,
     model?: string,
+    sessionId?: string,
   ): Promise<ModelStreamResult> {
     return this.peer
       .request(Method.ModelStream, {
         request,
         ...(purpose ? { purpose } : {}),
         ...(model !== undefined ? { model } : {}),
+        ...(sessionId !== undefined ? { sessionId } : {}),
       })
       .then((result) => result as ModelStreamResult);
   }
@@ -474,8 +495,8 @@ export class Connection {
    * Ask the connected client to run a model turn on our behalf (the pod
    * reverse-tunnel), streaming the events as `$/progress` as they are produced
    * (the chunked cut). `signal` cancels it; `onProgress` receives each event
-   * in `seq` order. Outbound daemon→client request. `purpose`, `model`: as
-   * `requestModelStream`.
+   * in `seq` order. Outbound daemon→client request. `purpose`, `model`,
+   * `sessionId`: as `requestModelStream`.
    */
   requestModelStreamChunked(
     request: WireChatRequest,
@@ -485,6 +506,7 @@ export class Connection {
     },
     purpose?: ModelPurpose,
     model?: string,
+    sessionId?: string,
   ): Promise<ModelStreamChunkedResult> {
     return this.peer
       .request(
@@ -493,6 +515,7 @@ export class Connection {
           request,
           ...(purpose ? { purpose } : {}),
           ...(model !== undefined ? { model } : {}),
+          ...(sessionId !== undefined ? { sessionId } : {}),
         },
         handlers,
       )
@@ -509,10 +532,36 @@ export class Connection {
   requestModelCountTokens(
     request: WireChatRequest,
     signal?: AbortSignal,
+    sessionId?: string,
   ): Promise<ModelCountTokensResult> {
     return this.peer
-      .request(Method.ModelCountTokens, { request }, signal ? { signal } : undefined)
+      .request(
+        Method.ModelCountTokens,
+        { request, ...(sessionId !== undefined ? { sessionId } : {}) },
+        signal ? { signal } : undefined,
+      )
       .then((result) => result as ModelCountTokensResult);
+  }
+
+  /**
+   * Ask the connected laptop to publish an app of this session (`apps/publish`):
+   * it checks, asks its owner and uploads (docs/feat/app-publish-in-pod.md). An
+   * older laptop answers `MethodNotFound` (the rejection). `signal` cancels it.
+   */
+  requestAppsPublish(params: AppsPublishParams, signal?: AbortSignal): Promise<AppsProxyResult> {
+    return this.peer
+      .request(Method.AppsPublish, params, signal ? { signal } : undefined)
+      .then((result) => result as AppsProxyResult);
+  }
+
+  /** Ask the connected laptop to take one of this session's apps offline. */
+  requestAppsUnpublish(
+    params: AppsUnpublishParams,
+    signal?: AbortSignal,
+  ): Promise<AppsProxyResult> {
+    return this.peer
+      .request(Method.AppsUnpublish, params, signal ? { signal } : undefined)
+      .then((result) => result as AppsProxyResult);
   }
 
   private async onRequest(
@@ -629,9 +678,9 @@ export class Connection {
         return this.readable(sessionId).logRead(after, maxChars);
       }
       case Method.Enqueue:
-        return this.enqueue(params as EnqueueParams);
+        return this.enqueue(params as EnqueueParams, context?.signal);
       case Method.SendNow:
-        return this.sendNow(params as SendNowParams);
+        return this.sendNow(params as SendNowParams, context?.signal);
       case Method.Reclaim:
         return this.reclaim(params as ReclaimParams);
       case Method.Unqueue:
@@ -1173,15 +1222,45 @@ export class Connection {
   // `HostedSession`. Only the ACK waits: on `serve`, until the steer is on disk
   // (an acked steer survives a restart); elsewhere it is immediate. A failed
   // write does not fail the ack — the steer is queued; the daemon log has it.
-  private async enqueue(params: EnqueueParams): Promise<EnqueueResult> {
-    const hosted = this.lookup(params.sessionId);
+  private async enqueue(params: EnqueueParams, signal?: AbortSignal): Promise<EnqueueResult> {
+    let hosted = this.lookup(params.sessionId);
+    // Attachments (docs/feat/attachments-mid-turn.md): split like a prompt's. A
+    // document is extracted BEFORE the steer is accepted (async, no lock — AGENTS
+    // §7), after a retry of an accepted id is answered; with none, no await
+    // happens before `hosted.enqueue`, so the running check and the push stay
+    // one synchronous step.
+    let text = params.text;
+    let extra: { refs: AttachmentRef[]; media: MessageMedia[] } | undefined;
+    if (params.attachments !== undefined) {
+      let resolved: ResolvedSteer;
+      if (hasDocuments(params.attachments)) {
+        if (hosted.knownEnqueue(params.id)) {
+          return {};
+        }
+        resolved = await resolveSteer(params.text, params.attachments, {
+          policy: this.host.documents,
+          store: hosted.uploads,
+          ...(signal ? { signal } : {}),
+        });
+        // Looked up AGAIN: the session may have closed while the extraction ran.
+        hosted = this.lookup(params.sessionId);
+      } else {
+        resolved = splitSteer(params.text, params.attachments);
+      }
+      text = resolved.text;
+      extra = { refs: resolved.refs, media: resolved.media };
+    }
     // No `own` here, on purpose (D2 review 1, finding 1): a steer does not START
     // a turn — it can only belong to the one already running, whose origin was
     // decided when it was accepted. Marking here would lend an external caller's
     // running turn to this connection's idle owner.
     // A browser's steer marks the turn it enters (web-grant-core §5): its
     // remaining asks go to a person's client.
-    hosted.enqueue(params.id, params.turnId, params.text, params.voice, this.untrusted);
+    // An empty text needs attachments (the schema cannot say it: no refine in the JSON Schema export).
+    if (text === "" && (extra?.refs.length ?? 0) === 0) {
+      throw new RpcError(ErrorCode.InvalidParams, "text: an empty message needs an attachment");
+    }
+    hosted.enqueue(params.id, params.turnId, text, params.voice, this.untrusted, extra);
     await hosted.persisted();
     return {};
   }
@@ -1322,6 +1401,7 @@ export class Connection {
     // session IT creates may be offered the tool. Per connection (a pod daemon
     // serves a `run`, an `attach` and a hop target alike), and absent = no hop.
     this.hop = params.clientCapabilities.hop === true;
+    this.appsProxy = params.clientCapabilities.appsProxy === true;
     // The label an `auto_accept` update carries: this connection's declared
     // device name (`clientInfo.host`, which only a TRUSTED daemon is ever given
     // one for), else its `clientInfo.name`. Picked ONCE, here, so a later frame
@@ -1581,6 +1661,7 @@ export class Connection {
       send: (update) => this.peer.notify(Notification.SessionUpdate, update),
       ...(this.updateTypes ? { updates: this.updateTypes } : {}),
       ...(this.hop ? { hop: true } : {}),
+      ...(this.appsProxy ? { appsProxy: true } : {}),
       ...(this.servesModel ? { model: this } : {}),
       ...(this.clientHost !== undefined ? { host: this.clientHost } : {}),
       ...(this.clientName !== undefined ? { client: this.clientName } : {}),
@@ -1764,13 +1845,53 @@ export class Connection {
 
   // Acks at once, like `prompt`: the cancel and the new turn happen daemon-side
   // in one step; the new turn is asked about hooks through THIS connection.
-  private sendNow(params: SendNowParams): PromptResult {
+  private sendNow(
+    params: SendNowParams,
+    signal?: AbortSignal,
+  ): PromptResult | Promise<PromptResult> {
     refuseWakeTurnId(params.turnId);
     const hosted = this.lookup(params.sessionId);
+    if (params.messages.some((m) => m.text === "" && m.attachments === undefined)) {
+      throw new RpcError(ErrorCode.InvalidParams, "text: an empty message needs an attachment");
+    }
+    // A message's documents are extracted BEFORE the cancel (docs/feat/attachments-mid-turn.md
+    // D4): a retry is answered first, a failure refuses the whole call with
+    // nothing cancelled. With none, the call stays synchronous.
+    if (params.messages.some((m) => hasDocuments(m.attachments ?? []))) {
+      return this.sendNowWithDocuments(params, hosted, signal);
+    }
     return hosted.sendNow(
       params.turnId,
       params.interrupt,
-      params.messages,
+      params.messages.map((m) => queuedOf(m.id, splitSteer(m.text, m.attachments))),
+      this.askHooksTrust,
+      this.own,
+      this.untrusted,
+    );
+  }
+
+  private async sendNowWithDocuments(
+    params: SendNowParams,
+    hosted: HostedSession,
+    signal: AbortSignal | undefined,
+  ): Promise<PromptResult> {
+    const known = hosted.knownTurn(params.turnId);
+    if (known) {
+      return known;
+    }
+    const entries: QueuedEntry[] = [];
+    for (const m of params.messages) {
+      const resolved = await resolveSteer(m.text, m.attachments, {
+        policy: this.host.documents,
+        store: hosted.uploads,
+        ...(signal ? { signal } : {}),
+      });
+      entries.push(queuedOf(m.id, resolved));
+    }
+    return this.lookup(params.sessionId).sendNow(
+      params.turnId,
+      params.interrupt,
+      entries,
       this.askHooksTrust,
       this.own,
       this.untrusted,
@@ -1865,6 +1986,15 @@ export class Connection {
  * this prefix reservation exists to keep. `HostedSession.prompt` stays
  * unguarded: the daemon's own wake calls it directly.
  */
+function queuedOf(id: string, resolved: ResolvedSteer): QueuedEntry {
+  return {
+    id,
+    text: resolved.text,
+    ...(resolved.refs.length > 0 ? { attachments: resolved.refs } : {}),
+    ...(resolved.media.length > 0 ? { media: resolved.media } : {}),
+  };
+}
+
 function refuseWakeTurnId(turnId: string): void {
   if (isWakeTurnId(turnId)) {
     throw new RpcError(

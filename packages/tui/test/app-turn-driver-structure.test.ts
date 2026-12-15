@@ -170,7 +170,12 @@ describe("S9a: the turn driver leaves App.tsx", () => {
     const created = [...hook.matchAll(/const ([A-Za-z_$][\w$]*Ref) = useRef[(<]/g)].map(
       (m) => m[1],
     );
-    expect(created.sort()).toEqual(["compactionOwnedRef", "ownedIdsRef", "streamTurnRef"]);
+    expect(created.sort()).toEqual([
+      "compactionOwnedRef",
+      "enqueuePendingRef",
+      "ownedIdsRef",
+      "streamTurnRef",
+    ]);
     // …and the hook does not take any of them as a port field (that would be two).
     for (const name of created) {
       expect(hook).not.toMatch(new RegExp(`readonly ${name}:\\s*MutableRefObject`));

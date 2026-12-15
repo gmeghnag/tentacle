@@ -126,6 +126,7 @@ Legend: ✅ done · ⬜ missing · 👤 owner decision.
 - **D1 — Reviewer access = (a) built-in demo mode + a short video link in the review notes.** (b) rejected (it would weaken the pairing gate); (c) alone too risky.
 - **D2 — Store metadata:** version record `1.0.0`, category Developer Tools, free, age-rating questions answered honestly (rating as computed, not forced to 4+), content rights «no», App Privacy «Data Not Collected», Mac availability off, macOS platform not submitted.
 - **D3 — Release order after launch:** an app build that needs a new protocol is submitted first; the matching CLI release is published when Apple approves it (not the same day). Supporting N-1 protocol versions is a separate future eval, not a launch blocker.
+- **Owner 2026-12-15 on D2/D3** (unowned-decisions audit #8): D3's order (app first, CLI after Apple approval) is kept, and so is Mac availability off until the app has been tried on a Mac. No N-1 machinery now. Later, every truly breaking protocol change will keep accepting the old shape for at least one release. That rule starts ONLY when the owner says so («sarò io a dirti quando inizieremo questo cutoff»), not automatically at launch. The app already names which side to update on a `VersionMismatch` (`apps/mobile/src/link-diagnosis.ts:207-210`).
 - **D4 — Cleanup before the store build:** drop `NSSupportsLiveActivities` (app.json:22) and set `expo-notifications` mode to `production` (app.json:76) until feat/live-activity-widget is complete.
 
 #### Decisions only the owner can take (not §7 — legal / account)

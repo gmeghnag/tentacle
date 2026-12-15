@@ -590,101 +590,197 @@ function shellCommandDescription(): string {
   return "Shell command to run via /bin/sh -c (POSIX sh: no bash-only syntax).";
 }
 
-const shellInput = z.object({
-  command: z.string().min(1).describe(shellCommandDescription()),
-  // No `.max()`: an over-long sentence must never fail the call and cost a
-  // round — the clients cut it for display (`shellIntent`, @tentacle/core).
-  description: z
-    .string()
-    .optional()
-    .describe(
-      "Short sentence (≤ 8 words) saying WHAT this command does and why, in the language the user writes in. Shown to the user above the command.",
-    ),
-  cwd: z.string().optional().describe("Working directory (default: the environment's)."),
-  timeout: z
-    .number()
-    .int()
-    .positive()
-    .optional()
-    .describe(`Max seconds before the command is killed (default ${DEFAULT_SHELL_TIMEOUT_S}).`),
-  run_in_background: z
-    .boolean()
-    .optional()
-    .describe(
-      "Run it in the background, returning a job id at once — for a process that KEEPS running (a server, a watcher, `tail -f`), never for one that ends on its own. Read it with `shell_output`, stop it with `shell_kill`, and wait with `shell_output({ job_id, wait_s })`, never `sleep`.",
-    ),
-  // A background job's slug (docs/feat/job-rows-s3.md D3), same grammar as a
-  // sub-agent's name. Ignored silently by a foreground call.
-  name: z
-    .string()
-    .optional()
-    .describe("A short slug naming this job, shown instead of its id — `run_in_background` only."),
-});
+/**
+ * The `shell` tool's input schema; its texts name the limit the instance
+ * applies, so the test seam never describes a different one.
+ */
+function shellInputSchema(defaultTimeoutS: number) {
+  return z.object({
+    command: z.string().min(1).describe(shellCommandDescription()),
+    // No `.max()`: an over-long sentence must never fail the call and cost a
+    // round — the clients cut it for display (`shellIntent`, @tentacle/core).
+    description: z
+      .string()
+      .optional()
+      .describe(
+        "Short sentence (≤ 8 words) saying WHAT this command does and why, in the language the user writes in. Shown to the user above the command.",
+      ),
+    cwd: z.string().optional().describe("Working directory (default: the environment's)."),
+    timeout: z
+      .number()
+      .int()
+      .positive()
+      .optional()
+      .describe(
+        `Hard limit in seconds: the command is KILLED when it passes. Omit it to let a long build or test run (past ${defaultTimeoutS} s it moves to the background).`,
+      ),
+    run_in_background: z
+      .boolean()
+      .optional()
+      .describe(
+        "Run it in the background, returning a job id at once — for a process that KEEPS running (a server, a watcher, `tail -f`), never for one that ends on its own. Read it with `shell_output`, stop it with `shell_kill`, and wait with `shell_output({ job_id, wait_s })`, never `sleep`.",
+      ),
+    // A background job's slug (docs/feat/job-rows-s3.md D3), same grammar as a
+    // sub-agent's name. Ignored silently by a plain foreground call.
+    name: z
+      .string()
+      .optional()
+      .describe(
+        "A short slug naming this job, shown instead of its id — a background job, or a command moved to the background.",
+      ),
+  });
+}
 
-export const shellTool: Tool<z.infer<typeof shellInput>> = {
-  name: "shell",
-  description:
-    "Run a shell command: stdout, stderr, exit code. It blocks until the command exits — give a long build a larger `timeout`. Always give `description`.",
-  inputSchema: shellInput,
-  permission: "ask",
-  async execute(input, ctx) {
-    if (input.run_in_background) {
-      if (!ctx.jobs) {
-        return { content: "background execution is not available here", isError: true };
+type ShellInput = z.infer<ReturnType<typeof shellInputSchema>>;
+
+/** Today's result text, unchanged: `exit=N`, stdout then stderr, then the kill note. */
+function shellResult(
+  command: string,
+  result: { stdout: string; stderr: string; exitCode: number | null },
+  limitS: number,
+): ToolResult {
+  const exitCode = result.exitCode ?? KILLED_EXIT_CODE;
+  const body = [result.stdout, result.stderr]
+    .filter((part) => part.length > 0)
+    .join("\n")
+    .trim();
+  const killed = exitCode === KILLED_EXIT_CODE;
+  const innerWarning = killed ? innerTimeoutWarning(command, limitS) : undefined;
+  const note = killed
+    ? `\n[killed — timed out after ${limitS}s or was interrupted; a process that keeps running needs run_in_background: true, and waiting on it is shell_output({ job_id, wait_s }), not sleep]${innerWarning ? `\n${innerWarning}` : ""}`
+    : "";
+  return { content: `exit=${exitCode}\n${body}${note}`, isError: exitCode !== 0 };
+}
+
+// The launch metadata, RAW (docs/feat/job-rows-s1.md): the daemon owns the
+// cut, because the daemon is where the wire starts. Absent keys stay absent,
+// never an empty string — the model may omit `description`, and
+// `toolCallId` is missing outside the agent loop.
+function shellJobMeta(input: { description?: string; name?: string }, ctx: ToolContext): JobMeta {
+  return {
+    ...(input.description ? { description: input.description } : {}),
+    ...(ctx.toolCallId ? { callId: ctx.toolCallId } : {}),
+    ...(input.name ? { requestedName: input.name } : {}),
+  };
+}
+
+/**
+ * The `shell` tool. `defaultTimeoutS` is a TEST seam (the real default is
+ * `DEFAULT_SHELL_TIMEOUT_S`): past it a still-running foreground command is
+ * promoted to a background job instead of being killed
+ * (docs/fix/shell-timeout-to-job.md D3).
+ */
+export function makeShellTool(opts?: { defaultTimeoutS?: number }): Tool<ShellInput> {
+  const defaultTimeoutS = opts?.defaultTimeoutS ?? DEFAULT_SHELL_TIMEOUT_S;
+  return {
+    name: "shell",
+    description: `Run a shell command: stdout, stderr, exit code. If it is still running after ${defaultTimeoutS} s it moves to the background (not killed) and you get a job id to follow with \`shell_output\`. Always give \`description\`.`,
+    inputSchema: shellInputSchema(defaultTimeoutS),
+    permission: "ask",
+    async execute(input, ctx) {
+      const meta = shellJobMeta(input, ctx);
+      if (input.run_in_background) {
+        if (!ctx.jobs) {
+          return { content: "background execution is not available here", isError: true };
+        }
+        const options: ExecOptions = { ...(input.cwd ? { cwd: input.cwd } : {}) };
+        const job = ctx.jobs.start(input.command, options, meta);
+        const pid = job.pid !== undefined ? ` (pid ${job.pid})` : "";
+        // `job.name` when the registry honoured the ask; a refused ask gets the one
+        // sentence (never `isError`: the job exists, under its id).
+        const unused = unusedNameText(job.name === undefined ? input.name : undefined, job.id);
+        return {
+          content: `started background job ${agentRef(job.id, job.name)}${pid}: \`${input.command}\`\nRead output with shell_output({ job_id: "${job.id}" }); stop it with shell_kill({ job_id: "${job.id}" }).${unused}`,
+          isError: false,
+        };
       }
-      const options: ExecOptions = { ...(input.cwd ? { cwd: input.cwd } : {}) };
-      // The launch metadata, RAW (docs/feat/job-rows-s1.md): the daemon owns the
-      // cut, because the daemon is where the wire starts. Absent keys stay absent,
-      // never an empty string — the model may omit `description`, and
-      // `toolCallId` is missing outside the agent loop.
-      const meta: JobMeta = {
-        ...(input.description ? { description: input.description } : {}),
-        ...(ctx.toolCallId ? { callId: ctx.toolCallId } : {}),
-        ...(input.name ? { requestedName: input.name } : {}),
-      };
-      const job = ctx.jobs.start(input.command, options, meta);
-      const pid = job.pid !== undefined ? ` (pid ${job.pid})` : "";
-      // `job.name` when the registry honoured the ask; a refused ask gets the one
-      // sentence (never `isError`: the job exists, under its id).
-      const unused = unusedNameText(job.name === undefined ? input.name : undefined, job.id);
+      // B2: a foreground wait by sleeping costs the whole turn and starts the
+      // poll loop the background job + `shell_output{wait_s}` exist to remove.
+      // Refused, never rewritten: the user approved THIS command (D4).
+      const sleepS = foregroundSleepSeconds(input.command);
+      if (sleepS >= SLEEP_GUARD_S) {
+        return {
+          content: `refused: a foreground sleep of ${sleepS}s blocks the turn. To wait on a background job use shell_output({ job_id, wait_s }); a command that ends on its own runs in the foreground (past ${defaultTimeoutS} s it moves to the background by itself).`,
+          isError: true,
+        };
+      }
+      const run =
+        input.timeout === undefined &&
+        ctx.jobs?.startForeground !== undefined &&
+        ctx.env.spawnBackground !== undefined
+          ? ctx.jobs.startForeground(
+              input.command,
+              // The model wrote this command: the host's preferred shell
+              // (docs/fix/shell-bash.md D2), exactly as `exec` gets it below.
+              { modelShell: true, ...(input.cwd ? { cwd: input.cwd } : {}) },
+              meta,
+            )
+          : undefined;
+      if (run === undefined) {
+        // An EXPLICIT `timeout`, a runtime without jobs, or a controller without
+        // `startForeground`: today's path, byte-identical — the limit kills.
+        const limitS = input.timeout ?? defaultTimeoutS;
+        const options: ExecOptions = {
+          signal: ctx.signal,
+          timeoutMs: limitS * 1000,
+          modelShell: true,
+          ...(input.cwd ? { cwd: input.cwd } : {}),
+        };
+        return shellResult(input.command, await ctx.env.exec(input.command, options), limitS);
+      }
+      // One race, three outcomes: the run ends, the signal aborts, the default
+      // limit passes. `run.done` resolves only at exec's own end condition, so
+      // a command that finished in time never becomes a job.
+      const outcome = await new Promise<"done" | "timeout" | "abort">((resolve) => {
+        if (ctx.signal.aborted) {
+          resolve("abort");
+          return;
+        }
+        let settled = false;
+        const settle = (o: "done" | "timeout" | "abort"): void => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          clearTimeout(timer);
+          ctx.signal.removeEventListener("abort", onAbort);
+          resolve(o);
+        };
+        const timer = setTimeout(() => settle("timeout"), defaultTimeoutS * 1000);
+        const onAbort = (): void => settle("abort");
+        ctx.signal.addEventListener("abort", onAbort, { once: true });
+        void run.done.then(
+          () => settle("done"),
+          () => settle("done"),
+        );
+      });
+      if (outcome === "abort") {
+        run.kill();
+      }
+      if (outcome !== "timeout") {
+        return shellResult(input.command, await run.done, defaultTimeoutS);
+      }
+      const promoted = run.promote(meta);
+      if (promoted === undefined) {
+        // It finished in the same tick as the deadline: a plain result, never
+        // both a result and a job.
+        return shellResult(input.command, await run.done, defaultTimeoutS);
+      }
+      const id = promoted.job.id;
+      const pid = promoted.job.pid !== undefined ? ` (pid ${promoted.job.pid})` : "";
+      const unused = unusedNameText(promoted.job.name === undefined ? input.name : undefined, id);
+      // The first line is byte-compatible with `run_in_background`'s, so the
+      // clients' parsers (P3) join this row to its job with no change.
       return {
-        content: `started background job ${agentRef(job.id, job.name)}${pid}: \`${input.command}\`\nRead output with shell_output({ job_id: "${job.id}" }); stop it with shell_kill({ job_id: "${job.id}" }).${unused}`,
+        content: `started background job ${agentRef(id, promoted.job.name)}${pid}: \`${input.command}\`\n[still running after ${defaultTimeoutS}s: moved to the background, not killed. Follow it with shell_output({ job_id: "${id}", wait_s }); stop it with shell_kill({ job_id: "${id}" }).]\n${promoted.output.trim() || "(no output yet)"}${unused}`,
         isError: false,
       };
-    }
-    const timeoutMs = (input.timeout ?? DEFAULT_SHELL_TIMEOUT_S) * 1000;
-    // B2: a foreground wait by sleeping costs the whole turn and starts the
-    // poll loop the background job + `shell_output{wait_s}` exist to remove.
-    // Refused, never rewritten: the user approved THIS command (D4).
-    const sleepS = foregroundSleepSeconds(input.command);
-    if (sleepS >= SLEEP_GUARD_S) {
-      return {
-        content: `refused: a foreground sleep of ${sleepS}s blocks the turn. To wait on a background job use shell_output({ job_id, wait_s }); a command that ends on its own runs in the foreground with a larger timeout.`,
-        isError: true,
-      };
-    }
-    const options: ExecOptions = {
-      signal: ctx.signal,
-      timeoutMs,
-      // The model wrote this command: run it in the host's preferred shell
-      // (docs/fix/shell-bash.md D2). Everything else stays on /bin/sh.
-      modelShell: true,
-      ...(input.cwd ? { cwd: input.cwd } : {}),
-    };
-    const result = await ctx.env.exec(input.command, options);
-    const body = [result.stdout, result.stderr]
-      .filter((part) => part.length > 0)
-      .join("\n")
-      .trim();
-    const killed = result.exitCode === KILLED_EXIT_CODE;
-    const limitS = input.timeout ?? DEFAULT_SHELL_TIMEOUT_S;
-    const innerWarning = killed ? innerTimeoutWarning(input.command, limitS) : undefined;
-    const note = killed
-      ? `\n[killed — timed out after ${limitS}s or was interrupted; a process that keeps running needs run_in_background: true, and waiting on it is shell_output({ job_id, wait_s }), not sleep]${innerWarning ? `\n${innerWarning}` : ""}`
-      : "";
-    return { content: `exit=${result.exitCode}\n${body}${note}`, isError: result.exitCode !== 0 };
-  },
-};
+    },
+  };
+}
+
+/** The registered tool; `builtinTools` takes this one. */
+export const shellTool: Tool<ShellInput> = makeShellTool();
 
 /** The default host tool-set. */
 export const builtinTools: readonly Tool[] = [

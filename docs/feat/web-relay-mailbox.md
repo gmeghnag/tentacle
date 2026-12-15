@@ -271,6 +271,9 @@ Each the recommended option; none weakens a §7 trust rule.
    a host the QR names: an untrusted page cannot steer the phone's request. A
    self-hosted relay for the web client is later work (a `w=` param would be
    free: unknown params are ignored).
+   *Owner 2026-12-15 (unowned-decisions audit #14):* kept as is for now. The web
+   client is available only through the official relay; a user on a self-hosted
+   relay cannot use it. Not reopened until the owner says so.
 5. **A `granted` the browser did not receive is revoked by the phone** — fail
    closed, no orphan grant (it would otherwise live until the 30 min idle expiry).
 6. **One padded size for every message** (2048 B plaintext): the relay cannot

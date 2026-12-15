@@ -390,7 +390,15 @@ export function updateToEvent(
     // A steering message was injected; the TUI drops the ⏳ entry of that id
     // (FIFO only for an older daemon, which names none).
     case "steer":
-      return { type: "steer", text: update.text, ...(update.id ? { id: update.id } : {}) };
+      return {
+        type: "steer",
+        text: update.text,
+        ...(update.id ? { id: update.id } : {}),
+        ...(update.attachments !== undefined && update.attachments.length > 0
+          ? { attachments: update.attachments }
+          : {}),
+        ...(update.media !== undefined && update.media.length > 0 ? { media: update.media } : {}),
+      };
     case "context_note":
       return { type: "context_note", text: update.text, reason: update.reason };
     case "dsml_leak":

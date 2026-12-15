@@ -116,7 +116,9 @@ import {
   chartTool,
   createA2AAddAgentTool,
   createAgentControlTool,
+  createAppPublishProxyTool,
   createAppPublishTool,
+  createAppUnpublishProxyTool,
   createAppUnpublishTool,
   createContainerPreviewTool,
   createContainerShareTool,
@@ -814,6 +816,14 @@ export interface BuildAgentOptions {
    * worker; a pod daemon never does (AGENTS §7).
    */
   readonly apps?: (() => import("@tentacle/core").AppsLink | null) | undefined;
+  /**
+   * A POD's way to publish (docs/feat/app-publish-in-pod.md): the LAZY proxy to
+   * the laptop that serves the session. Present → the agent is offered the SAME
+   * two tools, which only forward (the laptop re-checks, asks, uploads). Only the
+   * pod daemon's model-proxy factory passes it, and only for a session whose
+   * creating client declared `appsProxy`. Mutually exclusive with `apps`.
+   */
+  readonly appsProxy?: (() => import("@tentacle/core").AppsProxyLink | null) | undefined;
   /**
    * The session's container previews (docs/feat/container-apps-devices.md): the
    * LAZY link `AgentContext.previews` hands the factory. Present → the agent is
@@ -1706,6 +1716,10 @@ export function buildAgent(config: TentacleConfig, options: BuildAgentOptions = 
   // Session apps (docs/feat/session-apps-publish.md): only with the host's link —
   // `serve` and the worker with `apps.enabled`. Never a pod daemon, never a child
   // agent (`subagent.ts`'s filter). The publish asks on the session's ONE broker.
+  if (options.apps === undefined && options.appsProxy !== undefined) {
+    tools.register(createAppPublishProxyTool(options.appsProxy));
+    tools.register(createAppUnpublishProxyTool(options.appsProxy));
+  }
   if (options.apps !== undefined) {
     tools.register(
       createAppPublishTool({

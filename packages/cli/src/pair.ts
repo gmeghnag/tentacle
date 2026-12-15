@@ -19,7 +19,6 @@
  * Plain stdout/stderr, never Ink (AGENTS §7: nothing writes raw to a terminal
  * Ink owns — there is no Ink here).
  */
-import { existsSync } from "node:fs";
 import { hostname as osHostname } from "node:os";
 import { resolve } from "node:path";
 import { projectKey } from "@tentacle/agent";
@@ -70,7 +69,6 @@ import { type Voice, splitWhat } from "./say.ts";
 import { type RelayOptions, relayChoice } from "./serve-relay.ts";
 import { daemonStoreDir } from "./serve.ts";
 import { untrustedText } from "./untrusted-text.ts";
-import { insideWorkload } from "./workload.ts";
 import { isYes } from "./workspace-mount.ts";
 
 /** How often the window is checked for a claim: fast enough to feel instant, cheap enough to leave running. */
@@ -175,12 +173,6 @@ export interface PairOptions {
    * `pair` started it, and where.
    */
   readonly responder?: (options: PairingResponderOptions) => PairingResponder;
-  /**
-   * Is this a pod/container? (`insideWorkload`.) Injected so a test can prove the
-   * refusal on BOTH paths without being in one; default: the process's own env
-   * and filesystem.
-   */
-  readonly workload?: boolean;
   /** The audit lines the responder reports (a refusal, a registered id). */
   readonly onAudit?: (line: string) => void;
   /** Default: `setTimeout`. */
@@ -357,15 +349,6 @@ export function noServeHint(dir: string): string {
   return `No \`tentacle daemon\` is running in ${untrustedText(dir)} — start it there first, then run \`tentacle pair\` again.`;
 }
 
-/**
- * Why `pair` refuses inside a pod or container (docs/feat/pair-offline.md OD5):
- * it would mint a COMPUTER identity a phone then trusts, and a workload is not
- * the user's computer (AGENTS §7: identity is with the user, a pod is not
- * trusted).
- */
-export const WORKLOAD_REFUSAL =
-  "pair refuses to run inside a container/pod: pair from your own computer";
-
 /** What a `pair` with NO daemon running needs to pair one phone. */
 export interface OfflinePairing {
   readonly project: DeviceProjectRef;
@@ -501,18 +484,6 @@ export async function pairCommand(options: PairOptions): Promise<number> {
   const ttlMs = options.ttlMs;
 
   const computerName = options.name ?? options.hostname ?? osHostname();
-  // Before the identity exists (OD5): a pod would otherwise mint a computer key
-  // a phone then trusts, on BOTH paths.
-  if (options.workload ?? insideWorkload(process.env, existsSync)) {
-    err(
-      say.error("pair.refused", {
-        what: "Couldn't pair",
-        why: WORKLOAD_REFUSAL,
-        exit: EXIT.failed,
-      }),
-    );
-    return EXIT.failed;
-  }
   const identity = loadOrCreateIdentity(configDir, { name: computerName, random, now });
   if (!identity.ok) {
     // F14: never overwritten, never guessed at — the file is named.
