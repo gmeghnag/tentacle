@@ -9,7 +9,7 @@
   },
   "dependencies": {
     "@tentacle/protocol": "workspace:*",
-    "zod": "3.23.8"
+    "zod": "3.25.76"
   },
   "devDependencies": {
     "@dimforge/rapier3d-compat": "0.19.3",

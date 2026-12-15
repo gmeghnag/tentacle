@@ -1,0 +1,366 @@
+/**
+ * Every ACP shape decision `tentacle acp` makes (acp-adapter-daemon step 5):
+ * PURE, React-free, table-tested — the wiring in `acp.ts` only pumps frames.
+ *
+ * The SDK is imported for TYPES only: `acp.ts` is the one module that loads it
+ * at runtime (F18), and every value the wire sees is built here.
+ *
+ * Display strings that came from the daemon (a tool's output, a notice) pass
+ * through `untrustedText` first: an editor renders them, and this process is
+ * the daemon's client, not its echo chamber.
+ */
+import type {
+  ContentBlock,
+  InitializeRequest,
+  InitializeResponse,
+  PermissionOption,
+  RequestPermissionRequest,
+  RequestPermissionResponse,
+  SessionUpdate,
+  StopReason,
+  ToolCallLocation,
+  ToolCallUpdate,
+  ToolKind,
+} from "@agentclientprotocol/sdk";
+import type { AgentEvent, AgentStopReason } from "@tentacle/agent";
+import { DISMISSED, type PermissionRequest, type PermissionResponse } from "@tentacle/core";
+import { untrustedText } from "./untrusted-text.ts";
+
+/** ACP's stable v1 protocol version (the SDK's own `PROTOCOL_VERSION`). */
+export const ACP_PROTOCOL_VERSION = 1;
+
+/** What the pump remembers between events of ONE turn (F1 and `usage_update`). */
+export interface MapState {
+  /** Every `tool_call` announced this turn, by id: an ask cites one as its "inline" update. */
+  readonly announced: Map<string, ToolCallUpdate>;
+  /** The client declared `session.notices` (F12): a notice update is allowed. */
+  readonly notices: boolean;
+  /** The session's context window, when the laptop knows it (`usage_update.size`). */
+  readonly contextWindow?: number;
+}
+
+export function newMapState(notices: boolean, contextWindow?: number): MapState {
+  return {
+    announced: new Map(),
+    notices,
+    ...(contextWindow === undefined ? {} : { contextWindow }),
+  };
+}
+
+/** The `initialize` answer: no config read, no dial (F7). */
+export function agentInfo(version: string): InitializeResponse {
+  return {
+    protocolVersion: ACP_PROTOCOL_VERSION,
+    agentCapabilities: {
+      // v1b adds `session/load`, `session/list` and `session/resume`.
+      loadSession: false,
+      promptCapabilities: { image: false, audio: false, embeddedContext: true },
+    },
+    // No authentication: this process reaches a model only through the daemon.
+    authMethods: [],
+    agentInfo: { name: "tentacle", version },
+  };
+}
+
+/** F12: only a client that declared `session.notices` may be sent one. */
+export function noticesAdvertised(capabilities: InitializeRequest["clientCapabilities"]): boolean {
+  return capabilities?.session?.notices !== undefined && capabilities.session.notices !== null;
+}
+
+export type PromptText =
+  | { readonly ok: true; readonly text: string; readonly skill?: string }
+  /** The prompt cannot be flattened; `what` names the content block. */
+  | { readonly ok: false; readonly what: string };
+
+/**
+ * The text a prompt block list becomes (F14): text as it is, an embedded
+ * `resource`'s text appended, a leading `/name` turned into `{skill}`. An
+ * image, audio or binary resource block is refused by name — never dropped.
+ */
+export function promptText(blocks: readonly ContentBlock[]): PromptText {
+  const parts: string[] = [];
+  for (const block of blocks) {
+    if (block.type === "text") {
+      parts.push(block.text);
+    } else if (block.type === "resource") {
+      const resource = block.resource;
+      if ("text" in resource && typeof resource.text === "string") {
+        parts.push(resource.text);
+      } else {
+        return { ok: false, what: "a binary resource" };
+      }
+    } else if (block.type === "resource_link") {
+      // The link names a file the daemon can read itself: keep the reference.
+      parts.push(`${block.name ?? block.uri} (${block.uri})`);
+    } else {
+      const article = block.type === "image" || block.type === "audio" ? "an" : "a";
+      return { ok: false, what: `${article} ${block.type} block` };
+    }
+  }
+  const raw = parts.join("\n");
+  const skill = /^\/([A-Za-z0-9_-]+)(?:\s|$)/.exec(raw);
+  if (skill === null) {
+    return raw.trim() === "" ? { ok: false, what: "an empty prompt" } : { ok: true, text: raw };
+  }
+  const text = raw.slice(skill[0].length);
+  return text.trim() === ""
+    ? { ok: true, text: raw, skill: skill[1] }
+    : { ok: true, text, skill: skill[1] };
+}
+
+const KINDS: Readonly<Record<string, ToolKind>> = {
+  fs_read: "read",
+  fs_write: "edit",
+  fs_edit: "edit",
+  fs_multi_edit: "edit",
+  shell: "execute",
+  search: "search",
+  agent_task: "other",
+};
+
+/** A tool name → ACP's icon/UI category. An unknown (a plugin's) tool is `other`. */
+export function kindOf(name: string): ToolKind {
+  if (KINDS[name] !== undefined) {
+    return KINDS[name];
+  }
+  if (name.startsWith("browser_")) {
+    return "other";
+  }
+  if (name.startsWith("web_")) {
+    return "fetch";
+  }
+  return "other";
+}
+
+/** The files a call touches (ACP "follow-along"), from its own arguments. */
+export function locationsOf(args: unknown): ToolCallLocation[] {
+  let parsed: unknown = args;
+  if (typeof args === "string") {
+    try {
+      parsed = JSON.parse(args);
+    } catch {
+      return [];
+    }
+  }
+  if (typeof parsed !== "object" || parsed === null) {
+    return [];
+  }
+  const record = parsed as Record<string, unknown>;
+  const found: ToolCallLocation[] = [];
+  for (const key of ["path", "file", "target"]) {
+    const value = record[key];
+    if (typeof value === "string" && value !== "") {
+      found.push({ path: untrustedText(value) });
+    }
+  }
+  if (Array.isArray(record.paths)) {
+    for (const value of record.paths) {
+      if (typeof value === "string" && value !== "") {
+        found.push({ path: untrustedText(value) });
+      }
+    }
+  }
+  return found;
+}
+
+const textBlock = (text: string) => ({ type: "text" as const, text: untrustedText(text) });
+
+/** One live update for a client that may receive notices, else an agent message. */
+export function outOfTurn(text: string, state: MapState): SessionUpdate {
+  const safe = untrustedText(text);
+  if (state.notices) {
+    return {
+      sessionUpdate: "notice",
+      severity: "info",
+      title: safe,
+      message: safe,
+    } as SessionUpdate;
+  }
+  return { sessionUpdate: "agent_message_chunk", content: textBlock(safe) };
+}
+
+/** A tool's row title: its name and the file it names, if any. */
+export function toolTitle(name: string, args: unknown): string {
+  const where = locationsOf(args)[0]?.path;
+  return where === undefined ? name : `${name} ${where}`;
+}
+
+/**
+ * One agent event → the ACP updates it becomes (possibly none). The caller
+ * (`acp.ts`) owns ordering; this owns shapes.
+ */
+export function eventToUpdates(event: AgentEvent, state: MapState): SessionUpdate[] {
+  switch (event.type) {
+    case "text":
+      return event.delta === ""
+        ? []
+        : [{ sessionUpdate: "agent_message_chunk", content: textBlock(event.delta) }];
+    case "reasoning":
+      return event.delta === ""
+        ? []
+        : [{ sessionUpdate: "agent_thought_chunk", content: textBlock(event.delta) }];
+    case "tool_start": {
+      const announced: ToolCallUpdate = {
+        toolCallId: event.id,
+        title: toolTitle(event.name, event.arguments),
+        kind: kindOf(event.name),
+        status: "pending",
+        ...(kindOf(event.name) === "other" ? { rawInput: event.arguments } : {}),
+        ...(locationsOf(event.arguments).length === 0
+          ? {}
+          : { locations: locationsOf(event.arguments) }),
+      };
+      state.announced.set(event.id, announced);
+      return [
+        {
+          ...announced,
+          sessionUpdate: "tool_call",
+          name: event.name,
+          rawInput: event.arguments,
+        } as SessionUpdate,
+      ];
+    }
+    case "tool_phase":
+      return event.phase === "running"
+        ? [{ sessionUpdate: "tool_call_update", toolCallId: event.id, status: "in_progress" }]
+        : [];
+    case "tool_result":
+      return [
+        {
+          sessionUpdate: "tool_call_update",
+          toolCallId: event.id,
+          status: event.result.isError === true ? "failed" : "completed",
+          content: [{ type: "content", content: textBlock(event.result.content) }],
+          // The output already travelled in `content`; the raw field carries the
+          // facts a client may key off, never a second copy of the text.
+          rawOutput: {
+            tool: event.name,
+            isError: event.result.isError === true,
+            ...(event.durationMs === undefined ? {} : { durationMs: event.durationMs }),
+          },
+        },
+      ];
+    case "subagent_tool":
+      // v2d: no `subagent_update`; the child's rows ride the parent call's id.
+      return [
+        {
+          sessionUpdate: "tool_call_update",
+          toolCallId: event.id,
+          status: "in_progress",
+          content: [{ type: "content", content: textBlock(event.label) }],
+        },
+      ];
+    case "subagent_end":
+      return [
+        {
+          sessionUpdate: "tool_call_update",
+          toolCallId: event.id,
+          content: [
+            {
+              type: "content",
+              content: textBlock(
+                `sub-agent ended (${event.stopReason}) · ${event.toolUses} tool use${event.toolUses === 1 ? "" : "s"}`,
+              ),
+            },
+          ],
+        },
+      ];
+    case "usage":
+      return state.contextWindow === undefined
+        ? []
+        : [
+            {
+              sessionUpdate: "usage_update",
+              used: event.usage.promptTokens,
+              size: state.contextWindow,
+            },
+          ];
+    case "background_exit":
+      return [
+        outOfTurn(
+          event.agent === undefined
+            ? `background job ${event.jobId} exited (${event.status}${event.exitCode === null ? "" : ` · code ${event.exitCode}`})`
+            : `sub-agent ${event.jobId} finished (${event.agent.stopReason})`,
+          state,
+        ),
+      ];
+    case "context_note":
+      return [{ sessionUpdate: "agent_message_chunk", content: textBlock(event.text) }];
+    case "privacy_notice":
+    case "dsml_leak":
+      return [outOfTurn(event.text, state)];
+    case "turn_end":
+    case "steer":
+    case "empty_turn":
+    case "subagent_start":
+    case "subagent_usage":
+    case "history_commit":
+    case "history_repaired":
+    case "context_reset":
+    case "turn_notice":
+      // Nothing the ACP wire draws (v1a): a phase, a commit marker, a recovery
+      // fact the daemon already describes in the turn's own words.
+      return [];
+    default:
+      return [];
+  }
+}
+
+/** Why the turn stopped, in ACP's vocabulary. */
+export function stopReasonOf(reason: AgentStopReason): StopReason {
+  switch (reason) {
+    case "cancelled":
+      return "cancelled";
+    case "max_iterations":
+      return "max_turn_requests";
+    case "max_token_budget":
+      return "max_tokens";
+    case "end_turn":
+      return "end_turn";
+  }
+}
+
+/** The three options every ask offers (F15: "session" is the daemon's scope). */
+export const PERMISSION_OPTIONS: readonly PermissionOption[] = [
+  { optionId: "once", name: "Allow once", kind: "allow_once" },
+  { optionId: "session", name: "Allow for this session", kind: "allow_always" },
+  { optionId: "deny", name: "Deny", kind: "reject_once" },
+];
+
+/** An editor's answer → the broker's `PermissionResponse`. */
+export function permissionOutcome(response: RequestPermissionResponse): PermissionResponse {
+  if (response.outcome.outcome === "cancelled") {
+    return DISMISSED;
+  }
+  switch (response.outcome.optionId) {
+    case "once":
+      return { allowed: true, scope: "once" };
+    case "session":
+      return { allowed: true, scope: "session" };
+    default:
+      return { allowed: false };
+  }
+}
+
+/**
+ * The self-contained `session/request_permission` frame (F1): its tool call is
+ * the one already announced for that id, else one built from the request's own
+ * words (a daemon that named no id, or an ask no `tool_start` preceded).
+ */
+export function permissionRequest(
+  sessionId: string,
+  request: PermissionRequest,
+  toolCallId: string,
+  announced: ReadonlyMap<string, ToolCallUpdate>,
+): RequestPermissionRequest {
+  const known = announced.get(toolCallId);
+  const toolCall: ToolCallUpdate =
+    known ??
+    ({
+      toolCallId,
+      title: untrustedText(request.title),
+      kind: "other",
+      rawInput: { tool: request.tool, input: request.input },
+    } as ToolCallUpdate);
+  return { sessionId, toolCall, options: [...PERMISSION_OPTIONS] };
+}

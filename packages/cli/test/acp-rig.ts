@@ -1,0 +1,272 @@
+/**
+ * The acp-adapter-daemon test rig: a fake ACP editor speaking raw JSON lines
+ * (no SDK on the client side) over an in-memory stdio pair ↔ `acpMain` ↔ a
+ * REAL in-memory daemon (`createChannelPair` + `Connection` + `SessionHost`,
+ * as `agent-message.e2e.test.ts` does) whose session agents come from a
+ * scripted model.
+ *
+ * The `dial` seam hands the runtime the adapter's OWN `PermissionBroker`, so a
+ * second broker (AGENTS §7) would silently decouple the two ends.
+ */
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { isAbsolute, join } from "node:path";
+import { Agent } from "@tentacle/agent";
+import {
+  type ChatRequest,
+  type ExecutionEnvironment,
+  type ModelProvider,
+  PermissionBroker,
+  type StreamEvent,
+} from "@tentacle/core";
+import { Connection, SessionHost } from "@tentacle/daemon";
+import { ToolRegistry, fsWriteTool } from "@tentacle/tools";
+import { createChannelPair } from "@tentacle/transport";
+import { acpMain } from "../src/acp.ts";
+import type { TentacleConfig } from "../src/config.ts";
+import { createLocalRuntime } from "../src/local-runtime.ts";
+import { SessionSaver } from "../src/session-saver.ts";
+
+/** One model round: its events, optionally held behind a gate. */
+export type Step =
+  | { readonly events: readonly StreamEvent[]; readonly gate?: Promise<void> }
+  | readonly StreamEvent[];
+
+/** The gated form (an object); `Array.isArray` alone does not narrow a readonly array. */
+const isGated = (
+  step: Step,
+): step is { readonly events: readonly StreamEvent[]; readonly gate?: Promise<void> } =>
+  !Array.isArray(step);
+
+export const text = (delta: string): StreamEvent => ({ type: "text", delta });
+export const done: StreamEvent = { type: "done" };
+export const writeCall = (
+  id: string,
+  path = "hello.txt",
+  content = "hello from acp",
+): StreamEvent => ({
+  type: "tool_call",
+  toolCall: { id, name: "fs_write", arguments: JSON.stringify({ path, content }) },
+});
+
+/** A model whose every round is scripted; the last step repeats. */
+export class Scripted implements ModelProvider {
+  readonly id = "scripted";
+  private readonly steps: Step[];
+  /** Every request the model saw, in order (a test can assert what reached it). */
+  readonly seen: ChatRequest[] = [];
+  constructor(steps: readonly Step[]) {
+    this.steps = [...steps];
+  }
+  async *stream(request: ChatRequest): AsyncIterable<StreamEvent> {
+    this.seen.push(request);
+    const step = this.steps.length > 1 ? this.steps.shift() : this.steps[0];
+    const events = step === undefined ? [done] : isGated(step) ? step.events : step;
+    if (step !== undefined && isGated(step) && step.gate !== undefined) {
+      await step.gate;
+    }
+    for (const event of events) {
+      yield event;
+    }
+  }
+}
+
+/** The daemon's OWN broker: a single-broker break would let it answer. */
+export class SpyBroker extends PermissionBroker {
+  readonly asked: string[] = [];
+  override request(...args: Parameters<PermissionBroker["request"]>) {
+    this.asked.push(args[0].title);
+    return super.request(...args);
+  }
+}
+
+/**
+ * The workspace the tools act on: writes land for real, under `dir`, so a
+ * journey's end state is the file a person would open — not a spy's memory.
+ */
+const workspaceEnv = (dir: string): ExecutionEnvironment => ({
+  id: "fs",
+  exec: async () => ({ stdout: "", stderr: "", exitCode: 0 }),
+  readFile: async (path) => readFile(isAbsolute(path) ? path : join(dir, path), "utf8"),
+  writeFile: async (path, content) => {
+    await writeFile(isAbsolute(path) ? path : join(dir, path), content, "utf8");
+  },
+});
+
+export interface Frame {
+  readonly id?: number;
+  readonly method?: string;
+  readonly params?: Record<string, unknown>;
+  readonly result?: Record<string, unknown>;
+  readonly error?: { readonly code?: number; readonly message?: string };
+}
+
+/** Everything a test needs from one adapter ↔ daemon pair. */
+export interface AcpRig {
+  readonly dir: string;
+  readonly frames: Frame[];
+  readonly errors: string[];
+  readonly spy: SpyBroker;
+  /** The editor writes one NDJSON frame. */
+  send(frame: object): Promise<void>;
+  /** Poll the very condition the next assertion reads (AGENTS §9: no sleeps). */
+  waitFor<T>(check: () => T | undefined, what: string | (() => string)): Promise<T>;
+  /** The response frame for one request id. */
+  reply(id: number, what?: string): Promise<Frame>;
+  /** The first frame with this method (an update or an ask). */
+  frameOf(method: string): Promise<Frame>;
+  /** Close the editor's stdin; the adapter must detach and exit 0. */
+  close(): Promise<number>;
+}
+
+export async function startAcpRig(
+  model: ModelProvider | (() => ModelProvider),
+  options: { readonly tools?: ToolRegistry } = {},
+): Promise<AcpRig> {
+  // A factory gives each SESSION its own script: a shared instance queues every
+  // session's rounds into one list, so two concurrent sessions would steal each
+  // other's steps.
+  const modelOf = typeof model === "function" ? model : (): ModelProvider => model;
+  const dir = await mkdtemp(join(tmpdir(), "acp-rig-"));
+  const env = workspaceEnv(dir);
+  const spy = new SpyBroker();
+  const tools = options.tools ?? new ToolRegistry().register(fsWriteTool);
+  const host = new SessionHost({
+    defaultCwd: dir,
+    createAgent: () => ({
+      agent: new Agent({
+        model: modelOf(),
+        tools,
+        env,
+        requestPermission: (request, opts) => spy.request(request, opts),
+      }),
+      permissions: spy,
+    }),
+  });
+  const [daemonCh, clientCh] = createChannelPair();
+  const connection = new Connection(daemonCh, host);
+
+  const toAgent = new TransformStream<Uint8Array, Uint8Array>();
+  const toEditor = new TransformStream<Uint8Array, Uint8Array>();
+  const editorIn = toAgent.writable.getWriter();
+  const frames: Frame[] = [];
+  const errors: string[] = [];
+  const decoder = new TextDecoder();
+  let buffer = "";
+  const read = (async () => {
+    const reader = toEditor.readable.getReader();
+    for (;;) {
+      const { value, done: ended } = await reader.read();
+      if (ended) {
+        return;
+      }
+      buffer += decoder.decode(value, { stream: true });
+      for (;;) {
+        const line = buffer.indexOf("\n");
+        if (line < 0) {
+          break;
+        }
+        frames.push(JSON.parse(buffer.slice(0, line)) as Frame);
+        buffer = buffer.slice(line + 1);
+      }
+    }
+  })();
+
+  const waitFor = <T>(check: () => T | undefined, what: string | (() => string)): Promise<T> =>
+    new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(
+        () =>
+          reject(new Error(`timed out waiting for ${typeof what === "function" ? what() : what}`)),
+        5000,
+      );
+      const tick = (): void => {
+        const value = check();
+        if (value !== undefined) {
+          clearTimeout(timer);
+          resolve(value);
+        } else {
+          setTimeout(tick, 2);
+        }
+      };
+      tick();
+    });
+
+  const running = acpMain({
+    stdin: toAgent.readable,
+    stdout: toEditor.writable,
+    err: (line) => errors.push(line),
+    version: "1.2.3",
+    loadConfig: async () => ({ cwd: dir, contextWindow: 1000 }) as unknown as TentacleConfig,
+    dial: async (deps) => ({
+      kind: "built",
+      runtime: await createLocalRuntime({
+        channel: clientCh,
+        disposeTransport: () => connection.close(),
+        // ONE broker (AGENTS §7): the dial seam hands the runtime the adapter's own.
+        permissions: deps.permissions,
+        saver: new SessionSaver({ write: async () => {}, remove: async () => {} }, () => {}),
+        cwd: dir,
+        model: "m",
+        resume: null,
+      }),
+    }),
+  });
+
+  const dump = (): string => `frames: ${JSON.stringify(frames)}; errors: ${errors.join(" | ")}`;
+  return {
+    dir,
+    frames,
+    errors,
+    spy,
+    async send(frame) {
+      await editorIn.write(new TextEncoder().encode(`${JSON.stringify(frame)}\n`));
+    },
+    waitFor,
+    reply: (id, what = `the response to ${id}`) =>
+      waitFor(
+        () => frames.find((f) => f.id === id),
+        () => `${what} (${dump()})`,
+      ),
+    frameOf: (method) =>
+      waitFor(
+        () => frames.find((f) => f.method === method),
+        () => `${method} (${dump()})`,
+      ),
+    async close() {
+      await editorIn.close();
+      const code = await running;
+      // `read` stays pending: the adapter never closes the editor's own stream,
+      // so every frame a test needs was already awaited by then.
+      void read;
+      return code;
+    },
+  };
+}
+
+/** The ACP `initialize` handshake a real editor sends (`clientCapabilities` real). */
+export const initialize = (id = 1): object => ({
+  jsonrpc: "2.0",
+  id,
+  method: "initialize",
+  params: { protocolVersion: 1, clientCapabilities: {} },
+});
+
+export const newSession = (id: number, cwd: string): object => ({
+  jsonrpc: "2.0",
+  id,
+  method: "session/new",
+  params: { cwd, mcpServers: [] },
+});
+
+export const prompt = (id: number, sessionId: string, body: string): object => ({
+  jsonrpc: "2.0",
+  id,
+  method: "session/prompt",
+  params: { sessionId, prompt: [{ type: "text", text: body }] },
+});
+
+export const allowOnce = (askId: number | undefined): object => ({
+  jsonrpc: "2.0",
+  id: askId,
+  result: { outcome: { outcome: "selected", optionId: "once" } },
+});

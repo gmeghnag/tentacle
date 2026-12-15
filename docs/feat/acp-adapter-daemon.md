@@ -21,8 +21,11 @@ v2»). This doc does not repeat them; it plans **slice v1a** only (the eval's
 `acp-sessions-resume`, then v2a–v2e) are their own branches.
 
 Decisions taken as the eval's recommendations: **D1 (a)** the SDK
-`@agentclientprotocol/sdk` **2.12.1 exact** in `packages/cli`, with `zod`
-**4.6.7** exact as its peer (the 11 workspaces stay on zod 3.23.8); **D2 (a)**
+`@agentclientprotocol/sdk` **2.12.1 exact** in `packages/cli`, whose peer `zod`
+resolves to **3.25.76** — the number EVERY workspace moved to (owner decision
+15/12, superseding the eval's "4.6.7 peer / 11 workspaces stay on 3.23.8":
+`zod 3.25.76` already ships the `zod/v4` subpath the SDK imports, so one
+version serves both, see Execution §Fix round 1); **D2 (a)**
 a project-hooks trust ask is declined with a visible message; **D3 (a)** the
 place is the project's `serve` daemon, **started `--no-relay`** when none runs;
 **D4/D5** yes (v1b right after this slice).
@@ -119,10 +122,13 @@ protocol or agent-loop change.**
   before that point except `--help`/`--version` (`main.ts:1078,1089`).
   `io.out` is data-only, pinned by the stray-stdout check
   (`packages/cli/test/main.test.ts:76-83`).
-- Not in the lock yet: `@agentclientprotocol/sdk` has 0 hits in `bun.lock`;
-  `zod@4.6.7` is present (3 hits). `packages/cli/package.json:29` pins
-  `zod 3.23.8` — the SDK's peer must resolve to 4.6.7, checked in Execution
-  step 1 with `Bun.resolveSync` from the SDK dir.
+- `@agentclientprotocol/sdk 2.12.1` is in `packages/cli` (added in Fix round
+  1); every workspace's `zod` is **3.25.76 exact** (owner decision 15/12), so
+the SDK's peer `zod` (`^3.25.76 || ^4.0.0`) resolves to a `zod` that has the
+  `zod/v4` entry the SDK imports (`bun.lock`: one `zod@3.25.76`; `zod@4.6.7`
+  remains only for `@modelcontextprotocol/client`'s own regular dependency).
+  Before the move the SDK's peer was linked to `zod@3.23.8`, which has no
+  `./v4` export ⇒ `Cannot find module 'zod/v4'` (Execution §Fix round 1).
 - The binary is built by `scripts/build.ts` (yoga-wasm embed; a plain
   `bun build --compile` dies, eval §Spike A).
 
@@ -258,7 +264,14 @@ Zed ─ACP/stdio─▶ acp.ts (SDK, ordered outbound queue, session map)
 4. `packages/cli/src/daemon-dial.ts` (new) + `packages/cli/src/hop-targets.ts` — the extraction (~100 moved).
 5. `packages/cli/src/acp-map.ts` (new, pure) · `packages/cli/src/acp.ts` (new, wiring).
 6. `packages/cli/src/flags.ts` (`ARGS.acp`, `SUBCOMMANDS`, help/usage line) · `packages/cli/src/main.ts` (dispatch).
-7. `packages/cli/package.json` + `bun.lock` — `@agentclientprotocol/sdk` `2.12.1` exact; `zod` 4.6.7 must be what the SDK resolves, while the workspace's own `zod` stays 3.23.8 (Spike A proved this only in a side folder). If Bun cannot give the SDK zod 4 without moving the cli's own `zod`, STOP and report; do not bump the workspace zod (that is the dep-audit's separate eval).
+7. `packages/cli/package.json` + `bun.lock` — `@agentclientprotocol/sdk`
+   `2.12.1` exact, and **`zod 3.25.76` exact in all 12 workspaces** (owner
+   decision 15/12: the SDK's peer `zod` is `^3.25.76 || ^4.0.0`, and 3.25.76
+   already ships the `zod/v4` subpath the SDK imports, so ONE version serves
+   the workspace and the SDK — no `packages/acp`, no `zod` 4). The earlier
+   instruction to keep the workspaces on 3.23.8 and give the SDK 4.6.7 is
+   superseded: Bun's isolated linker links a peer to the DEPENDENT's own zod,
+   which 3.23.8 cannot satisfy.
 8. Tests (below) · `changelog.d/acp-adapter-daemon.added.md` · `README.md` (one Zed settings snippet: `agent_servers` → `{"Tentacle": {"type":"custom","command":"tentacle","args":["acp"]}}`).
 
 ### Failure modes (eval F1–F18; how each converges in v1a)
@@ -446,6 +459,145 @@ fragment) — blocked on the owner's (a)/(b)/(c); no changelog fragment is writt
 because nothing user-visible ships in this round. Typecheck was not run
 whole-repo here (the orchestrator's gate owns it); changed files are Biome-clean
 (`bunx biome check` on all nine).
+
+### Fix round 1 — steps 5–8 built (owner decision 15/12: option (a), zod 3.25.76)
+
+*— claude-code_2-1-332_agent (`AI_AGENT`), 2026-12-15*
+
+**Dependency (step 7, unblocked).** The owner picked (a) on 15/12: move EVERY
+workspace from `zod 3.23.8` to **`3.25.76` exact**, no `zod` 4, no
+`packages/acp`. Done: 12 `package.json` (`agent`, `browser`, `cli`, `client`,
+`config`, `core`, `daemon`, `mcp`, `protocol`, `tools`, `transport`,
+`apps/web`) + root `bun install`; `bun.lock` now resolves **one**
+`zod@3.25.76` (the 3 surviving `zod@4.6.7` lines belong to
+`@modelcontextprotocol/client`'s own regular dependency, not to a peer).
+`@agentclientprotocol/sdk: "2.12.1"` added to `packages/cli/package.json:28`;
+its peer `zod` (`^3.25.76 || ^4.0.0`) links to 3.25.76, which has the `zod/v4`
+subpath. **SDK-loads proof** (the old `Cannot find module 'zod/v4'` is gone),
+run from `packages/cli`:
+
+```
+bun -e 'await import("@agentclientprotocol/sdk"); await import("zod/v4")'
+→ sdk loaded: function function object zod/v4 keys: $brand,$input,$output,NEVER
+```
+
+No source change was needed for the minor bump: the cli's own zod users
+(`connect-store.ts`, `hop-proposal.ts`) use the classic v3 root API, which
+3.25.76 keeps. No behaviour drift surfaced in the touched suites.
+
+**SDK API drift (design §D1 was written against a different SDK).** 2.12.1 is
+not `AgentSideConnection`/`ndJsonStream`-only: the agent side is
+`agent({name})` + `.onConnect(cb)` + `.onRequest(methods.agent.X, ({params,
+signal}) => …)` + `.onNotification(methods.agent.session.cancel, …)` +
+`.notify(methods.client.session.update, …)` + `.request(method, params,
+{cancellationSignal})`, with `ndJsonStream(out, in)` for the byte stream and
+`RequestError(code, msg)` for protocol errors; the schemas live in
+`…/sdk/dist/v1/schema/types.gen.d.ts`. `acp.ts` is built on that API — the one
+place the SDK is imported (F18).
+
+**Files as built** (all new unless noted; Biome-clean, `tsc` clean for
+`packages/cli/{src,test}/acp*`):
+
+- `packages/cli/src/acp-map.ts` (366) — pure: every shape decision
+  (`agentInfo`, `noticesAdvertised`, `promptText`, `kindOf`, `locationsOf`,
+  `eventToUpdates`, `stopReasonOf`, `PERMISSION_OPTIONS`, `permissionOutcome`,
+  `permissionRequest`, `outOfTurn`, `toolTitle`, `newMapState`).
+- `packages/cli/src/acp.ts` (395) — wiring only: ONE `PermissionBroker`
+  (`holdUntilSet`) carrying this module's `requester`, one ordered outbound
+  queue (`notify` ordered; a `sendRequest` frame is *initiated* inside the
+  chain and its response awaited outside it, so an answer never blocks the
+  queue), a runtime cache per `config.cwd`, `session/new`, `session/prompt`,
+  `session/cancel`, and EOF ⇒ `release()` every runtime, return 0.
+- `packages/cli/src/flags.ts`, `packages/cli/src/main.ts` — `ARGS.acp`
+  (no flags), `CliMode "acp"`, `SUBCOMMANDS`, `USES_MODEL acp:false`,
+  `USAGE.acp`; `main.ts:1143-1158` dispatches right after its (flag-less)
+  argument validation, before `loadConfig` — `io.out` is never handed to it,
+  `acp.ts` owns the ONE stdout writer (F6).
+
+**Design drift to record honestly.**
+
+1. **`acpId` is minted, not the tentacle uid (OD1 drift).** The controller's
+   uid exists only once the daemon has OPENED the session, and `session/new`
+   must answer with an id immediately (the create is lazy, at the first
+   `send`). So the adapter mints `acp-N`, and binds the real uid to that
+   session the moment its controller reports one; the ask path looks a session
+   up BY uid. Consequence: a `session/update` for a *foreign* turn (a wake
+   turn, another device) cannot be routed to its editor session by uid before
+   this process's own first send — F12's out-of-turn notices therefore only
+   flow for sessions this adapter has prompted. Recorded as debt for v1b
+   (`acp-sessions-resume`), which needs a stable editor-side id anyway.
+2. **No `available_commands_update` in v1a.** The capability wire carries only
+   the disabled lists (`skills`/`mcp`), never a catalogue of skill names, so
+   there is nothing to advertise. Deferred to v1b rather than inventing a
+   source.
+3. **`$/cancel_request` (F4) is not sent.** The ask's own `cancellationSignal`
+   ends it, which is the SDK's supported path; a *second* client (phone/TUI)
+   answering the same daemon-side ask reaches the adapter as a withdrawn
+   request (the `catch` in the requester) and is reported on stderr — never
+   answered twice. F4's explicit `$/cancel_request` frame is still to verify
+   against a real second client.
+
+**The journey test, and the bug it found.** `packages/cli/test/acp-rig.ts`
+(new, 272) is the plan's rig: a fake ACP editor speaking raw NDJSON (no SDK on
+the client side) over an in-memory stdio pair ↔ `acpMain` ↔ a REAL in-memory
+daemon (`createChannelPair` + `Connection` + `SessionHost`, a scripted model
+that calls `fs_write`, a daemon-side `SpyBroker`, a `dial` seam handing the
+runtime the adapter's OWN broker, and a workspace `ExecutionEnvironment` whose
+writes land on disk). `packages/cli/test/acp-journey.test.ts` drives four
+tests, all green (`bun test` → 4 pass, 24 expects, ~300 ms):
+
+- the journey (`initialize` (protocolVersion 1) → `session/new` → `session/prompt`
+  → `tool_call` → `session/request_permission` answered `once` → the tool's own
+  output and the turn's text as `session/update`s → `{stopReason:"end_turn"}`),
+  plus its end state: the file on disk holds `hello from acp`, the ask comes
+  after its own `tool_call`, its title is `fs_write hello.txt` and its
+  `sessionId` is the session's own, the daemon-side `SpyBroker` was consulted
+  once and never answered, and stderr never says `declined`;
+- **F2** two sessions, two distinct ids, and each ask carries its own
+  `sessionId` (asked in turn: observed — a second session's ask is not surfaced
+  until the first is answered, so the test answers the first, then asserts the
+  second's `sessionId` is the *other* session);
+- **F11** a prompt while a turn is suspended on its ask → JSON-RPC `-32603`;
+- **F3** a `cancelled` outcome ends the turn, `stopReason: "cancelled"`.
+
+The first version hung with no frame after `session/prompt`. Root cause found
+empirically (instrumented, not guessed): **the daemon raises a tool's
+permission BEFORE it announces the `tool_call`** to the client, while the
+adapter bound each session's uid only from the event pump — so the turn's own
+first ask was looked up by a uid no session had yet, and F2's
+"unknown session ⇒ DISMISSED" branch declined it. Fix: bind every session's
+uid at `send`'s return (after the open) and again at the requester's entry
+(`bindUids()`); the ask now finds its session before any event arrives.
+
+**Mutations (AGENTS §9, each shown red, then reverted):**
+
+- drop the await-announce (F1) → ask arrives at frame 3, `tool_call` at 4 ⇒
+  `expect(askAt).toBeGreaterThan(callAt)` red (3 vs 4);
+- drop the pre-ask uid binding (the bug above) → the ask is declined, the 5 s
+  `waitFor("session/request_permission")` red;
+- `sessionByUid` → "the LAST session" (F2) → the F2 test red;
+- a stray `process.stdout.write("stray\n")` in the `acp` dispatch (F6) →
+  `acp with stdin closed: nothing on stdout` red.
+
+**Dispatch / stdout purity.** `packages/cli/test/acp-main.test.ts` (new) runs
+the REAL entrypoint: `acp --nope` ⇒ exit 2, stdout empty, stderr names the
+option and prints `tentacle acp`; `acp` with stdin closed ⇒ exit 0, stdout
+empty (2 pass).
+
+**Suites run this round** (narrow, per AGENTS §4): `acp-map` 10, `acp-journey`
+4, `acp-main` 2, `session-hop-targets` + `remote-control-hop` + `daemon-dial` +
+`local-runtime` 167 — all pass. `bunx biome check` on all eight touched files:
+clean. `tsc --noEmit` over a scratch project including the cli's acp sources +
+tests: no error in them. The full `bun run check` is the orchestrator's merge
+step, not re-run here.
+
+**Still open (v1a gaps, not claimed as done):** F4's `$/cancel_request` (above);
+F6/F8/F10's bad-config / no-daemon / refused / skew cases (the `session/new`
+error path is wired — `RequestError(-32603, dialed.reason)` — but the
+journey rigs the dial seam as `built`, so those branches have no test yet);
+F7's latency on the `scripts/build.ts` binary; F12/F15/F16's Zed-rendering
+questions (Spike B); `available_commands_update` (deferred, above); and OD1's
+minted-id consequence (above).
 
 ## Review
 
