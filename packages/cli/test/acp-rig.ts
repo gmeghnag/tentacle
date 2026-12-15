@@ -464,11 +464,11 @@ export function fakeEditor(
 }
 
 /** The ACP `initialize` handshake a real editor sends (`clientCapabilities` real). */
-export const initialize = (id = 1): object => ({
+export const initialize = (id = 1, clientCapabilities: Record<string, unknown> = {}): object => ({
   jsonrpc: "2.0",
   id,
   method: "initialize",
-  params: { protocolVersion: 1, clientCapabilities: {} },
+  params: { protocolVersion: 1, clientCapabilities },
 });
 
 export const newSession = (id: number, cwd: string): object => ({

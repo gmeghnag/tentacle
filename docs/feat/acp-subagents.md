@@ -107,9 +107,71 @@ Cross-cutting rules the journey crosses: single broker / permission routing (chi
 
 ## Execution
 
-*— (executor), (date)*
+*— deepseek (tentacle --profile deepseek), 2026-12-15*
 
-Empty until executed.
+**Load-bearing check (repro, on `main` before any edit).** From
+`.tentacle/tmp/acp-subagents/repro.ts` (`import { eventToUpdates, newMapState } from
+"../../../packages/cli/src/acp-map.ts";`, the four events of Context's Repro):
+
+```
+tool_start ["tool_call"]
+subagent_start []
+subagent_tool ["tool_call_update"]
+subagent_end ["tool_call_update"]
+```
+
+Confirms the assumption: the events are already on the stream and only the mapping is
+missing (`subagent_start` → nothing, no `subagent_update`, no `session` content, no child
+id). No daemon, protocol or agent change.
+
+**As built, in order.**
+
+1. RED: `acp-journey.test.ts` (three v2d tests; the rig's `initialize` gained a
+   `clientCapabilities` parameter) and `acp-map.test.ts`'s flag-on start test — three
+   failing assertions on the old code (`[]` where the child shapes were expected; the
+   no-capability test passes as the v1 guard).
+2. `packages/cli/src/acp-map.ts` — `ChildSession` (`:49`), `MapState.subagents/children/
+   byAgentId/parentUid` (`:57-73`), `newMapState(notices, window?, subagents = false,
+   parentUid = "parent")` (`:75`), `subagentsAdvertised` (`:201`), `CHILD_MAP_LIMIT`
+   (`:437`), `childSessionId` (`:440`), `openChild`/`evictChild` (`:451-478`),
+   `childStopReason` (`:480`), `childUpdates` (`:521`), `settleChildren` (`:546`); the
+   four branches at `:628-715` (`subagent_start`, `subagent_tool`, `subagent_end`,
+   `background_exit`).
+3. `packages/cli/src/acp.ts` — `subagents` flag at `initialize` (`:647`), threaded into
+   `newMapState` (`:445`); `pumpUpdates` (parent list, then `childUpdates`, `:228`) used by
+   both pumps (`:407`, `:615`); `settle` at both turn ends (`:418`, `:634`).
+4. `packages/cli/src/acp-local.ts` — no change: it builds no `MapState` (grep verified;
+   only `hold` in `acp.ts` constructs one).
+5. GREEN: `bun test packages/cli/test/acp-journey.test.ts packages/cli/test/acp-map.test.ts
+   → 53 pass, 0 fail`.
+
+**Drift from Implementation (and why).**
+
+- `MapState` also carries `parentUid` and `newMapState` a fourth optional parameter: the
+  plan's child-id formula needs the parent uid, and it was not in the planned fields.
+  Default `"parent"` keeps every old caller/test unchanged; `acp.ts` always passes the uid.
+- `childUpdates` sends the end summary to the child too (as `agent_message_chunk`), per
+  Design §4; the label chunk applies `untrustedText` BEFORE appending `\n` (applying it
+  after would trim the newline, so consecutive labels would run together).
+- The 64-entry cap evicts the oldest settled child, and — if none is settled — the oldest
+  outright (otherwise the bound would not hold under 64 concurrently running children).
+- The cancel journey test's scripted tool observes `ctx.signal` and returns: a running tool
+  is never abandoned by the agent loop (it is awaited), so the tool itself must stop for
+  the turn to report `cancelled`. No production behaviour involved.
+
+**Mutation checks (§9), each reverted after the red run.**
+
+| Mutation | Named test that went red |
+|---|---|
+| child list before parent list in `pumpUpdates` | `JOURNEY v2d…` — ordering assert (child end chunk after idle), line 483 |
+| drop `await settle(...)` in the prompt turn end | `v2d: a cancelled turn settles…` — idle assertion, line 586 |
+| gate on `notices` instead of `subagents` | `JOURNEY v2d…` — `subagent_update` absent, line 454 |
+
+**Unverified.** Zed's actual behaviour (it does not declare/ render this — Spike B does
+not exist); Windows stdio (same `ndJsonStream` path, compiled-binary handshake on the
+Windows test PC). Lint on the touched files: clean (`biome check`, formatted).
+Typecheck of `packages/cli` shows no error in a touched file (per-package `tsc` has
+pre-existing unrelated `@tentacle/protocol` path noise); full gate is the orchestrator's.
 
 ## Review
 

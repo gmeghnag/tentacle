@@ -12,8 +12,10 @@ import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { StreamEvent, Tool } from "@tentacle/core";
 import { MAX_IMAGE_BYTES } from "@tentacle/protocol";
 import { ToolRegistry, fsEditTool } from "@tentacle/tools";
+import { z } from "zod";
 import {
   type Frame,
   Scripted,
@@ -358,5 +360,239 @@ test("acp-images: a cancel during the upload answers cancelled and starts no tur
 
   expect((await rig.reply(3)).result).toMatchObject({ stopReason: "cancelled" });
   expect(model.seen).toHaveLength(0);
+  expect(await rig.close()).toBe(0);
+}, 20000);
+
+// ---------------------------------------------------------------------------
+// v2d — sub-agents as ACP child sessions. A client that DECLARED `subagents`
+// sees the `agent_task` child as its own session (announced before any traffic
+// naming it, progress addressed to the child id); one that did not sees v1
+// byte for byte. Crosses permission routing (the child's ask stays on the
+// parent call) and forward compat (the capability gate).
+// ---------------------------------------------------------------------------
+
+/** A scripted `agent_task`: one child whose progress is its labels. */
+const scriptedTask = (labels: readonly string[]): Tool => ({
+  name: "agent_task",
+  description: "a scripted child agent",
+  inputSchema: z.object({}),
+  permission: "ask",
+  async execute(_input, ctx) {
+    ctx.emitProgress?.({ kind: "subagent_start", agentType: "explore", description: "find x" });
+    for (const label of labels) {
+      ctx.emitProgress?.({ kind: "subagent_tool", label });
+    }
+    ctx.emitProgress?.({ kind: "subagent_end", toolUses: labels.length, stopReason: "end_turn" });
+    return { content: "the child finished" };
+  },
+});
+
+const taskCall = (id: string, name = "agent_task"): StreamEvent => ({
+  type: "tool_call",
+  toolCall: { id, name, arguments: "{}" },
+});
+
+interface SeenUpdate {
+  readonly sessionId?: string;
+  readonly update: {
+    readonly sessionUpdate?: string;
+    readonly sessionId?: string;
+    readonly state?: { readonly state?: string; readonly stopReason?: unknown };
+    readonly content?: unknown;
+  };
+}
+
+const updatesOf = (rig: { readonly frames: readonly Frame[] }): SeenUpdate[] =>
+  rig.frames
+    .filter((frame) => frame.method === "session/update")
+    .map((frame) => ({
+      sessionId: frame.params?.sessionId as string | undefined,
+      update: (frame.params?.update ?? {}) as SeenUpdate["update"],
+    }));
+
+test("JOURNEY v2d: a declared subagents client sees the child as its own ACP session", async () => {
+  const rig = await startAcpRig(
+    () =>
+      new Scripted([
+        [taskCall("c1"), done],
+        [text("all done"), done],
+      ]),
+    { tools: new ToolRegistry().register(scriptedTask(["fs_read a.ts", "fs_read b.ts"])) },
+  );
+
+  await rig.send(initialize(1, { subagents: {} }));
+  await rig.reply(1);
+  await rig.send(newSession(2, rig.dir));
+  const parent = String((await rig.reply(2)).result?.sessionId);
+
+  await rig.send(prompt(3, parent, "delegate this"));
+  // The child's ask is the parent call's own (permission routing unchanged).
+  const ask = await rig.frameOf("session/request_permission");
+  expect((ask.params as { sessionId?: string }).sessionId).toBe(parent);
+  expect((ask.params?.toolCall as { toolCallId?: string }).toolCallId).toBe("c1");
+  await rig.send(allowOnce(ask.id));
+  expect((await rig.reply(3)).result).toMatchObject({ stopReason: "end_turn" });
+  expect(await rig.close()).toBe(0);
+
+  const child = `${parent}.sa.c1`;
+  const updates = updatesOf(rig);
+  const at = (check: (seen: SeenUpdate) => boolean): number => updates.findIndex(check);
+  const callAt = at((seen) => seen.update.sessionUpdate === "tool_call");
+  const startAt = at(
+    (seen) =>
+      seen.update.sessionUpdate === "subagent_update" &&
+      seen.update.sessionId === child &&
+      seen.update.state?.state === "running",
+  );
+  const refAt = at(
+    (seen) =>
+      seen.update.sessionUpdate === "tool_call_update" &&
+      JSON.stringify(seen.update.content ?? []).includes(`"sessionId":"${child}"`),
+  );
+  expect(callAt).toBeGreaterThanOrEqual(0);
+  // The announcement precedes the `session` reference that names the child.
+  expect(startAt).toBeGreaterThan(callAt);
+  expect(refAt).toBeGreaterThan(startAt);
+
+  // The child's labels are addressed to the child session, never the parent.
+  const chunks = updates
+    .map((seen, index) => ({ seen, index }))
+    .filter(({ seen }) => seen.sessionId === child);
+  // Two label chunks, then the end summary (the child's view of its own end).
+  expect(chunks.length).toBe(3);
+  for (const { seen } of chunks) {
+    expect(seen.update.sessionUpdate).toBe("agent_message_chunk");
+  }
+  expect(JSON.stringify(chunks.map(({ seen }) => seen.update.content))).toContain("fs_read a.ts");
+  expect(JSON.stringify(chunks.map(({ seen }) => seen.update.content))).toContain("fs_read b.ts");
+
+  // A child update always follows its parent list: the idle snapshot comes
+  // before the child's own summary chunk (the caller sends parent first).
+  const idleAt = at(
+    (seen) =>
+      seen.update.sessionUpdate === "subagent_update" &&
+      seen.update.sessionId === child &&
+      seen.update.state?.state === "idle" &&
+      seen.update.state?.stopReason === "end_turn",
+  );
+  const last = chunks[chunks.length - 1]?.index ?? -1;
+  const labels = chunks.filter(({ seen }) =>
+    JSON.stringify(seen.update.content).includes("fs_read"),
+  );
+  expect(labels.length).toBe(2);
+  expect(idleAt).toBeGreaterThan(labels[labels.length - 1]?.index ?? -1);
+  // Parent list first: the child's end chunk follows the idle snapshot.
+  expect(last).toBeGreaterThan(idleAt);
+  expect(JSON.stringify(updates.map(({ update }) => update))).toContain(
+    "sub-agent ended (end_turn) · 2 tool uses",
+  );
+  // Nothing the parent still shows today disappeared.
+  expect(JSON.stringify(updates.map(({ update }) => update))).toContain("all done");
+}, 20000);
+
+test("v2d: a client that did not declare subagents sees only the v1 shapes", async () => {
+  const rig = await startAcpRig(
+    () =>
+      new Scripted([
+        [taskCall("c1"), done],
+        [text("all done"), done],
+      ]),
+    { tools: new ToolRegistry().register(scriptedTask(["fs_read a.ts", "fs_read b.ts"])) },
+  );
+  await rig.send(initialize());
+  await rig.reply(1);
+  await rig.send(newSession(2, rig.dir));
+  const parent = String((await rig.reply(2)).result?.sessionId);
+  await rig.send(prompt(3, parent, "delegate this"));
+  const ask = await rig.frameOf("session/request_permission");
+  await rig.send(allowOnce(ask.id));
+  expect((await rig.reply(3)).result).toMatchObject({ stopReason: "end_turn" });
+  expect(await rig.close()).toBe(0);
+
+  const updates = updatesOf(rig);
+  // Byte for byte v1: no child session is ever named.
+  expect(updates.every((seen) => seen.sessionId === parent)).toBe(true);
+  expect(updates.some((seen) => seen.update.sessionUpdate === "subagent_update")).toBe(false);
+  expect(JSON.stringify(updates.map(({ update }) => update))).not.toContain(".sa.");
+  // The labels and the summary still ride the parent call, as before.
+  expect(JSON.stringify(updates.map(({ update }) => update))).toContain("fs_read a.ts");
+  expect(JSON.stringify(updates.map(({ update }) => update))).toContain(
+    "sub-agent ended (end_turn) · 2 tool uses",
+  );
+}, 20000);
+
+test("v2d: a cancelled turn settles the open child idle/cancelled; a child id is unknown", async () => {
+  let release = (): void => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const held: Tool = {
+    name: "agent_task",
+    description: "a child that never finishes by itself",
+    inputSchema: z.object({}),
+    permission: "none",
+    async execute(_input, ctx) {
+      ctx.emitProgress?.({ kind: "subagent_start", agentType: "explore", description: "find x" });
+      ctx.emitProgress?.({ kind: "subagent_tool", label: "fs_read a.ts" });
+      // A running tool is awaited (the agent never abandons it): it must stop
+      // itself when the turn is cancelled, then the loop reports `cancelled`.
+      await new Promise<void>((resolve) => {
+        if (ctx.signal.aborted) {
+          resolve();
+          return;
+        }
+        ctx.signal.addEventListener("abort", () => resolve(), { once: true });
+        void gate.then(() => resolve());
+      });
+      if (ctx.signal.aborted) {
+        return { content: "cancelled" };
+      }
+      ctx.emitProgress?.({ kind: "subagent_end", toolUses: 1, stopReason: "end_turn" });
+      return { content: "late" };
+    },
+  };
+  const rig = await startAcpRig(
+    () =>
+      new Scripted([
+        [taskCall("c1"), done],
+        [text("after the cancel"), done],
+      ]),
+    { tools: new ToolRegistry().register(held) },
+  );
+  await rig.send(initialize(1, { subagents: {} }));
+  await rig.reply(1);
+  await rig.send(newSession(2, rig.dir));
+  const parent = String((await rig.reply(2)).result?.sessionId);
+  const child = `${parent}.sa.c1`;
+
+  await rig.send(prompt(3, parent, "delegate this"));
+  // The child's chunk proves its tool is executing; no sleep is involved.
+  await rig.waitFor(
+    () =>
+      updatesOf(rig).find(
+        (seen) => seen.sessionId === child && seen.update.sessionUpdate === "agent_message_chunk",
+      ),
+    "the child's progress chunk",
+  );
+  await rig.send({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId: parent } });
+  expect((await rig.reply(3)).result).toMatchObject({ stopReason: "cancelled" });
+  release();
+
+  const idle = updatesOf(rig).find(
+    (seen) =>
+      seen.sessionId === child &&
+      seen.update.sessionUpdate === "subagent_update" &&
+      seen.update.state?.state === "idle",
+  );
+  expect(idle?.update.state?.stopReason).toBe("cancelled");
+
+  // The child id never reached the daemon's session table.
+  await rig.send(prompt(4, child, "hello child"));
+  const refused = await rig.reply(4);
+  expect(refused.error?.code).toBe(-32602);
+  expect(refused.error?.message).toContain("unknown session");
+  // The turn slot was freed: the parent takes an ordinary prompt next.
+  await rig.send(prompt(5, parent, "again"));
+  expect((await rig.reply(5)).result).toMatchObject({ stopReason: "end_turn" });
   expect(await rig.close()).toBe(0);
 }, 20000);
