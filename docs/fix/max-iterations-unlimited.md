@@ -252,7 +252,104 @@ the five opt-in skips.
 
 ## Execution
 
-*— pending*
+*— claude-opus-5-5, 2026-12-15*
+
+All six Implementation steps done, in order; no drift from the Design.
+
+**Load-bearing check re-run first (holds).** `bun test packages/agent/test/agent.test.ts -t "maxIterations"`
+→ 3 pass, 0 fail, including "maxIterations -1 runs unbounded until the turn
+ends on its own": `-1` already means unlimited in the loop, so only the default
+moved. The config schema/env paths accepting `-1` were re-read at the cited
+lines and are unchanged.
+
+**Repro, before (unchanged code):**
+
+```
+resolved maxIterations (nothing set): 16 source: default
+Agent with no maxIterations: tool rounds run = 16 turn_end = max_iterations
+```
+
+**After the fix (same script):**
+
+```
+resolved maxIterations (nothing set): -1 source: default
+Agent with no maxIterations: tool rounds run = 20 turn_end = end_turn
+```
+
+### Slice 1 — config default: DONE
+
+- `packages/config/src/defaults.ts:11-13` — `DEFAULT_MAX_ITERATIONS = -1` plus
+the one-line doc comment.
+- `packages/config/test/resolve.test.ts:34-37` — in "falls back to built-in
+defaults when nothing is set": `toBe(-1)` and `sources.maxIterations === "default"`.
+**RED** on the old code (`Expected: -1 / Received: 16` at :35), green after the
+constant moved.
+
+### Slice 2 — agent fallback: DONE
+
+- `packages/agent/src/agent.ts:2` — one merged import
+(`{ DEFAULT_MAX_ITERATIONS, type SkillInfo }`) instead of a second literal
+(orchestrator D1): the 16 cannot drift back in.
+- `packages/agent/src/agent.ts:1890` — `?? DEFAULT_MAX_ITERATIONS`.
+- `packages/agent/src/agent.ts:723` — doc comment now "Absent or `-1` = unlimited;
+a positive value caps the rounds."
+- `packages/agent/test/agent.test.ts:174-196` — new test "an Agent built without
+maxIterations is unlimited" (20 echo rounds then `text`+`done`, no
+`maxIterations`). **RED** on the old code: `Expected length: 20 / Received
+length: 16` at :193; green after the fallback moved.
+
+### Slice 3 — config docs: DONE
+
+- `packages/config/src/key-docs.ts:1051,1061-1062` — summary "(-1 = unlimited)",
+details now say `-1` is the default; `sample`/`example` left as positive caps.
+- `packages/config/src/schema.ts:525` — comment aligned (no behaviour change).
+- `docs/guide/configuration.md:68` — regenerated with `bun run docs:config`
+(`| maxIterations | TENTACLE_MAX_ITERATIONS | -1 | Max model/tool iterations per
+turn (-1 = unlimited). |`); the block was not hand-edited.
+`packages/config/test/readme-config-table.test.ts` → 8 pass, 0 fail.
+
+### Explicit caps still work: DONE (unchanged, green)
+
+`packages/agent/test/agent.test.ts` "stops at maxIterations when the model never
+ends the turn" (cap 2), "delivers a final tools-less summary turn …", the `-1`
+test; `packages/config/test/resolve.test.ts:185-194` (env `0`/garbage → default,
+env `-1` accepted); `packages/agent/test/hooks-turn.test.ts` (`[16, -1]`) → 20
+pass, 0 fail.
+
+### Failure-mode 1 check (tests relying on the implicit 16): DONE — none found
+
+`bun test packages/agent/test packages/config/test` → 2103 pass, 0 fail, 8.65 s
+(no timeout/hang). No test had to be given an explicit `maxIterations`.
+`rg` for an iteration-16 assertion finds only historical fixtures
+(`config/test/fixtures/former-defaults/*.txt`), a `config-edit` fixture string
+(user content, not a default) and `hooks-turn.test.ts`'s explicit `16`.
+
+### Non-vacuity by mutation (§9)
+
+- `agent.ts:1890` back to `?? 16` → the new agent test **fails**
+(`Expected length: 20 / Received length: 16`); reverted.
+- `defaults.ts:11` back to `16` → the resolve test **fails**
+(`Expected: -1 / Received: 16`); reverted.
+
+### Changelog
+
+`changelog.d/max-iterations-unlimited.changed.md` — the one bullet from Design
+step 6. `CHANGELOG.md` untouched.
+
+### Gate
+
+Not run here (the orchestrator runs `bun run check` after this agent).
+Targeted: `bunx biome check` on all six changed files → clean. `bun test
+packages/agent/test packages/config/test` green (above). `bun test
+packages/client/test packages/tui/test` → 4913 pass, **2 fail**, both the
+pre-existing worktree environment error `Cannot find module '@tentacle/core'
+from apps/mobile/src/transcript*.ts` (this worktree has no
+`apps/mobile/node_modules`; the tests that import mobile source are
+`client/test/{chart-args-roundtrip,mcp-visual-journey,web-link}.test.ts` and the
+`app-shell*`/`shell-*`/`notice-wording` TUI tests). Import-time resolution, not
+an assertion — unrelated to this change; the orchestrator's gate decides.
+
+No live/real-target use applies (a built-in default; no device path).
 
 ## Review
 
