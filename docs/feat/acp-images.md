@@ -295,4 +295,53 @@ names it (that is the owner's one real end-to-end use, §10).
 
 ## Review
 
-*— pending*
+**Verdict: REQUEST-CHANGES** (one MEDIUM, test-only; the code holds).
+
+**Findings**
+1. **MEDIUM — the per-mode cap pre-flight (OD2) is untested.** `packages/cli/src/acp.ts:508-515`
+   (the `image.bytes.length > mode.maxBytes` loop). Mutation: disable it → all 45
+   tests in the three touched files stay green. Scenario: a daemon whose image
+   policy `maxBytes` is below 15 MiB gets a 2-image prompt whose 2nd image is
+   over that cap. Without the loop, image 1 is uploaded, then `attachImage`
+   throws `RangeError` → `-32602`: still loud, but a blob is left orphaned in the
+   session store. That is the property OD2 and the Failure-modes row "An image
+   over this mode's cap … Zero frames" promise, and nothing pins it. Fix: one
+   journey test (rig `images: {source: "store", maxBytes: <small>}`, 2 images with
+   the 2nd over the cap) asserting `-32602` with the cap, and no `blob/open` frame
+   (count it with the `gateBlobOpen` channel wrapper) — red with the loop disabled.
+
+**Gate (touched files only, as briefed):** `bun test acp-map/acp-journey/acp-local`
+45 pass / 0 fail; `bun run lint` clean (3695 files); `bun run typecheck` clean.
+Full `bun run check` not run by this review.
+
+**Mutations (each reverted; `git status` empty afterwards):**
+- M1 drop `attachments` from `send` → JOURNEY red ✔.
+- M2 `abortedNow` branch disabled → cancel-during-upload test red ✔.
+- M3 `mode.kind === "off"` pre-flight disabled → green: an equivalent mutant
+  (`RemoteClient.attachImage` throws `ImagesUnavailableError` before any frame,
+  mapped to the same `-32602`), so not a finding.
+- M4 mode-cap loop disabled → green → finding 1.
+
+**Premises:** `attachImage` checks mode/size/ref before any frame
+(`client/src/remote-client.ts:3384-3420`) TRUE; capabilities are re-read on every
+handshake (`remote-client.ts:4469`) and the daemon place dials before
+`session/new` (`acp.ts:738`), so `imageInput()` is never read pre-handshake TRUE;
+`--local` wrapper forwards `imageInput`/`attachImage` (`local-runtime.ts:955-963`) TRUE.
+
+**Attacks tried (no finding):** strict base64 edge cases (`====`, `A===`,
+`AB=C` all refused by the linear scan); size estimate vs padding; a second prompt
+during the upload (`session.turn` set first → `-32603`, tested); a `RequestError`
+now passes the turn's catch unwrapped (only this module's refusals or the SDK's
+own, never daemon text); no wire/protocol/on-disk change, so no `protocol.d/` note
+needed; §7 pod trust untouched (daemon and in-process places only); privacy scan
+of the whole diff: no IPs, user/host names or key paths.
+
+**Open (not findings):** Zed's real image block shape (Spike B), Windows stdio
+with a large line, and the §10 live use are unverified — the task stays in
+execution until the owner's one real paste in Zed is recorded.
+
+**Executor:** plan followed closely, honest Execution notes, deterministic gate
+(no sleeps) in the cancel test. Reviewer is a different model family from the
+executor (DeepSeek).
+
+*— claude-opus-5-5, 2026-12-15*
