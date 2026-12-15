@@ -216,7 +216,7 @@ Expected: `low` ≤ 768 px with no `HIGH_ONLY_NOTE`, and the region is an `image
 |---|---|---|
 | Mac worker (TUI) | converted (≤ 4032 px, ≤ 1568 on OpenAI-compatible) → JPEG in the store; `image_view` `low`/`region` work | TUI converts (≤ 2048 px) → JPEG ref |
 | `serve` on macOS, phone or `connect` | same as the worker, on the serve host | phone: converts on the device (unchanged); a Mac `connect` TUI: converts on the laptop |
-| `serve` on Linux | refused: «… this host (linux) has none — convert it to JPEG first» | phone: unchanged (works); a Mac `connect` TUI converts on the laptop (works); a Linux TUI: refused with the D6 sentence |
+| `serve` on Linux | converted with the decoder the user installed (`heif-dec`/`heif-convert`, or `ffmpeg` 8.1+) in a child bounded in time and memory, confined by `bwrap` where the host allows it; with none installed: «no HEIC decoder on this host: install libheif …» — `docs/fix/heic-linux.md` | phone: unchanged (works); a Mac `connect` TUI converts on the laptop (works); a Linux TUI: converted the same way |
 | Pod (`run`/`attach`) | no store → today's text path, unchanged (F8 of image-files) | the laptop TUI converts (Mac) → JPEG ref (works), the same as a JPEG attach today |
 | Sub-agent, `images:false`, no vision | unchanged (no image branch) | n/a |
 

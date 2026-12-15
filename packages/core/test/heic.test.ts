@@ -7,6 +7,7 @@ import { describe, expect, test } from "bun:test";
 import {
   HEIC_ATTACH_MAX_EDGE,
   HEIC_FILE_MAX_EDGE,
+  HEIC_NO_DECODER_LINUX,
   type HeicOps,
   checkHeicOutput,
   convertHeicWith,
@@ -14,6 +15,7 @@ import {
   heicJpegName,
   heicTarget,
   imageOverCapReason,
+  readHeifSize,
 } from "../src/index.ts";
 
 const read = async (path: string) =>
@@ -191,6 +193,52 @@ describe("convertHeicWith", () => {
     expect(result).toEqual({
       refused: "the HEIC is corrupt or truncated (its decoded JPEG is not whole)",
     });
+  });
+});
+
+describe("readHeifSize", () => {
+  test("the primary item's stored size and quarter turn, from the boxes alone", async () => {
+    expect(readHeifSize(await read("heic/small-orient-1.heic"))).toEqual({
+      w: 64,
+      h: 48,
+      rotation: 0,
+    });
+    expect(readHeifSize(await read("heic/small-orient-6.heic"))).toEqual({
+      w: 64,
+      h: 48,
+      rotation: 270,
+    });
+  });
+
+  test("every truncation is no size or the same size, never a throw", async () => {
+    const whole = await read("heic/small-orient-1.heic");
+    expect(whole.length).toBeGreaterThan(16);
+    for (let prefix = 0; prefix < whole.length; prefix += 16) {
+      const size = readHeifSize(whole.subarray(0, prefix));
+      // A prefix may hold every box the answer needs (the image data follows
+      // `meta`); what it may never do is invent another picture or throw.
+      if (size !== undefined) {
+        expect(size).toEqual({ w: 64, h: 48, rotation: 0 });
+      }
+    }
+    // A prefix that cuts the `meta` box off (it ends before the image data).
+    expect(readHeifSize(whole.subarray(0, 1008))).toBeUndefined();
+    expect(readHeifSize(whole.subarray(0, whole.length - 1))).toEqual({
+      w: 64,
+      h: 48,
+      rotation: 0,
+    });
+  });
+
+  test("not a HEIF, an empty buffer and a box past the buffer are no size", async () => {
+    expect(readHeifSize(new Uint8Array())).toBeUndefined();
+    expect(readHeifSize(new Uint8Array([1, 2, 3, 4]))).toBeUndefined();
+    expect(readHeifSize(await read("jpeg/small-baseline.jpg"))).toBeUndefined();
+    const whole = await read("heic/small-orient-1.heic");
+    const lying = new Uint8Array(whole);
+    // The first box (`ftyp`) claims more bytes than the file holds.
+    lying.set([0x00, 0x00, 0x10, 0x00], 0);
+    expect(readHeifSize(lying)).toBeUndefined();
   });
 });
 

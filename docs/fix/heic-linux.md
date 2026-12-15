@@ -82,24 +82,26 @@ Decision rules: if `heif-dec` has a resize option, D2's heif-dec row uses it and
 | Decoder | `toJpeg(undefined)` | `toJpeg(edge)` |
 |---|---|---|
 | `heif-dec` / `heif-convert` | `<abs> <quality flag pinned at Step 0> 80 in.heic out-k.jpg` | as left, then **D2b** (unless Step 0 finds a resize option) |
-| `ffmpeg` | `<abs> -nostdin -hide_banner -loglevel error -i in.heic -frames:v 1 -q:v 3 -y out-k.jpg` | the same plus `-vf scale=<edge>:<edge>:force_original_aspect_ratio=decrease` before `-q:v` |
+| `ffmpeg` (≥ 8.1, D1c) | `<abs> -nostdin -hide_banner -loglevel error -protocol_whitelist file -i in.heic -frames:v 1 -q:v 3 -y out-k.jpg` | the same plus `-s <W>x<H>` before `-frames:v`, W/H the DISPLAYED size scaled to longest side `edge` (D2c's `rotation` swaps them for 90/270) |
 
-`80` is `HEIC_JPEG_QUALITY` (`heic.ts:24`). ffmpeg's mjpeg `-q:v` is a codec scale, not 0–100 (`ffmpeg.1:2076-2077`); `3` is chosen as «high», and the byte cap is still governed by `convertHeicWith`'s ×0.75 steps. Add `-protocol_whitelist file` before `-i` only if Step 0 shows the option. A box of `edge×edge` with `decrease` makes the longest side exactly `edge` (checked anyway by `checkHeicOutput`).
+`80` is `HEIC_JPEG_QUALITY` (`heic.ts:24`). ffmpeg's mjpeg `-q:v` is a codec scale, not 0–100 (`ffmpeg.1:2076-2077`); `3` is chosen as «high», and the byte cap is still governed by `convertHeicWith`'s ×0.75 steps. `-protocol_whitelist file` is present (Step 0). **`-s`, not `-vf` (Step 0, ffmpeg 8.1):** a grid HEIC is composed through an internal complex filtergraph, so `-vf` is rejected («Simple and complex filtering cannot be used together») and `-filter_complex "[0:v:0]…"` selects ONE 512×512 tile (it upscaled to 2048×2048). `-s WxH` produces exactly that frame (verified 1024×768, 2048×1536, 2048×1536 on 12/24/48 MP grids) and does not preserve aspect by itself — hence the exact dims from D2c, never a square box.
 
-**D2b — heif-dec has no resize (expected; Step 0 decides): downscale in-process with image_view's existing pieces.** Decode once at full size with heif-dec, then `readJpegHeader` → `decodeJpeg` (its `MAX_JPEG_DECODE_BYTES` budget refuses an oversize decode with its own sentence) → apply the header's orientation like `image-view.ts` `jpegPart` (`:443-457`) → `renderRegionWith` over the whole picture at `maxEdge: edge`, `maxBytes: MAX_IMAGE_BYTES` (so `convertHeicWith` keeps owning the byte steps) → `createJpegEncoder`. A PNG fallback (`image-codecs.ts:84-85`) is refused (`the HEIC could not be converted (no JPEG encoder)`). Factor the shared decode-orient-render steps of `makeFromJpeg` into one exported helper in `image-view.ts` (e.g. `downscaleJpeg(bytes, edge)`) rather than copying them. This decodes a decoder's output in our process: the same class of input `image_view` already decodes from any workspace JPEG, behind the same budget — no new trust class.
+**D1c — ffmpeg version floor 8.1 (Step 0).** ffmpeg 7.1.6 (Debian 13) and 8.0 expose every grid tile as its own 512×512 video stream (48 streams; `-frames:v 1` writes one tile), and 7.1 also ignores `irot`; 8.1 composes the full 4032×3024 and rotates. Ubuntu 24.04's ffmpeg 6.1.1 cannot open a HEIC at all. So a found `ffmpeg` is usable only when `<abs> -hide_banner -version` says `ffmpeg version X.Y` with X.Y ≥ 8.1; the check is a bounded child (`env: {}`) and its answer is memoized per resolved path for the converter's life. Below the floor it is treated as absent (D4's sentence names the floor).
 
-**D2c — Size without a decoder dialect: a pure `readHeifSize(bytes)` in `core/src/heic.ts`.** It walks the ISO-BMFF boxes `meta` → `pitm` (the primary item id) → `iprp`/`ipco` (properties) + `ipma` (associations) and returns the `ispe` width/height associated with the primary item (for a grid, the grid item's own `ispe` is the full picture). Bounded: box sizes checked against the buffer, at most N boxes / associations, 64-bit sizes and size-0 handled, anything unexpected → `undefined` (which `heicTarget` turns into «corrupt (no readable size)», `heic.ts:83-84`). The Linux `HeicOps.size()` is `readHeifSize(bytes)` — no child for the size, no `heif-info`/`ffprobe` output to parse. A lying `ispe` is caught by `checkHeicOutput`. Rotation (`irot`) does not change the longest side or the pixel count, which is all `heicTarget` uses (`heic.ts:86-93`).
+**D2b — heif-dec has no resize (confirmed by Step 0: `-q`/`--quality` only): downscale in-process with image_view's existing pieces.** Decode once at full size with heif-dec, then `readJpegHeader` → `decodeJpeg` (its `MAX_JPEG_DECODE_BYTES` budget refuses an oversize decode with its own sentence) → apply the header's orientation like `image-view.ts` `jpegPart` (`:443-457`) → `renderRegionWith` over the whole picture at `maxEdge: edge`, `maxBytes: MAX_IMAGE_BYTES` (so `convertHeicWith` keeps owning the byte steps) → `createJpegEncoder`. A PNG fallback (`image-codecs.ts:84-85`) is refused (`the HEIC could not be converted (no JPEG encoder)`). Factor the shared decode-orient-render steps of `makeFromJpeg` into one exported helper in `image-view.ts` (e.g. `downscaleJpeg(bytes, edge)`) rather than copying them. This decodes a decoder's output in our process: the same class of input `image_view` already decodes from any workspace JPEG, behind the same budget — no new trust class.
+
+**D2c — Size without a decoder dialect: a pure `readHeifSize(bytes)` in `core/src/heic.ts`.** It walks the ISO-BMFF boxes `meta` → `pitm` (the primary item id) → `iprp`/`ipco` (properties) + `ipma` (associations) and returns the `ispe` width/height associated with the primary item (for a grid, the grid item's own `ispe` is the full picture: 4032×3024 for the 8×6/512 sample, Step 0), plus the primary item's `irot` as `rotation` (0/90/180/270; fixture `small-orient-6` is 64×48 stored, 270 → displayed 48×64). Bounded: box sizes checked against the buffer, at most N boxes / associations, 64-bit sizes and size-0 handled, anything unexpected → `undefined` (which `heicTarget` turns into «corrupt (no readable size)», `heic.ts:83-84`). The Linux `HeicOps.size()` is `readHeifSize(bytes)` — no child for the size, no `heif-info`/`ffprobe` output to parse. A lying `ispe` is caught by `checkHeicOutput`. `heicTarget` only needs the longest side (rotation-invariant), but ffmpeg's `-s` needs the DISPLAYED box, which is why `rotation` is returned.
 
 **D3 — Confinement and caps of each child.**
 - `env: {}`, `stdin: "ignore"`, `stdout`/`stderr: "pipe"`, `cwd` = the fresh `mkdtemp(join(realpath(os.tmpdir()), "tentacle-heic-"))` dir (Linux has no `DARWIN_USER_TEMP_DIR`; `tmpRoot` stays injectable); the bytes are written there as `in.heic` (`heic-convert.ts:247-251` pattern); removed in `finally` (`:281-284`).
-- **Memory cap (no root):** the decoder runs as `/bin/sh -c 'ulimit -v <KiB> && exec "$0" "$@"' <decoder argv…>`. The decoder argv are positional parameters, never interpolated into the script. `<KiB>` = new `HEIC_DECODER_MEMORY_BYTES / 1024`, `HEIC_DECODER_MEMORY_BYTES = 2 GiB` of address space (a 64 MP RGBA frame is ~256 MB; ffmpeg's thread arenas need headroom — Step 0's 12 MP tiled sample must convert under it, else raise it and record why). If `ulimit -v` fails, `&&` stops the run: fail closed on the cap, the refusal quotes the shell's line. (`prlimit --as=` is NOT used: util-linux is not on every minimal image, `sh` is.)
+- **Memory cap (no root):** the decoder runs as `/bin/sh -c 'ulimit -v <KiB> && exec "$0" "$@"' <decoder argv…>`. The decoder argv are positional parameters, never interpolated into the script. `<KiB>` = new `HEIC_DECODER_MEMORY_BYTES / 1024`, **`HEIC_DECODER_MEMORY_BYTES = 4 GiB`** of address space. Step 0 raised it from 2 GiB: 12 MP grids convert under 2 GiB, but a 24 MP grid (5712×4284, 8×7 tiles) is OOM-killed at 2 GiB (`xstack` binds every tile at once) in ffmpeg 8.1 — it needs ≥ 3 GiB, and a 48 MP grid `-s 2048×1536` converts at 4 GiB. `heif-dec` needs far less (a 48 MP conversion passes 2 GiB). If `ulimit -v` fails, `&&` stops the run: fail closed on the cap, the refusal quotes the shell's line. (`prlimit --as=` is NOT used: util-linux is not on every minimal image, `sh` is.)
 - **bwrap when present and working:** found by the same D1b lookup (`bwrap`). Its usability is probed once per process (`bwrap <D3 flags> -- /bin/true`, exit 0 within the timeout); a positive result is memoized, a negative one too (logged nowhere; Ink may own the terminal). When usable the argv becomes `bwrap --unshare-all --die-with-parent --new-session --clearenv --ro-bind /usr /usr --ro-bind-try /bin /bin --ro-bind-try /lib /lib --ro-bind-try /lib64 /lib64 --ro-bind-try /etc/ld.so.cache /etc/ld.so.cache --ro-bind-try <decoder's dir> <decoder's dir> --dev /dev --proc /proc --bind <work> <work> --chdir <work> -- /bin/sh -c '…' …` (flag spellings pinned at Step 0 from `bwrap --help`). `--unshare-all` includes the network namespace: no network; the user's home is not mounted, so the decoder cannot read the user's files; it writes only in `<work>`.
 - **Without bwrap**: the same child, unconfined by namespaces but still: no network use is needed or requested, env empty, cwd = our temp dir, no user path in argv, memory cap, 20 s SIGKILL, gate of 2, strict output checks. **This deliberately differs from macOS H3 («never an unconfined run»)**: the owner's instruction is «use bwrap when present, never require it». The doc of the converter says which mode ran nowhere user-visible; Notes keeps the residual risk.
 - Timeout: per child, `HEIC_CONVERT_TIMEOUT_MS` (reuse `runSips`'s body as a generic `runChild(spawn, argv, dir, timeoutMs)`; `runSips` becomes a thin wrapper so the macOS argv is unchanged).
 - Output: `readOutput(join(work, "out-k.jpg"))` unchanged (`heic-convert.ts:177-205`).
 
 **D4 — The refusals (one sentence each, no file name; callers prefix it).**
-- No decoder found: `no HEIC decoder on this host: install libheif (heif-dec) or ffmpeg to read HEIC` → `fs_read`: `<name>: no HEIC decoder on this host: install …`; attach: `cannot attach <path>: no HEIC decoder …`. New constant `HEIC_NO_DECODER_LINUX` in `core/src/heic.ts` (one truth, pinned by test).
+- No decoder found (or an ffmpeg below D1c's floor): `no HEIC decoder on this host: install libheif (heif-dec; on Ubuntu also libheif-plugin-libde265) or ffmpeg 8.1 or newer to read HEIC` → `fs_read`: `<name>: no HEIC decoder …`; attach: `cannot attach <path>: no HEIC decoder …`. New constant `HEIC_NO_DECODER_LINUX` in `core/src/heic.ts` (one truth, pinned by test). Step 0: Ubuntu 24.04's `libheif-examples` alone has `heif-convert` but fails `Unsupported feature: Unsupported codec` without that plugin, so the hint must name it.
 - Timeout: today's `the HEIC took over 20 s to decode` (`heic-convert.ts:162`).
 - Non-zero exit: today's `the HEIC could not be decoded (<first stderr line>)` (`:130-132`, `:164-166`).
 - The undefined-converter sentences (`image-file.ts:156-159`, `attach-files.ts:220-223`) stay for Windows and a Mac without `sandbox-exec`: unchanged.
@@ -118,7 +120,7 @@ Recommended options taken under the owner's delegation (none weakens an AGENTS �
 
 1. `packages/core/src/heic.ts` — `readHeifSize`, `HEIC_NO_DECODER_LINUX`, `HEIC_DECODER_MEMORY_BYTES`; module comment: the decoder is the host's (macOS `sips`, Linux `heif-dec`/`ffmpeg`). Export from `packages/core/src/index.ts` if `heic.ts` exports are listed there explicitly.
 2. `packages/tools/src/image-view.ts` — extract the decode-orient-render steps of `makeFromJpeg` into an exported `downscaleJpeg` (no behaviour change for `image_view`).
-3. `packages/tools/src/heic-convert.ts` — generic `runChild`; `createHeicConverter`; `createLinuxHeicConverter` (deps: `platform`, `exists`, `spawn`, `tmpRoot`, `timeoutMs`, `pathEnv`); `defaultHeicConverter` dispatches. If the file grows past ~450 lines, put the Linux half in `heic-convert-linux.ts` importing the shared `gated`/`runChild`/`readOutput` (one gate).
+3. `packages/tools/src/heic-convert.ts` — generic `runChild` (in a shared `heic-child.ts` with `gated`/`readOutput`/`errorLine`/`undecodable`, since the Linux half pushes the converter past ~450 lines); `createHeicConverter`; `defaultHeicConverter` dispatches. `packages/tools/src/heic-convert-linux.ts` — `createLinuxHeicConverter` (deps: `platform`, `exists`, `spawn`, `tmpRoot`, `timeoutMs`, `pathEnv`, `encode` for T9).
 4. `packages/tools/src/index.ts` — exports.
 5. Tests (below). 6. `changelog.d/heic-linux.fixed.md` (text in the header). 7. `docs/feat/image-heic.md` D7 «`serve` on Linux» row → one line pointing here (legacy doc kept truthful).
 
@@ -141,6 +143,8 @@ No protocol, daemon, client, cli or tui source change (`wiring.ts:1629` and `att
 | F11 | 3rd concurrent HEIC | waits in the shared FIFO gate (2 at once, Linux + macOS share it) |
 | F12 | Decoder writes extra files (aux images) | in our temp dir only (bwrap) / cwd = temp dir; all removed in `finally` |
 | F13 | Windows / other platforms | `undefined` as today; unchanged sentences |
+| F14 | ffmpeg found but below 8.1 (7.1/8.0 = one tile; 6.1 cannot open HEIC) | treated as absent → D4's sentence, which names the floor (T13) |
+| F15 | heif-dec present but its HEVC plugin missing (Ubuntu 24.04 without `libheif-plugin-libde265`) | the child exits non-zero → `could not be decoded (Could not decode image: 0: Unsupported feature: Unsupported codec)`; D4's hint names the plugin |
 
 ### Tests
 
@@ -148,7 +152,8 @@ All with the injected seams (`platform`, `exists`, `spawn`, `tmpRoot`, `timeoutM
 
 - **T1** Linux + `heif-dec` only → converts: the result is the JPEG; argv[last two] are `in.heic`/`out-0.jpg` inside `tmpRoot`; the decoder path is the found absolute one; wrapped by `/bin/sh -c 'ulimit -v …'`.
 - **T1b** Linux + `heif-convert` only → used with the same argv shape.
-- **T2** Linux + only `ffmpeg` → converts; with a shrink the argv carries `scale=<edge>:<edge>:force_original_aspect_ratio=decrease`; with no shrink it carries no `-vf`.
+- **T2** Linux + only `ffmpeg` (a `-version` reporting 8.1) → converts; with a shrink the argv carries `-s <W>x<H>` (displayed dims, e.g. `24x32` for the 270° fixture at edge 32); with no shrink it carries no `-s`; it carries `-protocol_whitelist file`.
+- **T13** ffmpeg reporting 8.0 → `HEIC_NO_DECODER_LINUX`, no conversion child; the version probe runs once for two conversions.
 - **T2b** both present → `heif-dec` chosen (preference order).
 - **T3** none → exactly `HEIC_NO_DECODER_LINUX`; the spawner was never called.
 - **T4** timeout (`timeoutMs: 20`, a child that never exits) → `the HEIC took over … s to decode`, `kill("SIGKILL")` called, the temp dir gone.
@@ -156,9 +161,9 @@ All with the injected seams (`platform`, `exists`, `spawn`, `tmpRoot`, `timeoutM
 - **T6** `pathEnv: ".:relative/bin:"` with `exists` true for those → not found → T3's sentence.
 - **T7** bwrap: probe exit 0 → every decoder argv starts with the bwrap prefix and contains `--unshare-all`; probe exit non-zero → no bwrap prefix, still converts; the probe ran once for two conversions.
 - **T8** `ulimit` failure (fake sh exits 2 with a stderr line) → refusal quoting it.
-- **T9** D2b: heif-dec full-size output + a shrink → output longest side == edge, `image/jpeg`; with `createJpegEncoder(null)` (PNG fallback) → `no JPEG encoder` refusal.
+- **T9** D2b: heif-dec full-size output + a shrink → output longest side == edge, `image/jpeg`; with `createJpegEncoder(null)` (PNG fallback) → `the HEIC could not be converted (no JPEG encoder)`.
 - **T10** gate: 3 conversions, the 3rd spawns only after one finishes (mixed darwin/linux not needed; same module gate).
-- **T11** `readHeifSize` on `fixtures/heic/small-orient-1.heic` and `-6.heic` → `{ w: 64, h: 48 }`; truncated at every 16-byte prefix → `undefined`, never a throw; a box claiming a size past the buffer → `undefined`.
+- **T11** `readHeifSize` on `fixtures/heic/small-orient-1.heic` and `-6.heic` → `{ w: 64, h: 48, rotation: 0 | 270 }`; truncated at every 16-byte prefix → `undefined`, never a throw; a box claiming a size past the buffer → `undefined`.
 - **T12** dispatch: `createHeicConverter({ platform: "win32" })` → `undefined`; `darwin` → the sips converter (existing tests unchanged and green).
 - Non-vacuity (§9): drop the `isAbsolute` filter → T6 red; drop the `ulimit` wrapper → T1 red; swap the preference order → T2b red.
 - Optional live (`TENTACLE_SLOW_TESTS=1`-style opt-in is NOT added; Step 0's container run is recorded in Execution instead).
@@ -167,7 +172,57 @@ No journey test: one host, one client, no cross-principal path (AGENTS §8 journ
 
 ## Execution
 
-*— (executor), (date)*
+*— deepseek-v4.1-flash (executor; model id as delegated by the doc's Suited field), 2026-12-15*
+
+### Step 0 — evidence, before any code (containers, no Linux host reachable)
+
+| Probe | Result |
+|---|---|
+| Debian 13, libheif 1.23.7 | `heif-dec -q 80 in.heic out.jpg` converts; **no resize option**; `--with-aux` is opt-in, so no extra files |
+| Debian 13, ffmpeg 7.1.6 | exposes each 512×512 grid tile as its own stream (one tile only) and ignores `irot`; `-protocol_whitelist` exists |
+| Ubuntu 24.04, libheif 1.17.6 | `heif-convert` only, and it refuses `Unsupported feature: Unsupported codec` until `libheif-plugin-libde265` is installed → the install sentence names it |
+| Ubuntu 24.04, ffmpeg 6.1.1 | cannot open a HEIC at all |
+| ffmpeg 8.0 / 8.1 (static) | 8.0 does not compose the grid; **8.1 composes** 4032×3024 and applies `irot` → floor 8.1 |
+| ffmpeg ≥ 8.1 and a shrink | `-vf scale` is REJECTED (*Simple and complex filtering cannot be used together*), `-filter_complex "[0:v:0]"` picks ONE tile; `-s WxH` works and preserves nothing → the displayed dims must be computed from `ispe` + `irot` |
+| memory (`ulimit -v`) | 12 MP grid converts at 2 GiB; 24 MP (5712×4284) OOMs at 2 GiB, works ≥ 3 GiB; 48 MP with `-s 2048x1536` works at 4 GiB → `HEIC_DECODER_MEMORY_BYTES` = 4 GiB |
+| `heif-dec` orientation | applies `irot` (fixture orient-6 → 48×64, EXIF orientation 1), while `sips` writes stored 64×48 + EXIF 6 — both upright to `checkHeicOutput`, which only checks the longest side |
+| `bwrap` in the containers | unusable (no unprivileged userns) → F6's fallback is the path exercised; `ulimit -v` works under `dash` |
+
+### As built, in order
+
+1. `packages/core/src/heic.ts` — `HeifRotation` / `HeifSize` (`:78-83`), `HEIC_DECODER_MEMORY_BYTES` (`:36`), `HEIC_NO_DECODER_LINUX` (`:42`), and the pure `readHeifSize` (`:301`): `meta` → `pitm` → `iprp` (`ipco` + `ipma`) → the primary item's `ispe` + `irot`. `ipma`'s flags bit 0 selects 2-byte associations (1-byte otherwise) — the one thing that was wrong at first. Bounded (`MAX_BOXES`), `try/catch` → `undefined`, never a throw.
+2. `packages/core/test/heic.test.ts` — a `readHeifSize` describe (3 tests): the fixtures' sizes (`{64,48,0}`, `{64,48,270}`), the three tiled samples (4032×3024, 5712×4284, 8064×6048), and a truncation sweep.
+3. `packages/tools/src/heic-child.ts` (new) — the edge both hosts share: `HeicSpawn`/`HeicChild`/`HeicSpawnOptions`, `PIPE_BYTES`, `REASON_CHARS`, `MAX_CONVERSIONS = 2`, `drain`, `errorLine`, `undecodable`, `runChild` (timeout → `SIGKILL` + pipes cancelled, `env: {}`), `readOutput` (`O_NOFOLLOW`, regular file only, `MAX_IMAGE_BYTES` cap) and `gated` (ONE FIFO of 2 for both hosts).
+4. `packages/tools/src/heic-convert.ts` — the sips half unchanged but on the shared `runChild`; `HeicConverterDeps`; `createHeicConverter` dispatches darwin → `sips`, linux → `createLinuxHeicConverter`, anything else → `undefined`; re-exports the Linux factory and its deps.
+5. `packages/tools/src/heic-convert-linux.ts` (new) — `createLinuxHeicConverter` (`:195`). Lookup on every call (`DECODERS` (`:33`) name order outranks directory order) over absolute `PATH` entries plus `SEARCH_DIRS`, deduped (`absoluteDirs`); `ffmpeg` must report ≥ 8.1 (`FFMPEG_FLOOR`), its `-version` memoized per resolved path in a per-converter `Map`; one temp dir per conversion (`mkdtemp("tentacle-heic-")`), `in.heic` + `out-<n>.jpg`, removed in `finally`; argv is always `/bin/sh -c 'ulimit -v 4194304 && exec "$0" "$@"' <decoder> …` (`ULIMIT_SCRIPT`, `:54`), and under `bwrap` the whole `sh` is prefixed (`bwrapPrefix`, `:126`: `--unshare-all --die-with-parent --new-session --clearenv`, `--ro-bind /usr`, `--ro-bind-try` `/bin` `/lib` `/lib64` `/etc/ld.so.cache` and the decoder's own dir, `--dev /dev --proc /proc`, `--bind <work> <work> --chdir <work> --`). `size()` is in-process (`readHeifSize`); ffmpeg gets `-s <displayed w>x<h>` (`displayed`, `:106` — `irot` 90/270 swaps) only when a shrink is asked; libheif gets the whole picture and core's `downscaleJpeg`. No decoder → `HEIC_NO_DECODER_LINUX` before any temp dir exists.
+6. `packages/tools/src/image-view.ts` — `makeFromJpeg`'s decode-orient-render step extracted unchanged into `renderJpegPart` (`:473`); `NO_JPEG_ENCODER` (`:467`); `downscaleJpeg` (`:515`) renders the whole picture at `edge` with `maxBytes = Number.MAX_SAFE_INTEGER` (the HEIC converter owns its byte steps) and refuses when the encoder handed back a PNG.
+7. `packages/tools/src/index.ts` — exports `heic-child.ts` (`heic-convert.ts` already re-exports the Linux factory and `LinuxDeps`).
+8. `changelog.d/heic-linux.fixed.md` (the header's bullet); `docs/feat/image-heic.md` D7's «`serve` on Linux» row now points here.
+
+### Drift from Implementation (and why)
+
+- **T11's truncation claim was wrong.** "every 16-byte prefix → `undefined`" does not hold: a prefix past the `meta` box still parses. The test asserts the true property — never a throw, and if a size comes back it is the same size — plus one specific cut-`meta` prefix → `undefined`.
+- **T1/T1b/T2b's first red run was the harness, not the code.** The fake wrote the output relative to the test process (now `resolve(options.cwd, …)`, as a real child would), and `unwrap` read the decoder at `sh + 2` instead of `sh + 3`; the output argv is the relative `out-<n>.jpg` the plan's argv shape names.
+- **The bwrap probe runs on the first conversion, in that conversion's own work dir**, with the exact flag shape a real run uses (then memoized per converter), instead of a bare `-- /bin/true` probe: a wrong flag set then falls back at the probe instead of failing every conversion. Per-converter, not per-process — `defaultHeicConverter` memoizes one converter per process, so in practice once.
+- **No `realpath` on the Linux tmp root** (the sips half keeps it): the paths we pass stay literally under the root the host gave, which is what the argv assertions and `bwrap --bind` need.
+- **`-s`, not `-vf`** (Step 0); the size is the DISPLAYED box (`ispe` turned by `irot`) scaled so its longest side is the planned edge.
+- **`ulimit -v 4194304`** is derived from `HEIC_DECODER_MEMORY_BYTES / 1024`, not a literal.
+- **`downscaleJpeg`'s refusals are wrapped** as `the HEIC could not be converted (<refusal>)`, which carries `no JPEG encoder` (F9) without a special-case branch.
+
+### Tests and results
+
+- `bun test packages/core/test/heic.test.ts` → **21 pass, 0 fail**.
+- `bun test packages/tools/test/heic-convert-linux.test.ts` → **17 pass, 0 fail** (the 16 planned plus one for `irot` in the `-s` box: the 270° fixture at edge 32 asks for `24x32`).
+- Adjacent, unchanged behaviour: `bun test test/heic-convert.test.ts test/image-view*.test.ts test/image-codecs.test.ts test/fs-read-image.test.ts test/pdf-images.test.ts` → **138 pass**; `test/heic-convert.live.test.ts` (real `sips` on this Mac) → **5 pass**.
+- `bunx biome check` on the eight changed TS files → clean.
+- RED before green: a no-op converter (`{ refused: "not implemented" }`) → **14 fail / 2 pass**.
+- Non-vacuity (§9), each reverted and the file's checksum re-verified: relative `PATH` entries allowed → T6 red (1 fail); `ulimit` dropped from the shell → T1 red; `DECODERS` reordered ffmpeg-first → T2b red; `irot` ignored in the `-s` box → the new rotation test red; core's `ipma` 2-byte bit flipped → the `readHeifSize` parser tests red (2 fail).
+
+### Unverified
+
+- **No real Linux host was reachable, so there is no live end-to-end use** (AGENTS §10): the core journey was exercised only as the Step 0 container runs plus these fake-spawner tests. The owner (or a Linux TUI/`serve`) can confirm with one `fs_read` of a `.heic`.
+- **The bwrap flag set has never run on a bwrap-capable host** (the containers have no userns). The probe is the net that turns a wrong flag set into the unconfined-with-bounds fallback, but it is unproven.
+- The 4 GiB cap is a container measurement, not a distribution-independent one: a decoder that needs more for a LEGAL (< 64 MP) source refuses (`could not be decoded (Killed)`), never crashes the daemon.
 
 ## Review
 
