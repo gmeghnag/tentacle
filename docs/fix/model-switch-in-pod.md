@@ -390,7 +390,38 @@ other hunk.
 
 ## Review
 
-*— (reviewer), YYYY-MM-DD*
+**Verdict: REQUEST-CHANGES.**
+
+1. **HIGH — `/settings sync` reverts a pod switch; the laptop keeps serving the pick.**
+   `RemoteSession.applySettings` → `updateSettings(id)` with no override sends
+   the run's START carried settings (`remote-client.ts:2568`, `remote-session.ts:2258`).
+   `/settings` also compares against the start copy (`local-runtime.ts:1202`), so it
+   shows the pick's window as drift and points the user to the sync that breaks it.
+   Repro (`.tentacle/tmp/model-switch-in-pod/review-sync.test.ts`): `setModel("fast")` → pod window 32768;
+   `applySettings()` → pod window **8192**, next turn served by `fast-id`. A profile's
+   carried fields revert the same way. The recreate path (`remote-client.ts:5061`, `...this.carried`)
+   has the same mismatch. The Failure-modes plan expects "/settings sync" to converge; it does not.
+2. **MEDIUM — `sentSettings` is recorded before the call and never rolled back** (`remote-client.ts:2575`).
+   Disconnect after the pod applied (no commit): pod = pick window, sent = pick,
+   report = pick → no drift notice, laptop serves the start model — a silent mismatch the plan says
+   the notice surfaces. A TurnInProgress refusal gives a false drift notice instead. (Found by reading; not run.)
+3. **MEDIUM — the `/profile` "kept" line never shows.** `prepareProfile` computes `kept`,
+   but the committed result is built without it (`pod-model-switch.ts:233`), and `setProfile`
+   returns that result (`remote-session.ts:1722`). So `profile-picker.ts:238` never fires in production.
+   It is masked by the fake in `profiles.test.ts`. No test exercises the real `createPodModelSwitches` profile path.
+
+**Gate (touched files only):** 4 files, 51 pass / 0 fail. `bun run lint` clean, `bun run typecheck` clean.
+Full `bun run check` not run (left to the orchestrator at merge).
+**Mutations:** (a) `servingModel` ignores `podModels` → journey + named-models fail (3);
+(b) commit before `update_settings` → set-model fails (2). Both reverted, tree clean.
+**Holds:** the pod names a session, never a model. An unpublished name is still refused, and a pod
+`session/set_model` to the laptop gets `MethodNotFound`. No creds leave the laptop, no broker
+was added, and the sub-agent link is stamped. No private details in the diff.
+**Attacks with no finding:** forged `sessionId` (bounded to user picks, as D2 says), forged `set_model`,
+title routing.
+**Same model family as the planner** (Opus): fresh context only.
+
+*— claude-opus-5-5, 2026-12-15*
 
 ## Notes/debt
 
