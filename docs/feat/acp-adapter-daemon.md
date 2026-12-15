@@ -341,6 +341,24 @@ production code written; the tree is back to `300403184`.**
   vendored schema (drops D1 a). Steps 1–6 and 8 are unaffected by the choice
   except (b), which moves `acp.ts`'s SDK import into that package.
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-15*
+
+- **Review finding 1 (MEDIUM, signature): checked, the signature is right —
+  the commit subject is the wrong one.** The orchestration trace of this
+  chain records the exec step as run by opus (`opus new on <account> done:
+  …`, 02:24), immediately before the commit `82bcbd1bd … exec (deepseek)`. So
+  `claude-opus-5-5` above is the honest signature; the `(deepseek)` label in
+  that commit subject was written by the chain script, not the executor.
+  Commits are not rewritten here (no commit/rebase by agents), so the record
+  is corrected in this note. No doc signature was changed.
+- **Review finding 2 (open decision): not the fixer's to take.** Still
+  blocked on the owner's choice among (a) bump the cli's `zod` to
+  ≥ 3.25.76, (b) a new `packages/acp` workspace package, (c) no SDK.
+  No production code, test, lock or package file was touched in this round,
+  so there is no red/green test and no mutation to run.
+
 ## Review
 
 *(not started — fresh-context, mandatory: load-bearing)*
