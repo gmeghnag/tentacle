@@ -387,7 +387,7 @@ Each open question decided with the recommended option; one line of reason.
    nothing"; the bracketed path lands in the same state.
 6. **Rows show `[image: <name or mime>]`, no sha prefix.** *Reason:* the owner's
    `[image: name]`; the sha is for the model's summary (`compact.ts:37`).
-7. **Chips with a running turn are refused, kept, not queued.** *Reason:*
+7. **(Superseded by the owner on 2026-12-15, feat/attachments-mid-turn: chips with a running turn now ride a steer.)** ~~Chips with a running turn are refused, kept, not queued.~~ *Reason:*
    enqueue/steer are text-only (2b decision 9); dropping the images silently is
    forbidden.
 8. **`/retry` re-sends text only, with a notice.** *Reason:* keeping 5×15 MB per

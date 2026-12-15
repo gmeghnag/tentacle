@@ -12,7 +12,7 @@ import { until } from "../../../packages/client/test/support/fakes.ts";
 import { type ImageEffects, bubbleLines } from "../src/attach-flow.ts";
 import { S } from "../src/strings.ts";
 import { type WebSession, startWebSession } from "../src/web-session.ts";
-import { done, newSpy, phoneOn, serveHost, text, webDialer } from "./support/daemon.ts";
+import { call, done, newSpy, phoneOn, serveHost, text, webDialer } from "./support/daemon.ts";
 
 const FORBIDDEN = ["session/resolve_permission", "session/answer_question", "session/reclaim"];
 
@@ -98,6 +98,45 @@ describe("attachments from the page", () => {
     await until(() => spy.prompts.length === 1 && web.view().transcript.turn === null);
     const own = web.view().transcript.rows.find((r) => r.kind === "user");
     expect(own?.kind === "user" ? bubbleLines(own) : []).toEqual(["[image: only.png]"]);
+    web.close();
+  });
+
+  test("T7 (attachments-mid-turn): queue() with a ready chip sends the ref in the enqueue", async () => {
+    const { host } = serveHost(
+      [
+        [call("c1"), done],
+        [text("end"), done],
+      ],
+      { store: true },
+    );
+    const phone = phoneOn(host);
+    const spy = newSpy();
+    const web = await startWebSession({
+      channelFactory: webDialer(() => host, spy),
+      sessionId: "S",
+      version: "0",
+      scope: "chat",
+      imageEffects: fx,
+      onEnded: () => {},
+    });
+    if (web === null) throw new Error("the page did not attach");
+    web.send("go");
+    await until(() => phone.asks().length === 1); // the turn runs, parked on an ask
+    await web.attach([file(png(7), "mid.png")]);
+    await until(() => allReady(web));
+    web.queue("what is this?");
+    expect(web.view().chips).toEqual([]); // taken in the same call
+    await until(() => spy.enqueues.length === 1);
+    const frame = spy.enqueues[0] as {
+      text: string;
+      attachments?: { type: string; ref: { name?: string } }[];
+    };
+    expect(frame.text).toBe("what is this?");
+    expect(frame.attachments?.map((b) => [b.type, b.ref.name])).toEqual([
+      ["attachment", "mid.png"],
+    ]);
+    phone.hosted.resolvePermission(phone.asks()[0]?.requestId ?? "", "allow_once");
+    await until(() => web.view().transcript.turn === null);
     web.close();
   });
 

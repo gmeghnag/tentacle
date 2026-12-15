@@ -32,6 +32,7 @@ import {
   type JobOutputResult,
   type JobRow,
   JsonRpcErrorCode,
+  type MessageAttachmentBlocks,
   type ModelsResult,
   type PreviewRow,
   type PreviewStopResult,
@@ -2240,7 +2241,12 @@ export class RemoteSession implements SessionStreamListener {
    * a no-op (resolved) before any send. `id`: the caller's key for this text
    * (a later `sendNow` cites it); a fresh one when omitted.
    */
-  enqueue(text: string, id?: string, voice?: VoiceTurn): Promise<void> {
+  enqueue(
+    text: string,
+    id?: string,
+    voice?: VoiceTurn,
+    attachments?: MessageAttachmentBlocks,
+  ): Promise<void> {
     // The turn the daemon runs (a foreign one: any device can steer it); an
     // own turn not started yet keeps its own id.
     const turnId = this.streaming ?? this.turnId;
@@ -2253,7 +2259,7 @@ export class RemoteSession implements SessionStreamListener {
       this.mine.set(key, text);
     }
     if (this.id) {
-      return this.client.enqueue(this.id, key, turnId, text, voice);
+      return this.client.enqueue(this.id, key, turnId, text, voice, attachments);
     }
     if (this.opening) {
       // A racing message behind a first send whose switches could not be applied
@@ -2268,7 +2274,7 @@ export class RemoteSession implements SessionStreamListener {
         if (held !== null) {
           throw held;
         }
-        return this.client.enqueue(id, key, turnId, text, voice);
+        return this.client.enqueue(id, key, turnId, text, voice, attachments);
       });
     }
     return Promise.resolve();

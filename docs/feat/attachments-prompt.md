@@ -442,7 +442,7 @@ Each open question decided with the recommended option; one line of reason.
 8. **Pod daemon without `--model-proxy` = `store`** (its own model).
    *Reason:* the rule "whoever runs the provider holds the bytes"; Owner Q2 is
    about the proxy pods the laptop launches.
-9. **`enqueue` / `send_now` / steer stay text-only.** *Reason:* scope; 3b sends
+9. **(Superseded by the owner on 2026-12-15, feat/attachments-mid-turn: they now carry the prompt's attachment blocks.)** ~~`enqueue` / `send_now` / steer stay text-only.~~ *Reason:* scope; 3b sends
    images only with a prompt and may refuse/hold them while a turn runs.
 10. **Multi-attach pod (another laptop is the model link) → placeholder,
     documented.** *Reason:* the umbrella's re-check: bytes live with the laptop

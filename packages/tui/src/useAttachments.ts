@@ -66,6 +66,8 @@ export type AttachRun = (
     /** The PDF chips whose wire blocks `documents` holds (docs/feat/pdf-read.md D6). */
     readonly documents?: readonly DocumentContent[];
     readonly documentChips?: readonly AttachedDocument[];
+    /** Queue it as a steer if the turn still runs (docs/feat/attachments-mid-turn.md). */
+    readonly steer?: boolean;
   },
 ) => void;
 
@@ -365,6 +367,7 @@ export function useAttachments(host: AttachHost): AttachLayer {
       text: string,
       chips: readonly AttachedImage[],
       documents: readonly AttachedDocument[] = [],
+      steer = false,
     ): void => {
       const session = sessionRef.current;
       if (session === null) {
@@ -440,6 +443,7 @@ export function useAttachments(host: AttachHost): AttachLayer {
           images: chips,
           documents: blocks,
           documentChips: documents,
+          ...(steer ? { steer: true } : {}),
         });
       };
       upload().catch((error: unknown) => {

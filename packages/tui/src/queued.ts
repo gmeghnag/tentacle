@@ -1,4 +1,5 @@
 import { type Notice, info, needsNewer } from "@tentacle/core";
+import type { MessageAttachmentBlocks } from "@tentacle/protocol";
 /**
  * The messages the user queued while a turn runs (steering), shown above the
  * input until the agent injects them. Pure. Each row keeps the id it was
@@ -16,29 +17,45 @@ export interface QueuedRow {
   readonly state: "queued" | "sending";
   /** The daemon accepted its enqueue: from now on its list says where the row is. */
   readonly acked?: true;
+  /** Wire blocks of this row's images / files (docs/feat/attachments-mid-turn.md): sent again by a send-now. */
+  readonly blocks?: MessageAttachmentBlocks;
+  /** `[image: name]` labels shown under the text. */
+  readonly labels?: readonly string[];
 }
 
 /** The daemon's queue as it reports it (structurally the protocol's `QueueState`). */
 export interface DaemonQueue {
-  readonly entries: readonly { readonly id: string; readonly text: string }[];
+  readonly entries: readonly {
+    readonly id: string;
+    readonly text: string;
+    readonly attachments?: readonly { readonly name?: string; readonly mimeType: string }[];
+    readonly media?: readonly { readonly name: string }[];
+  }[];
 }
 
 export type QueuedRows = readonly QueuedRow[];
 
 /** What a send-now cites: the enqueue key and the text. */
 export interface QueuedMessage {
+  readonly attachments?: MessageAttachmentBlocks;
   readonly id: string;
   readonly text: string;
 }
 
 /** The texts, in order, for the renderer. */
-export const rowTexts = (rows: QueuedRows): readonly string[] => rows.map((r) => r.text);
+export const rowTexts = (rows: QueuedRows): readonly string[] =>
+  rows.map((r) => [r.text, ...(r.labels ?? [])].filter((t) => t !== "").join(" "));
 
 /** Queued texts become one prompt joined by a blank line (D1, the daemon's own join). */
 const join = (rows: QueuedRows): string => rows.map((r) => r.text).join("\n\n");
 
-export function addRow(rows: QueuedRows, text: string, id: string): QueuedRows {
-  return [...rows, { id, text, state: "queued" }];
+export function addRow(
+  rows: QueuedRows,
+  text: string,
+  id: string,
+  extra: { readonly blocks?: MessageAttachmentBlocks; readonly labels?: readonly string[] } = {},
+): QueuedRows {
+  return [...rows, { id, text, state: "queued", ...extra }];
 }
 
 /**
@@ -74,7 +91,13 @@ export function takeForSendNow(rows: QueuedRows): {
   readonly rows: QueuedRows;
   readonly messages: readonly QueuedMessage[];
 } {
-  const messages = rows.filter((r) => r.state === "queued").map(({ id, text }) => ({ id, text }));
+  const messages = rows
+    .filter((r) => r.state === "queued")
+    .map(({ id, text, blocks }) => ({
+      id,
+      text,
+      ...(blocks !== undefined ? { attachments: blocks } : {}),
+    }));
   return { rows: rows.map((r) => ({ ...r, state: "sending" as const })), messages };
 }
 
@@ -100,7 +123,16 @@ export function shownRows(local: QueuedRows, daemon: DaemonQueue | undefined): Q
   const listed = new Set(daemon.entries.map((e) => e.id));
   return [
     ...daemon.entries.map(
-      (e): QueuedRow => mine.get(e.id) ?? { id: e.id, text: e.text, state: "queued" },
+      (e): QueuedRow =>
+        mine.get(e.id) ?? {
+          id: e.id,
+          text: e.text,
+          state: "queued",
+          labels: [
+            ...(e.attachments ?? []).map((a) => `[image: ${a.name ?? a.mimeType}]`),
+            ...(e.media ?? []).map((m) => `[pdf: ${m.name}]`),
+          ],
+        },
     ),
     ...local.filter((r) => !listed.has(r.id) && r.acked !== true),
   ];

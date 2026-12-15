@@ -7,7 +7,7 @@ import {
   wakeStep,
   warning,
 } from "@tentacle/core";
-import type { DocumentContent } from "@tentacle/protocol";
+import type { DocumentContent, MessageAttachmentBlocks } from "@tentacle/protocol";
 /**
  * The TURN DRIVER (docs/feat/app-decomposition.md S9a): how one turn of the
  * session is started, streamed into the transcript, stopped, handed over to a
@@ -231,6 +231,7 @@ export type RunTurn = (
     attachments?: readonly AttachmentRef[];
     /** The chips whose refs those are: their `[image: …]` rows and a restore. */
     images?: readonly AttachedImage[];
+    steer?: boolean;
   },
 ) => Promise<void>;
 
@@ -900,10 +901,51 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
          * instead of a user bubble, so the frame says why a turn started by itself.
          */
         hopWake?: boolean;
+        /** Queue it as a steer if the turn still runs (docs/feat/attachments-mid-turn.md). */
+        steer?: boolean;
       },
     ) => {
       const session = sessionRef.current;
       if (!session) {
+        return;
+      }
+      // A steer with attachments (docs/feat/attachments-mid-turn.md): the upload
+      // is done; if the turn still runs, the text and the blocks are QUEUED like a
+      // text steer. A turn that ended meanwhile falls through: a normal prompt.
+      if (opts?.steer === true && stateRef.current.running && session.enqueue) {
+        const id = crypto.randomUUID();
+        const blocks = [
+          ...(opts.attachments ?? []).map((ref) => ({ type: "attachment" as const, ref })),
+          ...(opts.documents ?? []),
+        ];
+        const labels = [
+          ...(opts.images ?? []).map((chip) => imageRowText(chip.ref)),
+          ...(opts.documentChips ?? []).map((chip) => documentRowText(chip.name)),
+        ];
+        setRows((rows) =>
+          addRow(rows, text, id, {
+            ...(blocks.length > 0 ? { blocks: blocks as MessageAttachmentBlocks } : {}),
+            labels,
+          }),
+        );
+        try {
+          await session.enqueue(
+            text,
+            id,
+            blocks.length > 0 ? (blocks as MessageAttachmentBlocks) : undefined,
+          );
+          setRows((rows) => markAcked(rows, id));
+        } catch (error) {
+          const res = onReject(rowsRef.current, id, ownedIdsRef.current);
+          if (res.notify) {
+            setRows(() => res.rows);
+          }
+          // Text AND chips come back (never the text-only drop): Enter retries.
+          restoreChips(opts.images);
+          restoreDocuments(opts.documentChips);
+          const reason = error instanceof Error ? error.message : String(error);
+          restoreInput(text, warning("Message not queued", reason));
+        }
         return;
       }
       // A continuation turn has no user input (an autonomous wake reacting to a
@@ -1010,6 +1052,11 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
     },
     [
       abortRef,
+      restoreChips,
+      restoreDocuments,
+      restoreInput,
+      rowsRef,
+      setRows,
       clearCompacted,
       compactingRef,
       flushNow,
@@ -1339,7 +1386,7 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
       // The notice promised exactly ONE Enter; this is it (a refusal above keeps
       // it, since the text stayed put). Round 2, R2-1.
       probedTextRef.current = null;
-      if (plan.kind === "send") {
+      if (plan.kind === "send" || plan.kind === "steer") {
         field.reset();
         historyRef.current = pushHistory(historyRef.current, plan.text);
         histIndexRef.current = historyRef.current.length;
@@ -1349,7 +1396,7 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
           restoreInput(plan.text, refusedPrompt);
           return;
         }
-        sendWithImages(plan.text, plan.images, plan.documents);
+        sendWithImages(plan.text, plan.images, plan.documents, plan.kind === "steer");
         return;
       }
       if (plan.kind === "convert") {

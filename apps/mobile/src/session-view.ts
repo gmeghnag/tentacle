@@ -16,7 +16,6 @@ import type { Editing } from "./compose-state.ts";
 import {
   type ComposerAction,
   type ComposerBlocker,
-  PHOTOS_NEXT_PROMPT,
   type SendSlot,
   composerAction,
   sendNowOffered,
@@ -231,8 +230,6 @@ export interface ComposerView {
   readonly running: boolean;
   /** Whether **Send now** is offered beside the queue (D1's secondary button). */
   readonly sendNow: boolean;
-  /** The notice beside a disabled queue (photos while a turn runs): null when none. */
-  readonly photosNotice: string | null;
   /** The field's hint; absent → the default (only a branch, never presentation) (§7). */
   readonly placeholder?: string;
 }
@@ -498,7 +495,6 @@ function composerOf(input: SessionViewInput): ComposerView {
       photos: ready,
       ownPending: input.ownPending ?? 0,
     }),
-    photosNotice: action.kind === "none" && action.why === "photos" ? PHOTOS_NEXT_PROMPT : null,
   };
 }
 

@@ -310,7 +310,27 @@ the phone) recorded in Execution, else the task stays in `execution`.
 
 ## Execution
 
-*— pending*
+*— claude-sonnet-5-5, 2026-12-15*
+
+**Load-bearing check** (re-run first): holds. The repro printed `refuse` + `enqueue keeps attachments -> false` on the base; the steer drain is one `drain()` with 6 push sites, all now `steerMessage(item)`.
+
+**As built, in dependency order**
+1. protocol: `MessageAttachmentBlocksSchema` (`content.ts`); `attachments?` on `EnqueueParams` and `SendNowMessage`, display `attachments?/media?` on `QueuedEntry`, `ReturnedEntry`, `Steer`; `text` no longer `min(1)`. `protocol.d/attachments-mid-turn.md`; `schema/protocol.json` regenerated. Test `protocol/test/attachments-mid-turn.test.ts` (mutation: field dropped → 4 red).
+2. agent: `SteerItem`, `Session.enqueue(string | SteerItem)` with `checkAttachmentRefs` before the push, drain returns items, `steer` event carries refs. Test `agent/test/steering-attachments.test.ts` (mutation: drain pushes text only → 2 red).
+3. daemon: `Connection.enqueue` / `sendNow` (documents resolved async, retry answered first via `knownEnqueue`/`knownTurn`), `HostedSession.enqueue` (`checkPromptImages` first), send-now merges refs into the one new prompt and refuses > 5 BEFORE the cancel, queue rows / returned rows carry refs, resume re-enqueues them, sidecar v8 (`DAEMON_STATE_VERSION_QUEUED_MEDIA`, only when a steer / returned row carries refs; `turn.steeringExtra`). Test `daemon/test/attachments-mid-turn.test.ts` (10 tests; mutations: no `checkPromptImages` in enqueue → 2 red; steer mapping without `attachments` → 1 red).
+4. client: `RemoteClient.enqueue` / `RemoteSession.enqueue` take blocks, `mapping.ts` maps steer refs, `hand-back.ts` keeps the daemon's ref names. 5. cli: `local-runtime.ts` forwards.
+6. TUI: `submitPlan` running + chips → `steer` plan; `useTurnDriver.run` queues it after the upload (`enqueue(text, id, blocks)`), the row shows `[image: name]`; a refused enqueue restores text AND chips. Tests in `attach-draft.test.ts`, `attach-app.test.tsx` (mutation: plan back to refuse → 3 red).
+7. phone: `composerAction` → `queue` with photos (`why:"photos"` and `PHOTOS_NEXT_PROMPT` removed), the steer outbox item uploads its photos and the enqueue carries the blocks; the controller routes a queue-with-chips through `driver.steerNow`. Tests `composer-compose.test.ts`, `outbox-driver.test.ts` (mutation: old queue condition → 1 red).
+8. web: `queue()` takes the ready chips and passes the blocks; `spy.enqueues` added to the test support; test T7 in `web-attachments.test.ts`.
+9. docs: D7 / D9 / mobile-compose row marked superseded; changelog fragment `attachments-mid-turn.added.md`.
+
+**Drift from the plan**
+- The «empty text only with attachments» rule is NOT a `superRefine`: `ZodEffects` cannot be exported to JSON Schema (`schema:export` threw). The schema takes `text: ""`; `Connection.enqueue` / `sendNow` refuse it with `InvalidParams` (tested). Existing tests that pinned `text: ""` → invalid were updated.
+- TUI `/compact` (and an open child): kept as a refusal with an honest notice, NOT a local row holding the chips (plan §Design). The chips are kept, nothing is dropped; the local-row variant is left as debt.
+- `QueuedMessage` on the TUI send-now carries `attachments` (rows keep their blocks); the send-now merge itself is daemon-tested (J2), not driven from the TUI in an app test.
+- Journey J1 is at the daemon level (real `Connection` + `SessionHost`, recording model: image steer → next-round request carries the ref → steer update + queue row show it → history keeps it). NOT done: a TUI client + second phone-fake client in one test, and the `serve` reload leg; sidecar v8 write/version is unit-tested only (`sidecarOf`), no parse round-trip of a v8 file with `steeringExtra`.
+
+**Not verified by execution (environment):** `apps/web/test/*` and `apps/mobile/test/compose-controller.test.ts` / `session-view.test.ts` cannot load in this worktree (`Cannot find module '@tentacle/core'` from `apps/mobile/src`; same failure on an untouched web test, so it is pre-existing: `apps/mobile` has no `node_modules`). The web T7 test and the controller's queue-with-chips branch are therefore written but unrun here. No live use (TUI on the Mac, the phone) and no e2e simulator run was done.
 
 ## Review
 

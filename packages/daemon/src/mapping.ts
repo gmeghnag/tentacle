@@ -381,7 +381,15 @@ export function eventToUpdate(event: AgentEvent): SessionUpdate | null {
     // the optimistic ⏳ entry of that id. Covers both injection points in
     // the agent loop (the per-round drain and the late-steer before turn_end).
     case "steer":
-      return { type: "steer", text: event.text, ...(event.id ? { id: event.id } : {}) };
+      return {
+        type: "steer",
+        text: event.text,
+        ...(event.id ? { id: event.id } : {}),
+        ...(event.attachments !== undefined && event.attachments.length > 0
+          ? { attachments: [...event.attachments] }
+          : {}),
+        ...(event.media !== undefined && event.media.length > 0 ? { media: [...event.media] } : {}),
+      };
     case "context_note":
       return { type: "context_note", text: event.text, reason: event.reason };
     // The reply was refused as a leaked DSML tool call (its own display kind: an

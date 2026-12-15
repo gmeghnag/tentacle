@@ -73,7 +73,7 @@ describe("method registry", () => {
     expect(EnqueueParamsSchema.safeParse(ok).success).toBe(true);
     // Rejects a missing or empty `text` (the thing being injected).
     expect(EnqueueParamsSchema.safeParse({ ...ok, text: undefined }).success).toBe(false);
-    expect(EnqueueParamsSchema.safeParse({ ...ok, text: "" }).success).toBe(false);
+    // `text: ""` is the daemon's call now (an image-only steer is legal; attachments-mid-turn).
     // The idempotency key and the turn binding are required, 1..128 chars.
     for (const key of ["id", "turnId"] as const) {
       expect(EnqueueParamsSchema.safeParse({ ...ok, [key]: undefined }).success).toBe(false);

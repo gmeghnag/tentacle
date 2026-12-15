@@ -766,6 +766,7 @@ export function App({
           skill?: string;
           attachments?: readonly AttachmentRef[];
           images?: readonly AttachedImage[];
+          steer?: boolean;
           /** OD6: a hop's own wake — the pending hop line, and the dim continuing row. */
           hopWake?: boolean;
         },

@@ -19,7 +19,7 @@
  * - a prompt goes out only when the person's view is unchanged; anything else
  *   is `needs-decision`, and the sheet's Send reuses the same key.
  */
-import type { AttachmentRef, DocumentContent } from "@tentacle/protocol";
+import type { AttachmentRef, DocumentContent, MessageAttachmentBlocks } from "@tentacle/protocol";
 import {
   type Decision,
   type OutboxItem,
@@ -91,7 +91,13 @@ export interface OutboxSession {
    */
   attachDocument(bytes: Uint8Array, meta: { readonly name: string }): Promise<DocumentContent>;
   /** One steer, with the key it carries, bound to the turn it was typed during. */
-  steer(text: string, id: string, turnId: string): Promise<void>;
+  steer(
+    text: string,
+    id: string,
+    turnId: string,
+    /** Images / files of the steer, the prompt's own blocks (docs/feat/attachments-mid-turn.md). */
+    attachments?: MessageAttachmentBlocks,
+  ): Promise<void>;
   /** The daemon's state now (after `open()`): history length, the running turn, availability. */
   facts(): Promise<SessionFacts>;
 }
@@ -356,7 +362,30 @@ export function createOutboxDriver(
           await settleDecision(sending, { kind: "decide", why: "no-turn" });
           return;
         }
-        await session.steer(sending.text, sending.enqueueId, turnId);
+        // A steer carries its photos / files like a prompt (docs/feat/attachments-mid-turn.md):
+        // the SAME uploads, then the blocks ride the enqueue.
+        const uploaded = await upload(session, sending);
+        current = uploaded.item;
+        if (uploaded.refusal !== null) {
+          await refuse(uploaded.item, uploaded.refusal);
+          return;
+        }
+        const attached = await attachDocuments(session, uploaded.item);
+        current = attached.item;
+        if (attached.refusal !== null) {
+          await refuse(attached.item, attached.refusal);
+          return;
+        }
+        const blocks = [
+          ...refsOf(attached.item).map((ref) => ({ type: "attachment" as const, ref })),
+          ...documentBlocksOf(attached.item),
+        ];
+        await session.steer(
+          attached.item.text,
+          attached.item.enqueueId,
+          turnId,
+          blocks.length > 0 ? (blocks as MessageAttachmentBlocks) : undefined,
+        );
       } else {
         const uploaded = await upload(session, sending);
         current = uploaded.item;

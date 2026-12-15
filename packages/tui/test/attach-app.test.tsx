@@ -283,37 +283,71 @@ describe("T8f: Enter with chips and no text is an image-only prompt", () => {
   });
 });
 
-describe("T8g: Enter with chips mid-turn refuses, keeps both, and sends nothing", () => {
-  test("a running turn blocks the image prompt; the text and chip stay", async () => {
-    const released: (() => void)[] = [];
-    const session: SessionController = {
-      ...inertSession(),
-      send() {
-        return (async function* (): AsyncIterable<SessionEvent> {
-          await new Promise<void>((resolve) => released.push(resolve));
-          yield { type: "turn_end", reason: "end_turn" as never };
-        })();
-      },
-      imageInput: () => ({ kind: "upload" as const, maxBytes: 4 * 1024 * 1024 }),
-      attachImage: async (bytes, meta) => ({
-        id: "b".repeat(64),
-        mimeType: meta.mimeType,
-        size: bytes.length,
-        ...(meta.name !== undefined ? { name: meta.name } : {}),
-      }),
-    };
+/** A session whose turn holds until released, recording each `enqueue` it is given. */
+function steerSession(
+  enqueue: (text: string, id: string | undefined, blocks: unknown) => Promise<void>,
+): { session: SessionController; released: (() => void)[] } {
+  const released: (() => void)[] = [];
+  const session: SessionController = {
+    ...inertSession(),
+    send() {
+      return (async function* (): AsyncIterable<SessionEvent> {
+        await new Promise<void>((resolve) => released.push(resolve));
+        yield { type: "turn_end", reason: "end_turn" as never };
+      })();
+    },
+    enqueue,
+    imageInput: () => ({ kind: "upload" as const, maxBytes: 4 * 1024 * 1024 }),
+    attachImage: async (bytes, meta) => ({
+      id: "b".repeat(64),
+      mimeType: meta.mimeType,
+      size: bytes.length,
+      ...(meta.name !== undefined ? { name: meta.name } : {}),
+    }),
+  };
+  return { session, released };
+}
+
+describe("attachments-mid-turn T5: Enter with a chip while a turn runs queues a steer", () => {
+  test("enqueue(text, id, [attachment block]) after the upload; the row shows [image: a.png]", async () => {
+    const calls: { text: string; id: string | undefined; blocks: unknown }[] = [];
+    const { session, released } = steerSession(async (text, id, blocks) => {
+      calls.push({ text, id, blocks });
+    });
     const m = mount(session, { files: { [PNG_PATH]: PNG } });
     await delay(30);
-    await m.type("first turn"); // runs (and holds)
-    await m.paste(PNG_PATH); // a chip can be prepared while it runs
-    await m.type("what?"); // refused: a turn runs
-    // The spinner glyph and the elapsed seconds tick with wall time: under the
-    // parallel gate they are not `⠼ … 0s`, so pin them before the exact compare.
-    const frame = m.frame().replace(/[\u2800-\u28ff] Working… \d+s/, "⠼ Working… 0s");
-    expect(frame).toContain(
-      "tentacle\nm · /tmp/work\n/help for commands\n\n❯ first turn\n\n○ Can't send an attachment while a turn runs\n  ⎿ the message is kept here · stop the turn first\n\n\n\n\n\n\n\n\n\n⠼ Working… 0s · esc/ctrl+c to stop\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n  📎 a.png 29 B\n❯ what?\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
-    );
-    expect(frame).toContain("a.png"); // the chip is kept
+    await m.type("first turn");
+    await m.paste(PNG_PATH);
+    await m.type("what?");
+    await delay(60);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.text).toBe("what?");
+    expect(calls[0]?.blocks).toEqual([
+      {
+        type: "attachment",
+        ref: { id: "b".repeat(64), mimeType: "image/png", size: PNG.length, name: "a.png" },
+      },
+    ]);
+    expect(m.frame()).toContain("[image: a.png]");
+    for (const r of released.splice(0)) r();
+    await delay(120);
+    m.unmount();
+  });
+
+  test("a refused enqueue (NoTurnRunning) restores the text AND the chip", async () => {
+    const { session, released } = steerSession(async () => {
+      throw new Error("no turn is running");
+    });
+    const m = mount(session, { files: { [PNG_PATH]: PNG } });
+    await delay(30);
+    await m.type("first turn");
+    await m.paste(PNG_PATH);
+    await m.type("what?");
+    await delay(60);
+    const frame = m.frame();
+    expect(frame).toContain("Message not queued");
+    expect(frame).toContain("❯ what?");
+    expect(frame).toContain("a.png"); // the chip is back
     for (const r of released.splice(0)) r();
     await delay(120);
     m.unmount();

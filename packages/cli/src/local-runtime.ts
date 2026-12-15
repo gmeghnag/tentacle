@@ -53,6 +53,7 @@ import {
   type DocumentContent,
   DomainErrorCode,
   type McpServerStatus,
+  type MessageAttachmentBlocks,
   type SessionSettings,
   type SessionTitle,
 } from "@tentacle/protocol";
@@ -359,7 +360,7 @@ export interface PersistingController extends SessionController {
   /** `RemoteSession.documentsInput`: what this session may do with a PDF right now. */
   documentsInput: RemoteSession["documentsInput"];
   /** `RemoteSession.enqueue`: `id` is the caller's key for the text (a `sendNow` cites it). */
-  enqueue(text: string, id?: string): Promise<void>;
+  enqueue(text: string, id?: string, attachments?: MessageAttachmentBlocks): Promise<void>;
   /** `RemoteSession.unqueue`: take queued rows back (docs/feat/queue-unqueue.md). */
   unqueue: RemoteSession["unqueue"];
   /** `RemoteSession.sendNow`; the new turn is saved once it settles, like `send`'s. */
@@ -989,8 +990,8 @@ export function persistingController(
     },
     // Propagate the inner Promise (don't swallow it) so the TUI can reconcile
     // its optimistic entry on a delivery failure.
-    enqueue(text, id) {
-      return inner.enqueue(text, id);
+    enqueue(text, id, attachments) {
+      return inner.enqueue(text, id, undefined, attachments);
     },
     // Nothing to save: the daemon's next `queued` (and the next round's save) carry it.
     unqueue(ids) {

@@ -8,6 +8,7 @@ import {
   ATTACHMENT_ID_RE,
   ATTACHMENT_NAME_RE,
   AttachmentRefSchema,
+  MAX_ATTACHMENTS_PER_MESSAGE,
   MAX_IMAGE_BYTES,
 } from "./attachment.ts";
 
@@ -94,6 +95,17 @@ export const DocumentContentSchema = z.object({
   source: DocumentSourceSchema,
 });
 export type DocumentContent = z.infer<typeof DocumentContentSchema>;
+
+/**
+ * The attachments a queued / mid-turn message carries (docs/feat/attachments-mid-turn.md
+ * D2): the SAME blocks a prompt carries, at most `MAX_ATTACHMENTS_PER_MESSAGE`.
+ * Never stripped on the wire — a protocol bump keeps an older peer out.
+ */
+export const MessageAttachmentBlocksSchema = z
+  .array(z.discriminatedUnion("type", [AttachmentContentSchema, DocumentContentSchema]))
+  .min(1)
+  .max(MAX_ATTACHMENTS_PER_MESSAGE);
+export type MessageAttachmentBlocks = z.infer<typeof MessageAttachmentBlocksSchema>;
 
 /** What `session/prompt` accepts: the update blocks plus a ref-only attachment and a document. */
 export const PromptContentBlockSchema = z.discriminatedUnion("type", [
