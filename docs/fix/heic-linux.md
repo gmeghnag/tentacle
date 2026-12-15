@@ -226,7 +226,19 @@ No journey test: one host, one client, no cross-principal path (AGENTS §8 journ
 
 ## Review
 
-*— (reviewer), (date)*
+*— claude-opus-5-5, 2026-12-15* (fresh-context adversarial, round 1; scope `git diff main...HEAD`)
+
+**Verdict: REQUEST-CHANGES (1 MEDIUM).**
+
+Gate run: `bun test` of `heic-convert-linux`, `core/heic`, `heic-convert`, `image-view` → 66 pass / 0 fail; `bun run lint` clean; `bun run typecheck` clean. Full parallel suite not run by this round.
+
+Mutation non-vacuity (each reverted, `git status` clean after): PATH absolute filter dropped → T6 red; ffmpeg floor 8.1→8.0 → T13 red; `irot` forced to 0 → T11 + ffmpeg `-s` box test red; `ulimit -v` removed from the script → T1 red; bwrap probe memo `??=`→`=` → T7 red. All hold.
+
+Holds: no user path in any argv; `env: {}` + `--clearenv`; PATH relative/empty entries skipped; `ulimit` fails closed (`&&`); shared FIFO gate (`heic-child.ts`) so macOS+Linux stay at 2; `readOutput` O_NOFOLLOW/regular/cap reused; macOS `sips` argv unchanged (`runSips` now a thin `runChild` wrapper); D2b refuses a PNG fallback; `readHeifSize` bounded, never throws. No §7 trust rule touched (no pod/protocol/persistence/broker change); no stdio inherited. No owner IP/name/host/key path in the diff (only the generic `/home/linuxbrew` search dir).
+
+**MEDIUM — bwrap breaks every decoder outside `/usr` (Linuxbrew, snap) for the process's life.** `heic-convert-linux.ts:126-161` binds only `dirname(decoder)` and the probe (`:208-218`) runs `/bin/true`, not the decoder. `SEARCH_DIRS` (`:37-43`) lists `/home/linuxbrew/.linuxbrew/bin` and `/snap/bin`, whose entries are symlinks into `../Cellar/…` (libs in `/home/linuxbrew/.linuxbrew/lib`) or to `/usr/bin/snap` (needs snapd). Scenario: Fedora/Ubuntu desktop with working unprivileged bwrap + `brew install libheif` → probe passes (memoized), every conversion then fails to exec inside the namespace → `the HEIC could not be decoded (bwrap: execvp …)` on every read, with no fallback and an install hint that says to install what is already installed. Fail-loud, not unsafe, but a listed search path never works confined. Fix options: bind the decoder's `realpath` prefix (e.g. the Linuxbrew prefix) read-only, and/or make the probe exec the decoder itself (`-version`/`--help`) so a namespace that cannot run it is known before the first conversion; or drop `/snap/bin` (snap apps cannot run under bwrap). Unverified on Linux (no host): confirm in a bwrap-capable VM with Linuxbrew libheif.
+
+Implementing model's behaviour: Step 0 drift (ffmpeg floor 8.1, `-s` not `-vf`, 4 GiB cap) is recorded honestly in the plan; tests use the existing fake-spawner seams and are non-vacuous.
 
 ## Notes / debt
 
