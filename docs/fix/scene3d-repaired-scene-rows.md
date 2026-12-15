@@ -313,4 +313,35 @@ verify by opening an old session holding a repaired call on the phone/web/TUI).
 
 ## Review
 
-*— <model-id>, <date>*
+*— claude-opus-5-5, 2026-12-16*
+
+**Verdict: PASS** (fresh-context adversarial review of `git diff main...HEAD`).
+
+- **Gate (narrow + static):** the 5 touched test files → 108 pass / 0 fail;
+  `bun run lint` clean; `bun run typecheck` (incl. `apps/mobile`, `apps/web`,
+  scene3d-viewer) clean. Full `bun run test` left to the merge gate. Mobile e2e
+  not run: pure row-decision change, pinned by unit tests at the row boundary.
+- **Non-vacuity by mutation:** `validateSceneCall` made to skip the repair →
+  5 red (core ×1, tools one-truth ×1, TUI ×1, phone ×1, web ×1); reverted, tree
+  clean. A row-level revert to `validateScene(raw, client)` is the same function,
+  so it is covered by the same mutation.
+- **§7 "pod not trusted":** holds. The row repair is exactly the tool's
+  (`"1"`/`"1.0"`, array-decoding of `objects`/`variants`), then full `client`
+  validation. The swallowing branch can lift extra top-level keys out of the
+  string, but only keys absent from `input`; `__proto__`/`constructor` are
+  blocked by the `in` check (inherited), and every lifted key is still
+  validated. A pod could already send these values in their plain form ⇒ no
+  new capability.
+- **Failure modes:** invalid-after-repair, `"v":"2"`/`"01"`/`" 1"` (refused,
+  `reason` undefined, not "newer"), non-object args (no throw) — each pinned.
+  No import cycle (`validate.ts` does not import `destring.ts`). Cache key on the
+  phone stays correct (pure in the args). No wire/persisted-format change, no
+  protocol note needed.
+- **Pre-existing, out of scope (noted, not blocking):** TUI draws any
+  client-valid scene whose call status is `error` (`packages/tui/src/scene3d-row.ts`
+  checks running/queued only).
+- **Drift:** `Checked` typed with `ReturnType<typeof validateSceneCall>` instead
+  of `validateScene` — same type, harmless. Privacy scan of the diff: clean.
+- **Executor behaviour:** followed the plan file-for-file, recorded its
+  mutations honestly, and flagged the unverified device run. Live use on a
+  device is still owed (open an old session holding a repaired call).
