@@ -47,6 +47,7 @@ import type { TentacleConfig } from "./config.ts";
 import { loadConfig as loadConfigOf } from "./config.ts";
 import { type DaemonDial, type DaemonDialDeps, dialProjectDaemon } from "./daemon-dial.ts";
 import type { PersistingController } from "./local-runtime.ts";
+import { ensureDaemon as startProjectDaemon } from "./serve-start.ts";
 import { SessionSaver } from "./session-saver.ts";
 import { untrustedText } from "./untrusted-text.ts";
 
@@ -79,6 +80,8 @@ export interface AcpMainDeps {
   readonly loadConfig?: (input: { readonly cwd: string }) => Promise<TentacleConfig>;
   /** Test seam: the daemon dial (production `dialProjectDaemon`). */
   readonly dial?: (deps: DaemonDialDeps) => Promise<DaemonDial>;
+  /** Test seam: starts the project daemon when none runs (production `serve-start`'s, `--no-relay`). */
+  readonly ensureDaemon?: DaemonDialDeps["ensureDaemon"];
   /** The ONE broker (production: built here, `holdUntilSet`, and given this module's requester). */
   readonly permissions?: PermissionBroker;
   /** The saver the runtime requires; `persist: false` means it is never asked to write (OD4). */
@@ -266,6 +269,9 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
       permissions,
       saver,
       relay: false,
+      // F8/F10: no daemon runs for this folder -> start one, detached and
+      // local-only (`--no-relay`) as the hop does; without it the dial refuses.
+      ensureDaemon: deps.ensureDaemon ?? startProjectDaemon,
       // D2 (a): a project-hooks trust ask is declined with a notice, never a prompt.
       interactive: false,
       status: (line) => deps.err(untrustedText(line)),

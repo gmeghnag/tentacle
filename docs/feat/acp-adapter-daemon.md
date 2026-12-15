@@ -652,3 +652,9 @@ Attacks tried: privacy grep (IPs, home paths, user/host names, key files) — no
 
 Findings:
 1. **HIGH — the core journey fails when no daemon runs.** `acp.ts:264-273` never passes `ensureDaemon` to `dialProjectDaemon`, so the path at `daemon-dial.ts:106-115` refuses with "no tentacle daemon runs for this folder — start one". The plan (Context l.30, Design l.146, F8/F10) says the daemon is **started `--no-relay`** when none runs, as `main.ts:3418` wires it for the hop. A first-time Zed user gets an error on `session/new`. The info line at `acp.ts:109` ("a daemon started for it keeps running") also claims something that never happens. No test covers the production dial, because every test injects `dial`. Fix: wire `ensureDaemon` (relay `false`) from `main.ts`, with a test asserting `main`'s `acp` deps carry it. The end-to-end repro (`nodaemon.sh` in the task's scratch dir) was not allowed to run in the reviewer's sandbox; the finding rests on the code read above.
+
+### Fix round 2
+
+*— claude-sonnet-5-5, 2026-12-15*
+
+Review finding 1 (HIGH, no daemon → `session/new` refused): FIXED. `acp.ts` now passes `ensureDaemon` (default `serve-start`'s, `relay: false`, overridable by the `AcpMainDeps.ensureDaemon` seam) to `dialProjectDaemon`, so a missing daemon is started detached and local-only, as the hop does. New `packages/cli/test/acp-start.test.ts` (2 tests: the dial receives serve-start's `ensureDaemon` with `relay:false`; the real `dialProjectDaemon` with no records asks `ensureDaemon` once instead of refusing "start one"). RED on the buggy code (line removed: both fail on the assertions — `ensureDaemon` undefined; `asked` `[]`), GREEN with the fix. Mutation = the red run itself (delete the wiring line). acp-start/journey/main: 8 pass, 0 fail. Biome clean on both files. Whole-repo gate left to the script.
