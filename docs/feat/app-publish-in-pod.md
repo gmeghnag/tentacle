@@ -331,6 +331,12 @@ apps API fake (`AppsServiceOptions.api`, `session-apps.ts:64`), `SpyBroker`,
 
 **Not done / unverified:** the live end-to-end use on a real pod with the real apps host (AGENTS §10) is not reachable by the agent — the task stays in `execution`; the orchestrator should ask the owner for one `run` session publishing a page. Phone leg N/A (O7).
 
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-12-15*
+
+Review finding 1 (HIGH, 109 fails from `config.apps.enabled` on a config without `apps`): `laptopPodApps` (`engine-runtime.ts:126`) now returns `{}` when `config.apps` is undefined, before calling `appsServiceOf`. Regression test `pod-apps.test.ts` «laptopPodApps» — RED on the old code (`TypeError … config.apps.enabled`), green after. Mutation: replacing the guard with `if (false)` → that test fails (1 fail); reverted. Narrow runs green: `pod-apps`, `pod-apps-journey`, `engine-runtime` (the pod start/attach/hop suites), `session-hop-targets`. Biome clean on touched files. Full gate left to the script.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-15* (fresh context; a different model family from the executor, but the same model that wrote the plan)

@@ -5,11 +5,13 @@
  * `FakeApi`; the broker is a recording requester.
  */
 import { describe, expect, test } from "bun:test";
+import type { TentacleConfig } from "@tentacle/config";
 import type { PermissionRequest, PermissionResponse } from "@tentacle/core";
 import { AppsService, ArtifactBudget, ArtifactStore } from "@tentacle/daemon";
 import type { AppRow, ArtifactMeta } from "@tentacle/protocol";
 import { appPublishAsk } from "@tentacle/tools";
 import { FakeApi } from "../../daemon/test/support/apps.ts";
+import { laptopPodApps } from "../src/engine-runtime.ts";
 import { createPodAppsProxy, podPublishAsk, podUnpublishAsk } from "../src/pod-apps.ts";
 
 const DOMAIN = "apps.example.so";
@@ -273,5 +275,12 @@ describe("the asks (pure)", () => {
     expect(ask.kind).toBe("app_publish");
     expect(ask.title).toBe("Take the public page https://abc.apps.example.so/ offline?");
     expect(ask.input).toEqual({ op: "unpublish", app: "abc" });
+  });
+});
+
+describe("laptopPodApps", () => {
+  test("a config without `apps` publishes nothing and does not throw", () => {
+    const config = { configDir: "/nonexistent" } as unknown as TentacleConfig;
+    expect(laptopPodApps(config)).toEqual({});
   });
 });

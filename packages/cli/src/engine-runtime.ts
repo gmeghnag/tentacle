@@ -124,6 +124,8 @@ export function podDaemonCommand(bin: string): string[] {
  * its key and its own `apps.enabled` — never the pod's config. Absent = off.
  */
 export function laptopPodApps(config: TentacleConfig): { readonly podApps?: AppsService } {
+  // A config without an `apps` block (a hand-built one) publishes nothing.
+  if ((config as { apps?: unknown }).apps === undefined) return {};
   const service = appsServiceOf(config, (line) => {
     logDaemonError(config.configDir, line);
   });
