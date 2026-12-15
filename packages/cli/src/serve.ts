@@ -1405,6 +1405,9 @@ function listen(
     host: options.host,
     port: options.port,
     sessionHost,
+    // A loopback peer is named by THIS computer's own name (the pairing
+    // identity's, else the hostname) — never by the host it declared.
+    computerName: () => devices?.computerName() ?? hostname(),
     ...(options.token ? { token: options.token } : {}),
     ...(options.tls ? { tls: options.tls } : {}),
     ...(options.wsIdleTimeoutSec !== undefined ? { idleTimeoutSec: options.wsIdleTimeoutSec } : {}),

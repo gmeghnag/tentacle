@@ -184,6 +184,7 @@ import {
   splitSteer,
 } from "./prompt-documents.ts";
 import type { SessionHost } from "./session-host.ts";
+import { setterNameOf } from "./setter-name.ts";
 import { versionMismatch } from "./version-mismatch.ts";
 import { type WebPrincipal, assertWebAllowed, webNotificationAllowed } from "./web-allowlist.ts";
 
@@ -222,6 +223,14 @@ export interface ConnectionOptions {
    * handler is per connection: the attempt cap belongs to the socket.
    */
   readonly principal?: ConnectionPrincipal;
+  /**
+   * The transport-vouched name of the COMPUTER this peer is on
+   * (docs/fix/auto-accept-news-device.md): set by `ws-server` for a plain-route
+   * peer that is loopback, `undefined` otherwise. It names an `auto_accept`'s
+   * `by` for a token client, in place of the host that client DECLARED — the
+   * daemon vouches for a local peer and not for a remote one.
+   */
+  readonly peerName?: string;
   /**
    * The HOST's own answer for project hooks, checked BEFORE the prompting
    * client is asked (docs/feat/serve-mcp.md S4): `trusted` = this folder and
@@ -273,7 +282,7 @@ export type HooksTrustPrecheck = (
  */
 export type ConnectionPrincipal =
   | { readonly kind: "token" }
-  | { readonly kind: "device"; readonly id: string }
+  | { readonly kind: "device"; readonly id: string; readonly name?: string }
   /** An unregistered key admitted during a pairing window: only `device/pair`. */
   | { readonly kind: "pairing"; readonly pair: PairHandler }
   /**
@@ -349,12 +358,15 @@ export class Connection {
   /** This connection's client declared `appsProxy` (docs/feat/app-publish-in-pod.md O4). */
   private appsProxy = false;
   /**
-   * The label `auto_accept` carries as `by`: this connection's declared host
-   * (slice 6) or else its `clientInfo.name`, read once at `initialize` — never
-   * client-chosen per call, so the text a client shows is the daemon's own
-   * reading of who set the switch (display only, untrusted).
+   * The label `auto_accept` (and `capabilities`) carries as `by`: WHO this
+   * connection is, named from the authenticated principal — a device's registry
+   * name, else this computer's own name for a loopback peer, else the host the
+   * owner's own token client declared. Read once at `initialize`; display only,
+   * decides nothing (docs/fix/auto-accept-news-device.md).
    */
-  private autoAcceptBy: string | undefined;
+  private setterName: string | undefined;
+  /** The transport-vouched computer name for a loopback peer (see `ConnectionOptions.peerName`). */
+  private readonly peerName: string | undefined;
   /**
    * This connection's declared device name (`ClientInfo.host`), stamped into
    * every ask's `askedOn` (docs/feat/session-auto-accept.md D7). Display only.
@@ -391,6 +403,7 @@ export class Connection {
     this.servesModel = options.servesModel === true;
     this.external = options.external === true;
     this.principal = options.principal ?? { kind: "token" };
+    this.peerName = options.peerName;
     this.webGrants = options.webGrants;
     this.webGrantAdmin = options.webGrantAdmin;
     this.hooksTrustPrecheck = options.hooksTrustPrecheck;
@@ -664,14 +677,14 @@ export class Connection {
       // fan-out is synchronous, so two sets keep one total order (P2).
       case Method.SetAutoAccept: {
         const { sessionId, on } = params as SetAutoAcceptParams;
-        return this.lookup(sessionId).setAutoAccept(on, this.autoAcceptBy);
+        return this.lookup(sessionId).setAutoAccept(on, this.setterName);
       }
       // Same shape (docs/feat/session-capabilities.md F4): synchronous, no lock,
       // one total order. Every daemon holds it, a pod included: it only REMOVES
       // what that daemon's own model is offered, so nothing is gated laptop-side.
       case Method.SetCapability: {
         const { sessionId, kind, name, enabled } = params as SetCapabilityParams;
-        return this.lookup(sessionId).setCapability({ kind, name, enabled }, this.autoAcceptBy);
+        return this.lookup(sessionId).setCapability({ kind, name, enabled }, this.setterName);
       }
       // A READ of the user's Chrome for one session (docs/feat/browser-inspect.md
       // B5b): async, no lock (AGENTS §7 peer); never claims the browser.
@@ -1445,11 +1458,12 @@ export class Connection {
     // serves a `run`, an `attach` and a hop target alike), and absent = no hop.
     this.hop = params.clientCapabilities.hop === true;
     this.appsProxy = params.clientCapabilities.appsProxy === true;
-    // The label an `auto_accept` update carries: this connection's declared
-    // device name (`clientInfo.host`, which only a TRUSTED daemon is ever given
-    // one for), else its `clientInfo.name`. Picked ONCE, here, so a later frame
-    // cannot claim another device's name.
-    this.autoAcceptBy = params.clientInfo?.host ?? params.clientInfo?.name;
+    // The label an `auto_accept` update carries: who this connection is, from
+    // the AUTHENTICATED principal — a device's registry name, else (a token
+    // client) the computer's own name for a loopback peer, else the host the
+    // owner's client declared. Picked ONCE, here, so a later frame cannot claim
+    // another device's name (docs/fix/auto-accept-news-device.md).
+    this.setterName = setterNameOf(this.principal, this.peerName, params.clientInfo?.host);
     this.clientHost = params.clientInfo?.host;
     this.clientName = params.clientInfo?.name;
     // The laptop's clock for the model's date stamp (prompt-current-date):

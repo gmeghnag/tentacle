@@ -408,14 +408,18 @@ export const QueuedUpdateSchema = z.object({
  * emitted value. Display only: an older client shows it as `unsupported` once
  * and keeps deciding with its own local auto-accept and its own turns only —
  * it never answers more than before. `by` is the setter's label, filled by the
- * daemon from that connection's `initialize` (its declared host, else its
- * `clientInfo.name`), never client-chosen per call; display only, untrusted
- * text, so a surface must pass it through `untrustedText`.
+ * daemon from the AUTHENTICATED principal (docs/fix/auto-accept-news-device.md):
+ * a device's registry name, this computer's own name for a loopback peer, else
+ * the host the owner's token client declared — never client-chosen per call;
+ * display only, untrusted text, so a surface must pass it through `untrustedText`.
  */
 export const AutoAcceptUpdateSchema = z.object({
   type: z.literal("auto_accept"),
   on: z.boolean(),
-  /** Who set it: a short label, absent when the daemon knew no name → "another device". */
+  /**
+   * Who set it: a short label of the authenticated setter (not what the client
+   * declared), absent when the daemon knew no name → "another device".
+   */
   by: z.string().min(1).max(64).optional(),
 });
 

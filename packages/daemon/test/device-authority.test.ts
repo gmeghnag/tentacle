@@ -120,6 +120,9 @@ describe("authorize: a paired device", () => {
       expect(verdict).toEqual({
         kind: "device",
         id: device.id,
+        // The NAME comes from the registry, never from what the client declares
+        // (docs/fix/auto-accept-news-device.md).
+        name: "iPhone",
         allow: true,
         maxMessageBytes: 32 * 1024 * 1024,
       });
@@ -848,6 +851,55 @@ describe("registry v3: the device's ML-DSA fingerprint (docs/feat/pq-identity.md
       expect(authority.authorize(key(2), pq(2))).not.toBe(false);
     } finally {
       authority.stop();
+    }
+  });
+});
+
+describe("the authenticated names auto-accept news is worded with", () => {
+  test("a device's verdict carries its registry name", () => {
+    // Mutation: drop `name` from the verdict → undefined, and every auto-accept
+    // notice says «another device» instead of the phone's name.
+    const { configDir } = store();
+    const device = pair(configDir, 5, "Pixel 9");
+    const authority = new DeviceAuthority({
+      project: TEST_PROJECT,
+      configDir,
+      timers: fakeTime().timer,
+    });
+    try {
+      const verdict = authority.authorize(key(5), pq(5));
+      expect(verdict !== false && verdict.kind === "device" && verdict.name).toBe("Pixel 9");
+      expect(verdict !== false && verdict.kind === "device" && verdict.id).toBe(device.id);
+    } finally {
+      authority.stop();
+    }
+  });
+
+  test("computerName() is this computer's identity name, and gone with the store", () => {
+    const { configDir } = store();
+    const authority = new DeviceAuthority({
+      project: TEST_PROJECT,
+      configDir,
+      timers: fakeTime().timer,
+    });
+    try {
+      expect(authority.computerName()).toBe("gabriel-mac");
+    } finally {
+      authority.stop();
+    }
+    // No identity at all: no name to vouch for (the caller falls back to the
+    // hostname, never to what a client declares).
+    const bare = mkdtempSync(join(tmpdir(), "device-authority-bare-"));
+    const none = new DeviceAuthority({
+      project: TEST_PROJECT,
+      configDir: bare,
+      timers: fakeTime().timer,
+    });
+    try {
+      expect(none.computerName()).toBeUndefined();
+    } finally {
+      none.stop();
+      rmSync(bare, { recursive: true, force: true });
     }
   });
 });

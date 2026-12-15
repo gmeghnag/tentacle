@@ -46,9 +46,13 @@ export const needsNewer = (what: string): string =>
 export const unsupportedText = (product: "tentacle" | "the app"): string =>
   `Something new can't be shown here · update ${product}`;
 
-/** Another device flipped auto-accept (D12). `who` is already sanitized by the caller. */
-export const autoAcceptNotice = (on: boolean, who: string | undefined): Notice =>
-  info(`Auto-accept ${on ? "on" : "off"} · from ${who?.trim() ? who : "another device"}`);
+/**
+ * Another device switched auto-accept ON (notices-wording D12, amended
+ * 2026-12-15): switching it OFF is no longer news, so this is `undefined` then
+ * and a surface says nothing. `who` is already sanitized by the caller.
+ */
+export const autoAcceptNotice = (on: boolean, who: string | undefined): Notice | undefined =>
+  on ? info(`Auto-accept on · from ${who?.trim() ? who : "another device"}`) : undefined;
 
 /** The first line as shown: the WORD tells a warning from an info (the owner is colour-blind). */
 export function noticeHeadline(n: Notice): string {

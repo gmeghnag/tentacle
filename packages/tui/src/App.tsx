@@ -969,10 +969,12 @@ export function App({
       }
       // The setter's label is daemon-supplied text: sanitized, never rendered raw.
       const by = autoAcceptShared?.lastBy();
-      stateRef.current = pushNoticeItem(
-        stateRef.current,
-        autoAcceptNotice(on, by === undefined ? undefined : oneLine(by)),
-      );
+      const notice = autoAcceptNotice(on, by === undefined ? undefined : oneLine(by));
+      if (notice === undefined) {
+        // Switching OFF is not news (D12, amended 2026-12-15): the asks return.
+        return;
+      }
+      stateRef.current = pushNoticeItem(stateRef.current, notice);
       setScrollOffset(0);
       flushNow();
     };

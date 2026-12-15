@@ -34,7 +34,12 @@ export function watchAutoAccept(
     }
     // The setter's label is daemon-supplied text: never shown raw.
     const by = link.lastBy?.();
-    say(autoAcceptNotice(on, by === undefined ? undefined : sanitizeDisplay(oneLine(by))));
+    const notice = autoAcceptNotice(
+      on,
+      by === undefined ? undefined : sanitizeDisplay(oneLine(by)),
+    );
+    // Switching OFF is not news (D12, amended 2026-12-15).
+    if (notice !== undefined) say(notice);
   });
   return {
     own(on) {

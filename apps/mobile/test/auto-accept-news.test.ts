@@ -17,13 +17,22 @@ function rig() {
 }
 
 describe("auto-accept news", () => {
-  test("another device's flips are each said, with who", () => {
+  // D12 amended 2026-12-15 (docs/fix/auto-accept-news-device.md): only ON is news.
+  test("another device's ON is said, with who; its OFF is silent", () => {
     const r = rig();
     r.handle.receive(true, "iPad");
-    r.handle.receive(false);
-    expect(r.said).toEqual([
-      info("Auto-accept on · from iPad"),
-      info("Auto-accept off · from iPad"),
+    r.handle.receive(false, "iPad");
+    expect(r.said).toEqual([info("Auto-accept on · from iPad")]);
+  });
+
+  test("OFF then ON from another device: one notice, not zero", () => {
+    const r = rig();
+    r.handle.receive(true, "iPad");
+    r.handle.receive(false, "iPad");
+    r.handle.receive(true, "iPad");
+    expect(r.said.map((n) => n.text)).toEqual([
+      "Auto-accept on · from iPad",
+      "Auto-accept on · from iPad",
     ]);
   });
 
@@ -44,10 +53,13 @@ describe("auto-accept news", () => {
   test("no name is «another device»; a hostile one is made display-safe", () => {
     const r = rig();
     r.handle.receive(true);
-    r.handle.receive(false, "ev‮il\nline\u0007");
+    // A second ON of the same value is not a change (the daemon emits only on
+    // one), so the hostile label rides a real OFF → ON flip.
+    r.handle.receive(false);
+    r.handle.receive(true, "ev‮il\nline\u0007");
     expect(r.said.map((n) => n.text)).toEqual([
       "Auto-accept on · from another device",
-      "Auto-accept off · from evil line",
+      "Auto-accept on · from evil line",
     ]);
   });
 });

@@ -42,6 +42,31 @@ import { adoptLegacy, hasLivePairing, touchSeen } from "./device-store.ts";
 import { PairHandler } from "./pairing-handler.ts";
 import type { SessionHost } from "./session-host.ts";
 
+/**
+ * The principal an ALLOWED verdict becomes, fixed for the socket's life. A
+ * device is NAMED from its registry entry, never from its `initialize` (a
+ * `by` otherwise spoofable, docs/fix/auto-accept-news-device.md); `undefined`
+ * is a pairing verdict, whose `PairHandler` is built per socket by the caller.
+ */
+export function principalOf(verdict: DeviceAllow): ConnectionPrincipal | undefined {
+  if (verdict.kind === "device") {
+    return {
+      kind: "device",
+      id: verdict.id,
+      ...(verdict.name === "" ? {} : { name: verdict.name }),
+    };
+  }
+  if (verdict.kind === "web") {
+    return {
+      kind: "web",
+      grantId: verdict.grantId,
+      sessionId: verdict.sessionId,
+      scope: verdict.scope,
+    };
+  }
+  return undefined;
+}
+
 /** How often a pairing-only connection checks its window is still open (a poll, not a deadline). */
 export const PAIRING_CHECK_MS = 1_000;
 /** Max inbound frame size accepted before parsing, unless the caller overrides it. */
@@ -273,19 +298,9 @@ export function acceptDevice(channel: ByteCarrier, deps: AcceptDeviceDeps): Devi
               );
             }
           }
+          const mapped = principalOf(verdict);
           let principal: ConnectionPrincipal;
-          if (verdict.kind === "device") {
-            principal = { kind: "device", id: verdict.id };
-          } else if (verdict.kind === "web") {
-            // A browser a phone's grant admits (§3): one session, one scope,
-            // fixed here for the socket's life — `Connection` gates every call.
-            principal = {
-              kind: "web",
-              grantId: verdict.grantId,
-              sessionId: verdict.sessionId,
-              scope: verdict.scope,
-            };
-          } else {
+          if (mapped === undefined) {
             // The handler is per CONNECTION: its attempt cap (5 wrong codes)
             // belongs to the socket, and the key it registers is the one THIS
             // handshake authenticated (F18: `device/pair`'s params carry no key at
@@ -308,6 +323,8 @@ export function acceptDevice(channel: ByteCarrier, deps: AcceptDeviceDeps): Devi
             // below), so a teardown that owns this leg can wait for the answer
             // (docs/feat/pair-offline.md Review round 1).
             deps.onPairingHandler?.(pair);
+          } else {
+            principal = mapped;
           }
           // Built on the RESOLVED secure channel, exactly as the plain route builds
           // it on the raw socket: `Connection` is unchanged and never learns there

@@ -281,6 +281,8 @@ describe("legacy adoption: today's phone keeps working on the project it uses (Â
     const onP = authority(configDir, P).authorize(publicKeyOf(key(2)), pq(2));
     const onQ = authority(configDir, Q).authorize(publicKeyOf(key(2)), pq(2));
     expect(onP !== false && onP.kind === "device" && onP.adopt).toBe(true);
+    // A legacy entry's own name rides the same snapshot (docs/fix/auto-accept-news-device.md).
+    expect(onP !== false && onP.kind === "device" && onP.name).toBe("iPhone 0");
     expect(onQ !== false && onQ.kind === "device" && onQ.adopt).toBe(true);
     expect(existsSync(join(devicesDir(configDir), ADOPTED_DIR))).toBe(false);
   });

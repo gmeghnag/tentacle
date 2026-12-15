@@ -5554,8 +5554,10 @@ export class RemoteClient {
       } else if (update.type === "auto_accept") {
         // Not turn-scoped, and DROPPED with the trust bit off (a pod's claim):
         // a client that does not share keeps its own local auto-accept.
+        // ONE notification, as an UPDATE with its label
+        // (docs/fix/auto-accept-news-device.md): applying it as a snapshot too
+        // would hide the label and tell a surface "nobody pressed anything".
         if (this.sharedAutoAccept) {
-          entry.listener?.autoAcceptSnapshot?.(update.on);
           entry.listener?.autoAcceptChanged?.(update.on, update.by);
         }
       } else if (update.type === "capabilities") {

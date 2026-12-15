@@ -23,7 +23,7 @@ Audit task 4 (`docs/eval/notices-audit.md` §8). Tasks 1–3 are merged: `fix/mo
 | D7 | «Server context is N (config says M) · using N» → not shown; the meter and `/context` keep the figures. |
 | D8 | `/remote-control off` cancels a QUEUED remote-control hop; the queued line names `off`, not `cancel`; `cancel` stays a silent alias. |
 | D9 | `dsml_leak`: no notice AND the wrong streamed text is removed. |
-| D12 | auto-accept changed from another device: shown on BOTH surfaces; MCP/skill/tool toggles: not shown. |
+| D12 | auto-accept switched ON from another device: shown on BOTH surfaces, naming the device (resolved by the daemon from the authenticated principal — never the name the client declares); switched OFF: not shown (the asks simply come back) (owner 2026-12-15, `docs/fix/auto-accept-news-device.md`); MCP/skill/tool toggles: not shown. |
 | D13 | `○ Reply cut · asking it to continue` live; removed when the reply completes; else the warning. |
 | D14 | Self-evident confirmations hidden (`/copy`, «Pairing line copied» → status bar 2 s, «Deleted …»); «Renamed» and «Saved transcript to <path>» stay. |
 | D15 | Container/settings lines → logs + `/settings`; the transcript keeps only their failures, as warnings. |

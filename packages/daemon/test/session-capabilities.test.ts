@@ -88,7 +88,13 @@ function daemon() {
         throw new Error(`unexpected request ${method}`);
       },
     });
-    await client.request("initialize", { ...INIT, clientInfo: { name, version: "1.0.0" } });
+    // The label an update carries as `by` is not the program name: a token peer
+    // with no transport name is named by the host it DECLARES
+    // (docs/fix/auto-accept-news-device.md).
+    await client.request("initialize", {
+      ...INIT,
+      clientInfo: { name, version: "1.0.0", host: name },
+    });
     const open = (params: Record<string, unknown>) =>
       client.request("session/open", params) as Promise<OpenResult>;
     const set = (sessionId: string, kind: "mcp" | "skill", name: string, enabled: boolean) =>
