@@ -161,6 +161,12 @@ export interface ServeOptions extends ServeLimits {
   readonly token?: string;
   readonly tls?: { readonly cert: string; readonly key: string };
   readonly onAudit?: (line: string) => void;
+  /**
+   * One wrong pairing code on THIS daemon (docs/feat/review-pairing-code.md):
+   * the review computer's persistent budget, on both remote paths (`/e2e` and
+   * the relay). A normal daemon leaves it unset, so behaviour is unchanged.
+   */
+  readonly onWrongPairingCode?: () => void;
   readonly onError?: (error: Error) => void;
   /** Startup facts worth a line (sessions restored, files skipped) — printed before listening. */
   readonly onNotice?: (line: string) => void;
@@ -1403,6 +1409,7 @@ function listen(
     ...(options.tls ? { tls: options.tls } : {}),
     ...(options.wsIdleTimeoutSec !== undefined ? { idleTimeoutSec: options.wsIdleTimeoutSec } : {}),
     ...(options.onAudit ? { onAudit: options.onAudit } : {}),
+    ...(options.onWrongPairingCode ? { onWrongPairingCode: options.onWrongPairingCode } : {}),
     ...(options.onError ? { onError: options.onError } : {}),
     ...(devices
       ? { devices: { authority: devices, ...(serveId !== undefined ? { serveId } : {}) } }
@@ -1509,6 +1516,7 @@ function listen(
           // host's own hooks-trust answer must reach the accept legs it builds.
           ...(hooksTrustPrecheck ? { hooksTrustPrecheck } : {}),
           ...(options.onAudit ? { onAudit: options.onAudit } : {}),
+          ...(options.onWrongPairingCode ? { onWrongPairingCode: options.onWrongPairingCode } : {}),
           ...(options.onError ? { onError: options.onError } : {}),
         })
       : undefined;

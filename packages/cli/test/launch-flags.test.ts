@@ -106,7 +106,60 @@ describe("launchPlan refusals (before config, model or daemon)", () => {
     );
   });
 
-  test("--continue with --resume is refused on both (the RESUME_CONFLICTS)", () => {
+  test("--pair with --pair-code-file is refused, and --pair-until/--pair-max need the code file (docs/feat/review-pairing-code.md)", () => {
+    // Mutation: drop the conflict / the orphan check -> a review code silently
+    // opens a window next to the `[y/N]` one, or a limit applies to nothing.
+    expect(
+      errorOf(
+        plan("daemon", [
+          "daemon",
+          "--pair",
+          "--pair-code-file",
+          "code",
+          "--pair-until",
+          "2026-12-29T00:00:00Z",
+        ]),
+      ),
+    ).toStartWith("parse: ");
+    expect(errorOf(plan("daemon", ["daemon", "--pair-until", "2026-12-29T00:00:00Z"]))).toBe(
+      "--pair-until needs --pair-code-file",
+    );
+    expect(errorOf(plan("daemon", ["daemon", "--pair-max", "2"]))).toBe(
+      "--pair-max needs --pair-code-file",
+    );
+    // The three together are accepted WITHOUT a terminal (`--pair-code-file`
+    // needs none: nobody is at the review computer).
+    expect(
+      plan(
+        "daemon",
+        [
+          "daemon",
+          "--pair-code-file",
+          "code",
+          "--pair-until",
+          "2026-12-29T00:00:00Z",
+          "--pair-max",
+          "2",
+        ],
+        env({ canAsk: false, canPick: false }),
+      ).ok,
+    ).toBe(true);
+  });
+
+  test("a pod daemon given any review flag is refused (launch-flags: it persists nothing)", () => {
+    // Mutation: drop one from LAUNCH_FLAGS -> a pod daemon accepts an operator's
+    // one-time code it can never honour.
+    for (const argv of [
+      ["--stdio", "--pair-code-file", "code"],
+      ["--bridge", "--pair-until", "2026-12-29T00:00:00Z"],
+      ["--resident", "--pair-max", "2"],
+    ]) {
+      expect(errorOf(plan("daemon", ["daemon", ...argv]))).toStartWith("--pair-");
+      expect(errorOf(plan("daemon", ["daemon", ...argv]))).toEndWith("is not for a pod daemon");
+    }
+  });
+
+  test("`--continue` with `--resume` is refused on both (the RESUME_CONFLICTS)", () => {
     expect(errorOf(plan("tui", ["--continue", "--resume"]))).toStartWith("parse: ");
     expect(errorOf(plan("daemon", ["daemon", "--continue", "--resume"]))).toStartWith("parse: ");
   });

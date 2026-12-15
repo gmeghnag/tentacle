@@ -35,6 +35,7 @@ import {
   bunRelayDialer,
   closePairing,
   computerPq,
+  deviceIdOf,
   loadOrCreateIdentity,
   openPairing,
   projectLabel,
@@ -132,6 +133,14 @@ export interface PairOptions {
   /** The `[y/N]`, when there is a terminal. Absent = nobody can confirm, so the claim is declined. */
   readonly ask?: (prompt: string) => Promise<string>;
   /**
+   * The REVIEW computer's grant (docs/feat/review-pairing-code.md): a code the
+   * operator generated, its pinned end, and the slot reservation. When set the
+   * window uses THIS code and TTL instead of a fresh one, and a claim is
+   * auto-accepted through `accept` — the human's check of WHICH phone is the
+   * only thing dropped, and only inside this window (§7).
+   */
+  readonly review?: PairReview;
+  /**
    * Cancel the window from outside (docs/feat/remote-access-pair.md S1.1): a
    * TUI the person leaves, or a daemon shutting down. Checked while waiting for
    * a claim and raced against the `[y/N]`. The `finally` still closes the
@@ -224,6 +233,21 @@ export interface PairWrites {
     readonly project: DeviceProjectRef;
   }) => AddDeviceResult;
   readonly decide: (accepted: boolean) => DeviceStoreFailure | { readonly ok: true };
+}
+
+/**
+ * The REVIEW computer's grant (docs/feat/review-pairing-code.md): a code the
+ * operator generated, the end it was pinned to, and the slot reservation.
+ * When present `pair` uses THIS code and TTL, and a claim is answered without
+ * the `[y/N]` — `accept` is the human's place, and it is the ONLY thing that
+ * differs from a normal `pair`.
+ */
+export interface PairReview {
+  readonly code: string;
+  /** Epoch ms, from the state: the window never outlives it. */
+  readonly expiresAt: number;
+  /** Reserve a slot (state first) and accept/refuse THIS claim. */
+  readonly accept: (claim: { readonly id: string; readonly name: string }) => boolean;
 }
 
 const defaultTimer = (ms: number): PairTimer => {
@@ -481,7 +505,10 @@ export async function pairCommand(options: PairOptions): Promise<number> {
   const random = options.random ?? systemRandom;
   const sleep = options.sleep ?? defaultSleep;
   const alive = options.alive;
-  const ttlMs = options.ttlMs;
+  // A review window opens on the operator's code, and its TTL is what is left
+  // of the pinned end (never the 5-minute default).
+  const ttlMs =
+    options.review !== undefined ? Math.max(0, options.review.expiresAt - now) : options.ttlMs;
 
   const computerName = options.name ?? options.hostname ?? osHostname();
   const identity = loadOrCreateIdentity(configDir, { name: computerName, random, now });
@@ -599,7 +626,7 @@ export async function pairCommand(options: PairOptions): Promise<number> {
   }
   const label = projectLabel(project);
 
-  const code = newPairingCode(random);
+  const code = options.review?.code ?? newPairingCode(random);
   const opened = openPairing(configDir, {
     code,
     // Only this project's serve admits a stranger on this window (F12).
@@ -695,6 +722,7 @@ export async function pairCommand(options: PairOptions): Promise<number> {
       sleep,
       timer: options.timer ?? defaultTimer,
       ...(options.writes !== undefined ? { writes: options.writes } : {}),
+      ...(options.review !== undefined ? { review: options.review } : {}),
       now: Date.now,
       ...(options.ask !== undefined ? { ask: options.ask } : {}),
       ...(options.signal !== undefined ? { signal: options.signal } : {}),
@@ -791,6 +819,7 @@ async function waitForClaim(
     readonly writes?: PairWrites;
     readonly now: () => number;
     readonly ask?: (prompt: string) => Promise<string>;
+    readonly review?: PairReview;
     readonly signal?: AbortSignal;
     readonly term?: () => PairStyle;
     readonly out: (text: string) => void;
@@ -843,6 +872,7 @@ async function answerClaim(
     readonly writes?: PairWrites;
     readonly now: () => number;
     readonly ask?: (prompt: string) => Promise<string>;
+    readonly review?: PairReview;
     readonly signal?: AbortSignal;
     readonly term?: () => PairStyle;
     readonly out: (text: string) => void;
@@ -854,6 +884,9 @@ async function answerClaim(
     add: (device) => addDevice(io.configDir, device),
     decide: (accepted) => writePairingDecision(io.configDir, sid, accepted),
   };
+  if (io.review !== undefined) {
+    return answerReviewClaim(claim, expiresAt, io.review, writes, io);
+  }
   if (io.ask === undefined) {
     // No terminal, no human: a claim is never auto-accepted (decision 2). The
     // answer is written so a waiting daemon stops at once instead of at expiry.
@@ -942,6 +975,107 @@ async function answerClaim(
   }
   io.out(
     `Paired '${untrustedText(added.device.name)}' (${added.device.id}). It can now connect to project ${untrustedText(io.label)} (${untrustedText(io.project.cwd)}) on "${untrustedText(io.computerName)}" — run \`tentacle pair\` in another project's folder to add that one.\n`,
+  );
+  return 0;
+}
+
+/**
+ * The review branch (docs/feat/review-pairing-code.md): no terminal, no
+ * compare — the operator's code IS the gate, and each acceptance is audited.
+ * Order is fixed: `accept` reserves the slot (state written), then the
+ * registry entry, then the decision (F3: the registry is the authority).
+ */
+function answerReviewClaim(
+  claim: {
+    readonly publicKey: Uint8Array;
+    readonly pqId: Uint8Array;
+    readonly name: string;
+    readonly sas: string;
+  },
+  expiresAt: number,
+  review: PairReview,
+  writes: PairWrites,
+  io: {
+    readonly configDir: string;
+    readonly computerName: string;
+    readonly project: DeviceProjectRef;
+    readonly label: string;
+    readonly now: () => number;
+    readonly signal?: AbortSignal;
+    readonly out: (text: string) => void;
+    readonly err: (text: string) => void;
+    readonly say: Voice;
+  },
+): Verdict {
+  if (io.signal?.aborted === true) {
+    // Shutdown during a claim pairs nobody: the decline stops a waiting daemon now.
+    io.err(io.say.info("confirm.declined", "Pairing cancelled"));
+    refuse(writes, false);
+    return EXIT.interrupted;
+  }
+  if (io.now() >= expiresAt) {
+    return expiredBeforeAnswer(writes, io.err, io.say);
+  }
+  const id = deviceIdOf(claim.publicKey);
+  if (!review.accept({ id, name: claim.name })) {
+    // Used up, expired or closed: the phone is told the code is not usable,
+    // which is exactly what a missing window says (`invalid_code`).
+    io.err(io.say.info("confirm.declined", "Not paired"));
+    refuse(writes, false);
+    return EXIT.failed;
+  }
+  const added = writes.add({
+    publicKey: claim.publicKey,
+    pqId: claim.pqId,
+    name: claim.name,
+    project: io.project,
+  });
+  if (!added.ok) {
+    // The slot is already reserved, so this fails CLOSED (never an (N+1)th phone).
+    io.err(
+      io.say.error("devices.write_failed", {
+        what: "Couldn't write the device registry",
+        why: `${added.reason} (${tildePath(added.path)})`,
+        exit: EXIT.failed,
+      }),
+    );
+    io.err(
+      io.say.log(
+        "daemon.log",
+        "review-pairing-registry-failed",
+        { id, why: `${added.reason} (${tildePath(added.path)})` },
+        new Date(io.now()),
+      ),
+    );
+    refuse(writes, false);
+    return EXIT.failed;
+  }
+  for (const gone of added.dropped) {
+    io.out(
+      `Removed the old entry ${untrustedText(gone.name)} (${gone.id}) · it needed pairing again\n`,
+    );
+  }
+  const decided = writes.decide(true);
+  if (!decided.ok) {
+    // Registered is paired (F3); say the daemon was not told rather than pretend.
+    io.err(
+      io.say.warning("pair.daemon_not_told", {
+        what: "Paired, but the daemon was not told",
+        why: `${decided.reason} (${tildePath(decided.path)})`,
+      }),
+    );
+  }
+  // The audit trail the review notes point at: one line per acceptance.
+  io.err(
+    io.say.log(
+      "daemon.log",
+      "review-pairing-accepted",
+      { id: added.device.id, name: untrustedText(claim.name) },
+      new Date(io.now()),
+    ),
+  );
+  io.out(
+    `Paired '${untrustedText(added.device.name)}' (${added.device.id}). It can now connect to project ${untrustedText(io.label)} (${untrustedText(io.project.cwd)}) on "${untrustedText(io.computerName)}" — run 'tentacle pair' in another project's folder to add that one.\n`,
   );
   return 0;
 }

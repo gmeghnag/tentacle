@@ -1,5 +1,13 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +20,7 @@ import { DELETE_POD_SUBCOMMAND } from "@tentacle/k8s";
 import { APPS_EXIT_WAIT_MS } from "@tentacle/protocol";
 import { type EngineHost, WorkloadNotFoundError } from "../src/engine-host.ts";
 import { provisionWorkload } from "../src/engine-runtime.ts";
+import { USAGE } from "../src/flags.ts";
 import { main } from "../src/index.ts";
 import { keptDir as keptIndexDir, readKept, recordKept } from "../src/kept-index.ts";
 import type { KeptEntry } from "../src/kept.ts";
@@ -28,6 +37,7 @@ import {
   runDirFor,
   writeOwner,
 } from "../src/run-state.ts";
+import { daemonStoreDir } from "../src/serve.ts";
 import type { SessionSaver } from "../src/session-saver.ts";
 import { workspaceTargetFor } from "../src/workspace-mount.ts";
 import { recordWrite, saveFixture } from "./session-fixture.ts";
@@ -3447,5 +3457,163 @@ describe("cli main: `--path <dir>` is `cd <dir>` before config (docs/feat/remote
     } finally {
       await rm(parent, { recursive: true, force: true });
     }
+  });
+});
+
+describe("cli main: the review computer's one-time code (docs/feat/review-pairing-code.md)", () => {
+  async function runReview(args: string[]) {
+    const started: string[] = [];
+    const err: string[] = [];
+    const out: string[] = [];
+    const code = await main(["bun", "cli", ...args], {
+      out: (t) => out.push(t),
+      err: (t) => err.push(t),
+      terminal: NO_TERMINAL,
+      startDaemon: async () => {
+        started.push("started");
+        throw new Error("spy: not starting");
+      },
+    });
+    return { code, err: err.join(""), out: out.join(""), started };
+  }
+
+  /** Run `body` with TENTACLE_CONFIG_DIR pointed at `configDir` (the daemon's dir, restored after). */
+  async function withConfigDir<T>(configDir: string, body: () => Promise<T>): Promise<T> {
+    const saved = process.env.TENTACLE_CONFIG_DIR;
+    process.env.TENTACLE_CONFIG_DIR = configDir;
+    try {
+      return await body();
+    } finally {
+      if (saved === undefined) Reflect.deleteProperty(process.env, "TENTACLE_CONFIG_DIR");
+      else process.env.TENTACLE_CONFIG_DIR = saved;
+    }
+  }
+
+  test("every refusal happens BEFORE startDaemon: missing/malformed file, past/too-far date, max, a mismatched or malformed state", async () => {
+    const parent = await mkdtemp(join(tmpdir(), "review-start-"));
+    const configDir = join(parent, "config");
+    await mkdir(configDir, { recursive: true });
+    try {
+      await withConfigDir(configDir, async () => {
+        const store = daemonStoreDir({ configDir, cwd: process.cwd() });
+        await mkdir(store, { recursive: true });
+        const codeFile = join(parent, "code.txt");
+        writeFileSync(codeFile, "K7M2QX9AB3");
+        const malformed = join(parent, "bad.txt");
+        writeFileSync(malformed, "SECRET-SHOULD-NOT-LEAK");
+        const later = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString();
+        const tooFar = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+        const cases: { args: string[]; says: string; not?: string }[] = [
+          {
+            args: ["daemon", "--pair-code-file", join(parent, "nope.txt"), "--pair-until", later],
+            says: join(parent, "nope.txt"),
+          },
+          {
+            args: ["daemon", "--pair-code-file", malformed, "--pair-until", later],
+            says: "not a pairing code",
+            not: "SECRET-SHOULD-NOT-LEAK",
+          },
+          {
+            args: ["daemon", "--pair-code-file", codeFile, "--pair-until", "2020-01-01T00:00:00Z"],
+            says: "--pair-until",
+          },
+          {
+            args: ["daemon", "--pair-code-file", codeFile, "--pair-until", tooFar],
+            says: "more than 14 days",
+          },
+          {
+            args: [
+              "daemon",
+              "--pair-code-file",
+              codeFile,
+              "--pair-until",
+              later,
+              "--pair-max",
+              "4",
+            ],
+            says: "--pair-max",
+          },
+        ];
+        for (const c of cases) {
+          const r = await runReview(c.args);
+          expect({ args: c.args, code: r.code }).toEqual({ args: c.args, code: 1 });
+          expect(r.err).toContain("Couldn't start the daemon");
+          expect(r.err).toContain(c.says);
+          if (c.not !== undefined) expect(r.err).not.toContain(c.not);
+          expect(r.started).toEqual([]);
+        }
+        // A state from another code: refused, and the message names the file.
+        const statePath = join(store, "review-pairing.json");
+        writeFileSync(
+          statePath,
+          JSON.stringify({
+            v: 1,
+            codeHash: "b".repeat(64),
+            createdAt: Date.now(),
+            until: Date.parse(later),
+            max: 2,
+            accepted: [],
+            wrongCodes: 0,
+          }),
+        );
+        const mismatch = await runReview([
+          "daemon",
+          "--pair-code-file",
+          codeFile,
+          "--pair-until",
+          later,
+        ]);
+        expect(mismatch.code).toBe(1);
+        expect(mismatch.err).toContain(statePath);
+        expect(mismatch.started).toEqual([]);
+        // A malformed state is refused and left byte-for-byte untouched.
+        writeFileSync(statePath, "{ not json");
+        const broken = await runReview([
+          "daemon",
+          "--pair-code-file",
+          codeFile,
+          "--pair-until",
+          later,
+        ]);
+        expect(broken.code).toBe(1);
+        expect(broken.started).toEqual([]);
+        expect(readFileSync(statePath, "utf8")).toBe("{ not json");
+      });
+    } finally {
+      await rm(parent, { recursive: true, force: true });
+    }
+  });
+
+  test("a normal `daemon` writes no review state and never mentions the hidden flags", async () => {
+    const parent = await mkdtemp(join(tmpdir(), "review-start-"));
+    const configDir = join(parent, "config");
+    await mkdir(configDir, { recursive: true });
+    try {
+      await withConfigDir(configDir, async () => {
+        const r = await runReview(["daemon", "--port", "0"]);
+        expect(r.started).toEqual(["started"]);
+        const store = daemonStoreDir({ configDir, cwd: process.cwd() });
+        expect(existsSync(join(store, "review-pairing.json"))).toBe(false);
+        expect(r.out + r.err).not.toContain("review-pairing");
+      });
+    } finally {
+      await rm(parent, { recursive: true, force: true });
+    }
+  });
+
+  test("`daemon --help` and the usage line do not mention the hidden flags", async () => {
+    const out: string[] = [];
+    const err: string[] = [];
+    const code = await main(["bun", "cli", "daemon", "--help"], {
+      out: (t) => out.push(t),
+      err: (t) => err.push(t),
+      terminal: { stdin: true, stdout: true },
+      startDaemon: async () => {
+        throw new Error("spy: help never starts");
+      },
+    });
+    expect(code).toBe(0);
+    expect(out.join("") + err.join("")).not.toContain("pair-code-file");
+    expect(USAGE.daemon).not.toContain("pair-code-file");
   });
 });

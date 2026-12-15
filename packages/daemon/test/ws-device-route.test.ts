@@ -889,3 +889,69 @@ describe("E2E v3 on the route (docs/feat/e2e-pq-kex.md)", () => {
     }
   });
 });
+
+describe("the wrong-code seam (docs/feat/review-pairing-code.md)", () => {
+  // The review computer's persistent budget: `onWrongPairingCode` must count
+  // EVERY `invalid_code` (the only guess the peer learns nothing from) and only
+  // that — a `used` refusal is a fair phone retrying, not a guess.
+  // Mutation: call it from every refusal -> a normal busy reviewer's retry
+  // burns the window; drop it from `spend` -> the budget never fills.
+  test("onWrongPairingCode fires once per invalid_code, never for `used`", async () => {
+    const configDir = store();
+    const identity = readIdentity(configDir);
+    if (!identity.ok) throw new Error(identity.reason);
+    const opened = openPairing(configDir, {
+      project: TEST_PROJECT,
+      code: "K7M2QX9AB3",
+      now: Date.now(),
+      pid: process.pid,
+    });
+    if (!opened.ok) throw new Error(opened.reason);
+    let wrong = 0;
+    const { url } = serve(configDir, {
+      pairingCheckMs: PAIRING_POLL_MS / 5,
+      onWrongPairingCode: () => {
+        wrong += 1;
+      },
+    });
+    const first = await connect(url, key(5), identity.identity);
+    const second = await connect(url, key(6), identity.identity);
+    try {
+      await first.init();
+      await second.init();
+      const bad = await first
+        .call("device/pair", { perProject: true, code: "ZZZZZZZZZZ", name: "iPhone" })
+        .catch((e: unknown) => e as Error);
+      expect(bad).toBeInstanceOf(Error);
+      expect(wrong).toBe(1);
+      // The first phone now holds the claim with the RIGHT code…
+      const holding = second
+        .call("device/pair", { perProject: true, code: "K7M2QX9AB3", name: "iPhone di Gabriel" })
+        .catch((e: unknown) => e as Error);
+      await until(() => readClaim(configDir, opened.session.sid) !== undefined, 3_000);
+      // …so the first phone's right code gets `used` — not a guess.
+      const used = await first
+        .call("device/pair", { perProject: true, code: "K7M2QX9AB3", name: "iPhone" })
+        .catch((e: unknown) => e as Error);
+      expect(used).toBeInstanceOf(Error);
+      expect((used as { data?: { reason?: string } }).data?.reason).toBe("used");
+      expect(wrong).toBe(1);
+      // Answer the held claim: a success is not a wrong code either.
+      const claim = readClaim(configDir, opened.session.sid);
+      if (claim === undefined) throw new Error("no claim");
+      addDevice(configDir, {
+        pqId: TEST_PQ_ID,
+        project: TEST_PROJECT,
+        publicKey: claim.publicKey,
+        name: claim.name,
+        now: 2_000,
+      });
+      writePairingDecision(configDir, opened.session.sid, true);
+      expect(await holding).not.toBeInstanceOf(Error);
+      expect(wrong).toBe(1);
+    } finally {
+      first.close();
+      second.close();
+    }
+  });
+});

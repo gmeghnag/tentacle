@@ -112,6 +112,8 @@ export interface RelayLinkOptions {
   readonly hooksTrustPrecheck?: HooksTrustPrecheck;
   /** Operator lines (`options.onAudit` on the server). Never payloads, never secrets. */
   readonly onAudit?: RelayLinkAudit;
+  /** One wrong pairing code on a leg (the review budget; see `AcceptDeviceDeps`). */
+  readonly onWrongPairingCode?: () => void;
   /** Injected time and randomness (tests own both; `Date.now`/`Math.random` otherwise). */
   readonly seeds?: RelayPolicySeeds;
   /** Injected timers, so a test drives backoff without waiting it out. */
@@ -947,6 +949,7 @@ export function startRelayLink(options: RelayLinkOptions): RunningRelayLink {
         isClosed: () => closed,
         ...(options.hooksTrustPrecheck ? { hooksTrustPrecheck: options.hooksTrustPrecheck } : {}),
         ...(options.onAudit ? { onAudit: options.onAudit } : {}),
+        ...(options.onWrongPairingCode ? { onWrongPairingCode: options.onWrongPairingCode } : {}),
         ...(options.onError ? { onError: options.onError } : {}),
         ...(options.maxFrameBytes !== undefined ? { maxFrameBytes: options.maxFrameBytes } : {}),
         ...(options.pairingOnly === true ? { pairingOnly: true } : {}),

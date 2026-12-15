@@ -80,6 +80,12 @@ export interface PairHandlerOptions {
   readonly pollMs?: number;
   /** Operator lines: `pairing-refused <id8> <reason> attempts=<n>`, `pairing-done <id8>`. */
   readonly onAudit?: (line: string) => void;
+  /**
+   * One WRONG code (the ONE answer a wrong code, an expired window and a dead
+   * window share). The review computer's persistent budget hangs here
+   * (docs/feat/review-pairing-code.md): a normal daemon never sets it.
+   */
+  readonly onWrongCode?: () => void;
   /** Close this connection — the attempt cap's last resort (F6/F16). */
   readonly close?: () => void;
 }
@@ -365,6 +371,11 @@ export class PairHandler {
    * dropped socket).
    */
   private spend(reason: PairingRefusedReason, remoteKey: Uint8Array): PairOutcome {
+    if (reason === "invalid_code") {
+      // The review budget counts exactly the answers an attacker can provoke
+      // with a guess: never `used`, `declined` or `update_app`.
+      this.options.onWrongCode?.();
+    }
     this.attempts++;
     this.options.onAudit?.(
       `pairing-refused ${deviceIdOf(remoteKey).slice(0, 8)} ${reason} attempts=${this.attempts}`,
