@@ -283,7 +283,10 @@ sync point):
 3. **Abort still kills**: default path, abort the signal at ~200 ms → `exit=124`,
    no job, marker file absent.
 4. **Fast command byte-identical**: `echo out; echo err >&2; exit 3` →
-   `exit=3\nout\nerr`, `isError: true`, no job.
+   `exit=3\nout\n\nerr` (the join's blank line between the streams, as `exec`
+   yields it today), `isError: true`, no job. *(Corrected at Execution: the plan
+   first wrote `out\nerr`; the real byte-identical text has the blank line —
+   verified against the explicit-`timeout` path.)*
 5. **No jobs → kill**: ctx without `jobs` (and a fake `JobController` without
    `startForeground`) → `exit=124`.
 6. **Description texts**: tool description and `timeout` description mention the
@@ -306,7 +309,78 @@ cross-client path; the client-side row join is covered by P3's existing
 
 ## Execution
 
-*— (executor), (date)*
+*— deepseek-v4.1-flash, 2026-12-15*
+
+**Load-bearing check (first).** The Context repro on the branch head is still
+red: `{"content":"exit=124\nfirst\n[killed …]","isError":true} after 1004ms;
+jobs=0`. Then the assumption itself, empirically: `env.exec` and
+`env.spawnBackground` on `printf 'a\n'; sleep 2; printf 'b\n'; exit 3` gave the
+same stdout/stderr/exit code (`{"stdout":"a\nb\n"}` / `3` vs `value`), so the
+registry-owned spawn is the foreground path's twin. Both scripts in
+`.tentacle/tmp/shell-timeout-to-job/` (`repro.ts`, `assumption.ts`).
+
+**As built, in plan order.**
+
+1. `packages/core/src/jobs.ts` — `ForegroundRun` (pid?, `done`,
+   `promote(meta?)`, `kill()`) exported, `startForeground?` added to
+   `JobController` as an OPTIONAL member (P2: ~30 fakes untouched).
+2. `packages/exec/src/background.ts` — `Job` gained a mutable `id`/`name`, a
+   `registered` flag, `completed`, `exitNotified` and the hidden run's separate
+   `accumulators`; `start` routes both pumps through one `appendTo`; new
+   `startForeground` (no id, no observers, `hidden` map for `dispose`), `done`
+   = leader exit + both pumps EOF, `promote` (mint `bg-N`+name, stop
+   accumulators, `readNew()`, `onStart`, then the owed `onExit`),
+   `notifyExit` gated on registration, `dispose` kills hidden runs too.
+3. `packages/tools/src/builtins.ts` — `shellInputSchema(defaultTimeoutS)`,
+   `shellResult` (today's text, shared by the exec and abort/killed paths),
+   `shellJobMeta`, `makeShellTool(opts?)` + `export const shellTool =
+   makeShellTool()`; three-way race (done / timer / abort); explicit `timeout`,
+   no `jobs`, no `startForeground` or no `spawnBackground` → today's `env.exec`
+   path unchanged; D4 texts.
+4. `changelog.d/shell-timeout-to-job.changed.md`.
+
+**Tests (red before green).** New `packages/tools/test/shell-promote.test.ts`
+(6 tests: promote/no gap–no dup, explicit timeout kill + marker absent, abort
+kill + marker absent, fast command byte-identical, no-jobs kill incl. a
+`JobController` without `startForeground`, D4 texts); `packages/exec/test/
+background.test.ts` +3 (hidden invisibility → one `onStart` → later `onExit` and
+`read` post-promotion only; `promote` after `done`/`dispose`; leader exited
+before the promotion still announces its exit). The property-level red is the
+repro above; §9 mutation confirmed non-vacuity:
+
+- (a) `promote` returns `""` instead of `readNew()` → test 1 fails («body
+  `a`») and exec test 7 fails («output `a\n`») — 2 fail.
+- (b) the tool promotes with an explicit `timeout` → test 2 fails
+  (`Received: false` on the kill assertion).
+- (c) the abort branch dropped → test 3 fails
+  (`Received: "exit=0\na"`, expected `exit=124`).
+
+**Drift from the Implementation.**
+
+- Test 4's expected text was wrong in the plan: `shellResult`'s join puts a
+  blank line between the streams, so the byte-identical result is
+  `exit=3\nout\n\nerr` (checked against the explicit-`timeout` path). Plan
+  corrected in place.
+- `inputSchema` is built per tool instance (`shellInputSchema(defaultTimeoutS)`)
+  rather than one module constant, so the test seam's 1 s default is described
+  honestly in the `timeout` param. No production difference (`shellTool` uses
+  the real default).
+- `promote` also refuses when the registry was `dispose()`d (a session ending
+  exactly at the deadline), beyond the plan's `completed`/killed guards.
+- One existing copy pin (`tools/test/builtins.test.ts`, `name` description
+  must contain `run_in_background`) was updated to the D4 wording
+  («… a background job, or a command moved to the background.») — the pin
+  asserted the old text.
+
+**Verified.** `bun test packages/tools/test packages/exec/test` → 1379 pass,
+7 skip (opt-in), 0 fail; the two narrow files re-run after the last edit → 34
+pass. `bunx biome check --write` on the six touched files: clean.
+
+**Not verified / not done here.** The full gate (`bun run check`) is the
+orchestrator's, run after this report. No protocol/schema change → `protocol.json`
+untouched. Live use: the behaviour is internal to the model's `shell` call; the
+one real use (a >120 s build on the owner's device) is not reachable from this
+worktree, so the task stays in `execution` if the orchestrator wants it recorded.
 
 ## Review
 
