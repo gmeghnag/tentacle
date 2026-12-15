@@ -379,3 +379,32 @@ table between the laptop and a `serve` daemon only (a pod keeps nothing, by
 design).
 
 ## Review
+
+**Verdict: REQUEST-CHANGES.**
+
+1. **MEDIUM — `OpenParams.schedules` is honoured by every host, unvalidated**
+   (`packages/daemon/src/session-host.ts:1598-1603`). Plan D5.4 says «honoured
+   only by a create on the worker (like `apps`)»; the code has no
+   `acceptsAppsSeed`-style gate and skips `parseScheduleRecords` (the marker path
+   uses it). Scenario: any client of `tentacle daemon` (phone/web) opens a new
+   session with 1000 `every` jobs of `intervalMs: 1` → bypasses
+   `SCHEDULE_MAX_JOBS` (10) and `SCHEDULE_MIN_INTERVAL_MS` (60 s), duplicate/
+   unprefixed ids accepted → fired turns on the owner's model key at every idle
+   check. Fix: gate to the worker host + validate (ids, caps) at the seed.
+2. **MEDIUM — `hold off` re-arm is not pinned** (`packages/daemon/src/hosted-session.ts:5712`).
+   Mutation: drop `this.armSchedules()` in `hold(false)` → all of
+   `remote-control-hop.test.ts` + `packages/daemon/test` stay green (2594 pass).
+   The «take-back» test (`remote-control-hop.test.ts:823-824`) calls
+   `worker.checkSchedules()` by hand, so it proves `held = false`, not that the
+   timer is armed again; a failed hop could leave the worker's wakes silent until
+   the next turn end. Drive the timer (`sched` seam) instead of the direct call.
+
+Gate: touched files 263 pass / 0 fail (9 files); `bun run lint` clean;
+`bun run typecheck` clean; full `bun run check` not run here. Mutation above
+reverted, tree byte-identical (`git status` clean). Attacks tried with nothing
+found: privacy scan of the diff (no host/user/IP/key path); v9 marker
+classification (v6 with `carry` refused, empty v9 refused); lost release answer
+→ carry re-read from the marker; protocol note present, `PROTOCOL_VERSION`
+untouched. Reviewer is the same model family as the planner (fresh context only).
+
+*— claude-opus-5-5, 2026-12-15*
