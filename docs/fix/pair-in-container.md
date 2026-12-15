@@ -300,9 +300,9 @@ now use the repo's neutral `"iPhone"`; Implementation Tests 1 too. Red before gr
 over every file the diff touches:
 
 ```
-$ git show HEAD:packages/cli/test/pair-offline.test.ts | rg -c "iPhone di Gabriel"   # 6
-$ git show HEAD:docs/fix/pair-in-container.md        | rg -c "iPhone di Gabriel"   # 2
-$ rg -c "iPhone di Gabriel" packages/cli/test/pair-offline.test.ts docs/fix/pair-in-container.md
+$ git show HEAD:packages/cli/test/pair-offline.test.ts | rg -c "iPhone di [A-Z]"   # 6
+$ git show HEAD:docs/fix/pair-in-container.md        | rg -c "iPhone di [A-Z]"   # 2
+$ rg -c "iPhone di [A-Z]" packages/cli/test/pair-offline.test.ts docs/fix/pair-in-container.md
 $ echo $?   # 1  (no match)
 ```
 
@@ -312,6 +312,21 @@ packages/cli/test/pair.test.ts` → `47 pass, 0 fail` before and after; `bunx bi
 file clean. The ≈35 pre-existing hits on `main` in 12 other files (`packages/*/test`, a few
 `docs/`) are a repo-wide sweep the orchestrator owns; this branch adds none (no line it touches
 contains the name).
+
+### Fix round 2
+
+*— claude-sonnet-5-5, 2026-12-15*
+
+**R2-1 (HIGH, privacy) — FIXED.** The Fix round 1 evidence block (`docs/fix/pair-in-container.md:303-305`)
+quoted the owner's name in its `rg` commands; the patterns are now the neutral `iPhone di [A-Z]`.
+Red before green: before the edit, `rg -n` for the owner's first name over this doc and
+`pair-offline.test.ts` hit the 3 doc lines, and `git diff main...HEAD` showed 3 `+` lines carrying it.
+After: `rg` exits 1 (no match) on both files, and `git diff` of the working tree adds 0 such lines
+(the 3 committed `+` lines are removed by the next commit). Mutation: restoring the name in one of the
+lines makes the same `rg` hit again (this is the red state above); reverted. The regex does not match
+its own text (`[A-Z]` is a class), so the guard cannot self-trigger. Docs-only; no code or mobile change,
+so no tests or e2e run.
+
 
 ## Review
 
