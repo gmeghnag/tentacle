@@ -19,6 +19,7 @@ import {
 import type {
   AgentJobs,
   AppsLink,
+  AppsProxyLink,
   ArtifactSink,
   AttachmentSource,
   ChatMessage,
@@ -236,6 +237,13 @@ export interface AgentContext {
    * alike, and only a hop-capable TUI has a feed and a broker prompt for it.
    */
   readonly hop?: true;
+  /**
+   * The creating client can serve this session's `apps/publish` (O4 of
+   * docs/feat/app-publish-in-pod.md): LAZY, per call — the laptop that serves
+   * the model now, or `null` (no client, or one that cannot). A factory that
+   * offers the proxy tools gates them on its presence.
+   */
+  readonly appsProxy?: () => AppsProxyLink | null;
   /**
    * The session's scheduled wakes (docs/feat/cron-tool.md P1/D1): a LAZY link
    * (the agent exists before its session; `null` until it does, or once it
@@ -751,6 +759,31 @@ interface ArchivedEntry {
   /** The last write of `record` failed: a sweep retries it. */
   unwritten: boolean;
   retrying: boolean;
+}
+
+/**
+ * The pod's proxy publisher for one session (docs/feat/app-publish-in-pod.md):
+ * the laptop that serves the model right now, bound to this session's id. `null`
+ * when none is attached or it cannot take an `apps/*` request. Per call.
+ */
+function appsProxyLinkOf(hosted: HostedSession): AppsProxyLink | null {
+  const link = hosted.modelLink();
+  const publish = link?.requestAppsPublish?.bind(link);
+  const unpublish = link?.requestAppsUnpublish?.bind(link);
+  if (!publish || !unpublish) return null;
+  const sessionId = hosted.id;
+  return {
+    publish: (request, signal) =>
+      publish(
+        {
+          sessionId,
+          artifact: request.artifact,
+          ...(request.version !== undefined ? { version: request.version } : {}),
+        },
+        signal,
+      ),
+    unpublish: (app, signal) => unpublish({ sessionId, app }, signal),
+  };
 }
 
 function archivedEntry(
@@ -1546,6 +1579,8 @@ export class SessionHost {
       // D8/D9: the tool is offered to a session whose CREATING client declared
       // it can put the proposal to its owner — never to every session of a pod.
       attachment.hop === true ? (true as const) : undefined,
+      // O4 of docs/feat/app-publish-in-pod.md: likewise for the proxy publish tools.
+      attachment.appsProxy === true ? (true as const) : undefined,
     );
     this.sessions.set(id, host);
     // Only a session this open CREATES takes the seed (`autoAccept`, exactly like
@@ -2195,6 +2230,7 @@ export class SessionHost {
     settings?: SessionSettings,
     log?: SessionLogOptions,
     hop?: true,
+    appsProxy?: true,
   ): HostedSession {
     // The agent exists before its session (P4): its link is bound late, and a
     // session is only reachable (hence prompted) once built.
@@ -2238,6 +2274,9 @@ export class SessionHost {
       // `move_session` proposal, so this factory may offer the tool. Unset →
       // never offered (a `run`/`attach` TUI has no `/move` feed).
       ...(hop ? { hop: true as const } : {}),
+      ...(appsProxy
+        ? { appsProxy: () => (bound.hosted ? appsProxyLinkOf(bound.hosted) : null) }
+        : {}),
       // Lazy like `modelLink`; only where this host schedules (D1).
       ...(this.opts.schedules ? { schedules: () => bound.hosted?.scheduleLink() ?? null } : {}),
       ...(this.opts.apps ? { apps: () => bound.hosted?.appsLink() ?? null } : {}),
@@ -2311,6 +2350,7 @@ export class SessionHost {
       hosted.attachWorkflows(workflows);
     }
     hosted.hop = hop === true;
+    hosted.appsProxy = appsProxy === true;
     // The push observer (docs/feat/mobile-push.md P7): `serve` with push on
     // only. A pod daemon and the worker pass no `push`, so nothing observes
     // there — a pod never sees a token and never pushes (AGENTS §7).
@@ -2614,6 +2654,7 @@ export class SessionHost {
       // (the CREATING client's), so the rebuilt agent offers the tool exactly when
       // the first one did (D8/D9).
       ...(hosted.hop ? { hop: true as const } : {}),
+      ...(hosted.appsProxy ? { appsProxy: () => appsProxyLinkOf(hosted) } : {}),
       // The table is the SESSION's (P1): the rebuilt agent gets the same link,
       // so its tools see the same wakes and the timer is untouched.
       ...(this.opts.schedules ? { schedules: () => hosted.scheduleLink() } : {}),
