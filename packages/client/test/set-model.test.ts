@@ -1,14 +1,14 @@
 /**
- * `/model` on the client (docs/feat/model-switch.md T4): only a trusted daemon
- * is ever asked (`daemonWakes`: the worker, `connect` — a pod session sends
- * NOTHING), a switch before the first message opens the session first, and an
- * older daemon's `MethodNotFound` says to update it.
+ * `/model` on the client (docs/feat/model-switch.md T4): a trusted daemon is
+ * asked (`daemonWakes`: the worker, `connect`); a container session is answered
+ * by the laptop's own switch (`podModels`) and sends it no catalogue or
+ * selection (docs/fix/model-switch-in-pod.md D4).
  */
 import { describe, expect, test } from "bun:test";
 import { PermissionBroker } from "@tentacle/core";
 import { DomainErrorCode, JsonRpcErrorCode, Method, PROTOCOL_VERSION } from "@tentacle/protocol";
 import { RpcError, RpcPeer, createChannelPair } from "@tentacle/transport";
-import { RemoteClient } from "../src/remote-client.ts";
+import { type PodModelSwitches, RemoteClient } from "../src/remote-client.ts";
 
 const CATALOGUE = {
   start: { model: "start-id", contextWindow: 1000 },
@@ -49,7 +49,11 @@ const HANDLERS = {
   [Method.SetModel]: () => SWITCHED,
 };
 
-async function connect(handlers: Record<string, () => unknown> = HANDLERS, daemonWakes = true) {
+async function connect(
+  handlers: Record<string, () => unknown> = HANDLERS,
+  daemonWakes = true,
+  extra: Partial<ConstructorParameters<typeof RemoteClient>[3]> = {},
+) {
   const daemon = fakeDaemon(handlers);
   const client = new RemoteClient(daemon.clientCh, new PermissionBroker(), undefined, {
     channelFactory: async () => {
@@ -57,6 +61,7 @@ async function connect(handlers: Record<string, () => unknown> = HANDLERS, daemo
     },
     random: () => 0,
     ...(daemonWakes ? { daemonWakes: true } : {}),
+    ...extra,
   });
   await client.initialize();
   return { ...daemon, client };
@@ -74,15 +79,113 @@ const message = async (request: Promise<unknown>): Promise<string> => {
 };
 
 describe("a daemon the client does not trust (a pod)", () => {
-  test("rejects locally and sends nothing, not even an open", async () => {
+  test("without a laptop-side switch it answers in the TUI's generic words, sending nothing", async () => {
     const { client, sent } = await connect(HANDLERS, false);
     const session = client.newSession();
     for (const request of [() => session.setModel("haiku"), () => session.models()]) {
-      expect(await message(request())).toBe(
-        "model switching is not available in a container session",
-      );
+      expect(await message(request())).toBe("switching isn't available on this runtime");
     }
     expect(methods(sent)).toEqual([]);
+  });
+});
+
+/**
+ * A container session's switch, held on the laptop (docs/fix/model-switch-in-pod.md
+ * D1): the injected `PodModelSwitches`, recorded.
+ */
+function podSwitches(overrides: Partial<PodModelSwitches> = {}) {
+  const calls: string[] = [];
+  const switches: PodModelSwitches & { readonly calls: string[] } = {
+    calls,
+    async catalogue() {
+      calls.push("catalogue");
+      return CATALOGUE as never;
+    },
+    async prepare(_sessionId, pick) {
+      calls.push(`prepare:${String(pick)}`);
+      return { model: "b-id", contextWindow: 200, settings: { contextWindow: 200 } };
+    },
+    commit(_sessionId, pick) {
+      calls.push(`commit:${String(pick)}`);
+      return SWITCHED as never;
+    },
+    provider() {
+      return undefined;
+    },
+    async profiles() {
+      throw new Error("unused");
+    },
+    async prepareProfile() {
+      throw new Error("unused");
+    },
+    commitProfile() {
+      throw new Error("unused");
+    },
+    ...overrides,
+  };
+  return switches;
+}
+
+const UPDATE_HANDLER = {
+  ...HANDLERS,
+  [Method.UpdateSettings]: () => ({ applied: true }),
+};
+
+describe("a pod session switches on the laptop", () => {
+  test("the list is answered locally: nothing is sent to the pod", async () => {
+    const pod = podSwitches();
+    const { client, sent } = await connect(HANDLERS, false, { podModels: pod });
+    expect(await client.newSession().models()).toEqual(CATALOGUE);
+    expect(pod.calls).toEqual(["catalogue"]);
+    expect(methods(sent)).toEqual([]);
+  });
+
+  test("a switch opens the session, tells the pod the window, then commits", async () => {
+    const pod = podSwitches();
+    const { client, sent } = await connect(UPDATE_HANDLER, false, { podModels: pod });
+    const session = client.newSession();
+    expect(await session.setModel("haiku")).toEqual(SWITCHED);
+    expect(methods(sent)).toEqual([Method.Open, Method.UpdateSettings]);
+    expect(sent[1]?.params).toMatchObject({
+      sessionId: session.sessionId,
+      settings: { contextWindow: 200 },
+    });
+    expect(pod.calls).toEqual(["prepare:haiku", "commit:haiku"]);
+  });
+
+  test("a pod refusal (turn running) commits nothing: the selection stays the start model", async () => {
+    const pod = podSwitches();
+    const { client } = await connect(
+      {
+        ...HANDLERS,
+        [Method.UpdateSettings]: () => {
+          throw new RpcError(DomainErrorCode.TurnInProgress, "a turn is already running");
+        },
+      },
+      false,
+      { podModels: pod },
+    );
+    let code: number | undefined;
+    try {
+      await client.newSession().setModel("haiku");
+    } catch (error) {
+      code = (error as RpcError).code;
+    }
+    expect(code).toBe(DomainErrorCode.TurnInProgress);
+    expect(pod.calls).toEqual(["prepare:haiku"]);
+  });
+
+  test("a local refusal sends no update_settings and commits nothing", async () => {
+    const pod = podSwitches({
+      async prepare() {
+        throw new Error('no models entry "nope" (known: haiku)');
+      },
+    });
+    const { client, sent } = await connect(UPDATE_HANDLER, false, { podModels: pod });
+    expect(await message(client.newSession().setModel("nope"))).toBe(
+      'no models entry "nope" (known: haiku)',
+    );
+    expect(methods(sent)).toEqual([Method.Open]);
   });
 });
 

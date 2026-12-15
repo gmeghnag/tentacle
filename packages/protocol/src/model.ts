@@ -157,6 +157,16 @@ export type ModelPurpose = z.infer<typeof ModelPurposeSchema>;
  */
 export const ModelNameSchema = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 
+/**
+ * The session a tunnelled MODEL call belongs to (docs/fix/model-switch-in-pod.md
+ * D2): the laptop uses it ONLY to look up a selection it committed itself (a
+ * `/model` in that session). Absent/unknown → the laptop's start model, which is
+ * what an older pod sends and always got. Its own `min(1)` rather than
+ * `session.ts`'s `SessionIdSchema`: `session.ts` imports THIS file, so importing
+ * back would build a module cycle.
+ */
+export const ModelSessionIdSchema = z.string().min(1);
+
 /** `model/stream` request: the daemon asks the client to run a model turn. */
 export const ModelStreamParamsSchema = z.object({
   request: WireChatRequestSchema,
@@ -166,6 +176,8 @@ export const ModelStreamParamsSchema = z.object({
    * not publish itself is refused there. Exclusive with `purpose`.
    */
   model: ModelNameSchema.optional(),
+  /** The session whose turn this is (`HostedSession.modelLink` stamps it). */
+  sessionId: ModelSessionIdSchema.optional(),
 });
 export type ModelStreamParams = z.infer<typeof ModelStreamParamsSchema>;
 
@@ -197,6 +209,8 @@ export const ModelStreamChunkedParamsSchema = z.object({
   purpose: ModelPurposeSchema.optional(),
   /** As on `model/stream`. */
   model: ModelNameSchema.optional(),
+  /** As on `model/stream`. */
+  sessionId: ModelSessionIdSchema.optional(),
 });
 export type ModelStreamChunkedParams = z.infer<typeof ModelStreamChunkedParamsSchema>;
 
@@ -217,7 +231,11 @@ export type ModelStreamChunkedResult = z.infer<typeof ModelStreamChunkedResultSc
 // is one number. Additive: an older client answers `MethodNotFound`, a
 // provider that cannot count omits `tokens` — the daemon estimates.
 
-export const ModelCountTokensParamsSchema = z.object({ request: WireChatRequestSchema });
+export const ModelCountTokensParamsSchema = z.object({
+  request: WireChatRequestSchema,
+  /** As on `model/stream`. */
+  sessionId: ModelSessionIdSchema.optional(),
+});
 export type ModelCountTokensParams = z.infer<typeof ModelCountTokensParamsSchema>;
 
 export const ModelCountTokensResultSchema = z.object({

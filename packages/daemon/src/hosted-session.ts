@@ -2990,7 +2990,10 @@ export class HostedSession implements TitleGateMember {
    * Where this session's next model call goes: the most recently attached
    * client that serves the model (a re-attach moves a client to "most recent",
    * so the newest owner takes new calls — the hand-over), or `null` when none
-   * is attached. Looked up per call, never cached.
+   * is attached. Looked up per call, never cached. The link STAMPS this
+   * session's id on every call, so the laptop can serve it from the selection
+   * IT committed for this session (docs/fix/model-switch-in-pod.md D2) — the
+   * pod names a session, never a model.
    */
   modelLink(): ModelLink | null {
     let link: ModelLink | null = null;
@@ -2999,7 +3002,23 @@ export class HostedSession implements TitleGateMember {
         link = attachment.model;
       }
     }
-    return link;
+    if (link === null) {
+      return null;
+    }
+    const served = link;
+    const id = this.id;
+    const count = served.requestModelCountTokens;
+    return {
+      requestModelStream: (request, purpose, model) =>
+        served.requestModelStream(request, purpose, model, id),
+      requestModelStreamChunked: (request, handlers, purpose, model) =>
+        served.requestModelStreamChunked(request, handlers, purpose, model, id),
+      ...(count !== undefined
+        ? {
+            requestModelCountTokens: (request, signal) => count.call(served, request, signal, id),
+          }
+        : {}),
+    };
   }
 
   /** Stop delivering to `attachment` (its connection went away). The session lives on. */

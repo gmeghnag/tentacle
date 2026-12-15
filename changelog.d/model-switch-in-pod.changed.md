@@ -1,0 +1,1 @@
+- **`/model` and `/profile` work in container sessions.** In `run`/`attach` (docker, podman, k8s) the switch is applied on your machine; the model key never enters the container.

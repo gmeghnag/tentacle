@@ -118,9 +118,13 @@ import {
   type WorkflowSaveRequest,
 } from "./workflows.ts";
 
-/** `/model` on a pod session: its model is the laptop's, never its daemon's (AGENTS §7). */
-const MODEL_SWITCH_UNTRUSTED = "model switching is not available in a container session";
-const PROFILES_UNTRUSTED = "profiles can't be switched in a container session";
+/**
+ * Neither a daemon that owns its config nor a container session with a
+ * laptop-held switch (docs/fix/model-switch-in-pod.md D6): no such client exists
+ * today — every pod client serves a laptop model — but the refusal must not be a
+ * crash. The TUI's own generic wording.
+ */
+const SWITCHING_UNAVAILABLE = "switching isn't available on this runtime";
 
 /**
  * A turn the DAEMON said failed: `turn_end{stopReason:"error", error:{…}}`
@@ -1620,25 +1624,35 @@ export class RemoteSession implements SessionStreamListener {
   }
 
   /**
-   * `/model`'s list (docs/feat/model-switch.md). Only a daemon that decides its
-   * model by its own config is asked (`daemonWakes`: the worker, `connect`):
-   * a pod session rejects locally and sends nothing (AGENTS §7). Before the
-   * first message there is no id: the catalogue alone, nothing opened.
+   * `/model`'s list (docs/feat/model-switch.md). A daemon that decides its model
+   * by its own config is asked (`daemonWakes`: the worker, `connect`); a
+   * container session answers from the LAPTOP's catalogue and sends nothing to
+   * the pod (docs/fix/model-switch-in-pod.md D4, AGENTS §7). Before the first
+   * message there is no id: the catalogue alone, nothing opened.
    */
   async models(options: { readonly wait?: boolean } = {}): Promise<ModelsResult> {
+    const podModels = this.client.podModels;
+    if (podModels) {
+      return podModels.catalogue(this.id ?? undefined, options.wait === true);
+    }
     if (!this.daemonWakes) {
-      throw new Error(MODEL_SWITCH_UNTRUSTED);
+      throw new Error(SWITCHING_UNAVAILABLE);
     }
     return this.client.models(this.id ?? undefined, options);
   }
 
   /**
-   * `/model <name>` (null: the start model), under the same trust rule. Before
-   * the first message it OPENS the session first (`ensureOpen`, the ONE path).
+   * `/model <name>` (null: the start model). A pod session's switch is the
+   * LAPTOP's (D4): validate here (nothing sent on a failure), tell the pod the
+   * new context window through `session/update_settings`, and only once that
+   * landed commit the selection — a pod refusal leaves the laptop unchanged.
+   * Before the first message it OPENS the session first (`ensureOpen`, the ONE
+   * path).
    */
   async setModel(name: ModelPick): Promise<SetModelResult> {
-    if (!this.daemonWakes) {
-      throw new Error(MODEL_SWITCH_UNTRUSTED);
+    const podModels = this.client.podModels;
+    if (podModels === undefined && !this.daemonWakes) {
+      throw new Error(SWITCHING_UNAVAILABLE);
     }
     if (this.id === null) {
       await this.ensureOpen();
@@ -1647,29 +1661,46 @@ export class RemoteSession implements SessionStreamListener {
     if (sessionId === null) {
       throw new Error("this session is not open yet");
     }
-    return this.client.setModel(sessionId, name);
+    if (podModels === undefined) {
+      return this.client.setModel(sessionId, name);
+    }
+    const target = await podModels.prepare(sessionId, name);
+    const applied = await this.client.updateSettings(sessionId, target.settings);
+    if (!applied.applied) {
+      throw new Error(
+        "the container did not apply the new context window: the model was not switched",
+      );
+    }
+    return podModels.commit(sessionId, name);
   }
 
   /**
-   * `/profile`'s list (docs/feat/model-providers-s4.md D4). Only a daemon that
-   * owns its config is asked (`daemonWakes`, as `models`): a pod session
-   * rejects locally and sends nothing (AGENTS §7). Before the first message
-   * there is no id: the host's list, nothing opened.
+   * `/profile`'s list (docs/feat/model-providers-s4.md D4). A daemon that owns
+   * its config is asked (`daemonWakes`, as `models`); a container session
+   * answers from the LAPTOP's start copy (docs/fix/model-switch-in-pod.md D5).
+   * Before the first message there is no id: the host's list, nothing opened.
    */
   async profiles(options: { readonly wait?: boolean } = {}): Promise<ProfilesResult> {
+    const podModels = this.client.podModels;
+    if (podModels) {
+      return podModels.profiles(this.id ?? undefined, options.wait === true);
+    }
     if (!this.daemonWakes) {
-      throw new Error(PROFILES_UNTRUSTED);
+      throw new Error(SWITCHING_UNAVAILABLE);
     }
     return this.client.profiles(this.id ?? undefined, options);
   }
 
   /**
-   * `/profile <name>` (null: the base file), under the same trust rule. Before
-   * the first message it OPENS the session first (`ensureOpen`, the ONE path).
+   * `/profile <name>` (null: the base file), under the same rule as `setModel`
+   * (D5): the profile is folded on the laptop, its carried fields go to the pod,
+   * and its key and endpoint stay here. Before the first message it OPENS the
+   * session first (`ensureOpen`, the ONE path).
    */
   async setProfile(name: string | null): Promise<SetProfileResult> {
-    if (!this.daemonWakes) {
-      throw new Error(PROFILES_UNTRUSTED);
+    const podModels = this.client.podModels;
+    if (podModels === undefined && !this.daemonWakes) {
+      throw new Error(SWITCHING_UNAVAILABLE);
     }
     if (this.id === null) {
       await this.ensureOpen();
@@ -1678,7 +1709,17 @@ export class RemoteSession implements SessionStreamListener {
     if (sessionId === null) {
       throw new Error("this session is not open yet");
     }
-    return this.client.setProfile(sessionId, name);
+    if (podModels === undefined) {
+      return this.client.setProfile(sessionId, name);
+    }
+    const target = await podModels.prepareProfile(sessionId, name);
+    const applied = await this.client.updateSettings(sessionId, target.settings);
+    if (!applied.applied) {
+      throw new Error(
+        "the container did not apply the profile's settings: the profile was not switched",
+      );
+    }
+    return podModels.commitProfile(sessionId, name);
   }
 
   /**
