@@ -310,6 +310,13 @@ describe("modes", () => {
       if (!r.ok) expect(r.reason).toBe("newer");
     }
   });
+  test('client mode: a stored "v":"1" is still refused — only the tool path repairs', () => {
+    const s = base();
+    s.v = "1";
+    const r = validateScene(s, { mode: "client" });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.errors.join("\n")).toContain("v: must be the number 1");
+  });
   test("client mode keeps the limits: a forged 501-object scene is refused", () => {
     const s = base();
     s.objects = Array.from({ length: 501 }, () => ({ type: "box", size: [1, 1, 1] }));

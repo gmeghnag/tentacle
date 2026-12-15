@@ -7,6 +7,8 @@
  */
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   type ArtifactPresentInput,
   type ExecutionEnvironment,
@@ -197,10 +199,10 @@ describe("the base surface is byte-identical across S5 (docs/feat/scene3d-physic
       "ccf093752c3e658c730abb254f5bc4ae49a9e7b097699bddd6077cefe106e6f7",
     );
   });
-  test("JSON schema: 4755 bytes, pinned sha256", () => {
+  test("JSON schema: 4798 bytes, pinned sha256", () => {
     const s = JSON.stringify(scene3dTool.jsonSchema);
-    expect(Buffer.byteLength(s)).toBe(4755);
-    expect(sha(s)).toBe("19fe1c481fda53762bd7202f56ac8291500b189e09e7d2d8105b8795e2a6060a");
+    expect(Buffer.byteLength(s)).toBe(4798);
+    expect(sha(s)).toBe("dcfe1f1911b7986a8469edf0c6214ec6bacd16d659aaaf67638154349cd6e2bb");
   });
 });
 
@@ -260,5 +262,63 @@ describe("a stringified objects (docs/fix/scene3d-stringified-objects.md)", () =
     expect(result.isError).toBe(true);
     expect(result.content).toContain("arrived as a string");
     expect(result.content).toContain("bogus");
+  });
+});
+
+describe("a version sent as a string (docs/fix/scene3d-version-string.md)", () => {
+  const stringVersion = JSON.parse(
+    readFileSync(
+      join(import.meta.dir, "../../core/test/fixtures/scene3d/stringified/string-version.json"),
+      "utf8",
+    ),
+  ) as Record<string, unknown>;
+
+  test('"v": "1" is repaired: not an error, the note is on the line, the bytes carry "v":1', async () => {
+    const calls: ArtifactPresentInput[] = [];
+    const artifacts = {
+      present: (i: ArtifactPresentInput) => {
+        calls.push(i);
+        return Promise.resolve({} as never);
+      },
+    };
+    const result = await scene3dTool.execute(stringVersion, ctx({ artifacts }));
+    expect(result.isError).toBeUndefined();
+    expect(result.content).toContain('arrived as the string "1"');
+    const call = calls[0];
+    if (call === undefined) return;
+    const text = new TextDecoder().decode(call.bytes);
+    expect(text).toContain('"v":1');
+    expect(text).not.toContain('"v":"1"');
+    const v = validateScene(JSON.parse(text));
+    expect(v.ok).toBe(true);
+    if (v.ok) expect(v.notes).toEqual([]);
+  });
+
+  test('"v": "1.0" likewise; every other version is refused as today', async () => {
+    const ok = await scene3dTool.execute({ ...stringVersion, v: "1.0" }, ctx());
+    expect(ok.isError).toBeUndefined();
+    expect(ok.content).toContain("arrived as the string");
+    for (const bad of ["2", "one", "1.5", " 1", "", null] as unknown[]) {
+      const r = await scene3dTool.execute({ ...stringVersion, v: bad }, ctx());
+      expect(r.isError).toBe(true);
+      expect(r.content).toContain("v: must be the number 1");
+    }
+    const newer = await scene3dTool.execute({ ...stringVersion, v: 2 }, ctx());
+    expect(newer.isError).toBe(true);
+    expect(newer.content).toContain("is newer than this client understands");
+  });
+
+  test("the repair note comes before the remaining errors", async () => {
+    const r = await scene3dTool.execute({ ...stringVersion, v: "1", bogus: 1 }, ctx());
+    expect(r.isError).toBe(true);
+    const lines = r.content.split("\n");
+    expect(lines[0]).toContain("arrived as the string");
+    expect(r.content).toContain("bogus");
+  });
+
+  test("the schema pins v as the integer 1 (not just a const)", () => {
+    const props = SCENE3D_JSON_SCHEMA.properties as Record<string, Record<string, unknown>>;
+    expect(props.v?.type).toBe("integer");
+    expect(props.v?.const).toBe(1);
   });
 });

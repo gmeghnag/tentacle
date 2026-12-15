@@ -12,7 +12,11 @@ export const SCENE3D_JSON_SCHEMA: Record<string, unknown> = {
   required: ["v", "title", "objects"],
   additionalProperties: false,
   properties: {
-    v: { const: 1, description: "Format version, always 1." },
+    v: {
+      type: "integer",
+      const: 1,
+      description: "Format version, always the number 1 (not a string).",
+    },
     title: { type: "string", minLength: 1, maxLength: 80 },
     units: { const: "m", description: "Always metres." },
     objects: { type: "array", minItems: 1, maxItems: 500, items: { $ref: "#/$defs/object" } },
