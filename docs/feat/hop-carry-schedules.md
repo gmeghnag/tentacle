@@ -449,3 +449,19 @@ classification (v6 with `carry` refused, empty v9 refused); lost release answer
 untouched. Reviewer is the same model family as the planner (fresh context only).
 
 *— claude-opus-5-5, 2026-12-15*
+
+### Round 2
+
+**Verdict: APPROVE.** Both round-1 findings fixed (`db8bd4230`).
+
+1. Seed gate + validation (`session-host.ts:1583-1594`, `schedules-view.ts`):
+   mutation «ungated `params.schedules`» → red (daemon-ignores test); mutation
+   «caps off» (`maxJobs`+1000, interval floor 0) → red (InvalidParams test). Reverted.
+2. Re-arm pinned (`remote-control-hop.test.ts:841-845`, timer-driven `SchedSeam`):
+   mutation «drop `armSchedules()` in `hold(false)`» → red. Reverted.
+
+Gate: daemon + protocol + touched cli tests 3365 pass / 0 fail; `bun run lint`
+clean; `bun run typecheck` clean. Tree byte-identical after mutations. No new
+finding on the round-2 diff.
+
+*— claude-opus-5-5, 2026-12-15*
