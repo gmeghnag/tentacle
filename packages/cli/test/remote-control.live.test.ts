@@ -35,7 +35,12 @@ import { SessionSaver } from "../src/session-saver.ts";
 
 const SLOW = process.env.TENTACLE_SLOW_TESTS === "1";
 const MAIN = join(import.meta.dir, "../src/main.ts");
-const ENV_KEYS = ["TENTACLE_CONFIG_DIR", "TENTACLE_MODEL_BASE_URL", "TENTACLE_MODEL"] as const;
+const ENV_KEYS = [
+  "TENTACLE_CONFIG_DIR",
+  "TENTACLE_MODEL_BASE_URL",
+  "TENTACLE_MODEL",
+  "TENTACLE_REMOTE_TOKEN",
+] as const;
 
 /** Poll `done` until it answers true; THROWS at the deadline (AGENTS §9). */
 async function until(
@@ -143,6 +148,12 @@ describe("remote-control live check (opt-in: set TENTACLE_SLOW_TESTS=1)", () => 
       process.env.TENTACLE_CONFIG_DIR = configDir;
       process.env.TENTACLE_MODEL_BASE_URL = model.url;
       process.env.TENTACLE_MODEL = "ra7";
+      // OD2 reversed (docs/fix/remote-control-start.md), LIVE: the daemon this
+      // test starts inherits this token through the environment, the hop's own
+      // dial presents it through the same factory `connect` uses, and a daemon
+      // dialled without it would refuse the upgrade.
+      process.env.TENTACLE_REMOTE_TOKEN = "rc-live-t0ken";
+      const tokenOpts = { token: "rc-live-t0ken" } as const;
       // The relay stays off: nothing leaves loopback.
       writeFileSync(join(configDir, "config.jsonc"), '{ "relay": { "enabled": false } }\n');
       const config = await loadConfig({ cwd });
@@ -165,7 +176,7 @@ describe("remote-control live check (opt-in: set TENTACLE_SLOW_TESTS=1)", () => 
           const result = await ensureDaemon(input, {
             // Under `bun test` the default would re-run the test runner, not `main.ts`.
             command: () => [process.execPath, MAIN],
-            timeoutMs: 30_000,
+            noProgressMs: 30_000,
             spawn: (spawnInput) => {
               const child = spawnDaemonProcess(spawnInput);
               spawned++;
@@ -274,7 +285,7 @@ describe("remote-control live check (opt-in: set TENTACLE_SLOW_TESTS=1)", () => 
         connected = true;
       }) satisfies ConnectDeps["startTui"];
       await connectTui(
-        { url, configDir, resume: { id: uid, resume: true, latest: false } },
+        { url, configDir, ...tokenOpts, resume: { id: uid, resume: true, latest: false } },
         (line) => {
           written += line;
         },
@@ -285,7 +296,10 @@ describe("remote-control live check (opt-in: set TENTACLE_SLOW_TESTS=1)", () => 
 
       // 4. Quit the first TUI: it DETACHES, the session is not archived.
       await f1.dispose();
-      const probe = new RemoteClient(await webSocketChannelFactory(url)(), new PermissionBroker());
+      const probe = new RemoteClient(
+        await webSocketChannelFactory(url, tokenOpts)(),
+        new PermissionBroker(),
+      );
       cleanups.push(() => probe.close());
       await probe.initialize();
       const entry = async () =>

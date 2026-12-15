@@ -20,7 +20,7 @@
  * stdio goes to `<daemonStoreDir>/daemon.log`, both sinks on that one fd.
  */
 import { spawn } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { type DaemonRecord, processAlive, readDaemonRecords } from "@tentacle/daemon";
 import { type TentacleConfig, modelLabel } from "./config.ts";
@@ -32,16 +32,20 @@ import { errorText } from "./session-hop.ts";
 import { untrustedText } from "./untrusted-text.ts";
 
 /**
- * How long a start gets (OD4): a cold daemon reloads its sessions and builds the
- * MCP hub before it listens, so "a few seconds" is not enough. Injectable.
+ * How long a start gets with NO progress (OD4, reversed by
+ * docs/fix/remote-control-start.md): measured from the last log growth, never
+ * from the spawn. Injectable.
  */
-export const AUTO_START_TIMEOUT_MS = 10_000;
+export const AUTO_START_NO_PROGRESS_MS = 60_000;
 
 /** The wait's poll interval. Injectable. */
 const AUTO_START_POLL_MS = 100;
 
 /** How many of the log's last lines a refusal carries (the reason to act on). */
 const LOG_TAIL_LINES = 10;
+
+/** How many characters of the daemon's last log line the status row shows. */
+const PROGRESS_LINE_MAX = 60;
 
 /** A `DaemonPick` this hop may dial (RA3′'s dial, unchanged). */
 export type DaemonFound = Extract<DaemonPick, { kind: "found" }>;
@@ -90,10 +94,13 @@ export interface EnsureDaemonDeps {
   readonly alive?: (pid: number) => boolean;
   readonly now?: () => number;
   readonly sleep?: (ms: number) => Promise<void>;
-  readonly timeoutMs?: number;
+  /** How long a start gets with NO log growth (default `AUTO_START_NO_PROGRESS_MS`). */
+  readonly noProgressMs?: number;
   readonly pollMs?: number;
-  /** The environment the token pre-check reads and the child inherits. */
+  /** The environment the child inherits (its token included). */
   readonly env?: NodeJS.ProcessEnv;
+  /** The daemon log's size; production `statSync(path).size`, `0` when missing. */
+  readonly logSize?: (path: string) => number;
 }
 
 /**
@@ -174,6 +181,36 @@ function logTailOf(path: string): string[] {
   }
 }
 
+/** How the hop's single status row reports a start that is still working. */
+export function startProgressLine(elapsedMs: number, lastLogLine?: string): string {
+  // §7: a log line is a daemon's words — one line, no control characters, short.
+  const detail = untrustedText(lastLogLine ?? "");
+  const short =
+    detail.length > PROGRESS_LINE_MAX ? `${detail.slice(0, PROGRESS_LINE_MAX - 1)}…` : detail;
+  return `moving to the daemon — starting it (${Math.round(elapsedMs / 1000)} s${short === "" ? "" : ` · ${short}`})`;
+}
+
+/** The daemon log's size, `0` when it does not exist yet (FM 9). */
+function logSizeOf(path: string): number {
+  try {
+    return statSync(path).size;
+  } catch {
+    return 0;
+  }
+}
+
+/** The daemon log's own last words: `HH:MM:SS notice text=…` carries them after `text=`. */
+function lastLogLineOf(path: string): string | undefined {
+  const tail = logTailOf(path);
+  const line = tail[tail.length - 1];
+  if (line === undefined) {
+    return undefined;
+  }
+  const marker = "text=";
+  const at = line.indexOf(marker);
+  return at === -1 ? line : line.slice(at + marker.length);
+}
+
 /** What the started daemon gets as `--model`. `?? {}`: a partial test config. */
 function daemonModel(
   config: TentacleConfig,
@@ -229,6 +266,8 @@ export async function ensureDaemon(
      * only.
      */
     readonly relay?: boolean;
+    /** The hop's single status row (§7: never the terminal): a start's progress. */
+    readonly status?: (line: string) => void;
   },
   deps: EnsureDaemonDeps = {},
 ): Promise<EnsureDaemonResult> {
@@ -256,22 +295,12 @@ export async function ensureDaemon(
   const pickNow = async (): Promise<DaemonPick> =>
     pickDaemon({ records: await records(), cwd: config.cwd, alive });
 
-  // OD2: a token in the environment means a started daemon would REQUIRE it,
-  // and this hop carries none — stripping it would start a weaker daemon than
-  // the environment asks for, which is a trust choice we do not make.
-  const token = env.TENTACLE_REMOTE_TOKEN;
-  if (token !== undefined && token !== "") {
-    return failed(
-      "not moved: TENTACLE_REMOTE_TOKEN is set, so a started daemon would require a token this hop does not carry — start one yourself: tentacle daemon",
-    );
-  }
-
   let child: DaemonChild;
   try {
     const command = (deps.command ?? selfCommand)();
     child = (deps.spawn ?? spawnDaemonProcess)({
-      // No secret in argv (AGENTS §7): the profile/model are not secrets, and a
-      // token is refused above rather than passed.
+      // No secret in argv (AGENTS §7): the profile/model are not secrets, and
+      // the token, if any, is inherited through env (§7), never argv.
       argv: [
         ...command,
         "daemon",
@@ -303,8 +332,24 @@ export async function ensureDaemon(
     );
   }
 
-  const timeoutMs = deps.timeoutMs ?? AUTO_START_TIMEOUT_MS;
-  const deadline = now() + timeoutMs;
+  // OD4 reversed (docs/fix/remote-control-start.md): progress is what buys more
+  // time, so the baseline is read BEFORE the spawn (the log is append-only
+  // across starts, OD5) and the window restarts at every growth.
+  const noProgressMs = deps.noProgressMs ?? AUTO_START_NO_PROGRESS_MS;
+  const pollMs = deps.pollMs ?? AUTO_START_POLL_MS;
+  const sizeOf = deps.logSize ?? logSizeOf;
+  const sizeNow = (): number => {
+    try {
+      return sizeOf(logPath);
+    } catch {
+      return 0; // FM 9: an unreadable log is no progress; the window decides.
+    }
+  };
+  const startedAt = now();
+  let lastProgressAt = startedAt;
+  let lastSize = sizeNow();
+  let lastLine: string | undefined;
+  let lastStatusAt = startedAt;
   for (;;) {
     let pick: DaemonPick;
     try {
@@ -333,17 +378,32 @@ export async function ensureDaemon(
       }
       // FM 3: another laptop's daemon is starting. Wait for ITS record.
     }
-    if (now() >= deadline) {
+    const polledAt = now();
+    const size = sizeNow();
+    if (size > lastSize) {
+      // Progress: the daemon is still working (a phase line, a peer's log).
+      lastSize = size;
+      lastProgressAt = polledAt;
+      lastLine = lastLogLineOf(logPath);
+      lastStatusAt = polledAt;
+      input.status?.(startProgressLine(polledAt - startedAt, lastLine));
+    } else if (polledAt - lastStatusAt >= 1000) {
+      // Silent for a second (a slow phase that logged nothing yet): keep the
+      // elapsed time moving on the ONE status row.
+      lastStatusAt = polledAt;
+      input.status?.(startProgressLine(polledAt - startedAt, lastLine));
+    }
+    if (polledAt - lastProgressAt >= noProgressMs) {
       break;
     }
-    await sleep(deps.pollMs ?? AUTO_START_POLL_MS);
+    await sleep(pollMs);
   }
   if (!child.exited()) {
     // FM 5: our own unreaped child — a pid that cannot have been reused.
     child.kill();
     return failed(
       withTail(
-        `not moved: the daemon did not become ready in ${Math.round(timeoutMs / 1000)} s — stopped it (log: ${logPath})`,
+        `not moved: the daemon did not become ready — no progress for ${Math.round(noProgressMs / 1000)} s — stopped it (log: ${logPath})`,
       ),
     );
   }

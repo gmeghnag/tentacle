@@ -192,6 +192,8 @@ describe("serve sessions get the host's MCP servers", () => {
     const remote = await client(handle);
     await settledStates(remote);
     await until(() => notices.some((line) => line.includes("missing")));
+    // OD4 reversed: the hub build is a logged start phase, before the hub exists.
+    expect(notices).toContain("starting: building the MCP hub (2 servers)");
     const failures = notices.filter((line) => line.includes('mcp server "missing"'));
     expect(failures).toHaveLength(1);
     expect(failures[0]).toContain("failed to connect");

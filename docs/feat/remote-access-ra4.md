@@ -163,9 +163,15 @@ exactly that (two TUIs, a daemon that crashed) plausible, so RA4 closes it.
 - **OD2 `TENTACLE_REMOTE_TOKEN` set → refuse, do not strip it.** Stripping it
   would start a daemon weaker than the one the user's environment asks for —
   that would weaken a trust choice, so refuse with the hint instead.
+  **Reversed by `docs/fix/remote-control-start.md`:** the hop now starts the
+  daemon with that token (inherited through env, never argv) and presents the
+  same token on its dial; a daemon wanting a different one is refused, naming
+  the variable only.
 - **OD3 accept the project's record from any pid**, not only our child's (FM 3).
 - **OD4 timeout 10 s** (eval said «a few seconds»; a cold start reloads sessions
   and builds the MCP hub before listening, `serve.ts:643-660`); injectable.
+  **Reversed by `docs/fix/remote-control-start.md`:** only 60 s with NO log
+  progress ends the wait, and the progress shows on the hop's status line.
 - **OD5 log `<configDir>/daemon/<projectKey>/daemon.log`, append**, daemon-only
   state dir (`remote-access.md:500`), not the session store. Rotation: debt.
 - **OD6 fix the stale-lock take-over race here** (Design 5): RA4 is what makes it
@@ -191,7 +197,7 @@ exactly that (two TUIs, a daemon that crashed) plausible, so RA4 closes it.
 | 6 | a live daemon appears that is off-loopback/TLS | `refused` text; we never dial it; ours exits on the lock |
 | 7 | identity unusable on loopback → no device authority → no record (`serve.ts:806-820`, `:1268`) | times out → killed → the tail shows «device route disabled: … run "tentacle devices reset"»; honest refusal (a hand-started daemon is equally invisible to the pick) |
 | 8 | TUI quits/crashes during the wait | detached child keeps starting and stays up = a hand-started daemon; next hop finds it |
-| 9 | `TENTACLE_REMOTE_TOKEN` in env | refused before spawning (OD2) |
+| 9 | `TENTACLE_REMOTE_TOKEN` in env | started with it inherited (env, never argv) and dialled with it — OD2 reversed, `docs/fix/remote-control-start.md` |
 | 10 | records dir unreadable | existing arm `hop-targets.ts:294-298` before any spawn |
 | 11 | log file cannot be opened | `failed` «cannot open <log>: reason», nothing spawned |
 | 12 | spawn throws (`selfCommand` not executable) | `failed` with the error through `untrustedText`; nothing to kill |

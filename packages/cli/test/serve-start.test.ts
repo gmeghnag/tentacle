@@ -16,12 +16,13 @@ import { DAEMONS_DIR, type DaemonRecord } from "@tentacle/daemon";
 import type { TentacleConfig } from "../src/config.ts";
 import { DAEMON_TLS_REFUSAL } from "../src/serve-pick.ts";
 import {
-  AUTO_START_TIMEOUT_MS,
+  AUTO_START_NO_PROGRESS_MS,
   type DaemonChild,
   type EnsureDaemonDeps,
   type SpawnDaemonInput,
   ensureDaemon,
   spawnDaemonProcess,
+  startProgressLine,
 } from "../src/serve-start.ts";
 
 let root: string;
@@ -176,14 +177,14 @@ describe("RA4 auto-start finds or starts the project's daemon", () => {
         records: recordsOf([]),
         spawn,
         command: () => ["/opt/tentacle"],
-        timeoutMs: 1_000,
+        noProgressMs: 1_000,
         pollMs: 100,
       },
     );
     expect(s.kills()).toBe(1);
     expect(result.kind).toBe("failed");
     const notice = result.kind === "failed" ? result.notice : "";
-    expect(notice).toContain("did not become ready in 1 s — stopped it");
+    expect(notice).toContain("did not become ready — no progress for 1 s — stopped it");
     expect(notice).toContain("log:");
     // The tail is the reason a person can act on, through `untrustedText`.
     expect(notice).toContain("binding 127.0.0.1:0");
@@ -203,7 +204,7 @@ describe("RA4 auto-start finds or starts the project's daemon", () => {
         // Another live daemon is starting, so we keep waiting to the deadline.
         lockHolder: () => 9999,
         alive: () => true,
-        timeoutMs: 200,
+        noProgressMs: 200,
         pollMs: 100,
       },
     );
@@ -253,23 +254,76 @@ describe("RA4 auto-start finds or starts the project's daemon", () => {
     expect(s.kills()).toBe(0);
   });
 
-  test("(e) TENTACLE_REMOTE_TOKEN set → refused before spawning (OD2)", async () => {
-    // Mutation: strip the token instead of refusing → a daemon weaker than the
-    // environment asks for (OD2), and this row spawns.
+  test("(e) TENTACLE_REMOTE_TOKEN set → started; the child inherits it, argv does not", async () => {
+    // OD2 reversed (docs/fix/remote-control-start.md): the daemon resolves the
+    // token from its environment (`daemon` → `resolveToken`), and the hop's dial
+    // presents the same one — so a start is allowed, through env, never argv.
+    // Mutation: strip the token from the child's env, or put it in argv → red.
     const c = clock();
     const s = spawner(childOf(4242));
     const result = await ensureDaemon(
       { config },
       {
         ...c.deps,
-        records: recordsOf([]),
+        records: recordsOf([], [RECORD]),
         spawn: s.spawn,
+        command: () => ["/opt/tentacle"],
         env: { TENTACLE_REMOTE_TOKEN: "t0ken" },
+        alive: () => true,
       },
     );
-    expect(result.kind).toBe("failed");
-    expect(result.kind === "failed" ? result.notice : "").toContain("TENTACLE_REMOTE_TOKEN is set");
-    expect(s.seen.length).toBe(0);
+    expect(result.kind).toBe("started");
+    expect(s.seen.length).toBe(1);
+    expect(s.seen[0]?.env.TENTACLE_REMOTE_TOKEN).toBe("t0ken");
+    expect((s.seen[0]?.argv ?? []).some((arg) => arg.includes("t0ken"))).toBe(false);
+  });
+
+  test("(d) a slow start that keeps logging is waited past 10 s, with a progress line", async () => {
+    // OD4 reversed: a cold daemon reloads sessions and builds the MCP hub before
+    // it listens, so the wait follows PROGRESS (log growth), not a deadline from
+    // spawn. Mutation: reset `lastProgressAt` only at spawn (or keep the old 10 s
+    // absolute deadline) → this start is killed and fails.
+    const c = clock();
+    const now = c.deps.now ?? (() => 0);
+    const s = spawner(childOf(4242));
+    const statuses: string[] = [];
+    const result = await ensureDaemon(
+      { config, status: (line) => statuses.push(line) },
+      {
+        ...c.deps,
+        // Its record only after 25 s of (fake) work. A log line every 5 s.
+        records: async () => (now() >= 25_000 ? [RECORD] : []),
+        logSize: () => Math.floor(now() / 5_000) * 100,
+        spawn: s.spawn,
+        command: () => ["/opt/tentacle"],
+        noProgressMs: 10_000,
+        pollMs: 100,
+        alive: () => true,
+      },
+    );
+    expect(result.kind).toBe("started");
+    expect(s.kills()).toBe(0);
+    expect(statuses.some((line) => /starting it \(\d+ s/.test(line))).toBe(true);
+  });
+
+  test("(e′) 999 ms is still waiting: the record is taken", async () => {
+    // The boundary of the limit (only a no-progress window ends the wait).
+    const c = clock();
+    const now = c.deps.now ?? (() => 0);
+    const s = spawner(childOf(4242));
+    const result = await ensureDaemon(
+      { config },
+      {
+        ...c.deps,
+        records: async () => (now() >= 999 ? [RECORD] : []),
+        spawn: s.spawn,
+        command: () => ["/opt/tentacle"],
+        noProgressMs: 1_000,
+        pollMs: 1,
+        alive: () => true,
+      },
+    );
+    expect(result.kind).toBe("started");
   });
 
   test("(f) a live daemon this hop must not dial → refused, and ours is not killed", async () => {
@@ -293,8 +347,31 @@ describe("RA4 auto-start finds or starts the project's daemon", () => {
     expect(s.kills()).toBe(0);
   });
 
-  test("the timeout constant is the 10 s the notice says", () => {
-    expect(AUTO_START_TIMEOUT_MS).toBe(10_000);
+  test("(f) the no-progress constant is the 60 s the notice says", () => {
+    expect(AUTO_START_NO_PROGRESS_MS).toBe(60_000);
+  });
+});
+
+describe("startProgressLine (pure): the hop's one status line", () => {
+  test("rounds elapsed seconds and appends the log's own words", () => {
+    // Mutation: floor instead of round, or no detail → red.
+    expect(startProgressLine(12_400, "reloading 40 sessions")).toBe(
+      "moving to the daemon — starting it (12 s · reloading 40 sessions)",
+    );
+    expect(startProgressLine(0)).toBe("moving to the daemon — starting it (0 s)");
+    expect(startProgressLine(12_600)).toBe("moving to the daemon — starting it (13 s)");
+  });
+
+  test("a control character is stripped and a long line is cut to 60", () => {
+    // Mutation: interpolate the log line raw → a control sequence reaches the
+    // status row (AGENTS §7).
+    expect(startProgressLine(1_000, "a\u0007b\u001b[31m")).toBe(
+      "moving to the daemon — starting it (1 s · a b [31m)",
+    );
+    const long = startProgressLine(1_000, "x".repeat(200));
+    const detail = long.slice(long.indexOf("· ") + 2, -1);
+    expect(detail.length).toBe(60);
+    expect(detail.endsWith("…")).toBe(true);
   });
 });
 
@@ -449,7 +526,7 @@ describe("RA4 the real spawn: detached, the log gets the daemon's stderr, the re
       { config: real },
       {
         command: () => [process.execPath, "-e", script],
-        timeoutMs: 15_000, // 8 s was not enough under the coverage run + load (release 0.13.0, 04/12)
+        noProgressMs: 15_000, // 8 s was not enough under the coverage run + load (release 0.13.0, 04/12)
         pollMs: 50,
       },
     );

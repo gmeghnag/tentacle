@@ -11,14 +11,25 @@
  * config, not in a pod (RA3′ design 6). Nothing is saved by the runtime
  * (`persist: false`) — the daemon owns the session file.
  */
-import { ChannelError, explainVersionMismatch, webSocketChannelFactory } from "@tentacle/client";
+import {
+  ChannelError,
+  type ConnectOptions,
+  explainVersionMismatch,
+  webSocketChannelFactory,
+} from "@tentacle/client";
 import { type Notice, type PermissionBroker, info, warning } from "@tentacle/core";
 import { type DaemonRecord, processAlive, readDaemonRecords } from "@tentacle/daemon";
 import type { DuplexChannel } from "@tentacle/transport";
 import type { TentacleConfig } from "./config.ts";
 import { DEFAULT_STALE_AFTER_MS } from "./discovery.ts";
+import { envRemoteToken } from "./flags.ts";
 import { type LocalRuntime, createLocalRuntime } from "./local-runtime.ts";
-import { DAEMON_TOKEN_REFUSAL, type DaemonPick, pickDaemon } from "./serve-pick.ts";
+import {
+  DAEMON_TOKEN_MISMATCH,
+  DAEMON_TOKEN_REFUSAL,
+  type DaemonPick,
+  pickDaemon,
+} from "./serve-pick.ts";
 import type { EnsureDaemonResult } from "./serve-start.ts";
 import { errorText } from "./session-hop.ts";
 import type { SessionSaver } from "./session-saver.ts";
@@ -62,11 +73,19 @@ export interface DaemonDialDeps {
   /** Test seam: the daemon records on this laptop (production reads them from the config dir). */
   readonly daemonRecords?: () => Promise<readonly DaemonRecord[]>;
   /** Test seam: the ONE dial of a daemon URL (production `webSocketChannelFactory`). */
-  readonly dialDaemon?: (url: string) => () => Promise<DuplexChannel>;
+  readonly dialDaemon?: (url: string, options: ConnectOptions) => () => Promise<DuplexChannel>;
+  /**
+   * The bearer token the dial presents (OD2 reversed, docs/fix/remote-control-start.md):
+   * absent = `TENTACLE_REMOTE_TOKEN` from this process's environment — the same
+   * variable `ensureDaemon` lets the daemon child inherit, so the two agree.
+   */
+  readonly token?: string;
   /** ABSENT = no auto-start is possible, so a missing daemon is one honest refusal. */
   readonly ensureDaemon?: (input: {
     readonly config: TentacleConfig;
     readonly relay?: boolean;
+    /** The hop's single status row: a start's progress (§7, never the terminal). */
+    readonly status?: (line: string) => void;
   }) => Promise<EnsureDaemonResult>;
 }
 
@@ -89,6 +108,9 @@ async function daemonRecordsOf(config: TentacleConfig): Promise<readonly DaemonR
  */
 export async function dialProjectDaemon(deps: DaemonDialDeps): Promise<DaemonDial> {
   const { config } = deps;
+  // OD2 reversed: ONE token per dial — the env one `ensureDaemon` lets the
+  // daemon child inherit, so a daemon we started needs exactly this one.
+  const token = deps.token ?? envRemoteToken();
   deps.status("moving to the daemon — finding it");
   let pick: DaemonPick;
   try {
@@ -120,7 +142,7 @@ export async function dialProjectDaemon(deps: DaemonDialDeps): Promise<DaemonDia
     // TOTAL by contract: every failure is one `failed` notice, never a throw.
     // D2: a detach's daemon is the background worker of THIS laptop, not a
     // phone's (`--no-relay`); `/remote-control` keeps the config's choice.
-    const started = await ensure({ config, relay: deps.relay });
+    const started = await ensure({ config, relay: deps.relay, status: deps.status });
     if (started.kind === "failed") {
       return { kind: "failed", reason: reasonOf(started.notice) };
     }
@@ -141,14 +163,18 @@ export async function dialProjectDaemon(deps: DaemonDialDeps): Promise<DaemonDia
   }
   deps.status("moving to the daemon — dialling it");
   const dial = deps.dialDaemon ?? webSocketChannelFactory;
-  const open = dial(pick.url);
+  const open = dial(pick.url, token === undefined ? {} : { token });
   let channel: DuplexChannel;
   try {
     channel = await open();
   } catch (error) {
-    // A 401 means a token this process does not carry (D7): the ONE wording, twice used.
+    // A 401 is a token the daemon wants and we did not present (D7), or one that
+    // differs from TENTACLE_REMOTE_TOKEN (OD2 reversed, D2: refuse, never strip).
     if (error instanceof ChannelError && error.kind === "unauthorized") {
-      return { kind: "failed", reason: DAEMON_TOKEN_REFUSAL };
+      return {
+        kind: "failed",
+        reason: token === undefined ? DAEMON_TOKEN_REFUSAL : DAEMON_TOKEN_MISMATCH,
+      };
     }
     return {
       kind: "failed",

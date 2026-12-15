@@ -726,6 +726,12 @@ async function runCommand(command: string): Promise<string> {
   return out.trim();
 }
 
+/** The bearer token the environment sets for `serve`/`connect`, or undefined. */
+export function envRemoteToken(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const token = env.TENTACLE_REMOTE_TOKEN;
+  return token !== undefined && token.length > 0 ? token : undefined;
+}
+
 /** Resolve the bearer token for `serve`/`connect`, or undefined if none set. */
 export async function resolveToken(flags: Map<string, string>): Promise<string | undefined> {
   const direct = flags.get("token");
@@ -736,8 +742,7 @@ export async function resolveToken(flags: Map<string, string>): Promise<string |
   if (command) {
     return runCommand(command);
   }
-  const env = process.env.TENTACLE_REMOTE_TOKEN;
-  return env && env.length > 0 ? env : undefined;
+  return envRemoteToken();
 }
 
 /**

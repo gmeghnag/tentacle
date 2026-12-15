@@ -18,6 +18,7 @@
  * The rollback a build returns is the ONE undo the orchestrator calls (D1 step
  * 2): dispose what was built, and remove the workload this hop created.
  */
+import type { ConnectOptions } from "@tentacle/client";
 import { type Notice, type PermissionBroker, info, warning } from "@tentacle/core";
 import type { DaemonRecord } from "@tentacle/daemon";
 import type { EngineEndpoint } from "@tentacle/docker";
@@ -143,7 +144,7 @@ export interface HopTargetDeps {
    * `webSocketChannelFactory(url)`. Returns the factory the runtime redials
    * with after a drop (`channelFactory`). A test seam.
    */
-  readonly dialDaemon?: (url: string) => () => Promise<DuplexChannel>;
+  readonly dialDaemon?: (url: string, options: ConnectOptions) => () => Promise<DuplexChannel>;
   /**
    * RA4: the project's daemon, started when none runs (owner Q2: detached, and it
    * keeps running after the TUI quits). Production is `serve-start.ts`'s
@@ -161,6 +162,8 @@ export interface HopTargetDeps {
      * untouched, so this is the START's choice only.
      */
     readonly relay?: boolean;
+    /** The hop's single status row: a start's progress (§7, never the terminal). */
+    readonly status?: (line: string) => void;
   }) => Promise<EnsureDaemonResult>;
 }
 

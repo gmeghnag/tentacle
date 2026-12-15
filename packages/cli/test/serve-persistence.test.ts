@@ -144,6 +144,8 @@ describe("serve persistence (end to end, real disk)", () => {
     const second = await serve(config, notices);
     try {
       expect(notices.some((l) => l.startsWith("restored 1 session from"))).toBe(true);
+      // OD4 reversed: reloading a store is a logged start phase, so a hop waits.
+      expect(notices).toContain("starting: reloading 1 sessions");
       // Idle on reload: the operator is not told to answer a request that does not exist.
       expect(notices.some((l) => l.includes("resumed"))).toBe(false);
       const b = await client(second.url);

@@ -256,7 +256,91 @@ packages/cli/test/daemon-dial.test.ts` per slice; `bun run check` before done
 
 ## Execution
 
-*— pending*
+*— deepseek-v4.1-flash, 2026-12-15*
+
+**Baseline (branch base, before any edit):** `bun test
+packages/cli/test/serve-start.test.ts` → `15 pass, 0 fail` (the old OD2/OD4
+behaviour, green). Load-bearing assumption re-checked against source and holds:
+`flags.ts:739-740` env fallback (now `envRemoteToken`), `main.ts:2080` /
+`:1220` `resolveToken`, `connect.ts:295-297` `{ token }` into the dial,
+`ws-channel.ts` `webSocketChannelFactory(url, options)` with the token sent as a
+header (`socketTarget(url, options.token)`), `daemon-dial.ts:143-144` dialled with
+neither. `dialWith` uses the HEADER under Bun (`socketTarget` returns a header
+form first); the query form is only the header-less fallback, and no failure line
+interpolates the URL. Daemon side unchanged, as the plan said.
+
+**As built, in dependency order:**
+
+1. `flags.ts:729-734` — `envRemoteToken(env = process.env)` (the non-empty
+   `TENTACLE_REMOTE_TOKEN`), and `resolveToken` returns it (`:745`). One rule for
+   `connect`, `daemon` and the hop.
+2. `serve-pick.ts:126-131` — `DAEMON_TOKEN_MISMATCH` (names the variable, never
+   the value).
+3. `serve-start.ts` — OD2 pre-check deleted; the child's `env` is inherited as
+   before, its comment now says why (`:275-278`). Wait loop: `AUTO_START_TIMEOUT_MS`
+   → `AUTO_START_NO_PROGRESS_MS = 60_000` (`:38`), `deps.noProgressMs`,
+   `deps.logSize` (production `logSizeOf` = `statSync(path).size`, `0` when
+   missing/throws), baseline read BEFORE the spawn, `lastProgressAt` reset at every
+   growth (`:381-399`), and `startProgressLine` (pure, `:184-194`) emitted on growth
+   and once per elapsed second, through `input.status`. Failure line: «did not
+   become ready — no progress for N s — stopped it», tail unchanged.
+4. `daemon-dial.ts` — `token` dep (default `envRemoteToken()`), the dial
+   `dial(pick.url, {} | { token })`, the 401 split (refusal vs mismatch), `status`
+   forwarded into `ensure`; `dialDaemon`/`ensureDaemon` input types widened.
+5. `hop-targets.ts:147` / `:165` — the same two seam types, so the hop's status
+   reaches `serve-start` (main.ts forwards `input` unchanged).
+6. `serve.ts:738-743`, `:1199-1202` — the two start-up phase lines (`building the
+   MCP hub (N servers)` only when there are servers; `reloading N sessions` only
+   when `logs.length > 0`).
+
+**Red before green** (old behaviour, new tests, assertion failures — not import
+errors): `(b)` notice wording, `(e)` token → `failed`, `(d)` slow start →
+`failed`, both `startProgressLine` cases, and on the daemon-dial side `(b)` dial
+without a token → `failed` and `(c)` mismatch wording. Green now.
+
+**Drift from the Implementation (and why):**
+- Plan's daemon-dial `(b)` said «expect `built`»; that needs an `initialize` peer,
+  so the test builds one (`Connection` + `SessionHost` over `createChannelPair`,
+  the acp-rig pattern) — it IS `built`, with the token assertion added (`presented
+  === ["t0ken"]`).
+- `hop-targets.ts`'s `ensureDaemon` input type also had to gain `status`, not only
+  `dialDaemon`: the hop passes its status row through that seam, and main.ts's
+  wrapper forwards the input unchanged (the Implementation named only the dial
+  seam in its Files list; the Design needs both).
+- Two extra assertions pin the phase lines (`serve-mcp.test.ts` T5b,
+  `serve-persistence.test.ts` A13) — the Implementation listed no test for them
+  and they are the progress source.
+- `remote-control.live.test.ts` (opt-in): `timeoutMs: 30_000` → `noProgressMs`
+  (the renamed dep), and the check now sets `TENTACLE_REMOTE_TOKEN` itself
+  (`rc-live-t0ken`) and presents it on the probe/`connectTui` dials — otherwise
+  the token path is untestable live (the test-env guard strips `TENTACLE_*` from
+  the runner's environment by design).
+
+**Failures covered by tests:** FM 1/2 (token set → started + built), FM 3
+(mismatch, no token text anywhere), FM 4 (unchanged refusal), FM 6/7/9 (slow
+vs silent vs unreadable log), FM 10 (same `open`), FM 11 (token text). FM 5/8
+unchanged.
+
+**Mutation checks (each red, then reverted):**
+1. dial `{}` instead of `{ token }` → daemon-dial (b) `failed`.
+2. `lastProgressAt` never reset on growth → serve-start (d) `failed`.
+3. token interpolated into the mismatch line → daemon-dial (c) red.
+4. `mcp hub` phase line removed → serve-mcp T5b red.
+5. `reloading` phase line removed → serve-persistence A13 red.
+6. `ensure({config, relay})` (status dropped) → the relay-choice test red.
+7. `deps.token` with no env fallback → the env-token test red.
+
+**Live use (plan's real-process proof):** `TENTACLE_SLOW_TESTS=1 bun test
+packages/cli/test/remote-control.live.test.ts` → `1 pass, 0 fail` (957 ms): a real
+`bun src/main.ts daemon` child, started by the real auto-start WITH the inherited
+token, moved to and dialled with the same token, then detached/resumed/returned.
+
+**Gate:** narrowed runs only (this executor never runs the full gate):
+`serve-start` + `daemon-dial` 28 pass; `acp-start`, `session-hop-targets`,
+`remote-control-hop`, `resume-hosted` 87 pass; `serve-mcp` + `serve-persistence`
+33 pass; `biome check` clean on all 10 changed files. Whole-repo `bun run check`
+is the orchestrator's; no protocol schema changed (no `protocol.d/` note, no
+`protocol.json` regeneration needed).
 
 ## Review
 
