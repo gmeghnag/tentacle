@@ -2565,14 +2565,29 @@ export class RemoteClient {
     sessionId: string,
     settingsOverride?: SessionSettings,
   ): Promise<UpdateSettingsResult> {
-    const settings = settingsOverride ?? this.carried.settings;
+    const settings = settingsOverride ?? this.settingsFor(sessionId).settings;
     if (!settings) {
       return Promise.reject(new Error("this client carries no settings to apply"));
     }
     const id = crypto.randomUUID();
     this.ownSettingsIds.add(id);
     // Recorded before the call, so the sync it triggers compares against it (D3).
+    // Rolled back unless the pod took it: an expected setting the pod never
+    // applied would hide the drift (a dropped call may still have landed — then
+    // the report differs from this and the notice surfaces it).
+    const previous = this.sentSettings.get(sessionId);
     this.sentSettings.set(sessionId, settings);
+    const rollback = (): void => {
+      // A later call may have recorded its own in the meantime: keep that one.
+      if (this.sentSettings.get(sessionId) !== settings) {
+        return;
+      }
+      if (previous === undefined) {
+        this.sentSettings.delete(sessionId);
+      } else {
+        this.sentSettings.set(sessionId, previous);
+      }
+    };
     return this.sessionCall(
       sessionId,
       Method.UpdateSettings,
@@ -2589,10 +2604,12 @@ export class RemoteClient {
         }
         if (!result.applied) {
           this.ownSettingsIds.delete(id); // nothing was emitted
+          rollback();
         }
         return result;
       },
       (error: unknown) => {
+        rollback();
         // The daemon's own refusal: no update will carry this id.
         if (error instanceof RpcError && REFUSALS.has(error.code)) {
           this.ownSettingsIds.delete(id);
@@ -2611,6 +2628,12 @@ export class RemoteClient {
   /** The settings this client last applied to `sessionId` (a pod switch's window included). */
   settingsSentTo(sessionId: string): SessionSettings | undefined {
     return this.sentSettings.get(sessionId);
+  }
+
+  /** What a session this client re-creates should be built with: what it last applied, else what it carries. */
+  private settingsFor(sessionId: string): { readonly settings?: SessionSettings } {
+    const settings = this.sentSettings.get(sessionId) ?? this.carried.settings;
+    return settings === undefined ? {} : { settings };
   }
 
   /**
@@ -5057,8 +5080,9 @@ export class RemoteClient {
         ...(messages.length > 0 ? { messages, ...this.logBaseOf(entry) } : { create: true }),
         // Our copy of its chosen title: a recreate is never regenerated over a rename.
         ...(entry.title ? { title: entry.title } : {}),
-        // Nothing was persisted: the laptop that recreates it decides.
-        ...this.carried,
+        // Nothing was persisted: the laptop that recreates it decides, with
+        // the window this session last applied (a pod switch's), not the start's.
+        ...this.settingsFor(entry.id),
         ...this.takeSeedAutoAccept(),
         // The switches it had (docs/feat/session-capabilities.md S3b): a lost
         // worker never turns everything back on.

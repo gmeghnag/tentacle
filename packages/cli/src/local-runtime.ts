@@ -1199,7 +1199,7 @@ export function persistingController(
     ...(carried
       ? {
           settings: () =>
-            settingsCommandLines(carried.mine, {
+            settingsCommandLines(inner.settingsInForce() ?? carried.mine, {
               ...inner.settingsState(),
               ...(carried.unconfirmed === true ? { unconfirmed: true } : {}),
             }),
@@ -1208,7 +1208,7 @@ export function persistingController(
             try {
               const result = await inner.applySettings();
               if (result === null) {
-                return settingsCommandLines(carried.mine, {
+                return settingsCommandLines(inner.settingsInForce() ?? carried.mine, {
                   open: false,
                   ...(carried.unconfirmed === true ? { unconfirmed: true } : {}),
                 });
@@ -1220,7 +1220,7 @@ export function persistingController(
                 }
                 flush();
               }
-              return syncedLines(carried.mine, result);
+              return syncedLines(inner.settingsInForce() ?? carried.mine, result);
             } catch (error) {
               return [updateFailureLine(error)];
             }

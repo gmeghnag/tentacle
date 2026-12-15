@@ -73,6 +73,8 @@ function load(
     configDir,
     cwd: configDir,
     scaffold: false,
+    // A real `run`/`attach` TUI load (main.ts): `/model` and `/profile` work there.
+    otherProviderKeys: true,
     env: { HOME: scratch() },
     ...extra,
   });
@@ -97,8 +99,8 @@ function spyFactory() {
 }
 
 /** The pod's daemon, the laptop's client, and the frames the laptop sent. */
-async function rig() {
-  const laptop = await load(LAPTOP);
+async function rig(file: unknown = LAPTOP) {
+  const laptop = await load(file);
   const podConfig = await load({}, { podDaemon: true });
   const spies = spyFactory();
   const { modelProvider, ...rest } = laptopModels(laptop, spies.create);
@@ -125,6 +127,22 @@ async function rig() {
   };
   return { client, connection, podSide, outbound, spies, laptop, drain };
 }
+
+/** A profile the container cannot fully take: its model travels, `titleModel` is kept from the start. */
+const PROFILED = {
+  providers: {
+    home: {
+      baseURL: "http://main.example/v1",
+      apiKey: "fake-main-key",
+      models: {
+        main: { id: MAIN_ID, contextWindow: START_WINDOW },
+        fast: { id: FAST_ID, contextWindow: FAST_WINDOW },
+      },
+    },
+  },
+  model: "main",
+  profiles: { cheap: { model: "fast", titleModel: "fast" } },
+};
 
 describe("a container session's /model is applied on the laptop", () => {
   test("the switch serves the next turn from the chosen entry; another session stays on main", async () => {
@@ -194,6 +212,24 @@ describe("a container session's /model is applied on the laptop", () => {
           frame.includes(String(JsonRpcErrorCode.MethodNotFound)) && frame.includes("forged-1"),
       ),
     ).toBe(true);
+
+    connection.close();
+    client.close();
+  });
+
+  test("a /profile switch reports the fields a container cannot take, and its model serves the next turn", async () => {
+    // Mutation: build the committed result without `kept` → the TUI's notice never names them.
+    const { client, connection, spies, drain } = await rig(PROFILED);
+    const first = client.newSession(undefined, "P");
+    await drain(first.send("go"));
+    expect(spies.count(MAIN_ID)).toBe(1);
+
+    const switched = await first.setProfile("cheap");
+    expect(switched.model).toBe(FAST_ID);
+    expect(switched.kept).toContain("titleAlias");
+    await drain(first.send("go"));
+    // The title request may land on the start title provider (D7): count the profile's model only.
+    expect(spies.count(FAST_ID)).toBe(1);
 
     connection.close();
     client.close();

@@ -230,7 +230,13 @@ export function createPodModelSwitches(deps: PodModelSwitchDeps): PodModelSwitch
     const kept = KEPT_PROFILE_KEYS.filter((key) => !sameJson(folded[key], startConfig[key]));
     pending.set(sessionId, {
       state: { config: folded, base, providers, switch: next },
-      result: { active: name, ...selected, restart: [...restart] },
+      // `kept` rides the COMMITTED result too: `setProfile` returns that one (D5).
+      result: {
+        active: name,
+        ...selected,
+        restart: [...restart],
+        ...(kept.length > 0 ? { kept: [...kept] } : {}),
+      },
     });
     return { ...selected, kept, settings: carriedSettings(folded) };
   };

@@ -44,6 +44,7 @@ import {
   type SendNowTarget,
   type SessionCapabilitiesWire,
   type SessionContextResult,
+  type SessionSettings,
   type SessionSettingsReport,
   type SessionSkillsResult,
   type SessionToolsResult,
@@ -2256,6 +2257,16 @@ export class RemoteSession implements SessionStreamListener {
       return null;
     }
     return this.client.updateSettings(this.id);
+  }
+
+  /**
+   * The settings this session is expected to run: what this client last applied
+   * to it (a pod switch's window, profile settings), else what the session was
+   * opened with. `/settings` shows and `/settings sync` sends THIS, so a pick is
+   * not read as drift and a sync keeps it (D3).
+   */
+  settingsInForce(): SessionSettings | undefined {
+    return this.id === null ? undefined : this.client.settingsSentTo(this.id);
   }
 
   /** The session's settings as last reported: `open` false before it is opened. */

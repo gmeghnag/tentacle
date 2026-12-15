@@ -388,6 +388,57 @@ other hunk.
   one recording, and the gate (`bun run check`, full suite) is run by the
   orchestrator at merge, not by this executor.
 
+### Fix round 1
+
+*— deepseek, 2026-12-15*
+
+All three findings fixed; each regression test was RED on the pre-fix tree on its
+own assertion, and each fix is non-vacuous (mutation below, reverted).
+
+1. **HIGH — a sync/view/recreate keeps the pod switch.** The session's effective
+   settings are now one value: `RemoteClient.settingsFor(sessionId)` =
+   `sentSettings.get(id) ?? this.carried.settings` (`remote-client.ts:2634-2638`).
+   `updateSettings(id)` with no override uses it (`:2568`), so `/settings sync`
+   re-sends the pick's window; the recreate open spreads it instead of
+   `...this.carried` (`:5083-5085`); `RemoteSession.settingsInForce()`
+   (`remote-session.ts:2262-2273`) lets `/settings` show/sync compare against what
+   the pod actually runs (`local-runtime.ts:1202`, `:1211`, `:1223`). `applySettings`
+   is unchanged by design: it calls `updateSettings(this.id)`, whose default is
+   now the per-session value — one source, not two. Reviewer repro re-run:
+   `after /model 32768` / `after sync: window 32768 calls [ "main", "fast-id" ]`.
+2. **MEDIUM — `sentSettings` rolled back unless the pod took it.** The previous
+   entry is captured before the call, restored when the RPC rejects (a drop also
+   converges: expected = start ≠ the pod's report ⇒ the drift notice fires) and
+   when `applied: false`; a later call's own record is never clobbered
+   (`remote-client.ts:2571-2586`, `:2607`, `:2613`).
+3. **MEDIUM — `/profile`'s `kept` reaches the caller.** The committed
+   `SetProfileResult` now carries it (`pod-model-switch.ts:233-242`), which is
+   what `setProfile` returns (`remote-session.ts:1722`), so
+   `profileSwitchedNotice` fires.
+
+**Tests (red first).** `set-model.test.ts` — sync re-sends 200 not 1000; a
+refused update and an `applied: false` one record nothing (`remote-client.ts`
+state, `settingsSentTo` undefined). `session-settings.test.ts` — a recreate
+carries `contextWindow: 32768` (the applied override). `settings-apply-runtime.test.ts`
+— through the real runtime: `/settings` shows 32768 with no drift line after a
+pod `setModel`, and `/settings sync` keeps it. `model-switch-pod-journey.test.ts`
+— the REAL `createPodModelSwitches` profile path: `kept` names `titleAlias` and
+the next turn is served by the profile's entry (the extra main-model call is the
+title request, start provider per D7).
+
+**Mutations (each reverted).** (a) `updateSettings` default back to
+`this.carried.settings` → sync test fails (`+1000`); (b) `/settings` back to
+`carried.mine` → runtime test fails (`1 differs from this terminal`); (c) recreate
+back to `...this.carried` → recreate test fails (no `contextWindow`); (d) drop
+both `rollback()` calls → both rollback tests fail (`{contextWindow: 200}` still
+recorded); (e) committed profile result without `kept` → journey profile test
+fails (received `undefined`).
+
+**Gate (touched/covering files only).** 9 files: **208 pass, 0 fail**. `biome
+check` on the 8 changed files: clean. Package-scoped `tsc` reports no error in
+any changed file (its other output is the package-tsconfig baseline noise). Full
+`bun run check` is the orchestrator's at merge.
+
 ## Review
 
 **Verdict: REQUEST-CHANGES.**

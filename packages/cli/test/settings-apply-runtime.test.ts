@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Agent, SessionGrants } from "@tentacle/agent";
-import { ATTACH_TIMEOUT_MS, AttachTimeoutError } from "@tentacle/client";
+import { ATTACH_TIMEOUT_MS, AttachTimeoutError, type PodModelSwitches } from "@tentacle/client";
 import {
   type ExecutionEnvironment,
   type ModelProvider,
@@ -62,7 +62,11 @@ function makeHost(): SessionHost {
   });
 }
 
-async function terminal(host: SessionHost, sessionSettings?: SessionSettings) {
+async function terminal(
+  host: SessionHost,
+  sessionSettings?: SessionSettings,
+  podModels?: PodModelSwitches,
+) {
   const [daemonCh, clientCh] = createChannelPair();
   new Connection(daemonCh, host);
   const notices: { text: string; hint?: string }[] = [];
@@ -78,6 +82,7 @@ async function terminal(host: SessionHost, sessionSettings?: SessionSettings) {
     sessionId: "S",
     notify: (n) => notices.push({ text: n.text, ...(n.detail ? { hint: n.detail } : {}) }),
     ...(sessionSettings ? { sessionSettings } : {}),
+    ...(podModels ? { podModels } : {}),
   });
   return { runtime, notices, store };
 }
@@ -160,7 +165,51 @@ describe("/settings after a timed-out attach (F3)", () => {
   });
 });
 
+/** A laptop-held pod switch: `/model fast` moves the window to 32768 (docs/fix/model-switch-in-pod.md D3). */
+const podSwitch = (): PodModelSwitches => ({
+  async catalogue() {
+    throw new Error("unused");
+  },
+  async prepare() {
+    return { model: "fast-id", contextWindow: 32768, settings: { contextWindow: 32768 } };
+  },
+  commit() {
+    return { active: "fast", model: "fast-id", contextWindow: 32768 };
+  },
+  provider() {
+    return undefined;
+  },
+  async profiles() {
+    throw new Error("unused");
+  },
+  async prepareProfile() {
+    throw new Error("unused");
+  },
+  commitProfile() {
+    throw new Error("unused");
+  },
+});
+
 describe("/settings through the runtime", () => {
+  test("a pod switch's window is not drift: /settings shows it and a sync keeps it", async () => {
+    // Mutation: compare and sync against `carried.mine` → the pick reads as drift and the sync reverts it.
+    const a = await terminal(makeHost(), { contextWindow: 8192 }, podSwitch());
+    const session = a.runtime.createSession();
+    await drain(session.send("hi"));
+    expect(session.settings?.()).toEqual([
+      { text: 'Session settings:\n{\n  "model": {\n    "contextWindow": 8192\n  }\n}' },
+    ]);
+    await session.setModel("fast");
+    expect(session.settings?.()).toEqual([
+      { text: 'Session settings:\n{\n  "model": {\n    "contextWindow": 32768\n  }\n}' },
+    ]);
+    expect(await session.updateSettings?.()).toEqual([{ text: "Session settings synced." }]);
+    expect(session.settings?.()).toEqual([
+      { text: 'Session settings:\n{\n  "model": {\n    "contextWindow": 32768\n  }\n}' },
+    ]);
+    a.runtime.dispose();
+  });
+
   test("not open yet; then the lines; a second terminal applies; the first one is told, in the one-line format", async () => {
     const host = makeHost();
     const a = await terminal(host, { maxIterations: 1 });

@@ -175,6 +175,62 @@ describe("a pod session switches on the laptop", () => {
     expect(pod.calls).toEqual(["prepare:haiku"]);
   });
 
+  test("a sync after a switch re-sends the committed window, not the run's start", async () => {
+    // Mutation: applySettings sends `this.carried.settings` → the pod's window reverts to 1000.
+    const pod = podSwitches();
+    const { client, sent } = await connect(
+      { ...HANDLERS, [Method.UpdateSettings]: () => ({ applied: true }) },
+      false,
+      { podModels: pod, sessionSettings: { contextWindow: 1000 } },
+    );
+    const session = client.newSession();
+    await session.setModel("haiku");
+    expect(await session.applySettings()).toMatchObject({ applied: true });
+    const windows = sent
+      .filter((frame) => frame.method === Method.UpdateSettings)
+      .map(
+        (frame) => (frame.params as { settings: { contextWindow: number } }).settings.contextWindow,
+      );
+    expect(windows).toEqual([200, 200]);
+  });
+
+  test("a refused update records no window the pod never took", async () => {
+    // Mutation: record `sentSettings` before the call and never roll back → 200 (a false drift-free claim).
+    const pod = podSwitches();
+    const { client } = await connect(
+      {
+        ...HANDLERS,
+        [Method.UpdateSettings]: () => {
+          throw new RpcError(DomainErrorCode.TurnInProgress, "a turn is already running");
+        },
+      },
+      false,
+      { podModels: pod, sessionSettings: { contextWindow: 1000 } },
+    );
+    const session = client.newSession();
+    expect(await message(session.setModel("haiku"))).toBe("a turn is already running");
+    const id = session.sessionId;
+    expect(id).not.toBeNull();
+    expect(client.settingsSentTo(id as string)).toBeUndefined();
+  });
+
+  test("an update the pod did not apply records nothing either", async () => {
+    // Mutation: only the rejection path rolls back → `applied: false` keeps the pick.
+    const pod = podSwitches();
+    const { client } = await connect(
+      { ...HANDLERS, [Method.UpdateSettings]: () => ({ applied: false }) },
+      false,
+      { podModels: pod, sessionSettings: { contextWindow: 1000 } },
+    );
+    const session = client.newSession();
+    expect(await message(session.setModel("haiku"))).toBe(
+      "the container did not apply the new context window: the model was not switched",
+    );
+    const id = session.sessionId;
+    expect(id).not.toBeNull();
+    expect(client.settingsSentTo(id as string)).toBeUndefined();
+  });
+
   test("a local refusal sends no update_settings and commits nothing", async () => {
     const pod = podSwitches({
       async prepare() {
