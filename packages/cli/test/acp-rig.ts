@@ -50,6 +50,21 @@ export const writeCall = (
   toolCall: { id, name: "fs_write", arguments: JSON.stringify({ path, content }) },
 });
 
+/** The model asks to replace `oldString` by `newString` in `path` (fs_edit). */
+export const editCall = (
+  id: string,
+  path: string,
+  oldString: string,
+  newString: string,
+): StreamEvent => ({
+  type: "tool_call",
+  toolCall: {
+    id,
+    name: "fs_edit",
+    arguments: JSON.stringify({ path, old_string: oldString, new_string: newString }),
+  },
+});
+
 /** A model whose every round is scripted; the last step repeats. */
 export class Scripted implements ModelProvider {
   readonly id = "scripted";

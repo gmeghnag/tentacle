@@ -7,6 +7,7 @@ import { DISMISSED } from "@tentacle/core";
 import {
   activityLine,
   agentInfo,
+  diffBlocks,
   eventToUpdates,
   kindOf,
   localSessionInfoOf,
@@ -322,4 +323,135 @@ test("activityLine: one line per out-of-turn fact (F12)", () => {
   ).toContain("closed");
   expect(activityLine({ kind: "closed", reason: "deleted" })).toContain("deleted");
   expect(activityLine({ kind: "closed", reason: "gone" })).toContain("gone");
+});
+
+// ---- acp-diffs: `oldText`/`newText` rebuilt from the patch hunks ------------
+
+const HDR =
+  "Index: a.ts\n===================================================================\n--- a.ts\t\n+++ a.ts\t\n";
+const diffResult = (patch: string, path = "a.ts") => ({
+  type: "tool_result" as const,
+  id: "t1",
+  name: "fs_edit",
+  result: {
+    content: "edited",
+    details: { kind: "diff" as const, path, patch, added: 1, removed: 1 },
+  },
+});
+const MOD = `${HDR}@@ -1,3 +1,3 @@\n x\n-y\n+Y\n z\n`;
+const contentOf = (u: unknown): unknown[] => (u as { content: unknown[] }).content;
+
+test("tool_result with diff details: diff block first, text block last", () => {
+  const out = eventToUpdates(diffResult(MOD), newMapState(false, undefined));
+  const content = contentOf(out[0]);
+  expect(content[0]).toEqual({
+    type: "diff",
+    path: "a.ts",
+    oldText: "x\ny\nz\n",
+    newText: "x\nY\nz\n",
+  });
+  expect(content[content.length - 1]).toEqual({
+    type: "content",
+    content: { type: "text", text: "edited" },
+  });
+  expect(content.length).toBe(2);
+});
+
+test("diffBlocks: modification hunk gives the exact old/new regions", () => {
+  expect(diffBlocks("a.ts", MOD)).toEqual([
+    { type: "diff", path: "a.ts", oldText: "x\ny\nz\n", newText: "x\nY\nz\n" },
+  ]);
+});
+
+test("diffBlocks: two hunks are two blocks, in order", () => {
+  const patch = `${HDR}@@ -1,2 +1,2 @@\n-a\n+A\n b\n@@ -10,2 +10,2 @@\n c\n-d\n+D\n`;
+  expect(diffBlocks("a.ts", patch)).toEqual([
+    { type: "diff", path: "a.ts", oldText: "a\nb\n", newText: "A\nb\n" },
+    { type: "diff", path: "a.ts", oldText: "c\nd\n", newText: "c\nD\n" },
+  ]);
+});
+
+test("diffBlocks: create omits oldText; delete-only has empty newText", () => {
+  const create = diffBlocks("a.ts", `${HDR}@@ -0,0 +1,2 @@\n+one\n+two\n`);
+  expect(create).toEqual([{ type: "diff", path: "a.ts", newText: "one\ntwo\n" }]);
+  expect("oldText" in (create[0] ?? {})).toBe(false);
+  expect(diffBlocks("a.ts", `${HDR}@@ -1,2 +0,0 @@\n-one\n-two\n`)).toEqual([
+    { type: "diff", path: "a.ts", oldText: "one\ntwo\n", newText: "" },
+  ]);
+});
+
+test("diffBlocks: no-newline-at-EOF markers strip the side they follow", () => {
+  const newSide = `${HDR}@@ -1,3 +1,4 @@\n x\n-y\n+Y\n z\n+w\n\\ No newline at end of file\n`;
+  expect(diffBlocks("a.ts", newSide)).toEqual([
+    { type: "diff", path: "a.ts", oldText: "x\ny\nz\n", newText: "x\nY\nz\nw" },
+  ]);
+  const oldSide = `${HDR}@@ -1,2 +1,2 @@\n x\n-y\n\\ No newline at end of file\n+y\n`;
+  expect(diffBlocks("a.ts", oldSide)).toEqual([
+    { type: "diff", path: "a.ts", oldText: "x\ny", newText: "x\ny\n" },
+  ]);
+  const both = `${HDR}@@ -1,1 +1,1 @@\n-a\n\\ No newline at end of file\n+b\n\\ No newline at end of file\n`;
+  expect(diffBlocks("a.ts", both)).toEqual([
+    { type: "diff", path: "a.ts", oldText: "a", newText: "b" },
+  ]);
+  const ctx = `${HDR}@@ -1,1 +1,1 @@\n z\n\\ No newline at end of file\n`;
+  expect(diffBlocks("a.ts", ctx)).toEqual([
+    { type: "diff", path: "a.ts", oldText: "z", newText: "z" },
+  ]);
+});
+
+test("diffBlocks: CRLF keeps the carriage returns", () => {
+  expect(diffBlocks("a.ts", `${HDR}@@ -1,2 +1,2 @@\n x\r\n-y\r\n+Y\r\n`)).toEqual([
+    { type: "diff", path: "a.ts", oldText: "x\r\ny\r\n", newText: "x\r\nY\r\n" },
+  ]);
+});
+
+test("diffBlocks: a content line that looks like a header is content (counts bound the walk)", () => {
+  const patch = `${HDR}@@ -1,2 +1,2 @@\n-++ b\n+++ c\n k\n`;
+  expect(diffBlocks("a.ts", patch)).toEqual([
+    { type: "diff", path: "a.ts", oldText: "++ b\nk\n", newText: "++ c\nk\n" },
+  ]);
+});
+
+test("diffBlocks: patches it cannot parse give no block", () => {
+  for (const bad of [
+    "",
+    "not a patch\n",
+    `${HDR}`,
+    `${HDR}@@ nonsense @@\n x\n`,
+    `${HDR}@@ -1,3 +1,3 @@\n x\n-y\n`,
+    `${HDR}@@ -1,2 +1,2 @@\n x\n?y\n`,
+    `${HDR}@@ -a,b +c,d @@\n x\n`,
+  ]) {
+    expect(diffBlocks("a.ts", bad)).toEqual([]);
+  }
+  const out = eventToUpdates(diffResult("garbage"), newMapState(false, undefined));
+  expect(contentOf(out[0])).toEqual([
+    { type: "content", content: { type: "text", text: "edited" } },
+  ]);
+});
+
+test("diff over the size cap: no blocks, the text block says so", () => {
+  const big = "x".repeat(300 * 1024);
+  const out = eventToUpdates(
+    diffResult(`${HDR}@@ -0,0 +1,1 @@\n+${big}\n`),
+    newMapState(false, undefined),
+  );
+  const content = contentOf(out[0]) as { type: string; content?: { text: string } }[];
+  expect(content.some((b) => b.type === "diff")).toBe(false);
+  expect(content[content.length - 1]?.content?.text).toContain("diff omitted (");
+  expect(content[content.length - 1]?.content?.text.startsWith("edited")).toBe(true);
+});
+
+test("results without diff details map exactly as before", () => {
+  const plain = eventToUpdates(
+    { type: "tool_result", id: "t1", name: "x", result: { content: "ok" } },
+    newMapState(false, undefined),
+  );
+  expect(contentOf(plain[0])).toEqual([{ type: "content", content: { type: "text", text: "ok" } }]);
+});
+
+test("the diff's path is sanitised like every daemon-sourced string", () => {
+  const out = eventToUpdates(diffResult(MOD, "a\u001b[31m.ts"), newMapState(false, undefined));
+  const first = contentOf(out[0])[0] as { path: string };
+  expect(first.path).not.toContain("\u001b");
 });
