@@ -12,7 +12,7 @@ import {
 } from "@tentacle/core";
 import { JsonRpcErrorCode, Method } from "@tentacle/protocol";
 import { createChannelPair } from "@tentacle/transport";
-import { type NamedModels, RemoteClient } from "../src/remote-client.ts";
+import { type NamedModels, type PodModelSwitches, RemoteClient } from "../src/remote-client.ts";
 
 const REQUEST = { messages: [{ role: "user", content: "hi" }] };
 const STREAMS = [Method.ModelStream, Method.ModelStreamChunked];
@@ -301,6 +301,91 @@ describe("a HOSTILE pod", () => {
     expect(main.seen.length).toBe(1);
     paid.open();
     expect((await Promise.all(held)).every((f) => f.error === undefined)).toBe(true);
+    pod.client.close();
+  });
+});
+
+describe("a container session's own switch (docs/fix/model-switch-in-pod.md D2)", () => {
+  /** Only session `S` switched: its unnamed calls go to `b`; any other id is the start model. */
+  function switchedTo(b: ModelProvider): PodModelSwitches {
+    const unused = () => {
+      throw new Error("unused");
+    };
+    return {
+      catalogue: unused as never,
+      prepare: unused as never,
+      commit: unused as never,
+      provider: (sessionId) => (sessionId === "S" ? b : undefined),
+      profiles: unused as never,
+      prepareProfile: unused as never,
+      commitProfile: unused as never,
+    };
+  }
+
+  for (const method of STREAMS) {
+    test(`${method}: the stamped session id picks ITS switch; an unknown id or none is main`, async () => {
+      const main = spyModel("main");
+      const b = spyModel("b");
+      const pod = hostilePod(main.model, { podModels: switchedTo(b.model) });
+      for (const [params, seen] of [
+        [{ request: REQUEST, sessionId: "S" }, b],
+        [{ request: REQUEST, sessionId: "T" }, main],
+        [{ request: REQUEST }, main],
+      ] as const) {
+        const before = seen.seen.length;
+        expect((await pod.call(method, params)).error).toBeUndefined();
+        expect(seen.seen.length).toBe(before + 1);
+      }
+      expect([b.seen.length, main.seen.length]).toEqual([1, 2]);
+      pod.client.close();
+    });
+
+    test(`${method}: a title call keeps the laptop's title provider, whatever the session`, async () => {
+      const main = spyModel("main");
+      const b = spyModel("b");
+      const title = spyModel("title");
+      const pod = hostilePod(main.model, {
+        podModels: switchedTo(b.model),
+        titleModelProvider: title.model,
+      });
+      const { error } = await pod.call(method, {
+        request: REQUEST,
+        purpose: "title",
+        sessionId: "S",
+      });
+      expect(error).toBeUndefined();
+      expect([b.seen.length, title.seen.length, main.seen.length]).toEqual([0, 1, 0]);
+      pod.client.close();
+    });
+
+    test(`${method}: a NAME still wins: the session id is not a way around the allowlist`, async () => {
+      const main = spyModel("main");
+      const b = spyModel("b");
+      const fast = spyModel("fast");
+      const pod = hostilePod(main.model, {
+        podModels: switchedTo(b.model),
+        namedModels: namedModels({ fast: fast.model }),
+      });
+      // Published: the named entry, not the session's switch.
+      expect(
+        (await pod.call(method, { request: REQUEST, model: "fast", sessionId: "S" })).error,
+      ).toBeUndefined();
+      expect([fast.seen.length, b.seen.length]).toEqual([1, 0]);
+      // Unpublished: refused as today, the session id changes nothing.
+      const refused = await pod.call(method, { request: REQUEST, model: "evil", sessionId: "S" });
+      expect(refused.error?.message).toBe('model "evil" is not published by this laptop');
+      expect([fast.seen.length, b.seen.length, main.seen.length]).toEqual([1, 0, 0]);
+      pod.client.close();
+    });
+  }
+
+  test("a pod's own session/set_model to the laptop is MethodNotFound; nothing runs", async () => {
+    const main = spyModel("main");
+    const b = spyModel("b");
+    const pod = hostilePod(main.model, { podModels: switchedTo(b.model) });
+    const { error } = await pod.call(Method.SetModel, { sessionId: "S", name: "b" });
+    expect(error?.code).toBe(JsonRpcErrorCode.MethodNotFound);
+    expect([b.seen.length, main.seen.length]).toEqual([0, 0]);
     pod.client.close();
   });
 });

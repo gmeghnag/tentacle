@@ -235,7 +235,11 @@ export function profileBusy(running: boolean, compacting: boolean): Notice | und
 
 /** The grey line after a landed switch: `Profile local · model qwen3:8b`. */
 export function profileSwitchedNotice(label: string, next: SetProfileResult): Notice {
-  return info(`Profile ${oneLine(label)} · model ${oneLine(next.model)}`);
+  const kept =
+    next.kept !== undefined && next.kept.length > 0
+      ? ` · kept from the run's start in a container session: ${next.kept.map(oneLine).join(", ")}`
+      : "";
+  return info(`Profile ${oneLine(label)} · model ${oneLine(next.model)}${kept}`);
 }
 
 /** The settings the chosen profile names that only a restart applies (S4-OD5). */

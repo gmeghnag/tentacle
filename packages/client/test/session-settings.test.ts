@@ -4,7 +4,7 @@
  * daemon's report (`onSessionSettings`).
  */
 import { describe, expect, test } from "bun:test";
-import { Agent } from "@tentacle/agent";
+import { Agent, SessionGrants } from "@tentacle/agent";
 import {
   type ExecutionEnvironment,
   type ModelProvider,
@@ -42,7 +42,8 @@ function makeHost(built: (SessionSettings | undefined)[] = []): SessionHost {
       built.push(context.settings);
       return {
         agent: new Agent({ model: quiet, tools: new ToolRegistry(), env: noopEnv }),
-        permissions: new PermissionBroker(),
+        permissions: context.reuse?.permissions ?? new PermissionBroker(),
+        grants: context.reuse?.grants ?? new SessionGrants(),
         ...(context.settings
           ? { settingsReport: { carried: context.settings, overridden: { dedupOutput: true } } }
           : {}),
@@ -211,6 +212,26 @@ describe("sessionSettings on the wire (docs/feat/config-carry.md)", () => {
     d.drop();
     await until(() => fresh.get("S") !== undefined);
     expect(built).toEqual([SETTINGS]);
+    c.close();
+  });
+
+  test("a recreate carries the settings this session last applied, not the run's start", async () => {
+    // Mutation: spread `this.carried` → the recreate reverts a pod switch's window to the start value.
+    const d = dialer(makeHost());
+    const c = client(d.dial, { sessionSettings: SETTINGS });
+    await c.initialize();
+    await c.openSession(undefined, undefined, "S");
+    const applied = { ...SETTINGS, contextWindow: 32768 };
+    await c.updateSettings("S", applied);
+    d.frames.length = 0;
+    const built: (SessionSettings | undefined)[] = [];
+    const fresh = makeHost(built);
+    d.daemon.host = fresh;
+    d.drop();
+    await until(() => fresh.get("S") !== undefined);
+    const recreated = d.of("session/open").find((frame) => frame.params.create === true);
+    expect(recreated?.params.settings).toEqual(applied);
+    expect(built).toEqual([applied]);
     c.close();
   });
 

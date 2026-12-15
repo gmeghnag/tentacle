@@ -26,6 +26,7 @@ import {
   LAPTOP_IMAGE_BYTES,
   type LinkStatus,
   type NamedModels,
+  type PodModelSwitches,
   type ReadBack,
   RemoteClient,
   type RemoteSession,
@@ -1198,7 +1199,7 @@ export function persistingController(
     ...(carried
       ? {
           settings: () =>
-            settingsCommandLines(carried.mine, {
+            settingsCommandLines(inner.settingsInForce() ?? carried.mine, {
               ...inner.settingsState(),
               ...(carried.unconfirmed === true ? { unconfirmed: true } : {}),
             }),
@@ -1207,7 +1208,7 @@ export function persistingController(
             try {
               const result = await inner.applySettings();
               if (result === null) {
-                return settingsCommandLines(carried.mine, {
+                return settingsCommandLines(inner.settingsInForce() ?? carried.mine, {
                   open: false,
                   ...(carried.unconfirmed === true ? { unconfirmed: true } : {}),
                 });
@@ -1219,7 +1220,7 @@ export function persistingController(
                 }
                 flush();
               }
-              return syncedLines(carried.mine, result);
+              return syncedLines(inner.settingsInForce() ?? carried.mine, result);
             } catch (error) {
               return [updateFailureLine(error)];
             }
@@ -1290,6 +1291,12 @@ export interface LocalRuntimeDeps {
   readonly titleModelProvider?: ModelProvider;
   /** The entries this laptop published to a pod; absent → every name is refused. */
   readonly namedModels?: NamedModels;
+  /**
+   * A container session's `/model` and `/profile`, held on this laptop
+   * (docs/fix/model-switch-in-pod.md D1): `run`/`attach` pass it beside the
+   * model provider; nothing else does.
+   */
+  readonly podModels?: PodModelSwitches;
   /**
    * What this laptop carries into a pod (`run`/`attach`, docs/feat/config-carry.md).
    * Absent → nothing is sent: the local worker gets the config at bootstrap.
@@ -1406,6 +1413,7 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
     ...(deps.hop ? { hop: true as const } : {}),
     ...(deps.titleModelProvider ? { titleModelProvider: deps.titleModelProvider } : {}),
     ...(deps.namedModels ? { namedModels: deps.namedModels } : {}),
+    ...(deps.podModels ? { podModels: deps.podModels } : {}),
     ...(deps.sessionSettings ? { sessionSettings: deps.sessionSettings } : {}),
     ...(deps.baseDisabledTools && deps.baseDisabledTools.length > 0
       ? { baseDisabledTools: deps.baseDisabledTools }
@@ -1441,7 +1449,12 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
   if (deps.sessionSettings && deps.notify) {
     const mine = deps.sessionSettings;
     const notify = deps.notify;
-    const notifier = createSettingsNotifier(mine, notify);
+    const notifier = createSettingsNotifier(
+      // A pod session's own `/model` sent its window: compare against that, not
+      // the run's start value (docs/fix/model-switch-in-pod.md D3).
+      (sessionId) => client.settingsSentTo(sessionId) ?? mine,
+      notify,
+    );
     forgetDrift = notifier.forget;
     client.onSessionSettings(notifier);
     client.onSessionSettingsChanged(({ sessionId, previous, report }) => {

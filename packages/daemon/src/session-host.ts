@@ -792,7 +792,13 @@ function withPin<T extends { readonly pinnedAt?: number }>(
   return (pinnedAt !== undefined ? { ...rest, pinnedAt } : rest) as T;
 }
 
-/** A pod daemon, a tunnelled session: the model is not this daemon's to switch (D7). */
+/**
+ * A daemon with no catalogue of its own (a pod) answering a raw
+ * `session/models`/`set_model`/`profiles`/`set_profile` caller: a container has
+ * no laptop catalogue and must never select a model by itself (AGENTS §7). The
+ * laptop does not send these to a pod — `/model` and `/profile` on a pod session
+ * are decided on the laptop (docs/fix/model-switch-in-pod.md D6).
+ */
 const switchingUnavailable = (): RpcError =>
   new RpcError(JsonRpcErrorCode.InvalidRequest, "model switching is not available in this session");
 

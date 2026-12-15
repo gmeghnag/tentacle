@@ -4356,6 +4356,9 @@
       "properties": {
         "request": {
           "$ref": "#/$defs/WireChatRequest"
+        },
+        "sessionId": {
+          "$ref": "#/$defs/ModelSessionId"
         }
       },
       "required": ["request"],
@@ -4405,6 +4408,10 @@
         }
       ]
     },
+    "ModelSessionId": {
+      "minLength": 1,
+      "type": "string"
+    },
     "ModelStreamChunkedParams": {
       "additionalProperties": true,
       "properties": {
@@ -4416,6 +4423,9 @@
         },
         "request": {
           "$ref": "#/$defs/WireChatRequest"
+        },
+        "sessionId": {
+          "$ref": "#/$defs/ModelSessionId"
         }
       },
       "required": ["request"],
@@ -4443,6 +4453,9 @@
         },
         "request": {
           "$ref": "#/$defs/WireChatRequest"
+        },
+        "sessionId": {
+          "$ref": "#/$defs/ModelSessionId"
         }
       },
       "required": ["request"],
@@ -7941,6 +7954,15 @@
           "minimum": 0,
           "type": "integer"
         },
+        "kept": {
+          "items": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 32,
+          "type": "array"
+        },
         "model": {
           "type": "string"
         },
@@ -11086,5 +11108,5 @@
     }
   },
   "title": "tentacle wire protocol",
-  "x-protocol-version": 37
+  "x-protocol-version": 38
 }
