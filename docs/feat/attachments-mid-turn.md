@@ -481,3 +481,18 @@ files, `client`: mapping + the new journey, `daemon`: attachments-mid-turn);
 `biome check` on the 6 changed files → clean. Full `bun run check` not run (the
 orchestrator's gate).
 
+### Round 4 (chain «Round 2» after the re-run)
+
+*— claude-opus-5-5, 2026-12-15* (reviewing `5ea7ed41b..a1b9d88cf`)
+
+**Verdict: APPROVE** (code). The task stays in `execution` until the owner's live use is recorded.
+
+1. **Round-3 MEDIUM (chip memory leak): FIXED.**
+   - `forgetChips` runs at the steer echo, ↑ unqueue, send-now and a refused enqueue. A session switch clears the map.
+   - `forgetUnacked` at both turn-end sites keeps only acked or in-flight ids. Those are the only ones a `queued.returned` can still name.
+   - Mutation: `forgetChips` made a no-op → 5 red (2 App tests, 3 unit tests). Reverted.
+2. **Round-3 MEDIUM (journey): CLOSED at the client level.** `client/test/attachments-mid-turn-journey.test.ts` uses a real `SessionHost` + `Connection`, a TUI `RemoteClient` and a phone `RemoteClient`, each with its real `initialize`, plus a skew client that declares no `updates`. Mutation: removing `attachments` from the daemon's steer mapping (`daemon/src/mapping.ts`) → journey red (0/1). Reverted; `git status` is clean.
+3. **LOW (no action needed):** the send-now forget (`useTurnDriver.ts:1161`) is undone at once. `setRows(taken.rows)` keeps the `sending` rows, and `rememberChips` re-adds them. Memory stays bounded anyway: `handOff` drops those rows, and the successor's turn-end `forgetUnacked` sweeps them.
+4. **Regressions: none.** The structure-test change only adds `enqueuePendingRef` (driver-owned, not a port field). 11 touched/covering files → 166 pass / 0 fail. `bun run lint` is clean; `bun run typecheck` is clean.
+5. **Open, for the owner and not the chain:** no live use (TUI on the Mac + the phone) and no simulator gate line. Two builds failed in `swift-frontend`, a toolchain crash and not a flow failure.
+
