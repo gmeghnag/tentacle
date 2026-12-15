@@ -359,6 +359,17 @@ production code written; the tree is back to `300403184`.**
   No production code, test, lock or package file was touched in this round,
   so there is no red/green test and no mutation to run.
 
+### Fix round 2
+
+*— claude-opus-5-5, 2026-12-15*
+
+- Review round 2 has no HIGH/MEDIUM finding to fix: finding 1 (signature) is
+  marked resolved; finding 2 is the owner's zod choice ((a) bump the cli's
+  `zod` to ≥ 3.25.76, (b) a new `packages/acp`, (c) no SDK) and is still open.
+- No production code, test, lock or package file was touched, so there is no
+  red/green test and no mutation to run. The task stays blocked at Files step 7
+  until the owner picks (a), (b) or (c).
+
 ## Review
 
 *(not started — fresh-context, mandatory: load-bearing)*
