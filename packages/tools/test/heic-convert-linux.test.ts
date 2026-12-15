@@ -61,8 +61,10 @@ interface Call {
 interface Script {
   /** What `<ffmpeg> -version` prints. */
   readonly version?: string;
-  /** Does `bwrap … /bin/true` succeed? */
+  /** May `bwrap` start at all? (`false` → a namespace refusal) */
   readonly bwrap?: boolean;
+  /** Can the namespace exec the decoder? (`false` → `bwrap: execvp …`) */
+  readonly bwrapExec?: boolean;
   /** A conversion child that exits non-zero with this stderr. */
   readonly fail?: string;
   /** Write the output this way instead of the default whole JPEG. */
@@ -79,16 +81,25 @@ function fakeSpawn(script: Script = {}) {
   const calls: Call[] = [];
   const spawn: HeicSpawn = (argv, options) => {
     calls.push({ argv, options });
-    const isVersion = argv.includes("-version");
-    const isProbe = argv.at(-1) === "/bin/true";
+    const isVersion = argv.includes("-version") && !argv.includes(BWRAP);
+    const isProbe = isProbeCall(argv);
     if (isVersion || isProbe) {
-      const code = isVersion ? 0 : script.bwrap === false ? 1 : 0;
-      return {
+      const out = (code: number, stdout = "", stderr = "") => ({
         exited: Promise.resolve(code),
-        stdout: stream(isVersion ? (script.version ?? VERSION) : ""),
-        stderr: stream(""),
+        stdout: stream(stdout),
+        stderr: stream(stderr),
         kill: () => {},
-      };
+      });
+      if (isVersion) return out(0, script.version ?? VERSION);
+      if (script.bwrap === false) {
+        return out(1, "", "bwrap: No permissions to creating new namespace");
+      }
+      // The probe of the OLD code (`/bin/true`) still works here: only the decoder is unreachable.
+      if (script.bwrapExec === false && argv.at(-1) !== "/bin/true") {
+        return out(1, "", `bwrap: execvp ${argv.at(-2) ?? ""}: No such file or directory`);
+      }
+      // A usage error inside the namespace still proves the binary ran there.
+      return argv.at(-1) === "/bin/true" ? out(0) : out(1, "", "usage: heif-dec");
     }
     const { decoder, args } = unwrap(argv);
     // As a real child would: relative paths are the cwd's.
@@ -149,6 +160,7 @@ const linuxWith = (
     pathEnv?: string;
     timeoutMs?: number;
     encode?: ReturnType<typeof createJpegEncoder>;
+    realpath?: (path: string) => string | undefined;
   } = {},
 ) =>
   createLinuxHeicConverter({
@@ -160,8 +172,13 @@ const linuxWith = (
     ...more,
   });
 
+/** The usability probe: bwrap running the decoder (or `/bin/true`), never a conversion. */
+const isProbeCall = (argv: readonly string[]): boolean =>
+  argv.includes(BWRAP) &&
+  (argv.at(-1) === "--help" || argv.at(-1) === "-version" || argv.at(-1) === "/bin/true");
+
 const conversions = (calls: readonly Call[]) =>
-  calls.filter((call) => call.argv.includes("/bin/sh") && call.argv.at(-1) !== "/bin/true");
+  calls.filter((call) => call.argv.includes("/bin/sh") && !isProbeCall(call.argv));
 
 describe("the Linux decoder's argv", () => {
   test("heif-dec: our copy in, `-q 80`, out in our temp dir, under ulimit", async () => {
@@ -313,7 +330,50 @@ describe("the child", () => {
     expect(first?.argv).toContain("--clearenv");
     expect(first?.argv).toContain("--die-with-parent");
     expect(first?.options.env).toEqual({});
-    expect(calls.filter((call) => call.argv.at(-1) === "/bin/true")).toHaveLength(1);
+    // The probe runs THE DECODER, not `/bin/true`: that is what a namespace must prove.
+    const probes = calls.filter((call) => isProbeCall(call.argv));
+    expect(probes).toHaveLength(1);
+    expect(probes[0]?.argv).toContain(HEIF);
+    expect(probes[0]?.argv.at(-1)).toBe("--help");
+  });
+
+  test("a namespace that cannot exec the decoder falls back to unconfined", async () => {
+    const { calls, spawn } = fakeSpawn({ bwrapExec: false });
+    const convert = linuxWith(spawn, { exists: present(HEIF, BWRAP) });
+    expect(await convert(heic, LIMITS)).toMatchObject({ width: 64, height: 48 });
+    const [call] = conversions(calls);
+    expect(call?.argv[0]).toBe("/bin/sh");
+    expect(call?.argv).not.toContain("--unshare-all");
+  });
+
+  test("a Linuxbrew decoder takes its whole tree into the namespace", async () => {
+    const brew = "/home/linuxbrew/.linuxbrew";
+    const decoder = `${brew}/bin/heif-dec`;
+    const real = `${brew}/Cellar/libheif/1.19.5/bin/heif-dec`;
+    const { calls, spawn } = fakeSpawn();
+    const convert = linuxWith(spawn, {
+      exists: present(decoder, BWRAP),
+      pathEnv: `${brew}/bin`,
+      realpath: (path) => (path === decoder ? real : path),
+    });
+    expect(await convert(heic, LIMITS)).toMatchObject({ width: 64, height: 48 });
+    const [call] = conversions(calls);
+    expect(call?.argv[0]).toBe(BWRAP);
+    const argv = call?.argv ?? [];
+    expect(argv).toContain(`${brew}/bin`);
+    // Its libraries and the Cellar the bin symlink points into come along.
+    expect(argv).toContain(`${brew}/Cellar/libheif/1.19.5/bin`);
+    expect(argv).toContain(brew);
+  });
+
+  test("/snap/bin is not searched: a snap wrapper cannot run confined", async () => {
+    const { calls, spawn } = fakeSpawn();
+    const convert = linuxWith(spawn, {
+      exists: (path) => path === "/snap/bin/heif-dec",
+      pathEnv: "/snap/bin",
+    });
+    expect(await convert(heic, LIMITS)).toEqual({ refused: HEIC_NO_DECODER_LINUX });
+    expect(calls).toEqual([]);
   });
 
   test("bwrap present but unusable: no prefix, still converts", async () => {

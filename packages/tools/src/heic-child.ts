@@ -64,16 +64,23 @@ export const undecodable = (why: string): HeicRefusal => ({
 });
 
 /**
- * One child run in `dir`: its stdout, or why there is none. It is killed at
- * the timeout and its pipes are cancelled, so a decoder that hangs or leaks a
- * pipe cannot keep us waiting; nothing of its environment is inherited.
+ * One child run in `dir`: what it printed and how it exited, or `undefined`
+ * when it had to be killed at the timeout. Its pipes are cancelled, so a
+ * decoder that hangs or leaks a pipe cannot keep us waiting; nothing of its
+ * environment is inherited.
  */
-export async function runChild(
+export interface RanChild {
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly code: number;
+}
+
+export async function runChildRaw(
   spawn: HeicSpawn,
   argv: readonly string[],
   dir: string,
   timeoutMs: number,
-): Promise<{ readonly stdout: string } | HeicRefusal> {
+): Promise<RanChild | undefined> {
   const child = spawn([...argv], {
     cwd: dir,
     env: {},
@@ -93,16 +100,30 @@ export async function runChild(
   }, timeoutMs);
   try {
     const [stdout, stderr, code] = await Promise.all([drain(out), drain(err), child.exited]);
-    if (timedOut) {
-      return { refused: `the HEIC took over ${timeoutMs / 1000} s to decode` };
-    }
-    if (code !== 0) {
-      return undecodable(errorLine(stderr) || errorLine(stdout) || `exit ${code}`);
-    }
-    return { stdout };
+    return timedOut ? undefined : { stdout, stderr, code };
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * One child run in `dir`: its stdout, or why there is none. It is killed at
+ * the timeout; nothing of its environment is inherited.
+ */
+export async function runChild(
+  spawn: HeicSpawn,
+  argv: readonly string[],
+  dir: string,
+  timeoutMs: number,
+): Promise<{ readonly stdout: string } | HeicRefusal> {
+  const ran = await runChildRaw(spawn, argv, dir, timeoutMs);
+  if (ran === undefined) {
+    return { refused: `the HEIC took over ${timeoutMs / 1000} s to decode` };
+  }
+  if (ran.code !== 0) {
+    return undecodable(errorLine(ran.stderr) || errorLine(ran.stdout) || `exit ${ran.code}`);
+  }
+  return { stdout: ran.stdout };
 }
 
 /**

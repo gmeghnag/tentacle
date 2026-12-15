@@ -224,6 +224,36 @@ No journey test: one host, one client, no cross-principal path (AGENTS §8 journ
 - **The bwrap flag set has never run on a bwrap-capable host** (the containers have no userns). The probe is the net that turns a wrong flag set into the unconfined-with-bounds fallback, but it is unproven.
 - The 4 GiB cap is a container measurement, not a distribution-independent one: a decoder that needs more for a LEGAL (< 64 MP) source refuses (`could not be decoded (Killed)`), never crashes the daemon.
 
+### Fix round 1
+
+*— claude-sonnet-4-5, 2026-12-15*
+
+**Finding MEDIUM (bwrap breaks a decoder outside `/usr` for the process's life) — FIXED**, all three of the review's options together:
+
+1. **The probe runs the decoder itself** (`heic-convert-linux.ts:275-296`), with `-version` for ffmpeg / `--help` for libheif (`:204`), not `/bin/true`. An exit under bwrap's own diagnostic (`BWRAP_DIAGNOSTIC`, `:208`) or a timeout is «cannot confine»; a usage exit is a run. That negative is memoized as before, so a namespace that starts but cannot exec the decoder falls back to **unconfined** (O5, «never require it») instead of failing every read with `could not be decoded (bwrap: execvp …)`. To tell those apart, the shared child edge gained `runChildRaw` (`heic-child.ts:78-112`) returning exit code + both pipes; `runChild` is now a wrapper over it, byte-identical in behaviour.
+2. **What the decoder needs is bound** (`:144-165`): its own directory, its `realpath` target's directory (a `bin/` symlink), and a package manager's whole tree when it lives in one (`TREE_ROOTS`, `:51` — `/home/linuxbrew/.linuxbrew`, whose `lib/` and `Cellar/` a lone `bin/` mount never provided). `LinuxDeps.realpath` is injectable (`:82`), default `realpathSync` in a `try`.
+3. **`/snap/bin` is no longer searched** (`DENIED_DIRS`, `:58`, applied to `PATH` entries too): a snap wrapper needs snapd and cannot run under `bwrap`, so it was a listed path that never worked.
+
+Drift from Implementation (D3): the probe is `<bwrap prefix> <decoder> -version|--help`, not `<bwrap prefix> -- /bin/true`; `<decoder's dir>` became the bind set above; `/snap/bin` left D1b's search list. All three are the review's own fix options; D3's intent (probe once, unusable ⇒ unconfined) is unchanged.
+
+Regression tests (red on the pre-fix code, on the property):
+- `heic-convert-linux.test.ts:340` — bwrap that starts but cannot exec the decoder ⇒ conversion argv starts `/bin/sh`, not `bwrap` (was red: `--unshare-all` present).
+- `:349` — a Linuxbrew decoder (`/home/linuxbrew/.linuxbrew/bin/heif-dec` → `Cellar/libheif/1.19.5/bin/heif-dec`) is namespaced **and** its `bin`, `Cellar/…/bin` and tree root are in the argv (was red: only `…/.linuxbrew/bin`).
+- `:369` — `/snap/bin/heif-dec` from `PATH` is refused as no decoder (was red: it converted).
+- `:322` now asserts the probe argv is the decoder with `--help`, once.
+
+Red evidence (pre-fix, `bun test packages/tools/test/heic-convert-linux.test.ts`): `16 pass / 4 fail`, the four above.
+
+Mutation non-vacuity (each applied, run, reverted — `git status` shows only the three edited files afterwards):
+- probe back to `/bin/true` ⇒ `:322` + `:340` red (18 pass / 2 fail);
+- `TREE_ROOTS` emptied ⇒ `:349` red (19/1);
+- `DENIED_DIRS` emptied ⇒ `:369` red (19/1);
+- `dirs.add(dirname(real))` dropped ⇒ `:349` red (19/1).
+
+Green: `bun test heic-convert-linux heic-convert core/heic image-view` → 69 pass / 0 fail; `bunx biome check` on the three files clean. Full gate left to the orchestrator.
+
+Unverified: **still no Linux host** — the fallback path is proven over the fake spawner only; confirm in a bwrap-capable VM with Linuxbrew libheif (one `fs_read` of a `.heic` inside such a host, with `bwrap` installed).
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-15* (fresh-context adversarial, round 1; scope `git diff main...HEAD`)

@@ -10,7 +10,7 @@
  * (`bwrap`, probed once), always bounded in memory (`ulimit -v`), in time, and
  * handed only OUR copy of the bytes, in a temp dir it is put in.
  */
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -25,7 +25,14 @@ import {
   convertHeicWith,
   readHeifSize,
 } from "@tentacle/core";
-import { type HeicSpawn, errorLine, gated, readOutput, runChild } from "./heic-child.ts";
+import {
+  type HeicSpawn,
+  errorLine,
+  gated,
+  readOutput,
+  runChild,
+  runChildRaw,
+} from "./heic-child.ts";
 import { type PictureEncoder, createJpegEncoder } from "./image-codecs.ts";
 import { downscaleJpeg } from "./image-view.ts";
 
@@ -34,13 +41,21 @@ const DECODERS = ["heif-dec", "heif-convert", "ffmpeg"] as const;
 type Decoder = (typeof DECODERS)[number];
 
 /** Where a decoder is looked for when `PATH` does not say: absolute only, never relative. */
-const SEARCH_DIRS = [
-  "/usr/local/bin",
-  "/usr/bin",
-  "/bin",
-  "/home/linuxbrew/.linuxbrew/bin",
-  "/snap/bin",
-];
+const SEARCH_DIRS = ["/usr/local/bin", "/usr/bin", "/bin", "/home/linuxbrew/.linuxbrew/bin"];
+
+/**
+ * A package manager's tree, mounted whole when the decoder lives in it: its
+ * `bin/<tool>` symlinks into `Cellar/…` and its libraries sit in `lib/`, so the
+ * decoder's own directory alone cannot run it inside a namespace.
+ */
+const TREE_ROOTS = ["/home/linuxbrew/.linuxbrew"];
+
+/**
+ * Never searched, even from `PATH`: a snap's `/snap/bin/<tool>` wrapper needs
+ * snapd and its squashfs mounts, so it cannot run under `bwrap` (and a decoder
+ * that works unconfined is not worth a listed path that never does).
+ */
+const DENIED_DIRS = ["/snap/bin"];
 
 /** ffmpeg composes a tiled HEIC from 8.1 on (8.0 shows one tile, ignores `irot`). */
 const FFMPEG_FLOOR: readonly [number, number] = [8, 1];
@@ -64,13 +79,15 @@ export interface LinuxDeps {
   readonly pathEnv?: string;
   /** Our pixels → a file: JPEG where possible, PNG when there is no encoder. */
   readonly encode?: PictureEncoder;
+  /** A path's real target, where its own symlink must be mounted too. */
+  readonly realpath?: (path: string) => string | undefined;
 }
 
 const absoluteDirs = (...lists: readonly (readonly string[])[]): string[] => {
   const seen = new Set<string>();
   for (const list of lists) {
     for (const dir of list) {
-      if (dir.startsWith("/")) {
+      if (dir.startsWith("/") && !DENIED_DIRS.includes(dir)) {
         seen.add(dir);
       }
     }
@@ -120,11 +137,34 @@ function sized(size: HeicSize, edge: number): HeicSize {
 }
 
 /**
- * The narrow namespace: no network, no environment, no writes outside `work`,
- * and only the decoder's own directory added to what a program needs to run.
+ * What a decoder needs beside the base directories: its own directory, the
+ * directory of its real target (a `bin/` symlink), and a package manager's
+ * whole tree when it lives in one.
  */
-function bwrapPrefix(bwrap: string, decoder: string, work: string): string[] {
-  const decoderDir = dirname(decoder);
+function decoderBinds(decoder: string, real: string | undefined): string[] {
+  const dirs = new Set<string>([dirname(decoder)]);
+  if (real !== undefined && real !== decoder) {
+    dirs.add(dirname(real));
+    for (const root of TREE_ROOTS) {
+      if (real.startsWith(`${root}/`)) {
+        dirs.add(root);
+      }
+    }
+  }
+  for (const root of TREE_ROOTS) {
+    if (decoder.startsWith(`${root}/`)) {
+      dirs.add(root);
+    }
+  }
+  return [...dirs];
+}
+
+/**
+ * The narrow namespace: no network, no environment, no writes outside `work`,
+ * and only what a program needs to run — `/usr` plus whatever the decoder
+ * itself sits in.
+ */
+function bwrapPrefix(bwrap: string, binds: readonly string[], work: string): string[] {
   return [
     bwrap,
     "--unshare-all",
@@ -146,9 +186,7 @@ function bwrapPrefix(bwrap: string, decoder: string, work: string): string[] {
     "--ro-bind-try",
     "/etc/ld.so.cache",
     "/etc/ld.so.cache",
-    "--ro-bind-try",
-    decoderDir,
-    decoderDir,
+    ...binds.flatMap((dir) => ["--ro-bind-try", dir, dir]),
     "--dev",
     "/dev",
     "--proc",
@@ -161,6 +199,13 @@ function bwrapPrefix(bwrap: string, decoder: string, work: string): string[] {
     "--",
   ];
 }
+
+/** A probe argv the decoder answers itself: `--help` for libheif, `-version` for ffmpeg. */
+const probeArgs = (decoder: Decoder): readonly string[] =>
+  decoder === "ffmpeg" ? ["-version"] : ["--help"];
+
+/** `bwrap`'s own diagnostics start with this: an exit under it is not the decoder's. */
+const BWRAP_DIAGNOSTIC = "bwrap:";
 
 const conversionArgs = (decoder: Decoder, out: string, size: HeicSize | undefined): string[] => {
   if (decoder === "ffmpeg") {
@@ -186,6 +231,14 @@ const conversionArgs = (decoder: Decoder, out: string, size: HeicSize | undefine
   return ["-q", String(HEIC_JPEG_QUALITY), "in.heic", out];
 };
 
+interface Found {
+  readonly decoder: Decoder;
+  readonly path: string;
+  /** Mounted read-only beside `/usr` when the child is confined. */
+  readonly binds: readonly string[];
+  readonly bwrap?: string;
+}
+
 /**
  * This host's converter from the decoders the user installed, or `undefined`
  * where none of them can read a HEIC (Windows, a bare host): a refusal, never a
@@ -201,24 +254,42 @@ export function createLinuxHeicConverter(deps: LinuxDeps = {}): HeicConverter {
   const root = deps.tmpRoot ?? tmpdir();
   /** Per resolved path: is this `ffmpeg` new enough? One child per path, ever. */
   const versions = new Map<string, Promise<readonly [number, number] | undefined>>();
-  /** Once per converter: can `bwrap` actually unshare here? */
+  /** Once per converter: can `bwrap` actually run THE DECODER here? */
   let confined: Promise<boolean> | undefined;
 
-  /** Is the sandbox usable? Probed on the FIRST conversion, in its own work dir. */
-  const canConfine = (bwrap: string, decoder: string, work: string): Promise<boolean> => {
+  /** The decoder's real target, so a `bin/` symlink's own tree can be mounted. */
+  const realOf = (path: string): string | undefined => {
+    try {
+      return (deps.realpath ?? realpathSync)(path);
+    } catch {
+      return undefined;
+    }
+  };
+
+  /**
+   * Is the sandbox usable? Probed on the FIRST conversion, in its own work dir,
+   * by running the decoder ITSELF: a namespace that starts but cannot exec the
+   * decoder (its libraries or symlink target are not mounted) must not fail
+   * every conversion for the life of the process — it falls back to unconfined.
+   */
+  const canConfine = (found: Found, work: string): Promise<boolean> => {
     confined ??= (async () => {
-      const ran = await runChild(
+      if (found.bwrap === undefined) {
+        return false;
+      }
+      const ran = await runChildRaw(
         spawn,
-        [...bwrapPrefix(bwrap, decoder, work), "/bin/true"],
+        [...bwrapPrefix(found.bwrap, found.binds, work), found.path, ...probeArgs(found.decoder)],
         work,
         timeoutMs,
       );
-      return !("refused" in ran);
+      // A usage error is still a run; only bwrap's own diagnostic (or a hang) is not.
+      return ran !== undefined && (ran.code === 0 || !ran.stderr.includes(BWRAP_DIAGNOSTIC));
     })();
     return confined;
   };
 
-  const version = (ffmpeg: string): Promise<readonly [number, number] | undefined> => {
+  const ffmpegOf = (ffmpeg: string): Promise<readonly [number, number] | undefined> => {
     let known = versions.get(ffmpeg);
     if (known === undefined) {
       known = (async () => {
@@ -231,22 +302,29 @@ export function createLinuxHeicConverter(deps: LinuxDeps = {}): HeicConverter {
   };
 
   /** The decoder to use, or none: absolute paths only, name order first. */
-  const pick = async (): Promise<
-    { decoder: Decoder; path: string; bwrap?: string } | undefined
-  > => {
+  const pick = async (): Promise<Found | undefined> => {
     const dirs = absoluteDirs((deps.pathEnv ?? process.env.PATH ?? "").split(":"), SEARCH_DIRS);
     const bwrap = find(BWRAP, dirs, exists);
+    const found = (decoder: Decoder, path: string): Found => {
+      const real = bwrap === undefined ? undefined : realOf(path);
+      return {
+        decoder,
+        path,
+        binds: decoderBinds(path, real),
+        ...(bwrap === undefined ? {} : { bwrap }),
+      };
+    };
     for (const decoder of DECODERS) {
       const path = find(decoder, dirs, exists);
       if (path === undefined) {
         continue;
       }
       if (decoder !== "ffmpeg") {
-        return { decoder, path, ...(bwrap === undefined ? {} : { bwrap }) };
+        return found(decoder, path);
       }
-      const found = await version(path);
-      if (found !== undefined && atLeast(found, FFMPEG_FLOOR)) {
-        return { decoder, path, ...(bwrap === undefined ? {} : { bwrap }) };
+      const version = await ffmpegOf(path);
+      if (version !== undefined && atLeast(version, FFMPEG_FLOOR)) {
+        return found(decoder, path);
       }
     }
     return undefined;
@@ -265,8 +343,7 @@ export function createLinuxHeicConverter(deps: LinuxDeps = {}): HeicConverter {
         dir = work;
         const input = join(work, "in.heic");
         await writeFile(input, bytes);
-        const sandboxed =
-          decoder.bwrap !== undefined && (await canConfine(decoder.bwrap, decoder.path, work));
+        const sandboxed = decoder.bwrap !== undefined && (await canConfine(decoder, work));
         // The boxes declare the size (and the quarter turn): no child, no cost.
         const declared = readHeifSize(bytes);
         const box = declared === undefined ? undefined : displayed(declared);
@@ -291,7 +368,7 @@ export function createLinuxHeicConverter(deps: LinuxDeps = {}): HeicConverter {
             const ran = await runChild(
               spawn,
               sandboxed && decoder.bwrap !== undefined
-                ? [...bwrapPrefix(decoder.bwrap, decoder.path, work), ...argv]
+                ? [...bwrapPrefix(decoder.bwrap, decoder.binds, work), ...argv]
                 : argv,
               work,
               timeoutMs,
