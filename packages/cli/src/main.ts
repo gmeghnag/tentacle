@@ -58,6 +58,7 @@ import {
   startTui,
   startupCommands,
 } from "@tentacle/tui";
+import { acpMain } from "./acp.ts";
 import { attachFailureNotice, unflushedExitsNotice } from "./attach-notice.ts";
 import { type AttachPlan, plainResumeUid, planAttach } from "./attach-plan.ts";
 import {
@@ -1134,6 +1135,22 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       return EXIT.usage;
     }
     parsed = result;
+  }
+  // `tentacle acp` (acp-adapter-daemon): an editor owns stdio, so this runs
+  // right after its (flag-less) arguments are validated — before the config,
+  // the model, the terminal or Ink. `out` is never handed to it: `acp.ts` owns
+  // the ONE stdout writer on this path (AGENTS §7, F6).
+  if (mode === "acp") {
+    return acpMain({
+      stdin: Bun.stdin.stream(),
+      stdout: new WritableStream<Uint8Array>({
+        write: (chunk) => {
+          process.stdout.write(chunk);
+        },
+      }),
+      err: (line) => rawErr(`${line}\n`),
+      version: APP_VERSION,
+    });
   }
   // The launch flags (docs/feat/remote-access-pair.md OD8/OD9): every refusal
   // BEFORE config, model or daemon; then `--path` is exactly `cd <dir>` — the

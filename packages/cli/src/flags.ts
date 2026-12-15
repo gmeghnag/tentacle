@@ -329,6 +329,9 @@ export const ARGS = {
   browser: { bools: { yes: { short: "y" } }, positional: { min: 1, max: 1 } },
   // `tentacle status`: the one table of what is SET UP (docs/feat/tentacle-doctor.md).
   status: { positional: { min: 0, max: 0 } },
+  // `tentacle acp` (acp-adapter-daemon OD5): no flags in v1a — stdio is the
+  // editor's, and a stray word or flag is the normal strict-args refusal.
+  acp: { positional: { min: 0, max: 0 } },
   // `tentacle logs [<uid>] [--tail N] [--only …] [--json] [--summary] [-f]`
   // (docs/feat/logs-cmd.md). `-f` is `--follow`'s alias, as in `tail -f`; the
   // uid is the only word, so a second one is refused here, not guessed at.
@@ -809,6 +812,8 @@ const SUBCOMMANDS = new Set([
   "devices",
   "logs",
   "status",
+  // The ACP frontend (acp-adapter-daemon): an editor starts it, not a person.
+  "acp",
 ]);
 /** The subcommands that start a session, so take `--model`/`--profile` after them. */
 const SESSION_COMMANDS = new Set(["daemon", "serve", "run", "attach"]);
@@ -926,6 +931,7 @@ export type CliMode =
   | "browser"
   | "status"
   | "logs"
+  | "acp"
   | "plain"
   | "tui"
   | "prompt"
@@ -969,6 +975,9 @@ const USES_MODEL: Readonly<Record<CliMode, boolean>> = {
   browser: false,
   // `status` reads the local integrations only: no daemon, no model, no session.
   status: false,
+  // `acp` serves an editor; the model is the DAEMON's, so no key command runs
+  // here (acp-adapter-daemon step 7: the SDK's peer is the only dependency).
+  acp: false,
   // Everything that builds an agent or proxies to a model.
   daemon: true,
   run: true,
@@ -1021,7 +1030,8 @@ export function cliMode(args: readonly string[]): CliMode {
     first === "desktop" ||
     first === "browser" ||
     first === "status" ||
-    first === "logs"
+    first === "logs" ||
+    first === "acp"
   ) {
     return first;
   }
@@ -1059,6 +1069,7 @@ export const USAGE: Readonly<Record<Exclude<CliMode, "prompt" | "empty">, string
   desktop: "tentacle desktop setup [--yes] | status | remove [--yes]",
   browser: "tentacle browser setup [--yes] | status | remove [--yes]",
   status: "tentacle status",
+  acp: "tentacle acp",
   logs: "tentacle logs [<uid>|<run-name>] [--tail N] [--only ask,error,tool] [--json] [--summary] [--usage] [-f|--follow] [--connect ws(s)://host:port [--token T] [--ca-cert FILE|--insecure-skip-tls-verify]]",
   tui: "tentacle [-i] [--resume [uid]|--continue] [--model <id>] [--profile <name>] [--path <dir>] [--remote-control] [--pair]",
 };

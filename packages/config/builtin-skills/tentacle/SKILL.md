@@ -13,8 +13,8 @@ Answer from this file and the commands below; do not guess flags.
 - Never read or print a credential key. Give tokens to tentacle through a
   command (`--token-command`, `tokenCommand`, `apiKeyCommand`), never as a
   literal in a file.
-- A command that changes settings, removes a workload or revokes a device needs
-  the user's OK first.
+- Changing settings, removing a workload or revoking a device needs the
+  user's OK first.
 
 ## Commands
 
@@ -37,6 +37,7 @@ Answer from this file and the commands below; do not guess flags.
 - `tentacle desktop setup [--yes] | status | remove [--yes]`
 - `tentacle browser setup [--yes] | status | remove [--yes]`
 - `tentacle status`
+- `tentacle acp`
 - `tentacle logs [<uid>|<run-name>] [--tail N] [--only ask,error,tool] [--json] [--summary] [--usage] [-f|--follow] [--connect ws(s)://host:port [--token T] [--ca-cert FILE|--insecure-skip-tls-verify]]`
 - `tentacle [-i] [--resume [uid]|--continue] [--model <id>] [--profile <name>] [--path <dir>] [--remote-control] [--pair]`
 <!-- /generated:cli-commands -->

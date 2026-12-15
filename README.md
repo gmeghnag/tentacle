@@ -68,6 +68,18 @@ tentacle run --engine docker --image <ref> # the same agent, in a container
 
 In a local session, `/remote-control` lets a paired phone or `tentacle attach` follow and drive it; `/remote-control off` brings it back, and `/pair` pairs a phone without leaving the TUI. At launch: `tentacle --remote-control [--pair] [--continue] [--path <dir>]` ([remote guide](docs/guide/remote.md)).
 
+`tentacle acp` makes tentacle an [ACP](https://agentclientprotocol.com) agent, so an editor's agent panel can drive it: the editor is the UI, and the session still runs in the project's daemon — the same one `tentacle` uses, so approvals, history and `--resume` are shared. In Zed's settings:
+
+```json
+{
+  "agent_servers": {
+    "Tentacle": { "type": "custom", "command": "tentacle", "args": ["acp"] }
+  }
+}
+```
+
+Every file write, shell command and network call still asks you first, in the editor's own permission prompt.
+
 ## Security
 
 Everything that travels between your devices is protected by hybrid post-quantum

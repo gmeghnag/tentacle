@@ -778,6 +778,10 @@ describe("permission attribution at the laptop requester", () => {
     // mobile-tool-group-live D5): the wire's id passes through, no approval
     // is keyed on it. Mutation: drop it in remote-client → red.
     expect(seen[0]?.toolCallId).toBe("t1");
+    // The session the ask belongs to: a frontend holding several sessions on
+    // ONE broker routes by it (acp-adapter-daemon F2, OD1). Mutation: drop it
+    // from `remote-client`'s options -> red.
+    expect(seen[0]?.sessionId).toBe("s1");
     // The trust-bearing attribution never comes from the wire.
     expect(seen[0]?.origin).toBeUndefined();
     client.close();

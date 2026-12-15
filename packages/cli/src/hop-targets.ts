@@ -1,4 +1,3 @@
-import { ChannelError, explainVersionMismatch, webSocketChannelFactory } from "@tentacle/client";
 /**
  * The factories a hop builds its target with (docs/feat/session-hop.md D1 step
  * 2, D5, D6, slice H4). NOT a copy of `run`/`attach`: each one calls the EXISTING
@@ -20,14 +19,14 @@ import { ChannelError, explainVersionMismatch, webSocketChannelFactory } from "@
  * 2): dispose what was built, and remove the workload this hop created.
  */
 import { type Notice, type PermissionBroker, info, warning } from "@tentacle/core";
-import { type DaemonRecord, processAlive, readDaemonRecords } from "@tentacle/daemon";
+import type { DaemonRecord } from "@tentacle/daemon";
 import type { EngineEndpoint } from "@tentacle/docker";
 import { listModels } from "@tentacle/providers";
 import type { DuplexChannel } from "@tentacle/transport";
 import type { HopSpec, HopWorkload } from "@tentacle/tui";
 import { workloadText } from "@tentacle/tui";
 import { type TentacleConfig, networkValueProblem, withRunModel } from "./config.ts";
-import { DEFAULT_STALE_AFTER_MS } from "./discovery.ts";
+import { dialProjectDaemon } from "./daemon-dial.ts";
 import { WorkloadNotFoundError } from "./engine-host.ts";
 import type { EngineHost, EngineKind } from "./engine-host.ts";
 import { attachEngineRuntime, startEngineRuntime } from "./engine-runtime.ts";
@@ -48,27 +47,14 @@ import type { HopFolderFate } from "./hop-turn.ts";
 import { removeVerifiedKept } from "./kept-cmd.ts";
 import { forgetKept, keptDir, recordKept } from "./kept-index.ts";
 import { KEPT_SCHEMA_VERSION, type KeptEntry, keptMetadata } from "./kept.ts";
-import {
-  type LocalRuntime,
-  WorkerStartError,
-  createLocalRuntime,
-  startWorkerRuntime,
-} from "./local-runtime.ts";
+import { type LocalRuntime, WorkerStartError, startWorkerRuntime } from "./local-runtime.ts";
 import { unknownModelLine } from "./model-provider.ts";
-import { DAEMON_TOKEN_REFUSAL, type DaemonPick, pickDaemon } from "./serve-pick.ts";
 import type { EnsureDaemonResult } from "./serve-start.ts";
 import { type HopBuild, type HopBuilt, errorText } from "./session-hop.ts";
 import { untrustedText } from "./untrusted-text.ts";
 import { mountGate, planWorkspace } from "./workspace-mount.ts";
 
 /** How long a rollback lets a dispose settle before it gives up (D1 step 2). */
-/** A notice carrying a peer's words: both halves made safe for the screen. */
-const untrustedNotice = (n: Notice): Notice => ({
-  level: n.level,
-  text: untrustedText(n.text),
-  ...(n.detail === undefined ? {} : { detail: untrustedText(n.detail) }),
-});
-
 export const HOP_ROLLBACK_TIMEOUT_MS = 3_000;
 
 /**
@@ -308,16 +294,12 @@ async function workerTarget(deps: HopTargetDeps, _sessionId: string): Promise<Ho
 
 /**
  * RA3′ design 6: the project's `serve` daemon, dialled as one of its own clients.
- * NOT a pod: that daemon runs on THIS host with ITS config (so no
- * `modelProvider`), reads THIS host's hooks-trust file (asked, never stored) and
- * never offers `move_session` (no `hop`). Three trust bits, exactly as `connect`
- * gives a host daemon (AGENTS §7): `daemonWakes`, `sharedAutoAccept` and
- * `hostDesktop` (the person's own lease minutes, docs/feat/desktop-control-d4c.md
- * OD2). Nothing is
- * saved by this runtime (`persist: false`, design 2) — the daemon owns the file.
- *
- * Its rollback DETACHES, never closes (D3): after an adopt a close would
- * ARCHIVE the person's session.
+ * The dial itself — pick → start → dial → `createLocalRuntime`, with the three
+ * trust bits `connect` gives a host daemon — is `daemon-dial.ts`'s ONE copy,
+ * shared with `tentacle acp` (acp-adapter-daemon step 4). This arm adds only
+ * what a HOP needs: the `not moved: ` refusal wording, and a rollback that
+ * DETACHES, never closes (D3): after an adopt a close would ARCHIVE the
+ * person's session.
  */
 async function daemonTarget(
   deps: HopTargetDeps,
@@ -325,114 +307,26 @@ async function daemonTarget(
   /** The daemon arm itself: `detach` decides whether a START comes up local-only (D2). */
   spec: Extract<HopSpec, { target: "daemon" }>,
 ): Promise<HopBuild> {
-  const { config, shared } = deps;
-  deps.status("moving to the daemon — finding it");
-  let pick: DaemonPick;
-  try {
-    pick = pickDaemon({
-      records: await (deps.daemonRecords ?? (() => daemonRecordsOf(config)))(),
-      cwd: config.cwd,
-      alive: processAlive,
-    });
-  } catch (error) {
-    return {
-      kind: "failed",
-      notice: `not moved: the daemon records could not be read (${errorText(error, "unreadable")})`,
-    };
-  }
-  if (pick.kind === "none") {
-    const ensure = deps.ensureDaemon;
-    if (ensure === undefined) {
-      // D11: no seam to start one, so a missing daemon is one honest refusal
-      // that names the command (RA4's whole point is the arm below).
-      return {
-        kind: "failed",
-        notice: "not moved: no tentacle daemon runs for this folder — start one: tentacle daemon",
-      };
-    }
-    // OD1: no second question — a typed `/remote-control` IS the consent, and a
-    // model-proposed hop already asked on the broker with this same fact in its
-    // detail (design 3).
-    deps.status("moving to the daemon — starting it");
-    // TOTAL by contract: every failure is one `failed` notice, never a throw.
+  const dialled = await dialProjectDaemon({
+    config: deps.config,
+    permissions: deps.shared.permissions,
+    saver: deps.shared.saver,
     // D2: a detach's daemon is the background worker of THIS laptop, not a
     // phone's (`--no-relay`); `/remote-control` keeps the config's choice.
-    const started = await ensure({ config, relay: spec.detach !== true });
-    if (started.kind === "failed") {
-      return { kind: "failed", notice: started.notice };
-    }
-    if (started.kind === "started") {
-      // One line (owner Q2). The pid is the RECORD's — the daemon that actually
-      // serves, which after a race (FM 3) need not be the child we spawned.
-      deps.notify(
-        info(
-          "Background service started",
-          `pid ${started.pid} · port ${started.pick.record.port} · log ${untrustedText(started.logPath)} · it keeps running after you quit`,
-        ),
-      );
-    }
-    pick = started.pick;
-  }
-  if (pick.kind === "refused") {
-    return { kind: "failed", notice: `not moved: ${pick.text}` };
-  }
-  deps.status("moving to the daemon — dialling it");
-  const dial = deps.dialDaemon ?? webSocketChannelFactory;
-  const open = dial(pick.url);
-  let channel: DuplexChannel;
-  try {
-    channel = await open();
-  } catch (error) {
-    // A 401 means a token this hop does not carry (D7): the ONE wording, twice used.
-    if (error instanceof ChannelError && error.kind === "unauthorized") {
-      return { kind: "failed", notice: `not moved: ${DAEMON_TOKEN_REFUSAL}` };
-    }
-    return {
-      kind: "failed",
-      notice: `not moved: the daemon did not answer (${untrustedText(errorText(error, "no answer"))})`,
-    };
-  }
-  // The redial after a drop is the SAME factory (`channelFactory`), as
-  // `connect` does: a `serve` daemon outlives the link.
-  let current = channel;
-  let runtime: LocalRuntime;
-  try {
-    runtime = await createLocalRuntime({
-      channel,
-      channelFactory: async () => {
-        current = await open();
-        return current;
-      },
-      disposeTransport: () => current.close(),
-      permissions: shared.permissions,
-      saver: shared.saver,
-      // design 2/D4: the shared saver, gated — the daemon writes this uid.
-      persist: false,
-      cwd: config.cwd,
-      model: config.model,
-      resume: null,
-      daemonKind: "serve",
-      sharedAutoAccept: true,
-      daemonWakes: true,
-      hostDesktop: true,
-      modelScope: "daemon",
-      notify: (notice) => deps.notify(untrustedNotice(notice)),
-      onPeerError: (error) =>
-        deps.notify(warning(untrustedText(errorText(error, "the daemon link failed")))),
-    });
-  } catch (error) {
-    current.close();
-    // A protocol skew fails at `initialize` (U0c bumped it): this build's line.
-    const skew = explainVersionMismatch(error, "serve");
-    return {
-      kind: "failed",
-      notice: `not moved: ${untrustedText(errorText(skew ?? error, "the daemon link failed"))}`,
-    };
+    relay: spec.detach !== true,
+    status: deps.status,
+    notify: deps.notify,
+    ...(deps.daemonRecords === undefined ? {} : { daemonRecords: deps.daemonRecords }),
+    ...(deps.dialDaemon === undefined ? {} : { dialDaemon: deps.dialDaemon }),
+    ...(deps.ensureDaemon === undefined ? {} : { ensureDaemon: deps.ensureDaemon }),
+  });
+  if (dialled.kind === "failed") {
+    return { kind: "failed", notice: `not moved: ${dialled.reason}` };
   }
   return {
     kind: "built",
     built: {
-      runtime,
+      runtime: dialled.runtime,
       place: { kind: "daemon" },
       // RA1: the daemon is the same host and the same folder as the laptop.
       folder: "local",
@@ -443,18 +337,10 @@ async function daemonTarget(
       // D3: DETACH. A `dispose` here would close (and so archive) a session the
       // daemon may already have claimed.
       rollback: async () => {
-        await bounded(runtime.release(), HOP_ROLLBACK_TIMEOUT_MS);
+        await bounded(dialled.runtime.release(), HOP_ROLLBACK_TIMEOUT_MS);
       },
     },
   };
-}
-
-/** The daemon records a hop reads (RA1's `pairTargetOf` freshness, one constant). */
-async function daemonRecordsOf(config: TentacleConfig): Promise<readonly DaemonRecord[]> {
-  return readDaemonRecords(config.configDir, {
-    alive: processAlive,
-    freshWithinMs: DEFAULT_STALE_AFTER_MS,
-  });
 }
 
 /**

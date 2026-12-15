@@ -104,7 +104,7 @@
         "@types/react-dom": "19.3.0",
         "@vitejs/plugin-react": "6.3.1",
         "vite": "8.4.2",
-        "zod": "3.23.8",
+        "zod": "3.25.76",
       },
     },
     "packages/agent": {
@@ -118,14 +118,14 @@
         "@tentacle/tools": "workspace:*",
       },
       "devDependencies": {
-        "zod": "3.23.8",
+        "zod": "3.25.76",
       },
     },
     "packages/browser": {
       "name": "@tentacle/browser",
       "version": "0.14.0",
       "dependencies": {
-        "zod": "3.23.8",
+        "zod": "3.25.76",
       },
     },
     "packages/cli": {
@@ -135,6 +135,7 @@
         "tentacle": "./src/main.ts",
       },
       "dependencies": {
+        "@agentclientprotocol/sdk": "2.12.1",
         "@tentacle/agent": "workspace:*",
         "@tentacle/browser": "workspace:*",
         "@tentacle/client": "workspace:*",
@@ -150,7 +151,7 @@
         "@tentacle/transport": "workspace:*",
         "@tentacle/tui": "workspace:*",
         "uqr": "0.1.3",
-        "zod": "3.23.8",
+        "zod": "3.25.76",
       },
       "devDependencies": {
         "@modelcontextprotocol/client": "2.4.0",
@@ -175,7 +176,7 @@
         "@tentacle/agent": "workspace:*",
         "@tentacle/daemon": "workspace:*",
         "@tentacle/tools": "workspace:*",
-        "zod": "3.23.8",
+        "zod": "3.25.76",
       },
     },
     "packages/config": {
@@ -185,7 +186,7 @@
         "@tentacle/core": "workspace:*",
         "@tentacle/exec": "workspace:*",
         "jsonc-parser": "3.3.1",
-        "zod": "3.23.8",
+        "zod": "3.25.76",
       },
     },
     "packages/core": {
@@ -193,7 +194,7 @@
       "version": "0.14.0",
       "dependencies": {
         "@tentacle/protocol": "workspace:*",
-        "zod": "3.23.8",
+        "zod": "3.25.76",
       },
       "devDependencies": {
         "@dimforge/rapier3d-compat": "0.19.3",
@@ -214,7 +215,7 @@
       "devDependencies": {
         "@tentacle/exec": "workspace:*",
         "@tentacle/tools": "workspace:*",
-        "zod": "3.23.8",
+        "zod": "3.25.76",
       },
     },
     "packages/docker": {
@@ -246,14 +247,14 @@
       "version": "0.14.0",
       "dependencies": {
         "@tentacle/core": "workspace:*",
-        "zod": "3.23.8",
+        "zod": "3.25.76",
       },
     },
     "packages/protocol": {
       "name": "@tentacle/protocol",
       "version": "0.14.0",
       "dependencies": {
-        "zod": "3.23.8",
+        "zod": "3.25.76",
       },
       "devDependencies": {
         "ajv": "8.17.1",
@@ -279,7 +280,7 @@
         "linkedom": "0.18.15",
         "mermaid": "11.17.2",
         "pdfjs-dist": "6.5.438",
-        "zod": "3.23.8",
+        "zod": "3.25.76",
         "zod-to-json-schema": "3.23.5",
       },
       "devDependencies": {
@@ -296,7 +297,7 @@
         "@tentacle/protocol": "workspace:*",
       },
       "devDependencies": {
-        "zod": "3.23.8",
+        "zod": "3.25.76",
       },
     },
     "packages/tui": {
@@ -330,6 +331,8 @@
     "2g": ["2g@1.0.1", "", { "peerDependencies": { "typescript": ">=5.8.0" }, "optionalPeers": ["typescript"], "bin": { "2g": "bin/cli.js" } }, "sha512-+uViadKOS/wwR4pFu5g8TPn3QHpKqoX19JHCnp8k/3cLpImdcXozwvZA6Q/5PeW3AcU8neL8faaMidBcv7o8CA=="],
 
     "@a2a-js/sdk": ["@a2a-js/sdk@1.3.0", "", { "dependencies": { "jose": "^6.2.3" }, "peerDependencies": { "@bufbuild/protobuf": "^2.10.2", "@grpc/grpc-js": "^1.11.0", "better-sqlite3": "^12.0.0 || ^13.0.0", "express": "^4.21.2 || ^5.1.0", "kysely": "^0.28.17 || ^0.29.0", "mysql2": "^3.0.0", "pg": "^8.0.0" }, "optionalPeers": ["@bufbuild/protobuf", "@grpc/grpc-js", "better-sqlite3", "express", "kysely", "mysql2", "pg"], "bin": { "a2a-db": "dist/cli/a2a_db.js" } }, "sha512-OpK4nygUnLKlpTFZlM2IrYu7f3c/B7c4u4Z14+vgMq24lEINTVCxH/BqZx+GL92rNf7CoBL5oTP5UhNsl75yyg=="],
+
+    "@agentclientprotocol/sdk": ["@agentclientprotocol/sdk@2.12.1", "", { "peerDependencies": { "@modelcontextprotocol/server": "^2.4.0", "zod": "^3.25.76 || ^4.0.0" }, "optionalPeers": ["@modelcontextprotocol/server"] }, "sha512-STHv/LxeTJaJyZkEsz0HxMxNY3Vmqflh4IZiJcmn/1XdzVRtV8Mte5AKbyNycK4eNav8/B20ThkzVxi2E8jmEg=="],
 
     "@alcalzone/ansi-tokenize": ["@alcalzone/ansi-tokenize@0.1.3", "", { "dependencies": { "ansi-styles": "^6.2.1", "is-fullwidth-code-point": "^4.0.0" } }, "sha512-3yWxPTq3UQ/FY9p1ErPxIyfT64elWaMvM9lIHnaqpyft63tkxodF5aUElYHrdisWve5cETkh1+KBw1yJuW0aRw=="],
 
@@ -1807,7 +1810,7 @@
 
     "yoga-wasm-web": ["yoga-wasm-web@0.3.3", "", {}, "sha512-N+d4UJSJbt/R3wqY7Coqs5pcV0aUj2j9IaQ3rNj9bVCLld8tTGKRa2USARjnvZJWVx1NDmQev8EknoczaOQDOA=="],
 
-    "zod": ["zod@3.23.8", "", {}, "sha512-XBx9AXhXktjUqnepgTiE5flcKIYWi/rme0Eaj+5Y0lftuGBq+jyRu/md4WnuxqgP1ubdpNCsYEYPxrzVHD8d6g=="],
+    "zod": ["zod@3.25.76", "", {}, "sha512-gzUt/qt81nXsFGKIFcC3YnfEAx5NkunCfnDlvuBSSFS02bcXu4Lmea0AFIUwbLWxWPx3d9p8S5QoaujKcNQxcQ=="],
 
     "zod-to-json-schema": ["zod-to-json-schema@3.23.5", "", { "peerDependencies": { "zod": "^3.23.3" } }, "sha512-5wlSS0bXfF/BrL4jPAbz9da5hDlDptdEppYfe+x4eIJ7jioqKG9uUxOwPzqof09u/XeVdrgFu29lZi+8XNDJtA=="],
 
@@ -1842,8 +1845,6 @@
     "@expo/cli/glob": ["glob@13.0.6", "", { "dependencies": { "minimatch": "^10.2.2", "minipass": "^7.1.3", "path-scurry": "^2.0.2" } }, "sha512-Wjlyrolmm8uDpm/ogGyXZXb1Z+Ca2B8NbJwqBVg0axK9GbBeoS7yGV6vjXnYdGm6X53iehEuxxbyiKp8QmN4Vw=="],
 
     "@expo/cli/wrap-ansi": ["wrap-ansi@7.0.0", "", { "dependencies": { "ansi-styles": "^4.0.0", "string-width": "^4.1.0", "strip-ansi": "^6.0.0" } }, "sha512-YVGIj2kamLSTxw6NsZjoBxfSwsn0ycdesmc4p+Q21c5zPuZ1pl+NfxVdxPtdHvmNVOQ6XSYG4AUtyt/Fi7D16Q=="],
-
-    "@expo/cli/zod": ["zod@3.25.76", "", {}, "sha512-gzUt/qt81nXsFGKIFcC3YnfEAx5NkunCfnDlvuBSSFS02bcXu4Lmea0AFIUwbLWxWPx3d9p8S5QoaujKcNQxcQ=="],
 
     "@expo/config/@expo/config-types": ["@expo/config-types@58.0.3", "", {}, "sha512-wyfrwkTT/hQHzwyqkXkngKxoOa8L6ovsTP4h/UukS1mTmssee5et6HOPoN5RtawdJPnm5JO28f//C/wXlpka8Q=="],
 

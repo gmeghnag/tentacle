@@ -4,7 +4,7 @@ import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Agent, type SessionRecord } from "@tentacle/agent";
-import { ChannelError, type RemoteSession } from "@tentacle/client";
+import { ChannelError, type RemoteSession, type SessionTitleNotice } from "@tentacle/client";
 import {
   type AttachmentRef,
   type BackgroundJob,
@@ -628,6 +628,34 @@ describe("createLocalRuntime (local over RPC)", () => {
     const rejCtl = persistingController(rejInner, () => {});
     const rejEnqueue = rejCtl.enqueue;
     await expect(rejEnqueue?.("nope")).rejects.toThrow(/method not found/);
+  });
+
+  // docs/feat/acp-adapter-daemon.md step 3: the daemon's title reaches a
+  // frontend that is NOT the TUI (ACP's `session_info_update`). Mutation: drop
+  // the forward in `persistingController` → red.
+  test("persistingController forwards onTitle to the inner session", async () => {
+    const listeners = new Set<(notice: SessionTitleNotice) => void>();
+    const inner: RemoteSession = {
+      onTitle: (listener: (notice: SessionTitleNotice) => void) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    } as unknown as RemoteSession;
+    const ctl = persistingController(inner, () => {});
+    const seen: string[] = [];
+    const off = ctl.onTitle((notice) => seen.push(`${notice.sessionId}:${notice.title}`));
+    // One subscription is the controller's OWN (the post-turn save, above).
+    expect(listeners.size).toBe(2);
+    for (const listener of listeners) {
+      listener({ sessionId: "s1", title: "A new title", source: "model" });
+    }
+    expect(seen).toEqual(["s1:A new title"]);
+    off();
+    expect(listeners.size).toBe(1);
+    for (const listener of listeners) {
+      listener({ sessionId: "s1", title: "later", source: "user" });
+    }
+    expect(seen).toEqual(["s1:A new title"]);
   });
 
   // docs/feat/workflows-ui.md D2: the TUI reads a run's feed and acts on a run

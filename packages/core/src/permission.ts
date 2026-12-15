@@ -383,6 +383,12 @@ export interface PermissionRequestOptions {
    * (mobile-tool-group-live D5).
    */
   readonly toolCallId?: string;
+  /**
+   * The session the ask was raised in (process-internal routing, never on the
+   * wire, like `signal`/`turnId`): a frontend holding MANY sessions on one
+   * broker tells them apart with it (acp-adapter-daemon F2, OD1).
+   */
+  readonly sessionId?: string;
   /** `call`: the call asked for itself. `subagent`: a sub-agent inside call `toolCallId` asked. */
   readonly origin?: "call" | "subagent";
   /**
