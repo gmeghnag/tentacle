@@ -332,3 +332,35 @@ apps API fake (`AppsServiceOptions.api`, `session-apps.ts:64`), `SpyBroker`,
 **Not done / unverified:** the live end-to-end use on a real pod with the real apps host (AGENTS §10) is not reachable by the agent — the task stays in `execution`; the orchestrator should ask the owner for one `run` session publishing a page. Phone leg N/A (O7).
 
 ## Review
+
+*— claude-opus-5-5, 2026-12-15* (fresh context; a different model family from the executor, but the same model that wrote the plan)
+
+**Verdict: REQUEST-CHANGES.**
+
+1. **HIGH — the full gate is red: 109 tests fail.** `bun run test` → 27402 pass / 24 skip / **109 fail**. 75 of them throw `TypeError: undefined is not an object (evaluating 'config.apps.enabled')`, and the rest fail as a knock-on of that error (e.g. `session-hop-targets.test.ts:867` gets «not moved: undefined is not an object…»). The error comes from `laptopPodApps(config)` (`packages/cli/src/engine-runtime.ts:126`, called at `:927` and `:1402`) → `appsServiceOf` (`wiring.ts:918`), which runs on every `run`/`attach`/hop start. The test config fixtures have no `apps`, so every pod-runtime start in the suite crashes before it connects. The affected suites include pod binary version check, startPodRuntime, startAttachRuntime, pod reconnect, Docker run and the hop H4/H5/H6 tests. Execution says the gate was "not run": this is what that skipped. Fix: make the call tolerate a config without `apps`, or update the fixtures, then run `bun run test` until it is green.
+
+**Gate:** lint clean (3673 files); typecheck clean; the 6 touched test files pass (89 pass, 0 fail); full suite red (finding 1).
+
+**Mutations (each reverted; `git status` clean afterwards):**
+- Keeping `appSync` on the pod ask → T2 allow and the pure-ask test fail.
+- Dropping the unknown/closing-session guard in `onAppsProxy` → T7 «unknown session» fails.
+- Making unpublish skip the ask → both T6 tests and the journey T6 test fail.
+
+All three were run at once: 7 fail. The executor's (a)–(d) mutations were not re-run.
+
+**Premises checked (all TRUE):**
+- `autoApproves` / `onceOnlyAsk` exclude `app_publish` (`core/src/permission.ts:555`, `:620`).
+- An unknown method falls through to `MethodNotFound`, and the apps handlers exist only when the laptop has `appsProxy` (`remote-client.ts` onRequest).
+- The relay passes `interactive: false` (`relay.ts:392`), so it refuses without asking (O10).
+- `podApps` is used only beside a `modelProvider`, so the worker and `serve` are unchanged.
+
+**Attacks tried:**
+- Forged fields: the strip schema drops them, and the laptop builds the ask itself. Holds.
+- A lasting approval: `appSync` is removed and `publish` never passes `sync`. Holds; mutation confirmed.
+- Single broker: `ask` is `deps.permissions.request`, the same broker the `RemoteClient` gets. Holds.
+- Relay or later attacher as the model link: the session's flag comes from the creating client; calls go to the current `modelLink()`; a relay refuses. Holds.
+- Privacy grep of the diff (IPs, user paths, key files): nothing found.
+
+**Not verified:** the live use on a real pod (AGENTS §10) has not been done; the task stays in `execution`.
+
+**Executor behaviour:** the plan was followed closely and the drift is stated honestly. Writing the tests after the code was disclosed. Skipping the full gate let a suite-wide regression through.
