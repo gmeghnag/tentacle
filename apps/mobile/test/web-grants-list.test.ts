@@ -80,4 +80,46 @@ describe("browserRows", () => {
       [],
     );
   });
+
+  // docs/feat/web-grant-auto-accept.md: the state is a WORD, the switch holds the
+  // rule (ON→OFF anywhere, OFF→ON only where this phone may grant it), and an
+  // older daemon's row carries no switch at all.
+  test("auto-accept: hidden when the daemon did not report it", () => {
+    const rows = browserRows(computers, new Map(), time).filter((row) => row.kind === "grant");
+    for (const row of rows) expect(row.kind === "grant" && row.autoAccept).toBeUndefined();
+  });
+
+  test("auto-accept: on→off on any row, off→on only for my chat grant", () => {
+    const only = (over: Partial<WebGrantInfo>) =>
+      browserRows(
+        [{ id: "mac", name: "Mac", grants: { kind: "ok", grants: [grant(over)] } }],
+        new Map(),
+        time,
+      );
+    const on = only({ grantId: "a", autoAccept: true, mine: false });
+    expect(on[0]?.kind === "grant" && on[0].autoAccept).toEqual({
+      on: true,
+      enabled: true,
+      label: "Auto-accept on",
+    });
+    const offMine = only({ grantId: "b", autoAccept: false, mine: true, scope: "chat" });
+    expect(offMine[0]?.kind === "grant" && offMine[0].autoAccept).toEqual({
+      on: false,
+      enabled: true,
+      label: "Auto-accept off",
+    });
+    // Not mine, or read-only: the phone cannot switch it ON (OFF is still fine).
+    const offOther = only({ grantId: "c", autoAccept: false, mine: false });
+    expect(offOther[0]?.kind === "grant" && offOther[0].autoAccept?.enabled).toBe(false);
+    const offRead = only({ grantId: "d", autoAccept: false, mine: true, scope: "read" });
+    expect(offRead[0]?.kind === "grant" && offRead[0].autoAccept?.enabled).toBe(false);
+    // A pending switch is not offered twice.
+    const pending = browserRows(
+      [{ id: "mac", name: "Mac", grants: { kind: "ok", grants: [grant({ autoAccept: true })] } }],
+      new Map(),
+      time,
+      new Map([["mac:g", "pending"]]),
+    );
+    expect(pending[0]?.kind === "grant" && pending[0].autoAccept?.enabled).toBe(false);
+  });
 });

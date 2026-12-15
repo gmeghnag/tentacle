@@ -16,6 +16,8 @@ export interface WebGrantRow {
   /** `in 3h 12m` / `in 45s` / `expired`. */
   readonly expires: string;
   readonly connected: boolean;
+  /** The live flag of docs/feat/web-grant-auto-accept.md (absent = false). */
+  readonly autoAccept: boolean;
 }
 
 /** What a listing came back with; `refused` carries the one line to show. */
@@ -60,12 +62,15 @@ export function webGrantRows(grants: readonly WebGrantInfo[], now: number): WebG
       session: oneLine(grant.sessionTitle ?? "") || grant.sessionId.slice(0, 8),
       expires: expiresIn(now, grant.expiresAt),
       connected: grant.connected,
+      autoAccept: grant.autoAccept === true,
     }));
 }
 
 export function webGrantLine(row: WebGrantRow): string {
   const expires = row.expires === "expired" ? row.expires : `expires ${row.expires}`;
   const parts = [row.label, row.origin, row.scope, row.session, expires];
+  // Display only (the laptop can revoke, not switch): the word, never a hue.
+  if (row.autoAccept) parts.push("auto-accept");
   if (row.connected) parts.push("connected");
   return `${row.id8}  ${parts.join(" · ")}`;
 }

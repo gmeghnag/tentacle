@@ -324,8 +324,117 @@ phone. The task stays in `execution` until recorded.
 
 ## Execution
 
-*(pending — executor; record the mockup variant chosen, the red/green
-evidence, `bun run check`, and that the owner confirms the variant at live use)*
+### Mockups (before any `.tsx`)
+
+Four screens × light + dark, `«nuovo»` marked, token-only CSS, in
+`.tentacle/tmp/web-grant-auto-accept/mockups/auto-accept.html` (plus the
+inlined snapshot `auto-accept.inline.html`). Variants:
+
+- **A (approval sheet, recommended)**: one switch row under the Access choices,
+  a one-line detail, the state as the WORD On/Off — the switch only reinforces.
+- B (sheet): a two-pill choice for auto-accept (rejected: it reads as a scope).
+- **C (list row, recommended)**: the word «Auto-accept on/off» on the grant row
+  with the switch beside it.
+- D (list): a sub-row switch under each grant (rejected: taller rows, and the
+  state word drifts from the switch).
+
+Implemented A + C. `scripts/mockup-kit.ts inline` fails in this worktree
+(`apps/mobile` has no `node_modules`, so `sources.ts` cannot resolve
+`@tentacle/core`); the inliner is a verbatim copy of
+`scripts/mockup-kit/inline.ts` minus that import, kept in the scratch dir
+(`mockups/inline.ts`) — no repo change. Kit hash inlined: `0683c8b`.
+
+### As built (in the plan's dependency order)
+
+1. **Protocol** (`web-grant.ts`, `methods.ts`): `DeviceWebGrantParams.autoAccept?`,
+   the granted arm's `autoAccept?` echo, `WebGrantInfo.autoAccept?`,
+   `WebGrantRefusal.AutoAcceptScope = "auto-accept-scope"`, and the new
+   `device/web_grant_auto_accept` `{grantId, autoAccept}` →
+   `{status:"set",autoAccept} | {status:"refused",reason}`. `protocol.json`
+   regenerated with `bun run schema:export`; the unions count in
+   `json-schema.test.ts` 15 → 16 (the new result union). Additive only: no
+   `PROTOCOL_VERSION` edit, no `protocol.d/` note.
+2. **Store** (`web-grants.ts`): mutable `WebGrant.autoAccept` (default false),
+   `WebGrantInput.autoAccept?`, `setAutoAccept(id, on)` = `ok` only for a live
+   grant.
+3. **Authority** (`device-authority.ts`): issue stores and echoes the flag
+   (and refuses it at mint on a `read` grant: `auto-accept-scope`);
+   `WebGrantListing.autoAccept`; `setWebGrantAutoAccept` (ON = issuer only, OFF =
+   any device of the project, `read` refused); `webGrantAutoAccept(id)` = live
+   AND flagged — the ONE live read the session uses.
+4. **Connection** (`connection.ts`): mint forwards the flag and echoes what was
+   STORED; the new method goes through `webGrantCaller` (device principal only —
+   a browser is refused by the allowlist first); `untrusted: boolean` became
+   `webOrigin: readonly string[] | undefined` (`[grantId]` for a `web`
+   principal) at all five call sites; `own` untouched.
+5. **Session** (`hosted-session.ts`, `session-host.ts`):
+   `untrustedTurns: Map<turnId, Set<grantId>>` + `chainGrants`; `markOrigin` /
+   `taint`; `autoRule` returns `undefined` unless the turn's set is NON-EMPTY and
+   `every(id => webGrantAutoAccept(id))`, read LIVE at each evaluation, then
+   falls through to the SAME three laptop rules; a restored mark seeds an EMPTY
+   set; wakes pass `untrustedChain ? [...chainGrants] : undefined`; the lookup is
+   a constructor option (`SessionHostOptions.webGrantAutoAccept`), absent = false.
+6. **serve** (`cli/src/serve.ts`): `reloadedHost` takes the lookup as its last
+   parameter and passes it only when a device route exists. No pod daemon, worker
+   or relay gets it.
+7. **Laptop list** (`client/src/web-grants-view.ts`): the word `auto-accept` on
+   a flagged grant (display only).
+8. **Client** (`remote-client.ts`): `webGrantAutoAccept(grantId, on)`.
+9. **Phone**: `web-grant-sheet.ts` (off by default, shown only for `chat`, sent
+   only when ON), `WebGrantSheet.tsx` (variant A row: state word + switch),
+   `ConnectBrowserScreen.tsx` (clears the flag when the scope becomes `read`;
+   shows the `delivering` notice), `web-grant-flow.ts`
+   (`AUTO_ACCEPT_UNSUPPORTED_TEXT` when a grant asked WITH the flag is echoed
+   WITHOUT it), `web-grants-list.ts` (state word + switch; ON→OFF any row, OFF→ON
+   only `mine` + `chat`; hidden when the daemon did not report the field),
+   `use-web-grants.ts` (`setAutoAccept`, pending/failed like `revokes`),
+   `SettingsScreen.tsx` + `App.tsx` (wiring).
+
+### Evidence
+
+- **Load-bearing repro (before the fix)**: `DeviceWebGrantParamsSchema.parse({…,
+  autoAccept: true})` printed JSON with no `autoAccept` — today's daemon drops
+  the phone's choice silently.
+- **Red before green**: the new daemon tests assert properties that `main` does
+  not have (the field does not exist and a marked turn is never answered).
+  Non-vacuity proved by mutation instead of a rerun of `main` (below): each
+  mutation turns exactly the predicted tests red.
+- **Mutations** (applied one at a time, narrow file, then reverted):
+  - (a) drop the `every(webGrantAutoAccept)` loop (answer any marked turn) →
+    T1, T6, T8 red (plus W1/W3/W4/W5/W6/W7), and the journey red on its
+    no-flag arm.
+  - (b) cache the flag on the turn at `markOrigin` → T6 red (T5/T8/W3/W7 too).
+  - (c) drop the empty-set guard → T5 red (W7 too).
+- **Tests** (all green, narrow files):
+  `bun test packages/daemon/test/web-autoaccept.test.ts` 21 pass (W1–W7 + T1,
+  T2, T2b, T5, T6, T7, T8);
+  `packages/daemon/test/web-grant-auto-accept-journey.test.ts` 1 pass (14
+  asserts: phone mints WITH the flag → the browser's shell ask is auto-answered
+  and the tool runs with no phone answer; without the flag the ask reaches the
+  phone and runs only after `allow_once`);
+  `packages/daemon/test/web-grants.test.ts` 12, `device-authority-web.test.ts` 23
+  (set rules, T4), `web-grant-rpc.test.ts` 12 (allowlist refusal, set, mint echo,
+  outcome mapping), `packages/protocol/test/web-grant.test.ts` +
+  `json-schema.test.ts` 29, `packages/client/test/web-grants-view.test.ts` 9,
+  `apps/mobile/test/web-grant-{sheet,flow}.test.ts` +
+  `web-grants-list.test.ts` 26, plus the two call sites the `webOrigin` change
+  touched in `ask-flash.test.ts`/`browser-auto-approve.test.ts` and
+  `serve-autoaccept-unattended.test.ts` — 160 pass / 0 fail together.
+- **Typecheck/lint** (narrow, per the executor brief): `bunx tsc -p
+  packages/daemon` and a scoped `tsc --noEmit` over the touched files — no errors
+  in changed files (the repo-wide gate is the orchestrator's);
+  `bunx biome check <changed files>` clean (`--write` applied first).
+- **Environment note**: `apps/mobile/test/web-grant-sheet.test.ts` cannot resolve
+  `@tentacle/transport/noise` in this worktree (`apps/mobile` has no
+  `node_modules`); it was run with a temporary, gitignored symlink set under
+  `apps/mobile/node_modules/@tentacle/` (removed after), 14 pass. The mobile
+  `.tsx` files could not be type-checked here for the same missing install.
+- **Owner's live use is NOT reachable by the agent** (phone + desk browser:
+  approve with the switch ON, run a shell ask with session auto-accept ON with no
+  phone touch, switch OFF from the list, next ask reaches the phone). The task
+  therefore stays in `execution` until the orchestrator records it.
+
+*— executor (GLM 5.3), 2026-12-15*
 
 ## Review
 

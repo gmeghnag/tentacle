@@ -33,6 +33,8 @@ export const WebGrantRefusal = {
   RegistryKey: "registry-key",
   SessionNotLive: "session-not-live",
   Unavailable: "unavailable",
+  /** A `read` grant never carries auto-accept (it starts no turn). */
+  AutoAcceptScope: "auto-accept-scope",
 } as const;
 
 /** 32 bytes, unpadded base64url = exactly 43 characters (the pairing key rule). */
@@ -52,6 +54,12 @@ export const DeviceWebGrantParamsSchema = z.object({
   sessionId: SessionIdSchema.max(200),
   scope: WebGrantScopeSchema,
   ttlMs: z.number().int().positive().max(WEB_GRANT_TTL_MAX_MS),
+  /**
+   * The browser's turns follow this session's auto-accept, like the user's own
+   * computer (docs/feat/web-grant-auto-accept.md). Absent = false. `read` scope
+   * refuses it (`auto-accept-scope`).
+   */
+  autoAccept: z.boolean().optional(),
 });
 export type DeviceWebGrantParams = z.infer<typeof DeviceWebGrantParamsSchema>;
 
@@ -64,6 +72,11 @@ export const DeviceWebGrantResultSchema = z.discriminatedUnion("status", [
     status: z.literal("granted"),
     grantId: WebGrantIdSchema,
     expiresAt: z.number().int().nonnegative(),
+    /**
+     * What the daemon STORED (absent = false). A phone that asked for ON and
+     * sees it absent knows an older daemon stripped it and says so.
+     */
+    autoAccept: z.boolean().optional(),
   }),
   z.object({
     status: z.literal("refused"),
@@ -90,6 +103,8 @@ export const WebGrantInfoSchema = z.object({
   connected: z.boolean(),
   /** The calling phone issued it. */
   mine: z.boolean(),
+  /** Absent → an older daemon; the phone hides its switch. */
+  autoAccept: z.boolean().optional(),
 });
 export type WebGrantInfo = z.infer<typeof WebGrantInfoSchema>;
 
@@ -99,3 +114,22 @@ export const DeviceWebGrantsResultSchema = z.object({
   grants: z.array(WebGrantInfoSchema).max(WEB_GRANTS_LIST_MAX),
 });
 export type DeviceWebGrantsResult = z.infer<typeof DeviceWebGrantsResultSchema>;
+
+/**
+ * Switch one live grant's auto-accept. A device principal only; ON requires the
+ * issuing phone, OFF is allowed to any device of the project (it only removes
+ * power, like revoke). A `read` grant refuses ON.
+ */
+export const DeviceWebGrantAutoAcceptParamsSchema = z.object({
+  grantId: WebGrantIdSchema,
+  autoAccept: z.boolean(),
+});
+export type DeviceWebGrantAutoAcceptParams = z.infer<typeof DeviceWebGrantAutoAcceptParamsSchema>;
+export const DeviceWebGrantAutoAcceptResultSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("set"), autoAccept: z.boolean() }),
+  z.object({
+    status: z.literal("refused"),
+    reason: z.string().min(1).max(WEB_GRANT_REASON_MAX),
+  }),
+]);
+export type DeviceWebGrantAutoAcceptResult = z.infer<typeof DeviceWebGrantAutoAcceptResultSchema>;

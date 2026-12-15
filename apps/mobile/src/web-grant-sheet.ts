@@ -34,6 +34,10 @@ export const NO_SESSION_TEXT = "This computer has no open session. Start one, th
 export const REPAIR_TEXT = "Pair this computer again to connect a browser to it.";
 export const NO_PASSCODE_NOTE =
   "This phone has no passcode, so anyone holding it could connect a browser.";
+/** The per-grant auto-accept choice (docs/feat/web-grant-auto-accept.md). */
+export const AUTO_ACCEPT_LABEL = "Auto-accept";
+export const AUTO_ACCEPT_DETAIL =
+  "Follows this session's auto-accept, like your computer. Off: every ask comes to this phone.";
 /** The relay mailbox (docs/feat/web-relay-mailbox.md §5): Connect waits for the browser to have the code. */
 export const noRelayText = (computer: string): string =>
   `${computer} has no relay address, and a browser can only reach it through one.`;
@@ -86,6 +90,12 @@ export interface SheetChoices {
   readonly scope: GrantScope;
   readonly durationH: GrantDurationH;
   readonly expanded?: "computer" | "session";
+  /**
+   * docs/feat/web-grant-auto-accept.md: let this browser's turns follow the
+   * session's auto-accept, like the computer's. Off unless asked; cleared when
+   * the scope becomes `read` (a read-only browser starts no turn).
+   */
+  readonly autoAccept?: boolean;
 }
 
 export const DEFAULT_CHOICES: SheetChoices = { scope: "chat", durationH: 8 };
@@ -128,6 +138,16 @@ export interface WebGrantSheetView {
   readonly sas?: string;
   readonly scopes: readonly SheetChoice[];
   readonly durations: readonly SheetChoice[];
+  /**
+   * docs/feat/web-grant-auto-accept.md: present ONLY for the `chat` scope (a
+   * read-only browser starts no turn, so the choice would mislead). The state
+   * is a WORD the component draws; a switch reinforces it.
+   */
+  readonly autoAccept?: {
+    readonly on: boolean;
+    readonly label: string;
+    readonly detail: string;
+  };
   readonly computerChoices: readonly SheetChoice[];
   readonly sessionChoices: readonly SheetChoice[];
   readonly expanded?: "computer" | "session";
@@ -249,6 +269,15 @@ export function webGrantSheetView(input: SheetInput): WebGrantSheetView {
       label: `${h} h`,
       selected: input.choices.durationH === h,
     })),
+    ...(input.choices.scope === "chat"
+      ? {
+          autoAccept: {
+            on: input.choices.autoAccept === true,
+            label: AUTO_ACCEPT_LABEL,
+            detail: AUTO_ACCEPT_DETAIL,
+          },
+        }
+      : {}),
     computerChoices: input.computers
       .filter((c) => c.connected)
       .map((c) => ({
@@ -294,5 +323,6 @@ export function grantParamsOf(
     sessionId: view.target.session.id,
     scope: choices.scope,
     ttlMs: choices.durationH * HOUR_MS,
+    ...(choices.autoAccept === true && choices.scope === "chat" ? { autoAccept: true } : {}),
   };
 }

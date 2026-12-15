@@ -106,6 +106,8 @@ export interface SettingsScreenProps {
     readonly rows: readonly BrowserRow[];
     readonly onConnect: () => void;
     readonly onDisconnect: (key: string) => void;
+    /** Switch one grant's auto-accept (`docs/feat/web-grant-auto-accept.md`). */
+    readonly onSetAutoAccept: (key: string, on: boolean) => void;
     readonly refresh: () => void;
   };
   /**
@@ -493,6 +495,24 @@ export function SettingsScreen({
                         />
                       }
                     >
+                      {row.autoAccept === undefined ? null : (
+                        <View style={styles.autoAccept}>
+                          <Text
+                            testID={`settings-browser-autoaccept-label-${row.grantId}`}
+                            style={[typography.footnote, { color: palette.sec }]}
+                          >
+                            {row.autoAccept.label}
+                          </Text>
+                          <Toggle
+                            palette={palette}
+                            testID={`settings-browser-autoaccept-${row.grantId}`}
+                            accessibilityLabel={row.autoAccept.label}
+                            value={row.autoAccept.on}
+                            disabled={!row.autoAccept.enabled}
+                            onValueChange={(on) => browsers.onSetAutoAccept(row.key, on)}
+                          />
+                        </View>
+                      )}
                       {row.failed === undefined ? null : (
                         <Text style={[typography.footnote, { color: palette.sec }]}>
                           {row.failed}
@@ -845,4 +865,10 @@ const styles = StyleSheet.create({
   body: { gap: 0 },
   section: { gap: 8 },
   note: { paddingHorizontal: space.rowX, paddingTop: 8 },
+  autoAccept: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
 });

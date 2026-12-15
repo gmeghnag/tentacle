@@ -68,6 +68,15 @@ describe("webGrantRows", () => {
     expect(row && webGrantLine(row)).toContain("· expired");
     expect(row && webGrantLine(row)).not.toContain("expires");
   });
+
+  test("a flagged grant carries the word auto-accept, an unflagged one does not", () => {
+    const [on] = webGrantRows([grant(A, { autoAccept: true })], NOW);
+    const [off] = webGrantRows([grant(B)], NOW);
+    const [older] = webGrantRows([grant(C, { autoAccept: undefined })], NOW);
+    expect(on && webGrantLine(on)).toContain("· auto-accept");
+    expect(off && webGrantLine(off)).not.toContain("auto-accept");
+    expect(older && webGrantLine(older)).not.toContain("auto-accept");
+  });
 });
 
 describe("resolveGrant", () => {

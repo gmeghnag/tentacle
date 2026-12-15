@@ -82,7 +82,13 @@ function counted(name: string, runs: string[], permission: Tool["permission"] = 
 /** A `serve`-shaped host (`answersAutoAccept`), optionally persisting. */
 function rig(
   script: readonly (readonly StreamEvent[])[],
-  opts: { tools?: (runs: string[]) => Tool[]; store?: SpyDaemonStore; answers?: boolean } = {},
+  opts: {
+    tools?: (runs: string[]) => Tool[];
+    store?: SpyDaemonStore;
+    answers?: boolean;
+    /** docs/feat/web-grant-auto-accept.md: the session's live read of a grant. */
+    grants?: (grantId: string) => boolean;
+  } = {},
 ) {
   const runs: string[] = [];
   const model = new Scripted(script);
@@ -98,6 +104,7 @@ function rig(
     defaultCwd: "/tmp/web-autoaccept",
     sharedAutoAccept: true,
     ...(opts.answers === false ? {} : { answersAutoAccept: true }),
+    ...(opts.grants ? { webGrantAutoAccept: opts.grants } : {}),
     ...(persister ? { persister } : {}),
     createAgent: () => {
       const permissions = new PermissionBroker();
@@ -242,7 +249,9 @@ describe("W3: a browser's steer into the phone's turn", () => {
     const phone = client();
     const { hosted } = r.host.open({ sessionId: "S", create: true }, phone.attachment);
     hosted.setAutoAccept(true, "phone");
-    hosted.prompt("T1", go, undefined, undefined, undefined, undefined, undefined, true);
+    hosted.prompt("T1", go, undefined, undefined, undefined, undefined, undefined, undefined, [
+      "g1",
+    ]);
     await until(() => hosted.running);
     const web = await dial(r.host, WEB);
     await web.peer.request("session/enqueue", {
@@ -278,7 +287,9 @@ describe("W4: browser AUTO mode", () => {
     hosted.prompt("P1", go);
     expect(priv(hosted).autoAnswers(req, "P1")).toBe(true); // control: AUTO mode answers a person's turn
     await until(() => !hosted.running);
-    hosted.prompt("W1", go, undefined, undefined, undefined, undefined, undefined, undefined, true);
+    hosted.prompt("W1", go, undefined, undefined, undefined, undefined, undefined, undefined, [
+      "g1",
+    ]);
     expect(priv(hosted).autoAnswers(req, "W1")).toBe(false);
   });
 });
@@ -300,7 +311,9 @@ describe("W5: the wake chain", () => {
     const phone = client();
     const { hosted } = r.host.open({ sessionId: "S", create: true }, phone.attachment);
     hosted.setAutoAccept(true, "phone");
-    hosted.prompt("W1", go, undefined, undefined, undefined, undefined, undefined, undefined, true);
+    hosted.prompt("W1", go, undefined, undefined, undefined, undefined, undefined, undefined, [
+      "g1",
+    ]);
     await until(() => !hosted.running);
     priv(hosted).fireSchedule(job("j1"), []);
     await until(() => phone.asks.length === 1);
@@ -370,7 +383,9 @@ describe("W6: a background child of a web turn", () => {
     const asks = () => frames.filter((p) => p.update.type === "permission_request").length;
     const resolved = () => frames.filter((p) => p.update.type === "permission_resolved").length;
     hosted.setAutoAccept(true);
-    hosted.prompt("T1", go, undefined, undefined, undefined, undefined, undefined, undefined, true);
+    hosted.prompt("T1", go, undefined, undefined, undefined, undefined, undefined, undefined, [
+      "g1",
+    ]);
     await until(() => asks() === 1);
     await settle();
     expect(runs).toEqual([]);
@@ -395,7 +410,9 @@ describe("W7: a reload of a suspended web turn", () => {
     const phone = client();
     const { hosted } = first.host.open({ sessionId: "S", create: true }, phone.attachment);
     hosted.setAutoAccept(true, "phone");
-    hosted.prompt("T1", go, undefined, undefined, undefined, undefined, undefined, undefined, true);
+    hosted.prompt("T1", go, undefined, undefined, undefined, undefined, undefined, undefined, [
+      "g1",
+    ]);
     await until(() => phone.asks.length === 1);
     await hosted.persisted();
     const record = reread(store, hosted.id);
@@ -408,6 +425,221 @@ describe("W7: a reload of a suspended web turn", () => {
     await settle(10);
     expect(restored.running).toBe(true);
     expect(second.runs).toEqual([]);
+  });
+});
+
+/**
+ * docs/feat/web-grant-auto-accept.md T1-T8: a browser grant may FOLLOW the
+ * session's auto-accept (switched on per grant by the phone). The flag is read
+ * LIVE at each ask, never cached on the turn; only a NON-EMPTY set of grants
+ * that are ALL live and flagged is answerable, and a mark restored from disk
+ * carries no grant (a restart is a person's turn). Each test names the mutation
+ * that turns it red (AGENTS §9).
+ */
+describe("T1-T8: a browser grant's auto-accept flag", () => {
+  const markOf = (u: PermissionRequestUpdate): unknown =>
+    (u as { autoAnswer?: unknown }).autoAnswer;
+  const WEB2: ConnectionPrincipal = {
+    kind: "web",
+    grantId: "g2",
+    sessionId: "S",
+    scope: "chat",
+  };
+  const baseAsk = { tool: "t", level: "ask" as const, title: "t", input: {} };
+  const oneAsk = () => [
+    [call("c1", "askme"), done],
+    [text("end"), done],
+  ];
+
+  test("T1 the flag is OFF (the grant was minted without it): the ask still reaches the phone", async () => {
+    // Mutation: answer any marked turn (drop the every/flag loop) → red (the
+    // tool runs before the phone says anything).
+    const flags = new Set<string>();
+    const r = rig(oneAsk(), { grants: (id) => flags.has(id) });
+    const phone = client();
+    const { hosted } = r.host.open({ sessionId: "S", create: true }, phone.attachment);
+    hosted.setAutoAccept(true, "phone");
+    const web = await dial(r.host, WEB);
+    await web.peer.request("session/prompt", { sessionId: "S", turnId: "t1", content: go });
+    await until(() => phone.asks.length === 1);
+    await settle();
+    expect(r.runs).toEqual([]);
+    expect(hosted.running).toBe(true);
+    expect(phone.of("permission_request").map(markOf)).toEqual([undefined]);
+    hosted.resolvePermission(phone.asks[0]?.requestId ?? "", "allow_once");
+    await until(() => !hosted.running);
+    expect(r.runs).toEqual(["askme"]);
+  });
+
+  test("T2 flag ON + session auto-accept ON: the ask is answered as the computer, no phone attached", async () => {
+    // Mutation: never consult the lookup (return undefined for any marked turn)
+    // → red (the turn hangs, the tool never runs).
+    const flags = new Set(["g1"]);
+    const r = rig(oneAsk(), { grants: (id) => flags.has(id) });
+    const watcher = client();
+    const { hosted } = r.host.open({ sessionId: "S", create: true }, watcher.attachment);
+    hosted.setAutoAccept(true, "phone");
+    const web = await dial(r.host, WEB);
+    await web.peer.request("session/prompt", { sessionId: "S", turnId: "t1", content: go });
+    await until(() => !hosted.running);
+    expect(r.runs).toEqual(["askme"]);
+    // Shown MARKED and resolved in the same tick (ask-flash), never left pending.
+    const asked = watcher.of("permission_request");
+    expect(asked.length).toBe(1);
+    expect(asked.map(markOf)).toEqual(["autoAccept"]);
+    expect(watcher.of("permission_resolved")).toHaveLength(1);
+    expect(watcher.asks).toEqual([]);
+  });
+
+  test("T2b flag ON but the session's auto-accept OFF: it waits (the flag is permission, not an auto-accept)", async () => {
+    // Mutation: `return "autoAccept"` for a flagged turn instead of falling
+    // through to the laptop rules → red.
+    const flags = new Set(["g1"]);
+    const r = rig(oneAsk(), { grants: (id) => flags.has(id) });
+    const phone = client();
+    const { hosted } = r.host.open({ sessionId: "S", create: true }, phone.attachment);
+    const web = await dial(r.host, WEB);
+    await web.peer.request("session/prompt", { sessionId: "S", turnId: "t1", content: go });
+    await until(() => phone.asks.length === 1);
+    await settle();
+    expect(r.runs).toEqual([]);
+    expect(hosted.running).toBe(true);
+    hosted.resolvePermission(phone.asks[0]?.requestId ?? "", "allow_once");
+    await until(() => !hosted.running);
+    expect(r.runs).toEqual(["askme"]);
+  });
+
+  test("T5 a restart has no grant: the resumed web turn re-asks and is NOT auto-answered", async () => {
+    // Mutation: drop the empty-set guard in `autoRule` → red (the lookup below
+    // says true, so only the empty set keeps the resumed turn human).
+    const store = new SpyDaemonStore();
+    const first = rig([[call("c1", "askme"), done]], {
+      store,
+      grants: () => false,
+    });
+    const phone = client();
+    const { hosted } = first.host.open({ sessionId: "S", create: true }, phone.attachment);
+    hosted.setAutoAccept(true, "phone");
+    hosted.prompt("T1", go, undefined, undefined, undefined, undefined, undefined, undefined, [
+      "g1",
+    ]);
+    await until(() => phone.asks.length === 1);
+    await hosted.persisted();
+    const record = store.durable.get(hosted.id);
+    if (!record) throw new Error("nothing durable");
+    expect(record.untrusted).toEqual({ turns: ["T1"], chain: true });
+
+    // The worst case for the guard: the restarted daemon's lookup says ON.
+    const second = rig([[text("all done"), done]], {
+      store: new SpyDaemonStore(),
+      grants: () => true,
+    });
+    const restored = second.host.restore(record);
+    await settle(10);
+    expect(restored.running).toBe(true);
+    expect(second.runs).toEqual([]);
+  });
+
+  test("T6 switching OFF mid-turn: the first ask is answered, the next one of the SAME turn waits", async () => {
+    // Mutation: cache the flag on the turn (read once in `markOrigin`) → red
+    // (the second ask is answered too).
+    const flags = new Set(["g1"]);
+    const r = rig([[call("c1", "askme"), call("c2", "askme"), done]], {
+      grants: (id) => flags.has(id),
+      tools: (runs) => [
+        {
+          name: "askme",
+          description: "askme",
+          inputSchema: anyInput,
+          permission: "ask",
+          async execute() {
+            runs.push("askme");
+            // The phone switches the grant OFF while the turn runs.
+            flags.delete("g1");
+            return { content: "ok" };
+          },
+        },
+      ],
+    });
+    const phone = client();
+    const { hosted } = r.host.open({ sessionId: "S", create: true }, phone.attachment);
+    hosted.setAutoAccept(true, "phone");
+    const web = await dial(r.host, WEB);
+    await web.peer.request("session/prompt", { sessionId: "S", turnId: "t1", content: go });
+    await until(() => phone.asks.length === 1);
+    await settle();
+    expect(r.runs).toEqual(["askme"]);
+    expect(hosted.running).toBe(true);
+    expect(phone.of("permission_request").map(markOf)).toEqual(["autoAccept", undefined]);
+    hosted.resolvePermission(phone.asks[0]?.requestId ?? "", "allow_once");
+    await until(() => !hosted.running);
+    expect(r.runs).toEqual(["askme", "askme"]);
+  });
+
+  test("T7 human-only kinds stay human with the flag ON", async () => {
+    // Guard: mutation — answer a flagged turn before `autoApproves` → red.
+    const r = rig([[text("hi"), done]], { grants: () => true });
+    const { hosted } = r.host.open({ sessionId: "S", create: true }, client().attachment);
+    hosted.setAutoAccept(true, "phone");
+    hosted.prompt("W1", go, undefined, undefined, undefined, undefined, undefined, undefined, [
+      "g1",
+    ]);
+    await until(() => !hosted.running);
+    const auto = (req: PermissionRequest) => priv(hosted).autoAnswers(req, "W1");
+    expect(auto(baseAsk)).toBe(true);
+    expect(auto({ ...baseAsk, kind: "hooks_trust" })).toBe(false);
+    expect(auto({ ...baseAsk, kind: "desktop_action" })).toBe(false);
+    expect(auto({ ...baseAsk, kind: "workflow_approve" })).toBe(false);
+    expect(auto({ ...baseAsk, kind: "session_hop" })).toBe(false);
+  });
+
+  test("T8 a flagged browser's turn steered by an UNFLAGGED one: its next ask waits", async () => {
+    // Mutation: taint with the LAST grant only (or a boolean) → red.
+    const flags = new Set(["g1"]);
+    const gate = Promise.withResolvers<void>();
+    const r = rig(
+      [
+        [call("h1", "hold"), done],
+        [call("c1", "askme"), done],
+        [text("end"), done],
+      ],
+      {
+        grants: (id) => flags.has(id),
+        tools: (runs) => [
+          counted("askme", runs),
+          {
+            name: "hold",
+            description: "hold",
+            inputSchema: anyInput,
+            permission: "none",
+            async execute() {
+              await gate.promise;
+              return { content: "held" };
+            },
+          },
+        ],
+      },
+    );
+    const phone = client();
+    const { hosted } = r.host.open({ sessionId: "S", create: true }, phone.attachment);
+    hosted.setAutoAccept(true, "phone");
+    const web1 = await dial(r.host, WEB);
+    void web1.peer.request("session/prompt", { sessionId: "S", turnId: "t1", content: go });
+    await until(() => hosted.running);
+    const web2 = await dial(r.host, WEB2);
+    await web2.peer.request("session/enqueue", {
+      sessionId: "S",
+      id: "s1",
+      turnId: "t1",
+      text: "also do x",
+    });
+    gate.resolve();
+    await until(() => phone.asks.length === 1);
+    await settle();
+    expect(r.runs).toEqual([]);
+    hosted.resolvePermission(phone.asks[0]?.requestId ?? "", "allow_once");
+    await until(() => !hosted.running);
+    expect(r.runs).toEqual(["askme"]);
   });
 });
 

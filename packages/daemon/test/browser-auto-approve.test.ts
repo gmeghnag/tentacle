@@ -263,7 +263,7 @@ describe("journey: browser.autoApprove navigation+forms", () => {
     );
     const c = client();
     const { hosted } = r.host.open({ create: true }, c.attachment);
-    hosted.prompt("W1", go, undefined, undefined, undefined, undefined, undefined, undefined, true);
+    hosted.prompt("W1", go, undefined, undefined, undefined, undefined, undefined, undefined, ["g1"]);
     await until(() => c.pending().length === 1);
     await new Promise((res) => setTimeout(res, 20));
     expect(r.acted).toEqual([]);

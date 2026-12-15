@@ -345,7 +345,7 @@ describe("D3: a person's ask is never marked and stays pending", () => {
       "navigation+forms",
     );
     await waitsUnmarked(r, (h) =>
-      h.prompt("W1", go, undefined, undefined, undefined, undefined, undefined, undefined, true),
+      h.prompt("W1", go, undefined, undefined, undefined, undefined, undefined, undefined, ["g1"]),
     );
   });
 

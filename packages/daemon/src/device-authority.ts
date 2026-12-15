@@ -146,13 +146,27 @@ export interface WebGrantRequest {
   readonly label: string;
   readonly origin: string;
   readonly ttlMs: number;
+  /** Absent = false; a `read` scope refuses it (`auto-accept-scope`). */
+  readonly autoAccept?: boolean;
 }
 
 export type WebGrantIssueOutcome =
-  | { readonly ok: true; readonly grantId: string; readonly expiresAt: number }
+  | {
+      readonly ok: true;
+      readonly grantId: string;
+      readonly expiresAt: number;
+      /** What the store STORED, echoed so a version skew is never a silent drop. */
+      readonly autoAccept: boolean;
+    }
   | {
       readonly ok: false;
-      readonly reason: "ttl" | "issuer-cap" | "duplicate-key" | "registry-key" | "unavailable";
+      readonly reason:
+        | "ttl"
+        | "issuer-cap"
+        | "duplicate-key"
+        | "registry-key"
+        | "unavailable"
+        | "auto-accept-scope";
     };
 
 /** One `device/web_grants` row, minus the session title (the connection adds it). */
@@ -166,6 +180,8 @@ export interface WebGrantListing {
   readonly expiresAt: number;
   readonly connected: boolean;
   readonly mine: boolean;
+  /** The live flag (docs/feat/web-grant-auto-accept.md). */
+  readonly autoAccept: boolean;
 }
 
 /**
@@ -177,6 +193,18 @@ export interface WebGrantIssuer {
   issueWebGrant(issuerId: string, input: WebGrantRequest): WebGrantIssueOutcome;
   listWebGrants(callerId: string): WebGrantListing[];
   revokeWebGrant(grantId: string): boolean;
+  /**
+   * Switch one live grant's auto-accept. ON only by the issuing phone; OFF by
+   * any device of the project (it only removes power). A `read` grant refuses
+   * ON.
+   */
+  setWebGrantAutoAccept(
+    callerId: string,
+    grantId: string,
+    on: boolean,
+  ): "ok" | "unknown" | "not-issuer" | "scope";
+  /** The single read the session makes: live AND flagged. */
+  webGrantAutoAccept(grantId: string): boolean;
 }
 
 /** The grant id of a `web:<id>` live key, or `undefined` for a device id. */
@@ -520,6 +548,10 @@ export class DeviceAuthority {
     if (this.snapshot.devices.has(id) || this.snapshot.adoptable.has(id)) {
       return { ok: false, reason: "registry-key" };
     }
+    // A read grant starts no turn, so it never carries the flag (decision 4).
+    if (input.autoAccept === true && input.scope === "read") {
+      return { ok: false, reason: "auto-accept-scope" };
+    }
     const issued = this.webGrants.issue({ ...input, issuerDeviceId: issuerId });
     if (!issued.ok) {
       return issued;
@@ -529,7 +561,12 @@ export class DeviceAuthority {
     this.onAudit?.(
       `web-grant ${grant.id.slice(0, 8)} by ${issuerId.slice(0, 8)} scope=${grant.scope} ttl=${hours}h`,
     );
-    return { ok: true, grantId: grant.id, expiresAt: grant.expiresAt };
+    return {
+      ok: true,
+      grantId: grant.id,
+      expiresAt: grant.expiresAt,
+      autoAccept: grant.autoAccept,
+    };
   }
 
   /** The LIVE grants on this daemon, `mine` = issued by `callerId` (decision 2: list spans the daemon). */
@@ -548,7 +585,46 @@ export class DeviceAuthority {
       expiresAt: grant.expiresAt,
       connected: store.isConnected(grant.id),
       mine: grant.issuerDeviceId === callerId,
+      autoAccept: grant.autoAccept,
     }));
+  }
+
+  /**
+   * Switch one live grant's auto-accept (docs/feat/web-grant-auto-accept.md).
+   * ON requires the issuing phone; OFF is allowed to any device of the project
+   * (removing power is never a risk, same reach as revoke). A `read` grant
+   * refuses every switch.
+   */
+  setWebGrantAutoAccept(
+    callerId: string,
+    grantId: string,
+    on: boolean,
+  ): "ok" | "unknown" | "not-issuer" | "scope" {
+    const store = this.webGrants;
+    const grant = store?.get(grantId);
+    if (
+      store === undefined ||
+      grant === undefined ||
+      store.status(grantId, this.now()) !== "live"
+    ) {
+      return "unknown";
+    }
+    if (grant.scope === "read") return "scope";
+    if (on && grant.issuerDeviceId !== callerId) return "not-issuer";
+    return store.setAutoAccept(grantId, on);
+  }
+
+  /**
+   * The ONE read the session makes (docs/feat/web-grant-auto-accept.md): the
+   * grant is live AND flagged. Read live on every permission evaluation, so a
+   * switch-off, revoke or expiry applies to the next ask.
+   */
+  webGrantAutoAccept(grantId: string): boolean {
+    const store = this.webGrants;
+    if (store === undefined) return false;
+    const grant = store.get(grantId);
+    if (grant === undefined || store.status(grantId, this.now()) !== "live") return false;
+    return grant.autoAccept === true;
   }
 
   /** The config dir this authority reads (`<configDir>/devices/`), for the route's `seen/`. */

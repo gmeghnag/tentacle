@@ -57,12 +57,18 @@ class SpyIssuer implements WebGrantIssuer {
   readonly issued: { issuerId: string; input: WebGrantRequest }[] = [];
   readonly listed: string[] = [];
   readonly revoked: string[] = [];
+  readonly settled: { callerId: string; grantId: string; on: boolean }[] = [];
+  readonly readFlags: string[] = [];
+  /** What the spy says the flag is (the session's live read). */
+  autoAccept = false;
+  /** What the spy answers for a set ("ok" unless a test overrides it). */
+  setOutcome: "ok" | "unknown" | "not-issuer" | "scope" = "ok";
   calls(): number {
     return this.issued.length + this.listed.length + this.revoked.length;
   }
   issueWebGrant(issuerId: string, input: WebGrantRequest): WebGrantIssueOutcome {
     this.issued.push({ issuerId, input });
-    return { ok: true, grantId: "g1", expiresAt: 42 };
+    return { ok: true, grantId: "g1", expiresAt: 42, autoAccept: input.autoAccept === true };
   }
   listWebGrants(callerId: string): WebGrantListing[] {
     this.listed.push(callerId);
@@ -77,12 +83,25 @@ class SpyIssuer implements WebGrantIssuer {
         expiresAt: 42,
         connected: false,
         mine: true,
+        autoAccept: true,
       },
     ];
   }
   revokeWebGrant(grantId: string): boolean {
     this.revoked.push(grantId);
     return grantId === "g1";
+  }
+  setWebGrantAutoAccept(
+    callerId: string,
+    grantId: string,
+    on: boolean,
+  ): "ok" | "unknown" | "not-issuer" | "scope" {
+    this.settled.push({ callerId, grantId, on });
+    return this.setOutcome;
+  }
+  webGrantAutoAccept(grantId: string): boolean {
+    this.readFlags.push(grantId);
+    return this.autoAccept;
   }
 }
 
@@ -134,6 +153,7 @@ const calls: [string, Record<string, unknown>][] = [
   ["device/web_grant", grantParams()],
   ["device/web_grants", {}],
   ["device/web_revoke", { grantId: "g1" }],
+  ["device/web_grant_auto_accept", { grantId: "g1", autoAccept: true }],
 ];
 
 describe("device/web_* principal gate", () => {
@@ -176,6 +196,8 @@ describe("device/web_* principal gate", () => {
     );
     expect(result).toEqual({ status: "granted", grantId: "g1", expiresAt: 42 });
     expect(spy.issued.length).toBe(1);
+    // Absent, never defaulted: an older daemon's echo is absent too.
+    expect("autoAccept" in (spy.issued[0]?.input ?? {})).toBe(false);
     expect(spy.issued[0]?.issuerId).toBe(DEVICE);
     expect(spy.issued[0]?.input.browserKey).toEqual(new Uint8Array(32).fill(9));
     expect(spy.issued[0]?.input.scope).toBe("read");
@@ -254,5 +276,61 @@ describe("device/web_* principal gate", () => {
     for (const [method, params] of calls) {
       expect(await codeOf(client.request(method, params))).toBe(-32601);
     }
+  });
+});
+
+// docs/feat/web-grant-auto-accept.md: the mint flag, the listing field and the
+// `device/web_grant_auto_accept` method — all behind the same principal gate.
+describe("device/web_grant_auto_accept", () => {
+  test("H1: a device sets it; the issuer is the PRINCIPAL and the answer echoes the flag", async () => {
+    const spy = new SpyIssuer();
+    const { client } = await setup({ kind: "device", id: DEVICE }, spy);
+    expect(
+      await client.request("device/web_grant_auto_accept", { grantId: "g1", autoAccept: true }),
+    ).toEqual({ status: "set", autoAccept: true });
+    expect(spy.settled).toEqual([{ callerId: DEVICE, grantId: "g1", on: true }]);
+    expect(
+      await client.request("device/web_grant_auto_accept", { grantId: "g1", autoAccept: false }),
+    ).toEqual({ status: "set", autoAccept: false });
+    expect(spy.settled[1]).toEqual({ callerId: DEVICE, grantId: "g1", on: false });
+  });
+
+  test("H2: every non-ok outcome is a bounded refusal, not an error", async () => {
+    const cases = [
+      ["not-issuer", "not-issuer"],
+      ["scope", "auto-accept-scope"],
+      ["unknown", "unknown-grant"],
+    ] as const;
+    for (const [outcome, reason] of cases) {
+      const spy = new SpyIssuer();
+      spy.setOutcome = outcome;
+      const { client } = await setup({ kind: "device", id: DEVICE }, spy);
+      expect(
+        await client.request("device/web_grant_auto_accept", { grantId: "g1", autoAccept: true }),
+      ).toEqual({ status: "refused", reason });
+    }
+  });
+
+  test("H3: the mint passes the flag through and echoes what the issuer STORED", async () => {
+    const spy = new SpyIssuer();
+    const { client } = await setup({ kind: "device", id: DEVICE }, spy);
+    expect(await client.request("device/web_grant", grantParams({ autoAccept: true }))).toEqual({
+      status: "granted",
+      grantId: "g1",
+      expiresAt: 42,
+      autoAccept: true,
+    });
+    expect(spy.issued[0]?.input.autoAccept).toBe(true);
+    // No echo without the flag: the granted result keeps its old shape.
+    expect(await client.request("device/web_grant", grantParams({ browserKey: key }))).toEqual({
+      status: "granted",
+      grantId: "g1",
+      expiresAt: 42,
+    });
+    // The listing carries the flag (an older phone hides the switch when absent).
+    const listed = (await client.request("device/web_grants", {})) as {
+      grants: { autoAccept?: boolean }[];
+    };
+    expect(listed.grants[0]?.autoAccept).toBe(true);
   });
 });

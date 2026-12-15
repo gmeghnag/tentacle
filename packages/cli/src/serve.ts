@@ -845,6 +845,10 @@ export async function startDaemon(
       desktopTools,
       desktopOffer,
       sensors,
+      // The phone-issued browser grants' auto-accept lookup
+      // (docs/feat/web-grant-auto-accept.md): read LIVE at each permission
+      // evaluation, so a switch-off/revoke/expiry applies to the next ask.
+      devices === undefined ? undefined : (id: string) => devices.webGrantAutoAccept(id),
     );
     const handle = await listen(
       sessionHost,
@@ -975,6 +979,12 @@ async function reloadedHost(
   desktopOffer?: DesktopOffer,
   /** The daemon's in-memory sensor window (docs/feat/mobile-sensors-daemon-store.md). */
   sensors?: SensorStore,
+  /**
+   * The browser grants' auto-accept lookup (docs/feat/web-grant-auto-accept.md),
+   * `serve` only: absent without a device route, so no browser turn is ever
+   * answered on its own there.
+   */
+  webGrantAutoAccept?: (grantId: string) => boolean,
 ): Promise<SessionHost> {
   // Live, per agent build (owner decision 1 of docs/fix/browser-tools-need-extension.md):
   // a `tentacle browser setup` / `remove` while this daemon runs takes effect at
@@ -1107,6 +1117,10 @@ async function reloadedHost(
     // the worker or the relay: there a daemon-side "approval" is a check the
     // workload controls (AGENTS §7).
     answersAutoAccept: true,
+    // The same reason, narrowed to a browser the phone approved WITH the flag
+    // (docs/feat/web-grant-auto-accept.md): its turns follow this session's
+    // auto-accept; without the flag they wait for the phone as before.
+    ...(webGrantAutoAccept !== undefined ? { webGrantAutoAccept } : {}),
     // The user's own Chrome (B5b): the switches and `browser/status` exist here.
     ...(browserPort ? { browser: browserPort } : {}),
     identity: { tentacle: APP_VERSION, kind: "serve" },

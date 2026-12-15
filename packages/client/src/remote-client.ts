@@ -66,6 +66,7 @@ import {
   type DesktopThumbnailResult,
   type DevicePushRegisterParams,
   type DevicePushRegisterResult,
+  type DeviceWebGrantAutoAcceptResult,
   type DeviceWebGrantParams,
   type DeviceWebGrantResult,
   type DeviceWebGrantsResult,
@@ -1611,6 +1612,26 @@ export class RemoteClient {
     }
     return this.call(this.peer, Method.DeviceWebGrants, {}).then(
       (result) => result as DeviceWebGrantsResult,
+    );
+  }
+
+  /**
+   * Switch one live browser grant's auto-accept
+   * (`device/web_grant_auto_accept`, docs/feat/web-grant-auto-accept.md): its
+   * turns then follow the session's auto-accept, like this computer's. ON only
+   * by the issuing phone, OFF by any device of the project. A refusal RESOLVES
+   * (`status: "refused"`); an older daemon rejects with `MethodNotFound` — the
+   * caller shows "update tentacle on <computer>". Not re-sent after a drop.
+   */
+  webGrantAutoAccept(
+    grantId: string,
+    autoAccept: boolean,
+  ): Promise<DeviceWebGrantAutoAcceptResult> {
+    if (!this.up && this.channelFactory) {
+      return Promise.reject(new Error("not connected to the daemon"));
+    }
+    return this.call(this.peer, Method.DeviceWebGrantAutoAccept, { grantId, autoAccept }).then(
+      (result) => result as DeviceWebGrantAutoAcceptResult,
     );
   }
 

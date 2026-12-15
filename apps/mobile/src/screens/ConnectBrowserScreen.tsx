@@ -291,7 +291,10 @@ export function ConnectBrowserScreen(props: ConnectBrowserProps): JSX.Element {
           <WebGrantSheet
             palette={palette}
             view={view}
-            {...(state.name === "confirm" && state.notice ? { notice: state.notice } : {})}
+            {...((state.name === "confirm" || state.name === "delivering") &&
+            state.notice !== undefined
+              ? { notice: state.notice }
+              : {})}
             busy={state.name !== "confirm"}
             onToggle={(which) =>
               setChoices((c) => {
@@ -303,10 +306,17 @@ export function ConnectBrowserScreen(props: ConnectBrowserProps): JSX.Element {
               setChoices(({ expanded: _e, sessionId: _s, ...c }) => ({ ...c, computerId: id }))
             }
             onSession={(id) => setChoices(({ expanded: _e, ...c }) => ({ ...c, sessionId: id }))}
-            onScope={(id) => setChoices((c) => ({ ...c, scope: id === "read" ? "read" : "chat" }))}
+            onScope={(id) =>
+              setChoices((c) =>
+                id === "read"
+                  ? { ...c, scope: "read", autoAccept: false }
+                  : { ...c, scope: "chat" },
+              )
+            }
             onDuration={(id) =>
               setChoices((c) => ({ ...c, durationH: Number(id) as GrantDurationH }))
             }
+            onAutoAccept={(on) => setChoices((c) => ({ ...c, autoAccept: on }))}
             onConnect={onConnect}
             onCancel={onCancel}
           />

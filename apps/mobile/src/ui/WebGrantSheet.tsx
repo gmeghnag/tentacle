@@ -11,6 +11,7 @@ import type { SheetChoice, WebGrantSheetView } from "../web-grant-sheet.ts";
 import { Icon } from "./Icon.tsx";
 import { PillButton } from "./PillButton.tsx";
 import { Text } from "./Text.tsx";
+import { Toggle } from "./Toggle.tsx";
 
 export interface WebGrantSheetProps {
   readonly palette: Palette;
@@ -22,6 +23,8 @@ export interface WebGrantSheetProps {
   readonly onSession: (id: string) => void;
   readonly onScope: (id: string) => void;
   readonly onDuration: (id: string) => void;
+  /** The per-grant auto-accept switch (`docs/feat/web-grant-auto-accept.md`). */
+  readonly onAutoAccept: (on: boolean) => void;
   readonly onConnect: () => void;
   readonly onCancel: () => void;
 }
@@ -129,12 +132,44 @@ export function WebGrantSheet(props: WebGrantSheetProps): JSX.Element {
             />
           ) : null}
           {row.key === "access" ? (
-            <Choices
-              palette={palette}
-              choices={view.scopes}
-              onPick={props.onScope}
-              testID="web-grant-scope"
-            />
+            <>
+              <Choices
+                palette={palette}
+                choices={view.scopes}
+                onPick={props.onScope}
+                testID="web-grant-scope"
+              />
+              {view.autoAccept === undefined ? null : (
+                <Pressable
+                  testID="web-grant-auto-accept"
+                  accessibilityRole="switch"
+                  accessibilityLabel={view.autoAccept.label}
+                  accessibilityState={{ checked: view.autoAccept.on }}
+                  onPress={() => props.onAutoAccept(!view.autoAccept?.on)}
+                  style={[styles.autoAccept, { borderColor: palette.sep }]}
+                >
+                  <View style={styles.flex}>
+                    <Text style={[typography.body, { color: palette.label }]}>
+                      {view.autoAccept.label}
+                    </Text>
+                    <Text style={[typography.footnote, { color: palette.sec }]}>
+                      {view.autoAccept.detail}
+                    </Text>
+                  </View>
+                  {/* The state as a WORD; the switch only reinforces it. */}
+                  <Text style={[typography.subhead, { color: palette.sec }]}>
+                    {view.autoAccept.on ? "On" : "Off"}
+                  </Text>
+                  <Toggle
+                    palette={palette}
+                    testID="web-grant-auto-accept-toggle"
+                    accessibilityLabel={view.autoAccept.label}
+                    value={view.autoAccept.on}
+                    onValueChange={(on) => props.onAutoAccept(on)}
+                  />
+                </Pressable>
+              )}
+            </>
           ) : null}
           {row.key === "duration" ? (
             <Choices
@@ -182,6 +217,13 @@ const styles = StyleSheet.create({
   },
   value: { flex: 1, alignItems: "flex-end" },
   choices: { flexDirection: "row", flexWrap: "wrap", gap: 8, paddingVertical: 8 },
+  autoAccept: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingVertical: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
   choice: {
     flexDirection: "row",
     alignItems: "center",
