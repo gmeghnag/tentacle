@@ -447,4 +447,21 @@ orchestrator's at merge)
 
 ## Review
 
-*(empty — fresh-context reviewer)*
+*— claude-opus-5-5, 2026-12-15* (fresh context; same model family as the plan's author, the executor was deepseek)
+
+**Verdict: REQUEST-CHANGES.**
+
+1. **HIGH — `session/close` during this editor's own turn hangs its `session/prompt` forever** (`packages/cli/src/acp.ts:485-487`). `closeSession` aborts the turn, then at once `dropSession` + `runtime.detachSession`, which seals the controller and detaches before the cancelled turn reaches `turn_end`. The prompt's loop never ends, so the editor's pending request is never answered. Implementation's failure mode "Close during this editor's turn → … resolves `cancelled`" is FALSE and untested. Repro (`.tentacle/tmp/acp-sessions-resume/close-turn.test.ts`, the rig): `new` → `prompt` (fs_write) → ask arrives → `session/close` → close replies `{}`, ask withdrawn (`$/cancel_request`), prompt id 3: **timed out after 5 s**. Same script with `session/cancel` instead of close → `{"stopReason":"cancelled"}` in 254 ms. Fix direction: await the own turn's end (bounded) before detaching, and pin it with a test.
+2. **MEDIUM — F11 against a foreign turn is unpinned** (`acp.ts:501`). Mutation `session.turn !== undefined || session.foreign !== undefined` → `session.turn !== undefined`: all of `acp-sessions`, `acp-main`, `acp-journey` stay green. Design 7's "a Zed `session/prompt` meanwhile still gets F11's error" has no test.
+3. **MEDIUM — the journey does not check persistence ownership.** The header (`acp-sessions.test.ts:13-14`) says the adapter's saver is never asked to write, but nothing asserts it. The rig builds its runtime without `persist: false` (`acp-rig.ts` dial, unlike production `daemon-dial.ts:172`) and with a no-op `write`, so a regression there would pass.
+4. Low/drift — close on a failing detach: the session is dropped and sealed BEFORE `detachSession` rejects (`acp.ts:485-487`, `local-runtime.ts:detachSession`), so "the session stays followed" (Failure modes) is not what happens. Pre-public, so not blocking.
+
+**Mutations (each reverted; the tree was byte-clean afterwards, `git status` empty):** no open chain → open-chain test red ✓. Close → `controller.close()` → journey red ✓. History forwarded as chunks → journey red ✓. `closed` not dropped → failure-modes test red ✓. `awaitAnnounce` without `foreign` → foreign-turn test red ✓. F11 without `foreign` → **survives** (#2).
+
+**Premises checked:** `attachTo` single slot + `written()` (`local-runtime.ts:1778-1805`) TRUE. `watch` only foreign activity (`remote-session.ts:251-301, 845`) TRUE. ACP id = uid from creation TRUE (journey + restart green).
+
+**Attacks tried:** (a) close mid-turn → hang (#1). (b) resume twice / racing new → serialized, OK. (c) privacy grep of the diff (IPs, user/host names, key paths) → clean. (d) Single broker: the ask goes through the adapter's ONE broker (the `spy` the dial hands the runtime), OK.
+
+**Gate:** `bun run test` 27642 pass / 24 skip / 0 fail. Touched files: 102 + 51 pass. `bun run lint` clean. `bun run typecheck` clean. Not compared against `main`'s skip count.
+
+**Executor:** the as-built follows the plan closely, and the pinned limit (an ask pending at the attach is not replayed) is honest. But a planned failure mode was claimed without a test, and it is the one that breaks.
