@@ -658,3 +658,14 @@ Findings:
 *— claude-sonnet-5-5, 2026-12-15*
 
 Review finding 1 (HIGH, no daemon → `session/new` refused): FIXED. `acp.ts` now passes `ensureDaemon` (default `serve-start`'s, `relay: false`, overridable by the `AcpMainDeps.ensureDaemon` seam) to `dialProjectDaemon`, so a missing daemon is started detached and local-only, as the hop does. New `packages/cli/test/acp-start.test.ts` (2 tests: the dial receives serve-start's `ensureDaemon` with `relay:false`; the real `dialProjectDaemon` with no records asks `ensureDaemon` once instead of refusing "start one"). RED on the buggy code (line removed: both fail on the assertions — `ensureDaemon` undefined; `asked` `[]`), GREEN with the fix. Mutation = the red run itself (delete the wiring line). acp-start/journey/main: 8 pass, 0 fail. Biome clean on both files. Whole-repo gate left to the script.
+
+### Round 3 (code)
+
+*— claude-opus-5-5, 2026-12-15* (fresh context; same model family as the planner — shared blind spots possible)
+
+**Verdict: APPROVE (PASS).**
+
+- Round 2 finding 1 (HIGH, no daemon ⇒ `session/new` refused): **fixed.** `acp.ts` now passes `ensureDaemon: deps.ensureDaemon ?? startProjectDaemon` with `relay: false`. The daemon is spawned with `stdio: ["ignore", fd, fd]` to its log (`serve-start.ts:124`), so starting it cannot pollute the ACP stdout (F6 holds). The hop's `main.ts` wrapper only tracks its own relay flag, which `acp` does not need.
+- Mutation: removing the wiring line ⇒ both `acp-start.test.ts` tests fail; reverted, tree byte-identical.
+- Gate: 8 acp, dial and hop test files, **97 pass / 0 fail**; `bun run lint` clean (3678 files); `bun run typecheck` clean. No regressions in `git diff HEAD~1`.
+- Not run here: the full `bun run test` (the script runs it) and the live Zed journey — still required in Execution before `done` (AGENTS §10).
