@@ -502,3 +502,18 @@ orchestrator's script, not here.
 - An older daemon strips the flag, and the phone shows a notice.
 
 **Executor:** plan followed in order, with tests that each name the mutation that turns them red. It left a lint error and the doc artefact.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-15* · reviewed `b38b58d59` (`git diff HEAD~1`)
+
+**Verdict: PASS**
+
+- **Finding 1 fixed.** A restored mark, and a restored `chain`, are now seeded with `RESTORED_MARK_GRANT` instead of being left empty (`hosted-session.ts:1647-1650`). `autoRule` refuses that id before any lookup (`:2348`). A person's turn still clears the chain, and the sentinel with it, as before.
+- **Mutations (all reverted; tree clean):**
+  - Seed an empty set again: T5b red.
+  - Drop the chain's sentinel: T5c red.
+  - Leave the sentinel to the lookup, which says ON: T5, T5b and T5c red.
+- **Finding 2 fixed:** `bun run lint` is clean. `bun run typecheck` passes.
+- **Tests:** web-autoaccept, the journey, browser-auto-approve and ask-flash give 37 pass, 0 fail. I did not run the full `bun run test` or the simulator gate.
+- **Still open:** live use on the owner's phone (the task stays in `execution`).
