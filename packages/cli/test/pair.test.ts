@@ -55,6 +55,7 @@ import { PQ_CLAIM, computerPqIdOf } from "../../daemon/test/support/pq.ts";
 import type { InterfaceEntry } from "../src/pair-addresses.ts";
 import {
   PAIR_POLL_MS,
+  type PairReview,
   type PairShow,
   type PairTimer,
   type PairWrites,
@@ -128,6 +129,8 @@ async function runPair(input: {
   readonly relay?: { readonly enabled?: boolean; readonly url?: string };
   /** This project's daemon store (the offline path's `relay.json` + lock). */
   readonly storeDir?: string;
+  /** The review computer's grant (docs/feat/review-pairing-code.md). */
+  readonly review?: PairReview;
 }): Promise<PairRun> {
   const out: string[] = [];
   const err: string[] = [];
@@ -143,6 +146,7 @@ async function runPair(input: {
     ...(input.ttlMs !== undefined ? { ttlMs: input.ttlMs } : {}),
     ...(input.name !== undefined ? { name: input.name } : {}),
     ...(input.writes !== undefined ? { writes: input.writes } : {}),
+    ...(input.review !== undefined ? { review: input.review } : {}),
     ...(input.timer !== undefined ? { timer: input.timer } : {}),
     out: (text) => out.push(text),
     err: (text) => err.push(text),
@@ -1059,6 +1063,147 @@ describe("the seams a host drives (docs/feat/remote-access-pair.md S1.1)", () =>
     expect(err.join("")).toContain("tentacle pair");
     expect(readdirSync(storeDir)).toEqual([]); // no `.lock`, no `relay.json`
     expect(pairingFiles(configDir)).toEqual([]);
+  });
+});
+
+describe("the review computer's grant (docs/feat/review-pairing-code.md)", () => {
+  const CODE = "K7M2QX9AB3";
+  const claimOn = (configDir: string, payload: string, deviceKey: Uint8Array) => {
+    const sid = findPairing(configDir, { project: PROJECT_KEY, code: payloadCode(payload) })?.sid;
+    if (sid === undefined) throw new Error("no window to claim");
+    const claimed = claimPairing(configDir, {
+      ...PQ_CLAIM,
+      project: PROJECT_KEY,
+      sid,
+      deviceKey,
+      name: "Reviewer iPhone",
+    });
+    if (!claimed.ok) throw new Error(claimed.reason);
+    return sid;
+  };
+
+  test("a valid grant auto-accepts with NO ask: reserve, registry, decision, one audit line", async () => {
+    // Red today: with no terminal the claim is DECLINED (`pair.no_terminal`).
+    // Mutation: let `answerClaim` auto-accept whenever `ask` is absent → (d) red.
+    const configDir = newDir();
+    recordServing(configDir);
+    const order: string[] = [];
+    const reserved: { id: string; name: string }[] = [];
+    const deviceKey = key32(5);
+    let sid = "";
+    const run = await runPair({
+      configDir,
+      review: {
+        code: CODE,
+        expiresAt: Date.now() + 60_000,
+        accept: (claim) => {
+          order.push("reserve");
+          reserved.push(claim);
+          return true;
+        },
+      },
+      writes: {
+        add: (device) => {
+          order.push("registry");
+          return addDevice(configDir, device);
+        },
+        decide: (accepted) => {
+          order.push("decision");
+          return writePairingDecision(configDir, sid, accepted);
+        },
+      },
+      phone: (payload) => {
+        expect(payload).toContain(`c=${CODE}`);
+        sid = claimOn(configDir, payload, deviceKey);
+      },
+    });
+    expect(run.code).toBe(0);
+    // The human's place was the grant, and the ORDER fails closed (decision 3).
+    expect(reserved).toEqual([{ id: deviceIdOf(deviceKey), name: "Reviewer iPhone" }]);
+    expect(order).toEqual(["reserve", "registry", "decision"]);
+    const registry = readRegistry(configDir);
+    expect(registry.ok ? registry.registry.devices.map((d) => d.id) : []).toEqual([
+      deviceIdOf(deviceKey),
+    ]);
+    // Exactly one audit line, with the id, the name and a timestamp.
+    const audit = run.err.filter((line) => line.includes("review-pairing-accepted"));
+    expect(audit).toHaveLength(1);
+    expect(audit[0]).toContain(deviceIdOf(deviceKey));
+    expect(audit[0]).toContain("Reviewer iPhone");
+    expect(audit[0]).toMatch(/\d{2}:\d{2}:\d{2}/);
+    expect(run.err.join("")).not.toContain(CODE);
+  });
+
+  test("a refused slot declines the claim and leaves the registry untouched (the (N+1)th phone)", async () => {
+    const configDir = newDir();
+    recordServing(configDir);
+    const writes: string[] = [];
+    let sid = "";
+    const run = await runPair({
+      configDir,
+      review: { code: CODE, expiresAt: Date.now() + 60_000, accept: () => false },
+      writes: {
+        add: (device) => {
+          writes.push("add");
+          return addDevice(configDir, device);
+        },
+        decide: (accepted) => {
+          writes.push(`decide:${accepted}`);
+          return writePairingDecision(configDir, sid, accepted);
+        },
+      },
+      phone: (payload) => {
+        sid = claimOn(configDir, payload, key32(6));
+      },
+    });
+    expect(run.code).toBe(1);
+    expect(writes).toEqual(["decide:false"]);
+    const registry = readRegistry(configDir);
+    expect(registry.ok ? registry.registry.devices : []).toEqual([]);
+  });
+
+  test("after `until` the claim pairs nobody and the window's files are gone", async () => {
+    const configDir = newDir();
+    recordServing(configDir);
+    const run = await runPair({
+      configDir,
+      review: { code: CODE, expiresAt: Date.now() - 1, accept: () => true },
+      phone: () => {},
+    });
+    expect(run.code).toBe(1);
+    const registry = readRegistry(configDir);
+    expect(registry.ok ? registry.registry.devices : []).toEqual([]);
+    expect(pairingFiles(configDir)).toEqual([]);
+  });
+
+  test("NO grant means no auto-accept, even with a review state file for the same code", async () => {
+    // Mutation: accept whenever `ask` is absent → this claim is paired.
+    const configDir = newDir();
+    recordServing(configDir);
+    writeFileSync(
+      join(configDir, "review-pairing.json"),
+      JSON.stringify({ v: 1, codeHash: CODE, accepted: [], max: 2 }),
+    );
+    const declined = await runPair({
+      configDir,
+      phone: (payload) => {
+        claimOn(configDir, payload, key32(7));
+      },
+    });
+    expect(declined.code).toBe(1);
+    expect(declined.err.join("")).toContain("no terminal to confirm it");
+    const registry = readRegistry(configDir);
+    expect(registry.ok ? registry.registry.devices : []).toEqual([]);
+    // With a human the same state asks the `[y/N]` (the grant is the only switch).
+    const accepted = await runPair({
+      configDir,
+      answer: "y",
+      phone: (payload) => {
+        claimOn(configDir, payload, key32(8));
+      },
+    });
+    expect(accepted.code).toBe(0);
+    expect(accepted.out.join("")).toContain("Paired");
   });
 });
 

@@ -320,4 +320,105 @@ Each test is shown red before green (§9) on the property's assertion, not on an
 
 ## Execution
 
+*— claude-opus-5-5, 2026-12-15*
+
+Built in the plan's order (daemon → cli → docs), one narrow test file per slice.
+
+**Repro first.** On current `main`, `daemon --pair-code-file <f> --pair-until … --pair-max 2`
+exits **2**, `unknown option --pair-code-file` — the capability was missing, as
+stated. `packages/cli/src/review-pairing.test.ts` and the journey test were then
+written red (the refusal, and `pair.no_terminal`, before the branch existed).
+
+**Daemon package**
+- `packages/daemon/src/pairing-handler.ts`: `PairHandlerOptions.onWrongCode`,
+  called in `spend` only for `invalid_code` (never `used`/`update_app`).
+- `packages/daemon/src/device-accept.ts`: `AcceptDeviceDeps.onWrongPairingCode`,
+  forwarded as `onWrongCode`.
+- `relay-link.ts`, `ws-server.ts`: forward it next to `onAudit`.
+
+**CLI package**
+- `review-pairing.ts` (new, pure): the constants, `ReviewState` + its 0600
+  atomic persistence contract, `readReviewStateText`, `parseCodeFile`,
+  `checkStart`, `reserve`, `noteWrongCode`; the digest only, never the code.
+- `review-pairing-run.ts` (new, I/O): `planReviewStart` (flags → `none` /
+  `refuse` / `closed` / `open`, all refusals text, no code echoed),
+  `startReviewPairing` (state + paste line at 0600, the `pairCommand` loop with
+  the review grant, `reserve` on accept, the `review-pairing` /
+  `-closed` / `-accepted` audit lines). Its `ReviewPlan` union is named apart
+  from `review-pairing.ts`'s start verdict.
+- `pair.ts`: `PairOptions.review`; `code`/`ttlMs` from it; the review branch in
+  `answerClaim` **before** the `ask === undefined` decline; `answerReviewClaim`
+  checks `pairAbort`, then expiry, then `reserve` → `writes.add` → audit →
+  `writes.decide(true)`.
+- `serve.ts`: `ServeOptions.onWrongPairingCode`, forwarded like `onAudit`.
+- `flags.ts`: the three daemon values and the `pair`/`pair-code-file` conflict;
+  nothing added to the usage line.
+- `launch-flags.ts`: the three flags in `LAUNCH_FLAGS` (pod refusal) and the
+  `--pair-until`/`--pair-max` needs `--pair-code-file` orphan check.
+- `main.ts`: `planReviewStart` before `startDaemon` (a`refuse` is
+  `daemon.start_failed`, exit 1, nothing bound or written), the late-bound
+  `onWrongPairingCode` closure, and the runner started after `listen` with
+  `pairAbort.signal`; a `closed` plan logs `review-pairing-closed` and starts no
+  window.
+
+**Docs**
+- `docs/ops/app-review-computer.md` (new): the runbook — disposable server and
+  rootless podman, the Containerfile, the config dir on a named volume, the model
+  key via `apiKeyCommand`, the sample project and session, the code generation
+  with `tr`, the start command, the paste line, the review notes, the audit
+  lines, the recovery and the teardown. No hosts, addresses or keys.
+
+**Tests (all green, run per slice, then together)**
+- `packages/cli/test/review-pairing.test.ts` — 21 (pure + runner level: 0600
+  state and line, restart keeps the count, the 100th wrong code closes and
+  aborts).
+- `packages/cli/test/pair.test.ts` — 38 (incl. (a) auto-accept with no `ask` and
+  the order reserve → registry → decision, one audit line; (b) N+1 refused with
+  an unchanged registry; (c) after `until` refused; (d) no grant → declined even
+  with the review state on disk).
+- `packages/cli/test/launch-flags.test.ts` — 16 (conflict, orphan, pod refusal).
+- `packages/cli/test/main.test.ts` — `-t "review computer"`, 3 (every refusal
+  before `startDaemon`, a malformed state untouched; a normal daemon writes no
+  state; `--help`/usage hide the flags).
+- `packages/daemon/test/ws-device-route.test.ts` — `-t "wrong-code seam"`, 1.
+- `packages/cli/test/review-pairing-journey.test.ts` — 1, the core journey
+  (below).
+
+Together: `76 pass / 0 fail` across the four CLI files; the daemon seam 1/1.
+
+**Mutations (shown red, then reverted)**
+- No review branch in `answerClaim` → (a) red, and the journey times out at
+  pairing (`PairingRefused: the computer did not answer in time`, ~5.2 s).
+- `reserve` without the cap check → (N+1) red.
+- `noteWrongCode` without the ceiling → the ceiling test red.
+- `pairing-handler` without the `onWrongCode` call → the seam test red.
+
+**Journey — as built.** A real `startDaemon` on loopback with a local relay, the
+runner wired exactly as `main` wires it. The fake phone reads
+`review-pairing.line`, `parsePairingPayload` → `pairDevice` (real
+`perProject: true`), with nobody answering; the acceptance audit line is on the
+log and `state.accepted[0].id` is the new device. It then dials `/e2e` as the
+device, `initialize` OK, `session/open {create: true}`, and that id is in
+`session/list`. Asks stay the daemon broker's; auto-accept is off; the daemon
+writes the session.
+
+**Drift from Implementation**
+- **`session/new` no longer exists** (protocol: replaced by `session/open`), so
+  the journey opens `session/open {create: true}` and asserts the id is returned
+  and listed by `session/list` (entry field `sessionId`, not `id`).
+- **(f) restart-keeps-the-count is tested at runner level**, not in
+  `main.test.ts`: the `startDaemon` spy hosts no window, so a restart there
+  could only assert that a plan was computed. The main-level claim it would need
+  (a window answering twice) lives in the runner test instead, where a real
+  `pairCommand` fake can claim.
+- **The wrong-code handler test** went into `ws-device-route.test.ts` (the plan's
+  alternative), not `pairing-responder.test.ts`, because the seam crosses the
+  WS device route.
+- **Every `--pair-code-file` refusal exits 1** through `daemon.start_failed`
+  (the plan only pinned the missing-file case), and none of them binds, writes
+  or echoes the code.
+- **Changelog:** none — the flags are hidden and no message a normal daemon
+  prints changed (checked: `pair.ts`'s only new output is the review branch's
+  own line, which a normal daemon never reaches).
+
 ## Review

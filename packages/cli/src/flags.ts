@@ -149,6 +149,12 @@ export const ARGS = {
       "mcp-asks": {},
       // `--path <dir>` = `cd <dir> && tentacle daemon` (docs/feat/remote-access-pair.md OD8).
       path: {},
+      // The review computer's one-time pairing code (docs/feat/review-pairing-code.md):
+      // HIDDEN (never in `--help` or the usage line), refused on a pod daemon.
+      // `--pair-code-file` is the ONLY source of the code — never argv/env.
+      "pair-code-file": {},
+      "pair-until": {},
+      "pair-max": {},
       ...SESSION_MODEL,
     },
     // `serve --address <url>`, repeatable: a LIST, as `pair`'s is (one value
@@ -178,7 +184,12 @@ export const ARGS = {
     optional: RESUME,
     // `--relay` and `--no-relay` say opposite things: refuse both rather than
     // pick one (a script that sets one and a user who opts out).
-    conflicts: [["relay", "no-relay"], ...RESUME_CONFLICTS],
+    conflicts: [
+      ["relay", "no-relay"],
+      // A review code auto-accepts; `--pair` asks a human. One or the other.
+      ["pair", "pair-code-file"],
+      ...RESUME_CONFLICTS,
+    ],
     positional: { min: 0, max: 0 },
   },
   run: {

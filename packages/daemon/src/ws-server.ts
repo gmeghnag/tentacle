@@ -35,6 +35,8 @@ export interface WsServerOptions {
   readonly onError?: (error: Error) => void;
   /** One line per connection open/close/auth-failure, for the operator. */
   readonly onAudit?: (line: string) => void;
+  /** One wrong pairing code on this route's legs (the review budget; see `AcceptDeviceDeps`). */
+  readonly onWrongPairingCode?: () => void;
   /**
    * Close a socket silent for this long (seconds, 1–960; default 60). Pings are
    * always on, so a healthy client's pong keeps it open however idle; a dead or
@@ -567,6 +569,7 @@ export function startWsServer(options: WsServerOptions): RunningServer {
       isClosed: () => channel.isClosed(),
       ...(options.onError ? { onError: options.onError } : {}),
       ...(options.onAudit ? { onAudit: options.onAudit } : {}),
+      ...(options.onWrongPairingCode ? { onWrongPairingCode: options.onWrongPairingCode } : {}),
       ...(options.maxFrameBytes !== undefined ? { maxFrameBytes: options.maxFrameBytes } : {}),
       ...(options.hooksTrustPrecheck ? { hooksTrustPrecheck: options.hooksTrustPrecheck } : {}),
       ...(route.pairingCheckMs !== undefined ? { pairingCheckMs: route.pairingCheckMs } : {}),

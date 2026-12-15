@@ -49,7 +49,18 @@ export interface LaunchEnv {
 }
 
 /** The flags this plan owns: each is refused with a pod-daemon mode (OD9). */
-const LAUNCH_FLAGS = ["path", "pair", "remote-control", "continue", "resume"] as const;
+const LAUNCH_FLAGS = [
+  "path",
+  "pair",
+  "remote-control",
+  "continue",
+  "resume",
+  // The review computer's one-time code (docs/feat/review-pairing-code.md): a
+  // pod daemon persists nothing and nobody operates it, so it is refused there.
+  "pair-code-file",
+  "pair-until",
+  "pair-max",
+] as const;
 
 export function launchPlan(
   mode: "tui" | "daemon",
@@ -73,6 +84,14 @@ export function launchPlan(
     }
     if (bools.has("pair") && !env.canAsk) {
       return { ok: false, error: "--pair needs a terminal to confirm the phone" };
+    }
+    // `--pair-until` / `--pair-max` say what a review code means: they are not
+    // a window on their own (docs/feat/review-pairing-code.md).
+    if (!flags.has("pair-code-file")) {
+      const orphan = (["pair-until", "pair-max"] as const).find((flag) => flags.has(flag));
+      if (orphan !== undefined) {
+        return { ok: false, error: `--${orphan} needs --pair-code-file` };
+      }
     }
     if (bools.has("resume") && !flags.has("resume") && !env.canPick) {
       return { ok: false, error: "--resume needs an id here" };

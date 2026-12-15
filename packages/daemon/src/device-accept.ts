@@ -62,6 +62,12 @@ export interface AcceptDeviceDeps {
   readonly onError?: (error: Error) => void;
   /** One line per handshake outcome, for the operator. */
   readonly onAudit?: (line: string) => void;
+  /**
+   * One wrong pairing code (docs/feat/review-pairing-code.md): the review
+   * computer's persistent budget. Forwarded to every `PairHandler` this call
+   * builds; a normal daemon leaves it unset.
+   */
+  readonly onWrongPairingCode?: () => void;
   readonly maxFrameBytes?: number;
   /**
    * The host's own project-hooks answer, before the prompting client is asked
@@ -294,6 +300,7 @@ export function acceptDevice(channel: ByteCarrier, deps: AcceptDeviceDeps): Devi
               remoteStatic: secure.remoteStatic,
               remotePqId: secure.remotePqId,
               ...(deps.onAudit ? { onAudit: deps.onAudit } : {}),
+              ...(deps.onWrongPairingCode ? { onWrongCode: deps.onWrongPairingCode } : {}),
               close: () => channel.close(),
             });
             principal = { kind: "pairing", pair };

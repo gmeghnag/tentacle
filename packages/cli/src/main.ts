@@ -223,6 +223,7 @@ import { quitExitLine, settledQuitClose } from "./quit-exit.ts";
 import { launchRelay, relayMain, type spawnRelayProcess } from "./relay.ts";
 import { AnswerSplit } from "./render.ts";
 import { openHosted, openOnDaemon } from "./resume-hosted.ts";
+import { type ReviewRunner, planReviewStart, startReviewPairing } from "./review-pairing-run.ts";
 import { runModelPlan } from "./run-model.ts";
 import {
   RELAY_SUBCOMMAND,
@@ -259,7 +260,7 @@ import { serveModelNotice } from "./serve-model-notice.ts";
 import { relayChoice, relaySectionOf } from "./serve-relay.ts";
 import { awaitServeShutdown } from "./serve-signals.ts";
 import { ensureDaemon } from "./serve-start.ts";
-import { startDaemon, startStdioDaemon } from "./serve.ts";
+import { daemonStoreDir, startDaemon, startStdioDaemon } from "./serve.ts";
 import { autoAcceptOf, routingAutoAccept, seedAutoAcceptOf } from "./session-auto-accept.ts";
 import { seedCapabilitiesOf } from "./session-capabilities.ts";
 import { laptopSessionStore } from "./session-dirs.ts";
@@ -2073,6 +2074,28 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       }
       reopen = chosen.reopen;
     }
+    // The review computer's one-time code (docs/feat/review-pairing-code.md):
+    // the flags are HIDDEN, the code comes from a 0600 file only, and every
+    // refusal happens BEFORE `startDaemon` — nothing bound, nothing written.
+    // `reviewRunner` is late-bound: the daemon's wrong-code closure is passed at
+    // start, the runner itself starts once the daemon listens (the lock is held).
+    let reviewRunner: ReviewRunner | undefined;
+    const review = planReviewStart({
+      codeFile: flags.get("pair-code-file"),
+      untilFlag: flags.get("pair-until"),
+      maxFlag: flags.get("pair-max"),
+      storeDir: daemonStoreDir(config),
+    });
+    if (review.kind === "refuse") {
+      err(
+        say.error("daemon.start_failed", {
+          what: "Couldn't start the daemon",
+          why: review.message,
+          exit: 1,
+        }),
+      );
+      return 1;
+    }
     let token: string | undefined;
     let limits: ServeLimits;
     let a2a: ServeA2AOptions | undefined;
@@ -2135,6 +2158,11 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         ...(reopen !== undefined ? { reopen } : {}),
         // The daemon's log (eval Q4): `HH:MM:SS <event> k=v`; an audit line is the event (OD1).
         onAudit: (line) => err(say.log("daemon.log", line, {}, new Date())),
+        // The review computer's wrong-code budget (docs/feat/review-pairing-code.md):
+        // a normal daemon passes nothing, so the handler has no hook at all.
+        ...(review.kind === "open"
+          ? { onWrongPairingCode: () => reviewRunner?.onWrongCode() }
+          : {}),
         onError: (error) =>
           err(say.log("daemon.log", "turn-error", { why: error.message }, new Date())),
         onNotice: (line) => err(say.log("daemon.log", "notice", { text: line }, new Date())),
@@ -2198,6 +2226,36 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         }).catch((error: unknown) => {
           err(say.warning("pair.failed", { what: "Couldn't pair", ...whyOf(error) }));
         });
+      }
+      // The review computer (docs/feat/review-pairing-code.md): one window at a
+      // time with the operator's code, re-opened after each acceptance, until the
+      // date or N — no human at the computer. A closed/used-up state starts the
+      // daemon with NO window (the reviewer's already-paired phone keeps working).
+      if (review.kind === "open") {
+        reviewRunner = startReviewPairing({
+          configDir: config.configDir,
+          storeDir: daemonStoreDir(config),
+          projectDir: config.cwd,
+          code: review.code,
+          until: review.until,
+          state: review.state,
+          signal: pairAbort.signal,
+          say,
+          err,
+          ...(config.relay !== undefined ? { relay: config.relay } : {}),
+        });
+      } else if (review.kind === "closed") {
+        err(
+          say.log(
+            "daemon.log",
+            "review-pairing-closed",
+            {
+              reason: review.state.closed ?? "used",
+              used: `${review.state.accepted.length}/${review.state.max}`,
+            },
+            new Date(),
+          ),
+        );
       }
       await shutdown.done;
       shutdown.dispose();
