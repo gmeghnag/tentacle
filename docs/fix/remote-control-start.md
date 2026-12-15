@@ -344,4 +344,42 @@ is the orchestrator's; no protocol schema changed (no `protocol.d/` note, no
 
 ## Review
 
-*— pending*
+*— claude-opus-5-5, 2026-12-15*
+
+**Verdict: APPROVE-WITH-NITS.** No HIGH/MEDIUM finding.
+
+**Gate (this reviewer):** touched files (`serve-start`, `daemon-dial`, `serve-mcp`,
+`serve-persistence`, `remote-control.live`) 61 pass · 1 skip (opt-in live) · 0 fail;
+`bun run lint` clean; `bun run typecheck` clean. Full `bun run test` and the opt-in
+live run were NOT re-run here (the live run needed an approval not given); Execution
+records the live run `1 pass`.
+
+**Mutations (each reverted; `git status` clean after):** M1 drop `{ token }` from the
+dial → 2 daemon-dial tests red; M2 no `lastProgressAt` reset on growth → (d) red;
+M3 append the token to the mismatch reason → leak test red; M4 drop `status` from
+`ensure` → relay/status test red. All non-vacuous.
+
+**Premises checked:** env token via `envRemoteToken` shared by `resolveToken` (TRUE);
+child env `{ ...env, TENTACLE_CONFIG_DIR }`, no token in argv (TRUE); `ws-channel.ts`
+sends header AND `?token=`, but every error text uses the original `url`, not the
+`target` with the query (`ws-channel.ts:224-229`) — no echo path (TRUE); `acp.ts:274`
+shares `dialProjectDaemon` (TRUE).
+
+**Attacks tried:** token leak via error/URL (none); mismatch vs refusal split on
+`token === undefined` (correct, FM 3/4); daemon without token dialled with one
+(server ignores, FM 5); status routing — hop row and ACP stderr only, never stdout
+(§7 holds); privacy grep of the diff for IPs/user/host/key paths (only `127.0.0.1`
+in tests).
+
+**Nits (low):**
+1. `serve-pick.ts:19` `DAEMON_TOKEN_REFUSAL` still advises «start it on loopback
+   without --token» — now the stronger fix is «set TENTACLE_REMOTE_TOKEN»; the hint
+   steers to a weaker daemon.
+2. `serve-start.ts:349` baseline size is read AFTER the spawn (plan: before). Harmless
+   in practice (a child cannot write before the next sync line), but a drift.
+3. `acp.ts:277` with D3 (no overall cap) the ACP stderr gets one status line per
+   second for the whole start; acceptable, noisy.
+
+**Executor:** followed the plan closely, red-first tests and mutations stated hold up.
+Reviewer is the same model as the plan author (not the executor): shared blind spots
+on the plan's design choices may survive.
