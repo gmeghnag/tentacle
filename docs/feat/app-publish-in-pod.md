@@ -437,3 +437,19 @@ All three were run at once: 7 fail. The executor's (a)–(d) mutations were not 
 **Regressions on the diff:** none. Real configs always have `apps` (schema defaults), so the guard changes nothing in production: the feature is still enabled by the laptop's `apps.enabled`.
 
 **Still open:** the live use on a real pod (AGENTS §10). The owner must do it; the task stays in `execution` until then.
+
+### Round 2 (post-merge gate re-check)
+
+*— claude-opus-5-5, 2026-12-15*
+
+**Verdict: APPROVE.** This checks the orchestrator's post-merge finding: `pod-apps-journey.test.ts:389`, T7 relay, failed with «not available in this session».
+- `HostedSession.modelLink()` passes `requestAppsPublish` and `requestAppsUnpublish` through to the serving connection (`packages/daemon/src/hosted-session.ts:3022-3041`). `appsProxyLinkOf` therefore gets a link, and a relay answers «no one to ask».
+- The latest commit (`cbe574b67`) changes only the doc. The code fix is in `53a4221c8`, which I verified at HEAD.
+
+**Mutation:** dropping the `requestAppsPublish` forwarding makes `pod-apps-journey` fail (6 fail, 6 pass): T7 relay, T2 allow and deny, both T6 tests, and T8. Reverted; `git status` is clean.
+
+**Gate at HEAD (main merged):** `bun run test` → 27536 pass / 24 skip / 0 fail. Lint clean (3674 files); typecheck clean (0 `error TS`).
+
+**Regressions:** none found. The forwarding adds nothing of the pod's own: it is the laptop connection's existing request, and the session id is set by `appsProxyLinkOf`.
+
+**Still open:** the live use on a real pod (AGENTS §10). The owner must do it; the task stays in `execution`.
