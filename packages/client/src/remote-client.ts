@@ -72,6 +72,7 @@ import {
   type DeviceWebRevokeResult,
   type DocumentContent,
   DomainErrorCode,
+  type HandoverCarry,
   type HistoryCut,
   type HooksTrustParams,
   type HooksTrustResult,
@@ -110,6 +111,7 @@ import {
   type RenameResult,
   type ScheduleDeleteResult,
   type ScheduleRow,
+  type ScheduledJobWire,
   type SeedTitle,
   type SendNowMessage,
   type SendNowTarget,
@@ -1796,6 +1798,8 @@ export class RemoteClient {
        * worker — a laptop's history never goes to another daemon.
        */
       readonly apps?: readonly AppRecord[];
+      /** The wakes a hand-over carried in (docs/feat/hop-carry-schedules.md D5). */
+      readonly schedules?: readonly ScheduledJobWire[];
     } = {},
   ): RemoteSession {
     return new RemoteSession(
@@ -1808,6 +1812,7 @@ export class RemoteClient {
       this.daemonWakes,
       opts.capabilities,
       opts.apps,
+      opts.schedules,
     );
   }
 
@@ -2710,6 +2715,8 @@ export class RemoteClient {
     capabilities?: SessionCapabilitiesWire,
     /** The resumed record's published apps: the worker's create takes them. */
     apps?: readonly AppRecord[],
+    /** The wakes a hand-over carried in (docs/feat/hop-carry-schedules.md D5). */
+    schedules?: readonly ScheduledJobWire[],
   ): Promise<string> {
     const seed = messages ?? [];
     // The switches it starts with (docs/feat/session-capabilities.md S3b): the
@@ -2728,6 +2735,7 @@ export class RemoteClient {
       ...this.takeSeedAutoAccept(),
       ...(caps ? { capabilities: caps } : {}),
       ...(apps !== undefined && apps.length > 0 ? { apps: [...apps] } : {}),
+      ...(schedules !== undefined && schedules.length > 0 ? { schedules: [...schedules] } : {}),
     };
     if (sessionId === undefined) {
       const gen = this.gen;
@@ -2827,6 +2835,17 @@ export class RemoteClient {
       this.sessions.delete(sessionId);
       this.kick();
     }
+  }
+
+  /**
+   * Pause (`on`) or resume this session's armed scheduled wakes
+   * (docs/feat/hop-carry-schedules.md D3): `on` answers the carry AS OF the
+   * hold — the wakes and auto-accept a hand-over moves — and `off` re-arms the
+   * same table. Honoured by the in-process worker's host only; a refused / absent
+   * session rejects (`UnknownSession`).
+   */
+  async holdSession(sessionId: string, on: boolean): Promise<HandoverCarry> {
+    return (await this.call(this.peer, Method.Hold, { sessionId, on })) as HandoverCarry;
   }
 
   /**

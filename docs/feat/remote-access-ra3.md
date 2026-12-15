@@ -125,6 +125,14 @@ No `saveConfirmedFor` after the adopt: the daemon's claim IS the save (it wrote 
 
 **9. Auto-accept.** Off after both directions: the adopt opens with it off (U0c D8) and the hop's commit turns it off (D9, `hop-runtime.ts:61-64`). RA3′ does NOT carry the switch with `session/set_auto_accept`: a switch never comes back on silently, and on the daemon it would keep approving after the TUI leaves (`remote-access.md` Review risks).
 
+> **Reversed by `docs/feat/hop-carry-schedules.md` (D6).** The switch IS carried
+> with the session, both ways, in the hand-over's carry (`session/hold` → the
+> ownership marker → `session/open{adopt}`) — never through
+> `session/set_auto_accept`. On a daemon that cannot share it, the moved line
+> says `auto-accept could not move — it is off` instead of losing it silently.
+> A fired wake's turn is still never the owner's, so the switch buys it nothing
+> (`autoaccept-wake-turns.md`).
+
 **10. AGENTS §7 persistence — one sentence** (U0c D9 deferred it here; a description of the shipped path, not a weakening — flagged for the orchestrator): after "an unreadable or unknown sidecar → nobody writes it." add: "A session changes writer class only by a hand-over at an idle boundary: the laptop writes the `host: "daemon"` marker under the lock and the daemon claims it (`session/open{adopt}`); back, the daemon writes the `host: "laptop"` marker as its last write (`session/release`). A TUI on the daemon (`/remote-control`) saves nothing for that uid."
 
 #### Orchestrator decisions
@@ -139,8 +147,13 @@ No `saveConfirmedFor` after the adopt: the daemon's claim IS the save (it wrote 
 | D6 | A lost release answer | `ownerOf` re-read decides | retry `release`: `UnknownSession` after a landed release reads as failure |
 | D7 | Failure after a landed release | stop with a `--resume` hint; the file is complete | re-expose (second hand-over in a failure path) |
 | D8 | Worker busy facts before the flip | measured by the orchestrator from ONE `session/list` (running, jobs incl. sub-agents, schedules); a `null` is a refusal | rely on `hopPlan` (unwired), or carry schedules (the laptop log has none; U0c D7) |
-| D9 | Schedules across the hop (the eval's "unverified") | never cross: refused both ways (worker side D8, daemon side `ReleaseRefused{schedules}`) | migrate them: no carrier in the laptop log |
-| D10 | Auto-accept after the hop | off both ways | carry with `set_auto_accept` |
+
+> **D8's `schedules` term is reversed** by `docs/feat/hop-carry-schedules.md`
+> (D3/D4): an armed wake is no longer a refusal on the worker side. The table
+> is PAUSED (`session/hold`) and carried, so `running` and `jobs` remain the
+> only busy facts the orchestrator refuses on.
+| D9 | Schedules across the hop (the eval's "unverified") | **REVERSED** (`docs/feat/hop-carry-schedules.md` D3/D4/D5): the table crosses with the session — paused on the source (`session/hold`), carried in the ownership marker, armed on the target at the SAME `nextAt` (an overdue slot catches up ONCE) | ~~never cross: refused both ways (worker side D8, daemon side `ReleaseRefused{schedules}`)~~ |
+| D10 | Auto-accept after the hop | **REVERSED** (`docs/feat/hop-carry-schedules.md` D6): ON is carried both ways, in the same carry; a target that cannot share it leaves it OFF and the moved line says so (design 9 above) | ~~off both ways~~ / carry with `set_auto_accept` (still rejected) |
 | D11 | `none` daemon | one refusal naming `tentacle daemon` (RA4 adds the start) | start it here: RA4's scope |
 | D12 | Changelog | none (unreachable until RA5) | a fragment about unreachable code |
 | D13 | `hopPlan` wiring | RA5 calls it at the command (with `attachedOthers` from `ownUse`); RA3′'s `hopMode` + 3b + the daemon's release refusals are the safety | wire the feed here: RA5's command surface |

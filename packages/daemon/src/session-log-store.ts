@@ -48,6 +48,7 @@ import {
 import { type ChatMessage, subagentLoadNotes, workflowLoadNotes } from "@tentacle/core";
 import {
   type ArtifactMeta,
+  type HandoverCarry,
   type KnownLogEntry,
   type LogCursor,
   type SessionTitle,
@@ -238,7 +239,7 @@ type Op =
   | { readonly kind: "dropState" }
   | { readonly kind: "forget" }
   /** Hand the session to the daemon: write the `host: "daemon"` marker, drop the writer state. */
-  | { readonly kind: "handToDaemon" }
+  | { readonly kind: "handToDaemon"; readonly carry?: HandoverCarry }
   /** Take it back from a hand-over: the `host: "laptop"` marker, only while the daemon has not claimed. */
   | { readonly kind: "takeBack"; readonly head: LogCursor }
   /** The daemon's side of the hand-over: the marker becomes a unit, only if it is still the expected one. */
@@ -456,11 +457,11 @@ export class LogSessionStore {
    * parse, holds no entry, or has a turn open (a hand-over happens at an idle
    * boundary). The laptop keeps writing its own session until the daemon claims.
    */
-  handToDaemon(id: string): Promise<LogCursor> {
+  handToDaemon(id: string, carry?: HandoverCarry): Promise<LogCursor> {
     if (!this.laptop) {
       return Promise.reject(new Error("only a laptop view hands a session to the daemon"));
     }
-    return this.enqueue(id, { kind: "handToDaemon" });
+    return this.enqueue(id, { kind: "handToDaemon", ...(carry !== undefined ? { carry } : {}) });
   }
 
   /**
@@ -511,6 +512,29 @@ export class LogSessionStore {
       return "unknown";
     }
     return sidecarOwner(await this.readSidecar(id), id);
+  }
+
+  /**
+   * `ownerOf`, plus the hand-over `carry` a `host: "laptop"` marker holds
+   * (docs/feat/hop-carry-schedules.md D5.3): ONE re-read, for a hop whose
+   * release answer was lost and for the carry itself after a release landed.
+   * The carry is present only on a laptop marker that moved one (v9).
+   */
+  async hopOwner(
+    id: string,
+  ): Promise<{ readonly owner: SessionOwner | "unknown"; readonly carry?: HandoverCarry }> {
+    if (!isValidSessionId(id)) {
+      return { owner: "unknown" };
+    }
+    const read = await this.readSidecar(id);
+    const owner = sidecarOwner(read, id);
+    if (owner !== "laptop" || read.status !== "text") {
+      return { owner };
+    }
+    const parsed = parseStateFile(read.text, id);
+    const carry =
+      parsed.ok && parsed.value.kind === "marker" ? parsed.value.marker.carry : undefined;
+    return { owner, ...(carry !== undefined ? { carry } : {}) };
   }
 
   /**
@@ -738,8 +762,9 @@ export class LogSessionStore {
         else if (op.kind === "aside") await this.asideLocked(id, op.reason, hold);
         else if (op.kind === "dropState") await rm(this.stateFile(id), { force: true });
         else if (op.kind === "forget") this.writers.delete(id);
-        else if (op.kind === "handToDaemon") return await this.handOverLocked(id, hold);
-        else if (op.kind === "takeBack") await this.takeBackLocked(id, op.head, hold);
+        else if (op.kind === "handToDaemon") {
+          return await this.handOverLocked(id, hold, op.carry);
+        } else if (op.kind === "takeBack") await this.takeBackLocked(id, op.head, hold);
         else if (op.kind === "claim") await this.claimLocked(id, op.expect, op.sidecar, hold);
         else if (op.kind === "blob") {
           await this.blobs.write(id, op.blobId, op.bytes, op.tool === true ? { tool: true } : {});
@@ -1528,7 +1553,11 @@ export class LogSessionStore {
    * are `OwnerRefusedError`s — one category for "nothing was written, and here
    * is why", so a caller never mistakes a refusal for a failed I/O write.
    */
-  private async handOverLocked(id: string, hold: RenameHold): Promise<LogCursor> {
+  private async handOverLocked(
+    id: string,
+    hold: RenameHold,
+    carry?: HandoverCarry,
+  ): Promise<LogCursor> {
     const file = this.file(id);
     const short = id.slice(0, 8);
     const pending = this.writers.get(id)?.forks;
@@ -1558,7 +1587,16 @@ export class LogSessionStore {
       );
     }
     const head: LogCursor = { seq: tip.seq, id: tip.id };
-    await this.writeStateLocked(id, encodeOwnerMarker({ id, host: "daemon", logHead: head }), hold);
+    await this.writeStateLocked(
+      id,
+      encodeOwnerMarker({
+        id,
+        host: "daemon",
+        logHead: head,
+        ...(carry !== undefined ? { carry } : {}),
+      }),
+      hold,
+    );
     this.writers.delete(id);
     return head;
   }

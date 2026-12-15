@@ -59,6 +59,8 @@ import {
   type DeviceWebRevokeResult,
   type EnqueueParams,
   type EnqueueResult,
+  type HoldParams,
+  type HoldResult,
   type HooksTrustParams,
   type HooksTrustResult,
   type InitializeParams,
@@ -611,6 +613,13 @@ export class Connection {
           .then((unarchived): UnarchiveResult => ({ unarchived }));
       case Method.Release:
         return this.releaseSession(params as ReleaseParams);
+      // Synchronous, holds no lock (AGENTS §7): it pauses or re-arms ONE timer
+      // (docs/feat/hop-carry-schedules.md D3). Only the in-process worker calls it.
+      case Method.Hold: {
+        const { sessionId, on } = params as HoldParams;
+        const carry: HoldResult = this.lookup(sessionId).hold(on === true);
+        return carry;
+      }
       case Method.Prompt:
         return this.prompt(params as PromptParams, context?.signal);
       case Method.Compact:

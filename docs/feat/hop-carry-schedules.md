@@ -274,4 +274,108 @@ Red before green: each test below fails on current `main` (the refusal, or off).
 
 ## Execution
 
+*— claude-opus-5-5, 2026-12-15*
+
+As built, in dependency order (protocol → daemon → client → cli → docs/tests).
+
+**The carry, end to end.** `ScheduledJobSchema`/`HandoverCarry` + `session/hold`
+(`HoldParams`/`HoldResult`) and `OpenParams.schedules` in the protocol;
+`ReleaseRefusedReason` loses `schedules`; the daemon state file goes to v9
+(`OwnerMarker.carry` + `MARKER_CARRY_KEYS`, an empty carry still encoded exactly
+as v6); the persister merges the marker's carry into the claimed sidecar on
+`adopt` and writes it on `release`; `HostedSession.hold/seedSchedules` pause and
+re-arm the table as of the hold; `session-hop` does D4 (hold, then `ownUse`),
+D5 (`staysHere`/adopt-failure hold off) and D6 (the note when the target cannot
+share auto-accept). `LogSessionStore.handToDaemon(id, carry)` /
+`hopOwner(id) → {owner, carry}` and `RemoteClient.holdSession` /
+`openSession{schedules}` carry it; `LocalRuntime.hold` + `openSeeded{claim,carry}`.
+
+**One production fix outside the files list** (approved shape, needed for D6 both
+ways): `packages/client/src/remote-session.ts` `seedAutoAccept` gated on
+`this.autoAccept.shared()` — the daemon's FIRST snapshot — which a hop's fresh
+target has not sent yet, so the seed was silently dropped. It now gates on
+`this.client.sharedAutoAccept` (the TRUST bit), with the reason in a comment.
+
+**Drift from Implementation:** `HoldResultSchema` is GONE — the JSON-schema
+exporter refuses two exported names for one schema object
+(`schema exported under two names: HandoverCarry and HoldResult`), so `HoldResult`
+is a TYPE alias of `HandoverCarry` and `methods.ts` registers `HandoverCarrySchema`
+as the result. No wire change. Also: `hop-plan.ts`'s `ownUidVerdict` still counts a
+TARGET copy's armed wakes as "in use" — that is the "someone is using it" rule for
+a copy we would have to close, not the source-side refusal D3 reverses. Left as is.
+
+### Slices
+
+1. **D3–D6 on the facade — DONE.** `packages/cli/test/remote-control-hop.test.ts`,
+   describe «D4/D5 the wakes and the auto-accept travel WITH the session», 7 rows:
+   an armed recurring wake moves at the SAME `nextAt` and fires on the daemon, then
+   again on the worker after the hop back; a lost adopt answer + a taken-back file →
+   the worker keeps its wakes exactly once; a lost adopt answer the daemon CLAIMED →
+   the daemon keeps them, the worker none; a lost release answer → the carry is read
+   off the marker and the worker arms the SAME slot; auto-accept on → on both ways;
+   a target that cannot share it → off + `auto-accept could not move — it is off`;
+   an overdue slot catches up ONCE on the target, then again ONCE back home. The rig
+   gained `SchedSeam` (one clock + timers a test never runs), `shares`/`initialTrust`
+   /`localTrust`, `firedIn(seen)`, and the T4(b) «armed wake → refused» row was
+   removed with the behaviour it pinned. `rig` bug found and fixed while writing it:
+   the default owner dropped the carry (`handToDaemon(uid)`), now `(uid, carry)`.
+2. **The marker carries it — DONE.** `packages/daemon/test/release-adopt.test.ts`,
+   describe «T7 the hand-over carry», 4 rows: the marker's carry merged into the
+   CLAIMED sidecar (schedules + autoAccept, armed at the same slot); a release writes
+   it into the laptop v9 marker and an empty carry stays a plain v6; pure rules
+   (empty carry byte-identical to v6, v6+carry refused, v9-with-empty-carry refused,
+   v9 unknown to an older build's 8-key list — pinned via a v10 refusal).
+3. **The journey (AGENTS §8) — DONE.** `remote-control-hop.test.ts`, describe «J1
+   core journey»: the owner arms a recurring wake in the TUI (the worker), runs
+   `/remote-control`, and a PHONE — a real `RpcPeer` on a real `Connection`, its real
+   `initialize` capabilities — attaches to the daemon and sees the wake's turn start
+   and end there. Asserted: `turn_start` prompt `[scheduled sc-1 · every 10m · fire
+   1] check CI` with `schedule {id, spec, fire:1, at: slot}` then `turn_end` for the
+   same turn; the laptop worker's model saw nothing; `hosted.autoAccept === true`
+   (carried) yet `desktopAuto(wakeTurnId) === false` while the phone's OWN prompt in
+   the same session gets `true` (so the cross-cutter is proved both ways); one file,
+   no aside. The verdict is read IN FLIGHT by the daemon's model, which waits for the
+   phone to name the turn (`untilAsync`, never a sleep).
+4. **`protocol.json` — DONE, regenerated** with `bun run schema:export` (never
+   hand-edited): +167 lines. Two protocol tests were updated with it: the R4 reason
+   list (`schedules` gone) and two new JSON-schema fixture sets (`session~1hold`
+   params/result, `open{schedules,autoAccept}`).
+5. **RA3 reversed — DONE.** `docs/feat/remote-access-ra3.md`: design 9, D8's
+   `schedules` term, D9 and D10 marked reversed by this doc, each saying what now
+   happens instead.
+6. **Changelog — DONE.** `changelog.d/hop-carry-schedules.changed.md`, one bullet.
+
+### Mutations (each RED before green, then reverted)
+
+| Slice | Mutation | Where it went red |
+|---|---|---|
+| 1 | `staysHere` without its `hold off` | the taken-back row's slot never fires (timeout) |
+| 1 | `adopt` merges `carrying(record, undefined)` | the claimed-side row arms no table |
+| 1 | `release` marker without `carryOf(record)` | the lost-answer row comes back empty |
+| 1 | `hold(true)` answering `{}` | the same-slot row: no table on the daemon |
+| 1 | `restore`/`seedSchedules` re-basing `nextAt` off `now` | the overdue row (both directions) |
+| 2 | `adopt` skips the merge | A7 |
+| 2 | `release` writes no carry | R7 |
+| 2 | `encodeOwnerMarker` stamping v9 always | C1 |
+| 3 | `hold(true)` answering `{}` | J1, `daemon?.autoAccept` line |
+| 3 | `hold` carrying no `schedules` | J1, the armed-table line |
+| 3 | the fire's `turn_start` loses its `schedule` ref | J1, `start.schedule` |
+| 3 | `desktopAuto` dropping the `ownerTurns` test | J1, `witness.desktop` `[false…]` |
+
+### Gate (per-slice files, not the whole repo — AGENTS §4 forbids the full run here)
+
+- `bun run schema:export` → `wrote packages/protocol/schema/protocol.json` (+167).
+- `bun test packages/protocol/test` → **735 pass / 0 fail**.
+- `bun test packages/daemon/test/release-adopt.test.ts packages/daemon/test/session-release.test.ts` → **24 pass / 0 fail**.
+- `bun test packages/cli/test/remote-control-hop.test.ts` → **31 pass / 0 fail**.
+- `bun test packages/cli/test/resume-hosted.test.ts` → **9 pass / 0 fail**.
+- `bunx biome check --write` on all 22 changed TS/JSON files → clean (0 errors, 0 warnings).
+- `bunx tsc --noEmit -p packages/{client,daemon,cli}` → **0 errors in the files this task touched**. Pre-existing baseline noise remains elsewhere (missing `@tentacle/browser`/`@tentacle/config` module types, `RoutingAutoAccept.current`, the TUI's implicit `any`s); `bun test packages/client/test` likewise reports 3 `apps/mobile` `Cannot find module '@tentacle/core'` errors, which are outside CI's install (`--filter '!@tentacle/mobile'`).
+
+**Unverified by the agent (honest line):** the AGENTS §10 live use — one real
+`/remote-control` on the owner's device with a real armed wake and a phone
+watching it fire — plus the owner's full `bun run check`; and this carries the
+table between the laptop and a `serve` daemon only (a pod keeps nothing, by
+design).
+
 ## Review

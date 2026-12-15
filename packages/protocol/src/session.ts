@@ -2035,6 +2035,112 @@ export const SessionCapabilitiesSchema = z.object({
 });
 export type SessionCapabilitiesWire = z.infer<typeof SessionCapabilitiesSchema>;
 
+// --- a session hand-over's carry ---------------------------------------
+// What moves WITH a session between writer classes
+// (docs/feat/hop-carry-schedules.md): its armed scheduled wakes and its
+// auto-accept, which used to be refused / dropped at the hand-over. One shape
+// both ways, and it rides the OWNERSHIP MARKER (the hand-over's commit record),
+// never these frames alone.
+
+/** One `name=value` input of a scheduled workflow (core's `ScheduleWorkflowInput`). */
+const ScheduleWorkflowInputSchema = z.object({ name: z.string(), value: z.string() });
+
+/** The wire shape of one scheduled wake (core's `ScheduledJob`). */
+export interface ScheduledJobWire {
+  readonly id: string;
+  readonly kind: "every" | "at" | "daily";
+  readonly spec: string;
+  /** Set for `every`: the fixed interval. */
+  readonly intervalMs?: number;
+  /** Set for `daily`: the local wall-clock time, `HH:MM`. */
+  readonly daily?: string;
+  readonly prompt: string;
+  /** Present = start this workflow (no turn). */
+  readonly target?: {
+    readonly workflow: {
+      readonly name: string;
+      readonly inputs: readonly { readonly name: string; readonly value: string }[];
+      readonly hash: string;
+    };
+  };
+  /** The last fire of a workflow job. */
+  readonly last?: {
+    readonly at: number;
+    readonly outcome:
+      | "started"
+      | "skipped"
+      | "missed"
+      | "changed"
+      | "unapproved"
+      | "invalid"
+      | "unavailable";
+    readonly reason?: string;
+    readonly runId?: string;
+  };
+  readonly createdAt: number;
+  readonly expiresAt: number;
+  readonly nextAt: number;
+  readonly fires: number;
+  readonly failures: number;
+  readonly createdBy: string;
+}
+
+export const ScheduledJobSchema: z.ZodType<ScheduledJobWire> = z.object({
+  id: z.string().min(1),
+  kind: z.enum(["every", "at", "daily"]),
+  spec: z.string(),
+  /** Set for `every`: the fixed interval. */
+  intervalMs: z.number().positive().optional(),
+  /** Set for `daily`: the local wall-clock time, `HH:MM`. */
+  daily: z.string().optional(),
+  prompt: z.string().min(1),
+  /** Present = start this workflow (no turn). */
+  target: z
+    .object({
+      workflow: z.object({
+        name: z.string(),
+        inputs: z.array(ScheduleWorkflowInputSchema),
+        hash: z.string(),
+      }),
+    })
+    .optional(),
+  /** The last fire of a workflow job. */
+  last: z
+    .object({
+      at: z.number(),
+      outcome: z.enum([
+        "started",
+        "skipped",
+        "missed",
+        "changed",
+        "unapproved",
+        "invalid",
+        "unavailable",
+      ]),
+      reason: z.string().optional(),
+      runId: z.string().optional(),
+    })
+    .optional(),
+  createdAt: z.number(),
+  expiresAt: z.number(),
+  nextAt: z.number(),
+  fires: z.number().int().nonnegative(),
+  failures: z.number().int().nonnegative(),
+  createdBy: z.string(),
+});
+
+/** A hand-over's carry: empty (`{}`) when there is nothing to move. */
+export interface HandoverCarry {
+  readonly schedules?: readonly ScheduledJobWire[];
+  /** Present, and always `true`: an absent one is off. */
+  readonly autoAccept?: true;
+}
+
+export const HandoverCarrySchema: z.ZodType<HandoverCarry> = z.object({
+  schedules: z.array(ScheduledJobSchema).optional(),
+  autoAccept: z.literal(true).optional(),
+});
+
 export const OpenParamsSchema = z.object({
   /** Client-chosen id (so the client owns the persistence uid); absent → daemon-chosen. */
   sessionId: SessionIdSchema.optional(),
@@ -2080,6 +2186,14 @@ export const OpenParamsSchema = z.object({
    * takes them, and they come back offline. Every other host ignores them.
    */
   apps: z.array(AppRecordSchema).optional(),
+  /**
+   * The scheduled wakes of a session this open CREATES from the laptop's copy
+   * (docs/feat/hop-carry-schedules.md D5): they came with the hand-over, from
+   * the ownership marker that carried them, and re-arm at the SAME `nextAt`
+   * (an overdue slot fires once, like a restart's catch-up). Ignored by an
+   * attach and by any host that does not schedule (a pod).
+   */
+  schedules: z.array(ScheduledJobSchema).optional(),
   /**
    * Take over `sessionId`, which the LAPTOP handed to this daemon
    * (docs/feat/remote-access-u0c.md): the laptop flipped the session's
@@ -2553,6 +2667,22 @@ export type ReleaseParams = z.infer<typeof ReleaseParamsSchema>;
 export const ReleaseResultSchema = z.object({});
 export type ReleaseResult = z.infer<typeof ReleaseResultSchema>;
 
+// --- session/hold -------------------------------------------------------
+// Pause a session's armed scheduled wakes on the laptop before they are carried
+// to a daemon (docs/feat/hop-carry-schedules.md D3): from the hold on the
+// source never fires. `on: false` re-arms the same table (an overdue slot
+// catches up ONCE). Answered by any host; the in-process worker is the only
+// caller. A session that is closed or absent → `UnknownSession`.
+
+export const HoldParamsSchema = z.object({
+  sessionId: SessionIdSchema,
+  on: z.boolean(),
+});
+export type HoldParams = z.infer<typeof HoldParamsSchema>;
+
+/** The carry AS OF the hold (empty when this session has nothing to move). */
+export type HoldResult = HandoverCarry;
+
 /**
  * Why a `session/release` was refused (`ReleaseRefused`'s `data.reason`). Each
  * one is something `close` would otherwise SILENTLY destroy
@@ -2570,9 +2700,7 @@ export type ReleaseRefusedReason =
   /** Background sub-agents are still running. */
   | "children"
   /** Shell jobs are still running. */
-  | "jobs"
-  /** Schedules are still armed. */
-  | "schedules";
+  | "jobs";
 
 /** Every reason this build knows (a membership test, for forward compatibility). */
 export const RELEASE_REFUSED_REASONS: readonly ReleaseRefusedReason[] = [
@@ -2581,7 +2709,6 @@ export const RELEASE_REFUSED_REASONS: readonly ReleaseRefusedReason[] = [
   "attached",
   "children",
   "jobs",
-  "schedules",
 ];
 
 /** Narrow a `data.reason` off the wire (an unknown one is NOT a known reason). */

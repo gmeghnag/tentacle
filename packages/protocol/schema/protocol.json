@@ -2424,6 +2424,22 @@
       "enum": ["sequential", "read-only", "parallel"],
       "type": "string"
     },
+    "HandoverCarry": {
+      "additionalProperties": true,
+      "properties": {
+        "autoAccept": {
+          "const": true,
+          "type": "boolean"
+        },
+        "schedules": {
+          "items": {
+            "$ref": "#/$defs/ScheduledJob"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "HistoryCut": {
       "additionalProperties": true,
       "properties": {
@@ -2483,6 +2499,19 @@
       "required": ["reason", "type"],
       "type": "object",
       "x-event-class": "mandatory"
+    },
+    "HoldParams": {
+      "additionalProperties": true,
+      "properties": {
+        "on": {
+          "type": "boolean"
+        },
+        "sessionId": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": ["on", "sessionId"],
+      "type": "object"
     },
     "HooksTrustParams": {
       "additionalProperties": true,
@@ -4752,6 +4781,12 @@
         "reopen": {
           "type": "boolean"
         },
+        "schedules": {
+          "items": {
+            "$ref": "#/$defs/ScheduledJob"
+          },
+          "type": "array"
+        },
         "sessionId": {
           "$ref": "#/$defs/SessionId"
         },
@@ -6819,6 +6854,130 @@
         }
       },
       "required": ["at", "fire", "id", "spec"],
+      "type": "object"
+    },
+    "ScheduledJob": {
+      "additionalProperties": true,
+      "properties": {
+        "createdAt": {
+          "type": "number"
+        },
+        "createdBy": {
+          "type": "string"
+        },
+        "daily": {
+          "type": "string"
+        },
+        "expiresAt": {
+          "type": "number"
+        },
+        "failures": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "fires": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "intervalMs": {
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "kind": {
+          "enum": ["every", "at", "daily"],
+          "type": "string"
+        },
+        "last": {
+          "additionalProperties": true,
+          "properties": {
+            "at": {
+              "type": "number"
+            },
+            "outcome": {
+              "enum": [
+                "started",
+                "skipped",
+                "missed",
+                "changed",
+                "unapproved",
+                "invalid",
+                "unavailable"
+              ],
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "runId": {
+              "type": "string"
+            }
+          },
+          "required": ["at", "outcome"],
+          "type": "object"
+        },
+        "nextAt": {
+          "type": "number"
+        },
+        "prompt": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "spec": {
+          "type": "string"
+        },
+        "target": {
+          "additionalProperties": true,
+          "properties": {
+            "workflow": {
+              "additionalProperties": true,
+              "properties": {
+                "hash": {
+                  "type": "string"
+                },
+                "inputs": {
+                  "items": {
+                    "additionalProperties": true,
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "value": {
+                        "type": "string"
+                      }
+                    },
+                    "required": ["name", "value"],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": ["hash", "inputs", "name"],
+              "type": "object"
+            }
+          },
+          "required": ["workflow"],
+          "type": "object"
+        }
+      },
+      "required": [
+        "createdAt",
+        "createdBy",
+        "expiresAt",
+        "failures",
+        "fires",
+        "id",
+        "kind",
+        "nextAt",
+        "prompt",
+        "spec"
+      ],
       "type": "object"
     },
     "SchedulesUpdate": {
@@ -10842,6 +11001,14 @@
       },
       "result": {
         "$ref": "#/$defs/EnqueueResult"
+      }
+    },
+    "session/hold": {
+      "params": {
+        "$ref": "#/$defs/HoldParams"
+      },
+      "result": {
+        "$ref": "#/$defs/HandoverCarry"
       }
     },
     "session/job_kill": {

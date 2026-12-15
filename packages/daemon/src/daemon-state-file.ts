@@ -36,6 +36,8 @@ import {
 import {
   AttachmentsSchema,
   ChatMessageSchema,
+  type HandoverCarry,
+  HandoverCarrySchema,
   type LogCursor,
   MAX_ATTACHMENTS_PER_MESSAGE,
   MessageMediaSchema,
@@ -129,6 +131,14 @@ export const DAEMON_STATE_VERSION_UNTRUSTED = 7;
  * log's `media_message` is unchanged.)
  */
 export const DAEMON_STATE_VERSION_QUEUED_MEDIA = 8;
+/**
+ * 9: an OWNERSHIP MARKER that also CARRIES a hand-over `carry` (the armed
+ * scheduled wakes and the auto-accept that move with the session,
+ * docs/feat/hop-carry-schedules.md D2). Written ONLY when the carry is
+ * non-empty; an empty one stays v6 byte-identical. An older build reads v9 as
+ * an unknown version and refuses every write, its files untouched.
+ */
+export const DAEMON_STATE_VERSION_OWNER_CARRY = 9;
 /** The versions this build READS (a tail without refs is equally valid as either). */
 export const DAEMON_STATE_VERSIONS: readonly number[] = [
   DAEMON_STATE_VERSION_NO_MEDIA,
@@ -139,6 +149,7 @@ export const DAEMON_STATE_VERSIONS: readonly number[] = [
   DAEMON_STATE_VERSION_OWNER,
   DAEMON_STATE_VERSION_UNTRUSTED,
   DAEMON_STATE_VERSION_QUEUED_MEDIA,
+  DAEMON_STATE_VERSION_OWNER_CARRY,
 ];
 
 /** Which writer class owns a session on disk. */
@@ -147,7 +158,11 @@ export type SessionOwner = "daemon" | "laptop";
 /** A v6 state file: ownership only, no conversation state (U0a). */
 export interface OwnerMarker {
   readonly format: typeof DAEMON_STATE_FORMAT;
-  readonly schemaVersion: typeof DAEMON_STATE_VERSION_OWNER;
+  readonly schemaVersion:
+    | typeof DAEMON_STATE_VERSION_OWNER
+    | typeof DAEMON_STATE_VERSION_OWNER_CARRY;
+  /** The hand-over's carry, when this marker moved one (v9 only; never empty). */
+  readonly carry?: HandoverCarry;
   readonly id: string;
   readonly host: SessionOwner;
   readonly logHead: LogCursor;
@@ -461,13 +476,17 @@ function returnedRows(value: unknown, version: number): ReturnedEntry[] | null {
  */
 /** The text of an ownership marker for `marker` (compact JSON plus a newline, like `encodeSidecar`). */
 export function encodeOwnerMarker(marker: Omit<OwnerMarker, "format" | "schemaVersion">): string {
+  const carried =
+    marker.carry !== undefined &&
+    ((marker.carry.schedules?.length ?? 0) > 0 || marker.carry.autoAccept === true);
   return `${JSON.stringify({
     format: DAEMON_STATE_FORMAT,
-    schemaVersion: DAEMON_STATE_VERSION_OWNER,
+    schemaVersion: carried ? DAEMON_STATE_VERSION_OWNER_CARRY : DAEMON_STATE_VERSION_OWNER,
     id: marker.id,
     host: marker.host,
     logHead: { seq: marker.logHead.seq, id: marker.logHead.id },
     ...(marker.title !== undefined ? { title: marker.title } : {}),
+    ...(carried && marker.carry !== undefined ? { carry: marker.carry } : {}),
   })}\n`;
 }
 
@@ -511,8 +530,8 @@ export function parseStateFile(text: string, id: string): Result<StateFile> {
   // v6 is an OWNERSHIP MARKER, not the daemon's state (docs/feat/remote-access-u0a.md):
   // it carries no conversation state at all, so it is parsed on its own branch
   // and a key beyond its schema refuses the file (nothing may be dropped).
-  if (version === DAEMON_STATE_VERSION_OWNER) {
-    return parseOwnerMarker(value, id, { seq: head.seq as number, id: head.id });
+  if (version === DAEMON_STATE_VERSION_OWNER || version === DAEMON_STATE_VERSION_OWNER_CARRY) {
+    return parseOwnerMarker(value, id, { seq: head.seq as number, id: head.id }, version);
   }
   // Every earlier version is the DAEMON's own state, which never carries a
   // host: one there would be silently dropped and the file would load as the
@@ -688,27 +707,35 @@ export function parseStateFile(text: string, id: string): Result<StateFile> {
 
 /** The marker's keys, and nothing else: a v6 file that carries state is not ours. */
 const MARKER_KEYS = new Set(["format", "schemaVersion", "id", "host", "logHead", "title"]);
+/** v9 adds the hand-over carry (docs/feat/hop-carry-schedules.md D2). */
+const MARKER_CARRY_KEYS = new Set([...MARKER_KEYS, "carry"]);
 
-/** A v6 state file: `host` decides the owner, and any other key refuses it. */
+/** A v6 (or v9, with a carry) state file: `host` decides the owner, and any other key refuses it. */
 function parseOwnerMarker(
   value: Record<string, unknown>,
   id: string,
   logHead: LogCursor,
+  version: number,
 ): Result<StateFile> {
+  const carried = version === DAEMON_STATE_VERSION_OWNER_CARRY;
   if (value.host !== "daemon" && value.host !== "laptop") {
     return {
       ok: false,
       reason:
         value.host === undefined
-          ? `a schemaVersion ${DAEMON_STATE_VERSION_OWNER} state file has no "host"`
-          : `a schemaVersion ${DAEMON_STATE_VERSION_OWNER} state file has "host" ${JSON.stringify(value.host)}, not "daemon" or "laptop"`,
+          ? `a schemaVersion ${version} state file has no "host"`
+          : `a schemaVersion ${version} state file has "host" ${JSON.stringify(value.host)}, not "daemon" or "laptop"`,
     };
   }
-  const extra = Object.keys(value).find((key) => !MARKER_KEYS.has(key));
+  const keys = carried ? MARKER_CARRY_KEYS : MARKER_KEYS;
+  const extra = Object.keys(value).find((key) => !keys.has(key));
   if (extra !== undefined) {
     return {
       ok: false,
-      reason: `a schemaVersion ${DAEMON_STATE_VERSION_OWNER} state file carries unknown key "${extra}"`,
+      reason:
+        extra === "carry"
+          ? `a schemaVersion ${DAEMON_STATE_VERSION_OWNER} state file carries "carry" (it must be ${DAEMON_STATE_VERSION_OWNER_CARRY})`
+          : `a schemaVersion ${version} state file carries unknown key "${extra}"`,
     };
   }
   if (value.title !== undefined) {
@@ -717,17 +744,47 @@ function parseOwnerMarker(
       return { ok: false, reason: issue };
     }
   }
+  let carry: HandoverCarry | undefined;
+  if (value.carry !== undefined) {
+    const parsed = HandoverCarrySchema.safeParse(value.carry);
+    if (!parsed.success) {
+      return { ok: false, reason: '"carry" is malformed' };
+    }
+    // The sidecar's own validator and caps (D1): a table this build does not
+    // know refuses the whole file, never a half-loaded one (AGENTS §7).
+    const jobs =
+      parsed.data.schedules === undefined
+        ? undefined
+        : parseScheduleRecords(parsed.data.schedules, { workflowTargets: true });
+    if (jobs === null) {
+      return { ok: false, reason: 'the "carry"\'s "schedules" are malformed' };
+    }
+    const moved: HandoverCarry = {
+      ...(jobs !== undefined ? { schedules: jobs } : {}),
+      ...(parsed.data.autoAccept === true ? { autoAccept: true as const } : {}),
+    };
+    // An EMPTY carry is never v9 (D2): a v9 file that carries nothing would be
+    // a byte-identical twin of v6, and an older build would refuse it for nothing.
+    if ((moved.schedules?.length ?? 0) === 0 && moved.autoAccept !== true) {
+      return {
+        ok: false,
+        reason: `a schemaVersion ${version} state file carries an empty "carry"`,
+      };
+    }
+    carry = moved;
+  }
   return {
     ok: true,
     value: {
       kind: "marker",
       marker: {
         format: DAEMON_STATE_FORMAT,
-        schemaVersion: DAEMON_STATE_VERSION_OWNER,
+        schemaVersion: carried ? DAEMON_STATE_VERSION_OWNER_CARRY : DAEMON_STATE_VERSION_OWNER,
         id,
         host: value.host,
         logHead: { seq: logHead.seq, id: logHead.id },
         ...(value.title !== undefined ? { title: value.title as string | RecordTitle } : {}),
+        ...(carry !== undefined ? { carry } : {}),
       },
     },
   };

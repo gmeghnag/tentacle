@@ -1595,6 +1595,12 @@ export class SessionHost {
     if (this.opts.acceptsAppsSeed && params.apps !== undefined) {
       host.seedApps(params.apps);
     }
+    // The wakes a hand-over carried in (docs/feat/hop-carry-schedules.md D5):
+    // only a session this open CREATES takes them, exactly like `autoAccept`.
+    // A host that never schedules ignores them (`seedSchedules` is a no-op).
+    if (params.schedules !== undefined) {
+      host.seedSchedules(params.schedules);
+    }
     const { epoch } = host.attach(attachment);
     return { hosted: host, created: true, resync: false, epoch };
   }

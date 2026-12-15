@@ -40,14 +40,9 @@ describe("session/release + session/open{adopt} (docs/feat/remote-access-u0c.md)
   });
 
   test("R4 the refusal reason guard: every known reason, nothing else", () => {
-    expect(P.RELEASE_REFUSED_REASONS).toEqual([
-      "turn",
-      "queued",
-      "attached",
-      "children",
-      "jobs",
-      "schedules",
-    ]);
+    // `schedules` is GONE: an armed wake is no longer a refusal (it is CARRIED —
+    // docs/feat/hop-carry-schedules.md D3/D4 respect the release's reasons).
+    expect(P.RELEASE_REFUSED_REASONS).toEqual(["turn", "queued", "attached", "children", "jobs"]);
     for (const reason of P.RELEASE_REFUSED_REASONS) {
       expect(P.isReleaseRefusedReason(reason)).toBe(true);
     }
