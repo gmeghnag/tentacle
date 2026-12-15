@@ -1,0 +1,277 @@
+# feat/hop-carry-schedules — schedules and auto-accept move with the session
+
+> **Status:** implementation (APPROVED — owner delegated, 2026-12-15)
+> **Branch:** `feat/hop-carry-schedules`
+> **Size:** M · **Blast:** load-bearing (the session hand-over between writer classes, AGENTS §7 persistence; the on-disk ownership marker; protocol) · **Suited:** strong executor + mandatory fresh-context Review
+> **Changelog:** `changelog.d/hop-carry-schedules.changed.md`
+
+## Context
+
+*— claude-opus-5-5, 2026-12-15*
+
+Moving a session between the laptop worker and the project's daemon
+(`/remote-control` and back, `docs/feat/remote-access-ra3.md`) **refuses** when
+a scheduled wake (`schedule_create` / `/schedule`) is armed, and the session
+lands with auto-accept **off**. Neither was asked of the owner (unowned-decisions
+audit #18). Owner decision 2026-12-15 («ok procedi»): **reverse both — schedules
+and auto-accept move with the session.** This reverses RA3 **D8/D9**
+(`remote-access-ra3.md:141-142`, «never cross: refused both ways») and **D10**
+(`:143`, «off both ways»; design 9 at `:126`).
+
+Evidence (current code):
+- laptop → daemon refuses: `packages/cli/src/session-hop.ts:481-483`
+  (`busy.schedules > 0` → «a scheduled wake is armed — the daemon would not get it»).
+- daemon → laptop refuses: `packages/daemon/src/session-release.ts:38`
+  (`schedules > 0` → `ReleaseRefused{schedules}`), raised at
+  `packages/daemon/src/session-host.ts:1723-1726`.
+- auto-accept off after laptop → daemon: the adopt restores the record built
+  from the laptop's file, which has no auto-accept («D8: no auto-accept comes
+  back on», `session-host.ts:1555-1557`); daemon → laptop: the worker opens the
+  released file with `openSeeded(stored.record, {claim:true})`
+  (`session-hop.ts:625`), no auto-accept either. The TUI no longer clears it
+  itself (`packages/tui/src/useHop.ts:320-322`, OD5), so the loss is purely the
+  hand-over's.
+
+Out of scope: pods (they never schedule, `docs/feat/cron-tool.md` D1) and the
+pod hops (`commitHop`'s `dispose` path for workloads).
+
+**Repro** (executor: run on current `main` before any edit, paste output here):
+`bun test packages/cli/test/remote-control-hop.test.ts -t "schedul"` — the
+existing case at `remote-control-hop.test.ts:586` (`own: { schedules: 1 }`)
+pins the refusal; `bun test packages/daemon/test/session-release.test.ts` pins
+`["schedules", { schedules: 1 }]` (`:29`). Both green today = the capability is
+missing.
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-15*
+
+### Load-bearing assumption
+
+**The hand-over already has ONE durable commit record per direction, and it is
+the ownership marker** — so a carry written INTO that record moves exactly when
+ownership moves, never apart from it:
+- laptop → daemon: the laptop writes the `host: "daemon"` marker under the
+  session's lock (`session-log-store.ts:447-463`, `handToDaemon`); the daemon's
+  claim reads that marker and writes its OWN unit from the loaded record in one
+  store write (`session-persister.ts:546-563`:
+  `store.claim(id, loaded.marker, encodeSidecar(sidecarOf(loaded.record)))`).
+  `sidecarOf` already serialises `schedules` and `autoAccept`
+  (`daemon-state-file.ts:220-262`, fields at `:196`, `:204`). So: put the carry
+  in the daemon marker, merge it into `loaded.record` before the claim, and the
+  claim IS the carry's commit.
+- daemon → laptop: `persister.release` writes the log tail AND the
+  `host: "laptop"` marker as ONE unit, «the marker is its commit (D4)»
+  (`session-persister.ts:268-303`); the marker already carries an optional
+  `title` (`:294-299`). So: put the carry in that marker.
+- Both markers are re-readable after a lost answer: that is exactly what the
+  hop already does (`session-hop.ts:617-628`, `ownerOf`; `adoptFailed`
+  `:528-561`).
+
+Why not the RPC payload alone: the adopt deliberately reads nothing from params
+(«the FILE is the truth», `session-host.ts:1422-1423`, protocol
+`session.ts:2087-2096`), and a carry that rides only the release ANSWER is lost
+when the answer is lost while the release landed (`session-hop.ts:612-630`:
+`who === "laptop"` → continue) — that is «on neither».
+
+### Preconditions
+
+- A schedule is a plain record: `ScheduledJob` (`core/src/schedule.ts:135-163`)
+  with `nextAt`, `fires`, `failures`, `expiresAt`, `target?.workflow`, `last?`.
+- A host re-arms a restored table at construction, catch-up ONCE for an overdue
+  slot: `hosted-session.ts:1676-1685` (`this.scheduleTable = restored?.schedules`,
+  then `armSchedules()`), rule in `core/src/schedule.ts:548` (`scheduleStep`,
+  header `:16`: «catch-up ONCE»); cron-tool «Missed fires» (`cron-tool.md:254`).
+- Restored auto-accept: `hosted-session.ts:1603` (`restored?.autoAccept === true`).
+- Auto-accept is daemon-side, shared state for BOTH sources: the worker
+  (`cli/src/worker.ts:237` `sharedAutoAccept: true`) and the host daemon
+  (`hop-targets.ts:415`); `OpenResult.autoAccept` present ⇔ the daemon shares it
+  (`protocol/src/session.ts:2116-2124`). It is a boolean, no scope/rules
+  (`hosted-session.ts:4776-4795`); the browser `AutoRule`s (`:413`) are config,
+  not session state, and do not move.
+- A worker-only seed field has a precedent: `OpenParams.apps`, «only the
+  in-process worker takes them» (`session.ts:2076-2080`).
+- The ownership marker is v6 `OwnerMarker` (`daemon-state-file.ts:148-155`),
+  classified by ONE function on both sides (`session-owner.ts:32-48`); an
+  unparseable file → `unknown` → nobody writes (`:38-42`).
+- A closed session's timer is never re-armed (`hosted-session.ts:5903`), and
+  release closes it (`session-host.ts:1735-1737`, `hosted.archive`).
+- Fired turns are not owner turns, so carrying auto-accept does not make the
+  daemon auto-approve a scheduled turn's tools (`hosted-session.ts:5147`:
+  `ownerTurns.has(active)`): no §7 trust rule is weakened.
+
+### Design
+
+**D1. Carry shape (one type, both directions).** `HandoverCarry =
+{ schedules?: ScheduledJob[]; autoAccept?: true }`, empty = `{}`. Validated with
+the existing `parseScheduleRecords` (`daemon/src/schedules-view.ts:174`, the
+sidecar's own validator and caps) wherever it is read.
+
+**D2. Marker v9.** `OwnerMarker` gains optional `carry`. A marker with a
+non-empty carry is written at a NEW `DAEMON_STATE_VERSION_OWNER_CARRY = 9`; an
+empty carry stays v6 byte-identical (the split pattern of `sidecarOf`,
+`daemon-state-file.ts:229-246`). An older build reads v9 as `unknown` → refuses
+every write, files untouched (§7 on-disk rule) — honest, never a half-load.
+
+**D3. Hold on the source worker** (new method `session/hold
+{sessionId, on: boolean}` → `HandoverCarry` when `on`, `{}` when off). `on`:
+disarm the schedule timer (table kept, no fire, no new arm until `off`) and
+answer the table + auto-accept AS OF the hold. `off`: re-arm with
+`armSchedules()` (an overdue slot → catch-up ONCE). Answered by any
+`SessionHost`; used only on the worker. A hold of a session that is closed or
+absent → `UnknownSession`.
+
+**D4. Laptop → daemon (`toDaemon`), ordering:**
+1. build target; `freeze` (unchanged, `session-hop.ts:455`).
+2. **`hold on`** → `carry` (from here the worker never fires).
+3. `ownUse` (unchanged, AFTER the hold so no fire slips between); delete the
+   `schedules > 0` refusal (`:481-483`). `running`/`jobs` refusals stay.
+4. `owner.handToDaemon(uid, carry)` → marker `host:"daemon"` + carry (v9 iff non-empty).
+5. `adopt` → daemon `persister.adopt` merges `marker.carry` into the record
+   (`schedules`, `autoAccept`) BEFORE `store.claim` — the claim writes them in
+   the unit (commit); `restore(record)` arms them with the SAME `nextAt`.
+6. commit (unchanged) disposes the worker — its held table dies with it.
+Every path that leaves the session on the laptop (`failed()` after step 2,
+`staysHere` in `adoptFailed`) sends **`hold off`** first.
+
+**D5. Daemon → laptop (`fromDaemon`), ordering:**
+1. build target (worker).
+2. `releaseOwn` → daemon closes the session (timer disarmed) and writes ONE unit:
+   log tail + `host:"laptop"` marker **with carry** (`record.schedules`,
+   `record.autoAccept`). Remove the `schedules` reason from `releaseRefusal`
+   and from `ReleaseRefusedReason` (pre-public breaking, D8).
+3. On success OR on a lost answer whose `ownerOf` is `laptop`: read the carry
+   from the marker (`HopOwner.ownerOf` → returns `{owner, carry}`; one re-read).
+4. `openSeeded(stored.record, {claim:true, carry})` → `OpenParams.autoAccept`
+   (exists) + new `OpenParams.schedules`, honoured only by a create on the
+   worker (like `apps`); the worker's `restored.schedules` arms them, same
+   `nextAt`.
+5. Confirm: the opened session's auto-accept (`OpenResult.autoAccept`) equals
+   the carry's; else a note «auto-accept could not move — it is off».
+The laptop marker's carry is read ONLY by step 3 of the hop that wrote it;
+every later marker write (`handToDaemon`, `takeBack`) replaces it, so a stale
+carry is inert.
+
+**D6. Auto-accept confirm both ways.** After adopt / open, compare
+`controller`'s shared auto-accept snapshot with the carry; a mismatch keeps the
+target's value (off) and appends a note to the `moved` line. A target that
+cannot share it (`OpenResult.autoAccept` absent) → off + note.
+
+**D7. Catch-up rule (stated).** The target re-arms with the carried `nextAt`.
+A slot that passed during the hop is overdue: it fires at the target's first
+idle check, ONCE, and the next slot is computed from now (`scheduleStep`,
+`core/src/schedule.ts:548`; `cron-tool.md:254-259`) — exactly a daemon restart's
+rule. The held source never fires it.
+
+**D8. Protocol.** New: `ScheduledJobSchema`, `HandoverCarrySchema`,
+`Method.Hold` (`session/hold`), `OpenParams.schedules`; removed:
+`ReleaseRefusedReason "schedules"`; changed meaning: a release / a daemon
+transition no longer refuses armed schedules. A mixed pair would silently drop
+`schedules` (strip schema) → **`protocol.d/hop-carry-schedules.md`** (bump at
+merge). No new session-log entry type.
+
+#### Orchestrator decisions
+
+- **OD1 — carrier = the ownership marker (D2), not the RPC payload alone.**
+  Recommended: it is the hand-over's existing commit record, so lost answers and
+  a daemon crash converge from disk. Rejected: params/answer only (lost on a lost
+  release answer — «neither»); a log entry (forbidden by the brief).
+- **OD2 — source stops firing by HOLD (pause), not delete.** Recommended: a
+  failed hop un-holds the same in-memory table, nothing to rebuild. Rejected:
+  cancel-then-recreate (a crash between = neither).
+- **OD3 — the laptop marker's carry is consumed only by the hop**, not by a
+  later `--resume`. Recommended: matches cron-tool's «the worker never
+  persists» — a laptop crash mid-hop kills the target worker, which loses its
+  wakes exactly as a TUI exit does today. Rejected: resume-time consumption (a
+  new laptop-store write path + resurrection of stale wakes).
+- **OD4 — remove `ReleaseRefusedReason "schedules"`** (pre-public: no shim).
+
+No choice weakens a §7 trust rule (pods excluded; the daemon already trusts the
+laptop's handed-over file; fired turns stay non-owner, `hosted-session.ts:5147`).
+
+### Files
+
+1. `packages/protocol/src/session.ts` — `ScheduledJobSchema`,
+   `HandoverCarrySchema`, `HoldParams/Result`, `OpenParams.schedules`; drop
+   `"schedules"` from `ReleaseRefusedReason` / `RELEASE_REFUSED_REASONS`
+   (`:2560-2584`). `methods.ts` — `Hold`. `protocol.d/hop-carry-schedules.md`.
+2. `packages/daemon/src/daemon-state-file.ts` — marker `carry`, v9, parse +
+   encode (`encodeOwnerMarker` `:463`); `session-owner.ts` unchanged (it
+   classifies via `parseStateFile`).
+3. `packages/daemon/src/session-persister.ts` — `adopt` merges the carry (`:546`);
+   `release` writes it (`:294`).
+4. `packages/daemon/src/session-release.ts` — drop the schedules reason (`:38`, `:49`).
+5. `packages/daemon/src/hosted-session.ts` — `hold(on)`; `session-host.ts` —
+   route `session/hold`; created worker session takes `OpenParams.schedules`
+   as `restored.schedules`.
+6. `packages/daemon/src/session-log-store.ts` — `handToDaemon(id, carry)` (`:459`);
+   marker read returns the carry.
+7. `packages/client/src/remote-client.ts` — `hold()`, `openSeeded` passes `schedules`.
+8. `packages/cli/src/local-runtime.ts` — `hold` on `LocalRuntime` (`:211` area);
+   `openSeeded` carry.
+9. `packages/cli/src/session-hop.ts` — D4/D5/D6; `HopOwner.handToDaemon(uid,
+   carry)`, `ownerOf` → `{owner, carry}`.
+10. `docs/feat/remote-access-ra3.md` — mark D8 (schedules part), D9, D10 and
+    design 9 «reversed by `docs/feat/hop-carry-schedules.md`».
+11. `changelog.d/hop-carry-schedules.changed.md`.
+
+### Failure modes
+
+| Step / fault | Converges to |
+|---|---|
+| hold fails / no answer (→D4) | refuse «can't hold the scheduled wakes»; `hold off` best-effort; nothing flipped; worker armed |
+| `ownUse` busy/unknown after hold | `hold off`, refuse (as today) — worker armed, catch-up once if a slot passed |
+| `handToDaemon` refused | `hold off`, refuse; no marker written |
+| adopt answer lost, `takeBack` wins | `hold off`; laptop marker; daemon never claimed ⇒ only the worker (exactly once) |
+| adopt answer lost, daemon claimed | retried adopt attaches the live session (idempotent, `session-host.ts:1430`); worker disposed ⇒ only the daemon |
+| neither copy can say | worker sealed+disposed; the `host:"daemon"` marker still CARRIES the table ⇒ a later `tentacle attach` adopt arms it on the daemon (never lost, never both: the worker is gone) |
+| laptop crash after hold, before flip | worker dies with its wakes — today's TUI-exit rule (cron-tool: the worker never persists) |
+| laptop crash after flip | marker carries the table ⇒ next adopt arms it on the daemon |
+| daemon crash before the claim write | marker still `host:"daemon"`+carry ⇒ take-back or later adopt as above |
+| daemon crash after the claim write | its unit holds the schedules ⇒ reload re-arms, catch-up once |
+| release refused (turn/queued/attached/…) | nothing changed, daemon armed |
+| release write fails | `session-host.ts:1740-1752`: record restored on the daemon, still armed |
+| release answer lost, `ownerOf` laptop | carry read from the marker ⇒ worker arms it |
+| release answer lost, `ownerOf` daemon/unknown | «stays there», daemon armed (its unit) |
+| daemon crash after release write | laptop marker has the carry ⇒ step D5.3 reads it |
+| laptop open fails after release (`backOnDisk`) | session on laptop disk; wakes lost like a TUI exit (OD3) — notice names it: «its scheduled wakes did not move» |
+| carry fails validation on read | adopt refused `InvalidParams` (daemon side; marker untouched → take-back) / laptop: open WITHOUT them + note — never a half table |
+| auto-accept not honoured | target off + note (D6) |
+| version skew | `VersionMismatch` at `initialize` (D8 bump); an older build reading a v9 marker → `unknown`, writes nothing |
+
+Never both: the source is held (D4) or closed (D5) **before** the record that
+moves ownership is written, and only the owner of that record arms.
+
+### Tests
+
+Red before green: each test below fails on current `main` (the refusal, or off).
+- `packages/cli/test/remote-control-hop.test.ts`: replace the `schedules: 1`
+  refusal (`:586`) by **hop with an armed recurring wake → moved; the daemon's
+  `session/list` shows 1 schedule with the SAME `nextAt`; advance the injected
+  clock past `nextAt` → the fire runs on the daemon, the worker's `ownUse`
+  shows none and no worker turn**. Back again: same on the worker.
+- **Lost adopt answer** (fake drops the adopt's response): take-back wins →
+  worker still armed, daemon none; daemon-claimed variant → daemon armed,
+  worker disposed; count across both = exactly 1 (mutation: skip `hold off` → red).
+- **Lost release answer**, `ownerOf` laptop → carry read from the marker, worker armed.
+- `daemon/test/release-adopt.test.ts`: marker carry merged into the claimed unit
+  (read the sidecar: `schedules`, `autoAccept`); v6 byte-identical when empty;
+  v9 unknown to the classifier of an older version list (mutation: write v6
+  with carry → red).
+- `daemon/test/session-release.test.ts:29`: the schedules case now `null`.
+- **Auto-accept**: on before → on after, both directions; a target answering
+  without `autoAccept` → off + note.
+- Overdue slot during the hop → exactly one catch-up fire on the target
+  (mutation: re-arm from the old slot → red).
+- **Journey (AGENTS §8):** *the owner arms a recurring wake in the TUI (worker),
+  runs `/remote-control`, and the phone attached to the daemon sees the wake's
+  turn run there at the same time*. Real `SessionHost` daemon + persister rig, TUI
+  runtime and a fake phone client with its real `initialize` capabilities on a
+  real `Connection`; injected clock; asserts the phone receives the fired turn
+  (`scheduled_fire` row + turn end) and the laptop worker none. Crosses: the
+  single broker (fired turn's asks), auto-accept (carried, still non-owner for
+  fired turns), persistence ownership (marker/claim), forward compat (bump).
+
+## Execution
+
+## Review
