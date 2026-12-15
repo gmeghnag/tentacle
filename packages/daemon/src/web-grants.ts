@@ -37,6 +37,12 @@ export interface WebGrant {
   readonly origin?: string;
   readonly issuedAt: number;
   readonly expiresAt: number;
+  /**
+   * The browser's turns follow this session's auto-accept, like the user's own
+   * computer (docs/feat/web-grant-auto-accept.md). MUTABLE: the issuing phone
+   * may switch it, and it is read LIVE at each permission evaluation.
+   */
+  autoAccept: boolean;
   /** When the live-connection count last dropped to 0 (or the issue); `undefined` while one is live. */
   idleSince: number | undefined;
 }
@@ -52,6 +58,8 @@ export interface WebGrantInput {
   readonly origin?: string;
   /** Default `WEB_GRANT_DEFAULT_TTL_MS`; must be `> 0` and `≤ WEB_GRANT_MAX_TTL_MS`. */
   readonly ttlMs?: number;
+  /** Absent = false (the fail-closed default). `read` scope never carries it. */
+  readonly autoAccept?: boolean;
 }
 
 export type WebGrantIssue =
@@ -113,6 +121,7 @@ export class WebGrantStore {
       issuedAt: now,
       expiresAt: now + ttl,
       idleSince: now,
+      autoAccept: input.autoAccept === true,
     };
     this.grants.set(grant.id, grant);
     return { ok: true, grant };
@@ -147,6 +156,17 @@ export class WebGrantStore {
 
   revoke(id: string): boolean {
     return this.grants.delete(id);
+  }
+
+  /**
+   * Switch a LIVE grant's auto-accept (`"unknown"` otherwise: absent, revoked,
+   * expired or idle). The caller checks the issuer and the scope.
+   */
+  setAutoAccept(id: string, on: boolean): "ok" | "unknown" {
+    const grant = this.grants.get(id);
+    if (grant === undefined || this.statusOf(grant, this.now()) !== "live") return "unknown";
+    grant.autoAccept = on;
+    return "ok";
   }
 
   /** Every grant this phone issued (its revoke revokes them, eval D1). Returns the ids. */

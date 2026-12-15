@@ -9,6 +9,8 @@ import { describe, expect, test } from "bun:test";
 import { type WebPayload, encodeBase64Url } from "@tentacle/protocol";
 import { formatPairingSas, webSas } from "@tentacle/transport/noise";
 import {
+  AUTO_ACCEPT_DETAIL,
+  AUTO_ACCEPT_LABEL,
   DEFAULT_CHOICES,
   FOREIGN_ORIGIN_WARNING,
   MAILBOX_FAILED_TEXT,
@@ -217,5 +219,37 @@ describe("webGrantSheetView", () => {
   test("no passcode at all: the sheet says so in one line", () => {
     expect(webGrantSheetView(input({ passcode: "none" })).note).toBe(NO_PASSCODE_NOTE);
     expect(webGrantSheetView(input()).note).toBeUndefined();
+  });
+
+  // docs/feat/web-grant-auto-accept.md: off by default, only for the chat scope,
+  // and sent ONLY when it is on.
+  test("auto-accept: default off, shown only for the chat scope", () => {
+    const chat = webGrantSheetView(input());
+    expect(chat.autoAccept).toEqual({
+      on: false,
+      label: AUTO_ACCEPT_LABEL,
+      detail: AUTO_ACCEPT_DETAIL,
+    });
+    expect(DEFAULT_CHOICES.autoAccept).toBeUndefined();
+    // A read-only browser starts no turn: the choice is not shown at all.
+    const read = webGrantSheetView(
+      input({ choices: { ...DEFAULT_CHOICES, scope: "read", autoAccept: true } }),
+    );
+    expect(read.autoAccept).toBeUndefined();
+  });
+
+  test("grantParamsOf sends autoAccept only when it is on (and never for read)", () => {
+    const off = { ...DEFAULT_CHOICES, scope: "chat" as const };
+    const offView = webGrantSheetView(input({ choices: off }));
+    expect("autoAccept" in (grantParamsOf(offView, payload, off) ?? {})).toBe(false);
+    const on = { ...off, autoAccept: true };
+    const onView = webGrantSheetView(input({ choices: on }));
+    expect(grantParamsOf(onView, payload, on)?.autoAccept).toBe(true);
+    expect(onView.autoAccept?.on).toBe(true);
+    const read = { ...on, scope: "read" as const };
+    expect(
+      "autoAccept" in
+        (grantParamsOf(webGrantSheetView(input({ choices: read })), payload, read) ?? {}),
+    ).toBe(false);
   });
 });

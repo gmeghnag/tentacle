@@ -545,6 +545,13 @@ export interface SessionHostOptions extends TurnErrorPolicy {
    */
   readonly answersAutoAccept?: boolean;
   /**
+   * `serve` only: the daemon's grant lookup behind a browser turn's automated
+   * answer (docs/feat/web-grant-auto-accept.md). Read LIVE at each permission
+   * evaluation; absent → every browser turn waits for a person. Never the
+   * worker, a pod daemon or the relay (there is no phone-issued grant there).
+   */
+  readonly webGrantAutoAccept?: (grantId: string) => boolean;
+  /**
    * The user's Chrome (docs/feat/browser-inspect.md B5b): passed by the hosts
    * that build the browser tools (the worker, `serve`), beside them; never a
    * pod daemon. Absent → `capabilities.browser` is never sent, the `browser`
@@ -2338,6 +2345,9 @@ export class SessionHost {
         // A trust bit, and a CONSTRUCTOR input because a reload's resumed turn
         // re-asks inside the constructor (docs/fix/serve-autoaccept-unattended.md D1).
         ...(this.opts.answersAutoAccept === true ? { answersAutoAccept: true } : {}),
+        ...(this.opts.webGrantAutoAccept !== undefined
+          ? { webGrantAutoAccept: this.opts.webGrantAutoAccept }
+          : {}),
       },
       this.opts.ringBytes,
       () => this.now(),

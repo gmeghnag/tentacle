@@ -815,10 +815,22 @@ const FIXTURES: Record<string, Json[]> = {
       scope: "chat",
       ttlMs: 28_800_000,
     },
+    {
+      browserKey: "k".repeat(43),
+      browserPqId: `${"-_".repeat(21)}-`,
+      label: "Firefox",
+      origin: "https://web.tentacle.so",
+      sessionId: "s1",
+      scope: "chat",
+      ttlMs: 28_800_000,
+      autoAccept: true,
+    },
   ],
   "methods/device~1web_grant/result": [
     { status: "granted", grantId: "0123abcd", expiresAt: 1_700_000_000_000 },
+    { status: "granted", grantId: "0123abcd", expiresAt: 1_700_000_000_000, autoAccept: true },
     { status: "refused", reason: "issuer-cap" },
+    { status: "refused", reason: "auto-accept-scope" },
   ],
   "methods/device~1web_revoke/params": [{ grantId: "0123abcd" }],
   "methods/device~1web_revoke/result": [{ revoked: true }],
@@ -838,9 +850,15 @@ const FIXTURES: Record<string, Json[]> = {
           expiresAt: 2,
           connected: true,
           mine: false,
+          autoAccept: true,
         },
       ],
     },
+  ],
+  "methods/device~1web_grant_auto_accept/params": [{ grantId: "0123abcd", autoAccept: true }],
+  "methods/device~1web_grant_auto_accept/result": [
+    { status: "set", autoAccept: true },
+    { status: "refused", reason: "not-issuer" },
   ],
   // Live Activity registration (docs/feat/mobile-live-activity.md Design 4, L2):
   // the push-to-start token, its env, the person's switch; then the per-activity
@@ -1360,7 +1378,9 @@ describe("tagged-union shape (what codegen needs)", () => {
     // +2: `AnthropicReasoningBlock` and `ReasoningBody` (an assistant message's
     //     reasoning record, docs/fix/reasoning-echo.md D8).
     // +1: `DeviceWebGrantResult` (granted | refused, docs/feat/web-grant-pairing.md §1).
-    expect(unions).toBe(15);
+    // +1: `DeviceWebGrantAutoAcceptResult` (set | refused,
+    //     docs/feat/web-grant-auto-accept.md).
+    expect(unions).toBe(16);
   });
 
   test("every $ref names a $def", () => {

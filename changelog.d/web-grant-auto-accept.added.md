@@ -1,0 +1,1 @@
+- **Browser grants may follow the session's auto-accept.** A phone can switch it on for a chat-scope browser grant (off by default); the browser's turns then follow this session's auto-accept like your computer's, while hooks trust, desktop actions and workflow approvals still wait for a person.

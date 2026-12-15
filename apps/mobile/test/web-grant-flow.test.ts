@@ -8,6 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { JsonRpcErrorCode, type WebPayload, formatWebPayload } from "@tentacle/protocol";
 import {
   AUTH_FAILED_TEXT,
+  AUTO_ACCEPT_UNSUPPORTED_TEXT,
   GENERIC_REFUSAL_TEXT,
   INITIAL_WEB_GRANT_FLOW,
   NOT_A_BROWSER_CODE_TEXT,
@@ -139,6 +140,33 @@ describe("webGrantFlowReduce", () => {
       result: { status: "refused", reason: "session-not-live" },
     });
     expect(ended.name === "confirm" && ended.notice).toBe(SESSION_ENDED_TEXT);
+  });
+
+  test("a grant asked WITH auto-accept but echoed without it says so (older daemon)", () => {
+    // docs/feat/web-grant-auto-accept.md decision 5: the echo is what the daemon
+    // STORED; its absence is never a silent drop.
+    const asked = { ...params, autoAccept: true };
+    let s = webGrantFlowReduce(INITIAL_WEB_GRANT_FLOW, { type: "scanned", text: card });
+    s = webGrantFlowReduce(s, { type: "connect", params: asked, computerName: "Mac" });
+    s = webGrantFlowReduce(s, { type: "auth", ok: true });
+    const plain = webGrantFlowReduce(s, {
+      type: "result",
+      result: { status: "granted", grantId: "g", expiresAt: 99 },
+    });
+    expect(plain.name).toBe("delivering");
+    expect(plain.name === "delivering" && plain.notice).toBe(AUTO_ACCEPT_UNSUPPORTED_TEXT);
+    // Echoed: no notice (the daemon applied it).
+    const echoed = webGrantFlowReduce(s, {
+      type: "result",
+      result: { status: "granted", grantId: "g", expiresAt: 99, autoAccept: true },
+    });
+    expect(echoed.name === "delivering" && echoed.notice).toBeUndefined();
+    // Not asked: never a notice.
+    const notAsked = webGrantFlowReduce(toGranting(), {
+      type: "result",
+      result: { status: "granted", grantId: "g", expiresAt: 99 },
+    });
+    expect(notAsked.name === "delivering" && notAsked.notice).toBeUndefined();
   });
 
   test("MethodNotFound → update line; any other rejection → offline", () => {

@@ -424,6 +424,7 @@ describe("issueWebGrant / listWebGrants (S3, docs/feat/web-grant-pairing.md §3)
           expiresAt: 10_000 + 8 * HOUR,
           connected: false,
           mine: true,
+          autoAccept: false,
         },
       ]);
       expect(t.authority.listWebGrants("someone-else")[0]?.mine).toBe(false);
@@ -433,6 +434,141 @@ describe("issueWebGrant / listWebGrants (S3, docs/feat/web-grant-pairing.md §3)
       expect(t.authority.revokeWebGrant(out.grantId)).toBe(true);
       expect(s.closed).toBe(1);
       expect(t.authority.listWebGrants(t.phone.id)).toEqual([]);
+    } finally {
+      t.authority.stop();
+    }
+  });
+});
+
+describe("auto-accept per grant (docs/feat/web-grant-auto-accept.md)", () => {
+  const chat = (browser: number, autoAccept?: boolean) => ({
+    browserKey: key(browser),
+    browserPqId: pq(browser),
+    sessionId: "s1",
+    scope: "chat" as const,
+    label: "Firefox",
+    origin: "https://web.tentacle.so",
+    ttlMs: 8 * HOUR,
+    ...(autoAccept === undefined ? {} : { autoAccept }),
+  });
+
+  test("issue: absent or false stays off, true is stored and echoed", () => {
+    const t = setup();
+    try {
+      const off = t.authority.issueWebGrant(t.phone.id, chat(11));
+      if (!off.ok) throw new Error(off.reason);
+      expect(off.autoAccept).toBe(false);
+      const explicit = t.authority.issueWebGrant(t.phone.id, chat(12, false));
+      if (!explicit.ok) throw new Error(explicit.reason);
+      expect(explicit.autoAccept).toBe(false);
+      const on = t.authority.issueWebGrant(t.phone.id, chat(13, true));
+      if (!on.ok) throw new Error(on.reason);
+      expect(on.autoAccept).toBe(true);
+      expect(t.authority.listWebGrants(t.phone.id).map((g) => g.autoAccept)).toEqual([
+        false,
+        false,
+        true,
+      ]);
+      // The ONE read the session makes: live AND flagged.
+      expect(t.authority.webGrantAutoAccept(on.grantId)).toBe(true);
+      expect(t.authority.webGrantAutoAccept(off.grantId)).toBe(false);
+      expect(t.authority.webGrantAutoAccept("never-issued")).toBe(false);
+    } finally {
+      t.authority.stop();
+    }
+  });
+
+  test("T4: revoke, then mint WITHOUT the flag → listed off and the lookup says no", () => {
+    const t = setup();
+    try {
+      const on = t.authority.issueWebGrant(t.phone.id, chat(13, true));
+      if (!on.ok) throw new Error(on.reason);
+      expect(t.authority.webGrantAutoAccept(on.grantId)).toBe(true);
+      expect(t.authority.revokeWebGrant(on.grantId)).toBe(true);
+      expect(t.authority.webGrantAutoAccept(on.grantId)).toBe(false);
+      const again = t.authority.issueWebGrant(t.phone.id, chat(14));
+      if (!again.ok) throw new Error(again.reason);
+      expect(again.autoAccept).toBe(false);
+      expect(t.authority.listWebGrants(t.phone.id).map((g) => g.autoAccept)).toEqual([false]);
+      expect(t.authority.webGrantAutoAccept(again.grantId)).toBe(false);
+    } finally {
+      t.authority.stop();
+      rmSync(t.configDir, { recursive: true, force: true });
+    }
+  });
+
+  test("a read grant never carries it: refused at mint, refused at set", () => {
+    const t = setup();
+    try {
+      expect(
+        t.authority.issueWebGrant(t.phone.id, {
+          browserKey: key(11),
+          browserPqId: pq(11),
+          sessionId: "s1",
+          scope: "read",
+          label: "reader",
+          origin: "https://web.tentacle.so",
+          ttlMs: 8 * HOUR,
+          autoAccept: true,
+        }),
+      ).toEqual({ ok: false, reason: "auto-accept-scope" });
+      expect(t.grants.size()).toBe(0);
+      const read = t.authority.issueWebGrant(t.phone.id, {
+        browserKey: key(12),
+        browserPqId: pq(12),
+        sessionId: "s1",
+        scope: "read",
+        label: "reader",
+        origin: "https://web.tentacle.so",
+        ttlMs: 8 * HOUR,
+      });
+      if (!read.ok) throw new Error(read.reason);
+      expect(t.authority.setWebGrantAutoAccept(t.phone.id, read.grantId, true)).toBe("scope");
+      expect(t.authority.webGrantAutoAccept(read.grantId)).toBe(false);
+    } finally {
+      t.authority.stop();
+    }
+  });
+
+  test("set: ON only by the issuer, OFF by any device, unknown when not live", () => {
+    const t = setup();
+    try {
+      const out = t.authority.issueWebGrant(t.phone.id, chat(11));
+      if (!out.ok) throw new Error(out.reason);
+      const id = out.grantId;
+      // Another device of the project may not give this browser its power.
+      expect(t.authority.setWebGrantAutoAccept("another-device", id, true)).toBe("not-issuer");
+      expect(t.authority.webGrantAutoAccept(id)).toBe(false);
+      // The issuer may.
+      expect(t.authority.setWebGrantAutoAccept(t.phone.id, id, true)).toBe("ok");
+      expect(t.authority.webGrantAutoAccept(id)).toBe(true);
+      // OFF only removes power: any device may.
+      expect(t.authority.setWebGrantAutoAccept("another-device", id, false)).toBe("ok");
+      expect(t.authority.webGrantAutoAccept(id)).toBe(false);
+      // A non-issuer's OFF on an already-off grant is still "ok" (idempotent).
+      expect(t.authority.setWebGrantAutoAccept("another-device", id, false)).toBe("ok");
+      // Unknown: never issued, revoked.
+      expect(t.authority.setWebGrantAutoAccept(t.phone.id, "never-issued", true)).toBe("unknown");
+      t.authority.revokeWebGrant(id);
+      expect(t.authority.setWebGrantAutoAccept(t.phone.id, id, true)).toBe("unknown");
+      expect(t.authority.webGrantAutoAccept(id)).toBe(false);
+    } finally {
+      t.authority.stop();
+    }
+  });
+
+  test("expiry ends it: the read is false and a set is unknown", () => {
+    const t = setup();
+    try {
+      const out = t.authority.issueWebGrant(t.phone.id, {
+        ...chat(11, true),
+        ttlMs: 1,
+      });
+      if (!out.ok) throw new Error(out.reason);
+      expect(t.authority.webGrantAutoAccept(out.grantId)).toBe(true);
+      t.advance(1);
+      expect(t.authority.webGrantAutoAccept(out.grantId)).toBe(false);
+      expect(t.authority.setWebGrantAutoAccept(t.phone.id, out.grantId, false)).toBe("unknown");
     } finally {
       t.authority.stop();
     }

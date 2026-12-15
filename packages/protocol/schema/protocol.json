@@ -2121,9 +2121,72 @@
       "properties": {},
       "type": "object"
     },
+    "DeviceWebGrantAutoAcceptParams": {
+      "additionalProperties": true,
+      "properties": {
+        "autoAccept": {
+          "type": "boolean"
+        },
+        "grantId": {
+          "$ref": "#/$defs/WebGrantId"
+        }
+      },
+      "required": ["autoAccept", "grantId"],
+      "type": "object"
+    },
+    "DeviceWebGrantAutoAcceptResult": {
+      "discriminator": {
+        "mapping": {
+          "refused": "#/$defs/DeviceWebGrantAutoAcceptResultRefused",
+          "set": "#/$defs/DeviceWebGrantAutoAcceptResultSet"
+        },
+        "propertyName": "status"
+      },
+      "oneOf": [
+        {
+          "$ref": "#/$defs/DeviceWebGrantAutoAcceptResultSet"
+        },
+        {
+          "$ref": "#/$defs/DeviceWebGrantAutoAcceptResultRefused"
+        }
+      ]
+    },
+    "DeviceWebGrantAutoAcceptResultRefused": {
+      "additionalProperties": true,
+      "properties": {
+        "reason": {
+          "maxLength": 40,
+          "minLength": 1,
+          "type": "string"
+        },
+        "status": {
+          "const": "refused",
+          "type": "string"
+        }
+      },
+      "required": ["reason", "status"],
+      "type": "object"
+    },
+    "DeviceWebGrantAutoAcceptResultSet": {
+      "additionalProperties": true,
+      "properties": {
+        "autoAccept": {
+          "type": "boolean"
+        },
+        "status": {
+          "const": "set",
+          "type": "string"
+        }
+      },
+      "required": ["autoAccept", "status"],
+      "type": "object"
+    },
     "DeviceWebGrantParams": {
       "additionalProperties": true,
       "properties": {
+        "autoAccept": {
+          "type": "boolean"
+        },
         "browserKey": {
           "$ref": "#/$defs/WebKey32"
         },
@@ -2179,6 +2242,9 @@
     "DeviceWebGrantResultGranted": {
       "additionalProperties": true,
       "properties": {
+        "autoAccept": {
+          "type": "boolean"
+        },
         "expiresAt": {
           "minimum": 0,
           "type": "integer"
@@ -9255,6 +9321,9 @@
     "WebGrantInfo": {
       "additionalProperties": true,
       "properties": {
+        "autoAccept": {
+          "type": "boolean"
+        },
         "connected": {
           "type": "boolean"
         },
@@ -10769,6 +10838,14 @@
       },
       "result": {
         "$ref": "#/$defs/DeviceWebGrantResult"
+      }
+    },
+    "device/web_grant_auto_accept": {
+      "params": {
+        "$ref": "#/$defs/DeviceWebGrantAutoAcceptParams"
+      },
+      "result": {
+        "$ref": "#/$defs/DeviceWebGrantAutoAcceptResult"
       }
     },
     "device/web_grants": {

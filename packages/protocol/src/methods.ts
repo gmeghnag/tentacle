@@ -198,6 +198,8 @@ import {
   WatchResultSchema,
 } from "./watch.ts";
 import {
+  DeviceWebGrantAutoAcceptParamsSchema,
+  DeviceWebGrantAutoAcceptResultSchema,
   DeviceWebGrantParamsSchema,
   DeviceWebGrantResultSchema,
   DeviceWebGrantsParamsSchema,
@@ -446,6 +448,13 @@ export const Method = {
   /** The live grants on this daemon (`mine` flags the caller's own). */
   DeviceWebGrants: "device/web_grants",
   /**
+   * Switch one live grant's auto-accept (docs/feat/web-grant-auto-accept.md).
+   * Device principal only; ON requires the issuing phone, OFF any device.
+   * An older daemon answers `MethodNotFound` (the phone says "update tentacle
+   * on <computer>").
+   */
+  DeviceWebGrantAutoAccept: "device/web_grant_auto_accept",
+  /**
    * A paired device opens one byte tunnel to an approved container preview
    * (docs/feat/container-apps-devices.md). Device only. An older daemon answers
    * `MethodNotFound`.
@@ -666,6 +675,10 @@ export const RequestSchemas: Readonly<Record<MethodName, RequestSchema>> = {
   [Method.DeviceWebGrants]: {
     params: DeviceWebGrantsParamsSchema,
     result: DeviceWebGrantsResultSchema,
+  },
+  [Method.DeviceWebGrantAutoAccept]: {
+    params: DeviceWebGrantAutoAcceptParamsSchema,
+    result: DeviceWebGrantAutoAcceptResultSchema,
   },
   [Method.SensorPush]: { params: SensorPushParamsSchema, result: SensorPushResultSchema },
   [Method.SensorState]: { params: SensorStateParamsSchema, result: SensorStateResultSchema },

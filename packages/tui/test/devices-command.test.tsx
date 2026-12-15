@@ -31,6 +31,7 @@ const ROW: WebGrantRow = {
   session: "fix",
   expires: "in 3h 12m",
   connected: true,
+  autoAccept: false,
 };
 
 function rig(opts: { access?: boolean; busy?: boolean; fail?: boolean } = {}) {

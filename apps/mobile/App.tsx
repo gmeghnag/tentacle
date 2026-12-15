@@ -3991,6 +3991,7 @@ function AppShell({ theme }: { readonly theme: Theme }): JSX.Element {
                   rows: webGrants.rows,
                   onConnect: () => navigation.navigate("ConnectBrowser"),
                   onDisconnect: webGrants.disconnect,
+                  onSetAutoAccept: webGrants.setAutoAccept,
                   refresh: webGrants.refresh,
                 }}
               />

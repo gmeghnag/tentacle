@@ -52,6 +52,8 @@ import {
   type DevicePushRegisterResult,
   type DevicePushUnregisterParams,
   type DevicePushUnregisterResult,
+  type DeviceWebGrantAutoAcceptParams,
+  type DeviceWebGrantAutoAcceptResult,
   type DeviceWebGrantParams,
   type DeviceWebGrantResult,
   type DeviceWebGrantsResult,
@@ -1041,6 +1043,10 @@ export class Connection {
       // Synchronous, no lock (AGENTS §7 "don't serialize the peer").
       case Method.DeviceWebGrant:
         return this.webGrant(params as DeviceWebGrantParams) satisfies DeviceWebGrantResult;
+      case Method.DeviceWebGrantAutoAccept:
+        return this.webGrantAutoAccept(
+          params as DeviceWebGrantAutoAcceptParams,
+        ) satisfies DeviceWebGrantAutoAcceptResult;
       case Method.DeviceWebGrants:
         return this.webGrantList() satisfies DeviceWebGrantsResult;
       case Method.DeviceWebRevoke: {
@@ -1123,10 +1129,38 @@ export class Connection {
       label: params.label,
       origin: params.origin,
       ttlMs: params.ttlMs,
+      ...(params.autoAccept === true ? { autoAccept: true } : {}),
     });
     return outcome.ok
-      ? { status: "granted", grantId: outcome.grantId, expiresAt: outcome.expiresAt }
+      ? {
+          status: "granted",
+          grantId: outcome.grantId,
+          expiresAt: outcome.expiresAt,
+          ...(outcome.autoAccept ? { autoAccept: true } : {}),
+        }
       : { status: "refused", reason: outcome.reason };
+  }
+
+  /**
+   * Switch one live grant's auto-accept (docs/feat/web-grant-auto-accept.md).
+   * Device principal only (`webGrantCaller`); a browser is refused by the web
+   * allowlist before reaching here, and no token principal either.
+   */
+  private webGrantAutoAccept(
+    params: DeviceWebGrantAutoAcceptParams,
+  ): DeviceWebGrantAutoAcceptResult {
+    const { id, issuer } = this.webGrantCaller();
+    const outcome = issuer.setWebGrantAutoAccept(id, params.grantId, params.autoAccept);
+    if (outcome === "ok") return { status: "set", autoAccept: params.autoAccept };
+    return {
+      status: "refused",
+      reason:
+        outcome === "unknown"
+          ? "unknown-grant"
+          : outcome === "scope"
+            ? "auto-accept-scope"
+            : outcome,
+    };
   }
 
   private webGrantList(): DeviceWebGrantsResult {
@@ -1269,7 +1303,7 @@ export class Connection {
     if (text === "" && (extra?.refs.length ?? 0) === 0) {
       throw new RpcError(ErrorCode.InvalidParams, "text: an empty message needs an attachment");
     }
-    hosted.enqueue(params.id, params.turnId, text, params.voice, this.untrusted, extra);
+    hosted.enqueue(params.id, params.turnId, text, params.voice, this.webOrigin, extra);
     await hosted.persisted();
     return {};
   }
@@ -1812,7 +1846,7 @@ export class Connection {
       undefined,
       undefined,
       this.own,
-      this.untrusted,
+      this.webOrigin,
     );
   }
 
@@ -1848,7 +1882,7 @@ export class Connection {
       undefined,
       media,
       this.own,
-      this.untrusted,
+      this.webOrigin,
     );
   }
 
@@ -1875,7 +1909,7 @@ export class Connection {
       params.messages.map((m) => queuedOf(m.id, splitSteer(m.text, m.attachments))),
       this.askHooksTrust,
       this.own,
-      this.untrusted,
+      this.webOrigin,
     );
   }
 
@@ -1903,7 +1937,7 @@ export class Connection {
       entries,
       this.askHooksTrust,
       this.own,
-      this.untrusted,
+      this.webOrigin,
     );
   }
 
@@ -1920,9 +1954,13 @@ export class Connection {
     return this.external !== true && this.principal.kind !== "web";
   }
 
-  /** A browser's call (web-grant-core §5): the turn it starts or steers is never auto-answered. */
-  private get untrusted(): boolean {
-    return this.principal.kind === "web";
+  /**
+   * A browser's call (web-grant-core §5): the grant whose turn it starts or
+   * steers. The session decides whether that grant may follow its auto-accept
+   * (docs/feat/web-grant-auto-accept.md); `undefined` = a person's turn.
+   */
+  private get webOrigin(): readonly string[] | undefined {
+    return this.principal.kind === "web" ? [this.principal.grantId] : undefined;
   }
 
   private readonly askHooksTrust: AskHooksTrust = (request, signal) => {

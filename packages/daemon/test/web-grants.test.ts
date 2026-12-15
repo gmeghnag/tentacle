@@ -172,4 +172,39 @@ describe("WebGrantStore", () => {
     store.disconnected("grant1");
     expect(store.isConnected("grant1")).toBe(false);
   });
+
+  // docs/feat/web-grant-auto-accept.md: the flag is memory only, mutable on a
+  // LIVE grant, and false unless asked for.
+  test("auto-accept defaults off, stores the input, and copies into list()", () => {
+    const { store, input } = setup();
+    const off = store.issue(input({ browserKey: key(1) }));
+    const on = store.issue(input({ browserKey: key(2), autoAccept: true }));
+    if (!off.ok || !on.ok) throw new Error("issue failed");
+    expect(off.grant.autoAccept).toBe(false);
+    expect(on.grant.autoAccept).toBe(true);
+    expect(store.get(on.grant.id)?.autoAccept).toBe(true);
+    const rows = store.list();
+    expect(rows.map((g) => g.autoAccept)).toEqual([false, true]);
+  });
+
+  test("setAutoAccept switches a live grant both ways, and only a live one", () => {
+    const { store, input, advance } = setup();
+    const r = store.issue(input());
+    if (!r.ok) throw new Error("issue failed");
+    const id = r.grant.id;
+    expect(store.setAutoAccept(id, true)).toBe("ok");
+    expect(store.get(id)?.autoAccept).toBe(true);
+    expect(store.setAutoAccept(id, false)).toBe("ok");
+    expect(store.get(id)?.autoAccept).toBe(false);
+    // Unknown: never issued, revoked, expired.
+    expect(store.setAutoAccept("nope", true)).toBe("unknown");
+    expect(store.setAutoAccept("nope", false)).toBe("unknown");
+    store.revoke(id);
+    expect(store.setAutoAccept(id, true)).toBe("unknown");
+    const late = store.issue(input({ browserKey: key(2), ttlMs: 1_000 }));
+    if (!late.ok) throw new Error("issue failed");
+    advance(1_000);
+    expect(store.setAutoAccept(late.grant.id, true)).toBe("unknown");
+    expect(store.get(late.grant.id)?.autoAccept).toBe(false);
+  });
 });

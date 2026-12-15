@@ -24,6 +24,18 @@ export interface ListComputer {
 
 export type RevokeState = "pending" | "failed";
 
+/**
+ * One row's auto-accept switch (docs/feat/web-grant-auto-accept.md): the state
+ * is a WORD (the owner is colour-blind), the switch reinforces it. `enabled`
+ * holds the rule: ON→OFF on any row (removing power is never a risk), OFF→ON
+ * only where the phone may grant it (`mine`, chat scope).
+ */
+export interface BrowserRowAutoAccept {
+  readonly on: boolean;
+  readonly enabled: boolean;
+  readonly label: string;
+}
+
 export type BrowserRow =
   | {
       readonly kind: "grant";
@@ -34,6 +46,8 @@ export type BrowserRow =
       readonly detail: string;
       readonly status: "Connected" | "Not connected";
       readonly action: { readonly label: string; readonly enabled: boolean };
+      /** Present only when the daemon reported the flag (an older one does not). */
+      readonly autoAccept?: BrowserRowAutoAccept;
       readonly failed?: string;
       readonly expiresAt: number;
     }
@@ -49,6 +63,7 @@ export function browserRows(
   computers: readonly ListComputer[],
   revokes: ReadonlyMap<string, RevokeState>,
   formatTime: (ms: number) => string = localTime,
+  toggles?: ReadonlyMap<string, RevokeState>,
 ): BrowserRow[] {
   const grants: Extract<BrowserRow, { kind: "grant" }>[] = [];
   const notices: BrowserRow[] = [];
@@ -79,6 +94,17 @@ export function browserRows(
           `expires ${formatTime(grant.expiresAt)}`,
         ].join(" · "),
         status: grant.connected ? "Connected" : "Not connected",
+        ...(grant.autoAccept === undefined
+          ? {}
+          : {
+              autoAccept: {
+                on: grant.autoAccept,
+                enabled:
+                  toggles?.get(key) !== "pending" &&
+                  (grant.autoAccept || (grant.mine && grant.scope === "chat")),
+                label: grant.autoAccept ? "Auto-accept on" : "Auto-accept off",
+              },
+            }),
         action:
           revoke === "pending"
             ? { label: "Disconnecting…", enabled: false }

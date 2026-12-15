@@ -5,6 +5,7 @@
  * phone stores nothing: a refresh rebuilds everything from the daemons.
  */
 import {
+  type DeviceWebGrantAutoAcceptResult,
   type DeviceWebGrantsResult,
   type DeviceWebRevokeResult,
   JsonRpcErrorCode,
@@ -15,12 +16,14 @@ import {
   type ComputerGrants,
   type RevokeState,
   browserRows,
+  localTime,
 } from "./web-grants-list.ts";
 
-/** The two client calls this needs (a `RemoteClient` has both). */
+/** The calls this needs (a `RemoteClient` has all three). */
 export interface WebGrantsClient {
   webGrants(): Promise<DeviceWebGrantsResult>;
   webRevoke(grantId: string): Promise<DeviceWebRevokeResult>;
+  webGrantAutoAccept(grantId: string, autoAccept: boolean): Promise<DeviceWebGrantAutoAcceptResult>;
 }
 
 export interface GrantsComputer {
@@ -42,9 +45,12 @@ export function useWebGrants(
   readonly rows: readonly BrowserRow[];
   readonly refresh: () => void;
   readonly disconnect: (key: string) => void;
+  /** Switch one grant's auto-accept, then refresh (`docs/feat/web-grant-auto-accept.md`). */
+  readonly setAutoAccept: (key: string, on: boolean) => void;
 } {
   const [answers, setAnswers] = useState<ReadonlyMap<string, ComputerGrants>>(new Map());
   const [revokes, setRevokes] = useState<ReadonlyMap<string, RevokeState>>(new Map());
+  const [toggles, setToggles] = useState<ReadonlyMap<string, RevokeState>>(new Map());
   const generation = useRef(0);
 
   const refresh = useCallback(() => {
@@ -96,13 +102,47 @@ export function useWebGrants(
     [clientOf, refresh],
   );
 
+  /**
+   * One switch, then a refresh: a refusal (not the issuer, a read grant, an
+   * older daemon) leaves the row as the daemon reports it, and a failed call is
+   * marked like a failed revoke.
+   */
+  const setAutoAccept = useCallback(
+    (key: string, on: boolean) => {
+      const { computerId, grantId } = splitKey(key);
+      const client = clientOf(computerId);
+      const set = (state: RevokeState | undefined) =>
+        setToggles((current) => {
+          const next = new Map(current);
+          if (state === undefined) next.delete(key);
+          else next.set(key, state);
+          return next;
+        });
+      if (client === undefined) {
+        set("failed");
+        return;
+      }
+      set("pending");
+      client.webGrantAutoAccept(grantId, on).then(
+        () => {
+          set(undefined);
+          refresh();
+        },
+        () => set("failed"),
+      );
+    },
+    [clientOf, refresh],
+  );
+
   const rows = useMemo(
     () =>
       browserRows(
         computers.map((c) => ({ ...c, grants: answers.get(c.id) ?? { kind: "offline" } })),
         revokes,
+        localTime,
+        toggles,
       ),
-    [computers, answers, revokes],
+    [computers, answers, revokes, toggles],
   );
-  return { rows, refresh, disconnect };
+  return { rows, refresh, disconnect, setAutoAccept };
 }

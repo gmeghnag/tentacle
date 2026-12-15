@@ -800,6 +800,14 @@ export interface TurnErrorPolicy {
    * `false`: nobody answers on its own there.
    */
   readonly answersAutoAccept?: boolean;
+  /**
+   * A TRUST read: may the browser grant `grantId` follow this session's
+   * auto-accept (docs/feat/web-grant-auto-accept.md)? Only `serve` sets it (a
+   * phone-issued grant lives there); absent → `false`, so no browser turn is
+   * ever answered on its own. Read LIVE at each permission evaluation, never
+   * cached on the turn, so a switch-off/revoke/expiry applies to the next ask.
+   */
+  readonly webGrantAutoAccept?: (grantId: string) => boolean;
 }
 
 /** The most of a failed turn's message the wire carries (it may be an upstream body). */
@@ -1115,6 +1123,17 @@ export function untilAborted(done: Promise<unknown>, signal: AbortSignal): Promi
   });
 }
 
+/**
+ * The grant id a mark RESTORED from disk is seeded with (docs/feat/
+ * web-grant-auto-accept.md decisions 3/7): no grant survives a restart, so a
+ * resumed turn — and a chain a restart carried — is never answerable. A
+ * sentinel, not an empty set, because a live grant may JOIN the mark later (a
+ * steer into the resumed turn, a wake added to the chain) and `size === 0`
+ * would stop standing for "died in the restart". `autoRule` refuses it before
+ * any lookup, so it is never live by construction.
+ */
+const RESTORED_MARK_GRANT = "\u0000restored";
+
 export class HostedSession implements TitleGateMember {
   readonly id: string;
   /**
@@ -1198,20 +1217,25 @@ export class HostedSession implements TitleGateMember {
    */
   private readonly ownerTurns = new Set<string>();
   /**
-   * The turns a BROWSER (a `web` principal, docs/feat/web-grant-core.md §5)
-   * started or steered: `autoAnswers` never answers their asks as the computer
-   * — they wait for a person's client (the phone). Marked at ACCEPTANCE, like
-   * `ownerTurns`, but never dropped at turn end: a detached child's later ask
-   * carries its spawn turn. Dies with the session; the OPEN turn's mark is
-   * persisted (sidecar v7) so a resumed web turn keeps it.
+   * The turns a BROWSER started or steered (docs/feat/web-grant-core.md §5,
+   * narrowed by docs/feat/web-grant-auto-accept.md): the GRANT IDS that touched
+   * the turn. `autoRule` reads them live: a turn is answered as the computer
+   * only if every one of them is a live, flagged grant. Marked at ACCEPTANCE,
+   * like `ownerTurns`, but never dropped at turn end: a detached child's later
+   * ask carries its spawn turn. Dies with the session; the OPEN turn's mark is
+   * persisted (sidecar v7) WITHOUT its grants — a reload seeds it with
+   * `RESTORED_MARK_GRANT`, never live — so a resumed web turn is never
+   * auto-answered.
    */
-  private readonly untrustedTurns = new Set<string>();
+  private readonly untrustedTurns = new Map<string, Set<string>>();
   /**
    * The last accepted turn was a browser's: a WAKE fired now (its children's
    * exits, its background jobs, a schedule) inherits the taint, until a
-   * person's turn is accepted.
+   * person's turn is accepted. `chainGrants` is the union of the grants that
+   * tainted the chain: a wake is answerable only if EVERY one is flagged.
    */
   private untrustedChain = false;
+  private readonly chainGrants = new Set<string>();
   /**
    * How often this session's auto-accept has MOVED (D4/amend. 1 of
    * feat/desktop-auto-accept.md). The toolset's grant store keys the person's
@@ -1304,6 +1328,8 @@ export class HostedSession implements TitleGateMember {
    * time, beside the session's live `autoAccept`.
    */
   private readonly answersAutoAccept: boolean;
+  /** The live grant lookup; absent option → always false (a person must answer). */
+  private readonly webGrantAutoAccept: (grantId: string) => boolean;
   /**
    * A resumed turn's pending entries from the record, each until its call is
    * asked again (an ask for the same call replaces it) or answered without a
@@ -1605,14 +1631,23 @@ export class HostedSession implements TitleGateMember {
     this.agentJobs = AgentJobLedger.fromHistory(session.messages);
     this.errorPolicy = errorPolicy;
     this.answersAutoAccept = errorPolicy.answersAutoAccept === true;
+    this.webGrantAutoAccept = errorPolicy.webGrantAutoAccept ?? (() => false);
     this.ring = new SessionRing(ringBytes);
     this.watchers = new SessionWatchers(now);
     const resume = restored?.resume;
     this.autoAccept = restored?.autoAccept === true;
     this.pinnedAt = restored?.pinnedAt;
     // Before the resumed turn runs (below): its re-asks stay a person's.
-    for (const turnId of restored?.untrusted?.turns ?? []) this.untrustedTurns.add(turnId);
+    // A restored mark is seeded with a NEVER-LIVE grant: no grant survives a
+    // restart (docs/feat/web-grant-auto-accept.md decisions 3/7), so a resumed
+    // web turn re-asks and waits for a person — and keeps waiting when a live
+    // grant later joins the mark (a steer into it). The same for a carried
+    // chain: a wake after it inherits the sentinel through `chainGrants`.
+    for (const turnId of restored?.untrusted?.turns ?? []) {
+      this.untrustedTurns.set(turnId, new Set([RESTORED_MARK_GRANT]));
+    }
     this.untrustedChain = restored?.untrusted?.chain === true;
+    if (this.untrustedChain) this.chainGrants.add(RESTORED_MARK_GRANT);
     // The switches a restart reloads (before the log's first segment, which
     // states them again: `logSegmentFacts`). A reload CONTINUES the session, so
     // the RECORD wins (docs/feat/tool-toggles.md Q4) — and "no entry" means
@@ -2247,20 +2282,24 @@ export class HostedSession implements TitleGateMember {
    */
   /**
    * A turn was ACCEPTED (docs/feat/web-grant-core.md §5): a browser's turn is
-   * marked and taints the wake chain; any other accepted turn (a person's, or
-   * a wake while the chain is clean) clears the chain.
+   * marked with its grant(s) and taints the wake chain; any other accepted turn
+   * (a person's, or a wake while the chain is clean) clears the chain.
    */
-  private markOrigin(turnId: string, untrusted: boolean): void {
-    if (untrusted) {
-      this.taint(turnId);
+  private markOrigin(turnId: string, web?: readonly string[]): void {
+    if (web !== undefined) {
+      this.taint(turnId, web);
       return;
     }
     this.untrustedChain = false;
+    this.chainGrants.clear();
   }
 
-  /** Mark `turnId` untrusted and taint the wake chain (a steer into a running turn, too). */
-  private taint(turnId: string): void {
-    this.untrustedTurns.add(turnId);
+  /** Mark `turnId` with these grants and taint the wake chain (a steer into a running turn, too). */
+  private taint(turnId: string, grants: readonly string[]): void {
+    const set = this.untrustedTurns.get(turnId);
+    if (set === undefined) this.untrustedTurns.set(turnId, new Set(grants));
+    else for (const id of grants) set.add(id);
+    for (const id of grants) this.chainGrants.add(id);
     this.untrustedChain = true;
   }
 
@@ -2291,11 +2330,24 @@ export class HostedSession implements TitleGateMember {
   }
 
   private autoRule(req: PermissionRequest, turnId: string | undefined): AutoRule | undefined {
-    // A browser's turn (docs/feat/web-grant-core.md §5) is never answered as
-    // the computer — FIRST, before browser AUTO mode too (orchestrator
-    // decision 1): its asks wait for a person's client, the phone (eval D1).
-    if (turnId !== undefined && this.untrustedTurns.has(turnId)) {
-      return undefined;
+    // A browser's turn (docs/feat/web-grant-core.md §5) is answered as the
+    // computer only if EVERY grant that touched it is live and flagged
+    // (docs/feat/web-grant-auto-accept.md) — FIRST, before browser AUTO mode
+    // too (orchestrator decision 1) — and then falls through to the SAME
+    // laptop rules: the flag is permission to follow the session's
+    // auto-accept, not an auto-accept of its own. Read live at each
+    // evaluation, never cached, so a switch-off/revoke/expiry applies to the
+    // NEXT ask. A restored mark carries RESTORED_MARK_GRANT (never live), which
+    // keeps it human even after a live grant joins it (a steer).
+    const grants = turnId !== undefined ? this.untrustedTurns.get(turnId) : undefined;
+    if (grants !== undefined) {
+      if (grants.size === 0) return undefined;
+      for (const grantId of grants) {
+        // The sentinel is refused HERE, not left to the store's lookup: a
+        // restored mark is a person's whatever the lookup would say.
+        if (grantId === RESTORED_MARK_GRANT) return undefined;
+        if (!this.webGrantAutoAccept(grantId)) return undefined;
+      }
     }
     // The host's config `browser.autoApprove` (docs/feat/browser-auto-approve.md
     // D3): after the untrusted-turn rule, before the switch, so `autoAnswer`
@@ -4346,10 +4398,11 @@ export class HostedSession implements TitleGateMember {
      */
     own?: boolean,
     /**
-     * A browser's call (docs/feat/web-grant-core.md §5): the turn this ACCEPTS
-     * is never auto-answered. A wake passes the chain flag.
+     * A browser's call (docs/feat/web-grant-core.md §5, narrowed by
+     * docs/feat/web-grant-auto-accept.md): the grant(s) whose turn this ACCEPTS
+     * is marked with them. A wake passes the chain's grants.
      */
-    untrusted?: boolean,
+    webOrigin?: readonly string[],
   ): PromptResult {
     // The key first: a retry is answered even while a turn runs, or after it ended.
     const known = this.knownTurn(turnId);
@@ -4380,7 +4433,7 @@ export class HostedSession implements TitleGateMember {
     // D2: ACCEPTED, and keyed to THIS turn (the checks above may still refuse the
     // next call) — the only point where a turn can become the person's own.
     if (own === true) this.ownerTurns.add(turnId);
-    this.markOrigin(turnId, untrusted === true);
+    this.markOrigin(turnId, webOrigin);
     // The prompt joins the history: a conversation change. It is also the
     // running session's `session/list` key — stable for the whole turn (the
     // keyset cursor needs that), and never above the stamp its end will set.
@@ -4445,8 +4498,8 @@ export class HostedSession implements TitleGateMember {
     askHooksTrust?: AskHooksTrust,
     /** D2, like `prompt`'s: the turn this call ACCEPTS is the person's own. */
     own?: boolean,
-    /** Like `prompt`'s: a browser's call — the turn this ACCEPTS is never auto-answered. */
-    untrusted?: boolean,
+    /** Like `prompt`'s: a browser's call — the turn this ACCEPTS is marked with its grant(s). */
+    webOrigin?: readonly string[],
   ): PromptResult {
     const known = this.turns.get(turnId);
     if (known) {
@@ -4493,7 +4546,7 @@ export class HostedSession implements TitleGateMember {
       // D2: RESERVED is accepted — it starts as this session's next turn, and
       // the mark is keyed to that turn, not to the one it interrupts.
       if (own === true) this.ownerTurns.add(turnId);
-      this.markOrigin(turnId, untrusted === true);
+      this.markOrigin(turnId, webOrigin);
       // BEFORE the abort: the child must be unlinked from the turn first, or
       // this cancel would kill it with the turn
       // (docs/feat/subagent-detach.md, Q13). Its call's result is pushed and
@@ -4519,7 +4572,7 @@ export class HostedSession implements TitleGateMember {
     this.successor = reserve();
     // D2: before `settleSuccessor`, which may start it in this same stretch.
     if (own === true) this.ownerTurns.add(turnId);
-    this.markOrigin(turnId, untrusted === true);
+    this.markOrigin(turnId, webOrigin);
     this.settleSuccessor();
     // After its `turn_start`: a cited returned row left `returned`.
     this.publishQueue();
@@ -5292,7 +5345,7 @@ export class HostedSession implements TitleGateMember {
         undefined,
         undefined,
         undefined,
-        this.untrustedChain,
+        this.untrustedChain ? [...this.chainGrants] : undefined,
       );
     } catch (error) {
       this.wakeUnflushed = null;
@@ -5820,7 +5873,7 @@ export class HostedSession implements TitleGateMember {
         undefined,
         undefined,
         // A wake after a browser's turn inherits its taint (web-grant-core §5).
-        this.untrustedChain,
+        this.untrustedChain ? [...this.chainGrants] : undefined,
       );
     } catch (error) {
       // The slot was free in this same stretch: unexpected. The slot stays
@@ -6258,10 +6311,11 @@ export class HostedSession implements TitleGateMember {
     text: string,
     voice?: VoiceTurn,
     /**
-     * A browser's steer (docs/feat/web-grant-core.md §5): the turn it enters
-     * is marked untrusted — its remaining asks go to a person's client.
+     * A browser's steer (docs/feat/web-grant-core.md §5): the grant it carries
+     * joins the turn's set — its remaining asks are answerable only while
+     * every grant of the set is live and flagged.
      */
-    untrusted?: boolean,
+    webOrigin?: readonly string[],
     /**
      * The message's images and files (docs/feat/attachments-mid-turn.md):
      * `refs` are checked like a prompt's BEFORE anything is recorded; `media`
@@ -6290,7 +6344,7 @@ export class HostedSession implements TitleGateMember {
       const known = next.steers.some((s) => s.id === id) || next.messages.some((m) => m.id === id);
       if (!known) {
         next.steers.push(row);
-        if (untrusted === true) this.taint(turnId);
+        if (webOrigin !== undefined) this.taint(turnId, webOrigin);
       }
       this.publishQueue();
       return;
@@ -6304,7 +6358,7 @@ export class HostedSession implements TitleGateMember {
     }
     this.enqueued.add(id);
     // Accepted into THIS turn: from here on it carries a browser's text.
-    if (untrusted === true) this.taint(turnId);
+    if (webOrigin !== undefined) this.taint(turnId, webOrigin);
     this.session.enqueue(
       {
         text,

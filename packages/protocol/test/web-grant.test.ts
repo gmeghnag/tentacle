@@ -6,13 +6,17 @@
  */
 import { describe, expect, test } from "bun:test";
 import {
+  DeviceWebGrantAutoAcceptParamsSchema,
+  DeviceWebGrantAutoAcceptResultSchema,
   DeviceWebGrantParamsSchema,
   DeviceWebGrantResultSchema,
   DeviceWebGrantsResultSchema,
   DeviceWebRevokeParamsSchema,
   Method,
   RequestSchemas,
+  WEB_GRANT_REASON_MAX,
   WEB_GRANT_TTL_MAX_MS,
+  WebGrantRefusal,
   encodeBase64Url,
   isMethodName,
 } from "../src/index.ts";
@@ -33,7 +37,7 @@ const info = {
   label: "Firefox",
   origin: "https://web.tentacle.so",
   sessionId: "s1",
-  scope: "read",
+  scope: "read" as const,
   issuedAt: 1,
   expiresAt: 2,
   connected: false,
@@ -46,6 +50,49 @@ describe("device/web_* schemas", () => {
       expect(isMethodName(m)).toBe(true);
       expect(RequestSchemas[m]).toBeDefined();
     }
+  });
+
+  test("auto-accept: the set method is registered, the field is optional", () => {
+    expect(isMethodName(Method.DeviceWebGrantAutoAccept)).toBe(true);
+    expect(RequestSchemas[Method.DeviceWebGrantAutoAccept]).toBeDefined();
+    expect(DeviceWebGrantParamsSchema.parse({ ...params, autoAccept: true }).autoAccept).toBe(true);
+    // Absent, never defaulted: `absent` is the older daemon's echo too.
+    expect("autoAccept" in DeviceWebGrantParamsSchema.parse(params)).toBe(false);
+    expect(
+      DeviceWebGrantResultSchema.parse({
+        status: "granted",
+        grantId: "g",
+        expiresAt: 5,
+        autoAccept: true,
+      }),
+    ).toEqual({ status: "granted", grantId: "g", expiresAt: 5, autoAccept: true });
+    expect(DeviceWebGrantsResultSchema.parse({ grants: [{ ...info, autoAccept: true }] })).toEqual({
+      grants: [{ ...info, autoAccept: true }],
+    });
+  });
+
+  test("auto-accept set: both arms, a bounded refusal reason", () => {
+    expect(
+      DeviceWebGrantAutoAcceptResultSchema.parse({ status: "set", autoAccept: false }),
+    ).toEqual({ status: "set", autoAccept: false });
+    expect(
+      DeviceWebGrantAutoAcceptResultSchema.parse({
+        status: "refused",
+        reason: WebGrantRefusal.AutoAcceptScope,
+      }),
+    ).toEqual({ status: "refused", reason: "auto-accept-scope" });
+    expect(WebGrantRefusal.AutoAcceptScope).toBe("auto-accept-scope");
+    expect(
+      DeviceWebGrantAutoAcceptResultSchema.safeParse({
+        status: "refused",
+        reason: "x".repeat(WEB_GRANT_REASON_MAX + 1),
+      }).success,
+    ).toBe(false);
+    // The switch is not optional: a call with no value is malformed.
+    expect(DeviceWebGrantAutoAcceptParamsSchema.safeParse({ grantId: "g" }).success).toBe(false);
+    expect(
+      DeviceWebGrantAutoAcceptParamsSchema.safeParse({ grantId: "g", autoAccept: true }).success,
+    ).toBe(true);
   });
 
   test("strip: an unknown field (a forged issuer) is dropped", () => {

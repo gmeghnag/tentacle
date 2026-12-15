@@ -30,6 +30,13 @@ export const UNDELIVERED_TEXT =
 /** The revoke itself failed: the grant dies at its idle expiry (S2), and the person is told. */
 export const REVOKE_FAILED_TEXT =
   "The browser didn't get the answer, and the access couldn't be withdrawn: it may still be listed until it expires.";
+/**
+ * docs/feat/web-grant-auto-accept.md decision 5: a grant asked WITH the flag and
+ * echoed WITHOUT it was minted by an older daemon (its parse drops the field),
+ * so the person is told instead of silently getting OFF.
+ */
+export const AUTO_ACCEPT_UNSUPPORTED_TEXT =
+  "This computer's version doesn't support auto-accept. Every ask will come to this phone.";
 
 export type WebGrantFlow =
   | { readonly name: "scanning"; readonly error?: string }
@@ -48,6 +55,8 @@ export type WebGrantFlow =
       readonly computerName: string;
       readonly grantId: string;
       readonly expiresAt: number;
+      /** The daemon stored no auto-accept, so it does not exist on that computer. */
+      readonly notice?: string;
     }
   | {
       readonly name: "granted";
@@ -148,6 +157,10 @@ export function webGrantFlowReduce(state: WebGrantFlow, event: WebGrantFlowEvent
           computerName: state.computerName,
           grantId: event.result.grantId,
           expiresAt: event.result.expiresAt,
+          // Decision 5: the echo is what the daemon STORED; absent = not applied.
+          ...(state.params.autoAccept === true && event.result.autoAccept !== true
+            ? { notice: AUTO_ACCEPT_UNSUPPORTED_TEXT }
+            : {}),
         };
       }
       // A session that ended between the list and Connect: back to the sheet,
