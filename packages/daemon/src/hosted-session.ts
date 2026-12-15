@@ -3019,6 +3019,10 @@ export class HostedSession implements TitleGateMember {
     const served = link;
     const id = this.id;
     const count = served.requestModelCountTokens;
+    // The pod's app publisher (docs/feat/app-publish-in-pod.md) rides the same
+    // link: forwarded as is, since `appsProxyLinkOf` already stamps the session.
+    const publish = served.requestAppsPublish;
+    const unpublish = served.requestAppsUnpublish;
     return {
       requestModelStream: (request, purpose, model) =>
         served.requestModelStream(request, purpose, model, id),
@@ -3028,6 +3032,12 @@ export class HostedSession implements TitleGateMember {
         ? {
             requestModelCountTokens: (request, signal) => count.call(served, request, signal, id),
           }
+        : {}),
+      ...(publish !== undefined
+        ? { requestAppsPublish: (params, signal) => publish.call(served, params, signal) }
+        : {}),
+      ...(unpublish !== undefined
+        ? { requestAppsUnpublish: (params, signal) => unpublish.call(served, params, signal) }
         : {}),
     };
   }

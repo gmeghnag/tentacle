@@ -337,6 +337,41 @@ apps API fake (`AppsServiceOptions.api`, `session-apps.ts:64`), `SpyBroker`,
 
 Review finding 1 (HIGH, 109 fails from `config.apps.enabled` on a config without `apps`): `laptopPodApps` (`engine-runtime.ts:126`) now returns `{}` when `config.apps` is undefined, before calling `appsServiceOf`. Regression test `pod-apps.test.ts` «laptopPodApps» — RED on the old code (`TypeError … config.apps.enabled`), green after. Mutation: replacing the guard with `if (false)` → that test fails (1 fail); reverted. Narrow runs green: `pod-apps`, `pod-apps-journey`, `engine-runtime` (the pod start/attach/hop suites), `session-hop-targets`. Biome clean on touched files. Full gate left to the script.
 
+### Fix round 2 (post-merge `main`, semantic conflict with `fix/model-switch-in-pod`)
+
+*— deepseek, 2026-12-15*
+
+**Load-bearing check (re-run, holds):** `autoApproves`/`onceOnlyAsk` still exclude
+`app_publish` (`core/src/permission.ts:555,621`); `onAppsProxy` still guards
+`!this.appsProxy || !entry || entry.closing` and an unknown method still falls to
+`MethodNotFound` (`remote-client.ts:4274,4364-4369`); the pod's inbound frame is
+still strip-parsed before the handler. `protocol.json` (conflicted in the merge)
+regenerates identically: `bun run schema:export` → `git status` clean.
+
+**Red on the merged tree:** 6 of the feature's tests failed — T2 allow/deny, both
+T6, T8, T7 relay — the pod's tool answering «publishing apps is not available in
+this session». Root cause: main's `fix/model-switch-in-pod` rewrote
+`HostedSession.modelLink()` (`hosted-session.ts:3009`) into a per-session wrapper
+that forwards only the model methods, so `appsProxyLinkOf`
+(`session-host.ts:770`, reads `link.requestAppsPublish/Unpublish`) returned `null`.
+Our `Attachment.appsProxy` plumbing was intact; only the forwarding was lost — a
+semantic conflict git could not see.
+
+**Fix:** `hosted-session.ts:3024-3027,3036-3041` forwards `requestAppsPublish` /
+`requestAppsUnpublish` bound to `served` when the serving link has them (no
+session stamp there: `appsProxyLinkOf` already stamps it). +10 lines.
+
+**Mutation:** drop the `requestAppsPublish` forwarding → `pod-apps` +
+`pod-apps-journey` **6 fail** (the same six); reverted (the pre-fix run is the
+red evidence). Narrow green after: `pod-apps`, `pod-apps-journey`, `apps-hosts`
+(43 pass), `protocol` json-schema/version, `tui/apps-view`, `client/apps`,
+`daemon/session-apps`, `cli/apps-runtime` (95 pass), `model-switch-pod-journey`,
+`model-proxy`, `proxy-model`, `session-host-models`, `session-hop-targets`
+(103 pass), `daemon` apps-connection/apps-client/apps-session/session-capabilities
+(57 pass). `bunx biome check packages/daemon/src/hosted-session.ts`: clean.
+
+**Still open:** the live use on a real pod (AGENTS §10) — unchanged.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-15* (fresh context; a different model family from the executor, but the same model that wrote the plan)
