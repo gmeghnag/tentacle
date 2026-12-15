@@ -368,6 +368,42 @@ describe("scenePayload + sceneOpenStep", () => {
   });
 });
 
+/**
+ * docs/fix/scene3d-repaired-scene-rows.md: the tool repairs `v:"1"` and a
+ * stringified `objects` before it accepts a call; the row derives the SAME
+ * scene from the stored raw args, so an accepted scene is never a plain row.
+ */
+describe("a scene the tool repaired still draws", () => {
+  const STRINGIFIED = join(import.meta.dir, "../../core/test/fixtures/scene3d/stringified");
+  const repairedArgs = (file: string): string => readFileSync(join(STRINGIFIED, file), "utf8");
+
+  test("both repaired fixtures draw, as the canonical `v`:1 scene", () => {
+    const versionArgs = repairedArgs("string-version.json");
+    const version = scenePayload(versionArgs);
+    expect(version?.view.title).toBe("Block");
+    expect(version?.view.objects).toBe(1);
+    expect((JSON.parse(version?.canonical ?? "{}") as { v?: unknown }).v).toBe(1);
+    expect(sceneRowView(tool({ args: versionArgs }))?.title).toBe("Block");
+
+    const swallowing = scenePayload(repairedArgs("swallowing.json"));
+    expect(swallowing?.view.title).toBe("Desk");
+    expect(swallowing?.view.objects).toBe(2);
+    expect(swallowing?.view.variants).toBe(1);
+  });
+
+  test("a scene that stays invalid after the repair is still the generic row", () => {
+    const broken = {
+      v: "1",
+      title: "B",
+      units: "m",
+      objects: [{ id: "b", type: "box" }],
+      materials: { m: { color: "#888888" } },
+    };
+    expect(scenePayload(JSON.stringify(broken))).toBeUndefined();
+    expect(sceneRowView(tool({ args: JSON.stringify(broken) }))).toBeUndefined();
+  });
+});
+
 describe("motion (docs/eval/scene3d-motion.md): the `· motion` token", () => {
   const firstId = (SPEC.objects as { id?: string }[]).find((o) => o.id !== undefined)?.id ?? "x";
   const withMotion = (motion: unknown) => JSON.stringify({ ...SPEC, motion });
