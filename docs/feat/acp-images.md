@@ -371,3 +371,24 @@ execution until the owner's one real paste in Zed is recorded.
 executor (DeepSeek).
 
 *— claude-opus-5-5, 2026-12-15*
+
+### Round 2
+
+**Verdict: APPROVE** — finding 1 is fixed. The task stays in execution until the
+§10 live use (a real paste in Zed) is recorded.
+
+- **Finding 1 fixed (`a765f2919`).** New journey test "an image over the daemon's
+  cap refuses the prompt before any blob" (`acp-journey.test.ts`): cap 64 B, a
+  2-image prompt → `-32602 … over the 64 B limit`, `blobOpens` 0, model unseen,
+  and the next prompt still runs. **Mutation:** with the `mode.maxBytes` loop
+  (`acp.ts:509`) disabled → red on `Expected length: 0 / Received length: 1` (the
+  orphan upload), i.e. the exact OD2 property. **Counter non-vacuity:** a
+  `countBlobOpen` that never counts → JOURNEY red (its new `blobOpens` length 1
+  check). Both reverted; `git status` clean.
+- **Regressions:** the rig change wraps every editor channel (`countBlobOpen`
+  outside `gateBlobOpen`, so a held upload is still counted once).
+  `acp-map/journey/local` 46 pass / 0 fail, `acp-sessions` (the third rig user)
+  8 pass / 0 fail, `bun run lint` clean, `bun run typecheck` 0 errors. Test-only
+  diff: no production code changed.
+
+*— claude-opus-5-5, 2026-12-15*
