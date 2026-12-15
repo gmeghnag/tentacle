@@ -384,4 +384,26 @@ worktree, so the task stays in `execution` if the orchestrator wants it recorded
 
 ## Review
 
-*— (reviewer), (date)*
+*— claude-opus-5-5, 2026-12-15* (fresh context; same model as the planner, different from the executor)
+
+**Verdict: APPROVE.** No HIGH/MEDIUM findings.
+
+- **Gate:** `bun run test` 27486 pass / 24 skip / 0 fail (the diff adds no skip);
+  `bun run lint` clean; `bun run typecheck` clean. Touched files: 78 pass.
+- **Premises:** P1 (`input.timeout` explicit vs default), P2 (optional member),
+  P5 (`ctx.jobs` from `config.jobs`, `agent.ts:1926`; `new BackgroundJobs(env)`
+  with the same `env`, `wiring.ts:1068`), exec/spawnBackground parity
+  (`host-execution.ts:488-551`): TRUE.
+- **Mutations (each FAILS, reverted, tree clean):** promote skips `readNew` →
+  tests 1, 7 fail; promote with explicit `timeout` → test 2 fails; drop
+  `run.kill()` on abort → test 3 fails; drop `onExit` at promotion → test 7b fails.
+- **Attacks tried:** (1) deadline/`done` same tick → `completed` set before
+  `done` settles, `promote` returns undefined: holds. (2) abort with a process
+  escaping the group → `done` waits for EOF, same as `exec` today (parity, not a
+  regression). (3) hidden run notifies listeners / appears in `list()` → gated
+  by `registered`: holds. (4) unhandled rejection of the unawaited `done` after
+  promotion → `exited` catches, pumps swallow: none. (5) privacy grep of the
+  diff (IPs, user paths, keys): none. (6) §7: no protocol, persistence, broker
+  or pod-trust surface touched; P3 text marker reused.
+- **Open:** live use not recorded (agent can't reach the owner's target).
+- **Executor:** followed the plan; one recorded, justified drift (test 4 text).
