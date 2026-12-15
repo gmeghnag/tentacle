@@ -30,6 +30,7 @@ import {
   Method,
   Notification,
   PROTOCOL_VERSION,
+  type SessionUpdate,
 } from "@tentacle/protocol";
 import { ToolRegistry } from "@tentacle/tools";
 import { RpcPeer, createChannelPair } from "@tentacle/transport";
@@ -135,7 +136,7 @@ describe("journey: a mid-turn image steer reaches the model and the phone", () =
     // An older display client: it declares no `updates` at all (the skew case).
     const [d3, c3] = createChannelPair();
     new Connection(d3, host);
-    const oldUpdates: KnownSessionUpdateParams[] = [];
+    const oldUpdates: SessionUpdate[] = [];
     const old = new RpcPeer(c3, {
       onNotification: (method, params) => {
         if (method === Notification.SessionUpdate) {
