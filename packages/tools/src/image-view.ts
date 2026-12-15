@@ -56,7 +56,12 @@ import { z } from "zod";
 // The sentinel of the old-image placeholder (docs/feat/image-old-on-demand.md
 // D1), from the ONE constant: the literal never appears in source.
 import { PRUNE_SENTINEL } from "./builtins.ts";
-import { bytesOf, createJpegEncoder, decodeJpegPixels } from "./image-codecs.ts";
+import {
+  type PictureEncoder,
+  bytesOf,
+  createJpegEncoder,
+  decodeJpegPixels,
+} from "./image-codecs.ts";
 
 /** The ref a marker shows: hex, `sha256:` allowed — bounded, so an ask has nothing long to cut. */
 const refField = z
@@ -458,6 +463,85 @@ function jpegPart(bytes: Uint8Array, header: JpegHeader, box: RegionBox): Decode
 
 const encodeJpeg = createJpegEncoder();
 
+/** The one file a downscale could not be: our pixels with no JPEG encoder. */
+export const NO_JPEG_ENCODER = "no JPEG encoder";
+
+/**
+ * The box's pixels as displayed, scaled to `maxEdge` and encoded. `mimeType`
+ * says what came back: a JPEG where there is an encoder, a PNG otherwise.
+ */
+async function renderJpegPart(
+  bytes: Uint8Array,
+  header: JpegHeader,
+  box: RegionBox,
+  maxEdge: number,
+  maxBytes: number,
+  encode: PictureEncoder,
+): Promise<
+  | {
+      readonly bytes: Uint8Array;
+      readonly width: number;
+      readonly height: number;
+      readonly scaledForBytes: boolean;
+      readonly mimeType: ImageFileMimeType;
+    }
+  | { readonly refused: string }
+> {
+  const part = jpegPart(bytes, header, box);
+  if ("refused" in part) {
+    return part;
+  }
+  let mimeType: ImageFileMimeType = "image/jpeg";
+  const rendered = await renderRegionWith({
+    decoded: part,
+    box: { x: 0, y: 0, width: part.width, height: part.height, clamped: false },
+    maxEdge,
+    maxBytes,
+    encode: async (width, height, pixels, color) => {
+      const encoded = await encode(width, height, pixels, color);
+      mimeType = encoded.mimeType;
+      return encoded.bytes;
+    },
+  });
+  return "refused" in rendered ? rendered : { ...rendered, mimeType };
+}
+
+/**
+ * A JPEG's whole picture at a longest side of `edge`, re-encoded by us: the
+ * shrink a Linux decoder cannot do itself (docs/fix/heic-linux.md). It never
+ * hands back a PNG labelled JPEG, and never the size step (the HEIC converter
+ * owns its own byte cap).
+ */
+export async function downscaleJpeg(
+  bytes: Uint8Array,
+  edge: number,
+  encode: PictureEncoder = encodeJpeg,
+): Promise<
+  | { readonly bytes: Uint8Array; readonly width: number; readonly height: number }
+  | { readonly refused: string }
+> {
+  const header = readJpegHeader(bytes);
+  if ("refused" in header) {
+    return header;
+  }
+  const shown = orientedSize(header.width, header.height, header.orientation);
+  const rendered = await renderJpegPart(
+    bytes,
+    header,
+    { x: 0, y: 0, width: shown.width, height: shown.height, clamped: false },
+    edge,
+    Number.MAX_SAFE_INTEGER,
+    encode,
+  );
+  if ("refused" in rendered) {
+    return rendered;
+  }
+  if (rendered.mimeType !== "image/jpeg") {
+    return { refused: NO_JPEG_ENCODER };
+  }
+  return { bytes: rendered.bytes, width: rendered.width, height: rendered.height };
+}
+
 async function makeFromJpeg(
   bytes: Uint8Array,
   { region, maxEdge, maxBytes }: Wanted,
@@ -474,28 +558,12 @@ async function makeFromJpeg(
   if ("refused" in box) {
     return box;
   }
-  const part = jpegPart(bytes, header, box);
-  if ("refused" in part) {
-    return part;
-  }
-  let mimeType: ImageFileMimeType = "image/jpeg";
-  const rendered = await renderRegionWith({
-    decoded: part,
-    box: { x: 0, y: 0, width: part.width, height: part.height, clamped: false },
-    maxEdge,
-    maxBytes,
-    encode: async (width, height, pixels, color) => {
-      const encoded = await encodeJpeg(width, height, pixels, color);
-      mimeType = encoded.mimeType;
-      return encoded.bytes;
-    },
-  });
+  const rendered = await renderJpegPart(bytes, header, box, maxEdge, maxBytes, encodeJpeg);
   if ("refused" in rendered) {
     return rendered;
   }
   return {
     ...rendered,
-    mimeType,
     box,
     source: `${shown.width}×${shown.height}`,
     ...(orientation !== 1 ? { orientation } : {}),

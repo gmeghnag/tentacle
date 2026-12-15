@@ -31,7 +31,9 @@ export * from "./diagram-parse.ts";
 export * from "./subagent-tools.ts";
 export * from "./present.ts";
 export * from "./image-view.ts";
-// HEIC → JPEG through the OS's own decoder (docs/feat/image-heic.md D3).
+// HEIC → JPEG through the OS's own decoder (docs/feat/image-heic.md D3); the
+// child edge both hosts share.
+export * from "./heic-child.ts";
 export * from "./heic-convert.ts";
 export * from "./browser.ts";
 // The read-only desktop tools and their native helper's wire (docs/feat/desktop-control.md, D1).
