@@ -1,0 +1,317 @@
+# feat/attachments-mid-turn — Attachments in queued messages and mid-turn steers
+
+> **Status:** implementation (APPROVED — owner delegated the details, 2026-12-15)
+> **Branch:** `feat/attachments-mid-turn`
+> **Size:** L · **Blast:** load-bearing · **Suited:** as assigned in `TODO.md` (DeepSeek executes, Opus fresh-context Review)
+> **Changelog:** `changelog.d/attachments-mid-turn.added.md`
+
+## Context
+
+*— claude-opus-5-5, 2026-12-15*
+
+**Owner decision 2026-12-15** («Ok», unowned-decisions audit #4): attachments
+(images and PDF documents) must be sendable WHILE a turn runs, as a mid-turn
+steer and as a queued message, exactly as text is, on every client.
+
+Today every client refuses or holds them:
+
+- TUI: `packages/tui/src/attach-draft.ts:322-327` refuses Enter with chips while
+  a turn runs («Can't send an attachment while a turn runs»), per
+  `docs/feat/attachments-tui.md` decision 7 (`:390-392`).
+- Phone: `apps/mobile/src/composer.ts:91-93` disables Queue with photos
+  (`why: "photos"`, notice `PHOTOS_NEXT_PROMPT`, `composer.ts:67`), per
+  `docs/feat/mobile-compose.md:197` and its Owner Q2 (`:495-497`), which already
+  said «image steers become a later protocol task». This is that task.
+- Web: `apps/web/src/web-session.ts:541-557` `queue(text)` sends text only; the
+  chips stay in the composer.
+- Wire: `EnqueueParamsSchema` (`packages/protocol/src/session.ts:2679-2690`) and
+  `SendNowMessageSchema` (`session.ts:2729-2733`) carry `text` only, per
+  `docs/feat/attachments-prompt.md` decision 9 (`:445-446`, «enqueue / send_now /
+  steer stay text-only» — the «2b decision 9» that tui D7 cites).
+
+Both decisions (tui D7, prompt D9) were orchestrator choices; the owner reverses
+them. **Note:** the brief says «attachments-tui.md decisions 7 and 9»; tui D9
+(`attachments-tui.md:395-396`) is the in-process fallback and is unrelated. The
+decision to supersede is **attachments-prompt.md D9** (the one tui D7 cites).
+tui D8 (`/retry` drops images) is audit item #32 and is NOT touched.
+
+Constraints: same shape as `session/prompt` (no second format); limits as for a
+prompt (`MAX_ATTACHMENTS_PER_MESSAGE = 5`, `attachment.ts:29`;
+`MAX_IMAGE_BYTES = 15 MiB`, `attachment.ts:37`); no silent drop on version
+skew; steered/queued images persist like prompt images.
+
+**Repro** (2026-12-15, `.tentacle/tmp/attachments-mid-turn/repro.ts`, run with
+`bun .tentacle/tmp/attachments-mid-turn/repro.ts` from the repo root):
+
+```ts
+import { EMPTY_DRAFT, submitPlan } from "../../worktrees/attachments-mid-turn/packages/tui/src/attach-draft.ts";
+import { EnqueueParamsSchema } from "../../worktrees/attachments-mid-turn/packages/protocol/src/session.ts";
+const chip = { bytes: new Uint8Array([1, 2, 3]),
+  ref: { id: "a".repeat(64), mimeType: "image/png", size: 3, name: "shot.png" } };
+const plan = submitPlan({ text: "what is this?", draft: { ...EMPTY_DRAFT, chips: [chip as never] },
+  running: true, compacting: false, dockOpen: false,
+  mode: { kind: "upload", maxBytes: 15 * 1024 * 1024 }, onlyPaths: false });
+console.log("running + chip ->", JSON.stringify(plan));
+const parsed = EnqueueParamsSchema.parse({ sessionId: "s-1", id: "q-1", turnId: "t-1",
+  text: "look", attachments: [{ type: "attachment", ref: chip.ref }] });
+console.log("enqueue keeps attachments ->", "attachments" in parsed);
+```
+
+```
+running + chip -> {"kind":"refuse","notice":{"level":"info","text":"Can't send an attachment while a turn runs","detail":"the message is kept here · stop the turn first"}}
+enqueue keeps attachments -> false
+```
+
+The second line is the skew hazard in miniature: a strip schema silently drops
+an unknown `attachments` field. (The executor adjusts the import paths to its
+checkout and re-runs it before any edit.)
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-15*
+
+### Load-bearing assumption
+
+**A steer already becomes a user-role history message at a model-round
+boundary, through ONE drain, so carrying refs on that message makes the model
+see the image at the next round with no new loop path.** Proven:
+`Session.enqueue` pushes into `steering` (`packages/agent/src/session.ts:359-363`);
+the loop polls `drainSteering` (`session.ts:404-414`, passed at `:253` and
+`:336`) and pushes `{ role: "user", content: text }` + yields `steer` at the
+boundary (`packages/agent/src/agent.ts:1908`, `:2016-2019`; same push at
+`:2055`, `:2140`, `:2561`). A prompt's refs ride the SAME `ChatMessage` field:
+`Session.send` pushes `{ role:"user", content, attachments, media }`
+(`session.ts:228-249`), and providers already send `attachments` of user
+messages (`protocol/src/model.ts:73-74`). So a steer is a prompt-shaped user
+message injected later — the change is widening the drained item from `string`
+to `{ text, attachments?, media? }`.
+
+### Preconditions
+
+- **Prompt validation is synchronous and reusable.** `HostedSession.checkPromptImages`
+  (`packages/daemon/src/hosted-session.ts:4176-4211`) refuses `images_off`,
+  `invalid_ref`, over-size and `not_uploaded` with `AttachmentRefused` before
+  anything is recorded. `HostedSession.enqueue` is synchronous
+  (`hosted-session.ts:6100-6145`) — the same check runs at its top.
+- **Documents resolve before acceptance, async, without a lock.**
+  `Connection.promptWithDocuments` (`packages/daemon/src/connection.ts:1733-1769`)
+  answers a retry first (`knownTurn`), runs `resolvePromptDocuments`
+  (`daemon/src/prompt-documents.ts:77`) and re-looks-up the session. `Connection.enqueue`
+  is already `async` (`connection.ts:1176-1187`): the same pattern fits, keyed on
+  the enqueue `id` instead of `turnId`. AGENTS §7 «don't serialize the peer»
+  holds: no lock, only an await inside one handler.
+- **Upload seam exists on every client.** TUI `sendWithImages`
+  (`packages/tui/src/useAttachments.ts:363-440`) uploads via the session's
+  `attachImage`/`attachDocument` and then calls `run`. Completed blobs are never
+  evicted (only stale partials, `daemon/src/attachment-store.ts:8`), so a ref held
+  by a queued steer stays valid until drained.
+- **The enqueue path is turn-bound and idempotent.** `HostedSession.enqueue`
+  dedupes by `id` before the running check and throws `NoTurnRunning` otherwise
+  (`hosted-session.ts:6111-6127`). Undrained rows go back to their writer at turn
+  end (`hosted-session.ts:5072-5080`, `returned`), never into a later turn.
+- **Send-now uses the client's message list** (`hosted-session.ts:4351-4420`),
+  joined into one prompt (`session.ts:2701-2712` comment). Extra content rides
+  each `SendNowMessage`.
+- **Persistence of a message with refs already exists.** Any history message with
+  `attachments` is written as the existing critical `media_message` entry
+  (`protocol/src/session-log.ts:170-180`); the daemon sidecar already stamps a
+  version only when it carries refs (`daemon/src/daemon-state-file.ts:62-78`,
+  `:205-226`). A steered message, once drained, is an ordinary history message: **no new
+  log entry type.**
+- **The steer update is `display`** (`protocol/src/updates.ts:641`), its schema
+  `SteerSchema` (`updates.ts:149-153`), mapped at `client/src/mapping.ts:392-393`.
+  `turn_start` already carries display `attachments` (`updates.ts:297-303`) —
+  the precedent for the steer's.
+- **§7 pod trust is unchanged.** The only laptop → pod byte push is an image the
+  user attached in this session (AGENTS §7); a mid-turn chip goes through the same
+  `attachImage` seam, user-initiated. The pod never requests it.
+
+#### Orchestrator decisions (owner delegated, 2026-12-15)
+
+1. **Version skew → bump `PROTOCOL_VERSION`** (a `protocol.d/attachments-mid-turn.md`
+   note; the number is never edited on the branch). *Rejected:* a capability
+   flag («send mid-turn attachments only to a daemon that declares it»). AGENTS
+   §7 pre-public says breaking changes bump and «do NOT add compat shims,
+   fallbacks or capability negotiation for old peers»; a flag is exactly that,
+   it adds a third client state (declared/undeclared/unknown) to every client,
+   and it would live for ever. With the bump a mixed pair fails at `initialize`
+   with `VersionMismatch`, so the silent strip shown in the Repro cannot happen.
+   The change IS breaking in meaning: `text` becomes optional when attachments
+   are present (`min(1)` today), and the new field must never be stripped.
+2. **Shape: reuse the prompt's blocks, additive field.** `EnqueueParams` and
+   `SendNowMessage` gain `attachments?: Array<AttachmentContent | DocumentContent>`
+   — the very schemas `session/prompt` uses (`protocol/src/content.ts:48-52`,
+   `:88-95`), exported as one `MessageAttachmentBlocksSchema`
+   (`.min(1).max(MAX_ATTACHMENTS_PER_MESSAGE)` on image blocks, documents counted
+   as the prompt counts them). `text` may be `""` only when `attachments` is
+   present (`superRefine`). *Rejected:* replacing `text` with a full `content`
+   array — a larger diff across ~40 call sites for no gain once the version
+   bumps.
+3. **Queued and returned rows carry DISPLAY refs**: `QueuedEntrySchema` /
+   `ReturnedEntrySchema` (`session.ts:719-740`) and `SteerSchema` gain optional
+   `attachments?: AttachmentRef[]` and `media?: MessageMedia[]`
+   (`session.ts:101`), so every device shows `[image: name]` on another
+   writer's row. A reclaimed/returned row gives back its refs; the writer
+   restores the chips from its OWN memory of that row id (bytes never come back
+   over the wire). If the writer no longer has the bytes (restart), the row's
+   text is restored with a notice naming each lost image — never silent.
+4. **Send-now merges**: the new prompt is the joined texts and the
+   concatenated blocks; more than `MAX_ATTACHMENTS_PER_MESSAGE` images →
+   `AttachmentRefused{invalid_ref}` BEFORE anything is cancelled (rows kept).
+5. **Daemon sidecar**: a new conditional version
+   `DAEMON_STATE_VERSION_QUEUED_MEDIA = 8`, written ONLY when a steering/queue/
+   returned entry carries refs or media (same rule as v2/v3/v5/v7,
+   `daemon-state-file.ts:205-226`); an older build refuses that one session
+   loudly instead of stripping the steer's images. **Flag:** this is a sidecar
+   version, not a new critical LOG entry type — no owner call needed; the
+   Reviewer confirms no `session-log.ts` type is added.
+
+### Design
+
+Data flow (one shape end to end):
+
+```
+client chip → attachImage/attachDocument (existing upload) → enqueue{ text, attachments:[blocks] }
+  → Connection.enqueue: dedupe id → resolve documents (async, like prompt) → lookup again
+  → HostedSession.enqueue: checkPromptImages(refs) sync → Session.enqueue({text, attachments, media}, voice, id)
+  → drain at next boundary → messages.push({role:"user", content, attachments, media}) + steer{text, attachments}
+  → provider sends the image in that round; history → media_message on disk
+```
+
+- **agent** (`agent/src/session.ts`, `agent.ts`): `steering: string[]` →
+  `SteerItem[]` (`{ text; attachments?; media? }`); `enqueue` takes an item and
+  runs `checkAttachmentRefs` (`core/src/attachments.ts:80`) BEFORE pushing (a
+  refused one is never queued). The drain returns items; the 4 push sites build
+  the message with the same spread as `Session.send` (`session.ts:242-249`). The
+  `steer` loop event gains optional `attachments`. `queuedSteering()`-style
+  readers and `RunOptions.steering` seed carry items.
+- **daemon**: `Connection.enqueue` mirrors `promptWithDocuments` when the blocks
+  include a document; `HostedSession.enqueue(id, turnId, item, voice, untrusted)`
+  calls `checkPromptImages` first (only when refs are present), and stores the
+  item in `queue`/`successor.steers`/`returned`. `sendNow` resolves documents of
+  its messages the same way and checks the merged image count before reserving.
+  Resume (`hosted-session.ts:1802-1810`) re-enqueues items. Sidecar v8 (decision 5).
+- **client**: `RemoteClient.enqueue` (`remote-client.ts:4029-4044`) and
+  `RemoteSession.enqueue` (`remote-session.ts:2243`) take optional `attachments`;
+  `sendNow` messages carry them; `mapping.ts:392` maps steer `attachments`.
+- **cli**: `local-runtime.ts:361-362`, `:992` forwards the field.
+- **TUI**: `submitPlan` (`attach-draft.ts:320-327`): `running` → a new
+  `{ kind: "steer", text, images, documents }` plan (pure, unit-tested); `compacting`
+  → a local queued row WITH the chips (sent with the prompt when the compaction
+  ends, as text rows are, `useTurnDriver.ts:1413-1417`); `dockOpen` stays a
+  refusal (a child takes no attachments — unchanged). `sendWithImages` ends with
+  `enqueue(text, id, blocks)` when the turn still runs at upload end, else
+  `run` as today. Queued rows show `[image: name]`. `app-types.ts:213` `enqueue`
+  gains the optional blocks; the TUI keeps `id → chips` for its own rows until
+  delivered/unqueued (for decision 3).
+- **Phone**: `composerAction` (`composer.ts:90-97`): photos with a turn → `queue`
+  (remove the `why:"photos"` branch and `PHOTOS_NEXT_PROMPT`); the steer outbox
+  item carries `photos`/`documents` like the prompt item already does
+  (`compose-controller.ts:1003-1012` vs `:1031-1039`); `handle.steer` passes the
+  blocks after the existing upload step.
+- **Web**: `queue(text)` → `queue()` taking the ready chips like `send`
+  (`web-session.ts:541`), refs to `session.enqueue`.
+- Docs: mark `attachments-tui.md` D7 and `attachments-prompt.md` D9
+  «superseded by the owner on 2026-12-15 (feat/attachments-mid-turn)»; the phone
+  row `mobile-compose.md:197` likewise. tui D8 untouched.
+
+### Files
+
+In dependency order:
+
+1. `packages/protocol/src/content.ts` (`MessageAttachmentBlocksSchema`),
+   `session.ts` (`EnqueueParamsSchema`, `SendNowMessageSchema`,
+   `QueuedEntrySchema`, `ReturnedEntrySchema`), `updates.ts` (`SteerSchema`);
+   `protocol.d/attachments-mid-turn.md` (the break: optional `text` with
+   attachments, new must-not-strip field); `schema/protocol.json` regenerated by
+   the orchestrator at merge only.
+2. `packages/agent/src/session.ts`, `packages/agent/src/agent.ts`.
+3. `packages/daemon/src/connection.ts`, `hosted-session.ts`, `queue-view.ts`
+   (row shapes), `daemon-state-file.ts` (v8), `web-allowlist.ts` (verify only:
+   enqueue already allowed; no new method).
+4. `packages/client/src/remote-client.ts`, `remote-session.ts`, `mapping.ts`.
+5. `packages/cli/src/local-runtime.ts`.
+6. `packages/tui/src/attach-draft.ts`, `useAttachments.ts`, `useTurnDriver.ts`,
+   `queued.ts`, `app-types.ts`, `local-session.ts`.
+7. `apps/mobile/src/composer.ts`, `compose-controller.ts`, `compose-handle.ts`,
+   `outbox.ts`/`outbox-session.ts`/`outbox-driver.ts` (steer item photos).
+8. `apps/web/src/web-session.ts`, `screens/Session.tsx` (Queue enabled with chips).
+9. Docs: this doc, `docs/feat/attachments-tui.md`, `docs/feat/attachments-prompt.md`,
+   `docs/feat/mobile-compose.md`; `changelog.d/attachments-mid-turn.added.md`.
+
+### Failure modes
+
+| Case | Behaviour | Converges |
+|---|---|---|
+| New client ↔ older daemon / older phone / older web | `VersionMismatch` at `initialize` (bump) — never a stripped field | update the peer |
+| Images off on the session (model text-only) | `AttachmentRefused{images_off}` on enqueue; TUI keeps text + chips with the existing off notice | user removes chips |
+| Ref not uploaded / over 15 MiB / > 5 images | `AttachmentRefused{not_uploaded|invalid_ref}` before queuing; nothing recorded | Enter retries (put is idempotent) |
+| Turn ends DURING the upload | at upload end: not running → sent as a normal prompt with the chips | — |
+| Turn ends between check and enqueue | `NoTurnRunning` → the TUI restores text AND chips (not the text-only drop at `useTurnDriver.ts:1397-1408`) | Enter sends as a prompt |
+| Retry of an accepted enqueue id after a drop | dedupe before the documents extraction and the running check — no second injection | — |
+| Session closed during document extraction | re-lookup refuses (`UnknownSession`); client restores | — |
+| Turn cancelled before drain | row → `returned` with its refs; the writer restores text + chips from its own memory; without bytes, text + a notice naming each lost image | reclaim |
+| Send-now merging > 5 images | `AttachmentRefused{invalid_ref}` before the cancel; rows kept | user trims |
+| `serve` restart with a queued image steer | sidecar v8 carries the item; the resumed turn re-enqueues it with refs; older build refuses that session loudly | — |
+| Pod session | upload through the existing user-initiated push; the pod never requests a blob | — |
+| Compaction running (TUI `/compact`) | local row keeps chips, sent with the prompt after compaction | — |
+| Voice steer with photos | `voice` and attachments are independent fields; both apply | — |
+
+### Tests
+
+Red first on the current code (each on the property's assertion, never an
+import error), then green; mutation checks listed.
+
+- **T1 protocol** (`packages/protocol/test/`): `EnqueueParamsSchema` and
+  `SendNowMessageSchema` KEEP `attachments` (the Repro's `false` → `true`);
+  image-only `text: ""` with attachments passes, without fails; > 5 images
+  fails. Mutation: drop the field → red.
+- **T2 agent** (`packages/agent/test/`): a steer item with a ref enqueued during
+  a fake model's first round → the SECOND round's request contains a user message
+  with that ref (the fake provider records `messages`), and a `steer` event with
+  `attachments`. Mutation: push only `content: text` at the drain site → red.
+- **T3 daemon** (`packages/daemon/test/`, real `HostedSession` + `Connection`):
+  enqueue with an uploaded ref mid-turn → history user message with the ref;
+  `images_off` → `AttachmentRefused`, nothing queued; not-uploaded →
+  `not_uploaded`; retried id → one injection; turn cancelled → `returned` row
+  carries the refs; sidecar v8 round-trip on restart (written only with refs;
+  a text-only queue stays at its old version).
+- **T4 send-now**: two queued rows with images → the new turn's prompt message has
+  both refs; 6 images → refusal, the running turn NOT cancelled.
+- **T5 TUI** (`packages/tui/test/attach-app.test.tsx`, existing pattern;
+  `attach-draft` unit test): `submitPlan` running + chips → `steer` plan (was
+  `refuse`: red today); the app with a fake `SessionController` sends
+  `enqueue(text, id, [attachment block])` after `attachImage`, and the queued row
+  shows `[image: shot.png]`; `NoTurnRunning` → text + chip restored. Replaces
+  the old «g running → no enqueue» case (attachments-tui.md T8g).
+- **T6 phone** (`apps/mobile` unit tests): `composerAction` with photos + turn →
+  `queue` (red today: `none/photos`); the steer outbox item carries the photos.
+- **T7 web**: `queue()` with a ready chip → `enqueue` receives the ref.
+- **T8 skew**: an `initialize` between a client at the new version and a daemon
+  pinned at the old one → `VersionMismatch` (the floor test pattern of
+  `packages/protocol/test/version.test.ts`); plus T1 is the «never stripped» half.
+- **J1 journey** (gate): *a person on the TUI attaches a screenshot while the
+  agent works → the daemon injects it at the next round → the model's next
+  request carries the image, and a second client (phone fake, real
+  `initialize` capabilities) sees the steer row with `[image: shot.png]`; after
+  a `serve` reload the history message still has the ref.* Real `SessionHost` +
+  `Connection` + `RemoteClient`, a recording fake model, no fixed sleeps
+  (`until`/`untilAsync`). Cross-cutting rules crossed: forward-compat (steer is
+  display: an older display client still sees text), persistence ownership
+  (daemon writes `media_message`), permission routing unchanged (a steer asks
+  nothing). Mutation: TUI `submitPlan` back to `refuse`, or the drain without
+  `attachments` → J1 red.
+- **J2 journey**: *a queued message with an image, then Send now → the new
+  turn's prompt carries the image* (same harness).
+
+Gate before done: `bun run check` (typecheck, lint clean baseline, parallel test
+with the five opt-in skips only). Live use on the real target (TUI on the Mac +
+the phone) recorded in Execution, else the task stays in `execution`.
+
+## Execution
+
+*— pending*
+
+## Review
+
+*— pending*
