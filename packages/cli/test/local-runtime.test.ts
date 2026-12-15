@@ -248,6 +248,47 @@ describe("createLocalRuntime (local over RPC)", () => {
     expect(transportClosed).toBe(true);
   });
 
+  test("detachSession: forgets a live session here, the daemon keeps it (session/detach, never close)", async () => {
+    // Mutations: `controller.close()` instead of `client.detachSession` → the
+    // daemon ends/archives it; leave the controller in `controllers` → holdsSession stays true.
+    const model = new ScriptedProvider([[{ type: "text", delta: "a" }, { type: "done" }]]);
+    const { channel, dispose, host } = daemon(model);
+    const frames: string[] = [];
+    const runtime = await createLocalRuntime({
+      channel: {
+        ...channel,
+        send: (frame) => {
+          frames.push(frame);
+          channel.send(frame);
+        },
+      },
+      disposeTransport: dispose,
+      permissions: new PermissionBroker(),
+      saver: new SessionSaver(new LogSessionStore(join(dir, "detach-one")), () => {}),
+      cwd: "/tmp/work",
+      model: "qwen3",
+      resume: null,
+    });
+    const session = runtime.createSession();
+    await drain(session.send("one"));
+    const uid = session.sessionId;
+    if (uid === null) throw new Error("no uid");
+    expect((await runtime.sessionList()).sessions.map((s) => s.sessionId)).toContain(uid);
+    expect(runtime.holdsSession(uid)).toBe(true);
+
+    await runtime.detachSession(uid);
+
+    expect(runtime.holdsSession(uid)).toBe(false);
+    const listed = host.list({}).sessions.find((s) => s.sessionId === uid);
+    expect(listed).toBeDefined();
+    expect(listed?.attached).toBe(0);
+    expect(listed?.archived).toBe(false);
+    expect(host.size).toBe(1); // the session is still live
+    expect(frames.some((frame) => frame.includes('"session/detach"'))).toBe(true);
+    expect(frames.some((frame) => frame.includes('"session/close"'))).toBe(false);
+    await runtime.dispose();
+  });
+
   test("R6 sessionJobs: the session's running jobs; null when it is unknown or the list fails", async () => {
     const model = new ScriptedProvider([[{ type: "done" }]]);
     const jobs = new FakeJobs();
