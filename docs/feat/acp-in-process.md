@@ -183,4 +183,27 @@ No protocol, daemon or agent-loop change, so no `protocol.d/` note. No on-disk f
 
 ## Review
 
-*(empty: fresh-context reviewer, mandatory, load-bearing)*
+**Verdict: APPROVE-WITH-NITS.** No HIGH/MEDIUM finding.
+
+- **Gate (scoped as briefed, not full `check`):** the 7 ACP/one-shot test files 55 pass / 0 fail; `main.test.ts` + `packages/config/test` 846 pass / 0 fail; `bun run lint` clean; `bun run typecheck` clean.
+- **Mutations (each reverted; `git status` clean after):**
+  - **M1** a fresh allow-all broker per session (`acp-local.ts` `permissions`) → JOURNEY + EOF red.
+  - **M2** `persist: false` in `in-process-runtime.ts` → JOURNEY, EOF and failed-save red.
+  - **M5** the editor MCP not merged → both MCP tests red.
+  - **M6** `laptop: false` in `laptopSessionStore` → ownership red.
+  - **M4** the local EOF turn-abort disabled (`acp.ts` `place.kind === "local"` block) → still green, even with the model gate never released. `runtime.dispose` → `closeSessions` ends the turn anyway, and it is bounded. So the convergence holds, but the block is redundant and the test name's "own turn is cancelled" is not pinned (nit 1).
+- **Attacks tried:**
+  1. **Single broker across N runtimes.** `RemoteClient` and `createLocalRuntime` register nothing per runtime on the broker (grep `client/src`, `local-runtime.ts:1429-1459`). Holds.
+  2. **Daemon-place double resume** after the move: `held` is now read inside the chain, with extra async hops before `sessions.set`. A scratch race test (two resumes of one id, 5 runs) attached once every time. Holds.
+  3. **Local close leaks the host.** `dispose` runs `closeSessions`, then `disposeTransport`. Holds; the plan's `disposeHost` is not needed.
+  4. **Privacy scan** of the diff (IPs, user/host names, key paths): only `127.0.0.1:1`. Clean.
+- **Premise drift:** the plan said `list()` does not check the owner. In fact the laptop store's list skips daemon-owned sessions itself (M6 proves it). The code relies on that, with no explicit `ownerOf` filter. This is fine, but the plan premise is stale.
+- **Nits:**
+  1. The EOF test does not pin cancellation (M4).
+  2. Out-of-scope SKILL.md wording edit ("registration line" → "that line").
+  3. `session/list` in local mode runs `loadConfig`, so the key commands run on every list.
+- **Live use in Zed:** still pending (owner).
+- **Executor:** the plan was followed, the tests are non-vacuous on the load-bearing properties, and the tree came back clean.
+- **Reviewer vs. executor:** different model family from the DeepSeek executor; same model as the plan author.
+
+*— claude-opus-5-5, 2026-12-15*
