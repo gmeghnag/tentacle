@@ -139,16 +139,21 @@ describe("returnKeyAction (B2: Return sends, owner Q1)", () => {
     }
   });
 
-  test("none → null: blank, ended, dead link, photos-while-running", () => {
+  test("none → null: blank, ended, dead link", () => {
     for (const over of [
       { text: "   " },
       { text: "hi", ended: "closed" as const },
       { link: "down" as const },
-      { text: "hi", turn: OWN, photos: 1 },
     ]) {
       const action = composerAction(input(over));
       expect(action.kind).toBe("none");
       expect(returnKeyAction(action)).toBe(null);
     }
+  });
+
+  test("photos while running queue (attachments mid-turn) and Return sends them", () => {
+    const action = composerAction(input({ text: "hi", turn: OWN, photos: 1 }));
+    expect(action.kind).toBe("queue");
+    expect(returnKeyAction(action)).toBe(action);
   });
 });
