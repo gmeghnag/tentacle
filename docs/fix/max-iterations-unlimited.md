@@ -353,4 +353,48 @@ No live/real-target use applies (a built-in default; no device path).
 
 ## Review
 
-*— pending*
+**Verdict: REQUEST-CHANGES.** The gate is red: one test file hangs forever and one generated file is stale.
+
+1. **HIGH, `packages/daemon/test/permission-workflow-origin.test.ts:62-76` and `:139`, the suite hangs.**
+   The `rig()` fake model returns a `tool_call` on EVERY round, and the agent sets no `maxIterations`.
+   It only ended because of the implicit 16. Now the loop never stops: `bun test <file>` produces no
+   summary after 30 s, and `bun run test` never finishes (killed after 20 min twice). This is exactly the
+   plan's first failure mode, and Execution did not catch it. Fix: give both `new Agent(` calls an
+   explicit `maxIterations: 1` (that is what they meant). Do not restore a default. With 16 restored by
+   mutation, the file passes, which confirms the cause.
+2. **HIGH, `packages/config/builtin-skills/tentacle/SKILL.md:107` is stale.** It is generated from the
+   `key-docs.ts` summary this diff changed, and it still says "Max model/tool iterations per turn.".
+   `packages/cli/test/builtin-skills.test.ts` (T8) fails. Fix: `bun run skills:gen`. The plan's Files list
+   missed this generator; only `docs:config` was named.
+
+**Gate.** `bun run lint`: clean. `bun run typecheck`: clean. Touched tests (agent, resolve, readme-config-table): 75/75 pass.
+The full suite cannot finish (item 1), so I ran it in parts with `--parallel`, skipping the hanging file:
+- agent/tools/core: 4470 pass, 1 fail. The fail is `harness-permissions` "auto mode OFF", a 5 s timeout under load; it passes alone (17/17) and builds no Agent, so it is unrelated.
+- client/transport/protocol/config: 3058/3058 pass.
+- daemon: 972 + 1396 pass, 0 fail.
+- cli/tui/mcp/providers/browser/docker/exec/k8s: 10111 pass, 23 skip, 1 fail (T8, item 2).
+- apps/scripts: 8712/8712 pass.
+
+**Mutation (non-vacuity).** I put back `?? 16` in `agent.ts:1890` and `= 16` in `defaults.ts:13`. Both new tests
+went red ("falls back to built-in defaults", "an Agent built without maxIterations is unlimited"). I then reverted;
+`git status` is clean.
+
+**Premises.** All TRUE:
+- `-1` maps to infinity at `agent.ts:1890-1891`.
+- The protocol `IterationLimitSchema` accepts `-1` (`protocol/src/session.ts:1880`), so carrying a `-1` to a pod is valid on the wire.
+- The production main agent always gets an explicit value (`wiring.ts:1773`).
+- The sub-agent default stays 50.
+
+**Attacks tried:**
+- Daemon replay-ring pin "at most maxIterations rounds" (`daemon/src/ring.ts:11`): bounded anyway, because consecutive empty-round nudges have their own cap (`agent.ts:300`) and late steers are user-driven. Nothing found.
+- Carried setting into a pod: the schema accepts `-1`. Nothing found.
+- Tests that relied on 16: found item 1. The other `max_iterations` tests (`integration.test.ts`, `dsml-leak.test.ts`) set it explicitly.
+- Privacy scan of the diff (IPs, user/host names, key paths): clean.
+
+**No §7 invariant is touched.**
+
+**Executor behaviour.** The code change is minimal and faithful to the plan. But the full gate was evidently not run to completion. The hang would have shown up immediately.
+
+Reviewer: same model family as the planner (fresh context only).
+
+*— claude-opus-5-5, 2026-12-15*
