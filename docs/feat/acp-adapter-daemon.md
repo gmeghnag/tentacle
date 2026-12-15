@@ -1,0 +1,305 @@
+# feat/acp-adapter-daemon — `tentacle acp`: drive the project daemon from an ACP editor (Zed), v1a
+
+> **Status:** implementation (APPROVED — orchestrator, under the owner's 2026-12-15 delegation)
+> **Branch:** `feat/acp-adapter-daemon`
+> **Type:** feat · **Size:** M · **Blast:** load-bearing (the single broker and the permission path, stdout-is-the-channel, a new runtime dependency, the daemon dial the hop shares) · **Suited:** a strong model executes; fresh-context Review is mandatory (AGENTS §10)
+> **Changelog:** `changelog.d/acp-adapter-daemon.added.md` (the executor writes it: one bullet, `- **Use tentacle from Zed and other ACP editors.** …`)
+
+## Context
+
+*— claude-opus-5-5, 2026-12-15*
+
+ACP editors (Zed) launch an external agent as a subprocess and speak JSON-RPC
+2.0 over stdio. Tentacle has no ACP entry: `acp` is not in `SUBCOMMANDS`
+(`packages/cli/src/flags.ts:793`), so `tentacle acp` is a one-shot prompt
+whose text is the word "acp". The decision, the option analysis (Option B: an
+ACP frontend over `createLocalRuntime`, no wire change), Spike A, the failure
+modes F1–F18 and the owner decisions D1–D5 live in **`docs/eval/acp-adapter.md`**
+(approved by the owner 2026-12-15, «completiamo anche il lavoro su acp v1 e acp
+v2»). This doc does not repeat them; it plans **slice v1a** only (the eval's
+§"Proposed phasing and v1 size", first row). The next slices (v1b
+`acp-sessions-resume`, then v2a–v2e) are their own branches.
+
+Decisions taken as the eval's recommendations: **D1 (a)** the SDK
+`@agentclientprotocol/sdk` **2.12.1 exact** in `packages/cli`, with `zod`
+**4.6.7** exact as its peer (the 11 workspaces stay on zod 3.23.8); **D2 (a)**
+a project-hooks trust ask is declined with a visible message; **D3 (a)** the
+place is the project's `serve` daemon, **started `--no-relay`** when none runs;
+**D4/D5** yes (v1b right after this slice).
+
+**Spike B is not back.** `.tentacle/tmp/acp-adapter/zed-capture.jsonl` does not
+exist (checked 2026-12-15). Per the task brief, the permission path implements
+the eval's F-list defaults — **"match"** (the ask waits for its `tool_call`
+announce) **plus "inline"** (the ask carries a self-contained `ToolCallUpdate`)
+— and every Zed-dependent behaviour (F1 rendering, F4 withdraw, F11, F12, F15)
+is recorded as **unverified** in Execution until the capture exists.
+
+**Repro (capability missing), from `main` at `957e1ca99`, 2026-12-15:** to be
+pasted by the executor before any edit (AGENTS §10 / EXECUTOR-BRIEF), in
+`.tentacle/tmp/acp-adapter-daemon/`:
+
+```sh
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}' \
+  | bun packages/cli/src/main.ts acp
+```
+
+Expected today: no ACP `initialize` result on stdout (the argument is taken as
+a one-shot prompt). After v1a: exactly one JSON line,
+`{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,…}}`.
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-15*
+
+### Load-bearing assumption
+
+**An ACP adapter can be one more `createLocalRuntime` consumer dialling the
+project's `serve` daemon exactly as `/remote-control`'s hop does, with ONE held
+broker whose requester is ACP `session/request_permission`, and with no daemon,
+protocol or agent-loop change.**
+
+- The hop already builds exactly this client: `daemonTarget`
+  (`packages/cli/src/hop-targets.ts:322-450`) — `pickDaemon` by cwd (`:332`),
+  `ensureDaemon` when none runs (`:343-375`), `webSocketChannelFactory` dial
+  (`:380-394`), `createLocalRuntime({persist:false, daemonKind:"serve", permissions: shared.permissions, …})`
+  (`:400-422`), version skew through `explainVersionMismatch` (`:426`), a
+  rollback that **detaches** (`runtime.release()`, `:445-447`).
+- Spike A ran this wiring with the SDK against a real `tentacle daemon
+  --no-relay`, full permission round trip, `end_turn`, no non-JSON stdout line
+  (eval §"Spike A", daemon place).
+- No protocol change ⇒ **no `protocol.d/` note**. The only non-cli edits are a
+  process-internal option field (core) and passing an already-present field
+  through (client) — neither is on the wire.
+
+### Preconditions (verified on `957e1ca99`)
+
+- `ensureDaemon({config, relay})` starts the project's daemon detached;
+  `relay: false` ⇒ `--no-relay`, an already-running daemon is reused untouched;
+  TOTAL (failures are a `failed` notice, never a throw)
+  (`packages/cli/src/serve-start.ts:215-235`). `main.ts` wires it for the hop
+  (`packages/cli/src/main.ts:3401-3410`).
+- `pickDaemon` picks the project's daemon by `projectKey(cwd)`, newest live
+  record, and returns `none` / `found{url}` / `refused{token|tls}`
+  (`packages/cli/src/serve-pick.ts:26-34,66-90`; `projectRecordOf`
+  `packages/cli/src/pair.ts:284-294`). A token daemon is found and its 401 maps
+  to `DAEMON_TOKEN_REFUSAL` (`serve-pick.ts:19`, `hop-targets.ts:387-389`).
+- `PermissionBroker(undefined, {holdUntilSet: true})`: no requester ⇒ the
+  request **queues**, never approves (`packages/core/src/permission.ts:12,440-446,463-464`).
+  `DISMISSED` = `{allowed:false, dismissed:true}` (`:429`).
+- `PermissionRequestOptions` (`core/src/permission.ts:346-392`) carries
+  `signal`, `turnId`, `toolCallId` (display-only, `:379-385`) — **no
+  `sessionId`**. The router's `prompt` action has `sessionId`
+  (`packages/client/src/permission-router.ts:55-56`), and `RemoteClient` builds
+  the options from the action without it (`packages/client/src/remote-client.ts:5884-5896`).
+- `createLocalRuntime` deps: `saver` required (`local-runtime.ts:1267`),
+  `persist?: false` gates **every** write path (`:1268-1276`), `interactive?:
+  boolean` — false ⇒ a project-hooks trust ask is declined with a notice
+  (`:1364-1368`) — this is D2 (a) as-is; `sessionId` seeds the first
+  session's uid (`:1370`, `:1493`). `LocalRuntime.release()` detaches, never
+  closes (`:113-119`); `createSession()` returns a `PersistingController`
+  (`:91`).
+- `SessionController.send(prompt, signal, {skill})` yields `SessionEvent`s
+  (`packages/tui/src/app-types.ts:129-141`); the controller exposes
+  `sessionId` (`:540`). `SessionEvent` = `AgentEvent` + `history_reset` /
+  `user_message` / `unsupported` (`packages/client/src/mapping.ts:39-77`);
+  `AgentEvent` variants (`packages/agent/src/agent.ts:524-662`): `text`,
+  `reasoning`, `tool_start`, `tool_result`, `tool_phase`, `usage`,
+  `subagent_*`, `background_exit`, `turn_notice`, `context_note`, `turn_end`.
+- The client folds `max_tokens`/`error` to `end_turn` (`client/src/mapping.ts:111-124`);
+  a turn the daemon failed is thrown from the iterator as `TurnFailedError`
+  (`packages/client/src/remote-session.ts:125-137`).
+- Title: `RemoteSession.onTitle` (`remote-session.ts:1193`) is **not** on
+  `PersistingController`; `onCapabilities` is, as a one-line pass-through
+  (`local-runtime.ts:394`, `:1186`) — the pattern for `onTitle`.
+- F1 race source: the loop yields `tool_start` (`agent/src/agent.ts:3555`)
+  before `gate.authorize` (`:3574`), and the ask travels a different path
+  (broker requester) than the event pump.
+- Early stdio dispatch precedent: the browser host owns stdio and is
+  dispatched before config, at `main.ts:1040-1044`; nothing writes stdout
+  before that point except `--help`/`--version` (`main.ts:1078,1089`).
+  `io.out` is data-only, pinned by the stray-stdout check
+  (`packages/cli/test/main.test.ts:76-83`).
+- Not in the lock yet: `@agentclientprotocol/sdk` has 0 hits in `bun.lock`;
+  `zod@4.6.7` is present (3 hits). `packages/cli/package.json:29` pins
+  `zod 3.23.8` — the SDK's peer must resolve to 4.6.7, checked in Execution
+  step 1 with `Bun.resolveSync` from the SDK dir.
+- The binary is built by `scripts/build.ts` (yoga-wasm embed; a plain
+  `bun build --compile` dies, eval §Spike A).
+
+### Design
+
+```
+Zed ─ACP/stdio─▶ acp.ts (SDK, ordered outbound queue, session map)
+                   │  acp-map.ts (pure: every shape decision)
+                   │  ONE PermissionBroker(holdUntilSet) ─ requester → session/request_permission
+                   ▼
+                 daemon-dial.ts dialProjectDaemon()  ◀── also used by hop-targets daemonTarget
+                   ▼
+                 createLocalRuntime({persist:false, daemonKind:"serve", interactive:false})
+                   ▼ WS
+                 the project's `serve` daemon (started --no-relay if none)
+```
+
+1. **Dispatch (`main.ts`).** `acp` joins `SUBCOMMANDS`/`ARGS` (no flags in v1a;
+   an unknown flag is the normal strict-args refusal on **stderr**,
+   `main.ts:1106`). It is dispatched right after argument parsing, before
+   `loadConfig`, next to the stdio-owning precedent (`main.ts:1040`). `main`
+   passes `io.err` for diagnostics; `io.out` is **never** handed to `acp`:
+   `acp.ts` gets its own byte writer for `process.stdout`, the only stdout
+   writer on this path.
+2. **`acp.ts` (wiring only).** Builds the SDK agent connection on
+   stdin/stdout (`ndJsonStream` over `Bun.stdin.stream()` / a stdout
+   `WritableStream`). Answers `initialize` from `acp-map.agentInfo()` with no
+   config read and no dial (F7): `protocolVersion: 1`, `loadSession: false`,
+   `promptCapabilities{image:false, audio:false, embeddedContext:true}`,
+   no `sessionCapabilities` (v1b adds them), `authMethods: []`. Remembers the
+   client's declared capabilities (`session.notices`) for F12.
+   - `session/new{cwd}` → `loadConfig({cwd, scaffold:false})` →
+     `dialProjectDaemon` (one runtime per daemon URL, cached; every session on
+     it shares the ONE broker) → `runtime.createSession()` → ACP `sessionId` =
+     the controller's `sessionId`. Then one info message to the session (F12
+     rule): which daemon/folder it runs in, that a started daemon keeps
+     running (`--no-relay`), and — if `mcpServers` is non-empty — that the
+     editor's MCP servers are not attached in this place (F16).
+   - `session/prompt` → `acp-map.promptText(blocks)` (text + embedded
+     `resource` text flattened, a leading `/name` → `{skill}`; image/audio ⇒
+     `InvalidParams`, F14) → `controller.send(text, abort.signal, {skill})`;
+     each event → `acp-map.eventToUpdates(ev, state)` → the queue. Resolves
+     with `acp-map.stopReason(turn_end.reason)`; a `TurnFailedError` or a
+     lost stream → JSON-RPC error.
+   - `session/cancel` → abort that prompt's signal (the existing cancel path).
+   - Skills: `controller.onCapabilities` → `available_commands_update`;
+     title: `controller.onTitle` (new pass-through) → `session_info_update`.
+   - stdin EOF → `runtime.release()` for every runtime (**detach**, never
+     close: F13), then exit 0.
+3. **`acp-map.ts` (pure, React-free, table-tested).** `agentInfo`;
+   `promptText`; `eventToUpdates`: `text` → `agent_message_chunk`, `reasoning`
+   → `agent_thought_chunk`, `tool_start` → `tool_call{toolCallId, title,
+   kind, status:"pending", rawInput, locations}`, `tool_phase` running →
+   `tool_call_update{in_progress}`, `tool_result` → `tool_call_update{completed|failed,
+   content, rawOutput}`, `usage` → `usage_update{used,size}`, `agent_task` is
+   an ordinary tool call and `subagent_tool`/`subagent_end` are
+   `tool_call_update`s on the parent call's id (content text, no
+   `subagent_update`: v2d); `kindOf(name)` / `locationsOf(name, args)`
+   (`fs_read`→read, `fs_write`/`fs_edit`→edit, shells→execute, search→search,
+   web→fetch, else other; locations from a `path`/`paths` arg);
+   `stopReason`: `end_turn`→`end_turn`, `cancelled`→`cancelled`,
+   `max_iterations`→`max_turn_requests`, `max_token_budget`→`max_tokens`;
+   `permissionOptions(request)` → `allow_once`/`allow_always`/`reject_once`
+   (optionIds `once`/`session`/`deny`); `permissionOutcome(outcome)` →
+   `PermissionResponse` (`selected once`→allowed once, `session`→allowed scope
+   session, `deny`→denied, `cancelled`→`DISMISSED`); `outOfTurn(ev,
+   notices)` → `notice` if declared, else `agent_message_chunk` (F12).
+   Display strings from the daemon pass through `untrustedText`
+   (`cli/src/untrusted-text.ts:12`) before they reach Zed.
+4. **Ordered outbound queue + F1.** All agent→client frames
+   (`session/update` notifications and `session/request_permission`
+   requests) go through ONE FIFO per process. The pump records each
+   announced `toolCallId` with its `ToolCallUpdate` (title, kind, rawInput,
+   locations). The broker requester, given `options.sessionId` and
+   `options.toolCallId`, **waits** until that id is announced on that session
+   or the prompt's stream ended, then enqueues the request with the full
+   `ToolCallUpdate` (self-contained: "inline"), else (no id, never announced)
+   with `{toolCallId: options.toolCallId ?? requestId, title: request.title,
+   kind: "other", rawInput}`. The wait is bounded by the request's `signal`
+   (answered elsewhere ⇒ no frame at all).
+5. **F2 — `sessionId` in the broker options.** `core/src/permission.ts`:
+   `readonly sessionId?: string` on `PermissionRequestOptions`
+   (process-internal routing, never on the wire, like `signal`/`turnId`);
+   `remote-client.ts:5886` passes `action.sessionId`. The requester routes by
+   it; an ask for a session this process does not hold is answered `DISMISSED`
+   and reported on stderr (never approved, never dropped silently).
+6. **F3/F4.** A `cancelled` outcome that was not caused by our own `signal`
+   ⇒ the adapter cancels that session's running turn (aborts the prompt's
+   signal → `session/cancel`), so the turn ends `cancelled` instead of hanging
+   (the daemon has no ask timeout, `protocol/src/permission.ts:7-8`). F4: the
+   router's `abort` aborts `options.signal`; the requester passes it to the
+   SDK request, which sends `$/cancel_request`; a late answer finds the
+   request settled — nothing is sent.
+7. **The shared dial (`daemon-dial.ts`).** `dialProjectDaemon(deps)` is
+   `hop-targets.ts:329-431` moved verbatim behind one function returning
+   `{kind:"built", runtime}` | `{kind:"failed", reason}` (reason without the
+   hop's `not moved: ` prefix; `started` notice through a callback). Its
+   inputs: `config`, `permissions`, `saver`, `relay`, `interactive`, `status`,
+   `notify`, and the seams `daemonRecords` / `dialDaemon` / `ensureDaemon`.
+   `daemonTarget` becomes a call plus the `not moved: ` prefix and its own
+   `built` shape — every existing hop test must stay green unchanged (that
+   is the proof the move is behaviour-neutral).
+
+#### Orchestrator decisions
+
+- **OD1 — ACP `sessionId` = tentacle session uid** (the controller's
+  `sessionId`), so v1b's `session/list`/`resume` map 1:1 and the router's
+  `action.sessionId` routes without a translation table. Proved by the F2
+  test (if the router's id differs from the controller's, the test fails and
+  the plan is fixed, not the code forced).
+- **OD2 — one runtime per daemon URL, many sessions on it, ONE broker per
+  process** (the eval's single-broker shape), not one broker per runtime.
+- **OD3 — trust bits.** The acp runtime gets the hop's: `daemonWakes`,
+  `sharedAutoAccept`, `hostDesktop` (`hop-targets.ts:415-417`): the daemon
+  is the user's own host (same trust as `/remote-control`), plus
+  `interactive: false` (D2 a). No §7 trust rule is weakened: the permission
+  decision stays the user's, through the one broker; a missing requester
+  hangs, never approves.
+- **OD4 — saver.** The saver `main.ts` builds for local sessions
+  (`sessions.saver`, `main.ts:2802`), gated by `persist: false` — the adapter
+  writes nothing; the daemon owns the file (§7 persistence).
+- **OD5 — no flags in v1a** (`--connect`, `--local` are v3/v2a, not
+  approved here).
+- **OD6 — Windows stdio**: same code path; not runnable by the agent ⇒
+  recorded unverified; the compiled handshake must be run on the Windows test
+  PC before release.
+
+### Files (dependency order)
+
+1. `packages/core/src/permission.ts` — `sessionId?` in `PermissionRequestOptions` (~5 lines).
+2. `packages/client/src/remote-client.ts` — pass `sessionId` (~1 line, `:5886`).
+3. `packages/cli/src/local-runtime.ts` — `onTitle` on `PersistingController` + pass-through (~4 lines, `:394`/`:1186` pattern).
+4. `packages/cli/src/daemon-dial.ts` (new) + `packages/cli/src/hop-targets.ts` — the extraction (~100 moved).
+5. `packages/cli/src/acp-map.ts` (new, pure) · `packages/cli/src/acp.ts` (new, wiring).
+6. `packages/cli/src/flags.ts` (`ARGS.acp`, `SUBCOMMANDS`, help/usage line) · `packages/cli/src/main.ts` (dispatch).
+7. `packages/cli/package.json` + `bun.lock` — `@agentclientprotocol/sdk` `2.12.1` exact; `zod` 4.6.7 must be what the SDK resolves, while the workspace's own `zod` stays 3.23.8 (Spike A proved this only in a side folder). If Bun cannot give the SDK zod 4 without moving the cli's own `zod`, STOP and report; do not bump the workspace zod (that is the dep-audit's separate eval).
+8. Tests (below) · `changelog.d/acp-adapter-daemon.added.md` · `README.md` (one Zed settings snippet: `agent_servers` → `{"Tentacle": {"type":"custom","command":"tentacle","args":["acp"]}}`).
+
+### Failure modes (eval F1–F18; how each converges in v1a)
+
+- **F1** ask before announce → the requester waits for the announce (bounded by signal / stream end), ask is self-contained. Zed rendering: unverified (Spike B).
+- **F2** two Zed threads → routed by `options.sessionId`; unknown session → `DISMISSED` + stderr.
+- **F3** `cancelled` outcome → the turn is cancelled, ends `cancelled`.
+- **F4** answered on phone/TUI → `$/cancel_request`; late answer harmless. Zed closing the dialog: unverified.
+- **F5** second broker → hangs (`holdUntilSet`), never approves; tested.
+- **F6** stdout pollution → one stdout writer; every diagnostic on stderr; tested across bad flag / bad config / no daemon / refused / skew.
+- **F7** slow `initialize` → answered before any config read or dial; latency measured on the `scripts/build.ts` binary in Execution (< 300 ms target).
+- **F8** no daemon (start fails), refused (token/TLS), skew, 401 → JSON-RPC error on `session/new` with the hop's wording; no hang.
+- **F9** link drop mid-turn → same `channelFactory` redial; redial fails ⇒ the pending `session/prompt` errors.
+- **F10** `session/new.cwd` not the daemon's folder → `pickDaemon` is by `projectKey(cwd)`; if the record's `cwd` differs from the requested one, the first info message names the folder the session actually runs in; no project daemon and start refused ⇒ error, never a session elsewhere.
+- **F11** prompt during a turn → `TurnInProgress` → JSON-RPC error.
+- **F12** out-of-turn updates (wake turns, background exits, another device's turn) → `notice` if declared, else `agent_message_chunk`; never dropped. Zed rendering after `end_turn`: unverified.
+- **F13** EOF → detach every session (`release`), exit 0.
+- **F14** image/audio → `InvalidParams`; `image:false` advertised.
+- **F15** "Allow always" → scope `session`, daemon-side. Zed-side caching: unverified.
+- **F16** editor `mcpServers` → told once per session.
+- **F17** `hooks_trust` → declined with a visible message (`interactive:false`).
+- **F18** SDK churn → exact pin, stable entrypoint only, SDK imported only by `acp.ts`.
+- Empty prompt (no text block) → `InvalidParams`. Unknown method → `-32601` (SDK).
+
+### Tests (red before green; fakes: `createChannelPair` + `Connection` + `SessionHost` with a scripted model, as `packages/cli/test/session-hop-targets.test.ts:244-260`; `until` from `packages/client/test/support/fakes.ts:107`; no fixed sleeps)
+
+- `packages/cli/test/acp-map.test.ts` — table tests both directions: every event kind, `kind`/`locations`, stop reasons, options/outcomes, `promptText` (resource, `/skill`, image ⇒ error), notice-or-message, unknown ACP fields ignored. Fixtures from the Spike A transcript (Spike B capture when it exists).
+- **Journey** `packages/cli/test/acp-journey.test.ts` — a fake ACP editor (raw JSON lines, no SDK on the client side, its real `initialize` capabilities) over an in-memory stdio pair ↔ `acp.ts` ↔ injected `dialDaemon`/`daemonRecords` ↔ a real `SessionHost` whose scripted model calls `fs_write`: `initialize → session/new → session/prompt → tool_call → session/request_permission (selected once) → tool_call_update completed → agent_message_chunk → {stopReason:"end_turn"}`, and the file exists. Crosses: single broker, permission routing. RED today (`acp.ts` absent).
+- Same rig: cancel → `cancelled`; `cancelled` outcome → the turn ends (F3); turn error → JSON-RPC error; prompt during a turn → error (F11).
+- F1: a fake that delays the pump past the ask (deterministic gate) → the request frame comes **after** its `tool_call` and carries `title`/`kind`/`rawInput`; mutation: drop the wait ⇒ red.
+- F2: two sessions, two asks, each request carries its own `sessionId`; mutation: route to the last session ⇒ red.
+- F4: resolve the ask on a second client of the same `SessionHost` → the adapter sends `$/cancel_request` for that id.
+- F5: a daemon-side `SpyBroker` (`packages/cli/test/engine-runtime.test.ts:255` pattern) is never consulted; mutation-checked.
+- F6/F8/F10: stdout carries only valid JSON-RPC lines for a bad flag, bad config, no daemon (no `ensureDaemon` seam), refused (token record), version skew; each `session/new` failure is a JSON-RPC error.
+- Extraction: `session-hop-targets.test.ts` and `remote-control-hop.test.ts` unchanged and green; a `daemon-dial.test.ts` for `failed` reasons.
+- Dispatch: `main` dispatch test that `acp` reaches the adapter (stdin closed ⇒ exit 0, stdout empty).
+
+## Execution
+
+*(not started)*
+
+## Review
+
+*(not started — fresh-context, mandatory: load-bearing)*
