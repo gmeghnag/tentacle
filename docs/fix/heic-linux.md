@@ -270,6 +270,18 @@ Holds: no user path in any argv; `env: {}` + `--clearenv`; PATH relative/empty e
 
 Implementing model's behaviour: Step 0 drift (ffmpeg floor 8.1, `-s` not `-vf`, 4 GiB cap) is recorded honestly in the plan; tests use the existing fake-spawner seams and are non-vacuous.
 
+### Round 2
+
+*— claude-opus-5-5, 2026-12-15* (scope `git diff HEAD~1`, commit `c99b3cbee`)
+
+**Verdict: PASS.** The round-1 MEDIUM is fixed: the probe now runs THE DECODER (`--help` / `-version`) inside the real bind set; Linuxbrew decoders bind `dirname(realpath)` + the whole `/home/linuxbrew/.linuxbrew` tree; `/snap/bin` is denied even from `PATH`; a probe ending in a `bwrap:` diagnostic (or a hang) falls back to unconfined.
+
+Gate: the 4 HEIC/image-view test files → 69 pass / 0 fail; `bun run lint` clean; `bun run typecheck` clean.
+
+Mutations (each reverted; `git status` clean after): probe back to `/bin/true` → probe-argv + exec-fallback tests red; `DENIED_DIRS` filter dropped → snap test red; probe predicate weakened to «didn't hang» → both fallback tests red; tree-root bind broken → Linuxbrew test red.
+
+Residual (LOW, not blocking): the probe counts any non-`bwrap:` exit as usable, so a decoder in another prefix (e.g. `/opt/x/bin` with libs in `/opt/x/lib`) that fails in the dynamic loader (exit 127, `error while loading shared libraries`) still refuses every conversion instead of falling back; treating exit 127 as unusable would close it. And the probe is memoized per converter, not per decoder path. Both are loud refusals, never an unconfined surprise. Still unverified on a real bwrap-capable Linux host.
+
 ## Notes / debt
 
 - **Unconfined fallback.** Without a working `bwrap`, a compromised decoder runs with the user's file and network access (bounded only in time and memory). The owner chose «never require it»; a seccomp/landlock confinement without bwrap is a follow-up.
