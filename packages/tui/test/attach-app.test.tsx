@@ -890,3 +890,37 @@ describe("fix round 1, finding 3: the first Esc after an image prompt stops the 
     expect(signal?.aborted).toBe(true);
   });
 });
+
+describe("attachments-mid-turn review 2: a returned steer after the turn end keeps its chip", () => {
+  test("turn ends (rows cleared), THEN queued.returned → text AND the chip", async () => {
+    const calls: string[] = [];
+    const { session, released } = steerSession(async (_t, id) => {
+      calls.push(id ?? "");
+    });
+    type Back = { id: string; text: string; cause: "cancelled" }[];
+    const listeners: ((back: Back) => void)[] = [];
+    const withReturned = {
+      ...session,
+      onReturned: (l: (back: Back) => void) => {
+        listeners.push(l);
+        return () => {};
+      },
+    } as unknown as SessionController;
+    const m = mount(withReturned, { files: { [PNG_PATH]: PNG } });
+    await delay(30);
+    await m.type("first turn");
+    await m.paste(PNG_PATH);
+    await m.type("what?");
+    await delay(60);
+    expect(calls).toHaveLength(1);
+    for (const r of released.splice(0)) r(); // the turn ends: rows are cleared
+    await delay(120);
+    expect(m.frame()).not.toContain("[image: a.png]");
+    for (const l of listeners) l([{ id: calls[0] ?? "", text: "what?", cause: "cancelled" }]);
+    await delay(60);
+    const frame = m.frame();
+    expect(frame).toContain("❯ what?");
+    expect(frame).toContain("a.png"); // the chip is back
+    m.unmount();
+  });
+});

@@ -27,6 +27,23 @@ export interface QueuedRow {
   readonly documentChips?: readonly AttachedDocument[];
 }
 
+/** The chips of each queued steer by row id, kept past the turn's end (which empties the rows). */
+export type ChipMemory = ReadonlyMap<
+  string,
+  { readonly images: readonly AttachedImage[]; readonly documents: readonly AttachedDocument[] }
+>;
+
+/** `memory` plus the chips of `rows` (a pure copy; rows without chips add nothing). */
+export function rememberChips(memory: ChipMemory, rows: QueuedRows): ChipMemory {
+  const next = new Map(memory);
+  for (const r of rows) {
+    if ((r.images?.length ?? 0) + (r.documentChips?.length ?? 0) > 0) {
+      next.set(r.id, { images: r.images ?? [], documents: r.documentChips ?? [] });
+    }
+  }
+  return next;
+}
+
 /** The chips of `rows` (in order), for a restore: nothing is dropped silently. */
 export function chipsOf(rows: QueuedRows): {
   readonly images: readonly AttachedImage[];
@@ -301,6 +318,7 @@ export function handBackRows(
   back: readonly { readonly id: string; readonly text: string; readonly cause: ReturnedCause }[],
   stoppedHere: boolean,
   restored: ReadonlySet<string> = new Set(),
+  memory: ChipMemory = new Map(),
 ): {
   readonly rows: QueuedRows;
   readonly text: string;
@@ -311,7 +329,25 @@ export function handBackRows(
   const first = give[0];
   const ids = new Set(give.map((r) => r.id));
   return {
-    chips: chipsOf(rows.filter((r) => ids.has(r.id))),
+    // The rows are empty when the turn's end ran first (`onTurnEnd`): the
+    // memory (kept outside the rows) still holds the chips of an acked steer.
+    chips: chipsOf(
+      give.flatMap((g): QueuedRow[] => {
+        const row = rows.find((r) => r.id === g.id);
+        if (row !== undefined) return [row];
+        const kept = memory.get(g.id);
+        return kept === undefined
+          ? []
+          : [
+              {
+                id: g.id,
+                text: g.text,
+                images: kept.images,
+                documentChips: kept.documents,
+              } as QueuedRow,
+            ];
+      }),
+    ),
     rows: dropIds(
       rows,
       back.map((r) => r.id),

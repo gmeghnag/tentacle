@@ -343,6 +343,16 @@ the phone) recorded in Execution, else the task stays in `execution`.
 
 Checks run: the 10 touched/covering test files → 170 pass / 0 fail; `biome check` on the changed files → clean. Full gate not run (the script's job).
 
+### Fix round 2
+
+*— claude-sonnet-5-5, 2026-12-15*
+
+1. **HIGH, FIXED — a cancelled turn's returned image steer lost its chip.** Root cause: `onTurnEnd` empties the rows before `queued.returned` arrives, so `handBackRows` had no chips. Now a `ChipMemory` (id → images/documents, `queued.ts` `rememberChips`) lives in `App.tsx` (`chipMemoryRef`), is filled by every `setRows`, outlives the turn end, and `handBackRows(…, memory)` falls back to it for ids no longer in the rows (a restored id is still skipped; handed-back ids leave the memory). Tests: `queued-chips.test.ts` (+2; red before the fix: memory ignored, `chips` empty) and an App test in `attach-app.test.tsx` in the REAL order (turn end, then `onReturned`): text and chip back. Mutation: App passes an empty map instead of `chipMemoryRef.current` → the App test red (32 pass / 1 fail); reverted → 33 pass.
+2. **MEDIUM (J1 daemon-only / no live use / no sim gate), PARTIAL — unchanged.** `scripts/e2e-gate.sh <sim> --only 12-steer` (run 1797302327911) again fails to BUILD: `swift-frontend` crashes (xcodebuild exit 65, `build-ios26.log`), a toolchain failure, no GATE line. Stopped after two attempts of the same category (§0). No live use; the task stays in `execution`.
+3. Known small gap: the memory is not pruned for delivered steers (a few refs per session).
+
+Checks: `attach-app`, `queued-chips`, `returned`, `hand-back-rows` → 52 pass / 0 fail; biome clean on the 4 changed files.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-15* (fresh context; same model as the plan's author, different from the executor)

@@ -88,3 +88,23 @@ describe("queued row chips", () => {
     expect(afterOldTurn({ text: "look", resetSeen: false })).toBe("send");
   });
 });
+
+describe("chips survive the turn end (review round 2 finding 1)", () => {
+  test("handBackRows reads the chip memory when the turn end already emptied the rows", () => {
+    const memory = new Map([["r1", { images: [image], documents: [doc] }]]);
+    const back = [{ id: "r1", text: "look", cause: "cancelled" as const }];
+    // the real order: onTurnEnd empties the rows, then `queued.returned` arrives
+    expect(handBackRows([], back, false, new Set(), memory).chips).toEqual({
+      images: [image],
+      documents: [doc],
+    });
+  });
+  test("a restored id is not given from the memory either", () => {
+    const memory = new Map([["r1", { images: [image], documents: [] }]]);
+    const back = [{ id: "r1", text: "look", cause: "cancelled" as const }];
+    expect(handBackRows([], back, false, new Set(["r1"]), memory).chips).toEqual({
+      images: [],
+      documents: [],
+    });
+  });
+});

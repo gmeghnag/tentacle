@@ -140,11 +140,13 @@ export type { AutoAcceptFeed, AutoAcceptSharedFeed };
 
 import { meterWindow } from "./context-window-view.ts";
 import {
+  type ChipMemory,
   type DaemonQueue,
   type QueuedRows,
   afterUnqueue,
   handBackRows,
   pullBackTarget,
+  rememberChips,
 } from "./queued.ts";
 import { type RenderOptions, layoutTranscript, sliceLaid, warmRowsChunk } from "./render-lines.ts";
 import { runChunked } from "./run-chunked.ts";
@@ -378,10 +380,14 @@ export function App({
   // The ref is the truth (a send-now reads it synchronously); the state renders.
   const [queued, setQueued] = useState<QueuedRows>([]);
   const rowsRef = useRef<QueuedRows>([]);
+  // Chips of queued steers by row id, outliving the turn end that empties the
+  // rows: a cancelled turn's returned row still gets its images back.
+  const chipMemoryRef = useRef<ChipMemory>(new Map());
   // Queued ids whose pull-back (↑) awaits its answer (docs/feat/queue-unqueue.md).
   const pullingRef = useRef(new Set<string>());
   const setRows = useCallback((f: (rows: QueuedRows) => QueuedRows) => {
     rowsRef.current = f(rowsRef.current);
+    chipMemoryRef.current = rememberChips(chipMemoryRef.current, rowsRef.current);
     setQueued(rowsRef.current);
   }, []);
   // Send-now (`Ctrl+X Ctrl+S`): the chord's state, the one in progress, the
@@ -1667,6 +1673,11 @@ export function App({
             back,
             stoppedHereRef.current,
             restoredRef.current,
+            chipMemoryRef.current,
+          );
+          const gone = new Set(back.map((r) => r.id));
+          chipMemoryRef.current = new Map(
+            [...chipMemoryRef.current].filter(([id]) => !gone.has(id)),
           );
           setRows(() => step.rows);
           if (step.notice !== null) {
