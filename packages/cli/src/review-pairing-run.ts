@@ -19,6 +19,7 @@
  */
 import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { pairingCodeHash } from "@tentacle/daemon";
 import { type PairOptions, type PairShow, pairCommand } from "./pair.ts";
 import {
@@ -69,6 +70,15 @@ export interface ReviewRunner {
   /** Stop now (the daemon's shutdown path ends the loop). */
   stop(): void;
 }
+
+/**
+ * How long a window that refused to open waits before it is re-opened. Never
+ * zero: `pair` can refuse at once and take no slot (identity unreadable, no
+ * address, this daemon's record unreadable, the window file unwritable), and a
+ * retry chained in microtasks starves the daemon's own event loop — no timers,
+ * no SIGTERM handler — while it floods stderr.
+ */
+const REVIEW_RETRY_DELAY_MS = 3_000;
 
 /** What `main` decided about the review flags BEFORE `startDaemon`. */
 export type ReviewPlan =
@@ -189,12 +199,6 @@ export function startReviewPairing(options: ReviewRunnerOptions): ReviewRunner {
   };
   // The daemon's shutdown signal AND this runner's own stop (budget burnt), as ONE.
   const abort = new AbortController();
-  const forward = (): void => abort.abort();
-  if (options.signal.aborted) {
-    abort.abort();
-  } else {
-    options.signal.addEventListener("abort", forward, { once: true });
-  }
   let stopped = false;
   const stop = (): void => {
     if (!stopped) {
@@ -202,6 +206,14 @@ export function startReviewPairing(options: ReviewRunnerOptions): ReviewRunner {
       abort.abort();
     }
   };
+  // The daemon's shutdown stops the loop outright: `pair` returns at once on an
+  // aborted signal, so an abort-blind `while` would retry it in a hot loop.
+  const forward = (): void => stop();
+  if (options.signal.aborted) {
+    stop();
+  } else {
+    options.signal.addEventListener("abort", forward, { once: true });
+  }
   let state = options.state;
 
   const save = (next: ReviewState): boolean => {
@@ -252,6 +264,15 @@ export function startReviewPairing(options: ReviewRunnerOptions): ReviewRunner {
 
   const pair = options.pair ?? pairCommand;
 
+  /** Sleep, but the daemon's shutdown (or a budget stop) wakes it at once. */
+  const pause = async (ms: number): Promise<void> => {
+    try {
+      await delay(ms, undefined, { signal: abort.signal });
+    } catch {
+      // Aborted: the loop's own guard stops it, so there is nothing to wait for.
+    }
+  };
+
   if (!save(state)) {
     stop();
   }
@@ -267,7 +288,8 @@ export function startReviewPairing(options: ReviewRunnerOptions): ReviewRunner {
         save({ ...state, closed: "expired" });
         break;
       }
-      await pair({
+      const acceptedBefore = state.accepted.length;
+      const verdict = await pair({
         configDir: options.configDir,
         projectDir: options.projectDir,
         qr: false,
@@ -294,6 +316,19 @@ export function startReviewPairing(options: ReviewRunnerOptions): ReviewRunner {
       }
       if (state.closed === undefined && now() >= state.until) {
         save({ ...state, closed: "expired" });
+      }
+      if (
+        verdict !== 0 &&
+        !abort.signal.aborted &&
+        state.closed === undefined &&
+        state.accepted.length === acceptedBefore
+      ) {
+        // A refusal that took no slot: retried, but never in a hot loop.
+        log("review-pairing-retry", {
+          exit: String(verdict),
+          wait: `${REVIEW_RETRY_DELAY_MS}ms`,
+        });
+        await pause(REVIEW_RETRY_DELAY_MS);
       }
     }
     options.signal.removeEventListener("abort", forward);

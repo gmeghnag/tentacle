@@ -46,6 +46,7 @@ describe("the runner's state file and the restart rule (docs/feat/review-pairing
       now?: () => number;
       pair?: Parameters<typeof startReviewPairing>[0]["pair"];
       until?: number;
+      signal?: AbortSignal;
     } = {},
   ) => {
     const plan = planReviewStart({
@@ -73,7 +74,7 @@ describe("the runner's state file and the restart rule (docs/feat/review-pairing
       code: "K7M2QX9AB3",
       until: state.state.until,
       state: state.state,
-      signal: new AbortController().signal,
+      signal: over.signal ?? new AbortController().signal,
       say,
       err: (line) => errs.push(line),
       now: over.now ?? (() => NOW),
@@ -149,6 +150,46 @@ describe("the runner's state file and the restart rule (docs/feat/review-pairing
       statePath: join(storeDir, REVIEW_STATE_FILENAME),
     });
     expect("start" in third ? third.start : "refuse").toBe("closed");
+  });
+
+  test("a window that failed to open is not retried in a hot loop: the daemon's timers still fire", async () => {
+    const storeDir = newStore();
+    let calls = 0;
+    let timerFired = false;
+    // `pair` refusing at once takes no slot (review round 1, finding 1): the
+    // runner must WAIT before retrying, never chain microtasks — the daemon's
+    // timers (TTL sweeps, SIGTERM) and its stderr must keep flowing.
+    const runner = start(storeDir, {
+      pair: async () => {
+        calls += 1;
+        if (calls > 50) runner.stop(); // the microtask chain would reach this at once
+        return 1; // EXIT.failed, synchronously
+      },
+    });
+    setTimeout(() => {
+      timerFired = true;
+      runner.stop();
+    }, 10);
+    await runner.done;
+    expect(calls).toBe(1);
+    expect(timerFired).toBe(true);
+  });
+
+  test("the daemon's shutdown ends the loop even when the window keeps refusing", async () => {
+    const storeDir = newStore();
+    const controller = new AbortController();
+    let calls = 0;
+    const runner = start(storeDir, {
+      signal: controller.signal,
+      pair: async () => {
+        calls += 1;
+        if (calls > 50) runner.stop(); // an abort-blind loop would reach this at once
+        return 1;
+      },
+    });
+    setTimeout(() => controller.abort(), 10);
+    await runner.done;
+    expect(calls).toBe(1);
   });
 
   test("the 100th wrong code closes the state for good and aborts the window", async () => {

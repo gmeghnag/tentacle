@@ -421,6 +421,50 @@ writes the session.
   prints changed (checked: `pair.ts`'s only new output is the review branch's
   own line, which a normal daemon never reaches).
 
+### Fix round 1
+
+*— tentacle agent, 2026-12-15* (the harness exposes no model id; executor of
+fix round 1 against Review round 1)
+
+**Finding 1 (HIGH) — FIXED.** `review-pairing-run.ts`:
+- a window that returned non-zero having taken no slot (the state's accepted
+  count unchanged, the state still open) is logged once
+  (`review-pairing-retry`, its exit and wait) and retried only after
+  `REVIEW_RETRY_DELAY_MS` (3 s), through an abortable `setTimeout` from
+  `node:timers/promises` (`pause`) — so the daemon's timers and its SIGTERM
+  handler run, and a permanent refusal cannot flood stderr;
+- an adjacent hole the finding's class implies: an external abort
+  (`options.signal`) aborted `pair`'s signal but never set `stopped`, and
+  `pair` returns at once on an aborted signal — the same hot loop. `forward`
+  now calls `stop()`, and the retry is skipped once the runner is aborted.
+
+A declined claim now also waits up to 3 s before the window re-opens (a guess
+rate limit); a window that ends at `until` still closes without a wait.
+
+**Evidence (red → green).** Repro `.tentacle/tmp/review-pairing-code/hotloop.ts`
+(a `pair` failing at once, a 50 ms timer, a 3 s watchdog): before, `timeout 6`
+killed it, exit 124, neither timer fired; after, `timer fired after 1 calls` /
+`done`, exit 0.
+
+**Tests** (`packages/cli/test/review-pairing.test.ts`, both red first at
+`expect(calls).toBe(1)` with `Received: 51` — the microtask chain — and the
+timer never set):
+- «a window that failed to open is not retried in a hot loop: the daemon's
+  timers still fire»;
+- «the daemon's shutdown ends the loop even when the window keeps refusing»
+  (the `start` helper gained a `signal` override).
+
+**Mutations (reverted).** Dropping `await pause(...)` → the hot-loop test red
+(51 calls, timer starved); `forward` back to `abort.abort()` → the shutdown
+test red (51 calls). Green again after each revert.
+
+**Verification run here** (the orchestrator runs the full gate):
+`review-pairing.test.ts` 23 pass / 0 fail; `review-pairing-journey.test.ts` 1/1
+(10 further combined/alone runs green; one first combined run failed at
+~5.07 s — a timing flake not reproduced in 10 runs); `pair.test.ts` 38/0;
+`main.test.ts -t "review computer"` 3/0; `bunx biome check` on both changed
+files clean.
+
 ## Review
 
 ### Round 1
