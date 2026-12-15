@@ -638,3 +638,17 @@ Attacks tried: privacy grep (IPs, home paths, user/host names, key files) — no
 - `git diff HEAD~1` adds an 11-line "Fix round 2" note only; it restates the state accurately (finding 1 resolved, finding 2 open). No code, lock or package change, so no mutation applies and there are no regressions.
 - `bun run lint` clean (3669 files), `bun run typecheck` clean.
 - Further review rounds cannot move this task: the next step is the owner's (a)/(b)/(c) choice, then the executor resumes at Files step 7.
+
+### Round 2 (code, after the owner's option (a))
+
+*— claude-opus-5-5, 2026-12-15* (fresh context; same model family as the planner — shared blind spots possible)
+
+**Verdict: REQUEST-CHANGES.**
+
+- Earlier finding (zod): **resolved.** Every workspace now pins `zod 3.25.76`, and the SDK's peer resolves to it.
+- Latest diff (`git diff HEAD~1`: usage line, the generated `SKILL.md` block, `daemon-dial.ts` in the `hostDesktop` allowlist) — no regression.
+- Gate: 9 touched or neighbouring test files, **213 pass / 0 fail**; `bun run lint` clean (3677 files); `bun run typecheck` clean.
+- Mutation: routing every ask to the last session (`acp.ts:213`) ⇒ the `F2` journey test fails; reverted, tree byte-identical.
+
+Findings:
+1. **HIGH — the core journey fails when no daemon runs.** `acp.ts:264-273` never passes `ensureDaemon` to `dialProjectDaemon`, so the path at `daemon-dial.ts:106-115` refuses with "no tentacle daemon runs for this folder — start one". The plan (Context l.30, Design l.146, F8/F10) says the daemon is **started `--no-relay`** when none runs, as `main.ts:3418` wires it for the hop. A first-time Zed user gets an error on `session/new`. The info line at `acp.ts:109` ("a daemon started for it keeps running") also claims something that never happens. No test covers the production dial, because every test injects `dial`. Fix: wire `ensureDaemon` (relay `false`) from `main.ts`, with a test asserting `main`'s `acp` deps carry it. The end-to-end repro (`nodaemon.sh` in the task's scratch dir) was not allowed to run in the reviewer's sandbox; the finding rests on the code read above.
