@@ -543,3 +543,27 @@ the 5 touched files → clean. The full `bun run check` is the orchestrator's.
 
 **Executor:** reported its PARTIAL areas and its drift honestly, but did not notice that the
 model option is never shown.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-15*
+
+**Verdict: APPROVE.** I checked commit `4935304e4` (`git diff HEAD~1`).
+
+- **Finding 1 (HIGH) is fixed.** `hold` now reads the cached list before answering
+  (`acp.ts:551-560`). `refreshModels` compares the fresh list with what was answered
+  (`acp.ts:626-638`). I re-ran my round-1 repro: the answer now lists `["mode","model"]`.
+  - Mutation: skip the cached read. C0 goes red.
+- **Finding 2 (MEDIUM) is fixed.** The rig gets a `ModelSwitch` (`catalogueSwitch`), and C1b
+  covers the switch end to end.
+  - Mutation: drop the `models.active` branch of `currentModelValue`. The new `acp-map` test
+    goes red.
+  - Both mutations were reverted, and `git status` is clean.
+- **Regressions:**
+  - `hold` now waits on one `models()` call before it answers. A failure is one stderr line,
+    and the answer still goes out.
+  - `--local` is skipped.
+  - The `currentModelValue` order is `activeTarget`, then `active`, then `startTarget`, then
+    `start.entry`. That order is sound.
+- **Gate:** the touched `acp-*` tests give 89 pass, 0 fail. `bun run lint` and
+  `bun run typecheck` are clean. I did not run the full `bun run test`.
