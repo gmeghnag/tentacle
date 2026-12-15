@@ -53,6 +53,9 @@ describe("auto-accept news", () => {
   test("no name is «another device»; a hostile one is made display-safe", () => {
     const r = rig();
     r.handle.receive(true);
+    // A second ON of the same value is not a change (the daemon emits only on
+    // one), so the hostile label rides a real OFF → ON flip.
+    r.handle.receive(false);
     r.handle.receive(true, "ev‮il\nline\u0007");
     expect(r.said.map((n) => n.text)).toEqual([
       "Auto-accept on · from another device",

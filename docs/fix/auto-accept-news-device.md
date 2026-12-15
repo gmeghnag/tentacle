@@ -202,7 +202,12 @@ real `routingAutoAccept` feed). Updated: core `notice.test.ts`, TUI
 `session-auto-accept.test.tsx`, client `session-auto-accept.test.ts`,
 `device-authority.test.ts`, `project-pairing.test.ts`, `ws-server.test.ts`,
 daemon `session-auto-accept.test.ts` (its helper now declares
-`clientInfo.host`, as an old client does).
+`clientInfo.host`, as an old client does). Two more helpers pinned the OLD
+source and were updated the same way (gate re-run): `daemon` and `client`
+`session-capabilities.test.ts` declare `clientInfo.host` and still assert the
+client's own name as `by` — the label is no longer the program name. The phone
+test's hostile-name case now rides a real OFF → ON flip: two ONs in a row are
+no change, and the daemon emits only on a change.
 
 **Red before green** (each shown by mutation on the finished code):
 - `autoAcceptNotice` forced back to always-`Notice` → core test red

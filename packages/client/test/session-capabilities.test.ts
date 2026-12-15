@@ -35,8 +35,11 @@ function daemon() {
   const client = async (name: string) => {
     const [d, c] = createChannelPair();
     new Connection(d, host);
+    // `by` names the setter from the AUTHENTICATED principal, not the program
+    // name: a token peer with no transport name is named by its declared host
+    // (docs/fix/auto-accept-news-device.md).
     const rc = new RemoteClient(c, new PermissionBroker(), undefined, {
-      clientInfo: { name, version: "1" },
+      clientInfo: { name, version: "1", host: name },
     });
     await rc.initialize();
     return rc;
