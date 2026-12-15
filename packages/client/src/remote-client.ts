@@ -42,6 +42,9 @@ import {
   type AppRow,
   type AppSyncResult,
   type AppUnpublishResult,
+  type AppsProxyResult,
+  type AppsPublishParams,
+  type AppsUnpublishParams,
   type ArtifactListResult,
   type ArtifactMeta,
   type ArtifactReadResult,
@@ -627,6 +630,24 @@ export interface NamedModels {
 /** Refused names reported to the laptop's log, so a hostile pod cannot flood it. */
 const MAX_REFUSED_NAMES_LOGGED = 16;
 
+/**
+ * What serves a pod's publish requests on the laptop (docs/feat/app-publish-in-pod.md).
+ * The pod's params are untrusted input; the handler decides, the client only
+ * guards (unknown / closing session, one in flight per session).
+ */
+export interface AppsProxyHandler {
+  publish(params: AppsPublishParams, signal?: AbortSignal): Promise<AppsProxyResult>;
+  unpublish(params: AppsUnpublishParams, signal?: AbortSignal): Promise<AppsProxyResult>;
+  /** The laptop owns this session's apps (its own publisher made them). */
+  owns(sessionId: string): boolean;
+  /** The user's own Stop / Republish / stop-sync from `/apps`: a laptop action, no ask. */
+  stop(sessionId: string, app: string): Promise<AppUnpublishResult>;
+  republish(sessionId: string, app: string): Promise<AppRepublishResult>;
+  stopSync(sessionId: string, app: string): Promise<AppSyncResult>;
+  /** The session ended on this client: take its apps offline. */
+  sessionEnded(sessionId: string): void;
+}
+
 export interface RemoteClientOptions {
   readonly onError?: (error: Error) => void;
   /**
@@ -647,6 +668,14 @@ export interface RemoteClientOptions {
     params: HooksTrustParams,
     signal?: AbortSignal,
   ) => Promise<HooksTrustResult>;
+  /**
+   * Serves a POD session's `apps/publish` / `apps/unpublish`
+   * (docs/feat/app-publish-in-pod.md): the laptop re-checks, asks its owner on
+   * the ONE broker and uploads with its own key. Present → `initialize` declares
+   * `clientCapabilities.appsProxy`. Absent → the pod is never offered the tool,
+   * and a request anyway answers `MethodNotFound`.
+   */
+  readonly appsProxy?: AppsProxyHandler;
   /** Who this client is, sent in `initialize` (a daemon words a version skew with it). */
   readonly clientInfo?: ClientInfo;
   /** Where the daemon runs (default `serve`): picks the advice for a daemon too old to give its own. */
@@ -1238,6 +1267,9 @@ export class RemoteClient {
   private readonly clock: Clock;
   private readonly random: () => number;
   private readonly hooksTrust?: RemoteClientOptions["hooksTrust"];
+  private readonly appsProxy?: AppsProxyHandler;
+  /** Sessions with an `apps/publish` or `apps/unpublish` in flight (at most one each). */
+  private readonly appsAsking = new Set<string>();
   private readonly clientInfo?: ClientInfo;
   private readonly daemonKind: DaemonKind;
   /** The daemon wakes on its own (`serve`, trusted): `RemoteSession.autoAcceptsTurn` reads it. */
@@ -1312,6 +1344,9 @@ export class RemoteClient {
     this.random = options.random ?? Math.random;
     if (options.hooksTrust) {
       this.hooksTrust = options.hooksTrust;
+    }
+    if (options.appsProxy) {
+      this.appsProxy = options.appsProxy;
     }
     if (options.clientInfo) {
       this.clientInfo = options.clientInfo;
@@ -1926,6 +1961,8 @@ export class RemoteClient {
    * becomes one. The caller must hold the trust bit.
    */
   unpublishApp(sessionId: string, app: string): Promise<AppUnpublishResult> {
+    // A pod session whose apps THIS laptop published: its own action, no ask.
+    if (this.appsProxy?.owns(sessionId)) return this.appsProxy.stop(sessionId, app);
     return this.sessionCall(sessionId, Method.AppUnpublish, { sessionId, app }, "once").then(
       (result) => result as AppUnpublishResult,
       (error: unknown): AppUnpublishResult => {
@@ -1944,6 +1981,7 @@ export class RemoteClient {
    * becomes one.
    */
   republishApp(sessionId: string, app: string): Promise<AppRepublishResult> {
+    if (this.appsProxy?.owns(sessionId)) return this.appsProxy.republish(sessionId, app);
     return this.sessionCall(sessionId, Method.AppRepublish, { sessionId, app }, "once").then(
       (result) => result as AppRepublishResult,
       (error: unknown): AppRepublishResult => {
@@ -1957,6 +1995,7 @@ export class RemoteClient {
 
   /** `session/app_sync`: stop keeping an app updated; a refusal is a result. */
   stopAppSync(sessionId: string, app: string): Promise<AppSyncResult> {
+    if (this.appsProxy?.owns(sessionId)) return this.appsProxy.stopSync(sessionId, app);
     const params = { sessionId, app, sync: false as const };
     return this.sessionCall(sessionId, Method.AppSync, params, "once").then(
       (result) => result as AppSyncResult,
@@ -2829,7 +2868,10 @@ export class RemoteClient {
     const ending = this.call(this.peer, method, params).then(
       (result) => {
         forget();
-        return (result as { closed?: unknown } | undefined)?.closed === true;
+        const closed = (result as { closed?: unknown } | undefined)?.closed === true;
+        // The session ended: the apps this laptop published for it go offline.
+        if (closed) this.appsProxy?.sessionEnded(sessionId);
+        return closed;
       },
       (error: unknown) => {
         if (
@@ -4130,6 +4172,55 @@ export class RemoteClient {
     }
   }
 
+  /**
+   * `apps/publish` / `apps/unpublish` from a pod (docs/feat/app-publish-in-pod.md):
+   * a session this client did not open (or is closing), or one with a request
+   * already in flight, is refused — a pod cannot spam prompts. The handler
+   * decides (it asks the owner); nothing the pod sent stands in for the answer.
+   */
+  private async onAppsProxy(
+    op: "publish",
+    params: AppsPublishParams,
+    signal?: AbortSignal,
+  ): Promise<AppsProxyResult>;
+  private async onAppsProxy(
+    op: "unpublish",
+    params: AppsUnpublishParams,
+    signal?: AbortSignal,
+  ): Promise<AppsProxyResult>;
+  private async onAppsProxy(
+    op: "publish" | "unpublish",
+    params: AppsPublishParams | AppsUnpublishParams,
+    signal?: AbortSignal,
+  ): Promise<AppsProxyResult> {
+    const entry = this.sessions.get(params.sessionId);
+    if (!this.appsProxy || !entry || entry.closing) {
+      return { ok: false, text: "not published: this session is not open here" };
+    }
+    if (this.appsAsking.has(params.sessionId)) {
+      return { ok: false, text: "not published: another publish request is still being decided" };
+    }
+    this.appsAsking.add(params.sessionId);
+    try {
+      return op === "publish"
+        ? await this.appsProxy.publish(params as AppsPublishParams, signal)
+        : await this.appsProxy.unpublish(params as AppsUnpublishParams, signal);
+    } finally {
+      this.appsAsking.delete(params.sessionId);
+    }
+  }
+
+  /** Rows made by the LAPTOP's own publisher for a pod session (trusted, unlike the pod's `apps`). */
+  localAppsChanged(sessionId: string, rows: readonly AppRow[]): void {
+    const entry = this.sessions.get(sessionId);
+    if (entry) this.appsChanged(entry, rows);
+  }
+
+  /** The laptop's publisher owns this session's apps (the `/apps` actions route to it). */
+  appsOwned(sessionId: string): boolean {
+    return this.appsProxy?.owns(sessionId) === true;
+  }
+
   // --- generations -------------------------------------------------------
 
   private makePeer(raw: DuplexChannel, gen: number): RpcPeer {
@@ -4193,6 +4284,13 @@ export class RemoteClient {
         if (method === Method.HooksTrust) {
           return this.onHooksTrust(params as HooksTrustParams, context?.signal);
         }
+        // Without a handler this laptop never declared `appsProxy`: an unknown method.
+        if (this.appsProxy && method === Method.AppsPublish) {
+          return this.onAppsProxy("publish", params as AppsPublishParams, context?.signal);
+        }
+        if (this.appsProxy && method === Method.AppsUnpublish) {
+          return this.onAppsProxy("unpublish", params as AppsUnpublishParams, context?.signal);
+        }
         throw new RpcError(JsonRpcErrorCode.MethodNotFound, `unexpected request: ${method}`);
       },
       // A `session/update` whose ENVELOPE failed the schema (no `seq`, a
@@ -4253,6 +4351,9 @@ export class RemoteClient {
         // (docs/feat/session-hop.md D8/D9, H5 review finding 1). Absent → never
         // offered, which is what a `run`/`attach` TUI (no `hop` prop) needs.
         ...(this.hop ? { hop: true } : {}),
+        // This laptop serves a pod session's `apps/publish` (its own publisher,
+        // `apps.enabled`, the one broker): the pod offers the tool only then.
+        ...(this.appsProxy ? { appsProxy: true } : {}),
       },
       ...(this.clientInfo ? { clientInfo: this.wireClientInfo(this.clientInfo) } : {}),
     }).then(

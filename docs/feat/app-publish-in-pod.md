@@ -306,4 +306,29 @@ apps API fake (`AppsServiceOptions.api`, `session-apps.ts:64`), `SpyBroker`,
 
 ## Execution
 
+*— claude-sonnet-5-5, 2026-12-15*
+
+**Load-bearing check (re-run, holds):** `onHooksTrust` guards + `onRequest` falling to `MethodNotFound` (`remote-client.ts`), `autoApproves` excludes `app_publish`, `onceOnlyAsk` includes it (`permission.ts:540-621`). The pod's inbound frame is parsed with the registry schema and the handler receives `parsedParams.data` (`transport/peer.ts:408,422`) — forged fields are stripped before any laptop code runs.
+
+**As built (dependency order):**
+- **S1** `protocol/src/apps-proxy.ts` (new: `AppsPublish/UnpublishParams`, `AppsProxyResult`), `methods.ts` (`apps/publish`, `apps/unpublish` + registry), `session.ts` (`clientCapabilities.appsProxy`), `index.ts`; `core/src/apps.ts` (`AppsProxyLink`). `protocol.json` regenerated with `bun run schema:export`; fixtures added to `protocol/test/json-schema.test.ts`. No `protocol.d/` note (O3).
+- **S2** `daemon/connection.ts` (`appsProxy` read like `hop`; `requestAppsPublish/Unpublish`; `ModelLink` gains them as `Partial`), `hosted-session.ts` (`Attachment.appsProxy`, `HostedSession.appsProxy`), `session-host.ts` (`AgentContext.appsProxy`, set at create AND at the settings-sync rebuild; `appsProxyLinkOf` binds the session id to the current model link), `tools/app-publish.ts` (`createAppPublishProxyTool`/`createAppUnpublishProxyTool`: same name/schema/description/concurrency, `permission: "none"`, forward only, a rejected request → «the laptop did not answer»), `cli/serve.ts` (`tunnelledAgent` option, forwarded in the model-proxy branch only), `cli/wiring.ts` (registers the proxy tools when `apps` is absent).
+- **S3** `cli/src/pod-apps.ts` (new): pure `podPublishAsk` (worker ask minus `appSync`), `podUnpublishAsk`, `declinedText`; `createPodAppsProxy` (one `SessionApps` per pod session on the laptop's `AppsService`; metas refreshed per request from `listArtifacts`, bytes via the verified `readArtifact`; publish never passes `sync`). `client/remote-client.ts`: option `appsProxy` (`AppsProxyHandler`), capability declared iff set, `onAppsProxy` guards (unknown/closing session, one in flight per session), `localAppsChanged`, `appsOwned`, `unpublishApp/republishApp/stopAppSync` route to the owner; `endSession` calls `sessionEnded` when the daemon answered `closed`. `client/remote-session.ts`: the three `/apps` actions skip `APPS_UNTRUSTED_DAEMON` when the laptop owns the session's apps. `cli/local-runtime.ts`: new dep `podApps` (an `AppsService`), used only beside a `modelProvider`; `dispose` and `release` call `takeOffline(APPS_CLOSE_WAIT_MS)` before the link closes. `cli/engine-runtime.ts`: `laptopPodApps(config)` at the two `createLocalRuntime` sites (`run`, `attach`) from the LAPTOP's config. `tui/permission-ui.ts`: `input.op === "unpublish"` → «Stop once».
+- **S4** `session-apps-publish.md` D1 «Superseded» note; `changelog.d/app-publish-in-pod.added.md`.
+
+**Drift from the plan:** (1) the wiring point is a new `LocalRuntimeDeps.podApps` fed by `engine-runtime.ts` (`run`/`attach`) — the plan said "local-runtime / engine-runtime" without naming the dep. (2) `AppsProxyHandler` also carries `owns/stop/republish/stopSync/sessionEnded` (O6/O9 need them); `release()` (a TUI leaving a detached run) takes the apps offline too, as O9 says. (3) A new-version `present` does not auto-follow in a pod (plan Notes/debt, unchanged).
+
+**Tests (all green):** `apps-hosts` (T1 rewritten: 13), `pod-apps.test.ts` (17: T3-forged-field handling at the laptop, T4, T5, T6, T7, T8, F5, F10, pure asks), `pod-apps-journey.test.ts` (12: T2 allow/deny, T3, T6, T7, T8, T9), `tui/apps-view` (unpublish labels), `protocol` (729). Also green: `apps-runtime`, `client/apps`, `daemon/session-apps`.
+
+**Mutations (pasted results):**
+- (a) skip the ask in `pod-apps.ts publish` (`answer = {allowed:true}`) → **8 fail** (journey allow, deny, T3 forged, T7 concurrent; unit create, deny, T5, F5). Reverted.
+- (b) `tunnelledAgent` call drops `appsProxy` → `apps-hosts` **1 fail** («the --model-proxy factory forwards the context's proxy, and only that»). Reverted.
+- (c) T5: honour `choice:"sync"` (`apps.publish(prepared, {sync:true})`) → **1 fail** (T5). Reverted.
+- (d) pod's own `apps` update accepted without `daemonWakes` (`if (true)`) → existing `client/apps.test.ts` **1 fail** («untrusted (a pod): the frame is DROPPED»). Reverted.
+- Red-first: T1's two new proxy assertions and every pod-apps test cannot pass without the feature (the tool was never registered, no `apps/publish` method); the red demonstrated is by mutation (a)/(b) on the finished code, not a pre-implementation run (I wrote impl before the tests — a deviation from §9's order; the mutation runs are the non-vacuity evidence).
+
+**Gate:** not run by me beyond narrow files (`bunx biome check` on all touched files: clean; whole-repo `tsc` shows only pre-existing environment errors — missing mobile deps, DOM type clashes — none in a touched file).
+
+**Not done / unverified:** the live end-to-end use on a real pod with the real apps host (AGENTS §10) is not reachable by the agent — the task stays in `execution`; the orchestrator should ask the owner for one `run` session publishing a page. Phone leg N/A (O7).
+
 ## Review

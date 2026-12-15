@@ -12,6 +12,7 @@ import type { TentacleConfig } from "@tentacle/config";
 import { DEFAULT_PUSH_GRACE_SECONDS, modelCatalogue, modelLabel } from "@tentacle/config";
 import type {
   AppsLink,
+  AppsProxyLink,
   ArtifactSink,
   AttachmentSource,
   PreviewsLink,
@@ -1641,6 +1642,12 @@ export function tunnelledAgent(
      * the tool has no daemon-side effect, and the laptop's TUI asks the owner.
      */
     readonly moveSession?: true;
+    /**
+     * Offer the proxy `app_publish` / `app_unpublish` (docs/feat/app-publish-in-pod.md):
+     * set only from `AgentContext.appsProxy`, i.e. for a session whose creating
+     * laptop declared it can serve them.
+     */
+    readonly appsProxy?: () => AppsProxyLink | null;
   } = {},
 ): WiredAgent & {
   readonly settingsReport?: SessionSettingsReport;
@@ -1699,6 +1706,9 @@ export function tunnelledAgent(
       : {}),
     // D9: only a pod daemon sets this (`podSessionHost`); a `serve` never does.
     ...(options.moveSession === true ? { moveSession: true as const } : {}),
+    // Pod → laptop publish (docs/feat/app-publish-in-pod.md): only the pod daemon's
+    // model-proxy factory forwards it, from a creating client that declared it.
+    ...(options.appsProxy ? { appsProxy: options.appsProxy } : {}),
     ...(options.artifacts ? { artifacts: options.artifacts } : {}),
     ...(options.attachmentFiles ? { attachmentFiles: options.attachmentFiles } : {}),
   });
@@ -1773,7 +1783,7 @@ export function podSessionHost(
     // title that failed is not worth a line per pod session in the laptop's log.
     createAgent: (
       cwd,
-      { modelLink, settings, reuse, attachments, attachmentFiles, artifacts, hop },
+      { modelLink, settings, reuse, attachments, attachmentFiles, artifacts, hop, appsProxy },
     ) => {
       if (!options.modelProxy) {
         // It reports nothing: a settings sync answers `applied: false`.
@@ -1808,6 +1818,8 @@ export function podSessionHost(
         // The same rule as above: the pod daemon is hop-capable, this SESSION is
         // only if its client can put the proposal to its owner (D8/D9).
         ...(hop ? { moveSession: true as const } : {}),
+        // O4: only a session whose creating laptop declared `appsProxy`.
+        ...(appsProxy ? { appsProxy } : {}),
       });
       logPins(wired.pinnedOver);
       return wired;

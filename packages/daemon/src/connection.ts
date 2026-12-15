@@ -18,6 +18,9 @@ import {
   type AppSyncParams,
   type AppUnpublishParams,
   type AppsOfflineParams,
+  type AppsProxyResult,
+  type AppsPublishParams,
+  type AppsUnpublishParams,
   type ArtifactListParams,
   type ArtifactReadParams,
   BLOCKING_UPDATE_TYPES,
@@ -269,7 +272,9 @@ export type ConnectionPrincipal =
 
 /** The two tunnel requests of a model-serving connection (the pod reverse-tunnel). */
 export type ModelLink = Pick<Connection, "requestModelStream" | "requestModelStreamChunked"> &
-  Partial<Pick<Connection, "requestModelCountTokens">>;
+  Partial<
+    Pick<Connection, "requestModelCountTokens" | "requestAppsPublish" | "requestAppsUnpublish">
+  >;
 
 /** One session this connection opened. */
 interface Attached {
@@ -328,6 +333,8 @@ export class Connection {
    * TUI never lets the model propose a move nobody is asked about.
    */
   private hop = false;
+  /** This connection's client declared `appsProxy` (docs/feat/app-publish-in-pod.md O4). */
+  private appsProxy = false;
   /**
    * The label `auto_accept` carries as `by`: this connection's declared host
    * (slice 6) or else its `clientInfo.name`, read once at `initialize` — never
@@ -513,6 +520,27 @@ export class Connection {
     return this.peer
       .request(Method.ModelCountTokens, { request }, signal ? { signal } : undefined)
       .then((result) => result as ModelCountTokensResult);
+  }
+
+  /**
+   * Ask the connected laptop to publish an app of this session (`apps/publish`):
+   * it checks, asks its owner and uploads (docs/feat/app-publish-in-pod.md). An
+   * older laptop answers `MethodNotFound` (the rejection). `signal` cancels it.
+   */
+  requestAppsPublish(params: AppsPublishParams, signal?: AbortSignal): Promise<AppsProxyResult> {
+    return this.peer
+      .request(Method.AppsPublish, params, signal ? { signal } : undefined)
+      .then((result) => result as AppsProxyResult);
+  }
+
+  /** Ask the connected laptop to take one of this session's apps offline. */
+  requestAppsUnpublish(
+    params: AppsUnpublishParams,
+    signal?: AbortSignal,
+  ): Promise<AppsProxyResult> {
+    return this.peer
+      .request(Method.AppsUnpublish, params, signal ? { signal } : undefined)
+      .then((result) => result as AppsProxyResult);
   }
 
   private async onRequest(
@@ -1322,6 +1350,7 @@ export class Connection {
     // session IT creates may be offered the tool. Per connection (a pod daemon
     // serves a `run`, an `attach` and a hop target alike), and absent = no hop.
     this.hop = params.clientCapabilities.hop === true;
+    this.appsProxy = params.clientCapabilities.appsProxy === true;
     // The label an `auto_accept` update carries: this connection's declared
     // device name (`clientInfo.host`, which only a TRUSTED daemon is ever given
     // one for), else its `clientInfo.name`. Picked ONCE, here, so a later frame
@@ -1581,6 +1610,7 @@ export class Connection {
       send: (update) => this.peer.notify(Notification.SessionUpdate, update),
       ...(this.updateTypes ? { updates: this.updateTypes } : {}),
       ...(this.hop ? { hop: true } : {}),
+      ...(this.appsProxy ? { appsProxy: true } : {}),
       ...(this.servesModel ? { model: this } : {}),
       ...(this.clientHost !== undefined ? { host: this.clientHost } : {}),
       ...(this.clientName !== undefined ? { client: this.clientName } : {}),

@@ -79,3 +79,19 @@ export interface AppsLink {
   unpublish(app: string): Promise<{ readonly ok: boolean; readonly reason?: string }>;
   list(): readonly AppRow[];
 }
+
+/**
+ * A pod's way to publish: the request goes to the LAPTOP, which checks it, asks
+ * its owner and uploads (docs/feat/app-publish-in-pod.md). `ok: false` = an
+ * error result for the model; a link drop or a laptop that cannot answer rejects.
+ */
+export interface AppsProxyLink {
+  publish(
+    request: AppPublishRequest,
+    signal?: AbortSignal,
+  ): Promise<{ readonly ok: boolean; readonly text: string }>;
+  unpublish(
+    app: string,
+    signal?: AbortSignal,
+  ): Promise<{ readonly ok: boolean; readonly text: string }>;
+}

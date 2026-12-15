@@ -129,12 +129,79 @@ describe("a pod daemon NEVER offers them", () => {
     });
   });
 
-  test("`tunnelledAgent` (the `--model-proxy` pod) builds neither", async () => {
+  test("`tunnelledAgent` (the `--model-proxy` pod) builds neither without a proxy", async () => {
     await withConfig(ON, async (config) => {
       const wired = tunnelledAgent(config, () => null, {});
       expect(wired.tools.get("app_publish")).toBeUndefined();
       expect(wired.tools.get("app_unpublish")).toBeUndefined();
       expect(wired.tools.get("shell")).toBeDefined();
+    });
+  });
+});
+
+// docs/feat/app-publish-in-pod.md O4: a pod session whose CREATING client declared
+// `appsProxy` is offered the same two tools, which only forward to the laptop.
+describe("a pod daemon offers the PROXY tools (app-publish-in-pod O4)", () => {
+  const factoryOf = (host: SessionHost) =>
+    (
+      host as unknown as {
+        opts: {
+          createAgent: (
+            cwd: string,
+            ctx: Record<string, unknown>,
+          ) => { tools: { get(name: string): { permission?: string } | undefined } };
+        };
+      }
+    ).opts.createAgent;
+  const proxy = {
+    publish: async () => ({ ok: true, text: "x" }),
+    unpublish: async () => ({ ok: true, text: "x" }),
+  };
+
+  test("`tunnelledAgent` with a proxy builds both, permission none; the link stays null", async () => {
+    await withConfig({}, async (config) => {
+      const wired = tunnelledAgent(config, () => null, { appsProxy: () => proxy });
+      expect(wired.tools.get("app_publish")?.permission).toBe("none");
+      expect(wired.tools.get("app_unpublish")?.permission).toBe("none");
+    });
+  });
+
+  test("the --model-proxy factory forwards the context's proxy, and only that", async () => {
+    await withConfig({}, async (config, dir) => {
+      const host = podSessionHost(config, undefined, { modelProxy: true });
+      const withProxy = factoryOf(host)(dir, { modelLink: () => null, appsProxy: () => proxy });
+      expect(withProxy.tools.get("app_publish")).toBeDefined();
+      expect(withProxy.tools.get("app_unpublish")).toBeDefined();
+      const without = factoryOf(host)(dir, { modelLink: () => null });
+      expect(without.tools.get("app_publish")).toBeUndefined();
+      expect(without.tools.get("app_unpublish")).toBeUndefined();
+    });
+  });
+
+  test("the pod's non-proxy branch never offers them, whatever the context says", async () => {
+    await withConfig(ON, async (config, dir) => {
+      const host = podSessionHost(config, undefined, {});
+      const wired = factoryOf(host)(dir, { modelLink: () => null, appsProxy: () => proxy });
+      expect(wired.tools.get("app_publish")).toBeUndefined();
+      expect(wired.tools.get("app_unpublish")).toBeUndefined();
+    });
+  });
+
+  test("the session records the declaration of its CREATING client only", async () => {
+    await withConfig({}, async (config) => {
+      for (const declared of [true, false]) {
+        const host = podSessionHost(config, undefined, { modelProxy: true });
+        const [d, c] = createChannelPair();
+        new Connection(d, host, undefined, { servesModel: true });
+        const client = new RpcPeer(c, { onRequest: async () => ({ trusted: false }) });
+        await client.request("initialize", {
+          protocolVersion: PROTOCOL_VERSION,
+          clientCapabilities: { streaming: true, ...(declared ? { appsProxy: true } : {}) },
+        });
+        await client.request("session/open", { sessionId: "S", create: true });
+        expect(host.get("S")?.appsProxy).toBe(declared);
+        expect(host.get("S")?.appsLink()).toBeNull();
+      }
     });
   });
 });

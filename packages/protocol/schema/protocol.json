@@ -632,6 +632,54 @@
       "properties": {},
       "type": "object"
     },
+    "AppsProxyResult": {
+      "additionalProperties": true,
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "text": {
+          "maxLength": 2000,
+          "type": "string"
+        }
+      },
+      "required": ["ok", "text"],
+      "type": "object"
+    },
+    "AppsPublishParams": {
+      "additionalProperties": true,
+      "properties": {
+        "artifact": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "version": {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": ["artifact", "sessionId"],
+      "type": "object"
+    },
+    "AppsUnpublishParams": {
+      "additionalProperties": true,
+      "properties": {
+        "app": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": ["app", "sessionId"],
+      "type": "object"
+    },
     "AppsUpdate": {
       "additionalProperties": true,
       "properties": {
@@ -1299,6 +1347,9 @@
     "ClientCapabilities": {
       "additionalProperties": true,
       "properties": {
+        "appsProxy": {
+          "type": "boolean"
+        },
         "hop": {
           "type": "boolean"
         },
@@ -10368,6 +10419,22 @@
     "VersionMismatch": -32002
   },
   "methods": {
+    "apps/publish": {
+      "params": {
+        "$ref": "#/$defs/AppsPublishParams"
+      },
+      "result": {
+        "$ref": "#/$defs/AppsProxyResult"
+      }
+    },
+    "apps/unpublish": {
+      "params": {
+        "$ref": "#/$defs/AppsUnpublishParams"
+      },
+      "result": {
+        "$ref": "#/$defs/AppsProxyResult"
+      }
+    },
     "artifact/list": {
       "params": {
         "$ref": "#/$defs/ArtifactListParams"

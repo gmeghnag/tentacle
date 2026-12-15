@@ -35,6 +35,7 @@ import {
   noticePlainText,
   warning,
 } from "@tentacle/core";
+import type { AppsService } from "@tentacle/daemon";
 import { createModelProvider, imageLimits } from "@tentacle/providers";
 import type { DuplexChannel } from "@tentacle/transport";
 import type { WorkloadBadge } from "@tentacle/tui";
@@ -49,6 +50,7 @@ import {
   replacedNotice,
   staleBuildBusyLine,
 } from "./container-version.ts";
+import { logDaemonError } from "./daemon-log.ts";
 import {
   type EngineExecChannelOptions,
   type EngineExecTarget,
@@ -102,6 +104,7 @@ import { type StreamTerm, termOf } from "./streams.ts";
 import { untrustedText } from "./untrusted-text.ts";
 import { readBinaryBuildId, readBinaryVersion } from "./version-marker.ts";
 import { APP_RELEASE_VERSION } from "./version.ts";
+import { appsServiceOf } from "./wiring.ts";
 import { type WorkspaceMount, attachCwdWarning } from "./workspace-mount.ts";
 
 /**
@@ -114,6 +117,17 @@ import { type WorkspaceMount, attachCwdWarning } from "./workspace-mount.ts";
  */
 export function podDaemonCommand(bin: string): string[] {
   return [bin, POD_DAEMON_SUBCOMMAND, "--bridge", "--model-proxy"];
+}
+
+/**
+ * This laptop's apps publisher for a pod session (docs/feat/app-publish-in-pod.md):
+ * its key and its own `apps.enabled` — never the pod's config. Absent = off.
+ */
+export function laptopPodApps(config: TentacleConfig): { readonly podApps?: AppsService } {
+  const service = appsServiceOf(config, (line) => {
+    logDaemonError(config.configDir, line);
+  });
+  return service ? { podApps: service } : {};
 }
 
 /**
@@ -908,6 +922,9 @@ export async function startEngineRuntime(
       // (`RemoteClient.imageInput`).
       modelName: config.model,
       modelScope: "laptop",
+      // A pod session publishes apps THROUGH this laptop, with ITS key and
+      // `apps.enabled` (docs/feat/app-publish-in-pod.md): the laptop's service.
+      ...laptopPodApps(config),
       sessionSettings: carriedSettings(config),
       // A SEED, never a setting (docs/feat/tool-toggles.md D5): the pod daemon
       // unions it with its own config's set — off wins.
@@ -1380,6 +1397,9 @@ export async function attachEngineRuntime(
       // (docs/feat/images-off-reason.md, fix round 1 finding 1).
       modelName: config.model,
       modelScope: "laptop",
+      // A pod session publishes apps THROUGH this laptop, with ITS key and
+      // `apps.enabled` (docs/feat/app-publish-in-pod.md): the laptop's service.
+      ...laptopPodApps(config),
       // This config: `attach`'s reload for the run's folder, the relay's profile.
       sessionSettings: carriedSettings(config),
       // A SEED, never a setting (docs/feat/tool-toggles.md D5): the pod daemon

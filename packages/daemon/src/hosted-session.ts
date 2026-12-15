@@ -345,6 +345,12 @@ export interface Attachment {
    */
   readonly hop?: true;
   /**
+   * Its client declared `appsProxy` (docs/feat/app-publish-in-pod.md O4): it can
+   * serve this pod session's `apps/publish`. Read from the CREATING attachment,
+   * like `hop`.
+   */
+  readonly appsProxy?: true;
+  /**
    * Its connection, when that connection serves the model (the pod
    * reverse-tunnel): the session's model calls may go through it (`modelLink`).
    */
@@ -1150,6 +1156,11 @@ export class HostedSession implements TitleGateMember {
    * the tool — and a settings sync must keep that (`updateSettings` reads it).
    */
   hop = false;
+  /**
+   * The client that CREATED this session declared `appsProxy`: the pod's agent
+   * may be offered the proxy publish tools (a settings sync keeps that).
+   */
+  appsProxy = false;
   /**
    * The session's auto-accept (docs/feat/session-auto-accept.md D3): the state
    * every attached client follows, so the switch is the SESSION's and a

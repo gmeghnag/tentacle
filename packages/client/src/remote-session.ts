@@ -1875,7 +1875,7 @@ export class RemoteSession implements SessionStreamListener {
     if (!this.id) {
       return Promise.resolve({ ok: false, reason: "this session is not open yet" });
     }
-    if (!this.daemonWakes) {
+    if (!this.daemonWakes && !this.client.appsOwned(this.id)) {
       return Promise.resolve({ ok: false, reason: APPS_UNTRUSTED_DAEMON });
     }
     return this.client.unpublishApp(this.id, app);
@@ -1890,7 +1890,7 @@ export class RemoteSession implements SessionStreamListener {
     if (!this.id) {
       return Promise.resolve({ ok: false, reason: "this session is not open yet" });
     }
-    if (!this.daemonWakes) {
+    if (!this.daemonWakes && !this.client.appsOwned(this.id)) {
       return Promise.resolve({ ok: false, reason: APPS_UNTRUSTED_DAEMON });
     }
     return this.client.republishApp(this.id, app);
@@ -1901,7 +1901,7 @@ export class RemoteSession implements SessionStreamListener {
     if (!this.id) {
       return Promise.resolve({ ok: false, reason: "this session is not open yet" });
     }
-    if (!this.daemonWakes) {
+    if (!this.daemonWakes && !this.client.appsOwned(this.id)) {
       return Promise.resolve({ ok: false, reason: APPS_UNTRUSTED_DAEMON });
     }
     return this.client.stopAppSync(this.id, app);

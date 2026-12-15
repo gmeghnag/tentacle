@@ -44,9 +44,10 @@ import {
   info,
   warning,
 } from "@tentacle/core";
-import { forkWrite, forkableMessages } from "@tentacle/daemon";
+import { type AppsService, forkWrite, forkableMessages } from "@tentacle/daemon";
 import { applyGroupMessage } from "@tentacle/exec";
 import {
+  APPS_CLOSE_WAIT_MS,
   APPS_EXIT_WAIT_MS,
   type ArtifactListResult,
   type ArtifactMeta,
@@ -71,6 +72,7 @@ import {
   restoreImages,
   restoreNotice,
 } from "./laptop-blobs.ts";
+import { createPodAppsProxy } from "./pod-apps.ts";
 import { tildePath } from "./pod-stderr-log.ts";
 import { type OwnUse, type ResidentUse, ownUseOf, residentUseOf } from "./relay-state.ts";
 import { type Message, type Voice, createVoice, msg } from "./say.ts";
@@ -1356,6 +1358,13 @@ export interface LocalRuntimeDeps {
    */
   readonly hooksTrustStore?: HooksTrustStore;
   /**
+   * This LAPTOP's apps publisher (`appsServiceOf`, only with ITS `apps.enabled`):
+   * a pod session (`modelProvider` set) may then publish apps through us
+   * (docs/feat/app-publish-in-pod.md). Ignored without a `modelProvider`: a
+   * daemon that runs its own model publishes with its OWN key (`serve`, worker).
+   */
+  readonly podApps?: AppsService;
+  /**
    * Non-fatal errors of the laptop-side peer (a stray/malformed daemon frame, a
    * local model failure the daemon only sees as opaque). Route to a buffered
    * sink — never a raw terminal write while Ink owns it (AGENTS §7).
@@ -1388,7 +1397,32 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
     ...(deps.hooksTrustStore && !deps.modelProvider ? { store: deps.hooksTrustStore } : {}),
     ...(deps.notify ? { notify: deps.notify } : {}),
   });
+  // A pod session publishes THROUGH this laptop (docs/feat/app-publish-in-pod.md):
+  // the laptop's publisher, its key, and an ask on THE broker every time. Only
+  // beside a model provider (a pod), only with the laptop's own `apps.enabled`.
+  // `client` is read lazily: the proxy is built before the client it serves.
+  const podClient: { current?: RemoteClient } = {};
+  const podApps =
+    deps.podApps && deps.modelProvider
+      ? createPodAppsProxy({
+          service: deps.podApps,
+          ask: (request, options) => deps.permissions.request(request, options),
+          interactive: deps.interactive ?? true,
+          artifacts: {
+            list: async (id) => {
+              if (!podClient.current) throw new Error("not connected");
+              return podClient.current.listArtifacts(id);
+            },
+            read: async (id, meta) => {
+              if (!podClient.current) throw new Error("not connected");
+              return podClient.current.readArtifact(id, meta);
+            },
+          },
+          onRows: (id, rows) => podClient.current?.localAppsChanged(id, rows),
+        })
+      : undefined;
   const client = new RemoteClient(deps.channel, deps.permissions, deps.modelProvider, {
+    ...(podApps ? { appsProxy: podApps } : {}),
     ...(deps.onPeerError ? { onError: deps.onPeerError } : {}),
     ...(deps.channelFactory ? { channelFactory: deps.channelFactory } : {}),
     ...(deps.clock ? { clock: deps.clock } : {}),
@@ -1434,6 +1468,7 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
     // `session/log` checkpoints (docs/feat/session-log.md): the daemon hashes the same way.
     sha256: (text) => createHash("sha256").update(text).digest("hex"),
   });
+  podClient.current = client;
   await client.initialize();
   // A pod's report of what it did with them: through `notify`, never a raw write.
   // Another terminal's sync is told the same way (docs/feat/session-settings-apply.md).
@@ -1692,6 +1727,9 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
       // The worker owns the fetches that take its apps offline: it must not be
       // terminated before the daemon's bounded close reply.
       await client.closeSessions(deps.appsOnExit ? APPS_EXIT_WAIT_MS : undefined);
+      // The pages THIS laptop published for a pod session go offline with the
+      // process that holds their lease (O9), bounded, before the link closes.
+      await podApps?.takeOffline(APPS_CLOSE_WAIT_MS);
       client.close();
       deps.disposeTransport();
     },
@@ -1704,6 +1742,7 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
         controller.seal();
       }
       await detachAll();
+      await podApps?.takeOffline(APPS_CLOSE_WAIT_MS);
       client.close();
       deps.disposeTransport();
     },
