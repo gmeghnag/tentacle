@@ -148,7 +148,9 @@ non-empty absolute path, else `<home>/.config`.
 *— claude-sonnet-5-5, 2026-11-29; each is the recommended option*
 
 1. **Browsers: Google Chrome (stable) and Chromium.** No Beta/Dev/Brave/Edge,
-   Snap or Flatpak; the failure message names the last two.
+   Snap or Flatpak; the failure message names the last two. **Widened** by
+   `fix/browser-setup-linux-browsers` to the Chromium-family browsers with that
+   layout (Chrome Beta/Dev, Brave, Edge stable/beta/dev).
 2. **«Present» = the browser's config directory exists**, not a PATH lookup: it
    is where the manifest goes, and we never create a browser's profile root. A
    browser installed but never started is told to start once.
