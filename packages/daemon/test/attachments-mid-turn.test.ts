@@ -95,7 +95,7 @@ interface Rig {
 }
 
 function rig(
-  policy: ImagePolicy | undefined = { source: "store", maxBytes: 4 * 1024 * 1024 },
+  policy: ImagePolicy | null | undefined = { source: "store", maxBytes: 4 * 1024 * 1024 },
 ): Rig {
   const model = new Scripted();
   const gate = new Gate();
@@ -174,7 +174,14 @@ async function refusalOf(p: Promise<unknown>): Promise<{ code: number; reason?: 
 
 const queuedStates = (r: Rig) =>
   r.updates.flatMap((u) =>
-    u.type === "queued" ? [{ entries: u.entries as { id: string }[], returned: u.returned }] : [],
+    u.type === "queued"
+      ? [
+          {
+            entries: u.entries as { id: string; text: string; attachments?: AttachmentRef[] }[],
+            returned: u.returned,
+          },
+        ]
+      : [],
   );
 
 describe("T3: enqueue with an image mid-turn", () => {

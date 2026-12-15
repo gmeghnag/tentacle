@@ -354,6 +354,7 @@ export interface TurnHost {
     text: string,
     chips: readonly AttachedImage[],
     documents?: readonly AttachedDocument[],
+    steer?: boolean,
   ) => void;
   readonly submitToTarget: (value: string) => boolean;
   readonly restoreChips: (chips: readonly AttachedImage[] | undefined) => void;
@@ -932,6 +933,7 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
           await session.enqueue(
             text,
             id,
+            undefined,
             blocks.length > 0 ? (blocks as MessageAttachmentBlocks) : undefined,
           );
           setRows((rows) => markAcked(rows, id));

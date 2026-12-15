@@ -17,7 +17,7 @@ const ref = (n: number) => ({
   size: 3,
   name: `shot${n}.png`,
 });
-const block = (n: number) => ({ type: "attachment", ref: ref(n) });
+const block = (n: number) => ({ type: "attachment" as const, ref: ref(n) });
 const enqueue = (extra: Record<string, unknown>): Record<string, unknown> => ({
   sessionId: "s-1",
   id: "q-1",

@@ -121,6 +121,7 @@ export interface AttachLayer {
     text: string,
     chips: readonly AttachedImage[],
     documents?: readonly AttachedDocument[],
+    steer?: boolean,
   ): void;
 }
 

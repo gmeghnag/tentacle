@@ -24,6 +24,7 @@ import type {
   SetModelResult,
   SetProfileResult,
   ToolGroupUnavailable,
+  VoiceTurn,
   WorkflowApproveResult,
   WorkflowCatalogueResult,
   WorkflowDeleteResult,
@@ -211,7 +212,12 @@ export interface SessionController {
    * Queue a message mid-turn (steering); optional. Local is sync, remote a
    * Promise. `id`: the TUI's key for the text, which a `sendNow` cites.
    */
-  enqueue?(text: string, id?: string, attachments?: MessageAttachmentBlocks): void | Promise<void>;
+  enqueue?(
+    text: string,
+    id?: string,
+    voice?: VoiceTurn,
+    attachments?: MessageAttachmentBlocks,
+  ): void | Promise<void>;
   /**
    * Take queued rows back before the model reads them (docs/feat/queue-unqueue.md);
    * optional (absent → ↑ never pulls a row back). `"unsupported"`: an older daemon.

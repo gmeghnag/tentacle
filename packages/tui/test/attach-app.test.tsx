@@ -285,7 +285,7 @@ describe("T8f: Enter with chips and no text is an image-only prompt", () => {
 
 /** A session whose turn holds until released, recording each `enqueue` it is given. */
 function steerSession(
-  enqueue: (text: string, id: string | undefined, blocks: unknown) => Promise<void>,
+  enqueue: (text: string, id: string | undefined, voice: unknown, blocks: unknown) => Promise<void>,
 ): { session: SessionController; released: (() => void)[] } {
   const released: (() => void)[] = [];
   const session: SessionController = {
@@ -311,7 +311,7 @@ function steerSession(
 describe("attachments-mid-turn T5: Enter with a chip while a turn runs queues a steer", () => {
   test("enqueue(text, id, [attachment block]) after the upload; the row shows [image: a.png]", async () => {
     const calls: { text: string; id: string | undefined; blocks: unknown }[] = [];
-    const { session, released } = steerSession(async (text, id, blocks) => {
+    const { session, released } = steerSession(async (text, id, _voice, blocks) => {
       calls.push({ text, id, blocks });
     });
     const m = mount(session, { files: { [PNG_PATH]: PNG } });

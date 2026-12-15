@@ -14,7 +14,7 @@ import {
   DomainErrorCode,
   type KnownSessionUpdateParams,
   PROTOCOL_VERSION,
-  type SendNowMessage,
+  type QueuedEntry,
   type SendNowTarget,
   type SessionUpdate,
 } from "@tentacle/protocol";
@@ -192,7 +192,7 @@ function client(onUpdate?: (u: SessionUpdate) => void) {
   return { updates, attachment, stream, ended, started, end, start };
 }
 
-const msg = (id: string, text: string): SendNowMessage => ({ id, text });
+const msg = (id: string, text: string): QueuedEntry => ({ id, text });
 const turn = (turnId: string): SendNowTarget => ({ kind: "turn", turnId });
 const userTexts = (messages: readonly ChatMessage[]): string[] =>
   messages.filter((m) => m.role === "user").map((m) => m.content);
