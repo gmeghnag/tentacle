@@ -292,4 +292,25 @@ the two-path tests above; the owner's single real run is still owed.
 
 ## Review
 
-*— (reviewer), (date)*
+*— claude-opus-5-5, 2026-12-15* (fresh context; same model family as the plan author, different from the executor)
+
+**Verdict: REQUEST-CHANGES** (one privacy finding; the code change itself holds).
+
+1. **HIGH (privacy)** — `packages/cli/test/pair-offline.test.ts:387,391,421` (fixture `:180`) and this doc
+   (Implementation, Tests 1) add new occurrences of the owner's first name (`'iPhone di Gabriel'`).
+   Pre-existing fixture (≈40 hits on `main`), but the diff writes more. Fix: use a neutral device name
+   in the new lines (the fixture's source too, or leave a repo-wide sweep to the orchestrator).
+
+**Gate:** touched files `pair-offline` + `pair` + `say` tests 74 pass / 0 fail; `bun run lint` clean;
+`bun run typecheck` clean. Mobile e2e not run: no mobile/protocol change.
+**Mutation:** re-adding `if (process.env.KUBERNETES_SERVICE_HOST) return EXIT.failed` before the
+identity → all 3 new tests FAIL (exit 1 vs 0/0/130); reverted, `git status` clean.
+**Premises:** single call site, no other reader of `insideWorkload`/`KUBERNETES_SERVICE_HOST`/
+`dockerenv`/`containerenv` in `packages apps` — TRUE (grep). `pair.refused` still used by other
+refusals (`pair.ts:555,568,588`) — the say key stays valid. TRUE.
+**Attacks tried:** (a) another reader of the faked env var (k8s in-cluster config) that would make
+the test pass for the wrong reason — none; (b) no-TTY in a pod auto-accepting — pinned by test 3
+(`no terminal to confirm it`, empty registry); (c) env leak across tests — restored to `""`, which
+nothing reads now; (d) §7 "pod not trusted": `pair` writes only its own process's `configDir`, no new
+RPC path — holds.
+**Executor:** followed the plan, caught and recorded the missed `pair.test.ts` sites; live use owed.
