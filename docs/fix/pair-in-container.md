@@ -337,3 +337,19 @@ the test pass for the wrong reason — none; (b) no-TTY in a pod auto-accepting 
 nothing reads now; (d) §7 "pod not trusted": `pair` writes only its own process's `configDir`, no new
 RPC path — holds.
 **Executor:** followed the plan, caught and recorded the missed `pair.test.ts` sites; live use owed.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-15*
+
+**Verdict: REQUEST-CHANGES.**
+
+1. **HIGH (privacy) — F1 fixed in code, re-introduced in this doc.** The test file is clean: the
+   fixture and the assertions now use `"iPhone"`. But the "Fix round 1" evidence block
+   (`docs/fix/pair-in-container.md:303-305`) writes the owner's name three times inside its `rg`
+   commands, so the branch still ADDS it to a repo file (`git diff main...HEAD`: 3 `+` lines). Fix:
+   use a neutral pattern in that block (e.g. `rg -c "iPhone di "`) and do not quote the name.
+
+**Mutation:** fixture name changed to `"iPhone X"` → `pair-offline` 3 fail (the `Paired 'iPhone'`
+assertions catch it); reverted, `git status` clean. **Gate:** `pair-offline` + `pair` 47 pass / 0 fail;
+`bun run lint` clean; `bun run typecheck` clean. No regression in the HEAD~1 diff (test strings only).
