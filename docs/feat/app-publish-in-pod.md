@@ -370,3 +370,19 @@ All three were run at once: 7 fail. The executor's (a)–(d) mutations were not 
 **Not verified:** the live use on a real pod (AGENTS §10) has not been done; the task stays in `execution`.
 
 **Executor behaviour:** the plan was followed closely and the drift is stated honestly. Writing the tests after the code was disclosed. Skipping the full gate let a suite-wide regression through.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-15*
+
+**Verdict: APPROVE.** Finding 1 (the red gate) is fixed:
+- `laptopPodApps` now returns `{}` for a config without `apps` (`packages/cli/src/engine-runtime.ts:127-128`).
+- A new unit test pins it (`packages/cli/test/pod-apps.test.ts`, «a config without `apps` publishes nothing and does not throw»).
+
+**Gate:** `bun run test` → 27512 pass / 24 skip / 0 fail (round 1 had 109 fail). Lint clean (3673 files); typecheck clean.
+
+**Mutation:** removing the guard makes the new test fail (1 fail). Reverted, and `git status` is clean.
+
+**Regressions on the diff:** none. Real configs always have `apps` (schema defaults), so the guard changes nothing in production: the feature is still enabled by the laptop's `apps.enabled`.
+
+**Still open:** the live use on a real pod (AGENTS §10). The owner must do it; the task stays in `execution` until then.
