@@ -496,3 +496,22 @@ files clean.
 - The order (slot reserved, registry, decision) fails closed.
 - A normal daemon passes no hook.
 - The journey test is non-vacuous.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-15* (the same fresh-context reviewer as round 1; this round checks `git diff HEAD~1`)
+
+**Verdict: APPROVE**
+
+**Finding 1 (the hot loop) is fixed.**
+- After a failure that took no slot, `review-pairing-run.ts` now waits 3 s before retrying. The wait is `pause()`, and an abort wakes it at once.
+- The daemon's shutdown now calls `stop()` and no longer only aborts, so the loop ends.
+- The round-1 repro (`.tentacle/tmp/review-pairing-code/hotloop.ts`) now passes, with the injected `pair` and with the real `pairCommand` alike: the 50 ms timer fires and one `review-pairing-retry exit=1 wait=3000ms` line is logged.
+
+**Mutations** (reverted; `git status` clean afterwards):
+- The pause replaced by a no-op: both new tests fail (`calls` is 51, expected 1).
+- `forward` reverted to `abort.abort()`: the shutdown test fails (51, expected 1).
+
+**Regression check:** `pairCommand` returns 0 only when a claim is accepted (`pair.ts:979`, `:1080`), and an acceptance always takes a slot. So the condition `verdict !== 0 && accepted unchanged` leaves no fast path that skips the wait. When the registry write fails after a slot is reserved, the runner re-opens the window without waiting. That is not a hot loop: the next round waits for a phone's claim.
+
+**Gate:** the 6 touched files give 242 pass and 0 fail. `bun run lint` and `bun run typecheck` are clean. The full `bun run test` was not run.
