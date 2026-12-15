@@ -140,12 +140,12 @@ export function outboxSessionOf(
     // ONE session path (AGENTS §7): the client's own method decides upload vs
     // laptop-extract from the daemon's capability — nothing is built here.
     attachDocument: (bytes, meta) => session.attachDocument(bytes, meta),
-    steer: (text, id, turnId) => {
+    steer: (text, id, turnId, attachments) => {
       const sessionId = session.sessionId;
       if (sessionId === null) {
         throw new SessionNotOpenError();
       }
-      return client.enqueue(sessionId, id, turnId, text);
+      return client.enqueue(sessionId, id, turnId, text, undefined, attachments);
     },
     facts: async () => {
       const snapshot = (await session.snapshot()) ?? [];

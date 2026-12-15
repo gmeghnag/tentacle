@@ -19,6 +19,7 @@ import {
   AppRowSchema,
   JobRowSchema,
   MAX_SESSION_TITLE,
+  MessageMediaSchema,
   QueuedEntrySchema,
   ReturnedEntrySchema,
   ScheduleIdSchema,
@@ -150,6 +151,9 @@ export const SteerSchema = z.object({
   type: z.literal("steer"),
   text: z.string(),
   id: z.string().min(1).optional(),
+  /** The steer's image refs / files, DISPLAY data (docs/feat/attachments-mid-turn.md D3). */
+  attachments: z.array(AttachmentRefSchema).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
+  media: z.array(MessageMediaSchema).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
 });
 
 /**

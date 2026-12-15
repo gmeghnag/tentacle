@@ -24,9 +24,11 @@ import {
   unifyWorkflow,
 } from "@tentacle/core";
 import {
+  type AttachmentRef,
   DomainErrorCode,
   type KnownLogEntry,
   type LogCursor,
+  type MessageMedia,
   type ReturnedEntry,
   type TurnEnd,
 } from "@tentacle/protocol";
@@ -46,6 +48,12 @@ export interface PendingPermission {
   readonly groupStart?: string;
 }
 
+/** What a queued steer carries besides its text: the refs and the files' chips. */
+export interface SteerExtra {
+  readonly attachments?: readonly AttachmentRef[];
+  readonly media?: readonly MessageMedia[];
+}
+
 /** Present iff a turn was running at the write. */
 export interface PersistedTurn {
   readonly turnId: string;
@@ -53,6 +61,12 @@ export interface PersistedTurn {
   readonly steering: readonly string[];
   /** Each steer's enqueue id, parallel to `steering`. */
   readonly steeringIds: readonly string[];
+  /**
+   * Each steer's images / files, parallel to `steering` (`{}` for a plain
+   * one). Present ONLY when some steer carries any (state file v8,
+   * docs/feat/attachments-mid-turn.md D5).
+   */
+  readonly steeringExtra?: readonly SteerExtra[];
   /** Every unanswered permission request, in request order (non-empty when present). */
   readonly pending?: readonly PendingPermission[];
   /**
@@ -100,6 +114,20 @@ export interface UntrustedMark {
 /** A mark worth writing: a marked turn or a tainted chain (absent/empty = nothing, the file stays ≤ v5). */
 export function hasUntrusted(mark: UntrustedMark | undefined): mark is UntrustedMark {
   return mark !== undefined && (mark.turns.length > 0 || mark.chain);
+}
+
+/**
+ * A queued steer or a returned row carries images / files: the state file must
+ * be written v8 (docs/feat/attachments-mid-turn.md D5), so an older build
+ * refuses the session loudly instead of dropping them.
+ */
+export function hasQueuedMedia(
+  turn: PersistedTurn | undefined,
+  returned: readonly ReturnedEntry[],
+): boolean {
+  const carries = (e: { attachments?: readonly unknown[]; media?: readonly unknown[] }): boolean =>
+    (e.attachments?.length ?? 0) > 0 || (e.media?.length ?? 0) > 0;
+  return (turn?.steeringExtra ?? []).some(carries) || returned.some(carries);
 }
 
 export interface DaemonSessionState {
@@ -471,6 +499,8 @@ export interface ResumedTurn {
   readonly steering: readonly string[];
   /** Their enqueue ids, parallel to `steering` (one per steer: the state file always has them). */
   readonly steeringIds?: readonly string[];
+  /** Their images / files, parallel to `steering` (absent: none carries any). */
+  readonly steeringExtra?: readonly SteerExtra[];
   /** The record's pending entries, each kept until its call's re-ask replaces it. */
   readonly pending: readonly PendingPermission[];
 }
@@ -526,6 +556,7 @@ function resumableTurn(record: DaemonSessionRecord): ResumedTurn | undefined {
     from,
     steering: turn.steering,
     steeringIds: turn.steeringIds,
+    ...(turn.steeringExtra !== undefined ? { steeringExtra: turn.steeringExtra } : {}),
     pending,
   };
 }
@@ -611,7 +642,22 @@ export function reconcileOnReload(record: DaemonSessionRecord): Reconciled {
   const known = new Set(returned.map((r) => r.id));
   const back = turn.steering.flatMap((text, i) => {
     const id = ids[i];
-    return id === undefined || known.has(id) ? [] : [{ id, text, cause: "ended" as const }];
+    const extra = turn.steeringExtra?.[i];
+    return id === undefined || known.has(id)
+      ? []
+      : [
+          {
+            id,
+            text,
+            ...(extra?.attachments !== undefined && extra.attachments.length > 0
+              ? { attachments: [...extra.attachments] }
+              : {}),
+            ...(extra?.media !== undefined && extra.media.length > 0
+              ? { media: [...extra.media] }
+              : {}),
+            cause: "ended" as const,
+          },
+        ];
   });
   return {
     messages: appendNotes(),

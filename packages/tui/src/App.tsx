@@ -140,11 +140,14 @@ export type { AutoAcceptFeed, AutoAcceptSharedFeed };
 
 import { meterWindow } from "./context-window-view.ts";
 import {
+  type ChipMemory,
   type DaemonQueue,
   type QueuedRows,
   afterUnqueue,
+  forgetChips,
   handBackRows,
   pullBackTarget,
+  rememberChips,
 } from "./queued.ts";
 import { type RenderOptions, layoutTranscript, sliceLaid, warmRowsChunk } from "./render-lines.ts";
 import { runChunked } from "./run-chunked.ts";
@@ -378,10 +381,14 @@ export function App({
   // The ref is the truth (a send-now reads it synchronously); the state renders.
   const [queued, setQueued] = useState<QueuedRows>([]);
   const rowsRef = useRef<QueuedRows>([]);
+  // Chips of queued steers by row id, outliving the turn end that empties the
+  // rows: a cancelled turn's returned row still gets its images back.
+  const chipMemoryRef = useRef<ChipMemory>(new Map());
   // Queued ids whose pull-back (↑) awaits its answer (docs/feat/queue-unqueue.md).
   const pullingRef = useRef(new Set<string>());
   const setRows = useCallback((f: (rows: QueuedRows) => QueuedRows) => {
     rowsRef.current = f(rowsRef.current);
+    chipMemoryRef.current = rememberChips(chipMemoryRef.current, rowsRef.current);
     setQueued(rowsRef.current);
   }, []);
   // Send-now (`Ctrl+X Ctrl+S`): the chord's state, the one in progress, the
@@ -766,6 +773,7 @@ export function App({
           skill?: string;
           attachments?: readonly AttachmentRef[];
           images?: readonly AttachedImage[];
+          steer?: boolean;
           /** OD6: a hop's own wake — the pending hop line, and the dim continuing row. */
           hopWake?: boolean;
         },
@@ -1666,14 +1674,21 @@ export function App({
             back,
             stoppedHereRef.current,
             restoredRef.current,
+            chipMemoryRef.current,
+          );
+          const gone = new Set(back.map((r) => r.id));
+          chipMemoryRef.current = new Map(
+            [...chipMemoryRef.current].filter(([id]) => !gone.has(id)),
           );
           setRows(() => step.rows);
           if (step.notice !== null) {
             restoreInput(step.text, step.notice);
+            restoreChips(step.chips.images);
+            restoreDocuments(step.chips.documents);
           }
         }) ?? null;
     },
-    [restoreInput, setRows],
+    [restoreInput, restoreChips, restoreDocuments, setRows],
   );
   useEffect(() => {
     watchReturned(sessionRef.current);
@@ -1865,6 +1880,7 @@ export function App({
       sessionRef,
       stateRef,
       rowsRef,
+      chipMemoryRef,
       setRows,
       setLoading,
       warmingRef,
@@ -1948,6 +1964,7 @@ export function App({
     sessionRef,
     stateRef,
     rowsRef,
+    chipMemoryRef,
     setRows,
     setScrollOffset,
     setExpandAll,
@@ -1994,6 +2011,8 @@ export function App({
     pushNotice,
     pushSeparator,
     restoreInput,
+    restoreChips,
+    restoreDocuments,
     setCompacting,
     skillsSync,
     setContextOpen,
@@ -2872,7 +2891,13 @@ export function App({
           const res = afterUnqueue(rowsRef.current, { id, text }, answer);
           setRows(() => res.rows);
           const back = res.text;
-          if (back !== null) field.update((draft) => withRestored(draft, back));
+          if (back !== null) {
+            // Taken back: its chips are in the composer, the memory needs none.
+            chipMemoryRef.current = forgetChips(chipMemoryRef.current, [id]);
+            field.update((draft) => withRestored(draft, back));
+            restoreChips(res.chips.images);
+            restoreDocuments(res.chips.documents);
+          }
           if (res.notice !== null) pushNotice(res.notice);
         },
         (error: unknown) => {

@@ -21,8 +21,10 @@ import {
   type AgentEvent,
   type BeforeResumedCall,
   type BeforeRun,
+  type SteerItem,
   UnknownSkillError,
   type VoiceMark,
+  asSteerItem,
 } from "./agent.ts";
 import { type CompactResult, stillRunningNote } from "./compact.ts";
 import type { AskHooksTrust } from "./hooks.ts";
@@ -45,7 +47,7 @@ export interface SendOptions {
    * boundary like any steer: the daemon's send-now carries a cancelled turn's
    * undrained steers over (docs/feat/send-now-a.md). Absent → empty.
    */
-  readonly steering?: readonly string[];
+  readonly steering?: readonly (string | SteerItem)[];
   /** Each `steering` text's caller key, by index (so `unqueue` can take it back). */
   readonly steeringIds?: readonly string[];
   /** Makes a parallel group's start durable before it runs (see `RunOptions.beforeRun`). */
@@ -107,7 +109,7 @@ export class Session {
   private agent: Agent;
   private readonly onPersist?: (snapshot: SessionSnapshot) => void;
   /** User messages queued mid-turn, drained into the loop at each boundary. */
-  private steering: string[] = [];
+  private steering: SteerItem[] = [];
 
   /**
    * Waits blocked in this turn's tools (`ToolContext.steer`, docs/feat/steer-wakes-wait.md):
@@ -233,7 +235,7 @@ export class Session {
     const pushed = text !== "" || refs.length > 0;
     // A fresh turn starts with its seed only (abort may have left undrained
     // items from a previous turn; a caller that keeps them passes them).
-    this.steering = [...(opts.steering ?? [])];
+    this.steering = (opts.steering ?? []).map(asSteerItem);
     this.voiceMarks = this.steering.map(() => null);
     this.steeringIds = this.steering.map((_, i) => opts.steeringIds?.[i] ?? null);
     this.pendingVoice = null;
@@ -356,8 +358,13 @@ export class Session {
    * `voice` (docs/feat/voice-conversation.md §4): a voice STEER, which marks the
    * rest of its turn a voice turn with its own `reasoning`.
    */
-  enqueue(text: string, voice?: VoiceTurn, id?: string): void {
-    this.steering.push(text);
+  enqueue(steer: string | SteerItem, voice?: VoiceTurn, id?: string): void {
+    const item = asSteerItem(steer);
+    if (item.attachments !== undefined && item.attachments.length > 0) {
+      // Before anything is queued: a refused image is never half-queued (as `send`).
+      checkAttachmentRefs(item.attachments);
+    }
+    this.steering.push(item);
     this.voiceMarks.push(voice ?? null);
     this.steeringIds.push(id ?? null);
     // A queued steer wakes every blocking tool wait at once
@@ -391,7 +398,7 @@ export class Session {
 
   /** The messages queued and not yet drained, in order (a copy, for persisting). */
   pendingSteering(): readonly string[] {
-    return [...this.steering];
+    return this.steering.map((s) => s.text);
   }
 
   /**
@@ -401,7 +408,7 @@ export class Session {
    * history order does), and it REOPENS the reasoning-off window: the steer is
    * the next thing the person said, out loud.
    */
-  private drainSteering(): readonly string[] {
+  private drainSteering(): readonly SteerItem[] {
     const marks = this.voiceMarks.splice(0);
     this.steeringIds.splice(0);
     const texts = this.steering.splice(0);

@@ -113,8 +113,8 @@ describe("queued rows", () => {
 
   test("takeAll returns every remaining text in order and clears", () => {
     const rows = addRow(takeForSendNow(three()).rows, "D", "d");
-    expect(takeAll(rows)).toEqual({ rows: [], text: "A\n\nB\n\nC\n\nD" });
-    expect(takeAll([])).toEqual({ rows: [], text: "" });
+    expect(takeAll(rows)).toMatchObject({ rows: [], text: "A\n\nB\n\nC\n\nD" });
+    expect(takeAll([])).toMatchObject({ rows: [], text: "" });
   });
 
   test("requeue (an older daemon refused a compaction's send-now): every row queued again, ids and order kept", () => {
@@ -185,6 +185,6 @@ describe("pull a queued message back (docs/feat/queue-unqueue.md)", () => {
     // The daemon dropped the row, then the turn ended before its answer arrived:
     // local rows are already empty, and the text is in no `returned` — only here.
     const res = afterUnqueue([], { id: "b", text: "B" }, { removed: ["b"], delivered: [] });
-    expect(res).toEqual({ rows: [], text: "B", notice: null });
+    expect(res).toMatchObject({ rows: [], text: "B", notice: null });
   });
 });

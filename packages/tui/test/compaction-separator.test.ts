@@ -21,6 +21,7 @@ describe("onCompactionSettled: success is a separator, not a notice", () => {
       separator: "compacted · ctx 182k → 9k",
       send: null,
       restore: null,
+      chips: { images: [], documents: [] },
     });
   });
 
@@ -65,6 +66,7 @@ describe("onCompactionSettled: success is a separator, not a notice", () => {
       separator: "compacted · ctx 182k → ~9k",
       send: "A\n\nB",
       restore: null,
+      chips: { images: [], documents: [] },
     });
   });
 });

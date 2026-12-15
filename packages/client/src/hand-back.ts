@@ -14,6 +14,7 @@
  * both in my input and sent (a crash-returned row, owner Q2).
  */
 import {
+  type AttachmentRef,
   DomainErrorCode,
   JsonRpcErrorCode,
   type QueueState,
@@ -25,6 +26,12 @@ export interface ReturnedRow {
   readonly id: string;
   readonly text: string;
   readonly cause: ReturnCause;
+  /**
+   * The images the daemon says the row carried (DISPLAY names only, for the
+   * «lost image» notice — the bytes and the chips come from the writer's own
+   * memory of this id, never from here: docs/feat/attachments-mid-turn.md D3).
+   */
+  readonly attachments?: readonly AttachmentRef[];
 }
 
 export function handBack(
@@ -44,7 +51,14 @@ export function handBack(
     seen.add(row.id);
     reclaim.push(row.id);
     if (!handedBack.has(row.id) && !carried.has(row.id)) {
-      give.push({ id: row.id, text, cause: row.cause });
+      give.push({
+        id: row.id,
+        text,
+        cause: row.cause,
+        ...(row.attachments !== undefined && row.attachments.length > 0
+          ? { attachments: row.attachments }
+          : {}),
+      });
     }
   }
   return { give, reclaim };

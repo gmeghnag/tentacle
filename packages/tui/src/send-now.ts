@@ -155,17 +155,20 @@ export function onCompactionSettled(input: {
   readonly separator?: string;
   readonly send: string | null;
   readonly restore: string | null;
+  /** The rows' chips: they come back with `restore` (a send never carries chips: it restores instead). */
+  readonly chips: ReturnType<typeof takeAll>["chips"];
 } {
   const { result } = input;
   if (result.ok) {
-    const { text } = takeAll(input.rows);
+    const { text, chips } = takeAll(input.rows);
+    const withChips = chips.images.length + chips.documents.length > 0;
     const separator = compactionSeparatorText(result);
     if (input.sendNowOwns || text === "") {
-      return { notice: null, separator, send: null, restore: null };
+      return { notice: null, separator, send: null, restore: null, chips };
     }
-    return input.turnRunning
-      ? { notice: null, separator, send: null, restore: text }
-      : { notice: null, separator, send: text, restore: null };
+    return input.turnRunning || withChips
+      ? { notice: null, separator, send: null, restore: text, chips }
+      : { notice: null, separator, send: text, restore: null, chips };
   }
   // A cancel is the person's own doing (their send-now): info, never `▲`.
   const state = input.sendNowOwns && errorCode(result.error) === SendNowErrorCode.Cancelled;
@@ -175,13 +178,13 @@ export function onCompactionSettled(input: {
         "Couldn't compact",
         result.error instanceof Error ? result.error.message : String(result.error),
       );
-  const { text } = takeAll(input.rows);
+  const { text, chips } = takeAll(input.rows);
   if (input.sendNowOwns || text === "") {
-    return { notice, send: null, restore: null };
+    return { notice, send: null, restore: null, chips };
   }
-  return input.turnRunning
-    ? { notice, send: null, restore: text }
-    : { notice, send: text, restore: null };
+  return input.turnRunning || chips.images.length + chips.documents.length > 0
+    ? { notice, send: null, restore: text, chips }
+    : { notice, send: text, restore: null, chips };
 }
 
 /**
@@ -217,11 +220,20 @@ export const COMPACTING_NO_TURN = info(
 export function afterCompactionUnsupported(
   rows: QueuedRows,
   compacting: boolean,
-): { readonly rows: QueuedRows; readonly send: string | null } {
+): {
+  readonly rows: QueuedRows;
+  readonly send: string | null;
+  /** Rows with chips are never sent here (no refs): text + chips go back to the input. */
+  readonly restore: string | null;
+  readonly chips: ReturnType<typeof takeAll>["chips"];
+} {
   if (compacting || rows.length === 0) {
-    return { rows: requeue(rows), send: null };
+    return { rows: requeue(rows), send: null, restore: null, chips: { images: [], documents: [] } };
   }
-  return { rows: [], send: takeAll(rows).text };
+  const { text, chips } = takeAll(rows);
+  return chips.images.length + chips.documents.length > 0
+    ? { rows: [], send: null, restore: text, chips }
+    : { rows: [], send: text, restore: null, chips };
 }
 
 /** The keys hint beside the last queued row (like the spinner's "esc/ctrl+c to stop"). */
@@ -302,6 +314,7 @@ export function onSuccessorError(
       readonly text: string;
       readonly notice: Notice;
       readonly ids: readonly string[];
+      readonly chips: ReturnType<typeof takeAll>["chips"];
     } {
   if (errorCode(error) !== SendNowErrorCode.Cancelled) {
     return { kind: "fail" };
@@ -309,6 +322,7 @@ export function onSuccessorError(
   return {
     kind: "restore",
     text: takeAll(rows).text,
+    chips: takeAll(rows).chips,
     ids: rows.map((r) => r.id),
     notice: info("Send now cancelled", "your queued messages are back in the input"),
   };
@@ -325,11 +339,13 @@ export function onSuccessorError(
 export function afterOldTurn(input: {
   readonly text: string;
   readonly resetSeen: boolean;
+  /** The rows hold chips: a text-only `send` would lose them, so they are restored. */
+  readonly hasChips?: boolean;
 }): "none" | "send" | "restore" {
   if (input.text === "") {
     return "none";
   }
-  return input.resetSeen ? "restore" : "send";
+  return input.resetSeen || input.hasChips === true ? "restore" : "send";
 }
 
 /** Restored texts go after whatever the user is typing, a blank line apart. */

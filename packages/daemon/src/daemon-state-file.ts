@@ -34,18 +34,24 @@ import {
   workflowLoadNotes,
 } from "@tentacle/core";
 import {
+  AttachmentsSchema,
   ChatMessageSchema,
   type LogCursor,
+  MAX_ATTACHMENTS_PER_MESSAGE,
+  MessageMediaSchema,
   type ReturnedEntry,
   hasAttachments,
 } from "@tentacle/protocol";
+import { z } from "zod";
 import { type AppRecord, parseAppRecords } from "./apps-records.ts";
 import {
   type DaemonSessionRecord,
   type PendingPermission,
   type PersistedTurn,
   type PersistedTurnKey,
+  type SteerExtra,
   type UntrustedMark,
+  hasQueuedMedia,
   hasUntrusted,
 } from "./persisted-session.ts";
 import { parseScheduleRecords } from "./schedules-view.ts";
@@ -114,6 +120,15 @@ export const DAEMON_STATE_VERSION_OWNER = 6;
  * loudly instead.
  */
 export const DAEMON_STATE_VERSION_UNTRUSTED = 7;
+/**
+ * 8: a queued steer (`turn.steeringExtra`) or a returned row carries images /
+ * files (docs/feat/attachments-mid-turn.md D5), written ONLY then; it may carry
+ * anything v1–v5 and v7 do. An older build's parser would strip them and
+ * restore the steer as plain text — a half-load. Stamped 8, that build refuses
+ * the one session loudly instead. (A sidecar version, not a log entry type: the
+ * log's `media_message` is unchanged.)
+ */
+export const DAEMON_STATE_VERSION_QUEUED_MEDIA = 8;
 /** The versions this build READS (a tail without refs is equally valid as either). */
 export const DAEMON_STATE_VERSIONS: readonly number[] = [
   DAEMON_STATE_VERSION_NO_MEDIA,
@@ -123,6 +138,7 @@ export const DAEMON_STATE_VERSIONS: readonly number[] = [
   DAEMON_STATE_VERSION_APPS,
   DAEMON_STATE_VERSION_OWNER,
   DAEMON_STATE_VERSION_UNTRUSTED,
+  DAEMON_STATE_VERSION_QUEUED_MEDIA,
 ];
 
 /** Which writer class owns a session on disk. */
@@ -207,23 +223,27 @@ export function sidecarOf(record: DaemonSessionRecord): DaemonSidecar {
   const schedules = record.schedules !== undefined && record.schedules.length > 0;
   const apps = record.apps !== undefined && record.apps.length > 0;
   const untrusted = hasUntrusted(record.untrusted);
+  const queuedMedia = hasQueuedMedia(record.turn, record.returned);
   return {
     format: DAEMON_STATE_FORMAT,
-    // v7 exactly when it carries an untrusted mark, else v5 exactly when it
+    // v8 exactly when a queued steer / returned row carries images or files,
+    // else v7 exactly when it carries an untrusted mark, else v5 exactly when it
     // carries apps, else v3/v4 exactly when it carries schedules, else v2
     // exactly when a tail message carries refs: a file with none is readable
     // by every build, which is the whole point of the split.
-    schemaVersion: untrusted
-      ? DAEMON_STATE_VERSION_UNTRUSTED
-      : apps
-        ? DAEMON_STATE_VERSION_APPS
-        : hasWorkflowSchedules(record.schedules)
-          ? DAEMON_STATE_VERSION_WORKFLOW_SCHEDULES
-          : schedules
-            ? DAEMON_STATE_VERSION_SCHEDULES
-            : tail.some(hasAttachments)
-              ? DAEMON_STATE_VERSION
-              : DAEMON_STATE_VERSION_NO_MEDIA,
+    schemaVersion: queuedMedia
+      ? DAEMON_STATE_VERSION_QUEUED_MEDIA
+      : untrusted
+        ? DAEMON_STATE_VERSION_UNTRUSTED
+        : apps
+          ? DAEMON_STATE_VERSION_APPS
+          : hasWorkflowSchedules(record.schedules)
+            ? DAEMON_STATE_VERSION_WORKFLOW_SCHEDULES
+            : schedules
+              ? DAEMON_STATE_VERSION_SCHEDULES
+              : tail.some(hasAttachments)
+                ? DAEMON_STATE_VERSION
+                : DAEMON_STATE_VERSION_NO_MEDIA,
     id: record.id,
     logHead: { seq: record.logHead.seq, id: record.logHead.id },
     k,
@@ -317,9 +337,23 @@ function pendingEntryOk(p: unknown): p is PendingPermission {
 }
 
 /** One id per steer, a non-empty pending list, a non-empty `inFlight`: anything else is not ours. */
-function turnProblem(turn: unknown): string | null {
+function turnProblem(turn: unknown, version: number): string | null {
   if (!isObject(turn) || typeof turn.turnId !== "string" || !isStringArray(turn.steering)) {
     return '"turn" is malformed';
+  }
+  if (turn.steeringExtra !== undefined) {
+    // Only v8 carries a steer's images / files (a malformed list refuses the
+    // file: dropping it would restore the steer as plain text).
+    if (version !== DAEMON_STATE_VERSION_QUEUED_MEDIA) {
+      return `a schemaVersion ${version} state file carries "turn.steeringExtra" (it must be ${DAEMON_STATE_VERSION_QUEUED_MEDIA})`;
+    }
+    if (
+      !Array.isArray(turn.steeringExtra) ||
+      turn.steeringExtra.length !== turn.steering.length ||
+      !turn.steeringExtra.every((e) => queuedExtra(e) !== null)
+    ) {
+      return '"turn.steeringExtra" is malformed';
+    }
   }
   if (!isStringArray(turn.steeringIds) || turn.steeringIds.length !== turn.steering.length) {
     return '"turn.steeringIds" is malformed';
@@ -362,8 +396,28 @@ function titleProblem(title: unknown): string | null {
   return null;
 }
 
-/** Well-formed returned rows (copied), or null. */
-function returnedRows(value: unknown): ReturnedEntry[] | null {
+/** A queued row's `attachments` / `media` (copied, `{}` when none), or null when malformed. */
+function queuedExtra(value: unknown): SteerExtra | null {
+  if (!isObject(value) || Object.keys(value).some((k) => k !== "attachments" && k !== "media")) {
+    return null;
+  }
+  const attachments =
+    value.attachments === undefined ? undefined : AttachmentsSchema.safeParse(value.attachments);
+  const media =
+    value.media === undefined
+      ? undefined
+      : z.array(MessageMediaSchema).max(MAX_ATTACHMENTS_PER_MESSAGE).safeParse(value.media);
+  if (attachments?.success === false || media?.success === false) {
+    return null;
+  }
+  return {
+    ...(attachments?.success ? { attachments: attachments.data } : {}),
+    ...(media?.success ? { media: media.data } : {}),
+  };
+}
+
+/** Well-formed returned rows (copied), or null (rows with images / files only in a v8 file). */
+function returnedRows(value: unknown, version: number): ReturnedEntry[] | null {
   if (!Array.isArray(value)) {
     return null;
   }
@@ -374,13 +428,28 @@ function returnedRows(value: unknown): ReturnedEntry[] | null {
       typeof row.id !== "string" ||
       row.id === "" ||
       typeof row.text !== "string" ||
-      row.text === "" ||
       typeof row.cause !== "string" ||
       !RETURN_CAUSES.has(row.cause)
     ) {
       return null;
     }
-    rows.push({ id: row.id, text: row.text, cause: row.cause as ReturnedEntry["cause"] });
+    const extra = queuedExtra({ attachments: row.attachments, media: row.media });
+    const carries = row.attachments !== undefined || row.media !== undefined;
+    // An image-only row has no text; a text-less row with nothing else is not a row.
+    if (
+      extra === null ||
+      (carries && version !== DAEMON_STATE_VERSION_QUEUED_MEDIA) ||
+      (row.text === "" && !carries)
+    ) {
+      return null;
+    }
+    rows.push({
+      id: row.id,
+      text: row.text,
+      ...(extra.attachments ? { attachments: [...extra.attachments] } : {}),
+      ...(extra.media ? { media: [...extra.media] } : {}),
+      cause: row.cause as ReturnedEntry["cause"],
+    });
   }
   return rows;
 }
@@ -504,12 +573,12 @@ export function parseStateFile(text: string, id: string): Result<StateFile> {
     }
   }
   if (value.turn !== undefined) {
-    const problem = turnProblem(value.turn);
+    const problem = turnProblem(value.turn, version);
     if (problem) {
       return { ok: false, reason: problem };
     }
   }
-  const returned = returnedRows(value.returned);
+  const returned = returnedRows(value.returned, version);
   if (returned === null) {
     return { ok: false, reason: '"returned" is malformed' };
   }
@@ -527,7 +596,8 @@ export function parseStateFile(text: string, id: string): Result<StateFile> {
       version !== DAEMON_STATE_VERSION_SCHEDULES &&
       version !== DAEMON_STATE_VERSION_WORKFLOW_SCHEDULES &&
       version !== DAEMON_STATE_VERSION_APPS &&
-      version !== DAEMON_STATE_VERSION_UNTRUSTED
+      version !== DAEMON_STATE_VERSION_UNTRUSTED &&
+      version !== DAEMON_STATE_VERSION_QUEUED_MEDIA
     ) {
       return {
         ok: false,
@@ -539,7 +609,8 @@ export function parseStateFile(text: string, id: string): Result<StateFile> {
       workflowTargets:
         version === DAEMON_STATE_VERSION_WORKFLOW_SCHEDULES ||
         version === DAEMON_STATE_VERSION_APPS ||
-        version === DAEMON_STATE_VERSION_UNTRUSTED,
+        version === DAEMON_STATE_VERSION_UNTRUSTED ||
+        version === DAEMON_STATE_VERSION_QUEUED_MEDIA,
     });
     if (parsed === null) {
       return { ok: false, reason: '"schedules" is malformed' };
@@ -550,7 +621,11 @@ export function parseStateFile(text: string, id: string): Result<StateFile> {
   // (dropping it would leave a public page nobody renews or can stop).
   let apps: AppRecord[] | undefined;
   if (value.apps !== undefined) {
-    if (version !== DAEMON_STATE_VERSION_APPS && version !== DAEMON_STATE_VERSION_UNTRUSTED) {
+    if (
+      version !== DAEMON_STATE_VERSION_APPS &&
+      version !== DAEMON_STATE_VERSION_UNTRUSTED &&
+      version !== DAEMON_STATE_VERSION_QUEUED_MEDIA
+    ) {
       return {
         ok: false,
         reason: `a schemaVersion ${version} state file carries "apps" (it must be ${DAEMON_STATE_VERSION_APPS})`,
@@ -566,7 +641,10 @@ export function parseStateFile(text: string, id: string): Result<StateFile> {
   // (dropping it would let the computer auto-answer a browser's turn).
   let untrusted: UntrustedMark | undefined;
   if (value.untrusted !== undefined) {
-    if (version !== DAEMON_STATE_VERSION_UNTRUSTED) {
+    if (
+      version !== DAEMON_STATE_VERSION_UNTRUSTED &&
+      version !== DAEMON_STATE_VERSION_QUEUED_MEDIA
+    ) {
       return {
         ok: false,
         reason: `a schemaVersion ${version} state file carries "untrusted" (it must be ${DAEMON_STATE_VERSION_UNTRUSTED})`,

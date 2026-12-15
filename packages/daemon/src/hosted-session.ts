@@ -50,6 +50,7 @@ import type {
   Session,
   SessionCapabilities,
   SessionGrants,
+  SteerItem,
   WorkflowCatalogue,
   WorkflowDriver,
   WorkflowSaveFileRow,
@@ -145,6 +146,7 @@ import {
   LOG_PAGE_MAX_CHARS,
   type LogCursor,
   type LogResult,
+  MAX_ATTACHMENTS_PER_MESSAGE,
   MAX_DISABLED_CAPABILITIES,
   MAX_SESSION_TITLE,
   type PermissionOutcome,
@@ -164,7 +166,6 @@ import {
   type ScheduleCreateResult as ScheduleCreateRpcResult,
   type ScheduleDeleteResult,
   type ScheduleRow,
-  type SendNowMessage,
   type SendNowRefusal,
   type SendNowTarget,
   type SessionCapabilitiesWire,
@@ -524,6 +525,15 @@ interface Cut {
   readonly previews: readonly PreviewRow[];
 }
 
+/** A queue row as the agent's steering item (its text and the refs / files it carries). */
+function steerItemOf(row: QueuedEntry): SteerItem {
+  return {
+    text: row.text,
+    ...(row.attachments !== undefined ? { attachments: row.attachments } : {}),
+    ...(row.media !== undefined ? { media: row.media } : {}),
+  };
+}
+
 /**
  * A `session/send_now` accepted while its target unwinds: the turn it starts
  * once the slot is free (`settleSuccessor`). Memory only — never on disk, never
@@ -531,9 +541,9 @@ interface Cut {
  */
 interface Successor {
   readonly turnId: string;
-  readonly messages: readonly SendNowMessage[];
+  readonly messages: readonly QueuedEntry[];
   /** `session/enqueue`s bound to the successor's own `turnId` while it waits. */
-  readonly steers: { readonly id: string; readonly text: string }[];
+  readonly steers: QueuedEntry[];
   /** A cancel (or close) landed first: it ends without starting. */
   cancelled: boolean;
   readonly askHooksTrust?: AskHooksTrust;
@@ -1816,8 +1826,19 @@ export class HostedSession implements TitleGateMember {
         // A v4 record kept the id (its writer still knows it); an older one
         // did not: minted, nobody's. Queued again, so not in the history.
         const id = resume.steeringIds?.[i] ?? crypto.randomUUID();
-        session.enqueue(text, undefined, id);
-        this.queue.push({ id, text });
+        const extra = resume.steeringExtra?.[i];
+        const row: QueuedEntry = {
+          id,
+          text,
+          ...(extra?.attachments !== undefined && extra.attachments.length > 0
+            ? { attachments: [...extra.attachments] }
+            : {}),
+          ...(extra?.media !== undefined && extra.media.length > 0
+            ? { media: [...extra.media] }
+            : {}),
+        };
+        session.enqueue(steerItemOf(row), undefined, id);
+        this.queue.push(row);
         this.restoredIds.delete(id);
       });
       // A resumed turn holds the slot from here: no title call survives it, in
@@ -2601,6 +2622,15 @@ export class HostedSession implements TitleGateMember {
               turnId,
               steering: this.queue.map((r) => r.text),
               steeringIds: this.queue.map((r) => r.id),
+              // Only when some row carries images / files (the state file is v8 then).
+              ...(this.queue.some((r) => r.attachments !== undefined || r.media !== undefined)
+                ? {
+                    steeringExtra: this.queue.map((r) => ({
+                      ...(r.attachments !== undefined ? { attachments: [...r.attachments] } : {}),
+                      ...(r.media !== undefined ? { media: [...r.media] } : {}),
+                    })),
+                  }
+                : {}),
               ...(pending.length > 0 ? { pending } : {}),
               ...(inFlight !== undefined ? { inFlight: [...inFlight] } : {}),
             },
@@ -4253,6 +4283,18 @@ export class HostedSession implements TitleGateMember {
   }
 
   /**
+   * `enqueue`'s dedupe, exposed for the same reason as `knownTurn`: a retry of
+   * an accepted id is answered BEFORE the slow document extraction.
+   */
+  knownEnqueue(id: string): boolean {
+    return (
+      this.enqueued.has(id) ||
+      (this.successor?.steers.some((s) => s.id === id) ?? false) ||
+      (this.successor?.messages.some((m) => m.id === id) ?? false)
+    );
+  }
+
+  /**
    * The answer to a `turnId` this session already accepted (running or ended),
    * else undefined. `prompt`'s dedupe — exposed so a caller with slow work
    * before `prompt` (attached documents) answers a retry without redoing it.
@@ -4391,7 +4433,7 @@ export class HostedSession implements TitleGateMember {
   sendNow(
     turnId: string,
     interrupt: SendNowTarget,
-    messages: readonly SendNowMessage[],
+    messages: readonly QueuedEntry[],
     askHooksTrust?: AskHooksTrust,
     /** D2, like `prompt`'s: the turn this call ACCEPTS is the person's own. */
     own?: boolean,
@@ -4410,6 +4452,22 @@ export class HostedSession implements TitleGateMember {
         new RpcError(DomainErrorCode.TurnInProgress, "a send-now is already waiting"),
         messages,
       );
+    }
+    // The rows' images ride ONE new prompt (docs/feat/attachments-mid-turn.md D4):
+    // checked like a prompt's BEFORE the cancel, so a refusal leaves every row
+    // queued and the running turn untouched.
+    const merged = messages
+      .filter((m) => !this.isDelivered(m.id))
+      .flatMap((m) => m.attachments ?? []);
+    if (merged.length > 0) {
+      if (merged.length > MAX_ATTACHMENTS_PER_MESSAGE) {
+        throw new RpcError(
+          DomainErrorCode.AttachmentRefused,
+          `at most ${MAX_ATTACHMENTS_PER_MESSAGE} images per message (got ${merged.length}) — send some of them separately`,
+          { reason: "invalid_ref" },
+        );
+      }
+      this.checkPromptImages(merged);
     }
     const reserve = (): Successor => ({
       turnId,
@@ -4483,7 +4541,7 @@ export class HostedSession implements TitleGateMember {
    * (`finishTurn`, docs/feat/queued-broadcast.md), and the caller restores
    * it now — its client then only reclaims it, never hands it back twice.
    */
-  private refusal(error: RpcError, messages: readonly SendNowMessage[]): RpcError {
+  private refusal(error: RpcError, messages: readonly QueuedEntry[]): RpcError {
     const next = this.successor;
     const turn = this.controller;
     const live =
@@ -4529,11 +4587,8 @@ export class HostedSession implements TitleGateMember {
     // steers typed for the successor itself. From the mirror, never the
     // agent's leftover: a turn that ended with no live successor emptied it
     // (its rows went back to their writer), so nothing is resurrected.
-    const seedRows: QueuedEntry[] = [
-      ...this.queue.filter((r) => !ours.has(r.id)),
-      ...next.steers.map((s) => ({ id: s.id, text: s.text })),
-    ];
-    const seed = seedRows.map((r) => r.text);
+    const seedRows: QueuedEntry[] = [...this.queue.filter((r) => !ours.has(r.id)), ...next.steers];
+    const seed = seedRows.map(steerItemOf);
     // Sent now: a returned row cited by this prompt is with its writer no more.
     this.returned = this.returned.filter((r) => !ours.has(r.id));
     // Delivered from here on: a late `session/enqueue` of one is a no-op success.
@@ -4554,16 +4609,29 @@ export class HostedSession implements TitleGateMember {
     // A turn start, like `prompt`'s (task 1's `session/list` key).
     this.lastChangeAt = this.now();
     // "" when every text was injected meanwhile: a continuation turn answers them.
-    const prompt = remaining.map((m) => m.text).join("\n\n");
+    const prompt = remaining
+      .map((m) => m.text)
+      .filter((t) => t !== "")
+      .join("\n\n");
+    // The merged rows' images and files ride the one new prompt (D4).
+    const refs = remaining.flatMap((m) => m.attachments ?? []);
+    const media = remaining.flatMap((m) => m.media ?? []);
     this.log.turnStart(next.turnId);
     try {
-      this.emit({ type: "turn_start", turnId: next.turnId, prompt });
+      this.emit({
+        type: "turn_start",
+        turnId: next.turnId,
+        prompt,
+        ...(refs.length > 0 ? { attachments: refs } : {}),
+      });
     } catch (error) {
       this.reportTurnError(error);
     }
     void this.drive(
       next.turnId,
       this.session.send(prompt, controller.signal, {
+        ...(refs.length > 0 ? { attachments: refs } : {}),
+        ...(media.length > 0 ? { media } : {}),
         steering: seed,
         steeringIds: seedRows.map((r) => r.id),
         ...stampOption(this.stampFor()),
@@ -5116,7 +5184,7 @@ export class HostedSession implements TitleGateMember {
       const back = leftovers(this.queue, this.successorView());
       if (back !== null) {
         const cause = returnCause(this.closed, end.stopReason);
-        this.returned.push(...back.map((r) => ({ id: r.id, text: r.text, cause })));
+        this.returned.push(...back.map((r) => ({ ...r, cause })));
         this.queue = [];
       }
     }
@@ -6147,17 +6215,34 @@ export class HostedSession implements TitleGateMember {
      * is marked untrusted — its remaining asks go to a person's client.
      */
     untrusted?: boolean,
+    /**
+     * The message's images and files (docs/feat/attachments-mid-turn.md):
+     * `refs` are checked like a prompt's BEFORE anything is recorded; `media`
+     * are the documents' chips (their text is already in `text`).
+     */
+    extra?: { readonly refs?: readonly AttachmentRef[]; readonly media?: readonly MessageMedia[] },
   ): void {
     if (this.enqueued.has(id)) {
       return;
     }
+    const refs = extra?.refs ?? [];
+    const media = extra?.media ?? [];
+    if (refs.length > 0) {
+      this.checkPromptImages(refs);
+    }
+    const row: QueuedEntry = {
+      id,
+      text,
+      ...(refs.length > 0 ? { attachments: [...refs] } : {}),
+      ...(media.length > 0 ? { media: [...media] } : {}),
+    };
     // Typed for a reserved send-now: it is that turn's first steer. Memory
     // only until it starts (an unstarted successor delivered nothing).
     const next = this.successor;
     if (next !== null && next.turnId === turnId) {
       const known = next.steers.some((s) => s.id === id) || next.messages.some((m) => m.id === id);
       if (!known) {
-        next.steers.push({ id, text });
+        next.steers.push(row);
         if (untrusted === true) this.taint(turnId);
       }
       this.publishQueue();
@@ -6173,8 +6258,16 @@ export class HostedSession implements TitleGateMember {
     this.enqueued.add(id);
     // Accepted into THIS turn: from here on it carries a browser's text.
     if (untrusted === true) this.taint(turnId);
-    this.session.enqueue(text, voice, id);
-    this.queue.push({ id, text });
+    this.session.enqueue(
+      {
+        text,
+        ...(refs.length > 0 ? { attachments: [...refs] } : {}),
+        ...(media.length > 0 ? { media: [...media] } : {}),
+      },
+      voice,
+      id,
+    );
+    this.queue.push(row);
     // A person wrote while a foreground child runs: it moves to the background
     // NOW, in this synchronous stretch, so the call it holds is answered in
     // this round and this steer is drained at the next boundary

@@ -2391,6 +2391,9 @@
     "EnqueueParams": {
       "additionalProperties": true,
       "properties": {
+        "attachments": {
+          "$ref": "#/$defs/MessageAttachmentBlocks"
+        },
         "id": {
           "maxLength": 128,
           "minLength": 1,
@@ -2400,7 +2403,6 @@
           "$ref": "#/$defs/SessionId"
         },
         "text": {
-          "minLength": 1,
           "type": "string"
         },
         "turnId": {
@@ -4080,6 +4082,21 @@
       },
       "required": ["servers"],
       "type": "object"
+    },
+    "MessageAttachmentBlocks": {
+      "items": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/AttachmentContent"
+          },
+          {
+            "$ref": "#/$defs/DocumentContent"
+          }
+        ]
+      },
+      "maxItems": 5,
+      "minItems": 1,
+      "type": "array"
     },
     "MessageMedia": {
       "additionalProperties": true,
@@ -5868,13 +5885,22 @@
     "QueuedEntry": {
       "additionalProperties": true,
       "properties": {
+        "attachments": {
+          "$ref": "#/$defs/Attachments"
+        },
         "id": {
           "maxLength": 128,
           "minLength": 1,
           "type": "string"
         },
+        "media": {
+          "items": {
+            "$ref": "#/$defs/MessageMedia"
+          },
+          "maxItems": 5,
+          "type": "array"
+        },
         "text": {
-          "minLength": 1,
           "type": "string"
         }
       },
@@ -6577,6 +6603,9 @@
     "ReturnedEntry": {
       "additionalProperties": true,
       "properties": {
+        "attachments": {
+          "$ref": "#/$defs/Attachments"
+        },
         "cause": {
           "$ref": "#/$defs/ReturnCause"
         },
@@ -6585,8 +6614,14 @@
           "minLength": 1,
           "type": "string"
         },
+        "media": {
+          "items": {
+            "$ref": "#/$defs/MessageMedia"
+          },
+          "maxItems": 5,
+          "type": "array"
+        },
         "text": {
-          "minLength": 1,
           "type": "string"
         }
       },
@@ -6824,13 +6859,15 @@
     "SendNowMessage": {
       "additionalProperties": true,
       "properties": {
+        "attachments": {
+          "$ref": "#/$defs/MessageAttachmentBlocks"
+        },
         "id": {
           "maxLength": 128,
           "minLength": 1,
           "type": "string"
         },
         "text": {
-          "minLength": 1,
           "type": "string"
         }
       },
@@ -8208,9 +8245,23 @@
     "Steer": {
       "additionalProperties": true,
       "properties": {
+        "attachments": {
+          "items": {
+            "$ref": "#/$defs/AttachmentRef"
+          },
+          "maxItems": 5,
+          "type": "array"
+        },
         "id": {
           "minLength": 1,
           "type": "string"
+        },
+        "media": {
+          "items": {
+            "$ref": "#/$defs/MessageMedia"
+          },
+          "maxItems": 5,
+          "type": "array"
         },
         "text": {
           "type": "string"

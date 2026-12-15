@@ -34,9 +34,7 @@ export type ComposerBlocker =
   /** Nothing typed and no photos. */
   | "blank"
   /** The session ended (closed, deleted, or gone): nothing more is sent (F14). */
-  | "ended"
-  /** A turn runs and photos are attached: a steer carries text only (P4, Owner Q2). */
-  | "photos";
+  | "ended";
 
 /** What a tap on the composer's button does. */
 export type ComposerAction =
@@ -64,9 +62,6 @@ export interface ComposerInput {
   readonly ownPending?: number;
 }
 
-/** The notice beside a disabled queue: what happens to the chips (D1 row 4). */
-export const PHOTOS_NEXT_PROMPT = "photos go with the next prompt";
-
 /** Whether anything at all would travel if the button were pressed. */
 const hasContent = (input: ComposerInput): boolean =>
   input.text.trim() !== "" || (input.photos ?? 0) > 0;
@@ -88,10 +83,8 @@ export function composerAction(input: ComposerInput): ComposerAction {
     return { kind: "none", why: "link" };
   }
   if (input.turn !== null) {
-    if ((input.photos ?? 0) > 0) {
-      return { kind: "none", why: "photos" };
-    }
-    if (input.text.trim() !== "") {
+    // Photos ride a steer like text does (docs/feat/attachments-mid-turn.md).
+    if (hasContent(input)) {
       return { kind: "queue", text: input.text };
     }
     return { kind: "stop", turnId: input.turn.turnId, own: input.turn.own };

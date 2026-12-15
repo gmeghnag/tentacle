@@ -148,6 +148,8 @@ export interface Spy {
   readonly channels: DuplexChannel[];
   /** The params of every `session/prompt` the page sent (what reached the daemon). */
   readonly prompts: unknown[];
+  /** The params of every `session/enqueue` the page sent. */
+  readonly enqueues: unknown[];
 }
 
 /** A dialer into `host` as the `web` principal of grant `g1` on session `S`. */
@@ -173,6 +175,7 @@ export function webDialer(
       const method = frame.method;
       if (method !== undefined) spy.sent.push(method);
       if (method === "session/prompt") spy.prompts.push(frame.params);
+      if (method === "session/enqueue") spy.enqueues.push(frame.params);
       out(data);
     };
     spy.channels.push(pageSide);
@@ -180,4 +183,10 @@ export function webDialer(
   };
 }
 
-export const newSpy = (): Spy => ({ sent: [], errors: [], channels: [], prompts: [] });
+export const newSpy = (): Spy => ({
+  sent: [],
+  errors: [],
+  channels: [],
+  prompts: [],
+  enqueues: [],
+});

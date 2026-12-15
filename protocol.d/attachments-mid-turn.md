@@ -1,0 +1,1 @@
+session/enqueue and session/send_now messages gain `attachments` (the prompt's attachment/document blocks) and `text` may be "" when they are present; queue rows and the steer update carry display attachments/media. An older peer would strip the field silently and send or show the message without its images, so a mixed pair must fail at initialize with VersionMismatch.

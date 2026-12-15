@@ -23,6 +23,7 @@ import {
   type AppsUnpublishParams,
   type ArtifactListParams,
   type ArtifactReadParams,
+  type AttachmentRef,
   BLOCKING_UPDATE_TYPES,
   type BlobCloseParams,
   type BlobOpenParams,
@@ -68,6 +69,7 @@ import {
   KNOWN_UPDATE_TYPES,
   type LogParams,
   type McpStatusResult,
+  type MessageMedia,
   Method,
   type ModelCountTokensResult,
   type ModelPurpose,
@@ -91,6 +93,7 @@ import {
   type ProfilesParams,
   type PromptParams,
   type PromptResult,
+  type QueuedEntry,
   type ReclaimParams,
   type ReclaimResult,
   type ReleaseParams,
@@ -169,7 +172,13 @@ import type { WebGrantIssuer } from "./device-authority.ts";
 import type { Attachment, HostedSession } from "./hosted-session.ts";
 import { type PairHandler, pairingRefusedError } from "./pairing-handler.ts";
 import { type PreviewDial, PreviewTunnels, dialLoopback } from "./preview-tunnels.ts";
-import { hasDocuments, resolvePromptDocuments } from "./prompt-documents.ts";
+import {
+  type ResolvedSteer,
+  hasDocuments,
+  resolvePromptDocuments,
+  resolveSteer,
+  splitSteer,
+} from "./prompt-documents.ts";
 import type { SessionHost } from "./session-host.ts";
 import { versionMismatch } from "./version-mismatch.ts";
 import { type WebPrincipal, assertWebAllowed, webNotificationAllowed } from "./web-allowlist.ts";
@@ -669,9 +678,9 @@ export class Connection {
         return this.readable(sessionId).logRead(after, maxChars);
       }
       case Method.Enqueue:
-        return this.enqueue(params as EnqueueParams);
+        return this.enqueue(params as EnqueueParams, context?.signal);
       case Method.SendNow:
-        return this.sendNow(params as SendNowParams);
+        return this.sendNow(params as SendNowParams, context?.signal);
       case Method.Reclaim:
         return this.reclaim(params as ReclaimParams);
       case Method.Unqueue:
@@ -1213,15 +1222,45 @@ export class Connection {
   // `HostedSession`. Only the ACK waits: on `serve`, until the steer is on disk
   // (an acked steer survives a restart); elsewhere it is immediate. A failed
   // write does not fail the ack — the steer is queued; the daemon log has it.
-  private async enqueue(params: EnqueueParams): Promise<EnqueueResult> {
-    const hosted = this.lookup(params.sessionId);
+  private async enqueue(params: EnqueueParams, signal?: AbortSignal): Promise<EnqueueResult> {
+    let hosted = this.lookup(params.sessionId);
+    // Attachments (docs/feat/attachments-mid-turn.md): split like a prompt's. A
+    // document is extracted BEFORE the steer is accepted (async, no lock — AGENTS
+    // §7), after a retry of an accepted id is answered; with none, no await
+    // happens before `hosted.enqueue`, so the running check and the push stay
+    // one synchronous step.
+    let text = params.text;
+    let extra: { refs: AttachmentRef[]; media: MessageMedia[] } | undefined;
+    if (params.attachments !== undefined) {
+      let resolved: ResolvedSteer;
+      if (hasDocuments(params.attachments)) {
+        if (hosted.knownEnqueue(params.id)) {
+          return {};
+        }
+        resolved = await resolveSteer(params.text, params.attachments, {
+          policy: this.host.documents,
+          store: hosted.uploads,
+          ...(signal ? { signal } : {}),
+        });
+        // Looked up AGAIN: the session may have closed while the extraction ran.
+        hosted = this.lookup(params.sessionId);
+      } else {
+        resolved = splitSteer(params.text, params.attachments);
+      }
+      text = resolved.text;
+      extra = { refs: resolved.refs, media: resolved.media };
+    }
     // No `own` here, on purpose (D2 review 1, finding 1): a steer does not START
     // a turn — it can only belong to the one already running, whose origin was
     // decided when it was accepted. Marking here would lend an external caller's
     // running turn to this connection's idle owner.
     // A browser's steer marks the turn it enters (web-grant-core §5): its
     // remaining asks go to a person's client.
-    hosted.enqueue(params.id, params.turnId, params.text, params.voice, this.untrusted);
+    // An empty text needs attachments (the schema cannot say it: no refine in the JSON Schema export).
+    if (text === "" && (extra?.refs.length ?? 0) === 0) {
+      throw new RpcError(ErrorCode.InvalidParams, "text: an empty message needs an attachment");
+    }
+    hosted.enqueue(params.id, params.turnId, text, params.voice, this.untrusted, extra);
     await hosted.persisted();
     return {};
   }
@@ -1806,13 +1845,53 @@ export class Connection {
 
   // Acks at once, like `prompt`: the cancel and the new turn happen daemon-side
   // in one step; the new turn is asked about hooks through THIS connection.
-  private sendNow(params: SendNowParams): PromptResult {
+  private sendNow(
+    params: SendNowParams,
+    signal?: AbortSignal,
+  ): PromptResult | Promise<PromptResult> {
     refuseWakeTurnId(params.turnId);
     const hosted = this.lookup(params.sessionId);
+    if (params.messages.some((m) => m.text === "" && m.attachments === undefined)) {
+      throw new RpcError(ErrorCode.InvalidParams, "text: an empty message needs an attachment");
+    }
+    // A message's documents are extracted BEFORE the cancel (docs/feat/attachments-mid-turn.md
+    // D4): a retry is answered first, a failure refuses the whole call with
+    // nothing cancelled. With none, the call stays synchronous.
+    if (params.messages.some((m) => hasDocuments(m.attachments ?? []))) {
+      return this.sendNowWithDocuments(params, hosted, signal);
+    }
     return hosted.sendNow(
       params.turnId,
       params.interrupt,
-      params.messages,
+      params.messages.map((m) => queuedOf(m.id, splitSteer(m.text, m.attachments))),
+      this.askHooksTrust,
+      this.own,
+      this.untrusted,
+    );
+  }
+
+  private async sendNowWithDocuments(
+    params: SendNowParams,
+    hosted: HostedSession,
+    signal: AbortSignal | undefined,
+  ): Promise<PromptResult> {
+    const known = hosted.knownTurn(params.turnId);
+    if (known) {
+      return known;
+    }
+    const entries: QueuedEntry[] = [];
+    for (const m of params.messages) {
+      const resolved = await resolveSteer(m.text, m.attachments, {
+        policy: this.host.documents,
+        store: hosted.uploads,
+        ...(signal ? { signal } : {}),
+      });
+      entries.push(queuedOf(m.id, resolved));
+    }
+    return this.lookup(params.sessionId).sendNow(
+      params.turnId,
+      params.interrupt,
+      entries,
       this.askHooksTrust,
       this.own,
       this.untrusted,
@@ -1907,6 +1986,15 @@ export class Connection {
  * this prefix reservation exists to keep. `HostedSession.prompt` stays
  * unguarded: the daemon's own wake calls it directly.
  */
+function queuedOf(id: string, resolved: ResolvedSteer): QueuedEntry {
+  return {
+    id,
+    text: resolved.text,
+    ...(resolved.refs.length > 0 ? { attachments: resolved.refs } : {}),
+    ...(resolved.media.length > 0 ? { media: resolved.media } : {}),
+  };
+}
+
 function refuseWakeTurnId(turnId: string): void {
   if (isWakeTurnId(turnId)) {
     throw new RpcError(

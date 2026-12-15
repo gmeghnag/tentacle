@@ -18,12 +18,14 @@ import {
   isPdf,
 } from "@tentacle/core";
 import {
+  type AttachmentRef,
   type DocumentContent,
   JsonRpcErrorCode,
   MAX_ATTACHMENTS_PER_MESSAGE,
   type PromptContentBlock,
 } from "@tentacle/protocol";
 import { RpcError } from "@tentacle/transport";
+import { splitPrompt } from "./mapping.ts";
 
 /** What an extractor returns (`@tentacle/tools` `extractPdf`'s shape, structurally). */
 export type DocumentExtraction =
@@ -63,6 +65,46 @@ export interface ResolvedPromptDocuments {
 
 export function hasDocuments(content: readonly PromptContentBlock[]): boolean {
   return content.some((block) => block.type === "document");
+}
+
+/** A queued / mid-turn message once its documents are text: what the session takes. */
+export interface ResolvedSteer {
+  /** The typed text plus each document's `<file>` block (`""` for an image-only message). */
+  readonly text: string;
+  /** The images' refs, in order. */
+  readonly refs: AttachmentRef[];
+  /** One chip per document. */
+  readonly media: MessageMedia[];
+}
+
+const steerContent = (
+  text: string,
+  blocks: readonly PromptContentBlock[] | undefined,
+): PromptContentBlock[] => [
+  ...(text === "" ? [] : [{ type: "text" as const, text }]),
+  ...(blocks ?? []),
+];
+
+/** The synchronous half of `resolveSteer`: a steer with no document does no I/O. */
+export function splitSteer(
+  text: string,
+  blocks: readonly PromptContentBlock[] | undefined,
+): ResolvedSteer {
+  return { ...splitPrompt(steerContent(text, blocks)), media: [] };
+}
+
+/**
+ * A steer's text and attachment blocks as the prompt path reads them
+ * (docs/feat/attachments-mid-turn.md): the SAME document resolution, then the
+ * SAME text/ref split.
+ */
+export async function resolveSteer(
+  text: string,
+  blocks: readonly PromptContentBlock[] | undefined,
+  deps: Parameters<typeof resolvePromptDocuments>[1],
+): Promise<ResolvedSteer> {
+  const resolved = await resolvePromptDocuments(steerContent(text, blocks), deps);
+  return { ...splitPrompt(resolved.content), media: resolved.media };
 }
 
 function refuse(message: string): RpcError {

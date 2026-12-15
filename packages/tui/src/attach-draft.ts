@@ -250,6 +250,17 @@ export type SubmitPlan =
       /** PDFs to attach (docs/feat/pdf-read.md D6): the session turns each into a block. */
       readonly documents: readonly AttachedDocument[];
     }
+  /**
+   * A turn runs: the message and its attachments are queued as a steer
+   * (docs/feat/attachments-mid-turn.md; supersedes attachments-tui.md D7). The
+   * upload happens first; if the turn ended meanwhile it goes as a prompt.
+   */
+  | {
+      readonly kind: "steer";
+      readonly text: string;
+      readonly images: readonly AttachedImage[];
+      readonly documents: readonly AttachedDocument[];
+    }
   /** The input is only attachment PATHS: become chips, send nothing (decision 5). */
   | { readonly kind: "convert" }
   /** Refused, with the reason: the text and the chips stay where they are. */
@@ -290,9 +301,9 @@ export const NOT_AN_IMAGE_NOTICE = info(
 );
 
 /**
- * Enter's plan. Enter WITH chips is never queued: enqueue/steer are text-only
- * (2b decision 9), so dropping the images silently is the one thing forbidden —
- * the chips are refused and kept (decision 7). Images OFF with chips is a
+ * Enter's plan. Enter WITH chips while a turn runs is a `steer` carrying them
+ * (docs/feat/attachments-mid-turn.md); during a compaction or an open child it is
+ * refused and the chips kept — dropping them silently is forbidden. Images OFF with chips is a
  * refusal too: the mode changed under them (a reconnect), and the reason is the
  * honest answer instead of an upload that would fail at the seam.
  *
@@ -319,13 +330,21 @@ export function submitPlan(input: SubmitInput): SubmitPlan {
     // honest sentence, and the chip stays — never a send that cannot land.
     return { kind: "refuse", notice: documentsOffNotice(documentMode.reason) };
   }
-  if (input.running || input.compacting || input.dockOpen) {
+  if (input.compacting || input.dockOpen) {
     return {
       kind: "refuse",
       notice: info(
-        "Can't send an attachment while a turn runs",
-        "the message is kept here · stop the turn first",
+        "Can't send an attachment now",
+        "the message is kept here · wait for the compaction / close the child first",
       ),
+    };
+  }
+  if (input.running) {
+    return {
+      kind: "steer",
+      text: input.text,
+      images: input.draft.chips,
+      documents: input.draft.documents,
     };
   }
   return {

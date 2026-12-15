@@ -86,6 +86,7 @@ import {
   MAX_IMAGE_BYTES,
   type McpServerStatus,
   type McpStatusResult,
+  type MessageAttachmentBlocks,
   Method,
   type ModelCountTokensParams,
   type ModelCountTokensResult,
@@ -4147,11 +4148,19 @@ export class RemoteClient {
     turnId: string,
     text: string,
     voice?: VoiceTurn,
+    attachments?: MessageAttachmentBlocks,
   ): Promise<void> {
     return this.sessionCall(
       sessionId,
       Method.Enqueue,
-      { sessionId, id, turnId, text, ...(voice !== undefined ? { voice } : {}) },
+      {
+        sessionId,
+        id,
+        turnId,
+        text,
+        ...(voice !== undefined ? { voice } : {}),
+        ...(attachments !== undefined ? { attachments } : {}),
+      },
       "keyed",
     ).then(() => undefined);
   }

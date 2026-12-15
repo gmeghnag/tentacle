@@ -1,4 +1,6 @@
 import { type Notice, info, needsNewer } from "@tentacle/core";
+import type { MessageAttachmentBlocks } from "@tentacle/protocol";
+import type { AttachedDocument, AttachedImage } from "./attach-files.ts";
 /**
  * The messages the user queued while a turn runs (steering), shown above the
  * input until the agent injects them. Pure. Each row keeps the id it was
@@ -16,29 +18,113 @@ export interface QueuedRow {
   readonly state: "queued" | "sending";
   /** The daemon accepted its enqueue: from now on its list says where the row is. */
   readonly acked?: true;
+  /** Wire blocks of this row's images / files (docs/feat/attachments-mid-turn.md): sent again by a send-now. */
+  readonly blocks?: MessageAttachmentBlocks;
+  /** `[image: name]` labels shown under the text. */
+  readonly labels?: readonly string[];
+  /** The chips behind `blocks` (bytes kept): a row that comes back gives them back with its text. */
+  readonly images?: readonly AttachedImage[];
+  readonly documentChips?: readonly AttachedDocument[];
+}
+
+/** The chips of each queued steer by row id, kept past the turn's end (which empties the rows). */
+export type ChipMemory = ReadonlyMap<
+  string,
+  { readonly images: readonly AttachedImage[]; readonly documents: readonly AttachedDocument[] }
+>;
+
+/**
+ * `memory` minus `ids` — a steer that was delivered, unqueued or taken by a
+ * send-now keeps no chip behind: the memory holds the image BYTES, so a row
+ * that can never come back must not be kept for the life of the process.
+ */
+export function forgetChips(memory: ChipMemory, ids: readonly string[]): ChipMemory {
+  if (ids.length === 0 || memory.size === 0) return memory;
+  const gone = new Set(ids);
+  return new Map([...memory].filter(([id]) => !gone.has(id)));
+}
+
+/**
+ * The turn end's own cleanup (review round 3 finding 2): once a turn is over,
+ * the only row that can still come back to the input is one the daemon
+ * ACCEPTED (`queued.returned` names it) — or one whose enqueue is still in
+ * flight (`pending`: it may be accepted after this turn ended, and then it is
+ * that turn's leftover). Everything else (a row typed during a compaction, a
+ * refused enqueue that has not answered yet) keeps nothing: its own path hands
+ * its chips back. `rows` is read BEFORE `onTurnEnd` empties them.
+ */
+export function forgetUnacked(
+  memory: ChipMemory,
+  rows: QueuedRows,
+  pending: ReadonlySet<string>,
+): ChipMemory {
+  const keep = new Set([...pending, ...rows.filter((r) => r.acked === true).map((r) => r.id)]);
+  return forgetChips(
+    memory,
+    [...memory.keys()].filter((id) => !keep.has(id)),
+  );
+}
+
+/** `memory` plus the chips of `rows` (a pure copy; rows without chips add nothing). */
+export function rememberChips(memory: ChipMemory, rows: QueuedRows): ChipMemory {
+  const next = new Map(memory);
+  for (const r of rows) {
+    if ((r.images?.length ?? 0) + (r.documentChips?.length ?? 0) > 0) {
+      next.set(r.id, { images: r.images ?? [], documents: r.documentChips ?? [] });
+    }
+  }
+  return next;
+}
+
+/** The chips of `rows` (in order), for a restore: nothing is dropped silently. */
+export function chipsOf(rows: QueuedRows): {
+  readonly images: readonly AttachedImage[];
+  readonly documents: readonly AttachedDocument[];
+} {
+  return {
+    images: rows.flatMap((r) => r.images ?? []),
+    documents: rows.flatMap((r) => r.documentChips ?? []),
+  };
 }
 
 /** The daemon's queue as it reports it (structurally the protocol's `QueueState`). */
 export interface DaemonQueue {
-  readonly entries: readonly { readonly id: string; readonly text: string }[];
+  readonly entries: readonly {
+    readonly id: string;
+    readonly text: string;
+    readonly attachments?: readonly { readonly name?: string; readonly mimeType: string }[];
+    readonly media?: readonly { readonly name: string }[];
+  }[];
 }
 
 export type QueuedRows = readonly QueuedRow[];
 
 /** What a send-now cites: the enqueue key and the text. */
 export interface QueuedMessage {
+  readonly attachments?: MessageAttachmentBlocks;
   readonly id: string;
   readonly text: string;
 }
 
 /** The texts, in order, for the renderer. */
-export const rowTexts = (rows: QueuedRows): readonly string[] => rows.map((r) => r.text);
+export const rowTexts = (rows: QueuedRows): readonly string[] =>
+  rows.map((r) => [r.text, ...(r.labels ?? [])].filter((t) => t !== "").join(" "));
 
 /** Queued texts become one prompt joined by a blank line (D1, the daemon's own join). */
 const join = (rows: QueuedRows): string => rows.map((r) => r.text).join("\n\n");
 
-export function addRow(rows: QueuedRows, text: string, id: string): QueuedRows {
-  return [...rows, { id, text, state: "queued" }];
+export function addRow(
+  rows: QueuedRows,
+  text: string,
+  id: string,
+  extra: {
+    readonly blocks?: MessageAttachmentBlocks;
+    readonly labels?: readonly string[];
+    readonly images?: readonly AttachedImage[];
+    readonly documentChips?: readonly AttachedDocument[];
+  } = {},
+): QueuedRows {
+  return [...rows, { id, text, state: "queued", ...extra }];
 }
 
 /**
@@ -74,7 +160,13 @@ export function takeForSendNow(rows: QueuedRows): {
   readonly rows: QueuedRows;
   readonly messages: readonly QueuedMessage[];
 } {
-  const messages = rows.filter((r) => r.state === "queued").map(({ id, text }) => ({ id, text }));
+  const messages = rows
+    .filter((r) => r.state === "queued")
+    .map(({ id, text, blocks }) => ({
+      id,
+      text,
+      ...(blocks !== undefined ? { attachments: blocks } : {}),
+    }));
   return { rows: rows.map((r) => ({ ...r, state: "sending" as const })), messages };
 }
 
@@ -100,7 +192,16 @@ export function shownRows(local: QueuedRows, daemon: DaemonQueue | undefined): Q
   const listed = new Set(daemon.entries.map((e) => e.id));
   return [
     ...daemon.entries.map(
-      (e): QueuedRow => mine.get(e.id) ?? { id: e.id, text: e.text, state: "queued" },
+      (e): QueuedRow =>
+        mine.get(e.id) ?? {
+          id: e.id,
+          text: e.text,
+          state: "queued",
+          labels: [
+            ...(e.attachments ?? []).map((a) => `[image: ${a.name ?? a.mimeType}]`),
+            ...(e.media ?? []).map((m) => `[pdf: ${m.name}]`),
+          ],
+        },
     ),
     ...local.filter((r) => !listed.has(r.id) && r.acked !== true),
   ];
@@ -177,11 +278,19 @@ export function afterUnqueue(
   rows: QueuedRows,
   target: QueuedMessage,
   answer: UnqueueAnswer,
-): { readonly rows: QueuedRows; readonly text: string | null; readonly notice: Notice | null } {
+): {
+  readonly rows: QueuedRows;
+  readonly text: string | null;
+  readonly notice: Notice | null;
+  /** The row's chips, to put back with its text. */
+  readonly chips: ReturnType<typeof chipsOf>;
+} {
+  const none = { images: [], documents: [] };
   if (answer === "unsupported") {
     return {
       rows,
       text: null,
+      chips: none,
       notice: info(needsNewer("taking back queued messages")),
     };
   }
@@ -189,9 +298,14 @@ export function afterUnqueue(
     // The text comes back even when the row is already gone locally (the turn's
     // end can clear rows before this answer lands): the daemon dropped it, so
     // this is its only way back. One answer per id is the caller's job (review R2-1).
-    return { rows: dropIds(rows, [target.id]), text: target.text, notice: null };
+    return {
+      rows: dropIds(rows, [target.id]),
+      text: target.text,
+      chips: chipsOf(rows.filter((r) => r.id === target.id)),
+      notice: null,
+    };
   }
-  return { rows, text: null, notice: info("Already sent · can't take it back") };
+  return { rows, text: null, chips: none, notice: info("Already sent · can't take it back") };
 }
 
 /** The rows minus `ids` (the ones the daemon gave back). */
@@ -236,10 +350,36 @@ export function handBackRows(
   back: readonly { readonly id: string; readonly text: string; readonly cause: ReturnedCause }[],
   stoppedHere: boolean,
   restored: ReadonlySet<string> = new Set(),
-): { readonly rows: QueuedRows; readonly text: string; readonly notice: Notice | null } {
+  memory: ChipMemory = new Map(),
+): {
+  readonly rows: QueuedRows;
+  readonly text: string;
+  readonly notice: Notice | null;
+  readonly chips: ReturnType<typeof chipsOf>;
+} {
   const give = back.filter((r) => !restored.has(r.id));
   const first = give[0];
+  const ids = new Set(give.map((r) => r.id));
   return {
+    // The rows are empty when the turn's end ran first (`onTurnEnd`): the
+    // memory (kept outside the rows) still holds the chips of an acked steer.
+    chips: chipsOf(
+      give.flatMap((g): QueuedRow[] => {
+        const row = rows.find((r) => r.id === g.id);
+        if (row !== undefined) return [row];
+        const kept = memory.get(g.id);
+        return kept === undefined
+          ? []
+          : [
+              {
+                id: g.id,
+                text: g.text,
+                images: kept.images,
+                documentChips: kept.documents,
+              } as QueuedRow,
+            ];
+      }),
+    ),
     rows: dropIds(
       rows,
       back.map((r) => r.id),
@@ -250,6 +390,10 @@ export function handBackRows(
 }
 
 /** Every remaining text, in order, and no row left (a fallback send, or a full restore). */
-export function takeAll(rows: QueuedRows): { readonly rows: QueuedRows; readonly text: string } {
-  return { rows: [], text: join(rows) };
+export function takeAll(rows: QueuedRows): {
+  readonly rows: QueuedRows;
+  readonly text: string;
+  readonly chips: ReturnType<typeof chipsOf>;
+} {
+  return { rows: [], text: join(rows), chips: chipsOf(rows) };
 }

@@ -72,7 +72,7 @@ describe("onCompactionSettled (D3c)", () => {
     // S3: success writes NO transcript line — the slot says `Compacted ✓` and
     // the separator rule carries the figures; an older daemon's result has
     // none, so the separator is the bare `compacted`, never a fake 0.
-    expect(onCompactionSettled({ ...idle, result: ok })).toEqual({
+    expect(onCompactionSettled({ ...idle, result: ok })).toMatchObject({
       notice: null,
       separator: "compacted",
       send: "A\n\nB",
@@ -93,7 +93,7 @@ describe("onCompactionSettled (D3c)", () => {
     ).toBe("compacted · ctx 182k → 9k");
     // A failure is the ONE harness line the person must notice: `level: "warn"`
     // (docs/feat/harness-notices.md S2.2). Success carries none.
-    expect(onCompactionSettled({ ...idle, result: failed(new Error("down")) })).toEqual({
+    expect(onCompactionSettled({ ...idle, result: failed(new Error("down")) })).toMatchObject({
       notice: warning("Couldn't compact", "down"),
       send: "A\n\nB",
       restore: null,
@@ -110,13 +110,13 @@ describe("onCompactionSettled (D3c)", () => {
   test("a send-now owns the rows → nothing sent here; its Cancelled reads as the send-now's", () => {
     const cancelled = failed(rpc(DomainErrorCode.Cancelled));
     // A cancel is the person's own doing: info, never `warn` (S2.2).
-    expect(onCompactionSettled({ ...idle, result: cancelled, sendNowOwns: true })).toEqual({
+    expect(onCompactionSettled({ ...idle, result: cancelled, sendNowOwns: true })).toMatchObject({
       notice: info("Compaction cancelled · sending now"),
       send: null,
       restore: null,
     });
     // It ended before the cancel landed: the separator says it, nothing sent here.
-    expect(onCompactionSettled({ ...idle, result: ok, sendNowOwns: true })).toEqual({
+    expect(onCompactionSettled({ ...idle, result: ok, sendNowOwns: true })).toMatchObject({
       notice: null,
       separator: "compacted",
       send: null,
@@ -150,16 +150,16 @@ describe("planTurnStart (follow-up 1: no turn of ours during our compaction)", (
 describe("afterCompactionUnsupported (MethodNotFound on a compaction's send-now)", () => {
   const sending = takeForSendNow(addRow(addRow([], "A", "a"), "B", "b")).rows;
   test("still compacting → every row queued again, nothing sent now", () => {
-    expect(afterCompactionUnsupported(sending, true)).toEqual({
+    expect(afterCompactionUnsupported(sending, true)).toMatchObject({
       rows: addRow(addRow([], "A", "a"), "B", "b"),
       send: null,
     });
   });
   test("it already ended → one joined prompt now, no row left", () => {
-    expect(afterCompactionUnsupported(sending, false)).toEqual({ rows: [], send: "A\n\nB" });
+    expect(afterCompactionUnsupported(sending, false)).toMatchObject({ rows: [], send: "A\n\nB" });
   });
   test("no rows → nothing", () => {
-    expect(afterCompactionUnsupported([], false)).toEqual({ rows: [], send: null });
+    expect(afterCompactionUnsupported([], false)).toMatchObject({ rows: [], send: null });
   });
 });
 

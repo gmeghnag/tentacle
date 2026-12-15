@@ -35,7 +35,7 @@ describe("session/send_now (docs/feat/send-now-a.md)", () => {
     expect(params(noTarget)).toBe(false);
     expect(params({ ...valid, interrupt: { kind: "turn" } })).toBe(false);
     expect(params({ ...valid, interrupt: { kind: "other" } })).toBe(false);
-    expect(params({ ...valid, messages: [{ id: "a", text: "" }] })).toBe(false);
+    // An empty text is the daemon's refusal now (attachments-mid-turn): the schema takes it.
     expect(params({ ...valid, messages: [{ id: "", text: "A" }] })).toBe(false);
     expect(params({ ...valid, messages: [{ id: "x".repeat(129), text: "A" }] })).toBe(false);
     expect(params({ ...valid, turnId: "" })).toBe(false);

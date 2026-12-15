@@ -23,7 +23,12 @@ interface FakeSession {
     readonly refs: string[];
     readonly documents: readonly DocumentContent[];
   }[];
-  readonly steers: { readonly text: string; readonly id: string; readonly turnId: string }[];
+  readonly steers: {
+    readonly text: string;
+    readonly id: string;
+    readonly turnId: string;
+    readonly attachments?: readonly unknown[];
+  }[];
   /** The documents `attachDocument` answered, in call order (`docs/feat/pdf-read.md D7`). */
   readonly attached: { readonly bytes: number; readonly name: string }[];
   facts: SessionFacts;
@@ -128,14 +133,19 @@ const portOf = (session: FakeSession) => ({
       source: { type: "ref", id: "a".repeat(64), size: bytes.length },
     } satisfies DocumentContent;
   },
-  async steer(text: string, id: string, turnId: string) {
+  async steer(text: string, id: string, turnId: string, attachments?: readonly unknown[]) {
     session.acts.push("steer");
     const refusal = session.refuseSteer;
     if (refusal !== undefined) {
       session.refuseSteer = undefined;
       throw refusal;
     }
-    session.steers.push({ text, id, turnId });
+    session.steers.push({
+      text,
+      id,
+      turnId,
+      ...(attachments !== undefined ? { attachments } : {}),
+    });
   },
   facts: () => Promise.resolve(session.facts),
 });
@@ -412,6 +422,40 @@ describe("a run", () => {
     await h.driver.enqueue(portOf(h.session), compose());
     await Promise.all([h.driver.run("s1"), h.driver.run("s1")]);
     expect(h.session.acts.filter((act) => act === "prompt")).toHaveLength(1);
+  });
+});
+
+describe("photos on a steer (docs/feat/attachments-mid-turn.md T6)", () => {
+  test("a steer item uploads its photos, then the enqueue carries the attachment blocks", async () => {
+    const h = harness();
+    const item = (await h.driver.enqueue(
+      portOf(h.session),
+      compose({
+        kind: "steer",
+        steerTurnId: "turn-7",
+        photos: [photo("/c/0.png"), photo("/c/1.png")],
+      }),
+    )) as OutboxItem;
+    h.session.facts = { availability: "open", historyLength: 5, runningTurnId: "turn-7" };
+    await h.driver.steerNow(item, portOf(h.session));
+    expect(h.session.uploads.map((entry) => entry.name)).toEqual(["0.png", "1.png"]);
+    expect(h.session.steers).toHaveLength(1);
+    const blocks = h.session.steers[0]?.attachments as { type: string; ref: { id: string } }[];
+    expect(blocks.map((b) => [b.type, b.ref.id])).toEqual([
+      ["attachment", "id-0.png"],
+      ["attachment", "id-1.png"],
+    ]);
+  });
+
+  test("a text-only steer sends no attachments field", async () => {
+    const h = harness();
+    const item = (await h.driver.enqueue(
+      portOf(h.session),
+      compose({ kind: "steer", steerTurnId: "turn-7" }),
+    )) as OutboxItem;
+    h.session.facts = { availability: "open", historyLength: 5, runningTurnId: "turn-7" };
+    await h.driver.steerNow(item, portOf(h.session));
+    expect(h.session.steers[0]).not.toHaveProperty("attachments");
   });
 });
 
