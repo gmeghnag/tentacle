@@ -202,9 +202,9 @@ describe("remote-control live check (opt-in: set TENTACLE_SLOW_TESTS=1)", () => 
           build,
           load: (uid) => rig.store.load(uid),
           owner: {
-            handToDaemon: (uid) => rig.store.handToDaemon(uid),
+            handToDaemon: (uid, carry) => rig.store.handToDaemon(uid, carry),
             takeBack: (uid, head) => rig.store.takeBack(uid, head),
-            ownerOf: (uid) => rig.store.ownerOf(uid),
+            ownerOf: (uid) => rig.store.hopOwner(uid),
           },
         });
 

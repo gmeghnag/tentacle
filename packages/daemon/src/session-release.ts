@@ -35,7 +35,6 @@ export function releaseRefusal(facts: ReleaseFacts): ReleaseRefusedReason | null
   if (facts.others > 0) return "attached";
   if (facts.children > 0) return "children";
   if (facts.jobs > 0) return "jobs";
-  if (facts.schedules > 0) return "schedules";
   return null;
 }
 
@@ -46,7 +45,6 @@ const REFUSED_TEXT: Record<ReleaseRefusedReason, string> = {
   attached: "another client is attached",
   children: "background sub-agents are still running",
   jobs: "shell jobs are still running",
-  schedules: "scheduled wakes are still armed",
 };
 
 /** The human half of a `ReleaseRefused` (`data.reason` is the machine half). */

@@ -19,6 +19,8 @@ import type { LoadResult, SessionRecord } from "@tentacle/agent";
 import { releaseRefusedText } from "@tentacle/daemon";
 import {
   DomainErrorCode,
+  type HandoverCarry,
+  HandoverCarrySchema,
   JsonRpcErrorCode,
   type LogCursor,
   isReleaseRefusedReason,
@@ -124,12 +126,21 @@ export interface HopRequest {
  * `session-log-store.ts`), which is what makes the adopt the commit point.
  */
 export interface HopOwner {
-  /** Write the `host: "daemon"` marker under the lock; resolves the head the daemon's claim compares. */
-  handToDaemon(uid: string): Promise<LogCursor>;
+  /**
+   * Write the `host: "daemon"` marker under the lock, carrying what moves with
+   * the session (docs/feat/hop-carry-schedules.md D4); resolves the head the
+   * daemon's claim compares.
+   */
+  handToDaemon(uid: string, carry?: HandoverCarry): Promise<LogCursor>;
   /** Put the `host: "laptop"` marker back, only while the daemon's marker is still pinned at `head`. */
   takeBack(uid: string, head: LogCursor): Promise<void>;
-  /** Re-read `<uid>.state.json`: the U0c answer to a lost one (`ownerOf`). */
-  ownerOf(uid: string): Promise<"laptop" | "daemon" | "unknown">;
+  /**
+   * Re-read `<uid>.state.json`: the U0c answer to a lost one, plus the carry the
+   * marker names (D5.3 — the daemon's release wrote its wakes + auto-accept there).
+   */
+  ownerOf(
+    uid: string,
+  ): Promise<{ readonly owner: "laptop" | "daemon" | "unknown"; readonly carry?: HandoverCarry }>;
 }
 
 export interface HopDeps {
@@ -456,9 +467,32 @@ async function toDaemon(
   if (!(await old.freeze(uid))) {
     return failed("the session could not be saved");
   }
+  // ---- step 3a: hold the wakes (D4) — the worker never fires after this -----
+  // The carry is answered AS OF the hold; the table stays in memory, so a `hold
+  // off` (any path that leaves the session here) re-arms exactly what it was.
+  let carry: HandoverCarry;
+  try {
+    carry = await old.hold(uid, true);
+  } catch (error) {
+    await old.hold(uid, false).catch(() => undefined);
+    return failed(
+      `can't hold the scheduled wakes (${errorText(error, "no answer")}) — the daemon would not get them`,
+    );
+  }
+  const letGo = async (): Promise<void> => {
+    try {
+      await old.hold(uid, false);
+    } catch {
+      // The old runtime is going away; nothing left to re-arm.
+    }
+  };
+  const stopped = async (why: string): Promise<HopOutcome> => {
+    await letGo();
+    return failed(why);
+  };
   // ---- step 3b: what the local agent is still doing (D8) -------------------
-  // ONE `session/list` read, AFTER the freeze: the daemon inherits none of this
-  // work, its armed schedules least of all (no carrier in the laptop log, D9).
+  // ONE `session/list` read, AFTER the freeze and the hold: the daemon inherits
+  // none of this work, and no wake can slip out between the hold and the flip.
   let use: OwnUse | null;
   try {
     use = await old.ownUse(uid);
@@ -468,28 +502,25 @@ async function toDaemon(
   if (use === null) {
     // A doubt is a refusal (as `ownUidVerdict`): a busy session must never be
     // flipped out from under its own turn.
-    return failed("can't tell what the local agent is still doing");
+    return stopped("can't tell what the local agent is still doing");
   }
   const busy = use.own;
   if (busy !== null) {
     if (busy.running) {
-      return failed("a turn is still running in the local agent");
+      return stopped("a turn is still running in the local agent");
     }
     if (busy.jobs > 0) {
-      return failed("a background job or sub-agent is still running");
-    }
-    if (busy.schedules > 0) {
-      return failed("a scheduled wake is armed — the daemon would not get it");
+      return stopped("a background job or sub-agent is still running");
     }
   }
   // ---- step 4(a): the flip — the laptop's LAST write of this uid -----------
   let head: LogCursor;
   try {
-    head = await owner.handToDaemon(uid);
+    head = await owner.handToDaemon(uid, carry);
   } catch (error) {
     // Its text is the store's own (`OwnerRefusedError`): an open turn, a pending
     // fork, an empty log. Nothing was written.
-    return failed(errorText(error, "the session could not be handed over"));
+    return stopped(errorText(error, "the session could not be handed over"));
   }
   // ---- step 4(b): the daemon claims it — the commit point -----------------
   deps.status?.(`moving to ${targetText(spec)} — opening the session`);
@@ -499,7 +530,7 @@ async function toDaemon(
   } catch (error) {
     return adoptFailed(old, target, owner, uid, head, error, spec, deps);
   }
-  return commitHop(old, target, controller, "dispose", deps);
+  return commitHop(old, target, controller, "dispose", deps, carryNotes(carry, controller));
 }
 
 /**
@@ -523,6 +554,12 @@ async function adoptFailed(
 ): Promise<HopOutcome> {
   const reason = errorText(error, "no answer");
   const staysHere = async (): Promise<HopOutcome> => {
+    // D4: the session stays on the laptop, so the held wakes must be armed again.
+    try {
+      await old.hold(uid, false);
+    } catch {
+      // The host is gone with this runtime; nothing to re-arm.
+    }
     await target.rollback();
     return notMoved(`the daemon did not take the session (${reason}) — it stays here`);
   };
@@ -534,13 +571,20 @@ async function adoptFailed(
   // was lost, or the flip never took), so the worker's saves still land and a
   // retried adopt would hand a live session away.
   const who = await ownerOfQuietly(owner, uid);
-  if (who === "laptop") {
+  if (who.owner === "laptop") {
     return staysHere();
   }
   deps.status?.(`moving to ${targetText(spec)} — the daemon has it`);
   try {
     const controller = await target.runtime.adopt(uid);
-    return await commitHop(old, target, controller, "dispose", deps);
+    return await commitHop(
+      old,
+      target,
+      controller,
+      "dispose",
+      deps,
+      who.carry === undefined ? [] : carryNotes(who.carry, controller),
+    );
   } catch (retry) {
     // The retried adopt was REFUSED by code, so the daemon answered and never
     // claimed: the earlier take-back failed on I/O alone, and its CAS still
@@ -555,7 +599,7 @@ async function adoptFailed(
     await target.rollback();
     const why = errorText(retry, "no answer");
     return notMoved(
-      who === "daemon"
+      who.owner === "daemon"
         ? `the daemon holds this session but it could not be opened here — reopen it with tentacle attach (${why})`
         : `the hand-over was never confirmed and neither copy says who owns this session — reopen it with tentacle attach (${why})`,
     );
@@ -585,8 +629,13 @@ async function fromDaemon(
   };
   // ---- step 3: the release — the daemon's LAST write of this uid -----------
   deps.status?.(`moving to ${targetText(spec)} — taking the session back`);
+  // The carry the daemon writes into the marker it flips (D5.2): its wakes and
+  // its auto-accept, read back from the marker rather than taken off the answer
+  // (a lost answer still has the file — D5.3).
+  let carry: HandoverCarry | undefined;
   try {
     await old.releaseOwn(uid);
+    carry = await readCarry(deps.owner, uid);
   } catch (error) {
     const code = (error as { code?: unknown } | null)?.code;
     if (code === DomainErrorCode.ReleaseRefused) {
@@ -607,15 +656,11 @@ async function fromDaemon(
     if (owner === undefined) {
       return failed("the daemon did not answer — the session stays there; retry");
     }
-    let who: "laptop" | "daemon" | "unknown";
-    try {
-      who = await owner.ownerOf(uid);
-    } catch {
-      who = "unknown";
-    }
-    if (who === "laptop") {
-      // It landed: the file is the laptop's, and the rest of the hop goes on.
-    } else if (who === "daemon") {
+    const who = await ownerOfQuietly(owner, uid);
+    if (who.owner === "laptop") {
+      // It landed: the file is the laptop's, and the marker names what moves.
+      carry = who.carry;
+    } else if (who.owner === "daemon") {
       return failed("the daemon did not answer — the session stays there; retry");
     } else {
       return failed("the daemon did not answer, and neither copy can say who owns it");
@@ -634,16 +679,30 @@ async function fromDaemon(
         : "the session is not on this laptop's disk",
     );
   }
+  // A carry this build cannot read is DROPPED, never half-applied (FM): the
+  // session opens without its wakes and the moved line says so (OD3).
+  const parsed = carry === undefined ? undefined : HandoverCarrySchema.safeParse(carry);
+  const usable = parsed?.success === true ? parsed.data : undefined;
+  const notes: string[] = [];
+  if (carry !== undefined && usable === undefined) {
+    notes.push("its scheduled wakes did not move");
+  }
   let controller: PersistingController;
   try {
-    controller = await target.runtime.openSeeded(stored.record, { claim: true });
+    controller = await target.runtime.openSeeded(stored.record, {
+      claim: true,
+      ...(usable === undefined ? {} : { carry: usable }),
+    });
   } catch (error) {
     return backOnDisk(old, target, uid, errorText(error, "the session could not be opened here"));
   }
   if (!target.runtime.saveConfirmedFor(uid)) {
     return backOnDisk(old, target, uid, "the session could not be saved here");
   }
-  return commitHop(old, target, controller, "release", deps);
+  if (usable !== undefined) {
+    notes.push(...carryNotes(usable, controller));
+  }
+  return commitHop(old, target, controller, "release", deps, notes);
 }
 
 /**
@@ -676,8 +735,9 @@ async function commitHop(
   controller: PersistingController,
   leave: "dispose" | "release",
   deps: HopDeps,
+  extra: readonly string[] = [],
 ): Promise<HopOutcome> {
-  const notes: string[] = [];
+  const notes: string[] = [...extra];
   try {
     old.sealSessions();
     await deps.onCommit?.(target, {});
@@ -710,17 +770,42 @@ async function tookBack(owner: HopOwner, uid: string, head: LogCursor): Promise<
 async function ownerOfQuietly(
   owner: HopOwner,
   uid: string,
-): Promise<"laptop" | "daemon" | "unknown"> {
+): Promise<{ readonly owner: "laptop" | "daemon" | "unknown"; readonly carry?: HandoverCarry }> {
   try {
     return await owner.ownerOf(uid);
   } catch {
-    return "unknown";
+    return { owner: "unknown" };
   }
 }
 
 /** The daemon ANSWERED — a coded refusal changed nothing, a link error changed nothing either (`code` absent). */
 function answeredWithCode(error: unknown): boolean {
   return typeof (error as { code?: unknown } | null)?.code === "number";
+}
+
+/** The carry the daemon's release marker names (D5.3): one re-read, `undefined` when it cannot be read. */
+async function readCarry(
+  owner: HopOwner | undefined,
+  uid: string,
+): Promise<HandoverCarry | undefined> {
+  if (owner === undefined) {
+    return undefined;
+  }
+  return (await ownerOfQuietly(owner, uid)).carry;
+}
+
+/**
+ * D6: did the target take the auto-accept the carry asked for? One note when it
+ * did not — the target's own value (off) stands, never a retry loop.
+ */
+function carryNotes(carry: HandoverCarry, controller: PersistingController): string[] {
+  if (carry.autoAccept !== true) {
+    return [];
+  }
+  if (controller.autoAccept.shared() && controller.autoAccept.current()) {
+    return [];
+  }
+  return ["auto-accept could not move — it is off"];
 }
 
 /** The target as the status row and the refusals say it (D3's badge wording, in words). */

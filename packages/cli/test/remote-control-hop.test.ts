@@ -17,20 +17,31 @@ import {
 } from "@tentacle/core";
 import {
   Connection,
+  type HostedSession,
   LogSessionStore,
   SessionHost,
   SessionPersister,
   parseStateFile,
 } from "@tentacle/daemon";
-import { DomainErrorCode } from "@tentacle/protocol";
+import {
+  DomainErrorCode,
+  type KnownSessionUpdateParams,
+  PROTOCOL_VERSION,
+  type SessionUpdate,
+} from "@tentacle/protocol";
 import { ToolRegistry, shellTool } from "@tentacle/tools";
-import { type DuplexChannel, createChannelPair } from "@tentacle/transport";
+import { type DuplexChannel, RpcPeer, createChannelPair } from "@tentacle/transport";
 import type { HopSpec, SessionController } from "@tentacle/tui";
 import { stripped } from "../../daemon/test/support/model-prompt.ts";
 import type { TentacleConfig } from "../src/config.ts";
 import { createHopRuntime } from "../src/hop-runtime.ts";
 import { createHopTargets } from "../src/hop-targets.ts";
-import { type LocalRuntime, createLocalRuntime } from "../src/local-runtime.ts";
+import {
+  type LocalRuntime,
+  type PersistingController,
+  WORKER_TRUST,
+  createLocalRuntime,
+} from "../src/local-runtime.ts";
 import { DAEMON_TOKEN_REFUSAL } from "../src/serve-pick.ts";
 import type { HopBuilt, HopOwner } from "../src/session-hop.ts";
 import { SessionSaver } from "../src/session-saver.ts";
@@ -79,6 +90,48 @@ const drain = async (gen: AsyncIterable<unknown>): Promise<void> => {
 
 const sessionsDir = (): string => join(dir, "sessions");
 
+const MIN = 60_000;
+
+/**
+ * The schedules seam of every host in a rig (docs/feat/hop-carry-schedules.md):
+ * ONE injected clock (so both sides agree on the slot a hop carries) and timers
+ * a test never lets run — it moves the clock and calls `checkSchedules()` on the
+ * session it expects to fire, so a fire is never a real sleep (AGENTS §9).
+ */
+class SchedSeam {
+  now = Date.UTC(2026, 11, 15, 9, 0);
+  readonly armed: { fn: () => void; ms: number }[] = [];
+  private readonly live = new Set<{ fn: () => void; ms: number }>();
+  readonly setTimeout = (fn: () => void, ms: number): unknown => {
+    const handle = { fn, ms };
+    this.armed.push(handle);
+    this.live.add(handle);
+    return handle;
+  };
+  readonly clearTimeout = (handle: unknown): void => {
+    this.live.delete(handle as { fn: () => void; ms: number });
+  };
+  advance(ms: number): void {
+    this.now += ms;
+  }
+  /** The timers armed RIGHT NOW: a HELD (or empty) session arms none. */
+  liveTimers(): number {
+    return this.live.size;
+  }
+  /** Run the armed timer(s), as the event loop would — the TIMER, not a hand call. */
+  fire(): void {
+    const due = [...this.live];
+    this.live.clear();
+    for (const handle of due) handle.fn();
+  }
+}
+
+/** The fired wake prompts a model was handed (`Reply.seen`, the session's own scheduled turn). */
+const firedIn = (seen: readonly string[][]): string[] =>
+  seen
+    .map((messages) => messages.filter((line) => line.startsWith("user:")).at(-1) ?? "")
+    .filter((line) => line.includes("[scheduled "));
+
 function config(): TentacleConfig {
   return {
     cwd: dir,
@@ -110,7 +163,14 @@ function config(): TentacleConfig {
  * Its OWN broker is where a tool ask starts, and it forwards to the attached
  * client (T7: the client's broker is the TUI's).
  */
-function serve(model: ModelProvider, persist: boolean, tools?: ToolRegistry, maxSessions?: number) {
+function serve(
+  model: ModelProvider,
+  persist: boolean,
+  tools?: ToolRegistry,
+  maxSessions?: number,
+  opts: { readonly sched?: SchedSeam; readonly shares?: boolean; readonly worker?: boolean } = {},
+) {
+  const sched = opts.sched;
   const persister = persist
     ? new SessionPersister({
         store: new LogSessionStore(sessionsDir()),
@@ -123,6 +183,18 @@ function serve(model: ModelProvider, persist: boolean, tools?: ToolRegistry, max
     defaultCwd: dir,
     ...(persister === undefined ? {} : { persister }),
     ...(maxSessions === undefined ? {} : { maxSessions }),
+    // The host's own clock and ONE timer, injected: the rig decides when a slot is due.
+    ...(sched === undefined
+      ? {}
+      : {
+          now: () => sched.now,
+          schedules: { setTimeout: sched.setTimeout, clearTimeout: sched.clearTimeout },
+        }),
+    // A `serve` host shares the session's auto-accept (session-host.ts:891).
+    ...(opts.shares === true ? { sharedAutoAccept: true } : {}),
+    // A WORKER stand-in takes a hopped-in table (`session/open{schedules}`), as
+    // the real worker does; the real daemon target does not (D5's trust bit).
+    ...(opts.worker === true ? { acceptsSchedulesSeed: true as const } : {}),
     createAgent: () => {
       const permissions = new PermissionBroker();
       return {
@@ -174,6 +246,13 @@ const asideFiles = async (): Promise<string[]> =>
 const flushed = async (ctl: SessionController): Promise<void> => {
   await (ctl as { flushed?: () => Promise<void> }).flushed?.();
 };
+
+/**
+ * The rig's controllers ARE `PersistingController`s (a `LocalRuntime`'s
+ * `createSession`), but the facade types them as the TUI's `SessionController`:
+ * this is the one cast that reaches the auto-accept feed these tests drive.
+ */
+const feed = (ctl: SessionController): PersistingController => ctl as PersistingController;
 
 /** Wait for an async condition; THROWS on a timeout (AGENTS §9: never a fixed sleep). */
 async function untilAsync(pred: () => Promise<boolean>, ms = 5000): Promise<void> {
@@ -272,6 +351,36 @@ function adoptRefused(built: HopBuilt): HopBuilt {
   };
 }
 
+/**
+ * The daemon's model in J1: it answers, records what it was handed, and — while
+ * the turn is IN FLIGHT — reads the session's desktop-lend verdict for that very
+ * turn (`HostedSession.desktopAuto`; D2 of docs/feat/desktop-auto-accept.md).
+ * The turn's id is the PHONE's to report (a `turn_start`), so it waits for one
+ * more than it already ran (`untilAsync`, never a sleep) — which is itself the
+ * proof that the phone was told before the turn ended.
+ */
+class Witness implements ModelProvider {
+  readonly id = "witness";
+  readonly seen: string[][] = [];
+  /** One verdict per turn run: was that turn lent the desktop as the owner's? */
+  readonly desktop: boolean[] = [];
+  private turns = 0;
+  constructor(
+    private readonly hosted: () => HostedSession | undefined,
+    private readonly phoneTurns: () => string[],
+  ) {}
+  async *stream(request: ChatRequest): AsyncIterable<StreamEvent> {
+    this.seen.push(request.messages.map((m) => `${m.role}:${stripped(String(m.content))}`));
+    const index = this.turns++;
+    await untilAsync(async () => this.phoneTurns().length > index);
+    const turnId = this.phoneTurns()[index];
+    if (turnId === undefined) throw new Error("the phone saw no turn_start for this turn");
+    this.desktop.push(this.hosted()?.desktopAuto(turnId) === true);
+    yield { type: "text", delta: "reply-B" };
+    yield { type: "done" };
+  }
+}
+
 /** A tool-using model: ONE `shell` call (the ask), then a reply. */
 class Tooling implements ModelProvider {
   readonly id = "tooling";
@@ -327,6 +436,17 @@ async function setup(
     /** The rig's own scripted target model (`seen` records what the daemon sent it). */
     /** The target daemon's `maxSessions` (T4(c): its cap refuses the adopt). */
     readonly targetMax?: number;
+    /**
+     * The schedules seam every host in this rig gets (docs/feat/hop-carry-
+     * schedules.md): a shared clock + timers the test fires by hand.
+     */
+    readonly sched?: SchedSeam;
+    /** Every host SHARES the session's auto-accept (`SessionHostOptions.sharedAutoAccept`). */
+    readonly shares?: boolean;
+    /** The worker runtime is trusted as the real one is (`WORKER_TRUST`: auto-accept shared). */
+    readonly initialTrust?: boolean;
+    /** The LOCAL hop target is a trusted worker runtime too (auto-accept shared). */
+    readonly localTrust?: boolean;
   } = {},
 ) {
   const store = new LogSessionStore(sessionsDir(), { laptop: true });
@@ -336,16 +456,19 @@ async function setup(
   if (opts.ask) {
     permissions.setRequester(opts.ask);
   }
-  const oldDaemon = serve(new Reply("reply-A"), false);
+  const initialModel = new Reply("reply-A");
+  const hosts = { sched: opts.sched, shares: opts.shares === true };
+  const oldDaemon = serve(initialModel, false, undefined, undefined, { ...hosts, worker: true });
   const targetModel = opts.targetModel ?? new Reply("reply-B");
   // The scripted one, when no `targetModel` replaced it: T3 reads what it saw.
   const scripted = targetModel instanceof Reply ? targetModel : null;
-  const target = serve(targetModel, true, opts.targetTools, opts.targetMax);
+  const target = serve(targetModel, true, opts.targetTools, opts.targetMax, hosts);
   const localModel = new Reply("reply-C");
-  const localDaemon = serve(localModel, false);
+  const localDaemon = serve(localModel, false, undefined, undefined, { ...hosts, worker: true });
 
   const runtimeOn = async (
     dial: () => Promise<DuplexChannel>,
+    trusted = false,
   ): Promise<Awaited<ReturnType<typeof createLocalRuntime>>> =>
     createLocalRuntime({
       channel: await dial(),
@@ -356,6 +479,7 @@ async function setup(
       cwd: dir,
       model: "m",
       resume: null,
+      ...(trusted ? WORKER_TRUST : {}),
     });
 
   const initialChannel = await oldDaemon.dial();
@@ -367,6 +491,7 @@ async function setup(
     cwd: dir,
     model: "m",
     resume: null,
+    ...(opts.initialTrust === true ? WORKER_TRUST : {}),
   });
   const initial = opts.wrapInitial ? opts.wrapInitial(initialReal) : initialReal;
 
@@ -399,9 +524,9 @@ async function setup(
     shared: { permissions, saver },
     load: (uid) => store.load(uid),
     owner: {
-      handToDaemon: overrides.handToDaemon ?? ((uid) => store.handToDaemon(uid)),
+      handToDaemon: overrides.handToDaemon ?? ((uid, carry) => store.handToDaemon(uid, carry)),
       takeBack: overrides.takeBack ?? ((uid, head) => store.takeBack(uid, head)),
-      ownerOf: overrides.ownerOf ?? ((uid) => store.ownerOf(uid)),
+      ownerOf: overrides.ownerOf ?? ((uid) => store.hopOwner(uid)),
     },
     build: async (spec, shared, id, buildOpts) => {
       if (spec.target === "daemon" || spec.target === "attach" || spec.target === "container") {
@@ -411,7 +536,7 @@ async function setup(
         }
         return { kind: "built", built: opts.wrapDaemon(built.built) };
       }
-      const runtime = await runtimeOn(() => localDaemon.dial());
+      const runtime = await runtimeOn(() => localDaemon.dial(), opts.localTrust === true);
       return {
         kind: "built",
         built: {
@@ -439,6 +564,12 @@ async function setup(
     localModel,
     permissions,
     initial: initialReal,
+    /** The worker stand-in's host: where a laptop session is really hosted here. */
+    initialHost: oldDaemon.host,
+    /** The worker stand-in's model: what the LAPTOP's fired turns would reach. */
+    initialModel,
+    /** The local target stand-in's host (the `local` place in this rig). */
+    localHost: localDaemon.host,
     /** The worker link down: a request on it is never answered. */
     closeInitial: () => initialChannel.close(),
   };
@@ -582,11 +713,6 @@ describe("T4(b) local → daemon: a BUSY worker refuses before any flip (D8)", (
       notice: "not moved: a background job or sub-agent is still running",
     },
     {
-      name: "an armed scheduled wake",
-      own: { schedules: 1 },
-      notice: "not moved: a scheduled wake is armed — the daemon would not get it",
-    },
-    {
       name: "an unreadable list",
       own: null,
       notice: "not moved: can't tell what the local agent is still doing",
@@ -609,6 +735,412 @@ describe("T4(b) local → daemon: a BUSY worker refuses before any flip (D8)", (
       await rig.facade.dispose();
     });
   }
+});
+
+describe("D4/D5 the wakes and the auto-accept travel WITH the session", () => {
+  test("an armed recurring wake moves at the SAME nextAt, fires on the daemon, then fires here", async () => {
+    // Mutation: `hold(true)` answering `{}` (nothing carried) → the daemon arms
+    // no table, so the slot below never fires there (red).
+    const sched = new SchedSeam();
+    const rig = await setup({ sched });
+    const { uid } = await landed(rig);
+    const worker = rig.initialHost.get(uid);
+    if (!worker) throw new Error("no worker session");
+    const made = worker.scheduleLink()?.create({ prompt: "check CI", every: "10m" });
+    if (made?.ok !== true) throw new Error(`not armed: ${made?.reason}`);
+    const slot = sched.now + 10 * MIN;
+    expect(
+      worker
+        .scheduleLink()
+        ?.list()
+        .map((job) => [job.nextAt, job.fires]),
+    ).toEqual([[slot, 0]]);
+
+    const moved = await rig.facade.hop(DAEMON, uid);
+    if (moved.kind !== "moved") throw new Error(`not moved: ${moved.notice}`);
+    expect(moved.notice.startsWith("moved to daemon")).toBe(true);
+    expect(moved.note ?? "").toBe("");
+    // The SAME slot on the daemon: a hop never re-bases the table.
+    const daemon = rig.target.host.get(uid);
+    expect(
+      daemon
+        ?.scheduleLink()
+        ?.list()
+        .map((job) => [job.nextAt, job.fires]),
+    ).toEqual([[slot, 0]]);
+
+    // The slot comes: only the daemon fires it (the worker was held, then gone).
+    sched.advance(10 * MIN);
+    daemon?.checkSchedules();
+    await untilAsync(async () => firedIn(rig.targetSeen()).length === 1);
+    expect(firedIn(rig.targetSeen())).toEqual([
+      "user:[scheduled sc-1 · every 10m · fire 1] check CI",
+    ]);
+    expect(firedIn(rig.initialModel.seen)).toEqual([]);
+    // Advanced ONCE, to the grid's next slot: the slot we came from is never replayed.
+    expect(
+      daemon
+        ?.scheduleLink()
+        ?.list()
+        .map((job) => [job.nextAt, job.fires]),
+    ).toEqual([[slot + 10 * MIN, 1]]);
+
+    // …and back home: the table comes with the file and the worker fires the next slot.
+    const back = await rig.facade.hop(LOCAL, uid);
+    if (back.kind !== "moved") throw new Error(`not moved: ${back.notice}`);
+    expect(back.notice.startsWith("moved to local")).toBe(true);
+    expect(back.note ?? "").toBe("");
+    const home = rig.localHost.get(uid);
+    expect(
+      home
+        ?.scheduleLink()
+        ?.list()
+        .map((job) => [job.nextAt, job.fires]),
+    ).toEqual([[slot + 10 * MIN, 1]]);
+    sched.advance(10 * MIN);
+    home?.checkSchedules();
+    await untilAsync(async () => firedIn(rig.localModel.seen).length === 1);
+    expect(
+      home
+        ?.scheduleLink()
+        ?.list()
+        .map((job) => [job.nextAt, job.fires]),
+    ).toEqual([[slot + 20 * MIN, 2]]);
+    // Exactly ONE owner of the wake at every moment: the daemon fired only its own slot.
+    expect(firedIn(rig.targetSeen())).toHaveLength(1);
+    expect(firedIn(rig.initialModel.seen)).toEqual([]);
+    await rig.facade.dispose();
+  });
+
+  test("a lost adopt answer + a taken-back file → the WORKER keeps the wakes, exactly once", async () => {
+    // Mutation: `staysHere` without its `hold off` → the worker stays HELD and
+    // the slot the test advances past never fires (red).
+    const sched = new SchedSeam();
+    const rig = await setup({ sched, wrapDaemon: firstAdoptFails });
+    const { uid } = await landed(rig);
+    const worker = rig.initialHost.get(uid);
+    if (!worker) throw new Error("no worker session");
+    worker.scheduleLink()?.create({ prompt: "check CI", every: "10m" });
+    const slot = sched.now + 10 * MIN;
+
+    const outcome = await rig.facade.hop(DAEMON, uid);
+    expect(outcome.kind === "failed" ? outcome.notice : "").toBe(
+      "not moved: the daemon did not take the session (no answer) — it stays here",
+    );
+    expect(await rig.store.ownerOf(uid)).toBe("laptop");
+    expect(rig.target.host.list({}).sessions.map((s) => s.sessionId)).not.toContain(uid);
+    // Armed again at the same slot: the hold was a PAUSE, never a cancel.
+    expect(
+      worker
+        .scheduleLink()
+        ?.list()
+        .map((job) => [job.nextAt, job.fires]),
+    ).toEqual([[slot, 0]]);
+
+    sched.advance(10 * MIN);
+    // The timer itself is armed again, not merely `held` off: the take-back
+    // must leave the wakes LIVE (mutation: drop `armSchedules()` in
+    // `hold(false)` → no live timer, red).
+    expect(sched.liveTimers()).toBe(1);
+    sched.fire();
+    await untilAsync(async () => firedIn(rig.initialModel.seen).length === 1);
+    expect(
+      worker
+        .scheduleLink()
+        ?.list()
+        .map((job) => [job.nextAt, job.fires]),
+    ).toEqual([[slot + 10 * MIN, 1]]);
+    expect(firedIn(rig.targetSeen())).toEqual([]);
+    await rig.facade.dispose();
+  });
+
+  test("a lost adopt answer the daemon CLAIMED → the daemon keeps the wakes, exactly once", async () => {
+    // Mutation: `persister.adopt` claiming the record WITHOUT the marker's carry
+    // (`carrying(loaded.record, undefined)`) → the daemon arms no table (red).
+    const sched = new SchedSeam();
+    let dials = 0;
+    const rig = await setup({
+      sched,
+      dial: (real) => async () => {
+        const channel = await real();
+        return dials++ === 0 ? lossy(channel, "session/open") : channel;
+      },
+    });
+    const { uid } = await landed(rig);
+    const worker = rig.initialHost.get(uid);
+    if (!worker) throw new Error("no worker session");
+    const made = worker.scheduleLink()?.create({ prompt: "check CI", every: "10m" });
+    if (made?.ok !== true) throw new Error(`not armed: ${made?.reason}`);
+    const slot = sched.now + 10 * MIN;
+
+    const moved = await rig.facade.hop(DAEMON, uid);
+    if (moved.kind !== "moved") throw new Error(`not moved: ${moved.notice}`);
+    expect(await rig.store.ownerOf(uid)).toBe("daemon");
+    expect(
+      rig.target.host
+        .get(uid)
+        ?.scheduleLink()
+        ?.list()
+        .map((job) => [job.nextAt, job.fires]),
+    ).toEqual([[slot, 0]]);
+
+    sched.advance(10 * MIN);
+    rig.target.host.get(uid)?.checkSchedules();
+    await untilAsync(async () => firedIn(rig.targetSeen()).length === 1);
+    expect(
+      rig.target.host
+        .get(uid)
+        ?.scheduleLink()
+        ?.list()
+        .map((job) => [job.nextAt, job.fires]),
+    ).toEqual([[slot + 10 * MIN, 1]]);
+    // The worker was disposed with its HELD table: never a second fire.
+    expect(firedIn(rig.initialModel.seen)).toEqual([]);
+    expect(await filesIn()).toEqual([`${uid}.jsonl`]);
+    await rig.facade.dispose();
+  });
+
+  test("a lost release answer → the carry is read off the marker, the worker arms the SAME slot", async () => {
+    // Mutation: `release` writing a marker WITHOUT the carry → the session comes
+    // back with no table (red) although the file did.
+    const sched = new SchedSeam();
+    const rig = await setup({
+      sched,
+      wrapDaemon: (built) => ({
+        ...built,
+        runtime: {
+          ...built.runtime,
+          releaseOwn: async (id: string) => {
+            await built.runtime.releaseOwn(id); // it LANDS under the daemon's lock …
+            throw new ChannelError("gone", "the answer was lost"); // … its answer does not
+          },
+        },
+      }),
+    });
+    const { uid } = await landed(rig);
+    const worker = rig.initialHost.get(uid);
+    if (!worker) throw new Error("no worker session");
+    worker.scheduleLink()?.create({ prompt: "check CI", every: "10m" });
+    const slot = sched.now + 10 * MIN;
+    const moved = await rig.facade.hop(DAEMON, uid);
+    if (moved.kind !== "moved") throw new Error(`not moved: ${moved.notice}`);
+
+    const back = await rig.facade.hop(LOCAL, uid);
+    if (back.kind !== "moved") throw new Error(`not moved: ${back.notice}`);
+    expect(await rig.store.ownerOf(uid)).toBe("laptop");
+    expect(
+      rig.localHost
+        .get(uid)
+        ?.scheduleLink()
+        ?.list()
+        .map((job) => [job.nextAt, job.fires]),
+    ).toEqual([[slot, 0]]);
+
+    sched.advance(10 * MIN);
+    rig.localHost.get(uid)?.checkSchedules();
+    await untilAsync(async () => firedIn(rig.localModel.seen).length === 1);
+    expect(firedIn(rig.targetSeen())).toEqual([]);
+    await rig.facade.dispose();
+  });
+
+  test("a slot that passed during the hop catches up ONCE on the target, then the grid resumes", async () => {
+    // Mutations: `restore`/`seedSchedules` re-basing `nextAt` off `now` → nothing
+    // is due at the target's first check (the reminder is late by an interval) → red.
+    const sched = new SchedSeam();
+    const rig = await setup({ sched });
+    const { uid } = await landed(rig);
+    const worker = rig.initialHost.get(uid);
+    if (!worker) throw new Error("no worker session");
+    worker.scheduleLink()?.create({ prompt: "check CI", every: "10m" });
+    const slot = sched.now + 10 * MIN;
+    // The slot passes while the session is still here: nobody checked, nothing fired.
+    sched.advance(25 * MIN);
+
+    const moved = await rig.facade.hop(DAEMON, uid);
+    if (moved.kind !== "moved") throw new Error(`not moved: ${moved.notice}`);
+    // Carried OVERDUE, not re-based: the slot is still the one that passed.
+    expect(
+      rig.target.host
+        .get(uid)
+        ?.scheduleLink()
+        ?.list()
+        .map((job) => job.nextAt),
+    ).toEqual([slot]);
+
+    rig.target.host.get(uid)?.checkSchedules();
+    await untilAsync(async () => firedIn(rig.targetSeen()).length === 1);
+    // ONCE, then the grid from NOW: the missed slots are skipped, never replayed.
+    expect(
+      rig.target.host
+        .get(uid)
+        ?.scheduleLink()
+        ?.list()
+        .map((job) => [job.nextAt, job.fires]),
+    ).toEqual([[slot + 20 * MIN, 1]]);
+    expect(firedIn(rig.initialModel.seen)).toEqual([]);
+
+    // The same rule the other way (D5: `seedSchedules`), with another slot
+    // passing during that hop.
+    sched.advance(10 * MIN); // T0+35m; the T0+30m slot goes by unheeded
+    const back = await rig.facade.hop(LOCAL, uid);
+    if (back.kind !== "moved") throw new Error(`not moved: ${back.notice}`);
+    const home = rig.localHost.get(uid);
+    expect(
+      home
+        ?.scheduleLink()
+        ?.list()
+        .map((job) => [job.nextAt, job.fires]),
+    ).toEqual([[slot + 20 * MIN, 1]]);
+    home?.checkSchedules();
+    await untilAsync(async () => firedIn(rig.localModel.seen).length === 1);
+    expect(
+      home
+        ?.scheduleLink()
+        ?.list()
+        .map((job) => [job.nextAt, job.fires]),
+    ).toEqual([[slot + 30 * MIN, 2]]);
+    expect(firedIn(rig.targetSeen())).toHaveLength(1);
+    await rig.facade.dispose();
+  });
+
+  test("auto-accept on before the hop is on after it, both ways", async () => {
+    // Mutation: dropping the carry's `autoAccept` on either side → off after the
+    // hop, and the moved line gains `auto-accept could not move — it is off`.
+    const rig = await setup({ shares: true, initialTrust: true, localTrust: true });
+    const { tui, uid } = await landed(rig);
+    await feed(tui).autoAccept.set(true);
+    expect(feed(tui).autoAccept.current()).toBe(true);
+
+    const moved = await rig.facade.hop(DAEMON, uid);
+    if (moved.kind !== "moved") throw new Error(`not moved: ${moved.notice}`);
+    expect(moved.note ?? "").toBe("");
+    expect(feed(moved.controller).autoAccept.current()).toBe(true);
+
+    const back = await rig.facade.hop(LOCAL, uid);
+    if (back.kind !== "moved") throw new Error(`not moved: ${back.notice}`);
+    expect(back.note ?? "").toBe("");
+    expect(feed(back.controller).autoAccept.current()).toBe(true);
+    await rig.facade.dispose();
+  });
+
+  test("a target that cannot share auto-accept → it stays OFF and the moved line says so", async () => {
+    // Mutation: D6's note dropped → a silent loss (OD5's rule) and this row goes red.
+    const rig = await setup({ shares: true, initialTrust: true, localTrust: false });
+    const { tui, uid } = await landed(rig);
+    await feed(tui).autoAccept.set(true);
+
+    const moved = await rig.facade.hop(DAEMON, uid);
+    if (moved.kind !== "moved") throw new Error(`not moved: ${moved.notice}`);
+    expect(feed(moved.controller).autoAccept.current()).toBe(true);
+
+    const back = await rig.facade.hop(LOCAL, uid);
+    if (back.kind !== "moved") throw new Error(`not moved: ${back.notice}`);
+    expect(feed(back.controller).autoAccept.shared()).toBe(false);
+    expect(feed(back.controller).autoAccept.current()).toBe(false);
+    expect(back.note ?? "").toBe("auto-accept could not move — it is off");
+    await rig.facade.dispose();
+  });
+});
+
+describe("J1 core journey: the owner's armed wake follows `/remote-control`, and the PHONE sees it fire", () => {
+  test("the wake fires on the daemon in front of the phone; the laptop's model never sees it", async () => {
+    // The feature in one row (AGENTS §8 core journey: the owner arms a wake on
+    // the laptop → `/remote-control` → the phone, attached to the daemon, watches
+    // the wake turn start and end → the laptop's model sees none of it).
+    // Mutation: `hold(true)` answering `{}` → the daemon arms no table, so the
+    // slot never fires there and the phone sees no turn at all (red).
+    const sched = new SchedSeam();
+    let hosted: () => HostedSession | undefined = () => undefined;
+    const phoneTurns: string[] = [];
+    const witness = new Witness(
+      () => hosted(),
+      () => phoneTurns,
+    );
+    const rig = await setup({ sched, shares: true, initialTrust: true, targetModel: witness });
+    const { tui, uid } = await landed(rig);
+    hosted = () => rig.target.host.get(uid);
+    await feed(tui).autoAccept.set(true);
+    expect(feed(tui).autoAccept.current()).toBe(true);
+
+    // The owner arms a recurring wake in the TUI.
+    const worker = rig.initialHost.get(uid);
+    if (!worker) throw new Error("no worker session");
+    const armed = worker.scheduleLink()?.create({ prompt: "check CI", every: "10m" });
+    if (armed?.ok !== true) throw new Error(`not armed: ${armed?.reason}`);
+    const slot = sched.now + 10 * MIN;
+
+    // `/remote-control`: the session, its table and its switch are the daemon's now.
+    const moved = await rig.facade.hop(DAEMON, uid);
+    if (moved.kind !== "moved") throw new Error(`not moved: ${moved.notice}`);
+    const daemon = rig.target.host.get(uid);
+    expect(daemon?.autoAccept).toBe(true);
+    expect(
+      daemon
+        ?.scheduleLink()
+        ?.list()
+        .map((job) => [job.nextAt, job.fires]),
+    ).toEqual([[slot, 0]]);
+
+    // The PHONE: a second client on the same daemon session, over a real
+    // `Connection` + `RpcPeer` (the daemon's own wire, no fake in between).
+    const [d, c] = createChannelPair();
+    const connection = new Connection(d, rig.target.host);
+    const updates: KnownSessionUpdateParams[] = [];
+    const phone = new RpcPeer(c, {
+      onNotification: (method, params) => {
+        if (method !== "session/update") return;
+        const update = params as KnownSessionUpdateParams;
+        updates.push(update);
+        if (update.update.type === "turn_start") phoneTurns.push(update.update.turnId);
+      },
+      onRequest: async (method) => {
+        throw new Error(`unexpected request ${method}`);
+      },
+    });
+    await phone.request("initialize", {
+      protocolVersion: PROTOCOL_VERSION,
+      clientCapabilities: { streaming: true },
+    });
+    await phone.request("session/open", { sessionId: uid });
+    const of = <T extends SessionUpdate["type"]>(type: T) =>
+      updates
+        .map((u) => u.update)
+        .filter((u): u is Extract<SessionUpdate, { type: T }> => u.type === type);
+
+    // The slot comes: only the daemon fires it, and the phone watches it happen.
+    sched.advance(10 * MIN);
+    daemon?.checkSchedules();
+    await untilAsync(async () => of("turn_end").length === 1);
+    const start = of("turn_start").at(-1);
+    if (start === undefined) throw new Error("the phone saw no turn_start");
+    expect(start.prompt).toBe("[scheduled sc-1 · every 10m · fire 1] check CI");
+    expect(start.schedule).toEqual({ id: "sc-1", spec: "every 10m", fire: 1, at: slot });
+    expect(of("turn_end").map((u) => u.turnId)).toEqual([start.turnId]);
+
+    // It really ran on the DAEMON's model; the LAPTOP's saw nothing.
+    expect(firedIn(witness.seen)).toEqual(["user:[scheduled sc-1 · every 10m · fire 1] check CI"]);
+    expect(firedIn(rig.initialModel.seen)).toEqual([]);
+    // Cross-cutter (§7, docs/fix/autoaccept-wake-turns.md): auto-accept is ON in
+    // this session and bought the WAKE nothing — a fired turn is never the
+    // owner's, so the desktop is never lent to it.
+    expect(witness.desktop).toEqual([false]);
+
+    // The other half of that verdict, so it is not vacuous: the phone's OWN
+    // prompt IS a person's turn, and the same switch lends it.
+    await phone.request("session/prompt", {
+      sessionId: uid,
+      turnId: "phone-1",
+      content: [{ type: "text", text: "what is the keyword?" }],
+    });
+    await untilAsync(async () => witness.desktop.length === 2);
+    expect(witness.desktop).toEqual([false, true]);
+
+    // One file, continued on the daemon: nothing was forked, nothing set aside.
+    expect(await filesIn()).toEqual([`${uid}.jsonl`]);
+    expect(await asideFiles()).toEqual([]);
+    await rig.facade.dispose();
+    connection.close();
+  });
 });
 
 describe("T4(c) local → daemon: an adopt the daemon refuses is taken back", () => {
@@ -732,7 +1264,7 @@ describe("T4(g) local → daemon: nobody can say who owns it", () => {
         takeBack: async () => {
           throw new Error("EIO");
         },
-        ownerOf: async () => "unknown" as const,
+        ownerOf: async () => ({ owner: "unknown" as const }),
       }),
       wrapDaemon: adoptRefused,
     });
@@ -930,7 +1462,7 @@ describe("T6 daemon → local: the release decides", () => {
     // Mutation: `who === "laptop"` for an `unknown` read → a worker opens a file
     // that may be the daemon's.
     const rig = await setup({
-      owner: () => ({ ownerOf: async () => "unknown" as const }),
+      owner: () => ({ ownerOf: async () => ({ owner: "unknown" as const }) }),
       wrapDaemon: (built) => ({
         ...built,
         runtime: {

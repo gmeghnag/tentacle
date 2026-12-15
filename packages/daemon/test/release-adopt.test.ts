@@ -18,7 +18,14 @@ import {
 } from "@tentacle/protocol";
 import { ToolRegistry } from "@tentacle/tools";
 import { RpcError } from "@tentacle/transport";
-import { type OwnerMarker, parseStateFile } from "../src/daemon-state-file.ts";
+import {
+  DAEMON_STATE_VERSIONS,
+  DAEMON_STATE_VERSION_OWNER,
+  DAEMON_STATE_VERSION_OWNER_CARRY,
+  type OwnerMarker,
+  encodeOwnerMarker,
+  parseStateFile,
+} from "../src/daemon-state-file.ts";
 import type { Attachment } from "../src/hosted-session.ts";
 import { SessionHost } from "../src/session-host.ts";
 import { LogSessionStore, type LogWrite } from "../src/session-log-store.ts";
@@ -87,6 +94,8 @@ function rig(
   where: string,
   store: LogSessionStore = new LogSessionStore(where),
   maxSessions?: number,
+  /** Enable the schedule table (`SessionSchedules`), for the hand-over carry's tests. */
+  scheduling?: true,
 ) {
   const errors: Error[] = [];
   const persister = new SessionPersister({
@@ -99,6 +108,7 @@ function rig(
     defaultCwd: META.cwd,
     persister,
     ...(maxSessions !== undefined ? { maxSessions } : {}),
+    ...(scheduling === true ? { schedules: {} } : {}),
     onTurnError: (e) => errors.push(e),
     createAgent: () => ({
       agent: new Agent({ model: new TurnModel(), tools: new ToolRegistry(), env }),
@@ -441,6 +451,131 @@ describe("T5 release (design 5)", () => {
     const after = await sync({ sessionId: ID, create: true });
     expect(after.code).toBe(JsonRpcErrorCode.InvalidParams);
     expect(after.message).toContain("not hosted by the daemon");
+  });
+});
+
+describe("T7 the hand-over carry (docs/feat/hop-carry-schedules.md D2/D4/D5)", () => {
+  /** One armed recurring wake, `nextAt` in the near future (nothing fires in a test). */
+  const job = () => ({
+    id: "sc-1",
+    kind: "every" as const,
+    spec: "every 10m",
+    intervalMs: 600_000,
+    prompt: "check CI",
+    createdAt: Date.now(),
+    expiresAt: Date.now() + 7 * 86_400_000,
+    nextAt: Date.now() + 600_000,
+    fires: 0,
+    failures: 0,
+    createdBy: "",
+  });
+
+  test("A7 the marker's carry is merged into the CLAIMED sidecar: the wakes and auto-accept survive, armed at the same nextAt", async () => {
+    // Mutation: `adopt` claiming without `carrying(loaded.record, loaded.carry)`
+    // → no `schedules`, `autoAccept` false, nothing armed (red).
+    const where = fresh();
+    const laptop = await laptopLog(where);
+    const wake = job();
+    await laptop.handToDaemon(ID, { schedules: [wake], autoAccept: true });
+    const { host } = rig(where, new LogSessionStore(where), undefined, true);
+    const prepared = await host.prepareOpen({ sessionId: ID, adopt: true });
+    const opened = host.open({ sessionId: ID, adopt: true }, sink().attachment, prepared);
+    // The claim's OWN unit holds them: the hand-over's commit IS the carry's.
+    const state = parseStateFile(await stateText(where), ID);
+    if (!state.ok || state.value.kind !== "unit") throw new Error("not the daemon's unit");
+    expect(state.value.sidecar.schedules?.map((s) => [s.id, s.nextAt])).toEqual([
+      ["sc-1", wake.nextAt],
+    ]);
+    expect(state.value.sidecar.autoAccept).toBe(true);
+    // And live: the table is armed at the SAME slot, the switch is on.
+    expect(
+      opened.hosted
+        .scheduleLink()
+        ?.list()
+        .map((s) => [s.id, s.nextAt]),
+    ).toEqual([["sc-1", wake.nextAt]]);
+    expect(opened.hosted.autoAccept).toBe(true);
+  });
+
+  test("R7 a release carries them into the laptop marker (v9); a session with nothing to carry stays a plain v6", async () => {
+    // Mutation: `release` writing the marker without `carryOf(record)` → the
+    // laptop's side opens with no wakes and auto-accept off (red).
+    const where = fresh();
+    const laptop = await laptopLog(where);
+    const wake = job();
+    await laptop.handToDaemon(ID, { schedules: [wake], autoAccept: true });
+    const { host } = rig(where, new LogSessionStore(where), undefined, true);
+    const prepared = await host.prepareOpen({ sessionId: ID, adopt: true });
+    const opened = host.open({ sessionId: ID, adopt: true }, sink().attachment, prepared);
+    await opened.hosted.persisted();
+    await host.release(ID, 1);
+    const marker = markerOf(await stateText(where));
+    expect(marker.host).toBe("laptop");
+    expect(marker.schemaVersion).toBe(DAEMON_STATE_VERSION_OWNER_CARRY);
+    expect(marker.carry?.schedules?.map((s) => [s.id, s.nextAt])).toEqual([["sc-1", wake.nextAt]]);
+    expect(marker.carry?.autoAccept).toBe(true);
+    // What the LAPTOP's own read of that marker answers (the hop's `ownerOf`).
+    const owner = await laptop.hopOwner(ID);
+    expect(owner.owner).toBe("laptop");
+    expect(owner.carry?.schedules?.map((s) => s.nextAt)).toEqual([wake.nextAt]);
+    expect(owner.carry?.autoAccept).toBe(true);
+
+    // Nothing armed, auto-accept off: the marker keeps the v6 shape it had.
+    const plain = fresh();
+    const bare = await adopted(plain);
+    await bare.opened.hosted.persisted();
+    await bare.host.release(ID, 1);
+    const plainMarker = markerOf(await stateText(plain));
+    expect(plainMarker.schemaVersion).toBe(DAEMON_STATE_VERSION_OWNER);
+    expect(plainMarker.carry).toBeUndefined();
+    expect((await laptopOf(plain).hopOwner(ID)).carry).toBeUndefined();
+  });
+
+  test("C1 the carry's own rules: nothing to carry is byte-identical v6, a v6 marker with a carry is refused, an unknown version refuses the file", async () => {
+    // Mutation: stamping v9 whatever the carry (`carried` hardcoded true) → the
+    // byte-identity below goes red, and an older build would refuse empty markers.
+    const head = { seq: 3, id: "e3" };
+    const v6 = encodeOwnerMarker({ id: ID, host: "laptop", logHead: head });
+    expect(encodeOwnerMarker({ id: ID, host: "laptop", logHead: head, carry: {} })).toBe(v6);
+    expect(
+      encodeOwnerMarker({ id: ID, host: "laptop", logHead: head, carry: { schedules: [] } }),
+    ).toBe(v6);
+    const parsed = parseStateFile(v6, ID);
+    expect(
+      parsed.ok && parsed.value.kind === "marker" ? parsed.value.marker.schemaVersion : 0,
+    ).toBe(DAEMON_STATE_VERSION_OWNER);
+
+    // v9 is for a NON-empty carry, and reads back with it.
+    const v9 = encodeOwnerMarker({
+      id: ID,
+      host: "laptop",
+      logHead: head,
+      carry: { autoAccept: true },
+    });
+    const got = parseStateFile(v9, ID);
+    if (!got.ok || got.value.kind !== "marker") throw new Error("v9 did not parse");
+    expect(got.value.marker.schemaVersion).toBe(DAEMON_STATE_VERSION_OWNER_CARRY);
+    expect(got.value.marker.carry).toEqual({ autoAccept: true });
+
+    // A v6 stamp carrying a `carry` is not a v6 file (never a half-load)…
+    const twinned = JSON.parse(v9) as Record<string, unknown>;
+    twinned.schemaVersion = DAEMON_STATE_VERSION_OWNER;
+    expect(parseStateFile(JSON.stringify(twinned), ID).ok).toBe(false);
+    // …and a v9 carrying NOTHING is refused (it would be a v6 twin).
+    const empty = { ...JSON.parse(v9), carry: {} };
+    expect(parseStateFile(JSON.stringify(empty), ID).ok).toBe(false);
+
+    // An older build's list stops at 8, so it reads a v9 file as UNKNOWN and
+    // refuses it — the same path this build takes on a version it never heard of.
+    expect(DAEMON_STATE_VERSION_OWNER_CARRY).toBe(9);
+    expect(DAEMON_STATE_VERSIONS.filter((v) => v < DAEMON_STATE_VERSION_OWNER_CARRY).at(-1)).toBe(
+      8,
+    );
+    const unknown = parseStateFile(JSON.stringify({ ...JSON.parse(v6), schemaVersion: 10 }), ID);
+    expect(unknown.ok).toBe(false);
+    if (!unknown.ok) {
+      expect(unknown.reason).toContain("written by another tentacle version");
+    }
   });
 });
 

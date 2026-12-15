@@ -3528,9 +3528,9 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       // store — the flips `session/open{adopt}` and `session/release` pair with,
       // and the sidecar re-read a lost answer is resolved by.
       owner: {
-        handToDaemon: (uid) => sessions.store.handToDaemon(uid),
+        handToDaemon: (uid, carry) => sessions.store.handToDaemon(uid, carry),
         takeBack: (uid, head) => sessions.store.takeBack(uid, head),
-        ownerOf: (uid) => sessions.store.ownerOf(uid),
+        ownerOf: (uid) => sessions.store.hopOwner(uid),
       },
       status: (line) => hopStatus(line),
       // No `notify`: the TUI owns the hop's outcome line (docs/fix/session-hop-live.md D2).

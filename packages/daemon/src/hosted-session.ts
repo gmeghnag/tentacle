@@ -137,6 +137,7 @@ import {
   type BrowserStatusResult,
   type CompactResult,
   DESKTOP_LEASE_OPTION,
+  type HandoverCarry,
   type HistoryCut,
   type JobOutputResult,
   type JobRow,
@@ -1464,6 +1465,13 @@ export class HostedSession implements TitleGateMember {
   private scheduleSeq = 0;
   /** The ONE schedule timer (a check at the next slot, ≤ 60 s; 0 after a turn's end). */
   private scheduleTimer: unknown = null;
+  /**
+   * Held for a hand-over (docs/feat/hop-carry-schedules.md D3): the table stays
+   * but nothing fires and no timer is armed, so the table that moves to the
+   * target was the last word here. `false` re-arms it (an overdue slot catches
+   * up ONCE).
+   */
+  private held = false;
   /** The last `schedules` list emitted (or the initial one): what the cut records. */
   private lastSchedules: readonly ScheduleRow[] = [];
   /** The last `workflows` list emitted: what the cut records. */
@@ -5691,6 +5699,44 @@ export class HostedSession implements TitleGateMember {
     };
   }
 
+  /**
+   * Pause (`on`) or resume the armed wakes of this session
+   * (docs/feat/hop-carry-schedules.md D3): the state a hand-over carries out of
+   * here, and the source never fires it. `on` disarms the timer and answers the
+   * table and auto-accept AS OF the hold (empty when there is nothing to move);
+   * `off` re-arms the SAME table (an overdue slot catches up ONCE).
+   */
+  hold(on: boolean): HandoverCarry {
+    if (!on) {
+      this.held = false;
+      this.armSchedules();
+      return {};
+    }
+    this.held = true;
+    this.disarmSchedules();
+    return {
+      ...(this.scheduleTable.length > 0 ? { schedules: [...this.scheduleTable] } : {}),
+      ...(this.autoAccept ? { autoAccept: true as const } : {}),
+    };
+  }
+
+  /**
+   * The wakes a hand-over CARRIED into this created session
+   * (`session/open{schedules}`, docs/feat/hop-carry-schedules.md D5): applied
+   * before its first turn, exactly like a reload's `restored.schedules` — the
+   * counter is seeded from them and an overdue slot catches up ONCE.
+   */
+  seedSchedules(jobs: readonly ScheduledJob[]): void {
+    if (this.closed || jobs.length === 0) {
+      return;
+    }
+    this.scheduleTable = [...jobs];
+    this.scheduleSeq = scheduleSeqSeed(this.session.messages, this.scheduleTable);
+    this.lastSchedules = scheduleRows(this.scheduleTable);
+    this.cut = { ...this.cut, schedules: this.lastSchedules };
+    this.armSchedules();
+  }
+
   /** A new table: the write (synchronous capture), the list, the timer. */
   private scheduleChanged(table: readonly ScheduledJob[]): void {
     this.scheduleTable = table;
@@ -5708,7 +5754,7 @@ export class HostedSession implements TitleGateMember {
    * a dead model instead). Re-arms the timer last, whatever happened.
    */
   checkSchedules(): void {
-    if (this.scheduling === undefined || this.closed) {
+    if (this.scheduling === undefined || this.closed || this.held) {
       return;
     }
     // The same pure gate as the job-exit wake, with the slot as its only input
@@ -5896,11 +5942,12 @@ export class HostedSession implements TitleGateMember {
   /**
    * Arm the ONE timer for the next check: at the next slot, ≤ 60 s; a full
    * interval while the slot is held (never a 0 ms spin — `kickSchedules` checks
-   * at the turn's end). Nothing armed for an empty table or a closed session.
+   * at the turn's end). Nothing armed for an empty table, a closed session, or
+   * one HELD for a hand-over (`hold`, D3).
    */
   private armSchedules(delayMs?: number): void {
     this.disarmSchedules();
-    if (this.scheduling === undefined || this.closed) {
+    if (this.scheduling === undefined || this.closed || this.held) {
       return;
     }
     const delay =

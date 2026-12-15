@@ -391,9 +391,9 @@ test("a facade started at the daemon place DETACHES on dispose, never closes", a
     shared: rig.shared,
     load: (uid) => rig.store.load(uid),
     owner: {
-      handToDaemon: (uid) => rig.store.handToDaemon(uid),
+      handToDaemon: (uid, carry) => rig.store.handToDaemon(uid, carry),
       takeBack: (uid, head) => rig.store.takeBack(uid, head),
-      ownerOf: (uid) => rig.store.ownerOf(uid),
+      ownerOf: (uid) => rig.store.hopOwner(uid),
     },
     build: rig.build,
     status: () => {},

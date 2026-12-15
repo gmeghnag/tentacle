@@ -120,6 +120,8 @@ import {
   DetachResultSchema,
   EnqueueParamsSchema,
   EnqueueResultSchema,
+  HandoverCarrySchema,
+  HoldParamsSchema,
   InitializeParamsSchema,
   InitializeResultSchema,
   JobKillParamsSchema,
@@ -224,6 +226,12 @@ export const Method = {
    * Refused with `ReleaseRefused` while anything is live on it.
    */
   Release: "session/release",
+  /**
+   * Pause / resume a session's armed scheduled wakes across a hand-over
+   * (docs/feat/hop-carry-schedules.md D3). `on` answers the carry AS OF the
+   * hold; `off` re-arms the same table. Used only on the in-process worker.
+   */
+  Hold: "session/hold",
   Prompt: "session/prompt",
   Compact: "session/compact",
   /** Reset the conversation in place; background work stays (docs/feat/clear-keeps-jobs.md). */
@@ -513,6 +521,7 @@ export const RequestSchemas: Readonly<Record<MethodName, RequestSchema>> = {
   [Method.SessionDelete]: { params: DeleteParamsSchema, result: DeleteResultSchema },
   [Method.Unarchive]: { params: UnarchiveParamsSchema, result: UnarchiveResultSchema },
   [Method.Release]: { params: ReleaseParamsSchema, result: ReleaseResultSchema },
+  [Method.Hold]: { params: HoldParamsSchema, result: HandoverCarrySchema },
   [Method.Prompt]: { params: PromptParamsSchema, result: PromptResultSchema },
   [Method.Compact]: { params: CompactParamsSchema, result: CompactResultSchema },
   [Method.Clear]: { params: ClearParamsSchema, result: ClearResultSchema },

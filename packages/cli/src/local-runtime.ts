@@ -54,6 +54,7 @@ import {
   type ArtifactMeta,
   type DocumentContent,
   DomainErrorCode,
+  type HandoverCarry,
   type McpServerStatus,
   type MessageAttachmentBlocks,
   type SessionSettings,
@@ -156,7 +157,11 @@ export interface LocalRuntime {
    */
   openSeeded(
     record?: SessionRecord | null,
-    opts?: { readonly claim?: boolean },
+    opts?: {
+      readonly claim?: boolean;
+      /** The carry a daemon release wrote into the marker (D5): wakes + auto-accept. */
+      readonly carry?: HandoverCarry;
+    },
   ): Promise<PersistingController>;
   /**
    * Open the session `id` this laptop HANDED to the daemon
@@ -175,6 +180,13 @@ export interface LocalRuntime {
    * re-reads the sidecar.
    */
   releaseOwn(id: string): Promise<void>;
+  /**
+   * Pause (`on`) or resume this session's armed scheduled wakes on the worker
+   * (docs/feat/hop-carry-schedules.md D3): `on` answers the carry AS OF the
+   * hold, `off` re-arms the same table. A session this runtime does not hold
+   * rejects (`UnknownSession`).
+   */
+  hold(id: string, on: boolean): Promise<HandoverCarry>;
   /**
    * The quit of a client of a shared session: one last read-back of every open
    * session (a foreign turn is saved only at its end), the pending saves, then
@@ -1545,6 +1557,8 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
 
   let seed = deps.resume;
   let firstId = deps.sessionId;
+  /** The carry the NEXT `createSession` seeds (a hop's `openSeeded`, D5). */
+  let createCarry: HandoverCarry | undefined;
   /** The session `attachTo` opened: the next `createSession` hands it out. */
   let attached: PersistingController | null = null;
   const closeIfLast = deps.shared === true;
@@ -1556,6 +1570,7 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
     attach: boolean | "adopt",
     adoptTurn?: string,
     reopen?: true,
+    carry?: HandoverCarry,
   ): PersistingController => {
     // The first save's stamp, kept by every later one (a fresh session has no
     // record: recordFromSnapshot stamps "now", and that value is then reused).
@@ -1583,6 +1598,9 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
               // The published apps come back (offline) to THIS laptop's worker
               // only: a laptop's records never go to another daemon (§7).
               ...(deps.keepArtifacts === true && record?.apps ? { apps: record.apps } : {}),
+              // The wakes a hand-over carried in (docs/feat/hop-carry-schedules.md
+              // D5): they re-arm on THIS worker at the SAME `nextAt`.
+              ...(carry?.schedules !== undefined ? { schedules: carry.schedules } : {}),
             },
           )
         : client.newSession(undefined, uid, undefined, {
@@ -1592,6 +1610,11 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
             },
             closeIfLast,
           });
+    // The auto-accept a hand-over carried in (D6): seeded for the create this
+    // open makes. A host that does not SHARE it keeps it off, and the hop says so.
+    if (attach === false && carry !== undefined) {
+      session.seedAutoAccept(carry.autoAccept === true);
+    }
     const controller = persistingController(
       session,
       (_messages, _latest, back) => {
@@ -1699,9 +1722,11 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
     }
     const record = seed;
     seed = null; // only the first session resumes; /clear starts fresh
+    const carry = createCarry;
+    createCarry = undefined;
     const uid = record?.id ?? firstId ?? crypto.randomUUID();
     firstId = undefined;
-    return build(uid, record, false);
+    return build(uid, record, false, undefined, undefined, carry);
   };
   const controllers = new Set<PersistingController>();
   const allFlushed = (): Promise<void> =>
@@ -1798,6 +1823,9 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
       if (record !== undefined) {
         seed = record;
       }
+      if (opts.carry !== undefined) {
+        createCarry = opts.carry;
+      }
       const controller = createSession();
       try {
         await controller.openSeeded();
@@ -1829,6 +1857,7 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
       return controller;
     },
     releaseOwn: (id) => client.releaseSession(id),
+    hold: (id, on) => client.holdSession(id, on),
     quit: async (opts = {}) => {
       // A close that ends a running turn needs nothing more here: that turn has
       // no `turn_end` in the saved log, so it is closed when the file is loaded

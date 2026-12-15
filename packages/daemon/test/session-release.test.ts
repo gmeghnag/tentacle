@@ -26,13 +26,18 @@ describe("releaseRefusal (D7)", () => {
     ["attached", { others: 1 }],
     ["children", { children: 1 }],
     ["jobs", { jobs: 1 }],
-    ["schedules", { schedules: 1 }],
   ];
   for (const [reason, patch] of cases) {
     test(`"${reason}" alone refuses with its own reason`, () => {
       expect(releaseRefusal({ ...idle, ...patch })).toBe(reason);
     });
   }
+
+  // docs/feat/hop-carry-schedules.md D5: the wakes MOVE with the session now
+  // (they ride the marker), so an armed schedule is no reason to refuse.
+  test("an armed schedule no longer refuses — the wakes move with the session", () => {
+    expect(releaseRefusal({ ...idle, schedules: 3 })).toBeNull();
+  });
 
   test("every reason has a message, and the order is the list's (a turn wins)", () => {
     for (const reason of RELEASE_REFUSED_REASONS) {

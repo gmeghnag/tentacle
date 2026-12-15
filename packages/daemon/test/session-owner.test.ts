@@ -78,7 +78,10 @@ interface Row {
   readonly file?: { readonly kind: "unit" | "marker"; readonly host?: "daemon" | "laptop" };
 }
 
-const UNKNOWN_VERSION = /state file schemaVersion 9 is not 1 or 2 or 3 or 4 or 5 or 6 or 7 or 8/;
+// 9 is the hand-over carry marker (docs/feat/hop-carry-schedules.md D2), so the
+// unknown version is 10 — the NEXT one, whatever it becomes.
+const UNKNOWN_VERSION =
+  /state file schemaVersion 10 is not 1 or 2 or 3 or 4 or 5 or 6 or 7 or 8 or 9/;
 
 /**
  * Every version's content lives in its own suite (attachments-store,
@@ -118,7 +121,7 @@ const ROWS: readonly Row[] = [
   },
   {
     name: "a future version",
-    read: text(unit(9)),
+    read: text(unit(10)),
     action: "refuse",
     write: "unreadable",
     reason: UNKNOWN_VERSION,

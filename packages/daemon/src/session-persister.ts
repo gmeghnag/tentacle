@@ -30,7 +30,7 @@ import { randomUUID } from "node:crypto";
 import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { encodeTitle, isValidSessionId } from "@tentacle/agent";
-import type { ArtifactMeta, LogCursor } from "@tentacle/protocol";
+import type { ArtifactMeta, HandoverCarry, LogCursor } from "@tentacle/protocol";
 import type { AttachmentDisk } from "./attachment-store.ts";
 import {
   type DaemonSidecar,
@@ -124,10 +124,16 @@ export interface PersisterOptions {
 /**
  * A session read back by `load`: the rebuilt record, or why it cannot be used.
  * `marker` is present when the state file was an ownership marker (a session
- * the laptop handed over): its `logHead`, which `adopt`'s claim compares against.
+ * the laptop handed over): its `logHead`, which `adopt`'s claim compares against,
+ * and the hand-over `carry` it wrote (docs/feat/hop-carry-schedules.md D2).
  */
 export type LoadedRecord =
-  | { readonly ok: true; readonly record: DaemonSessionRecord; readonly marker?: LogCursor }
+  | {
+      readonly ok: true;
+      readonly record: DaemonSessionRecord;
+      readonly marker?: LogCursor;
+      readonly carry?: HandoverCarry;
+    }
   | { readonly ok: false; readonly reason: string; readonly missingState?: true };
 
 /**
@@ -139,6 +145,35 @@ export type LoadedRecord =
 export type AdoptedRecord =
   | { readonly ok: true; readonly record: DaemonSessionRecord }
   | { readonly ok: false; readonly reason: string; readonly takenBack?: true };
+
+/** The hand-over carry a daemon record would move with it (`undefined` when there is nothing). */
+function carryOf(record: DaemonSessionRecord): HandoverCarry | undefined {
+  const schedules = record.schedules ?? [];
+  if (schedules.length === 0 && record.autoAccept !== true) {
+    return undefined;
+  }
+  return {
+    ...(schedules.length > 0 ? { schedules } : {}),
+    ...(record.autoAccept === true ? { autoAccept: true as const } : {}),
+  };
+}
+
+/** `record` with a hand-over carry merged in — what the adopting daemon CLAIMS (D4). */
+function carrying(
+  record: DaemonSessionRecord,
+  carry: HandoverCarry | undefined,
+): DaemonSessionRecord {
+  if (carry === undefined) {
+    return record;
+  }
+  return {
+    ...record,
+    ...(carry.schedules !== undefined && carry.schedules.length > 0
+      ? { schedules: carry.schedules }
+      : {}),
+    ...(carry.autoAccept === true ? { autoAccept: true } : {}),
+  };
+}
 
 /** What an archived session is indexed by (`loadState`): the header and the state file, no history. */
 export interface ArchivedMeta {
@@ -292,11 +327,15 @@ export class SessionPersister {
       return { record: null, written: Promise.resolve(false) };
     }
     const { record, log, from } = captured;
+    // The carry rides the marker, the hand-over's commit record
+    // (docs/feat/hop-carry-schedules.md D5): the armed wakes and auto-accept
+    // the laptop's side of this hop re-arms. Empty → a plain v6 marker.
     const marker = encodeOwnerMarker({
       id,
       host: "laptop",
       logHead: record.logHead,
       ...(record.title !== undefined ? { title: record.title } : {}),
+      ...(carryOf(record) !== undefined ? { carry: carryOf(record) } : {}),
     });
     return {
       record,
@@ -528,7 +567,12 @@ export class SessionPersister {
       if (!rebuilt.ok) {
         return { ok: false, reason: rebuilt.reason };
       }
-      return { ok: true, record: rebuilt.value, marker: state.marker.logHead };
+      return {
+        ok: true,
+        record: rebuilt.value,
+        marker: state.marker.logHead,
+        ...(state.marker.carry !== undefined ? { carry: state.marker.carry } : {}),
+      };
     }
     const rebuilt = rebuild(parsed, state.sidecar, this.sameProject());
     return rebuilt.ok ? { ok: true, record: rebuilt.value } : { ok: false, reason: rebuilt.reason };
@@ -551,15 +595,19 @@ export class SessionPersister {
     if (loaded.marker === undefined) {
       return { ok: false, reason: "its state file is not a hand-over from the laptop" };
     }
+    // The carry the laptop wrote into that marker (D4): merged BEFORE the claim,
+    // so the claim's unit — the hand-over's commit — is what holds the wakes and
+    // the auto-accept. `restore` then arms them with the SAME `nextAt`.
+    const record = carrying(loaded.record, loaded.carry);
     try {
-      await this.opts.store.claim(id, loaded.marker, encodeSidecar(sidecarOf(loaded.record)));
+      await this.opts.store.claim(id, loaded.marker, encodeSidecar(sidecarOf(record)));
     } catch (error) {
       if (error instanceof OwnerRefusedError) {
         return { ok: false, reason: "taken back by the laptop", takenBack: true };
       }
       return { ok: false, reason: asError(error).message };
     }
-    return { ok: true, record: loaded.record };
+    return { ok: true, record };
   }
 
   /**

@@ -247,6 +247,10 @@ export function workerSessionHost(
     // A resume's records come from the laptop's log (`session/open{apps}`).
     ...(apps ? { apps } : {}),
     acceptsAppsSeed: true,
+    // The wakes a `/remote-control` hand-over carries BACK from the daemon
+    // (docs/feat/hop-carry-schedules.md D5): only this host takes them, under
+    // its OWN `schedules.*` limits (the same table its link armed).
+    acceptsSchedulesSeed: true,
     // The client's own build: no skew possible, named for completeness.
     identity: { tentacle: deps.version, kind: "worker" },
     newSessionSkills: () => skillScan.newSession(),

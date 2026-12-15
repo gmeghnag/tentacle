@@ -10,6 +10,7 @@ import {
   SCHEDULE_ID_PREFIX,
   type ScheduleEnd,
   type ScheduleLast,
+  type ScheduleLimits,
   type ScheduleOutcome,
   type ScheduleWorkflowTarget,
   type ScheduledJob,
@@ -173,7 +174,16 @@ function parseLast(value: unknown): ScheduleLast | null {
  */
 export function parseScheduleRecords(
   value: unknown,
-  options: { readonly workflowTargets?: boolean } = {},
+  options: {
+    readonly workflowTargets?: boolean;
+    /**
+     * The CREATE limits of the host taking the table (defaults: none). Given,
+     * a table it would never have created is refused whole: more jobs than
+     * `maxJobs`, or an `every` faster than `minIntervalMs` — a client-supplied
+     * seed must never arm a wake the `schedule` tool would have refused.
+     */
+    readonly limits?: Pick<ScheduleLimits, "maxJobs" | "minIntervalMs">;
+  } = {},
 ): ScheduledJob[] | null {
   if (!Array.isArray(value)) {
     return null;
@@ -204,6 +214,13 @@ export function parseScheduleRecords(
     // `every` needs its interval (the slot arithmetic); a one-shot has none.
     const every = raw.kind === "every";
     if (every ? !(isStamp(raw.intervalMs) && raw.intervalMs > 0) : raw.intervalMs !== undefined) {
+      return null;
+    }
+    if (
+      every &&
+      options.limits !== undefined &&
+      (raw.intervalMs as number) < options.limits.minIntervalMs
+    ) {
       return null;
     }
     // `daily` needs its wall-clock time; no other kind carries one.
@@ -242,6 +259,9 @@ export function parseScheduleRecords(
       failures: raw.failures,
       createdBy: raw.createdBy,
     });
+  }
+  if (options.limits !== undefined && jobs.length > options.limits.maxJobs) {
+    return null;
   }
   return jobs;
 }

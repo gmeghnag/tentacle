@@ -40,6 +40,7 @@ import {
   type QueueState,
   type ScheduleDeleteResult,
   type ScheduleRow,
+  type ScheduledJobWire,
   type SeedTitle,
   type SendNowMessage,
   type SendNowTarget,
@@ -320,6 +321,8 @@ export class RemoteSession implements SessionStreamListener {
   private readonly seedCaps: SessionCapabilitiesWire | undefined;
   /** The resumed record's published apps: the worker's create brings them back offline. */
   private readonly seedApps: readonly AppRecord[] | undefined;
+  /** The wakes a hand-over carried in (docs/feat/hop-carry-schedules.md D5). */
+  private readonly seedSchedules: readonly ScheduledJobWire[] | undefined;
   private id: string | null = null;
   /** The in-flight `session/open` of the first `send`, until `id` is known. */
   private opening: Promise<string> | null = null;
@@ -498,9 +501,11 @@ export class RemoteSession implements SessionStreamListener {
     daemonWakes = false,
     seedCapabilities?: SessionCapabilitiesWire,
     seedApps?: readonly AppRecord[],
+    seedSchedules?: readonly ScheduledJobWire[],
   ) {
     this.client = client;
     this.seedApps = seedApps;
+    this.seedSchedules = seedSchedules;
     this.seedMessages = seedMessages;
     this.desiredId = desiredId;
     this.seedTitle = seedTitle;
@@ -526,10 +531,16 @@ export class RemoteSession implements SessionStreamListener {
   /**
    * The value the NEXT session this client CREATES starts with
    * (`OpenParams.autoAccept`, docs/feat/session-auto-accept.md D5): a `/clear`
-   * fork, a new session, a hop target. A no-op when the session is not shared.
+   * fork, a new session, a hop target. A no-op when this client's daemon does
+   * not SHARE it.
+   *
+   * The gate is the client's TRUST bit, never the link's `shared()`: that also
+   * needs the daemon's first snapshot, and a hop's freshly built target has
+   * opened nothing yet — the seed must ride the very open it is meant for
+   * (docs/feat/hop-carry-schedules.md D5/D6, `openSeeded{carry}`).
    */
   seedAutoAccept(on: boolean): void {
-    if (this.autoAccept.shared()) {
+    if (this.client.sharedAutoAccept) {
       this.client.seedAutoAcceptOnCreate(on);
     }
   }
@@ -995,6 +1006,7 @@ export class RemoteSession implements SessionStreamListener {
           this.seedTitle,
           this.seedCaps,
           this.seedApps,
+          this.seedSchedules,
         )
         .then(
           async (sessionId) => {
