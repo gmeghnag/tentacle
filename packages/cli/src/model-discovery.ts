@@ -159,13 +159,21 @@ const perLoad = new WeakMap<object, CliModelDiscovery>();
 export function modelDiscoveryFor(
   config: Pick<TentacleConfig, "providers" | "providerKeys">,
 ): CliModelDiscovery {
-  let discovery = perLoad.get(config.providers);
+  // A partial config (a test fixture, an old-shape load) may lack `providers`:
+  // a WeakMap key and `Object.entries` must both take an object.
+  const key: object | undefined =
+    typeof config.providers === "object" && config.providers !== null
+      ? config.providers
+      : undefined;
+  let discovery = key === undefined ? undefined : perLoad.get(key);
   if (discovery === undefined) {
     discovery = createModelDiscovery({
-      providers: config.providers,
+      providers: config.providers ?? {},
       ...(config.providerKeys !== undefined ? { keys: config.providerKeys } : {}),
     });
-    perLoad.set(config.providers, discovery);
+    if (key !== undefined) {
+      perLoad.set(key, discovery);
+    }
   }
   return discovery;
 }

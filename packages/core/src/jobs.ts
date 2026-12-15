@@ -90,6 +90,33 @@ export interface JobTail {
   readonly truncated: boolean;
 }
 
+/**
+ * A command started for a FOREGROUND tool call but OWNED by the job registry
+ * (docs/fix/shell-timeout-to-job.md D1): the registry spawns it and drains its
+ * streams from the first byte, so a run that outlives the call's limit can be
+ * moved to a background job without a restart, a gap or a duplicate.
+ *
+ * Optional, like the other additions to `JobController`: a controller (or test
+ * fake) that omits `startForeground` keeps today's behaviour (the caller falls
+ * back to `ExecutionEnvironment.exec`).
+ */
+export interface ForegroundRun {
+  readonly pid?: number;
+  /**
+   * Exit AND both streams closed (exec's own end condition); stdout/stderr
+   * whole and separate, like `ExecResult`; `exitCode` null = killed by signal.
+   */
+  readonly done: Promise<{ stdout: string; stderr: string; exitCode: number | null }>;
+  /**
+   * Register it as a background job NOW (`onStart` fires). Returns the job and
+   * the output so far (arrival order; the read cursor moves past it), or
+   * undefined once `done` has settled or it was killed. Synchronous.
+   */
+  promote(meta?: JobMeta): { job: BackgroundJob; output: string } | undefined;
+  /** Kill the run's whole kill unit (abort path). */
+  kill(): boolean;
+}
+
 export interface JobController {
   /**
    * Launch a command in the background; returns immediately.
@@ -99,6 +126,13 @@ export interface JobController {
    * Optional and additive: a caller that has none passes nothing.
    */
   start(command: string, options?: ExecOptions, meta?: JobMeta): BackgroundJob;
+  /**
+   * Start a command for a FOREGROUND call, already drained by this registry so
+   * it can be promoted to a background job later (see `ForegroundRun`).
+   * Optional: without it the caller runs the command through
+   * `ExecutionEnvironment.exec` and a limit still kills it.
+   */
+  startForeground?(command: string, options?: ExecOptions, meta?: JobMeta): ForegroundRun;
   /**
    * The job plus any output captured since the previous read (so a caller
    * polling a chatty server sees only what is new). Undefined if `id` is

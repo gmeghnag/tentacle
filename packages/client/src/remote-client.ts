@@ -627,6 +627,37 @@ export interface NamedModels {
   resolve(name: string): ModelProvider | "unavailable" | undefined;
 }
 
+/** What a container session's `/model` switch resolved to (docs/fix/model-switch-in-pod.md D1). */
+export interface PodSwitchTarget {
+  /** The model id the next turn goes to, and its window. */
+  readonly model: string;
+  readonly contextWindow: number;
+  /** The settings to send with `session/update_settings` (carried keys + the pick's window). */
+  readonly settings: SessionSettings;
+}
+
+/** A container session's `/profile` target (D5). */
+export interface PodProfileTarget extends PodSwitchTarget {
+  /** Fields this profile cannot reach a pod session: kept from the run's start. */
+  readonly kept: readonly string[];
+}
+
+/**
+ * A container session's `/model` and `/profile`, decided and applied ON THIS
+ * LAPTOP (docs/fix/model-switch-in-pod.md D1): `run`/`attach` inject it beside
+ * the model provider; nothing else does. The pod learns only the window, and a
+ * model name never reaches this interface (AGENTS §7: the pod cannot select).
+ */
+export interface PodModelSwitches {
+  catalogue(sessionId: string | undefined, wait: boolean): Promise<ModelsResult>;
+  prepare(sessionId: string, pick: ModelPick): Promise<PodSwitchTarget>;
+  commit(sessionId: string, pick: ModelPick): SetModelResult;
+  provider(sessionId: string | undefined): ModelProvider | undefined;
+  profiles(sessionId: string | undefined, wait: boolean): Promise<ProfilesResult>;
+  prepareProfile(sessionId: string, name: string | null): Promise<PodProfileTarget>;
+  commitProfile(sessionId: string, name: string | null): SetProfileResult;
+}
+
 /** Refused names reported to the laptop's log, so a hostile pod cannot flood it. */
 const MAX_REFUSED_NAMES_LOGGED = 16;
 
@@ -747,6 +778,8 @@ export interface RemoteClientOptions {
    * never sent: `connect` and the worker do not carry anything.
    */
   readonly sessionSettings?: SessionSettings;
+  /** A container session's `/model` and `/profile`, decided on this laptop (D1). */
+  readonly podModels?: PodModelSwitches;
   /**
    * This laptop's `tools.enabled` off set (docs/feat/tool-toggles.md D5),
    * unioned into every session this client CREATES (`OpenParams.capabilities`):
@@ -1239,6 +1272,14 @@ export class RemoteClient {
   private readonly laptopTexts = new Map<string, string>();
   private readonly titleModelProvider?: ModelProvider;
   private readonly namedModels?: NamedModels;
+  /**
+   * A container session's `/model` + `/profile` (docs/fix/model-switch-in-pod.md
+   * D1): absent on every runtime but `run`/`attach`. Public — `RemoteSession`
+   * drives it.
+   */
+  readonly podModels?: PodModelSwitches;
+  /** The settings this client last sent per session, so its own pick is not read as drift (D3). */
+  private readonly sentSettings = new Map<string, SessionSettings>();
   /** The refused names already told to `onError` (bounded). */
   private readonly refusalsLogged = new Set<string>();
   /** `{ settings }`, or nothing: spread into each frame that may create a session. */
@@ -1367,6 +1408,9 @@ export class RemoteClient {
     }
     if (options.namedModels) {
       this.namedModels = options.namedModels;
+    }
+    if (options.podModels) {
+      this.podModels = options.podModels;
     }
     this.carried = options.sessionSettings ? { settings: options.sessionSettings } : {};
     this.baseDisabledTools = options.baseDisabledTools ?? [];
@@ -2556,13 +2600,33 @@ export class RemoteClient {
    * sending nothing, when this client carries nothing (`connect`, the worker).
    * An older daemon → `MethodNotFound`, worded.
    */
-  updateSettings(sessionId: string): Promise<UpdateSettingsResult> {
-    const settings = this.carried.settings;
+  updateSettings(
+    sessionId: string,
+    settingsOverride?: SessionSettings,
+  ): Promise<UpdateSettingsResult> {
+    const settings = settingsOverride ?? this.settingsFor(sessionId).settings;
     if (!settings) {
       return Promise.reject(new Error("this client carries no settings to apply"));
     }
     const id = crypto.randomUUID();
     this.ownSettingsIds.add(id);
+    // Recorded before the call, so the sync it triggers compares against it (D3).
+    // Rolled back unless the pod took it: an expected setting the pod never
+    // applied would hide the drift (a dropped call may still have landed — then
+    // the report differs from this and the notice surfaces it).
+    const previous = this.sentSettings.get(sessionId);
+    this.sentSettings.set(sessionId, settings);
+    const rollback = (): void => {
+      // A later call may have recorded its own in the meantime: keep that one.
+      if (this.sentSettings.get(sessionId) !== settings) {
+        return;
+      }
+      if (previous === undefined) {
+        this.sentSettings.delete(sessionId);
+      } else {
+        this.sentSettings.set(sessionId, previous);
+      }
+    };
     return this.sessionCall(
       sessionId,
       Method.UpdateSettings,
@@ -2579,10 +2643,12 @@ export class RemoteClient {
         }
         if (!result.applied) {
           this.ownSettingsIds.delete(id); // nothing was emitted
+          rollback();
         }
         return result;
       },
       (error: unknown) => {
+        rollback();
         // The daemon's own refusal: no update will carry this id.
         if (error instanceof RpcError && REFUSALS.has(error.code)) {
           this.ownSettingsIds.delete(id);
@@ -2596,6 +2662,17 @@ export class RemoteClient {
         throw error;
       },
     );
+  }
+
+  /** The settings this client last applied to `sessionId` (a pod switch's window included). */
+  settingsSentTo(sessionId: string): SessionSettings | undefined {
+    return this.sentSettings.get(sessionId);
+  }
+
+  /** What a session this client re-creates should be built with: what it last applied, else what it carries. */
+  private settingsFor(sessionId: string): { readonly settings?: SessionSettings } {
+    const settings = this.sentSettings.get(sessionId) ?? this.carried.settings;
+    return settings === undefined ? {} : { settings };
   }
 
   /**
@@ -5104,8 +5181,9 @@ export class RemoteClient {
         ...(messages.length > 0 ? { messages, ...this.logBaseOf(entry) } : { create: true }),
         // Our copy of its chosen title: a recreate is never regenerated over a rename.
         ...(entry.title ? { title: entry.title } : {}),
-        // Nothing was persisted: the laptop that recreates it decides.
-        ...this.carried,
+        // Nothing was persisted: the laptop that recreates it decides, with
+        // the window this session last applied (a pod switch's), not the start's.
+        ...this.settingsFor(entry.id),
         ...this.takeSeedAutoAccept(),
         // The switches it had (docs/feat/session-capabilities.md S3b): a lost
         // worker never turns everything back on.
@@ -5632,7 +5710,12 @@ export class RemoteClient {
     params: ModelCountTokensParams,
     signal?: AbortSignal,
   ): Promise<ModelCountTokensResult> {
-    const model = this.servingModel(Method.ModelCountTokens, undefined);
+    const model = this.servingModel(
+      Method.ModelCountTokens,
+      undefined,
+      undefined,
+      params.sessionId,
+    );
     // The same 2 s cap as the daemon's own count (`countTokensBounded`): a hung
     // endpoint never holds the pod's request, nor `servingCall`, nor a quit.
     const tokens = await countTokensBounded(
@@ -5655,7 +5738,12 @@ export class RemoteClient {
   ): Promise<ModelStreamResult> {
     // A named call has the main model's exposure: no laptop-side limit and the
     // request as sent (owner Q1 (c), docs/feat/models-map-pod.md F7).
-    const model = this.servingModel(Method.ModelStream, params.purpose, params.model);
+    const model = this.servingModel(
+      Method.ModelStream,
+      params.purpose,
+      params.model,
+      params.sessionId,
+    );
     const events: WireStreamEvent[] = [];
     try {
       // The link's signal too: a dead pod must leave the local line (S3-B).
@@ -5767,11 +5855,15 @@ export class RemoteClient {
    * published it (`namedModels`, from its own config): this is the gate on what
    * a pod can reach; whatever the pod daemon checks first is UX (AGENTS §7).
    * The laptop decides, never the pod.
+   *
+   * `sessionId` is the session whose turn it is (the pod daemon stamps it, D2):
+   * a committed switch on that session is served ahead of the run's own model.
    */
   private servingModel(
     method: string,
     purpose: ModelPurpose | undefined,
     name?: string,
+    sessionId?: string,
   ): ModelProvider {
     if (!this.modelProvider) {
       throw new RpcError(JsonRpcErrorCode.MethodNotFound, `no local model to serve ${method}`);
@@ -5793,7 +5885,8 @@ export class RemoteClient {
       return served;
     }
     if (purpose !== "title") {
-      return this.modelProvider;
+      // The session's OWN laptop-held switch (a committed pick), never a pod-supplied name.
+      return this.podModels?.provider(sessionId) ?? this.modelProvider;
     }
     if (!this.titleModelProvider) {
       throw new RpcError(
@@ -5822,7 +5915,12 @@ export class RemoteClient {
     params: ModelStreamChunkedParams,
     context: RequestContext,
   ): Promise<ModelStreamChunkedResult> {
-    const model = this.servingModel(Method.ModelStreamChunked, params.purpose, params.model);
+    const model = this.servingModel(
+      Method.ModelStreamChunked,
+      params.purpose,
+      params.model,
+      params.sessionId,
+    );
     const signal = context.signal;
     const id = String(context.id);
     // Coalesce into batches (see MODEL_STREAM_COALESCE_MS): one frame per

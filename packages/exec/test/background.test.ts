@@ -8,6 +8,8 @@ function fakeHandle(): {
   emitOut: (s: string) => void;
   emitErr: (s: string) => void;
   finish: (code: number | null) => void;
+  /** Resolve `exited` WITHOUT closing the pipes (a `cmd &` grandchild holds them). */
+  exitOnly: (code: number | null) => void;
   killed: () => boolean;
 } {
   let outCtl!: ReadableStreamDefaultController<Uint8Array>;
@@ -54,6 +56,10 @@ function fakeHandle(): {
       resolve(code);
     },
     killed: () => wasKilled,
+    exitOnly: (code) => {
+      done = true;
+      resolve(code);
+    },
   };
 }
 
@@ -453,6 +459,82 @@ describe("BackgroundJobs", () => {
     };
     const jobs = new BackgroundJobs(env);
     expect(() => jobs.start("x")).toThrow("background execution is not supported");
+  });
+
+  describe("startForeground (docs/fix/shell-timeout-to-job.md)", () => {
+    test("7. a hidden run is invisible; promote registers it once, then onExit", async () => {
+      const fake = fakeHandle();
+      const jobs = new BackgroundJobs(envWith(fake.handle));
+      const events: string[] = [];
+      jobs.onStart((j) => events.push(`start:${j.id}`));
+      jobs.onExit((j) => events.push(`exit:${j.id}`));
+      jobs.onOutput((id) => events.push(`out:${id}`));
+
+      const run = jobs.startForeground("build", {}, { callId: "call_7" });
+      expect(run.pid).toBe(4242);
+      fake.emitOut("a\n");
+      await tick();
+      // Hidden: no row, no id, no listener fired.
+      expect(jobs.list()).toEqual([]);
+      expect(jobs.read("bg-1")).toBeUndefined();
+      expect(events).toEqual([]);
+
+      const promoted = run.promote();
+      expect(promoted?.job.id).toBe("bg-1");
+      expect(promoted?.job.callId).toBe("call_7");
+      // Everything so far, exactly once; the cursor now sits past it.
+      expect(promoted?.output).toBe("a\n");
+      expect(events).toEqual(["start:bg-1"]);
+      expect(jobs.list().length).toBe(1);
+
+      fake.emitOut("b\n");
+      await tick();
+      expect(events).toEqual(["start:bg-1", "out:bg-1"]);
+      expect(jobs.read("bg-1")?.output).toBe("b\n");
+
+      fake.finish(0);
+      await tick();
+      expect(events).toEqual(["start:bg-1", "out:bg-1", "exit:bg-1"]);
+    });
+
+    test("7b. a leader that exited while hidden still reports its exit, once, at promotion", async () => {
+      const fake = fakeHandle();
+      const jobs = new BackgroundJobs(envWith(fake.handle));
+      const events: string[] = [];
+      jobs.onStart(() => events.push("start"));
+      jobs.onExit((j) => events.push(`exit:${j.exitCode}`));
+
+      const run = jobs.startForeground("cmd &");
+      fake.exitOnly(0);
+      await tick();
+      expect(events).toEqual([]);
+
+      const promoted = run.promote();
+      expect(promoted?.job.status).toBe("exited");
+      expect(events).toEqual(["start", "exit:0"]);
+    });
+
+    test("8. promote after `done` is undefined; dispose kills a hidden run", async () => {
+      const a = fakeHandle();
+      const b = fakeHandle();
+      const jobs = new BackgroundJobs(envEach([a, b]));
+
+      const settled = jobs.startForeground("fast");
+      a.emitOut("x\n");
+      a.finish(0);
+      expect(await settled.done).toEqual({ stdout: "x\n", stderr: "", exitCode: 0 });
+      expect(settled.promote()).toBeUndefined();
+      expect(jobs.list()).toEqual([]);
+
+      const hidden = jobs.startForeground("serve");
+      jobs.dispose();
+      expect(b.killed()).toBe(true);
+      // The real kill ends the process; the fake has to say so explicitly.
+      b.finish(null);
+      expect((await hidden.done).exitCode).toBeNull();
+      expect(hidden.promote()).toBeUndefined();
+      expect(jobs.list()).toEqual([]);
+    });
   });
 
   test("shell-wait T-B1.11: onOutput fires per stdout AND stderr chunk; unsubscribe stops it; a throwing listener does not stop the pump", async () => {

@@ -2330,6 +2330,12 @@ export const SetProfileResultSchema = z.object({
   contextWindow: z.number().int().nonnegative(),
   /** Process-level settings the chosen profile sets differently (need a restart). */
   restart: z.array(z.string().min(1).max(64)).max(32),
+  /**
+   * Fields this switch could NOT take (a container session's own profile keys,
+   * docs/fix/model-switch-in-pod.md D5): they keep the run's start value. Absent
+   * on a daemon that applies the whole profile.
+   */
+  kept: z.array(z.string().min(1).max(64)).max(32).optional(),
 });
 export type SetProfileResult = z.infer<typeof SetProfileResultSchema>;
 

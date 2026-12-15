@@ -25,7 +25,7 @@
  */
 import { existsSync, realpathSync } from "node:fs";
 import type { SessionRecord } from "@tentacle/agent";
-import { ModelNameRefusedError, type NamedModels } from "@tentacle/client";
+import { ModelNameRefusedError, type NamedModels, type PodModelSwitches } from "@tentacle/client";
 import { type TentacleConfig, publishedModelNames } from "@tentacle/config";
 import {
   type ModelProvider,
@@ -88,6 +88,7 @@ import {
   parsePlacement,
   placementScript,
 } from "./pod-install-dir.ts";
+import { createPodModelSwitches } from "./pod-model-switch.ts";
 import {
   POD_DAEMON_SUBCOMMAND,
   residentGuard,
@@ -153,12 +154,19 @@ export function laptopModels(
    * advertised capability must match what this laptop can actually send.
    */
   readonly localImages: { readonly vision: boolean; readonly maxBytes: number };
+  /**
+   * This laptop's `/model` and `/profile` for a container session
+   * (docs/fix/model-switch-in-pod.md D1): the switch is held and decided HERE,
+   * and `servingModel` answers that session's calls from it.
+   */
+  readonly podModels: PodModelSwitches;
 } {
   const limits = imageLimits(config.provider, config);
   const localImages = { vision: limits.vision, maxBytes: limits.maxBytes };
   const modelProvider = configuredModelProvider(config, config.model, create);
   const names = new Set(publishedModelNames(config));
   const providers = createModelProviders(config, create);
+  const podModels = createPodModelSwitches({ config, modelProvider, providers, create });
   const named: { readonly namedModels?: NamedModels } =
     names.size === 0
       ? {}
@@ -179,15 +187,15 @@ export function laptopModels(
           },
         };
   if (!config.autoTitle) {
-    return { modelProvider, localImages, ...named };
+    return { modelProvider, localImages, podModels, ...named };
   }
   const titleEntry = config.titleAlias !== undefined ? config.models[config.titleAlias] : undefined;
   if (titleEntry !== undefined && entryLacksKey(titleEntry)) {
     // A relay without the title model's key: no titles, never a keyless call.
-    return { modelProvider, localImages, ...named };
+    return { modelProvider, localImages, podModels, ...named };
   }
   const titleModelProvider = titleProvider(config, providers, create) ?? modelProvider;
-  return { modelProvider, titleModelProvider, localImages, ...named };
+  return { modelProvider, titleModelProvider, localImages, podModels, ...named };
 }
 
 /** `realpathSync.native` or the path itself: a cwd the OS cannot resolve is not news here. */

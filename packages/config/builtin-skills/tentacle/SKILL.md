@@ -41,8 +41,8 @@ Answer from this file and the commands below; do not guess flags.
 - `tentacle [-i] [--resume [uid]|--continue] [--model <id>] [--profile <name>] [--path <dir>] [--remote-control] [--pair]`
 <!-- /generated:cli-commands -->
 
-A first word that names a subcommand is that subcommand: send a one-shot prompt
-that starts with one as `tentacle -- <prompt>`.
+A first word that names a subcommand is that subcommand: prefix a one-shot
+prompt with `tentacle -- <prompt>`.
 
 ## TUI slash commands
 
@@ -104,7 +104,7 @@ one; `--profile <name>` selects a profile. The top-level keys:
 - `loadAgentsMd`: Auto-load a per-repo `AGENTS.md` into the system prompt.
 - `loadSkills`: Discover Agent Skills and offer the `skill` tool.
 - `skills`: Agent Skills settings.
-- `maxIterations`: Max model/tool iterations per turn.
+- `maxIterations`: Max model/tool iterations per turn (-1 = unlimited).
 - `subagents`: The `agent_task` sub-agent tool: whether, how many, how far.
 - `harnesses`: Other agent harnesses that can run a sub-agent, keyed by instance name.
 - `contextAwareness`: Tell the model how full its context is, once per step of the window.

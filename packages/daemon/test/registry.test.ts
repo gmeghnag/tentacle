@@ -12,12 +12,14 @@ import {
 import {
   type HistoryCut,
   type KnownSessionUpdateParams,
+  Method,
   type OpenResult,
   PROTOCOL_VERSION,
+  type WireChatRequest,
 } from "@tentacle/protocol";
 import { ToolRegistry, shellTool } from "@tentacle/tools";
 import { DomainErrorCode, RpcPeer, createChannelPair } from "@tentacle/transport";
-import { Connection, type ConnectionOptions } from "../src/connection.ts";
+import { Connection, type ConnectionOptions, type ModelLink } from "../src/connection.ts";
 import { type Attachment, HostedSession, type UpdateSink } from "../src/hosted-session.ts";
 import { type AgentContext, SessionHost } from "../src/session-host.ts";
 
@@ -135,11 +137,21 @@ function daemon(
     const [d, c] = createChannelPair();
     const connection = new Connection(d, host, undefined, options);
     const updates: KnownSessionUpdateParams[] = [];
+    const calls: WireCall[] = [];
     const client = new RpcPeer(c, {
       onNotification: (method, params) => {
         if (method === "session/update") updates.push(params as KnownSessionUpdateParams);
       },
-      ...(onRequest ? { onRequest } : {}),
+      onRequest: async (method, params) => {
+        calls.push({ method, params: (params ?? {}) as Record<string, unknown> });
+        if (onRequest) return onRequest(method, params);
+        // The model requests a serving client answers (protocol 14), canned:
+        // a test can then prove WHOSE link a call reached (`linkTarget`).
+        if (method === Method.ModelStream) return { events: [] };
+        if (method === Method.ModelStreamChunked) return { chunks: 0 };
+        if (method === Method.ModelCountTokens) return {};
+        throw new Error(`registry.test: unhandled daemon request ${method}`);
+      },
     });
     await client.request("initialize", INIT);
     const open = (params: Record<string, unknown>) =>
@@ -150,9 +162,31 @@ function daemon(
         turnId,
         content: [{ type: "text", text: "go" }],
       });
-    return { connection, client, updates, open, prompt };
+    return { connection, client, updates, calls, open, prompt };
   };
   return { host, jobs, connect };
+}
+
+type WireCall = { readonly method: string; readonly params: Record<string, unknown> };
+
+/** A minimal room-temperature request; nothing generates from it (the answer is canned). */
+const PROBE = { messages: [{ role: "user", content: "probe" }] } as unknown as WireChatRequest;
+
+/**
+ * Whose peer a session's link actually calls, proven at the wire. The link
+ * `modelLink()` returns is a WRAPPER that stamps the session id (D2,
+ * docs/fix/model-switch-in-pod.md) — deliberately never the `Connection`
+ * itself, so identity means "which client answered the probe". `null` = no link.
+ */
+async function linkTarget(
+  link: ModelLink | null,
+  wires: Record<string, WireCall[]>,
+): Promise<string | null> {
+  if (link === null) return null;
+  const before = new Map(Object.entries(wires).map(([name, calls]) => [name, calls.length]));
+  await link.requestModelStream(PROBE);
+  const hit = Object.entries(wires).find(([name, calls]) => calls.length > (before.get(name) ?? 0));
+  return hit?.[0] ?? null;
 }
 
 const seqs = (updates: readonly KnownSessionUpdateParams[]): number[] => updates.map((u) => u.seq);
@@ -537,7 +571,7 @@ describe("the model-serving connection (`--model-proxy`)", () => {
 describe("per-session model link (protocol 14)", () => {
   /** `slowModel(n)` that records, per call, the link the session resolved for it. */
   function linkedDaemon(n: number) {
-    const links: unknown[] = [];
+    const links: (ModelLink | null)[] = [];
     const d = daemon((context) => {
       const inner = slowModel(n);
       return {
@@ -565,16 +599,16 @@ describe("per-session model link (protocol 14)", () => {
     await b.open({ sessionId: "X" });
     await a.prompt("X", "t1");
     await until(() => a.updates.length >= 3);
-    // Identity, not toEqual: a Connection's structural diff is unreadable.
+    // The link is a stamping wrapper (D2), so identity is "whose peer answered".
     expect(d.links.length).toBe(1);
-    expect(d.links[0] === b.connection).toBe(true); // the newest serves the running call
+    expect(await linkTarget(d.links[0] ?? null, { a: a.calls, b: b.calls })).toBe("b"); // the newest serves the running call
     b.connection.close();
     await until(() => ended(a.updates));
     expect(a.updates.at(-1)?.update).toMatchObject({ type: "turn_end", stopReason: "end_turn" });
     await a.prompt("X", "t2");
     await until(() => a.updates.filter((u) => u.update.type === "turn_end").length === 2);
     expect(d.links.length).toBe(2);
-    expect(d.links[1] === a.connection).toBe(true);
+    expect(await linkTarget(d.links[1] ?? null, { a: a.calls, b: b.calls })).toBe("a");
   });
 
   test("T2: the last serving connection leaving still cancels the turn", async () => {
@@ -618,14 +652,17 @@ describe("per-session model link (protocol 14)", () => {
     const a = await d.connect({ servesModel: true });
     const b = await d.connect({ servesModel: true });
     const plain = await d.connect();
-    const link = () => d.host.get("X")?.modelLink();
+    const link = () => d.host.get("X")?.modelLink() ?? null;
+    const wires = { a: a.calls, b: b.calls, plain: plain.calls };
     await a.open({ sessionId: "X", create: true });
-    expect(link() === a.connection).toBe(true);
+    expect(await linkTarget(link(), wires)).toBe("a");
     await b.open({ sessionId: "X" });
     await plain.open({ sessionId: "X" });
-    expect(link() === b.connection).toBe(true);
+    expect(await linkTarget(link(), wires)).toBe("b");
     await a.open({ sessionId: "X" }); // a re-open moves a to "most recent"
-    expect(link() === a.connection).toBe(true);
+    expect(await linkTarget(link(), wires)).toBe("a");
+    // The wrapper stamps the session the call belongs to (D2).
+    expect(a.calls.at(-1)?.params).toMatchObject({ sessionId: "X" });
     a.connection.close();
     b.connection.close();
     expect(link()).toBeNull();
@@ -657,15 +694,16 @@ describe("per-session model link (protocol 14)", () => {
     await a.open({ sessionId: "X", create: true });
     await b.open({ sessionId: "X" });
     const live = d.host.get("X");
-    expect(live?.modelLink() === b.connection).toBe(true);
+    const wires = { a: a.calls, b: b.calls };
+    expect(await linkTarget(live?.modelLink() ?? null, wires)).toBe("b");
     await b.client.request("session/close", { sessionId: "X", ifLast: true });
     expect(d.host.get("X") === live).toBe(true);
     expect(a.updates.some((u) => u.update.type === "session_closed")).toBe(false);
     expect(live?.attachedCount).toBe(1);
-    expect(live?.modelLink() === a.connection).toBe(true);
+    expect(await linkTarget(live?.modelLink() ?? null, wires)).toBe("a");
     await a.prompt("X", "t2");
     await until(() => ended(a.updates));
-    expect(d.links.at(-1) === a.connection).toBe(true);
+    expect(await linkTarget(d.links.at(-1) ?? null, wires)).toBe("a");
     // The last one out closes it.
     await a.client.request("session/close", { sessionId: "X", ifLast: true });
     expect(d.host.get("X")).toBeUndefined();

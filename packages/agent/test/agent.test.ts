@@ -171,6 +171,29 @@ describe("Agent.run", () => {
     expect(events.at(-1)).toEqual({ type: "turn_end", reason: "end_turn" });
   });
 
+  test("an Agent built without maxIterations is unlimited", async () => {
+    // 20 tool rounds then a final answer: the old implicit default of 16 would
+    // stop the turn at `max_iterations`.
+    const script: StreamEvent[][] = [];
+    for (let i = 0; i < 20; i++) {
+      script.push([
+        { type: "tool_call", toolCall: { id: `c${i}`, name: "echo", arguments: '{"text":"x"}' } },
+        { type: "done" },
+      ]);
+    }
+    script.push([{ type: "text", delta: "done" }, { type: "done" }]);
+    const agent = new Agent({
+      model: new ScriptedProvider(script),
+      tools: registryWithEcho(),
+      env: noopEnv,
+    });
+
+    const events = await collect(agent.run("s1", [{ role: "user", content: "go" }]));
+
+    expect(events.filter((e) => e.type === "tool_start")).toHaveLength(20);
+    expect(events.at(-1)).toEqual({ type: "turn_end", reason: "end_turn" });
+  });
+
   test("auto-continues when the model stalls with an empty round after a tool call", async () => {
     // Round 1: a tool call. Round 2: an EMPTY response (no text, no tool calls)
     // — the model stalled after the tool result instead of continuing. Round 3:

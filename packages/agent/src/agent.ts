@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { SkillInfo } from "@tentacle/config";
+import { DEFAULT_MAX_ITERATIONS, type SkillInfo } from "@tentacle/config";
 /**
  * The agent loop.
  *
@@ -720,7 +720,7 @@ export interface AgentConfig {
    * system head, no block. Absent = none.
    */
   readonly environment?: PromptEnvironment;
-  /** Max tool-call rounds before giving up. Default 16. */
+  /** Max tool-call rounds before giving up. Absent or `-1` = unlimited; a positive value caps the rounds. */
   readonly maxIterations?: number;
   /**
    * Token budget for this whole conversation: `promptTokens + completionTokens`
@@ -1887,7 +1887,7 @@ export class Agent {
     }
     // A negative limit means "unlimited" (the loop only ends on end_turn /
     // cancel / error); otherwise cap the number of model/tool rounds.
-    const configured = this.config.maxIterations ?? 16;
+    const configured = this.config.maxIterations ?? DEFAULT_MAX_ITERATIONS;
     const maxIterations = configured < 0 ? Number.POSITIVE_INFINITY : configured;
     // The same for the conversation's token budget: a negative limit is
     // unlimited, so the extra loop condition is always false.

@@ -189,7 +189,7 @@ address later — answered by whatever daemon then registers the id.
   no expiry; revoked with the existing `tentacle devices` commands
   (`removeDevices`, `device-store.ts:760`). Not a weakening: same entry, same
   store, same revocation. (No owner question needed.)
-- **OD5 — refuse inside a container/pod on both paths.**
+- **OD5 — refuse inside a container/pod on both paths.** **Superseded by the owner, 2026-12-15:** no refusal, no warning; pair behaves as on a PC (docs/fix/pair-in-container.md).
 - **OD6 — no protocol change, no `protocol.d/` note** (payload v1 and relay
   addresses already valid, `protocol/src/pairing.ts:143-160`).
 

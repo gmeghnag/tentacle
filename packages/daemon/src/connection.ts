@@ -462,17 +462,22 @@ export class Connection {
    * `purpose` marks a non-turn call (a title): the CLIENT picks its model.
    * `model`: a name the laptop published (docs/feat/models-map-pod.md); the
    * laptop decides whether to serve it, this side only asks.
+   * `sessionId`: the session the call belongs to (`HostedSession.modelLink`
+   * stamps it), so the laptop can serve it from that session's own switch
+   * (docs/fix/model-switch-in-pod.md D2).
    */
   requestModelStream(
     request: WireChatRequest,
     purpose?: ModelPurpose,
     model?: string,
+    sessionId?: string,
   ): Promise<ModelStreamResult> {
     return this.peer
       .request(Method.ModelStream, {
         request,
         ...(purpose ? { purpose } : {}),
         ...(model !== undefined ? { model } : {}),
+        ...(sessionId !== undefined ? { sessionId } : {}),
       })
       .then((result) => result as ModelStreamResult);
   }
@@ -481,8 +486,8 @@ export class Connection {
    * Ask the connected client to run a model turn on our behalf (the pod
    * reverse-tunnel), streaming the events as `$/progress` as they are produced
    * (the chunked cut). `signal` cancels it; `onProgress` receives each event
-   * in `seq` order. Outbound daemon→client request. `purpose`, `model`: as
-   * `requestModelStream`.
+   * in `seq` order. Outbound daemon→client request. `purpose`, `model`,
+   * `sessionId`: as `requestModelStream`.
    */
   requestModelStreamChunked(
     request: WireChatRequest,
@@ -492,6 +497,7 @@ export class Connection {
     },
     purpose?: ModelPurpose,
     model?: string,
+    sessionId?: string,
   ): Promise<ModelStreamChunkedResult> {
     return this.peer
       .request(
@@ -500,6 +506,7 @@ export class Connection {
           request,
           ...(purpose ? { purpose } : {}),
           ...(model !== undefined ? { model } : {}),
+          ...(sessionId !== undefined ? { sessionId } : {}),
         },
         handlers,
       )
@@ -516,9 +523,14 @@ export class Connection {
   requestModelCountTokens(
     request: WireChatRequest,
     signal?: AbortSignal,
+    sessionId?: string,
   ): Promise<ModelCountTokensResult> {
     return this.peer
-      .request(Method.ModelCountTokens, { request }, signal ? { signal } : undefined)
+      .request(
+        Method.ModelCountTokens,
+        { request, ...(sessionId !== undefined ? { sessionId } : {}) },
+        signal ? { signal } : undefined,
+      )
       .then((result) => result as ModelCountTokensResult);
   }
 
