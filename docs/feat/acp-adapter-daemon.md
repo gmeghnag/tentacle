@@ -298,7 +298,48 @@ Zed ─ACP/stdio─▶ acp.ts (SDK, ordered outbound queue, session map)
 
 ## Execution
 
-*(not started)*
+*— claude-opus-5-5, 2026-12-15*
+
+**Status: STOPPED at Files step 7 (the plan's own STOP condition). No
+production code written; the tree is back to `300403184`.**
+
+- **Repro.** Running `bun packages/cli/src/main.ts acp` was not permitted in
+  the executor's sandbox (it would start a one-shot model prompt). Static
+  evidence instead: `acp` is absent from `SUBCOMMANDS`
+  (`packages/cli/src/flags.ts:792-810`) and `rg agentclientprotocol
+  packages/cli/src bun.lock` has 0 hits ⇒ the capability is missing.
+- **Load-bearing check: holds.** `daemonTarget`
+  (`packages/cli/src/hop-targets.ts:322-450`) is as the plan cites (pick →
+  ensure → dial → `createLocalRuntime({persist:false, daemonKind:"serve", …})`
+  → `explainVersionMismatch` → detaching rollback).
+- **Step 7 fails — the SDK cannot get zod 4 next to the cli's zod 3.**
+  `bun add --cwd packages/cli --exact @agentclientprotocol/sdk@2.12.1`
+  writes `"@agentclientprotocol/sdk/zod": ["zod@4.6.7", …]` into `bun.lock`,
+  but Bun's isolated linker links the SDK's **peer** `zod` to the dependent's
+  own zod:
+  `node_modules/.bun/@agentclientprotocol+sdk@2.12.1+…/node_modules/zod -> ../../zod@3.23.8/node_modules/zod`
+  (a second `bun install` does not change it; `@modelcontextprotocol/client`
+  gets 4.6.7 only because zod is its regular dependency, not a peer). The SDK
+  imports `zod/v4` (every `dist/v1/**/zod.gen.js`, `guards.gen.js`,
+  `core/schema-deserialize.js`), which 3.23.8 lacks. Probe
+  (`.tentacle/tmp/acp-adapter-daemon/sdkprobe.ts`, a dynamic import of
+  `dist/v1/stable/acp.js` through the cli's link):
+
+  ```
+  error: Cannot find module 'zod/v4' from '…/node_modules/.bun/@agentclientprotocol+sdk@2.12.1+2c40b2f08e7de83b/node_modules/@agentclientprotocol/sdk/dist/v1/schema/guards.gen.js'
+  ```
+
+  Spike A's side folder had no zod 3 dependent, so it never met this. Per the
+  plan ("STOP and report; do not bump the workspace zod") the dependency edit
+  was reverted (`package.json` line removed, `bun install` → lock restored).
+- **Decision needed (orchestrator/owner), one of:**
+  (a) bump `packages/cli`'s own `zod` to ≥ 3.25.76 (has `zod/v4`) — touches
+  the dep-audit eval's ground; (b) a tiny new workspace package (e.g.
+  `packages/acp`) that owns the SDK + `zod 4.6.7` as regular deps, so the peer
+  resolves to 4.6.7 there (a 17th package: AGENTS §6 count, tsconfig/CI);
+  (c) no SDK: implement the ACP JSON-RPC framing in `acp.ts` against the
+  vendored schema (drops D1 a). Steps 1–6 and 8 are unaffected by the choice
+  except (b), which moves `acp.ts`'s SDK import into that package.
 
 ## Review
 
