@@ -520,6 +520,7 @@ mutation: mark the option `quick` → the lock-screen fake must refuse it.
    once / Deny» (and «Publish once / Don't publish»…).**
    - *Recommendation: yes.* One vocabulary is the point. The words live in one
      place (core `standardOptions` + each tool).
+   - **Owner 2026-12-15: yes, the same words everywhere, and in ENGLISH** (the product's UI language; the Italian in the mockups was only for the owner's review).
 3. **Fold the remote agent's question (`question_request`) into the same ask
    (S6)?**
    - *Recommendation: yes, after S1–S4.* Same UI, one fewer update type and one
