@@ -1,0 +1,259 @@
+# fix/max-iterations-unlimited — Default `maxIterations` becomes unlimited (-1)
+
+> **Status:** implementation (APPROVED — owner delegated the details)
+> **Branch:** `fix/max-iterations-unlimited`
+> **Type:** fix · **Size:** S · **Blast:** cross-module (the agent loop's default cap; config + agent + generated docs) · **Suited:** DeepSeek executes + standard Review
+> **Changelog:** `changelog.d/max-iterations-unlimited.changed.md`
+
+## Context
+
+*— claude-opus-5-5, 2026-12-15*
+
+A turn of the main agent stops after **16** model/tool rounds when the user set
+no `maxIterations`. Nobody decided the 16: it dates from the initial commit.
+Owner decision 2026-12-15 («Si», unowned-decisions audit #2): an unset
+`maxIterations` means **unlimited** (`-1`). An explicit positive value still
+caps; an explicit `-1` still means unlimited. The sub-agent cap
+(`subagents.maxIterations`) is **out of scope** (see Notes/debt).
+
+The 16 lives in two places:
+
+- `packages/config/src/defaults.ts:11` — `export const DEFAULT_MAX_ITERATIONS = 16;`,
+  the `pick(...)` fallback of the resolved config (`packages/config/src/resolve.ts:741-745`).
+- `packages/agent/src/agent.ts:1890` — `const configured = this.config.maxIterations ?? 16;`,
+  the fallback of an `Agent` built with no `maxIterations` (doc comment
+  `agent.ts:723` "Default 16.").
+
+**Repro** (2026-12-15, on this branch = `main` 0d570720b, before any edit). Script
+`.tentacle/tmp/max-iterations-unlimited/repro.ts`, run as
+`WT=<worktree> bun .tentacle/tmp/max-iterations-unlimited/repro.ts`:
+
+```ts
+// Repro for fix/max-iterations-unlimited: the default per-turn cap is 16.
+import type { ChatRequest, ExecutionEnvironment, ModelProvider, StreamEvent, Tool } from "@tentacle/core";
+const W = process.env.WT ?? "<worktree>";
+const { z } = await import(Bun.resolveSync("zod", `${W}/packages/agent/src`));
+const { ToolRegistry } = await import(`${W}/packages/tools/src/index.ts`);
+const { resolveConfig } = await import(`${W}/packages/config/src/index.ts`);
+const { Agent } = await import(`${W}/packages/agent/src/index.ts`);
+
+const c = resolveConfig({ fileConfig: {}, env: {}, defaultCwd: "/x" });
+console.log("resolved maxIterations (nothing set):", c.maxIterations, "source:", c.sources.maxIterations);
+
+// 20 tool rounds, then a final answer.
+class P implements ModelProvider {
+  readonly id = "p";
+  n = 0;
+  async *stream(_r: ChatRequest): AsyncIterable<StreamEvent> {
+    const i = this.n++;
+    if (i < 20) {
+      yield { type: "tool_call", toolCall: { id: `c${i}`, name: "echo", arguments: JSON.stringify({ text: "x" }) } };
+    } else {
+      yield { type: "text", delta: "done" };
+      yield { type: "done" };
+    }
+  }
+}
+const echo: Tool<{ text: string }> = {
+  name: "echo", description: "e", inputSchema: z.object({ text: z.string() }), permission: "none",
+  async execute(i) { return { content: i.text }; },
+};
+const env = { id: "noop" } as unknown as ExecutionEnvironment;
+const agent = new Agent({ model: new P(), tools: new ToolRegistry().register(echo), env });
+let tools = 0;
+let end: unknown;
+for await (const e of agent.run("s", [{ role: "user", content: "go" }])) {
+  if (e.type === "tool_start") tools++;
+  if (e.type === "turn_end") end = e.reason;
+}
+console.log("Agent with no maxIterations: tool rounds run =", tools, "turn_end =", end);
+```
+
+Output:
+
+```
+resolved maxIterations (nothing set): 16 source: default
+Agent with no maxIterations: tool rounds run = 16 turn_end = max_iterations
+```
+
+Expected after the fix: `-1 source: default` and `tool rounds run = 20 turn_end = end_turn`.
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-15*
+
+### Load-bearing assumption
+
+**`-1` already means "unlimited" end to end, so only the DEFAULT moves — no new
+semantics.** Proven:
+
+- Agent loop: `agent.ts:1890-1891` maps any negative configured value to
+  `Number.POSITIVE_INFINITY`; the loop bound is `iteration - budgetFrom < maxIterations`
+  (`agent.ts:2121`). Pinned by the existing test
+  "maxIterations -1 runs unbounded until the turn ends on its own"
+  (`packages/agent/test/agent.test.ts:158-172`).
+- Config: the file schema accepts `-1` (`packages/config/src/schema.ts:526-530`,
+  `n > 0 || n === -1`); the env parser accepts `-1` (`resolve.ts:563-569`,
+  `parseIterationLimit`); the resolved value is a plain `number`
+  (`resolve.ts:184`, `load.ts:261`) carried to the agent unchanged
+  (`load.ts:1402`, `packages/cli/src/wiring.ts:1773`).
+
+### Preconditions
+
+- The main agent in production always receives an explicit value:
+  `wiring.ts:1773` `maxIterations: config.maxIterations`, and `wiring.ts:1825`
+  is the only production `new Agent(` outside sub-agents. So the user-visible
+  default is `DEFAULT_MAX_ITERATIONS`; `agent.ts:1890` only matters for an
+  `Agent` built without the field (tests, future callers).
+- Sub-agents are NOT affected by the `agent.ts:1890` change in production: the
+  child `Agent` gets `maxIterations` only when `deps.maxIterations` is set
+  (`packages/agent/src/subagent.ts:624`), and the CLI always sets it from
+  `config.subagentMaxIterations` (`wiring.ts:1278`), whose default is
+  `DEFAULT_SUBAGENT_MAX_ITERATIONS = 50` (`defaults.ts:18`, picked at
+  `resolve.ts:796-800`).
+- `@tentacle/agent` already depends on `@tentacle/config` (`packages/agent/package.json:12`),
+  `agent.ts:2` already imports from it, and `@tentacle/config` re-exports
+  `defaults.ts` (`packages/config/src/index.ts:10`) — so the agent can use the
+  same constant, no new dependency.
+- The config guide's key table is GENERATED from `key-docs.ts`
+  (`scripts/config-docs.ts`, `bun run docs:config`) and pinned by
+  `packages/config/test/readme-config-table.test.ts`; the row today is
+  `docs/guide/configuration.md:68` (`| maxIterations | TENTACLE_MAX_ITERATIONS | 16 | … |`).
+  A `-1` default renders as `-1` (precedent: `contextReset.maxPerMessage`,
+  `configuration.md:48`, summary "(-1 = unlimited)").
+- No §7 invariant is touched: no protocol schema, no persisted format, no
+  trust/permission path. `maxIterations` is a carried setting
+  (`packages/cli/src/carried-settings.ts:138-143`, `key-docs.ts:1055` `carried: "workspace"`);
+  carrying copies the resolved number, which is already allowed to be `-1`.
+
+### Design
+
+1. `defaults.ts:11` → `export const DEFAULT_MAX_ITERATIONS = -1;` with a one-line
+   doc comment: "`-1` = unlimited: a turn ends on `end_turn`, cancel or error;
+   set a positive value to cap it."
+2. `agent.ts:1890` → `const configured = this.config.maxIterations ?? DEFAULT_MAX_ITERATIONS;`
+   (import the constant from `@tentacle/config` next to the existing
+   `import type { SkillInfo }` at `agent.ts:2`). One source of truth instead of a
+   second literal. Update the doc comment at `agent.ts:723` to
+   "Absent or `-1` = unlimited; a positive value caps the rounds."
+3. `key-docs.ts:1050-1065` (`maxIterations`): summary →
+   "Max model/tool iterations per turn (-1 = unlimited)."; details →
+   "A positive integer caps the rounds, -1 (the default) sets no limit: the turn
+   ends when the model ends it or you cancel. Each model call and each round of
+   tool calls counts." Leave `sample`/`example` as they are (positive caps, still
+   valid examples of setting one).
+4. `schema.ts:525` comment → "Maximum model/tool iterations per turn; a positive
+   integer, or -1 (unlimited, the default)." (It does not state 16 today; this
+   just keeps it aligned with the sub-agent comment at `schema.ts:536`.)
+5. Regenerate the guide table: `bun run docs:config` (rewrites
+   `docs/guide/configuration.md:68`; never hand-edit the block).
+6. Changelog fragment `changelog.d/max-iterations-unlimited.changed.md`, one bullet:
+   `- **A turn no longer stops after 16 rounds by default.** \`maxIterations\` now defaults to \`-1\` (unlimited): a turn ends when the model finishes or you cancel it. Set a positive \`maxIterations\` (or \`TENTACLE_MAX_ITERATIONS\`) to keep a cap; sub-agents keep their own \`subagents.maxIterations\` (default 50).`
+
+#### Orchestrator decisions
+
+- **D1 — agent fallback: import `DEFAULT_MAX_ITERATIONS` (recommended, chosen)**
+  vs a second literal `?? -1`. The literal is how the 16 drifted unowned; one
+  constant cannot drift.
+- **D2 — no new runaway guard for the main agent (chosen).** The main agent has
+  no token budget today (`agent.ts:1894` `maxTokens ?? POSITIVE_INFINITY`; only
+  sub-agents get one, `agent.ts:728-730`, `wiring.ts:1279`). Adding one would be a
+  new, undecided default — exactly what the owner's audit is removing. The owner
+  chose "unlimited"; the stop is the user's cancel. Recorded as debt below.
+- Neither choice weakens a §7 trust rule ⇒ Implementation **APPROVED**.
+
+### Files
+
+In dependency order:
+
+1. `packages/config/src/defaults.ts` (line 11)
+2. `packages/config/src/schema.ts` (comment, line 525)
+3. `packages/config/src/key-docs.ts` (`maxIterations` entry, lines 1050-1065)
+4. `packages/agent/src/agent.ts` (import at :2, comment at :723, fallback at :1890)
+5. `docs/guide/configuration.md` (generated by `bun run docs:config`)
+6. `packages/config/test/resolve.test.ts`, `packages/agent/test/agent.test.ts` (tests below)
+7. `changelog.d/max-iterations-unlimited.changed.md` (new)
+
+No README change: `rg` finds no "16" for iterations in `README.md` or other
+non-task docs; the only stated 16 is `configuration.md:68`.
+
+### Failure modes
+
+- **A test that relied on the implicit 16 to terminate** (a fake model that never
+  ends the turn, no `maxIterations` set) now loops until the test timeout. Every
+  test found asserting `max_iterations` sets `maxIterations` explicitly (e.g.
+  `agent.test.ts`, `steering.test.ts`, `subagent.test.ts`, `subagent-budget.test.ts`,
+  `send-now.test.ts:753`, `integration.test.ts`), but a silent reliance cannot be
+  excluded statically. Convergence: the full `bun run test` gate shows it as a
+  timeout/fail; fix by giving that test an explicit `maxIterations` (that is what
+  it meant), never by restoring a default. Record each one in Execution.
+- **A main-agent turn that never ends on its own** (a model stuck calling tools)
+  now runs until the user cancels, or until context limits (compaction /
+  `context_reset`) — in a `serve` session driven from the phone or a detached run
+  nobody watches, that is unbounded spend. This is the owner's decision (D2);
+  the escape hatch stays: an explicit positive `maxIterations` / `TENTACLE_MAX_ITERATIONS`.
+- **Invalid values** (0, garbage env) still fall back to the default
+  (`resolve.ts:567-568`, schema refine `schema.ts:529`) — which is now "unlimited"
+  instead of 16. The existing test at `resolve.test.ts:185-194` asserts against the
+  constant, so it stays green and now pins this.
+- **Carried settings / pods**: a laptop with no `maxIterations` now carries `-1`
+  to a pod daemon; the pod's resolver and schema already accept `-1`
+  (`schema.ts:529`, `resolve.ts:568`). Version skew with an older pod binary: it
+  accepts `-1` too (the refine predates this task), so no mismatch.
+- **Sub-agents**: unchanged in production (Preconditions). A test that builds a
+  sub-agent with no `deps.maxIterations` now gets unlimited instead of 16 —
+  same convergence as the first bullet.
+
+### Tests
+
+Red first (run on the unchanged code, show the failure on the asserted value,
+then apply the fix):
+
+1. `packages/config/test/resolve.test.ts` — in "falls back to built-in defaults
+   when nothing is set" (`:28-35`), add
+   `expect(c.maxIterations).toBe(-1);` and `expect(c.sources.maxIterations).toBe("default");`.
+   Property: with nothing set, the resolved cap is unlimited. RED today: `16`.
+   (The existing `toBe(DEFAULT_MAX_ITERATIONS)` passes on both and proves nothing.)
+2. `packages/agent/test/agent.test.ts` — new test next to `:158`:
+   "an Agent built without maxIterations is unlimited": `ScriptedProvider` with
+   20 `echo` tool rounds then `text`+`done`; `new Agent({ model, tools: registryWithEcho(), env: noopEnv })`
+   (NO `maxIterations`); assert 20 `tool_start` events and
+   `turn_end` reason `end_turn`. RED today: 16 tool starts, `max_iterations`.
+3. Explicit caps still work — already pinned, must stay green unchanged:
+   `agent.test.ts` "stops at maxIterations when the model never ends the turn"
+   (`maxIterations: 2`) and the `-1` test at `:158`; `resolve.test.ts:185-194`
+   (env `-1` accepted).
+4. `packages/config/test/readme-config-table.test.ts` — goes RED after step 1 of
+   Design (stale table) and GREEN after `bun run docs:config`; that is the
+   doc pin, no new test needed.
+5. Non-vacuity by mutation (§9): after green, put `?? 16` back at `agent.ts:1890`
+   → test 2 red; put `16` back in `defaults.ts:11` → test 1 red. Revert both.
+
+No journey test: a single-principal default change, no cross-client path (§8).
+
+Gate: `bun run check` (typecheck → lint → full test); baseline = all pass except
+the five opt-in skips.
+
+### Notes/debt
+
+- **Sub-agent cap — owner question for the orchestrator.** `subagents.maxIterations`
+  defaults to **50** (`packages/config/src/defaults.ts:18`, key-doc
+  `key-docs.ts:1084-1097`, wired at `wiring.ts:1278`, carried as `pinned` via
+  `carried-settings.ts:70`); untouched here by instruction. Note: an older,
+  still-open `TODO.md:346` item (owner 2026-10-25, «si grazie») asked for BOTH the
+  main and the sub-agent default to become `-1`. That item overlaps this task —
+  the orchestrator should close/merge it and confirm with the owner whether the
+  sub-agent 50 → `-1` part still stands (sub-agents now also have
+  `subagents.maxTokens`, default 2,000,000, as a runaway guard; the main agent
+  has none).
+- `TODO.md:619` (item 5 of a list) repeats the same old request; same handling.
+- No main-agent token budget exists (D2); if unbounded spend on unattended
+  sessions becomes a concern, that is a separate, owner-decided feature.
+
+## Execution
+
+*— pending*
+
+## Review
+
+*— pending*
