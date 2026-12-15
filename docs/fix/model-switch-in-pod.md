@@ -439,6 +439,26 @@ check` on the 8 changed files: clean. Package-scoped `tsc` reports no error in
 any changed file (its other output is the package-tsconfig baseline noise). Full
 `bun run check` is the orchestrator's at merge.
 
+### Fix round 2 (gate)
+
+*— deepseek, 2026-12-15*
+
+Gate failure, daemon only: `packages/daemon/test/registry.test.ts` T1/T3/T5 asserted
+`modelLink() === connection` by object identity. That identity is exactly what the
+Implementation changed: `modelLink()` now returns a WRAPPER that stamps
+`sessionId` (D2), so it is never the `Connection`. No production drift — the three
+tests changed, and they assert MORE than before: `linkTarget(link, wires)` probes
+the link over the real RPC (`model/stream`), each client's peer records what it
+answered, and the test names the client that answered — plus T3 now asserts the
+stamp (`sessionId: "X"`) on the probed call.
+
+**Mutations (each reverted).** (a) `modelLink()` back to the FIRST serving
+attachment → T1/T3/T5 fail (`Expected "b", Received "a"`); (b) drop the `id`
+stamp from the wrapper's `requestModelStream` → T3 fails (no `sessionId`).
+
+**Verification.** `bun test test/registry.test.ts` → **27 pass, 0 fail**;
+`biome check` on the file: clean; package `tsc` reports no error in it.
+
 ## Review
 
 **Verdict: REQUEST-CHANGES.**
