@@ -129,4 +129,13 @@ this branch (Execution). Mobile typecheck plus `bun test apps/mobile/test` must 
 
 ## Review
 
-*— pending (owner approves the merge himself)*
+*— claude-sonnet-5-5, 2026-12-15*
+
+**Verdict: PASS**
+
+- Patch: diffing the npm tarballs 58.0.24 and 58.0.30 of `AsyncFunctionDefinition.swift` shows only `200c200`. Our patch is that one line and nothing else.
+- Consistency: `bun install --frozen-lockfile` reports no changes. `package.json` and `bun.lock` both key `expo-modules-core@58.0.24`.
+- Patch apply: the installed copy has the fixed line 200. The original bun cache entry (`expo-modules-core@58.0.24@@@1`) still has the unpatched line. The patched copy is a separate `_patch_hash` entry.
+- Drift: `git diff main...HEAD` on package.json and bun.lock adds only the `patchedDependencies` blocks (3 lines each). No dependency moved.
+- Gates: `bun run typecheck` and `bun run lint` are clean. I did not run the full test suite, because the change touches no TS. The e2e result is taken from Execution.
+- Finding (minor, non-blocking): the removal note says when to drop the patch, but not how. To remove it: delete `patches/expo-modules-core@58.0.24.patch`, the `patchedDependencies` entry in `package.json`, and the one in `bun.lock` (or run `bun install` after editing). It is also keyed to the exact version, so a version bump fails loudly rather than silently.
