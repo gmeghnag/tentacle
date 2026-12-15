@@ -43,7 +43,7 @@ function rig(
     },
     interactive: over.interactive ?? true,
     artifacts: {
-      list: async () => ({ artifacts: store.list() }),
+      list: async () => ({ artifacts: [...store.list()] }),
       read: async (_id, meta) => {
         if (over.read) return over.read(meta);
         const found = await store.bytesOf(meta.sha256);
