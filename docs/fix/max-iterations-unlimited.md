@@ -351,6 +351,36 @@ an assertion — unrelated to this change; the orchestrator's gate decides.
 
 No live/real-target use applies (a built-in default; no device path).
 
+### Fix round 1
+
+Both HIGH findings fixed; no other change.
+
+1. **HANG, `packages/daemon/test/permission-workflow-origin.test.ts:66,145`** — both `new Agent(`
+   calls now pass `maxIterations: 1` (the fake model yields one `tool_call`, which is what these
+   tests assert on). RED first: `bun test <file>` printed no summary within 45 s (hung on the
+   implicit-16 removal). GREEN: 3 pass, 0 fail. The whole daemon package now finishes:
+   2546 pass, 1 skip, 0 fail in 50 s.
+2. **STALE GENERATED SKILL, `packages/config/builtin-skills/tentacle/SKILL.md:107`** — RED first:
+   T8 failed "is stale — run `bun run skills:gen`". Ran `bun run skills:gen`; the block now reads
+   `- \`maxIterations\`: Max model/tool iterations per turn (-1 = unlimited).`, and a second run is a
+   no-op (idempotent). **Drift from a bare regeneration:** the regenerated file was 12 009 chars,
+   over the 12 000 cap that T8's second assertion enforces (the committed file had only 8 of slack),
+   so one hand-written sentence was tightened — "send a one-shot prompt / that starts with one as"
+   → "prefix a one-shot / prompt with" (−17 chars, same meaning) — leaving 11 992. T8: 11 pass,
+   0 fail; `bun run docs:config` reports the config table up to date, so no other generated file
+   drifted.
+
+**Mutations (§9).** `maxIterations: 0` in the daemon rig → 0 pass / 3 fail (the ask assertions need
+the round, so `1` is the minimum that keeps the test non-vacuous); reverted. Re-running without
+`skills:gen` (the committed stale line) → T8 red on "stale"; reverting the size fix to 12 009 chars
+→ T8 red on `Expected: <= 12000 / Received: 12009`; both reverted.
+
+**Gate.** Not run here (the orchestrator runs `bun run check`). Targeted: `bunx biome check` on the
+two changed files → clean; `bun test packages/daemon` → 2546 pass / 1 skip / 0 fail (50 s); the two
+touched test files together → 14 pass / 0 fail. Tree: only those two files modified.
+
+*— claude-opus-5-5 (Claude Code 2.1.332, model=opus), 2026-12-15*
+
 ## Review
 
 **Verdict: REQUEST-CHANGES.** The gate is red: one test file hangs forever and one generated file is stale.
