@@ -143,6 +143,9 @@ This is pure deletion. Nothing is added.
    - remove the `workload` and `realDetector` helper options and their spread
      (`:123-124,138`);
    - remove `workload: false` (`:605`);
+   - **`packages/cli/test/pair.test.ts` (missed by the approved list; found in Execution):** the helper
+     (`:141-142`) and four direct `pairCommand` calls (`:924,965,1015,1054`) pass `workload: false`;
+     after the option's removal they fail typecheck. Removed, no behaviour change;
    - replace the `inside a workload (OD5)` describe (`:360-413`) with the tests
      below.
 5. `docs/guide/relay.md:37-38`: drop the sentence «`pair` refuses inside a
@@ -222,7 +225,70 @@ Gate: `bun test packages/cli/test/pair-offline.test.ts` while iterating, then
 
 ## Execution
 
-*— (executor), (date)*
+*— deepseek, 2026-12-15* (the model id the orchestrator spawned; the CLI exposes
+no finer name. Blast is `load-bearing`, so Review stays mandatory fresh-context.)
+
+As-built, in order:
+
+1. **Load-bearing check re-run** (before any edit), same as the Context's Repro:
+   `bun test packages/cli/test/pair-offline.test.ts -t workload` → `3 pass` — the
+   refusal is live on the base commit `bcc0313e1` (plan commit; `main` @
+   `bae8cd029`).
+2. **Red.** The new describe was written first, against the unfixed source:
+   `bun test packages/cli/test/pair-offline.test.ts -t container` → `0 pass,
+   3 fail` — offline path `Expected: 0, Received: 1` (`:386`), live path
+   `Expected: 0, Received: 1` (`:419`), decline `Expected: 130, Received: 1`
+   (`:434`). The cause, captured with a throwaway script in
+   `.tentacle/tmp/pair-in-container/refusal.ts` (env marker only, no seam):
+
+   ```
+   code: 1
+   err: "Error · Couldn't pair\n  ⎿ pair refuses to run inside a container/pod: pair from your own computer\n"
+   ```
+
+   Red on the property's assertion (the exit code), not on a compile error.
+3. **Deletion** exactly as the Design: `packages/cli/src/workload.ts` and
+   `packages/cli/test/workload.test.ts` removed; `pair.ts` lost the `existsSync`
+   import, the `insideWorkload` import, `PairOptions.workload`, `WORKLOAD_REFUSAL`
+   and the `if` block — `const identity = …` now follows `computerName`
+   directly (`pair.ts:486-487`).
+4. **Green.** `bun test packages/cli/test/pair-offline.test.ts` → `13 pass, 0 fail`;
+   `bun test packages/cli/test/pair.test.ts` → `34 pass, 0 fail`; both files
+   together → `47 pass, 0 fail`.
+5. **Mutation (§9).** Temporarily restored
+   `if (process.env.KUBERNETES_SERVICE_HOST) return EXIT.failed;` before the
+   identity: `bun test … -t container` → `0 pass, 3 fail` (all three new tests),
+   reverted, `13 pass` again. So the new tests do pin the removal.
+6. **Structural check (OD3).**
+   `rg -n 'dockerenv|containerenv|KUBERNETES_SERVICE_HOST' packages/cli/src` →
+   empty (the only remaining mentions are the new test's own doc comment and the
+   env writes). `rg -n 'insideWorkload|WORKLOAD_REFUSAL|INSIDE_WORKLOAD_REFUSAL'
+   packages apps scripts` → nothing.
+7. **Docs + changelog:** `docs/guide/relay.md` (the container sentence dropped),
+   `docs/feat/pair-offline.md` OD5 marked superseded, and
+   `changelog.d/pair-in-container.changed.md` (one bullet). `CHANGELOG.md` and
+   `TODO.md` untouched.
+
+**Drift from the Implementation.** One omission, no design change: the approved
+Files list did not name `packages/cli/test/pair.test.ts`, which passes
+`workload: false` at five sites (the `runPair` helper and four direct
+`pairCommand` calls). With the option removed they fail typecheck
+(`TS2353 … 'workload' does not exist in type 'PairOptions'`), so they were
+removed too; the Files section now records it. `bunx tsc --noEmit -p packages/cli`
+reports no error mentioning `pair`.
+
+**Verification left to the gate/reviewer.** The full `bun run check` is the
+orchestrator script's, not run here. Local: the two pair test files green,
+`bunx biome check` on the three touched TS files clean. `tsc -p packages/cli` run
+from this worktree reports pre-existing errors in other packages (unresolved
+`@tentacle/protocol`, missing `--jsx`) — none in `pair`.
+
+**Live use (AGENTS §10) — not reachable from this agent.** The real target is a
+terminal inside the container, e.g.
+`docker run -it --rm -v <config>:/root/.config/tentacle <image> tentacle pair`:
+it must print the QR and the compare code, and a phone's claim must be answered
+by the `[y/N]` prompt. The user-facing behaviour is proven at unit level and by
+the two-path tests above; the owner's single real run is still owed.
 
 ## Review
 
