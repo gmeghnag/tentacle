@@ -11,17 +11,24 @@
  */
 import {
   type AgentContext,
+  type CloseSessionRequest,
+  type CloseSessionResponse,
+  type ListSessionsRequest,
+  type ListSessionsResponse,
   type NewSessionRequest,
   type NewSessionResponse,
   type PromptResponse,
   RequestError,
   type RequestPermissionResponse,
+  type ResumeSessionRequest,
+  type ResumeSessionResponse,
   type SessionUpdate,
   agent,
   methods,
   ndJsonStream,
 } from "@agentclientprotocol/sdk";
 import type { AgentStopReason } from "@tentacle/agent";
+import type { SessionActivity } from "@tentacle/client";
 import {
   PermissionBroker as Broker,
   DISMISSED,
@@ -33,6 +40,7 @@ import {
 } from "@tentacle/core";
 import {
   type MapState,
+  activityLine,
   agentInfo,
   eventToUpdates,
   newMapState,
@@ -41,12 +49,13 @@ import {
   permissionOutcome,
   permissionRequest,
   promptText,
+  sessionInfoOf,
   stopReasonOf,
 } from "./acp-map.ts";
 import type { TentacleConfig } from "./config.ts";
 import { loadConfig as loadConfigOf } from "./config.ts";
 import { type DaemonDial, type DaemonDialDeps, dialProjectDaemon } from "./daemon-dial.ts";
-import type { PersistingController } from "./local-runtime.ts";
+import type { LocalRuntime, PersistingController } from "./local-runtime.ts";
 import { ensureDaemon as startProjectDaemon } from "./serve-start.ts";
 import { SessionSaver } from "./session-saver.ts";
 import { untrustedText } from "./untrusted-text.ts";
@@ -60,13 +69,18 @@ interface Turn {
 }
 
 interface Session {
-  /** The id the EDITOR uses (minted here: the controller's uid exists only once the daemon opened it). */
-  readonly acpId: string;
+  /** The tentacle uid, which IS the ACP `sessionId` (OD1). */
+  readonly uid: string;
   readonly controller: PersistingController;
+  /** The runtime that dialled this session's daemon (its `detachSession` on close). */
+  readonly runtime: LocalRuntime;
   readonly state: MapState;
-  /** The tentacle uid, bound the moment the controller reports one (OD1). */
-  uid?: string;
+  /** This editor's own running turn. */
   turn?: Turn;
+  /** A turn another client started (or one already running at the attach). */
+  foreign?: Turn;
+  /** Stop following this session's activities (ACP `close`, `closed`, EOF). */
+  unwatch?: () => void;
 }
 
 export interface AcpMainDeps {
@@ -86,6 +100,8 @@ export interface AcpMainDeps {
   readonly permissions?: PermissionBroker;
   /** The saver the runtime requires; `persist: false` means it is never asked to write (OD4). */
   readonly saver?: SessionSaver;
+  /** Test seam: the cwd a `session/list` with no `cwd` of its own lists (production `process.cwd()`). */
+  readonly cwd?: string;
 }
 
 /** A saver that cannot save: this frontend writes nothing — the daemon owns the file. */
@@ -102,13 +118,13 @@ const errorText = (error: unknown, fallback: string): string =>
 /** Read through a function: the signal may abort while a handler awaits (no narrowing). */
 const abortedNow = (signal: AbortSignal | undefined): boolean => signal?.aborted === true;
 
-/** The one line a new session is told (`session/new`), untrusted-safe. */
-function sessionInfoLine(config: TentacleConfig, request: NewSessionRequest): string {
+/** The one line a session's place is told (`session/new`, `session/resume`), untrusted-safe. */
+function sessionInfoLine(config: TentacleConfig, mcpServers: readonly unknown[]): string {
   const where = untrustedText(config.cwd);
   const mcp =
-    request.mcpServers.length === 0
+    mcpServers.length === 0
       ? ""
-      : ` · the editor's ${request.mcpServers.length} MCP server${request.mcpServers.length === 1 ? " is" : "s are"} not attached in this place`;
+      : ` · the editor's ${mcpServers.length} MCP server${mcpServers.length === 1 ? " is" : "s are"} not attached in this place`;
   return `tentacle runs this session in ${where} · a daemon started for it keeps running after this editor closes${mcp}`;
 }
 
@@ -129,7 +145,6 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
   const runtimes = new Map<string, Promise<DaemonDial>>();
   let client: AgentContext | null = null;
   let notices = false;
-  let nextId = 0;
   let nextAsk = 0;
   // ONE ordered outbound queue (design 4): every frame this process sends is
   // initiated after the previous one was written, and never waits on an answer.
@@ -166,28 +181,11 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
   };
 
   /**
-   * OD1: bind each session's tentacle uid the moment its controller knows one.
-   * It MUST run before the first event AND before any ask: the daemon raises a
-   * tool's permission BEFORE it announces the call, so a lookup that waited for
-   * an event would decline the turn's own first ask (F2 would fire on a session
-   * this process does hold).
+   * OD1: a session IS its tentacle uid, so the daemon's permission asks route
+   * here by `options.sessionId` from the first moment (no uid table).
    */
-  const bindUids = (): void => {
-    for (const session of sessions.values()) {
-      if (session.controller.sessionId !== null) {
-        session.uid = session.controller.sessionId;
-      }
-    }
-  };
-
-  const sessionByUid = (uid: string): Session | undefined => {
-    for (const session of sessions.values()) {
-      if (session.uid === uid) {
-        return session;
-      }
-    }
-    return undefined;
-  };
+  const sessionOf = (uid: string | undefined): Session | undefined =>
+    uid === undefined ? undefined : sessions.get(uid);
 
   /** F1: wait until that call is announced (or the turn ends / the ask is withdrawn). */
   const awaitAnnounce = async (
@@ -195,7 +193,7 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
     toolCallId: string | undefined,
     signal: AbortSignal | undefined,
   ): Promise<void> => {
-    const turn = session.turn;
+    const turn = session.turn ?? session.foreign;
     if (turn === undefined || toolCallId === undefined) {
       return;
     }
@@ -212,8 +210,7 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
   };
 
   const requester: PermissionRequester = async (request, options) => {
-    bindUids();
-    const session = options?.sessionId === undefined ? undefined : sessionByUid(options.sessionId);
+    const session = sessionOf(options?.sessionId);
     if (session === undefined) {
       // F2: an ask for a session this process does not hold is declined and
       // said out loud — never approved, never dropped in silence.
@@ -227,13 +224,13 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
       return DISMISSED;
     }
     const frame = permissionRequest(
-      session.acpId,
+      session.uid,
       request,
       // F1: the call's own id when the daemon named a known one, else a per-ask
       // id (an ask no `tool_start` preceded stays answerable, never dropped).
       options?.toolCallId !== undefined && session.state.announced.has(options.toolCallId)
         ? options.toolCallId
-        : `${session.acpId}-ask-${++nextAsk}`,
+        : `${session.uid}-ask-${++nextAsk}`,
       session.state.announced,
     );
     let answer: RequestPermissionResponse;
@@ -281,33 +278,213 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
     return started;
   };
 
-  const newSession = async (params: NewSessionRequest): Promise<NewSessionResponse> => {
-    let config: TentacleConfig;
+  const openChains = new Map<string, Promise<unknown>>();
+  /**
+   * ONE local open at a time per dialled runtime: `attachTo` keeps a single
+   * slot, so a racing `session/new` could take a resumed controller. This
+   * serializes only the local opens — never a prompt or an RPC handler (§7).
+   */
+  const serializedOpen = <T>(key: string, run: () => Promise<T>): Promise<T> => {
+    const previous = openChains.get(key) ?? Promise.resolve();
+    const next = previous.then(run, run);
+    openChains.set(
+      key,
+      next.catch(() => undefined),
+    );
+    return next;
+  };
+
+  const configFor = async (cwd: string): Promise<TentacleConfig> => {
     try {
-      config = await loadConfig({ cwd: params.cwd });
+      return await loadConfig({ cwd });
     } catch (error) {
       throw new RequestError(
         -32603,
-        `Couldn't load the config for ${untrustedText(params.cwd)}: ${errorText(error, "unreadable")}`,
+        `Couldn't load the config for ${untrustedText(cwd)}: ${errorText(error, "unreadable")}`,
       );
     }
+  };
+
+  const runtimeFor = async (config: TentacleConfig): Promise<LocalRuntime> => {
     const dialed = await dialFor(config);
     if (dialed.kind === "failed") {
-      // A later session/new may retry: the refusal is not cached.
+      // A later call may retry: the refusal is not cached.
       runtimes.delete(config.cwd);
       throw new RequestError(-32603, untrustedText(dialed.reason));
     }
-    const controller = dialed.runtime.createSession();
-    const acpId = `acp-${++nextId}`;
+    return dialed.runtime;
+  };
+
+  /** OD1: the controller's uid IS the ACP session id; every real one has it at creation. */
+  const uidOf = (controller: PersistingController): string => {
+    const uid = controller.sessionId;
+    if (uid === null) {
+      throw new RequestError(-32603, "the daemon session has no id");
+    }
+    return uid;
+  };
+
+  const dropSession = (session: Session): void => {
+    session.unwatch?.();
+    if (sessions.get(session.uid) === session) {
+      sessions.delete(session.uid);
+    }
+  };
+
+  /**
+   * F12: what the session does that no call of this editor started. `history`
+   * is the attach's replay (ACP `session/resume` must send none); a foreign
+   * turn's events ride the same pump as a prompt's, so its asks stay ordered;
+   * nothing is dropped in silence.
+   */
+  const pumpActivity = async (session: Session, activity: SessionActivity): Promise<void> => {
+    if (activity.kind === "history") {
+      return;
+    }
+    if (activity.kind === "job_end" || activity.kind === "closed") {
+      await notify(session.uid, outOfTurn(activityLine(activity), session.state));
+      if (activity.kind === "closed") {
+        // A later prompt is an unknown-session error, never a hang.
+        dropSession(session);
+      }
+      return;
+    }
+    const turn: Turn = { abort: new AbortController(), waiters: new Set(), ended: false };
+    session.foreign = turn;
+    await notify(
+      session.uid,
+      outOfTurn("a turn started on another client is running", session.state),
+    );
+    try {
+      for await (const event of activity.events) {
+        if (sessions.get(session.uid) !== session) {
+          break;
+        }
+        if (
+          event.type !== "turn_end" &&
+          event.type !== "history_reset" &&
+          event.type !== "user_message" &&
+          event.type !== "unsupported"
+        ) {
+          for (const update of eventToUpdates(event, session.state)) {
+            await notify(session.uid, update);
+          }
+        }
+        for (const waiter of [...turn.waiters]) {
+          waiter();
+        }
+      }
+    } finally {
+      turn.ended = true;
+      for (const waiter of [...turn.waiters]) {
+        waiter();
+      }
+      if (session.foreign === turn) {
+        session.foreign = undefined;
+      }
+    }
+  };
+
+  const watchSession = (session: Session): void => {
+    session.unwatch?.();
+    session.unwatch = session.controller.watch((activity) => {
+      void pumpActivity(session, activity).catch((error: unknown) => {
+        deps.err(`tentacle acp: a session activity went wrong (${errorText(error, "unknown")})`);
+      });
+    });
+  };
+
+  const newSession = async (params: NewSessionRequest): Promise<NewSessionResponse> => {
+    const config = await configFor(params.cwd);
+    const runtime = await runtimeFor(config);
+    const controller = await serializedOpen(config.cwd, async () => runtime.createSession());
+    const uid = uidOf(controller);
     const session: Session = {
-      acpId,
+      uid,
       controller,
+      runtime,
       state: newMapState(notices, config.contextWindow),
     };
-    sessions.set(acpId, session);
+    sessions.set(uid, session);
+    watchSession(session);
     // F12/F16: one line about this session's place, through the notice rule.
-    await notify(acpId, outOfTurn(sessionInfoLine(config, params), session.state));
-    return { sessionId: acpId };
+    await notify(uid, outOfTurn(sessionInfoLine(config, params.mcpServers), session.state));
+    return { sessionId: uid };
+  };
+
+  const listSessions = async (params: ListSessionsRequest): Promise<ListSessionsResponse> => {
+    const cwd = params.cwd ?? deps.cwd ?? process.cwd();
+    const config = await configFor(cwd);
+    const runtime = await runtimeFor(config);
+    let page: Awaited<ReturnType<LocalRuntime["sessionList"]>>;
+    try {
+      page = await runtime.sessionList(params.cursor == null ? {} : { cursor: params.cursor });
+    } catch (error) {
+      throw new RequestError(
+        -32603,
+        untrustedText(errorText(error, "could not list the daemon's sessions")),
+      );
+    }
+    return {
+      sessions: page.sessions.map(sessionInfoOf),
+      ...(page.cursor === undefined ? {} : { nextCursor: page.cursor }),
+    };
+  };
+
+  const resumeSession = async (params: ResumeSessionRequest): Promise<ResumeSessionResponse> => {
+    // A session this process already holds needs no second attach.
+    if (sessions.has(params.sessionId)) {
+      return {};
+    }
+    const config = await configFor(params.cwd);
+    const runtime = await runtimeFor(config);
+    let opened: PersistingController | null | false;
+    try {
+      opened = await serializedOpen(config.cwd, async () => {
+        // Re-checked INSIDE the chain: two racing resumes of one id attach once.
+        if (sessions.has(params.sessionId)) {
+          return null;
+        }
+        const attached = await runtime.attachTo(params.sessionId, null, { reopen: true });
+        return attached ? runtime.createSession() : false;
+      });
+    } catch (error) {
+      throw new RequestError(
+        -32603,
+        untrustedText(errorText(error, "could not resume the session")),
+      );
+    }
+    if (opened === null) {
+      return {};
+    }
+    if (opened === false) {
+      throw RequestError.sessionNotFound(params.sessionId);
+    }
+    const uid = uidOf(opened);
+    const session: Session = {
+      uid,
+      controller: opened,
+      runtime,
+      state: newMapState(notices, config.contextWindow),
+    };
+    sessions.set(uid, session);
+    watchSession(session);
+    // Same one-line place notice as `session/new`; no replay (the history activity is dropped).
+    await notify(uid, outOfTurn(sessionInfoLine(config, params.mcpServers ?? []), session.state));
+    return {};
+  };
+
+  const closeSession = async (params: CloseSessionRequest): Promise<CloseSessionResponse> => {
+    const session = sessions.get(params.sessionId);
+    if (session === undefined) {
+      throw new RequestError(-32602, `unknown session ${untrustedText(params.sessionId)}`);
+    }
+    // OD3: cancel only THIS editor's own turn; another device's belongs to that device.
+    session.turn?.abort.abort();
+    dropSession(session);
+    // A detach, never `session/close` daemon-side (eval F13, D3 (a)).
+    await session.runtime.detachSession(session.uid);
+    return {};
   };
 
   const prompt = async (
@@ -321,8 +498,9 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
     if (session === undefined) {
       throw new RequestError(-32602, `unknown session ${untrustedText(params.sessionId)}`);
     }
-    if (session.turn !== undefined) {
-      // F11: one turn at a time, as the daemon itself enforces.
+    if (session.turn !== undefined || session.foreign !== undefined) {
+      // F11: one turn at a time, as the daemon itself enforces — another
+      // client's turn is not ours to join.
       throw new RequestError(-32603, "a turn is already running in this session");
     }
     const text = promptText(params.prompt);
@@ -331,9 +509,6 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
     }
     const turn: Turn = { abort: new AbortController(), waiters: new Set(), ended: false };
     session.turn = turn;
-    // OD1: this session's uid is known once `send` opened it — bind it before
-    // the loop, so an ask raised before the first event finds its session.
-    bindUids();
     // The editor's own cancellation (`session/cancel`) and the request's abort
     // both end the daemon-side turn.
     const onAbort = (): void => turn.abort.abort();
@@ -345,7 +520,6 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
         turn.abort.signal,
         text.skill === undefined ? undefined : { skill: text.skill },
       )) {
-        bindUids();
         if (event.type === "turn_end") {
           stop = event.reason;
         } else if (
@@ -354,7 +528,7 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
           event.type !== "unsupported"
         ) {
           for (const update of eventToUpdates(event, session.state)) {
-            await notify(session.acpId, update);
+            await notify(session.uid, update);
           }
         }
         for (const waiter of [...turn.waiters]) {
@@ -384,6 +558,9 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
       return agentInfo(deps.version);
     })
     .onRequest(methods.agent.session.new, ({ params }) => newSession(params))
+    .onRequest(methods.agent.session.list, ({ params }) => listSessions(params))
+    .onRequest(methods.agent.session.resume, ({ params }) => resumeSession(params))
+    .onRequest(methods.agent.session.close, ({ params }) => closeSession(params))
     .onRequest(methods.agent.session.prompt, ({ params, signal }) => prompt(params, signal))
     .onNotification(methods.agent.session.cancel, ({ params }) => {
       sessions.get(params.sessionId)?.turn?.abort.abort();

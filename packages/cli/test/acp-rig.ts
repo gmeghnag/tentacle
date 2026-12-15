@@ -12,6 +12,7 @@ import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { Agent } from "@tentacle/agent";
+import { RemoteClient } from "@tentacle/client";
 import {
   type ChatRequest,
   type ExecutionEnvironment,
@@ -80,6 +81,22 @@ export class SpyBroker extends PermissionBroker {
   }
 }
 
+/** A saver whose `drain` waits on `gate`: the open-chain race's deterministic step. */
+export class GatedSaver extends SessionSaver {
+  constructor(
+    target: ConstructorParameters<typeof SessionSaver>[0],
+    private readonly gate: Promise<void>,
+    private readonly onEnter: () => void = () => {},
+  ) {
+    super(target, () => {});
+  }
+  override async drain(options?: Parameters<SessionSaver["drain"]>[0]): Promise<string[]> {
+    this.onEnter();
+    await this.gate;
+    return super.drain(options);
+  }
+}
+
 /**
  * The workspace the tools act on: writes land for real, under `dir`, so a
  * journey's end state is the file a person would open — not a spy's memory.
@@ -104,6 +121,8 @@ export interface Frame {
 /** Everything a test needs from one adapter ↔ daemon pair. */
 export interface AcpRig {
   readonly dir: string;
+  /** The real in-memory daemon on the other end (its `list` is the daemon's truth). */
+  readonly host: SessionHost;
   readonly frames: Frame[];
   readonly errors: string[];
   readonly spy: SpyBroker;
@@ -117,11 +136,58 @@ export interface AcpRig {
   frameOf(method: string): Promise<Frame>;
   /** Close the editor's stdin; the adapter must detach and exit 0. */
   close(): Promise<number>;
+  /** A SECOND `tentacle acp` process on the same daemon (the restart test). */
+  restart(): Promise<AcpRig>;
+}
+
+/** A second client of the same daemon (the phone / the TUI), with its real `initialize`. */
+export async function secondClient(host: SessionHost): Promise<{
+  readonly client: RemoteClient;
+  /** Open one session and run one turn through it; the daemon's uid. */
+  runTurn(body: string): Promise<string>;
+  close(): Promise<void>;
+}> {
+  const [daemonCh, clientCh] = createChannelPair();
+  const connection = new Connection(daemonCh, host);
+  // A real TUI/phone ASKS a person: its broker HOLDS an ask (the default
+  // `allowAll` would auto-answer, and the editor would never see its own ask).
+  const client = new RemoteClient(
+    clientCh,
+    new PermissionBroker(undefined, { holdUntilSet: true }),
+    undefined,
+    { clientInfo: { name: "tentacle", version: "1.2.3" } },
+  );
+  await client.initialize();
+  return {
+    client,
+    runTurn: async (body) => {
+      const controller = client.newSession();
+      for await (const _ of controller.send(body)) {
+        // consume
+      }
+      const uid = controller.sessionId;
+      if (uid === null) {
+        throw new Error("the daemon opened no session");
+      }
+      // Keep following it (the session stays live, one client attached).
+      return uid;
+    },
+    close: async () => {
+      client.close();
+      connection.close();
+    },
+  };
 }
 
 export async function startAcpRig(
   model: ModelProvider | (() => ModelProvider),
-  options: { readonly tools?: ToolRegistry } = {},
+  options: {
+    readonly tools?: ToolRegistry;
+    /** Holds every `drain()` until it resolves (the open-chain race test). */
+    readonly saveGate?: Promise<void>;
+    /** Called when a `drain()` starts: the moment an open is inside its write. */
+    readonly onSaveDrain?: () => void;
+  } = {},
 ): Promise<AcpRig> {
   // A factory gives each SESSION its own script: a shared instance queues every
   // session's rounds into one list, so two concurrent sessions would steal each
@@ -143,8 +209,44 @@ export async function startAcpRig(
       permissions: spy,
     }),
   });
+  return wireEditor({
+    dir,
+    host,
+    spy,
+    tools,
+    modelOf,
+    saveGate: options.saveGate,
+    onSaveDrain: options.onSaveDrain,
+  });
+}
+
+interface WireDeps {
+  readonly dir: string;
+  readonly host: SessionHost;
+  readonly spy: SpyBroker;
+  readonly tools: ToolRegistry;
+  readonly modelOf: () => ModelProvider;
+  readonly saveGate?: Promise<void>;
+  readonly onSaveDrain?: () => void;
+}
+
+/** One `tentacle acp` PROCESS on an existing daemon: its own channel pair and stdio pair. */
+async function wireEditor({
+  dir,
+  host,
+  spy,
+  tools,
+  modelOf,
+  saveGate,
+  onSaveDrain,
+}: WireDeps): Promise<AcpRig> {
   const [daemonCh, clientCh] = createChannelPair();
   const connection = new Connection(daemonCh, host);
+  const saverTarget = { write: async () => {}, remove: async () => {} };
+  const saver =
+    saveGate === undefined
+      ? new SessionSaver(saverTarget, () => {})
+      : new GatedSaver(saverTarget, saveGate, onSaveDrain);
 
   const toAgent = new TransformStream<Uint8Array, Uint8Array>();
   const toEditor = new TransformStream<Uint8Array, Uint8Array>();
@@ -204,7 +306,7 @@ export async function startAcpRig(
         disposeTransport: () => connection.close(),
         // ONE broker (AGENTS §7): the dial seam hands the runtime the adapter's own.
         permissions: deps.permissions,
-        saver: new SessionSaver({ write: async () => {}, remove: async () => {} }, () => {}),
+        saver,
         cwd: dir,
         model: "m",
         resume: null,
@@ -215,9 +317,11 @@ export async function startAcpRig(
   const dump = (): string => `frames: ${JSON.stringify(frames)}; errors: ${errors.join(" | ")}`;
   return {
     dir,
+    host,
     frames,
     errors,
     spy,
+    restart: () => wireEditor({ dir, host, spy, tools, modelOf, saveGate, onSaveDrain }),
     async send(frame) {
       await editorIn.write(new TextEncoder().encode(`${JSON.stringify(frame)}\n`));
     },

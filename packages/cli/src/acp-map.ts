@@ -16,6 +16,7 @@ import type {
   PermissionOption,
   RequestPermissionRequest,
   RequestPermissionResponse,
+  SessionInfo,
   SessionUpdate,
   StopReason,
   ToolCallLocation,
@@ -23,7 +24,9 @@ import type {
   ToolKind,
 } from "@agentclientprotocol/sdk";
 import type { AgentEvent, AgentStopReason } from "@tentacle/agent";
+import type { BackgroundExitNotice, EndReason } from "@tentacle/client";
 import { DISMISSED, type PermissionRequest, type PermissionResponse } from "@tentacle/core";
+import type { SessionListEntry } from "@tentacle/protocol";
 import { untrustedText } from "./untrusted-text.ts";
 
 /** ACP's stable v1 protocol version (the SDK's own `PROTOCOL_VERSION`). */
@@ -52,8 +55,9 @@ export function agentInfo(version: string): InitializeResponse {
   return {
     protocolVersion: ACP_PROTOCOL_VERSION,
     agentCapabilities: {
-      // v1b adds `session/load`, `session/list` and `session/resume`.
+      // v1b: list, resume and close; `load` (with replay) stays v2e.
       loadSession: false,
+      sessionCapabilities: { list: {}, resume: {}, close: {} },
       promptCapabilities: { image: false, audio: false, embeddedContext: true },
     },
     // No authentication: this process reaches a model only through the daemon.
@@ -65,6 +69,40 @@ export function agentInfo(version: string): InitializeResponse {
 /** F12: only a client that declared `session.notices` may be sent one. */
 export function noticesAdvertised(capabilities: InitializeRequest["clientCapabilities"]): boolean {
   return capabilities?.session?.notices !== undefined && capabilities.session.notices !== null;
+}
+
+/** One daemon `session/list` entry as ACP's own `SessionInfo` (untrusted-safe, ISO time). */
+export function sessionInfoOf(entry: SessionListEntry): SessionInfo {
+  return {
+    sessionId: entry.sessionId,
+    cwd: untrustedText(entry.cwd),
+    ...(entry.title === undefined ? {} : { title: untrustedText(entry.title) }),
+    updatedAt: new Date(entry.updatedAt).toISOString(),
+  };
+}
+
+/** The one line a `job_end` or a session ending elsewhere says (never dropped). */
+export function activityLine(
+  activity:
+    | { readonly kind: "job_end"; readonly exit: BackgroundExitNotice }
+    | { readonly kind: "closed"; readonly reason: EndReason },
+): string {
+  if (activity.kind === "job_end") {
+    const exit = activity.exit;
+    return exit.agent === undefined
+      ? untrustedText(
+          `background job ${exit.jobId} exited (${exit.status}${exit.exitCode === null ? "" : ` · code ${exit.exitCode}`})`,
+        )
+      : untrustedText(`sub-agent ${exit.jobId} finished (${exit.agent.stopReason})`);
+  }
+  switch (activity.reason) {
+    case "closed":
+      return "this session was closed on another client";
+    case "deleted":
+      return "this session was deleted on another client";
+    case "gone":
+      return "this session is gone: the daemon no longer holds it";
+  }
 }
 
 export type PromptText =

@@ -1,6 +1,6 @@
 # feat/acp-sessions-resume — `tentacle acp` v1b: list, resume and close daemon sessions from an ACP editor
 
-> **Status:** implementation (APPROVED)
+> **Status:** execution (awaiting Review)
 > **Branch:** `feat/acp-sessions-resume`
 > **Size:** S–M · **Blast:** cross-module · **Suited:** strong model executes (it edits the `LocalRuntime` seam shared by every runtime) + fresh-context Review
 > **Changelog:** `changelog.d/acp-sessions-resume.added.md`
@@ -186,6 +186,14 @@ All shape decisions go in `acp-map.ts` (pure); `acp.ts` only wires them (§7).
      session from the map, so a later prompt is an unknown-session error.
    - `history` → ignored (it is the replay ACP `resume` must not send; a
      compaction changes nothing in Zed's transcript).
+   - **Known limit (found in Execution, pinned by a test):** an ask raised
+     BEFORE the attach is not surfaced here. The daemon does replay a pending
+     `permission_request` at attach, but this process holds no session under
+     that uid yet, so the runtime's requester takes F2's decline path (an
+     `err` line, nothing sent) — the ask stays pending for the client that
+     owns the turn, and a Zed dialog never appears. Fixing it means
+     registering a placeholder session before `attachTo` resolves; out of
+     v1b scope (see Execution).
    - Never dropped silently. Whether Zed renders updates outside a prompt is
      Spike B, unverified.
 8. **`LocalRuntime` pass-throughs** (`local-runtime.ts`):
@@ -261,8 +269,10 @@ No protocol, daemon or agent-loop change, so no `protocol.d/` note.
   fresh resume.
 - **Resume while another client's turn runs** → a `turn` activity is pumped
   (item 7), and a Zed prompt gets F11's error until it ends. Its asks route
-  to Zed through the one broker, by uid (permission routing). The phone and
-  the TUI may answer first (F4, unchanged).
+  to Zed through the one broker, by uid (permission routing) — **once the
+  attach has completed**: an ask already pending at the attach is not
+  replayed to Zed (item 7's known limit) and stays pending for the client
+  that owns the turn. The phone and the TUI may answer first (F4, unchanged).
 - **Close during this editor's turn** → the turn is cancelled, then
   detached. The pending `session/prompt` resolves `cancelled` (the existing
   path, `acp.ts:339-374`).
@@ -291,19 +301,149 @@ No protocol, daemon or agent-loop change, so no `protocol.d/` note.
 - **Restart** (pins OD1): process A sends `session/new`, prompts, then EOF. Process B, a new `acpMain` on the same host, finds A's `sessionId` in `session/list`, resumes it and prompts. Mutation: restore the `acp-N` mint, and the test must go red.
 - **No replay**, mutation-checked: forward `history` activities as message chunks ⇒ red.
 - **Close detaches, never ends**, mutation-checked: call `controller.close()` instead of `detachSession` ⇒ the session ends or is archived ⇒ red.
-- **Open-chain race**: concurrent `session/resume` and `session/new` → each gets its own uid (resume = the target, new ≠ target). Mutation: drop the chain ⇒ red (drive the interleaving deterministically by gating the rig saver's `drain`/`written` step).
+- **Open-chain race**: concurrent `session/resume` and `session/new` → each gets its own uid (resume = the target, new ≠ target). Mutation: drop the chain ⇒ red (drive the interleaving deterministically from the rig saver's `drain` ENTRY — `onSaveDrain` — not from the daemon's attach count: the runtime sets its `attached` slot just before that drain, so a trigger on the attach count fires too early and the test is vacuous, as Execution found).
 - **Failure modes**: resume of an unknown uid → error, map unchanged; resume of a held uid → `{}` with exactly one attach; close of an unknown id → `-32602`; a `closed` activity → one line, then prompt → error; a foreign turn while attached → its `tool_call` precedes its ask (F1 on `foreign`).
 - **Unit** (`acp-map.test.ts`): `agentInfo` capabilities; `sessionInfoOf` (ISO time, control characters stripped from the title, `cwd` kept); `activityLine` for `job_end` and the three `closed` reasons.
 - `LocalRuntime.detachSession`: the controller is sealed, `holdsSession(id)` is false afterwards, and the daemon reports the session still live.
 
 ## Execution
 
-*(empty — the executor fills this)*
+*— claude-opus-5-5, 2026-12-15*
 
-Must record: the Repro re-run on `main`; the gate (`bun run check`); the unverified items:
-- Zed's actual use of list/resume/close and its rendering of out-of-turn updates (Spike B not run);
-- Windows stdio (OD7);
-- the live-use entry (AGENTS §10): one real Zed resume of a TUI-started session on the owner's machine, or "not reachable by the agent".
+### Repro on `main` (the load-bearing assumption, re-run before any edit)
+
+`.tentacle/tmp/acp-sessions-resume/uid-probe.test.ts` — two daemon sessions opened
+by two controllers, then the client's own listing surface looked up:
+
+```
+A 45f2fe68… opened false B 84c39ee2…; runtime.sessionList exists: false; 1 pass
+```
+
+Confirmed on `main`: (a) `session/new`'s controller has NO id of its own at the
+mint site (`controller.sessionId` was `null`-guarded and the adapter minted
+`acp-N`), and (b) the laptop runtime exposed no way to list the daemon's
+sessions. Both are what this slice changes.
+
+### As built (plan order)
+
+1. **`packages/cli/src/local-runtime.ts`** — `LocalRuntime` gained
+   `sessionList(params?)` and `detachSession(id)`; the returned object
+   implements them (seal every controller with that uid, drop it from
+   `controllers`, clear the `attached` slot if it is that one, then
+   `client.detachSession(id)`). Protocol imports extended with
+   `SessionListParams`/`SessionListResult`. Unit test in
+   `local-runtime.test.ts`: the controller is sealed, the session is forgotten
+   locally, the daemon keeps it live.
+2. **`packages/cli/src/acp-map.ts`** — `agentInfo` advertises
+   `sessionCapabilities: {list: {}, resume: {}, close: {}}`; new pure
+   `sessionInfoOf(entry)` (title through `untrustedText`, `undefined` title
+   omitted, `updatedAt` as ISO); new `activityLine({kind: "job_end" |
+   "closed"})`, with "this session is gone: the daemon no longer holds it" for
+   `reason: "gone"`. Rows in `acp-map.test.ts`.
+3. **`packages/cli/src/acp.ts`** — the uid IS the ACP id: `sessions` is keyed by
+   uid, `nextId`/`bindUids`/`sessionByUid` are gone, the requester looks up
+   `sessions.get(options.sessionId)`, and `session/new` answers
+   `{sessionId: uidOf(controller)}`. New handlers `session/list` (cwd →
+   `configFor` → `runtimeFor` → `runtime.sessionList({cursor})` →
+   `sessionInfoOf` each, `nextCursor` passthrough), `session/resume` (held ⇒
+   `{}`; else `attachTo(id, null, {reopen: true})` + `createSession()` inside
+   the per-cwd open chain, `false` ⇒ `-32002`, other ⇒ `-32603`; register,
+   `watch`, place notice), `session/close` (unknown ⇒ `-32602`; abort only this
+   editor's own turn; unsubscribe; `runtime.detachSession(uid)`; `{}`).
+   `controller.watch` pumps `job_end`/`closed` as one `outOfTurn` line
+   (`closed` also drops the session), a foreign `turn` as one line + its
+   `eventToUpdates` in the one outbound queue (tracked as `session.foreign`,
+   so F1's `awaitAnnounce` and F11's one-turn guard see it), and `history`
+   as nothing (that is the replay `resume` must not send). New
+   `AcpMainDeps.cwd` seam.
+4. **`packages/cli/test/acp-rig.ts`** — the rig now exposes the `SessionHost`,
+   `restart()` (a second `acpMain` on the same host through `wireEditor`), a
+   `secondClient(host)` helper (a real `RemoteClient` + `Connection`, its real
+   `initialize`, `runTurn`), and `GatedSaver` (+ the `saveGate` /
+   `onSaveDrain` options) for the deterministic open-chain interleaving.
+5. **`packages/cli/test/acp-sessions.test.ts`** (new, 6 tests): journey,
+   restart (OD1, two `acpMain` processes on one host), open-chain race,
+   failure modes, the pinned "pending ask at attach" limit, and a foreign turn
+   while attached (its `tool_call` precedes its ask; one broker).
+6. **`changelog.d/acp-sessions-resume.added.md`** and one sentence in the
+   README's `tentacle acp` paragraph (`README.md:71`).
+
+### Drift from Implementation (observed, not assumed)
+
+1. **A pending ask raised BEFORE the attach is not surfaced (not in the plan's
+   item 7 wording; now written there as a known limit).** The daemon DOES
+   replay a still-pending `permission_request` at attach, but this process has
+   no session under that uid yet, so the requester takes F2's decline path.
+   Probe (`.tentacle/tmp/acp-sessions-resume/probe-pending.test.ts`, ask raised
+   by the phone's turn, then `session/resume`):
+
+   ```
+   resume: {"jsonrpc":"2.0","id":2,"result":{}}
+   updates: ["agent_message_chunk","agent_message_chunk"]   (place notice + "a turn started on another client is running")
+   errors: ["tentacle acp: declined an ask for a session this process does not hold (fs_write)"]
+   ```
+
+   Nothing is lost: the decline sends no answer, and the daemon keeps the ask
+   pending (`asks: 1`) for the client that owns the turn. Pinned by
+   `acp-sessions.test.ts` ("a resume during another client's paused ask…").
+   Fixing it means registering a placeholder session before `attachTo`
+   resolves — a change to the requester's lookup, out of v1b scope. Debt.
+2. **The open-chain test needed a different trigger to be non-vacuous.** Keying
+   it on the daemon's `attached` count fired BEFORE the runtime set its one
+   `attached` slot, so dropping the chain still passed. It now waits for the
+   saver's `drain` to be entered (`onSaveDrain`) and additionally requires that
+   `session/new` is still unanswered while the resume is inside its write. The
+   plan's Tests bullet was corrected accordingly.
+3. **The rig's second client must HOLD asks.** With the default
+   `new PermissionBroker()` (= `allowAll`) the phone answered every ask first,
+   so the editor never saw its own ask and two tests timed out. `secondClient`
+   now uses `holdUntilSet: true`, like a real TUI/phone asking a person.
+4. **Small deviations recorded for the reviewer:** the not-found error is
+   `-32002` (`RequestError.sessionNotFound`; the plan said
+   "`resourceNotFound`-style"); `list` falls back `params.cwd ?? deps.cwd ??
+   process.cwd()`; `sessionInfoOf`'s parameter is the daemon's full
+   `SessionInfo`, so the acp-map rows carry `createdAt`/`running`/`attached`
+   and the "no title" row goes through one documented cast (that type always
+   has a title — the guard exists because the daemon is not trusted).
+
+### Mutations (each applied, shown red, reverted)
+
+- Mint `acp-${++minted}` in `session/new` again ⇒ **red**: `restart (OD1)`
+  (and the held-id row of the failure modes, which depends on the uid).
+- Forward the `history` activity's messages as chunks in `pumpActivity` ⇒
+  **red**: journey's no-replay assertion, receiving
+  `"first words\ntentacle runs this session in …\none"`.
+- `session.controller.close()` instead of `runtime.detachSession(uid)` in
+  `closeSession` ⇒ **red**: journey's close block (the daemon no longer lists
+  the session, so `archived` is `undefined`).
+- Drop the `serializedOpen` wrapper from `session/resume` ⇒ **red**: open-chain
+  race (`expect(early).toBe(false)` — `session/new` answered at once, with the
+  resumed uid).
+- `LocalRuntime.detachSession` without `controllers.delete(controller)` ⇒
+  **red**: the `local-runtime` unit test.
+
+### Gate (as run here, narrow by design — the repo-wide `bun run check` is the
+orchestrator's at merge)
+
+- `bun test` over `acp-journey`, `acp-main`, `acp-start`, `acp-map`,
+  `acp-sessions`, `local-runtime`: **110 pass, 0 fail** (v1a's tests unchanged
+  and green).
+- Narrow typecheck (`bunx tsc --noEmit -p
+  .tentacle/tmp/acp-sessions-resume/tsconfig.json`, `packages/cli/src` +
+  `packages/cli/test`): no error mentions `acp*`, `local-runtime` or
+  `session-saver`. The only errors are pre-existing and unrelated
+  (`packages/tui/src/markdown.ts` — `marked-terminal` has no types).
+- `bunx biome check --write` on the 7 changed files: clean.
+
+### Unverified (unchanged from Implementation)
+
+- Zed's actual use of `list`/`resume`/`close`, and its rendering of updates
+  outside a prompt (Spike B not run — the adapter's own frame stream is what
+  the rig proves).
+- Windows stdio (OD7): the same code path as v1a, not runnable here.
+- The live-use entry (AGENTS §10): one real Zed resume of a TUI-started session
+  on the owner's machine — **not reachable by the agent**; the task stays in
+  Execution until the owner does it.
 
 ## Review
 

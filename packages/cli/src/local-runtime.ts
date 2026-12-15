@@ -56,6 +56,8 @@ import {
   DomainErrorCode,
   type McpServerStatus,
   type MessageAttachmentBlocks,
+  type SessionListParams,
+  type SessionListResult,
   type SessionSettings,
   type SessionTitle,
 } from "@tentacle/protocol";
@@ -294,6 +296,14 @@ export interface LocalRuntime {
     id: string,
     opts?: { readonly ownMayBeAbsent?: boolean },
   ): Promise<ResidentUse | null>;
+  /** One page of the daemon's sessions (`session/list`, the ACP `session/list`). Rejects as the client does. */
+  sessionList(params?: SessionListParams): Promise<SessionListResult>;
+  /**
+   * Stop following `id` (`session/detach`): seal its controller and forget it
+   * here, then ask the daemon — the session stays live for every other client.
+   * A rejection (`MethodNotFound` on an older daemon) propagates to the caller.
+   */
+  detachSession(id: string): Promise<void>;
 }
 
 /**
@@ -1943,6 +1953,21 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
       } catch {
         return null;
       }
+    },
+    sessionList: (params) => client.sessionList(params),
+    detachSession: async (id) => {
+      // Forget it HERE first: a controller left in `controllers` would keep
+      // saving a session this client no longer follows.
+      for (const controller of [...controllers]) {
+        if (controller.sessionId === id) {
+          controller.seal();
+          controllers.delete(controller);
+          if (attached === controller) {
+            attached = null;
+          }
+        }
+      }
+      await client.detachSession(id);
     },
   };
 }

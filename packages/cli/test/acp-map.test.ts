@@ -5,6 +5,7 @@ import { expect, test } from "bun:test";
  */
 import { DISMISSED } from "@tentacle/core";
 import {
+  activityLine,
   agentInfo,
   eventToUpdates,
   kindOf,
@@ -15,6 +16,7 @@ import {
   permissionOutcome,
   permissionRequest,
   promptText,
+  sessionInfoOf,
   stopReasonOf,
 } from "../src/acp-map.ts";
 
@@ -24,6 +26,12 @@ test("agentInfo advertises v1 with no load and no image/audio", () => {
   expect(info.agentInfo?.name).toBe("tentacle");
   expect(info.agentInfo?.version).toBe("1.2.3");
   expect(info.agentCapabilities?.loadSession).toBe(false);
+  // v1b: list/resume/close, each `{}` = supported. `load` (replay) stays off (v2e).
+  expect(info.agentCapabilities?.sessionCapabilities).toEqual({
+    list: {},
+    resume: {},
+    close: {},
+  });
   expect(info.agentCapabilities?.promptCapabilities).toEqual({
     image: false,
     audio: false,
@@ -191,4 +199,56 @@ test("outOfTurn is a notice only for a client that declared notices, else a mess
     sessionUpdate: "agent_message_chunk",
     content: { type: "text", text: "hi" },
   });
+});
+
+test("sessionInfoOf: the daemon's entry in ACP's shape, untrusted-safe", () => {
+  const info = sessionInfoOf({
+    sessionId: "uid-1",
+    title: "fix\nthe bug\u0007now",
+    cwd: "/work/project",
+    createdAt: 1_700_000_000_000,
+    updatedAt: 1_700_000_000_000,
+    running: false,
+    attached: 1,
+    archived: false,
+  });
+  expect(info.sessionId).toBe("uid-1");
+  expect(info.cwd).toBe("/work/project");
+  expect(info.title).toBe("fix the bug now");
+  expect(info.updatedAt).toBe("2023-11-14T22:13:20.000Z");
+  // A session with no title yet keeps ACP's optional field absent. (The
+  // daemon's own type requires a title; the adapter is untrusted-safe anyway.)
+  expect(
+    sessionInfoOf({
+      sessionId: "uid-2",
+      cwd: "/w",
+      createdAt: 0,
+      updatedAt: 0,
+      running: false,
+      attached: 0,
+      archived: true,
+    } as unknown as Parameters<typeof sessionInfoOf>[0]).title,
+  ).toBeUndefined();
+});
+
+test("activityLine: one line per out-of-turn fact (F12)", () => {
+  expect(
+    activityLine({
+      kind: "job_end",
+      exit: {
+        jobId: "j1",
+        command: "npm test",
+        status: "exited",
+        exitCode: 2,
+      },
+    }),
+  ).toContain("j1");
+  expect(
+    activityLine({
+      kind: "closed",
+      reason: "closed",
+    }),
+  ).toContain("closed");
+  expect(activityLine({ kind: "closed", reason: "deleted" })).toContain("deleted");
+  expect(activityLine({ kind: "closed", reason: "gone" })).toContain("gone");
 });
