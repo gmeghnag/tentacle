@@ -272,7 +272,8 @@ describe("checkStart", () => {
       refuse: expect.stringContaining("more than 14 days"),
     });
     // Exactly 14 days is allowed.
-    expect(start({ until: NOW + REVIEW_MAX_DAYS * DAY }).start).toBe("open");
+    const at14 = start({ until: NOW + REVIEW_MAX_DAYS * DAY });
+    expect("start" in at14 ? at14.start : "refuse").toBe("open");
   });
 
   test("--pair-max outside 1–3 is refused", () => {
@@ -365,7 +366,7 @@ describe("noteWrongCode", () => {
     for (let i = 1; i <= REVIEW_MAX_WRONG_CODES; i++) {
       state = noteWrongCode(state);
       expect(state.wrongCodes).toBe(i);
-      expect(state.closed).toBe(i === REVIEW_MAX_WRONG_CODES ? "wrong_codes" : undefined);
+      expect(state.closed ?? "open").toBe(i === REVIEW_MAX_WRONG_CODES ? "wrong_codes" : "open");
     }
   });
 });
