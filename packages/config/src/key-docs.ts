@@ -1048,7 +1048,7 @@ const FILE_KEYS: Readonly<Record<string, KeyDoc>> = {
     example: "true",
   },
   maxIterations: {
-    summary: "Max model/tool iterations per turn.",
+    summary: "Max model/tool iterations per turn (-1 = unlimited).",
     kind: "leaf",
     type: "integer",
     scope: "both",
@@ -1059,7 +1059,7 @@ const FILE_KEYS: Readonly<Record<string, KeyDoc>> = {
     env: "TENTACLE_MAX_ITERATIONS",
     sample: "32",
     details:
-      "A positive integer, or -1 for no limit. Each model call and each round of tool calls counts.",
+      "A positive integer caps the rounds, -1 (the default) sets no limit: the turn ends when the model ends it or you cancel. Each model call and each round of tool calls counts.",
     example: "24",
   },
   subagents: {

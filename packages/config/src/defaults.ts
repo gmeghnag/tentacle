@@ -8,7 +8,9 @@ export const DEFAULT_ANTHROPIC_BASE_URL = "https://api.anthropic.com/v1";
 export const DEFAULT_MODEL = "default";
 /** Provider kind: OpenAI-compatible `/v1/chat/completions` by default. */
 export const DEFAULT_PROVIDER = "openai" as const;
-export const DEFAULT_MAX_ITERATIONS = 16;
+/** Max model/tool rounds per turn. `-1` = unlimited: a turn ends on
+ * `end_turn`, cancel or error; set a positive value to cap it. */
+export const DEFAULT_MAX_ITERATIONS = -1;
 /** Sub-agents (the `agent_task` delegation tool) are available by default. */
 export const DEFAULT_SUBAGENTS_ENABLED = true;
 /**

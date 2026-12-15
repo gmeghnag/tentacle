@@ -65,7 +65,7 @@ file, and keeps a model server already answering on 8080.
 | `liveActivity.startAfterSeconds` | — | `20` | How long a turn must run before a phone that is not watching it gets an activity. |
 | `loadAgentsMd` | `TENTACLE_NO_AGENTS_MD` (inverted) | true | Auto-load a per-repo `AGENTS.md` into the system prompt. |
 | `loadSkills` | `TENTACLE_NO_SKILLS` (inverted) | true | Discover Agent Skills and offer the `skill` tool. |
-| `maxIterations` | `TENTACLE_MAX_ITERATIONS` | 16 | Max model/tool iterations per turn. |
+| `maxIterations` | `TENTACLE_MAX_ITERATIONS` | -1 | Max model/tool iterations per turn (-1 = unlimited). |
 | `mcpServers.*.args` | — | — | Arguments passed to `command`. |
 | `mcpServers.*.command` | — | — | The executable to spawn (a stdio server). |
 | `mcpServers.*.cwd` | — | — | Working directory for the server process. |
