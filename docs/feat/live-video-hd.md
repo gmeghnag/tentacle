@@ -258,6 +258,60 @@ Steps, in order:
 - **E4:** HD over TURN, or with the link throttled: no stall, and the bitrate falls.
 - **E5 (owner's live use):** on the iPhone, open a live view of a text window and switch Automatica → Alta definizione in portrait and landscape. Check the status line («HD · W×H») and the text sharpness. Report stalls or failures. The task stays in `execution` until this is recorded.
 
+### Fix round 1
+
+*— claude-code (claude-code_2-1-332_agent), 2026-12-16*
+
+**No code change: I found nothing broken on the branch.** I re-checked the four
+post-r2 commits on the orchestrator's list; each holds.
+
+- **pion interceptor order (checked in the pinned module, `interceptor@v0.1.41`,
+  `chain.go`): holds.** `BindLocalStream` wraps in registration order, so a
+  later `registry.Add` is OUTER. The tree registers cc → playout → TWCC →
+  `rtxLimiter` → NACK, so a resend meets the NACK responder first, then the
+  limiter, then the TWCC stamper: a dropped resend never consumes a TWCC number
+  and a delivered one carries a fresh one (`session.go:466-535`).
+- **The limiter under loss: holds.** The bucket rate reads `targetBitrate()`
+  (`rtxlimit.go:66,86`), which the guard already caps, so the resend allowance
+  falls with the target instead of staying at ¼ of a frozen GCC estimate; media
+  packets return before the bucket. No change.
+- **RR guard false triggers: bounded.** The 200 ms step collapses a report burst
+  into one cut; one >10 % report is 0.81× the target and one clean report
+  releases it; 2 % loss never caps (`lossguard_test.go`). The conservative class
+  is a real 100 %-loss interval (floor 1 Mbit/s, ~13 reports to climb back),
+  which is what E4 measured on purpose. No change.
+- **Forward compat of `format`: holds.** `desktop_lease` is display-class
+  (`updates.ts:689`) with a strip payload; `quality`/`width`/`height` are
+  optional with `.catch(undefined)`, so an older helper or daemon simply omits
+  them. The daemon keys events on the token (`tools/desktop.ts:860-872`), so a
+  stale `format` from a previous generation cannot reach a new stream. No
+  `protocol.d/` note (additive).
+- **gap-3 ordering (the one race worth ruling out): safe.** `onFormat` runs
+  from `StreamPipeline.start()`, reached only on ICE `connected`
+  (`LiveStreams.swift:315-326`) — after the `stream_start` reply, so the event
+  can never beat the entry it belongs to.
+
+Evidence: Go whole `native/media-sidecar` package green except the pre-existing
+`TestIceServersFromFilter` (`ice_test.go:53`, `Credential: ""` vs `nil`;
+`ice.go`/`ice_test.go` untouched by this branch). TS narrow: tools
+`desktop-live` + mobile `live-quality`, `live-quality-wiring`, `pairing-guards`
+→ 43/0; protocol `desktop-live`, client `desktop-lease`, daemon
+`desktop-live-rpc`, mobile `desktop-live-model`, `desktop-lease-view` → 72/0.
+Simulator e2e, re-run for the banner after the gap-3 mobile change:
+`scripts/e2e-gate.sh <simulator> --only 51-desktop-control` →
+`51-desktop-control PASS 140 s`, **GATE PASS — 1 passed, 0 failed**. No flow
+drives the quality switch itself, so the feature's red/green stays with the unit
+and journey tests. Swift unchanged since the gap-3 commit (its `swift test` is
+in the verification pass above); privacy scan of the diff clean. No mutation to
+show, because there was no fix.
+
+Not run here: the full suite, the full typecheck/lint (the orchestrator's gate),
+Swift, `apps/mobile` typecheck. **Observations, no change:** `a66191753` edits
+`scripts/test/install.test.ts` — not this task's code, reads as another task's
+gate fix on this branch (flagging, not reverting); and the low note from the
+verification pass (GCC max fixed at `sessionMaxBps()` while the encoder ceiling
+is `ceiling()`) still stands and is still harmless. E5 stays the owner's.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-16* (fresh context; same model as the planner, different from the executor)
