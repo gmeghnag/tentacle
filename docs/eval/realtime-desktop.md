@@ -534,6 +534,7 @@ Mockups, set 1: A (recommended) puts a chip at the target plus a phone bottom ro
 5. **Bench.** «Il benchmark gira in una VM macOS sul secondo Mac di test, mai nella tua sessione. Ok?»
    **Recommendation: Sì.**
    **Owner 2026-12-16: «Sì, VM sull'M1»** (the second test Mac).
+   **Owner P.S. same day:** the M1 may be used directly (closer to reality); a VM is optional. Be careful: tasks act only inside a sandbox folder and new windows, with nothing dangerous (no mail, accounts, purchases, system settings, deletes outside the sandbox), and the checkers verify nothing else changed.
 6. **Frames.** «Gli screenshot del desktop su `serve` diventano non persistenti (come Skydive), salvo quelli che chiedi tu?»
    **Recommendation: Sì.**
    **Owner 2026-12-16: «Sì, non salvarle»**: fast-lane desktop frames are not persisted on `serve`; only frames the person explicitly asks for are kept.
