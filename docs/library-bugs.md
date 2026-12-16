@@ -312,3 +312,14 @@ the first `send() === 0` converge on both platforms (handler fires within 5 ms).
 
 Our workaround: `WsEnd` (`packages/daemon/src/ws-server.ts`) closes with 1013 on
 the first `send() === 0` and sends nothing after it.
+
+---
+
+## AVAudioEngine — voice processing fails to start on a Bluetooth HFP route (macOS 27.2)
+
+- **Library:** `AVFoundation` (`AVAudioEngine`, `AVAudioInputNode.setVoiceProcessingEnabled(true)`)
+- **Version in use:** macOS 27.2. It worked on 15/11 (earlier macOS 27 build), so this looks like a regression.
+- **Symptom:** with AirPods Pro as input AND output (24 kHz, HFP), `engine.start()` throws `-10875` (`kAUInitialize` on the output node), with or without a player node, with a tap or a sink node. With voice processing OFF the engine starts (24 kHz mono).
+- **Repro:** a 30-line Swift probe: enable VP on the input node, connect to a sink, `engine.start()` on the Bluetooth route (scratch `vpprobe/vp.swift`, not versioned).
+- **Fixed in:** unknown.
+- **Our workaround:** `Capture.bringUp` runs VP OFF whenever the input is Bluetooth, and retries VP OFF when VP init fails on any route (`route{reason: vp_unavailable}`); duplex then follows `RoutePolicy` (a headset keeps full-duplex behind the speech gate; other routes drop to half-duplex). Never "no voice".

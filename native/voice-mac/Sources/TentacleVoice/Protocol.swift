@@ -7,7 +7,7 @@ import Foundation
 /// The TUI (`packages/tui/src/voice-protocol.ts`) is the other end of exactly
 /// these shapes. A line over 64 KiB is a protocol error, never an unbounded read.
 
-public let VOICE_PROTOCOL_VERSION = 1
+public let VOICE_PROTOCOL_VERSION = 2
 public let MAX_LINE_BYTES = 64 * 1024
 
 /// A command from the TUI.
@@ -16,6 +16,14 @@ public enum Command: Equatable {
     case turn(id: Int)
     case stop(id: Int)
     case cancel(id: Int)
+    /// v2 (docs/feat/voice-mac-engine.md, a strict superset of v1): open the mic
+    /// for a whole conversation (`mode:"continuous"`).
+    case listen(id: Int)
+    case unlisten(id: Int)
+    /// v2: say `text` in `lang` (`it`|`en`); `seq` is the TUI's, echoed back.
+    case speak(seq: Int, text: String, lang: Language)
+    /// v2: stop speaking now and drop everything queued.
+    case hush
 }
 
 public enum Language: String, Equatable {
@@ -34,6 +42,14 @@ public enum Message: Equatable {
     case partial(id: Int, text: String)
     case final(id: Int, text: String, lang: String, audioMs: Int, sttMs: Int)
     case error(id: Int?, code: ErrorCode, message: String)
+    /// v2: the first speech window of a take.
+    case utter(id: Int)
+    case speaking(seq: Int)
+    case spoken(seq: Int)
+    /// v2: the user spoke over the assistant; the speaker was hushed FIRST.
+    case bargein(seq: Int, ms: Int)
+    /// v2: the audio route changed (or voice processing could not start).
+    case route(reason: String, vp: Bool, output: String)
 }
 
 /// The error codes the TUI knows how to turn into an actionable notice.
@@ -45,6 +61,8 @@ public enum ErrorCode: String, Equatable {
     case sttFailed = "stt_failed"
     case routeLost = "route_lost"
     case badRequest = "bad_request"
+    case ttsFailed = "tts_failed"
+    case voiceMissing = "voice_missing"
 }
 
 public enum ProtocolError: Error, Equatable {
@@ -68,12 +86,29 @@ public func decodeCommand(_ line: String) -> Result<Command, ProtocolError> {
     guard let object = raw as? [String: Any] else {
         return .failure(.badRequest("line is not a JSON object"))
     }
+    let tag = object["t"] as? String
+    // The two commands without an `id`: `speak` is keyed by its `seq`, `hush` is global.
+    if tag == "hush" { return .success(.hush) }
+    if tag == "speak" {
+        guard let seq = object["seq"] as? Int else {
+            return .failure(.badRequest("speak without a seq"))
+        }
+        guard let text = object["text"] as? String else {
+            return .failure(.badRequest("speak without text"))
+        }
+        guard let name = object["lang"] as? String, let lang = Language(rawValue: name),
+              lang != .auto
+        else {
+            return .failure(.badRequest("speak without a language (it|en)"))
+        }
+        return .success(.speak(seq: seq, text: text, lang: lang))
+    }
     guard let id = object["id"] as? Int else {
         return .failure(.badRequest("command without an id"))
     }
-    switch object["t"] as? String {
+    switch tag {
     case "start":
-        guard let tag = object["lang"] as? String, let lang = Language(rawValue: tag) else {
+        guard let name = object["lang"] as? String, let lang = Language(rawValue: name) else {
             return .failure(.badRequest("start without a language"))
         }
         return .success(.start(id: id, lang: lang))
@@ -83,6 +118,13 @@ public func decodeCommand(_ line: String) -> Result<Command, ProtocolError> {
         return .success(.stop(id: id))
     case "cancel":
         return .success(.cancel(id: id))
+    case "listen":
+        guard object["mode"] as? String == "continuous" else {
+            return .failure(.badRequest("listen without mode continuous"))
+        }
+        return .success(.listen(id: id))
+    case "unlisten":
+        return .success(.unlisten(id: id))
     case let other:
         return .failure(.badRequest("unknown command \(other ?? "nil")"))
     }
@@ -144,6 +186,24 @@ public func encode(_ message: Message) -> String {
         if let id { num("id", id) }
         str("code", code.rawValue)
         str("message", text)
+    case let .utter(id):
+        fields.append(("t", "\"t\":\"utter\""))
+        num("id", id)
+    case let .speaking(seq):
+        fields.append(("t", "\"t\":\"speaking\""))
+        num("seq", seq)
+    case let .spoken(seq):
+        fields.append(("t", "\"t\":\"spoken\""))
+        num("seq", seq)
+    case let .bargein(seq, ms):
+        fields.append(("t", "\"t\":\"bargein\""))
+        num("seq", seq)
+        num("ms", ms)
+    case let .route(reason, vp, output):
+        fields.append(("t", "\"t\":\"route\""))
+        str("reason", reason)
+        fields.append(("vp", "\"vp\":\(vp)"))
+        str("output", output)
     }
     return "{" + fields.map(\.1).joined(separator: ",") + "}\n"
 }
@@ -160,6 +220,14 @@ public func encodeCommandForTest(_ command: Command) -> String {
         return "{\"t\":\"stop\",\"id\":\(id)}"
     case let .cancel(id):
         return "{\"t\":\"cancel\",\"id\":\(id)}"
+    case let .listen(id):
+        return "{\"t\":\"listen\",\"id\":\(id),\"mode\":\"continuous\"}"
+    case let .unlisten(id):
+        return "{\"t\":\"unlisten\",\"id\":\(id)}"
+    case let .speak(seq, text, lang):
+        return "{\"t\":\"speak\",\"seq\":\(seq),\"text\":\(quote(text)),\"lang\":\"\(lang.rawValue)\"}"
+    case .hush:
+        return "{\"t\":\"hush\"}"
     }
 }
 

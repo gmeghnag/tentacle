@@ -51,7 +51,7 @@ function drive(
 const key = (name: "toggle" | "finish" | "cancel"): VoiceEvent => ({ kind: "key", key: name });
 const helper = (message: HelperMessage): VoiceEvent => ({ kind: "helper", message });
 
-const ready = { t: "ready", v: 1, engine: "apple", device: "MacBook Pro Microphone" } as const;
+const ready = { t: "ready", v: 2, engine: "apple", device: "MacBook Pro Microphone" } as const;
 const listening = { t: "listening", id: 1, device: "MacBook Pro Microphone" } as const;
 
 describe("the live partial (feat/voice-live-transcript)", () => {
@@ -289,7 +289,7 @@ describe("T2 (F3): version skew refuses the helper and kills it", () => {
     const r = drive([
       key("toggle"),
       helper(ready),
-      { kind: "protocolError", code: "version_mismatch", message: "speaks 9, TUI speaks 1" },
+      { kind: "protocolError", code: "version_mismatch", message: "speaks 9, TUI speaks 2" },
     ]);
     expect(r.model.phase).toBe("idle");
     expect(r.commands).toContainEqual({ kind: "kill" });

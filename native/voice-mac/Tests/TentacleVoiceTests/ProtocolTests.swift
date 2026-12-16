@@ -60,7 +60,7 @@ final class ProtocolTests: XCTestCase {
         XCTAssertTrue(line.hasSuffix("\n"))
         XCTAssertEqual(line.filter { $0 == "\n" }.count, 1)
         XCTAssertTrue(line.contains("\"t\":\"ready\""))
-        XCTAssertTrue(line.contains("\"v\":1"))
+        XCTAssertTrue(line.contains("\"v\":2"))
     }
 
     func testATranscriptWithNewlinesAndQuotesStaysOneLine() {

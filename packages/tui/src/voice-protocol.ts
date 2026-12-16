@@ -14,7 +14,7 @@
  */
 
 /** The protocol version this TUI speaks; a helper's `ready.v` must equal it. */
-export const VOICE_PROTOCOL_VERSION = 1;
+export const VOICE_PROTOCOL_VERSION = 2;
 
 /**
  * The longest accepted line, in UTF-8 bytes. A `final` carries a transcript of
