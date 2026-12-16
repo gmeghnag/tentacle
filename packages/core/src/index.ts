@@ -6,6 +6,7 @@
  * providers/tools/environments arrive in F1+.
  */
 export * from "./model.ts";
+export * from "./latency-trace.ts";
 export * from "./local-url.ts";
 export * from "./apps.ts";
 export * from "./previews.ts";

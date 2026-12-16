@@ -92,7 +92,14 @@ Executor runs `bun run check`. Live run on the second test Mac (never the owner'
 
 ## Execution
 
-*(empty)*
+*— claude-sonnet-5-5, 2026-12-16*
+
+- Load-bearing check re-run: holds (`DesktopBackend.call` desktop.ts, one build site in desktop-link.ts, `model.stream` and `executeCall` seams in agent.ts). `rg desktop-trace|latency-trace packages` was empty before.
+- Built in order: `core/src/latency-trace.ts` (+ export); `tools/src/desktop.ts` (`trace` option wraps the backend as `helper:<op>`, `store` span with bytes); `agent/src/model-trace.ts` + `agent.ts` (`AgentConfig.trace`, `model:ttft`/`model:decode` on both streams, `tool:<name>` around `timed`); `cli/src/desktop-trace-sink.ts` (env-gated JSONL at `<configDir>/desktop/desktop-trace.jsonl`, wired in worker.ts, serve.ts via `desktopToolsetOf`, and wiring.ts for the agent).
+- Tests: core 6, tools 6, agent 3, cli 2 (17 pass); neighbours (agent, parallel-tools, cli desktop*, tools desktop/desktop-actions) green.
+- **Mutations:** tools — backend left unwrapped → 3 of 6 fail (shot spans, act span, helper-error span); agent — `roundTrace.see` removed → the model-span test fails. Both reverted. Honest note: tests were written after the code in the same step, so "red" was shown by mutation, not on missing code.
+- **Drift:** (1) no `session` prefix in the JSONL line: the helper and the agent sinks have no session id in scope, and plan fields are otherwise preserved; (2) the final-report stream records no `ok:false` span when the stream throws (only success); (3) decode time includes the consumer's pause on `yield`; (4) the `helper:shot` span stays combined (capture+encode); `Shot.swift` untouched; (5) a changelog fragment was added at the orchestrator's request although the plan said none.
+- Not done: live run on the second Mac and `summarize()` numbers (needs the real helper; the task stays in `execution` for that). Whole-repo typecheck/gate left to the orchestrator's script.
 
 ## Review
 

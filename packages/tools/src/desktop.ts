@@ -46,12 +46,14 @@ import {
   type Tool,
   type ToolContext,
   type ToolResult,
+  type TraceSink,
   decideDesktopAction,
   decideDesktopKeys,
   desktopAskRequest,
   inspectImageFile,
   leaseStatus,
   spellChord,
+  timeSpan,
 } from "@tentacle/core";
 import { z } from "zod";
 import type { DesktopLeaseRecord, DesktopLeases } from "./desktop-leases.ts";
@@ -229,6 +231,11 @@ export interface DesktopToolsetOptions {
   readonly os?: DesktopKeysOs;
   /** A monotonic clock, injected (the lease compares it). */
   readonly now?: () => number;
+  /**
+   * Latency trace (docs/feat/desktop-latency-trace.md): one span per helper op
+   * (`helper:<op>`) and per image store (`store`). Absent → nothing is timed.
+   */
+  readonly trace?: TraceSink;
   /** How long an ask preview or a live thumbnail may take (D4 O6/O7). */
   readonly captureTimeoutMs?: number;
   /** Subscribe to the lease store's changes (the host fans out `onChange`). */
@@ -477,7 +484,15 @@ interface MouseInput {
 const PointSchema = z.object({ x: z.number(), y: z.number() });
 
 export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToolset {
-  const { backend } = options;
+  const traceNow = options.now ?? (() => performance.now());
+  const { trace } = options;
+  const backend: DesktopBackend =
+    trace === undefined
+      ? options.backend
+      : {
+          call: (op, args, signal) =>
+            timeSpan(trace, `helper:${op}`, traceNow, () => options.backend.call(op, args, signal)),
+        };
   // OD13: the host's OS decides which chord table the keys tool uses.
   const os: DesktopKeysOs = options.os ?? "darwin";
   const net = (text: string): string => options.textNet?.(text) ?? text;
@@ -1400,11 +1415,18 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           }
           const checked = inspectImageFile(bytes, { maxEdge: limits.maxEdge });
           if (!checked.ok) return fail(`the screenshot is not usable: ${checked.reason}`);
-          const put = await store.putTool({
-            variants: { high: { bytes, width: checked.width, height: checked.height } },
-            mimeType: checked.mimeType,
-            label: `desktop window ${shot.app}`,
-          });
+          const put = await timeSpan(
+            trace,
+            "store",
+            traceNow,
+            () =>
+              store.putTool({
+                variants: { high: { bytes, width: checked.width, height: checked.height } },
+                mimeType: checked.mimeType,
+                label: `desktop window ${shot.app}`,
+              }),
+            () => bytes.length,
+          );
           if ("refused" in put) return fail(`the screenshot was not kept: ${put.refused}`);
           // D3: the pixels the model now points with, and the frame they came from
           // (the helper refuses `moved` when the window changed since).

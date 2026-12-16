@@ -90,6 +90,7 @@ import {
 } from "./browser-status.ts";
 import { applyCarried } from "./carried-settings.ts";
 import { createDesktopLink, desktopToolsetOf } from "./desktop-link.ts";
+import { desktopTraceOf } from "./desktop-trace-sink.ts";
 import { DEFAULT_STALE_AFTER_MS, type DiscoveryDriver, startDiscovery } from "./discovery.ts";
 import type { ServeLimits } from "./flags.ts";
 import { daemonDocumentPolicy, daemonImagePolicy } from "./image-policy.ts";
@@ -784,6 +785,7 @@ export async function startDaemon(
           actions: desktopOffer.actions,
           cwd: config.cwd,
           os: desktopOffer.os,
+          ...desktopTraceOf(config.configDir),
           // EXPERIMENTAL live video (docs/feat/live-lv1c.md): the flag AND a
           // helper that can stream. `serve` alone: a pod/worker has no port.
           liveVideo: config.desktop.liveVideo === true && desktopOffer.stream === true,
