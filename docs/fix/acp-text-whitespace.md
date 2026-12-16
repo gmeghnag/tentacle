@@ -84,3 +84,14 @@ Journey: run `acp-journey.test.ts` (and `acp-local`, `acp-sessions`, `acp-main`)
 ## Review
 
 *— (reviewer)*
+
+## Review
+
+**Verdict: APPROVE** (no HIGH/MEDIUM findings).
+
+- Gate (touched): acp-map + acp-journey 66 pass / 0 fail; `bun run lint` clean; `bun run typecheck` clean. Full suite not re-run.
+- Mutation: `streamBlock` reverted to `untrustedText` → 5 new tests FAIL; restored, tree clean.
+- Attacks: (1) hazard set of `streamText` vs TUI `oneLine`: same ranges, no loss of protection; (2) out-of-turn/notice/tool output still `lineBlock` (one capped line), tested; (3) other `untrustedText` callers untouched; (4) privacy: no IP/host/key paths in diff.
+- Low (not blocking): a lone `\r` is deleted rather than spaced (`a\rb` → `ab`); the bidi/zero-width ranges are raw invisible characters in the regex source (fragile to editors; `\u` escapes would be safer).
+
+*— claude-opus-5-5, 2026-12-16*
