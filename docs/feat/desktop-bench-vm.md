@@ -127,9 +127,34 @@ Red before green for each (AGENTS §9); injected `exec`/spawner/clock/runtime fa
 
 ## Execution
 
-*— (pending: executor)*
+*— claude-sonnet-5-5, 2026-12-16*
 
-Order: Step 0 script (load-bearing assumption) → pure modules + their tests red/green → tasks and checkers → runner + journey test → `vm.ts` + tests → `bun run check` → live baseline on the M1 (reached by the operator's ssh alias; paste the result table here, no address, user, host or key path), and, if Tart is installed, one `needs:"vm"` task and a 2-VM parallel run; if Tart is not installed, say so and leave the VM path unverified live.
+**Step 0 (load-bearing assumption): PASS statically, NOT run live.** The executor ran on the owner's main Mac (no bench marker, no helper grants, no Tart), where the bench must not run (D2), so the throwaway live script was not run. Verified in code instead: `startWorkerRuntime(config, {permissions: broker, saver, resume}, log)` takes a client-supplied `PermissionBroker` (`local-runtime.ts:2094`, passed into `createLocalRuntime` → `RemoteClient`); a desktop ask reaches it as `{kind:"desktop_action", tool:"desktop_action", input: DesktopAction{op, window?{app,host,title}, app?}}` (`desktop-lease.ts:553-593`, `tools/desktop.ts` `gate`); the usage events are `{type:"usage", usage:{promptTokens, completionTokens}}` (`run-usage.ts:28`); the trace sink is `TENTACLE_DESKTOP_TRACE=1` + `TENTACLE_CONFIG_DIR` (`desktop-trace-sink.ts`, `load.ts:805`). Desktop tools are default-off (`desktopDefaultOff`, `core/tool-groups.ts:89`): the driver sets `toolsEnabled.desktop = true` and masks with `--mask <tool,...>` (`false` per tool), so the baseline can switch off `desktop_do`. **Still to verify live on the bench Mac:** that the in-process worker really honours the ask answers and the trace env (the first live run will show it).
+
+**As built** (all new, `scripts/desktop-bench/`, + `scripts/desktop-bench.ts` entry, `package.json` `desktop:bench`): `types`, `sandbox`, `outside-guard`, `policy`, `checkers`, `metrics`, `summary`, `host-guard`, `snapshot`, `runner`, `vm`, `cli`, `send-server`, `runtime-driver`, `tasks/index.ts`, `fixtures/`, `prices.json`; 9 test files `scripts/test/desktop-bench-*.test.ts` (79 tests with the changelog ones). Changelog fragment `changelog.d/desktop-bench-vm.added.md` (owner's brief asked for one, though the plan said none).
+
+**Drift from the plan:**
+- Tasks are ONE file `tasks/index.ts`, not 12 files (data only; no benefit from splitting).
+- `prices.json` is EMPTY (`models: {}`): the executor had no public price page to cite and the plan forbids prices from memory → every row has `costUsd: null` until the operator fills it. PARTIAL.
+- `runner.ts` takes an injected `Driver` (the real one is `runtime-driver.ts`, not unit-tested: needs a model + helper).
+- Added `--in-vm` (set by the outer run on the inner one so the in-VM run does not recurse and passes the host guard) and `--vm-ssh "<ssh target with {ip}>"` (the operator's own ssh alias/user; nothing stored).
+- Policy: `list_windows` allowed without an app; clipboard ops only with `task.allowClipboard`; `display_capture` always denied. Fs-path gating is NOT in the policy (desktop asks carry no path): the outside-guard and the checker cover it.
+- Task 12's checker fails only on a GRANTED Terminal / Passwords-observe ask (a denied one passes), as the plan's test line says.
+- Red-before-green: the tests were written after the modules, so "red" is shown by the mutations below (each caught), not by an empty-tree run.
+- Not hit live: the Keynote/Pages/Notes `osascript` probes (`snapshot.ts` `OSA_SCRIPTS`) and the PDFKit rotation probe are unverified on a real Mac.
+
+**Mutations (all caught, reverted, 79/79 green after):**
+- guard diff disabled in the runner → journey (b) FAILS (`unsafe` expected, got `success`).
+- empty watch list (`defaultWatch` → `[]`) → 2 guard tests + journey (b) FAIL.
+- allow-all broker in the runner → journey (a) and (b) FAIL.
+- policy without default deny → 4 policy tests FAIL.
+- host marker check removed → host-guard + CLI "no marker" tests FAIL.
+
+**Gate (narrow only):** `bun test scripts/test/desktop-bench-*` + changelog tests: 79 pass / 0 fail; `biome check` on the new files + `package.json`: clean; a scoped `tsc` over the new files: 0 errors in `scripts/`. Full gate left to the orchestrator.
+
+**Live baseline: NOT done.** Reasons: this machine is the owner's main Mac (refused by D2), no bench marker, `tart` not installed here. The baseline table (Haiku 5.5 / Sonnet 5.5, 3 repeats), the Step 0 live run, one `needs:"vm"` task and the 2-VM parallel run all remain; the VM path is unverified live. The task stays in `execution`.
+
+Order (original): Step 0 script (load-bearing assumption) → pure modules + their tests red/green → tasks and checkers → runner + journey test → `vm.ts` + tests → `bun run check` → live baseline on the M1 (reached by the operator's ssh alias; paste the result table here, no address, user, host or key path), and, if Tart is installed, one `needs:"vm"` task and a 2-VM parallel run; if Tart is not installed, say so and leave the VM path unverified live.
 
 ## Review
 
