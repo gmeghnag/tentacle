@@ -20,11 +20,11 @@ import Foundation
 struct CaptureOptions {
     var input: String = "default"
     var voiceProcessing: Bool = true
-    /// `half` (default): the mic is gated while the assistant speaks; the TUI's
-    /// Esc is the interrupt. `full`: the barge-in gate runs on post-AEC audio.
-    /// Half is the default on EVERY route until the owner's C1 numbers pass the
-    /// rule (docs/feat/voice-conversation.md:785).
-    var fullDuplex: Bool = false
+    /// `auto` (default): half-duplex on the built-in speakers (onset->stop 89 ms
+    /// is over the 60 ms bar, plus false stops), full-duplex behind the speech gate
+    /// on a Bluetooth headset (owner's run 16/12). `half`/`full` force it; `full`
+    /// still degrades to half when no echo canceller runs on a non-headset route.
+    var duplex: DuplexMode = .auto
     /// Parsed once from argv, in `main`, before the protocol loop starts.
     static var current = CaptureOptions()
 }
@@ -66,14 +66,21 @@ final class WindowObserver: @unchecked Sendable {
         lock.unlock()
     }
 
-    func window(ms: Int, dbfs: Double, fullDuplex: Bool, speaker: Speaker) {
+    private var floorBluetooth: Bool?
+
+    func window(ms: Int, dbfs: Double, speech: Double, fullDuplex: Bool, bluetooth: Bool, speaker: Speaker) {
         let playing = speaker.isPlaying
         lock.lock()
+        if floorBluetooth != bluetooth {
+            // The level floor follows the route (AirPods mic is quieter).
+            floorBluetooth = bluetooth
+            gate = BargeInGate(levelFloorDbfs: RoutePolicy.levelFloor(bluetooth: bluetooth))
+        }
         let id = listenId
         var announce = false
         if id != nil, !playing { announce = utterance.feed(ms: ms, speech: windowSpeechProbability(dbfs) >= 0.5) }
         var barge: Int?
-        if fullDuplex { barge = gate.feed(ms: ms, dbfs: dbfs, playing: playing) }
+        if fullDuplex { barge = gate.feed(ms: ms, dbfs: dbfs, speech: speech, playing: playing) }
         lock.unlock()
         if announce, let id { write(.utter(id: id)) }
         if let barge {
@@ -260,12 +267,20 @@ func runProtocolSync() -> Int32 {
         write(.route(reason: reason, vp: vp, output: output))
     }
     capture.onError = { fail($0, id: nil) }
-    if !op.fullDuplex { capture.muted = { speaker.isPlaying } }
+    // Duplex follows the CURRENT route (auto: headset full, speakers half; a failed
+    // echo canceller on a non-headset route degrades full to half, never to no voice).
+    let isFull: () -> Bool = {
+        RoutePolicy.fullDuplex(
+            requested: op.duplex, bluetooth: capture.bluetoothRoute, vpActive: capture.voiceProcessingActive)
+    }
+    capture.muted = { speaker.isPlaying && !isFull() }
     // Only a CONTINUOUS listen emits `utter`, and (full duplex) runs the gate.
     var continuous = false
     let observer = WindowObserver()
-    capture.onWindow = { ms, dbfs in
-        observer.window(ms: ms, dbfs: dbfs, fullDuplex: op.fullDuplex, speaker: speaker)
+    capture.onWindow = { ms, dbfs, speech in
+        observer.window(
+            ms: ms, dbfs: dbfs, speech: speech, fullDuplex: isFull(),
+            bluetooth: capture.bluetoothRoute, speaker: speaker)
     }
     // Warm each voice BEFORE `ready` (cold first buffer: it 196 ms, en 335 ms).
     speaker.warmUp()
@@ -582,7 +597,8 @@ func runTraceBargein(paths: [String]) -> Int32 {
             var sum = 0.0
             for value in samples[index..<(index + need)] { sum += Double(value) * Double(value) }
             let dbfs = 20 * log10(max((sum / Double(need)).squareRoot(), 1e-8))
-            if let at = gate.feed(ms: Capture.windowMs, dbfs: dbfs, playing: true) { hits.append(at) }
+            let speech = VoiceActivity.probability(Array(samples[index..<(index + need)]), rate: rate)
+            if let at = gate.feed(ms: Capture.windowMs, dbfs: dbfs, speech: speech, playing: true) { hits.append(at) }
             index += need
         }
         print(hits.isEmpty ? "\(path)\tnone" : hits.map { "\(path)\tbargein @\($0)" }.joined(separator: "\n"))
@@ -707,7 +723,7 @@ struct TentacleVoice {
         }
         // `--duplex half|full` (default half, see `CaptureOptions.fullDuplex`).
         if let index = args.firstIndex(of: "--duplex"), index + 1 < args.count {
-            CaptureOptions.current.fullDuplex = args[index + 1] == "full"
+            CaptureOptions.current.duplex = DuplexMode(argument: args[index + 1])
             args.removeSubrange(index...(index + 1))
         }
         if args.contains("--no-voice-processing") {

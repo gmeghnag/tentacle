@@ -130,6 +130,24 @@ Core journey: not applicable here (single principal, helper-local); C4 owns the 
 
 **Not verified (needs the Mac with a mic / the owner):** (a) the `pool2` precondition test `CaptureHardwareTests` is opt-in (`TENTACLE_VOICE_HW=1`) and the agent sandbox could not run it; (b) no live run of the helper binary (spawn denied here): sink-node delivery, VP-off fallback, route-change rebuild and real TTS playback through the player node are compiled and unit-tested at the seams only. Verify: `TENTACLE_VOICE_HW=1 bun run voice:test`, then a manual `listen`/`speak`/AirPods-connect run. The task stays in `execution` until that run is recorded.
 
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-12-16*
+
+Source: the owner's live run 16/12 (speakers: a table knock stopped the reply; AirPods: a heavy breath did; AirPods + VP on: engine start `-10875`).
+
+- **(1) Barge-in needs speech — FIXED.** New `VoiceActivity.swift`: an on-device, dependency-free voicing detector (normalised autocorrelation in 80-350 Hz + a brightness check), the `speechProbability` seam; Silero would need `onnxruntime` in a dependency-free helper, so it stays a swap-in. `BargeInGate` now needs level >= floor AND voicing >= 0.5 for 5 windows (160 ms), one missed window tolerated, 1 s debounce. Window audio reaches the gate through `Capture.onWindow(ms, dbfs, speech)`; `trace --bargein` uses the same path. Fixtures (`VoiceFixtures.swift`, synthesised): knock, thud, breath, rumble, cough must not barge in (16/24/48 kHz); formant phrases (it/en-like, male/female f0) must. Synthesised, not recorded: a recorded-fixture pass on the owner's samples (kept private) is the open verification.
+- **(2) VP on Bluetooth — FIXED.** `Capture.bringUp` was already VP off on a Bluetooth input and retried VP off on any failure; now `bluetoothRoute` is exposed, and duplex follows the route via `RoutePolicy.fullDuplex`: `full` on a non-headset route without VP degrades to half, never to no voice. Bug recorded in `docs/library-bugs.md`.
+- **(3) Route changes — FIXED.** `RouteRebuilder` (pure, injected scheduler): wait 0.4 s for the route to settle, rebuild, retry at +1.0 s and +2.0 s, then `error{route_lost}` once; a burst of notifications coalesces to ONE rebuild; a stop during the wait keeps the mic off.
+- **(4) Defaults — FIXED.** `--duplex auto|half|full`, default `auto`: speakers half, Bluetooth full behind the speech gate; the headset level floor is -55 dBFS.
+- **Review round 1 MEDIUM 1 (idle config change rebuilds the engine)** and **MEDIUM 2 (TTS stall watchdog)** were already fixed in `d6bf0a5ae` (`routeChangeAction`, `RouteChangeTests`, the Speaker watchdog).
+
+Red: `BargeInGateTests` did not compile (`extra argument 'speech'`) before the gate change; `RoutePolicyTests` / `VoiceActivityTests` first run: 6 failures on the fixture (a chirp artefact in the synthetic vibrato, fixed in the fixture, not the detector).
+
+Mutations (each red, reverted): gate ignoring the speech probability: `BargeInGateTests` 8 of 14 fail; `RouteRebuilder` generation guard removed: `testBurstOfChangesCoalescesIntoOneRebuild` `3 != 1`; detector without the brightness check and with the periodicity floor at 0: `VoiceActivityTests` 7 failures.
+
+Gate: `swift test` 79 run, 1 skipped (hardware opt-in), 0 failures. Not verified: the real helper on the owner's Mac (AirPods VP-off start, a real knock/breath on live audio, the route-change rebuild); the TUI has no `--duplex` flag to pass, so `auto` applies.
+
 ## Review
 
 **Verdict: APPROVE-WITH-NITS** (no HIGH; two MEDIUM, both live-run-only and fixable in a follow-up or before the live run).

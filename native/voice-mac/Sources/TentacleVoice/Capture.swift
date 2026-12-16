@@ -44,6 +44,7 @@ public final class Capture {
     private var windows: [(ms: Int, dbfs: Double)] = []
     private var winFrames = 0
     private var winSumSq = 0.0
+    private var winBuf: [Float] = []
 
     private let ring = SampleRing(capacity: 48000 * 4)
     private let drainQueue = DispatchQueue(label: "tentacle-voice.drain")
@@ -52,7 +53,7 @@ public final class Capture {
     /// Half-duplex: while this returns true the drained audio is DISCARDED.
     public var muted: () -> Bool = { false }
     /// Every analysis window, on the drain queue (the barge-in gate lives here).
-    public var onWindow: ((Int, Double) -> Void)?
+    public var onWindow: ((Int, Double, Double) -> Void)?
     /// A route/VP notice: `(reason, vp, output)`.
     public var onRoute: ((String, Bool, String) -> Void)?
     /// A failure with no request to hang on (the route could not be restored).
@@ -87,6 +88,21 @@ public final class Capture {
         lock.lock()
         defer { lock.unlock() }
         return capturingFlag
+    }
+
+    private var bluetoothFlag = false
+
+    /// True while the input route is a Bluetooth headset (VP off, output in the ears).
+    public var bluetoothRoute: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return bluetoothFlag
+    }
+
+    private func setBluetooth(_ value: Bool) {
+        lock.lock()
+        bluetoothFlag = value
+        lock.unlock()
     }
 
     private func setCapturing(_ value: Bool) {
@@ -170,6 +186,7 @@ public final class Capture {
         windows = []
         winFrames = 0
         winSumSq = 0
+        winBuf = []
         lock.unlock()
     }
 
@@ -193,6 +210,7 @@ public final class Capture {
             lock.lock()
             winFrames = 0
             winSumSq = 0
+            winBuf = []
             lock.unlock()
             return
         }
@@ -229,7 +247,9 @@ public final class Capture {
         onAudioThread { [self] in
             teardownEngine()
             var vp = wantVoiceProcessing
-            if vp, Self.inputIsBluetooth() {
+            let bluetooth = Self.inputIsBluetooth()
+            setBluetooth(bluetooth)
+            if vp, bluetooth {
                 vp = false
                 onRoute?("bluetooth_input", false, Self.outputName())
             }
@@ -332,21 +352,34 @@ public final class Capture {
         pending.append { [self] in
             guard Self.routeChangeAction(capturing: isCapturing, hasEngine: engine != nil) == .rebuild
             else { return }
-            let before = voiceProcessingActive
-            onRoute?("config_change", before, Self.outputName())
-            do {
-                try bringUp(reason: nil)
-                // The rebuild may have flipped VP (AirPods -> built-in, or the
-                // `-10875` fallback): the last word on the route reports it.
-                if voiceProcessingActive != before {
-                    onRoute?("vp_change", voiceProcessingActive, Self.outputName())
-                }
-            } catch {
-                onError?(.routeLost)
-            }
+            onRoute?("config_change", voiceProcessingActive, Self.outputName())
+            // Wait for the route to settle, rebuild, retry, then a clear error.
+            rebuilder.routeChanged()
         }
         if let loop = pending.loop { CFRunLoopWakeUp(loop) }
     }
+
+    /// Settle + retry policy (`RouteRebuilder`): its steps run on the audio thread.
+    private lazy var rebuilder = RouteRebuilder(
+        schedule: { [weak self] delay, work in
+            DispatchQueue.global().asyncAfter(deadline: .now() + delay) {
+                guard let self else { return }
+                self.pending.append(work)
+                if let loop = self.pending.loop { CFRunLoopWakeUp(loop) }
+            }
+        },
+        attempt: { [weak self] in
+            guard let self else { return }
+            // A stop during the settle delay: the mic must stay off.
+            guard Self.routeChangeAction(capturing: self.isCapturing, hasEngine: self.engine != nil) == .rebuild
+            else { return }
+            try self.bringUp(reason: nil)
+            // The rebuild may have flipped VP (AirPods -> built-in, or the
+            // `-10875` fallback): the last word on the route reports it.
+            self.onRoute?("vp_change", self.voiceProcessingActive, Self.outputName())
+        },
+        onGaveUp: { [weak self] in self?.onError?(.routeLost) }
+    )
 
     /// A queue of blocks the audio thread runs on its own run loop, plus the
     /// pointer needed to wake that run loop from another thread.
@@ -370,13 +403,15 @@ public final class Capture {
     /// Append drained samples (channel 0, at the DEVICE's rate) to the take and
     /// cut them into >= 32 ms windows. On `drainQueue`.
     private func consume(_ samples: [Float]) {
-        var fired: [(Int, Double)] = []
+        var fired: [(Int, Double, [Float])] = []
         lock.lock()
         native.append(contentsOf: samples)
         let rate = nativeRate
         let need = Int(rate * Double(Self.windowMs) / 1000)
+        let wantAudio = onWindow != nil
         for value in samples {
             winSumSq += Double(value) * Double(value)
+            if wantAudio { winBuf.append(value) }
             winFrames += 1
             if winFrames >= need {
                 let dbfs = 20 * log10(max((winSumSq / Double(winFrames)).squareRoot(), 1e-8))
@@ -385,13 +420,19 @@ public final class Capture {
                 let ms = Int((Double(winFrames) / rate * 1000).rounded())
                 windows.append((ms: ms, dbfs: dbfs))
                 threadDbfs = dbfs
-                fired.append((ms, dbfs))
+                fired.append((ms, dbfs, winBuf))
+                winBuf = []
                 winFrames = 0
                 winSumSq = 0
             }
         }
         lock.unlock()
-        if let onWindow { for (ms, dbfs) in fired { onWindow(ms, dbfs) } }
+        // The voicing probability (the barge-in's speech gate) is computed off the lock.
+        if let onWindow {
+            for (ms, dbfs, audio) in fired {
+                onWindow(ms, dbfs, VoiceActivity.probability(audio, rate: rate))
+            }
+        }
     }
 
     /// Stop capturing and hand back the whole take, resampled to 16 kHz mono.
@@ -432,6 +473,7 @@ public final class Capture {
         windows = []
         winFrames = 0
         winSumSq = 0
+        winBuf = []
         lock.unlock()
         return Result(
             samples: Self.resample(captured, from: rate, to: 16000),
