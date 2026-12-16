@@ -1,6 +1,6 @@
 # eval/realtime-desktop — realtime computer use at Skydive's level or better, keeping tentacle's strengths
 
-> **Status:** context + design for the owner (2026-12-16); owner questions pending, asked one at a time (§ Owner questions); one measurement PENDING on the owner (§2.4)
+> **Status:** decided — owner answered Q1–Q6 on 2026-12-16; slices 1 and 3 queued, 2 and 4 after them, 5 waits for eval/generic-ask to be promoted
 > **Branch:** none (an `eval`; promoted to `docs/feat/` when approved, and the code branch opens then)
 > **Type:** eval · **Size:** L overall, split into the slices of §6 · **Blast:** load-bearing (the kill-switch semantics, the permission ask path, the lease, §7 "a pod is not trusted") · **Suited:** a strong model plans and executes every slice marked load-bearing; fresh-context Review is mandatory for them
 > **Changelog:** none for the eval. Each slice names its own fragment.
@@ -536,6 +536,7 @@ Mockups, set 1: A (recommended) puts a chip at the target plus a phone bottom ro
    **Owner 2026-12-16: «Sì, VM sull'M1»** (the second test Mac).
 6. **Frames.** «Gli screenshot del desktop su `serve` diventano non persistenti (come Skydive), salvo quelli che chiedi tu?»
    **Recommendation: Sì.**
+   **Owner 2026-12-16: «Sì, non salvarle»**: fast-lane desktop frames are not persisted on `serve`; only frames the person explicitly asks for are kept.
 
 ### Repro (passive probes, 2026-12-16)
 
