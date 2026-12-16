@@ -362,3 +362,11 @@ Also check: connect/disconnect AirPods mid-reply (the speech stops, listening co
 **Mutation:** my mutation of `stopSpeech` was refused by the sandbox (permission). The mutations listed in Execution are unverified by this review.
 
 **Executor behaviour:** the doc is honest about the partial state and the drift. But the version bump on the TUI side shipped ahead of its peer.
+
+### Fix round 2 (gate)
+
+*— deepseek-v4.1-flash 2026-12-17*
+
+- **Gate: App's effect list moved (8 structure tests red).** The three inline feed effects (`askPending/askCleared`, the `link` subscription, the raw-chunk press listener) left `App.tsx` for a new executor hook `packages/tui/src/useVoiceWiring.ts`, called where they sat, so App still declares the frozen 24 effects in the same order and no decision moved (the wires only call `voice.feed` / `countPresses`).
+- **Gate: `tentacle/SKILL.md` stale.** `bun run skills:gen` adds the `/voice` line; the file crossed the 12 000-char cap, so three hand-written sentences were tightened (description 187 chars, file 11 985). `builtin-skills.test.ts` green.
+- Touched tests: the 8 structure files + quit/clear + voice-app/voice-conversation-app/voice-layer/voice-view/app-commands/app-frames/keys-route/voice-journey/voice-conversation/voice-press → 0 fail. `biome check` on the changed files clean.

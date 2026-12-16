@@ -21,7 +21,7 @@ import type {
   VoiceTurn,
   WorkflowRow,
 } from "@tentacle/protocol";
-import { useApp, useInput, useStdin, useStdout } from "ink";
+import { useApp, useInput, useStdout } from "ink";
 import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppView } from "./AppView.tsx";
 import { frameLayout } from "./app-layout.ts";
@@ -132,7 +132,8 @@ import { useQuitClear } from "./useQuitClear.ts";
 import { useSessionLink } from "./useSessionLink.ts";
 import { type HopTurnPort, useTurnDriver } from "./useTurnDriver.ts";
 import { useVoice } from "./useVoice.ts";
-import { PRESS_START, type PressState, countPresses, foldPress } from "./voice-press.ts";
+import { useVoiceWiring } from "./useVoiceWiring.ts";
+import { foldPress } from "./voice-press.ts";
 import { VOICE_DEFAULTS, dictationInsertion } from "./voice-session.ts";
 import {
   conversationBarView,
@@ -1111,43 +1112,15 @@ export function App({
   });
   // The phase the key layer reads (`voice()`), as a ref so a key mid-dictation
   // sees the LIVE phase, not this render's.
-  // The ask the mode speaks (decision on approvals): a pending permission request is
-  // fed to the adapter, and its clearing too. `voice.feed` is a no-op while off.
-  const askTool = permission.pending?.tool;
-  const askTitle = permission.pending?.title;
-  const voiceFeed = voice.feed;
-  useEffect(() => {
-    if (askTool === undefined || askTitle === undefined) {
-      voiceFeed({ kind: "askCleared" });
-    } else {
-      voiceFeed({ kind: "askPending", ask: { tool: askTool, title: askTitle } });
-    }
-  }, [askTool, askTitle, voiceFeed]);
-  // The link the mode's reply shows (the daemon connection), up or down.
-  useEffect(() => {
-    if (!link) {
-      return;
-    }
-    return link.onLinkStatus((status) => {
-      voiceFeed({ kind: "link", up: status.state === "up" });
-    });
-  }, [link, voiceFeed]);
-  // The press fold's inputs: how many presses the LAST raw chunk carried (counted by
-  // a listener that runs before Ink's own, since Ink hands the key layer one key).
-  const pressStateRef = useRef<PressState>(PRESS_START);
-  const chunkPressesRef = useRef(0);
-  const { internal_eventEmitter: stdinEmitter } = useStdin();
-  const voiceKeyLetter = /^ctrl\+([a-z])$/.exec(voiceConfig.key)?.[1];
-  useEffect(() => {
-    if (voiceKeyLetter === undefined) return;
-    const count = (chunk: unknown): void => {
-      chunkPressesRef.current = countPresses(String(chunk), voiceKeyLetter);
-    };
-    stdinEmitter.prependListener("input", count);
-    return () => {
-      stdinEmitter.removeListener("input", count);
-    };
-  }, [stdinEmitter, voiceKeyLetter]);
+  // The conversation mode's feed effects live in the hook, so App's own effect
+  // list (count and order, pinned by the app-decomposition slices) cannot move.
+  const { pressStateRef, chunkPressesRef } = useVoiceWiring({
+    voice,
+    link,
+    askTool: permission.pending?.tool,
+    askTitle: permission.pending?.title,
+    key: voiceConfig.key,
+  });
   const voicePhaseRef = useRef(voice.model.phase);
   voicePhaseRef.current = voice.model.phase;
   // Conversation mode speaking the reply: Esc stops the speech only.
