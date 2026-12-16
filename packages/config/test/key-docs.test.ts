@@ -358,12 +358,18 @@ describe("T2b: the defaults `resolveConfig` does not apply are exactly the CLI's
       "tui.theme",
       "voice.autoStop",
       "voice.autoStopSilenceMs",
+      "voice.bargeIn",
+      "voice.conversationIdleMinutes",
+      "voice.earcon",
       "voice.enabled",
       "voice.engine",
       "voice.input",
       "voice.key",
       "voice.language",
       "voice.maxSeconds",
+      "voice.reasoningOff",
+      "voice.tts",
+      "voice.ttsRate",
       "voice.voiceProcessing",
     ]);
   });
