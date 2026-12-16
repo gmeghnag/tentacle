@@ -218,6 +218,7 @@ import type {
   DesktopLiveIceResult,
   DesktopLiveStartResult,
   DesktopLiveStopResult,
+  DesktopPauseAnswerResult,
   DesktopThumbnailParams,
   DesktopThumbnailResult,
   ToolGroupUnavailable,
@@ -3059,7 +3060,9 @@ export class HostedSession implements TitleGateMember {
     this.reofferBackgroundAsks();
     // A replayed `desktop_lease` frame carries the time left as of ITS send: a
     // fresh one goes last, so the attacher's deadline is right (D4 O5).
-    if (this.desktop?.leaseView(this.id).lease !== undefined) {
+    // A pause's countdown likewise (feat/desktop-person-pause).
+    const desktopNow = this.desktop?.leaseView(this.id);
+    if (desktopNow?.lease !== undefined || desktopNow?.paused !== undefined) {
       this.desktopChanged();
     }
     const covered = since !== undefined ? this.replayFrom(since) : undefined;
@@ -5416,6 +5419,20 @@ export class HostedSession implements TitleGateMember {
 
   desktopStop(leaseId: string): DesktopLeaseStopResult {
     return this.desktop?.stop(this.id, leaseId) ? { ok: true } : { ok: false, reason: "no-lease" };
+  }
+
+  /**
+   * feat/desktop-person-pause: answer the session's pause. `by` is the caller's
+   * SOCKET device (`null`: a token principal, which `Connection` lets stop only).
+   */
+  async desktopPauseAnswer(
+    pauseId: string,
+    answer: "resume" | "stop",
+    by: PersonOrigin | null,
+  ): Promise<DesktopPauseAnswerResult> {
+    const port = this.desktop;
+    if (port?.answerPause === undefined) return { ok: false, reason: "stale" };
+    return port.answerPause(this.id, pauseId, answer, by);
   }
 
   /** `by` is the caller's SOCKET principal (`Connection`), never a frame field. */

@@ -151,7 +151,9 @@ not to revoke, and re-arming only on a person's answer.**
 - `PAUSE_CAP_MS = 120_000`.
 - `stopDisposition(reason, ctx)` → `"pause" | "stop"`:
   - `"pause"` only for `user-input`, when the helper is pause-capable AND the token is a held lease
-    or a LENT one-shot (one with an owner turn, `desktop-leases.ts:413-415`);
+    or a LENT one-shot. *(Corrected at Execution: "one with an owner turn" is wrong — `armFor`
+    passes the turn for a hard ask's one-shot too, `desktop.ts:1271,1274`. `armOnce` now takes an
+    explicit `lent` flag, set only on auto-accept's `run once` path and carried by `desktop_do`.)*
   - `"stop"` for `hotkey`, `menu`, `controls-lost`, an unknown reason (fail-closed), a hard ask's
     one-shot (the person approved that single op), and an incapable helper.
 - `answerAllowed(by)` = `isPersonOrigin(by)` for resume. Stop is always allowed.
@@ -450,7 +452,84 @@ Never on the owner's main Mac.
 
 ## Execution
 
-*— pending*
+*— claude-opus-5-5, 2026-12-17*
+
+**Status: PARTIAL — TS slices S1–S4 + S7 fragment done; S5 (Mac) blocked on P0; S6 (Windows) not
+started. Until a helper reports `controls.pause: true`, behaviour is exactly today's stop.**
+
+**Pre-checks.** Repro re-run before any edit (`bun …/.tentacle/tmp/desktop-person-pause/repro.ts`):
+the same three lines as Context (`revoked true`, grants `{}`, `pause API present: false`).
+Load-bearing assumption, code half re-verified: `rg CGWarpMouse|CGAssociateMouse` and
+`rg SetCursorPos` find nothing; `DESKTOP_EVENT_MARKER` at `Input.swift:270,312,340`; `INJECT_TAG`
+at `input.rs:25,40,56`, `controls.rs:600`, `is_person` at `controls.rs:390,400`. **P0 (the
+window-server half) was NOT run: it needs the second test Mac, which the executor cannot reach.**
+Per the plan, S5 does not start before P0 passes.
+
+| Slice | State | As built |
+|---|---|---|
+| S1 core | DONE | `core/src/desktop-pause.ts` (new: `stopDisposition`, `answerAllowed`, `pauseEnd`, `feedPointerGate`, `inputKindOf`, `inputPhrase`, constants); `LeaseEndReason` + `"pause-timeout"`; `desktop-keys.ts` refuses `ctrl+alt+r` (darwin) / `ctrl+alt+home` (win32); exported. |
+| S2 tools | DONE | `desktop-wire.ts` D5 (`controls.pause`, `arm.pausable`, `pause_show`/`pause_clear`, event `pause_answer`, `stopped.input`, offer `pause`); `desktop-leases.ts` D2 (`paused` map, `pauseView`, `awaitPause`, `stopCause`, `answerPause`, `pausedRecord`, `pausable`, cap timer, `stop()` on a paused lease, `turnFinished`/`helperExited` release); `desktop.ts` D3 (gate on every tool, `act()` → `stopCause` → `awaitPause`, `desktop_do` pause lines, `leaseView.paused`, toolset `answerPause`). |
+| S3 wire | DONE | `protocol`: `DesktopPauseViewSchema`, `DesktopLeaseState.paused?`, `desktop_lease.paused?` (display), `session/desktop_pause_answer`; `daemon`: port `answerPause?`, `HostedSession.desktopPauseAnswer`, `Connection` (resume → `requireDesktopDevice`, stop → device or token); `client`: `RemoteClient`/`RemoteSession.desktopPauseAnswer`. `protocol.json` regenerated (`bun run schema:export`). No `protocol.d/` note (additive). |
+| S4 mobile | DONE (unrun here) | `desktop-lease-view.ts` `kind:"paused"` + `answerPause` + the cap-timeout note; `DesktopLeaseBanner.tsx` renders it; controller `Pick` widened. |
+| S5 Mac | BLOCKED (P0) | nothing changed in `native/desktop-mac`. |
+| S6 Windows | NOT STARTED | nothing changed in `native/desktop-win`. |
+| S7 | PARTIAL | `changelog.d/desktop-person-pause.changed.md` written. The «… also stops it» menu copy lives only in the native helpers → rides S5/S6. |
+
+**Drift from Implementation (and why).**
+1. **`lent` flag on `armOnce`** (see D1 note above): the plan's "owner turn" test would have made a
+   hard ask's one-shot pausable, violating decision 10.
+2. **CLI wiring files not in the Files list:** `cli/src/desktop-link.ts` (store `pause` option,
+   sends `pause_show`/`pause_clear` fire-and-forget), `serve.ts`/`worker.ts` (pass
+   `desktopOffer.pause`). Required by D5 ("only to a helper whose probe said `pause: true`").
+3. **`protocol/src/updates.ts`:** `DesktopLeaseUpdateSchema` is its own object, not
+   `DesktopLeaseStateSchema`, so `paused` had to be added there too (T6 caught the strip).
+4. **`hosted-session.ts` attach re-emit** also fires while paused (a lent one-shot's pause has
+   no `lease`), so an attacher's countdown is fresh (O5).
+5. **Pause gate runs inside the tool's `execute`**, i.e. after the agent's resource lock, not
+   before it: the lock is taken by the agent loop. Same-session tools serialize anyway.
+6. **A paused lease's expiry timer is cleared** (not left running): the row is out of `held`, so
+   the timer would be a no-op; resume checks `expiresAt` itself (→ `expiry`).
+7. **`pause_answer` also accepts `reason:"kill"`** (→ `pauseEnd("kill")` = `"stop"`), so the
+   helpers can report ⌃⌥⎋ / Ctrl+Alt+End while paused distinctly from Ferma.
+8. **Copy is English** (the app's language): «you moved the mouse», «Paused on the computer»,
+   Resume / Stop.
+9. **Tests placed in new files** (`tools/test/desktop-pause.test.ts`, `desktop-pause-tools.test.ts`,
+   `apps/mobile/test/desktop-pause-view.test.ts`) and the **journey in
+   `packages/daemon/test/desktop-pause-journey.test.ts`** (the plan's
+   `apps/mobile/test/e2e-desktop.test.ts` is the simulator-flow harness; the daemon test is the
+   real `Connection`+`SessionHost`+agent loop with the phone at its real `initialize`).
+
+**Tests (narrow runs, all green):** core `desktop-pause` + `desktop-keys`; tools `desktop*`;
+daemon `desktop-lease-rpc`, `desktop-pause-journey`, `desktop-live-hd-journey`; cli
+`desktop-tools-wiring`; `packages/protocol`; client `desktop-lease` — `1065 pass, 0 fail`.
+**Not run here:** `apps/mobile/test/*` — this worktree has no `apps/mobile/node_modules`, so
+every mobile test (the pre-existing `desktop-lease-view.test.ts` included) fails to resolve
+`@tentacle/core`; `tsc -p apps/mobile` likewise. The gate must run T7.
+
+**Red before green.** `desktop-keys`: the two new rows failed on the assertion (`Expected
+"refuse"`, `Received "keys"`), then green. The journey on main-equivalent code
+(`stopDisposition` forced to `"stop"`): `J1 ✗ until: timed out … pausedFrame()`, `J2 ✗` same;
+green after. T2's first case is the Context repro inverted.
+
+**Mutations (each RED, then reverted):**
+- T1: `hotkey` → pause → `(fail) stopDisposition … pauses`.
+- T2: drop `answerAllowed` → `(fail) a resume from a non-person … is refused`.
+- T2/J2: `PERSON_STOPS` without `"pause-timeout"` → `(fail) the 2-min cap ends it pause-timeout`
+  and `(fail) journey J2 … until: timed out … asks().length === 1`.
+- T3: acting tool runs after `resumed` → `(fail) an acting tool does not act after the resume`.
+- T6: let a token resume → `(fail) resume is a device's alone …`.
+
+**Lint:** `bunx biome check` on every changed file: clean. Typecheck of touched source files:
+no errors (`tsc -p packages/cli`, filtered to the touched paths; the per-package configs carry
+unrelated pre-existing errors).
+
+**Remaining (exact next steps):**
+1. **P0 on the second test Mac** (script per Tests §P0), paste output here. Pass → S5; any
+   unstamped move → STOP.
+2. **S5 Mac**, **S6 Windows** per D6/D7 with T4/T5/T8 native tables; the menu/tray copy «… pauses
+   it.»; probe `controls.pause: true` only then.
+3. **Live:** J1/J2 with the owner's phone, the Windows chip/tray, ⌃⌥⎋ while paused. Not reachable
+   by the agent → the task stays `execution`.
 
 ## Review
 

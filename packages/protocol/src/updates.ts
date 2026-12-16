@@ -10,7 +10,7 @@ import { z } from "zod";
 import { ArtifactMetaSchema } from "./artifact.ts";
 import { AttachmentRefSchema, MAX_ATTACHMENTS_PER_MESSAGE } from "./attachment.ts";
 import { ContentBlockSchema } from "./content.ts";
-import { DesktopLeaseViewSchema } from "./desktop.ts";
+import { DesktopLeaseViewSchema, DesktopPauseViewSchema } from "./desktop.ts";
 import { PermissionReplyTextSchema } from "./permission-reply.ts";
 import { PermissionRequestUpdateSchema, PermissionResolvedUpdateSchema } from "./permission.ts";
 import { PreviewRowSchema } from "./preview.ts";
@@ -525,6 +525,8 @@ export const DesktopLeaseUpdateSchema = z.object({
   lease: DesktopLeaseViewSchema.optional(),
   /** Why the last one ended (see `DesktopLeaseStateSchema`). */
   ended: z.string().optional(),
+  /** feat/desktop-person-pause: the person's pause (an older client strips it). */
+  paused: DesktopPauseViewSchema.optional(),
 });
 
 /**

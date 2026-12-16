@@ -9,6 +9,7 @@ import type {
   DesktopLeaseState,
   DesktopLiveIceResult,
   DesktopLiveStartResult,
+  DesktopPauseAnswerResult,
   DesktopThumbnailResult,
 } from "@tentacle/protocol";
 
@@ -51,4 +52,15 @@ export interface DesktopPort {
    * before the offer. Optional: a port without it gives the phone no servers.
    */
   liveIce?(sessionId: string, leaseId: string): Promise<DesktopLiveIceResult>;
+  /**
+   * feat/desktop-person-pause: answer the pause the client saw. `by` is the
+   * caller's SOCKET device (`null` for a token principal: it may only stop).
+   * Optional: a port without it has no pause to answer (`stale`).
+   */
+  answerPause?(
+    sessionId: string,
+    pauseId: string,
+    answer: "resume" | "stop",
+    by: PersonOrigin | null,
+  ): Promise<DesktopPauseAnswerResult>;
 }

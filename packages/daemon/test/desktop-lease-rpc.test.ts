@@ -37,6 +37,16 @@ const LEASE = {
   expiresInMs: 540_000,
   extensions: 0,
 };
+/** feat/desktop-person-pause: the banner's paused state. */
+const PAUSED = {
+  pauseId: "P1",
+  holder: "proj · s",
+  app: "Notes",
+  title: "Scratch",
+  input: "pointer",
+  endsInMs: 120_000,
+  leaseId: "L1",
+};
 const SECRET = Buffer.from("PIXELS-OF-THE-WINDOW");
 const GO = { turnId: "t1", content: [{ type: "text", text: "go" }] };
 
@@ -46,8 +56,17 @@ class FakePort implements DesktopPort {
   readonly extends: unknown[][] = [];
   readonly stops: string[][] = [];
   readonly thumbs: unknown[][] = [];
+  paused: typeof PAUSED | undefined;
+  readonly answers: unknown[][] = [];
   leaseView() {
-    return this.live ? { lease: LEASE } : {};
+    return {
+      ...(this.live ? { lease: LEASE } : {}),
+      ...(this.paused !== undefined ? { paused: this.paused } : {}),
+    };
+  }
+  async answerPause(...args: Parameters<NonNullable<DesktopPort["answerPause"]>>) {
+    this.answers.push(args);
+    return { ok: true };
   }
   watch(listener: (sessionId: string) => void) {
     this.listeners.add(listener);
@@ -358,5 +377,62 @@ describe("the extend's minutes (d4c)", () => {
       ).rejects.toMatchObject({ code: JsonRpcErrorCode.InvalidParams });
     }
     expect(r.port.extends).toEqual([]);
+  });
+});
+
+describe("the person's pause (feat/desktop-person-pause T6)", () => {
+  const unauthorized = { code: DomainErrorCode.Unauthorized };
+
+  test("the desktop_lease update and the snapshot carry `paused` with endsInMs", async () => {
+    const r = rig();
+    const phone = await r.connect();
+    await phone.open();
+    r.port.paused = PAUSED;
+    r.port.change("S", true);
+    await until(() => phone.leaseUpdates().length === 1);
+    expect(phone.leaseUpdates()[0]).toEqual({
+      type: "desktop_lease",
+      lease: LEASE,
+      paused: PAUSED,
+    });
+    expect((await phone.snapshot()).desktopLease?.paused?.endsInMs).toBe(120_000);
+  });
+
+  // Mutation: let a token principal resume (drop `requireDesktopDevice`) → red.
+  test("resume is a device's alone, named by the socket; a token may only stop", async () => {
+    const r = rig();
+    const token = await r.connect({ kind: "token" });
+    await token.open();
+    await expect(
+      token.request(Method.DesktopPauseAnswer, { pauseId: "P1", answer: "resume" }),
+    ).rejects.toMatchObject(unauthorized);
+    expect(r.port.answers).toEqual([]);
+    expect(
+      await token.request<unknown>(Method.DesktopPauseAnswer, { pauseId: "P1", answer: "stop" }),
+    ).toEqual({ ok: true });
+    const phone = await r.connect({ kind: "device", id: "real-device" });
+    await phone.request("session/open", {});
+    expect(
+      await phone.request<unknown>(Method.DesktopPauseAnswer, {
+        pauseId: "P1",
+        answer: "resume",
+        by: { kind: "indicator" },
+        deviceId: "forged",
+      }),
+    ).toEqual({ ok: true });
+    expect(r.port.answers).toEqual([
+      ["S", "P1", "stop", null],
+      ["S", "P1", "resume", { kind: "device", deviceId: "real-device" }],
+    ]);
+  });
+
+  test("an unknown answer is refused by the schema, reaching no port", async () => {
+    const r = rig();
+    const phone = await r.connect();
+    await phone.open();
+    await expect(
+      phone.request(Method.DesktopPauseAnswer, { pauseId: "P1", answer: "extend" }),
+    ).rejects.toMatchObject({ code: JsonRpcErrorCode.InvalidParams });
+    expect(r.port.answers).toEqual([]);
   });
 });

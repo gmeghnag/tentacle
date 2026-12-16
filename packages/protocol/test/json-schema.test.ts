@@ -1023,6 +1023,12 @@ const FIXTURES: Record<string, Json[]> = {
   "methods/session~1desktop_lease_stop/params": [{ sessionId: "s", leaseId: "l" }],
   "methods/session~1desktop_lease_stop/result": [{ ok: true }, { ok: false, reason: "no-lease" }],
   "methods/session~1desktop_lease_extend/params": [{ sessionId: "s", leaseId: "l", seen: 0 }],
+  // feat/desktop-person-pause.
+  "methods/session~1desktop_pause_answer/params": [
+    { sessionId: "s", pauseId: "p", answer: "resume" },
+    { sessionId: "s", pauseId: "p", answer: "stop" },
+  ],
+  "methods/session~1desktop_pause_answer/result": [{ ok: true }, { ok: false, reason: "stale" }],
   "methods/session~1desktop_lease_extend/result": [
     { ok: true },
     {
