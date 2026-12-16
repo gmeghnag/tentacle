@@ -194,6 +194,13 @@ Red before green, each shown failing first.
 - Italian labels (owner's) with an `en` option in the pure view; the app has no i18n, the banner passes the default `it`.
 - Mobile typecheck (`tsc -p apps/mobile`) cannot run here (mobile deps not installed); root `tsc --noEmit` shows no error in any touched TS file.
 
+### Second pass (claude-sonnet-5-5, 2026-12-16)
+
+- **E0 DONE.** Mockups A (consigliata) and B, Italian, light and dark, meaning by text and ✓ only, in `.tentacle/mockups/live-video-hd/` (`index.html`, inlined snapshot `index.inline.html`). Not versioned (gitignored).
+- **Gap 3 (Review round 2, item 3) FIXED, not accepted.** After the encoder settles, `StreamPipeline.start()` calls `onFormat(profile.name, w, h)`; `LiveStreams` emits a `stream` event with state `format` + `quality` + `width`/`height` (current generation only); `tools/desktop.ts` keeps it on the stream entry and `liveOf` puts it on the lease view's `live` (`quality`, `width`, `height`, optional, additive, `.catch(undefined)`); the phone's `appliedQuality` = `live.quality ?? the start reply's`. The failure-mode row is amended to match. A short window between the answer and the event still shows the requested profile.
+  - Red/green and mutations: Swift `testTheEncodersRealFormatIsReportedForTheCurrentGenerationOnly` + a byte-for-byte `encodeEvent` case (swift test 53/0); mutation «always report hd» ⇒ red. tools `format reports the encoder's REAL profile…` (752 pass incl. protocol); mutation `entry.quality = "hd"` ⇒ red. mobile `the encoder's reported auto overrides the start reply's hd` (14/0); mutation (ignore `live.quality`) ⇒ red. `protocol.json` regenerated. All mutations reverted.
+- **E1/E3/E4: NOT RUN — blocked on the second test Mac.** Built there (helper + sidecar, this branch), but `probe` answers `grants: {accessibility:false, screenRecording:false}` and `state: locked` (`CGSSessionScreenIsLocked = 1`; the freshly built ad-hoc helper has no grant, TCC keys it to its hash). TCC was not bypassed. No `sudo -n` there, so E4 would use a sidecar-level cap. Owner: unlock that Mac and run `--setup` of the freshly built helper in its GUI session (grant Screen Recording + Accessibility), then these three steps run.
+
 ### Not done / owner
 - E0 mockups (`MOCKUP-BRIEF`), E1/E3 measurements on a second test Mac (CPU, first-frame time, steady bitrate), E4 (TURN / throttled link) and the simulator e2e gate were NOT run. E5 (live use on the iPhone) is the owner's; the task stays in `execution`.
 
