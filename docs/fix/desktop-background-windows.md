@@ -313,8 +313,9 @@ one-shot, R5 never-capture, R6 negatives.
    `AXValue` or `not_settable`; click: `AXPress` else falls through to the front path);
    `requireStillArmed`. `Input.swift`: pure `focusOutcome`. `Actions.swift`: `raiseWindow` factored
    out of `focusResult`; launch reply `name`. `Tree.swift`: `NodeRef`, `nodeRef`, `nodeMatches`,
-   `preorderNth` (generic, same pre-order as `walk`), `nodeElement`, `pressElement`,
-   `setElementValue`, `isPasswordElement`. `Control.swift`: `StopReason.focusLost` deleted;
+   `preorderNth` (generic, same pre-order as `walk`), `nodeElement`, `isPasswordElement`
+   (finding only); `pressElement`/`setElementValue` live in `Input.swift` — gate fix: the
+   read-only source test keeps AX actions to the D3 input surface (Actions/Control/Input). `Control.swift`: `StopReason.focusLost` deleted;
    `personEventMask()` adds the NSEvent gesture types. `Protocol.swift`: `inputNode`, codes.
 5. Windows helper — `controls.rs`: foreground WinEvent hook + `STOP_CODE_FOCUS_LOST` deleted; hooks
    use `latch::is_person(injected, extra, INJECT_TAG)`. `latch.rs`: pure `is_person`.

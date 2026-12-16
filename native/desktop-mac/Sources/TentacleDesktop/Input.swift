@@ -397,3 +397,24 @@ func postMouse(
         throw HelperError(code: FailureCode.badRequest, message: "unknown mouse action \(mouse.action)")
     }
 }
+
+// MARK: - acting on a node (fix/desktop-background-windows D2)
+// Tree.swift FINDS the node (read-only); acting on it lives here, on the input
+// surface (scripts/test/desktop-helper-readonly.test.ts).
+
+/// `AXPress` the element: `true` when the app says it did (an Electron app may
+/// say so and do nothing — the model re-checks with a screenshot).
+func pressElement(_ element: AXUIElement) -> Bool {
+    AXUIElementPerformAction(element, kAXPressAction as CFString) == .success
+}
+
+/// SET the element's value (OD2: replaces it). `false`: the field takes none.
+func setElementValue(_ element: AXUIElement, _ text: String) -> Bool {
+    var settable: DarwinBoolean = false
+    guard
+        AXUIElementIsAttributeSettable(element, kAXValueAttribute as CFString, &settable) == .success,
+        settable.boolValue
+    else { return false }
+    return AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, text as CFTypeRef)
+        == .success
+}
