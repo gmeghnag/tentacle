@@ -97,3 +97,16 @@ Verification outside the unit test (Execution): clean `expo prebuild` → the ge
 ## Review
 
 *— (reviewer)*
+
+## Review
+
+*— claude-opus-5-5, 2026-12-16*
+
+**Verdict: APPROVE.** No HIGH/MEDIUM findings.
+
+- Gate: `app-config.test.ts` 26 pass / 0 fail; `bun run lint` clean; `bun run typecheck` clean. Diff has no owner IP, user name, host or key path.
+- Mutation: `Linked` true in app.json → exact-entry test fails (1 fail); reverted, tree clean.
+- Premise: the Expo merge semantics (`mergePrivacyInfo`) were NOT re-verified here (the mobile deps are absent); the empirical `expo prebuild` check is still owed (Execution says so). Not a blocker for a store-metadata-only change; verify before build 19.
+- Attacks: privacy leak scan (none); tracking-domain / Linked drift (pinned by tests); §7 invariants (none touched). No mobile e2e run: a plist-only change with no runtime effect.
+- Nit: the plan said "changelog: none", but a fragment was added at the owner's request; harmless.
+- Executor: honest about the unverified prebuild.
