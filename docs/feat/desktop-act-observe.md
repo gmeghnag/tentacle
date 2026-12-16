@@ -388,7 +388,263 @@ runs, checker `osascript -e 'tell application "TextEdit" to get text of document
 
 **Gate (narrow):** `bun test packages/tools/test packages/providers packages/core/test packages/daemon/test/attachment* packages/agent/test/subagent* packages/config/test/tool-groups.test.ts packages/cli/test/desktop-tools-wiring.test.ts` → all pass (2547 + 1190 in the two runs); `bunx biome check` clean on the touched packages; `tsc --noEmit` shows no error in a touched file (the repo-wide errors seen are pre-existing, env-related: mobile deps, `RequestInfo`, `URL`).
 
-**NOT done — bench (B1/B2) and live use.** The act-loop bench needs the second test Mac and a Haiku key from the Keychain; neither is reachable from this session. The task therefore stays in `execution`: the orchestrator/owner must run B1 (main) vs B2 (this branch) per the Tests section and record rounds/wall time/success here before merge; a regression in success or rounds is reported, not tuned. Settle (150 ms) is untuned.
+**Bench: see «Bench B1/B2» below (run later). Still NOT done: live use.** The act-loop bench needs the second test Mac and a Haiku key from the Keychain; neither is reachable from this session. The task therefore stays in `execution`: the orchestrator/owner must run B1 (main) vs B2 (this branch) per the Tests section and record rounds/wall time/success here before merge; a regression in success or rounds is reported, not tuned. Settle (150 ms) is untuned.
+
+### Bench B1/B2 (run 2026-12-16, second test Mac M1, Haiku 5.5, N=3)
+
+*— claude-sonnet-5-5, 2026-12-16*
+
+B1 = `63c28da12^1` (`e7fd4038b`), B2 = `63c28da12`, each in its own worktree on the M1 (`~/bench-b1`, `~/bench-b2`), same harness, same helper (`~/tentacle/dist/tentacle-desktop`, grants intact, not rebuilt), same model and tasks. Rounds = `usage` events of the turn (= `model:ttft` spans); wall = the whole `agent.run`. The key travelled over ssh stdin only. Spend ≈ $0.4 for both builds plus smoke (assumed $1/$5 per M, cache reads 0.1×; under the $2 cap).
+
+**B1 (before)**
+
+| task | success | rounds (runs) | wall s (runs) | desktop calls | input tokens |
+|---|---|---|---|---|---|
+| T1 | 3/3 | 5, 5, 5 | 4.2, 4.1, 4.5 | 4, 4, 4 | 161009, 161001, 161046 |
+| T2 | 3/3 | 5, 5, 5 | 5.2, 5.2, 4.1 | 5, 6, 5 | 161292, 161836, 161196 |
+| T3 | 3/3 | 8, 6, 5 | 9.8, 7.4, 5.9 | 9, 8, 6 | 268276, 196582, 163955 |
+
+p50 helper:input 21 ms · helper:tree 59 ms · helper:windows 93 ms · model:ttft 701 ms (n = 19/14/42/49).
+
+**B2 (after)**
+
+| task | success | rounds (runs) | wall s (runs) | desktop calls | input tokens |
+|---|---|---|---|---|---|
+| T1 | 3/3 | 4, 4, 5 | 3.8, 3.6, 3.8 | 3, 3, 4 | 133644, 133644, 165683 |
+| T2 | 3/3 | 3, 7, 9 | 2.9, 7.7, 9.5 | 2, 7, 8 | 99627, 238180, 308127 |
+| T3 | 3/3 | 6, 6, 4 | 7.6, 7.9, 5.0 | 7, 6, 3 | 204034, 204087, 133970 |
+
+p50 helper:input 16 ms · helper:tree 74 ms · helper:windows 92 ms · model:ttft 684 ms (n = 23/22/47/48).
+
+**Reading (reported, not tuned):** success is not lower (9/9 both). Rounds: total 49 (B1) vs 48 (B2); median per task T1 5→4, T2 5→7, T3 6→6. The expected «rounds down» is NOT shown: T1 improves a little and T2 regresses on 2 of 3 runs (7 and 9 rounds vs a flat 5 before; one B2 T2 run did 3 rounds). N=3 on one model is too small to call a trend either way. Wall time follows rounds (median T1 4.2→3.8 s, T2 5.2→7.7 s, T3 7.4→7.6 s). To the orchestrator: the improvement the eval targeted did not show up here; whether Haiku calls `desktop_do` was not recorded by this harness (only the count of `desktop_*` calls), so the next step, if wanted, is to log which tool each call used.
+
+**Setup deviations (the M1 is an SSH-only box):** no osascript (Automation cannot be granted over SSH). The checker is the text area's value from the helper's accessibility tree (`tree`, outside the agent, not a round); the reset is `killall TextEdit` + `open -a TextEdit` (untitled, never saved; no document is ever saved) and the baseline `alpha/beta/gamma` for T2/T3 is typed through the helper with a short one-shot lease. No click in the reset: a stray System Settings window on the M1 covers part of the document and the helper refuses clicks there. TextEdit's auto-capitalisation made a first B1 attempt type «Alpha» (3 failed runs, discarded as a harness artefact); the harness now sets `NSAutomatic{Capitalization,SpellingCorrection,TextReplacement,QuoteSubstitution}Enabled=false` for TextEdit on the M1 (same for B1 and B2; the owner may delete those keys). Haiku said repeatedly that no screenshot tool was available in these sessions (only the tree).
+
+**Harness source** (`.tentacle/tmp/desktop-act-observe/act-loop.ts`, gitignored; run as `bun .tentacle/tmp/desktop-act-observe/act-loop.ts --agent --runs=3 --label=B1` from the worktree root):
+
+```ts
+// desktop-act-observe bench harness (B1 = before, B2 = after). Runs ONLY on the second test Mac.
+// Usage (from a worktree root): ANTHROPIC_API_KEY from stdin-fed env; never a file/argv.
+//   bun .tentacle/tmp/desktop-act-observe/act-loop.ts --agent [--runs=3] [--tasks=T1,T2,T3] [--label=B1]
+// Acts ONLY in the one untitled TextEdit document (the broker denies anything else). Never saves.
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { $ } from "bun";
+import { loadConfig } from "@tentacle/config";
+import type { PermissionRequest, PermissionResponse } from "@tentacle/core";
+import { PermissionBroker } from "@tentacle/core";
+import { createDesktopLink, desktopToolsetOf } from "../../../packages/cli/src/desktop-link.ts";
+import { desktopTracePath } from "../../../packages/cli/src/desktop-trace-sink.ts";
+import { workerAgentFactory } from "../../../packages/cli/src/worker.ts";
+
+const arg = (n: string, d: string) => process.argv.find((a) => a.startsWith(`--${n}=`))?.slice(n.length + 3) ?? d;
+const RUNS = Number(arg("runs", "3"));
+const LABEL = arg("label", "B?");
+const WANT = arg("tasks", "T1,T2,T3").split(",");
+const SPEND_CAP_USD = Number(arg("cap", "0.9")); // per invocation; the owner's total cap is $2
+// Haiku 5.5 list price is not known here: assume a conservative $1/M in, $5/M out.
+const usd = (inTok: number, outTok: number, cached = 0) => ((inTok - cached) * 1 + cached * 0.1 + outTok * 5) / 1e6;
+
+if (!process.env.ANTHROPIC_API_KEY) throw new Error("ANTHROPIC_API_KEY missing (pipe it on stdin)");
+process.env.TENTACLE_DESKTOP_TRACE = "1";
+
+const HOME = process.env.HOME ?? "";
+const configDir = join(HOME, "bench-cfg");
+const helperSrc = join(HOME, "tentacle", "dist", "tentacle-desktop");
+mkdirSync(join(configDir, "desktop", "bin"), { recursive: true });
+const helperDst = join(configDir, "desktop", "bin", "tentacle-desktop");
+if (!existsSync(helperDst)) symlinkSync(helperSrc, helperDst);
+const cwd = join(process.cwd(), ".tentacle", "tmp", "desktop-act-observe", "cwd");
+mkdirSync(cwd, { recursive: true });
+
+const link = createDesktopLink({ configDir, execPath: process.execPath });
+const offer = await link.ready();
+console.log("offer:", JSON.stringify(offer).slice(0, 240));
+if (!offer.offered) throw new Error("helper not offered");
+
+type Win = { id: string; app: string; title: string; bounds: { x: number; y: number; w: number; h: number } };
+const untitledWin = async (): Promise<Win | undefined> => {
+  const { windows } = (await link.call("windows", {})) as { windows: Win[] };
+  return windows.find((w) => w.app === "TextEdit" && /^Untitled|^Senza titolo/.test(w.title));
+};
+// Checker: the text area's value through the helper's accessibility tree (no AppleEvents, outside the agent).
+async function textOf(): Promise<string> {
+  const w = await untitledWin();
+  if (!w) return "<no untitled window>";
+  const { nodes } = (await link.call("tree", { window: w.id, maxNodes: 400 })) as { nodes: Array<{ role: string; value?: string }> };
+  return nodes.find((n) => /TextArea|TextField/.test(n.role))?.value ?? "";
+}
+// Reset: quit TextEdit WITHOUT saving (a fresh untitled doc is never saved), reopen, type the baseline via the helper.
+async function reset(baseline: string) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await resetOnce(baseline);
+    } catch (e) {
+      if (attempt >= 4) throw e;
+      console.log(`reset retry ${attempt}: ${(e as Error).message}`);
+    }
+  }
+}
+async function resetOnce(baseline: string) {
+  await $`defaults write com.apple.TextEdit NSQuitAlwaysKeepsWindows -bool false`.quiet().nothrow();
+  await $`defaults write com.apple.TextEdit NSShowAppCentricOpenPanelInsteadOfUntitledFile -bool false`.quiet().nothrow();
+  for (const k of ["NSAutomaticCapitalizationEnabled", "NSAutomaticSpellingCorrectionEnabled", "NSAutomaticTextReplacementEnabled", "NSAutomaticQuoteSubstitutionEnabled"]) {
+    await $`defaults write com.apple.TextEdit ${k} -bool false`.quiet().nothrow();
+  }
+  await $`killall TextEdit`.quiet().nothrow();
+  await Bun.sleep(1200);
+  await $`open -a TextEdit`.quiet();
+  let w: Win | undefined;
+  for (let i = 0; i < 25 && !w; i++) {
+    await Bun.sleep(400);
+    w = await untitledWin();
+  }
+  if (!w) throw new Error("no untitled TextEdit window after open");
+  await Bun.sleep(800); // let the new window settle (it cascades after open)
+  w = (await untitledWin()) ?? w;
+  if (baseline !== "") {
+    const token = `bench-reset-${crypto.randomUUID()}`;
+    await link.call("arm", { token, window: w.id, app: "TextEdit", title: w.title, session: "bench", kind: "lease", expiresInMs: 30_000 });
+    try {
+      // no click: a stray window covers the doc on this Mac; TextEdit is frontmost after `open`, the doc has focus
+      const lines = baseline.split("\n");
+      for (let i = 0; i < lines.length; i++) {
+        await link.call("input", { token, window: w.id, expect: w.bounds, input: { kind: "type", text: lines[i] } });
+        if (i < lines.length - 1) await link.call("input", { token, window: w.id, expect: w.bounds, input: { kind: "keys", chords: ["enter"] } });
+      }
+    } finally {
+      await link.call("disarm", { token });
+    }
+  }
+  await Bun.sleep(400);
+  const got = await textOf();
+  if (got.trim().replace(/\r/g, "\n") !== baseline) throw new Error(`reset baseline mismatch: ${JSON.stringify(got)}`);
+}
+
+const isTarget = (req: PermissionRequest) => {
+  const s = JSON.stringify(req);
+  return /TextEdit/.test(s) && /Untitled|Senza titolo/i.test(s);
+};
+const asks: string[] = [];
+const broker = new PermissionBroker(async (req: PermissionRequest): Promise<PermissionResponse> => {
+  const ok = isTarget(req);
+  asks.push(`${ok ? "ALLOW" : "DENY"} ${req.tool} ${req.title ?? ""}`.slice(0, 160));
+  if (!ok) return { allowed: false };
+  return req.desktopLease ? { allowed: true, choice: "lease", leaseMinutes: 5 } : { allowed: true };
+});
+
+const config = {
+  ...(await loadConfig({
+    configDir,
+    cwd,
+    scaffold: false,
+    model: "claude-haiku-5-5",
+    env: { HOME, ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY, TENTACLE_MODEL_API_KEY: process.env.ANTHROPIC_API_KEY, TENTACLE_PROVIDER: "anthropic" },
+  })),
+  toolsEnabled: { desktop: true },
+};
+const toolset = desktopToolsetOf(link, [], { actions: offer.actions, cwd, os: offer.os });
+// Re-trace through the real sink path as worker.ts does.
+const { desktopTraceOf } = await import("../../../packages/cli/src/desktop-trace-sink.ts");
+const tracedToolset = desktopToolsetOf(link, [], { actions: offer.actions, cwd, os: offer.os, ...desktopTraceOf(configDir) });
+void toolset;
+
+const TASKS: Record<string, { prompt: string; baseline: string; check: (t: string) => boolean }> = {
+  T1: {
+    prompt: "In the open untitled TextEdit document, write the three lines alpha, beta, gamma (one per line).",
+    baseline: "",
+    check: (t) => t.trim().split(/\r?\n|\r/).map((s) => s.trim()).join("|") === "alpha|beta|gamma",
+  },
+  T2: {
+    prompt: "In the open untitled TextEdit document, replace the whole text with: done",
+    baseline: "alpha\nbeta\ngamma",
+    check: (t) => t.trim() === "done",
+  },
+  T3: {
+    prompt: "In the open untitled TextEdit document, append a line delta at the end.",
+    baseline: "alpha\nbeta\ngamma",
+    check: (t) => t.trim().split(/\r?\n|\r/).map((s) => s.trim()).join("|") === "alpha|beta|gamma|delta",
+  },
+};
+
+const p50 = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)] ?? 0;
+type Row = { task: string; run: number; ok: boolean; rounds: number; wallMs: number; calls: number; inTok: number; outTok: number; cachedTok: number; final: string };
+const rows: Row[] = [];
+const phaseMs: Record<string, number[]> = {};
+let spent = 0;
+
+for (const id of WANT) {
+  const task = TASKS[id];
+  if (!task) continue;
+  for (let run = 1; run <= RUNS; run++) {
+    if (spent >= SPEND_CAP_USD) {
+      console.log(`SPEND CAP reached (~$${spent.toFixed(3)}); stopping before ${id} run ${run}`);
+      break;
+    }
+    await reset(task.baseline);
+    rmSync(desktopTracePath(configDir), { force: true });
+    asks.length = 0;
+    const wired = workerAgentFactory(config, { desktopAuto: () => true, reuse: { permissions: broker } as never }, { desktop: { toolset: tracedToolset, offered: true } });
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 150_000);
+    const t0 = performance.now();
+    let rounds = 0;
+    let calls = 0;
+    let inTok = 0;
+    let outTok = 0;
+    let cachedTok = 0;
+    let final = "";
+    try {
+      for await (const ev of wired.agent.run(`bench-${id}-${run}`, [{ role: "user", content: task.prompt }] as never, ac.signal)) {
+        if (ev.type === "usage" && !ev.final) {
+          rounds++;
+          inTok += ev.usage.promptTokens;
+          outTok += ev.usage.completionTokens;
+          cachedTok += ev.usage.cachedPromptTokens ?? 0;
+        } else if (ev.type === "tool_start" && ev.name.startsWith("desktop_")) calls++;
+        else if (ev.type === "text") final += ev.delta;
+        if (rounds > 30) ac.abort();
+      }
+    } catch (e) {
+      final += ` [error: ${(e as Error).message}]`;
+    }
+    clearTimeout(timer);
+    const wallMs = performance.now() - t0;
+    spent += usd(inTok, outTok, cachedTok);
+    const text = await textOf();
+    const ok = task.check(text);
+    // trace → helper phases
+    try {
+      for (const line of readFileSync(desktopTracePath(configDir), "utf8").split("\n").filter(Boolean)) {
+        const s = JSON.parse(line) as { phase: string; ms: number };
+        (phaseMs[s.phase] ??= []).push(s.ms);
+      }
+    } catch {}
+    const row = { task: id, run, ok, rounds, wallMs, calls, inTok, outTok, cachedTok, final: final.slice(-80).replace(/\s+/g, " ") };
+    rows.push(row);
+    console.log(JSON.stringify({ ...row, text: text.slice(0, 60), asks: asks.slice(0, 4), spent: +spent.toFixed(3) }));
+  }
+}
+
+console.log(`\n## ${LABEL}  (spent ≈ $${spent.toFixed(3)} on the $1/$5 per M, cache reads 0.1x, assumed)`);
+console.log("| task | success | rounds (runs) | wall s (runs) | desktop calls | input tokens |");
+console.log("|---|---|---|---|---|---|");
+for (const id of WANT) {
+  const rs = rows.filter((r) => r.task === id);
+  if (rs.length === 0) continue;
+  console.log(
+    `| ${id} | ${rs.filter((r) => r.ok).length}/${rs.length} | ${rs.map((r) => r.rounds).join(", ")} | ${rs.map((r) => (r.wallMs / 1000).toFixed(1)).join(", ")} | ${rs.map((r) => r.calls).join(", ")} | ${rs.map((r) => r.inTok).join(", ")} |`,
+  );
+}
+console.log("\n| phase | n | p50 ms |\n|---|---|---|");
+for (const ph of ["helper:input", "helper:tree", "helper:windows", "model:ttft"]) {
+  const xs = phaseMs[ph] ?? [];
+  console.log(`| ${ph} | ${xs.length} | ${xs.length ? p50(xs).toFixed(0) : "-"} |`);
+}
+writeFileSync(join(cwd, `${LABEL}.json`), JSON.stringify({ rows, phaseMs, spent }));
+link.dispose();
+process.exit(0);
+```
 
 ## Review
 
