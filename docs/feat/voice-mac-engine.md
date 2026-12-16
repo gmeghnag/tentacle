@@ -172,3 +172,14 @@ Not verified: hardware test (`TENTACLE_VOICE_HW=1`) and the live run are the exe
 Executor: honest about drift and the unverified live part. Reviewer is the same model family as the executor (claude-sonnet-5-5 vs opus), fresh context, so some blind spots are shared.
 
 *— claude-opus-5-5, 2026-12-16*
+
+### Round 2
+
+**Verdict: APPROVE** (no HIGH/MEDIUM). Gate: `swift test` 79 run, 1 skipped (hardware opt-in), 0 fail; `bun run lint` and `bun run typecheck` clean.
+
+- Round 1 MEDIUM 1 (idle config change rebuilds the engine): fixed, `routeChangeAction` requires `capturing`, re-checked inside the delayed attempt. Mutation (`capturing &&` removed): tests red; reverted.
+- Round 1 MEDIUM 2 (TTS stall): fixed with the watchdog `stalled`. Mutation (body disabled): 5 SpeakerTests red, incl. `testASynthesisThatNeverFinishesIsReportedOnceAndFreed`; reverted.
+- Fix round 1 (speech gate, `RouteRebuilder`, `--duplex auto`): read, no regression found. Tree clean after the reverts.
+- LOW (carried): `WindowObserver` rebuilds the gate on a bluetooth flip and loses its debounce state (harmless). `VoiceActivity` is validated only on synthesised fixtures; recorded-audio and live checks (knock, breath, AirPods) stay open, so the task stays in `execution`.
+
+*— claude-opus-5-5, 2026-12-16*
