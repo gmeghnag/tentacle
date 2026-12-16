@@ -72,7 +72,14 @@ Journey: run `acp-journey.test.ts` (and `acp-local`, `acp-sessions`, `acp-main`)
 
 ## Execution
 
-*— (executor)*
+*— claude-sonnet-5-5, 2026-12-16*
+
+- Load-bearing check held: with the 5 new tests added first, the old code failed 4 in `acp-map.test.ts` (words glued, newlines lost, control chars, 5000-char delta capped) — red on the property, not on an import error. The sixth (one-line/capped for `outOfTurn`/`context_note`) passes on both, as intended (guards the unchanged path).
+- As built: `streamText` in `untrusted-text.ts`; `acp-map.ts` `textBlock`→`lineBlock` (outOfTurn, end summaries, tool result, subagent label, context_note) and new `streamBlock` for `text`/`reasoning` deltas and the replayed user message; empty-after-strip delta → `[]`; header comment updated; changelog fragment added.
+- Journey: `acp-journey.test.ts` multi-delta turn reaches the editor intact (the rig first emits a cwd notice chunk, so the assertion is `endsWith` + no "Eccocosa"); red on old code (mutation 1 below).
+- Mutations: (1) `streamBlock` → `untrustedText`: 5 fail (4 unit + journey). (2) control-strip class emptied: 1 fail (control/bidi test). Both reverted; final: acp-map, acp-journey, acp-local, acp-sessions, acp-main = 100 pass / 0 fail; biome clean on the 4 touched files.
+- Drift: none in design. Note: the second regex in `streamText` may be stored as literal zero-width characters rather than `\u` escapes (the editing tools normalise them); behaviour identical, pinned by the test.
+- Full gate not run (orchestrator's script). Live Zed check pending (owner).
 
 ## Review
 
