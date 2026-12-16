@@ -441,8 +441,12 @@ export function parseDesktopReply(line: string): DesktopReply | null {
 export const DesktopHelperEvent = z.object({
   event: z.enum(["stopped", "extend", "stream"]),
   token: z.string().min(1),
-  state: z.enum(["visible", "hidden", "stopped"]).optional(),
+  /** `format` (live-video-hd): the encoder's real `quality` + `width`/`height`; no visibility change. */
+  state: z.enum(["visible", "hidden", "stopped", "format"]).optional(),
   reason: z.string().optional(),
+  quality: z.enum(["auto", "hd"]).optional().catch(undefined),
+  width: z.number().int().positive().optional().catch(undefined),
+  height: z.number().int().positive().optional().catch(undefined),
 });
 export type DesktopHelperEvent = z.infer<typeof DesktopHelperEvent>;
 

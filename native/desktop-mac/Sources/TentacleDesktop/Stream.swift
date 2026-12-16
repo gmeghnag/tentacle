@@ -146,14 +146,16 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
     private var maxEdge: Int
     /// The profile ACTUALLY applied (an encoder that refuses the HD size steps
     /// down to `.auto`). Written in `start()` before capture begins; read via
-    /// `appliedProfile`. KNOWN GAP (docs/feat/live-video-hd.md, fix round 1): the
-    /// `stream_start` reply names the REQUESTED profile, sent before `start()`
-    /// runs; nothing reports this step-down to the phone yet, so «HD» can be
-    /// shown over an auto stream (the «W×H» it shows is the real picture).
+    /// `appliedProfile`. The `stream_start` reply names the REQUESTED profile
+    /// (sent before `start()` runs); `onFormat` then reports what was really
+    /// applied as a `stream` event (state `format`), which the phone shows.
     private var profile: StreamProfile
     private let stillLeased: () -> Bool
     private let sink: (StreamAccessUnit) -> Void
     private let onVisibility: (StreamVisibility) -> Void
+    /// Called once from `start()` with the profile name and size the encoder
+    /// really settled on (so the phone never shows «HD» over an auto stream).
+    private let onFormat: (String, Int, Int) -> Void
     private let clock: () -> TimeInterval
     private let onScreenCheck: (CGWindowID) -> Bool
     private let lockedCheck: () -> Bool
@@ -184,6 +186,7 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         stillLeased: @escaping () -> Bool,
         sink: @escaping (StreamAccessUnit) -> Void,
         onVisibility: @escaping (StreamVisibility) -> Void,
+        onFormat: @escaping (String, Int, Int) -> Void = { _, _, _ in },
         onStop: @escaping () -> Void = {},
         clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         onScreen: @escaping (CGWindowID) -> Bool = windowOnScreen,
@@ -197,6 +200,7 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         self.stillLeased = stillLeased
         self.sink = sink
         self.onVisibility = onVisibility
+        self.onFormat = onFormat
         self.onStop = onStop
         self.clock = clock
         self.onScreenCheck = onScreen
@@ -255,6 +259,9 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
                 message: "no hardware H.264 encoder"
             )
         }
+        // What the encoder ACTUALLY runs: the HD fallback edge is still the HD
+        // profile, but an auto step-down is not (`profile` was reset above).
+        onFormat(profile.name, Int(size.width), Int(size.height))
         let configuration = SCStreamConfiguration()
         configuration.width = Int(size.width)
         configuration.height = Int(size.height)

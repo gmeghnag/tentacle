@@ -259,6 +259,10 @@ export interface DesktopBannerLive {
   /** The running stream's state; absent = none running. */
   readonly state?: "visible" | "hidden";
   readonly reason?: string;
+  /** What the encoder actually runs (live-video-hd); absent until reported. */
+  readonly quality?: "auto" | "hd";
+  readonly width?: number;
+  readonly height?: number;
 }
 
 /** A live lease as a client's banner shows it (the protocol's `DesktopLeaseView`). */
@@ -685,18 +689,30 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     readonly owner: string;
     state?: "visible" | "hidden";
     reason?: string;
+    quality?: "auto" | "hd";
+    width?: number;
+    height?: number;
   }
   const streams = new Map<string, LiveEntry>();
 
   function liveOf(sessionId: string, leaseId: string): DesktopBannerLive {
     const entry = streams.get(sessionId);
-    if (entry === undefined || entry.leaseId !== leaseId || entry.state === undefined) {
-      return { available: true };
-    }
+    if (entry === undefined || entry.leaseId !== leaseId) return { available: true };
+    // What the encoder really runs can be reported before the first visibility.
+    const format =
+      entry.quality === undefined
+        ? {}
+        : {
+            quality: entry.quality,
+            ...(entry.width !== undefined ? { width: entry.width } : {}),
+            ...(entry.height !== undefined ? { height: entry.height } : {}),
+          };
+    if (entry.state === undefined) return { available: true, ...format };
     return {
       available: true,
       state: entry.state,
       ...(entry.reason !== undefined ? { reason: entry.reason } : {}),
+      ...format,
     };
   }
 
@@ -844,6 +860,11 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       if (entry.token !== event.token) continue;
       if (event.state === "stopped" || event.state === undefined) {
         streams.delete(sessionId);
+      } else if (event.state === "format") {
+        // The encoder's real profile + size: no visibility change.
+        entry.quality = event.quality;
+        entry.width = event.width;
+        entry.height = event.height;
       } else {
         entry.state = event.state;
         entry.reason = event.state === "hidden" ? event.reason : undefined;

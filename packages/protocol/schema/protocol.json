@@ -1688,6 +1688,13 @@
               "const": true,
               "type": "boolean"
             },
+            "height": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "quality": {
+              "$ref": "#/$defs/DesktopLiveQuality"
+            },
             "reason": {
               "maxLength": 64,
               "type": "string"
@@ -1695,6 +1702,10 @@
             "state": {
               "enum": ["visible", "hidden"],
               "type": "string"
+            },
+            "width": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
             }
           },
           "required": ["available"],

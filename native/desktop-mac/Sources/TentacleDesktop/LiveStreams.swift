@@ -45,6 +45,8 @@ struct LiveStreamCallbacks {
     var onVisibility: (StreamVisibility) -> Void
     var onEnd: (SidecarEnd) -> Void
     var onEncoderStop: () -> Void
+    /// live-video-hd: the profile name and encoded size the encoder ended up with.
+    var onFormat: (String, Int, Int) -> Void = { _, _, _ in }
 }
 
 protocol LiveStreamFactory {
@@ -183,7 +185,8 @@ final class LiveStreams: @unchecked Sendable {
             onEncoderStop: { [weak self] in
                 answer.resolve(.ended)
                 self?.finish(gen, fallback: stillLeased() ? StreamEventReason.failed : StreamEventReason.leaseEnded)
-            }
+            },
+            onFormat: { [weak self] name, w, h in self?.format(gen, name, w, h) }
         )
         // 6–7, under the lock: the latest start wins; a stop that overtook this
         // start (tombstone) or a lease that ended meanwhile adopts nothing.
@@ -363,6 +366,20 @@ final class LiveStreams: @unchecked Sendable {
         }
     }
 
+    /// live-video-hd: what the encoder really runs, for the CURRENT generation only.
+    private func format(_ gen: Int, _ quality: String, _ width: Int, _ height: Int) {
+        lock.lock()
+        let token = entries[gen].flatMap { current[$0.token] == gen ? $0.token : nil }
+        lock.unlock()
+        guard let token else { return }
+        emit(
+            DesktopEvent(
+                event: DesktopEvent.stream, token: token, state: StreamEventState.format,
+                quality: quality, width: width, height: height
+            )
+        )
+    }
+
     /// The ONE end of a generation: the first caller emits (unless silent).
     private func finish(_ gen: Int, fallback: String?) {
         lock.lock()
@@ -481,6 +498,7 @@ final class SidecarLiveStream: LiveStreamHandle {
             stillLeased: stillLeased,
             sink: { unit in bridge.send(unit) },
             onVisibility: callbacks.onVisibility,
+            onFormat: callbacks.onFormat,
             onStop: {
                 bridge.encoderStopped()
                 callbacks.onEncoderStop()

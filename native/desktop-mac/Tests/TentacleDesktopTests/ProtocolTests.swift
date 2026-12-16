@@ -191,6 +191,15 @@ final class ProtocolTests: XCTestCase {
             ),
             #"{"event":"stream","reason":"lease-ended","state":"stopped","token":"t1"}"#
         )
+        XCTAssertEqual(
+            try encodeEvent(
+                DesktopEvent(
+                    event: DesktopEvent.stream, token: "t1", state: "format", quality: "hd", width: 2560,
+                    height: 1600
+                )
+            ),
+            #"{"event":"stream","height":1600,"quality":"hd","state":"format","token":"t1","width":2560}"#
+        )
     }
 
     // Mutation: drop the offer from the decode, or the cap → red.

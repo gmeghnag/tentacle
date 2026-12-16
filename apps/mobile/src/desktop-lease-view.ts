@@ -455,7 +455,9 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
       size: mounted ? liveSize : null,
       iceServers: mounted && iceState === "ready" ? iceServers : [],
       quality: deps.liveQuality?.current() ?? "auto",
-      appliedQuality: mounted ? appliedQuality : null,
+      // The encoder's REAL profile (a step-down to auto is reported) wins over
+      // the start reply's, which names the profile the Mac began with.
+      appliedQuality: mounted ? (lease()?.live?.quality ?? appliedQuality) : null,
     };
   }
   const isCurrent = (attempt: number): boolean =>

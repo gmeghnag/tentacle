@@ -7,7 +7,11 @@
 import { describe, expect, test } from "bun:test";
 import { type DesktopAction, type DesktopContext, decideDesktopAction } from "@tentacle/core";
 import { DesktopLeases } from "../src/desktop-leases.ts";
-import { DesktopHelperError, type DesktopHelperOp } from "../src/desktop-wire.ts";
+import {
+  DesktopHelperError,
+  type DesktopHelperOp,
+  parseDesktopEvent,
+} from "../src/desktop-wire.ts";
 import { type DesktopLiveStartReason, createDesktopToolset } from "../src/desktop.ts";
 
 function harness(liveVideo = true) {
@@ -256,6 +260,45 @@ describe("`stream` events", () => {
     expect(h.changed).toEqual(["s1", "s1", "s1"]);
     expect(h.leases.lookup("s1")?.expiresAt).toBe(expiresAt ?? Number.NaN);
     expect(h.leases.lookup("s1")?.extensions.length).toBe(0);
+  });
+
+  // live-video-hd gap 3. Mutation: ignore `format` (or report the asked quality)
+  // → the phone could show HD over an auto stream → red.
+  test("`format` reports the encoder's REAL profile + size, with no visibility change", async () => {
+    const h = harness();
+    const lease = await h.open();
+    await h.set.liveStart("s1", lease.id, "v=0", "A", "hd");
+    h.set.onHelperEvent({
+      event: "stream",
+      token: lease.token,
+      state: "format",
+      quality: "auto",
+      width: 1440,
+      height: 900,
+    });
+    expect(h.set.leaseView("s1").lease?.live).toEqual({
+      available: true,
+      quality: "auto",
+      width: 1440,
+      height: 900,
+    });
+    h.set.onHelperEvent({ event: "stream", token: lease.token, state: "visible" });
+    expect(h.set.leaseView("s1").lease?.live).toEqual({
+      available: true,
+      state: "visible",
+      quality: "auto",
+      width: 1440,
+      height: 900,
+    });
+    const odd = parseDesktopEvent(
+      `{"event":"stream","token":"t","state":"format","quality":"ultra","width":-1}`,
+    );
+    expect(odd?.state).toBe("format");
+    expect(odd?.quality).toBeUndefined();
+    expect(odd?.width).toBeUndefined();
+    // A new start is a new stream: the old report is gone.
+    await h.set.liveStart("s1", lease.id, "v=0", "A", "hd");
+    expect(h.set.leaseView("s1").lease?.live).toEqual({ available: true });
   });
 
   test("a `stream` event for an unknown token is ignored", async () => {

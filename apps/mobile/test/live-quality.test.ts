@@ -169,7 +169,7 @@ function harness(initial: Record<string, string> = {}, failWrites = false) {
     if (v?.kind === "live" && !v.expanded) banner.toggle();
   };
   const of = (kind: string) => calls.filter((c) => c[0] === kind);
-  return { banner, holder, live, open, of, settle, reply };
+  return { banner, holder, live, open, of, settle, reply, session };
 }
 
 describe("the banner and the choice", () => {
@@ -205,6 +205,23 @@ describe("the banner and the choice", () => {
     expect(liveQualityStatus(live?.appliedQuality ?? null, { w: 1440, h: 900 })).toBe(
       "Automatica · 1440×900",
     );
+  });
+
+  // gap 3: the encoder's real profile, reported on the lease view, wins over the
+  // start reply (an HD encoder that stepped down to auto after the answer).
+  test("the encoder's reported auto overrides the start reply's hd", async () => {
+    const h = harness({ [LIVE_QUALITY_KEY]: JSON.stringify({ v: 1, liveQuality: "hd" }) });
+    await h.holder.load();
+    h.open();
+    h.banner.liveOffer(h.live()?.attempt ?? -1, "OFFER");
+    await h.settle();
+    expect(h.live()).toMatchObject({ appliedQuality: "hd" });
+    h.banner.feed(h.session, {
+      sessionId: "s1",
+      state: { lease: { ...LIVE_LEASE, live: { available: true, quality: "auto" } } },
+      receivedAt: 300_001,
+    });
+    expect(h.live()).toMatchObject({ quality: "hd", appliedQuality: "auto" });
   });
 
   test("switching mid-view stops the old stream and starts a new attempt with the new quality", async () => {

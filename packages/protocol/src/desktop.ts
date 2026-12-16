@@ -15,6 +15,15 @@ import { z } from "zod";
  */
 export const DESKTOP_LEASE_OPTION = "desktop_lease";
 
+/**
+ * The live video quality the phone chooses (docs/feat/live-video-hd.md): a
+ * NAMED profile, never numbers; the helper owns its caps. An unknown value is
+ * dropped on parse (`.catch`), so it reads as `auto`.
+ */
+export const DESKTOP_LIVE_QUALITIES = ["auto", "hd"] as const;
+export const DesktopLiveQualitySchema = z.enum(DESKTOP_LIVE_QUALITIES);
+export type DesktopLiveQuality = z.infer<typeof DesktopLiveQualitySchema>;
+
 /** A live lease, as the banner shows it. The helper token never leaves the daemon. */
 export const DesktopLeaseViewSchema = z.object({
   /** Minted per lease by the daemon; what stop/extend/thumbnail name. */
@@ -42,6 +51,15 @@ export const DesktopLeaseViewSchema = z.object({
       available: z.literal(true),
       state: z.enum(["visible", "hidden"]).optional(),
       reason: z.string().max(64).optional(),
+      /**
+       * live-video-hd: what the Mac's encoder ACTUALLY runs (the profile after
+       * any step-down, and the encoded size), reported once it has settled.
+       * Absent until then (and from an older daemon): a client never claims HD
+       * without it. An unknown value reads as absent.
+       */
+      quality: DesktopLiveQualitySchema.optional().catch(undefined),
+      width: z.number().int().positive().optional().catch(undefined),
+      height: z.number().int().positive().optional().catch(undefined),
     })
     .optional(),
 });
@@ -143,15 +161,6 @@ export const DESKTOP_LIVE_SDP_MAX = 16_384;
  * The SDP rides this E2E-authenticated request, so the DTLS fingerprints are
  * authenticated end to end.
  */
-/**
- * The live video quality the phone chooses (docs/feat/live-video-hd.md): a
- * NAMED profile, never numbers; the helper owns its caps. An unknown value is
- * dropped on parse (`.catch`), so it reads as `auto`.
- */
-export const DESKTOP_LIVE_QUALITIES = ["auto", "hd"] as const;
-export const DesktopLiveQualitySchema = z.enum(DESKTOP_LIVE_QUALITIES);
-export type DesktopLiveQuality = z.infer<typeof DesktopLiveQualitySchema>;
-
 export const DesktopLiveStartParamsSchema = z.object({
   sessionId: z.string().min(1),
   leaseId: z.string().min(1).max(128),

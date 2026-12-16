@@ -332,6 +332,26 @@ final class LiveStreamsTests: XCTestCase {
         XCTAssertEqual(events.stream, [])
     }
 
+    // live-video-hd gap 3: the encoder's REAL profile + size reach TS as a
+    // `stream` event; a superseded generation's report is dropped.
+    // Mutation: emit `format` for a superseded generation, or never → red.
+    func testTheEncodersRealFormatIsReportedForTheCurrentGenerationOnly() async throws {
+        let r = rig()
+        let first = try await started(r)
+        let second = try await started(r)
+        first.callbacks.onFormat("hd", 2560, 1600)
+        XCTAssertEqual(r.events.stream, [])
+        second.callbacks.onFormat("auto", 1440, 900)
+        XCTAssertEqual(
+            r.events.stream,
+            [
+                DesktopEvent(
+                    event: "stream", token: "a", state: "format", quality: "auto", width: 1440, height: 900
+                )
+            ]
+        )
+    }
+
     // Mutation: emit for a superseded generation → the old stream's `stopped`
     // makes TS forget the NEW one → red.
     func testTheLatestStartWinsAndTheSupersededStreamEmitsNothing() async throws {
