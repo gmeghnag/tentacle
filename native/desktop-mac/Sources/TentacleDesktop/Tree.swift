@@ -209,3 +209,98 @@ func frameOf(_ element: AXUIElement) -> CGRect? {
     }
     return CGRect(origin: origin, size: size)
 }
+
+// MARK: - a node by index (fix/desktop-background-windows D2)
+
+/// The node an `input` names: its index in the caller's last tree, the role and
+/// bounds that tree reported, and the cap that tree was walked with.
+struct NodeRef: Equatable {
+    var i: Int
+    var role: String
+    var bounds: CGRect
+    var maxNodes: Int
+}
+
+/// The wire's `input.node` → a reference (nil when absent or malformed).
+func nodeRef(_ object: [String: Any]?) -> NodeRef? {
+    guard
+        let object,
+        let index = (object["i"] as? NSNumber)?.intValue, index >= 0,
+        let role = object["role"] as? String,
+        let bounds = rectFromBounds(object["bounds"] as? [String: Any]),
+        let maxNodes = (object["maxNodes"] as? NSNumber)?.intValue, maxNodes > 0
+    else { return nil }
+    return NodeRef(i: index, role: role, bounds: bounds, maxNodes: maxNodes)
+}
+
+/// PURE: is the element found at the node's index still the node the caller
+/// saw — same role, same place? Anything else is `moved` (a stale tree), and
+/// nothing is acted on.
+func nodeMatches(_ ref: NodeRef, role: String, frame: CGRect?) -> Bool {
+    role == ref.role && closeEnough(frame, ref.bounds)
+}
+
+/// PURE: the `index`-th element of the same depth-first, pre-order walk `walk`
+/// does, capped at `cap` (an index at or past the cap is not in that tree).
+func preorderNth<T>(_ root: T, index: Int, cap: Int, children: (T) -> [T]) -> T? {
+    guard index >= 0, index < max(cap, 1) else { return nil }
+    var seen = 0
+    var stack: [T] = [root]
+    while let next = stack.popLast() {
+        if seen == index { return next }
+        seen += 1
+        stack.append(contentsOf: children(next).reversed())
+    }
+    return nil
+}
+
+/// The window's element for `ref`, re-found and fingerprinted, or a refusal:
+/// `no_such_window` (no AX window), `moved` (the tree changed since).
+func nodeElement(_ fact: WindowFact, ref: NodeRef) throws -> AXUIElement {
+    guard
+        let number = CGWindowID(fact.id),
+        let window = findWindowElement(
+            owner: fact.pid,
+            host: fact.hostPid,
+            id: number,
+            fallbackTitle: fact.title,
+            fallbackFrame: fact.frame
+        )
+    else {
+        throw HelperError(code: FailureCode.noSuchWindow, message: "window \(fact.id) has no AX window")
+    }
+    guard
+        let element = preorderNth(window, index: ref.i, cap: ref.maxNodes, children: children),
+        nodeMatches(ref, role: stringAttribute(element, kAXRoleAttribute) ?? "", frame: frameOf(element))
+    else {
+        throw HelperError(
+            code: FailureCode.moved,
+            message: "that node changed since its desktop_tree — take a new one"
+        )
+    }
+    return element
+}
+
+/// A secure text field, by role or subrole (the tree's own test).
+func isPasswordElement(_ element: AXUIElement) -> Bool {
+    let role = stringAttribute(element, kAXRoleAttribute) ?? ""
+    let subrole = stringAttribute(element, kAXSubroleAttribute) ?? ""
+    return role == "AXSecureTextField" || subrole == "AXSecureTextField"
+}
+
+/// `AXPress` the element: `true` when the app says it did (an Electron app may
+/// say so and do nothing — the model re-checks with a screenshot).
+func pressElement(_ element: AXUIElement) -> Bool {
+    AXUIElementPerformAction(element, kAXPressAction as CFString) == .success
+}
+
+/// SET the element's value (OD2: replaces it). `false`: the field takes none.
+func setElementValue(_ element: AXUIElement, _ text: String) -> Bool {
+    var settable: DarwinBoolean = false
+    guard
+        AXUIElementIsAttributeSettable(element, kAXValueAttribute as CFString, &settable) == .success,
+        settable.boolValue
+    else { return false }
+    return AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, text as CFTypeRef)
+        == .success
+}

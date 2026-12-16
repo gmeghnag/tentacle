@@ -1,3 +1,4 @@
+import AppKit
 import ApplicationServices
 import Foundation
 import XCTest
@@ -283,12 +284,33 @@ final class ControlTests: XCTestCase {
                 StopReason.hotkey,
                 StopReason.menu,
                 StopReason.userInput,
-                StopReason.focusLost,
                 StopReason.windowClosed,
                 StopReason.expired,
                 StopReason.controlsLost,
             ],
-            ["hotkey", "menu", "user-input", "focus-lost", "window-closed", "expired", "controls-lost"]
+            ["hotkey", "menu", "user-input", "window-closed", "expired", "controls-lost"]
         )
+    }
+
+    // fix/desktop-background-windows OD3: focus is no longer a stop, so a
+    // trackpad gesture that switches apps must be the person's input. Mutation:
+    // drop GESTURE_EVENT_TYPES from the mask → red.
+    func testTheTapHearsKeysClicksTheWheelAndTrackpadGestures() {
+        let mask = personEventMask()
+        let raws: [UInt64] = [
+            UInt64(CGEventType.keyDown.rawValue),
+            UInt64(CGEventType.leftMouseDown.rawValue),
+            UInt64(CGEventType.scrollWheel.rawValue),
+            UInt64(NSEvent.EventType.gesture.rawValue),
+            UInt64(NSEvent.EventType.magnify.rawValue),
+            UInt64(NSEvent.EventType.swipe.rawValue),
+            UInt64(NSEvent.EventType.rotate.rawValue),
+            UInt64(NSEvent.EventType.smartMagnify.rawValue),
+        ]
+        for raw in raws {
+            XCTAssertNotEqual(mask & (1 << raw), 0, "event type \(raw) missing from the tap mask")
+        }
+        // A pointer MOVE is not the person's «stop» (the model's own drags move it).
+        XCTAssertEqual(mask & (1 << UInt64(CGEventType.mouseMoved.rawValue)), 0)
     }
 }

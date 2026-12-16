@@ -50,7 +50,8 @@ pub const WM_APP_ARM: u32 = WM_APP + 3;
 pub const WM_APP_RELEASE: u32 = WM_APP + 4;
 
 const STOP_CODE_USER_INPUT: u32 = 1;
-const STOP_CODE_FOCUS_LOST: u32 = 2;
+// 2 was `focus-lost`: fix/desktop-background-windows D1 — a window that is not
+// in front is raised by the helper, never a stop.
 const STOP_CODE_WINDOW_CLOSED: u32 = 3;
 
 /// Why a stop was asked for, waiting for the pump to run it. 0 = nothing due.
@@ -69,7 +70,6 @@ static TAP_LIVE: AtomicBool = AtomicBool::new(false);
 
 fn reason_of(code: u32) -> &'static str {
     match code {
-        STOP_CODE_FOCUS_LOST => protocol::STOP_FOCUS_LOST,
         STOP_CODE_WINDOW_CLOSED => protocol::STOP_WINDOW_CLOSED,
         _ => protocol::STOP_USER_INPUT,
     }
@@ -194,16 +194,9 @@ fn pump() {
         TAP_LIVE.store(!keyboard.is_null() && !mouse.is_null(), Ordering::SeqCst);
 
         // Out-of-context hooks: the callback runs on this thread's queue, so it
-        // needs no DllMain discipline.
-        let foreground_hook = SetWinEventHook(
-            EVENT_SYSTEM_FOREGROUND,
-            EVENT_SYSTEM_FOREGROUND,
-            std::ptr::null_mut(),
-            Some(win_event),
-            0,
-            0,
-            WINEVENT_OUTOFCONTEXT,
-        );
+        // needs no DllMain discipline. No foreground hook any more
+        // (fix/desktop-background-windows D1): another window coming to the
+        // front — the model's own launch, say — is no one's stop.
         let destroy_hook = SetWinEventHook(
             EVENT_OBJECT_DESTROY,
             EVENT_OBJECT_DESTROY,
@@ -233,9 +226,6 @@ fn pump() {
         }
         if !mouse.is_null() {
             UnhookWindowsHookEx(mouse);
-        }
-        if !foreground_hook.is_null() {
-            UnhookWinEvent(foreground_hook);
         }
         if !destroy_hook.is_null() {
             UnhookWinEvent(destroy_hook);
@@ -397,7 +387,7 @@ struct MouseHookData {
 unsafe extern "system" fn keyboard_hook(code: i32, wparam: usize, lparam: isize) -> isize {
     if code >= 0 && state::any_armed() {
         let data = &*(lparam as *const KeyboardHookData);
-        if data.flags & LLKHF_INJECTED == 0 {
+        if crate::latch::is_person(data.flags & LLKHF_INJECTED != 0, data.extra_info, INJECT_TAG) {
             request_stop(STOP_CODE_USER_INPUT);
         }
     }
@@ -407,7 +397,7 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: usize, lparam: isize)
 unsafe extern "system" fn mouse_hook(code: i32, wparam: usize, lparam: isize) -> isize {
     if code >= 0 && state::any_armed() {
         let data = &*(lparam as *const MouseHookData);
-        if data.flags & LLMHF_INJECTED == 0 {
+        if crate::latch::is_person(data.flags & LLMHF_INJECTED != 0, data.extra_info, INJECT_TAG) {
             request_stop(STOP_CODE_USER_INPUT);
         }
     }
@@ -424,16 +414,6 @@ unsafe extern "system" fn win_event(
     _time: u32,
 ) {
     if !state::any_armed() {
-        return;
-    }
-    if event == EVENT_SYSTEM_FOREGROUND {
-        // Bringing the ARMED window forward is what `focus` does; anything else
-        // taking the keyboard means the person is elsewhere → the lease ends.
-        let front = crate::win::foreground();
-        let armed_window = state::armed_window().unwrap_or(0);
-        if front != armed_window {
-            request_stop(STOP_CODE_FOCUS_LOST);
-        }
         return;
     }
     if event == EVENT_OBJECT_DESTROY && id_object == OBJID_WINDOW {
@@ -610,15 +590,42 @@ mod tests {
         assert!(!state::any_armed(), "a deferred stop must still stop the lease");
     }
 
-    /// An event WE injected is us acting, not the person: nothing may happen.
+    /// An event WE injected (flag + our tag) is us acting, not the person:
+    /// nothing may happen.
     #[test]
     fn an_injected_key_leaves_the_lease_alone() {
         let _turn = serial();
         arm_one();
-        let event = key(LLKHF_INJECTED);
+        let mut event = key(LLKHF_INJECTED);
+        event.extra_info = INJECT_TAG;
         unsafe { keyboard_hook(0, 0, &event as *const KeyboardHookData as isize) };
         assert!(state::any_armed());
+        assert_eq!(PENDING_STOP.swap(0, Ordering::SeqCst), 0);
         state::stop_all(protocol::STOP_USER_INPUT);
+    }
+
+    /// fix/desktop-background-windows OD3: ANOTHER program's injected input is
+    /// not ours, so it is the person's (focus is no longer a stop to catch it).
+    /// Mutation: test the flag only → red.
+    #[test]
+    fn a_foreign_injected_key_or_click_is_the_person() {
+        let _turn = serial();
+        arm_one();
+        let event = key(LLKHF_INJECTED);
+        unsafe { keyboard_hook(0, 0, &event as *const KeyboardHookData as isize) };
+        assert_eq!(PENDING_STOP.swap(0, Ordering::SeqCst), STOP_CODE_USER_INPUT);
+        let click = mouse(LLMHF_INJECTED);
+        unsafe { mouse_hook(0, 0, &click as *const MouseHookData as isize) };
+        assert_eq!(PENDING_STOP.swap(0, Ordering::SeqCst), STOP_CODE_USER_INPUT);
+        state::stop_all(protocol::STOP_USER_INPUT);
+    }
+
+    /// D1: no stop code maps to `focus-lost` any more.
+    #[test]
+    fn no_stop_code_is_focus_lost() {
+        for code in 0..8 {
+            assert_ne!(reason_of(code), "focus-lost");
+        }
     }
 
     /// The mouse tap has the same duty as the keyboard one (a person moving the

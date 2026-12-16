@@ -76,6 +76,41 @@ func inputPayload(_ object: [String: Any]?) -> InputPayload? {
     }
 }
 
+// MARK: - the focus (fix/desktop-background-windows D1)
+
+/// How long `ensureFocus` waits for a raised window to get the keyboard: 20
+/// checks, 25 ms apart (500 ms).
+let FOCUS_POLL_NANOS: UInt64 = 25_000_000
+let FOCUS_POLL_ATTEMPTS = 20
+
+enum FocusOutcome: Equatable {
+    /// The keyboard already reached it: nothing was done.
+    case already
+    /// Raised by the helper, and the keyboard reaches it now.
+    case raised
+    /// Raised, and still not reached in time: refuse `not_focused` — NEVER a
+    /// stop (no token is touched; the person's stop is the tap's alone).
+    case notFocused
+}
+
+/// PURE (the OS calls are injected): reached? → nothing. Else raise once, then
+/// poll `reached` up to `attempts` times with `pause` between. A `raise` that
+/// throws (the window has no AX window) propagates.
+func focusOutcome(
+    reached: () -> Bool,
+    raise: () throws -> Void,
+    pause: () async -> Void,
+    attempts: Int = FOCUS_POLL_ATTEMPTS
+) async throws -> FocusOutcome {
+    if reached() { return .already }
+    try raise()
+    for _ in 0..<max(attempts, 1) {
+        if reached() { return .raised }
+        await pause()
+    }
+    return reached() ? .raised : .notFocused
+}
+
 /// The wire's `expect` bounds → a rectangle (nil when absent or malformed).
 func rectFromBounds(_ object: [String: Any]?) -> CGRect? {
     guard

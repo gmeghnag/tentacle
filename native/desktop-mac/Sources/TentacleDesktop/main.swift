@@ -279,9 +279,8 @@ func actingWindow(
     return (armed, fact)
 }
 
-/// Input only goes to the window the person is looking at: focus leaving it is
-/// one of the stop reasons (D3), and it clears every token on the way out.
-func requireFocus(_ fact: WindowFact, control: DesktopControl) throws {
+/// Does the keyboard reach this window right now?
+func keyboardReachesNow(_ fact: WindowFact) -> Bool {
     let reached = CGWindowID(fact.id).map { window in
         keyboardReaches(
             window: window,
@@ -292,9 +291,37 @@ func requireFocus(_ fact: WindowFact, control: DesktopControl) throws {
             hostFocusedFrame: focusedWindowFrame
         )
     }
-    guard reached == true else {
-        control.stopAll(reason: StopReason.focusLost)
-        throw HelperError(code: FailureCode.stopped, message: "the window lost the focus")
+    return reached == true
+}
+
+/// fix/desktop-background-windows D1: a window that is not in front is brought
+/// there by the helper itself (the token was armed for it — the person's OK
+/// already reaches it). It is NEVER a stop: focus plays no part in the person's
+/// stop, which is the event tap's alone. `true`: it had to raise it.
+func ensureFocus(_ fact: WindowFact) async throws -> Bool {
+    let outcome = try await focusOutcome(
+        reached: { keyboardReachesNow(fact) },
+        raise: { try raiseWindow(fact) },
+        pause: { try? await Task.sleep(nanoseconds: FOCUS_POLL_NANOS) }
+    )
+    switch outcome {
+    case .already:
+        return false
+    case .raised:
+        return true
+    case .notFocused:
+        throw HelperError(
+            code: FailureCode.notFocused,
+            message: "could not bring the window to the front"
+        )
+    }
+}
+
+/// The token must still be armed right before a background action: a person's
+/// key or click since the request began cleared it.
+func requireStillArmed(_ armed: ArmedToken, control: DesktopControl) throws {
+    guard control.latch.lookup(armed.token) != nil else {
+        throw HelperError(code: FailureCode.stopped, message: "stopped before the action")
     }
 }
 
@@ -348,8 +375,11 @@ func armResult(
     }
 }
 
-/// `input`: the token, the window, the focus, then — only for a mouse op — the
-/// hit test, then Secure Event Input / a password field, and only then post.
+/// `input`: the token, the window; then a node's BACKGROUND path when the
+/// request names one (D2: a click is `AXPress`, a fill sets `AXValue` — no
+/// pointer, no focus change); else the focus (brought there by the helper,
+/// never a stop — D1), then — only for a mouse op — the hit test, then Secure
+/// Event Input / a password field, and only then post.
 func inputResult(
     _ request: HelperRequest,
     unisolated: Bool,
@@ -360,7 +390,40 @@ func inputResult(
     }
     let (armed, fact) = try actingWindow(request, control: control)
     _ = try requireUsableDesktop(unisolated: unisolated)
-    try requireFocus(fact, control: control)
+    if let ref = request.inputNode {
+        switch payload {
+        case let .type(text):
+            // OD2: a fill SETS the value; no fallback to typing.
+            if IsSecureEventInputEnabled() {
+                throw HelperError(
+                    code: FailureCode.secureInput,
+                    message: "secure keyboard entry is on"
+                )
+            }
+            let element = try nodeElement(fact, ref: ref)
+            if isPasswordElement(element) {
+                throw HelperError(code: FailureCode.passwordField, message: "a password field")
+            }
+            try requireStillArmed(armed, control: control)
+            guard setElementValue(element, text) else {
+                throw HelperError(
+                    code: FailureCode.notSettable,
+                    message: "that field takes no value through accessibility"
+                )
+            }
+            return ["window": fact.id, "app": fact.app, "path": "background"]
+        case let .mouse(mouse) where mouse.action == "click":
+            let element = try nodeElement(fact, ref: ref)
+            try requireStillArmed(armed, control: control)
+            if pressElement(element) {
+                return ["window": fact.id, "app": fact.app, "path": "background"]
+            }
+        // No press: the front path clicks the node's centre (`x`,`y`).
+        default:
+            break
+        }
+    }
+    let raised = try await ensureFocus(fact)
     if case let .mouse(mouse) = payload {
         try requireUncovered(mouse, window: fact.id)
     }
@@ -384,5 +447,9 @@ func inputResult(
     case let .mouse(mouse):
         try postMouse(mouse, latch: control.latch, token: armed.token)
     }
-    return ["window": fact.id, "app": fact.app]
+    // `path` only when it says something: the helper raised the window first.
+    // Already in front → no path (nothing to tell the model).
+    var reply: [String: Any] = ["window": fact.id, "app": fact.app]
+    if raised { reply["path"] = "front" }
+    return reply
 }

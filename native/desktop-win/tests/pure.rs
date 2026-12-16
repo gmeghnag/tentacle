@@ -95,6 +95,7 @@ fn every_op_the_daemon_sends_parses() {
                 token: "tok-1".to_string(),
                 window: 64,
                 expect: None,
+                node: None,
                 input: Input::Type { text: "hi".to_string() },
             },
         ),
@@ -104,6 +105,7 @@ fn every_op_the_daemon_sends_parses() {
                 token: "tok-1".to_string(),
                 window: 64,
                 expect: None,
+                node: None,
                 input: Input::Keys { chords: vec!["ctrl+s".to_string()] },
             },
         ),
@@ -113,6 +115,7 @@ fn every_op_the_daemon_sends_parses() {
                 token: "tok-1".to_string(),
                 window: 64,
                 expect: None,
+                node: None,
                 input: Input::Mouse {
                     action: MouseAction::Drag,
                     x: 1.0,
@@ -389,4 +392,56 @@ fn a_chord_parses_and_the_windows_key_never_does() {
     assert_eq!(parse_chord("ctrl+"), None);
     // A non-ASCII character is not a key name (the helper types text separately).
     assert_eq!(parse_chord("日"), None);
+}
+
+// ---- fix/desktop-background-windows ------------------------------------------
+
+#[test]
+fn an_input_node_parses_and_a_malformed_one_is_refused() {
+    let parsed = protocol::parse(
+        r#"{"id":1,"op":"input","token":"t","window":"64","input":{"kind":"mouse","action":"click","x":1,"y":2,"node":{"i":3,"role":"button","bounds":{"x":10,"y":20,"w":30,"h":40},"maxNodes":800}}}"#,
+    )
+    .expect("parses");
+    let Request::Input { node, .. } = parsed.request else { panic!("not an input") };
+    assert_eq!(
+        node,
+        Some(protocol::NodeRef {
+            i: 3,
+            role: "button".to_string(),
+            bounds: protocol::Rect { x: 10.0, y: 20.0, w: 30.0, h: 40.0 },
+            max_nodes: 800,
+        })
+    );
+    let bad = protocol::parse(
+        r#"{"id":2,"op":"input","token":"t","window":"64","input":{"kind":"type","text":"x","node":{"i":-1,"role":"x"}}}"#,
+    );
+    assert!(bad.is_err());
+}
+
+/// Mutation: compare the role only → the moved node matches → red.
+#[test]
+fn a_node_is_the_same_only_with_its_role_and_place() {
+    let node = protocol::NodeRef {
+        i: 0,
+        role: "button".to_string(),
+        bounds: protocol::Rect { x: 10.0, y: 20.0, w: 30.0, h: 40.0 },
+        max_nodes: 10,
+    };
+    let near = protocol::Rect { x: 11.0, y: 20.0, w: 30.0, h: 40.0 };
+    let far = protocol::Rect { x: 60.0, y: 20.0, w: 30.0, h: 40.0 };
+    assert!(protocol::node_matches(&node, "button", Some(near)));
+    assert!(!protocol::node_matches(&node, "text field", Some(near)));
+    assert!(!protocol::node_matches(&node, "button", Some(far)));
+    assert!(!protocol::node_matches(&node, "button", None));
+}
+
+/// OD3: only OUR injected input (flag + tag) is not the person.
+/// Mutation: test the flag only → the foreign injected case is not a person → red.
+#[test]
+fn only_our_tagged_injection_is_not_the_person() {
+    const TAG: usize = 0x7E17_ACE0;
+    assert!(tentacle_desktop::latch::is_person(false, 0, TAG));
+    assert!(tentacle_desktop::latch::is_person(false, TAG, TAG));
+    assert!(!tentacle_desktop::latch::is_person(true, TAG, TAG));
+    assert!(tentacle_desktop::latch::is_person(true, 0, TAG));
 }

@@ -51,6 +51,16 @@ pub struct Rect {
     pub h: f64,
 }
 
+/// fix/desktop-background-windows D2: the node of the caller's last tree an
+/// `input` names — its index, role and bounds as that tree said, and its cap.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NodeRef {
+    pub i: usize,
+    pub role: String,
+    pub bounds: Rect,
+    pub max_nodes: usize,
+}
+
 /// `arm`'s spec (O3/OD4): one token, the window it may act on, whose session it
 /// is, and when the latch drops it by itself. No cap on the expiry here — D4c's
 /// 240 minutes is TS's decision, the helper takes what it is given.
@@ -75,7 +85,14 @@ pub enum Request {
     Tree { window: u64, max_nodes: usize },
     Arm(ArmSpec),
     Disarm { token: String },
-    Input { token: String, window: u64, expect: Option<Rect>, input: Input },
+    Input {
+        token: String,
+        window: u64,
+        expect: Option<Rect>,
+        input: Input,
+        /// D2: `input.node` (a background click or fill), absent otherwise.
+        node: Option<NodeRef>,
+    },
     Focus { token: String, window: u64, expect: Option<Rect> },
     Close { token: String, window: u64 },
     Launch { token: String, app: String, args: Vec<String> },
@@ -151,6 +168,40 @@ fn optional_rect(map: &Map<String, Value>) -> Result<Option<Rect>, ParseError> {
         None | Some(Value::Null) => Ok(None),
         Some(value) => rect_of(value.clone()).map(Some),
     }
+}
+
+/// PURE (D2): is the node found at the caller's index still the one it saw —
+/// same role, same place (within 2 px)? Anything else is `moved`.
+pub fn node_matches(node: &NodeRef, role: &str, bounds: Option<Rect>) -> bool {
+    let Some(found) = bounds else { return false };
+    let near = |a: f64, b: f64| (a - b).abs() < 2.0;
+    role == node.role
+        && near(found.x, node.bounds.x)
+        && near(found.y, node.bounds.y)
+        && near(found.w, node.bounds.w)
+        && near(found.h, node.bounds.h)
+}
+
+/// `input.node` → a reference; a malformed one is a bad request (never ignored:
+/// the caller asked for the background path on THAT node).
+fn node_of(value: &Value) -> Result<NodeRef, ParseError> {
+    let map = value.as_object().ok_or_else(|| bad("`node` must be an object"))?;
+    let index = |key: &str| {
+        map.get(key)
+            .and_then(Value::as_u64)
+            .map(|n| n as usize)
+            .ok_or_else(|| bad(format!("`node.{key}` must be a non-negative integer")))
+    };
+    let max_nodes = index("maxNodes")?;
+    if max_nodes == 0 {
+        return Err(bad("`node.maxNodes` must be positive"));
+    }
+    Ok(NodeRef {
+        i: index("i")?,
+        role: string_of(map, "role")?,
+        bounds: rect_of(map.get("bounds").cloned().unwrap_or(Value::Null))?,
+        max_nodes,
+    })
 }
 
 fn input_of(value: Value) -> Result<Input, ParseError> {
@@ -243,11 +294,16 @@ fn request_of(map: &Map<String, Value>) -> Result<Request, ParseError> {
                 .get("input")
                 .ok_or_else(|| bad("`input` is required"))?
                 .clone();
+            let node = match input.get("node") {
+                None | Some(Value::Null) => None,
+                Some(value) => Some(node_of(value)?),
+            };
             Ok(Request::Input {
                 token: string_of(map, "token")?,
                 window: window_of(map, "window")?,
                 expect: optional_rect(map)?,
                 input: input_of(input)?,
+                node,
             })
         }
         Some("focus") => Ok(Request::Focus {
@@ -350,13 +406,17 @@ pub const MOVED: &str = "moved";
 pub const COVERED: &str = "covered";
 pub const PASSWORD_FIELD: &str = "password_field";
 pub const BUSY: &str = "busy";
+/// fix/desktop-background-windows D1: the window could not be brought to the
+/// front for an op that needs it (never a stop).
+pub const NOT_FOCUSED: &str = "not_focused";
+/// D2: a fill by node whose field takes no value through UI Automation.
+pub const NOT_SETTABLE: &str = "not_settable";
 pub const INTERNAL: &str = "internal";
 
 // The stop reasons a `stopped` event may carry (P4).
 pub const STOP_HOTKEY: &str = "hotkey";
 pub const STOP_MENU: &str = "menu";
 pub const STOP_USER_INPUT: &str = "user-input";
-pub const STOP_FOCUS_LOST: &str = "focus-lost";
 pub const STOP_WINDOW_CLOSED: &str = "window-closed";
 pub const STOP_EXPIRED: &str = "expired";
 pub const STOP_CONTROLS_LOST: &str = "controls-lost";

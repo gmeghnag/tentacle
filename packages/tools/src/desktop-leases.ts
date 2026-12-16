@@ -9,8 +9,8 @@
  * every op (no real input outside the opt-in contract test).
  *
  * Who ends a lease: its turn ending (O1), its expiry, the helper's `stopped`
- * event (the kill switch, the person's own input, focus lost, the window
- * closed), the helper exiting, a paired device's Stop, or a detach. Who EXTENDS
+ * event (the kill switch, the person's own input, the window closed — never a
+ * mere focus change, fix/desktop-background-windows), the helper exiting, a paired device's Stop, or a detach. Who EXTENDS
  * it: one person — a click on the indicator (the helper's `extend` event) or a
  * tap on a paired device (D4's RPC, which names the device from the socket). No
  * tool path reaches extending code, which is what makes "never by the model"
@@ -94,9 +94,15 @@ const STOP_REASONS: Readonly<Record<string, LeaseEndReason>> = {
 /**
  * The reasons that are a PERSON stopping (feat/desktop-auto-accept D5): after
  * one, that turn is not lent again — the next action asks. `expiry`,
- * `window-closed`, `moved` and `auto-off` are not.
+ * `window-closed`, `moved` and `auto-off` are not, and neither is `focus-lost`
+ * (fix/desktop-background-windows D3): a window that is merely not in front is
+ * no one's «no» — the helpers bring it forward themselves and no longer send it.
  */
-const PERSON_STOPS: ReadonlySet<LeaseEndReason> = new Set(["stop", "user-input", "focus-lost"]);
+const PERSON_STOPS: ReadonlySet<LeaseEndReason> = new Set(["stop", "user-input"]);
+
+/** A helper stop reason → the lease end it stands for (unknown: a stop, fail-closed). */
+const stopReasonOf = (reason: string | undefined): LeaseEndReason =>
+  STOP_REASONS[reason ?? ""] ?? "stop";
 
 interface Held {
   readonly id: string;
@@ -210,6 +216,22 @@ export class DesktopLeases {
       held.clipboardRead = true;
     }
     this.grants.set(sessionId, held);
+  }
+
+  /**
+   * fix/desktop-background-windows D6: a launch by one spelling (a bundle id, a
+   * path) started an app whose windows are listed under another (its running
+   * name). The person's grant of `from` also covers `to` — but ONLY when `from`
+   * is already a grant of this session: this never creates one from nothing.
+   * The caller keeps never-capture and terminal names out. `true`: aliased.
+   */
+  aliasApp(sessionId: string, from: string, to: string): boolean {
+    const held = this.grants.get(sessionId);
+    if (held === undefined || !held.apps.has(appKey(from))) return false;
+    const key = appKey(to);
+    if (key === "") return false;
+    held.apps.add(key);
+    return true;
   }
 
   /** Auto-accept off (OD5): every lend of this session is void — the next action asks. */
@@ -451,20 +473,23 @@ export class DesktopLeases {
    * is ignored and disarmed; the helper never extends by itself).
    */
   onHelperEvent(event: DesktopHelperEvent): void {
-    // A ONE-SHOT token's stop (D5/T3b): nothing is held for it, but the turn it
-    // belonged to must ask again — that is the person's own "no" for this turn.
+    // A ONE-SHOT token's stop (D5/T3b): nothing is held for it, but when a
+    // PERSON stopped it the turn it belonged to must ask again — that is their
+    // own "no" for this turn. A closed window or an expiry is no one's "no"
+    // (fix/desktop-background-windows D3), exactly as `close` judges a lease.
     const once = this.onceByToken.get(event.token);
     if (once !== undefined && event.event === "stopped") {
       this.onceByToken.delete(event.token);
-      this.revoke(once.sessionId, once.turnId);
-      this.dropApp(once.sessionId, once.app);
+      if (PERSON_STOPS.has(stopReasonOf(event.reason))) {
+        this.revoke(once.sessionId, once.turnId);
+        this.dropApp(once.sessionId, once.app);
+      }
       return;
     }
     const row = this.rowOfToken(event.token);
     if (row === undefined) return;
     if (event.event === "stopped") {
-      const reason = STOP_REASONS[event.reason ?? ""] ?? "stop";
-      this.close(row.lease.sessionId, reason);
+      this.close(row.lease.sessionId, stopReasonOf(event.reason));
       return;
     }
     // Only a person's indicator click extends; any other kind (a `stream`

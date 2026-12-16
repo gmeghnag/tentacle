@@ -105,7 +105,13 @@ function harness(
      */
     minutes?: number;
     inputError?: unknown;
+    /** What a successful `input` answers (fix/desktop-background-windows D2). */
+    inputReply?: unknown;
+    /** What a successful `launch` answers (fix/desktop-background-windows D6). */
+    launchReply?: unknown;
     armError?: unknown;
+    /** The resolved never-capture list (default: none). */
+    neverCapture?: readonly string[];
     /** The host's OS, as the probe reports it (feat d5, OD13). */
     os?: "darwin" | "win32";
     /**
@@ -133,6 +139,8 @@ function harness(
       if (op === "tree") return over.tree;
       if (op === "clipboard_read") return { text: "PLANTED from the clipboard" };
       if (op === "input" && over.inputError !== undefined) throw over.inputError;
+      if (op === "input" && over.inputReply !== undefined) return over.inputReply;
+      if (op === "launch" && over.launchReply !== undefined) return over.launchReply;
       return {};
     },
     now: () => clock.t,
@@ -168,7 +176,7 @@ function harness(
   });
   const set = createDesktopToolset({
     backend,
-    neverCapture: [],
+    neverCapture: over.neverCapture ?? [],
     leases,
     actions: true,
     now: () => clock.t,
@@ -746,7 +754,15 @@ describe("mouse (O6)", () => {
       .by("desktop_mouse")
       .execute({ window: "w-notes", action: "click", node: 0 } as never, ctx);
     expect(r?.isError).toBeUndefined();
-    expect(h.op("input")[0]?.input).toEqual({ kind: "mouse", action: "click", x: 440, y: 520 });
+    // fix/desktop-background-windows D2: the node rides along, so the helper can
+    // press it in the background (the centre stays the front fallback).
+    expect(h.op("input")[0]?.input).toEqual({
+      kind: "mouse",
+      action: "click",
+      x: 440,
+      y: 520,
+      node: { i: 0, role: "AXButton", bounds: { x: 400, y: 500, w: 80, h: 40 }, maxNodes: 800 },
+    });
     // The coordinates came from the TREE, so its frame is what `expect` names —
     // with no screenshot taken at all (mutation: read only the shot cache → the
     // op carries no `expect`, and the helper cannot notice a move → red).
@@ -1072,8 +1088,10 @@ describe("auto-accept lends the session its own desktop", () => {
     await type.execute({ window: "w-notes", text: "two" } as never, h.ctx("t1"));
     expect(h.asked.length).toBe(2);
     expect(h.leases.grantView("session-1")?.apps).toEqual(["textedit", "notes"]);
-    // The focus-lost comes from the op the LEASE carries: TextEdit's grant goes.
-    opts.inputError = new DesktopHelperError("stopped", "the window lost the focus");
+    // A helper `stopped` on the op the LEASE carries means the latch was really
+    // cleared (the person's own input, the kill switch — fix/desktop-background-
+    // windows D3: never a mere focus change any more): TextEdit's grant goes.
+    opts.inputError = new DesktopHelperError("stopped", "the user pressed a key");
     const failed = await type.execute({ window: "w-text", text: "three" } as never, h.ctx("t1"));
     opts.inputError = undefined;
     expect(failed?.isError).toBe(true);
@@ -1196,5 +1214,222 @@ describe("auto-accept lends the session its own desktop", () => {
       await launch.execute({ app, args: ["/c", "calc2"] } as never, h.ctx("t2"));
       expect(h.asked.length).toBe(2);
     }
+  });
+});
+
+// docs/fix/desktop-background-windows.md: a window that is not frontmost never
+// stops desktop control; a closed one is an error; the person's input stops.
+describe("background windows (fix/desktop-background-windows)", () => {
+  const auto = (turnId: string) => turnId === "t1" || turnId === "t2";
+  const behind = notes({ focused: false });
+  const textedit = notes({ id: "w-text", app: "TextEdit", title: "TextEdit — Untitled" });
+  const tree = {
+    window: "w-notes",
+    app: "Notes",
+    nodes: [
+      { i: 0, role: "AXButton", name: "Save", bounds: { x: 400, y: 500, w: 80, h: 40 } },
+      { i: 1, role: "AXTextArea", name: "Body", bounds: { x: 120, y: 260, w: 700, h: 500 } },
+    ],
+  };
+
+  // R1. Mutation: drop the reply's `path` from the text → red.
+  test("R1: a window not in front is typed into; lease and grant stay, no re-ask", async () => {
+    const h = harness({
+      auto,
+      windows: [behind],
+      inputReply: { window: "w-notes", app: "Notes", path: "front" },
+    });
+    const type = h.by("desktop_type");
+    const first = await type.execute({ window: "w-notes", text: "one" } as never, h.ctx("t1"));
+    expect(first?.isError).toBeUndefined();
+    expect(first?.content).toContain("(brought it to the front first)");
+    const second = await type.execute({ window: "w-notes", text: "two" } as never, h.ctx("t1"));
+    expect(second?.isError).toBeUndefined();
+    expect(h.asked.length).toBe(1);
+    expect(h.leases.lastEnd("session-1")).toBeNull();
+    expect(h.leases.grantView("session-1")?.apps).toEqual(["notes"]);
+    expect(h.leases.isRevoked("session-1", "t1")).toBe(false);
+  });
+
+  test("R1: a background node click says so", async () => {
+    const h = harness({
+      tree,
+      inputReply: { window: "w-notes", app: "Notes", path: "background" },
+    });
+    const ctx = h.ctx("t1");
+    await h.by("desktop_tree").execute({ window: "w-notes" } as never, ctx);
+    const r = await h
+      .by("desktop_mouse")
+      .execute({ window: "w-notes", action: "click", node: 0 } as never, ctx);
+    expect(r?.isError).toBeUndefined();
+    expect(r?.content).toContain("(in the background)");
+  });
+
+  test("R2: a closed window is an error that keeps the lease and the grant", async () => {
+    const opts: Parameters<typeof harness>[0] = { auto };
+    const h = harness(opts);
+    const type = h.by("desktop_type");
+    await type.execute({ window: "w-notes", text: "one" } as never, h.ctx("t1"));
+    const token = h.leases.tokenOf("session-1");
+    opts.inputError = new DesktopHelperError("no_such_window", "");
+    const r = await type.execute({ window: "w-notes", text: "two" } as never, h.ctx("t1"));
+    opts.inputError = undefined;
+    expect(r?.isError).toBe(true);
+    expect(r?.content).toContain("no such window");
+    expect(h.leases.tokenOf("session-1")).toBe(token);
+    expect(h.leases.isRevoked("session-1", "t1")).toBe(false);
+    expect(h.leases.grantView("session-1")?.apps).toEqual(["notes"]);
+  });
+
+  // R2. Mutation: revoke on ANY one-shot stop (the old rule) → red.
+  test("R2: a one-shot's window-closed stop revokes nothing and keeps the app", async () => {
+    const h = harness({ auto });
+    await h.by("desktop_type").execute({ window: "w-notes", text: "one" } as never, h.ctx("t1"));
+    await h.by("desktop_keys").execute({ window: "w-notes", keys: "cmd+v" } as never, h.ctx("t1"));
+    const once = h.arms.find((arm) => arm.kind === "once");
+    expect(once).toBeDefined();
+    h.leases.onHelperEvent({ event: "stopped", token: once?.token ?? "", reason: "window-closed" });
+    expect(h.leases.isRevoked("session-1", "t1")).toBe(false);
+    expect(h.leases.grantView("session-1")?.apps).toEqual(["notes"]);
+  });
+
+  // R3. Mutation: drop `user-input` from PERSON_STOPS → red.
+  test("R3: the person's input on a one-shot still revokes the turn and drops the app", async () => {
+    const h = harness({ auto });
+    await h.by("desktop_type").execute({ window: "w-notes", text: "one" } as never, h.ctx("t1"));
+    await h.by("desktop_keys").execute({ window: "w-notes", keys: "cmd+v" } as never, h.ctx("t1"));
+    const once = h.arms.find((arm) => arm.kind === "once");
+    h.leases.onHelperEvent({ event: "stopped", token: once?.token ?? "", reason: "user-input" });
+    expect(h.leases.isRevoked("session-1", "t1")).toBe(true);
+    expect(h.leases.grantView("session-1")?.apps).toBeUndefined();
+  });
+
+  // Mutation: keep `focus-lost` in PERSON_STOPS → red.
+  test("R3: a focus-lost stop (no helper sends it now) is not the person's", async () => {
+    const h = harness({ auto });
+    await h.by("desktop_type").execute({ window: "w-notes", text: "one" } as never, h.ctx("t1"));
+    const token = h.leases.tokenOf("session-1") ?? "";
+    h.leases.onHelperEvent({ event: "stopped", token, reason: "focus-lost" });
+    expect(h.leases.isRevoked("session-1", "t1")).toBe(false);
+    expect(h.leases.grantView("session-1")?.apps).toEqual(["notes"]);
+  });
+
+  // R4. Mutation: `endsLease` true for `not_focused` → the lease goes → red.
+  test("R4: not_focused is an error in words; the lease stays, no re-ask", async () => {
+    const opts: Parameters<typeof harness>[0] = {};
+    const h = harness(opts);
+    const type = h.by("desktop_type");
+    await type.execute({ window: "w-notes", text: "one" } as never, h.ctx("t1"));
+    const token = h.leases.tokenOf("session-1");
+    opts.inputError = new DesktopHelperError("not_focused", "");
+    const r = await type.execute({ window: "w-notes", text: "two" } as never, h.ctx("t1"));
+    opts.inputError = undefined;
+    expect(r?.isError).toBe(true);
+    expect(r?.content).toContain("could not bring the window to the front");
+    expect(h.leases.tokenOf("session-1")).toBe(token);
+    await type.execute({ window: "w-notes", text: "three" } as never, h.ctx("t1"));
+    expect(h.asked.length).toBe(1);
+  });
+
+  test("R4: not_settable tells the model the click-then-type way", async () => {
+    const h = harness({ tree, inputError: new DesktopHelperError("not_settable", "") });
+    const ctx = h.ctx("t1");
+    await h.by("desktop_tree").execute({ window: "w-notes" } as never, ctx);
+    const r = await h
+      .by("desktop_type")
+      .execute({ window: "w-notes", text: "x", node: 1 } as never, ctx);
+    expect(r?.isError).toBe(true);
+    expect(r?.content).toContain("click it with desktop_mouse");
+    expect(h.leases.tokenOf("session-1")).not.toBeNull();
+  });
+
+  // R5: a guard (green before and after): the never-capture refusal still comes
+  // before any acting helper op, for a node click and a node fill.
+  test("R5: a never-capture window's node is refused with no acting helper op", async () => {
+    const live = [notes()];
+    const h = harness({ windows: live, tree, neverCapture: ["1Password"] });
+    const ctx = h.ctx("t1");
+    await h.by("desktop_tree").execute({ window: "w-notes" } as never, ctx);
+    live[0] = notes({ app: "1Password" });
+    const click = await h
+      .by("desktop_mouse")
+      .execute({ window: "w-notes", action: "click", node: 0 } as never, ctx);
+    const fill = await h
+      .by("desktop_type")
+      .execute({ window: "w-notes", text: "x", node: 1 } as never, ctx);
+    expect(click?.isError).toBe(true);
+    expect(fill?.isError).toBe(true);
+    expect(h.ops().filter((o) => o === "arm" || o === "input")).toEqual([]);
+    expect(h.asked.length).toBe(1);
+  });
+
+  // R6. Mutation: skip `aliasApp` → two asks → red.
+  test("R6: a launch by bundle id lends the app's own name: one ask total", async () => {
+    const h = harness({
+      auto,
+      windows: [textedit],
+      launchReply: { app: "com.apple.TextEdit", pid: 42, name: "TextEdit" },
+    });
+    const launched = await h
+      .by("desktop_launch")
+      .execute({ app: "com.apple.TextEdit" } as never, h.ctx("t1"));
+    expect(launched?.content).toContain("on screen");
+    const r = await h
+      .by("desktop_type")
+      .execute({ window: "w-text", text: "hi" } as never, h.ctx("t1"));
+    expect(r?.isError).toBeUndefined();
+    expect(h.asked.length).toBe(1);
+  });
+
+  test("R6: an un-granted launch or a terminal's aliases nothing", async () => {
+    const plain = harness({ launchReply: { name: "TextEdit" } });
+    await plain
+      .by("desktop_launch")
+      .execute({ app: "com.apple.TextEdit" } as never, plain.ctx("t1"));
+    expect(plain.leases.grantView("session-1")).toBeUndefined();
+    const term = harness({ auto, launchReply: { name: "Terminal" } });
+    await term.by("desktop_launch").execute({ app: "com.apple.Terminal" } as never, term.ctx("t1"));
+    expect(term.leases.grantView("session-1")?.apps).toBeUndefined();
+    // A granted app whose launch reply names a terminal: never aliased.
+    const odd = harness({ auto, launchReply: { name: "Terminal" } });
+    await odd.by("desktop_launch").execute({ app: "com.apple.TextEdit" } as never, odd.ctx("t1"));
+    expect(odd.leases.grantView("session-1")?.apps).toEqual(["com.apple.textedit"]);
+  });
+
+  // R7. Mutation: drop `node` from the mouse input → red.
+  test("R7: node click and node fill carry the node on the wire and in the ask", async () => {
+    const h = harness({ tree, once: true });
+    const ctx = h.ctx("t1");
+    await h.by("desktop_tree").execute({ window: "w-notes" } as never, ctx);
+    await h
+      .by("desktop_mouse")
+      .execute({ window: "w-notes", action: "click", node: 0 } as never, ctx);
+    await h.by("desktop_type").execute({ window: "w-notes", text: "hello", node: 1 } as never, ctx);
+    const [click, fill] = h.op("input");
+    expect(click?.input).toEqual({
+      kind: "mouse",
+      action: "click",
+      x: 440,
+      y: 520,
+      node: { i: 0, role: "AXButton", bounds: { x: 400, y: 500, w: 80, h: 40 }, maxNodes: 800 },
+    });
+    expect(fill?.input).toEqual({
+      kind: "type",
+      text: "hello",
+      node: { i: 1, role: "AXTextArea", bounds: { x: 120, y: 260, w: 700, h: 500 }, maxNodes: 800 },
+    });
+    expect(fill?.expect).toEqual(bounds);
+    expect(JSON.stringify(h.asked[1])).toContain("node 0 (AXButton)");
+    expect(JSON.stringify(h.asked[2])).toContain("fill node 1 (AXTextArea)");
+  });
+
+  test("R7: a fill by a node the last tree lacks is refused, nothing armed", async () => {
+    const h = harness();
+    const r = await h
+      .by("desktop_type")
+      .execute({ window: "w-notes", text: "x", node: 3 } as never, h.ctx("t1"));
+    expect(r?.isError).toBe(true);
+    expect(r?.content).toContain("desktop_tree");
+    expect(h.arms.length).toBe(0);
   });
 });

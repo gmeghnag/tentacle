@@ -282,7 +282,101 @@ either is recorded.
 
 ## Execution
 
-*— pending*
+*— claude-opus-5-5, 2026-12-16*
+
+**Load-bearing check (re-run first): HOLDS.** Mac tap mask = keyDown/keyUp/flagsChanged/
+left|right|otherMouseDown/scrollWheel, and `tapFired` stops `user-input` on any event not carrying our
+marker while armed — no focus input (`Control.swift`, `installEventTap`/`tapFired`). Windows LL hooks
+stop `user-input` on any event without `LL*HF_INJECTED` (`controls.rs` `keyboard_hook`/`mouse_hook`).
+
+**Red first** (TS, `bun test packages/tools/test/desktop-actions.test.ts -t "background windows"` on
+the unchanged code): 9 fail / 4 pass — R1 ×2 (no path text), R2 one-shot `window-closed` (revoked),
+R3 `focus-lost` (revoked), R4 ×2 (unknown codes), R6 (2 asks), R7 ×2 (no node on the wire / no
+refusal). The 4 green ones are guards by design: R2 lease `no_such_window`, R3 `user-input`
+one-shot, R5 never-capture, R6 negatives.
+
+**As built, in order:**
+1. `packages/tools/src/desktop-wire.ts` — `DesktopNodeRef`; `node?` on `DesktopTypeArgs` and
+   `DesktopMouseArgs`; `DesktopInputResult {path}` and `DesktopLaunchResult {name}` (tolerant
+   `.catch`); codes `not_focused`, `not_settable` + reasons; event-doc no longer lists `focus-lost`.
+2. `packages/tools/src/desktop-leases.ts` — `PERSON_STOPS = {stop, user-input}`; `stopReasonOf`;
+   a one-shot's `stopped` revokes/drops ONLY for a person stop; `aliasApp(session, from, to)` adds
+   `to` only when `from` is already a session grant.
+3. `packages/tools/src/desktop.ts` — tree cache keeps `role` + `maxNodes`; `nodeRefOf`; mouse sends
+   `node`; `desktop_type` gains `node` (fill = replace, `expect` from the tree's frame); ask payload
+   «node N (role)» / «fill node N (role) with …»; tool text ends «(in the background)» /
+   «(brought it to the front first)» (`pathNote`); D4 clause `DESKTOP_BACKGROUND` in mouse/type/keys
+   descriptions, a line in focus's; launch parses `name`, aliases it unless never-capture/terminal,
+   and lists windows by it.
+4. Mac helper — `main.swift`: `requireFocus` → `ensureFocus` (raise, poll 20×25 ms, `not_focused`,
+   no `stopAll`); node path in `inputResult` (fill: secure-input → password → still armed →
+   `AXValue` or `not_settable`; click: `AXPress` else falls through to the front path);
+   `requireStillArmed`. `Input.swift`: pure `focusOutcome`. `Actions.swift`: `raiseWindow` factored
+   out of `focusResult`; launch reply `name`. `Tree.swift`: `NodeRef`, `nodeRef`, `nodeMatches`,
+   `preorderNth` (generic, same pre-order as `walk`), `nodeElement`, `pressElement`,
+   `setElementValue`, `isPasswordElement`. `Control.swift`: `StopReason.focusLost` deleted;
+   `personEventMask()` adds the NSEvent gesture types. `Protocol.swift`: `inputNode`, codes.
+5. Windows helper — `controls.rs`: foreground WinEvent hook + `STOP_CODE_FOCUS_LOST` deleted; hooks
+   use `latch::is_person(injected, extra, INJECT_TAG)`. `latch.rs`: pure `is_person`.
+   `protocol.rs`: `NodeRef`, `node` on `Request::Input`, `node_of`, pure `node_matches`, codes;
+   `STOP_FOCUS_LOST` deleted. `tree.rs`: `Walk.elements`; `node_element` (same walk + cap +
+   fingerprint), `press` (Invoke → Toggle → SelectionItem → ExpandCollapse), `set_value`
+   (ValuePattern, read-only → false). `actions.rs`: `launch` returns the pid. `wire.rs`: `target`
+   stops nothing; `require_keyboard` → `ensure_keyboard` (`actions::focus` then verify →
+   `not_focused`); node dispatch; integrity + `expect` checks hoisted BEFORE any raise; reply
+   `path`; launch reply `{app, pid, name}`.
+6. `changelog.d/desktop-background-windows.changed.md`.
+
+**Drift from the Implementation (and why):**
+- R6 uses TextEdit (`com.apple.TextEdit`), not Safari: a browser window is asked every time by core
+  rule (`desktop_type` description), so «one ask total» cannot hold for Safari by design.
+- The helper reply carries `path` only when it says something: `background` (node path) or `front`
+  (it had to raise the window). A window already in front gets no `path` — «background» would be
+  false there (the pointer moved) and «front first» too.
+- Windows mouse ops now also bring the window forward first (before: only typing/keys checked the
+  keyboard; a mouse op on a covered window was refused `covered`). This is the Design's table row
+  «`at`/`drag`/`scroll` → front, then hit test».
+- Windows background ops re-check the token only for a LEASE: a one-shot was consumed by its
+  `take`, exactly as the existing front path posts on it (the Windows input path has no per-chunk
+  re-check; the Mac one does).
+- Swift tests went into a NEW `BackgroundTests.swift` (plus `ControlTests`) instead of
+  `ProtocolTests`/`InputTests`: one file per this task's pure functions.
+- The Swift «`stopAll` NEVER called» mutation is structural, not behavioural: `focusOutcome` holds no
+  control/latch, and `StopReason.focusLost` no longer exists (re-adding `stopAll(focusLost)` does not
+  compile). `rg focusLost native/desktop-mac/Sources` → no hit.
+
+**Mutations (each reverted; script in `.tentacle/tmp/desktop-background-windows/`):**
+```
+M1 focus-lost back in PERSON_STOPS: RED   (R3: a focus-lost stop … is not the person's)
+M2 user-input out of PERSON_STOPS: RED    (R3: the person's input on a one-shot …)
+M3 one-shot revokes on any stop: RED      (R2: a one-shot's window-closed stop …)
+M4 skip aliasApp: RED                     (R6: a launch by bundle id … one ask total)
+M5 drop node from mouse input: RED        (R7: node click and node fill carry the node …)
+M6 not_focused ends the lease: RED        (R4: not_focused is an error in words …)
+M7 no path note: RED                      (R1: a window not in front is typed into …)
+S1 gesture types out of the tap mask: RED (ControlTests testTheTapHears…TrackpadGestures)
+S2 notFocused right after the raise: RED  (BackgroundTests …RaisedOnceAndThenReached, …NotFocusedNotStopped)
+S3 node fingerprint by role only: RED     (BackgroundTests testANodeIsTheSameOnlyWithItsRoleAndPlace)
+```
+
+**Narrow results:** TS `desktop-actions`, `desktop-wire`, `desktop`, `desktop-leases-d4`,
+`core/desktop-lease` tests: 202 pass / 0 fail; biome clean on the 4 changed TS files. `swift build`
+OK; `swift test` (whole Mac package): 192 tests, 0 failures, 1 skip (pre-existing opt-in).
+No `@tentacle/protocol` schema changed (the helper wire is not the session protocol): no
+`protocol.json` regen, no `protocol.d/` note.
+
+**Not verified here:**
+- **Rust is uncompiled**: no `cargo` on this Mac. The Windows half (`controls.rs`, `wire.rs`,
+  `tree.rs`, `protocol.rs`, `latch.rs`, `actions.rs`, `tests/pure.rs`) must pass the CI job
+  `desktop-windows` or `bun run desktop:test:win` on the Windows test PC. The likeliest compile risk
+  is the `windows` 0.58 UIA signatures in `tree.rs` (`ValuePattern::SetValue(&BSTR)`,
+  `CurrentIsReadOnly`, the Invoke/Toggle/SelectionItem/ExpandCollapse pattern methods). Rust
+  mutation checks (`is_person` flag-only, `stop_all` back in `target`) are written into the tests'
+  comments but not run.
+- **Live L-runs L1–L5 not done** (this agent has no access to the second Mac or the Windows test
+  PC). L3 is the one that proves the unproven half of the load-bearing assumption (the helper's own
+  `AXRaise`/`activate` posts no tapped event). The task stays in `execution` until the owner records
+  them.
 
 ## Review
 
