@@ -1,0 +1,107 @@
+# feat/voice-mac-engine — Mac voice helper v2 (slice C1b)
+
+> **Status:** implementation (APPROVED 2026-12-16, delegated by the owner) · execution not started
+> **Branch:** `feat/voice-mac-engine`
+> **Size:** M · **Blast:** contained · **Suited:** Sonnet executes; standard in-context Review (no §7 invariant touched)
+> **Changelog:** none (the helper's v2 verbs are reachable only from the TUI wiring of C4, `feat/voice-tui-conversation`; C4 adds the fragment)
+> **Umbrella plan:** `docs/feat/voice-conversation.md` — this doc is only the pairing for slice **C1b** (table `:366`: "§2; Swift tests · `voice:test` green; `trace` matches C1"). The design (§2 helper protocol v2, `:137-146`) and the C1 findings (`### Spike C1 (Mac) — unattended part`, `:695-806`) live there and are not restated; this doc records the as-built plan, Execution and Review of the slice.
+
+## Context
+
+*— claude-sonnet-5-5, 2026-12-16*
+
+Owner 2026-12-16, «Sì, riparti col Mac»: restart the Mac side of `feat/voice-conversation` (plan APPROVED 2026-11-15). C1 measured four things the V1 helper gets wrong for a hands-free conversation (`voice-conversation.md:788-793`, "C1b changes regardless of the outcome"):
+
+1. capture with `AVAudioSinkNode`: with voice processing on, `installTap` delivers fixed 100 ms blocks and ignores `bufferSize`; a sink node delivers 11.6 ms blocks (`:703`). The V1 helper uses the tap (`native/voice-mac/Sources/TentacleVoice/Capture.swift:163`).
+2. VP AGC off: lowers the echo residual ≈ 7 dB, the floor ≈ 9 dB (`:722-731`). V1 leaves AGC on (`Capture.swift:151`, no AGC call).
+3. warm each voice at helper start (cold first buffer 196 ms it / 335 ms en, `:719`).
+4. the V1 barge-in placeholder is wrong: `windowSpeechProbability` thresholds at −45 dBFS on tap buffers (`TentacleVoice.swift:35-39`), measured 44.5 false barge-ins / 5 min on speakers (`:733`).
+
+Also from the owner's 15 Nov partial run (`.tentacle/tmp/voice-conversation/c1/OWNER-RUN-NOTES.md`, gitignored): a mid-run route change (AirPods connected) hung the engine; an AirPods-as-input VP engine fails to initialise (`-10875`) silently; level-only barge-in on a headset fires on sighs. All three are tagged "finding for C1b".
+
+**Duplex default (the §C1 rule, `:785`).** The owner's short run (`owner-run-short.sh`, 4 barge-ins per route) had not produced numbers when this plan was written: the only `out/owner-*.jsonl` are from 15 Nov (an interrupted run), and the short run's `owner-stderr.log` shows it just starting. So the rule's three conditions (0 false in soak, ≥ 90 % detection, engine stop ≤ 60 ms p50) are **unmet → half-duplex is the default**, on every route. The switch stays a one-flag change for the owner's numbers (below).
+
+**Repro (capability missing, 2026-12-16):** `rg -n "speak|hush|AVAudioSinkNode|isVoiceProcessingAGCEnabled|listen" native/voice-mac/Sources` → no match; `tentacle-voice --version` prints `protocol 1`.
+
+## Implementation
+
+*— claude-sonnet-5-5, 2026-12-16*
+
+**APPROVED** (owner delegated the details, 2026-12-16; no choice here weakens an AGENTS §7 trust rule — the helper is a laptop-local child process, no wire/persistence/pod change).
+
+### Load-bearing assumption
+
+**Helper protocol v2 is a strict superset of v1, and every new line is gated behind a new command**, so the one-shot `ready.v` handshake (`packages/tui/src/voice-protocol.ts:16,253-262`: a helper whose `v` differs is refused and killed) is the only place both ends must change together. Proof: v1 messages in `Protocol.swift:19-31` stay byte-identical; the helper emits `utter/speaking/spoken/bargein` only after `listen`/`speak`, which only a v2 TUI sends; an unknown command is already `bad_request` (`Protocol.swift:95-96`). Pre-public (AGENTS §7): bump both constants (`Protocol.swift:11`, `voice-protocol.ts:17`) in this slice, no `--protocol 1` shim.
+
+### Preconditions
+
+- The helper is NOT a `PROTOCOL_VERSION` peer: `ready.v` is helper-local (`voice-conversation.md:137`); no `protocol.d/` note.
+- Dictation (V1, Ctrl+R) keeps working unchanged on the new capture path: `Capture.start/stop/drainWindows/nativeSince` keep their signatures (`Capture.swift:68,86,113,239`); the protocol loop `TentacleVoice.swift:191` does not change for dictation.
+- The dedicated audio `Thread` + run loop + keep-alive timer is load-bearing (`Capture.swift:5-25`, tap starved on the cooperative pool); the sink node is created on that same thread. **Re-measure** that a busy pool does not starve the sink (the V1 `pool2` probe pattern) — a precondition checked in Execution, not assumed.
+- Mic only runs while capturing (orange dot honest): `listen` starts the engine, `unlisten` stops it (`Capture.swift:239` order: engine first).
+- Owner's C1 scratch (`c1probe.swift`, `sinkprobe.swift`) is gitignored: Execution pastes what it reuses.
+
+### Orchestrator decisions
+
+1. **Duplex default: half-duplex** (mic gated while speaking; Esc stops speech — C4's key) on all routes until the owner's short-run numbers pass §C1. Helper flag `--duplex half|full` (default `half`); `full` is what the owner flips after the numbers. Recommended over auto-detecting headsets: no owner data supports `full` on AirPods yet, and a wrong default is a self-interrupting assistant.
+2. **Barge-in gate (full-duplex only): level pre-filter + minimum duration, behind a `speechProbability` seam.** `BargeInGate`: post-AEC level ≥ −48 dBFS (AGC off, VP on) for ≥ 60 ms, N=3 consecutive 32 ms speech windows, 1 s debounce (C1 `:722-731,788-793`). **Silero is NOT added here** (it needs an `onnxruntime` dependency in a deliberately dependency-free helper, `Package.swift:5-8`, and C1 never ran it on post-AEC audio, `:805`); the gate takes `speechProbability: (Window) -> Double`, today the level map, so Silero is a one-function swap and a follow-up slice. Consequence recorded: on a headset route level-only gating fires on sighs (owner note), another reason `full` stays opt-in.
+3. **Route policy:** VP **on** for the built-in route, **off** when the input route is a Bluetooth headset or when VP init fails (`-10875`), reported as a new `route{reason, vp}` message plus the existing `error` codes — never a silent failure, never a hang.
+4. **Changelog:** none in this slice.
+
+### Design
+
+**Protocol v2** (`Protocol.swift`): commands `listen{id,mode:"continuous"}`, `unlisten{id}`, `speak{seq,text,lang}`, `hush{}`. Messages `utter{id}` (the fold's utterance start), `speaking{seq}`, `spoken{seq}`, `bargein{seq,ms}`, `route{reason,vp,output}`; error codes `tts_failed`, `voice_missing` (`voice-conversation.md:141`). `encode` keeps hand-built stable key order (`Protocol.swift:101-103`).
+
+**Capture** (`Capture.swift`): replace `installTap` with an `AVAudioSinkNode` receiver on the audio thread. The IO-thread block only copies channel 0 into a **preallocated SPSC ring** (`Synchronization.Atomic` head/tail; no allocation, no lock on the IO thread); a serial queue drains the ring into `native`/`windows` (existing consumers) and into the gate. `windows` are aggregated to ≥ 32 ms so `vad` cadence is unchanged. `input.isVoiceProcessingAGCEnabled = false` right after `setVoiceProcessingEnabled(true)`. Observe `AVAudioEngineConfigurationChange`: rebuild engine + re-arm VP on the audio thread, emit `route`; on `-10875` retry once with VP off and emit `route{vp:false}`; on repeated failure `error{route_lost}`.
+
+**Speech out** (`Speaker.swift`, new): `AVSpeechSynthesizer.write` buffers → one `AVAudioPlayerNode` per language → main mixer → the VP output, so the TTS is the AEC reference (`:98`). **Warm-up at helper start**: one silent `write` per installed voice (it, en), on a background task, before `ready`. `hush`: `player.stop()` + `synthesizer.stopSpeaking` + drop the queued buffers + cancel the in-flight `speak`s, on the control queue (never the IO thread); it emits **nothing further** for hushed seqs (`:1508`, "a hush the edge honours reports nothing further"). Half-duplex: while any seq is playing, the sink's blocks are discarded (a counter, not a flag race) and no `bargein` is raised.
+
+**Barge-in** (`BargeInGate.swift`, pure, no AVFoundation): fold over `(ms, dbfs)` windows + `playing` + `speechProbability` → `none | bargein(ms)`; on `bargein` the speaker hushes **first**, then `bargein{seq,ms}` is written (`:142`).
+
+**Trace** (`trace --bargein <wav>` in `TentacleVoice.swift:449`): replay a WAV through the gate; prints `bargein @<ms>` or `none`. Used to make "trace matches C1" executable.
+
+### Files
+
+1. `native/voice-mac/Sources/TentacleVoice/Protocol.swift` — v2 commands/messages/codes; `VOICE_PROTOCOL_VERSION = 2`.
+2. `.../BargeInGate.swift` (new), `.../Speaker.swift` (new), `.../Ring.swift` (new, SPSC ring).
+3. `.../Capture.swift` — sink node, AGC off, config-change/`-10875` handling.
+4. `.../TentacleVoice.swift` — `--duplex`, v2 commands in the loop, `trace --bargein`, warm-up before `ready`.
+5. `native/voice-mac/Tests/TentacleVoiceTests/` — `ProtocolV2Tests.swift`, `BargeInGateTests.swift`, `RingTests.swift`, `SpeakerTests.swift`; `ProtocolTests.swift` updated for `v:2`.
+6. `packages/tui/src/voice-protocol.ts:17` — constant `2`; `packages/tui/test/` handshake test updated (v1 helper now refused, v2 accepted).
+7. `docs/feat/voice-mac-engine.md` — Execution, Review.
+
+### Failure modes
+
+| Mode | Converges how |
+|---|---|
+| AirPods connect/disconnect mid-run (config change) | engine rebuilt on the audio thread, `route` emitted; playback queue dropped with `hush` semantics; never a hang (owner note). |
+| VP init `-10875` (Bluetooth input) | retry VP off, `route{vp:false}`; second failure → `error{route_lost}`; stderr never the only signal. |
+| `hush` with nothing playing / twice | idempotent, no message. |
+| `speak` while hushing / `speak` before warm-up done | queued by seq; a cold voice only costs latency, never an error. |
+| Voice not installed for `lang` | `error{code:voice_missing}`, no audio, mode continues. |
+| TTS buffer error | `error{tts_failed}`; the seq is reported `spoken` once so the reducer's `inFlight` clears (`:1311` constraint). |
+| Ring overrun (drain stalled) | oldest frames dropped, counted, reported once as a `route`-class notice; never blocks the IO thread. |
+| Full-duplex echo residual | `BargeInGate` threshold −48 dBFS / 60 ms is the measured floor with no margin (`:732`) → that is why half-duplex is the default. |
+| Old TUI ↔ v2 helper (or reverse) | `version_mismatch` at `ready`, helper killed (`voice-protocol.ts:253-262`). |
+| stdin EOF | engine stops, mic dot off (`TentacleVoice.swift:349`). |
+
+### Tests
+
+Swift (`bun run voice:test`), each **red first** on the missing symbol/behaviour, then green; non-vacuity by mutation:
+
+- `ProtocolV2Tests`: encode/decode round-trip of every v2 verb; `ready` carries `v:2`; v1 lines unchanged byte-for-byte (golden); unknown command → `bad_request`.
+- `BargeInGateTests` (the "trace matches C1" pins): synthetic windows at the measured residual (−47 dBFS for 5 min of 32 ms windows, 14 replies) → **0** barge-ins at −48/60 ms; the same trace at the V1 placeholder gate (−45/100 ms) is not asserted green; speech at −40 dBFS ×3 windows while playing → `bargein` at 96 ms; one 40 ms burst → none; debounce 1 s; `playing == false` → never. Mutation: raise `minms` to 0 → false barge-ins → red.
+- `RingTests`: SPSC wrap-around, overrun drops oldest + counts, producer never blocks (bounded-time loop).
+- `SpeakerTests` (fake synthesizer/player seam): `hush` stops within one buffer and emits no `spoken` for hushed seqs; double `hush` idempotent; warm-up writes one buffer per voice before `ready`; `tts_failed` still reports `spoken` once.
+- Capture (needs a mic → one test gated like `LiveTests`' hardware cases): 3 s capture under 16 pool-saturating tasks keeps ≥ 95 % of realtime (the `pool2` precondition).
+- TUI: `voice-protocol` handshake accepts `v:2`, refuses `v:1`.
+
+Core journey: not applicable here (single principal, helper-local); C4 owns the TUI↔helper journey.
+
+## Execution
+
+*— (not started)*
+
+## Review
+
+*— (not started)*
