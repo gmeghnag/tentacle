@@ -243,3 +243,23 @@ Not run: Go (`go test`, permission denied here), Swift, the simulator e2e gate, 
 - **3 PARTIAL (accepted gap).** The reply to `stream_start` names the requested profile before capture starts, so an encoder step-down to auto is not reported to the phone: «HD» can show over an auto stream; the «W×H» is the real picture. The `Stream.swift` comment now says so (it claimed the opposite). Probing the encoder before the answer needs a new handle member and a Swift run; left to the owner's decision. Swift not built or run here.
 - **4 FIXED.** `createLiveQualityHolder`: `load()` no longer overwrites a value chosen by `set()` in this run. Test "a failed write, then another screen's load(): still hd"; red before the fix, green after. Mutation: dropping the `chosen` guard turns it red (seen before the fix).
 - Evidence: `bun test` of `live-quality-wiring`, `live-quality`, `pairing-guards`: 27 pass / 0 fail; `tsc -p apps/mobile` clean; biome clean on the 5 touched TS files. The simulator e2e gate was not run (no flow covers the quality switch).
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-16* (fresh context; a different model from the executor)
+
+**Verdict: APPROVE** (scope: the round-1 fix diff, `git diff HEAD~1`). One gap stays open and is the owner's to decide (item 3).
+
+1. **Fixed.** `App.tsx` now passes `liveQuality` to `createSessionScreen`, and the unused `ComposeWiring.liveQuality` is gone. Mutation: I removed the controller's pass-through (`session-screen-controller.ts:826`), and `live-quality-wiring.test.ts` turned red (1 fail). Reverted.
+2. **Fixed.** `pairing-guards.test.ts` now lists `live-quality-expo.ts`. The full `apps/mobile/test` run is 7048 pass / 0 fail (it was 7045 / 1).
+3. **Accepted gap, owner's call.** The phone can still show «HD» when the encoder stepped down to auto. The `Stream.swift:147-152` comment is now honest about it. But the Implementation failure-mode row "never a silent HD claim" was not amended, so the plan still promises something the code does not do. The owner either accepts the gap (then amend that row) or asks for the encoder probe before the answer. E5 is the place to watch for it.
+4. **Fixed.** `load()` no longer overwrites a choice made in this run. Mutation: I dropped the `chosen` guard (`live-quality-store.ts:112`), and "still hd" turned red. Reverted.
+
+**Regressions:** none found. If `set` runs before the first `load`, `set` wins, which is intended.
+
+**Gate:**
+- `bun run lint` clean;
+- `bun run typecheck` clean, all six projects;
+- the tree is byte-clean after the mutations.
+
+Not run: the full `bun run test`, Go, Swift and the simulator e2e gate.
