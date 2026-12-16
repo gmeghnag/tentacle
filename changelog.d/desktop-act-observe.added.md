@@ -1,0 +1,1 @@
+- **Desktop control acts in bursts.** `desktop_do` runs up to 10 clicks, typing and key presses in one window in one call, stops at the first failure or unexpected change, and returns the window's changes (and, on request, a crop) in the same result; only the newest 2 desktop frames are resent to the model, and desktop frames are never written to disk.

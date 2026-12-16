@@ -190,6 +190,8 @@ export class AttachmentStore implements AttachmentSource, ToolImageStore {
   /** Bytes reserved under the tool sub-cap, per blob (released when the blob is dropped). */
   private readonly toolBytes = new Map<BlobId, number>();
   private toolUsed = 0;
+  /** Tool pictures held in MEMORY ONLY on a store with a disk (`transient`): a durable put lands them. */
+  private readonly transientIds = new Set<BlobId>();
   /** BOTH variant ids of each tool picture → its entry. User uploads never enter it. */
   private readonly toolIndex = new Map<BlobId, ToolImageEntry>();
   /** A `putTool` still landing, by high id: a concurrent put of the same picture joins it. */
@@ -403,6 +405,7 @@ export class AttachmentStore implements AttachmentSource, ToolImageStore {
       return;
     }
     this.entries.delete(id);
+    this.transientIds.delete(id);
     const size = sizeOf(entry);
     this.used = Math.max(0, this.used - size);
     const tool = this.toolBytes.get(id);
@@ -463,8 +466,16 @@ export class AttachmentStore implements AttachmentSource, ToolImageStore {
   putTool(input: ToolImagePut): Promise<ToolImageEntry | { refused: string }> {
     const high = withId(input.variants.high);
     const low = input.variants.low === undefined ? high : withId(input.variants.low);
+    const transient = input.transient === true && this.disk !== undefined;
     const known = this.toolIndex.get(high.id);
-    if (known !== undefined && this.holds(known.high.ref) && this.holds(known.low.ref)) {
+    if (
+      known !== undefined &&
+      this.holds(known.high.ref) &&
+      this.holds(known.low.ref) &&
+      // A durable put of a picture held only in memory must land it (owner Q6 is
+      // «don't save», never «can't be saved»): no dedup short-circuit.
+      (transient || (!this.transientIds.has(high.id) && !this.transientIds.has(low.id)))
+    ) {
       return Promise.resolve(known);
     }
     const pending = this.toolPending.get(high.id);
@@ -476,6 +487,7 @@ export class AttachmentStore implements AttachmentSource, ToolImageStore {
     }
     const fresh: { id: BlobId; bytes: Uint8Array }[] = [];
     const waits: Promise<PutAck>[] = [];
+    const relanding: { id: BlobId; bytes: Uint8Array }[] = [];
     for (const v of high.id === low.id ? [high] : [high, low]) {
       const size = v.input.bytes.length;
       if (size <= 0 || size > MAX_IMAGE_BYTES) {
@@ -488,6 +500,8 @@ export class AttachmentStore implements AttachmentSource, ToolImageStore {
         return Promise.resolve({ refused: "image could not be stored" });
       } else if (existing.kind === "complete" && existing.landing !== null) {
         waits.push(existing.landing);
+      } else if (!transient && existing.kind === "complete" && this.transientIds.has(v.id)) {
+        relanding.push({ id: v.id, bytes: existing.bytes });
       }
     }
     const need = fresh.reduce((n, f) => n + f.bytes.length, 0);
@@ -518,13 +532,15 @@ export class AttachmentStore implements AttachmentSource, ToolImageStore {
       this.toolIndex.set(low.id, entry);
       return entry;
     };
-    if (this.disk === undefined) {
+    if (this.disk === undefined || transient) {
       for (const f of fresh) {
         this.entries.set(f.id, { kind: "complete", bytes: f.bytes, landing: null });
+        if (transient) this.transientIds.add(f.id);
       }
       return Promise.resolve(index());
     }
-    for (const f of fresh) {
+    for (const f of [...fresh, ...relanding]) {
+      this.transientIds.delete(f.id);
       waits.push(this.land(f.id, f.bytes, true));
     }
     const landed = Promise.all(waits)

@@ -404,6 +404,24 @@ function boxOf(
     : regionBox(region, width, height);
 }
 
+/**
+ * A part of a PNG as a new PNG (`desktop_do`'s crop, docs/feat/desktop-act-observe.md
+ * D4): `region` in fractions of the picture, scaled to `maxEdge`, ≤ `maxBytes`.
+ * `{refused}` (never a throw) for a region that shows nothing or a non-PNG.
+ */
+export async function cropPng(
+  bytes: Uint8Array,
+  region: ImageRegion,
+  maxEdge: number,
+  maxBytes: number,
+): Promise<
+  | { readonly bytes: Uint8Array; readonly width: number; readonly height: number }
+  | { readonly refused: string }
+> {
+  const made = await makeFromPng(bytes, { region, maxEdge, maxBytes });
+  return "refused" in made ? made : { bytes: made.bytes, width: made.width, height: made.height };
+}
+
 async function makeFromPng(
   bytes: Uint8Array,
   { region, maxEdge, maxBytes }: Wanted,

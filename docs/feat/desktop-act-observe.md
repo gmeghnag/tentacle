@@ -362,7 +362,33 @@ runs, checker `osascript -e 'tell application "TextEdit" to get text of document
 
 ## Execution
 
-*(pending)*
+*— claude-sonnet-5-5, 2026-12-16*
+
+**Load-bearing check re-run: holds.** `decideDesktopAction` (`desktop-lease.ts:243-413`) decides type/keys/mouse by window, lease and grants; only rules 6 (password, never set by the tools) and 6b (`hard`) look at the op, and `desktop_do` refuses those up front.
+
+**As built (dependency order):**
+1. core: `desktop_do` in `TOOL_GROUPS.desktop`; `DESKTOP_FRAME_TOOL_NAMES` (`tool-groups.ts`); `ToolImagePut.transient` (`tool-images.ts`).
+2. providers `images.ts`: `MAX_DESKTOP_FRAMES = 2`, `selectToolImages` (+ `selectToolImageIds` wrapper), `desktopOmitted` carried through `RequestImageSelection`/`ImageBuildOptions`, reason line in `toolResultImages`.
+3. daemon `attachment-store.ts`: `putTool` honours `transient` (memory only even with a disk, `transientIds`), a durable re-put lands it (no dedup short-circuit), `drop` forgets it.
+4. tools: `desktop-tree-diff.ts` (pure); `image-view.ts` exports `cropPng`; `desktop.ts`: `DESKTOP_DO_*` constants, `readTree` and `locate` factored out and shared by `desktop_tree`/`desktop_mouse`/`desktop_do`, `TreeCacheEntry.rows`, `targetOf` gained a `refuse` pre-check + returns `listed`, `createDoTool`, `desktop_shot` put `transient: true`, D7 descriptions, injectable `sleep`/`settleMs`.
+5. Tests: `desktop-tree-diff.test.ts` (10), `desktop-do.test.ts` (13), `providers/test/desktop-frame-budget.test.ts` (3), `daemon/test/attachment-transient.test.ts` (4); group-count tests updated (10 → 11; config `tool-groups.test.ts`). Changelog fragment `changelog.d/desktop-act-observe.added.md`.
+
+**Drift from Implementation:**
+- Tests for D6/D5 are new files (`desktop-frame-budget.test.ts`, `attachment-transient.test.ts`), not additions to the named existing files.
+- `wait` runs BEFORE the between-steps checks (abort, token, `windows`), not after, so a dialog that opens during the wait is caught before the step. Strictly safer than the plan's order.
+- No `protocol` change, so no `protocol.d/` note and no `protocol.json` regeneration.
+- Journey: test 1 uses the toolset's `ask` fake (as `desktop-actions.test.ts` does), not a real `PermissionBroker`; the real-helper run is the bench.
+
+**Red/mutation evidence (results pasted):**
+- Frame budget: `MAX_DESKTOP_FRAMES = 20` → `desktop-frame-budget` 2 fail / 1 pass; restored → pass.
+- Transient dedup: forcing the old short-circuit → `attachment-transient` «a durable put … lands it on disk» FAIL (3 pass / 1 fail); restored.
+- Diff: `keyOf` by index → 3 of 10 diff tests fail (insert, prefix/suffix, cell bound); restored.
+- `desktop_do`: no `changeSince` → «new window of the same app» and «bounds/gone» FAIL (2 fail); arm-once-for-the-batch (skip the per-step `armOnce`) → «a DIFFERENT armed token per step» FAIL (1 fail); restored, 13 pass.
+- The tool did not exist on `main` (`rg -c desktop_do packages` → 0 files), so every `desktop_do` test is red there.
+
+**Gate (narrow):** `bun test packages/tools/test packages/providers packages/core/test packages/daemon/test/attachment* packages/agent/test/subagent* packages/config/test/tool-groups.test.ts packages/cli/test/desktop-tools-wiring.test.ts` → all pass (2547 + 1190 in the two runs); `bunx biome check` clean on the touched packages; `tsc --noEmit` shows no error in a touched file (the repo-wide errors seen are pre-existing, env-related: mobile deps, `RequestInfo`, `URL`).
+
+**NOT done — bench (B1/B2) and live use.** The act-loop bench needs the second test Mac and a Haiku key from the Keychain; neither is reachable from this session. The task therefore stays in `execution`: the orchestrator/owner must run B1 (main) vs B2 (this branch) per the Tests section and record rounds/wall time/success here before merge; a regression in success or rounds is reported, not tuned. Settle (150 ms) is untuned.
 
 ## Review
 

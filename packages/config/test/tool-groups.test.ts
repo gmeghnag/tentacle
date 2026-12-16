@@ -143,6 +143,7 @@ const DESKTOP_TOOLS = [
   "desktop_type",
   "desktop_keys",
   "desktop_mouse",
+  "desktop_do",
   "desktop_focus",
   "desktop_launch",
   "desktop_close",

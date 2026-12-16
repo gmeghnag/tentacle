@@ -30,6 +30,7 @@ import { createHash } from "node:crypto";
  * `desktop-keys.ts`); this file only runs the flow the plan lays out.
  */
 import {
+  type AttachmentRef,
   type DesktopAction,
   type DesktopAsk,
   type DesktopContext,
@@ -57,6 +58,7 @@ import {
 } from "@tentacle/core";
 import { z } from "zod";
 import type { DesktopLeaseRecord, DesktopLeases } from "./desktop-leases.ts";
+import { type TreeRow, diffTreeRows, focusLine, renderTreeRow } from "./desktop-tree-diff.ts";
 import {
   appWindowsLine,
   isNeverCapturedWindow,
@@ -89,6 +91,7 @@ import {
   isBrowserApp,
   isTerminalApp,
 } from "./desktop-wire.ts";
+import { cropPng } from "./image-view.ts";
 
 export const DESKTOP_WINDOWS_TOOL_NAME = "desktop_windows";
 export const DESKTOP_SHOT_TOOL_NAME = "desktop_shot";
@@ -100,12 +103,22 @@ export const DESKTOP_FOCUS_TOOL_NAME = "desktop_focus";
 export const DESKTOP_LAUNCH_TOOL_NAME = "desktop_launch";
 export const DESKTOP_CLOSE_TOOL_NAME = "desktop_close";
 export const DESKTOP_CLIPBOARD_TOOL_NAME = "desktop_clipboard";
+export const DESKTOP_DO_TOOL_NAME = "desktop_do";
+/** The most steps one `desktop_do` runs. */
+export const DESKTOP_DO_MAX_STEPS = 10;
+/** The most a step may wait (ms) before it runs. */
+export const DESKTOP_DO_MAX_WAIT_MS = 2000;
+/** How long the app is given to settle before `desktop_do` reads the window again (ms). */
+export const DESKTOP_DO_SETTLE_MS = 150;
+/** The longest edge of `desktop_do`'s crop. */
+export const DESKTOP_DO_CROP_EDGE = 512;
 
-/** The seven that act on the person's screen: offered only with a kill switch (O4). */
+/** The eight that act on the person's screen: offered only with a kill switch (O4). */
 export const DESKTOP_ACTION_TOOL_NAMES: readonly string[] = [
   DESKTOP_TYPE_TOOL_NAME,
   DESKTOP_KEYS_TOOL_NAME,
   DESKTOP_MOUSE_TOOL_NAME,
+  DESKTOP_DO_TOOL_NAME,
   DESKTOP_FOCUS_TOOL_NAME,
   DESKTOP_LAUNCH_TOOL_NAME,
   DESKTOP_CLOSE_TOOL_NAME,
@@ -149,7 +162,7 @@ const DESKTOP_BACKGROUND =
   'The window need not be frontmost: a click or a fill by "node" runs in the background through accessibility; otherwise tentacle brings the window to the front itself — no desktop_focus needed first. A closed window is an error; the user\'s own key or click stops everything.';
 
 /** `desktop_keys`, macOS (the D3 text, plus D4's background clause). */
-const KEYS_DESCRIPTION_DARWIN = `Press keys in one window on the user's desktop: chords separated by spaces, each chord's parts by "+" ("cmd+s", "down down enter", "cmd+shift+t"). ⌘Q/⌘W alone closes the window (asked every time); chords the SYSTEM acts on (⌘⇥, ⌃F2, fn, …) are refused before anything is sent. The same lease as desktop_type covers plain typing and navigation plus a short allowlist (⌘A/Z/⇧Z/S/F/G, ⌘/⌥/⇧ with arrows and Home/End/PageUp/PageDown); every other ⌘ chord and every ⌃⌥ combo — paste, copy, hide, close all — is asked every time. ${DESKTOP_BACKGROUND} ${DESKTOP_AUTO_ON} ${NOT_FROM_USER}`;
+const KEYS_DESCRIPTION_DARWIN = `Press keys in one window on the user's desktop: chords separated by spaces, each chord's parts by "+" ("cmd+s", "down down enter", "cmd+shift+t"). ⌘Q/⌘W alone closes the window (asked every time); chords the SYSTEM acts on (⌘⇥, ⌃F2, fn, …) are refused before anything is sent. The same lease as desktop_type covers plain typing and navigation plus a short allowlist (⌘A/Z/⇧Z/S/F/G, ⌘/⌥/⇧ with arrows and Home/End/PageUp/PageDown); every other ⌘ chord and every ⌃⌥ combo — paste, copy, hide, close all — is asked every time. For several steps in a row, use desktop_do. ${DESKTOP_BACKGROUND} ${DESKTOP_AUTO_ON} ${NOT_FROM_USER}`;
 
 /**
  * `desktop_keys`, Windows (OD13): ⌃ is the everyday modifier and the Windows key
@@ -157,7 +170,7 @@ const KEYS_DESCRIPTION_DARWIN = `Press keys in one window on the user's desktop:
  * plain typing, ⌃/⇧ navigation and a short ⌃ allowlist, never ⌃V/⌃C or any
  * alt/⌃⌥ combo.
  */
-const KEYS_DESCRIPTION_WIN32 = `Press keys in one window on the user's desktop (Windows): chords separated by spaces, each chord's parts by "+" ("ctrl+s", "down down enter", "ctrl+shift+t"); the Windows key is spelled "cmd" but is never postable. alt+f4, ctrl+w or ctrl+f4 alone closes the window (asked every time); chords the SYSTEM acts on (cmd+anything, alt+tab, ctrl+esc, ctrl+shift+esc, ctrl+alt+del, ctrl+alt+end, fn, …) are refused before anything is sent. The same lease as desktop_type covers plain typing, navigation with ctrl/shift and a short allowlist (ctrl+A/Z/Y/⇧Z/S/F/G/⇧G); paste, copy, cut (ctrl+V/C/X) and every other ctrl chord, any alt or ctrl+alt combo and every F-key are asked every time. ${DESKTOP_BACKGROUND} ${DESKTOP_AUTO_ON} ${NOT_FROM_USER}`;
+const KEYS_DESCRIPTION_WIN32 = `Press keys in one window on the user's desktop (Windows): chords separated by spaces, each chord's parts by "+" ("ctrl+s", "down down enter", "ctrl+shift+t"); the Windows key is spelled "cmd" but is never postable. alt+f4, ctrl+w or ctrl+f4 alone closes the window (asked every time); chords the SYSTEM acts on (cmd+anything, alt+tab, ctrl+esc, ctrl+shift+esc, ctrl+alt+del, ctrl+alt+end, fn, …) are refused before anything is sent. The same lease as desktop_type covers plain typing, navigation with ctrl/shift and a short allowlist (ctrl+A/Z/Y/⇧Z/S/F/G/⇧G); paste, copy, cut (ctrl+V/C/X) and every other ctrl chord, any alt or ctrl+alt combo and every F-key are asked every time. For several steps in a row, use desktop_do. ${DESKTOP_BACKGROUND} ${DESKTOP_AUTO_ON} ${NOT_FROM_USER}`;
 
 /**
  * OD8: said on the two acting tools a shell script would replace, so it is in
@@ -231,6 +244,10 @@ export interface DesktopToolsetOptions {
   readonly os?: DesktopKeysOs;
   /** A monotonic clock, injected (the lease compares it). */
   readonly now?: () => number;
+  /** `desktop_do`'s waits and settle, injected (tests run them at once). */
+  readonly sleep?: (ms: number) => Promise<void>;
+  /** How long `desktop_do` lets the app settle before it reads the window (default 150 ms). */
+  readonly settleMs?: number;
   /**
    * Latency trace (docs/feat/desktop-latency-trace.md): one span per helper op
    * (`helper:<op>`) and per image store (`store`). Absent → nothing is timed.
@@ -454,6 +471,8 @@ interface TreeCacheEntry {
   readonly bounds: DesktopBounds;
   readonly nodes: ReadonlyMap<number, { readonly bounds: DesktopBounds; readonly role: string }>;
   readonly maxNodes: number;
+  /** The rows the model was shown (safe text): `desktop_do` diffs against them. */
+  readonly rows: readonly TreeRow[];
 }
 
 /** D2: what the tool text says about the way the helper carried out an op. */
@@ -1083,6 +1102,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     readonly leaseMinutes?: number;
     /** OD7: the vanished id this window stands in for. */
     readonly replaced?: string;
+    /** The listing the window was found in: `desktop_do`'s baseline for «unexpected change». */
+    readonly listed: readonly DesktopWindowInfo[];
   }
 
   /**
@@ -1122,6 +1143,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     hard?: true,
     /** OD7, `focus` only: a vanished id may stand for its app's only window. */
     retarget?: true,
+    /** A reason to refuse this window BEFORE the decision and any ask (`desktop_do`). */
+    refuse?: (window: DesktopWindow) => string | undefined,
   ): Promise<Targeted | { readonly error: ToolResult }> {
     const listed = await windowsNow(ctx);
     let info = listed.find((w) => w.id === id);
@@ -1135,6 +1158,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       remember(ctx.sessionId, [info], "ids");
     }
     const window = asWindow(info);
+    const refusal = refuse?.(window);
+    if (refusal !== undefined) return { error: fail(`not done: ${refusal}`) };
     const { ctx: decided, lease: live } = decisionCtx(ctx, limits);
     const action: DesktopAction = { op, window, ...(hard === true ? { hard: true as const } : {}) };
     const decision = decideDesktopAction(live, action, decided);
@@ -1156,6 +1181,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       lease: leaseChoice,
       ...(leaseMinutes !== undefined ? { leaseMinutes } : {}),
       ...(replaced !== undefined ? { replaced } : {}),
+      listed,
     };
   }
 
@@ -1315,6 +1341,129 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     };
   }
 
+  /**
+   * ONE read of a window's tree (`desktop_tree` and `desktop_do` share it): the
+   * helper call, the identity + never-capture check (an id reused by another app
+   * returns nothing), the cache update (node bounds/roles for `node` steps, the
+   * rows for a later diff) and the text as the model reads it.
+   */
+  async function readTree(
+    ctx: ToolContext,
+    info: { readonly id: string; readonly app: string; readonly bounds: DesktopBounds },
+    maxNodes: number,
+  ): Promise<
+    | {
+        readonly rows: readonly TreeRow[];
+        readonly app: string;
+        readonly header: string;
+        readonly text: string;
+      }
+    | { readonly error: ToolResult }
+  > {
+    const parsed = DesktopTreeResult.safeParse(
+      await backend.call("tree", { window: info.id, maxNodes }, ctx.signal),
+    );
+    if (!parsed.success) throw new Error("the desktop helper sent a malformed reply");
+    const tree = parsed.data;
+    if (
+      tree.window !== info.id ||
+      desktopAppKey(tree.app) !== desktopAppKey(info.app) ||
+      isNeverCaptured(tree.app)
+    ) {
+      return {
+        error: fail(
+          "the window changed while it was read — nothing was returned; list the windows again",
+        ),
+      };
+    }
+    const nodes = new Map<number, { bounds: DesktopBounds; role: string }>();
+    for (const node of tree.nodes) {
+      if (node.bounds !== undefined) {
+        nodes.set(node.i, { bounds: node.bounds, role: node.role });
+      }
+    }
+    // Defence in depth: a password field's value never reaches the model, even
+    // when the helper sent one anyway.
+    const rows: TreeRow[] = tree.nodes.map((node) => ({
+      i: node.i,
+      depth: node.depth,
+      role: node.role,
+      name: net(node.name),
+      value: node.password === true ? "" : net(node.value ?? ""),
+      password: node.password === true,
+      enabled: node.enabled,
+      focused: node.focused,
+    }));
+    // D3: a node's index and its frame are what a click by `node` uses; its role
+    // and the cap let the helper find the same node again (background-windows D2).
+    treeCache.set(cacheKey(ctx.sessionId, info.id), {
+      bounds: info.bounds,
+      nodes,
+      maxNodes,
+      rows,
+    });
+    const header = `${net(tree.app)} · window ${tree.window} · ${tree.nodes.length} nodes${
+      tree.truncated ? ` (truncated at ${maxNodes})` : ""
+    }`;
+    const lines = rows.map(renderTreeRow);
+    return {
+      rows,
+      app: tree.app,
+      header,
+      text: cap([header, ...(lines.length > 0 ? lines : ["no nodes"])].join("\n")),
+    };
+  }
+
+  /**
+   * Where a click/scroll step points: a `node` of the last tree (centre of its
+   * frame, checked against the TREE's frame) or an `at` in the last shot's pixels.
+   * Shared by `desktop_mouse` and `desktop_do`; a refusal reads the same in both.
+   */
+  function locate(
+    ctx: ToolContext,
+    windowId: string,
+    where: { readonly node?: number; readonly at?: Point },
+  ):
+    | {
+        readonly point: Point;
+        readonly pitch: string;
+        readonly node?: DesktopNodeRef;
+        readonly from: "shot" | "tree";
+      }
+    | { readonly error: string } {
+    if (where.node !== undefined) {
+      if (where.at !== undefined) return { error: 'name "at" or "node", not both' };
+      const node = nodeRefOf(ctx, windowId, where.node);
+      if (node === undefined) {
+        return {
+          error: `no node ${where.node} in the last tree of this window — take a new ${DESKTOP_TREE_TOOL_NAME}`,
+        };
+      }
+      const { bounds } = node;
+      return {
+        point: { x: Math.round(bounds.x + bounds.w / 2), y: Math.round(bounds.y + bounds.h / 2) },
+        // D5: the person sees which node a background action presses.
+        pitch: `node ${node.i} (${node.role})`,
+        node,
+        from: "tree",
+      };
+    }
+    if (where.at === undefined) {
+      return {
+        error: `say where — "at" (a point in the last ${DESKTOP_SHOT_TOOL_NAME}) or "node" (an index from the last ${DESKTOP_TREE_TOOL_NAME})`,
+      };
+    }
+    const shot = shotCache.get(cacheKey(ctx.sessionId, windowId));
+    if (shot === undefined) {
+      return {
+        error: `take a screenshot of this window first (${DESKTOP_SHOT_TOOL_NAME}) — "at" is in its pixels`,
+      };
+    }
+    const scaled = scalePoint(where.at, shot);
+    if ("outside" in scaled) return { error: scaled.outside };
+    return { point: scaled.point, pitch: `${where.at.x},${where.at.y}`, from: "shot" };
+  }
+
   // ---- desktop_windows -------------------------------------------------------
 
   function createWindowsTool(limits: DesktopImageLimits): Tool<{ app?: string; all?: boolean }> {
@@ -1376,7 +1525,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   ): Tool<{ window: string; detail?: "low" | "high" }> {
     return {
       name: DESKTOP_SHOT_TOOL_NAME,
-      description: `A screenshot of ONE window on the user's desktop, returned as an image you see directly. "low" (default, ≤ ${TOOL_IMAGE_LOW_EDGE} px) for layout; "high" for small text. Asks the user every time; a window on the never-capture list is refused and never captured. The picture's pixels are the coordinate space of ${DESKTOP_MOUSE_TOOL_NAME}. ${NOT_FROM_USER}`,
+      description: `A screenshot of ONE window on the user's desktop, returned as an image you see directly. "low" (default, ≤ ${TOOL_IMAGE_LOW_EDGE} px) for layout; "high" for small text. Asks the user every time; a window on the never-capture list is refused and never captured. Prefer ${DESKTOP_TREE_TOOL_NAME} for anything with controls — a screenshot is for canvases and visual checks. The picture's pixels are the coordinate space of ${DESKTOP_MOUSE_TOOL_NAME}. ${NOT_FROM_USER}`,
       inputSchema: z.object({
         window: z.string().min(1).describe("A window id from desktop_windows."),
         detail: z.enum(["low", "high"]).optional(),
@@ -1424,6 +1573,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
                 variants: { high: { bytes, width: checked.width, height: checked.height } },
                 mimeType: checked.mimeType,
                 label: `desktop window ${shot.app}`,
+                // Owner Q6: a frame of the person's screen is never written to disk.
+                transient: true,
               }),
             () => bytes.length,
           );
@@ -1450,7 +1601,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   function createTreeTool(limits: DesktopImageLimits): Tool<{ window: string; maxNodes?: number }> {
     return {
       name: DESKTOP_TREE_TOOL_NAME,
-      description: `The accessibility tree of ONE window on the user's desktop (roles, names, values, indented by depth) — for reading a dialog or form the screenshot cannot resolve. Asks the user every time; a password field's value is never shown. A node's index is what ${DESKTOP_MOUSE_TOOL_NAME} can click, and ${DESKTOP_TYPE_TOOL_NAME} can fill, with "node" — in the background, without bringing the window to the front. ${NOT_FROM_USER}`,
+      description: `The accessibility tree of ONE window on the user's desktop (roles, names, values, indented by depth) — the default way to look at a window: structured, cheap, exact; a screenshot is for canvases and visual checks. A password field's value is never shown. A node's index is what ${DESKTOP_MOUSE_TOOL_NAME} can click, and ${DESKTOP_TYPE_TOOL_NAME} can fill, with "node" — in the background, without bringing the window to the front. ${NOT_FROM_USER}`,
       inputSchema: z.object({
         window: z.string().min(1).describe("A window id from desktop_windows."),
         maxNodes: z
@@ -1474,58 +1625,9 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
             input.maxNodes ?? DESKTOP_TREE_DEFAULT_NODES,
             DESKTOP_TREE_MAX_NODES,
           );
-          const parsed = DesktopTreeResult.safeParse(
-            await backend.call("tree", { window: info.id, maxNodes }, ctx.signal),
-          );
-          if (!parsed.success) throw new Error("the desktop helper sent a malformed reply");
-          const tree = parsed.data;
-          if (
-            tree.window !== info.id ||
-            desktopAppKey(tree.app) !== desktopAppKey(info.app) ||
-            isNeverCaptured(tree.app)
-          ) {
-            return fail(
-              "the window changed while it was read — nothing was returned; list the windows again",
-            );
-          }
-          const nodes = new Map<number, { bounds: DesktopBounds; role: string }>();
-          for (const node of tree.nodes) {
-            if (node.bounds !== undefined) {
-              nodes.set(node.i, { bounds: node.bounds, role: node.role });
-            }
-          }
-          // D3: a node's index and its frame are what a click by `node` uses;
-          // its role and the cap let the helper find the same node again
-          // (fix/desktop-background-windows D2).
-          treeCache.set(cacheKey(ctx.sessionId, info.id), {
-            bounds: info.bounds,
-            nodes,
-            maxNodes,
-          });
-          const lines = tree.nodes.map((node) => {
-            const indent = "  ".repeat(Math.min(node.depth, 32));
-            const label = node.name === "" ? "" : ` ${JSON.stringify(net(node.name))}`;
-            // Defence in depth: a password field's value never reaches the model,
-            // even when the helper sent one anyway.
-            const value =
-              node.password === true
-                ? " = ••• (password field)"
-                : node.value === undefined || node.value === ""
-                  ? ""
-                  : ` = ${JSON.stringify(net(node.value))}`;
-            const state = [node.enabled ? "" : "disabled", node.focused ? "focused" : ""]
-              .filter((s) => s !== "")
-              .join(" · ");
-            return `${indent}${node.i} · ${node.role}${label}${value}${state === "" ? "" : ` · ${state}`}`;
-          });
-          const header = `${net(tree.app)} · window ${tree.window} · ${tree.nodes.length} nodes${
-            tree.truncated ? ` (truncated at ${maxNodes})` : ""
-          }`;
-          return {
-            content: `${untrustedDesktopFrame(tree.app)}\n${cap(
-              [header, ...(lines.length > 0 ? lines : ["no nodes"])].join("\n"),
-            )}`,
-          };
+          const read = await readTree(ctx, info, maxNodes);
+          if ("error" in read) return read.error;
+          return { content: `${untrustedDesktopFrame(read.app)}\n${read.text}` };
         }),
     };
   }
@@ -1537,7 +1639,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   ): Tool<{ window: string; text: string; node?: number }> {
     return {
       name: DESKTOP_TYPE_TOOL_NAME,
-      description: `Type TEXT into one window on the user's desktop, as if the person typed it (a form, a search box, a document). At most ${DESKTOP_TYPE_MAX_CHARS} characters. With "node" (an index from the last ${DESKTOP_TREE_TOOL_NAME}) the text REPLACES that field's value instead, in the background; a field that takes no value that way is refused (click it with ${DESKTOP_MOUSE_TOOL_NAME} node, then type without node). The user's OK allows this ONE action, or lends that ONE window for up to 10 minutes of this turn — unless the window is a terminal, an editor or a browser, which is asked every time. A password field is refused. ${DESKTOP_BACKGROUND} ${DESKTOP_AUTO_ON} ${DESKTOP_GUI_ONLY} ${DESKTOP_BULK_FILES} ${NOT_FROM_USER}`,
+      description: `Type TEXT into one window on the user's desktop, as if the person typed it (a form, a search box, a document). At most ${DESKTOP_TYPE_MAX_CHARS} characters. With "node" (an index from the last ${DESKTOP_TREE_TOOL_NAME}) the text REPLACES that field's value instead, in the background; a field that takes no value that way is refused (click it with ${DESKTOP_MOUSE_TOOL_NAME} node, then type without node). The user's OK allows this ONE action, or lends that ONE window for up to 10 minutes of this turn — unless the window is a terminal, an editor or a browser, which is asked every time. A password field is refused. For several steps in a row, use ${DESKTOP_DO_TOOL_NAME}. ${DESKTOP_BACKGROUND} ${DESKTOP_AUTO_ON} ${DESKTOP_GUI_ONLY} ${DESKTOP_BULK_FILES} ${NOT_FROM_USER}`,
       inputSchema: z.object({
         window: z.string().min(1).describe("A window id from desktop_windows."),
         text: z
@@ -1657,7 +1759,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   function createMouseTool(limits: DesktopImageLimits): Tool<MouseInput> {
     return {
       name: DESKTOP_MOUSE_TOOL_NAME,
-      description: `Move the pointer, click, double-click, right-click, drag or scroll inside ONE window on the user's desktop. Say WHERE with "at" — a point in the pixels of that window's last desktop_shot — or "node", an index from its last desktop_tree. Scroll needs "delta" (lines, positive = up); drag needs "at" and "to". Refused if the window moved since that screenshot (take a new one) or something covers the spot. A click by "node" presses it through accessibility when the app allows it — some apps (games, canvas, some Electron) report success yet do nothing, so check with a new screenshot. ${DESKTOP_BACKGROUND} ${NOT_FROM_USER}`,
+      description: `Move the pointer, click, double-click, right-click, drag or scroll inside ONE window on the user's desktop. Say WHERE with "at" — a point in the pixels of that window's last desktop_shot — or "node", an index from its last desktop_tree. Scroll needs "delta" (lines, positive = up); drag needs "at" and "to". Refused if the window moved since that screenshot (take a new one) or something covers the spot. A click by "node" presses it through accessibility when the app allows it — some apps (games, canvas, some Electron) report success yet do nothing, so check with a new screenshot. For several steps in a row, use ${DESKTOP_DO_TOOL_NAME}. ${DESKTOP_BACKGROUND} ${NOT_FROM_USER}`,
       inputSchema: z.object({
         window: z.string().min(1).describe("A window id from desktop_windows."),
         action: z.enum(["move", "click", "double", "right", "drag", "scroll"]),
@@ -1677,43 +1779,12 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
         run(ctx, async () => {
           const key = cacheKey(ctx.sessionId, input.window);
           const shot = shotCache.get(key);
-          let node: DesktopNodeRef | undefined;
-
-          let start: { readonly point: Point; readonly pitch: string } | { readonly error: string };
-          if (input.node !== undefined) {
-            if (input.at !== undefined) {
-              return fail('not done: name "at" or "node", not both');
-            }
-            node = nodeRefOf(ctx, input.window, input.node);
-            if (node === undefined) {
-              return fail(
-                `not done: no node ${input.node} in the last tree of this window — take a new ${DESKTOP_TREE_TOOL_NAME}`,
-              );
-            }
-            const { bounds } = node;
-            start = {
-              point: {
-                x: Math.round(bounds.x + bounds.w / 2),
-                y: Math.round(bounds.y + bounds.h / 2),
-              },
-              // D5: the person sees which node a background action presses.
-              pitch: `node ${node.i} (${node.role})`,
-            };
-          } else {
-            if (input.at === undefined) {
-              return fail(
-                `not done: say where — "at" (a point in the last ${DESKTOP_SHOT_TOOL_NAME}) or "node" (an index from the last ${DESKTOP_TREE_TOOL_NAME})`,
-              );
-            }
-            if (shot === undefined) {
-              return fail(
-                `not done: take a screenshot of this window first (${DESKTOP_SHOT_TOOL_NAME}) — "at" is in its pixels`,
-              );
-            }
-            const scaled = scalePoint(input.at, shot);
-            if ("outside" in scaled) return fail(`not done: ${scaled.outside}`);
-            start = { point: scaled.point, pitch: `${input.at.x},${input.at.y}` };
-          }
+          const start = locate(ctx, input.window, {
+            ...(input.node !== undefined ? { node: input.node } : {}),
+            ...(input.at !== undefined ? { at: input.at } : {}),
+          });
+          if ("error" in start) return fail(`not done: ${start.error}`);
+          const node = start.node;
 
           const drag = input.action === "drag";
           let end: Point | undefined;
@@ -1759,6 +1830,385 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
             content: `${input.action} at ${start.point.x},${start.point.y} in ${net(
               targeted.info.app,
             )} (window ${targeted.info.id})${pathNote(reply)}`,
+          };
+        }),
+    };
+  }
+
+  // ---- desktop_do ------------------------------------------------------------
+
+  const sleep = (ms: number): Promise<void> =>
+    options.sleep?.(ms) ?? new Promise((resolve) => setTimeout(resolve, ms));
+
+  /** One step as the model wrote it (a flat object: one schema for every kind). */
+  interface DoStepInput {
+    readonly do: "click" | "double" | "right" | "type" | "keys" | "scroll";
+    readonly node?: number;
+    readonly at?: Point;
+    readonly text?: string;
+    readonly keys?: string;
+    readonly delta?: Point;
+    readonly wait?: number;
+  }
+  interface DoInput {
+    readonly window: string;
+    readonly steps: readonly DoStepInput[];
+    readonly look?: "tree" | "none";
+    readonly crop?: boolean;
+  }
+  /** A step, validated and turned into what the helper is told. */
+  interface PreparedStep {
+    readonly wait: number;
+    readonly input: Record<string, unknown>;
+    readonly from: "shot" | "tree";
+    /** What the ask names. */
+    readonly ask: string;
+    /** What the result says it did. */
+    readonly said: string;
+    /** The step's target box in screen points (the crop's centre). */
+    readonly box?: DesktopBounds;
+  }
+
+  const DO_BOX_AT = 60;
+  const DO_CROP_MIN = { w: 320, h: 200 } as const;
+  const DO_CHORD_ALONE =
+    "a chord asked every time (or one that closes the window) goes alone through desktop_keys";
+
+  /** D2 step 1: every step, with the single tools' own rules, BEFORE anything is done. */
+  function prepareSteps(
+    ctx: ToolContext,
+    windowId: string,
+    steps: readonly DoStepInput[],
+  ): { readonly prepared: PreparedStep[] } | { readonly error: string } {
+    const prepared: PreparedStep[] = [];
+    for (const [k, step] of steps.entries()) {
+      const n = k + 1;
+      const wait = Math.min(Math.max(step.wait ?? 0, 0), DESKTOP_DO_MAX_WAIT_MS);
+      if (step.do === "type") {
+        const text = step.text ?? "";
+        if (text === "" || text.length > DESKTOP_TYPE_MAX_CHARS) {
+          return { error: `step ${n}: type 1 to ${DESKTOP_TYPE_MAX_CHARS} characters` };
+        }
+        let node: DesktopNodeRef | undefined;
+        if (step.node !== undefined) {
+          node = nodeRefOf(ctx, windowId, step.node);
+          if (node === undefined) {
+            return {
+              error: `step ${n}: no node ${step.node} in the last tree of this window — take a new ${DESKTOP_TREE_TOOL_NAME}`,
+            };
+          }
+        }
+        const quoted = JSON.stringify(net(cap(text, DESKTOP_ASK_PAYLOAD_MAX)));
+        const chars = `${text.length} character${text.length === 1 ? "" : "s"}`;
+        prepared.push({
+          wait,
+          input: { kind: "type", text, ...(node !== undefined ? { node } : {}) },
+          from: node !== undefined ? "tree" : "shot",
+          ask:
+            node === undefined
+              ? `type ${quoted}`
+              : `fill node ${node.i} (${node.role}) with ${quoted}`,
+          said: node === undefined ? `type ${chars}` : `set node ${node.i} to ${chars}`,
+          ...(node !== undefined ? { box: node.bounds } : {}),
+        });
+      } else if (step.do === "keys") {
+        const decided = decideDesktopKeys(step.keys ?? "", os);
+        if (decided.verdict === "refuse") return { error: `step ${n}: ${decided.reason}` };
+        if (decided.verdict === "close" || decided.hard) {
+          return { error: `step ${n}: ${DO_CHORD_ALONE}` };
+        }
+        prepared.push({
+          wait,
+          input: { kind: "keys", chords: decided.chords.map(spellChord) },
+          from: "shot",
+          ask: `press ${decided.keys}`,
+          said: `press ${decided.keys}`,
+        });
+      } else {
+        const where = locate(ctx, windowId, {
+          ...(step.node !== undefined ? { node: step.node } : {}),
+          ...(step.at !== undefined ? { at: step.at } : {}),
+        });
+        if ("error" in where) return { error: `step ${n}: ${where.error}` };
+        const delta = step.do === "scroll" ? (step.delta ?? { x: 0, y: -3 }) : undefined;
+        prepared.push({
+          wait,
+          input: {
+            kind: "mouse",
+            action: step.do,
+            x: where.point.x,
+            y: where.point.y,
+            ...(delta !== undefined ? { deltaX: delta.x, deltaY: delta.y } : {}),
+            ...(where.node !== undefined ? { node: where.node } : {}),
+          },
+          from: where.from,
+          ask: `${step.do} ${where.pitch}`,
+          said: `${step.do} ${where.pitch}`,
+          box:
+            where.node !== undefined
+              ? where.node.bounds
+              : {
+                  x: where.point.x - DO_BOX_AT,
+                  y: where.point.y - DO_BOX_AT,
+                  w: 2 * DO_BOX_AT,
+                  h: 2 * DO_BOX_AT,
+                },
+        });
+      }
+    }
+    return { prepared };
+  }
+
+  const sameBounds = (a: DesktopBounds, b: DesktopBounds): boolean =>
+    a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
+
+  /**
+   * OD3: the «unexpected change» check, from one `windows` call against the
+   * listing the decision was taken on. `gone` = nothing more can be read.
+   */
+  async function changeSince(
+    ctx: ToolContext,
+    t: Targeted,
+  ): Promise<{ readonly stop: string; readonly gone: boolean } | undefined> {
+    const listed = await windowsNow(ctx);
+    const now = listed.find((w) => w.id === t.info.id);
+    if (now === undefined) return { stop: "window closed", gone: true };
+    if (!sameBounds(now.bounds, t.info.bounds)) {
+      return { stop: "the window moved or resized", gone: false };
+    }
+    const before = new Set(t.listed.map((w) => w.id));
+    const key = desktopAppKey(t.info.app);
+    const fresh = onScreenWindowsOf(
+      listed.filter((w) => !before.has(w.id) && desktopAppKey(w.app) === key),
+      key,
+      options.neverCapture,
+    );
+    if (fresh.length > 0) {
+      return {
+        stop: `a new window of ${net(t.info.app)} appeared: window ${fresh.map((w) => w.id).join(", ")}`,
+        gone: false,
+      };
+    }
+    return undefined;
+  }
+
+  /** D3: what the window's elements say after the steps. Never throws (the acts happened). */
+  async function observeTree(ctx: ToolContext, t: Targeted): Promise<string> {
+    try {
+      await sleep(options.settleMs ?? DESKTOP_DO_SETTLE_MS);
+      const cached = treeCache.get(cacheKey(ctx.sessionId, t.info.id));
+      const read = await readTree(ctx, t.info, cached?.maxNodes ?? DESKTOP_TREE_DEFAULT_NODES);
+      if ("error" in read) return `could not read the window's elements: ${read.error.content}`;
+      if (cached === undefined) return `the window's elements now:\n${read.text}`;
+      const diff = diffTreeRows(cached.rows, read.rows);
+      if (diff.kind === "same") return "no change in the window's elements";
+      if (diff.kind === "large") return `large change — the window's elements now:\n${read.text}`;
+      const focus = focusLine(read.rows);
+      return [
+        `changes (${cached.rows.length} → ${read.rows.length} nodes; indexes are the NEW tree's):`,
+        ...diff.lines,
+        ...(focus !== undefined ? [`focus: ${focus}`] : []),
+      ].join("\n");
+    } catch (e) {
+      const failure = helperFailureOf(e);
+      return `could not read the window's elements: ${desktopFailureReason(failure.code, failure.message)}`;
+    }
+  }
+
+  /** D4: a small picture around the last step's target. `note` says why when there is none. */
+  async function cropAround(
+    ctx: ToolContext,
+    t: Targeted,
+    box: DesktopBounds | undefined,
+    limits: DesktopImageLimits,
+  ): Promise<{ readonly image?: AttachmentRef; readonly note: string }> {
+    const store = ctx.images;
+    if (store === undefined) return { note: "no picture: this session has no image store" };
+    try {
+      const shot = await checkedShot(t.info, limits.maxEdge, ctx.signal);
+      if (shot === undefined)
+        return { note: "no picture: the window changed while it was captured" };
+      const bytes = Uint8Array.from(Buffer.from(shot.data, "base64"));
+      const checked = inspectImageFile(bytes, { maxEdge: limits.maxEdge });
+      if (!checked.ok) return { note: `no picture: ${checked.reason}` };
+      if (checked.mimeType !== "image/png") return { note: "no picture: the capture is a JPEG" };
+      const wb = t.info.bounds;
+      const clamp = (v: number, lo: number, hi: number): number => Math.min(Math.max(v, lo), hi);
+      let region = { left: 0, top: 0, width: 1, height: 1 };
+      if (box !== undefined && wb.w > 0 && wb.h > 0) {
+        const cw = Math.min(Math.max(box.w, DO_CROP_MIN.w), wb.w);
+        const ch = Math.min(Math.max(box.h, DO_CROP_MIN.h), wb.h);
+        const left = clamp(box.x + box.w / 2 - cw / 2, wb.x, wb.x + wb.w - cw);
+        const top = clamp(box.y + box.h / 2 - ch / 2, wb.y, wb.y + wb.h - ch);
+        region = {
+          left: (left - wb.x) / wb.w,
+          top: (top - wb.y) / wb.h,
+          width: cw / wb.w,
+          height: ch / wb.h,
+        };
+      }
+      const cropped = await cropPng(
+        bytes,
+        region,
+        Math.min(DESKTOP_DO_CROP_EDGE, limits.maxEdge),
+        limits.maxImageBytes,
+      );
+      if ("refused" in cropped) return { note: `no picture: ${cropped.refused}` };
+      const put = await store.putTool({
+        variants: { high: { bytes: cropped.bytes, width: cropped.width, height: cropped.height } },
+        mimeType: "image/png",
+        label: `desktop crop ${shot.app}`,
+        transient: true,
+      });
+      if ("refused" in put) return { note: `no picture: ${put.refused}` };
+      return {
+        image: put.high.ref,
+        note: `picture: around the last step (${cropped.width}×${cropped.height})`,
+      };
+    } catch (e) {
+      const failure = helperFailureOf(e);
+      return { note: `no picture: ${desktopFailureReason(failure.code, failure.message)}` };
+    }
+  }
+
+  function createDoTool(limits: DesktopImageLimits): Tool<DoInput> {
+    return {
+      name: DESKTOP_DO_TOOL_NAME,
+      description: `Several steps in ONE window in one call — prefer it whenever you know the next steps. Each step names a "node" from the last ${DESKTOP_TREE_TOOL_NAME} (preferred: works in the background) or a point "at" in the last ${DESKTOP_SHOT_TOOL_NAME}. Steps: click, double, right, scroll (node or at), type (text; with "node" it REPLACES that field's value), keys (plain or lease-covered chords only; any other chord goes alone through ${DESKTOP_KEYS_TOOL_NAME}); "wait" is milliseconds to let the app react before a step. At most ${DESKTOP_DO_MAX_STEPS} steps. Stops at the first failure or when the window changes unexpectedly (closed, moved, a new window of the app), and returns what changed in the window's elements — no ${DESKTOP_TREE_TOOL_NAME} or ${DESKTOP_SHOT_TOOL_NAME} needed after it; "crop" adds a small picture around the last step. Indexes in the result are the new tree's. Not for a terminal, an editor or a browser window (use the single tools there). ${DESKTOP_BACKGROUND} ${DESKTOP_AUTO_ON} ${NOT_FROM_USER}`,
+      inputSchema: z.object({
+        window: z.string().min(1).describe("A window id from desktop_windows."),
+        steps: z
+          .array(
+            z.object({
+              do: z.enum(["click", "double", "right", "type", "keys", "scroll"]),
+              node: z.number().int().nonnegative().optional(),
+              at: PointSchema.optional(),
+              text: z.string().max(DESKTOP_TYPE_MAX_CHARS).optional(),
+              keys: z.string().optional(),
+              delta: PointSchema.optional(),
+              wait: z.number().int().min(0).max(DESKTOP_DO_MAX_WAIT_MS).optional(),
+            }),
+          )
+          .min(1)
+          .max(DESKTOP_DO_MAX_STEPS),
+        look: z.enum(["tree", "none"]).optional(),
+        crop: z.boolean().optional(),
+      }) as unknown as z.ZodType<DoInput>,
+      permission: "none",
+      concurrency: INPUT_KEY,
+      execute: (input, ctx) =>
+        run(ctx, async () => {
+          const total = input.steps.length;
+          if (total < 1 || total > DESKTOP_DO_MAX_STEPS) {
+            return fail(`not done: 1 to ${DESKTOP_DO_MAX_STEPS} steps`);
+          }
+          const checked = prepareSteps(ctx, input.window, input.steps);
+          if ("error" in checked) return fail(`not done: ${checked.error}`);
+          const { prepared } = checked;
+          const look = input.look !== "none";
+          // D2 step 2: ONE decision for the batch. A hard chord, a closing chord, a
+          // terminal and a browser never get here, so it is the one a single
+          // desktop_type / desktop_mouse on this window would get.
+          const payload = `do ${total} step${total === 1 ? "" : "s"}: ${prepared
+            .map((p, k) => `${k + 1}) ${p.ask}`)
+            .join(" · ")}${look ? " · then read its elements" : ""}${
+            input.crop === true ? " · and take a small picture" : ""
+          }`;
+          const targeted = await targetOf(
+            ctx,
+            input.window,
+            input.steps.some((s) => s.do === "type") ? "type" : "mouse",
+            limits,
+            payload,
+            undefined,
+            undefined,
+            (w) =>
+              w.terminal === true || w.browser === true
+                ? `${DESKTOP_DO_TOOL_NAME} does not batch in a terminal, an editor or a browser: use the single tools, asked one by one`
+                : undefined,
+          );
+          if ("error" in targeted) return targeted.error;
+          const first = await armedFor(ctx, targeted);
+          if ("error" in first) return first.error;
+          const id = targeted.info.id;
+          const app = net(targeted.info.app);
+          const lines: string[] = [];
+          let ran = 0;
+          let dead = false;
+          let gone = false;
+          let aborted = false;
+          for (const [k, step] of prepared.entries()) {
+            const n = k + 1;
+            if (step.wait > 0) await sleep(step.wait);
+            let armed = first;
+            try {
+              if (ctx.signal?.aborted === true) {
+                lines.push(`${n} ✗ stopped: aborted`);
+                aborted = true;
+                break;
+              }
+              if (k > 0) {
+                if (!first.oneShot && options.leases?.tokenOf(ctx.sessionId) !== first.token) {
+                  lines.push(`${n} ✗ stopped: stopped by the user`);
+                  dead = true;
+                  break;
+                }
+                const change = await changeSince(ctx, targeted);
+                if (change !== undefined) {
+                  lines.push(`${n} ✗ stopped: ${change.stop}`);
+                  gone = change.gone;
+                  break;
+                }
+                // OD2: Windows consumes a one-shot on its first use, so each later
+                // step arms its own — the same turn, so a stop still revokes it.
+                if (first.oneShot) {
+                  const token = await options.leases?.armOnce(
+                    ctx.sessionId,
+                    targeted.window,
+                    DESKTOP_ONCE_MS,
+                    targeted.decided.turnId,
+                  );
+                  if (token === undefined) {
+                    lines.push(`${n} ✗ stopped: no lease store`);
+                    break;
+                  }
+                  armed = { token, oneShot: true };
+                }
+              }
+              const reply = await act(ctx, armed, "input", {
+                token: armed.token,
+                window: id,
+                input: step.input,
+                ...expectOf(ctx, id, step.from),
+              });
+              lines.push(`${n} ✓ ${step.said} (window ${id})${pathNote(reply)}`);
+              ran += 1;
+            } catch (e) {
+              const failure = helperFailureOf(e);
+              lines.push(`${n} ✗ ${desktopFailureReason(failure.code, failure.message)}`);
+              dead = endsLease(e);
+              gone = failure.code === "no_such_window";
+              aborted = ctx.signal?.aborted === true;
+              break;
+            }
+          }
+          if (first.oneShot) options.leases?.disarm(first.token);
+          const head = `did ${ran} of ${total} step${total === 1 ? "" : "s"} in ${app} (window ${id}):`;
+          const parts = [head, ...lines];
+          let image: AttachmentRef | undefined;
+          if (!dead && !gone && !aborted) {
+            if (look) parts.push(await observeTree(ctx, targeted));
+            if (input.crop === true) {
+              const last = [...prepared.slice(0, Math.max(ran, 1))].reverse().find((p) => p.box);
+              const cropped = await cropAround(ctx, targeted, last?.box, limits);
+              parts.push(cropped.note);
+              image = cropped.image;
+            }
+          }
+          return {
+            content: `${untrustedDesktopFrame(targeted.info.app)}\n${cap(parts.join("\n"))}`,
+            ...(ran === 0 ? { isError: true } : {}),
+            ...(image !== undefined ? { image } : {}),
           };
         }),
     };
@@ -1958,6 +2408,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
         createTypeTool(limits),
         createKeysTool(limits),
         createMouseTool(limits),
+        createDoTool(limits),
         createFocusTool(limits),
         createLaunchTool(limits),
         createCloseTool(limits),
