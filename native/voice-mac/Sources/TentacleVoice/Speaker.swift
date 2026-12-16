@@ -228,8 +228,32 @@ public final class SystemSynth: NSObject, SpeechSynth, @unchecked Sendable {
     private var synthesizer = AVSpeechSynthesizer()
     private let lock = NSLock()
 
+    /// `--tts-voice IDENTIFIER` (`voice.ttsVoice`): used for the language it speaks; the
+    /// other language keeps the system voice. Set once from argv, before the loop.
+    nonisolated(unsafe) public static var voiceIdentifier: String?
+    /// `--tts-rate R` (`voice.ttsRate`, 1 = normal), clamped to 0.5...2 here too.
+    nonisolated(unsafe) public static var rate: Double = 1
+
+    /// The installed voice for `identifier`, or nil (the caller reports `voice_missing`).
+    public static func installedVoice(_ identifier: String) -> AVSpeechSynthesisVoice? {
+        AVSpeechSynthesisVoice(identifier: identifier)
+    }
+
+    /// AVSpeech's rate scale is not linear: 1 maps to the default, the range to min/max.
+    static func utteranceRate(_ rate: Double) -> Float {
+        let clamped = min(2, max(0.5, rate))
+        let base = AVSpeechUtteranceDefaultSpeechRate
+        return clamped >= 1
+            ? base + Float(clamped - 1) * (AVSpeechUtteranceMaximumSpeechRate - base)
+            : base - Float(1 - clamped) * 2 * (base - AVSpeechUtteranceMinimumSpeechRate)
+    }
+
     private static func voice(_ lang: Language) -> AVSpeechSynthesisVoice? {
-        AVSpeechSynthesisVoice(language: lang == .it ? "it-IT" : "en-US")
+        let tag = lang == .it ? "it" : "en"
+        if let id = voiceIdentifier, let chosen = installedVoice(id), chosen.language.hasPrefix(tag) {
+            return chosen
+        }
+        return AVSpeechSynthesisVoice(language: lang == .it ? "it-IT" : "en-US")
     }
 
     public func hasVoice(_ lang: Language) -> Bool { Self.voice(lang) != nil }
@@ -261,6 +285,7 @@ public final class SystemSynth: NSObject, SpeechSynth, @unchecked Sendable {
         }
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = voice
+        utterance.rate = Self.utteranceRate(Self.rate)
         lock.lock()
         let synth = synthesizer
         lock.unlock()

@@ -40,7 +40,7 @@ export function localSession(agent: Agent): SessionController {
   return {
     send: (prompt, signal, opts) => inner.send(prompt, signal, opts),
     compact: (signal) => inner.compact(signal),
-    enqueue: (text) => inner.enqueue(text),
+    enqueue: (text, _id, voice) => inner.enqueue(text, voice),
     // In place, on the one history a local session has — which is what
     // `clearConversation` does (it keeps the session, its jobs and sub-agents).
     clear: () => Promise.resolve(inner.clearConversation()),

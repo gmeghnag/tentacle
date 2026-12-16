@@ -117,6 +117,7 @@ describe("S0 command smoke: every built-in command answers", () => {
       "/workflow",
       "/agents",
       "/settings",
+      "/voice",
       "/quit",
     ]);
   });
@@ -125,9 +126,9 @@ describe("S0 command smoke: every built-in command answers", () => {
     const t = await mount(fake());
     await t.line("/help");
     // The frame is the visible window of the transcript: the LAST rows are what
-    // it can show, and `/browser` is the newest built-in (the first ones scroll out).
+    // it can show, and `/voice` is the newest built-in (the first ones scroll out).
     expect(t.frame()).toContain("/browser");
-    expect(t.frame()).toContain("/tokens");
+    expect(t.frame()).toContain("/voice");
     t.app.unmount();
   });
 

@@ -103,6 +103,8 @@ export interface CommandContext {
   readonly run: (text: string, opts?: { readonly skill?: string }) => Promise<void>;
   /** `/quit`'s decision and its confirmation (`quitCommandStep`). */
   readonly requestQuit: (confirmed: boolean) => void;
+  /** `/voice`: the voice conversation mode on or off (the notice when unavailable). */
+  readonly toggleVoiceConversation: () => void;
   /** `/compact`'s machinery: an App-level driver (it owns the compaction refs, plan M5). */
   readonly startCompaction: () => void;
   /** `/clear`'s machinery: an App-level driver (it owns the clear refs, plan M5). */

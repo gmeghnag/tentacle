@@ -7,7 +7,7 @@ import {
   wakeStep,
   warning,
 } from "@tentacle/core";
-import type { DocumentContent, MessageAttachmentBlocks } from "@tentacle/protocol";
+import type { DocumentContent, MessageAttachmentBlocks, VoiceTurn } from "@tentacle/protocol";
 /**
  * The TURN DRIVER (docs/feat/app-decomposition.md S9a): how one turn of the
  * session is started, streamed into the transcript, stopped, handed over to a
@@ -118,6 +118,8 @@ import {
   needsWarm,
   refusedBeforeStart,
 } from "./turn-feed.ts";
+import type { AdapterInput } from "./voice-conversation.ts";
+import { tapEvent, tapStart } from "./voice-tap.ts";
 
 /**
  * `text` with the hop's pending line in front (review M7). The line is the laptop's
@@ -234,6 +236,8 @@ export type RunTurn = (
     /** The chips whose refs those are: their `[image: …]` rows and a restore. */
     images?: readonly AttachedImage[];
     steer?: boolean;
+    /** The turn came from the voice conversation mode (a send or a steer). */
+    voice?: VoiceTurn;
   },
 ) => Promise<void>;
 
@@ -250,6 +254,8 @@ export type RunRef = (
     skill?: string;
     attachments?: readonly AttachmentRef[];
     images?: readonly AttachedImage[];
+    steer?: boolean;
+    voice?: VoiceTurn;
   },
 ) => void;
 
@@ -372,6 +378,11 @@ export interface TurnHost {
    * owner at the turn's end. Absent where no `hop` prop is (D8's other origins).
    */
   readonly hopTurn?: HopTurnPort;
+  /**
+   * The voice conversation mode's turn tap (docs/feat/voice-tui-conversation.md):
+   * every streamed turn's text / tool / end, as adapter inputs. Absent → none.
+   */
+  readonly voiceTap?: (input: AdapterInput) => void;
   /** The model name the error hint reads (`remote` means the daemon's model). */
   readonly model: string;
   /** A `context_reset` re-reads the skills (`skills-sync.ts`'s one settle). */
@@ -484,6 +495,7 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
     exit,
     runRef,
     hopTurn,
+    voiceTap,
   } = host;
 
   // The ids a send-now ever took: a late enqueue refusal of one says nothing.
@@ -660,6 +672,7 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
         foreignRef.current = controller;
       }
       let handedOff = !opts.successor;
+      let voiceTapState = tapStart(crypto.randomUUID());
       // Anything but an `unsupported` notice streamed: the daemon ran this turn.
       let streamed = false;
       // The model renewed its context: its skill set changed with it.
@@ -678,6 +691,16 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
           // foreign one — its owner is asked on their own terminal) and asks at the
           // turn's end. Nothing is decided in this component.
           hopTurn?.event(event, opts.own !== undefined && opts.foreign !== true);
+          if (voiceTap !== undefined) {
+            const step = tapEvent(
+              voiceTapState,
+              event,
+              opts.own !== undefined && opts.foreign !== true,
+              Date.now(),
+            );
+            voiceTapState = step.tap;
+            for (const input of step.inputs) voiceTap(input);
+          }
           if (!handedOff && event.type !== "unsupported") {
             handedOff = true;
             setRows(handOff); // the sent texts are its prompt now
@@ -917,6 +940,7 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
       wakeIfPending,
       wakeRef,
       hopTurn,
+      voiceTap,
     ],
   );
   streamTurnRef.current = streamTurn;
@@ -948,6 +972,8 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
         hopWake?: boolean;
         /** Queue it as a steer if the turn still runs (docs/feat/attachments-mid-turn.md). */
         steer?: boolean;
+        /** The turn came from the voice conversation mode. */
+        voice?: VoiceTurn;
       },
     ) => {
       const session = sessionRef.current;
@@ -980,7 +1006,7 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
           await session.enqueue(
             text,
             id,
-            undefined,
+            opts.voice,
             blocks.length > 0 ? (blocks as MessageAttachmentBlocks) : undefined,
           );
           enqueuePendingRef.current.delete(id);
@@ -1073,6 +1099,7 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
         ...(opts?.documents !== undefined && opts.documents.length > 0
           ? { documents: opts.documents }
           : {}),
+        ...(opts?.voice !== undefined ? { voice: opts.voice } : {}),
       };
       await streamTurn(
         () =>

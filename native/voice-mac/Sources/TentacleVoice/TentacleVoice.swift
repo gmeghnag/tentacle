@@ -25,6 +25,10 @@ struct CaptureOptions {
     /// on a Bluetooth headset (owner's run 16/12). `half`/`full` force it; `full`
     /// still degrades to half when no echo canceller runs on a non-headset route.
     var duplex: DuplexMode = .auto
+    /// `--bargein-floor DBFS` (`voice.bargeInThreshold`): nil = the route's own floor.
+    var bargeInFloor: Double?
+    /// `--earcon off` (`voice.earcon`): parsed; the stop cue itself is not played yet.
+    var earcon: Bool = true
     /// Parsed once from argv, in `main`, before the protocol loop starts.
     static var current = CaptureOptions()
 }
@@ -67,6 +71,8 @@ final class WindowObserver: @unchecked Sendable {
     }
 
     private var floorBluetooth: Bool?
+    /// `--bargein-floor`: overrides the route's own floor when set.
+    var floorOverride: Double?
 
     func window(ms: Int, dbfs: Double, speech: Double, fullDuplex: Bool, bluetooth: Bool, speaker: Speaker) {
         let playing = speaker.isPlaying
@@ -74,7 +80,8 @@ final class WindowObserver: @unchecked Sendable {
         if floorBluetooth != bluetooth {
             // The level floor follows the route (AirPods mic is quieter).
             floorBluetooth = bluetooth
-            gate = BargeInGate(levelFloorDbfs: RoutePolicy.levelFloor(bluetooth: bluetooth))
+            gate = BargeInGate(
+                levelFloorDbfs: floorOverride ?? RoutePolicy.levelFloor(bluetooth: bluetooth))
         }
         let id = listenId
         var announce = false
@@ -250,7 +257,7 @@ func runProtocolSync() -> Int32 {
     // `voice.maxSeconds` cap and the auto-stop fold all read zero (Review
     // round 1, HIGH 3).
     var levelClock = 0.0
-    let op = CaptureOptions.current
+    var op = CaptureOptions.current
     // The live analyzer of the dictation in flight (docs/feat/voice-live-transcript.md),
     // nil when none could be opened — then `stop` takes the batch path, which
     // owns every error the TUI explains, exactly as before.
@@ -261,22 +268,23 @@ func runProtocolSync() -> Int32 {
     let player = PlayerNodeOut()
     capture.playerNode = player.node
     let speaker = Speaker(synth: SystemSynth(), player: player, emit: { write($0) })
-    capture.onRoute = { reason, vp, output in
-        // A route change drops the playback queue with `hush` semantics.
-        if reason == "config_change" { speaker.hush() }
-        write(.route(reason: reason, vp: vp, output: output))
-    }
-    capture.onError = { fail($0, id: nil) }
     // Duplex follows the CURRENT route (auto: headset full, speakers half; a failed
     // echo canceller on a non-headset route degrades full to half, never to no voice).
     let isFull: () -> Bool = {
         RoutePolicy.fullDuplex(
             requested: op.duplex, bluetooth: capture.bluetoothRoute, vpActive: capture.voiceProcessingActive)
     }
+    capture.onRoute = { reason, vp, output in
+        // A route change drops the playback queue with `hush` semantics.
+        if reason == "config_change" { speaker.hush() }
+        write(.route(reason: reason, vp: vp, output: output, duplex: isFull() ? "full" : "half"))
+    }
+    capture.onError = { fail($0, id: nil) }
     capture.muted = { speaker.isPlaying && !isFull() }
     // Only a CONTINUOUS listen emits `utter`, and (full duplex) runs the gate.
     var continuous = false
     let observer = WindowObserver()
+    observer.floorOverride = op.bargeInFloor
     capture.onWindow = { ms, dbfs, speech in
         observer.window(
             ms: ms, dbfs: dbfs, speech: speech, fullDuplex: isFull(),
@@ -286,6 +294,9 @@ func runProtocolSync() -> Int32 {
     speaker.warmUp()
 
     write(.ready(engine: Transcriber.engineName(), device: Capture.currentInputName(preferred: op.input)))
+    if let id = SystemSynth.voiceIdentifier, SystemSynth.installedVoice(id) == nil {
+        write(.error(id: nil, code: .voiceMissing, message: "voice \(id) is not installed"))
+    }
 
     let source = LineSource()
     poll: while true {
@@ -352,6 +363,14 @@ func runProtocolSync() -> Int32 {
                 case .hush:
                     speaker.hush()
 
+                case let .duplex(mode):
+                    op.duplex = mode
+                    if session != nil {
+                        write(.route(
+                            reason: "duplex", vp: capture.voiceProcessingActive, output: capture.deviceName,
+                            duplex: isFull() ? "full" : "half"))
+                    }
+
                 case let .unlisten(id):
                     guard let live = session, live.id == id, continuous else { continue }
                     speaker.hush()
@@ -382,7 +401,7 @@ func runProtocolSync() -> Int32 {
                     session = Session(id: id, startedAt: Date(), language: lang)
                     audioMs = 0
                     audioQueue.sync { captured = [] }
-                    write(.listening(id: id, device: capture.deviceName))
+                    write(.listening(id: id, device: capture.deviceName, duplex: isFull() ? "full" : "half"))
                     // Opened AFTER `listening`: the tap is already filling the
                     // take, so nothing said meanwhile is lost (the feed starts
                     // at sample 0). A failure is silent here on purpose.
@@ -724,6 +743,24 @@ struct TentacleVoice {
         // `--duplex half|full` (default half, see `CaptureOptions.fullDuplex`).
         if let index = args.firstIndex(of: "--duplex"), index + 1 < args.count {
             CaptureOptions.current.duplex = DuplexMode(argument: args[index + 1])
+            args.removeSubrange(index...(index + 1))
+        }
+        // v3 flags (`voice.ttsVoice`, `ttsRate`, `bargeInThreshold`, `earcon`): every
+        // one is stripped here, so none can reach the mode switch as `args.first`.
+        if let index = args.firstIndex(of: "--tts-voice"), index + 1 < args.count {
+            SystemSynth.voiceIdentifier = args[index + 1]
+            args.removeSubrange(index...(index + 1))
+        }
+        if let index = args.firstIndex(of: "--tts-rate"), index + 1 < args.count {
+            SystemSynth.rate = Double(args[index + 1]) ?? 1
+            args.removeSubrange(index...(index + 1))
+        }
+        if let index = args.firstIndex(of: "--bargein-floor"), index + 1 < args.count {
+            CaptureOptions.current.bargeInFloor = Double(args[index + 1])
+            args.removeSubrange(index...(index + 1))
+        }
+        if let index = args.firstIndex(of: "--earcon"), index + 1 < args.count {
+            CaptureOptions.current.earcon = args[index + 1] != "off"
             args.removeSubrange(index...(index + 1))
         }
         if args.contains("--no-voice-processing") {

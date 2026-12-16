@@ -37,6 +37,7 @@ import {
   type VoiceModel,
   type VoiceUnavailableReason,
   errorNotice,
+  unavailableNotice,
   voiceAvailability,
   voiceInit,
   voiceStep,
@@ -284,6 +285,13 @@ export function useVoice(options: UseVoiceOptions): VoiceHandle {
   }
 
   const toggleConversation = useCallback(() => {
+    // Unavailable here (disabled, SSH, not a Mac): always say why, never spawn. An
+    // explicit `/voice` is owed an answer every time, unlike the dictation key's one.
+    const unavailable = modelRef.current.unavailable;
+    if (unavailable !== null) {
+      optionsRef.current.notice(info(unavailableNotice(unavailable)));
+      return;
+    }
     if (conversationActive(conversationRef.current)) {
       pendingOnRef.current = false;
       feedRef.current({ kind: "toggle", atMs: Date.now() });
