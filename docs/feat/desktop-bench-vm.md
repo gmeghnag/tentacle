@@ -179,3 +179,28 @@ Reviewer attacks: the outside-guard watch list (can a task change something it d
 ### Owner questions
 
 None. Nothing here weakens an AGENTS §7 trust rule: the bench adds no product code path, no protocol or persistence change, and its client-side ask policy is default-deny and lives only in `scripts/`.
+
+## Review
+
+*— claude-opus-5-5, 2026-12-16* (fresh context; a different family member from the executor, so some blind spots may be shared)
+
+**Verdict: PASS (APPROVE-WITH-NITS).** The task stays in `execution`: the live baseline and live use are not done.
+
+Gate: `bun test scripts/test/desktop-bench-*` 58 pass / 0 fail; `bun run lint` clean; `bun run typecheck` clean. I did not re-run the full suite. Privacy grep of the diff: no owner IP, user name, host name or key path (only `127.0.0.1` and the doc-range `192.0.2.1` in a test).
+
+Findings (LOW only):
+1. `cli.ts:106` — `--in-vm` is a public flag that lets `needs:"vm"` tasks pass the host guard on the bench Mac itself. It still needs the marker and env, and the NSGlobalDomain digest would flag the change as unsafe afterwards, so this is operator error, not an escape. Consider rejecting `--in-vm` unless an ssh env marker is present.
+2. `cli.ts:76` — `--vm-cleanup` runs before the host guard. It only deletes VMs with the `tentacle-bench-` prefix, but it can also delete a VM that a concurrent run is using.
+3. `cli.ts:217` — `model` is interpolated unescaped into the ssh command line. It comes from the operator's own CLI args.
+4. `prices.json` is empty, so every `costUsd` is null (the executor flagged this as PARTIAL).
+5. `runtime-driver.ts`, the OSA/PDFKit probes and the Tart path are unverified live. The executor says so honestly.
+
+Attacks tried:
+- Default-deny policy (`policy.ts`): anything that is not `desktop_action`, an app outside `task.apps`, `display_capture`, or an ask with no app is denied. Held.
+- Host guard (`host-guard.ts`, `cli.ts:100-111`): marker, env and no vm tasks without `--vm` are all checked before any runtime is opened. Held.
+- Sandbox: `assertInside` uses realpath and `resetSandbox` only deletes inside the sandbox. Held.
+- `runner.ts`: the broker is built once and handed over (single-broker invariant); the reset and quit run in `finally`. Held.
+- Watch-list blind spot: only the top level of `Library/Preferences` plus a few directories are watched. This is accepted in the plan.
+- Mutation: I did not re-run mutations myself (my attempt aborted before changing anything; tree clean). I rely on the executor's five recorded mutations plus the passing suite.
+
+How the executor behaved: honest about drift, the missing live run and the empty prices; the tests were written after the modules, not red first.
