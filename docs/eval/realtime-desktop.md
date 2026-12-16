@@ -539,6 +539,12 @@ Mockups, set 1: A (recommended) puts a chip at the target plus a phone bottom ro
    **Recommendation: Sì.**
    **Owner 2026-12-16: «Sì, non salvarle»**: fast-lane desktop frames are not persisted on `serve`; only frames the person explicitly asks for are kept.
 
+7. **Access scope (asked after Q6).** «Per-app o tutto il PC?» Recommendation: two modes by presence. **Owner 2026-12-16: «Sì, due modalità».**
+   - **The person is at the Mac:** whole-PC access with ONE consent for a duration, given at the Mac or on the phone. No per-app asks. These stay: neverCapture apps (never touched), the risk countdown (Q3), pause on the person's input (Q2), the always-visible indicator and the kill switches.
+   - **Remote or unattended** (phone-driven while away, schedules, wake-ups): per-app grants as today.
+   - The planner defines "at the Mac", e.g. recent local input or a session started locally, and when the mode drops back to per-app.
+   - New slice `desktop-whole-pc`, after `desktop-person-pause` (it reuses its presence detection).
+
 ### Repro (passive probes, 2026-12-16)
 
 The scripts live in `.tentacle/tmp/eval-realtime-desktop/` (gitignored).
