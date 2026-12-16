@@ -926,3 +926,56 @@ test("v2e: the replay is the same table as the live turn - one shape", () => {
   expect(failed.status).toBe("failed");
   expect(failed.rawOutput).toMatchObject({ tool: "fs_write", isError: true });
 });
+
+const chunkTexts = (updates: unknown[]): string =>
+  updates.map((u) => (u as { content: { text: string } }).content.text).join("");
+
+test("streamed text and reasoning keep their spaces and newlines across deltas", () => {
+  const deltas = ["Ecco", " cosa", " vedo\n\n", "**Cartelle:**"];
+  const state = newMapState(false);
+  const text = deltas.flatMap((delta) => eventToUpdates({ type: "text", delta }, state));
+  expect(chunkTexts(text)).toBe("Ecco cosa vedo\n\n**Cartelle:**");
+  const thought = deltas.flatMap((delta) => eventToUpdates({ type: "reasoning", delta }, state));
+  expect(thought.every((u) => u.sessionUpdate === "agent_thought_chunk")).toBe(true);
+  expect(chunkTexts(thought)).toBe("Ecco cosa vedo\n\n**Cartelle:**");
+});
+
+test("streamed text drops control and bidi characters but keeps newline and tab", () => {
+  const out = eventToUpdates(
+    { type: "text", delta: "a‮b​c\u001bd\u0085e\rf\u007fg\nh\ti" },
+    newMapState(false),
+  );
+  expect(chunkTexts(out)).toBe("abcdefg\nh\ti");
+});
+
+test("a delta of only a bidi character emits nothing; a long delta is whole", () => {
+  const state = newMapState(false);
+  expect(eventToUpdates({ type: "text", delta: "‮" }, state)).toEqual([]);
+  expect(eventToUpdates({ type: "reasoning", delta: "​" }, state)).toEqual([]);
+  const long = "x".repeat(5000);
+  expect(chunkTexts(eventToUpdates({ type: "text", delta: long }, newMapState(false)))).toBe(long);
+});
+
+test("history replay keeps newlines of user and assistant messages", () => {
+  const out = historyUpdates(
+    [
+      { role: "user", content: "one\ntwo" },
+      { role: "assistant", content: "a\n\nb" },
+    ],
+    newMapState(false),
+  );
+  const user = out.find((u) => u.sessionUpdate === "user_message_chunk");
+  expect(user).toMatchObject({ content: { text: "one\ntwo" } });
+  const assistant = out.find((u) => u.sessionUpdate === "agent_message_chunk");
+  expect(assistant).toMatchObject({ content: { text: "a\n\nb" } });
+});
+
+test("out-of-turn text and the context note stay one capped line", () => {
+  const long = `a\nb ${"y".repeat(2000)}`;
+  const update = outOfTurn(long, newMapState(false)) as { content: { text: string } };
+  expect(update.content.text).not.toContain("\n");
+  expect(update.content.text.length).toBeLessThanOrEqual(1000);
+  const note = eventToUpdates({ type: "context_note", text: long } as never, newMapState(false));
+  expect(chunkTexts(note)).not.toContain("\n");
+  expect(chunkTexts(note).length).toBeLessThanOrEqual(1000);
+});
