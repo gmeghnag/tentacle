@@ -132,4 +132,25 @@ Core journey: not applicable here (single principal, helper-local); C4 owns the 
 
 ## Review
 
-*— (not started)*
+**Verdict: APPROVE-WITH-NITS** (no HIGH; two MEDIUM, both live-run-only and fixable in a follow-up or before the live run).
+
+Gate: `swift test` 56 run, 1 skipped (hardware opt-in), 0 fail; TUI voice tests 79 pass; `bun run lint` clean; `bun run typecheck` clean. Full `bun run test` not run (diff touches only voice-protocol constant + 3 voice tests).
+
+Findings:
+1. MEDIUM `Capture.swift` `routeChanged`: guard is `engine != nil`, but `stop()` never nils `engine`. A config change after `unlisten`/`stop` (AirPods connect while idle) would rebuild AND start the engine, turning the mic dot on with no listen. Guard on `engine?.isRunning` or a `capturing` flag. PLAUSIBLE (depends on whether macOS posts the notification for a stopped engine).
+2. MEDIUM `Speaker.swift` `SystemSynth.synthesize`: `current` clears only on a zero-length buffer / error. If `AVSpeechSynthesizer.write` never delivers the terminal buffer (empty/unspeakable text), `current` stays set and every later `speak` queues forever, with no `spoken` (reducer `inFlight` sticks). No watchdog. Unverified without a live run.
+3. LOW `Capture.swift` `routeChanged`: after a successful rebuild no `route{vp}` reports the new VP state (`reason: nil`); `config_change` carries the pre-rebuild `vp`. AirPods to built-in flips VP silently.
+4. LOW: `drainTimer` is never cancelled after `stop()` (10 ms wakeups while idle); `.cancel` of a continuous listen leaves `continuous`/observer `listenId` set.
+5. Privacy: no owner IP, name, host or key path added (only the pre-existing "MacBook Pro Microphone" fixture string, version bumped).
+
+Premise table: v1 messages unchanged (ProtocolV2Tests golden) TRUE; `ready.v` handshake refuses mismatch (`voice-session.test.ts`) TRUE; dictation signatures kept TRUE; single `Thread` creates the engine TRUE; Atomic SPSC ring FALSE (os_unfair_lock, declared as drift in Ring.swift, acceptable).
+
+Mutation: `BargeInGate.minWindows` 3 to 1 gave 6 of 8 gate tests red (reverted). Removing the `live(job)` check in `Speaker.startNext` stays green, an equivalent mutant (hush already clears `pending` on the queue). Tree clean after revert.
+
+Attacks tried: hush/speak ordering and epoch race (holds); deadlock between `currentSeq` (queue.sync) and the drain queue (none found); ring overrun and wrap (covered by RingTests); half-duplex tail-of-playback echo (low, unverified); `tts_failed` double `spoken` (holds, finishes once).
+
+Not verified: hardware test (`TENTACLE_VOICE_HW=1`) and the live run are the executor's open items, so the task stays in `execution`.
+
+Executor: honest about drift and the unverified live part. Reviewer is the same model family as the executor (claude-sonnet-5-5 vs opus), fresh context, so some blind spots are shared.
+
+*— claude-opus-5-5, 2026-12-16*
