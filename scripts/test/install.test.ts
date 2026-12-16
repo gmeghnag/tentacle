@@ -86,6 +86,30 @@ async function install(env: Record<string, string> = {}): Promise<{ code: number
   return { code: await p.exited, out };
 }
 
+// A failed install must say WHY in the test output: the script's own message is
+// the only evidence a gate run leaves behind (a bare `toBe(0)` throws it away).
+function expectInstalled(r: { code: number; out: string }): void {
+  expect(r.code === 0 ? "" : `exit ${r.code}:\n${r.out}`).toBe("");
+}
+
+// `installOk` for the cases that must succeed. The fake release server lives in
+// THIS process, so a loaded suite (1962 files in parallel, two gates at once) can
+// starve the worker's own event loop under the first request: curl sees a refused
+// connection, install.sh exits 1 after ~40 ms having downloaded nothing. That is
+// the harness, not the installer, so it is retried ONCE — and only when the run
+// never reached the server, or died without printing a single line, i.e. before
+// any of the script's own logic. An installer regression always prints its reason
+// (or hits the server), so it is never retried and stays red.
+type InstallResult = { code: number; out: string };
+
+async function installOk(env: Record<string, string> = {}): Promise<InstallResult> {
+  const before = hits.length;
+  let r = await install(env);
+  if (r.code !== 0 && (hits.length === before || r.out.trim() === "")) r = await install(env);
+  expectInstalled(r);
+  return r;
+}
+
 const installed = () => join(dir, "bin", "tentacle");
 const leftovers = () =>
   existsSync(join(dir, "bin"))
@@ -102,8 +126,7 @@ describe("scripts/install.sh", () => {
     "installs the verified CLI, then hands the pod binaries to `tentacle update` for that version",
     async () => {
       publish("0.1.0");
-      const r = await install();
-      expect(r.code).toBe(0);
+      const r = await installOk();
       expect(readFileSync(installed(), "utf8")).toBe(assets[ASSET] ?? "");
       expect(updateLog()).toBe("update --version v0.1.0\n");
       expect(leftovers()).toEqual([]);
@@ -156,8 +179,7 @@ describe("scripts/install.sh", () => {
 
   onSh("TENTACLE_NO_POD_BINARIES=1 skips `tentacle update`", async () => {
     publish("0.1.0");
-    const r = await install({ TENTACLE_NO_POD_BINARIES: "1" });
-    expect(r.code).toBe(0);
+    const r = await installOk({ TENTACLE_NO_POD_BINARIES: "1" });
     expect(updateLog()).toBe("");
     expect(r.out).toContain("pod binaries skipped");
   });
@@ -207,8 +229,7 @@ describe("scripts/install.sh — the voice helper", () => {
 
   onSh("on macOS the verified helper is installed next to tentacle, executable", async () => {
     publishFor("bun-darwin-arm64", {});
-    const r = await install(mac());
-    expect(r.code).toBe(0);
+    const r = await installOk(mac());
     expect(readFileSync(installed(), "utf8")).toBe(assets["tentacle-bun-darwin-arm64"] ?? "");
     expect(readFileSync(helper(), "utf8")).toBe(assets[VOICE] ?? "");
     expect(statSync(helper()).mode & 0o111).not.toBe(0);
@@ -220,8 +241,7 @@ describe("scripts/install.sh — the voice helper", () => {
     "a release without the helper (older) installs the CLI and says so in one line",
     async () => {
       publishFor("bun-darwin-arm64", null);
-      const r = await install(mac());
-      expect(r.code).toBe(0);
+      const r = await installOk(mac());
       expect(existsSync(installed())).toBe(true);
       expect(existsSync(helper())).toBe(false);
       expect(hits).not.toContain(VOICE); // known absent from SHA256SUMS: not even requested
@@ -233,8 +253,7 @@ describe("scripts/install.sh — the voice helper", () => {
     publishFor("bun-darwin-arm64", { badSum: true });
     mkdirSync(join(dir, "bin"), { recursive: true });
     writeFileSync(helper(), "old helper");
-    const r = await install(mac());
-    expect(r.code).toBe(0);
+    const r = await installOk(mac());
     expect(existsSync(installed())).toBe(true);
     expect(readFileSync(helper(), "utf8")).toBe("old helper");
     expect(r.out).toContain("checksum mismatch for tentacle-voice-darwin");
@@ -243,8 +262,7 @@ describe("scripts/install.sh — the voice helper", () => {
 
   onSh("a helper listed but not downloadable is skipped, not fatal", async () => {
     publishFor("bun-darwin-arm64", { listedOnly: true });
-    const r = await install(mac());
-    expect(r.code).toBe(0);
+    const r = await installOk(mac());
     expect(existsSync(installed())).toBe(true);
     expect(existsSync(helper())).toBe(false);
     expect(r.out).toContain("voice helper");
@@ -253,8 +271,7 @@ describe("scripts/install.sh — the voice helper", () => {
 
   onSh("a helper that does not run here (macOS older than 26) is not installed", async () => {
     publishFor("bun-darwin-arm64", { body: voiceStub(false) });
-    const r = await install(mac());
-    expect(r.code).toBe(0);
+    const r = await installOk(mac());
     expect(existsSync(installed())).toBe(true);
     expect(existsSync(helper())).toBe(false);
     expect(r.out).toContain("macOS 26");
@@ -297,8 +314,10 @@ describe("scripts/install.sh — the voice helper", () => {
 
   onSh("on Linux the helper is never fetched, even when the release lists it", async () => {
     publishFor("bun-linux-x64", {});
-    const r = await install({ PATH: fakeUname("Linux", "x86_64"), TENTACLE_NO_POD_BINARIES: "1" });
-    expect(r.code).toBe(0);
+    const r = await installOk({
+      PATH: fakeUname("Linux", "x86_64"),
+      TENTACLE_NO_POD_BINARIES: "1",
+    });
     expect(existsSync(installed())).toBe(true);
     expect(hits).not.toContain(VOICE);
     expect(existsSync(helper())).toBe(false);
@@ -350,8 +369,7 @@ describe("scripts/install.sh — the desktop helper", () => {
 
   onSh("on macOS it is installed next to tentacle, executable", async () => {
     publishDesktop("bun-darwin-arm64", {});
-    const r = await install(mac());
-    expect(r.code).toBe(0);
+    const r = await installOk(mac());
     expect(readFileSync(helperPath(), "utf8")).toBe(desktopStub("0.1.0"));
     expect(statSync(helperPath()).mode & 0o111).not.toBe(0);
     expect(r.out).toContain(`✓ ${helperPath()}`);
@@ -366,8 +384,7 @@ describe("scripts/install.sh — the desktop helper", () => {
     writeFileSync(helperPath(), desktopStub("0.1.0"));
     chmodSync(helperPath(), 0o755);
     const before = statSync(helperPath());
-    const r = await install(mac());
-    expect(r.code).toBe(0);
+    const r = await installOk(mac());
     const after = statSync(helperPath());
     expect(after.ino).toBe(before.ino);
     expect(after.mtimeMs).toBe(before.mtimeMs);
@@ -381,15 +398,13 @@ describe("scripts/install.sh — the desktop helper", () => {
     mkdirSync(join(dir, "bin"), { recursive: true });
     writeFileSync(helperPath(), desktopStub("0.0.9"));
     chmodSync(helperPath(), 0o755);
-    const r = await install(mac());
-    expect(r.code).toBe(0);
+    const r = await installOk(mac());
     expect(readFileSync(helperPath(), "utf8")).toBe(desktopStub("0.1.0"));
   });
 
   onSh("not in this release → one line, no file, the install succeeds", async () => {
     publishDesktop("bun-darwin-arm64", null);
-    const r = await install(mac());
-    expect(r.code).toBe(0);
+    const r = await installOk(mac());
     expect(existsSync(installed())).toBe(true);
     expect(existsSync(helperPath())).toBe(false);
     expect(hits).not.toContain(DESKTOP);
@@ -400,8 +415,7 @@ describe("scripts/install.sh — the desktop helper", () => {
     publishDesktop("bun-darwin-arm64", { badSum: true });
     mkdirSync(join(dir, "bin"), { recursive: true });
     writeFileSync(helperPath(), desktopStub("0.0.1"));
-    const r = await install(mac());
-    expect(r.code).toBe(0);
+    const r = await installOk(mac());
     expect(readFileSync(helperPath(), "utf8")).toBe(desktopStub("0.0.1"));
     expect(r.out).toContain(`checksum mismatch for ${DESKTOP}`);
     expect(leftovers()).toEqual([]);
@@ -409,8 +423,7 @@ describe("scripts/install.sh — the desktop helper", () => {
 
   onSh("a helper that does not run here (macOS older than 14) is not installed", async () => {
     publishDesktop("bun-darwin-arm64", { body: "#!/bin/sh\nexit 1\n" });
-    const r = await install(mac());
-    expect(r.code).toBe(0);
+    const r = await installOk(mac());
     expect(existsSync(installed())).toBe(true);
     expect(existsSync(helperPath())).toBe(false);
     expect(r.out).toContain("macOS 14");
@@ -419,8 +432,7 @@ describe("scripts/install.sh — the desktop helper", () => {
 
   onSh("a helper of another tentacle version is skipped, not installed", async () => {
     publishDesktop("bun-darwin-arm64", { body: desktopStub("9.9.9") });
-    const r = await install(mac());
-    expect(r.code).toBe(0);
+    const r = await installOk(mac());
     expect(existsSync(helperPath())).toBe(false);
     expect(r.out).toContain("9.9.9");
     expect(leftovers()).toEqual([]);
@@ -428,8 +440,10 @@ describe("scripts/install.sh — the desktop helper", () => {
 
   onSh("on Linux nothing is fetched", async () => {
     publishDesktop("bun-linux-x64", {});
-    const r = await install({ PATH: fakeUname("Linux", "x86_64"), TENTACLE_NO_POD_BINARIES: "1" });
-    expect(r.code).toBe(0);
+    const r = await installOk({
+      PATH: fakeUname("Linux", "x86_64"),
+      TENTACLE_NO_POD_BINARIES: "1",
+    });
     expect(hits).not.toContain(DESKTOP);
     expect(existsSync(helperPath())).toBe(false);
     expect(r.out).not.toContain("desktop helper");

@@ -7,7 +7,11 @@
 import { describe, expect, test } from "bun:test";
 import { type DesktopAction, type DesktopContext, decideDesktopAction } from "@tentacle/core";
 import { DesktopLeases } from "../src/desktop-leases.ts";
-import { DesktopHelperError, type DesktopHelperOp } from "../src/desktop-wire.ts";
+import {
+  DesktopHelperError,
+  type DesktopHelperOp,
+  parseDesktopEvent,
+} from "../src/desktop-wire.ts";
 import { type DesktopLiveStartReason, createDesktopToolset } from "../src/desktop.ts";
 
 function harness(liveVideo = true) {
@@ -83,9 +87,47 @@ describe("starting a live view", () => {
     expect(await h.set.liveStart("s1", lease.id, "v=0 offer", "A")).toEqual({
       ok: true,
       answer: "v=0 answer",
+      quality: "auto",
     });
     // The window is the token's: the request names none.
     expect(h.ops("stream_start")).toEqual([{ token: lease.token, offer: "v=0 offer" }]);
+  });
+
+  // docs/feat/live-video-hd.md. Mutation: send `quality` for auto too → the
+  // `auto`/absent assertions fail; trust the request instead of the reply → the
+  // old-helper assertion fails.
+  test("`hd` reaches the helper; auto or absent sends no member", async () => {
+    const h = harness();
+    const lease = await h.open();
+    h.reply.start = async (args) => ({ answer: "v=0 answer", quality: args.quality });
+    expect(await h.set.liveStart("s1", lease.id, "o", "A", "hd")).toEqual({
+      ok: true,
+      answer: "v=0 answer",
+      quality: "hd",
+    });
+    await h.set.liveStart("s1", lease.id, "o", "A", "auto");
+    await h.set.liveStart("s1", lease.id, "o", "A");
+    expect(h.ops("stream_start")).toEqual([
+      { token: lease.token, offer: "o", quality: "hd" },
+      { token: lease.token, offer: "o" },
+      { token: lease.token, offer: "o" },
+    ]);
+  });
+
+  test("an older helper's reply (no `quality`) or a garbage one is reported `auto`", async () => {
+    const h = harness();
+    const lease = await h.open();
+    h.reply.start = async () => ({ answer: "v=0 answer" });
+    expect(await h.set.liveStart("s1", lease.id, "o", "A", "hd")).toMatchObject({
+      ok: true,
+      quality: "auto",
+    });
+    for (const garbage of ["HD", 7, null, "x"]) {
+      h.reply.start = async () => ({ answer: "v=0 answer", quality: garbage });
+      expect(await h.set.liveStart("s1", lease.id, "o", "A", "hd")).toMatchObject({
+        quality: "auto",
+      });
+    }
   });
 
   // Mutation: drop the lease-id check → a stale id streams the current lease → red.
@@ -218,6 +260,45 @@ describe("`stream` events", () => {
     expect(h.changed).toEqual(["s1", "s1", "s1"]);
     expect(h.leases.lookup("s1")?.expiresAt).toBe(expiresAt ?? Number.NaN);
     expect(h.leases.lookup("s1")?.extensions.length).toBe(0);
+  });
+
+  // live-video-hd gap 3. Mutation: ignore `format` (or report the asked quality)
+  // → the phone could show HD over an auto stream → red.
+  test("`format` reports the encoder's REAL profile + size, with no visibility change", async () => {
+    const h = harness();
+    const lease = await h.open();
+    await h.set.liveStart("s1", lease.id, "v=0", "A", "hd");
+    h.set.onHelperEvent({
+      event: "stream",
+      token: lease.token,
+      state: "format",
+      quality: "auto",
+      width: 1440,
+      height: 900,
+    });
+    expect(h.set.leaseView("s1").lease?.live).toEqual({
+      available: true,
+      quality: "auto",
+      width: 1440,
+      height: 900,
+    });
+    h.set.onHelperEvent({ event: "stream", token: lease.token, state: "visible" });
+    expect(h.set.leaseView("s1").lease?.live).toEqual({
+      available: true,
+      state: "visible",
+      quality: "auto",
+      width: 1440,
+      height: 900,
+    });
+    const odd = parseDesktopEvent(
+      `{"event":"stream","token":"t","state":"format","quality":"ultra","width":-1}`,
+    );
+    expect(odd?.state).toBe("format");
+    expect(odd?.quality).toBeUndefined();
+    expect(odd?.width).toBeUndefined();
+    // A new start is a new stream: the old report is gone.
+    await h.set.liveStart("s1", lease.id, "v=0", "A", "hd");
+    expect(h.set.leaseView("s1").lease?.live).toEqual({ available: true });
   });
 
   test("a `stream` event for an unknown token is ignored", async () => {

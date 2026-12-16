@@ -315,6 +315,28 @@ the first `send() === 0` and sends nothing after it.
 
 ---
 
+## pion/interceptor — GCC freezes when feedback is older than its 250-packet send history
+
+- **Library:** `github.com/pion/interceptor` (`pkg/gcc`, `internal/cc`)
+- **Version in use / tested:** `v0.1.41` (with `pion/webrtc/v4 v4.1.6`)
+- **Fixed in:** unknown (not checked upstream)
+
+### Symptom
+
+`gcc.SendSideBWE`'s target stops moving under heavy loss, so the encoder keeps sending its full rate. Measured on a second test Mac (docs/feat/live-video-hd.md, E4): an HD stream (20 Mbit/s ceiling) into a link cut to 4 Mbit/s held the estimate at exactly 18 784 055 bit/s for 20 s while RTCP kept arriving, and the sender kept offering 23–26 Mbit/s.
+
+### Cause (evidence, not proof)
+
+`internal/cc/feedback_adapter.go` keeps only the last 250 sent packets (`newFeedbackHistory(250)`, fixed, in an `internal` package). A TWCC report that refers to older packets finds no history entry, so `unpackRunLengthChunk` / `unpackStatusVectorChunk` skip the receive delta and the deltas misalign (or `errInvalidFeedback` aborts `WriteRTCP`). At 20 Mbit/s with ~1.2 kB packets, 250 packets are ~125 ms. Same rig, only the proxy queue changed: queue 150 ms (feedback later than ~125 ms) froze the estimate; queue 40 ms did not (the stream followed 4 then 1.5 Mbit/s, longest gap 604 ms). Moving our TWCC header-extension interceptor inside the NACK responder (so resends get fresh TWCC numbers) did not change the freeze.
+
+### Repro
+
+A pion `gcc.SendSideBWE` sender at ≥ 15 Mbit/s; a receiver whose TWCC feedback arrives > 125 ms after sending (a drop-tail queue of 150 ms on the media path is enough); cut the link to ~4 Mbit/s. `GetTargetBitrate()` stays constant.
+
+### Our side
+
+No fork. The sidecar caps the encoder target from the receiver's own RTCP loss reports (`lossGuard`, `native/media-sidecar/bitrate.go`) and limits resends to a share of the target (`rtxlimit.go`). Revisit when pion makes the history size configurable.
+
 ## AVAudioEngine — voice processing fails to start on a Bluetooth HFP route (macOS 27.2)
 
 - **Library:** `AVFoundation` (`AVAudioEngine`, `AVAudioInputNode.setVoiceProcessingEnabled(true)`)

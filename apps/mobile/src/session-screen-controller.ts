@@ -87,6 +87,7 @@ import {
   createDesktopBanner,
   pictureOf,
 } from "./desktop-lease-view.ts";
+import type { LiveQualityHolder } from "./live-quality-store.ts";
 import {
   type ModelSheetState,
   type ModelSheetView,
@@ -481,6 +482,8 @@ export interface SessionScreenDeps {
   readonly archived: boolean;
   readonly title: string;
   readonly project: string;
+  /** The live view's «Qualità» choice (docs/feat/live-video-hd.md); absent = always auto. */
+  readonly liveQuality?: LiveQualityHolder;
   /**
    * The session's working folder as the tapped list row knew it (`SessionRoute.cwd`).
    * Absent → the screen asks `session/list` once after an attach
@@ -589,7 +592,7 @@ export interface SessionScreenController {
   /** The desktop banner's chevron and buttons (+10 min is a tap's alone). */
   readonly desktop: Pick<
     DesktopBanner,
-    "toggle" | "stop" | "extend" | "setExtendMinutes" | "liveOffer" | "liveEvent"
+    "toggle" | "stop" | "extend" | "setExtendMinutes" | "liveOffer" | "liveEvent" | "setLiveQuality"
   >;
   /** Session info opened: start every pull (F1–F5 live in the controller). */
   openInfo(): Promise<void>;
@@ -815,7 +818,12 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
   let handle: SendableHandle | null = null;
   /** Preview pulls waiting for the attach: an ask can be replayed during it. */
   const onAttached = new Set<(session: SendableHandle) => void>();
-  const desktopBanner = createDesktopBanner({ now: deps.now, onChange: () => emit() });
+  const desktopBanner = createDesktopBanner({
+    now: deps.now,
+    onChange: () => emit(),
+    ...(deps.liveQuality === undefined ? {} : { liveQuality: deps.liveQuality }),
+  });
+  void deps.liveQuality?.load().then(() => emit());
   const pullPreview = async (requestId: string): Promise<string | null> => {
     const session = handle ?? (await new Promise<SendableHandle>((r) => onAttached.add(r)));
     const result = await session.desktopThumbnail?.({ kind: "ask", id: requestId });

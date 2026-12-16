@@ -1317,8 +1317,9 @@ export class RemoteSession implements SessionStreamListener {
   desktopLiveStart(
     leaseId: string,
     offer: string,
+    quality?: "auto" | "hd",
   ): Promise<DesktopLiveStartResult | { ok: false; reason: string }> {
-    return this.desktopCall((id) => this.client.desktopLiveStart(id, leaseId, offer));
+    return this.desktopCall((id) => this.client.desktopLiveStart(id, leaseId, offer, quality));
   }
 
   /** The live view's ICE servers (docs/feat/live-lv4.md), asked before the offer. */

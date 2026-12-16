@@ -17,6 +17,7 @@ import {
 } from "@tentacle/protocol";
 import type { LiveIceServer } from "./desktop-live-page.ts";
 import { sanitizeDisplay } from "./display-text.ts";
+import type { LiveQuality, LiveQualityHolder } from "./live-quality-store.ts";
 
 /** How often the live thumbnail is pulled while someone looks. */
 export const DESKTOP_POLL_MS = 3_000;
@@ -83,6 +84,7 @@ export interface DesktopBannerSession {
   desktopLiveStart(
     leaseId: string,
     offer: string,
+    quality?: LiveQuality,
   ): Promise<DesktopLiveStartResult | { ok: false; reason: string }>;
   desktopLiveStop(leaseId: string): Promise<{ ok: boolean; reason?: string }>;
   /** The live view's ICE servers (docs/feat/live-lv4.md), asked BEFORE the page mounts. */
@@ -109,6 +111,13 @@ export interface DesktopLiveView {
   readonly size: { readonly w: number; readonly h: number } | null;
   /** Our relay's ICE servers for this attempt (`[]` = host only); fixed once `mount`. */
   readonly iceServers: readonly LiveIceServer[];
+  /** The person's «Qualità» choice (docs/feat/live-video-hd.md). */
+  readonly quality: LiveQuality;
+  /**
+   * What the Mac APPLIED for this attempt (the start's result; a reply without
+   * the member is `auto`); `null` until it answered.
+   */
+  readonly appliedQuality: LiveQuality | null;
 }
 
 /** What the page (or the WebView around it) reports to the banner. */
@@ -218,6 +227,8 @@ export interface DesktopBannerDeps {
   readonly now: () => number;
   readonly onChange: () => void;
   readonly schedule?: (fn: () => void, ms: number) => { cancel(): void };
+  /** The live view's quality choice; absent = always `auto`, nothing to switch. */
+  readonly liveQuality?: LiveQualityHolder;
 }
 
 export interface DesktopBanner {
@@ -230,6 +241,12 @@ export interface DesktopBanner {
   liveOffer(attempt: number, sdp: string): void;
   /** The page's (or the WebView's) report for this attempt. */
   liveEvent(attempt: number, event: DesktopLiveEvent): void;
+  /**
+   * «Qualità» (docs/feat/live-video-hd.md): adopt the choice and, while a live
+   * view runs, restart it with a new offer (the latest start wins on the Mac).
+   * A store write that fails keeps the choice for this run.
+   */
+  setLiveQuality(quality: LiveQuality): Promise<void>;
   /** The banner's tap / chevron. View state only; a new lease starts compact. */
   toggle(): void;
   stop(leaseId: string): Promise<void>;
@@ -281,6 +298,9 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
   let startState: "none" | "inflight" | "done" = "none";
   let liveAnswer: { attempt: number; sdp: string } | null = null;
   let liveSize: { w: number; h: number } | null = null;
+  /** The quality this attempt asked for, and what the Mac said it applied. */
+  let attemptQuality: LiveQuality = "auto";
+  let appliedQuality: LiveQuality | null = null;
   let failStatus: DesktopLiveStatus | null = null;
   let iceTimer: { cancel(): void } | null = null;
   let graceTimer: { cancel(): void } | null = null;
@@ -375,6 +395,7 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
     liveMode = "off";
     liveAnswer = null;
     liveSize = null;
+    appliedQuality = null;
     failStatus = null;
     iceState = "ready";
     iceServers = [];
@@ -399,6 +420,7 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
       attemptNo += 1;
       attemptLease = lease()?.leaseId ?? "";
       attemptSession = session;
+      attemptQuality = deps.liveQuality?.current() ?? "auto";
       startState = "none";
       liveMode = "starting";
       fetchIce(attemptNo);
@@ -432,6 +454,10 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
       answer: mounted ? liveAnswer : null,
       size: mounted ? liveSize : null,
       iceServers: mounted && iceState === "ready" ? iceServers : [],
+      quality: deps.liveQuality?.current() ?? "auto",
+      // The encoder's REAL profile (a step-down to auto is reported) wins over
+      // the start reply's, which names the profile the Mac began with.
+      appliedQuality: mounted ? (lease()?.live?.quality ?? appliedQuality) : null,
     };
   }
   const isCurrent = (attempt: number): boolean =>
@@ -454,7 +480,13 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
     }
     const leaseId = attemptLease;
     startState = "inflight";
-    from.desktopLiveStart(leaseId, sdp).then(
+    // Only HD is named: an auto start is the call an older daemon already knows.
+    const asked = attemptQuality === "hd" ? "hd" : undefined;
+    const started =
+      asked === undefined
+        ? from.desktopLiveStart(leaseId, sdp)
+        : from.desktopLiveStart(leaseId, sdp, asked);
+    started.then(
       (result) => {
         if (!isCurrent(attempt) || startState !== "inflight") {
           // Cancelled while the request was out: the stream it opened is stopped, its answer dropped.
@@ -464,6 +496,8 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
         if (result.ok && typeof result.answer === "string" && result.answer.length > 0) {
           startState = "done";
           liveAnswer = { attempt, sdp: result.answer };
+          // The Mac's word, not our ask: a reply without it is `auto`.
+          appliedQuality = result.quality === "hd" ? "hd" : "auto";
           iceTimer = schedule(
             () => {
               iceTimer = null;
@@ -661,6 +695,22 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
     },
     liveOffer,
     liveEvent,
+    async setLiveQuality(quality) {
+      const holder = deps.liveQuality;
+      if (holder === undefined || disposed) return;
+      const changed = holder.current() !== quality;
+      // The holder adopts the choice before it writes, so a store error still
+      // leaves this run on the person's pick (the rejection is swallowed here).
+      const saved = holder.set(quality).catch(() => {});
+      if (changed && liveMode !== "off") {
+        // A new start with the new quality: the latest start wins on the Mac, and
+        // `endLive` stops the old stream (one stop if it holds one).
+        endLive();
+        syncLive();
+      }
+      deps.onChange();
+      await saved;
+    },
     toggle() {
       if (lease() === undefined) return;
       expanded = !expanded;

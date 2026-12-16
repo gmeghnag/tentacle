@@ -21,6 +21,8 @@ protocol LiveStreamHandle: AnyObject {
     func start(offer: String)
     /// LV4: the same, with our relay's ICE servers (empty = LV1's frame).
     func start(offer: String, ice: [IceServer])
+    /// live-video-hd: the same, naming the sidecar's estimator ceiling (HD only).
+    func start(offer: String, ice: [IceServer], maxBps: Int?)
     /// Start capture (`pipeline.start()`); `false` = it is not running (a stop
     /// landed first).
     func startCapture() async throws -> Bool
@@ -31,6 +33,8 @@ protocol LiveStreamHandle: AnyObject {
 extension LiveStreamHandle {
     /// A handle without TURN support (a test fake) forwards the offer alone.
     func start(offer: String, ice: [IceServer]) { start(offer: offer) }
+    /// A handle that cannot raise the estimator ceiling (a test fake) ignores it.
+    func start(offer: String, ice: [IceServer], maxBps: Int?) { start(offer: offer, ice: ice) }
 }
 
 /// What a handle reports, each at most in this order; `onEnd` / `onEncoderStop`
@@ -41,6 +45,8 @@ struct LiveStreamCallbacks {
     var onVisibility: (StreamVisibility) -> Void
     var onEnd: (SidecarEnd) -> Void
     var onEncoderStop: () -> Void
+    /// live-video-hd: the profile name and encoded size the encoder ended up with.
+    var onFormat: (String, Int, Int) -> Void = { _, _, _ in }
 }
 
 protocol LiveStreamFactory {
@@ -52,6 +58,27 @@ protocol LiveStreamFactory {
         stillLeased: @escaping () -> Bool,
         callbacks: LiveStreamCallbacks
     ) -> LiveStreamHandle
+    /// live-video-hd: the same, with the named profile.
+    func make(
+        token: String,
+        window: CGWindowID,
+        profile: StreamProfile,
+        stillLeased: @escaping () -> Bool,
+        callbacks: LiveStreamCallbacks
+    ) -> LiveStreamHandle
+}
+
+extension LiveStreamFactory {
+    /// A factory without profiles (a test fake) streams auto.
+    func make(
+        token: String,
+        window: CGWindowID,
+        profile: StreamProfile,
+        stillLeased: @escaping () -> Bool,
+        callbacks: LiveStreamCallbacks
+    ) -> LiveStreamHandle {
+        make(token: token, window: window, stillLeased: stillLeased, callbacks: callbacks)
+    }
 }
 
 /// How long `stream_start` waits for the sidecar's answer (OD-C4: spawn +
@@ -114,6 +141,17 @@ final class LiveStreams: @unchecked Sendable {
     func start(
         token: String, offer: String, ice: [IceServer] = [], preflight: () throws -> Void = {}
     ) async throws -> String {
+        try await startStream(token: token, offer: offer, ice: ice, quality: nil, preflight: preflight)
+            .answer
+    }
+
+    /// `start` with the named quality (live-video-hd); also reports the profile
+    /// the stream was started with (`"auto"` or `"hd"`).
+    func startStream(
+        token: String, offer: String, ice: [IceServer] = [], quality: String?,
+        preflight: () throws -> Void = {}
+    ) async throws -> (answer: String, quality: String) {
+        let profile = streamProfile(quality)
         let startSeq = nextSeq()
         // 1–2: a live LEASE token with a window; a `once` token is refused.
         guard let armed = latch.lookup(token), armed.isLease,
@@ -147,11 +185,15 @@ final class LiveStreams: @unchecked Sendable {
             onEncoderStop: { [weak self] in
                 answer.resolve(.ended)
                 self?.finish(gen, fallback: stillLeased() ? StreamEventReason.failed : StreamEventReason.leaseEnded)
-            }
+            },
+            onFormat: { [weak self] name, w, h in self?.format(gen, name, w, h) }
         )
         // 6–7, under the lock: the latest start wins; a stop that overtook this
         // start (tombstone) or a lease that ended meanwhile adopts nothing.
-        let handle = factory.make(token: token, window: window, stillLeased: stillLeased, callbacks: callbacks)
+        let handle = factory.make(
+            token: token, window: window, profile: profile, stillLeased: stillLeased,
+            callbacks: callbacks
+        )
         let superseded: LiveStreamHandle?
         do {
             (gen, superseded) = try register(
@@ -166,7 +208,7 @@ final class LiveStreams: @unchecked Sendable {
         onChange?()
 
         // 8: the answer, bounded; a timeout or an end first is `failed`.
-        handle.start(offer: offer, ice: ice)
+        handle.start(offer: offer, ice: ice, maxBps: profile == .auto ? nil : profile.maxBps)
         let timeout = answerTimeout
         DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { answer.resolve(.timeout) }
         let outcome = await answer.wait()
@@ -174,7 +216,7 @@ final class LiveStreams: @unchecked Sendable {
             stopGeneration(gen, silent: true)
             throw HelperError(code: FailureCode.internalError, message: "the live view did not start")
         }
-        return sdp
+        return (sdp, profile.name)
     }
 
     /// Stop the token's stream (idempotent; no live token needed, OD-C5).
@@ -324,6 +366,20 @@ final class LiveStreams: @unchecked Sendable {
         }
     }
 
+    /// live-video-hd: what the encoder really runs, for the CURRENT generation only.
+    private func format(_ gen: Int, _ quality: String, _ width: Int, _ height: Int) {
+        lock.lock()
+        let token = entries[gen].flatMap { current[$0.token] == gen ? $0.token : nil }
+        lock.unlock()
+        guard let token else { return }
+        emit(
+            DesktopEvent(
+                event: DesktopEvent.stream, token: token, state: StreamEventState.format,
+                quality: quality, width: width, height: height
+            )
+        )
+    }
+
     /// The ONE end of a generation: the first caller emits (unless silent).
     private func finish(_ gen: Int, fallback: String?) {
         lock.lock()
@@ -396,8 +452,18 @@ struct SidecarStreamFactory: LiveStreamFactory {
         stillLeased: @escaping () -> Bool,
         callbacks: LiveStreamCallbacks
     ) -> LiveStreamHandle {
+        make(token: token, window: window, profile: .auto, stillLeased: stillLeased, callbacks: callbacks)
+    }
+
+    func make(
+        token: String,
+        window: CGWindowID,
+        profile: StreamProfile,
+        stillLeased: @escaping () -> Bool,
+        callbacks: LiveStreamCallbacks
+    ) -> LiveStreamHandle {
         SidecarLiveStream(
-            executable: executable ?? "", token: token, window: window,
+            executable: executable ?? "", token: token, window: window, profile: profile,
             stillLeased: stillLeased, callbacks: callbacks
         )
     }
@@ -411,6 +477,7 @@ final class SidecarLiveStream: LiveStreamHandle {
         executable: String,
         token: String,
         window: CGWindowID,
+        profile: StreamProfile = .auto,
         stillLeased: @escaping () -> Bool,
         callbacks: LiveStreamCallbacks
     ) {
@@ -427,9 +494,11 @@ final class SidecarLiveStream: LiveStreamHandle {
         let pipeline = StreamPipeline(
             token: token,
             window: window,
+            profile: profile,
             stillLeased: stillLeased,
             sink: { unit in bridge.send(unit) },
             onVisibility: callbacks.onVisibility,
+            onFormat: callbacks.onFormat,
             onStop: {
                 bridge.encoderStopped()
                 callbacks.onEncoderStop()
@@ -443,6 +512,9 @@ final class SidecarLiveStream: LiveStreamHandle {
 
     func start(offer: String) { bridge.start(offer: offer) }
     func start(offer: String, ice: [IceServer]) { bridge.start(offer: offer, ice: ice) }
+    func start(offer: String, ice: [IceServer], maxBps: Int?) {
+        bridge.start(offer: offer, ice: ice, maxBps: maxBps)
+    }
 
     func startCapture() async throws -> Bool {
         try await pipeline.start()

@@ -276,6 +276,10 @@ export interface DesktopBannerLive {
   /** The running stream's state; absent = none running. */
   readonly state?: "visible" | "hidden";
   readonly reason?: string;
+  /** What the encoder actually runs (live-video-hd); absent until reported. */
+  readonly quality?: "auto" | "hd";
+  readonly width?: number;
+  readonly height?: number;
 }
 
 /** A live lease as a client's banner shows it (the protocol's `DesktopLeaseView`). */
@@ -293,7 +297,7 @@ export interface DesktopBannerLease {
 
 export type DesktopLiveStartReason = "disabled" | "gone" | "unsupported" | "busy" | "failed";
 export type DesktopLiveStart =
-  | { readonly ok: true; readonly answer: string }
+  | { readonly ok: true; readonly answer: string; readonly quality?: "auto" | "hd" }
   | { readonly ok: false; readonly reason: DesktopLiveStartReason };
 
 /**
@@ -402,6 +406,7 @@ export interface DesktopToolset {
     leaseId: string,
     offer: string,
     owner: string,
+    quality?: "auto" | "hd",
   ): Promise<DesktopLiveStart>;
   /** Stops the stream only while `owner` still owns it. `false`: nothing stopped. */
   liveStop(sessionId: string, leaseId: string, owner: string): boolean;
@@ -723,18 +728,30 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     readonly owner: string;
     state?: "visible" | "hidden";
     reason?: string;
+    quality?: "auto" | "hd";
+    width?: number;
+    height?: number;
   }
   const streams = new Map<string, LiveEntry>();
 
   function liveOf(sessionId: string, leaseId: string): DesktopBannerLive {
     const entry = streams.get(sessionId);
-    if (entry === undefined || entry.leaseId !== leaseId || entry.state === undefined) {
-      return { available: true };
-    }
+    if (entry === undefined || entry.leaseId !== leaseId) return { available: true };
+    // What the encoder really runs can be reported before the first visibility.
+    const format =
+      entry.quality === undefined
+        ? {}
+        : {
+            quality: entry.quality,
+            ...(entry.width !== undefined ? { width: entry.width } : {}),
+            ...(entry.height !== undefined ? { height: entry.height } : {}),
+          };
+    if (entry.state === undefined) return { available: true, ...format };
     return {
       available: true,
       state: entry.state,
       ...(entry.reason !== undefined ? { reason: entry.reason } : {}),
+      ...format,
     };
   }
 
@@ -821,6 +838,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     leaseId: string,
     offer: string,
     owner: string,
+    quality?: "auto" | "hd",
   ): Promise<DesktopLiveStart> {
     if (options.liveVideo !== true) return { ok: false, reason: "disabled" };
     const record = liveRecord(sessionId);
@@ -837,7 +855,13 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       result = await backend.call(
         "stream_start",
         // `ice` only when there is a grant: without TURN the request is LV1's.
-        { token: record.token, offer, ...(ice === undefined ? {} : { ice }) },
+        {
+          token: record.token,
+          offer,
+          ...(ice === undefined ? {} : { ice }),
+          // `quality` only for HD: auto (or absent) is the request an older helper knows.
+          ...(quality === "hd" ? { quality } : {}),
+        },
         AbortSignal.timeout(options.liveStartTimeoutMs ?? DESKTOP_LIVE_START_TIMEOUT_MS),
       );
     } catch (error) {
@@ -855,7 +879,9 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       forget();
       return { ok: false, reason: "failed" };
     }
-    return { ok: true, answer };
+    // What the helper applied; a reply without it (an older helper) is auto.
+    const applied = (result as { quality?: unknown } | null)?.quality === "hd" ? "hd" : "auto";
+    return { ok: true, answer, quality: applied };
   }
 
   function liveStop(sessionId: string, leaseId: string, owner: string): boolean {
@@ -873,6 +899,11 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       if (entry.token !== event.token) continue;
       if (event.state === "stopped" || event.state === undefined) {
         streams.delete(sessionId);
+      } else if (event.state === "format") {
+        // The encoder's real profile + size: no visibility change.
+        entry.quality = event.quality;
+        entry.width = event.width;
+        entry.height = event.height;
       } else {
         entry.state = event.state;
         entry.reason = event.state === "hidden" ? event.reason : undefined;

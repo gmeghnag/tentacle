@@ -136,6 +136,10 @@ type ctrlIn struct {
 	// Ice is our relay's TURN grant, present only when there is one
 	// (docs/feat/live-lv4.md); absent = LV1's host-only peer.
 	Ice []iceIn `json:"ice"`
+	// MaxBps is the session's estimator ceiling (docs/feat/live-video-hd.md):
+	// present only for an HD stream. 0 or absent = today's 6 Mbit/s; a present
+	// value is clamped by resolveMaxBps, never trusted as is.
+	MaxBps int `json:"maxBps"`
 }
 
 // iceIn is one ICE server as the helper forwards it.

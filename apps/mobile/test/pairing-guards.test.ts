@@ -83,7 +83,8 @@ describe("no build-time computer, no build-time token (F-H4)", () => {
     // and the Beta `Compact shell rows` switch
     // (docs/feat/shell-intent-line.md §7) a tenth, the same way (the Figtree
     // switch's adapter was removed by docs/feat/mobile-beta-defaults.md):
-    // `shell-rows-store.ts` decides and stays pure.
+    // `shell-rows-store.ts` decides and stays pure. The live view's «Qualità»
+    // choice (docs/feat/live-video-hd.md) an eleventh: `live-quality-store.ts` decides.
     expect(
       importers
         .map((path) =>
@@ -99,6 +100,7 @@ describe("no build-time computer, no build-time token (F-H4)", () => {
       "src/chart-settings-expo.ts",
       "src/diagram-settings-expo.ts",
       "src/gallery-settings-expo.ts",
+      "src/live-quality-expo.ts",
       "src/lock-settings-expo.ts",
       "src/photo-settings-expo.ts",
       "src/secure-kv.ts",

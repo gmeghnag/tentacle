@@ -133,6 +133,7 @@ import { createLinkDiagnoser } from "./src/link-diagnosis.ts";
 import { createLinkRegistry } from "./src/link-registry.ts";
 import { createLinkStatusWatcher, followLinkUp } from "./src/link-status-watcher.ts";
 import { tapLink } from "./src/links.ts";
+import { LIVE_QUALITY } from "./src/live-quality-expo.ts";
 import { authenticate, biometry, capability } from "./src/lock-auth.ts";
 import { LOCK_SETTING_STORE } from "./src/lock-settings-expo.ts";
 import { type UnopenedReason, withRecordProjects } from "./src/notification-action.ts";
@@ -2267,6 +2268,8 @@ function SessionRoute({
         archived,
         title,
         project: RECORDS.get(computerId)?.name ?? "",
+        // docs/feat/live-video-hd.md: the live view's «Qualità» choice (global).
+        liveQuality: LIVE_QUALITY,
         ...(cwd === undefined ? {} : { cwd }),
         // This phone's own label, for an ask's "also asked on" note never naming
         // the device it is shown on (docs/feat/session-auto-accept.md D7): the

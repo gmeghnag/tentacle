@@ -51,6 +51,41 @@ final class KeyframeBudgetTests: XCTestCase {
         }
     }
 
+    // live-video-hd: the HD profile (2560 px, 20 Mbit/s, no half-res start) keeps
+    // EVERY keyframe inside 200 ms of ITS link (500 KB) at the HD start floor.
+    func testEveryKeyframeFitsTheBudgetAtTwentyMegabitsHd() throws {
+        let hd = StreamProfile.hd
+        let hdBudget = idrBudgetBytes(targetBitrate: hd.targetBps)
+        let run = try encode(floor: hd.startQpFloor, profile: hd)
+        XCTAssertEqual(
+            run.idrs.map(\.label), ["start", "forced@50", "forced@70", "resume"],
+            "no half-res ramp: start, 2 forced, resume"
+        )
+        XCTAssertEqual(run.keyframeMisses, 0)
+        XCTAssertTrue(run.keyframes.allSatisfy { $0.scale == 1.0 })
+        for keyframe in run.keyframes {
+            XCTAssertLessThanOrEqual(
+                keyframe.bytes, hdBudget,
+                "\(keyframe.label) is \(keyframe.bytes) B > budget \(hdBudget) B"
+            )
+        }
+    }
+
+    // TENTACLE_KEYFRAME_SWEEP=1: the HD floor sweep that chose HD_STREAM_START_QP_FLOOR.
+    func testTheHdSweepIsPrintedWhenAsked() throws {
+        guard ProcessInfo.processInfo.environment["TENTACLE_KEYFRAME_SWEEP"] != nil else {
+            throw XCTSkip("set TENTACLE_KEYFRAME_SWEEP=1 to print the HD QP-floor sweep")
+        }
+        let hdBudget = idrBudgetBytes(targetBitrate: StreamProfile.hd.targetBps)
+        for floor in [0, 14, 18, 22, 26, 30, 34] {
+            let run = try encode(floor: floor, profile: .hd)
+            let sizes = run.keyframes.map { "\($0.label)=\($0.bytes)" }.joined(separator: " ")
+            FileHandle.standardError.write(
+                Data("HDSWEEP floor=\(floor) over=\(run.keyframes.filter { $0.bytes > hdBudget }.count) \(sizes)\n".utf8)
+            )
+        }
+    }
+
     // Mutation check for the budget test itself (E9's 133–865 KB): with the
     // control disabled — floor 0, full resolution — the assertion above fails.
     // Run with `TENTACLE_KEYFRAME_SWEEP=1` and read the printed table.
@@ -89,11 +124,13 @@ final class KeyframeBudgetTests: XCTestCase {
     /// Drive the real encoder through the real policy: the same decisions the
     /// pipeline makes, on the same geometry (`STREAM_MAX_EDGE` of the E9 page),
     /// so the number measured is the number shipped.
-    private func encode(floor: Int) throws -> Run {
+    private func encode(floor: Int, profile: StreamProfile = .auto) throws -> Run {
+        let bitrate = profile.targetBps
         let pageWidth = 1920.0
         let page = SyntheticPage(width: 1920, height: 1080)
         let full = targetPixelSize(
-            frame: CGRect(x: 0, y: 0, width: pageWidth, height: 1080), maxEdge: STREAM_MAX_EDGE
+            frame: CGRect(x: 0, y: 0, width: pageWidth, height: 1080), maxEdge: profile.maxEdge,
+            scale: profile == .auto ? nil : 2
         )
         // The capture buffer is the page; the encoder's is the stream's size.
         let captureScale = full.width / pageWidth
@@ -141,7 +178,8 @@ final class KeyframeBudgetTests: XCTestCase {
                 label = nil
             }
             let (decision, nextState) = keyframeDecision(
-                event, state: state, targetBitrate: bitrate, now: now
+                event, state: state, targetBitrate: bitrate, now: now,
+                halfResSeconds: profile.halfResSeconds
             )
             state = nextState
             guard let active = encoder(decision.scale), let buffer = page.next(scroll: frame * 4),
@@ -189,7 +227,8 @@ final class KeyframeBudgetTests: XCTestCase {
                 .accessUnit(bytes: output.bytes, keyframe: output.keyframe),
                 state: state,
                 targetBitrate: bitrate,
-                now: now
+                now: now,
+                halfResSeconds: profile.halfResSeconds
             )
             state = learned
         }

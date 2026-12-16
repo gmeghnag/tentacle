@@ -187,6 +187,34 @@ describe("the lease in the client", () => {
     client.close();
   });
 
+  // docs/feat/live-video-hd.md: only HD is named on the wire; the applied quality
+  // comes back, and an older daemon's reply (no member) stays without one.
+  test("live start names `hd` only for HD, and returns the applied quality", async () => {
+    const d = fakeDaemon(
+      {},
+      {
+        [Method.DesktopLiveStart]: (params) => ({
+          ok: true,
+          answer: "a",
+          ...((params as { quality?: string }).quality === "hd" ? { quality: "hd" } : {}),
+        }),
+      },
+    );
+    const { client, session } = await attach(d);
+    expect(await session.desktopLiveStart("L1", "o", "hd")).toMatchObject({ quality: "hd" });
+    const plain = await session.desktopLiveStart("L1", "o", "auto");
+    expect(plain).toEqual({ ok: true, answer: "a" });
+    expect(await session.desktopLiveStart("L1", "o")).toEqual({ ok: true, answer: "a" });
+    expect(d.sent.filter((s) => s.method === Method.DesktopLiveStart).map((s) => s.params)).toEqual(
+      [
+        { sessionId: "s1", leaseId: "L1", offer: "o", quality: "hd" },
+        { sessionId: "s1", leaseId: "L1", offer: "o" },
+        { sessionId: "s1", leaseId: "L1", offer: "o" },
+      ],
+    );
+    client.close();
+  });
+
   test("an untrusted daemon gets no live request", async () => {
     const d = fakeDaemon();
     const { client, session } = await attach(d, false);

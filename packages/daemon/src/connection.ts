@@ -847,12 +847,12 @@ export class Connection {
         return hosted.desktopThumbnail(of, have);
       }
       case Method.DesktopLiveStart: {
-        const { sessionId, leaseId, offer } = params as DesktopLiveStartParams;
+        const { sessionId, leaseId, offer, quality } = params as DesktopLiveStartParams;
         const hosted = this.lookup(sessionId);
         // A paired device only: the SDP rides this E2E-authenticated socket.
         this.requireDesktopDevice("watch the computer live");
         this.liveStreams.set(`${sessionId}\0${leaseId}`, { hosted, leaseId });
-        return hosted.desktopLiveStart(leaseId, offer, this.liveOwner);
+        return hosted.desktopLiveStart(leaseId, offer, this.liveOwner, quality);
       }
       case Method.DesktopLiveIce: {
         const { sessionId, leaseId } = params as DesktopLiveIceParams;

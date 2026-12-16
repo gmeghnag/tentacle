@@ -113,6 +113,15 @@ type session struct {
 	estimator bandwidthEstimator
 	sampler   *bitrateSampler
 
+	// maxBps is the session's estimator ceiling (0 = maxTargetBps); written once
+	// by beginPeer before the goroutine that reads it. relayed is set when the
+	// selected ICE pair goes through a TURN relay: the ceiling then falls back to
+	// maxTargetBps (docs/feat/live-video-hd.md decision 4).
+	maxBps int
+	// guard caps the target from the receiver's loss reports (see lossGuard).
+	guard   lossGuard
+	relayed atomic.Bool
+
 	stopRTCP chan struct{}
 	rtcpOnce sync.Once
 
@@ -197,7 +206,7 @@ func (s *session) run() error {
 			// An unknown "t" is ignored, not a violation.
 			switch msg.T {
 			case "offer":
-				s.beginPeer(msg.SDP, iceServersFrom(msg.Ice))
+				s.beginPeerMax(msg.SDP, iceServersFrom(msg.Ice), msg.MaxBps)
 			case "stop":
 				return s.failure()
 			}
@@ -332,12 +341,18 @@ func answerHasH264(sdpText string) bool {
 // reading while pion sets the peer up: gathering is bounded by
 // answerGatherTimeout, and an EOF from the helper must not wait that long.
 func (s *session) beginPeer(sdpText string, servers []webrtc.ICEServer) {
+	s.beginPeerMax(sdpText, servers, 0)
+}
+
+// beginPeerMax is beginPeer with the offer's `maxBps` (0 = today's ceiling).
+func (s *session) beginPeerMax(sdpText string, servers []webrtc.ICEServer, maxBps int) {
 	if !s.offerOnce.CompareAndSwap(false, true) {
 		// The contract is one offer per stream; a second one is ignored.
 		return
 	}
 	// Written once, before the goroutine that reads it (the CAS above admits one offer).
 	s.iceServers = servers
+	s.maxBps = resolveMaxBps(maxBps)
 	go func() {
 		if err := s.startPeer(sdpText); err != nil {
 			s.abort(err)
@@ -400,6 +415,14 @@ func (s *session) startPeer(sdpText string) error {
 	s.pc = pc
 	s.pcMu.Unlock()
 	go s.readRTCP(sender)
+	// The relay fallback of the HD ceiling: follow the selected ICE pair.
+	if transport := sender.Transport(); transport != nil && transport.ICETransport() != nil {
+		transport.ICETransport().OnSelectedCandidatePairChange(func(pair *webrtc.ICECandidatePair) {
+			if pair != nil && pair.Local != nil && pair.Remote != nil {
+				s.relayed.Store(pairIsRelay(pair.Local.Typ, pair.Remote.Typ))
+			}
+		})
+	}
 
 	if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: sdpText}); err != nil {
 		s.state(stateFailed, reasonBadOffer)
@@ -475,7 +498,7 @@ func (s *session) newPeerConnection() (*webrtc.PeerConnection, error) {
 		return gcc.NewSendSideBWE(
 			gcc.SendSideBWEInitialBitrate(initialTargetBps),
 			gcc.SendSideBWEMinBitrate(minTargetBps),
-			gcc.SendSideBWEMaxBitrate(maxTargetBps),
+			gcc.SendSideBWEMaxBitrate(s.sessionMaxBps()),
 		)
 	})
 	if err != nil {
@@ -491,16 +514,27 @@ func (s *session) newPeerConnection() (*webrtc.PeerConnection, error) {
 	// window, not a stream to smooth) — but it has to be registered, or the
 	// answer claims an extension no packet ever carries.
 	registry.Add(newPlayoutDelayFactory(s.playout))
+	// TWCC feedback for the estimator above, and the transport-wide header the
+	// receiver echoes. ConfigureTWCCSender would only add this generator: no
+	// estimator, no pacer, no target.
+	//
+	// ORDER MATTERS (live-video-hd E4): interceptors registered LATER are OUTER
+	// (they see a packet first). The NACK responder buffers what reaches it and
+	// resends that copy. If this stamper sat outside the responder, a
+	// retransmission would carry the ORIGINAL transport-wide sequence number and
+	// corrupt GCC's per-packet history. Registered here, inside the responder,
+	// every retransmission gets a fresh number.
+	if err := webrtc.ConfigureTWCCHeaderExtensionSender(me, registry); err != nil {
+		return nil, err
+	}
+	// Resends are limited to a share of the target (rtxlimit.go). It is OUTSIDE
+	// the stamper above, so a dropped resend never consumes a TWCC number, and
+	// INSIDE the responder, so it sees the resends the responder writes.
+	registry.Add(&rtxLimiterFactory{target: s.targetBitrate})
 	if err := webrtc.ConfigureNack(me, registry); err != nil {
 		return nil, err
 	}
 	if err := webrtc.ConfigureRTCPReports(registry); err != nil {
-		return nil, err
-	}
-	// TWCC feedback for the estimator above, and the transport-wide header the
-	// receiver echoes. ConfigureTWCCSender would only add this generator: no
-	// estimator, no pacer, no target.
-	if err := webrtc.ConfigureTWCCHeaderExtensionSender(me, registry); err != nil {
 		return nil, err
 	}
 	se := webrtc.SettingEngine{}
@@ -555,9 +589,13 @@ func (s *session) readRTCP(sender *webrtc.RTPSender) {
 			continue
 		}
 		for _, packet := range packets {
-			switch packet.(type) {
+			switch p := packet.(type) {
 			case *rtcp.PictureLossIndication, *rtcp.FullIntraRequest:
 				_ = s.sendCtrl(keyframeMsg{T: "keyframe"})
+			case *rtcp.ReceiverReport:
+				for _, r := range p.Reports {
+					s.guard.observe(r.FractionLost, time.Now())
+				}
 			}
 		}
 	}
@@ -646,5 +684,28 @@ func (s *session) targetBitrate() int {
 	if bps <= 0 {
 		return initialTargetBps
 	}
-	return clampTarget(bps)
+	return s.guard.apply(clampTargetMax(bps, s.ceiling()))
+}
+
+// sessionMaxBps is the ceiling the offer asked for (maxTargetBps by default).
+func (s *session) sessionMaxBps() int {
+	if s.maxBps <= 0 {
+		return maxTargetBps
+	}
+	return s.maxBps
+}
+
+// ceiling is the encoder-target ceiling in force: the session's, except on a
+// relayed (TURN) path, where it falls back to maxTargetBps so HD degrades
+// instead of stalling.
+func (s *session) ceiling() int {
+	if s.relayed.Load() {
+		return maxTargetBps
+	}
+	return s.sessionMaxBps()
+}
+
+// pairIsRelay reports whether a selected ICE pair goes through a TURN relay.
+func pairIsRelay(local, remote webrtc.ICECandidateType) bool {
+	return local == webrtc.ICECandidateTypeRelay || remote == webrtc.ICECandidateTypeRelay
 }

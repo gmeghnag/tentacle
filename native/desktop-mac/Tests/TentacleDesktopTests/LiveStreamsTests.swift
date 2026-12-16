@@ -68,6 +68,20 @@ final class LiveStreamsTests: XCTestCase {
         var onMake: (() -> Void)?
         private(set) var made: [FakeHandle] = []
 
+        /// live-video-hd: the profile each stream was made with.
+        private(set) var profiles: [StreamProfile] = []
+
+        func make(
+            token: String,
+            window: CGWindowID,
+            profile: StreamProfile,
+            stillLeased: @escaping () -> Bool,
+            callbacks: LiveStreamCallbacks
+        ) -> LiveStreamHandle {
+            profiles.append(profile)
+            return make(token: token, window: window, stillLeased: stillLeased, callbacks: callbacks)
+        }
+
         func make(
             token: String,
             window: CGWindowID,
@@ -157,6 +171,19 @@ final class LiveStreamsTests: XCTestCase {
             throw HelperError(code: "x", message: "x")
         }
         return handle
+    }
+
+    // MARK: - live-video-hd
+
+    func testStartStreamReportsTheQualityItStartedWith() async throws {
+        for (asked, applied) in [("hd", "hd"), (nil, "auto"), ("x", "auto"), ("HD", "auto")] as [(String?, String)] {
+            let r = rig()
+            _ = r.latch.arm(token("a"), controls: ready)
+            let started = try await r.streams.startStream(token: "a", offer: "o", quality: asked)
+            XCTAssertEqual(started.answer, "v=0 answer")
+            XCTAssertEqual(started.quality, applied, "asked \(String(describing: asked))")
+            XCTAssertEqual(r.factory.profiles, [streamProfile(applied)])
+        }
     }
 
     // MARK: - the front door
@@ -303,6 +330,26 @@ final class LiveStreamsTests: XCTestCase {
         XCTAssertEqual(factory.made.first?.stops, 1)
         XCTAssertFalse(streams.isActive)
         XCTAssertEqual(events.stream, [])
+    }
+
+    // live-video-hd gap 3: the encoder's REAL profile + size reach TS as a
+    // `stream` event; a superseded generation's report is dropped.
+    // Mutation: emit `format` for a superseded generation, or never → red.
+    func testTheEncodersRealFormatIsReportedForTheCurrentGenerationOnly() async throws {
+        let r = rig()
+        let first = try await started(r)
+        let second = try await started(r)
+        first.callbacks.onFormat("hd", 2560, 1600)
+        XCTAssertEqual(r.events.stream, [])
+        second.callbacks.onFormat("auto", 1440, 900)
+        XCTAssertEqual(
+            r.events.stream,
+            [
+                DesktopEvent(
+                    event: "stream", token: "a", state: "format", quality: "auto", width: 1440, height: 900
+                )
+            ]
+        )
     }
 
     // Mutation: emit for a superseded generation → the old stream's `stopped`
