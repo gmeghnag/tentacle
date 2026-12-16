@@ -207,4 +207,29 @@ Steps, in order:
 
 ## Review
 
-*— (reviewer), (date)*
+*— claude-opus-5-5, 2026-12-16* (fresh context; same model as the planner, different from the executor)
+
+**Verdict: REQUEST-CHANGES.**
+
+1. **HIGH — the «Qualità» switch is dead in the app.** `App.tsx:722` puts `liveQuality: LIVE_QUALITY` into `composeWiring(...)` (the `compose` member, `ComposeWiring.liveQuality`, `session-screen-controller.ts:469`), but `createSessionScreen` reads only `deps.liveQuality` (`session-screen-controller.ts:826,828`), and `App.tsx:2268-2317` never passes it at the top level. So the banner has no holder: `setLiveQuality` returns at once (`desktop-lease-view.ts:698`), the ✓ stays on Automatica, and every start is auto. Mutation: removing the holder in the controller (`:826`) leaves every mobile test green, so no test covers this wiring. Fix: pass it as `SessionScreenDeps.liveQuality`, drop the unused `ComposeWiring.liveQuality`, and add a controller-level test.
+2. **HIGH — the gate is red.** `apps/mobile/test/pairing-guards.test.ts:65` ("only the wiring files import the Keychain") fails, because the new `src/live-quality-expo.ts` imports `expo-secure-store` and is not in the allowlist. Execution ran only `live-quality.test.ts`. Fix: add it to the list, with its comment line.
+3. **MEDIUM — HD can still be claimed when it was not applied** (Implementation failure mode "The encoder refuses 2560 … never a silent HD claim"). `main.swift:202` replies `profile.name` before capture. The fallback to auto happens later, in `Stream.swift:233-247`, and `appliedProfile` (`Stream.swift:359`) is never read. So the phone shows «HD · 1440×…» while the stream is auto. The comment at `Stream.swift:146-149` claims the opposite. Either probe the encoder before the answer, or correct the plan and the comment and record the accepted gap.
+4. **MEDIUM — after a failed write, the choice is not kept "for this run".** Each new session screen runs `liveQuality.load()` (`session-screen-controller.ts:828`), and that overwrites the holder's in-memory value with the disk value (`live-quality-store.ts:107-108`). Example: an unknown-`v` record (preserved) or a Keychain write error, then the user picks HD and opens another session. That session is back on auto, which breaks Implementation decision 5 and its failure-mode row. Fix: load once at launch (as `live-quality-expo.ts:9` says), or make `load` a no-op after `set`.
+
+**Gate (narrow):**
+- touched TS tests + protocol: 788 pass / 0 fail;
+- `live-quality` + `desktop-live-model` + `desktop-lease-view`: 61 / 0;
+- full `apps/mobile/test`: 7045 pass / **1 fail** (finding 2);
+- `bun run lint` clean;
+- `bun run typecheck` clean (it includes `tsc -p apps/mobile`, which contradicts Execution's "cannot run").
+
+Not run: Go (`go test`, permission denied here), Swift, the simulator e2e gate, the full `bun run test`.
+
+**Attacks tried:**
+- The live-quality wiring from the app to the controller: broken (1).
+- Mobile restart on a switch while a start is in flight: the existing `newerHolds` guard covers it, so this holds.
+- Protocol: `.catch(undefined)` on a strip object; an old peer and garbage both give auto. This holds, and the journey covers it.
+- The Go relay fallback: `ceiling()` and the pion handler are registered before SRD; the logic holds, and the handler wiring is not unit-tested.
+- Privacy scan of the diff: clean.
+
+**Executor:** the diff is clean and the drift is honestly flagged (3). But it claimed mobile was green from one test file, and it missed the App wiring.
