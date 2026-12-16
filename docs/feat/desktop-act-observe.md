@@ -422,3 +422,24 @@ runs, checker `osascript -e 'tell application "TextEdit" to get text of document
 3. **FIXED — the person's stop under a lease between steps was untested.** Test «the person's stop under a lease between steps ends the batch» (`close(..., "user-input")` after step 1 → `2 ✗ stopped: stopped by the user`, one input op). Mutation: the `tokenOf` check off → FAILS; restored.
 
 Narrow gate: `bun test packages/tools/test/desktop packages/tools/test/image-view packages/daemon/test/attachment` 423 pass / 0 fail; biome clean on the touched files; `tsc --noEmit` clean. The B1/B2 bench and live use remain open (unchanged).
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-16* (fresh context; same model as round 1)
+
+**Verdict: PASS** for the code. The B1/B2 bench and live use are still open, so the task is not `done`.
+
+All three round-1 findings are fixed. I re-ran each mutation myself, then reverted it; the tree was byte-identical afterwards.
+- **Fix 1:** made the `transient` inheritance in `image-view.ts` always false → «the derived region is never written to disk» FAILS.
+- **Fix 2:** moved the `sleep` back before `armOnce` → the «armed BEFORE its wait» test FAILS. Turned off the `finally` give-back → the same test FAILS.
+- **Fix 3:** replaced the `tokenOf` check with `false` → «the person's stop under a lease between steps» FAILS.
+
+**Regressions on the diff:**
+- On every exit before the act (abort, lease stop, `changeSince`), the pre-armed token is disarmed by the `finally`.
+- An act's own token is disarmed by `act`, so none is disarmed twice in a way that matters.
+
+**Gate:** `bun run test` 27904 pass / 24 skip (opt-in) / 0 fail. `bun run typecheck` clean. `bun run lint` clean.
+
+**Low/nits (no change required):**
+- (a) `isTransient` was inserted between `holds()`'s doc comment and `holds()` (`attachment-store.ts:450`). That comment now documents the wrong method.
+- (b) `image_view` regions of a desktop frame still escape the 2-frame budget. This is not a disk or privacy issue.
