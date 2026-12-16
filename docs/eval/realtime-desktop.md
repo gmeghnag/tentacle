@@ -521,6 +521,7 @@ Mockups, set 1: A (recommended) puts a chip at the target plus a phone bottom ro
 
 1. **Direzione.** «Per il desktop veloce partiamo dalla corsia "albero di accessibilità + azioni a raffica" (va con qualsiasi modello, anche locale, Mac e Windows) e teniamo il video continuo al modello come opzione futura, solo se il benchmark dimostra che serve?»
    **Recommendation: Sì.** It answers the measured cost (model rounds) and keeps every strength.
+   **Owner 2026-12-16: «Sì»** (after a plain explanation of tree + batched actions). Slices 1 and 3 enqueued after fix/desktop-background-windows.
 2. **Mouse take-over.** «Quando muovi il mouse o premi un tasto mentre tentacle agisce: pausa con "Riprendi" esplicito (dopo 2 min senza risposta finisce), oppure ripresa automatica dopo 5 s?» (mockup set 2)
    **Recommendation: explicit Riprendi.**
 3. **Risky actions.** «Con l'auto-accept attivo, prima di "invia/pubblica" un conto alla rovescia di 3 s annullabile; "elimina definitivamente/paga" chiedono sempre conferma piena. Va bene?» (mockup set 1)
