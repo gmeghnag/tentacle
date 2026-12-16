@@ -426,3 +426,33 @@ Go sampler fix, `rtxlimit.go` + `lossGuard` + TWCC move).
 - **Drift from Implementation:** none.
 - **Still open:** E5 (owner's live use on the iPhone) and, for the reviewer, the
   four post-r2 commits above. The task stays in `execution`.
+
+### Round 2 (re-run, HEAD 46ec050cd)
+
+*— claude-opus-5-5, 2026-12-16* (fresh context; a different model from the executor)
+
+**Verdict: APPROVE.** The latest commit (`git diff HEAD~1`) is doc-only: the executor's "no change" fix round. The only finding still open after my earlier Round 2 was item 3, the HD label over an auto stream. It was addressed in `68fff3e3d`, so that commit is what I verified.
+
+- **Item 3: fixed.**
+  - The helper now emits a `stream` event with `state:"format"` carrying the encoder's real profile and size (`Stream.swift` `onFormat`, current generation only, `LiveStreams.swift` `format`).
+  - The daemon stores it on the lease view (`tools/desktop.ts` `liveOf` / `onHelperEvent`).
+  - The phone prefers it over the start reply (`desktop-lease-view.ts:460`).
+  - Mutations, both reverted:
+    - phone ignores the report → `live-quality.test.ts` "the encoder's reported auto overrides the start reply's hd" red (13/1);
+    - daemon stores `hd` regardless → `desktop-live.test.ts` "`format` reports the encoder's REAL profile" red (14/1).
+- **Forward compatibility: holds.**
+  - An older daemon fails to parse `state:"format"`: `parseDesktopEvent` returns null, so the event is ignored (main's `desktop-wire.ts:504-513`).
+  - An older phone strips the new lease-view members.
+  - Additive, so no `protocol.d/` note is needed.
+- **Regressions: none.**
+  - Switching quality mid-view can show the previous stream's reported quality for a moment, until the daemon's reset lease view arrives (a new start clears the report, as tested). Low, not a finding.
+  - `a66191753` touches `scripts/test/install.test.ts` (a test-harness retry, not this task's code). Its rule is sound: it retries only a run that never reached the script's logic. Out of scope, low.
+
+**Gate:**
+- mobile `apps/mobile/test` 7049 / 0;
+- tools + daemon journey/rpc + client lease + protocol + install 1932 / 0;
+- `bun run lint` clean;
+- `bun run typecheck` clean, all six projects;
+- the tree is byte-clean after the mutations.
+
+Not run by me: Swift, Go, the e2e gate. The verification pass and the executor recorded Swift 195/0, the Go new surface green, and `51-desktop-control` GATE PASS. E5 stays the owner's.
