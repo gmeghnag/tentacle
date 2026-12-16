@@ -1,6 +1,6 @@
 # feat/voice-mac-engine — Mac voice helper v2 (slice C1b)
 
-> **Status:** implementation (APPROVED 2026-12-16, delegated by the owner) · execution not started
+> **Status:** implementation (APPROVED 2026-12-16, delegated by the owner) · execution done except the live hardware run (see Execution)
 > **Branch:** `feat/voice-mac-engine`
 > **Size:** M · **Blast:** contained · **Suited:** Sonnet executes; standard in-context Review (no §7 invariant touched)
 > **Changelog:** none (the helper's v2 verbs are reachable only from the TUI wiring of C4, `feat/voice-tui-conversation`; C4 adds the fragment)
@@ -100,7 +100,35 @@ Core journey: not applicable here (single principal, helper-local); C4 owns the 
 
 ## Execution
 
-*— (not started)*
+*— claude-sonnet-5-5, 2026-12-16*
+
+**Load-bearing check (re-run first): holds.** `ready.v` mismatch is refused at `voice-protocol.ts:253-262`; an unknown command is `bad_request`; v1 lines are pinned byte-for-byte by a golden test (`ProtocolV2Tests.testV1LinesAreUnchangedByteForByte`).
+
+**As built (dependency order):**
+1. `Protocol.swift` — v2 commands `listen/unlisten/speak/hush`, messages `utter/speaking/spoken/bargein/route`, codes `tts_failed/voice_missing`, `VOICE_PROTOCOL_VERSION = 2`. `speak` is keyed by `seq` and `hush` has no id, so they are decoded before the "command without an id" guard.
+2. `BargeInGate.swift` (gate + `UtteranceDetector`), `Ring.swift`, `Speaker.swift` (state machine behind `SpeechSynth`/`AudioOut` seams + `SystemSynth` / `PlayerNodeOut`).
+3. `Capture.swift` — `AVAudioSinkNode` into the ring; drain queue builds the take + 32 ms windows; AGC off; Bluetooth input or `-10875` ⇒ retry VP off + `route`; `AVAudioEngineConfigurationChange` ⇒ rebuild on the audio thread + `route{config_change}` (speaker hushed); second failure ⇒ `error{route_lost}`; `cut()` for a continuous listen.
+4. `TentacleVoice.swift` — `--duplex half|full` (default half), v2 commands in the loop, warm-up before `ready`, `trace --bargein <wav>`.
+5. TUI: `voice-protocol.ts:17` = 2; fixtures in `voice-session.test.ts`, `voice-app.test.tsx`, `voice-protocol.test.ts` moved to v2; new test «a v1 helper is refused».
+
+**Red → green.** Swift tests were written before the symbols existed (red = build failure on the missing symbols: `swift test` printed `switch must be exhaustive` / unresolved `BargeInGate`, `SampleRing`, `Speaker`). The TUI test was red on the property: `Expected: false, Received: true` for the v1 `ready` line, green after the constant moved.
+
+**Mutations (each run, red, reverted):**
+- gate `minWindows` 3 → 1: `BargeInGateTests` 6 of 8 fail (including the 5-minute residual trace: false barge-ins).
+- `Speaker.hush` without `player.stop()`: `testHushStopsAndReportsNothingFurtherForHushedSeqs` fails.
+- ring overflow without counting drops: `testProducerNeverBlocksWithoutAConsumer` fails.
+
+**Gates run:** `swift test` — 56 tests, 0 failures, 1 skipped (the hardware test below). `bun test` on the four voice TUI files + `scripts/test/install.test.ts` + `desktop-helper-protocol-pin.test.ts` — all pass; `biome check` on the changed TS files clean.
+
+**Drift from the Implementation (and why):**
+- **Ring uses an `os_unfair_lock` around index arithmetic + memcpy, not `Atomic` head/tail.** Drop-oldest needs the producer to advance the consumer's head, which two atomics cannot do safely. The IO thread still never allocates and never waits on the consumer (bounded µs critical section).
+- **The plan's "residual −47 dBFS for 5 min → 0 barge-ins" was inconsistent** (−47 ≥ the −48 floor would fire). The C1 table means *isolated* peaks (p99.9 −47.3, max −40.6) never last 60 ms. The test pins exactly that: −79 dBFS floor + an isolated −41 dBFS window every ~0.5 s for 5 min ⇒ 0 barge-ins.
+- **`voice_missing` also emits `spoken{seq}`** after the error (like `tts_failed`), so the reducer's `inFlight` cannot stick. `speak` with no open `listen` ⇒ `error{bad_request}` + `spoken` (the player node lives on the capture engine).
+- **Continuous-listen semantics (not in the plan):** `stop{id}` of a `listen` session cuts the take (final), keeps the engine and the id open and re-opens the live feed; only `unlisten{id}` stops the mic.
+- **Changelog fragment added** (`changelog.d/voice-mac-engine.added.md`) on the orchestrator's instruction, although the Implementation said none.
+- The barge-in gate runs on the capture drain queue (not the 50 ms protocol-loop poll), to keep decision latency low.
+
+**Not verified (needs the Mac with a mic / the owner):** (a) the `pool2` precondition test `CaptureHardwareTests` is opt-in (`TENTACLE_VOICE_HW=1`) and the agent sandbox could not run it; (b) no live run of the helper binary (spawn denied here): sink-node delivery, VP-off fallback, route-change rebuild and real TTS playback through the player node are compiled and unit-tested at the seams only. Verify: `TENTACLE_VOICE_HW=1 bun run voice:test`, then a manual `listen`/`speak`/AirPods-connect run. The task stays in `execution` until that run is recorded.
 
 ## Review
 

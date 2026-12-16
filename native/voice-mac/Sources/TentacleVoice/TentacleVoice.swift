@@ -20,6 +20,11 @@ import Foundation
 struct CaptureOptions {
     var input: String = "default"
     var voiceProcessing: Bool = true
+    /// `half` (default): the mic is gated while the assistant speaks; the TUI's
+    /// Esc is the interrupt. `full`: the barge-in gate runs on post-AEC audio.
+    /// Half is the default on EVERY route until the owner's C1 numbers pass the
+    /// rule (docs/feat/voice-conversation.md:785).
+    var fullDuplex: Bool = false
     /// Parsed once from argv, in `main`, before the protocol loop starts.
     static var current = CaptureOptions()
 }
@@ -44,6 +49,41 @@ struct Session {
     /// The language THIS dictation asked for (`start{lang}`). Never a global:
     /// two dictations may differ, and `auto` is resolved per dictation.
     var language: Language
+}
+
+/// Runs on the capture's drain queue for every analysis window: the `utter`
+/// announcement of a continuous listen, and (full duplex) the barge-in gate.
+final class WindowObserver: @unchecked Sendable {
+    private let lock = NSLock()
+    private var listenId: Int?
+    private var gate = BargeInGate()
+    private var utterance = UtteranceDetector()
+
+    func set(listenId id: Int?) {
+        lock.lock()
+        listenId = id
+        utterance = UtteranceDetector()
+        lock.unlock()
+    }
+
+    func window(ms: Int, dbfs: Double, fullDuplex: Bool, speaker: Speaker) {
+        let playing = speaker.isPlaying
+        lock.lock()
+        let id = listenId
+        var announce = false
+        if id != nil, !playing { announce = utterance.feed(ms: ms, speech: windowSpeechProbability(dbfs) >= 0.5) }
+        var barge: Int?
+        if fullDuplex { barge = gate.feed(ms: ms, dbfs: dbfs, playing: playing) }
+        lock.unlock()
+        if announce, let id { write(.utter(id: id)) }
+        if let barge {
+            // Hush FIRST, then report: the TUI never sees `bargein` while the
+            // speaker is still audible.
+            let seq = speaker.currentSeq ?? 0
+            speaker.hush()
+            write(.bargein(seq: seq, ms: barge))
+        }
+    }
 }
 
 func write(_ message: Message) {
@@ -210,6 +250,26 @@ func runProtocolSync() -> Int32 {
     var feed: LiveFeed?
     let since: (Int) -> [Float] = { capture.nativeSince($0) }
 
+    // v2: speech out on the capture engine's player node (the AEC reference).
+    let player = PlayerNodeOut()
+    capture.playerNode = player.node
+    let speaker = Speaker(synth: SystemSynth(), player: player, emit: { write($0) })
+    capture.onRoute = { reason, vp, output in
+        // A route change drops the playback queue with `hush` semantics.
+        if reason == "config_change" { speaker.hush() }
+        write(.route(reason: reason, vp: vp, output: output))
+    }
+    capture.onError = { fail($0, id: nil) }
+    if !op.fullDuplex { capture.muted = { speaker.isPlaying } }
+    // Only a CONTINUOUS listen emits `utter`, and (full duplex) runs the gate.
+    var continuous = false
+    let observer = WindowObserver()
+    capture.onWindow = { ms, dbfs in
+        observer.window(ms: ms, dbfs: dbfs, fullDuplex: op.fullDuplex, speaker: speaker)
+    }
+    // Warm each voice BEFORE `ready` (cold first buffer: it 196 ms, en 335 ms).
+    speaker.warmUp()
+
     write(.ready(engine: Transcriber.engineName(), device: Capture.currentInputName(preferred: op.input)))
 
     let source = LineSource()
@@ -256,18 +316,54 @@ func runProtocolSync() -> Int32 {
                     fail(.badRequest(what), id: nil)
                 }
             case let .success(command):
+                // `listen` is a `start` that stays open (see `.stop` below).
+                var begin: (id: Int, lang: Language, continuous: Bool)?
                 switch command {
-                case let .start(id, lang):
+                case let .start(id, lang): begin = (id, lang, false)
+                case let .listen(id): begin = (id, .auto, true)
+                default: break
+                }
+                switch command {
+                case let .speak(seq, text, lang):
+                    // The helper speaks over the capture engine; with no listen
+                    // there is no engine. Say so, and clear the seq.
+                    guard session != nil else {
+                        fail(.badRequest("speak without an open listen"), id: nil)
+                        write(.spoken(seq: seq))
+                        continue
+                    }
+                    speaker.speak(seq: seq, text: text, lang: lang)
+
+                case .hush:
+                    speaker.hush()
+
+                case let .unlisten(id):
+                    guard let live = session, live.id == id, continuous else { continue }
+                    speaker.hush()
+                    _ = capture.stop()
+                    session = nil
+                    continuous = false
+                    observer.set(listenId: nil)
+                    if let stale = feed { discard(stale) }
+                    feed = nil
+
+                case .start, .listen:
+                    guard let (id, lang, isContinuous) = begin else { continue }
                     guard (try? runBlocking { await Capture.ensureAuthorized() }) ?? false else {
                         fail(.micDenied, id: id)
                         continue
                     }
                     do {
                         try capture.start(voiceProcessing: op.voiceProcessing, preferredInput: op.input)
+                    } catch let error as HelperError {
+                        fail(error, id: id)
+                        continue
                     } catch {
                         fail(.noInput, id: id)
                         continue
                     }
+                    continuous = isContinuous
+                    observer.set(listenId: isContinuous ? id : nil)
                     session = Session(id: id, startedAt: Date(), language: lang)
                     audioMs = 0
                     audioQueue.sync { captured = [] }
@@ -294,12 +390,23 @@ func runProtocolSync() -> Int32 {
                         fail(.badRequest("stop for an unknown dictation"), id: id)
                         continue
                     }
-                    let result = capture.stop()
+                    // A continuous listen keeps the engine (and the session id)
+                    // open: the take is cut, the mic stays on for the next
+                    // utterance; only `unlisten` closes it.
+                    let result = continuous ? capture.cut() : capture.stop()
                     let language = live.language
-                    session = nil
+                    if !continuous { session = nil }
                     audioMs = result.samples.count * 1000 / 16000
                     let liveFeed = feed
                     feed = nil
+                    defer {
+                        if continuous, session != nil {
+                            let rate = capture.currentNativeRate
+                            feed = (try? runBlocking {
+                                try await LiveTranscription.open(language: language, nativeRate: rate)
+                            }).map { LiveFeed(live: $0) }
+                        }
+                    }
                     // The live path first: the audio is already analysed, so
                     // only the tail is left to finalize.
                     var finished: Transcriber.Output?
@@ -352,6 +459,7 @@ func runProtocolSync() -> Int32 {
         }
     }
     // stdin EOF: stop the engine, which turns the orange mic dot off.
+    speaker.hush()
     if session != nil { _ = capture.stop() }
     if let stale = feed { discard(stale) }
     return 0
@@ -445,6 +553,38 @@ func runSetup(modelsDir: String, yes: Bool) async -> Int32 {
 }
 
 // MARK: - trace (a WAV instead of the mic)
+
+/// `trace --bargein <wav>`: replay a file through the barge-in gate as if the
+/// assistant were speaking the whole time. Prints `bargein @<ms>` per trigger or
+/// `none` — the executable form of "trace matches C1".
+func runTraceBargein(paths: [String]) -> Int32 {
+    for path in paths {
+        guard let file = try? AVAudioFile(forReading: URL(fileURLWithPath: path)),
+              let buffer = AVAudioPCMBuffer(
+                pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)),
+              (try? file.read(into: buffer)) != nil,
+              let channel = buffer.floatChannelData?[0]
+        else {
+            print("\(path): cannot read")
+            return 1
+        }
+        let samples = Array(UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
+        let rate = file.processingFormat.sampleRate
+        let need = Int(rate * Double(Capture.windowMs) / 1000)
+        var gate = BargeInGate()
+        var hits: [Int] = []
+        var index = 0
+        while index + need <= samples.count {
+            var sum = 0.0
+            for value in samples[index..<(index + need)] { sum += Double(value) * Double(value) }
+            let dbfs = 20 * log10(max((sum / Double(need)).squareRoot(), 1e-8))
+            if let at = gate.feed(ms: Capture.windowMs, dbfs: dbfs, playing: true) { hits.append(at) }
+            index += need
+        }
+        print(hits.isEmpty ? "\(path)\tnone" : hits.map { "\(path)\tbargein @\($0)" }.joined(separator: "\n"))
+    }
+    return 0
+}
 
 func runTrace(paths: [String], language: Language, live: Bool = false) async -> Int32 {
     for path in paths {
@@ -561,6 +701,11 @@ struct TentacleVoice {
             CaptureOptions.current.input = args[index + 1]
             args.removeSubrange(index...(index + 1))
         }
+        // `--duplex half|full` (default half, see `CaptureOptions.fullDuplex`).
+        if let index = args.firstIndex(of: "--duplex"), index + 1 < args.count {
+            CaptureOptions.current.fullDuplex = args[index + 1] == "full"
+            args.removeSubrange(index...(index + 1))
+        }
         if args.contains("--no-voice-processing") {
             CaptureOptions.current.voiceProcessing = false
             args.removeAll { $0 == "--no-voice-processing" }
@@ -591,6 +736,10 @@ struct TentacleVoice {
             // `trace --live <wav>`: the file through the live path, paced like
             // the mic (docs/feat/voice-live-transcript.md).
             let rest = Array(args.dropFirst())
+            if rest.contains("--bargein") {
+                code = runTraceBargein(paths: rest.filter { $0 != "--bargein" })
+                exit(code)
+            }
             code = await runTrace(
                 paths: rest.filter { $0 != "--live" },
                 language: language,

@@ -1,29 +1,25 @@
 import AVFoundation
+import CoreAudio
 import Foundation
 
-/// Microphone capture (docs/feat/voice-dictation.md §2).
+/// Microphone capture (docs/feat/voice-dictation.md §2; v2 in docs/feat/voice-mac-engine.md).
 ///
 /// **The engine owns a dedicated THREAD, and that is load-bearing.** Measured on
-/// this Mac (this task's scratch, `audiothread3.swift` vs `pool2.swift`): an
-/// `AVAudioEngine` created on a cooperative-pool thread loses its tap entirely
-/// when the pool is busy — **0 frames of 88 200** with 8 CPU-bound tasks, and
-/// 0.6–1.3 s of a 3 s dictation in the real helper, whose transcription and asset
-/// checks run on that same pool. The same engine on its own `Thread`, pumping a
-/// run loop, kept **105 %** of realtime under 16 pool-saturating tasks. So this
-/// class starts one thread, creates the engine there, and never touches it from
-/// anywhere else.
+/// this Mac (V1's scratch, `audiothread3.swift` vs `pool2.swift`): an
+/// `AVAudioEngine` created on a cooperative-pool thread loses its audio entirely
+/// when the pool is busy. The same engine on its own `Thread`, pumping a run loop,
+/// kept 105 % of realtime under 16 pool-saturating tasks. So this class starts one
+/// thread, creates the engine there, and never touches it from anywhere else.
 ///
-/// The engine runs only between `start` and `stop`/`cancel`, so the orange mic
-/// indicator is honest. Voice processing is on by default (AEC, noise
-/// suppression, AGC — ≈ 74 dB in V0), and the voice-processing tap is 9-channel
-/// at 44.1 kHz, so channel 0 is taken and the whole take is resampled to 16 kHz
-/// mono ONCE, at `stop`.
+/// **v2 capture is an `AVAudioSinkNode`, not `installTap`** (C1: with voice
+/// processing on, a tap delivers fixed 100 ms blocks and ignores `bufferSize`; a
+/// sink node delivers 11.6 ms blocks). The IO-thread block only copies channel 0
+/// into a preallocated `SampleRing`; a serial drain queue turns the ring into the
+/// take (`native`), the 32 ms level windows and the barge-in observer. Voice
+/// processing AGC is OFF (C1: -7 dB echo residual, -9 dB floor).
 ///
-/// Why one conversion at `stop` and not per tap buffer: an `AVAudioConverter`
-/// held across tap calls drops the frames in its own window each time the input
-/// block reports `.noDataNow` (measured: 891 ms of a 2.5 s window, ≈ 1/3). One
-/// call has no incremental state to lose, and the whole take is what gets
-/// transcribed anyway (F9).
+/// The engine runs only between `start` and `stop`/`unlisten`, so the orange mic
+/// indicator is honest.
 public final class Capture {
     /// What the capture produced for one dictation.
     public struct Result {
@@ -36,35 +32,52 @@ public final class Capture {
         public let nativeRate: Double
     }
 
+    /// One analysis window is at least this long (V1's tap gave ~93 ms; the sink
+    /// node gives 11.6 ms blocks, aggregated so `vad` stays a modest cadence).
+    static let windowMs = 32
+
     private let lock = NSLock()
     private var native: [Float] = []
     private var nativeRate: Double = 44100
     private var threadDbfs: Double = -160
-    /// One tap buffer's worth of audio time, with the level it measured.
+    /// One analysis window's worth of audio time, with the level it measured.
     private var windows: [(ms: Int, dbfs: Double)] = []
+    private var winFrames = 0
+    private var winSumSq = 0.0
 
-    /// The audio thread and its engine, created lazily and reused across takes
-    /// (an engine per dictation re-pays the start-up cost, and re-installing a
-    /// tap on a stopped engine measured 95 % — fine, but needless).
+    private let ring = SampleRing(capacity: 48000 * 4)
+    private let drainQueue = DispatchQueue(label: "tentacle-voice.drain")
+    private var drainTimer: DispatchSourceTimer?
+
+    /// Half-duplex: while this returns true the drained audio is DISCARDED.
+    public var muted: () -> Bool = { false }
+    /// Every analysis window, on the drain queue (the barge-in gate lives here).
+    public var onWindow: ((Int, Double) -> Void)?
+    /// A route/VP notice: `(reason, vp, output)`.
+    public var onRoute: ((String, Bool, String) -> Void)?
+    /// A failure with no request to hang on (the route could not be restored).
+    public var onError: ((HelperError) -> Void)?
+    /// The speaker's player node, attached to the SAME engine (the AEC reference).
+    public var playerNode: AVAudioPlayerNode?
+    public private(set) var voiceProcessingActive = false
+
+    private var wantVoiceProcessing = true
     private var thread: Thread?
     private var engine: AVAudioEngine?
-    private let ready = DispatchSemaphore(value: 0)
-    private var startFailure: Error?
+    private var observer: NSObjectProtocol?
 
     public init() {}
 
-    /// The level of the last tap buffer, in dBFS (for the strip's meter).
+    /// The level of the last analysis window, in dBFS (for the strip's meter).
     public var lastDbfs: Double {
         lock.lock()
         defer { lock.unlock() }
         return threadDbfs
     }
 
-    ///
-    /// The tap buffers captured since the last call, each with its duration in
-    /// AUDIO time. This is what the protocol loop turns into `vad` lines, so the
-    /// TUI's elapsed clock and `voice.maxSeconds` cap count HEARD audio rather
-    /// than wall time (Review round 1, HIGH 3: nothing emitted them).
+    /// The windows captured since the last call, each with its duration in AUDIO
+    /// time. The protocol loop turns them into `vad` lines, so the TUI's elapsed
+    /// clock and `voice.maxSeconds` cap count HEARD audio rather than wall time.
     public func drainWindows() -> [(ms: Int, dbfs: Double)] {
         lock.lock()
         defer { lock.unlock() }
@@ -81,8 +94,7 @@ public final class Capture {
     }
 
     /// The take's native samples from `index` on — what the live analyzer has
-    /// not been fed yet. A copy of the NEW part only, so a long take is not
-    /// re-copied on every pass of the protocol loop.
+    /// not been fed yet. A copy of the NEW part only.
     public func nativeSince(_ index: Int) -> [Float] {
         lock.lock()
         defer { lock.unlock() }
@@ -109,74 +121,65 @@ public final class Capture {
         }
     }
 
-    /// Start capturing. Throws when no input exists (`no_input`).
+    /// Start capturing. Throws when no input exists (`no_input`) or, after the
+    /// VP-off retry, the route cannot be opened (`route_lost`).
     public func start(voiceProcessing: Bool, preferredInput: String) throws {
         deviceName = Self.currentInputName(preferred: preferredInput)
-        if engine == nil {
-            try bootEngine(voiceProcessing: voiceProcessing)
+        wantVoiceProcessing = voiceProcessing
+        ensureThread()
+        if engine?.isRunning != true {
+            try bringUp(reason: nil)
         }
-        guard let engine else { throw HelperError.noInput }
-        if !engine.isRunning {
-            // Start/stop happen on the AUDIO thread (see the file header): an
-            // engine configured here but started there is the shape the probes
-            // proved.
-            onAudioThread {
-                do {
-                    engine.prepare()
-                    try engine.start()
-                } catch {
-                    self.startFailure = error
-                }
-            }
-            if let failure = startFailure { throw failure }
-        }
-        guard engine.isRunning else { throw HelperError.noInput }
+        resetTake()
+        startDrain()
+    }
+
+    private func resetTake() {
         lock.lock()
         native = []
         windows = []
+        winFrames = 0
+        winSumSq = 0
         lock.unlock()
     }
 
-    /// Create the engine ON the audio thread, install the tap there, and wait
-    /// until it is ready. Everything that touches the engine does so there.
-    private func bootEngine(voiceProcessing: Bool) throws {
-        let engine = AVAudioEngine()
+    private func startDrain() {
+        guard drainTimer == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: drainQueue)
+        timer.schedule(deadline: .now(), repeating: .milliseconds(10))
+        timer.setEventHandler { [weak self] in self?.drainOnce() }
+        timer.resume()
+        drainTimer = timer
+    }
+
+    /// Ring -> take + windows + observer. On `drainQueue`.
+    private func drainOnce() {
+        let dropped = ring.takeDroppedNotice()
+        if dropped > 0 { onRoute?("overrun", voiceProcessingActive, "") }
+        let samples = ring.drain()
+        if samples.isEmpty { return }
+        if muted() {
+            // Half-duplex: the assistant is speaking; its echo is not the user.
+            lock.lock()
+            winFrames = 0
+            winSumSq = 0
+            lock.unlock()
+            return
+        }
+        consume(samples)
+    }
+
+    /// The thread + its run loop, once.
+    private func ensureThread() {
+        if thread != nil { return }
         let booted = DispatchSemaphore(value: 0)
-        var bootError: Error?
         let audioThread = Thread { [weak self] in
             guard let self else { return }
-            do {
-                let input = engine.inputNode
-                // Apple's voice processing: AEC + noise suppression + AGC.
-                try input.setVoiceProcessingEnabled(voiceProcessing)
-                if #available(macOS 14.0, *), voiceProcessing {
-                    input.voiceProcessingOtherAudioDuckingConfiguration = .init(
-                        enableAdvancedDucking: false,
-                        duckingLevel: .min
-                    )
-                }
-                let format = input.outputFormat(forBus: 0)
-                guard format.sampleRate > 0, format.channelCount > 0 else {
-                    throw HelperError.noInput
-                }
-                self.nativeRate = format.sampleRate
-                input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, _ in
-                    self.consume(buffer)
-                }
-            } catch {
-                bootError = error
-                booted.signal()
-                return
-            }
             self.pending.loop = CFRunLoopGetCurrent()
             booted.signal()
             // Pump the run loop for this thread's whole life. Do NOT sleep here:
-            // a parked thread is what starves the tap (`pool2.swift`).
-            // A run loop with a LIVE source (a repeating timer) stays resident
-            // instead of returning from every pass: a `before:`-bounded `run` was
-            // measured losing the tap (300 ms captured of 3 s). The timer does no
-            // work; it exists so the run loop is a real, continuously-serviced
-            // event loop, which is what keeps the audio thread responsive.
+            // a parked thread is what starves the engine (`pool2.swift`). A run
+            // loop with a LIVE source (a repeating timer) stays resident.
             let keepAlive = Timer(timeInterval: 0.05, repeats: true) { _ in self.pending.drain() }
             RunLoop.current.add(keepAlive, forMode: .default)
             RunLoop.current.add(keepAlive, forMode: .common)
@@ -186,22 +189,139 @@ public final class Capture {
         audioThread.stackSize = 4 << 20
         audioThread.start()
         booted.wait()
-        if let bootError { throw bootError }
         thread = audioThread
-        self.engine = engine
+    }
+
+    /// Build + start a fresh engine ON the audio thread, falling back once to
+    /// VP off (`-10875` on a Bluetooth input), reporting it as `route`.
+    private func bringUp(reason: String?) throws {
+        var failure: Error?
+        onAudioThread { [self] in
+            teardownEngine()
+            var vp = wantVoiceProcessing
+            if vp, Self.inputIsBluetooth() {
+                vp = false
+                onRoute?("bluetooth_input", false, Self.outputName())
+            }
+            do {
+                engine = try startedEngine(voiceProcessing: vp)
+                voiceProcessingActive = vp
+                if let reason { onRoute?(reason, vp, Self.outputName()) }
+            } catch let noInput as HelperError where noInput == .noInput {
+                failure = noInput
+            } catch {
+                guard vp else {
+                    failure = HelperError.routeLost
+                    return
+                }
+                // Voice processing could not start on this route: retry without it.
+                teardownEngine()
+                do {
+                    engine = try startedEngine(voiceProcessing: false)
+                    voiceProcessingActive = false
+                    onRoute?("vp_unavailable", false, Self.outputName())
+                } catch {
+                    failure = HelperError.routeLost
+                }
+            }
+        }
+        if let failure { throw failure }
+    }
+
+    private func teardownEngine() {
+        if let observer {
+            NotificationCenter.default.removeObserver(observer)
+            self.observer = nil
+        }
+        if let old = engine {
+            old.stop()
+            if let node = playerNode, node.engine === old { old.detach(node) }
+        }
+        engine = nil
+    }
+
+    /// Configure and START a new engine. On the audio thread.
+    private func startedEngine(voiceProcessing: Bool) throws -> AVAudioEngine {
+        let engine = AVAudioEngine()
+        let input = engine.inputNode
+        try input.setVoiceProcessingEnabled(voiceProcessing)
+        if voiceProcessing {
+            // C1: AGC off lowers the echo residual ~7 dB and the floor ~9 dB.
+            input.isVoiceProcessingAGCEnabled = false
+            if #available(macOS 14.0, *) {
+                input.voiceProcessingOtherAudioDuckingConfiguration = .init(
+                    enableAdvancedDucking: false,
+                    duckingLevel: .min
+                )
+            }
+        }
+        let format = input.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0 else {
+            throw HelperError.noInput
+        }
+        lock.lock()
+        nativeRate = format.sampleRate
+        lock.unlock()
+        let ring = self.ring
+        let scratch = UnsafeMutablePointer<Float>.allocate(capacity: 16384)
+        let sink = AVAudioSinkNode { _, frames, list in
+            // IO thread: copy channel 0, nothing else (no allocation, no wait).
+            let buffers = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: list))
+            guard let first = buffers.first, let data = first.mData else { return noErr }
+            let channels = max(1, Int(first.mNumberChannels))
+            let source = data.assumingMemoryBound(to: Float.self)
+            let count = min(Int(frames), 16384)
+            if channels == 1 {
+                ring.write(source, count: count)
+            } else {
+                for index in 0..<count { scratch[index] = source[index * channels] }
+                ring.write(scratch, count: count)
+            }
+            return noErr
+        }
+        engine.attach(sink)
+        engine.connect(input, to: sink, format: format)
+        if let node = playerNode {
+            engine.attach(node)
+            engine.connect(node, to: engine.mainMixerNode, format: nil)
+        }
+        engine.prepare()
+        try engine.start()
+        observer = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
+        ) { [weak self] _ in self?.routeChanged() }
+        return engine
+    }
+
+    /// An `AVAudioEngineConfigurationChange` (AirPods connected, a device went
+    /// away): rebuild the engine on the audio thread and say so. NEVER a hang —
+    /// the owner's 15 Nov run hung the V1 engine here.
+    private func routeChanged() {
+        // Async hop: the notification may fire on any thread, and `onAudioThread`
+        // waits.
+        pending.append { [self] in
+            guard engine != nil else { return }
+            onRoute?("config_change", voiceProcessingActive, Self.outputName())
+            do {
+                try bringUp(reason: nil)
+            } catch {
+                onError?(.routeLost)
+            }
+        }
+        if let loop = pending.loop { CFRunLoopWakeUp(loop) }
     }
 
     /// A queue of blocks the audio thread runs on its own run loop, plus the
     /// pointer needed to wake that run loop from another thread.
     private let pending = PendingBlocks()
 
-    /// Run a synchronous block ON the audio thread and wait for it.
-    ///
-    /// The hop is required, not decorative: `RunLoop.perform` posted from the
-    /// CALLER's thread lands on the caller's run loop, which is not running — the
-    /// first version of this deadlocked every `stop`. The audio thread drains the
-    /// queue on each pass of its loop and is woken with `CFRunLoopWakeUp`.
+    /// Run a synchronous block ON the audio thread and wait for it. If we already
+    /// ARE the audio thread, run it inline (a rebuild from `routeChanged`).
     private func onAudioThread(_ block: @escaping () -> Void) {
+        if Thread.current === thread {
+            block()
+            return
+        }
         let done = DispatchSemaphore(value: 0)
         pending.append { block(); done.signal() }
         if let loop = pending.loop {
@@ -210,40 +330,60 @@ public final class Capture {
         done.wait()
     }
 
-    /// Channel 0 of a tap buffer, appended at the DEVICE's rate.
-    private func consume(_ buffer: AVAudioPCMBuffer) {
-        guard let channel = buffer.floatChannelData?[0] else { return }
-        let count = Int(buffer.frameLength)
-        guard count > 0 else { return }
-        var sum = 0.0
-        for index in 0..<count {
-            let value = Double(channel[index])
-            sum += value * value
-        }
-        let dbfs = 20 * log10(max((sum / Double(count)).squareRoot(), 1e-8))
+    /// Append drained samples (channel 0, at the DEVICE's rate) to the take and
+    /// cut them into >= 32 ms windows. On `drainQueue`.
+    private func consume(_ samples: [Float]) {
+        var fired: [(Int, Double)] = []
         lock.lock()
-        threadDbfs = dbfs
-        native.append(contentsOf: UnsafeBufferPointer(start: channel, count: count))
-        // The window's duration is AUDIO time, from the count and the rate: the
-        // same units the V0 endpointing used, so a stalled pipe cannot stretch
-        // the cap's clock.
-        windows.append((ms: Int((Double(count) / nativeRate * 1000).rounded()), dbfs: dbfs))
+        native.append(contentsOf: samples)
+        let rate = nativeRate
+        let need = Int(rate * Double(Self.windowMs) / 1000)
+        for value in samples {
+            winSumSq += Double(value) * Double(value)
+            winFrames += 1
+            if winFrames >= need {
+                let dbfs = 20 * log10(max((winSumSq / Double(winFrames)).squareRoot(), 1e-8))
+                // AUDIO time, from the count and the rate (a stalled pipe cannot
+                // stretch the cap's clock).
+                let ms = Int((Double(winFrames) / rate * 1000).rounded())
+                windows.append((ms: ms, dbfs: dbfs))
+                threadDbfs = dbfs
+                fired.append((ms, dbfs))
+                winFrames = 0
+                winSumSq = 0
+            }
+        }
         lock.unlock()
+        if let onWindow { for (ms, dbfs) in fired { onWindow(ms, dbfs) } }
     }
 
     /// Stop capturing and hand back the whole take, resampled to 16 kHz mono.
     ///
     /// The ORDER matters: stopping the engine FIRST lets the audio thread finish
-    /// the buffer it holds, so the tail reaches the take. Removing the tap first
-    /// (engine still running) lost it.
+    /// the buffer it holds, so the tail reaches the take.
     public func stop() -> Result {
-        if let engine {
-            onAudioThread { engine.stop() }
+        if engine != nil {
+            onAudioThread { [self] in engine?.stop() }
         }
+        drainQueue.sync { drainOnce() }
+        return takeResult()
+    }
+
+    /// Hand back the take so far and keep the engine running (a continuous
+    /// `listen` finishing one utterance).
+    public func cut() -> Result {
+        drainQueue.sync { drainOnce() }
+        return takeResult()
+    }
+
+    private func takeResult() -> Result {
         lock.lock()
         let captured = native
         let rate = nativeRate
         native = []
+        windows = []
+        winFrames = 0
+        winSumSq = 0
         lock.unlock()
         return Result(
             samples: Self.resample(captured, from: rate, to: 16000),
@@ -252,6 +392,42 @@ public final class Capture {
             native: captured,
             nativeRate: rate
         )
+    }
+
+    /// True when the default input is a Bluetooth device (VP init fails there,
+    /// `-10875`, and AirPods cancel echo acoustically anyway).
+    static func inputIsBluetooth() -> Bool {
+        var device = AudioObjectID(0)
+        var size = UInt32(MemoryLayout<AudioObjectID>.size)
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultInputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device) == noErr
+        else { return false }
+        var transport = UInt32(0)
+        size = UInt32(MemoryLayout<UInt32>.size)
+        address.mSelector = kAudioDevicePropertyTransportType
+        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &transport) == noErr else { return false }
+        return transport == kAudioDeviceTransportTypeBluetooth
+            || transport == kAudioDeviceTransportTypeBluetoothLE
+    }
+
+    /// The default output's name, for `route{output}`.
+    static func outputName() -> String {
+        var device = AudioObjectID(0)
+        var size = UInt32(MemoryLayout<AudioObjectID>.size)
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device) == noErr
+        else { return "" }
+        var name: Unmanaged<CFString>?
+        size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        address.mSelector = kAudioObjectPropertyName
+        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &name) == noErr,
+              let value = name?.takeRetainedValue()
+        else { return "" }
+        return value as String
     }
 
     /// One linear-interpolating resample to 16 kHz mono. `AVAudioConverter` is
