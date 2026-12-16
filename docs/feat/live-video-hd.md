@@ -316,3 +316,59 @@ Not run: Go (`go test`, permission denied here), Swift, the simulator e2e gate, 
 - the tree is byte-clean after the mutations.
 
 Not run: the full `bun run test`, Go, Swift and the simulator e2e gate.
+
+### Verification pass (post-r2 commits)
+
+*— claude-code (claude-code_2-1-332_agent), 2026-12-16*
+
+No code change: the plan's slices, review rounds 1–2 and the E4 fix are all in the
+tree, and nothing here contradicted the code. This pass re-established the gate
+evidence for the commits that no review had covered yet (gap-3 `format` event,
+Go sampler fix, `rtxlimit.go` + `lossGuard` + TWCC move).
+
+- **Load-bearing check (re-run): holds.** The request params stay a strip object
+  (`quality: DesktopLiveQualitySchema.optional().catch(undefined)`,
+  `packages/protocol/src/desktop.ts:60`), `HelperRequest` decodes named members
+  only (`Protocol.swift:182`), `ctrlIn.MaxBps` is one more named member of a strip
+  decode (`framing.go:142`). Additive: no `protocol.d/` note, `protocol.json`
+  already regenerated (`json-schema` + `version` tests green).
+- **Swift:** `swift test` → 195 tests, 2 skipped, 0 failures (stream profile,
+  budget incl. the HD case, live streams incl. the `format` event).
+- **Go:** `go test -race` on the new surface (maxBps / loss guard / sampler /
+  RTX limiter / relay) green. The whole package has ONE failure,
+  `TestIceServersFromFilter` (`ice_test.go:53`: got `Credential: ""`, wants
+  `nil`): `ice.go`, `ice_test.go`, `go.mod` and `go.sum` are untouched by this
+  branch, so main fails identically with the same pion — pre-existing, not this
+  task's. Not fixed here (out of scope).
+- **TS:** journey + rpc + tools + protocol (53) and the desktop-live wiring set
+  (52) green; mobile `live-quality` + `live-quality-wiring` + `pairing-guards`
+  (28) green.
+- **Simulator e2e (regression, not the feature):**
+  `scripts/e2e-gate.sh … --only 51-desktop-control` → `51-desktop-control PASS
+  146 s`, **GATE PASS — 1 passed, 0 failed**. That flow drives the desktop lease
+  banner this task changed (compact, expand to the live thumbnail, +10 min, Stop),
+  so it guards the banner's new control + status line against a layout break. No
+  flow exercises the quality switch itself (the fake helper answers no `quality`),
+  so no red-on-base run exists for it: the red/green evidence stays with the unit
+  and journey tests. E5 is still the real end-to-end check.
+- **Mutations re-checked by this pass (all red, all reverted, tree byte-clean):**
+  - Swift `streamProfile` unknown → `.hd`: `StreamProfileTests.swift:37` ×5 fails
+    (`Optional("x")`, `"AUTO"` … each read as `hd`), 7 tests / 5 failures.
+  - Go `allow()` always true: `rtxlimit_test.go:36 passed 2000 resends in 1 s` and
+    `:52 an empty bucket let a resend through`.
+  - Go `resolveMaxBps` → always 6 Mbit/s: `maxbps_test.go:25`
+    (`resolveMaxBps(20000000) = 6000000, want 20000000`) and
+    `TestSessionCeilingDefaultsHdAndRelayFallback:58 HD target = 6000000, want the
+    estimate 15000000`.
+  - Daemon pass-through drops `quality` (`connection.ts:855` → `undefined`):
+    journey + rpc 11 pass / 2 fail (`quality reaches the port; absent or unknown
+    is auto`).
+- **Observation (low, left as is):** the session's ceiling is applied to the
+  ENCODER target (`ceiling()` → `targetBitrate`), while pion's GCC max is fixed at
+  `sessionMaxBps()` when the peer connection is built (`session.go:501`). On a
+  relayed HD path GCC may therefore estimate above 6 Mbit/s; the media never
+  follows it, because the encoder target is the only source. Harmless, and
+  changing it would be a code change outside this pass.
+- **Drift from Implementation:** none.
+- **Still open:** E5 (owner's live use on the iPhone) and, for the reviewer, the
+  four post-r2 commits above. The task stays in `execution`.
