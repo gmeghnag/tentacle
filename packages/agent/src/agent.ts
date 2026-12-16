@@ -54,6 +54,7 @@ import {
   type ToolImageStore,
   type ToolProgressEvent,
   type ToolResult,
+  type TraceSink,
   type TurnNotice,
   type Usage,
   type VoiceReasoning,
@@ -70,6 +71,7 @@ import {
   isContextFull,
   planContextBudget,
   subagentReportNote,
+  timeSpan,
   voiceReasoning,
   withSpokenLine,
 } from "@tentacle/core";
@@ -132,6 +134,7 @@ import {
 } from "./environment-prompt.ts";
 import { EventQueue } from "./event-queue.ts";
 import { type AskHooksTrust, type HookRunner, hookNote } from "./hooks.ts";
+import { ModelRoundTrace } from "./model-trace.ts";
 import { projectOldImages } from "./old-images.ts";
 import { type GateOutcome, PermissionGate } from "./permission-gate.ts";
 import {
@@ -862,6 +865,12 @@ export interface AgentConfig {
    * inject a fake one.
    */
   readonly now?: () => number;
+  /**
+   * Latency trace (docs/feat/desktop-latency-trace.md): `model:ttft`,
+   * `model:decode` per model round and `tool:<name>` per tool run. Absent →
+   * nothing is timed, no clock is read.
+   */
+  readonly trace?: TraceSink;
   /**
    * Tell the model how full its context is (docs/feat/context-awareness.md): a
    * `[context: …]` line on the message that crosses each new `stepPercent` of
@@ -2307,9 +2316,14 @@ export class Agent {
       /** How long this round thought: a placeholder kept with its message (thought-placeholder). */
       const thinking = new ThinkingClock(this.config.now ?? (() => performance.now()));
       this.notifyModelRequest(sessionId, iteration, request);
+      const roundTrace = new ModelRoundTrace(
+        this.config.trace,
+        this.config.now ?? (() => performance.now()),
+      );
       try {
         for await (const event of this.config.model.stream(request)) {
           thinking.see(event);
+          roundTrace.see(event);
           switch (event.type) {
             case "text":
               text += event.delta;
@@ -2336,7 +2350,9 @@ export class Agent {
               break;
           }
         }
+        roundTrace.finish(true);
       } catch (error) {
+        roundTrace.finish(false);
         // A mid-stream abort rejects the underlying fetch/stream read with an
         // AbortError. Turn it into the clean cancellation path (not an error the
         // frontend renders as a failed turn); any other error propagates.
@@ -2763,7 +2779,12 @@ export class Agent {
         const finalThinking = new ThinkingClock(this.config.now ?? (() => performance.now()));
         /** The report's own reasoning, stored with it (D4). */
         let finalReasoning: ReasoningRecord | undefined;
+        const finalTrace = new ModelRoundTrace(
+          this.config.trace,
+          this.config.now ?? (() => performance.now()),
+        );
         for await (const event of this.config.model.stream(finalRequest)) {
+          finalTrace.see(event);
           finalThinking.see(event);
           if (event.type === "done") {
             finalReasoning = event.reasoning;
@@ -2788,6 +2809,7 @@ export class Agent {
           }
           // tool_call events are ignored: no tools were offered.
         }
+        finalTrace.finish(true);
         // The final stream may complete after an abort (mirrors the post-stream
         // check above): the cancel wins over the `max_iterations` report, and
         // the late reply is not kept (providers that THROW take the catch below).
@@ -4135,7 +4157,12 @@ export class Agent {
     ctx: ToolContext,
   ): Promise<ToolRun & { input: unknown }> {
     const { call, args, input, hookName } = prepared;
-    const run = await this.timed(() => this.config.tools.execute(call.name, args, ctx));
+    const run = await timeSpan(
+      this.config.trace,
+      `tool:${call.name}`,
+      this.config.now ?? (() => performance.now()),
+      () => this.timed(() => this.config.tools.execute(call.name, args, ctx)),
+    );
     if (hookName === undefined) {
       return { ...run, input };
     }

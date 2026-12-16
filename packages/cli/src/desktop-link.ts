@@ -15,7 +15,7 @@
 import { closeSync, existsSync, mkdirSync, openSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { redactText } from "@tentacle/agent";
-import type { DesktopKeysOs } from "@tentacle/core";
+import type { DesktopKeysOs, TraceSink } from "@tentacle/core";
 import type { ToolGroupUnavailable } from "@tentacle/protocol";
 import {
   DESKTOP_ABORTED_MESSAGE,
@@ -112,6 +112,8 @@ export function desktopToolsetOf(
   input: {
     readonly actions: boolean;
     readonly cwd: string;
+    /** The dev latency sink (`TENTACLE_DESKTOP_TRACE=1`); absent → no tracing. */
+    readonly trace?: TraceSink;
     /** The probe's OS, as the wire reports it (narrowed by `desktopKeysOsOf`). */
     readonly os: DesktopProbeResult["os"];
     /**
@@ -145,6 +147,7 @@ export function desktopToolsetOf(
   // D4: each hosted session (and the toolset's thumbnail cache) watches here.
   const watchers = new Set<(sessionId: string) => void>();
   const toolset = createDesktopToolset({
+    ...(input.trace ? { trace: input.trace } : {}),
     watch: (listener) => {
       watchers.add(listener);
       return () => {

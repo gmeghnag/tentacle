@@ -146,6 +146,7 @@ import {
   subagentExtraTools,
 } from "@tentacle/tools";
 import { logDaemonError } from "./daemon-log.ts";
+import { desktopTraceOf } from "./desktop-trace-sink.ts";
 import { createHooksTrustResolver, fileTrustStore } from "./hooks-trust.ts";
 import { modelDiscoveryFor } from "./model-discovery.ts";
 import {
@@ -1767,6 +1768,9 @@ export function buildAgent(config: TentacleConfig, options: BuildAgentOptions = 
     model,
     tools,
     env,
+    // Dev latency trace (docs/feat/desktop-latency-trace.md): only with a desktop
+    // toolset AND `TENTACLE_DESKTOP_TRACE=1`.
+    ...(options.desktop !== undefined ? desktopTraceOf(config.configDir) : {}),
     jobs,
     agentJobs,
     // The session's bytes, where this side holds them (docs/feat/attachments-prompt.md D4).

@@ -47,6 +47,7 @@ import {
   defaultBrowserLinkProbes,
 } from "./browser-status.ts";
 import { createDesktopLink, desktopToolsetOf } from "./desktop-link.ts";
+import { desktopTraceOf } from "./desktop-trace-sink.ts";
 import { daemonDocumentPolicy, daemonImagePolicy } from "./image-policy.ts";
 import { storeSeedFrom } from "./laptop-artifacts.ts";
 import { createMcpHub } from "./mcp-hub.ts";
@@ -529,6 +530,7 @@ async function startWorker(
               actions: desktopOffer.actions,
               cwd: config.cwd,
               os: desktopOffer.os,
+              ...desktopTraceOf(config.configDir),
             }),
             offered: true as const,
           },
