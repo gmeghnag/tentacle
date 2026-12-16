@@ -237,3 +237,12 @@ impl Latch {
         tokens
     }
 }
+
+/// Is this low-level hook event the PERSON's (fix/desktop-background-windows
+/// OD3)? Only an event WE injected — `LL*HF_INJECTED` AND our `tag` in its
+/// extra info — is not: another program's injected input counts as the person,
+/// as on the Mac («not ours ⇒ person», `Control.swift`). Since focus is no
+/// longer a stop, this is what keeps any foreign input a stop.
+pub fn is_person(injected: bool, extra_info: usize, tag: usize) -> bool {
+    !injected || extra_info != tag
+}

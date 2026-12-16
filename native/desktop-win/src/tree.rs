@@ -4,13 +4,15 @@
 //! tree a person can point at, so the `i` indices the model clicks by name
 //! things it can actually see. Depth comes from the walk itself, never from a
 //! guess, and `truncated` says the cap cut the tree rather than the tree ending.
+use ::windows::core::BSTR;
 use ::windows::Win32::Foundation::HWND;
 use ::windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
 };
 use ::windows::Win32::UI::Accessibility::{
-    CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationTreeWalker,
-    IUIAutomationValuePattern, UIA_CONTROLTYPE_ID, UIA_PATTERN_ID,
+    CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationExpandCollapsePattern,
+    IUIAutomationInvokePattern, IUIAutomationSelectionItemPattern, IUIAutomationTogglePattern,
+    IUIAutomationTreeWalker, IUIAutomationValuePattern, UIA_CONTROLTYPE_ID, UIA_PATTERN_ID,
 };
 
 use crate::fail::{Answer, Failure};
@@ -40,6 +42,10 @@ pub struct Node {
 pub struct Walk {
     pub nodes: Vec<Node>,
     pub truncated: bool,
+    /// The element behind each node, same order (fix/desktop-background-windows
+    /// D2: a node is acted on by re-walking with the same cap — so its index
+    /// means exactly what the caller's tree said).
+    pub elements: Vec<IUIAutomationElement>,
 }
 
 pub fn walk(id: u64, max_nodes: usize) -> Answer<Walk> {
@@ -61,7 +67,7 @@ pub fn walk(id: u64, max_nodes: usize) -> Answer<Walk> {
     let tree_walker = unsafe { automation.ControlViewWalker() }.map_err(|error| {
         Failure::new(protocol::INTERNAL, format!("UI Automation refused a walker: {error}"))
     })?;
-    let mut out = Walk { nodes: Vec::new(), truncated: false };
+    let mut out = Walk { nodes: Vec::new(), truncated: false, elements: Vec::new() };
     let cap = max_nodes.max(1);
     descend(&tree_walker, &root, 0, cap, &mut out);
     Ok(out)
@@ -86,6 +92,7 @@ fn descend(
         }
         if let Some(described) = describe(&node, depth) {
             out.nodes.push(described);
+            out.elements.push(node.clone());
         }
         if depth + 1 < MAX_DEPTH {
             if let Ok(child) = unsafe { walker.GetFirstChildElement(&node) } {
@@ -146,6 +153,83 @@ fn value_of(element: &IUIAutomationElement) -> Option<String> {
     } else {
         Some(text)
     }
+}
+
+// ---- a node by index (fix/desktop-background-windows D2) ---------------------
+
+/// The UIA patterns a background press tries, in order (`UIA_*PatternId`).
+const INVOKE_PATTERN: UIA_PATTERN_ID = UIA_PATTERN_ID(10000);
+const EXPAND_COLLAPSE_PATTERN: UIA_PATTERN_ID = UIA_PATTERN_ID(10005);
+const SELECTION_ITEM_PATTERN: UIA_PATTERN_ID = UIA_PATTERN_ID(10010);
+const TOGGLE_PATTERN: UIA_PATTERN_ID = UIA_PATTERN_ID(10015);
+
+/// The window's element for `node`, re-found by the SAME walk and cap and
+/// fingerprinted (role + bounds), with its node fact — or `moved`: never act
+/// on a node the caller did not see.
+pub fn node_element(id: u64, node: &protocol::NodeRef) -> Answer<(IUIAutomationElement, Node)> {
+    let walked = walk(id, node.max_nodes)?;
+    match (walked.nodes.get(node.i), walked.elements.get(node.i)) {
+        (Some(found), Some(element)) if protocol::node_matches(node, &found.role, found.bounds) => {
+            Ok((element.clone(), found.clone()))
+        }
+        _ => Err(Failure::new(
+            protocol::MOVED,
+            "that node changed since its desktop_tree — take a new one",
+        )),
+    }
+}
+
+/// Press the element with no pointer: Invoke → Toggle → SelectionItem.Select →
+/// ExpandCollapse. `false`: it offers none of them (the caller falls back to
+/// the front path).
+pub fn press(element: &IUIAutomationElement) -> bool {
+    unsafe {
+        if let Ok(pattern) =
+            element.GetCurrentPatternAs::<IUIAutomationInvokePattern>(INVOKE_PATTERN)
+        {
+            if pattern.Invoke().is_ok() {
+                return true;
+            }
+        }
+        if let Ok(pattern) =
+            element.GetCurrentPatternAs::<IUIAutomationTogglePattern>(TOGGLE_PATTERN)
+        {
+            if pattern.Toggle().is_ok() {
+                return true;
+            }
+        }
+        if let Ok(pattern) = element
+            .GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(SELECTION_ITEM_PATTERN)
+        {
+            if pattern.Select().is_ok() {
+                return true;
+            }
+        }
+        if let Ok(pattern) = element
+            .GetCurrentPatternAs::<IUIAutomationExpandCollapsePattern>(EXPAND_COLLAPSE_PATTERN)
+        {
+            if pattern.Expand().is_ok() || pattern.Collapse().is_ok() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// SET the element's value (OD2: replaces it). `false`: no settable ValuePattern.
+pub fn set_value(element: &IUIAutomationElement, text: &str) -> bool {
+    let pattern: IUIAutomationValuePattern =
+        match unsafe { element.GetCurrentPatternAs::<IUIAutomationValuePattern>(VALUE_PATTERN) } {
+            Ok(pattern) => pattern,
+            Err(_) => return false,
+        };
+    let read_only = unsafe { pattern.CurrentIsReadOnly() }
+        .map(|flag| flag.as_bool())
+        .unwrap_or(true);
+    if read_only {
+        return false;
+    }
+    unsafe { pattern.SetValue(&BSTR::from(text)) }.is_ok()
 }
 
 /// UIA control type → the role the model reads (the same lowercase vocabulary

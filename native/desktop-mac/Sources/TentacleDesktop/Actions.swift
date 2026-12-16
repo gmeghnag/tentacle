@@ -149,8 +149,16 @@ func focusResult(window: String, expect: CGRect?) throws -> [String: Any] {
             message: "the window moved or resized since its screenshot"
         )
     }
+    try raiseWindow(fact)
+    return ["window": fact.id, "app": fact.app]
+}
+
+/// `AXRaise` + main + activate its app (fix/desktop-background-windows D1: also
+/// what an `input` does by itself when its window is not in front). Posts no
+/// CGEvent, so the tap never reads it as the person.
+func raiseWindow(_ fact: WindowFact) throws {
     guard let number = CGWindowID(fact.id) else {
-        throw HelperError(code: FailureCode.noSuchWindow, message: "not a window id: \(window)")
+        throw HelperError(code: FailureCode.noSuchWindow, message: "not a window id: \(fact.id)")
     }
     guard
         let element = findWindowElement(
@@ -161,7 +169,7 @@ func focusResult(window: String, expect: CGRect?) throws -> [String: Any] {
             fallbackFrame: fact.frame
         )
     else {
-        throw HelperError(code: FailureCode.noSuchWindow, message: "window \(window) has no AX window")
+        throw HelperError(code: FailureCode.noSuchWindow, message: "window \(fact.id) has no AX window")
     }
     AXUIElementPerformAction(element, kAXRaiseAction as CFString)
     AXUIElementSetAttributeValue(
@@ -171,7 +179,6 @@ func focusResult(window: String, expect: CGRect?) throws -> [String: Any] {
     )
     // Activating a view service does nothing: its host is the app to bring up.
     NSRunningApplication(processIdentifier: fact.hostPid ?? fact.pid)?.activate()
-    return ["window": fact.id, "app": fact.app]
 }
 
 // MARK: - close
@@ -260,7 +267,11 @@ func launchResult(app: String, args: [String]) async throws -> [String: Any] {
             at: url,
             configuration: configuration
         )
-        return ["app": app, "pid": Int(running.processIdentifier)]
+        // fix/desktop-background-windows D6: the RUNNING app's name — what its
+        // windows are listed under — whatever spelling launched it.
+        var reply: [String: Any] = ["app": app, "pid": Int(running.processIdentifier)]
+        if let name = running.localizedName, !name.isEmpty { reply["name"] = name }
+        return reply
     } catch {
         throw HelperError(code: FailureCode.internalError, message: "launch failed: \(error)")
     }

@@ -76,6 +76,41 @@ func inputPayload(_ object: [String: Any]?) -> InputPayload? {
     }
 }
 
+// MARK: - the focus (fix/desktop-background-windows D1)
+
+/// How long `ensureFocus` waits for a raised window to get the keyboard: 20
+/// checks, 25 ms apart (500 ms).
+let FOCUS_POLL_NANOS: UInt64 = 25_000_000
+let FOCUS_POLL_ATTEMPTS = 20
+
+enum FocusOutcome: Equatable {
+    /// The keyboard already reached it: nothing was done.
+    case already
+    /// Raised by the helper, and the keyboard reaches it now.
+    case raised
+    /// Raised, and still not reached in time: refuse `not_focused` — NEVER a
+    /// stop (no token is touched; the person's stop is the tap's alone).
+    case notFocused
+}
+
+/// PURE (the OS calls are injected): reached? → nothing. Else raise once, then
+/// poll `reached` up to `attempts` times with `pause` between. A `raise` that
+/// throws (the window has no AX window) propagates.
+func focusOutcome(
+    reached: () -> Bool,
+    raise: () throws -> Void,
+    pause: () async -> Void,
+    attempts: Int = FOCUS_POLL_ATTEMPTS
+) async throws -> FocusOutcome {
+    if reached() { return .already }
+    try raise()
+    for _ in 0..<max(attempts, 1) {
+        if reached() { return .raised }
+        await pause()
+    }
+    return reached() ? .raised : .notFocused
+}
+
 /// The wire's `expect` bounds → a rectangle (nil when absent or malformed).
 func rectFromBounds(_ object: [String: Any]?) -> CGRect? {
     guard
@@ -361,4 +396,25 @@ func postMouse(
     default:
         throw HelperError(code: FailureCode.badRequest, message: "unknown mouse action \(mouse.action)")
     }
+}
+
+// MARK: - acting on a node (fix/desktop-background-windows D2)
+// Tree.swift FINDS the node (read-only); acting on it lives here, on the input
+// surface (scripts/test/desktop-helper-readonly.test.ts).
+
+/// `AXPress` the element: `true` when the app says it did (an Electron app may
+/// say so and do nothing — the model re-checks with a screenshot).
+func pressElement(_ element: AXUIElement) -> Bool {
+    AXUIElementPerformAction(element, kAXPressAction as CFString) == .success
+}
+
+/// SET the element's value (OD2: replaces it). `false`: the field takes none.
+func setElementValue(_ element: AXUIElement, _ text: String) -> Bool {
+    var settable: DarwinBoolean = false
+    guard
+        AXUIElementIsAttributeSettable(element, kAXValueAttribute as CFString, &settable) == .success,
+        settable.boolValue
+    else { return false }
+    return AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, text as CFTypeRef)
+        == .success
 }
